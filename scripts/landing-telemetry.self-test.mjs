@@ -12,8 +12,11 @@ import {
   costWindow,
   expectedTrainMembers,
   fromGraphql,
+  gatherPrs,
+  liveMerges,
   latestByPr,
   membersFields,
+  parseMerges,
   reviewOf,
   reworkOf,
   routeOf,
@@ -21,6 +24,7 @@ import {
   transcriptDirsFor,
   verdictOf,
 } from "./landing-telemetry.mjs";
+import { pagesFromList } from "./lib/merged-prs.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPT = path.join(HERE, "landing-telemetry.mjs");
@@ -459,6 +463,82 @@ check(
     [un.status, JSON.parse(un.stdout || "null")],
     [0, []],
   );
+}
+{
+  // T7e (review #4244 note 2): the re-list loop itself. GitHub marks #212 merged only after the first wait, so a
+  // re-list counts it; with no retries, or a member that never shows up, the run throws.
+  const read = (dir) =>
+    JSON.parse(readFileSync(path.join(dir, "gh-prs.json"), "utf8")).filter((p) => p.mergedAt);
+  const race = pagesFromList(read(RACE_FIX));
+  const full = pagesFromList(read(TRAIN_FIX));
+  const all = JSON.parse(readFileSync(path.join(TRAIN_FIX, "gh-prs.json"), "utf8"));
+  const src = ({ retries, appears = true }) => {
+    const waits = [];
+    return {
+      waits,
+      viewPr: (n) => all.find((p) => p.number === n),
+      fetchPage: (q) => (appears && waits.length ? full : race)(q),
+      mergesOf: (oid) =>
+        parseMerges(readFileSync(path.join(TRAIN_FIX, "rev-list", `${oid}.txt`), "utf8"), oid),
+      retries,
+      wait: (ms) => waits.push(ms),
+    };
+  };
+  const late = src({ retries: 3 });
+  let members = null;
+  try {
+    members = gatherPrs({ pr: 210 }, late)
+      .membersOf.get(210)
+      ?.map((m) => m.number);
+  } catch (e) {
+    members = e.message;
+  }
+  check(
+    "T7e a member marked merged after one wait is counted (one 5 s wait)",
+    [members, late.waits],
+    [[211, 212], [5000]],
+  );
+  const err = (s) => {
+    try {
+      gatherPrs({ pr: 210 }, s);
+      return null;
+    } catch (e) {
+      return /#212/.test(e.message);
+    }
+  };
+  check("T7e with no retries the same race throws", err(src({ retries: 0 })), true);
+  const never = src({ retries: 2, appears: false });
+  check(
+    "T7e a member that never shows up throws after every retry",
+    [err(never), never.waits],
+    [true, [5000, 5000]],
+  );
+}
+{
+  // review #4244 note 3: read-only telemetry never runs git fetch; a missing train commit says what to run
+  const calls = [];
+  const git = (args) => {
+    calls.push(args[0]);
+    if (args[0] === "cat-file") throw new Error("missing");
+    return "";
+  };
+  let msg = null;
+  try {
+    liveMerges("abc123", git);
+  } catch (e) {
+    msg = e.message;
+  }
+  check(
+    "T7f a train commit missing locally fails with git fetch advice and fetches nothing",
+    [calls, /abc123/.test(msg ?? ""), /git fetch origin/.test(msg ?? "")],
+    [["cat-file"], true, true],
+  );
+  const present = [];
+  liveMerges("abc123", (args) => {
+    present.push(args[0]);
+    return args[0] === "log" ? "m1 chore(train): merge #1 x into t\n" : "";
+  });
+  check("T7f a present commit is read with cat-file then log only", present, ["cat-file", "log"]);
 }
 check(
   "T7d expectedTrainMembers reads only the chore(train): merge #N subjects",

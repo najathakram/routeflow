@@ -261,14 +261,30 @@ function verifiedMerges({ fixture, sinceMs, nowMs }) {
   const failed = findFailures(all, commits);
   const inRange = (from, to) =>
     all.filter((p) => Date.parse(p.mergedAt) >= from && Date.parse(p.mergedAt) <= to);
-  const shown = prNumbersInCommits(commits.filter((c) => c.at >= sinceMs && c.at <= nowMs));
-  if (inRange(sinceMs, nowMs).length === 0 && shown.size > 0) {
-    const some = [...shown]
+  const inWindow = commits.filter((c) => c.at >= sinceMs && c.at <= nowMs);
+  const shown = prNumbersInCommits(inWindow);
+  const some = (nums) =>
+    [...nums]
       .slice(0, 5)
       .map((n) => `#${n}`)
       .join(", ");
+  if (inRange(sinceMs, nowMs).length === 0 && shown.size > 0) {
     throw new Error(
-      `GitHub listed 0 merged PRs in the window but origin/master has ${shown.size} PR merge commit(s) in it (${some}): refusing to report 0`,
+      `GitHub listed 0 merged PRs in the window but origin/master has ${shown.size} PR merge commit(s) in it (${some(shown)}): refusing to report 0`,
+    );
+  }
+  // A partial under-count: a GitHub merge commit ("Merge pull request #N") in the window whose PR is missing from
+  // GitHub's merged list (searched from the floor, so clock skew at the window edge is no miss). Only GitHub's own
+  // merge subjects count here: a "(#N)" suffix can be a revert or cherry-pick naming another PR.
+  const listed = new Set(all.map((p) => p.number));
+  const missing = [
+    ...prNumbersInCommits(inWindow.filter((c) => /^Merge pull request #/.test(c.subject))),
+  ]
+    .filter((n) => !listed.has(n))
+    .sort((a, b) => a - b);
+  if (missing.length) {
+    throw new Error(
+      `GitHub's merged-PR list is missing ${missing.length} PR(s) that origin/master merged in the window (${some(missing)}): refusing to under-count`,
     );
   }
   const priorFrom = sinceMs - VERIFY_AFTER_DAYS * DAY_MS;

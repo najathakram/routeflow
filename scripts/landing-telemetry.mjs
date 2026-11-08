@@ -511,26 +511,20 @@ export function gatherPrs(opts, src) {
   return { prs: ordered, membersOf };
 }
 
-/** Merge commits inside a train as {sha, subject} (`git log --merges <oid>^1..<oid>`), fetching the commit once if missing. */
-function liveMerges(oid) {
-  const have = () => {
-    try {
-      run("git", ["cat-file", "-e", `${oid}^{commit}`]);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-  if (!have()) {
-    try {
-      run("git", ["fetch", "-q", "origin", oid]);
-    } catch {
-      /* named below */
-    }
-    if (!have())
-      throw new Error(`git: commit ${oid} is not available locally and could not be fetched`);
+/**
+ * Merge commits inside a train as {sha, subject} (`git log --merges <oid>^1..<oid>`). Read-only telemetry: it never
+ * fetches (that would write objects and FETCH_HEAD into the checkout it runs from), so a missing commit fails with
+ * what to run instead.
+ */
+export function liveMerges(oid, git = (args) => run("git", args)) {
+  try {
+    git(["cat-file", "-e", `${oid}^{commit}`]);
+  } catch {
+    throw new Error(
+      `git: train merge commit ${oid} is not in this checkout. Run \`git fetch origin\` and re-run (landing-telemetry never fetches).`,
+    );
   }
-  return parseMerges(run("git", ["log", "--merges", "--format=%H %s", `${oid}^1..${oid}`]), oid);
+  return parseMerges(git(["log", "--merges", "--format=%H %s", `${oid}^1..${oid}`]), oid);
 }
 
 /** "<sha> <subject>" lines (a bare sha is fine) -> [{sha, subject}], without the train's own merge. */
