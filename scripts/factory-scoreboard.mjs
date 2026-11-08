@@ -284,7 +284,7 @@ function verifiedMerges({ fixture, sinceMs, nowMs }) {
     .sort((a, b) => a - b);
   if (missing.length) {
     throw new Error(
-      `GitHub's merged-PR list is missing ${missing.length} PR(s) that origin/master merged in the window (${some(missing)}): refusing to under-count`,
+      `GitHub's merged-PR list is missing ${missing.length} PR(s) that origin/master merged in the window (${some(missing)}): refusing to under-count. Re-run; if it persists, check each PR's base and merge date (a re-created merge commit, e.g. a cherry-pick -m or a backport, carries a new commit date)`,
     );
   }
   const priorFrom = sinceMs - VERIFY_AFTER_DAYS * DAY_MS;

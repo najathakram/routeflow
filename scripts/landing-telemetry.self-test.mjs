@@ -515,30 +515,55 @@ check(
   );
 }
 {
-  // review #4244 note 3: read-only telemetry never runs git fetch; a missing train commit says what to run
-  const calls = [];
-  const git = (args) => {
-    calls.push(args[0]);
-    if (args[0] === "cat-file") throw new Error("missing");
-    return "";
+  // review #4244 note 3 + lows review 1: the post-merge hook runs before anyone fetched the train's merge
+  // commit, so a missing commit is fetched by oid with no FETCH_HEAD; a fetch that cannot bring it fails loudly.
+  const LOG = "m1 chore(train): merge #1 x into t\n";
+  const fake = (fetched) => {
+    const calls = [];
+    let have = false;
+    const git = (args) => {
+      calls.push(args.join(" "));
+      if (args[0] === "cat-file" && !have) throw new Error("missing");
+      if (args[0] === "fetch") have = fetched;
+      return args[0] === "log" ? LOG : "";
+    };
+    return { calls, git };
   };
+  const ok = fake(true);
+  const got = liveMerges("abc123", ok.git);
+  check(
+    "T7f a train commit missing locally (the hook path) is fetched by oid, no FETCH_HEAD, then read",
+    [ok.calls.map((c) => c.split(" ")[0]), ok.calls[1], got],
+    [
+      ["cat-file", "fetch", "cat-file", "log"],
+      "fetch -q --no-write-fetch-head origin abc123",
+      [{ sha: "m1", subject: "chore(train): merge #1 x into t" }],
+    ],
+  );
+  const bad = fake(false);
   let msg = null;
   try {
-    liveMerges("abc123", git);
+    liveMerges("abc123", bad.git);
   } catch (e) {
     msg = e.message;
   }
   check(
-    "T7f a train commit missing locally fails with git fetch advice and fetches nothing",
-    [calls, /abc123/.test(msg ?? ""), /git fetch origin/.test(msg ?? "")],
-    [["cat-file"], true, true],
+    "T7f a commit the fetch cannot bring fails with the oid, never an empty train",
+    [
+      bad.calls.map((c) => c.split(" ")[0]),
+      /abc123/.test(msg ?? ""),
+      /git fetch origin abc123/.test(msg ?? ""),
+    ],
+    [["cat-file", "fetch", "cat-file"], true, true],
   );
-  const present = [];
-  liveMerges("abc123", (args) => {
-    present.push(args[0]);
-    return args[0] === "log" ? "m1 chore(train): merge #1 x into t\n" : "";
-  });
-  check("T7f a present commit is read with cat-file then log only", present, ["cat-file", "log"]);
+  const present = fake(true);
+  present.git(["fetch"]);
+  present.calls.length = 0;
+  check(
+    "T7f a present commit is read with cat-file then log only, and returns its members",
+    [liveMerges("abc123", present.git), present.calls.map((c) => c.split(" ")[0])],
+    [[{ sha: "m1", subject: "chore(train): merge #1 x into t" }], ["cat-file", "log"]],
+  );
 }
 check(
   "T7d expectedTrainMembers reads only the chore(train): merge #N subjects",

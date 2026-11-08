@@ -512,17 +512,29 @@ export function gatherPrs(opts, src) {
 }
 
 /**
- * Merge commits inside a train as {sha, subject} (`git log --merges <oid>^1..<oid>`). Read-only telemetry: it never
- * fetches (that would write objects and FETCH_HEAD into the checkout it runs from), so a missing commit fails with
- * what to run instead.
+ * Merge commits inside a train as {sha, subject} (`git log --merges <oid>^1..<oid>`). The post-merge hook runs this
+ * before anyone has fetched the train's merge commit (GitHub made it), so a missing commit is fetched by its oid alone,
+ * with --no-write-fetch-head: the only side effect is that commit's objects, never FETCH_HEAD or a ref.
  */
 export function liveMerges(oid, git = (args) => run("git", args)) {
-  try {
-    git(["cat-file", "-e", `${oid}^{commit}`]);
-  } catch {
-    throw new Error(
-      `git: train merge commit ${oid} is not in this checkout. Run \`git fetch origin\` and re-run (landing-telemetry never fetches).`,
-    );
+  const have = () => {
+    try {
+      git(["cat-file", "-e", `${oid}^{commit}`]);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  if (!have()) {
+    try {
+      git(["fetch", "-q", "--no-write-fetch-head", "origin", oid]);
+    } catch {
+      // reported below
+    }
+    if (!have())
+      throw new Error(
+        `git: train merge commit ${oid} is not in this checkout and \`git fetch origin ${oid}\` did not bring it`,
+      );
   }
   return parseMerges(git(["log", "--merges", "--format=%H %s", `${oid}^1..${oid}`]), oid);
 }
