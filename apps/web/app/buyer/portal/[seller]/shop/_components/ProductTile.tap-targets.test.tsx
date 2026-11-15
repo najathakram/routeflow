@@ -178,3 +178,26 @@ describe("ProductTile tap targets and Notify me", () => {
     expect(block.className).toMatch(/(^|\s)min-w-0(\s|$)/);
   });
 });
+
+describe("ProductTile phone layout (UX guide improvement 8)", () => {
+  const has = (el: HTMLElement, cls: string) => el.className.split(/\s+/).includes(cls);
+
+  it.each([undefined, "sm" as const, "md" as const])(
+    "below 420px the price and the Add button sit on separate rows, never side by side (density %s)",
+    (size) => {
+      setup(product(), size);
+      const add = screen.getByRole("button", { name: /Add$/ });
+      const row = add.parentElement as HTMLElement;
+      expect(has(row, "flex-col")).toBe(true);
+      expect(has(row, "min-[420px]:flex-row")).toBe(true);
+      expect(has(add, "min-h-11")).toBe(true); // tap target kept
+    },
+  );
+
+  it("Notify me stacks the same way", () => {
+    setup(product({ inStock: false, stockStatus: "OUT_OF_STOCK" }));
+    const notify = screen.getByRole("button", { name: /Notify me/ });
+    expect(has(notify.parentElement as HTMLElement, "flex-col")).toBe(true);
+    expect(has(notify, "min-h-11")).toBe(true);
+  });
+});
