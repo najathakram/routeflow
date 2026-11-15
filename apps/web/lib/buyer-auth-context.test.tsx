@@ -187,3 +187,86 @@ describe("BuyerAuthProvider: clears cached buyer data on seller switch", () => {
     expect(testQueryClient.getQueryData(["buyer", "dashboard"])).toBeUndefined();
   });
 });
+
+describe("BuyerAuthProvider: sellersStatus (R11-2)", () => {
+  const sellerA = makeSeller("link-a", "acme");
+
+  function StatusProbe() {
+    const { isLoading, sellersStatus, sellers, refreshSellers } = useBuyerAuth();
+    return (
+      <div>
+        <div data-testid="is-loading">{String(isLoading)}</div>
+        <div data-testid="sellers-status">{sellersStatus}</div>
+        <div data-testid="sellers-count">{sellers.length}</div>
+        <button type="button" onClick={() => void refreshSellers().catch(() => {})}>
+          refresh
+        </button>
+      </div>
+    );
+  }
+
+  function renderStatusProbe() {
+    return render(
+      <QueryClientProvider client={new QueryClient()}>
+        <BuyerAuthProvider>
+          <StatusProbe />
+        </BuyerAuthProvider>
+      </QueryClientProvider>,
+    );
+  }
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    localStorage.clear();
+    jest.spyOn(console, "warn").mockImplementation(() => {});
+  });
+
+  it("is loading while the fetch is pending (isLoading already false), then ready", async () => {
+    let resolve: (list: BuyerSeller[]) => void = () => {};
+    (getBuyerSellers as jest.Mock).mockReturnValue(
+      new Promise<BuyerSeller[]>((r) => {
+        resolve = r;
+      }),
+    );
+
+    renderStatusProbe();
+
+    await waitFor(() => expect(screen.getByTestId("is-loading")).toHaveTextContent("false"), {
+      timeout: 15_000,
+    });
+    expect(screen.getByTestId("sellers-status")).toHaveTextContent("loading");
+    expect(screen.getByTestId("sellers-count")).toHaveTextContent("0");
+
+    resolve([sellerA]);
+
+    await waitFor(() => expect(screen.getByTestId("sellers-status")).toHaveTextContent("ready"));
+    expect(screen.getByTestId("sellers-count")).toHaveTextContent("1");
+  });
+
+  it("is error when the fetch is rejected", async () => {
+    (getBuyerSellers as jest.Mock).mockRejectedValue(new Error("network down"));
+
+    renderStatusProbe();
+
+    await waitFor(() => expect(screen.getByTestId("sellers-status")).toHaveTextContent("error"), {
+      timeout: 15_000,
+    });
+    expect(screen.getByTestId("is-loading")).toHaveTextContent("false");
+  });
+
+  it("refreshSellers sets ready on success and error on failure", async () => {
+    (getBuyerSellers as jest.Mock).mockResolvedValueOnce([sellerA]);
+    renderStatusProbe();
+    await waitFor(() => expect(screen.getByTestId("sellers-status")).toHaveTextContent("ready"), {
+      timeout: 15_000,
+    });
+
+    (getBuyerSellers as jest.Mock).mockRejectedValueOnce(new Error("network down"));
+    await userEvent.click(screen.getByRole("button", { name: "refresh" }));
+    await waitFor(() => expect(screen.getByTestId("sellers-status")).toHaveTextContent("error"));
+
+    (getBuyerSellers as jest.Mock).mockResolvedValueOnce([sellerA]);
+    await userEvent.click(screen.getByRole("button", { name: "refresh" }));
+    await waitFor(() => expect(screen.getByTestId("sellers-status")).toHaveTextContent("ready"));
+  });
+});

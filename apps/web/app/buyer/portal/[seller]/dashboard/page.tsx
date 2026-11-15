@@ -243,10 +243,6 @@ export default function BuyerDashboardPage() {
   const lowCount = shelfEstimates.filter((e) => e.state === "low" && !e.snoozed).length;
   const dueSoonCount = shelfEstimates.filter((e) => e.state === "due-soon" && !e.snoozed).length;
 
-  React.useEffect(() => {
-    if (!authLoading && !activeSeller) router.push("/buyer/portal");
-  }, [authLoading, activeSeller, router]);
-
   if (authLoading || isLoading) {
     return (
       <div className="flex items-center justify-center py-16">
