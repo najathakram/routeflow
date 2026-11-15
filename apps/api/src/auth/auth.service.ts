@@ -8,6 +8,8 @@ import {
   UnauthorizedException,
 } from "@nestjs/common";
 import { JwtService } from "@nestjs/jwt";
+import { InjectQueue } from "@nestjs/bull";
+import type { Queue } from "bull";
 import { ConfigService } from "@nestjs/config";
 import type { User } from "@prisma/client";
 import * as bcrypt from "bcrypt";
@@ -35,6 +37,7 @@ import { hasForeignAudience, STAFF_ACCESS_AUDIENCE, STAFF_REFRESH_AUDIENCE } fro
 import { revokeUserEmailChanges, revokeUserLinkTokens } from "./link-token-revocation";
 import { hashEmailChangeToken } from "../users/email-change";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { enqueueAddressRequest } from "../common/address-request-queue";
 
 export interface DeviceInfo {
   userAgent?: string;
@@ -60,6 +63,8 @@ export function hasSessionTenant(user: { tenantId: string | null; role: string }
   return !!user.tenantId || user.role === "SUPER_ADMIN";
 }
 
+const PASSWORD_RESET_REPLY = "If that address is registered you will receive a reset link shortly.";
+
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
@@ -73,6 +78,8 @@ export class AuthService {
     private readonly emailService: EmailService,
     private readonly entitlements: EntitlementsService,
     @Optional() private readonly ownerAlerts?: OwnerAlertService,
+    // Optional so a positional construction in a script or spec still compiles; the module always registers it.
+    @Optional() @InjectQueue("staff-account-mail") private readonly accountMailQueue?: Queue,
   ) {
     // Fails the boot on a missing or short secret (see derived-jwt-key.ts).
     this.emailVerifyKey = derivedJwtKey(
@@ -701,15 +708,32 @@ export class AuthService {
   // ─── Password reset (RF-018) ──────────────────────────────────────────────────
 
   /**
-   * Generates a single-use password reset token and emails a link to the user.
-   * Always returns the same shape to prevent email enumeration.
+   * Queued so the reply is the same for every request: this only queues the job and returns the fixed message. The lookup,
+   * the token writes and the sends run in `issuePasswordResets`, called by the staff account-mail processor.
    */
   async requestPasswordReset(
     email: string,
     surface: "web" | "mobile" = "mobile",
     tenantId?: string,
   ): Promise<{ message: string }> {
-    const MSG = { message: "If that address is registered you will receive a reset link shortly." };
+    await enqueueAddressRequest(
+      this.accountMailQueue,
+      "password-reset",
+      { email, surface, tenantId },
+      this.logger,
+    );
+    return { message: PASSWORD_RESET_REPLY };
+  }
+
+  /**
+   * Generates a single-use password reset token and emails a link to each matching account. Runs in the background job.
+   */
+  async issuePasswordResets(
+    email: string,
+    surface: "web" | "mobile" = "mobile",
+    tenantId?: string,
+  ): Promise<{ message: string }> {
+    const MSG = { message: PASSWORD_RESET_REPLY };
 
     const lower = email.toLowerCase();
     const select = { id: true, tenantId: true, tenant: { select: { name: true } } } as const;
@@ -793,7 +817,7 @@ export class AuthService {
         .then((sendResult) => {
           if (!sendResult.delivered) {
             this.logger.error(
-              `Password reset email NOT delivered for user ${user.id} (${email}) — ` +
+              `Password reset email NOT delivered for user ${user.id} — ` +
                 `transport=${sendResult.transport} ` +
                 `error=${sendResult.error ?? sendResult.smtpFallbackReason ?? "unknown"}.`,
             );
@@ -801,7 +825,7 @@ export class AuthService {
         })
         .catch((err: Error) => {
           this.logger.error(
-            `Failed to send password reset email for user ${user.id} (${email}): ${err.message}`,
+            `Failed to send password reset email for user ${user.id}: ${err.message}`,
           );
         });
     }

@@ -1,6 +1,7 @@
 import { Module } from "@nestjs/common";
 import { JwtModule } from "@nestjs/jwt";
 import { PassportModule } from "@nestjs/passport";
+import { BullModule } from "@nestjs/bull";
 import { ConfigModule, ConfigService } from "@nestjs/config";
 import { Reflector } from "@nestjs/core";
 import { AppConfig } from "../config/configuration";
@@ -32,6 +33,7 @@ import { BuyerMergeController } from "./buyer-merge.controller";
 import { BuyerAdminMergeController } from "./buyer-admin-merge.controller";
 
 import { BuyerAuthService } from "./buyer-auth.service";
+import { BuyerAccountMailProcessor } from "./buyer-account-mail.processor";
 import { BuyerHandoffService } from "./buyer-handoff.service";
 import { HandoffCodeService } from "../auth/handoff/handoff-code.service";
 import { BuyerService } from "./buyer.service";
@@ -56,6 +58,7 @@ import { BuyerPaymentsController } from "../payment-requests/buyer-payments.cont
 @Module({
   imports: [
     PassportModule,
+    BullModule.registerQueue({ name: "buyer-account-mail" }),
     EmailModule,
     AuthModule,
     TenantModule,
@@ -101,6 +104,7 @@ import { BuyerPaymentsController } from "../payment-requests/buyer-payments.cont
   providers: [
     Reflector,
     BuyerAuthService,
+    BuyerAccountMailProcessor,
     // #2653 in-app sign-in handoff (buyer realm); HandoffCodeService is stateless.
     HandoffCodeService,
     BuyerHandoffService,

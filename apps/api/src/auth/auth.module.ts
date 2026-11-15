@@ -1,6 +1,7 @@
 import { Module, forwardRef } from "@nestjs/common";
 import { JwtModule } from "@nestjs/jwt";
 import { PassportModule } from "@nestjs/passport";
+import { BullModule } from "@nestjs/bull";
 import { ConfigModule, ConfigService } from "@nestjs/config";
 import { AuthController } from "./auth.controller";
 import { AuthService } from "./auth.service";
@@ -18,6 +19,7 @@ import { EntitlementsModule } from "../billing/entitlements.module";
 import { AppConfig } from "../config/configuration";
 import { HandoffCodeService } from "./handoff/handoff-code.service";
 import { StaffHandoffService } from "./handoff/staff-handoff.service";
+import { StaffAccountMailProcessor } from "./staff-account-mail.processor";
 
 @Module({
   imports: [
@@ -25,6 +27,7 @@ import { StaffHandoffService } from "./handoff/staff-handoff.service";
     forwardRef(() => UsersModule),
     EmailModule,
     EntitlementsModule,
+    BullModule.registerQueue({ name: "staff-account-mail" }),
     JwtModule.registerAsync({
       imports: [ConfigModule],
       inject: [ConfigService],
@@ -49,6 +52,7 @@ import { StaffHandoffService } from "./handoff/staff-handoff.service";
     // #2653 in-app sign-in handoff (staff realm). HandoffCodeService is stateless and shared.
     HandoffCodeService,
     StaffHandoffService,
+    StaffAccountMailProcessor,
   ],
   exports: [AuthService, JwtAuthGuard, RolesGuard, GoogleOAuthService, AppleOAuthService],
 })

@@ -1,6 +1,7 @@
 import { Test, TestingModule } from "@nestjs/testing";
 import { ConfigService } from "@nestjs/config";
 import { JwtService } from "@nestjs/jwt";
+import { getQueueToken } from "@nestjs/bull";
 import { BadRequestException, ConflictException } from "@nestjs/common";
 import { TenantsService } from "./tenants.service";
 import { PrismaService } from "../prisma/prisma.service";
@@ -30,6 +31,7 @@ describe("TenantsService", () => {
   let service: TenantsService;
   let prisma: ReturnType<typeof createMockPrisma>;
   let email: { send: jest.Mock };
+  let queue: { add: jest.Mock };
   let ownerAlerts: { verificationMailFailed: jest.Mock };
 
   const REGISTER_DTO = {
@@ -70,6 +72,7 @@ describe("TenantsService", () => {
     );
 
     email = { send: jest.fn() };
+    queue = { add: jest.fn().mockResolvedValue({}) };
     ownerAlerts = { verificationMailFailed: jest.fn().mockResolvedValue(undefined) };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -79,6 +82,7 @@ describe("TenantsService", () => {
         { provide: EncryptionService, useValue: {} },
         { provide: StorageService, useValue: {} },
         { provide: EmailService, useValue: email },
+        { provide: getQueueToken("signup-mail"), useValue: queue },
         { provide: OwnerAlertService, useValue: ownerAlerts },
         {
           provide: ConfigService,
@@ -315,7 +319,57 @@ describe("TenantsService", () => {
     });
   });
 
-  describe("resendVerification", () => {
+  describe("resendVerification (queued so the reply is the same for every request)", () => {
+    const PENDING = {
+      id: "user-1",
+      email: "owner@acme.example",
+      username: "acme_admin",
+      status: "INACTIVE",
+      role: "TENANT_ADMIN",
+      lastLoginAt: null,
+      deletedAt: null,
+      tenant: { id: "tenant-1", name: "Acme Distribution", slug: "acme-distribution" },
+    };
+
+    it("R9-3 a pending sign-up: one resend-verification job, no database call, no email sent", async () => {
+      (prisma.user.findFirst as jest.Mock).mockResolvedValue(PENDING);
+      (prisma.user.findFirst as jest.Mock).mockClear();
+
+      const sent = await service.resendVerification("owner@acme.example");
+
+      expect(sent).toBe(true);
+      expect(queue.add).toHaveBeenCalledTimes(1);
+      expect(queue.add.mock.calls[0]![0]).toBe("resend-verification");
+      expect(queue.add.mock.calls[0]![2]).toEqual({
+        attempts: 1,
+        removeOnComplete: true,
+        removeOnFail: true,
+      });
+      for (const fn of [prisma.user.findFirst, prisma.user.findUnique, prisma.$transaction]) {
+        expect(fn).not.toHaveBeenCalled();
+      }
+      expect(email.send).not.toHaveBeenCalled();
+    });
+
+    it("R9-5 the job data holds exactly the request's email and no token-shaped field", async () => {
+      await service.resendVerification("Owner@Acme.example");
+
+      expect(queue.add.mock.calls[0]![1]).toEqual({ email: "Owner@Acme.example" });
+    });
+
+    it("R9-4 a queue error still returns true, with one log line and no address", async () => {
+      queue.add.mockRejectedValue(new Error("redis down for owner@acme.example"));
+      const errorSpy = jest.spyOn((service as any).logger, "error");
+
+      const sent = await service.resendVerification("owner@acme.example");
+
+      expect(sent).toBe(true);
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+      expect(String(errorSpy.mock.calls[0]![0])).not.toContain("owner@acme.example");
+    });
+  });
+
+  describe("sendVerificationAgain", () => {
     const PENDING_USER = {
       id: "user-1",
       email: "owner@acme.example",
@@ -339,7 +393,7 @@ describe("TenantsService", () => {
       (prisma.user.findFirst as jest.Mock).mockResolvedValue(PENDING_USER);
       email.send.mockResolvedValue({ delivered: true, transport: "resend" });
 
-      const sent = await service.resendVerification("owner@acme.example");
+      const sent = await service.sendVerificationAgain("owner@acme.example");
 
       expect(sent).toBe(true);
       expect(email.send).toHaveBeenCalledWith(
@@ -356,7 +410,7 @@ describe("TenantsService", () => {
       (prisma.user.findFirst as jest.Mock).mockResolvedValue(PENDING_USER);
       email.send.mockResolvedValue({ delivered: true, transport: "resend" });
 
-      await service.resendVerification("owner@acme.example");
+      await service.sendVerificationAgain("owner@acme.example");
 
       const html = (email.send.mock.calls[0][0] as { html: string }).html;
       const text = html.replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
@@ -373,7 +427,7 @@ describe("TenantsService", () => {
 
     it("returns false without calling email.send for a non-existent/already-verified address (enumeration-safe)", async () => {
       (prisma.user.findFirst as jest.Mock).mockResolvedValue(null);
-      const sent = await service.resendVerification("nobody@nowhere.example");
+      const sent = await service.sendVerificationAgain("nobody@nowhere.example");
       expect(sent).toBe(false);
       expect(email.send).not.toHaveBeenCalled();
     });
@@ -383,7 +437,7 @@ describe("TenantsService", () => {
       email.send.mockResolvedValue({ delivered: false, transport: "none", error: "no transport" });
       const loggerErrorSpy = jest.spyOn((service as any).logger, "error");
 
-      const sent = await service.resendVerification("owner@acme.example");
+      const sent = await service.sendVerificationAgain("owner@acme.example");
 
       expect(sent).toBe(false);
       expect(loggerErrorSpy).toHaveBeenCalledWith(expect.stringContaining("NOT delivered"));

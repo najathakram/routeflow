@@ -6,9 +6,13 @@ import {
   ForbiddenException,
   Injectable,
   Logger,
+  Optional,
   UnauthorizedException,
 } from "@nestjs/common";
 import { JwtService } from "@nestjs/jwt";
+import { InjectQueue } from "@nestjs/bull";
+import type { Queue } from "bull";
+import { enqueueAddressRequest } from "../common/address-request-queue";
 import { ConfigService } from "@nestjs/config";
 import * as bcrypt from "bcrypt";
 import * as crypto from "crypto";
@@ -44,6 +48,8 @@ export class BuyerAuthService {
     private readonly configService: ConfigService<AppConfig>,
     private readonly emailService: EmailService,
     private readonly appleOAuth: AppleOAuthService,
+    // Optional so a positional construction in a script or spec still compiles; the module always registers it.
+    @Optional() @InjectQueue("buyer-account-mail") private readonly accountMailQueue?: Queue,
   ) {}
 
   // ─── Register ─────────────────────────────────────────────────────────────────
@@ -567,10 +573,16 @@ export class BuyerAuthService {
   // ─── Password reset (mirrors auth.service.ts RF-018) ──────────────────────────
 
   /**
-   * Generates a single-use password reset token and emails a link to the buyer.
-   * Always returns the same shape to prevent email enumeration.
+   * Queued so the reply is the same for every request: this only queues the job and returns the fixed message. The lookup,
+   * the token write and the send run in `issuePasswordReset`, called by the buyer account-mail processor.
    */
   async requestPasswordReset(email: string): Promise<{ message: string }> {
+    await enqueueAddressRequest(this.accountMailQueue, "password-reset", { email }, this.logger);
+    return { message: "If that address is registered you will receive a reset link shortly." };
+  }
+
+  /** Generates a single-use password reset token and emails a link to the buyer. Runs in the background job. */
+  async issuePasswordReset(email: string): Promise<{ message: string }> {
     const MSG = { message: "If that address is registered you will receive a reset link shortly." };
 
     const account = await this.prisma.buyerAccount.findUnique({
@@ -626,7 +638,7 @@ export class BuyerAuthService {
       .then((sendResult) => {
         if (!sendResult.delivered) {
           this.logger.error(
-            `Password reset email NOT delivered for buyer ${account.id} (${account.email}) — ` +
+            `Password reset email NOT delivered for buyer ${account.id} — ` +
               `transport=${sendResult.transport} ` +
               `error=${sendResult.error ?? sendResult.smtpFallbackReason ?? "unknown"}.`,
           );
@@ -634,7 +646,7 @@ export class BuyerAuthService {
       })
       .catch((err: Error) => {
         this.logger.error(
-          `Failed to send password reset email for buyer ${account.id} (${account.email}): ${err.message}`,
+          `Failed to send password reset email for buyer ${account.id}: ${err.message}`,
         );
       });
 

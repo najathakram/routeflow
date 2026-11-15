@@ -11,6 +11,9 @@ import {
 import * as bcrypt from "bcrypt";
 import { ConfigService } from "@nestjs/config";
 import { JwtService } from "@nestjs/jwt";
+import { InjectQueue } from "@nestjs/bull";
+import type { Queue } from "bull";
+import { enqueueAddressRequest } from "../common/address-request-queue";
 import {
   DERIVED_JWT_AUDIENCES,
   DERIVED_JWT_LABELS,
@@ -87,6 +90,8 @@ export class TenantsService {
     private readonly config: ConfigService,
     private readonly jwt: JwtService,
     @Optional() private readonly ownerAlerts?: OwnerAlertService,
+    // Optional so a positional construction in a script or spec still compiles; the module always registers it.
+    @Optional() @InjectQueue("signup-mail") private readonly signupMailQueue?: Queue,
   ) {
     // Fails the boot on a missing or short secret (see derived-jwt-key.ts).
     this.emailVerifyKey = derivedJwtKey(
@@ -296,6 +301,18 @@ export class TenantsService {
    * is sent one; every other case returns the same silent false.
    */
   async resendVerification(email: string): Promise<boolean> {
+    // Queued so the reply is the same for every request: the lookup, the link and the send run in `sendVerificationAgain`.
+    await enqueueAddressRequest(
+      this.signupMailQueue,
+      "resend-verification",
+      { email },
+      this.logger,
+    );
+    return true;
+  }
+
+  /** The body of the resend: runs in the background job. Returns whether a send was attempted and delivered. */
+  async sendVerificationAgain(email: string): Promise<boolean> {
     const user = await this.prisma.user.findFirst({
       where: {
         email: email.toLowerCase().trim(),
@@ -355,7 +372,7 @@ export class TenantsService {
       if (!sendResult.delivered) {
         this.logger.error(
           `Resend-verification email NOT delivered for tenant "${user.tenant.slug}" ` +
-            `(user ${user.id}, ${user.email}) — transport=${sendResult.transport} ` +
+            `(user ${user.id}) — transport=${sendResult.transport} ` +
             `error=${sendResult.error ?? sendResult.smtpFallbackReason ?? "unknown"}.`,
         );
       }
@@ -363,7 +380,7 @@ export class TenantsService {
     } catch (err: any) {
       this.logger.error(
         `Failed to resend verification email for tenant "${user.tenant.slug}" ` +
-          `(user ${user.id}, ${user.email}): ${err?.message ?? err}`,
+          `(user ${user.id}): ${err?.message ?? err}`,
       );
       return false;
     }
