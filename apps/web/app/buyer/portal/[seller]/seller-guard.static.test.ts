@@ -38,6 +38,18 @@ describe("seller pages do not redirect on their own (R11-7)", () => {
     expect(text).toMatch(/handleSwitchSeller = \(\) => \{[^}]*router\.push\("\/buyer\/portal"\)/);
   });
 
+  it("only layout.tsx replaces to the sellers list, once, with the not-linked notice", () => {
+    const REPLACE_TO_LIST = /router\.replace\(\s*[^)]*["'`]\/buyer\/portal(\?[^"'`]*)?["'`]/g;
+    const hits: Array<{ file: string; count: number }> = [];
+    for (const f of files) {
+      const count = (fs.readFileSync(f, "utf8").match(REPLACE_TO_LIST) ?? []).length;
+      if (count > 0) hits.push({ file: path.relative(__dirname, f).replace(/\\/g, "/"), count });
+    }
+    expect(hits).toEqual([{ file: "layout.tsx", count: 1 }]);
+    const layout = fs.readFileSync(path.join(__dirname, "layout.tsx"), "utf8");
+    expect(layout).toContain("/buyer/portal?notice=seller-not-linked");
+  });
+
   it("has a layout that holds the one guard", () => {
     expect(fs.existsSync(path.join(__dirname, "layout.tsx"))).toBe(true);
   });

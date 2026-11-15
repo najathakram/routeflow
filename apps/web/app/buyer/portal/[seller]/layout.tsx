@@ -26,16 +26,17 @@ export default function SellerLayout({ children }: { children: React.ReactNode }
 
   const goToHub = route.kind === "hub";
   React.useEffect(() => {
-    if (goToHub) router.replace("/buyer/portal");
-  }, [goToHub, router]);
+    if (goToHub) {
+      router.replace(
+        sellersStatus === "ready" ? "/buyer/portal?notice=seller-not-linked" : "/buyer/portal",
+      );
+    }
+  }, [goToHub, sellersStatus, router]);
 
   if (route.kind === "render") return <>{children}</>;
 
   return (
-    <div
-      data-testid="seller-route-spinner"
-      className="flex min-h-screen items-center justify-center bg-surface-raised"
-    >
+    <div data-testid="seller-route-spinner" className="flex items-center justify-center py-16">
       <Loader2 className="h-8 w-8 animate-spin text-buyer-500" />
     </div>
   );

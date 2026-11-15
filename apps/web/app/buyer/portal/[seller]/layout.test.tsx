@@ -145,9 +145,12 @@ describe("[seller] layout", () => {
     (getBuyerSellers as jest.Mock).mockResolvedValue(list);
     renderLayout();
 
-    await waitFor(() => expect(replace).toHaveBeenCalledWith("/buyer/portal"), {
-      timeout: 15_000,
-    });
+    await waitFor(
+      () => expect(replace).toHaveBeenCalledWith("/buyer/portal?notice=seller-not-linked"),
+      {
+        timeout: 15_000,
+      },
+    );
     expect(replace).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId("child")).not.toBeInTheDocument();
     expect(mounted).toEqual([]);
@@ -162,6 +165,16 @@ describe("[seller] layout", () => {
       timeout: 15_000,
     });
     expect(screen.queryByTestId("child")).not.toBeInTheDocument();
+  });
+
+  it("the waiting spinner does not use a full-screen wrapper", async () => {
+    holdSellers();
+    renderLayout();
+    const spinner = await screen.findByTestId("seller-route-spinner", undefined, {
+      timeout: 15_000,
+    });
+    expect(spinner.className).not.toContain("min-h-screen");
+    expect(spinner.className).toContain("py-16");
   });
 
   it("R11-6: a child that fires a query on mount never mounts before the stored seller equals the URL slug", async () => {
