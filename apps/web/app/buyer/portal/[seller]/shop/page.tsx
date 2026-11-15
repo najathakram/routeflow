@@ -43,6 +43,7 @@ import { CategoryRail, type RailSelection } from "./_components/CategoryRail";
 import { showsDealsChip } from "./_components/deals-chip";
 import { RunningLowStrip } from "./_components/RunningLowStrip";
 import { ShopSearch } from "./_components/ShopSearch";
+import { GRID_CLASS_BY_DENSITY, type ShopDensity } from "./_components/density";
 import { deriveTilePrice } from "./_components/tile-pricing";
 import { SellerUnavailableLine } from "@/components/SellerUnavailableLine";
 
@@ -51,18 +52,10 @@ import { SellerUnavailableLine } from "@/components/SellerUnavailableLine";
 // original hardcoded grid ("lg" preserves that original size). ProductTile
 // imports this type to type its `size` prop.
 
-export type ShopDensity = "sm" | "md" | "lg";
+export type { ShopDensity };
 
 const DENSITY_STORAGE_KEY = "rf:buyer:shop:density";
 const VIEW_STORAGE_KEY = "rf:buyer:shop:view";
-
-// Static full class strings only — Tailwind's scanner cannot see interpolated
-// class names, so this map is looked up by key, never built from a template.
-const GRID_CLASS_BY_DENSITY: Record<ShopDensity, string> = {
-  lg: "grid grid-cols-2 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4",
-  md: "grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5",
-  sm: "grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7",
-};
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
