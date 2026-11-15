@@ -48,11 +48,7 @@ import { deriveTilePrice } from "./_components/tile-pricing";
 import { SellerUnavailableLine } from "@/components/SellerUnavailableLine";
 
 // ─── Grid density ─────────────────────────────────────────────────────────────
-// Persisted density control — default "md" is one notch denser than the
-// original hardcoded grid ("lg" preserves that original size). ProductTile
-// imports this type to type its `size` prop.
-
-export type { ShopDensity };
+// Persisted density control; the type and the grid classes live in _components/density.ts.
 
 const DENSITY_STORAGE_KEY = "rf:buyer:shop:density";
 const VIEW_STORAGE_KEY = "rf:buyer:shop:view";

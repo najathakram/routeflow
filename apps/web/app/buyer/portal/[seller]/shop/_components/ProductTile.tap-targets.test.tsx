@@ -182,7 +182,7 @@ describe("ProductTile tap targets and Notify me", () => {
 describe("ProductTile phone layout (UX guide improvement 8)", () => {
   const has = (el: HTMLElement, cls: string) => el.className.split(/\s+/).includes(cls);
 
-  it.each([undefined, "sm" as const, "md" as const])(
+  it.each([undefined, "sm" as const, "md" as const, "lg" as const])(
     "below 420px the price and the Add button sit on separate rows, never side by side (density %s)",
     (size) => {
       setup(product(), size);
@@ -193,6 +193,31 @@ describe("ProductTile phone layout (UX guide improvement 8)", () => {
       expect(has(add, "min-h-11")).toBe(true); // tap target kept
     },
   );
+
+  it("with the item in the cart the row still stacks below 420px and wraps", () => {
+    render(
+      <ToastProvider>
+        <ProductTile
+          product={product()}
+          sellerSlug="acme"
+          cartItem={{ productId: "p1", qty: 3 } as never}
+          promoRules={[]}
+          onAdd={jest.fn()}
+          onUpdateQty={jest.fn()}
+          onToggleFavorite={jest.fn()}
+          onToggleStockAlert={jest.fn()}
+          isFavorite={false}
+        />
+      </ToastProvider>,
+    );
+    const root = screen
+      .getByRole("button", { name: "Increase Widget" })
+      .closest("[data-qty-stepper]");
+    const row = (root as HTMLElement).parentElement as HTMLElement;
+    expect(has(row, "flex-col")).toBe(true);
+    expect(has(row, "min-[420px]:flex-row")).toBe(true);
+    expect(has(row, "flex-wrap")).toBe(true);
+  });
 
   it("Notify me stacks the same way", () => {
     setup(product({ inStock: false, stockStatus: "OUT_OF_STOCK" }));
