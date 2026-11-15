@@ -33,6 +33,7 @@ import { BuyerMergeController } from "./buyer-merge.controller";
 import { BuyerAdminMergeController } from "./buyer-admin-merge.controller";
 
 import { BuyerAuthService } from "./buyer-auth.service";
+import { BUYER_ACCOUNT_MAIL_QUEUE } from "../common/address-request-queue";
 import { BuyerAccountMailProcessor } from "./buyer-account-mail.processor";
 import { BuyerHandoffService } from "./buyer-handoff.service";
 import { HandoffCodeService } from "../auth/handoff/handoff-code.service";
@@ -58,7 +59,7 @@ import { BuyerPaymentsController } from "../payment-requests/buyer-payments.cont
 @Module({
   imports: [
     PassportModule,
-    BullModule.registerQueue({ name: "buyer-account-mail" }),
+    BullModule.registerQueue({ name: BUYER_ACCOUNT_MAIL_QUEUE }),
     EmailModule,
     AuthModule,
     TenantModule,

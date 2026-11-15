@@ -351,6 +351,37 @@ describe("TenantsService", () => {
       expect(email.send).not.toHaveBeenCalled();
     });
 
+    it("R9-3 an unknown address: one resend-verification job, no database call, returns true", async () => {
+      (prisma.user.findFirst as jest.Mock).mockResolvedValue(null);
+      (prisma.user.findFirst as jest.Mock).mockClear();
+
+      const sent = await service.resendVerification("nobody@nowhere.example");
+
+      expect(sent).toBe(true);
+      expect(queue.add).toHaveBeenCalledTimes(1);
+      expect(queue.add.mock.calls[0]![0]).toBe("resend-verification");
+      for (const fn of [prisma.user.findFirst, prisma.user.findUnique, prisma.$transaction]) {
+        expect(fn).not.toHaveBeenCalled();
+      }
+      expect(email.send).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["an object", { $ne: "" }],
+      ["a 5,000-character string", "a".repeat(5000)],
+    ])(
+      "queues one job whose email is a short string when the body holds %s",
+      async (_label, value) => {
+        const sent = await service.resendVerification(value as unknown as string);
+
+        expect(sent).toBe(true);
+        expect(queue.add).toHaveBeenCalledTimes(1);
+        const queued = (queue.add.mock.calls[0]![1] as { email: unknown }).email;
+        expect(typeof queued).toBe("string");
+        expect((queued as string).length).toBeLessThanOrEqual(320);
+      },
+    );
+
     it("R9-5 the job data holds exactly the request's email and no token-shaped field", async () => {
       await service.resendVerification("Owner@Acme.example");
 

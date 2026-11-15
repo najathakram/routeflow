@@ -37,7 +37,11 @@ import { hasForeignAudience, STAFF_ACCESS_AUDIENCE, STAFF_REFRESH_AUDIENCE } fro
 import { revokeUserEmailChanges, revokeUserLinkTokens } from "./link-token-revocation";
 import { hashEmailChangeToken } from "../users/email-change";
 import { API_ERROR_CODES } from "../common/api-error-codes";
-import { enqueueAddressRequest } from "../common/address-request-queue";
+import {
+  enqueueAddressRequest,
+  PASSWORD_RESET_JOB,
+  STAFF_ACCOUNT_MAIL_QUEUE,
+} from "../common/address-request-queue";
 
 export interface DeviceInfo {
   userAgent?: string;
@@ -79,7 +83,7 @@ export class AuthService {
     private readonly entitlements: EntitlementsService,
     @Optional() private readonly ownerAlerts?: OwnerAlertService,
     // Optional so a positional construction in a script or spec still compiles; the module always registers it.
-    @Optional() @InjectQueue("staff-account-mail") private readonly accountMailQueue?: Queue,
+    @Optional() @InjectQueue(STAFF_ACCOUNT_MAIL_QUEUE) private readonly accountMailQueue?: Queue,
   ) {
     // Fails the boot on a missing or short secret (see derived-jwt-key.ts).
     this.emailVerifyKey = derivedJwtKey(
@@ -718,7 +722,7 @@ export class AuthService {
   ): Promise<{ message: string }> {
     await enqueueAddressRequest(
       this.accountMailQueue,
-      "password-reset",
+      PASSWORD_RESET_JOB,
       { email, surface, tenantId },
       this.logger,
     );
@@ -789,15 +793,7 @@ export class AuthService {
     void surface;
     const base = urls.web;
 
-    // Phase 2: one send per account. B212-class fix: this used to be fire-and-forget with the result
-    // discarded (`.catch(() => {})`) — a real delivery failure had zero trace
-    // anywhere but "user says they never got the email". Still fire-and-forget
-    // (NOT awaited): the response text is the SAME fixed, enumeration-safe
-    // message regardless of delivery outcome, and awaiting the send here would
-    // make a registered address cost an extra SMTP/Resend round-trip that an
-    // unknown address never pays for — a timing oracle on the one endpoint
-    // whose whole contract is enumeration safety (review finding on PR #778).
-    // The attempt is logged, just never blocks the response.
+    // Phase 2: one send per account. The send is not awaited; a failed send is logged below.
     for (const { user, rawToken } of issued) {
       const resetUrl = `${base}/reset-password?token=${rawToken}`;
       const resetMail = passwordResetMessage({

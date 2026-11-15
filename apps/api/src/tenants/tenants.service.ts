@@ -13,7 +13,11 @@ import { ConfigService } from "@nestjs/config";
 import { JwtService } from "@nestjs/jwt";
 import { InjectQueue } from "@nestjs/bull";
 import type { Queue } from "bull";
-import { enqueueAddressRequest } from "../common/address-request-queue";
+import {
+  enqueueAddressRequest,
+  RESEND_VERIFICATION_JOB,
+  SIGNUP_MAIL_QUEUE,
+} from "../common/address-request-queue";
 import {
   DERIVED_JWT_AUDIENCES,
   DERIVED_JWT_LABELS,
@@ -91,7 +95,7 @@ export class TenantsService {
     private readonly jwt: JwtService,
     @Optional() private readonly ownerAlerts?: OwnerAlertService,
     // Optional so a positional construction in a script or spec still compiles; the module always registers it.
-    @Optional() @InjectQueue("signup-mail") private readonly signupMailQueue?: Queue,
+    @Optional() @InjectQueue(SIGNUP_MAIL_QUEUE) private readonly signupMailQueue?: Queue,
   ) {
     // Fails the boot on a missing or short secret (see derived-jwt-key.ts).
     this.emailVerifyKey = derivedJwtKey(
@@ -289,29 +293,24 @@ export class TenantsService {
   }
 
   /**
-   * Resend a verification email to an INACTIVE user. The HTTP response stays a
-   * fixed, enumeration-safe message regardless of outcome (never reveals whether
-   * the address is registered), but the ATTEMPT is no longer silent: a real
-   * delivery failure for a real account is logged here so it's diagnosable
-   * server-side instead of only ever manifesting as "user says they never got
-   * the email". Returns whether a send was attempted and delivered, for callers
-   * that want to log/test — never expose this boolean to the client.
-   *
-   * Only an account eligible for the verification link (verification-link-eligibility.ts)
-   * is sent one; every other case returns the same silent false.
+   * Queues the request and returns true. The lookup, the link and the send run in `sendVerificationAgain`. Only a
+   * string is queued (anything else becomes an empty one), cut to 320 characters.
    */
   async resendVerification(email: string): Promise<boolean> {
-    // Queued so the reply is the same for every request: the lookup, the link and the send run in `sendVerificationAgain`.
+    const address = typeof email === "string" ? email.slice(0, 320) : "";
     await enqueueAddressRequest(
       this.signupMailQueue,
-      "resend-verification",
-      { email },
+      RESEND_VERIFICATION_JOB,
+      { email: address },
       this.logger,
     );
     return true;
   }
 
-  /** The body of the resend: runs in the background job. Returns whether a send was attempted and delivered. */
+  /**
+   * Sends a new verification link to an INACTIVE account, when it is eligible for one (verification-link-eligibility.ts).
+   * Runs in the background job. Returns whether a send was attempted and delivered; a failed send is logged.
+   */
   async sendVerificationAgain(email: string): Promise<boolean> {
     const user = await this.prisma.user.findFirst({
       where: {

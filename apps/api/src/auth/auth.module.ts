@@ -19,6 +19,7 @@ import { EntitlementsModule } from "../billing/entitlements.module";
 import { AppConfig } from "../config/configuration";
 import { HandoffCodeService } from "./handoff/handoff-code.service";
 import { StaffHandoffService } from "./handoff/staff-handoff.service";
+import { STAFF_ACCOUNT_MAIL_QUEUE } from "../common/address-request-queue";
 import { StaffAccountMailProcessor } from "./staff-account-mail.processor";
 
 @Module({
@@ -27,7 +28,7 @@ import { StaffAccountMailProcessor } from "./staff-account-mail.processor";
     forwardRef(() => UsersModule),
     EmailModule,
     EntitlementsModule,
-    BullModule.registerQueue({ name: "staff-account-mail" }),
+    BullModule.registerQueue({ name: STAFF_ACCOUNT_MAIL_QUEUE }),
     JwtModule.registerAsync({
       imports: [ConfigModule],
       inject: [ConfigService],

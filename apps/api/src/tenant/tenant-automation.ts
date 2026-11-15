@@ -157,6 +157,15 @@ export const TENANT_JOBS: Readonly<Record<string, TenantJobSpec>> = {
   },
 
   // ── PLATFORM / BILLING: governed by SA-775 / SA-733, not this predicate ─────────────────────────────────────
+  "staff-account-mail.password-reset": PLATFORM(
+    "sends a password-reset email for one account; changes no business record, whatever the workspace status",
+  ),
+  "buyer-account-mail.password-reset": PLATFORM(
+    "sends a password-reset email for one portal account; changes no business record, whatever the workspace status",
+  ),
+  "signup-mail.resend-verification": PLATFORM(
+    "sends the sign-up link again for a pending workspace; changes no business record",
+  ),
   "billing-cron.expireTrials": PLATFORM("billing lifecycle: sets tenant status itself"),
   "billing-cron.expireGrace": PLATFORM("billing lifecycle"),
   "billing-cron.applyScheduledDowngrades": PLATFORM("billing lifecycle"),

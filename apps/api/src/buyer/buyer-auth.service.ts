@@ -12,7 +12,11 @@ import {
 import { JwtService } from "@nestjs/jwt";
 import { InjectQueue } from "@nestjs/bull";
 import type { Queue } from "bull";
-import { enqueueAddressRequest } from "../common/address-request-queue";
+import {
+  BUYER_ACCOUNT_MAIL_QUEUE,
+  enqueueAddressRequest,
+  PASSWORD_RESET_JOB,
+} from "../common/address-request-queue";
 import { ConfigService } from "@nestjs/config";
 import * as bcrypt from "bcrypt";
 import * as crypto from "crypto";
@@ -49,7 +53,7 @@ export class BuyerAuthService {
     private readonly emailService: EmailService,
     private readonly appleOAuth: AppleOAuthService,
     // Optional so a positional construction in a script or spec still compiles; the module always registers it.
-    @Optional() @InjectQueue("buyer-account-mail") private readonly accountMailQueue?: Queue,
+    @Optional() @InjectQueue(BUYER_ACCOUNT_MAIL_QUEUE) private readonly accountMailQueue?: Queue,
   ) {}
 
   // ─── Register ─────────────────────────────────────────────────────────────────
@@ -577,7 +581,7 @@ export class BuyerAuthService {
    * the token write and the send run in `issuePasswordReset`, called by the buyer account-mail processor.
    */
   async requestPasswordReset(email: string): Promise<{ message: string }> {
-    await enqueueAddressRequest(this.accountMailQueue, "password-reset", { email }, this.logger);
+    await enqueueAddressRequest(this.accountMailQueue, PASSWORD_RESET_JOB, { email }, this.logger);
     return { message: "If that address is registered you will receive a reset link shortly." };
   }
 
@@ -609,14 +613,7 @@ export class BuyerAuthService {
     const urls = this.configService.get<AppConfig["urls"]>("urls")!;
     const resetUrl = `${urls.web}/buyer/reset-password?token=${rawToken}`;
 
-    // B212-class fix: a real delivery failure for a real buyer used to leave
-    // zero trace anywhere. Still fire-and-forget (NOT awaited): the response
-    // text is the SAME fixed, enumeration-safe message regardless of delivery
-    // outcome, and awaiting the send here would make a registered address
-    // cost an extra SMTP/Resend round-trip that an unknown address never pays
-    // for — a timing oracle on the one endpoint whose whole contract is
-    // enumeration safety (review finding on PR #778). The attempt is logged,
-    // just never blocks the response.
+    // The send is not awaited; a failed send is logged below.
     this.emailService
       .send({
         // a buyer account is global: it belongs to no business.
