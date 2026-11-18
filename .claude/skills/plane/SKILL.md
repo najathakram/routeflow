@@ -56,7 +56,7 @@ exits 2 (it must write).
   unknown fails validation, 0 writes
 
 Shared client: `plane-client.mjs` (`createClient`) — every script above imports it; never a
-second HTTP client or a direct `fetch` to Plane.
+second HTTP client or a direct `fetch` to Plane. `plane-bridge.mjs` exits: `references/bridge.md`.
 
 ## Write budgets
 
@@ -89,7 +89,7 @@ relation, archive: all go through `plane:apply`, never a live MCP update.
 
 - **Runs ledger** `local-assets/plane/runs.jsonl` (gitignored, `machineRoot()`-anchored) — one
   JSON line per tool run (sync/intake/triage/apply/doctor/retro): counters, exit, error class;
-  never a key or uuid. A legacy pre-fix file migrates forward on first use. Self-tests use
+  never a key or uuid. Self-tests use
   `PLANE_MACHINE_ROOT` (gated on `PLANE_SYNC_SELF_TEST=1`) to point `machineRoot()` at a temp
   dir — never assert on the real shared file (L-116).
 - **`plane-doctor.mjs`** `[--offline] [--json]` — PASS/FAIL/WARN per check, exit 1 on FAIL. Run
