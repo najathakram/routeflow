@@ -1215,9 +1215,9 @@ export default function RouteRunDetailPage() {
       )}
 
       {/* Main split layout */}
-      <div className="flex flex-1 overflow-hidden">
+      <div className="flex flex-1 flex-col overflow-y-auto md:flex-row md:overflow-hidden">
         {/* ── Left: Stop list (40%) ── */}
-        <div className="flex w-[40%] shrink-0 flex-col overflow-hidden border-r border-surface-border">
+        <div className="flex w-full shrink-0 flex-col overflow-hidden border-b border-surface-border md:w-[40%] md:border-b-0 md:border-r">
           <div className="shrink-0 border-b border-surface-border bg-surface-raised px-4 py-2.5">
             <p className="text-xs font-semibold uppercase tracking-wider text-navy/70">
               Stops ({total})
@@ -1255,7 +1255,7 @@ export default function RouteRunDetailPage() {
         </div>
 
         {/* ── Right: Route planning + Map (60%) ── */}
-        <div className="flex flex-1 flex-col overflow-hidden">
+        <div className="flex shrink-0 flex-col md:flex-1 md:overflow-hidden">
           <div className="shrink-0 border-b border-surface-border bg-white">
             <button
               type="button"
@@ -1352,11 +1352,13 @@ export default function RouteRunDetailPage() {
               </div>
             )}
           </div>
-          <RouteMap
-            stops={stops}
-            plannedPolyline={route?.plannedPolyline}
-            variantOverlays={mapVariantOverlays}
-          />
+          <div className="h-72 shrink-0 md:contents">
+            <RouteMap
+              stops={stops}
+              plannedPolyline={route?.plannedPolyline}
+              variantOverlays={mapVariantOverlays}
+            />
+          </div>
         </div>
       </div>
     </div>
