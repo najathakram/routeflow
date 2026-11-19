@@ -2465,9 +2465,37 @@ function FinanceReportsContent() {
 
   return (
     <ToastContext.Provider value={{ toast }}>
-      <div className="flex h-full">
-        {/* Left: Report catalog */}
-        <div className="w-72 shrink-0 overflow-y-auto border-r border-surface-border bg-white">
+      <div data-testid="reports-layout" className="flex h-full flex-col md:flex-row">
+        {/* Below md: a native picker replaces the rail (same selectReport as the rail buttons) */}
+        <div
+          data-testid="reports-picker"
+          className="shrink-0 border-b border-surface-border bg-white px-4 py-3 md:hidden"
+        >
+          <label htmlFor="report-picker" className="mb-1 block text-xs font-medium text-navy/70">
+            Report
+          </label>
+          <select
+            id="report-picker"
+            value={activeReport}
+            onChange={(e) => selectReport(e.target.value)}
+            className="h-11 w-full rounded border border-surface-border bg-white px-3 text-sm text-navy"
+          >
+            {reportGroups.map((group) => (
+              <optgroup key={group.id} label={group.label}>
+                {group.reports.map((report) => (
+                  <option key={report.id} value={report.id}>
+                    {report.label}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+        </div>
+        {/* Left: Report catalog (md and up) */}
+        <div
+          data-testid="reports-rail"
+          className="hidden w-72 shrink-0 overflow-y-auto border-r border-surface-border bg-white md:block"
+        >
           <div className="border-b border-surface-border px-4 py-4">
             <h2 className="text-sm font-semibold text-navy">All reports</h2>
           </div>
@@ -2512,7 +2540,7 @@ function FinanceReportsContent() {
         {/* Right: Report viewer */}
         <div className="flex-1 overflow-y-auto">
           {false ? null : (
-            <div className="p-6 space-y-5">
+            <div className="space-y-5 p-4 md:p-6">
               {/* Report header */}
               <div className="flex items-start justify-between gap-4">
                 <div>
