@@ -1064,8 +1064,8 @@ export default function RouteRunDetailPage() {
       </Modal>
 
       {/* Top bar */}
-      <div className="shrink-0 border-b border-surface-border bg-white px-6 py-4">
-        <div className="flex items-center gap-4">
+      <div className="shrink-0 border-b border-surface-border bg-white px-4 py-4 md:px-6">
+        <div className="flex flex-wrap items-center gap-4 md:flex-nowrap">
           <Link
             href="/routes"
             className="flex items-center gap-1.5 text-sm text-navy/70 hover:text-navy transition-colors"
@@ -1073,8 +1073,8 @@ export default function RouteRunDetailPage() {
             <ArrowLeft className="h-4 w-4" />
             Routes
           </Link>
-          <div className="h-4 w-px bg-surface-border" />
-          <div className="flex flex-1 flex-wrap items-center gap-3">
+          <div className="hidden h-4 w-px bg-surface-border md:block" />
+          <div className="flex w-full flex-wrap items-center gap-3 md:w-auto md:flex-1">
             <h1 className="text-lg font-bold text-navy">{run.route?.name ?? "Route"}</h1>
             <Badge
               status={
@@ -1100,7 +1100,7 @@ export default function RouteRunDetailPage() {
             </span>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
             {/* Edit — SCHEDULED only */}
             {canEdit && (
               <Button variant="secondary" size="sm" onClick={() => setShowEditModal(true)}>

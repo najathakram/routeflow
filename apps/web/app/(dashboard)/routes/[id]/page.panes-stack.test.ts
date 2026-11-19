@@ -47,3 +47,24 @@ describe("dispatch: panes stack below md, stops first", () => {
     expect(dispatch).toMatch(/className="flex-1 bg-surface-raised p-6 md:overflow-y-auto"/);
   });
 });
+
+describe("run detail top bar wraps below md (A54)", () => {
+  it("the bar pads 16 px on a phone and 24 px from md", () => {
+    expect(run).toMatch(
+      /className="shrink-0 border-b border-surface-border bg-white px-4 py-4 md:px-6"/,
+    );
+  });
+
+  it("the row wraps below md and stays one row from md", () => {
+    expect(run).toMatch(/className="flex flex-wrap items-center gap-4 md:flex-nowrap"/);
+    expect(run).not.toContain(
+      '<div className="flex items-center gap-4">\n          <Link\n            href="/routes"',
+    );
+  });
+
+  it("the title block takes its own line below md, and the divider and actions wrap", () => {
+    expect(run).toMatch(/className="hidden h-4 w-px bg-surface-border md:block"/);
+    expect(run).toMatch(/className="flex w-full flex-wrap items-center gap-3 md:w-auto md:flex-1"/);
+    expect(run).toMatch(/className="flex shrink-0 flex-wrap items-center gap-2"/);
+  });
+});
