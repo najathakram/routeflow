@@ -428,16 +428,31 @@ describe("BookkeepingService", () => {
     );
 
     it("no payment path resolves or freezes issue display units or base words any more (SA-827 / SA-1029 retired)", async () => {
+      // L-422: arm() resets these mocks on every pass, so each pass's calls are read inside the loop, keyed by its
+      // status. An assertion after the loop would see only the last pass and stay green on a DRAFT-pass call.
+      const helpers = {
+        resolveIssueDisplayUnits,
+        loadDraftBaseLabels,
+        writeIssueDisplayUnits,
+        writeIssueBaseLabels,
+      };
+      const callsByPass: Record<string, Record<string, number>> = {};
       for (const status of ["DRAFT", "SENT"]) {
         arm({ status });
         await service
           .recordPayment("inv-1446", { amount: 40, method: "CASH" as any })
           .catch(() => undefined);
+        callsByPass[status] = Object.fromEntries(
+          Object.entries(helpers).map(([name, fn]) => [name, (fn as jest.Mock).mock.calls.length]),
+        );
       }
-      expect(resolveIssueDisplayUnits).not.toHaveBeenCalled();
-      expect(loadDraftBaseLabels).not.toHaveBeenCalled();
-      expect(writeIssueDisplayUnits).not.toHaveBeenCalled();
-      expect(writeIssueBaseLabels).not.toHaveBeenCalled();
+      const none = {
+        resolveIssueDisplayUnits: 0,
+        loadDraftBaseLabels: 0,
+        writeIssueDisplayUnits: 0,
+        writeIssueBaseLabels: 0,
+      };
+      expect(callsByPass).toEqual({ DRAFT: none, SENT: none });
     });
   });
 
