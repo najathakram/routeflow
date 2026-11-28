@@ -2110,7 +2110,10 @@ export class BillingService {
       },
     };
     // SA-1332 R1: the debit failed, so the pending link ends with the notice, in the same transaction (the marker is
-    // written only while the link is pending: an activated or never-linked session adds nothing).
+    // written only while the link is pending: an activated session adds nothing). W-1518 LOW-2: a failure delivered
+    // BEFORE its unpaid completion leaves a marker for its own session (`sessionMarker`), so that late completion's
+    // LINKED is born ended. W-1518 LOW-3 (SA-B 7246717307): ending a link is durable, so a failed write rethrows and
+    // Stripe redelivers; nothing above writes, and the per-session dedupe keeps the retry to one row.
     const failedSubId: string | null =
       (typeof session.subscription === "string"
         ? session.subscription
@@ -2128,12 +2131,16 @@ export class BillingService {
         alsoWrite: tenant
           ? async (tx) => {
               await writeAdminNotice(tx, notice);
-              await writeUnlinkedMarker(tx, tenantId, failedSubId, {
-                sessionId: session.id ?? null,
-                reason: "async_payment_failed",
-              });
+              await writeUnlinkedMarker(
+                tx,
+                tenantId,
+                failedSubId,
+                { sessionId: session.id ?? null, reason: "async_payment_failed" },
+                { sessionMarker: true },
+              );
             }
           : undefined,
+        rethrow: true,
       },
     );
   }
@@ -2339,6 +2346,9 @@ export class BillingService {
               reason,
             });
           },
+          // W-1518 LOW-3 (SA-B 7246717307): an exit that ends a link is durable. A failed write rethrows, so Stripe
+          // redelivers instead of taking a 200 with the link left pending; nothing on this path writes before here.
+          rethrow: true,
         },
       );
       // SA-1325 Q2: and stops, as master's other paid-not-applied exits do. No link, no conversion, no activation, no APPLIED
@@ -2795,7 +2805,8 @@ export class BillingService {
     if (!settled) {
       // A bank debit in flight: linked above, NOT activated. It activates (once) when
       // checkout.session.async_payment_succeeded re-delivers this session as `paid`; a failed debit leaves a notice
-      // row instead (onCheckoutAsyncPaymentFailed). No marker was written, so that delivery is not "already applied".
+      // row and ends the link instead (onCheckoutAsyncPaymentFailed). No APPLIED marker was written (only the LINKED one,
+      // SA-1332 R1), so that delivery is not "already applied".
       this.logger.log(
         `checkout.awaiting_async_payment ${session.id ?? "?"}: tenant ${tenantId} linked to ${subscriptionId} ` +
           `(payment_status=${session.payment_status ?? "unknown"}) - NOT activated until the payment settles`,
@@ -3707,13 +3718,15 @@ export class BillingService {
       where: { id: sub.tenantId },
       select: { id: true, class: true, status: true },
     });
+    // SA-1332 R1: this subscription is ending, so a link still pending on it ends too (only while it is pending: a
+    // redelivery or a subscription that was never linked unpaid writes nothing). W-1518 / SA-1335: it is written ABOVE
+    // the pause gate. Ending a link lifts a refusal and is not an automatic lock, so a held cancel ends it too; the
+    // pause still holds the status, the MRR row and the notice (holdStripeCancel), and nothing replays after an unpause.
+    await writeUnlinkedMarker(this.prisma, sub.tenantId, sub.stripeSubId, { reason });
     if (lockTarget && !(await autoLockAllowed(this.autoLocks, lockTarget, "stripe_cancelled"))) {
       await this.holdStripeCancel(sub, lockTarget.status, reason);
       return;
     }
-    // SA-1332 R1: this subscription is ending, so a link still pending on it ends too (only while it is pending: a
-    // redelivery or a subscription that was never linked unpaid writes nothing). A paused rollout above ends nothing.
-    await writeUnlinkedMarker(this.prisma, sub.tenantId, sub.stripeSubId, { reason });
     // The class the gate judged is part of both CASes (SA-775 S3): a reclassification since the read cannot lock.
     const churned = await this.transitionAndEmit(
       sub.tenantId,

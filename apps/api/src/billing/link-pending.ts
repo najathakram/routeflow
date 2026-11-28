@@ -13,7 +13,8 @@ export type LinkPendingClient = Pick<PrismaService, "auditLog">;
 
 /**
  * SA-1332 R1: the UNLINKED marker, the writer that ends a pending link (a failed bank debit, a Stripe cancellation, a
- * staff activation). Written ONLY while the link is pending, so a repeat or an unrelated cancellation adds nothing.
+ * staff activation). Written ONLY while the link is pending, so a repeat or an unrelated cancellation adds nothing; the
+ * one exception is `sessionMarker` (a failed debit for a session not linked yet, W-1518 LOW-2).
  * Pass the transaction when the caller is inside one, so the marker commits with what ended the link. Returns whether a
  * row was written.
  */
@@ -22,8 +23,19 @@ export async function writeUnlinkedMarker(
   tenantId: string,
   stripeSubId: string | null | undefined,
   meta: Prisma.InputJsonObject,
+  opts: { sessionMarker?: boolean } = {},
 ): Promise<boolean> {
-  if (!stripeSubId || !(await isLinkPending(db, tenantId, stripeSubId))) return false;
+  if (!stripeSubId) return false;
+  if (!(await isLinkPending(db, tenantId, stripeSubId))) {
+    // W-1518 LOW-2 (SA-B 7246164887): a failed debit can arrive BEFORE its own unpaid completion. Nothing is pending
+    // yet, so it leaves a marker for its session (`sessionMarker`), and the late completion's LINKED is born ended
+    // (isLinkPending reads it). Only for a session with no LINKED row yet: an activated or already-ended session adds
+    // nothing.
+    const sessionId = sessionIdOf(meta);
+    if (!opts.sessionMarker || !sessionId) return false;
+    if (await sessionRow(db, tenantId, stripeSubId, STRIPE_CHECKOUT_LINKED_ACTION, sessionId))
+      return false;
+  }
   await db.auditLog.create({
     data: {
       tenantId,
@@ -40,6 +52,26 @@ function sessionIdOf(meta: unknown): string | null {
   if (meta == null || typeof meta !== "object") return null;
   const id = (meta as { sessionId?: unknown }).sessionId;
   return typeof id === "string" && id.length > 0 ? id : null;
+}
+
+/** The LINKED or UNLINKED row of this subscription that names this session (the JSON path on `meta.sessionId`). */
+function sessionRow(
+  client: LinkPendingClient,
+  tenantId: string,
+  stripeSubId: string,
+  action: string,
+  sessionId: string,
+) {
+  return client.auditLog.findFirst({
+    where: {
+      tenantId,
+      entityType: STRIPE_CHECKOUT_LINK_ENTITY,
+      entityId: stripeSubId,
+      action,
+      meta: { path: ["sessionId"], equals: sessionId },
+    },
+    select: { id: true },
+  });
 }
 
 /**
@@ -73,6 +105,10 @@ export async function isLinkPending(
   if (unlinked && unlinked.createdAt.getTime() >= linked.createdAt.getTime()) return false;
   const sessionId = sessionIdOf(linked.meta);
   if (!sessionId) return false;
+  // W-1518 LOW-2: an UNLINKED for this very session ends it whenever it was written (a failed debit delivered before
+  // the unpaid completion leaves it first).
+  if (await sessionRow(client, tenantId, stripeSubId, STRIPE_CHECKOUT_UNLINKED_ACTION, sessionId))
+    return false;
   const activated = await client.auditLog.findFirst({
     where: {
       tenantId,
