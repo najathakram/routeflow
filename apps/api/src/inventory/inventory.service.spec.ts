@@ -552,7 +552,9 @@ describe("InventoryService", () => {
       expect(productArgs.averageCost.toString()).toBe("2");
 
       const poItemArgs = prisma.purchaseOrderItem.update.mock.calls[0][0].data;
-      expect(poItemArgs.qtyReceived).toBe(120);
+      // B1520: an increment of the received pieces, never a value derived from the pre-loop read.
+      expect(Object.keys(poItemArgs.qtyReceived)).toEqual(["increment"]);
+      expect(poItemArgs.qtyReceived.increment.toString()).toBe("120");
     });
 
     it("#2734: a boxed receive uses the line's STORED pack, not the live product pack", async () => {
