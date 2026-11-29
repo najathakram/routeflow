@@ -24,6 +24,8 @@ export interface InvoiceItem extends Partial<OverrideStampView> {
   description: string;
   /** #2169: the system line kind ("NSF_FEE" for the bounce-fee line), null for a normal line. */
   systemKind?: string | null;
+  /** W-1485: the product category name snapshotted onto the line; null/absent = no category. */
+  productCategoryLabel?: string | null;
   productId?: string;
   qty: number;
   unitPrice: number;
@@ -89,6 +91,8 @@ export interface Invoice {
   /** Set when the invoice was written off as bad debt (status WRITTEN_OFF). */
   writeOffReason?: string | null;
   writtenOffAt?: string | null;
+  /** W-1485: "category" = print category headings over the stored line order; null/absent on every older invoice. */
+  lineGrouping?: string | null;
   items?: InvoiceItem[];
   payments?: InvoicePayment[];
   createdAt: string;
