@@ -300,6 +300,29 @@ describe("SA-404f — payment writers lock before they read (void-first)", () =>
       expect(prisma.invoicePayment.create).toHaveBeenCalledTimes(1);
     });
 
+    it("(B883) a 40P01 deadlock that aborts the first attempt AFTER its writes is retried: the call succeeds on one number block", async () => {
+      // The deadlock victim is picked mid-transaction: attempt 1 runs its whole body, then aborts (rolled back).
+      prisma.tenantTransaction
+        .mockImplementationOnce(async (fn: any) => {
+          await fn(loggedTx([]));
+          throw Object.assign(new Error("deadlock detected"), { code: "40P01" });
+        })
+        .mockImplementation(async (fn: any) => fn(loggedTx([])));
+      prisma.invoice.findMany.mockResolvedValue([{ orderId: null }] as any);
+      prisma.invoice.findFirst.mockResolvedValue({
+        id: "inv-1",
+        status: "SENT",
+        total: 100,
+        payments: [],
+      } as any);
+      const result = await service.recordStandalonePayment(standalone(), {
+        source: "STAFF_ALLOCATION",
+      });
+      expect(result.payments).toHaveLength(1); // only the committed attempt's rows are returned
+      expect(prisma.tenantTransaction).toHaveBeenCalledTimes(2);
+      expect(prisma.paymentCounter.upsert).toHaveBeenCalledTimes(1); // reserved once, outside the retry
+    });
+
     it("(4) recordPayment refuses a WRITTEN_OFF invoice like the other payment writers — no payment", async () => {
       prisma.tenantTransaction.mockImplementation(async (fn: any) => fn(loggedTx([])));
       prisma.invoice.findUnique.mockResolvedValue({
