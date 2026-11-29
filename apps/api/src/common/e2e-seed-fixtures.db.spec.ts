@@ -119,6 +119,47 @@ describeDb("e2e-seed.js commerce fixtures (B566) — real Postgres", () => {
     expect(second.products).toBe(first.products);
   }, 300_000);
 
+  // W-1526: 02-operator OP-09c/OP-11b look up "E2E Espresso Beans 1kg" by name on e2e-routeflow and
+  // edit its tier prices; the seed never created it, so a fresh tenant failed both.
+  it("W-1526: seeds the standalone 'E2E Espresso Beans 1kg' tier-editor product once, and a reseed restores its prices", async () => {
+    runSeed(dbUrl);
+    const tenant = await prisma.tenant.findUniqueOrThrow({ where: { slug: TENANT_SLUG } });
+    const named = () =>
+      prisma.product.findMany({
+        where: { tenantId: tenant.id, name: "E2E Espresso Beans 1kg" },
+        include: { stockMovements: true },
+      });
+    const first = await named();
+    expect(first).toHaveLength(1);
+    const [p] = first;
+    expect(p).toMatchObject({ sku: "E2E-FIX-ESPRESSO", isActive: true, parentProductId: null });
+    expect(Number(p.pricePerUnit)).toBe(24);
+    // The opening stock is a ledger movement, like every other fixture (B562).
+    expect(p.stockMovements).toHaveLength(1);
+    // Never matched by 13-boxed-order-entry's "case" product search.
+    expect(p.name.toLowerCase()).not.toContain("case");
+
+    // OP-09c leaves Tier 2 at 9.75; a spec that died half way may leave anything. Reseed heals it.
+    await prisma.product.update({
+      where: { id: p.id },
+      data: { pricePerUnit: 1, priceTier2: 9.75, isActive: false },
+    });
+    runSeed(dbUrl);
+    const again = await named();
+    expect(again).toHaveLength(1);
+    expect(again[0].id).toBe(p.id);
+    expect(again[0].isActive).toBe(true);
+    expect(Number(again[0].pricePerUnit)).toBe(24);
+    expect(Number(again[0].priceTier2)).toBe(0);
+    expect(again[0].stockMovements).toHaveLength(1);
+
+    // Additive: no other tenant gets the row.
+    const elsewhere = await prisma.product.count({
+      where: { sku: "E2E-FIX-ESPRESSO", tenantId: { not: tenant.id } },
+    });
+    expect(elsewhere).toBe(0);
+  }, 300_000);
+
   it("B917: the harbor_cafe CUSTOMER login is linked to ONE live Customer, idempotently, and a soft-delete is repaired", async () => {
     runSeed(dbUrl);
     const tenant = await prisma.tenant.findUniqueOrThrow({ where: { slug: TENANT_SLUG } });

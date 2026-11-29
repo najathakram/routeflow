@@ -6,7 +6,7 @@ import {
   annualPrice,
   annualSaving,
   cyclePrice,
-  daysBetween,
+  termDaysBetween,
   periodMonths,
   prorateDaily,
   Cycle,
@@ -197,7 +197,7 @@ export class ProrationService {
       monthly: roundMoney(monthly),
       proratedToday: prorateDaily(windowCharge, msRemaining / MS_PER_DAY, msInWindow / MS_PER_DAY),
       daysRemaining: Math.round(msRemaining / MS_PER_DAY),
-      daysInCycle: daysBetween(windowStart, windowEnd),
+      daysInCycle: termDaysBetween(windowStart, windowEnd),
       effectiveAt: now.toISOString(),
       nextChargeAt: windowEnd.toISOString(),
     };

@@ -222,6 +222,15 @@ const FIXTURE_PRODUCTS = [
   },
 ];
 
+// W-1526: the tier-editor product for 02-operator OP-09c/OP-11b. Name is fixed (the spec finds it by
+// name); no "case"/"box" in it so 13-boxed-order-entry's product search never matches it.
+const TIER_EDITOR_PRODUCT = {
+  sku: "E2E-FIX-ESPRESSO",
+  name: "E2E Espresso Beans 1kg",
+  unit: "bag",
+  pricePerUnit: cents(2400),
+};
+
 // #2195: units_v1 fixture. The ladder is pack + ProductUnit rows + an implicit Piece, and
 // ProductUnitsService refuses a row that repeats the pack's factor. So the product itself is the
 // Piece (no pack, factor 1) and Case x12 is a real ProductUnit row: an order line in "Case"
@@ -372,6 +381,34 @@ async function ensureCommerceFixtures(tenantId) {
     products.set(p.sku, product);
   }
 
+  // W-1526: the stable product 02-operator OP-09c/OP-11b edit the tier prices on (see
+  // gotoTierEditorProduct: never "the first row"). The spec looks it up by this exact name, so the
+  // name is fixed. Standalone (no parent), list 24.00 so OP-09c's Tier 2 = 9.75 stays below list and
+  // the monotonicity warning never touches the label. A reseed puts the prices back (row 601), so
+  // a run that aborted after its save cannot leave drift. Find-or-create on the sku; nothing else
+  // on the tenant is touched.
+  await prisma.product.upsert({
+    where: { tenantId_sku: { tenantId, sku: TIER_EDITOR_PRODUCT.sku } },
+    create: {
+      tenantId,
+      currentStock: 500,
+      isActive: true,
+      ...TIER_EDITOR_PRODUCT,
+      stockMovements: {
+        create: [
+          {
+            tenantId,
+            type: "PURCHASE",
+            quantity: 500,
+            stockAfter: 500,
+            notes: "Opening stock (e2e seed)",
+          },
+        ],
+      },
+    },
+    update: { isActive: true, pricePerUnit: TIER_EDITOR_PRODUCT.pricePerUnit, ...ZERO_TIERS },
+  });
+
   // One SENT invoice so 06 CP-01 scans real amount cells on a fresh DB (its "$" scan otherwise
   // reads the empty-state block as a malformatted amount).
   await prisma.invoice.upsert({
@@ -448,7 +485,7 @@ async function ensureCommerceFixtures(tenantId) {
   });
 
   console.log(
-    `  ✓ Commerce fixtures present: ${FIXTURE_CUSTOMERS.length} customers, ${FIXTURE_PRODUCTS.length} products (1 boxed), 1 invoice, 1 order`,
+    `  ✓ Commerce fixtures present: ${FIXTURE_CUSTOMERS.length} customers, ${FIXTURE_PRODUCTS.length + 1} products (1 boxed, 1 tier-editor), 1 invoice, 1 order`,
   );
 }
 

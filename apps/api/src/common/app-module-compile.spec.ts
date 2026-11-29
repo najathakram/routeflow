@@ -64,6 +64,9 @@ describe("AppModule compiles its full DI graph", () => {
       // SA-823: the product-import queue, the same stub (no Redis connection)
       .overrideProvider(getQueueToken("product-import"))
       .useValue(invoiceQueueStub)
+      // W-1437 A3: the history-import staging queue, same stub
+      .overrideProvider(getQueueToken("legacy-import-stage"))
+      .useValue(invoiceQueueStub)
       .compile();
 
     expect(moduleRef).toBeDefined();
