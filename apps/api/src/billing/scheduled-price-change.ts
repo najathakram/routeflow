@@ -112,6 +112,14 @@ export class ScheduledPriceChangeService {
       try {
         const out = await this.apply(tenantId, now);
         if (out.applied) pushed++;
+        else if (out.reason === "subscription_link_pending") {
+          // W-1523 (R-396 MINOR b): a link-pending skip is a hold the next sweep retries, so it is counted and logged
+          // as held, not left silent. It is expected, not a fault: warn, not error.
+          held++;
+          this.logger.warn(
+            `Scheduled price change held back for tenant=${tenantId}: subscription_link_pending (retried next run)`,
+          );
+        }
       } catch (err) {
         held++;
         // W-1464 R-305 m4: a business the wall holds is expected, not a fault: warn, not error.

@@ -166,6 +166,19 @@ describe("W-1523: the scheduled price writers skip a link-pending subscription",
     expect(stripe.updateSubscription).toHaveBeenCalledTimes(1);
   });
 
+  it("applyDue (R-396 MINOR b): a link-pending skip is counted and logged as held [pushed 0, held 0, silent]", async () => {
+    const warn = jest.spyOn(Logger.prototype, "warn").mockImplementation(() => undefined);
+    const { svc, stripe, prisma } = make();
+    pendingLink(prisma);
+    const out = await svc.applyDue(NOW);
+    expect(out).toEqual({ pushed: 0, held: 1 });
+    expect(stripe.updateSubscription).not.toHaveBeenCalled();
+    expect(warn.mock.calls.map((c) => String(c[0])).join("\n")).toContain(
+      "subscription_link_pending",
+    );
+    warn.mockRestore();
+  });
+
   it("restoreAfterScheduleCleared: while the link is pending, the base item is not put back [rewritten to the kept price]", async () => {
     const { svc, stripe, prisma } = make(
       [row({ downgradeToPlanKey: null, downgradeEffectiveAt: null })],
