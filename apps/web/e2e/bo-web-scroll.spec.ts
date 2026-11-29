@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { freshSuperAdminSession } from "./helpers/auth";
+import { HAS_SUPER_ADMIN_CREDS } from "./helpers/constants";
 import { testTenantId } from "./helpers/tenants";
 
 /**
@@ -12,6 +13,10 @@ const WIDTHS = [
   { width: 768, height: 1024 },
   { width: 390, height: 844 },
 ];
+
+// W-1519: like every other super-admin spec, it skips where the job has no PLAYWRIGHT_SA_* secrets
+// (the post-deploy E2E job). The local lane and the runs that pass the secrets still run it.
+test.skip(!HAS_SUPER_ADMIN_CREDS, "PLAYWRIGHT_SA_USERNAME / PLAYWRIGHT_SA_PASSWORD not set");
 
 test.beforeEach(async ({ page }) => {
   await freshSuperAdminSession(page);

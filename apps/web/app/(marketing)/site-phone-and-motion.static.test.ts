@@ -40,10 +40,18 @@ describe("phone menu and footer reach the three depth pages", () => {
     expect(marked.length).toBeGreaterThanOrEqual(2);
   });
 
-  it("the phone footer keeps only the marked items of the Explore column", () => {
+  // W-1265 (owner, 11-28): every footer link stays in the footer at phone width, never moved to the
+  // menu, so no rule in the site's CSS hides a footer column, line or link at any width.
+  it("the phone footer no longer keeps only the marked items of the Explore column", () => {
     const css = read("css/site.css");
-    expect(css).toContain(".footer-grid>:nth-child(2) li:not(.foot-depth){display:none}");
+    expect(css).not.toContain(".footer-grid>:nth-child(2) li:not(.foot-depth){display:none}");
     expect(css).not.toMatch(/\.footer-grid>:nth-child\(2\),\.footer-grid>:nth-child\(3\)/);
+  });
+
+  it.each(["css/site.css", "css/mobile.css"])("%s hides no part of the footer", (file) => {
+    const hides =
+      read(file).match(/[^{}]*(?:footer|foot-)[^{}]*\{[^}]*display:\s*none[^}]*\}/g) ?? [];
+    expect(hides.map((r) => r.trim())).toEqual([]);
   });
 
   it("the header Pricing pill steps aside while the phone menu is open", () => {

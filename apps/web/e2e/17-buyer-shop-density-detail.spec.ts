@@ -91,7 +91,9 @@ test.describe("Buyer shop density + product detail", () => {
     await page.waitForURL(/\/buyer\/portal(\?|$)/, { timeout: 20_000 });
 
     // Select the seller — this both sets activeSeller (persisted to localStorage, so a plain
-    // page.goto to a seller sub-route later still has it) and navigates to its /orders page.
+    // page.goto to a seller sub-route later still has it) and navigates into that seller's portal.
+    // W-1519: a fresh buyer has 0 counted orders, so the portal home lands on Invoices, not Orders
+    // (SA-1211 A1.2, app/buyer/portal/[seller]/page.tsx). The step only reads the seller slug.
     // The clickable card is a plain <button> with no "seller"/"card" class token
     // (see SellerCard in buyer/portal/page.tsx — `[class*='seller']` never matched this
     // DOM), so match by text: an ACTIVE link renders the customer's business name,
@@ -99,7 +101,7 @@ test.describe("Buyer shop density + product detail", () => {
     const sellerCard = page.getByRole("button").filter({ hasText: businessName }).first();
     await expect(sellerCard).toBeVisible({ timeout: 15_000 });
     await sellerCard.click();
-    await page.waitForURL(/\/buyer\/portal\/.+\/orders/, { timeout: 15_000 });
+    await page.waitForURL(/\/buyer\/portal\/[^/?]+\/invoices/, { timeout: 15_000 });
     const sellerSlug = page.url().split("/buyer/portal/")[1]?.split("/")[0];
     expect(sellerSlug).toBeTruthy();
 

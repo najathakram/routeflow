@@ -9,17 +9,27 @@ import {
   useUpdatePurchaseOrder,
   type UpdatePurchaseOrderInput,
 } from "@/lib/api/inventory";
-import { poLineName, type PurchaseOrder, type Supplier } from "./purchase-orders-shared";
+import {
+  costlessLineIndexes,
+  costlessLineMessage,
+  linePack,
+  poLineName,
+  type PurchaseOrder,
+  type Supplier,
+} from "./purchase-orders-shared";
 import {
   buildUpdateItems,
   explainEditError,
   isReceived,
   linesChanged,
+  emptyEditLine,
   toEditLine,
   validateEditLines,
   type EditLine,
 } from "./purchase-orders-edit";
 import { PurchaseOrderLinesTable, type CatalogProduct } from "./PurchaseOrderLinesTable";
+import { PurchaseOrderScanBar } from "./PurchaseOrderScanBar";
+import { usePurchaseOrderScan } from "./use-po-scan";
 
 /**
  * Escape, for this hand-rolled overlay (it is a bare `fixed inset-0` div, not the Radix Modal, so it
@@ -66,19 +76,27 @@ function EditModalBody({
   const { toast } = useToast();
   const received = isReceived(po);
 
-  const productById = React.useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
-  const unitsPerBoxFor = React.useCallback(
-    (productId: string) => Number(productById.get(productId)?.unitsPerBox ?? 0),
-    [productById],
-  );
+  // The page list alone builds the first lines; a product a scan brings in joins it below.
+  const listPack = (productId: string) =>
+    Number(products.find((p) => p.id === productId)?.unitsPerBox ?? 0);
 
   const originalDate = po.expectedDate ? po.expectedDate.slice(0, 10) : "";
   const [supplierId, setSupplierId] = React.useState(po.supplier?.id ?? "");
   const [expectedDate, setExpectedDate] = React.useState(originalDate);
   const [notes, setNotes] = React.useState(po.notes ?? "");
   const [lines, setLines] = React.useState<EditLine[]>(() =>
-    po.items.map((i) => toEditLine(i, unitsPerBoxFor(i.productId))),
+    po.items.map((i) => toEditLine(i, listPack(i.productId))),
   );
+  // B1526: the same scan bar and add rules as Create (one hook), so a resumed draft can be scanned into.
+  const scan = usePurchaseOrderScan<EditLine>({
+    products,
+    lines,
+    setLines,
+    makeLine: emptyEditLine,
+  });
+  const productById = scan.productById;
+  const unitsPerBoxFor = (productId: string) =>
+    Number(productById.get(productId)?.unitsPerBox ?? 0);
   const [error, setError] = React.useState<string | null>(null);
   /** The pending payload while the operator answers "Re-apply to inventory?". */
   const [pending, setPending] = React.useState<UpdatePurchaseOrderInput | null>(null);
@@ -129,6 +147,14 @@ function EditModalBody({
     const problem = validateEditLines(lines, unitsPerBoxFor);
     if (problem) {
       setError(problem);
+      return;
+    }
+    // B1526: the same costless-line refusal and words as Create (one shared rule).
+    const costless = costlessLineIndexes(lines, (l) => linePack(l, unitsPerBoxFor(l.productId)));
+    if (costless.length > 0) {
+      const message = costlessLineMessage(costless[0]);
+      setError(message);
+      toast({ title: "Validation", description: message, variant: "warning" });
       return;
     }
     const items = buildUpdateItems(lines, unitsPerBoxFor);
@@ -226,6 +252,10 @@ function EditModalBody({
             // The browser's own min/step checks would swallow our messages (e.g. why a received
             // quantity can't drop) — validateEditLines explains it instead.
             noValidate
+            onKeyDown={(e) => {
+              // Enter in a field (a scan, a quantity, a cost) never saves the order: only the button does.
+              if (e.key === "Enter" && e.target instanceof HTMLInputElement) e.preventDefault();
+            }}
             className={MODAL_FORM}
           >
             <div className={MODAL_BODY}>
@@ -272,10 +302,11 @@ function EditModalBody({
                 </div>
               </div>
 
+              <PurchaseOrderScanBar {...scan.barProps} />
               <PurchaseOrderLinesTable
                 lines={lines}
                 setLines={setLines}
-                products={products}
+                products={scan.allProducts}
                 received={received}
                 fallbackName={nameFor}
               />
