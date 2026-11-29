@@ -13,6 +13,14 @@ export const INVOICE_LAYOUT_KEYS = {
   showAccountBalance: "invoice.showAccountBalance",
 } as const;
 
+/**
+ * W-1485 / SA-1308: the business switch for "group invoice lines by category". It is NOT a layout switch: it is read once, when an
+ * invoice is created, and frozen on the invoice (`Invoice.lineGrouping`), so it stays out of `INVOICE_LAYOUT_KEYS`, `InvoiceLayout`
+ * and `parseInvoiceLayout`. The key is named here only because invoice-layout.sites.spec.ts keeps every `invoice.show*` string in this
+ * file; the reader is `seedLineGrouping` (invoice-line-grouping.ts). Nothing can write it until the settings switch ships (PR-4).
+ */
+export const LINE_GROUPING_SEED_KEY = "invoice.showCategorySections";
+
 export type InvoiceLayout = { [K in keyof typeof INVOICE_LAYOUT_KEYS]: boolean };
 
 export function parseInvoiceLayout(

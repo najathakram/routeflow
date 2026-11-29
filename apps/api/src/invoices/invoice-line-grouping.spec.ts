@@ -1,0 +1,92 @@
+import * as fs from "fs";
+import * as path from "path";
+import {
+  LINE_GROUPING_SEED_KEY,
+  LINE_GROUPING_VALUES,
+  productCategoryLabelOf,
+  seedLineGrouping,
+} from "./invoice-line-grouping";
+
+/** W-1485 / SA-1308 PR-1: the seed (R2), the label rule (R4) and the shared-contract parity. */
+describe("seedLineGrouping (T13)", () => {
+  const reading = (value: string | null | undefined) => {
+    const get = jest.fn().mockResolvedValue(value);
+    return { get, grouping: seedLineGrouping({ get }) };
+  };
+
+  it("reads exactly one key, invoice.showCategorySections", async () => {
+    const { get, grouping } = reading("true");
+    await grouping;
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(get).toHaveBeenCalledWith("invoice.showCategorySections");
+    expect(LINE_GROUPING_SEED_KEY).toBe("invoice.showCategorySections");
+  });
+
+  it("the exact string true seeds category", async () => {
+    expect(await reading("true").grouping).toBe("category");
+  });
+
+  it.each([null, undefined, "", "false", "TRUE", "True", "1", "yes", " true", "true "])(
+    "%p seeds null (never fail-open)",
+    async (value) => {
+      expect(await reading(value as string | null | undefined).grouping).toBeNull();
+    },
+  );
+});
+
+describe("productCategoryLabelOf (T10, T8)", () => {
+  it("trims the product category", () => {
+    expect(productCategoryLabelOf({ product: { category: " Beverages " } })).toBe("Beverages");
+  });
+
+  it.each(["", "   ", null, undefined])("%p has no label", (category) => {
+    expect(productCategoryLabelOf({ product: { category } })).toBeNull();
+  });
+
+  it("a line with no product has no label", () => {
+    expect(productCategoryLabelOf({})).toBeNull();
+    expect(productCategoryLabelOf({ product: null, trackedCategory: null })).toBeNull();
+  });
+
+  it("T8: a SEPARATE_SECTION tracked category is the heading, once, not the product category", () => {
+    expect(
+      productCategoryLabelOf({
+        product: { category: "Beverages" },
+        trackedCategory: { name: " Tobacco ", invoiceTreatment: "SEPARATE_SECTION" },
+      }),
+    ).toBe("Tobacco");
+  });
+
+  it("a tracked category with any other treatment does not replace the product category", () => {
+    for (const invoiceTreatment of ["SEPARATE_INVOICE", "LINE_TAX", null]) {
+      expect(
+        productCategoryLabelOf({
+          product: { category: "Beverages" },
+          trackedCategory: { name: "Tobacco", invoiceTreatment },
+        }),
+      ).toBe("Beverages");
+    }
+  });
+
+  it("a SEPARATE_SECTION category with a blank name falls back to the product category", () => {
+    expect(
+      productCategoryLabelOf({
+        product: { category: "Beverages" },
+        trackedCategory: { name: "  ", invoiceTreatment: "SEPARATE_SECTION" },
+      }),
+    ).toBe("Beverages");
+  });
+});
+
+describe("LINE_GROUPING_VALUES parity (T14: the API never value-imports @routeflow/types)", () => {
+  it("equals the shared copy in packages/types/api/line-grouping.ts", () => {
+    const shared = fs.readFileSync(
+      path.resolve(__dirname, "../../../../packages/types/api/line-grouping.ts"),
+      "utf8",
+    );
+    const m = /LINE_GROUPING_VALUES = \[([^\]]*)\] as const/.exec(shared);
+    expect(m).not.toBeNull();
+    expect(LINE_GROUPING_VALUES).toEqual(m![1].split(",").map((v) => v.trim().replace(/"/g, "")));
+    expect([...LINE_GROUPING_VALUES]).toEqual(["category"]);
+  });
+});
