@@ -9,7 +9,14 @@ import {
   useUpdatePurchaseOrder,
   type UpdatePurchaseOrderInput,
 } from "@/lib/api/inventory";
-import { poLineName, type PurchaseOrder, type Supplier } from "./purchase-orders-shared";
+import {
+  costlessLineIndexes,
+  costlessLineMessage,
+  linePack,
+  poLineName,
+  type PurchaseOrder,
+  type Supplier,
+} from "./purchase-orders-shared";
 import {
   buildUpdateItems,
   explainEditError,
@@ -140,6 +147,14 @@ function EditModalBody({
     const problem = validateEditLines(lines, unitsPerBoxFor);
     if (problem) {
       setError(problem);
+      return;
+    }
+    // B1526: the same costless-line refusal and words as Create (one shared rule).
+    const costless = costlessLineIndexes(lines, (l) => linePack(l, unitsPerBoxFor(l.productId)));
+    if (costless.length > 0) {
+      const message = costlessLineMessage(costless[0]);
+      setError(message);
+      toast({ title: "Validation", description: message, variant: "warning" });
       return;
     }
     const items = buildUpdateItems(lines, unitsPerBoxFor);

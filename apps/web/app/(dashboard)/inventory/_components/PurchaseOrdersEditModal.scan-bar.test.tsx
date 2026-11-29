@@ -5,6 +5,7 @@
  */
 import * as React from "react";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { PurchaseOrdersEditModal } from "./PurchaseOrdersEditModal";
 import type { PurchaseOrder } from "./purchase-orders-shared";
 import { unitWords } from "@routeflow/pricing";
@@ -13,8 +14,9 @@ const UW = unitWords();
 
 jest.mock("@routeflow/ui/web", () => {
   const actual = jest.requireActual("@routeflow/ui/web");
-  return { ...actual, useToast: () => ({ toast: jest.fn() }) };
+  return { ...actual, useToast: () => ({ toast: mockToast }) };
 });
+const mockToast = jest.fn();
 const mutate = jest.fn();
 let mockDetail: PurchaseOrder | undefined;
 jest.mock("@/lib/api/inventory", () => ({
@@ -127,5 +129,26 @@ describe("B1526: the Edit modal of a DRAFT purchase order scans like Create", ()
     });
     expect(items[1]).toMatchObject({ productId: "p2", cases: 1, loosePieces: 0, caseCost: 12 });
     expect(items[1]).not.toHaveProperty("id");
+  });
+
+  it("refuses a scanned line with no cost, exactly as Create does: no save, the same message", async () => {
+    open();
+    mockResolve.mockResolvedValue(hit(gadget));
+    scan("222");
+    await waitFor(() => expect(screen.getByLabelText(UW.pack.other)).toHaveValue(1));
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(mutate).not.toHaveBeenCalled();
+    expect(mockToast).toHaveBeenCalledWith({
+      title: "Validation",
+      description: "Add a cost for line 2.",
+      variant: "warning",
+    });
+  });
+
+  it("Enter in a Quantity field never saves the order", async () => {
+    const user = userEvent.setup();
+    open();
+    await user.type(screen.getByLabelText("Quantity"), "{Enter}");
+    expect(mutate).not.toHaveBeenCalled();
   });
 });

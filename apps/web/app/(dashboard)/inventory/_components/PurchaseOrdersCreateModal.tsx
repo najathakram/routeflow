@@ -10,6 +10,8 @@ import { PurchaseOrderScanBar } from "./PurchaseOrderScanBar";
 import { usePurchaseOrderScan } from "./use-po-scan";
 import type { POProductRow } from "./po-scan-lines";
 import {
+  costlessLineIndexes,
+  costlessLineMessage,
   emptyPOLine,
   resolvePOLine,
   resolvePOLineAmounts,
@@ -68,14 +70,12 @@ export function CreatePOModal({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const hasQty = (l: POLineItem) =>
-      unitsPerBoxFor(l.productId) > 1 ? Number(l.boxes) > 0 || Number(l.pieces) > 0 : !!l.qty;
-    const costless = lines.flatMap((l, i) => (l.productId && hasQty(l) && !l.unitCost ? [i] : []));
+    const costless = costlessLineIndexes(lines, (l) => unitsPerBoxFor(l.productId));
     setMissingCost(costless);
     if (costless.length > 0) {
       toast({
         title: "Validation",
-        description: `Add a cost for line ${costless[0] + 1}.`,
+        description: costlessLineMessage(costless[0]),
         variant: "warning",
       });
       return;
