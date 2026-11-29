@@ -15,7 +15,12 @@ jest.mock("./needs-reconcile", () =>
   require("../testing/needs-reconcile-mock").needsReconcileMock(),
 );
 import { Test, TestingModule } from "@nestjs/testing";
-import { BadRequestException, ConflictException, Logger } from "@nestjs/common";
+import {
+  BadRequestException,
+  ConflictException,
+  Logger,
+  ServiceUnavailableException,
+} from "@nestjs/common";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { isLinkPending } from "./link-pending";
 import { SubscriptionService } from "./subscription.service";
@@ -433,7 +438,9 @@ describe("BillingService — Stripe churn/reactivation MRR ledger", () => {
     it("R1: ACTIVE, class TEST at the gate read, TEST -> PRODUCTION before the CAS: rejects (retryable), row unchanged; the retry ends CANCELLED", async () => {
       const h = harness();
       drift(h.prisma, reading("TEST", "ACTIVE"), reading("PRODUCTION", "ACTIVE"));
-      await expect((h.svc as any).onSubscriptionDeleted(SUB_EVT)).rejects.toBeDefined();
+      await expect((h.svc as any).onSubscriptionDeleted(SUB_EVT)).rejects.toBeInstanceOf(
+        ServiceUnavailableException,
+      );
       // the premise: the ACTIVE CAS carried the stale class, so it could not match the reclassified row
       expect(h.tx.tenant.updateMany.mock.calls[0][0].where).toMatchObject({
         id: "t1",
@@ -459,7 +466,9 @@ describe("BillingService — Stripe churn/reactivation MRR ledger", () => {
     it("R2: SUSPENDED, TEST -> PRODUCTION before the CAS: rejects (retryable), row unchanged; the retry ends CANCELLED by the plain CAS", async () => {
       const h = harness();
       drift(h.prisma, reading("TEST", "SUSPENDED"), reading("PRODUCTION", "SUSPENDED"));
-      await expect((h.svc as any).onSubscriptionDeleted(SUB_EVT)).rejects.toBeDefined();
+      await expect((h.svc as any).onSubscriptionDeleted(SUB_EVT)).rejects.toBeInstanceOf(
+        ServiceUnavailableException,
+      );
       expect(h.prisma.tenant.updateMany.mock.calls[0][0].where).toMatchObject({
         id: "t1",
         status: "SUSPENDED",
@@ -510,7 +519,9 @@ describe("BillingService — Stripe churn/reactivation MRR ledger", () => {
       };
       drift(h.prisma, reading("TEST", "ACTIVE"), reading("PRODUCTION", "ACTIVE"));
       // the gate reads TEST (not protected) while paused, so the CASes run and miss
-      await expect((h.svc as any).onSubscriptionDeleted(SUB_EVT)).rejects.toBeDefined();
+      await expect((h.svc as any).onSubscriptionDeleted(SUB_EVT)).rejects.toBeInstanceOf(
+        ServiceUnavailableException,
+      );
       rowUnchanged(h);
       expect((h.tx as any).billingNotificationLog.createMany).not.toHaveBeenCalled();
 
@@ -1325,10 +1336,13 @@ describe("BillingService — Stripe churn/reactivation MRR ledger", () => {
         expect(classNotices(h.rows)[0]).toMatchObject({ tenantId: "t1", entityType: "tenant" });
       });
 
-      it("N1: a redelivery of the same session still leaves ONE notice", async () => {
+      it("N1: the same session delivered twice reaches the notice twice and still leaves ONE (the dedupe) [two notices]", async () => {
+        // R-408 MINOR-1: a PAID redelivery returns at ALREADY_APPLIED before the notice, so it never tested the dedupe.
+        // The unpaid completion (it links, writes no APPLIED marker) then the settled delivery of the SAME session both
+        // pass the notice; only the per-session dedupe keeps it to one.
         const h = harness("TEST");
-        await (h.svc as any).onCheckoutCompleted(session);
-        h.prisma.tenant.findUnique.mockResolvedValue(tenantRow("TEST", "ACTIVE")); // activated by the first delivery
+        await (h.svc as any).onCheckoutCompleted({ ...session, payment_status: "unpaid" });
+        expect(classNotices(h.rows)).toHaveLength(1);
         await (h.svc as any).onCheckoutCompleted(session);
         expect(classNotices(h.rows)).toHaveLength(1);
       });

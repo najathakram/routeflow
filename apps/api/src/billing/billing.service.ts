@@ -3811,18 +3811,19 @@ export class BillingService {
         })
       ).count === 1;
     if (!cancelled) {
-      // W-1509 (SA-1535 C4 PR-B item 1): both CASes missed. If a fresh read still shows ACTIVE or SUSPENDED, the miss
-      // was the CLASS (it moved between the class read and the CAS, SA-775 S3), not the status. Throw a retryable error
+      // W-1509 (SA-1535 C4 PR-B item 1): both CASes missed. If a fresh read still shows ACTIVE or SUSPENDED, the row
+      // moved between the read and the CAS: usually the CLASS (SA-775 S3 keeps it in the CAS), or a status that became
+      // ACTIVE/SUSPENDED in that gap (R-408 MINOR-2). Either way the cancel must not be dropped. Throw a retryable error
       // BEFORE the paused-tenant mark and the coupon reset: the webhook ledger redelivers (the hourly backstop retries
-      // ACTIVE rows), and the retry reads the class afresh, so a move into PRODUCTION is held by the rollout pause and
-      // a move out cancels. CANCELLED (a redelivery), READ_ONLY and TRIAL keep the path below.
+      // ACTIVE rows), and the retry reads the row afresh, so a move into PRODUCTION is held by the rollout pause and a
+      // move out cancels. CANCELLED (a redelivery), READ_ONLY and TRIAL keep the path below.
       const fresh = await this.prisma.tenant.findUnique({
         where: { id: sub.tenantId },
         select: { status: true, class: true },
       });
       if (fresh && (fresh.status === "ACTIVE" || fresh.status === "SUSPENDED")) {
         throw new ServiceUnavailableException(
-          `Stripe ${reason} for tenant ${sub.tenantId}: its class changed during the cancel ` +
+          `Stripe ${reason} for tenant ${sub.tenantId}: its status or class moved during the cancel ` +
             `(read ${lockTarget?.class ?? "unknown"}, now ${fresh.class ?? "unknown"}); retry`,
         );
       }
