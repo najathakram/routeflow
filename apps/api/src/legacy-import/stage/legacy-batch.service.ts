@@ -349,7 +349,7 @@ export class LegacyBatchService {
 
   /**
    * SA-1343 (c): a document key already bound to a CONFIRMED external ref is history that was already posted; confirming
-   * a second copy would post it twice. Convention (B2a writes the binding): source "quickbooks", entity INVOICE, external
+   * a second copy would post it twice. Convention (B2a writes the binding): source "quickbooks", entity INVOICE or CREDIT_NOTE (a negative document posts as a credit note), external
    * id = the document's source key. Nothing writes `confirmedAt` yet, so in A3 this is a guard that stays quiet.
    */
   private async refuseConfirmedHistory(batchId: string): Promise<void> {
@@ -369,7 +369,7 @@ export class LegacyBatchService {
       const bound = await t.importExternalRef.findFirst({
         where: {
           externalSource: LEGACY_SOURCE.toLowerCase(),
-          entityType: "INVOICE",
+          entityType: { in: ["INVOICE", "CREDIT_NOTE"] },
           externalId: { in: docs.map((d) => d.sourceKey) },
           confirmedAt: { not: null },
         },

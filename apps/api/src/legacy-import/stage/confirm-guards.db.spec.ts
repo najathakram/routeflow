@@ -39,10 +39,14 @@ describeDb(
     ];
 
     /** A STAGED batch holding these documents, written by the real writer. */
-    async function stagedBatch(tenant: string, inv: string[]): Promise<string> {
+    async function stagedBatch(
+      tenant: string,
+      inv: string[],
+      build: (invoice: string) => string[][] = rows,
+    ): Promise<string> {
       const batchId = await h.seedBatch(tenant, { status: "PARSING" });
       const fileId = await h.seedFile(tenant, batchId);
-      const read = await readRows(inv.flatMap(rows));
+      const read = await readRows(inv.flatMap(build));
       await h.as(tenant, () =>
         writer.stageFile(stageInput({ tenantId: tenant, batchId, fileId }, read)),
       );
@@ -55,11 +59,16 @@ describeDb(
     }
     const sourceKeyOf = async (batchId: string) =>
       (await h.prisma.legacySalesDocument.findFirstOrThrow({ where: { batchId } })).sourceKey;
-    const bind = async (tenant: string, key: string, confirmed: boolean) => {
-      await h.as(tenant, () => refs.record("INVOICE", "inv-acme-1", "quickbooks", key));
+    const bind = async (
+      tenant: string,
+      key: string,
+      confirmed: boolean,
+      entityType: "INVOICE" | "CREDIT_NOTE" = "INVOICE",
+    ) => {
+      await h.as(tenant, () => refs.record(entityType, "doc-acme-1", "quickbooks", key));
       if (confirmed) {
         await h.prisma.importExternalRef.updateMany({
-          where: { tenantId: tenant, externalSource: "quickbooks", externalId: key },
+          where: { tenantId: tenant, externalSource: "quickbooks", externalId: key, entityType },
           data: { confirmedAt: new Date(), confirmedById: "acme-user" },
         });
       }
@@ -90,6 +99,23 @@ describeDb(
         (await h.prisma.legacyImportBatch.findFirstOrThrow({ where: { id: batchId } })).status,
       ).toBe("STAGED");
     });
+
+    it.each([["INVOICE"], ["CREDIT_NOTE"]] as const)(
+      "a negative document (key untyped-:7) bound to a confirmed %s ref refuses the confirm; a credit memo is history that was posted as a credit note",
+      async (entityType) => {
+        const tenant = await h.tenant(`c-${entityType.toLowerCase()}`);
+        const batchId = await stagedBatch(tenant, ["7"], (n) => [
+          acmeRow(n, "Acme Foods", "1/5/2025", "Widget", "-2", "5.00", "-10.00"),
+        ]);
+        const key = await sourceKeyOf(batchId);
+        expect(key).toBe("untyped-:7");
+        await bind(tenant, key, true, entityType);
+        const blocked = h.as(tenant, () => svc.confirm(batchId));
+        await expect(blocked).rejects.toMatchObject({
+          response: expect.objectContaining({ code: API_ERROR_CODES.LEGACY_IMPORT_COMMITTED_REF }),
+        });
+      },
+    );
 
     it("an unconfirmed binding does not block", async () => {
       const batchId = await stagedBatch(A, ["cg-4"]);
