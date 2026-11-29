@@ -1,5 +1,6 @@
-import { BadRequestException, Injectable } from "@nestjs/common";
+import { BadRequestException, ConflictException, Injectable } from "@nestjs/common";
 import { ImportEntityType } from "@prisma/client";
+import { API_ERROR_CODES } from "../common/api-error-codes";
 import { PrismaService } from "../prisma/prisma.service";
 
 /**
@@ -29,6 +30,25 @@ export class ExternalRefService {
     externalId: string,
   ): Promise<void> {
     const tenantId = this.requireTenant();
+    // T45 (SA-1295): a CONFIRMED binding is never moved to another record by a later import. Same record: idempotent.
+    const existing = await this.prisma.forTenant().importExternalRef.findUnique({
+      where: {
+        tenantId_externalSource_externalId_entityType: {
+          tenantId,
+          externalSource,
+          externalId,
+          entityType,
+        },
+      },
+      select: { entityId: true, confirmedAt: true },
+    });
+    if (existing?.confirmedAt && existing.entityId !== entityId) {
+      throw new ConflictException({
+        code: API_ERROR_CODES.LEGACY_IMPORT_COMMITTED_REF,
+        message:
+          "This source record is already confirmed onto another record, so it was not moved.",
+      });
+    }
     await this.prisma.forTenant().importExternalRef.upsert({
       where: {
         tenantId_externalSource_externalId_entityType: {

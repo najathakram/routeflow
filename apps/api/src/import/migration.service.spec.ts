@@ -230,7 +230,7 @@ describe("MigrationService", () => {
       const res = await service.undoJob("j1");
       expect(prisma.product.delete).toHaveBeenCalledWith({ where: { id: "p1" } });
       expect(prisma.importExternalRef.deleteMany).toHaveBeenCalledWith({
-        where: { entityType: "PRODUCT", entityId: "p1" },
+        where: { entityType: "PRODUCT", entityId: "p1", externalSource: "zoho" },
       });
       expect(prisma.migrationJob.update).toHaveBeenCalledWith(
         expect.objectContaining({ data: expect.objectContaining({ status: "UNDONE" }) }),

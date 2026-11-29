@@ -1,0 +1,169 @@
+import { ForbiddenException, Injectable, Logger } from "@nestjs/common";
+import { API_ERROR_CODES } from "../../common/api-error-codes";
+import { PrismaService } from "../../prisma/prisma.service";
+import { StorageService } from "../../storage/storage.service";
+import { readSalesFile } from "../adapters/read-sales-file";
+import { LegacyParseError } from "../parse/legacy-issue";
+import { jobTokenMatches, type StageJobData } from "./stage-job";
+import { STAGE_ISSUE_CODES, type StageFileOutcome, type StageIssueInput } from "./stage-types";
+import { StageWriter } from "./stage-writer";
+
+const refused = () =>
+  new ForbiddenException({
+    code: API_ERROR_CODES.LEGACY_IMPORT_JOB_REFUSED,
+    message: "The import job does not belong to this business.",
+  });
+
+export interface RunTotals extends StageFileOutcome {
+  files: number;
+  failedFiles: number;
+}
+
+/**
+ * W-1437 A3: the body of the history-import staging job. Runs inside the job's tenant context (the processor sets it).
+ *
+ * Refusal order, before any read of the files or any write (T18, SA-1507 rule 5): the batch must be this tenant's, be
+ * PARSING, and carry a job token whose hash matches. A refused job writes nothing. Every write of the six guarded tables
+ * is inside `prisma.tenantTransaction` (SA-1338 guard 1); the terminal status and the token clearing share one
+ * transaction, and the status change is a compare-and-set so a batch removed meanwhile is never revived.
+ */
+@Injectable()
+export class StageRunner {
+  private readonly logger = new Logger(StageRunner.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly storage: StorageService,
+    private readonly writer: StageWriter,
+  ) {}
+
+  async run(data: StageJobData): Promise<RunTotals> {
+    const tenantId = this.prisma.getTenantId();
+    if (!tenantId || tenantId !== data.tenantId) throw refused();
+    const batch = await this.prisma.forTenant().legacyImportBatch.findFirst({
+      where: { id: data.batchId },
+      select: { id: true, status: true, jobTokenHash: true, cutoverDate: true },
+    });
+    if (!batch || batch.status !== "PARSING" || !jobTokenMatches(batch.jobTokenHash, data.token)) {
+      throw refused();
+    }
+    const cutoverDate = batch.cutoverDate ? batch.cutoverDate.toISOString().slice(0, 10) : null;
+    const files = await this.prisma.forTenant().legacyImportFile.findMany({
+      where: { batchId: batch.id },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      select: { id: true, storageKey: true },
+    });
+
+    const totals: RunTotals = {
+      stored: 0,
+      lines: 0,
+      duplicates: 0,
+      held: 0,
+      matched: 0,
+      files: files.length,
+      failedFiles: 0,
+    };
+    try {
+      for (const [i, f] of files.entries()) {
+        // eslint-disable-next-line no-await-in-loop
+        const outcome = await this.stageOne(tenantId, batch.id, f, cutoverDate);
+        if (outcome === null) {
+          totals.failedFiles += 1;
+        } else {
+          for (const k of ["stored", "lines", "duplicates", "held", "matched"] as const) {
+            totals[k] += outcome[k];
+          }
+        }
+        // eslint-disable-next-line no-await-in-loop
+        await this.setProgress(batch.id, Math.round(((i + 1) * 95) / files.length));
+      }
+    } catch (e) {
+      await this.finish(batch.id, "FAILED", { ...totals, error: "UNEXPECTED" });
+      this.logger.error(`legacy-import batch ${batch.id} failed: ${(e as Error).message}`);
+      throw e;
+    }
+    const status = files.length > 0 && totals.failedFiles === files.length ? "FAILED" : "STAGED";
+    await this.finish(batch.id, status, totals);
+    return totals;
+  }
+
+  /** One file: null when the file as a whole was refused (nothing of it is stored). */
+  private async stageOne(
+    tenantId: string,
+    batchId: string,
+    file: { id: string; storageKey: string | null },
+    cutoverDate: string | null,
+  ): Promise<StageFileOutcome | null> {
+    const at = { tenantId, batchId, fileId: file.id };
+    await this.setFile(file.id, { parseStatus: "PARSING" });
+    const refuse = async (code: string, message: string, line: number | null): Promise<null> => {
+      const issue: StageIssueInput = {
+        severity: "ERROR",
+        code,
+        message,
+        recordNo: null,
+        physicalLine: line,
+      };
+      await this.writer.stageFile({ ...at, cutoverDate, documents: [], issues: [issue] });
+      await this.setFile(file.id, { parseStatus: "FAILED" });
+      return null;
+    };
+    if (!file.storageKey) {
+      return refuse(STAGE_ISSUE_CODES.FILE_REFUSED, "The stored file is missing.", null);
+    }
+    let read;
+    try {
+      read = await readSalesFile(await this.storage.downloadStream(file.storageKey));
+    } catch (e) {
+      if (e instanceof LegacyParseError) {
+        return refuse(STAGE_ISSUE_CODES.FILE_REFUSED, `${e.code}: ${e.message}`, e.physicalLine);
+      }
+      throw e;
+    }
+    const issues: StageIssueInput[] = [...read.issues];
+    if (read.blocked) {
+      issues.push({
+        severity: "ERROR",
+        code: STAGE_ISSUE_CODES.FILE_BLOCKED,
+        message: `A row names no document (${read.blockReasons.join(", ")}), so nothing of this file was stored.`,
+        recordNo: null,
+        physicalLine: null,
+      });
+    }
+    const outcome = await this.writer.stageFile({
+      ...at,
+      cutoverDate,
+      documents: read.documents,
+      issues,
+    });
+    await this.setFile(file.id, {
+      parseStatus: read.blocked ? "FAILED" : "STAGED",
+      adapterKey: read.adapterKey,
+      adapterVersion: read.adapterVersion,
+      rowCount: read.lineCount,
+    });
+    return read.blocked ? null : outcome;
+  }
+
+  private setFile(id: string, data: Record<string, unknown>): Promise<unknown> {
+    return this.prisma.tenantTransaction((tx: any) =>
+      tx.legacyImportFile.updateMany({ where: { id }, data }),
+    );
+  }
+
+  private setProgress(id: string, progress: number): Promise<unknown> {
+    return this.prisma.tenantTransaction((tx: any) =>
+      tx.legacyImportBatch.updateMany({ where: { id, status: "PARSING" }, data: { progress } }),
+    );
+  }
+
+  /** The terminal write: status, counts and the token's clearing in ONE transaction; a compare-and-set on PARSING. */
+  private finish(id: string, status: "STAGED" | "FAILED", counts: object): Promise<unknown> {
+    return this.prisma.tenantTransaction((tx: any) =>
+      tx.legacyImportBatch.updateMany({
+        where: { id, status: "PARSING" },
+        data: { status, counts, progress: status === "STAGED" ? 100 : 0, jobTokenHash: null },
+      }),
+    );
+  }
+}

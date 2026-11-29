@@ -2,6 +2,8 @@ import * as crypto from "crypto";
 import * as fs from "fs/promises";
 import * as os from "os";
 import * as path from "path";
+import { createReadStream } from "fs";
+import type { Readable } from "stream";
 import { Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import {
@@ -231,6 +233,39 @@ export class StorageService {
   /** Return URLs for an array of keys. */
   async presignedUrls(keys: string[]): Promise<string[]> {
     return Promise.all(keys.map((k) => this.presignedUrl(k)));
+  }
+
+  /** W-1437: upload a local file by stream (never held in memory); same keys and contents as `upload`. */
+  async uploadFromFile(key: string, filePath: string, contentType: string): Promise<string> {
+    if (this.useLocal) {
+      const dest = path.join(this.uploadDir, key);
+      await fs.mkdir(path.dirname(dest), { recursive: true });
+      await fs.copyFile(filePath, dest);
+      return key;
+    }
+    const { size } = await fs.stat(filePath);
+    const body = createReadStream(filePath);
+    try {
+      await this.s3!.send(
+        new PutObjectCommand({
+          Bucket: this.bucket,
+          Key: key,
+          Body: body,
+          ContentLength: size,
+          ContentType: contentType,
+        }),
+      );
+    } finally {
+      body.destroy();
+    }
+    return key;
+  }
+
+  /** W-1437: read a stored object as a stream (the staging job parses it without loading it whole). */
+  async downloadStream(key: string): Promise<Readable> {
+    if (this.useLocal) return createReadStream(path.join(this.uploadDir, key));
+    const response = await this.s3!.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }));
+    return response.Body as Readable;
   }
 
   /** Download a stored object and return it as a Buffer. */
