@@ -52,6 +52,7 @@ import { billLineUnit, linePack, normalizeBoxesPieces, roundMoney } from "@route
 import { editedLinePack, assertWholeLotReceive } from "../vendor-bills/bill-line-identity";
 import { fetchInvoicedSaleLines, roundQty } from "../common/invoiced-sales";
 import { poLineFromInput } from "./po-line-input";
+import { resolveReceiveLines, type ReceiveResolveFault } from "./po-receive-resolve";
 import { bareVariantLabel } from "../products/product-variant-name";
 import { effectiveCostingMethod } from "./costing-method-policy";
 import { costDecimal, planLotConsumption } from "./costing";
@@ -1841,24 +1842,16 @@ export class InventoryService {
       if (po.status === "CLOSED")
         throw new BadRequestException("Cannot receive against a closed PO");
       if (po.status === "RECEIVED") throw new BadRequestException("PO is already fully received");
+      // B1520 (SA-1324 A): every entry names exactly one line and no line twice, checked before any write.
+      // `tx` and `dto` are untyped here, so the line and entry keep the `any` the loop always had.
+      const resolution = resolveReceiveLines<any, any>(po.items, dto.items);
+      if (!resolution.ok) throw await this.receiveResolveError(tx, po.poNumber, resolution.fault);
       await this.lockProducts(
         tx,
         po.items.map((i) => i.productId),
       );
 
-      for (const recv of dto.items) {
-        const itemId = recv.id ?? recv.itemId;
-        // Match by item id first, fall back to productId
-        const item = po.items.find(
-          (i) => i.id === itemId || (recv.productId && i.productId === recv.productId),
-        );
-        if (!item) {
-          // B1237: an item that is not on the PO is refused by name, never skipped with a 200.
-          throw new BadRequestException(
-            `Item ${recv.productId ?? itemId ?? "(none given)"} is not on purchase order ${po.poNumber}.`,
-          );
-        }
-
+      for (const { entry: recv, line: item } of resolution.resolved) {
         const prod = await tx.product.findUnique({ where: { id: item.productId } });
 
         // Boxed payloads convert to pieces up front; a bare receivedQty/
@@ -1908,10 +1901,10 @@ export class InventoryService {
           );
         }
         restockedProductIds.push(item.productId);
-        const newQtyReceived = Number(item.qtyReceived) + actualQty;
+        // B1520: an increment, never a value derived from the read taken before the loop.
         await tx.purchaseOrderItem.update({
           where: { id: item.id },
-          data: { qtyReceived: newQtyReceived },
+          data: { qtyReceived: { increment: new Prisma.Decimal(String(actualQty)) } },
         });
 
         await this.postPoReceipt(tx, po, item, prod, actualQty, userId);
@@ -1945,6 +1938,37 @@ export class InventoryService {
 
     this.fireStockAlerts(restockedProductIds);
     return result;
+  }
+
+  /** B1520: the operator-language 400 for a receive entry that does not name exactly one line. */
+  private async receiveResolveError(
+    tx: Prisma.TransactionClient,
+    poNumber: string,
+    fault: ReceiveResolveFault,
+  ): Promise<BadRequestException> {
+    if (fault.kind === "NOT_ON_PO") {
+      // B1237: an item that is not on the PO is refused by name, never skipped with a 200.
+      return new BadRequestException(`Item ${fault.ref} is not on purchase order ${poNumber}.`);
+    }
+    const prod = await tx.product.findUnique({
+      where: { id: fault.productId },
+      select: { name: true },
+    });
+    const name = `"${prod?.name ?? fault.productId}"`;
+    if (fault.kind === "REPEATED") {
+      return new BadRequestException({
+        code: API_ERROR_CODES.DUPLICATE_LINE_ID,
+        message: `${name} is in this receipt more than once for purchase order ${poNumber}. Send each line once, with its full quantity.`,
+      });
+    }
+    if (fault.kind === "AMBIGUOUS") {
+      return new BadRequestException(
+        `${name} is on purchase order ${poNumber} on more than one line. Name the line you are receiving.`,
+      );
+    }
+    return new BadRequestException(
+      `The line you named on purchase order ${poNumber} is not ${name}. Check that the line and the product match.`,
+    );
   }
 
   /**
