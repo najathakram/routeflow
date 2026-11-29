@@ -30,6 +30,7 @@ import { BillingService } from "./billing.service";
 import { paymentReinstatableWhere } from "./dunning-config";
 import {
   STRIPE_CHECKOUT_APPLIED_ACTION,
+  STRIPE_CHECKOUT_ASYNC_FAILED_ACTION,
   STRIPE_CHECKOUT_LINK_ENTITY,
   STRIPE_CHECKOUT_LINKED_ACTION,
   STRIPE_CHECKOUT_UNLINKED_ACTION,
@@ -4753,16 +4754,99 @@ describe("onCheckoutCompleted: a PAID pick session applies its own terms, settle
       expect(unlinkedRows(h)).toHaveLength(1);
     });
 
-    it("W4: a failed debit for a link that is not pending (never linked, or already activated) writes no UNLINKED row", async () => {
+    it("W4: a failed debit for a link that is not pending writes nothing for an activated session, and only its own session's marker for a session never linked (W-1518 LOW-2)", async () => {
+      // W-1518 LOW-2 (SA-B 7246164887): a failure that arrives BEFORE its unpaid completion leaves a marker for its own
+      // session, so the late completion's LINKED is born ended. It names only that session; nothing else is pending.
       const never = setup(TRIAL());
       await (never.svc as any).onCheckoutAsyncPaymentFailed(unpaid());
-      expect(unlinkedRows(never)).toHaveLength(0);
+      expect(unlinkedRows(never)).toHaveLength(1);
+      expect(unlinkedRows(never)[0]).toMatchObject({
+        entityType: STRIPE_CHECKOUT_LINK_ENTITY,
+        entityId: "sub_1",
+        meta: { sessionId: "cs_pick", reason: "async_payment_failed" },
+      });
       const settled = setup(TRIAL());
       await (settled.svc as any).onCheckoutCompleted(unpaid());
       settled.link();
       await (settled.svc as any).onCheckoutCompleted(pickSession());
       await (settled.svc as any).onCheckoutAsyncPaymentFailed(unpaid());
       expect(unlinkedRows(settled)).toHaveLength(0);
+    });
+
+    // W-1518 LOW-2 (R-387, SA-B 7246164887): Stripe can deliver the failed debit BEFORE the unpaid completion. Today the
+    // failure finds nothing pending and writes nothing, the late completion writes LINKED, and nothing ever ends it.
+    describe("W-1518 LOW-2: a failure delivered before its unpaid completion", () => {
+      it("LOW-2: the failure, then the unpaid completion of the SAME session, is not pending [pending: every later checkout refused as still clearing]", async () => {
+        const h = setup(TRIAL());
+        await (h.svc as any).onCheckoutAsyncPaymentFailed(unpaid());
+        await (h.svc as any).onCheckoutCompleted(unpaid());
+        h.link();
+        expect(linkedRows(h)).toHaveLength(1);
+        expect(await pending(h)).toBe(false);
+        const push = await h.svc.pushResolvedPriceToStripe("t1");
+        expect(push.reason).not.toBe("subscription_link_pending");
+      });
+
+      it("LOW-2 unchanged: the completion, then the failure, is not pending, with one UNLINKED row", async () => {
+        const h = setup(TRIAL());
+        await (h.svc as any).onCheckoutCompleted(unpaid());
+        h.link();
+        await (h.svc as any).onCheckoutAsyncPaymentFailed(unpaid());
+        expect(unlinkedRows(h)).toHaveLength(1);
+        expect(await pending(h)).toBe(false);
+      });
+
+      it("LOW-2 unchanged: another session's early failure does not end this session's link", async () => {
+        const h = setup(TRIAL());
+        await (h.svc as any).onCheckoutAsyncPaymentFailed(unpaid({ id: "cs_other" }));
+        await (h.svc as any).onCheckoutCompleted(unpaid());
+        h.link();
+        expect(unlinkedRows(h).map((r: any) => r.meta.sessionId)).toEqual(["cs_other"]);
+        expect(await pending(h)).toBe(true);
+      });
+    });
+
+    // W-1518 LOW-3 (R-387, SA-B 7246717307): an exit that ends a link is durable. recordCheckoutRefusal swallows a failed
+    // write by default, so the refusal row and its UNLINKED were both lost while Stripe got its 200 and never retried.
+    describe("W-1518 LOW-3: the two refusals that end a link rethrow a failed write", () => {
+      const failOnce = (h: any) => {
+        const real = h.prisma.$transaction.getMockImplementation();
+        h.prisma.$transaction.mockImplementationOnce(async () => {
+          throw new Error("injected: the refusal transaction failed");
+        });
+        return real;
+      };
+
+      it("LOW-3: a failed debit whose refusal write fails throws (Stripe retries); the redelivery writes one refusal and one UNLINKED [a 200 with neither, link pending]", async () => {
+        const h = setup(TRIAL());
+        await (h.svc as any).onCheckoutCompleted(unpaid());
+        h.link();
+        failOnce(h);
+        await expect((h.svc as any).onCheckoutAsyncPaymentFailed(unpaid())).rejects.toThrow(
+          "injected",
+        );
+        expect(unlinkedRows(h)).toHaveLength(0);
+        expect(await pending(h)).toBe(true);
+        await (h.svc as any).onCheckoutAsyncPaymentFailed(unpaid());
+        expect(linkMarks(h, STRIPE_CHECKOUT_ASYNC_FAILED_ACTION)).toHaveLength(1);
+        expect(unlinkedRows(h)).toHaveLength(1);
+        expect(await pending(h)).toBe(false);
+      });
+
+      it("LOW-3: a settled pick refused unapplied whose refusal write fails throws; the redelivery writes one notice and one UNLINKED [a 200 with neither, link pending]", async () => {
+        const h = setup(TRIAL());
+        await (h.svc as any).onCheckoutCompleted(unpaid());
+        h.link();
+        h.stripe.getSubscription.mockResolvedValue(stripeSubOf(9900));
+        failOnce(h);
+        await expect((h.svc as any).onCheckoutCompleted(pickSession())).rejects.toThrow("injected");
+        expect(notApplied(h)).toHaveLength(0);
+        expect(unlinkedRows(h)).toHaveLength(0);
+        await (h.svc as any).onCheckoutCompleted(pickSession());
+        expect(notApplied(h)).toHaveLength(1);
+        expect(unlinkedRows(h)).toHaveLength(1);
+        expect(await pending(h)).toBe(false);
+      });
     });
 
     describe("W5: a Stripe cancellation ends the pending link", () => {
@@ -4798,6 +4882,70 @@ describe("onCheckoutCompleted: a PAID pick session applies its own terms, settle
         h.prisma.auditLog.create.mockImplementation(h.record);
         await (h.svc as any).cancelFromStripe(row, "subscription_deleted");
         expect(unlinkedRows(h)).toHaveLength(0);
+      });
+
+      // W-1518 / SA-1335: ending a pending link lifts a refusal; it is not an automatic lock, so the SA-775 rollout pause
+      // does not hold it back. The pause still holds the status, the MRR row and the notice, as before.
+      describe("SA-1335: under the rollout pause", () => {
+        const pause = (h: any, paused: boolean) => {
+          (h.svc as any).autoLocks = { isPaused: jest.fn().mockResolvedValue(paused) };
+        };
+        const cancelled = (h: any) =>
+          [...h.tx.tenant.updateMany.mock.calls, ...h.prisma.tenant.updateMany.mock.calls].filter(
+            ([a]: any[]) => a?.data?.status === "CANCELLED",
+          );
+
+        it("SA-1335 1: pause on, an ACTIVE production business linked unpaid, then the deletion: one UNLINKED, status held, the cancel recorded as held [no UNLINKED]", async () => {
+          const h = setup(subOf("ALL_IN", "ACTIVE", null));
+          h.prisma.auditLog.create.mockImplementation(h.record);
+          await (h.svc as any).onCheckoutCompleted(unpaid());
+          h.link();
+          expect(await pending(h)).toBe(true);
+          pause(h, true);
+          await (h.svc as any).cancelFromStripe(row, "subscription_deleted");
+          expect(unlinkedRows(h)).toHaveLength(1);
+          expect(unlinkedRows(h)[0]).toMatchObject({
+            entityId: "sub_1",
+            meta: { reason: "subscription_deleted" },
+          });
+          expect(await pending(h)).toBe(false);
+          expect(cancelled(h)).toHaveLength(0);
+          // the held cancel still records what Stripe said (holdStripeCancel)
+          expect(h.prisma.tenantSubscription.update).toHaveBeenCalledWith(
+            expect.objectContaining({ data: expect.objectContaining({ cancelAtPeriodEnd: true }) }),
+          );
+        });
+
+        it("SA-1335 2: pause on, a TRIAL business linked unpaid, then the deletion: one UNLINKED, status unchanged [none]", async () => {
+          const h = setup(TRIAL());
+          h.prisma.auditLog.create.mockImplementation(h.record);
+          await (h.svc as any).onCheckoutCompleted(unpaid());
+          h.link();
+          pause(h, true);
+          await (h.svc as any).cancelFromStripe(row, "subscription_deleted");
+          expect(unlinkedRows(h)).toHaveLength(1);
+          expect(await pending(h)).toBe(false);
+          expect(cancelled(h)).toHaveLength(0);
+        });
+
+        it("SA-1335 3: pause on, a subscription never linked unpaid: no UNLINKED row [one]", async () => {
+          const h = setup(subOf("ALL_IN", "ACTIVE", null));
+          h.prisma.auditLog.create.mockImplementation(h.record);
+          pause(h, true);
+          await (h.svc as any).cancelFromStripe(row, "subscription_deleted");
+          expect(unlinkedRows(h)).toHaveLength(0);
+        });
+
+        it("SA-1335 4: pause off: unchanged, one UNLINKED and the business CANCELLED", async () => {
+          const h = setup(subOf("ALL_IN", "ACTIVE", null));
+          h.prisma.auditLog.create.mockImplementation(h.record);
+          await (h.svc as any).onCheckoutCompleted(unpaid());
+          h.link();
+          pause(h, false);
+          await (h.svc as any).cancelFromStripe(row, "subscription_deleted");
+          expect(unlinkedRows(h)).toHaveLength(1);
+          expect(cancelled(h).length).toBeGreaterThan(0);
+        });
       });
     });
 
