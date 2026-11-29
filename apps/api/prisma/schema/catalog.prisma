@@ -8,6 +8,8 @@ enum MovementType {
   RETURN
   WRITE_OFF
   COST_BASIS
+  // W-1483 P2 (SA-1540 3.3): a purchase charge's share that was capitalised into a product's stock value. Quantity 0; carries `costValue`.
+  LANDED_COST
 }
 
 /// SA-804(3): why a stock ADJUSTMENT was made. NULL on history and on every other movement type.
@@ -189,6 +191,7 @@ model Product {
   changeRequests        ChangeRequest[]
   templateItems         OrderTemplateItem[]
   stockMovements        StockMovement[]
+  chargePostings        PurchaseOrderChargePosting[]
   stockLots             StockLot[]
   stockCountLines       StockCountLine[]
   invoiceItems          InvoiceItem[]
@@ -343,6 +346,9 @@ model StockMovement {
   effectiveAt   DateTime     @default(now())
   // SA-1215 set 3: the receipt line this movement came from. Null on every row today; no reader or writer yet.
   receiptLineId String?
+  // W-1483 P2: the money a LANDED_COST movement adds to the product's stock value. NULL on every other type and on history.
+  // CHECK "StockMovement_costValue_iff_landed": (type = 'LANDED_COST') = (costValue IS NOT NULL); "StockMovement_costValue_not_nan".
+  costValue     Decimal?     @db.Decimal(12, 2)
   createdAt     DateTime     @default(now())
   tenantId      String?
 
@@ -351,6 +357,7 @@ model StockMovement {
   supplier    Supplier? @relation(fields: [supplierId], references: [id])
   performedBy User?     @relation(fields: [performedById], references: [id])
   receiptLine PurchaseOrderReceiptLine? @relation(fields: [receiptLineId], references: [id], onDelete: SetNull)
+  chargePostings PurchaseOrderChargePosting[]
 
   @@index([productId])
   @@index([type])
@@ -443,6 +450,16 @@ enum PurchaseOrderChargeKind {
 enum PurchaseOrderChargeBasis {
   VALUE
   QUANTITY
+  // W-1483 P2: a hand-keyed split. Refused by the charge writer until its own follow-up.
+  MANUAL
+}
+
+// W-1483 P2 (SA-1540 3.3): how one allocation share was booked. Only CAPITALISED may carry a `toStock` part.
+enum PurchaseOrderChargePostingMode {
+  CAPITALISED
+  EXPENSED_STANDARD
+  EXPENSED_NO_STOCK
+  EXPENSED_LEDGER_GAP
 }
 
 // One receiving event on a PO. A reversal is a new header whose lines mirror the original's with negated quantities.
@@ -514,6 +531,9 @@ model PurchaseOrderCharge {
   voidedById       String?
   createdById      String?
   createdAt        DateTime                 @default(now())
+  // W-1483 P2: queued for posting / posted. CHECK "PurchaseOrderCharge_posted_after_requested": postedAt IS NULL OR postRequestedAt IS NOT NULL.
+  postRequestedAt  DateTime?
+  postedAt         DateTime?
 
   tenant      Tenant                @relation(fields: [tenantId], references: [id])
   po          PurchaseOrder         @relation(fields: [poId], references: [id], onDelete: Cascade)
@@ -542,10 +562,51 @@ model PurchaseOrderChargeAllocation {
   tenant            Tenant              @relation(fields: [tenantId], references: [id])
   charge            PurchaseOrderCharge @relation(fields: [chargeId], references: [id], onDelete: Cascade)
   purchaseOrderItem PurchaseOrderItem   @relation(fields: [purchaseOrderItemId], references: [id], onDelete: Cascade)
+  postings          PurchaseOrderChargePosting[]
 
   @@unique([chargeId, purchaseOrderItemId])
   @@index([purchaseOrderItemId])
   @@index([tenantId])
+}
+
+// W-1483 P2 (SA-1540 3.4): append-only. One row per posted allocation share; the snapshot columns record what the split saw.
+// P4b writes it, P5 reads it. The FK to the allocation is RESTRICT: a posted allocation can never be deleted, so the unposted-only
+// rebuild at Post stays legal and a PO with posted charges cannot be cascade-deleted.
+// CHECKs: toStock + toOpenOrders + toCogs = allocated; reversesPostingId <> id; toStock = 0 OR mode = 'CAPITALISED'; one NaN guard per
+// numeric column ("PurchaseOrderChargePosting_<col>_not_nan").
+model PurchaseOrderChargePosting {
+  id                 String                         @id @default(uuid())
+  tenantId           String
+  chargeAllocationId String
+  productId          String
+  allocated          Decimal                        @db.Decimal(12, 2)
+  toStock            Decimal                        @db.Decimal(12, 2)
+  toOpenOrders       Decimal                        @db.Decimal(12, 2)
+  toCogs             Decimal                        @db.Decimal(12, 2)
+  received           Decimal                        @db.Decimal(10, 3)
+  inStock            Decimal                        @db.Decimal(10, 3)
+  openOrderPieces    Decimal                        @db.Decimal(10, 3)
+  alreadyInvoiced    Decimal                        @db.Decimal(10, 3)
+  mode               PurchaseOrderChargePostingMode
+  stockMovementId    String?
+  reversesPostingId  String?                        @unique
+  effectiveAt        DateTime
+  createdById        String?
+  createdAt          DateTime                       @default(now())
+
+  tenant           Tenant                        @relation(fields: [tenantId], references: [id])
+  chargeAllocation PurchaseOrderChargeAllocation @relation(fields: [chargeAllocationId], references: [id], onDelete: Restrict)
+  product          Product                       @relation(fields: [productId], references: [id], onDelete: Restrict)
+  stockMovement    StockMovement?                @relation(fields: [stockMovementId], references: [id], onDelete: Restrict)
+  reverses         PurchaseOrderChargePosting?   @relation("PoChargePostingReversal", fields: [reversesPostingId], references: [id], onDelete: Restrict)
+  reversedBy       PurchaseOrderChargePosting?   @relation("PoChargePostingReversal")
+  createdBy        User?                         @relation("PoChargePostingCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, effectiveAt])
+  @@index([chargeAllocationId])
+  @@index([productId])
+  @@index([stockMovementId])
+  @@index([createdById])
 }
 
 // ─── Multi-level units + purchase-order supplier mapping (2026-09-19) ─────────

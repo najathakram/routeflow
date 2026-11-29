@@ -37,6 +37,7 @@ const MOVEMENT_TYPE_LABELS: Record<MovementType, string> = {
   RETURN: "Return",
   WRITE_OFF: "Write-off",
   COST_BASIS: "Cost update",
+  LANDED_COST: "Purchase charge",
 };
 
 const MOVEMENT_TYPE_VARIANTS: Record<MovementType, "success" | "danger" | "neutral" | "warning"> = {
@@ -46,6 +47,7 @@ const MOVEMENT_TYPE_VARIANTS: Record<MovementType, "success" | "danger" | "neutr
   RETURN: "warning",
   WRITE_OFF: "neutral",
   COST_BASIS: "neutral",
+  LANDED_COST: "neutral",
 };
 
 /** Reference prefixes that group a batch of movements written by one operation. */
