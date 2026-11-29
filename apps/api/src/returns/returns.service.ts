@@ -234,6 +234,8 @@ type RefundBasis = {
   pooledRefund?: Array<{ productId: string; orderItemId: string | null; qty: number }>;
   unbilledItems?: UnbilledReturnItem[];
   refusal?: string;
+  /** B1458: every returned piece was never billed, so the 0.00 is the real answer (a cash refund skips the paid-in-full gate). */
+  neverBilledOnly?: boolean;
   /** SA-840: net / tax / category tax of the refund, frozen on the Return in the claim; `amount` is their total. */
   split?: RefundSplit;
 };
@@ -1325,7 +1327,13 @@ export class ReturnsService {
     const { billed, neverBilled } = splitReturnItems(items);
     const neverDelivered = await this.neverDeliveredLines(neverBilled, db);
     if (billed.length === 0 && neverDelivered.length > 0)
-      return { amount: 0, creditable: [], split: NO_SPLIT, unbilledItems: neverDelivered };
+      return {
+        amount: 0,
+        creditable: [],
+        split: NO_SPLIT,
+        unbilledItems: neverDelivered,
+        neverBilledOnly: true,
+      };
     const { credited } = await this.creditsForPricing(order, db);
     const priced = this.priceReturn(billed, order, await this.packBasesOf(order, db), credited);
     if (priced.refusal === "UNIT_UNRESOLVED" && priced.unresolvedProductId)
@@ -1813,7 +1821,8 @@ export class ReturnsService {
             const state = await loadInvoiceRefundState(tx, resolved);
             const refusal = refundSourcesRefusal(state);
             // B1458 (R-404 MINOR 4): a 0.00 recorded refund moves no money, so the paid-in-full gate does not apply to it
-            if (refusal && refundAmount > 0.001) throw refusal;
+            // only a wholly never-billed return is exempt: a VOID-only order also prices 0.00 and stays refused (SA-740r2)
+            if (refusal && !(basis.neverBilledOnly && refundAmount <= 0.001)) throw refusal;
             // SA-749r2 item 9: a CASH refund may not exceed the cash applied to the order minus earlier cash refunds on it
             if (orderId) {
               await assertCashRefundWithinCap(tx, {
