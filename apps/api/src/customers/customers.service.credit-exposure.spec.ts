@@ -304,20 +304,28 @@ describe("CustomersService — credit exposure (D6 / B462, option B)", () => {
         expect(prisma.order.findMany).toHaveBeenCalledTimes(2);
       });
 
-      it("includeExposure adds ONLY the staff keys (creditExposure, pendingExposure, toCollect) + operator-only autoApplyCredit — every existing statement field is identical", async () => {
+      it("includeExposure adds ONLY the staff keys (creditExposure, pendingExposure, toCollect, dueSoon) + operator-only autoApplyCredit — every existing statement field is identical", async () => {
         const plain: any = await service.getStatementForOperator("cust-1");
         const withExposure: any = await service.getStatementForOperator("cust-1", {
           includeExposure: true,
         });
 
         // SA-1026 A: toCollect is a staff key under includeExposure (the staff statement route's flag; the buyer route never sets it)
-        const { creditExposure, pendingExposure, toCollect, autoApplyCredit, ...rest } =
+        // W-1467: dueSoon (the Money card's "Due in the next 7 days") is a staff key under the same flag
+        const { creditExposure, pendingExposure, toCollect, dueSoon, autoApplyCredit, ...rest } =
           withExposure;
         expect(typeof autoApplyCredit).toBe("number");
         expect(typeof creditExposure).toBe("number");
         expect(typeof pendingExposure).toBe("number");
         expect(toCollect).toEqual({ count: expect.any(Number), balance: expect.any(Number) });
+        expect(dueSoon).toEqual({
+          count: expect.any(Number),
+          balance: expect.any(Number),
+          nextDueDate: null,
+          windowDays: 7,
+        });
         expect(Object.keys(plain)).not.toContain("toCollect");
+        expect(Object.keys(plain)).not.toContain("dueSoon");
         expect(rest).toEqual(plain);
       });
 
