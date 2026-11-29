@@ -335,6 +335,10 @@ describeDb("W-1437 A3 batch service + staging job (real Postgres)", () => {
         () => svc.confirm(b.id),
         () => svc.remove(b.id),
         () => svc.issues(b.id, {}),
+        // the CSV is a generator: the 404 comes on its first pull
+        async () => {
+          for await (const line of svc.issueCsv(b.id)) void line;
+        },
         () => svc.addFile(b.id, { path: "x", originalname: "x.csv", size: 1 }),
       ];
       for (const call of calls) {
