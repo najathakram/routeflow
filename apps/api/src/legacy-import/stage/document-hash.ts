@@ -47,7 +47,9 @@ export function describeChange(staged: StagedSnapshot, next: StageDocument): str
   const stagedTotal = roundMoney(Number(staged.linesTotal.toString()));
   const nextTotal = documentLinesTotal(next);
   if (stagedTotal !== nextTotal) {
-    parts.push(`total ${stagedTotal.toFixed(2)} -> ${nextTotal.toFixed(2)}`);
+    parts.push(
+      `total ${roundMoney(stagedTotal).toFixed(2)} -> ${roundMoney(nextTotal).toFixed(2)}`,
+    );
   }
   if (staged.lineCount !== next.lines.length) {
     parts.push(`lines ${staged.lineCount} -> ${next.lines.length}`);

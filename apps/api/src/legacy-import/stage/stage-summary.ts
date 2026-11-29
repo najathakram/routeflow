@@ -31,7 +31,7 @@ export async function summarizeBatchFiles(
     const acc = byFile.get(g.fileId) ?? { years: new Set<number>(), documents: 0, cents: 0 };
     acc.years.add(g.docDate.getUTCFullYear());
     acc.documents += g._count._all;
-    acc.cents += Math.round(Number(g._sum.linesTotal ?? 0) * 100);
+    acc.cents += Math.round(roundMoney(Number(g._sum.linesTotal ?? 0)) * 100);
     byFile.set(g.fileId, acc);
   }
   return files.map((f) => {
