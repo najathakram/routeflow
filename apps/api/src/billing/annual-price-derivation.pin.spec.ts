@@ -15,23 +15,16 @@ import * as path from "path";
 
 const API_SRC = path.resolve(__dirname, "..");
 const WEB_ROOT = path.resolve(__dirname, "../../../web");
+const PRICING_SRC = path.resolve(__dirname, "../../../../packages/pricing/src");
 
 /** A monthly-named operand times 10: `monthly * 10`, `Number(draft.monthly) * 10`, `priceOverrideMonthly) * 10`. */
 const MONTHLY_TIMES_10 = /monthly\w*\)?\s*\*\s*10\b/i;
 
 /** repo-relative path -> allowed line count, each with the reason it may multiply. */
 const ALLOWED: Record<string, { count: number; why: string }> = {
-  "apps/api/src/billing/plan-price.ts": {
+  "packages/pricing/src/subscription-term.ts": {
     count: 1,
-    why: "the one rule: annualFromMonthly() = roundMoney(monthly * 10); resolvePlanPrice and billing-math both call it",
-  },
-  "apps/web/app/(platform-admin)/admin/plans/page.tsx": {
-    count: 1,
-    why: "admin editor preview, formatted by usd(); the saved value comes from the API",
-  },
-  "apps/web/app/(platform-admin)/admin/tenants/[id]/_components/TenantPricingCard.tsx": {
-    count: 1,
-    why: "admin editor preview, formatted by usd(); the saved value comes from the API",
+    why: "the one rule: annualFromMonthly() = roundMoney(monthly * 10); api, web admin and billing-math all import it (SA-1304 Y2)",
   },
 };
 
@@ -57,6 +50,7 @@ describe("annual price derivation pin (row 280)", () => {
   const repoRoot = path.resolve(API_SRC, "../../..");
   const files = [
     ...collect(API_SRC),
+    ...collect(PRICING_SRC),
     ...["app", "lib", "components"]
       .map((d) => path.join(WEB_ROOT, d))
       .filter((d) => fs.existsSync(d))
@@ -73,6 +67,10 @@ describe("annual price derivation pin (row 280)", () => {
       .filter(([file, n]) => n > (ALLOWED[file]?.count ?? 0))
       .map(([file, n]) => `${file}: ${n} (allowed ${ALLOWED[file]?.count ?? 0})`);
     expect(over).toEqual([]);
+  });
+
+  it("the monthly-times-10 rule is found in the one home (SA-1304 Y2), not only allow-listed", () => {
+    expect(found.get("packages/pricing/src/subscription-term.ts")).toBe(1);
   });
 
   it("an allow-list entry that no longer multiplies is removed (shrink-only)", () => {

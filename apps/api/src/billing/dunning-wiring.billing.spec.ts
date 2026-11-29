@@ -372,6 +372,13 @@ describe("BillingService x dunning wiring (SA-733r7 PR-B3)", () => {
   describe("a cancel while paused (Stripe's subscription.deleted)", () => {
     it("asks dunning to land the tenant on READ_ONLY(subscription_cancelled); it is never CANCELLED", async () => {
       const { svc, dunning, prisma, events } = make({ transitionCount: 0 });
+      // W-1509 fixture correction: a dunning-paused tenant is READ_ONLY(payment_overdue), so its status reads say so (both
+      // CASes miss on the status, not the class; the default ACTIVE read would now be judged a class drift and retried).
+      prisma.tenant.findUnique.mockImplementation(async (args?: any) =>
+        args?.select?.class === true && Object.keys(args.select).length === 1
+          ? { class: "PRODUCTION" }
+          : { id: "t1", slug: "acme", status: "READ_ONLY" },
+      );
       await svc.handleWebhookEvent({
         id: "evt_2",
         type: "customer.subscription.deleted",

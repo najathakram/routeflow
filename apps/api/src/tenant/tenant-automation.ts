@@ -75,6 +75,12 @@ export const TENANT_JOBS: Readonly<Record<string, TenantJobSpec>> = {
     reason:
       "a queued product import CREATES and CHANGES products for one tenant: only a TRIAL or ACTIVE workspace takes the writes (acceptsAutomatedWrites), the job fails with a plain message otherwise",
   },
+  "legacy-import-stage.parse": {
+    class: "TRANSACTIONAL",
+    filter: "AUTOMATED_WRITES",
+    reason:
+      "a queued history-import parse STAGES typed, unbound history rows for one tenant: only a TRIAL or ACTIVE workspace takes the writes (acceptsAutomatedWrites); nothing is posted and no money moves",
+  },
   "recurring-invoices.generateDueRecurringInvoices": {
     class: "TRANSACTIONAL",
     filter: "ACTIVE_ONLY",

@@ -2510,6 +2510,47 @@ describe("PlatformAdminService — audit provenance", () => {
       active: true,
     };
 
+    // W-1523 (SA-1332 follow-up): while a checkout's link is pending, its subscription's terms belong to that checkout,
+    // so the admin plan change refuses with the coded 409 before any Stripe call, as the self-serve gate does.
+    describe("W-1523: a link-pending subscription", () => {
+      const pendingLink = () =>
+        (prisma as any).auditLog.findFirst.mockImplementation(async ({ where }: any) =>
+          where?.action === STRIPE_CHECKOUT_LINKED_ACTION
+            ? { meta: { sessionId: "cs_pending" }, createdAt: new Date("2026-09-10T00:00:00Z") }
+            : null,
+        );
+      const refusal = (err: unknown) => {
+        expect(err).toBeInstanceOf(ConflictException);
+        expect((err as ConflictException).getResponse()).toMatchObject({
+          code: API_ERROR_CODES.CHECKOUT_PAYMENT_PROCESSING,
+        });
+      };
+
+      it.each([
+        ["an instant move up", "PROFESSIONAL"],
+        ["a scheduled move down", "STARTER"],
+      ])(
+        "W-1523: %s is refused CHECKOUT_PAYMENT_PROCESSING, with no Stripe call and no plan write [the base item rewritten]",
+        async (_n, plan) => {
+          arrange({ from: "GROWTH", fromKey: "GROWTH" });
+          pendingLink();
+          const err = await service
+            .updatePlan(TENANT_ID, { plan } as any, ADMIN_ID)
+            .catch((e: unknown) => e);
+          refusal(err);
+          expect(stripe.updateSubscription).not.toHaveBeenCalled();
+          expect(stripe.getSubscription).not.toHaveBeenCalled();
+          expect(prisma.tenant.update).not.toHaveBeenCalled();
+        },
+      );
+
+      it("W-1523: with no pending link the same move still goes through Stripe (unchanged)", async () => {
+        arrange({ from: "GROWTH", fromKey: "GROWTH" });
+        await service.updatePlan(TENANT_ID, { plan: "PROFESSIONAL" } as any, ADMIN_ID);
+        expect(stripe.updateSubscription).toHaveBeenCalled();
+      });
+    });
+
     it("runs under the tenant-price advisory lock (the family the price override takes), keyed on the tenant", async () => {
       const { withAdvisoryLock } = jest.requireMock("../common/db-locks");
       withAdvisoryLock.mockClear();

@@ -2251,7 +2251,8 @@ export class BillingService {
         // SA-1547 R3: a conversion already stamped is never stamped (or emitted) twice; the tenant's status rides the
         // SAME read (no extra query) for the conversion judgement below.
         trialConvertedAt: true,
-        tenant: { select: { status: true, readOnlyReason: true } },
+        // W-1509: the class rides the same read for the non-PRODUCTION checkout notice (no extra query, X1).
+        tenant: { select: { status: true, readOnlyReason: true, class: true } },
       },
     });
     const hasNegotiatedOverride = hasCustomFee(existingOverride);
@@ -2808,6 +2809,18 @@ export class BillingService {
       return;
     }
 
+    // W-1509 (SA-1535 C4 PR-B item 2): the subscription is linked above (and activates below when settled). On a
+    // business whose class is not PRODUCTION, one platform-admin notice per session; it never blocks.
+    // The class comes from the handler's own subscription read (its required tenant relation); only a business with no
+    // subscription row yet is read here. A row read without its tenant (never in production) adds no read.
+    if (!existingOverride || existingOverride.tenant)
+      await this.noticeNonProductionCheckout(
+        tenantId,
+        session,
+        subscriptionId,
+        existingOverride ? (existingOverride.tenant?.class ?? null) : undefined,
+      );
+
     if (!settled) {
       // A bank debit in flight: linked above, NOT activated. It activates (once) when
       // checkout.session.async_payment_succeeded re-delivers this session as `paid`; a failed debit leaves a notice
@@ -3039,6 +3052,57 @@ export class BillingService {
    * is already ACTIVE (or whose billing lock moved on); it is an ALERT only when the tenant is still on a lock a payment
    * may not lift (READ_ONLY admin_set / legacy, SUSPENDED admin_set, CANCELLED): it stays locked, and we say so.
    */
+  /**
+   * W-1509 (SA-1535 C4 PR-B item 2): the write-side backstop for a class move a read could not see (a payment link
+   * opened before the move and paid after it, or a checkout opened after it). A checkout that links or activates a
+   * subscription on a business whose class is not PRODUCTION leaves ONE platform-admin notice per session. It never
+   * blocks the webhook and never changes a status: a failure here is logged and swallowed.
+   */
+  private async noticeNonProductionCheckout(
+    tenantId: string,
+    session: any,
+    subscriptionId: string,
+    /** The class from the handler's own subscription read; `undefined` (no row yet) reads it here. */
+    knownClass: string | null | undefined,
+  ): Promise<void> {
+    try {
+      const t =
+        knownClass !== undefined
+          ? { class: knownClass }
+          : await this.prisma.tenant.findUnique({
+              where: { id: tenantId },
+              select: { class: true },
+            });
+      if (!t || t.class === "PRODUCTION") return;
+      const sessionId: string | null = session?.id ?? null;
+      if (sessionId) {
+        const existing = await this.prisma.auditLog.findFirst({
+          where: {
+            tenantId,
+            action: AdminAuditAction.CHECKOUT_ON_NON_PRODUCTION,
+            meta: { path: ["checkoutSessionId"], equals: sessionId },
+          },
+          select: { id: true },
+        });
+        if (existing) return;
+      }
+      const cls = t.class ?? "unknown";
+      await writeAdminNotice(this.prisma, {
+        tenantId,
+        action: AdminAuditAction.CHECKOUT_ON_NON_PRODUCTION,
+        message:
+          `Checkout ${sessionId ?? "(unknown)"} linked Stripe subscription ${subscriptionId} on a business whose class ` +
+          `is ${cls}, not PRODUCTION. Nothing was blocked. Check the business's class, or reconcile the payment in Stripe.`,
+        meta: { checkoutSessionId: sessionId, stripeSubId: subscriptionId, tenantClass: cls },
+      });
+    } catch (e) {
+      this.logger.error(
+        `W-1509: the non-PRODUCTION checkout notice for tenant ${tenantId} failed (not blocking)`,
+        e as Error,
+      );
+    }
+  }
+
   private async alertCheckoutPaidOnLockedTenant(
     tenantId: string,
     session: any,
@@ -3753,6 +3817,22 @@ export class BillingService {
         })
       ).count === 1;
     if (!cancelled) {
+      // W-1509 (SA-1535 C4 PR-B item 1): both CASes missed. If a fresh read still shows ACTIVE or SUSPENDED, the row
+      // moved between the read and the CAS: usually the CLASS (SA-775 S3 keeps it in the CAS), or a status that became
+      // ACTIVE/SUSPENDED in that gap (R-408 MINOR-2). Either way the cancel must not be dropped. Throw a retryable error
+      // BEFORE the paused-tenant mark and the coupon reset: the webhook ledger redelivers (the hourly backstop retries
+      // ACTIVE rows), and the retry reads the row afresh, so a move into PRODUCTION is held by the rollout pause and a
+      // move out cancels. CANCELLED (a redelivery), READ_ONLY and TRIAL keep the path below.
+      const fresh = await this.prisma.tenant.findUnique({
+        where: { id: sub.tenantId },
+        select: { status: true, class: true },
+      });
+      if (fresh && (fresh.status === "ACTIVE" || fresh.status === "SUSPENDED")) {
+        throw new ServiceUnavailableException(
+          `Stripe ${reason} for tenant ${sub.tenantId}: its status or class moved during the cancel ` +
+            `(read ${lockTarget?.class ?? "unknown"}, now ${fresh.class ?? "unknown"}); retry`,
+        );
+      }
       // SA-733r2 N1: a PAUSED tenant whose Stripe subscription ended lands on READ_ONLY(subscription_cancelled),
       // never CANCELLED; the overdue invoice stays owed. (A no-op for every other status.)
       await this.dunning?.markCancelledWhilePaused(sub.tenantId);

@@ -230,7 +230,9 @@ describe("MigrationService", () => {
       const res = await service.undoJob("j1");
       expect(prisma.product.delete).toHaveBeenCalledWith({ where: { id: "p1" } });
       expect(prisma.importExternalRef.deleteMany).toHaveBeenCalledWith({
-        where: { entityType: "PRODUCT", entityId: "p1" },
+        // master's assertion for this flow's own refs (SA-1346 m1); the source filter itself is pinned in
+        // migration-undo-source.spec.ts, with a case where another source's ref survives
+        where: expect.objectContaining({ entityType: "PRODUCT", entityId: "p1" }),
       });
       expect(prisma.migrationJob.update).toHaveBeenCalledWith(
         expect.objectContaining({ data: expect.objectContaining({ status: "UNDONE" }) }),

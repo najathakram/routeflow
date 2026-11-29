@@ -1,5 +1,8 @@
-import { roundMoney } from "@routeflow/pricing";
-import { annualFromMonthly } from "./plan-price";
+import { annualFromMonthly, roundMoney, yearSaving } from "@routeflow/pricing";
+
+// SA-1304 Y2 (A4): these moved to `packages/pricing/src/subscription-term.ts`; the re-export keeps the old import path.
+// `daysBetween` is `termDaysBetween` there: the pricing barrel already exports an order-date `daysBetween` (TS2308).
+export { prorateDaily, periodMonths, termDaysBetween } from "@routeflow/pricing";
 
 /**
  * Subscription money math (Plans & Billing). This is a BILLING-only concern —
@@ -34,45 +37,14 @@ export function annualEffectivePerMo(monthly: number): number {
   return sign * Math.round(Math.abs(perMo));
 }
 
-/** Annual saving vs paying monthly for a year = 2 months. */
+/** Annual saving vs paying monthly for a year = 2 months: `yearSaving` of the ten-month price (0 when hidden). */
 export function annualSaving(monthly: number): number {
-  return roundMoney(monthly * 2);
+  return yearSaving(monthly, annualFromMonthly(monthly)) ?? 0;
 }
 
 /** The billed price for one line at a given cycle. */
 export function cyclePrice(monthly: number, cycle: Cycle): number {
   return cycle === "ANNUAL" ? annualPrice(monthly) : roundMoney(monthly);
-}
-
-/**
- * Daily proration: the charge for the REMAINING days of the current cycle when a
- * line is added mid-cycle. `roundMoney(monthly × daysRemaining / daysInCycle)`.
- * daysRemaining is clamped to [0, daysInCycle]; a non-positive cycle yields 0.
- *
- * Reference (30-day cycle, 16 days remaining): SEAT $12→$6.40, ROUTE $15→$8.00,
- * REGULATED $39→$20.80.
- */
-export function prorateDaily(monthly: number, daysRemaining: number, daysInCycle: number): number {
-  if (!(daysInCycle > 0)) return 0;
-  const d = Math.max(0, Math.min(daysRemaining, daysInCycle));
-  return roundMoney((monthly * d) / daysInCycle);
-}
-
-/**
- * How many MONTHLY charges a non-annual billing period covers (SA-383, #2187):
- * `max(1, round(days / (365.25 / 12)))`. A 90-day manual row is 3 months, 180 is 6;
- * any 28–31-day period or calendar month is 1, so monthly proration is unchanged.
- * The ANNUAL cycle never uses this — it is priced by {@link annualPrice} (10-for-12).
- */
-export function periodMonths(start: Date, end: Date): number {
-  const days = (end.getTime() - start.getTime()) / (24 * 60 * 60 * 1000);
-  return Math.max(1, Math.round(days / (365.25 / 12)));
-}
-
-/** Whole-day count between two instants (UTC), never negative. */
-export function daysBetween(from: Date, to: Date): number {
-  const ms = to.getTime() - from.getTime();
-  return Math.max(0, Math.ceil(ms / (24 * 60 * 60 * 1000)));
 }
 
 /**
