@@ -30,6 +30,11 @@ jest.mock("@/lib/api/inventory", () => ({
   usePurchaseOrder: () => ({ data: mockDetail, isError: false }),
 }));
 
+// B1526: the edit form now carries the scan bar, which reads the catalog (parent and kind) once.
+jest.mock("@/lib/api/products", () => ({
+  useProducts: () => ({ data: { data: [] }, isFetching: false }),
+}));
+
 const suppliers = [
   { id: "s1", name: "Acme Supply", isActive: true },
   { id: "s2", name: "Beta Traders", isActive: true },
