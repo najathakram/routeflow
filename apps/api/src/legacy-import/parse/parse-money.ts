@@ -65,7 +65,11 @@ export function parseMoney(raw: string): NumberParse {
   return r;
 }
 
-/** A quantity cell: same grammar, up to 4 decimals, negative allowed. */
+/**
+ * A quantity cell: same grammar, up to 3 decimals (the Decimal(14,3) the staged line stores), negative allowed. A finer
+ * quantity is refused, never rounded by the database, so what is hashed is what is stored (R-402 m4).
+ */
+export const QUANTITY_DECIMALS = 3;
 export function parseQuantity(raw: string): NumberParse {
-  return parseStrict(raw, 4);
+  return parseStrict(raw, QUANTITY_DECIMALS);
 }
