@@ -1,4 +1,5 @@
 import { API_ERROR_CODES } from "@routeflow/types";
+import { regulatedPodRefusalLine } from "@routeflow/types/regulated-pod-copy";
 import { formatCaseStepperSplit, isUnitAwareLine, type ShortPickLine } from "@routeflow/pricing";
 import { isReadOnlyRefusal, readOnlyRefusalCopy } from "./read-only-refusal";
 
@@ -16,7 +17,6 @@ const KEY_CONFLICT = "IDEMPOTENCY_KEY_CONFLICT";
 
 export const STOP_KEY_CONFLICT_COPY =
   "This stop was already completed with different quantities. Check the stop before you change anything.";
-export const STOP_REGULATED_COPY = "This stop needs a signature and an ID check. Call your office.";
 /** A lost answer (no response, a 5xx): the stop may or may not have been recorded, so the line says that and nothing else. */
 export const STOP_GENERIC_COPY =
   "We couldn't confirm that went through. Check the stop, then try again.";
@@ -50,9 +50,10 @@ export function stopErrorCopy(err: unknown): StopErrorCopy {
     return { text: STOP_GENERIC_COPY };
   }
   if (code === KEY_CONFLICT) return { text: STOP_KEY_CONFLICT_COPY };
-  if (code === API_ERROR_CODES.REGULATED_POD_REQUIRED) {
-    return { text: STOP_REGULATED_COPY };
-  }
+  // B149 / B186: a regulated refusal reads the line for its structured `reason` (never the server's text). A refusal with no
+  // known reason falls through to the generic 400 line below.
+  const regulatedLine = regulatedPodRefusalLine(err);
+  if (regulatedLine) return { text: regulatedLine };
   if (status === 409 && code === API_ERROR_CODES.MERGE_IN_PROGRESS) {
     return { text: STOP_BUSY_COPY };
   }

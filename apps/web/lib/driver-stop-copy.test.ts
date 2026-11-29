@@ -5,7 +5,6 @@ import {
   STOP_MOVED_COPY,
   STOP_NOT_ACCEPTED_COPY,
   RUN_CANNOT_FINISH_COPY,
-  STOP_REGULATED_COPY,
   STOP_REOPENED_COPY,
   STOP_UNDO_HAS_RETURN_COPY,
   STOP_UNDO_REFUSED_COPY,
@@ -19,6 +18,14 @@ import { releaseStopKey, stopKey } from "./stop-completion-key";
 
 const err = (status?: number, code?: string, message?: string) => ({
   response: status === undefined ? undefined : { status, data: { code, message } },
+});
+
+/** A REGULATED_POD_REQUIRED refusal as the API sends it: the structured `reason` picks the line, the message is never read. */
+const regErr = (reason: string) => ({
+  response: {
+    status: 400,
+    data: { code: "REGULATED_POD_REQUIRED", reason, message: "raw server text" },
+  },
 });
 
 /** SA-1098 PR-2 error table: what the driver reads for each answer. */
@@ -49,9 +56,39 @@ describe("stopErrorCopy", () => {
     ["409 MERGE_IN_PROGRESS offers another try", err(409, "MERGE_IN_PROGRESS"), STOP_BUSY_COPY],
     ["503 LOCK_UNAVAILABLE offers another try", err(503, "LOCK_UNAVAILABLE"), STOP_BUSY_COPY],
     [
-      "a regulated stop says to call the office",
+      "a regulated refusal with no known reason keeps the generic not-accepted line",
       err(400, "REGULATED_POD_REQUIRED", "raw"),
-      STOP_REGULATED_COPY,
+      STOP_NOT_ACCEPTED_COPY,
+    ],
+    [
+      "B149: AGE_CHECK_REQUIRED reads the age-check line",
+      regErr("AGE_CHECK_REQUIRED"),
+      "This stop needs an age check. Confirm it below, then complete the stop.",
+    ],
+    [
+      "B149: ID_CHECK_REQUIRED reads the ID-check line",
+      regErr("ID_CHECK_REQUIRED"),
+      "This stop needs an ID check. Check the ID and choose its type below, then complete the stop.",
+    ],
+    [
+      "B149: ID_TYPE_REQUIRED reads the same ID-check line",
+      regErr("ID_TYPE_REQUIRED"),
+      "This stop needs an ID check. Check the ID and choose its type below, then complete the stop.",
+    ],
+    [
+      "B149: SIGNATURE_REQUIRED reads the signature line",
+      regErr("SIGNATURE_REQUIRED"),
+      "This stop needs a signature. Get it below, then complete the stop.",
+    ],
+    [
+      "B149: SAFE_DROP_FORBIDDEN reads the hand-over line",
+      regErr("SAFE_DROP_FORBIDDEN"),
+      "This delivery has to be handed to the customer. It can't be left at the door.",
+    ],
+    [
+      "B149: an unknown reason keeps the generic not-accepted line",
+      regErr("SOMETHING_NEW"),
+      STOP_NOT_ACCEPTED_COPY,
     ],
     [
       "a 403 (not your run, or not in progress) refreshes",

@@ -1,3 +1,5 @@
+import { readFileSync } from "fs";
+import { join } from "path";
 import { BadRequestException } from "@nestjs/common";
 import {
   assertRegulatedDeliverySatisfied,
@@ -277,5 +279,22 @@ describe("stopRegulatedRequirementsOne", () => {
       [{ trackedCategoryId: "id", product: null, order: { routeRunStopId: "stop" } }],
     );
     await expect(stopRegulatedRequirementsOne(db, { stopId: "stop" })).resolves.toEqual(ID);
+  });
+});
+
+describe("B149: the refusal reasons the clients have a line for", () => {
+  // The server sends a structured `reason`; web and mobile pick the driver-facing line from it
+  // (packages/types/regulated-pod-copy.ts). Read as text so the api takes no runtime import of the types package.
+  it("are exactly the reasons assertRegulatedDeliverySatisfied can throw", () => {
+    const here = readFileSync(join(__dirname, "regulated-delivery.ts"), "utf8");
+    const copy = readFileSync(
+      join(__dirname, "..", "..", "..", "..", "packages", "types", "regulated-pod-copy.ts"),
+      "utf8",
+    );
+    const thrown = [...here.matchAll(/reason: "([A-Z_]+)"/g)].map((m) => m[1]);
+    const list = /REGULATED_POD_REASONS = \[([\s\S]*?)\] as const/.exec(copy)?.[1] ?? "";
+    const withLine = [...list.matchAll(/"([A-Z_]+)"/g)].map((m) => m[1]);
+    expect(thrown.length).toBeGreaterThan(0);
+    expect([...new Set(thrown)].sort()).toEqual([...withLine].sort());
   });
 });
