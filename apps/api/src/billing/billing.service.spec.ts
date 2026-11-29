@@ -4693,7 +4693,7 @@ describe("onCheckoutCompleted: a PAID pick session applies its own terms, settle
           expect(await pending(h)).toBe(true);
           // recordAutoLockSkip claims `billingNotificationLog.createMany` (a NEW claim: count 1), then writes the skip audit row
           const claim = jest.fn().mockResolvedValue({ count: 1 });
-          h.tx.billingNotificationLog = { createMany: claim };
+          (h.tx as any).billingNotificationLog = { createMany: claim };
           pause(h, true);
           await (h.svc as any).cancelFromStripe(row, "subscription_deleted");
           expect(unlinkedRows(h)).toHaveLength(1);
