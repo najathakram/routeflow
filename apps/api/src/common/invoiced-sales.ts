@@ -823,3 +823,25 @@ export async function fetchProductCostFacts(
     ]),
   );
 }
+
+/**
+ * W-1498: the piece cost KNOWN at `at`: the point-in-time snapshot, else STANDARD `standardCost`,
+ * else null. Unlike `resolveUnitCost` there is no current-average fallback and no 0: a margin
+ * built on today's average, or on a free product, would be a guess. A value <= 0 or non-finite is
+ * unknown.
+ */
+export function knownPieceCostAt(
+  index: CostIndex,
+  productId: string,
+  at: Date,
+  facts: ProductCostFacts | undefined,
+): number | null {
+  const snapshot = costAt(index, productId, at);
+  const value =
+    snapshot != null
+      ? snapshot
+      : facts?.costingMethod === CostingMethod.STANDARD && facts.standardCost != null
+        ? Number(facts.standardCost)
+        : null;
+  return value != null && Number.isFinite(value) && value > 0 ? value : null;
+}

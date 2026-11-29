@@ -20,6 +20,7 @@ import {
 } from "../analytics/demand-range";
 import { type LineNetting, type ProductRow, SalesFactsService } from "./sales-facts.service";
 import { aggregateProductInsights } from "./product-insights.aggregate";
+import { type PieceCostLookup, lineMarginOf, windowMarginOf } from "./product-margin";
 import {
   type LineKey,
   decodeLineCursor,
@@ -45,6 +46,17 @@ import type {
   ProductInsightsQueryDto,
   ProductSalesQueryDto,
 } from "./dto/product-insights-query.dto";
+
+/**
+ * W-1498: who is asking. `costVisible` comes from `maySeeCost` (the controller); when false the
+ * cost keys are never added to a payload and no cost is read.
+ */
+export interface CostViewer {
+  costVisible: boolean;
+}
+
+/** One day, to turn a sale day (UTC-midnight stamp) into the end of that day. */
+const DAY_MS = 86_400_000;
 
 /** Lines per CSV chunk: one line read + one netting read per chunk. */
 const CSV_CHUNK_LINES = 1_000;
@@ -116,8 +128,20 @@ function toInsightSaleLine(
   f: ProductSaleFact,
   productPackNow: number | null,
   netting?: LineNetting,
+  pieceCostAt?: PieceCostLookup,
 ): ProductInsightSaleLine {
   const pieces = salePiecesOf(f, productPackNow);
+  // W-1498: the cost keys exist only when a lookup was given (a viewer who may see cost).
+  const cost = pieceCostAt
+    ? (() => {
+        const m = lineMarginOf(f, productPackNow, pieceCostAt);
+        return {
+          costOfSale: m?.costOfSale ?? null,
+          margin: m?.margin ?? null,
+          marginFraction: m?.marginFraction ?? null,
+        };
+      })()
+    : {};
   return {
     ...toLegacySaleLine(f),
     lineId: f.lineId,
@@ -125,6 +149,7 @@ function toInsightSaleLine(
     perPiece: pieces == null ? null : perPieceOf(f.subtotal, pieces),
     creditedAmount: netting?.creditedAmount ?? 0,
     returnedQty: netting?.returnedQty ?? 0,
+    ...cost,
   };
 }
 
@@ -167,10 +192,18 @@ export class ProductInsightsService {
   async getProductInsights(
     productId: string,
     query: ProductInsightsQueryDto,
+    viewer: CostViewer,
   ): Promise<ProductInsightsResponse> {
     const { tenantId, product, timezone } = await this.context(productId);
     const range = resolveInsightRange(query, this.facts.today(timezone));
-    return this.insightsFor(tenantId, product, timezone, range, query.buyers === "all");
+    return this.insightsFor(
+      tenantId,
+      product,
+      timezone,
+      range,
+      query.buyers === "all",
+      viewer.costVisible,
+    );
   }
 
   private async insightsFor(
@@ -179,6 +212,7 @@ export class ProductInsightsService {
     timezone: string | null,
     range: { fromDay: string; toDay: string; grain: InsightGrain },
     allBuyers: boolean,
+    costVisible: boolean,
   ): Promise<ProductInsightsResponse> {
     const win = rangeWindow(range.fromDay, range.toDay, range.grain);
     const [lines, lifetime, credits] = await Promise.all([
@@ -193,22 +227,34 @@ export class ProductInsightsService {
         this.facts.instantWindow(win.fromDay, win.toDay, timezone),
       ),
     ]);
-    return aggregateProductInsights({
+    const productPackNow = product.unitsPerBox ?? null;
+    const res = aggregateProductInsights({
       product: toProductDto(product),
       window: win,
       timezone,
       lines,
       lifetime,
       credits,
-      productPackNow: product.unitsPerBox ?? null,
+      productPackNow,
       topBuyers: allBuyers ? "all" : INSIGHT_TOP_BUYERS,
     });
+    if (!costVisible) return res;
+    // The fetched data window can reach past the shown window (bucket alignment): margin covers
+    // only the lines inside the window the totals describe.
+    const inside = this.facts.issueWindow(range.fromDay, range.toDay);
+    const windowLines = lines.filter((f) => f.issueDate >= inside.gte && f.issueDate < inside.lt);
+    const lookup = await this.facts.pieceCostLookup(tenantId, product.id, inside.lt);
+    return {
+      ...res,
+      totals: { ...res.totals, margin: windowMarginOf(windowLines, productPackNow, lookup) },
+    };
   }
 
   /** One page of sold lines, newest first, paged by LINE (plan §B) — never by invoice count. */
   async getProductSalesPage(
     productId: string,
     query: ProductSalesQueryDto,
+    viewer: CostViewer,
   ): Promise<ProductSalesPage> {
     const { tenantId, product, timezone } = await this.context(productId);
     const range = resolveInsightRange(
@@ -231,11 +277,20 @@ export class ProductInsightsService {
       tenantId,
       page.map((f) => f.lineId),
     );
+    // W-1498: one cost read for the page, only for a viewer who may see cost.
+    const pieceCostAt =
+      viewer.costVisible && page.length > 0
+        ? await this.facts.pieceCostLookup(
+            tenantId,
+            productId,
+            new Date(Math.max(...page.map((f) => f.issueDate.getTime())) + DAY_MS),
+          )
+        : undefined;
     return {
       productId,
       window: this.windowDto(range, timezone),
       lines: page.map((f) =>
-        toInsightSaleLine(f, product.unitsPerBox ?? null, netting.get(f.lineId)),
+        toInsightSaleLine(f, product.unitsPerBox ?? null, netting.get(f.lineId), pieceCostAt),
       ),
       nextCursor: facts.length > limit ? encodeLineCursor(lineKeyOf(page[page.length - 1])) : null,
     };
@@ -259,7 +314,7 @@ export class ProductInsightsService {
     const customerId = query.customerId?.trim() || undefined;
     const summary = customerId
       ? null
-      : await this.insightsFor(tenantId, product, timezone, range, false);
+      : await this.insightsFor(tenantId, product, timezone, range, false, false);
     const filename = `product-sales-${fileToken(product.sku || product.id)}-${range.fromDay}-to-${range.toDay}.csv`;
     return {
       filename,
