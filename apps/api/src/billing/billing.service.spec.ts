@@ -505,12 +505,14 @@ describe("BillingService — Stripe churn/reactivation MRR ledger", () => {
       const h = harness();
       (h.svc as any).autoLocks = { isPaused: jest.fn().mockResolvedValue(true) };
       // recordAutoLockSkip claims through BillingNotificationLog.createMany inside a transaction
-      h.tx.billingNotificationLog = { createMany: jest.fn().mockResolvedValue({ count: 1 }) };
+      (h.tx as any).billingNotificationLog = {
+        createMany: jest.fn().mockResolvedValue({ count: 1 }),
+      };
       drift(h.prisma, reading("TEST", "ACTIVE"), reading("PRODUCTION", "ACTIVE"));
       // the gate reads TEST (not protected) while paused, so the CASes run and miss
       await expect((h.svc as any).onSubscriptionDeleted(SUB_EVT)).rejects.toBeDefined();
       rowUnchanged(h);
-      expect(h.tx.billingNotificationLog.createMany).not.toHaveBeenCalled();
+      expect((h.tx as any).billingNotificationLog.createMany).not.toHaveBeenCalled();
 
       // the redelivery: PRODUCTION while paused is HELD
       h.prisma.tenant.findUnique.mockReset();
@@ -518,7 +520,7 @@ describe("BillingService — Stripe churn/reactivation MRR ledger", () => {
       h.tx.tenant.updateMany.mockClear();
       h.prisma.tenant.updateMany.mockClear();
       await expect((h.svc as any).onSubscriptionDeleted(SUB_EVT)).resolves.toBeUndefined();
-      expect(h.tx.billingNotificationLog.createMany).toHaveBeenCalledTimes(1);
+      expect((h.tx as any).billingNotificationLog.createMany).toHaveBeenCalledTimes(1);
       expect(
         h.tx.auditLog.create.mock.calls.filter(
           (c: any[]) => c[0].data.action === AUTO_LOCK_SKIP_AUDIT_ACTION,
