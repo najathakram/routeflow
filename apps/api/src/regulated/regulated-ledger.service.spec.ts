@@ -1531,7 +1531,7 @@ describe("RegulatedLedgerService", () => {
       );
     };
 
-    it("(a) a legacy box-unaware SALE row (qty 5, unitBasisQty 5, pack 12) → NOT reversed, one parked row, warn logged", async () => {
+    it("REG-B681 (a) a legacy box-unaware SALE row (qty 5, unitBasisQty 5, pack 12) → NOT reversed, one parked row, warn logged", async () => {
       const sale = {
         id: "s-a",
         entryType: "SALE",
