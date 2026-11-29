@@ -31,7 +31,7 @@ describe("the batch read routes refuse a caller with no tenant context", () => {
   ];
 
   it.each(routes)("%s is a 400 and reads nothing", async (_name, call) => {
-    const err = await call().catch((e) => e);
+    const err = (await call().catch((e: unknown) => e)) as BadRequestException;
     expect(err).toBeInstanceOf(BadRequestException);
     expect(err.message).toBe("A tenant context is required.");
     expect(reads).not.toHaveBeenCalled();
