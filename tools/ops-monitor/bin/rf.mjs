@@ -58,6 +58,7 @@ import {
   writeInboxSeen,
 } from "../lib/inbox.mjs";
 import { registerHook } from "../lib/views.mjs";
+import { runIntakePull } from "../lib/intake-pull.mjs";
 import { BRIEF_DISABLED_NOTE, loadClientNames, maskText } from "../lib/mask.mjs";
 import {
   PROMOTED_TAG,
@@ -155,6 +156,7 @@ const USAGE = `usage: rf <command> [args]
   triage [--json]                                  tester drafts waiting for the lead
   triage promote <id> --location L --severity S    files the draft in the bug registry, tells the reporter (lead, coordinator only)
   triage reject <id> --reason R                    closes the draft with the reason, tells the reporter (lead, coordinator only)
+  triage pull [--dry] [--json] [--no-push]         tester reports from the Ops inbox become drafts, then are acknowledged (lead, coordinator only)
   status-sync [--no-push]                                          lane status files -> heartbeat events
   auto-status [--apply] [--no-push]   linked PRs merged/live/open -> item statuses, one pass (dry run by default)
   brief [--lane L] [--since <eventId|iso>] [--refresh] [--json]   what the monitor says, in plain words
@@ -1469,6 +1471,78 @@ function reporterMention(it, config) {
 }
 
 /**
+ * `rf triage pull [--dry] [--json]`: the tester reports waiting in the Ops service's inbox become
+ * drafts (one appendEvents under the specs lock), then they are acknowledged. The address is
+ * RF_OPS_URL, the token the one line in <ops home>/intake-pull-token. Lead and coordinator only.
+ * A failed write acknowledges nothing and exits 1; the reports stay in the inbox.
+ */
+async function cmdTriagePull(flags, env) {
+  const c = await prepare(ctxFor(env), flags, { sync: false });
+  const minter = minterCheck(c.config, c.env, "rf triage pull");
+  if (minter.refused) {
+    process.stderr.write(minter.refused);
+    return 1;
+  }
+  const fail = (text) => {
+    process.stderr.write(`error: rf triage pull: ${text}\n`);
+    return 1;
+  };
+  let r;
+  try {
+    r = await runIntakePull({
+      dir: c.dir,
+      home: c.home,
+      env: c.env,
+      machine: c.machine,
+      dry: Boolean(flags.dry),
+      push: !flags["no-push"],
+      pull: !(flags["no-sync"] || c.env.RF_NO_SYNC),
+      bugIds: await loadBugIds(c.env.RF_REPO_ROOT || REPO_ROOT),
+    });
+  } catch (e) {
+    return fail(`${e.message} (nothing was acknowledged; the reports stay in the inbox)`);
+  }
+  if (!r.ran) return fail(r.error);
+  if (r.pullError)
+    return fail(`the specs clone could not be updated (${r.pullError}); nothing written`);
+  if (r.ackError)
+    process.stderr.write(
+      `warning: the drafts are written but the inbox was not told (${r.ackError}); the next pull acknowledges them\n`,
+    );
+  for (const w of r.warnings ?? []) process.stderr.write(`warning: ${w}\n`);
+  for (const bad of r.plan.invalid)
+    process.stderr.write(
+      `warning: a report could not become a draft and was left in the inbox: ${bad.error}\n`,
+    );
+  const { toWrite, toAckOnly, invalid } = r.plan;
+  const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  if (flags.json) {
+    print(flags, {
+      ok: true,
+      dry: r.dry,
+      written: r.written,
+      acked: r.acked,
+      ids: r.ids,
+      toWrite: toWrite.map((w) => ({ reportId: w.reportId, title: w.title })),
+      toAckOnly,
+      invalid,
+    });
+  } else if (r.dry) {
+    process.stdout.write(
+      `dry run: ${plural(toWrite.length, "report")} would become drafts, ${toAckOnly.length} already have one; nothing written or acknowledged\n`,
+    );
+  } else if (toWrite.length + toAckOnly.length === 0) {
+    process.stdout.write("no new reports in the inbox\n");
+  } else {
+    const n = toWrite.length + toAckOnly.length;
+    process.stdout.write(
+      `pulled ${plural(n, "report")}: ${plural(r.written, "draft")} written${r.ids.length ? ` (${r.ids.join(", ")})` : ""}, ${toAckOnly.length} already had one; ${r.acked} acknowledged\n`,
+    );
+  }
+  return 0;
+}
+
+/**
  * `rf triage`: tester drafts waiting for the lead. `rf triage promote <id> --location L --severity S`
  * files it in the bug registry (scripts/campaign/bugs.mjs, minter lanes only) and closes the draft;
  * `rf triage reject <id> --reason R` closes it with the reason. The reporter gets a comment either way.
@@ -1521,9 +1595,10 @@ async function cmdTriage(positional, flags, env) {
     );
     return 0;
   }
+  if (sub === "pull") return cmdTriagePull(flags, env);
   if (sub !== "promote" && sub !== "reject")
     throw new UsageError(
-      "rf triage [promote <id> --location L --severity S | reject <id> --reason R]",
+      "rf triage [pull | promote <id> --location L --severity S | reject <id> --reason R]",
     );
   const id = positional[1];
   if (!id) throw new UsageError(`rf triage ${sub} <id>`);
@@ -1558,7 +1633,12 @@ async function cmdTriage(positional, flags, env) {
           c,
           "item.edit",
           id,
-          { fields: { tags: [...new Set([...it.tags, REJECTED_TAG])] } },
+          {
+            fields: {
+              tags: [...new Set([...it.tags, REJECTED_TAG])],
+              rejectReason: reason,
+            },
+          },
           lane,
         ),
         makeEvent(
