@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -66,6 +66,8 @@ export default function InvoicesListScreen() {
   const [search, setSearch] = useState("");
   // B714: "View invoices" on a customer opens this tab scoped to that customer; the chip below clears it.
   const [customerId, setCustomerId] = useState<string | undefined>(params.customerId || undefined);
+  // The tab stays mounted: a later "View invoices" from another customer must re-scope it.
+  useEffect(() => setCustomerId(params.customerId || undefined), [params.customerId]);
 
   const { data, isLoading, isFetching, refetch } = useAdminInvoices(
     invoiceListParams({ filter, search, customerId }),
