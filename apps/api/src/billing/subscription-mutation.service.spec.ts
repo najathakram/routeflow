@@ -4815,7 +4815,8 @@ describe("SA-1347 — subscribe() refuses a yearly row; the preview offers conta
     externalPayment: false,
     ...MID(),
   });
-  const YEARLY_WORDS = "Your plan is billed yearly. To change it, contact us.";
+  const YEARLY_WORDS =
+    "Your plan is billed yearly, so plan changes go through us. Contact us to change your plan."; // SA-C 7260900144
   const yearlyRefusal = async (p: Promise<unknown>) => {
     const err: any = await p.then(
       () => null,

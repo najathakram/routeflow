@@ -25,9 +25,12 @@ export function billingIntervalOf(sub: {
   return sub.billingInterval ?? (sub.cycle === "ANNUAL" ? "year" : "month");
 }
 
-/** SA-1347: what a yearly row is told by subscribe() and by the plan-change preview. */
+/**
+ * SA-1347: what a yearly row is told by subscribe() and by the plan-change preview. SA-C: the api's copy of
+ * `YEARLY_PLAN_PICK_REFUSED_SENTENCE` (packages/types/plan-pick-copy.ts), pinned byte-equal by self-serve-plan-gate.spec.ts.
+ */
 export const SUBSCRIBE_YEARLY_PLAN_MESSAGE =
-  "Your plan is billed yearly. To change it, contact us.";
+  "Your plan is billed yearly, so plan changes go through us. Contact us to change your plan.";
 
 /**
  * SA-1347 (A5's "an existing yearly row is refused too"): subscribe() never acts on a row billed by the
