@@ -48,6 +48,8 @@ import { SubscriptionMutationService } from "./subscription-mutation.service";
 import { ProrationService } from "./proration.service";
 import { BILLING_EVENTS } from "./plan-catalog.constants";
 import { AdminAuditAction } from "../platform-admin/audit-actions.constant";
+import { API_ERROR_CODES } from "../common/api-error-codes";
+import { STRIPE_CHECKOUT_LINKED_ACTION } from "./config-snapshot-audit.constants";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -227,7 +229,11 @@ function make(o: Opts = {}) {
       }),
     },
     user: { count: jest.fn().mockResolvedValue(0) },
-    auditLog: { create: jest.fn().mockResolvedValue({}) },
+    // W-1523: findFirst is the link-pending read (isLinkPending); no marker by default, so the link is not pending.
+    auditLog: {
+      create: jest.fn().mockResolvedValue({}),
+      findFirst: jest.fn().mockResolvedValue(null),
+    },
     $queryRaw: jest.fn().mockResolvedValue([]),
     $transaction: jest.fn(async (fn: any) => {
       const saved = JSON.parse(JSON.stringify({ sub: db.sub, addons: db.addons }));
@@ -281,6 +287,35 @@ function make(o: Opts = {}) {
 
 const typesOf = (events: any, type: string) =>
   events.emit.mock.calls.filter((c: any[]) => c[1] === type);
+
+// W-1523 (SA-1332 follow-up): while a checkout's link is pending, its subscription's terms belong to that checkout. The
+// self-serve gate only reads it with card-first ON, so the upgrade refuses on its own, under its lock, before any Stripe
+// call, whatever the flag says.
+describe("W-1523: upgrade() refuses a link-pending subscription, card-first OFF", () => {
+  const pendingLink = (prisma: any) =>
+    prisma.auditLog.findFirst.mockImplementation(async ({ where }: any) =>
+      where?.action === STRIPE_CHECKOUT_LINKED_ACTION
+        ? { meta: { sessionId: "cs_pending" }, createdAt: new Date(Date.now() - DAY) }
+        : null,
+    );
+
+  it("W-1523: the upgrade is refused CHECKOUT_PAYMENT_PROCESSING, with no Stripe call and no plan write [the base item rewritten]", async () => {
+    const { svc, stripe, prisma, db } = make();
+    pendingLink(prisma);
+    const err: any = await svc.upgrade("t1", "SCALE", "admin").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ConflictException);
+    expect(err.getResponse()).toMatchObject({ code: API_ERROR_CODES.CHECKOUT_PAYMENT_PROCESSING });
+    expect(stripe.updateSubscription).not.toHaveBeenCalled();
+    expect(stripe.getSubscription).not.toHaveBeenCalled();
+    expect(db.sub.planKey).toBe("GROWTH");
+  });
+
+  it("W-1523: with no pending link the upgrade still reaches Stripe (unchanged)", async () => {
+    const { svc, stripe } = make();
+    await svc.upgrade("t1", "SCALE", "admin");
+    expect(stripe.updateSubscription).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe("upgrade(): the plan change reaches Stripe, Stripe-first (B1104)", () => {
   it("one subscriptions.update on the base item with the new inline price_data and create_prorations", async () => {

@@ -1572,6 +1572,12 @@ export class SubscriptionMutationService {
     if (!sub || !fromKey || (!sub.planKey && tenant?.status !== "ACTIVE")) {
       throw new BadRequestException("No active subscription — subscribe first.");
     }
+    // W-1523 (SA-1332 follow-up): while a checkout's bank debit clears, its subscription's terms belong to that
+    // checkout. The self-serve gate reads this only with card-first ON (enforceCardFirst), so the upgrade refuses on
+    // its own, under its lock, before any Stripe call, whatever the flag says.
+    if (sub.stripeSubId && (await isLinkPending(this.prisma, tenantId, sub.stripeSubId))) {
+      throw planGateRefusal(API_ERROR_CODES.CHECKOUT_PAYMENT_PROCESSING);
+    }
     // B218: this ALSO already refuses an off-catalog `planKey` before planKeyToEnum() is ever
     // called below — `planRank` normalizes and returns -1 for anything outside PLAN_KEYS /
     // LEGACY_PLAN_KEY_ALIASES, `fromKey` is always a real (non-negative) rank by this point
