@@ -1,7 +1,8 @@
 import { ForbiddenException, Injectable } from "@nestjs/common";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { PrismaService } from "../../prisma/prisma.service";
-import { describeChange } from "./document-hash";
+import { MONEY_TOTAL_LIMIT } from "../parse/parse-money";
+import { describeChange, documentLinesTotal } from "./document-hash";
 import { LEGACY_SOURCE, STAGE_DOCUMENT_CHUNK, STAGE_ISSUE_CHUNK } from "./stage-constants";
 import { toDocumentRow, toLineRows } from "./stage-rows";
 import {
@@ -124,6 +125,18 @@ export class StageWriter {
             "ERROR",
             STAGE_ISSUE_CODES.AFTER_CUTOVER,
             `The document is dated ${d.issueDate}, after the cutover date ${input.cutoverDate}, so it was not stored.`,
+          ),
+        );
+      } else if (Math.abs(documentLinesTotal(d)) >= MONEY_TOTAL_LIMIT) {
+        // each line fits its column but together they do not: held with a coded issue, not a raw overflow at the insert
+        outcome.held += 1;
+        early.push(
+          this.docIssue(
+            at.fileId,
+            d,
+            "ERROR",
+            STAGE_ISSUE_CODES.DOCUMENT_TOTAL_OUT_OF_RANGE,
+            `The lines of document ${d.docNumber} add up to more than a document total can hold, so it was not stored.`,
           ),
         );
       } else {

@@ -22,6 +22,8 @@ export const STAGE_ISSUE_CODES = {
   DUPLICATE_KEY_CONFLICT: "DUPLICATE_KEY_CONFLICT",
   /** T51: a linked document matched a staged one but its ids, date, customer or total disagree. Held, never overwritten. */
   LINKED_MATCH_CONFLICT: "LINKED_MATCH_CONFLICT",
+  /** R-402 m4: the document's lines add up past what the Decimal(12,2) total column holds. Held, never inserted. */
+  DOCUMENT_TOTAL_OUT_OF_RANGE: "DOCUMENT_TOTAL_OUT_OF_RANGE",
 } as const;
 export type StageIssueCode = (typeof STAGE_ISSUE_CODES)[keyof typeof STAGE_ISSUE_CODES];
 

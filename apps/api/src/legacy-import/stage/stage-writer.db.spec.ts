@@ -331,6 +331,25 @@ describeDb("W-1437 A3 staging writer (real Postgres)", () => {
     expect(summaries.reduce((n, s) => n + s.documents, 0)).toBe(await docsIn(b));
   });
 
+  it("R-402 m4: a document whose lines add past the Decimal(12,2) column is held with a coded issue, nothing is inserted, no raw database error", async () => {
+    const b = await h.seedBatch(A);
+    // each line is within the line limit (under 1e10); together they are about 2e10, past the column
+    const rows = [
+      acmeRow("9001", "Acme Foods", "1/5/2025", "Widget", "1", "5.00", "9999999999.99"),
+      acmeRow("9001", "Acme Foods", "1/5/2025", "Gadget", "1", "5.00", "9999999999.99"),
+      acmeRow("9002", "Acme Foods", "1/6/2025", "Widget", "1", "5.00", "10.00"),
+    ];
+    const { outcome } = await stage(A, b, rows);
+    expect(outcome).toMatchObject({ stored: 1, held: 1 });
+    expect(await docsIn(b)).toBe(1);
+    const held = await issuesOf(b, STAGE_ISSUE_CODES.DOCUMENT_TOTAL_OUT_OF_RANGE);
+    expect(held).toHaveLength(1);
+    expect(held[0]).toMatchObject({
+      severity: "ERROR",
+      sourceDocKey: expect.stringContaining("9001"),
+    });
+  });
+
   it("T18 (DB half): a writer for tenant A's batch run in tenant B's context is refused before any write", async () => {
     const batch = await h.seedBatch(A);
     const fileId = await h.seedFile(A, batch);
