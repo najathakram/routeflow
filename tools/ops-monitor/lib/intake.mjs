@@ -77,8 +77,10 @@ export const WORDS = {
     ["small", "It's small"],
   ],
   addShot: "Add a screenshot",
-  addShotCount: " (up to 3)",
-  shotHelp: "PNG, JPG or WebP, up to 5 MB each.",
+  // SA-C 7254304801: the limit is stated once, in the help line; at 3 the button is off and the help says why
+  shotHelp: "Up to 3 pictures. PNG, JPG or WebP, up to 5 MB each.",
+  shotFull: "That's the most one report can take. Remove one to add another.",
+  shotRemove: "Remove", // each picture's button; its accessible name is "Remove {file name}"
   send: "Send report",
   receiptA: "Thanks. Your report is in: ",
   receiptB: ". You can follow it under ",
@@ -588,9 +590,9 @@ ${choiceGroup("signedInAs", WORDS.fSignedIn, WORDS.signedInOptions)}
 ${choiceGroup("device", WORDS.fDevice, WORDS.deviceOptions)}
 ${choiceGroup("severity", WORDS.fSeverity, WORDS.severityOptions)}
         <div class="rp-field">
-          <label class="rp-label" for="f-files">${esc(WORDS.addShot)}<span class="rp-muted">${esc(WORDS.addShotCount)}</span></label>
-          <input class="rp-file" id="f-files" name="files" type="file" accept="image/png,image/jpeg,image/webp" multiple />
-          <p class="rp-help">${esc(WORDS.shotHelp)}</p>
+          <input class="rp-file" id="f-files" name="files" type="file" accept="image/png,image/jpeg,image/webp" hidden />
+          <button id="rp-add" class="rp-button rp-secondary" type="button" aria-describedby="rp-shot-help">${esc(WORDS.addShot)}</button>
+          <p id="rp-shot-help" class="rp-help" ${msg("shot-help", WORDS.shotHelp)} ${msg("shot-full", WORDS.shotFull)} ${msg("shot-remove", WORDS.shotRemove)}>${esc(WORDS.shotHelp)}</p>
           <ul id="rp-picked" class="rp-picked"></ul>
         </div>
         <button id="rp-send" class="rp-button" type="submit">${esc(WORDS.send)}</button>

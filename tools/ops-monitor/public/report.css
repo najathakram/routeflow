@@ -179,6 +179,36 @@ body.rp-page {
   font-size: 13px;
   color: var(--muted);
 }
+.rp-picked li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+}
+.rp-picked li span {
+  overflow-wrap: anywhere;
+}
+.rp-remove {
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+  flex: none;
+}
+.rp-button.rp-secondary {
+  background: transparent;
+  color: var(--accent);
+  border: 1px solid var(--accent);
+}
+.rp-button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
 .rp-button {
   min-height: 48px;
   border: 0;

@@ -21,7 +21,10 @@
   const send = document.getElementById("rp-send");
   const picker = document.getElementById("f-files");
   const picked = document.getElementById("rp-picked");
+  const addBtn = document.getElementById("rp-add");
+  const shotHelp = document.getElementById("rp-shot-help");
   const uploaded = new Map(); // file key -> file id, so a retry never uploads a picture twice
+  let chosen = []; // the pictures she added, in order (at most MAX_FILES)
 
   const counters = () => {
     for (const el of form.querySelectorAll("[data-count-for]")) {
@@ -32,15 +35,37 @@
   form.addEventListener("input", counters);
   counters();
 
+  // SA-C 7254304801: each picture shows its name and a Remove button ("Remove {file name}"); at MAX_FILES the Add button is
+  // off and the help line says why. The words come from the help line's data-msg-* attributes.
   const listPicked = () => {
     picked.textContent = "";
-    for (const f of Array.from(picker.files).slice(0, MAX_FILES)) {
+    chosen.forEach((f, i) => {
       const li = document.createElement("li");
-      li.textContent = f.name;
+      const name = document.createElement("span");
+      name.textContent = f.name;
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "rp-remove";
+      remove.textContent = shotHelp.dataset.msgShotRemove;
+      remove.setAttribute("aria-label", `${shotHelp.dataset.msgShotRemove} ${f.name}`);
+      remove.addEventListener("click", () => {
+        chosen = chosen.filter((_, j) => j !== i);
+        listPicked();
+        addBtn.focus();
+      });
+      li.append(name, remove);
       picked.appendChild(li);
-    }
+    });
+    const full = chosen.length >= MAX_FILES;
+    addBtn.disabled = full;
+    shotHelp.textContent = full ? shotHelp.dataset.msgShotFull : shotHelp.dataset.msgShotHelp;
   };
-  picker.addEventListener("change", listPicked);
+  addBtn.addEventListener("click", () => picker.click());
+  picker.addEventListener("change", () => {
+    for (const f of Array.from(picker.files)) if (chosen.length < MAX_FILES) chosen.push(f);
+    picker.value = ""; // the same picture can be added again after a Remove
+    listPicked();
+  });
 
   const say = (code) => {
     const key = `msg${code
@@ -66,7 +91,7 @@
     alertBox.hidden = true;
     receipt.hidden = true;
     try {
-      const files = Array.from(picker.files).slice(0, MAX_FILES);
+      const files = chosen.slice(0, MAX_FILES);
       for (const f of files) {
         if (f.size > MAX_BYTES) return say("too-big");
       }
@@ -110,6 +135,7 @@
       receipt.hidden = false;
       form.reset();
       uploaded.clear();
+      chosen = [];
       listPicked();
       counters();
       receipt.scrollIntoView({ block: "nearest" });
