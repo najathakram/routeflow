@@ -45,6 +45,8 @@ export interface CustomerDetail {
   deliveryWindowStart?: string;
   deliveryWindowEnd?: string;
   creditLimit?: number | string | null;
+  /** The customer's own payment terms, e.g. "Net 15"; empty when the business default applies. */
+  defaultPaymentTerms?: string | null;
   pricingTier?: number;
   currency?: string;
   notes?: string;
