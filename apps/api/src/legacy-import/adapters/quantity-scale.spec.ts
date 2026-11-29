@@ -36,3 +36,47 @@ describe("quantity scale matches the column (Decimal(14,3))", () => {
     expect(line?.defects[0].message).toMatch(/TOO_MANY_DECIMALS/);
   });
 });
+
+/**
+ * R-402 m4, range half: Decimal(14,3) holds 11 integer digits, so a quantity of 100,000,000,000 or more would be a raw
+ * database error at the insert. It is refused at parse time with a coded BAD_QUANTITY instead.
+ */
+describe("quantity range matches the column (Decimal(14,3))", () => {
+  it.each(["100000000000", "100,000,000,000", "-100000000000", "(100000000000)", "999999999999.5"])(
+    "%s is refused: OUT_OF_RANGE",
+    (raw) => {
+      expect(parseQuantity(raw)).toEqual({ ok: false, reason: "OUT_OF_RANGE" });
+    },
+  );
+
+  it.each([
+    ["99999999999.999", 99999999999.999],
+    ["-99999999999.999", -99999999999.999],
+    ["99,999,999,999", 99999999999],
+  ])("%s is the largest magnitude that is stored", (raw, value) => {
+    expect(parseQuantity(raw)).toEqual({ ok: true, value });
+  });
+
+  it("the sample adapter turns an out-of-range quantity into a BAD_QUANTITY defect", () => {
+    const base = [
+      "1001",
+      "ACME",
+      "3/4/2025",
+      "Acme Widget",
+      "",
+      "100000000000",
+      "3.33",
+      "10.00",
+      "",
+    ];
+    const { line } = SALES_LINES_SAMPLE_ADAPTER.adaptRecord({
+      headers: [...SAMPLE_HEADERS],
+      cells: base,
+      recordNo: 2,
+      physicalLine: 2,
+    });
+    expect(line?.quantity).toBeNull();
+    expect(line?.defects).toEqual([expect.objectContaining({ code: "BAD_QUANTITY" })]);
+    expect(line?.defects[0].message).toMatch(/OUT_OF_RANGE/);
+  });
+});

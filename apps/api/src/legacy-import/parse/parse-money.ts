@@ -10,7 +10,8 @@ export type NumberRefusal =
   | "TRAILING_SIGN"
   | "EXPONENT"
   | "NOT_FINITE"
-  | "NOT_WHOLE_CENTS";
+  | "NOT_WHOLE_CENTS"
+  | "OUT_OF_RANGE";
 
 export type NumberParse = { ok: true; value: number } | { ok: false; reason: NumberRefusal };
 
@@ -70,6 +71,12 @@ export function parseMoney(raw: string): NumberParse {
  * quantity is refused, never rounded by the database, so what is hashed is what is stored (R-402 m4).
  */
 export const QUANTITY_DECIMALS = 3;
+/** Decimal(14,3) holds 11 integer digits: a magnitude of 1e11 or more is an insert error, so it is refused here. */
+export const QUANTITY_MAGNITUDE_LIMIT = 1e11;
 export function parseQuantity(raw: string): NumberParse {
-  return parseStrict(raw, QUANTITY_DECIMALS);
+  const r = parseStrict(raw, QUANTITY_DECIMALS);
+  if (r.ok && Math.abs(r.value) >= QUANTITY_MAGNITUDE_LIMIT) {
+    return { ok: false, reason: "OUT_OF_RANGE" };
+  }
+  return r;
 }
