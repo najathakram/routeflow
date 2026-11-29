@@ -265,3 +265,21 @@ export function poLineName(item: Pick<POItem, "product">, catalogName?: string):
   if (p.parentProductId === undefined && catalogName) return catalogName;
   return displayProductName(p);
 }
+
+/**
+ * B1526: the ONE "a line with a quantity must have a cost" rule of Create and Edit purchase order.
+ * Returns the 0-based indexes of lines that name a product and a quantity but carry no cost.
+ * `packFor` is the line's pack (a boxed line counts boxes or pieces, a plain line its quantity).
+ */
+export function costlessLineIndexes<L extends POLineItem>(
+  lines: readonly L[],
+  packFor: (line: L) => number,
+): number[] {
+  return lines.flatMap((l, i) => {
+    const hasQty = packFor(l) > 1 ? Number(l.boxes) > 0 || Number(l.pieces) > 0 : !!l.qty;
+    return l.productId && hasQty && !l.unitCost ? [i] : [];
+  });
+}
+
+/** The words Create and Edit both show for the first costless line (0-based index). */
+export const costlessLineMessage = (index: number) => `Add a cost for line ${index + 1}.`;
