@@ -79,7 +79,7 @@ import {
   withAddonLocks,
 } from "../billing/manual-activation-addons";
 import type { ManualActivationAddons, TenantBucket } from "@routeflow/types";
-import { roundMoney } from "@routeflow/pricing";
+import { NO_SNAPSHOT_BEFORE_Y4A, roundMoney } from "@routeflow/pricing";
 import {
   buildPlanPriceImpact,
   countAffectedTargets,
@@ -931,6 +931,7 @@ export class PlatformAdminService {
           {
             basePriceSnapshot: before.subscription?.basePriceSnapshot ?? null,
             discount: before.subscription?.discount ?? null,
+            annualPriceSnapshot: NO_SNAPSHOT_BEFORE_Y4A,
           },
           addons,
         );
@@ -1690,6 +1691,7 @@ export class PlatformAdminService {
                 ? newBase
                 : (before.subscription?.basePriceSnapshot ?? null),
               discount: before.subscription?.discount ?? null,
+              annualPriceSnapshot: NO_SNAPSHOT_BEFORE_Y4A,
             },
             [],
           );

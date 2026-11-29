@@ -8,16 +8,22 @@
  * pinned or the published catalog version) and the row's override columns.
  */
 
-import { roundMoney } from "@routeflow/pricing";
+import { annualFromMonthly } from "@routeflow/pricing";
+
+// SA-1304 Y2: the annual-from-monthly rule moved to `packages/pricing/src/subscription-term.ts`; the re-export keeps the old import path.
+export { annualFromMonthly } from "@routeflow/pricing";
 
 /** Tenant-facing copy for the `PLAN_PRICE_INVALID` refusal: what happened, what to do. */
 export const PLAN_PRICE_INVALID_MESSAGE =
   "This plan's price is not a valid number, so nothing was changed. Correct the monthly or annual fee, then try again.";
 
-/** The ONE annual-from-monthly rule: whole cents (33.33 x 10 is 333.29999999999995 unrounded). */
-export function annualFromMonthly(monthly: number): number {
-  return roundMoney(monthly * 10);
-}
+/**
+ * Customer-facing copy for a custom plan the resolver cannot price (W-1341, P-45). One sentence for both refusals (no price, or a yearly price with no monthly one; SA-C words check). A
+ * business reads plain words and never its own tenant id or a raw plan key; the operator detail (tenant, plan key, reason)
+ * goes to the server log.
+ */
+export const PLAN_PRICE_NOT_SET_MESSAGE =
+  "Your plan's price isn't set up yet, so checkout can't start. Contact us and we'll finish setting it up.";
 
 export type PlanPriceSource = "override" | "catalog";
 
