@@ -246,6 +246,38 @@ describeDb("SA-1332 R1: the checkout link marker and the price-push hold (real P
     expect(await pending(t.tenantId, t.subId)).toBe(false);
   }, 90_000);
 
+  // W-1518 LOW-2: Stripe can deliver the failed debit BEFORE the unpaid completion. The failure leaves a marker for its own
+  // session (the JSON-path read on meta.sessionId, here on real Postgres), so the late LINKED is born ended.
+  it("D7 a failed debit delivered BEFORE its unpaid completion: the completion's link is not pending [pending]", async () => {
+    const t = await trialTenant("d7");
+    const unpaid = t.session(1, "unpaid");
+
+    await handler(t.harness, "onCheckoutAsyncPaymentFailed", unpaid);
+    await t.harness.complete(unpaid);
+
+    expect(await markers(t.tenantId, STRIPE_CHECKOUT_LINKED_ACTION)).toHaveLength(1);
+    const unlinked = await markers(t.tenantId, STRIPE_CHECKOUT_UNLINKED_ACTION);
+    expect(unlinked).toHaveLength(1);
+    expect(unlinked[0].meta).toMatchObject({
+      sessionId: unpaid.id,
+      reason: "async_payment_failed",
+    });
+    expect(await pending(t.tenantId, t.subId)).toBe(false);
+  }, 90_000);
+
+  it("D8 another session's early failure does not end this session's link", async () => {
+    const t = await trialTenant("d8");
+    const other = t.session(2, "unpaid");
+    const unpaid = t.session(1, "unpaid");
+
+    await handler(t.harness, "onCheckoutAsyncPaymentFailed", other);
+    await t.harness.complete(unpaid);
+
+    const unlinked = await markers(t.tenantId, STRIPE_CHECKOUT_UNLINKED_ACTION);
+    expect(unlinked.map((r) => (r.meta as { sessionId: string }).sessionId)).toEqual([other.id]);
+    expect(await pending(t.tenantId, t.subId)).toBe(true);
+  }, 90_000);
+
   it("D6 while the link is pending the price push returns subscription_link_pending and never calls Stripe", async () => {
     const t = await trialTenant("d6");
     await t.harness.complete(t.session(1, "unpaid"));
