@@ -206,3 +206,4 @@
 {"id":"B403","batch":"F65","tier":"T2","state":"already-fixed","pr":null,"proof":null,"evidence":"Forward fix #725 (B294, merged 2026-09-14): order-derived lines carry their real tax rate. The owner-approved read-only census (lead 7244310176) found 0 pre-fix invoices and 0 lines with the zero rate, so no backfill is needed. (fixed in d4df7f8bc5cc3b99dc51d83ca403901196b7119f)","sha":"d4df7f8bc5cc3b99dc51d83ca403901196b7119f"}
 {"id":"B1524","batch":"F65","tier":"T2","state":"queued","pr":null,"proof":null,"evidence":null}
 {"id":"B1525","batch":"F65","tier":"T2","state":"queued","pr":null,"proof":null,"evidence":null}
+{"id":"B1527","batch":"F65","tier":"T1","state":"queued","pr":null,"proof":null,"evidence":null}

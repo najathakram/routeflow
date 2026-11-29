@@ -149,7 +149,8 @@ import {
 import { underTenantPriceLock } from "../billing/price-lock";
 import { clearNeedsReconcile } from "../billing/needs-reconcile";
 import { activationClaimRefusal } from "../billing/catchup-claim";
-import { writeUnlinkedMarker } from "../billing/link-pending";
+import { isLinkPending, writeUnlinkedMarker } from "../billing/link-pending";
+import { planGateRefusal } from "../billing/self-serve-plan-gate";
 import { API_BILLING_PORTAL_RETURN_PATH } from "../billing/billing-return-paths";
 import { issueSetPasswordLink } from "../users/set-password-token";
 import { assertSafeTextCell } from "../common/safe-text-cell";
@@ -1057,6 +1058,12 @@ export class PlatformAdminService {
       throw new BadRequestException(
         "This tenant has a cancellation pending — resolve that before changing their plan.",
       );
+    }
+    // W-1523 (SA-1332 follow-up): while a checkout's bank debit clears, its subscription's terms belong to that
+    // checkout, so a staff plan change is refused with the same coded 409 the self-serve gate gives, before any
+    // Stripe call or write (both the instant and the scheduled branch below).
+    if (priorSub?.stripeSubId && (await isLinkPending(this.prisma, id, priorSub.stripeSubId))) {
+      throw planGateRefusal(API_ERROR_CODES.CHECKOUT_PAYMENT_PROCESSING);
     }
 
     // ADMIN-UPDATEPLAN-1 (lead ruling 2026-09-13): branch exactly like the tenant path
