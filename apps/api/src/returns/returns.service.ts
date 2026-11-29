@@ -937,7 +937,7 @@ export class ReturnsService {
     const parkedIds = new Set((parked ?? []).map((p) => p.returnItemId));
     return items.map((it) => {
       const qty = Number(it.qty);
-      const name = nameById.get(it.productId) ?? "This item";
+      const name = nameById.get(it.productId) ?? "this product"; // SA-C LOW-1: mid-sentence, lower case
       const unit = unitWords({ packLabel: it.packLabel, baseUnitLabel: it.baseLabel }).baseFor(qty);
       const restocked = it.restock !== false && !parkedIds.has(it.id);
       return {

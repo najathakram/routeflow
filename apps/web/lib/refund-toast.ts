@@ -28,7 +28,7 @@ export function refundSuccessToast(
           : "Refund recorded",
     description: [
       minted
-        ? "A credit note has been minted for the customer."
+        ? "A credit note was issued to the customer."
         : method === "CREDIT_NOTE"
           ? "No credit note was needed."
           : "The return has been marked as refunded.",

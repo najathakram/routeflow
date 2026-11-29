@@ -143,4 +143,18 @@ describe("B1458 the refund basis of a wholly never-billed return", () => {
       "1 piece of Widget was never delivered, so there's nothing to refund for it.",
     ]);
   });
+
+  it("a product with no name reads 'this product' (SA-C LOW-1)", async () => {
+    const svc: any = Object.create(ReturnsService.prototype);
+    svc.prisma = { forTenant: () => ({}) };
+    const db = { product: { findMany: jest.fn().mockResolvedValue([]) } };
+    const basis = await svc.billedBasisFor(
+      [{ id: "i1", productId: "P", qty: 2, neverBilledQty: 2 }],
+      { invoices: [] },
+      db,
+    );
+    expect(basis.unbilledItems.map((u: any) => u.message)).toEqual([
+      "2 pieces of this product were never delivered, so there's nothing to refund for them. They're back in stock.",
+    ]);
+  });
 });
