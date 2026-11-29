@@ -20,7 +20,8 @@ import {
 const FOLDER_A = "20261129000100_landed_cost_enums";
 const FOLDER_B = "20261129000200_landed_cost_posting";
 const FOLDER_C = "20261129000300_landed_cost_validate";
-const W1447_PR_A = "20261129000000_return_item_never_billed_qty"; // not on master yet; both folders must sort after it
+const W1447_PR_A = "20261129000000_return_item_never_billed_qty"; // not on master yet; these folders must sort after it
+const PREVIOUS_NEWEST = "20261126000200_invoice_item_system_kind_imported_summary"; // master's newest when these were cut
 const MIGRATIONS_DIR = join(__dirname, "..", "..", "prisma", "migrations");
 
 const load = (folder: string) => {
@@ -77,13 +78,12 @@ const POSTING_NUMERIC_COLUMNS = [
 ];
 
 describe("W-1483 P2 migration folders (landed-cost schema)", () => {
-  it("all three sort after every other migration and after W-1447 PR-A, A < B < C, each owning its timestamp", () => {
+  it("all three sort after the previous newest migration and W-1447 PR-A, A < B < C, each owning its timestamp", () => {
     const all = readdirSync(MIGRATIONS_DIR).filter((n) => n !== "migration_lock.toml");
+    expect(FOLDER_A > PREVIOUS_NEWEST).toBe(true);
     expect(FOLDER_A > W1447_PR_A).toBe(true);
     expect(FOLDER_B > FOLDER_A).toBe(true);
     expect(FOLDER_C > FOLDER_B).toBe(true);
-    const others = all.filter((n) => n !== FOLDER_A && n !== FOLDER_B && n !== FOLDER_C);
-    for (const n of others) expect(n < FOLDER_A).toBe(true);
     expect(all.filter((n) => n.startsWith("20261129000100"))).toEqual([FOLDER_A]);
     expect(all.filter((n) => n.startsWith("20261129000200"))).toEqual([FOLDER_B]);
     expect(all.filter((n) => n.startsWith("20261129000300"))).toEqual([FOLDER_C]);

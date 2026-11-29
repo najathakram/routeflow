@@ -43,6 +43,7 @@ describeDb("W-1483 P2: landed-cost CHECKs and foreign keys (real Postgres)", () 
       await prisma.purchaseOrderCharge.deleteMany({ where: po }).catch(swallow);
       await prisma.purchaseOrderItem.deleteMany({ where: po }).catch(swallow);
       await prisma.purchaseOrder.deleteMany({ where: { tenantId } }).catch(swallow);
+      await prisma.vendorBill.deleteMany({ where: { tenantId } }).catch(swallow);
       await prisma.product.deleteMany({ where: { tenantId } }).catch(swallow);
       await prisma.supplier.deleteMany({ where: { tenantId } }).catch(swallow);
       await prisma.tenant.delete({ where: { id: tenantId } }).catch(swallow);
@@ -50,7 +51,7 @@ describeDb("W-1483 P2: landed-cost CHECKs and foreign keys (real Postgres)", () 
     await prisma?.$disconnect();
   });
 
-  /** A tenant with a supplier, a product, a PO with one line, one ACTUAL-free ESTIMATE charge and its one allocation. */
+  /** A tenant with a supplier, a product, a PO with one line, one ACTUAL charge (with its vendor bill) and its one allocation. */
   async function seed(label: string) {
     seq += 1;
     const slug = assertTestTenant(
@@ -78,11 +79,21 @@ describeDb("W-1483 P2: landed-cost CHECKs and foreign keys (real Postgres)", () 
       },
       include: { items: true },
     });
+    // only ACTUAL charges post (SA-1540 3.2), and ACTUAL means backed by a vendor bill
+    const bill = await prisma.vendorBill.create({
+      data: {
+        billNumber: `BILL-LCC-${RUN}-${seq}`,
+        supplierId: supplier.id,
+        totalOwed: 50,
+        tenantId,
+      },
+    });
     const charge = await prisma.purchaseOrderCharge.create({
       data: {
         tenantId,
         poId: po.id,
-        kind: "ESTIMATE",
+        vendorBillId: bill.id,
+        kind: "ACTUAL",
         amount: 50,
         allocations: { create: [{ tenantId, purchaseOrderItemId: po.items[0].id, amount: 50 }] },
       },
@@ -264,7 +275,7 @@ describeDb("W-1483 P2: landed-cost CHECKs and foreign keys (real Postgres)", () 
       ).toBe(1);
     }, 60_000);
 
-    it("refuses to delete the PO or the charge while a posting hangs off its allocation", async () => {
+    it("refuses to delete the charge or the PO items while a posting hangs off its allocation", async () => {
       const s = await seed("del-po");
       await prisma.purchaseOrderChargePosting.create({ data: posting(s) });
       await expect(
