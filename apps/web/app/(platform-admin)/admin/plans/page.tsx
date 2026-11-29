@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { roundMoney } from "@routeflow/pricing";
+import { annualFromMonthly, roundMoney } from "@routeflow/pricing";
 import { superAdminClient } from "@/lib/admin-api";
 import { AdminCard } from "../../_components/AdminCard";
 import { planLabel } from "../../_components/AdminBadge";
@@ -317,7 +317,7 @@ export default function PlansPage() {
                   const draft = drafts[plan.planKey] ?? draftFrom(plan);
                   const annualPlaceholder =
                     draft.monthly.trim() !== "" && !isNaN(Number(draft.monthly))
-                      ? `= ${usd(Number(draft.monthly) * 10)} (10× monthly)`
+                      ? `= ${usd(annualFromMonthly(Number(draft.monthly)))} (10× monthly)`
                       : "= 10× monthly";
                   return (
                     <tr key={plan.planKey} className="hover:bg-slate-700/20">

@@ -1,7 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
-import { roundMoney } from "@routeflow/pricing";
+import { NO_SNAPSHOT_BEFORE_Y4A, roundMoney, type RunRateRow } from "@routeflow/pricing";
 import { billableAddonWhere } from "./addon-row";
 
 /**
@@ -279,7 +279,10 @@ export class MrrService {
       baseMrr += base;
       discountTotal += discount;
       addonMrr += addonSum;
-      const rowPrice = this.priceSubscription(s, tenantAddons);
+      const rowPrice = this.priceSubscription(
+        { ...s, annualPriceSnapshot: NO_SNAPSHOT_BEFORE_Y4A },
+        tenantAddons,
+      );
       mrr += rowPrice;
       const key = s.planKey as string;
       const row = byPlanMap.get(key) ?? { tenants: 0, baseMrr: 0 };
@@ -353,7 +356,10 @@ export class MrrService {
       byTenant.set(a.tenantId, list);
     }
     for (const r of rows) {
-      const price = this.priceSubscription(r, byTenant.get(r.tenantId) ?? []);
+      const price = this.priceSubscription(
+        { ...r, annualPriceSnapshot: NO_SNAPSHOT_BEFORE_Y4A },
+        byTenant.get(r.tenantId) ?? [],
+      );
       out.set(r.tenantId, payingPriceClass(price, r.basePriceSnapshot));
     }
     return out;
@@ -365,7 +371,7 @@ export class MrrService {
    * themselves, over rows already scoped to paying PRODUCTION tenants.
    */
   priceSubscription(
-    sub: { basePriceSnapshot: unknown; discount?: unknown },
+    sub: RunRateRow,
     addons: { priceSnapshot: unknown; quantity: number }[],
   ): number {
     const base = sub.basePriceSnapshot != null ? Number(sub.basePriceSnapshot) : 0;
@@ -427,6 +433,9 @@ export class MrrService {
       where: billableAddonWhere({ tenantId, active: true }),
       select: { priceSnapshot: true, quantity: true },
     });
-    return this.priceSubscription(tenant.subscription!, addons);
+    return this.priceSubscription(
+      { ...tenant.subscription!, annualPriceSnapshot: NO_SNAPSHOT_BEFORE_Y4A },
+      addons,
+    );
   }
 }

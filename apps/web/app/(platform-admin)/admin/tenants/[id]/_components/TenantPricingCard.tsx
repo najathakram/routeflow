@@ -24,7 +24,7 @@ import {
   type CatchupReportView,
 } from "@/lib/api/platform-catchup";
 import { API_ERROR_CODES } from "@routeflow/types";
-import { fromCents } from "@routeflow/pricing";
+import { annualFromMonthly, fromCents } from "@routeflow/pricing";
 import { formatMoney } from "@/lib/format";
 import { fmtCalendarDate } from "@/lib/formatting";
 import { codedToastCopy, genericToastCopy } from "@/lib/generic-toast-copy";
@@ -780,7 +780,7 @@ export function TenantPricingCard({ tenantId }: { tenantId: string }) {
                   ? ` and ${usd(Number(annualInput))}/yr`
                   : monthlyInput.trim() === ""
                     ? ""
-                    : ` and ${usd(Number(monthlyInput) * 10)}/yr (10× monthly — the annual custom fee is cleared)`
+                    : ` and ${usd(annualFromMonthly(Number(monthlyInput)))}/yr (10× monthly — the annual custom fee is cleared)`
               }.`}{" "}
           {hasLiveSubscription && effective === "now_prorated" ? (
             <>
