@@ -87,7 +87,7 @@ import {
 } from "./counter-close-lock";
 import { assertCounterWindowOpen } from "./counter-close-window";
 import { refundTenderData, refundTenderOfColumn } from "./refund-tender";
-import { roundMoney } from "@routeflow/pricing";
+import { roundMoney, unitWords } from "@routeflow/pricing";
 import type { ProcessRefundDto } from "./dto/process-refund.dto";
 import { CREDIT_SOURCE_EXCLUDED } from "../invoices/invoice-status-sets";
 import { IdempotencyService } from "../common/idempotency.service";
@@ -128,6 +128,16 @@ import {
 import { standardRestockResolver, type ProductPackBasis } from "./returns-restock-pieces";
 import { ledgerDocumentTargets, lockLedgerDocumentRows } from "../regulated/ledger-locks";
 import { lockReturnCustomer } from "./return-customer-lock";
+import { deliveredBasisByLine } from "../invoices/delivered-basis-by-line";
+import {
+  billedPart,
+  freezeNeverBilled,
+  isTruckReturn,
+  splitReturnItems,
+} from "./never-billed-split";
+
+/** B1458: the billed part of each item, an item with none left out (`splitReturnItems(...).billed`). */
+const billedItemsOf = (items: any[]): any[] => splitReturnItems(items ?? []).billed;
 
 /** M6/§2.3: every standard-path method refuses an INLINE-kind return — it has its own
  * endpoints and state machine (PR-1c/1d). Thrown the moment a `kind` is known to be INLINE. */
@@ -529,6 +539,10 @@ export class ReturnsService {
           photoUrls: dto.photoUrls ?? [],
           status: "PENDING",
           kind: "STANDARD",
+          // B1458 (SA-1328): the ONE stored origin. A return created in the DRIVER role came back on the truck, so its receive
+          // takes never-billed pieces first (`isTruckReturn`); every other role is billed first. From the JWT, never the body.
+          capturedById: userId,
+          capturedRole: userRole ?? null,
           items: {
             create: items.map((i: any) => ({
               productId: i.productId,
@@ -811,6 +825,12 @@ export class ReturnsService {
       // order, or a receive beside a void, a cancel or a refund of it, must not read the same balance. Row lock only.
       if (ret.orderId) await lockOrderRow(tx, this.prisma.getTenantId(), ret.orderId);
 
+      // B1458 (W-1447, SA-1536 #4): freeze the never-billed split ONCE, here, under the claim and the Order lock (G4: the
+      // remaining gap and the splits other returns froze are read under the same lock, so two receives on one line cannot both
+      // take it; no lock is added, B958's order is unchanged). Only a truck return takes never-billed pieces first (SA-1328).
+      const items =
+        ret.orderId && isTruckReturn(ret) ? await this.freezeNeverBilledSplit(tx, ret) : ret.items;
+
       if (opts?.restock === false) {
         // "We are not keeping these goods": skip restocking entirely, and persist
         // restock=false on every item so a later cancel() — which decrements stock
@@ -831,8 +851,10 @@ export class ReturnsService {
       // W5c: reverse the regulated sales ledger for the returned goods (pro-rated,
       // idempotent per return). Independent of `restock` — a returned regulated
       // sale must reverse for tax even if the goods aren't put back in stock.
+      // B1458: only the BILLED part reverses: a never-billed piece was never booked as a SALE (stock above still moves in full).
       const returnedByProduct = new Map<string, number>();
-      for (const item of ret.items) {
+      for (const item of items.map(billedPart)) {
+        if (!(Number(item.qty) > 0)) continue;
         returnedByProduct.set(
           item.productId,
           (returnedByProduct.get(item.productId) ?? 0) + Number(item.qty),
@@ -854,6 +876,66 @@ export class ReturnsService {
   }
 
   /**
+   * B1458: writes each item's `neverBilledQty` for a truck return and returns the items carrying it. The gap is the order's
+   * live lines (`neverBilledQtyFromBasis` on the delivered basis) less the splits other live STANDARD returns on the order
+   * already froze. Read through the receive's transaction, after its Order lock. Writes only items that take a piece.
+   */
+  private async freezeNeverBilledSplit(
+    tx: any,
+    ret: { id: string; orderId: string | null; items: any[] },
+  ) {
+    const orderId = ret.orderId as string;
+    const [lines, basis, others] = await Promise.all([
+      tx.orderItem.findMany({
+        where: { orderId },
+        select: { id: true, productId: true, qty: true, status: true },
+      }),
+      deliveredBasisByLine(tx, orderId),
+      tx.returnItem.findMany({
+        where: {
+          returnId: { not: ret.id },
+          neverBilledQty: { not: null },
+          return: { orderId, kind: "STANDARD", status: { notIn: ["CANCELLED", "REJECTED"] } },
+        },
+        select: { productId: true, neverBilledQty: true, sourceOrderItemId: true },
+      }),
+    ]);
+    const frozen = freezeNeverBilled(ret.items, lines, basis, others);
+    const out: any[] = [];
+    for (const it of ret.items) {
+      const take = frozen.get(it.id) ?? 0;
+      if (take > 0) {
+        await tx.returnItem.update({ where: { id: it.id }, data: { neverBilledQty: take } });
+        out.push({ ...it, neverBilledQty: take });
+      } else out.push(it);
+    }
+    return out;
+  }
+
+  /** B1458 (SA-C W-1447 §A): the readable line for an item's never-billed pieces, in the item's own unit words. */
+  private async neverDeliveredLines(items: any[], db: any): Promise<UnbilledReturnItem[]> {
+    if (items.length === 0) return [];
+    const ids = [...new Set(items.map((i) => i.productId))];
+    const names: Array<{ id: string; name: string | null }> =
+      (await db.product.findMany({
+        where: { id: { in: ids } },
+        select: { id: true, name: true },
+      })) ?? [];
+    const nameById = new Map(names.map((p) => [p.id, p.name]));
+    return items.map((it) => {
+      const qty = Number(it.qty);
+      const name = nameById.get(it.productId) ?? "This item";
+      const unit = unitWords({ packLabel: it.packLabel, baseUnitLabel: it.baseLabel }).baseFor(qty);
+      return {
+        productId: it.productId,
+        name,
+        qty,
+        message: `${qty} ${unit} of ${name} were never delivered, so there's nothing to refund for them. They're back in stock.`,
+      };
+    });
+  }
+
+  /**
    * F08 B53: prices a refund from what was actually BILLED — the order's
    * "creditable" (non-VOID/non-WRITTEN_OFF) invoices — instead of re-deriving it
    * from the order line. A single creditable invoice sources the credit directly;
@@ -867,7 +949,7 @@ export class ReturnsService {
    * the B53 x B128 composition is filed separately rather than half-built here.
    */
   private async billedBasisFor(
-    items: any[],
+    returnItems: any[],
     order?: any,
     // SA-737: the claim transaction's client when the basis is recomputed under the locks; the plain tenant client otherwise
     db: any = this.prisma.forTenant(),
@@ -878,6 +960,30 @@ export class ReturnsService {
     pooledRefund?: Array<{ productId: string; orderItemId: string | null; qty: number }>;
     unbilledItems?: UnbilledReturnItem[];
     /** SA-840: net / tax / category tax of `amount`, frozen on the Return by the claim. */
+    split: RefundSplit;
+  }> {
+    // B1458 (W-1447): only the BILLED part of each item is priced, gated and minted; the frozen never-billed part is named
+    // (SA-C §A: never a silent $0). A return that is wholly never billed refunds 0.00 with its lines, and closes.
+    const { billed, neverBilled } = splitReturnItems(returnItems);
+    const neverDelivered = await this.neverDeliveredLines(neverBilled, db);
+    if (billed.length === 0 && neverDelivered.length > 0)
+      return { amount: 0, split: NO_SPLIT, unbilledItems: neverDelivered };
+    const basis = await this.billedBasisOfBilled(billed, order, db);
+    if (neverDelivered.length === 0) return basis;
+    return { ...basis, unbilledItems: [...neverDelivered, ...(basis.unbilledItems ?? [])] };
+  }
+
+  /** `billedBasisFor` on items that are wholly billed (B1458 split already applied). */
+  private async billedBasisOfBilled(
+    items: any[],
+    order: any,
+    db: any,
+  ): Promise<{
+    amount: number;
+    invoiceId?: string;
+    items?: RefundItem[];
+    pooledRefund?: Array<{ productId: string; orderItemId: string | null; qty: number }>;
+    unbilledItems?: UnbilledReturnItem[];
     split: RefundSplit;
   }> {
     // B969: the pack basis is loaded FIRST: the price below and the itemiser count in PIECES with it, the same converters the
@@ -1202,6 +1308,7 @@ export class ReturnsService {
   ): Promise<RefundItem[]> {
     const lines: HeadroomLine[] = (invoice?.items ?? []).map(toHeadroomLine);
     if (lines.length === 0 || lines.some((l) => !l.id)) return [];
+    returnItems = billedItemsOf(returnItems); // B1458: the billed part only
     let credited: ReadonlyMap<string, LineCredit> = creditedBefore;
     const out: RefundItem[] = [];
     const refundable = toRefundableInvoice(invoice);
@@ -1265,6 +1372,8 @@ export class ReturnsService {
     /** SA-840: net / tax / category tax of `amount` (what the claim freezes on the Return). */
     split: RefundSplit;
   } {
+    // B1458: every pricer (list, detail, external refund, the mint) prices the BILLED part only (idempotent on billed items)
+    items = billedItemsOf(items);
     const allInvoices = order?.invoices ?? [];
 
     if (allInvoices.length === 0) {

@@ -12,7 +12,7 @@ describe("refundSuccessToast (B959)", () => {
 
   it("a normal credit refund says a credit note was minted", () => {
     expect(refundSuccessToast("CREDIT_NOTE", { creditNoteId: "cn-1" })).toEqual({
-      title: "Store credit issued",
+      title: "Credit issued",
       description: "A credit note has been minted for the customer.",
     });
   });
@@ -37,6 +37,50 @@ describe("refundSuccessToast (B959)", () => {
     expect(refundSuccessToast("EXTERNAL_REFUND", {})).toEqual({
       title: "Refund recorded",
       description: "The return has been marked as refunded.",
+    });
+  });
+
+  describe("B1458 (SA-C W-1447 §A): nothing refunded", () => {
+    const never = [
+      {
+        productId: "pw",
+        name: "Widget",
+        qty: 2,
+        message:
+          "2 pieces of Widget were never delivered, so there's nothing to refund for them. They're back in stock.",
+      },
+    ];
+
+    it("a truck return of only never-delivered pieces: 'Nothing to refund' and the per-item line", () => {
+      expect(
+        refundSuccessToast("CREDIT_NOTE", {
+          creditNoteId: null,
+          refundAmount: 0,
+          unbilledItems: never,
+        }),
+      ).toEqual({
+        title: "Nothing to refund",
+        description:
+          "2 pieces of Widget were never delivered, so there's nothing to refund for them. They're back in stock.",
+      });
+    });
+
+    it("a mixed return (part billed, part never delivered) keeps the minted line and names the rest", () => {
+      const t = refundSuccessToast("CREDIT_NOTE", {
+        creditNoteId: "cn-2",
+        refundAmount: 5,
+        unbilledItems: never,
+      });
+      expect(t.title).toBe("Refunded, but not every item");
+      expect(t.description).toBe(
+        "A credit note has been minted for the customer. 2 pieces of Widget were never delivered, so there's nothing to refund for them. They're back in stock.",
+      );
+    });
+
+    it("the retired 'Store credit issued' title is gone", () => {
+      expect(refundSuccessToast("CREDIT_NOTE", { creditNoteId: "cn-1" }).title).not.toMatch(
+        /store credit/i,
+      );
     });
   });
 });

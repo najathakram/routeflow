@@ -1,0 +1,137 @@
+/**
+ * B1458 (W-1447 PR-A): the pure never-billed split. The DB proof is b1458-never-billed-return.db.spec.ts; this file pins the
+ * arithmetic the receive freeze and every money reader share.
+ */
+import {
+  billedPart,
+  freezeNeverBilled,
+  isTruckReturn,
+  neverBilledOf,
+  splitReturnItems,
+} from "./never-billed-split";
+import { neverBilledQtyFromBasis, type DeliveredBasis } from "../invoices/delivered-basis-by-line";
+
+const basis = (rows: Record<string, number>): DeliveredBasis => ({
+  hasMutations: Object.keys(rows).length > 0,
+  byLineId: new Map(Object.entries(rows)),
+});
+
+describe("B1458 neverBilledQtyFromBasis", () => {
+  it("an order with no evidence rows bills every line in full: never-billed 0", () => {
+    expect(neverBilledQtyFromBasis({ id: "L", qty: 12 }, basis({}))).toBe(0);
+  });
+  it("a line with no evidence row of its own (evidence elsewhere) bills in full: 0", () => {
+    expect(neverBilledQtyFromBasis({ id: "L", qty: 12 }, basis({ OTHER: 3 }))).toBe(0);
+  });
+  it("a line delivered 10 of 12: never-billed 2", () => {
+    expect(neverBilledQtyFromBasis({ id: "L", qty: 12 }, basis({ L: 10 }))).toBe(2);
+  });
+  it("a row above qty clamps: never-billed 0, never negative", () => {
+    expect(neverBilledQtyFromBasis({ id: "L", qty: 12 }, basis({ L: 14 }))).toBe(0);
+  });
+});
+
+describe("B1458 the origin rule (SA-1328)", () => {
+  it.each([
+    [{ kind: "STANDARD", capturedRole: "DRIVER" }, true],
+    [{ kind: "STANDARD", capturedRole: "OPERATOR" }, false],
+    [{ kind: "STANDARD", capturedRole: "TENANT_ADMIN" }, false],
+    [{ kind: "STANDARD", capturedRole: "CUSTOMER" }, false],
+    [{ kind: "STANDARD", capturedRole: null }, false],
+    [{ kind: "INLINE", capturedRole: "DRIVER" }, false],
+  ])("%j -> truck %s", (ret, truck) => {
+    expect(isTruckReturn(ret)).toBe(truck);
+  });
+});
+
+describe("B1458 billedPart / splitReturnItems", () => {
+  it("a null split is all billed (master)", () => {
+    const it = { productId: "P", qty: 2, neverBilledQty: null };
+    expect(neverBilledOf(it)).toBe(0);
+    expect(billedPart(it)).toBe(it);
+    expect(splitReturnItems([it])).toEqual({ billed: [it], neverBilled: [] });
+  });
+  it("a wholly never-billed item has no billed part", () => {
+    const s = splitReturnItems([{ productId: "P", qty: 2, neverBilledQty: 2 }]);
+    expect(s.billed).toEqual([]);
+    expect(s.neverBilled).toEqual([{ productId: "P", qty: 2, neverBilledQty: 2 }]);
+  });
+  it("a mixed item: 3 returned, 2 never billed -> billed 1, never billed 2", () => {
+    const s = splitReturnItems([{ productId: "P", qty: 3, neverBilledQty: "2" }]);
+    expect(s.billed).toEqual([{ productId: "P", qty: 1, neverBilledQty: null }]);
+    expect(s.neverBilled.map((i) => i.qty)).toEqual([2]);
+  });
+  it("billedPart twice is billedPart once", () => {
+    const once = billedPart({ productId: "P", qty: 3, neverBilledQty: 2 });
+    expect(billedPart(once)).toEqual(once);
+  });
+  it("a split above qty never makes a negative billed part", () => {
+    expect(billedPart({ productId: "P", qty: 2, neverBilledQty: 5 }).qty).toBe(0);
+  });
+});
+
+describe("B1458 freezeNeverBilled", () => {
+  const line = { id: "L", productId: "P", qty: 12, status: "DELIVERED" };
+  it("a truck return of 2 on 10/12 freezes 2", () => {
+    const out = freezeNeverBilled(
+      [{ id: "i1", productId: "P", qty: 2 }],
+      [line],
+      basis({ L: 10 }),
+      [],
+    );
+    expect(out.get("i1")).toBe(2);
+  });
+  it("a truck return of 3 on 10/12 freezes only the gap, 2", () => {
+    const out = freezeNeverBilled(
+      [{ id: "i1", productId: "P", qty: 3 }],
+      [line],
+      basis({ L: 10 }),
+      [],
+    );
+    expect(out.get("i1")).toBe(2);
+  });
+  it("the remaining cap: a split already frozen on the order comes off first", () => {
+    const out = freezeNeverBilled(
+      [{ id: "i2", productId: "P", qty: 1 }],
+      [line],
+      basis({ L: 10 }),
+      [{ productId: "P", neverBilledQty: 2 }],
+    );
+    expect(out.get("i2")).toBe(0);
+  });
+  it("a no-row line (legacy, no evidence) has no gap: 0", () => {
+    const out = freezeNeverBilled([{ id: "i1", productId: "P", qty: 4 }], [line], basis({}), []);
+    expect(out.get("i1")).toBe(0);
+  });
+  it("a cancelled line has no gap", () => {
+    const out = freezeNeverBilled(
+      [{ id: "i1", productId: "P", qty: 2 }],
+      [{ ...line, status: "CANCELLED" }],
+      basis({ L: 10 }),
+      [],
+    );
+    expect(out.get("i1")).toBe(0);
+  });
+  it("a line-named item is capped by its own line, not the product pool", () => {
+    const lines = [line, { id: "M", productId: "P", qty: 5, status: "DELIVERED" }];
+    const out = freezeNeverBilled(
+      [{ id: "i1", productId: "P", qty: 4, sourceOrderItemId: "M" }],
+      lines,
+      basis({ L: 10, M: 5 }),
+      [],
+    );
+    expect(out.get("i1")).toBe(0); // M delivered in full: no gap on M although L has 2
+  });
+  it("two items of one product share the pool, in order", () => {
+    const out = freezeNeverBilled(
+      [
+        { id: "a", productId: "P", qty: 1 },
+        { id: "b", productId: "P", qty: 5 },
+      ],
+      [line],
+      basis({ L: 10 }),
+      [],
+    );
+    expect([out.get("a"), out.get("b")]).toEqual([1, 1]);
+  });
+});
