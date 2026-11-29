@@ -27,11 +27,20 @@ import { getFamilyCascadePrompt } from "../../../lib/product-family-cascade";
 import { productImageFile } from "../../../lib/product-image";
 import { costPerSellingUnit } from "@routeflow/pricing";
 import { deleteProductConfirmText } from "@routeflow/types";
-import { useInventoryMovements } from "../../../lib/api/inventory";
-import { useProductSales, type ProductSaleLine } from "../../../lib/api/product-sales";
 import {
+  INSIGHT_PERIOD_PRESETS,
+  type InsightPeriodMonths,
+  type ProductInsightSaleLine,
+} from "@routeflow/types/api/analytics-insights";
+import { useInventoryMovements } from "../../../lib/api/inventory";
+import { useProductSalesWindow } from "../../../lib/api/product-sales";
+import {
+  periodFromPreset,
+  productSaleLineMarginText,
   productSaleQtyLabel,
-  productSalesSummaryLine,
+  productSaleReturnedText,
+  productSalesMarginText,
+  productSalesWindowSummary,
   productSaleRowTarget,
 } from "../../../lib/product-sales-logic";
 import { useHasAddon, TOBACCO_ADDON } from "../../../lib/api/tobacco";
@@ -72,7 +81,12 @@ export default function ProductDetailScreen() {
     productId: isCreateAlias ? undefined : id,
     limit: 20,
   });
-  const { data: sales } = useProductSales(isCreateAlias ? null : id);
+  // W-1498: the Sales card's window. {} = the server's default window; a chip pins from/to.
+  const [salesPreset, setSalesPreset] = useState<InsightPeriodMonths | null>(null);
+  const salesPeriod = salesPreset ? periodFromPreset(localToday(), salesPreset) : {};
+  const salesWindow = useProductSalesWindow(isCreateAlias ? null : id, salesPeriod);
+  const salesInsights = salesWindow.insights.data;
+  const salesLines = salesWindow.lines.data?.lines;
   const deleteMut = useDeleteProduct();
   const updateMut = useUpdateProduct();
   const uploadImagesMut = useUploadProductImages();
@@ -373,45 +387,42 @@ export default function ProductDetailScreen() {
                 <Text style={styles.linkText}>View orders</Text>
               </Pressable>
             </View>
-            {!sales ? (
+            <View style={styles.periodRow}>
+              {INSIGHT_PERIOD_PRESETS.map((pr) => {
+                const on = salesPreset === pr.months;
+                return (
+                  <Pressable
+                    key={pr.months}
+                    accessibilityRole="button"
+                    accessibilityLabel={pr.aria}
+                    accessibilityState={{ selected: on }}
+                    style={[styles.periodChip, on ? styles.periodChipOn : null]}
+                    onPress={() => setSalesPreset(on ? null : pr.months)}
+                  >
+                    <Text style={[styles.periodChipText, on ? styles.periodChipTextOn : null]}>
+                      {pr.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            {salesWindow.insights.isError || salesWindow.lines.isError ? (
+              <View style={styles.salesEmpty}>
+                <Text style={styles.salesEmptyText}>Couldn&apos;t load sales.</Text>
+                <Pressable
+                  onPress={() => {
+                    void salesWindow.insights.refetch();
+                    void salesWindow.lines.refetch();
+                  }}
+                >
+                  <Text style={styles.linkText}>Try again</Text>
+                </Pressable>
+              </View>
+            ) : !salesInsights || !salesLines ? (
               <View style={styles.salesEmpty}>
                 <ActivityIndicator color={ios.brand} />
               </View>
-            ) : sales.lines.length > 0 ? (
-              <>
-                <Text style={styles.salesSummary}>{productSalesSummaryLine(sales.summary)}</Text>
-                <View style={{ marginTop: 6 }}>
-                  {/* Only the most recent few render inline — the reader wants
-                      "what did we last sell it for", and a long-lived product
-                      returns up to 200 lines, which would bury the rest of this
-                      screen. The summary strip above still covers ALL of them.
-                      "View orders" (header + footer) is the full list. */}
-                  {sales.lines.slice(0, SALES_ROWS_INLINE).map((line, i) => (
-                    <SaleRow
-                      key={`${line.invoiceId}-${line.customerId}-${i}`}
-                      line={line}
-                      bordered={i > 0}
-                      onPress={() => {
-                        const target = productSaleRowTarget(line);
-                        router.push(
-                          target.screen === "order"
-                            ? `/(operator)/orders/${target.id}`
-                            : `/(operator)/invoices/${target.id}`,
-                        );
-                      }}
-                    />
-                  ))}
-                </View>
-                {sales.lines.length > SALES_ROWS_INLINE ? (
-                  <Pressable
-                    style={styles.salesMoreBtn}
-                    onPress={() => router.push(`/(operator)/orders?productId=${id}`)}
-                  >
-                    <Text style={styles.linkText}>View all {sales.summary.count} sales</Text>
-                  </Pressable>
-                ) : null}
-              </>
-            ) : (
+            ) : salesInsights.totals.firstSaleAt == null ? (
               <View style={styles.salesEmpty}>
                 <Text style={styles.salesEmptyText}>No sales yet for this product.</Text>
                 <Pressable
@@ -422,6 +433,58 @@ export default function ProductDetailScreen() {
                   <Text style={styles.salesEmptyBtnText}>New order</Text>
                 </Pressable>
               </View>
+            ) : (
+              <>
+                <Text style={styles.salesMeta}>
+                  {fmtCalendarDate(salesInsights.window.from, "short")} –{" "}
+                  {fmtCalendarDate(salesInsights.window.to, "short")}
+                </Text>
+                {salesLines.length > 0 ? (
+                  <>
+                    <Text style={styles.salesSummary}>
+                      {productSalesWindowSummary(salesInsights.totals)}
+                    </Text>
+                    {productSalesMarginText(salesInsights.totals) ? (
+                      <Text style={styles.salesSummary}>
+                        {productSalesMarginText(salesInsights.totals)}
+                      </Text>
+                    ) : null}
+                    <View style={{ marginTop: 6 }}>
+                      {/* Only the most recent few render inline; the summary above covers the
+                          whole window. "View orders" is the full list. */}
+                      {salesLines.slice(0, SALES_ROWS_INLINE).map((line, i) => (
+                        <SaleRow
+                          key={line.lineId}
+                          line={line}
+                          bordered={i > 0}
+                          onPress={() => {
+                            const target = productSaleRowTarget(line);
+                            router.push(
+                              target.screen === "order"
+                                ? `/(operator)/orders/${target.id}`
+                                : `/(operator)/invoices/${target.id}`,
+                            );
+                          }}
+                        />
+                      ))}
+                    </View>
+                    {salesLines.length > SALES_ROWS_INLINE || salesWindow.lines.data?.nextCursor ? (
+                      <Pressable
+                        style={styles.salesMoreBtn}
+                        onPress={() => router.push(`/(operator)/orders?productId=${id}`)}
+                      >
+                        <Text style={styles.linkText}>
+                          View all {salesInsights.totals.orders} orders
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                  </>
+                ) : (
+                  <View style={styles.salesEmpty}>
+                    <Text style={styles.salesEmptyText}>No sales in this period.</Text>
+                  </View>
+                )}
+              </>
             )}
           </View>
 
@@ -548,7 +611,7 @@ function SaleRow({
   bordered,
   onPress,
 }: {
-  line: ProductSaleLine;
+  line: ProductInsightSaleLine;
   bordered?: boolean;
   onPress: () => void;
 }) {
@@ -557,6 +620,8 @@ function SaleRow({
   // server sent them; only the boxes+pieces split goes through the shared
   // formatter, never the product's selling unit as the piece noun (#2253).
   const qtyLabel = productSaleQtyLabel(line);
+  const returnedText = productSaleReturnedText(line);
+  const marginText = productSaleLineMarginText(line);
   return (
     <Pressable style={[styles.saleRow, bordered ? styles.saleRowBordered : null]} onPress={onPress}>
       <View style={{ flex: 1, minWidth: 0 }}>
@@ -566,6 +631,11 @@ function SaleRow({
         <Text style={styles.saleMeta} numberOfLines={1}>
           {date} · {qtyLabel}
         </Text>
+        {returnedText || marginText ? (
+          <Text style={styles.saleMeta} numberOfLines={1}>
+            {[returnedText, marginText].filter(Boolean).join(" · ")}
+          </Text>
+        ) : null}
       </View>
       <View style={{ alignItems: "flex-end" }}>
         <View style={{ flexDirection: "row", gap: 6, alignItems: "baseline" }}>
@@ -584,6 +654,14 @@ function SaleRow({
  *  product-filtered orders list. The API returns up to 200. */
 const SALES_ROWS_INLINE = 8;
 
+/** Local calendar day "YYYY-MM-DD" (the preset chips' "today"). */
+function localToday(): string {
+  const d = new Date();
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${d.getFullYear()}-${mm}-${dd}`;
+}
+
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: ios.bg },
   center: { padding: 40, alignItems: "center" },
@@ -591,6 +669,17 @@ const styles = StyleSheet.create({
   cardHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   cardTitle: { fontSize: 15, fontFamily: "Inter_600SemiBold", color: ios.label, marginBottom: 8 },
   linkText: { fontSize: 14, fontFamily: "Inter_500Medium", color: ios.brand },
+  salesMeta: { fontSize: 12, fontFamily: "Inter_400Regular", color: ios.label2, marginBottom: 2 },
+  periodRow: { flexDirection: "row", gap: 8, marginBottom: 8 },
+  periodChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 14,
+    backgroundColor: ios.fill,
+  },
+  periodChipOn: { backgroundColor: ios.brand },
+  periodChipText: { fontSize: 12, fontFamily: "Inter_600SemiBold", color: ios.label2 },
+  periodChipTextOn: { color: "#fff" },
   salesSummary: { fontSize: 12, fontFamily: "Inter_500Medium", color: ios.label2 },
   salesMoreBtn: { paddingTop: 10, alignItems: "center" },
   saleRow: {

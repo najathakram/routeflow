@@ -3,27 +3,46 @@
 import * as React from "react";
 import Link from "next/link";
 import { Skeleton, cn } from "@routeflow/ui/web";
+import type { ProductInsightSaleLine as SaleLine } from "@routeflow/types";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
 import { formatQtySplit, isAboveListLine } from "@routeflow/pricing";
 import { SortableTh } from "@/components/SortableTh";
 import { useSortableData } from "@/lib/use-sortable-data";
-import { useProductSales, type ProductSaleLine } from "@/lib/api/product-sales";
+import { useProductInsights, useProductSalesLines } from "@/lib/api/product-insights";
+import {
+  formatDay,
+  localToday,
+  presetFrom,
+  type PeriodMonths,
+} from "@/components/insights/insights-format";
+import { SalesPeriodRow } from "./SalesPeriodRow";
 
 /**
  * PR-B — "who bought this, when, at what price". Own file (DemandCard /
  * CostHistoryCard pattern) since it owns sort state + a full table and
  * page.tsx is already ~2.7k lines.
+ *
+ * W-1498: reads the insights window (summary: `useProductInsights`) and its paged lines
+ * (`useProductSalesLines`), with a period row, returned per line, and margin only when the server
+ * sent the keys (it omits them for a viewer who may not see cost). Every figure is the server's.
  */
 
-const SALE_COMPARATORS: Partial<
-  Record<string, (a: ProductSaleLine, b: ProductSaleLine) => number>
-> = {
+const SALE_COMPARATORS: Partial<Record<string, (a: SaleLine, b: SaleLine) => number>> = {
   date: (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
   customer: (a, b) => a.customerName.localeCompare(b.customerName),
   qty: (a, b) => a.qty - b.qty,
   unitPrice: (a, b) => a.unitPrice - b.unitPrice,
   lineTotal: (a, b) => a.lineTotal - b.lineTotal,
 };
+
+const TH = "px-3 py-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-navy/70";
+
+/** 0.52 -> "52%" (one decimal under 10%); null -> a dash. */
+function marginPct(f: number | null): string {
+  if (f == null) return "—";
+  const pct = f * 100;
+  return `${Math.abs(pct) < 10 ? pct.toFixed(1) : Math.round(pct)}%`;
+}
 
 function SummaryChip({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
@@ -57,28 +76,75 @@ export function SalesHistoryCard({
    */
   compactEmpty?: boolean;
 }) {
-  const { data, isLoading, isError, refetch } = useProductSales(productId);
-  const lines = data?.lines ?? [];
+  // Draft = what the inputs show; applied = what the reads use (a From after To never reaches them).
+  const [draft, setDraft] = React.useState({ from: "", to: "" });
+  const [applied, setApplied] = React.useState({ from: "", to: "" });
+  const [preset, setPreset] = React.useState<PeriodMonths | null>(null);
+  const invalid = !!draft.from && !!draft.to && draft.from > draft.to;
+  const params = React.useMemo(
+    () => ({ from: applied.from || undefined, to: applied.to || undefined }),
+    [applied],
+  );
+  const setRange = (next: { from: string; to: string }, p: PeriodMonths | null) => {
+    setDraft(next);
+    setPreset(p);
+    if (!(next.from && next.to && next.from > next.to)) setApplied(next);
+  };
 
-  const { sorted, sortKey, sortDir, requestSort } = useSortableData<ProductSaleLine>(lines, {
+  const insights = useProductInsights(productId, params);
+  const salesLines = useProductSalesLines(productId, params);
+  const isLoading = insights.isLoading || salesLines.isLoading;
+  const isError = insights.isError || salesLines.isError;
+  const data = insights.data;
+  const lines = React.useMemo(
+    () => salesLines.data?.pages.flatMap((p) => p.lines) ?? [],
+    [salesLines.data],
+  );
+  const hasMargin = lines.some((l) => "margin" in l);
+
+  const { sorted, sortKey, sortDir, requestSort } = useSortableData<SaleLine>(lines, {
     defaultKey: "date",
     defaultDir: "desc",
     comparators: SALE_COMPARATORS,
   });
 
-  const neverSold = !!data && data.summary.count === 0;
+  const neverSold = !!data && data.totals.firstSaleAt == null;
+  const noneInWindow = !!data && !neverSold && !!salesLines.data && lines.length === 0;
+
+  // #h-sales: the inventory "Sales history" link lands here; scroll the heading in once, after the card settles.
+  const headingRef = React.useRef<HTMLHeadingElement>(null);
+  const scrolled = React.useRef(false);
+  const settled = !isLoading;
+  React.useEffect(() => {
+    if (!settled || scrolled.current || window.location.hash !== "#h-sales") return;
+    scrolled.current = true;
+    headingRef.current?.scrollIntoView({ block: "start" });
+  }, [settled]);
+
+  const t = data?.totals;
 
   return (
     <div className="overflow-hidden rounded-lg border border-surface-border bg-white shadow-card">
       <div className="border-b border-surface-border px-5 py-3.5">
         <h3
           id="h-sales"
+          ref={headingRef}
           className="text-[11px] font-semibold uppercase tracking-[0.08em] text-navy/70"
         >
           Sales
         </h3>
       </div>
       <div className="p-5">
+        <SalesPeriodRow
+          preset={preset}
+          from={draft.from}
+          to={draft.to}
+          window={data?.window}
+          invalid={invalid}
+          onPreset={(m) => setRange({ from: presetFrom(localToday(), m), to: localToday() }, m)}
+          onFrom={(day) => setRange({ ...draft, from: day }, null)}
+          onTo={(day) => setRange({ ...draft, to: day }, null)}
+        />
         {isLoading ? (
           <Skeleton shape="block" height={160} />
         ) : isError ? (
@@ -86,7 +152,10 @@ export function SalesHistoryCard({
             <p className="text-sm text-navy/70">Couldn&apos;t load sales history.</p>
             <button
               type="button"
-              onClick={() => refetch()}
+              onClick={() => {
+                void insights.refetch();
+                void salesLines.refetch();
+              }}
               className="text-xs font-medium text-brand-600 hover:text-brand-700"
             >
               Try again
@@ -114,31 +183,38 @@ export function SalesHistoryCard({
               </Link>
             )}
           </div>
+        ) : noneInWindow && data ? (
+          <div className="flex h-[120px] flex-col items-center justify-center gap-1 text-center">
+            <p className="text-sm font-medium text-navy">No sales in this period.</p>
+            <p className="text-xs text-navy/70">
+              {formatDay(data.window.from)} – {formatDay(data.window.to)}
+            </p>
+          </div>
         ) : (
-          data && (
+          data &&
+          t && (
             <>
-              {/* Summary chips — avg is revenue-weighted, not a plain mean of
-                  the unit prices in the table below (see the ⓘ hint). */}
-              <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
-                <SummaryChip label="Buyers" value={data.summary.buyers.toLocaleString("en-US")} />
+              {/* Summary chips: the whole window (not just the loaded page), computed by the server. */}
+              <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7">
+                <SummaryChip label="Buyers" value={t.buyers.toLocaleString("en-US")} />
+                <SummaryChip label="Sold" value={t.invoicedQtyPieces.toLocaleString("en-US")} />
+                <SummaryChip label="Returned" value={t.returnedQtyPieces.toLocaleString("en-US")} />
+                <SummaryChip label="Net qty" value={t.netQtyPieces.toLocaleString("en-US")} />
+                <SummaryChip label="Net sales" value={fmt(t.lineNet)} />
                 <SummaryChip
-                  label="Total qty"
-                  value={data.summary.totalQty.toLocaleString("en-US")}
+                  label="Avg / piece"
+                  value={data.price.avgPerPiece != null ? fmt(data.price.avgPerPiece) : "—"}
+                  hint="Revenue-weighted per piece: total sales ÷ total pieces, not a plain average of the unit prices below."
                 />
-                <SummaryChip label="Total revenue" value={fmt(data.summary.totalRevenue)} />
-                <SummaryChip
-                  label="Min price"
-                  value={data.summary.minPrice != null ? fmt(data.summary.minPrice) : "—"}
-                />
-                <SummaryChip
-                  label="Avg price"
-                  value={data.summary.avgPrice != null ? fmt(data.summary.avgPrice) : "—"}
-                  hint="Revenue-weighted: total revenue ÷ total qty — not a plain average of the unit prices below, so a 100-unit sale moves it more than a 1-unit sale."
-                />
-                <SummaryChip
-                  label="Max price"
-                  value={data.summary.maxPrice != null ? fmt(data.summary.maxPrice) : "—"}
-                />
+                {t.margin && (
+                  <SummaryChip
+                    label="Margin"
+                    value={fmt(t.margin.margin)}
+                    hint={`${marginPct(t.margin.marginFraction)} on costed lines; ${t.margin.uncostedLines} ${
+                      t.margin.uncostedLines === 1 ? "line" : "lines"
+                    } without a cost`}
+                  />
+                )}
               </div>
 
               <div className="overflow-x-auto rounded-lg border border-surface-border">
@@ -150,22 +226,18 @@ export function SalesHistoryCard({
                         current={sortKey}
                         dir={sortDir}
                         onSort={requestSort}
-                        className="px-3 py-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-navy/70"
+                        className={TH}
                       >
                         Date
                       </SortableTh>
-                      <th className="px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-[0.06em] text-navy/70">
-                        Order #
-                      </th>
-                      <th className="px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-[0.06em] text-navy/70">
-                        Invoice #
-                      </th>
+                      <th className={cn(TH, "text-left")}>Order #</th>
+                      <th className={cn(TH, "text-left")}>Invoice #</th>
                       <SortableTh
                         name="customer"
                         current={sortKey}
                         dir={sortDir}
                         onSort={requestSort}
-                        className="px-3 py-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-navy/70"
+                        className={TH}
                       >
                         Customer
                       </SortableTh>
@@ -175,17 +247,18 @@ export function SalesHistoryCard({
                         current={sortKey}
                         dir={sortDir}
                         onSort={requestSort}
-                        className="px-3 py-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-navy/70"
+                        className={TH}
                       >
                         Qty
                       </SortableTh>
+                      <th className={cn(TH, "text-right")}>Returned</th>
                       <SortableTh
                         name="unitPrice"
                         align="right"
                         current={sortKey}
                         dir={sortDir}
                         onSort={requestSort}
-                        className="px-3 py-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-navy/70"
+                        className={TH}
                       >
                         Unit Price
                       </SortableTh>
@@ -195,15 +268,16 @@ export function SalesHistoryCard({
                         current={sortKey}
                         dir={sortDir}
                         onSort={requestSort}
-                        className="px-3 py-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-navy/70"
+                        className={TH}
                       >
                         Line Total
                       </SortableTh>
+                      {hasMargin && <th className={cn(TH, "text-right")}>Margin</th>}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-surface-border bg-white">
                     {sorted.map((l, i) => (
-                      <tr key={`${l.invoiceId}-${i}`}>
+                      <tr key={l.lineId ?? `${l.invoiceId}-${i}`}>
                         <td className="px-3 py-2 text-navy/70">{fmtCalendarDate(l.date)}</td>
                         <td className="px-3 py-2">
                           {l.orderId ? (
@@ -238,6 +312,9 @@ export function SalesHistoryCard({
                         <td className="px-3 py-2 text-right font-mono tabular-nums text-navy/70">
                           {formatQtySplit({ qty: l.qty, boxes: l.boxes, pieces: l.pieces })}
                         </td>
+                        <td className="px-3 py-2 text-right font-mono tabular-nums text-navy/70">
+                          {l.returnedQty > 0 ? l.returnedQty.toLocaleString("en-US") : "—"}
+                        </td>
                         <td className="px-3 py-2 text-right">
                           {l.overridden && l.originalPrice != null && !isAboveListLine(l) ? (
                             <span className="inline-flex items-center gap-1.5">
@@ -251,11 +328,28 @@ export function SalesHistoryCard({
                         <td className="money px-3 py-2 text-right text-ink-900">
                           {fmt(l.lineTotal)}
                         </td>
+                        {hasMargin && (
+                          <td className="money px-3 py-2 text-right text-ink-900">
+                            {l.margin != null ? fmt(l.margin) : "—"}
+                          </td>
+                        )}
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
+              {salesLines.hasNextPage && (
+                <div className="mt-3 flex justify-center">
+                  <button
+                    type="button"
+                    disabled={salesLines.isFetchingNextPage}
+                    onClick={() => void salesLines.fetchNextPage()}
+                    className="text-xs font-medium text-brand-600 hover:text-brand-700 disabled:opacity-50"
+                  >
+                    Load more
+                  </button>
+                </div>
+              )}
             </>
           )
         )}
