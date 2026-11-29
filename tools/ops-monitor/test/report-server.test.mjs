@@ -91,6 +91,7 @@ async function boot(over = {}) {
           pullToken: "pullToken" in over ? over.pullToken : PULL,
           names: over.names ?? (() => ({ names: ["acme"], error: null })),
           ...(over.now ? { now: over.now } : {}),
+          ...(over.maxBytes ? { maxBytes: over.maxBytes } : {}),
         });
   const server = createMonitorServer({
     getSnapshot: () => snap,
@@ -516,10 +517,10 @@ test("T13: a picture is served only to its uploader and to a board user, as a fi
   });
 });
 
-test("T13: the 31st upload in an hour is refused over HTTP with the upload-limit line", async () => {
+test("T13: the 61st upload in an hour is refused over HTTP with the upload-limit line", async () => {
   let t = Date.parse("2026-11-29T10:00:00Z");
   await withServer({ now: () => t }, async (h) => {
-    for (let i = 0; i < 30; i++)
+    for (let i = 0; i < 60; i++)
       assert.equal((await upload(h, "tester-1", PNG)).status, 201, `upload ${i}`);
     const r = await upload(h, "tester-1", PNG);
     assert.equal(r.status, 429);
@@ -529,8 +530,8 @@ test("T13: the 31st upload in an hour is refused over HTTP with the upload-limit
     );
     assert.equal(
       filesOnDisk(h.dir).length,
-      60,
-      "30 pictures and 30 owner records, nothing for the 31st",
+      120,
+      "60 pictures and 60 owner records, nothing for the 61st",
     );
     t += 3600_000 + 1000;
     // the tester cookie must still be valid at the injected time (it was minted against the real clock)
@@ -1001,4 +1002,74 @@ test("volume rule: testers without RF_INTAKE_DIR refuse to start, with one clear
       /RF_INTAKE_DIR/.test(e.message) &&
       !e.message.includes(T1.passwordHash),
   );
+});
+
+// ── F1 over HTTP: the inbox byte cap ────────────────────────────────────────────────────────────
+test("F1: an upload and a report past the byte cap are 507 with the inbox-full line; nothing stored", async () => {
+  await withServer({ maxBytes: 1200 }, async (h) => {
+    const big = Buffer.concat([PNG, Buffer.alloc(2000)]);
+    const up = await upload(h, "tester-1", big);
+    assert.equal(up.status, 507);
+    assert.equal(JSON.parse(up.body).code, "inbox-full");
+    assert.equal(
+      JSON.parse(up.body).message,
+      "We can't take new reports right now. Try again later.",
+    );
+    assert.deepEqual(filesOnDisk(h.dir), []);
+    let last = null;
+    for (let i = 0; i < 10; i++) {
+      last = await postReport(h, "tester-1", { title: `r${i}` });
+      if (last.status !== 201) break;
+    }
+    assert.equal(last.status, 507);
+    assert.equal(JSON.parse(last.body).code, "inbox-full");
+    assert.ok(reportsOnDisk(h.dir).length >= 1);
+  });
+});
+
+// ── item 6: a name that is being guessed stays blocked, whatever the client does elsewhere ──────
+test("sign-in: a success for one name never clears failures aimed at another name", async () => {
+  await withServer({}, async (h) => {
+    // nine wrong guesses at tester-2, then one right sign-in as tester-1 (the client's own bucket
+    // resets), and again: the guessed name still fills up
+    for (let cycle = 0; cycle < 3; cycle++) {
+      for (let i = 0; i < 9; i++) {
+        await login(h, { name: "tester-2", password: "wrong password" });
+      }
+      const mine = await login(h, { name: "tester-1", password: T1_PW });
+      assert.equal(mine.headers.location, "/report", `tester-1 still signs in, cycle ${cycle}`);
+    }
+    const right = await login(h, { name: "tester-2", password: T2_PW });
+    assert.equal(right.status, 303);
+    assert.equal(
+      right.headers.location,
+      "/report/login?e=2",
+      "tester-2 is blocked, even with the right password",
+    );
+    assert.ok(!right.headers["set-cookie"]);
+    // the name check is not case-sensitive
+    const upper = await login(h, { name: "TESTER-2", password: T2_PW });
+    assert.equal(upper.headers.location, "/report/login?e=2");
+    // another name and the same client are untouched
+    assert.equal(
+      (await login(h, { name: "tester-1", password: T1_PW })).headers.location,
+      "/report",
+    );
+  });
+});
+
+test("sign-in: guesses at an unknown name are counted per name too", async () => {
+  await withServer({}, async (h) => {
+    for (let cycle = 0; cycle < 2; cycle++) {
+      for (let i = 0; i < 6; i++) await login(h, { name: "ghost", password: "wrong password" });
+      assert.equal(
+        (await login(h, { name: "tester-1", password: T1_PW })).headers.location,
+        "/report",
+      );
+    }
+    assert.equal(
+      (await login(h, { name: "ghost", password: "wrong password" })).headers.location,
+      "/report/login?e=2",
+    );
+  });
 });

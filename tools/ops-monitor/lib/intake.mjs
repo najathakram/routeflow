@@ -5,9 +5,17 @@
 // board's data store and never starts a process: it reads and writes files under the inbox, and
 // that is all. Every visible string is in WORDS (the SA-C words, verbatim).
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   SESSION_MAX_AGE_S,
   TESTER_COOKIE_NAME,
@@ -29,9 +37,10 @@ import { SYMPTOM_MAX } from "./triage.mjs";
 
 // ── the named limits ────────────────────────────────────────────────────────────────────────────
 export const REPORTS_PER_HOUR = 30; // per tester
-export const REPORTS_PER_DAY = 100; // per tester
-export const UPLOADS_PER_HOUR = 30; // per tester
+export const REPORTS_PER_DAY = 200; // per tester
+export const UPLOADS_PER_HOUR = 60; // per tester
 export const INBOX_CAP = 500; // unacknowledged reports in the inbox
+export const INBOX_MAX_BYTES = 500 * 1024 * 1024; // everything under the inbox folder
 export const REPORT_BODY_MAX = 32 * 1024;
 export const UPLOAD_MAX_BYTES = 5 * 1024 * 1024;
 export const LOGIN_BODY_MAX = 4 * 1024;
@@ -208,11 +217,18 @@ const SIGNED_IN = new Set(WORDS.signedInOptions.map(([v]) => v));
 const DEVICES = new Set(WORDS.deviceOptions.map(([v]) => v));
 const SEVERITIES = new Set(WORDS.severityOptions.map(([v]) => v));
 
-function writeJsonAtomic(file, obj) {
-  const tmp = `${file}.${randomBytes(6).toString("hex")}.tmp`;
-  writeFileSync(tmp, JSON.stringify(obj));
-  renameSync(tmp, file);
+/** A write into the inbox failed (no space, no permission, ...): the caller says inbox-full. */
+class InboxWriteError extends Error {}
+
+/** Cuts `s` to `max` UTF-16 units without ever splitting a surrogate pair. */
+function fit(s, max) {
+  if (s.length <= max) return s;
+  let end = max;
+  const c = s.charCodeAt(end - 1);
+  if (c >= 0xd800 && c <= 0xdbff) end -= 1; // the first half of a pair: leave the pair out
+  return s.slice(0, end);
 }
+const sizeOf = (data) => (Buffer.isBuffer(data) ? data.length : Buffer.byteLength(String(data)));
 
 const byCreated = (a, b) =>
   String(a.createdAt ?? "").localeCompare(String(b.createdAt ?? "")) ||
@@ -269,7 +285,13 @@ const refuse = (status, code, message) => ({ status, body: { code, message } });
  * @param {{ dir: string, now?: () => number,
  *           names: () => { names: string[], error: string|null } }} deps
  */
-export function createIntakeStore({ dir, now = Date.now, names }) {
+export function createIntakeStore({
+  dir,
+  now = Date.now,
+  names,
+  maxBytes = INBOX_MAX_BYTES,
+  writeFile = writeFileSync,
+}) {
   const reportsDir = join(dir, "reports");
   const filesDir = join(dir, "files");
   const hourly = createRateLimiter({ max: REPORTS_PER_HOUR, windowMs: HOUR_MS });
@@ -301,11 +323,66 @@ export function createIntakeStore({ dir, now = Date.now, names }) {
   };
   const readOne = (id) => loaded().get(id) ?? null;
   const readReports = () => [...loaded().values()];
+  // Bytes under the inbox folder: scanned once on first use, then kept by put() and drop().
+  let used = null;
+  const usage = () => {
+    if (used !== null) return used;
+    used = 0;
+    for (const d of [reportsDir, filesDir]) {
+      let list;
+      try {
+        list = readdirSync(d);
+      } catch {
+        continue;
+      }
+      for (const f of list) {
+        try {
+          used += statSync(join(d, f)).size;
+        } catch {
+          /* gone meanwhile */
+        }
+      }
+    }
+    return used;
+  };
+  // The only writer: a temp file, then a rename. Any failure removes the temp file and is an
+  // InboxWriteError; the running total only moves when the new file is in place.
+  const put = (file, data) => {
+    usage();
+    const tmp = `${file}.${randomBytes(6).toString("hex")}.tmp`;
+    let old = 0;
+    try {
+      old = statSync(file).size;
+    } catch {
+      /* a new file */
+    }
+    try {
+      mkdirSync(dirname(file), { recursive: true });
+      writeFile(tmp, data);
+      renameSync(tmp, file);
+    } catch (err) {
+      try {
+        unlinkSync(tmp);
+      } catch {
+        /* never created, or already gone */
+      }
+      throw new InboxWriteError(err?.code ?? "write failed");
+    }
+    used += sizeOf(data) - old;
+  };
+  const drop = (file, size) => {
+    try {
+      unlinkSync(file);
+      used -= size;
+    } catch {
+      /* already gone */
+    }
+  };
   const saveReport = (id, report) => {
-    mkdirSync(reportsDir, { recursive: true });
-    writeJsonAtomic(join(reportsDir, `${id}.json`), report);
+    put(join(reportsDir, `${id}.json`), JSON.stringify(report));
     loaded().set(id, report);
   };
+  const full = () => refuse(507, "inbox-full", WORDS.inboxFull);
   const readOwner = (fileId) => {
     try {
       const o = JSON.parse(readFileSync(join(filesDir, `${fileId}.json`), "utf8"));
@@ -371,6 +448,9 @@ export function createIntakeStore({ dir, now = Date.now, names }) {
 
     unackedCount: () => readReports().filter((r) => !r.acked).length,
 
+    /** Bytes under the inbox folder (the figure the cap is checked against). */
+    usedBytes: () => usage(),
+
     /** Counts one upload attempt for `member`; false = over the hourly limit. */
     takeUploadSlot: (member) => uploads.hit(member, now()),
 
@@ -379,18 +459,27 @@ export function createIntakeStore({ dir, now = Date.now, names }) {
       const kind = sniffImage(buf);
       if (!kind) return refuse(415, "wrong-kind", WORDS.wrongKind);
       const fileId = randomBytes(16).toString("hex");
-      mkdirSync(filesDir, { recursive: true });
       const type = IMAGE_TYPES[kind];
       const target = join(filesDir, `${fileId}.${type.ext}`);
-      const tmp = `${target}.${randomBytes(6).toString("hex")}.tmp`;
-      writeFileSync(tmp, buf);
-      renameSync(tmp, target);
-      writeJsonAtomic(join(filesDir, `${fileId}.json`), {
+      const ownerFile = join(filesDir, `${fileId}.json`);
+      const owner = JSON.stringify({
         member,
         type: kind,
         createdAt: new Date(now()).toISOString(),
         attachedTo: null,
       });
+      if (usage() + buf.length + sizeOf(owner) > maxBytes) return full();
+      try {
+        put(target, buf);
+      } catch {
+        return full();
+      }
+      try {
+        put(ownerFile, owner);
+      } catch {
+        drop(target, buf.length); // a picture without its owner record is never kept
+        return full();
+      }
       return { status: 201, body: { fileId } };
     },
 
@@ -427,10 +516,7 @@ export function createIntakeStore({ dir, now = Date.now, names }) {
       if (!list) return refuse(503, "save-failed", WORDS.saveFailed);
       const t = now();
       const existing = readReports();
-      if (existing.filter((r) => !r.acked).length >= INBOX_CAP)
-        return refuse(507, "inbox-full", WORDS.inboxFull);
-      if (!hourly.hit(member, t) || !daily.hit(member, t))
-        return refuse(429, "report-limit", WORDS.reportLimit);
+      if (existing.filter((r) => !r.acked).length >= INBOX_CAP) return full();
       // Each picture must be hers and not yet on a report.
       const attach = [];
       for (const fileId of v.files) {
@@ -439,27 +525,47 @@ export function createIntakeStore({ dir, now = Date.now, names }) {
           return refuse(400, "save-failed", WORDS.saveFailed);
         attach.push({ id: fileId, type: owner.type, owner });
       }
-      const mask = (s) => redact(fallbackMaskText(maskText(s, list)));
+      // Masking can make text longer (a name becomes "a live business"): cut back to the cap after.
+      const mask = (s, max) => fit(redact(fallbackMaskText(maskText(s, list))), max);
       const id = randomUUID();
       const report = {
         id,
         shortId: shortIdFor(id, new Set(existing.map((r) => r.shortId))),
         member,
         createdAt: new Date(t).toISOString(),
-        title: mask(v.title),
-        doing: mask(v.doing),
-        happened: mask(v.happened),
-        expected: mask(v.expected),
-        page: mask(v.page),
+        title: mask(v.title, TITLE_MAX),
+        doing: mask(v.doing, SYMPTOM_MAX),
+        happened: mask(v.happened, SYMPTOM_MAX),
+        expected: mask(v.expected, SYMPTOM_MAX),
+        page: mask(v.page, PAGE_MAX),
         signedInAs: v.signedInAs,
         device: v.device,
         severity: v.severity,
         files: attach.map((a) => ({ id: a.id, type: a.type })),
         acked: false,
       };
-      saveReport(id, report);
-      for (const a of attach)
-        writeJsonAtomic(join(filesDir, `${a.id}.json`), { ...a.owner, attachedTo: id });
+      // The byte cap covers the report and the attach rewrites of its pictures.
+      const rewrites = attach.map((a) => ({
+        file: join(filesDir, `${a.id}.json`),
+        data: JSON.stringify({ ...a.owner, attachedTo: id }),
+        old: sizeOf(JSON.stringify(a.owner)),
+      }));
+      const growth = rewrites.reduce((n, w) => n + sizeOf(w.data) - w.old, 0);
+      if (usage() + sizeOf(JSON.stringify(report)) + growth > maxBytes) return full();
+      if (!hourly.hit(member, t) || !daily.hit(member, t))
+        return refuse(429, "report-limit", WORDS.reportLimit);
+      try {
+        saveReport(id, report);
+      } catch {
+        return full();
+      }
+      for (const w of rewrites) {
+        try {
+          put(w.file, w.data);
+        } catch {
+          /* the picture stays unattached on disk; the report itself is stored */
+        }
+      }
       return { status: 201, body: { shortId: report.shortId } };
     },
 
@@ -491,7 +597,13 @@ export function createIntakeStore({ dir, now = Date.now, names }) {
         if (typeof id !== "string" || !UUID_RE.test(id)) continue;
         const r = readOne(id);
         if (!r) continue;
-        if (!r.acked) saveReport(id, { ...r, acked: true });
+        if (!r.acked) {
+          try {
+            saveReport(id, { ...r, acked: true });
+          } catch {
+            continue; // not marked: the next pull offers it again
+          }
+        }
         n += 1;
       }
       return n;
@@ -626,7 +738,6 @@ ${rows.length ? `      <ul class="rp-list">\n${list}\n      </ul>` : `      <p c
 // ── the HTTP side ───────────────────────────────────────────────────────────────────────────────
 const digest = (s) => createHash("sha256").update(String(s)).digest();
 const NOT_FOUND = "not found";
-let dummyHash = null;
 
 /**
  * @param {{ dir: string, testers?: {member: string, passwordHash: string}[], sessionSecret?: string,
@@ -640,14 +751,20 @@ export function createIntake({
   pullToken,
   names,
   now = Date.now,
+  maxBytes,
+  writeFile,
 }) {
-  const store = createIntakeStore({ dir, now, names });
+  const store = createIntakeStore({ dir, now, names, maxBytes, writeFile });
   const byName = new Map(testers.map((t) => [t.member.toLowerCase(), t]));
   const formOn = byName.size > 0 && typeof sessionSecret === "string" && sessionSecret !== "";
   const token = typeof pullToken === "string" && isStrongSecret(pullToken) ? pullToken : null;
   // Own failure limiters (never the board's): 10 per client per 15 min and a coarse 300 overall.
+  // A third one keyed by the NAME tried, so a success elsewhere never clears guesses at that name.
   const failures = createFailureLimiter({ max: 10, windowMs: 900000 });
   const globalFailures = createFailureLimiter({ max: 300, windowMs: 900000 });
+  const nameFailures = createFailureLimiter({ max: 10, windowMs: 900000 });
+  // An unknown name still costs one scrypt run (timing tells nothing); built once, here.
+  const dummy = formOn ? hashPassword("not a tester", { salt: Buffer.alloc(16, 1) }) : null;
 
   const testerOf = (req) => {
     const raw = parseCookies(req.headers.cookie)[TESTER_COOKIE_NAME];
@@ -696,25 +813,29 @@ export function createIntake({
     const { tooLarge, body } = await c.readBody(req, LOGIN_BODY_MAX);
     if (tooLarge) return c.text(res, 413, "request too large", { connection: "close" });
     const t = now();
-    // A blocked client never reaches scrypt; only failures are counted.
-    if (failures.blocked(c.ip, t) || globalFailures.blocked("*", t))
-      return c.redirect(res, 303, "/report/login?e=2");
     const form = new URLSearchParams(body.toString("utf8"));
-    const tester = byName.get((form.get("name") ?? "").trim().toLowerCase());
+    const nameKey = (form.get("name") ?? "").trim().toLowerCase().slice(0, 80);
+    // A blocked client or name never reaches scrypt; only failures are counted.
+    if (
+      failures.blocked(c.ip, t) ||
+      globalFailures.blocked("*", t) ||
+      nameFailures.blocked(nameKey, t)
+    )
+      return c.redirect(res, 303, "/report/login?e=2");
+    const tester = byName.get(nameKey);
     const password = form.get("password") ?? "";
-    // An unknown name still costs one scrypt run, so timing does not tell her which names exist.
     let ok = false;
     if (tester) ok = verifyPassword(password, tester.passwordHash);
-    else {
-      dummyHash ??= hashPassword("not a tester", { salt: Buffer.alloc(16, 1) });
-      verifyPassword(password, dummyHash);
-    }
+    else verifyPassword(password, dummy);
     if (!ok) {
       failures.fail(c.ip, t);
       globalFailures.fail("*", t);
+      nameFailures.fail(nameKey, t);
       return c.redirect(res, 303, "/report/login?e=1");
     }
+    // A success clears this client and this name only, never guesses aimed at other names.
     failures.reset(c.ip);
+    nameFailures.reset(nameKey);
     const session = signSession(
       { scope: "tester", member: tester.member, exp: t + SESSION_MAX_AGE_S * 1000 },
       sessionSecret,

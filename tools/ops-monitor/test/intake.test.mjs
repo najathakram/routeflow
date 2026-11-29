@@ -4,6 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   existsSync,
+  statSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -24,6 +25,7 @@ import {
 } from "../lib/auth.mjs";
 import {
   INBOX_CAP,
+  INBOX_MAX_BYTES,
   REPORTS_PER_DAY,
   REPORTS_PER_HOUR,
   UPLOADS_PER_HOUR,
@@ -76,6 +78,8 @@ function mkStore(over = {}) {
   const dir = over.dir ?? tmp();
   const store = createIntakeStore({
     dir,
+    ...(over.maxBytes ? { maxBytes: over.maxBytes } : {}),
+    ...(over.writeFile ? { writeFile: over.writeFile } : {}),
     now: () => clock.t,
     names: over.names ?? (() => ({ names: ["acme"], error: null })),
   });
@@ -212,11 +216,12 @@ test("tester cookie: own name, HttpOnly, SameSite=Lax, Path=/report, 30 days, Se
 });
 
 // ── the store: T14 limits, T15 masking ──────────────────────────────────────────────────────────
-test("T14: the named limits are 30 an hour, 100 a day, 30 uploads an hour, 500 in the inbox", () => {
+test("T14: the named limits are 30 an hour, 200 a day, 60 uploads an hour, 500 reports and 500 MB in the inbox", () => {
   assert.equal(REPORTS_PER_HOUR, 30);
-  assert.equal(REPORTS_PER_DAY, 100);
-  assert.equal(UPLOADS_PER_HOUR, 30);
+  assert.equal(REPORTS_PER_DAY, 200);
+  assert.equal(UPLOADS_PER_HOUR, 60);
   assert.equal(INBOX_CAP, 500);
+  assert.equal(INBOX_MAX_BYTES, 500 * 1024 * 1024);
 });
 
 test("T14: a report is stored with a receipt id; the 31st in an hour is refused", () => {
@@ -237,10 +242,10 @@ test("T14: a report is stored with a receipt id; the 31st in an hour is refused"
   assert.equal(store.submitReport("tester-2", good()).status, 201);
 });
 
-test("T14: the hour passes, the count restarts; the 101st in a day is refused", () => {
+test("T14: the hour passes, the count restarts; the 201st in a day is refused", () => {
   const { store, clock } = mkStore();
   let sent = 0;
-  for (let k = 0; k < 4; k++) {
+  for (let k = 0; k < 8; k++) {
     for (let i = 0; i < REPORTS_PER_HOUR && sent < REPORTS_PER_DAY; i++) {
       assert.equal(store.submitReport("tester-1", good()).status, 201, `report ${sent}`);
       sent += 1;
@@ -285,7 +290,7 @@ test("T14: an inbox already holding INBOX_CAP unacknowledged reports refuses the
   assert.equal(store.submitReport("tester-1", good()).status, 201);
 });
 
-test("T14: the 31st upload in an hour is refused, the next hour is fine", () => {
+test("T14: the 61st upload in an hour is refused, the next hour is fine", () => {
   const { store, clock } = mkStore();
   for (let i = 0; i < UPLOADS_PER_HOUR; i++) assert.equal(store.takeUploadSlot("tester-1"), true);
   assert.equal(store.takeUploadSlot("tester-1"), false);
@@ -675,4 +680,189 @@ test("T16: the intake code has no process, exec, git or write-guard hooks at all
   assert.ok(blocks.length >= 2, "the router and main() wiring are fenced");
   for (const b of blocks)
     assert.ok(!FORBIDDEN.test(b), `server.mjs wiring: ${FORBIDDEN.exec(b)?.[0]}`);
+});
+
+// ── F1: the inbox byte cap (500 MB in the spec; a small value here) ─────────────────────────────
+const PNG_SIG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const pngOf = (n) => Buffer.concat([Buffer.from(PNG_SIG), Buffer.alloc(n - PNG_SIG.length, 1)]);
+const listAll = (dir) =>
+  ["reports", "files"].flatMap((d) =>
+    existsSync(join(dir, d)) ? readdirSync(join(dir, d)).map((f) => `${d}/${f}`) : [],
+  );
+const bytesOnDisk = (dir) => listAll(dir).reduce((sum, f) => sum + statSync(join(dir, f)).size, 0);
+const noSpace = () => Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
+
+test("F1: an upload that would pass the byte cap is refused and files/ is unchanged", () => {
+  const { store, dir } = mkStore({ maxBytes: 1500 });
+  assert.equal(store.saveUpload("tester-1", pngOf(100)).status, 201);
+  const before = listAll(dir).sort();
+  const r = store.saveUpload("tester-1", pngOf(1400));
+  assert.equal(r.status, 507);
+  assert.equal(r.body.code, "inbox-full");
+  assert.equal(r.body.message, WORDS.inboxFull);
+  assert.deepEqual(listAll(dir).sort(), before, "nothing stored, no temp file left");
+  // the room that is left still works, up to the cap
+  let n = 0;
+  while (store.saveUpload("tester-1", pngOf(100)).status === 201) {
+    n += 1;
+    assert.ok(n < 20, "the cap stops it");
+  }
+  assert.ok(n >= 1);
+  assert.ok(bytesOnDisk(dir) <= 1500, `on disk ${bytesOnDisk(dir)} stays under the cap`);
+});
+
+test("F1: what is already on disk counts toward the cap (scanned on first use)", () => {
+  const dir = tmp();
+  mkdirSync(join(dir, "files"), { recursive: true });
+  writeFileSync(join(dir, "files", "old.bin"), Buffer.alloc(2000));
+  const { store } = mkStore({ dir, maxBytes: 2500 });
+  assert.equal(store.saveUpload("tester-1", pngOf(900)).status, 507);
+  assert.equal(store.saveUpload("tester-1", pngOf(100)).status, 201);
+});
+
+test("F1: a report that would pass the byte cap is refused and reports/ is unchanged", () => {
+  const { store, dir } = mkStore({ maxBytes: 2500 });
+  let stored = 0;
+  let refused = null;
+  for (let i = 0; i < 12 && !refused; i++) {
+    const r = store.submitReport("tester-1", good({ title: `Report ${i}` }));
+    if (r.status === 201) stored += 1;
+    else refused = r;
+  }
+  assert.ok(stored >= 1, "some fit");
+  assert.ok(refused, "one did not");
+  assert.equal(refused.status, 507);
+  assert.equal(refused.body.code, "inbox-full");
+  assert.equal(refused.body.message, WORDS.inboxFull);
+  assert.equal(reportFiles(dir).length, stored, "the refused one stored nothing");
+  assert.ok(bytesOnDisk(dir) <= 2500);
+});
+
+test("F1: the running total matches the folder after an upload, a report, the attach and the ack", () => {
+  const { store, dir } = mkStore({ maxBytes: 100_000 });
+  const up = store.saveUpload("tester-1", pngOf(200));
+  assert.equal(up.status, 201);
+  assert.equal(bytesOnDisk(dir), store.usedBytes(), "after the upload");
+  const ok = store.submitReport("tester-1", good({ files: [up.body.fileId] }));
+  assert.equal(ok.status, 201);
+  assert.equal(bytesOnDisk(dir), store.usedBytes(), "after the report and the attach rewrite");
+  assert.equal(store.ack([store.listPull(null).reports[0].id]), 1);
+  assert.equal(bytesOnDisk(dir), store.usedBytes(), "after the ack rewrite");
+});
+
+test("F1: a failed write is the inbox-full refusal, never an error, and leaves no temp file", () => {
+  // a writer that leaves half a file behind and then fails with ENOSPC
+  const failing = (file, data) => {
+    writeFileSync(file, String(data).slice(0, 5));
+    throw noSpace();
+  };
+  const a = mkStore({ writeFile: failing });
+  const r = a.store.submitReport("tester-1", good());
+  assert.equal(r.status, 507);
+  assert.equal(r.body.code, "inbox-full");
+  assert.equal(r.body.message, WORDS.inboxFull);
+  assert.deepEqual(listAll(a.dir), [], "no report and no temp file");
+  const u = a.store.saveUpload("tester-1", pngOf(50));
+  assert.equal(u.status, 507);
+  assert.equal(u.body.message, WORDS.inboxFull);
+  assert.deepEqual(listAll(a.dir), []);
+
+  // the picture lands but its owner record does not: the picture is taken back out
+  let calls = 0;
+  const second = (file, data) => {
+    calls += 1;
+    if (calls === 2) return failing(file, data);
+    return writeFileSync(file, data);
+  };
+  const b = mkStore({ writeFile: second });
+  const u2 = b.store.saveUpload("tester-1", pngOf(50));
+  assert.equal(u2.status, 507);
+  assert.deepEqual(listAll(b.dir), [], "the half-stored picture is removed");
+  assert.equal(b.store.usedBytes(), 0);
+});
+
+// ── F2: masking can lengthen text; every stored field is cut back to its cap ────────────────────
+const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+const savedOf = (dir) =>
+  JSON.parse(readFileSync(join(dir, "reports", readdirSync(join(dir, "reports"))[0]), "utf8"));
+
+test("F2: a title and a page made of a listed name repeated are stored within their caps", () => {
+  const { store, dir } = mkStore({ names: () => ({ names: ["Acme"], error: null }) });
+  const title = "Acme,".repeat(28); // exactly 140
+  const page = "Acme,".repeat(40); // exactly 200
+  const doing = "Acme,".repeat(200); // exactly 1000
+  assert.equal(title.length, 140);
+  assert.equal(page.length, 200);
+  assert.equal(doing.length, 1000);
+  const r = store.submitReport(
+    "tester-1",
+    good({ title, page, doing, happened: doing, expected: doing }),
+  );
+  assert.equal(r.status, 201);
+  const saved = savedOf(dir);
+  assert.ok(saved.title.length <= 140 && saved.title.length > 100, `title ${saved.title.length}`);
+  assert.ok(saved.page.length <= 200 && saved.page.length > 150, `page ${saved.page.length}`);
+  for (const k of ["doing", "happened", "expected"])
+    assert.ok(saved[k].length <= SYMPTOM_MAX, `${k} ${saved[k].length}`);
+  assert.ok(!/acme/i.test(JSON.stringify(saved)), "still masked after the cut");
+});
+
+test("F2: a 192-character page address with outside emails is stored at 200 or fewer", () => {
+  const { store, dir } = mkStore();
+  const page = `${"a@b.co,".repeat(27)}xyz`; // 27 x 7 + 3 = 192
+  assert.equal(page.length, 192);
+  assert.equal(store.submitReport("tester-1", good({ page })).status, 201);
+  const saved = savedOf(dir);
+  assert.ok(saved.page.length <= 200, `page ${saved.page.length}`);
+  assert.ok(!saved.page.includes("a@b.co"), "the emails are still masked");
+});
+
+test("F2: the cut never splits a surrogate pair", () => {
+  const { store, dir } = mkStore({ names: () => ({ names: ["Acme"], error: null }) });
+  // 4 + 68 x 2 = 140 units; masked, the name grows by 11, so the cut lands inside an emoji
+  const title = `Acme${"\u{1F600}".repeat(68)}`;
+  assert.equal(title.length, 140);
+  assert.equal(store.submitReport("tester-1", good({ title })).status, 201);
+  const saved = savedOf(dir);
+  assert.ok(saved.title.length <= 140);
+  assert.ok(!lone.test(saved.title), "no lone surrogate");
+  assert.ok(saved.title.startsWith("a live business"));
+});
+
+// ── L2: token-like strings are redacted on receipt ──────────────────────────────────────────────
+test("L2: a token-like string and an Authorization header are stored redacted", () => {
+  const { store, dir } = mkStore();
+  const token = `ghp_${"aB3dE6gH9jK2mN5pQ8sT1vW4yZ7bC0eF3hJ6"}`;
+  assert.equal(token.length, 40);
+  const r = store.submitReport(
+    "tester-1",
+    good({
+      happened: `It printed ${token} on screen`,
+      doing: "Header was Authorization: Bearer abcdef123456",
+    }),
+  );
+  assert.equal(r.status, 201);
+  const raw = readFileSync(join(dir, "reports", readdirSync(join(dir, "reports"))[0]), "utf8");
+  assert.ok(!raw.includes(token) && !raw.includes("abcdef123456"), "the secrets are not on disk");
+  assert.match(savedOf(dir).happened, /\[redacted\]/);
+  assert.match(savedOf(dir).doing, /\[redacted\]/);
+});
+
+// ── item 7: a stale names list (a list WITH an error) fails closed ──────────────────────────────
+test("a names list that carries an error, even a non-empty one, refuses the report", () => {
+  const { store, dir } = mkStore({
+    names: () => ({ names: ["acme"], error: "client-names.json does not parse" }),
+  });
+  const r = store.submitReport("tester-1", good({ title: "Acme order" }));
+  assert.equal(r.status, 503);
+  assert.equal(r.body.message, WORDS.maskDown);
+  assert.equal(r.body.code, "save-failed");
+  assert.deepEqual(listAll(dir), []);
+});
+
+// ── L4: the dummy sign-in hash is built when the intake is created ──────────────────────────────
+test("L4: no lazily built dummy hash is left in the sign-in path", () => {
+  const src = readFileSync(join(HERE, "..", "lib", "intake.mjs"), "utf8");
+  assert.ok(!/dummyHash\s*\?\?=/.test(src), "no first-sign-in initialisation");
+  assert.ok(!/^let dummyHash/m.test(src), "no module-level slot filled on demand");
 });
