@@ -77,6 +77,32 @@ describe("refundSuccessToast (B959)", () => {
       );
     });
 
+    it.each([
+      [
+        "qty 1, singular",
+        "1 piece of Widget was never delivered, so there's nothing to refund for it. It's back in stock.",
+      ],
+      [
+        "qty 2, plural",
+        "2 pieces of Widget were never delivered, so there's nothing to refund for them. They're back in stock.",
+      ],
+      [
+        "not restocked: no stock sentence",
+        "2 pieces of Widget were never delivered, so there's nothing to refund for them.",
+      ],
+      [
+        "the snapshot's own base label",
+        "3 trays of Widget were never delivered, so there's nothing to refund for them. They're back in stock.",
+      ],
+    ])("SA-C A1 (%s): the server's line is the whole description", (_l, message) => {
+      const t = refundSuccessToast("CREDIT_NOTE", {
+        creditNoteId: null,
+        refundAmount: 0,
+        unbilledItems: [{ productId: "pw", name: "Widget", qty: 1, message }],
+      });
+      expect(t).toEqual({ title: "Nothing to refund", description: message });
+    });
+
     it("the retired 'Store credit issued' title is gone", () => {
       expect(refundSuccessToast("CREDIT_NOTE", { creditNoteId: "cn-1" }).title).not.toMatch(
         /store credit/i,

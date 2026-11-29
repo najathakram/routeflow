@@ -133,6 +133,7 @@ import {
   billedPart,
   freezeNeverBilled,
   isTruckReturn,
+  neverDeliveredMessage,
   splitReturnItems,
 } from "./never-billed-split";
 
@@ -912,25 +913,38 @@ export class ReturnsService {
     return out;
   }
 
-  /** B1458 (SA-C W-1447 §A): the readable line for an item's never-billed pieces, in the item's own unit words. */
+  /**
+   * B1458 (SA-C W-1447 §A + A1): the readable line for an item's never-billed pieces, in the item's own unit words. The stock
+   * sentence is said only when the receive actually restocked the item: its `restock` flag held and it was not parked.
+   */
   private async neverDeliveredLines(items: any[], db: any): Promise<UnbilledReturnItem[]> {
     if (items.length === 0) return [];
     const ids = [...new Set(items.map((i) => i.productId))];
-    const names: Array<{ id: string; name: string | null }> =
-      (await db.product.findMany({
-        where: { id: { in: ids } },
-        select: { id: true, name: true },
-      })) ?? [];
-    const nameById = new Map(names.map((p) => [p.id, p.name]));
+    const itemIds = items.map((i) => i.id).filter((id): id is string => typeof id === "string");
+    const [names, parked]: [
+      Array<{ id: string; name: string | null }>,
+      Array<{ returnItemId: string }>,
+    ] = await Promise.all([
+      db.product.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }),
+      itemIds.length > 0 && db.returnParkedRestock
+        ? db.returnParkedRestock.findMany({
+            where: { returnItemId: { in: itemIds } },
+            select: { returnItemId: true },
+          })
+        : [],
+    ]);
+    const nameById = new Map((names ?? []).map((p) => [p.id, p.name]));
+    const parkedIds = new Set((parked ?? []).map((p) => p.returnItemId));
     return items.map((it) => {
       const qty = Number(it.qty);
       const name = nameById.get(it.productId) ?? "This item";
       const unit = unitWords({ packLabel: it.packLabel, baseUnitLabel: it.baseLabel }).baseFor(qty);
+      const restocked = it.restock !== false && !parkedIds.has(it.id);
       return {
         productId: it.productId,
         name,
         qty,
-        message: `${qty} ${unit} of ${name} were never delivered, so there's nothing to refund for them. They're back in stock.`,
+        message: neverDeliveredMessage({ qty, name, unit, restocked }),
       };
     });
   }

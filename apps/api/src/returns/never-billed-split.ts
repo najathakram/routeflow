@@ -124,3 +124,22 @@ export function freezeNeverBilled(
   }
   return out;
 }
+
+/**
+ * SA-C W-1447 §A + A1 (7250502546): the readable line for an item's never-billed pieces. One `qty === 1` choice drives the verb,
+ * the pronoun and the unit word together; the stock sentence appears only when this receive actually restocked the item.
+ */
+export function neverDeliveredMessage(p: {
+  qty: number;
+  name: string;
+  /** the unit word already agreeing with `qty` (`unitWords(...).baseFor(qty)`) */
+  unit: string;
+  restocked: boolean;
+}): string {
+  const one = p.qty === 1;
+  const head = one
+    ? `1 ${p.unit} of ${p.name} was never delivered, so there's nothing to refund for it.`
+    : `${p.qty} ${p.unit} of ${p.name} were never delivered, so there's nothing to refund for them.`;
+  if (!p.restocked) return head;
+  return `${head} ${one ? "It's" : "They're"} back in stock.`;
+}

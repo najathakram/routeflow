@@ -7,8 +7,10 @@ import {
   freezeNeverBilled,
   isTruckReturn,
   neverBilledOf,
+  neverDeliveredMessage,
   splitReturnItems,
 } from "./never-billed-split";
+import { unitWords } from "@routeflow/pricing";
 import { neverBilledQtyFromBasis, type DeliveredBasis } from "../invoices/delivered-basis-by-line";
 
 const basis = (rows: Record<string, number>): DeliveredBasis => ({
@@ -133,5 +135,34 @@ describe("B1458 freezeNeverBilled", () => {
       [],
     );
     expect([out.get("a"), out.get("b")]).toEqual([1, 1]);
+  });
+});
+
+describe("B1458 the never-delivered line (SA-C W-1447 §A + A1)", () => {
+  const unit = (qty: number, baseUnitLabel?: string) => unitWords({ baseUnitLabel }).baseFor(qty);
+  it("qty 1 reads in the singular, verb, pronoun and unit together", () => {
+    expect(neverDeliveredMessage({ qty: 1, name: "X", unit: unit(1), restocked: true })).toBe(
+      "1 piece of X was never delivered, so there's nothing to refund for it. It's back in stock.",
+    );
+  });
+  it("qty 2 reads in the plural", () => {
+    expect(neverDeliveredMessage({ qty: 2, name: "X", unit: unit(2), restocked: true })).toBe(
+      "2 pieces of X were never delivered, so there's nothing to refund for them. They're back in stock.",
+    );
+  });
+  it("an item this receive did not restock gets no stock sentence (singular and plural)", () => {
+    expect(neverDeliveredMessage({ qty: 2, name: "X", unit: unit(2), restocked: false })).toBe(
+      "2 pieces of X were never delivered, so there's nothing to refund for them.",
+    );
+    expect(neverDeliveredMessage({ qty: 1, name: "X", unit: unit(1), restocked: false })).toBe(
+      "1 piece of X was never delivered, so there's nothing to refund for it.",
+    );
+  });
+  it("a snapshot with its own base label uses it", () => {
+    expect(
+      neverDeliveredMessage({ qty: 3, name: "X", unit: unit(3, "Tray"), restocked: true }),
+    ).toBe(
+      "3 trays of X were never delivered, so there's nothing to refund for them. They're back in stock.",
+    );
   });
 });

@@ -123,4 +123,24 @@ describe("B1458 the refund basis of a wholly never-billed return", () => {
       ],
     });
   });
+
+  it.each([
+    ["not restocked on this receive", { restock: false }, []],
+    ["parked (pack still to resolve)", { restock: true }, [{ returnItemId: "i1" }]],
+  ])("an item %s gets the line without the stock sentence", async (_l, flags, parked) => {
+    const svc: any = Object.create(ReturnsService.prototype);
+    svc.prisma = { forTenant: () => ({}) };
+    const db = {
+      product: { findMany: jest.fn().mockResolvedValue([{ id: "P", name: "Widget" }]) },
+      returnParkedRestock: { findMany: jest.fn().mockResolvedValue(parked) },
+    };
+    const basis = await svc.billedBasisFor(
+      [{ id: "i1", productId: "P", qty: 1, neverBilledQty: 1, ...flags }],
+      { invoices: [] },
+      db,
+    );
+    expect(basis.unbilledItems.map((u: any) => u.message)).toEqual([
+      "1 piece of Widget was never delivered, so there's nothing to refund for it.",
+    ]);
+  });
 });
