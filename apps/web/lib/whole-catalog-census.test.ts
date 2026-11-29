@@ -20,7 +20,8 @@ const WHOLE_CATALOG = /\blimit:\s*0(?![\w.])/g;
 
 /** path (posix, from apps/web) -> number of `limit: 0` code occurrences. */
 const KNOWN: Record<string, number> = {
-  "app/(dashboard)/inventory/_components/PurchaseOrdersCreateModal.tsx": 1,
+  // B1526: the Create and Edit purchase order modals share this one read (only when the rows carry no kind).
+  "app/(dashboard)/inventory/_components/use-po-scan.ts": 1,
   "app/(dashboard)/products/[id]/page.tsx": 1,
   "app/(dashboard)/promotions/page.tsx": 2,
   "app/(dashboard)/purchase-orders/page.tsx": 1,
