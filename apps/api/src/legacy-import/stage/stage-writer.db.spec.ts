@@ -218,7 +218,7 @@ describeDb("W-1437 A3 staging writer (real Postgres)", () => {
     const tenantDocs = () =>
       h.count(`SELECT count(*)::int AS n FROM "LegacySalesDocument" WHERE "tenantId" = $1`, A);
     const before = await tenantDocs();
-    const linkedBatch = await h.seedBatch(A);
+    const linkedBatch = fileBatch; // SA-1346 M2: linking happens inside one import
     const fileId = await h.seedFile(A, linkedBatch);
     const read = await readRows([
       acmeRow("6001", "Acme Foods", "8/1/2025", "Widget", "1", "10.00", "10.00"),
@@ -263,7 +263,7 @@ describeDb("W-1437 A3 staging writer (real Postgres)", () => {
       acmeRow("6101", "Acme Foods", "9/1/2025", "Widget", "1", "10.00", "10.00"),
     ]);
     const load = async (space: "qbd" | "qbo", id: string) => {
-      const b = await h.seedBatch(A);
+      const b = fileBatch; // SA-1346 M2: linking happens inside one import
       const fileId = await h.seedFile(A, b);
       const read = await readRows([
         acmeRow("6101", "Acme Foods", "9/1/2025", "Widget", "1", "10.00", "10.00"),
@@ -348,6 +348,103 @@ describeDb("W-1437 A3 staging writer (real Postgres)", () => {
       severity: "ERROR",
       sourceDocKey: expect.stringContaining("9001"),
     });
+  });
+
+  describe.each([["STAGED"], ["CONFIRMED"]])(
+    "SA-1346 M2: a linked file never edits a document of another import (that import is %s)",
+    (otherStatus) => {
+      it("batch 2's file carries transaction ids for a document staged in batch 1: batch 1's row is unchanged, batch 2 records one warning", async () => {
+        const first = await h.seedBatch(A);
+        const num = otherStatus === "STAGED" ? "8001" : "8002";
+        // a credit document: the file branch stages it as NEGATIVE_UNKNOWN; a linked load could name its real kind
+        await stage(A, first, [
+          acmeRow(num, "Acme Foods", "10/1/2025", "Widget", "1", "-10.00", "-10.00"),
+        ]);
+        if (otherStatus === "CONFIRMED") {
+          await h.as(A, () =>
+            h.svc.tenantTransaction((tx: any) =>
+              tx.legacyImportBatch.updateMany({
+                where: { id: first },
+                data: { status: "CONFIRMED", confirmedAt: new Date() },
+              }),
+            ),
+          );
+        }
+        const rowOf = () =>
+          h.prisma.legacySalesDocument.findFirstOrThrow({
+            where: { batchId: first, sourceNumber: num },
+          });
+        const before = await rowOf();
+        expect(before).toMatchObject({ kind: "NEGATIVE_UNKNOWN", sourceTxnId: null });
+
+        const second = await h.seedBatch(A);
+        const fileId = await h.seedFile(A, second);
+        const read = await readRows([
+          acmeRow(num, "Acme Foods", "10/1/2025", "Widget", "1", "-10.00", "-10.00"),
+        ]);
+        const documents: StageDocument[] = read.documents.map((d) => ({
+          ...d,
+          typedKind: "CREDIT_MEMO" as const,
+          sourceTxn: { space: "qbd" as const, id: "TX-80" },
+        }));
+        await h.as(A, () =>
+          writer.stageFile({
+            tenantId: A,
+            batchId: second,
+            fileId,
+            cutoverDate: null,
+            documents,
+            issues: [],
+          }),
+        );
+
+        const after = await rowOf();
+        expect(after).toEqual(before); // sourceTxnSpace, sourceTxnId, kind: nothing moved
+        expect(await docsIn(second)).toBe(0);
+        const warned = await issuesOf(second, STAGE_ISSUE_CODES.LINKED_MATCH_IN_OTHER_BATCH);
+        expect(warned).toHaveLength(1);
+        expect(warned[0]).toMatchObject({ severity: "WARNING" });
+        expect(warned[0]!.message).toBe(
+          "This file's transaction ids belong to a document in another import; upload both files in one import to link them.",
+        );
+        expect(await issueCount(second)).toBe(1);
+      });
+    },
+  );
+
+  it("SA-1346 M2: the same file pair inside one import links, and a credit document takes its real kind", async () => {
+    const b = await h.seedBatch(A);
+    await stage(A, b, [
+      acmeRow("8101", "Acme Foods", "10/2/2025", "Widget", "1", "-5.00", "-5.00"),
+    ]);
+    const fileId = await h.seedFile(A, b);
+    const read = await readRows([
+      acmeRow("8101", "Acme Foods", "10/2/2025", "Widget", "1", "-5.00", "-5.00"),
+    ]);
+    const documents: StageDocument[] = read.documents.map((d) => ({
+      ...d,
+      typedKind: "CREDIT_MEMO" as const,
+      sourceTxn: { space: "qbd" as const, id: "TX-81" },
+    }));
+    const outcome = await h.as(A, () =>
+      writer.stageFile({
+        tenantId: A,
+        batchId: b,
+        fileId,
+        cutoverDate: null,
+        documents,
+        issues: [],
+      }),
+    );
+    expect(outcome).toMatchObject({ stored: 0, matched: 1 });
+    const row = await h.prisma.legacySalesDocument.findFirstOrThrow({
+      where: { batchId: b, sourceNumber: "8101" },
+    });
+    expect([row.kind, row.sourceTxnSpace, row.sourceTxnId]).toEqual([
+      "CREDIT_MEMO",
+      "qbd",
+      "TX-81",
+    ]);
   });
 
   it("T18 (DB half): a writer for tenant A's batch run in tenant B's context is refused before any write", async () => {

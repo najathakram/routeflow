@@ -396,7 +396,8 @@ export class StageWriter {
   /**
    * SA-1295 A1 C6 rules 2 to 4. A linked document never inserts a second row for a document already in history: it finds
    * the staged row by its key (number + sign class), checks the date, the customer text and the total, and fills the two
-   * id columns. A row whose ids are already filled (from either id space), or any disagreement, is held.
+   * id columns. A row whose ids are already filled (from either id space), or any disagreement, is held. Only a row of THIS
+   * batch is ever updated (SA-1346 M2): a match in another import is a warning and no write.
    */
   private async matchLinked(
     tx: any,
@@ -438,6 +439,21 @@ export class StageWriter {
       return "done";
     }
     if (!staged) return "insert";
+    if (staged.batchId !== at.batchId) {
+      // SA-1346 (M2): a batch writes only its own rows. The matched document belongs to another import (confirmed ones
+      // included), so nothing of it is touched, and this file's document is not stored either (the key is taken).
+      outcome.held += 1;
+      issues.push(
+        this.docIssue(
+          at.fileId,
+          d,
+          "WARNING",
+          STAGE_ISSUE_CODES.LINKED_MATCH_IN_OTHER_BATCH,
+          "This file's transaction ids belong to a document in another import; upload both files in one import to link them.",
+        ),
+      );
+      return "done";
+    }
     if (staged.sourceTxnSpace !== null || staged.sourceTxnId !== null) {
       hold(`Document ${d.docNumber} already carries a transaction id. It was not overwritten.`);
       return "done";

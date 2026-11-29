@@ -22,6 +22,8 @@ export const STAGE_ISSUE_CODES = {
   DUPLICATE_KEY_CONFLICT: "DUPLICATE_KEY_CONFLICT",
   /** T51: a linked document matched a staged one but its ids, date, customer or total disagree. Held, never overwritten. */
   LINKED_MATCH_CONFLICT: "LINKED_MATCH_CONFLICT",
+  /** SA-1346 (M2): a linked file matched a document staged in another import. Nothing of that import is touched. */
+  LINKED_MATCH_IN_OTHER_BATCH: "LINKED_MATCH_IN_OTHER_BATCH",
   /** R-402 m4: the document's lines add up past what the Decimal(12,2) total column holds. Held, never inserted. */
   DOCUMENT_TOTAL_OUT_OF_RANGE: "DOCUMENT_TOTAL_OUT_OF_RANGE",
   /** SA-1346 (M1): two imports staged the same key at once and the retry hit it again. The file failed, nothing of it is stored. */
