@@ -301,11 +301,13 @@ export class RfInvoiceIssuerService {
     }
     const draft = await this.builder.build(sub.tenantId, cycle, window);
     if (!draft.ok) {
+      // W-1341: operator wording of our own. `draft.message` is the business-facing checkout copy, which reads
+      // wrong in an invoice notice and has none of the advice an operator needs.
       await this.raiseOnce(
         sub.tenantId,
         RF_INVOICE_AUDIT_ACTIONS.NEEDS_PRICE,
         periodKey,
-        `No RouteFlow invoice was issued for the period starting ${periodKey.slice(0, 10)}: the tenant's price cannot be resolved. ${draft.message}`,
+        `No RouteFlow invoice was issued for the period starting ${periodKey.slice(0, 10)}: no price is set for this business's plan; set a custom fee first.`,
       );
       return { status: "no_price" };
     }

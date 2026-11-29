@@ -10,6 +10,7 @@ jest.mock("../../common/db-locks", () => ({
   LockUnavailableError: class extends Error {},
 }));
 
+import { PLAN_PRICE_NOT_SET_MESSAGE } from "../plan-price";
 import { RfInvoiceBuilder } from "./rf-invoice-builder";
 import { RF_INVOICE_CANDIDATE_WHERE, RfInvoiceIssuerService } from "./rf-invoice-issuer.service";
 import { RF_INVOICE_NUMBER_INDEX, RF_INVOICE_PERIOD_INDEX } from "./rf-invoice.constants";
@@ -416,6 +417,20 @@ describe("RfInvoiceIssuerService", () => {
     expect(audits.filter((a) => a.action === "RF_INVOICE_NEEDS_PRICE")).toHaveLength(1);
     expect(first.unpriced).toEqual(["tenant-acme"]);
     expect(second.unpriced).toEqual(["tenant-acme"]);
+  });
+
+  it("W-1341: the NEEDS_PRICE notice is operator wording; the customer checkout copy never leaks into it", async () => {
+    const { svc, audits } = make({
+      subs: [sub()],
+      draft: { ok: false, reason: "NO_PRICE", message: PLAN_PRICE_NOT_SET_MESSAGE },
+    });
+    await svc.runIssueDue(NOW);
+    const notice = audits.find((a) => a.action === "RF_INVOICE_NEEDS_PRICE");
+    const text = String(notice?.meta?.message);
+    expect(text).toMatch(/set a custom fee/i);
+    expect(text).not.toMatch(/checkout|contact us/i);
+    expect(text).not.toContain("tenant-acme");
+    expect(text).not.toMatch(/\b(ENTERPRISE|STARTER|CORE|ALL_IN)\b/);
   });
 
   it("CRON-6: a period that ended 10 days ago (rollCycles lagging) -> no invoice, ONE stale notice per period", async () => {
