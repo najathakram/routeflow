@@ -1,0 +1,42 @@
+import { readFileSync } from "fs";
+import { join } from "path";
+
+// W-1478 / T12: RN screens aren't renderable in this jest lane (pure-logic only), so the wiring is
+// source-pinned. Mobile New purchase order shows the same per-item stock text as web, through the
+// shared formatter (@routeflow/pricing stockPositionLines) and the one endpoint
+// GET /inventory/stock-position, never a local copy of either.
+describe("New PO screen: stock line wiring (W-1478)", () => {
+  const screen = readFileSync(
+    join(__dirname, "..", "app/(operator)/purchase-orders/new.tsx"),
+    "utf8",
+  );
+  const api = readFileSync(join(__dirname, "..", "lib/api/purchase-orders.ts"), "utf8");
+
+  it("imports stockPositionLines from @routeflow/pricing and useStockPositions from the PO api", () => {
+    expect(screen).toMatch(
+      /import\s*\{[^}]*\bstockPositionLines\b[^}]*\}\s*from\s*"@routeflow\/pricing"/,
+    );
+    expect(screen).toMatch(
+      /import\s*\{[^}]*\buseStockPositions\b[^}]*\}\s*from\s*"..\/..\/..\/lib\/api\/purchase-orders"/,
+    );
+  });
+
+  it("builds each item's text from stockPositionLines(item, line.unitsPerBox)", () => {
+    expect(screen).toMatch(/stockPositionLines\([\s\S]*?,\s*item\.unitsPerBox\s*,?\s*\)/);
+    expect(screen).toContain('" · "');
+  });
+
+  it("states the loading and error words", () => {
+    expect(screen).toContain("Checking stock…");
+    expect(screen).toContain("Stock unavailable");
+  });
+
+  it("the hook reads /inventory/stock-position with sorted unique ids", () => {
+    expect(api).toMatch(/export function useStockPositions\(/);
+    expect(api).toContain('"/inventory/stock-position"');
+    expect(api).toMatch(/productIds:\s*ids\.join\(","\)/);
+    expect(api).toMatch(/new Set\(/);
+    expect(api).toMatch(/\.sort\(\)/);
+    expect(api).toMatch(/StockPositionResponse/);
+  });
+});

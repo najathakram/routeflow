@@ -1,6 +1,10 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
-import type { PurchaseOrderStatus } from "@routeflow/types";
+import type {
+  PurchaseOrderStatus,
+  StockPositionItem,
+  StockPositionResponse,
+} from "@routeflow/types";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -156,11 +160,34 @@ export function useReceivePO() {
   });
 }
 
+/**
+ * W-1478: where each product stands (on hand, reserved, available, incoming, in drafts), the same read web's
+ * purchase-order screens use. One request for every line: sorted unique ids. Mobile needs no debounce (a product
+ * is picked on its own screen, not typed).
+ */
+export function useStockPositions(productIds: string[]) {
+  const ids = Array.from(new Set(productIds.filter(Boolean))).sort();
+  return useQuery<Map<string, StockPositionItem>>({
+    queryKey: ["inventory", "stock-position", ids.join(","), ""],
+    queryFn: () =>
+      apiClient
+        .get<StockPositionResponse>("/inventory/stock-position", {
+          params: { productIds: ids.join(",") },
+        })
+        .then((r) => new Map(r.data.items.map((i) => [i.productId, i]))),
+    enabled: ids.length > 0,
+    staleTime: 30_000,
+  });
+}
+
 export function useCreatePO() {
   const qc = useQueryClient();
   return useMutation<PurchaseOrder, Error, any>({
     mutationFn: (dto) => apiClient.post("/inventory/purchase-orders", dto).then((r) => r.data),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["purchase-orders"] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["purchase-orders"] });
+      qc.invalidateQueries({ queryKey: ["inventory", "stock-position"] });
+    },
   });
 }
 

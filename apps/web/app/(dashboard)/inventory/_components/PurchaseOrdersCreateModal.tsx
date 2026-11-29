@@ -5,7 +5,8 @@ import { Plus, X } from "lucide-react";
 import { Button, useToast } from "@routeflow/ui/web";
 import { MODAL_BODY, MODAL_FOOTER, MODAL_FORM, MODAL_PANEL } from "./modal-panel";
 import { formatMoney } from "@/lib/format";
-import { useCreatePurchaseOrder } from "@/lib/api/inventory";
+import { useCreatePurchaseOrder, useStockPositions } from "@/lib/api/inventory";
+import { POLineStock } from "./POLineStock";
 import { PurchaseOrderScanBar } from "./PurchaseOrderScanBar";
 import { usePurchaseOrderScan } from "./use-po-scan";
 import type { POProductRow } from "./po-scan-lines";
@@ -57,6 +58,8 @@ export function CreatePOModal({
   const { options, productById } = scan;
   const unitsPerBoxFor = (productId: string) =>
     Number(productById.get(productId)?.unitsPerBox ?? 0);
+  // W-1478: one debounced read for every line's stock; a failed read never blocks Create.
+  const stock = useStockPositions(lines.map((l) => l.productId));
 
   const addLine = () => setLines((l) => [...l, emptyPOLine()]);
   const removeLine = (i: number) => setLines((l) => l.filter((_, idx) => idx !== i));
@@ -214,6 +217,15 @@ export function CreatePOModal({
                                 </option>
                               ))}
                             </select>
+                            {line.productId && (
+                              <POLineStock
+                                item={stock.data?.get(line.productId)}
+                                livePack={unitsPerBoxFor(line.productId)}
+                                loading={stock.isLoading}
+                                error={stock.isError}
+                                onRetry={() => void stock.refetch()}
+                              />
+                            )}
                           </td>
                           <td className="px-3 py-2">
                             {isBoxed ? (

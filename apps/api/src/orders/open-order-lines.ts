@@ -14,6 +14,7 @@ export interface OpenOrderLine {
   customerId: string;
   customerName: string;
   orderItemId: string;
+  productId: string;
   /** Ordered qty in base units (pieces). */
   qty: number;
   /** Qty already on ISSUED invoices (never `OrderItem.invoicedQty`: a DRAFT invoice bumps it). */
@@ -33,7 +34,8 @@ export interface OpenOrderLine {
 
 export interface OpenOrderLinesQuery {
   tenantId: string;
-  productId: string;
+  /** One product, or several (W-1478 stock position reads many in one go). */
+  productId: string | string[];
   customerId?: string | null;
   /** Which order statuses count: `OPEN_ORDER_STATUSES`, or `BACKING_ORDER_STATUSES` for price history. */
   statuses: OrderStatus[];
@@ -72,7 +74,8 @@ export async function openOrderLinesWithOrderCount(
   db: OpenOrderLinesDb,
   q: OpenOrderLinesQuery,
 ): Promise<{ lines: OpenOrderLine[]; ordersRead: number }> {
-  const { tenantId, productId, customerId, statuses, take } = q;
+  const { tenantId, customerId, statuses, take } = q;
+  const productFilter = Array.isArray(q.productId) ? { in: q.productId } : q.productId;
   const orders = await db.order.findMany({
     where: {
       tenantId,
@@ -81,7 +84,7 @@ export async function openOrderLinesWithOrderCount(
       ...(q.excludeCounterSales ? { counterSale: false } : {}),
       // Order-level: any line of the product, whatever its status (CPH behaviour, 4c6e1c76d);
       // the CANCELLED cut is made at line level below.
-      lineItems: { some: { productId } },
+      lineItems: { some: { productId: productFilter } },
       ...(q.excludeOrderId ? { id: { not: q.excludeOrderId } } : {}),
     },
     orderBy: [
@@ -99,9 +102,10 @@ export async function openOrderLinesWithOrderCount(
       customerId: true,
       customer: { select: { id: true, businessName: true } },
       lineItems: {
-        where: { productId, status: { not: "CANCELLED" } },
+        where: { productId: productFilter, status: { not: "CANCELLED" } },
         select: {
           id: true,
+          productId: true,
           unitPrice: true,
           priceType: true,
           boxes: true,
@@ -152,6 +156,7 @@ export async function openOrderLinesWithOrderCount(
         customerId: ord.customerId ?? ord.customer?.id,
         customerName: ord.customer?.businessName ?? "",
         orderItemId: it.id,
+        productId: it.productId,
         qty: Number(it.qty),
         billedQty,
         deliveredQty: Number(it.deliveredQty ?? 0),

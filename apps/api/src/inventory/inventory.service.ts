@@ -58,6 +58,7 @@ import { effectiveCostingMethod } from "./costing-method-policy";
 import { costDecimal, planLotConsumption } from "./costing";
 import { REPLAY_CORRECTION_PREFIX, foldLedger, isReplayCorrection } from "./fold-ledger";
 import { resolveSaleCost, saleMovementRow } from "./sale-movement";
+import { readStockPositions } from "./stock-position";
 import { applyStockMovements, type LockedStock, type StockMovementRow } from "./stock-movements";
 import { poReversalNote, poReversalOf } from "./bill-revert";
 import { poGoodsUsedConflict, productsUsedSinceReceipt } from "./po-use-since-receipt";
@@ -235,6 +236,12 @@ export class InventoryService {
     return eff != null
       ? { unitCost: eff, value: +(stock * eff).toFixed(4) }
       : { unitCost: null, value: null };
+  }
+
+  getStockPositions(ids: string[], opts: { excludePoId?: string }) {
+    const tenantId = this.prisma.getTenantId();
+    if (!tenantId) throw new BadRequestException("A tenant context is required.");
+    return readStockPositions(this.prisma.forTenant(), tenantId, ids, opts);
   }
 
   async getStockOverview() {

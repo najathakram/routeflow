@@ -4,14 +4,11 @@ import * as React from "react";
 import { Plus, X } from "lucide-react";
 import { formatMoney } from "@/lib/format";
 import { unitsLabel } from "@/lib/stock-label";
-import {
-  linePack,
-  onHandLabel,
-  resolvePOLine,
-  resolvePOLineAmounts,
-} from "./purchase-orders-shared";
+import { linePack, resolvePOLine, resolvePOLineAmounts } from "./purchase-orders-shared";
 import { emptyEditLine, type EditLine } from "./purchase-orders-edit";
 import { billLineUnit, unitWords } from "@routeflow/pricing";
+import type { StockPositionItem } from "@routeflow/types";
+import { POLineStock } from "./POLineStock";
 
 // U-3a: a PO line carries no per-product label yet, so this prints the default words.
 const UW = unitWords();
@@ -56,6 +53,7 @@ export function PurchaseOrderLinesTable({
   products,
   received,
   fallbackName,
+  stock,
 }: {
   lines: EditLine[];
   setLines: React.Dispatch<React.SetStateAction<EditLine[]>>;
@@ -64,6 +62,13 @@ export function PurchaseOrderLinesTable({
   received: boolean;
   /** A line's product may be missing from the catalog list (archived) — name it from the order. */
   fallbackName: (line: EditLine) => string;
+  /** W-1478: the stock read for these lines (the modal owns the hook, so this table stays pure). */
+  stock?: {
+    byId: Map<string, StockPositionItem>;
+    loading: boolean;
+    error: boolean;
+    onRetry: () => void;
+  };
 }) {
   const productById = React.useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
   const unitsPerBoxFor = (productId: string) =>
@@ -122,10 +127,6 @@ export function PurchaseOrderLinesTable({
             // A stored line that states its own unit keeps its product (the API answers 409 otherwise).
             const keepsProduct = !!line.id && billLineUnit({ unitLabel: line.unitLabel }).stated;
             const { qty } = resolvePOLine(line, upb);
-            const onHandText = onHandLabel(
-              productById.get(line.productId)?.currentStock,
-              unitsPerBoxFor(line.productId),
-            );
             const subtotal = resolvePOLineAmounts(line, upb).totalCost;
             return (
               <div
@@ -152,10 +153,14 @@ export function PurchaseOrderLinesTable({
                       </option>
                     ))}
                   </select>
-                  {line.productId && (
-                    <p data-testid="po-line-on-hand" className="mt-0.5 text-[10px] text-navy/50">
-                      On hand: {onHandText}
-                    </p>
+                  {line.productId && stock && (
+                    <POLineStock
+                      item={stock.byId.get(line.productId)}
+                      livePack={unitsPerBoxFor(line.productId)}
+                      loading={stock.loading}
+                      error={stock.error}
+                      onRetry={stock.onRetry}
+                    />
                   )}
                   {keepsProduct && (
                     <p className="mt-0.5 text-[10px] text-navy/50">

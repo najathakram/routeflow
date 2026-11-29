@@ -63,6 +63,10 @@ const order = (id: string, over: Partial<FakeOrder> = {}): FakeOrder => ({
 /** The order `findMany` args the helper sent, so a test can pin the exact `orderBy`. */
 const orderReads: any[] = [];
 
+/** A Prisma productId filter: a plain id or `{ in: ids }`. */
+const matchesProduct = (id: string, f: string | { in: string[] }) =>
+  typeof f === "string" ? id === f : f.in.includes(id);
+
 function fakeDb(orders: FakeOrder[], invoices: FakeInvoice[] = []): OpenOrderLinesDb {
   return {
     order: {
@@ -70,10 +74,11 @@ function fakeDb(orders: FakeOrder[], invoices: FakeInvoice[] = []): OpenOrderLin
         orderReads.push(args);
         const w = args.where;
         // Order level: ANY line of the product, whatever its status (Prisma `lineItems.some`).
-        const orderHas = (l: FakeLine) => l.productId === w.lineItems.some.productId;
+        const orderHas = (l: FakeLine) => matchesProduct(l.productId, w.lineItems.some.productId);
         // Line level: the nested `lineItems.where` of the select drops CANCELLED lines.
         const wantsLine = (l: FakeLine) =>
-          l.productId === args.select.lineItems.where.productId && l.status !== "CANCELLED";
+          matchesProduct(l.productId, args.select.lineItems.where.productId) &&
+          l.status !== "CANCELLED";
         let rows = orders.filter(
           (o) =>
             (w.status?.in ? w.status.in.includes(o.status) : true) &&
@@ -258,5 +263,27 @@ describe("openOrderLinesForProduct", () => {
       [6, 0, 6],
     ]);
     expect(orderReads[0].select.lineItems.select.deliveredQty).toBe(true);
+  });
+
+  it("W-1478: an array of product ids reads every listed product and tags each line with its own", async () => {
+    const out = await openOrderLinesForProduct(
+      fakeDb([
+        order("o1", {
+          lineItems: [
+            line("o1-a", 4),
+            line("o1-b", 2, { productId: "p2" }),
+            line("o1-c", 9, { productId: "p3" }),
+          ],
+        }),
+        order("o2", { lineItems: [line("o2-c", 7, { productId: "p3" })] }),
+      ]),
+      { ...base, productId: ["p1", "p2"] },
+    );
+    expect(out.map((l) => [l.orderId, l.productId, l.remainingQty])).toEqual([
+      ["o1", "p1", 4],
+      ["o1", "p2", 2],
+    ]);
+    expect(orderReads[0].where.lineItems.some.productId).toEqual({ in: ["p1", "p2"] });
+    expect(orderReads[0].select.lineItems.where.productId).toEqual({ in: ["p1", "p2"] });
   });
 });
