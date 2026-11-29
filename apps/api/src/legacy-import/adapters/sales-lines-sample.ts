@@ -1,4 +1,9 @@
-import { parseMoney, parseQuantity, type NumberParse } from "../parse/parse-money";
+import {
+  MONEY_UNIT_PRICE_LIMIT,
+  parseMoney,
+  parseQuantity,
+  type NumberParse,
+} from "../parse/parse-money";
 import { defineAdapter, type AdaptInput } from "./adapter-types";
 import type { CanonicalLine, LineDefect } from "./canonical";
 
@@ -93,7 +98,7 @@ export const SALES_LINES_SAMPLE_ADAPTER = defineAdapter({
     }
 
     const quantity = read(COL.quantity, parseQuantity, "BAD_QUANTITY");
-    const unitPrice = read(COL.price, parseMoney, "BAD_MONEY");
+    const unitPrice = read(COL.price, (s) => parseMoney(s, MONEY_UNIT_PRICE_LIMIT), "BAD_MONEY");
     const total = read(COL.total, parseMoney, "BAD_MONEY");
     // A priced line with no Total is never rebuilt (T4), but it is never silent either: the
     // document's net is incomplete (R-176 F2).
