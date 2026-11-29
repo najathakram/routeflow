@@ -355,8 +355,12 @@ test.describe("Operator — Tenant Dashboard", () => {
     await tier2.blur();
     await expect(tier2).toHaveValue("2.50"); // formatted exactly once, on blur
 
-    // Leave edit mode without saving (save behavior is covered elsewhere).
-    await page.locator('button[title="Cancel"]').first().click();
+    // Leave edit mode without saving (save behavior is covered elsewhere). The sticky edit bar's
+    // Cancel has had no title since b1af08e92e (P-01), so match it by role and name.
+    await page.getByRole("button", { name: "Cancel", exact: true }).first().click();
+    await expect(page.locator('button[title="Edit product"]').first()).toBeVisible({
+      timeout: 10_000,
+    });
   });
 
   // ── Returns ───────────────────────────────────────────────────────────────
