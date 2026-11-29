@@ -66,7 +66,7 @@ export function CustomerMoneyOverview({
           <Figure danger={(statement?.overdueAmount ?? 0) > 0}>
             {money((x) => x.overdueAmount)}
           </Figure>
-          <ViewInvoices onClick={onViewInvoices} />
+          {!unavailable && statement.overdueAmount > 0 && <ViewInvoices onClick={onViewInvoices} />}
         </Tile>
 
         <Tile label={dueLabel}>
