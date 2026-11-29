@@ -87,15 +87,16 @@ const isBlank = (l: POLineItem) => !l.productId && !l.qty && !l.unitCost && !l.b
  * Quantity. No level (a name pick) adds the entry unit. A product already on a line gains on that line; a new
  * product fills the first empty row, else a new row. Never adds a family.
  */
-export function addEntryUnit(
-  lines: POLineItem[],
+export function addEntryUnit<L extends POLineItem = POLineItem>(
+  lines: L[],
   product: { id: string; kind?: string | null },
   unitsPerBox: number,
   level?: SellLevel,
-): { lines: POLineItem[]; created: boolean } {
+  makeLine: () => L = emptyPOLine as () => L,
+): { lines: L[]; created: boolean } {
   if (isFamilyProduct(product)) return { lines, created: false };
   const boxed = unitsPerBox > 1;
-  const bump = (l: POLineItem): POLineItem => {
+  const bump = (l: L): L => {
     if (!boxed) return { ...l, qty: String(Math.round(((Number(l.qty) || 0) + 1) * 1000) / 1000) };
     const boxes = Math.trunc(Number(l.boxes)) || 0;
     const pieces = Math.trunc(Number(l.pieces)) || 0;
@@ -105,7 +106,7 @@ export function addEntryUnit(
   };
   const at = lines.findIndex((l) => l.productId === product.id);
   if (at >= 0) return { lines: lines.map((l, i) => (i === at ? bump(l) : l)), created: false };
-  const fresh = bump({ ...emptyPOLine(), productId: product.id });
+  const fresh = bump({ ...makeLine(), productId: product.id });
   const blank = lines.findIndex(isBlank);
   return {
     lines: blank >= 0 ? lines.map((l, i) => (i === blank ? fresh : l)) : [...lines, fresh],
