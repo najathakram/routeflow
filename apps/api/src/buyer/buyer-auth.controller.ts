@@ -9,8 +9,11 @@ import {
   Patch,
   Post,
   Req,
+  Res,
+  UnauthorizedException,
   UseGuards,
 } from "@nestjs/common";
+import type { Response } from "express";
 import { ApiTags, ApiOperation, ApiBearerAuth } from "@nestjs/swagger";
 import { Throttle } from "@nestjs/throttler";
 import { BuyerAuthService } from "./buyer-auth.service";
@@ -28,6 +31,13 @@ import { BuyerUpdateAccountDto } from "./dto/buyer-update-account.dto";
 import { BuyerVerifyEmailDto } from "./dto/buyer-verify-email.dto";
 import { BuyerHandoffService } from "./buyer-handoff.service";
 import { HandoffExchangeDto, HandoffMintDto } from "../auth/handoff/handoff.dto";
+import {
+  BUYER_REFRESH_COOKIE,
+  assertCookieOriginAllowed,
+  clearRefreshCookie,
+  readRefreshCookie,
+  setRefreshCookie,
+} from "../auth/refresh-cookie";
 
 @ApiTags("buyer-auth")
 @Controller("buyer/auth")
@@ -54,32 +64,64 @@ export class BuyerAuthController {
   // The buyer login throttle: an exchange signs someone in.
   @Throttle({ default: { ttl: 60_000, limit: 10 } })
   @ApiOperation({ summary: "Trade a one-time buyer handoff code for a fresh buyer session" })
-  exchangeHandoff(@Body() dto: HandoffExchangeDto, @Req() req: any) {
-    return this.buyerHandoff.exchange(dto.code, this.extractDeviceInfo(req));
+  async exchangeHandoff(
+    @Body() dto: HandoffExchangeDto,
+    @Req() req: any,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const result = await this.buyerHandoff.exchange(dto.code, this.extractDeviceInfo(req));
+    // B355: the same httpOnly buyer refresh cookie login() sets. The body still carries the token (dual mode).
+    setRefreshCookie(res, BUYER_REFRESH_COOKIE, result.refreshToken);
+    return result;
   }
 
   @Post("register")
   @HttpCode(HttpStatus.CREATED)
   @Throttle({ default: { ttl: 60_000, limit: 10 } })
   @ApiOperation({ summary: "Create a new buyer portal account" })
-  register(@Body() dto: BuyerRegisterDto, @Req() req: any) {
-    return this.buyerAuthService.register(dto, this.extractDeviceInfo(req));
+  async register(
+    @Body() dto: BuyerRegisterDto,
+    @Req() req: any,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const result = await this.buyerAuthService.register(dto, this.extractDeviceInfo(req));
+    setRefreshCookie(res, BUYER_REFRESH_COOKIE, result.refreshToken);
+    return result;
   }
 
   @Post("login")
   @HttpCode(HttpStatus.OK)
   @Throttle({ default: { ttl: 60_000, limit: 10 } })
   @ApiOperation({ summary: "Login to buyer portal" })
-  login(@Body() dto: BuyerLoginDto, @Req() req: any) {
-    return this.buyerAuthService.login(dto, this.extractDeviceInfo(req));
+  async login(
+    @Body() dto: BuyerLoginDto,
+    @Req() req: any,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const result = await this.buyerAuthService.login(dto, this.extractDeviceInfo(req));
+    // B355 / SA-1419 S1: ALSO set the refresh token as an httpOnly cookie (the body still carries it: dual mode).
+    setRefreshCookie(res, BUYER_REFRESH_COOKIE, result.refreshToken);
+    return result;
   }
 
   @Post("refresh")
   @HttpCode(HttpStatus.OK)
   @Throttle({ default: { ttl: 60_000, limit: 20 } })
   @ApiOperation({ summary: "Refresh buyer access token" })
-  refresh(@Body() dto: BuyerRefreshDto, @Req() req: any) {
-    return this.buyerAuthService.refresh(dto.refreshToken, this.extractDeviceInfo(req));
+  async refresh(
+    @Body() dto: BuyerRefreshDto,
+    @Req() req: any,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    // B355: prefer the httpOnly cookie, fall back to the body token (Expo mobile cannot use cookies). A refresh that
+    // presents the COOKIE is CSRF-checked: an allow-listed Origin is required.
+    const cookieToken = readRefreshCookie(req, BUYER_REFRESH_COOKIE);
+    if (cookieToken) assertCookieOriginAllowed(req);
+    const token = cookieToken ?? dto.refreshToken;
+    if (!token) throw new UnauthorizedException("Invalid or expired refresh token");
+    const result = await this.buyerAuthService.refresh(token, this.extractDeviceInfo(req));
+    setRefreshCookie(res, BUYER_REFRESH_COOKIE, result.refreshToken);
+    return result;
   }
 
   @Post("logout")
@@ -87,7 +129,8 @@ export class BuyerAuthController {
   @UseGuards(BuyerJwtAuthGuard)
   @ApiBearerAuth()
   @ApiOperation({ summary: "Logout and revoke all buyer refresh tokens" })
-  logout(@CurrentBuyer() buyer: BuyerJwtPayload) {
+  logout(@CurrentBuyer() buyer: BuyerJwtPayload, @Res({ passthrough: true }) res: Response) {
+    clearRefreshCookie(res, BUYER_REFRESH_COOKIE);
     return this.buyerAuthService.logout(buyer.sub);
   }
 

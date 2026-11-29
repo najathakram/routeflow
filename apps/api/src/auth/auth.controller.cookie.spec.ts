@@ -60,7 +60,12 @@ describe("AuthController — refresh cookie (SEC-4 / F11-002)", () => {
     };
     const controller = makeController(authService);
     const res = makeRes();
-    const req = { headers: { cookie: "other=x; rf_refresh=COOKIE_TOK; foo=bar" } };
+    const req = {
+      headers: {
+        cookie: "other=x; rf_refresh=COOKIE_TOK; foo=bar",
+        origin: "http://localhost:3001",
+      },
+    };
 
     await controller.refresh({} as any, req, res);
 
@@ -87,7 +92,7 @@ describe("AuthController — refresh cookie (SEC-4 / F11-002)", () => {
       refresh: jest.fn().mockResolvedValue({ accessToken: "a4", refreshToken: "r4", user: USER }),
     };
     const controller = makeController(authService);
-    const req = { headers: { cookie: "rf_refresh=COOKIE_TOK" } };
+    const req = { headers: { cookie: "rf_refresh=COOKIE_TOK", origin: "http://localhost:3001" } };
 
     await controller.refresh({ refreshToken: "BODY_TOK" }, req, makeRes());
 

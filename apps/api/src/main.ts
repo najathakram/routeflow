@@ -12,30 +12,14 @@ import { buildGlobalValidationPipe } from "./common/global-validation-pipe";
 import { schemelessLinkBaseVars } from "./common/html-escape";
 import { assertSecrets } from "./assert-secrets";
 import { assertWebBaseUrlAtBoot } from "./config/web-base-url";
-
-const DEFAULT_CORS_ORIGINS = [
-  "http://localhost:3001", // web dashboard
-  "http://localhost:8081", // Expo web
-  "http://localhost:19000", // Expo DevTools
-  "http://localhost:19006", // Expo web (legacy)
-];
+import { isOriginAllowed } from "./common/cors-origin-policy";
 
 // In production set these env vars:
 //   CORS_ORIGINS=https://app.routeflow.io,https://routeflow.up.railway.app
 //   CORS_WILDCARD_DOMAINS=routeflow.io,routeflow.app
-// Any subdomain of CORS_WILDCARD_DOMAINS is then allowed automatically.
-
-function buildWildcardPatterns(): RegExp[] {
-  const raw = process.env.CORS_WILDCARD_DOMAINS ?? "";
-  return raw
-    .split(",")
-    .map((d) => d.trim())
-    .filter(Boolean)
-    .map((domain) => {
-      const escaped = domain.replace(/\./g, "\\.");
-      return new RegExp(`^https?:\\/\\/[a-z0-9][a-z0-9-]*\\.${escaped}$`);
-    });
-}
+// Any subdomain of CORS_WILDCARD_DOMAINS is then allowed automatically. The allow-list itself (and the
+// any-localhost rule, off production only) lives in common/cors-origin-policy.ts, shared with the refresh-cookie
+// Origin check (B355).
 
 async function bootstrap() {
   assertSecrets();
@@ -84,22 +68,11 @@ async function bootstrap() {
   app.setGlobalPrefix("api/v1");
 
   // ─── CORS ───────────────────────────────────────────────────────────────────
-  const corsOrigins = process.env.CORS_ORIGINS
-    ? process.env.CORS_ORIGINS.split(",").map((o) => o.trim())
-    : DEFAULT_CORS_ORIGINS;
-
-  const wildcardPatterns = buildWildcardPatterns();
-
   app.enableCors({
     origin: (origin, callback) => {
       // Allow server-to-server calls (no Origin) and same-origin requests
       if (!origin) return callback(null, true);
-      // Exact allow-list (explicit origins + localhost defaults)
-      if (corsOrigins.includes(origin)) return callback(null, true);
-      // Any localhost port is allowed in development
-      if (/^http:\/\/localhost:\d+$/.test(origin)) return callback(null, true);
-      // Wildcard subdomain patterns — e.g. *.routeflow.io, *.routeflow.app
-      if (wildcardPatterns.some((p) => p.test(origin))) return callback(null, true);
+      if (isOriginAllowed(origin)) return callback(null, true);
       callback(new Error(`CORS: origin '${origin}' not allowed`));
     },
     credentials: true,

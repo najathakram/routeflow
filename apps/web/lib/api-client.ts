@@ -19,6 +19,9 @@ const BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3000/api/v
 
 export const apiClient = axios.create({
   baseURL: BASE_URL,
+  // B355 / SA-1419 S1 (dual mode): send the httpOnly `rf_refresh` cookie on API calls. The body tokens and
+  // localStorage stay until S2 retires them; the API prefers the cookie when it is present.
+  withCredentials: true,
   // Serialize array params as repeated keys (?statuses=A&statuses=B) instead of
   // axios's default bracket notation (?statuses[]=A&statuses[]=B). Express's
   // `simple` query parser doesn't unwrap brackets, so the API sees the literal
@@ -215,9 +218,11 @@ apiClient.interceptors.response.use(
         typeof window !== "undefined" ? localStorage.getItem(OP_KEYS.refreshToken) : null;
       if (!refreshToken) throw new Error("No refresh token");
 
-      const { data } = await axios.post(`${BASE_URL}/auth/refresh`, {
-        refreshToken,
-      });
+      const { data } = await axios.post(
+        `${BASE_URL}/auth/refresh`,
+        { refreshToken },
+        { withCredentials: true },
+      );
       localStorage.setItem(OP_KEYS.accessToken, data.accessToken);
       localStorage.setItem(OP_KEYS.refreshToken, data.refreshToken);
       // Sliding presence window — the middleware's landing-page redirect keys

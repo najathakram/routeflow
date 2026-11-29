@@ -19,6 +19,13 @@ import { ApiTags, ApiOperation, ApiBearerAuth } from "@nestjs/swagger";
 import { Throttle } from "@nestjs/throttler";
 import { ConfigService } from "@nestjs/config";
 import type { Request, Response } from "express";
+import {
+  STAFF_REFRESH_COOKIE,
+  assertCookieOriginAllowed,
+  clearRefreshCookie,
+  readRefreshCookie,
+  setRefreshCookie,
+} from "./refresh-cookie";
 import { AuthService } from "./auth.service";
 import { LocalAuthGuard } from "./guards/local-auth.guard";
 import { JwtAuthGuard } from "./guards/jwt-auth.guard";
@@ -44,13 +51,6 @@ import { StaffHandoffService } from "./handoff/staff-handoff.service";
 import { HandoffExchangeDto, HandoffMintDto } from "./handoff/handoff.dto";
 import type { JwtPayload } from "./jwt-payload.interface";
 import { API_ERROR_CODES } from "../common/api-error-codes";
-
-// SEC-4 / F11-002: name + scope of the httpOnly refresh cookie. Path is scoped
-// to the auth routes so it is never sent to unrelated API endpoints. Kept in
-// sync with the global prefix (`api/v1`) + this controller's base path (`auth`).
-const REFRESH_COOKIE = "rf_refresh";
-const REFRESH_COOKIE_PATH = "/api/v1/auth";
-const REFRESH_COOKIE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // 30d fallback (matches refresh TTL)
 
 /** Fixed 410 body for the retired per-tenant Google sign-in routes. Nothing from the request is echoed. */
 export const RETIRED_SIGN_IN_ROUTE = {
@@ -150,7 +150,7 @@ export class AuthController {
     // SEC-4 / F11-002: ALSO set the refresh token as an httpOnly cookie. Purely
     // additive — the body still carries the token, so mobile and the current web
     // client are unaffected; web can later stop persisting it in localStorage.
-    this.setRefreshCookie(res, result.refreshToken);
+    setRefreshCookie(res, STAFF_REFRESH_COOKIE, result.refreshToken);
     return result;
   }
 
@@ -185,7 +185,7 @@ export class AuthController {
   ) {
     const result = await this.staffHandoff.exchange(dto.code, extractDeviceInfo(req));
     // The same httpOnly refresh cookie login() sets (SEC-4).
-    this.setRefreshCookie(res, result.refreshToken);
+    setRefreshCookie(res, STAFF_REFRESH_COOKIE, result.refreshToken);
     return result;
   }
 
@@ -201,10 +201,13 @@ export class AuthController {
     const deviceInfo = extractDeviceInfo(req);
     // SEC-4 / F11-002: prefer the httpOnly cookie, fall back to the request body
     // (mobile can't use cookies, so its body token keeps working unchanged).
-    const token = this.readRefreshCookie(req) ?? dto.refreshToken;
+    const cookieToken = readRefreshCookie(req, STAFF_REFRESH_COOKIE);
+    // B355: a refresh that presents the COOKIE is CSRF-checked (allow-listed Origin required).
+    if (cookieToken) assertCookieOriginAllowed(req);
+    const token = cookieToken ?? dto.refreshToken;
     if (!token) throw new UnauthorizedException("Invalid or expired refresh token");
     const result = await this.authService.refresh(token, deviceInfo);
-    this.setRefreshCookie(res, result.refreshToken);
+    setRefreshCookie(res, STAFF_REFRESH_COOKIE, result.refreshToken);
     return result;
   }
 
@@ -218,7 +221,7 @@ export class AuthController {
     @Res({ passthrough: true }) res: Response,
   ) {
     // SEC-4 / F11-002: drop the httpOnly refresh cookie alongside server-side revocation.
-    this.clearRefreshCookie(res);
+    clearRefreshCookie(res, STAFF_REFRESH_COOKIE);
     // B138: an impersonation token's `sub` IS the tenant's TENANT_ADMIN
     // (platform-admin.service.ts impersonate()), so revoking "the caller's" refresh
     // tokens would sign that admin out of every device. An impersonation has no
@@ -696,62 +699,6 @@ export class AuthController {
   @ApiOperation({ summary: "Retired per-tenant Google sign-in callback (410 Gone)" })
   tenantGoogleCallback(): never {
     throw new GoneException(RETIRED_SIGN_IN_ROUTE);
-  }
-
-  // ─── Refresh-cookie helpers (SEC-4 / F11-002) ──────────────────────────────
-  //
-  // A minimal, dependency-free httpOnly-cookie carrier for the refresh token.
-  // cookie-parser is intentionally NOT wired globally — reading is done by hand
-  // for just this one cookie to keep the change small and reversible.
-
-  /** Set the refresh token as an httpOnly, Secure, SameSite=Lax cookie. */
-  private setRefreshCookie(res: Response, token: string) {
-    res.cookie(REFRESH_COOKIE, token, {
-      httpOnly: true,
-      secure: true,
-      sameSite: "lax",
-      path: REFRESH_COOKIE_PATH,
-      maxAge: this.refreshCookieMaxAge(token),
-    });
-  }
-
-  /** Clear the refresh cookie — options must match those used when setting it. */
-  private clearRefreshCookie(res: Response) {
-    res.clearCookie(REFRESH_COOKIE, {
-      httpOnly: true,
-      secure: true,
-      sameSite: "lax",
-      path: REFRESH_COOKIE_PATH,
-    });
-  }
-
-  /** Read the `rf_refresh` cookie from the raw Cookie header (no cookie-parser). */
-  private readRefreshCookie(req: any): string | undefined {
-    const raw = req?.headers?.cookie;
-    if (!raw || typeof raw !== "string") return undefined;
-    for (const part of raw.split(";")) {
-      const idx = part.indexOf("=");
-      if (idx === -1) continue;
-      if (part.slice(0, idx).trim() === REFRESH_COOKIE) {
-        return decodeURIComponent(part.slice(idx + 1).trim());
-      }
-    }
-    return undefined;
-  }
-
-  /** Align the cookie lifetime with the refresh token's own `exp` when decodable. */
-  private refreshCookieMaxAge(token: string): number {
-    try {
-      const seg = token.split(".")[1];
-      const decoded = JSON.parse(Buffer.from(seg, "base64url").toString("utf-8"));
-      if (typeof decoded?.exp === "number") {
-        const ms = decoded.exp * 1000 - Date.now();
-        if (ms > 0) return ms;
-      }
-    } catch {
-      // fall through to the default
-    }
-    return REFRESH_COOKIE_MAX_AGE_MS;
   }
 
   // ─── Helpers ───────────────────────────────────────────────────────────────

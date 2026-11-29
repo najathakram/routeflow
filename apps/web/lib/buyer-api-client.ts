@@ -7,7 +7,8 @@ const BASE_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3000/api/
   "",
 );
 
-export const buyerApiClient = axios.create({ baseURL: BASE_URL });
+// B355 / SA-1419 S1 (dual mode): send the httpOnly `rf_buyer_refresh` cookie; body tokens stay until S2.
+export const buyerApiClient = axios.create({ baseURL: BASE_URL, withCredentials: true });
 
 // ─── Request interceptor: attach buyer access token + X-Tenant-Slug ──────────
 //
@@ -73,7 +74,11 @@ buyerApiClient.interceptors.response.use(
         typeof window !== "undefined" ? localStorage.getItem(BUYER_KEYS.refreshToken) : null;
       if (!refreshToken) throw new Error("No buyer refresh token");
 
-      const { data } = await axios.post(`${BASE_URL}/buyer/auth/refresh`, { refreshToken });
+      const { data } = await axios.post(
+        `${BASE_URL}/buyer/auth/refresh`,
+        { refreshToken },
+        { withCredentials: true },
+      );
       localStorage.setItem(BUYER_KEYS.accessToken, data.accessToken);
       localStorage.setItem(BUYER_KEYS.refreshToken, data.refreshToken);
 

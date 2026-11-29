@@ -1217,6 +1217,8 @@ export const API_ERROR_CODES = {
   LEGACY_IMPORT_COMMITTED_REF: "LEGACY_IMPORT_COMMITTED_REF",
   /** 400 from any write whose audit row needs a reason (its AUDIT_EVENT_REGISTRY row says `reason: "required"`) when the reason is blank. Nothing was changed (W-1504). */
   AUDIT_REASON_REQUIRED: "AUDIT_REASON_REQUIRED",
+  /** 403 from a refresh that presents the httpOnly refresh COOKIE with a missing or non-allow-listed Origin (CSRF guard). Nothing was read or rotated (B355, SA-1419 S1). */
+  ORIGIN_NOT_ALLOWED: "ORIGIN_NOT_ALLOWED",
 } as const;
 
 /** The `flag` of a PLAN_GATE body that gates a count (a meter), not a feature flag. Not an error code. */
