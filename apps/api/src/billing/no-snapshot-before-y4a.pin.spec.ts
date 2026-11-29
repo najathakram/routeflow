@@ -27,6 +27,10 @@ const ALLOWED: Record<string, { count: number; why: string }> = {
     count: 3,
     why: "computeOverview rows, payingPriceClasses rows, priceTenant's select (the narrow selects tsc found)",
   },
+  "apps/api/src/billing/billing-cron.service.ts": {
+    count: 1,
+    why: "applyScheduledCancellations: the churn contribution booked when a cancelled subscription locks (SA-B 7252707670 point 1)",
+  },
   "apps/api/src/platform-admin/platform-admin.service.ts": {
     count: 2,
     why: "updateStatus' crossing contribution and the manual-activation crossing's base contribution",

@@ -42,6 +42,17 @@ export function termDaysBetween(from: Date, to: Date): number {
 }
 
 /**
+ * The ONE proration core: `roundMoney(amount x daysRemaining / daysInTerm)`, with `daysRemaining` clamped to
+ * [0, daysInTerm] and a term of 0 or less giving 0. `prorateDaily` and `prorateTerm` both run it, so a monthly line
+ * and a yearly term can never disagree by a part-day (SA-1304 A4, T30).
+ */
+export function prorateDays(amount: number, daysRemaining: number, daysInTerm: number): number {
+  if (!(daysInTerm > 0)) return 0;
+  const d = Math.max(0, Math.min(daysRemaining, daysInTerm));
+  return roundMoney((amount * d) / daysInTerm);
+}
+
+/**
  * Daily proration: the charge for the REMAINING days of the current cycle when a
  * line is added mid-cycle. `roundMoney(monthly x daysRemaining / daysInCycle)`.
  * daysRemaining is clamped to [0, daysInCycle]; a non-positive cycle yields 0.
@@ -50,17 +61,16 @@ export function termDaysBetween(from: Date, to: Date): number {
  * REGULATED $39 -> $20.80.
  */
 export function prorateDaily(monthly: number, daysRemaining: number, daysInCycle: number): number {
-  if (!(daysInCycle > 0)) return 0;
-  const d = Math.max(0, Math.min(daysRemaining, daysInCycle));
-  return roundMoney((monthly * d) / daysInCycle);
+  return prorateDays(monthly, daysRemaining, daysInCycle);
 }
 
 /**
- * The share of a term still to run: `amount` for the days from `now` to `termEnd`, out of the days in
- * `termStart` to `termEnd`, rounded to the cent. A term of no length, or `now` at or past the end, is 0.
+ * The share of a term still to run, in whole UTC days (never a time ratio): `daysRemaining` is
+ * `termDaysBetween(now, termEnd)` and `daysInTerm` is `termDaysBetween(termStart, termEnd)`, then the shared core.
+ * A term of no length, or `now` at or past the end, is 0. T6: 500 with 10 of 365 days left is 13.70.
  */
 export function prorateTerm(amount: number, termStart: Date, termEnd: Date, now: Date): number {
-  return prorateDaily(amount, termDaysBetween(now, termEnd), termDaysBetween(termStart, termEnd));
+  return prorateDays(amount, termDaysBetween(now, termEnd), termDaysBetween(termStart, termEnd));
 }
 
 /**
@@ -116,10 +126,25 @@ export interface RunRateState {
  */
 export const NO_SNAPSHOT_BEFORE_Y4A = null;
 
-/** A row counts as a yearly plan when its year figure is stored. */
+/**
+ * A row object that lacks `annualPriceSnapshot` entirely: a select that omitted the key (the type makes this a compile
+ * error, so it only happens through an untyped or `as any` row). It is a programming error, never a MONTHLY row.
+ */
+export class RunRateRowError extends Error {
+  readonly code = "RUN_RATE_SNAPSHOT_MISSING" as const;
+
+  constructor() {
+    super(
+      "RUN_RATE_SNAPSHOT_MISSING: the subscription row has no annualPriceSnapshot key; its select omitted it, so the run-rate cannot tell a monthly row from a yearly one.",
+    );
+    this.name = "RunRateRowError";
+  }
+}
+
+/** A row counts as a yearly plan when its year figure is stored. A missing key throws {@link RunRateRowError}. */
 export function isRunRateYearly(row: RunRateRow): boolean {
-  // `!= null`: an `undefined` from an untyped caller is a MONTHLY row (today's behaviour), never a year priced from NaN.
-  return row.annualPriceSnapshot != null;
+  if (row.annualPriceSnapshot === undefined) throw new RunRateRowError();
+  return row.annualPriceSnapshot !== null;
 }
 
 function numberOrZero(value: unknown): number {

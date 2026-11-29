@@ -33,6 +33,15 @@ import { CopyButton } from "@/components/CopyButton";
 const usd = (n: number) =>
   new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(n);
 
+/**
+ * The confirm text's yearly clause for a typed monthly fee with no annual fee: ten months of it. Empty for a blank or
+ * non-finite input, never a $0.00 figure (that reads as "free"; SA-1304 Y2, SA-B 7252502073).
+ */
+export function derivedYearlyClause(monthlyInput: string): string {
+  if (monthlyInput.trim() === "" || !Number.isFinite(Number(monthlyInput))) return "";
+  return ` and ${usd(annualFromMonthly(Number(monthlyInput)))}/yr (10× monthly — the annual custom fee is cleared)`;
+}
+
 /** Whole cents from the plan JSON, printed through the one money formatter. No arithmetic on the figure. */
 const usdCents = (cents: number) => formatMoney(fromCents(cents));
 
@@ -778,9 +787,7 @@ export function TenantPricingCard({ tenantId }: { tenantId: string }) {
               `${
                 annualInput.trim() !== ""
                   ? ` and ${usd(Number(annualInput))}/yr`
-                  : monthlyInput.trim() === ""
-                    ? ""
-                    : ` and ${usd(annualFromMonthly(Number(monthlyInput)))}/yr (10× monthly — the annual custom fee is cleared)`
+                  : derivedYearlyClause(monthlyInput)
               }.`}{" "}
           {hasLiveSubscription && effective === "now_prorated" ? (
             <>

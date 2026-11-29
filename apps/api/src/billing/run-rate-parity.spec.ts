@@ -82,6 +82,20 @@ describe("monthlyRunRate parity with priceSubscription (MONTHLY rows, no snapsho
     );
   });
 
+  it("billing-cron churn row (SA-B 7252707670): base, two billable add-ons with quantities and a discount book master's inline figure", () => {
+    const sub = { basePriceSnapshot: dec(249), discount: dec(24.9) };
+    const lines = [
+      { priceSnapshot: dec(15), quantity: 4 },
+      { priceSnapshot: dec(0.07), quantity: 3 },
+    ];
+    const churn = monthlyRunRate({ ...sub, annualPriceSnapshot: NO_SNAPSHOT_BEFORE_Y4A }, lines);
+    expect(churn).toBe(cronInlineContribution(sub, lines));
+    expect(churn).toBe(284.31);
+    expect(churn).toBe(
+      mrr.priceSubscription({ ...sub, annualPriceSnapshot: NO_SNAPSHOT_BEFORE_Y4A }, lines),
+    );
+  });
+
   it("the platform-admin :1688 shape (a base-only row, no add-ons) agrees", () => {
     const row = {
       basePriceSnapshot: new Prisma.Decimal("499.00"),

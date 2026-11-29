@@ -22,6 +22,7 @@ const NAMES = [
   "annualFromMonthly",
   "addonCyclePrice",
   "prorateTerm",
+  "prorateDays",
   "prorateDaily",
   "periodMonths",
   "termDaysBetween",
@@ -42,7 +43,7 @@ function walk(dir: string, out: string[]): void {
   }
 }
 
-describe("subscription-term no-mirrors (SA-1304 Y2)", () => {
+describe("T17 subscription-term no-mirrors (SA-1304 Y2): the term and run-rate helpers live only in the pricing home", () => {
   it("the detector sees a local definition, and ignores a re-export or a call", () => {
     expect(DEFINITION.test("export function annualFromMonthly(monthly: number) {")).toBe(true);
     expect(DEFINITION.test("const prorateDaily = (m: number) => m;")).toBe(true);

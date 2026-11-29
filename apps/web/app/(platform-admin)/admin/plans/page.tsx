@@ -316,7 +316,7 @@ export default function PlansPage() {
                 {plans.map((plan) => {
                   const draft = drafts[plan.planKey] ?? draftFrom(plan);
                   const annualPlaceholder =
-                    draft.monthly.trim() !== "" && !isNaN(Number(draft.monthly))
+                    draft.monthly.trim() !== "" && Number.isFinite(Number(draft.monthly))
                       ? `= ${usd(annualFromMonthly(Number(draft.monthly)))} (10× monthly)`
                       : "= 10× monthly";
                   return (

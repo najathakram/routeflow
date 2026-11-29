@@ -3,6 +3,8 @@
  * Every figure here is pinned on its own wrong value; the parity with `priceSubscription` lives in
  * apps/api (`run-rate-parity.spec.ts`), because it imports both.
  */
+import * as fs from "fs";
+import * as path from "path";
 import * as pricing from "./index";
 import {
   NO_SNAPSHOT_BEFORE_Y4A,
@@ -11,11 +13,13 @@ import {
   isRunRateYearly,
   monthlyRunRate,
   periodMonths,
+  prorateDays,
   prorateDaily,
   prorateTerm,
   runRateDelta,
   termDaysBetween,
   yearSaving,
+  RunRateRowError,
   type RunRateRow,
 } from "./subscription-term";
 
@@ -77,7 +81,7 @@ describe("termDaysBetween (UTC, ceil, never negative)", () => {
   });
 });
 
-describe("prorateDaily / periodMonths (moved from billing-math, A4)", () => {
+describe("T30 prorateDaily / periodMonths (moved from billing-math, A4: one core)", () => {
   it.each([
     [12, 6.4],
     [15, 8.0],
@@ -97,6 +101,56 @@ describe("prorateDaily / periodMonths (moved from billing-math, A4)", () => {
     expect(periodMonths(d("2026-07-01"), d("2026-09-29"))).toBe(3);
     expect(periodMonths(d("2026-07-01"), d("2026-12-28"))).toBe(6);
     expect(periodMonths(d("2026-07-01"), d("2026-07-03"))).toBe(1);
+  });
+});
+
+describe("T30 one core: prorateDaily and prorateTerm both run prorateDays", () => {
+  it("prorateDays is today's prorateDaily body: clamps to [0, term], 0 for a term of 0 or less, whole cents", () => {
+    expect(prorateDays(12, 16, 30)).toBe(6.4);
+    expect(prorateDays(15, 16, 30)).toBe(8);
+    expect(prorateDays(39, 16, 30)).toBe(20.8);
+    expect(prorateDays(30, 40, 30)).toBe(30);
+    expect(prorateDays(30, -5, 30)).toBe(0);
+    expect(prorateDays(30, 10, 0)).toBe(0);
+    expect(prorateDays(30, 10, -3)).toBe(0);
+  });
+
+  it("the module has ONE proration core: prorateDaily and prorateTerm are written in prorateDays, never beside it", () => {
+    const src = fs.readFileSync(path.join(__dirname, "subscription-term.ts"), "utf8");
+    const body = (name: string) => {
+      const m = new RegExp(
+        "export function " + name + String.raw`\([^)]*\)[^{]*\{([\s\S]*?)\n\}`,
+      ).exec(src);
+      if (!m) throw new Error(`${name} not found`);
+      return m[1];
+    };
+    expect(body("prorateDaily")).toContain("prorateDays(");
+    expect(body("prorateTerm")).toContain("prorateDays(");
+    expect(body("prorateTerm")).not.toContain("roundMoney(");
+    expect(body("prorateDaily")).not.toContain("roundMoney(");
+    expect(src.match(/Math\.min\(daysRemaining/g)).toHaveLength(1);
+  });
+});
+
+describe("prorateTerm(amount, termStart, termEnd, now): whole UTC days, not a time ratio", () => {
+  const day = 24 * 60 * 60 * 1000;
+  it("T6: 500 with 10 of 365 days left is 13.70", () => {
+    const start = new Date("2026-01-01T00:00:00Z");
+    const end = new Date(start.getTime() + 365 * day);
+    expect(prorateTerm(500, start, end, new Date(end.getTime() - 10 * day))).toBe(13.7);
+  });
+  it("T7: 1000 with 183 of 366 days left is 500.00", () => {
+    const start = new Date("2028-01-01T00:00:00Z");
+    const end = new Date(start.getTime() + 366 * day);
+    expect(prorateTerm(1000, start, end, new Date(end.getTime() - 183 * day))).toBe(500);
+  });
+  it("a part-day left counts as a whole day (ceil), never a fraction of one", () => {
+    const start = new Date("2026-01-01T00:00:00Z");
+    const end = new Date(start.getTime() + 365 * day);
+    // 10 days and 1 hour left is 11 whole days: 500 * 11 / 365 = 15.07.
+    expect(prorateTerm(500, start, end, new Date(end.getTime() - 10 * day - 3_600_000))).toBe(
+      15.07,
+    );
   });
 });
 
@@ -143,7 +197,18 @@ describe("yearSaving(monthly, chargedYear) = 12 x monthly - chargedYear, hidden 
 });
 
 describe("the MRR helpers: one twelfth of each yearly line, rounded to the cent", () => {
-  it("isRunRateYearly is the snapshot being set", () => {
+  it("a row object WITHOUT the key throws a coded error, never counts as MONTHLY (a select that omitted it)", () => {
+    const omitted = { basePriceSnapshot: 99, discount: null } as unknown as RunRateRow;
+    expect(() => isRunRateYearly(omitted)).toThrow(RunRateRowError);
+    expect(() => monthlyRunRate(omitted)).toThrow(RunRateRowError);
+    try {
+      isRunRateYearly(omitted);
+    } catch (e) {
+      expect((e as RunRateRowError).code).toBe("RUN_RATE_SNAPSHOT_MISSING");
+    }
+  });
+
+  it("isRunRateYearly is the snapshot being set (!== null)", () => {
     expect(isRunRateYearly(monthlyRow(99))).toBe(false);
     expect(isRunRateYearly(yearlyRow(990))).toBe(true);
     expect(isRunRateYearly(yearlyRow(0))).toBe(true); // a free first year is still a year
