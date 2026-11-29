@@ -345,12 +345,18 @@ describeDb("W-1437 A3 batch service + staging job (real Postgres)", () => {
       }
     });
 
-    it("the issue CSV lists every issue and a formula-led cell is neutralised", async () => {
+    it("the issue CSV lists every issue; a formula-led file name and customer are neutralised in their own cells", async () => {
       const b = await newBatch(A);
-      await upload(A, b.id, [
-        acmeRow("csv-1", "Acme Foods", "1/5/2025", "Widget", "2", "5.00", "10.00"),
-        acmeRow("csv-1", "=cmd|' /C calc'!A0", "1/5/2025", "Gadget", "1", "1.00", "1.00"),
-      ]);
+      // the FILE NAME is the cell a spreadsheet would run: it leads with = and carries a quote
+      await upload(
+        A,
+        b.id,
+        [
+          acmeRow("csv-1", "Acme Foods", "1/5/2025", "Widget", "2", "5.00", "10.00"),
+          acmeRow("csv-1", "=cmd|' /C calc'!A0", "1/5/2025", "Gadget", "1", "1.00", "1.00"),
+        ],
+        '=HYPERLINK("x").csv',
+      );
       await h.as(A, () => svc.start(b.id));
       await h.as(A, () => runner.run(queued[queued.length - 1]!));
       const lines: string[] = [];
@@ -359,7 +365,10 @@ describeDb("W-1437 A3 batch service + staging job (real Postgres)", () => {
       });
       expect(lines[0]).toBe("File,Line,Record,Severity,Code,Document,Message\r\n");
       expect(lines.length).toBeGreaterThan(1);
-      expect(lines.join("")).not.toMatch(/(^|,)=cmd/);
+      // the File cell reads '=HYPERLINK("x").csv (apostrophe first), quoted because it holds a quote
+      const fileCell = `"'=HYPERLINK(""x"").csv",`;
+      for (const l of lines.slice(1)) expect(l.startsWith(fileCell)).toBe(true);
+      expect(lines.join("")).not.toMatch(/(^|,)=/);
     });
   });
 });
