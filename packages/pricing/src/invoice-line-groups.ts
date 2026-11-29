@@ -13,10 +13,12 @@
  *   - A null, empty or blank label goes to ONE "Other items" section, always last, present only when it has lines. Inside it
  *     the NSF bounce-fee line moves to the end (relative order kept), so a fee never sits above manual charges.
  */
+import type { InvoiceItemSystemKind } from "@routeflow/types";
+
 export const OTHER_ITEMS_TITLE = "Other items";
 
-/** The `systemKind` the NSF bounce-fee line carries (`InvoiceItemSystemKind.NSF_FEE`); the one system kind today. */
-const NSF_FEE_KIND = "NSF_FEE";
+/** The `systemKind` the NSF bounce-fee line carries: the only system kind this grouping moves (IMPORTED_SUMMARY stays in place). */
+const NSF_FEE_KIND: InvoiceItemSystemKind = "NSF_FEE";
 
 /** The Other section's key: starts with a NUL, which a trimmed real label can never produce. */
 const OTHER_KEY = "\u0000other";

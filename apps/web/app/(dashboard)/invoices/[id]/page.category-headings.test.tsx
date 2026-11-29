@@ -4,6 +4,7 @@ import { seedSession } from "@/test-utils/session";
 import InvoiceDetailPage from "./page";
 
 let mockInvoice: Record<string, unknown>;
+let mockTracked: Array<Record<string, unknown>> = [];
 
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
@@ -36,7 +37,7 @@ jest.mock("@/lib/api/counter-sale", () => ({
   useCounterSaleGate: () => ({ capability: undefined, loading: false }),
 }));
 jest.mock("@/lib/api/tracked-categories", () => ({
-  useTrackedCategories: () => ({ data: [] }),
+  useTrackedCategories: () => ({ data: mockTracked }),
 }));
 jest.mock("@/lib/api/credit-notes", () => ({
   ...jest.requireActual("@/lib/api/credit-notes"),
@@ -89,7 +90,17 @@ const lines = () => [
 const textRows = () => screen.getAllByRole("row").map((r) => r.textContent ?? "");
 const at = (rows: string[], text: string) => rows.findIndex((t) => t.includes(text));
 
-beforeEach(() => seedSession("OPERATOR"));
+/** A regulated tracked category sectioned on the main invoice (the pre-W-1485 SEPARATE_SECTION path). */
+const TOBACCO = { id: "tc-1", name: "Tobacco", invoiceTreatment: "SEPARATE_SECTION", active: true };
+const tobaccoLine = (productCategoryLabel: string | null) => ({
+  ...labeled("t", "Acme Cigars", productCategoryLabel),
+  trackedCategoryId: TOBACCO.id,
+});
+
+beforeEach(() => {
+  mockTracked = [];
+  seedSession("OPERATOR");
+});
 afterEach(() => seedSession(null));
 
 describe("staff invoice page: category headings (W-1485)", () => {
@@ -121,5 +132,30 @@ describe("staff invoice page: category headings (W-1485)", () => {
     const order = ["Acme Cola", "Acme Chips", "Acme Water", "Acme Misc"].map((t) => at(rows, t));
     expect(order.every((i) => i > -1)).toBe(true);
     expect([...order].sort((x, y) => x - y)).toEqual(order);
+  });
+
+  it("an ungrouped invoice keeps the regulated SEPARATE_SECTION heading after the inline lines", () => {
+    mockTracked = [TOBACCO];
+    mockInvoice = invoiceWith([tobaccoLine(null), ...lines()]);
+    renderWithProviders(<InvoiceDetailPage />);
+    const rows = textRows();
+    const heading = at(rows, "Tobacco · regulated");
+    expect(heading).toBeGreaterThan(at(rows, "Acme Misc"));
+    expect(at(rows, "Acme Cigars")).toBeGreaterThan(heading);
+    expect(screen.getAllByText("Acme Cigars")).toHaveLength(1);
+  });
+
+  it("a grouped invoice titles the regulated line by its stamped label, once, with no regulated suffix", () => {
+    mockTracked = [TOBACCO];
+    mockInvoice = {
+      ...invoiceWith([tobaccoLine("Tobacco"), ...lines()]),
+      lineGrouping: "category",
+    };
+    renderWithProviders(<InvoiceDetailPage />);
+    const rows = textRows();
+    expect(screen.queryByText(/regulated/)).toBeNull();
+    expect(at(rows, "Acme Cigars")).toBeGreaterThan(at(rows, "Tobacco"));
+    expect(at(rows, "Tobacco")).toBeLessThan(at(rows, "Beverages"));
+    expect(screen.getAllByText("Acme Cigars")).toHaveLength(1);
   });
 });
