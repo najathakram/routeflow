@@ -14,6 +14,7 @@
  *        REVERSAL                                                                                   master: refund 10.00
  *   T6   the split is FROZEN: receive the driver's return (2 never billed), then the line is delivered and billed in full (12),
  *        then refund: still 0.00                                                       master: 10.00 (and a live derive: 10.00)
+ *   T8   the CHECKs: a split above qty, below 0, or NaN is refused by the database
  *   T7   the remaining cap: driver's returns of 2 then 1 on 10/12; the first freezes 2, the second freezes 0 and refunds 5.00
  *                                                                                               master: the first refunds 10.00
  * Each money assert names the amount. A throwaway `qa-b1458-<run>-<n>` tenant per case (`assertTestTenant`), deleted in FK
@@ -426,6 +427,25 @@ describeDb(
       expect((await refund(s, first)).amount).toBe(0); // master: 10.00
       expect((await refund(s, second)).amount).toBe(5);
       expect((await reversals(second)).map((r: any) => Number(r.qty))).toEqual([-1]);
+    }, 60_000);
+
+    it("T8: the CHECKs refuse a split above qty or below 0, and a NaN (SA-B 7253541476)", async () => {
+      const s = await seed("t8", { delivered: 10, billed: 10 });
+      const id = await createAndReceive(s, "DRIVER", 2);
+      const item = await itemOf(id);
+      await expect(
+        prisma.returnItem.update({ where: { id: item.id }, data: { neverBilledQty: 3 } as any }),
+      ).rejects.toThrow(/ReturnItem_neverBilledQty_range/); // master: accepted (no column, no CHECK)
+      await expect(
+        prisma.returnItem.update({ where: { id: item.id }, data: { neverBilledQty: -1 } as any }),
+      ).rejects.toThrow(/ReturnItem_neverBilledQty_range/);
+      await expect(
+        prisma.$executeRawUnsafe(
+          `UPDATE "ReturnItem" SET "neverBilledQty" = 'NaN'::numeric WHERE id = $1`,
+          item.id,
+        ),
+      ).rejects.toThrow(/ReturnItem_neverBilledQty_not_nan/);
+      expect(Number((await itemOf(id)).neverBilledQty)).toBe(2);
     }, 60_000);
   },
 );
