@@ -1,6 +1,6 @@
 import * as React from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { TenantPricingCard } from "./TenantPricingCard";
+import { TenantPricingCard, derivedYearlyClause } from "./TenantPricingCard";
 
 const mockFetchPricing = jest.fn();
 const mockUpdate = jest.fn();
@@ -149,5 +149,25 @@ describe("TenantPricingCard — when the new price takes effect (SA-733 D8)", ()
     await renderCard();
     await saveWith("80");
     expect(await screen.findByText(/Stripe now bills \$80/)).toBeInTheDocument();
+  });
+});
+
+// SA-1304 Y2 (SA-B 7252502073): a bad input never shows as a $0.00 yearly figure (that reads as "free").
+describe("the derived yearly figure in the confirm text", () => {
+  it("a monthly price of 99 shows ten months of it", async () => {
+    await renderCard();
+    fireEvent.change(screen.getByLabelText("Monthly (USD)"), { target: { value: "99" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save custom fee" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/and \$990\.00\/yr \(10× monthly/)).toBeInTheDocument();
+  });
+
+  it("a price that is not a finite number gives no yearly clause, never $0.00", () => {
+    for (const bad of ["", "  ", "abc", "NaN", "1e999", "-1e999", "Infinity"]) {
+      expect(derivedYearlyClause(bad)).toBe("");
+    }
+    expect(derivedYearlyClause("99")).toBe(
+      " and $990.00/yr (10× monthly — the annual custom fee is cleared)",
+    );
   });
 });

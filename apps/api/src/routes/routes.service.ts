@@ -87,8 +87,8 @@ import { ingestPodCapture, ingestPodDataUrl, requirePodTenantId } from "./pod-in
 import { isPodStorageKey, isRenderableDataUrl, parseImageDataUrl } from "./pod-artifacts.util";
 import {
   assertRegulatedDeliverySatisfied,
-  deriveStopRegulatedRequirements,
-  loadAgeIdCategorySets,
+  stopRegulatedRequirements,
+  stopRegulatedRequirementsOne,
   type RegulatedDeliveryDb,
 } from "../common/regulated-delivery";
 // Feature grants v2 brief C (PR-5): FeatureConfigService is @Global() (feature-config.module.ts)
@@ -128,7 +128,11 @@ import {
   type CompletedStop,
   type CompletedStopWithPayment,
 } from "./stop-completion-key";
-import { withRunStopProjections, withRunStopProjectionsForRunsPage } from "./run-projections";
+import {
+  withLiveRegulatedFlags,
+  withRunStopProjections,
+  withRunStopProjectionsForRunsPage,
+} from "./run-projections";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { lockThenAssertNoLiveReturn, UNDO_STOP_RETURN_MESSAGE } from "../returns/live-return-guard";
 export {
@@ -1022,15 +1026,8 @@ export class RoutesService {
     // the builder surface what got dropped instead of claiming the full set.
     const attachedOrderCount = sweepResults.reduce((sum, r) => sum + (r?.count ?? 0), 0);
 
-    // Phase 4 (W7b): flag stops whose newly-assigned orders contain an age/ID-gated
-    // category so the driver app can surface "regulated — signature required"
-    // before the delivery is attempted. Best-effort — a flag failure must not
-    // block dispatch (the completion gate re-derives authoritatively anyway).
-    await this.applyStopRegulatedFlags(run.stops.map((s) => s.id)).catch((e) =>
-      this.logger.warn(
-        `applyStopRegulatedFlags failed for run ${run.id}: ${e instanceof Error ? e.message : e}`,
-      ),
-    );
+    // B149 / B186 (SA-1418): the stop's age/ID requirement is no longer stamped at dispatch. It is
+    // derived live, on every read of an open stop and at completion, by stopRegulatedRequirements.
     await this.live.runProgress(run.id);
 
     // RF-015: notify the assigned driver via WebSocket + push so the run
@@ -1062,33 +1059,6 @@ export class RoutesService {
     }
 
     return { ...run, attachedOrderCount };
-  }
-
-  /**
-   * Phase 4 (W7b): persist per-stop age/ID requirement flags from the categories
-   * of each stop's assigned orders. Fast-paths to a no-op for tenants that run no
-   * age/ID-gated category. The completion gate re-derives authoritatively, so
-   * these flags only drive the driver-app stop card.
-   */
-  private async applyStopRegulatedFlags(stopIds: string[]): Promise<void> {
-    if (stopIds.length === 0) return;
-    const scoped = this.prisma.forTenant();
-    const db = scoped as unknown as RegulatedDeliveryDb;
-    const sets = await loadAgeIdCategorySets(db);
-    if (!sets.any) return;
-    for (const stopId of stopIds) {
-      const { requiresAge, requiresId } = await deriveStopRegulatedRequirements(
-        db,
-        { stopId },
-        sets,
-      );
-      if (requiresAge || requiresId) {
-        await scoped.routeRunStop.update({
-          where: { id: stopId },
-          data: { ageCheckRequired: requiresAge, identityCheckRequired: requiresId },
-        });
-      }
-    }
   }
 
   async findAllRuns(query: ListRunsDto, user: JwtPayload) {
@@ -2083,6 +2053,12 @@ export class RoutesService {
       }
     }
 
+    // B149: an open stop's requirement is the live one (the same function the completion gate uses).
+    const [{ ageCheckRequired, identityCheckRequired }] = await withLiveRegulatedFlags(
+      this.prisma.forTenant(),
+      [stop],
+    );
+
     const tenantId = requirePodTenantId(this.prisma);
     const photos: { url: string }[] = [];
     let legacyPhotoCount = 0;
@@ -2110,9 +2086,9 @@ export class RoutesService {
       signatureCaptured: sig.length > 0,
       driverNote: stop.driverNote ?? null,
       completedAt: stop.completedAt ?? null,
-      ageCheckRequired: stop.ageCheckRequired,
+      ageCheckRequired,
       ageVerified: stop.ageVerified,
-      identityCheckRequired: stop.identityCheckRequired,
+      identityCheckRequired,
       identityVerified: stop.identityVerified,
       identityType: stop.identityType ?? null,
     };
@@ -2178,12 +2154,12 @@ export class RoutesService {
         // linked after dispatch), then block a regulated completion that lacks the
         // required checks / signature / hands it to a safe-drop, and normalise the
         // captured values onto the stop.
-        const db = tx as unknown as RegulatedDeliveryDb;
-        const sets = await loadAgeIdCategorySets(db);
-        const requirements = await deriveStopRegulatedRequirements(
-          db,
-          { stopId, orderItemIds: dto.deliveries?.map((d) => d.orderItemId) },
-          sets,
+        const requirements = await stopRegulatedRequirementsOne(
+          tx as unknown as RegulatedDeliveryDb,
+          {
+            stopId,
+            orderItemIds: dto.deliveries?.map((d) => d.orderItemId),
+          },
         );
         const regulatedPatch = assertRegulatedDeliverySatisfied({
           requirements,
@@ -2389,12 +2365,12 @@ export class RoutesService {
         [autoCompleted, paymentIds, excess, advancePaymentId] = [false, [], undefined, undefined];
         await lockStopOrdersAndFit(tx, stopId, stop.orders, dto.deliveries);
         // Phase 4 (W7b): regulated-delivery POD gate (same as completeStop).
-        const db = tx as unknown as RegulatedDeliveryDb;
-        const sets = await loadAgeIdCategorySets(db);
-        const requirements = await deriveStopRegulatedRequirements(
-          db,
-          { stopId, orderItemIds: dto.deliveries?.map((d) => d.orderItemId) },
-          sets,
+        const requirements = await stopRegulatedRequirementsOne(
+          tx as unknown as RegulatedDeliveryDb,
+          {
+            stopId,
+            orderItemIds: dto.deliveries?.map((d) => d.orderItemId),
+          },
         );
         const regulatedPatch = assertRegulatedDeliverySatisfied({
           requirements,

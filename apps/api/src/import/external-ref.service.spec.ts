@@ -33,22 +33,18 @@ describe("ExternalRefService", () => {
   });
 
   describe("record", () => {
-    it("upserts by the tenant-scoped external-id key (idempotent)", async () => {
+    it("updates by the tenant-scoped external-id key with one conditional write (idempotent)", async () => {
+      prisma.importExternalRef.updateMany.mockResolvedValue({ count: 1 });
       await service.record("INVOICE", "local-1", "zoho", "inv_884412");
-      expect(prisma.importExternalRef.upsert).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: {
-            tenantId_externalSource_externalId_entityType: {
-              tenantId: "test-tenant",
-              externalSource: "zoho",
-              externalId: "inv_884412",
-              entityType: "INVOICE",
-            },
-          },
-          create: expect.objectContaining({ entityId: "local-1" }),
-          update: { entityId: "local-1" },
+      expect(prisma.importExternalRef.updateMany).toHaveBeenCalledWith({
+        where: expect.objectContaining({
+          tenantId: "test-tenant",
+          externalSource: "zoho",
+          externalId: "inv_884412",
+          entityType: "INVOICE",
         }),
-      );
+        data: { entityId: "local-1" },
+      });
     });
   });
 

@@ -23,8 +23,31 @@
 
 import { execSync } from "child_process";
 import path from "path";
+import { startOperatorStateRefresher } from "../../lib/e2e-operator-state";
+import { CREDENTIALS } from "../helpers/constants";
+import { apiBase } from "../helpers/api";
 
-export default async function globalSetup(): Promise<void> {
+// Same file auth.setup.ts writes (not imported: that module registers the setup tests at load).
+const OPERATOR_AUTH = path.join(__dirname, ".auth", "operator.json");
+
+/**
+ * B1528 / W-1526: the `setup` project mints operator.json once, but the access token in it lives
+ * 15 minutes and a refresh rotates the refresh token, so any project that starts later than that
+ * finds a dead session and lands on /login. The runner re-mints the file every 8 minutes for the
+ * whole run (lib/e2e-operator-state.ts). The returned function is Playwright's globalSetup teardown.
+ */
+export default async function globalSetup(): Promise<() => void> {
+  const stop = startOperatorStateRefresher({
+    file: OPERATOR_AUTH,
+    apiOrigin: apiBase(process.env.PLAYWRIGHT_BASE_URL ?? ""),
+    username: CREDENTIALS.operator.username,
+    password: CREDENTIALS.operator.password,
+  });
+  await seedTenant();
+  return stop;
+}
+
+async function seedTenant(): Promise<void> {
   if (process.env.SKIP_E2E_SEED === "true") {
     console.log("[global setup] SKIP_E2E_SEED=true — skipping seed step.");
     return;

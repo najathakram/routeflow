@@ -17,7 +17,7 @@ import { lockRunOrdersForTerminalStatus } from "./delivery-lines.util";
  * deleter that skips it. A new evidence column is ONE clause below.
  *
  * Deliberately NOT evidence (each would strand an empty route): stop `notes`, `safeDropEnabled`,
- * `ageCheckRequired` / `identityCheckRequired` (set at dispatch); run `startedAt` alone, `notes`,
+ * `ageCheckRequired` / `identityCheckRequired` (live-derived on open stops since B149); run `startedAt` alone, `notes`,
  * `manuallyReordered`; DriverLocation and Message.runId (they survive the delete); an InvoicePayment
  * found only by order pin (an office prepayment would read as evidence; a driver's door payment always
  * comes with a COMPLETED stop, which already counts). Over-refusal is recoverable (deactivate the route

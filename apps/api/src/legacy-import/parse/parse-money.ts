@@ -10,7 +10,8 @@ export type NumberRefusal =
   | "TRAILING_SIGN"
   | "EXPONENT"
   | "NOT_FINITE"
-  | "NOT_WHOLE_CENTS";
+  | "NOT_WHOLE_CENTS"
+  | "OUT_OF_RANGE";
 
 export type NumberParse = { ok: true; value: number } | { ok: false; reason: NumberRefusal };
 
@@ -54,18 +55,32 @@ function parseStrict(raw: string, maxDecimals: number): NumberParse {
 
 /**
  * A money cell: at most 2 decimals, no trailing sign, no exponent, parentheses mean negative,
- * thousands commas and a leading "$" allowed. Never rounds a refused value into acceptance.
+ * thousands commas and a leading "$" allowed. Never rounds a refused value into acceptance. A magnitude at or above
+ * `limit` is refused (OUT_OF_RANGE): the default is what a Decimal(12,2) column holds, the largest money column staged.
  */
-export function parseMoney(raw: string): NumberParse {
+export const MONEY_TOTAL_LIMIT = 1e10; // Decimal(12,2): 10 integer digits
+export const MONEY_UNIT_PRICE_LIMIT = 1e8; // Decimal(12,4): 8 integer digits
+export function parseMoney(raw: string, limit: number = MONEY_TOTAL_LIMIT): NumberParse {
   const r = parseStrict(raw, 2);
   if (!r.ok) return r;
   if (Math.abs(r.value) > MAX_CENTS_VALUE || !isWholeCents(r.value)) {
     return { ok: false, reason: "NOT_WHOLE_CENTS" };
   }
+  if (Math.abs(r.value) >= limit) return { ok: false, reason: "OUT_OF_RANGE" };
   return r;
 }
 
-/** A quantity cell: same grammar, up to 4 decimals, negative allowed. */
+/**
+ * A quantity cell: same grammar, up to 3 decimals (the Decimal(14,3) the staged line stores), negative allowed. A finer
+ * quantity is refused, never rounded by the database, so what is hashed is what is stored (R-402 m4).
+ */
+export const QUANTITY_DECIMALS = 3;
+/** Decimal(14,3) holds 11 integer digits: a magnitude of 1e11 or more is an insert error, so it is refused here. */
+export const QUANTITY_MAGNITUDE_LIMIT = 1e11;
 export function parseQuantity(raw: string): NumberParse {
-  return parseStrict(raw, 4);
+  const r = parseStrict(raw, QUANTITY_DECIMALS);
+  if (r.ok && Math.abs(r.value) >= QUANTITY_MAGNITUDE_LIMIT) {
+    return { ok: false, reason: "OUT_OF_RANGE" };
+  }
+  return r;
 }

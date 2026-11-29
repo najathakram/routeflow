@@ -64,6 +64,8 @@ export const AdminAuditAction = {
   STRIPE_SUBSCRIPTION_NOT_FOUND: "STRIPE_SUBSCRIPTION_NOT_FOUND",
   /** F4: an invoice was paid while an admin had the tenant READ_ONLY (or it is CANCELLED): the status was NOT changed. */
   PAID_WHILE_ADMIN_LOCKED: "PAID_WHILE_ADMIN_LOCKED",
+  /** W-1509 (SA-1535 C4 PR-B): a checkout linked or activated a subscription on a business whose class is not PRODUCTION. */
+  CHECKOUT_ON_NON_PRODUCTION: "CHECKOUT_ON_NON_PRODUCTION",
   /** A completed checkout could not push the tenant's price to its Stripe subscription, and a redelivery cannot fix it. */
   STRIPE_PRICE_PUSH_BLOCKED: "STRIPE_PRICE_PUSH_BLOCKED",
   /** A CANCELLED / delete went ahead because Stripe 404'd the subscription while the customer still exists. */
@@ -175,6 +177,7 @@ export const ADMIN_AUDIT_ACTION_LABELS: Record<AdminAuditActionCode, string> = {
   ADDON_CHECKOUT_ITEMS_UNRECOGNISED: "Checkout add-on items not recognised (check Stripe)",
   STRIPE_SUBSCRIPTION_NOT_FOUND: "Stripe subscription not found (check account/mode)",
   PAID_WHILE_ADMIN_LOCKED: "Paid while locked (refund or reinstate deliberately)",
+  CHECKOUT_ON_NON_PRODUCTION: "Checkout on a business that is not production (check its class)",
   STRIPE_PRICE_PUSH_BLOCKED: "Price not pushed to Stripe (check the subscription)",
   STRIPE_SUB_NOT_FOUND_TERMINATED: "Terminated: Stripe subscription not found (customer present)",
   STRIPE_KEY_MODE_MISMATCH: "Stripe key/mode mismatch suspected (nothing changed)",

@@ -450,3 +450,23 @@ describe("UXG-R4 Sync to Stripe (retry a failed plan sync)", () => {
     expect(screen.getByRole("dialog")).toHaveTextContent("Sync Growth to Stripe?");
   });
 });
+
+// SA-1304 Y2 (SA-B 7252502073): the annual preview is ten months of the typed monthly price, and a price that is
+// not a finite number shows no figure (never $0.00, which reads as "free").
+describe("the annual preview placeholder", () => {
+  it("shows ten months of a typed monthly price", async () => {
+    render(<AdminPlansPage />);
+    const monthly = await screen.findByLabelText("Growth monthly price (USD)");
+    fireEvent.change(monthly, { target: { value: "99" } });
+    const annual = screen.getByLabelText("Growth annual price (USD)") as HTMLInputElement;
+    expect(annual.placeholder).toBe("= $990 (10× monthly)");
+  });
+
+  it("shows no figure for a price that is not a finite number", async () => {
+    render(<AdminPlansPage />);
+    const monthly = await screen.findByLabelText("Growth monthly price (USD)");
+    fireEvent.change(monthly, { target: { value: "1e999" } });
+    const annual = screen.getByLabelText("Growth annual price (USD)") as HTMLInputElement;
+    expect(annual.placeholder).toBe("= 10× monthly");
+  });
+});

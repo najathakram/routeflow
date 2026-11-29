@@ -278,6 +278,24 @@ describeDb("SA-1332 R1: the checkout link marker and the price-push hold (real P
     expect(await pending(t.tenantId, t.subId)).toBe(true);
   }, 90_000);
 
+  // R-391 NIT (SA-1340): the writer's "no LINKED row for this session yet" guard, on real Postgres. A session that already
+  // has a LINKED row and whose link is not pending (here activated by its settled delivery) gets NO session marker from a
+  // late failure; the refused-pick exit passes the same flag to the same writer, so the same guard covers it.
+  it("D9 a session with a LINKED row and no pending link gets no session marker from a failed debit [one row]", async () => {
+    const t = await trialTenant("d9");
+    const unpaid = t.session(1, "unpaid");
+    await t.harness.complete(unpaid);
+    await handler(t.harness, "onCheckoutCompleted", { ...unpaid, payment_status: "paid" });
+    expect(await pending(t.tenantId, t.subId)).toBe(false);
+    expect(await markers(t.tenantId, STRIPE_CHECKOUT_LINKED_ACTION)).toHaveLength(1);
+
+    await handler(t.harness, "onCheckoutAsyncPaymentFailed", unpaid);
+
+    expect(await markers(t.tenantId, STRIPE_CHECKOUT_LINKED_ACTION)).toHaveLength(1);
+    expect(await markers(t.tenantId, STRIPE_CHECKOUT_UNLINKED_ACTION)).toHaveLength(0);
+    expect(await pending(t.tenantId, t.subId)).toBe(false);
+  }, 90_000);
+
   it("D6 while the link is pending the price push returns subscription_link_pending and never calls Stripe", async () => {
     const t = await trialTenant("d6");
     await t.harness.complete(t.session(1, "unpaid"));

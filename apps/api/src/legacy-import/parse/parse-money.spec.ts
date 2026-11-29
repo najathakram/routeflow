@@ -60,7 +60,7 @@ describe("parseMoney (T55 strict cents)", () => {
 });
 
 describe("parseQuantity", () => {
-  it("reads whole and 4-dp quantities, refuses finer, trailing sign and exponent", () => {
+  it("reads whole and 3-dp quantities, refuses finer, trailing sign and exponent", () => {
     expect(parseQuantity("3")).toEqual({ ok: true, value: 3 });
     expect(parseQuantity("1,200")).toEqual({ ok: true, value: 1200 });
     expect(parseQuantity("2.5")).toEqual({ ok: true, value: 2.5 });

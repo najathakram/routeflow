@@ -37,6 +37,8 @@ import {
 } from "./lib/mask.mjs";
 import { verifyGithubSignature } from "./lib/webhooks.mjs";
 import { withMergedDeploys } from "./lib/collector.mjs";
+import { createIntake, parseTesters, routeScope } from "./lib/intake.mjs";
+import { isStrongSecret } from "./lib/cloud.mjs";
 
 export { withMergedDeploys };
 
@@ -108,6 +110,7 @@ export function createMonitorServer({
   auth = null,
   webhook = null,
   cloud = false,
+  intake = null,
   log = (m) => console.error(`[ops-monitor] ${m}`),
 }) {
   const now = auth?.now ?? Date.now;
@@ -273,6 +276,30 @@ export function createMonitorServer({
         }
         return redirect(res, 301, `https://${host}${url}`);
       }
+
+      // tester intake (begin)
+      // The tester form and the intake pull endpoints are their own doors (lib/intake.mjs). A door
+      // that is off is the plain 404; the board's cookie and rules never apply to them.
+      const scope = routeScope(path);
+      if (scope !== "board") {
+        if (!intake?.serves(scope)) return text(res, 404, "not found");
+        return await intake.handle(req, res, {
+          path,
+          query,
+          scope,
+          ip: clientIp(req, { cloud }),
+          send,
+          text,
+          redirect,
+          readBody,
+          sameOrigin,
+          secure: isHttps(req),
+          boardUser: (r) => Boolean(auth) && authed(r),
+          getSnapshot,
+          publicDir,
+        });
+      }
+      // tester intake (end)
 
       if (req.method === "POST") {
         if (path === "/hooks/github" && webhook) return await handleWebhook(req, res);
@@ -631,6 +658,41 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
     const once = maskDeep(obj, m.names);
     return m.fallback ? fallbackMaskDeep(once) : once;
   };
+  // tester intake (begin)
+  // The tester form needs testers, a mounted inbox volume and the session secret; the pull endpoints
+  // need a strong token. What is off says so in one line (never the value). Testers without a
+  // volume refuse to start: the container disk is wiped on every deploy and reports would vanish.
+  const say = (m) => console.error(`[ops-monitor] ${m}`);
+  const { testers, error: testersError } = parseTesters(env.OPS_TESTERS_JSON);
+  if (testersError) say(`tester form off: ${testersError}`);
+  const intakeDir = env.RF_INTAKE_DIR?.trim() ? resolve(env.RF_INTAKE_DIR.trim()) : null;
+  if (testers.length && !intakeDir) {
+    throw new StartupError(
+      "OPS_TESTERS_JSON lists testers but RF_INTAKE_DIR is not set. Attach a volume and set RF_INTAKE_DIR to its mount: the container disk is wiped on every deploy and reports would be lost.",
+    );
+  }
+  const sessionSecret = env.OPS_SESSION_SECRET?.trim();
+  const pullToken = env.OPS_INTAKE_PULL_TOKEN?.trim();
+  if (testers.length && !isStrongSecret(sessionSecret))
+    say("tester form off: OPS_SESSION_SECRET is missing or too weak");
+  if (pullToken && !isStrongSecret(pullToken))
+    say("intake pull endpoints off: OPS_INTAKE_PULL_TOKEN is too weak");
+  const intake =
+    intakeDir && (testers.length || pullToken)
+      ? createIntake({
+          dir: intakeDir,
+          testers,
+          sessionSecret: isStrongSecret(sessionSecret) ? sessionSecret : undefined,
+          pullToken,
+          names: () => {
+            const list = nameLoader.get();
+            return { names: list, error: nameLoader.error() };
+          },
+        })
+      : null;
+  if (intake)
+    say(`tester form ${intake.formOn ? "on" : "off"}, intake pull ${intake.pullOn ? "on" : "off"}`);
+  // tester intake (end)
   let snapshot;
   const listeners = new Set();
   const subscribe = (fn) => {
@@ -910,6 +972,7 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
     auth,
     webhook,
     cloud: opts.cloud,
+    intake,
   });
   await new Promise((res, rej) => {
     server.once("error", rej);

@@ -379,8 +379,13 @@ export class MigrationService {
           );
         }
         // Drop the external ref so a fresh re-migration re-creates the row.
+        // Only this job's own source: another source's binding of the same entity (a history import's) stays.
         await tx.importExternalRef.deleteMany({
-          where: { entityType: rec.entityType, entityId: id },
+          where: {
+            entityType: rec.entityType,
+            entityId: id,
+            externalSource: job.source.toLowerCase(),
+          },
         });
         await tx.migrationStagingRecord.update({
           where: { id: rec.id },

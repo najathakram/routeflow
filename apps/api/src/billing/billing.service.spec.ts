@@ -15,7 +15,12 @@ jest.mock("./needs-reconcile", () =>
   require("../testing/needs-reconcile-mock").needsReconcileMock(),
 );
 import { Test, TestingModule } from "@nestjs/testing";
-import { BadRequestException, ConflictException, Logger } from "@nestjs/common";
+import {
+  BadRequestException,
+  ConflictException,
+  Logger,
+  ServiceUnavailableException,
+} from "@nestjs/common";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { isLinkPending } from "./link-pending";
 import { SubscriptionService } from "./subscription.service";
@@ -27,6 +32,7 @@ import { normalizePlanKey, planKeyFromEnum } from "./plan-catalog.constants";
 import { PlanCatalogService } from "./plan-catalog.service";
 import { AdminAuditAction } from "../platform-admin/audit-actions.constant";
 import { BillingService } from "./billing.service";
+import { AUTO_LOCK_SKIP_AUDIT_ACTION } from "./auto-lock-gate";
 import { paymentReinstatableWhere } from "./dunning-config";
 import {
   STRIPE_CHECKOUT_APPLIED_ACTION,
@@ -36,6 +42,7 @@ import {
   STRIPE_CHECKOUT_UNLINKED_ACTION,
 } from "./config-snapshot-audit.constants";
 import { BILLING_EVENTS } from "./plan-catalog.constants";
+import * as couponState from "./coupon-state";
 import { PrismaService } from "../prisma/prisma.service";
 import { StripeService } from "./stripe.service";
 import { EmailService } from "../email/email.service";
@@ -335,6 +342,14 @@ describe("BillingService — Stripe churn/reactivation MRR ledger", () => {
 
     it("is a NO-OP delta when the tenant was already non-ACTIVE and never force-writes a status", async () => {
       const { svc, prisma, events } = make({ transitionCount: 0, sub: LIVE_SUB });
+      // W-1509 fixture correction: both CASes miss here because the tenant is not ACTIVE/SUSPENDED (TRIAL), which is what
+      // the name claims. The default findUnique status is ACTIVE, and an ACTIVE read after two missed CASes is a class
+      // drift that the fix retries by throwing; this case must keep today's "left as is" path.
+      prisma.tenant.findUnique.mockResolvedValue({
+        id: "t1",
+        class: "PRODUCTION",
+        status: "TRIAL",
+      });
       await (svc as any).onSubscriptionDeleted(SUB_EVT);
       expect(emitted(events)).not.toContain(BILLING_EVENTS.SUBSCRIPTION_CANCELED);
       // SA-450 (2): the old unconditional tenant.update({status: CANCELLED}) forced TRIAL and
@@ -375,6 +390,159 @@ describe("BillingService — Stripe churn/reactivation MRR ledger", () => {
       const { svc, billingNotification } = make({ transitionCount: 1, sub: LIVE_SUB });
       billingNotification.notifyCancelled.mockRejectedValueOnce(new Error("email down"));
       await expect((svc as any).onSubscriptionDeleted(SUB_EVT)).resolves.toBeUndefined();
+    });
+  });
+
+  // W-1509 (SA-1535 PR-B, C4): cancelFromStripe reads the tenant's class ONCE (the SA-775 pause gate) and then races two
+  // CASes that carry that class in their where. If an operator reclassifies the business in between, both CASes miss for
+  // a reason that is NOT "the tenant is not ACTIVE/SUSPENDED", and today the webhook says "left as is", acks, and the
+  // Stripe-ended subscription is never cancelled. The fix: when both CASes miss AND a fresh read still shows ACTIVE or
+  // SUSPENDED, throw a retryable error BEFORE markCancelledWhilePaused and the coupon reset, so Stripe redelivers and
+  // the retry reads the class afresh. A redelivery onto CANCELLED, READ_ONLY and TRIAL keep today's path (no throw).
+  describe("W-1509 (SA-1535 PR-B): a class change between the gate read and the CAS is retried, not acked", () => {
+    const reading = (cls: string, status: string, extra: Record<string, unknown> = {}) => ({
+      id: "t1",
+      class: cls,
+      status,
+      readOnlyReason: null,
+      ...extra,
+    });
+    // the gate read sees `gate`, every later read sees `fresh` (the class moved in between)
+    const drift = (
+      prisma: any,
+      gate: ReturnType<typeof reading>,
+      fresh: ReturnType<typeof reading>,
+    ) => {
+      prisma.tenant.findUnique.mockReset();
+      prisma.tenant.findUnique.mockResolvedValueOnce(gate).mockResolvedValue(fresh);
+    };
+    const harness = (opts: Parameters<typeof make>[0] = {}) => {
+      const h = make({ sub: LIVE_SUB, transitionCount: 0, plainCasCount: 0, ...opts });
+      const markCancelledWhilePaused = jest.fn().mockResolvedValue(undefined);
+      (h.svc as any).dunning = { markCancelledWhilePaused, bindTransition: jest.fn() };
+      const resetSpy = jest.spyOn(couponState, "resetCouponState");
+      return { ...h, markCancelledWhilePaused, resetSpy };
+    };
+    afterEach(() => jest.restoreAllMocks());
+
+    /** nothing of the "not cancelled" branch or the cancel branch ran: the row is unchanged and no side effect fired */
+    const rowUnchanged = (h: ReturnType<typeof harness>) => {
+      expect(h.markCancelledWhilePaused).not.toHaveBeenCalled();
+      expect(h.resetSpy).not.toHaveBeenCalled(); // no coupon reset
+      expect(h.prisma.tenant.update).not.toHaveBeenCalled();
+      expect(h.prisma.tenantSubscription.update).not.toHaveBeenCalled(); // no cancelAtPeriodEnd / downgrade disarm
+      expect(h.events.emit).not.toHaveBeenCalled();
+      expect(h.billingNotification.notifyCancelled).not.toHaveBeenCalled();
+    };
+
+    it("R1: ACTIVE, class TEST at the gate read, TEST -> PRODUCTION before the CAS: rejects (retryable), row unchanged; the retry ends CANCELLED", async () => {
+      const h = harness();
+      drift(h.prisma, reading("TEST", "ACTIVE"), reading("PRODUCTION", "ACTIVE"));
+      await expect((h.svc as any).onSubscriptionDeleted(SUB_EVT)).rejects.toBeInstanceOf(
+        ServiceUnavailableException,
+      );
+      // the premise: the ACTIVE CAS carried the stale class, so it could not match the reclassified row
+      expect(h.tx.tenant.updateMany.mock.calls[0][0].where).toMatchObject({
+        id: "t1",
+        status: "ACTIVE",
+        class: "TEST",
+      });
+      rowUnchanged(h);
+
+      // the redelivery: the class now reads PRODUCTION, the pause is off, the CAS wins
+      h.prisma.tenant.findUnique.mockReset();
+      h.prisma.tenant.findUnique.mockResolvedValue(reading("PRODUCTION", "ACTIVE"));
+      h.tx.tenant.updateMany.mockClear();
+      h.tx.tenant.updateMany.mockResolvedValue({ count: 1 });
+      await expect((h.svc as any).onSubscriptionDeleted(SUB_EVT)).resolves.toBeUndefined();
+      expect(h.tx.tenant.updateMany.mock.calls[0][0]).toMatchObject({
+        where: { id: "t1", status: "ACTIVE", class: "PRODUCTION" },
+        data: { status: "CANCELLED", readOnlyReason: "stripe_cancelled" },
+      });
+      expect(deltaOf(h.events, BILLING_EVENTS.SUBSCRIPTION_CANCELED)).toBe(-349);
+      expect(h.billingNotification.notifyCancelled).toHaveBeenCalledWith("t1");
+    });
+
+    it("R2: SUSPENDED, TEST -> PRODUCTION before the CAS: rejects (retryable), row unchanged; the retry ends CANCELLED by the plain CAS", async () => {
+      const h = harness();
+      drift(h.prisma, reading("TEST", "SUSPENDED"), reading("PRODUCTION", "SUSPENDED"));
+      await expect((h.svc as any).onSubscriptionDeleted(SUB_EVT)).rejects.toBeInstanceOf(
+        ServiceUnavailableException,
+      );
+      expect(h.prisma.tenant.updateMany.mock.calls[0][0].where).toMatchObject({
+        id: "t1",
+        status: "SUSPENDED",
+        class: "TEST",
+      });
+      rowUnchanged(h);
+
+      h.prisma.tenant.findUnique.mockReset();
+      h.prisma.tenant.findUnique.mockResolvedValue(reading("PRODUCTION", "SUSPENDED"));
+      h.prisma.tenant.updateMany.mockClear();
+      h.prisma.tenant.updateMany.mockResolvedValue({ count: 1 });
+      await expect((h.svc as any).onSubscriptionDeleted(SUB_EVT)).resolves.toBeUndefined();
+      expect(h.prisma.tenant.updateMany.mock.calls[0][0]).toMatchObject({
+        where: { id: "t1", status: "SUSPENDED", class: "PRODUCTION" },
+        data: { status: "CANCELLED", readOnlyReason: "stripe_cancelled" },
+      });
+      expect(h.events.emit).not.toHaveBeenCalled(); // the suspension already removed the run-rate
+      expect(h.billingNotification.notifyCancelled).toHaveBeenCalledWith("t1");
+    });
+
+    it.each([
+      ["R3: a redelivery onto CANCELLED", reading("PRODUCTION", "CANCELLED")],
+      [
+        "R4: READ_ONLY (payment_overdue)",
+        reading("PRODUCTION", "READ_ONLY", { readOnlyReason: "payment_overdue" }),
+      ],
+      ["R6: TRIAL", reading("PRODUCTION", "TRIAL")],
+    ])(
+      "%s: both CASes miss and the fresh read is not ACTIVE/SUSPENDED: no throw, today's 'left as is' path",
+      async (_n, row) => {
+        const h = harness();
+        drift(h.prisma, row, row);
+        await expect((h.svc as any).onSubscriptionDeleted(SUB_EVT)).resolves.toBeUndefined();
+        expect(h.markCancelledWhilePaused).toHaveBeenCalledWith("t1");
+        expect(h.resetSpy).toHaveBeenCalledTimes(1); // the coupon columns still reset
+        expect(h.prisma.tenant.update).not.toHaveBeenCalled();
+        expect(emitted(h.events)).not.toContain(BILLING_EVENTS.SUBSCRIPTION_CANCELED);
+        expect(h.billingNotification.notifyCancelled).not.toHaveBeenCalled();
+      },
+    );
+
+    it("R5: the pause is ON and the class drifts TEST -> PRODUCTION: rejects; the retry takes the hold path with ONE skip record and no CANCELLED write", async () => {
+      const h = harness();
+      (h.svc as any).autoLocks = { isPaused: jest.fn().mockResolvedValue(true) };
+      // recordAutoLockSkip claims through BillingNotificationLog.createMany inside a transaction
+      (h.tx as any).billingNotificationLog = {
+        createMany: jest.fn().mockResolvedValue({ count: 1 }),
+      };
+      drift(h.prisma, reading("TEST", "ACTIVE"), reading("PRODUCTION", "ACTIVE"));
+      // the gate reads TEST (not protected) while paused, so the CASes run and miss
+      await expect((h.svc as any).onSubscriptionDeleted(SUB_EVT)).rejects.toBeInstanceOf(
+        ServiceUnavailableException,
+      );
+      rowUnchanged(h);
+      expect((h.tx as any).billingNotificationLog.createMany).not.toHaveBeenCalled();
+
+      // the redelivery: PRODUCTION while paused is HELD
+      h.prisma.tenant.findUnique.mockReset();
+      h.prisma.tenant.findUnique.mockResolvedValue(reading("PRODUCTION", "ACTIVE"));
+      h.tx.tenant.updateMany.mockClear();
+      h.prisma.tenant.updateMany.mockClear();
+      await expect((h.svc as any).onSubscriptionDeleted(SUB_EVT)).resolves.toBeUndefined();
+      expect((h.tx as any).billingNotificationLog.createMany).toHaveBeenCalledTimes(1);
+      expect(
+        h.tx.auditLog.create.mock.calls.filter(
+          (c: any[]) => c[0].data.action === AUTO_LOCK_SKIP_AUDIT_ACTION,
+        ),
+      ).toHaveLength(1);
+      // no CANCELLED write of any kind: neither CAS ran
+      expect(h.tx.tenant.updateMany).not.toHaveBeenCalled();
+      expect(h.prisma.tenant.updateMany).not.toHaveBeenCalled();
+      expect(h.prisma.tenant.update).not.toHaveBeenCalled();
+      expect(emitted(h.events)).not.toContain(BILLING_EVENTS.SUBSCRIPTION_CANCELED);
+      expect(h.billingNotification.notifyCancelled).not.toHaveBeenCalled();
     });
   });
 
@@ -502,9 +670,16 @@ describe("BillingService — Stripe churn/reactivation MRR ledger", () => {
     });
 
     it("N3: no delta and no notice when the CAS lost the race (the webhook ran first)", async () => {
-      const { svc, billingNotification, events } = make({
+      const { svc, prisma, billingNotification, events } = make({
         stripeStatus: "canceled",
         transitionCount: 0,
+      });
+      // W-1509 fixture correction: the webhook ran first, so the tenant is CANCELLED (not ACTIVE, which after two missed
+      // CASes would be a class drift the fix throws on; the cron would only swallow and log it).
+      prisma.tenant.findUnique.mockResolvedValue({
+        id: "t1",
+        class: "PRODUCTION",
+        status: "CANCELLED",
       });
       await svc.reconcileCanceledSubscriptions();
       expect(billingNotification.notifyCancelled).not.toHaveBeenCalled();
@@ -1074,6 +1249,111 @@ describe("BillingService — Stripe churn/reactivation MRR ledger", () => {
         expect(alertOf(prisma)).toMatchObject({ meta: { checkoutSessionId: "cs_locked" } });
         err.mockRestore();
         warn.mockRestore();
+      });
+    });
+
+    // W-1509 (SA-1535 PR-B, second part): a checkout that links or activates a business whose class is not PRODUCTION
+    // leaves ONE platform-admin notice per session (idempotent per session id, in the shape of
+    // alertCheckoutPaidOnLockedTenant). It never blocks and never changes the status. The fix decides the exact audit
+    // action constant, so the assertions go through `classNotices`, which matches ANY platform-admin notice row whose
+    // meta names the session and whose message or meta says the class (TEST) is not PRODUCTION.
+    describe("W-1509 (SA-1535 PR-B): a checkout on a business that is not PRODUCTION leaves one admin notice per session", () => {
+      const session = {
+        id: "cs_w1509",
+        metadata: { tenantId: "t1" },
+        subscription: "sub_1",
+        customer: "cus_1",
+        payment_status: "paid",
+        amount_total: 34_900,
+      };
+      const tenantRow = (cls: string, status: string) => ({
+        id: "t1",
+        class: cls,
+        status,
+        readOnlyReason: null,
+        plan: "STARTER",
+        planVersionId: "v1",
+      });
+      const subOf = (cls: string) => ({
+        tenantId: "t1",
+        planKey: "BUSINESS",
+        basePriceSnapshot: 349,
+        discount: 0,
+        stripeSubId: null,
+        stripeCustomerId: "cus_1",
+        tenant: { status: "TRIAL", readOnlyReason: null, class: cls },
+      });
+      /** a lenient `where` evaluator over the stored audit rows: scalars by equality, meta.path/equals, OR / AND. */
+      const rowMatches = (row: any, where: any): boolean =>
+        where == null ||
+        Object.entries(where).every(([k, v]: [string, any]) => {
+          if (k === "OR") return v.some((w: any) => rowMatches(row, w));
+          if (k === "AND")
+            return (Array.isArray(v) ? v : [v]).every((w: any) => rowMatches(row, w));
+          if (k === "meta") return v?.path ? row.meta?.[v.path[0]] === v.equals : true;
+          if (v !== null && typeof v === "object") return true; // an operator this fake does not model (gte, not, in)
+          return row[k] === v;
+        });
+      /** one in-memory audit trail behind BOTH clients, so a redelivery meets what the first delivery wrote */
+      const harness = (cls: string) => {
+        const h = make({ transitionCount: 1, sub: subOf(cls) });
+        const rows: any[] = [];
+        const create = async ({ data }: any) => {
+          rows.push(data);
+          return {};
+        };
+        const findFirst = async ({ where }: any) =>
+          rows.find((r) => rowMatches(r, where)) ? { id: "row" } : null;
+        h.prisma.auditLog.create.mockImplementation(create);
+        h.tx.auditLog.create.mockImplementation(create);
+        h.prisma.auditLog.findFirst.mockImplementation(findFirst);
+        h.tx.auditLog.findFirst.mockImplementation(findFirst);
+        h.prisma.tenant.findUnique.mockResolvedValue(tenantRow(cls, "TRIAL"));
+        jest
+          .spyOn(h.svc, "syncStripeSubscriptionPrice")
+          .mockResolvedValue({ synced: true, unchanged: true });
+        return { ...h, rows };
+      };
+      // every platform-admin row that names this session (the fix's action constant is not assumed)
+      const adminRowsOfSession = (rows: any[]) =>
+        rows.filter(
+          (d) => d.meta?.platformAdmin === true && d.meta?.checkoutSessionId === session.id,
+        );
+      const classNotices = (rows: any[]) =>
+        adminRowsOfSession(rows).filter((d) => {
+          const text = `${d.meta?.message ?? ""} ${JSON.stringify(d.meta ?? {})}`;
+          return /TEST/.test(text) && /class/i.test(text) && /not\s+PRODUCTION/i.test(text);
+        });
+
+      it("N1: a TEST-class business whose checkout completes paid: exactly ONE notice row for the session, and the status still activates", async () => {
+        const h = harness("TEST");
+        await (h.svc as any).onCheckoutCompleted(session);
+        // it never blocks: the activating CAS still ran
+        expect(
+          h.tx.tenant.updateMany.mock.calls.some((c: any[]) => c[0].data.status === "ACTIVE"),
+        ).toBe(true);
+        expect(classNotices(h.rows)).toHaveLength(1);
+        expect(classNotices(h.rows)[0]).toMatchObject({ tenantId: "t1", entityType: "tenant" });
+      });
+
+      it("N1: the same session delivered twice reaches the notice twice and still leaves ONE (the dedupe) [two notices]", async () => {
+        // R-408 MINOR-1: a PAID redelivery returns at ALREADY_APPLIED before the notice, so it never tested the dedupe.
+        // The unpaid completion (it links, writes no APPLIED marker) then the settled delivery of the SAME session both
+        // pass the notice; only the per-session dedupe keeps it to one.
+        const h = harness("TEST");
+        await (h.svc as any).onCheckoutCompleted({ ...session, payment_status: "unpaid" });
+        expect(classNotices(h.rows)).toHaveLength(1);
+        await (h.svc as any).onCheckoutCompleted(session);
+        expect(classNotices(h.rows)).toHaveLength(1);
+      });
+
+      it("N1: a PRODUCTION business leaves no notice for the session", async () => {
+        const h = harness("PRODUCTION");
+        await (h.svc as any).onCheckoutCompleted(session);
+        expect(
+          h.tx.tenant.updateMany.mock.calls.some((c: any[]) => c[0].data.status === "ACTIVE"),
+        ).toBe(true);
+        expect(adminRowsOfSession(h.rows)).toHaveLength(0);
       });
     });
 
@@ -3120,6 +3400,13 @@ describe("#2440 subscription upkeep — match by subscription id, status mapping
         plainCasCount: 0,
         sub: LIVE_SUB,
       });
+      // W-1509 fixture correction: the tenant is TRIAL (the default read says ACTIVE, which after two missed CASes is a
+      // class drift the fix retries by throwing). The READ_ONLY twin of this case is pinned in the W-1509 block (R4).
+      prisma.tenant.findUnique.mockResolvedValue({
+        id: "t1",
+        class: "PRODUCTION",
+        status: "TRIAL",
+      });
       await (svc as any).onSubscriptionDeleted(SUB_EVT);
       expect(prisma.tenant.update).not.toHaveBeenCalled();
       expect(prisma.tenantSubscription.update).not.toHaveBeenCalled();
@@ -3128,9 +3415,15 @@ describe("#2440 subscription upkeep — match by subscription id, status mapping
     });
 
     it("a duplicate webhook after ACTIVE ⇒ CANCELLED books the churn delta exactly once", async () => {
-      const { svc, tx, events } = make({ transitionCount: 1, sub: LIVE_SUB });
+      const { svc, prisma, tx, events } = make({ transitionCount: 1, sub: LIVE_SUB });
       await (svc as any).onSubscriptionDeleted(SUB_EVT);
       tx.tenant.updateMany.mockResolvedValue({ count: 0 }); // now CANCELLED: the CAS loses
+      // W-1509 fixture correction: the redelivery reads the tenant as CANCELLED (the default read would say ACTIVE, a drift)
+      prisma.tenant.findUnique.mockResolvedValue({
+        id: "t1",
+        class: "PRODUCTION",
+        status: "CANCELLED",
+      });
       await (svc as any).onSubscriptionDeleted(SUB_EVT);
       expect(
         emitted(events).filter((t: string) => t === BILLING_EVENTS.SUBSCRIPTION_CANCELED),
@@ -4450,12 +4743,16 @@ describe("onCheckoutCompleted: a PAID pick session applies its own terms, settle
       expect(unlinkedRows(h)).toHaveLength(1);
     });
 
-    it("W6: a CARD pick with a price mismatch (never linked) writes no UNLINKED row", async () => {
+    // SA-1340: a refused CARD pick (never linked) leaves one inert session UNLINKED row (the handler cannot tell the event
+    // type from a bank debit's settle); it ends nothing, as nothing is pending. See "SA-1340 3a / 3b" below.
+    it("W6: a CARD pick with a price mismatch (never linked) leaves one inert session UNLINKED row and is not pending", async () => {
       const h = setup(TRIAL());
       h.stripe.getSubscription.mockResolvedValue(stripeSubOf(9900));
       await (h.svc as any).onCheckoutCompleted(pickSession());
       expect(notApplied(h)).toHaveLength(1);
-      expect(unlinkedRows(h)).toHaveLength(0);
+      expect(unlinkedRows(h)).toHaveLength(1);
+      expect(unlinkedRows(h)[0].meta).toMatchObject({ sessionId: "cs_pick" });
+      expect(await pending(h)).toBe(false);
     });
 
     it("W4: a failed bank debit writes UNLINKED once, and the link is no longer pending", async () => {
@@ -4525,6 +4822,68 @@ describe("onCheckoutCompleted: a PAID pick session applies its own terms, settle
         await (h.svc as any).onCheckoutCompleted(unpaid());
         h.link();
         expect(unlinkedRows(h).map((r: any) => r.meta.sessionId)).toEqual(["cs_other"]);
+        expect(await pending(h)).toBe(true);
+      });
+    });
+
+    // SA-1340 (R-392 LOW-1, SA-B 7248801676): every terminal outcome of a session ends that session's link, in either
+    // event order. The settled refused-pick exit passes `sessionMarker`, like the failed debit, so a refusal delivered
+    // BEFORE its unpaid completion leaves a marker for its own session and the late LINKED is born ended. A refused CARD
+    // pick (nothing pending) now leaves one inert UNLINKED row: accepted, the handler cannot tell the event type.
+    describe("SA-1340: a refused settled pick delivered before its unpaid completion", () => {
+      it("SA-1340 1: the refused settle, then the unpaid completion of the SAME session, is not pending, with one refusal notice and one session UNLINKED [pending]", async () => {
+        const h = setup(TRIAL());
+        h.stripe.getSubscription.mockResolvedValue(stripeSubOf(9900)); // billed 99.00 against the quoted 199.00
+        await (h.svc as any).onCheckoutCompleted(pickSession());
+        expect(notApplied(h)).toHaveLength(1);
+        expect(notApplied(h)[0].meta).toMatchObject({ reason: "pick_price_mismatch" });
+        h.stripe.getSubscription.mockResolvedValue(stripeSubOf(19900));
+        await (h.svc as any).onCheckoutCompleted(unpaid());
+        h.link();
+        expect(linkedRows(h)).toHaveLength(1);
+        expect(unlinkedRows(h)).toHaveLength(1);
+        expect(unlinkedRows(h)[0]).toMatchObject({
+          entityType: STRIPE_CHECKOUT_LINK_ENTITY,
+          entityId: "sub_1",
+          meta: { sessionId: "cs_pick", reason: "pick_price_mismatch" },
+        });
+        expect(notApplied(h)).toHaveLength(1);
+        expect(await pending(h)).toBe(false);
+        // later checkouts are not refused as still clearing, and a price push is not held for the link
+        const push = await h.svc.pushResolvedPriceToStripe("t1");
+        expect(push.reason).not.toBe("subscription_link_pending");
+      });
+
+      // SA-1340 2 (unchanged): the completion, then the refused settle, gives one UNLINKED row and not pending. It is
+      // the first W6 test above, which asserts exactly that, so it is cited rather than repeated.
+
+      it("SA-1340 3a: a refused CARD pick while ANOTHER session's link is pending ends that link, as before", async () => {
+        const h = setup(TRIAL());
+        await (h.svc as any).onCheckoutCompleted(unpaid({ id: "cs_other" }));
+        h.link();
+        expect(await pending(h)).toBe(true);
+        h.stripe.getSubscription.mockResolvedValue(stripeSubOf(9900));
+        await (h.svc as any).onCheckoutCompleted(pickSession({ id: "cs_card" }));
+        expect(notApplied(h)).toHaveLength(1);
+        expect(unlinkedRows(h)).toHaveLength(1);
+        expect(unlinkedRows(h)[0].meta).toMatchObject({ sessionId: "cs_card" });
+        expect(await pending(h)).toBe(false);
+      });
+
+      it("SA-1340 3b: a refused CARD pick with nothing pending leaves one inert row, and a NEW session's unpaid completion is still pending [ended by the orphan row]", async () => {
+        const h = setup(TRIAL());
+        h.stripe.getSubscription.mockResolvedValue(stripeSubOf(9900));
+        await (h.svc as any).onCheckoutCompleted(pickSession({ id: "cs_card" }));
+        expect(notApplied(h)).toHaveLength(1);
+        expect(unlinkedRows(h)).toHaveLength(1);
+        expect(unlinkedRows(h)[0].meta).toMatchObject({ sessionId: "cs_card" });
+        // the same card session delivered again adds no second row (the refusal's per-session dedupe)
+        await (h.svc as any).onCheckoutCompleted(pickSession({ id: "cs_card" }));
+        expect(unlinkedRows(h)).toHaveLength(1);
+        h.stripe.getSubscription.mockResolvedValue(stripeSubOf(19900));
+        await (h.svc as any).onCheckoutCompleted(unpaid({ id: "cs_new" }));
+        h.link();
+        expect(linkedRows(h)).toHaveLength(1);
         expect(await pending(h)).toBe(true);
       });
     });
@@ -4624,12 +4983,26 @@ describe("onCheckoutCompleted: a PAID pick session applies its own terms, settle
           await (h.svc as any).onCheckoutCompleted(unpaid());
           h.link();
           expect(await pending(h)).toBe(true);
+          // recordAutoLockSkip claims `billingNotificationLog.createMany` (a NEW claim: count 1), then writes the skip audit row
+          const claim = jest.fn().mockResolvedValue({ count: 1 });
+          (h.tx as any).billingNotificationLog = { createMany: claim };
           pause(h, true);
           await (h.svc as any).cancelFromStripe(row, "subscription_deleted");
           expect(unlinkedRows(h)).toHaveLength(1);
           expect(unlinkedRows(h)[0]).toMatchObject({
             entityId: "sub_1",
             meta: { reason: "subscription_deleted" },
+          });
+          // R-391: the held cancel recorded its skip (one claim, one AUTO_LOCK_SKIP audit row, kind stripe_cancelled)
+          expect(claim).toHaveBeenCalledTimes(1);
+          const skips = h.marks.filter((m: any) => m.action === AUTO_LOCK_SKIP_AUDIT_ACTION);
+          expect(skips).toHaveLength(1);
+          expect(skips[0]).toMatchObject({
+            tenantId: "t1",
+            meta: {
+              kind: "stripe_cancelled",
+              wouldHaveSet: { status: "CANCELLED", from: "ACTIVE" },
+            },
           });
           expect(await pending(h)).toBe(false);
           expect(cancelled(h)).toHaveLength(0);

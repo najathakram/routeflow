@@ -4,7 +4,7 @@ import {
   annualSaving,
   cyclePrice,
   prorateDaily,
-  daysBetween,
+  termDaysBetween,
   addMonthsUtc,
   addCycle,
   periodMonths,
@@ -78,16 +78,16 @@ describe("billing-math — subscription money (regression lock)", () => {
     });
   });
 
-  describe("daysBetween (UTC, ceil, never negative)", () => {
+  describe("termDaysBetween (UTC, ceil, never negative)", () => {
     it("counts remaining days", () => {
-      expect(daysBetween(new Date("2026-07-15T00:00:00Z"), new Date("2026-07-31T00:00:00Z"))).toBe(
-        16,
-      );
+      expect(
+        termDaysBetween(new Date("2026-07-15T00:00:00Z"), new Date("2026-07-31T00:00:00Z")),
+      ).toBe(16);
     });
     it("never negative", () => {
-      expect(daysBetween(new Date("2026-07-31T00:00:00Z"), new Date("2026-07-15T00:00:00Z"))).toBe(
-        0,
-      );
+      expect(
+        termDaysBetween(new Date("2026-07-31T00:00:00Z"), new Date("2026-07-15T00:00:00Z")),
+      ).toBe(0);
     });
   });
 

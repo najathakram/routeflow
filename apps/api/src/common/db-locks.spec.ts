@@ -116,6 +116,7 @@ describe("db-locks — withAdvisoryLock (T1, R1)", () => {
         "stock-count-product",
         "payment-ref",
         "vendor-bill-number",
+        "legacy-import-file",
       ]);
     });
   });
