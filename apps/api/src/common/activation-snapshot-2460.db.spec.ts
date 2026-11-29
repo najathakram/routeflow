@@ -22,6 +22,7 @@ import { randomUUID } from "crypto";
 import { PrismaClient, TenantClass, TenantStatus } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
+import { NO_SNAPSHOT_BEFORE_Y4A } from "@routeflow/pricing";
 import { describeDb, requireLocalDatabaseUrl } from "./testing/db-spec";
 import { PlatformAdminService } from "../platform-admin/platform-admin.service";
 import { SubscriptionMutationService } from "../billing/subscription-mutation.service";
@@ -251,7 +252,11 @@ describeDb(
         return 0;
       }
       return mrr.priceSubscription(
-        { basePriceSnapshot: t.subscription.basePriceSnapshot, discount: t.subscription.discount },
+        {
+          basePriceSnapshot: t.subscription.basePriceSnapshot,
+          discount: t.subscription.discount,
+          annualPriceSnapshot: NO_SNAPSHOT_BEFORE_Y4A,
+        },
         [],
       );
     }
