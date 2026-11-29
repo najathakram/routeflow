@@ -13,12 +13,13 @@ jest.mock("./stock-position", () => ({
 /** W-1478: the service hands the TENANT-SCOPED client and the caller's tenant to the one read. */
 describe("InventoryService.getStockPositions", () => {
   let service: InventoryService;
-  let prisma: ReturnType<typeof createMockPrisma> & Record<string, any>;
+  // Loosely typed on purpose: the test swaps getTenantId / forTenant for plain stubs.
+  let prisma: any;
   const scoped = { scoped: true };
 
   beforeEach(async () => {
     (readStockPositions as jest.Mock).mockClear();
-    prisma = createMockPrisma() as any;
+    prisma = createMockPrisma();
     prisma.getTenantId = jest.fn(() => "t-acme");
     prisma.forTenant = jest.fn(() => scoped);
     const module: TestingModule = await Test.createTestingModule({

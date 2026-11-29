@@ -1,8 +1,8 @@
 import { OrderStatus, Prisma } from "@prisma/client";
-import { MAX_STOCK_POSITION_IDS } from "@routeflow/types";
+import { MAX_STOCK_POSITION_IDS as SHARED_MAX } from "@routeflow/types";
 import { openOrderLinesWithOrderCount } from "../orders/open-order-lines";
 import { CARD_OPEN_STATUSES } from "../products/product-open-orders.service";
-import { RESERVED_ORDER_CAP, readStockPositions } from "./stock-position";
+import { MAX_STOCK_POSITION_IDS, RESERVED_ORDER_CAP, readStockPositions } from "./stock-position";
 
 jest.mock("../orders/open-order-lines", () => ({ openOrderLinesWithOrderCount: jest.fn() }));
 
@@ -162,6 +162,10 @@ describe("readStockPositions", () => {
     expect(await readStockPositions(db, T, [""])).toEqual({ items: [], reservedComplete: true });
     expect(db.product.findMany).not.toHaveBeenCalled();
     expect(openReads).not.toHaveBeenCalled();
+  });
+
+  it("T5: the API cap mirrors the shared @routeflow/types cap (a value import would crash dist)", () => {
+    expect(MAX_STOCK_POSITION_IDS).toBe(SHARED_MAX);
   });
 
   it("T5: 201 ids use 200; duplicates collapse", async () => {

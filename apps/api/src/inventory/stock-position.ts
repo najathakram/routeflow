@@ -1,12 +1,19 @@
-import { ProductKind } from "@prisma/client";
-import {
-  MAX_STOCK_POSITION_IDS,
-  type StockPositionItem,
-  type StockPositionResponse,
-} from "@routeflow/types";
+import { ProductKind, PurchaseOrderStatus } from "@prisma/client";
+// Type-only: @routeflow/types has no compiled entry, so a value import would crash `node dist/main.js`.
+import type { StockPositionItem, StockPositionResponse } from "@routeflow/types";
 import { roundQty } from "../common/invoiced-sales";
 import { openOrderLinesWithOrderCount, type OpenOrderLinesDb } from "../orders/open-order-lines";
 import { CARD_OPEN_STATUSES, cardRemainingQty } from "../products/product-open-orders.service";
+
+/** Most product ids one call reads. Mirrors @routeflow/types MAX_STOCK_POSITION_IDS (pinned by the spec). */
+export const MAX_STOCK_POSITION_IDS = 200;
+
+/** POs whose lines count: SENT and PARTIAL as Incoming, DRAFT as "In drafts". */
+const OPEN_PO_STATUSES: PurchaseOrderStatus[] = [
+  PurchaseOrderStatus.DRAFT,
+  PurchaseOrderStatus.SENT,
+  PurchaseOrderStatus.PARTIAL,
+];
 
 /** Newest open ORDERS read for "Reserved"; a full window reports `reservedComplete: false`. */
 export const RESERVED_ORDER_CAP = 2000;
@@ -18,7 +25,7 @@ interface StockProductRow {
 }
 interface StockPoRow {
   id: string;
-  status: string;
+  status: PurchaseOrderStatus;
   items: { productId: string; qtyOrdered: unknown; qtyReceived: unknown }[];
 }
 
@@ -66,7 +73,7 @@ export async function readStockPositions(
     db.purchaseOrder.findMany({
       where: {
         items: { some: { productId: { in: ids } } },
-        status: { in: ["DRAFT", "SENT", "PARTIAL"] },
+        status: { in: OPEN_PO_STATUSES },
         ...(opts.excludePoId ? { id: { not: opts.excludePoId } } : {}),
       },
       select: {
@@ -94,7 +101,7 @@ export async function readStockPositions(
     for (const l of po.items ?? []) {
       const left = Math.max(num(l.qtyOrdered) - num(l.qtyReceived), 0);
       const e = incoming.get(l.productId) ?? { pieces: 0, pos: new Set<string>(), draft: 0 };
-      if (po.status === "DRAFT") e.draft += left;
+      if (po.status === PurchaseOrderStatus.DRAFT) e.draft += left;
       else if (left > 0) {
         e.pieces += left;
         e.pos.add(po.id);
