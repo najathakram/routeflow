@@ -190,13 +190,22 @@ export class StageRunner {
     );
   }
 
-  /** The terminal write: status, counts and the token's clearing in ONE transaction; a compare-and-set on PARSING. */
+  /**
+   * The terminal write: status, counts and the token's clearing in ONE transaction; a compare-and-set on PARSING.
+   * SA-1346 (B1): a batch that ends FAILED owns no document. The documents go in the same transaction and only when this
+   * write flipped the batch, so a dead batch never keeps a source key that a retry's writer would then read as "already
+   * staged". Issues and files stay, so staff can read why it failed and a retry can upload the file again.
+   */
   private finish(id: string, status: "STAGED" | "FAILED", counts: object): Promise<unknown> {
-    return this.prisma.tenantTransaction((tx: any) =>
-      tx.legacyImportBatch.updateMany({
+    return this.prisma.tenantTransaction(async (tx: any) => {
+      const flipped = await tx.legacyImportBatch.updateMany({
         where: { id, status: "PARSING" },
         data: { status, counts, progress: status === "STAGED" ? 100 : 0, jobTokenHash: null },
-      }),
-    );
+      });
+      if (status === "FAILED" && flipped.count === 1) {
+        await tx.legacySalesDocument.deleteMany({ where: { batchId: id } });
+      }
+      return flipped;
+    });
   }
 }

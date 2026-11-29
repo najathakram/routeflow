@@ -11,10 +11,14 @@
  *
  * Synthetic `acme` data; throwaway `qa-a3-*` tenants.
  */
+import { Readable } from "stream";
 import { describeDb } from "../../common/testing/db-spec";
 import { makeStageHarness, type StageHarness } from "../testing/stage-db-harness";
 import { acmeRow, readRows, stageInput } from "../testing/stage-fixtures";
+import { salesCsv } from "../testing/synthetic-sales-file";
 import { LegacyBatchService } from "./legacy-batch.service";
+import { hashJobToken } from "./stage-job";
+import { StageRunner } from "./stage-runner";
 import { StageWriter } from "./stage-writer";
 
 describeDb("R-402 B1 / M1: documents shared between batches (real Postgres)", () => {
@@ -35,46 +39,82 @@ describeDb("R-402 B1 / M1: documents shared between batches (real Postgres)", ()
     h.count(`SELECT count(*)::int AS n FROM "LegacySalesDocument" WHERE "batchId" = $1`, batchId);
   const issuesIn = (batchId: string) =>
     h.count(`SELECT count(*)::int AS n FROM "LegacyImportIssue" WHERE "batchId" = $1`, batchId);
-  const setStatus = (tenantId: string, batchId: string, status: string) =>
-    h.as(tenantId, () =>
-      h.svc.tenantTransaction((tx: any) =>
-        tx.legacyImportBatch.updateMany({ where: { id: batchId }, data: { status } }),
-      ),
+  /** The real runner over a stored file; `writer` can be wrapped to make the job die after it stored its documents. */
+  const runnerFor = (files: Record<string, Buffer>, w: Pick<StageWriter, "stageFile"> = writer) =>
+    new StageRunner(
+      h.svc,
+      { downloadStream: async (key: string) => Readable.from([files[key]!]) } as any,
+      w as StageWriter,
+    );
+  const parsingBatch = async (T: string, token: string, storageKey: string) => {
+    const batchId = await h.seedBatch(T, { status: "PARSING", token: hashJobToken(token) });
+    await h.seedFile(T, batchId, { storageKey });
+    return batchId;
+  };
+  /** SA-1346 invariant: no document belongs to a FAILED or DISCARDED batch. */
+  const documentsOfDeadBatches = (T: string) =>
+    h.count(
+      `SELECT count(*)::int AS n FROM "LegacySalesDocument" d JOIN "LegacyImportBatch" b ON b."id" = d."batchId" WHERE d."tenantId" = $1 AND b."status" IN ('FAILED', 'DISCARDED')`,
+      T,
     );
 
-  it("B1: a retry after a FAILED batch does not confirm with documents missing", async () => {
+  it("B1: a retry after a FAILED batch stages every document and confirms whole; a FAILED batch owns no document", async () => {
     const T = await h.tenant("b1");
-    const all = rowsFor("5001", "5002", "5003");
+    const files = {
+      first: salesCsv(rowsFor("5001", "5002")),
+      retry: salesCsv(rowsFor("5001", "5002", "5003")),
+    };
 
-    // The first run stored two of the three documents, then the job died: the batch is FAILED and keeps its rows.
-    const first = await h.seedBatch(T, { status: "PARSING", token: "x" });
-    const firstFile = await h.seedFile(T, first);
-    const partial = await readRows(rowsFor("5001", "5002"));
+    // The first run stores its two documents, then the job dies: the batch is FAILED (UNEXPECTED).
+    const first = await parsingBatch(T, "tok-1", "first");
+    const dying = {
+      stageFile: async (input: any) => {
+        await writer.stageFile(input);
+        throw new Error("boom");
+      },
+    };
+    await expect(
+      h.as(T, () => runnerFor(files, dying).run({ tenantId: T, batchId: first, token: "tok-1" })),
+    ).rejects.toThrow("boom");
+    expect(
+      (await h.prisma.legacyImportBatch.findFirstOrThrow({ where: { id: first } })).status,
+    ).toBe("FAILED");
+    expect(await docsIn(first)).toBe(0);
+    expect(await documentsOfDeadBatches(T)).toBe(0);
+    expect(await issuesIn(first)).toBe(0); // (the file's own issue rows stay readable; this run had none)
+
+    // The retry: a new batch with the same file, run to the end by the real job.
+    const retry = await parsingBatch(T, "tok-2", "retry");
+    await h.as(T, () => runnerFor(files).run({ tenantId: T, batchId: retry, token: "tok-2" }));
+    expect(await docsIn(retry)).toBe(3);
+    const confirmed = await h.as(T, () => batches.confirm(retry));
+    expect(confirmed).toMatchObject({ status: "CONFIRMED" });
+    expect(await documentsOfDeadBatches(T)).toBe(0);
+  });
+
+  it("B1 pin: a batch that FAILS because every file was refused, and a DISCARDED batch, own no documents", async () => {
+    const T = await h.tenant("b1pin");
+    const bad = await parsingBatch(T, "tok-3", "bad");
     await h.as(T, () =>
-      writer.stageFile(stageInput({ tenantId: T, batchId: first, fileId: firstFile }, partial)),
+      runnerFor({ bad: Buffer.from("not,a,known,layout\r\n1,2,3,4\r\n") }).run({
+        tenantId: T,
+        batchId: bad,
+        token: "tok-3",
+      }),
     );
-    await setStatus(T, first, "FAILED");
-    expect(await docsIn(first)).toBe(2);
-
-    // The retry: a new batch with the same file, staged to the end.
-    const retry = await h.seedBatch(T, { status: "PARSING", token: "y" });
-    const retryFile = await h.seedFile(T, retry);
-    const whole = await readRows(all);
+    const good = await parsingBatch(T, "tok-4", "good");
     await h.as(T, () =>
-      writer.stageFile(stageInput({ tenantId: T, batchId: retry, fileId: retryFile }, whole)),
+      runnerFor({ good: salesCsv(rowsFor("5101")) }).run({
+        tenantId: T,
+        batchId: good,
+        token: "tok-4",
+      }),
     );
-    await setStatus(T, retry, "STAGED");
-
-    const confirmed = await h
-      .as(T, () => batches.confirm(retry))
-      .then(
-        () => true,
-        () => false,
-      );
-    const held = await docsIn(retry);
-    // Either the retry holds every document of the file, or the confirm refuses. Confirming with a part is the bug.
-    const outcome = confirmed && held < 3 ? `CONFIRMED_WITH_${3 - held}_DOCUMENT(S)_MISSING` : "OK";
-    expect(outcome).toBe("OK");
+    await h.as(T, () => batches.remove(good));
+    expect((await h.prisma.legacyImportBatch.findFirstOrThrow({ where: { id: bad } })).status).toBe(
+      "FAILED",
+    );
+    expect(await documentsOfDeadBatches(T)).toBe(0);
   });
 
   it("M1: two batches parsing the same documents at once never end in a raw unique-key error", async () => {

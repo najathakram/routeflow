@@ -17,6 +17,7 @@ function harness(stageFile: jest.Mock) {
   const tx = {
     legacyImportFile: { updateMany: jest.fn(async () => ({ count: 1 })) },
     legacyImportBatch: { updateMany: jest.fn(async () => ({ count: 1 })) },
+    legacySalesDocument: { deleteMany: jest.fn(async () => ({ count: 0 })) },
   };
   const prisma = {
     getTenantId: () => "t-a",
