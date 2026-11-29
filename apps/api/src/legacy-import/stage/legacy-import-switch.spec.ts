@@ -104,7 +104,10 @@ describe("SA-1343 (d): the history-import routes are behind a default-off switch
     expect((await req().post("/legacy-import/batches/b-1/confirm")).status).toBe(200);
     expect((await req().delete("/legacy-import/batches/b-1")).status).toBe(200);
     expect((await req().get("/legacy-import/batches/b-1/issues.csv")).status).toBe(200);
-    expect(calls).toHaveBeenCalledTimes(7);
+    // the upload route and the issues list too: every one of the 9 routes answers with the switch on
+    expect((await routes[3][1]()).status).toBe(201);
+    expect((await req().get("/legacy-import/batches/b-1/issues")).status).toBe(200);
+    expect(calls).toHaveBeenCalledTimes(9);
   });
 
   it("the switch guard runs before the auth guards, so even an anonymous caller sees a plain 404", () => {
