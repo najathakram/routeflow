@@ -1218,6 +1218,32 @@ describe("onCheckoutCompleted — B445 planKey + basePriceSnapshot write", () =>
     expect(deltaOf(events, BILLING_EVENTS.SUBSCRIPTION_RESUMED)).toBe(349);
   });
 
+  // B1400 (SA-1304 v3 Y1 / BP-2): the completion stamped billingInterval but never the cycle, so a yearly checkout
+  // left cycle MONTHLY. The cycle now rides the same conditional as the interval: no interval, no cycle write.
+  it.each([
+    ["year", "ANNUAL"],
+    ["month", "MONTHLY"],
+  ])(
+    "REG-B1400 a checkout completed with interval %s writes cycle %s beside it, on create and update [cycle MONTHLY with interval year]",
+    async (interval, cycle) => {
+      const { svc, prisma } = make({ transitionCount: 1 });
+      const s = session("GROWTH");
+      await (svc as any).onCheckoutCompleted({ ...s, metadata: { ...s.metadata, interval } });
+      const call = prisma.tenantSubscription.upsert.mock.calls[0][0];
+      expect(call.create).toMatchObject({ billingInterval: interval, cycle });
+      expect(call.update).toMatchObject({ billingInterval: interval, cycle });
+    },
+  );
+
+  it("REG-B1400 a checkout with no interval writes neither the interval nor the cycle on update (unchanged)", async () => {
+    const { svc, prisma } = make({ transitionCount: 1 });
+    await (svc as any).onCheckoutCompleted(session("GROWTH"));
+    const call = prisma.tenantSubscription.upsert.mock.calls[0][0];
+    expect(call.update).not.toHaveProperty("billingInterval");
+    expect(call.update).not.toHaveProperty("cycle");
+    expect(call.create).not.toHaveProperty("cycle");
+  });
+
   it("(3) idempotent replay of the same webhook emits the MRR delta only once — the existing CAS covers it, no new mechanism added", async () => {
     const { svc, tx, events } = make({ transitionCount: 1 });
     tx.tenant.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
