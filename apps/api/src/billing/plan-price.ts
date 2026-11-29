@@ -8,16 +8,14 @@
  * pinned or the published catalog version) and the row's override columns.
  */
 
-import { roundMoney } from "@routeflow/pricing";
+import { annualFromMonthly } from "@routeflow/pricing";
+
+// SA-1304 Y2: the annual-from-monthly rule moved to `packages/pricing/src/subscription-term.ts`; the re-export keeps the old import path.
+export { annualFromMonthly } from "@routeflow/pricing";
 
 /** Tenant-facing copy for the `PLAN_PRICE_INVALID` refusal: what happened, what to do. */
 export const PLAN_PRICE_INVALID_MESSAGE =
   "This plan's price is not a valid number, so nothing was changed. Correct the monthly or annual fee, then try again.";
-
-/** The ONE annual-from-monthly rule: whole cents (33.33 x 10 is 333.29999999999995 unrounded). */
-export function annualFromMonthly(monthly: number): number {
-  return roundMoney(monthly * 10);
-}
 
 export type PlanPriceSource = "override" | "catalog";
 
