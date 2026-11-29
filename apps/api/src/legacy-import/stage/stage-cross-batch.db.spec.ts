@@ -1,13 +1,12 @@
 /**
- * R-402 B1 and M1, real Postgres. RED on purpose until the SA-B ruling's fix lands; each case states the invariant the
- * fix must keep, not one particular fix.
+ * SA-1346 (R-402 B1 and M1), real Postgres.
  *
- *  - B1: a retry after a FAILED batch must not confirm with documents silently missing. A FAILED batch keeps its rows,
- *    the writer dedups against every batch (dead ones too) and the confirm guard ignores dead batches, so the retry
- *    stages only the documents the dead batch did not have, reads STAGED, and confirms as if it were whole.
- *  - M1: two batches parsing overlapping documents at the same moment must not end in a raw P2002. Both read "not staged"
- *    before either inserts; the second insert hits the unique key, the error escapes the writer (the job then marks the
- *    batch FAILED with no issue row explaining why).
+ *  - B1: a batch that ends FAILED owns no document (the runner deletes them in the same transaction as the status flip),
+ *    so a retry stores every document and confirms whole. The invariant is pinned: no document belongs to a FAILED or
+ *    DISCARDED batch.
+ *  - M1: two batches parsing overlapping documents at the same moment: the chunk is retried once, the loser records coded
+ *    DUPLICATE_DOCUMENT issues; a second unique-key error fails that file with DOCUMENT_STAGED_CONCURRENTLY, never
+ *    "UNEXPECTED".
  *
  * Synthetic `acme` data; throwaway `qa-a3-*` tenants.
  */
@@ -181,9 +180,71 @@ describeDb("R-402 B1 / M1: documents shared between batches (real Postgres)", ()
       .filter((e) => e.code === "P2002" || e.name === "PrismaClientKnownRequestError");
     expect(raw).toEqual([]);
 
-    // Every document is stored once, in one of the two batches; the batch that did not get one says why.
+    // Every document is stored once, in one of the two batches; the batch that did not get one says why (SA-1346 M1:
+    // the chunk is retried once, so the loser reads the winner's rows and records coded DUPLICATE_DOCUMENT issues).
     expect((await docsIn(a)) + (await docsIn(b))).toBe(2);
     const loser = (await docsIn(a)) < 2 ? a : b;
-    if ((await docsIn(loser)) < 2) expect(await issuesIn(loser)).toBeGreaterThan(0);
+    expect(await docsIn(loser)).toBe(0);
+    expect(
+      await h.count(
+        `SELECT count(*)::int AS n FROM "LegacyImportIssue" WHERE "batchId" = $1 AND "code" = 'DUPLICATE_DOCUMENT'`,
+        loser,
+      ),
+    ).toBe(2);
+    expect(await issuesIn(loser)).toBe(2);
+  });
+
+  it("M1: a second unique-key error on the retry fails that file with the coded DOCUMENT_STAGED_CONCURRENTLY, never UNEXPECTED", async () => {
+    const T = await h.tenant("m1b");
+    const files = { f: salesCsv(rowsFor("7001", "7002")) };
+    const batchId = await parsingBatch(T, "tok-m1b", "f");
+    const p2002 = () =>
+      Object.assign(
+        new Error("Unique constraint failed on the fields: (tenantId,source,sourceKey)"),
+        { code: "P2002" },
+      );
+    let inserts = 0;
+    const real = h.svc.tenantTransaction.bind(h.svc);
+    const spy = jest.spyOn(h.svc, "tenantTransaction").mockImplementation(((fn: any) =>
+      real((tx: any) =>
+        fn(
+          new Proxy(tx, {
+            get(t, p) {
+              if (p === "legacySalesDocument") {
+                return new Proxy(t.legacySalesDocument, {
+                  get(dt, dp) {
+                    if (dp === "createMany") {
+                      return async () => {
+                        inserts += 1;
+                        throw p2002();
+                      };
+                    }
+                    const v = dt[dp];
+                    return typeof v === "function" ? v.bind(dt) : v;
+                  },
+                });
+              }
+              const v = t[p];
+              return typeof v === "function" ? v.bind(t) : v;
+            },
+          }),
+        ),
+      )) as any);
+    try {
+      await h.as(T, () => runnerFor(files).run({ tenantId: T, batchId, token: "tok-m1b" }));
+    } finally {
+      spy.mockRestore();
+    }
+    expect(inserts).toBe(2); // the chunk is tried once and retried once
+    const batch = await h.prisma.legacyImportBatch.findFirstOrThrow({ where: { id: batchId } });
+    expect(batch.status).toBe("FAILED"); // its only file failed
+    expect(JSON.stringify(batch.counts)).not.toContain("UNEXPECTED");
+    const file = await h.prisma.legacyImportFile.findFirstOrThrow({ where: { batchId } });
+    expect(file.parseStatus).toBe("FAILED");
+    const issues = await h.prisma.legacyImportIssue.findMany({ where: { batchId } });
+    expect(issues.map((i) => [i.severity, i.code])).toEqual([
+      ["ERROR", "DOCUMENT_STAGED_CONCURRENTLY"],
+    ]);
+    expect(await docsIn(batchId)).toBe(0);
   });
 });

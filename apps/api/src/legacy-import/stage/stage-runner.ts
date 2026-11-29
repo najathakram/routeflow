@@ -166,6 +166,11 @@ export class StageRunner {
       issues,
       heartbeat: true,
     });
+    if (outcome.failed) {
+      // SA-1346 (M1): the writer failed this file (a coded issue says why); nothing of it is stored
+      await this.setFile(file.id, { parseStatus: "FAILED" });
+      return null;
+    }
     await this.setFile(file.id, {
       parseStatus: read.blocked ? "FAILED" : "STAGED",
       adapterKey: read.adapterKey,

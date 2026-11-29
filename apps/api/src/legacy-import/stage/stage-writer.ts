@@ -154,12 +154,75 @@ export class StageWriter {
     for (let i = 0; i < candidates.length; i += STAGE_DOCUMENT_CHUNK) {
       const chunk = candidates.slice(i, i + STAGE_DOCUMENT_CHUNK);
       // eslint-disable-next-line no-await-in-loop
-      await this.prisma.tenantTransaction(async (tx: any) => {
-        await this.touch(tx, at, input.heartbeat);
-        await this.stageChunk(tx, at, chunk, outcome);
-      });
+      if (!(await this.storeChunk(at, chunk, input.heartbeat, outcome))) {
+        // eslint-disable-next-line no-await-in-loop
+        return this.failFile(at, input.heartbeat);
+      }
     }
     return outcome;
+  }
+
+  /**
+   * SA-1346 (M1): one chunk in its own transaction. A unique-key error on the insert (another import staged the same key
+   * between this chunk's read and its write) aborts the transaction; the chunk is then tried ONCE more in a fresh
+   * transaction, which re-reads the keys, so the other import's rows are seen and come out as coded DUPLICATE_DOCUMENT
+   * issues. Counters of a failed attempt are thrown away with it. Returns false when the retry hits the key again.
+   */
+  private async storeChunk(
+    at: Placement,
+    chunk: readonly StageDocument[],
+    heartbeat: boolean | undefined,
+    outcome: StageFileOutcome,
+  ): Promise<boolean> {
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      const attemptOutcome: StageFileOutcome = {
+        stored: 0,
+        lines: 0,
+        duplicates: 0,
+        held: 0,
+        matched: 0,
+      };
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        await this.prisma.tenantTransaction(async (tx: any) => {
+          await this.touch(tx, at, heartbeat);
+          await this.stageChunk(tx, at, chunk, attemptOutcome);
+        });
+      } catch (e) {
+        if ((e as { code?: string } | null)?.code !== "P2002") throw e;
+        continue;
+      }
+      for (const k of ["stored", "lines", "duplicates", "held", "matched"] as const) {
+        outcome[k] += attemptOutcome[k];
+      }
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * SA-1346 (M1): the file as a whole fails. Whatever earlier chunks stored of it goes (a refused file stores nothing, as
+   * `StageFileOutcome` promises), one coded ERROR issue says why, and the outcome carries `failed` so the job counts the
+   * file in `failedFiles`. The batch still ends STAGED, or FAILED only when every file failed.
+   */
+  private async failFile(at: Placement, heartbeat: boolean | undefined): Promise<StageFileOutcome> {
+    await this.prisma.tenantTransaction(async (tx: any) => {
+      await this.touch(tx, at, heartbeat);
+      await tx.legacySalesDocument.deleteMany({ where: { fileId: at.fileId } });
+      await this.writeIssues(tx, at, [
+        {
+          fileId: at.fileId,
+          severity: "ERROR",
+          code: STAGE_ISSUE_CODES.DOCUMENT_STAGED_CONCURRENTLY,
+          message:
+            "Another import was staging some of the same documents at the same moment, so this file was not stored. Start it again once the other import has finished.",
+          recordNo: null,
+          physicalLine: 0,
+          sourceDocKey: null,
+        },
+      ]);
+    });
+    return { stored: 0, lines: 0, duplicates: 0, held: 0, matched: 0, failed: true };
   }
 
   /**

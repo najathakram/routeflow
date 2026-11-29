@@ -24,6 +24,8 @@ export const STAGE_ISSUE_CODES = {
   LINKED_MATCH_CONFLICT: "LINKED_MATCH_CONFLICT",
   /** R-402 m4: the document's lines add up past what the Decimal(12,2) total column holds. Held, never inserted. */
   DOCUMENT_TOTAL_OUT_OF_RANGE: "DOCUMENT_TOTAL_OUT_OF_RANGE",
+  /** SA-1346 (M1): two imports staged the same key at once and the retry hit it again. The file failed, nothing of it is stored. */
+  DOCUMENT_STAGED_CONCURRENTLY: "DOCUMENT_STAGED_CONCURRENTLY",
 } as const;
 export type StageIssueCode = (typeof STAGE_ISSUE_CODES)[keyof typeof STAGE_ISSUE_CODES];
 
@@ -71,6 +73,8 @@ export interface StageFileOutcome {
   held: number;
   /** Fills of `sourceTxnSpace` / `sourceTxnId` on a matched staged document (linked load). */
   matched: number;
+  /** SA-1346 (M1): the file as a whole failed (a coded issue says why) and nothing of it is stored. */
+  failed?: true;
 }
 
 export interface FileSummary {
