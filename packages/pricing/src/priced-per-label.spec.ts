@@ -2,7 +2,7 @@
 import { isPackUnitWord, pricedPerLabel } from "./priced-per-label";
 
 describe("pricedPerLabel", () => {
-  it("a piece word with a pack size names the box and the pieces in it (B1383's own value)", () => {
+  it("REG-B1383 a piece word with a pack size names the box and the pieces in it (B1383's own value)", () => {
     const r = pricedPerLabel({ unit: "can", unitsPerBox: 12, price: 1.25 });
     expect(r.label).toBe("Price per box (12 cans)");
     expect(r.hint).toBe("≈ $0.10 / can");

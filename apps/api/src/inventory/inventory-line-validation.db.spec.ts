@@ -184,7 +184,7 @@ describeDb("inventory routes refuse lines and products that do not resolve (real
         typeof e?.getStatus === "function" ? e.getStatus() : `raw ${e?.constructor?.name}`,
     );
 
-  it("B1237: receiving an item that is not on the PO answers 400 naming it and writes nothing", async () => {
+  it("REG-B1237 receiving an item that is not on the PO answers 400 naming it and writes nothing", async () => {
     const before = await snapshot();
     let message = "";
     const status = await statusOf(() =>
@@ -240,7 +240,7 @@ describeDb("inventory routes refuse lines and products that do not resolve (real
     ["an id that does not exist", () => randomUUID()],
     ["a product of the other catalog", () => productB],
   ])(
-    "B1238: reorder settings on %s answer 404 and write nothing",
+    "REG-B1238 reorder settings on %s answer 404 and write nothing",
     async (_n, pick) => {
       const before = await snapshot();
       const id = pick();
