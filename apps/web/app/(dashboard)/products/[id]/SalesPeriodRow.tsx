@@ -9,7 +9,7 @@ import {
 } from "@/components/insights/insights-format";
 
 const DATE_INPUT =
-  "min-h-[32px] rounded-md border border-surface-border bg-white px-2 py-1 text-xs text-navy";
+  "min-h-[32px] w-36 rounded-md border border-surface-border bg-white px-2 py-1 text-xs text-navy";
 
 /**
  * W-1498 — the Sales card's period row: the insights panel's preset control, From / To day
