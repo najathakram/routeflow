@@ -4,7 +4,7 @@ import { CronExpression } from "@nestjs/schedule";
 import { LeaderCron } from "../common/cron-lock";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantStatusGuard } from "../tenant/tenant-status.guard";
-import { roundMoney, toCents } from "@routeflow/pricing";
+import { NO_SNAPSHOT_BEFORE_Y4A, monthlyRunRate, roundMoney, toCents } from "@routeflow/pricing";
 import { EntitlementsService } from "./entitlements.service";
 import { BillingEventService } from "./billing-event.service";
 import { PlanCatalogService, PlanVersionWithCatalog } from "./plan-catalog.service";
@@ -842,15 +842,16 @@ export class BillingCronService {
             where: billableAddonWhere({ tenantId: s.tenantId, active: true }),
             select: { priceSnapshot: true, quantity: true },
           });
-          const addonMrr = addons.reduce(
-            (sum, a) => sum + (a.priceSnapshot != null ? Number(a.priceSnapshot) : 0) * a.quantity,
-            0,
-          );
+          // SA-1304 Y2 (SA-B 7252707670): the churn delta goes through the one run-rate function, so a yearly row
+          // (after Y4a) books one twelfth of its year, not its year as one month. Byte for byte for a MONTHLY row.
           const contribution = isPayingRow(tenant, sub.planKey ?? null, sub.couponFull)
-            ? roundMoney(
-                (sub.basePriceSnapshot != null ? Number(sub.basePriceSnapshot) : 0) +
-                  addonMrr -
-                  Number(sub.discount ?? 0),
+            ? monthlyRunRate(
+                {
+                  basePriceSnapshot: sub.basePriceSnapshot,
+                  discount: sub.discount,
+                  annualPriceSnapshot: NO_SNAPSHOT_BEFORE_Y4A,
+                },
+                addons,
               )
             : 0;
           await tx.tenant.update({
