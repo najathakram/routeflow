@@ -515,7 +515,7 @@ describe("ProductInsightsService (#2118)", () => {
   });
 
   describe("W-1498 margin (T4, T5)", () => {
-    const tenPieces = (id: string, subtotal: number, over: Record<string, any> = {}) => ({
+    const tenPieces = (id: string, subtotal: number, over: Record<string, unknown> = {}) => ({
       id,
       createdAt: new Date("2026-07-18T15:00:00Z"),
       qty: D(10),
@@ -543,6 +543,22 @@ describe("ProductInsightsService (#2118)", () => {
       expect(page.lines[0]).toMatchObject({ costOfSale: 12, margin: 13, marginFraction: 0.52 });
       const read = prisma.stockMovement.findMany.mock.calls[0][0];
       expect(read.where.productId).toEqual({ in: ["p1"] });
+      // Bounded a day past the newest sale day on the page (inv(2) is issued 2026-07-18).
+      expect(read.where.effectiveAt).toEqual({ lte: new Date("2026-07-19T00:00:00.000Z") });
+    });
+
+    it("T4: a snapshot dated after the sale day never costs that sale", async () => {
+      prisma.invoice.findMany.mockResolvedValueOnce([inv(2, { items: [tenPieces("l1", 25)] })]);
+      prisma.stockMovement.findMany.mockResolvedValue([
+        ...SNAPSHOT,
+        { productId: "p1", effectiveAt: new Date("2026-07-18T09:00:00Z"), avgCostAfter: D(2) },
+      ]);
+      prisma.product.findMany.mockResolvedValue([]);
+
+      const page = await service.getProductSalesPage("p1", {}, { costVisible: true });
+
+      // The 09:00 receipt on the sale day is after the sale's midnight stamp: cost stays 1.20.
+      expect(page.lines[0]).toMatchObject({ costOfSale: 12, margin: 13 });
     });
 
     it("T4: a viewer without cost gets NO cost keys and no cost read is made", async () => {

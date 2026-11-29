@@ -473,9 +473,7 @@ export default function ProductDetailScreen() {
                         style={styles.salesMoreBtn}
                         onPress={() => router.push(`/(operator)/orders?productId=${id}`)}
                       >
-                        <Text style={styles.linkText}>
-                          View all {salesInsights.totals.orders} orders
-                        </Text>
+                        <Text style={styles.linkText}>View all orders</Text>
                       </Pressable>
                     ) : null}
                   </>

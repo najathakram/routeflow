@@ -55,7 +55,9 @@ export interface CostViewer {
   costVisible: boolean;
 }
 
-/** One day, to turn a sale day (UTC-midnight stamp) into the end of that day. */
+/** One day. The cost read is bounded a day past the newest sale day; `costAt` still takes the
+ *  snapshot at or before each sale's UTC-midnight stamp (the `estimateCogs` rule), so the extra day
+ *  only fetches rows, it never changes which cost a sale gets. */
 const DAY_MS = 86_400_000;
 
 /** Lines per CSV chunk: one line read + one netting read per chunk. */
@@ -239,8 +241,8 @@ export class ProductInsightsService {
       topBuyers: allBuyers ? "all" : INSIGHT_TOP_BUYERS,
     });
     if (!costVisible) return res;
-    // The fetched data window can reach past the shown window (bucket alignment): margin covers
-    // only the lines inside the window the totals describe.
+    // Defensive: margin covers exactly the lines inside the window the totals describe (the fetch
+    // window equals it today; the filter keeps that true if bucket alignment ever widens it).
     const inside = this.facts.issueWindow(range.fromDay, range.toDay);
     const windowLines = lines.filter((f) => f.issueDate >= inside.gte && f.issueDate < inside.lt);
     const lookup = await this.facts.pieceCostLookup(tenantId, product.id, inside.lt);
