@@ -3,6 +3,7 @@ import { roundMoney } from "@routeflow/pricing";
 import { PrismaService } from "../../prisma/prisma.service";
 import { billableAddonWhere } from "../addon-row";
 import { annualPrice, cyclePrice, periodMonths, type Cycle } from "../billing-math";
+import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { PlatformPricingService } from "../platform-pricing.service";
 import { windowParts, type WindowPart } from "./calendar-windows";
 import type { RfInvoiceLine } from "./rf-invoice.constants";
@@ -18,7 +19,8 @@ export type RfInvoiceDraft =
       irregularPeriod: boolean;
       currency: "USD";
     }
-  | { ok: false; reason: "NO_PRICE"; message: string };
+  /** NO_PRICE: nothing to bill at. PRICE_INVALID: a fee is set but is not a valid number (a different fix). */
+  | { ok: false; reason: "NO_PRICE" | "PRICE_INVALID"; message: string };
 
 /**
  * Builds the lines and total of one manual-pay RouteFlow invoice. Pure of side effects: the issuer
@@ -49,7 +51,11 @@ export class RfInvoiceBuilder {
     } catch (e) {
       // Only "no resolvable price" (BadRequest) is a tenant data problem; anything else is infrastructure.
       if (e instanceof BadRequestException) {
-        return { ok: false, reason: "NO_PRICE", message: e.message };
+        const body = e.getResponse();
+        const code = typeof body === "object" ? (body as { code?: unknown }).code : undefined;
+        // W-1341: a corrupt fee is not a missing one; the issuer words the two notices differently.
+        const reason = code === API_ERROR_CODES.PLAN_PRICE_INVALID ? "PRICE_INVALID" : "NO_PRICE";
+        return { ok: false, reason, message: e.message };
       }
       throw e;
     }

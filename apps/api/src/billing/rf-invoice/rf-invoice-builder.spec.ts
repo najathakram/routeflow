@@ -1,6 +1,8 @@
 // PR1 (manual invoices due) BLD-1..5: the pure draft the issuer persists. Money goes through
 // roundMoney / cyclePrice only; the fixtures use acme-style placeholders.
 import { BadRequestException } from "@nestjs/common";
+import { API_ERROR_CODES } from "../../common/api-error-codes";
+import { PLAN_PRICE_INVALID_MESSAGE } from "../plan-price";
 import { RfInvoiceBuilder } from "./rf-invoice-builder";
 
 const PRICING = {
@@ -86,6 +88,21 @@ describe("RfInvoiceBuilder", () => {
 
     const boom = make({ pricingError: new Error("connection reset") });
     await expect(boom.builder.build("tenant-acme", "MONTHLY")).rejects.toThrow("connection reset");
+  });
+
+  it("W-1341: a corrupt price (PLAN_PRICE_INVALID) is its own reason, not NO_PRICE", async () => {
+    const invalid = make({
+      pricingError: new BadRequestException({
+        code: API_ERROR_CODES.PLAN_PRICE_INVALID,
+        message: PLAN_PRICE_INVALID_MESSAGE,
+      }),
+    });
+    const r = await invalid.builder.build("tenant-acme", "MONTHLY");
+    expect(r).toMatchObject({
+      ok: false,
+      reason: "PRICE_INVALID",
+      message: PLAN_PRICE_INVALID_MESSAGE,
+    });
   });
 
   it("BLD-5: a null price snapshot is an amount-0 line and needsReview, with no priceUnknown field anywhere", async () => {

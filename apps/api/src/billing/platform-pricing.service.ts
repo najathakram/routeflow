@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { StripeService } from "./stripe.service";
 import { ensurePlanProduct, stripeProductId } from "./stripe-product";
@@ -6,7 +6,11 @@ import { PlanCatalogService } from "./plan-catalog.service";
 import { findPlanDefinition, normalizePlanKey } from "./plan-catalog.constants";
 import { toCents } from "@routeflow/pricing";
 import type { ProposedOverride } from "./price-override";
-import { PLAN_PRICE_INVALID_MESSAGE, resolvePlanPrice } from "./plan-price";
+import {
+  PLAN_PRICE_INVALID_MESSAGE,
+  PLAN_PRICE_NOT_SET_MESSAGE,
+  resolvePlanPrice,
+} from "./plan-price";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { resolvePlanVersionId } from "./plan-version-pin";
 
@@ -44,6 +48,8 @@ export interface CheckoutPriceData {
  */
 @Injectable()
 export class PlatformPricingService {
+  private readonly logger = new Logger(PlatformPricingService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly planCatalog: PlanCatalogService,
@@ -133,14 +139,17 @@ export class PlatformPricingService {
       });
     }
     if (!resolved.ok) {
-      throw new BadRequestException(
+      // W-1341: the business reads plain words; the tenant id, plan key and reason stay in the log, where an
+      // operator sets the missing custom fee (monthly too, when only an annual fee is set).
+      const detail =
         resolved.reason === "annual_override_without_monthly"
-          ? `No monthly price is resolvable for tenant ${tenantId} on plan ${planKey}. ` +
-              `This plan has no catalog price (custom/Enterprise) and only an annual custom ` +
-              `fee is set — set a custom MONTHLY fee too.`
-          : `No price is resolvable for tenant ${tenantId} on plan ${planKey}. ` +
-              `This plan has no catalog price (custom/Enterprise) — set a custom fee first.`,
+          ? "monthly missing, yearly set"
+          : "no catalog price and no custom fee";
+      this.logger.warn(
+        `No price is resolvable for tenant ${tenantId} on plan ${planKey} (${resolved.reason}: ${detail}): ` +
+          `no catalog price (custom/Enterprise) — set a custom monthly fee first.`,
       );
+      throw new BadRequestException(PLAN_PRICE_NOT_SET_MESSAGE);
     }
     return {
       planKey,
