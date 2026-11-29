@@ -62,20 +62,11 @@ const ALLOWED: Readonly<Record<string, LedgerRow>> = {
   },
 };
 
-/** Offenders that are named follow-ups (not fixed here). Each needs its own reworded text. */
-const KNOWN_OPEN: Readonly<Record<string, LedgerRow>> = {
-  "billing/platform-pricing.service.ts|No monthly price is resolvable for tenant ${} on plan ${}.":
-    {
-      sites: 1,
-      reason:
-        "W-1341: operator wording (names the tenant id too) that a custom-plan checkout can surface",
-    },
-  "billing/platform-pricing.service.ts|No price is resolvable for tenant ${} on plan ${}.": {
-    sites: 1,
-    reason:
-      "W-1341: operator wording (names the tenant id too) that a custom-plan checkout can surface",
-  },
-};
+/**
+ * Offenders that are named follow-ups (not fixed yet). Each needs its own reworded text. Empty since
+ * W-1341 reworded the last two (the custom-plan checkout refusals in platform-pricing.service.ts).
+ */
+const KNOWN_OPEN: Readonly<Record<string, LedgerRow>> = {};
 
 const PLAN_KEY_EXPR = /plankey/i;
 const NAMED_EXPR = /^\s*(planDisplayName|planLabel)\(/;
@@ -188,8 +179,8 @@ describe("SA-1254 V7: no customer text prints a raw plan key (P-45)", () => {
     expect(stale).toEqual([]);
   });
 
-  it("KNOWN_OPEN holds no more than the two named follow-ups", () => {
-    expect(Object.keys(KNOWN_OPEN).length).toBeLessThanOrEqual(2);
+  it("KNOWN_OPEN is empty: every offender is fixed, or allowed with a reason (W-1341)", () => {
+    expect(Object.keys(KNOWN_OPEN)).toEqual([]);
   });
 
   describe("the scanner", () => {

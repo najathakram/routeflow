@@ -1,5 +1,6 @@
-import { BadRequestException, Injectable } from "@nestjs/common";
+import { BadRequestException, ConflictException, Injectable } from "@nestjs/common";
 import { ImportEntityType } from "@prisma/client";
+import { API_ERROR_CODES } from "../common/api-error-codes";
 import { PrismaService } from "../prisma/prisma.service";
 
 /**
@@ -29,17 +30,32 @@ export class ExternalRefService {
     externalId: string,
   ): Promise<void> {
     const tenantId = this.requireTenant();
-    await this.prisma.forTenant().importExternalRef.upsert({
-      where: {
-        tenantId_externalSource_externalId_entityType: {
-          tenantId,
-          externalSource,
-          externalId,
-          entityType,
-        },
-      },
-      create: { tenantId, entityType, entityId, externalSource, externalId },
-      update: { entityId },
+    // T45 (SA-1295) + SA-1343 (e): a CONFIRMED binding is never moved to another record by a later import, and the
+    // refusal is part of the WRITE (a confirm can land between a read and a write), so nothing is read here.
+    //  1. update the row only if it is unconfirmed or already on this entity (idempotent);
+    //  2. no such row: create it;
+    //  3. the create hit the unique key: the row exists and step 1 did not match it, so it is either confirmed elsewhere
+    //     (refuse) or a parallel first write that just landed (one retry of step 1 picks it up).
+    const db = this.prisma.forTenant();
+    const key = { tenantId, externalSource, externalId, entityType };
+    const rebindUnlessConfirmed = async (): Promise<boolean> =>
+      (
+        await db.importExternalRef.updateMany({
+          where: { ...key, OR: [{ confirmedAt: null }, { entityId }] },
+          data: { entityId },
+        })
+      ).count > 0;
+    if (await rebindUnlessConfirmed()) return;
+    try {
+      await db.importExternalRef.create({ data: { ...key, entityId } });
+      return;
+    } catch (err) {
+      if ((err as { code?: string })?.code !== "P2002") throw err;
+    }
+    if (await rebindUnlessConfirmed()) return;
+    throw new ConflictException({
+      code: API_ERROR_CODES.LEGACY_IMPORT_COMMITTED_REF,
+      message: "This source record is already confirmed onto another record, so it was not moved.",
     });
   }
 

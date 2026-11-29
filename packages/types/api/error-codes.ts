@@ -1180,6 +1180,22 @@ export const API_ERROR_CODES = {
   STAFF_REFUND_ALREADY_RECORDED: "STAFF_REFUND_ALREADY_RECORDED",
   /** 400 from a buyer's order edit, a CUSTOMER change request or a CUSTOMER order template: a line's piece total would pass BUYER_LINE_QTY_MAX (rise-only: a line already above it may stay). Body carries `productIds`. Nothing was written (B1386, SA-1285). */
   BUYER_LINE_QTY_OVER_MAX: "BUYER_LINE_QTY_OVER_MAX",
+  /** 409 from the history-import upload (POST /legacy-import/batches/:id/files): this business already has a live (not removed, not failed) import batch holding a file with the same SHA-256. Body carries `batchId` of the live batch. Nothing was stored (SA-1338 guard 3, W-1437 A3). */
+  LEGACY_IMPORT_DUPLICATE_FILE: "LEGACY_IMPORT_DUPLICATE_FILE",
+  /** 404 from every history-import batch route: no batch with this id in this business (a foreign id answers the same). Nothing was read or written (SA-1507 R4, W-1437 A3). */
+  LEGACY_IMPORT_BATCH_NOT_FOUND: "LEGACY_IMPORT_BATCH_NOT_FOUND",
+  /** The history-import staging job refused to run: its tenant, batch or one-time token did not match, or the business takes no automated writes. Nothing was written (SA-1507 R5, W-1437 A3). */
+  LEGACY_IMPORT_JOB_REFUSED: "LEGACY_IMPORT_JOB_REFUSED",
+  /** 409 from the history-import routes: the batch is not in a state that allows this step (for example confirming a batch that is not staged, or adding a file to a batch that is parsing). Nothing was changed (W-1437 A3). */
+  LEGACY_IMPORT_BATCH_STATE: "LEGACY_IMPORT_BATCH_STATE",
+  /** 409 from POST /legacy-import/batches/:id/confirm: a document of this batch is also held by another live batch, so confirming would count it twice. Remove one batch first. Nothing was changed (T33 file half, W-1437 A3). */
+  LEGACY_IMPORT_DOCUMENT_IN_OTHER_BATCH: "LEGACY_IMPORT_DOCUMENT_IN_OTHER_BATCH",
+  /** 409 from POST /legacy-import/batches/:id/confirm: the batch staged no document, so there is nothing to confirm. Never shown as '0 imported' (W-1437 A3). */
+  LEGACY_IMPORT_NOTHING_STAGED: "LEGACY_IMPORT_NOTHING_STAGED",
+  /** 400 from the history-import upload: no file, an empty file, or the batch already holds the maximum number of files. Nothing was stored (W-1437 A3). */
+  LEGACY_IMPORT_FILE_INVALID: "LEGACY_IMPORT_FILE_INVALID",
+  /** 409 from ExternalRefService.record: the source id is already confirmed onto a different record, so the binding is never moved. Nothing was written (T45, W-1437 A3). */
+  LEGACY_IMPORT_COMMITTED_REF: "LEGACY_IMPORT_COMMITTED_REF",
 } as const;
 
 /** The `flag` of a PLAN_GATE body that gates a count (a meter), not a feature flag. Not an error code. */

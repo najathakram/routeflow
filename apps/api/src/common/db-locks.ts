@@ -124,6 +124,9 @@ export const LOCK_FAMILIES = [
   "payment-ref",
   // B844: `<tenantId>` serialises the BILL-YYYY-NNNN mint with the insert (xact lock, vendor-bills create).
   "vendor-bill-number",
+  // W-1437 A3 (SA-1338 guard 3): `<tenantId>:<fileSha256>` serialises the live-duplicate-file check with the batch insert
+  // (xact lock, legacy-import upload). It opens no lock pool.
+  "legacy-import-file",
 ] as const;
 export type LockFamily = (typeof LOCK_FAMILIES)[number];
 /**
