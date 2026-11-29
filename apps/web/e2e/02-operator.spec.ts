@@ -49,6 +49,33 @@ async function gotoTierEditorProduct(page: Page, request: APIRequestContext): Pr
   await page.goto(`/products/${target!.id}`);
 }
 
+/**
+ * B1528 / W-1526: fail loudly, with the cause, when the saved operator session is dead. A page that
+ * is not signed in lands on /login, whose own cards, headings and grids satisfy loose locators, and
+ * which never renders a table — so a dead session used to read as twelve unrelated "element not
+ * found" reds and six false greens. The dashboard shell's sidebar exists only for a signed-in user.
+ */
+async function requireSignedInShell(page: Page): Promise<void> {
+  try {
+    await expect(page.getByTestId("sidebar-nav-link").first()).toBeVisible({ timeout: 20_000 });
+  } catch {
+    throw new Error(
+      `Operator session is not signed in (page is at ${page.url()}). The saved operator.json ` +
+        "token pair is dead: expired access token plus a rotated refresh token (B1528). " +
+        "The runner re-mints it every 8 min (lib/e2e-operator-state.ts); a local run with " +
+        "--no-deps needs a fresh `--project=setup` first.",
+    );
+  }
+}
+
+/** Open a signed-in operator route and prove we are on it (never bounced to /login). */
+async function gotoOperatorRoute(page: Page, route: string): Promise<void> {
+  await page.goto(route);
+  await expect(page, `${route} bounced instead of opening`).toHaveURL(
+    (url) => url.pathname === route || url.pathname.startsWith(`${route}/`),
+  );
+}
+
 test.describe("Operator — Tenant Dashboard", () => {
   // Storage state (operator.json) is pre-loaded by the "operator" Playwright project,
   // so each test context starts already authenticated. We set the tenant header for
@@ -58,6 +85,7 @@ test.describe("Operator — Tenant Dashboard", () => {
       process.env.PLAYWRIGHT_BASE_URL ?? "https://routeflowweb-production.up.railway.app";
     await setTenantCookie(context, baseURL);
     await page.goto("/dashboard");
+    await requireSignedInShell(page);
   });
 
   test.afterEach(async ({ page }) => {
@@ -101,9 +129,10 @@ test.describe("Operator — Tenant Dashboard", () => {
   // ── Dashboard ─────────────────────────────────────────────────────────────
 
   test("OP-03 dashboard loads — KPI cards and recent orders visible", async ({ page }) => {
-    await page.goto("/dashboard");
-    // At least one card/metric should be visible
+    await gotoOperatorRoute(page, "/dashboard");
+    // At least one card/metric should be visible (inside the shell's <main>: the login page has cards too)
     const card = page
+      .getByRole("main")
       .locator("[class*='stat'], [class*='kpi'], [class*='card'], [class*='metric']")
       .first();
     await expect(card).toBeVisible({ timeout: 15_000 });
@@ -138,7 +167,7 @@ test.describe("Operator — Tenant Dashboard", () => {
   });
 
   test("OP-05 filter orders by status — PENDING filter applies", async ({ page }) => {
-    await page.goto("/orders");
+    await gotoOperatorRoute(page, "/orders");
     // Look for status filter chips or dropdown
     const pendingFilter = page
       .getByRole("button", { name: /pending/i })
@@ -158,8 +187,8 @@ test.describe("Operator — Tenant Dashboard", () => {
   // ── Customers ─────────────────────────────────────────────────────────────
 
   test("OP-06 customers list loads", async ({ page }) => {
-    await page.goto("/customers");
-    const content = page.locator("table, [class*='grid'], [class*='empty']").first();
+    await gotoOperatorRoute(page, "/customers");
+    const content = page.getByRole("main").locator("table, [class*='empty']").first();
     await expect(content).toBeVisible({ timeout: 15_000 });
   });
 
@@ -194,8 +223,9 @@ test.describe("Operator — Tenant Dashboard", () => {
   // ── Products ──────────────────────────────────────────────────────────────
 
   test("OP-09 products grid loads — SKU and price visible", async ({ page }) => {
-    await page.goto("/products");
+    await gotoOperatorRoute(page, "/products");
     const content = page
+      .getByRole("main")
       .locator("table, [class*='grid'], [class*='product'], [class*='empty']")
       .first();
     await expect(content).toBeVisible({ timeout: 15_000 });
@@ -340,18 +370,24 @@ test.describe("Operator — Tenant Dashboard", () => {
   // ── Analytics ─────────────────────────────────────────────────────────────
 
   test("OP-13 analytics page renders — chart container visible", async ({ page }) => {
-    await page.goto("/analytics");
+    await gotoOperatorRoute(page, "/analytics");
     await expect(page).not.toHaveURL(/error/);
-    const content = page.locator("canvas, [class*='chart'], [class*='analytics'], h1, h2").first();
+    const content = page
+      .getByRole("main")
+      .locator("canvas, [class*='chart'], [class*='analytics'], h1, h2")
+      .first();
     await expect(content).toBeVisible({ timeout: 15_000 });
   });
 
   // ── Finance ───────────────────────────────────────────────────────────────
 
   test("OP-14 finance dashboard loads", async ({ page }) => {
-    await page.goto("/finance/dashboard");
+    await gotoOperatorRoute(page, "/finance/dashboard");
     await expect(page).not.toHaveURL(/error/);
-    const content = page.locator("[class*='card'], [class*='stat'], h1, h2").first();
+    const content = page
+      .getByRole("main")
+      .locator("[class*='card'], [class*='stat'], h1, h2")
+      .first();
     await expect(content).toBeVisible({ timeout: 15_000 });
   });
 
