@@ -41,10 +41,11 @@ const wrongState = (message: string) =>
  * A client-supplied file name as stored: control characters removed (a NUL cannot be stored in a Postgres text column and
  * made the upload a 500), trimmed, cut to 200, and a plain name when nothing is left.
  */
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/g;
 export function cleanFileName(name: string): string {
-  // eslint-disable-next-line no-control-regex
   const cleaned = String(name ?? "")
-    .replace(/[\u0000-\u001f\u007f]/g, "")
+    .replace(CONTROL_CHARACTERS, "")
     .trim()
     .slice(0, 200);
   return cleaned || "file.csv";
