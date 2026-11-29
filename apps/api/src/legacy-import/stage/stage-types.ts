@@ -6,6 +6,8 @@ import type { LegacySalesDocumentKindValue } from "@routeflow/types";
 export const STAGE_ISSUE_CODES = {
   /** The file as a whole was refused: unknown layout, bad encoding, bad CSV, empty. */
   FILE_REFUSED: "FILE_REFUSED",
+  /** SA-1343 (f): the file is not UTF-8 and was read once as windows-1252. A warning, so staff can see it. */
+  FILE_ENCODING: "FILE_ENCODING",
   /** A row names no document, so the file's documents cannot be trusted and none was stored. */
   FILE_BLOCKED: "FILE_BLOCKED",
   /** A document whose key, customer or date is not final (SA-1338 guard 2): never stored. */
@@ -43,6 +45,19 @@ export interface StageFileInput {
   cutoverDate: string | null;
   documents: readonly StageDocument[];
   issues: readonly StageIssueInput[];
+  /**
+   * SA-1343 (g): true for the real job. Every writer transaction then touches the batch (`updatedAt`, the heartbeat) and
+   * checks in the same statement that it is still PARSING; if not it throws `BatchNotParsingError` and writes nothing.
+   */
+  heartbeat?: boolean;
+}
+
+/** The batch was removed (or finished) while its job was still writing: the job stops, quietly. */
+export class BatchNotParsingError extends Error {
+  constructor(readonly batchId: string) {
+    super(`legacy-import batch ${batchId} is no longer parsing`);
+    this.name = "BatchNotParsingError";
+  }
 }
 
 export interface StageFileOutcome {

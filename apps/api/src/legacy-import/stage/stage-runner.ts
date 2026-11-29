@@ -2,10 +2,15 @@ import { ForbiddenException, Injectable, Logger } from "@nestjs/common";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { PrismaService } from "../../prisma/prisma.service";
 import { StorageService } from "../../storage/storage.service";
-import { readSalesFile } from "../adapters/read-sales-file";
 import { LegacyParseError } from "../parse/legacy-issue";
+import { readStoredSalesFile } from "./read-stored-file";
 import { jobTokenMatches, type StageJobData } from "./stage-job";
-import { STAGE_ISSUE_CODES, type StageFileOutcome, type StageIssueInput } from "./stage-types";
+import {
+  BatchNotParsingError,
+  STAGE_ISSUE_CODES,
+  type StageFileOutcome,
+  type StageIssueInput,
+} from "./stage-types";
 import { StageWriter } from "./stage-writer";
 
 const refused = () =>
@@ -78,6 +83,13 @@ export class StageRunner {
         await this.setProgress(batch.id, Math.round(((i + 1) * 95) / files.length));
       }
     } catch (e) {
+      if (e instanceof BatchNotParsingError) {
+        // SA-1343 (g): the batch was removed under the job. Its chunk wrote nothing; there is nothing to finish.
+        this.logger.log(
+          `legacy-import batch ${batch.id} was removed while it was being read; the job stopped`,
+        );
+        return totals;
+      }
       await this.finish(batch.id, "FAILED", { ...totals, error: "UNEXPECTED" });
       this.logger.error(`legacy-import batch ${batch.id} failed: ${(e as Error).message}`);
       throw e;
@@ -104,7 +116,13 @@ export class StageRunner {
         recordNo: null,
         physicalLine: line,
       };
-      await this.writer.stageFile({ ...at, cutoverDate, documents: [], issues: [issue] });
+      await this.writer.stageFile({
+        ...at,
+        cutoverDate,
+        documents: [],
+        issues: [issue],
+        heartbeat: true,
+      });
       await this.setFile(file.id, { parseStatus: "FAILED" });
       return null;
     };
@@ -112,8 +130,10 @@ export class StageRunner {
       return refuse(STAGE_ISSUE_CODES.FILE_REFUSED, "The stored file is missing.", null);
     }
     let read;
+    let encoding;
     try {
-      read = await readSalesFile(await this.storage.downloadStream(file.storageKey));
+      const key = file.storageKey;
+      ({ read, encoding } = await readStoredSalesFile(() => this.storage.downloadStream(key)));
     } catch (e) {
       if (e instanceof LegacyParseError) {
         return refuse(STAGE_ISSUE_CODES.FILE_REFUSED, `${e.code}: ${e.message}`, e.physicalLine);
@@ -121,6 +141,15 @@ export class StageRunner {
       throw e;
     }
     const issues: StageIssueInput[] = [...read.issues];
+    if (encoding === "windows-1252") {
+      issues.push({
+        severity: "WARNING",
+        code: STAGE_ISSUE_CODES.FILE_ENCODING,
+        message: "The file is not UTF-8, so it was read as Windows-1252 (the Windows code page).",
+        recordNo: null,
+        physicalLine: null,
+      });
+    }
     if (read.blocked) {
       issues.push({
         severity: "ERROR",
@@ -135,6 +164,7 @@ export class StageRunner {
       cutoverDate,
       documents: read.documents,
       issues,
+      heartbeat: true,
     });
     await this.setFile(file.id, {
       parseStatus: read.blocked ? "FAILED" : "STAGED",
@@ -153,7 +183,10 @@ export class StageRunner {
 
   private setProgress(id: string, progress: number): Promise<unknown> {
     return this.prisma.tenantTransaction((tx: any) =>
-      tx.legacyImportBatch.updateMany({ where: { id, status: "PARSING" }, data: { progress } }),
+      tx.legacyImportBatch.updateMany({
+        where: { id, status: "PARSING" },
+        data: { progress, updatedAt: new Date() },
+      }),
     );
   }
 

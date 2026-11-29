@@ -319,21 +319,24 @@ export class LegacyBatchService {
     const keys = dup.map((d) => d.sourceDocKey as string);
     for (let i = 0; i < keys.length; i += 1000) {
       // eslint-disable-next-line no-await-in-loop
-      const elsewhere = await t.legacySalesDocument.count({
+      const elsewhere = await t.legacySalesDocument.findFirst({
         where: {
           sourceKey: { in: keys.slice(i, i + 1000) },
           batchId: { not: batchId },
           batch: { status: { notIn: dead } },
         },
+        select: { batchId: true },
       });
-      if (elsewhere > 0) {
+      if (elsewhere) {
         throw new ConflictException({
           code: API_ERROR_CODES.LEGACY_IMPORT_DOCUMENT_IN_OTHER_BATCH,
           message:
             "Some documents of this import are also in another current import. Remove one of the two first.",
+          batchId: elsewhere.batchId, // SA-1343 (c): names the other batch
         });
       }
     }
+    await this.refuseConfirmedHistory(batchId);
     const claimed = await this.prisma.tenantTransaction<{ count: number }>((tx: any) =>
       tx.legacyImportBatch.updateMany({
         where: { id: batchId, status: "STAGED" },
@@ -345,9 +348,48 @@ export class LegacyBatchService {
   }
 
   /**
+   * SA-1343 (c): a document key already bound to a CONFIRMED external ref is history that was already posted; confirming
+   * a second copy would post it twice. Convention (B2a writes the binding): source "quickbooks", entity INVOICE, external
+   * id = the document's source key. Nothing writes `confirmedAt` yet, so in A3 this is a guard that stays quiet.
+   */
+  private async refuseConfirmedHistory(batchId: string): Promise<void> {
+    const t = this.prisma.forTenant();
+    let after: string | undefined;
+    for (;;) {
+      // eslint-disable-next-line no-await-in-loop
+      const docs = await t.legacySalesDocument.findMany({
+        where: { batchId },
+        select: { id: true, sourceKey: true },
+        orderBy: { id: "asc" },
+        take: 1000,
+        ...(after ? { cursor: { id: after }, skip: 1 } : {}),
+      });
+      if (docs.length === 0) return;
+      // eslint-disable-next-line no-await-in-loop
+      const bound = await t.importExternalRef.findFirst({
+        where: {
+          externalSource: LEGACY_SOURCE.toLowerCase(),
+          entityType: "INVOICE",
+          externalId: { in: docs.map((d) => d.sourceKey) },
+          confirmedAt: { not: null },
+        },
+        select: { id: true },
+      });
+      if (bound) {
+        throw new ConflictException({
+          code: API_ERROR_CODES.LEGACY_IMPORT_COMMITTED_REF,
+          message:
+            "Some documents of this import were already imported and confirmed earlier, so this import cannot be confirmed.",
+        });
+      }
+      after = docs[docs.length - 1]!.id;
+    }
+  }
+
+  /**
    * Removes a batch that is not confirmed: its staged documents, lines and issues go, its files' stored objects go, and
    * the batch reads DISCARDED (its files stop counting as live, guard 3). A confirmed batch is undone, never removed
-   * here; a batch that is parsing waits for the job (or 30 minutes, for a lost one). Removing a removed batch is a no-op.
+   * here; a batch that is parsing waits for the job (or 30 minutes without its heartbeat, for a lost one). Removing a removed batch is a no-op.
    */
   async remove(batchId: string): Promise<{ id: string; status: string }> {
     const batch = await this.batchOrThrow(batchId);
@@ -361,7 +403,15 @@ export class LegacyBatchService {
     const keys: string[] = [];
     const claimed = await this.prisma.tenantTransaction(async (tx: any) => {
       const flipped = await tx.legacyImportBatch.updateMany({
-        where: { id: batchId, status: batch.status },
+        // SA-1343 (g): a PARSING batch is flipped only while its job is still silent. The job touches updatedAt in every
+        // writer transaction, so a heartbeat that lands after the read above makes this match nothing.
+        where: {
+          id: batchId,
+          status: batch.status,
+          ...(batch.status === "PARSING"
+            ? { updatedAt: { lt: new Date(Date.now() - STALE_PARSING_MS) } }
+            : {}),
+        },
         data: { status: "DISCARDED", jobTokenHash: null },
       });
       if (flipped.count !== 1) return false;

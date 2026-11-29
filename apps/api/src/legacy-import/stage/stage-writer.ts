@@ -5,6 +5,7 @@ import { describeChange } from "./document-hash";
 import { LEGACY_SOURCE, STAGE_DOCUMENT_CHUNK, STAGE_ISSUE_CHUNK } from "./stage-constants";
 import { toDocumentRow, toLineRows } from "./stage-rows";
 import {
+  BatchNotParsingError,
   STAGE_ISSUE_CODES,
   type StageDocument,
   type StageFileInput,
@@ -82,6 +83,7 @@ export class StageWriter {
 
     // 1. this file's own earlier rows go (a re-run), then the parser's and the grouper's issues are written
     await this.prisma.tenantTransaction(async (tx: any) => {
+      await this.touch(tx, at, input.heartbeat);
       const file = await tx.legacyImportFile.findFirst({
         where: { id: at.fileId, batchId: at.batchId },
         select: { id: true },
@@ -129,16 +131,36 @@ export class StageWriter {
       }
     }
     if (early.length > 0) {
-      await this.prisma.tenantTransaction((tx: any) => this.writeIssues(tx, at, early));
+      await this.prisma.tenantTransaction(async (tx: any) => {
+        await this.touch(tx, at, input.heartbeat);
+        await this.writeIssues(tx, at, early);
+      });
     }
 
     // 3. store, a chunk per transaction
     for (let i = 0; i < candidates.length; i += STAGE_DOCUMENT_CHUNK) {
       const chunk = candidates.slice(i, i + STAGE_DOCUMENT_CHUNK);
       // eslint-disable-next-line no-await-in-loop
-      await this.prisma.tenantTransaction((tx: any) => this.stageChunk(tx, at, chunk, outcome));
+      await this.prisma.tenantTransaction(async (tx: any) => {
+        await this.touch(tx, at, input.heartbeat);
+        await this.stageChunk(tx, at, chunk, outcome);
+      });
     }
     return outcome;
+  }
+
+  /**
+   * SA-1343 (g): the job's heartbeat and its removal check, one statement. It touches the batch (the removal reads that as
+   * "still alive") and matches only while the batch is PARSING; the row lock it takes serialises it with a removal, so a
+   * removed batch gets no late write: the statement matches nothing, the transaction rolls back, the job stops.
+   */
+  private async touch(tx: any, at: Placement, heartbeat: boolean | undefined): Promise<void> {
+    if (!heartbeat) return;
+    const r = await tx.legacyImportBatch.updateMany({
+      where: { id: at.batchId, status: "PARSING" },
+      data: { updatedAt: new Date() },
+    });
+    if (r.count !== 1) throw new BatchNotParsingError(at.batchId);
   }
 
   private fromInput(fileId: string, i: StageIssueInput): PendingIssue {

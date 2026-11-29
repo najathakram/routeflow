@@ -30,6 +30,7 @@ import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { uploadLimits } from "../../common/upload-limits";
 import { LegacyBatchService } from "./legacy-batch.service";
+import { LegacyImportSwitchGuard } from "./legacy-import-switch";
 import { MAX_UPLOAD_BYTES } from "./stage-constants";
 
 export class CreateLegacyBatchDto {
@@ -44,7 +45,7 @@ export class CreateLegacyBatchDto {
  * is read through the tenant-scoped client, so another business's id is a 404.
  */
 @Controller("legacy-import/batches")
-@UseGuards(JwtAuthGuard, RolesGuard)
+@UseGuards(LegacyImportSwitchGuard, JwtAuthGuard, RolesGuard)
 @Roles(UserRole.TENANT_ADMIN)
 export class LegacyImportController {
   constructor(private readonly batches: LegacyBatchService) {}
