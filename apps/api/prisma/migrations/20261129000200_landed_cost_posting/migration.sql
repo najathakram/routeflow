@@ -18,8 +18,10 @@
 --     sum CHECK alone lets an all-NaN row through): "PurchaseOrderChargePosting_<col>_not_nan" for allocated, toStock, toOpenOrders, toCogs,
 --     received, inStock, openOrderPieces, alreadyInvoiced; each CHECK ("<col>" <> 'NaN'::numeric), ALTER TABLE right after CREATE TABLE
 --     (the table is new and empty, so nothing is scanned).
---   Unique: "reversesPostingId" (one reversal per posting). Indexes: ("tenantId","effectiveAt") for P5's window read; one each on
---     "chargeAllocationId", "productId", "stockMovementId", "createdById".
+--   Unique: "reversesPostingId" (one reversal per posting); "PurchaseOrderChargePosting_chargeAllocationId_live_key", partial
+--     ("chargeAllocationId") WHERE "reversesPostingId" IS NULL (SA-1348: one forward posting per allocation, which P4b's retry relies on).
+--     Indexes: ("tenantId","effectiveAt") for P5's window read; one each on "chargeAllocationId" (every row: the RESTRICT check and
+--     reversal lookups), "productId", "stockMovementId", "createdById".
 --
 -- Additive only: one enum, one new empty table, one nullable column on "StockMovement" (metadata-only ADD COLUMN, no rewrite) and two on
 -- "PurchaseOrderCharge" (a small table). Nothing dropped, rewritten or backfilled. The two CHECKs on "StockMovement" are added NOT VALID and
@@ -93,6 +95,9 @@ ALTER TABLE "PurchaseOrderChargePosting"
 
 -- CreateIndex
 CREATE UNIQUE INDEX "PurchaseOrderChargePosting_reversesPostingId_key" ON "PurchaseOrderChargePosting"("reversesPostingId");
+
+-- CreateIndex: partial unique (SA-1348, SA-1540 3.2): one forward posting per allocation, ever; reversal rows are outside it
+CREATE UNIQUE INDEX "PurchaseOrderChargePosting_chargeAllocationId_live_key" ON "PurchaseOrderChargePosting"("chargeAllocationId") WHERE "reversesPostingId" IS NULL;
 
 -- CreateIndex
 CREATE INDEX "PurchaseOrderChargePosting_tenantId_effectiveAt_idx" ON "PurchaseOrderChargePosting"("tenantId", "effectiveAt");

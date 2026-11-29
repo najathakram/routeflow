@@ -158,10 +158,44 @@ describeDb("W-1483 P2: landed-cost CHECKs and foreign keys (real Postgres)", () 
       await expect(
         prisma.purchaseOrderChargePosting.create({ data: posting(s) }),
       ).resolves.toBeDefined();
+      const other = await seed("ok-expensed");
       await expect(
         prisma.purchaseOrderChargePosting.create({
-          data: posting(s, { mode: "EXPENSED_STANDARD", toStock: 0, toOpenOrders: 0, toCogs: 50 }),
+          data: posting(other, {
+            mode: "EXPENSED_STANDARD",
+            toStock: 0,
+            toOpenOrders: 0,
+            toCogs: 50,
+          }),
         }),
+      ).resolves.toBeDefined();
+    }, 60_000);
+
+    // SA-1348: P4b's retry is idempotent only because the database refuses a second live posting of an allocation
+    it("rejects a second forward posting on the same allocation (wrong value: accepted)", async () => {
+      const s = await seed("twice");
+      await rawPosting(s, []);
+      await expect(rawPosting(s, [])).rejects.toThrow(
+        /PurchaseOrderChargePosting_chargeAllocationId_live_key/,
+      );
+      expect(
+        await prisma.purchaseOrderChargePosting.count({
+          where: { chargeAllocationId: s.allocationId },
+        }),
+      ).toBe(1);
+    }, 60_000);
+
+    it("accepts a reversal on the same allocation, and a forward posting on a different allocation", async () => {
+      const s = await seed("pair");
+      const first = await prisma.purchaseOrderChargePosting.create({ data: posting(s) });
+      await expect(
+        prisma.purchaseOrderChargePosting.create({
+          data: posting(s, { reversesPostingId: first.id }),
+        }),
+      ).resolves.toBeDefined();
+      const other = await seed("pair-other");
+      await expect(
+        prisma.purchaseOrderChargePosting.create({ data: posting(other) }),
       ).resolves.toBeDefined();
     }, 60_000);
 

@@ -260,6 +260,12 @@ describe("W-1483 P2 migration folders (landed-cost schema)", () => {
       }
     });
 
+    it("allows one forward posting per allocation: a partial unique index that leaves reversal rows out (SA-1348)", () => {
+      expect(B.flat).toContain(
+        'CREATE UNIQUE INDEX "PurchaseOrderChargePosting_chargeAllocationId_live_key" ON "PurchaseOrderChargePosting"("chargeAllocationId") WHERE "reversesPostingId" IS NULL;',
+      );
+    });
+
     it("adds the foreign keys with the ruled delete actions: a posted allocation can never be deleted (RESTRICT)", () => {
       const T = "PurchaseOrderChargePosting";
       expect(B.flat).toContain(fk(T, "tenantId", "Tenant", "RESTRICT"));

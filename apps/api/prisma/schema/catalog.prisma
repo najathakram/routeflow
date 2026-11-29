@@ -574,6 +574,8 @@ model PurchaseOrderChargeAllocation {
 // rebuild at Post stays legal and a PO with posted charges cannot be cascade-deleted.
 // CHECKs: toStock + toOpenOrders + toCogs = allocated; reversesPostingId <> id; toStock = 0 OR mode = 'CAPITALISED'; one NaN guard per
 // numeric column ("PurchaseOrderChargePosting_<col>_not_nan").
+// SA-1348: one forward posting per allocation, ever, is a raw-SQL partial unique index Prisma cannot declare (no @@unique):
+// "PurchaseOrderChargePosting_chargeAllocationId_live_key" ON ("chargeAllocationId") WHERE "reversesPostingId" IS NULL.
 model PurchaseOrderChargePosting {
   id                 String                         @id @default(uuid())
   tenantId           String
