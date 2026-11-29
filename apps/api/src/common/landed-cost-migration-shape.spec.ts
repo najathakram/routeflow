@@ -8,14 +8,18 @@ import {
 } from "@routeflow/types";
 
 /**
- * W-1483 P2 (SA-1341, SA-1540 3.3 / 3.4): the landed-cost schema in TWO migration folders, with no app behaviour.
+ * W-1483 P2 (SA-1341 + Amendment 1, SA-1540 3.3 / 3.4): the landed-cost schema in THREE migration folders, with no app behaviour.
  *   A  the two enum values alone (an added enum value cannot be used in the transaction that adds it).
  *   B  "StockMovement"."costValue" + its CHECKs, "PurchaseOrderCharge"."postRequestedAt" / "postedAt", the posting-mode enum
- *      and the append-only "PurchaseOrderChargePosting" table. One transaction, lock_timeout 5s.
+ *      and the append-only "PurchaseOrderChargePosting" table. One transaction, lock_timeout 5s. The two StockMovement CHECKs are
+ *      added NOT VALID and never validated here: every StockMovement statement in B is metadata only.
+ *   C  the two VALIDATE CONSTRAINT statements and nothing else, in their own transaction (SHARE UPDATE EXCLUSIVE: stock writes continue
+ *      during the scan; in one transaction with ADD COLUMN they could not, because ADD COLUMN holds ACCESS EXCLUSIVE to COMMIT).
  * Pins the SQL text, the CHECKs, the FK delete actions and the order of the lock-heavy StockMovement statements.
  */
 const FOLDER_A = "20261129000100_landed_cost_enums";
 const FOLDER_B = "20261129000200_landed_cost_posting";
+const FOLDER_C = "20261129000300_landed_cost_validate";
 const W1447_PR_A = "20261129000000_return_item_never_billed_qty"; // not on master yet; both folders must sort after it
 const MIGRATIONS_DIR = join(__dirname, "..", "..", "prisma", "migrations");
 
@@ -29,6 +33,7 @@ const load = (folder: string) => {
 };
 const A = load(FOLDER_A);
 const B = load(FOLDER_B);
+const C = load(FOLDER_C);
 
 /** The executable statements of a folder, one string each, whitespace collapsed. */
 const statements = (executable: string): string[] =>
@@ -72,14 +77,16 @@ const POSTING_NUMERIC_COLUMNS = [
 ];
 
 describe("W-1483 P2 migration folders (landed-cost schema)", () => {
-  it("both sort after every other migration and after W-1447 PR-A, A before B, each owning its timestamp", () => {
+  it("all three sort after every other migration and after W-1447 PR-A, A < B < C, each owning its timestamp", () => {
     const all = readdirSync(MIGRATIONS_DIR).filter((n) => n !== "migration_lock.toml");
     expect(FOLDER_A > W1447_PR_A).toBe(true);
     expect(FOLDER_B > FOLDER_A).toBe(true);
-    const others = all.filter((n) => n !== FOLDER_A && n !== FOLDER_B);
+    expect(FOLDER_C > FOLDER_B).toBe(true);
+    const others = all.filter((n) => n !== FOLDER_A && n !== FOLDER_B && n !== FOLDER_C);
     for (const n of others) expect(n < FOLDER_A).toBe(true);
     expect(all.filter((n) => n.startsWith("20261129000100"))).toEqual([FOLDER_A]);
     expect(all.filter((n) => n.startsWith("20261129000200"))).toEqual([FOLDER_B]);
+    expect(all.filter((n) => n.startsWith("20261129000300"))).toEqual([FOLDER_C]);
   });
 
   describe("folder A: the two enum values, alone", () => {
@@ -103,8 +110,13 @@ describe("W-1483 P2 migration folders (landed-cost schema)", () => {
       expect(B.executable).not.toMatch(/CONCURRENTLY/);
     });
 
-    it("has a LOCK PROFILE header", () => {
+    it("has a LOCK PROFILE header, and C has one too", () => {
       expect(B.sql).toMatch(/^-- LOCK PROFILE:/m);
+      expect(C.sql).toMatch(/^-- LOCK PROFILE:/m);
+    });
+
+    it("contains no VALIDATE: B holds every DDL statement and each StockMovement one is metadata only", () => {
+      expect(B.executable).not.toMatch(/VALIDATE/);
     });
 
     it("creates the posting-mode enum with exactly the ruled values, matching the shared mirror", () => {
@@ -133,7 +145,7 @@ describe("W-1483 P2 migration folders (landed-cost schema)", () => {
       expect(B.executable).not.toMatch(/\bALTER COLUMN\b|\bDROP\b|\bTRUNCATE\b|\bRENAME\b/);
     });
 
-    it("carries the iff-landed CHECK and the NaN guard, each added NOT VALID and then VALIDATEd", () => {
+    it("carries the iff-landed CHECK and the NaN guard, each added NOT VALID in B and VALIDATEd in C", () => {
       expect(B.flat).toContain(
         `ADD CONSTRAINT "StockMovement_costValue_iff_landed" CHECK ((("type" = 'LANDED_COST') = ("costValue" IS NOT NULL))) NOT VALID`,
       );
@@ -145,13 +157,12 @@ describe("W-1483 P2 migration folders (landed-cost schema)", () => {
         "StockMovement_costValue_not_nan",
       ]) {
         const added = B.executable.indexOf(`ADD CONSTRAINT "${name}"`);
-        const validated = B.executable.indexOf(`VALIDATE CONSTRAINT "${name}"`);
         expect(added).toBeGreaterThan(-1);
-        expect(validated).toBeGreaterThan(added);
+        expect(C.flat).toContain(`ALTER TABLE "StockMovement" VALIDATE CONSTRAINT "${name}"`);
       }
     });
 
-    it("runs every StockMovement statement LAST: its locks are held to COMMIT (no lock relief in one transaction)", () => {
+    it("runs every StockMovement statement LAST: each is metadata only, but its lock is held to COMMIT, so the other locks wait first", () => {
       const stmts = statements(B.executable);
       const firstSm = stmts.findIndex((s) => s.startsWith('ALTER TABLE "StockMovement"'));
       expect(firstSm).toBeGreaterThan(-1);
@@ -167,6 +178,18 @@ describe("W-1483 P2 migration folders (landed-cost schema)", () => {
       stmts.forEach((st, i) => {
         if (i < firstSm) expect(st).not.toMatch(/REFERENCES "StockMovement"/);
       });
+    });
+  });
+
+  describe("folder C: the two VALIDATE statements, alone", () => {
+    it("holds BEGIN, the 5s lock timeout, the two VALIDATE CONSTRAINT statements and COMMIT, and nothing else", () => {
+      expect(statements(C.executable)).toEqual([
+        "BEGIN",
+        "SET LOCAL lock_timeout = '5s'",
+        'ALTER TABLE "StockMovement" VALIDATE CONSTRAINT "StockMovement_costValue_iff_landed"',
+        'ALTER TABLE "StockMovement" VALIDATE CONSTRAINT "StockMovement_costValue_not_nan"',
+        "COMMIT",
+      ]);
     });
   });
 

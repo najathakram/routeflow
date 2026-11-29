@@ -1,4 +1,4 @@
--- W-1483 P2 (SA-1341, SA-1540 3.3 / 3.4), folder 2 of 2: the landed-cost posting schema. Migration only: nothing reads or writes any of it yet.
+-- W-1483 P2 (SA-1341 + Amendment 1, SA-1540 3.3 / 3.4), folder 2 of 3: the landed-cost posting schema. Migration only: nothing reads or writes any of it yet.
 --   "PurchaseOrderChargePostingMode"  CAPITALISED | EXPENSED_STANDARD | EXPENSED_NO_STOCK | EXPENSED_LEDGER_GAP
 --   "StockMovement"."costValue"       DECIMAL(12,2) NULL. No default, no backfill. Old rows stay NULL and are not LANDED_COST.
 --   "PurchaseOrderCharge"."postRequestedAt" / "postedAt"   TIMESTAMP(3) NULL. P4b's queue writes the first, its poster the second.
@@ -8,8 +8,8 @@
 --                                     be cascade-deleted); "Product" RESTRICT; stockMovementId -> "StockMovement" RESTRICT; self reversesPostingId
 --                                     RESTRICT; "User" SET NULL (created by).
 --   CHECKs (raw SQL; Prisma does not model them):
---     "StockMovement_costValue_iff_landed"                (("type" = 'LANDED_COST') = ("costValue" IS NOT NULL))   NOT VALID, then VALIDATE
---     "StockMovement_costValue_not_nan"                   "costValue" <> 'NaN'::numeric                           NOT VALID, then VALIDATE
+--     "StockMovement_costValue_iff_landed"                (("type" = 'LANDED_COST') = ("costValue" IS NOT NULL))   NOT VALID here, VALIDATE in folder 3
+--     "StockMovement_costValue_not_nan"                   "costValue" <> 'NaN'::numeric                           NOT VALID here, VALIDATE in folder 3
 --     "PurchaseOrderCharge_posted_after_requested"        "postedAt" IS NULL OR "postRequestedAt" IS NOT NULL
 --     "PurchaseOrderChargePosting_parts_sum_allocated"    "toStock" + "toOpenOrders" + "toCogs" = "allocated"
 --     "PurchaseOrderChargePosting_not_self"               "reversesPostingId" <> "id"
@@ -22,22 +22,21 @@
 --     "chargeAllocationId", "productId", "stockMovementId", "createdById".
 --
 -- Additive only: one enum, one new empty table, one nullable column on "StockMovement" (metadata-only ADD COLUMN, no rewrite) and two on
--- "PurchaseOrderCharge" (a small table). Nothing dropped, rewritten or backfilled. The CHECKs on "StockMovement" are added NOT VALID and then
--- VALIDATEd in this folder: every existing row has a NULL costValue and a type other than LANDED_COST, so every row satisfies both.
+-- "PurchaseOrderCharge" (a small table). Nothing dropped, rewritten or backfilled. The two CHECKs on "StockMovement" are added NOT VALID and
+-- are enforced on every new or updated row from COMMIT; folder 3 ("20261129000300_landed_cost_validate") VALIDATEs them in its own transaction.
 --
--- LOCK PROFILE: ONE transaction. SHARE ROW EXCLUSIVE on "Tenant", "PurchaseOrderChargeAllocation", "Product" and "User" for the foreign keys of the
--- empty new table (each held to COMMIT), ACCESS EXCLUSIVE on "PurchaseOrderCharge" (two columns and a CHECK, over a small table). The
--- "StockMovement" statements run LAST, in this order: ALTER TABLE ADD COLUMN takes ACCESS EXCLUSIVE (blocks every read and write of stock
--- movements), ADD CONSTRAINT ... CHECK NOT VALID keeps it, VALIDATE CONSTRAINT takes SHARE UPDATE EXCLUSIVE and seq-scans the table (once per
--- CHECK), and the foreign key from the new table takes SHARE ROW EXCLUSIVE. ALL of these locks are held until COMMIT, NOT "brief": NOT VALID
--- then VALIDATE in one transaction gives no lock relief, so stock movements are blocked from the ADD COLUMN until COMMIT (two table scans
--- plus the COMMIT; po_receipts measured one such scan at 109 ms on 2M rows and 173 ms on 3M rows, warm). The only wait is the one for the
--- ADD COLUMN lock, bounded by lock_timeout 5s (readers queue behind it while it waits). The sitting reads the real row count and runs
--- this in a quiet window. A timeout rolls the whole file back (recorded FAILED; recover with
+-- LOCK PROFILE: ONE transaction, and NO scan of any existing row. SHARE ROW EXCLUSIVE on "Tenant", "PurchaseOrderChargeAllocation", "Product" and
+-- "User" for the foreign keys of the empty new table (each held to COMMIT), ACCESS EXCLUSIVE on "PurchaseOrderCharge" (two columns and a CHECK,
+-- over a small table). The "StockMovement" statements run LAST, so no other lock wait queues behind their lock: ADD COLUMN and each
+-- ADD CONSTRAINT ... CHECK NOT VALID take ACCESS EXCLUSIVE, and the foreign key from the new table takes SHARE ROW EXCLUSIVE. Each is metadata
+-- only (no rewrite, no scan), so the lock lasts milliseconds; it is held to COMMIT, which follows at once. VALIDATE is NOT in this folder: in
+-- one transaction with ADD COLUMN it would scan under that ACCESS EXCLUSIVE and every stock write would wait. The only wait is for the first
+-- StockMovement lock, bounded by lock_timeout 5s (readers queue behind it while it waits); no quiet window is needed. A timeout rolls the whole
+-- file back (recorded FAILED; recover with
 -- `prisma migrate resolve --rolled-back 20261129000200_landed_cost_posting` from apps/api, then re-run; NEVER `--applied`).
 -- DEPLOY ORDER (L-184): folder 1 ("20261129000100_landed_cost_enums") must be applied first, because the CHECK names LANDED_COST. The
 -- generated client selects "StockMovement"."costValue" on every stock movement read, so merge only after the owner sitting: fresh backup,
--- `prod-migrate.mjs` (folder 1, then this one), `schema-drift.mjs` exit 0, THEN merge.
+-- `prod-migrate.mjs` (folders 1, 2 and 3 in one pass), `schema-drift.mjs` exit 0, THEN merge.
 -- Rollback (nothing references the objects yet):
 --   ALTER TABLE "StockMovement" DROP COLUMN "costValue"; ALTER TABLE "PurchaseOrderCharge" DROP COLUMN "postRequestedAt", DROP COLUMN "postedAt";
 --   DROP TABLE "PurchaseOrderChargePosting"; DROP TYPE "PurchaseOrderChargePostingMode";
@@ -129,14 +128,10 @@ ALTER TABLE "PurchaseOrderChargePosting" ADD CONSTRAINT "PurchaseOrderChargePost
 -- AlterTable: metadata only (nullable, no default); no rewrite and no backfill
 ALTER TABLE "StockMovement" ADD COLUMN     "costValue" DECIMAL(12,2);
 
--- The two CHECKs: NOT VALID, then VALIDATE (every existing row has a NULL costValue and a type other than LANDED_COST)
+-- The two CHECKs: NOT VALID (enforced on new and updated rows now; folder 3 validates the existing ones, which all satisfy both)
 ALTER TABLE "StockMovement" ADD CONSTRAINT "StockMovement_costValue_iff_landed" CHECK ((("type" = 'LANDED_COST') = ("costValue" IS NOT NULL))) NOT VALID;
 
 ALTER TABLE "StockMovement" ADD CONSTRAINT "StockMovement_costValue_not_nan" CHECK ("costValue" <> 'NaN'::numeric) NOT VALID;
-
-ALTER TABLE "StockMovement" VALIDATE CONSTRAINT "StockMovement_costValue_iff_landed";
-
-ALTER TABLE "StockMovement" VALIDATE CONSTRAINT "StockMovement_costValue_not_nan";
 
 -- AddForeignKey: the new table is empty, so nothing is scanned; it takes SHARE ROW EXCLUSIVE on "StockMovement"
 ALTER TABLE "PurchaseOrderChargePosting" ADD CONSTRAINT "PurchaseOrderChargePosting_stockMovementId_fkey" FOREIGN KEY ("stockMovementId") REFERENCES "StockMovement"("id") ON DELETE RESTRICT ON UPDATE CASCADE;

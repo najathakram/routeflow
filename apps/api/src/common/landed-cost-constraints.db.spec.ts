@@ -208,6 +208,18 @@ describeDb("W-1483 P2: landed-cost CHECKs and foreign keys (real Postgres)", () 
   });
 
   describe("StockMovement.costValue", () => {
+    it("has both CHECKs enforced AND validated once the third folder has run (wrong value: still NOT VALID)", async () => {
+      const rows = await prisma.$queryRaw<{ conname: string; convalidated: boolean }[]>`
+        SELECT conname, convalidated FROM pg_constraint
+        WHERE conrelid = '"StockMovement"'::regclass
+          AND conname IN ('StockMovement_costValue_iff_landed', 'StockMovement_costValue_not_nan')
+        ORDER BY conname`;
+      expect(rows).toEqual([
+        { conname: "StockMovement_costValue_iff_landed", convalidated: true },
+        { conname: "StockMovement_costValue_not_nan", convalidated: true },
+      ]);
+    }, 60_000);
+
     it("rejects a LANDED_COST movement with a null costValue (wrong value: accepted)", async () => {
       const s = await seed("lc-null");
       await expect(movement(s, { type: "LANDED_COST" })).rejects.toThrow(
