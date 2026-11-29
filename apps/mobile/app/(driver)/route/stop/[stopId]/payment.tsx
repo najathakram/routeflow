@@ -80,6 +80,7 @@ import {
   onPostDeliveryInvoiceFetchFailed,
 } from "../../../../../lib/post-delivery-invoice-fallback";
 import { regulatedPodGateError } from "../../../../../lib/pod-gating";
+import { regulatedRefusalPlan } from "../../../../../lib/regulated-refusal";
 import { openRouteInMaps } from "../../../../../components/openInMaps";
 import { useOfflineQueue } from "../../../../../store/offlineQueue";
 import { DRIVER_CRITICAL_NETWORK_MODE, isLiveOnline } from "../../../../../lib/live-online";
@@ -858,6 +859,23 @@ export default function PaymentScreen() {
         setClosing(false);
         showToast("Stop already completed");
         router.replace("/(driver)/route");
+        return;
+      }
+      // B149 / B186: the server's live age / ID requirement moved after this screen loaded the stop. Say why, refetch the
+      // stop (its payload now carries the flags), and go to the stop screen, which renders the Age & identity block. The POD
+      // store is NOT cleared here, so the photos and the signature already captured survive (R6). The refusal wrote nothing,
+      // so the key is released and the next tap is a new request.
+      const regulatedPlan = regulatedRefusalPlan(e, stopId, runId);
+      if (regulatedPlan) {
+        releaseStopCompletionKey(stopId);
+        await Promise.all(
+          regulatedPlan.invalidate.map((queryKey) =>
+            qc.invalidateQueries({ queryKey: [...queryKey] }),
+          ),
+        );
+        setClosing(false);
+        showToast(regulatedPlan.line);
+        router.replace(regulatedPlan.stopPath as any);
         return;
       }
       // Row 108: an unknown outcome (no response, a 5xx) or a lock refusal keeps the key, so the driver's next tap is the
