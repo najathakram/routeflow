@@ -12,7 +12,7 @@ import { buildGlobalValidationPipe } from "./common/global-validation-pipe";
 import { schemelessLinkBaseVars } from "./common/html-escape";
 import { assertSecrets } from "./assert-secrets";
 import { assertWebBaseUrlAtBoot } from "./config/web-base-url";
-import { isOriginAllowed } from "./common/cors-origin-policy";
+import { buildCorsOptions } from "./common/cors-origin-policy";
 
 // In production set these env vars:
 //   CORS_ORIGINS=https://app.routeflow.io,https://routeflow.up.railway.app
@@ -68,15 +68,8 @@ async function bootstrap() {
   app.setGlobalPrefix("api/v1");
 
   // ─── CORS ───────────────────────────────────────────────────────────────────
-  app.enableCors({
-    origin: (origin, callback) => {
-      // Allow server-to-server calls (no Origin) and same-origin requests
-      if (!origin) return callback(null, true);
-      if (isOriginAllowed(origin)) return callback(null, true);
-      callback(new Error(`CORS: origin '${origin}' not allowed`));
-    },
-    credentials: true,
-  });
+  // Allow server-to-server calls (no Origin) and same-origin requests; the allow-list is the shared matcher.
+  app.enableCors(buildCorsOptions());
 
   // ─── Global exception filters ────────────────────────────────────────────────
   // Sentry catch-all, the SA-767 stock-lock backstop (55P03/40P01/40001/P2028/P2034 -> 503), the

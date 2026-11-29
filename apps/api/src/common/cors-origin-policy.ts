@@ -41,3 +41,24 @@ export function isOriginAllowed(origin: string, env: Env = process.env): boolean
   if (env.NODE_ENV !== "production" && /^http:\/\/localhost:\d+$/.test(origin)) return true;
   return buildWildcardPatterns(env).some((p) => p.test(origin));
 }
+
+/**
+ * The options main.ts hands to `app.enableCors`. Built here so the CORS layer and the cookie Origin check
+ * (`assertCookieOriginAllowed`) read the SAME matcher, and so a spec can drive the real options. A request with
+ * no Origin (server-to-server, same-origin) is let through; the cookie check refuses a cookie with no Origin
+ * on its own. `credentials: true` makes the cors layer echo the request Origin (never `*`) with
+ * `Access-Control-Allow-Credentials: true`.
+ */
+export function buildCorsOptions(env: Env = process.env) {
+  return {
+    origin: (
+      origin: string | undefined,
+      callback: (err: Error | null, allow?: boolean) => void,
+    ): void => {
+      if (!origin) return callback(null, true);
+      if (isOriginAllowed(origin, env)) return callback(null, true);
+      callback(new Error(`CORS: origin '${origin}' not allowed`));
+    },
+    credentials: true,
+  };
+}
