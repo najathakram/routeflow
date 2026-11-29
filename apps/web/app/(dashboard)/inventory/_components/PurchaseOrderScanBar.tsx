@@ -8,6 +8,8 @@ import {
   useCounterLiveMatches,
 } from "../../orders/_components/CounterLiveMatches";
 import { useScanCodeHandler } from "../../orders/_components/scan/useScanCodeHandler";
+import { playScanCue, unlockScanCue } from "@/lib/scan-cue";
+import { poScanCue } from "./po-scan-lines";
 
 /**
  * "Scan or type to add items" for Create purchase order: the till's live match list and the shared scan
@@ -36,6 +38,12 @@ export function PurchaseOrderScanBar({
   const inputRef = React.useRef<HTMLInputElement>(null);
   const lastCode = React.useRef("");
   const [note, setNote] = React.useState("");
+  // An unknown scanned code: shown as a panel (it replaces the status line) until the next scan or a choice.
+  // Scans run one at a time, in the order entered: a slow lookup never lets a later code overtake it.
+  const queueRef = React.useRef<Promise<void>>(Promise.resolve());
+  const pendingRef = React.useRef(0);
+  const [pending, setPending] = React.useState(0);
+  const [unknown, setUnknown] = React.useState<string | null>(null);
   const add = (product: any, level?: SellLevel) => {
     const r = onAdd(product, level);
     if (r.refused) {
@@ -44,7 +52,7 @@ export function PurchaseOrderScanBar({
       setNote(`Pick a flavour: ${product.name} has variants`);
     } else {
       setText("");
-      setNote("");
+      setNote(r.created ? `Added ${product.name}` : `One more ${product.name}`);
     }
     inputRef.current?.focus();
     return r;
@@ -52,12 +60,7 @@ export function PurchaseOrderScanBar({
   const live = useCounterLiveMatches({ text, enabled: true, onPick: (p) => add(p), addedIds });
   const scanRef = useScanCodeHandler({
     addLineItem: (product, level) => add(product, level),
-    onUnknownCode: (code) =>
-      toast({
-        variant: "error",
-        title: `No product has the code ${code}`,
-        description: "Search for it by name.",
-      }),
+    onUnknownCode: (code) => setUnknown(code),
     hasLine,
     toast,
   });
@@ -73,11 +76,13 @@ export function PurchaseOrderScanBar({
         {...live.nav.inputProps}
         value={text}
         disabled={disabled}
+        onFocus={unlockScanCue}
         onChange={(e) => {
           setNote("");
           setText(e.target.value);
         }}
         onKeyDown={(e) => {
+          unlockScanCue();
           if (live.nav.onKeyDown(e)) return;
           if (e.key !== "Enter") return;
           e.preventDefault(); // never submits the order
@@ -85,25 +90,72 @@ export function PurchaseOrderScanBar({
           if (!code) return;
           lastCode.current = code;
           setText("");
-          void scanRef.current(code);
+          // A scan entered after the queue drained closes the panel; one entered mid-queue leaves it for the
+          // earlier scan's panel to show.
+          if (pendingRef.current === 0) setUnknown(null);
+          pendingRef.current += 1;
+          setPending(pendingRef.current);
+          queueRef.current = queueRef.current
+            .then(async () => {
+              const r = await scanRef.current(code);
+              playScanCue(poScanCue(r));
+              // Every outcome ends with the bar ready for the next scan.
+              inputRef.current?.focus();
+            })
+            .catch(() => {})
+            .then(() => {
+              pendingRef.current -= 1;
+              setPending(pendingRef.current);
+            });
         }}
       />
-      {(hint || note) && (
-        <p role="status" className="mt-1 text-xs text-navy/70">
-          {hint ?? note}
-          {hint && onRetry && (
-            <>
-              {" "}
-              <button
-                type="button"
-                onClick={onRetry}
-                className="font-medium text-brand-600 underline"
-              >
-                Try again
-              </button>
-            </>
-          )}
-        </p>
+      {unknown !== null ? (
+        <div
+          role="alert"
+          className="mt-1 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-navy"
+        >
+          No product has the code {unknown}.{" "}
+          <button
+            type="button"
+            onClick={() => {
+              setUnknown(null);
+              setNote("Type the product name");
+              inputRef.current?.focus();
+            }}
+            className="font-medium text-brand-600 underline"
+          >
+            Search by name
+          </button>{" "}
+          <button
+            type="button"
+            onClick={() => {
+              setUnknown(null);
+              inputRef.current?.focus();
+            }}
+            className="font-medium text-brand-600 underline"
+          >
+            Skip
+          </button>
+        </div>
+      ) : (
+        (hint || note || pending > 0) && (
+          <p role="status" className="mt-1 text-xs text-navy/70">
+            {hint ??
+              (pending > 0 ? `Looking up ${pending} ${pending === 1 ? "code" : "codes"}…` : note)}
+            {hint && onRetry && (
+              <>
+                {" "}
+                <button
+                  type="button"
+                  onClick={onRetry}
+                  className="font-medium text-brand-600 underline"
+                >
+                  Try again
+                </button>
+              </>
+            )}
+          </p>
+        )
       )}
       <CounterLiveMatches live={live} onPick={(p) => add(p)} />
     </div>
