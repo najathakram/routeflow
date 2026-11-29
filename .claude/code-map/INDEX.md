@@ -95,12 +95,6 @@ Every row here is a pointer, not a description — open the linked file for the 
 | Order drafts: autosave, local mirror, resume | [`api`](api/codemap-refresh-2026-11-22.md#order-drafts) → `drafts/drafts.service.ts`; web `lib/order-draft/engine.ts` |
 | Payment receipts: idempotency key, ref dedupe, edit | [`api`](api/codemap-refresh-2026-11-22.md#payment-receipts) → `invoices/payment-idempotency.ts`, `payment-ref-dedupe.ts` |
 | Billing catch-up: claim, plan, checkout | [`api`](api/codemap-refresh-2026-11-22.md#billing-catchup) → `billing/catchup-claim.ts`, `catchup-plan.ts`, `catchup-checkout.service.ts` |
-| Alias pack memory and void date columns (schema only) | [`api`](api/landing-2026-11-24-w43.md) → `prisma/schema/catalog.prisma`, `finance.prisma` |
-| Local mail TLS pair, fleet CLI | [`api`](api/landing-2026-11-24-w43.md) → `scripts/lib/mailpit-tls.mjs`, `scripts/fleet.mjs` |
-| Pre-push verify fail-fast (RF_VERIFY_FAIL_FAST) | [`api`](api/landing-2026-11-24-w44.md) → `scripts/lib/verify-fail-fast.mjs` |
-| Edited test assertions flagger | [`api`](api/landing-2026-11-24-w44.md) → `scripts/review-test-edits.mjs` |
-| Dashboard overdue days, new-sale quantity | [`web`](web/landing-2026-11-24-w44.md) → `app/(dashboard)/dashboard/page.tsx` |
-| Supplier bill from a purchase order (prefill, by-hand lines) | [`web`](web/landing-2026-11-24-w45.md) → `lib/po-prefill.ts` |
 | PO bill plan, one line one unit | [`packages`](packages/landing-2026-11-24-w45.md) → `pricing/src/po-bill-lines.ts` |
 | Document number year (tenant calendar year) | [`api`](api/landing-2026-11-24-w46.md) → `src/common/number-year.ts` |
 | Return credit last-paid cap | [`api`](api/landing-2026-11-24-w46.md) → `src/returns/inline-returns-pricing.ts` |
@@ -141,6 +135,12 @@ Every row here is a pointer, not a description — open the linked file for the 
 | Ledger Record payment refuses a DRAFT (one payable rule) | [`api`](api/landing-2026-11-28-w53.md) → `src/bookkeeping/bookkeeping.service.ts` `writeLedgerPayment` |
 | Verify session kill at its budget (setsid + pkill -s, exit 125) | [`api`](api/landing-2026-11-28-w53.md) → `scripts/ci-budget.sh` |
 | Corrected-units sheet figures for test assertions | [`api`](api/landing-2026-11-28-w53.md) → `src/common/testing/corrected-units-sheet-figures.ts` |
+| Subscription link-pending marker and holds | [`api`](api/landing-2026-11-29-w54.md) → `src/billing/link-pending.ts` |
+| PO receive refuses a line named twice (DUPLICATE_LINE_ID) | [`api`](api/landing-2026-11-29-w54.md) → `src/inventory/po-receive-resolve.ts` |
+| History import staging writer, batch routes, off switch | [`api`](api/landing-2026-11-29-w54.md) → `src/legacy-import/stage/stage-writer.ts` |
+| Subscription term helpers (prorate, run-rate, yearSaving) | [`packages`](packages/landing-2026-11-29-w54.md) → `pricing/src/subscription-term.ts` |
+| Stop age/ID requirement derived live | [`api`](api/landing-2026-11-29-w54.md) → `src/common/regulated-delivery.ts` `stopRegulatedRequirements` |
+| Tester report intake | [`api`](api/landing-2026-11-29-w54.md) → `tools/ops-monitor/lib/intake.mjs` |
 
 - **Verification layers:** 4 — `npm run verify` (types+lint+test) → `post-deploy-check`
   (read-only authenticated probe) → `feature-smoke` (write-path, approved test tenant only) →
