@@ -14,7 +14,10 @@ export type LinkPendingClient = Pick<PrismaService, "auditLog">;
 /**
  * SA-1332 R1: the UNLINKED marker, the writer that ends a pending link (a failed bank debit, a Stripe cancellation, a
  * staff activation). Written ONLY while the link is pending, so a repeat or an unrelated cancellation adds nothing; the
- * one exception is `sessionMarker` (a failed debit for a session not linked yet, W-1518 LOW-2).
+ * one exception is `sessionMarker`, for a session with no LINKED row yet (its terminal event arrived before its unpaid
+ * completion: W-1518 LOW-2). Both callers that pass it: the failed bank debit (`onCheckoutAsyncPaymentFailed`) and the
+ * settled pick refused unapplied (`onCheckoutCompleted`, SA-1340). A refused card pick (never linked) therefore leaves
+ * one inert row: accepted, the refusal exit cannot tell which event delivered it.
  * Pass the transaction when the caller is inside one, so the marker commits with what ended the link. Returns whether a
  * row was written.
  */

@@ -32,6 +32,7 @@ import { normalizePlanKey, planKeyFromEnum } from "./plan-catalog.constants";
 import { PlanCatalogService } from "./plan-catalog.service";
 import { AdminAuditAction } from "../platform-admin/audit-actions.constant";
 import { BillingService } from "./billing.service";
+import { AUTO_LOCK_SKIP_AUDIT_ACTION } from "./auto-lock-gate";
 import { paymentReinstatableWhere } from "./dunning-config";
 import {
   STRIPE_CHECKOUT_APPLIED_ACTION,
@@ -42,7 +43,6 @@ import {
 } from "./config-snapshot-audit.constants";
 import { BILLING_EVENTS } from "./plan-catalog.constants";
 import * as couponState from "./coupon-state";
-import { AUTO_LOCK_SKIP_AUDIT_ACTION } from "./auto-lock-gate";
 import { PrismaService } from "../prisma/prisma.service";
 import { StripeService } from "./stripe.service";
 import { EmailService } from "../email/email.service";
@@ -4769,12 +4769,16 @@ describe("onCheckoutCompleted: a PAID pick session applies its own terms, settle
       expect(unlinkedRows(h)).toHaveLength(1);
     });
 
-    it("W6: a CARD pick with a price mismatch (never linked) writes no UNLINKED row", async () => {
+    // SA-1340: a refused CARD pick (never linked) leaves one inert session UNLINKED row (the handler cannot tell the event
+    // type from a bank debit's settle); it ends nothing, as nothing is pending. See "SA-1340 3a / 3b" below.
+    it("W6: a CARD pick with a price mismatch (never linked) leaves one inert session UNLINKED row and is not pending", async () => {
       const h = setup(TRIAL());
       h.stripe.getSubscription.mockResolvedValue(stripeSubOf(9900));
       await (h.svc as any).onCheckoutCompleted(pickSession());
       expect(notApplied(h)).toHaveLength(1);
-      expect(unlinkedRows(h)).toHaveLength(0);
+      expect(unlinkedRows(h)).toHaveLength(1);
+      expect(unlinkedRows(h)[0].meta).toMatchObject({ sessionId: "cs_pick" });
+      expect(await pending(h)).toBe(false);
     });
 
     it("W4: a failed bank debit writes UNLINKED once, and the link is no longer pending", async () => {
@@ -4844,6 +4848,68 @@ describe("onCheckoutCompleted: a PAID pick session applies its own terms, settle
         await (h.svc as any).onCheckoutCompleted(unpaid());
         h.link();
         expect(unlinkedRows(h).map((r: any) => r.meta.sessionId)).toEqual(["cs_other"]);
+        expect(await pending(h)).toBe(true);
+      });
+    });
+
+    // SA-1340 (R-392 LOW-1, SA-B 7248801676): every terminal outcome of a session ends that session's link, in either
+    // event order. The settled refused-pick exit passes `sessionMarker`, like the failed debit, so a refusal delivered
+    // BEFORE its unpaid completion leaves a marker for its own session and the late LINKED is born ended. A refused CARD
+    // pick (nothing pending) now leaves one inert UNLINKED row: accepted, the handler cannot tell the event type.
+    describe("SA-1340: a refused settled pick delivered before its unpaid completion", () => {
+      it("SA-1340 1: the refused settle, then the unpaid completion of the SAME session, is not pending, with one refusal notice and one session UNLINKED [pending]", async () => {
+        const h = setup(TRIAL());
+        h.stripe.getSubscription.mockResolvedValue(stripeSubOf(9900)); // billed 99.00 against the quoted 199.00
+        await (h.svc as any).onCheckoutCompleted(pickSession());
+        expect(notApplied(h)).toHaveLength(1);
+        expect(notApplied(h)[0].meta).toMatchObject({ reason: "pick_price_mismatch" });
+        h.stripe.getSubscription.mockResolvedValue(stripeSubOf(19900));
+        await (h.svc as any).onCheckoutCompleted(unpaid());
+        h.link();
+        expect(linkedRows(h)).toHaveLength(1);
+        expect(unlinkedRows(h)).toHaveLength(1);
+        expect(unlinkedRows(h)[0]).toMatchObject({
+          entityType: STRIPE_CHECKOUT_LINK_ENTITY,
+          entityId: "sub_1",
+          meta: { sessionId: "cs_pick", reason: "pick_price_mismatch" },
+        });
+        expect(notApplied(h)).toHaveLength(1);
+        expect(await pending(h)).toBe(false);
+        // later checkouts are not refused as still clearing, and a price push is not held for the link
+        const push = await h.svc.pushResolvedPriceToStripe("t1");
+        expect(push.reason).not.toBe("subscription_link_pending");
+      });
+
+      // SA-1340 2 (unchanged): the completion, then the refused settle, gives one UNLINKED row and not pending. It is
+      // the first W6 test above, which asserts exactly that, so it is cited rather than repeated.
+
+      it("SA-1340 3a: a refused CARD pick while ANOTHER session's link is pending ends that link, as before", async () => {
+        const h = setup(TRIAL());
+        await (h.svc as any).onCheckoutCompleted(unpaid({ id: "cs_other" }));
+        h.link();
+        expect(await pending(h)).toBe(true);
+        h.stripe.getSubscription.mockResolvedValue(stripeSubOf(9900));
+        await (h.svc as any).onCheckoutCompleted(pickSession({ id: "cs_card" }));
+        expect(notApplied(h)).toHaveLength(1);
+        expect(unlinkedRows(h)).toHaveLength(1);
+        expect(unlinkedRows(h)[0].meta).toMatchObject({ sessionId: "cs_card" });
+        expect(await pending(h)).toBe(false);
+      });
+
+      it("SA-1340 3b: a refused CARD pick with nothing pending leaves one inert row, and a NEW session's unpaid completion is still pending [ended by the orphan row]", async () => {
+        const h = setup(TRIAL());
+        h.stripe.getSubscription.mockResolvedValue(stripeSubOf(9900));
+        await (h.svc as any).onCheckoutCompleted(pickSession({ id: "cs_card" }));
+        expect(notApplied(h)).toHaveLength(1);
+        expect(unlinkedRows(h)).toHaveLength(1);
+        expect(unlinkedRows(h)[0].meta).toMatchObject({ sessionId: "cs_card" });
+        // the same card session delivered again adds no second row (the refusal's per-session dedupe)
+        await (h.svc as any).onCheckoutCompleted(pickSession({ id: "cs_card" }));
+        expect(unlinkedRows(h)).toHaveLength(1);
+        h.stripe.getSubscription.mockResolvedValue(stripeSubOf(19900));
+        await (h.svc as any).onCheckoutCompleted(unpaid({ id: "cs_new" }));
+        h.link();
+        expect(linkedRows(h)).toHaveLength(1);
         expect(await pending(h)).toBe(true);
       });
     });
@@ -4943,12 +5009,26 @@ describe("onCheckoutCompleted: a PAID pick session applies its own terms, settle
           await (h.svc as any).onCheckoutCompleted(unpaid());
           h.link();
           expect(await pending(h)).toBe(true);
+          // recordAutoLockSkip claims `billingNotificationLog.createMany` (a NEW claim: count 1), then writes the skip audit row
+          const claim = jest.fn().mockResolvedValue({ count: 1 });
+          (h.tx as any).billingNotificationLog = { createMany: claim };
           pause(h, true);
           await (h.svc as any).cancelFromStripe(row, "subscription_deleted");
           expect(unlinkedRows(h)).toHaveLength(1);
           expect(unlinkedRows(h)[0]).toMatchObject({
             entityId: "sub_1",
             meta: { reason: "subscription_deleted" },
+          });
+          // R-391: the held cancel recorded its skip (one claim, one AUTO_LOCK_SKIP audit row, kind stripe_cancelled)
+          expect(claim).toHaveBeenCalledTimes(1);
+          const skips = h.marks.filter((m: any) => m.action === AUTO_LOCK_SKIP_AUDIT_ACTION);
+          expect(skips).toHaveLength(1);
+          expect(skips[0]).toMatchObject({
+            tenantId: "t1",
+            meta: {
+              kind: "stripe_cancelled",
+              wouldHaveSet: { status: "CANCELLED", from: "ACTIVE" },
+            },
           });
           expect(await pending(h)).toBe(false);
           expect(cancelled(h)).toHaveLength(0);

@@ -1237,12 +1237,16 @@ export class BillingService {
 
       case "checkout.session.async_payment_succeeded":
         // The payload is the now-PAID session: the same handler applies it, exactly once (the APPLIED marker is
-        // only written for a settled session, so the unpaid completion before it left none).
+        // only written for a settled session, so the unpaid completion before it left none). A settled pick it
+        // refuses ends its session's link: while pending, or by a session marker when it arrives BEFORE the unpaid
+        // completion (SA-1340; the handler cannot tell this event from a card's completion).
         await this.onCheckoutCompleted(event.data.object);
         break;
 
       case "checkout.session.async_payment_failed":
-        // A notice row only: nothing is activated (the unpaid completion never did). Cancel / void is SA-774r2.
+        // A notice row, and the end of that session's link: nothing is activated (the unpaid completion never did). The
+        // UNLINKED marker is written while the link is pending, plus the session marker when this failure arrives
+        // BEFORE its unpaid completion (W-1518 LOW-2; the refused settled pick does the same, SA-1340). Cancel / void is SA-774r2.
         await this.onCheckoutAsyncPaymentFailed(event.data.object);
         break;
 
@@ -2110,9 +2114,9 @@ export class BillingService {
       },
     };
     // SA-1332 R1: the debit failed, so the pending link ends with the notice, in the same transaction (the marker is
-    // written only while the link is pending: an activated session adds nothing). W-1518 LOW-2: a failure delivered
-    // BEFORE its unpaid completion leaves a marker for its own session (`sessionMarker`), so that late completion's
-    // LINKED is born ended. W-1518 LOW-3 (SA-B 7246717307): ending a link is durable, so a failed write rethrows and
+    // written only while the link is pending, except the session marker below: an activated session adds nothing).
+    // W-1518 LOW-2: a failure delivered BEFORE its unpaid completion leaves a marker for its own session
+    // (`sessionMarker`), so that late completion's LINKED is born ended. W-1518 LOW-3 (SA-B 7246717307): ending a link is durable, so a failed write rethrows and
     // Stripe redelivers; nothing above writes, and the per-session dedupe keeps the retry to one row.
     const failedSubId: string | null =
       (typeof session.subscription === "string"
@@ -2342,14 +2346,19 @@ export class BillingService {
               message,
               meta: { reason, checkoutSessionId: session.id ?? null },
             });
-            // SA-1332 R1 (SA-B MAJOR): every terminal outcome of a linked session ends its link. A bank-debit pick
-            // LINKED at its unpaid delivery and settled here unapplied would otherwise stay link-pending for good:
-            // every later checkout refused, every price push skipped. Written only while pending, so a card pick
-            // (never linked) adds nothing.
-            await writeUnlinkedMarker(tx, tenantId, subscriptionId, {
-              sessionId: session.id ?? null,
-              reason,
-            });
+            // SA-1332 R1 (SA-B MAJOR) + SA-1340 (R-392 LOW-1): every terminal outcome of a session ends that session's
+            // link, in either event order. A bank-debit pick LINKED at its unpaid delivery and settled here unapplied
+            // would otherwise stay link-pending for good (every later checkout refused, every price push skipped); and
+            // a refusal delivered BEFORE its unpaid completion leaves a marker for its own session (`sessionMarker`, as
+            // the failed debit does), so that late completion's LINKED is born ended. A refused CARD pick now leaves
+            // one inert UNLINKED row (once per session): accepted, the handler cannot tell which event delivered it.
+            await writeUnlinkedMarker(
+              tx,
+              tenantId,
+              subscriptionId,
+              { sessionId: session.id ?? null, reason },
+              { sessionMarker: true },
+            );
           },
           // W-1518 LOW-3 (SA-B 7246717307): an exit that ends a link is durable. A failed write rethrows, so Stripe
           // redelivers instead of taking a 200 with the link left pending; nothing on this path writes before here.
