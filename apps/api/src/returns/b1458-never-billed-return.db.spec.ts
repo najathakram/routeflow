@@ -14,6 +14,10 @@
  *        REVERSAL                                                                                   master: refund 10.00
  *   T6   the split is FROZEN: receive the driver's return (2 never billed), then the line is delivered and billed in full (12),
  *        then refund: still 0.00                                                       master: 10.00 (and a live derive: 10.00)
+ *   T10  SA-1420 (a): an invoice SENT for 12, evidence 10, a truck return of 2: 10.00 and a REVERSAL of 2 (B-1)
+ *   T11  SA-1420 (c): invoiced 11, evidence 10, a return of 2: 1 never billed, 1 refunded at 5.00
+ *        (SA-1420 (b), invoiced 10 and delivered 10, is T1)
+ *   T9   a cash refund of a wholly never-billed return records 0.00 with the line, unpaid invoice or not
  *   T8   the CHECKs: a split above qty, below 0, or NaN is refused by the database
  *   T7   the remaining cap: driver's returns of 2 then 1 on 10/12; the first freezes 2, the second freezes 0 and refunds 5.00
  *                                                                                               master: the first refunds 10.00
@@ -115,7 +119,10 @@ describeDb(
     }, 120_000);
 
     /** delivered: the office evidence row's figure (null = no evidence row at all); billed: the invoice line's qty. */
-    async function seed(label: string, opts: { delivered: number | null; billed: number }) {
+    async function seed(
+      label: string,
+      opts: { delivered: number | null; billed: number; paid?: boolean },
+    ) {
       seq += 1;
       const slug = assertTestTenant(
         `qa-b1458-${run}-${seq}-${label}`,
@@ -196,16 +203,17 @@ describeDb(
           customerId: customer.id,
           orderId: order.id,
           invoiceNumber: `INV-1458-${run}-${seq}`,
-          status: "PAID",
+          status: opts.paid === false ? "SENT" : "PAID",
           subtotal: amount,
           taxAmount: 0,
           discount: 0,
           total: amount,
         },
       });
-      await prisma.invoicePayment.create({
-        data: { tenantId, invoiceId: invoice.id, amount, method: "CASH", status: "PAID" },
-      });
+      if (opts.paid !== false)
+        await prisma.invoicePayment.create({
+          data: { tenantId, invoiceId: invoice.id, amount, method: "CASH", status: "PAID" },
+        });
       const invoiceItem = await prisma.invoiceItem.create({
         data: {
           tenantId,
@@ -446,6 +454,44 @@ describeDb(
         ),
       ).rejects.toThrow(/ReturnItem_neverBilledQty_not_nan/);
       expect(Number((await itemOf(id)).neverBilledQty)).toBe(2);
+    }, 60_000);
+
+    it("T9: a cash refund of a wholly never-billed truck return records 0.00 with the line, even on an unpaid invoice (R-404 MINOR 4)", async () => {
+      const s = await seed("t9", { delivered: 10, billed: 10, paid: false });
+      const id = await createAndReceive(s, "DRIVER", 2);
+      const res: any = await inTenant(s, () =>
+        returns.processRefund(
+          id,
+          { method: "EXTERNAL_REFUND", tender: "CASH" } as any,
+          operator(s),
+        ),
+      ); // master: refused (the invoice is not paid in full) for a 10.00 refund
+      const row = await prisma.return.findUniqueOrThrow({ where: { id } });
+      expect(Number(row.refundAmount ?? 0)).toBe(0);
+      expect(row.status).toBe("REFUNDED");
+      expect((res.unbilledItems ?? []).map((u: any) => u.message)).toEqual([NEVER_DELIVERED_LINE]);
+    }, 60_000);
+
+    it("T10 SA-1420 (a): an invoice SENT for 12 before a short delivery of 10, a truck return of 2: a 10.00 credit and a REVERSAL of 2", async () => {
+      const s = await seed("t10", { delivered: 10, billed: 12, paid: false });
+      const id = await createAndReceive(s, "DRIVER", 2);
+      expect(Number((await itemOf(id)).neverBilledQty ?? 0)).toBe(0); // evidence-only head: 2
+      expect((await reversals(id)).map((r: any) => Number(r.qty))).toEqual([-2]); // head: none
+      const r = await refund(s, id);
+      expect(r.amount).toBe(10); // head: 0.00
+      expect(r.creditNoteId).not.toBeNull();
+    }, 60_000);
+
+    it("T11 SA-1420 (c): invoiced 11, delivered 10, a truck return of 2: 1 piece never billed, 1 refunded at 5.00", async () => {
+      const s = await seed("t11", { delivered: 10, billed: 11 });
+      const id = await createAndReceive(s, "DRIVER", 2);
+      expect(Number((await itemOf(id)).neverBilledQty)).toBe(1);
+      expect((await reversals(id)).map((r: any) => Number(r.qty))).toEqual([-1]);
+      const r = await refund(s, id);
+      expect(r.amount).toBe(5);
+      expect((r.res.unbilledItems ?? []).map((u: any) => u.message)).toEqual([
+        "1 piece of B1458 product was never delivered, so there's nothing to refund for it. It's back in stock.",
+      ]);
     }, 60_000);
   },
 );

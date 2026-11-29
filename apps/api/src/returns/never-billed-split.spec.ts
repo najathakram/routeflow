@@ -6,6 +6,7 @@ import {
   billedPart,
   freezeNeverBilled,
   isTruckReturn,
+  lineNeverBilled,
   neverBilledOf,
   neverDeliveredMessage,
   splitReturnItems,
@@ -164,5 +165,59 @@ describe("B1458 the never-delivered line (SA-C W-1447 §A + A1)", () => {
     ).toBe(
       "3 trays of X were never delivered, so there's nothing to refund for them. They're back in stock.",
     );
+  });
+});
+
+describe("B1458 SA-1420: never billed means never CHARGED", () => {
+  const line = { id: "L", productId: "P", qty: 12, status: "DELIVERED" };
+  const inv = (byLine: Record<string, number>, unattributed: Record<string, number> = {}) => ({
+    byLine: new Map(Object.entries(byLine)),
+    unattributed: new Map(Object.entries(unattributed)),
+  });
+  it("(a) an invoice SENT for 12 before a short delivery of 10: nothing is never-billed", () => {
+    expect(lineNeverBilled(line, basis({ L: 10 }), 12)).toBe(0);
+    const out = freezeNeverBilled(
+      [{ id: "i", productId: "P", qty: 2 }],
+      [line],
+      basis({ L: 10 }),
+      [],
+      inv({ L: 12 }),
+    );
+    expect(out.get("i")).toBe(0); // evidence-only: 2
+  });
+  it("(b) delivered 10 and invoiced 10: 2 never billed (unchanged)", () => {
+    expect(lineNeverBilled(line, basis({ L: 10 }), 10)).toBe(2);
+    const out = freezeNeverBilled(
+      [{ id: "i", productId: "P", qty: 2 }],
+      [line],
+      basis({ L: 10 }),
+      [],
+      inv({ L: 10 }),
+    );
+    expect(out.get("i")).toBe(2);
+  });
+  it("(c) invoiced 11, delivered 10: 1 never billed, the other is refunded", () => {
+    expect(lineNeverBilled(line, basis({ L: 10 }), 11)).toBe(1);
+    const out = freezeNeverBilled(
+      [{ id: "i", productId: "P", qty: 2 }],
+      [line],
+      basis({ L: 10 }),
+      [],
+      inv({ L: 11 }),
+    );
+    expect(out.get("i")).toBe(1);
+  });
+  it("an invoiced qty that names no line comes off its product's pool", () => {
+    const out = freezeNeverBilled(
+      [{ id: "i", productId: "P", qty: 2 }],
+      [line],
+      basis({ L: 10 }),
+      [],
+      inv({}, { P: 1 }),
+    );
+    expect(out.get("i")).toBe(1);
+  });
+  it("no invoice at all keeps the evidence gap (a never-invoiced order)", () => {
+    expect(lineNeverBilled(line, basis({ L: 10 }))).toBe(2);
   });
 });

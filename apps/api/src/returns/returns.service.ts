@@ -43,6 +43,7 @@ import {
   loadOrderPool,
   loadOrderRefundRoom,
   orderRoomRefusal,
+  piecesPerQtyOf,
   pooledRefundRefusal,
   type HeadroomLine,
   type LineCredit,
@@ -133,6 +134,7 @@ import {
   billedPart,
   freezeNeverBilled,
   isTruckReturn,
+  type InvoicedQty,
   neverDeliveredMessage,
   splitReturnItems,
 } from "./never-billed-split";
@@ -878,15 +880,16 @@ export class ReturnsService {
 
   /**
    * B1458: writes each item's `neverBilledQty` for a truck return and returns the items carrying it. The gap is the order's
-   * live lines (`neverBilledQtyFromBasis` on the delivered basis) less the splits other live STANDARD returns on the order
-   * already froze. Read through the receive's transaction, after its Order lock. Writes only items that take a piece.
+   * live lines' never-CHARGED pieces (SA-1420: `lineNeverBilled`, the delivered basis and the creditable invoices) less the
+   * splits other live STANDARD returns on the order already froze. Read through the receive's transaction, after its Order
+   * lock (every invoice insert and billing writer takes that row first, SA-760 R-1). Writes only items that take a piece.
    */
   private async freezeNeverBilledSplit(
     tx: any,
     ret: { id: string; orderId: string | null; items: any[] },
   ) {
     const orderId = ret.orderId as string;
-    const [lines, basis, others] = await Promise.all([
+    const [lines, basis, others, order] = await Promise.all([
       tx.orderItem.findMany({
         where: { orderId },
         select: { id: true, productId: true, qty: true, status: true },
@@ -900,8 +903,11 @@ export class ReturnsService {
         },
         select: { productId: true, neverBilledQty: true, sourceOrderItemId: true },
       }),
+      // SA-1420: the SAME order read the refund prices from (REFUND_RETURN_INCLUDE's invoices and lines), never its own filter
+      tx.order.findUnique({ where: { id: orderId }, select: REFUND_RETURN_INCLUDE.order.select }),
     ]);
-    const frozen = freezeNeverBilled(ret.items, lines, basis, others);
+    const invoiced = await this.invoicedQtyOf(order, tx);
+    const frozen = freezeNeverBilled(ret.items, lines, basis, others, invoiced);
     const out: any[] = [];
     for (const it of ret.items) {
       const take = frozen.get(it.id) ?? 0;
@@ -911,6 +917,35 @@ export class ReturnsService {
       } else out.push(it);
     }
     return out;
+  }
+
+  /**
+   * SA-1420: what the order's CREDITABLE invoices charged, in each order line's own unit: the same invoice set `priceReturn`
+   * prices from (`CREDIT_SOURCE_EXCLUDED` left out), each item counted in pieces (`piecesPerQtyOf`) and back into its line's
+   * unit through the order's pack bases (`packBasesOf`, the factor the refund uses). An item that names no line counts against
+   * its product.
+   */
+  private async invoicedQtyOf(order: any, db: any): Promise<InvoicedQty> {
+    const byLine = new Map<string, number>();
+    const unattributed = new Map<string, number>();
+    const creditable: any[] = (order?.invoices ?? []).filter(
+      (inv: any) => !CREDIT_SOURCE_EXCLUDED.includes(inv.status as any),
+    );
+    if (creditable.length === 0) return { byLine, unattributed };
+    const packBases = await this.packBasesOf(order, db);
+    const factorOf = (productId: string | null | undefined) => {
+      const b = productId ? packBases.get(productId) : undefined;
+      return b && "factor" in b && b.factor > 0 ? b.factor : 1;
+    };
+    for (const inv of creditable)
+      for (const it of inv.items ?? []) {
+        const units = (Number(it.qty ?? 0) * piecesPerQtyOf(it)) / factorOf(it.productId);
+        if (!(units > 0)) continue;
+        if (it.orderItemId) byLine.set(it.orderItemId, (byLine.get(it.orderItemId) ?? 0) + units);
+        else if (it.productId)
+          unattributed.set(it.productId, (unattributed.get(it.productId) ?? 0) + units);
+      }
+    return { byLine, unattributed };
   }
 
   /**
@@ -928,7 +963,7 @@ export class ReturnsService {
       db.product.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }),
       itemIds.length > 0 && db.returnParkedRestock
         ? db.returnParkedRestock.findMany({
-            where: { returnItemId: { in: itemIds } },
+            where: { returnItemId: { in: itemIds }, resolvedAt: null }, // SA-1420: a resolved one is back in stock
             select: { returnItemId: true },
           })
         : [],
@@ -1286,11 +1321,16 @@ export class ReturnsService {
    * 409 RETURN_MIXED_UNIT_PRODUCT, like the mint.
    */
   private async externalRefundBasis(items: any[], order?: any, db: any = this.prisma.forTenant()) {
+    // B1458 (R-404 MINOR 4): the never-billed part is named (SA-C §A, never a silent $0); a wholly never-billed return is 0.00
+    const { billed, neverBilled } = splitReturnItems(items);
+    const neverDelivered = await this.neverDeliveredLines(neverBilled, db);
+    if (billed.length === 0 && neverDelivered.length > 0)
+      return { amount: 0, creditable: [], split: NO_SPLIT, unbilledItems: neverDelivered };
     const { credited } = await this.creditsForPricing(order, db);
-    const priced = this.priceReturn(items, order, await this.packBasesOf(order, db), credited);
+    const priced = this.priceReturn(billed, order, await this.packBasesOf(order, db), credited);
     if (priced.refusal === "UNIT_UNRESOLVED" && priced.unresolvedProductId)
       throw this.mixedUnitRefusal(priced.unresolvedProductId);
-    return priced;
+    return neverDelivered.length > 0 ? { ...priced, unbilledItems: neverDelivered } : priced;
   }
 
   private mixedUnitRefusal(productId: string): ConflictException {
@@ -1568,7 +1608,13 @@ export class ReturnsService {
     // SA-737: ONE claim transaction for both methods (SA-740r2 / R20-2 for the recorded refund): Return, Order, invoices locked in
     // house order, the basis recomputed under them, then the RECEIVED→REFUNDED claim carrying the amount. The mint below is not in it.
     const claim = await this.claimRefund(ret, method, dto?.tender, firstBasis, actor);
-    if (method === EXTERNAL_REFUND_METHOD) return claim.row;
+    if (method === EXTERNAL_REFUND_METHOD) {
+      // B1458: the never-delivered lines travel with the recorded refund too (never a silent $0)
+      const named = claim.basis.unbilledItems;
+      return named && named.length > 0 && claim.row
+        ? { ...claim.row, unbilledItems: named }
+        : claim.row;
+    }
     const {
       amount: refundAmount,
       invoiceId: sourceInvoiceId,
@@ -1766,7 +1812,8 @@ export class ReturnsService {
           if (external) {
             const state = await loadInvoiceRefundState(tx, resolved);
             const refusal = refundSourcesRefusal(state);
-            if (refusal) throw refusal;
+            // B1458 (R-404 MINOR 4): a 0.00 recorded refund moves no money, so the paid-in-full gate does not apply to it
+            if (refusal && refundAmount > 0.001) throw refusal;
             // SA-749r2 item 9: a CASH refund may not exceed the cash applied to the order minus earlier cash refunds on it
             if (orderId) {
               await assertCashRefundWithinCap(tx, {

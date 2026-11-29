@@ -22,6 +22,8 @@ function harness(ret: any) {
       findMany: jest.fn().mockResolvedValue([]),
     },
     orderItem: { findMany: jest.fn().mockResolvedValue([LINE]) },
+    // SA-1420: the receive reads the refund's own order view; no invoice = the evidence gap alone
+    order: { findUnique: jest.fn().mockResolvedValue({ id: ORDER, invoices: [], lineItems: [] }) },
     deliveryMutation: {
       findMany: jest
         .fn()
@@ -95,6 +97,42 @@ describe("B1458 receive freezes the split and reverses the billed part only", ()
       return: { orderId: ORDER, kind: "STANDARD", status: { notIn: ["CANCELLED", "REJECTED"] } },
     });
   });
+  it("SA-1420 (a): an invoice SENT for 12 before a short delivery: nothing frozen, the 2 charged pieces reverse", async () => {
+    const h = harness(truck(2));
+    h.tx.order.findUnique.mockResolvedValue({
+      id: ORDER,
+      lineItems: [],
+      invoices: [
+        {
+          id: "inv",
+          status: "SENT",
+          items: [{ id: "ii", orderItemId: "L", productId: "P", qty: 12 }],
+        },
+      ],
+    });
+    await h.svc.receive("r1", "operator-user", { restock: false });
+    expect(h.updates).toEqual([]); // head before SA-1420: neverBilledQty 2
+    expect([...h.ledger.reverseReturnEntries.mock.calls[0][0].returnedByProduct]).toEqual([
+      ["P", 2],
+    ]);
+  });
+
+  it("SA-1420: a VOID invoice charges nothing (the refund's own creditable set)", async () => {
+    const h = harness(truck(2));
+    h.tx.order.findUnique.mockResolvedValue({
+      id: ORDER,
+      lineItems: [],
+      invoices: [
+        {
+          id: "inv",
+          status: "VOID",
+          items: [{ id: "ii", orderItemId: "L", productId: "P", qty: 12 }],
+        },
+      ],
+    });
+    await h.svc.receive("r1", "operator-user", { restock: false });
+    expect(h.updates[0].data).toEqual({ neverBilledQty: 2 });
+  });
 });
 
 describe("B1458 the refund basis of a wholly never-billed return", () => {
@@ -155,6 +193,23 @@ describe("B1458 the refund basis of a wholly never-billed return", () => {
     );
     expect(basis.unbilledItems.map((u: any) => u.message)).toEqual([
       "2 pieces of this product were never delivered, so there's nothing to refund for them. They're back in stock.",
+    ]);
+  });
+
+  it("a cash refund of a wholly never-billed return is 0.00 with the line (R-404 MINOR 4)", async () => {
+    const svc: any = Object.create(ReturnsService.prototype);
+    svc.prisma = { forTenant: () => ({}) };
+    const db = {
+      product: { findMany: jest.fn().mockResolvedValue([{ id: "P", name: "Widget" }]) },
+    };
+    const basis = await svc.externalRefundBasis(
+      [{ id: "i1", productId: "P", qty: 2, neverBilledQty: 2 }],
+      { invoices: [] },
+      db,
+    );
+    expect(basis.amount).toBe(0);
+    expect(basis.unbilledItems.map((u: any) => u.message)).toEqual([
+      "2 pieces of Widget were never delivered, so there's nothing to refund for them. They're back in stock.",
     ]);
   });
 });

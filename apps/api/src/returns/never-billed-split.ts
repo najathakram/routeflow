@@ -12,7 +12,7 @@
  *
  * Pure: no DB, no Nest. The receive reads the rows under its Order lock and hands them in.
  */
-import { neverBilledQtyFromBasis, type DeliveredBasis } from "../invoices/delivered-basis-by-line";
+import { billableQtyFromBasis, type DeliveredBasis } from "../invoices/delivered-basis-by-line";
 
 const EPS = 1e-6;
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -84,24 +84,54 @@ export interface FrozenElsewhere {
 }
 
 /**
+ * SA-1420 (SA-C, SA-B co-sign): what the creditable invoices CHARGED, in each order line's own unit. `byLine` keys an invoice
+ * item on its `orderItemId`; `unattributed` holds, per product, the invoiced qty of items that name no line (legacy rows).
+ * Built by the caller from the SAME creditable-invoice set the refund prices from (`billedBasisFor`), never a second query.
+ */
+export interface InvoicedQty {
+  byLine: ReadonlyMap<string, number>;
+  unattributed: ReadonlyMap<string, number>;
+}
+
+/**
+ * SA-1420: a line's never-billed pieces are the ones the customer was never CHARGED for:
+ * `max(0, qty - max(evidence-billable, invoiced))`. A piece on a creditable invoice is billed whatever the delivery evidence
+ * says (an invoice SENT before a short delivery charged all 12); a piece neither delivered nor invoiced was never billed.
+ */
+export function lineNeverBilled(
+  li: { id: string; qty: unknown },
+  basis: DeliveredBasis,
+  invoicedOnLine = 0,
+): number {
+  const qty = Number(li.qty ?? 0);
+  return Math.max(0, qty - Math.max(billableQtyFromBasis(li, basis), invoicedOnLine));
+}
+
+/**
  * The never-billed pieces a TRUCK return takes, per item, capped at what the order still has unclaimed: per product (pooled
  * STANDARD items, the same pooling `soldQtyForProduct` uses for the create cap), and per line for an item that names its line
  * (SA-1042). Splits other live returns already froze come off first, so two receives cannot both take one gap (the caller
- * reads them under the Order lock). Items are taken in order; a cancelled line has no gap.
+ * reads them under the Order lock). Items are taken in order; a cancelled line has no gap. SA-1420: a gap is never-CHARGED
+ * (`lineNeverBilled`), and an invoiced qty that names no line comes off its product's pool.
  */
 export function freezeNeverBilled(
   items: readonly FreezeItem[],
   lines: readonly FreezeLine[],
   basis: DeliveredBasis,
   frozenElsewhere: readonly FrozenElsewhere[],
+  invoiced: InvoicedQty = { byLine: new Map(), unattributed: new Map() },
 ): Map<string, number> {
   const productPool = new Map<string, number>();
   const linePool = new Map<string, number>();
   for (const li of lines) {
     if (li.status === "CANCELLED" || !li.productId) continue;
-    const gap = neverBilledQtyFromBasis(li, basis);
+    const gap = lineNeverBilled(li, basis, invoiced.byLine.get(li.id) ?? 0);
     linePool.set(li.id, gap);
     productPool.set(li.productId, (productPool.get(li.productId) ?? 0) + gap);
+  }
+  for (const [productId, q] of invoiced.unattributed) {
+    if (productPool.has(productId) && q > EPS)
+      productPool.set(productId, productPool.get(productId)! - q);
   }
   for (const f of frozenElsewhere) {
     const nb = Number(f.neverBilledQty ?? 0);
