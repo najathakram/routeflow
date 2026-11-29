@@ -50,6 +50,27 @@ describe("MigrationService.undoJob: external refs are removed by source", () => 
     ]);
   });
 
+  it("SA-1346 m1: a quickbooks ref of the same entity survives the undo of a zoho migration; the zoho ref is deleted", async () => {
+    // an in-memory ref table behind deleteMany, so the outcome (not only the filter) is asserted
+    let refs = [
+      { entityType: "PRODUCT", entityId: "p1", externalSource: "zoho" },
+      { entityType: "PRODUCT", entityId: "p1", externalSource: "quickbooks" },
+      { entityType: "SUPPLIER", entityId: "s1", externalSource: "quickbooks" },
+    ];
+    prisma.importExternalRef.deleteMany.mockImplementation(async ({ where }: any) => {
+      const hit = (r: (typeof refs)[number]) =>
+        Object.entries(where).every(([k, v]) => (r as Record<string, unknown>)[k] === v);
+      const before = refs.length;
+      refs = refs.filter((r) => !hit(r));
+      return { count: before - refs.length };
+    });
+    await undoOf("ZOHO");
+    expect(refs).toEqual([
+      { entityType: "PRODUCT", entityId: "p1", externalSource: "quickbooks" },
+      { entityType: "SUPPLIER", entityId: "s1", externalSource: "quickbooks" },
+    ]);
+  });
+
   it("a different source filters by that source: the filter follows the job, it is not a constant", async () => {
     const calls = await undoOf("QUICKBOOKS");
     expect(calls.map((c) => c.where.externalSource)).toEqual(["quickbooks", "quickbooks"]);
