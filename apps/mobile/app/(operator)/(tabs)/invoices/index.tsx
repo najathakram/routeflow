@@ -15,6 +15,7 @@ import { ios } from "@routeflow/ui/tokens";
 import { FilterChipRow, NavAction, NavBar, Pill, SearchBar } from "@routeflow/ui/mobile/ios";
 import { useAdminInvoices, type AdminInvoice } from "../../../../lib/api/admin";
 import { fmtCalendarDate } from "../../../../lib/format-date";
+import { invoiceListParams } from "../../../../lib/invoice-list-params";
 
 const FILTERS = [
   { id: "ALL", label: "All" },
@@ -58,18 +59,17 @@ function fmtCurrency(n: number | string | undefined): string {
 
 export default function InvoicesListScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ status?: string }>();
+  const params = useLocalSearchParams<{ status?: string; customerId?: string }>();
   const initialFilter: FilterId =
     (FILTERS.find((f) => f.id === params.status)?.id as FilterId) ?? "ALL";
   const [filter, setFilter] = useState<FilterId>(initialFilter);
   const [search, setSearch] = useState("");
+  // B714: "View invoices" on a customer opens this tab scoped to that customer; the chip below clears it.
+  const [customerId, setCustomerId] = useState<string | undefined>(params.customerId || undefined);
 
-  const { data, isLoading, isFetching, refetch } = useAdminInvoices({
-    status: filter === "ALL" || filter === "OVERDUE" ? undefined : filter,
-    isOverdue: filter === "OVERDUE" ? true : undefined,
-    search: search.trim() || undefined,
-    limit: 50,
-  });
+  const { data, isLoading, isFetching, refetch } = useAdminInvoices(
+    invoiceListParams({ filter, search, customerId }),
+  );
   const invoices = data?.data ?? [];
 
   return (
@@ -92,6 +92,16 @@ export default function InvoicesListScreen() {
           setFilter((FILTERS.find((f) => f.label === label)?.id as FilterId) ?? "ALL")
         }
       />
+      {customerId ? (
+        <Pressable
+          style={styles.customerChip}
+          onPress={() => setCustomerId(undefined)}
+          accessibilityRole="button"
+          accessibilityLabel="Clear customer filter"
+        >
+          <Text style={styles.customerChipText}>Customer filter ✕</Text>
+        </Pressable>
+      ) : null}
       <ScrollView
         showsVerticalScrollIndicator={false}
         refreshControl={
@@ -157,6 +167,16 @@ function Row({ inv, onPress }: { inv: AdminInvoice; onPress: () => void }) {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: ios.bg },
   center: { padding: 40, alignItems: "center" },
+  customerChip: {
+    alignSelf: "flex-start",
+    marginHorizontal: 16,
+    marginBottom: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: ios.bgElev,
+  },
+  customerChipText: { fontSize: 12, fontFamily: "Inter_600SemiBold", color: ios.brand },
   empty: { fontSize: 14, fontFamily: "Inter_400Regular", color: ios.label2 },
   row: { backgroundColor: ios.bgElev, borderRadius: 12, padding: 14 },
   rowHead: { flexDirection: "row", alignItems: "center", gap: 10 },
