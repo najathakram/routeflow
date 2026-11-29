@@ -212,4 +212,70 @@ describe("B1458 the refund basis of a wholly never-billed return", () => {
       "2 pieces of Widget were never delivered, so there's nothing to refund for them. They're back in stock.",
     ]);
   });
+
+  it("P3/P5: a parked restock that was already resolved is back in stock, so the stock sentence stays (SA-1420)", async () => {
+    const svc: any = Object.create(ReturnsService.prototype);
+    svc.prisma = { forTenant: () => ({}) };
+    const parkedRows = [{ returnItemId: "i1", resolvedAt: new Date() }];
+    const db = {
+      product: { findMany: jest.fn().mockResolvedValue([{ id: "P", name: "Widget" }]) },
+      returnParkedRestock: {
+        // a real database honours the filter: a resolved row is not "still parked"
+        findMany: jest.fn(async (args: any) =>
+          parkedRows.filter((r) => !("resolvedAt" in (args?.where ?? {})) || r.resolvedAt === null),
+        ),
+      },
+    };
+    const basis = await svc.billedBasisFor(
+      [{ id: "i1", productId: "P", qty: 1, neverBilledQty: 1, restock: true }],
+      { invoices: [] },
+      db,
+    );
+    expect(basis.unbilledItems.map((u: any) => u.message)).toEqual([
+      "1 piece of Widget was never delivered, so there's nothing to refund for it. It's back in stock.",
+    ]); // without the filter: no stock sentence
+  });
+
+  it("P7: invoiced pieces convert to the line's own unit through the pack (a 2-box line, 12 pieces billed = 1 box)", async () => {
+    const h = harness({
+      id: "r1",
+      kind: "STANDARD",
+      status: "APPROVED",
+      orderId: ORDER,
+      capturedRole: "DRIVER",
+      items: [{ id: "i1", productId: "P", qty: 1, restock: true }],
+    });
+    // a box-unaware line of 2 boxes (pack 12), delivered 1 box; the invoice billed 12 PIECES as a split item (1 box)
+    h.tx.orderItem.findMany.mockResolvedValue([
+      { id: "L", productId: "P", qty: 2, status: "DELIVERED" },
+    ]);
+    h.tx.deliveryMutation.findMany.mockResolvedValue([
+      { orderItemId: "L", type: "DELIVERED", quantityDelivered: 1 },
+    ]);
+    h.tx.order.findUnique.mockResolvedValue({
+      id: ORDER,
+      lineItems: [{ id: "L", productId: "P" }],
+      invoices: [
+        {
+          id: "inv",
+          status: "SENT",
+          items: [
+            {
+              id: "ii",
+              orderItemId: "L",
+              productId: "P",
+              qty: 12,
+              boxes: 1,
+              pieces: 0,
+              unitsPerBox: 12,
+            },
+          ],
+        },
+      ],
+    });
+    h.svc.packBasesOf = jest.fn().mockResolvedValue(new Map([["P", { factor: 12 }]]));
+    await h.svc.receive("r1", "operator-user", { restock: false });
+    // 2 boxes - max(1 delivered, 1 invoiced) = 1 never billed: the returned box takes it (0.00); raw qty 12 would say 0
+    expect(h.updates).toEqual([{ where: { id: "i1" }, data: { neverBilledQty: 1 } }]);
+  });
 });
