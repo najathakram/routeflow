@@ -6,17 +6,12 @@ import { Button, useToast } from "@routeflow/ui/web";
 import { MODAL_BODY, MODAL_FOOTER, MODAL_FORM, MODAL_PANEL } from "./modal-panel";
 import { formatMoney } from "@/lib/format";
 import { useCreatePurchaseOrder } from "@/lib/api/inventory";
-import { useProducts } from "@/lib/api/products";
 import { PurchaseOrderScanBar } from "./PurchaseOrderScanBar";
+import { usePurchaseOrderScan } from "./use-po-scan";
+import type { POProductRow } from "./po-scan-lines";
 import {
-  addEntryUnit,
-  catalogMetaById,
-  poSelectOptions,
-  rowMetaById,
-  rowsCarryCatalogMeta,
-  type POProductRow,
-} from "./po-scan-lines";
-import {
+  costlessLineIndexes,
+  costlessLineMessage,
   emptyPOLine,
   resolvePOLine,
   resolvePOLineAmounts,
@@ -24,7 +19,7 @@ import {
   type POLineItem,
   type Supplier,
 } from "./purchase-orders-shared";
-import { unitWords, type SellLevel } from "@routeflow/pricing";
+import { unitWords } from "@routeflow/pricing";
 
 // U-3a: a PO line carries no per-product label yet, so this prints the default words.
 const UW = unitWords();
@@ -50,62 +45,18 @@ export function CreatePOModal({
   const [notes, setNotes] = React.useState("");
   const [lines, setLines] = React.useState<POLineItem[]>([emptyPOLine()]);
 
-  // A product picked by the bar that the page's list lacks still needs its pack and a select option.
-  const [picked, setPicked] = React.useState<typeof products>([]);
-  const allProducts = React.useMemo(
-    () => [...products, ...picked.filter((p) => !products.some((q) => q.id === p.id))],
-    [products, picked],
-  );
-  // Parent and kind per product, for the full-name sort and to drop a family.
-  //   - The Inventory page's rows carry both (W-1299, off the stock overview): no read, ready at once.
-  //   - Rows that do not (the Purchase orders page, or an API older than W-1299) cost one catalog read.
-  //     Until it arrives the modal fails closed: no options (a bare variant name or a family must never
-  //     be offered) and the bar is off.
-  const rowsCarryMeta = rowsCarryCatalogMeta(products);
-  const {
-    data: catalog,
-    isError: catalogError,
-    isFetching: catalogFetching,
-    refetch: refetchCatalog,
-  } = useProducts({ includeVariants: true, limit: 0 }, { enabled: !rowsCarryMeta });
-  const catalogReady = rowsCarryMeta || catalog !== undefined;
-  const options = React.useMemo(() => {
-    if (rowsCarryMeta) return poSelectOptions(allProducts, rowMetaById(allProducts));
-    return catalog !== undefined
-      ? poSelectOptions(allProducts, catalogMetaById(catalog?.data ?? []))
-      : [];
-  }, [allProducts, catalog, rowsCarryMeta]);
   /** Line numbers (0-based) submitted with a quantity but no cost. */
   const [missingCost, setMissingCost] = React.useState<number[]>([]);
-  const productById = React.useMemo(
-    () => new Map(allProducts.map((p) => [p.id, p])),
-    [allProducts],
-  );
+  // B1526: the scan side (catalog read, options, add rule) is shared with Edit purchase order.
+  const scan = usePurchaseOrderScan<POLineItem>({
+    products,
+    lines,
+    setLines,
+    makeLine: emptyPOLine,
+  });
+  const { options, productById } = scan;
   const unitsPerBoxFor = (productId: string) =>
     Number(productById.get(productId)?.unitsPerBox ?? 0);
-
-  const linesRef = React.useRef(lines);
-  linesRef.current = lines;
-  const onScanAdd = (product: any, level?: SellLevel) => {
-    const upb = Number(productById.get(product.id)?.unitsPerBox ?? product.unitsPerBox ?? 0);
-    const next = addEntryUnit(linesRef.current, product, upb, level);
-    if (next.lines === linesRef.current) return { created: false, refused: true };
-    linesRef.current = next.lines;
-    if (!productById.has(product.id))
-      setPicked((l) => [
-        ...l,
-        {
-          id: product.id,
-          name: product.name,
-          sku: product.sku,
-          unitsPerBox: product.unitsPerBox,
-          kind: product.kind,
-          parentProductId: product.parentProductId ?? null,
-        },
-      ]);
-    setLines(next.lines);
-    return { created: next.created };
-  };
 
   const addLine = () => setLines((l) => [...l, emptyPOLine()]);
   const removeLine = (i: number) => setLines((l) => l.filter((_, idx) => idx !== i));
@@ -119,14 +70,12 @@ export function CreatePOModal({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const hasQty = (l: POLineItem) =>
-      unitsPerBoxFor(l.productId) > 1 ? Number(l.boxes) > 0 || Number(l.pieces) > 0 : !!l.qty;
-    const costless = lines.flatMap((l, i) => (l.productId && hasQty(l) && !l.unitCost ? [i] : []));
+    const costless = costlessLineIndexes(lines, (l) => unitsPerBoxFor(l.productId));
     setMissingCost(costless);
     if (costless.length > 0) {
       toast({
         title: "Validation",
-        description: `Add a cost for line ${costless[0] + 1}.`,
+        description: costlessLineMessage(costless[0]),
         variant: "warning",
       });
       return;
@@ -217,20 +166,7 @@ export function CreatePOModal({
 
             {/* Line items */}
             <div>
-              <PurchaseOrderScanBar
-                disabled={!catalogReady}
-                hint={
-                  catalogReady
-                    ? undefined
-                    : catalogError && !catalogFetching
-                      ? "Couldn't load products."
-                      : "Loading products…"
-                }
-                onRetry={catalogError && !catalogFetching ? () => void refetchCatalog() : undefined}
-                onAdd={onScanAdd}
-                hasLine={(id) => lines.some((l) => l.productId === id)}
-                addedIds={new Set(lines.map((l) => l.productId).filter(Boolean))}
-              />
+              <PurchaseOrderScanBar {...scan.barProps} />
               <div className="mb-2 flex items-center justify-between">
                 <label className="text-sm font-semibold text-navy">Line items</label>
                 <button

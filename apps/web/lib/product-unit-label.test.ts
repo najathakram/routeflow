@@ -17,7 +17,7 @@ describe("priceRowLabel", () => {
 
 /** B1383: a boxed product's price is the BOX price, so the row names the box, not the piece word. */
 describe("priceRowLabel on a boxed product (B1383)", () => {
-  it("a piece word with a pack size reads 'Price per box (12 cans, tier 1)'", () => {
+  it("REG-B1383 a piece word with a pack size reads 'Price per box (12 cans, tier 1)'", () => {
     expect(priceRowLabel("can", "Tier 1", { unitsPerBox: 12 })).toBe(
       "Price per box (12 cans, tier 1)",
     );

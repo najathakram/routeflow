@@ -731,7 +731,8 @@ test.describe("T13b — W3 M2-M4: visitor counts", () => {
 
     // "Sign up again" is a full page load, so the browser's referrer is the check-email address,
     // query string and all. It stops at the browser.
-    await page.locator('a[href="/signup"]').click();
+    // W-1519: by role and name, since the site footer's "Start free trial" also links to /signup.
+    await page.getByRole("link", { name: "Sign up again", exact: true }).click();
     await page.waitForURL("**/signup");
     await settled(page);
 
