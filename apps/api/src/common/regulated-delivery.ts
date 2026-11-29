@@ -70,19 +70,17 @@ export interface RegulatedDeliveryDb {
   orderItem: {
     findMany(args: unknown): Promise<
       Array<{
+        id?: string;
         trackedCategoryId: string | null;
         product: { trackedCategoryId: string | null } | null;
+        order?: { routeRunStopId: string | null } | null;
       }>
     >;
   };
 }
 
-/**
- * Load the tenant's age/ID-demanding categories once. Callers that resolve many
- * stops (e.g. run dispatch) pass the result into `deriveStopRegulatedRequirements`
- * so the category lookup isn't repeated per stop.
- */
-export async function loadAgeIdCategorySets(db: RegulatedDeliveryDb): Promise<AgeIdCategorySets> {
+/** The tenant's age/ID-demanding categories (ONE query; empty means the whole gate is dormant). */
+async function loadAgeIdCategorySets(db: RegulatedDeliveryDb): Promise<AgeIdCategorySets> {
   const cats = await db.trackedCategory.findMany({
     where: { OR: [{ requiresAgeCheck: true }, { requiresIdCheck: true }] },
     select: { id: true, requiresAgeCheck: true, requiresIdCheck: true },
@@ -96,43 +94,80 @@ export async function loadAgeIdCategorySets(db: RegulatedDeliveryDb): Promise<Ag
   return { ageCats, idCats, any: ageCats.size > 0 || idCats.size > 0 };
 }
 
+const NO_REQUIREMENT: StopRegulatedRequirements = { requiresAge: false, requiresId: false };
+
 /**
- * Derive whether a stop demands age / identity checks, from the UNION of:
- *   (a) orders currently linked to the stop (`order.routeRunStopId = stopId`), and
- *   (b) the order-items actually being handed over in this completion
- *       (`orderItemIds` from the request's `deliveries`).
+ * B149 / B186 (SA-1418): THE ONE answer to "does this stop demand an age and/or ID check right now?".
+ * The completion gate (completeStop, completeWithPayment) and every read of an OPEN stop (the driver
+ * run and stop payloads, the office run page, the POD view) go through this function, so what the
+ * driver is shown can never differ from what the server will enforce. The persisted
+ * RouteRunStop.ageCheckRequired / identityCheckRequired pair is NOT an input: it is written at
+ * completion as the record of what was enforced. A flag switched on or off mid-run, or an order linked
+ * to the stop after dispatch, is picked up by the very next read.
  *
- * (a) is the stop-level requirement (spec §8: a stop containing an age/ID category
- * is regulated). (b) closes a bypass: the completion payload can record a delivery
- * for an item whose order isn't linked to this stop (cross-stop / unlinked), which
- * (a) alone would miss — so the actual goods leaving the truck are always checked.
- * Authoritative at completion time; the persisted RouteRunStop flags are only a
- * driver-UI hint and are never trusted here. A line's category is the order-item
- * snapshot, else the product's current category.
+ * The requirement is the UNION of:
+ *   (a) orders currently linked to each stop (`order.routeRunStopId`), and
+ *   (b) with `orderItemIds` (completion only, exactly one stop): the order-items actually being handed
+ *       over in this request. (b) closes a bypass: the payload can record a delivery for an item whose
+ *       order is not linked to this stop, which (a) alone would miss.
+ * A line's category is the order-item snapshot, else the product's current category.
+ *
+ * Cost: ONE query when the tenant runs no gated category (the common case), otherwise two for any
+ * number of stops (the category lookup plus one order-item read across all of them).
  */
-export async function deriveStopRegulatedRequirements(
+export async function stopRegulatedRequirements(
   db: RegulatedDeliveryDb,
-  args: { stopId: string; orderItemIds?: string[] },
-  sets: AgeIdCategorySets,
-): Promise<StopRegulatedRequirements> {
-  if (!sets.any) return { requiresAge: false, requiresId: false };
-  const { stopId, orderItemIds } = args;
-  const or: unknown[] = [{ order: { routeRunStopId: stopId } }];
-  if (orderItemIds && orderItemIds.length > 0) or.push({ id: { in: orderItemIds } });
+  args: { stopIds: string[]; orderItemIds?: string[] },
+): Promise<Map<string, StopRegulatedRequirements>> {
+  const { stopIds, orderItemIds } = args;
+  const out = new Map<string, StopRegulatedRequirements>(stopIds.map((id) => [id, NO_REQUIREMENT]));
+  if (stopIds.length === 0) return out;
+  const hasItems = !!orderItemIds && orderItemIds.length > 0;
+  if (hasItems && stopIds.length !== 1) {
+    throw new Error("stopRegulatedRequirements: orderItemIds belong to exactly one stop");
+  }
+  const sets = await loadAgeIdCategorySets(db);
+  if (!sets.any) return out;
+  const or: unknown[] = [{ order: { routeRunStopId: { in: stopIds } } }];
+  if (hasItems) or.push({ id: { in: orderItemIds } });
   const items = await db.orderItem.findMany({
     where: { OR: or },
-    select: { trackedCategoryId: true, product: { select: { trackedCategoryId: true } } },
+    select: {
+      id: true,
+      trackedCategoryId: true,
+      product: { select: { trackedCategoryId: true } },
+      order: { select: { routeRunStopId: true } },
+    },
   });
-  let requiresAge = false;
-  let requiresId = false;
+  const acc = new Map<string, StopRegulatedRequirements>();
+  const add = (stopId: string, catId: string) => {
+    const cur = acc.get(stopId) ?? NO_REQUIREMENT;
+    acc.set(stopId, {
+      requiresAge: cur.requiresAge || sets.ageCats.has(catId),
+      requiresId: cur.requiresId || sets.idCats.has(catId),
+    });
+  };
   for (const it of items) {
     const catId = it.trackedCategoryId ?? it.product?.trackedCategoryId ?? null;
     if (!catId) continue;
-    if (sets.ageCats.has(catId)) requiresAge = true;
-    if (sets.idCats.has(catId)) requiresId = true;
-    if (requiresAge && requiresId) break;
+    const linked = it.order?.routeRunStopId ?? null;
+    if (linked && out.has(linked)) add(linked, catId);
+    if (hasItems && it.id && orderItemIds!.includes(it.id)) add(stopIds[0], catId);
   }
-  return { requiresAge, requiresId };
+  for (const [stopId, req] of acc) out.set(stopId, req);
+  return out;
+}
+
+/** Single-stop form of {@link stopRegulatedRequirements} (the completion gate). */
+export async function stopRegulatedRequirementsOne(
+  db: RegulatedDeliveryDb,
+  args: { stopId: string; orderItemIds?: string[] },
+): Promise<StopRegulatedRequirements> {
+  const m = await stopRegulatedRequirements(db, {
+    stopIds: [args.stopId],
+    orderItemIds: args.orderItemIds,
+  });
+  return m.get(args.stopId) ?? NO_REQUIREMENT;
 }
 
 /**

@@ -1,8 +1,8 @@
 import { BadRequestException } from "@nestjs/common";
 import {
   assertRegulatedDeliverySatisfied,
-  deriveStopRegulatedRequirements,
-  loadAgeIdCategorySets,
+  stopRegulatedRequirements,
+  stopRegulatedRequirementsOne,
   type RegulatedDeliveryDb,
   type StopRegulatedRequirements,
 } from "./regulated-delivery";
@@ -136,16 +136,26 @@ describe("assertRegulatedDeliverySatisfied", () => {
   });
 });
 
+type Item = {
+  id?: string;
+  trackedCategoryId: string | null;
+  product: { trackedCategoryId: string | null } | null;
+  order?: { routeRunStopId: string | null } | null;
+};
+
 function makeDb(
   cats: Array<{ id: string; requiresAgeCheck: boolean; requiresIdCheck: boolean }>,
-  items: Array<{
-    trackedCategoryId: string | null;
-    product: { trackedCategoryId: string | null } | null;
-  }>,
-): { db: RegulatedDeliveryDb; itemQueries: unknown[] } {
+  items: Item[],
+): { db: RegulatedDeliveryDb; itemQueries: unknown[]; catQueries: unknown[] } {
   const itemQueries: unknown[] = [];
+  const catQueries: unknown[] = [];
   const db: RegulatedDeliveryDb = {
-    trackedCategory: { findMany: async () => cats },
+    trackedCategory: {
+      findMany: async (args) => {
+        catQueries.push(args);
+        return cats;
+      },
+    },
     orderItem: {
       findMany: async (args) => {
         itemQueries.push(args);
@@ -153,62 +163,119 @@ function makeDb(
       },
     },
   };
-  return { db, itemQueries };
+  return { db, itemQueries, catQueries };
 }
 
-describe("loadAgeIdCategorySets + deriveStopRegulatedRequirements", () => {
-  it("fast-paths to no requirement (no item query) when the tenant runs no gated category", async () => {
-    const { db, itemQueries } = makeDb([], [{ trackedCategoryId: "c1", product: null }]);
-    const sets = await loadAgeIdCategorySets(db);
-    expect(sets.any).toBe(false);
-    await expect(deriveStopRegulatedRequirements(db, { stopId: "stop" }, sets)).resolves.toEqual(
-      NONE,
+const AGE_CAT = { id: "age", requiresAgeCheck: true, requiresIdCheck: false };
+const ID_CAT = { id: "id", requiresAgeCheck: false, requiresIdCheck: true };
+const one = async (db: RegulatedDeliveryDb, orderItemIds?: string[]) =>
+  (await stopRegulatedRequirements(db, { stopIds: ["stop"], orderItemIds })).get("stop");
+
+describe("stopRegulatedRequirements (B149 / B186: the one answer for the gate and every open-stop read)", () => {
+  it("fast-paths to no requirement with ONE query when the tenant runs no gated category", async () => {
+    const { db, itemQueries, catQueries } = makeDb(
+      [],
+      [{ trackedCategoryId: "c1", product: null, order: { routeRunStopId: "stop" } }],
     );
+    const out = await stopRegulatedRequirements(db, { stopIds: ["a", "b", "c"] });
+    expect([...out.entries()]).toEqual([
+      ["a", NONE],
+      ["b", NONE],
+      ["c", NONE],
+    ]);
+    expect(catQueries).toHaveLength(1);
     expect(itemQueries).toHaveLength(0);
   });
 
   it("resolves the line category from the item snapshot, else the product", async () => {
     const { db } = makeDb(
+      [AGE_CAT, ID_CAT],
       [
-        { id: "age", requiresAgeCheck: true, requiresIdCheck: false },
-        { id: "id", requiresAgeCheck: false, requiresIdCheck: true },
-      ],
-      [
-        { trackedCategoryId: null, product: { trackedCategoryId: "age" } },
-        { trackedCategoryId: "id", product: { trackedCategoryId: null } },
-        { trackedCategoryId: null, product: null },
+        {
+          trackedCategoryId: null,
+          product: { trackedCategoryId: "age" },
+          order: { routeRunStopId: "stop" },
+        },
+        {
+          trackedCategoryId: "id",
+          product: { trackedCategoryId: null },
+          order: { routeRunStopId: "stop" },
+        },
+        { trackedCategoryId: null, product: null, order: { routeRunStopId: "stop" } },
       ],
     );
-    const sets = await loadAgeIdCategorySets(db);
-    await expect(deriveStopRegulatedRequirements(db, { stopId: "stop" }, sets)).resolves.toEqual(
-      BOTH,
-    );
+    await expect(one(db)).resolves.toEqual(BOTH);
   });
 
   it("returns no requirement when no line is in a gated category", async () => {
     const { db } = makeDb(
-      [{ id: "age", requiresAgeCheck: true, requiresIdCheck: false }],
-      [{ trackedCategoryId: "other", product: { trackedCategoryId: "other" } }],
+      [AGE_CAT],
+      [
+        {
+          trackedCategoryId: "other",
+          product: { trackedCategoryId: "other" },
+          order: { routeRunStopId: "stop" },
+        },
+      ],
     );
-    const sets = await loadAgeIdCategorySets(db);
-    await expect(deriveStopRegulatedRequirements(db, { stopId: "stop" }, sets)).resolves.toEqual(
-      NONE,
+    await expect(one(db)).resolves.toEqual(NONE);
+  });
+
+  it("attributes each stop's own orders to that stop only, in ONE item query for all stops", async () => {
+    const { db, itemQueries } = makeDb(
+      [AGE_CAT, ID_CAT],
+      [
+        { trackedCategoryId: "age", product: null, order: { routeRunStopId: "s1" } },
+        { trackedCategoryId: "id", product: null, order: { routeRunStopId: "s2" } },
+        { trackedCategoryId: "plain", product: null, order: { routeRunStopId: "s3" } },
+      ],
     );
+    const out = await stopRegulatedRequirements(db, { stopIds: ["s1", "s2", "s3", "s4"] });
+    expect(out.get("s1")).toEqual(AGE);
+    expect(out.get("s2")).toEqual(ID);
+    expect(out.get("s3")).toEqual(NONE);
+    expect(out.get("s4")).toEqual(NONE);
+    expect(itemQueries).toHaveLength(1);
+    expect(itemQueries[0]).toEqual({
+      where: { OR: [{ order: { routeRunStopId: { in: ["s1", "s2", "s3", "s4"] } } }] },
+      select: {
+        id: true,
+        trackedCategoryId: true,
+        product: { select: { trackedCategoryId: true } },
+        order: { select: { routeRunStopId: true } },
+      },
+    });
   });
 
   it("also matches the delivered orderItemIds (closes the unlinked/cross-stop bypass)", async () => {
     const { db, itemQueries } = makeDb(
-      [{ id: "age", requiresAgeCheck: true, requiresIdCheck: false }],
-      [{ trackedCategoryId: "age", product: null }],
+      [AGE_CAT],
+      [{ id: "oi-1", trackedCategoryId: "age", product: null, order: { routeRunStopId: null } }],
     );
-    const sets = await loadAgeIdCategorySets(db);
+    await expect(one(db, ["oi-1", "oi-2"])).resolves.toEqual(AGE);
+    expect(itemQueries[0]).toEqual(
+      expect.objectContaining({
+        where: {
+          OR: [{ order: { routeRunStopId: { in: ["stop"] } } }, { id: { in: ["oi-1", "oi-2"] } }],
+        },
+      }),
+    );
+  });
+
+  it("refuses orderItemIds for more than one stop (they belong to a single completion)", async () => {
+    const { db } = makeDb([AGE_CAT], []);
     await expect(
-      deriveStopRegulatedRequirements(db, { stopId: "stop", orderItemIds: ["oi-1", "oi-2"] }, sets),
-    ).resolves.toEqual(AGE);
-    // the query ORs the stop link with the delivered item ids
-    expect(itemQueries[0]).toEqual({
-      where: { OR: [{ order: { routeRunStopId: "stop" } }, { id: { in: ["oi-1", "oi-2"] } }] },
-      select: { trackedCategoryId: true, product: { select: { trackedCategoryId: true } } },
-    });
+      stopRegulatedRequirements(db, { stopIds: ["a", "b"], orderItemIds: ["oi-1"] }),
+    ).rejects.toThrow(/exactly one stop/);
+  });
+});
+
+describe("stopRegulatedRequirementsOne", () => {
+  it("is the single-stop form of the same answer", async () => {
+    const { db } = makeDb(
+      [ID_CAT],
+      [{ trackedCategoryId: "id", product: null, order: { routeRunStopId: "stop" } }],
+    );
+    await expect(stopRegulatedRequirementsOne(db, { stopId: "stop" })).resolves.toEqual(ID);
   });
 });

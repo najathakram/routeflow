@@ -4,7 +4,11 @@
  * `payableInvoices` (run-invoice-balance.ts) — chained in ONE call so the 4 call sites
  * (findAllRuns/findOneRun ×2/findMyRuns, routes.service.ts) can't drift on ordering or grow the
  * file's own size-ratchet footprint with 4 near-duplicate chains.
+ *
+ * B149 / B186 (SA-1418): a third projection, `withLiveRegulatedFlags`, rides the same chain, so every
+ * run read shows an OPEN stop's age/ID requirement as the server will enforce it at completion.
  */
+import { stopRegulatedRequirements, type RegulatedDeliveryDb } from "../common/regulated-delivery";
 import { withDeliveredSoFar, withDeliveredSoFarForRunsPage } from "./run-delivered-so-far";
 import { withPayableInvoices, withPayableInvoicesForRuns } from "./run-invoice-balance";
 
@@ -18,6 +22,28 @@ export async function withPayableInvoicesFlat<TOrder extends { id: string }>(
   return withBalances;
 }
 
+const OPEN_STOP_STATUSES = new Set(["PENDING", "IN_PROGRESS"]);
+
+/**
+ * Replace the persisted `ageCheckRequired` / `identityCheckRequired` on each OPEN stop with the live
+ * answer (stopRegulatedRequirements). A COMPLETED or SKIPPED stop keeps its stored pair: that is the
+ * record of what was enforced. One query for a tenant with no gated category.
+ */
+export async function withLiveRegulatedFlags<TStop extends { id: string; status?: string }>(
+  db: unknown,
+  stops: TStop[],
+): Promise<TStop[]> {
+  const open = stops.filter((s) => s.status !== undefined && OPEN_STOP_STATUSES.has(s.status));
+  if (open.length === 0) return stops;
+  const live = await stopRegulatedRequirements(db as RegulatedDeliveryDb, {
+    stopIds: open.map((s) => s.id),
+  });
+  return stops.map((s) => {
+    const r = OPEN_STOP_STATUSES.has(s.status ?? "") ? live.get(s.id) : undefined;
+    return r ? { ...s, ageCheckRequired: r.requiresAge, identityCheckRequired: r.requiresId } : s;
+  });
+}
+
 export async function withRunStopProjections<
   TLine extends { id: string },
   TOrder extends { id: string; lineItems?: TLine[] | null },
@@ -26,7 +52,10 @@ export async function withRunStopProjections<
   db: Parameters<typeof withDeliveredSoFar>[0] & Parameters<typeof withPayableInvoices>[0],
   stops: TStop[],
 ) {
-  return withPayableInvoices(db, await withDeliveredSoFar(db, stops));
+  return withPayableInvoices(
+    db,
+    await withDeliveredSoFar(db, await withLiveRegulatedFlags(db, stops)),
+  );
 }
 
 export async function withRunStopProjectionsForRunsPage<
@@ -39,5 +68,11 @@ export async function withRunStopProjectionsForRunsPage<
     Parameters<typeof withPayableInvoicesForRuns>[0],
   runs: TRun[],
 ) {
-  return withPayableInvoicesForRuns(db, await withDeliveredSoFarForRunsPage(db, runs));
+  const live = await withLiveRegulatedFlags(
+    db,
+    runs.flatMap((r) => r.stops),
+  );
+  const byId = new Map(live.map((st) => [st.id, st]));
+  const withFlags = runs.map((r) => ({ ...r, stops: r.stops.map((st) => byId.get(st.id) ?? st) }));
+  return withPayableInvoicesForRuns(db, await withDeliveredSoFarForRunsPage(db, withFlags));
 }
