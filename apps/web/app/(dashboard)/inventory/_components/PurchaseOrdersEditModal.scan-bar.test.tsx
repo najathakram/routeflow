@@ -68,10 +68,11 @@ const open = () => {
       po={mockDetail}
       suppliers={suppliers}
       products={products}
-      onClose={jest.fn()}
+      onClose={mockClose}
     />,
   );
 };
+const mockClose = jest.fn();
 const bar = () => screen.getByLabelText("Scan or type to add items");
 const scan = (code: string) => {
   fireEvent.change(bar(), { target: { value: code } });
@@ -148,7 +149,10 @@ describe("B1526: the Edit modal of a DRAFT purchase order scans like Create", ()
   it("Enter in a Quantity field never saves the order", async () => {
     const user = userEvent.setup();
     open();
-    await user.type(screen.getByLabelText("Quantity"), "{Enter}");
+    // A REAL change first (10 -> 105), so an implicit submit would build a payload and call mutate.
+    await user.type(screen.getByLabelText("Quantity"), "5{Enter}");
+    expect(screen.getByLabelText("Quantity")).toHaveValue(105);
     expect(mutate).not.toHaveBeenCalled();
+    expect(mockClose).not.toHaveBeenCalled();
   });
 });
