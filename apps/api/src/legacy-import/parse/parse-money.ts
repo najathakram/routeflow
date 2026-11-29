@@ -55,14 +55,18 @@ function parseStrict(raw: string, maxDecimals: number): NumberParse {
 
 /**
  * A money cell: at most 2 decimals, no trailing sign, no exponent, parentheses mean negative,
- * thousands commas and a leading "$" allowed. Never rounds a refused value into acceptance.
+ * thousands commas and a leading "$" allowed. Never rounds a refused value into acceptance. A magnitude at or above
+ * `limit` is refused (OUT_OF_RANGE): the default is what a Decimal(12,2) column holds, the largest money column staged.
  */
-export function parseMoney(raw: string): NumberParse {
+export const MONEY_TOTAL_LIMIT = 1e10; // Decimal(12,2): 10 integer digits
+export const MONEY_UNIT_PRICE_LIMIT = 1e8; // Decimal(12,4): 8 integer digits
+export function parseMoney(raw: string, limit: number = MONEY_TOTAL_LIMIT): NumberParse {
   const r = parseStrict(raw, 2);
   if (!r.ok) return r;
   if (Math.abs(r.value) > MAX_CENTS_VALUE || !isWholeCents(r.value)) {
     return { ok: false, reason: "NOT_WHOLE_CENTS" };
   }
+  if (Math.abs(r.value) >= limit) return { ok: false, reason: "OUT_OF_RANGE" };
   return r;
 }
 
