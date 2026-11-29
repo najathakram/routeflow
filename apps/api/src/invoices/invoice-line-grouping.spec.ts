@@ -1,6 +1,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import {
+  configReaderOf,
   LINE_GROUPING_SEED_KEY,
   LINE_GROUPING_VALUES,
   productCategoryLabelOf,
@@ -88,5 +89,30 @@ describe("LINE_GROUPING_VALUES parity (T14: the API never value-imports @routefl
     expect(m).not.toBeNull();
     expect(LINE_GROUPING_VALUES).toEqual(m![1].split(",").map((v) => v.trim().replace(/"/g, "")));
     expect([...LINE_GROUPING_VALUES]).toEqual(["category"]);
+  });
+});
+
+describe("configReaderOf (tenant scope of the seed read)", () => {
+  const dbReturning = (value: string | null) => {
+    const findFirst = jest.fn().mockResolvedValue(value === null ? null : { value });
+    return { findFirst, db: { systemConfig: { findFirst } } };
+  };
+
+  it("with an explicit tenantId the read is where { tenantId, key }", async () => {
+    const { findFirst, db } = dbReturning("true");
+    expect(await seedLineGrouping(configReaderOf(db, "acme-t"))).toBe("category");
+    expect(findFirst).toHaveBeenCalledWith({
+      where: { tenantId: "acme-t", key: "invoice.showCategorySections" },
+      select: { value: true },
+    });
+  });
+
+  it("without a tenantId the read stays where { key } (the caller's client is already scoped)", async () => {
+    const { findFirst, db } = dbReturning(null);
+    expect(await seedLineGrouping(configReaderOf(db))).toBeNull();
+    expect(findFirst).toHaveBeenCalledWith({
+      where: { key: "invoice.showCategorySections" },
+      select: { value: true },
+    });
   });
 });

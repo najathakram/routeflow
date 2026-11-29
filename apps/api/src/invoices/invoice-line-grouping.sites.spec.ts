@@ -19,6 +19,8 @@ import * as ts from "typescript";
  */
 const SRC = path.resolve(__dirname, "..");
 const PROP = "lineGrouping";
+/** Invoice writers that create rows without one inline `data` literal: never allowed, so the seed cannot be bypassed. */
+const NO_SEED_POINT = new Set(["createMany", "createManyAndReturn", "upsert"]);
 /** Create sites per file, by how the value is produced. The total is the number of `invoice.create` sites in the API. */
 const EXPECTED: Record<string, { seeded: number; nulled: number }> = {
   "invoices/invoices.service.ts": { seeded: 4, nulled: 0 }, // create, split / delivery bill, partial bill, duplicate
@@ -123,8 +125,9 @@ export function analyse(sources: Record<string, string>): Findings {
               }
             }
           }
-        } else if (method === "createMany") {
-          out.problems.push(`${file}:${line(n)} invoice.createMany: not allowed (no seed point)`);
+        } else if (NO_SEED_POINT.has(method)) {
+          // a bulk or upsert write has no single data literal to seed: not allowed at all, with or without the property
+          out.problems.push(`${file}:${line(n)} invoice.${method}: not allowed (no seed point)`);
         }
       }
       ts.forEachChild(n, visit);
@@ -166,6 +169,8 @@ export function analyse(sources: Record<string, string>): Findings {
   return out;
 }
 
+/** The cheap pre-filter: only files that could write an invoice row or touch the property are parsed. */
+const CANDIDATE = /\.invoice\.(create|createMany|createManyAndReturn|upsert)\b|lineGrouping/;
 const isCode = (name: string) => /\.ts$/.test(name) && !/\.(spec|test|d)\.ts$/.test(name);
 const realSources = (): Record<string, string> => {
   const files: Record<string, string> = {};
@@ -254,6 +259,24 @@ describe("Invoice.lineGrouping is written only at create, from the seed (W-1485 
       });
       expect(r.problems.join("\n")).toMatch(/has no lineGrouping property/);
       expect(r.problems.join("\n")).toMatch(/createMany: not allowed/);
+    });
+
+    it.each(["upsert", "createMany", "createManyAndReturn"])(
+      "invoice.%s is refused, with or without lineGrouping, even in a file that has no create",
+      (method) => {
+        for (const data of ["{ total: 1 }", '{ lineGrouping: "category" }']) {
+          const r = analyse({
+            "invoices/only.ts": `async function f(tx: any) { await tx.invoice.${method}({ data: ${data} }); }`,
+          });
+          expect(r.problems.join(" | ")).toContain(`invoice.${method}: not allowed`);
+        }
+      },
+    );
+
+    it("a file whose only invoice write is an upsert is still scanned (the pre-filter)", () => {
+      const text =
+        "async function f(tx: any) { await tx.invoice.upsert({ where: {}, create: {}, update: {} }); }";
+      expect(CANDIDATE.test(text)).toBe(true);
     });
 
     it("a seeded local the file never declares from a seed call", () => {

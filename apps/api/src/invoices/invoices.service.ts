@@ -1298,7 +1298,10 @@ export class InvoicesService {
     //    because the office paths above hold no other lock while holding the counter.
     // tenantId is passed explicitly: the fire-and-forget path
     // (createInvoiceFromOrderWithTenant) has no request-context tenant.
-    const seededGrouping = await grouping.seedLineGrouping(this.systemConfig); // W-1485: once, for every sibling
+    // W-1485: once, for every sibling. With an explicit tenantId (no request context) the read is where { tenantId, key }.
+    const seededGrouping = await grouping.seedLineGrouping(
+      tenantId ? grouping.configReaderOf(this.prisma, tenantId) : this.systemConfig,
+    );
     const callerTx = db === this.prisma ? null : db;
     const hoistedBaseNumber = callerTx
       ? null
@@ -1326,8 +1329,8 @@ export class InvoicesService {
             shippingFee: gd.shippingFee,
             total: gd.total,
             ...(invoiceGroupId ? { invoiceGroupId } : {}),
-            lineGrouping: seededGrouping,
             ...extraInvoiceData,
+            lineGrouping: seededGrouping, // after the spread: nothing can override the frozen mode
             items: { create: gd.itemsData },
             ...(tenantId ? { tenantId } : {}),
           },
@@ -1591,6 +1594,7 @@ export class InvoicesService {
       // 683 (SA-789 F2): the regulated content too, compared after the re-create below
       select: {
         orderItemId: true,
+        productId: true, // W-1485: the carry matches on the product too
         productCategoryLabel: true, // W-1485: carried onto the rebuilt lines
         unitsPerBox: true,
         qty: true,

@@ -44,7 +44,12 @@ describe("a restatement rebuild keeps each line's stored category heading", () =
   });
 
   /** The product was sold as "Beverages", then recategorised "Drinks"; the order line reads the product live. */
-  const seed = (status: string, orderStatus: string, extraLines: any[] = []) => {
+  const seed = (
+    status: string,
+    orderStatus: string,
+    extraLines: any[] = [],
+    firstLine: Record<string, unknown> = {},
+  ) => {
     db.addOrder(
       {
         id: "ord-1",
@@ -56,7 +61,7 @@ describe("a restatement rebuild keeps each line's stored category heading", () =
         total: 305.27,
         status: orderStatus,
       },
-      [fakeOrderLine({ product: productOf("Widget", "Drinks") }), ...extraLines],
+      [fakeOrderLine({ product: productOf("Widget", "Drinks"), ...firstLine }), ...extraLines],
     );
     db.invoices.push({
       id: "inv-1",
@@ -141,6 +146,33 @@ describe("a restatement rebuild keeps each line's stored category heading", () =
       ["oi-2", "Snacks"],
     ]);
   });
+
+  describe("SA-1350 (b): a renamed regulated category does not rename the stored heading", () => {
+    const tobaccoLine = {
+      trackedCategoryId: "cat-tob",
+      // the category was renamed after the sale; the order line's own snapshot reads the new name
+      trackedCategory: { name: "Tobacco and Vape", invoiceTreatment: "SEPARATE_SECTION" },
+    };
+    const storeTobacco = () => {
+      db.invoiceItems[0].productCategoryLabel = "Tobacco";
+    };
+
+    it("the issued deposit mirror's restatement (reconcileOrderDraftInvoice) keeps Tobacco", async () => {
+      seed("SENT", "CONFIRMED", [], tobaccoLine);
+      storeTobacco();
+      cutLineInHalf();
+      await service.reconcileOrderDraftInvoice("ord-1", { basis: "order", actor: "user-1" });
+      expect(labels()).toEqual([["oi-1", "Tobacco"]]);
+    });
+
+    it("the post-delivery restatement (resyncOrderInvoicesForEdit) keeps Tobacco", async () => {
+      seed("PAID", "DELIVERED", [], tobaccoLine);
+      storeTobacco();
+      cutLineInHalf();
+      await service.resyncOrderInvoicesForEdit("ord-1", undefined, undefined, "user-9");
+      expect(labels()).toEqual([["oi-1", "Tobacco"]]);
+    });
+  });
 });
 
 describe("carryProductCategoryLabels", () => {
@@ -159,6 +191,20 @@ describe("carryProductCategoryLabels", () => {
       ],
     );
     expect(out.map((l) => l.productCategoryLabel)).toEqual(["Beverages", null, "Fresh", "Misc"]);
+  });
+
+  it("a stored row for a DIFFERENT product is not a match: a substituted line takes the fresh stamp", () => {
+    const out = carryProductCategoryLabels(
+      [
+        { orderItemId: "a", productId: "p-chips", productCategoryLabel: "Snacks" },
+        { orderItemId: "b", productId: "p-cola", productCategoryLabel: "Drinks" },
+      ],
+      [
+        { orderItemId: "a", productId: "p-cola", productCategoryLabel: "Beverages" },
+        { orderItemId: "b", productId: "p-cola", productCategoryLabel: "Beverages" },
+      ],
+    );
+    expect(out.map((l) => l.productCategoryLabel)).toEqual(["Snacks", "Beverages"]);
   });
 
   it("a stored row that did not select the column is not a match", () => {

@@ -19,7 +19,8 @@ export type LineGrouping = (typeof LINE_GROUPING_VALUES)[number];
 
 /**
  * The mode a NEW invoice is frozen with: the business switch as it stands right now. Only the exact string "true" turns it
- * on; an absent key, any other value, or an unreadable setting is null (no grouping), never "category".
+ * on; an absent key or any other value is null (no grouping), never "category". A read that FAILS throws, and the create
+ * stops with it (nothing is born with a guessed mode).
  */
 export async function seedLineGrouping(systemConfig: {
   get(key: string): Promise<string | null | undefined>;
@@ -30,13 +31,21 @@ export async function seedLineGrouping(systemConfig: {
 /**
  * `seedLineGrouping`'s reader over a Prisma client or transaction, for a caller that holds no SystemConfigService (the
  * estimate convert, as `configuredTaxRateFraction` does). `db` is tenant-scoped (a `tenantTransaction` tx or `forTenant()`).
+ * A caller that can run with NO request tenant (`forTenant()` then falls back to an unscoped client) passes its explicit
+ * `tenantId`, which goes into the `where`, so the read can never see another tenant's row.
  */
-export function configReaderOf(db: {
-  systemConfig: { findFirst(args: any): Promise<{ value: string } | null> };
-}) {
+export function configReaderOf(
+  db: { systemConfig: { findFirst(args: any): Promise<{ value: string } | null> } },
+  tenantId?: string | null,
+) {
   return {
     get: async (key: string) =>
-      (await db.systemConfig.findFirst({ where: { key }, select: { value: true } }))?.value ?? null,
+      (
+        await db.systemConfig.findFirst({
+          where: tenantId ? { tenantId, key } : { key },
+          select: { value: true },
+        })
+      )?.value ?? null,
   };
 }
 
@@ -62,25 +71,35 @@ export function productCategoryLabelOf(line: CategoryLabelSource): string | null
 
 /**
  * A rebuild re-creates lines; each one that already existed keeps the label it was created with (matched on
- * `orderItemId`, the stable identity of an order-derived line), even when the product has been recategorised since. Only a
+ * `orderItemId`, the stable identity of an order-derived line, and on its `productId`: a line whose product changed is a new
+ * sale and takes the fresh stamp), even when the product has been recategorised since. Only a
  * line with no stored match keeps the label it was just built with. A stored row whose read did not select the column is
  * not a match (never a silent null). Mutates and returns `newLines`.
  */
-export function carryProductCategoryLabels<T extends { orderItemId?: string | null }>(
+export function carryProductCategoryLabels<
+  T extends { orderItemId?: string | null; productId?: string | null },
+>(
   newLines: T[],
-  stored: ReadonlyArray<{ orderItemId?: string | null; productCategoryLabel?: string | null }>,
+  stored: ReadonlyArray<{
+    orderItemId?: string | null;
+    productId?: string | null;
+    productCategoryLabel?: string | null;
+  }>,
 ): T[] {
-  const byOrderItem = new Map<string, string | null>();
+  const byOrderItem = new Map<string, { productId: string | null; label: string | null }>();
   for (const row of stored) {
     if (!row.orderItemId || !("productCategoryLabel" in row) || byOrderItem.has(row.orderItemId))
       continue;
-    byOrderItem.set(row.orderItemId, row.productCategoryLabel ?? null);
+    byOrderItem.set(row.orderItemId, {
+      productId: row.productId ?? null,
+      label: row.productCategoryLabel ?? null,
+    });
   }
   for (const line of newLines) {
-    if (line.orderItemId && byOrderItem.has(line.orderItemId))
-      (line as { productCategoryLabel?: string | null }).productCategoryLabel = byOrderItem.get(
-        line.orderItemId,
-      );
+    const hit = line.orderItemId ? byOrderItem.get(line.orderItemId) : undefined;
+    // a line whose product changed since is a new sale: it keeps the fresh stamp
+    if (hit && hit.productId === (line.productId ?? null))
+      (line as { productCategoryLabel?: string | null }).productCategoryLabel = hit.label;
   }
   return newLines;
 }
