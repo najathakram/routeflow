@@ -21,7 +21,7 @@ import {
 import { FileInterceptor } from "@nestjs/platform-express";
 import { UserRole } from "@prisma/client";
 import { diskStorage } from "multer";
-import { IsOptional, Matches } from "class-validator";
+import { IsISO8601, IsOptional, Matches } from "class-validator";
 import { CurrentUser } from "../../auth/decorators/current-user.decorator";
 import { Roles } from "../../auth/decorators/roles.decorator";
 import { JwtAuthGuard } from "../../auth/guards/jwt-auth.guard";
@@ -37,6 +37,8 @@ export class CreateLegacyBatchDto {
   /** The last day the old books cover (`yyyy-mm-dd`); documents dated after it are held, not staged. */
   @IsOptional()
   @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  // a real calendar day: 2025-02-30 and 2025-13-45 are 400s here, not a 500 from the database
+  @IsISO8601({ strict: true })
   cutoverDate?: string;
 }
 

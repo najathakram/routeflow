@@ -37,6 +37,19 @@ const notFound = () =>
 const wrongState = (message: string) =>
   new ConflictException({ code: API_ERROR_CODES.LEGACY_IMPORT_BATCH_STATE, message });
 
+/**
+ * A client-supplied file name as stored: control characters removed (a NUL cannot be stored in a Postgres text column and
+ * made the upload a 500), trimmed, cut to 200, and a plain name when nothing is left.
+ */
+export function cleanFileName(name: string): string {
+  // eslint-disable-next-line no-control-regex
+  const cleaned = String(name ?? "")
+    .replace(/[\u0000-\u001f\u007f]/g, "")
+    .trim()
+    .slice(0, 200);
+  return cleaned || "file.csv";
+}
+
 /** The SHA-256 of a file on disk, streamed (never read whole). */
 export function hashFileOnDisk(path: string): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -153,11 +166,13 @@ export class LegacyBatchService {
 
     await this.prisma.tenantTransaction(async (tx: any) => {
       await advisoryXactLock(tx, "legacy-import-file", `${tenantId}:${sha}`);
-      const fresh = await tx.legacyImportBatch.findFirst({
-        where: { id: batchId },
-        select: { status: true },
+      // take the batch row: a conditional touch on UPLOADED. A start that committed first is seen (0 rows),
+      // and one that comes after waits for this transaction's row lock (R-402 m2).
+      const held0 = await tx.legacyImportBatch.updateMany({
+        where: { id: batchId, status: "UPLOADED" },
+        data: { updatedAt: new Date() },
       });
-      if (!fresh || fresh.status !== "UPLOADED") {
+      if (held0.count !== 1) {
         throw wrongState("Files can only be added before the import is started.");
       }
       const held = await tx.legacyImportFile.findFirst({
@@ -185,7 +200,7 @@ export class LegacyBatchService {
           kind: "SALES_LINES",
           adapterKey: "pending",
           adapterVersion: 0,
-          fileName: file.originalname.slice(0, 200),
+          fileName: cleanFileName(file.originalname),
           fileSha256: sha,
           fileBytes: file.size,
           storageKey,
