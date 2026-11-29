@@ -23,6 +23,12 @@ const SURFACES: { file: string; label: string; figure: RegExp; tag?: string }[] 
     figure: /\{outstandingText\}/g,
   },
   {
+    // W-1467: the Profile tab Money card's Open balance figure
+    file: "app/(dashboard)/customers/[id]/_components/CustomerMoneyOverview.tsx",
+    label: "customer page Money card Open balance",
+    figure: /\{money\(\(x\) => x\.outstandingAmount\)\}/g,
+  },
+  {
     file: "app/(dashboard)/customers/[id]/customer-statement-card.tsx",
     label: "Account history tile and foot",
     figure: /\{balanceDue\}/g,
