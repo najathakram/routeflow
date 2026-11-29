@@ -93,11 +93,14 @@ export class LegacyBatchService {
 
   private requireTenant(): string {
     const id = this.prisma.getTenantId();
-    if (!id) throw notFound();
+    // the same refusal ExternalRefService gives: a super admin has no business, and `forTenant()` with none reads across
+    // all of them. Staged history is one business's data (SA-1346).
+    if (!id) throw new BadRequestException("A tenant context is required.");
     return id;
   }
 
   private async batchOrThrow(id: string) {
+    this.requireTenant();
     const batch = await this.prisma.forTenant().legacyImportBatch.findFirst({ where: { id } });
     if (!batch) throw notFound();
     return batch;
@@ -119,6 +122,7 @@ export class LegacyBatchService {
   }
 
   async list(): Promise<Array<Omit<BatchView, "files">>> {
+    this.requireTenant();
     const rows = await this.prisma.forTenant().legacyImportBatch.findMany({
       orderBy: { createdAt: "desc" },
       take: 50,
