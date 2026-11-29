@@ -10,7 +10,7 @@ jest.mock("../../common/db-locks", () => ({
   LockUnavailableError: class extends Error {},
 }));
 
-import { PLAN_PRICE_NOT_SET_MESSAGE } from "../plan-price";
+import { PLAN_PRICE_INVALID_MESSAGE, PLAN_PRICE_NOT_SET_MESSAGE } from "../plan-price";
 import { RfInvoiceBuilder } from "./rf-invoice-builder";
 import { RF_INVOICE_CANDIDATE_WHERE, RfInvoiceIssuerService } from "./rf-invoice-issuer.service";
 import { RF_INVOICE_NUMBER_INDEX, RF_INVOICE_PERIOD_INDEX } from "./rf-invoice.constants";
@@ -431,6 +431,20 @@ describe("RfInvoiceIssuerService", () => {
     expect(text).not.toMatch(/checkout|contact us/i);
     expect(text).not.toContain("tenant-acme");
     expect(text).not.toMatch(/\b(ENTERPRISE|STARTER|CORE|ALL_IN)\b/);
+  });
+
+  it("W-1341: a corrupt fee (PLAN_PRICE_INVALID) reads as invalid in the notice, never as a missing price", async () => {
+    const { svc, audits, invoices } = make({
+      subs: [sub()],
+      draft: { ok: false, reason: "PRICE_INVALID", message: PLAN_PRICE_INVALID_MESSAGE },
+    });
+    const first = await svc.runIssueDue(NOW);
+    const text = String(audits.find((a) => a.action === "RF_INVOICE_NEEDS_PRICE")?.meta?.message);
+    expect(invoices).toHaveLength(0);
+    expect(first.unpriced).toEqual(["tenant-acme"]);
+    expect(text).toMatch(/not a valid number/i);
+    expect(text).not.toMatch(/no price is set|set a custom fee/i);
+    expect(text).not.toContain("tenant-acme");
   });
 
   it("CRON-6: a period that ended 10 days ago (rollCycles lagging) -> no invoice, ONE stale notice per period", async () => {

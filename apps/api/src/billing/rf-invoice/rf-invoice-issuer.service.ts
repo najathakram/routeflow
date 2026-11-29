@@ -302,12 +302,17 @@ export class RfInvoiceIssuerService {
     const draft = await this.builder.build(sub.tenantId, cycle, window);
     if (!draft.ok) {
       // W-1341: operator wording of our own. `draft.message` is the business-facing checkout copy, which reads
-      // wrong in an invoice notice and has none of the advice an operator needs.
+      // wrong in an invoice notice and has none of the advice an operator needs. A corrupt fee (PRICE_INVALID)
+      // is told apart from a missing one: the fix is different.
+      const cause =
+        draft.reason === "PRICE_INVALID"
+          ? "the plan's price is not a valid number; correct the custom fee or the catalog price."
+          : "no price is set for this business's plan; set a custom fee first.";
       await this.raiseOnce(
         sub.tenantId,
         RF_INVOICE_AUDIT_ACTIONS.NEEDS_PRICE,
         periodKey,
-        `No RouteFlow invoice was issued for the period starting ${periodKey.slice(0, 10)}: no price is set for this business's plan; set a custom fee first.`,
+        `No RouteFlow invoice was issued for the period starting ${periodKey.slice(0, 10)}: ${cause}`,
       );
       return { status: "no_price" };
     }
