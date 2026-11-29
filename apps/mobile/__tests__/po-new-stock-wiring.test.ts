@@ -21,8 +21,8 @@ describe("New PO screen: stock line wiring (W-1478)", () => {
     );
   });
 
-  it("builds each item's text from stockPositionLines(item, line.unitsPerBox)", () => {
-    expect(screen).toMatch(/stockPositionLines\([\s\S]*?,\s*item\.unitsPerBox\s*,?\s*\)/);
+  it("builds each item's text from stockPositionLines(item, line.unitsPerBox, opts)", () => {
+    expect(screen).toMatch(/stockPositionLines\([\s\S]*?,\s*item\.unitsPerBox\s*,/);
     expect(screen).toContain('" · "');
   });
 
@@ -38,5 +38,13 @@ describe("New PO screen: stock line wiring (W-1478)", () => {
     expect(api).toMatch(/new Set\(/);
     expect(api).toMatch(/\.sort\(\)/);
     expect(api).toMatch(/StockPositionResponse/);
+  });
+
+  it("keeps the last figures while a new product loads, says at least on a full window, and offers Try again", () => {
+    expect(api).toMatch(/placeholderData:\s*keepPreviousData/);
+    expect(api).toMatch(/reservedComplete:\s*r\.data\.reservedComplete/);
+    expect(screen).toMatch(/reservedComplete:\s*stockPositions\.data\?\.reservedComplete/);
+    expect(screen).toContain("Try again");
+    expect(screen).toMatch(/stockPositions\.refetch\(\)/);
   });
 });

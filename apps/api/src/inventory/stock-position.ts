@@ -5,11 +5,31 @@ import {
   type StockPositionResponse,
 } from "@routeflow/types";
 import { roundQty } from "../common/invoiced-sales";
-import { openOrderLinesWithOrderCount } from "../orders/open-order-lines";
+import { openOrderLinesWithOrderCount, type OpenOrderLinesDb } from "../orders/open-order-lines";
 import { CARD_OPEN_STATUSES, cardRemainingQty } from "../products/product-open-orders.service";
 
 /** Newest open ORDERS read for "Reserved"; a full window reports `reservedComplete: false`. */
 export const RESERVED_ORDER_CAP = 2000;
+
+interface StockProductRow {
+  id: string;
+  currentStock: unknown;
+  kind: ProductKind;
+}
+interface StockPoRow {
+  id: string;
+  status: string;
+  items: { productId: string; qtyOrdered: unknown; qtyReceived: unknown }[];
+}
+
+/**
+ * The slice of the tenant-scoped client (`prisma.forTenant()`) this read uses. Rows come back
+ * as `unknown[]` and are cast once below, next to the `select` that fixes their shape.
+ */
+export interface StockPositionDb extends OpenOrderLinesDb {
+  product: { findMany(args: any): Promise<unknown[]> };
+  purchaseOrder: { findMany(args: any): Promise<unknown[]> };
+}
 
 /** Decimal(10,3) columns: Prisma.Decimal or string in, a 3 dp number out. */
 const num = (v: unknown): number => Math.round(Number(v ?? 0) * 1000) / 1000;
@@ -21,7 +41,7 @@ const num = (v: unknown): number => Math.round(Number(v ?? 0) * 1000) / 1000;
  * `opts` is an object so a per-location filter is one field later.
  */
 export async function readStockPositions(
-  db: any,
+  db: StockPositionDb,
   tenantId: string,
   productIds: string[],
   opts: { excludePoId?: string } = {},
@@ -29,7 +49,7 @@ export async function readStockPositions(
   const ids = [...new Set(productIds.filter(Boolean))].slice(0, MAX_STOCK_POSITION_IDS);
   if (ids.length === 0) return { items: [], reservedComplete: true };
 
-  const [products, open, pos] = await Promise.all([
+  const [productRows, open, poRows] = await Promise.all([
     db.product.findMany({
       where: { id: { in: ids } },
       select: { id: true, currentStock: true, kind: true },
@@ -60,6 +80,9 @@ export async function readStockPositions(
     }),
   ]);
 
+  const products = productRows as StockProductRow[];
+  const pos = poRows as StockPoRow[];
+
   const held = new Map<string, number>();
   for (const l of open.lines) {
     const left = cardRemainingQty(l);
@@ -80,9 +103,7 @@ export async function readStockPositions(
     }
   }
 
-  const byId = new Map<string, { id: string; currentStock: unknown; kind: ProductKind }>(
-    products.map((p: { id: string; currentStock: unknown; kind: ProductKind }) => [p.id, p]),
-  );
+  const byId = new Map<string, StockProductRow>(products.map((p) => [p.id, p]));
   const items: StockPositionItem[] = [];
   for (const id of ids) {
     const p = byId.get(id);

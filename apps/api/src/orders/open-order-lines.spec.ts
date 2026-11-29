@@ -286,4 +286,32 @@ describe("openOrderLinesForProduct", () => {
     expect(orderReads[0].where.lineItems.some.productId).toEqual({ in: ["p1", "p2"] });
     expect(orderReads[0].select.lineItems.where.productId).toEqual({ in: ["p1", "p2"] });
   });
+  it("W-1478: the billed read goes in chunks of at most 1000 line ids; an invoice spanning two chunks counts each line once", async () => {
+    const orders = Array.from({ length: 1500 }, (_, n) =>
+      order(`o${n}`, { lineItems: [line(`l${n}`, 10)] }),
+    );
+    const invoices: FakeInvoice[] = [
+      {
+        status: "SENT",
+        items: [
+          { orderItemId: "l0", qty: 4 },
+          { orderItemId: "l1400", qty: 7 },
+        ],
+      },
+    ];
+    const db = fakeDb(orders, invoices);
+    const sizes: number[] = [];
+    const read = db.invoice.findMany;
+    db.invoice.findMany = async (args: any) => {
+      sizes.push(args.where.items.some.orderItemId.in.length);
+      expect(args.select.items.where.orderItemId.in).toEqual(args.where.items.some.orderItemId.in);
+      return read(args);
+    };
+    const out = await openOrderLinesForProduct(db, { ...base, take: 2000 });
+    expect(sizes).toEqual([1000, 500]);
+    const byLine = Object.fromEntries(out.map((l) => [l.orderItemId, l]));
+    expect(byLine.l0.remainingQty).toBe(6);
+    expect(byLine.l1400.remainingQty).toBe(3);
+    expect(out).toHaveLength(1500);
+  });
 });

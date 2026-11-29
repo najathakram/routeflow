@@ -17,15 +17,18 @@ export function POLineStock({
   loading,
   error,
   onRetry,
+  reservedComplete,
 }: {
   item?: StockPositionItem;
   livePack: number;
   loading: boolean;
   error: boolean;
   onRetry: () => void;
+  /** false: the API read a full window of open orders, so on hand and reserved are floors ("at least"). */
+  reservedComplete?: boolean;
 }) {
   if (item) {
-    const parts = stockPositionLines(item, livePack);
+    const parts = stockPositionLines(item, livePack, { reservedComplete });
     const tagged = parts.find((p) => p.key === "onHand") ?? parts.find((p) => p.key === "recipe");
     return (
       <p className={TEXT}>

@@ -195,6 +195,18 @@ describe("T16: scans that arrive while a lookup is pending", () => {
     await waitFor(() => expect(productSelects().filter(Boolean)).toEqual(["a", "b", "c"]));
   });
 
+  it("(d) a lookup that lands while the next code is being typed never clears it", async () => {
+    open3();
+    const d = deferred();
+    mockResolve.mockReturnValueOnce(d.promise);
+    scan("111");
+    // The scanner starts the next code before the first lookup comes back.
+    fireEvent.change(bar(), { target: { value: "22" } });
+    d.resolve(hit(strawberry));
+    await waitFor(() => expect(productSelects()).toEqual(["a"]));
+    expect(bar()).toHaveValue("22");
+  });
+
   it("(c) an unknown code in the middle still adds A and B and shows the panel", async () => {
     open3();
     mockResolve

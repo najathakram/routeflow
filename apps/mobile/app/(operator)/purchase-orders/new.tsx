@@ -267,11 +267,12 @@ export default function NewPurchaseOrderScreen() {
               </Pressable>
             </FormField>
             {item.productId ? (
-              stockPositions.data?.get(item.productId) ? (
+              stockPositions.data?.byId.get(item.productId) ? (
                 <Text style={styles.stockText}>
                   {stockPositionLines(
-                    stockPositions.data.get(item.productId)!,
+                    stockPositions.data.byId.get(item.productId)!,
                     item.unitsPerBox,
+                    { reservedComplete: stockPositions.data?.reservedComplete },
                   ).map((part, i) => (
                     <Text key={part.key} style={part.warn ? styles.stockWarn : undefined}>
                       {i > 0 ? " · " : ""}
@@ -280,7 +281,16 @@ export default function NewPurchaseOrderScreen() {
                   ))}
                 </Text>
               ) : stockPositions.isError ? (
-                <Text style={styles.stockText}>Stock unavailable</Text>
+                <Text style={styles.stockText}>
+                  Stock unavailable.{" "}
+                  <Text
+                    style={styles.stockRetry}
+                    accessibilityRole="button"
+                    onPress={() => void stockPositions.refetch()}
+                  >
+                    Try again
+                  </Text>
+                </Text>
               ) : stockPositions.isLoading ? (
                 <Text style={styles.stockText}>Checking stock…</Text>
               ) : null
@@ -407,6 +417,7 @@ const styles = StyleSheet.create({
   },
   stockText: { fontSize: 11, fontFamily: "Inter_400Regular", color: ios.label3 },
   stockWarn: { color: ios.system.redInk },
+  stockRetry: { color: ios.brand, fontFamily: "Inter_600SemiBold" },
   removeText: { fontSize: 13, fontFamily: "Inter_500Medium", color: ios.system.redInk },
   row2: { flexDirection: "row", gap: 10 },
   addItemBtn: {

@@ -3,6 +3,8 @@ import { ACCRUAL_REVENUE_STATUSES, roundQty } from "../common/invoiced-sales";
 
 /** Invoices that were actually issued: DRAFT/VOID are not sales, a WRITTEN_OFF invoice was billed. */
 const ISSUED_STATUSES = { notIn: [...ACCRUAL_REVENUE_STATUSES.notIn] };
+/** Most order-line ids sent in one billed-invoice read (Postgres bind-parameter headroom). */
+const BILLED_READ_CHUNK = 1000;
 
 /** One order line of a product that can still owe an invoice, with what is left to bill. */
 export interface OpenOrderLine {
@@ -121,16 +123,20 @@ export async function openOrderLinesWithOrderCount(
 
   const lineIds = orders.flatMap((o: any) => (o.lineItems ?? []).map((l: any) => l.id));
   const billed = new Map<string, number>();
-  if (lineIds.length > 0) {
+  // Chunked so a wide read (many products x a full order window) never sends one huge IN list.
+  // Each chunk's nested items filter matches its own where, so an invoice that spans two chunks
+  // contributes each of its lines exactly once.
+  for (let at = 0; at < lineIds.length; at += BILLED_READ_CHUNK) {
+    const chunk = lineIds.slice(at, at + BILLED_READ_CHUNK);
     const billedInvoices = await db.invoice.findMany({
       where: {
         tenantId,
         status: ISSUED_STATUSES,
-        items: { some: { orderItemId: { in: lineIds } } },
+        items: { some: { orderItemId: { in: chunk } } },
       },
       select: {
         items: {
-          where: { orderItemId: { in: lineIds } },
+          where: { orderItemId: { in: chunk } },
           select: { orderItemId: true, qty: true },
         },
       },

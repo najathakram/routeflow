@@ -1,4 +1,4 @@
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
 import type {
   PurchaseOrderStatus,
@@ -167,15 +167,20 @@ export function useReceivePO() {
  */
 export function useStockPositions(productIds: string[]) {
   const ids = Array.from(new Set(productIds.filter(Boolean))).sort();
-  return useQuery<Map<string, StockPositionItem>>({
+  return useQuery<{ byId: Map<string, StockPositionItem>; reservedComplete: boolean }>({
     queryKey: ["inventory", "stock-position", ids.join(","), ""],
     queryFn: () =>
       apiClient
         .get<StockPositionResponse>("/inventory/stock-position", {
           params: { productIds: ids.join(",") },
         })
-        .then((r) => new Map(r.data.items.map((i) => [i.productId, i]))),
+        .then((r) => ({
+          byId: new Map(r.data.items.map((i) => [i.productId, i])),
+          reservedComplete: r.data.reservedComplete,
+        })),
     enabled: ids.length > 0,
+    // Keep the last figures on screen while a newly picked product loads.
+    placeholderData: keepPreviousData,
     staleTime: 30_000,
   });
 }
@@ -197,6 +202,7 @@ export function useSendPO() {
     mutationFn: (id) => apiClient.post(`/inventory/purchase-orders/${id}/send`).then((r) => r.data),
     onSuccess: (_, id) => {
       qc.invalidateQueries({ queryKey: ["purchase-orders"] });
+      qc.invalidateQueries({ queryKey: ["inventory", "stock-position"] });
       qc.invalidateQueries({ queryKey: ["purchase-orders", id] });
     },
   });
@@ -209,6 +215,7 @@ export function useClosePO() {
       apiClient.post(`/inventory/purchase-orders/${id}/close`).then((r) => r.data),
     onSuccess: (_, id) => {
       qc.invalidateQueries({ queryKey: ["purchase-orders"] });
+      qc.invalidateQueries({ queryKey: ["inventory", "stock-position"] });
       qc.invalidateQueries({ queryKey: ["purchase-orders", id] });
     },
   });

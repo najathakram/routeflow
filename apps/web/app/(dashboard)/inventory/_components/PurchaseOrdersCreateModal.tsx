@@ -224,6 +224,7 @@ export function CreatePOModal({
                                 loading={stock.isLoading}
                                 error={stock.isError}
                                 onRetry={() => void stock.refetch()}
+                                reservedComplete={stock.reservedComplete}
                               />
                             )}
                           </td>

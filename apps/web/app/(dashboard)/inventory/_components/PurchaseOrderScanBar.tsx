@@ -37,6 +37,7 @@ export function PurchaseOrderScanBar({
   const [text, setText] = React.useState("");
   const inputRef = React.useRef<HTMLInputElement>(null);
   const lastCode = React.useRef("");
+  const scanning = React.useRef("");
   const [note, setNote] = React.useState("");
   // An unknown scanned code: shown as a panel (it replaces the status line) until the next scan or a choice.
   // Scans run one at a time, in the order entered: a slow lookup never lets a later code overtake it.
@@ -44,14 +45,18 @@ export function PurchaseOrderScanBar({
   const pendingRef = React.useRef(0);
   const [pending, setPending] = React.useState(0);
   const [unknown, setUnknown] = React.useState<string | null>(null);
-  const add = (product: any, level?: SellLevel) => {
+  // `fromScan`: the bar was already cleared on Enter, and a queued lookup can land while the NEXT code is
+  // being typed, so a scan result never touches the text; only a live-list pick clears or restores it.
+  const add = (product: any, level?: SellLevel, fromScan = false) => {
     const r = onAdd(product, level);
     if (r.refused) {
       // A family is a container: keep what was typed and say what to do.
-      setText(lastCode.current);
+      // A scan puts its own code back only into an empty bar (scans are serial, so `scanning` is this one).
+      if (fromScan) setText((t) => (t === "" ? scanning.current : t));
+      else setText(lastCode.current);
       setNote(`Pick a flavour: ${product.name} has variants`);
     } else {
-      setText("");
+      if (!fromScan) setText("");
       setNote(r.created ? `Added ${product.name}` : `One more ${product.name}`);
     }
     inputRef.current?.focus();
@@ -59,7 +64,7 @@ export function PurchaseOrderScanBar({
   };
   const live = useCounterLiveMatches({ text, enabled: true, onPick: (p) => add(p), addedIds });
   const scanRef = useScanCodeHandler({
-    addLineItem: (product, level) => add(product, level),
+    addLineItem: (product, level) => add(product, level, true),
     onUnknownCode: (code) => setUnknown(code),
     hasLine,
     toast,
@@ -97,6 +102,7 @@ export function PurchaseOrderScanBar({
           setPending(pendingRef.current);
           queueRef.current = queueRef.current
             .then(async () => {
+              scanning.current = code;
               const r = await scanRef.current(code);
               playScanCue(poScanCue(r));
               // Every outcome ends with the bar ready for the next scan.

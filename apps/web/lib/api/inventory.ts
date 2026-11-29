@@ -303,6 +303,8 @@ export function useStockPositions(productIds: string[], opts?: { excludePoId?: s
   return {
     /** productId -> where it stands; empty until the first read lands. */
     data: byId,
+    /** false when the open-order window was full: reserved and on hand are floors. */
+    reservedComplete: query.data?.reservedComplete ?? true,
     isLoading: settling || query.isFetching,
     isError: query.isError,
     refetch: query.refetch,
@@ -326,7 +328,10 @@ export function useSendPurchaseOrder() {
   return useMutation({
     mutationFn: (id: string) =>
       apiClient.post(`/inventory/purchase-orders/${id}/send`).then((r) => r.data),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["inventory", "purchase-orders"] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["inventory", "purchase-orders"] });
+      qc.invalidateQueries({ queryKey: ["inventory", "stock-position"] });
+    },
   });
 }
 
@@ -414,7 +419,10 @@ export function useClosePurchaseOrder() {
   return useMutation({
     mutationFn: (id: string) =>
       apiClient.post(`/inventory/purchase-orders/${id}/close`).then((r) => r.data),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["inventory", "purchase-orders"] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["inventory", "purchase-orders"] });
+      qc.invalidateQueries({ queryKey: ["inventory", "stock-position"] });
+    },
   });
 }
 

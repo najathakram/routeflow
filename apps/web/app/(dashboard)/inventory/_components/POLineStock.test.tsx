@@ -32,6 +32,14 @@ describe("POLineStock (W-1478)", () => {
     expect(root.className).toContain("text-navy/50");
   });
 
+  it("says at least when the open-order window was full", () => {
+    render(<POLineStock {...base} item={item()} reservedComplete={false} />);
+    expect(screen.getByTestId("po-line-on-hand").textContent).toBe(
+      "On hand at least 30 pcs (2 boxes + 6 pcs)",
+    );
+    expect(screen.getByText("Reserved at least 6 pcs")).toBeTruthy();
+  });
+
   it("marks an available figure at or below zero red", () => {
     render(<POLineStock {...base} item={item({ availablePieces: -4, onHandPieces: 2 })} />);
     const warn = screen.getByText(/^Available/);

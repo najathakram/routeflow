@@ -320,6 +320,7 @@ function EditModalBody({
                   loading: stock.isLoading,
                   error: stock.isError,
                   onRetry: () => void stock.refetch(),
+                  reservedComplete: stock.reservedComplete,
                 }}
               />
 

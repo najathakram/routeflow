@@ -65,6 +65,7 @@ export function PurchaseOrderLinesTable({
   /** W-1478: the stock read for these lines (the modal owns the hook, so this table stays pure). */
   stock?: {
     byId: Map<string, StockPositionItem>;
+    reservedComplete?: boolean;
     loading: boolean;
     error: boolean;
     onRetry: () => void;
@@ -160,6 +161,7 @@ export function PurchaseOrderLinesTable({
                       loading={stock.loading}
                       error={stock.error}
                       onRetry={stock.onRetry}
+                      reservedComplete={stock.reservedComplete}
                     />
                   )}
                   {keepsProduct && (

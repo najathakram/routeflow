@@ -62,4 +62,12 @@ describe("stockPositionLines (W-1478)", () => {
       "Incoming 12 pcs (1 box) on 1 PO",
     ]);
   });
+
+  it("says at least for on hand and reserved when the open-order window was full", () => {
+    expect(
+      stockPositionLines(base, 0, { reservedComplete: false })
+        .map((p) => p.text)
+        .slice(0, 3),
+    ).toEqual(["On hand at least 30 pcs", "Reserved at least 6 pcs", "Available 24 pcs"]);
+  });
 });

@@ -32,15 +32,22 @@ export interface StockPositionPart {
 export function stockPositionLines(
   item: StockPositionFigures,
   livePack: number | null | undefined,
+  /** `reservedComplete: false` (the API read a full window of open orders): reserved and on hand are floors. */
+  opts: { reservedComplete?: boolean } = {},
 ): StockPositionPart[] {
+  const floor = opts.reservedComplete === false ? "at least " : "";
   const pack = Number(livePack ?? 0) > 1 ? Number(livePack) : null;
   const label = (n: number) => unitsLabel(n, pack);
   const parts: StockPositionPart[] = [];
   if (item.availablePieces == null || item.onHandPieces == null || item.reservedPieces == null) {
     parts.push({ key: "recipe", text: "Stock follows its components", warn: false });
   } else {
-    parts.push({ key: "onHand", text: `On hand ${label(item.onHandPieces)}`, warn: false });
-    parts.push({ key: "reserved", text: `Reserved ${label(item.reservedPieces)}`, warn: false });
+    parts.push({ key: "onHand", text: `On hand ${floor}${label(item.onHandPieces)}`, warn: false });
+    parts.push({
+      key: "reserved",
+      text: `Reserved ${floor}${label(item.reservedPieces)}`,
+      warn: false,
+    });
     parts.push({
       key: "available",
       text: `Available ${label(item.availablePieces)}`,
