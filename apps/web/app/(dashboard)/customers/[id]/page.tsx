@@ -162,6 +162,7 @@ import {
 import { StandingOrderModal } from "./StandingOrderModal";
 import { CustomerStatementCard } from "./customer-statement-card";
 import { OpenBalanceButton } from "@/components/account-statement/OpenBalanceButton";
+import { CustomerMoneyOverview } from "./_components/CustomerMoneyOverview";
 import { STATEMENT_COPY } from "@/lib/account-statement-display";
 import { CustomerToCollectChip } from "./_components/CustomerToCollectChip";
 import { CreditLimitPanel } from "./credit-limit-panel";
@@ -2421,27 +2422,13 @@ function CustomerDetailPageInner({ id }: { id: string }) {
                 value={ordersError ? "—" : orderCount}
                 icon={<FileText className="h-5 w-5" />}
               />
-              <StatCard
-                label="Open balance"
-                value={
-                  <OpenBalanceButton
-                    customerId={id}
-                    unavailable={statementFailed || !statement}
-                    chevron
-                    hint={STATEMENT_COPY.viewStatement}
-                  >
-                    {statementMoney(statement, statementFailed, (x) => x.outstandingAmount, fmt)}
-                  </OpenBalanceButton>
-                }
-                icon={<TrendingDown className="h-5 w-5" />}
-                className={(statement?.outstandingAmount ?? 0) > 0 ? "border-danger/40" : undefined}
-              />
-              <StatCard
-                label="Credit"
-                value={statementMoney(statement, statementFailed, (x) => x.advanceBalance, fmt)}
-                icon={<DollarSign className="h-5 w-5" />}
-              />
             </div>
+            <CustomerMoneyOverview
+              customerId={id}
+              statement={statement}
+              statementFailed={statementFailed}
+              onViewInvoices={() => setActiveTab("invoices")}
+            />
 
             {/* New fields & tags row */}
             <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
