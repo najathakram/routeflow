@@ -1,0 +1,677 @@
+// W-1508 PR-G: the tester report form, the pure and store parts (lib/intake.mjs). The HTTP side is
+// in report-server.test.mjs. Wording: every string asserted here is typed from the SA-C words file.
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+  mkdirSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  TESTER_COOKIE_NAME,
+  clearTesterCookie,
+  hashPassword,
+  sessionPayload,
+  signSession,
+  testerCookie,
+  verifySession,
+} from "../lib/auth.mjs";
+import {
+  INBOX_CAP,
+  REPORTS_PER_DAY,
+  REPORTS_PER_HOUR,
+  UPLOADS_PER_HOUR,
+  createIntakeStore,
+  escapeHtml,
+  foldStatus,
+  parseTesters,
+  renderLoginPage,
+  renderMinePage,
+  renderReportPage,
+  routeScope,
+  sniffImage,
+} from "../lib/intake.mjs";
+import { SYMPTOM_MAX } from "../lib/triage.mjs";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const SECRET = "ab".repeat(32);
+const T0 = Date.parse("2026-11-29T10:00:00Z");
+const HOUR = 3600_000;
+
+const WORDS = {
+  refuseLimit: "You've sent a lot of reports for now. Try again in an hour.",
+  refuseUploadLimit: "You've added a lot of pictures for now. Try again in an hour.",
+  inboxFull: "We can't take new reports right now. Try again later.",
+  maskDown: "We couldn't save your report. Try again in a few minutes.",
+};
+
+const tmp = () => mkdtempSync(join(tmpdir(), "intake-"));
+const decode = (h) =>
+  h
+    .replace(/&#39;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+const good = (over = {}) => ({
+  title: "Cannot save order",
+  doing: "Saving an order",
+  happened: "Nothing happened",
+  expected: "It saves",
+  page: "https://app.example.com/orders",
+  signedInAs: "staff",
+  device: "computer",
+  severity: "stops",
+  files: [],
+  ...over,
+});
+function mkStore(over = {}) {
+  const clock = { t: T0 };
+  const dir = over.dir ?? tmp();
+  const store = createIntakeStore({
+    dir,
+    now: () => clock.t,
+    names: over.names ?? (() => ({ names: ["acme"], error: null })),
+  });
+  return { store, clock, dir };
+}
+const reportFiles = (dir) =>
+  existsSync(join(dir, "reports")) ? readdirSync(join(dir, "reports")) : [];
+
+// ── scope ───────────────────────────────────────────────────────────────────────────────────────
+test("routeScope: the tester table, the pull table, and everything else is the board", () => {
+  for (const p of [
+    "/report",
+    "/report/upload",
+    "/report/mine",
+    "/report/login",
+    "/report/logout",
+    "/report.css",
+    "/report.js",
+    `/report/file/${"a".repeat(32)}`,
+  ])
+    assert.equal(routeScope(p), "tester", p);
+  for (const p of ["/api/intake", "/api/intake/ack"]) assert.equal(routeScope(p), "pull", p);
+  for (const p of [
+    "/",
+    "/login",
+    "/logout",
+    "/app.js",
+    "/app.css",
+    "/sse",
+    "/api/snapshot",
+    "/api/health",
+    "/api/intake/x",
+    "/api/other",
+    "/hooks/github",
+    "/reporting",
+    "/nope",
+  ])
+    assert.equal(routeScope(p), "board", p);
+  // the form's own prefix never falls through to the board: unknown names are refused at its door
+  for (const p of ["/report/admin", "/report/", "/report/file/../x", "/report.map"])
+    assert.equal(routeScope(p), "tester", p);
+});
+
+// ── config ──────────────────────────────────────────────────────────────────────────────────────
+test("parseTesters: a good list, and every bad shape turns the form off", () => {
+  const h = hashPassword("a tester password");
+  const ok = parseTesters(JSON.stringify([{ member: "tester-1", passwordHash: h }]));
+  assert.equal(ok.error, null);
+  assert.deepEqual(ok.testers, [{ member: "tester-1", passwordHash: h }]);
+  assert.deepEqual(parseTesters(undefined), { testers: [], error: null });
+  assert.deepEqual(parseTesters(""), { testers: [], error: null });
+  assert.deepEqual(parseTesters("[]"), { testers: [], error: null });
+  for (const bad of [
+    "{not json",
+    '{"member":"tester-1"}',
+    '"text"',
+    JSON.stringify([{ passwordHash: h }]),
+    JSON.stringify([{ member: 7, passwordHash: h }]),
+    JSON.stringify([{ member: "tester-1" }]),
+    JSON.stringify([{ member: "tester-1", passwordHash: "plain" }]),
+    JSON.stringify([{ member: "tester-1", passwordHash: h }, { member: "tester-2" }]),
+    JSON.stringify([
+      { member: "tester-1", passwordHash: h },
+      { member: "TESTER-1", passwordHash: h },
+    ]),
+  ]) {
+    const r = parseTesters(bad);
+    assert.deepEqual(r.testers, [], bad);
+    assert.equal(typeof r.error, "string", bad);
+    assert.ok(!r.error.includes(h), "the error never echoes the value");
+  }
+});
+
+// ── pictures: decided by the first bytes ────────────────────────────────────────────────────────
+test("sniffImage: PNG, JPEG and WebP by signature only", () => {
+  assert.equal(
+    sniffImage(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2])),
+    "png",
+  );
+  assert.equal(sniffImage(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10])), "jpg");
+  assert.equal(
+    sniffImage(Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(4), Buffer.from("WEBPVP8 ")])),
+    "webp",
+  );
+  for (const bad of [
+    Buffer.from("<!doctype html><html></html>"),
+    Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>'),
+    Buffer.from("GIF89a....."),
+    Buffer.from("%PDF-1.7"),
+    Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(4), Buffer.from("WAVEfmt ")]),
+    Buffer.from([0x89, 0x50, 0x4e, 0x47]),
+    Buffer.alloc(0),
+  ])
+    assert.equal(sniffImage(bad), null);
+  assert.equal(sniffImage("not a buffer"), null);
+});
+
+test("escapeHtml escapes & < > \" '", () => {
+  assert.equal(
+    escapeHtml(`<a href="x">&'</a>`),
+    "&lt;a href=&quot;x&quot;&gt;&amp;&#39;&lt;/a&gt;",
+  );
+  assert.equal(escapeHtml(undefined), "");
+});
+
+// ── session pieces in lib/auth.mjs ──────────────────────────────────────────────────────────────
+test("a board token never verifies as a tester token and the other way round", () => {
+  const exp = T0 + HOUR;
+  const board = signSession({ exp }, SECRET);
+  const tester = signSession({ scope: "tester", member: "tester-1", exp }, SECRET);
+  assert.equal(verifySession(board, SECRET, T0), true);
+  assert.equal(verifySession(tester, SECRET, T0), false, "a tester token is not a board session");
+  assert.equal(sessionPayload(tester, SECRET, T0, "tester")?.member, "tester-1");
+  assert.equal(sessionPayload(board, SECRET, T0, "tester"), null);
+  assert.equal(sessionPayload(tester, SECRET, T0, "other"), null);
+  assert.equal(sessionPayload(tester, "cd".repeat(32), T0, "tester"), null, "wrong secret");
+  assert.equal(sessionPayload(tester, SECRET, exp + 1, "tester"), null, "expired");
+  assert.equal(sessionPayload("junk", SECRET, T0, "tester"), null);
+});
+
+test("tester cookie: own name, HttpOnly, SameSite=Lax, Path=/report, 30 days, Secure on https", () => {
+  assert.equal(TESTER_COOKIE_NAME, "ops_tester");
+  const c = testerCookie("tok");
+  assert.match(c, /^ops_tester=tok; /);
+  for (const part of ["HttpOnly", "SameSite=Lax", "Path=/report", "Max-Age=2592000"])
+    assert.ok(c.includes(part), part);
+  assert.ok(!c.includes("Secure"));
+  assert.ok(testerCookie("tok", { secure: true }).endsWith("; Secure"));
+  const gone = clearTesterCookie({ secure: true });
+  assert.match(gone, /^ops_tester=; /);
+  assert.ok(
+    gone.includes("Max-Age=0") && gone.includes("Path=/report") && gone.endsWith("; Secure"),
+  );
+});
+
+// ── the store: T14 limits, T15 masking ──────────────────────────────────────────────────────────
+test("T14: the named limits are 30 an hour, 100 a day, 30 uploads an hour, 500 in the inbox", () => {
+  assert.equal(REPORTS_PER_HOUR, 30);
+  assert.equal(REPORTS_PER_DAY, 100);
+  assert.equal(UPLOADS_PER_HOUR, 30);
+  assert.equal(INBOX_CAP, 500);
+});
+
+test("T14: a report is stored with a receipt id; the 31st in an hour is refused", () => {
+  const { store, dir } = mkStore();
+  const ids = new Set();
+  for (let i = 0; i < REPORTS_PER_HOUR; i++) {
+    const r = store.submitReport("tester-1", good({ title: `Report ${i}` }));
+    assert.equal(r.status, 201, `report ${i}`);
+    assert.match(r.body.shortId, /^R-[0-9A-Z]{6}$/);
+    ids.add(r.body.shortId);
+  }
+  assert.equal(ids.size, REPORTS_PER_HOUR, "short ids are unique in the inbox");
+  const over = store.submitReport("tester-1", good());
+  assert.equal(over.status, 429);
+  assert.equal(over.body.message, WORDS.refuseLimit);
+  assert.equal(reportFiles(dir).length, REPORTS_PER_HOUR, "the refused one stored nothing");
+  // another tester has her own count
+  assert.equal(store.submitReport("tester-2", good()).status, 201);
+});
+
+test("T14: the hour passes, the count restarts; the 101st in a day is refused", () => {
+  const { store, clock } = mkStore();
+  let sent = 0;
+  for (let k = 0; k < 4; k++) {
+    for (let i = 0; i < REPORTS_PER_HOUR && sent < REPORTS_PER_DAY; i++) {
+      assert.equal(store.submitReport("tester-1", good()).status, 201, `report ${sent}`);
+      sent += 1;
+    }
+    clock.t += HOUR + 60_000; // a new hour
+  }
+  assert.equal(sent, REPORTS_PER_DAY);
+  const r = store.submitReport("tester-1", good());
+  assert.equal(r.status, 429);
+  assert.equal(r.body.message, WORDS.refuseLimit);
+  clock.t += 24 * HOUR; // the next day
+  assert.equal(store.submitReport("tester-1", good()).status, 201);
+});
+
+test("T14: an inbox already holding INBOX_CAP unacknowledged reports refuses the next", () => {
+  const dir = tmp();
+  mkdirSync(join(dir, "reports"), { recursive: true });
+  for (let i = 0; i < INBOX_CAP; i++) {
+    const id = `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
+    writeFileSync(
+      join(dir, "reports", `${id}.json`),
+      JSON.stringify({
+        id,
+        shortId: `R-${String(i).padStart(6, "0")}`,
+        member: "tester-9",
+        createdAt: "2026-11-01T00:00:00.000Z",
+        acked: false,
+      }),
+    );
+  }
+  const { store } = mkStore({ dir });
+  assert.equal(store.unackedCount(), INBOX_CAP);
+  const r = store.submitReport("tester-1", good());
+  assert.equal(r.status, 507);
+  assert.equal(r.body.message, WORDS.inboxFull);
+  assert.equal(reportFiles(dir).length, INBOX_CAP);
+  // acknowledging one makes room again
+  const first = readdirSync(join(dir, "reports"))
+    .sort()[0]
+    .replace(/\.json$/, "");
+  assert.equal(store.ack([first]), 1);
+  assert.equal(store.submitReport("tester-1", good()).status, 201);
+});
+
+test("T14: the 31st upload in an hour is refused, the next hour is fine", () => {
+  const { store, clock } = mkStore();
+  for (let i = 0; i < UPLOADS_PER_HOUR; i++) assert.equal(store.takeUploadSlot("tester-1"), true);
+  assert.equal(store.takeUploadSlot("tester-1"), false);
+  assert.equal(store.takeUploadSlot("tester-2"), true);
+  clock.t += HOUR + 1000;
+  assert.equal(store.takeUploadSlot("tester-1"), true);
+  assert.equal(store.uploadLimitMessage, WORDS.refuseUploadLimit);
+});
+
+test("T15: a listed client name and an outside email are stored masked, on every text field", () => {
+  const { store, dir } = mkStore({ names: () => ({ names: ["Acme Foods"], error: null }) });
+  const r = store.submitReport(
+    "tester-1",
+    good({
+      title: "Acme Foods order stuck",
+      doing: "I was editing the acme foods order",
+      happened: "Mail jo@outside-company.com about it",
+      expected: "fine for Acme Foods",
+      page: "https://acme-foods.example.com/o",
+    }),
+  );
+  assert.equal(r.status, 201);
+  const file = readdirSync(join(dir, "reports")).find((f) => f.endsWith(".json"));
+  const raw = readFileSync(join(dir, "reports", file), "utf8");
+  const saved = JSON.parse(raw);
+  assert.ok(!/acme foods/i.test(raw), "no listed name on disk");
+  assert.ok(!raw.includes("outside-company.com"), "no outside email on disk");
+  assert.match(saved.title, /a live business/);
+  assert.match(saved.happened, /a live business/);
+  assert.equal(saved.member, "tester-1");
+  assert.equal(saved.acked, false);
+  assert.equal(saved.id, file.replace(/\.json$/, ""));
+  for (const k of [
+    "id",
+    "shortId",
+    "createdAt",
+    "title",
+    "doing",
+    "happened",
+    "expected",
+    "page",
+    "signedInAs",
+    "device",
+    "severity",
+    "files",
+    "acked",
+    "member",
+  ])
+    assert.ok(Object.hasOwn(saved, k), k);
+});
+
+test("T15: an unreadable or empty names list refuses the report and stores nothing", () => {
+  for (const names of [
+    () => ({ names: [], error: "client-names.json does not parse" }),
+    () => ({ names: [], error: null }),
+    () => {
+      throw new Error("disk");
+    },
+  ]) {
+    const { store, dir } = mkStore({ names });
+    const r = store.submitReport("tester-1", good());
+    assert.equal(r.status, 503);
+    assert.equal(r.body.message, WORDS.maskDown);
+    assert.equal(reportFiles(dir).length, 0);
+  }
+});
+
+test("a report that is missing, wrong or too long is a 400 and stores nothing", () => {
+  const { store, dir } = mkStore();
+  const bad = [
+    good({ title: "" }),
+    good({ title: "   " }),
+    good({ happened: "" }),
+    good({ title: "x".repeat(141) }),
+    good({ doing: "x".repeat(SYMPTOM_MAX + 1) }),
+    good({ happened: "x".repeat(SYMPTOM_MAX + 1) }),
+    good({ expected: "x".repeat(SYMPTOM_MAX + 1) }),
+    good({ page: "x".repeat(201) }),
+    good({ signedInAs: "owner" }),
+    good({ device: "tablet" }),
+    good({ severity: "huge" }),
+    good({ files: ["a", "b", "c", "d"] }),
+    good({ files: "x" }),
+    good({ title: 5 }),
+    null,
+    "text",
+  ];
+  for (const b of bad)
+    assert.equal(store.submitReport("tester-1", b).status, 400, JSON.stringify(b)?.slice(0, 60));
+  assert.equal(reportFiles(dir).length, 0);
+  // the caps themselves are fine
+  const edge = good({
+    title: "x".repeat(140),
+    doing: "x".repeat(SYMPTOM_MAX),
+    page: "x".repeat(200),
+    doing2: "ignored",
+  });
+  assert.equal(store.submitReport("tester-1", edge).status, 201);
+});
+
+test("uploads: only a real picture is stored, with an owner record; files attach once", () => {
+  const { store, dir } = mkStore();
+  const png = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    Buffer.alloc(20, 1),
+  ]);
+  const up = store.saveUpload("tester-1", png);
+  assert.equal(up.status, 201);
+  assert.match(up.body.fileId, /^[0-9a-f]{32}$/);
+  assert.deepEqual(readdirSync(join(dir, "files")).sort(), [
+    `${up.body.fileId}.json`,
+    `${up.body.fileId}.png`,
+  ]);
+  assert.deepEqual(store.readFile(up.body.fileId).member, "tester-1");
+  assert.equal(store.readFile("../x"), null);
+  assert.equal(store.readFile("g".repeat(32)), null);
+  const bad = store.saveUpload("tester-1", Buffer.from("<html>"));
+  assert.equal(bad.status, 415);
+  assert.equal(bad.body.message, "That file isn't a PNG, JPG or WebP picture. Try another file.");
+  assert.equal(readdirSync(join(dir, "files")).length, 2, "nothing more stored");
+
+  // another tester's picture, or one that does not exist, cannot be attached
+  assert.equal(store.submitReport("tester-2", good({ files: [up.body.fileId] })).status, 400);
+  assert.equal(store.submitReport("tester-1", good({ files: ["0".repeat(32)] })).status, 400);
+  assert.equal(
+    store.submitReport("tester-1", good({ files: [up.body.fileId, up.body.fileId] })).status,
+    400,
+  );
+  const ok = store.submitReport("tester-1", good({ files: [up.body.fileId] }));
+  assert.equal(ok.status, 201);
+  // already attached to a report: not again
+  assert.equal(store.submitReport("tester-1", good({ files: [up.body.fileId] })).status, 400);
+  const saved = JSON.parse(
+    readFileSync(join(dir, "reports", readdirSync(join(dir, "reports"))[0]), "utf8"),
+  );
+  assert.deepEqual(saved.files, [{ id: up.body.fileId, type: "png" }]);
+});
+
+test("pull: unacknowledged reports in order with a cursor, ack is idempotent and atomic", () => {
+  const { store, clock, dir } = mkStore();
+  const made = [];
+  for (let i = 0; i < 3; i++) {
+    clock.t += 1000;
+    made.push(store.submitReport("tester-1", good({ title: `r${i}` })).body.shortId);
+  }
+  const all = store.listPull(null);
+  assert.deepEqual(
+    all.reports.map((r) => r.title),
+    ["r0", "r1", "r2"],
+  );
+  assert.equal(all.next, null);
+  const after = store.listPull(all.reports[0].id);
+  assert.deepEqual(
+    after.reports.map((r) => r.title),
+    ["r1", "r2"],
+  );
+  assert.equal(
+    store.ack([all.reports[0].id, "not-an-id", "00000000-0000-4000-8000-000000000000"]),
+    1,
+  );
+  assert.equal(store.ack([all.reports[0].id]), 1, "acking twice is harmless");
+  assert.deepEqual(
+    store.listPull(null).reports.map((r) => r.title),
+    ["r1", "r2"],
+  );
+  assert.equal(
+    readdirSync(join(dir, "reports")).filter((f) => !/^[0-9a-f-]{36}\.json$/.test(f)).length,
+    0,
+    "no temp files left",
+  );
+  assert.equal(store.listMine("tester-1").length, 3, "an acknowledged report is still hers");
+  assert.deepEqual(store.listMine("tester-2"), []);
+  assert.equal(made.length, 3);
+});
+
+// ── T18 folding ─────────────────────────────────────────────────────────────────────────────────
+const RID = "11111111-2222-4333-8444-555555555555";
+const snapOf = (items, extra = {}) => ({
+  items,
+  bugs: [],
+  sources: { bugs: { ok: true } },
+  ...extra,
+});
+const itemFor = (over) => ({
+  id: "I1",
+  status: "draft",
+  tags: [`intake:${RID}`],
+  related: [],
+  ...over,
+});
+
+test("T18 fold: received, accepted, fixed, not a bug", () => {
+  assert.equal(foldStatus(RID, snapOf([])).key, "received", "no item yet");
+  assert.equal(foldStatus(RID, null).key, "received", "no snapshot yet");
+  assert.equal(foldStatus(RID, snapOf([itemFor()])).key, "received", "a draft still open");
+  assert.equal(foldStatus(RID, snapOf([{ ...itemFor(), tags: ["intake:other"] }])).key, "received");
+  const promoted = itemFor({
+    status: "dropped",
+    tags: [`intake:${RID}`, "promoted"],
+    related: ["B1500"],
+  });
+  const open = snapOf([promoted], { bugs: [{ id: "B1500", fix: { state: "none" } }] });
+  assert.equal(foldStatus(RID, open).key, "accepted");
+  const deployed = snapOf([promoted], { bugs: [{ id: "B1500", fix: { state: "deployed" } }] });
+  assert.equal(foldStatus(RID, deployed).key, "fixed");
+  assert.equal(
+    foldStatus(RID, snapOf([promoted])).key,
+    "fixed",
+    "no longer in the open list of a healthy registry",
+  );
+  assert.equal(
+    foldStatus(RID, snapOf([promoted], { sources: { bugs: { ok: false } } })).key,
+    "accepted",
+    "an unreadable registry never claims a fix",
+  );
+  assert.equal(
+    foldStatus(
+      RID,
+      snapOf([promoted], { bugsFixedByNote: [{ id: "B1500" }], sources: { bugs: { ok: false } } }),
+    ).key,
+    "fixed",
+  );
+  const rejected = itemFor({
+    status: "dropped",
+    tags: [`intake:${RID}`, "rejected"],
+    rejectReason: "Works as designed.",
+  });
+  const r = foldStatus(RID, snapOf([rejected]));
+  assert.equal(r.key, "rejected");
+  assert.equal(r.reason, "Works as designed.");
+  assert.equal(foldStatus(RID, snapOf([{ ...rejected, rejectReason: undefined }])).reason, null);
+  assert.equal(
+    foldStatus(RID, snapOf([itemFor({ status: "dropped" })])).key,
+    "received",
+    "closed with neither tag",
+  );
+  const labels = ["received", "accepted", "fixed", "rejected"].map(
+    (k) =>
+      foldStatus(
+        RID,
+        k === "received"
+          ? snapOf([])
+          : k === "accepted"
+            ? open
+            : k === "fixed"
+              ? deployed
+              : snapOf([rejected]),
+      ).label,
+  );
+  assert.deepEqual(labels, ["Received", "Accepted", "Fixed, please try again", "Not a bug"]);
+});
+
+// ── the words on the rendered pages (SA-C sections 1 to 5) ───────────────────────────────────────
+const inOrder = (html, parts) => {
+  let at = -1;
+  for (const p of parts) {
+    const i = html.indexOf(p, at + 1);
+    assert.ok(i > at, `"${p}" is on the page after the previous label`);
+    at = i;
+  }
+};
+
+test("words 1: the sign-in page", () => {
+  const html = decode(renderLoginPage({}));
+  for (const w of ["Tester sign-in", "Name", "Password", "Sign in"]) assert.ok(html.includes(w), w);
+  assert.ok(!html.includes("That name and password don't match"));
+  assert.ok(
+    decode(renderLoginPage({ error: 1 })).includes(
+      "That name and password don't match. Try again.",
+    ),
+  );
+  assert.ok(
+    decode(renderLoginPage({ error: 2 })).includes(
+      "Too many tries. Wait 15 minutes, then try again.",
+    ),
+  );
+  assert.ok(html.includes('action="/report/login"'));
+  assert.ok(html.includes('rel="stylesheet" href="/report.css"'));
+  assert.ok(
+    !/<script[^>]*>[^<]/.test(html) && !/\son\w+=/.test(html) && !/\sstyle=/.test(html),
+    "no inline script, handler or style",
+  );
+});
+
+test("words 2 to 4: the report form, in order, with every refusal line on the page", () => {
+  const html = decode(renderReportPage({ member: "tester-1" }));
+  inOrder(html, [
+    "Report a problem",
+    "Tell us what went wrong. A screenshot helps.",
+    "Short title",
+    "What were you doing?",
+    "What happened?",
+    "What did you expect to happen?",
+    "Page address",
+    "Signed in as",
+    "On a",
+    "How bad is it?",
+    "Add a screenshot",
+    "Send report",
+  ]);
+  for (const w of [
+    "Paste the address from the browser bar",
+    "Admin",
+    "Staff",
+    "Driver",
+    "Buyer",
+    "Computer",
+    "Phone",
+    "It stops me",
+    "It's in my way",
+    "It's small",
+    "up to 3",
+    "PNG, JPG or WebP, up to 5 MB each.",
+    "Thanks. Your report is in: ",
+    ". You can follow it under ",
+    "My reports",
+    "Sign out",
+    "That file isn't a PNG, JPG or WebP picture. Try another file.",
+    "That picture is over 5 MB. Try a smaller one.",
+    WORDS.refuseLimit,
+    WORDS.refuseUploadLimit,
+    WORDS.inboxFull,
+    WORDS.maskDown,
+    "Your session ended. Sign in again; what you typed is kept on this page.",
+  ])
+    assert.ok(html.includes(w), w);
+  assert.match(html, /maxlength="140"/);
+  assert.match(html, /maxlength="200"/);
+  assert.equal((html.match(/maxlength="1000"/g) ?? []).length, 3);
+  assert.ok(html.includes('src="/report.js"'));
+  assert.ok(
+    !/<script[^>]*>[^<]/.test(html) && !/\son\w+=/.test(html) && !/\sstyle=/.test(html),
+    "no inline script, handler or style",
+  );
+  assert.ok(/name="viewport"/.test(html));
+});
+
+test("words 5: My reports rows, the four statuses, the empty state, escaping", () => {
+  const empty = decode(renderMinePage({ member: "tester-1", rows: [] }));
+  for (const w of ["My reports", "You haven't sent any reports yet.", "Sign out"])
+    assert.ok(empty.includes(w), w);
+  const row = (key, label, text, reason = null) => ({
+    shortId: "R-AB12CD",
+    title: 'Order <b>stuck</b> & "slow"',
+    createdAt: "2026-11-28T09:30:00.000Z",
+    status: { key, label, text, reason },
+  });
+  const raw = renderMinePage({
+    member: "tester-1",
+    rows: [
+      row("received", "Received", "We have it and will look at it."),
+      row("accepted", "Accepted", "Thanks, it's a real problem and it's on our list."),
+      row("fixed", "Fixed, please try again", "We think this is fixed. Please try it again."),
+      row("rejected", "Not a bug", null, "It <i>works</i> as designed."),
+    ],
+  });
+  assert.ok(!raw.includes("<b>stuck</b>") && !raw.includes("<i>works</i>"), "user text is escaped");
+  const html = decode(raw);
+  for (const w of [
+    'R-AB12CD · Order <b>stuck</b> & "slow" · 2026-11-28',
+    "Received",
+    "We have it and will look at it.",
+    "Accepted",
+    "Thanks, it's a real problem and it's on our list.",
+    "Fixed, please try again",
+    "We think this is fixed. Please try it again.",
+    "Not a bug",
+    "It <i>works</i> as designed.",
+  ])
+    assert.ok(html.includes(w), w);
+  assert.ok(!html.includes("You haven't sent any reports yet."));
+  assert.ok(html.includes('src="/report.js"'));
+});
+
+// ── T16: the online service never writes git ────────────────────────────────────────────────────
+test("T16: the intake code has no process, exec, git or write-guard hooks at all", () => {
+  const FORBIDDEN =
+    /\b(?:child_process|exec|execSync|execFile|spawn|spawnSync|fork|simpleGit|readOnlyExec)\b|\bgit\b/;
+  const intake = readFileSync(join(HERE, "..", "lib", "intake.mjs"), "utf8");
+  assert.ok(!FORBIDDEN.test(intake), `lib/intake.mjs: ${FORBIDDEN.exec(intake)?.[0]}`);
+  // the new server code is fenced by markers
+  const server = readFileSync(join(HERE, "..", "server.mjs"), "utf8");
+  const blocks = [
+    ...server.matchAll(/\/\/ tester intake \(begin\)([\s\S]*?)\/\/ tester intake \(end\)/g),
+  ].map((m) => m[1]);
+  assert.ok(blocks.length >= 2, "the router and main() wiring are fenced");
+  for (const b of blocks)
+    assert.ok(!FORBIDDEN.test(b), `server.mjs wiring: ${FORBIDDEN.exec(b)?.[0]}`);
+});

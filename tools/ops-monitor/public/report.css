@@ -1,0 +1,249 @@
+/* The tester report form (sign-in, report, My reports). Standalone: the tester never loads the board's stylesheet. */
+:root {
+  --bg: #f4f5f7;
+  --surface: #ffffff;
+  --surface-2: #eef0f3;
+  --line: #d9dde3;
+  --text: #1b2330;
+  --muted: #5d6877;
+  --accent: #2456d6;
+  --accent-text: #ffffff;
+  --ok: #17794a;
+  --ok-soft: #dff3e8;
+  --err: #b3261e;
+  --err-soft: #fbe3e1;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f141b;
+    --surface: #171e28;
+    --surface-2: #1f2835;
+    --line: #2b3646;
+    --text: #e4e9f0;
+    --muted: #93a0b2;
+    --accent: #7ba2ff;
+    --accent-text: #0b1226;
+    --ok: #55d08d;
+    --ok-soft: #14301f;
+    --err: #ff8a80;
+    --err-soft: #3d1b19;
+  }
+}
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+html {
+  -webkit-text-size-adjust: 100%;
+}
+body.rp-page {
+  margin: 0;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 16px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 16px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.rp-card {
+  width: 100%;
+  max-width: 560px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 24px 20px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+.rp-title {
+  margin: 0;
+  font-size: 24px;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  font-weight: 700;
+}
+.rp-lede {
+  margin: -6px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+.rp-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.rp-inline {
+  margin: 0;
+}
+.rp-link,
+.rp-linkbutton {
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--accent);
+  background: none;
+  border: 0;
+  padding: 10px 0;
+  cursor: pointer;
+  text-decoration: none;
+}
+.rp-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.rp-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.rp-label {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+.rp-muted {
+  font-weight: 400;
+  color: var(--muted);
+}
+.rp-input,
+.rp-file {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  font: inherit;
+  font-size: 16px; /* 16px stops phones zooming into the field */
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.rp-area {
+  resize: vertical;
+  min-height: 96px;
+}
+.rp-count,
+.rp-help {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.rp-set {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.rp-set legend {
+  padding: 0;
+  margin-bottom: 6px;
+}
+.rp-choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.rp-choice input {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  flex: none;
+}
+.rp-picked {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  color: var(--muted);
+}
+.rp-button {
+  min-height: 48px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--accent);
+  color: var(--accent-text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.rp-button[disabled] {
+  opacity: 0.55;
+  cursor: default;
+}
+.rp-error,
+.rp-ok {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 14px;
+}
+.rp-error {
+  color: var(--err);
+  background: var(--err-soft);
+}
+.rp-ok {
+  color: var(--ok);
+  background: var(--ok-soft);
+}
+.rp-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.rp-row {
+  padding: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.rp-head {
+  margin: 0 0 4px;
+  font-weight: 600;
+}
+.rp-status {
+  margin: 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+.rp-status strong {
+  color: var(--text);
+}
+.rp-empty {
+  margin: 0;
+  color: var(--muted);
+}
+@media (max-width: 420px) {
+  body.rp-page {
+    padding: 8px;
+  }
+  .rp-card {
+    padding: 18px 14px;
+    border-radius: 12px;
+  }
+}

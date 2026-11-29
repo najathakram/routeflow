@@ -62,19 +62,33 @@ export function signSession(payload, secret) {
   return `${body}.${mac(body, secret).toString("base64url")}`;
 }
 
-/** True only for a correctly signed, unexpired token. Never throws. */
-export function verifySession(token, secret, now = Date.now()) {
+/**
+ * The payload of a correctly signed, unexpired token, else null. Never throws. `scope` names the
+ * kind of session wanted: undefined = a board session (its payload carries no `scope`), a string
+ * = exactly that scope. A token of one kind never opens the other kind's paths.
+ */
+export function sessionPayload(token, secret, now = Date.now(), scope = undefined) {
   try {
-    if (typeof token !== "string" || typeof secret !== "string" || secret === "") return false;
+    if (typeof token !== "string" || typeof secret !== "string" || secret === "") return null;
     const parts = token.split(".");
-    if (parts.length !== 2 || !parts[0] || !parts[1]) return false;
+    if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
     const given = Buffer.from(parts[1], "base64url");
-    if (!safeEqual(given, mac(parts[0], secret))) return false;
+    if (!safeEqual(given, mac(parts[0], secret))) return null;
     const payload = JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8"));
-    return typeof payload?.exp === "number" && Number.isFinite(payload.exp) && now < payload.exp;
+    if (!payload || typeof payload !== "object") return null;
+    if (!(typeof payload.exp === "number" && Number.isFinite(payload.exp) && now < payload.exp))
+      return null;
+    if (scope === undefined ? Object.hasOwn(payload, "scope") : payload.scope !== scope)
+      return null;
+    return payload;
   } catch {
-    return false;
+    return null;
   }
+}
+
+/** True only for a correctly signed, unexpired BOARD token (no `scope`). Never throws. */
+export function verifySession(token, secret, now = Date.now()) {
+  return sessionPayload(token, secret, now) !== null;
 }
 
 export function parseCookies(header) {
@@ -102,6 +116,20 @@ export function sessionCookie(token, { secure = false } = {}) {
 
 export function clearCookie({ secure = false } = {}) {
   const base = `${COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`;
+  return secure ? `${base}; Secure` : base;
+}
+
+/** The tester form's own session cookie: its own name, and only the form's paths see it. */
+export const TESTER_COOKIE_NAME = "ops_tester";
+const TESTER_COOKIE_PATH = "/report";
+
+export function testerCookie(token, { secure = false } = {}) {
+  const base = `${TESTER_COOKIE_NAME}=${token}; HttpOnly; SameSite=Lax; Path=${TESTER_COOKIE_PATH}; Max-Age=${SESSION_MAX_AGE_S}`;
+  return secure ? `${base}; Secure` : base;
+}
+
+export function clearTesterCookie({ secure = false } = {}) {
+  const base = `${TESTER_COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=${TESTER_COOKIE_PATH}; Max-Age=0`;
   return secure ? `${base}; Secure` : base;
 }
 
