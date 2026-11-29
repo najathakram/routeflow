@@ -11,6 +11,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { findPlanDefinition } from "./plan-catalog.constants";
 import { ensurePlanProduct } from "./stripe-product";
 import { PlanCatalogService } from "./plan-catalog.service";
+import { isLinkPending } from "./link-pending";
 import { markNeedsReconcile } from "./needs-reconcile";
 import { PLAN_CHANGE_BILLING_FAILED, type PlanChangeAudience } from "./plan-change-stripe";
 import { resolvePlanPrice } from "./plan-price";
@@ -245,6 +246,9 @@ export class ScheduledPriceChangeService {
     // A re-scheduled downgrade will push its own target; nothing without a Stripe subscription or Stripe.
     if (!sub?.stripeSubId || !sub.planKey || !this.stripe.isConfigured) return;
     if (opts.mustBeCleared && sub.downgradeToPlanKey) return;
+    // W-1523 (SA-1332 follow-up): a link-pending subscription's terms belong to its checkout; the base item is left
+    // alone (the upgrade and the admin plan change refuse before reaching here; resume and cancel skip quietly).
+    if (await isLinkPending(this.prisma, tenantId, sub.stripeSubId)) return;
     const version = await this.catalog.getVersionForTenant(sub.planVersionId);
     const keptDef = findPlanDefinition(version.definitions, sub.planKey);
     // The same resolution as apply(): a grandfathered pin that predates the target prices it from the published
@@ -358,6 +362,10 @@ export class ScheduledPriceChangeService {
     // NEVER after the period end: by then Stripe has cut (or is cutting) the renewal invoice.
     if (sub.downgradeEffectiveAt.getTime() <= now.getTime()) return noop("period_ended");
     if (!this.stripe.isConfigured) return noop("stripe_not_configured");
+    // W-1523 (SA-1332 follow-up): a link-pending subscription's terms belong to its checkout. The pre-renewal push is
+    // skipped before any Stripe read and retried by the next hourly sweep, as the guarded price push does.
+    if (await isLinkPending(this.prisma, tenantId, sub.stripeSubId))
+      return noop("subscription_link_pending");
 
     const target = sub.downgradeToPlanKey;
     const fromVersion = await this.catalog.getVersionForTenant(sub.planVersionId);

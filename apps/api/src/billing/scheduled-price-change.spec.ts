@@ -37,6 +37,7 @@ import {
   SCHEDULED_PRICE_LEAD_MS,
 } from "./scheduled-price-change";
 import { fakeStripeSubscription } from "../testing/fake-stripe-subscription";
+import { STRIPE_CHECKOUT_LINKED_ACTION } from "./config-snapshot-audit.constants";
 
 const HOUR = 60 * 60 * 1000;
 const NOW = new Date("2026-10-28T12:00:00.000Z");
@@ -115,6 +116,8 @@ function make(
       ),
     },
     tenantAddon: { findMany: jest.fn().mockResolvedValue([]) },
+    // W-1523: the link-pending read (isLinkPending). No marker by default: the link is not pending.
+    auditLog: { findFirst: jest.fn(async () => null) },
   };
   const stripe = fakeStripeSubscription(items);
   const catalog: any = {
@@ -128,6 +131,51 @@ function make(
 beforeEach(() => {
   mockLockQueues.clear();
   mockWithAdvisoryLock.mockClear();
+});
+
+/**
+ * W-1523 (SA-1332 follow-up): the subscription is link-pending: a LINKED marker, with no UNLINKED or APPLIED after it.
+ * `isLinkPending` is read for real; only its audit rows are faked. `pendingLink(prisma, false)` ends the link.
+ */
+function pendingLink(prisma: any, pending = true) {
+  prisma.auditLog.findFirst.mockImplementation(async ({ where }: any) =>
+    pending && where?.action === STRIPE_CHECKOUT_LINKED_ACTION
+      ? { meta: { sessionId: "cs_pending" }, createdAt: new Date("2026-11-01T00:00:00Z") }
+      : null,
+  );
+}
+
+describe("W-1523: the scheduled price writers skip a link-pending subscription", () => {
+  it("apply: while the link is pending, the pre-renewal push is skipped with subscription_link_pending, before any Stripe read [the base item rewritten]", async () => {
+    const { svc, stripe, prisma } = make();
+    pendingLink(prisma);
+    const out = await svc.apply("t1", NOW);
+    expect(out).toEqual({ applied: false, reason: "subscription_link_pending" });
+    expect(stripe.updateSubscription).not.toHaveBeenCalled();
+    expect(stripe.getSubscription).not.toHaveBeenCalled();
+    expect(stripe.amountOf("si_base")).toBe(34900);
+  });
+
+  it("apply: the skip is retried: once the link ends, the next run pushes the scheduled price", async () => {
+    const { svc, stripe, prisma } = make();
+    pendingLink(prisma);
+    await svc.apply("t1", NOW);
+    pendingLink(prisma, false);
+    const out = await svc.apply("t1", NOW);
+    expect(out).toMatchObject({ applied: true, amountCents: 5900 });
+    expect(stripe.updateSubscription).toHaveBeenCalledTimes(1);
+  });
+
+  it("restoreAfterScheduleCleared: while the link is pending, the base item is not put back [rewritten to the kept price]", async () => {
+    const { svc, stripe, prisma } = make(
+      [row({ downgradeToPlanKey: null, downgradeEffectiveAt: null })],
+      [baseItem({ unit_amount: 5900 })],
+    );
+    pendingLink(prisma);
+    await svc.restoreAfterScheduleCleared("t1", "STARTER");
+    expect(stripe.updateSubscription).not.toHaveBeenCalled();
+    expect(stripe.amountOf("si_base")).toBe(5900);
+  });
 });
 
 describe("applyScheduledPriceChange (ScheduledPriceChangeService.apply)", () => {
@@ -318,7 +366,7 @@ describe("restoreAfterScheduleCleared (Keep current plan after the lower price w
     const error = jest.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
     const warn = jest.spyOn(Logger.prototype, "warn").mockImplementation(() => undefined);
     const { svc, stripe, prisma } = make([kept()], [baseItem({ unit_amount: 5900 })], "TEST");
-    prisma.auditLog = { create: jest.fn().mockResolvedValue({}) };
+    prisma.auditLog = { ...prisma.auditLog, create: jest.fn().mockResolvedValue({}) };
     await expect(svc.restoreAfterScheduleCleared("t1", "STARTER")).resolves.toBeUndefined();
     expect(stripe.updateSubscription).not.toHaveBeenCalled();
     expect(error.mock.calls.map((c) => String(c[0])).join("\n")).not.toContain("needs_reconcile");
