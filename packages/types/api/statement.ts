@@ -10,6 +10,17 @@
 
 import type { ToCollectState } from "./enums";
 
+/** W-1467: the staff statement's "due soon" figure (server-derived; clients never sum it). */
+export interface StatementDueSoon {
+  /** open, issued invoices that still owe, are not overdue, and fall due from the tenant's today through today + windowDays */
+  count: number;
+  /** Σ their balance due, rounded to the cent */
+  balance: number;
+  /** the earliest of their due days, "YYYY-MM-DD" (a calendar day: format it with a calendar-date formatter); null when count is 0 */
+  nextDueDate: string | null;
+  windowDays: number;
+}
+
 /** One invoice that still owes. Oldest first. Overpaid, exactly-paid, void and written-off invoices are not rows; a draft is a row only on a delivered or refused order. */
 export interface AccountStatementInvoice {
   id: string;
