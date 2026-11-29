@@ -7,7 +7,6 @@ import { findPlanDefinition, normalizePlanKey } from "./plan-catalog.constants";
 import { toCents } from "@routeflow/pricing";
 import type { ProposedOverride } from "./price-override";
 import {
-  PLAN_MONTHLY_PRICE_NOT_SET_MESSAGE,
   PLAN_PRICE_INVALID_MESSAGE,
   PLAN_PRICE_NOT_SET_MESSAGE,
   resolvePlanPrice,
@@ -142,15 +141,15 @@ export class PlatformPricingService {
     if (!resolved.ok) {
       // W-1341: the business reads plain words; the tenant id, plan key and reason stay in the log, where an
       // operator sets the missing custom fee (monthly too, when only an annual fee is set).
+      const detail =
+        resolved.reason === "annual_override_without_monthly"
+          ? "monthly missing, yearly set"
+          : "no catalog price and no custom fee";
       this.logger.warn(
-        `No price is resolvable for tenant ${tenantId} on plan ${planKey} (${resolved.reason}): ` +
+        `No price is resolvable for tenant ${tenantId} on plan ${planKey} (${resolved.reason}: ${detail}): ` +
           `no catalog price (custom/Enterprise) — set a custom monthly fee first.`,
       );
-      throw new BadRequestException(
-        resolved.reason === "annual_override_without_monthly"
-          ? PLAN_MONTHLY_PRICE_NOT_SET_MESSAGE
-          : PLAN_PRICE_NOT_SET_MESSAGE,
-      );
+      throw new BadRequestException(PLAN_PRICE_NOT_SET_MESSAGE);
     }
     return {
       planKey,

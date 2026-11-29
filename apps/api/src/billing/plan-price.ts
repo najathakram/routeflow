@@ -18,14 +18,12 @@ export const PLAN_PRICE_INVALID_MESSAGE =
   "This plan's price is not a valid number, so nothing was changed. Correct the monthly or annual fee, then try again.";
 
 /**
- * Customer-facing copy for a custom plan the resolver cannot price (W-1341, P-45). A business reads plain
- * words and never its own tenant id or a raw plan key; the operator detail (tenant, plan key, reason)
+ * Customer-facing copy for a custom plan the resolver cannot price (W-1341, P-45). One sentence for both refusals (no price, or a yearly price with no monthly one; SA-C words check). A
+ * business reads plain words and never its own tenant id or a raw plan key; the operator detail (tenant, plan key, reason)
  * goes to the server log.
  */
 export const PLAN_PRICE_NOT_SET_MESSAGE =
-  "The price for your plan has not been set up yet, so checkout cannot start. Contact us and we will finish setting it up.";
-export const PLAN_MONTHLY_PRICE_NOT_SET_MESSAGE =
-  "Your plan has a yearly price, but its monthly price has not been set up yet, so checkout cannot start. Contact us and we will finish setting it up.";
+  "Your plan's price isn't set up yet, so checkout can't start. Contact us and we'll finish setting it up.";
 
 export type PlanPriceSource = "override" | "catalog";
 

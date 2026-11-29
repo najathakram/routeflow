@@ -18,6 +18,10 @@ import { StripeService } from "./stripe.service";
 const TENANT_ID = "tenant-acme-7f3a9c21";
 const PLAN_KEY = "ENTERPRISE";
 
+/** SA-C words check: byte for byte, the sentence a business reads for either refusal. */
+const PINNED_SENTENCE =
+  "Your plan's price isn't set up yet, so checkout can't start. Contact us and we'll finish setting it up.";
+
 function customPlanTenant(overrideAnnual: number | null) {
   return {
     id: TENANT_ID,
@@ -93,18 +97,12 @@ describe("PlatformPricingService: an unpriceable custom plan refuses in plain wo
   it.each([
     ["no catalog price and no custom fee", null],
     ["only an annual custom fee (no monthly fee)", 1200],
-  ])("%s: the text is plain words that tell the business what to do", async (_n, annual) => {
-    const message = (await refusalOf(annual)).message;
-    expect(message).not.toMatch(/catalog|custom\/Enterprise|set a custom/i);
-    expect(message).toMatch(/not been set up/i);
-    expect(message).toMatch(/contact us/i);
+  ])("%s: the business reads the one pinned sentence (SA-C words)", async (_n, annual) => {
+    expect((await refusalOf(annual)).message).toBe(PINNED_SENTENCE);
   });
 
-  it("the two refusals read differently (a missing monthly price is not a missing price)", async () => {
-    const none = (await refusalOf(null)).message;
-    const annualOnly = (await refusalOf(1200)).message;
-    expect(annualOnly).not.toEqual(none);
-    expect(annualOnly).toMatch(/monthly/i);
+  it("both refusals return that one sentence and nothing else", async () => {
+    expect((await refusalOf(1200)).message).toBe((await refusalOf(null)).message);
   });
 
   it.each([
@@ -116,5 +114,11 @@ describe("PlatformPricingService: an unpriceable custom plan refuses in plain wo
     expect(logged).toContain(TENANT_ID);
     expect(logged).toContain(PLAN_KEY);
     expect(logged).toContain(reason);
+  });
+
+  it("the log names which price is missing when only the yearly price is set", async () => {
+    await refusalOf(1200);
+    const logged = warn.mock.calls.map((c) => String(c[0])).join("\n");
+    expect(logged).toContain("monthly missing, yearly set");
   });
 });
