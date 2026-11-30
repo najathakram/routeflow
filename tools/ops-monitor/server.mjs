@@ -37,7 +37,7 @@ import {
 } from "./lib/mask.mjs";
 import { verifyGithubSignature } from "./lib/webhooks.mjs";
 import { withMergedDeploys } from "./lib/collector.mjs";
-import { buildFreshness, readFreshnessInputs } from "./lib/freshness.mjs";
+import { buildFreshness, freshnessAlarms, readFreshnessInputs } from "./lib/freshness.mjs";
 import { createIntake, parseTesters, routeScope } from "./lib/intake.mjs";
 import { isStrongSecret } from "./lib/cloud.mjs";
 
@@ -780,6 +780,7 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
           now,
           ...(opts.cloud
             ? {
+                machineName: "cloud",
                 home: "/nonexistent-cloud-home",
                 statfs: () => {
                   throw new Error("cloud");
@@ -788,6 +789,8 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
             : {}),
         }),
       });
+      // A stale freshness row is also an alarm, not only a red pill on its own panel (R-431).
+      snap.alarms = [...(snap.alarms ?? []), ...freshnessAlarms(snap.freshness)];
       if (refused) {
         snap.alarms = [
           ...snap.alarms,

@@ -9,6 +9,7 @@ import { join } from "node:path";
 import {
   FRESHNESS_ROWS,
   buildFreshness,
+  freshnessAlarms,
   readFleetFile,
   readFreshnessInputs,
   stampOf,
@@ -243,4 +244,203 @@ test("readFreshnessInputs on a machine with none of the folders: every row not m
   });
   const rows = buildFreshness({ now: NOW, inputs });
   for (const r of rows) assert.equal(r.state, "not-measured", r.id);
+});
+
+// ---- R-431 fix round: L4's literal record shapes (scripts/fleet/jobs.mjs, launcher.mjs, probe.mjs @33aa007c09) ----
+
+test("R-431 a: a heartbeat with ok:false, overall RED and a fresh at reads stale, citing the light", () => {
+  const rows = byId(
+    buildFreshness({
+      now: NOW,
+      inputs: {
+        fleet: {
+          "scheduler-heartbeat": {
+            at: ago(MIN),
+            ok: false,
+            overall: "RED",
+            checkout: "C:/x",
+            head: "abc",
+          },
+        },
+      },
+    }),
+  );
+  assert.equal(rows["scheduler-heartbeat"].state, "stale");
+  assert.match(rows["scheduler-heartbeat"].detail, /not ok/);
+  assert.match(rows["scheduler-heartbeat"].detail, /RED/);
+});
+
+test("R-431 b: the launcher failed after a good run (at = last good, failedAt, reason) reads stale now", () => {
+  const rows = byId(
+    buildFreshness({
+      now: NOW,
+      inputs: {
+        fleet: {
+          "scheduler-heartbeat": {
+            at: ago(2 * MIN),
+            failedAt: ago(0),
+            ok: false,
+            overall: "RED",
+            reason: "jobs.mjs missing at C:/x",
+            checkout: "C:/x",
+          },
+        },
+      },
+    }),
+  );
+  assert.equal(rows["scheduler-heartbeat"].state, "stale");
+  assert.match(rows["scheduler-heartbeat"].detail, /jobs\.mjs missing/);
+  assert.match(rows["scheduler-heartbeat"].detail, /failed at/);
+});
+
+test("R-431 c: at:null is 'never ran' and reads stale, never the file mtime", () => {
+  const dir = mkdtempSync(join(tmpdir(), "l5b-hb-"));
+  writeFileSync(
+    join(dir, "scheduler-heartbeat.json"),
+    JSON.stringify({
+      at: null,
+      failedAt: ago(0),
+      ok: false,
+      overall: "RED",
+      reason: "jobs.mjs missing at (no checkout given)",
+      checkout: null,
+    }),
+  );
+  const rec = readFleetFile(dir, "scheduler-heartbeat");
+  assert.equal(rec.at, null, "a null at stays null: no mtime fallback");
+  const rows = byId(
+    buildFreshness({ now: NOW, inputs: { fleet: { "scheduler-heartbeat": rec } } }),
+  );
+  assert.equal(rows["scheduler-heartbeat"].state, "stale");
+  assert.match(rows["scheduler-heartbeat"].detail, /never ran/);
+  // Even a record with at:null and no ok field is never green.
+  const bare = byId(
+    buildFreshness({ now: NOW, inputs: { fleet: { "merge-desk": { at: null } } } }),
+  );
+  assert.equal(bare["merge-desk"].state, "stale");
+});
+
+test("jobs: a row per jobs/<id>.json; red on ok:false or past twice the interval; unknown interval judges ok only", () => {
+  const rows = byId(
+    buildFreshness({
+      now: NOW,
+      inputs: {
+        jobs: [
+          { id: "runner-refresh", finishedAt: ago(4 * MIN), ok: true, everyMinutes: 5, tail: "ok" },
+          { id: "desk-dry-run", finishedAt: ago(25 * MIN), ok: true, everyMinutes: 10, tail: "ok" },
+          {
+            id: "watchdog-alive",
+            finishedAt: ago(MIN),
+            ok: false,
+            exitCode: 1,
+            everyMinutes: 5,
+            tail: "no lock",
+          },
+          { id: "mystery", finishedAt: ago(3 * HOUR), ok: true, everyMinutes: null, tail: "" },
+          { id: "never-run", missing: true, everyMinutes: 30 },
+        ],
+      },
+    }),
+  );
+  assert.equal(rows["job-runner-refresh"].state, "ok");
+  assert.equal(rows["job-runner-refresh"].limitMs, 10 * MIN);
+  assert.equal(rows["job-desk-dry-run"].state, "stale");
+  assert.match(rows["job-desk-dry-run"].detail, /twice its 10 min interval/);
+  assert.equal(rows["job-watchdog-alive"].state, "stale");
+  assert.match(rows["job-watchdog-alive"].detail, /exit 1/);
+  assert.match(rows["job-watchdog-alive"].detail, /no lock/);
+  assert.equal(rows["job-mystery"].state, "ok");
+  assert.match(rows["job-mystery"].detail, /interval unknown/);
+  assert.equal(rows["job-never-run"].state, "not-measured");
+});
+
+test("freshnessAlarms: one warn alarm per stale row, none for ok or not measured", () => {
+  const rows = buildFreshness({
+    now: NOW,
+    inputs: {
+      heavySlot: { tickets: [] },
+      fleet: {
+        "scheduler-heartbeat": { at: ago(MIN), ok: false, overall: "RED" },
+        "merge-desk": { at: ago(MIN) },
+      },
+    },
+  });
+  const alarms = freshnessAlarms(rows);
+  assert.deepEqual(
+    alarms.map((a) => a.id),
+    ["freshness-stale:scheduler-heartbeat"],
+  );
+  const a = alarms[0];
+  assert.equal(a.kind, "freshness-stale");
+  assert.equal(a.severity, "warn");
+  assert.match(a.message, /^Scheduler heartbeat: /);
+  for (const k of ["suggest", "item", "lane", "pr", "branch", "source"])
+    assert.equal(a[k], null, k);
+});
+
+test("readFreshnessInputs: jobs from fleet/jobs with intervals from the repo's jobs.json; own disk file not doubled", () => {
+  const home = mkdtempSync(join(tmpdir(), "l5b-home2-"));
+  const fleet = join(home, ".routeflow", "fleet");
+  mkdirSync(join(fleet, "jobs"), { recursive: true });
+  writeFileSync(
+    join(fleet, "jobs", "runner-refresh.json"),
+    JSON.stringify({
+      id: "runner-refresh",
+      at: ago(MIN),
+      startedAt: ago(2 * MIN),
+      finishedAt: ago(MIN),
+      exitCode: 0,
+      ok: true,
+      timedOut: false,
+      tail: "ok",
+    }),
+  );
+  writeFileSync(join(fleet, "jobs", "runner-refresh.running"), "{}");
+  writeFileSync(
+    join(fleet, "disk-laptop.json"),
+    JSON.stringify({ machine: "laptop", freeGb: 3, at: ago(MIN) }),
+  );
+  writeFileSync(
+    join(fleet, "disk-pc.json"),
+    JSON.stringify({ machine: "pc", freeGb: 40, at: ago(MIN) }),
+  );
+  const repo = mkdtempSync(join(tmpdir(), "l5b-repo2-"));
+  mkdirSync(join(repo, "scripts", "fleet"), { recursive: true });
+  writeFileSync(
+    join(repo, "scripts", "fleet", "jobs.json"),
+    JSON.stringify({
+      version: 1,
+      jobs: [
+        { id: "runner-refresh", everyMinutes: 5, machine: "any" },
+        { id: "desk-dry-run", everyMinutes: 10, machine: "win32" },
+        { id: "mac-only", everyMinutes: 10, machine: "darwin" },
+      ],
+    }),
+  );
+  writeFileSync(
+    join(repo, "scripts", "fleet", "config.json"),
+    JSON.stringify({ machine: { hosts: { HOSTX: "laptop" }, default: "pc" } }),
+  );
+  const inputs = readFreshnessInputs({
+    env: {},
+    home,
+    repoDir: repo,
+    specsDir: null,
+    machine: "ops-machine-id",
+    hostname: "HOSTX",
+    platform: "win32",
+    statfs: () => ({ bavail: 5n * 1024n * 1024n, bsize: 4096n }),
+    now: NOW,
+  });
+  const jobs = Object.fromEntries(inputs.jobs.map((j) => [j.id, j]));
+  assert.equal(jobs["runner-refresh"].everyMinutes, 5);
+  assert.equal(jobs["runner-refresh"].ok, true);
+  assert.equal(jobs["desk-dry-run"].missing, true, "a job for this platform with no record yet");
+  assert.equal(jobs["mac-only"], undefined, "a job for another platform is not listed");
+  const disks = inputs.disks.map((d) => `${d.machine}${d.local ? "*" : ""}`).sort();
+  assert.deepEqual(
+    disks,
+    ["laptop*", "pc"],
+    "the local disk is named by L4's rule and its own file is skipped",
+  );
 });

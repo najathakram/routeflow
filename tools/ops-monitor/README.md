@@ -128,7 +128,11 @@ One row per routine: its age, its limit, and a state of ok, stale or **not measu
 | Free disk (other machines) | `fleet/disk-<machine>.json` `{ machine, freeGb, at }`                                     | under 10 GB, or older than 30 min    |
 | Public-window deadline     | specs `ops/visibility-window.json` `{ openedAt, deadline }` + repo visibility             | stale past the deadline while PUBLIC |
 
-A fleet record is one JSON object. Its time is the first of `at`, `ts`, `updatedAt`, `endedAt`, `generatedAt`, else the file's mtime. `RF_HEAVY_SLOT_DIR` and `RF_FLEET_DIR` override the two folders.
+A fleet record is one JSON object. Its time is the first of `at`, `ts`, `updatedAt`, `endedAt`, `generatedAt`. Only a record with none of those keys falls back to the file's mtime. A key that is present but null means **never ran** and reads stale (the launcher writes `at: null` when it has never had a good run). `ok: false` or `overall: "RED"` reads stale too, citing `reason` and `failedAt`.
+
+**Jobs:** one row per `~/.routeflow/fleet/jobs/<id>.json` (`{ id, finishedAt, ok, exitCode, tail }`). It is stale on `ok: false`, or when older than twice the job's `everyMinutes` in `scripts/fleet/jobs.json`. A job listed there for this platform with no record yet reads not measured.
+
+Every stale row also adds a `freshness-stale` warn alarm to the snapshot. This machine's disk row is named as `scripts/fleet/probe.mjs` names its disk file (`scripts/fleet/config.json` `machine.hosts[hostname]`, else `machine.default`, else `pc`), so that file is not shown twice. `RF_HEAVY_SLOT_DIR` and `RF_FLEET_DIR` override the two folders.
 
 ## Hooks (`.claude/settings.json`)
 

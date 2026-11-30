@@ -120,6 +120,7 @@
     "unknown-status": "Item has a status the monitor does not know",
     "blocker-cleared": "Blocker landed and nobody has taken the work",
     "untracked-branch": "Branch not linked to any item",
+    "freshness-stale": "A routine is late or failing (Freshness panel)",
   };
   const kindLabel = (kind) => ALARM_KIND_LABEL[kind] ?? String(kind ?? "other").replace(/-/g, " ");
   const SEV_RANK = { error: 0, warn: 1, info: 2 };
