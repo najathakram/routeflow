@@ -635,6 +635,9 @@ model CollectionEntry {
 
   @@index([tenantId, invoiceId, createdAt])
   @@index([tenantId, customerId, createdAt])
+  // FK-support (R-471): the RESTRICT check on an Invoice / Customer delete looks rows up by these columns alone.
+  @@index([customerId])
+  @@index([invoiceId])
 }
 
 /// SA-1313: one row per invoice, the projection of its CollectionEntry rows, written in the same transaction (the writer

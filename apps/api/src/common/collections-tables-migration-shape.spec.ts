@@ -12,7 +12,8 @@ import {
  *   new tables  CollectionEntry, InvoiceFollowUpState, CustomerCollectionState (finance), StaffAlertDay (platform),
  *               PaymentReviewDismissal (finance)
  *   existing    "InvoicePayment" gains disputedAt / disputedById / disputeNote: nullable, no default, LAST in the file
- * Every new table carries "tenantId" TEXT NOT NULL with a RESTRICT FK to "Tenant", and every plain index leads on it.
+ * Every new table carries "tenantId" TEXT NOT NULL with a RESTRICT FK to "Tenant", and every plain index leads on it
+ * except "CollectionEntry"("customerId") / ("invoiceId"), the FK-support indexes for the RESTRICT checks (R-471).
  * Collection rows hold RESTRICT FKs into "Customer" / "Invoice" (SA-1313: never Cascade); a dismissal cascades from its
  * payment (a staff mark never blocks a payment delete).
  */
@@ -112,10 +113,21 @@ describe("Sitting 2 collections tables: the migration folder", () => {
     expect(executable).not.toMatch(/"(Customer|Invoice)"\("id"\) ON DELETE CASCADE/);
   });
 
-  it("every plain index leads on tenantId; the uniques are the ruled keys", () => {
+  it("every plain index leads on tenantId, except the two FK-support indexes the RESTRICT checks need", () => {
+    // R-471 delta: an Invoice / Customer delete checks RESTRICT against the ever-growing log; without a leading
+    // customerId / invoiceId index that check seq-scans it, and adding one later on a big table needs CONCURRENTLY.
+    const fkSupport = [
+      `CREATE INDEX "CollectionEntry_customerId_idx" ON "CollectionEntry"("customerId")`,
+      `CREATE INDEX "CollectionEntry_invoiceId_idx" ON "CollectionEntry"("invoiceId")`,
+    ];
     const indexes = statements.filter((s) => s.startsWith("CREATE INDEX"));
-    expect(indexes.length).toBeGreaterThanOrEqual(5);
-    for (const s of indexes) expect(s).toMatch(/ON "\w+"\("tenantId"/);
+    expect(indexes).toEqual(expect.arrayContaining(fkSupport));
+    const tenantLed = indexes.filter((s) => !fkSupport.includes(s));
+    expect(tenantLed).toHaveLength(5);
+    for (const s of tenantLed) expect(s).toMatch(/ON "\w+"\("tenantId"/);
+  });
+
+  it("the uniques are the ruled keys", () => {
     const uniques = statements
       .filter((s) => s.startsWith("CREATE UNIQUE INDEX"))
       .map((s) => /ON ("\w+"\(.*\))$/.exec(s)![1]);

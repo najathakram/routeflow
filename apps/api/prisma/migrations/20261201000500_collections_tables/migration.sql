@@ -12,7 +12,9 @@
 --   "InvoicePayment"           + "disputedAt" TIMESTAMP(3) NULL, "disputedById" TEXT NULL, "disputeNote" TEXT NULL (W-1491 owner Q3 (a):
 --                              a flag only, a disputed payment still counts everywhere). No default, no backfill.
 --   User ids ("userId", "lastById", "collectorUserId", "lastContactById", "disputedById") are plain TEXT with no FK (house convention).
---   Every plain index leads on "tenantId". The UNIQUE keys on "invoiceId", "customerId" and ("paymentId","category") are globally unique ids.
+--   Every plain index leads on "tenantId", except "CollectionEntry"("customerId") and ("invoiceId"): FK-support indexes so the
+--   RESTRICT check on an Invoice / Customer delete never scans the ever-growing log (R-471; later would need CONCURRENTLY).
+--   The UNIQUE keys on "invoiceId", "customerId" and ("paymentId","category") are globally unique ids.
 --   CHECKs (raw SQL; Prisma does not model them), inline in the CREATE TABLE of the new empty tables:
 --     "CollectionEntry_note_length"               char_length("note") <= 1000
 --     "CollectionEntry_promiseAmount_valid"       NULL, or not NaN (SA-816 (d)1) and > 0
@@ -129,6 +131,12 @@ CREATE INDEX "CollectionEntry_tenantId_invoiceId_createdAt_idx" ON "CollectionEn
 
 -- CreateIndex
 CREATE INDEX "CollectionEntry_tenantId_customerId_createdAt_idx" ON "CollectionEntry"("tenantId", "customerId", "createdAt");
+
+-- CreateIndex (FK support, R-471: the RESTRICT check on an Invoice / Customer delete looks rows up by these columns alone)
+CREATE INDEX "CollectionEntry_customerId_idx" ON "CollectionEntry"("customerId");
+
+-- CreateIndex
+CREATE INDEX "CollectionEntry_invoiceId_idx" ON "CollectionEntry"("invoiceId");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "InvoiceFollowUpState_invoiceId_key" ON "InvoiceFollowUpState"("invoiceId");
