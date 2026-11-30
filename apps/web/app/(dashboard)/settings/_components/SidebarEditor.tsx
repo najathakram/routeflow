@@ -11,6 +11,7 @@ import {
 import { Button, Card, cn, useToast } from "@routeflow/ui/web";
 import { SortableLines, useSortableLine, type LineMove } from "@/components/SortableLines";
 import { useNavLayout, useUpdateNavLayout } from "@/lib/api/nav-layout";
+import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { buildOperatorNavIndex } from "../../_components/build-operator-nav";
 import { applyNavLayout } from "../../_components/nav-layout";
 import type { NavEntry } from "../../_components/nav-config";
@@ -104,7 +105,11 @@ export function SidebarEditor() {
         });
       },
       onError: (e) =>
-        toast({ title: "Couldn't save the sidebar", description: saveError(e), variant: "error" }),
+        toast({
+          title: "Couldn't save the sidebar",
+          description: genericToastCopy(e),
+          variant: "error",
+        }),
     });
 
   const atCap = current.pinned.length >= NAV_LAYOUT_MAX_PINNED;
@@ -456,11 +461,4 @@ function MenuPreview({ nav }: { nav: NavEntry[] }) {
       </ul>
     </nav>
   );
-}
-
-function saveError(e: unknown): string {
-  const msg = (e as { response?: { data?: { message?: unknown } } })?.response?.data?.message;
-  if (typeof msg === "string" && msg) return msg;
-  if (Array.isArray(msg) && typeof msg[0] === "string") return msg[0];
-  return "Please try again.";
 }

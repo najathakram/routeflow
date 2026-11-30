@@ -212,4 +212,15 @@ describe("SidebarEditor", () => {
     expect(await screen.findByText(/couldn't load the saved menu/i)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
   });
+
+  it("a failed save says so in house copy, never the server's raw message (B986)", async () => {
+    renderEditor();
+    patch.mockRejectedValue({
+      response: { status: 500, data: { message: "internal detail the user must not see" } },
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Move Customers up" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Couldn't save the sidebar")).toBeInTheDocument();
+    expect(screen.queryByText(/internal detail the user must not see/)).toBeNull();
+  });
 });
