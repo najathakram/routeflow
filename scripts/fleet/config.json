@@ -4,19 +4,37 @@
   "requiredAlways": [],
   "requiredWhenPresent": ["pr-form", "secrets-scan", "light-check", "tool-tests"],
   "ciIgnore": ["**.md", ".claude/**", "docs/**", ".vscode/**", "local-assets/**", "LICENSE"],
+  "docsGlobs": [
+    "**/*.md",
+    "docs/**",
+    ".claude/code-map/**",
+    ".claude/lessons/**",
+    ".claude/campaign/**"
+  ],
   "skipOkChecks": ["E2E gate (freshness)", "E2E (Playwright)"],
   "neverMerge": [4467, 4408, 4307],
+  "neverMergePaths": [],
   "productPaused": true,
   "productPrefixes": ["apps/", "packages/"],
-  "dbPrefixes": ["apps/api/prisma/"],
+  "productExempt": ["apps/control/test/ci-workflow.spec.ts"],
+  "dbPrefixes": ["apps/api/prisma/", "apps/api/prisma.config.ts", "apps/api/src/prisma/"],
   "trailer": "Bookkeeping-Follow-Up: pending",
-  "codeRoots": ["apps/", "packages/", "scripts/", ".github/"],
   "trustedClassifier": false,
   "untrustedPrefixes": ["apps/mobile/", "apps/web/"],
+  "minHeadAgeMinutes": 10,
+  "maxBehindBy": 20,
+  "machine": { "default": "pc", "hosts": {} },
   "notes": [
-    "requiredChecks: needed on every PR ci.yml runs on (any file outside ciIgnore, which mirrors ci.yml paths-ignore).",
-    "requiredAlways: needed on every PR; add lane 2's light-check and pr-form once they run on every PR. protect-master.mjs requires only these.",
-    "requiredWhenPresent: lane 2 checks that exist only after lane 2 merges; absent = fine (PRs opened before that), present = must be completed and success (pending, failed or skipped refuses). Move one to requiredAlways once it runs on every PR.",
-    "trustedClassifier: true lets a tier-2 code PR merge on one mark, except paths under untrustedPrefixes (from replay-tier.mjs)."
+    "Every path gate runs on the new AND the previous path of a renamed file.",
+    "requiredChecks: needed on every PR ci.yml runs on (any path outside ciIgnore, which mirrors ci.yml paths-ignore).",
+    "requiredAlways: needed on every PR; protect-master.mjs requires only these.",
+    "requiredWhenPresent: absent = fine, present = must be completed and success (pending, failed or skipped refuses). pr-form and secrets-scan run on every PR: move them to requiredAlways once lane 2 is on master.",
+    "docsGlobs: a PR whose every path matches is docs-only: one mark on tier 2, no trailer needed. Everything else follows trustedClassifier (false = two marks) and needs the trailer.",
+    "trustedClassifier: true lets a tier-2 code PR merge on one mark, except paths under untrustedPrefixes (from replay-tier.mjs).",
+    "productExempt: exact paths (no globs) ignored by the product pause, old and new path both.",
+    "dbPrefixes and neverMergePaths compare case-insensitively.",
+    "maxBehindBy is a STOP-GAP for base drift (no strict branch protection): a code PR further behind master is refused until updated.",
+    "minHeadAgeMinutes: refuse while the head commit is younger, so late-starting workflows register.",
+    "machine: name for disk-<machine>.json (pc | laptop | mac); hosts maps a hostname to a name, default otherwise."
   ]
 }

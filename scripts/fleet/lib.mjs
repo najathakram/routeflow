@@ -1,5 +1,6 @@
 // Shared helpers for the fleet desk scripts. Everything with a side effect (gh, clock, files) is injectable.
 import { execFileSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -26,51 +27,56 @@ export function appendLog(file, rec, now = () => new Date()) {
   fs.appendFileSync(file, JSON.stringify({ at: now().toISOString(), ...rec }) + "\n");
 }
 
-/** Exclusive lock file. Returns release(), or null when another live holder has it. */
+/**
+ * Exclusive lock file holding a random nonce. Returns { release, refresh } or null when another live holder
+ * has it. release() removes the file only while it still carries our nonce. An unreadable lock counts as
+ * live until its mtime is older than staleMs.
+ */
 export function acquireLock(file, { now = () => Date.now(), staleMs = 10 * 60_000 } = {}) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
+  const nonce = crypto.randomBytes(12).toString("hex");
+  const body = () => JSON.stringify({ pid: process.pid, nonce, at: now() });
+  const ours = () => {
+    try {
+      return JSON.parse(fs.readFileSync(file, "utf8")).nonce === nonce;
+    } catch {
+      return false;
+    }
+  };
   for (let i = 0; i < 2; i++) {
     try {
       const fd = fs.openSync(file, "wx");
-      fs.writeSync(fd, JSON.stringify({ pid: process.pid, at: now() }));
+      fs.writeSync(fd, body());
       fs.closeSync(fd);
-      return () => fs.rmSync(file, { force: true });
+      return {
+        release: () => ours() && fs.rmSync(file, { force: true }),
+        refresh: () => ours() && fs.writeFileSync(file, body()),
+      };
     } catch (e) {
       if (e.code !== "EEXIST") throw e;
-      let held;
+      let at;
       try {
-        held = JSON.parse(fs.readFileSync(file, "utf8"));
+        at = JSON.parse(fs.readFileSync(file, "utf8")).at;
+        if (typeof at !== "number") throw new Error("no at");
       } catch {
-        held = { at: 0 };
+        try {
+          at = fs.statSync(file).mtimeMs;
+        } catch {
+          continue; // vanished meanwhile: try again
+        }
       }
-      if (now() - held.at < staleMs) return null;
+      if (now() - at < staleMs) return null;
       fs.rmSync(file, { force: true }); // stale: take over once
     }
   }
   return null;
 }
 
-/** Builder session registry: { "<pr>": "<session id>" } in the fleet dir. */
-export const buildersFile = (dir) => path.join(dir, "builders.json");
-export function readBuilders(dir) {
-  try {
-    return JSON.parse(fs.readFileSync(buildersFile(dir), "utf8"));
-  } catch {
-    return {};
-  }
-}
-export function recordBuilder(dir, pr, session) {
-  const all = readBuilders(dir);
-  all[String(pr)] = session;
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(buildersFile(dir), JSON.stringify(all, null, 2));
-}
-
-/** A PR body may carry `Builder-Session: <id>`; the registry wins. */
-export function builderSessionOf(pr, body, dir) {
-  const reg = readBuilders(dir)[String(pr)];
-  if (reg) return reg;
-  const m = /^Builder-Session:\s*(\S+)/im.exec(body ?? "");
+/** The builder session lives in a `fleet/builder` commit status on the head sha: "sess=<id>". */
+export const BUILDER_CONTEXT = "fleet/builder";
+export function builderFromStatuses(statuses = []) {
+  const s = statuses.find((x) => x.context === BUILDER_CONTEXT);
+  const m = /^sess=([\w-]{4,60})$/.exec(s?.description ?? "");
   return m ? m[1] : null;
 }
 
