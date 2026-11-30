@@ -1,7 +1,6 @@
 "use client";
 
 import * as React from "react";
-import { renderInvoiceStatus } from "./invoice-status-badge";
 import { useTenantToday } from "@/lib/tenant-timezone";
 import { AccountStatusControls, type CustomerStatus } from "../_components/walk-in-protection";
 import { safeTextErrorCopy } from "@/lib/safe-text-error-copy";
@@ -161,7 +160,9 @@ import {
 } from "@/lib/api/order-templates";
 import { StandingOrderModal } from "./StandingOrderModal";
 import { CustomerStatementCard } from "./customer-statement-card";
+import { CustomerInvoiceHistory } from "./_components/CustomerInvoiceHistory";
 import { OpenBalanceButton } from "@/components/account-statement/OpenBalanceButton";
+import { CustomerMoneyOverview } from "./_components/CustomerMoneyOverview";
 import { STATEMENT_COPY } from "@/lib/account-statement-display";
 import { CustomerToCollectChip } from "./_components/CustomerToCollectChip";
 import { CreditLimitPanel } from "./credit-limit-panel";
@@ -176,8 +177,7 @@ import { fetchPdfBlob } from "@/lib/fetch-pdf-blob";
 import { CustomerRecordPaymentModal } from "@/components/CustomerRecordPaymentModal";
 import { AddressAutocomplete } from "@/components/AddressAutocomplete";
 import { focusRefusedContactField } from "@/lib/refused-text-field";
-import { isOpenInvoiceStatus } from "@/lib/open-invoice-status";
-import { ReadOnlyHint, WriteButton, WriteLink } from "@/lib/read-only-gate";
+import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
 import { paymentKeyScope, usePaymentSubmitKey } from "@/lib/payment-submit-key";
 import { usePaymentStatusCheck } from "@/lib/use-payment-status-check";
 import { PaymentStatusCheck } from "@/components/PaymentStatusCheck";
@@ -1883,9 +1883,6 @@ function DocumentsTab({ customerId }: { customerId: string }) {
 
 // ── Page ──────────────────────────────────────────────────────────────────────
 
-// "Outstanding" spans the four open statuses (isOpenInvoiceStatus), but ListInvoicesDto validates
-// `status` as a single enum value (a comma-list 400s) — so it is filtered client-side.
-
 function CustomerDetailPageInner({ id }: { id: string }) {
   const tenantDay = useTenantToday(); // row 325: the business's own day (undefined until the zone is known)
   const { setTitle } = usePageTitle();
@@ -1942,20 +1939,8 @@ function CustomerDetailPageInner({ id }: { id: string }) {
   const createAdvance = useCreateAdvancePayment();
   const queryClient = useQueryClient();
 
-  const [invoiceFilter, setInvoiceFilter] = React.useState<"all" | "outstanding" | "paid" | "void">(
-    "all",
-  );
-  const { data: invoicesData, isLoading: invoicesLoading } = useInvoices({
-    customerId: id,
-    status: invoiceFilter === "paid" ? "PAID" : invoiceFilter === "void" ? "VOID" : undefined,
-    limit: 50,
-  });
-  const customerInvoices = React.useMemo(() => {
-    const rows = invoicesData?.data ?? [];
-    return invoiceFilter === "outstanding"
-      ? rows.filter((inv) => isOpenInvoiceStatus(inv.status))
-      : rows;
-  }, [invoicesData, invoiceFilter]);
+  // The Invoices tab owns its list (CustomerInvoiceHistory); this one-row read only feeds the tab trigger count.
+  const { data: invoiceCount } = useInvoices({ customerId: id, page: 1, limit: 1 });
 
   // New hooks
   const { data: contactPersons, isLoading: contactsLoading } = useContactPersons(id);
@@ -2386,7 +2371,7 @@ function CustomerDetailPageInner({ id }: { id: string }) {
           </TabTrigger>
           <TabTrigger value="invoices">
             Invoices
-            {customerInvoices.length > 0 ? ` (${customerInvoices.length})` : ""}
+            {(invoiceCount?.meta?.total ?? 0) > 0 ? ` (${invoiceCount?.meta?.total})` : ""}
           </TabTrigger>
           <TabTrigger value="billing">Billing</TabTrigger>
           <TabTrigger value="special-prices">Special prices</TabTrigger>
@@ -2421,27 +2406,13 @@ function CustomerDetailPageInner({ id }: { id: string }) {
                 value={ordersError ? "—" : orderCount}
                 icon={<FileText className="h-5 w-5" />}
               />
-              <StatCard
-                label="Open balance"
-                value={
-                  <OpenBalanceButton
-                    customerId={id}
-                    unavailable={statementFailed || !statement}
-                    chevron
-                    hint={STATEMENT_COPY.viewStatement}
-                  >
-                    {statementMoney(statement, statementFailed, (x) => x.outstandingAmount, fmt)}
-                  </OpenBalanceButton>
-                }
-                icon={<TrendingDown className="h-5 w-5" />}
-                className={(statement?.outstandingAmount ?? 0) > 0 ? "border-danger/40" : undefined}
-              />
-              <StatCard
-                label="Credit"
-                value={statementMoney(statement, statementFailed, (x) => x.advanceBalance, fmt)}
-                icon={<DollarSign className="h-5 w-5" />}
-              />
             </div>
+            <CustomerMoneyOverview
+              customerId={id}
+              statement={statement}
+              statementFailed={statementFailed}
+              onViewInvoices={() => setActiveTab("invoices")}
+            />
 
             {/* New fields & tags row */}
             <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
@@ -3533,176 +3504,12 @@ function CustomerDetailPageInner({ id }: { id: string }) {
 
         {/* ── Invoices tab ───────────────────────────────────────── */}
         <Tabs.Content value="invoices" className="mt-5 focus:outline-none">
-          {/* Summary bar */}
-          {(() => {
-            const allInvoices = invoicesData?.data ?? [];
-            // B110: the Outstanding card reads the statement's own
-            // `outstandingAmount` — computed server-side over the customer's
-            // WHOLE open invoice set — instead of reducing this tab's paged
-            // `invoicesData` (which silently undercounted once a customer had
-            // more open invoices than fit one page). Matches the Overview
-            // tile above (both read the same `statement`), never a second,
-            // page-scoped basis.
-            // m8: "Overdue" is a money figure too — read the statement's
-            // `overdueAmount` (the server's uncapped sum over the customer's
-            // whole open set), never a count over this tab's 50-row page.
-            const outstandingTotal = statement?.outstandingAmount ?? 0;
-            const overdueTotal = statement?.overdueAmount ?? 0;
-            const outstandingText = statementMoney(
-              statement,
-              statementFailed,
-              (x) => x.outstandingAmount,
-              fmt,
-            );
-            const overdueText = statementMoney(
-              statement,
-              statementFailed,
-              (x) => x.overdueAmount,
-              fmt,
-            );
-            return (
-              <div className="mb-5 grid grid-cols-2 gap-4 sm:grid-cols-3">
-                <Card>
-                  <p className="text-xs font-semibold uppercase tracking-wider text-navy/70">
-                    Open balance
-                  </p>
-                  <p
-                    className={`mt-1 text-xl font-bold ${outstandingTotal > 0 ? "text-danger" : "text-success"}`}
-                  >
-                    <OpenBalanceButton customerId={id} unavailable={statementFailed || !statement}>
-                      {outstandingText}
-                    </OpenBalanceButton>
-                  </p>
-                </Card>
-                <Card>
-                  <p className="text-xs font-semibold uppercase tracking-wider text-navy/70">
-                    Overdue
-                  </p>
-                  <p
-                    className={`mt-1 text-xl font-bold ${overdueTotal > 0 ? "text-danger" : "text-navy"}`}
-                  >
-                    {overdueText}
-                  </p>
-                </Card>
-                <Card>
-                  <p className="text-xs font-semibold uppercase tracking-wider text-navy/70">
-                    Total Invoices
-                  </p>
-                  <p className="mt-1 text-xl font-bold text-navy">
-                    {invoicesData?.meta?.total ?? allInvoices.length}
-                  </p>
-                </Card>
-              </div>
-            );
-          })()}
-
-          <Card>
-            {/* Header row */}
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex gap-2">
-                {(
-                  [
-                    { key: "all", label: "All" },
-                    { key: "outstanding", label: "Outstanding" },
-                    { key: "paid", label: "Paid" },
-                    { key: "void", label: "Void" },
-                  ] as const
-                ).map(({ key, label }) => (
-                  <button
-                    key={key}
-                    onClick={() => setInvoiceFilter(key)}
-                    className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
-                      invoiceFilter === key
-                        ? "bg-brand text-white"
-                        : "bg-surface-secondary text-navy/70 hover:bg-surface-border"
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-              <WriteLink
-                href={`/invoices/new?customerId=${id}`}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand/90"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                New Invoice
-              </WriteLink>
-            </div>
-
-            {/* Invoice table */}
-            {invoicesLoading ? (
-              <p className="py-8 text-center text-sm text-navy/70">Loading invoices…</p>
-            ) : customerInvoices.length === 0 ? (
-              <div className="py-10 text-center">
-                <FileText className="mx-auto mb-3 h-8 w-8 text-navy/20" />
-                <p className="text-sm font-medium text-navy/70">No invoices found</p>
-                <WriteLink
-                  href={`/invoices/new?customerId=${id}`}
-                  className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand/90"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Create Invoice
-                </WriteLink>
-              </div>
-            ) : (
-              <div className="-mx-6 -mb-6 overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="border-b border-surface-border bg-surface-secondary text-left text-xs font-semibold uppercase tracking-wider text-navy/70">
-                      <th className="px-6 py-3">Invoice #</th>
-                      <th className="px-4 py-3">Date</th>
-                      <th className="px-4 py-3">Due Date</th>
-                      <th className="px-4 py-3 text-right">Total</th>
-                      <th className="px-4 py-3 text-right">Balance Due</th>
-                      <th className="px-6 py-3">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-surface-border">
-                    {customerInvoices.map((inv) => {
-                      const isOverdue = inv.isOverdue === true; // the server's one rule (row 318c), not status
-                      const balanceDue = inv.balanceDue ?? 0;
-                      return (
-                        <tr
-                          key={inv.id}
-                          className="transition-colors hover:bg-surface-secondary/40"
-                        >
-                          <td className="px-6 py-3">
-                            <Link
-                              href={`/invoices/${inv.id}`}
-                              className="font-semibold text-brand hover:underline"
-                            >
-                              {inv.invoiceNumber}
-                            </Link>
-                          </td>
-                          <td className="px-4 py-3 text-navy/70">
-                            {inv.issueDate ? fmtCalendarDate(inv.issueDate) : "—"}
-                          </td>
-                          <td
-                            className={`px-4 py-3 ${isOverdue ? "font-semibold text-danger" : "text-navy/70"}`}
-                          >
-                            {inv.dueDate ? fmtCalendarDate(inv.dueDate) : "—"}
-                          </td>
-                          <td className="px-4 py-3 text-right text-navy">{fmt(inv.total)}</td>
-                          <td
-                            className={`px-4 py-3 text-right font-semibold ${balanceDue > 0 ? "text-danger" : "text-success"}`}
-                          >
-                            {fmt(balanceDue)}
-                          </td>
-                          <td className="px-6 py-3">
-                            {renderInvoiceStatus(inv.status, inv.dueDate, {
-                              isOverdue: inv.isOverdue,
-                              tenantDay,
-                            })}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </Card>
+          <CustomerInvoiceHistory
+            customerId={id}
+            statement={statement}
+            statementFailed={statementFailed}
+            tenantDay={tenantDay}
+          />
         </Tabs.Content>
 
         {/* ── Billing tab ────────────────────────────────────────── */}

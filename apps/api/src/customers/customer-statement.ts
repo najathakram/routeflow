@@ -18,6 +18,7 @@ import {
 import { overdueCutoff, tenantTodayDay } from "../common/calendar-date";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import { toCollectSummary } from "../invoices/to-collect";
+import { statementDueSoon } from "./statement-due-soon";
 import {
   creditNoteRemaining,
   isAdvanceAvailable,
@@ -505,5 +506,8 @@ export async function buildOperatorStatement(
       : {}),
     // SA-1026 (staff only, same flag as the exposure): the buyer's read of this builder never gets the key
     ...(opts?.includeExposure ? { toCollect: toCollectSummary(openInvoicesWithPaid) } : {}),
+    ...(opts?.includeExposure
+      ? { dueSoon: statementDueSoon(openInvoicesWithPaid, statementZone, now) }
+      : {}),
   };
 }

@@ -18,12 +18,36 @@ on:
       - ".github/workflows/**"
       - ".claude/settings.json"
       - ".claude/hooks/**"
+      # Files these tests read outside the folders above, directly or through a module they import
+      # (scripts/ci/path-filters.test.mjs follows imports transitively and fails when one is missing):
+      # gitleaks-config, static-claims, launch-once -> heavy-slot -> janitor, and the merge desk's
+      # registry-root and review-tier chains (#4615).
+      - ".gitleaks.toml"
+      - "**/.env.example"
+      - "scripts/campaign/static-claims.mjs"
+      - "scripts/campaign/reg-token.mjs"
+      - "scripts/lib/heavy-slot.mjs"
+      - "scripts/janitor.mjs"
+      - "scripts/lib/registry-root.mjs"
+      - "scripts/lib/registry-source.json"
+      - "scripts/review-tier.mjs"
+      - "scripts/risk-class.mjs"
+      - "scripts/lib/risk-paths.mjs"
+      - "scripts/pr-size.mjs"
+      - "scripts/lib/pr-size.mjs"
+      - "scripts/lib/check-git-hooks.mjs"
+      - "scripts/lib/scrubbed-git-env.cjs"
+  # Every master push, unfiltered (ci.yml rule 3, 2026-11-30): this job's tests read files outside
+  # its own paths, so a merge another check owned can still turn it red (#4625). master-green reads it.
+  push:
+    branches: [master]
 
 permissions:
   contents: read
 
+# A PR run is keyed on its number; a master push on its commit, so one merge never cancels another's run.
 concurrency:
-  group: tool-tests-${{ github.event.pull_request.number }}
+  group: tool-tests-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 jobs:

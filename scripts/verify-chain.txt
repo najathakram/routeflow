@@ -83,3 +83,5 @@ verify-gate-self-test | selftest,required |  | node scripts/verify-gate.self-tes
 launch-once-self-test | selftest | tools/ci-runner/launch-once.self-test.mjs;tools/ci-runner/launch-once.mjs;tools/ci-runner/ | node tools/ci-runner/launch-once.self-test.mjs
 verify-chain-test | selftest,required | scripts/verify-chain.mjs;scripts/lib/verify-chain.mjs;scripts/lib/verify-chain.test.mjs;scripts/verify-chain.txt;package.json | node --test scripts/lib/verify-chain.test.mjs
 verify-affected-replay-test | selftest | scripts/verify-affected-replay.mjs;scripts/verify-affected-replay.test.mjs;scripts/lib/verify-scope.mjs | node --test scripts/verify-affected-replay.test.mjs
+hook-fallback-test | selftest | scripts/hook-fallback.mjs;scripts/hook-fallback.test.mjs;scripts/check-staged-file-size.mjs;.husky/;commitlint.config.js | node --test scripts/hook-fallback.test.mjs
+verify-scope-test | selftest | scripts/lib/verify-scope.mjs;scripts/lib/verify-scope.test.mjs | node --test scripts/lib/verify-scope.test.mjs

@@ -1,6 +1,7 @@
 "use client";
 
 import { invoiceItemDisplayLines, showPerPieceColumn } from "@/lib/invoice-item-display-lines";
+import { invoiceLineSections } from "@/lib/invoice-line-sections";
 import * as React from "react";
 import { useParams, useRouter } from "next/navigation";
 import {
@@ -366,7 +367,27 @@ export default function BuyerInvoiceDetailPage() {
             </tr>
           </thead>
           <tbody className="block divide-y divide-surface-border sm:table-row-group">
-            {(invoice.items ?? []).map((item) => {
+            {(
+              invoiceLineSections(invoice.items ?? [], invoice.lineGrouping) ??
+              (invoice.items ?? []).map((item) => ({ kind: "item" as const, item }))
+            ).map((row, rowIndex) => {
+              // W-1485 R8: a grouped invoice prints a category heading before each section; null grouping = no heading rows.
+              if (row.kind === "heading") {
+                return (
+                  <tr
+                    key={`section-${rowIndex}-${row.label}`}
+                    className="block bg-surface-raised px-4 py-2 sm:table-row sm:p-0"
+                  >
+                    <td
+                      colSpan={showPerPiece ? 5 : 4}
+                      className="block text-xs font-semibold uppercase tracking-wider text-navy/70 sm:table-cell sm:px-4 sm:py-2"
+                    >
+                      {row.label}
+                    </td>
+                  </tr>
+                );
+              }
+              const item = row.item;
               const msrp = itemMsrp(item);
               // SA-827: pieces / components layouts come from pricing; everything else is today's row.
               const display = invoiceItemDisplayLines(item);
