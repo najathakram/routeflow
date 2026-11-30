@@ -421,7 +421,11 @@ describe("StopSheet: Delivered and Refused (SA-1098 PR-2)", () => {
     post.mockRejectedValueOnce({
       response: {
         status: 400,
-        data: { code: "REGULATED_POD_REQUIRED", message: "raw server text" },
+        data: {
+          code: "REGULATED_POD_REQUIRED",
+          reason: "AGE_CHECK_REQUIRED",
+          message: "raw server text",
+        },
       },
     });
     const user = userEvent.setup();
@@ -430,7 +434,7 @@ describe("StopSheet: Delivered and Refused (SA-1098 PR-2)", () => {
     await user.click(screen.getByRole("button", { name: "Delivered" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "This stop needs a signature and an ID check. Call your office.",
+      "This stop needs an age check. Confirm it below, then complete the stop.",
     );
   });
 
