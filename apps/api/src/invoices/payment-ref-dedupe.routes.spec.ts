@@ -62,6 +62,7 @@ describe("the staff payment routes pass the staff flag to the service", () => {
     await c.recordStandalonePayment(dto, user, "key-2");
     expect(service.recordStandalonePayment).toHaveBeenCalledWith(dto, {
       source: "STAFF_ALLOCATION",
+      allocationCheck: "SEEN_MATCHES",
       actor: "user-1",
       idempotencyKey: "key-2",
       refDedupe: { actor: "user-1", role: "OPERATOR", recordAnyway: true },

@@ -15,8 +15,12 @@
 #   env:K=V     environment for this step
 #   required    pinned BY NAME in scripts/lib/verify-chain.test.mjs; dropping it fails the test
 # paths: ";"-separated repo paths (one ending in "/" matches the folder).
-# The runner also adds scripts/lib/ and every file the step's script reaches by relative import; a gated step whose
-# script it cannot find always runs. The runner refuses (exit 1) when a step of the old 65-step line is missing
+# The runner also adds scripts/lib/, every file the step's script reaches by relative import, and every file that
+# closure READS (`join(ROOT, ...)`, quoted repo paths, "dir/" for a readdir/glob/walk, following spawned scripts:
+# readClosure in scripts/lib/verify-chain.mjs, C2); a gated step whose script it cannot find, or whose closure hits a
+# cap, always runs. That static scan is a floor, not the guard: a row run as
+# `node --import ./scripts/lib/read-trace.mjs <script>` with env:RF_READ_TRACE_ROW=<its id> records every repo path
+# the run (and its node children) reads and FAILS when one is outside the widened paths (C2, R-497). The runner refuses (exit 1) when a step of the old 65-step line is missing
 # (REQUIRED_IDS in scripts/verify-chain.mjs) or the file has no steps.
 # CI, FULL_VERIFY=1, RF_VERIFY_ALL=1, master and an uncomputable diff run every step.
 check-git-hooks | static,required |  | node scripts/check-git-hooks.mjs
@@ -28,6 +32,7 @@ scan-signatures-self-test | static |  | node .claude/skills/bug-hunt/scripts/sca
 scan-signatures | static,tree |  | node .claude/skills/bug-hunt/scripts/scan-signatures.mjs
 plan-check-all | static |  | node scripts/plan.mjs --check-all
 verify-turbo-self-test | selftest,required |  | node scripts/verify-turbo.self-test.mjs
+verify-turbo-affected-self-test | selftest,required,env:RF_READ_TRACE_ROW=verify-turbo-affected-self-test | scripts/verify-turbo.mjs;scripts/verify-turbo-affected.self-test.mjs | node --import ./scripts/lib/read-trace.mjs scripts/verify-turbo-affected.self-test.mjs
 ci-lanes-self-test | selftest |  | node scripts/ci-lanes.self-test.mjs
 ci-budget-self-test | selftest |  | node scripts/ci-budget.self-test.mjs
 bugs-self-test | selftest,required | scripts/campaign/bugs.mjs;scripts/campaign/ | node scripts/campaign/bugs.mjs self-test
@@ -35,6 +40,7 @@ registry-root-self-test | selftest,tree |  | node scripts/registry-root.self-tes
 registry-clone-self-test | selftest | scripts/registry-clone.self-test.mjs;scripts/registry-clone.mjs;scripts/lib/ | node scripts/registry-clone.self-test.mjs
 registry-land-self-test | selftest | scripts/registry-land.self-test.mjs;scripts/registry-land.mjs;scripts/lib/ | node scripts/registry-land.self-test.mjs
 registry-write-self-test | selftest | scripts/registry-write.self-test.mjs;scripts/registry-write.mjs;scripts/lib/ | node scripts/registry-write.self-test.mjs
+data-integrity-report-self-test | selftest | scripts/data-integrity-report.self-test.mjs;scripts/data-integrity-report.mjs;packages/pricing/src/payment-confirmation.ts | node scripts/data-integrity-report.self-test.mjs
 google-signin-check-self-test | selftest | scripts/lib/google-signin-check.self-test.mjs;scripts/lib/google-signin-check.mjs;scripts/lib/;package.json;scripts/verify-chain.txt;scripts/lib/verify-chain.mjs | node scripts/lib/google-signin-check.self-test.mjs
 plane-sync-self-test | selftest | scripts/campaign/plane-sync.self-test.mjs;scripts/campaign/plane-sync.mjs;scripts/campaign/;.claude/skills/plane/ | node scripts/campaign/plane-sync.self-test.mjs
 plane-intake-self-test | selftest | scripts/campaign/plane-intake.self-test.mjs;scripts/campaign/plane-intake.mjs;scripts/campaign/;.claude/skills/plane/ | node scripts/campaign/plane-intake.self-test.mjs
@@ -69,7 +75,7 @@ check-git-hooks-self-test | selftest,required |  | node scripts/check-git-hooks.
 size-ratchet-gate-self-test | selftest |  | node scripts/size-ratchet-gate.self-test.mjs
 no-fable-routing-self-test | selftest | scripts/no-fable-routing.self-test.mjs;scripts/no-fable-routing.mjs;.claude/ | node scripts/no-fable-routing.self-test.mjs
 fact-check-self-test | selftest | scripts/fact-check.self-test.mjs;scripts/fact-check.mjs;.claude/hooks/ | node scripts/fact-check.self-test.mjs
-entitlement-sweep-self-test | selftest |  | node scripts/entitlement-sweep.self-test.mjs
+entitlement-sweep-self-test | selftest,env:RF_READ_TRACE_ROW=entitlement-sweep-self-test | scripts/entitlement-sweep.mjs;scripts/entitlement-sweep.self-test.mjs | node --import ./scripts/lib/read-trace.mjs scripts/entitlement-sweep.self-test.mjs
 fact-check-spec | selftest | .claude/hooks/fact-check.spec.mjs;.claude/hooks/fact-check.mjs;.claude/hooks/ | node .claude/hooks/fact-check.spec.mjs
 agent-log-spec | selftest | .claude/hooks/agent-log.spec.mjs;.claude/hooks/agent-log.mjs;.claude/hooks/ | node .claude/hooks/agent-log.spec.mjs
 landing-telemetry-self-test | selftest | scripts/landing-telemetry.self-test.mjs;scripts/landing-telemetry.mjs;scripts/lib/ | node scripts/landing-telemetry.self-test.mjs
@@ -79,10 +85,11 @@ lead-relay-self-test | selftest | scripts/lead-relay.self-test.mjs;scripts/lead-
 merged-prs-self-test | selftest | scripts/lib/merged-prs.self-test.mjs;scripts/lib/merged-prs.mjs;scripts/lib/ | node scripts/lib/merged-prs.self-test.mjs
 lane-idle-self-test | selftest | scripts/lane-idle.self-test.mjs;scripts/lane-idle.mjs;scripts/lib/ | node scripts/lane-idle.self-test.mjs
 link-node-modules-self-test | selftest | scripts/link-node-modules.self-test.mjs;scripts/link-node-modules.mjs | node scripts/link-node-modules.self-test.mjs
-verify-gate-self-test | selftest,required |  | node scripts/verify-gate.self-test.mjs
+verify-gate-self-test | selftest,required,env:RF_READ_TRACE_ROW=verify-gate-self-test | scripts/verify-gate.mjs;scripts/verify-gate.self-test.mjs;scripts/verify-turbo.mjs;package.json;.husky/pre-push;scripts/verify-chain.txt | node --import ./scripts/lib/read-trace.mjs scripts/verify-gate.self-test.mjs
 launch-once-self-test | selftest | tools/ci-runner/launch-once.self-test.mjs;tools/ci-runner/launch-once.mjs;tools/ci-runner/ | node tools/ci-runner/launch-once.self-test.mjs
 verify-chain-test | selftest,required | scripts/verify-chain.mjs;scripts/lib/verify-chain.mjs;scripts/lib/verify-chain.test.mjs;scripts/verify-chain.txt;package.json | node --test scripts/lib/verify-chain.test.mjs
 verify-affected-replay-test | selftest | scripts/verify-affected-replay.mjs;scripts/verify-affected-replay.test.mjs;scripts/lib/verify-scope.mjs | node --test scripts/verify-affected-replay.test.mjs
 hook-fallback-test | selftest | scripts/hook-fallback.mjs;scripts/hook-fallback.test.mjs;scripts/check-staged-file-size.mjs;.husky/;commitlint.config.js | node --test scripts/hook-fallback.test.mjs
 verify-scope-test | selftest | scripts/lib/verify-scope.mjs;scripts/lib/verify-scope.test.mjs | node --test scripts/lib/verify-scope.test.mjs
-api-typecheck-gate-self-test | selftest | scripts/lib/api-typecheck-gate.mjs;scripts/api-typecheck-gate.self-test.mjs;scripts/lib/mkdir-lock.mjs;apps/api/scripts/check-types-ratchet.mjs | node scripts/api-typecheck-gate.self-test.mjs
+api-typecheck-gate-self-test | selftest | scripts/lib/api-typecheck-gate.mjs;scripts/lib/machine-limits.mjs;scripts/api-typecheck-gate.self-test.mjs;scripts/lib/mkdir-lock.mjs;apps/api/scripts/check-types-ratchet.mjs | node scripts/api-typecheck-gate.self-test.mjs
+verify-seats-self-test | selftest | scripts/lib/verify-seats.mjs;scripts/campaign-check.mjs;scripts/verify-seats.self-test.mjs;scripts/lib/machine-limits.mjs;scripts/lib/mkdir-lock.mjs;scripts/verify-chain.mjs | node scripts/verify-seats.self-test.mjs

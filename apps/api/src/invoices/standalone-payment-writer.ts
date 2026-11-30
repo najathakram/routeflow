@@ -1,4 +1,4 @@
-import { ConflictException, NotFoundException } from "@nestjs/common";
+import { Logger, NotFoundException } from "@nestjs/common";
 import { CheckStatus, InvoiceStatus, Prisma } from "@prisma/client";
 import { OVERPAID_EPSILON, roundMoney } from "@routeflow/pricing";
 import { randomUUID } from "crypto";
@@ -9,6 +9,7 @@ import { retryOnTxConflict } from "../common/tx-retry";
 import { assertOrderReviewed } from "../orders/offline/order-review-gate";
 import type { PrismaService } from "../prisma/prisma.service";
 import type { CommissionEngineService } from "../sales-agents/commission-engine.service";
+import { assertAllocationBasis, freshAllocationBalance } from "./allocation-guard";
 import { assertUnconfirmedAllocationFits, flagUnconfirmedOverReserved } from "./confirmed-basis";
 import type {
   StandalonePaymentDto,
@@ -20,6 +21,8 @@ import { assertStandalonePayable, lockInvoicesForPayment } from "./invoice-send-
 import { statusFromPayments } from "./invoice-status";
 import { CONFIRMED_PAYMENT, sumConfirmed } from "./payment-predicates";
 import { assertDraftHasNoExcess, standaloneAllocationTotals } from "./standalone-payment-totals";
+
+const logger = new Logger("StandalonePaymentWriter");
 
 /** #2293: round a nullable money field; `null` (clear) and `undefined` (leave as is) pass through. */
 export const roundMoneyOrNull = (v: number | null | undefined) => (v == null ? v : roundMoney(v));
@@ -88,11 +91,10 @@ export class StandalonePaymentWriter {
           dto.allocations.map((a) => a.invoiceId),
         );
 
-        const payments: any[] = [];
-        for (let i = 0; i < dto.allocations.length; i++) {
-          const alloc = dto.allocations[i];
-          const paymentNumber = `PAY-${tenantShort}-${String(start + i).padStart(4, "0")}`;
-
+        // W-1471 A2 (SA-1549): today's per-row checks run for EVERY row first, then the allocation guard, and only
+        // then the writes, so a refusal writes nothing (the key claim rolls back with the tx).
+        const listed: any[] = [];
+        for (const alloc of dto.allocations) {
           // Validate invoice belongs to customer and is not voided. F03/R1:
           // CONFIRMED (PAID) rows only feed the balance check below.
           const invoice = await tx.invoice.findFirst({
@@ -105,16 +107,31 @@ export class StandalonePaymentWriter {
           // SA-1124 PR-1b: staff money waits for the price review; money that already moved at the processor never does
           if (opts?.source !== "STRIPE_SETTLE" && invoice.orderId)
             await assertOrderReviewed(tx, invoice.orderId);
-          if (opts?.assertAllocationsWithinBalance) {
-            const alreadyPaid = sumConfirmed(invoice.payments);
-            const balance = roundMoney(Number(invoice.total) - alreadyPaid);
-            if (alloc.amount > balance + 0.001) {
-              // Rolls back the whole group; the caller recomputes and retries.
-              throw new ConflictException(
-                `Payments on invoice ${invoice.invoiceNumber} changed while this payment was being prepared — please retry.`,
-              );
-            }
-          }
+          listed.push(invoice);
+        }
+        // The fresh balance is the invoice list's figure, read under the lock above (it replaces the inline
+        // total - Σ confirmed math the buyer path used). WITHIN_BALANCE: the buyer paths' allocation was computed
+        // outside the row locks, so a concurrent payment can stale it; on a refusal the caller recomputes and retries.
+        const { unchecked } = assertAllocationBasis(
+          opts.allocationCheck,
+          dto.allocations.map((alloc, i) => ({
+            invoiceId: alloc.invoiceId,
+            invoiceNumber: listed[i].invoiceNumber,
+            amount: alloc.amount,
+            seenBalance: alloc.seenBalance,
+            balance: freshAllocationBalance(listed[i]),
+          })),
+        );
+        if (unchecked.length > 0)
+          logger.warn(
+            `standalone payment group=${paymentGroupId}: no seenBalance on ${unchecked.join(", ")} (an old client; required from A7)`,
+          );
+
+        const payments: any[] = [];
+        for (let i = 0; i < dto.allocations.length; i++) {
+          const alloc = dto.allocations[i];
+          const paymentNumber = `PAY-${tenantShort}-${String(start + i).padStart(4, "0")}`;
+          const invoice = listed[i];
 
           // W-769 (SA-922 answer 1): an unconfirmed (DRAFT) allocation must fit CAPACITY (#3645); a PAID one is [L-O2]'s
           // CONFIRMED_BASIS_ALLOW_OVERPAY (never refused by an unconfirmed row; the rows it displaces are flagged below)
