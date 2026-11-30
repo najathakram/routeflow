@@ -49,6 +49,8 @@ export const SCAN_PLAN_LIMIT_WEB_BODY = `${SCAN_PLAN_UPGRADE_WEB_BODY} ${BY_HAND
 export const SCAN_PLAN_LIMIT_MOBILE_BODY = `${SCAN_PLAN_UPGRADE_MOBILE_BODY} ${BY_HAND}`;
 /** The page itself could not be read (AI_SCAN_REJECTED, AI_PARSE_FAILED, or a generic failure on web). */
 export const SCAN_UNREADABLE_COPY = "We couldn't read this page. Try a clearer photo.";
+/** The title over it (SA-C: the screen is for bills, and a failure reads "Couldn't …"). */
+export const SCAN_UNREADABLE_TITLE = "Couldn't read this bill";
 
 export type ScanRefusalCopy = { title: string; web: string; mobile: string };
 const row = (title: string, web: string, mobile = `${title}. ${web}`): ScanRefusalCopy => ({
@@ -77,8 +79,28 @@ export const SCAN_REFUSAL_COPY: Readonly<
   "not-allowed": row("You can't scan bills", "Ask your business admin for access."),
   // An uncoded 403: a suspended or cancelled workspace, or a role denial, so no promise and no claim of which.
   refused: row("You can't scan bills right now", "Ask your business admin or contact support."),
-  unreadable: row("Failed to scan invoice", SCAN_UNREADABLE_COPY, SCAN_UNREADABLE_COPY),
+  unreadable: row(SCAN_UNREADABLE_TITLE, SCAN_UNREADABLE_COPY, SCAN_UNREADABLE_COPY),
 };
+
+/**
+ * W-1568 r4 (SA-C words): a reader who isn't an account admin can't change the plan, so the two plan rows ask them to
+ * ask one, on web and on mobile. R-532 still holds: "by hand" only on the add-on row. Every other row reads the same
+ * for everyone.
+ */
+export const SCAN_PLAN_ASK_ADMIN_BODY = "Ask an admin to change your plan.";
+const STAFF_PLAN_COPY: Readonly<Partial<Record<keyof typeof SCAN_REFUSAL_COPY, ScanRefusalCopy>>> =
+  {
+    "plan-limit": row(SCAN_PLAN_LIMIT_TITLE, `${SCAN_PLAN_ASK_ADMIN_BODY} ${BY_HAND}`),
+    "plan-upgrade": row(SCAN_PLAN_LIMIT_TITLE, SCAN_PLAN_ASK_ADMIN_BODY),
+  };
+
+/** The words for a refusal kind, for this reader. `isAdmin` comes from the house `isAccountAdmin` helper. */
+export function scanRefusalCopy(
+  kind: keyof typeof SCAN_REFUSAL_COPY,
+  isAdmin: boolean,
+): ScanRefusalCopy {
+  return (!isAdmin && STAFF_PLAN_COPY[kind]) || SCAN_REFUSAL_COPY[kind];
+}
 
 const has = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
 

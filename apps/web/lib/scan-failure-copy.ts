@@ -1,5 +1,9 @@
 import { API_ERROR_CODES } from "@routeflow/types";
-import { SCAN_REFUSAL_COPY, scanRefusalKind } from "@routeflow/types/scan-refusal-copy";
+import {
+  SCAN_UNREADABLE_TITLE,
+  scanRefusalCopy,
+  scanRefusalKind,
+} from "@routeflow/types/scan-refusal-copy";
 import { SCAN_FAILED_COPY, scanCapPausedCopy } from "./reason-copy";
 import { SCAN_LOCK_BODY, SCAN_LOCK_TITLE } from "./scan-po-lock";
 
@@ -11,6 +15,8 @@ import { SCAN_LOCK_BODY, SCAN_LOCK_TITLE } from "./scan-po-lock";
 export function scanFailureCopy(
   err: any,
   planLocked: boolean,
+  /** `isAccountAdmin(user)`: only an account admin is sent to Settings → Billing (W-1568 r4). */
+  isAdmin: boolean,
 ): { title: string; description: string; rowError: string } {
   const code: string | undefined = err?.response?.data?.code;
   const capPaused = scanCapPausedCopy(err);
@@ -21,7 +27,7 @@ export function scanFailureCopy(
   // denial, read-only, permission, any other 403, an unreadable page); only "ai" and "other" go on below.
   const kind = scanRefusalKind(err);
   if (kind !== "ai" && kind !== "other") {
-    const row = SCAN_REFUSAL_COPY[kind];
+    const row = scanRefusalCopy(kind, isAdmin);
     return { title: row.title, description: row.web, rowError: row.web };
   }
   if (capPaused) {
@@ -44,7 +50,7 @@ export function scanFailureCopy(
     };
   }
   return {
-    title: "Failed to scan invoice",
+    title: SCAN_UNREADABLE_TITLE,
     description: SCAN_FAILED_COPY,
     rowError: SCAN_FAILED_COPY,
   };
