@@ -1228,6 +1228,14 @@ export function useUpdateBusinessSettings() {
   });
 }
 
+/** GET /settings/invoice: read here only for the business default terms (the customer screen Terms row, R-454). */
+export function useInvoiceSettings() {
+  return useQuery<{ defaultTerms?: string | null }>({
+    queryKey: ["invoice-settings"],
+    queryFn: () => apiClient.get("/settings/invoice").then((r) => r.data),
+  });
+}
+
 /** GET/PATCH /settings/inventory — the business-wide out-of-stock ordering setting. */
 export function useInventorySettings() {
   return useQuery<InventorySettings>({

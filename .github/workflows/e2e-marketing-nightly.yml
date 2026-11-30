@@ -1,0 +1,91 @@
+# ─── Marketing-site E2E, nightly (P6) ────────────────────────────────────────
+# The marketing-site Playwright projects (apps/web/lib/e2e-suites.ts MARKETING_PROJECTS: marketing,
+# site-proof, site-type-alignment, site-speed, site-waves) run here, once a night, against the
+# production web URL. ci.yml's after-deploy `e2e` job and post-deploy.yml run E2E_SUITE=app, so
+# the after-deploy report says only whether the app is healthy.
+#
+# The suite is signed out: no setup project, no global setup (no operator sign-in, no seed),
+# no tenant secrets. It needs only PLAYWRIGHT_BASE_URL (default: the production web URL).
+#
+# ⚠️ MINUTES. One job, one workspace-only install (apps/web), one browser. These projects used to
+# run inside every after-deploy e2e run; moving them here takes them out of each deploy's bill,
+# so with at least one deploy a day the total goes down, not up. Read the budget block at the top
+# of ci.yml before adding a second schedule.
+#
+# Pins: scripts/ci/e2e-suites.test.mjs (schedule, E2E_SUITE=marketing here, E2E_SUITE=app on the
+# after-deploy runs) and apps/web/lib/e2e-suites.test.ts (which spec files each suite runs).
+# ─────────────────────────────────────────────────────────────────────────────
+
+name: E2E marketing nightly
+
+on:
+  schedule:
+    - cron: "30 3 * * *" # 03:30 UTC every day
+  workflow_dispatch:
+    inputs:
+      web_url:
+        description: "Web base URL (overrides the secret)"
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-marketing-nightly
+  cancel-in-progress: false
+
+jobs:
+  marketing:
+    name: Marketing E2E (nightly)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # issues: write is for the last step only (the board alert), with this job's own token.
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Install apps/web dependencies only
+        run: npm ci --ignore-scripts --engine-strict=false -w apps/web --include-workspace-root=false
+
+      - name: Install Playwright browsers
+        working-directory: apps/web
+        run: npx playwright install chromium --with-deps
+
+      # `--global-timeout` (25 min) ends the run cleanly, with a report, before the job's 30-minute cap.
+      - name: Run the marketing-site projects
+        working-directory: apps/web
+        timeout-minutes: 27
+        run: npx playwright test --global-timeout=1500000
+        env:
+          E2E_SUITE: marketing
+          PLAYWRIGHT_BASE_URL: ${{ inputs.web_url || secrets.PLAYWRIGHT_BASE_URL || 'https://routeflowweb-production.up.railway.app' }}
+          CI: "true"
+
+      - name: Upload Playwright report
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report-marketing-nightly-${{ github.run_number }}
+          path: apps/web/playwright-report/
+          retention-days: 7
+
+      # A red or timed-out SCHEDULED run posts one line on the newest open "Verdict board N" issue
+      # (scripts/ci/board-alert.mjs looks it up: the board rolls over) as github-actions[bot], with
+      # this job's own token: no new secret. A manual dispatch posts nothing; whoever started it is
+      # watching. Pinned by scripts/ci/board-alert.test.mjs.
+      - name: Post the failure on the board
+        if: (failure() || cancelled()) && github.event_name == 'schedule'
+        run: node scripts/ci/board-alert.mjs "Marketing E2E nightly" "$RUN_URL"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
