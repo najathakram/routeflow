@@ -971,6 +971,9 @@ jobs:
         timeout-minutes: 40
         run: npx playwright test --global-timeout=2280000
         env:
+          # P6: app health only. The marketing-site projects run nightly in e2e-marketing-nightly.yml
+          # (apps/web/lib/e2e-suites.ts; scripts/ci/e2e-suites.test.mjs pins both sides).
+          E2E_SUITE: app
           PLAYWRIGHT_BASE_URL: ${{ secrets.PLAYWRIGHT_BASE_URL || 'https://routeflowweb-production.up.railway.app' }}
           PLAYWRIGHT_TENANT_SLUG: ${{ secrets.PLAYWRIGHT_TENANT_SLUG || 'e2e-routeflow' }}
           # Optional — see the job comment. Empty (secret absent) = seed skipped.
