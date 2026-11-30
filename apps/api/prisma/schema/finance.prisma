@@ -31,6 +31,24 @@ enum PaymentStatus {
   PENDING
 }
 
+// SA-1552 §1: what a CustomerRefund pays back. Exactly the matching source id is set (CHECK in the migration).
+// Mirrored as CUSTOMER_REFUND_SOURCE_KIND_VALUES (L-072).
+enum CustomerRefundSourceKind {
+  RETURN
+  ADVANCE
+  CREDIT_NOTE
+}
+
+// SA-1552 §1: REQUESTED -> PAID | REJECTED | CANCELLED. PAID is final; VOID is row 39's seam and has no writer.
+// Mirrored as CUSTOMER_REFUND_STATUS_VALUES (L-072).
+enum CustomerRefundStatus {
+  REQUESTED
+  PAID
+  REJECTED
+  CANCELLED
+  VOID
+}
+
 // P5-12: lifecycle of a CHECK InvoicePayment. Always null on non-check payments.
 enum CheckStatus {
   RECORDED
@@ -282,6 +300,8 @@ model Invoice {
   estimate           Estimate?              @relation("EstimateInvoice")
   // SA-1050 PR-0: the bad-debt ledger rows of this invoice (Restrict: an invoice with history is never deleted).
   writeOffEvents     InvoiceWriteOffEvent[]
+  // SA-1552 PR0: refunds paid out of this row's money (CustomerRefund).
+  customerRefunds CustomerRefund[]
 
   @@unique([tenantId, invoiceNumber])
   @@index([customerId])
@@ -711,6 +731,8 @@ model CreditNote {
   items           CreditNoteItem[]
   orderLinks      OrderCreditNote[]
   applyBlocks     CreditNoteApplyBlock[]
+  // SA-1552 PR0: refunds paid out of this row's money (CustomerRefund).
+  refunds CustomerRefund[]
 
   @@unique([tenantId, creditNoteNumber])
   @@index([customerId])
@@ -1142,10 +1164,84 @@ model AdvancePayment {
   customer     Customer         @relation(fields: [customerId], references: [id])
   tenant       Tenant?          @relation(fields: [tenantId], references: [id])
   applications InvoicePayment[]
+  // SA-1552 PR0: refunds paid out of this row's money (CustomerRefund).
+  refunds      CustomerRefund[]
 
   @@index([customerId])
   @@index([tenantId])
   @@index([sourcePaymentId])
+}
+
+// SA-1552 (one refund model, rows 07 and 29, W-1546): one row = one payout of money to a customer. Never a negative
+// InvoicePayment. Written only by apps/api/src/refunds/refund-writer.ts and read only by refund-reader.ts (PR1 pins
+// both). Return stays the sales, tax and stock document of a return; from PR2 its refund claims also write one row here.
+// The CHECKs (amount > 0, source id matches sourceKind, tender rules, PAID has refundedAt) live in the migration.
+model CustomerRefund {
+  id         String   @id @default(uuid())
+  tenantId   String
+  customerId String
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  // source: exactly the id that matches sourceKind is set; invoiceId and orderId are the sale, for history and the
+  // closed-day line.
+  sourceKind       CustomerRefundSourceKind
+  returnId         String?                  @unique
+  advancePaymentId String?
+  creditNoteId     String?
+  invoiceId        String?
+  orderId          String?
+
+  // money: tender null = unknown, RETURN kind only, never read as cash; never CREDIT_NOTE or ADVANCE.
+  // refundNumber is a seam with no writer.
+  amount       Decimal        @db.Decimal(10, 2)
+  tender       PaymentMethod?
+  reference    String?
+  refundNumber String?
+
+  // state (user ids are plain ids, no FK)
+  status             CustomerRefundStatus
+  reason             String
+  reasonCode         String?
+  requestedById      String
+  requestedAt        DateTime
+  thresholdAtRequest Decimal?             @db.Decimal(10, 2)
+  decidedById        String?
+  decidedAt          DateTime?
+  decisionReason     String?
+  paidById           String?
+  refundedAt         DateTime?
+
+  // till: the drawer the cash left (null = not a till event); againstDayCloseId is a plain id (W-1546).
+  registerKey       String?
+  againstDayCloseId String?
+
+  // row 39 seam, no writer
+  voidedAt   DateTime?
+  voidedById String?
+  voidReason String?
+
+  // replay: the row is the claim (ON CONFLICT (tenantId, idempotencyKey) DO NOTHING)
+  idempotencyKey String?
+  requestHash    String?
+
+  tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  customer       Customer        @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  return         Return?         @relation(fields: [returnId], references: [id], onDelete: Restrict)
+  advancePayment AdvancePayment? @relation(fields: [advancePaymentId], references: [id], onDelete: Restrict)
+  creditNote     CreditNote?     @relation(fields: [creditNoteId], references: [id], onDelete: Restrict)
+  invoice        Invoice?        @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  order          Order?          @relation(fields: [orderId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, idempotencyKey])
+  @@unique([tenantId, refundNumber])
+  @@index([tenantId, refundedAt])
+  @@index([tenantId, registerKey, refundedAt])
+  @@index([tenantId, status])
+  @@index([customerId])
+  @@index([advancePaymentId])
+  @@index([creditNoteId])
+  @@index([againstDayCloseId])
 }
 
 // SA-824 (row 661 step 1): the replay store of the customer money-in writers. One row per

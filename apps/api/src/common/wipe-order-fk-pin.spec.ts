@@ -133,6 +133,9 @@ function resetAndSeedDelegates(): string[] {
 const L = "wipe-tenant-fresh-start.js NUKE_MODELS";
 const GAP =
   "pre-existing gap: model is missing from NUKE_MODELS (a tenant holding rows fails P2003)";
+const SA1552_EDGES = ["Customer", "Return", "AdvancePayment", "CreditNote", "Invoice", "Order"];
+const SA1552_GAP =
+  "SA-1552 PR0 gap: CustomerRefund is missing from NUKE_MODELS (owner question; PR1 waits for it)";
 const ALLOWED_PREEXISTING = new Map<string, string>([
   [`${L}|Invoice|CommissionAccrual`, GAP],
   [`${L}|Order|Return`, "pre-existing order gap: `returnRecord` is listed AFTER `order`"],
@@ -144,6 +147,9 @@ const ALLOWED_PREEXISTING = new Map<string, string>([
   [`${L}|Product|SupplierProduct`, GAP],
   [`${L}|Supplier|SupplierProduct`, GAP],
   [`${L}|Supplier|SupplierCredit`, GAP],
+  // SA-1552 PR0 (lead ruling 11-30 09:45Z): CustomerRefund holds RESTRICT FKs into six NUKE_MODELS models. PR0 writes no
+  // rows; the NUKE_MODELS `customerRefund` line is an owner question, and PR1 (the writer) may not merge before it lands.
+  ...SA1552_EDGES.map((model) => [`${L}|${model}|CustomerRefund`, SA1552_GAP] as [string, string]),
 ]);
 
 const key = (v: Violation) => `${v.list}|${v.model}|${v.referencing}`;
@@ -170,6 +176,15 @@ describe("wipe / fresh-start order lists respect RESTRICT FKs (SA-594)", () => {
       );
     });
   }
+
+  it("SA-1552: without its GAP entries, each CustomerRefund edge fails the pin (an edge is never silently allowed)", () => {
+    const order = nukeModels().filter((m) => byName.has(m));
+    const withoutSa1552 = new Map([...ALLOWED_PREEXISTING].filter(([, why]) => why !== SA1552_GAP));
+    const bad = checkOrder(L, order)
+      .filter((v) => !withoutSa1552.has(key(v)))
+      .map((v) => `${v.model} <- ${v.referencing}`);
+    expect(bad.sort()).toEqual(SA1552_EDGES.map((m) => `${m} <- CustomerRefund`).sort());
+  });
 
   it("reset-and-seed.ts is excluded because its list names delegates that are not models", () => {
     expect(resetAndSeedDelegates().filter((m) => !byName.has(m)).length).toBeGreaterThan(0);

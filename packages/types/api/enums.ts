@@ -447,6 +447,19 @@ export const CHECK_RETURN_REASON_VALUES = [
   "OTHER",
 ] as const;
 export type CheckReturnReason = (typeof CHECK_RETURN_REASON_VALUES)[number];
+
+// SA-1552 PR0 (one refund model): what a CustomerRefund pays back, and its state. Pinned set-equal to the Prisma
+// `CustomerRefundSourceKind` and `CustomerRefundStatus` enums by `enum-parity.spec.ts`.
+export const CUSTOMER_REFUND_SOURCE_KIND_VALUES = ["RETURN", "ADVANCE", "CREDIT_NOTE"] as const;
+export type CustomerRefundSourceKind = (typeof CUSTOMER_REFUND_SOURCE_KIND_VALUES)[number];
+export const CUSTOMER_REFUND_STATUS_VALUES = [
+  "REQUESTED",
+  "PAID",
+  "REJECTED",
+  "CANCELLED",
+  "VOID",
+] as const;
+export type CustomerRefundStatus = (typeof CUSTOMER_REFUND_STATUS_VALUES)[number];
 export type TenantClass = (typeof TENANT_CLASS_VALUES)[number];
 
 // Feature grants PR-1: per-tenant entitlement override effect. Pinned set-equal to the

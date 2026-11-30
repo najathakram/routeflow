@@ -239,6 +239,8 @@ model Tenant {
   emailDeliveries EmailDelivery[]
   counterDayCloses   CounterDayClose[]
   counterParkedCarts CounterParkedCart[]
+  // SA-1552 PR0: refunds paid out of this row's money (CustomerRefund).
+  customerRefunds    CustomerRefund[]
 
   @@index([slug])
   @@index([status])
