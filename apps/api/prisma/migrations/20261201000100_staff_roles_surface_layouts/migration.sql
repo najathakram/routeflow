@@ -7,8 +7,9 @@
 --   "User"                     += "staffRoleId" TEXT NULL and "staffRoleBasisName" TEXT NULL (nothing writes it yet), += "deniedCapabilities"
 --                              and "grantedCapabilities" TEXT[] NOT NULL DEFAULT '{}' (constant default: metadata only, no rewrite; NOT
 --                              NULL because old code serves between this migration and the deploy). Composite FK ("tenantId","staffRoleId")
---                              -> "StaffRole"("tenantId","id") ON DELETE RESTRICT (SA-1550 #4: a role of another business can never be
---                              linked, and deleting a linked role is refused; NEVER SET NULL, it would null "User"."tenantId"). CHECKs
+--                              -> "StaffRole"("tenantId","id") ON DELETE RESTRICT ON UPDATE RESTRICT (SA-1550 #4: a role of another business can never be
+--                              linked, deleting a linked role is refused, and changing a linked role's "tenantId" is refused so it can never move a user to
+--                              another business; NEVER SET NULL or CASCADE, either would rewrite "User"."tenantId"). CHECKs
 --                              "User_capabilities_disjoint" and "User_staffRoleId_tenant_chk" (a MATCH SIMPLE key skips a NULL tenantId,
 --                              so a linked user must have one). Index ("tenantId","staffRoleId").
 --   "SurfaceKind", "SurfaceScope"  new enums. "SurfaceLayout" new table, unique ("tenantId","surface","scope","scopeId"), FK to "Tenant"
@@ -22,9 +23,11 @@
 -- ("unsafe use of new value").
 --
 -- Additive only: two new empty tables, five defaulted-or-nullable columns, two enums, one enum value. Nothing dropped or rewritten.
--- LOCK PROFILE: ONE transaction. A brief ACCESS EXCLUSIVE on "User" for the ADD COLUMNs (metadata only, no rewrite) and the non-concurrent
--- CREATE INDEX (a scan of "User", a table of thousands of rows; Squawk does not gate it here), SHARE ROW EXCLUSIVE on "User" and
--- "Tenant" for the foreign keys, a lock on the enum type for ADD VALUE; VALIDATE CONSTRAINT scans "User" once per constraint.
+-- LOCK PROFILE: ONE transaction. Every statement on "User" is grouped at the end (after both new tables, their indexes and their
+-- "Tenant" foreign keys), but the ACCESS EXCLUSIVE lock the ADD COLUMNs take on "User" is held until COMMIT, across the non-concurrent
+-- CREATE INDEX, the foreign-key add and every VALIDATE CONSTRAINT scan of "User" (Squawk does not gate any of it here). The ADD COLUMNs
+-- are metadata only (no rewrite); at thousands of rows the whole hold is sub-second. SHARE ROW EXCLUSIVE on "Tenant" for the two
+-- foreign keys, a lock on the enum type for ADD VALUE.
 -- `SET LOCAL lock_timeout = '5s'` bounds every wait; a timeout rolls the whole file back (recorded FAILED; recover with
 -- `prisma migrate resolve --rolled-back 20261201000100_staff_roles_surface_layouts` from apps/api, then re-run; NEVER `--applied`).
 -- DEPLOY ORDER (sitting; this folder goes to prod FIRST, folder 2 LAST):
@@ -37,12 +40,24 @@
 -- generated without it throws P2023 on every read of that column (login and refresh included), as BAD_DEBT did. This PR alone is safe:
 -- nothing reads the value yet. Run folder 2's rollback SQL BEFORE any Railway rollback behind the deploy that carries COUNTER.
 --
--- Rollback (nothing references the objects yet):
+-- A hard delete of a "Tenant" fails closed while any user holds a role link: "User"."tenantId" is ON DELETE SET NULL, and the SET NULL
+-- trips "User_staffRoleId_tenant_chk". Production deleteTenant is a soft delete; T3c and any cleanup path must clear the links first.
+--
+-- Rollback (nothing references the objects yet). Two cases:
+--   (a) the apply FAILED (for example a lock_timeout): from apps/api run
+--       `prisma migrate resolve --rolled-back 20261201000100_staff_roles_surface_layouts`, then re-run. NEVER `--applied`.
+--       (`--rolled-back` works only for a FAILED apply; it refuses a folder that applied successfully.)
+--   (b) deliberately reversing an APPLIED folder 1. Only possible while folder 2 (20261201000900) has not run and no deploy that
+--       carries COUNTER is serving. Order: roll the api back FIRST, to a deploy that does not know the new columns (code that selects
+--       whole "User" rows would fail after the drop), then run this as one transaction:
+--   BEGIN; SET LOCAL lock_timeout = '5s';
 --   ALTER TABLE "User" DROP CONSTRAINT "User_tenantId_staffRoleId_fkey", DROP CONSTRAINT "User_capabilities_disjoint",
 --     DROP CONSTRAINT "User_staffRoleId_tenant_chk";
 --   DROP INDEX "User_tenantId_staffRoleId_idx";
 --   ALTER TABLE "User" DROP COLUMN "staffRoleId", DROP COLUMN "staffRoleBasisName", DROP COLUMN "deniedCapabilities", DROP COLUMN "grantedCapabilities";
 --   DROP TABLE "StaffRole"; DROP TABLE "SurfaceLayout"; DROP TYPE "SurfaceKind"; DROP TYPE "SurfaceScope";
+--   DELETE FROM "_prisma_migrations" WHERE migration_name = '20261201000100_staff_roles_surface_layouts';
+--   COMMIT;
 --   (a Postgres enum value cannot be dropped; COUNTER stays, unused, which is harmless once folder 2's rollback has run.)
 
 BEGIN;
@@ -56,12 +71,6 @@ CREATE TYPE "SurfaceScope" AS ENUM ('TENANT', 'ROLE', 'USER');
 
 -- AlterEnum
 ALTER TYPE "OperatorPermissionGroup" ADD VALUE 'COUNTER';
-
--- AlterTable
-ALTER TABLE "User" ADD COLUMN     "deniedCapabilities" TEXT[] NOT NULL DEFAULT '{}',
-ADD COLUMN     "grantedCapabilities" TEXT[] NOT NULL DEFAULT '{}',
-ADD COLUMN     "staffRoleBasisName" TEXT,
-ADD COLUMN     "staffRoleId" TEXT;
 
 -- CreateTable
 CREATE TABLE "SurfaceLayout" (
@@ -106,17 +115,23 @@ CREATE UNIQUE INDEX "StaffRole_tenantId_name_key" ON "StaffRole"("tenantId", "na
 -- CreateIndex
 CREATE UNIQUE INDEX "StaffRole_tenantId_id_key" ON "StaffRole"("tenantId", "id");
 
--- CreateIndex
-CREATE INDEX "User_tenantId_staffRoleId_idx" ON "User"("tenantId", "staffRoleId");
-
 -- AddForeignKey
 ALTER TABLE "SurfaceLayout" ADD CONSTRAINT "SurfaceLayout_tenantId_fkey" FOREIGN KEY ("tenantId") REFERENCES "Tenant"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "StaffRole" ADD CONSTRAINT "StaffRole_tenantId_fkey" FOREIGN KEY ("tenantId") REFERENCES "Tenant"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
+-- AlterTable
+ALTER TABLE "User" ADD COLUMN     "deniedCapabilities" TEXT[] NOT NULL DEFAULT '{}',
+ADD COLUMN     "grantedCapabilities" TEXT[] NOT NULL DEFAULT '{}',
+ADD COLUMN     "staffRoleBasisName" TEXT,
+ADD COLUMN     "staffRoleId" TEXT;
+
+-- CreateIndex
+CREATE INDEX "User_tenantId_staffRoleId_idx" ON "User"("tenantId", "staffRoleId");
+
 -- AddForeignKey (NOT VALID, validated below)
-ALTER TABLE "User" ADD CONSTRAINT "User_tenantId_staffRoleId_fkey" FOREIGN KEY ("tenantId", "staffRoleId") REFERENCES "StaffRole"("tenantId", "id") ON DELETE RESTRICT ON UPDATE CASCADE NOT VALID;
+ALTER TABLE "User" ADD CONSTRAINT "User_tenantId_staffRoleId_fkey" FOREIGN KEY ("tenantId", "staffRoleId") REFERENCES "StaffRole"("tenantId", "id") ON DELETE RESTRICT ON UPDATE RESTRICT NOT VALID;
 
 -- Hand-added CHECKs (Prisma cannot model them), NOT VALID then validated below.
 ALTER TABLE "StaffRole" ADD CONSTRAINT "StaffRole_capabilities_disjoint" CHECK (NOT ("deniedCapabilities" && "grantedCapabilities")) NOT VALID;

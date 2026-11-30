@@ -232,7 +232,18 @@ describe("COUNTER group and the editable flag (W-1496 T3a, SA-1550 #5)", () => {
     );
   });
 
-  it("no web or mobile source builds a switch list from PERMISSION_GROUPS without reading the editable flag", () => {
+  // Every way an editor could list the groups: the registry rows, the helper, the enum values, or the registry's keys.
+  const SWITCH_LIST_SOURCES =
+    /\bPERMISSION_GROUPS\b|\ballPermissionGroups\b|\bOPERATOR_PERMISSION_GROUP_VALUES\b|Object\.keys\(\s*GROUP_INTRODUCED\s*\)/;
+  // Files that read the list without drawing a switch, each with its reason.
+  const SWITCH_SCAN_ALLOWLIST = new Map<string, string>([
+    [
+      "apps/web/lib/api/my-permissions.ts",
+      "computes the signed-in operator's deny list (every group minus the held ones); it draws no switches",
+    ],
+  ]);
+
+  it("no web or mobile source builds a switch list from the groups without reading the editable flag", () => {
     // The per-operator permission editors do not exist on this base (no client of PUT /users/:id/permissions); this pins the
     // class for the first one that does: any file that reads PERMISSION_GROUPS must also read `editable` from the registry.
     const offenders: string[] = [];
@@ -243,7 +254,11 @@ describe("COUNTER group and the editable flag (W-1496 T3a, SA-1550 #5)", () => {
         if (e.isDirectory()) walk(full);
         else if (/\.(ts|tsx)$/.test(e.name) && !/\.(test|spec)\.tsx?$/.test(e.name)) {
           const src = fs.readFileSync(full, "utf8");
-          if (/\bPERMISSION_GROUPS\b/.test(src) && !/\.editable\b/.test(src)) {
+          if (
+            SWITCH_LIST_SOURCES.test(src) &&
+            !/\.editable\b/.test(src) &&
+            !SWITCH_SCAN_ALLOWLIST.has(path.relative(REPO_ROOT, full).replace(/\\/g, "/"))
+          ) {
             offenders.push(path.relative(REPO_ROOT, full));
           }
         }

@@ -98,6 +98,24 @@ describeDb(
       await expect(prisma.staffRole.delete({ where: { id: r.id } })).resolves.toBeDefined();
     });
 
+    it("changing a linked role's tenantId is refused (ON UPDATE RESTRICT) and never moves the user to another business", async () => {
+      const slug = assertTestTenant(`qa-roles-c-${RUN_SUFFIX}`, "staff-roles.schema.db.spec.ts");
+      const other = await prisma.tenant.create({ data: { slug, name: `Acme third ${slug}` } });
+      try {
+        const r = await role("Pinned");
+        const u = await operator("pinned", { staffRoleId: r.id });
+        await expect(
+          prisma.staffRole.update({ where: { id: r.id }, data: { tenantId: other.id } }),
+        ).rejects.toThrow(/foreign key|violat|Foreign key/i);
+        const after = await prisma.user.findUniqueOrThrow({ where: { id: u.id } });
+        expect(after.tenantId).toBe(tenantId);
+        expect(after.staffRoleId).toBe(r.id);
+        await prisma.user.update({ where: { id: u.id }, data: { staffRoleId: null } });
+      } finally {
+        await prisma.tenant.delete({ where: { id: other.id } }).catch(() => undefined);
+      }
+    });
+
     it("a user can never link a role of another business (composite FK on tenantId + id)", async () => {
       const slug = assertTestTenant(`qa-roles-b-${RUN_SUFFIX}`, "staff-roles.schema.db.spec.ts");
       const other = await prisma.tenant.create({ data: { slug, name: `Acme other ${slug}` } });

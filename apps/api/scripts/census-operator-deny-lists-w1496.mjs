@@ -112,6 +112,15 @@ export function checkArgs(argv) {
   return { ok: true, timeoutS };
 }
 
+/** 3 (and a STOP line on `log`) when the verdict says T3a stops; 0 otherwise. */
+export function exitCodeFor(verdict, log) {
+  if (!verdict.stopT3a) return 0;
+  log(
+    `STOP: ${verdict.liveOrdersDenied} live user(s) deny ORDERS - T3a goes back to the SA (SA-1550 §8)`,
+  );
+  return 3;
+}
+
 export async function runCensus(client, { timeoutS = DEFAULT_TIMEOUT_S, log = () => {} } = {}) {
   await client.query("SET default_transaction_read_only = on");
   const [{ transaction_read_only: ro }] = (await client.query("SHOW transaction_read_only")).rows;
@@ -131,7 +140,16 @@ export async function runCensus(client, { timeoutS = DEFAULT_TIMEOUT_S, log = ()
     log(`${NAME}: ${q.name} ${out[q.name].length} rows in ${out.timingMs[q.name]} ms`);
   }
   out.timingMs.total = Date.now() - t0;
+  out.verdict = stopVerdict(out.q1);
   return out;
+}
+
+/** SA-1550 #8: a non-zero ORDERS deny on a LIVE tenant stops T3a (back to the SA). Sums Q1's live rows. */
+export function stopVerdict(q1Rows) {
+  const liveOrdersDenied = (q1Rows ?? [])
+    .filter((r) => r.tenant_class === "live")
+    .reduce((n, r) => n + Number(r.orders_denied), 0);
+  return { liveOrdersDenied, stopT3a: liveOrdersDenied > 0 };
 }
 
 async function main(argv) {
@@ -144,15 +162,25 @@ async function main(argv) {
   if (!url) return 2;
   const { Client } = require("pg");
   const client = new Client({ connectionString: url });
-  await client.connect();
+  let connected = false;
   try {
+    try {
+      await client.connect();
+      connected = true;
+    } catch (e) {
+      // only the error code: a connect error message can carry the host
+      console.error(`${NAME}: connect failed (${e.code ?? "no code"})`);
+      return 1;
+    }
     const census = await runCensus(client, { timeoutS: args.timeoutS, log: console.error });
     console.log(JSON.stringify(census, null, 2));
+    const code = exitCodeFor(census.verdict, console.error);
+    if (code !== 0) return code;
   } catch (e) {
     console.error(`${NAME}: ${e.message}`);
     return e.exitCode ?? 1;
   } finally {
-    await client.end();
+    if (connected) await client.end();
   }
   return 0;
 }

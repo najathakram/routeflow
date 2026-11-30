@@ -93,7 +93,7 @@ describe("W-1496 T3a-1 migration folder (staff roles, surface layouts, COUNTER)"
     expect(sql).toContain(`ADD COLUMN "staffRoleId" TEXT`);
     expect(sql).toContain(`ADD COLUMN "staffRoleBasisName" TEXT`);
     expect(sql).toContain(
-      `ALTER TABLE "User" ADD CONSTRAINT "User_tenantId_staffRoleId_fkey" FOREIGN KEY ("tenantId", "staffRoleId") REFERENCES "StaffRole"("tenantId", "id") ON DELETE RESTRICT ON UPDATE CASCADE NOT VALID`,
+      `ALTER TABLE "User" ADD CONSTRAINT "User_tenantId_staffRoleId_fkey" FOREIGN KEY ("tenantId", "staffRoleId") REFERENCES "StaffRole"("tenantId", "id") ON DELETE RESTRICT ON UPDATE RESTRICT NOT VALID`,
     );
     expect(sql).toContain(
       `ALTER TABLE "User" VALIDATE CONSTRAINT "User_tenantId_staffRoleId_fkey"`,

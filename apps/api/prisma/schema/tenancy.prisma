@@ -368,7 +368,7 @@ model User {
   tenantId            String?
 
   tenant               Tenant?              @relation(fields: [tenantId], references: [id])
-  staffRole            StaffRole?           @relation(fields: [tenantId, staffRoleId], references: [tenantId, id], onDelete: Restrict)
+  staffRole            StaffRole?           @relation(fields: [tenantId, staffRoleId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
   customer             Customer?
   driver               Driver?
   deviceTokens         DeviceToken[]

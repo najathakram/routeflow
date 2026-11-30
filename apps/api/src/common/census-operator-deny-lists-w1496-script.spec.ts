@@ -20,7 +20,7 @@ const CODE_ONLY = SOURCE.replace(/\/\*[\s\S]*?\*\//g, "")
 
 function run(body: string): any {
   const code = `
-import { CENSUS_SQL, splitCensusSql, checkArgs, runCensus, classParams } from "${HREF}";
+import { CENSUS_SQL, splitCensusSql, checkArgs, runCensus, classParams, stopVerdict, exitCodeFor } from "${HREF}";
 ${body}
 `;
   const res = spawnSync(process.execPath, ["--input-type=module", "-e", code], {
@@ -118,6 +118,55 @@ describe("W-1496 T3a census script (operator deny lists)", () => {
     expect(res.calls.filter((c: string) => c === "ROLLBACK")).toHaveLength(5);
     expect(res.bad.ok).toBe(false);
     expect(res.ok.ok).toBe(true);
+  });
+
+  it("SA-1550 #8: a live ORDERS deny gives a STOP verdict and exit 3; zero (or test-only) gives none", () => {
+    const res = run(`
+      const logs = [];
+      const live = stopVerdict([
+        { tenant_class: "live", role: "OPERATOR", orders_denied: "2" },
+        { tenant_class: "live", role: "DRIVER", orders_denied: "1" },
+        { tenant_class: "test", role: "OPERATOR", orders_denied: "9" },
+      ]);
+      const liveCode = exitCodeFor(live, (m) => logs.push(m));
+      const zero = stopVerdict([
+        { tenant_class: "live", role: "OPERATOR", orders_denied: "0" },
+        { tenant_class: "test", role: "OPERATOR", orders_denied: "4" },
+      ]);
+      const zeroLogs = [];
+      const zeroCode = exitCodeFor(zero, (m) => zeroLogs.push(m));
+      console.log(JSON.stringify({ live, liveCode, logs, zero, zeroCode, zeroLogs }));`);
+    expect(res.live).toEqual({ liveOrdersDenied: 3, stopT3a: true });
+    expect(res.liveCode).toBe(3);
+    expect(res.logs).toEqual([
+      "STOP: 3 live user(s) deny ORDERS - T3a goes back to the SA (SA-1550 §8)",
+    ]);
+    expect(res.zero).toEqual({ liveOrdersDenied: 0, stopT3a: false });
+    expect(res.zeroCode).toBe(0);
+    expect(res.zeroLogs).toEqual([]);
+  });
+
+  it("puts the verdict in the printed result", () => {
+    const res = run(`
+      const client = { query: async (q) => {
+        if (q === "SHOW transaction_read_only") return { rows: [{ transaction_read_only: "on" }] };
+        if (typeof q === "string" && q.includes("-- Q1 ")) return { rows: [{ tenant_class: "live", role: "OPERATOR", orders_denied: "1" }] };
+        return { rows: [] }; } };
+      const out = await runCensus(client);
+      console.log(JSON.stringify(out.verdict));`);
+    expect(res).toEqual({ liveOrdersDenied: 1, stopT3a: true });
+  });
+
+  it("a connect error prints only the error code, never a host or message", () => {
+    const res = spawnSync(process.execPath, [SCRIPT], {
+      encoding: "utf8",
+      cwd: API_DIR,
+      env: { ...process.env, DATABASE_URL: "postgresql://u:p@127.0.0.1:1/none" },
+    });
+    expect(res.status).toBe(1);
+    const line = res.stderr.split("\n").find((l) => l.includes("connect failed")) ?? "";
+    expect(line).toMatch(/^census-operator-deny-lists-w1496: connect failed \(\w+\)$/);
+    expect(line).not.toMatch(/127\.0\.0\.1|ECONNREFUSED connect|address/i);
   });
 
   it("states its own usage line", () => {

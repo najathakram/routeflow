@@ -112,9 +112,10 @@ export const GROUP_INTRODUCED: Record<
   // SA-1050 (owner 2026-10-20, "off by default"): the first group that ships OFF. Every later group keeps default-on.
   BAD_DEBT: { addedIn: "2026-10", restrictedDefault: "OFF", editable: true },
   // W-1496 T3a (SA-930 Q3, SA-1550 #5): ships ON for everyone (not in OPERATOR_DEFAULT_DENIED_GROUPS) and is NEVER a live switch
-  // before T3b: `granted` is the full set of groups that are ON, so a client that omitted COUNTER would deny it on save. Until
-  // T3b the server derives COUNTER from ORDERS; the stamp folder 20261201000900_counter_group_stamp copies existing ORDERS denies
-  // onto it. T3b flips `editable` to true and deletes the derive rule with the ORDERS lock.
+  // before T3b: `granted` is the full set of groups that are ON, so a client that omitted COUNTER would deny it on save. T0/T0m
+  // carry the derive rule (COUNTER follows ORDERS, SA-1550 #5); nothing derives it yet. The stamp folder
+  // 20261201000900_counter_group_stamp copies existing ORDERS denies onto it. T3b flips `editable` to true and deletes the
+  // derive rule with the ORDERS lock.
   COUNTER: { addedIn: "2026-12", restrictedDefault: "ON", editable: false },
 };
 
