@@ -65,7 +65,7 @@ describe("GROUP_INTRODUCED", () => {
 
   it("the nine baseline groups are all ON for restricted operators", () => {
     for (const key of OPERATOR_PERMISSION_GROUP_VALUES.filter(
-      (k) => k !== "BAD_DEBT" && k !== "COUNTER",
+      (k) => k !== "BAD_DEBT" && k !== "COUNTER" && k !== "PAYMENT_SPLIT",
     )) {
       expect(GROUP_INTRODUCED[key]).toEqual({
         addedIn: "2026-10",
@@ -187,9 +187,9 @@ describe("PERMISSION_ROUTE_MAP + permissionForPath", () => {
 });
 
 describe("COUNTER group and the editable flag (W-1496 T3a, SA-1550 #5)", () => {
-  it("COUNTER is the last enum value, labelled Counter, introduced 2026-12, ON, and NOT editable", () => {
-    expect(OPERATOR_PERMISSION_GROUP_VALUES[OPERATOR_PERMISSION_GROUP_VALUES.length - 1]).toBe(
-      "COUNTER",
+  it("COUNTER follows BAD_DEBT, labelled Counter, introduced 2026-12, ON, and NOT editable", () => {
+    expect(OPERATOR_PERMISSION_GROUP_VALUES.indexOf("COUNTER")).toBe(
+      OPERATOR_PERMISSION_GROUP_VALUES.indexOf("BAD_DEBT") + 1,
     );
     expect(PERMISSION_GROUPS.find((g) => g.key === "COUNTER")).toMatchObject({
       label: "Counter",
@@ -204,12 +204,13 @@ describe("COUNTER group and the editable flag (W-1496 T3a, SA-1550 #5)", () => {
     expect([...OPERATOR_DEFAULT_DENIED_GROUPS]).toEqual(["BAD_DEBT"]);
   });
 
-  it("every group has a boolean editable flag; only COUNTER is false until T3b", () => {
+  it("every group has a boolean editable flag; only COUNTER (until T3b) and PAYMENT_SPLIT (until A3) are false", () => {
     for (const key of OPERATOR_PERMISSION_GROUP_VALUES) {
       expect(typeof GROUP_INTRODUCED[key].editable).toBe("boolean");
     }
     expect(OPERATOR_PERMISSION_GROUP_VALUES.filter((k) => !GROUP_INTRODUCED[k].editable)).toEqual([
       "COUNTER",
+      "PAYMENT_SPLIT",
     ]);
   });
 
@@ -267,5 +268,36 @@ describe("COUNTER group and the editable flag (W-1496 T3a, SA-1550 #5)", () => {
     walk(path.join(REPO_ROOT, "apps", "web"));
     walk(path.join(REPO_ROOT, "apps", "mobile"));
     expect(offenders).toEqual([]);
+  });
+});
+
+describe("PAYMENT_SPLIT group (W-1469 H-4a, lead ruling 11-30 09:23Z)", () => {
+  it("is the last enum value, labelled Split payments by hand, after COUNTER, numbered 12", () => {
+    expect(OPERATOR_PERMISSION_GROUP_VALUES[OPERATOR_PERMISSION_GROUP_VALUES.length - 1]).toBe(
+      "PAYMENT_SPLIT",
+    );
+    expect(OPERATOR_PERMISSION_GROUP_VALUES.indexOf("PAYMENT_SPLIT")).toBe(
+      OPERATOR_PERMISSION_GROUP_VALUES.indexOf("COUNTER") + 1,
+    );
+    const row = PERMISSION_GROUPS.find((g) => g.key === "PAYMENT_SPLIT");
+    expect(row).toMatchObject({ label: "Split payments by hand", order: 12 });
+    expect(row!.description).toMatch(/once hand splitting ships/);
+  });
+
+  it("ships ON (not default-denied), introduced 2026-12, and is NOT editable until A3", () => {
+    expect(GROUP_INTRODUCED.PAYMENT_SPLIT).toEqual({
+      addedIn: "2026-12",
+      restrictedDefault: "ON",
+      editable: false,
+    });
+    expect([...OPERATOR_DEFAULT_DENIED_GROUPS]).not.toContain("PAYMENT_SPLIT");
+  });
+
+  it("is left out of the switch list an editor draws and a write may change (the editable groups)", () => {
+    const writable = PERMISSION_GROUPS.filter((g) => GROUP_INTRODUCED[g.key].editable).map(
+      (g) => g.key,
+    );
+    expect(writable).not.toContain("PAYMENT_SPLIT");
+    expect(writable).toHaveLength(OPERATOR_PERMISSION_GROUP_VALUES.length - 2);
   });
 });

@@ -83,6 +83,12 @@ export const PERMISSION_GROUPS: readonly PermissionGroupInfo[] = [
     description: "Use the counter (point of sale) screens and take counter sales.",
     order: 11,
   },
+  {
+    key: "PAYMENT_SPLIT",
+    label: "Split payments by hand",
+    description: "Split one payment across invoices by hand (applies once hand splitting ships).",
+    order: 12,
+  },
 ];
 
 /**
@@ -117,6 +123,10 @@ export const GROUP_INTRODUCED: Record<
   // 20261201000900_counter_group_stamp copies existing ORDERS denies onto it. T3b flips `editable` to true and deletes the
   // derive rule with the ORDERS lock.
   COUNTER: { addedIn: "2026-12", restrictedDefault: "ON", editable: false },
+  // W-1469 H-4a (lead ruling 11-30 09:23Z): ships ON (the brief is silent on the default) and is NEVER a live switch before A3,
+  // for the same reason as COUNTER: a client that omitted it would deny it on save. Nothing reads it until hand splitting
+  // ships; A3 flips `editable` to true.
+  PAYMENT_SPLIT: { addedIn: "2026-12", restrictedDefault: "ON", editable: false },
 };
 
 /** Whether the permission check only reports (`shadow`) or applies (`live`) the groups. */
