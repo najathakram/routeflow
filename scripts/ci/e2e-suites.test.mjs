@@ -1,6 +1,7 @@
 // e2e-suites.test.mjs (P6): the marketing-site Playwright projects run nightly, not after a deploy.
 //   1. ci.yml's after-deploy e2e step and post-deploy.yml's Playwright step run E2E_SUITE=app;
-//   2. e2e-marketing-nightly.yml is scheduled and runs E2E_SUITE=marketing;
+//   2. e2e-marketing-nightly.yml is scheduled and runs E2E_SUITE=marketing, then (C5) the quarantined app tests
+//      with E2E_SUITE=app (pinned in e2e-quarantine-wiring.test.mjs);
 //   3. no other workflow step runs `playwright test` without an E2E_SUITE (nightly.yml, the disabled
 //      full regression, is the one deliberate exception and stays the full suite).
 // Which spec files each suite holds is pinned in apps/web/lib/e2e-suites.test.ts (it loads the real
@@ -44,9 +45,9 @@ test("the after-deploy runs are app-only: ci.yml e2e and post-deploy.yml set E2E
   assert.deepEqual(suites("post-deploy.yml"), ["app"]);
 });
 
-test("the marketing nightly is scheduled and runs E2E_SUITE=marketing", () => {
+test("the marketing nightly is scheduled and runs E2E_SUITE=marketing (then C5's quarantined app tests)", () => {
   const text = read("e2e-marketing-nightly.yml");
-  assert.deepEqual(suites("e2e-marketing-nightly.yml"), ["marketing"]);
+  assert.deepEqual(suites("e2e-marketing-nightly.yml"), ["marketing", "app"]);
   assert.match(text, /^on:\n(?:.*\n)*?\s{2}schedule:\n\s{4}- cron: "[^"]+"/m);
   assert.doesNotMatch(text, /^\s*#\s*schedule:/m, "the schedule must not be commented out");
 });

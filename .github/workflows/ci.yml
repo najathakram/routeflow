@@ -983,6 +983,11 @@ jobs:
           # P6: app health only. The marketing-site projects run nightly in e2e-marketing-nightly.yml
           # (apps/web/lib/e2e-suites.ts; scripts/ci/e2e-suites.test.mjs pins both sides).
           E2E_SUITE: app
+          # C5: one retry, not the config default of 2 (lib/e2e-run-options.ts). Over 19 after-deploy runs
+          # (2026-11-29/30) a retry rescued 1 test, while 48-66 retries a run spent the 38-minute budget on
+          # tests that failed all 3 attempts. A flaky test goes in e2e/quarantine.json (@quarantine), not
+          # into more retries. Pinned by scripts/ci/e2e-quarantine-wiring.test.mjs.
+          E2E_RETRIES: "1"
           PLAYWRIGHT_BASE_URL: ${{ secrets.PLAYWRIGHT_BASE_URL || 'https://routeflowweb-production.up.railway.app' }}
           PLAYWRIGHT_TENANT_SLUG: ${{ secrets.PLAYWRIGHT_TENANT_SLUG || 'e2e-routeflow' }}
           # Optional — see the job comment. Empty (secret absent) = seed skipped.

@@ -150,3 +150,19 @@ test("an entry both over 14 days and expired reports both problems [only the fir
     "Q-1 expired on 2026-11-20: fix the test or remove it, never extend silently",
   ]);
 });
+
+// R-537 LOW: a backslash could match either branch, so an unclosed title full of `\\` backtracked exponentially.
+test("an unclosed title full of backslashes fails fast [exponential backtracking took seconds]", () => {
+  const src = 'test("' + "\\\\a\n".repeat(16);
+  const start = performance.now();
+  assert.deepEqual(taggedSpecs({ "e2e/e.spec.ts": src }), []);
+  const ms = performance.now() - start;
+  assert.ok(ms < 250, `taggedSpecs took ${Math.round(ms)} ms on 16 escaped backslashes`);
+});
+
+test("escaped backslashes and quotes inside a title still read as one title", () => {
+  const src = 'test("path a\\\\b \\"quoted\\" @quarantine", () => {});\n';
+  assert.deepEqual(taggedSpecs({ "e2e/f.spec.ts": src }), [
+    { spec: "e2e/f.spec.ts", title: 'path a\\\\b \\"quoted\\" @quarantine' },
+  ]);
+});
