@@ -4,7 +4,7 @@ import { OPERATOR_PERMISSION_GROUP_VALUES } from "@routeflow/types";
 
 /**
  * W-1496 T3a-1 (SA-1548 D2 + D4), T1: folder 1 is schema only. Two new tables (StaffRole, SurfaceLayout), three columns on
- * User, two enums, two CHECKs and one new OperatorPermissionGroup value (COUNTER). No data step: the COUNTER stamp is folder 2
+ * User, two enums, four CHECKs, one trigger on User and one new OperatorPermissionGroup value (COUNTER). No data step: the COUNTER stamp is folder 2
  * (20261201000900_counter_group_stamp, another PR), which runs after this deploy is serving (a value added in a transaction
  * cannot be used until it commits, and a client generated without it throws P2023).
  */
@@ -18,6 +18,8 @@ const executable = () =>
     .filter((line) => !line.trim().startsWith("--"))
     .join("\n");
 const squash = (s: string) => s.replace(/\s+/g, " ").trim();
+/** The one plpgsql body (its inner semicolons would split it); pinned by its own test below. */
+const FUNCTION_BLOCK = /CREATE FUNCTION "user_staff_role_tenant_lock"\(\)[\s\S]*?\$\$;/g;
 
 describe("W-1496 T3a-1 migration folder (staff roles, surface layouts, COUNTER)", () => {
   it("is the only folder of its timestamp and sorts after the previous newest folder", () => {
@@ -32,15 +34,18 @@ describe("W-1496 T3a-1 migration folder (staff roles, surface layouts, COUNTER)"
     expect(executable()).toContain("SET LOCAL lock_timeout = '5s'");
   });
 
-  it("holds only CREATE TYPE/TABLE/INDEX, ADD COLUMN, ADD CONSTRAINT and ALTER TYPE ADD VALUE", () => {
+  it("holds only CREATE TYPE/TABLE/INDEX/TRIGGER, ADD COLUMN, ADD CONSTRAINT, ALTER TYPE ADD VALUE and the one trigger function", () => {
+    const fns = executable().match(FUNCTION_BLOCK) ?? [];
+    expect(fns).toHaveLength(1);
     const stmts = executable()
+      .replace(FUNCTION_BLOCK, "")
       .split(";")
       .map((s) => squash(s))
       .filter((s) => s && s !== "BEGIN" && s !== "COMMIT" && !s.startsWith("SET LOCAL"));
     expect(stmts.length).toBeGreaterThan(8);
     for (const st of stmts) {
       expect(st).toMatch(
-        /^(CREATE TYPE|CREATE TABLE|CREATE UNIQUE INDEX|CREATE INDEX|ALTER TYPE "OperatorPermissionGroup" ADD VALUE|ALTER TABLE "[A-Za-z]+" (ADD COLUMN|ADD CONSTRAINT|VALIDATE CONSTRAINT))/,
+        /^(CREATE TYPE|CREATE TABLE|CREATE UNIQUE INDEX|CREATE INDEX|CREATE TRIGGER "User_staffRole_tenant_lock" |ALTER TYPE "OperatorPermissionGroup" ADD VALUE|ALTER TABLE "[A-Za-z]+" (ADD COLUMN|ADD CONSTRAINT|VALIDATE CONSTRAINT))/,
       );
     }
     expect(executable()).not.toMatch(
@@ -102,6 +107,30 @@ describe("W-1496 T3a-1 migration folder (staff roles, surface layouts, COUNTER)"
     expect(sql).toContain(
       `CREATE INDEX "User_tenantId_staffRoleId_idx" ON "User"("tenantId", "staffRoleId")`,
     );
+  });
+
+  it("locks a user's tenantId while a role link is set before or after the write (trigger, after the validations)", () => {
+    const sql = squash(executable());
+    const fn = squash((executable().match(FUNCTION_BLOCK) ?? [""])[0]);
+    expect(fn).toContain(
+      `CREATE FUNCTION "user_staff_role_tenant_lock"() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$`,
+    );
+    expect(fn).toContain(
+      `IF NEW."tenantId" IS DISTINCT FROM OLD."tenantId" AND (OLD."staffRoleId" IS NOT NULL OR NEW."staffRoleId" IS NOT NULL) THEN RAISE EXCEPTION 'user_staff_role_tenant_lock' USING ERRCODE = '23514'`,
+    );
+    expect(fn).toContain("RETURN NEW;");
+    const trigger = `CREATE TRIGGER "User_staffRole_tenant_lock" BEFORE UPDATE OF "tenantId", "staffRoleId" ON "User" FOR EACH ROW EXECUTE FUNCTION "user_staff_role_tenant_lock"()`;
+    expect(sql).toContain(trigger);
+    expect(sql.indexOf(trigger)).toBeGreaterThan(
+      sql.indexOf(`VALIDATE CONSTRAINT "SurfaceLayout_tenant_scope_chk"`),
+    );
+    expect(sql.indexOf(trigger)).toBeLessThan(sql.lastIndexOf("COMMIT;"));
+    const header = raw()
+      .split("\n")
+      .filter((l) => l.startsWith("--"))
+      .join("\n");
+    expect(header).toContain(`DROP TRIGGER "User_staffRole_tenant_lock" ON "User"`);
+    expect(header).toContain(`DROP FUNCTION "user_staff_role_tenant_lock"()`);
   });
 
   it("makes every capability array NOT NULL DEFAULT '{}' on both tables, and leaves the deny-list default alone", () => {
