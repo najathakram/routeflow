@@ -56,6 +56,10 @@ on:
       - "apps/api/src/platform-admin/tenant-bucket-list.ts"
       - "apps/api/src/import/numbering.service.ts"
       - "apps/api/src/invoices/invoices.service.ts"
+      # W-1471 A0: the standalone payment writer, moved out of invoices.service.ts.
+      - "apps/api/src/invoices/standalone-payment-writer.ts"
+      # W-1471 A2: the allocation guard the standalone writer runs before any row is written.
+      - "apps/api/src/invoices/allocation-guard.ts"
       # #4569 broke trial-addon-checkout.db.spec.ts on master unseen (billing code only, so no Replay ran).
       - "apps/api/src/billing/**"
       # B667 (#1185 review round 4): recomputeOrderFromInvoices' coverage/orphan-cancel logic

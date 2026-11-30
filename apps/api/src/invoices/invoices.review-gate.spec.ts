@@ -294,7 +294,10 @@ describe("InvoicesService: the review gate on an order with an open price flag (
       open();
       refused(
         await service
-          .recordStandalonePayment(dto(), { source: "STAFF_ALLOCATION" })
+          .recordStandalonePayment(dto(), {
+            source: "STAFF_ALLOCATION",
+            allocationCheck: "SEEN_MATCHES",
+          })
           .catch((e) => e),
       );
       expect(prisma.invoicePayment.create).not.toHaveBeenCalled();
@@ -314,14 +317,20 @@ describe("InvoicesService: the review gate on an order with an open price flag (
     it("recordStandalonePayment (STAFF_ALLOCATION): an unflagged order records (master's value)", async () => {
       seedSent();
       resolved();
-      await service.recordStandalonePayment(dto(), { source: "STAFF_ALLOCATION" });
+      await service.recordStandalonePayment(dto(), {
+        source: "STAFF_ALLOCATION",
+        allocationCheck: "SEEN_MATCHES",
+      });
       expect(prisma.invoicePayment.create).toHaveBeenCalledTimes(1);
     });
 
     it("recordStandalonePayment (STRIPE_SETTLE): records while flagged and never asks the gate; the flag stays open", async () => {
       seedSent();
       open();
-      await service.recordStandalonePayment(dto(), { source: "STRIPE_SETTLE" });
+      await service.recordStandalonePayment(dto(), {
+        source: "STRIPE_SETTLE",
+        allocationCheck: "SEEN_MATCHES",
+      });
       expect(prisma.invoicePayment.create).toHaveBeenCalledTimes(1);
       expect(prisma.orderReviewFlag.findMany).not.toHaveBeenCalled();
       expect(prisma.orderReviewFlag.updateMany).not.toHaveBeenCalled();

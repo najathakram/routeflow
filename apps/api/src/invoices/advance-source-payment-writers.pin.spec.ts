@@ -21,7 +21,7 @@ export function setsSourcePaymentId(site: Pick<CallSite, "args" | "scope">): boo
 /** The exact (file#function) writers. */
 export const SOURCE_PAYMENT_WRITERS: readonly { id: string; calls: number; reason: string }[] = [
   {
-    id: "invoices/invoices.service.ts#writeStandalonePayment",
+    id: "invoices/standalone-payment-writer.ts#writeStandalonePayment",
     calls: 1,
     reason: "SA-879: a standalone payment's excess advance, linked to the group's first row",
   },

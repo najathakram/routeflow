@@ -2,59 +2,47 @@ import * as React from "react";
 import { render, screen, within } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createTestQueryClient } from "@/test-utils/render";
+import { insightsOf, linesOf, saleLine } from "@/test-utils/product-sales-fixtures";
 import { SalesHistoryCard } from "./SalesHistoryCard";
 
 /**
  * SA-1077 (W-1093): the product page's sales card strikes the list price only on a line sold BELOW it. A line sold above its
  * list (a tier above Retail, or a staff upsell) never shows the lower list price: `isAboveListLine` is the one rule.
  */
-const line = (
-  id: string,
-  unitPrice: number,
-  originalPrice: number | null,
-  overridden: boolean,
-) => ({
-  date: "2026-01-05",
-  invoiceId: `inv-${id}`,
-  invoiceNumber: `INV-${id}`,
-  orderId: null,
-  orderNumber: null,
-  customerId: `c-${id}`,
-  customerName: `Buyer ${id}`,
-  qty: 1,
-  boxes: null,
-  pieces: null,
-  unitsPerBox: null,
-  unitPrice,
-  lineTotal: unitPrice,
-  originalPrice,
-  overridden,
-});
+const line = (id: string, unitPrice: number, originalPrice: number | null, overridden: boolean) =>
+  saleLine({
+    lineId: `l-${id}`,
+    invoiceId: `inv-${id}`,
+    invoiceNumber: `INV-${id}`,
+    customerId: `c-${id}`,
+    customerName: `Buyer ${id}`,
+    qty: 1,
+    unitPrice,
+    lineTotal: unitPrice,
+    originalPrice,
+    overridden,
+  });
 
-jest.mock("@/lib/api/product-sales", () => ({
-  useProductSales: () => ({
-    data: {
-      lines: [
-        line("above", 12, 10, true),
-        line("below", 8, 10, true),
-        line("upsell", 15, 10, true),
-        line("plain", 10, null, false),
-      ],
-      summary: {
-        count: 4,
-        buyers: 4,
-        totalQty: 4,
-        totalRevenue: 45,
-        minPrice: 8,
-        avgPrice: 11.25,
-        maxPrice: 15,
-      },
-    },
-    isLoading: false,
-    isError: false,
-    refetch: jest.fn(),
-  }),
+const mockInsights = jest.fn();
+const mockLines = jest.fn();
+jest.mock("@/lib/api/product-insights", () => ({
+  useProductInsights: (...a: unknown[]) => mockInsights(...a),
+  useProductSalesLines: (...a: unknown[]) => mockLines(...a),
 }));
+
+beforeEach(() => {
+  mockInsights.mockReturnValue(
+    insightsOf({ invoicedQtyPieces: 4, netQtyPieces: 4, lineNet: 45, buyers: 4 }),
+  );
+  mockLines.mockReturnValue(
+    linesOf([
+      line("above", 12, 10, true),
+      line("below", 8, 10, true),
+      line("upsell", 15, 10, true),
+      line("plain", 10, null, false),
+    ]),
+  );
+});
 
 const rowOf = (name: string) => screen.getByText(name).closest("tr")!;
 

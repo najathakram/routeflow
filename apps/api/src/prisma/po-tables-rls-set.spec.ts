@@ -11,6 +11,7 @@ const NEW_TABLES = [
   "PurchaseOrderReceiptLine",
   "PurchaseOrderCharge",
   "PurchaseOrderChargeAllocation",
+  "PurchaseOrderChargePosting",
 ];
 
 const API_DIR = path.join(__dirname, "..", "..");
