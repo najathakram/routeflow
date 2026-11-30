@@ -1,5 +1,5 @@
 import { BadRequestException } from "@nestjs/common";
-import type { NavLayout } from "@routeflow/types";
+import type { NavLayout, NavPreset } from "@routeflow/types";
 
 /**
  * The per-tenant sidebar layout (SA-1209): the key, the limit, the tolerant reader and the shape check.
@@ -9,6 +9,14 @@ import type { NavLayout } from "@routeflow/types";
  */
 export const NAV_LAYOUT_CONFIG_KEY = "settings.navLayout";
 export const NAV_LAYOUT_MAX_PINNED = 5;
+/** W-1500: the menu presets (missing = classic), pinned equal to packages/types by nav-layout-settings.spec.ts. */
+export const NAV_PRESET_VALUES: readonly NavPreset[] = [
+  "classic",
+  "sales-purchasing-finance",
+  "invoice-led",
+];
+const isPreset = (v: unknown): v is NavPreset =>
+  typeof v === "string" && (NAV_PRESET_VALUES as readonly string[]).includes(v);
 /** The Settings leaf is never hidden: the reader drops it from `hidden` (SA-1209 section 2). */
 const NEVER_HIDDEN = "/settings";
 
@@ -22,11 +30,15 @@ const isStringArray = (v: unknown): v is string[] =>
 /** One leading "/", not "//" (a protocol-relative or empty path is not a menu href). */
 const isHref = (v: string): boolean => v.startsWith("/") && !v.startsWith("//");
 
-function shapeOf(v: unknown): NavLayout | null {
+/** The three lists, plus `preset` exactly as given (checked by the writer, filtered by the reader). */
+type RawLayout = { pinned: string[]; order: string[]; hidden: string[]; preset?: unknown };
+function shapeOf(v: unknown): RawLayout | null {
   if (!v || typeof v !== "object" || Array.isArray(v)) return null;
   const { pinned, order, hidden } = v as Record<string, unknown>;
   if (!isStringArray(pinned) || !isStringArray(order) || !isStringArray(hidden)) return null;
-  return { pinned, order, hidden };
+  return "preset" in v
+    ? { pinned, order, hidden, preset: (v as Record<string, unknown>).preset }
+    : { pinned, order, hidden };
 }
 
 /** Never throws: a missing, corrupt or wrong-shaped value is the default layout. Duplicates collapse; `/settings` is not hideable. */
@@ -44,10 +56,12 @@ export function parseNavLayoutSettings(raw: string | null | undefined): NavLayou
     pinned: [...new Set(v.pinned.filter(isHref))].slice(0, NAV_LAYOUT_MAX_PINNED),
     order: [...new Set(v.order)],
     hidden: [...new Set(v.hidden.filter(isHref))].filter((h) => h !== NEVER_HIDDEN),
+    // W-1500: a known preset is kept; anything else reads as classic (no key).
+    ...(isPreset(v.preset) ? { preset: v.preset } : {}),
   };
 }
 
-/** The writer's shape check, and only the shape: three arrays of strings, `pinned` at most 5, every href one leading "/". Else 400. */
+/** The writer's shape check, and only the shape: three arrays of strings, `pinned` at most 5, every href one leading "/", an optional known preset. Else 400. */
 export function validateNavLayoutInput(raw: unknown): NavLayout {
   const v = shapeOf(raw);
   if (!v) {
@@ -63,5 +77,13 @@ export function validateNavLayoutInput(raw: unknown): NavLayout {
       "navLayout pinned and hidden entries must be page paths such as /invoices",
     );
   }
-  return v;
+  if ("preset" in v && !isPreset(v.preset)) {
+    throw new BadRequestException(
+      `navLayout.preset must be one of: ${NAV_PRESET_VALUES.join(", ")}`,
+    );
+  }
+  const { pinned, order, hidden } = v;
+  return "preset" in v
+    ? { pinned, order, hidden, preset: v.preset as NavPreset }
+    : { pinned, order, hidden };
 }

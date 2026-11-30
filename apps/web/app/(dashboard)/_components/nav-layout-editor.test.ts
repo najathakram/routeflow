@@ -2,10 +2,13 @@ import type { NavLayout } from "@routeflow/types";
 import { buildOperatorNavIndex, type OperatorNavContext } from "./build-operator-nav";
 import {
   DEFAULT_NAV_LAYOUT,
+  applyNavPreset,
   editorRows,
   moveRow,
+  navPresetOf,
   pinBlock,
   sameNavLayout,
+  suggestNavPreset,
   togglePin,
   toggleHidden,
 } from "./nav-layout-editor";
@@ -166,5 +169,77 @@ describe("reset and compare", () => {
     expect(sameNavLayout(layout({ pinned: ["/a"] }), layout({ pinned: ["/a"] }))).toBe(true);
     expect(sameNavLayout(layout({ order: ["a", "b"] }), layout({ order: ["b", "a"] }))).toBe(false);
     expect(sameNavLayout(layout({ hidden: ["/a"] }), layout())).toBe(false);
+  });
+});
+
+describe("presets (W-1500, item 35): Sales first and invoice-led", () => {
+  const SPF = "sales-purchasing-finance" as const;
+
+  it("Sales first sets the grouping and keeps pins, order and hidden as they were", () => {
+    const l = layout({ pinned: ["/orders"], order: ["/customers"], hidden: ["/estimates"] });
+    expect(applyNavPreset(l, SPF)).toEqual({ ...l, preset: SPF });
+  });
+
+  it("invoice-led: Sales first, Finance on top, Invoices pinned first; existing pins and hidden kept", () => {
+    const l = layout({
+      pinned: ["/orders"],
+      order: ["/customers", "finance"],
+      hidden: ["/estimates"],
+    });
+    expect(applyNavPreset(l, "invoice-led")).toEqual({
+      preset: "invoice-led",
+      pinned: ["/invoices", "/orders"],
+      order: ["finance", "/customers"],
+      hidden: ["/estimates"],
+    });
+  });
+
+  it("invoice-led never pushes the pins past 5, and shows Invoices again if it was hidden", () => {
+    const five = ["/a", "/b", "/c", "/d", "/e"];
+    expect(applyNavPreset(layout({ pinned: five }), "invoice-led").pinned).toEqual(five);
+    const hid = applyNavPreset(layout({ hidden: ["/invoices", "/returns"] }), "invoice-led");
+    expect(hid.hidden).toEqual(["/returns"]);
+    expect(hid.pinned).toEqual(["/invoices"]);
+  });
+
+  it("classic goes back to the classic grouping and keeps the rest", () => {
+    const l = { ...layout({ pinned: ["/orders"] }), preset: SPF };
+    expect(applyNavPreset(l, "classic")).toEqual({
+      ...layout({ pinned: ["/orders"] }),
+      preset: "classic",
+    });
+  });
+
+  it("choosing Sales first after invoice-led reads as Sales first (the stored value, not a guess)", () => {
+    const back = applyNavPreset(applyNavPreset(layout(), "invoice-led"), SPF);
+    expect(navPresetOf(back)).toBe(SPF);
+    expect(back.pinned).toEqual(["/invoices"]); // the pin stays the admin's to remove
+  });
+
+  it("names the preset a layout is on", () => {
+    expect(navPresetOf(layout())).toBe("classic");
+    expect(navPresetOf({ ...layout(), preset: "classic" })).toBe("classic");
+    expect(navPresetOf({ ...layout(), preset: SPF })).toBe(SPF);
+    expect(navPresetOf(applyNavPreset(layout(), "invoice-led"))).toBe("invoice-led");
+  });
+
+  it("suggests invoice-led only for a business with no delivery and no counter", () => {
+    expect(suggestNavPreset({ delivery: false, counter: false })).toBe("invoice-led");
+    expect(suggestNavPreset({ delivery: true, counter: false })).toBe("classic");
+    expect(suggestNavPreset({ delivery: false, counter: true })).toBe("classic");
+  });
+
+  it("a missing preset and classic compare equal; Sales first does not", () => {
+    expect(sameNavLayout(layout(), { ...layout(), preset: "classic" })).toBe(true);
+    expect(sameNavLayout(layout(), { ...layout(), preset: SPF })).toBe(false);
+  });
+
+  it("a move under Sales first drops a saved `orders` (it is the same row as `sales`)", () => {
+    const rows = editorRows(index({ navLayout: { ...layout(), preset: SPF } }), ["orders"])!;
+    expect(rows[0].id).toBe("sales");
+    const order = moveRow(rows, ["orders"], "finance", 0);
+    expect(order[0]).toBe("finance");
+    expect(order).toContain("sales");
+    expect(order).not.toContain("orders");
   });
 });

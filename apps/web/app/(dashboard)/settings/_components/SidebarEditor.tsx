@@ -2,7 +2,12 @@
 
 import * as React from "react";
 import { ArrowDown, ArrowUp, Eye, EyeOff, Pin, PinOff } from "lucide-react";
-import { NAV_LAYOUT_MAX_PINNED, NAV_LAYOUT_NEVER_HIDDEN, type NavLayout } from "@routeflow/types";
+import {
+  NAV_LAYOUT_MAX_PINNED,
+  NAV_LAYOUT_NEVER_HIDDEN,
+  type NavLayout,
+  type NavPreset,
+} from "@routeflow/types";
 import { Button, Card, cn, useToast } from "@routeflow/ui/web";
 import { SortableLines, useSortableLine, type LineMove } from "@/components/SortableLines";
 import { useNavLayout, useUpdateNavLayout } from "@/lib/api/nav-layout";
@@ -12,10 +17,13 @@ import type { NavEntry } from "../../_components/nav-config";
 import { useOperatorNavContext } from "../../_components/operator-nav-context";
 import {
   DEFAULT_NAV_LAYOUT,
+  applyNavPreset,
   editorRows,
   moveRow,
+  navPresetOf,
   pinBlock,
   sameNavLayout,
+  suggestNavPreset,
   togglePin,
   toggleHidden,
   type EditorLeaf,
@@ -38,9 +46,17 @@ export function SidebarEditor() {
   const { toast } = useToast();
   const [draft, setDraft] = React.useState<NavLayout | null>(null);
 
-  const indexNav = React.useMemo(() => (navCtx ? buildOperatorNavIndex(navCtx) : null), [navCtx]);
   const saved = savedQuery.data ?? DEFAULT_NAV_LAYOUT;
   const current = draft ?? saved;
+  // The rows follow the draft's grouping (W-1500), so choosing a preset regroups the list and the preview at once.
+  const preset = navPresetOf(current);
+  const indexNav = React.useMemo(
+    () =>
+      navCtx
+        ? buildOperatorNavIndex({ ...navCtx, navLayout: { ...DEFAULT_NAV_LAYOUT, preset } })
+        : null,
+    [navCtx, preset],
+  );
   const rows = indexNav ? editorRows(indexNav, current.order) : null;
   const preview = React.useMemo(
     () => (indexNav ? applyNavLayout(indexNav, current) : []),
@@ -100,6 +116,16 @@ export function SidebarEditor() {
         pages your team doesn&apos;t use. This changes the menu for everyone in your business. It
         never changes who can open a page.
       </p>
+
+      <PresetChooser
+        value={preset}
+        suggested={suggestNavPreset({
+          delivery: navCtx.routesAccess || navCtx.deliveryAccess,
+          counter: navCtx.counterEnabled,
+        })}
+        disabled={update.isPending}
+        onChoose={(p) => edit(applyNavPreset(current, p))}
+      />
 
       <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_14rem]">
         <Card className="p-0">
@@ -164,6 +190,85 @@ export function SidebarEditor() {
         </Button>
       </div>
     </div>
+  );
+}
+
+/** W-1500 (item 35): the three groupings an admin can choose, each with a one-line description. */
+const PRESET_OPTIONS: { id: NavPreset; label: string; desc: string }[] = [
+  {
+    id: "classic",
+    label: "Classic",
+    desc: "Orders, Dispatch, Warehouse and Finance (the original menu).",
+  },
+  {
+    id: "sales-purchasing-finance",
+    label: "Sales first",
+    desc: "Sales, Purchasing, Warehouse and Finance. Customers sit under Sales.",
+  },
+  {
+    id: "invoice-led",
+    label: "Invoice-led",
+    desc: "The Sales first groups, with Finance at the top and Invoices pinned.",
+  },
+];
+
+/**
+ * The grouping choice. Choosing one changes the draft only (the preview shows it); Save writes it. Invoice-led is
+ * marked Suggested for a business with no delivery and no counter, never applied on its own (owner question 1).
+ */
+function PresetChooser({
+  value,
+  suggested,
+  disabled,
+  onChoose,
+}: {
+  value: NavPreset;
+  suggested: NavPreset;
+  disabled: boolean;
+  onChoose: (p: NavPreset) => void;
+}) {
+  return (
+    <fieldset disabled={disabled}>
+      <legend className="mb-2 text-sm font-semibold text-navy">Grouping</legend>
+      <div className="grid gap-2 sm:grid-cols-3">
+        {PRESET_OPTIONS.map((o) => {
+          const id = `nav-preset-${o.id}`;
+          const checked = value === o.id;
+          return (
+            <div
+              key={o.id}
+              className={cn(
+                "flex gap-2 rounded-lg border p-3",
+                checked ? "border-brand-500 bg-brand-50" : "border-line bg-paper",
+              )}
+            >
+              <input
+                type="radio"
+                id={id}
+                name="nav-preset"
+                className="mt-0.5 h-4 w-4 shrink-0 accent-brand-600"
+                checked={checked}
+                aria-describedby={`${id}-desc`}
+                onChange={() => onChoose(o.id)}
+              />
+              <div className="min-w-0">
+                <label htmlFor={id} className="text-sm font-medium text-navy">
+                  {o.label}
+                  {suggested === o.id && o.id !== "classic" && (
+                    <span className="ml-2 rounded-full bg-brand-100 px-2 py-0.5 text-[11px] font-medium text-brand-700">
+                      Suggested
+                    </span>
+                  )}
+                </label>
+                <p id={`${id}-desc`} className="mt-0.5 text-xs text-navy/60">
+                  {o.desc}
+                </p>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </fieldset>
   );
 }
 
