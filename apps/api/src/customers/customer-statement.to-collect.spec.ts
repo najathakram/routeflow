@@ -71,4 +71,13 @@ describe("customer statement toCollect (SA-1026)", () => {
     const res = (await service.getStatementForOperator("cust-1", { includeExposure: true })) as any;
     expect(res.toCollect).toEqual({ count: 0, balance: 0 });
   });
+
+  it("W-1467 T4: the staff statement carries dueSoon; the buyer's read (no staff flag) has no key", async () => {
+    const staff = (await service.getStatementForOperator("cust-1", {
+      includeExposure: true,
+    })) as any;
+    expect(staff.dueSoon).toEqual({ count: 0, balance: 0, nextDueDate: null, windowDays: 7 });
+    const buyer = (await service.getStatementForOperator("cust-1")) as any;
+    expect("dueSoon" in buyer).toBe(false);
+  });
 });
