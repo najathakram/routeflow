@@ -143,6 +143,13 @@ export function chainProblem(steps, required = REQUIRED_IDS) {
 const fsForImports = {
   read: (rel) => readFileSync(join(ROOT, rel), "utf8"),
   exists: (rel) => existsSync(join(ROOT, rel)),
+  isFile: (rel) => {
+    try {
+      return lstatSync(join(ROOT, rel)).isFile();
+    } catch {
+      return false;
+    }
+  },
 };
 
 function main() {

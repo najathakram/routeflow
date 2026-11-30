@@ -298,8 +298,9 @@ export function importClosure(file, fs, maxDepth = 8) {
 }
 
 /**
- * Widen every path-gated self-test: `scripts/lib/` as a floor plus every file its script reaches by import.
- * A gated step whose script cannot be named or read loses its gate (always runs). Returns new step objects.
+ * Widen every path-gated self-test: `scripts/lib/` as a floor plus every file its script reaches by import and,
+ * when `fs.isFile` is given, every file that closure READS (`readClosure`, C2: a scope must cover its inputs, not
+ * only its source). A gated step whose script cannot be named or read loses its gate (always runs).
  */
 export function widenPaths(steps, fs) {
   return steps.map((s) => {
@@ -307,6 +308,70 @@ export function widenPaths(steps, fs) {
     const script = stepScript(s.cmd);
     const closure = script ? importClosure(script, fs) : null;
     if (!closure) return { ...s, paths: [] };
-    return { ...s, paths: [...new Set([...s.paths, "scripts/lib/", ...closure])] };
+    const reads = fs.isFile ? readClosure(script, fs) : [];
+    return { ...s, paths: [...new Set([...s.paths, "scripts/lib/", ...closure, ...reads])] };
   });
+}
+
+// ── Read coverage (C2) ────────────────────────────────────────────────────────────────────────────────────
+// A path scope is safe only when it names every file the step READS, not only its own source (#4635: a guard read
+// scripts/verify-chain.txt outside its paths and master went red). Static and over-inclusive on purpose: the
+// caller keeps only names that are real files.
+const ROOT_JOIN = /join\(\s*ROOT\s*((?:,\s*["'][^"'\n]+["']\s*)+)\)/g;
+const QUOTED = /["'`]([A-Za-z0-9_.@-][A-Za-z0-9_.@/-]*)["'`]/g;
+const DATA_EXT = /\.(?:mjs|cjs|js|ts|tsx|json|jsonl|txt|ya?ml|toml|md|sh)$/;
+
+/** Pure. Repo-relative names a module's text points at as data: `join(ROOT, "a", "b")` and quoted repo paths. */
+export function readTargets(text) {
+  const out = new Set();
+  for (const m of String(text).matchAll(ROOT_JOIN))
+    out.add([...m[1].matchAll(/["']([^"']+)["']/g)].map((p) => p[1]).join("/"));
+  for (const m of String(text).matchAll(QUOTED)) {
+    const s = m[1].replace(/^\.\//, "");
+    if (s.includes("/") || DATA_EXT.test(s)) out.add(s);
+  }
+  return [...out];
+}
+
+/**
+ * Every repo file a step script reaches: its import closure, every real file those modules name as data, and the
+ * same again for each script it names (a spawned tool), to a fixed point. `fs.isFile(rel)` decides "real file".
+ */
+export function readClosure(file, fs, maxScripts = 200) {
+  const files = new Set();
+  const queue = [file];
+  const done = new Set();
+  while (queue.length && done.size < maxScripts) {
+    const script = queue.shift();
+    if (done.has(script)) continue;
+    done.add(script);
+    for (const f of importClosure(script, fs) ?? []) {
+      files.add(f);
+      let text = "";
+      try {
+        text = fs.read(f);
+      } catch {
+        continue;
+      }
+      for (const name of readTargets(text)) {
+        // A name is repo-relative (`join(ROOT, ...)`) or relative to the module naming it (`resolve(here, "x.mjs")`).
+        const t = [name, joinRel(dirOf(f), name)].find((c) => c !== null && fs.isFile(c));
+        if (!t || files.has(t)) continue;
+        files.add(t);
+        if (/\.(?:mjs|cjs|js)$/.test(t) && !done.has(t)) queue.push(t);
+      }
+    }
+  }
+  return [...files].sort();
+}
+
+/** True when a path list covers `file` (a `dir/` entry covers everything under it). */
+export const pathsCover = (paths, file) =>
+  paths.some((p) => (p.endsWith("/") ? file.startsWith(p) : file === p));
+
+/** Files a path-scoped step reads that its (widened) paths do not cover: [] means the scope is safe. */
+export function uncoveredReads(step, fs) {
+  const script = stepScript(step.cmd);
+  if (!script || step.paths.length === 0) return [];
+  return readClosure(script, fs).filter((f) => !pathsCover(step.paths, f));
 }

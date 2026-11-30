@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,10 +16,13 @@ import {
   keepGoingFor,
   importClosure,
   parseChain,
+  readClosure,
   readEffectiveVerify,
+  readTargets,
   runChain,
   selectSteps,
   stepScript,
+  uncoveredReads,
   widenPaths,
 } from "./verify-chain.mjs";
 import {
@@ -288,7 +291,86 @@ const WHOLE_TREE_IDS = ["registry-root-self-test", "scan-signatures"];
 const realFs = {
   read: (rel) => readFileSync(join(ROOT, rel), "utf8"),
   exists: (rel) => existsSync(join(ROOT, rel)),
+  isFile: (rel) => {
+    try {
+      return lstatSync(join(ROOT, rel)).isFile();
+    } catch {
+      return false;
+    }
+  },
 };
+
+test("C2: readTargets names join(ROOT, ...) and quoted repo paths, not URLs, node: modules or computed joins", () => {
+  const text = [
+    'const a = readFileSync(join(ROOT, ".husky", "pre-push"), "utf8");',
+    'const b = JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8"));',
+    'spawnSync("node", ["scripts/campaign-check.mjs"]);',
+    'const c = path.resolve(here, "tool.mjs");',
+    'import x from "node:fs"; const u = "https://example.com/a.json";',
+    'readFileSync(join(ROOT, "scripts", name));',
+  ].join("\n");
+  const got = readTargets(text);
+  for (const want of [".husky/pre-push", "package.json", "scripts/campaign-check.mjs", "tool.mjs"])
+    assert.ok(got.includes(want), want);
+  for (const not of ["node:fs", "https://example.com/a.json", "scripts"])
+    assert.ok(!got.includes(not), not);
+});
+
+test("C2: a step whose script reads a data file outside its paths is caught, and widenPaths covers it", () => {
+  const files = {
+    "scripts/t.self-test.mjs":
+      'const T = path.resolve(here, "t.mjs");\nreadFileSync(join(ROOT, "data", "in.json"));\n',
+    "scripts/t.mjs": 'const cfg = readFileSync(join(ROOT, "conf", "c.txt"), "utf8");\n',
+    "data/in.json": "{}",
+    "conf/c.txt": "x",
+  };
+  const fs = {
+    read: (p) => {
+      if (!(p in files)) throw new Error("ENOENT");
+      return files[p];
+    },
+    exists: (p) => p in files,
+    isFile: (p) => p in files,
+  };
+  const [raw] = parseChain(
+    "t | selftest | scripts/t.self-test.mjs | node scripts/t.self-test.mjs\n",
+  );
+  assert.deepEqual(readClosure("scripts/t.self-test.mjs", fs), [
+    "conf/c.txt",
+    "data/in.json",
+    "scripts/t.mjs",
+    "scripts/t.self-test.mjs",
+  ]);
+  assert.deepEqual(uncoveredReads(raw, fs), ["conf/c.txt", "data/in.json", "scripts/t.mjs"]);
+  assert.deepEqual(
+    ids(selectSteps([raw], { files: ["conf/c.txt"], env: {} })),
+    [],
+    "red: the bare scope misses it",
+  );
+  const [step] = widenPaths([raw], fs);
+  assert.deepEqual(uncoveredReads(step, fs), []);
+  assert.deepEqual(ids(selectSteps([step], { files: ["conf/c.txt"], env: {} })), ["t"]);
+  assert.deepEqual(ids(selectSteps([step], { files: ["apps/web/a.tsx"], env: {} })), []);
+});
+
+test("C2: on the real chain every gated self-test covers every file it reads; the three C2 rows skip an app-only diff", () => {
+  const chain = widenPaths(realChain(), realFs);
+  const gaps = chain
+    .filter((s) => s.tags.has("selftest") && s.paths.length > 0)
+    .map((s) => [s.id, uncoveredReads(s, realFs)])
+    .filter(([, u]) => u.length > 0);
+  assert.deepEqual(gaps, [], "a gated step reads a file its paths do not cover");
+  const c2 = ["entitlement-sweep-self-test", "verify-gate-self-test", "verify-turbo-self-test"];
+  for (const id of c2)
+    assert.ok(chain.find((s) => s.id === id)?.paths.length > 0, `${id} is path-scoped`);
+  const ran = (files) => ids(selectSteps(chain, { files, env: {} }));
+  for (const id of c2)
+    assert.ok(!ran(["apps/web/app/page.tsx"]).includes(id), `${id} skips an app-only diff`);
+  assert.ok(ran(["scripts/entitlement-sweep.mjs"]).includes("entitlement-sweep-self-test"));
+  assert.ok(ran(["turbo.json"]).includes("verify-turbo-self-test"));
+  assert.ok(ran([".husky/pre-push"]).includes("verify-gate-self-test"));
+  assert.ok(ran(["scripts/lib/verify-result.mjs"]).includes("verify-gate-self-test"));
+});
 
 test("parseChain refuses paths on a tree step; a tree selftest runs even on a docs-only / ledger-only diff", () => {
   assert.throws(
