@@ -1335,6 +1335,10 @@ model ReturnItem {
   // Units rebuild P0a: sale-time unit-name snapshots (null = legacy line).
   baseLabel String?
   packLabel String?
+  // B1458 (W-1447, SA-1536 #4): the pieces of this STANDARD item that were never billed (never delivered), in the line's own
+  // unit like `qty`. Frozen once at receive; every money reader prices `qty - neverBilledQty`. Null = all billed (every row
+  // before this column, and every INLINE row, SA-1544 L-3).
+  neverBilledQty Decimal? @db.Decimal(10, 3)
 }
 
 // ─── Customer Special Prices ──────────────────────────────────────────────────
