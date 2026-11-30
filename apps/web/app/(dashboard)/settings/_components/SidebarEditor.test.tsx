@@ -98,7 +98,9 @@ describe("SidebarEditor", () => {
     );
     const pinEstimates = await screen.findByRole("button", { name: "Pin Estimates" });
     expect(pinEstimates).toBeDisabled();
-    expect(screen.getByText("You can pin up to 5 pages.")).toBeInTheDocument();
+    expect(
+      screen.getByText("You can pin up to 5 pages. Unpin one to pin another."),
+    ).toBeInTheDocument();
     fireEvent.click(pinEstimates);
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     expect(patch).not.toHaveBeenCalled();
@@ -132,10 +134,27 @@ describe("SidebarEditor", () => {
     expect(within(preview).getByText("All Orders")).toBeInTheDocument();
   });
 
-  it("Settings has no Hide button", async () => {
+  it("Settings has no Hide button, and its empty slot says why", async () => {
     renderEditor();
     expect(await screen.findByRole("button", { name: "Hide Customers" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Hide Settings" })).toBeNull();
+    expect(screen.getByTitle("Settings always stays in the menu.")).toBeInTheDocument();
+  });
+
+  it("SA-C: the help line says hiding a page is not access control", async () => {
+    renderEditor();
+    expect(
+      await screen.findByText(
+        "Choose the menu order, pin up to 5 pages to the top, and hide pages your team doesn't use. Hiding a page only takes it out of the menu. It doesn't change who can open it.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('SA-C: a save says "Sidebar saved."', async () => {
+    renderEditor();
+    fireEvent.click(await screen.findByRole("button", { name: "Move Customers up" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Sidebar saved.")).toBeInTheDocument();
   });
 
   it("while the plan is still loading it shows Loading, not a menu missing its plan-gated pages", async () => {
@@ -180,7 +199,9 @@ describe("SidebarEditor", () => {
     });
     fireEvent.click(await screen.findByRole("button", { name: "Move Customers up" }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(await screen.findByText("Couldn't save the sidebar")).toBeInTheDocument();
+    // SA-C: one line, no second description line
+    expect(await screen.findByText("Couldn't save the sidebar. Try again.")).toBeInTheDocument();
     expect(screen.queryByText(/internal detail the user must not see/)).toBeNull();
+    expect(screen.queryByText(/please try again/i)).toBeNull();
   });
 });
