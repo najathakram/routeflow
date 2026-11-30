@@ -1,0 +1,5 @@
+# Test placeholders (fake tokens) in commit 8f4a694d92, superseded by the next commit, which builds them at runtime.
+# One fingerprint per finding; never allowlist a whole file or rule here.
+8f4a694d92212db6e2eeb90b9c3371b2f00f46b0:scripts/ci/gitleaks-config.test.mjs:github-pat:65
+8f4a694d92212db6e2eeb90b9c3371b2f00f46b0:scripts/ci/gitleaks-config.test.mjs:stripe-access-token:65
+8f4a694d92212db6e2eeb90b9c3371b2f00f46b0:scripts/ci/gitleaks-config.test.mjs:generic-api-key:83
