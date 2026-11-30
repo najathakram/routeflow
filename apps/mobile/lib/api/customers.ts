@@ -3,7 +3,12 @@ import { apiClient } from "../api-client";
 import type { SelectablePaymentMethod } from "../payment-methods";
 import { shouldRetryCustomerPrices } from "../query-retry-policy";
 import { sendWithPaymentKey, type PaymentKeyHolder } from "../payment-submit-key";
-import type { CustomerComment, CustomerDocument, FulfillPath } from "@routeflow/types";
+import type {
+  CustomerComment,
+  CustomerDocument,
+  FulfillPath,
+  StatementDueSoon,
+} from "@routeflow/types";
 export type { CustomerComment, CustomerDocument } from "@routeflow/types";
 
 export interface CustomerSummary {
@@ -40,6 +45,8 @@ export interface CustomerDetail {
   deliveryWindowStart?: string;
   deliveryWindowEnd?: string;
   creditLimit?: number | string | null;
+  /** The customer's own payment terms, e.g. "Net 15"; empty when the business default applies. */
+  defaultPaymentTerms?: string | null;
   pricingTier?: number;
   currency?: string;
   notes?: string;
@@ -84,6 +91,10 @@ export interface CustomerStatement {
   /** Operator statement only: unissued DRAFT invoice balances with no open or
    *  delivered order behind them — shown beside, never inside, `creditExposure`. */
   pendingExposure?: number;
+  /** The server's total of credit notes + advances (SA-1214). */
+  creditTotal?: number;
+  /** W-1467, operator statement only: invoices falling due soon; absent on the buyer portal and on an older API. */
+  dueSoon?: StatementDueSoon;
   /** True when the transactions ledger below is a capped partial view of the full history. */
   transactionsTruncated: boolean;
   transactions: Array<{

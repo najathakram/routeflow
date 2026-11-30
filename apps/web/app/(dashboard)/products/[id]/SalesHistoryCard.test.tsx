@@ -2,56 +2,44 @@ import * as React from "react";
 import { render, screen } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createTestQueryClient } from "@/test-utils/render";
+import { insightsOf, linesOf, saleLine } from "@/test-utils/product-sales-fixtures";
 import { SalesHistoryCard } from "./SalesHistoryCard";
 
 /**
  * Money-display component 2/2. SalesHistoryCard's summary chips render
  * `fmt()` (lib/formatting.ts — the same `Intl.NumberFormat("en-US", {style:
  * "currency", currency:"USD"})` shape as lib/format.ts's `formatMoney`) over
- * raw numbers from the product-sales query. minPrice/avgPrice/maxPrice are
- * chosen purely to exercise the three required format cases (0, 1234.5,
- * -12.34) — a negative "max price" is not realistic data, only a formatting
- * probe.
+ * raw numbers from the product insights query (W-1498). Net sales / Avg per
+ * piece / Margin are chosen purely to exercise the three required format cases
+ * (0, 1234.5, -12.34) — a negative margin is a real shape (sold under cost).
  */
-jest.mock("@/lib/api/product-sales", () => ({
-  useProductSales: () => ({
-    data: {
-      lines: [
-        {
-          date: "2026-01-05",
-          invoiceId: "inv-1",
-          invoiceNumber: "INV-1",
-          orderId: null,
-          orderNumber: null,
-          customerId: "c1",
-          customerName: "Acme Foods",
-          qty: 10,
-          boxes: null,
-          pieces: null,
-          unitsPerBox: null,
-          // Distinct from the three summary-chip values below so each format
-          // assertion below matches exactly one element on the page.
-          unitPrice: 50,
-          lineTotal: 50,
-          originalPrice: null,
-          overridden: false,
-        },
-      ],
-      summary: {
-        count: 1,
-        buyers: 1,
-        totalQty: 10,
-        totalRevenue: 1234.5,
-        minPrice: 0,
-        avgPrice: 99.99,
-        maxPrice: -12.34,
-      },
-    },
-    isLoading: false,
-    isError: false,
-    refetch: jest.fn(),
-  }),
+const mockInsights = jest.fn();
+const mockLines = jest.fn();
+jest.mock("@/lib/api/product-insights", () => ({
+  useProductInsights: (...a: unknown[]) => mockInsights(...a),
+  useProductSalesLines: (...a: unknown[]) => mockLines(...a),
 }));
+
+beforeEach(() => {
+  mockInsights.mockReturnValue(
+    insightsOf(
+      {
+        lineNet: 1234.5,
+        margin: {
+          costedGross: 50,
+          costOfSale: 62.34,
+          margin: -12.34,
+          marginFraction: -0.2468,
+          uncostedLines: 0,
+        },
+      },
+      undefined,
+      0,
+    ),
+  );
+  // Distinct from the chip values so each format assertion matches exactly one element.
+  mockLines.mockReturnValue(linesOf([saleLine({ unitPrice: 50, lineTotal: 50 })]));
+});
 
 function renderCard() {
   const queryClient = createTestQueryClient();
@@ -63,17 +51,17 @@ function renderCard() {
 }
 
 describe("SalesHistoryCard — money display", () => {
-  it("formats 1234.5 as $1,234.50 (Total revenue chip)", () => {
+  it("formats 1234.5 as $1,234.50 (Net sales chip)", () => {
     renderCard();
     expect(screen.getByText("$1,234.50")).toBeInTheDocument();
   });
 
-  it("formats 0 as $0.00 (Min price chip)", () => {
+  it("formats 0 as $0.00 (Avg / piece chip)", () => {
     renderCard();
     expect(screen.getByText("$0.00")).toBeInTheDocument();
   });
 
-  it("formats -12.34 as -$12.34 (Max price chip)", () => {
+  it("formats -12.34 as -$12.34 (Margin chip)", () => {
     renderCard();
     expect(screen.getByText("-$12.34")).toBeInTheDocument();
   });

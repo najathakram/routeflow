@@ -110,9 +110,9 @@ describe("statusFromPayments: one body, one deliberate PAID caller (SA-763r P-3)
         }
       }
     }
-    expect(paid).toEqual(["invoices/invoices.service.ts#writeStandalonePayment"]);
+    expect(paid).toEqual(["invoices/standalone-payment-writer.ts#writeStandalonePayment"]);
     // and that site writes the audit row in the same transaction
-    const svc = sources.find((s) => s.rel === "invoices/invoices.service.ts")!.src;
+    const svc = sources.find((s) => s.rel === "invoices/standalone-payment-writer.ts")!.src;
     const at = svc.indexOf("async writeStandalonePayment(");
     const body = svc.slice(at, svc.indexOf("\n  }\n", at));
     expect(body).toContain("auditDeliberateOverpayment(");

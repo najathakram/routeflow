@@ -379,6 +379,24 @@ test("start-gate: seat cap and ranked id; warn default, deny in enforce; missing
   assert.equal(gate.run(start, c), "", "a non-array seats list counts as empty");
 });
 
+test("start-gate is enforced in the repo's modes.json (drill part 5 passed 2026-11-30): a 9th PC builder is denied", () => {
+  const repoModes = JSON.parse(
+    readFileSync(join(REPO_ROOT, ".claude", "routines", "modes.json"), "utf8"),
+  );
+  assert.equal(repoModes["start-gate"], "enforce");
+  assert.equal(repoModes["assign-guard"], "warn", "assign-guard stays warn-only");
+  const c = mk({ modes: repoModes });
+  jf(c.home, "seats.json", {
+    machine: "pc",
+    caps: { pc: 8, laptop: 3 },
+    seats: [1, 2, 3, 4, 5, 6, 7, 8].map((i) => ({ item: `bk-${i}`, machine: "pc" })),
+  });
+  jf(c.home, "ranked.json", { items: ["bk-12"] });
+  const ninth = hookOut(gate.run(session({ prompt: "role: builder\ndo bk-12 now" }), c));
+  assert.equal(ninth.permissionDecision, "deny");
+  assert.match(ninth.permissionDecisionReason, /8 builders already hold seats on pc, cap is 8/);
+});
+
 test("start-gate: a role line on line 1 or 3 counts, on line 4 it does not", () => {
   const c = mk({ modes: { "start-gate": "enforce" } });
   fullSeats(c.home);
@@ -465,6 +483,152 @@ test("start-gate: an old seats.json says so", () => {
   utimesSync(join(c.home, "seats.json"), new Date(NOW - 3 * HOUR), new Date(NOW - 3 * HOUR));
   const out = gate.run(agent({ subagent_type: "builder", prompt: "bk-12" }), c);
   assert.match(hookOut(out).additionalContext, /seats\.json is 3 h old: recount before trusting/);
+});
+
+// ---- start-gate: a builder on a risky ranked item (money, db, tenancy, signin) needs a panel decision record.
+const panelSeats = (home) => jf(home, "seats.json", { machine: "pc", caps: { pc: 4 }, seats: [] });
+
+test("start-gate: risky item without a decision record is refused in enforce, warned in warn", () => {
+  for (const risk of ["money", "db", "tenancy", "signin", "Database", "sign-in"]) {
+    const c = mk({ modes: { "start-gate": "enforce" } });
+    panelSeats(c.home);
+    jf(c.home, "ranked.json", { items: [{ id: "bk-12", risk }] });
+    const out = hookOut(gate.run(session({ prompt: "role: builder\nbuild bk-12" }), c));
+    assert.equal(out.permissionDecision, "deny", risk);
+    assert.match(
+      out.permissionDecisionReason,
+      /bk-12 has risk class \S+ and no architect-panel decision record: run \/architect-panel bk-12/,
+    );
+    assert.match(out.permissionDecisionReason, /risky items build only from a panel decision/);
+  }
+  const w = mk();
+  panelSeats(w.home);
+  jf(w.home, "ranked.json", { items: [{ id: "bk-12", risk: "money", decision: "" }] });
+  const warn = hookOut(gate.run(agent({ subagent_type: "builder", prompt: "bk-12" }), w));
+  assert.equal(warn.permissionDecision, undefined);
+  assert.match(warn.additionalContext, /^WARN-ONLY.*run \/architect-panel bk-12/s);
+});
+
+test("start-gate: a decision path to an existing file clears it; a missing file does not", () => {
+  const c = mk({ modes: { "start-gate": "enforce" } });
+  panelSeats(c.home);
+  const abs = join(c.home, "panel", "decision.md");
+  mkdirSync(dirname(abs), { recursive: true });
+  writeFileSync(abs, "# decision");
+  const start = session({ prompt: "role: builder\nbuild bk-12" });
+  jf(c.home, "ranked.json", { items: [{ id: "bk-12", risk: "money", decision: abs }] });
+  assert.equal(gate.run(start, c), "", "absolute path that exists");
+  jf(c.home, "ranked.json", {
+    items: [{ id: "bk-12", risk: "db", decision: "panel/decision.md" }],
+  });
+  assert.equal(gate.run(start, c), "", "path relative to home that exists");
+  jf(c.home, "ranked.json", { items: [{ id: "bk-12", risk: "db", decision: "panel/nope.md" }] });
+  const gone = hookOut(gate.run(start, c));
+  assert.equal(gone.permissionDecision, "deny");
+  assert.match(
+    gone.permissionDecisionReason,
+    /bk-12 decision record panel\/nope\.md not found: run \/architect-panel bk-12/,
+  );
+});
+
+test("start-gate: no risk class, other risk words, reviewers, role-less and non-lead starts are never panel-refused", () => {
+  const c = mk({ modes: { "start-gate": "enforce" } });
+  panelSeats(c.home);
+  jf(c.home, "ranked.json", {
+    items: ["bk-1", { id: "bk-2" }, { id: "bk-3", risk: "ui" }, { id: "bk-4", risk: "money" }],
+  });
+  for (const id of ["bk-1", "bk-2"])
+    assert.equal(gate.run(session({ prompt: `role: builder\nbuild ${id}` }), c), "", id);
+  const ui = hookOut(gate.run(session({ prompt: "role: builder\nbuild bk-3" }), c));
+  assert.equal(ui.permissionDecision, undefined, "an unknown risk word is a note, never a deny");
+  assert.match(ui.additionalContext, /^start-gate: bk-3 risk "ui" is not a panel class/);
+  assert.equal(gate.run(session({ prompt: "role: reviewer\nreview bk-4" }), c), "");
+  const roleless = hookOut(gate.run(session({ name: "bk-4", prompt: "build it" }), c));
+  assert.equal(roleless.permissionDecision, undefined);
+  assert.match(roleless.additionalContext, /^start-gate: names bk-4 but has no/);
+  const builder4 = session({ prompt: "role: builder\nbuild bk-4" });
+  assert.equal(gate.run(builder4, { ...c, env: { RF_LANE: "bk-1" } }), "", "non-lead");
+});
+
+test("start-gate: seat cap and missing panel record are both named in one refusal", () => {
+  const c = mk({ modes: { "start-gate": "enforce" } });
+  fullSeats(c.home);
+  jf(c.home, "ranked.json", { items: [{ id: "bk-12", risk: "tenancy" }] });
+  const out = hookOut(gate.run(session({ prompt: "role: builder\nbuild bk-12" }), c));
+  assert.match(out.permissionDecisionReason, /cap is 4; bk-12 has risk class tenancy/);
+});
+
+test("start-gate: every ranked id the brief names is panel-checked, not only the first", () => {
+  for (const [items, brief] of [
+    [["bk-1", { id: "bk-9", risk: "money" }], "build bk-9 (after bk-1 lands)"],
+    [[{ id: "bk-9", risk: "money" }, "bk-1"], "build bk-1; do not touch bk-9"],
+  ]) {
+    for (const mode of ["warn", "enforce"]) {
+      const c = mk({ modes: { "start-gate": mode } });
+      panelSeats(c.home);
+      jf(c.home, "ranked.json", { items });
+      const out = hookOut(gate.run(session({ prompt: `role: builder\n${brief}` }), c));
+      const text = mode === "enforce" ? out.permissionDecisionReason : out.additionalContext;
+      if (mode === "enforce") assert.equal(out.permissionDecision, "deny", brief);
+      else assert.equal(out.permissionDecision, undefined, brief);
+      assert.match(text, /bk-9 has risk class money .*run \/architect-panel bk-9/, brief);
+    }
+  }
+  const c = mk({ modes: { "start-gate": "enforce" } });
+  panelSeats(c.home);
+  jf(c.home, "ranked.json", {
+    items: [
+      { id: "bk-8", risk: "db" },
+      { id: "bk-9", risk: "money" },
+    ],
+  });
+  const both = hookOut(gate.run(session({ prompt: "role: builder\nbk-8 then bk-9" }), c));
+  assert.match(both.permissionDecisionReason, /run \/architect-panel bk-8; bk-9 has risk/);
+});
+
+test("start-gate: risk aliases map to the four classes, arrays count, unknown words get a note", () => {
+  const cases = {
+    signin: ["auth", "login", "sign in", "sign-in", "Sign In", "signin", "sign_in", " sign  in "],
+    money: ["billing", "payment", "invoice", "ledger", "money"],
+    db: ["migration", "schema", "prisma", "database", "db"],
+    tenancy: ["tenant", "multi-tenant", "tenancy"],
+  };
+  for (const [cls, words] of Object.entries(cases))
+    for (const risk of [...words, ...words.map((w) => [w])]) {
+      assert.equal(gate.riskOf(risk).risk, cls, JSON.stringify(risk));
+      const c = mk({ modes: { "start-gate": "enforce" } });
+      panelSeats(c.home);
+      jf(c.home, "ranked.json", { items: [{ id: "bk-12", risk }] });
+      const out = hookOut(gate.run(session({ prompt: "role: builder\nbuild bk-12" }), c));
+      assert.equal(out.permissionDecision, "deny", JSON.stringify(risk));
+      assert.match(out.permissionDecisionReason, new RegExp(`bk-12 has risk class ${cls} `));
+    }
+  assert.equal(gate.riskOf(["ui", "payment"]).risk, "money", "any risky element counts");
+  const c = mk({ modes: { "start-gate": "enforce" } });
+  panelSeats(c.home);
+  jf(c.home, "ranked.json", {
+    items: [
+      { id: "bk-12", risk: "perf" },
+      { id: "bk-13", risk: [] },
+    ],
+  });
+  const odd = hookOut(gate.run(session({ prompt: "role: builder\nbuild bk-12" }), c));
+  assert.equal(odd.permissionDecision, undefined);
+  assert.match(odd.additionalContext, /bk-12 risk "perf" is not a panel class/);
+  assert.equal(gate.run(session({ prompt: "role: builder\nbuild bk-13" }), c), "", "empty array");
+});
+
+test("start-gate: the decision path must be a file; '.' and a directory are refused", () => {
+  const c = mk({ modes: { "start-gate": "enforce" } });
+  panelSeats(c.home);
+  mkdirSync(join(c.home, "panel"), { recursive: true });
+  const start = session({ prompt: "role: builder\nbuild bk-12" });
+  for (const decision of [".", "panel", join(c.home, "panel")]) {
+    jf(c.home, "ranked.json", { items: [{ id: "bk-12", risk: "money", decision }] });
+    const out = hookOut(gate.run(start, c));
+    assert.equal(out.permissionDecision, "deny", decision);
+    assert.match(out.permissionDecisionReason, /not found: run \/architect-panel bk-12/);
+  }
 });
 
 test("start-gate: machine from host/target, local/this, hosts map, caps key; unknown gets a note", () => {

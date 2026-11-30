@@ -117,6 +117,8 @@ export interface InvoiceItem extends Partial<OverrideStampView> {
   subtotal?: number;
   /** Regulated category snapshot (set at invoice creation) — drives credit-note ledger reversal. */
   trackedCategoryId?: string | null;
+  /** W-1485: the category heading this line prints under on a grouped invoice, snapshotted at line creation (null = "Other items"). */
+  productCategoryLabel?: string | null;
   /** The levy this line billed (a Decimal arrives as a string); 0 for an exempt customer. CQ-03 names it. */
   categoryTaxAmount?: number | string | null;
   /** The category's tax type frozen on the line at sale time (B297). Null on a line billed before that migration. */
@@ -190,6 +192,8 @@ export interface InvoicePayment {
 export interface Invoice {
   id: string;
   invoiceNumber: string;
+  /** W-1485: "category" = print headings over the stored line order; frozen at create, null on every older invoice. */
+  lineGrouping?: string | null;
   /** SA-1026: STAFF reads only: "To collect" (a check not received yet), derived by the server. Never computed here. */
   toCollect?: ToCollectState;
   /** P-4: derived by the API; absent = never revised (no badge). */
