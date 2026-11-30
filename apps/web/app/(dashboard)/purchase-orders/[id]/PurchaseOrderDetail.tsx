@@ -314,7 +314,7 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
                     <td className="px-3 py-2 text-right text-navy/70">
                       {r.unitCost == null
                         ? "—"
-                        : `${r.unitCost.toFixed(boxedProductIds.has(r.productId) ? 4 : 2)}`}
+                        : `$${r.unitCost.toFixed(boxedProductIds.has(r.productId) ? 4 : 2)}`}
                     </td>
                     <td className="px-3 py-2 text-navy/70">{r.receivedBy?.username ?? "—"}</td>
                   </tr>
