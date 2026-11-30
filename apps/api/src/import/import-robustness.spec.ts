@@ -875,7 +875,12 @@ describe("ImportService — import robustness (F17)", () => {
       expect(result.imported).toBe(0);
       expect(prisma.invoicePayment.create).not.toHaveBeenCalled();
       expect(prisma.invoicePayment.findFirst).toHaveBeenCalledWith({
-        where: { invoiceId: "inv-zoho", reference: "PAY-778899" },
+        // W-1469 H-1: the dedupe reads non-VOID rows only (row 498 DEDUPE_STATUSES).
+        where: {
+          invoiceId: "inv-zoho",
+          reference: "PAY-778899",
+          status: { in: ["PAID", "PENDING", "DRAFT"] },
+        },
       });
       expect(paymentStore).toHaveLength(1);
     });
