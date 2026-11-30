@@ -10,9 +10,12 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isLedgerPath } from "./verify-scope.mjs";
 
 export const COLUMN_SEP = " | ";
 export const RUNNER_CMD = "node scripts/verify-chain.mjs";
+/** Tag for a step whose script scans the whole tracked tree: any file anywhere can fail it, so it is never gated. */
+export const TREE_TAG = "tree";
 
 /** Parse the chain text. Throws on a malformed line or a duplicate id (a typo must not drop a step silently). */
 export function parseChain(text) {
@@ -49,6 +52,10 @@ export function parseChain(text) {
           .filter(Boolean),
       ),
     ];
+    if (tags.has(TREE_TAG) && paths.length)
+      throw new Error(
+        `verify-chain line ${i + 1}: ${id} is tagged "${TREE_TAG}" (scans the whole tree), so it takes no paths`,
+      );
     steps.push({ id, tags, env, paths, cmd });
   });
   return steps;
@@ -65,7 +72,7 @@ const DOCS_RE = [
   /^\.claude\/(code-map|lessons|handoffs)\//,
   /^[^/]+\.md$/i,
 ];
-const LEDGER_RE = [/^\.claude\/campaign\//];
+// Ledger-only: isLedgerPath (scripts/lib/verify-scope.mjs, the one classifier allowed to name the register path).
 const matchesAny = (res, f) => res.some((re) => re.test(f));
 
 /**
@@ -79,7 +86,7 @@ export function classifyChange(files) {
   let ledger = false;
   for (const f of files) {
     if (matchesAny(DOCS_RE, f)) docs = true;
-    else if (matchesAny(LEDGER_RE, f)) ledger = true;
+    else if (isLedgerPath(f)) ledger = true;
     else return "code";
   }
   return docs && ledger ? "docs+ledger" : docs ? "docs" : "ledger";
@@ -96,6 +103,7 @@ const pathHit = (paths, files) =>
 
 /**
  * Decide every step: { step, run, why }. `files` = changed paths against the merge-base (null = unknown).
+ * A `tree` step (scans the whole tracked tree) has no paths and is never skipped as a docs/ledger-only change.
  * CI, FULL_VERIFY=1 and RF_VERIFY_ALL=1 run everything, except `local-only` steps under CI/FULL_VERIFY
  * (they would repeat a check that runs later in full).
  */
@@ -110,7 +118,8 @@ export function selectSteps(steps, { files, env = {} }) {
       return { step, run: false, why: "local-only (CI/full runs the full check later)" };
     if (all || cls === "unknown")
       return { step, run: true, why: all ? "run all" : "diff unknown: run all" };
-    if (light && has("selftest")) return { step, run: false, why: `${cls}-only change` };
+    if (light && has("selftest") && !has(TREE_TAG))
+      return { step, run: false, why: `${cls}-only change` };
     if (has("selftest") && step.paths.length > 0 && !pathHit(step.paths, files))
       return { step, run: false, why: "diff touches none of its paths" };
     return { step, run: true, why: "" };

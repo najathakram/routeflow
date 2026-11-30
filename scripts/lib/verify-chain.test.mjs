@@ -3,11 +3,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  TREE_TAG,
   chainAsText,
   classifyChange,
   effectiveVerify,
@@ -265,7 +266,67 @@ test("on the real chain: an app-only diff runs fewer steps than the full chain",
   assert.ok(app.length < all.length);
   assert.ok(app.includes("check-git-hooks") && !app.includes("plane-sync-self-test"));
   const docs = ids(selectSteps(chain, { files: ["docs/runbooks/x.md"], env: {} }));
-  assert.ok(docs.every((id) => chain.find((s) => s.id === id).tags.has("static")));
+  const tags = (id) => chain.find((s) => s.id === id).tags;
+  assert.ok(docs.every((id) => tags(id).has("static") || tags(id).has(TREE_TAG)));
+});
+
+// ---- whole-tree steps are never path-gated (PR #4614 Verify run 46333160354) ----------------------------------
+// registry-root.self-test.mjs git-greps the whole tracked tree, so a new file ANYWHERE (here scripts/lib/) can fail
+// it. A step like that must never be skipped because the diff missed its declared paths. Every step that scans the
+// whole tree is listed here by name, carries the `tree` tag, has no paths and runs for every kind of diff.
+const WHOLE_TREE_IDS = ["registry-root-self-test", "scan-signatures"];
+
+const realFs = {
+  read: (rel) => readFileSync(join(ROOT, rel), "utf8"),
+  exists: (rel) => existsSync(join(ROOT, rel)),
+};
+
+test("parseChain refuses paths on a tree step; a tree selftest runs even on a docs-only / ledger-only diff", () => {
+  assert.throws(
+    () => parseChain("t | selftest,tree | scripts/t.mjs | node scripts/t.mjs\n"),
+    /tagged "tree".*takes no paths/,
+  );
+  const steps = parseChain(FAKE + "scan | selftest,tree |  | node scan.mjs\n");
+  for (const f of ["docs/a.json", ".claude/lessons/_meta.json", ".claude/campaign/x.jsonl"])
+    assert.ok(ids(selectSteps(steps, { files: [f], env: {} })).includes("scan"), f);
+});
+
+test("every whole-tree step is tagged tree, has no paths and runs for an apps-only, scripts/lib-only, docs-only and ledger-only diff", () => {
+  const chain = widenPaths(realChain(), realFs);
+  const tagged = chain.filter((s) => s.tags.has(TREE_TAG)).map((s) => s.id);
+  assert.deepEqual(
+    tagged.sort(),
+    [...WHOLE_TREE_IDS].sort(),
+    "tree-tagged steps == WHOLE_TREE_IDS",
+  );
+  for (const id of WHOLE_TREE_IDS) {
+    const step = chain.find((s) => s.id === id);
+    assert.ok(step, `${id} is in the chain`);
+    assert.deepEqual(step.paths, [], `${id} has no path scope`);
+  }
+  for (const files of [
+    ["apps/web/src/app/page.tsx"],
+    ["scripts/lib/some-new-helper.mjs"],
+    ["docs/runbooks/x.json"],
+    [".claude/campaign/status/F1.jsonl"],
+  ]) {
+    const ran = ids(selectSteps(chain, { files, env: {} }));
+    for (const id of WHOLE_TREE_IDS) assert.ok(ran.includes(id), `${id} runs for ${files[0]}`);
+  }
+});
+
+test("a step whose script (or anything it imports) git-greps / ls-files the whole tree must be in WHOLE_TREE_IDS", () => {
+  // A git argv array starting with grep or ls-files that passes the repo root (a lone dot) as a pathspec.
+  const WHOLE_TREE_ARGV = /\[\s*["'](?:grep|ls-files)["'][^\]]*["']\.["']/;
+  const found = [];
+  for (const step of realChain()) {
+    const script = stepScript(step.cmd);
+    const closure = script ? importClosure(script, realFs) : null;
+    if (closure?.some((f) => WHOLE_TREE_ARGV.test(realFs.read(f)))) found.push(step.id);
+  }
+  assert.ok(found.includes("registry-root-self-test"), "the detector sees the known case");
+  const missing = found.filter((id) => !WHOLE_TREE_IDS.includes(id));
+  assert.deepEqual(missing, [], "tag these steps tree (no paths) and add them to WHOLE_TREE_IDS");
 });
 
 test("diffFiles: master, main and a detached HEAD mean 'run everything'", () => {

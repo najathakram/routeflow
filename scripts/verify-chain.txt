@@ -8,6 +8,9 @@
 #   static      cheap check, always runs
 #   selftest    a tool self-test: skipped locally on a docs-only / ledger-only change, and when `paths` is set
 #               and the diff against the merge-base with origin/master touches none of them. No paths = always.
+#   tree        the script scans the WHOLE tracked tree (git grep / git ls-files over ".", or a walk of apps/ and
+#               packages/), so a file anywhere can fail it: it takes no paths (the parser refuses them) and a selftest
+#               with it runs even on a docs-only / ledger-only change. Pinned by WHOLE_TREE_IDS in verify-chain.test.mjs.
 #   local-only  skipped in CI and under FULL_VERIFY=1 (the full check runs later in the chain anyway)
 #   env:K=V     environment for this step
 #   required    pinned BY NAME in scripts/lib/verify-chain.test.mjs; dropping it fails the test
@@ -22,13 +25,13 @@ validate-lock-edges | static |  | node scripts/validate-lock-edges.mjs
 validate-lessons | static |  | node scripts/validate-lessons.mjs
 validate-code-map | static |  | node scripts/validate-code-map.mjs
 scan-signatures-self-test | static |  | node .claude/skills/bug-hunt/scripts/scan-signatures.mjs --self-test
-scan-signatures | static |  | node .claude/skills/bug-hunt/scripts/scan-signatures.mjs
+scan-signatures | static,tree |  | node .claude/skills/bug-hunt/scripts/scan-signatures.mjs
 plan-check-all | static |  | node scripts/plan.mjs --check-all
 verify-turbo-self-test | selftest,required |  | node scripts/verify-turbo.self-test.mjs
 ci-lanes-self-test | selftest |  | node scripts/ci-lanes.self-test.mjs
 ci-budget-self-test | selftest |  | node scripts/ci-budget.self-test.mjs
 bugs-self-test | selftest,required | scripts/campaign/bugs.mjs;scripts/campaign/ | node scripts/campaign/bugs.mjs self-test
-registry-root-self-test | selftest |  | node scripts/registry-root.self-test.mjs
+registry-root-self-test | selftest,tree |  | node scripts/registry-root.self-test.mjs
 registry-clone-self-test | selftest | scripts/registry-clone.self-test.mjs;scripts/registry-clone.mjs;scripts/lib/ | node scripts/registry-clone.self-test.mjs
 registry-land-self-test | selftest | scripts/registry-land.self-test.mjs;scripts/registry-land.mjs;scripts/lib/ | node scripts/registry-land.self-test.mjs
 registry-write-self-test | selftest | scripts/registry-write.self-test.mjs;scripts/registry-write.mjs;scripts/lib/ | node scripts/registry-write.self-test.mjs
