@@ -97,8 +97,8 @@ test("light-check runs on every path ci.yml's paths-ignore hides from Verify", (
   const ignored = pullRequestList(ci.text, "paths-ignore");
   assert.ok(ignored.length > 0, "could not read ci.yml paths-ignore");
   const covered = new Set(pullRequestList(light.text, "paths"));
-  // local-assets/ is gitignored, so it can never appear in a PR diff
-  const missing = ignored.filter((p) => !covered.has(p) && !p.startsWith("local-assets"));
+  // every ignored path, local-assets/** included: it is gitignored, but a force-added file can still be in a diff
+  const missing = ignored.filter((p) => !covered.has(p));
   assert.deepEqual(missing, [], `light-check paths miss: ${missing.join(", ")}`);
 });
 
@@ -128,5 +128,27 @@ test("light-check and tool-tests never install packages", () => {
       .filter((l) => !/^\s*#/.test(l))
       .join("\n");
     assert.doesNotMatch(text, /npm (ci|install)\b/, `${f} must not run npm ci/install`);
+  }
+});
+
+test("the four PR checks cancel superseded runs, keyed on the PR number (minutes once private)", () => {
+  for (const f of ["light-check.yml", "pr-form.yml", "secrets-scan.yml", "tool-tests.yml"]) {
+    const text = workflows.find((w) => w.file === f).text;
+    assert.match(
+      text,
+      /^concurrency:\n {2}group: [\w-]+-\$\{\{ github\.event\.pull_request\.number \}\}\n {2}cancel-in-progress: true$/m,
+      `${f}: concurrency`,
+    );
+  }
+});
+
+test("light-check and tool-tests set up Node 24 with the same setup-node pin as ci.yml", () => {
+  const pin = /uses: (actions\/setup-node@[0-9a-f]{40}) # v[\d.]+/;
+  const ciPin = pin.exec(workflows.find((w) => w.file === "ci.yml").text)?.[1];
+  assert.ok(ciPin, "ci.yml setup-node pin");
+  for (const f of ["light-check.yml", "tool-tests.yml"]) {
+    const text = workflows.find((w) => w.file === f).text;
+    assert.equal(pin.exec(text)?.[1], ciPin, `${f}: setup-node pin`);
+    assert.match(text, /node-version: "24"/, `${f}: Node 24`);
   }
 });

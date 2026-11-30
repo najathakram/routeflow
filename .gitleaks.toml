@@ -10,6 +10,14 @@ description = "known false positives"
 paths = [
   # lockfile integrity hashes look like high-entropy keys
   '''package-lock\.json$''',
-  # names only, never values (CLAUDE.md): placeholders in example env files
-  '''(^|/)\.env\.example$''',
+]
+# Placeholder VALUES, wherever they appear (example env files included), matched against the detected
+# secret. No file is allowlisted whole, so a real secret pasted into an .env.example is still caught.
+regexes = [
+  '''^$''',
+  '''(?i)^change-?me''',
+  '''(?i)^your[-_]''',
+  '''^<[^>]*>$''',
+  '''(?i)^x{3,}''',
+  '''(?i)(example\.(com|org|net)|localhost|127\.0\.0\.1)''',
 ]

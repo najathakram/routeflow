@@ -3,8 +3,11 @@
 // Rules mirror .claude/hooks/stop.mjs, which this file must not drift from:
 //   Gate 2 / Gate 3: a PR that changes code (apps|packages|scripts, non-test, no code-map change in the
 //     same diff) or is a fix/* branch without a lessons change, needs the head commit trailer
-//     `Bookkeeping-Follow-Up: pending`.
-//   Gate 6: a code PR's body carries a `## Design Gate` heading.
+//     `Bookkeeping-Follow-Up: pending`. Always an error.
+//   Gate 6: a code PR carries a Design Gate: a body heading whose text starts with "Design Gate", or
+//     "Design Gate" / "Design-Gate:" in the head commit body. stop.mjs Gate 6 is still warn-only, so
+//     this is a WARNING until DESIGN_GATE_MODE below flips to "error" (one const, one diff).
+//   Reverts (head subject `Revert "...`) pass with a notice. Dependabot is skipped.
 //   Size: warn above 400 changed lines (lockfiles and generated files excluded).
 // gh and the environment are injected so the self-test needs neither the network nor a token.
 
@@ -12,8 +15,13 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+// "warn" | "error": what a code PR without a Design Gate gets. Flip to "error" only with stop.mjs Gate 6.
+export const DESIGN_GATE_MODE = "warn";
+
 export const TRAILER_RE = /^Bookkeeping-Follow-Up:\s*pending/im;
-export const DESIGN_GATE_RE = /^#{1,3}\s+.*\bDesign Gate\b/im;
+export const DESIGN_GATE_RE = /^#{1,3}\s+Design Gate\b/im;
+const COMMIT_GATE_RE = /\bDesign Gate\b|^Design-Gate:/im;
+const REVERT_RE = /^Revert "/;
 export const SIZE_WARN_LINES = 400;
 
 const SKIP = /(node_modules|\.next|\/dist\/|\/build\/|\/coverage\/|\.turbo)/;
@@ -25,10 +33,18 @@ export const isCodeFile = (f) =>
   !SKIP.test(f) &&
   !TEST_FILE.test(f);
 
-export function evaluatePrForm({ files, headMessage, body, headRef, actor }) {
+export function evaluatePrForm({
+  files,
+  headMessage,
+  body,
+  headRef,
+  actor,
+  designGateMode = DESIGN_GATE_MODE,
+}) {
   const errors = [];
   const warnings = [];
   if (/^dependabot\[bot\]$/.test(actor || "")) return { errors, warnings, skipped: "dependabot" };
+  if (REVERT_RE.test(headMessage || "")) return { errors, warnings, skipped: "revert" };
   const names = files.map((f) => f.filename);
   const codeChanged = names.some(isCodeFile);
   const mapChanged = names.some((f) => f.startsWith(".claude/code-map/"));
@@ -42,8 +58,11 @@ export function evaluatePrForm({ files, headMessage, body, headRef, actor }) {
       "head commit lacks the trailer `Bookkeeping-Follow-Up: pending` (code-map/lessons are updated in the docs-only follow-up PR; same rule as stop.mjs Gate 2 and Gate 3).",
     );
   }
-  if (codeChanged && !DESIGN_GATE_RE.test(body || "")) {
-    errors.push("PR body has no `## Design Gate` section (required for code PRs).");
+  const commitBody = (headMessage || "").split("\n").slice(1).join("\n");
+  if (codeChanged && !DESIGN_GATE_RE.test(body || "") && !COMMIT_GATE_RE.test(commitBody)) {
+    const msg =
+      "no Design Gate: add a `## Design Gate` heading to the PR body, or `Design Gate` / `Design-Gate:` to the head commit body.";
+    (designGateMode === "error" ? errors : warnings).push(msg);
   }
   const lines = files
     .filter((f) => !GENERATED.test(f.filename))
@@ -69,10 +88,14 @@ export function run({ env = process.env, gh = defaultGh, log = console } = {}) {
   const files = JSON.parse(
     gh(["api", "--paginate", "--slurp", `repos/${repo}/pulls/${n}/files?per_page=100`]),
   ).flat();
-  const commits = JSON.parse(
-    gh(["api", "--paginate", "--slurp", `repos/${repo}/pulls/${n}/commits?per_page=100`]),
-  ).flat();
-  const head = commits[commits.length - 1];
+  // The head is the PR's own head sha, never "the last entry of the commits list" (that list is
+  // capped at 250 and its order is not a contract).
+  const headSha = pr.head?.sha;
+  if (!headSha) {
+    log.error("::error title=pr-form::the PR has no head sha");
+    return 2;
+  }
+  const head = JSON.parse(gh(["api", `repos/${repo}/commits/${headSha}`]));
   const { errors, warnings, skipped } = evaluatePrForm({
     files,
     headMessage: head?.commit?.message ?? "",
@@ -80,7 +103,7 @@ export function run({ env = process.env, gh = defaultGh, log = console } = {}) {
     headRef: pr.head?.ref ?? "",
     actor: pr.user?.login ?? "",
   });
-  if (skipped) log.log(`pr-form: skipped (${skipped})`);
+  if (skipped) log.log(`::notice title=pr-form::skipped (${skipped})`);
   for (const w of warnings) log.log(`::warning title=pr-form::${w}`);
   for (const e of errors) log.error(`::error title=pr-form::${e}`);
   if (!errors.length && !skipped) log.log("pr-form: ok");
