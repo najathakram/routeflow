@@ -103,7 +103,9 @@ export function InvoiceStatusBadge({ status, staff }: { status: string; staff: b
  * (ruling 7210882888). No ribbon for a draft or a status master did not know.
  */
 export function customerDetailRibbon(status: string): { className: string; label: string } | null {
-  const masterRibbon: Record<string, { bg: string; text: string; label: string }> = {
+  // Record<InvoiceStatus, …> so a new status fails type-check here (no-hand-typed-enum-mirrors); null = no ribbon.
+  const masterRibbon: Record<InvoiceStatus, { bg: string; text: string; label: string } | null> = {
+    DRAFT: null,
     SENT: { bg: "bg-teal-500", text: "text-white", label: "Sent" },
     VIEWED: { bg: "bg-purple-500", text: "text-white", label: "Viewed" },
     PARTIAL: { bg: "bg-yellow-500", text: "text-white", label: "Partial" },
@@ -112,7 +114,9 @@ export function customerDetailRibbon(status: string): { className: string; label
     OVERDUE: { bg: "bg-red-500", text: "text-white", label: "Overdue" },
     WRITTEN_OFF: { bg: "bg-stone-500", text: "text-white", label: "Written off" },
   };
-  const r = masterRibbon[status];
+  const r = (
+    masterRibbon as Record<string, { bg: string; text: string; label: string } | null | undefined>
+  )[status];
   return r ? { className: `${r.bg} ${r.text}`, label: r.label } : null;
 }
 
