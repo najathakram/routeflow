@@ -2,8 +2,11 @@
 # A code PR needs the head-commit trailer `Bookkeeping-Follow-Up: pending` and a `## Design Gate`
 # section in its body; above 400 changed lines it gets a warning. The rules live in scripts/ci/pr-form.mjs
 # and mirror .claude/hooks/stop.mjs Gate 2 / Gate 3. Check name `pr-form` is stable on purpose.
+# C4: a body Design Gate is run through .claude/skills/future-proof/scripts/check-gate.mjs (the check
+# reviewers run), so a missing block or an invalid line (e.g. G8 with no size) warns here first.
 # No `edited` trigger: `synchronize` re-runs it on every new commit, and the only body rule (Design
 # Gate) is a warning tonight, so a body edit cannot turn it red or green; dropping it saves minutes.
+# When DESIGN_GATE_MODE flips to "error" (owner-gated, with stop.mjs Gate 6), add `edited` here.
 
 name: PR form
 

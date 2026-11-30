@@ -8,6 +8,8 @@ const base = {
   actor: "someone",
   body: "## Design Gate\nok",
   headMessage: "feat: x\n\nBookkeeping-Follow-Up: pending",
+  // These cases are about presence, trailer and size; gate CONTENT is pr-form-gate.test.mjs (C4).
+  checkGate: () => [],
 };
 
 test("code PR with trailer and Design Gate passes", () => {
