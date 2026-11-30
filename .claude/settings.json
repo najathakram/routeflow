@@ -50,7 +50,8 @@
           { "type": "command", "command": "node .claude/hooks/stale-checkout.mjs", "timeout": 5 },
           { "type": "command", "command": "node .claude/hooks/orders-expiry.mjs", "timeout": 5 },
           { "type": "command", "command": "node .claude/hooks/ask-record.mjs", "timeout": 5 },
-          { "type": "command", "command": "node .claude/hooks/state-reprint.mjs", "timeout": 5 }
+          { "type": "command", "command": "node .claude/hooks/state-reprint.mjs", "timeout": 5 },
+          { "type": "command", "command": "node .claude/hooks/start-load.mjs", "timeout": 5 }
         ]
       }
     ],

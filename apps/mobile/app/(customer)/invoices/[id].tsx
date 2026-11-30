@@ -19,6 +19,7 @@ import { fmtCalendarDate } from "../../../lib/format-date";
 import { overpaidText, revisedBadgeText } from "../../../lib/invoice-revision";
 import { invoiceShowsTerms } from "../../../lib/invoice-sale-terms";
 import { invoiceLineQtyText } from "@routeflow/pricing";
+import { invoiceDisplayRows } from "../../../lib/invoice-line-sections";
 import { buyerInvoiceTotalsRows, totalsRowText } from "../../../lib/buyer-invoice-totals";
 import { invoiceLineUnitNoun, usesUnitDisplay } from "../../../lib/invoice-line-display";
 
@@ -202,13 +203,20 @@ export default function CustomerInvoiceDetailScreen() {
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>Items</Text>
             <View style={styles.itemsList}>
-              {invoice.items.map((item, i) => (
-                <LineItemRow
-                  key={item.id ?? i}
-                  item={item}
-                  last={i === invoice.items!.length - 1}
-                />
-              ))}
+              {invoiceDisplayRows(invoice.items, invoice.lineGrouping).map((row, i, rows) =>
+                // W-1485: a grouped invoice prints a category heading before each section's lines.
+                row.kind === "heading" ? (
+                  <Text key={`heading-${i}`} style={styles.lineHeading}>
+                    {row.label}
+                  </Text>
+                ) : (
+                  <LineItemRow
+                    key={row.item.id ?? i}
+                    item={row.item}
+                    last={i === rows.length - 1}
+                  />
+                ),
+              )}
             </View>
           </View>
         ) : null}
@@ -411,6 +419,16 @@ const styles = StyleSheet.create({
     paddingLeft: 4,
   },
   itemsList: { backgroundColor: ios.bgElev, borderRadius: 12, overflow: "hidden" },
+  lineHeading: {
+    fontSize: 12,
+    fontFamily: "Inter_600SemiBold",
+    color: ios.label2,
+    letterSpacing: 0.4,
+    textTransform: "uppercase",
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 2,
+  },
   itemRow: {
     flexDirection: "row",
     alignItems: "center",
