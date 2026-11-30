@@ -1,0 +1,15 @@
+# gitleaks config for the PR secrets scan (.github/workflows/secrets-scan.yml).
+# Defaults stay on; only documented false positives are allowed below, each with a reason.
+title = "routeflow gitleaks"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "known false positives"
+paths = [
+  # lockfile integrity hashes look like high-entropy keys
+  '''package-lock\.json$''',
+  # names only, never values (CLAUDE.md): placeholders in example env files
+  '''(^|/)\.env\.example$''',
+]
