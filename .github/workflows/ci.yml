@@ -205,7 +205,10 @@ jobs:
     # `inputs` is empty on every event but dispatch, so a PR always gets ubuntu-latest. self-hosted: the
     # one-job ephemeral runner (tools/ci-runner/runner-lib.mjs LABELS). self-hosted-lanes: the same 8 PR
     # lanes on the routeflow-lane pool; every runner there carries these four labels (pinned in MX12).
-    runs-on: ${{ inputs.runner == 'self-hosted' && fromJSON('["self-hosted","routeflow-ephemeral"]') || inputs.runner == 'self-hosted-lanes' && fromJSON('["self-hosted","Linux","X64","routeflow-lane"]') || 'ubuntu-latest' }}
+    # R-556: except the chain lane, which stays on ubuntu-latest. Its api type check peaks at about 12.3 GB
+    # (W-1570) and the pool runners are 9 GB containers, so on the pool it is killed (exit 137, no log).
+    # Pinned in MX12e.
+    runs-on: ${{ inputs.runner == 'self-hosted' && fromJSON('["self-hosted","routeflow-ephemeral"]') || inputs.runner == 'self-hosted-lanes' && matrix.lane != 'chain' && fromJSON('["self-hosted","Linux","X64","routeflow-lane"]') || 'ubuntu-latest' }}
     # The cap is 60 and each lane's budget 56 (SA-1195 A1): the cap counts from job start, setup takes
     # 1.4-2.5 min, so 2.5 + 56 + 1 min kill grace lands the step's session kill before the cap.
     # control's ci-workflow.spec.ts pins budget + grace <= cap - 3 for every ci-budget.sh line.

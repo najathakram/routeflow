@@ -9,7 +9,12 @@
 // CHECK_TYPES_HEAP_MB (a whole number from 1024 to 65536; turbo.json passes it to
 // @routeflow/api#check-types). ci.yml's chain lane exports the number this prints.
 //
-//   node scripts/ci/type-check-heap.mjs     prints the heap in MB (reads MemAvailable in /proc/meminfo)
+//   node scripts/ci/type-check-heap.mjs     prints the heap in MB: the smaller of MemAvailable in
+//                                           /proc/meminfo and the cgroup's room (memory.max - memory.current)
+//
+// R-556: inside a container /proc/meminfo shows the host (or WSL VM), not the container's --memory cap, so
+// MemAvailable alone sized a 9 GB container's heap at 12288 MB and the cgroup killed it (exit 137, no log).
+// The cgroup v2 files are the container's own limit; "max" (no limit) or a missing file leaves MemAvailable.
 //
 // Pinned by scripts/ci/type-check-heap.test.mjs, and the ci.yml wiring by scripts/ci-lanes.self-test.mjs MX14.
 import { readFileSync } from "node:fs";
@@ -34,11 +39,40 @@ export function memAvailableMb(meminfo) {
   return m ? Math.floor(Number(m[1]) / 1024) : NaN;
 }
 
+/**
+ * The cgroup v2 room in MB: memory.max minus memory.current, from the two files' text. NaN when there is no
+ * limit ("max"), a file is missing (null) or unreadable, so the caller keeps MemAvailable.
+ */
+export function cgroupAvailableMb(maxText, currentText) {
+  const max = /^\s*(\d+)\s*$/.exec(maxText ?? "")?.[1];
+  const current = /^\s*(\d+)\s*$/.exec(currentText ?? "")?.[1];
+  if (!max || !current) return NaN;
+  return Math.floor((Number(max) - Number(current)) / (1024 * 1024));
+}
+
+/** The memory the type check may count on: the smaller of the two readings that are known. */
+export function availableMb(memAvailable, cgroupAvailable) {
+  const known = [memAvailable, cgroupAvailable].filter(Number.isFinite);
+  return known.length ? Math.min(...known) : NaN;
+}
+
+const readOrNull = (f) => {
+  try {
+    return readFileSync(f, "utf8");
+  } catch {
+    return null;
+  }
+};
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const available = memAvailableMb(readFileSync("/proc/meminfo", "utf8"));
-  if (!Number.isFinite(available)) {
+  const mem = memAvailableMb(readFileSync("/proc/meminfo", "utf8"));
+  if (!Number.isFinite(mem)) {
     console.error("type-check-heap: no MemAvailable line in /proc/meminfo");
     process.exit(1);
   }
-  process.stdout.write(`${chainHeapMb(available)}\n`);
+  const cg = cgroupAvailableMb(
+    readOrNull("/sys/fs/cgroup/memory.max"),
+    readOrNull("/sys/fs/cgroup/memory.current"),
+  );
+  process.stdout.write(`${chainHeapMb(availableMb(mem, cg))}\n`);
 }
