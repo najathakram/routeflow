@@ -30,7 +30,10 @@ export const TOOLS = Object.freeze({
 /** True when every package `tool` needs resolves from `root` (its node_modules or a parent's). */
 export function hasTool(tool, root = ROOT) {
   const pkgs = TOOLS[tool];
-  if (!pkgs) throw new Error(`hook-fallback: unknown tool "${tool}" (want ${Object.keys(TOOLS).join(", ")})`);
+  if (!pkgs)
+    throw new Error(
+      `hook-fallback: unknown tool "${tool}" (want ${Object.keys(TOOLS).join(", ")})`,
+    );
   const req = createRequire(join(root, "package.json"));
   try {
     for (const p of pkgs) req.resolve(p);
@@ -54,7 +57,19 @@ export function loadRules(root = ROOT) {
   } catch {
     /* fall through to the defaults below */
   }
-  rules.types ??= ["build", "chore", "ci", "docs", "feat", "fix", "perf", "refactor", "revert", "style", "test"];
+  rules.types ??= [
+    "build",
+    "chore",
+    "ci",
+    "docs",
+    "feat",
+    "fix",
+    "perf",
+    "refactor",
+    "revert",
+    "style",
+    "test",
+  ];
   return rules;
 }
 
@@ -93,7 +108,8 @@ export function checkMessage(text, rules = loadRules()) {
     ];
   const [, type, , , subject] = m;
   const out = [];
-  if (!rules.types.includes(type)) out.push(`type "${type}" is not one of: ${rules.types.join(", ")}`);
+  if (!rules.types.includes(type))
+    out.push(`type "${type}" is not one of: ${rules.types.join(", ")}`);
   if (!subject.trim()) out.push("the subject is empty");
   if (rules.subjectMax && subject.length > rules.subjectMax)
     out.push(`the subject is ${subject.length} characters; the limit is ${rules.subjectMax}`);
@@ -130,7 +146,9 @@ function main(argv) {
     console.error('  Example: "fix(orders): keep the sale date when a draft is copied"');
     return 1;
   }
-  console.error("usage: node scripts/hook-fallback.mjs has <tool> | notice <hook> | commit-msg <file>");
+  console.error(
+    "usage: node scripts/hook-fallback.mjs has <tool> | notice <hook> | commit-msg <file>",
+  );
   return 2;
 }
 

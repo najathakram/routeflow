@@ -14,10 +14,19 @@ const { scrubbedGitEnv } = createRequire(import.meta.url)("./lib/scrubbed-git-en
 const RULES = loadRules(ROOT);
 
 test("the rules come from commitlint.config.js (the 11 house types, subject limit 72)", () => {
-  assert.deepEqual(
-    [...RULES.types].sort(),
-    ["build", "chore", "ci", "docs", "feat", "fix", "perf", "refactor", "revert", "style", "test"],
-  );
+  assert.deepEqual([...RULES.types].sort(), [
+    "build",
+    "chore",
+    "ci",
+    "docs",
+    "feat",
+    "fix",
+    "perf",
+    "refactor",
+    "revert",
+    "style",
+    "test",
+  ]);
   assert.equal(RULES.subjectMax, 72);
   assert.equal(RULES.headerMax, 100);
 });
@@ -84,7 +93,10 @@ test("hasTool is false in a folder with no node_modules, true where the packages
     join("@commitlint", "config-conventional"),
   ]) {
     mkdirSync(join(withPkgs, "node_modules", p), { recursive: true });
-    writeFileSync(join(withPkgs, "node_modules", p, "package.json"), `{"name":"x","version":"1.0.0"}`);
+    writeFileSync(
+      join(withPkgs, "node_modules", p, "package.json"),
+      `{"name":"x","version":"1.0.0"}`,
+    );
   }
   assert.equal(hasTool("lint-staged", withPkgs), true);
   assert.equal(hasTool("commitlint", withPkgs), true);
@@ -132,7 +144,11 @@ test("fake tree, no node_modules: a bad message is REFUSED by the hook (not skip
   assert.notEqual(r.status, 0, out);
   assert.match(out, /commit-msg: refused/);
   assert.ok(out.includes(FALLBACK_LINE["commit-msg"]), out);
-  assert.notEqual(git(dir, ["rev-parse", "-q", "--verify", "HEAD"]).status, 0, "nothing was committed");
+  assert.notEqual(
+    git(dir, ["rev-parse", "-q", "--verify", "HEAD"]).status,
+    0,
+    "nothing was committed",
+  );
 });
 
 test("fake tree, no node_modules: a good message commits, and each hook prints its one fallback line", () => {

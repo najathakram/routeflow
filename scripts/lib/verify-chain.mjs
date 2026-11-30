@@ -165,7 +165,10 @@ export const keepGoingFor = (env = {}) => Boolean(env.CI);
  * the exit status (null/undefined = killed = failure). Exit code = the FIRST failed step's code (0 = all passed).
  * Returns { code, results, failed: [ids] }; prints through `log`.
  */
-export function runChain(selection, { spawn, now = Date.now, log = console.log, keepGoing = false }) {
+export function runChain(
+  selection,
+  { spawn, now = Date.now, log = console.log, keepGoing = false },
+) {
   const results = [];
   let code = 0;
   for (const { step, run, why } of selection) {

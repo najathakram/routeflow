@@ -450,13 +450,21 @@ d | static |  | d
   const all = logs.join("\n");
   assert.match(all, /verify-chain: 2 of 4 steps FAILED: b \(exit 4\), d \(exit 1\)/);
   assert.doesNotMatch(all, /later steps not run/);
-  assert.match(logs.at(-1), /verify-chain: 2 of 4 steps FAILED/, "the failure list is the LAST line");
+  assert.match(
+    logs.at(-1),
+    /verify-chain: 2 of 4 steps FAILED/,
+    "the failure list is the LAST line",
+  );
 });
 
 test("runChain keepGoing with no failure exits 0 and prints no failure list", () => {
   const sel = selectSteps(parseChain(FAKE), { files: null, env: {} });
   const logs = [];
-  const { code, failed } = runChain(sel, { spawn: () => 0, log: (m) => logs.push(m), keepGoing: true });
+  const { code, failed } = runChain(sel, {
+    spawn: () => 0,
+    log: (m) => logs.push(m),
+    keepGoing: true,
+  });
   assert.equal(code, 0);
   assert.deepEqual(failed, []);
   assert.doesNotMatch(logs.join("\n"), /FAILED/);
@@ -496,8 +504,15 @@ const runCli = (file, env) =>
 test("the CLI under CI runs past a failure and ends with the list of every failed step", () => {
   const r = runCli(cliChain(), { CI: "true" });
   assert.equal(r.status, 5, r.stdout + r.stderr);
-  assert.match(r.stdout, /verify-chain: 2 of \d+ steps FAILED: planted-one \(exit 5\), planted-two \(exit 6\)/);
-  assert.match(r.stdout, /> verify-chain: launch-once-self-test/, "steps after the first failure ran");
+  assert.match(
+    r.stdout,
+    /verify-chain: 2 of \d+ steps FAILED: planted-one \(exit 5\), planted-two \(exit 6\)/,
+  );
+  assert.match(
+    r.stdout,
+    /> verify-chain: launch-once-self-test/,
+    "steps after the first failure ran",
+  );
 });
 
 test("the CLI on a local run stops at the first failure (unchanged push behaviour)", () => {
