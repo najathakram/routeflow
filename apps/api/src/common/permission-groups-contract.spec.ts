@@ -64,13 +64,23 @@ describe("GROUP_INTRODUCED", () => {
   });
 
   it("the nine baseline groups are all ON for restricted operators", () => {
-    for (const key of OPERATOR_PERMISSION_GROUP_VALUES.filter((k) => k !== "BAD_DEBT")) {
-      expect(GROUP_INTRODUCED[key]).toEqual({ addedIn: "2026-10", restrictedDefault: "ON" });
+    for (const key of OPERATOR_PERMISSION_GROUP_VALUES.filter(
+      (k) => k !== "BAD_DEBT" && k !== "COUNTER",
+    )) {
+      expect(GROUP_INTRODUCED[key]).toEqual({
+        addedIn: "2026-10",
+        restrictedDefault: "ON",
+        editable: true,
+      });
     }
   });
 
   it("BAD_DEBT is the first group that ships OFF by default (SA-1050, owner 2026-10-20)", () => {
-    expect(GROUP_INTRODUCED.BAD_DEBT).toEqual({ addedIn: "2026-10", restrictedDefault: "OFF" });
+    expect(GROUP_INTRODUCED.BAD_DEBT).toEqual({
+      addedIn: "2026-10",
+      restrictedDefault: "OFF",
+      editable: true,
+    });
     expect(PERMISSION_GROUPS.find((g) => g.key === "BAD_DEBT")).toMatchObject({
       label: "Write off bad debts",
       order: 10,
@@ -173,5 +183,74 @@ describe("PERMISSION_ROUTE_MAP + permissionForPath", () => {
     const first = permissionForPath("/finance/dashboard");
     first?.push("PRICING");
     expect(permissionForPath("/finance/dashboard")).toEqual(["FINANCE", "REPORTS"]);
+  });
+});
+
+describe("COUNTER group and the editable flag (W-1496 T3a, SA-1550 #5)", () => {
+  it("COUNTER is the last enum value, labelled Counter, introduced 2026-12, ON, and NOT editable", () => {
+    expect(OPERATOR_PERMISSION_GROUP_VALUES[OPERATOR_PERMISSION_GROUP_VALUES.length - 1]).toBe(
+      "COUNTER",
+    );
+    expect(PERMISSION_GROUPS.find((g) => g.key === "COUNTER")).toMatchObject({
+      label: "Counter",
+      description: "Use the counter (point of sale) screens and take counter sales.",
+      order: 11,
+    });
+    expect(GROUP_INTRODUCED.COUNTER).toEqual({
+      addedIn: "2026-12",
+      restrictedDefault: "ON",
+      editable: false,
+    });
+    expect([...OPERATOR_DEFAULT_DENIED_GROUPS]).toEqual(["BAD_DEBT"]);
+  });
+
+  it("every group has a boolean editable flag; only COUNTER is false until T3b", () => {
+    for (const key of OPERATOR_PERMISSION_GROUP_VALUES) {
+      expect(typeof GROUP_INTRODUCED[key].editable).toBe("boolean");
+    }
+    expect(OPERATOR_PERMISSION_GROUP_VALUES.filter((k) => !GROUP_INTRODUCED[k].editable)).toEqual([
+      "COUNTER",
+    ]);
+  });
+
+  it("a new StaffRole's deniedGroups default equals OPERATOR_DEFAULT_DENIED_GROUPS (SA-1550 #7)", () => {
+    const schema = fs.readFileSync(
+      path.join(REPO_ROOT, "apps", "api", "prisma", "schema", "tenancy.prisma"),
+      "utf8",
+    );
+    const model = schema.match(/model StaffRole \{[\s\S]*?\n\}/)?.[0] ?? "";
+    const m = model.match(/deniedGroups\s+OperatorPermissionGroup\[\]\s+@default\(\[([^\]]*)\]\)/);
+    expect(m).not.toBeNull();
+    const fromSchema = m![1]
+      .split(",")
+      .map((x) => x.trim())
+      .filter(Boolean);
+    expect([...fromSchema].sort()).toEqual([...OPERATOR_DEFAULT_DENIED_GROUPS].sort());
+    // and the column default the User row carries is the same list
+    expect(schema).toContain(
+      "deniedPermissionGroups OperatorPermissionGroup[] @default([" + fromSchema.join(", ") + "])",
+    );
+  });
+
+  it("no web or mobile source builds a switch list from PERMISSION_GROUPS without reading the editable flag", () => {
+    // The per-operator permission editors do not exist on this base (no client of PUT /users/:id/permissions); this pins the
+    // class for the first one that does: any file that reads PERMISSION_GROUPS must also read `editable` from the registry.
+    const offenders: string[] = [];
+    const walk = (dir: string) => {
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (["node_modules", ".next", ".expo", "dist", "coverage"].includes(e.name)) continue;
+        const full = path.join(dir, e.name);
+        if (e.isDirectory()) walk(full);
+        else if (/\.(ts|tsx)$/.test(e.name) && !/\.(test|spec)\.tsx?$/.test(e.name)) {
+          const src = fs.readFileSync(full, "utf8");
+          if (/\bPERMISSION_GROUPS\b/.test(src) && !/\.editable\b/.test(src)) {
+            offenders.push(path.relative(REPO_ROOT, full));
+          }
+        }
+      }
+    };
+    walk(path.join(REPO_ROOT, "apps", "web"));
+    walk(path.join(REPO_ROOT, "apps", "mobile"));
+    expect(offenders).toEqual([]);
   });
 });

@@ -50,6 +50,8 @@ const SHARED = readSharedEnums();
 const ENUM_TABLE: Array<[string, keyof typeof PrismaEnums]> = [
   ["ESTIMATE_STATUS_VALUES", "EstimateStatus"],
   ["COUNTER_DRAWER_EVENT_KIND_VALUES", "CounterDrawerEventKind"],
+  ["SURFACE_KIND_VALUES", "SurfaceKind"],
+  ["SURFACE_SCOPE_VALUES", "SurfaceScope"],
   ["EXPENSE_STATUS_VALUES", "ExpenseStatus"],
   ["INVOICE_STATUS_VALUES", "InvoiceStatus"],
   ["RETURN_STATUS_VALUES", "ReturnStatus"],
@@ -338,7 +340,11 @@ describe("enum parity: packages/types/api/enums.ts vs @prisma/client", () => {
 // rows (the web import screen shows batch status, file kind, issue severity, document kind, line kind and match method)
 // (125 → 131). IMPORTED_SUMMARY is a value on an existing enum, mirrored in INVOICE_ITEM_SYSTEM_KIND_VALUES; it does not
 // move the count.
-const PINNED_PRISMA_ENUM_COUNT = 131;
+// Triage for SurfaceKind and SurfaceScope (W-1496 T3a, migration 20261201000100_staff_roles_surface_layouts): two brand-new
+// Prisma enums on the saved-layout table, both MIRRORED as SURFACE_KIND_VALUES / SURFACE_SCOPE_VALUES + their ENUM_TABLE rows
+// above (SA-1550 #1; T7c / T8b read them) (131 -> 133). COUNTER is a value on the existing OperatorPermissionGroup, mirrored in
+// OPERATOR_PERMISSION_GROUP_VALUES; it does not move the count.
+const PINNED_PRISMA_ENUM_COUNT = 133;
 
 describe("enum triage tripwire: generated Prisma enum count (L-072)", () => {
   it("pins the number of generated Prisma enums — a new enum must be triaged into ENUM_TABLE or explicitly left unmirrored", () => {
