@@ -188,22 +188,17 @@ describeDb("P5 writeLedgerPayment (BookkeepingService.recordPayment) on a real d
     });
   });
 
-  // KNOWN DEFECT (found by P5, not fixed in this tests-only PR): the response's `totalPaid` is
-  // `splitConfirmed(...).cash` (packages/pricing payment-confirmation.ts), a float sum with no roundMoney, so
-  // $0.70 + $0.10 comes back as 0.7999999999999999. The stored rows and the status are right (the row above).
-  // `it.failing` passes while the defect is there; the fix makes this row fail, and then it becomes a plain `it`.
-  it.failing(
-    "response totalPaid after $0.70 + $0.10 is exactly 0.8 (splitConfirmed does not round)",
-    async () => {
-      const { tenantId, invoiceId } = await invoiceFor("b812-resp", 0.8);
-      const { bookkeeping } = buildDbPaymentServices(prisma);
+  // P5 defect, fixed here: the response totalPaid is `splitConfirmed(...).cash`, which summed floats with no
+  // roundMoney ($0.70 + $0.10 read 0.7999999999999999). Each bucket is now rounded in packages/pricing.
+  it("response totalPaid after $0.70 + $0.10 is exactly 0.8 (splitConfirmed rounds)", async () => {
+    const { tenantId, invoiceId } = await invoiceFor("b812-resp", 0.8);
+    const { bookkeeping } = buildDbPaymentServices(prisma);
 
-      await pay(bookkeeping, tenantId, invoiceId, 0.7);
-      const second = await pay(bookkeeping, tenantId, invoiceId, 0.1);
+    await pay(bookkeeping, tenantId, invoiceId, 0.7);
+    const second = await pay(bookkeeping, tenantId, invoiceId, 0.1);
 
-      expect(second.totalPaid).toBe(0.8);
-    },
-  );
+    expect(second.totalPaid).toBe(0.8);
+  });
 
   it("race: two $60 payments on one $100 invoice at once: one lands, one is refused, $60 paid, PARTIAL", async () => {
     const { tenantId, invoiceId } = await invoiceFor("race", 100);
