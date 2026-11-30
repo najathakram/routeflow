@@ -20,6 +20,8 @@ import { Client, Pool } from "pg";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { awaitBlockedWrite } from "../common/testing/await-blocked-write";
+import { PrismaService } from "../prisma/prisma.service";
+import { TenantContextService } from "../tenant/tenant-context.service";
 import { CustomersService } from "./customers.service";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -33,6 +35,9 @@ describeDb(
   () => {
     let pool: Pool;
     let prisma: PrismaClient;
+    /** The real tenant transaction (stamps tenantId on new rows, sets the RLS session value), as the service runs it. */
+    let svcPrisma: PrismaService;
+    let tenantCtx: TenantContextService;
     let obs: Client;
     let holder: Client;
     let tenantId: string;
@@ -66,15 +71,21 @@ describeDb(
         })
       ).id;
 
+      tenantCtx = new TenantContextService();
+      svcPrisma = new PrismaService(tenantCtx);
+      await svcPrisma.$connect();
       const self = {
-        prisma: {
-          tenantTransaction: (fn: (tx: any) => Promise<unknown>) =>
-            prisma.$transaction((tx) => fn(tx), { timeout: 60_000 }),
-        },
+        prisma: svcPrisma,
         commissionEngine: { syncInvoiceCommissionSafe: async () => undefined },
       };
       const locked = (CustomersService.prototype as any).applyAdvancePaymentToInvoiceLocked;
-      apply = (advanceId, dto) => locked.call(self, advanceId, dto, ZONE);
+      apply = (advanceId, dto) =>
+        tenantCtx.run(tenantId, () => locked.call(self, advanceId, dto, ZONE));
+    });
+
+    // A test that fails before its COMMIT must not leave the holder's row lock behind (it would hang afterAll).
+    afterEach(async () => {
+      await holder?.query("ROLLBACK").catch(() => undefined);
     });
 
     afterAll(async () => {
@@ -88,6 +99,7 @@ describeDb(
       }
       await holder?.end();
       await obs?.end();
+      await svcPrisma?.$disconnect();
       await prisma?.$disconnect();
       await pool?.end();
     });
