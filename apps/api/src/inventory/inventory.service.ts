@@ -40,6 +40,7 @@ import {
   MovementType,
   Prisma,
   PurchaseOrderStatus,
+  VendorBillStatus,
   type StockMovement,
 } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
@@ -1822,9 +1823,10 @@ export class InventoryService {
     if (!po) throw new NotFoundException("PO not found");
     if (po.status !== "DRAFT")
       throw new BadRequestException("Only DRAFT purchase orders can be sent");
+    // W-1477 S2b: the send stamps when it happened.
     return this.prisma
       .forTenant()
-      .purchaseOrder.update({ where: { id }, data: { status: "SENT" } });
+      .purchaseOrder.update({ where: { id }, data: { status: "SENT", sentAt: new Date() } });
   }
 
   async receivePurchaseOrder(id: string, dto: any, userId: string) {
@@ -1842,6 +1844,10 @@ export class InventoryService {
       if (!po) throw new NotFoundException("PO not found");
       if (po.status === "CLOSED")
         throw new BadRequestException("Cannot receive against a closed PO");
+      if (po.status === PurchaseOrderStatus.CANCELLED)
+        throw new BadRequestException(
+          "This purchase order was cancelled; nothing can be received against it.",
+        );
       if (po.status === "RECEIVED") throw new BadRequestException("PO is already fully received");
       // W-1477 S1: a DRAFT was never sent to the supplier; receiving it would book stock nobody ordered.
       if (po.status === PurchaseOrderStatus.DRAFT)
@@ -2427,6 +2433,8 @@ export class InventoryService {
       if (!po) throw new NotFoundException("Purchase order not found");
       if (po.status === "CLOSED")
         throw new BadRequestException("Cannot edit a closed purchase order");
+      if (po.status === PurchaseOrderStatus.CANCELLED)
+        throw new BadRequestException("Cannot edit a cancelled purchase order");
 
       const wasReceived = po.status === "PARTIAL" || po.status === "RECEIVED";
       const editsLines = dto.items !== undefined;
@@ -2775,9 +2783,50 @@ export class InventoryService {
         throw new BadRequestException("Send the purchase order before closing it.");
       if (po.status === PurchaseOrderStatus.CLOSED)
         throw new BadRequestException("This purchase order is already closed.");
+      if (po.status === PurchaseOrderStatus.CANCELLED)
+        throw new BadRequestException("This purchase order was cancelled; it cannot be closed.");
       return tx.purchaseOrder.update({
         where: { id },
-        data: { status: PurchaseOrderStatus.CLOSED },
+        data: { status: PurchaseOrderStatus.CLOSED, closedAt: new Date() },
+      });
+    });
+  }
+
+  /**
+   * W-1477 S2b: cancel a purchase order that never moved stock or money. Only a DRAFT or SENT PO with nothing
+   * received (every line's qtyReceived is 0) and no live supplier bill; anything else is a 400 that says why. Read
+   * under the PO row lock, so a receive or a bill cannot slip in between the check and the write. A cancelled PO
+   * refuses every later transition (send, receive, edit, close, bill).
+   */
+  async cancelPurchaseOrder(id: string) {
+    return this.stockTx(async (tx) => {
+      await this.lockPurchaseOrder(tx, id);
+      const po = await tx.purchaseOrder.findUnique({
+        where: { id },
+        select: { id: true, status: true, items: { select: { qtyReceived: true } } },
+      });
+      if (!po) throw new NotFoundException("PO not found");
+      if (po.status === PurchaseOrderStatus.CANCELLED)
+        throw new BadRequestException("This purchase order is already cancelled.");
+      const nothingReceived = po.items.every((i) => Number(i.qtyReceived) === 0);
+      if (
+        (po.status !== PurchaseOrderStatus.DRAFT && po.status !== PurchaseOrderStatus.SENT) ||
+        !nothingReceived
+      )
+        throw new BadRequestException(
+          "Only a draft or sent purchase order with nothing received can be cancelled. Close it instead.",
+        );
+      const liveBill = await tx.vendorBill.findFirst({
+        where: { purchaseOrderId: id, status: { not: VendorBillStatus.VOID } },
+        select: { billNumber: true },
+      });
+      if (liveBill)
+        throw new BadRequestException(
+          `Supplier bill ${liveBill.billNumber} is linked to this purchase order. Void the bill first.`,
+        );
+      return tx.purchaseOrder.update({
+        where: { id },
+        data: { status: PurchaseOrderStatus.CANCELLED, cancelledAt: new Date() },
       });
     });
   }

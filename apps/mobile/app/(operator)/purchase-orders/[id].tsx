@@ -6,6 +6,7 @@ import { NavBackButton, NavBar, Pill } from "@routeflow/ui/mobile/ios";
 import {
   usePurchaseOrder,
   useSendPO,
+  useCancelPO,
   useClosePO,
   type POItem,
   type POStatus,
@@ -32,6 +33,8 @@ function statusPill(status: POStatus): {
       return { variant: "green", label: "Received" };
     case "CLOSED":
       return { variant: "gray", label: "Closed" };
+    case "CANCELLED":
+      return { variant: "gray", label: "Cancelled" };
     default:
       return { variant: "gray", label: status };
   }
@@ -48,6 +51,7 @@ export default function PurchaseOrderDetailScreen() {
   const { data: po, isLoading } = usePurchaseOrder(id ?? "");
   const sendMut = useSendPO();
   const closeMut = useClosePO();
+  const cancelMut = useCancelPO();
 
   if (isLoading || !po) {
     return (
@@ -68,7 +72,12 @@ export default function PurchaseOrderDetailScreen() {
   // a value the server has never returned (schema value is "PARTIAL") — so once
   // a PO went partial, the Receive action silently vanished from this screen.
   // W-1477 S1: one rule with web and the server (poActions); Close was RECEIVED-only here.
-  const { receive: canReceive, send: canSend, close: canClose } = poActions(po.status);
+  const {
+    receive: canReceive,
+    send: canSend,
+    close: canClose,
+    cancel: canCancel,
+  } = poActions(po.status);
 
   const handleSend = () => {
     confirm(
@@ -95,6 +104,26 @@ export default function PurchaseOrderDetailScreen() {
       { confirmText: "Close", destructive: true },
     );
   };
+
+  const handleCancel = () => {
+    confirm(
+      "Cancel PO?",
+      "Nothing was received against it, so no stock moves. This cannot be undone.",
+      () =>
+        cancelMut.mutate(id ?? "", {
+          onSuccess: () => showToast("PO cancelled"),
+          onError: (e: any) => showToast(e?.response?.data?.message ?? e?.message ?? "Try again."),
+        }),
+      { confirmText: "Cancel PO", destructive: true },
+    );
+  };
+
+  // W-1477 S2b: the lifecycle dates each transition stamps; POs from before show none.
+  const lifecycle = [
+    { label: "Sent", at: po.sentAt },
+    { label: "Closed", at: po.closedAt },
+    { label: "Cancelled", at: po.cancelledAt },
+  ].filter((d): d is { label: string; at: string } => !!d.at);
 
   const totalOrdered = po.items.reduce((sum, it) => sum + Number(it.qtyOrdered), 0);
   const totalReceived = po.items.reduce((sum, it) => sum + Number(it.qtyReceived), 0);
@@ -123,6 +152,13 @@ export default function PurchaseOrderDetailScreen() {
             <Text style={styles.supplierName}>{po.supplier?.name ?? "Supplier"}</Text>
             {po.expectedDate ? (
               <Text style={styles.meta}>Expected {fmtCalendarDate(po.expectedDate, "short")}</Text>
+            ) : null}
+            {lifecycle.length > 0 ? (
+              <Text style={styles.meta}>
+                {lifecycle
+                  .map((d) => `${d.label} ${new Date(d.at).toLocaleDateString()}`)
+                  .join(" · ")}
+              </Text>
             ) : null}
             {po.notes ? <Text style={styles.notes}>{po.notes}</Text> : null}
           </View>
@@ -179,6 +215,19 @@ export default function PurchaseOrderDetailScreen() {
             >
               <Text style={styles.receiveBtnText}>
                 {closeMut.isPending ? "Closing…" : "Close PO"}
+              </Text>
+            </Pressable>
+          ) : null}
+
+          {/* W-1477 S2b: Cancel PO (DRAFT or SENT, nothing received) */}
+          {canCancel ? (
+            <Pressable
+              style={[styles.receiveBtn, { backgroundColor: ios.label2 }]}
+              onPress={handleCancel}
+              disabled={cancelMut.isPending}
+            >
+              <Text style={styles.receiveBtnText}>
+                {cancelMut.isPending ? "Cancelling…" : "Cancel PO"}
               </Text>
             </Pressable>
           ) : null}

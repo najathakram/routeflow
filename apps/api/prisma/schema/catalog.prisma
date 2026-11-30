@@ -38,6 +38,8 @@ enum PurchaseOrderStatus {
   PARTIAL
   RECEIVED
   CLOSED
+  // W-1477 S2b: never received, no live bill; refuses every later transition.
+  CANCELLED
 }
 
 // Multi-category labels (2026-09-19): a product-category ASSIGNMENT's polarity.
@@ -371,6 +373,10 @@ model PurchaseOrder {
   expectedDate DateTime?
   notes        String?
   totalAmount  Decimal             @db.Decimal(10, 2)
+  // W-1477 S2b: stamped by their own transition (send, close, cancel); null on POs from before.
+  sentAt       DateTime?
+  closedAt     DateTime?
+  cancelledAt  DateTime?
   createdAt    DateTime            @default(now())
   updatedAt    DateTime            @updatedAt
   tenantId     String?

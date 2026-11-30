@@ -20,6 +20,8 @@ export function poStatusPill(status: POStatus): { variant: PoPillVariant; label:
       return { variant: "green", label: "Received" };
     case "CLOSED":
       return { variant: "gray", label: "Closed" };
+    case "CANCELLED":
+      return { variant: "gray", label: "Cancelled" };
     default:
       return { variant: "gray", label: status };
   }
@@ -65,14 +67,17 @@ export interface PoActionFlags {
   send: boolean;
   receive: boolean;
   close: boolean;
+  /** W-1477 S2b: DRAFT or SENT (nothing received yet); the server also refuses a PO with a live bill. */
+  cancel: boolean;
 }
 
 const PO_ACTIONS: Record<PurchaseOrderStatus, PoActionFlags> = {
-  DRAFT: { send: true, receive: false, close: false },
-  SENT: { send: false, receive: true, close: true },
-  PARTIAL: { send: false, receive: true, close: true },
-  RECEIVED: { send: false, receive: false, close: true },
-  CLOSED: { send: false, receive: false, close: false },
+  DRAFT: { send: true, receive: false, close: false, cancel: true },
+  SENT: { send: false, receive: true, close: true, cancel: true },
+  PARTIAL: { send: false, receive: true, close: true, cancel: false },
+  RECEIVED: { send: false, receive: false, close: true, cancel: false },
+  CLOSED: { send: false, receive: false, close: false, cancel: false },
+  CANCELLED: { send: false, receive: false, close: false, cancel: false },
 };
 
 export function poActions(status: POStatus): PoActionFlags {

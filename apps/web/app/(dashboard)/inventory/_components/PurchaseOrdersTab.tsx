@@ -13,6 +13,7 @@ import {
   useSendPurchaseOrder,
   useClosePurchaseOrder,
 } from "@/lib/api/inventory";
+import { PURCHASE_ORDER_STATUS_VALUES, type PurchaseOrderStatus } from "@routeflow/types";
 import type { POStatus, PurchaseOrder, Supplier } from "./purchase-orders-shared";
 import { CreatePOModal } from "./PurchaseOrdersCreateModal";
 import { ReceivePOModal } from "./PurchaseOrdersReceiveModal";
@@ -22,7 +23,7 @@ import { PurchaseOrderReadOnlyLines } from "./PurchaseOrderReadOnlyLines";
 
 export function poStatusBadge(status: POStatus) {
   const map: Record<
-    POStatus,
+    PurchaseOrderStatus,
     { variant: "neutral" | "info" | "warning" | "success"; label: string }
   > = {
     DRAFT: { variant: "neutral", label: "Draft" },
@@ -30,6 +31,7 @@ export function poStatusBadge(status: POStatus) {
     PARTIAL: { variant: "warning", label: "Partial" },
     RECEIVED: { variant: "success", label: "Received" },
     CLOSED: { variant: "neutral", label: "Closed" },
+    CANCELLED: { variant: "neutral", label: "Cancelled" },
   };
   const cfg = map[status] ?? { variant: "neutral", label: status };
   return <Badge variant={cfg.variant} label={cfg.label} />;
@@ -232,7 +234,7 @@ export function PurchaseOrdersTab({
           className="rounded border border-surface-border px-3 py-1.5 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
         >
           <option value="">All statuses</option>
-          {(["DRAFT", "SENT", "PARTIAL", "RECEIVED", "CLOSED"] as POStatus[]).map((s) => (
+          {PURCHASE_ORDER_STATUS_VALUES.map((s) => (
             <option key={s} value={s}>
               {s.charAt(0) + s.slice(1).toLowerCase()}
             </option>

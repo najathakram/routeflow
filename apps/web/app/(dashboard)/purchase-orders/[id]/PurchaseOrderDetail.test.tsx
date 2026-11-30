@@ -14,6 +14,7 @@ jest.mock("@routeflow/ui/web", () => {
 const refetch = jest.fn();
 const sendMutate = jest.fn();
 const closeMutate = jest.fn();
+const cancelMutate = jest.fn();
 let poState: { data?: unknown; isLoading: boolean; isError: boolean; error?: unknown } = {
   isLoading: false,
   isError: false,
@@ -25,6 +26,7 @@ jest.mock("@/lib/api/inventory", () => ({
   usePurchaseOrder: () => ({ ...poState, refetch }),
   useSendPurchaseOrder: () => ({ mutate: sendMutate, isPending: false }),
   useClosePurchaseOrder: () => ({ mutate: closeMutate, isPending: false }),
+  useCancelPurchaseOrder: () => ({ mutate: cancelMutate, isPending: false }),
   useReceivePurchaseOrder: () => ({ mutate: jest.fn(), isPending: false }),
   useUpdatePurchaseOrder: () => ({ mutate: jest.fn(), isPending: false }),
   useSuppliers: () => ({ data: [{ id: "s1", name: "Acme Supply", isActive: true }] }),
@@ -92,17 +94,56 @@ beforeEach(() => {
 
 describe("poActions (status to actions)", () => {
   it.each([
-    ["DRAFT", { edit: true, send: true, receive: false, close: false }],
-    ["SENT", { edit: true, send: false, receive: true, close: true }],
-    ["PARTIAL", { edit: true, send: false, receive: true, close: true }],
-    ["RECEIVED", { edit: true, send: false, receive: false, close: true }],
-    ["CLOSED", { edit: false, send: false, receive: false, close: false }],
+    ["DRAFT", { edit: true, send: true, receive: false, close: false, cancel: true }],
+    ["SENT", { edit: true, send: false, receive: true, close: true, cancel: true }],
+    ["PARTIAL", { edit: true, send: false, receive: true, close: true, cancel: false }],
+    ["RECEIVED", { edit: true, send: false, receive: false, close: true, cancel: false }],
+    ["CLOSED", { edit: false, send: false, receive: false, close: false, cancel: false }],
+    ["CANCELLED", { edit: false, send: false, receive: false, close: false, cancel: false }],
   ])("%s", (status, expected) => {
     expect(poActions(status as never)).toEqual(expected);
   });
 });
 
 describe("PurchaseOrderDetail", () => {
+  it("W-1477 S2b: DRAFT offers Cancel PO behind a confirm, and the confirm cancels this PO", () => {
+    show(po());
+    fireEvent.click(screen.getByRole("button", { name: "Cancel PO" }));
+    expect(cancelMutate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Yes, cancel PO" }));
+    expect(cancelMutate).toHaveBeenCalledWith("po1", expect.anything());
+  });
+
+  it("W-1477 S2b: no Cancel PO once anything was received, or while a live bill is linked", () => {
+    const first = show(po({ status: "PARTIAL" }));
+    expect(screen.queryByRole("button", { name: "Cancel PO" })).toBeNull();
+    first.unmount();
+    show(
+      po({
+        status: "SENT",
+        vendorBill: { id: "b1", billNumber: "BILL-2026-0003", status: "DRAFT" },
+      }),
+    );
+    expect(screen.queryByRole("button", { name: "Cancel PO" })).toBeNull();
+  });
+
+  it("W-1477 S2b: a CANCELLED PO shows its badge and date and offers no action", () => {
+    show(
+      po({
+        status: "CANCELLED",
+        cancelledAt: "2026-12-02T15:00:00.000Z",
+        sentAt: "2026-12-01T09:00:00.000Z",
+      }),
+    );
+    expect(screen.getByText("Cancelled")).toBeInTheDocument();
+    for (const name of ["Edit", "Send", "Receive", "Close", "Cancel PO"]) {
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    }
+    expect(screen.getByTestId("po-lifecycle")).toHaveTextContent(
+      `Sent ${fmtDate("2026-12-01T09:00:00.000Z")} · Cancelled ${fmtDate("2026-12-02T15:00:00.000Z")}`,
+    );
+  });
+
   it("renders the header, notes, expected date, total and the lines", () => {
     show(po());
     expect(screen.getByRole("heading", { name: "PO-0007" })).toBeInTheDocument();

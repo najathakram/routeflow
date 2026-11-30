@@ -19,7 +19,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { SystemConfigService } from "../system-config/system-config.service";
 import { PlatformConfigService } from "../platform-admin/platform-config.service";
 import { AI_SCAN_MAX_TOKENS, firstText } from "../platform-admin/ai-response";
-import { Prisma, MovementType, PaymentMethod } from "@prisma/client";
+import { Prisma, MovementType, PaymentMethod, PurchaseOrderStatus } from "@prisma/client";
 import { costDecimal, reverseAverageCost } from "../inventory/costing";
 import {
   boxIntrosOf,
@@ -332,6 +332,11 @@ export class VendorBillsService {
     if (po.status === "CLOSED") {
       throw new BadRequestException(
         `Purchase order ${po.poNumber} is closed — it can't be billed.`,
+      );
+    }
+    if (po.status === PurchaseOrderStatus.CANCELLED) {
+      throw new BadRequestException(
+        `Purchase order ${po.poNumber} was cancelled — it can't be billed.`,
       );
     }
     if (supplierId && po.supplierId !== supplierId) {

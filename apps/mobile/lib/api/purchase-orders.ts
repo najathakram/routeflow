@@ -42,6 +42,10 @@ export interface PurchaseOrder {
   /** Prisma `Decimal(10,2)` — serializes as a numeric string; coerce with `Number()`. */
   totalAmount?: number | string | null;
   createdAt: string;
+  /** W-1477 S2b: stamped by send, close and cancel; null on POs from before (ISO). */
+  sentAt?: string | null;
+  closedAt?: string | null;
+  cancelledAt?: string | null;
 }
 
 export interface ReceivePODto {
@@ -168,6 +172,19 @@ export function useSendPO() {
   const qc = useQueryClient();
   return useMutation<PurchaseOrder, Error, string>({
     mutationFn: (id) => apiClient.post(`/inventory/purchase-orders/${id}/send`).then((r) => r.data),
+    onSuccess: (_, id) => {
+      qc.invalidateQueries({ queryKey: ["purchase-orders"] });
+      qc.invalidateQueries({ queryKey: ["purchase-orders", id] });
+    },
+  });
+}
+
+/** W-1477 S2b: cancel a DRAFT or SENT PO with nothing received and no live bill (the server says why if not). */
+export function useCancelPO() {
+  const qc = useQueryClient();
+  return useMutation<PurchaseOrder, Error, string>({
+    mutationFn: (id) =>
+      apiClient.post(`/inventory/purchase-orders/${id}/cancel`).then((r) => r.data),
     onSuccess: (_, id) => {
       qc.invalidateQueries({ queryKey: ["purchase-orders"] });
       qc.invalidateQueries({ queryKey: ["purchase-orders", id] });

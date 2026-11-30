@@ -263,6 +263,9 @@ describe("VendorBillsService — PO-linked bills (units/PO step 7)", () => {
       await expect(service.create(dto)).rejects.toBeInstanceOf(NotFoundException);
       prisma.purchaseOrder.findUnique.mockResolvedValueOnce(po({ status: "CLOSED" }));
       await expect(service.create(dto)).rejects.toThrow(/closed/);
+      // W-1477 S2b: a cancelled PO cannot be billed either.
+      prisma.purchaseOrder.findUnique.mockResolvedValueOnce(po({ status: "CANCELLED" }));
+      await expect(service.create(dto)).rejects.toThrow(/was cancelled/);
       prisma.purchaseOrder.findUnique.mockResolvedValueOnce(po({ supplierId: "sup-other" }));
       await expect(service.create(dto)).rejects.toThrow(/different supplier/);
       expect(prisma.vendorBill.create).not.toHaveBeenCalled();

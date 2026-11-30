@@ -369,6 +369,16 @@ export function useClosePurchaseOrder() {
   });
 }
 
+/** W-1477 S2b: cancel a DRAFT or SENT PO with nothing received and no live bill (the server says why if not). */
+export function useCancelPurchaseOrder() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      apiClient.post(`/inventory/purchase-orders/${id}/cancel`).then((r) => r.data),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["inventory", "purchase-orders"] }),
+  });
+}
+
 // ─── Forecasting ──────────────────────────────────────────────────────────────
 
 export function useForecasting() {
