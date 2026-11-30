@@ -112,6 +112,20 @@ describe("P5 defect: confirmed sums are rounded money, never a float residue", (
     expect(sumConfirmed(rows)).toBe(1.1);
     expect(Math.round((s.cash + s.creditApplied + s.advanceApplied) * 100)).toBe(110);
   });
+
+  it("half cents round away from zero: 2.675 -> 2.68 (2.675 is 2.67499999... in floats), -0.005 -> -0.01", () => {
+    expect(splitConfirmed([paid(2.675)]).cash).toBe(2.68);
+    expect(sumConfirmed([paid(2.675)])).toBe(2.68);
+    expect(splitConfirmed([paid(-0.005, CREDIT_NOTE_METHOD)]).creditApplied).toBe(-0.01);
+    expect(sumConfirmed([paid(-0.005)])).toBe(-0.01);
+  });
+
+  it("negative rows (reversals) sum to exact cents: -0.70 + -0.10 is -0.8, not -0.7999999999999999", () => {
+    expect(sumConfirmed([paid(-0.7), paid(-0.1)])).toBe(-0.8);
+    expect(
+      splitConfirmed([paid(-0.7, ADVANCE_METHOD), paid(-0.1, ADVANCE_METHOD)]).advanceApplied,
+    ).toBe(-0.8);
+  });
 });
 
 describe("resolveConfirmedAmounts", () => {

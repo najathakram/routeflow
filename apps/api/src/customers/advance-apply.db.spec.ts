@@ -3,11 +3,16 @@
  * specs and no DB spec, so nothing saw its locks, its transaction or the rounding of the stored amounts.
  *
  * Checked here: a full, a partial and an over-sized apply; a refused apply that writes nothing; cent rounding of the
- * stored payment and the advance's balance; and two races, made deterministic with a barrier after each transaction's
- * first advance read (see `prismaPausingAfterFirstRead`):
+ * stored payment and the advance's balance; and three races, made deterministic with a barrier after each transaction's
+ * first read (see `prismaPausingAfterFirstRead`):
  *  - one advance applied to two invoices at once (B310): the customer-keyed `order-merge` advisory lock serialises the
  *    two, so the advance is spent once, never below zero;
- *  - two advances applied to one invoice at once: the invoice row lock keeps the invoice from being overpaid.
+ *  - two advances applied to one invoice at once: also serialised by that same customer advisory lock, so this row
+ *    proves the invoice is never overpaid by two applies, NOT that the invoice row lock works (removing the
+ *    `FOR UPDATE` alone leaves it green);
+ *  - cross-writer: an advance apply against a ledger `recordPayment` on the same invoice. They share no advisory key,
+ *    so only the advance's invoice `SELECT ... FOR UPDATE` orders them: this is the row that goes red without it
+ *    ($140 paid on a $100 invoice, 3 of 3 runs) and green with it.
  * Every amount assertion names the exact cents, so a writer that lost a lock or a roundMoney goes red on the value.
  *
  * Runs only in the DB lane (RUN_DB_SPECS and a local DATABASE_URL; `requireLocalDatabaseUrl()` refuses anything else).
@@ -178,42 +183,50 @@ describeDb("P5 applyAdvancePaymentToInvoice on a real database", () => {
     expect(await balanceOf(apId)).toBe(100);
   });
 
-  it("rounding: $33.333 is stored as $33.33 and the balance left is $66.67", async () => {
+  it("rounding: $33.335 is applied as $33.34 by the app, and the advance keeps exactly $66.66", async () => {
+    // Chosen so app rounding and Postgres's own NUMERIC(…,2) rounding disagree: the app decrements the advance by
+    // roundMoney(33.335) = 33.34, leaving 66.66; a decrement by the raw 33.335 would leave 66.665, which Postgres
+    // stores as 66.67 (and $100.01 would exist across payment + advance). `appliedAmount` is the app-side value,
+    // returned before any column rounds it.
     const { tenantId, customerId } = await world("round");
     const invoiceId = await seed.invoice(tenantId, customerId, 100);
     const apId = await seedAdvance(tenantId, customerId, 100);
     const { customers } = buildDbPaymentServices(prisma);
 
     const res: any = await tenantCtx.run(tenantId, () =>
-      customers.applyAdvancePaymentToInvoice(apId, { invoiceId, amount: 33.333 }, customerId),
+      customers.applyAdvancePaymentToInvoice(apId, { invoiceId, amount: 33.335 }, customerId),
     );
 
-    expect(res.appliedAmount).toBe(33.33);
-    expect(await invoiceMoney(prisma, invoiceId)).toMatchObject({ paid: 33.33, amounts: [33.33] });
-    expect(await balanceOf(apId)).toBe(66.67);
+    expect(res.appliedAmount).toBe(33.34);
+    expect(await invoiceMoney(prisma, invoiceId)).toMatchObject({ paid: 33.34, amounts: [33.34] });
+    expect(await balanceOf(apId)).toBe(66.66);
   });
 
-  it("rounding: $0.10 then $0.20 on a $0.30 invoice reads PAID, never PARTIAL off a float remainder", async () => {
+  it("guard: $0.70 then $0.10 (0.7999999999999999 in floats) on a $0.80 invoice ends PAID at exactly $0.80", async () => {
+    // A GUARD, not a red row: every write here is rounded and the shared status rule has a 0.001 tolerance
+    // (invoices/invoice-status.ts), so no single dropped roundMoney flips this end state. The B812 inputs pin it anyway;
+    // the roundMoney-removal probes live in the $33.335 row above.
     const { tenantId, customerId } = await world("float");
-    const invoiceId = await seed.invoice(tenantId, customerId, 0.3);
+    const invoiceId = await seed.invoice(tenantId, customerId, 0.8);
     const apId = await seedAdvance(tenantId, customerId, 1);
     const { customers } = buildDbPaymentServices(prisma);
 
     await tenantCtx.run(tenantId, () =>
-      customers.applyAdvancePaymentToInvoice(apId, { invoiceId, amount: 0.1 }, customerId),
+      customers.applyAdvancePaymentToInvoice(apId, { invoiceId, amount: 0.7 }, customerId),
     );
     expect((await invoiceMoney(prisma, invoiceId)).status).toBe("PARTIAL");
-    await tenantCtx.run(tenantId, () =>
-      customers.applyAdvancePaymentToInvoice(apId, { invoiceId, amount: 0.2 }, customerId),
+    const res: any = await tenantCtx.run(tenantId, () =>
+      customers.applyAdvancePaymentToInvoice(apId, { invoiceId }, customerId),
     );
 
+    expect(res.appliedAmount).toBe(0.1);
     expect(await invoiceMoney(prisma, invoiceId)).toEqual({
       status: "PAID",
-      paid: 0.3,
+      paid: 0.8,
       rows: 2,
-      amounts: [0.1, 0.2],
+      amounts: [0.1, 0.7],
     });
-    expect(await balanceOf(apId)).toBe(0.7);
+    expect(await balanceOf(apId)).toBe(0.2);
   });
 
   it("race (B310): one $100 advance applied to two $80 invoices at once is spent once: $100 total, balance 0", async () => {
@@ -268,5 +281,46 @@ describeDb("P5 applyAdvancePaymentToInvoice on a real database", () => {
       amounts: [20, 80],
     });
     expect((await balanceOf(ap1)) + (await balanceOf(ap2))).toBe(60);
+  }, 60_000);
+
+  it("race (cross-writer): an $80 advance apply and a $60 ledger payment on one $100 invoice never overpay it", async () => {
+    // The two writers share no advisory key (the advance takes the customer `order-merge` lock, the ledger takes none),
+    // so only the invoice row lock orders them: the advance's `SELECT ... FOR UPDATE` (customers.service.ts) against the
+    // ledger's `lockInvoicesForPayment`. Both pause after their first invoice read. Without the advance's row lock it
+    // reads the invoice unpaid while the ledger holds the row, and its $80 lands after the ledger's $60: $140 paid.
+    const { tenantId, customerId } = await world("race-cross");
+    const invoiceId = await seed.invoice(tenantId, customerId, 100);
+    const apId = await seedAdvance(tenantId, customerId, 80);
+    await warmLockPool("order-merge", 1);
+    const barrier = makeBarrier();
+    const { customers, bookkeeping } = buildDbPaymentServices(
+      prismaPausingAfterFirstRead(prisma, "invoice", "findUnique", barrier),
+    );
+
+    const results = await Promise.allSettled([
+      tenantCtx.run(tenantId, () =>
+        customers.applyAdvancePaymentToInvoice(apId, { invoiceId }, customerId),
+      ),
+      tenantCtx.run(tenantId, () =>
+        bookkeeping.recordPayment(invoiceId, { amount: 60, method: "CASH" } as any),
+      ),
+    ]);
+
+    const money = await invoiceMoney(prisma, invoiceId);
+    const [advance, ledger] = results.map((r) => r.status);
+    expect(advance).toBe("fulfilled");
+    // Whichever writer takes the row first, the second one reads the first one's committed payment.
+    if (ledger === "rejected") {
+      // the advance went first: $80 applied, the ledger's $60 is refused against the $20 left
+      expect((results[1] as PromiseRejectedResult).reason.message).toBe(
+        "Payment of 60 exceeds remaining balance of 20.00",
+      );
+      expect(money).toEqual({ status: "PARTIAL", paid: 80, rows: 1, amounts: [80] });
+      expect(await balanceOf(apId)).toBe(0);
+    } else {
+      // the ledger went first: $60 paid, the advance applies only the $40 left and keeps $40
+      expect(money).toEqual({ status: "PAID", paid: 100, rows: 2, amounts: [40, 60] });
+      expect(await balanceOf(apId)).toBe(40);
+    }
   }, 60_000);
 });
