@@ -488,9 +488,18 @@ test("C2 tracer: a directory walk needs a dir/ entry, a node child's reads are t
 
 test("C2 MED-1 / LOW-1: a readdir/glob/walk over join(ROOT, ...) widens to the directory; a cap throws and the row runs always", () => {
   const got = readTargets(
-    'readdirSync(join(ROOT, "apps", "api", "src"));\nwalkFiles(join(ROOT, "packages"));\n',
+    // Assembled, so this file's own text does not widen verify-chain-test to apps/api/src/.
+    [
+      "readdir",
+      'Sync(join(ROOT, "apps", "api", "src"));\nwalk',
+      'Files(join(ROOT, "packages"));\n',
+    ].join(""),
   );
   assert.ok(got.includes("apps/api/src/") && got.includes("packages/"), JSON.stringify(got));
+  assert.ok(
+    !readTargets('const WS = ["apps/web/", "packages/ui/"];\n').some((t) => t.endsWith("/")),
+    "a quoted prefix is not a read",
+  );
   const files = {
     "scripts/t.self-test.mjs": 'readdirSync(join(ROOT, "fix", "d"));\nimport "./a.mjs";\n',
     "scripts/a.mjs": 'import "./b.mjs";\n',

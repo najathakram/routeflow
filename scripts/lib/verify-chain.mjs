@@ -352,6 +352,8 @@ export function readTargets(text) {
     out.add(`${[...m[1].matchAll(/["']([^"']+)["']/g)].map((p) => p[1]).join("/")}/`);
   for (const m of String(text).matchAll(QUOTED)) {
     const s = m[1].replace(/^\.\//, "");
+    // A quoted "dir/" is a prefix, not a read: only a readdir/glob/walk call (DIR_READ) widens to a directory.
+    if (s.endsWith("/")) continue;
     if (s.includes("/") || DATA_EXT.test(s)) out.add(s);
   }
   return [...out];
