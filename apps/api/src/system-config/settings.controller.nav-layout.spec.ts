@@ -21,12 +21,13 @@ describe("SettingsController: navLayout (SA-1209 F-1)", () => {
   let controller: SettingsController;
   let tenant: string;
   let store: Map<string, string>;
+  let prisma: ReturnType<typeof createMockPrisma>;
   const k = (key: string) => `${tenant}:${key}`;
 
   beforeEach(async () => {
     tenant = "acme";
     store = new Map();
-    const prisma = createMockPrisma();
+    prisma = createMockPrisma();
     (prisma as unknown as { getTenantId: () => string }).getTenantId = () => tenant;
     const svc = {
       get: jest.fn(async (key: string) => store.get(k(key)) ?? null),
@@ -122,6 +123,64 @@ describe("SettingsController: navLayout (SA-1209 F-1)", () => {
         BadRequestException,
       );
     }
+  });
+
+  // ── W-1499 S1 (item 34 S1): one audit row with before and after; a reset is its own action ─────────────
+  // Only rows with a settings.navLayout.* action count: the global AuditInterceptor writes its own generic row.
+  const navRows = () =>
+    (prisma.auditLog.create as jest.Mock).mock.calls
+      .map(([args]) => args.data)
+      .filter((d) => String(d.action).startsWith("settings.navLayout."));
+  const admin = { sub: "u1", tenantId: "acme", role: "TENANT_ADMIN" } as never;
+
+  it("a PATCH that hides /finance/reports writes one audit row with the layout before and after", async () => {
+    store.set(k(NAV_LAYOUT_CONFIG_KEY), JSON.stringify(layout(["/invoices"])));
+    await controller.updateNavLayout(layout([], [], ["/finance/reports"]), admin);
+    expect(navRows()).toEqual([
+      {
+        tenantId: "acme",
+        userId: "u1",
+        action: "settings.navLayout.update",
+        entityType: "SystemConfig",
+        entityId: NAV_LAYOUT_CONFIG_KEY,
+        impersonatedBy: null,
+        meta: { before: layout(["/invoices"]), after: layout([], [], ["/finance/reports"]) },
+      },
+    ]);
+  });
+
+  it("saving the empty layout over a saved one is recorded as a reset", async () => {
+    store.set(k(NAV_LAYOUT_CONFIG_KEY), JSON.stringify(layout(["/invoices"], ["finance"])));
+    await controller.updateNavLayout(layout(), admin);
+    expect(navRows()).toHaveLength(1);
+    expect(navRows()[0]).toMatchObject({
+      action: "settings.navLayout.reset",
+      meta: { before: layout(["/invoices"], ["finance"]), after: layout() },
+    });
+  });
+
+  it("a refused PATCH (6 pins) writes no navLayout audit row", async () => {
+    const six = ["/a", "/b", "/c", "/d", "/e", "/f"];
+    await expect(controller.updateNavLayout(layout(six), admin)).rejects.toThrow(
+      BadRequestException,
+    );
+    expect(navRows()).toEqual([]);
+  });
+
+  it("under impersonation the row names the platform admin who really acted", async () => {
+    await controller.updateNavLayout(layout(["/orders"]), {
+      ...(admin as object),
+      impersonatedBy: "sa-1",
+    } as never);
+    expect(navRows()[0]).toMatchObject({ userId: "u1", impersonatedBy: "sa-1" });
+  });
+
+  it("a failed audit write never fails the save", async () => {
+    (prisma.auditLog.create as jest.Mock).mockRejectedValueOnce(new Error("db down"));
+    await expect(controller.updateNavLayout(layout(["/orders"]), admin)).resolves.toEqual(
+      layout(["/orders"]),
+    );
+    expect(JSON.parse(store.get(k(NAV_LAYOUT_CONFIG_KEY))!)).toEqual(layout(["/orders"]));
   });
 
   it("the reader drops /settings from hidden and collapses duplicates", async () => {

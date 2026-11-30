@@ -1,4 +1,4 @@
-import { BadRequestException } from "@nestjs/common";
+import { BadRequestException, Logger } from "@nestjs/common";
 import type { NavLayout } from "@routeflow/types";
 
 /**
@@ -64,4 +64,59 @@ export function validateNavLayoutInput(raw: unknown): NavLayout {
     );
   }
   return v;
+}
+
+// ── W-1499 S1 (item 34 S1): the ONE writer of the layout, audited ─────────────────────────────────────────
+// The PATCH and (later) the W-1501 presets both call this, so the shape check and the audit row never fork.
+
+export interface NavLayoutWriteDeps {
+  /** The tenant-scoped config store (SystemConfigService: it refuses a write with no tenant). */
+  svc: {
+    get(key: string): Promise<string | null>;
+    set(key: string, value: string): Promise<unknown>;
+  };
+  auditLog: { create(args: { data: Record<string, unknown> }): Promise<unknown> };
+}
+
+export interface NavLayoutActor {
+  tenantId: string;
+  userId: string | null;
+  /** The platform admin who really acted, under impersonation. */
+  impersonatedBy?: string | null;
+}
+
+/**
+ * Validate (a 400 before anything is read or written), store, then write one audit row with the layout before and
+ * after. The audit write never fails the save (the AuditService rule): a failure is logged and the save stands.
+ */
+export async function writeNavLayout(
+  deps: NavLayoutWriteDeps,
+  raw: unknown,
+  actor: NavLayoutActor,
+): Promise<NavLayout> {
+  const layout = validateNavLayoutInput(raw);
+  const before = parseNavLayoutSettings(await deps.svc.get(NAV_LAYOUT_CONFIG_KEY));
+  const stored = JSON.stringify(layout);
+  await deps.svc.set(NAV_LAYOUT_CONFIG_KEY, stored);
+  const after = parseNavLayoutSettings(stored);
+  const reset = after.pinned.length === 0 && after.order.length === 0 && after.hidden.length === 0;
+  try {
+    await deps.auditLog.create({
+      data: {
+        tenantId: actor.tenantId,
+        userId: actor.userId,
+        // Audit action names, not config keys (so no `const`: the settings-registry scan reads those as keys).
+        action: reset ? "settings.navLayout.reset" : "settings.navLayout.update",
+        entityType: "SystemConfig",
+        entityId: NAV_LAYOUT_CONFIG_KEY,
+        impersonatedBy: actor.impersonatedBy ?? null,
+        meta: { before, after },
+      },
+    });
+  } catch (err: unknown) {
+    new Logger("writeNavLayout").error(
+      `Failed to write the sidebar layout audit row: ${(err as { code?: string })?.code ?? "error"}`,
+    );
+  }
+  return after;
 }
