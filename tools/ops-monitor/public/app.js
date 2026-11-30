@@ -908,7 +908,9 @@
       p.age.className = `age ${worst === "ok" ? "" : worst}`;
     }
     const gen = Date.parse(snap.generatedAt);
-    document.getElementById("updated").textContent = `updated ${ago(now() - gen)}`;
+    const servingSha = snap.serving?.commit;
+    document.getElementById("updated").textContent =
+      `updated ${ago(now() - gen)} · serving ${typeof servingSha === "string" ? servingSha.slice(0, 9) : "not measured"}`;
     for (const t of document.querySelectorAll("[data-sw]")) {
       t.textContent = sinceWords(now() - Date.parse(t.getAttribute("data-sw")));
     }
@@ -2453,6 +2455,32 @@
         : code(`#${n}`);
     });
     row("PRs", prs.length ? el("span", { class: "idlist" }, prs) : null);
+    // L5a: what GitHub says about the linked PRs (never what an agent typed). "not measured" when
+    // the GitHub poll is failing or old.
+    const short = (sha) => (typeof sha === "string" ? sha.slice(0, 9) : "?");
+    const ghText = (p) => {
+      if (p.measured === false) return `#${p.number}: not measured`;
+      if (p.state === "merged") {
+        const live = p.live ? "live" : `not live yet (waiting: ${(p.waiting ?? []).join(", ")})`;
+        return `#${p.number} merged as ${short(p.mergeSha)}, ${live}`;
+      }
+      if (p.state === "open") {
+        return `#${p.number} open at ${short(p.headSha)}, ${p.mergeable ?? "mergeable unknown"}, checks ${p.checks ?? "none"}`;
+      }
+      return `#${p.number} ${p.state}`;
+    };
+    if (it.github && (it.github.measured === false || it.github.prs?.length)) {
+      row(
+        "GitHub",
+        it.github.measured === false
+          ? "not measured"
+          : el(
+              "span",
+              { class: "idlist" },
+              it.github.prs.map((p) => el("span", { text: ghText(p) })),
+            ),
+      );
+    }
     row("Branches", (it.links?.branches ?? []).join(", "));
     const urls = (it.links?.urls ?? []).map(safeUrl).filter(Boolean);
     row(
