@@ -318,6 +318,14 @@ jobs:
           fi
           git diff --name-only -z --diff-filter=ACMR "$range" | xargs -0 -r npx prettier --check --ignore-unknown
 
+      # Test lanes need the base ref: specs such as train-precheck-script read origin/master. The single
+      # Verify job got it from the PR-size step's fetch, which now runs in the chain lane only (#4628).
+      - name: Fetch base ref (test lanes)
+        if: matrix.lane != 'chain'
+        env:
+          BASE_REF: ${{ github.base_ref || 'master' }}
+        run: git fetch --no-tags --depth=200 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+
       # THE lane run, under the session-kill budget wrapper (W-1514, scripts/ci-budget.sh): verify runs
       # as the leader of a new session and, at the budget, the whole session is signalled (TERM, then
       # KILL after the 60s grace), so a turbo task that left its process group cannot hold the step open

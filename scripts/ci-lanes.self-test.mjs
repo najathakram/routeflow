@@ -224,6 +224,13 @@ check(
   [true, true],
 );
 check(
+  "MX10 every test lane fetches the base ref before its run (train-precheck reads origin/master, #4628)",
+  /- name: Fetch base ref \(test lanes\)\n\s+if: matrix\.lane != 'chain'\n(?:.*\n){0,3}.*git fetch [^\n]*refs\/remotes\/origin\/\$\{BASE_REF\}[\s\S]*- name: Verify lane/.test(
+    lanesJob,
+  ),
+  true,
+);
+check(
   "RT1 turbo lanes run test:repo-truth as well as test (web/mobile/scanning cross-workspace specs)",
   TURBO_TEST.slice(0, 4),
   ["turbo", "run", "test", "test:repo-truth"],
