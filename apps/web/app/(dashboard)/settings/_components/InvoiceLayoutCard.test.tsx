@@ -214,3 +214,28 @@ describe("InvoiceLayoutCard: Show open balance on invoices (SA-1197)", () => {
     ).toBeInTheDocument();
   });
 });
+
+// R-32 L5 / R-33 L4: the preview prints the zone the real block would print. /settings answering with no zone, or with a
+// zone the browser does not know, means UTC (as the API reads it), never America/Chicago and never a RangeError.
+describe("InvoiceLayoutPreview: the sample's zone once /settings has answered", () => {
+  const { apiClient } = jest.requireMock("@/lib/api-client") as { apiClient: { get: jest.Mock } };
+  afterEach(() => apiClient.get.mockReset());
+
+  it.each([
+    ["no zone set", null, "Customer account balance as of Nov 21, 2026, 10:46 PM UTC"],
+    [
+      "a zone Intl does not know",
+      "Not/AZone",
+      "Customer account balance as of Nov 21, 2026, 10:46 PM UTC",
+    ],
+    [
+      "the business's own zone",
+      "America/New_York",
+      "Customer account balance as of Nov 21, 2026, 5:46 PM EST",
+    ],
+  ])("%s", async (_name, timezone, heading) => {
+    apiClient.get.mockResolvedValue({ data: { timezone } });
+    renderWithProviders(<Harness stored={{ ...ON, showAccountBalance: true } as typeof ON} />);
+    expect(await within(preview()).findByText(heading)).toBeInTheDocument();
+  });
+});

@@ -22,7 +22,7 @@ import { invoiceDisplayCategoryTax, invoiceDisplayLines, roundMoney } from "@rou
 import { splitConfirmed } from "./payment-predicates";
 import { FeatureConfigService } from "../billing/feature-config.service";
 import { bcidFor } from "../common/barcode-bcid";
-import { FALLBACK_ZONE, tenantTimeZone } from "../common/tenant-time-zone";
+import { FALLBACK_ZONE, TENANT_ZONE_SELECT, zoneFromConfig } from "../common/tenant-time-zone";
 import { toLineComponentViews } from "../orders/component-view";
 import { readFamilyPriceMode } from "../products/family-price";
 import { pdfItemDisplay, pdfSubLine } from "./invoice-pdf-item";
@@ -140,11 +140,14 @@ export class InvoicePdfService {
           customerEmail: true,
           primaryColor: true,
           logoKey: true,
+          // R-32 L4: the zone comes from this same read (one tenantConfig query per render, not two)
+          ...TENANT_ZONE_SELECT,
         },
       });
-      tenantZone = (await tenantTimeZone(this.prisma, { tenantId: invTenantId })) ?? FALLBACK_ZONE;
+      tenantZone = zoneFromConfig(cfg, { tenantId: invTenantId }).zone;
       if (cfg) {
-        tenantInfo = { ...cfg };
+        const { timezone: _zone, ...info } = cfg;
+        tenantInfo = { ...info };
         if (cfg.logoKey) {
           try {
             const buf = await this.storage.download(cfg.logoKey);
@@ -175,7 +178,8 @@ export class InvoicePdfService {
     // SA-1197 C4/C5/C8: the send hands in its one read; a download reads for itself (no query when the switch is off or the
     // invoice cannot carry the block). The rows are decided once here; the template prints what it is given.
     const accountRows = accountBlockRows(
-      account ?? (await readInvoiceAccountBalance(this.prisma, inv, layout)),
+      account ??
+        (await readInvoiceAccountBalance(this.prisma, inv, layout, new Date(), tenantZone)),
       { hideBalanceDue: layout.hideBalanceDue },
     );
 

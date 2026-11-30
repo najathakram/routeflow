@@ -1,7 +1,7 @@
 import * as React from "react";
 import { asOfText } from "@routeflow/pricing";
 import { INVOICE_ACCOUNT_LABELS } from "@routeflow/types";
-import { useTenantTimeZone } from "@/lib/tenant-timezone";
+import { useTenantTimeZoneQuery } from "@/lib/tenant-timezone";
 
 // A fixed sample of the invoice PDF, so a flip of the layout switches shows at once. The totals mirror the PDF's order and
 // words (guarded by apps/api/src/invoices/invoice-pdf-template.labels.spec.ts).
@@ -28,12 +28,31 @@ const TOTALS = [
 const SAMPLE_OTHERS = "$30.00";
 const SAMPLE_OPEN = "$55.00";
 // SA-1209 D3: a fixed sample instant, printed by the same formatter as the real block, in the business's zone
-// (America/Chicago until /settings has answered or when no zone is set).
+// (America/Chicago only until /settings has answered).
 const SAMPLE_INSTANT = "2026-11-21T22:46:00.000Z";
 const SAMPLE_ZONE = "America/Chicago";
+const API_FALLBACK_ZONE = "UTC";
+
+/**
+ * R-32 L5 / R-33 L4: the zone the API would print. It mirrors the API's read-side check (`isValidTimeZone` in
+ * apps/api/src/common/tenant-time-zone.ts: a name starting with a letter that Intl knows, legacy aliases allowed), so a
+ * stored zone this browser cannot format falls back to UTC as the PDF does, instead of throwing a RangeError.
+ */
+function previewZone(zone: string | undefined, answered: boolean): string {
+  if (zone && /^[A-Za-z]/.test(zone)) {
+    try {
+      new Intl.DateTimeFormat("en-US", { timeZone: zone });
+      return zone;
+    } catch {
+      /* unknown here: the API prints UTC for it too */
+    }
+  }
+  return answered ? API_FALLBACK_ZONE : SAMPLE_ZONE;
+}
 
 export function InvoiceLayoutPreview({ layout }: { layout: InvoiceLayoutFlags }) {
-  const sampleAsOf = asOfText(SAMPLE_INSTANT, useTenantTimeZone() ?? SAMPLE_ZONE);
+  const tz = useTenantTimeZoneQuery();
+  const sampleAsOf = asOfText(SAMPLE_INSTANT, previewZone(tz.zone, tz.answered));
   const showOriginal = !layout.hideOriginalPrice;
   const showBarcode = !layout.hideBarcodes;
   const showPerPiece = !layout.hidePerPiece;

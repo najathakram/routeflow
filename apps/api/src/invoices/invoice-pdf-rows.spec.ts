@@ -387,3 +387,43 @@ describe("the invoice PDF's money text (BF-7)", () => {
     expect(texts).not.toContain("$5500.00");
   });
 });
+
+// R-33 L1: the account block's amounts go through the same money text (red on "$" + amount, or on "$5500.00").
+describe("the invoice PDF's account block amounts (SA-1209 D3, R-33 L1)", () => {
+  it("an open balance of 5500 prints $5,500.00 right after its label; the others grouped too", () => {
+    const tree = walk(
+      InvoicePdfTemplate({
+        invoice: {
+          id: "inv-1",
+          invoiceNumber: "INV-1",
+          status: "SENT",
+          subtotal: 500,
+          taxAmount: 0,
+          discount: 0,
+          shippingFee: 0,
+          total: 500,
+          issueDate: new Date("2026-10-30T12:00:00Z"),
+          dueDate: new Date("2026-11-30T12:00:00Z"),
+          customer: { businessName: "Acme Foods", contactName: "Pat" },
+          items: [{ ...baseItem, qty: 1, unitPrice: 500, subtotal: 500 }],
+          payments: [],
+          accountRows: [
+            {
+              kind: "heading",
+              label: "Customer account balance as of Nov 21, 2026, 4:46 PM CST",
+              amount: null,
+            },
+            { kind: "others", label: "Other unpaid invoices", amount: 5000 },
+            { kind: "thisInvoice", label: "This invoice", amount: 500 },
+            { kind: "openBalance", label: "Open balance", amount: 5500 },
+          ],
+        },
+      }),
+    );
+    const texts = tree.flatMap((el) => textsOf({ props: { children: el.props?.children } }));
+    const at = texts.indexOf("Open balance");
+    expect(at).toBeGreaterThanOrEqual(0);
+    expect(texts[at + 1]).toBe("$5,500.00");
+    expect(texts[texts.indexOf("Other unpaid invoices") + 1]).toBe("$5,000.00");
+  });
+});

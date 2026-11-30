@@ -205,6 +205,32 @@ describe("readInvoiceAccountBalance: the statement's basis, added never subtract
     );
   });
 
+  it("L3 (R-32/R-33): a tenant with no zone, or one Intl does not know, prints the time in UTC and names it", async () => {
+    const at = new Date("2026-11-21T22:46:00.000Z");
+    for (const zone of [null, "Not/AZone"]) {
+      const { prisma } = fakePrisma([open("inv-b", 30)], zone);
+      const r = shown(await readInvoiceAccountBalance(prisma, model(), ON, at));
+      expect([zone, accountBlockRows(r, { hideBalanceDue: false })[0].label]).toEqual([
+        zone,
+        "Customer account balance as of Nov 21, 2026, 10:46 PM UTC",
+      ]);
+    }
+  });
+
+  it("item 10: a reprint the next day reads that day's balance and prints that moment (no stored copy)", async () => {
+    const first = new Date("2026-11-21T22:46:00.000Z");
+    const reprint = new Date("2026-11-22T16:05:00.000Z");
+    const { prisma } = fakePrisma([open("inv-b", 30)]);
+    const a = shown(await readInvoiceAccountBalance(prisma, model(), ON, first));
+    const b = shown(await readInvoiceAccountBalance(prisma, model(), ON, reprint));
+    expect(accountBlockRows(a, { hideBalanceDue: false })[0].label).toBe(
+      "Customer account balance as of Nov 21, 2026, 4:46 PM CST",
+    );
+    expect(accountBlockRows(b, { hideBalanceDue: false })[0].label).toBe(
+      "Customer account balance as of Nov 22, 2026, 10:05 AM CST",
+    );
+  });
+
   it("D3-3: a summer read prints CDT (red on CST all year)", async () => {
     const at = new Date("2026-07-01T15:00:00.000Z");
     const { prisma } = fakePrisma([open("inv-b", 30)]);

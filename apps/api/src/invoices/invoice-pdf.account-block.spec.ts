@@ -172,6 +172,44 @@ describe("InvoicePdfService: the account block (SA-1197)", () => {
     );
   });
 
+  it("item 10: a reprint with no handed read prints today's balance, read at the reprint's own clock", async () => {
+    jest.useFakeTimers({ advanceTimers: true });
+    try {
+      jest.setSystemTime(new Date("2026-11-21T22:46:00.000Z"));
+      const first = await render({ config: ON, others: [{ total: 30 }], zone: "America/Chicago" });
+      // the next day 20 of the other invoice is paid: the reprint reads the balance as it is now
+      jest.setSystemTime(new Date("2026-11-22T16:05:00.000Z"));
+      const reprint = await render({
+        config: ON,
+        others: [{ total: 10 }],
+        zone: "America/Chicago",
+      });
+      expect(first.props.accountRows[0].label).toBe(
+        "Customer account balance as of Nov 21, 2026, 4:46 PM CST",
+      );
+      expect(reprint.props.accountRows[0].label).toBe(
+        "Customer account balance as of Nov 22, 2026, 10:05 AM CST",
+      );
+      const open = (rows: { label: string; amount?: number }[]) =>
+        rows.find((r) => r.label === "Open balance")?.amount;
+      expect([open(first.props.accountRows), open(reprint.props.accountRows)]).toEqual([80, 60]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("L4 (R-32): each render reads the tenant's config once, the zone with the rest", async () => {
+    // with the account block on too. The reader takes the zone the letterhead read resolved; the item 10 test above pins
+    // that by its label (this mock has no ambient tenant, so a reader-side read would print UTC, not CST).
+    const { configReads, props } = await render({
+      config: ON,
+      others: [{ total: 30 }],
+      zone: "America/Chicago",
+    });
+    expect(props.accountRows.length).toBeGreaterThan(0);
+    expect(configReads).toHaveBeenCalledTimes(1);
+  });
+
   it("D3-8: the template gets the tenant's zone for the Generated stamp; no zone falls back to UTC", async () => {
     expect((await render({ zone: "America/Chicago" })).props.tenantZone).toBe("America/Chicago");
     expect((await render({})).props.tenantZone).toBe("UTC");

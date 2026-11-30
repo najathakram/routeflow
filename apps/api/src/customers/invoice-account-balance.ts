@@ -88,10 +88,13 @@ export async function readInvoiceAccountBalance(
   model: AccountModel,
   layout: { showAccountBalance: boolean },
   now: Date = new Date(),
+  // R-32 L4: a caller that already read the tenant's zone (the invoice PDF reads it with the letterhead) hands it in, so
+  // a render reads the tenant's config once; absent, the reader resolves it from the ambient tenant as before.
+  knownZone?: string,
 ): Promise<InvoiceAccountBalance> {
   const customerId = model.customerId;
   if (!customerId || !accountBlockApplies(model, layout.showAccountBalance)) return { show: false };
-  const zone = await tenantTimeZone(prisma);
+  const zone = knownZone ?? (await tenantTimeZone(prisma));
   const otherOpen = await prisma.forTenant().invoice.findMany({
     where: { customerId, id: { not: model.id }, ...OPEN_BALANCE_INVOICE_WHERE },
     select: OPEN_BALANCE_INVOICE_SELECT,

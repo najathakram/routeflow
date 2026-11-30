@@ -2,7 +2,7 @@ import React from "react";
 import { Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { renderToBuffer } from "@react-pdf/renderer";
 import { PrismaService } from "../prisma/prisma.service";
-import { FALLBACK_ZONE, tenantTimeZone } from "../common/tenant-time-zone";
+import { TENANT_ZONE_SELECT, zoneFromConfig } from "../common/tenant-time-zone";
 import { StorageService } from "../storage/storage.service";
 import { StatementService } from "./statement.service";
 import { StatementPdfTemplate, StatementTenantInfo } from "./statement-pdf-template";
@@ -125,11 +125,14 @@ export class StatementPdfService {
         customerEmail: true,
         primaryColor: true,
         logoKey: true,
+        // R-32 L4: the zone comes from this same read (one tenantConfig query per render, not two)
+        ...TENANT_ZONE_SELECT,
       },
     });
     if (!cfg) return null;
-    const timeZone = (await tenantTimeZone(this.prisma, { tenantId })) ?? FALLBACK_ZONE;
-    const tenant: StatementTenantInfo = { ...cfg, timeZone };
+    const { timezone, ...info } = cfg;
+    const timeZone = zoneFromConfig({ timezone }, { tenantId }).zone;
+    const tenant: StatementTenantInfo = { ...info, timeZone };
     if (cfg.logoKey) {
       try {
         const buf = await this.storage.download(cfg.logoKey);

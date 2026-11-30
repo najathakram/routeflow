@@ -2,15 +2,17 @@ import * as fs from "fs";
 import * as path from "path";
 
 /**
- * SA-1211 BF-7 sites pin: no api document renderer formats money itself. A PDF file (its path names "pdf") never builds
- * `$${...toFixed(2)}`; money text comes from fmtPdfMoney (common/pdf-money.ts), so grouping and rounding stay in one place.
- * Style: no-bare-cron.spec.ts.
+ * SA-1211 BF-7 sites pin: no api document renderer formats money itself. A PDF file (its name says "pdf", or it imports
+ * @react-pdf/renderer) never builds `$${...toFixed(2)}`; money text comes from fmtPdfMoney (common/pdf-money.ts), so
+ * grouping and rounding stay in one place. Style: no-bare-cron.spec.ts.
  */
 const SRC = path.resolve(__dirname, "..");
 // Two hand-rolled forms: a template literal `$${x.toFixed(2)}`, and a string ending in the dollar sign joined to the
-// number ("$" + x.toFixed(2), '$' + ..., ["$", x.toFixed(2)].join), within one statement.
+// number ("$" + x.toFixed(2), '$' + ..., ["$", x.toFixed(2)].join), within one statement. R-33 L2: the statement may
+// wrap (Prettier splits a long concatenation), so newlines are allowed; the 160-char bound keeps a JSX block, which has
+// no semicolons, from joining an unrelated "$" to a later quantity.
 const HAND_ROLLED_MONEY =
-  /\$\$\{[^`]*?\.toFixed\(\s*2\s*\)|\$["'`]\s*[+,][^;\n]*?\.toFixed\(\s*2\s*\)/;
+  /\$\$\{[^`]*?\.toFixed\(\s*2\s*\)|\$["'`]\s*[+,][^;]{0,160}?\.toFixed\(\s*2\s*\)/;
 
 function pdfFiles(dir: string, out: string[] = []): string[] {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -18,9 +20,10 @@ function pdfFiles(dir: string, out: string[] = []): string[] {
     if (e.isDirectory()) {
       if (e.name !== "node_modules") pdfFiles(full, out);
     } else if (
-      /pdf/i.test(e.name) &&
       /\.tsx?$/.test(e.name) &&
-      !/\.(spec|test)\.tsx?$/.test(e.name)
+      !/\.(spec|test)\.tsx?$/.test(e.name) &&
+      // R-32 L2: a file is a PDF file when its name says so OR it imports the renderer
+      (/pdf/i.test(e.name) || fs.readFileSync(full, "utf8").includes("@react-pdf/renderer"))
     ) {
       out.push(full);
     }
@@ -46,6 +49,10 @@ describe("api document renderers format money through fmtPdfMoney only (BF-7)", 
       "const fmt = (n: number) => '$'+Math.abs(n).toFixed( 2 );",
       `const t = "Total: $" + (a + b).toFixed(2);`,
       `const t = ["$", n.toFixed(2)].join("");`,
+      // R-33 L2: Prettier splits a long concatenation over two lines
+      `const fmt = (n: number) =>
+  "$" +
+  Number(n).toFixed(2);`,
     ]) {
       expect([planted, HAND_ROLLED_MONEY.test(planted)]).toEqual([planted, true]);
     }
@@ -62,6 +69,9 @@ describe("api document renderers format money through fmtPdfMoney only (BF-7)", 
         "invoices/invoice-pdf-item.ts",
         "customers/account-statement-pdf-model.ts",
         "buyer/statement-pdf-template.tsx",
+        // R-32 L2: a renderer whose name does not say "pdf" is scanned too (it imports @react-pdf/renderer)
+        "orders/packing-slip.service.ts",
+        "tobacco/tobacco-report.service.ts",
       ]),
     );
   });
