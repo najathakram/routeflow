@@ -1514,7 +1514,7 @@ describe("CreditNotesService — order credit-note intents (unapply / settle / v
         payments: [{ amount: 60, status: "PAID" }],
       });
 
-      prisma.$executeRaw.mockImplementation(async () => 1); // W-1556: the capped restore matched (not reversed)
+      (prisma.$executeRaw as jest.Mock).mockImplementation(async () => 1); // W-1556: the capped restore matched
       const result = await service.settleOrderCreditsInTx(prisma as any, "order-adv");
 
       // $40 excess (100 paid - 60 total) comes back to the wallet.
@@ -1576,7 +1576,7 @@ describe("CreditNotesService — order credit-note intents (unapply / settle / v
         payments: [{ amount: 60, status: "PAID" }],
       });
 
-      prisma.$executeRaw.mockImplementation(async () => 1); // W-1556: the capped restore matched (not reversed)
+      (prisma.$executeRaw as jest.Mock).mockImplementation(async () => 1); // W-1556: the capped restore matched
       await service.settleOrderCreditsInTx(prisma as any, "order-adv-2");
 
       const rawCall = prisma.$executeRaw.mock.calls.find((args: any) =>
@@ -1624,7 +1624,7 @@ describe("CreditNotesService — order credit-note intents (unapply / settle / v
         payments: [{ amount: 60, status: "PAID" }],
       });
       // The capped restore matches no row: the advance is :REVERSED.
-      prisma.$executeRaw.mockImplementation(async (strings: TemplateStringsArray) =>
+      (prisma.$executeRaw as jest.Mock).mockImplementation(async (strings: TemplateStringsArray) =>
         strings.join("?").includes('"AdvancePayment"') ? 0 : 1,
       );
 
@@ -1635,7 +1635,7 @@ describe("CreditNotesService — order credit-note intents (unapply / settle / v
       expect((err as ConflictException).getResponse()).toMatchObject({
         code: CODES.ADVANCE_REVERSED,
       });
-      const rawCall = prisma.$executeRaw.mock.calls.find((args: any) =>
+      const rawCall = (prisma.$executeRaw as jest.Mock).mock.calls.find((args: any) =>
         args[0].join("?").includes("AdvancePayment"),
       );
       expect(rawCall![0].join("?")).toContain("NOT LIKE");
