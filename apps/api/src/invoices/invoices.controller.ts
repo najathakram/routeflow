@@ -122,6 +122,8 @@ export class InvoicesController {
   ) {
     return this.invoicesService.recordStandalonePayment(dto, {
       source: "STAFF_ALLOCATION",
+      // W-1471 A2: the staff route compares each row's seenBalance with the fresh balance (rows without one: logged).
+      allocationCheck: "SEEN_MATCHES",
       actor: user?.sub ?? null,
       idempotencyKey: optionalIdempotencyKey(rawIdempotencyKey),
       refDedupe: refDedupeFromRequest(user, dto), // row 498: the staff "record anyway" flag

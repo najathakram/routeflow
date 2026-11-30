@@ -19,6 +19,7 @@ import {
 import { Transform, Type } from "class-transformer";
 import { CheckStatus, PaymentMethod } from "@prisma/client";
 import type { KeyedWriterOpts, PaymentKeyRefs } from "../payment-idempotency";
+import type { AllocationCheck } from "../allocation-guard";
 import { StripHtml } from "../../common/transforms/strip-html.transform";
 import { RestrictionAckDto } from "../../selling-restrictions/dto/restriction-ack.dto";
 import { Trim } from "../../common/transforms/trim.transform";
@@ -136,14 +137,14 @@ export type StandalonePaymentSource = "STAFF_ALLOCATION" | "STRIPE_SETTLE";
 export interface StandalonePaymentOpts extends KeyedWriterOpts<StandalonePaymentResult> {
   source: StandalonePaymentSource;
   /**
-   * Reject any allocation exceeding the invoice's live balance, computed
-   * inside the transaction. Buyer-initiated payments compute their
-   * oldest-first allocation BEFORE this call, outside the row locks, so a
-   * concurrent operator payment can stale the preview — without this check
-   * the stale allocation would overpay an invoice. Operator flows keep the
-   * historical behavior (deliberate overpayment is allowed there).
+   * W-1471 A2 (SA-1549): how the allocation list is checked against the fresh balances read under the lock. Required,
+   * no default, never derived from `source`. SEEN_MATCHES (the staff route): each row's `seenBalance` must equal
+   * the fresh balance, or 409 ALLOCATION_BALANCE_CHANGED; a deliberate overpay against a matching figure stays [L-O2].
+   * WITHIN_BALANCE (buyer card settle, buyer cash approval, whose oldest-first allocation is computed BEFORE this call,
+   * outside the row locks): an amount above the fresh balance is refused with the same code (was the optional
+   * `assertAllocationsWithinBalance`).
    */
-  assertAllocationsWithinBalance?: boolean;
+  allocationCheck: AllocationCheck;
   /** The operator's user id, for the deliberate-overpayment audit row. */
   actor?: string | null;
   /** W-769: told, inside the tx, of the unconfirmed rows a PAID allocation displaced (the captured settle alerts after commit). */
@@ -190,6 +191,12 @@ export class UpdatePaymentDto {
 export class AllocationDto {
   @IsString() @IsNotEmpty() invoiceId: string;
   @IsNumber({ maxDecimalPlaces: 2 }) @Min(0.01) amount: number;
+  /**
+   * W-1471 A2: the server-issued balance the screen showed for this invoice (the list's `balanceDue`, later the
+   * preview's `balanceBefore`); never computed by a client. Optional until A7's app-version floor. Not part of the
+   * Idempotency-Key request hash, so a resend with fresher figures is the same request.
+   */
+  @IsOptionalNotNull() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) seenBalance?: number;
 }
 
 export class StandalonePaymentDto {
