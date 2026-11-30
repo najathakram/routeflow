@@ -37,8 +37,11 @@ import {
 } from "./lib/mask.mjs";
 import { verifyGithubSignature } from "./lib/webhooks.mjs";
 import { withMergedDeploys } from "./lib/collector.mjs";
+import { buildFreshness, freshnessAlarms, readFreshnessInputs } from "./lib/freshness.mjs";
 import { createIntake, parseTesters, routeScope } from "./lib/intake.mjs";
 import { isStrongSecret } from "./lib/cloud.mjs";
+import { servingCommit } from "./lib/github-truth.mjs";
+import { execFileSync } from "node:child_process";
 
 export { withMergedDeploys };
 
@@ -747,6 +750,15 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
         throw new StartupError(redact(err?.message ?? err, [env.GITHUB_TOKEN]));
       }
     }
+    // L5a: the commit this monitor serves, shown on the page (Railway's sha, else this code's HEAD).
+    const serving = servingCommit(env, () =>
+      execFileSync("git", ["rev-parse", "HEAD"], {
+        cwd: dirname(fileURLToPath(import.meta.url)),
+        encoding: "utf8",
+        timeout: 5000,
+        stdio: ["ignore", "pipe", "ignore"],
+      }),
+    );
     let refused = null;
     let viewsTimer = null;
     let snapTimer = null;
@@ -764,7 +776,33 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
         machine: cfg.machineId(config, env),
         mask: maskOne,
         maskStatus: maskState().status,
+        serving,
       });
+      // L5b: the freshness panel. Machine-local sources; the cloud has none of them (and its
+      // container disk is not a machine's), so its rows read "not measured" except the window.
+      const now = Date.now();
+      snap.freshness = buildFreshness({
+        now,
+        inputs: readFreshnessInputs({
+          env,
+          repoDir: repoRoot,
+          specsDir: specs,
+          machine: cfg.machineId(config, env),
+          visibility: snap.ci?.visibility ?? null,
+          now,
+          ...(opts.cloud
+            ? {
+                machineName: "cloud",
+                home: "/nonexistent-cloud-home",
+                statfs: () => {
+                  throw new Error("cloud");
+                },
+              }
+            : {}),
+        }),
+      });
+      // A stale freshness row is also an alarm, not only a red pill on its own panel (R-431).
+      snap.alarms = [...(snap.alarms ?? []), ...freshnessAlarms(snap.freshness)];
       if (refused) {
         snap.alarms = [
           ...snap.alarms,

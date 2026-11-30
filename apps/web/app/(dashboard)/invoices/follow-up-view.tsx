@@ -9,6 +9,7 @@ import { useAuth } from "@/lib/auth-context";
 import { WriteButton } from "@/lib/read-only-gate";
 import { useUrlFilters } from "@/lib/hooks/useUrlFilters";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
+import { DUE_SOON_DAYS } from "@/lib/customer-invoice-history";
 
 /**
  * P-30 / SA-1264 PR-1: the "Follow up" view on the Invoices list. Three lenses over the list API (Due soon, Overdue,
@@ -20,7 +21,6 @@ export const FOLLOW_UP_BATCH_KEY = "rf.followUp.batch";
 export const FOLLOW_UP_BATCHES = [5, 10, 20, 50] as const;
 const DEFAULT_BATCH = 10;
 const SHOW_ALL_LIMIT = 1000; // the list API's MAX_LIST_LIMIT
-const DUE_SOON_DAYS = 7;
 
 const LENSES = [
   { key: "due-soon", label: "Due soon", params: { dueWithinDays: DUE_SOON_DAYS } },
