@@ -7,7 +7,8 @@
 //   Gate 6: a code PR carries a Design Gate: a body heading whose text starts with "Design Gate", or
 //     "Design Gate" / "Design-Gate:" in the head commit body. stop.mjs Gate 6 is still warn-only, so
 //     this is a WARNING until DESIGN_GATE_MODE below flips to "error" (one const, one diff).
-//   Reverts (head subject `Revert "...`) pass with a notice. Dependabot is skipped.
+//   Reverts (head subject `Revert "...` AND a `revert-*` head branch, as GitHub's Revert button makes)
+//   pass with a notice; a `Revert "` subject on any other branch is checked as normal. Dependabot is skipped.
 //   Size: warn above 400 changed lines (lockfiles and generated files excluded).
 // gh and the environment are injected so the self-test needs neither the network nor a token.
 
@@ -44,7 +45,8 @@ export function evaluatePrForm({
   const errors = [];
   const warnings = [];
   if (/^dependabot\[bot\]$/.test(actor || "")) return { errors, warnings, skipped: "dependabot" };
-  if (REVERT_RE.test(headMessage || "")) return { errors, warnings, skipped: "revert" };
+  if (REVERT_RE.test(headMessage || "") && /^revert-/.test(headRef || ""))
+    return { errors, warnings, skipped: "revert" };
   const names = files.map((f) => f.filename);
   const codeChanged = names.some(isCodeFile);
   const mapChanged = names.some((f) => f.startsWith(".claude/code-map/"));

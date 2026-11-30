@@ -52,14 +52,24 @@ test("Design Gate is found as a body heading starting with the words, or in the 
     }),
   );
 });
-test("a revert passes with a notice even without trailer or gate", () => {
-  const r = evaluatePrForm({
+test("a revert (Revert subject AND revert-* branch) passes with a notice even without trailer or gate", () => {
+  const revert = {
     ...base,
+    headRef: "revert-4609-docs/bookkeeping-w54",
     headMessage: 'Revert "feat: x"\n\nThis reverts commit abc.',
     body: "",
     files: [f("apps/api/src/a.ts")],
-  });
-  assert.deepEqual(r, { errors: [], warnings: [], skipped: "revert" });
+  };
+  assert.deepEqual(evaluatePrForm(revert), { errors: [], warnings: [], skipped: "revert" });
+  // a Revert subject on an ordinary branch is checked as normal: the trailer is still required
+  const r = evaluatePrForm({ ...revert, headRef: "feat/x" });
+  assert.equal(r.skipped, undefined);
+  assert.match(r.errors.join(), /Bookkeeping-Follow-Up/);
+  // a revert-* branch whose head is not a Revert commit is checked as normal too
+  assert.match(
+    evaluatePrForm({ ...revert, headMessage: "feat: y" }).errors.join(),
+    /Bookkeeping-Follow-Up/,
+  );
 });
 test("docs-only PR needs neither", () => {
   const r = evaluatePrForm({
