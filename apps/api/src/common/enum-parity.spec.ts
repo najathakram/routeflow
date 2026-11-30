@@ -191,6 +191,11 @@ const ENUM_TABLE: Array<[string, keyof typeof PrismaEnums]> = [
 
   // SA-1304 PR-2: BillingCycle, an EXISTING enum (no count change) whose union was hand-typed in four client files.
   ["BILLING_CYCLE_VALUES", "BillingCycle"],
+
+  // SA-1313 / SA-1313 A1 (group N collections tables, migration 20261201000500_collections_tables): three brand-new enums.
+  ["COLLECTION_ENTRY_KIND_VALUES", "CollectionEntryKind"],
+  ["COLLECTION_OUTCOME_VALUES", "CollectionOutcome"],
+  ["CONTACT_CHANNEL_VALUES", "ContactChannel"],
 ];
 
 describe("enum parity: packages/types/api/enums.ts vs @prisma/client", () => {
@@ -338,7 +343,11 @@ describe("enum parity: packages/types/api/enums.ts vs @prisma/client", () => {
 // rows (the web import screen shows batch status, file kind, issue severity, document kind, line kind and match method)
 // (125 → 131). IMPORTED_SUMMARY is a value on an existing enum, mirrored in INVOICE_ITEM_SYSTEM_KIND_VALUES; it does not
 // move the count.
-const PINNED_PRISMA_ENUM_COUNT = 131;
+// Triage for CollectionEntryKind, CollectionOutcome, ContactChannel (SA-1313 + A1, migration
+// 20261201000500_collections_tables): three brand-new Prisma enums, all MIRRORED as COLLECTION_ENTRY_KIND_VALUES,
+// COLLECTION_OUTCOME_VALUES and CONTACT_CHANNEL_VALUES + their ENUM_TABLE rows (the follow-up view and the collections
+// panel pick outcome and channel, and the history labels the kind) (131 → 134).
+const PINNED_PRISMA_ENUM_COUNT = 134;
 
 describe("enum triage tripwire: generated Prisma enum count (L-072)", () => {
   it("pins the number of generated Prisma enums — a new enum must be triaged into ENUM_TABLE or explicitly left unmirrored", () => {

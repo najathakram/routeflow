@@ -280,6 +280,9 @@ model Invoice {
   commissionAccruals CommissionAccrual[]
   // F01/B17+B70: back-relation of Estimate.invoiceId (the converted-from estimate).
   estimate           Estimate?              @relation("EstimateInvoice")
+  // SA-1313 (Sitting 2): the follow-up log and its one-row projection (Restrict: a delete path removes them explicitly).
+  collectionEntries  CollectionEntry[]
+  followUpState      InvoiceFollowUpState?
   // SA-1050 PR-0: the bad-debt ledger rows of this invoice (Restrict: an invoice with history is never deleted).
   writeOffEvents     InvoiceWriteOffEvent[]
 
@@ -542,11 +545,18 @@ model InvoicePayment {
   bounceReason      CheckReturnReason?
   replacesPaymentId String?
   nsfFeeInvoiceId   String?
+  // W-1491 R1 (Sitting 2, owner Q3 (a)): a staff-only dispute label. Flag only: a disputed payment still counts in every
+  // balance, statement and aging figure, and the buyer never sees it. disputedById is a plain user id (no FK, the house
+  // *ById convention). Nullable, never back-filled; no writer until R2.
+  disputedAt        DateTime?
+  disputedById      String?
+  disputeNote       String?
 
   invoice        Invoice         @relation(fields: [invoiceId], references: [id])
   tenant         Tenant?         @relation(fields: [tenantId], references: [id])
   creditNote     CreditNote?     @relation(fields: [creditNoteId], references: [id])
   advancePayment AdvancePayment? @relation(fields: [advancePaymentId], references: [id])
+  reviewDismissals PaymentReviewDismissal[]
 
   @@index([invoiceId])
   @@index([paymentGroupId])
@@ -556,6 +566,131 @@ model InvoicePayment {
   @@index([tenantId, paidAt])
   @@index([tenantId, checkDate])
   @@index([tenantId, checkStatus])
+}
+
+// ─── SA-1313 + A1 (group N, W-1489 / W-1490 / W-1493): collections tables, Sitting 2 ──────────────────────────────
+// One append-only log plus two one-row projections. ONE writer (collections/FollowUpService, a later PR) writes all
+// three in one transaction; nothing reads or writes them in this PR. Every group-N enum value is declared here so no
+// later ALTER TYPE folder (and so no second sitting) is needed; the writer refuses a kind until its slice turns it on.
+
+enum CollectionEntryKind {
+  // W-1490
+  ANSWER
+  SNOOZE_CLEARED
+  REMINDER_SENT
+  // W-1493
+  CONTACT
+  PROMISE
+  PROMISE_CLEARED
+  DISPUTE_OPENED
+  DISPUTE_RESOLVED
+  COLLECTOR_ASSIGNED
+  // SA-1313 A1 (W-1493 Q7 / W-1475 statement email)
+  STATEMENT_SENT
+}
+
+// W-1490 owner Q1 (a).
+enum CollectionOutcome {
+  NO_ANSWER
+  LEFT_MESSAGE
+  WILL_PAY
+  PAID_ALREADY
+  DISPUTED
+  OTHER
+}
+
+// W-1493: what staff did. Only EMAIL is sent from RouteFlow; CALL, SMS and VISIT record outreach done elsewhere.
+enum ContactChannel {
+  CALL
+  EMAIL
+  SMS
+  VISIT
+}
+
+/// SA-1313: the append-only collections log. customerId is the customer contacted (a historical fact); invoiceId is set
+/// for invoice entries and null for account-level contact. Restrict foreign keys: a customer delete removes these rows
+/// explicitly, a customer merge MOVES them, an invoice delete path removes them in its transaction.
+/// CHECKs (raw SQL): note <= 1000 characters; promiseAmount is not NaN and > 0.
+model CollectionEntry {
+  id             String              @id @default(uuid())
+  tenantId       String
+  customerId     String
+  invoiceId      String?
+  kind           CollectionEntryKind
+  outcome        CollectionOutcome?
+  channel        ContactChannel?
+  note           String              @default("")
+  // Inclusive: hidden through this tenant day, back the next day.
+  snoozedThrough DateTime?           @db.Date
+  // Stored rounded (roundMoney); never feeds a balance. Kept or broken is read from confirmed payments, never stored.
+  promiseAmount  Decimal?            @db.Decimal(10, 2)
+  promiseDate    DateTime?           @db.Date
+  // Plain user id (no FK); null only for a system writer.
+  userId         String?
+  createdAt      DateTime            @default(now())
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  invoice  Invoice? @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, invoiceId, createdAt])
+  @@index([tenantId, customerId, createdAt])
+}
+
+/// SA-1313: one row per invoice, the projection of its CollectionEntry rows, written in the same transaction (the writer
+/// inserts it ON CONFLICT DO NOTHING, then locks it FOR UPDATE). W-1493 adds the promise and dispute fields.
+/// CHECKs (raw SQL): lastNote <= 1000 characters; promiseAmount is not NaN and > 0.
+model InvoiceFollowUpState {
+  id              String             @id @default(uuid())
+  tenantId        String
+  invoiceId       String             @unique
+  lastOutcome     CollectionOutcome?
+  lastNote        String?
+  lastAt          DateTime?
+  lastById        String?
+  snoozedThrough  DateTime?          @db.Date
+  promiseAmount   Decimal?           @db.Decimal(10, 2)
+  promiseDate     DateTime?          @db.Date
+  disputeOpenedAt DateTime?
+  disputeReason   String?
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, snoozedThrough])
+}
+
+/// SA-1313: one row per customer for W-1493 (assigned collector, last contact), kept out of the wide Customer table.
+model CustomerCollectionState {
+  id              String    @id @default(uuid())
+  tenantId        String
+  customerId      String    @unique
+  collectorUserId String?
+  lastContactAt   DateTime?
+  lastContactById String?
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, collectorUserId])
+}
+
+/// W-1491 R1: a staff "checked, not a problem" mark per payment per review category, so a dismissed duplicate stays
+/// gone. category is a string from PAYMENT_REVIEW_CATEGORIES (invoices/payment-review-categories.ts, pinned), so a new
+/// category is a code line, not a sitting. Cascade from the payment: a mark never blocks a payment delete.
+model PaymentReviewDismissal {
+  id        String   @id @default(uuid())
+  tenantId  String
+  paymentId String
+  category  String
+  userId    String
+  createdAt DateTime @default(now())
+
+  tenant  Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  payment InvoicePayment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+
+  @@unique([paymentId, category])
+  @@index([tenantId, category])
 }
 
 model PaymentCounter {

@@ -215,6 +215,11 @@ const MODEL_DOMAIN = {
   InvoiceWriteOffEvent: "finance",
   InvoiceItemComponent: "finance",
   InvoicePayment: "finance",
+  // SA-1313 (group N collections tables) + W-1491 R1, Sitting 2.
+  CollectionEntry: "finance",
+  InvoiceFollowUpState: "finance",
+  CustomerCollectionState: "finance",
+  PaymentReviewDismissal: "finance",
   PaymentCounter: "finance",
   ExpenseCategory: "finance",
   Expense: "finance",
@@ -287,6 +292,8 @@ const MODEL_DOMAIN = {
   IntakeAccessToken: "platform",
   OrderAcceptance: "platform",
   EmailDelivery: "platform",
+  // SA-1316 (W-1489 day mark), Sitting 2: job bookkeeping beside EmailDelivery.
+  StaffAlertDay: "platform",
   EmailBounceNotice: "platform",
   EmailBounceSourceState: "platform",
   LegacyImportBatch: "platform",

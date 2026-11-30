@@ -240,6 +240,13 @@ model Tenant {
   counterDayCloses   CounterDayClose[]
   counterParkedCarts CounterParkedCart[]
 
+  // SA-1313 / SA-1316 / W-1491 R1 (Sitting 2): group N collections tables and the payment review dismissals.
+  collectionEntries        CollectionEntry[]
+  invoiceFollowUpStates    InvoiceFollowUpState[]
+  customerCollectionStates CustomerCollectionState[]
+  staffAlertDays           StaffAlertDay[]
+  paymentReviewDismissals  PaymentReviewDismissal[]
+
   @@index([slug])
   @@index([status])
   @@index([deletedAt])
