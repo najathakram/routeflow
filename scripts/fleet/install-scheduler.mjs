@@ -3,8 +3,12 @@
 // (schtasks on Windows, a launchd agent on macOS). Without --apply nothing is changed.
 // The entry runs a self-contained copy of launcher.mjs in ~/.routeflow/fleet/, which runs
 // <checkout>/scripts/fleet/jobs.mjs, or writes a red scheduler-heartbeat.json when that file is gone.
-// usage: install-scheduler.mjs --checkout <master checkout> [--apply] | --remove [--apply]
-//   --checkout is required with --apply: it must hold scripts/fleet/jobs.mjs and be on branch master.
+// usage: install-scheduler.mjs --checkout <runner checkout> [--apply] | --remove [--apply]
+//   --checkout is required with --apply: it must hold scripts/fleet/jobs.mjs, be on local branch fleet/runner
+//   (or detached), and after `git fetch origin` its HEAD must equal origin/master. `master` itself is the
+//   lead's checkout and git allows it in one worktree only, so the runner gets its own branch:
+//     git worktree add -b fleet/runner C:/ClaudeCode/wt/fleet-master origin/master
+//   The runner-refresh job then fast-forwards it every cycle.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -91,21 +95,44 @@ export function plan({
   throw new Error(`unsupported platform ${platform}`);
 }
 
-/** The checkout must hold scripts/fleet/jobs.mjs and be on master. Returns { ok, why, head }. */
+export const RUNNER_BRANCH = "fleet/runner";
+const CREATE_HINT = `create it with: git worktree add -b ${RUNNER_BRANCH} C:/ClaudeCode/wt/fleet-master origin/master`;
+
+/**
+ * The checkout must hold scripts/fleet/jobs.mjs, be on branch fleet/runner or detached, and (after
+ * `git fetch origin`) have HEAD == origin/master. Returns { ok, why, head, branch }.
+ */
 export function checkCheckout(checkout, { exists = fs.existsSync, git } = {}) {
   if (!checkout) return { ok: false, why: "--checkout <path> is required with --apply" };
   if (!exists(path.join(checkout, "scripts", "fleet", "jobs.mjs")))
     return { ok: false, why: `no scripts/fleet/jobs.mjs in ${checkout}` };
+  const g = (...a) => git(["-C", checkout, ...a]).trim();
   let branch;
-  let head;
   try {
-    branch = git(["-C", checkout, "rev-parse", "--abbrev-ref", "HEAD"]).trim();
-    head = git(["-C", checkout, "rev-parse", "HEAD"]).trim();
+    branch = g("rev-parse", "--abbrev-ref", "HEAD");
   } catch (e) {
     return { ok: false, why: `git failed in ${checkout}: ${e.message}` };
   }
-  if (branch !== "master") return { ok: false, why: `${checkout} is on ${branch}, not master` };
-  return { ok: true, head };
+  if (branch !== RUNNER_BRANCH && branch !== "HEAD")
+    return {
+      ok: false,
+      why: `${checkout} is on ${branch}; the scheduler checkout must be on branch ${RUNNER_BRANCH} (or detached) at origin/master; ${CREATE_HINT}`,
+    };
+  let head;
+  let master;
+  try {
+    g("fetch", "origin");
+    head = g("rev-parse", "HEAD");
+    master = g("rev-parse", "origin/master");
+  } catch (e) {
+    return { ok: false, why: `git fetch/rev-parse failed in ${checkout}: ${e.message}` };
+  }
+  if (head !== master)
+    return {
+      ok: false,
+      why: `${checkout} HEAD ${head.slice(0, 10)} is not origin/master ${master.slice(0, 10)}; bring it to origin/master first (git -C ${checkout} merge --ff-only origin/master)`,
+    };
+  return { ok: true, head, branch };
 }
 
 const flag = (argv, name) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);
@@ -135,7 +162,10 @@ export function main(
         return 2;
       }
       log.log(`note: ${c.why} (fine for a dry run; --apply will refuse)`);
-    } else log.log(`checkout ${checkout} on master @ ${c.head}`);
+    } else
+      log.log(
+        `checkout ${checkout} on ${c.branch === "HEAD" ? "detached HEAD" : c.branch} @ ${c.head} (= origin/master)`,
+      );
   }
   const p = plan({
     platform,

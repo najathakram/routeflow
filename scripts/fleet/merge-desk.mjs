@@ -14,10 +14,11 @@ import {
   ghRun,
   loadConfig,
   parseMarkDescription,
+  writeAtomic,
 } from "./lib.mjs";
 
 const startsAny = (f, prefixes = []) => prefixes.some((p) => f.startsWith(p));
-const startsAnyCI = (f, prefixes = []) =>
+export const startsAnyCI = (f, prefixes = []) =>
   prefixes.some((p) => f.toLowerCase().startsWith(p.toLowerCase()));
 const LOG_KEEP = 2000;
 
@@ -68,9 +69,35 @@ export async function defaultTierOf(n, gh, files) {
   return JSON.parse(out);
 }
 
-/** Latest run per (app id, check suite id, name); a rerun has a higher id. */
-export function checkGates({ runs, statuses, required, config }) {
-  const key = (r) => `${r.app?.id ?? "?"}|${r.check_suite?.id ?? "?"}|${r.name}`;
+/**
+ * check_suite id -> "<workflow path>@<event>" from the Actions runs on this sha (paginated). A rerun lands in a
+ * NEW check suite of the same workflow, so keying by suite would keep an old failure forever.
+ */
+export function suiteWorkflows(gh, repo, sha) {
+  const out = gh([
+    "api",
+    "--paginate",
+    `repos/${repo}/actions/runs?head_sha=${sha}&per_page=100`,
+    "--jq",
+    ".workflow_runs[] | [.check_suite_id, .path, .event] | @json",
+  ]);
+  const map = new Map();
+  for (const l of String(out).split("\n")) {
+    if (!l.trim()) continue;
+    const [suite, wfPath, event] = JSON.parse(l);
+    map.set(suite, `${wfPath}@${event}`);
+  }
+  return map;
+}
+
+/**
+ * Latest run per (app id, workflow path + event, job name); the highest id wins, so a passing rerun clears an
+ * old failure of the SAME workflow, while the same job name in a different workflow stays separate. A suite
+ * with no Actions run behind it (another app) keys by its own suite id.
+ */
+export function checkGates({ runs, statuses, required, config, workflows = new Map() }) {
+  const key = (r) =>
+    `${r.app?.id ?? "?"}|${workflows.get(r.check_suite?.id) ?? `suite:${r.check_suite?.id ?? "?"}`}|${r.name}`;
   const byKey = new Map();
   for (const r of runs) if (!byKey.has(key(r)) || r.id > byKey.get(key(r)).id) byKey.set(key(r), r);
   const latest = [...byKey.values()];
@@ -149,7 +176,7 @@ export async function evaluate(n, { gh, config, tierOf, now = () => Date.now() }
   const db = paths.filter((f) => startsAnyCI(f, config.dbPrefixes));
   add("no-database-paths", db.length === 0, `waits for a migration sitting: ${db[0] ?? ""}`);
   const exempt = new Set(config.productExempt ?? []);
-  const prod = paths.filter((f) => !exempt.has(f) && startsAny(f, config.productPrefixes));
+  const prod = paths.filter((f) => !exempt.has(f) && startsAnyCI(f, config.productPrefixes));
   add(
     "product-not-paused",
     !(config.productPaused && prod.length),
@@ -183,12 +210,27 @@ export async function evaluate(n, { gh, config, tierOf, now = () => Date.now() }
   }
 
   const commit = ghJson(gh, ["api", `repos/${config.repo}/commits/${sha}`]).commit ?? {};
-  const ageMin = (now() - Date.parse(commit.committer?.date ?? "")) / 60_000;
+  // GitHub's clock, not the committer's: the earliest check suite created on this sha. No suite refuses.
+  const suiteTimes = String(
+    gh([
+      "api",
+      "--paginate",
+      `repos/${config.repo}/commits/${sha}/check-suites?per_page=100`,
+      "--jq",
+      ".check_suites[].created_at",
+    ]),
+  )
+    .split("\n")
+    .map((l) => Date.parse(l.trim()))
+    .filter(Number.isFinite);
+  const ageMin = suiteTimes.length ? (now() - Math.min(...suiteTimes)) / 60_000 : NaN;
   const minAge = config.minHeadAgeMinutes ?? 10;
   add(
     "head-old-enough",
     Number.isFinite(ageMin) && ageMin >= minAge,
-    `head commit is ${Number.isFinite(ageMin) ? ageMin.toFixed(0) : "?"} min old (min ${minAge}); late workflows may not have registered`,
+    suiteTimes.length
+      ? `first check suite on this sha is ${ageMin.toFixed(0)} min old (min ${minAge}); late workflows may not have registered`
+      : "no check suite on this sha yet; GitHub has not registered the push",
   );
 
   const cr = ghJson(gh, ["api", `repos/${config.repo}/commits/${sha}/check-runs?per_page=100`]);
@@ -197,7 +239,8 @@ export async function evaluate(n, { gh, config, tierOf, now = () => Date.now() }
   const statuses = st.statuses ?? [];
   const ciRuns = paths.some((f) => !matchesAny(f, config.ciIgnore));
   const required = [...(config.requiredAlways ?? []), ...(ciRuns ? config.requiredChecks : [])];
-  const c = checkGates({ runs, statuses, required, config });
+  const workflows = suiteWorkflows(gh, config.repo, sha);
+  const c = checkGates({ runs, statuses, required, config, workflows });
   if ((cr.total_count ?? runs.length) > runs.length)
     c.pending.push(`${cr.total_count - runs.length} check runs beyond the first page`);
   if ((st.total_count ?? statuses.length) > statuses.length)
@@ -263,7 +306,7 @@ export async function evaluate(n, { gh, config, tierOf, now = () => Date.now() }
 export function trimLog(file, keep = LOG_KEEP) {
   try {
     const lines = fs.readFileSync(file, "utf8").split("\n").filter(Boolean);
-    if (lines.length > keep) fs.writeFileSync(file, lines.slice(-keep).join("\n") + "\n");
+    if (lines.length > keep) writeAtomic(file, lines.slice(-keep).join("\n") + "\n");
   } catch {
     // no log yet
   }
@@ -385,11 +428,7 @@ export async function run(argv, deps = {}) {
   } finally {
     lock.release();
     trimLog(logFile);
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(
-      path.join(dir, "merge-desk.json"),
-      JSON.stringify({ at: now().toISOString(), ...summary }),
-    );
+    writeAtomic(path.join(dir, "merge-desk.json"), { at: now().toISOString(), ...summary });
   }
 }
 

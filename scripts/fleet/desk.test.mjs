@@ -79,6 +79,19 @@ function world(o = {}) {
         )
         .join("\n");
     if (/\/compare\//.test(a)) return JSON.stringify({ behind_by: w.behind, ahead_by: 1 });
+    const ar = /actions\/runs\?head_sha=([0-9a-f]{40})/.exec(a);
+    if (ar) {
+      // [check_suite_id, workflow path, event] per Actions run; default: suite 1 is ci.yml.
+      const s = at(ar[1]);
+      return (s.workflowRuns ?? [[1, ".github/workflows/ci.yml", "pull_request"]])
+        .map((r) => JSON.stringify(r))
+        .join("\n");
+    }
+    const cs = /commits\/([0-9a-f]{40})\/check-suites/.exec(a);
+    if (cs) {
+      const s = at(cs[1]);
+      return (s.suiteTimes ?? [s.date]).join("\n");
+    }
     const m = /commits\/([0-9a-f]{40})(\/check-runs|\/status)?/.exec(a);
     if (m) {
       const s = at(m[1]);
@@ -162,9 +175,43 @@ test("PLANTED a rerun in the SAME suite that went green supersedes the failure",
   w.at(SHA).runs.unshift({ ...green(0, "Verify"), conclusion: "failure" });
   assert.ok((await desk(w)).merged);
 });
-test("PLANTED a failure in another suite is not hidden by a success elsewhere", async () => {
+test("PLANTED a rerun pass in a NEW suite of the same workflow clears the old failure", async () => {
   const w = world();
-  w.at(SHA).runs.push({ ...green(9, "Verify", 2), conclusion: "failure", id: 0 });
+  const s = w.at(SHA);
+  // Old suite 1 failed Verify; the rerun landed in suite 2 (same ci.yml, same event) and passed.
+  s.runs = [{ ...green(1, "Verify", 1), conclusion: "failure" }, green(2, "Parity", 1)];
+  s.runs.push(green(7, "Verify", 2));
+  s.workflowRuns = [
+    [1, ".github/workflows/ci.yml", "pull_request"],
+    [2, ".github/workflows/ci.yml", "pull_request"],
+  ];
+  const r = await desk(w);
+  assert.ok(r.merged, r.lines);
+});
+test("PLANTED a rerun FAILURE in a new suite of the same workflow beats an older pass", async () => {
+  const w = world();
+  const s = w.at(SHA);
+  s.runs.push({ ...green(7, "Verify", 2), conclusion: "failure" });
+  s.workflowRuns = [
+    [1, ".github/workflows/ci.yml", "pull_request"],
+    [2, ".github/workflows/ci.yml", "pull_request"],
+  ];
+  assert.match((await refusedBy(w, "checks-green")).lines, /Verify=failure/);
+});
+test("PLANTED a failure in a DIFFERENT workflow with the same job name is not hidden", async () => {
+  const w = world();
+  const s = w.at(SHA);
+  // other.yml's Verify failed (lower id); ci.yml's Verify passed later. Both must count.
+  s.runs.push({ ...green(0, "Verify", 2), conclusion: "failure" });
+  s.workflowRuns = [
+    [1, ".github/workflows/ci.yml", "pull_request"],
+    [2, ".github/workflows/other.yml", "pull_request"],
+  ];
+  assert.match((await refusedBy(w, "checks-green")).lines, /Verify=failure/);
+});
+test("PLANTED a non-Actions suite (no workflow run) keeps its own key: its failure is not hidden", async () => {
+  const w = world();
+  w.at(SHA).runs.push({ ...green(0, "Verify", 99), conclusion: "failure" });
   await refusedBy(w, "checks-green");
 });
 test("PLANTED green only on an older sha: refused on the head sha", async () => {
@@ -188,10 +235,33 @@ test("PLANTED zero check runs, even on a ciIgnored docs PR: refused by some-chec
   docs.at(SHA).runs = [];
   await refusedBy(docs, "some-check-passed", {}, 2);
 });
-test("PLANTED head commit younger than minHeadAgeMinutes: refused by head-old-enough", async () => {
+test("PLANTED first check suite younger than minHeadAgeMinutes: refused by head-old-enough", async () => {
   const w = world();
   w.at(SHA).date = new Date(T0 - 3 * 60_000).toISOString();
   assert.match((await refusedBy(w, "head-old-enough")).lines, /3 min old \(min 10\)/);
+});
+test("PLANTED backdated committer date: the clock is the earliest check suite, so refused", async () => {
+  const w = world();
+  const s = w.at(SHA);
+  s.date = new Date(T0 - 10 * 24 * 60 * 60_000).toISOString(); // committer claims 10 days ago
+  s.suiteTimes = [
+    new Date(T0 - 2 * 60_000).toISOString(),
+    new Date(T0 - 4 * 60_000).toISOString(), // the earliest suite: 4 min ago
+  ];
+  assert.match((await refusedBy(w, "head-old-enough")).lines, /first check suite .* 4 min old/);
+});
+test("PLANTED no check suite at all on the sha: refused by head-old-enough", async () => {
+  const w = world();
+  w.at(SHA).suiteTimes = [];
+  assert.match((await refusedBy(w, "head-old-enough")).lines, /no check suite on this sha/);
+});
+test("PLANTED old enough by the earliest suite even when a newer suite exists: merged", async () => {
+  const w = world();
+  w.at(SHA).suiteTimes = [
+    new Date(T0 - 1 * 60_000).toISOString(),
+    new Date(T0 - 30 * 60_000).toISOString(),
+  ];
+  assert.ok((await desk(w)).merged);
 });
 test("PLANTED docs-only PR: one mark and no trailer is enough when a check passed", async () => {
   const w = world({ files: [{ filename: ".claude/lessons/LESSONS.md" }] });
@@ -376,6 +446,12 @@ test("PLANTED product PR while productPaused: refused; infra PR still merges", a
     productPaused: true,
   });
   assert.ok((await desk(world(), { productPaused: true })).merged);
+});
+test("PLANTED product pause compares prefixes case-insensitively, like the database prefixes", async () => {
+  for (const f of ["APPS/web/x.ts", "Packages/pricing/x.ts"])
+    await refusedBy(world({ files: [{ filename: f }] }), "product-not-paused", {
+      productPaused: true,
+    });
 });
 test("PLANTED productExempt: lane 2's spec passes the pause; anything else in apps/ does not", async () => {
   const ok = world({

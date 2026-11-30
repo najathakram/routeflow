@@ -32,7 +32,7 @@
     "docsGlobs: a PR whose every path matches is docs-only: one mark on tier 2, no trailer needed. Everything else follows trustedClassifier (false = two marks) and needs the trailer.",
     "trustedClassifier: true lets a tier-2 code PR merge on one mark, except paths under untrustedPrefixes (from replay-tier.mjs).",
     "productExempt: exact paths (no globs) ignored by the product pause, old and new path both.",
-    "dbPrefixes and neverMergePaths compare case-insensitively.",
+    "dbPrefixes, neverMergePaths and productPrefixes compare case-insensitively (productExempt stays exact).",
     "maxBehindBy is a STOP-GAP for base drift (no strict branch protection): a code PR further behind master is refused until updated.",
     "minHeadAgeMinutes: refuse while the head commit is younger, so late-starting workflows register.",
     "machine: name for disk-<machine>.json (pc | laptop | mac); hosts maps a hostname to a name, default otherwise."

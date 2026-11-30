@@ -22,6 +22,33 @@ export const ghRun = (args) =>
 
 export const ghJson = (gh, args) => JSON.parse(gh(args));
 
+/**
+ * Write a file atomically: a temp file in the same directory, then rename over the target, so a reader never
+ * sees a half-written heartbeat or status. Objects are JSON-encoded; strings are written as they are.
+ */
+export function writeAtomic(file, data) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = path.join(
+    path.dirname(file),
+    `.${path.basename(file)}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`,
+  );
+  fs.writeFileSync(tmp, typeof data === "string" ? data : JSON.stringify(data));
+  for (let i = 0; ; i++) {
+    try {
+      fs.renameSync(tmp, file);
+      return;
+    } catch (e) {
+      // Windows: a reader holding the target open makes rename fail briefly; retry, then give up cleanly.
+      if (i >= 4 || !["EPERM", "EBUSY", "EACCES"].includes(e.code)) {
+        fs.rmSync(tmp, { force: true });
+        throw e;
+      }
+      const until = Date.now() + 50;
+      while (Date.now() < until);
+    }
+  }
+}
+
 export function appendLog(file, rec, now = () => new Date()) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.appendFileSync(file, JSON.stringify({ at: now().toISOString(), ...rec }) + "\n");

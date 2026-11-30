@@ -2,6 +2,15 @@
   "version": 1,
   "jobs": [
     {
+      "id": "runner-refresh",
+      "command": ["node", "scripts/fleet/probe.mjs", "refresh", "--max-behind", "20"],
+      "everyMinutes": 5,
+      "timeoutSec": 120,
+      "machine": "any",
+      "first": true,
+      "redOnFail": true
+    },
+    {
       "id": "desk-dry-run",
       "command": ["node", "scripts/fleet/merge-desk.mjs"],
       "everyMinutes": 10,

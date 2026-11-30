@@ -1,15 +1,71 @@
 #!/usr/bin/env node
 // Small read-only probes for the job runner. One line out, exit 0 = ok, 1 = red.
 // usage: probe.mjs watchdog --lock <file> [--repo owner/name] | disk --path <p> --min-gb <n>
-//        | queue --dir <d> --max-min <n> | ops --url <u> | canary
-import { spawnSync } from "node:child_process";
+//        | queue --dir <d> --max-min <n> | ops --url <u> | canary | refresh [--max-behind <n>]
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { fleetDir, ghRun, loadConfig } from "./lib.mjs";
+import { fleetDir, ghRun, loadConfig, writeAtomic } from "./lib.mjs";
 
 const res = (ok, line, extra = {}) => ({ ok, line, ...extra });
+
+export const RUNNER_BRANCH = "fleet/runner";
+const gitRun = (args) =>
+  execFileSync("git", args, {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 90_000,
+    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+  });
+
+/**
+ * runner-refresh: in the scheduler checkout (cwd), `git fetch origin`, then `git merge --ff-only origin/master`
+ * when on branch fleet/runner. Never checkout, reset or switch. RED when the fetch or the fast-forward fails,
+ * when the checkout is on any other branch, or when it is more than maxBehind commits behind origin/master.
+ */
+export function refreshProbe({ cwd = ".", maxBehind = 20, git = gitRun }) {
+  const g = (...a) => git(["-C", cwd, ...a]).trim();
+  const why = (e) =>
+    String(e.stderr || e.message)
+      .trim()
+      .split("\n")[0]
+      .slice(0, 200);
+  try {
+    g("fetch", "origin");
+  } catch (e) {
+    return res(false, `git fetch origin failed: ${why(e)}`);
+  }
+  let branch;
+  try {
+    branch = g("rev-parse", "--abbrev-ref", "HEAD");
+  } catch (e) {
+    return res(false, `git rev-parse failed: ${why(e)}`);
+  }
+  if (branch === RUNNER_BRANCH) {
+    try {
+      g("merge", "--ff-only", "origin/master");
+    } catch (e) {
+      return res(false, `fast-forward to origin/master failed: ${why(e)}`);
+    }
+  } else if (branch !== "HEAD") {
+    return res(false, `checkout is on ${branch}, not ${RUNNER_BRANCH}; not refreshed`);
+  }
+  let behind;
+  let head;
+  try {
+    behind = Number(g("rev-list", "--count", "HEAD..origin/master"));
+    head = g("rev-parse", "HEAD");
+  } catch (e) {
+    return res(false, `git rev-list failed: ${why(e)}`);
+  }
+  const where = branch === "HEAD" ? "detached (not fast-forwarded)" : RUNNER_BRANCH;
+  return res(
+    Number.isFinite(behind) && behind <= maxBehind,
+    `${where} @ ${head.slice(0, 10)}, ${behind} behind origin/master (max ${maxBehind})`,
+  );
+}
 
 /** Is `pid` really the visibility watchdog? Same approach as scripts/visibility-watchdog.mjs identify(). */
 export function identify(pid, { platform = process.platform, spawn = spawnSync } = {}) {
@@ -90,11 +146,11 @@ export function diskProbe({
 }) {
   const s = statfs(p);
   const freeGb = Math.round(((Number(s.bavail) * Number(s.bsize)) / 1024 ** 3) * 10) / 10;
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(
-    path.join(dir, `disk-${machine}.json`),
-    JSON.stringify({ machine, freeGb, at: new Date(now()).toISOString() }),
-  );
+  writeAtomic(path.join(dir, `disk-${machine}.json`), {
+    machine,
+    freeGb,
+    at: new Date(now()).toISOString(),
+  });
   return res(freeGb >= minGb, `${freeGb.toFixed(1)} GB free on ${p} (floor ${minGb})`);
 }
 
@@ -149,6 +205,8 @@ export async function main(argv, deps = {}) {
   else if (kind === "disk") r = diskProbe({ p: o.path, minGb: Number(o["min-gb"]), ...deps });
   else if (kind === "queue") r = queueProbe({ dir: o.dir, maxMin: Number(o["max-min"]), ...deps });
   else if (kind === "ops") r = await opsProbe({ url: o.url, ...deps });
+  else if (kind === "refresh")
+    r = refreshProbe({ maxBehind: Number(o["max-behind"] ?? 20), ...deps });
   else if (kind === "canary") r = res(true, `canary alive ${new Date().toISOString()}`);
   else r = res(false, `unknown probe ${kind}`);
   console.log(`${r.ok ? "OK" : "RED"} ${kind}: ${r.line}`);

@@ -73,25 +73,64 @@ test("other platforms are refused", () => {
   assert.throws(() => plan({ ...win, platform: "linux" }), /unsupported/);
 });
 
-const git = (branch) => (args) =>
-  args.includes("--abbrev-ref") ? `${branch}\n` : "f".repeat(40) + "\n";
-test("checkCheckout: required, must hold jobs.mjs, must be on master", () => {
+const F = "f".repeat(40);
+const E = "e".repeat(40);
+/** Fake git: branch, HEAD, origin/master; records every call; a failing fetch on request. */
+const git = (branch, head = F, master = F, o = {}) => {
+  const fn = (args) => {
+    fn.calls.push(args.slice(2).join(" "));
+    if (args.includes("--abbrev-ref")) return `${branch}\n`;
+    if (args.includes("fetch")) {
+      if (o.fetchFails) throw new Error("could not read from remote");
+      return "";
+    }
+    if (args.includes("origin/master")) return `${master}\n`;
+    return `${head}\n`;
+  };
+  fn.calls = [];
+  return fn;
+};
+test("checkCheckout: required, must hold jobs.mjs", () => {
   assert.match(
-    checkCheckout(undefined, { exists: () => true, git: git("master") }).why,
+    checkCheckout(undefined, { exists: () => true, git: git("fleet/runner") }).why,
     /--checkout <path> is required/,
   );
   assert.match(
-    checkCheckout("C:/x", { exists: () => false, git: git("master") }).why,
+    checkCheckout("C:/x", { exists: () => false, git: git("fleet/runner") }).why,
     /no scripts\/fleet\/jobs\.mjs/,
   );
-  assert.match(
-    checkCheckout("C:/x", { exists: () => true, git: git("chore/x") }).why,
-    /on chore\/x, not master/,
-  );
-  assert.deepEqual(checkCheckout("C:/x", { exists: () => true, git: git("master") }), {
-    ok: true,
-    head: "f".repeat(40),
+});
+test("checkCheckout: master (the lead's checkout) and other branches are refused, naming fleet/runner", () => {
+  for (const b of ["master", "chore/x"]) {
+    const why = checkCheckout("C:/x", { exists: () => true, git: git(b) }).why;
+    assert.match(why, new RegExp(`is on ${b.replace("/", "\\/")}; .*fleet\\/runner`));
+    assert.match(why, /git worktree add -b fleet\/runner .* origin\/master/);
+  }
+});
+test("checkCheckout: fleet/runner or detached at origin/master after a fetch is accepted", () => {
+  for (const b of ["fleet/runner", "HEAD"]) {
+    const g = git(b);
+    assert.deepEqual(checkCheckout("C:/x", { exists: () => true, git: g }), {
+      ok: true,
+      head: F,
+      branch: b,
+    });
+    const fetchAt = g.calls.indexOf("fetch origin");
+    assert.ok(fetchAt >= 0 && fetchAt < g.calls.indexOf("rev-parse origin/master"), g.calls);
+  }
+});
+test("checkCheckout: HEAD behind origin/master, or a failed fetch, is refused", () => {
+  const behind = checkCheckout("C:/x", { exists: () => true, git: git("fleet/runner", E, F) });
+  assert.equal(behind.ok, false);
+  assert.match(behind.why, /HEAD eeeeeeeeee is not origin\/master ffffffffff/);
+  const detached = checkCheckout("C:/x", { exists: () => true, git: git("HEAD", E, F) });
+  assert.equal(detached.ok, false);
+  const nofetch = checkCheckout("C:/x", {
+    exists: () => true,
+    git: git("fleet/runner", F, F, { fetchFails: true }),
   });
+  assert.equal(nofetch.ok, false);
+  assert.match(nofetch.why, /fetch\/rev-parse failed/);
 });
 function deps(extra = {}) {
   const calls = [];
@@ -104,7 +143,7 @@ function deps(extra = {}) {
       home: "C:/h",
       launcherSource: "// l",
       exists: () => true,
-      git: git("master"),
+      git: git("fleet/runner"),
       run: (c) => calls.push(["run", ...c]),
       write: (f) => calls.push(["write", f]),
       remove: (f) => calls.push(["delete", f]),
@@ -113,14 +152,17 @@ function deps(extra = {}) {
     },
   };
 }
-test("--apply without --checkout, or on a non-master checkout, refuses and changes nothing", () => {
+test("--apply without --checkout, on master, or behind origin/master refuses and changes nothing", () => {
   const a = deps();
   assert.equal(install(["--apply"], a.d), 2);
   assert.equal(a.calls.length, 0);
   assert.match(a.out.join("\n"), /--checkout <path> is required/);
-  const b = deps({ git: git("feat/x") });
-  assert.equal(install(["--apply", "--checkout", "C:/co"], b.d), 2);
-  assert.equal(b.calls.length, 0);
+  for (const g of [git("feat/x"), git("master"), git("fleet/runner", E, F)]) {
+    const b = deps({ git: g });
+    assert.equal(install(["--apply", "--checkout", "C:/co"], b.d), 2);
+    assert.equal(b.calls.length, 0);
+    assert.match(b.out.join("\n"), /refused/);
+  }
 });
 test("dry run changes nothing; --apply --checkout writes launcher + vbs and creates one task, printing path and head", () => {
   const a = deps();
@@ -132,7 +174,10 @@ test("dry run changes nothing; --apply --checkout writes launcher + vbs and crea
     b.calls.map((c) => c[0]),
     ["write", "write", "run"],
   );
-  assert.match(b.out.join("\n"), new RegExp(`checkout C:/co on master @ ${"f".repeat(40)}`));
+  assert.match(
+    b.out.join("\n"),
+    new RegExp(`checkout C:/co on fleet/runner @ ${F} \\(= origin/master\\)`),
+  );
 });
 test("--remove --apply deletes files and ignores a missing task", () => {
   const a = deps({

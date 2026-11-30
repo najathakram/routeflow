@@ -5,12 +5,14 @@ import path from "node:path";
 import test from "node:test";
 import { execJob, forMachine, loadJobs, runDue, status, writeHeartbeat } from "./jobs.mjs";
 import { launch } from "./launcher.mjs";
+import { writeAtomic } from "./lib.mjs";
 import {
   diskProbe,
   identify,
   machineName,
   opsProbe,
   queueProbe,
+  refreshProbe,
   ticketMs,
   watchdogProbe,
 } from "./probe.mjs";
@@ -149,8 +151,14 @@ test("launcher: missing jobs.mjs writes a red heartbeat and exits; present spawn
   assert.equal(launch({ checkout: "C:/gone", home, now: () => T0, exists: () => false }), 1);
   const hb = readJ(path.join(home, ".routeflow", "fleet", "scheduler-heartbeat.json"));
   assert.deepEqual(
-    { at: hb.at, ok: hb.ok, reason: hb.reason },
-    { at: new Date(T0).toISOString(), ok: false, reason: "jobs.mjs missing at C:/gone" },
+    { at: hb.at, failedAt: hb.failedAt, ok: hb.ok, overall: hb.overall, reason: hb.reason },
+    {
+      at: null, // there never was a good run: no fresh `at` for an age-only reader
+      failedAt: new Date(T0).toISOString(),
+      ok: false,
+      overall: "RED",
+      reason: "jobs.mjs missing at C:/gone",
+    },
   );
   let call;
   const spawn = (cmd, args, opts) => ((call = { cmd, args, opts }), { status: 0 });
@@ -160,6 +168,144 @@ test("launcher: missing jobs.mjs writes a red heartbeat and exits; present spawn
   assert.equal(call.args[1], "run");
   assert.equal(call.opts.cwd, "C:/co");
   assert.ok(call.opts.timeout > 0 && call.opts.timeout <= 300_000);
+});
+test("launcher: a failed run keeps the last good `at` and records failedAt; status stays RED and honest", () => {
+  const home = tmp();
+  const dir = path.join(home, ".routeflow", "fleet");
+  const hbFile = path.join(dir, "scheduler-heartbeat.json");
+  fs.mkdirSync(dir, { recursive: true });
+  const goodAt = new Date(T0).toISOString();
+  fs.writeFileSync(hbFile, JSON.stringify({ at: goodAt, ok: true, overall: "GREEN" }));
+  const later = T0 + 20 * 60_000;
+  const spawn = () => ({ status: 3, signal: null });
+  assert.equal(launch({ checkout: "C:/co", home, now: () => later, exists: () => true, spawn }), 1);
+  const hb = readJ(hbFile);
+  assert.equal(hb.at, goodAt); // NOT refreshed by the failure
+  assert.equal(hb.failedAt, new Date(later).toISOString());
+  assert.equal(hb.ok, false);
+  assert.equal(hb.overall, "RED");
+  assert.match(hb.reason, /exit 3/);
+  // A second failure still keeps the first good `at`.
+  launch({ checkout: "C:/gone", home, now: () => later + 5 * 60_000, exists: () => false });
+  assert.equal(readJ(hbFile).at, goodAt);
+  const s = status({ jobs, dir, now: () => later, platform: "darwin" });
+  assert.equal(s.light, "RED");
+  assert.match(s.lines[0], /20 min ago LATE NOT OK/);
+  // No good run ever: status says NEVER, not NaN.
+  fs.writeFileSync(hbFile, JSON.stringify({ at: null, failedAt: goodAt, ok: false, reason: "x" }));
+  assert.match(status({ jobs, dir, now: () => later, platform: "darwin" }).lines[0], /NEVER/);
+});
+test("launcher writes its heartbeat atomically (temp file + rename, inline: it imports nothing)", () => {
+  const src = fs.readFileSync(new URL("./launcher.mjs", import.meta.url), "utf8");
+  assert.match(src, /renameSync\(tmp, file\)/);
+  assert.match(src, /write = writeAtomic/);
+});
+test("writeAtomic: writes JSON or text via a same-dir temp file and rename, overwrites, leaves no temp", () => {
+  const dir = path.join(tmp(), "deep", "er");
+  const f = path.join(dir, "x.json");
+  writeAtomic(f, { a: 1 });
+  assert.deepEqual(readJ(f), { a: 1 });
+  writeAtomic(f, "plain\n");
+  assert.equal(fs.readFileSync(f, "utf8"), "plain\n");
+  assert.deepEqual(fs.readdirSync(dir), ["x.json"]);
+  // A target that cannot be replaced (a directory) throws and still leaves no temp file behind.
+  fs.mkdirSync(path.join(dir, "d.json"));
+  assert.throws(() => writeAtomic(path.join(dir, "d.json"), { b: 2 }));
+  assert.deepEqual(fs.readdirSync(dir).sort(), ["d.json", "x.json"]);
+});
+test("every heartbeat / status / Ops JSON write in the fleet scripts goes through writeAtomic", () => {
+  for (const f of ["jobs.mjs", "merge-desk.mjs", "probe.mjs"]) {
+    const src = fs.readFileSync(new URL(`./${f}`, import.meta.url), "utf8");
+    assert.doesNotMatch(src, /writeFileSync/, `${f} writes a file directly`);
+    assert.match(src, /writeAtomic\(/, f);
+  }
+});
+test("seed jobs: runner-refresh is first, runs first, is redOnFail on every machine", () => {
+  const all = loadJobs();
+  const r = all[0];
+  assert.equal(r.id, "runner-refresh");
+  assert.equal(r.first, true);
+  assert.equal(r.redOnFail, true);
+  assert.equal(r.machine, "any");
+  assert.deepEqual(r.command.slice(1), [
+    "scripts/fleet/probe.mjs",
+    "refresh",
+    "--max-behind",
+    "20",
+  ]);
+});
+test("runDue: a `first` job finishes before any other job starts", async () => {
+  const dir = tmp();
+  const order = [];
+  const exec = async (job) => {
+    order.push(`start ${job.id}`);
+    await new Promise((r) => setTimeout(r, job.id === "r" ? 30 : 1));
+    order.push(`end ${job.id}`);
+    return { code: 0, out: "", timedOut: false };
+  };
+  const js = [
+    { id: "a", command: ["x"], everyMinutes: 5, timeoutSec: 60, machine: "any" },
+    { id: "r", command: ["x"], everyMinutes: 5, timeoutSec: 60, machine: "any", first: true },
+    { id: "b", command: ["x"], everyMinutes: 5, timeoutSec: 60, machine: "any" },
+  ];
+  await runDue({ jobs: js, dir, now: () => T0, exec, platform: "darwin" });
+  assert.deepEqual(order.slice(0, 2), ["start r", "end r"]);
+  assert.equal(order.length, 6);
+});
+/** Fake git for refreshProbe: branch, behind count, failure switches; records calls. */
+function fakeGit({ branch = "fleet/runner", behind = 0, fetchFails, ffFails } = {}) {
+  const calls = [];
+  const fn = (args) => {
+    const a = args.slice(2).join(" ");
+    calls.push(a);
+    if (a === "fetch origin" && fetchFails)
+      throw Object.assign(new Error("x"), { stderr: "no net" });
+    if (a.startsWith("merge") && ffFails)
+      throw Object.assign(new Error("x"), { stderr: "fatal: Not possible to fast-forward" });
+    if (a.includes("--abbrev-ref")) return `${branch}\n`;
+    if (a.startsWith("rev-list")) return `${behind}\n`;
+    if (a === "rev-parse HEAD") return "c".repeat(40) + "\n";
+    return "";
+  };
+  fn.calls = calls;
+  return fn;
+}
+const NEVER = /^(checkout|reset|switch|stash|restore)\b/;
+test("runner-refresh: on fleet/runner it fetches then fast-forwards only; never checkout/reset/switch", () => {
+  const git = fakeGit();
+  const r = refreshProbe({ cwd: "C:/co", git });
+  assert.equal(r.ok, true, r.line);
+  assert.deepEqual(git.calls.slice(0, 3), [
+    "fetch origin",
+    "rev-parse --abbrev-ref HEAD",
+    "merge --ff-only origin/master",
+  ]);
+  assert.ok(!git.calls.some((c) => NEVER.test(c)), git.calls);
+  assert.match(r.line, /fleet\/runner @ cccccccccc, 0 behind/);
+});
+test("runner-refresh: RED when the fast-forward fails or the fetch fails", () => {
+  const ff = refreshProbe({ git: fakeGit({ ffFails: true }) });
+  assert.equal(ff.ok, false);
+  assert.match(ff.line, /fast-forward to origin\/master failed: fatal: Not possible/);
+  const nf = refreshProbe({ git: fakeGit({ fetchFails: true }) });
+  assert.equal(nf.ok, false);
+  assert.match(nf.line, /fetch origin failed/);
+});
+test("runner-refresh: detached is never merged; RED only when more than 20 behind", () => {
+  const near = fakeGit({ branch: "HEAD", behind: 20 });
+  assert.equal(refreshProbe({ git: near }).ok, true);
+  assert.ok(!near.calls.some((c) => c.startsWith("merge")));
+  const far = refreshProbe({ git: fakeGit({ branch: "HEAD", behind: 21 }) });
+  assert.equal(far.ok, false);
+  assert.match(far.line, /21 behind origin\/master \(max 20\)/);
+  assert.equal(refreshProbe({ git: fakeGit({ behind: 21 }) }).ok, false);
+});
+test("runner-refresh: any other branch (e.g. master) is RED and untouched", () => {
+  const git = fakeGit({ branch: "master" });
+  const r = refreshProbe({ git });
+  assert.equal(r.ok, false);
+  assert.match(r.line, /on master, not fleet\/runner/);
+  assert.ok(!git.calls.some((c) => c.startsWith("merge") || NEVER.test(c)));
 });
 test("launcher is self-contained (imports only node: modules)", () => {
   const src = fs.readFileSync(new URL("./launcher.mjs", import.meta.url), "utf8");
