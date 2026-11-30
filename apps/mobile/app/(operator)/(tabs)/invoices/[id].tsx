@@ -67,6 +67,7 @@ import {
 } from "../../../../lib/invoice-line-display";
 import { invoiceTaxLines } from "../../../../lib/invoice-tax-lines";
 import { invoiceLineQtyText } from "@routeflow/pricing";
+import { invoiceDisplayRows } from "../../../../lib/invoice-line-sections";
 import { shipmentSaveDecision } from "@routeflow/types/shipment-save";
 import { unvoidAmendedPeriodNote } from "@routeflow/types/unvoid-amended-period";
 import { freeUnitsLabel } from "../../../../lib/buyer-cart-logic";
@@ -932,14 +933,23 @@ export default function InvoiceDetailScreen() {
           {invoice.items && invoice.items.length > 0 ? (
             <View style={styles.card}>
               <Text style={styles.cardTitle}>Items</Text>
-              {invoice.items.map((it, i) => {
+              {invoiceDisplayRows(invoice.items, invoice.lineGrouping).map((row, ri, rows) => {
+                // W-1485: a grouped invoice prints a category heading before each section's lines.
+                if (row.kind === "heading") {
+                  return (
+                    <Text key={`heading-${ri}`} style={styles.lineHeading}>
+                      {row.label}
+                    </Text>
+                  );
+                }
+                const it = row.item;
                 const itemMsrp = (it as typeof it & ItemMsrpField).msrp;
                 return (
                   <View
                     key={it.id}
                     style={[
                       styles.itemRow,
-                      i > 0 && {
+                      rows[ri - 1]?.kind === "item" && {
                         borderTopWidth: StyleSheet.hairlineWidth,
                         borderTopColor: ios.separator,
                       },
@@ -1633,6 +1643,15 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_600SemiBold",
     color: ios.label,
     textAlign: "center",
+  },
+  lineHeading: {
+    fontSize: 12,
+    fontFamily: "Inter_600SemiBold",
+    color: ios.label2,
+    letterSpacing: 0.4,
+    textTransform: "uppercase",
+    paddingTop: 12,
+    paddingBottom: 2,
   },
   itemRow: { flexDirection: "row", alignItems: "center", paddingVertical: 8, gap: 10 },
   itemName: { fontSize: 14, fontFamily: "Inter_500Medium", color: ios.label },
