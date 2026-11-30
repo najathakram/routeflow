@@ -12,8 +12,13 @@
  * accounting (message.id dedupe, MODEL-CARDS prices). The sibling agent-<id>.meta.json gives agentType, description and
  * effort. A field that cannot be found stays null with `nullReason`; nothing is guessed.
  *
- * Row v2: {v, ts, sessionId, agentId, agentType, description, model, effort, durationMs, tokens, costUsd, pricesAsOf,
- * src, nullReason}. Rows with v absent are the old global hook's (cost unknown).
+ * Row v2: {v, ts, sessionId, agentId, agentType, kind, description, model, effort, durationMs, tokens, costUsd,
+ * pricesAsOf, src, nullReason}. Rows with v absent are the old global hook's (cost unknown).
+ *
+ * kind (T1): "internal" for a stop whose agent_type is "" and that has no transcript anywhere (the harness's own calls, not an
+ * agent anyone launched), else "agent". Readers leave internal rows out of the agent count. A resumed agent writes one
+ * row per stop with its running total, so a reader takes each agent's HIGHEST row, never the sum
+ * (skills/model-routing/scripts/agent-cost.mjs).
  *
  * Never blocks: exit 0 always, prints nothing.
  */
@@ -81,6 +86,7 @@ export function buildRow(p, nowMs = Date.now()) {
     sessionId: p.session_id ?? null,
     agentId: p.agent_id ?? null,
     agentType: p.agent_type ?? null,
+    kind: "agent",
     description: null,
     model: null,
     effort: null,
@@ -92,7 +98,17 @@ export function buildRow(p, nowMs = Date.now()) {
     nullReason: null,
   };
   const { file, src, noId } = locateTranscript(p);
-  if (!file) return { ...row, nullReason: noId ? "no agent id" : "no transcript" };
+  if (!file) {
+    // The harness sends agent_type "" for its own calls; a payload with no agent_type key keeps the old reasons.
+    if (p.agent_type === "") {
+      return {
+        ...row,
+        kind: "internal",
+        nullReason: "internal call: no agent type and no transcript",
+      };
+    }
+    return { ...row, nullReason: noId ? "no agent id" : "no transcript" };
+  }
   const meta = readJson(file.replace(/\.jsonl$/, ".meta.json"));
   const warnings = [];
   const { table, pricesAsOf } = loadPriceTable({});

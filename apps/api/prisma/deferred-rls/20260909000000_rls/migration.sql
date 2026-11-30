@@ -34,7 +34,7 @@ DECLARE
     'CollectionEntry', 'InvoiceFollowUpState', 'CustomerCollectionState', 'StaffAlertDay', 'PaymentReviewDismissal',
     'CreditNote', 'Estimate', 'EstimateItem', 'RecurringInvoice',
     'RecurringInvoiceItem', 'AdvancePayment', 'Return', 'ReturnItem',
-    'Supplier', 'PurchaseOrder', 'PurchaseOrderItem', 'PurchaseOrderReceipt', 'PurchaseOrderReceiptLine', 'PurchaseOrderCharge', 'PurchaseOrderChargeAllocation', 'VendorBill',
+    'Supplier', 'PurchaseOrder', 'PurchaseOrderItem', 'PurchaseOrderReceipt', 'PurchaseOrderReceiptLine', 'PurchaseOrderCharge', 'PurchaseOrderChargeAllocation', 'PurchaseOrderChargePosting', 'VendorBill',
     'VendorBillItem', 'BillPayment', 'Expense', 'ExpenseCategory',
     'ExpenseLineItem', 'MileageRate', 'StockMovement', 'StockLot',
     'Message', 'RefreshToken', 'DeviceToken', 'UserPreference', 'ProductMapping'
@@ -124,7 +124,7 @@ DECLARE
     'CollectionEntry', 'InvoiceFollowUpState', 'CustomerCollectionState', 'StaffAlertDay', 'PaymentReviewDismissal',
     'CreditNote', 'Estimate', 'EstimateItem', 'RecurringInvoice',
     'RecurringInvoiceItem', 'AdvancePayment', 'Return', 'ReturnItem',
-    'Supplier', 'PurchaseOrder', 'PurchaseOrderItem', 'PurchaseOrderReceipt', 'PurchaseOrderReceiptLine', 'PurchaseOrderCharge', 'PurchaseOrderChargeAllocation', 'VendorBill',
+    'Supplier', 'PurchaseOrder', 'PurchaseOrderItem', 'PurchaseOrderReceipt', 'PurchaseOrderReceiptLine', 'PurchaseOrderCharge', 'PurchaseOrderChargeAllocation', 'PurchaseOrderChargePosting', 'VendorBill',
     'VendorBillItem', 'BillPayment', 'Expense', 'ExpenseCategory',
     'ExpenseLineItem', 'MileageRate', 'StockMovement', 'StockLot',
     'Message', 'RefreshToken', 'DeviceToken', 'UserPreference', 'ProductMapping'
