@@ -122,7 +122,7 @@ describe("InvoicesService — B769 money rounding", () => {
           { invoiceId: "inv-1", amount: 33.335 },
         ],
       } as any,
-      { source: "STAFF_ALLOCATION" },
+      { source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
     );
 
     const calls = prisma.invoicePayment.create.mock.calls;
@@ -160,7 +160,7 @@ describe("InvoicesService — B769 money rounding", () => {
           { invoiceId: "inv-1", amount: 30 },
         ],
       } as any,
-      { source: "STAFF_ALLOCATION" },
+      { source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
     );
 
     expect(prisma.advancePayment.create).toHaveBeenCalledWith({
@@ -183,7 +183,7 @@ describe("InvoicesService — B769 money rounding", () => {
             { invoiceId: "inv-1", amount: 40.01 },
           ],
         } as any,
-        { source: "STAFF_ALLOCATION" },
+        { source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
       )
       .catch((e) => e);
 
@@ -212,7 +212,7 @@ describe("InvoicesService — B769 money rounding", () => {
           { invoiceId: "inv-1", amount: 40 },
         ],
       } as any,
-      { source: "STAFF_ALLOCATION" },
+      { source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
     );
 
     expect(prisma.invoicePayment.create).toHaveBeenCalledTimes(2);

@@ -347,6 +347,7 @@ export const MOVEMENT_TYPE_VALUES = [
   "RETURN",
   "WRITE_OFF",
   "COST_BASIS",
+  "LANDED_COST",
 ] as const;
 export type MovementType = (typeof MOVEMENT_TYPE_VALUES)[number];
 
@@ -554,8 +555,21 @@ export type PurchaseOrderChargeKindValue = (typeof PURCHASE_ORDER_CHARGE_KIND_VA
  * SA-1215 set 4 (P-85): how a PO charge is spread over the PO's lines. Mirrors the Prisma `PurchaseOrderChargeBasis`
  * (pinned by `enum-parity.spec.ts`).
  */
-export const PURCHASE_ORDER_CHARGE_BASIS_VALUES = ["VALUE", "QUANTITY"] as const;
+export const PURCHASE_ORDER_CHARGE_BASIS_VALUES = ["VALUE", "QUANTITY", "MANUAL"] as const;
 export type PurchaseOrderChargeBasisValue = (typeof PURCHASE_ORDER_CHARGE_BASIS_VALUES)[number];
+
+/**
+ * W-1483 P2 (SA-1540 3.3): how one PO-charge allocation share was booked by a posting. Only CAPITALISED may put money into stock.
+ * Mirrors the Prisma `PurchaseOrderChargePostingMode` (pinned by `enum-parity.spec.ts`).
+ */
+export const PURCHASE_ORDER_CHARGE_POSTING_MODE_VALUES = [
+  "CAPITALISED",
+  "EXPENSED_STANDARD",
+  "EXPENSED_NO_STOCK",
+  "EXPENSED_LEDGER_GAP",
+] as const;
+export type PurchaseOrderChargePostingModeValue =
+  (typeof PURCHASE_ORDER_CHARGE_POSTING_MODE_VALUES)[number];
 
 /**
  * SA-1101: the order is done — not routable, not open, not cancellable, not releasable. ONE list, read by

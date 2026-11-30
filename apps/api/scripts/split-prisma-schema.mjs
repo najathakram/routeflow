@@ -147,6 +147,7 @@ const MODEL_DOMAIN = {
   PurchaseOrderReceiptLine: "catalog",
   PurchaseOrderCharge: "catalog",
   PurchaseOrderChargeAllocation: "catalog",
+  PurchaseOrderChargePosting: "catalog",
   ProductUnit: "catalog",
   ProductTierUnit: "catalog",
   TenantUnit: "catalog",

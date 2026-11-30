@@ -147,6 +147,11 @@ const ALLOWED_PREEXISTING = new Map<string, string>([
   [`${L}|Product|SupplierProduct`, GAP],
   [`${L}|Supplier|SupplierProduct`, GAP],
   [`${L}|Supplier|SupplierCredit`, GAP],
+  // W-1483 P2 (SA-1341): the append-only posting table RESTRICTs Product and StockMovement. wipe-tenant-fresh-start.js is a script
+  // the session preamble forbids a builder to edit, so the gap is allow-listed here and flagged to the lead: the fix is
+  // `purchaseOrderChargePosting` in NUKE_MODELS ahead of `stockMovement` (and these two entries then fail "still fires").
+  [`${L}|StockMovement|PurchaseOrderChargePosting`, GAP],
+  [`${L}|Product|PurchaseOrderChargePosting`, GAP],
   // SA-1552 PR0 (lead ruling 11-30 09:45Z): CustomerRefund holds RESTRICT FKs into six NUKE_MODELS models. PR0 writes no
   // rows; the NUKE_MODELS `customerRefund` line is an owner question, and PR1 (the writer) may not merge before it lands.
   ...SA1552_EDGES.map((model) => [`${L}|${model}|CustomerRefund`, SA1552_GAP] as [string, string]),

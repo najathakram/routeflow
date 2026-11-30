@@ -15,7 +15,7 @@ const clean = (p: Record<string, string | number | undefined>) =>
 
 export function useProductInsights(
   productId: string | null | undefined,
-  params: { from?: string },
+  params: { from?: string; to?: string },
 ) {
   return useQuery<ProductInsightsResponse>({
     // Under ["products", id] so a product invalidation sweeps it too.

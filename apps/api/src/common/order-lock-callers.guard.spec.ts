@@ -533,7 +533,7 @@ describe("SA-893: every transaction takes Return -> Order -> Invoice -> CreditNo
     "invoices/invoices.service.ts#unvoidInvoice": "Order > Invoice",
     "invoices/invoices.service.ts#voidInvoice": "Order > Invoice",
     "invoices/invoices.service.ts#voidInvoiceInTx": "Invoice > CreditNote",
-    "invoices/invoices.service.ts#writeStandalonePayment": "Order > Invoice",
+    "invoices/standalone-payment-writer.ts#writeStandalonePayment": "Order > Invoice",
     "invoices/locked-invoice-edit.ts#loadLockedInvoiceForEdit": "Order > Invoice",
     "invoices/order-billing-lock.ts#inOrderBillingTx": "Order > Invoice",
     "invoices/order-billing-lock.ts#withOrderBillingLock": "Order > Invoice",
