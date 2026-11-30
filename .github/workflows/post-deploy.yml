@@ -117,6 +117,8 @@ jobs:
         working-directory: apps/web
         run: npx playwright test
         env:
+          # P6: app health only, like ci.yml's e2e job; the marketing site has its own nightly run.
+          E2E_SUITE: app
           PLAYWRIGHT_BASE_URL: ${{ env.WEB_URL }}
           PLAYWRIGHT_TENANT_SLUG: ${{ secrets.PLAYWRIGHT_TENANT_SLUG || 'e2e-routeflow' }}
           # Super-admin specs skip when these secrets are absent (never hardcoded).
