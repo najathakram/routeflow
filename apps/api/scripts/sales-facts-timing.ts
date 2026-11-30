@@ -358,40 +358,66 @@ async function main() {
     const typical = products[7];
     const aCustomer = invoices[0].customerId;
     const firstPage = await tenantCtx.run(tenantId, () =>
-      insights.getProductSalesPage(HOT.id, { limit: 100 }),
+      insights.getProductSalesPage(HOT.id, { limit: 100 }, { costVisible: false }),
     );
     const cases: [string, boolean, () => Promise<unknown>][] = [
-      ["insights HOT 12 months (month)", true, () => insights.getProductInsights(HOT.id, {})],
+      [
+        "insights HOT 12 months (month)",
+        true,
+        () => insights.getProductInsights(HOT.id, {}, { costVisible: false }),
+      ],
       [
         "insights HOT 36 months (month)",
         true,
-        () => insights.getProductInsights(HOT.id, { from: isoMonthsAgo(35), grain: "month" }),
+        () =>
+          insights.getProductInsights(
+            HOT.id,
+            { from: isoMonthsAgo(35), grain: "month" },
+            { costVisible: false },
+          ),
       ],
       [
         "insights HOT 90 days (day)",
         true,
-        () => insights.getProductInsights(HOT.id, { from: isoDaysAgo(89), grain: "day" }),
+        () =>
+          insights.getProductInsights(
+            HOT.id,
+            { from: isoDaysAgo(89), grain: "day" },
+            { costVisible: false },
+          ),
       ],
-      ["insights typical 12 months", true, () => insights.getProductInsights(typical.id, {})],
+      [
+        "insights typical 12 months",
+        true,
+        () => insights.getProductInsights(typical.id, {}, { costVisible: false }),
+      ],
       [
         "sales HOT page 1 (100 lines)",
         true,
-        () => insights.getProductSalesPage(HOT.id, { limit: 100 }),
+        () => insights.getProductSalesPage(HOT.id, { limit: 100 }, { costVisible: false }),
       ],
       [
         "sales HOT cursor page (100 lines)",
         true,
         () =>
-          insights.getProductSalesPage(HOT.id, {
-            limit: 100,
-            cursor: firstPage.nextCursor ?? undefined,
-          }),
+          insights.getProductSalesPage(
+            HOT.id,
+            {
+              limit: 100,
+              cursor: firstPage.nextCursor ?? undefined,
+            },
+            { costVisible: false },
+          ),
       ],
       [
         "sales HOT one buyer",
         true,
         () =>
-          insights.getProductSalesPage(HOT.id, { customerId: aCustomer, from: isoMonthsAgo(35) }),
+          insights.getProductSalesPage(
+            HOT.id,
+            { customerId: aCustomer, from: isoMonthsAgo(35) },
+            { costVisible: false },
+          ),
       ],
       [
         "csv typical 12 months (streamed)",
@@ -469,17 +495,30 @@ async function main() {
     // ── EXPLAIN: the statements Prisma really sends (SA-289: the keyset page must not scan) ──
     const url = process.env.DATABASE_URL as string;
     const realReads: [string, () => Promise<unknown>][] = [
-      ["sales HOT page 1", () => insights.getProductSalesPage(HOT.id, { limit: 100 })],
+      [
+        "sales HOT page 1",
+        () => insights.getProductSalesPage(HOT.id, { limit: 100 }, { costVisible: false }),
+      ],
       [
         "sales HOT cursor page",
         () =>
-          insights.getProductSalesPage(HOT.id, {
-            limit: 100,
-            cursor: firstPage.nextCursor ?? undefined,
-          }),
+          insights.getProductSalesPage(
+            HOT.id,
+            {
+              limit: 100,
+              cursor: firstPage.nextCursor ?? undefined,
+            },
+            { costVisible: false },
+          ),
       ],
-      ["sales typical page 1", () => insights.getProductSalesPage(typical.id, { limit: 100 })],
-      ["insights typical 12 months", () => insights.getProductInsights(typical.id, {})],
+      [
+        "sales typical page 1",
+        () => insights.getProductSalesPage(typical.id, { limit: 100 }, { costVisible: false }),
+      ],
+      [
+        "insights typical 12 months",
+        () => insights.getProductInsights(typical.id, {}, { costVisible: false }),
+      ],
     ];
     for (const [name, fn] of realReads) {
       const statements = await captureSql(() => tenantCtx.run(tenantId, fn));

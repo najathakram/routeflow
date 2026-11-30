@@ -37,6 +37,7 @@ const MOVEMENT_TYPE_LABELS: Record<MovementType, string> = {
   RETURN: "Return",
   WRITE_OFF: "Write-off",
   COST_BASIS: "Cost update",
+  LANDED_COST: "Purchase charge",
 };
 
 const MOVEMENT_TYPE_VARIANTS: Record<MovementType, "success" | "danger" | "neutral" | "warning"> = {
@@ -46,7 +47,13 @@ const MOVEMENT_TYPE_VARIANTS: Record<MovementType, "success" | "danger" | "neutr
   RETURN: "warning",
   WRITE_OFF: "neutral",
   COST_BASIS: "neutral",
+  LANDED_COST: "neutral",
 };
+
+/** W-1483: nothing writes LANDED_COST yet, so the type filter does not offer it. P6 removes this when it ships. */
+const FILTER_TYPE_OPTIONS = Object.entries(MOVEMENT_TYPE_LABELS).filter(
+  ([type]) => type !== "LANDED_COST",
+);
 
 /** Reference prefixes that group a batch of movements written by one operation. */
 const REFERENCE_PREFIX_LABELS: Record<string, string> = {
@@ -185,7 +192,7 @@ export default function MovementsPage() {
           className="rounded border border-surface-border px-3 py-2 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
         >
           <option value="">All types</option>
-          {Object.entries(MOVEMENT_TYPE_LABELS).map(([key, label]) => (
+          {FILTER_TYPE_OPTIONS.map(([key, label]) => (
             <option key={key} value={key}>
               {label}
             </option>

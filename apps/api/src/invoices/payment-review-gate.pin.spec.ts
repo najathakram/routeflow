@@ -117,7 +117,7 @@ const SITES: Site[] = [
       "RoutesService.completeWithPayment (OPERATOR-reachable: office staff can record door cash through it, bounded to one stop completion)",
   },
   {
-    file: "invoices/invoices.service.ts",
+    file: "invoices/standalone-payment-writer.ts",
     fn: "writeStandalonePayment",
     gate: "GATED_BY_SOURCE",
     why: "STAFF_ALLOCATION is gated per allocated invoice; STRIPE_SETTLE is exempt (the money moved: refusing is the B269 settlement stall).",
@@ -302,9 +302,10 @@ describe("the send paths and the DRAFT paths (SA-1124 PR-1b)", () => {
     expect(body).toContain("assertOrderReviewed(");
   });
 
-  it("the guard is called from exactly these places in invoices.service.ts: send, deliverEmail, recordPayment, standalone payment", () => {
-    const text = strip(read("invoices/invoices.service.ts"));
-    expect((text.match(/assertOrderReviewed\(/g) ?? []).length).toBe(4);
+  it("the guard is called from exactly these places: send, deliverEmail, recordPayment (invoices.service.ts) and the standalone payment writer", () => {
+    const calls = (rel: string) => (strip(read(rel)).match(/assertOrderReviewed\(/g) ?? []).length;
+    expect(calls("invoices/invoices.service.ts")).toBe(3);
+    expect(calls("invoices/standalone-payment-writer.ts")).toBe(1);
   });
 
   it("the deposit-mirror issuance steps ask the non-throwing predicate, never the throwing guard (G4)", () => {

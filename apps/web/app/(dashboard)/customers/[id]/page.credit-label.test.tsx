@@ -68,9 +68,9 @@ beforeEach(() => {
 });
 
 describe("customer detail Credit label", () => {
-  it("the profile tile reads exactly Credit, not Advance Balance", async () => {
+  it("the profile Money card reads Total credit, not Advance Balance (W-1467)", async () => {
     await open();
-    expect(await screen.findByText("Credit", { exact: true })).toBeInTheDocument();
+    expect(await screen.findByText("Total credit", { exact: true })).toBeInTheDocument();
     expect(screen.queryByText("Advance Balance")).toBeNull();
   });
 

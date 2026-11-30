@@ -1,7 +1,12 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
 import type { SelectablePaymentMethod } from "../payment-methods";
-import type { CustomerComment, CustomerDocument, InvoiceUnitDefault } from "@routeflow/types";
+import type {
+  CustomerComment,
+  CustomerDocument,
+  InvoiceUnitDefault,
+  StatementDueSoon,
+} from "@routeflow/types";
 import { fetchPdfBlob } from "../fetch-pdf-blob";
 import { sendWithPaymentKey, type PaymentKeyHolder } from "../payment-submit-key";
 export type { CustomerComment, CustomerDocument } from "@routeflow/types";
@@ -280,6 +285,10 @@ export interface CustomerStatement {
   /** SA-1026, operator statement only (absent on the buyer portal): how many of the customer's invoices read To collect and
    *  their summed balance due. The server derives both; never computed here. */
   toCollect?: { count: number; balance: number };
+  /** The server's total of credit notes + advances (SA-1214). */
+  creditTotal?: number;
+  /** W-1467, operator statement only: invoices falling due soon; absent on the buyer portal and on an older API. */
+  dueSoon?: StatementDueSoon;
   /** Lifetime billed total, summed by the DATABASE over the whole history —
    *  never a reduce over the capped `transactions` ledger below. */
   lifetimeInvoiced: number;

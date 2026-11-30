@@ -59,7 +59,7 @@ const TABLE: Row[] = [
   },
   {
     file: "invoices/invoices.service.ts",
-    count: 3,
+    count: 2,
     guardMarker: "counterPay.assertDatedOk",
     writers: [
       {
@@ -73,6 +73,12 @@ const TABLE: Row[] = [
         reason:
           "method may be CASH, paidAt is the app clock and no close lock is taken; SA ruled it out of scope for v1 (driver cash is not till cash), but a counter order is not structurally barred from a route stop",
       },
+    ],
+  },
+  {
+    file: "invoices/standalone-payment-writer.ts",
+    count: 1,
+    writers: [
       {
         where: "recordStandalonePayment (multi-invoice allocation)",
         class: "non-till",

@@ -275,7 +275,7 @@ describeDb(
               method: "CASH",
               allocations: [{ invoiceId: invoiceA.id, amount: 5 }],
             } as any,
-            { source: "STAFF_ALLOCATION" },
+            { source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
           ),
         );
         numberA = resultA.payments[0].paymentNumber;
@@ -293,7 +293,7 @@ describeDb(
               method: "CASH",
               allocations: [{ invoiceId: invoiceB.id, amount: 5 }],
             } as any,
-            { source: "STAFF_ALLOCATION" },
+            { source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
           ),
         );
         numberB = resultB.payments[0].paymentNumber;
@@ -329,7 +329,7 @@ describeDb(
                 { invoiceId: invoiceA.id, amount: 5 },
               ],
             } as any,
-            { source: "STAFF_ALLOCATION" },
+            { source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
           ),
         );
       } catch (err) {
@@ -365,7 +365,7 @@ describeDb(
             method: "CASH",
             allocations: [{ invoiceId: invoiceA.id, amount: 5 }],
           } as any,
-          { source: "STAFF_ALLOCATION" },
+          { source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
         ),
       );
       const retryNumber = retry.payments[0].paymentNumber;
@@ -400,7 +400,7 @@ describeDb(
             method: "CASH",
             allocations: [{ invoiceId: invoiceA.id, amount: 5 }],
           } as any,
-          { source: "STAFF_ALLOCATION" },
+          { source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
         );
         outcome = result.payments[0].paymentNumber;
       } catch (err: any) {

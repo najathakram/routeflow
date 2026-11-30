@@ -19,6 +19,12 @@ const mockToast = jest.fn();
 const mockCreate = jest.fn();
 jest.mock("@/lib/api/inventory", () => ({
   useCreatePurchaseOrder: () => ({ mutate: mockCreate, isPending: false }),
+  useStockPositions: () => ({
+    data: new Map(),
+    isLoading: false,
+    isError: false,
+    refetch: jest.fn(),
+  }),
 }));
 
 // The whole-catalog read (parent info for the full-name sort); the bar's own search answers nothing.

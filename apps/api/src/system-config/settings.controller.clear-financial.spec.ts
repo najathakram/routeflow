@@ -39,6 +39,8 @@ const MODELS = [
   // before their credit notes or the whole transaction aborts on a FK violation.
   "orderCreditNote",
   "creditNote",
+  // W-1483 P2: a posting RESTRICTs its charge allocation (which the charge delete cascades to), so postings are cleared first.
+  "purchaseOrderChargePosting",
   // SA-1268: PurchaseOrderCharge.vendorBillId is ON DELETE RESTRICT, so charges are cleared before bills.
   "purchaseOrderCharge",
   "billPayment",
@@ -54,6 +56,8 @@ const MODELS = [
 
 const PARENT_MODELS = [
   "invoice",
+  // W-1483 P2: carries tenantId directly (NOT NULL), so it is a tenant-owned parent here, not a NULL-tenant child.
+  "purchaseOrderChargePosting",
   "vendorBill",
   "purchaseOrder",
   "creditNote",
