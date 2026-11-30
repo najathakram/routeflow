@@ -114,7 +114,7 @@ Env: `RF_LANE`, `RF_MACHINE`, `RF_ACTOR`, `RF_OPS_HOME` (default `~/.routeflow/o
 
 ## Freshness panel (`lib/freshness.mjs`)
 
-One row per routine: its age, its limit, and a state of ok, stale or **not measured**. A row whose source is missing or unreadable says "not measured", never a green. All sources are read-only and machine-local, so the cloud instance shows them as not measured (except the public window, which comes from the specs clone).
+One row per routine: its age, its limit, and a state of ok, stale or **not measured**. A row whose source is missing says "not measured", never a green; a record that exists but does not parse reads stale ("unreadable"). All sources are read-only and machine-local, so the cloud instance shows them as not measured (except the public window, which comes from the specs clone).
 
 | Row                        | Source                                                                                    | Limit                                |
 | -------------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------ |
@@ -128,9 +128,11 @@ One row per routine: its age, its limit, and a state of ok, stale or **not measu
 | Free disk (other machines) | `fleet/disk-<machine>.json` `{ machine, freeGb, at }`                                     | under 10 GB, or older than 30 min    |
 | Public-window deadline     | specs `ops/visibility-window.json` `{ openedAt, deadline }` + repo visibility             | stale past the deadline while PUBLIC |
 
-A fleet record is one JSON object. Its time is the first of `at`, `ts`, `updatedAt`, `endedAt`, `generatedAt`. Only a record with none of those keys falls back to the file's mtime. A key that is present but null means **never ran** and reads stale (the launcher writes `at: null` when it has never had a good run). `ok: false` or `overall: "RED"` reads stale too, citing `reason` and `failedAt`.
+A fleet record is one JSON object. Its time is the first of `at`, `ts`, `updatedAt`, `endedAt`, `generatedAt`. Only a record with none of those keys falls back to the file's mtime. A key that is present but null means **never ran** and reads stale (the launcher writes `at: null` when it has never had a good run). `ok: false`, `overall: "RED"` or an `error` field reads stale too, citing `reason`, `failedAt` or the error.
 
-**Jobs:** one row per `~/.routeflow/fleet/jobs/<id>.json` (`{ id, finishedAt, ok, exitCode, tail }`). It is stale on `ok: false`, or when older than twice the job's `everyMinutes` in `scripts/fleet/jobs.json`. A job listed there for this platform with no record yet reads not measured.
+**Jobs:** one row per `~/.routeflow/fleet/jobs/<id>.json` (`{ id, finishedAt, ok, exitCode, tail }`). It is stale on `ok: false`, or when older than twice the job's `everyMinutes` in `scripts/fleet/jobs.json`. A job listed there for this platform with no record yet reads not measured. A job with no `everyMinutes` (missing from `jobs.json`) has no limit, so a good run reads not measured, never ok; a failed one is still stale. A `finishedAt` in the future reads not measured.
+
+**Public window:** past the deadline, only an explicit PRIVATE reads closed. PUBLIC, or a visibility the GitHub source could not read, reads stale.
 
 Every stale row also adds a `freshness-stale` warn alarm to the snapshot. This machine's disk row is named as `scripts/fleet/probe.mjs` names its disk file (`scripts/fleet/config.json` `machine.hosts[hostname]`, else `machine.default`, else `pc`), so that file is not shown twice. `RF_HEAVY_SLOT_DIR` and `RF_FLEET_DIR` override the two folders.
 

@@ -173,7 +173,7 @@ test("readFleetFile: JSON with no time falls back to the file mtime; bad JSON is
   utimesSync(join(dir, "merge-desk.json"), t, t);
   assert.equal(readFleetFile(dir, "merge-desk").at, t.toISOString());
   writeFileSync(join(dir, "graph.json"), "{not json");
-  assert.match(readFleetFile(dir, "graph").error, /not valid JSON/);
+  assert.match(readFleetFile(dir, "graph").readError, /not valid JSON/);
   assert.equal(readFleetFile(dir, "owner-ask"), null);
 });
 
@@ -320,7 +320,7 @@ test("R-431 c: at:null is 'never ran' and reads stale, never the file mtime", ()
   assert.equal(bare["merge-desk"].state, "stale");
 });
 
-test("jobs: a row per jobs/<id>.json; red on ok:false or past twice the interval; unknown interval judges ok only", () => {
+test("jobs: a row per jobs/<id>.json; red on ok:false or past twice the interval; unknown interval is not measured", () => {
   const rows = byId(
     buildFreshness({
       now: NOW,
@@ -349,7 +349,7 @@ test("jobs: a row per jobs/<id>.json; red on ok:false or past twice the interval
   assert.equal(rows["job-watchdog-alive"].state, "stale");
   assert.match(rows["job-watchdog-alive"].detail, /exit 1/);
   assert.match(rows["job-watchdog-alive"].detail, /no lock/);
-  assert.equal(rows["job-mystery"].state, "ok");
+  assert.equal(rows["job-mystery"].state, "not-measured");
   assert.match(rows["job-mystery"].detail, /interval unknown/);
   assert.equal(rows["job-never-run"].state, "not-measured");
 });
@@ -443,4 +443,100 @@ test("readFreshnessInputs: jobs from fleet/jobs with intervals from the repo's j
     ["laptop*", "pc"],
     "the local disk is named by L4's rule and its own file is skipped",
   );
+});
+
+// ── R-432 fix round ──────────────────────────────────────────────────────────
+test("R-432 MED-1: a job with no known interval is never ok, however old its good run", () => {
+  const rows = byId(
+    buildFreshness({
+      now: NOW,
+      inputs: {
+        jobs: [
+          { id: "old-good", finishedAt: ago(3 * 24 * HOUR), ok: true, everyMinutes: null },
+          { id: "fresh-good", finishedAt: ago(MIN), ok: true },
+          { id: "failed", finishedAt: ago(MIN), ok: false, exitCode: 2, everyMinutes: null },
+        ],
+      },
+    }),
+  );
+  assert.equal(rows["job-old-good"].state, "not-measured");
+  assert.match(rows["job-old-good"].detail, /interval unknown/);
+  assert.match(rows["job-old-good"].detail, /3 d ago/);
+  assert.equal(rows["job-fresh-good"].state, "not-measured");
+  // A failure is still a failure without an interval.
+  assert.equal(rows["job-failed"].state, "stale");
+  assert.match(rows["job-failed"].detail, /exit 2/);
+});
+
+test("R-432 MED-2: past the deadline only an explicit PRIVATE is closed; unknown visibility is stale", () => {
+  const win = { openedAt: ago(2 * HOUR), deadline: ago(HOUR) };
+  const rowFor = (visibility) =>
+    byId(buildFreshness({ now: NOW, inputs: { window: win, visibility } }))["public-window"];
+  for (const v of [null, undefined, "", "INTERNAL", "unknown"]) {
+    const r = rowFor(v);
+    assert.equal(r.state, "stale", `visibility ${JSON.stringify(v)}`);
+    assert.doesNotMatch(r.value, /closed/, `visibility ${JSON.stringify(v)}`);
+    assert.match(r.detail, /visibility unknown/, `visibility ${JSON.stringify(v)}`);
+  }
+  assert.equal(rowFor("PRIVATE").state, "ok");
+  assert.equal(rowFor("private").state, "ok");
+  assert.equal(rowFor("PUBLIC").state, "stale");
+});
+
+test("R-432 LOW-1: a job finishedAt or a remote disk reading in the future is not measured", () => {
+  const future = new Date(NOW + 10 * MIN).toISOString();
+  const rows = byId(
+    buildFreshness({
+      now: NOW,
+      inputs: {
+        jobs: [{ id: "clock-skew", finishedAt: future, ok: true, everyMinutes: 5 }],
+        disks: [{ machine: "macmini", freeGb: 40, at: future }],
+      },
+    }),
+  );
+  assert.equal(rows["job-clock-skew"].state, "not-measured");
+  assert.match(rows["job-clock-skew"].detail, /in the future/);
+  assert.equal(rows["disk-macmini"].state, "not-measured");
+  assert.match(rows["disk-macmini"].detail, /in the future/);
+});
+
+test("R-432 LOW-2: an error the record itself reports reads stale, not grey", () => {
+  const rows = byId(
+    buildFreshness({
+      now: NOW,
+      inputs: {
+        fleet: { "merge-desk": { at: ago(MIN), error: "gh pr list failed" } },
+        jobs: [{ id: "desk", finishedAt: ago(MIN), error: "spawn ENOENT", everyMinutes: 5 }],
+      },
+    }),
+  );
+  assert.equal(rows["merge-desk"].state, "stale");
+  assert.match(rows["merge-desk"].detail, /gh pr list failed/);
+  assert.equal(rows["job-desk"].state, "stale");
+  assert.match(rows["job-desk"].detail, /spawn ENOENT/);
+});
+
+test("R-432 LOW-3: a record that exists but does not parse reads stale and raises an alarm", () => {
+  const home = mkdtempSync(join(tmpdir(), "l5b-corrupt-"));
+  const fleet = join(home, ".routeflow", "fleet");
+  mkdirSync(join(fleet, "jobs"), { recursive: true });
+  writeFileSync(join(fleet, "scheduler-heartbeat.json"), "{half a heartbeat");
+  writeFileSync(join(fleet, "jobs", "desk.json"), "not json");
+  writeFileSync(join(fleet, "disk-macmini.json"), "{");
+  const inputs = readFreshnessInputs({
+    env: {},
+    home,
+    machine: "laptop",
+    statfs: () => ({ bavail: 5n * 1024n * 1024n, bsize: 4096n }),
+    now: NOW,
+  });
+  const rows = byId(buildFreshness({ now: NOW, inputs }));
+  for (const id of ["scheduler-heartbeat", "job-desk", "disk-macmini"]) {
+    assert.equal(rows[id]?.state, "stale", id);
+    assert.match(rows[id].detail, /unreadable/, id);
+  }
+  const alarms = freshnessAlarms(Object.values(rows)).map((a) => a.id);
+  assert.ok(alarms.includes("freshness-stale:scheduler-heartbeat"), "heartbeat alarm");
+  // An absent record is still not measured.
+  assert.equal(rows["merge-desk"].state, "not-measured");
 });

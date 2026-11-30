@@ -10,18 +10,24 @@
 //                        The time is the first of at / ts / updatedAt / endedAt / generatedAt. Only a
 //                        record with NONE of those keys falls back to the file's mtime: a key that is
 //                        present but null means "never ran" (the launcher writes at:null) and reads
-//                        stale. ok:false or overall "RED" reads stale too, citing reason / failedAt.
+//                        stale. ok:false, overall "RED" or an `error` field reads stale too, citing it.
+//                        A file that exists but does not parse reads stale ("unreadable"), with an alarm;
+//                        only an absent file is not measured.
 //                        Names read here: scheduler-heartbeat, merge-desk, owner-ask, code-map, graph,
 //                        and disk-<machine> ({ machine, freeGb, at }) for the other machines.
 //   jobs                 ~/.routeflow/fleet/jobs/<id>.json ({ id, at, finishedAt, ok, exitCode, tail }),
 //                        with each job's everyMinutes from <repo>/scripts/fleet/jobs.json: stale on
-//                        ok:false or when older than twice the interval.
+//                        ok:false or when older than twice the interval. With no interval there is no
+//                        limit, so a good run of any age is not measured, never ok. A time in the
+//                        future (job or remote disk) is not measured.
 //   code map             <repo>/.claude/code-map/_meta.json generatedAt (a fleet code-map record wins)
 //   graph                <repo>/graphify-out/BUILT_AT mtime (a fleet graph record wins)
 //   this machine's disk  fs.statfsSync(home), named as L4's probe names it (scripts/fleet/config.json
 //                        machine.hosts[hostname] ?? machine.default ?? "pc"), so its own disk file is skipped
 //   public window        <specs clone>/ops/visibility-window.json { openedAt, deadline }
-//                        (scripts/visibility-watchdog.mjs publishes it), with the repo visibility.
+//                        (scripts/visibility-watchdog.mjs publishes it), with the repo visibility. Past
+//                        the deadline only an explicit PRIVATE reads closed; PUBLIC or an unread
+//                        visibility reads stale.
 // buildFreshness and freshnessAlarms are pure; readFreshnessInputs does the IO and never throws.
 import { readFileSync, readdirSync, statSync, statfsSync } from "node:fs";
 import { homedir, hostname as osHostname } from "node:os";
@@ -70,6 +76,17 @@ function minutes(ms) {
   return `${Math.round(ms / (24 * HOUR))} d`;
 }
 
+/** A record that exists but cannot be read: its writer is broken, so the row is red, not grey. */
+const unreadable = (base, source, why) => ({
+  ...base,
+  state: "stale",
+  ageMs: null,
+  at: null,
+  value: "unreadable",
+  detail: `unreadable record (${source}): ${why}`,
+  source,
+});
+
 const notMeasured = (base, detail) => ({
   ...base,
   state: "not-measured",
@@ -81,6 +98,7 @@ const notMeasured = (base, detail) => ({
 
 /** What a record says about its own health, or null when it says nothing bad. */
 function notOkReason(rec) {
+  if (rec.error) return `error: ${String(rec.error).slice(0, 160)}`;
   if (rec.ok !== false && String(rec.overall ?? "").toUpperCase() !== "RED") return null;
   const why = rec.reason ?? rec.overall ?? "ok:false";
   return `not ok: ${why}${rec.failedAt ? ` (failed at ${rec.failedAt})` : ""}`;
@@ -92,7 +110,7 @@ function notOkReason(rec) {
  */
 function ageRow(base, rec, source, now) {
   if (!rec) return notMeasured(base, `no source yet (${source})`);
-  if (rec.error) return notMeasured(base, `${source}: ${rec.error}`);
+  if (rec.readError) return unreadable(base, source, rec.readError);
   const bad = notOkReason(rec);
   const at = rec.at ?? null;
   if (at == null) {
@@ -182,16 +200,29 @@ function windowRow(base, win, visibility, now) {
       source: "specs ops/visibility-window.json",
     };
   }
-  const isPublic = String(visibility ?? "").toUpperCase() === "PUBLIC";
+  const vis = String(visibility ?? "").toUpperCase();
+  if (vis === "PRIVATE") {
+    return {
+      ...base,
+      state: "ok",
+      ageMs: -left,
+      at: win.deadline,
+      value: "closed",
+      detail: `deadline ${win.deadline} passed; the repo is PRIVATE`,
+      source: "specs ops/visibility-window.json",
+    };
+  }
+  // PUBLIC, or a visibility we could not read (the GitHub source failed): never "closed".
   return {
     ...base,
-    state: isPublic ? "stale" : "ok",
+    state: "stale",
     ageMs: -left,
     at: win.deadline,
-    value: isPublic ? `${minutes(-left)} past the deadline` : "closed",
-    detail: isPublic
-      ? "the repo is still PUBLIC past its window"
-      : `deadline ${win.deadline} passed`,
+    value: `${minutes(-left)} past the deadline`,
+    detail:
+      vis === "PUBLIC"
+        ? "the repo is still PUBLIC past its window"
+        : `repo visibility unknown (${visibility == null || visibility === "" ? "not read" : visibility}) past its window`,
     source: "specs ops/visibility-window.json",
   };
 }
@@ -203,10 +234,13 @@ function diskRow(d, now, localMachine) {
     label: `Free disk (${d.machine})`,
     limitMs: d.local ? 0 : REMOTE_DISK_MAX_AGE_MS,
   };
+  if (d.readError) return unreadable(base, `fleet/disk-${d.machine}.json`, d.readError);
   const gb = Number(d.freeGb);
   if (!Number.isFinite(gb)) return notMeasured(base, `no readable free space for ${d.machine}`);
   const ms = d.local ? now : Date.parse(d.at ?? "");
   if (!Number.isFinite(ms)) return notMeasured(base, `disk-${d.machine}.json: no readable time`);
+  if (now - ms < -MIN)
+    return notMeasured(base, `disk-${d.machine}.json: its time is in the future`);
   const age = Math.max(0, now - ms);
   const low = gb < DISK_FLOOR_GB;
   const old = !d.local && age > REMOTE_DISK_MAX_AGE_MS;
@@ -239,34 +273,42 @@ function jobRow(j, now) {
   };
   const source = `fleet/jobs/${j.id}.json`;
   if (j.missing) return notMeasured(base, `no record yet (${source})`);
-  if (j.error) return notMeasured(base, `${source}: ${j.error}`);
+  if (j.readError) return unreadable(base, source, j.readError);
   const at = j.finishedAt ?? j.at ?? null;
   const ms = at == null ? NaN : Date.parse(at);
   if (!Number.isFinite(ms)) return notMeasured(base, `${source}: no readable time`);
+  if (now - ms < -MIN) return notMeasured(base, `${source}: its time is in the future`);
   const age = Math.max(0, now - ms);
   const why = [];
   if (j.ok === false) {
     const tail = j.tail ? `: ${String(j.tail).slice(0, 120)}` : "";
     why.push(`failed (exit ${j.exitCode ?? "?"}${j.timedOut ? ", timed out" : ""})${tail}`);
   }
+  if (j.error) why.push(`error: ${String(j.error).slice(0, 160)}`);
   if (hasInterval && age > base.limitMs) why.push(`older than twice its ${every} min interval`);
+  if (!why.length && !hasInterval) {
+    // No interval means no limit to judge against: a good run of any age is not proof of health.
+    return {
+      ...notMeasured(
+        base,
+        `interval unknown (not in scripts/fleet/jobs.json); last good run ${minutes(age)} ago`,
+      ),
+      source,
+    };
+  }
   return {
     ...base,
     state: why.length ? "stale" : "ok",
     ageMs: age,
     at,
     value: `${minutes(age)} ago`,
-    detail: why.length
-      ? why.join("; ")
-      : hasInterval
-        ? `every ${every} min`
-        : "interval unknown (not in scripts/fleet/jobs.json)",
+    detail: why.length ? why.join("; ") : `every ${every} min`,
     source,
   };
 }
 
 /**
- * Pure. `inputs`: { heavySlot?, fleet?: { [name]: record|{error}|null }, jobs?: [...], codeMap?, graph?,
+ * Pure. `inputs`: { heavySlot?, fleet?: { [name]: record|{readError}|null }, jobs?: [...], codeMap?, graph?,
  * disks?: [...], window?, visibility?, machine? }. Returns the rows in display order; a missing input is
  * "not measured".
  */
@@ -320,7 +362,7 @@ export function freshnessAlarms(rows) {
 }
 
 /**
- * ~/.routeflow/fleet/<name>.json → the record with `at` set, { error }, or null if absent. A record
+ * ~/.routeflow/fleet/<name>.json → the record with `at` set, { readError } when it exists but cannot be read, or null if absent. A record
  * with no time key at all takes the file's mtime; one whose time key is present but null keeps
  * at:null (never ran) — the mtime of a file the launcher rewrites on every failed run is not a time.
  */
@@ -336,16 +378,18 @@ export function readFleetFile(dir, name) {
   try {
     rec = JSON.parse(text);
   } catch {
-    return { error: "not valid JSON" };
+    return { readError: "not valid JSON" };
   }
-  if (!rec || typeof rec !== "object") return { error: "not a JSON object" };
+  if (!rec || typeof rec !== "object" || Array.isArray(rec)) {
+    return { readError: "not a JSON object" };
+  }
   const at = stampOf(rec);
   if (at) return { ...rec, at };
   if (hasTimeKey(rec)) return { ...rec, at: null, neverRan: true };
   try {
     return { ...rec, at: statSync(file).mtime.toISOString() };
   } catch {
-    return { error: "no time and no mtime" };
+    return { readError: "no time and no mtime" };
   }
 }
 
@@ -421,7 +465,7 @@ export function readFreshnessInputs({
       inputs.jobs.push(
         rec && typeof rec === "object"
           ? { ...rec, id: rec.id ?? m[1], everyMinutes: every.get(rec.id ?? m[1]) ?? null }
-          : { id: m[1], error: "not valid JSON", everyMinutes: every.get(m[1]) ?? null },
+          : { id: m[1], readError: "not valid JSON", everyMinutes: every.get(m[1]) ?? null },
       );
     }
   } catch {
@@ -436,7 +480,8 @@ export function readFreshnessInputs({
       const m = /^disk-([A-Za-z0-9_.-]+)\.json$/.exec(n);
       if (!m || m[1] === localName || m[1] === machine) continue;
       const rec = readFleetFile(fleetDir, `disk-${m[1]}`);
-      if (rec && !rec.error) {
+      if (rec?.readError) inputs.disks.push({ machine: m[1], readError: rec.readError });
+      else if (rec) {
         inputs.disks.push({ machine: rec.machine ?? m[1], freeGb: rec.freeGb, at: rec.at });
       }
     }
@@ -461,7 +506,7 @@ export function readFreshnessInputs({
     const meta = readJsonOrNull(join(repoDir, ".claude", "code-map", "_meta.json"));
     if (meta) {
       const at = stampOf(meta);
-      inputs.codeMap = at ? { at } : { error: "no generatedAt" };
+      inputs.codeMap = at ? { at } : { readError: "no generatedAt" };
     } else inputs.codeMap = null;
     try {
       inputs.graph = {
