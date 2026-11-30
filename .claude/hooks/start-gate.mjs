@@ -5,15 +5,19 @@
  * `role: reviewer`. The role is read ONLY from such a line (a whole line, any case) within the first 3 non-empty lines
  * of the prompt, brief or message; a role line deeper in the body is ignored. With no role line, Agent/Task
  * subagent_type "builder" is a builder and "feature-reviewer" / "qa-engineer" a reviewer. No name or title guessing.
- * Only a builder is counted: refused (warn mode: warned) beyond the seat cap for its machine, or when its brief names
- * no item id from the ranked list. A start with no role that names a ranked item gets a one-line note, never a deny.
+ * Only a builder is counted: refused (warn mode: warned) beyond the seat cap for its machine, when its brief names
+ * no item id from the ranked list, or when the named item has a risk class (money, db, tenancy, signin) and no
+ * `decision` path to an existing architect-panel decision.md (absolute, or relative to <home>): "run /architect-panel
+ * <id>". A start with no role that names a ranked item gets a one-line note, never a deny.
  * Machine: tool_input host/target; absent, "local" or "this" = seats.machine; other names map through seats.hosts or
  * must be a caps key, else a note and not counted. Local files the lead writes under <home>/:
  *   seats.json  {"machine":"pc","caps":{"pc":4,"laptop":2},"hosts":{"win-laptop":"laptop"},
  *                "seats":[{"session":"..","item":"bk-01","machine":"pc"}]}
- *   ranked.json {"items":["bk-01","W-1437",...]} or {"items":[{"id":"bk-01"}]}
+ *   ranked.json {"items":["bk-01","W-1437",...]} or {"items":[{"id":"bk-01","risk":"money","decision":"<path>"}]}
  * A missing or unreadable file never refuses; it prints one note.
  */
+import { existsSync } from "node:fs";
+import { isAbsolute } from "node:path";
 import { isEntry, isLead, join, main, readJson, seatsAgeLine, verdict } from "./lib/rf.mjs";
 
 export const ID = "start-gate";
@@ -56,10 +60,38 @@ export function classify(p) {
 }
 export const isBuilderStart = (p) => classify(p) === "builder";
 
-export const rankedIds = (home) =>
+/** Ranked items as [{ id, risk, decision }]; a bare string is an item with no risk class. */
+export const rankedItems = (home) =>
   (readJson(join(home, "ranked.json"))?.items ?? [])
-    .map((x) => (typeof x === "string" ? x : x?.id))
-    .filter((x) => typeof x === "string" && x);
+    .map((x) =>
+      typeof x === "string" ? { id: x } : { id: x?.id, risk: x?.risk, decision: x?.decision },
+    )
+    .filter((x) => typeof x.id === "string" && x.id);
+export const rankedIds = (home) => rankedItems(home).map((x) => x.id);
+
+/** money | db | tenancy | signin for a risk word that needs an architect-panel ruling, else null. */
+const RISK_ALIAS = {
+  money: "money",
+  db: "db",
+  database: "db",
+  tenancy: "tenancy",
+  signin: "signin",
+  "sign-in": "signin",
+};
+export const riskClass = (risk) => RISK_ALIAS[str(risk).trim().toLowerCase()] ?? null;
+
+/** The panel problem for a ranked item, or null: a risky item needs a decision path whose file exists. */
+export function panelProblem(item, home) {
+  const risk = item && riskClass(item.risk);
+  if (!risk) return null;
+  const run = `run /architect-panel ${item.id}`;
+  const rel = str(item.decision).trim();
+  if (!rel)
+    return `${item.id} has risk class ${risk} and no architect-panel decision record: ${run}`;
+  if (!existsSync(isAbsolute(rel) ? rel : join(home, rel)))
+    return `${item.id} decision record ${rel} not found: ${run}`;
+  return null;
+}
 const namedIn = (ids, text) =>
   ids.find((id) => new RegExp(`(^|[^\\w-])${esc(id)}($|[^\\w-])`, "i").test(text));
 
@@ -91,9 +123,20 @@ export function problems(p, home) {
         out.push(`${used} builders already hold seats on ${machine}, cap is ${cap}`);
     }
   }
-  const ids = rankedIds(home);
-  if (!ids.length) notes.push("no ranked.json, item id not checked");
-  else if (!namedIn(ids, briefOf(p))) out.push("the brief names no item id from the ranked list");
+  const items = rankedItems(home);
+  const named = namedIn(
+    items.map((x) => x.id),
+    briefOf(p),
+  );
+  if (!items.length) notes.push("no ranked.json, item id not checked");
+  else if (!named) out.push("the brief names no item id from the ranked list");
+  else {
+    const panel = panelProblem(
+      items.find((x) => x.id === named),
+      home,
+    );
+    if (panel) out.push(panel);
+  }
   return { out, notes };
 }
 
@@ -118,7 +161,7 @@ export function run(p, ctx) {
     return verdict({
       id: ID,
       what: `builder start refused: ${out.join("; ")}${notes.length ? ` (${notes.join("; ")})` : ""}`,
-      why: "The owner caps builders per machine and orders work from the ranked list.",
+      why: "The owner caps builders per machine and orders work from the ranked list; risky items build only from a panel decision.",
       home: ctx.home,
       now: ctx.now,
       root: ctx.root,

@@ -5,10 +5,12 @@ description: >-
   skeptic, User advocate, Business seat, Red team) score 2-4 options blind from one shared evidence
   pack, cross-examine once, and a chair (Fable 5.2) rules with type-based weights, hard vetoes and an
   owner-decision test. Output is one decision record with a filled Design Gate block, bundled
-  same-file bug fixes and batched owner boxes. The Senior Architect uses it for EVERY evaluation
-  (design rulings, PR reads, sequencing). Use when the user or SA says "architect panel", "decision
-  panel", "convene the panel", "evaluate options", "which approach", "is this the right shape", or
-  for any SA ruling or read.
+  same-file bug fixes, the failing tests and the builder brief. The Full panel is only for items
+  whose risk class is money, db, tenancy or signin; a builder start on such an item with no
+  decision record is flagged by the start gate. Target 90 minutes, cap 4 hours, one round, one run
+  plus one amendment per item. Use when the user or SA says "architect panel", "decision panel",
+  "convene the panel", "/architect-panel <item id>", "evaluate options", "which approach", "is this
+  the right shape", or for an SA ruling or read.
 ---
 
 # Architect panel
@@ -19,14 +21,36 @@ implements, pushes, merges, flips or runs prod commands.
 
 ## 1. Tier (pick before spawning; the SA states it in the ruling)
 
-| Tier      | When                                                                                                                                                    | Seats                                                                             | Chair           |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | --------------- |
-| **Full**  | HIGH risk (money, units, ledger, stock, billing, tenancy, auth, migrations), cross-area change, two real designs, a second failed fix round, owner asks | all 5                                                                             | Fable 5.2 @high |
-| **Quick** | Medium design questions, a PR read with a design question in it                                                                                         | Architect, Bug skeptic, User advocate                                             | Opus @high      |
-| **Lens**  | Routine PR read against an existing ruling, sequencing, a LOW fix                                                                                       | no subagents: the SA itself answers the 5 seat questions in section 3 in one pass | the SA          |
+| Tier      | When                                                                                                                                                                                  | Seats                                                                             | Chair           |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | --------------- |
+| **Full**  | Only an item whose risk class is **money** (money, units, ledger, stock, billing), **db** (schema, migrations, backfills), **tenancy** or **signin** (sign-in, auth, roles, sessions) | all 5                                                                             | Fable 5.2 @high |
+| **Quick** | Medium design questions, a PR read with a design question in it                                                                                                                       | Architect, Bug skeptic, User advocate                                             | Opus @high      |
+| **Lens**  | Routine PR read against an existing ruling, sequencing, a LOW fix                                                                                                                     | no subagents: the SA itself answers the 5 seat questions in section 3 in one pass | the SA          |
 
 Every evaluation runs at least **Lens**. Escalate a tier when any seat question has no
-confident answer. Every agent gets an explicit `model` and effort; none inherits the session's.
+confident answer, but an item outside the four risk classes never goes above **Quick**: it gets a
+one-page spec in the builder session instead. Every agent gets an explicit `model` and effort;
+none inherits the session's.
+
+### Risk class, the start gate and `/architect-panel <id>`
+
+The lead marks each risky item in its ranked list (`<home>/ranked.json`, `~/.routeflow` by default)
+as `{"id": "<id>", "risk": "money|db|tenancy|signin", "decision": "<path to decision.md>"}`.
+`.claude/hooks/start-gate.mjs` warns (warn mode) or refuses (enforce mode) a `role: builder` start
+on an item with a risk class and no `decision` path, or a path whose file does not exist, with
+"run /architect-panel <id>". Run the panel **ahead of the lane**: rule the next 3 risky items in
+the ranked list while builders build, so no lane waits for a ruling.
+
+### Time and run caps (one round, no exceptions)
+
+- **Full: target 90 minutes wall-clock, hard cap 4 hours.** Budget: pack 10, options 15, blind
+  scoring 15 (parallel), cross-exam 10, red team 10, chair 10, record and tests 20. Quick: 30
+  minutes. At the cap the chair rules on what it has; it never extends.
+- **One cross-examination round.** Never a second.
+- **At most one run plus one amendment per item.** The amendment must cite a failing test (file,
+  name, wrong value) that the first ruling got wrong; "new thinking" is not a reason. A third
+  request goes to the lead, who either accepts the ruling or splits the item. Count runs per item in
+  `PANEL-LOG.md` (section 7) before you start.
 
 Owner exception on record: Fable is used here as **chair only** (owner ask 2026-11-19, this skill
 only); every other role follows model-routing (Opus judges, Sonnet builds, Haiku mechanics).
@@ -58,7 +82,10 @@ only); every other role follows model-routing (Opus judges, Sonnet builds, Haiku
    The chair picks bundled fixes: only open bugs in the **same files**, only if they do not grow the
    diff past one PR. Then it applies the owner test (section 6).
 7. **Decision record** (`<run>/decision.md`, shape in `references/decision-record.md`). The SA
-   copies the verdict line into its ruling and the record path into the SA file.
+   copies the verdict line into its ruling and the record path into the SA file. The chair fills
+   the **Failing tests** and **Builder brief** lines: the builder's brief IS that test list plus the
+   stub, and the builder does not re-design. The lead then sets the item's `decision` path in
+   `ranked.json` so the start gate lets the builder start.
 
 Spend: Full ≈ 1 pack + 5 seats + 1 cross round + chair. Use Quick when Full is not justified.
 Stop rule: if seats disagree after the cross round with no veto, the chair still rules; it
@@ -125,8 +152,9 @@ line there, the detail in the lead's private folder.
 
 ## 7. Learning loop
 
-Append one line per run to `<evidence dir>/PANEL-LOG.md`: date, tier, decision, the winner's score,
-vetoes, owner boxes and true cost. 30 days after a decision ships, add an OUTCOME line: was the
+Append one line per run to `<evidence dir>/PANEL-LOG.md`: date, item id, run kind (`run` or
+`amendment`), tier, decision, the winner's score, vetoes, owner boxes, wall-clock minutes and true
+cost. A third line for one item breaks the run cap (section 1). 30 days after a decision ships, add an OUTCOME line: was the
 veto right, did the user advocate's worry show up as support tickets or bugs, and was the diff
 size right? A seat whose concerns prove wrong three times gets its weight reviewed (owner yes).
 

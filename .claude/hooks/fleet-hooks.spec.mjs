@@ -467,6 +467,76 @@ test("start-gate: an old seats.json says so", () => {
   assert.match(hookOut(out).additionalContext, /seats\.json is 3 h old: recount before trusting/);
 });
 
+// ---- start-gate: a builder on a risky ranked item (money, db, tenancy, signin) needs a panel decision record.
+const panelSeats = (home) => jf(home, "seats.json", { machine: "pc", caps: { pc: 4 }, seats: [] });
+
+test("start-gate: risky item without a decision record is refused in enforce, warned in warn", () => {
+  for (const risk of ["money", "db", "tenancy", "signin", "Database", "sign-in"]) {
+    const c = mk({ modes: { "start-gate": "enforce" } });
+    panelSeats(c.home);
+    jf(c.home, "ranked.json", { items: [{ id: "bk-12", risk }] });
+    const out = hookOut(gate.run(session({ prompt: "role: builder\nbuild bk-12" }), c));
+    assert.equal(out.permissionDecision, "deny", risk);
+    assert.match(
+      out.permissionDecisionReason,
+      /bk-12 has risk class \S+ and no architect-panel decision record: run \/architect-panel bk-12/,
+    );
+    assert.match(out.permissionDecisionReason, /risky items build only from a panel decision/);
+  }
+  const w = mk();
+  panelSeats(w.home);
+  jf(w.home, "ranked.json", { items: [{ id: "bk-12", risk: "money", decision: "" }] });
+  const warn = hookOut(gate.run(agent({ subagent_type: "builder", prompt: "bk-12" }), w));
+  assert.equal(warn.permissionDecision, undefined);
+  assert.match(warn.additionalContext, /^WARN-ONLY.*run \/architect-panel bk-12/s);
+});
+
+test("start-gate: a decision path to an existing file clears it; a missing file does not", () => {
+  const c = mk({ modes: { "start-gate": "enforce" } });
+  panelSeats(c.home);
+  const abs = join(c.home, "panel", "decision.md");
+  mkdirSync(dirname(abs), { recursive: true });
+  writeFileSync(abs, "# decision");
+  const start = session({ prompt: "role: builder\nbuild bk-12" });
+  jf(c.home, "ranked.json", { items: [{ id: "bk-12", risk: "money", decision: abs }] });
+  assert.equal(gate.run(start, c), "", "absolute path that exists");
+  jf(c.home, "ranked.json", {
+    items: [{ id: "bk-12", risk: "db", decision: "panel/decision.md" }],
+  });
+  assert.equal(gate.run(start, c), "", "path relative to home that exists");
+  jf(c.home, "ranked.json", { items: [{ id: "bk-12", risk: "db", decision: "panel/nope.md" }] });
+  const gone = hookOut(gate.run(start, c));
+  assert.equal(gone.permissionDecision, "deny");
+  assert.match(
+    gone.permissionDecisionReason,
+    /bk-12 decision record panel\/nope\.md not found: run \/architect-panel bk-12/,
+  );
+});
+
+test("start-gate: no risk class, other risk words, reviewers, role-less and non-lead starts are never panel-refused", () => {
+  const c = mk({ modes: { "start-gate": "enforce" } });
+  panelSeats(c.home);
+  jf(c.home, "ranked.json", {
+    items: ["bk-1", { id: "bk-2" }, { id: "bk-3", risk: "ui" }, { id: "bk-4", risk: "money" }],
+  });
+  for (const id of ["bk-1", "bk-2", "bk-3"])
+    assert.equal(gate.run(session({ prompt: `role: builder\nbuild ${id}` }), c), "", id);
+  assert.equal(gate.run(session({ prompt: "role: reviewer\nreview bk-4" }), c), "");
+  const roleless = hookOut(gate.run(session({ name: "bk-4", prompt: "build it" }), c));
+  assert.equal(roleless.permissionDecision, undefined);
+  assert.match(roleless.additionalContext, /^start-gate: names bk-4 but has no/);
+  const builder4 = session({ prompt: "role: builder\nbuild bk-4" });
+  assert.equal(gate.run(builder4, { ...c, env: { RF_LANE: "bk-1" } }), "", "non-lead");
+});
+
+test("start-gate: seat cap and missing panel record are both named in one refusal", () => {
+  const c = mk({ modes: { "start-gate": "enforce" } });
+  fullSeats(c.home);
+  jf(c.home, "ranked.json", { items: [{ id: "bk-12", risk: "tenancy" }] });
+  const out = hookOut(gate.run(session({ prompt: "role: builder\nbuild bk-12" }), c));
+  assert.match(out.permissionDecisionReason, /cap is 4; bk-12 has risk class tenancy/);
+});
+
 test("start-gate: machine from host/target, local/this, hosts map, caps key; unknown gets a note", () => {
   const c = mk({ modes: { "start-gate": "enforce" } });
   jf(c.home, "seats.json", {
