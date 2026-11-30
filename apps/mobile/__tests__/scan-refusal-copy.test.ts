@@ -3,6 +3,7 @@ import { join } from "path";
 import {
   SCAN_PLAN_LIMIT_MOBILE_BODY,
   SCAN_PLAN_LIMIT_TITLE,
+  SCAN_REFUSAL_COPY,
   SCAN_UNREADABLE_COPY,
   scanFailureMessage,
 } from "../lib/scan-refusal-copy";
@@ -34,12 +35,35 @@ describe("scanFailureMessage (mobile bill scan)", () => {
     );
   });
 
-  it("anything else keeps today's behaviour: the server's message, else the photo fallback", () => {
+  // R-525 M1/L2/L3: mobile reads the same shared table as web.
+  it.each([
+    [http(403, { code: "READ_ONLY", message: "raw" }), "read-only"],
+    [http(403, { code: "PLAN_GATE_UNAVAILABLE", message: "raw" }), "unavailable"],
+    [http(403, { code: "PERMISSION_DENIED", message: "raw" }), "not-allowed"],
+    [http(403, { message: "raw" }), "refused"],
+    [
+      http(403, { code: "PLAN_GATE", message: "raw", upgrade: { planKey: null, addonSku: null } }),
+      "plan-denied",
+    ],
+  ] as const)("%j is the shared table's mobile line for %s", (err, kind) => {
+    expect(scanFailureMessage(err)).toBe(SCAN_REFUSAL_COPY[kind].mobile);
+    expect(scanFailureMessage(err)).not.toMatch(/raw|clearer photo/);
+  });
+
+  it("AI_PARSE_FAILED (422) is the shared unreadable copy, not the server's text (R-525 L3)", () => {
+    expect(scanFailureMessage(http(422, { code: "AI_PARSE_FAILED", message: "raw" }))).toBe(
+      SCAN_UNREADABLE_COPY,
+    );
+  });
+
+  it("anything else keeps the server's message, and the fallback is the shared sentence (R-525 L3)", () => {
     expect(scanFailureMessage(http(500, { message: "Scan service busy" }))).toBe(
       "Scan service busy",
     );
     expect(scanFailureMessage(new Error("Network Error"))).toBe("Network Error");
-    expect(scanFailureMessage(undefined)).toBe("Could not read invoice. Try a clearer photo.");
+    expect(scanFailureMessage(undefined)).toBe(SCAN_UNREADABLE_COPY);
+    const lib = readFileSync(join(__dirname, "..", "lib", "scan-refusal-copy.ts"), "utf8");
+    expect(lib).not.toMatch(/Could not read invoice/);
   });
 });
 
