@@ -132,12 +132,37 @@ test("light-check and tool-tests never install packages", () => {
 });
 
 test("the four PR checks cancel superseded runs, keyed on the PR number (minutes once private)", () => {
-  for (const f of ["light-check.yml", "pr-form.yml", "secrets-scan.yml", "tool-tests.yml"]) {
+  // light-check and tool-tests also run on the master push, keyed on the commit there so one merge
+  // never cancels another merge's run (ci.yml rule 3, 2026-11-30).
+  const key = {
+    "light-check.yml": "github\\.event\\.pull_request\\.number \\|\\| github\\.sha",
+    "pr-form.yml": "github\\.event\\.pull_request\\.number",
+    "secrets-scan.yml": "github\\.event\\.pull_request\\.number",
+    "tool-tests.yml": "github\\.event\\.pull_request\\.number \\|\\| github\\.sha",
+  };
+  for (const [f, k] of Object.entries(key)) {
     const text = workflows.find((w) => w.file === f).text;
     assert.match(
       text,
-      /^concurrency:\n {2}group: [\w-]+-\$\{\{ github\.event\.pull_request\.number \}\}\n {2}cancel-in-progress: true$/m,
+      new RegExp(
+        `^concurrency:\\n {2}group: [\\w-]+-\\$\\{\\{ ${k} \\}\\}\\n {2}cancel-in-progress: true$`,
+        "m",
+      ),
       `${f}: concurrency`,
+    );
+  }
+});
+
+test("light-check, tool-tests and ci.yml run on every master push, unfiltered (rule 3, master-green)", () => {
+  for (const f of ["light-check.yml", "tool-tests.yml", "ci.yml"]) {
+    const text = workflows.find((w) => w.file === f).text;
+    const push = /^ {2}push:\n((?: {4}.*\n|\s*#.*\n)*)/m.exec(text);
+    assert.ok(push, `${f}: no push trigger`);
+    assert.match(push[1], /^ {4}branches: \[master\]$/m, `${f}: push to master`);
+    assert.doesNotMatch(
+      push[1],
+      /paths(-ignore)?:/,
+      `${f}: the master push must not be path-filtered`,
     );
   }
 });
