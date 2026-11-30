@@ -22,9 +22,9 @@ import { statusFromPayments } from "./invoice-status";
 import { CONFIRMED_PAYMENT, sumConfirmed } from "./payment-predicates";
 import { assertDraftHasNoExcess, standaloneAllocationTotals } from "./standalone-payment-totals";
 
-/** #2293: round a nullable money field; `null` (clear) and `undefined` (leave as is) pass through. */
 const logger = new Logger("StandalonePaymentWriter");
 
+/** #2293: round a nullable money field; `null` (clear) and `undefined` (leave as is) pass through. */
 export const roundMoneyOrNull = (v: number | null | undefined) => (v == null ? v : roundMoney(v));
 
 /**
