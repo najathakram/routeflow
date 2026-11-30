@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Self-test for scripts/ci-lanes.mjs (SA-1250, PR-1): the lane table, the parity rule, the exclusion list
- * derived from the db/smtp jest configs, and the parity job beside today's single Verify.
+ * Self-test for scripts/ci-lanes.mjs (SA-1250, PR-1 + PR-2): the lane table, the parity rule, the exclusion list,
+ * the ci.yml lanes matrix and its final Verify job (pinned to LANES), and the parity job.
  * Pure: no jest, no network (the parity input is injected).
  */
 import { spawnSync } from "node:child_process";
@@ -9,7 +9,19 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { LANES, NOT_IN_VERIFY, parityCheck } from "./ci-lanes.mjs";
+import {
+  LANES,
+  NOT_IN_VERIFY,
+  OUT_OF_VERIFY_LANES,
+  TURBO_TEST,
+  expectedMatrix,
+  matrixCheck,
+  matrixFromWorkflow,
+  mergeCampaignReports,
+  outOfVerifyCoverage,
+  parityCheck,
+  repoTruthCoverage,
+} from "./ci-lanes.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(import.meta.url);
@@ -110,11 +122,63 @@ check(
   excludedCount,
   tracked.filter((f) => /\.(db|smtp)\.spec\.ts$/.test(f)).length,
 );
-// Moves only with the db/smtp spec set: update it in the same PR that adds or removes one of those specs.
+// ND3 (C1): coverage, not a count. Every out-of-Verify spec is run by exactly one out-of-Verify lane and no
+// lane matches nothing, so a dropped spec still goes red but adding one needs no edit here. (It replaced
+// a count pin that every PR adding a .db.spec had to bump, and that made those PRs conflict.)
+const apiTracked = spawnSync("git", ["ls-files", "apps/api"], {
+  cwd: ROOT,
+  encoding: "utf8",
+  maxBuffer: 1 << 26,
+})
+  .stdout.split(/\r?\n/)
+  .filter(Boolean);
+const cov = outOfVerifyCoverage(apiTracked);
+check("ND3 every tracked db/smtp spec is in exactly one out-of-Verify lane", cov.problems, []);
 check(
-  "ND3 count pin: 586 spec files are outside Verify by the db/smtp configs",
-  excludedCount,
-  586,
+  "ND3a a NEW db spec under src is covered with no edit to this file",
+  outOfVerifyCoverage([...apiTracked, "apps/api/src/zz-new/brand-new.db.spec.ts"]).ok,
+  true,
+);
+const strayDb = outOfVerifyCoverage([...apiTracked, "apps/api/test/stray.db.spec.ts"]);
+check(
+  "ND3b a db spec no lane runs (outside the jest root) is red",
+  [strayDb.ok, has(strayDb, "in NO out-of-Verify lane: apps/api/test/stray.db.spec.ts")],
+  [false, true],
+);
+const dbTwoLanes = outOfVerifyCoverage(apiTracked, [
+  ...OUT_OF_VERIFY_LANES,
+  { id: "db-copy", root: "apps/api/src/", regex: /\.db\.spec\.ts$/, ci: null },
+]);
+check(
+  "ND3c a db spec two lanes run is red",
+  [dbTwoLanes.ok, has(dbTwoLanes, "in 2 out-of-Verify lanes (db, db-copy)")],
+  [false, true],
+);
+const ghostLane = outOfVerifyCoverage(apiTracked, [
+  ...OUT_OF_VERIFY_LANES,
+  { id: "ghost", root: "apps/api/src/", regex: /\.ghost\.spec\.ts$/, ci: null },
+]);
+check(
+  "ND3d a lane whose pattern matches no file is red",
+  [ghostLane.ok, has(ghostLane, "lane ghost matches no file")],
+  [false, true],
+);
+check(
+  "ND3e the lanes are the db and smtp configs' own regexes (derived, not typed)",
+  OUT_OF_VERIFY_LANES.map((l) => [l.id, l.regex.source]),
+  [
+    ["db", cfgRegex("jest.db.config.js")],
+    ["smtp", cfgRegex("jest.smtp.config.js")],
+  ],
+);
+const dbLane = OUT_OF_VERIFY_LANES.find((l) => l.id === "db");
+const dbWorkflow = readFileSync(path.join(ROOT, dbLane.ci.workflow), "utf8")
+  .split(/\r?\n/)
+  .filter((l) => !/^\s*#/.test(l));
+check(
+  "ND3f the db lane is a real CI step: its workflow runs its command",
+  dbWorkflow.some((l) => l.trim() === `run: ${dbLane.ci.run}`),
+  true,
 );
 
 // -- ci.yml wiring: a parity job BESIDE today's single Verify, nothing else moved ------------------
@@ -130,15 +194,196 @@ check(
   [/npm ci/.test(job("parity")), /ci-lanes\.mjs --parity/.test(job("parity"))],
   [true, true],
 );
+// PR-2 (2026-11-30): the final `Verify` job is the desk's gate. It needs the lanes, runs even when one
+// failed (always()), and is green only on a lanes result of exactly "success".
+const verifyJob = job("verify");
 check(
-  "WI2 today's single Verify job is untouched (still named Verify, still runs npm run verify)",
-  [/^\s{4}name: Verify\s*$/m.test(job("verify")), /npm run verify/.test(job("verify"))],
+  "WI2 the final job is `verify:` named exactly Verify, needs lanes, always(), red unless success",
+  [
+    /^\s{4}name: Verify\s*$/m.test(verifyJob),
+    /^\s{4}needs: lanes\s*$/m.test(verifyJob),
+    /always\(\) && \(/.test(verifyJob),
+    /LANES_RESULT: \$\{\{ needs\.lanes\.result \}\}/.test(verifyJob),
+    /if \[ "\$LANES_RESULT" != "success" \]; then/.test(verifyJob) && /exit 1/.test(verifyJob),
+    /npm (ci|run verify)/.test(verifyJob),
+  ],
+  [true, true, true, true, true, false],
+);
+check(
+  "WI2b exactly one job is named Verify (a renamed or duplicated gate is red)",
+  ciCode.filter((l) => /^\s{4}name: Verify\s*$/.test(l)).length,
+  1,
+);
+check(
+  "WI3 the PR trigger keeps its paths-ignore; the master push has none (rule 3)",
+  [
+    ciCode.filter((l) => /^\s+paths-ignore:/.test(l)).length,
+    /^ {2}push:\n {4}branches: \[master\]$/m.test(ciCode.join("\n")),
+  ],
+  [1, true],
+);
+
+// -- the lanes matrix (PR-2) ---------------------------------------------------------------------------
+const lanesJob = job("lanes");
+check("MX1 the real ci.yml matrix lists exactly LANES (all three lists)", matrixCheck(ci), []);
+check(
+  "MX2 the matrix reads as self-hosted [full], push = masterPush rows, PR = every row in order",
+  matrixFromWorkflow(ci),
+  expectedMatrix(),
+);
+check("MX3 master push runs the cross-cutting lanes only", expectedMatrix().push, [
+  "chain",
+  "api-repo-truth",
+  "mobile+packages",
+]);
+const dropped = ci.replace(`"api-unit-2/3",`, "");
+check(
+  "MX4 probe: a lane dropped from the PR list is red and named",
+  [dropped !== ci, matrixCheck(dropped).join("|").includes("(pr)")],
   [true, true],
 );
 check(
-  "WI3 PR-1 changes no trigger: paths-ignore is still there",
-  ciCode.filter((l) => /^\s+paths-ignore:/.test(l)).length,
+  "MX5 probe: a matrix line that cannot be read is red, never a silent pass",
+  matrixCheck(ci.replace(/^ {8}lane: /m, "        lanes: ")).length,
   1,
+);
+check(
+  "MX6 fail-fast: false (one round names every failing lane)",
+  /^\s{6}fail-fast: false\s*$/m.test(lanesJob),
+  true,
+);
+check(
+  "MX7 chain/full run npm run verify (chain with RF_VERIFY_LANE=static); the rest run ci-lanes --run",
+  [
+    /bash scripts\/ci-budget\.sh \d+m 60 npm run verify/.test(lanesJob),
+    /bash scripts\/ci-budget\.sh \d+m 60 node scripts\/ci-lanes\.mjs --run "\$LANE"/.test(lanesJob),
+    /RF_VERIFY_LANE: \$\{\{ matrix\.lane == 'chain' && 'static' \|\| '' \}\}/.test(lanesJob),
+  ],
+  [true, true, true],
+);
+check(
+  "MX8 prettier --check on changed files runs in the chain lane (row 3)",
+  /if: matrix\.lane == 'chain'[^\n]*\n(?:.*\n){0,12}.*npx prettier --check --ignore-unknown/.test(
+    lanesJob,
+  ),
+  true,
+);
+check(
+  "MX9 the jest transform cache is api lanes only, on apps/api/.jest-cache (row 15)",
+  [
+    /if: startsWith\(matrix\.lane, 'api-'\)\n\s+uses: actions\/cache@[0-9a-f]{40} # v[\d.]+/.test(
+      lanesJob,
+    ),
+    /path: apps\/api\/\.jest-cache/.test(lanesJob),
+  ],
+  [true, true],
+);
+check(
+  "MX10 every test lane fetches the base ref before its run (train-precheck reads origin/master, #4628)",
+  /- name: Fetch base ref \(test lanes\)\n\s+if: matrix\.lane != 'chain'\n(?:.*\n){0,3}.*git fetch [^\n]*refs\/remotes\/origin\/\$\{BASE_REF\}[\s\S]*- name: Verify lane/.test(
+    lanesJob,
+  ),
+  true,
+);
+// -- campaign reports: the final Verify merges the jest lanes' reports and runs report coverage (R-442) ---------
+const rep = (head, n, extra = {}) => ({
+  numTotalTests: n,
+  numPassedTests: n,
+  numFailedTests: 0,
+  generatedAt: `2026-11-30T08:0${n}:00.000Z`,
+  gitHead: head,
+  partial: true,
+  partialPatterns: ["--shard"],
+  testResults: [{ name: `s${n}`, assertionResults: [] }],
+  ...extra,
+});
+const apiWriters = LANES.filter((l) => l.campaign?.includes("api")).map((l) => l.id);
+check("MC0 api's campaign report has four writers: three shards and the scripts lane", apiWriters, [
+  "api-unit-1/3",
+  "api-unit-2/3",
+  "api-unit-3/3",
+  "api-scripts",
+]);
+const allApi = Object.fromEntries(
+  apiWriters.map((id, i) => [id, { "api.json": rep("abc", i + 1) }]),
+);
+const whole = mergeCampaignReports({
+  ...allApi,
+  web: { "web.json": rep("abc", 7, { partial: false }) },
+});
+check(
+  "MC1 every api writer uploaded: one whole api.json (union of suites, oldest generatedAt), web.json as-is",
+  [
+    whole.problems,
+    whole.files["api.json"].partial,
+    whole.files["api.json"].testResults.length,
+    whole.files["api.json"].numTotalTests,
+    whole.files["api.json"].generatedAt,
+    whole.files["web.json"].generatedAt,
+  ],
+  [[], false, 4, 10, "2026-11-30T08:01:00.000Z", "2026-11-30T08:07:00.000Z"],
+);
+const noShard = { ...allApi };
+delete noShard["api-unit-2/3"];
+const lostShard = mergeCampaignReports(noShard);
+check(
+  "MC2 probe: a missing api writer is a problem naming it, and no api.json is written",
+  [lostShard.problems.join("|").includes("api-unit-2/3"), "api.json" in lostShard.files],
+  [true, false],
+);
+check(
+  "MC3 a one-writer report keeps its own partial flag (never laundered)",
+  mergeCampaignReports({ web: { "web.json": rep("abc", 7) } }).files["web.json"].partial,
+  true,
+);
+check(
+  "MC4 an unknown lane, a report its lane does not list, and lanes on different commits are problems",
+  [
+    mergeCampaignReports({ nope: {} }).problems.length,
+    mergeCampaignReports({ web: { "api.json": rep("abc", 1) } }).problems.length > 0,
+    mergeCampaignReports({ ...allApi, "api-scripts": { "api.json": rep("zzz", 4) } })
+      .problems.join("|")
+      .includes("different commits"),
+  ],
+  [1, true, true],
+);
+const verifyText = job("verify");
+check(
+  "MX11 jest lanes upload their reports; the final Verify merges them and runs full campaign-check",
+  [
+    /- name: Upload campaign reports \(jest lanes\)\n\s+if: matrix\.lane != 'chain' && matrix\.lane != 'full' && github\.event_name != 'push'/.test(
+      lanesJob,
+    ),
+    /name: campaign-\$\{\{ strategy\.job-index \}\}/.test(lanesJob),
+    /uses: actions\/download-artifact@[0-9a-f]{40} # v[\d.]+\n\s+with:\n\s+pattern: campaign-\*/.test(
+      verifyText,
+    ),
+    /node scripts\/ci-lanes\.mjs --merge-campaign "\$RUNNER_TEMP\/campaign" && node scripts\/campaign-check\.mjs/.test(
+      verifyText,
+    ),
+    /RF_VERIFY_LANE/.test(verifyText),
+  ],
+  [true, true, true, true, false],
+);
+check(
+  "RT1 turbo lanes run test:repo-truth as well as test (web/mobile/scanning cross-workspace specs)",
+  TURBO_TEST.slice(0, 4),
+  ["turbo", "run", "test", "test:repo-truth"],
+);
+check(
+  "RT2 every workspace with test:repo-truth today is run by a lane",
+  repoTruthCoverage([
+    "@routeflow/api",
+    "@routeflow/web",
+    "@routeflow/mobile",
+    "@routeflow/scanning",
+  ]),
+  [],
+);
+check(
+  "RT3 probe: without test:repo-truth in the turbo task list, web's specs have no lane (named)",
+  repoTruthCoverage(["@routeflow/web"], LANES, ["turbo", "run", "test"]),
+  ["workspace @routeflow/web has a test:repo-truth script that no lane runs"],
 );
 check(
   "WI4 parity carries the same drafts-and-dependabot skip as Verify",

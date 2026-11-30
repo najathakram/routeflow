@@ -51,7 +51,11 @@ describe("SA-1215 set 4 migration folder (PO charges)", () => {
     expect(enumValues("PurchaseOrderChargeKind")).toEqual(["ESTIMATE", "ACTUAL"]);
     expect(enumValues("PurchaseOrderChargeBasis")).toEqual(["VALUE", "QUANTITY"]);
     expect([...PURCHASE_ORDER_CHARGE_KIND_VALUES]).toEqual(enumValues("PurchaseOrderChargeKind"));
-    expect([...PURCHASE_ORDER_CHARGE_BASIS_VALUES]).toEqual(enumValues("PurchaseOrderChargeBasis"));
+    // MANUAL is added by W-1483 P2 (20261129000100_landed_cost_enums), after this folder: the mirror is this enum plus that value
+    expect([...PURCHASE_ORDER_CHARGE_BASIS_VALUES]).toEqual([
+      ...enumValues("PurchaseOrderChargeBasis"),
+      "MANUAL",
+    ]);
   });
 
   it("creates the charge with money at DECIMAL(10,2), tenantId NOT NULL, and no stock link or posted-movement column", () => {

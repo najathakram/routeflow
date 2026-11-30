@@ -357,7 +357,8 @@ check("enforced: a git failure exits 2", (await run([], { git: boom, mode: "enfo
       /node scripts\/pr-size\.mjs --base "origin\/\$\{BASE_REF\}" --message-ref "\$\{HEAD_SHA\}" --github/.test(
         ci,
       ),
-      /name: PR size \(dark\)\s+if: github\.event_name == 'pull_request'\s+continue-on-error: true/.test(
+      // ci.yml's lanes matrix (2026-11-30) runs it once, in the chain lane
+      /name: PR size \(dark\)\s+if: github\.event_name == 'pull_request'(?: && matrix\.lane == 'chain')?\s+continue-on-error: true/.test(
         ci,
       ),
     ],

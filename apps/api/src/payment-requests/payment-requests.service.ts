@@ -624,7 +624,8 @@ export class PaymentRequestsService {
         } as any,
         {
           source: "STAFF_ALLOCATION",
-          assertAllocationsWithinBalance: true,
+          // W-1471 A2: never derived from source: this staff-approved buyer cash was allocated outside the locks.
+          allocationCheck: "WITHIN_BALANCE",
           refDedupe,
           inTx: async (tx, paid) => {
             // Every key defined: Prisma drops an undefined where key and would widen the write.
@@ -965,7 +966,7 @@ export class PaymentRequestsService {
         } as any,
         {
           source: "STRIPE_SETTLE",
-          assertAllocationsWithinBalance: true,
+          allocationCheck: "WITHIN_BALANCE",
           capturedExternally: capture,
           onDisplaced: (invoiceId, ids) => displacedBy.push({ invoiceId, displaced: ids }),
         },
