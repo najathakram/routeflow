@@ -18,6 +18,7 @@ import {
   matrixCheck,
   matrixFromWorkflow,
   mergeCampaignReports,
+  outOfVerifyCiProblems,
   outOfVerifyCoverage,
   parityCheck,
   repoTruthCoverage,
@@ -179,6 +180,38 @@ check(
   "ND3f the db lane is a real CI step: its workflow runs its command",
   dbWorkflow.some((l) => l.trim() === `run: ${dbLane.ci.run}`),
   true,
+);
+// W-1561: the smtp lane had `ci: null`, so its spec counted as covered (ND3) yet never ran in CI. Every
+// out-of-Verify lane now runs in a workflow that runs its command, or says why not (`noCi`).
+check(
+  "ND3g every out-of-Verify lane runs in CI (its workflow runs its command) or names why not",
+  outOfVerifyCiProblems(),
+  [],
+);
+const wf = (text) => () => text;
+check(
+  "ND3h probes: ci null with no reason, a blank reason, a workflow without the command, a missing workflow, are red",
+  [
+    outOfVerifyCiProblems([{ id: "x", ci: null }]),
+    outOfVerifyCiProblems([{ id: "x", ci: null, noCi: "  " }]),
+    outOfVerifyCiProblems([
+      { id: "x", ci: null, noCi: "needs a GPU; runs on the lab box nightly" },
+    ]),
+    outOfVerifyCiProblems(
+      [{ id: "x", ci: { workflow: "w.yml", run: "npm run t" } }],
+      wf("      - run: npm run other\n      # run: npm run t\n"),
+    ),
+    outOfVerifyCiProblems([{ id: "x", ci: { workflow: "w.yml", run: "npm run t" } }], () => {
+      throw new Error("ENOENT");
+    }),
+  ],
+  [
+    ["lane x has ci: null and no noCi reason"],
+    ["lane x has ci: null and no noCi reason"],
+    [],
+    ['lane x: w.yml does not run "npm run t"'],
+    ["lane x: workflow w.yml not found"],
+  ],
 );
 
 // -- ci.yml wiring: a parity job BESIDE today's single Verify, nothing else moved ------------------
@@ -418,6 +451,47 @@ check(
     timeoutFacts(verifyLane.replace(/^ {8}timeout-minutes:.*\n/m, "")),
   ],
   [false, false, [null, 2, false, false]],
+);
+// -- W-1570 follow-up (R-501): the chain's api type-check heap follows the runner's free memory -------
+// check-types-ratchet.mjs adds its own --max-old-space-size after NODE_OPTIONS, so NODE_OPTIONS cannot
+// lower it; CHECK_TYPES_HEAP_MB can (turbo.json passes it). scripts/ci/type-check-heap.mjs prints
+// MemAvailable - 2048, capped at 12288: unchanged on the 16 GB runner, a named OOM on a smaller one.
+// The chain runs no jest (verify-turbo's static plan; verify-turbo.self-test pins it), and the step's
+// JEST_MAX_WORKERS "2" covers every lane anyway.
+/** [heap set in a chain-only block, before the first budget call, JEST_MAX_WORKERS "2" on the step]. */
+const heapFacts = (step) => {
+  const lines = step.split("\n");
+  const set = lines.findIndex((l) =>
+    /^ {12}CHECK_TYPES_HEAP_MB=\$\(node scripts\/ci\/type-check-heap\.mjs\)$/.test(l),
+  );
+  const exp = lines.findIndex((l) => /^ {12}export CHECK_TYPES_HEAP_MB$/.test(l));
+  const open = lines.findIndex((l) => /^ {10}if \[ "\$LANE" = chain \]; then$/.test(l));
+  const close = lines.findIndex((l, i) => i > open && /^ {10}fi$/.test(l));
+  const budget = lines.findIndex((l) => /bash scripts\/ci-budget\.sh /.test(l));
+  return [
+    open >= 0 && open < set && set < exp && exp < close,
+    set >= 0 && budget > set,
+    /^ {10}JEST_MAX_WORKERS: "2"$/m.test(step),
+  ];
+};
+check(
+  "MX14 the chain lane sets the api type-check heap from the runner (chain only, before verify); jest workers stay 2",
+  heapFacts(verifyLane),
+  [true, true, true],
+);
+check(
+  "MX14b probes: the heap line removed, set after the verify call, the jest cap removed, are red",
+  [
+    heapFacts(verifyLane.replace(/^ {12}CHECK_TYPES_HEAP_MB=.*\n/m, ""))[0],
+    heapFacts(
+      verifyLane.replace(
+        /^( {12}CHECK_TYPES_HEAP_MB=.*\n)((?:.*\n)*?)( {12}bash scripts\/ci-budget\.sh 56m 60 npm run verify\n)/m,
+        "$2$3$1",
+      ),
+    )[1],
+    heapFacts(verifyLane.replace(/^ {10}JEST_MAX_WORKERS:.*\n/m, ""))[2],
+  ],
+  [false, false, false],
 );
 check(
   "RT1 turbo lanes run test:repo-truth as well as test (web/mobile/scanning cross-workspace specs)",

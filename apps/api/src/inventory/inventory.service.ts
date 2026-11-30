@@ -1748,7 +1748,11 @@ export class InventoryService {
         createdAt: { gte: po.createdAt },
       },
       orderBy: [{ effectiveAt: "desc" }, { createdAt: "desc" }, { id: "desc" }],
+      // W-1477 S2a: who received it (the user the receive stamped on each movement).
+      include: { performedBy: { select: { id: true, username: true } } },
     });
+    const receivedBy = (m: (typeof movements)[number]) =>
+      m.performedBy ? { id: m.performedBy.id, username: m.performedBy.username } : null;
     // A receipt is this PO's when it carries the PO's supplier. A supplier-only edit of a received
     // PO changes the header but leaves the receipts on the OLD supplier, so for a product whose net
     // posted quantity (own-supplier receipts + corrections) does not match what the line says was
@@ -1794,6 +1798,7 @@ export class InventoryService {
           quantity: Number(m.quantity),
           unitCost: m.unitCost == null ? null : Number(m.unitCost),
           at: m.createdAt.toISOString(),
+          receivedBy: receivedBy(m),
         });
       } else if (poReversalOf(m) != null) {
         // Free text is not trusted on its own (B608): a correction shows only when it points at one
@@ -1808,6 +1813,7 @@ export class InventoryService {
           quantity: Number(m.quantity),
           unitCost: m.unitCost == null ? null : Number(m.unitCost),
           at: m.createdAt.toISOString(),
+          receivedBy: receivedBy(m),
           reversesId,
         });
       }

@@ -1,6 +1,7 @@
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
 import type {
+  PurchaseOrderReceipt,
   PurchaseOrderStatus,
   StockPositionItem,
   StockPositionResponse,
@@ -52,6 +53,8 @@ export interface PurchaseOrder {
   cancelledAt?: string | null;
   /** The linked supplier bill, if any (the API's detail read includes it); a VOID one no longer blocks Cancel. */
   vendorBill?: { id: string; billNumber: string; status: string } | null;
+  /** Detail response only (GET /purchase-orders/:id): the receipts history, newest first (W-1477 S2a). */
+  receipts?: PurchaseOrderReceipt[];
 }
 
 export interface ReceivePODto {

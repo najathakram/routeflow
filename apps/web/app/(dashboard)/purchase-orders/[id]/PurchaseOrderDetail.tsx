@@ -322,6 +322,7 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
                   <th className="px-3 py-2 text-left font-medium">Entry</th>
                   <th className="px-3 py-2 text-right font-medium">Qty (pcs)</th>
                   <th className="px-3 py-2 text-right font-medium">Unit cost</th>
+                  <th className="px-3 py-2 text-left font-medium">By</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-surface-border">
@@ -338,6 +339,7 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
                         ? "—"
                         : `$${r.unitCost.toFixed(boxedProductIds.has(r.productId) ? 4 : 2)}`}
                     </td>
+                    <td className="px-3 py-2 text-navy/70">{r.receivedBy?.username ?? "—"}</td>
                   </tr>
                 ))}
               </tbody>
