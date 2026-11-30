@@ -57,11 +57,13 @@ export function parseChain(text) {
 /** The chain as one `&&` string, the shape the old package.json line had. */
 export const chainAsText = (steps) => steps.map((s) => s.cmd).join(" && ");
 
+// Docs-only: under docs/, local-assets/, .claude/code-map|lessons|handoffs/, or a ROOT-level *.md. A .md anywhere
+// else (a skill's SKILL.md, a hook's notes) can be read by a tool, so it is code for this purpose.
 const DOCS_RE = [
   /^docs\//,
-  /\.md$/i,
   /^local-assets\//,
   /^\.claude\/(code-map|lessons|handoffs)\//,
+  /^[^/]+\.md$/i,
 ];
 const LEDGER_RE = [/^\.claude\/campaign\//];
 const matchesAny = (res, f) => res.some((re) => re.test(f));
@@ -135,6 +137,9 @@ export function formatTable(results) {
   out.push(`  ${"TOTAL".padEnd(w)}  ${fmt(total).padStart(7)}`);
   const slow = [...ran].sort((a, b) => b.ms - a.ms).slice(0, 5);
   if (slow.length) out.push(`  slowest: ${slow.map((r) => `${r.id} ${fmt(r.ms)}`).join(", ")}`);
+  out.push(
+    "  (not in this table: the package.json bookends around this runner; verify-turbo prints its own total and heavy-slot wait/held)",
+  );
   return out.join("\n");
 }
 
@@ -187,4 +192,89 @@ export function readEffectiveVerify(rootOrUrl) {
   const root = rootOrUrl instanceof URL ? fileURLToPath(rootOrUrl) : rootOrUrl;
   const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
   return effectiveVerify(root, typeof pkg.scripts?.verify === "string" ? pkg.scripts.verify : "");
+}
+
+// ---- path gates follow imports (infra-l1 M2) ----------------------------------------------------------------
+
+const IMPORT_RES = [
+  /\b(?:import|export)\b[^"'`;]*?\bfrom\s*["'](\.{1,2}\/[^"']+)["']/g,
+  /\bimport\s*\(\s*["'](\.{1,2}\/[^"']+)["']\s*\)/g,
+  /\bimport\s*["'](\.{1,2}\/[^"']+)["']/g,
+  /\brequire\s*\(\s*["'](\.{1,2}\/[^"']+)["']\s*\)/g,
+];
+
+/** Pure. Relative import / export-from / dynamic import / require specifiers in a module's text. */
+export function relativeSpecifiers(text) {
+  const out = new Set();
+  for (const re of IMPORT_RES) for (const m of String(text).matchAll(re)) out.add(m[1]);
+  return [...out];
+}
+
+/** The script file a step's command runs (`node [--test] <file>`), repo-relative; null when there is none. */
+export function stepScript(cmd) {
+  const m = /^node\s+(?:--test\s+)?([^\s"']+\.(?:mjs|cjs|js))(?:\s|$)/.exec(cmd.trim());
+  return m ? m[1] : null;
+}
+
+const posix = (p) => p.split("\\").join("/");
+const dirOf = (p) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
+function joinRel(dir, spec) {
+  const parts = dir ? dir.split("/") : [];
+  for (const seg of spec.split("/")) {
+    if (seg === "" || seg === ".") continue;
+    if (seg === "..") {
+      if (!parts.length) return null; // escapes the repo
+      parts.pop();
+    } else parts.push(seg);
+  }
+  return parts.join("/");
+}
+
+/**
+ * Repo-relative files `file` reaches through relative static imports (itself included), cycle-safe, depth-capped.
+ * `fs` = { read(relPath) -> text (throws when missing), exists(relPath) -> bool }. Returns null when `file` itself
+ * cannot be read (the caller then runs the step always); an import that resolves to no file is skipped.
+ */
+export function importClosure(file, fs, maxDepth = 8) {
+  const root = posix(file);
+  const seen = new Set();
+  let frontier = [root];
+  for (let depth = 0; frontier.length && depth <= maxDepth; depth++) {
+    const next = [];
+    for (const f of frontier) {
+      if (seen.has(f)) continue;
+      let text;
+      try {
+        text = fs.read(f);
+      } catch {
+        if (f === root) return null;
+        continue;
+      }
+      seen.add(f);
+      for (const spec of relativeSpecifiers(text)) {
+        const base = joinRel(dirOf(f), spec);
+        if (base === null) continue;
+        const hit = [base, `${base}.mjs`, `${base}.js`, `${base}.cjs`, `${base}/index.mjs`].find(
+          (c) => fs.exists(c),
+        );
+        if (hit && !seen.has(hit)) next.push(hit);
+      }
+    }
+    frontier = next;
+  }
+  return [...seen];
+}
+
+/**
+ * Widen every path-gated self-test: `scripts/lib/` as a floor plus every file its script reaches by import.
+ * A gated step whose script cannot be named or read loses its gate (always runs). Returns new step objects.
+ */
+export function widenPaths(steps, fs) {
+  return steps.map((s) => {
+    if (!s.tags.has("selftest") || s.paths.length === 0) return s;
+    const script = stepScript(s.cmd);
+    const closure = script ? importClosure(script, fs) : null;
+    if (!closure) return { ...s, paths: [] };
+    return { ...s, paths: [...new Set([...s.paths, "scripts/lib/", ...closure])] };
+  });
 }

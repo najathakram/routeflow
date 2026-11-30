@@ -3,7 +3,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -11,12 +12,21 @@ import {
   classifyChange,
   effectiveVerify,
   formatTable,
+  importClosure,
   parseChain,
   readEffectiveVerify,
   runChain,
   selectSteps,
+  stepScript,
+  widenPaths,
 } from "./verify-chain.mjs";
-import { diffFiles, linkRefusal, linkedNodeModules } from "../verify-chain.mjs";
+import {
+  REQUIRED_IDS,
+  chainProblem,
+  diffFiles,
+  linkRefusal,
+  linkedNodeModules,
+} from "../verify-chain.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const realChain = () => parseChain(readFileSync(join(ROOT, "scripts", "verify-chain.txt"), "utf8"));
@@ -58,7 +68,96 @@ test("required steps are pinned by name, not by a count (item 3)", () => {
     "verify-chain-test",
   ])
     assert.ok(have.has(id), `required step ${id} is missing from scripts/verify-chain.txt`);
-  for (const s of chain.filter((x) => x.tags.has("required"))) assert.ok(have.has(s.id));
+  assert.equal(REQUIRED_IDS.length, 61, "every step of the old 65-step line except the 4 bookends");
+  assert.equal(chainProblem(chain), null);
+});
+
+const cli = (...args) =>
+  spawnSync(process.execPath, [join(ROOT, "scripts", "verify-chain.mjs"), ...args], {
+    encoding: "utf8",
+    cwd: ROOT,
+  });
+const tmpChain = (text) => {
+  const dir = mkdtempSync(join(tmpdir(), "vchain-"));
+  const f = join(dir, "chain.txt");
+  writeFileSync(f, text);
+  return f;
+};
+
+test("M1: an empty chain file exits 1, even under --list", () => {
+  const r = cli("--list", "--chain", tmpChain("# only comments\n"));
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /has no steps/);
+});
+
+test("M1: a chain file missing one old step exits 1 and names it", () => {
+  const text = readFileSync(join(ROOT, "scripts", "verify-chain.txt"), "utf8")
+    .split("\n")
+    .filter((l) => !l.startsWith("lane-idle-self-test |"))
+    .join("\n");
+  const r = cli("--list", "--chain", tmpChain(text));
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /missing from the chain file: lane-idle-self-test$/m);
+  assert.equal(cli("--list").status, 0);
+});
+
+test("L2: --files is refused without --list", () => {
+  const r = cli("--files", "apps/x.ts");
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /--files is accepted only with --list/);
+});
+
+test("M2: a gated step runs when only a file its script imports changed; scripts/lib/ is a floor", () => {
+  const files = {
+    "scripts/t.self-test.mjs": 'import { a } from "./lib/x.mjs";\n',
+    "scripts/lib/x.mjs": 'export { b } from "../../tools/deep/y.mjs";\nexport const a = 1;\n',
+    "tools/deep/y.mjs": 'import "./lib/x.mjs";\nexport const b = 2;\n', // a cycle-free leaf with a dead import
+  };
+  const fs = {
+    read: (p) => {
+      if (!(p in files)) throw new Error("ENOENT");
+      return files[p];
+    },
+    exists: (p) => p in files,
+  };
+  const [step, lost] = widenPaths(
+    parseChain(
+      "t | selftest | scripts/t.self-test.mjs | node scripts/t.self-test.mjs\n" +
+        "gone | selftest | scripts/gone.mjs | node scripts/gone.self-test.mjs\n",
+    ),
+    fs,
+  );
+  assert.ok(step.paths.includes("scripts/lib/x.mjs") && step.paths.includes("tools/deep/y.mjs"));
+  assert.ok(step.paths.includes("scripts/lib/"));
+  assert.deepEqual(ids(selectSteps([step], { files: ["tools/deep/y.mjs"], env: {} })), ["t"]);
+  assert.deepEqual(ids(selectSteps([step], { files: ["scripts/lib/other.mjs"], env: {} })), ["t"]);
+  assert.deepEqual(ids(selectSteps([step], { files: ["apps/web/a.tsx"], env: {} })), []);
+  assert.deepEqual(lost.paths, [], "an unreadable script loses its gate and always runs");
+  assert.deepEqual(ids(selectSteps([lost], { files: ["apps/web/a.tsx"], env: {} })), ["gone"]);
+});
+
+test("M2: importClosure is cycle-safe and stepScript reads `node [--test] <file>` only", () => {
+  const fs = {
+    read: (p) =>
+      ({ "a.mjs": 'import "./b.mjs";', "b.mjs": 'import "./a.mjs";' })[p] ??
+      (() => {
+        throw new Error("x");
+      })(),
+    exists: (p) => p === "a.mjs" || p === "b.mjs",
+  };
+  assert.deepEqual(importClosure("a.mjs", fs).sort(), ["a.mjs", "b.mjs"]);
+  assert.equal(importClosure("missing.mjs", fs), null);
+  assert.equal(stepScript("node --test scripts/a.test.mjs"), "scripts/a.test.mjs");
+  assert.equal(stepScript("npm run plane:doctor -- --offline"), null);
+});
+
+test("M3: a change to only .claude/skills/plane/SKILL.md is code and runs the plane steps", () => {
+  assert.equal(classifyChange([".claude/skills/plane/SKILL.md"]), "code");
+  assert.equal(classifyChange(["README.md", "docs/x.md", ".claude/lessons/LESSONS.md"]), "docs");
+  assert.equal(classifyChange(["apps/web/README.md"]), "code");
+  const r = cli("--list", "--files", ".claude/skills/plane/SKILL.md");
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /^RUN  plane-sync-self-test$/m);
 });
 
 test("package.json keeps the bookends app specs pin; the expanded chain has every old step in a valid order", () => {

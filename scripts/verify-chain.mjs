@@ -5,7 +5,8 @@
 //
 //   node scripts/verify-chain.mjs              run the chain
 //   node scripts/verify-chain.mjs --list       print what WOULD run and why, run nothing
-//   node scripts/verify-chain.mjs --list --files a,b   pretend the diff is these files
+//   node scripts/verify-chain.mjs --list --files a,b   pretend the diff is these files (only with --list)
+//   --chain <file>                              read another chain file (test seam)
 //
 // CI / FULL_VERIFY=1 / RF_VERIFY_ALL=1, master and an uncomputable diff run every step. See the chain file header.
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
@@ -13,7 +14,14 @@ import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { changedFilesSince, currentBranch } from "./lib/verify-scope.mjs";
-import { classifyChange, parseChain, runChain, runsAll, selectSteps } from "./lib/verify-chain.mjs";
+import {
+  classifyChange,
+  parseChain,
+  runChain,
+  runsAll,
+  selectSteps,
+  widenPaths,
+} from "./lib/verify-chain.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const CHAIN_FILE = join(ROOT, "scripts", "verify-chain.txt");
@@ -52,12 +60,113 @@ export function diffFiles(root, { branch = currentBranch(root), files } = {}) {
   return files === undefined ? changedFilesSince(root) : files;
 }
 
+/**
+ * Every step id that came from the old 65-step package.json line (the four bookends excepted). The chain file may
+ * add steps; it may never lose one of these, and an empty or cut-short file must fail, not pass.
+ */
+export const REQUIRED_IDS = Object.freeze([
+  "check-git-hooks",
+  "validate-lock-edges",
+  "validate-lessons",
+  "validate-code-map",
+  "scan-signatures-self-test",
+  "scan-signatures",
+  "plan-check-all",
+  "verify-turbo-self-test",
+  "ci-lanes-self-test",
+  "ci-budget-self-test",
+  "bugs-self-test",
+  "registry-root-self-test",
+  "registry-clone-self-test",
+  "registry-land-self-test",
+  "registry-write-self-test",
+  "google-signin-check-self-test",
+  "plane-sync-self-test",
+  "plane-intake-self-test",
+  "plane-triage-self-test",
+  "plane-apply-self-test",
+  "plane-docs-self-test",
+  "plane-learning-self-test",
+  "plane-doctor-self-test",
+  "plane-bridge-self-test",
+  "plane-golden-self-test",
+  "validate-lessons-digest-self-test",
+  "validate-code-map-stamp-self-test",
+  "render-self-test",
+  "from-git-self-test",
+  "plane-release-sync-self-test",
+  "lead-status-self-test",
+  "fix-revert-probe-self-test",
+  "skills-drift-self-test",
+  "test-tamper-check-self-test",
+  "factory-eval-self-test",
+  "pr-size-self-test",
+  "site-speed-run-self-test",
+  "review-tier-self-test",
+  "review-delta-self-test",
+  "review-test-edits-test",
+  "plan-self-test",
+  "plane-doctor-offline",
+  "stop-gate5-spec",
+  "stop-gate4-spec",
+  "stop-gate6-spec",
+  "check-git-hooks-self-test",
+  "size-ratchet-gate-self-test",
+  "no-fable-routing-self-test",
+  "fact-check-self-test",
+  "entitlement-sweep-self-test",
+  "fact-check-spec",
+  "agent-log-spec",
+  "landing-telemetry-self-test",
+  "factory-scoreboard-self-test",
+  "train-facts-self-test",
+  "lead-relay-self-test",
+  "merged-prs-self-test",
+  "lane-idle-self-test",
+  "link-node-modules-self-test",
+  "verify-gate-self-test",
+  "launch-once-self-test",
+]);
+
+/** Pure. null when the chain is whole; otherwise the refusal message. */
+export function chainProblem(steps, required = REQUIRED_IDS) {
+  if (steps.length === 0) return "verify-chain: refused. The chain file has no steps.";
+  const have = new Set(steps.map((s) => s.id));
+  const missing = required.filter((id) => !have.has(id));
+  return missing.length
+    ? `verify-chain: refused. Required step(s) missing from the chain file: ${missing.join(", ")}`
+    : null;
+}
+
+const fsForImports = {
+  read: (rel) => readFileSync(join(ROOT, rel), "utf8"),
+  exists: (rel) => existsSync(join(ROOT, rel)),
+};
+
 function main() {
   const args = process.argv.slice(2);
   const list = args.includes("--list");
   const fi = args.indexOf("--files");
+  if (fi !== -1 && !list) {
+    console.error("verify-chain: --files is accepted only with --list.");
+    process.exit(1);
+  }
+  const ci = args.indexOf("--chain"); // test seam: another chain file
+  const chainFile = ci !== -1 ? args[ci + 1] : CHAIN_FILE;
+  let steps;
+  try {
+    steps = readChain(chainFile);
+  } catch (e) {
+    console.error(`verify-chain: refused. ${e.message}`);
+    process.exit(1);
+  }
+  const problem = chainProblem(steps);
+  if (problem) {
+    console.error(problem);
+    process.exit(1);
+  }
+  steps = widenPaths(steps, fsForImports);
   const files = fi !== -1 ? (args[fi + 1] ?? "").split(",").filter(Boolean) : diffFiles(ROOT);
-  const steps = readChain();
   if (!list && !process.env.CI) {
     const refusal = linkRefusal(linkedNodeModules(ROOT));
     if (refusal) {

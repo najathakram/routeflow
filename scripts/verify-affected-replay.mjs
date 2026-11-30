@@ -100,12 +100,17 @@ export function replay({ n = 100, turbo = "npx turbo", run = sh, log = console.l
     `replay: ${s.checked} merged PRs checked (${s.full} full, ${s.scoped} scoped), ${s.misses} with a miss, ` +
       `${s.errors} not computable. Both sides use today's workspace graph and turbo.json.`,
   );
+  // Only scoped decisions can miss anything: this is the real sample size.
+  log(`scoped sample: ${s.scoped}`);
   return { rows, summary: s };
 }
+
+/** Pure. 2 = a miss, 1 = the replay proves nothing (errors, or no scoped decision to test), 0 = clean. */
+export const replayExitCode = (s) => (s.misses > 0 ? 2 : s.errors > 0 || s.scoped === 0 ? 1 : 0);
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const a = process.argv.slice(2);
   const val = (k, d) => (a.includes(k) ? a[a.indexOf(k) + 1] : d);
   const { summary } = replay({ n: Number(val("--n", "100")), turbo: val("--turbo", "npx turbo") });
-  process.exit(summary.misses > 0 ? 2 : 0);
+  process.exit(replayExitCode(summary));
 }

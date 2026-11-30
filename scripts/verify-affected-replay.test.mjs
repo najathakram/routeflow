@@ -58,3 +58,11 @@ test("summarize counts full and scoped decisions", () => {
     { checked: 2, errors: 1, full: 1, scoped: 1, misses: 1 },
   );
 });
+
+test("replayExitCode: a miss is 2; errors or an empty scoped sample is 1; only a clean scoped sample is 0", async () => {
+  const { replayExitCode } = await import("./verify-affected-replay.mjs");
+  assert.equal(replayExitCode({ misses: 1, errors: 0, scoped: 5 }), 2);
+  assert.equal(replayExitCode({ misses: 0, errors: 1, scoped: 5 }), 1);
+  assert.equal(replayExitCode({ misses: 0, errors: 0, scoped: 0 }), 1);
+  assert.equal(replayExitCode({ misses: 0, errors: 0, scoped: 5 }), 0);
+});

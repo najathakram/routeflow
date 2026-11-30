@@ -12,6 +12,9 @@
 #   env:K=V     environment for this step
 #   required    pinned BY NAME in scripts/lib/verify-chain.test.mjs; dropping it fails the test
 # paths: ";"-separated repo paths (one ending in "/" matches the folder).
+# The runner also adds scripts/lib/ and every file the step's script reaches by relative import; a gated step whose
+# script it cannot find always runs. The runner refuses (exit 1) when a step of the old 65-step line is missing
+# (REQUIRED_IDS in scripts/verify-chain.mjs) or the file has no steps.
 # CI, FULL_VERIFY=1, RF_VERIFY_ALL=1, master and an uncomputable diff run every step.
 check-git-hooks | static,required |  | node scripts/check-git-hooks.mjs
 campaign-ledger-early | static,local-only,env:RF_VERIFY_MODE=fast,required |  | node scripts/campaign-check.mjs
@@ -30,20 +33,20 @@ registry-clone-self-test | selftest | scripts/registry-clone.self-test.mjs;scrip
 registry-land-self-test | selftest | scripts/registry-land.self-test.mjs;scripts/registry-land.mjs;scripts/lib/ | node scripts/registry-land.self-test.mjs
 registry-write-self-test | selftest | scripts/registry-write.self-test.mjs;scripts/registry-write.mjs;scripts/lib/ | node scripts/registry-write.self-test.mjs
 google-signin-check-self-test | selftest | scripts/lib/google-signin-check.self-test.mjs;scripts/lib/google-signin-check.mjs;scripts/lib/;package.json;scripts/verify-chain.txt;scripts/lib/verify-chain.mjs | node scripts/lib/google-signin-check.self-test.mjs
-plane-sync-self-test | selftest | scripts/campaign/plane-sync.self-test.mjs;scripts/campaign/plane-sync.mjs;scripts/campaign/ | node scripts/campaign/plane-sync.self-test.mjs
-plane-intake-self-test | selftest | scripts/campaign/plane-intake.self-test.mjs;scripts/campaign/plane-intake.mjs;scripts/campaign/ | node scripts/campaign/plane-intake.self-test.mjs
-plane-triage-self-test | selftest | scripts/campaign/plane-triage.self-test.mjs;scripts/campaign/plane-triage.mjs;scripts/campaign/ | node scripts/campaign/plane-triage.self-test.mjs
-plane-apply-self-test | selftest | scripts/campaign/plane-apply.self-test.mjs;scripts/campaign/plane-apply.mjs;scripts/campaign/ | node scripts/campaign/plane-apply.self-test.mjs
-plane-docs-self-test | selftest | scripts/campaign/plane-docs.self-test.mjs;scripts/campaign/plane-docs.mjs;scripts/campaign/;package.json;scripts/verify-chain.txt;scripts/lib/verify-chain.mjs | node scripts/campaign/plane-docs.self-test.mjs
-plane-learning-self-test | selftest | scripts/campaign/plane-learning.self-test.mjs;scripts/campaign/plane-learning.mjs;scripts/campaign/ | node scripts/campaign/plane-learning.self-test.mjs
-plane-doctor-self-test | selftest | scripts/campaign/plane-doctor.self-test.mjs;scripts/campaign/plane-doctor.mjs;scripts/campaign/;package.json;scripts/verify-chain.txt;scripts/lib/verify-chain.mjs | node scripts/campaign/plane-doctor.self-test.mjs
-plane-bridge-self-test | selftest | scripts/campaign/plane-bridge.self-test.mjs;scripts/campaign/plane-bridge.mjs;scripts/campaign/ | node scripts/campaign/plane-bridge.self-test.mjs
-plane-golden-self-test | selftest | scripts/campaign/plane-golden.self-test.mjs;scripts/campaign/plane-golden.mjs;scripts/campaign/ | node scripts/campaign/plane-golden.self-test.mjs
+plane-sync-self-test | selftest | scripts/campaign/plane-sync.self-test.mjs;scripts/campaign/plane-sync.mjs;scripts/campaign/;.claude/skills/plane/ | node scripts/campaign/plane-sync.self-test.mjs
+plane-intake-self-test | selftest | scripts/campaign/plane-intake.self-test.mjs;scripts/campaign/plane-intake.mjs;scripts/campaign/;.claude/skills/plane/ | node scripts/campaign/plane-intake.self-test.mjs
+plane-triage-self-test | selftest | scripts/campaign/plane-triage.self-test.mjs;scripts/campaign/plane-triage.mjs;scripts/campaign/;.claude/skills/plane/ | node scripts/campaign/plane-triage.self-test.mjs
+plane-apply-self-test | selftest | scripts/campaign/plane-apply.self-test.mjs;scripts/campaign/plane-apply.mjs;scripts/campaign/;.claude/skills/plane/ | node scripts/campaign/plane-apply.self-test.mjs
+plane-docs-self-test | selftest | scripts/campaign/plane-docs.self-test.mjs;scripts/campaign/plane-docs.mjs;scripts/campaign/;package.json;scripts/verify-chain.txt;scripts/lib/verify-chain.mjs;.claude/skills/plane/ | node scripts/campaign/plane-docs.self-test.mjs
+plane-learning-self-test | selftest | scripts/campaign/plane-learning.self-test.mjs;scripts/campaign/plane-learning.mjs;scripts/campaign/;.claude/skills/plane/ | node scripts/campaign/plane-learning.self-test.mjs
+plane-doctor-self-test | selftest | scripts/campaign/plane-doctor.self-test.mjs;scripts/campaign/plane-doctor.mjs;scripts/campaign/;package.json;scripts/verify-chain.txt;scripts/lib/verify-chain.mjs;.claude/skills/plane/ | node scripts/campaign/plane-doctor.self-test.mjs
+plane-bridge-self-test | selftest | scripts/campaign/plane-bridge.self-test.mjs;scripts/campaign/plane-bridge.mjs;scripts/campaign/;.claude/skills/plane/ | node scripts/campaign/plane-bridge.self-test.mjs
+plane-golden-self-test | selftest | scripts/campaign/plane-golden.self-test.mjs;scripts/campaign/plane-golden.mjs;scripts/campaign/;.claude/skills/plane/ | node scripts/campaign/plane-golden.self-test.mjs
 validate-lessons-digest-self-test | selftest | scripts/validate-lessons.digest.self-test.mjs;scripts/validate-lessons.digest.mjs;scripts/lib/;scripts/validate-lessons.mjs | node scripts/validate-lessons.digest.self-test.mjs
 validate-code-map-stamp-self-test | selftest |  | node scripts/validate-code-map.stamp.self-test.mjs
 render-self-test | selftest | scripts/roadmap/render.self-test.mjs;scripts/roadmap/render.mjs;scripts/roadmap/;package.json;scripts/verify-chain.txt;scripts/lib/verify-chain.mjs | node scripts/roadmap/render.self-test.mjs
 from-git-self-test | selftest | scripts/roadmap/from-git.self-test.mjs;scripts/roadmap/from-git.mjs;scripts/roadmap/;package.json;scripts/verify-chain.txt;scripts/lib/verify-chain.mjs | node scripts/roadmap/from-git.self-test.mjs
-plane-release-sync-self-test | selftest | scripts/work/plane-release-sync.self-test.mjs;scripts/work/plane-release-sync.mjs;scripts/work/;package.json;scripts/verify-chain.txt;scripts/lib/verify-chain.mjs | node scripts/work/plane-release-sync.self-test.mjs
+plane-release-sync-self-test | selftest | scripts/work/plane-release-sync.self-test.mjs;scripts/work/plane-release-sync.mjs;scripts/work/;package.json;scripts/verify-chain.txt;scripts/lib/verify-chain.mjs;.claude/skills/plane/ | node scripts/work/plane-release-sync.self-test.mjs
 lead-status-self-test | selftest | scripts/lead-status.self-test.mjs;scripts/lead-status.mjs | node scripts/lead-status.self-test.mjs
 fix-revert-probe-self-test | selftest | scripts/fix-revert-probe.self-test.mjs;scripts/fix-revert-probe.mjs | node scripts/fix-revert-probe.self-test.mjs
 skills-drift-self-test | selftest | scripts/skills-drift.self-test.mjs;scripts/skills-drift.mjs;.claude/skills/ | node scripts/skills-drift.self-test.mjs

@@ -431,7 +431,11 @@ export function jestWorkerBudget({ cpus, concurrency, freeMemBytes, sharers = 2 
   return Math.min(byCpu, memoryWorkerCap({ freeMemBytes, concurrency, sharers }));
 }
 
-/** Free memory the host must keep after this run's jest workers start (infra-l1: never under 6 GB free). */
+/**
+ * Free memory the host should keep after this run's jest workers start (infra-l1: 6 GB). The cap below is an
+ * ESTIMATE, not a guarantee: it assumes 1 GB per jest worker and ignores the API type check and anything else
+ * the host starts later.
+ */
 export const MEM_FLOOR_BYTES = 6 * 1024 ** 3;
 /** Planning estimate of one jest worker's resident memory. */
 export const WORKER_MEM_BYTES = 1024 ** 3;
@@ -595,6 +599,7 @@ export function finishRun({ fast, status, log = console.log }) {
 }
 
 export async function main() {
+  const mainStarted = Date.now();
   const refusal = laneRefusal(process.env.RF_VERIFY_LANE || "", process.env);
   if (refusal) {
     console.error(refusal);
@@ -750,7 +755,10 @@ export async function main() {
   // The whole turbo step is ONE heavy-slot hold (scripts/lib/heavy-slot.mjs): one verify at a time
   // per host, FIFO, fail closed when the wait cap passes. Calls run strictly in order, awaited.
   const ran = [];
+  const slotAsked = Date.now();
+  let slotGot = null;
   const status = await withHeavySlot({ label: "verify" }, async () => {
+    slotGot = Date.now();
     let since = Date.now();
     const planned = await executePlan(
       plan.calls,
@@ -785,6 +793,13 @@ export async function main() {
     console.log(
       "verify-turbo: no pass token written (nothing was planned, or a call did not finish green).",
     );
+  // infra-l1: the chain runner's timing table does not cover this step, so it prints its own.
+  const s = (ms) => `${Math.round(ms / 1000)}s`;
+  const end = Date.now();
+  console.log(
+    `verify-turbo: total ${s(end - mainStarted)}` +
+      (slotGot ? ` (heavy-slot wait ${s(slotGot - slotAsked)}, held ${s(end - slotGot)})` : ""),
+  );
   // Last line of a fast run: a related-tests-only pass is not a merge-ready claim.
   process.exit(finishRun({ fast: runMode.fast, status }));
 }
