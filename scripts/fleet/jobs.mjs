@@ -1,16 +1,18 @@
 #!/usr/bin/env node
 // One scheduler entry runs everything: reads jobs.json, runs what is due, never overlaps a job with itself,
-// writes a heartbeat and a per-job last-result file under ~/.routeflow/fleet/.
-// usage: jobs.mjs [run] | status | list      (run is what the scheduler calls)
-import { spawn } from "node:child_process";
+// writes jobs/<id>.json per job and scheduler-heartbeat.json under ~/.routeflow/fleet/ (Ops page reads `at`).
+// usage: jobs.mjs [run] | status | list      (run is what the scheduler's launcher calls)
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { HERE, fleetDir } from "./lib.mjs";
 
-const REPO_ROOT = path.resolve(HERE, "..", "..");
+export const REPO_ROOT = path.resolve(HERE, "..", "..");
+export const RUN_HARD_STOP_MS = 270_000;
 const jobFile = (dir, id) => path.join(dir, "jobs", `${id}.json`);
 const runFile = (dir, id) => path.join(dir, "jobs", `${id}.running`);
+export const heartbeatFile = (dir) => path.join(dir, "scheduler-heartbeat.json");
 const readJson = (f) => {
   try {
     return JSON.parse(fs.readFileSync(f, "utf8"));
@@ -53,10 +55,6 @@ export async function runDue({
   platform = process.platform,
 }) {
   fs.mkdirSync(path.join(dir, "jobs"), { recursive: true });
-  fs.writeFileSync(
-    path.join(dir, "heartbeat.json"),
-    JSON.stringify({ at: new Date(now()).toISOString() }),
-  );
   const ran = [];
   await Promise.all(
     forMachine(jobs, platform).map(async (job) => {
@@ -72,12 +70,14 @@ export async function runDue({
       } catch (e) {
         r = { code: 1, out: String(e.message), timedOut: false };
       }
+      const finished = new Date(now()).toISOString();
       fs.writeFileSync(
         jobFile(dir, job.id),
         JSON.stringify({
           id: job.id,
+          at: finished,
           startedAt: new Date(startedAt).toISOString(),
-          finishedAt: new Date(now()).toISOString(),
+          finishedAt: finished,
           exitCode: r.code,
           ok: r.code === 0 && !r.timedOut,
           timedOut: r.timedOut,
@@ -91,7 +91,10 @@ export async function runDue({
   return ran;
 }
 
-/** One line per job and one overall light: RED when a job is late by more than 2x its interval. */
+/**
+ * One line per job and one overall light. RED: the scheduler heartbeat is missing, late (> 10 min) or not ok;
+ * a job late by more than 2x its interval; or a failed job marked redOnFail. AMBER: other failures, never run.
+ */
 export function status({
   jobs,
   dir = fleetDir(),
@@ -101,12 +104,12 @@ export function status({
   const lines = [];
   let red = false;
   let amber = false;
-  const hb = readJson(path.join(dir, "heartbeat.json"));
+  const hb = readJson(heartbeatFile(dir));
   const hbAge = hb ? (now() - Date.parse(hb.at)) / 60_000 : null;
-  const hbLate = hbAge === null || hbAge > 10;
-  if (hbLate) red = true;
+  const hbBad = hbAge === null || hbAge > 10 || hb.ok === false;
+  if (hbBad) red = true;
   lines.push(
-    `scheduler heartbeat: ${hbAge === null ? "NEVER" : hbAge.toFixed(0) + " min ago"}${hbLate ? " LATE" : ""}`,
+    `scheduler heartbeat: ${hbAge === null ? "NEVER" : hbAge.toFixed(0) + " min ago"}${hbAge > 10 ? " LATE" : ""}${hb && hb.ok === false ? ` NOT OK (${hb.reason ?? hb.overall})` : ""}${hb?.checkout ? ` checkout ${hb.checkout} @ ${String(hb.head).slice(0, 10)}` : ""}`,
   );
   for (const job of forMachine(jobs, platform)) {
     const last = readJson(jobFile(dir, job.id));
@@ -118,8 +121,11 @@ export function status({
     const age = (now() - Date.parse(last.finishedAt)) / 60_000;
     const late = age > 2 * job.everyMinutes;
     if (late) red = true;
-    if (!last.ok) amber = true;
-    const mark = late ? "LATE " : last.ok ? "ok   " : "FAIL ";
+    if (!last.ok) {
+      if (job.redOnFail) red = true;
+      else amber = true;
+    }
+    const mark = late ? "LATE " : last.ok ? "ok   " : job.redOnFail ? "RED  " : "FAIL ";
     lines.push(
       `${job.id.padEnd(18)} ${mark} age ${age.toFixed(0)} min (every ${job.everyMinutes}) ${last.tail}`,
     );
@@ -128,6 +134,27 @@ export function status({
   lines.push(`overall: ${light}`);
   return { lines, light };
 }
+
+/** After a run: the heartbeat the Ops page and status() read. */
+export function writeHeartbeat({ dir, jobs, now = () => Date.now(), platform, checkout, head }) {
+  const hb = { at: new Date(now()).toISOString(), ok: true, overall: "?", checkout, head };
+  // Write a fresh heartbeat first so status() judges the jobs, not this run's own previous heartbeat.
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(heartbeatFile(dir), JSON.stringify(hb));
+  const s = status({ jobs, dir, now, platform });
+  hb.overall = s.light;
+  hb.ok = s.light !== "RED";
+  fs.writeFileSync(heartbeatFile(dir), JSON.stringify(hb));
+  return hb;
+}
+
+const gitHead = (cwd) => {
+  try {
+    return execFileSync("git", ["-C", cwd, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  } catch {
+    return "unknown";
+  }
+};
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const cmd = process.argv[2] ?? "run";
@@ -139,10 +166,18 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   } else if (cmd === "list") {
     console.log(
       forMachine(jobs)
-        .map((j) => `${j.id} every ${j.everyMinutes} min`)
+        .map((j) => `${j.id} every ${j.everyMinutes} min${j.redOnFail ? " (red on fail)" : ""}`)
         .join("\n"),
     );
   } else {
-    console.log(`ran: ${(await runDue({ jobs })).join(", ") || "nothing due"}`);
+    setTimeout(() => process.exit(3), RUN_HARD_STOP_MS).unref(); // whole-run hard stop
+    const ran = await runDue({ jobs });
+    const hb = writeHeartbeat({
+      dir: fleetDir(),
+      jobs,
+      checkout: REPO_ROOT,
+      head: gitHead(REPO_ROOT),
+    });
+    console.log(`ran: ${ran.join(", ") || "nothing due"}; overall ${hb.overall}`);
   }
 }

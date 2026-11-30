@@ -5,7 +5,7 @@
 // the whole fleet is one admin login; with it false the rules would bind nobody. The owner can untick it in
 // Settings > Branches in an emergency.
 // GitHub does not ENFORCE protection on a private repo on the Free plan; this says so plainly.
-// usage: protect-master.mjs [--apply]
+// usage: protect-master.mjs [--apply] | --remove [--apply]   (--remove DELETEs the protection)
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -28,6 +28,17 @@ export function main(
   { gh = ghRun, config = loadConfig(), log = console, tmpDir = os.tmpdir() } = {},
 ) {
   const apply = argv.includes("--apply");
+  if (argv.includes("--remove")) {
+    const del = ["api", "-X", "DELETE", `repos/${config.repo}/branches/master/protection`];
+    log.log(`gh ${del.join(" ")}`);
+    if (!apply) {
+      log.log("dry run: pass --apply to remove the protection");
+      return 0;
+    }
+    gh(del);
+    log.log("protection removed");
+    return 0;
+  }
   const repo = ghJson(gh, ["repo", "view", config.repo, "--json", "visibility"]).visibility;
   const body = payload(config);
   log.log(`repo ${config.repo} is ${repo}`);

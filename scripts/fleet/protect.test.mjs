@@ -38,3 +38,16 @@ test("payload: no force push, no deletion, admins bound, checks only from requir
     contexts: ["light-check", "pr-form"],
   });
 });
+test("--remove: dry run prints the exact DELETE and calls nothing; --apply sends it", () => {
+  const f = fake("PUBLIC");
+  protect(["--remove"], { gh: f.gh, config: loadConfig(), log: f.log });
+  assert.deepEqual(f.calls, []);
+  assert.match(
+    f.out.join("\n"),
+    /gh api -X DELETE repos\/najathakram\/routeflow\/branches\/master\/protection/,
+  );
+  protect(["--remove", "--apply"], { gh: f.gh, config: loadConfig(), log: f.log });
+  assert.deepEqual(f.calls, [
+    "api -X DELETE repos/najathakram/routeflow/branches/master/protection",
+  ]);
+});

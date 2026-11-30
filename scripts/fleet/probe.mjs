@@ -2,26 +2,45 @@
 // Small read-only probes for the job runner. One line out, exit 0 = ok, 1 = red.
 // usage: probe.mjs watchdog --lock <file> [--repo owner/name] | disk --path <p> --min-gb <n>
 //        | queue --dir <d> --max-min <n> | ops --url <u> | canary
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { ghRun } from "./lib.mjs";
+import { fleetDir, ghRun, loadConfig } from "./lib.mjs";
 
-const res = (ok, line) => ({ ok, line });
-const pidAlive = (pid) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
+const res = (ok, line, extra = {}) => ({ ok, line, ...extra });
+
+/** Is `pid` really the visibility watchdog? Same approach as scripts/visibility-watchdog.mjs identify(). */
+export function identify(pid, { platform = process.platform, spawn = spawnSync } = {}) {
+  const opts = { encoding: "utf8", timeout: 20_000, killSignal: "SIGKILL" };
+  if (platform === "win32") {
+    const r = spawn(
+      "powershell",
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        `(Get-CimInstance Win32_Process -Filter "ProcessId=${Number(pid)}").CommandLine`,
+      ],
+      opts,
+    );
+    if (r.error || r.status !== 0) return "unknown";
+    const cmd = (r.stdout || "").trim();
+    if (!cmd) return "gone";
+    return /visibility-watchdog/.test(cmd) ? "watchdog" : "other";
   }
-};
+  const r = spawn("ps", ["-o", "command=", "-p", String(pid)], opts);
+  if (r.error) return "unknown";
+  if (r.status !== 0) return "gone";
+  return /visibility-watchdog/.test(r.stdout || "") ? "watchdog" : "other";
+}
 
 export function watchdogProbe({
   lock,
   repo = "najathakram/routeflow",
   now = () => Date.now(),
-  alive = pidAlive,
+  who = identify,
   readFile = (f) => fs.readFileSync(f, "utf8"),
   gh = ghRun,
 }) {
@@ -35,37 +54,69 @@ export function watchdogProbe({
   try {
     vis = JSON.parse(gh(["repo", "view", repo, "--json", "visibility"])).visibility;
   } catch {
-    // offline: leave unknown
+    // offline: unknown, which is RED below
   }
+  if (vis !== "PUBLIC" && vis !== "PRIVATE") return res(false, `repo visibility unknown (${vis})`);
   if (!l)
     return vis === "PUBLIC"
       ? res(false, "repo PUBLIC and no watchdog lock")
-      : res(true, `no watchdog needed (${vis})`);
+      : res(true, "no watchdog needed (PRIVATE)");
   const left = (Date.parse(l.deadline) - now()) / 3_600_000;
-  if (left > 0)
-    return alive(l.pid)
-      ? res(true, `watchdog pid ${l.pid} alive, ${left.toFixed(1)} h to deadline`)
-      : res(false, `watchdog pid ${l.pid} DEAD with ${left.toFixed(1)} h to deadline`);
+  if (left > 0) {
+    const id = who(l.pid);
+    return id === "watchdog"
+      ? res(true, `watchdog pid ${l.pid} alive, ${left.toFixed(1)} h to deadline (repo ${vis})`)
+      : res(
+          false,
+          `watchdog pid ${l.pid} is ${id.toUpperCase()} with ${left.toFixed(1)} h to deadline`,
+        );
+  }
   return vis === "PUBLIC"
     ? res(false, `deadline passed ${(-left).toFixed(1)} h ago and repo is PUBLIC`)
-    : res(true, `deadline passed, repo ${vis}`);
+    : res(true, "deadline passed, repo PRIVATE");
 }
 
-export function diskProbe({ p, minGb, statfs = fs.statfsSync }) {
+/** Machine name for disk-<machine>.json: config.machine.hosts[hostname] or config.machine.default. */
+export const machineName = (config, host = os.hostname()) =>
+  config.machine?.hosts?.[host] ?? config.machine?.default ?? "pc";
+
+export function diskProbe({
+  p,
+  minGb,
+  statfs = fs.statfsSync,
+  dir = fleetDir(),
+  machine = machineName(loadConfig()),
+  now = () => Date.now(),
+}) {
   const s = statfs(p);
-  const free = (Number(s.bavail) * Number(s.bsize)) / 1024 ** 3;
-  return res(free >= minGb, `${free.toFixed(1)} GB free on ${p} (floor ${minGb})`);
+  const freeGb = Math.round(((Number(s.bavail) * Number(s.bsize)) / 1024 ** 3) * 10) / 10;
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, `disk-${machine}.json`),
+    JSON.stringify({ machine, freeGb, at: new Date(now()).toISOString() }),
+  );
+  return res(freeGb >= minGb, `${freeGb.toFixed(1)} GB free on ${p} (floor ${minGb})`);
 }
 
-const listMtimes = (d) => fs.readdirSync(d).map((n) => fs.statSync(path.join(d, n)).mtimeMs);
+/** Enqueue time of a heavy-slot ticket from its zero-padded ms name prefix (the JSON is rewritten every 30 s). */
+export const ticketMs = (name) => {
+  const m = /^(\d{13,15})-/.exec(name);
+  return m ? Number(m[1]) : null;
+};
 
-export function queueProbe({ dir, maxMin, now = () => Date.now(), list = listMtimes }) {
-  let times;
+export function queueProbe({
+  dir,
+  maxMin,
+  now = () => Date.now(),
+  list = (d) => fs.readdirSync(d),
+}) {
+  let names;
   try {
-    times = list(dir);
+    names = list(dir).filter((n) => n.endsWith(".json"));
   } catch {
     return res(true, "no queue directory (nothing waiting)");
   }
+  const times = names.map(ticketMs).filter((t) => t !== null);
   if (!times.length) return res(true, "queue empty");
   const age = (now() - Math.min(...times)) / 60_000;
   return res(
