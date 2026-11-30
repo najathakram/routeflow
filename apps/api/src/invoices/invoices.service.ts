@@ -1389,7 +1389,8 @@ export class InvoicesService {
    * voidPayment (which reverses only when a confirmed InvoicePayment is
    * voided) never runs for it. Throws BadRequestException (message matches
    * /advance.*applied/i) if any matching advance was already applied
-   * elsewhere (balance != amount) — same guard voidPayment always had.
+   * elsewhere (balance != amount) — same guard voidPayment always had — or
+   * changed between the read and the write (W-1554: a conditional write).
    * Returns the number of advances reversed.
    */
   async reverseRunAdvancesInTx(
@@ -1404,20 +1405,26 @@ export class InvoicesService {
     const advances = await tx.advancePayment.findMany({
       where: { reference: `RUN:${runId}:STOP:${stopId}` },
     });
+    const applied = (id: string) =>
+      new BadRequestException(
+        `The at-door over-collection advance ${id} has already been applied — release its applications before voiding this payment`,
+      );
     for (const a of advances) {
-      if (Number(a.balance) !== Number(a.amount)) {
-        throw new BadRequestException(
-          `The at-door over-collection advance ${a.id} has already been applied — release its applications before voiding this payment`,
-        );
-      }
-      await tx.advancePayment.update({
-        where: { id: a.id },
+      if (Number(a.balance) !== Number(a.amount)) throw applied(a.id);
+      // W-1554 (SA-1552): the read above takes no lock, so an advance apply (a relative decrement,
+      // customers.service) can commit between it and this write. The write is conditional on the
+      // balance and reference just read: the UPDATE takes the row lock and, at READ COMMITTED,
+      // re-checks its WHERE on the row an in-flight writer committed, so a changed advance matches
+      // nothing and the reversal is refused instead of zeroing money that was just applied.
+      const { count } = await tx.advancePayment.updateMany({
+        where: { id: a.id, balance: a.balance, reference: a.reference },
         data: {
           balance: 0,
           reference: `${a.reference}:REVERSED`,
           notes: `${a.notes ?? ""}\nREVERSED ${new Date().toISOString()}: ${reason}`,
         },
       });
+      if (count !== 1) throw applied(a.id);
     }
     return advances.length;
   }

@@ -9224,6 +9224,7 @@ describe("InvoicesService", () => {
           ...advanceOverrides,
         },
       ]);
+      prisma.advancePayment.updateMany.mockResolvedValue({ count: 1 });
     };
 
     it("REG-B306 a RUN-tagged excess advance is reversible and the run's collected-cash total excludes advances whose payments were voided", async () => {
@@ -9233,8 +9234,9 @@ describe("InvoicesService", () => {
 
       // Assert the reversal write first so a failure names the missing
       // reversal itself, not just the absent lookup that would precede it.
-      expect(prisma.advancePayment.update).toHaveBeenCalledWith({
-        where: { id: "adv-1" },
+      // W-1554: the write is conditional on the balance and reference it read.
+      expect(prisma.advancePayment.updateMany).toHaveBeenCalledWith({
+        where: { id: "adv-1", balance: 5, reference: "RUN:run-1:STOP:stop-1" },
         data: expect.objectContaining({
           balance: 0,
           reference: "RUN:run-1:STOP:stop-1:REVERSED",
@@ -9251,7 +9253,18 @@ describe("InvoicesService", () => {
 
       await expect(voidPay("inv-1", "pay-1")).rejects.toThrow(BadRequestException);
       await expect(voidPay("inv-1", "pay-1")).rejects.toThrow(/advance.*applied/i);
-      expect(prisma.advancePayment.update).not.toHaveBeenCalled();
+      expect(prisma.advancePayment.updateMany).not.toHaveBeenCalled();
+    });
+
+    // W-1554 (SA-1552): the read is unlocked, so an apply can commit between it and the write. The
+    // write is conditional on what was read; when it matches no row the advance changed underneath and
+    // the void is refused, never a reversal of money that was just applied (run-advance-reverse-race.db.spec.ts
+    // drives the real interleave on Postgres).
+    it("REG-W1554 an advance changed between the read and the write is refused, not reversed", async () => {
+      arrangeRunStopVoid();
+      prisma.advancePayment.updateMany.mockResolvedValue({ count: 0 });
+
+      await expect(voidPay("inv-1", "pay-1")).rejects.toThrow(/advance.*applied/i);
     });
 
     // Green today by accident: no reversal code exists yet at all, so a stop
