@@ -12,6 +12,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
+import { prFilter, triggers } from "./path-filters.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const wfDir = path.join(repoRoot, ".github", "workflows");
@@ -287,6 +288,23 @@ test("W-1547: the brief and cost-reader tests run in tool-tests, which triggers 
       paths.some((p) => globToRegExp(p).test(f)),
       `tool-tests does not trigger on a change to ${f}`,
     );
+  }
+});
+
+test("W-1547 N1: tool-tests starts on a new test file at any depth, so its own PR meets the guard", () => {
+  const filter = prFilter(workflows.find((w) => w.file === "tool-tests.yml").text);
+  assert.ok(filter?.paths?.length, "could not read tool-tests pull_request.paths");
+  for (const f of [
+    "new.test.mjs",
+    "scripts/new.test.mjs",
+    "scripts/some/deep/folder/new.test.mjs",
+    ".claude/skills/any-skill/scripts/new.test.mjs",
+  ]) {
+    assert.ok(triggers(filter, f), `a PR adding ${f} does not start tool-tests`);
+  }
+  // Controls: the filter is still a filter, not open to every change.
+  for (const f of ["scripts/new.mjs", "docs/notes.md", "scripts/new.test.mjs.bak"]) {
+    assert.ok(!triggers(filter, f), `tool-tests should not start on ${f}`);
   }
 });
 
