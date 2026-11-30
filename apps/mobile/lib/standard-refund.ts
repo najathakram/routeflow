@@ -5,7 +5,8 @@
  * Pure so the request shape and the choice are pinned without a navigator.
  */
 import { formatReceiptMoney, roundMoney } from "@routeflow/pricing";
-import { refundCreditAppliedLine, type InlineRefundTender } from "@routeflow/types";
+import type { InlineRefundTender } from "@routeflow/types";
+import { refundCreditAppliedLine } from "@routeflow/types/refund-credit-copy";
 import type { RefundMethod, RefundReturnDto, RefundReturnResult } from "./api/returns";
 
 export const STANDARD_REFUND_TENDERS: ReadonlyArray<{ value: InlineRefundTender; label: string }> =

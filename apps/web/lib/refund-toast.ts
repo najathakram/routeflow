@@ -1,5 +1,5 @@
 import { roundMoney } from "@routeflow/pricing";
-import { refundCreditAppliedLine } from "@routeflow/types";
+import { refundCreditAppliedLine } from "@routeflow/types/refund-credit-copy";
 import type { ProcessRefundResult } from "@/lib/api/returns";
 import { formatMoney } from "@/lib/format";
 
