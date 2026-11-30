@@ -1,3 +1,4 @@
+import { carryProductCategoryLabels } from "./invoice-line-grouping";
 import { displayLineDescription, LINE_NAME_PRODUCT_SELECT } from "./invoice-line-name";
 
 /**
@@ -153,7 +154,8 @@ export async function rebuildKeptItems(
     where: { invoiceId },
     include: { product: { select: LINE_NAME_PRODUCT_SELECT } },
   });
-  const kept = splitKeptItems(existing, itemsData);
+  // W-1485: a rebuilt line keeps the heading it was created under (the carry mutates and returns the same array)
+  const kept = splitKeptItems(existing, carryProductCategoryLabels(itemsData, existing));
   await db.invoiceItem.deleteMany({
     where: { invoiceId, id: { notIn: [...nsfKeepIds, ...kept.keepIds] } },
   });

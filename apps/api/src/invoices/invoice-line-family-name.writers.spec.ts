@@ -13,6 +13,7 @@ import {
   withFamilyNames,
   LINE_NAME_PRODUCT_SELECT,
   ORDER_LINE_PRODUCT_SELECT,
+  ORDER_LINE_INCLUDE,
 } from "./invoice-line-name";
 import { SEND_SNAPSHOT_INCLUDE } from "./invoice-send-snapshot";
 import { EstimatesService } from "../estimates/estimates.service";
@@ -370,13 +371,16 @@ describe("every loader that feeds a name writer or reader asks for the family", 
       unitsPerBox: true,
       trackedCategoryId: true,
       trackedSubcategoryId: true,
+      category: true, // W-1485: the heading a grouped invoice stamps on the line
     });
   });
 
   const read = (f: string) => readFileSync(join(__dirname, f), "utf8");
-  it("pin: all six order reads in invoices.service use ORDER_LINE_PRODUCT_SELECT, none a hand-typed select", () => {
+  it("pin: all six order reads in invoices.service use ORDER_LINE_INCLUDE (which holds ORDER_LINE_PRODUCT_SELECT), none a hand-typed select", () => {
     const service = read("invoices.service.ts");
-    expect(service.match(/product: \{ select: ORDER_LINE_PRODUCT_SELECT \}/g)).toHaveLength(6);
+    expect(ORDER_LINE_INCLUDE.product).toEqual({ select: ORDER_LINE_PRODUCT_SELECT });
+    expect(service.match(/include: ORDER_LINE_INCLUDE/g)).toHaveLength(6);
+    expect(service).not.toMatch(/product: \{ select: ORDER_LINE_PRODUCT_SELECT \}/);
     expect(service).not.toMatch(/product: \{\s*select: \{\s*name: true,\s*unitsPerBox: true,/);
   });
 

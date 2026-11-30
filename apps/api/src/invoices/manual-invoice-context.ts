@@ -69,6 +69,7 @@ export async function loadManualLineContext(
             packAuto: true,
             trackedCategoryId: true,
             trackedSubcategoryId: true,
+            category: true, // W-1485: the label a new line is stamped with
           },
         })
       : [];
