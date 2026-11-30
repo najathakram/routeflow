@@ -18,12 +18,23 @@ on:
       - ".github/workflows/**"
       - ".claude/settings.json"
       - ".claude/hooks/**"
+      # Files these tests read outside the folders above (scripts/ci/path-filters.test.mjs finds them
+      # and fails when one is missing): gitleaks-config, static-claims, launch-once's heavy-slot import.
+      - ".gitleaks.toml"
+      - "**/.env.example"
+      - "scripts/campaign/static-claims.mjs"
+      - "scripts/lib/heavy-slot.mjs"
+  # Every master push, unfiltered (ci.yml rule 3, 2026-11-30): this job's tests read files outside
+  # its own paths, so a merge another check owned can still turn it red (#4625). master-green reads it.
+  push:
+    branches: [master]
 
 permissions:
   contents: read
 
+# A PR run is keyed on its number; a master push on its commit, so one merge never cancels another's run.
 concurrency:
-  group: tool-tests-${{ github.event.pull_request.number }}
+  group: tool-tests-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 jobs:

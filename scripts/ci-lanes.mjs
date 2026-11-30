@@ -4,11 +4,14 @@
  *
  *   node scripts/ci-lanes.mjs --list <id>     the spec files (or workspaces) the lane runs
  *   node scripts/ci-lanes.mjs --run <id>      run one lane (what ci.yml's `lanes` matrix calls)
- *   node scripts/ci-lanes.mjs --parity        every spec today's single Verify runs is in exactly ONE lane
+ *   node scripts/ci-lanes.mjs --parity        every spec the single Verify ran is in exactly ONE lane, every
+ *                                             workspace with a test or test:repo-truth script has a lane, and
+ *                                             ci.yml's matrix lists exactly these lanes (expectedMatrix)
  *
- * Until PR-2 lands this is the lane table and the parity check only; the ci.yml matrix that runs the lanes, and
- * its pin to LANES, come with PR-2. `chain` will be the old single job: `npm run verify` with RF_VERIFY_LANE=static
- * (CI only; scripts/verify-turbo.mjs plans only check-types + lint). A new lane is one row here plus one matrix entry.
+ * ci.yml's `lanes` job is a matrix over these ids (SA-1250 PR-2, 2026-11-30); its final `Verify` job is green only
+ * when every lane is. `chain` is the old single job's static half: `npm run verify` with RF_VERIFY_LANE=static (CI
+ * only; scripts/verify-turbo.mjs plans only check-types + lint). Rows with `masterPush` are the cross-cutting lanes
+ * that also run on every master push. A new lane is one row here plus its id in ci.yml's matrix lists.
  */
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -19,24 +22,32 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const API = "@routeflow/api";
-const TURBO_TEST = [
+// test:repo-truth too: web, mobile and scanning run their cross-workspace specs there, and the single Verify ran
+// `test test:repo-truth` together, so a lane running only `test` would drop them (parity checks it).
+export const TURBO_TEST = [
   "turbo",
   "run",
   "test",
+  "test:repo-truth",
   "--concurrency=2",
   "--continue=dependencies-successful",
 ];
 
 /** `jest` = a jest config of apps/api (null = package.json's), `shard` = k/n; `turbo` = filters of a turbo `test`. */
 export const LANES = [
-  { id: "chain", workspaces: [] },
+  { id: "chain", workspaces: [], masterPush: true },
   ...[1, 2, 3].map((k) => ({
     id: `api-unit-${k}/3`,
     workspaces: [API],
     jest: { config: null, shard: `${k}/3` },
   })),
   { id: "api-scripts", workspaces: [API], jest: { config: "jest.scripts.config.js" } },
-  { id: "api-repo-truth", workspaces: [API], jest: { config: "jest.repo-truth.config.js" } },
+  {
+    id: "api-repo-truth",
+    workspaces: [API],
+    jest: { config: "jest.repo-truth.config.js" },
+    masterPush: true,
+  },
   { id: "web", workspaces: ["@routeflow/web"], turbo: ["@routeflow/web"] },
   {
     id: "mobile+packages",
@@ -47,8 +58,64 @@ export const LANES = [
       "@routeflow/scanning",
     ],
     turbo: ["@routeflow/mobile", "@routeflow/pricing", "@routeflow/returns", "@routeflow/scanning"],
+    masterPush: true,
   },
 ];
+
+// -- the ci.yml matrix -----------------------------------------------------------------------------
+/** A self-hosted dispatch runs one `full` job: that runner takes one job and exits (tools/ci-runner/launch-once.mjs). */
+export const SELF_HOSTED_LANES = ["full"];
+
+/** The three lane lists ci.yml's matrix must carry, in its order: self-hosted dispatch, master push, PR/dispatch. */
+export function expectedMatrix(lanes = LANES) {
+  return {
+    selfHosted: SELF_HOSTED_LANES,
+    push: lanes.filter((l) => l.masterPush).map((l) => l.id),
+    pr: lanes.map((l) => l.id),
+  };
+}
+
+/** The `lane:` lists of ci.yml's `lanes` job, read as text (no YAML package). null when not found. */
+export function matrixFromWorkflow(text) {
+  const lines = text.split(/\r?\n/);
+  const start = lines.findIndex((l) => /^ {2}lanes:\s*$/.test(l));
+  if (start < 0) return null;
+  for (let i = start + 1; i < lines.length && !/^ {2}\S/.test(lines[i]); i++) {
+    const m = /^ {8}lane: \$\{\{ fromJSON\((.*)\) \}\}\s*$/.exec(lines[i]);
+    if (!m) continue;
+    const lists = [...m[1].matchAll(/'(\[[^']*\])'/g)].map((x) => JSON.parse(x[1]));
+    if (lists.length !== 3) return null;
+    const [selfHosted, push, pr] = lists;
+    return { selfHosted, push, pr };
+  }
+  return null;
+}
+
+/** Problems with ci.yml's matrix against LANES ([] = in step). */
+export function matrixCheck(text, lanes = LANES) {
+  const got = matrixFromWorkflow(text);
+  if (!got) return ["ci.yml: no `lanes` job with a three-list `lane: ${{ fromJSON(...) }}` line"];
+  const want = expectedMatrix(lanes);
+  const problems = [];
+  for (const k of Object.keys(want))
+    if (JSON.stringify(got[k]) !== JSON.stringify(want[k]))
+      problems.push(
+        `ci.yml matrix (${k}) lists ${JSON.stringify(got[k])}; LANES wants ${JSON.stringify(want[k])}`,
+      );
+  return problems;
+}
+
+/** Every workspace with a test:repo-truth script runs it in a lane: api's own lane, or a turbo lane naming it. */
+export function repoTruthCoverage(workspaces, lanes = LANES, turboTasks = TURBO_TEST) {
+  const apiLane = lanes.some((l) => l.jest?.config === "jest.repo-truth.config.js");
+  const runs = (w) =>
+    w === API
+      ? apiLane
+      : turboTasks.includes("test:repo-truth") && lanes.some((l) => l.turbo?.includes(w));
+  return workspaces
+    .filter((w) => !runs(w))
+    .map((w) => `workspace ${w} has a test:repo-truth script that no lane runs`);
+}
 
 /** Workspaces whose `test` the single Verify skips (their own workflow, control.yml). */
 const OWN_WORKFLOW = ["@routeflow/control"];
@@ -143,6 +210,7 @@ function runParity() {
   const res = parityCheck({ expected, lanes, excluded: NOT_IN_VERIFY });
   const covered = new Set(LANES.flatMap((l) => l.workspaces));
   const tested = [];
+  const repoTruth = [];
   for (const dir of ["apps", "packages"])
     for (const p of spawnSync("git", ["ls-files", `${dir}/*/package.json`], {
       cwd: ROOT,
@@ -151,10 +219,15 @@ function runParity() {
       .stdout.split(/\r?\n/)
       .filter(Boolean)) {
       const pkg = JSON.parse(readFileSync(path.join(ROOT, p), "utf8"));
-      if (pkg.scripts?.test && !OWN_WORKFLOW.includes(pkg.name)) tested.push(pkg.name);
+      if (OWN_WORKFLOW.includes(pkg.name)) continue;
+      if (pkg.scripts?.test) tested.push(pkg.name);
+      if (pkg.scripts?.["test:repo-truth"]) repoTruth.push(pkg.name);
     }
   for (const w of tested)
     if (!covered.has(w)) res.problems.push(`workspace ${w} has a test script and no lane`);
+  res.problems.push(...repoTruthCoverage(repoTruth));
+  const ciYml = readFileSync(path.join(ROOT, ".github", "workflows", "ci.yml"), "utf8");
+  res.problems.push(...matrixCheck(ciYml));
   const ok = res.problems.length === 0;
   console.log(
     `ci-lanes parity: ${expected.length} api spec files, ${Object.keys(lanes).length} api lanes, ${tested.length} workspaces with tests; ${excludedCount} spec files outside Verify by the db/smtp configs`,
@@ -176,8 +249,8 @@ function spawnLane(cmd, args, cwd, env = {}) {
 function runLane(id) {
   const lane = LANES.find((l) => l.id === id);
   if (!lane) throw new Error(`unknown lane ${id}; known: ${LANES.map((l) => l.id).join(", ")}`);
-  if (id === "chain")
-    throw new Error("chain is `npm run verify` with RF_VERIFY_LANE=static (ci.yml)");
+  if (id === "chain" || SELF_HOSTED_LANES.includes(id))
+    throw new Error(`${id} runs \`npm run verify\` in ci.yml's lane step, not ci-lanes --run`);
   if (lane.turbo) {
     const filters = lane.turbo.map((w) => `--filter=${w}`);
     return spawnLane("npx", [...TURBO_TEST, ...filters, "--", "--maxWorkers=2"], ROOT);

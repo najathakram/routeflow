@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Self-test for scripts/ci-lanes.mjs (SA-1250, PR-1): the lane table, the parity rule, the exclusion list
- * derived from the db/smtp jest configs, and the parity job beside today's single Verify.
+ * Self-test for scripts/ci-lanes.mjs (SA-1250, PR-1 + PR-2): the lane table, the parity rule, the exclusion list,
+ * the ci.yml lanes matrix and its final Verify job (pinned to LANES), and the parity job.
  * Pure: no jest, no network (the parity input is injected).
  */
 import { spawnSync } from "node:child_process";
@@ -9,7 +9,16 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { LANES, NOT_IN_VERIFY, parityCheck } from "./ci-lanes.mjs";
+import {
+  LANES,
+  NOT_IN_VERIFY,
+  TURBO_TEST,
+  expectedMatrix,
+  matrixCheck,
+  matrixFromWorkflow,
+  parityCheck,
+  repoTruthCoverage,
+} from "./ci-lanes.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(import.meta.url);
@@ -130,15 +139,109 @@ check(
   [/npm ci/.test(job("parity")), /ci-lanes\.mjs --parity/.test(job("parity"))],
   [true, true],
 );
+// PR-2 (2026-11-30): the final `Verify` job is the desk's gate. It needs the lanes, runs even when one
+// failed (always()), and is green only on a lanes result of exactly "success".
+const verifyJob = job("verify");
 check(
-  "WI2 today's single Verify job is untouched (still named Verify, still runs npm run verify)",
-  [/^\s{4}name: Verify\s*$/m.test(job("verify")), /npm run verify/.test(job("verify"))],
+  "WI2 the final job is `verify:` named exactly Verify, needs lanes, always(), red unless success",
+  [
+    /^\s{4}name: Verify\s*$/m.test(verifyJob),
+    /^\s{4}needs: lanes\s*$/m.test(verifyJob),
+    /always\(\) && \(/.test(verifyJob),
+    /LANES_RESULT: \$\{\{ needs\.lanes\.result \}\}/.test(verifyJob),
+    /if \[ "\$LANES_RESULT" != "success" \]; then/.test(verifyJob) && /exit 1/.test(verifyJob),
+    /npm (ci|run verify)/.test(verifyJob),
+  ],
+  [true, true, true, true, true, false],
+);
+check(
+  "WI2b exactly one job is named Verify (a renamed or duplicated gate is red)",
+  ciCode.filter((l) => /^\s{4}name: Verify\s*$/.test(l)).length,
+  1,
+);
+check(
+  "WI3 the PR trigger keeps its paths-ignore; the master push has none (rule 3)",
+  [
+    ciCode.filter((l) => /^\s+paths-ignore:/.test(l)).length,
+    /^ {2}push:\n {4}branches: \[master\]$/m.test(ciCode.join("\n")),
+  ],
+  [1, true],
+);
+
+// -- the lanes matrix (PR-2) ---------------------------------------------------------------------------
+const lanesJob = job("lanes");
+check("MX1 the real ci.yml matrix lists exactly LANES (all three lists)", matrixCheck(ci), []);
+check(
+  "MX2 the matrix reads as self-hosted [full], push = masterPush rows, PR = every row in order",
+  matrixFromWorkflow(ci),
+  expectedMatrix(),
+);
+check("MX3 master push runs the cross-cutting lanes only", expectedMatrix().push, [
+  "chain",
+  "api-repo-truth",
+  "mobile+packages",
+]);
+const dropped = ci.replace(`"api-unit-2/3",`, "");
+check(
+  "MX4 probe: a lane dropped from the PR list is red and named",
+  [dropped !== ci, matrixCheck(dropped).join("|").includes("(pr)")],
   [true, true],
 );
 check(
-  "WI3 PR-1 changes no trigger: paths-ignore is still there",
-  ciCode.filter((l) => /^\s+paths-ignore:/.test(l)).length,
+  "MX5 probe: a matrix line that cannot be read is red, never a silent pass",
+  matrixCheck(ci.replace(/^ {8}lane: /m, "        lanes: ")).length,
   1,
+);
+check(
+  "MX6 fail-fast: false (one round names every failing lane)",
+  /^\s{6}fail-fast: false\s*$/m.test(lanesJob),
+  true,
+);
+check(
+  "MX7 chain/full run npm run verify (chain with RF_VERIFY_LANE=static); the rest run ci-lanes --run",
+  [
+    /bash scripts\/ci-budget\.sh \d+m 60 npm run verify/.test(lanesJob),
+    /bash scripts\/ci-budget\.sh \d+m 60 node scripts\/ci-lanes\.mjs --run "\$LANE"/.test(lanesJob),
+    /RF_VERIFY_LANE: \$\{\{ matrix\.lane == 'chain' && 'static' \|\| '' \}\}/.test(lanesJob),
+  ],
+  [true, true, true],
+);
+check(
+  "MX8 prettier --check on changed files runs in the chain lane (row 3)",
+  /if: matrix\.lane == 'chain'[^\n]*\n(?:.*\n){0,12}.*npx prettier --check --ignore-unknown/.test(
+    lanesJob,
+  ),
+  true,
+);
+check(
+  "MX9 the jest transform cache is api lanes only, on apps/api/.jest-cache (row 15)",
+  [
+    /if: startsWith\(matrix\.lane, 'api-'\)\n\s+uses: actions\/cache@[0-9a-f]{40} # v[\d.]+/.test(
+      lanesJob,
+    ),
+    /path: apps\/api\/\.jest-cache/.test(lanesJob),
+  ],
+  [true, true],
+);
+check(
+  "RT1 turbo lanes run test:repo-truth as well as test (web/mobile/scanning cross-workspace specs)",
+  TURBO_TEST.slice(0, 4),
+  ["turbo", "run", "test", "test:repo-truth"],
+);
+check(
+  "RT2 every workspace with test:repo-truth today is run by a lane",
+  repoTruthCoverage([
+    "@routeflow/api",
+    "@routeflow/web",
+    "@routeflow/mobile",
+    "@routeflow/scanning",
+  ]),
+  [],
+);
+check(
+  "RT3 probe: without test:repo-truth in the turbo task list, web's specs have no lane (named)",
+  repoTruthCoverage(["@routeflow/web"], LANES, ["turbo", "run", "test"]),
+  ["workspace @routeflow/web has a test:repo-truth script that no lane runs"],
 );
 check(
   "WI4 parity carries the same drafts-and-dependabot skip as Verify",
