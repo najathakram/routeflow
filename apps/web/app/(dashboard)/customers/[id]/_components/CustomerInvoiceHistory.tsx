@@ -183,8 +183,13 @@ export function CustomerInvoiceHistory({
           variant: "warning",
         });
       }
-    } catch (err) {
-      toast({ title: "Export failed", description: (err as Error).message, variant: "error" });
+    } catch {
+      // B986: never a raw server message in the UI; the toast says what to do.
+      toast({
+        title: "Export failed",
+        description: "Couldn't load the invoices. Please try again.",
+        variant: "error",
+      });
     } finally {
       setExporting(false);
     }
