@@ -53,3 +53,16 @@ export { poDisplayTotal } from "@routeflow/pricing";
 export function formatPoMoney(n: number): string {
   return `$${(Number.isFinite(n) ? n : 0).toFixed(2)}`;
 }
+
+/**
+ * W-1477 S1: which actions a purchase order offers in each status. The same rule as web
+ * (`apps/web/app/(dashboard)/purchase-orders/[id]/po-detail-logic.ts` poActions) and the server's
+ * close guard: Close is for a PO that was sent (SENT, PARTIAL or RECEIVED), never a DRAFT or a CLOSED one.
+ */
+export function poActions(status: POStatus): { send: boolean; receive: boolean; close: boolean } {
+  return {
+    send: status === "DRAFT",
+    receive: status === "SENT" || status === "PARTIAL",
+    close: status === "SENT" || status === "PARTIAL" || status === "RECEIVED",
+  };
+}
