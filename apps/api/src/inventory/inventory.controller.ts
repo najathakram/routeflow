@@ -33,6 +33,7 @@ import { ProductCountDto } from "./dto/product-count.dto";
 import { CommitStockCountDto } from "./dto/commit-stock-count.dto";
 import { ListMovementsDto } from "./dto/list-movements.dto";
 import { ListPurchaseOrdersDto } from "./dto/list-purchase-orders.dto";
+import { StockPositionQueryDto } from "./dto/stock-position-query.dto";
 import { UpdatePurchaseOrderDto } from "./dto/update-purchase-order.dto";
 import { CreateSupplierDto } from "./dto/create-supplier.dto";
 import { UpdateSupplierDto } from "./dto/update-supplier.dto";
@@ -63,6 +64,12 @@ export class InventoryController {
   @Roles(UserRole.OPERATOR, UserRole.DRIVER)
   getStockOverview() {
     return this.inventoryService.getStockOverview();
+  }
+
+  /** W-1478: stock position for the PO screens (declared before any `:id` route). */
+  @Get("stock-position")
+  stockPosition(@Query() q: StockPositionQueryDto) {
+    return this.inventoryService.getStockPositions(q.productIds, { excludePoId: q.excludePoId });
   }
 
   @Get("movements")

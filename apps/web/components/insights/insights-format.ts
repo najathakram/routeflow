@@ -99,25 +99,12 @@ export function priceVsAverage(
   return { pct, tone, label: `${pct > 0 ? "+" : ""}${pct.toFixed(1)}% vs avg` };
 }
 
-export const PERIOD_PRESETS = [
-  { months: 3, label: "3M", aria: "Last 3 months" },
-  { months: 6, label: "6M", aria: "Last 6 months" },
-  { months: 12, label: "12M", aria: "Last 12 months" },
-  { months: 24, label: "24M", aria: "Last 24 months" },
-] as const;
-export type PeriodMonths = (typeof PERIOD_PRESETS)[number]["months"];
-
-/**
- * The first day of a trailing N-calendar-month window ending in the month of `today`
- * ("YYYY-MM-DD" in, "YYYY-MM-DD" out) — the server's own 12-month default, generalized.
- */
-export function presetFrom(today: string, months: number): string {
-  const { y, m } = parts(today);
-  const idx = y * 12 + (m - 1) - (months - 1);
-  const fy = Math.floor(idx / 12);
-  const fm = (idx % 12) + 1;
-  return `${fy}-${String(fm).padStart(2, "0")}-01`;
-}
+// W-1498: the presets and the window-start rule live in @routeflow/types so web and mobile share them.
+export {
+  INSIGHT_PERIOD_PRESETS as PERIOD_PRESETS,
+  insightPeriodFrom as presetFrom,
+  type InsightPeriodMonths as PeriodMonths,
+} from "@routeflow/types";
 
 /** Today as "YYYY-MM-DD" in the browser's calendar. */
 export function localToday(now: Date = new Date()): string {

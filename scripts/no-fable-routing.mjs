@@ -10,6 +10,10 @@
  *   word (clauses split at . ; ! ? brackets and dashes), or the line, or the blockquote it sits in, opens with a
  *   HISTORICAL banner, or its section heading says HISTORICAL (until the next heading of that level or higher). Ruling records and measurements stay readable; instructions do not survive.
  *
+ * Owner exceptions (OWNER_EXCEPTIONS): files where the owner has since allowed Fable by name. Their Fable lines are not
+ * hits; an agent file with `model: fable` is a hit even if it were listed. Today: the architect panel, whose chair
+ * runs on Fable (owner 2026-11-19, reaffirmed 2026-11-29). Any other file still follows the 2026-10-15 ruling.
+ *
  * Engine code (`pipeline.js` identifiers such as `CFG.models.fable`, `fableSafe`) is not scanned: renaming them
  * breaks resume of old run directories and changes no behaviour (nothing in the engine calls the model).
  *
@@ -40,6 +44,14 @@ export const HISTORY_MARKERS = [
   /\b(?:held by|read as|becomes|(?:is|are) now) [*_"`]*Opus\b/i,
   /(?:→|->) [*_"`]*Opus\b/,
 ];
+
+/** Repo-relative path -> the owner ruling that allows Fable by name in it. Exact paths only, no globs. */
+export const OWNER_EXCEPTIONS = Object.freeze({
+  ".claude/skills/architect-panel/SKILL.md":
+    "Fable chairs the architect panel (owner 2026-11-19, reaffirmed 2026-11-29).",
+  ".claude/skills/architect-panel/references/seats.md":
+    "Fable chairs the architect panel (owner 2026-11-19, reaffirmed 2026-11-29).",
+});
 
 // FABLE-PROMPTING.md is a file name (its snippets apply to Opus), not a mention of the model.
 const FABLE_RE = /\bfable\b(?!-PROMPTING)/i;
@@ -100,8 +112,9 @@ export function instructionFiles(root) {
   return out.sort();
 }
 
-/** Hits in one file's text: [{ line, text, why }]. */
-export function scanText(file, text) {
+/** Hits in one file's text: [{ line, text, why }]. `exceptions` defaults to OWNER_EXCEPTIONS (a parameter for the self-test). */
+export function scanText(file, text, exceptions = OWNER_EXCEPTIONS) {
+  const ownerAllowed = Object.hasOwn(exceptions, file);
   const hits = [];
   const lines = text.split(/\r?\n/);
   const isAgent = file.startsWith(".claude/agents/");
@@ -125,6 +138,7 @@ export function scanText(file, text) {
       continue;
     }
     if (!FABLE_RE.test(l)) continue;
+    if (ownerAllowed) continue; // after the agent check: a `model: fable` line is never excused
     if (historyLevel || quoteIsHistory || lineIsHistory(l)) continue;
     hits.push({
       line: i + 1,

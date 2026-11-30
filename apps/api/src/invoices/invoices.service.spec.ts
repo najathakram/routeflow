@@ -55,7 +55,10 @@ describe("InvoicesService", () => {
   let service: InvoicesService;
   /** SA-1124 PR-1b: a staff allocation names its payment source (the review gate's required discriminant). */
   const staffPay = (dto: object) =>
-    service.recordStandalonePayment(dto as any, { source: "STAFF_ALLOCATION" });
+    service.recordStandalonePayment(dto as any, {
+      source: "STAFF_ALLOCATION",
+      allocationCheck: "SEEN_MATCHES",
+    });
   let prisma: ReturnType<typeof createMockPrisma>;
 
   const mockGateway = {
@@ -6471,7 +6474,7 @@ describe("InvoicesService", () => {
             method: "CASH",
             allocations: [{ invoiceId: "inv-1", amount: 80 }],
           } as any,
-          { source: "STAFF_ALLOCATION", assertAllocationsWithinBalance: true },
+          { source: "STAFF_ALLOCATION", allocationCheck: "WITHIN_BALANCE" },
         );
 
       // Two concurrent $80 payments against a $100 invoice. Without the row lock, both read

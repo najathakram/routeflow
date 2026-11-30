@@ -2,27 +2,30 @@ import * as React from "react";
 import { render, screen } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createTestQueryClient } from "@/test-utils/render";
+import { insightsOf, linesOf } from "@/test-utils/product-sales-fixtures";
 import { SalesHistoryCard } from "./SalesHistoryCard";
 
-jest.mock("@/lib/api/product-sales", () => ({
-  useProductSales: () => ({
-    data: {
-      lines: [],
-      summary: {
-        count: 0,
-        buyers: 0,
-        totalQty: 0,
-        totalRevenue: 0,
-        minPrice: null,
-        avgPrice: null,
-        maxPrice: null,
-      },
-    },
-    isLoading: false,
-    isError: false,
-    refetch: jest.fn(),
-  }),
+const mockInsights = jest.fn();
+const mockLines = jest.fn();
+jest.mock("@/lib/api/product-insights", () => ({
+  useProductInsights: (...a: unknown[]) => mockInsights(...a),
+  useProductSalesLines: (...a: unknown[]) => mockLines(...a),
 }));
+
+beforeEach(() => {
+  // Lifetime firstSaleAt null = never sold (W-1498: the card reads the insights totals).
+  mockInsights.mockReturnValue(
+    insightsOf({
+      invoicedQtyPieces: 0,
+      netQtyPieces: 0,
+      lineNet: 0,
+      buyers: 0,
+      firstSaleAt: null,
+      lastSaleAt: null,
+    }),
+  );
+  mockLines.mockReturnValue(linesOf([]));
+});
 
 function renderCard(hideCreateOrder?: boolean) {
   return render(

@@ -96,7 +96,9 @@ const TABLE: Record<string, Row> = {
   [f("vendor-bills/vendor-bills.service.ts", "VendorBillsService.saveProductMapping")]: G([
     "productIds",
   ]),
-  [f("invoices/invoices.service.ts", "InvoicesService.writeStandalonePayment")]: G(["customerIds"]),
+  [f("invoices/standalone-payment-writer.ts", "StandalonePaymentWriter.writeStandalonePayment")]: G(
+    ["customerIds"],
+  ),
   [f("drafts/drafts.service.ts", "DraftsService.create")]: G(["customerIds"]),
   [f("drafts/drafts.service.ts", "DraftsService.update")]: G(["customerIds"], { seen: false }),
   [f("products/products.service.ts", "ProductsService.create")]: G(["trackedCategoryIds"]),
