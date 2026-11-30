@@ -35,7 +35,11 @@ export function daysPastDue(tenantDay: string, dueDate: string | null | undefine
   return diff > 0 ? diff : 0;
 }
 
-/** Paid is the server's cash `paidAmount`; credit is shown beside it; days overdue only when the server says overdue. */
+/**
+ * Paid is the server's cash `paidAmount`; credit-note money and advance money are each shown beside it under their own
+ * word (R-455, as web's invoiceRowFigures: never folded into one "credit" figure, never into Paid); days overdue only when
+ * the server says overdue.
+ */
 export function invoiceRowFigures(
   inv: {
     paidAmount?: number | null;
@@ -45,10 +49,11 @@ export function invoiceRowFigures(
     dueDate?: string | null;
   },
   tenantDay: string | undefined,
-): { paid: number; credit: number; daysOverdue: number | null } {
+): { paid: number; credit: number; advance: number; daysOverdue: number | null } {
   return {
     paid: inv.paidAmount ?? 0,
-    credit: roundMoney((inv.creditApplied ?? 0) + (inv.advanceApplied ?? 0)),
+    credit: roundMoney(inv.creditApplied ?? 0),
+    advance: roundMoney(inv.advanceApplied ?? 0),
     daysOverdue: inv.isOverdue === true && tenantDay ? daysPastDue(tenantDay, inv.dueDate) : null,
   };
 }

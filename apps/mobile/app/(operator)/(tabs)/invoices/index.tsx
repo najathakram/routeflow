@@ -206,7 +206,7 @@ function Row({
   onPrint: () => void;
   onPress: () => void;
 }) {
-  const { paid, credit, daysOverdue } = invoiceRowFigures(inv, tenantDay);
+  const { paid, credit, advance, daysOverdue } = invoiceRowFigures(inv, tenantDay);
   // Treat as overdue if computed isOverdue flag is set, regardless of stored status
   const s = inv.isOverdue ? { variant: "red" as const, label: "Overdue" } : statusPill(inv.status);
   const dueLabel = useMemo(() => {
@@ -252,6 +252,7 @@ function Row({
         <Text style={styles.figure}>
           Paid {fmtCurrency(paid)}
           {credit > 0 ? ` · +${fmtCurrency(credit)} credit` : ""}
+          {advance > 0 ? ` · +${fmtCurrency(advance)} advance` : ""}
         </Text>
         {daysOverdue ? (
           <Text style={[styles.figure, styles.overdue]}>
