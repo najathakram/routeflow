@@ -1,0 +1,79 @@
+# The middle of `npm run verify`: ONE step per line, run in this order by scripts/verify-chain.mjs.
+# package.json keeps the fixed bookends app specs pin by string:
+#   node scripts/campaign-check.mjs --freshness-only && node scripts/verify-chain.mjs
+#     && node scripts/verify-turbo.mjs && node scripts/campaign-check.mjs && node scripts/verify-gate.mjs commit
+# so every cheap check and tool self-test here runs BEFORE the long suites. A new step is one new line here.
+# Format:  id | tags | paths | command        (columns split on " | "; the command is the rest of the line)
+# tags (comma list):
+#   static      cheap check, always runs
+#   selftest    a tool self-test: skipped locally on a docs-only / ledger-only change, and when `paths` is set
+#               and the diff against the merge-base with origin/master touches none of them. No paths = always.
+#   local-only  skipped in CI and under FULL_VERIFY=1 (the full check runs later in the chain anyway)
+#   env:K=V     environment for this step
+#   required    pinned BY NAME in scripts/lib/verify-chain.test.mjs; dropping it fails the test
+# paths: ";"-separated repo paths (one ending in "/" matches the folder).
+# CI, FULL_VERIFY=1, RF_VERIFY_ALL=1, master and an uncomputable diff run every step.
+check-git-hooks | static,required |  | node scripts/check-git-hooks.mjs
+campaign-ledger-early | static,local-only,env:RF_VERIFY_MODE=fast,required |  | node scripts/campaign-check.mjs
+validate-lock-edges | static |  | node scripts/validate-lock-edges.mjs
+validate-lessons | static |  | node scripts/validate-lessons.mjs
+validate-code-map | static |  | node scripts/validate-code-map.mjs
+scan-signatures-self-test | static |  | node .claude/skills/bug-hunt/scripts/scan-signatures.mjs --self-test
+scan-signatures | static |  | node .claude/skills/bug-hunt/scripts/scan-signatures.mjs
+plan-check-all | static |  | node scripts/plan.mjs --check-all
+verify-turbo-self-test | selftest,required |  | node scripts/verify-turbo.self-test.mjs
+ci-lanes-self-test | selftest |  | node scripts/ci-lanes.self-test.mjs
+ci-budget-self-test | selftest |  | node scripts/ci-budget.self-test.mjs
+bugs-self-test | selftest,required | scripts/campaign/bugs.mjs;scripts/campaign/ | node scripts/campaign/bugs.mjs self-test
+registry-root-self-test | selftest |  | node scripts/registry-root.self-test.mjs
+registry-clone-self-test | selftest | scripts/registry-clone.self-test.mjs;scripts/registry-clone.mjs;scripts/lib/ | node scripts/registry-clone.self-test.mjs
+registry-land-self-test | selftest | scripts/registry-land.self-test.mjs;scripts/registry-land.mjs;scripts/lib/ | node scripts/registry-land.self-test.mjs
+registry-write-self-test | selftest | scripts/registry-write.self-test.mjs;scripts/registry-write.mjs;scripts/lib/ | node scripts/registry-write.self-test.mjs
+google-signin-check-self-test | selftest | scripts/lib/google-signin-check.self-test.mjs;scripts/lib/google-signin-check.mjs;scripts/lib/;package.json;scripts/verify-chain.txt;scripts/lib/verify-chain.mjs | node scripts/lib/google-signin-check.self-test.mjs
+plane-sync-self-test | selftest | scripts/campaign/plane-sync.self-test.mjs;scripts/campaign/plane-sync.mjs;scripts/campaign/ | node scripts/campaign/plane-sync.self-test.mjs
+plane-intake-self-test | selftest | scripts/campaign/plane-intake.self-test.mjs;scripts/campaign/plane-intake.mjs;scripts/campaign/ | node scripts/campaign/plane-intake.self-test.mjs
+plane-triage-self-test | selftest | scripts/campaign/plane-triage.self-test.mjs;scripts/campaign/plane-triage.mjs;scripts/campaign/ | node scripts/campaign/plane-triage.self-test.mjs
+plane-apply-self-test | selftest | scripts/campaign/plane-apply.self-test.mjs;scripts/campaign/plane-apply.mjs;scripts/campaign/ | node scripts/campaign/plane-apply.self-test.mjs
+plane-docs-self-test | selftest | scripts/campaign/plane-docs.self-test.mjs;scripts/campaign/plane-docs.mjs;scripts/campaign/;package.json;scripts/verify-chain.txt;scripts/lib/verify-chain.mjs | node scripts/campaign/plane-docs.self-test.mjs
+plane-learning-self-test | selftest | scripts/campaign/plane-learning.self-test.mjs;scripts/campaign/plane-learning.mjs;scripts/campaign/ | node scripts/campaign/plane-learning.self-test.mjs
+plane-doctor-self-test | selftest | scripts/campaign/plane-doctor.self-test.mjs;scripts/campaign/plane-doctor.mjs;scripts/campaign/;package.json;scripts/verify-chain.txt;scripts/lib/verify-chain.mjs | node scripts/campaign/plane-doctor.self-test.mjs
+plane-bridge-self-test | selftest | scripts/campaign/plane-bridge.self-test.mjs;scripts/campaign/plane-bridge.mjs;scripts/campaign/ | node scripts/campaign/plane-bridge.self-test.mjs
+plane-golden-self-test | selftest | scripts/campaign/plane-golden.self-test.mjs;scripts/campaign/plane-golden.mjs;scripts/campaign/ | node scripts/campaign/plane-golden.self-test.mjs
+validate-lessons-digest-self-test | selftest | scripts/validate-lessons.digest.self-test.mjs;scripts/validate-lessons.digest.mjs;scripts/lib/;scripts/validate-lessons.mjs | node scripts/validate-lessons.digest.self-test.mjs
+validate-code-map-stamp-self-test | selftest |  | node scripts/validate-code-map.stamp.self-test.mjs
+render-self-test | selftest | scripts/roadmap/render.self-test.mjs;scripts/roadmap/render.mjs;scripts/roadmap/;package.json;scripts/verify-chain.txt;scripts/lib/verify-chain.mjs | node scripts/roadmap/render.self-test.mjs
+from-git-self-test | selftest | scripts/roadmap/from-git.self-test.mjs;scripts/roadmap/from-git.mjs;scripts/roadmap/;package.json;scripts/verify-chain.txt;scripts/lib/verify-chain.mjs | node scripts/roadmap/from-git.self-test.mjs
+plane-release-sync-self-test | selftest | scripts/work/plane-release-sync.self-test.mjs;scripts/work/plane-release-sync.mjs;scripts/work/;package.json;scripts/verify-chain.txt;scripts/lib/verify-chain.mjs | node scripts/work/plane-release-sync.self-test.mjs
+lead-status-self-test | selftest | scripts/lead-status.self-test.mjs;scripts/lead-status.mjs | node scripts/lead-status.self-test.mjs
+fix-revert-probe-self-test | selftest | scripts/fix-revert-probe.self-test.mjs;scripts/fix-revert-probe.mjs | node scripts/fix-revert-probe.self-test.mjs
+skills-drift-self-test | selftest | scripts/skills-drift.self-test.mjs;scripts/skills-drift.mjs;.claude/skills/ | node scripts/skills-drift.self-test.mjs
+test-tamper-check-self-test | selftest | scripts/test-tamper-check.self-test.mjs;scripts/test-tamper-check.mjs | node scripts/test-tamper-check.self-test.mjs
+factory-eval-self-test | selftest | scripts/factory-eval.self-test.mjs;scripts/factory-eval.mjs;scripts/lib/ | node scripts/factory-eval.self-test.mjs
+pr-size-self-test | selftest | scripts/pr-size.self-test.mjs;scripts/pr-size.mjs;scripts/lib/pr-size.mjs | node scripts/pr-size.self-test.mjs
+site-speed-run-self-test | selftest | scripts/site-speed-run.self-test.mjs;scripts/site-speed-run.mjs;scripts/lib/ | node scripts/site-speed-run.self-test.mjs
+review-tier-self-test | selftest | scripts/review-tier.self-test.mjs;scripts/review-tier.mjs | node scripts/review-tier.self-test.mjs
+review-delta-self-test | selftest | scripts/review-delta.self-test.mjs;scripts/review-delta.mjs;scripts/lib/ | node scripts/review-delta.self-test.mjs
+review-test-edits-test | selftest | scripts/review-test-edits.test.mjs;scripts/review-test-edits.mjs | node --test scripts/review-test-edits.test.mjs
+plan-self-test | selftest | scripts/plan.self-test.mjs;scripts/plan.mjs;scripts/lib/ | node scripts/plan.self-test.mjs
+plane-doctor-offline | static,required |  | npm run plane:doctor -- --offline
+stop-gate5-spec | selftest | .claude/hooks/stop.gate5.spec.mjs;.claude/hooks/stop.gate5.mjs;.claude/hooks/ | node .claude/hooks/stop.gate5.spec.mjs
+stop-gate4-spec | selftest | .claude/hooks/stop.gate4.spec.mjs;.claude/hooks/stop.gate4.mjs;.claude/hooks/ | node .claude/hooks/stop.gate4.spec.mjs
+stop-gate6-spec | selftest | .claude/hooks/stop.gate6.spec.mjs;.claude/hooks/stop.gate6.mjs;.claude/hooks/ | node .claude/hooks/stop.gate6.spec.mjs
+check-git-hooks-self-test | selftest,required |  | node scripts/check-git-hooks.self-test.mjs
+size-ratchet-gate-self-test | selftest |  | node scripts/size-ratchet-gate.self-test.mjs
+no-fable-routing-self-test | selftest | scripts/no-fable-routing.self-test.mjs;scripts/no-fable-routing.mjs;.claude/ | node scripts/no-fable-routing.self-test.mjs
+fact-check-self-test | selftest | scripts/fact-check.self-test.mjs;scripts/fact-check.mjs;.claude/hooks/ | node scripts/fact-check.self-test.mjs
+entitlement-sweep-self-test | selftest |  | node scripts/entitlement-sweep.self-test.mjs
+fact-check-spec | selftest | .claude/hooks/fact-check.spec.mjs;.claude/hooks/fact-check.mjs;.claude/hooks/ | node .claude/hooks/fact-check.spec.mjs
+agent-log-spec | selftest | .claude/hooks/agent-log.spec.mjs;.claude/hooks/agent-log.mjs;.claude/hooks/ | node .claude/hooks/agent-log.spec.mjs
+landing-telemetry-self-test | selftest | scripts/landing-telemetry.self-test.mjs;scripts/landing-telemetry.mjs;scripts/lib/ | node scripts/landing-telemetry.self-test.mjs
+factory-scoreboard-self-test | selftest | scripts/factory-scoreboard.self-test.mjs;scripts/factory-scoreboard.mjs;scripts/lib/ | node scripts/factory-scoreboard.self-test.mjs
+train-facts-self-test | selftest | scripts/lib/train-facts.self-test.mjs;scripts/lib/train-facts.mjs;scripts/lib/ | node scripts/lib/train-facts.self-test.mjs
+lead-relay-self-test | selftest | scripts/lead-relay.self-test.mjs;scripts/lead-relay.mjs;scripts/lib/ | node scripts/lead-relay.self-test.mjs
+merged-prs-self-test | selftest | scripts/lib/merged-prs.self-test.mjs;scripts/lib/merged-prs.mjs;scripts/lib/ | node scripts/lib/merged-prs.self-test.mjs
+lane-idle-self-test | selftest | scripts/lane-idle.self-test.mjs;scripts/lane-idle.mjs;scripts/lib/ | node scripts/lane-idle.self-test.mjs
+link-node-modules-self-test | selftest | scripts/link-node-modules.self-test.mjs;scripts/link-node-modules.mjs | node scripts/link-node-modules.self-test.mjs
+verify-gate-self-test | selftest,required |  | node scripts/verify-gate.self-test.mjs
+launch-once-self-test | selftest | tools/ci-runner/launch-once.self-test.mjs;tools/ci-runner/launch-once.mjs;tools/ci-runner/ | node tools/ci-runner/launch-once.self-test.mjs
+verify-chain-test | selftest,required | scripts/verify-chain.mjs;scripts/lib/verify-chain.mjs;scripts/lib/verify-chain.test.mjs;scripts/verify-chain.txt;package.json | node --test scripts/lib/verify-chain.test.mjs
+verify-affected-replay-test | selftest | scripts/verify-affected-replay.mjs;scripts/verify-affected-replay.test.mjs;scripts/lib/verify-scope.mjs | node --test scripts/verify-affected-replay.test.mjs

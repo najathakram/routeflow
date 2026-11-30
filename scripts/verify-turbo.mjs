@@ -19,7 +19,7 @@
 // `--changedSince` follows imports, not file reads, so a source pin (a spec that reads a page's text with fs) would not
 // run when only that page changed: FAST also runs, by path, every non-api spec whose read file the diff touched
 // (`planFsReadSpecs`, derived by `findSameWorkspaceReaders`; #4108).
-import { cpus as osCpus, totalmem } from "node:os";
+import { cpus as osCpus, freemem, totalmem } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join } from "node:path";
 import { spawnAsync, withHeavySlot } from "./lib/heavy-slot.mjs";
@@ -425,8 +425,25 @@ const LOW_MEM_VERIFY_CONCURRENCY = "1";
 const LOW_MEM_JEST_MAX_WORKERS = "2";
 
 /** `max(2, floor(cpus * 0.75 / concurrency))`: jest workers per test task on a roomy shared host. */
-export function jestWorkerBudget({ cpus, concurrency }) {
-  return Math.max(2, Math.floor((cpus * 0.75) / concurrency));
+export function jestWorkerBudget({ cpus, concurrency, freeMemBytes, sharers = 2 }) {
+  const byCpu = Math.max(2, Math.floor((cpus * 0.75) / concurrency));
+  if (!Number.isFinite(freeMemBytes)) return byCpu;
+  return Math.min(byCpu, memoryWorkerCap({ freeMemBytes, concurrency, sharers }));
+}
+
+/** Free memory the host must keep after this run's jest workers start (infra-l1: never under 6 GB free). */
+export const MEM_FLOOR_BYTES = 6 * 1024 ** 3;
+/** Planning estimate of one jest worker's resident memory. */
+export const WORKER_MEM_BYTES = 1024 ** 3;
+
+/**
+ * Pure. How many jest workers per test task fit above the floor when `sharers` verify runs may start
+ * at the same moment and each sees the same free-memory reading (so the headroom is split between them).
+ * Never below 1: a starved host still runs, one worker at a time.
+ */
+export function memoryWorkerCap({ freeMemBytes, concurrency, sharers = 2 }) {
+  const headroom = (freeMemBytes - MEM_FLOOR_BYTES) / Math.max(1, sharers);
+  return Math.max(1, Math.floor(headroom / (Math.max(1, concurrency) * WORKER_MEM_BYTES)));
 }
 
 /** Pure — no env/os read inside. `env` is a plain object (e.g. `process.env`); `totalMemBytes`
@@ -434,7 +451,7 @@ export function jestWorkerBudget({ cpus, concurrency }) {
  *  `os.cpus().length`; omitted/invalid = no worker budget). Returns the two resolved values
  *  plus `message` (a single explanatory line) — `null` when nothing was defaulted, so CI, a
  *  real high-memory host, or an already-fully-explicit low-memory host prints nothing new. */
-export function chooseVerifyDefaults({ totalMemBytes, env, cpus }) {
+export function chooseVerifyDefaults({ totalMemBytes, env, cpus, freeMemBytes }) {
   const hasEnvConcurrency = "VERIFY_CONCURRENCY" in env;
   const hasEnvJestWorkers = "JEST_MAX_WORKERS" in env;
   const envConcurrency = env.VERIFY_CONCURRENCY || "";
@@ -469,7 +486,7 @@ export function chooseVerifyDefaults({ totalMemBytes, env, cpus }) {
   if (!env.CI && !isLowMem && !hasEnvJestWorkers && hasBudgetInputs) {
     const parsed = Number.parseInt(verifyConcurrency, 10);
     const concurrency = Number.isInteger(parsed) && parsed > 0 ? parsed : 2;
-    const workers = jestWorkerBudget({ cpus, concurrency });
+    const workers = jestWorkerBudget({ cpus, concurrency, freeMemBytes });
     return {
       verifyConcurrency,
       jestMaxWorkers: String(workers),
@@ -589,6 +606,7 @@ export async function main() {
     totalMemBytes: totalmem(),
     env: process.env,
     cpus: osCpus().length,
+    freeMemBytes: freemem(),
   });
   if (defaults.message) console.log(defaults.message);
   const JEST_MAX_WORKERS = defaults.jestMaxWorkers;

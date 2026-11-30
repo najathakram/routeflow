@@ -7,6 +7,7 @@
 // server — every function under test here takes plain data in and returns
 // plain data out. The live GitHub+Plane dry-run proof (runReleaseSync end to
 // end) is run separately, by hand, per the task's own instructions.
+import { readEffectiveVerify } from "../lib/verify-chain.mjs";
 import {
   autoMatchReleaseRef,
   buildReleaseCreateOp,
@@ -763,7 +764,7 @@ check(
 // place in the root verify chain, the same pattern as the F-22 self-tests' T10v/T17v (#2283).
 {
   const pkg = JSON.parse(readPkgFile(new URL("../../package.json", import.meta.url), "utf8"));
-  const verify = typeof pkg.scripts?.verify === "string" ? pkg.scripts.verify : "";
+  const verify = readEffectiveVerify(new URL("../..", import.meta.url));
   check(
     "VERIFY-PIN: verify chain runs scripts/work/plane-release-sync.self-test.mjs",
     verify
