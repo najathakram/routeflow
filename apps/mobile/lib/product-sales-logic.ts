@@ -72,7 +72,7 @@ export function productSalesWindowSummary(totals: ProductInsightsTotals): string
   return `${buyers} · ${sold} · ${totals.returnedQtyPieces} returned · ${totals.netQtyPieces} net`;
 }
 
-/** W-1498: the window margin line; null when the server omitted the key (viewer may not see cost). */
+/** W-1498: the window margin line (before returns and credits); null when the server omitted the key (viewer may not see cost). */
 export function productSalesMarginText(totals: ProductInsightsTotals): string | null {
   const m = totals.margin;
   if (!m) return null;
@@ -81,7 +81,8 @@ export function productSalesMarginText(totals: ProductInsightsTotals): string | 
     m.uncostedLines > 0
       ? ` · ${m.uncostedLines} line${m.uncostedLines === 1 ? "" : "s"} without a cost`
       : "";
-  return `Margin ${money(m.margin)}${pct}${un}`;
+  // Gross of returns and credit notes (it sits beside a net figure), so the text says so.
+  return `Margin ${money(m.margin)}${pct} before returns and credits${un}`;
 }
 
 /** W-1498: "3 returned" on a row; null when nothing came back against the line. */

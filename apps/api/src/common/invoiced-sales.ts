@@ -806,6 +806,37 @@ export async function fetchCostIndex(
   return buildCostIndex(rows);
 }
 
+/**
+ * W-1498: the cost index for ONE product, bounded to the days it will be asked about: the last
+ * snapshot strictly before `from` (the one still in force on `from`) plus every snapshot from
+ * `from` to `until`. `costAt` on any day in [from, until] answers exactly as
+ * `fetchCostIndex(…, until)` would (same order, same ties), without reading the whole history,
+ * which grows by one row per sale.
+ */
+export async function fetchCostIndexBetween(
+  db: {
+    stockMovement: { findMany(args: any): Promise<any[]>; findFirst(args: any): Promise<any> };
+  },
+  productId: string,
+  from: Date,
+  until: Date,
+): Promise<CostIndex> {
+  const select = { productId: true, effectiveAt: true, avgCostAfter: true } as const;
+  const [opening, span] = await Promise.all([
+    db.stockMovement.findFirst({
+      where: { productId, avgCostAfter: { not: null }, effectiveAt: { lt: from } },
+      select,
+      orderBy: [{ effectiveAt: "desc" }, { createdAt: "desc" }, { id: "desc" }],
+    }),
+    db.stockMovement.findMany({
+      where: { productId, avgCostAfter: { not: null }, effectiveAt: { gte: from, lte: until } },
+      select,
+      orderBy: [{ effectiveAt: "asc" }, { createdAt: "asc" }, { id: "asc" }],
+    }),
+  ]);
+  return buildCostIndex([...(opening ? [opening] : []), ...span]);
+}
+
 /** Cost-fallback facts for the sold products, keyed by product id. */
 export async function fetchProductCostFacts(
   db: InvoicedSalesDb,

@@ -12,7 +12,7 @@ import {
   ACCRUAL_CREDIT_NOTE_FILTER,
   ACCRUAL_REVENUE_STATUSES,
   EXTERNAL_REFUND_FILTER,
-  fetchCostIndex,
+  fetchCostIndexBetween,
   fetchProductCostFacts,
   knownPieceCostAt,
   roundQty,
@@ -208,18 +208,19 @@ export class SalesFactsService {
   }
 
   /**
-   * W-1498: the piece cost of one product on any sale day up to `until`: the point-in-time
-   * snapshot, else STANDARD cost, else null (never today's average). Two tenant-scoped reads
-   * (`forTenant()`), once per request, however many lines are costed.
+   * W-1498: the piece cost of one product on any sale day in [from, until]: the point-in-time
+   * snapshot, else STANDARD cost, else null (never today's average). Tenant-scoped reads
+   * (`forTenant()`), once per request, bounded to the window plus one opening snapshot.
    */
   async pieceCostLookup(
     tenantId: string,
     productId: string,
+    from: Date,
     until: Date,
   ): Promise<PieceCostLookup> {
     const db = this.db();
     const [index, facts] = await Promise.all([
-      fetchCostIndex(db, [productId], until),
+      fetchCostIndexBetween(db, productId, from, until),
       fetchProductCostFacts(db, [productId]),
     ]);
     const productFacts = facts.get(productId);

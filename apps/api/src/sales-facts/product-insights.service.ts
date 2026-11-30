@@ -245,7 +245,7 @@ export class ProductInsightsService {
     // window equals it today; the filter keeps that true if bucket alignment ever widens it).
     const inside = this.facts.issueWindow(range.fromDay, range.toDay);
     const windowLines = lines.filter((f) => f.issueDate >= inside.gte && f.issueDate < inside.lt);
-    const lookup = await this.facts.pieceCostLookup(tenantId, product.id, inside.lt);
+    const lookup = await this.facts.pieceCostLookup(tenantId, product.id, inside.gte, inside.lt);
     return {
       ...res,
       totals: { ...res.totals, margin: windowMarginOf(windowLines, productPackNow, lookup) },
@@ -285,6 +285,7 @@ export class ProductInsightsService {
         ? await this.facts.pieceCostLookup(
             tenantId,
             productId,
+            new Date(Math.min(...page.map((f) => f.issueDate.getTime()))),
             new Date(Math.max(...page.map((f) => f.issueDate.getTime())) + DAY_MS),
           )
         : undefined;

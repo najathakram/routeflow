@@ -542,9 +542,15 @@ describe("ProductInsightsService (#2118)", () => {
 
       expect(page.lines[0]).toMatchObject({ costOfSale: 12, margin: 13, marginFraction: 0.52 });
       const read = prisma.stockMovement.findMany.mock.calls[0][0];
-      expect(read.where.productId).toEqual({ in: ["p1"] });
-      // Bounded a day past the newest sale day on the page (inv(2) is issued 2026-07-18).
-      expect(read.where.effectiveAt).toEqual({ lte: new Date("2026-07-19T00:00:00.000Z") });
+      expect(read.where.productId).toBe("p1");
+      // Bounded to the page: from its oldest sale day to a day past its newest (inv(2) is 2026-07-18).
+      expect(read.where.effectiveAt).toEqual({
+        gte: new Date("2026-07-18T00:00:00.000Z"),
+        lte: new Date("2026-07-19T00:00:00.000Z"),
+      });
+      // Plus one opening snapshot strictly before the page.
+      const opening = prisma.stockMovement.findFirst.mock.calls[0][0];
+      expect(opening.where.effectiveAt).toEqual({ lt: new Date("2026-07-18T00:00:00.000Z") });
     });
 
     it("T4: a snapshot dated after the sale day never costs that sale", async () => {
@@ -559,6 +565,89 @@ describe("ProductInsightsService (#2118)", () => {
 
       // The 09:00 receipt on the sale day is after the sale's midnight stamp: cost stays 1.20.
       expect(page.lines[0]).toMatchObject({ costOfSale: 12, margin: 13 });
+    });
+
+    /** An in-memory StockMovement history that honours the bounds the service asks for. */
+    function movementHistory(rows: { effectiveAt: string; cost: number }[]) {
+      const all = rows.map((r, i) => ({
+        id: `m${i}`,
+        productId: "p1",
+        effectiveAt: new Date(r.effectiveAt),
+        createdAt: new Date(r.effectiveAt),
+        avgCostAfter: D(r.cost),
+      }));
+      const inBounds = (where: any) =>
+        all.filter((m) => {
+          const e = where?.effectiveAt ?? {};
+          const t = m.effectiveAt.getTime();
+          if (e.gte && t < e.gte.getTime()) return false;
+          if (e.gt && t <= e.gt.getTime()) return false;
+          if (e.lte && t > e.lte.getTime()) return false;
+          if (e.lt && t >= e.lt.getTime()) return false;
+          return true;
+        });
+      const sortBy = (rows: typeof all, orderBy: any) => {
+        const desc = JSON.stringify(orderBy ?? []).includes('"desc"');
+        return [...rows].sort((a, b) =>
+          desc
+            ? b.effectiveAt.getTime() - a.effectiveAt.getTime()
+            : a.effectiveAt.getTime() - b.effectiveAt.getTime(),
+        );
+      };
+      prisma.stockMovement.findMany.mockImplementation(async (args: any) =>
+        sortBy(inBounds(args?.where), args?.orderBy),
+      );
+      prisma.stockMovement.findFirst.mockImplementation(
+        async (args: any) => sortBy(inBounds(args?.where), args?.orderBy)[0] ?? null,
+      );
+    }
+
+    it("bounded cost read: the oldest sale on the page takes the last snapshot BEFORE the page, not an older one", async () => {
+      // inv(12) = 2026-07-08 and inv(2) = 2026-07-18. History: 06-01 at 0.50, 07-01 at 1.20 (the one in
+      // force on 07-08), 07-10 at 2.00 (in force on 07-18), 08-01 at 9.00 (after the page).
+      prisma.invoice.findMany.mockResolvedValueOnce([
+        inv(2, { items: [tenPieces("l1", 25)] }),
+        inv(12, { items: [tenPieces("l2", 25)] }),
+      ]);
+      movementHistory([
+        { effectiveAt: "2026-06-01T00:00:00Z", cost: 0.5 },
+        { effectiveAt: "2026-07-01T00:00:00Z", cost: 1.2 },
+        { effectiveAt: "2026-07-10T00:00:00Z", cost: 2 },
+        { effectiveAt: "2026-08-01T00:00:00Z", cost: 9 },
+      ]);
+      prisma.product.findMany.mockResolvedValue([]);
+
+      const page = await service.getProductSalesPage("p1", {}, { costVisible: true });
+
+      const byId = Object.fromEntries(page.lines.map((l) => [l.lineId, l]));
+      expect(byId.l2).toMatchObject({ costOfSale: 12, margin: 13 }); // 10 × 1.20, never 0.50 or 2.00
+      expect(byId.l1).toMatchObject({ costOfSale: 20, margin: 5 }); // 10 × 2.00, never 9.00
+      // The span read never reaches back before the page's oldest sale day: no whole-history scan.
+      for (const [args] of prisma.stockMovement.findMany.mock.calls) {
+        expect(args.where.effectiveAt.gte).toEqual(new Date("2026-07-08T00:00:00.000Z"));
+      }
+    });
+
+    it("bounded cost read (insights): a line on the window's first day takes the snapshot before the window", async () => {
+      prisma.invoice.findMany.mockResolvedValueOnce([
+        inv(2, { items: [tenPieces("l1", 25)] }), // 07-18
+      ]);
+      movementHistory([
+        { effectiveAt: "2026-05-01T00:00:00Z", cost: 0.5 },
+        { effectiveAt: "2026-06-20T00:00:00Z", cost: 1.2 },
+      ]);
+      prisma.product.findMany.mockResolvedValue([]);
+
+      const res = await service.getProductInsights(
+        "p1",
+        { from: "2026-07-01", to: "2026-07-31" },
+        { costVisible: true },
+      );
+
+      expect(res.totals.margin).toMatchObject({ costOfSale: 12, margin: 13, uncostedLines: 0 });
+      for (const [args] of prisma.stockMovement.findMany.mock.calls) {
+        expect(args.where.effectiveAt.gte).toBeDefined();
+      }
     });
 
     it("T4: a viewer without cost gets NO cost keys and no cost read is made", async () => {

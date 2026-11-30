@@ -90,7 +90,9 @@ describe("SalesHistoryCard: returned, net and margin (T6, T10)", () => {
     expect(chip("Margin")).toHaveTextContent("$13.00");
     expect(chip("Margin")).toHaveAttribute(
       "title",
-      expect.stringMatching(/52%.*on costed lines; 2 lines without a cost/),
+      expect.stringMatching(
+        /52%.*on costed lines, before returns and credits; 2 lines without a cost/,
+      ),
     );
     const h = headers();
     expect(h[h.length - 1]).toMatch(/Margin/);
@@ -171,6 +173,13 @@ describe("SalesHistoryCard: period row (T7, T8)", () => {
     );
     expect(screen.getByLabelText("From")).toHaveValue("2026-09-01");
     expect(screen.getByLabelText("To")).toHaveValue("2026-11-29");
+  });
+
+  it("the From input cannot go back further than the server's 36-month window from To", () => {
+    renderCard();
+    const to = screen.getByLabelText("To") as HTMLInputElement;
+    fireEvent.change(to, { target: { value: "2026-11-15" } });
+    expect(screen.getByLabelText("From")).toHaveAttribute("min", "2023-12-01");
   });
 
   it("prints the resolved window from the server", () => {

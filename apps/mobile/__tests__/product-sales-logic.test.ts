@@ -118,19 +118,21 @@ describe("productSalesMarginText (T12)", () => {
     expect(productSalesMarginText(totals())).toBeNull();
   });
   it("renders amount and percent", () => {
-    expect(productSalesMarginText(totals({ margin: margin() }))).toBe("Margin $13.00 (52.0%)");
+    expect(productSalesMarginText(totals({ margin: margin() }))).toBe(
+      "Margin $13.00 (52.0%) before returns and credits",
+    );
   });
   it("drops the percent when the fraction is null", () => {
     expect(productSalesMarginText(totals({ margin: margin({ marginFraction: null }) }))).toBe(
-      "Margin $13.00",
+      "Margin $13.00 before returns and credits",
     );
   });
   it("appends the uncosted line count", () => {
     expect(productSalesMarginText(totals({ margin: margin({ uncostedLines: 1 }) }))).toBe(
-      "Margin $13.00 (52.0%) · 1 line without a cost",
+      "Margin $13.00 (52.0%) before returns and credits · 1 line without a cost",
     );
     expect(productSalesMarginText(totals({ margin: margin({ uncostedLines: 3 }) }))).toBe(
-      "Margin $13.00 (52.0%) · 3 lines without a cost",
+      "Margin $13.00 (52.0%) before returns and credits · 3 lines without a cost",
     );
   });
 });

@@ -210,7 +210,7 @@ export function SalesHistoryCard({
                   <SummaryChip
                     label="Margin"
                     value={fmt(t.margin.margin)}
-                    hint={`${marginPct(t.margin.marginFraction)} on costed lines; ${t.margin.uncostedLines} ${
+                    hint={`${marginPct(t.margin.marginFraction)} on costed lines, before returns and credits; ${t.margin.uncostedLines} ${
                       t.margin.uncostedLines === 1 ? "line" : "lines"
                     } without a cost`}
                   />

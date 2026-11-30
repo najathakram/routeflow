@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { INSIGHT_MAX_WINDOW_MONTHS, insightPeriodFrom } from "@routeflow/types";
 import { Segmented } from "@/components/insights/Segmented";
 import {
   PERIOD_PRESETS,
@@ -48,6 +49,7 @@ export function SalesPeriodRow({
           <input
             type="date"
             value={from}
+            min={to ? insightPeriodFrom(to, INSIGHT_MAX_WINDOW_MONTHS) : undefined}
             onChange={(e) => onFrom(e.target.value)}
             className={DATE_INPUT}
           />
