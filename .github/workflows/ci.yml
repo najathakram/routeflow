@@ -354,6 +354,15 @@ jobs:
         timeout-minutes: ${{ matrix.lane == 'chain' && 30 || 58 }}
         run: |
           echo "::notice title=Lane ${LANE}::nproc $(nproc), $(free -m | awk '/^Mem:/ {print "memory " $2 " MB total, " $7 " MB available"}')"
+          # W-1570 follow-up: the api type check's heap = this runner's free memory - 2048, at most 12288
+          # (scripts/ci/type-check-heap.mjs). Unchanged on the 16 GB runner; on a smaller one it fails as a
+          # named out-of-memory instead of swapping until the runner is lost. NODE_OPTIONS cannot do this:
+          # check-types-ratchet.mjs adds its own --max-old-space-size after it. Pinned by ci-lanes MX14.
+          if [ "$LANE" = chain ]; then
+            CHECK_TYPES_HEAP_MB=$(node scripts/ci/type-check-heap.mjs)
+            export CHECK_TYPES_HEAP_MB
+            echo "::notice title=Lane chain::api type-check heap ${CHECK_TYPES_HEAP_MB} MB"
+          fi
           if [ "$LANE" = chain ] || [ "$LANE" = full ]; then
             bash scripts/ci-budget.sh 56m 60 npm run verify
           else
