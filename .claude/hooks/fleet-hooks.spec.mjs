@@ -379,6 +379,24 @@ test("start-gate: seat cap and ranked id; warn default, deny in enforce; missing
   assert.equal(gate.run(start, c), "", "a non-array seats list counts as empty");
 });
 
+test("start-gate is enforced in the repo's modes.json (drill part 5 passed 2026-11-30): a 9th PC builder is denied", () => {
+  const repoModes = JSON.parse(
+    readFileSync(join(REPO_ROOT, ".claude", "routines", "modes.json"), "utf8"),
+  );
+  assert.equal(repoModes["start-gate"], "enforce");
+  assert.equal(repoModes["assign-guard"], "warn", "assign-guard stays warn-only");
+  const c = mk({ modes: repoModes });
+  jf(c.home, "seats.json", {
+    machine: "pc",
+    caps: { pc: 8, laptop: 3 },
+    seats: [1, 2, 3, 4, 5, 6, 7, 8].map((i) => ({ item: `bk-${i}`, machine: "pc" })),
+  });
+  jf(c.home, "ranked.json", { items: ["bk-12"] });
+  const ninth = hookOut(gate.run(session({ prompt: "role: builder\ndo bk-12 now" }), c));
+  assert.equal(ninth.permissionDecision, "deny");
+  assert.match(ninth.permissionDecisionReason, /8 builders already hold seats on pc, cap is 8/);
+});
+
 test("start-gate: a role line on line 1 or 3 counts, on line 4 it does not", () => {
   const c = mk({ modes: { "start-gate": "enforce" } });
   fullSeats(c.home);
