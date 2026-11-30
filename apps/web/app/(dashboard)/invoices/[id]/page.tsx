@@ -91,6 +91,7 @@ import { useInvoiceTaxSplit } from "@/lib/use-invoice-tax-split";
 import { useDuplicateInvoiceAction } from "@/lib/use-duplicate-invoice-action";
 import { RestrictionOverrideNote } from "@/components/RestrictionOverrideNote";
 import { invoiceLineQtyText } from "@/lib/invoice-line-unit";
+import { invoiceLineSections } from "@/lib/invoice-line-sections";
 import { ComponentSubLines } from "@/components/ComponentSubLines";
 import { InvoiceDisplayRows, displayQtyText } from "@/components/InvoiceDisplayRows";
 import { CHECK_TRANSITIONS, PAYMENT_NO_LONGER_FITS_COPY, withRecordAnyway } from "@routeflow/types";
@@ -1622,6 +1623,10 @@ export default function InvoiceDetailPage() {
   const showPerPiece = showPerPieceColumn(invoice?.items, { hide: invoice?.hidePerPiece === true });
   const sectionedRows = React.useMemo(() => {
     const its = invoice?.items ?? [];
+    // W-1485 R8: a grouped invoice prints category headings over its stored order; its regulated heading is already in
+    // the label, so the tracked-category sectioning below is skipped (no line twice).
+    const byCategory = invoiceLineSections(its, invoice?.lineGrouping);
+    if (byCategory) return { rows: byCategory, grouped: true };
     const inline: typeof its = [];
     const sections = new Map<string, { name: string; items: typeof its }>();
     for (const it of its) {
@@ -1641,7 +1646,7 @@ export default function InvoiceDetailPage() {
       rows.push({ kind: "heading", label: s.name });
       for (const item of s.items) rows.push({ kind: "item", item });
     }
-    return rows;
+    return { rows, grouped: false };
   }, [invoice, invCategoryById]);
 
   if (isLoading) {
@@ -2625,15 +2630,16 @@ export default function InvoiceDetailPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-surface-border">
-                  {sectionedRows.map((row) => {
+                  {sectionedRows.rows.map((row, rowIndex) => {
                     if (row.kind === "heading") {
                       return (
-                        <tr key={`section-${row.label}`} className="bg-amber-50/40">
+                        <tr key={`section-${rowIndex}-${row.label}`} className="bg-amber-50/40">
                           <td
                             colSpan={showPerPiece ? 5 : 4}
                             className="px-8 py-2 text-[11px] font-semibold uppercase tracking-wider text-amber-700"
                           >
-                            {row.label} · regulated
+                            {row.label}
+                            {sectionedRows.grouped ? "" : " · regulated"}
                           </td>
                         </tr>
                       );

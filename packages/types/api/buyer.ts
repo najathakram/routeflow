@@ -7,6 +7,7 @@ import type {
   ChangeRequestType,
   CheckStatus,
   CreditNoteStatus,
+  InvoiceItemSystemKind,
   InvoiceStatus,
   InvoiceTreatment,
   ItemStatus,
@@ -508,6 +509,10 @@ export interface BuyerInvoiceItem {
   displayUnit?: InvoiceDisplayUnitView | null;
   /** SA-1029: price per base piece beside a pack line (display only); null = no per-piece cell. */
   perBaseUnit?: PerBaseUnit | null;
+  /** W-1485 (SA-1308): the category label stamped when the line was created; null = "Other items" on a grouped invoice. */
+  productCategoryLabel?: string | null;
+  /** W-1485: the system purpose marker; `NSF_FEE` goes last inside "Other items". */
+  systemKind?: InvoiceItemSystemKind | null;
 }
 
 /** A payment row on GET /buyer/invoices/:id (newest first). `creditNote` is set when

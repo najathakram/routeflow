@@ -48,6 +48,7 @@ import {
 import { usePaymentStatusCheck } from "../../../lib/use-payment-status-check";
 import { PaymentStatusNotice } from "../../../components/PaymentStatusNotice";
 import { useRecordReturn } from "../../../hooks/useRecordReturn";
+import { dueSoonCaption, termsText } from "../../../lib/customer-money";
 
 function fmt(n: number | string | null | undefined): string {
   const v = n == null ? 0 : typeof n === "string" ? Number(n) : n;
@@ -253,6 +254,17 @@ export default function CustomerDetailScreen() {
               </View>
               <View style={styles.statBox}>
                 <Text
+                  style={[styles.statValue, (statement?.dueSoon?.balance ?? 0) > 0 && styles.amber]}
+                >
+                  {fmt(statement?.dueSoon?.balance)}
+                </Text>
+                <Text style={styles.statLabel}>Due soon</Text>
+                {dueSoonCaption(statement?.dueSoon) ? (
+                  <Text style={styles.statLabel}>{dueSoonCaption(statement?.dueSoon)}</Text>
+                ) : null}
+              </View>
+              <View style={styles.statBox}>
+                <Text
                   style={[
                     styles.statValue,
                     (statement?.pendingOrdersAmount ?? 0) > 0 && styles.amber,
@@ -279,6 +291,7 @@ export default function CustomerDetailScreen() {
                 value={<Text style={styles.rowValue}>{fmt(creditLimit)}</Text>}
               />
             ) : null}
+            <Row label="Terms" value={<Text style={styles.rowValue}>{termsText(customer)}</Text>} />
             <Row
               label="Pricing tier"
               value={

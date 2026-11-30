@@ -456,11 +456,15 @@ export interface AdminInvoice {
     creditNoteId?: string | null;
     advancePaymentId?: string | null;
   }>;
+  /** W-1485: "category" = print category headings over the stored line order; null/absent on every older invoice. */
+  lineGrouping?: string | null;
   items?: Array<{
     id: string;
     description: string;
     /** #2169: the system line kind ("NSF_FEE" for the bounce-fee line), null for a normal line. */
     systemKind?: string | null;
+    /** W-1485: the product category name snapshotted onto the line; null/absent = no category. */
+    productCategoryLabel?: string | null;
     qty: number;
     /** Boxed denomination snapshot — when set, unitPrice is the BOX price. */
     boxes?: number | null;

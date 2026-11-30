@@ -18,9 +18,16 @@ const SURFACES: { file: string; label: string; figure: RegExp; tag?: string }[] 
     figure: /statementMoney\(statement, statementFailed, \(x\) => x\.outstandingAmount, fmt\)/g,
   },
   {
-    file: "app/(dashboard)/customers/[id]/page.tsx",
+    // W-1468: the Invoices tab moved into its own component
+    file: "app/(dashboard)/customers/[id]/_components/CustomerInvoiceHistory.tsx",
     label: "Invoices tab Open balance card",
     figure: /\{outstandingText\}/g,
+  },
+  {
+    // W-1467: the Profile tab Money card's Open balance figure
+    file: "app/(dashboard)/customers/[id]/_components/CustomerMoneyOverview.tsx",
+    label: "customer page Money card Open balance",
+    figure: /\{money\(\(x\) => x\.outstandingAmount\)\}/g,
   },
   {
     file: "app/(dashboard)/customers/[id]/customer-statement-card.tsx",
