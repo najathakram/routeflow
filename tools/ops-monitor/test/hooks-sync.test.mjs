@@ -822,11 +822,45 @@ test("stop hook: the plan rule honours RF_OPS_GATE=off, a missing clone and the 
 
 // ── settings.json ───────────────────────────────────────────────────────────
 test("settings.json: the old trackers are retired, the ops hooks are appended, the rest is kept", () => {
+  // Pins only what the ops monitor owns: its hooks are present, once each, in order, and the
+  // trackers it retired stay gone. Other lanes' hooks may be added to any event without breaking
+  // this suite, so no event is pinned to its exact full list.
   const settings = JSON.parse(readFileSync(join(REPO, ".claude", "settings.json"), "utf8"));
   const cmds = (event) =>
     (settings.hooks[event] ?? []).flatMap((g) =>
       (g.hooks ?? []).map((h) => ({ matcher: g.matcher ?? null, command: h.command })),
     );
+  const key = (c) => `${c.matcher ?? "*"} => ${c.command}`;
+  // Each expected entry appears exactly once, and in the given relative order.
+  const assertInOrder = (event, expected) => {
+    const actual = cmds(event).map(key);
+    let last = -1;
+    for (const want of expected.map(key)) {
+      const hits = actual.filter((a) => a === want).length;
+      assert.equal(
+        hits,
+        1,
+        `${event}: "${want}" appears once (found ${hits}) in ${JSON.stringify(actual)}`,
+      );
+      const at = actual.indexOf(want);
+      assert.ok(
+        at > last,
+        `${event}: "${want}" comes after the previous pinned hook in ${JSON.stringify(actual)}`,
+      );
+      last = at;
+    }
+  };
+  const all = Object.keys(settings.hooks).flatMap((event) => cmds(event).map((c) => c.command));
+  // The GitHub-Project trigger (scripts/work/claude-hook.mjs) is retired from every event.
+  assert.ok(
+    !all.some((c) => c.includes("scripts/work/claude-hook.mjs")),
+    "GitHub-Project trigger retired",
+  );
+  assert.ok(
+    !all.some((c) => c.includes("scripts/work/")),
+    "no scripts/work tracker hook on any event",
+  );
+
   const start_ = cmds("SessionStart").map((c) => c.command);
   // The Plane triage brief stays until the lead retires Plane (scripts/campaign/plane-docs.self-test
   // T14 pins it); only the old GitHub-Project trigger hook is retired here.
@@ -834,33 +868,27 @@ test("settings.json: the old trackers are retired, the ops hooks are appended, t
     start_.some((c) => c.includes("plane-triage")),
     "plane triage brief kept (pinned by T14)",
   );
-  assert.ok(start_.includes("node scripts/check-git-hooks.mjs --warn"), "git-hooks warning kept");
-  assert.ok(start_.includes("node .claude/hooks/ops-brief.mjs"), "ops brief on SessionStart");
-  assert.ok(start_.includes("node .claude/hooks/ops-status.mjs"), "status file on SessionStart");
-  assert.deepEqual(cmds("UserPromptSubmit"), [
+  assertInOrder("SessionStart", [
+    { matcher: null, command: "node scripts/check-git-hooks.mjs --warn" },
+    { matcher: null, command: "node .claude/hooks/ops-brief.mjs" },
+    { matcher: null, command: "node .claude/hooks/ops-status.mjs" },
+  ]);
+  assertInOrder("UserPromptSubmit", [
     { matcher: null, command: "node .claude/hooks/ops-brief.mjs" },
   ]);
-  const post = cmds("PostToolUse");
-  assert.ok(
-    !post.some((c) => c.command.includes("scripts/work/claude-hook.mjs")),
-    "GitHub-Project trigger retired",
-  );
-  assert.deepEqual(
-    post.map((c) => [c.matcher, c.command]),
-    [
-      ["Write|Edit|MultiEdit", "node .claude/hooks/post_tool_use.mjs"],
-      ["Bash", "node .claude/hooks/ops-post-push.mjs"],
-      ["Write|Edit|MultiEdit|SendMessage", "node .claude/hooks/ops-post-plan.mjs"],
-    ],
-  );
-  assert.deepEqual(
-    cmds("Stop").map((c) => c.command),
-    [
-      "node .claude/hooks/stop.mjs",
-      "node .claude/hooks/ops-stop.mjs",
-      "node .claude/hooks/ops-status.mjs",
-    ],
-  );
+  assertInOrder("PostToolUse", [
+    { matcher: "Write|Edit|MultiEdit", command: "node .claude/hooks/post_tool_use.mjs" },
+    { matcher: "Bash", command: "node .claude/hooks/ops-post-push.mjs" },
+    {
+      matcher: "Write|Edit|MultiEdit|SendMessage",
+      command: "node .claude/hooks/ops-post-plan.mjs",
+    },
+  ]);
+  assertInOrder("Stop", [
+    { matcher: null, command: "node .claude/hooks/stop.mjs" },
+    { matcher: null, command: "node .claude/hooks/ops-stop.mjs" },
+    { matcher: null, command: "node .claude/hooks/ops-status.mjs" },
+  ]);
   assert.ok(
     Array.isArray(settings.permissions.allow) && settings.permissions.allow.includes("WebFetch"),
     "permissions untouched",
