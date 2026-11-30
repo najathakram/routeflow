@@ -1,4 +1,10 @@
 import { formatQtySplit } from "@routeflow/pricing";
+import { insightPeriodFrom } from "@routeflow/types/api/analytics-insights";
+import type {
+  InsightPeriodMonths,
+  ProductInsightSaleLine,
+  ProductInsightsTotals,
+} from "@routeflow/types";
 import type { ProductSaleLine, ProductSalesSummary } from "./api/product-sales";
 
 /**
@@ -56,4 +62,48 @@ export function productSaleQtyLabel(
   line: Pick<ProductSaleLine, "qty" | "boxes" | "pieces">,
 ): string {
   return formatQtySplit({ qty: line.qty, boxes: line.boxes, pieces: line.pieces });
+}
+
+/** W-1498: window summary "2 buyers · 10 sold · 3 returned · 7 net" from the server totals. */
+export function productSalesWindowSummary(totals: ProductInsightsTotals): string {
+  const buyers = `${totals.buyers} buyer${totals.buyers === 1 ? "" : "s"}`;
+  const sold = `${totals.invoicedQtyPieces} sold`;
+  if (totals.returnedQtyPieces === 0) return `${buyers} · ${sold}`;
+  return `${buyers} · ${sold} · ${totals.returnedQtyPieces} returned · ${totals.netQtyPieces} net`;
+}
+
+/** W-1498: the window margin line (before returns and credits); null when the server omitted the key (viewer may not see cost). */
+export function productSalesMarginText(totals: ProductInsightsTotals): string | null {
+  const m = totals.margin;
+  if (!m) return null;
+  const pct = m.marginFraction == null ? "" : ` (${(m.marginFraction * 100).toFixed(1)}%)`;
+  const un =
+    m.uncostedLines > 0
+      ? ` · ${m.uncostedLines} line${m.uncostedLines === 1 ? "" : "s"} without a cost`
+      : "";
+  // Gross of returns and credit notes (it sits beside a net figure), so the text says so.
+  return `Margin ${money(m.margin)}${pct} before returns and credits${un}`;
+}
+
+/** W-1498: "3 returned" on a row; null when nothing came back against the line. */
+export function productSaleReturnedText(
+  line: Pick<ProductInsightSaleLine, "returnedQty">,
+): string | null {
+  return line.returnedQty > 0 ? `${line.returnedQty} returned` : null;
+}
+
+/** W-1498: per-row margin; null when the key is absent, "Margin —" when the cost is unknown. */
+export function productSaleLineMarginText(
+  line: Pick<ProductInsightSaleLine, "margin">,
+): string | null {
+  if (!("margin" in line) || line.margin === undefined) return null;
+  return line.margin === null ? "Margin —" : `Margin ${money(line.margin)}`;
+}
+
+/** W-1498: a preset chip's window; same `insightPeriodFrom` as web (T13). */
+export function periodFromPreset(
+  today: string,
+  months: InsightPeriodMonths,
+): { from: string; to: string } {
+  return { from: insightPeriodFrom(today, months), to: today };
 }
