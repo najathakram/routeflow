@@ -177,9 +177,11 @@ export class InvoicePdfService {
     const showBarcodes = !layout.hideBarcodes;
     // SA-1197 C4/C5/C8: the send hands in its one read; a download reads for itself (no query when the switch is off or the
     // invoice cannot carry the block). The rows are decided once here; the template prints what it is given.
+    // One clock per render: the account line's own read and the Generated stamp print the same minute.
+    const renderedAt = new Date();
     const accountRows = accountBlockRows(
       account ??
-        (await readInvoiceAccountBalance(this.prisma, inv, layout, new Date(), tenantZone)),
+        (await readInvoiceAccountBalance(this.prisma, inv, layout, renderedAt, tenantZone)),
       { hideBalanceDue: layout.hideBalanceDue },
     );
 
@@ -269,7 +271,7 @@ export class InvoicePdfService {
       ...(qrDataUri ? { qrDataUri } : {}),
       tenant: tenantInfo,
       variant,
-      generatedAt: new Date(),
+      generatedAt: renderedAt,
       tenantZone,
       depositAmount,
       totalPaid,

@@ -60,6 +60,8 @@ async function render(opts: {
   handed?: InvoiceAccountBalance;
   customer?: Record<string, unknown>;
   zone?: string;
+  /** Runs inside the account block's open-set query (a slow render's clock moving on). */
+  duringAccountRead?: () => void;
 }) {
   mockCapturedInvoice = null;
   const prisma = createMockPrisma();
@@ -67,16 +69,17 @@ async function render(opts: {
     ...INVOICE,
     customer: { ...INVOICE.customer, ...(opts.customer ?? {}) },
   } as any);
-  prisma.invoice.findMany.mockResolvedValue(
-    (opts.others ?? []).map((o, i) => ({
+  prisma.invoice.findMany.mockImplementation((async () => {
+    opts.duringAccountRead?.();
+    return (opts.others ?? []).map((o, i) => ({
       customerId: "cust-1",
       total: o.total,
       status: "SENT",
       dueDate: null,
       payments: [],
       id: `other-${i}`,
-    })) as any,
-  );
+    }));
+  }) as any);
   // The mock answers only the invoice's own tenant: a read aimed at any other tenant finds no config (M3).
   prisma.tenantConfig.findUnique.mockImplementation((async (args: any) =>
     args?.where?.tenantId === INVOICE.tenantId && opts.zone
@@ -198,6 +201,26 @@ describe("InvoicePdfService: the account block (SA-1197)", () => {
     }
   });
 
+  it("one render, one clock: a slow render prints the same minute on the account line and the Generated stamp", async () => {
+    jest.useFakeTimers({ advanceTimers: true });
+    try {
+      jest.setSystemTime(new Date("2026-11-21T22:46:30.000Z"));
+      // the render spans a minute boundary (barcodes, logo): the clock moves on during the account read's query
+      const { props } = await render({
+        config: ON,
+        others: [{ total: 30 }],
+        zone: "America/Chicago",
+        duringAccountRead: () => jest.setSystemTime(new Date("2026-11-21T22:47:31.000Z")),
+      });
+      expect(props.accountRows[0].label).toBe(
+        "Customer account balance as of Nov 21, 2026, 4:46 PM CST",
+      );
+      expect(new Date(props.generatedAt).toISOString()).toBe("2026-11-21T22:46:30.000Z");
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it("L4 (R-32): each render reads the tenant's config once, the zone with the rest", async () => {
     // with the account block on too. The reader takes the zone the letterhead read resolved; the item 10 test above pins
     // that by its label (this mock has no ambient tenant, so a reader-side read would print UTC, not CST).
@@ -213,6 +236,12 @@ describe("InvoicePdfService: the account block (SA-1197)", () => {
   it("D3-8: the template gets the tenant's zone for the Generated stamp; no zone falls back to UTC", async () => {
     expect((await render({ zone: "America/Chicago" })).props.tenantZone).toBe("America/Chicago");
     expect((await render({})).props.tenantZone).toBe("UTC");
+  });
+
+  it("D3-8b: a stored zone the runtime does not know prints UTC on the stamp and the account line, never a 500", async () => {
+    const { props } = await render({ config: ON, others: [{ total: 30 }], zone: "Not/AZone" });
+    expect(props.tenantZone).toBe("UTC");
+    expect(props.accountRows[0].label).toMatch(/ UTC$/);
   });
 
   it("D3-9: the zone read is scoped to the invoice's own tenant (M3: tenant isolation)", async () => {
