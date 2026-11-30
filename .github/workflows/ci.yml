@@ -367,6 +367,25 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+      # Campaign reports (R-442): each jest lane's .campaign/runs/*.json, tagged with its lane id, for the
+      # final Verify to merge and run campaign-check's report coverage on (the chain lane defers it).
+      # Only from a passing lane (a red lane already turns Verify red); overwrite keeps one per lane on
+      # a re-run. Not on a master push, which runs three lanes only (no whole suite to merge).
+      - name: Upload campaign reports (jest lanes)
+        if: matrix.lane != 'chain' && matrix.lane != 'full' && github.event_name != 'push'
+        env:
+          LANE: ${{ matrix.lane }}
+        run: mkdir -p .campaign/runs && printf '%s\n' "$LANE" > .campaign/runs/lane.txt
+      - if: matrix.lane != 'chain' && matrix.lane != 'full' && github.event_name != 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: campaign-${{ strategy.job-index }}
+          path: .campaign/runs/
+          include-hidden-files: true
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 3
+
       # Registry state, not tree state, so CI and not the local gate. F12-001: fail on a CRITICAL
       # production advisory, report highs without blocking. scripts/ci-audit-critical.mjs bounds the
       # retries: it fails on critical findings, never on registry unavailability (2026-09-04, the
@@ -395,7 +414,7 @@ jobs:
     permissions:
       contents: read
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Every lane passed
         env:
@@ -406,6 +425,28 @@ jobs:
             echo "::error title=Verify::the lanes ended '${LANES_RESULT}' (a lane failed, was cancelled or did not run); open the Lane jobs of this run"
             exit 1
           fi
+
+      # Campaign report coverage (R-442), the check the single Verify ran after its jest pass: merge the
+      # jest lanes' reports (scripts/ci-lanes.mjs --merge-campaign; api is whole only when all four api
+      # writers uploaded) and run campaign-check with full enforcement (no RF_VERIFY_LANE here). Plain
+      # node, no install: campaign-check imports nothing from node_modules. Not on a master push (three
+      # lanes) and not on a self-hosted dispatch (its `full` lane ran campaign-check inside verify).
+      - if: github.event_name != 'push' && inputs.runner != 'self-hosted'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: github.event_name != 'push' && inputs.runner != 'self-hosted'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - if: github.event_name != 'push' && inputs.runner != 'self-hosted'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: campaign-*
+          path: ${{ runner.temp }}/campaign
+      - name: Campaign report coverage (merged lane reports)
+        if: github.event_name != 'push' && inputs.runner != 'self-hosted'
+        run: node scripts/ci-lanes.mjs --merge-campaign "$RUNNER_TEMP/campaign" && node scripts/campaign-check.mjs
 
   # ─── parity: every spec file the lanes must run is in exactly one lane (SA-1250) ────────────────
   # Also checks that the matrix above lists exactly the lanes of LANES (`--parity` reads this file).

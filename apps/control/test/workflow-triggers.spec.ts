@@ -43,10 +43,21 @@ function globToRegExp(glob: string): RegExp {
   return new RegExp(`^${withGlobs}$`);
 }
 
-/** True when `glob` would select ctl/state or ctl/archive. Unmodelled syntax counts as a match. */
+/** Glob syntax this matcher does not model (`?`, `+`, `[...]`): never trusted in the safe direction. */
+const UNMODELLED = /[?+[]/;
+
+/** True when `glob` would select ctl/state or ctl/archive. Unmodelled syntax counts as a match (so an
+ *  allow-list entry using it fails closed). */
 function matchesCtlState(glob: string): boolean {
-  if (/[?+[]/.test(glob)) return true;
+  if (UNMODELLED.test(glob)) return true;
   return CTL_BRANCHES.some((b) => globToRegExp(glob).test(b));
+}
+
+/** True when an ignore glob PROVABLY matches `branch`. Unmodelled syntax never counts as matching
+ *  (R-442: the opposite direction to matchesCtlState, so branches-ignore fails closed too). */
+function ignoreCovers(glob: string, branch: string): boolean {
+  if (UNMODELLED.test(glob)) return false;
+  return globToRegExp(glob).test(branch);
 }
 
 /** R28 for one workflow's `on.push` value (undefined = no push trigger). */
@@ -54,7 +65,12 @@ function pushAllowed(pushTrigger: unknown): boolean {
   if (pushTrigger === undefined) return true;
   const p = (pushTrigger ?? {}) as { branches?: unknown; "branches-ignore"?: unknown };
   const ignore = p["branches-ignore"];
-  if (Array.isArray(ignore)) return ignore.some((g) => typeof g === "string" && matchesCtlState(g));
+  // A `!` entry in branches-ignore re-includes branches, so any negation fails closed.
+  if (Array.isArray(ignore))
+    return (
+      ignore.every((g) => typeof g === "string" && !g.startsWith("!")) &&
+      CTL_BRANCHES.every((b) => ignore.some((g) => typeof g === "string" && ignoreCovers(g, b)))
+    );
   const allow = p.branches;
   if (Array.isArray(allow) && allow.length > 0)
     return allow.every((g) => typeof g === "string" && !g.startsWith("!") && !matchesCtlState(g));
@@ -86,6 +102,16 @@ describe("the R28 matcher (GitHub filter globs)", () => {
     ["branches: [!foo]", { branches: ["!foo"] }],
     ["a bare push:", null],
     ["branches-ignore that misses ctl", { "branches-ignore": ["release/*"] }],
+    [
+      "branches-ignore: [release?] (unmodelled, never covering)",
+      { "branches-ignore": ["release?"] },
+    ],
+    ["branches-ignore: [v[0-9]*] (unmodelled, never covering)", { "branches-ignore": ["v[0-9]*"] }],
+    ["branches-ignore: [ctl/state] (misses ctl/archive)", { "branches-ignore": ["ctl/state"] }],
+    [
+      "branches-ignore: [ctl/**, !ctl/state] (negation re-includes)",
+      { "branches-ignore": ["ctl/**", "!ctl/state"] },
+    ],
   ])("RED: %s", (_name, push) => {
     expect(pushAllowed(push)).toBe(false);
   });
@@ -94,6 +120,11 @@ describe("the R28 matcher (GitHub filter globs)", () => {
     ["no push trigger", undefined],
     ["branches: [master]", { branches: ["master"] }],
     ["branches-ignore: [ctl/**]", { "branches-ignore": ["ctl/**"] }],
+    ["branches-ignore: [ctl/*, release/*]", { "branches-ignore": ["ctl/*", "release/*"] }],
+    [
+      "branches-ignore: [ctl/state, ctl/archive]",
+      { "branches-ignore": ["ctl/state", "ctl/archive"] },
+    ],
   ])("GREEN: %s", (_name, push) => {
     expect(pushAllowed(push)).toBe(true);
   });

@@ -8,8 +8,9 @@
 // 0 as ok and 1 as red. Pending = the head is still running and the last settled commit is green.
 // Red means: stop merging. The report names the master commit and the PR its squash title carries.
 // Pending with a red last-settled commit is red: a newer run that has not finished does not clear it.
-// A required check with no run at all on a commit (commits from before this probe's PR) is "missing",
-// read as pending; such a commit never counts as settled.
+// A required check with no run at all on a commit (commits from before this probe's PR, or a run
+// superseded in ci.yml's master queue) is "missing", read as pending; such a commit never counts as
+// settled. Missing on MISSING_RED_AFTER (3) consecutive commits from the head is RED (R-442).
 
 import { execFileSync } from "node:child_process";
 import path from "node:path";
@@ -17,6 +18,7 @@ import { fileURLToPath } from "node:url";
 
 export const REQUIRED = ["Verify", "Parity", "tool-tests", "light-check"];
 const LOOKBACK = 5;
+export const MISSING_RED_AFTER = 3;
 const OK = new Set(["success"]);
 
 /** The PR number a squash-merge title ends with: "feat(x): y (#4618)" -> 4618. */
@@ -61,6 +63,20 @@ export function masterGreen({ repo, gh }) {
   }
   const head = rows[0];
   const settled = rows.find((r) => r.state !== "pending") ?? null;
+  // R-442: a check missing on MISSING_RED_AFTER consecutive commits from the head is not "still
+  // coming": its workflow never started (a trigger, filter or concurrency fault). That is red.
+  const neverRan = REQUIRED.filter(
+    (name) =>
+      rows.length >= MISSING_RED_AFTER &&
+      rows.slice(0, MISSING_RED_AFTER).every((r) => r.waiting.includes(`${name} (missing)`)),
+  );
+  if (neverRan.length) {
+    const failing = [
+      ...head.failing,
+      ...neverRan.map((n) => `${n} (missing on the last ${MISSING_RED_AFTER} master commits)`),
+    ];
+    return { state: "red", head: { ...head, state: "red", failing }, lastSettled: settled };
+  }
   const state = head.state === "pending" && settled?.state === "red" ? "red" : head.state;
   return { state, head, lastSettled: settled };
 }

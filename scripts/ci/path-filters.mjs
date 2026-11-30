@@ -4,13 +4,14 @@
 // with no check running (#4617 -> #4625). path-filters.test.mjs runs `uncoveredReads` over the real
 // repo and fails naming the test, the file it reads and the workflows that run it.
 //
-// The scan is text-based and one level deep, on purpose (no parser package; tool-tests installs none):
+// The scan is text-based (no parser package; tool-tests installs none). Per file it finds:
 //   - constants derived from the test's own location (`import.meta.url` / `__dirname`), and from each
 //     other, then every `join|resolve(CONST, "a", "b")` and `new URL("../x", import.meta.url)`;
 //   - whole repo paths written as string literals (".claude/settings.json") that exist in the repo;
 //   - relative import specifiers ("../lib/x.mjs").
 // A call with a non-literal segment (`join(REPO, ".claude", "hooks", name)`) counts as a read of the
-// directory it names so far. Files the scripts under test read in turn are not followed.
+// directory it names so far. Every repo module a test reaches is scanned the same way, transitively
+// (R-442: desk.test.mjs -> merge-desk.mjs -> review-tier.mjs -> scripts/lib/risk-paths.mjs).
 // Out of scope here: control.yml (apps/control/test/ci-workflow.spec.ts already pins its paths) and
 // db-migrations.yml (jest DB specs; its paths are curated per file).
 
@@ -91,7 +92,8 @@ export function triggers(filter, file) {
   const hit = (globs) =>
     globs.some((g) => globToRegExp(g).test(file) || globToRegExp(g).test(`${file}/x`));
   if (filter.paths) return hit(filter.paths);
-  if (filter.pathsIgnore) return !filter.pathsIgnore.every((g) => globToRegExp(g).test(file));
+  // paths-ignore: the change starts the run unless SOME ignore glob matches the file (R-442).
+  if (filter.pathsIgnore) return !filter.pathsIgnore.some((g) => globToRegExp(g).test(file));
   return true;
 }
 
@@ -176,12 +178,34 @@ export function uncoveredReads({ workflows, listFiles, readFile, root, exists })
         runners.set(t, [...new Set([...(runners.get(t) ?? []), wf])]);
   const out = [];
   for (const [test, wfs] of [...runners].sort()) {
-    for (const read of repoReadsOf(readFile(test), test, { root, exists })) {
+    for (const { read, via } of transitiveReads(test, { readFile, root, exists })) {
       if (!wfs.some((wf) => triggers(prFilter(workflows[wf]), read)))
-        out.push({ test, read, workflows: wfs });
+        out.push({ test, read, via, workflows: wfs });
     }
   }
   return out;
+}
+
+const MODULE = /\.(?:mjs|cjs|js)$/;
+
+/** Every read of `test` and, transitively, of each repo module it reaches (a module read is itself a
+ *  file to scan: desk.test.mjs -> desk.mjs -> scripts/lib/registry-root.mjs). `via` names the module
+ *  whose text holds the read (the test itself for a direct one). */
+export function transitiveReads(test, { readFile, root, exists }) {
+  const seen = new Set([test]);
+  const queue = [test];
+  const out = new Map(); // read -> via
+  while (queue.length) {
+    const file = queue.shift();
+    for (const read of repoReadsOf(readFile(file), file, { root, exists })) {
+      if (!out.has(read)) out.set(read, file);
+      if (MODULE.test(read) && !seen.has(read)) {
+        seen.add(read);
+        queue.push(read);
+      }
+    }
+  }
+  return [...out].map(([read, via]) => ({ read, via }));
 }
 
 /** Problems with TEST_SETS against the workflow text: a missing workflow or evidence line. */

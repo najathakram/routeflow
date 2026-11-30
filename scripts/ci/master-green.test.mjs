@@ -2,7 +2,15 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { EXIT, REQUIRED, commitState, describe, masterGreen, prOf } from "./master-green.mjs";
+import {
+  EXIT,
+  MISSING_RED_AFTER,
+  REQUIRED,
+  commitState,
+  describe,
+  masterGreen,
+  prOf,
+} from "./master-green.mjs";
 
 const run = (
   name,
@@ -126,6 +134,32 @@ test("masterGreen: a running head does not clear a red settled commit", () => {
   const res = masterGreen({ repo: "acme/app", gh });
   assert.equal(res.state, "red");
   assert.match(describe(res), /RED at aaa111 \(#4701\)/);
+});
+
+test("masterGreen: a check missing on 3 consecutive master commits is RED, naming it (R-442)", () => {
+  const noTool = () => allGreen().filter((r) => r.name !== "tool-tests");
+  const { gh } = fakeGh([
+    { sha: "eee555", message: "feat: e (#4705)", runs: noTool() },
+    { sha: "ddd444", message: "feat: d (#4704)", runs: noTool() },
+    { sha: "ccc333", message: "feat: c (#4703)", runs: noTool() },
+    { sha: "bbb222", message: "feat: b (#4702)", runs: allGreen() },
+  ]);
+  const res = masterGreen({ repo: "acme/app", gh });
+  assert.equal(res.state, "red");
+  assert.equal(res.head.sha, "eee555");
+  assert.match(res.head.failing.join(), /tool-tests \(missing on the last 3 master commits\)/);
+  assert.match(describe(res), /^master-green: RED at eee555 \(#4705\): tool-tests \(missing/);
+  assert.equal(MISSING_RED_AFTER, 3);
+});
+
+test("masterGreen: missing on only 2 commits, over a green one, stays pending", () => {
+  const noTool = () => allGreen().filter((r) => r.name !== "tool-tests");
+  const { gh } = fakeGh([
+    { sha: "eee555", message: "feat: e (#4705)", runs: noTool() },
+    { sha: "ddd444", message: "feat: d (#4704)", runs: noTool() },
+    { sha: "ccc333", message: "feat: c (#4703)", runs: allGreen() },
+  ]);
+  assert.equal(masterGreen({ repo: "acme/app", gh }).state, "pending");
 });
 
 test("masterGreen: green head", () => {

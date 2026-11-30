@@ -11,13 +11,16 @@ All four: no `npm ci`, pinned actions, one run per PR (`concurrency` cancels sup
 names are a contract: the merge script requires them by name.
 
 `ci.yml` (2026-11-30): `Lane <id>` jobs, one per row of `LANES` in `scripts/ci-lanes.mjs`, and one final
-`Verify` that is red unless every lane passed. Every master push runs the cross-cutting lanes, `Parity`,
-`tool-tests` and `light-check`.
+`Verify` that is red unless every lane passed. On a PR the final `Verify` also merges the jest lanes'
+campaign reports (`node scripts/ci-lanes.mjs --merge-campaign`) and runs `campaign-check` report coverage.
+Every master push runs the cross-cutting lanes, `Parity`, `tool-tests` and `light-check`.
 
 - `master-green.mjs`: the merge desk's probe. `node scripts/ci/master-green.mjs [--json]` exits 0 green or
-  pending, 1 red (stop merging; names the commit and its PR), 2 probe failed.
+  pending, 1 red (stop merging; names the commit and its PR; also a check missing on 3 commits in a
+  row), 2 probe failed.
 - `path-filters.mjs`: `path-filters.test.mjs` fails when a test run by a path-filtered workflow reads a
-  file outside that workflow's `paths:` (the 2026-11-29 hooks-sync break). Add the file to `paths:`.
+  file outside that workflow's `paths:`, directly or through a module it imports (the 2026-11-29
+  hooks-sync break). Add the file to `paths:`.
 
 Tests of these scripts: `node --test scripts/ci/*.test.mjs` (`workflows.test.mjs` fails on any action
 not pinned to a commit sha, and pins the names above).

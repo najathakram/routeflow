@@ -16,6 +16,7 @@ import {
   expectedMatrix,
   matrixCheck,
   matrixFromWorkflow,
+  mergeCampaignReports,
   parityCheck,
   repoTruthCoverage,
 } from "./ci-lanes.mjs";
@@ -229,6 +230,86 @@ check(
     lanesJob,
   ),
   true,
+);
+// -- campaign reports: the final Verify merges the jest lanes' reports and runs report coverage (R-442) ---------
+const rep = (head, n, extra = {}) => ({
+  numTotalTests: n,
+  numPassedTests: n,
+  numFailedTests: 0,
+  generatedAt: `2026-11-30T08:0${n}:00.000Z`,
+  gitHead: head,
+  partial: true,
+  partialPatterns: ["--shard"],
+  testResults: [{ name: `s${n}`, assertionResults: [] }],
+  ...extra,
+});
+const apiWriters = LANES.filter((l) => l.campaign?.includes("api")).map((l) => l.id);
+check("MC0 api's campaign report has four writers: three shards and the scripts lane", apiWriters, [
+  "api-unit-1/3",
+  "api-unit-2/3",
+  "api-unit-3/3",
+  "api-scripts",
+]);
+const allApi = Object.fromEntries(
+  apiWriters.map((id, i) => [id, { "api.json": rep("abc", i + 1) }]),
+);
+const whole = mergeCampaignReports({
+  ...allApi,
+  web: { "web.json": rep("abc", 7, { partial: false }) },
+});
+check(
+  "MC1 every api writer uploaded: one whole api.json (union of suites, oldest generatedAt), web.json as-is",
+  [
+    whole.problems,
+    whole.files["api.json"].partial,
+    whole.files["api.json"].testResults.length,
+    whole.files["api.json"].numTotalTests,
+    whole.files["api.json"].generatedAt,
+    whole.files["web.json"].generatedAt,
+  ],
+  [[], false, 4, 10, "2026-11-30T08:01:00.000Z", "2026-11-30T08:07:00.000Z"],
+);
+const noShard = { ...allApi };
+delete noShard["api-unit-2/3"];
+const lostShard = mergeCampaignReports(noShard);
+check(
+  "MC2 probe: a missing api writer is a problem naming it, and no api.json is written",
+  [lostShard.problems.join("|").includes("api-unit-2/3"), "api.json" in lostShard.files],
+  [true, false],
+);
+check(
+  "MC3 a one-writer report keeps its own partial flag (never laundered)",
+  mergeCampaignReports({ web: { "web.json": rep("abc", 7) } }).files["web.json"].partial,
+  true,
+);
+check(
+  "MC4 an unknown lane, a report its lane does not list, and lanes on different commits are problems",
+  [
+    mergeCampaignReports({ nope: {} }).problems.length,
+    mergeCampaignReports({ web: { "api.json": rep("abc", 1) } }).problems.length > 0,
+    mergeCampaignReports({ ...allApi, "api-scripts": { "api.json": rep("zzz", 4) } })
+      .problems.join("|")
+      .includes("different commits"),
+  ],
+  [1, true, true],
+);
+const verifyText = job("verify");
+check(
+  "MX11 jest lanes upload their reports; the final Verify merges them and runs full campaign-check",
+  [
+    /- name: Upload campaign reports \(jest lanes\)\n\s+if: matrix\.lane != 'chain' && matrix\.lane != 'full' && github\.event_name != 'push'/.test(
+      lanesJob,
+    ),
+    /name: campaign-\$\{\{ strategy\.job-index \}\}/.test(lanesJob),
+    /uses: actions\/download-artifact@[0-9a-f]{40} # v[\d.]+\n\s+with:\n\s+pattern: campaign-\*/.test(
+      verifyText,
+    ),
+    /node scripts\/ci-lanes\.mjs --merge-campaign "\$RUNNER_TEMP\/campaign" && node scripts\/campaign-check\.mjs/.test(
+      verifyText,
+    ),
+    /RF_VERIFY_LANE/.test(verifyText),
+  ],
+  [true, true, true, true, false],
 );
 check(
   "RT1 turbo lanes run test:repo-truth as well as test (web/mobile/scanning cross-workspace specs)",

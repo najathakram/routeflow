@@ -13,6 +13,7 @@ import {
   evidenceProblems,
   prFilter,
   repoReadsOf,
+  transitiveReads,
   triggers,
   uncoveredReads,
 } from "./path-filters.mjs";
@@ -40,7 +41,8 @@ const HOOKS_SYNC = "tools/ops-monitor/test/hooks-sync.test.mjs";
 
 test("every file a path-filtered test reads starts a workflow that runs that test", () => {
   const bad = scan(realWorkflows()).map(
-    (u) => `${u.test} reads ${u.read}, which no paths: of ${u.workflows.join(" / ")} matches`,
+    (u) =>
+      `${u.test} reads ${u.read}${u.via === u.test ? "" : ` (through ${u.via})`}, which no paths: of ${u.workflows.join(" / ")} matches`,
   );
   assert.deepEqual(
     bad,
@@ -130,6 +132,36 @@ test("the read scan ignores declarations quoted inside a string (fixture code is
   assert.deepEqual(reads, []);
 });
 
+test("the scan follows imported repo modules transitively and names the module holding the read", () => {
+  const files = {
+    "scripts/fleet/a.test.mjs": 'import { d } from "./desk.mjs";',
+    "scripts/fleet/desk.mjs": 'import { r } from "../lib/root.mjs";',
+    "scripts/lib/root.mjs":
+      'const HERE = dirname(fileURLToPath(import.meta.url));\nconst J = readFileSync(join(HERE, "src.json"), "utf8");',
+    "scripts/lib/src.json": "{}",
+  };
+  const reads = transitiveReads("scripts/fleet/a.test.mjs", {
+    readFile: (f) => files[f],
+    root: "/r",
+    exists: (f) => f in files || f === "scripts/lib",
+  });
+  const by = Object.fromEntries(reads.map((r) => [r.read, r.via]));
+  assert.equal(by["scripts/lib/root.mjs"], "scripts/fleet/desk.mjs");
+  assert.equal(by["scripts/lib/src.json"], "scripts/lib/root.mjs");
+  const wf =
+    'on:\n  pull_request:\n    paths:\n      - "scripts/fleet/**"\n      - "scripts/lib/root.mjs"\n';
+  const uncovered = uncoveredReads({
+    workflows: { "tool-tests.yml": wf, "light-check.yml": wf },
+    listFiles: (globs) =>
+      globs.includes("scripts/fleet/*.test.mjs") ? ["scripts/fleet/a.test.mjs"] : [],
+    readFile: (f) => files[f],
+    root: "/r",
+    exists: (f) => f in files || f === "scripts/lib",
+  }).map((u) => u.read);
+  assert.ok(uncovered.includes("scripts/lib/src.json"), `two hops deep: ${uncovered.join(", ")}`);
+  assert.ok(!uncovered.includes("scripts/lib/root.mjs"));
+});
+
 test("triggers: paths, paths-ignore, folders, GitHub glob meaning", () => {
   const f = prFilter(
     'on:\n  pull_request:\n    paths:\n      - "tools/**"\n      - ".claude/settings.json"\n  push:\n',
@@ -142,5 +174,8 @@ test("triggers: paths, paths-ignore, folders, GitHub glob meaning", () => {
   const ign = { paths: null, pathsIgnore: ["**.md", "docs/**"] };
   assert.equal(triggers(ign, "docs/a.md"), false);
   assert.equal(triggers(ign, "scripts/a.mjs"), true);
+  // R-442: one matching ignore glob is enough to skip the run (`some`, never `every`)
+  assert.equal(triggers(ign, "docs/a.txt"), false);
+  assert.equal(triggers(ign, "README.md"), false);
   assert.equal(triggers(null, "x"), false);
 });

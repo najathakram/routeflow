@@ -4,6 +4,7 @@
  *
  *   node scripts/ci-lanes.mjs --list <id>     the spec files (or workspaces) the lane runs
  *   node scripts/ci-lanes.mjs --run <id>      run one lane (what ci.yml's `lanes` matrix calls)
+ *   node scripts/ci-lanes.mjs --merge-campaign <dir>   merge the jest lanes' campaign reports (ci.yml's final Verify)
  *   node scripts/ci-lanes.mjs --parity        every spec the single Verify ran is in exactly ONE lane, every
  *                                             workspace with a test or test:repo-truth script has a lane, and
  *                                             ci.yml's matrix lists exactly these lanes (expectedMatrix)
@@ -15,7 +16,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -33,22 +34,30 @@ export const TURBO_TEST = [
   "--continue=dependencies-successful",
 ];
 
-/** `jest` = a jest config of apps/api (null = package.json's), `shard` = k/n; `turbo` = filters of a turbo `test`. */
+/** `jest` = a jest config of apps/api (null = package.json's), `shard` = k/n; `turbo` = filters of a turbo `test`.
+ *  `campaign` = the .campaign/runs/<name>.json reports the lane's jest runs write (scripts/jest-campaign-reporter.cjs);
+ *  the final Verify merges them, and a report several lanes write is whole only when every one of them uploaded it. */
 export const LANES = [
   { id: "chain", workspaces: [], masterPush: true },
   ...[1, 2, 3].map((k) => ({
     id: `api-unit-${k}/3`,
     workspaces: [API],
     jest: { config: null, shard: `${k}/3` },
+    campaign: ["api"],
   })),
-  { id: "api-scripts", workspaces: [API], jest: { config: "jest.scripts.config.js" } },
+  {
+    id: "api-scripts",
+    workspaces: [API],
+    jest: { config: "jest.scripts.config.js" },
+    campaign: ["api"],
+  },
   {
     id: "api-repo-truth",
     workspaces: [API],
     jest: { config: "jest.repo-truth.config.js" },
     masterPush: true,
   },
-  { id: "web", workspaces: ["@routeflow/web"], turbo: ["@routeflow/web"] },
+  { id: "web", workspaces: ["@routeflow/web"], turbo: ["@routeflow/web"], campaign: ["web"] },
   {
     id: "mobile+packages",
     workspaces: [
@@ -58,6 +67,7 @@ export const LANES = [
       "@routeflow/scanning",
     ],
     turbo: ["@routeflow/mobile", "@routeflow/pricing", "@routeflow/returns", "@routeflow/scanning"],
+    campaign: ["mobile", "pricing", "returns"],
     masterPush: true,
   },
 ];
@@ -103,6 +113,93 @@ export function matrixCheck(text, lanes = LANES) {
         `ci.yml matrix (${k}) lists ${JSON.stringify(got[k])}; LANES wants ${JSON.stringify(want[k])}`,
       );
   return problems;
+}
+
+// -- campaign reports (R-442) -----------------------------------------------------------------------
+/**
+ * Merge the jest lanes' campaign reports into the one-per-workspace files campaign-check reads.
+ * `byLane` = { laneId: { "<name>.json": report } }, the reports each lane uploaded. A report written by ONE lane
+ * passes through unchanged (its own partial flag stands). A report written by SEVERAL lanes (api: three shards and
+ * the scripts lane) is the union of their suites, and whole (partial: false) only when EVERY lane LANES says writes
+ * it uploaded it: Parity proves those lanes partition the spec files, so their union is the full suite the single
+ * Verify ran. A missing writer, an unknown lane, an unexpected report or a lane on another commit is a problem,
+ * never a silent pass. Returns { files: { "<name>.json": report }, problems: [] }.
+ */
+export function mergeCampaignReports(byLane, lanes = LANES) {
+  const problems = [];
+  const files = {};
+  const writers = {};
+  for (const l of lanes) for (const n of l.campaign ?? []) (writers[`${n}.json`] ??= []).push(l.id);
+  for (const id of Object.keys(byLane)) {
+    if (!lanes.some((l) => l.id === id)) problems.push(`campaign reports from unknown lane ${id}`);
+    for (const name of Object.keys(byLane[id]))
+      if (!writers[name]?.includes(id))
+        problems.push(
+          `lane ${id} uploaded ${name}, which LANES does not list for it (add it to the lane's campaign)`,
+        );
+  }
+  for (const [name, ids] of Object.entries(writers)) {
+    const have = ids.filter((id) => byLane[id]?.[name]);
+    if (have.length === 0) continue; // campaign-check names a missing report itself (and forces a real run)
+    const missing = ids.filter((id) => !have.includes(id));
+    if (missing.length) {
+      problems.push(
+        `${name}: lane(s) ${missing.join(", ")} uploaded no report, so the merged suite is not whole`,
+      );
+      continue;
+    }
+    const parts = have.map((id) => byLane[id][name]);
+    if (parts.length === 1) {
+      files[name] = parts[0];
+      continue;
+    }
+    const heads = [...new Set(parts.map((p) => p.gitHead ?? null))];
+    if (heads.length > 1)
+      problems.push(`${name}: lanes ran on different commits (${heads.join(", ")})`);
+    const sum = (k) => parts.reduce((a, p) => a + (Number(p[k]) || 0), 0);
+    files[name] = {
+      numTotalTests: sum("numTotalTests"),
+      numPassedTests: sum("numPassedTests"),
+      numFailedTests: sum("numFailedTests"),
+      generatedAt: parts.map((p) => p.generatedAt).sort()[0] ?? null, // the oldest part decides freshness
+      gitHead: heads[0],
+      partial: false,
+      partialPatterns: [],
+      mergedFrom: have,
+      testResults: parts.flatMap((p) => p.testResults ?? []),
+    };
+  }
+  return { files, problems };
+}
+
+/** CLI: <dir>/<artifact>/lane.txt names the lane, <dir>/<artifact>/*.json are its reports; writes .campaign/runs. */
+function runMergeCampaign(dir) {
+  const byLane = {};
+  const problems = [];
+  for (const art of readdirSync(dir)) {
+    const base = path.join(dir, art);
+    const laneFile = path.join(base, "lane.txt");
+    if (!existsSync(laneFile)) {
+      problems.push(`artifact ${art} has no lane.txt`);
+      continue;
+    }
+    const id = readFileSync(laneFile, "utf8").trim();
+    if (byLane[id]) problems.push(`two artifacts claim lane ${id}`);
+    byLane[id] = {};
+    for (const f of readdirSync(base).filter((n) => n.endsWith(".json")))
+      byLane[id][f] = JSON.parse(readFileSync(path.join(base, f), "utf8"));
+  }
+  const merged = mergeCampaignReports(byLane);
+  problems.push(...merged.problems);
+  const out = path.join(ROOT, ".campaign", "runs");
+  mkdirSync(out, { recursive: true });
+  for (const [name, report] of Object.entries(merged.files))
+    writeFileSync(path.join(out, name), JSON.stringify(report));
+  console.log(
+    `ci-lanes merge-campaign: ${Object.keys(byLane).length} lane(s) -> ${Object.keys(merged.files).join(", ") || "no reports"}`,
+  );
+  for (const p of problems) console.error(`::error title=campaign reports::${p}`);
+  return problems.length ? 1 : 0;
 }
 
 /** Every workspace with a test:repo-truth script runs it in a lane: api's own lane, or a turbo lane naming it. */
@@ -273,6 +370,7 @@ function main() {
   const [flag, arg] = process.argv.slice(2);
   if (flag === "--parity") process.exit(runParity());
   if (flag === "--run") process.exit(runLane(arg));
+  if (flag === "--merge-campaign") process.exit(runMergeCampaign(arg));
   if (flag === "--list") {
     const lane = LANES.find((l) => l.id === arg);
     if (!lane) throw new Error(`unknown lane ${arg}`);
@@ -280,7 +378,7 @@ function main() {
     console.log(out.join("\n"));
     return;
   }
-  console.error("usage: ci-lanes.mjs --list <id> | --run <id> | --parity");
+  console.error("usage: ci-lanes.mjs --list <id> | --run <id> | --merge-campaign <dir> | --parity");
   process.exit(2);
 }
 
