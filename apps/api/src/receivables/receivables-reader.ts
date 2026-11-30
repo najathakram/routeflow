@@ -52,10 +52,10 @@ export interface ReceivablesScope {
   /** The aging interval in days (30 by default). It moves bucket edges only, never a total. */
   intervalDays?: number;
   /**
-   * The request's tenant context, when the caller has one. A request tenant that differs from `tenantId` throws (a
-   * cron or system path has none and passes none).
+   * The request's tenant context. Required, so no caller can skip the check by leaving it out: a request path passes
+   * its context, and a request tenant that differs from `tenantId` throws; a cron or system path passes `null`.
    */
-  tenantContext?: { getOrNull(): string | null };
+  tenantContext: { getOrNull(): string | null } | null;
 }
 
 export interface ReceivableRow {
@@ -110,7 +110,8 @@ export function receivablesSql(tenantId: string, customerIds?: readonly string[]
       "i"."depositPercent"::text AS "depositPercent", "i"."depositDueDate" AS "depositDueDate",
       "i"."expectedPaymentMethod"::text AS "expectedPaymentMethod"
     FROM "Invoice" "i"
-    LEFT JOIN "Order" "o" ON "o"."id" = "i"."orderId" AND "i"."status" = ${InvoiceStatus.DRAFT}::"InvoiceStatus"
+    LEFT JOIN "Order" "o" ON "o"."id" = "i"."orderId" AND "o"."tenantId" = ${tenantId}
+      AND "i"."status" = ${InvoiceStatus.DRAFT}::"InvoiceStatus"
     WHERE "i"."tenantId" = ${tenantId}
       AND "i"."status" IN (${statusIn(READ_STATUSES)})
       ${customerIds ? Prisma.sql`AND "i"."customerId" = ANY(${[...customerIds]}::text[])` : Prisma.empty}
@@ -177,6 +178,8 @@ export async function readReceivables(
   if (!(now instanceof Date) || Number.isNaN(now.getTime()))
     throw new Error("readReceivables needs a valid `now`");
   if (zone === undefined) throw new Error("readReceivables needs a zone (null means UTC)");
+  if (scope.tenantContext === undefined)
+    throw new Error("readReceivables needs a tenantContext (null only on a cron or system path)");
   const requestTenant = scope.tenantContext?.getOrNull() ?? null;
   if (requestTenant && requestTenant !== tenantId)
     throw new Error("readReceivables: the tenant id differs from the request's tenant");

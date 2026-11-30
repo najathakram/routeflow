@@ -127,7 +127,7 @@ describeDb("readReceivables (SA-1551 R1), real Postgres", () => {
   }
 
   const read = (tenantId: string, extra: { customerIds?: string[] } = {}) =>
-    readReceivables(prisma, { tenantId, now: NOW, zone: ZONE, ...extra });
+    readReceivables(prisma, { tenantId, now: NOW, zone: ZONE, tenantContext: null, ...extra });
 
   it("T1: a delivered DRAFT past its due date is delivered-not-invoiced, never owed and never aged", async () => {
     const t = await tenant("t1");
@@ -199,6 +199,23 @@ describeDb("readReceivables (SA-1551 R1), real Postgres", () => {
     expect(all.summary.owed).toBe(30);
     const one = await read(a, { customerIds: [ca2, cb] });
     expect(one.rows.map((r) => r.invoiceId)).toEqual([a2]);
+  });
+
+  it("T8b: a DRAFT in tenant A whose orderId names a DELIVERED order in tenant B is OTHER_DRAFT, not delivered", async () => {
+    // Invoice.orderId's foreign key is on Order.id alone, so the cross-tenant link inserts; the reader must still read
+    // only its own tenant's orders.
+    const a = await tenant("t8ba");
+    const b = await tenant("t8bb");
+    const ca = await customer(a);
+    const cb = await customer(b);
+    const foreignOrder = await order(b, cb, "DELIVERED");
+    const id = await invoice(a, ca, 45, { status: "DRAFT", orderId: foreignOrder });
+    const { rows, summary } = await read(a);
+    expect(rows).toEqual([expect.objectContaining({ invoiceId: id, kind: "OTHER_DRAFT" })]);
+    expect(summary.otherDrafts).toEqual({ count: 1, total: 45 });
+    expect(summary).toEqual(
+      expect.objectContaining({ owed: 0, deliveredNotInvoiced: 0, openBalance: 0 }),
+    );
   });
 
   it("T10: an overpaid invoice never lowers another of the same customer", async () => {
@@ -283,14 +300,15 @@ describeDb("readReceivables (SA-1551 R1), real Postgres", () => {
     for (const v of Object.values(rows[0])) expect(v).not.toBeUndefined();
   });
 
-  it("T16: one statement for a tenant of 10,000 invoices (2,000 open), and one for a page of customers", async () => {
+  it("T16: one statement for a tenant of 10,000 invoices (2,000 open), and one for a page of 200 customers", async () => {
     const t = await tenant("t16");
+    const CUSTOMERS = 250;
     const customers = [] as string[];
-    for (let n = 0; n < 5; n += 1) customers.push(await customer(t));
+    for (let n = 0; n < CUSTOMERS; n += 1) customers.push(await customer(t));
     await prisma.invoice.createMany({
       data: Array.from({ length: 10_000 }, (_, n) => ({
         tenantId: t,
-        customerId: customers[Math.floor(n / 5) % 5], // the open ones (every 5th) spread 400 a customer
+        customerId: customers[Math.floor(n / 5) % CUSTOMERS], // the open ones (every 5th): 8 a customer
         invoiceNumber: `INV-SA1551-${RUN}-bulk-${n}`,
         status: (n % 5 === 0 ? "SENT" : "PAID") as InvoiceStatus,
         subtotal: 1.01,
@@ -306,18 +324,26 @@ describeDb("readReceivables (SA-1551 R1), real Postgres", () => {
       },
       $executeRaw: () => Promise.reject(new Error("the reader never writes")),
     };
-    const all = await readReceivables(counting, { tenantId: t, now: NOW, zone: ZONE });
+    const all = await readReceivables(counting, {
+      tenantId: t,
+      now: NOW,
+      zone: ZONE,
+      tenantContext: null,
+    });
     expect(statements).toBe(1);
     expect(all.rows).toHaveLength(2_000);
     expect(all.summary.owed).toBe(2_020); // 2,000 x 1.01
     expect(all.summary.byBucket.b2).toBe(2_020); // due 10-01, 60 days late on the tenant's 11-30
+    const pageIds = customers.slice(0, 200);
     const page = await readReceivables(counting, {
       tenantId: t,
       now: NOW,
       zone: ZONE,
-      customerIds: customers.slice(0, 2),
+      tenantContext: null,
+      customerIds: pageIds,
     });
     expect(statements).toBe(2);
-    expect(page.rows).toHaveLength(800);
-  }, 120_000);
+    expect(page.rows).toHaveLength(1_600); // 200 customers x 8 open
+    expect(new Set(page.rows.map((r) => r.customerId))).toEqual(new Set(pageIds));
+  }, 180_000);
 });

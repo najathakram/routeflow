@@ -126,6 +126,7 @@ describeDb(
         tenantId,
         now: new Date("2026-12-01T05:30:00.000Z"),
         zone: "America/Chicago",
+        tenantContext: null,
       });
       const actual = rows
         .filter((r) => r.kind !== "OTHER_DRAFT")

@@ -49,7 +49,8 @@ function fakeDb(rows: unknown[] = []) {
 }
 
 const NOW = new Date("2026-12-01T05:30:00.000Z");
-const scope = { tenantId: "t-acme", now: NOW, zone: "America/Chicago" };
+// `tenantContext: null` is the cron / system shape; a request path passes its TenantContextService.
+const scope = { tenantId: "t-acme", now: NOW, zone: "America/Chicago", tenantContext: null };
 
 describe("readReceivables: guards (T8)", () => {
   it("an empty tenant id throws before any read", async () => {
@@ -67,6 +68,14 @@ describe("readReceivables: guards (T8)", () => {
     await readReceivables(db, { ...scope, tenantContext: { getOrNull: () => "t-acme" } });
     await readReceivables(db, { ...scope, tenantContext: { getOrNull: () => null } }); // a cron: no request tenant
     expect(calls).toHaveLength(2);
+  });
+
+  it("tenantContext is required: a scope without it does not compile, and throws before any read", async () => {
+    const { db, calls } = fakeDb();
+    const withoutContext = { tenantId: "t-acme", now: NOW, zone: "America/Chicago" };
+    // @ts-expect-error tenantContext is required (pass null only on a cron or system path)
+    await expect(readReceivables(db, withoutContext)).rejects.toThrow(/tenantContext/);
+    expect(calls).toHaveLength(0);
   });
 
   it("now and zone are required: no default clock, no default zone", async () => {
@@ -213,7 +222,12 @@ describe("T9: buckets on the tenant's day", () => {
         const { db } = fakeDb(
           dueDays.map((d, n) => sqlRow({ id: `inv-${n}`, dueDate: new Date(`${d}T00:00:00Z`) })),
         );
-        const { rows } = await readReceivables(db, { tenantId: "t-acme", now, zone });
+        const { rows } = await readReceivables(db, {
+          tenantId: "t-acme",
+          now,
+          zone,
+          tenantContext: null,
+        });
         for (const r of rows) {
           const { isOverdue } = classifyInvoiceBalance(
             { status: r.status, total: r.total, dueDate: r.dueDate, payments: [] },
