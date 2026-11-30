@@ -60,7 +60,7 @@ site-speed-run-self-test | selftest | scripts/site-speed-run.self-test.mjs;scrip
 review-tier-self-test | selftest | scripts/review-tier.self-test.mjs;scripts/review-tier.mjs | node scripts/review-tier.self-test.mjs
 review-delta-self-test | selftest | scripts/review-delta.self-test.mjs;scripts/review-delta.mjs;scripts/lib/ | node scripts/review-delta.self-test.mjs
 review-test-edits-test | selftest | scripts/review-test-edits.test.mjs;scripts/review-test-edits.mjs | node --test scripts/review-test-edits.test.mjs
-plan-self-test | selftest | scripts/plan.self-test.mjs;scripts/plan.mjs;scripts/lib/ | node scripts/plan.self-test.mjs
+plan-self-test | selftest | scripts/plan.self-test.mjs;scripts/plan.mjs;scripts/lib/;package.json;scripts/verify-chain.txt | node scripts/plan.self-test.mjs
 plane-doctor-offline | static,required |  | npm run plane:doctor -- --offline
 stop-gate5-spec | selftest | .claude/hooks/stop.gate5.spec.mjs;.claude/hooks/stop.gate5.mjs;.claude/hooks/ | node .claude/hooks/stop.gate5.spec.mjs
 stop-gate4-spec | selftest | .claude/hooks/stop.gate4.spec.mjs;.claude/hooks/stop.gate4.mjs;.claude/hooks/ | node .claude/hooks/stop.gate4.spec.mjs

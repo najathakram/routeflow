@@ -73,10 +73,18 @@ test("required steps are pinned by name, not by a count (item 3)", () => {
   assert.equal(chainProblem(chain), null);
 });
 
+// The CLI without the run-everything switches: under hosted CI (CI=true) `--list --files` would print
+// "-- run all" on every line and the path-gate pins below would test nothing (they failed there).
+const cliEnv = () => {
+  const env = { ...process.env };
+  for (const k of ["CI", "FULL_VERIFY", "RF_VERIFY_ALL"]) delete env[k];
+  return env;
+};
 const cli = (...args) =>
   spawnSync(process.execPath, [join(ROOT, "scripts", "verify-chain.mjs"), ...args], {
     encoding: "utf8",
     cwd: ROOT,
+    env: cliEnv(),
   });
 const tmpChain = (text) => {
   const dir = mkdtempSync(join(tmpdir(), "vchain-"));
