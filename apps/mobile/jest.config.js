@@ -111,6 +111,9 @@ module.exports = {
     "^@routeflow/types/api/product-name$": "<rootDir>/../../packages/types/api/product-name.ts",
     "^@routeflow/types/api/finance$": "<rootDir>/../../packages/types/api/finance.ts",
     "^@routeflow/types/api/fulfilment$": "<rootDir>/../../packages/types/api/fulfilment.ts",
+    // W-1498: the insight period presets + insightPeriodFrom (pure; same subpath trick).
+    "^@routeflow/types/api/analytics-insights$":
+      "<rootDir>/../../packages/types/api/analytics-insights.ts",
     "^expo-secure-store$": "<rootDir>/__tests__/__mocks__/expo-secure-store.js",
     // #2653: the shell bridge is pure TS (zod only) — resolve it to SOURCE, ahead of the ui stub.
     "^@routeflow/ui/shell-bridge$": "<rootDir>/../../packages/ui/src/shell-bridge.ts",

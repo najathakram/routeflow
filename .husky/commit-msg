@@ -1,1 +1,8 @@
-npx --no -- commitlint --edit "$1"
+# Conventional Commits. commitlint when it is installed; in a tree with no packages (no node_modules) the
+# dependency-free header check in scripts/hook-fallback.mjs runs instead. Either way a bad message is refused:
+# the hook always runs, this is not --no-verify.
+if node scripts/hook-fallback.mjs has commitlint; then
+  npx --no -- commitlint --edit "$1"
+else
+  node scripts/hook-fallback.mjs commit-msg "$1"
+fi

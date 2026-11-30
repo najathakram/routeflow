@@ -1,0 +1,374 @@
+"use client";
+
+import * as React from "react";
+import Link from "next/link";
+import { ChevronDown, ChevronUp, FileText, Loader2, Plus, Printer } from "lucide-react";
+import { Card } from "@routeflow/ui/web";
+import { OpenBalanceButton } from "@/components/account-statement/OpenBalanceButton";
+import { useInvoices } from "@/lib/api/invoices";
+import type { CustomerStatement } from "@/lib/api/customers";
+import {
+  HISTORY_FILTERS,
+  HISTORY_PAGE_SIZE,
+  SEARCH_DEBOUNCE_MS,
+  historyQueryParams,
+  invoiceRowFigures,
+  type HistoryFilter,
+  type HistorySortKey,
+} from "@/lib/customer-invoice-history";
+import { statementMoney } from "@/lib/customer-statement-display";
+import { fmt, fmtCalendarDate } from "@/lib/formatting";
+import { usePrintInvoice } from "@/lib/use-print-invoice";
+import { WriteLink } from "@/lib/read-only-gate";
+import { renderInvoiceStatus } from "../invoice-status-badge";
+
+const SORTABLE: readonly { key: HistorySortKey; label: string; align: string }[] = [
+  { key: "invoiceNumber", label: "Invoice #", align: "px-6" },
+  { key: "issueDate", label: "Date", align: "px-4" },
+  { key: "dueDate", label: "Due Date", align: "px-4" },
+  { key: "total", label: "Total", align: "px-4 text-right" },
+];
+
+/**
+ * W-1468: the customer page's Invoices tab. The list is server-paged (25 a page), filtered, searched and sorted by the
+ * list API, so a customer with hundreds of invoices can find any of them; the figures are the server's own.
+ */
+export function CustomerInvoiceHistory({
+  customerId,
+  statement,
+  statementFailed,
+  tenantDay,
+}: {
+  customerId: string;
+  statement: CustomerStatement | undefined;
+  statementFailed: boolean;
+  tenantDay: string | undefined;
+}) {
+  const [filter, setFilter] = React.useState<HistoryFilter>("all");
+  const [searchText, setSearchText] = React.useState("");
+  const [search, setSearch] = React.useState("");
+  const [sortBy, setSortBy] = React.useState<HistorySortKey>("issueDate");
+  const [sortOrder, setSortOrder] = React.useState<"asc" | "desc">("desc");
+  const [page, setPage] = React.useState(1);
+  const printInvoice = usePrintInvoice();
+  const [printingIds, setPrintingIds] = React.useState<ReadonlySet<string>>(() => new Set());
+
+  // Debounce the search box; a changed search starts again from page 1.
+  React.useEffect(() => {
+    if (searchText === search) return;
+    const timer = setTimeout(() => {
+      setSearch(searchText);
+      setPage(1);
+    }, SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [searchText, search]);
+
+  const {
+    data: invoicesData,
+    isLoading: invoicesLoading,
+    isError: invoicesFailed,
+    refetch,
+  } = useInvoices(historyQueryParams({ customerId, filter, search, sortBy, sortOrder, page }));
+  const invoices = invoicesData?.data ?? [];
+  const meta = invoicesData?.meta;
+  const total = meta?.total ?? invoices.length;
+  const totalPages = meta?.totalPages ?? 1;
+  const from = total === 0 ? 0 : (page - 1) * HISTORY_PAGE_SIZE + 1;
+  const to = Math.min(page * HISTORY_PAGE_SIZE, total);
+  const narrowed = filter !== "all" || search.trim() !== "";
+
+  const pickFilter = (key: HistoryFilter) => {
+    setFilter(key);
+    setPage(1);
+  };
+  const toggleSort = (key: HistorySortKey) => {
+    if (key === sortBy) setSortOrder((o) => (o === "desc" ? "asc" : "desc"));
+    else {
+      setSortBy(key);
+      setSortOrder("desc");
+    }
+    setPage(1);
+  };
+  const printRow = async (id: string) => {
+    if (printingIds.has(id)) return;
+    setPrintingIds((prev) => new Set(prev).add(id));
+    try {
+      // The one shared print path; it never throws and tells the user when it could not. Each row keeps its own
+      // spinner, and concurrent rows print independently.
+      await printInvoice.print(id);
+    } finally {
+      setPrintingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+    }
+  };
+
+  // B110: the Outstanding card reads the statement's own `outstandingAmount` — computed server-side over the customer's
+  // WHOLE open invoice set — never a reduce over this tab's page (which undercounted once a customer had more open
+  // invoices than fit one page). m8: "Overdue" is the statement's `overdueAmount` for the same reason.
+  const outstandingTotal = statement?.outstandingAmount ?? 0;
+  const overdueTotal = statement?.overdueAmount ?? 0;
+  const outstandingText = statementMoney(
+    statement,
+    statementFailed,
+    (x) => x.outstandingAmount,
+    fmt,
+  );
+  const overdueText = statementMoney(statement, statementFailed, (x) => x.overdueAmount, fmt);
+
+  return (
+    <>
+      {/* Summary bar */}
+      <div className="mb-5 grid grid-cols-2 gap-4 sm:grid-cols-3">
+        <Card>
+          <p className="text-xs font-semibold uppercase tracking-wider text-navy/70">
+            Open balance
+          </p>
+          <p
+            className={`mt-1 text-xl font-bold ${outstandingTotal > 0 ? "text-danger" : "text-success"}`}
+          >
+            <OpenBalanceButton customerId={customerId} unavailable={statementFailed || !statement}>
+              {outstandingText}
+            </OpenBalanceButton>
+          </p>
+        </Card>
+        <Card>
+          <p className="text-xs font-semibold uppercase tracking-wider text-navy/70">Overdue</p>
+          <p className={`mt-1 text-xl font-bold ${overdueTotal > 0 ? "text-danger" : "text-navy"}`}>
+            {overdueText}
+          </p>
+        </Card>
+        <Card>
+          <p className="text-xs font-semibold uppercase tracking-wider text-navy/70">
+            Total Invoices
+          </p>
+          {/* The count follows the active filter (the list's own meta.total), as it always has. */}
+          <p className="mt-1 text-xl font-bold text-navy">{total}</p>
+        </Card>
+      </div>
+
+      <Card>
+        {/* Header row */}
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            {HISTORY_FILTERS.map(({ key, label }) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => pickFilter(key)}
+                className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
+                  filter === key
+                    ? "bg-brand text-white"
+                    : "bg-surface-secondary text-navy/70 hover:bg-surface-border"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+            <input
+              type="search"
+              value={searchText}
+              onChange={(e) => setSearchText(e.target.value)}
+              placeholder="Search invoice #"
+              aria-label="Search invoices"
+              className="ml-1 w-44 rounded-lg border border-surface-border bg-white px-3 py-1 text-xs text-navy placeholder:text-navy/50"
+            />
+          </div>
+          <WriteLink
+            href={`/invoices/new?customerId=${customerId}`}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand/90"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            New Invoice
+          </WriteLink>
+        </div>
+
+        {/* Invoice table */}
+        {invoicesLoading ? (
+          <p className="py-8 text-center text-sm text-navy/70">Loading invoices…</p>
+        ) : invoicesFailed ? (
+          <div className="py-10 text-center">
+            <p className="text-sm font-medium text-navy/70">Couldn&apos;t load invoices</p>
+            <button
+              type="button"
+              onClick={() => void refetch()}
+              className="mt-3 rounded-lg bg-surface-secondary px-3 py-1.5 text-xs font-semibold text-navy hover:bg-surface-border"
+            >
+              Retry
+            </button>
+          </div>
+        ) : invoices.length === 0 ? (
+          narrowed ? (
+            <div className="py-10 text-center">
+              <FileText className="mx-auto mb-3 h-8 w-8 text-navy/20" />
+              <p className="text-sm font-medium text-navy/70">No invoices match</p>
+            </div>
+          ) : (
+            <div className="py-10 text-center">
+              <FileText className="mx-auto mb-3 h-8 w-8 text-navy/20" />
+              <p className="text-sm font-medium text-navy/70">No invoices found</p>
+              <WriteLink
+                href={`/invoices/new?customerId=${customerId}`}
+                className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand/90"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Create Invoice
+              </WriteLink>
+            </div>
+          )
+        ) : (
+          <div className="-mx-6 -mb-6 overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-surface-border bg-surface-secondary text-left text-xs font-semibold uppercase tracking-wider text-navy/70">
+                  {SORTABLE.map((col) => (
+                    <SortHeader
+                      key={col.key}
+                      col={col}
+                      sortBy={sortBy}
+                      sortOrder={sortOrder}
+                      onSort={toggleSort}
+                    />
+                  ))}
+                  <th className="px-4 py-3 text-right">Paid</th>
+                  <th className="px-4 py-3 text-right">Balance Due</th>
+                  <th className="px-4 py-3 text-right">Days overdue</th>
+                  <th className="px-6 py-3">Status</th>
+                  <th className="w-10 px-3 py-3">
+                    <span className="sr-only">Actions</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-surface-border">
+                {invoices.map((inv) => {
+                  const isOverdue = inv.isOverdue === true; // the server's one rule (row 318c), not status
+                  const balanceDue = inv.balanceDue ?? 0;
+                  const { paid, credit, daysOverdue } = invoiceRowFigures(inv, tenantDay);
+                  return (
+                    <tr key={inv.id} className="transition-colors hover:bg-surface-secondary/40">
+                      <td className="px-6 py-3">
+                        <Link
+                          href={`/invoices/${inv.id}`}
+                          className="font-semibold text-brand hover:underline"
+                        >
+                          {inv.invoiceNumber}
+                        </Link>
+                      </td>
+                      <td className="px-4 py-3 text-navy/70">
+                        {inv.issueDate ? fmtCalendarDate(inv.issueDate) : "—"}
+                      </td>
+                      <td
+                        className={`px-4 py-3 ${isOverdue ? "font-semibold text-danger" : "text-navy/70"}`}
+                      >
+                        {inv.dueDate ? fmtCalendarDate(inv.dueDate) : "—"}
+                      </td>
+                      <td className="px-4 py-3 text-right text-navy">{fmt(inv.total)}</td>
+                      <td className="px-4 py-3 text-right text-navy">
+                        {fmt(paid)}
+                        {credit > 0 && (
+                          <span className="block text-xs text-navy/70">+{fmt(credit)} credit</span>
+                        )}
+                      </td>
+                      <td
+                        className={`px-4 py-3 text-right font-semibold ${balanceDue > 0 ? "text-danger" : "text-success"}`}
+                      >
+                        {fmt(balanceDue)}
+                      </td>
+                      <td
+                        className={`px-4 py-3 text-right ${daysOverdue ? "text-danger" : "text-navy/70"}`}
+                      >
+                        {daysOverdue ? `${daysOverdue} ${daysOverdue === 1 ? "day" : "days"}` : "—"}
+                      </td>
+                      <td className="px-6 py-3">
+                        {renderInvoiceStatus(inv.status, inv.dueDate, {
+                          isOverdue: inv.isOverdue,
+                          tenantDay,
+                        })}
+                      </td>
+                      <td className="px-3 py-3">
+                        <button
+                          type="button"
+                          title="Print invoice"
+                          aria-label={`Print invoice ${inv.invoiceNumber}`}
+                          disabled={printingIds.has(inv.id)}
+                          onClick={() => void printRow(inv.id)}
+                          className="rounded p-1.5 text-navy/70 transition-colors hover:bg-white hover:text-navy disabled:opacity-50"
+                        >
+                          {printingIds.has(inv.id) ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <Printer className="h-4 w-4" />
+                          )}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {!invoicesLoading && !invoicesFailed && total > 0 && (
+          <div className="mt-4 flex items-center justify-end gap-3 pt-6 text-xs text-navy/70">
+            <span>
+              Showing {from}–{to} of {total}
+            </span>
+            <button
+              type="button"
+              disabled={page <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              className="rounded-lg bg-surface-secondary px-3 py-1.5 font-semibold text-navy hover:bg-surface-border disabled:opacity-50"
+            >
+              Previous
+            </button>
+            <button
+              type="button"
+              disabled={page >= totalPages}
+              onClick={() => setPage((p) => p + 1)}
+              className="rounded-lg bg-surface-secondary px-3 py-1.5 font-semibold text-navy hover:bg-surface-border disabled:opacity-50"
+            >
+              Next
+            </button>
+          </div>
+        )}
+      </Card>
+    </>
+  );
+}
+
+function SortHeader({
+  col,
+  sortBy,
+  sortOrder,
+  onSort,
+}: {
+  col: { key: HistorySortKey; label: string; align: string };
+  sortBy: HistorySortKey;
+  sortOrder: "asc" | "desc";
+  onSort: (key: HistorySortKey) => void;
+}) {
+  const active = sortBy === col.key;
+  return (
+    <th
+      className={`${col.align} py-3`}
+      aria-sort={active ? (sortOrder === "asc" ? "ascending" : "descending") : "none"}
+    >
+      <button
+        type="button"
+        onClick={() => onSort(col.key)}
+        className="inline-flex items-center gap-1 font-semibold uppercase tracking-wider hover:text-navy"
+      >
+        {col.label}
+        {active &&
+          (sortOrder === "asc" ? (
+            <ChevronUp className="h-3 w-3" />
+          ) : (
+            <ChevronDown className="h-3 w-3" />
+          ))}
+      </button>
+    </th>
+  );
+}
