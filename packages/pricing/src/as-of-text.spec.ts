@@ -29,4 +29,10 @@ describe("asOfText", () => {
   it("prints UTC as UTC", () => {
     expect(asOfText("2026-11-21T22:46:00.000Z", "UTC")).toBe("Nov 21, 2026, 10:46 PM UTC");
   });
+
+  it("a missing or unreadable instant prints a dash, never 'Invalid Date' (R-536 LOW)", () => {
+    for (const at of [undefined, null, "", "not-a-date", new Date(Number.NaN)]) {
+      expect([at, asOfText(at, "America/Chicago")]).toEqual([at, "—"]);
+    }
+  });
 });

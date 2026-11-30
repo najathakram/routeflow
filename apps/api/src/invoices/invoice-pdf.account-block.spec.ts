@@ -221,16 +221,19 @@ describe("InvoicePdfService: the account block (SA-1197)", () => {
     }
   });
 
-  it("L4 (R-32): each render reads the tenant's config once, the zone with the rest", async () => {
-    // with the account block on too. The reader takes the zone the letterhead read resolved; the item 10 test above pins
-    // that by its label (this mock has no ambient tenant, so a reader-side read would print UTC, not CST).
+  it("L4 (R-32, R-536): each render reads the zone once, through the one reader, and hands it to the account line", async () => {
+    // with the account block on too. The zone comes from resolveZone (SA-738r: the one reader), whose read selects the
+    // zone and nothing else; the letterhead read never selects it. The account reader takes the zone handed to it; the
+    // item 10 test above pins that by its label (this mock has no ambient tenant, so a reader-side read would print UTC).
     const { configReads, props } = await render({
       config: ON,
       others: [{ total: 30 }],
       zone: "America/Chicago",
     });
     expect(props.accountRows.length).toBeGreaterThan(0);
-    expect(configReads).toHaveBeenCalledTimes(1);
+    const selects = configReads.mock.calls.map(([args]: any[]) => args.select);
+    expect(selects.filter((s: any) => s?.timezone)).toEqual([{ timezone: true }]);
+    expect(configReads).toHaveBeenCalledTimes(2);
   });
 
   it("D3-8: the template gets the tenant's zone for the Generated stamp; no zone falls back to UTC", async () => {

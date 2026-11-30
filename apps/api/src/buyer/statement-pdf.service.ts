@@ -2,7 +2,7 @@ import React from "react";
 import { Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { renderToBuffer } from "@react-pdf/renderer";
 import { PrismaService } from "../prisma/prisma.service";
-import { TENANT_ZONE_SELECT, zoneFromConfig } from "../common/tenant-time-zone";
+import { resolveZone } from "../common/tenant-time-zone";
 import { StorageService } from "../storage/storage.service";
 import { StatementService } from "./statement.service";
 import { StatementPdfTemplate, StatementTenantInfo } from "./statement-pdf-template";
@@ -110,29 +110,29 @@ export class StatementPdfService {
   async loadTenant(): Promise<StatementTenantInfo | null> {
     const tenantId = this.prisma.getTenantId();
     if (!tenantId) return null;
-    const cfg = await this.prisma.tenantConfig.findUnique({
-      where: { tenantId },
-      select: {
-        businessName: true,
-        addressLine1: true,
-        addressLine2: true,
-        city: true,
-        state: true,
-        zip: true,
-        country: true,
-        phone: true,
-        website: true,
-        customerEmail: true,
-        primaryColor: true,
-        logoKey: true,
-        // R-32 L4: the zone comes from this same read (one tenantConfig query per render, not two)
-        ...TENANT_ZONE_SELECT,
-      },
-    });
+    // SA-738r (R-536): the zone is read by the one reader, beside the letterhead read, never off this row
+    const [cfg, { zone: timeZone }] = await Promise.all([
+      this.prisma.tenantConfig.findUnique({
+        where: { tenantId },
+        select: {
+          businessName: true,
+          addressLine1: true,
+          addressLine2: true,
+          city: true,
+          state: true,
+          zip: true,
+          country: true,
+          phone: true,
+          website: true,
+          customerEmail: true,
+          primaryColor: true,
+          logoKey: true,
+        },
+      }),
+      resolveZone(this.prisma, { tenantId }),
+    ]);
     if (!cfg) return null;
-    const { timezone, ...info } = cfg;
-    const timeZone = zoneFromConfig({ timezone }, { tenantId }).zone;
-    const tenant: StatementTenantInfo = { ...info, timeZone };
+    const tenant: StatementTenantInfo = { ...cfg, timeZone };
     if (cfg.logoKey) {
       try {
         const buf = await this.storage.download(cfg.logoKey);

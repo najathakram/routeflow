@@ -22,7 +22,7 @@ import { invoiceDisplayCategoryTax, invoiceDisplayLines, roundMoney } from "@rou
 import { splitConfirmed } from "./payment-predicates";
 import { FeatureConfigService } from "../billing/feature-config.service";
 import { bcidFor } from "../common/barcode-bcid";
-import { FALLBACK_ZONE, TENANT_ZONE_SELECT, zoneFromConfig } from "../common/tenant-time-zone";
+import { FALLBACK_ZONE, resolveZone } from "../common/tenant-time-zone";
 import { toLineComponentViews } from "../orders/component-view";
 import { readFamilyPriceMode } from "../products/family-price";
 import { pdfItemDisplay, pdfSubLine } from "./invoice-pdf-item";
@@ -125,29 +125,30 @@ export class InvoicePdfService {
     let tenantInfo: TenantInfo | null = null;
     let tenantZone = FALLBACK_ZONE; // SA-1209 D3: the "Generated" stamp prints in the tenant's zone, UTC when none
     if (invTenantId) {
-      const cfg = await this.prisma.tenantConfig.findUnique({
-        where: { tenantId: invTenantId },
-        select: {
-          businessName: true,
-          addressLine1: true,
-          addressLine2: true,
-          city: true,
-          state: true,
-          zip: true,
-          country: true,
-          phone: true,
-          website: true,
-          customerEmail: true,
-          primaryColor: true,
-          logoKey: true,
-          // R-32 L4: the zone comes from this same read (one tenantConfig query per render, not two)
-          ...TENANT_ZONE_SELECT,
-        },
-      });
-      tenantZone = zoneFromConfig(cfg, { tenantId: invTenantId }).zone;
+      // SA-738r (R-536): the zone is read by the one reader, beside the letterhead read, never off this row
+      const [cfg, resolved] = await Promise.all([
+        this.prisma.tenantConfig.findUnique({
+          where: { tenantId: invTenantId },
+          select: {
+            businessName: true,
+            addressLine1: true,
+            addressLine2: true,
+            city: true,
+            state: true,
+            zip: true,
+            country: true,
+            phone: true,
+            website: true,
+            customerEmail: true,
+            primaryColor: true,
+            logoKey: true,
+          },
+        }),
+        resolveZone(this.prisma, { tenantId: invTenantId }),
+      ]);
+      tenantZone = resolved.zone;
       if (cfg) {
-        const { timezone: _zone, ...info } = cfg;
-        tenantInfo = { ...info };
+        tenantInfo = { ...cfg };
         if (cfg.logoKey) {
           try {
             const buf = await this.storage.download(cfg.logoKey);

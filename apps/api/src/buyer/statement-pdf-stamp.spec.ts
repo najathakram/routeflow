@@ -63,6 +63,14 @@ describe("the statement PDF's Generated stamp (SA-1209 D3)", () => {
     );
   });
 
+  it("R-536 LOW: a missing Generated time prints a dash, never 'Invalid Date'", () => {
+    const text = textsOf(
+      StatementFooter({ tenant: null, generatedAt: undefined, styles: {} }),
+    ).join("");
+    expect(text).toContain("Generated —");
+    expect(text).not.toContain("Invalid Date");
+  });
+
   it("no tenant zone handed prints UTC, named, never the server's zone", () => {
     expect(footerText(null)).toContain("Generated Nov 21, 2026, 10:46 PM UTC");
   });
@@ -78,6 +86,9 @@ describe("the statement PDF's Generated stamp (SA-1209 D3)", () => {
     const zoneReads = findUnique.mock.calls.filter(([args]: any[]) => args.select?.timezone);
     expect(zoneReads).toHaveLength(1);
     expect(zoneReads[0][0].where).toEqual({ tenantId: "tenant-1" });
+    // R-536 (SA-738r): the zone comes from the one reader (resolveZone), whose read selects the zone and nothing else;
+    // the letterhead read never selects it
+    expect(zoneReads[0][0].select).toEqual({ timezone: true });
     for (const [args] of findUnique.mock.calls)
       expect((args as any).where.tenantId).toBe("tenant-1");
   });
