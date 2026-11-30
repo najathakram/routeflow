@@ -84,6 +84,8 @@ const GUARD_CALLS = [
 
 /** file (relative to src/) -> why an unguarded write of the fields there is safe. */
 const EXEMPT: Record<string, string> = {
+  "common/testing/payment-db-harness.ts":
+    "Test-only seeding fixture of the P5 payment DB specs (common/testing, imported only by *.db.spec.ts): it creates throwaway Tenant, User, Customer, Order and Invoice rows (fixed ASCII names built from the run slug) in `qa-p5*` tenants (assertTestTenant), never a governed variant or recipe row and never a live tenant.",
   "inventory/testing/order-stock-world.ts":
     "Test-only seeding fixture of the B284 order-stock DB specs (inventory/testing, imported only by *.db.spec.ts): it creates throwaway Product, Customer and User rows in `qa-*` tenants, never a governed variant or recipe row and never a live tenant.",
   "inventory/testing/count-db-harness.ts":

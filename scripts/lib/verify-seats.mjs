@@ -13,11 +13,26 @@
 //      REFUSED with exit 75. It never runs alongside.
 //   3. Floor: with the seat held, it waits for RF_VERIFY_MIN_FREE_GB / `verifyMinFreeGb`, else
 //      min(8 GB, 0.25 x total RAM). A bad value is a note and falls through (scripts/lib/machine-limits.mjs).
-// Applies only to `npm run verify` (npm_lifecycle_event=verify); off in CI and with RF_VERIFY_CAP_GATE=off. A
-// verify-chain started by a step of a seated verify (a test of verify-chain itself) sees RF_VERIFY_SEAT_HELD and
-// takes no second seat.
+// Applies only to `npm run verify` (npm_lifecycle_event=verify), and is off in CI.
+// Entered by the FIRST step, `campaign-check --freshness-only` (it runs turbo's dry-run), and again by verify-chain
+// (re-entrant, same shell), so no step of a verify runs before its seat (R-492 LOW 2; the package.json verify string
+// itself is pinned by app specs and stays as it is).
+// Opt-outs are LOUD (R-492 LOW 1): RF_VERIFY_CAP_GATE=off prints one stderr line and appends one line to
+// <git dir>/skip-verify.log (the SKIP_VERIFY audit log, same shape), once per verify. RF_VERIFY_SEAT_HELD, which
+// verify-chain hands its steps so a verify-chain they spawn (its own tests) takes no second seat, is
+// "<seat>:<pid>:<token>" and counts only while that seat is held by that live pid with that token; any other value
+// (one inherited from a long-lived shell) is ignored out loud and the run takes its own seat.
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -48,12 +63,15 @@ export const SEAT_TIMEOUT_EXIT_CODE = 75;
 /** Set by verify-chain for its steps once it holds a seat: a verify-chain a step spawns (its own tests) takes none. */
 export const SEAT_HELD_ENV = "RF_VERIFY_SEAT_HELD";
 
-/** True when this run takes a seat: an `npm run verify`, not CI, not switched off, not inside a seated verify. */
+/** The SKIP_VERIFY audit log in the git dir (.husky/pre-push, scripts/skip-verify-audit.mjs); the opt-out goes there. */
+export const AUDIT_LOG_NAME = "skip-verify.log";
+
+/** True when this run takes a seat: an `npm run verify`, not CI, not switched off. */
 export const needsSeat = (env = process.env) =>
-  !env.CI &&
-  env.RF_VERIFY_CAP_GATE !== "off" &&
-  env.npm_lifecycle_event === "verify" &&
-  !env[SEAT_HELD_ENV];
+  !env.CI && env.RF_VERIFY_CAP_GATE !== "off" && env.npm_lifecycle_event === "verify";
+
+/** RF_VERIFY_SEAT_HELD's value for a held seat: "<seat>:<pid>:<token>" (seat is 1-based). */
+export const seatMarker = (index, pid, token) => `${index + 1}:${pid}:${token}`;
 
 /** The machine-wide lock directory: RF_LOCKS_DIR, else ~/.routeflow/locks (shared with the API type-check gate). */
 export const locksDir = (env = process.env, home = os.homedir()) =>
@@ -171,7 +189,7 @@ export function trySeat({
       seat.owner.pid === holder.pid &&
       Math.abs((seat.owner.bootAt ?? boot) - boot) <= 5000
     )
-      return { index: seat.index, reentrant: true };
+      return { index: seat.index, reentrant: true, token: seat.owner.token };
     let mtimeMs = null;
     try {
       mtimeMs = statSync(seat.path).mtimeMs;
@@ -212,12 +230,86 @@ export function trySeat({
   return { busy: live.map((s) => s.owner).filter(Boolean) };
 }
 
+/**
+ * The seat a parent verify holds, from RF_VERIFY_SEAT_HELD: null when unset; { held: true, seat } when that seat is
+ * held by that live pid with that token; else { held: false, note } (an inherited or stale value: ignored, loudly).
+ */
+export function heldSeatFromEnv(env, dir, { alive = pidAlive } = {}) {
+  const raw = env[SEAT_HELD_ENV];
+  if (!raw) return null;
+  const ignored = (why) => ({
+    held: false,
+    note: `verify-cap: ${SEAT_HELD_ENV}="${raw}" ${why}; ignored, this verify takes its own seat.`,
+  });
+  const m = /^(\d+):(\d+):(\S+)$/.exec(raw);
+  if (!m) return ignored("is not <seat>:<pid>:<token>");
+  const [seat, pid, token] = [Number(m[1]), Number(m[2]), m[3]];
+  const o = seat >= 1 ? readOwner(seatPath(dir, seat - 1)) : null;
+  if (!o) return ignored(`names seat ${seat}, which nobody holds`);
+  if (o.pid !== pid || o.token !== token)
+    return ignored(`does not match seat ${seat}'s holder (pid ${o.pid})`);
+  if (alive(pid, o.bootAt) === false) return ignored(`names pid ${pid}, which has exited`);
+  return { held: true, seat };
+}
+
+const gitOut = (cwd, args) => {
+  try {
+    return execFileSync("git", args, {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    return "";
+  }
+};
+
+/** <git dir>/skip-verify.log for `cwd` (per worktree, as the pre-push hook resolves it), or null outside git. */
+export function auditLogFor(cwd = process.cwd()) {
+  const gitDir = gitOut(cwd, ["rev-parse", "--absolute-git-dir"]);
+  return gitDir ? path.join(gitDir, AUDIT_LOG_NAME) : null;
+}
+
+/** RF_VERIFY_CAP_GATE=off: one stderr line and one audit line per verify (keyed on the holder pid, within 4 h). */
+function recordOptOut({ holder, auditLog, gitHead, now, log }) {
+  const reason = `verify-cap: RF_VERIFY_CAP_GATE=off, no seat and no RAM floor (holder pid ${holder.pid})`;
+  let text = "";
+  try {
+    text = auditLog ? readFileSync(auditLog, "utf8") : "";
+  } catch {
+    /* no log yet */
+  }
+  const seen = text.split("\n").some((l) => {
+    if (!l.endsWith(reason)) return false;
+    const at = Date.parse(l.split(" | ")[0]);
+    return Number.isFinite(at) && now() - at < MAX_SEAT_AGE_MS;
+  });
+  if (seen) return; // an earlier step of this same verify already said it
+  let where = "NOT logged: no git dir here";
+  if (auditLog) {
+    try {
+      mkdirSync(path.dirname(auditLog), { recursive: true });
+      const stamp = new Date(now()).toISOString();
+      appendFileSync(
+        auditLog,
+        `${stamp} | ${holder.branch || "?"} | ${gitHead(holder.cwd) || "?"} | docs-only=no | ${reason}\n`,
+      );
+      where = `logged to ${auditLog}`;
+    } catch (e) {
+      where = `NOT logged (${e.message})`;
+    }
+  }
+  log(
+    `verify-cap: RF_VERIFY_CAP_GATE=off: this verify runs with NO seat and NO RAM floor (holder pid ${holder.pid}); ${where}.`,
+  );
+}
+
 const describe = (o) =>
   `pid ${o.pid}${o.branch ? ` on ${o.branch}` : ""}, since ${new Date(o.at).toISOString().slice(11, 19)}Z`;
 
 /**
  * Take a verify seat, then wait for the RAM floor. Synchronous (verify-chain's main is). Returns
- * { ok: true, index, cap, capSource, reentrant, release } or { ok: true, skipped } or
+ * { ok: true, index, cap, capSource, reentrant, marker, release } or { ok: true, skipped } or
  * { ok: false, code: 75, reason } (the caller exits with `code`: refused, never skipped).
  */
 export function enterVerifySeat({
@@ -233,17 +325,34 @@ export function enterVerifySeat({
   alive = pidAlive,
   pollMs = POLL_MS,
   waitLineMs = WAIT_LINE_MS,
+  auditLog, // default: <git dir of holder.cwd>/skip-verify.log, resolved only when the gate is off
+  gitHead = (cwd) => gitOut(cwd ?? process.cwd(), ["rev-parse", "--short", "HEAD"]),
 } = {}) {
   if (!needsSeat(env)) {
     const skipped = env.CI
       ? "CI"
       : env.RF_VERIFY_CAP_GATE === "off"
         ? "RF_VERIFY_CAP_GATE=off"
-        : env[SEAT_HELD_ENV]
-          ? `inside a seated verify (${SEAT_HELD_ENV}=${env[SEAT_HELD_ENV]})`
-          : "not an `npm run verify`";
+        : "not an `npm run verify`";
+    if (skipped === "RF_VERIFY_CAP_GATE=off" && env.npm_lifecycle_event === "verify")
+      recordOptOut({
+        holder,
+        auditLog: auditLog === undefined ? auditLogFor(holder.cwd) : auditLog,
+        gitHead,
+        now,
+        log,
+      });
     return { ok: true, skipped, release: () => {} };
   }
+  const parent = heldSeatFromEnv(env, dir, { alive });
+  if (parent?.held)
+    return {
+      ok: true,
+      skipped: `inside a seated verify (seat ${parent.seat})`,
+      marker: env[SEAT_HELD_ENV],
+      release: () => {},
+    };
+  if (parent) log(parent.note);
   const { cap, source: capSource, notes: capNotes } = capInfo();
   for (const n of capNotes) log(`verify-cap: note: ${n}; the cap comes from the next source.`);
   const start = now();
@@ -278,8 +387,9 @@ export function enterVerifySeat({
     const o = readOwner(got.path);
     if (o?.token === got.token) rmSync(got.path, { recursive: true, force: true });
   };
+  const marker = seatMarker(got.index, holder.pid, got.token);
   if (got.reentrant)
-    return { ok: true, index: got.index, cap, capSource, reentrant: true, release };
+    return { ok: true, index: got.index, cap, capSource, reentrant: true, marker, release };
 
   const { bytes: floor, source: floorSource, notes: floorNotes } = floorInfo();
   for (const n of floorNotes) log(`verify-cap: note: ${n}; the floor comes from the next source.`);
@@ -301,5 +411,5 @@ export function enterVerifySeat({
     }
     sleep(pollMs);
   }
-  return { ok: true, index: got.index, cap, capSource, reentrant: false, release };
+  return { ok: true, index: got.index, cap, capSource, reentrant: false, marker, release };
 }

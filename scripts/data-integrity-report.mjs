@@ -44,12 +44,26 @@
  *
  */
 import pg from "pg";
-import { CONFIRMED_STATUS } from "@routeflow/pricing";
 
 // W-1505: invoice payment sums count CONFIRMED payments only (F03: status PAID). A PENDING cheque
 // or a DRAFT row is not collected money, so counting it hid short-paid PAID invoices and faked
 // overpayments. Wallet / existence checks below keep "not VOID" on purpose (each says why).
-if (CONFIRMED_STATUS !== "PAID") throw new Error(`unexpected CONFIRMED_STATUS ${CONFIRMED_STATUS}`);
+// Loaded dynamically so a missing build is a failed run (exit 2), never exit 1, which means
+// "critical rows found" (R-487).
+let CONFIRMED_STATUS;
+try {
+  ({ CONFIRMED_STATUS } = await import("@routeflow/pricing"));
+} catch (err) {
+  console.error(
+    "Cannot load @routeflow/pricing (build it: npm run build -w @routeflow/pricing): " +
+      String(err?.message ?? err).split("\n")[0],
+  );
+  process.exit(2);
+}
+if (CONFIRMED_STATUS !== "PAID") {
+  console.error(`Unexpected CONFIRMED_STATUS from @routeflow/pricing: ${CONFIRMED_STATUS}`);
+  process.exit(2);
+}
 
 // ─── CLI ─────────────────────────────────────────────────────────────────────
 const argv = process.argv.slice(2);
