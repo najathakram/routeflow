@@ -110,6 +110,8 @@ const ENUM_TABLE: Array<[string, keyof typeof PrismaEnums]> = [
   // Post-dated check payments PR-1 (2026-09-15): CheckReturnReason is a brand-new Prisma enum
   // (not a value added to an existing one) — see the triage tripwire below.
   ["CHECK_RETURN_REASON_VALUES", "CheckReturnReason"],
+  // W-1469 H-4 (SA-1549 (b)): PaymentRecordedVia is a brand-new Prisma enum — see the triage tripwire below.
+  ["PAYMENT_RECORDED_VIA_VALUES", "PaymentRecordedVia"],
   // Feature grants PR-1 (2026-09-16): FeatureOverrideEffect is a brand-new Prisma enum — see
   // the triage tripwire below.
   ["FEATURE_OVERRIDE_EFFECT_VALUES", "FeatureOverrideEffect"],
@@ -338,7 +340,10 @@ describe("enum parity: packages/types/api/enums.ts vs @prisma/client", () => {
 // rows (the web import screen shows batch status, file kind, issue severity, document kind, line kind and match method)
 // (125 → 131). IMPORTED_SUMMARY is a value on an existing enum, mirrored in INVOICE_ITEM_SYSTEM_KIND_VALUES; it does not
 // move the count.
-const PINNED_PRISMA_ENUM_COUNT = 131;
+// Triage for PaymentRecordedVia (W-1469 H-4, SA-1549 (b), migration 20261201000300_payment_recorder_void_columns): a
+// brand-new Prisma enum, MIRRORED as PAYMENT_RECORDED_VIA_VALUES + its ENUM_TABLE row (the payment history shows who
+// recorded a payment and through which surface) (131 → 132).
+const PINNED_PRISMA_ENUM_COUNT = 132;
 
 describe("enum triage tripwire: generated Prisma enum count (L-072)", () => {
   it("pins the number of generated Prisma enums — a new enum must be triaged into ENUM_TABLE or explicitly left unmirrored", () => {
