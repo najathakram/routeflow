@@ -1,6 +1,10 @@
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
-import type { PurchaseOrderStatus } from "@routeflow/types";
+import type {
+  PurchaseOrderStatus,
+  StockPositionItem,
+  StockPositionResponse,
+} from "@routeflow/types";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -152,7 +156,34 @@ export function useReceivePO() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["purchase-orders"] });
       qc.invalidateQueries({ queryKey: ["inventory"] });
+      // W-1478: named outright (the prefix above already covers it) so a narrowed key cannot drop it.
+      qc.invalidateQueries({ queryKey: ["inventory", "stock-position"] });
     },
+  });
+}
+
+/**
+ * W-1478: where each product stands (on hand, reserved, available, incoming, in drafts), the same read web's
+ * purchase-order screens use. One request for every line: sorted unique ids. Mobile needs no debounce (a product
+ * is picked on its own screen, not typed).
+ */
+export function useStockPositions(productIds: string[]) {
+  const ids = Array.from(new Set(productIds.filter(Boolean))).sort();
+  return useQuery<{ byId: Map<string, StockPositionItem>; reservedComplete: boolean }>({
+    queryKey: ["inventory", "stock-position", ids.join(","), ""],
+    queryFn: () =>
+      apiClient
+        .get<StockPositionResponse>("/inventory/stock-position", {
+          params: { productIds: ids.join(",") },
+        })
+        .then((r) => ({
+          byId: new Map(r.data.items.map((i) => [i.productId, i])),
+          reservedComplete: r.data.reservedComplete,
+        })),
+    enabled: ids.length > 0,
+    // Keep the last figures on screen while a newly picked product loads.
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
   });
 }
 
@@ -160,7 +191,10 @@ export function useCreatePO() {
   const qc = useQueryClient();
   return useMutation<PurchaseOrder, Error, any>({
     mutationFn: (dto) => apiClient.post("/inventory/purchase-orders", dto).then((r) => r.data),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["purchase-orders"] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["purchase-orders"] });
+      qc.invalidateQueries({ queryKey: ["inventory", "stock-position"] });
+    },
   });
 }
 
@@ -170,6 +204,7 @@ export function useSendPO() {
     mutationFn: (id) => apiClient.post(`/inventory/purchase-orders/${id}/send`).then((r) => r.data),
     onSuccess: (_, id) => {
       qc.invalidateQueries({ queryKey: ["purchase-orders"] });
+      qc.invalidateQueries({ queryKey: ["inventory", "stock-position"] });
       qc.invalidateQueries({ queryKey: ["purchase-orders", id] });
     },
   });
@@ -182,6 +217,7 @@ export function useClosePO() {
       apiClient.post(`/inventory/purchase-orders/${id}/close`).then((r) => r.data),
     onSuccess: (_, id) => {
       qc.invalidateQueries({ queryKey: ["purchase-orders"] });
+      qc.invalidateQueries({ queryKey: ["inventory", "stock-position"] });
       qc.invalidateQueries({ queryKey: ["purchase-orders", id] });
     },
   });

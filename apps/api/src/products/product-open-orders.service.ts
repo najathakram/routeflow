@@ -7,7 +7,7 @@ import type {
 } from "@routeflow/types";
 import { roundQty } from "../common/invoiced-sales";
 import { OPEN_ORDER_STATUSES } from "../invoices/credit-exposure";
-import { openOrderLinesWithOrderCount } from "../orders/open-order-lines";
+import { openOrderLinesWithOrderCount, type OpenOrderLine } from "../orders/open-order-lines";
 import { OrderStatus } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 
@@ -22,6 +22,18 @@ export const CARD_OPEN_STATUSES: OrderStatus[] = [
 
 export const OPEN_ORDERS_DEFAULT_LIMIT = 200;
 export const OPEN_ORDERS_MAX_LIMIT = 500;
+
+/**
+ * What a line still owes: a part-delivered order owes what is still to DELIVER; every other status owes
+ * what is still to bill. The ONE rule behind the card and the PO screens' "Reserved" figure.
+ */
+export function cardRemainingQty(
+  l: Pick<OpenOrderLine, "status" | "qty" | "deliveredQty" | "remainingQty">,
+): number {
+  return l.status === OrderStatus.PARTIALLY_DELIVERED
+    ? roundQty(l.qty - l.deliveredQty)
+    : l.remainingQty;
+}
 
 /** `?limit=` for the open-orders card: clamped 1-500, default 200 (same rule as product-sales). */
 export function clampOpenOrdersLimit(raw: unknown): number {
@@ -59,13 +71,8 @@ export class ProductOpenOrdersService {
       take,
       excludeCounterSales: true,
     });
-    // A part-delivered order owes what is still to DELIVER; every other status owes what is still to bill.
-    const remainingOf = (l: (typeof found)[number]) =>
-      l.status === OrderStatus.PARTIALLY_DELIVERED
-        ? roundQty(l.qty - l.deliveredQty)
-        : l.remainingQty;
     const open = found
-      .map((l) => ({ ...l, remainingQty: remainingOf(l) }))
+      .map((l) => ({ ...l, remainingQty: cardRemainingQty(l) }))
       .filter((l) => l.remainingQty > 0);
     const kept = open.slice(0, limit);
 

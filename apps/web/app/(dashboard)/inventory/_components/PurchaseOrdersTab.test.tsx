@@ -42,6 +42,12 @@ jest.mock("@/lib/api/inventory", () => ({
   useCreatePurchaseOrder: () => ({ mutate: createMutate, isPending: false }),
   useReceivePurchaseOrder: () => ({ mutate: receiveMutate, isPending: false }),
   useUpdatePurchaseOrder: () => ({ mutate: jest.fn(), isPending: false }),
+  useStockPositions: () => ({
+    data: new Map(),
+    isLoading: false,
+    isError: false,
+    refetch: jest.fn(),
+  }),
 }));
 
 // Create PO's scan bar and full-name sort read the product catalog; nothing matches here.
