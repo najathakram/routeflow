@@ -172,6 +172,7 @@ test("top-level contract keys and stats", () => {
       "ownerTodos",
       "prs",
       "problems",
+      "serving",
       "shippingNext",
       "sources",
       "stats",

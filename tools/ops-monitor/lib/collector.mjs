@@ -8,6 +8,7 @@ import { GITHUB_REPO } from "./config.mjs";
 import { registryDir } from "./registry.mjs";
 import { parseRegisterReport } from "./backfill.mjs";
 import { cloudSyncSpecs, readOnlyExec, redact } from "./cloud.mjs";
+import { parsePrTruth } from "./github-truth.mjs";
 
 export const DEFAULT_INTERVALS = {
   specs: 30,
@@ -60,12 +61,12 @@ export const GRAPHQL_QUERY = `query {
   repository(owner: "${OWNER}", name: "${REPO}") {
     visibility
     open: pullRequests(states: OPEN, first: 60, orderBy: {field: UPDATED_AT, direction: DESC}) {
-      nodes { number title body isDraft headRefName headRefOid baseRefName updatedAt url
+      nodes { number state mergeable title body isDraft headRefName headRefOid baseRefName updatedAt url
         commits(last: 1) { nodes { commit { ${CONTEXTS} } } }
         files(first: 100) { nodes { path } } }
     }
     merged: pullRequests(states: MERGED, first: 50, orderBy: {field: UPDATED_AT, direction: DESC}) {
-      nodes { number title body headRefName mergedAt url baseRefName mergeCommit { oid } }
+      nodes { number state title body headRefName headRefOid mergedAt url baseRefName mergeCommit { oid status { contexts { context state } } } }
     }
     master: ref(qualifiedName: "refs/heads/master") {
       target { ... on Commit { oid committedDate messageHeadline ${CONTEXTS} } }
@@ -240,6 +241,13 @@ export function summarizeChecks(runs, config) {
 const clipBody = (b) => (typeof b === "string" ? b.slice(0, BODY_CAP) : "");
 const runsOf = (commitNode) =>
   collapseRuns(commitNode?.statusCheckRollup?.contexts?.nodes?.filter(Boolean));
+
+/** The github source's data: parsePrGraphql's view plus L5a's per-PR truth rows (github-truth.mjs). */
+export const githubData = (json) => ({
+  ...parsePrGraphql(json),
+  // An array, not the Map, so the source survives JSON (last-snapshot, cloud mode).
+  truth: [...parsePrTruth(json).values()],
+});
 
 /** gh graphql JSON → { visibility, open, merged, master }. */
 export function parsePrGraphql(json) {
@@ -1043,7 +1051,7 @@ export function createCollector({
             `github graphql: ${redact(json.errors[0].message ?? "error", [token]).slice(0, 200)}`,
           );
         }
-        return parsePrGraphql(json);
+        return githubData(json);
       }
       const r = await exec("gh", ["api", "graphql", "-f", `query=${GRAPHQL_QUERY}`], {
         cwd: repoRoot,
@@ -1057,7 +1065,7 @@ export function createCollector({
       }
       if (json.errors?.length && !json.data)
         fail(`gh graphql: ${json.errors[0].message ?? "error"}`);
-      return parsePrGraphql(json);
+      return githubData(json);
     },
 
     async branches() {
