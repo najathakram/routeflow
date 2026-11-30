@@ -7,9 +7,10 @@ Load the `architect-panel` skill (`.claude/skills/architect-panel/SKILL.md`) and
 `$ARGUMENTS`.
 
 1. Look up the item in the lead's ranked list (`$RF_LOCAL_HOME/ranked.json`, default
-   `~/.routeflow/ranked.json`). Its `risk` field picks the tier: money, db, tenancy or signin →
-   **Full**; anything else → Quick at most (usually a one-page spec in the builder session instead,
-   so say so and stop unless a tier was given).
+   `~/.routeflow/ranked.json`). Its `risk` field (a string or an array; aliases as in the skill)
+   picks the tier: money, db, tenancy or signin → **Full**. Anything else → Lens or Quick, never
+   Full unless the owner asked for it. Say so, and stop unless a tier was given: a builder item
+   with no risk class needs only a one-page spec.
 2. Count this item's lines in `PANEL-LOG.md` first. One run plus one amendment per item; an
    amendment must cite a failing test the first ruling got wrong. A third request goes back to the
    lead.
