@@ -92,6 +92,7 @@ export const HISTORY_CSV_HEADERS = [
   "Total",
   "Paid",
   "Credit",
+  "Advance",
   "Balance Due",
   "Days overdue",
   "Status",
@@ -100,7 +101,7 @@ export const HISTORY_CSV_HEADERS = [
 const money = (n: number | null | undefined) => roundMoney(Number(n ?? 0)).toFixed(2);
 const day = (d: string | null | undefined) => (d ? d.split("T")[0] : "");
 
-/** The CSV rows: the same figures the table shows (cash paid, credit apart, days overdue on the tenant day). */
+/** The CSV rows: the same figures the table shows (cash paid; credit and advance each apart, R-455; days overdue on the tenant day). */
 export function historyCsvRows(
   invoices: ReadonlyArray<
     Pick<
@@ -120,7 +121,7 @@ export function historyCsvRows(
   tenantDay: string | undefined,
 ): (string | number)[][] {
   return invoices.map((inv) => {
-    const { paid, credit, daysOverdue } = invoiceRowFigures(inv, tenantDay);
+    const { paid, credit, advance, daysOverdue } = invoiceRowFigures(inv, tenantDay);
     return [
       inv.invoiceNumber,
       day(inv.issueDate),
@@ -128,6 +129,7 @@ export function historyCsvRows(
       money(inv.total),
       money(paid),
       money(credit),
+      money(advance),
       money(inv.balanceDue),
       daysOverdue ? daysOverdue : "", // as the table: no count shows a dash, never 0
       inv.status,

@@ -339,7 +339,8 @@ describe("states", () => {
     expect(filename).toMatch(/^customer-invoices-\d{4}-\d{2}-\d{2}\.csv$/);
     expect(headers[0]).toBe("Invoice #");
     expect(csvRows[0][0]).toBe("INV-9");
-    expect(csvRows[0][7]).toBe(10);
+    expect(headers[8]).toBe("Days overdue");
+    expect(csvRows[0][8]).toBe(10);
     expect(toast).not.toHaveBeenCalled();
   });
 

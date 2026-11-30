@@ -141,7 +141,7 @@ describe("historyCsvRows", () => {
     status: "PARTIAL",
   };
 
-  it("has one header per column the table shows, plus credit as its own column", () => {
+  it("has one header per column the table shows, with credit and advance each in their own column (R-455)", () => {
     expect(HISTORY_CSV_HEADERS).toEqual([
       "Invoice #",
       "Date",
@@ -149,15 +149,27 @@ describe("historyCsvRows", () => {
       "Total",
       "Paid",
       "Credit",
+      "Advance",
       "Balance Due",
       "Days overdue",
       "Status",
     ]);
   });
 
-  it("writes the table's figures: cash paid, credit apart, days overdue on the tenant day [credit folded into paid: 25.30]", () => {
+  it("writes the table's figures: cash paid, credit and advance apart, days overdue on the tenant day [folded: 25.30 paid or 5.30 credit]", () => {
     expect(historyCsvRows([inv as never], "2026-11-29")).toEqual([
-      ["INV-7", "2026-11-01", "2026-11-10", "120.50", "20.00", "5.30", "95.20", 19, "PARTIAL"],
+      [
+        "INV-7",
+        "2026-11-01",
+        "2026-11-10",
+        "120.50",
+        "20.00",
+        "5.10",
+        "0.20",
+        "95.20",
+        19,
+        "PARTIAL",
+      ],
     ]);
   });
 
@@ -171,7 +183,7 @@ describe("historyCsvRows", () => {
       advanceApplied: 0,
     };
     expect(historyCsvRows([row as never], "2026-11-29")).toEqual([
-      ["INV-7", "", "", "120.50", "20.00", "0.00", "95.20", "", "PARTIAL"],
+      ["INV-7", "", "", "120.50", "20.00", "0.00", "0.00", "95.20", "", "PARTIAL"],
     ]);
   });
 });
