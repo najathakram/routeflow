@@ -39,11 +39,13 @@ export function freshAllocationBalance(invoice: ClassifiableInvoice): number {
   return classifyInvoiceBalance(invoice, new Date()).balanceDue;
 }
 
-/** Whole cents of a seen figure, or null when it is not an exact, finite, non-negative cents value (99.999 is null). */
+/**
+ * Whole cents of a seen figure, or null when it is not an exact, finite, non-negative cents value: a figure that
+ * `roundMoney` would move (99.999) is a different figure, never accepted as 100.00.
+ */
 function exactCents(v: number): number | null {
-  if (!Number.isFinite(v) || v < 0) return null;
-  const cents = Math.round(v * 100);
-  return Math.abs(v * 100 - cents) < 1e-6 ? cents : null;
+  if (!Number.isFinite(v) || v < 0 || roundMoney(v) !== v) return null;
+  return toCents(v);
 }
 
 /**
