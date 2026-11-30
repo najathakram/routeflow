@@ -16,11 +16,16 @@ import {
   parseMarkDescription,
   writeAtomic,
 } from "./lib.mjs";
+import { registrySource } from "../lib/registry-root.mjs";
 
 const startsAny = (f, prefixes = []) => prefixes.some((p) => f.startsWith(p));
 export const startsAnyCI = (f, prefixes = []) =>
   prefixes.some((p) => f.toLowerCase().startsWith(p.toLowerCase()));
 const LOG_KEEP = 2000;
+
+/** The bug register feeds campaign-check, so a PR touching it is never docs-only, even a .md file. */
+export const isRegisterPath = (f, prefix = registrySource().prefix) =>
+  f === prefix || f.startsWith(`${prefix}/`);
 
 /** Tiny glob: "**.md" or "**" + "/*.md" (suffix), "dir/**" (prefix), or an exact path. */
 export const globMatch = (f, g) => {
@@ -153,7 +158,8 @@ export async function evaluate(n, { gh, config, tierOf, now = () => Date.now() }
   const files = listFiles(gh, config.repo, n);
   const paths = [...new Set(files.flatMap((f) => [f.filename, f.previous].filter(Boolean)))];
   const renamed = files.filter((f) => f.previous).length;
-  const docsOnly = paths.length > 0 && paths.every((f) => matchesAny(f, config.docsGlobs));
+  const docsOnly =
+    paths.length > 0 && paths.every((f) => matchesAny(f, config.docsGlobs) && !isRegisterPath(f));
   let behind = null;
   try {
     behind = ghJson(gh, ["api", `repos/${config.repo}/compare/master...${sha}`]).behind_by ?? null;

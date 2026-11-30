@@ -5,7 +5,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { globMatch, marksNeeded, run } from "./merge-desk.mjs";
+import { globMatch, isRegisterPath, marksNeeded, run } from "./merge-desk.mjs";
+import { registrySource } from "../lib/registry-root.mjs";
 import { mark } from "./mark.mjs";
 import { acquireLock, loadConfig } from "./lib.mjs";
 
@@ -279,6 +280,25 @@ test("PLANTED .claude/hooks change is NOT docs: two marks and the trailer", asyn
   const t = world({ files: [{ filename: "tools/x.mjs" }] });
   t.at(SHA).message = "chore: x";
   await refusedBy(t, "bookkeeping-trailer");
+});
+test("PLANTED a PR touching only the bug register is NOT docs-only: two marks and the trailer", async () => {
+  const reg = registrySource().prefix;
+  for (const filename of [`${reg}/status/F01.jsonl`, `${reg}/bugs/B01.md`]) {
+    const w = world({ files: [{ filename }] });
+    w.at(SHA).runs = [green(1, "pr-form")];
+    w.at(SHA).statuses.pop();
+    await refusedBy(w, "marks-on-this-sha", {}, 2);
+    const t = world({ files: [{ filename }] });
+    t.at(SHA).message = "docs: x";
+    await refusedBy(t, "bookkeeping-trailer");
+  }
+});
+test("isRegisterPath: the register prefix and paths under it, nothing that only shares a stem", () => {
+  const reg = registrySource().prefix;
+  assert.ok(isRegisterPath(`${reg}/bugs.jsonl`));
+  assert.ok(isRegisterPath(reg));
+  assert.ok(!isRegisterPath(`${reg}-notes/x.md`));
+  assert.ok(!isRegisterPath(".claude/lessons/LESSONS.md"));
 });
 test("PLANTED requiredAlways applies to docs-only PRs too", async () => {
   const w = world({ files: [{ filename: "docs/x.md" }] });
