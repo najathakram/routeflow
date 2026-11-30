@@ -20,6 +20,8 @@ import childProcess from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+// Static on purpose: a computed import() reads as a possible DB loader to scripts-live-target-guard.spec.ts.
+import { parseChain, widenPaths } from "./verify-chain.mjs";
 
 export const ROW_ENV = "RF_READ_TRACE_ROW";
 export const FILE_ENV = "RF_READ_TRACE_FILE";
@@ -196,7 +198,7 @@ function os_tmp() {
  * The exit check: the step's widened paths (scripts/verify-chain.txt under `root`, widened as the runner does) against
  * every recorded read. Returns { problem } naming each uncovered path, or {} when the scope covers them all.
  */
-export function checkTrace(root, row, recs, lib = loadLib()) {
+export function checkTrace(root, row, recs, lib = { parseChain, widenPaths }) {
   if (!row) return { problem: `${ROW_ENV} is not set, so there is no scope to check against` };
   const rfs = {
     read: (r) => fs.readFileSync(path.join(root, r), "utf8"),
@@ -237,14 +239,4 @@ export function checkTrace(root, row, recs, lib = loadLib()) {
   };
 }
 
-let libCache = null;
-function loadLib() {
-  if (!libCache) throw new Error("read-trace: verify-chain lib not loaded");
-  return libCache;
-}
-
-// Only the top process loads the chain lib (for the exit check); children just record.
-if (process.env[ROW_ENV] && !process.env[FILE_ENV]) {
-  libCache = await import(pathToFileURL(path.join(path.dirname(SELF), "verify-chain.mjs")).href);
-}
 if (process.env[ROW_ENV] || process.env[FILE_ENV]) install();
