@@ -80,10 +80,11 @@ describe("invoiceRowFigures (T14)", () => {
     isOverdue: true,
     dueDate: "2026-11-20T00:00:00.000Z",
   };
-  it("rounds the credit sum and counts days overdue", () => {
+  it("keeps credit-note money and advance money apart (R-455), and counts days overdue", () => {
     expect(invoiceRowFigures(inv, "2026-11-29")).toEqual({
       paid: 40,
-      credit: 10.3,
+      credit: 10.1,
+      advance: 0.2,
       daysOverdue: 9,
     });
   });
@@ -95,6 +96,7 @@ describe("invoiceRowFigures (T14)", () => {
     expect(invoiceRowFigures({ isOverdue: undefined, dueDate: undefined }, "2026-11-29")).toEqual({
       paid: 0,
       credit: 0,
+      advance: 0,
       daysOverdue: null,
     });
   });

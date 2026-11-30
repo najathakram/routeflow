@@ -136,16 +136,18 @@ export function historyCsvRows(
 }
 
 /**
- * The Paid / credit / Days overdue cells of one row. Paid is the server's cash `paidAmount`; credit is shown beside it
- * (never folded in); days overdue only when the server says the invoice is overdue.
+ * The Paid / credit / advance / Days overdue cells of one row. Paid is the server's cash `paidAmount`; credit-note money
+ * and advance money are each shown beside it under their own word (R-455: never folded into one "credit" figure, and
+ * never into Paid); days overdue only when the server says the invoice is overdue.
  */
 export function invoiceRowFigures(
   inv: Pick<Invoice, "paidAmount" | "creditApplied" | "advanceApplied" | "isOverdue" | "dueDate">,
   tenantDay: string | undefined,
-): { paid: number; credit: number; daysOverdue: number | null } {
+): { paid: number; credit: number; advance: number; daysOverdue: number | null } {
   return {
     paid: inv.paidAmount ?? 0,
-    credit: roundMoney((inv.creditApplied ?? 0) + (inv.advanceApplied ?? 0)),
+    credit: roundMoney(inv.creditApplied ?? 0),
+    advance: roundMoney(inv.advanceApplied ?? 0),
     daysOverdue: inv.isOverdue === true && tenantDay ? daysPastDue(tenantDay, inv.dueDate) : null,
   };
 }

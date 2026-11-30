@@ -228,6 +228,39 @@ export const NOT_IN_VERIFY = [
   requireCfg("../apps/api/jest.smtp.config.js"),
 ].map((cfg) => new RegExp(cfg.testRegex));
 
+/**
+ * The lanes that run the NOT_IN_VERIFY specs (C1). Each runs the files under `root` (the api jest rootDir) that
+ * its config's testRegex matches; `ci` names the workflow step that runs it in CI (null = local only, today smtp).
+ */
+export const OUT_OF_VERIFY_LANES = [
+  {
+    id: "db",
+    root: "apps/api/src/",
+    regex: NOT_IN_VERIFY[0],
+    ci: { workflow: ".github/workflows/db-migrations.yml", run: "npm run test:db -w apps/api" },
+  },
+  { id: "smtp", root: "apps/api/src/", regex: NOT_IN_VERIFY[1], ci: null },
+];
+
+/**
+ * Coverage, not a count (C1): every tracked `*.db.spec.ts` / `*.smtp.spec.ts` under apps/api is run by exactly
+ * one out-of-Verify lane, and every lane matches at least one file. A dropped or stranded spec is red; adding
+ * a spec needs no edit anywhere. `files` are repo-relative paths (git ls-files apps/api).
+ */
+export function outOfVerifyCoverage(files, lanes = OUT_OF_VERIFY_LANES) {
+  const runs = (lane, f) => f.startsWith(lane.root) && lane.regex.test(f);
+  const problems = [];
+  for (const f of files.filter((x) => /\.(db|smtp)\.spec\.ts$/.test(x))) {
+    const ids = lanes.filter((l) => runs(l, f)).map((l) => l.id);
+    if (ids.length === 0) problems.push(`in NO out-of-Verify lane: ${f}`);
+    else if (ids.length > 1)
+      problems.push(`in ${ids.length} out-of-Verify lanes (${ids.join(", ")}): ${f}`);
+  }
+  for (const l of lanes)
+    if (!files.some((f) => runs(l, f))) problems.push(`lane ${l.id} matches no file`);
+  return { ok: problems.length === 0, problems };
+}
+
 // -- parity ----------------------------------------------------------------------------------------
 /** expected: [file]; lanes: { id: [file] }. Red when a file is in zero lanes, two lanes, or a lane lists an unexpected one. */
 export function parityCheck({ expected, lanes, excluded = [] }) {
