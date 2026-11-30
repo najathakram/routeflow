@@ -107,6 +107,8 @@ export interface BuyerInvoice {
   advanceApplied?: number;
   isOverdue?: boolean;
   customer?: { id: string; businessName: string };
+  /** W-1485: "category" = print category headings over the stored line order; null/absent on every older invoice. */
+  lineGrouping?: string | null;
   items?: BuyerInvoiceItem[];
   payments?: BuyerInvoicePayment[];
 }
