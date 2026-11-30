@@ -158,9 +158,25 @@ describe("A-G7: expectedPaymentMethod is written only in to-collect.ts (OP-7)", 
   const WRITE =
     /expectedPaymentMethod\s*:\s*(?!true\b|false\b|null\b|\{)\S|[{,]\s*expectedPaymentMethod\s*[,}]/g;
 
+  // Read-only mappers: the column is SELECTed and copied into a read DTO (an interface member and `field: row.field`),
+  // which this text scan cannot tell from a write. Each entry is pinned below to make no database write at all.
+  const READ_ONLY_MAPPERS = new Set([
+    "receivables/receivables-reader.ts", // SA-1551 R1: the receivables row carries the decoration (T15)
+  ]);
+  const DB_WRITE =
+    /\.\s*(?:create|createMany|update|updateMany|upsert|delete|deleteMany)\s*\(|\$executeRaw|UPDATE\s+"Invoice"/;
+
+  it("each read-only mapper exists and makes no database write", () => {
+    for (const f of READ_ONLY_MAPPERS) {
+      const text = readFileSync(join(SRC, f), "utf8");
+      expect({ f, writes: DB_WRITE.test(text) }).toEqual({ f, writes: false });
+    }
+  });
+
   it("no other non-spec file assigns it", () => {
     const writers = sourceFiles(SRC)
       .filter((f) => rel(f) !== "invoices/to-collect.ts")
+      .filter((f) => !READ_ONLY_MAPPERS.has(rel(f)))
       .filter((f) => WRITE.test(readFileSync(f, "utf8")))
       .map(rel);
     WRITE.lastIndex = 0;
