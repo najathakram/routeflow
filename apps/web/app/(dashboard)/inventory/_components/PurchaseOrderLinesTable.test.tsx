@@ -37,6 +37,25 @@ function Harness({
       products={products}
       received={received}
       fallbackName={() => "Old item"}
+      stock={{
+        byId: new Map([
+          [
+            "p-box",
+            {
+              productId: "p-box",
+              availablePieces: 40,
+              reservedPieces: 10,
+              onHandPieces: 50,
+              incomingPieces: 0,
+              incomingPoCount: 0,
+              draftPieces: 0,
+            },
+          ],
+        ]),
+        loading: false,
+        error: false,
+        onRetry: () => {},
+      }}
     />
   );
 }
@@ -174,8 +193,10 @@ describe("PurchaseOrderLinesTable", () => {
         seen={seen}
       />,
     );
-    // 50 pieces on a 24-pack = 2 boxes + 2 pcs
-    expect(screen.getByTestId("po-line-on-hand").textContent).toContain("50 pcs (2 boxes + 2 pcs)");
+    // W-1478: the stock line comes from the stock-position read (on hand 50 = 2 boxes + 2 pcs on a 24-pack)
+    expect(screen.getByTestId("po-line-on-hand").textContent).toBe(
+      "On hand 50 pcs (2 boxes + 2 pcs)",
+    );
     // 1,000 cases at $11.00 is $11,000.00 (qty x the rounded per-piece cost gives $11,000.40)
     expect(screen.getAllByText("$11,000.00").length).toBeGreaterThan(0);
   });
