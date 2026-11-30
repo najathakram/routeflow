@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // `npm run verify` runs this between its fixed bookends (package.json): the steps live in scripts/verify-chain.txt,
-// one per line; this runs them in order, stops at the first failure with that step's exit code, and prints a
-// per-step timing table at the end and on failure.
+// one per line; this runs them in order and prints a per-step timing table. A local run stops at the first failure
+// with that step's exit code; under CI every step runs and the last line lists ALL failed steps (exit = the first's).
 //
 //   node scripts/verify-chain.mjs              run the chain
 //   node scripts/verify-chain.mjs --list       print what WOULD run and why, run nothing
@@ -14,8 +14,10 @@ import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { changedFilesSince, currentBranch } from "./lib/verify-scope.mjs";
+import { SEAT_HELD_ENV, enterVerifySeat } from "./lib/verify-seats.mjs";
 import {
   classifyChange,
+  keepGoingFor,
   parseChain,
   runChain,
   runsAll,
@@ -174,6 +176,23 @@ function main() {
       process.exit(1);
     }
   }
+  if (!list) {
+    // The verify cap: a 4th concurrent `npm run verify` on this machine waits, then is refused (exit 75). The seat
+    // belongs to the npm script shell (our parent), so it covers every later step of this verify.
+    const seat = enterVerifySeat({
+      holder: { pid: process.ppid, branch: currentBranch(ROOT), cwd: ROOT },
+    });
+    if (!seat.ok) {
+      console.error(seat.reason);
+      process.exit(seat.code);
+    }
+    if (!seat.skipped) {
+      console.log(
+        `verify-chain: verify seat ${seat.index + 1} of ${seat.cap} (${seat.capSource})${seat.reentrant ? ", already held by this verify" : ""}`,
+      );
+      process.env[SEAT_HELD_ENV] = seat.marker; // "<seat>:<pid>:<token>": counts only while that seat is held
+    }
+  }
   const selection = selectSteps(steps, { files, env: process.env });
   console.log(
     `verify-chain: change class ${runsAll(process.env) ? "all" : classifyChange(files)}; ` +
@@ -185,6 +204,7 @@ function main() {
     return;
   }
   const { code } = runChain(selection, {
+    keepGoing: keepGoingFor(process.env),
     spawn: (step) =>
       spawnSync(step.cmd, {
         cwd: ROOT,

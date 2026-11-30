@@ -1,7 +1,13 @@
 #!/usr/bin/env node
 // Self-test for scripts/no-fable-routing.mjs (R7-a). Plain node: `node scripts/no-fable-routing.self-test.mjs`.
 // F1-F4 run the scanner on inline text; the last check runs it on this repo and must find nothing.
-import { HISTORY_MARKERS, instructionFiles, scanRepo, scanText } from "./no-fable-routing.mjs";
+import {
+  HISTORY_MARKERS,
+  OWNER_EXCEPTIONS,
+  instructionFiles,
+  scanRepo,
+  scanText,
+} from "./no-fable-routing.mjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -148,6 +154,41 @@ check(
     ".claude/skills/bug-pipeline/templates/CAUSE-RULING.md",
   ].every((f) => instructionFiles(ROOT).includes(f)),
   true,
+);
+// Owner exceptions: Fable chairs the architect panel (owner 2026-11-19, reaffirmed 2026-11-29); nothing else moves.
+const PANEL = ".claude/skills/architect-panel/SKILL.md";
+const SEATS = ".claude/skills/architect-panel/references/seats.md";
+check(
+  "X1 the owner exception covers exactly the two panel files",
+  Object.keys(OWNER_EXCEPTIONS).sort(),
+  [PANEL, SEATS],
+);
+check(
+  "X1b each exception names its ruling",
+  Object.values(OWNER_EXCEPTIONS).every((r) => /owner 2026-11-19/.test(r)),
+  true,
+);
+check(
+  "X2 a Fable chair line in the panel skill is not a hit",
+  lines(PANEL, "A chair (Fable 5.2) rules."),
+  [],
+);
+check(
+  "X3 the same line in another skill is still a hit",
+  lines(".claude/skills/bug-pipeline/SKILL.md", "A chair (Fable 5.2) rules."),
+  [1],
+);
+check(
+  "X3b another file of the panel skill is still a hit",
+  lines(".claude/skills/architect-panel/references/other.md", "A chair (Fable 5.2) rules."),
+  [1],
+);
+check(
+  "X4 model: fable in an agent stays a hit, even if its path were listed",
+  scanText(".claude/agents/x.md", "---\nmodel: fable\n---", { ".claude/agents/x.md": "test" }).map(
+    (h) => h.line,
+  ),
+  [2],
 );
 const hits = scanRepo(ROOT);
 check(

@@ -302,6 +302,7 @@ export {
 } from "./licence-validity";
 export * from "./api/ready-for-pickup";
 export * from "./api/stock-availability";
+export * from "./api/stock-position";
 export * from "./stop-completion-key";
 export * from "./api/discount-tax-base";
 export * from "./api/product-name";
