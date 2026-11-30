@@ -285,6 +285,7 @@ describeDb("row 2299 payment capacity — real Postgres", () => {
     await s.asTenant(() =>
       invoices.recordStandalonePayment(standalone(s.customer.id, s.invs[0].id, 100), {
         source: "STAFF_ALLOCATION",
+        allocationCheck: "SEEN_MATCHES",
       }),
     );
     expect(await shape(s.invs[0].id)).toEqual(["DRAFT 100", "PAID 100"]);
@@ -356,6 +357,7 @@ describeDb("row 2299 payment capacity — real Postgres", () => {
     await s.asTenant(() =>
       invoices.recordStandalonePayment(standalone(s.customer.id, s.invs[0].id, 150), {
         source: "STAFF_ALLOCATION",
+        allocationCheck: "SEEN_MATCHES",
       }),
     );
     expect(await shape(s.invs[0].id)).toEqual(["DRAFT 100", "PAID 100"]);
@@ -374,6 +376,7 @@ describeDb("row 2299 payment capacity — real Postgres", () => {
     await s.asTenant(() =>
       invoices.recordStandalonePayment(standalone(s.customer.id, s.invs[0].id, 150), {
         source: "STAFF_ALLOCATION",
+        allocationCheck: "SEEN_MATCHES",
       }),
     );
     expect(await shape(s.invs[0].id)).toEqual(["PAID 100"]);
@@ -408,7 +411,7 @@ describeDb("row 2299 payment capacity — real Postgres", () => {
       .asTenant(() =>
         invoices.recordStandalonePayment(
           standalone(s.customer.id, s.invs[0].id, 1, { status: "DRAFT" }),
-          { source: "STAFF_ALLOCATION" },
+          { source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
         ),
       )
       .catch((e) => e);

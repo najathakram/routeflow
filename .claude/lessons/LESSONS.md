@@ -98,6 +98,13 @@
 
 ## tooling
 
+### L-428 · 2026-11-30 · tooling · a path-filtered test's inputs are in its workflow's paths, and two PRs green alone can break master together (#4638, #4625)
+
+- **Symptom:** master went red at b3677c7bb7 although #4635 and the path-filter check were each green on their own PR; #4625 had already hit the same shape when a hooks test read `.claude/settings.json`.
+- **Root cause:** a new test read `scripts/verify-chain.txt`, which was outside `tool-tests.yml`'s `paths`, so a change to that file never started the job; the two PRs never ran together before both merged.
+- **Lesson:** **Every file a path-filtered test reads is listed in that workflow's `paths`, in the same PR that adds the read. Treat two PRs that are each green as untested together until a run on the combined master says otherwise.**
+- **Guard:** `scripts/ci/path-filters.test.mjs` and the `scripts/verify-chain.txt` entry in `.github/workflows/tool-tests.yml`. Cf. [[L-264]] (verify the combined master).
+
 ### L-423 · 2026-11-28 · tooling · a wrapper's kill step that fails must fail the run, and a tool flag is probed on every CI host OS before it is relied on (#4581, R-376)
 
 - **Symptom:** the W-1514 Verify wrapper killed the step's whole session with `pkill -s <sid>`. A Mac reader (R-376) found that macOS `pkill` has no `-s` and exits 2, so the budget kill there signalled nothing, and the wrapper still exited 124 as if the kill had worked.
@@ -111,7 +118,6 @@
 - **Root cause:** on Node 24.20 for Windows, `Buffer.toString("utf16le")` on an odd-length view corrupts the heap. The scan decoded a slice cut at an odd byte, and the hook ran the script with no branch for an exit code it did not know, so a crash looked like silence.
 - **Lesson:** **Drop the odd trailing byte before any utf16le decode. A guard hook prints a refusal and exits non-zero for every exit code that is not 0 or its own refusal code, so a runtime crash reads as a blocked push with a reason. Run the hook self-test under `sh -e`, the way git runs it, not under a forgiving shell.**
 - **Guard:** #4563 (merged 2026-11-26, `8e183d480a`) carries the odd-byte drop, the hook refusal on an unexpected exit code and the `sh -e` self-test; the crash was PC-only and a retry changed nothing.
-
 
 ### L-388 · 2026-11-15 · tooling · `gh run list --json conclusion` is the empty string, not null, while a run is in progress; map it to a marker explicitly and key timers by run id plus attempt (#4324)
 
@@ -150,8 +156,6 @@
 - **Lesson:** **Before the read, list the specs that copy or run `.husky/*` (grep the hook name in `apps/api/src/common/*-script.spec.ts`) and run them with the hook change. A fixture that copies a hook must copy everything the hook calls, and a missing file refuses with a plain message, not a node stack.**
 - **Guard:** the fixtures in `pre-push-trunk-script.spec.ts` and `skip-verify-audit-script.spec.ts` copy the checker and its lib, and each spec has a missing-checker case; `scripts/registry-root.self-test.mjs` lists the fixture. Cf. [[L-322]], [[L-323]].
 
-
-
 ### L-392 · 2026-11-19 · testing · a raw control byte typed into a regex literal makes a negative pin pass whatever the code holds (#4349, B1313)
 
 - **Symptom:** twelve `not.toMatch` pins in ten spec files, and one till inventory pin, held a raw backspace byte (0x08) where a word boundary was meant, so each matched nothing and passed on any tree; three raw NUL bytes sat in a script as separators.
@@ -187,14 +191,14 @@
 - **Lesson:** **In the tree under test run `npx prisma generate` from `apps/api` after the install, and prove any changed `select`/`include`/`where` with an executed query against a database migrated from THAT tree's `prisma/migrations` (`npm run local:migrate`, then the DB lane). A link to another tree's `node_modules` is fine for docs-only work and never for code that touches the schema.**
 - **Guard:** none automatic; the install order in [[L-254]] (`npm ci --ignore-scripts`, `prisma generate`, build `packages/*`), `npm run local:drift` against the compose DB, and the executed-query rule. Cf. archived L-176. Extended 2026-10-21: a DB-backed spec that needs reference data (a published plan catalog) passed on a seeded dev database and failed in CI's fresh replay database. A DB spec seeds the reference data it needs through the shipped idempotent publishers, behind the local-DB guard, and is proved once against an empty migrated database.
 
-### L-383 · 2026-11-15 · testing · a probe's entry condition names the branch it passes through; "nothing changed" from a skipped branch proves nothing about the branch you meant to test (W-946r)
-
-- **Symptom:** a probe of a delivered line's quantity floor sent `qty: 0`, saw the save succeed with stock, delivered count and invoice unchanged, and read it as "the floor holds, close with a pin". A re-probe at `qty: 3` showed the opposite: the stored qty dropped below the delivered count, the line flipped to Pending, stock got no return, and the invoice billed the lower quantity (B1330).
-- **Root cause:** the per-line update branch of `updateOrderItems` skips any non-positive quantity for every existing line (`if (qty <= 0) continue`), so `qty: 0` never reached a quantity write. The brief named the input, not the branch it takes.
-- **Lesson:** **Before a probe's result is read as a verdict, read the code path the entry condition takes at the base and name the branch; a "no change" outcome is evidence only if that branch contains the write under test. Probe a value the generic skip lets through (a positive one), and say which branch each value reaches.**
-- **Guard:** none automatic. SA-E111 records the miss; the red pin for the floor (B1330) lands with F-1, and B1336 tracks the silent `qty: 0` skip itself.
-
 ## domain
+
+### L-427 · 2026-11-30 · domain · when a quantity feeds money, store its billed and never-billed split once, when the state is claimed under the lock, and every money reader takes one helper (#4597, B1458)
+
+- **Symptom:** a return of pieces the customer was never charged for (ordered 12, billed 10, 2 brought back) refunded $10.00 and booked a tax REVERSAL of 2; the same happened after a delivered correction lowered the line.
+- **Root cause:** every refund and reversal reader priced the return's raw `qty` as if all of it had been billed. "Billed" was never separated from "returned", and a split recomputed later from a live, editable invoice could shift.
+- **Lesson:** **When a quantity feeds money, store the billed/never-billed split once, at the moment the state is claimed and under the same lock, and have every money reader consume one helper (`billedPart`) instead of the raw qty. "Never billed" means never CHARGED on a creditable invoice, not "not delivered".**
+- **Guard:** `apps/api/src/returns/b1458-never-billed-return.db.spec.ts` (real Postgres, the amount in each case) and `apps/api/src/credit-notes/line-credit-headroom.never-billed.spec.ts` (red if either replay line goes back to raw qty); NOT VALID CHECKs on `neverBilledQty`. Cf. [[L-301]] (read under the lock).
 
 ### L-424 · 2026-11-29 · domain · a marker an async-event handler writes is ended by every terminal exit of its session, in either event order; the provider does not order its events (#4604, SA-1340; #4590, W-1518)
 
@@ -383,13 +387,6 @@
 - **Root cause:** `scripts/post-deploy-check.mjs` reads `SMOKE_BASE_URL` and falls back to `http://localhost:3000` (and the `e2e-routeflow` test business). `local:validate` runs it against the local stack on purpose, so the same command is a local proof in one place and silently the same in the deploy runbook.
 - **Lesson:** **A smoke script's target is part of its result. Print the base URL first and name it in the report; production proof sets `SMOKE_BASE_URL` to the deployed API and says so, and a pass without that line counts as local only.**
 - **Guard:** none automatic. Cf. [[L-360]], [[L-393]].
-
-### L-367 · 2026-10-31 · deploy · a hosted job's timeout is sized from its measured stages with headroom; a cancelled run is read by its annotation, and a local verify red mid-chain hides every later step
-
-- **Symptom:** train Y's hosted CI run was `cancelled` after 30 minutes. Turbo's 32 tasks had finished in 25m23s and the script self-tests that run after them were cut off at the job's limit. No test was red. The two trains before it had taken about 24 and 28 minutes in the same job. A cancelled run is not green, so the first public window was spent and a second one was needed. In the same train the local verify exited 1 on one self-test in the middle of the `&&` chain, so every step after it, including the final campaign-check, had never run.
-- **Root cause:** the Verify job's `timeout-minutes: 30` was set when the suite was smaller; each landing grew it, the earlier trains sat a few minutes under the limit, and the next, larger train crossed it. `cancelled` looks like a manual or concurrency cancel; only the check-run annotation ("exceeded the maximum execution time") says it was the limit. For the local chain, `&&` stops at the first non-zero exit, so a load flake in the middle silently skips the tail.
-- **Lesson:** **Size a hosted job's `timeout-minutes` from the measured duration of its slowest stage chain plus about 50% headroom, and re-measure when a train grows the suite. Read a `cancelled` job by its annotations before calling it red: a timeout is a one-line CI config fix, not a code defect. Read a failed local verify by which step stopped the chain, and run every step after it by hand before accepting the verify.**
-- **Guard:** Verify timeout raised 30 to 45 in `ci.yml` (train Y); no automatic check yet. Cf. [[L-357]], [[L-363]].
 
 ### L-360 · 2026-10-30 · deploy · a landing is deployed only when every service status on the merge commit is SUCCESS; the repo has more than api and web
 

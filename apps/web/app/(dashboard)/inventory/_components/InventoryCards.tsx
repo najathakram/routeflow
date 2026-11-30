@@ -62,7 +62,7 @@ const ACTION =
  * The phone stock list (below md): one card per product. Every value is the one the table cell
  * renders; the card does no math. The card opens the product page (the table's "Open product"),
  * and its last row holds at most two text actions (Adjust always; Set cost while no cost is set)
- * plus one "More actions" menu with the rest (Set cost when a cost exists, Movements, Assign to
+ * plus one "More actions" menu with the rest (Set cost when a cost exists, Movements, Sales history, Assign to
  * variants where the table shows it), so the row never runs past the card.
  */
 export function InventoryCards({
@@ -90,6 +90,7 @@ export function InventoryCards({
         const menu: InventoryCardMenuItem[] = [
           ...(noCost ? [] : [{ label: "Set cost", onSelect: () => onSetCost(item) }]),
           { label: "Movements", href: `/inventory/movements?product=${item.id}` },
+          { label: "Sales history", href: `/products/${item.id}#h-sales` },
           ...(canSplit
             ? [{ label: "Assign to variants", onSelect: () => onAssignToVariants(item) }]
             : []),

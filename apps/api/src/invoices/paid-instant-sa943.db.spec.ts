@@ -432,7 +432,7 @@ describeDb("a date-only paid date for a Chicago tenant, real Postgres (SA-943)",
           settledAt: "2026-10-01",
           allocations: [{ invoiceId: s.invoiceId, amount: 20 }],
         } as any,
-        { source: "STAFF_ALLOCATION" },
+        { source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
       ),
     );
 
