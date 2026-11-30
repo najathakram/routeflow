@@ -23,9 +23,17 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { describeMissing, importClosure } from "./lib/import-closure.mjs";
-import { fixtureEnv, IDENT, stubMain } from "./lib/verify-turbo-fixture.mjs";
+import { scrubbedGitEnv } from "./lib/check-git-hooks.mjs";
+import { IDENT, stubMain } from "./lib/verify-turbo-fixture.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+// Defined here, not in the shared lib: fixture-git-env-scrub.spec.ts trusts only a scrub it sees in this file.
+const fixtureEnv = () => ({
+  ...scrubbedGitEnv(),
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_SYSTEM: "/dev/null",
+});
 
 let failures = 0;
 let total = 0;

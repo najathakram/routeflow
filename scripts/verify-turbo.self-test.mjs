@@ -60,7 +60,7 @@ import {
 } from "./lib/verify-scope.mjs";
 import { resolveVerifyMode } from "./verify-mode.mjs";
 import { describeMissing, importClosure, relativeImports } from "./lib/import-closure.mjs";
-import { cleanVerifyEnv, fixtureEnv, IDENT, stubMain } from "./lib/verify-turbo-fixture.mjs";
+import { cleanVerifyEnv, IDENT, stubMain } from "./lib/verify-turbo-fixture.mjs";
 // Pure builders only — never `main`, which is side-effecting. Safe to import: verify-turbo.mjs's
 // direct-execution guard means importing it does NOT spawn turbo or call process.exit.
 import {
@@ -198,7 +198,13 @@ function isUnder(root, p, pathImpl = path) {
 }
 
 // The env every spawned verify script (the real main(), verify-mode, campaign-check) starts from.
-// AMBIENT_VERIFY_KNOBS / cleanVerifyEnv / fixtureEnv / IDENT / stubMain: scripts/lib/verify-turbo-fixture.mjs.
+// AMBIENT_VERIFY_KNOBS / cleanVerifyEnv / IDENT / stubMain: scripts/lib/verify-turbo-fixture.mjs.
+// Defined here, not in the shared lib: fixture-git-env-scrub.spec.ts trusts only a scrub it sees in this file.
+const fixtureEnv = () => ({
+  ...scrubbedGitEnv(),
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_SYSTEM: "/dev/null",
+});
 
 function runMoveFixture() {
   const tmpRoot = realpathSync(tmpdir());

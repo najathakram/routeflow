@@ -1,6 +1,7 @@
 // Shared harness for the verify-turbo self-tests (scripts/verify-turbo.self-test.mjs, the real-repo half, and
 // scripts/verify-turbo-affected.self-test.mjs, the fixture-repo half; split for C2 / R-497 so the fixture half can be
 // path-scoped). One copy of the ambient-knob list and the stub `npx`, so the two halves cannot drift apart.
+// fixtureEnv stays in each file: fixture-git-env-scrub.spec.ts must see the scrub where the git spawn is.
 import { readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
@@ -17,11 +18,6 @@ export const AMBIENT_VERIFY_KNOBS =
 export const cleanVerifyEnv = (base = scrubbedGitEnv()) =>
   Object.fromEntries(Object.entries(base).filter(([k]) => !AMBIENT_VERIFY_KNOBS.test(k)));
 
-export const fixtureEnv = () => ({
-  ...scrubbedGitEnv(),
-  GIT_CONFIG_GLOBAL: "/dev/null",
-  GIT_CONFIG_SYSTEM: "/dev/null",
-});
 export const IDENT = ["-c", "user.name=verify-scope-fixture", "-c", "user.email=fixture@invalid"];
 
 /**
