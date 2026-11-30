@@ -1,0 +1,244 @@
+// ─── W-1504: the audited-action registry and the v1 audit envelope ──────────────
+//
+// `AuditLog` is the one event store (SA-1549: no new table). Every money, permission or settings change W-1504 audits
+// is one row written by `writeAuditEvent` (`apps/api/src/audit/audit-event.ts`) inside the writer's own transaction,
+// with `meta` = `AuditEnvelopeV1`. This registry is the one list of those actions: the API refuses an action that is
+// not here, the reader (PR-7) renders `label`, and web and mobile never show a raw action code.
+//
+// The API keeps a literal copy (`apps/api/src/audit/audit-event-registry.ts`) because it never value-imports this
+// package at runtime; `audit-event-registry.spec.ts` pins the copy equal to this file (the L-072 pattern).
+//
+// Status: `live` rows may be written. `reserved` rows belong to a lane that has not built its writer yet (SA-1549 H-2
+// payments, SA-1552 refunds, W-1496 T3c/T4 roles); that lane flips the row to `live` with its writer and owns the final
+// name. `writeAuditEvent` refuses a reserved row.
+
+/** Who or what made the change (SA-1549's `PaymentRecordedVia` words). */
+export const AUDIT_VIA_VALUES = [
+  "STAFF",
+  "DRIVER",
+  "COUNTER",
+  "BUYER_ONLINE",
+  "IMPORT",
+  "SYSTEM",
+] as const;
+export type AuditVia = (typeof AUDIT_VIA_VALUES)[number];
+
+/** The History and Activity filter areas. */
+export const AUDIT_AREA_VALUES = [
+  "PAYMENTS",
+  "INVOICES",
+  "CREDIT",
+  "REFUNDS",
+  "SUPPLIER_BILLS",
+  "COST",
+  "STOCK",
+  "PEOPLE",
+  "SETTINGS",
+] as const;
+export type AuditArea = (typeof AUDIT_AREA_VALUES)[number];
+
+/**
+ * The STORED `AuditLog.entityType` of each registry row, spelled as the area's existing rows already spell it
+ * (`invoice`, `CreditNote`, `VendorBill`, `Return`, `Product`, `User`, `SystemConfig`, `tenant`) and as SA-1549 ruled
+ * for payments (`payment`, `advance`), so one record's history is one `(entityType, entityId)` lookup.
+ */
+export const AUDIT_ENTITY_TYPE_VALUES = [
+  "invoice",
+  "CreditNote",
+  "advance",
+  "VendorBill",
+  "Supplier",
+  "SupplierCredit",
+  "Return",
+  "Product",
+  "User",
+  "SystemConfig",
+  "tenant",
+  "payment",
+  "CustomerRefund",
+  "StaffRole",
+] as const;
+export type AuditEntityType = (typeof AUDIT_ENTITY_TYPE_VALUES)[number];
+
+/** Who may read a row's history: an operator permission group, or the tenant admin role. */
+export type AuditReadAccess = { group: "FINANCE" | "CATALOG" } | { role: "TENANT_ADMIN" };
+
+export type AuditEventRule = {
+  /** The STORED action string: the registry id, except SA-442's credit-note words (`VOIDED`, `EDITED`, ...). */
+  action: string;
+  entityType: AuditEntityType;
+  area: AuditArea;
+  readAccess: AuditReadAccess;
+  /** `required`: the API refuses a blank reason (400 AUDIT_REASON_REQUIRED). `optional`: stored when sent. `none`: not asked. */
+  reason: "required" | "optional" | "none";
+  /** What a person reads in History ("Invoice voided"). */
+  label: string;
+  status: "live" | "reserved";
+};
+
+/** A reason is trimmed and cut to this length (the credit-note void DTO's `MaxLength(500)`). */
+export const AUDIT_REASON_MAX = 500;
+
+/** Keys a before/after snapshot may never hold, at any depth, in any letter case. */
+export const AUDIT_SECRET_KEYS = [
+  "password",
+  "passwordHash",
+  "pin",
+  "pinHash",
+  "token",
+  "apiKey",
+  "secret",
+] as const;
+
+type Reason = AuditEventRule["reason"];
+/** One registry row in a table: [id, reason, label, overrides]. The stored action is the id unless overridden. */
+type Row = readonly [
+  id: string,
+  reason: Reason,
+  label: string,
+  opts?: { action?: string; entityType?: AuditEntityType; status?: "reserved" },
+];
+
+/** Builds one area's rows; the ids stay literal types, so a writer naming an unknown id fails to compile. */
+function area<const R extends readonly Row[]>(
+  areaName: AuditArea,
+  entityType: AuditEntityType,
+  readAccess: AuditReadAccess,
+  rows: R,
+): { [K in R[number][0]]: AuditEventRule } {
+  const out: Record<string, AuditEventRule> = {};
+  for (const [id, reason, label, opts] of rows)
+    out[id] = {
+      action: opts?.action ?? id,
+      entityType: opts?.entityType ?? entityType,
+      area: areaName,
+      readAccess,
+      reason,
+      label,
+      status: opts?.status ?? "live",
+    };
+  return out as { [K in R[number][0]]: AuditEventRule };
+}
+
+const FINANCE = { group: "FINANCE" } as const;
+const CATALOG = { group: "CATALOG" } as const;
+const TENANT_ADMIN = { role: "TENANT_ADMIN" } as const;
+const RESERVED = { status: "reserved" } as const;
+
+export const AUDIT_EVENT_REGISTRY = {
+  ...area("INVOICES", "invoice", FINANCE, [
+    ["invoice.voided", "optional", "Invoice voided"],
+    ["invoice.unvoided", "optional", "Void undone"],
+    ["invoice.reverted-to-draft", "optional", "Invoice returned to draft"],
+    ["invoice.reopened", "optional", "Invoice reopened"],
+    ["invoice.deleted", "optional", "Invoice deleted"],
+    ["invoice.written_off", "required", "Invoice written off"],
+  ]),
+  // Credit notes: the adopted rows keep SA-442's stored words.
+  ...area("CREDIT", "CreditNote", FINANCE, [
+    ["credit-note.created", "optional", "Credit note created"],
+    ["credit-note.applied", "optional", "Credit note applied"],
+    ["credit-note.unapplied", "optional", "Credit note taken off an invoice"],
+    ["credit-note.cancelled", "optional", "Credit note cancelled"],
+    ["credit-note.voided", "optional", "Credit note voided", { action: "VOIDED" }],
+    ["credit-note.edited", "none", "Credit note edited", { action: "EDITED" }],
+    ["credit-note.reissued", "optional", "Credit note reissued", { action: "REISSUED" }],
+    ["credit-note.superseded", "none", "Credit note replaced", { action: "SUPERSEDED" }],
+  ]),
+  // Customer credit (advance payments), SA-1549's entity type.
+  ...area("CREDIT", "advance", FINANCE, [
+    ["customer-credit.created", "none", "Customer credit added"],
+    ["customer-credit.applied", "none", "Customer credit applied"],
+    ["customer-credit.released", "none", "Customer credit released"],
+    ["customer-credit.reversed", "none", "Customer credit reversed"],
+    ["customer-credit.recredited", "none", "Customer credit given back"],
+  ]),
+  ...area("SUPPLIER_BILLS", "VendorBill", FINANCE, [
+    ["supplier-bill.voided", "optional", "Supplier bill voided"],
+    ["supplier-bill.reverted", "optional", "Supplier bill returned to draft"],
+    ["supplier-bill.deleted", "optional", "Supplier bill deleted"],
+    ["supplier-bill.payment-recorded", "optional", "Supplier bill payment recorded"],
+    [
+      "supplier-payment.recorded",
+      "optional",
+      "Supplier payment recorded",
+      { entityType: "Supplier" },
+    ],
+    [
+      "supplier-credit.applied",
+      "optional",
+      "Supplier credit applied",
+      { entityType: "SupplierCredit" },
+    ],
+    [
+      "supplier-credit.refunded",
+      "optional",
+      "Supplier credit refunded",
+      { entityType: "SupplierCredit" },
+    ],
+    ["vendor-bill.payment-moved-to-credit", "none", "Bill payment moved to supplier credit"],
+    ["vendor-bill.void-without-receipt", "none", "Supplier bill voided without receipt records"],
+  ]),
+  ...area("REFUNDS", "Return", FINANCE, [
+    ["return.refund-recorded", "optional", "Refund recorded"],
+  ]),
+  ...area("COST", "Product", CATALOG, [["product.cost-changed", "none", "Cost changed"]]),
+  // People: never a secret value in before/after (AUDIT_SECRET_KEYS).
+  ...area("PEOPLE", "User", TENANT_ADMIN, [
+    ["user.created", "none", "Staff member added"],
+    ["user.role-changed", "none", "Role changed"],
+    ["user.permissions-changed", "none", "Permissions changed"],
+    ["user.status-changed", "none", "Status changed"],
+    ["user.admin-changed", "none", "Admin access changed"],
+    ["user.driver-permit-changed", "none", "Driving permission changed"],
+    ["user.unlocked", "none", "Account unlocked"],
+    ["user.password-reset", "none", "Password reset"],
+  ]),
+  ...area("SETTINGS", "SystemConfig", TENANT_ADMIN, [
+    ["settings.changed", "none", "Setting changed"],
+    ["tenant.financial-data-cleared", "none", "Financial data cleared", { entityType: "tenant" }],
+  ]),
+  // Reserved: SA-1549 H-2 owns the payment rows, SA-1552 the refund rows, W-1496 T3c/T4 the role rows.
+  ...area("PAYMENTS", "payment", FINANCE, [
+    ["payment.edited", "none", "Payment edited", RESERVED],
+    ["payment.voided", "none", "Payment voided", RESERVED],
+    ["payment.bounced", "none", "Payment bounced", RESERVED],
+    ["payment.recorded-by-support", "none", "Payment recorded by RouteFlow support", RESERVED],
+  ]),
+  ...area("REFUNDS", "CustomerRefund", FINANCE, [
+    ["refund.requested", "optional", "Refund requested", RESERVED],
+    ["refund.decided", "optional", "Refund decided", RESERVED],
+    ["refund.paid", "optional", "Refund paid", RESERVED],
+    ["refund.voided", "optional", "Refund voided", RESERVED],
+  ]),
+  ...area("PEOPLE", "StaffRole", TENANT_ADMIN, [
+    ["staff-role.created", "none", "Role created", RESERVED],
+    ["staff-role.updated", "none", "Role updated", RESERVED],
+    ["staff-role.deleted", "none", "Role deleted", RESERVED],
+    [
+      "user.capabilities-changed",
+      "none",
+      "Capabilities changed",
+      { entityType: "User", status: "reserved" },
+    ],
+  ]),
+};
+
+export type AuditEventId = keyof typeof AUDIT_EVENT_REGISTRY;
+
+/** Ids, states and figures only, never names (names are resolved when History is read). Money is already rounded. */
+export type AuditSnapshot = Record<string, unknown>;
+
+/** Another record the event touched. `type` is the model (`Order`, `InvoicePayment`); `label` a document number, never a name. */
+export type AuditRef = { type: string; id: string; label?: string };
+
+/** `AuditLog.meta` of every row `writeAuditEvent` writes. `extra` keeps an adopted row's old keys (replays read them). */
+export type AuditEnvelopeV1 = {
+  v: 1;
+  via: AuditVia;
+  before: AuditSnapshot | null;
+  after: AuditSnapshot | null;
+  reason: string | null;
+  refs: AuditRef[];
+  extra?: Record<string, unknown>;
+};

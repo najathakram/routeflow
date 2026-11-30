@@ -1202,6 +1202,8 @@ export const API_ERROR_CODES = {
   LEGACY_IMPORT_FILE_INVALID: "LEGACY_IMPORT_FILE_INVALID",
   /** 409 from ExternalRefService.record: the source id is already confirmed onto a different record, so the binding is never moved. Nothing was written (T45, W-1437 A3). */
   LEGACY_IMPORT_COMMITTED_REF: "LEGACY_IMPORT_COMMITTED_REF",
+  /** 400 from any write whose audit row needs a reason (its AUDIT_EVENT_REGISTRY row says `reason: "required"`) when the reason is blank. Nothing was changed (W-1504). */
+  AUDIT_REASON_REQUIRED: "AUDIT_REASON_REQUIRED",
 } as const;
 
 /** The `flag` of a PLAN_GATE body that gates a count (a meter), not a feature flag. Not an error code. */
