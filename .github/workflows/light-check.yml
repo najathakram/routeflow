@@ -1,0 +1,59 @@
+# ─── light-check ────────────────────────────────────────────────────────────────
+# ci.yml ignores PRs that touch only **.md, .claude/** or docs/** (paths-ignore), so a bookkeeping PR
+# merged with NO check and its ledger error then broke the check for every other PR (#4609, 2026-11-29).
+# This workflow is the check those PRs get: the ledger check without jest reports, plus the plain
+# node:test files of the harness. setup-node only (Node 24, no cache), no `npm ci`, never starts Verify.
+#
+# The check name `light-check` is the contract: after the repo goes private nothing enforces it except
+# the merge script requiring it by name, so do not rename the job. Keep the `paths:` below equal to the
+# patterns ci.yml's `paths-ignore` hides (a test in scripts/ci/workflows.test.mjs pins it).
+
+name: Light check
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - ".claude/**"
+      - "docs/**"
+      - "**.md"
+      - ".vscode/**"
+      - "LICENSE"
+      - "local-assets/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: light-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  light-check:
+    name: light-check
+    if: github.event.pull_request.draft != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+
+      # Ledger shape, tiers, states, evidence: the same script Verify runs. RF_VERIFY_LANE=static + CI
+      # defers only the jest-report coverage (there are no reports here), exactly as the `chain` lane does.
+      - name: Ledger check
+        run: RF_VERIFY_LANE=static CI=true node scripts/campaign-check.mjs
+
+      # The #4609 failure: a T1 "proven"/"done" row whose REG-B### title is only in a *.db.spec.ts.
+      - name: Ledger claims have plain-test proof
+        run: node scripts/campaign-check.mjs --static-claims
+
+      - name: Harness tests (node --test)
+        run: |
+          files=$(git ls-files '.claude/hooks/*.test.mjs' 'scripts/fleet/*.test.mjs' 'scripts/ci/*.test.mjs')
+          if [ -z "$files" ]; then echo "no harness test files"; exit 0; fi
+          node --test $files
