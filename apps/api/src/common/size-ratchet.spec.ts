@@ -1,5 +1,6 @@
 /**
- * Size ratchet — the 14 largest source files may not grow past baseline + a small headroom.
+ * Size ratchet — 21 of the largest source files may not grow past baseline + a small headroom.
+ * P10: every apps/web source file of 2,500+ lines must be one of them (the giant-finder test below).
  *
  * Source: local-assets/handoff/2026-09-19/repo-hygiene-audit.md §3 (the busiest AND biggest files —
  * orders/invoices services and their specs are touched 27-38 times a month, so every PR near them
@@ -45,15 +46,23 @@ const BASELINE: Record<string, number> = {
   "apps/api/src/orders/orders.service.spec.ts": 9439, // #2563: OrdersController merge-choice block -> orders.controller.merge-choice.spec.ts (was 9511);
   "apps/api/src/customers/customers.service.ts": 3276, // #2558/SA-510a: delete pre-flight + in-tx guards -> customer-delete-preflight.ts (was 3307; 3332 at the cap)
   "apps/api/src/invoices/invoices.service.spec.ts": 9351,
-  "apps/web/app/(dashboard)/customers/[id]/page.tsx": 4378,
+  "apps/web/app/(dashboard)/customers/[id]/page.tsx": 3963, // P10: lowered to measured (was 4378; master 2a0af0f319)
   "apps/web/app/(dashboard)/orders/[id]/page.tsx": 2201, // #2215: the line editor -> orders/[id]/_components/order-line-edit.tsx (was 3705); M4a-1: scan-level line helpers -> orders/[id]/scan-level-line.tsx (was 3720)
   "apps/api/src/customers/customers.service.spec.ts": 3138, // #2587: REG-B189 destruction pins retired (was 3209)
   "apps/api/src/routes/routes.service.ts": 3071, // SA-1101: stop-close outcome step -> routes/stop-outcome.ts (was 3103); #3542 prefactor (SA-065, SA-967): the RF-019 idempotency helpers -> routes/route-idempotency.ts (was 3119; measured 3143 on master ebc237be0, 3103 after); #2514: run-status checks -> delivery-lines.util.ts (was 3126); #2562 (#2135): run-stop reorder body -> run-stop-reorder.ts; merged file measures 3126 (wc -l, SA-425a/512c). // #2512: POD-ingest helpers -> routes/pod-ingest.ts (was 3189); prefactor: run/stop select shapes + status constants live in routes/routes.constants.ts (was 3270)
   "apps/web/app/(dashboard)/products/[id]/page.tsx": 2869,
   "apps/mobile/app/(operator)/(tabs)/orders/[id]/edit-items.tsx": 1405, // #2340 prefactor (re-derived after #2444 moved StepperRow to components/EditItemsStepperRow): DraftItemCard, PriceOverrideModal, the unlisted card+modal, CreateCreditNoteModal, ProductPicker and the StyleSheet moved verbatim to components/edit-items/*; marginFloorPrice -> lib/margin-floor-price.ts (master was 3205 after #2444). Measured, not rounded.
   "apps/mobile/components/NewOrderScreen.tsx": 2560, // #2339: styles, CartModal (+ its sections, UnlistedCartRow), LinePriceModal, UnlistedItemModal, CreateCreditNoteSheet, CustomerPickerView and the shared types -> components/new-order/ (was 4056; measured 2560 on 8fa135c2 + this change); SA-085: lineUnitFor + the total/totalItems memo -> lib/cart-order-total.ts (executable pin for the order-total fix) (was 4078)
-  "apps/web/app/(dashboard)/inventory/page.tsx": 3303,
+  "apps/web/app/(dashboard)/inventory/page.tsx": 2152, // P10: lowered to measured (was 3303; master 2a0af0f319)
   "apps/web/components/ScanInvoiceModal.tsx": 3134,
+  // P10: every apps/web source file of 2,500+ lines, measured on master 2a0af0f319 (wc -l).
+  "apps/web/app/(dashboard)/orders/_components/CreateOrderModal.tsx": 3549,
+  "apps/web/app/(dashboard)/invoices/new/page.tsx": 3338,
+  "apps/web/app/(dashboard)/invoices/[id]/page.tsx": 3325,
+  "apps/web/app/(dashboard)/settings/page.tsx": 3148,
+  "apps/web/app/(dashboard)/orders/_components/CounterSaleScreen.tsx": 2618,
+  "apps/web/app/(dashboard)/vendor-bills/page.tsx": 2611,
+  "apps/web/app/(dashboard)/finance/reports/page.tsx": 2582,
 };
 
 function lineCount(abs: string): number {
@@ -62,11 +71,50 @@ function lineCount(abs: string): number {
   return text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
 }
 
-describe("size ratchet — the 14 tracked largest source files never grow past baseline + headroom", () => {
-  // 14, not 15: the 15th row was the front door's marketing stylesheet (9941 lines), deleted with the
-  // rest of the retired front-door CSS (wave 1b). A ratchet row leaves only when its file does.
-  it("tracks exactly 14 files", () => {
-    expect(Object.keys(BASELINE)).toHaveLength(14);
+/**
+ * P10: a web source file this big must have a ratchet row, so the next giant page is caught while it is still
+ * one PR's worth of growth, not discovered at 3,500 lines. Tests are left out: they are not the pages.
+ */
+const WEB_GIANT_LINES = 2500;
+const WEB_ROOTS = ["apps/web/app", "apps/web/components", "apps/web/lib", "apps/web/hooks"];
+
+function webSources(relDir: string): string[] {
+  const abs = path.join(REPO_ROOT, relDir);
+  if (!fs.existsSync(abs)) return [];
+  const out: string[] = [];
+  for (const e of fs.readdirSync(abs, { withFileTypes: true })) {
+    const rel = `${relDir}/${e.name}`;
+    if (e.isDirectory()) out.push(...webSources(rel));
+    else if (/\.tsx?$/.test(e.name) && !/\.(test|spec)\.tsx?$/.test(e.name)) out.push(rel);
+  }
+  return out;
+}
+
+/** Every apps/web source file of {@link WEB_GIANT_LINES}+ lines with no row above. */
+function untrackedWebGiants(baseline: Record<string, number>): string[] {
+  return WEB_ROOTS.flatMap(webSources)
+    .filter((rel) => !(rel in baseline))
+    .filter((rel) => lineCount(path.join(REPO_ROOT, rel)) >= WEB_GIANT_LINES)
+    .sort();
+}
+
+describe("size ratchet — the 21 tracked largest source files never grow past baseline + headroom", () => {
+  // 21 = 14 rows plus P10's seven web giants. Before that, 14 not 15: the 15th row was the front
+  // door's marketing stylesheet (9941 lines), deleted with the rest of the retired front-door CSS
+  // (wave 1b). A ratchet row leaves only when its file does.
+  it("tracks exactly 21 files", () => {
+    expect(Object.keys(BASELINE)).toHaveLength(21);
+  });
+
+  it(`P10: every apps/web source file of ${WEB_GIANT_LINES}+ lines has a ratchet row`, () => {
+    // Fix: add the file to BASELINE at its measured line count (wc -l), never a rounded-up figure.
+    expect(untrackedWebGiants(BASELINE)).toEqual([]);
+  });
+
+  it("P10: the giant finder sees a real untracked giant (not a walker that finds nothing)", () => {
+    const tracked = "apps/web/app/(dashboard)/customers/[id]/page.tsx";
+    const without = Object.fromEntries(Object.entries(BASELINE).filter(([rel]) => rel !== tracked));
+    expect(untrackedWebGiants(without)).toContain(tracked);
   });
 
   it.each(Object.entries(BASELINE))("%s stays within %i + HEADROOM lines", (rel, baseline) => {

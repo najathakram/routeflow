@@ -39,6 +39,7 @@ import {
   CostingMethod,
   MovementType,
   Prisma,
+  PurchaseOrderStatus,
   type StockMovement,
 } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
@@ -58,6 +59,7 @@ import { effectiveCostingMethod } from "./costing-method-policy";
 import { costDecimal, planLotConsumption } from "./costing";
 import { REPLAY_CORRECTION_PREFIX, foldLedger, isReplayCorrection } from "./fold-ledger";
 import { resolveSaleCost, saleMovementRow } from "./sale-movement";
+import { readStockPositions } from "./stock-position";
 import { applyStockMovements, type LockedStock, type StockMovementRow } from "./stock-movements";
 import { poReversalNote, poReversalOf } from "./bill-revert";
 import { poGoodsUsedConflict, productsUsedSinceReceipt } from "./po-use-since-receipt";
@@ -235,6 +237,12 @@ export class InventoryService {
     return eff != null
       ? { unitCost: eff, value: +(stock * eff).toFixed(4) }
       : { unitCost: null, value: null };
+  }
+
+  getStockPositions(ids: string[], opts: { excludePoId?: string }) {
+    const tenantId = this.prisma.getTenantId();
+    if (!tenantId) throw new BadRequestException("A tenant context is required.");
+    return readStockPositions(this.prisma.forTenant(), tenantId, ids, opts);
   }
 
   async getStockOverview() {
@@ -1842,6 +1850,9 @@ export class InventoryService {
       if (po.status === "CLOSED")
         throw new BadRequestException("Cannot receive against a closed PO");
       if (po.status === "RECEIVED") throw new BadRequestException("PO is already fully received");
+      // W-1477 S1: a DRAFT was never sent to the supplier; receiving it would book stock nobody ordered.
+      if (po.status === PurchaseOrderStatus.DRAFT)
+        throw new BadRequestException("Send the purchase order before receiving against it.");
       // B1520 (SA-1324 A): every entry names exactly one line and no line twice, checked before any write.
       // `tx` and `dto` are untyped here, so the line and entry keep the `any` the loop always had.
       const resolution = resolveReceiveLines<any, any>(po.items, dto.items);
@@ -2754,10 +2765,28 @@ export class InventoryService {
     });
   }
 
+  /**
+   * W-1477 S1: close only a PO that was sent (SENT, PARTIAL or RECEIVED), the rule web and mobile show.
+   * A DRAFT close and a repeat close are a 400 and write nothing. The status is read under the PO row
+   * lock, so a close cannot interleave with a receive that is moving the same PO.
+   */
   async closePurchaseOrder(id: string) {
-    return this.prisma
-      .forTenant()
-      .purchaseOrder.update({ where: { id }, data: { status: "CLOSED" } });
+    return this.stockTx(async (tx) => {
+      await this.lockPurchaseOrder(tx, id);
+      const po = await tx.purchaseOrder.findUnique({
+        where: { id },
+        select: { id: true, status: true },
+      });
+      if (!po) throw new NotFoundException("PO not found");
+      if (po.status === PurchaseOrderStatus.DRAFT)
+        throw new BadRequestException("Send the purchase order before closing it.");
+      if (po.status === PurchaseOrderStatus.CLOSED)
+        throw new BadRequestException("This purchase order is already closed.");
+      return tx.purchaseOrder.update({
+        where: { id },
+        data: { status: PurchaseOrderStatus.CLOSED },
+      });
+    });
   }
 
   // ── Forecasting ──
