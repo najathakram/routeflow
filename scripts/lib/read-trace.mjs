@@ -16,6 +16,7 @@
 // coverage/, .jest-cache/), and a path that does not exist (an existence probe for an absent file).
 // A directory read is covered only by a "dir/" entry at or above it: a walk depends on every file below it.
 import fs from "node:fs";
+import os from "node:os";
 import childProcess from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
@@ -68,12 +69,12 @@ function install() {
   );
   const top = !process.env[FILE_ENV];
   if (top) {
-    const dir = fs.mkdtempSync(path.join(fs.realpathSync(os_tmp()), "rf-read-trace-"));
+    const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "rf-read-trace-"));
     process.env[FILE_ENV] = path.join(dir, "trace.jsonl");
     fs.writeFileSync(process.env[FILE_ENV], "");
     process.env[ROOT_ENV] = root;
     // Node children inherit the preload, so a spawned tool's reads are traced too.
-    const imp = `--import ${pathToFileURL(SELF).href}`;
+    const imp = `--import ${importSpecifier(SELF)}`;
     const prev = process.env.NODE_OPTIONS ?? "";
     if (!prev.includes(imp)) process.env.NODE_OPTIONS = `${prev} ${imp}`.trim();
   }
@@ -190,8 +191,12 @@ function install() {
   });
 }
 
-function os_tmp() {
-  return process.env.TMPDIR || "/tmp";
+/**
+ * The `--import` value for a preload file. Always a file: URL: a raw Windows path ("C:\\...") parses as a URL with
+ * scheme "c:" and Node refuses to load it (R-520 HIGH). `toUrl` is injectable so a test can build the Windows form.
+ */
+export function importSpecifier(file, toUrl = pathToFileURL) {
+  return toUrl(file).href;
 }
 
 /**
