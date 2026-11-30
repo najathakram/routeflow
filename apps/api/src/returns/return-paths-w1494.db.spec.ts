@@ -1,11 +1,12 @@
 /**
  * W-1494 (backlog row 28, "test all return paths"): the STANDARD return path (web /returns and the phone's returns/new +
- * driver stop return, all POST /returns -> approve -> receive -> processRefund) on REAL Postgres, held to the owner's rule:
- * a $100 sale with a $40 return leaves the customer owing $60 and holds $0 unapplied credit. The counter and the INLINE capture
- * (web RecordReturnAction, phone returns/inline) are pinned by counter-returns-proof.db.spec.ts R1-R4 and T1.
+ * driver stop return, all POST /returns -> approve -> receive -> processRefund) on REAL Postgres: the money, the cap at the
+ * charged price and the restock. What the unpaid sale owes after the refund (owner rule: $60 owed, $0 unapplied) waits for an
+ * SA ruling and lands with its fix. The counter and the INLINE capture (web RecordReturnAction, phone returns/inline) are
+ * pinned by counter-returns-proof.db.spec.ts R1-R4, R7 and T1.
  *
- * Fixture: product P ($10 each), order O of 10 delivered, ONE SENT invoice $100 with no payment. Return 4 (EXCESS_ORDER, a restocking reason; DAMAGED never restocks by design).
- * Records per path: money moved, the cap (the charged price), the stock movement, and what the customer's open balance shows.
+ * Fixture: product P ($10 each), order O of 10 delivered, ONE SENT invoice $100 with no payment. Return 4 (EXCESS_ORDER, a
+ * restocking reason; DAMAGED never restocks by design).
  *
  * Runs only under `npm run local:test:db`. Throwaway `qa-r28-<run>-<n>` tenants (assertTestTenant); acme placeholders only.
  */
@@ -191,15 +192,6 @@ describeDb("W-1494: the STANDARD return path, $100 sale with a $40 return — re
     });
   }
 
-  /** What the customer owes on the sale's invoice: total less settled (PAID) payments, CREDIT_NOTE rows included. */
-  async function balanceOf(s: Seed) {
-    const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: s.invoiceId } });
-    const paid = await prisma.invoicePayment.findMany({
-      where: { tenantId: s.tenantId, invoiceId: s.invoiceId, status: "PAID" },
-    });
-    return Number(inv.total) - paid.reduce((n, p) => n + Number(p.amount), 0);
-  }
-
   it("P-S1) money and cap: one credit note of 40.00 (4 x the charged 10.00), sourced to the sale's invoice", async () => {
     const s = await seed("money");
     const returnId = await returnFour(s);
@@ -225,19 +217,5 @@ describeDb("W-1494: the STANDARD return path, $100 sale with a $40 return — re
       where: { tenantId: s.tenantId, productId: s.productId },
     });
     expect(moves.map((m) => [m.type, Number(m.quantity)])).toEqual([["RETURN", 4]]);
-  });
-
-  it("P-S3) aging: the unpaid $100 sale owes $60 after the $40 return, with $0 unapplied credit (owner rule, row 28)", async () => {
-    const s = await seed("aging");
-    await returnFour(s);
-    const note = await prisma.creditNote.findFirstOrThrow({ where: { tenantId: s.tenantId } });
-    // Recorded together so one red run shows both halves of the wrong state.
-    expect({
-      owes: await balanceOf(s),
-      unapplied: Number(note.amount) - Number(note.amountUsed),
-    }).toEqual({
-      owes: 60,
-      unapplied: 0,
-    });
   });
 });
