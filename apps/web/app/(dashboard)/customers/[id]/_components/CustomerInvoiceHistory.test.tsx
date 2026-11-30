@@ -101,6 +101,25 @@ describe("T10 paging", () => {
     expect(screen.getByRole("button", { name: "Previous" })).toBeEnabled();
   });
 
+  it("steps back to the last page when the total shrinks under the current page (R-455)", () => {
+    total = 60;
+    const { rerender } = view();
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(lastParams().page).toBe(3);
+    total = 30; // two invoices paid or voided elsewhere, then a refetch: only 2 pages now
+    rerender(
+      <CustomerInvoiceHistory
+        customerId="c1"
+        statement={undefined}
+        statementFailed={false}
+        tenantDay="2026-11-29"
+      />,
+    );
+    expect(lastParams().page).toBe(2);
+    expect(screen.getByText("Showing 26–30 of 30")).toBeInTheDocument();
+  });
+
   it("hides the footer when there are no invoices", () => {
     rows = [];
     total = 0;
@@ -162,7 +181,7 @@ describe("T13 sort", () => {
 });
 
 describe("T15 row figures", () => {
-  it("shows cash paid, the credit line and days overdue; a non-overdue row shows a dash", () => {
+  it("shows cash paid, the credit and advance lines apart, and days overdue; a non-overdue row shows a dash", () => {
     rows = [
       row("1", {
         status: "PARTIAL",
@@ -178,10 +197,11 @@ describe("T15 row figures", () => {
     view();
     const r1 = screen.getByText("INV-1").closest("tr")!;
     expect(within(r1).getByText("$40.00")).toBeInTheDocument();
-    expect(within(r1).getByText("+$10.30 credit")).toBeInTheDocument();
+    expect(within(r1).getByText("+$10.10 credit")).toBeInTheDocument();
+    expect(within(r1).getByText("+$0.20 advance")).toBeInTheDocument();
     expect(within(r1).getByText("9 days")).toBeInTheDocument();
     const r2 = screen.getByText("INV-2").closest("tr")!;
-    expect(within(r2).queryByText(/credit/)).not.toBeInTheDocument();
+    expect(within(r2).queryByText(/credit|advance/)).not.toBeInTheDocument();
     expect(within(r2).queryByText(/days?$/)).not.toBeInTheDocument();
   });
 });
