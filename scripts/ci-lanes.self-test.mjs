@@ -11,10 +11,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   LANES,
+  LANE_WORKFLOWS,
   NOT_IN_VERIFY,
   OUT_OF_VERIFY_LANES,
   TURBO_TEST,
   expectedMatrix,
+  lockfilePathProblems,
   matrixCheck,
   matrixFromWorkflow,
   mergeCampaignReports,
@@ -212,6 +214,71 @@ check(
     ['lane x: w.yml does not run "npm run t"'],
     ["lane x: workflow w.yml not found"],
   ],
+);
+// W-1561 follow-up (R-538): a lane workflow with a `paths:` filter must list package-lock.json, or a
+// dependency-only bump that changes behaviour (nodemailer, prisma, pg) runs none of its specs.
+check(
+  "ND3i every lane workflow is listed (each out-of-Verify lane's, plus control.yml), and each path-filtered one lists package-lock.json",
+  [
+    OUT_OF_VERIFY_LANES.every((l) => l.ci == null || LANE_WORKFLOWS.includes(l.ci.workflow)),
+    LANE_WORKFLOWS.includes(".github/workflows/control.yml"),
+    lockfilePathProblems(),
+  ],
+  [true, true, []],
+);
+const filtered = (...entries) =>
+  wf(
+    `on:\n  pull_request:\n    paths:\n${entries.map((e) => `      - ${e}\n`).join("")}  workflow_dispatch:\n`,
+  );
+check(
+  "ND3j probes: a paths filter without the lockfile (or with it only in a comment, or in one of two blocks) is red; no filter, or the lockfile quoted either way, is green",
+  [
+    lockfilePathProblems(["w.yml"], filtered('"apps/api/**"')),
+    lockfilePathProblems(["w.yml"], filtered('"apps/api/**"', '# "package-lock.json"')),
+    lockfilePathProblems(
+      ["w.yml"],
+      wf(
+        'on:\n  push:\n    paths:\n      - "package-lock.json"\n  pull_request:\n    paths:\n      - "apps/**"\n',
+      ),
+    ),
+    lockfilePathProblems(["w.yml"], wf("on:\n  pull_request:\n  workflow_dispatch:\n")),
+    lockfilePathProblems(["w.yml"], filtered('"apps/api/**"', '"package-lock.json"')),
+    lockfilePathProblems(["w.yml"], filtered("'package-lock.json'")),
+    lockfilePathProblems(["w.yml"], filtered("package-lock.json")),
+    lockfilePathProblems(["w.yml"], () => {
+      throw new Error("ENOENT");
+    }),
+  ],
+  [
+    [
+      "w.yml: its paths filter does not list package-lock.json (a dependency-only bump would skip it)",
+    ],
+    [
+      "w.yml: its paths filter does not list package-lock.json (a dependency-only bump would skip it)",
+    ],
+    [
+      "w.yml: its paths filter does not list package-lock.json (a dependency-only bump would skip it)",
+    ],
+    [],
+    [],
+    [],
+    [],
+    ["workflow w.yml not found"],
+  ],
+);
+// The real two lane workflows were red before this change (the class, not one file).
+check(
+  "ND3k probe: the smtp and db workflows with their lockfile line removed are red, by name",
+  ["smtp-specs.yml", "db-migrations.yml"].map(
+    (f) =>
+      lockfilePathProblems([f], () =>
+        readFileSync(path.join(ROOT, ".github", "workflows", f), "utf8").replace(
+          /^ +- "package-lock\.json"\r?\n/m,
+          "",
+        ),
+      ).length,
+  ),
+  [1, 1],
 );
 
 // -- ci.yml wiring: a parity job BESIDE today's single Verify, nothing else moved ------------------
