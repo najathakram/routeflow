@@ -75,6 +75,7 @@
 //   node scripts/campaign-check.mjs --batch F02                     # just F02
 //   node scripts/campaign-check.mjs --batch F02 --pipeline-dir <dir># + explicit build-plan.md
 //   node scripts/campaign-check.mjs --runs-dir <dir>                # override .campaign/runs
+//   node scripts/campaign-check.mjs --static-claims                # no jest: T1 proven/done rows need a plain REG-B### test title
 //   node scripts/campaign-check.mjs --reports-only                  # verify-turbo, inside its slot: force what's unusable, no scan
 //   node scripts/campaign-check.mjs --print-stale                   # read-only: workspaces whose T1 report is missing/partial/stale (one per line)
 //   CAMPAIGN_CHECK_CODE_ROOT=<checkout> node scripts/campaign-check.mjs --landing   # registry:land: code paths under <checkout>, no ledger-commit freshness bound
@@ -119,6 +120,7 @@ import { fileURLToPath } from "node:url";
 import { scrubbedGitEnv } from "./lib/check-git-hooks.mjs";
 import { registryRoot } from "./lib/registry-root.mjs";
 import { isFastMode } from "./lib/verify-scope.mjs";
+import { runStaticClaims } from "./campaign/static-claims.mjs";
 import forceRun from "./lib/campaign-force-run.cjs";
 import { normalizeEvidence } from "./campaign/normalize-evidence.mjs";
 import {
@@ -185,6 +187,12 @@ function main() {
   } catch (err) {
     console.error(`campaign-check: ${err.message}`);
     process.exit(2);
+  }
+
+  // STATIC CLAIMS (infra-l2): no jest run, no reports. A T1 "proven"/"done" row needs a plain-test
+  // title REG-B###; a *.db.spec.ts title does not count. Used by the light-check workflow.
+  if (args.includes("--static-claims")) {
+    process.exit(runStaticClaims({ repoRoot: codeRoot, statusDir }));
   }
 
   const CLAIM_STATES = new Set([
