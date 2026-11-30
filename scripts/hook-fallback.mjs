@@ -8,12 +8,11 @@
 //   node scripts/hook-fallback.mjs has <lint-staged|commitlint>   exit 0 when the tool resolves from the repo root
 //   node scripts/hook-fallback.mjs commit-msg <file>              header check; exit 1 and the reasons when bad
 //
-// The allowed types and the subject limit are read from commitlint.config.js, so the fallback and commitlint cannot
-// drift. Rules: the conventional header `type(scope)!: subject`, type from the config's type-enum, a subject, the
-// config's subject-max-length, header at most 100 (config-conventional), no full stop at the end. It never refuses a
-// header commitlint accepts: subject case is not checked, and git's own merge/revert/fixup titles pass, as in
-// commitlint's default ignores. commitlint does not check the Bookkeeping-Follow-Up trailer (the stop hook's Gate 2
-// does), so neither does this.
+// The types and the subject/header/footer limits are read from commitlint.config.js. The rest copies what
+// commitlint 19.8.1 with config-conventional does (its parser, default ignores and every error-level rule this repo
+// runs), and scripts/hook-fallback.test.mjs runs one message list through both and asserts the same verdict. Warning
+// rules (body/footer leading blank) are not errors there either. commitlint does not check the Bookkeeping-Follow-Up
+// trailer (the stop hook's Gate 2 does), so neither does this.
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
@@ -45,7 +44,7 @@ export function hasTool(tool, root = ROOT) {
 
 /** { types, subjectMax } from commitlint.config.js; the conventional defaults if it cannot be read. */
 export function loadRules(root = ROOT) {
-  const rules = { types: null, subjectMax: null, headerMax: 100 };
+  const rules = { types: null, subjectMax: null, headerMax: 100, footerMax: 100 };
   try {
     const cfg = createRequire(join(root, "package.json"))(join(root, "commitlint.config.js"));
     const te = cfg?.rules?.["type-enum"];
@@ -54,6 +53,9 @@ export function loadRules(root = ROOT) {
     if (sm?.[0] === 2 && Number.isInteger(sm[2])) rules.subjectMax = sm[2];
     const hm = cfg?.rules?.["header-max-length"];
     if (hm?.[0] === 2 && Number.isInteger(hm[2])) rules.headerMax = hm[2];
+    const fm = cfg?.rules?.["footer-max-line-length"];
+    if (fm?.[0] === 2 && Number.isInteger(fm[2])) rules.footerMax = fm[2];
+    if (fm?.[0] === 0) rules.footerMax = Infinity;
   } catch {
     /* fall through to the defaults below */
   }
@@ -73,49 +75,123 @@ export function loadRules(root = ROOT) {
   return rules;
 }
 
-// Git's own titles, which commitlint ignores by default (@commitlint/is-ignored).
+// commitlint's default ignores (@commitlint/is-ignored 19.8.1 defaults.js), tested on the WHOLE message as it does.
 const IGNORED = [
-  /^Merge pull request /,
-  /^Merge (branch|tag|remote-tracking branch) /,
-  /^Merge .+ into .+/,
-  /^Merged .+ (in|into) .+/,
-  /^(R|r)evert ".*"/,
-  /^(amend|fixup|squash)! /,
-  /^Automatic merge/,
-  /^Auto-merged .+ into .+/,
+  /^((Merge pull request)|(Merge (.*?) into (.*?)|(Merge branch (.*?)))(?:\r?\n)*$)/m,
+  /^(Merge tag (.*?))(?:\r?\n)*$/m,
+  /^(R|r)evert (.*)/,
+  /^(R|r)eapply (.*)/,
+  /^(amend|fixup|squash)!/,
+  /^(Merged (.*?)(in|into) (.*)|Merged PR (.*): (.*))/,
+  /^Merge remote-tracking branch(\s*)(.*)/,
+  /^Automatic merge(.*)/,
+  /^Auto-merged (.*?) into (.*)/,
 ];
+// is-ignored's isSemver: a first line that is a version (after an optional `chore(scope):`).
+const SEMVER_RE = /^[v=]?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+const isSemverTitle = (text) =>
+  SEMVER_RE.test(
+    text
+      .split("\n")[0]
+      .replace(/^chore(\([^)]+\))?:/, "")
+      .trim(),
+  );
 
-const HEADER_RE = /^([a-z]+)(\([^()\r\n]+\))?(!)?: (.*)$/;
+export const isIgnored = (text) => IGNORED.some((re) => re.test(text)) || isSemverTitle(text);
 
-/** Pure. The header (first non-comment, non-blank line) of a raw commit message. */
-export function headerOf(text) {
-  for (const line of String(text).split(/\r?\n/)) {
-    if (line.startsWith("#")) continue;
-    if (line.trim()) return line.trimEnd();
-  }
-  return "";
+// The parser commitlint uses (conventional-changelog-conventionalcommits 7 options over
+// conventional-commits-parser 5), reduced to the parts the rules read.
+const HEADER_RE = /^(\w*)(?:\((.*)\))?!?: (.*)$/;
+const SCISSOR = "# ------------------------ >8 ------------------------";
+const NOTES_RE = /^[\s|*]*(BREAKING CHANGE|BREAKING-CHANGE)[:\s]+(.*)/i;
+// No reference actions in the preset, so ANY line holding an issue reference (`#12`, `#abc1`) starts the footer.
+const REFERENCE_RE = /#[\w-]*\d/;
+
+function trimOffNewlines(s) {
+  const first = s.search(/[^\r\n]/);
+  if (first === -1) return "";
+  let last = s.length - 1;
+  while (s[last] === "\r" || s[last] === "\n") last--;
+  return s.slice(first, last + 1);
 }
 
-/** Pure. [] when the header passes; otherwise one reason per broken rule. */
-export function checkMessage(text, rules = loadRules()) {
-  const header = headerOf(text);
-  if (!header) return ["the message is empty"];
-  if (IGNORED.some((re) => re.test(header))) return [];
+/**
+ * Pure. { header, type, subject, footer: [lines] }, null for a message with no lines (commitlint skips it), or
+ * { blank: true } for a whitespace-only message (commitlint's parser throws on it). Comment lines are dropped as the
+ * hook's `commitlint --edit` does (core.commentChar "#"), and so is everything below git's scissors line.
+ */
+export function parseMessage(text) {
+  const raw = String(text);
+  if (raw === "") return null;
+  if (!raw.trim()) return { blank: true };
+  let lines = trimOffNewlines(raw).split(/\r?\n/);
+  const cut = lines.indexOf(SCISSOR);
+  if (cut !== -1) lines = lines.slice(0, cut);
+  lines = lines.filter((l) => l.charAt(0) !== "#" && !/^\s*gpg:/.test(l));
+  if (!lines.length) return null;
+  const header = lines.shift();
   const m = HEADER_RE.exec(header);
-  if (!m)
-    return [
-      `header "${header}" is not "type(scope): subject" (Conventional Commits; types: ${rules.types.join(", ")})`,
-    ];
-  const [, type, , , subject] = m;
+  const footer = [];
+  for (const line of lines)
+    if (footer.length || NOTES_RE.test(line) || REFERENCE_RE.test(line)) footer.push(line);
+  return { header, type: m?.[1] || null, subject: m?.[3] || null, footer };
+}
+
+/** Pure. Commitlint's subject-case "never sentence/start/pascal/upper-case" (@commitlint/ensure case.js). */
+export function badSubjectCase(subject) {
+  if (typeof subject !== "string" || !/^[\p{Ll}\p{Lu}\p{Lt}]/iu.test(subject)) return false;
+  const input = subject.replace(/`.*?`|".*?"|'.*?'/g, "").trim();
+  if (!input) return true;
+  // The first letter survives the quote strip. With it upper case, upperFirst(input) === input (sentence-case); with
+  // it lower case no listed case can equal the input (each one upper-cases the first letter).
+  const first = String.fromCodePoint(input.codePointAt(0));
+  return first.toUpperCase() === first;
+}
+
+/**
+ * Pure. [] when commitlint (19.8.1, this repo's config) would accept the message; otherwise one reason per broken
+ * rule. Rules: header-trim, type-empty, type-case, type-enum, subject-empty, subject-case, subject-max-length,
+ * header-max-length, subject-full-stop, footer-max-line-length. Pinned against real commitlint in the test.
+ */
+export function checkMessage(text, rules = loadRules()) {
+  if (isIgnored(String(text))) return [];
+  const p = parseMessage(text);
+  if (p === null) return []; // empty: commitlint skips it, and git itself aborts an empty message
+  if (p.blank) return ["the message is only whitespace"];
+  const { header, type, subject, footer } = p;
   const out = [];
-  if (!rules.types.includes(type))
-    out.push(`type "${type}" is not one of: ${rules.types.join(", ")}`);
-  if (!subject.trim()) out.push("the subject is empty");
-  if (rules.subjectMax && subject.length > rules.subjectMax)
-    out.push(`the subject is ${subject.length} characters; the limit is ${rules.subjectMax}`);
+  if (header && header !== header.trim())
+    out.push(`the header "${header}" starts or ends with whitespace`);
+  if (!type)
+    out.push(
+      `header "${header}" is not "type(scope): subject" (Conventional Commits; types: ${rules.types.join(", ")})`,
+    );
+  else {
+    if (!/^\d/.test(type) && type.toLowerCase() !== type)
+      out.push(`type "${type}" must be lower case`);
+    if (!rules.types.includes(type))
+      out.push(`type "${type}" is not one of: ${rules.types.join(", ")}`);
+  }
+  if (!subject) out.push("the subject is empty");
+  else {
+    if (badSubjectCase(subject))
+      out.push(
+        `the subject "${subject}" must start with a lower-case letter (no sentence/start/pascal/upper case)`,
+      );
+    if (rules.subjectMax && subject.length > rules.subjectMax)
+      out.push(`the subject is ${subject.length} characters; the limit is ${rules.subjectMax}`);
+  }
   if (header.length > rules.headerMax)
     out.push(`the header is ${header.length} characters; the limit is ${rules.headerMax}`);
-  if (/\.$/.test(subject)) out.push("the subject ends with a full stop");
+  const colon = header.indexOf(":") || 0;
+  const endsInColon = colon > 0 && colon === header.length - 1;
+  if (!endsInColon && header.endsWith(".") && !header.endsWith("..."))
+    out.push("the subject ends with a full stop");
+  const long = footer.filter((l) => l.length > rules.footerMax);
+  if (long.length)
+    out.push(
+      `${long.length} footer line(s) longer than ${rules.footerMax} characters (the footer starts at a BREAKING CHANGE line or a line with an issue reference like #12)`,
+    );
   return out;
 }
 

@@ -188,7 +188,8 @@ export function switchedReplay({ shas, workspaces, diff, affected, log = console
     };
     rows.push(row);
     const what = now.mode === "full" ? `FULL (${now.reason})` : row.now.join(",");
-    const note = now.source && now.source !== "turbo --affected" ? `  [${now.source}]` : "";
+    const note =
+      now.source && !now.source.startsWith("turbo --affected") ? `  [${now.source}]` : "";
     const was = row.now.join() !== row.old.join() ? `  (old: ${row.old.join(",")})` : "";
     log(`SWITCH ${sha.slice(0, 10)}  ${kind.padEnd(20)} ${what}${note}${was}`);
   }
@@ -197,13 +198,14 @@ export function switchedReplay({ shas, workspaces, diff, affected, log = console
     checked: ok.length,
     errors: rows.length - ok.length,
     full: ok.filter((r) => r.mode === "full").length,
-    turbo: ok.filter((r) => r.source === "turbo --affected").length,
-    fellBack: ok.filter((r) => r.mode === "scoped" && r.source !== "turbo --affected").length,
-    narrower: ok.filter((r) => r.mode === "scoped" && r.now.length < r.old.length).length,
+    turbo: ok.filter((r) => r.source.startsWith("turbo --affected")).length,
+    fellBack: ok.filter((r) => r.mode === "scoped" && !r.source.startsWith("turbo --affected"))
+      .length,
+    turboAdded: ok.filter((r) => r.source.includes("turbo added")).length,
   };
   log(
     `switched replay: ${s.checked} commits (${s.full} full, ${s.turbo} scoped by turbo, ${s.fellBack} fell back to ` +
-      `the old graph, ${s.narrower} narrower than the old graph), ${s.errors} in error.`,
+      `the walk alone, ${s.turboAdded} where turbo added a workspace the walk missed), ${s.errors} in error.`,
   );
   return { rows, summary: s };
 }

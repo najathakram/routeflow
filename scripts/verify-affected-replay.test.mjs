@@ -178,7 +178,7 @@ test("switchedReplay: app-only runs that app, packages/* runs its dependents, ro
   });
   const by = Object.fromEntries(rows.filter((r) => !r.error).map((r) => [r.sha, r]));
   assert.deepEqual(by.web1.now, ["@routeflow/pricing", "@routeflow/web"]);
-  assert.equal(by.web1.source, "turbo --affected");
+  assert.equal(by.web1.source, "turbo --affected + package.json walk");
   assert.deepEqual(by.types1.now, [
     "@routeflow/api",
     "@routeflow/pricing",
@@ -187,6 +187,13 @@ test("switchedReplay: app-only runs that app, packages/* runs its dependents, ro
   ]);
   assert.equal(by.root1.mode, "full");
   assert.deepEqual(by.root1.now, ["ALL"]);
-  assert.deepEqual(summary, { checked: 3, errors: 1, full: 1, turbo: 2, fellBack: 0, narrower: 0 });
+  assert.deepEqual(summary, {
+    checked: 3,
+    errors: 1,
+    full: 1,
+    turbo: 2,
+    fellBack: 0,
+    turboAdded: 0,
+  });
   assert.match(logs.at(-1), /switched replay: 3 commits \(1 full, 2 scoped by turbo, 0 fell back/);
 });

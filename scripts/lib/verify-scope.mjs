@@ -143,16 +143,20 @@ function finishScope(changed, selected, workspaces, extra = {}) {
 // ---- Affected-only push check: Turbo's own affected filter is the scope (R2-B, owner box 2026-11-29) ----------
 //
 // The replay (scripts/verify-affected-replay.mjs) over the last 100 merged PRs found 0 packages that our hand-kept
-// graph left out against Turbo's filter, so the push check now takes the dependents from Turbo: `turbo ls --affected`
-// with TURBO_SCM_BASE = the merge-base with origin/master. Kept from our side, because no package graph knows them:
+// graph left out against Turbo's filter, so the push check now also asks Turbo: `turbo ls --affected` with
+// TURBO_SCM_BASE = the merge-base with origin/master. The scope is the UNION of Turbo's list and the package.json
+// dependent walk (R-439): a dependent either one leaves out is still checked. Kept from our side, because no package graph knows them:
 // the FULL patterns (root config, manifests, lockfile, CI, hooks, the ledger run everything), PULLS_IN (a root script
 // or hook change runs api), the pricing tripwire and the stale-report widening. CI and FULL_VERIFY=1 stay full.
-// RF_OLD_SCOPE=1 brings back the hand-kept graph for two weeks (to 2026-12-14), then it is deleted. Fails wide: any
-// Turbo error, or a Turbo answer that leaves out a workspace the diff itself changes (an uncommitted file Turbo did
-// not see), keeps the old scope.
+// RF_OLD_SCOPE=1 skips Turbo for two weeks (to 2026-12-14). Fails wide: a Turbo error keeps the walk alone, and a
+// Turbo run that passes TURBO_TIMEOUT_MS runs EVERYTHING (never a skip).
 
 export const OLD_SCOPE_ENV = "RF_OLD_SCOPE";
 export const usesOldScope = (env = process.env) => env[OLD_SCOPE_ENV] === "1";
+/** `turbo ls --affected` gets this long; past it the push check runs every workspace. */
+export const TURBO_TIMEOUT_MS = 60_000;
+/** What turboAffected (and its `run` seam) return when Turbo passed the timeout. */
+export const TURBO_TIMED_OUT = "turbo-timed-out";
 
 /** Pure. Turbo's argv for the affected package list (base/head travel in TURBO_SCM_BASE / TURBO_SCM_HEAD). */
 export const turboLsArgs = () => ["ls", "--affected", "--output=json"];
@@ -176,9 +180,10 @@ export function parseTurboLs(text) {
 }
 
 /**
- * Turbo's affected packages between `base` and `head` (default: HEAD and the working tree), or null on any error.
- * No shell (R-422: cmd.exe ate `^`); node runs node_modules/turbo/bin/turbo; every GIT_* variable is dropped
- * (B420). `run(cmd, args, env)` returns stdout or null: the test seam.
+ * Turbo's affected packages between `base` and `head` (default: HEAD and the working tree), null on any error, or
+ * TURBO_TIMED_OUT after TURBO_TIMEOUT_MS. No shell (R-422: cmd.exe ate `^`); node runs node_modules/turbo/bin/turbo;
+ * every GIT_* variable is dropped (B420). `run(cmd, args, env, cwd, timeoutMs)` returns stdout, null or
+ * TURBO_TIMED_OUT: the test seam.
  */
 export function turboAffected(root, { base, head, run = runQuiet } = {}) {
   if (!base) return null;
@@ -187,31 +192,48 @@ export function turboAffected(root, { base, head, run = runQuiet } = {}) {
   const env = { ...cleanGitEnv(), TURBO_SCM_BASE: base, TURBO_TELEMETRY_DISABLED: "1" };
   if (head) env.TURBO_SCM_HEAD = head;
   else delete env.TURBO_SCM_HEAD;
-  return parseTurboLs(run(process.execPath, [entry, ...turboLsArgs()], env, root));
+  const out = run(process.execPath, [entry, ...turboLsArgs()], env, root, TURBO_TIMEOUT_MS);
+  return out === TURBO_TIMED_OUT ? TURBO_TIMED_OUT : parseTurboLs(out);
 }
 
-function runQuiet(cmd, args, env, cwd) {
-  const r = spawnSync(cmd, args, { cwd, env, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+/** Exported for the timeout test only. */
+export function runQuiet(cmd, args, env, cwd, timeoutMs = TURBO_TIMEOUT_MS) {
+  const r = spawnSync(cmd, args, {
+    cwd,
+    env,
+    encoding: "utf8",
+    maxBuffer: 16 * 1024 * 1024,
+    timeout: timeoutMs,
+    killSignal: "SIGKILL",
+  });
+  if (r.error?.code === "ETIMEDOUT") return TURBO_TIMED_OUT;
   return r.error || r.status !== 0 ? null : r.stdout;
 }
 
 /**
- * Pure. The switched-on scope: FULL patterns and PULLS_IN as before, the dependents from Turbo's `affected` list
- * instead of the graph walk. A pulled-in workspace (Turbo cannot map a root script to it) keeps the walk for its own
- * dependents. `affected` null, or missing a workspace the diff changes: the old scope, marked with why.
+ * Pure. The switched-on scope: FULL patterns and PULLS_IN as before, then the UNION of Turbo's `affected` list and
+ * the package.json dependent walk, so neither graph can drop a dependent the other finds. `affected` TURBO_TIMED_OUT:
+ * run everything. `affected` null (Turbo error): the walk alone, marked with why.
  */
 export function scopeFromAffected(changedFiles, workspaces, affected) {
   const direct = directSelection(changedFiles, workspaces);
   if (direct.mode === "full") return direct;
-  const old = () => computeScope(changedFiles, workspaces);
-  if (!Array.isArray(affected)) return { ...old(), source: "old graph (turbo gave no answer)" };
+  if (affected === TURBO_TIMED_OUT)
+    return {
+      mode: "full",
+      reason: `turbo ls --affected took over ${TURBO_TIMEOUT_MS / 1000} s, so every workspace runs`,
+    };
+  const old = computeScope(changedFiles, workspaces);
+  if (!Array.isArray(affected)) return { ...old, source: "old graph (turbo gave no answer)" };
   const known = new Set(workspaces.map((w) => w.name));
   const turbo = affected.filter((n) => known.has(n));
-  const unseen = direct.changed.filter((n) => !turbo.includes(n));
-  if (unseen.length)
-    return { ...old(), source: `old graph (turbo did not list ${unseen.join(", ")})` };
-  const selected = new Set([...turbo, ...withDependents(new Set(direct.pulled), workspaces)]);
-  return finishScope(direct.changed, selected, workspaces, { source: "turbo --affected" });
+  const extra = turbo.filter((n) => !old.workspaces.includes(n));
+  const selected = new Set([...old.workspaces, ...turbo]);
+  return finishScope(direct.changed, selected, workspaces, {
+    source: extra.length
+      ? `turbo --affected + package.json walk (turbo added ${extra.join(", ")})`
+      : "turbo --affected + package.json walk",
+  });
 }
 
 /** Short campaign-check workspace key ("api" | "web" | "mobile" | "pricing") for a package name. */
