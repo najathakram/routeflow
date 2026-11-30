@@ -2,7 +2,10 @@
 # The tools' own tests, run only when a tool changes, so an app PR never pays for them:
 #   - tools/ops-monitor tests (`npm run ops:test` ran nowhere in CI before this job)
 #   - every *.self-test.mjs under tools/ and scripts/fleet
-#   - plain node:test files of the fleet and CI scripts
+#   - plain node:test files of the fleet and CI scripts, the brief generator (scripts/brief) and the
+#     model-routing cost reader (.claude/skills/model-routing/scripts)
+# Every tracked *.test.mjs outside apps/, packages/ and tools/ must be run by some CI glob or verify-chain
+# row; scripts/ci/workflows.test.mjs fails the build when one is not (W-1547).
 # No `npm ci` (a tool that needs a package to test itself is a defect, and this job finds it).
 # Check name `tool-tests` is stable on purpose.
 
@@ -15,6 +18,8 @@ on:
       - "tools/**"
       - "scripts/fleet/**"
       - "scripts/ci/**"
+      - "scripts/brief/**"
+      - ".claude/skills/model-routing/**"
       - ".github/workflows/**"
       - ".claude/settings.json"
       - ".claude/hooks/**"
@@ -47,8 +52,8 @@ jobs:
       - name: Tool self-tests
         run: node scripts/ci/run-self-tests.mjs tools scripts/fleet
 
-      - name: Fleet and CI script tests (node --test)
+      - name: Fleet, CI, brief and cost-reader script tests (node --test)
         run: |
-          files=$(git ls-files 'scripts/fleet/*.test.mjs' 'scripts/ci/*.test.mjs')
+          files=$(git ls-files 'scripts/fleet/*.test.mjs' 'scripts/ci/*.test.mjs' 'scripts/brief/*.test.mjs' '.claude/skills/model-routing/scripts/*.test.mjs')
           if [ -z "$files" ]; then echo "no test files"; exit 0; fi
           node --test $files

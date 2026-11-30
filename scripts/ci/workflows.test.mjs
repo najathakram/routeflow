@@ -1,7 +1,9 @@
 // workflows.test.mjs: pins on .github/workflows (infra-l2, 2026-11-29).
 //   1. every third-party action is pinned to a full commit sha with its version in a comment;
 //   2. light-check covers every path ci.yml's paths-ignore hides from Verify;
-//   3. the new check names stay exactly as the merge script requires them.
+//   3. the new check names stay exactly as the merge script requires them;
+//   4. (W-1547) every tracked *.test.mjs outside apps/, packages/ and tools/ is run by CI: a workflow's
+//      `git ls-files '<glob>'` list or a verify-chain.txt row names it, or it is a known gap in KNOWN_UNRUN.
 // Pure text checks, no YAML package, so this runs with plain `node --test` and no install.
 
 import test from "node:test";
@@ -9,6 +11,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { execFileSync } from "node:child_process";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const wfDir = path.join(repoRoot, ".github", "workflows");
@@ -151,4 +154,148 @@ test("light-check and tool-tests set up Node 24 with the same setup-node pin as 
     assert.equal(pin.exec(text)?.[1], ciPin, `${f}: setup-node pin`);
     assert.match(text, /node-version: "24"/, `${f}: Node 24`);
   }
+});
+
+// ─── W-1547: every harness test file is run by CI ────────────────────────────────────────────────
+// The brief generator's and the cost reader's tests landed green while no CI job ran them (R-458/R-459).
+// A harness test is a tracked *.test.mjs outside apps/ and packages/ (their own runners) and tools/
+// (tool-tests runs tools through run-all and run-self-tests). It counts as run when a workflow's
+// `git ls-files '<glob>' ...` list matches it, or a verify-chain.txt row that is not local-only names it.
+
+// Known gaps that predate this guard. Each entry is a follow-up; the guard fails when one is fixed (stale entry).
+export const KNOWN_UNRUN = {
+  ".claude/skills/bug-swarm/scripts/cluster.test.mjs": "bug-swarm skill tests: no CI home yet",
+  ".claude/skills/bug-swarm/scripts/gate.test.mjs": "bug-swarm skill tests: no CI home yet",
+  ".claude/skills/bug-swarm/scripts/workflow.dry-run.test.mjs":
+    "bug-swarm skill tests: no CI home yet",
+  ".claude/skills/bug-swarm/scripts/worktree.test.mjs": "bug-swarm skill tests: no CI home yet",
+  "scripts/local-ci.test.mjs": "local-ci runner test: no CI home yet",
+};
+
+const HARNESS_EXCLUDED = /^(apps|packages|tools)\//;
+
+// git pathspec globs (no :(glob) magic): `*` and `?` match across "/" too.
+export function globToRegExp(glob) {
+  let re = "";
+  for (const ch of glob) {
+    if (ch === "*") re += ".*";
+    else if (ch === "?") re += ".";
+    else re += ch.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  }
+  return new RegExp(`^${re}$`);
+}
+
+// -> [{ file, glob }] for every quoted glob after `git ls-files` on a non-comment workflow line
+export function lsFilesGlobs(files) {
+  const out = [];
+  for (const { file, text } of files) {
+    for (const l of text.split("\n")) {
+      if (/^\s*#/.test(l)) continue;
+      const m = /git ls-files((?:\s+'[^']+')+)/.exec(l);
+      if (!m) continue;
+      for (const g of m[1].matchAll(/'([^']+)'/g)) out.push({ file, glob: g[1] });
+    }
+  }
+  return out;
+}
+
+// -> the commands of verify-chain.txt rows that also run in CI (local-only rows do not)
+export function ciChainCommands(chainText) {
+  const out = [];
+  for (const l of chainText.replace(/\r\n/g, "\n").split("\n")) {
+    if (!l.trim() || /^\s*#/.test(l)) continue;
+    const cols = l.split(" | ");
+    if (cols.length < 4) continue;
+    if (cols[1].split(",").includes("local-only")) continue;
+    out.push(cols.slice(3).join(" | "));
+  }
+  return out;
+}
+
+// -> the harness test files no CI step runs
+export function unrunHarnessTests(testFiles, globs, chainCommands) {
+  const res = globs.map((g) => globToRegExp(g.glob));
+  return testFiles
+    .filter((f) => /\.test\.mjs$/.test(f) && !HARNESS_EXCLUDED.test(f))
+    .filter((f) => !res.some((re) => re.test(f)))
+    .filter((f) => !chainCommands.some((c) => c.split(/\s+/).includes(f)));
+}
+
+const trackedTests = () =>
+  execFileSync("git", ["ls-files", "*.test.mjs"], { cwd: repoRoot, encoding: "utf8" })
+    .split("\n")
+    .filter(Boolean);
+const chainText = () => fs.readFileSync(path.join(repoRoot, "scripts", "verify-chain.txt"), "utf8");
+
+test("W-1547: every harness *.test.mjs is run by a CI glob or a CI verify-chain row", () => {
+  const files = trackedTests();
+  assert.ok(files.includes("scripts/ci/workflows.test.mjs"), "git ls-files found no tests; broken");
+  const unrun = unrunHarnessTests(files, lsFilesGlobs(workflows), ciChainCommands(chainText()));
+  const fresh = unrun.filter((f) => !(f in KNOWN_UNRUN));
+  assert.deepEqual(
+    fresh,
+    [],
+    `test files no CI step runs (add a glob or a verify-chain row):\n${fresh.join("\n")}`,
+  );
+  const stale = Object.keys(KNOWN_UNRUN).filter((f) => !unrun.includes(f));
+  assert.deepEqual(
+    stale,
+    [],
+    `KNOWN_UNRUN entries now run or gone; delete them:\n${stale.join("\n")}`,
+  );
+});
+
+test("W-1547: the brief and cost-reader tests run in tool-tests, which triggers on their folders", () => {
+  const tool = workflows.find((w) => w.file === "tool-tests.yml");
+  const globs = lsFilesGlobs([tool]).map((g) => g.glob);
+  for (const f of [
+    "scripts/brief/brief.test.mjs",
+    "scripts/brief/cli.test.mjs",
+    ".claude/skills/model-routing/scripts/agent-cost.test.mjs",
+  ]) {
+    assert.ok(
+      globs.some((g) => globToRegExp(g).test(f)),
+      `tool-tests runs no glob that matches ${f}`,
+    );
+    const paths = pullRequestList(tool.text, "paths");
+    assert.ok(
+      paths.some((p) => globToRegExp(p).test(f)),
+      `tool-tests does not trigger on a change to ${f}`,
+    );
+  }
+});
+
+test("W-1547: the guard's own matchers (a mutation probe)", () => {
+  const globs = lsFilesGlobs([
+    {
+      file: "x.yml",
+      text: "  # git ls-files 'commented/*.test.mjs'\n  files=$(git ls-files 'a/*.test.mjs' 'b/c/*.test.mjs')",
+    },
+  ]);
+  assert.deepEqual(
+    globs.map((g) => g.glob),
+    ["a/*.test.mjs", "b/c/*.test.mjs"],
+  );
+  const chain = ciChainCommands(
+    "# c | x | | node --test z.test.mjs\nr1 | selftest | p | node --test s/one.test.mjs\nr2 | static,local-only | | node --test s/two.test.mjs\n",
+  );
+  assert.deepEqual(chain, ["node --test s/one.test.mjs"]);
+  const unrun = unrunHarnessTests(
+    [
+      "a/x.test.mjs",
+      "b/c/y.test.mjs",
+      "s/one.test.mjs",
+      "s/two.test.mjs",
+      "commented/q.test.mjs",
+      "apps/api/k.test.mjs",
+      "tools/t/k.test.mjs",
+      "d/new.test.mjs",
+    ],
+    globs,
+    chain,
+  );
+  // a local-only row, a commented-out glob and a file no glob matches are unrun; apps/ and tools/ are out of scope
+  assert.deepEqual(unrun, ["s/two.test.mjs", "commented/q.test.mjs", "d/new.test.mjs"]);
+  assert.ok(globToRegExp(".claude/hooks/*.test.mjs").test(".claude/hooks/a.test.mjs"));
+  assert.ok(!globToRegExp(".claude/hooks/*.test.mjs").test("xclaude/hooks/a.test.mjs"));
 });
