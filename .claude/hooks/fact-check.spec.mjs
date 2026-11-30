@@ -171,6 +171,7 @@ const drive = (id, input = {}) => {
       return matcher === tool;
     }
   };
+  const NOT_FACT_CHECKERS = ["assign-guard.mjs"];
   const SEND_TOOLS = ["SendMessage", "mcp__ccd_session_mgmt__send_message"];
   const sendRows = (settings.hooks?.PreToolUse ?? []).filter(
     (r) => !r.matcher || SEND_TOOLS.some((t) => covers(r.matcher, t)),
@@ -186,7 +187,9 @@ const drive = (id, input = {}) => {
     for (const h of r.hooks) {
       const file = h.command.match(/node\s+"?([^"\s]+\.mjs)/)?.[1];
       const src = file ? readFileSync(path.join(ROOT, file), "utf8") : "";
-      check(`${file} calls checkFacts`, /checkFacts\(/.test(src), true);
+      // infra-l3: a send-time hook that is not a fact checker passes only when named here (the assignment log).
+      if (!NOT_FACT_CHECKERS.includes(path.basename(file ?? "")))
+        check(`${file} calls checkFacts`, /checkFacts\(/.test(src), true);
       check(`${file} has a timeout`, typeof h.timeout === "number" && h.timeout <= 25, true);
     }
 }
