@@ -154,8 +154,8 @@ export async function rebuildKeptItems(
     where: { invoiceId },
     include: { product: { select: LINE_NAME_PRODUCT_SELECT } },
   });
-  carryProductCategoryLabels(itemsData, existing); // W-1485: a rebuilt line keeps the heading it was created under
-  const kept = splitKeptItems(existing, itemsData);
+  // W-1485: a rebuilt line keeps the heading it was created under (the carry mutates and returns the same array)
+  const kept = splitKeptItems(existing, carryProductCategoryLabels(itemsData, existing));
   await db.invoiceItem.deleteMany({
     where: { invoiceId, id: { notIn: [...nsfKeepIds, ...kept.keepIds] } },
   });

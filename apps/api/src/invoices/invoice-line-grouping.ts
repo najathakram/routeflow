@@ -61,12 +61,12 @@ export interface CategoryLabelSource {
  * absent is null (the "Other items" section). Read from the line's OWN snapshot of the tracked category, never the product's.
  */
 export function productCategoryLabelOf(line: CategoryLabelSource): string | null {
-  const tracked = line.trackedCategory;
-  if (tracked?.invoiceTreatment === "SEPARATE_SECTION") {
-    const name = tracked.name?.trim();
-    if (name) return name;
-  }
-  return line.product?.category?.trim() || null;
+  // read through the line, never an alias of `trackedCategory` (the writer inventory treats an alias as a delegate)
+  const regulatedName =
+    line.trackedCategory?.invoiceTreatment === "SEPARATE_SECTION"
+      ? line.trackedCategory.name?.trim()
+      : undefined;
+  return regulatedName || line.product?.category?.trim() || null;
 }
 
 /**
