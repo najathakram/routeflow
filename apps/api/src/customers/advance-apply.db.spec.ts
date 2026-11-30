@@ -19,6 +19,7 @@ jest.mock("../vendor-bills/vendor-bills.service", () => ({ VendorBillsService: j
 jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
 
 import { BadRequestException } from "@nestjs/common";
+import type { PaymentStatus } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
@@ -45,9 +46,46 @@ describeDb("P5 applyAdvancePaymentToInvoice on a real database", () => {
   });
 
   afterAll(async () => {
-    await seed?.cleanup();
+    await dropSeededTenants();
     await prisma?.$disconnect();
   });
+
+  /** Deletes exactly the tenants this file seeded, in FK order. A failed cleanup never masks a test's result. */
+  async function dropSeededTenants() {
+    const swallow = () => undefined;
+    for (const tenantId of seed?.tenantIds ?? []) {
+      const where = { where: { tenantId } };
+      await prisma.invoicePayment.deleteMany(where).catch(swallow);
+      await prisma.advancePayment.deleteMany(where).catch(swallow);
+      await prisma.auditLog.deleteMany(where).catch(swallow);
+      await prisma.invoiceItem.deleteMany(where).catch(swallow);
+      await prisma.invoice.deleteMany(where).catch(swallow);
+      await prisma.order.deleteMany(where).catch(swallow);
+      await prisma.customer.deleteMany(where).catch(swallow);
+      await prisma.user.deleteMany(where).catch(swallow);
+      await prisma.tenantConfig.deleteMany(where).catch(swallow);
+      await prisma.tenant.delete({ where: { id: tenantId } }).catch(swallow);
+    }
+  }
+
+  async function seedPayment(
+    tenantId: string,
+    invoiceId: string,
+    amount: number,
+    status: PaymentStatus = "PAID",
+  ) {
+    const p = await prisma.invoicePayment.create({
+      data: { tenantId, invoiceId, amount, method: "CASH", status },
+    });
+    return p.id as string;
+  }
+
+  async function seedAdvance(tenantId: string, customerId: string, amount: number) {
+    const ap = await prisma.advancePayment.create({
+      data: { tenantId, customerId, amount, balance: amount, method: "CASH" },
+    });
+    return ap.id as string;
+  }
 
   async function balanceOf(advanceId: string) {
     const ap = await prisma.advancePayment.findUniqueOrThrow({ where: { id: advanceId } });
@@ -63,7 +101,7 @@ describeDb("P5 applyAdvancePaymentToInvoice on a real database", () => {
   it("full: a $100 advance on a $100 invoice pays it, PAID, balance 0, one ADVANCE row, commission hook ran", async () => {
     const { tenantId, customerId } = await world("full");
     const invoiceId = await seed.invoice(tenantId, customerId, 100);
-    const apId = await seed.advance(tenantId, customerId, 100);
+    const apId = await seedAdvance(tenantId, customerId, 100);
     const { customers, commissionSync } = buildDbPaymentServices(prisma);
 
     const res: any = await tenantCtx.run(tenantId, () =>
@@ -87,7 +125,7 @@ describeDb("P5 applyAdvancePaymentToInvoice on a real database", () => {
   it("partial: $40 of a $100 advance on a $100 invoice, PARTIAL, paid 40, balance 60", async () => {
     const { tenantId, customerId } = await world("partial");
     const invoiceId = await seed.invoice(tenantId, customerId, 100);
-    const apId = await seed.advance(tenantId, customerId, 100);
+    const apId = await seedAdvance(tenantId, customerId, 100);
     const { customers } = buildDbPaymentServices(prisma);
 
     const res: any = await tenantCtx.run(tenantId, () =>
@@ -102,7 +140,7 @@ describeDb("P5 applyAdvancePaymentToInvoice on a real database", () => {
   it("over: a $150 advance (asked for $500) on a $100 invoice applies only $100 and keeps $50", async () => {
     const { tenantId, customerId } = await world("over");
     const invoiceId = await seed.invoice(tenantId, customerId, 100);
-    const apId = await seed.advance(tenantId, customerId, 150);
+    const apId = await seedAdvance(tenantId, customerId, 150);
     const { customers } = buildDbPaymentServices(prisma);
 
     const res: any = await tenantCtx.run(tenantId, () =>
@@ -122,8 +160,8 @@ describeDb("P5 applyAdvancePaymentToInvoice on a real database", () => {
   it("refused: applying to a PAID invoice is a 400 and writes nothing", async () => {
     const { tenantId, customerId } = await world("refused");
     const invoiceId = await seed.invoice(tenantId, customerId, 100, { status: "PAID" });
-    await seed.payment(tenantId, invoiceId, 100);
-    const apId = await seed.advance(tenantId, customerId, 100);
+    await seedPayment(tenantId, invoiceId, 100);
+    const apId = await seedAdvance(tenantId, customerId, 100);
     const { customers } = buildDbPaymentServices(prisma);
 
     const caught = await tenantCtx
@@ -143,7 +181,7 @@ describeDb("P5 applyAdvancePaymentToInvoice on a real database", () => {
   it("rounding: $33.333 is stored as $33.33 and the balance left is $66.67", async () => {
     const { tenantId, customerId } = await world("round");
     const invoiceId = await seed.invoice(tenantId, customerId, 100);
-    const apId = await seed.advance(tenantId, customerId, 100);
+    const apId = await seedAdvance(tenantId, customerId, 100);
     const { customers } = buildDbPaymentServices(prisma);
 
     const res: any = await tenantCtx.run(tenantId, () =>
@@ -158,7 +196,7 @@ describeDb("P5 applyAdvancePaymentToInvoice on a real database", () => {
   it("rounding: $0.10 then $0.20 on a $0.30 invoice reads PAID, never PARTIAL off a float remainder", async () => {
     const { tenantId, customerId } = await world("float");
     const invoiceId = await seed.invoice(tenantId, customerId, 0.3);
-    const apId = await seed.advance(tenantId, customerId, 1);
+    const apId = await seedAdvance(tenantId, customerId, 1);
     const { customers } = buildDbPaymentServices(prisma);
 
     await tenantCtx.run(tenantId, () =>
@@ -182,7 +220,7 @@ describeDb("P5 applyAdvancePaymentToInvoice on a real database", () => {
     const { tenantId, customerId } = await world("race-one-adv");
     const a = await seed.invoice(tenantId, customerId, 80);
     const b = await seed.invoice(tenantId, customerId, 80);
-    const apId = await seed.advance(tenantId, customerId, 100);
+    const apId = await seedAdvance(tenantId, customerId, 100);
     await warmLockPool("order-merge", 2);
     const barrier = makeBarrier();
     const { customers } = buildDbPaymentServices(
@@ -207,8 +245,8 @@ describeDb("P5 applyAdvancePaymentToInvoice on a real database", () => {
   it("race: two $80 advances applied to one $100 invoice at once never overpay it: $100 paid, $60 left", async () => {
     const { tenantId, customerId } = await world("race-one-inv");
     const invoiceId = await seed.invoice(tenantId, customerId, 100);
-    const ap1 = await seed.advance(tenantId, customerId, 80);
-    const ap2 = await seed.advance(tenantId, customerId, 80);
+    const ap1 = await seedAdvance(tenantId, customerId, 80);
+    const ap2 = await seedAdvance(tenantId, customerId, 80);
     await warmLockPool("order-merge", 2);
     const barrier = makeBarrier();
     const { customers } = buildDbPaymentServices(

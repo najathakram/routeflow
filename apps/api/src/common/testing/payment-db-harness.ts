@@ -115,7 +115,11 @@ export function prismaPausingAfterFirstRead(
 
 /**
  * Seeds throwaway `qa-<prefix>-<run>-<n>-<label>` tenants (each slug checked by `assertTestTenant` before any write) and
- * the rows a payment needs, and deletes exactly the tenants it created, in FK order. Dummy data only.
+ * the customer, order and invoice rows a payment needs; `tenantIds` lists the tenants it created. Dummy data only.
+ *
+ * Payment and advance rows, and the cleanup deletes, are written in the spec files themselves: the InvoicePayment and
+ * AdvancePayment writer censuses, the invoice delete doors and the InvoiceItem rotation pin count every non-spec file as
+ * production code, and growing their exemptions is a decision those pins reserve (P5 adds none).
  */
 export function createPaymentSeeder(prisma: PrismaService, prefix: string, file: string) {
   const run = randomUUID().slice(0, 8);
@@ -171,43 +175,7 @@ export function createPaymentSeeder(prisma: PrismaService, prefix: string, file:
     return inv.id as string;
   }
 
-  async function payment(
-    tenantId: string,
-    invoiceId: string,
-    amount: number,
-    status: "PAID" | "DRAFT" | "VOID" = "PAID",
-  ) {
-    const p = await prisma.invoicePayment.create({
-      data: { tenantId, invoiceId, amount, method: "CASH" as any, status: status as any },
-    });
-    return p.id as string;
-  }
-
-  async function advance(tenantId: string, customerId: string, amount: number) {
-    const ap = await prisma.advancePayment.create({
-      data: { tenantId, customerId, amount, balance: amount, method: "CASH" as any },
-    });
-    return ap.id as string;
-  }
-
-  async function cleanup() {
-    const swallow = () => undefined; // a failed cleanup must never mask a test's result
-    for (const tenantId of tenantIds) {
-      const where = { where: { tenantId } };
-      await prisma.invoicePayment.deleteMany(where).catch(swallow);
-      await prisma.advancePayment.deleteMany(where).catch(swallow);
-      await prisma.auditLog.deleteMany(where).catch(swallow);
-      await prisma.invoiceItem.deleteMany(where).catch(swallow);
-      await prisma.invoice.deleteMany(where).catch(swallow);
-      await prisma.order.deleteMany(where).catch(swallow);
-      await prisma.customer.deleteMany(where).catch(swallow);
-      await prisma.user.deleteMany(where).catch(swallow);
-      await prisma.tenantConfig.deleteMany(where).catch(swallow);
-      await prisma.tenant.delete({ where: { id: tenantId } }).catch(swallow);
-    }
-  }
-
-  return { tenant, customer, order, invoice, payment, advance, cleanup };
+  return { tenant, customer, order, invoice, tenantIds };
 }
 
 /** One invoice's money as the database holds it: status, and the sum of each payment status's rows. */

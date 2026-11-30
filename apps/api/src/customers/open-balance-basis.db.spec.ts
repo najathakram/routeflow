@@ -19,6 +19,7 @@ jest.mock("../invoices/invoice-pdf.service", () => ({ InvoicePdfService: jest.fn
 jest.mock("../vendor-bills/vendor-bills.service", () => ({ VendorBillsService: jest.fn() }));
 jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
 
+import type { PaymentStatus } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
@@ -40,9 +41,39 @@ describeDb("P5 open-balance basis on a real database", () => {
   });
 
   afterAll(async () => {
-    await seed?.cleanup();
+    await dropSeededTenants();
     await prisma?.$disconnect();
   });
+
+  /** Deletes exactly the tenants this file seeded, in FK order. A failed cleanup never masks a test's result. */
+  async function dropSeededTenants() {
+    const swallow = () => undefined;
+    for (const tenantId of seed?.tenantIds ?? []) {
+      const where = { where: { tenantId } };
+      await prisma.invoicePayment.deleteMany(where).catch(swallow);
+      await prisma.advancePayment.deleteMany(where).catch(swallow);
+      await prisma.auditLog.deleteMany(where).catch(swallow);
+      await prisma.invoiceItem.deleteMany(where).catch(swallow);
+      await prisma.invoice.deleteMany(where).catch(swallow);
+      await prisma.order.deleteMany(where).catch(swallow);
+      await prisma.customer.deleteMany(where).catch(swallow);
+      await prisma.user.deleteMany(where).catch(swallow);
+      await prisma.tenantConfig.deleteMany(where).catch(swallow);
+      await prisma.tenant.delete({ where: { id: tenantId } }).catch(swallow);
+    }
+  }
+
+  async function seedPayment(
+    tenantId: string,
+    invoiceId: string,
+    amount: number,
+    status: PaymentStatus = "PAID",
+  ) {
+    const p = await prisma.invoicePayment.create({
+      data: { tenantId, invoiceId, amount, method: "CASH", status },
+    });
+    return p.id as string;
+  }
 
   it("selects exactly the receivable invoices and sums them to $774.50", async () => {
     const tenantId = await seed.tenant("basis");
@@ -71,9 +102,9 @@ describeDb("P5 open-balance basis on a real database", () => {
       draftDelivered: await inv(256, "DRAFT", "DELIVERED"),
       draftRefused: await inv(512, "DRAFT", "REFUSED"),
     };
-    await seed.payment(tenantId, ids.partial, 0.5, "PAID");
-    await seed.payment(tenantId, ids.partial, 0.25, "VOID");
-    await seed.payment(tenantId, ids.paid, 8, "PAID");
+    await seedPayment(tenantId, ids.partial, 0.5, "PAID");
+    await seedPayment(tenantId, ids.partial, 0.25, "VOID");
+    await seedPayment(tenantId, ids.paid, 8, "PAID");
 
     // A customer in another tenant with an open invoice: never part of this customer's figure.
     const otherTenant = await seed.tenant("other");

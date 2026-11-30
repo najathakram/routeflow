@@ -42,9 +42,27 @@ describeDb("P5 writeLedgerPayment (BookkeepingService.recordPayment) on a real d
   });
 
   afterAll(async () => {
-    await seed?.cleanup();
+    await dropSeededTenants();
     await prisma?.$disconnect();
   });
+
+  /** Deletes exactly the tenants this file seeded, in FK order. A failed cleanup never masks a test's result. */
+  async function dropSeededTenants() {
+    const swallow = () => undefined;
+    for (const tenantId of seed?.tenantIds ?? []) {
+      const where = { where: { tenantId } };
+      await prisma.invoicePayment.deleteMany(where).catch(swallow);
+      await prisma.advancePayment.deleteMany(where).catch(swallow);
+      await prisma.auditLog.deleteMany(where).catch(swallow);
+      await prisma.invoiceItem.deleteMany(where).catch(swallow);
+      await prisma.invoice.deleteMany(where).catch(swallow);
+      await prisma.order.deleteMany(where).catch(swallow);
+      await prisma.customer.deleteMany(where).catch(swallow);
+      await prisma.user.deleteMany(where).catch(swallow);
+      await prisma.tenantConfig.deleteMany(where).catch(swallow);
+      await prisma.tenant.delete({ where: { id: tenantId } }).catch(swallow);
+    }
+  }
 
   async function invoiceFor(label: string, total: number, status = "SENT") {
     const tenantId = await seed.tenant(label);
