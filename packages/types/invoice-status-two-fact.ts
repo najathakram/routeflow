@@ -12,7 +12,9 @@ import type { InvoiceStatus } from "./api/enums";
  * - **Fact 1, the payment state**, from the server's `balanceDue` against `total` (two server figures, compared, never
  *   subtracted or rounded). Partial iff 0 < balanceDue < total. Otherwise the stored state, where a stored OVERDUE reads
  *   as Sent: OVERDUE is a time fact the sweep wrote into the status column, so it can neither hide Partial nor decide
- *   lateness. Draft, Paid, Void and Written off are their own state. Never "Paid" from a zero balance: the status writer
+ *   lateness. A stored PARTIAL that owes the whole total reads Sent too (SA-1554 c1): the served balance counts
+ *   confirmed money only, so the stored word would claim money the server does not hold. Draft, Paid, Void and
+ *   Written off are their own state. Never "Paid" from a zero balance: the status writer
  *   owns PAID. The cash-only paid figure is never read (a credit-only settlement would look unpaid).
  * - **Fact 2, the time**, only while the state is open (Sent, Viewed, Partial) and money is owed. Overdue iff the
  *   server's `isOverdue`; the tenant's day gives the count, and "due today / due in N" only when the server says not
@@ -98,6 +100,9 @@ export function invoiceTwoFactView(input: InvoiceTwoFactInput): InvoiceTwoFactVi
   if (open) {
     if (balance > 0 && balance < total) state = "PARTIAL";
     else if (status === "OVERDUE") state = "SENT";
+    // SA-1554 c1: a stored PARTIAL owing the whole total (a payment voided, or the total raised, after the write)
+    // reads Sent; with nothing owed it keeps its own state.
+    else if (status === "PARTIAL" && balance >= total) state = "SENT";
   }
   const stateLabel = (INVOICE_STATUS_LABEL as Record<string, string | undefined>)[state] ?? state;
 

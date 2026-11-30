@@ -37,6 +37,13 @@ describe("mobile two-fact status = the shared helper (SA-1554 red 8)", () => {
     [{ status: "OVERDUE", isOverdue: false }, "Sent · Due in 3 days", "info"],
     [{ isOverdue: false, dueDate: "2026-11-29" }, "Sent", "info"],
     [{ status: "VOID", isOverdue: true }, "Void", "muted"],
+    // SA-1554 c1 (7290158049): a stored PARTIAL owing the full total reads Sent, as on web.
+    [
+      { status: "PARTIAL", isOverdue: true, dueDate: "2026-11-28" },
+      "Sent · Overdue by 2 days",
+      "danger",
+    ],
+    [{ status: "PARTIAL", isOverdue: false }, "Sent · Due in 3 days", "info"],
   ])("%j → %s (%s)", (over, label, tone) => {
     const v = invoiceTwoFactView({ ...base, ...over });
     expect({ label: v.label, tone: v.tone }).toEqual({ label, tone });

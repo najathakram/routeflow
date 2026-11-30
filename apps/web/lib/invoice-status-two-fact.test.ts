@@ -81,6 +81,20 @@ describe("SA-1554 reds (master's invoiceStatusView in brackets)", () => {
     });
   });
 
+  it("red c1a: stored PARTIAL, nothing confirmed (payment voided after the write), server overdue → Sent · Overdue by 2 days [Partial · …]", () => {
+    expect(pick({ status: "PARTIAL", isOverdue: true, dueDate: "2026-11-28" })).toEqual({
+      label: "Sent · Overdue by 2 days",
+      tone: "danger",
+    });
+  });
+
+  it("red c1b: stored PARTIAL, nothing confirmed, not overdue → Sent · Due in 3 days [Partial · …]", () => {
+    expect(pick({ status: "PARTIAL", isOverdue: false, dueDate: "2026-12-03" })).toEqual({
+      label: "Sent · Due in 3 days",
+      tone: "info",
+    });
+  });
+
   it("red 6: the client's day says past due but the server says not overdue → no time fact, never Overdue", () => {
     const v = view({ isOverdue: false, dueDate: "2026-11-29" });
     expect({ time: v.time, label: v.label, tone: v.tone }).toEqual({
@@ -97,7 +111,8 @@ describe("fact 1: the payment state (SA-1554 rule 2)", () => {
     ["SENT", 100, "SENT"],
     ["VIEWED", 100, "VIEWED"],
     ["OVERDUE", 100, "SENT"],
-    ["PARTIAL", 100, "PARTIAL"], // nothing confirmed on a stored PARTIAL: the stored state (reading posted 7281942514)
+    ["PARTIAL", 100, "SENT"], // nothing confirmed on a stored PARTIAL reads Sent (SA-1554 c1, 7290158049)
+    ["PARTIAL", 120, "SENT"], // owes more than the total (total raised after the write): still Sent
     ["SENT", 40, "PARTIAL"],
     ["VIEWED", 40, "PARTIAL"],
     ["OVERDUE", 40, "PARTIAL"],
