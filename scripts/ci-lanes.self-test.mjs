@@ -365,6 +365,60 @@ check(
   ],
   [true, true, true, true, false],
 );
+// -- W-1570: the chain lane runs turbo serially, with a named step timeout ----------------------------
+// The api type check (a 12 GB heap) beside api's type-aware lint and web tsc/lint starved the 16 GB
+// runner: five chain runs were lost at about 53 min on 2026-11-30, with no log.
+/** A step's code lines, from its `- name:` line to the next step. */
+const stepOf = (jobText, name) => {
+  const lines = jobText.split("\n");
+  const s = lines.findIndex((l) => l.trim() === `- name: ${name}`);
+  if (s < 0) return "";
+  let e = s + 1;
+  while (e < lines.length && !/^ {6}- /.test(lines[e])) e++;
+  return lines.slice(s, e).join("\n");
+};
+/** { chain, other } minutes from `timeout-minutes: ${{ matrix.lane == 'chain' && N || M }}`; null if unreadable. */
+const stepTimeout = (step) => {
+  const m =
+    /^ {8}timeout-minutes: \$\{\{ matrix\.lane == 'chain' && (\d+) \|\| (\d+) \}\}\s*$/m.exec(step);
+  return m ? { chain: Number(m[1]), other: Number(m[2]) } : null;
+};
+const serialChain = (step) =>
+  /^ {10}VERIFY_CONCURRENCY: \$\{\{ matrix\.lane == 'chain' && '1' \|\| '' \}\}\s*$/m.test(step);
+/** [chain timeout, wraps, chain timeout under every budget, other timeout over every budget + grace]. */
+const timeoutFacts = (step) => {
+  const budgets = [...step.matchAll(/bash scripts\/ci-budget\.sh (\d+)m (\d+) /g)].map((m) => [
+    Number(m[1]),
+    Math.ceil(Number(m[2]) / 60),
+  ]);
+  const t = stepTimeout(step);
+  return [
+    t?.chain ?? null,
+    budgets.length,
+    !!t && budgets.every(([b]) => t.chain < b),
+    !!t && budgets.every(([b, g]) => t.other >= b + g),
+  ];
+};
+const verifyLane = stepOf(lanesJob, "Verify lane");
+check(
+  "MX13 the chain lane runs turbo one task at a time; every other lane keeps the CI default (empty = unset)",
+  serialChain(verifyLane),
+  true,
+);
+check(
+  "MX13b the chain's step timeout (30) fires before its 56-minute budget; other lanes' timeout clears budget + grace",
+  timeoutFacts(verifyLane),
+  [30, 2, true, true],
+);
+check(
+  "MX13c probes: the serial line removed, a chain timeout past the budget, an unreadable timeout, are red",
+  [
+    serialChain(verifyLane.replace(/^ {10}VERIFY_CONCURRENCY:.*\n/m, "")),
+    timeoutFacts(verifyLane.replace("&& 30 ||", "&& 57 ||"))[2],
+    timeoutFacts(verifyLane.replace(/^ {8}timeout-minutes:.*\n/m, "")),
+  ],
+  [false, false, [null, 2, false, false]],
+);
 check(
   "RT1 turbo lanes run test:repo-truth as well as test (web/mobile/scanning cross-workspace specs)",
   TURBO_TEST.slice(0, 4),
