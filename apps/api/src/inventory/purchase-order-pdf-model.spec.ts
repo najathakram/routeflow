@@ -94,7 +94,9 @@ describe("buildPurchaseOrderPdfModel (W-1477 S3a)", () => {
   });
 
   it("a line with its own unit name uses it for the pack", () => {
-    const items = [{ ...source().items[0], unitLabel: "tray", qtyOrdered: "24" }];
+    const items = [
+      { ...source().items[0], unitLabel: "tray", qtyOrdered: "24", totalCost: "60.00" },
+    ];
     const [row] = buildPurchaseOrderPdfModel(source({ items })).rows;
     expect(row.qty).toBe("2 trays of 12");
     expect(row.cost).toBe("$30.00 / tray");
