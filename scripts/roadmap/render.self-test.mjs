@@ -7,6 +7,7 @@
 // T1-T10, T36 (test-plan.md). Pinned clock: ROADMAP_SELF_TEST=1 + ROADMAP_NOW=2026-01-12T10:00:00Z
 // on every spawn; `now` argument in-process. Every register dir is a per-run mkdtemp, tracked in
 // FIXTURE_DIRS and swept in `finally`.
+import { readEffectiveVerify } from "../lib/verify-chain.mjs";
 import {
   existsSync,
   mkdirSync,
@@ -805,7 +806,7 @@ function t10v() {
   const pkg = JSON.parse(
     readFileSync(fileURLToPath(new URL("../../package.json", import.meta.url)), "utf8"),
   );
-  const verify = typeof pkg.scripts?.verify === "string" ? pkg.scripts.verify : "";
+  const verify = readEffectiveVerify(new URL("../..", import.meta.url));
   checkTrue(
     "T10v verify chain runs scripts/roadmap/render.self-test.mjs",
     verify.split("&&").some((step) => step.trim() === "node scripts/roadmap/render.self-test.mjs"),

@@ -13,6 +13,7 @@
 // `plane:*` package.json scripts exist pre-WP6, so every check here is
 // expected to fail on a clean `false`/absent assertion today, never an
 // ENOENT throw.
+import { effectiveVerify } from "../lib/verify-chain.mjs";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -145,7 +146,10 @@ function readIfExists(p) {
   // (R11, verbatim) — a script that runs them in some other order, or drops
   // `bugs.mjs self-test` itself, fails this even if all four strings appear
   // somewhere in the command.
-  const verifyScript = typeof scripts.verify === "string" ? scripts.verify : "";
+  const verifyScript = effectiveVerify(
+    REPO_ROOT,
+    typeof scripts.verify === "string" ? scripts.verify : "",
+  );
   const bugsIdx = verifyScript.indexOf("bugs.mjs self-test");
   const selfTestFiles = [
     "plane-sync.self-test.mjs",
@@ -200,7 +204,10 @@ function readIfExists(p) {
   // filenames T13 (above) already checks, so this stays independent of
   // whichever other package under this run adds plane-learning.self-test.mjs
   // / plane-doctor.self-test.mjs (TP1/TP2 — not this package's files).
-  const verifyScript = typeof scripts.verify === "string" ? scripts.verify : "";
+  const verifyScript = effectiveVerify(
+    REPO_ROOT,
+    typeof scripts.verify === "string" ? scripts.verify : "",
+  );
   const selfTestFiles = [
     "plane-sync.self-test.mjs",
     "plane-intake.self-test.mjs",

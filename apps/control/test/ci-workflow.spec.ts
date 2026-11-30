@@ -212,13 +212,15 @@ describe("control.yml — its own CI job (lead ruling 2026-10-01)", () => {
   });
 
   it("the checkout step does not persist the token into .git/config (persist-credentials: false)", () => {
-    const step = block(CONTROL_YML, /^ {6}- uses: actions\/checkout@v\d+\s*$/, 6);
+    // actions are pinned to a commit sha with the version in a trailing comment (scripts/ci/workflows.test.mjs)
+    const step = block(CONTROL_YML, /^ {6}- uses: actions\/checkout@[0-9a-f]{40} # v[\d.]+\s*$/, 6);
     expect(step.join("\n")).toMatch(/^ {10}persist-credentials:\s*false\s*$/m);
   });
 
   it("uses ci.yml's checkout/setup-node versions and the same NODE_VERSION", () => {
     for (const action of ["actions/checkout", "actions/setup-node"]) {
-      const re = new RegExp(`uses:\\s*(${action}@v\\d+)\\b`);
+      // the pinned sha and its version comment must both match ci.yml's
+      const re = new RegExp(`uses:\\s*(${action}@[0-9a-f]{40} # v[\\d.]+)`);
       const mine = re.exec(joined);
       const theirs = re.exec(code(CI_YML).join("\n"));
       expect(mine).not.toBeNull();

@@ -20,6 +20,12 @@ import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { scrubbedGitEnv } from "./check-git-hooks.mjs";
 
+// The campaign ledger folder. Exported so other classifiers (scripts/lib/verify-chain.mjs) name it through
+// here instead of repeating the register path (scripts/registry-root.self-test.mjs allow-lists this file).
+export const LEDGER_PATH_RE = /^\.claude\/campaign\//;
+/** True for a repo-relative path inside the campaign ledger folder. */
+export const isLedgerPath = (file) => LEDGER_PATH_RE.test(file);
+
 // Files whose change can move every workspace's result — a scoped run would be a false green.
 const FULL_PATTERNS = [
   /^package\.json$/,
@@ -32,7 +38,7 @@ const FULL_PATTERNS = [
   /^docker-compose[^/]*\.ya?ml$/,
   /^\.husky\//,
   /^\.github\//,
-  /^\.claude\/campaign\//, // the ledger shards feed campaign-check's freshness for every workspace
+  LEDGER_PATH_RE, // the ledger shards feed campaign-check's freshness for every workspace
   /^apps\/[^/]+\/package\.json$/,
   /^packages\/[^/]+\/package\.json$/,
 ];

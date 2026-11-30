@@ -1,5 +1,5 @@
 import { InvoiceStatus } from "@prisma/client";
-import { ORDER_LINE_PRODUCT_SELECT } from "./invoice-line-name";
+import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
 import { isNsfLine, type NsfLineFacts } from "./nsf-line";
 
 /**
@@ -133,13 +133,7 @@ export async function loadResyncInputs(
   const order = await db.order.findUnique({
     where: { id: orderId },
     include: {
-      lineItems: {
-        where: { status: { not: "CANCELLED" } },
-        include: {
-          components: { orderBy: { position: "asc" } },
-          product: { select: ORDER_LINE_PRODUCT_SELECT },
-        },
-      },
+      lineItems: { where: { status: { not: "CANCELLED" } }, include: ORDER_LINE_INCLUDE },
     },
   });
   if (!order) return null;

@@ -189,11 +189,12 @@ import {
 } from "./invoice-line-position";
 import {
   LINE_NAME_PRODUCT_SELECT,
-  ORDER_LINE_PRODUCT_SELECT,
+  ORDER_LINE_INCLUDE,
   displayLineDescription,
   orderLineInvoiceDescription,
   withFamilyNames,
 } from "./invoice-line-name";
+import * as grouping from "./invoice-line-grouping"; // W-1485: seed, label, carry
 import { retakeDuplicateTaxRates } from "./duplicate-tax-rates";
 import { assertNsfLinesUntaxed } from "./nsf-line-tax-guard";
 import { AuthorizationGuardService } from "../authorizations/authorization-guard.service";
@@ -562,6 +563,7 @@ export class InvoicesService {
     // under concurrent mints (proved by REG-B100-C, 7/10 rejected). The trade is
     // explicit and accepted: a failure below leaves a gap in the series.
     const invoiceNumber = await this.nextInvoiceNumber();
+    const seededGrouping = await grouping.seedLineGrouping(this.systemConfig); // W-1485: frozen at create, read before the tx
     let invoice: any;
     try {
       invoice = await this.prisma.tenantTransaction(async (tx: any) => {
@@ -588,6 +590,7 @@ export class InvoicesService {
             shippingCarrier: dto.shippingCarrier?.trim() || null,
             shippingTrackingNumber: dto.shippingTrackingNumber?.trim() || null,
             shippedAt: dto.shippingTrackingNumber?.trim() ? new Date() : null,
+            lineGrouping: seededGrouping,
             items: { create: itemsData },
           },
           include: {
@@ -643,13 +646,7 @@ export class InvoicesService {
     const order = await db.order.findUnique({
       where: { id: orderId },
       include: {
-        lineItems: {
-          where: { status: { not: "CANCELLED" } },
-          include: {
-            components: { orderBy: { position: "asc" } },
-            product: { select: ORDER_LINE_PRODUCT_SELECT },
-          },
-        },
+        lineItems: { where: { status: { not: "CANCELLED" } }, include: ORDER_LINE_INCLUDE },
       },
     });
     if (!order) throw new NotFoundException("Order not found");
@@ -1022,6 +1019,7 @@ export class InvoicesService {
       trackedCategoryId: li.trackedCategoryId ?? null,
       // RF-3: reporting-only subcategory snapshot, mirroring trackedCategoryId (verbatim, never the product's).
       trackedSubcategoryId: li.trackedSubcategoryId ?? null,
+      productCategoryLabel: grouping.productCategoryLabelOf(li), // W-1485: frozen at line creation
       categoryTaxAmount,
       categoryTaxType: li.categoryTaxType ?? null, // B297: COPY verbatim, never a live fallback.
       categoryTaxRate: li.categoryTaxRate != null ? Number(li.categoryTaxRate) : null,
@@ -1293,6 +1291,10 @@ export class InvoicesService {
     //    because the office paths above hold no other lock while holding the counter.
     // tenantId is passed explicitly: the fire-and-forget path
     // (createInvoiceFromOrderWithTenant) has no request-context tenant.
+    // W-1485: once, for every sibling. With an explicit tenantId (no request context) the read is where { tenantId, key }.
+    const seededGrouping = await grouping.seedLineGrouping(
+      tenantId ? grouping.configReaderOf(this.prisma, tenantId) : this.systemConfig,
+    );
     const callerTx = db === this.prisma ? null : db;
     const hoistedBaseNumber = callerTx
       ? null
@@ -1321,6 +1323,7 @@ export class InvoicesService {
             total: gd.total,
             ...(invoiceGroupId ? { invoiceGroupId } : {}),
             ...extraInvoiceData,
+            lineGrouping: seededGrouping, // after the spread: nothing can override the frozen mode
             items: { create: gd.itemsData },
             ...(tenantId ? { tenantId } : {}),
           },
@@ -1584,6 +1587,8 @@ export class InvoicesService {
       // 683 (SA-789 F2): the regulated content too, compared after the re-create below
       select: {
         orderItemId: true,
+        productId: true, // W-1485: the carry matches on the product too
+        productCategoryLabel: true, // W-1485: carried onto the rebuilt lines
         unitsPerBox: true,
         qty: true,
         subtotal: true,
@@ -1597,13 +1602,7 @@ export class InvoicesService {
     const order = await db.order.findUnique({
       where: { id: orderId },
       include: {
-        lineItems: {
-          where: { status: { not: "CANCELLED" } },
-          include: {
-            components: { orderBy: { position: "asc" } },
-            product: { select: ORDER_LINE_PRODUCT_SELECT },
-          },
-        },
+        lineItems: { where: { status: { not: "CANCELLED" } }, include: ORDER_LINE_INCLUDE },
       },
     });
     if (!order) return null;
@@ -1627,6 +1626,7 @@ export class InvoicesService {
       this.buildInvoiceItemData(li, billQty, tenantId, { priorPack: priorPackByLine.get(li.id) }),
     );
     stampFromOrder(itemsData, order.lineItems); // W-1187: the order's order
+    grouping.carryProductCategoryLabels(itemsData, priorItems); // W-1485: a line keeps its label
     await this.applyMsrpSnapshots(db, order.customerId, itemsData);
     const subtotal = roundMoney(itemsData.reduce((s: number, it: any) => s + it.subtotal, 0));
 
@@ -1815,13 +1815,7 @@ export class InvoicesService {
     const order = await db.order.findUnique({
       where: { id: orderId },
       include: {
-        lineItems: {
-          where: { status: { not: "CANCELLED" } },
-          include: {
-            components: { orderBy: { position: "asc" } },
-            product: { select: ORDER_LINE_PRODUCT_SELECT },
-          },
-        },
+        lineItems: { where: { status: { not: "CANCELLED" } }, include: ORDER_LINE_INCLUDE },
       },
     });
     if (!order) return null;
@@ -1910,13 +1904,7 @@ export class InvoicesService {
     const order = await db.order.findUnique({
       where: { id: orderId },
       include: {
-        lineItems: {
-          where: { status: { not: "CANCELLED" } },
-          include: {
-            components: { orderBy: { position: "asc" } },
-            product: { select: ORDER_LINE_PRODUCT_SELECT },
-          },
-        },
+        lineItems: { where: { status: { not: "CANCELLED" } }, include: ORDER_LINE_INCLUDE },
       },
     });
     if (!order) return null;
@@ -2424,13 +2412,7 @@ export class InvoicesService {
     const order = await this.prisma.order.findFirst({
       where: { id: orderId, ...(tenantId ? { tenantId } : {}) },
       include: {
-        lineItems: {
-          where: { status: { not: "CANCELLED" } },
-          include: {
-            components: { orderBy: { position: "asc" } },
-            product: { select: ORDER_LINE_PRODUCT_SELECT },
-          },
-        },
+        lineItems: { where: { status: { not: "CANCELLED" } }, include: ORDER_LINE_INCLUDE },
       },
     });
     if (!order) throw new NotFoundException("Order not found");
@@ -2651,13 +2633,7 @@ export class InvoicesService {
     const order = await this.prisma.forTenant().order.findUnique({
       where: { id: orderId },
       include: {
-        lineItems: {
-          where: { status: { not: "CANCELLED" } },
-          include: {
-            components: { orderBy: { position: "asc" } },
-            product: { select: ORDER_LINE_PRODUCT_SELECT },
-          },
-        },
+        lineItems: { where: { status: { not: "CANCELLED" } }, include: ORDER_LINE_INCLUDE },
       },
     });
     if (!order) throw new NotFoundException("Order not found");
@@ -2790,6 +2766,7 @@ export class InvoicesService {
     // tx)`, the createSplitInvoices rule (fix-round-2b.md D7) — a hoisted reservation under a
     // caller's tx is the pool-starving nested open.
     const invoiceNumber = await this.generateInvoiceNumber(tenantId ?? undefined);
+    const seededGrouping = await grouping.seedLineGrouping(this.systemConfig); // W-1485: frozen at create
     const runCreation = async (tx: any) => {
       await lockOrderRow(tx, tenantId, order.id); // SA-706: before the insert's FK takes KEY SHARE
       const ids = dto.items.map((r) => r.orderItemId); // F2b: edited since the pre-check?
@@ -2816,6 +2793,7 @@ export class InvoicesService {
               tenantDefaults.notes ??
               (order.orderNumber ? `Order #${order.orderNumber}` : null),
             ...depositFields,
+            lineGrouping: seededGrouping,
             items: { create: itemsData },
             ...(tenantId ? { tenantId } : {}),
           },
@@ -3929,6 +3907,7 @@ export class InvoicesService {
       // RF-4/B297: category tax + regulated snapshots (incl. the rate trio) travel to the copy.
       trackedCategoryId: (i as any).trackedCategoryId ?? null,
       trackedSubcategoryId: (i as any).trackedSubcategoryId ?? null,
+      productCategoryLabel: (i as any).productCategoryLabel ?? null, // W-1485: the label travels with the line
       categoryTaxAmount: roundMoney(Number((i as any).categoryTaxAmount ?? 0)),
       categoryTaxType: (i as any).categoryTaxType ?? null,
       categoryTaxRate:
@@ -3987,6 +3966,7 @@ export class InvoicesService {
       // duplicate() never receives a caller tx; if it ever does, reserve INSIDE it with
       // `generateInvoiceNumber(tenantId, tx)` per fix-round-2b.md D7.
       const invoiceNumber = await this.nextInvoiceNumber();
+      const seededGrouping = await grouping.seedLineGrouping(this.systemConfig); // W-1485: the CURRENT setting, never the source's
       return await this.prisma.tenantTransaction(async (tx: any) => {
         const copy = await tx.invoice.create({
           data: {
@@ -4009,6 +3989,7 @@ export class InvoicesService {
             paymentTermsLabel: dueDate ? sourceTerms : null,
             referenceNumber: (inv as any).referenceNumber ?? null,
             subject: (inv as any).subject ?? null,
+            lineGrouping: seededGrouping,
             items: { create: itemsData },
           },
           include: {
