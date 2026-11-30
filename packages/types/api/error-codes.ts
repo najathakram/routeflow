@@ -189,6 +189,10 @@
 //                    two seats as ADDON_INCLUDED_IN_PLAN (the enable body and `refusal.code` of the proration preview).
 //   B808 — ADVANCE_CUSTOMER_MISMATCH (customers): the 400 of an advance-payment apply whose invoice belongs to a different
 //                    customer than the advance (value == key); nothing is written.
+//   W-1556 — ADVANCE_BALANCE_CHANGED (customers): the 409 of an advance apply whose advance was reversed or drawn below the
+//                    amount between the read and the write; the apply is rolled back, nothing is written (refetch, retry).
+//                    ADVANCE_REVERSED (invoices, credit notes): the 409 of a void, delete or release that would return money to a
+//                    reversed (`:REVERSED`) advance; nothing is changed.
 //   M11 (stackable add-on quantity) — the enable body's `quantity` is the TARGET total, so a stale page could cut a pack.
 //                    ADDON_QUANTITY_CHANGED (409: `expectedQuantity` no longer matches the stored quantity; nothing was changed, refetch),
 //                    ADDON_QUANTITY_NOT_INCREASED (409: a call carrying `expectedQuantity` is a buy-more and its target is not above it),
@@ -648,6 +652,10 @@ export const API_ERROR_CODES = {
   ADVANCE_CUSTOMER_MISMATCH: "ADVANCE_CUSTOMER_MISMATCH",
   /** B1385: an advance from an unconfirmed (DRAFT/PENDING/VOID) payment cannot be applied (customers). 400. */
   ADVANCE_NOT_AVAILABLE: "ADVANCE_NOT_AVAILABLE",
+  /** W-1556: an advance changed between the read and the write (reversed, or drawn below the amount); nothing was applied (customers). 409. */
+  ADVANCE_BALANCE_CHANGED: "ADVANCE_BALANCE_CHANGED",
+  /** W-1556: money cannot be returned to a reversed (:REVERSED) advance; nothing was changed (invoices, credit notes). 409. */
+  ADVANCE_REVERSED: "ADVANCE_REVERSED",
   /** B1385: a DRAFT payment cannot carry a leftover; it would become spendable credit (invoices). 400. */
   DRAFT_PAYMENT_HAS_EXCESS: "DRAFT_PAYMENT_HAS_EXCESS",
   /** SA-1299 P4 (B1396): money lands only on an issued invoice; 400 from the invoices.service writers and advance apply; the ledger writer (bookkeeping) still takes a DRAFT, B1454, body carries `reason` (DRAFT, VOID or WRITTEN_OFF). Nothing was written (invoices). */

@@ -1514,6 +1514,7 @@ describe("CreditNotesService — order credit-note intents (unapply / settle / v
         payments: [{ amount: 60, status: "PAID" }],
       });
 
+      prisma.$executeRaw.mockImplementation(async () => 1); // W-1556: the capped restore matched (not reversed)
       const result = await service.settleOrderCreditsInTx(prisma as any, "order-adv");
 
       // $40 excess (100 paid - 60 total) comes back to the wallet.
@@ -1575,6 +1576,7 @@ describe("CreditNotesService — order credit-note intents (unapply / settle / v
         payments: [{ amount: 60, status: "PAID" }],
       });
 
+      prisma.$executeRaw.mockImplementation(async () => 1); // W-1556: the capped restore matched (not reversed)
       await service.settleOrderCreditsInTx(prisma as any, "order-adv-2");
 
       const rawCall = prisma.$executeRaw.mock.calls.find((args: any) =>
@@ -1587,6 +1589,57 @@ describe("CreditNotesService — order credit-note intents (unapply / settle / v
       // The mock prisma's getTenantId() default ("test-tenant") is what settleOrderCreditsInTx
       // resolves and threads through when the caller passes none explicitly.
       expect(tenantIdArg).toBe("test-tenant");
+    });
+
+    // W-1556 (SA-1552): the capped restore is still a write onto the advance, so a reversed (`:REVERSED`) advance must
+    // take nothing back. The one conditional write (advance-balance-write.ts) carries the not-reversed predicate; when
+    // it matches no row the shrink pass throws a coded 409 and the order-edit tx rolls back instead of carrying on.
+    it("REG-W1556 shrink pass: an applied ADVANCE on a reversed advance refuses (409 ADVANCE_REVERSED)", async () => {
+      prisma.orderCreditNote.findMany.mockResolvedValueOnce([]);
+      prisma.invoice.findMany.mockResolvedValueOnce([
+        {
+          id: "inv-adv-rev",
+          invoiceNumber: "INV-ADV-REV",
+          total: 60,
+          dueDate: null,
+          status: "PARTIAL",
+          payments: [
+            {
+              id: "pay-advance-rev",
+              amount: 100,
+              status: "PAID",
+              method: "ADVANCE",
+              advancePaymentId: "ap-rev",
+              creditNoteId: null,
+              createdAt: new Date("2026-01-02"),
+            },
+          ],
+        },
+      ]);
+      prisma.invoice.findUnique.mockResolvedValueOnce({
+        id: "inv-adv-rev",
+        total: 60,
+        dueDate: null,
+        status: "PARTIAL",
+        payments: [{ amount: 60, status: "PAID" }],
+      });
+      // The capped restore matches no row: the advance is :REVERSED.
+      prisma.$executeRaw.mockImplementation(async (strings: TemplateStringsArray) =>
+        strings.join("?").includes('"AdvancePayment"') ? 0 : 1,
+      );
+
+      const err = await service
+        .settleOrderCreditsInTx(prisma as any, "order-adv-rev")
+        .catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ConflictException);
+      expect((err as ConflictException).getResponse()).toMatchObject({
+        code: CODES.ADVANCE_REVERSED,
+      });
+      const rawCall = prisma.$executeRaw.mock.calls.find((args: any) =>
+        args[0].join("?").includes("AdvancePayment"),
+      );
+      expect(rawCall![0].join("?")).toContain("NOT LIKE");
+      expect(rawCall![rawCall!.length - 1]).toBe("%:REVERSED");
     });
 
     it("explicit-amount intent applies exactly min(requested amount, credit remaining, invoice balance)", async () => {

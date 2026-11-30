@@ -33,6 +33,7 @@ import { SystemConfigService } from "../system-config/system-config.service";
 import { StorageService } from "../storage/storage.service";
 import { compressDocument } from "../storage/compress.util";
 import { createMockPrisma } from "../testing/prisma-mock";
+import { API_ERROR_CODES } from "../common/api-error-codes";
 import { storedInvoiceHeader } from "../testing/stored-invoice-header";
 import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 import { AuthorizationGuardService } from "../authorizations/authorization-guard.service";
@@ -4164,10 +4165,14 @@ describe("InvoicesService", () => {
         total: 100,
       });
 
+      prisma.advancePayment.updateMany.mockResolvedValue({ count: 1 }); // W-1556: the conditional credit matched
       await delPay("inv-1", "pay-adv");
 
-      expect(prisma.advancePayment.update).toHaveBeenCalledWith({
-        where: { id: "ap-1" },
+      expect(prisma.advancePayment.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: "ap-1",
+          OR: [{ reference: null }, { NOT: { reference: { endsWith: ":REVERSED" } } }],
+        },
         data: { balance: { increment: 40 } },
       });
       expect(prisma.invoicePayment.delete).toHaveBeenCalledWith({ where: { id: "pay-adv" } });
@@ -4224,10 +4229,14 @@ describe("InvoicesService", () => {
         payments: [],
       });
 
+      prisma.advancePayment.updateMany.mockResolvedValue({ count: 1 }); // W-1556: the conditional credit matched
       await voidPay("inv-1", "pay-adv");
 
-      expect(prisma.advancePayment.update).toHaveBeenCalledWith({
-        where: { id: "ap-2" },
+      expect(prisma.advancePayment.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: "ap-2",
+          OR: [{ reference: null }, { NOT: { reference: { endsWith: ":REVERSED" } } }],
+        },
         data: { balance: { increment: 25.5 } },
       });
       expect(prisma.invoicePayment.update).toHaveBeenCalledWith({
@@ -4305,6 +4314,102 @@ describe("InvoicesService", () => {
 
       await expect(voidPay("inv-1", "pay-cn")).rejects.toThrow(BadRequestException);
       expect(prisma.advancePayment.update).not.toHaveBeenCalled();
+    });
+  });
+
+  // W-1556 (SA-1552): a reversed (`:REVERSED`) advance takes no money back. Each writer below returns an ADVANCE
+  // application to the wallet through the one conditional write (advance-balance-write.ts); when that write matches
+  // nothing (the advance was reversed) the writer must throw a coded 409 and change nothing else, so its tx rolls back.
+  describe("W-1556 — a reversed advance takes no money back", () => {
+    const reversedAdvance = { count: 0 }; // what the conditional write returns on a :REVERSED advance
+
+    it("deletePayment refuses (409 ADVANCE_REVERSED) and deletes nothing", async () => {
+      prisma.invoice.findUnique.mockResolvedValue({
+        id: "inv-1",
+        invoiceNumber: "INV-1",
+        customerId: "cust-1",
+        status: InvoiceStatus.PARTIAL,
+        total: 100,
+        dueDate: null,
+        payments: [
+          {
+            id: "pay-adv",
+            amount: 40,
+            status: "PAID",
+            method: "ADVANCE",
+            advancePaymentId: "ap-rev",
+          },
+        ],
+      });
+      prisma.advancePayment.updateMany.mockResolvedValue(reversedAdvance);
+
+      const err = await delPay("inv-1", "pay-adv").catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ConflictException);
+      expect((err as ConflictException).getResponse()).toMatchObject({
+        code: API_ERROR_CODES.ADVANCE_REVERSED,
+      });
+      expect(prisma.invoicePayment.delete).not.toHaveBeenCalled();
+    });
+
+    it("voidPayment refuses (409 ADVANCE_REVERSED) and leaves the payment PAID", async () => {
+      prisma.invoicePayment.findFirst.mockResolvedValue({
+        id: "pay-adv",
+        invoiceId: "inv-1",
+        status: "PAID",
+        method: "ADVANCE",
+        amount: 25.5,
+        advancePaymentId: "ap-rev",
+      });
+      prisma.advancePayment.updateMany.mockResolvedValue(reversedAdvance);
+
+      const err = await voidPay("inv-1", "pay-adv").catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ConflictException);
+      expect((err as ConflictException).getResponse()).toMatchObject({
+        code: API_ERROR_CODES.ADVANCE_REVERSED,
+      });
+      expect(prisma.invoicePayment.update).not.toHaveBeenCalledWith(
+        expect.objectContaining({ data: { status: "VOID" } }),
+      );
+    });
+
+    it("releaseWalletPaymentsInTx refuses (409 ADVANCE_REVERSED) and deletes no application", async () => {
+      prisma.invoicePayment.findMany.mockResolvedValue([
+        {
+          id: "pay-adv",
+          amount: 30,
+          status: "PAID",
+          method: "ADVANCE",
+          advancePaymentId: "ap-rev",
+        },
+      ]);
+      prisma.advancePayment.updateMany.mockResolvedValue(reversedAdvance);
+
+      const err = await service.releaseWalletPaymentsInTx(prisma, "inv-1").catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ConflictException);
+      expect((err as ConflictException).getResponse()).toMatchObject({
+        code: API_ERROR_CODES.ADVANCE_REVERSED,
+      });
+      expect(prisma.invoicePayment.delete).not.toHaveBeenCalled();
+    });
+
+    it("an advance that is not reversed still takes the money back through the conditional write", async () => {
+      prisma.invoicePayment.findMany.mockResolvedValue([
+        { id: "pay-adv", amount: 30, status: "PAID", method: "ADVANCE", advancePaymentId: "ap-1" },
+      ]);
+      prisma.advancePayment.updateMany.mockResolvedValue({ count: 1 });
+
+      await expect(service.releaseWalletPaymentsInTx(prisma, "inv-1")).resolves.toEqual({
+        credits: [],
+        advances: 30,
+      });
+      expect(prisma.advancePayment.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: "ap-1",
+          OR: [{ reference: null }, { NOT: { reference: { endsWith: ":REVERSED" } } }],
+        },
+        data: { balance: { increment: 30 } },
+      });
+      expect(prisma.invoicePayment.delete).toHaveBeenCalledWith({ where: { id: "pay-adv" } });
     });
   });
 
