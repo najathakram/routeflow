@@ -84,40 +84,134 @@ export function loadWorkspaces(root) {
  * `workspaces` = changed ∪ transitive dependents ∪ the always-run pricing tripwire.
  */
 export function computeScope(changedFiles, workspaces) {
+  const direct = directSelection(changedFiles, workspaces);
+  if (direct.mode === "full") return direct;
+  const selected = withDependents(new Set([...direct.changed, ...direct.pulled]), workspaces);
+  return finishScope(direct.changed, selected, workspaces);
+}
+
+/**
+ * Pure. The part of the scope no package graph can know: a FULL pattern (root config, manifests, lockfile, CI,
+ * hooks, the ledger) means { mode: "full", reason }; otherwise the workspaces the diff changes directly
+ * (`changed`) and the ones a root script / hook change pulls in (`pulled`, PULLS_IN).
+ */
+export function directSelection(changedFiles, workspaces) {
   const files = changedFiles.map((f) => f.replace(/\\/g, "/")).filter(Boolean);
   const fullHit = files.find((f) => FULL_PATTERNS.some((re) => re.test(f)));
   if (fullHit) return { mode: "full", reason: `${fullHit} feeds every workspace` };
-
   const changed = new Set();
   for (const f of files) {
     const ws = workspaces.find((w) => f === w.dir || f.startsWith(`${w.dir}/`));
     if (ws) changed.add(ws.name);
   }
-
-  const selected = new Set(changed);
+  const pulled = new Set();
   for (const f of files) {
     for (const { re, workspace } of PULLS_IN) {
-      if (re.test(f) && workspaces.some((w) => w.name === workspace)) selected.add(workspace);
+      if (re.test(f) && workspaces.some((w) => w.name === workspace)) pulled.add(workspace);
     }
   }
+  return { mode: "scoped", changed: [...changed].sort(), pulled: [...pulled].sort() };
+}
+
+/** Pure. `selected` plus every workspace that depends on one of them, transitively (the hand-kept graph walk). */
+export function withDependents(selected, workspaces) {
+  const out = new Set(selected);
   let grew = true;
   while (grew) {
     grew = false;
     for (const w of workspaces) {
-      if (!selected.has(w.name) && w.deps.some((d) => selected.has(d))) {
-        selected.add(w.name);
+      if (!out.has(w.name) && w.deps.some((d) => out.has(d))) {
+        out.add(w.name);
         grew = true;
       }
     }
   }
-  const pricing = workspaces.find((w) => w.name === "@routeflow/pricing");
-  if (pricing) selected.add(pricing.name);
+  return out;
+}
 
+function finishScope(changed, selected, workspaces, extra = {}) {
+  const pricing = workspaces.find((w) => w.name === "@routeflow/pricing");
+  if (pricing) selected.add(pricing.name); // the always-run tripwire
   return {
     mode: "scoped",
     changed: [...changed].sort(),
     workspaces: [...selected].sort(),
+    ...extra,
   };
+}
+
+// ---- Affected-only push check: Turbo's own affected filter is the scope (R2-B, owner box 2026-11-29) ----------
+//
+// The replay (scripts/verify-affected-replay.mjs) over the last 100 merged PRs found 0 packages that our hand-kept
+// graph left out against Turbo's filter, so the push check now takes the dependents from Turbo: `turbo ls --affected`
+// with TURBO_SCM_BASE = the merge-base with origin/master. Kept from our side, because no package graph knows them:
+// the FULL patterns (root config, manifests, lockfile, CI, hooks, the ledger run everything), PULLS_IN (a root script
+// or hook change runs api), the pricing tripwire and the stale-report widening. CI and FULL_VERIFY=1 stay full.
+// RF_OLD_SCOPE=1 brings back the hand-kept graph for two weeks (to 2026-12-14), then it is deleted. Fails wide: any
+// Turbo error, or a Turbo answer that leaves out a workspace the diff itself changes (an uncommitted file Turbo did
+// not see), keeps the old scope.
+
+export const OLD_SCOPE_ENV = "RF_OLD_SCOPE";
+export const usesOldScope = (env = process.env) => env[OLD_SCOPE_ENV] === "1";
+
+/** Pure. Turbo's argv for the affected package list (base/head travel in TURBO_SCM_BASE / TURBO_SCM_HEAD). */
+export const turboLsArgs = () => ["ls", "--affected", "--output=json"];
+
+/** Pure. Package names from `turbo ls --output=json` text; null when the text is not that document. */
+export function parseTurboLs(text) {
+  const s = String(text ?? "");
+  const i = s.indexOf("{");
+  if (i === -1) return null;
+  let doc;
+  try {
+    doc = JSON.parse(s.slice(i));
+  } catch {
+    return null;
+  }
+  const items = doc?.packages?.items;
+  if (!Array.isArray(items)) return null;
+  return [
+    ...new Set(items.map((p) => p?.name).filter((n) => typeof n === "string" && n !== "//")),
+  ].sort();
+}
+
+/**
+ * Turbo's affected packages between `base` and `head` (default: HEAD and the working tree), or null on any error.
+ * No shell (R-422: cmd.exe ate `^`); node runs node_modules/turbo/bin/turbo; every GIT_* variable is dropped
+ * (B420). `run(cmd, args, env)` returns stdout or null: the test seam.
+ */
+export function turboAffected(root, { base, head, run = runQuiet } = {}) {
+  if (!base) return null;
+  const entry = join(root, "node_modules", "turbo", "bin", "turbo");
+  if (run === runQuiet && !existsSync(entry)) return null;
+  const env = { ...cleanGitEnv(), TURBO_SCM_BASE: base, TURBO_TELEMETRY_DISABLED: "1" };
+  if (head) env.TURBO_SCM_HEAD = head;
+  else delete env.TURBO_SCM_HEAD;
+  return parseTurboLs(run(process.execPath, [entry, ...turboLsArgs()], env, root));
+}
+
+function runQuiet(cmd, args, env, cwd) {
+  const r = spawnSync(cmd, args, { cwd, env, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+  return r.error || r.status !== 0 ? null : r.stdout;
+}
+
+/**
+ * Pure. The switched-on scope: FULL patterns and PULLS_IN as before, the dependents from Turbo's `affected` list
+ * instead of the graph walk. A pulled-in workspace (Turbo cannot map a root script to it) keeps the walk for its own
+ * dependents. `affected` null, or missing a workspace the diff changes: the old scope, marked with why.
+ */
+export function scopeFromAffected(changedFiles, workspaces, affected) {
+  const direct = directSelection(changedFiles, workspaces);
+  if (direct.mode === "full") return direct;
+  const old = () => computeScope(changedFiles, workspaces);
+  if (!Array.isArray(affected)) return { ...old(), source: "old graph (turbo gave no answer)" };
+  const known = new Set(workspaces.map((w) => w.name));
+  const turbo = affected.filter((n) => known.has(n));
+  const unseen = direct.changed.filter((n) => !turbo.includes(n));
+  if (unseen.length)
+    return { ...old(), source: `old graph (turbo did not list ${unseen.join(", ")})` };
+  const selected = new Set([...turbo, ...withDependents(new Set(direct.pulled), workspaces)]);
+  return finishScope(direct.changed, selected, workspaces, { source: "turbo --affected" });
 }
 
 /** Short campaign-check workspace key ("api" | "web" | "mobile" | "pricing") for a package name. */
@@ -443,7 +537,7 @@ export function decideScope(root, env = process.env, probe = {}) {
   const files = "files" in probe ? probe.files : changedFilesSince(root);
   if (files === null) return { mode: "full", reason: "cannot diff against origin/master" };
   const workspaces = loadWorkspaces(root);
-  const scope = computeScope(files, workspaces);
+  const scope = chooseScope(root, env, probe, files, workspaces);
   // Only a scoped decision can use the answer (a full run already covers every workspace), so a
   // diff that tripped a FULL pattern never pays the spawn. `probe.stale` is the same kind of test
   // seam as branch/files: the workspaces whose campaign report is refused (see staleWorkspaces).
@@ -455,6 +549,29 @@ export function decideScope(root, env = process.env, probe = {}) {
   const stale = "stale" in probe ? probe.stale : staleWorkspaces(root, workspaces);
   return withStale(scope, stale);
 }
+
+/**
+ * Which graph supplies the dependents. RF_OLD_SCOPE=1: the hand-kept walk. `probe.affected` (test seam): that list
+ * as Turbo's answer. A probed file list without `affected`: the hand-kept walk, unchanged (Turbo reads git, not a
+ * list, so it cannot answer for invented files). Otherwise Turbo's affected filter against the merge-base, with one
+ * printed line naming the source.
+ */
+function chooseScope(root, env, probe, files, workspaces) {
+  if (usesOldScope(env))
+    return withSource(computeScope(files, workspaces), `old graph (${OLD_SCOPE_ENV}=1)`);
+  if ("affected" in probe) return scopeFromAffected(files, workspaces, probe.affected);
+  if ("files" in probe) return computeScope(files, workspaces);
+  const base = mergeBaseSha(root);
+  const scope = scopeFromAffected(files, workspaces, turboAffected(root, { base }));
+  if (scope.mode === "scoped")
+    console.log(
+      `SCOPE SOURCE: ${scope.source} (base ${base ? base.slice(0, 10) : "unknown"}); ` +
+        `${OLD_SCOPE_ENV}=1 uses the old graph until 2026-12-14.`,
+    );
+  return scope;
+}
+
+const withSource = (scope, source) => (scope.mode === "scoped" ? { ...scope, source } : scope);
 
 /**
  * Workspaces whose campaign report (.campaign/runs/<ws>.json) `campaign-check` would refuse —

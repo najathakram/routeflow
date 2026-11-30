@@ -4,10 +4,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  changeKind,
   replay,
   replayExitCode,
   scopeMisses,
   summarize,
+  switchedReplay,
   touchesWorkspace,
   turboArgs,
   turboCommand,
@@ -135,4 +137,56 @@ test("R-422: turbo runs with no shell: node + node_modules/turbo/bin/turbo, a .e
   });
   const src = readFileSync(new URL("./verify-affected-replay.mjs", import.meta.url), "utf8");
   assert.doesNotMatch(src, /shell\s*:\s*true/, "the replay must never spawn through a shell");
+});
+
+// ---- R2-B: the switched-on scope, replayed ---------------------------------------------------------------------
+
+const SW_WS = [
+  { name: "@routeflow/types", dir: "packages/types", deps: [] },
+  { name: "@routeflow/pricing", dir: "packages/pricing", deps: ["@routeflow/types"] },
+  { name: "@routeflow/api", dir: "apps/api", deps: ["@routeflow/types", "@routeflow/pricing"] },
+  { name: "@routeflow/web", dir: "apps/web", deps: ["@routeflow/pricing"] },
+];
+
+test("changeKind names root-config, packages, a single app, several apps, other", () => {
+  assert.equal(changeKind(["package.json"], true), "root-config");
+  assert.equal(changeKind(["packages/types/a.ts", "apps/web/b.ts"], false), "packages");
+  assert.equal(changeKind(["apps/web/a.ts", "docs/x.md"], false), "app:apps/web");
+  assert.equal(changeKind(["apps/web/a.ts", "apps/api/b.ts"], false), "apps");
+  assert.equal(changeKind(["tools/x.mjs"], false), "other");
+});
+
+test("switchedReplay: app-only runs that app, packages/* runs its dependents, root config runs everything", () => {
+  const diffs = {
+    web1: ["apps/web/src/a.tsx"],
+    types1: ["packages/types/x.ts"],
+    root1: ["turbo.json", "apps/web/a.ts"],
+    gone: null,
+  };
+  const turbo = {
+    web1: ["@routeflow/web"],
+    types1: ["@routeflow/types", "@routeflow/pricing", "@routeflow/api", "@routeflow/web"],
+    root1: ["@routeflow/web"],
+  };
+  const logs = [];
+  const { rows, summary } = switchedReplay({
+    shas: ["web1", "types1", "root1", "gone"],
+    workspaces: SW_WS,
+    diff: (s) => diffs[s],
+    affected: (s) => turbo[s] ?? null,
+    log: (m) => logs.push(m),
+  });
+  const by = Object.fromEntries(rows.filter((r) => !r.error).map((r) => [r.sha, r]));
+  assert.deepEqual(by.web1.now, ["@routeflow/pricing", "@routeflow/web"]);
+  assert.equal(by.web1.source, "turbo --affected");
+  assert.deepEqual(by.types1.now, [
+    "@routeflow/api",
+    "@routeflow/pricing",
+    "@routeflow/types",
+    "@routeflow/web",
+  ]);
+  assert.equal(by.root1.mode, "full");
+  assert.deepEqual(by.root1.now, ["ALL"]);
+  assert.deepEqual(summary, { checked: 3, errors: 1, full: 1, turbo: 2, fellBack: 0, narrower: 0 });
+  assert.match(logs.at(-1), /switched replay: 3 commits \(1 full, 2 scoped by turbo, 0 fell back/);
 });
