@@ -1,0 +1,646 @@
+// node --test .claude/hooks/fleet-hooks.spec.mjs
+// Items 2-9: each hook's run() driven with a temp home, an injected clock and (stale-checkout) a fake git. No network.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import * as ask from "./ask-record.mjs";
+import * as assign from "./assign-guard.mjs";
+import { HOUR, REPO_ROOT, readJsonl, verdict } from "./lib/rf.mjs";
+import * as orders from "./orders-expiry.mjs";
+import * as qc from "./question-count.mjs";
+import * as reprint from "./state-reprint.mjs";
+import * as stale from "./stale-checkout.mjs";
+import * as gate from "./start-gate.mjs";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const NOW = Date.parse("2026-11-30T00:00:00Z");
+const lead = { RF_LANE: "lead" };
+const mk = (over = {}) => {
+  const home = mkdtempSync(join(tmpdir(), "rf-home-"));
+  const root = mkdtempSync(join(tmpdir(), "rf-root-"));
+  mkdirSync(join(root, ".claude", "routines"), { recursive: true });
+  writeFileSync(join(root, ".claude", "routines", "modes.json"), JSON.stringify(over.modes ?? {}));
+  return { home, root, now: NOW, env: lead, cwd: root };
+};
+const jf = (dir, name, v) => writeFileSync(join(dir, name), JSON.stringify(v));
+const hookOut = (s) => JSON.parse(s).hookSpecificOutput;
+
+test("verdict: warn by default, deny in enforce, override passes and is logged, bad overrides ignored", () => {
+  const c = mk({ modes: { x: "enforce", w: "warn", o: "off" } });
+  const v = (id) => verdict({ id, what: "w", why: "y", home: c.home, now: NOW, root: c.root });
+  assert.match(hookOut(v("w")).additionalContext, /WARN-ONLY.*overrides\.json/s);
+  assert.equal(hookOut(v("x")).permissionDecision, "deny");
+  assert.equal(v("o"), "");
+  jf(c.home, "overrides.json", {
+    x: { reason: "r", created: NOW - 1000, expires: NOW + HOUR - 2000 },
+  });
+  assert.equal(v("x"), "");
+  assert.equal(readJsonl(join(c.home, "override-log.jsonl")).length, 1);
+  for (const bad of [
+    { reason: "r", created: NOW - 1000, expires: NOW + HOUR + 5000 }, // over one hour
+    { reason: " ", created: NOW - 1000, expires: NOW + 1000 }, // no reason
+    { reason: "r", created: NOW - 5000, expires: NOW - 1000 }, // expired
+  ]) {
+    jf(c.home, "overrides.json", { x: bad });
+    assert.equal(hookOut(v("x")).permissionDecision, "deny");
+  }
+});
+
+test("ask-record: records lead asks, skips scheduled, other sessions and non-lead; prints open asks at start", () => {
+  const c = mk();
+  const submit = (prompt, ctx = c) =>
+    ask.run({ hook_event_name: "UserPromptSubmit", prompt, session_id: "s1" }, ctx);
+  submit("can you build the backlog tonight?");
+  submit("IDLE SWEEP: check lanes?");
+  submit('<cross-session from="x">hi?</cross-session>');
+  for (const p of [
+    "<system-reminder>x?</system-reminder>",
+    '<cross-session-message from="s2">take bk-1?</cross-session-message>',
+    "<task-notification>done?</task-notification>",
+    "<agent-message>hi?</agent-message>",
+    "[SYSTEM NOTIFICATION - NOT USER INPUT]\nbuilder finished?",
+    "UserPromptSubmit hook additional context: x?",
+    "ok", // under 3 words, no question: not an ask
+    "yes please",
+  ])
+    submit(p);
+  submit("builder talk?", { ...c, env: { RF_LANE: "bk-1" } });
+  assert.equal(ask.openAsks(c.home).length, 1);
+  const out = hookOut(
+    ask.run({ hook_event_name: "SessionStart", source: "startup" }, { ...c, now: NOW + 3 * HOUR }),
+  );
+  assert.match(out.additionalContext, /OPEN OWNER ASKS \(1/);
+  assert.match(out.additionalContext, /3 h old/);
+  assert.equal(ask.run({ hook_event_name: "SessionStart", source: "compact" }, c), "");
+  const id = ask.openAsks(c.home)[0].id;
+  assert.match(id, /^a[0-9a-z]+[0-9a-f]{4}$/);
+  writeFileSync(
+    join(c.home, "asks.jsonl"),
+    readFileSync(join(c.home, "asks.jsonl"), "utf8") + JSON.stringify({ type: "close", id }) + "\n",
+  );
+  assert.equal(ask.openAsks(c.home).length, 0);
+});
+
+test("ask-record: a 3-word order counts as an ask; capitalised tag kept; ids unique; 72 h and 15-row print limits", () => {
+  const c = mk();
+  const submit = (prompt, now = NOW) =>
+    ask.run({ hook_event_name: "UserPromptSubmit", prompt, session_id: "s1" }, { ...c, now });
+  submit("merge it now");
+  submit("<Note> keep the footer links");
+  submit("go");
+  assert.deepEqual(
+    ask.openAsks(c.home).map((a) => a.text),
+    ["merge it now", "<Note> keep the footer links"],
+  );
+  submit("same millisecond one?");
+  submit("same millisecond two?");
+  const ids = ask.openAsks(c.home).map((a) => a.id);
+  assert.equal(new Set(ids).size, ids.length);
+  const d = mk();
+  for (let i = 0; i < 20; i++)
+    ask.run(
+      { hook_event_name: "UserPromptSubmit", prompt: `fresh ask number ${i}?` },
+      { ...d, now: NOW + i },
+    );
+  ask.run(
+    { hook_event_name: "UserPromptSubmit", prompt: "very old ask?" },
+    { ...d, now: NOW - 80 * HOUR },
+  );
+  const t = ask.renderOpen(d.home, NOW + HOUR);
+  assert.match(t, /OPEN OWNER ASKS \(20 under 72 h/);
+  assert.equal(t.split("\n").length - 1, 15);
+  assert.match(t, /fresh ask number 19\?/);
+  assert.doesNotMatch(t, /fresh ask number 4\?|very old ask/);
+  assert.equal(ask.openAsks(d.home).length, 21); // the file keeps everything
+});
+
+test("state-reprint: only on compact or resume; prints handoff state lines, asks, seats, question count", () => {
+  const c = mk();
+  const dir = join(c.root, ".claude", "handoffs");
+  mkdirSync(dir);
+  const longNow = `Now: ${"x".repeat(700)}`;
+  const longNext = `Next: ${"y".repeat(400)} merge 4600`;
+  writeFileSync(
+    join(dir, "2026-11-29-b.md"),
+    `# Card\nStatus: dropped first\nState: 3 PRs open\nnoise\n${longNext}\nBlocked: none\n${longNow}\n`,
+  );
+  writeFileSync(join(dir, "2026-11-30-next-lead-prompt.md"), "State: prompt\n");
+  // Older date in the name loses even with a newer mtime; same date: newer mtime wins.
+  const older = join(dir, "2026-11-28-z.md");
+  writeFileSync(older, "State: older card\n");
+  const sameDay = join(dir, "2026-11-29-a.md");
+  writeFileSync(sameDay, "State: same day, earlier\n");
+  utimesSync(sameDay, new Date(NOW - 10 * HOUR), new Date(NOW - 10 * HOUR));
+  jf(c.home, "seats.json", {
+    machine: "pc",
+    caps: { pc: 4 },
+    seats: [{ item: "bk-1" }, { item: "bk-2" }],
+  });
+  ask.run({ hook_event_name: "UserPromptSubmit", prompt: "ship it?" }, c);
+  writeFileSync(
+    join(c.home, "question-count.jsonl"),
+    [
+      { ts: new Date(NOW - HOUR).toISOString(), count: 2 },
+      { ts: new Date(NOW - 30 * HOUR).toISOString(), count: 9 },
+    ]
+      .map((r) => JSON.stringify(r))
+      .join("\n") + "\n",
+  );
+  assert.equal(reprint.run({ hook_event_name: "SessionStart", source: "startup" }, c), "");
+  const t = hookOut(
+    reprint.run({ hook_event_name: "SessionStart", source: "compact" }, c),
+  ).additionalContext;
+  assert.match(t, /HANDOFF CARD 2026-11-29-b\.md/);
+  assert.match(t, /State: 3 PRs open/);
+  assert.ok(t.includes(longNext), "a middle state line keeps up to 600 characters");
+  assert.match(t, /Blocked: none/);
+  assert.ok(t.includes(longNow.slice(0, 600)), "the last state line keeps 600 characters");
+  assert.ok(!t.includes(longNow.slice(0, 601)), "and no more");
+  assert.doesNotMatch(t, /dropped first|noise|State: prompt|older card|same day/);
+  assert.match(t, /OPEN OWNER ASKS \(1/);
+  assert.match(t, /SEATS: 2 of 4 builders on pc\./);
+  assert.doesNotMatch(t, /recount/);
+  assert.match(t, /last 24 h: 2 in 1 closing messages/);
+  const stale = join(c.home, "seats.json");
+  utimesSync(stale, new Date(Date.now() - 5 * HOUR), new Date(Date.now() - 5 * HOUR));
+  const t2 = hookOut(
+    reprint.run({ hook_event_name: "SessionStart", source: "resume" }, { ...c, now: Date.now() }),
+  ).additionalContext;
+  assert.match(t2, /seats\.json is 5 h old: recount before trusting/);
+});
+
+test("stale-checkout: loud line with the safe command past the threshold; silent below and on git error", () => {
+  const c = mk();
+  const out = hookOut(
+    stale.run({ hook_event_name: "SessionStart" }, c, () => "495\n"),
+  ).additionalContext;
+  assert.match(out, /495 commits behind/);
+  assert.match(out, /git show origin\/master:<path>/);
+  assert.equal(
+    stale.run({ hook_event_name: "SessionStart" }, c, () => "5\n"),
+    "",
+  );
+  const boom = () => {
+    throw new Error("no git");
+  };
+  assert.equal(stale.run({ hook_event_name: "SessionStart" }, c, boom), "");
+});
+
+test("orders-expiry: prints expired and invalid, not live ones", () => {
+  const c = mk();
+  assert.equal(orders.run({ hook_event_name: "SessionStart" }, c), "");
+  jf(join(c.root, ".claude", "routines"), "orders.json", {
+    orders: [
+      { id: "o1", text: "no builds", expires: "2026-11-29T12:00:00Z" },
+      { id: "o2", text: "live", expires: "2026-12-05T00:00:00Z" },
+      { id: "o3", text: "no date" },
+    ],
+  });
+  const t = hookOut(orders.run({ hook_event_name: "SessionStart" }, c)).additionalContext;
+  assert.match(t, /o1: expired/);
+  assert.match(t, /o3: no valid expires/);
+  assert.doesNotMatch(t, /o2/);
+});
+
+test("question-count: counts prose questions outside code fences, logs a count only, never the text", () => {
+  const c = mk();
+  const text = "Fine.\nShould I merge?\n```\nwhat?\n```\nOk\n> quoted?\nWhich one (A or B)?";
+  assert.equal(qc.countQuestions(text), 2);
+  qc.run({ session_id: "s", last_assistant_message: "Do you want X?\nDone." }, c);
+  qc.run({ session_id: "s" }, c); // no text visible: nothing written
+  const rows = readJsonl(join(c.home, "question-count.jsonl"));
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].count, 1);
+  assert.equal(JSON.stringify(rows).includes("Do you want"), false);
+  const tp = join(c.home, "t.jsonl");
+  const row = { type: "assistant", message: { content: [{ type: "text", text: "A?\nB?" }] } };
+  writeFileSync(tp, JSON.stringify(row) + "\n");
+  assert.equal(qc.lastAssistantText({ transcript_path: tp }), "A?\nB?");
+});
+
+test("assign-guard: warns on the same item to a different session within 2 hours only", () => {
+  const c = mk();
+  const send = (to, message, now = NOW) =>
+    assign.run({ tool_name: "SendMessage", tool_input: { to, message } }, { ...c, now });
+  assert.equal(send("sess-a", "Brief follows.\nTAKE: bk-12 and W-1437"), "");
+  assert.equal(send("sess-a", "ASSIGN: bk-12"), "");
+  assert.match(
+    hookOut(send("sess-b", "assign: bk-12\nstart now", NOW + HOUR)).additionalContext,
+    /bk-12 -> sess-a/,
+  );
+  // Loose wording is not an assignment: no warning and nothing recorded.
+  const before = readJsonl(join(c.home, "assignments.jsonl")).length;
+  assert.equal(send("sess-c", "FYI the bk-12 build went green", NOW + HOUR), "");
+  assert.equal(send("sess-c", "take bk-12 and work on it", NOW + HOUR), "");
+  assert.equal(send("sess-r", "role: reviewer\nReview the bk-12 PR, item bk-12", NOW + HOUR), "");
+  assert.equal(readJsonl(join(c.home, "assignments.jsonl")).length, before);
+  assert.equal(send("sess-d", "TAKE: W1437", NOW + 3 * HOUR), "");
+  assert.deepEqual(assign.assignedItems("x bk-1\n  take: bk-2, B1520\nASSIGNED: bk-3"), [
+    "bk-2",
+    "b-1520",
+  ]);
+  assert.deepEqual(assign.itemsIn("bk-12-14, W1437, SA-1332, B-1520"), [
+    "bk-12-14",
+    "w-1437",
+    "sa-1332",
+    "b-1520",
+  ]);
+});
+
+test("assign-guard enforce: a denied send is not recorded as an assignment", () => {
+  const c = mk({ modes: { "assign-guard": "enforce" } });
+  const send = (to, message) =>
+    assign.run({ tool_name: "SendMessage", tool_input: { to, message } }, c);
+  assert.equal(send("sess-a", "TAKE: bk-7"), "");
+  assert.equal(hookOut(send("sess-b", "ASSIGN: bk-7")).permissionDecision, "deny");
+  const rows = readJsonl(join(c.home, "assignments.jsonl"));
+  assert.deepEqual(
+    rows.map((r) => r.to),
+    ["sess-a"],
+  );
+});
+
+test("orders-expiry: machine-local orders in the home folder are read too; junk rows ignored", () => {
+  const c = mk();
+  jf(c.home, "orders.json", {
+    orders: [{ id: "mem", text: "ceiling", expires: "2026-11-29T00:00:00Z" }, null, 7],
+  });
+  assert.match(
+    hookOut(orders.run({ hook_event_name: "SessionStart" }, c)).additionalContext,
+    /mem: expired/,
+  );
+  jf(c.home, "orders.json", { orders: "nope" });
+  assert.equal(orders.run({ hook_event_name: "SessionStart" }, c), "");
+});
+
+test("question-count: a transcript tail whose first row is cut still finds the last assistant text", () => {
+  const c = mk();
+  const tp = join(c.home, "big.jsonl");
+  const filler = JSON.stringify({ type: "user", message: { content: "x".repeat(1000) } }) + "\n";
+  const last = { type: "assistant", message: { content: [{ type: "text", text: "Merge now?" }] } };
+  writeFileSync(tp, filler.repeat(400) + JSON.stringify(last) + "\n");
+  assert.equal(qc.lastAssistantText({ transcript_path: tp }), "Merge now?");
+  assert.equal(qc.lastAssistantText({ transcript_path: join(c.home, "missing.jsonl") }), null);
+});
+
+test("every new hook exits 0 on garbage stdin, prints nothing and at most one stderr line", () => {
+  const names = [
+    "ask-record",
+    "state-reprint",
+    "stale-checkout",
+    "orders-expiry",
+    "start-gate",
+    "question-count",
+    "assign-guard",
+  ];
+  for (const f of names)
+    for (const input of [
+      "{not json",
+      "",
+      "null",
+      "[]",
+      '{"hook_event_name":42,"tool_input":"x"}',
+    ]) {
+      const env = { ...process.env, RF_LOCAL_HOME: mkdtempSync(join(tmpdir(), "rf-g-")) };
+      const r = spawnSync(process.execPath, [join(HERE, `${f}.mjs`)], {
+        input,
+        encoding: "utf8",
+        cwd: REPO_ROOT,
+        env,
+      });
+      assert.equal(r.status, 0, `${f} <- ${input}`);
+      assert.ok(r.stderr.trim().split("\n").length <= 1, `${f} <- ${input}`);
+      assert.equal(r.stdout, "", `${f} <- ${input}`);
+    }
+});
+
+test("lib: BOM on stdin and in a lead-written JSON file is ignored; a relative script path still runs the hook", () => {
+  const home = mkdtempSync(join(tmpdir(), "rf-bom-"));
+  writeFileSync(
+    join(home, "orders.json"),
+    "\uFEFF" + JSON.stringify({ orders: [{ id: "b1", expires: "2020-01-01T00:00:00Z" }] }),
+  );
+  const r = spawnSync(process.execPath, [".claude/hooks/orders-expiry.mjs"], {
+    input: "\uFEFF" + JSON.stringify({ hook_event_name: "SessionStart" }),
+    encoding: "utf8",
+    cwd: REPO_ROOT,
+    env: { ...process.env, RF_LOCAL_HOME: home },
+  });
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /b1: expired/);
+  assert.equal(r.stderr, "");
+});
+
+test("lib: readJsonl reads only the tail and skips the row the cut lands in", () => {
+  const home = mkdtempSync(join(tmpdir(), "rf-tail-"));
+  const f = join(home, "big.jsonl");
+  writeFileSync(
+    f,
+    JSON.stringify({ n: 0, pad: "y".repeat(300 * 1024) }) + "\n" + JSON.stringify({ n: 1 }) + "\n",
+  );
+  assert.deepEqual(readJsonl(f), [{ n: 1 }]);
+});
+
+// ---- start-gate: role only from an explicit line in the first 3 non-empty lines, else subagent_type; nothing else.
+const fullSeats = (home, extra = {}) =>
+  jf(home, "seats.json", {
+    machine: "pc",
+    caps: { pc: 4, laptop: 2 },
+    seats: [1, 2, 3, 4].map((i) => ({ item: `bk-${i}`, machine: "pc" })),
+    ...extra,
+  });
+const agent = (tool_input) => ({ tool_name: "Agent", tool_input });
+const session = (tool_input) => ({ tool_name: "mcp__ccd_session__start_session", tool_input });
+
+test("start-gate: seat cap and ranked id; warn default, deny in enforce; missing files never refuse", () => {
+  const c = mk({ modes: { "start-gate": "enforce" } });
+  const start = session({ name: "x", prompt: "role: builder\ndo bk-12 now" });
+  assert.match(hookOut(gate.run(start, c)).additionalContext, /no seats\.json.*no ranked\.json/);
+  fullSeats(c.home);
+  jf(c.home, "ranked.json", { items: ["bk-12", { id: "W-1437" }] });
+  const full = hookOut(gate.run(start, c));
+  assert.equal(full.permissionDecision, "deny");
+  assert.match(full.permissionDecisionReason, /4 builders already hold seats on pc, cap is 4/);
+  jf(c.home, "seats.json", { machine: "pc", caps: { pc: 4 }, seats: [{ item: "bk-1" }] });
+  assert.equal(gate.run(start, c), "");
+  const noId = gate.run(session({ prompt: "role: builder\ndo bk-120 now" }), c);
+  assert.match(hookOut(noId).permissionDecisionReason, /no item id from the ranked list/);
+  const warn = gate.run(session({ prompt: "role: builder\ndo something" }), {
+    ...c,
+    root: mk().root,
+  });
+  assert.match(hookOut(warn).additionalContext, /WARN-ONLY/);
+  assert.equal(gate.run(start, { ...c, env: { RF_LANE: "bk-1" } }), "");
+  jf(c.home, "seats.json", { machine: "pc", caps: { pc: 1 }, seats: "junk" });
+  assert.equal(gate.run(start, c), "", "a non-array seats list counts as empty");
+});
+
+test("start-gate: a role line on line 1 or 3 counts, on line 4 it does not", () => {
+  const c = mk({ modes: { "start-gate": "enforce" } });
+  fullSeats(c.home);
+  jf(c.home, "ranked.json", { items: ["bk-09"] });
+  const l1 = gate.run(
+    agent({ subagent_type: "general-purpose", prompt: "Role: Builder\nfix bk-09" }),
+    c,
+  );
+  assert.equal(hookOut(l1).permissionDecision, "deny");
+  const l3 = gate.run(agent({ prompt: "Brief\n\n  bk-09 totals\n  role: builder  \nmore" }), c);
+  assert.equal(hookOut(l3).permissionDecision, "deny");
+  const l4 = hookOut(gate.run(agent({ prompt: "a\nb\nc bk-09\nrole: builder" }), c));
+  assert.equal(l4.permissionDecision, undefined);
+  assert.match(
+    l4.additionalContext,
+    /names bk-09 but has no `role: builder` \/ `role: reviewer` line: not counted/,
+  );
+  assert.equal(gate.classify(agent({ prompt: "role: builder please" })), "none", "whole line only");
+});
+
+test("start-gate: a reviewer brief quoting the builder brief is not counted and not denied at 4/4", () => {
+  const c = mk({ modes: { "start-gate": "enforce" } });
+  fullSeats(c.home);
+  jf(c.home, "ranked.json", { items: ["bk-09"] });
+  const brief =
+    "role: reviewer\nReview PR for bk-09.\nThe builder brief was:\n> x\nrole: builder\nbuild bk-09";
+  assert.equal(gate.run(agent({ subagent_type: "general-purpose", prompt: brief }), c), "");
+  assert.equal(gate.run(session({ name: "bk-09", prompt: brief }), c), "");
+});
+
+test("start-gate: subagent_type decides only when there is no role line", () => {
+  const c = mk({ modes: { "start-gate": "enforce" } });
+  fullSeats(c.home);
+  jf(c.home, "ranked.json", { items: ["bk-09"] });
+  assert.equal(
+    hookOut(gate.run(agent({ subagent_type: "builder", prompt: "bk-09" }), c)).permissionDecision,
+    "deny",
+  );
+  assert.equal(
+    hookOut(
+      gate.run({ tool_name: "Task", tool_input: { subagent_type: "builder", prompt: "bk-09" } }, c),
+    ).permissionDecision,
+    "deny",
+  );
+  assert.equal(
+    gate.run(agent({ subagent_type: "feature-reviewer", prompt: "review bk-09" }), c),
+    "",
+  );
+  assert.equal(gate.run(agent({ subagent_type: "qa-engineer", prompt: "verify bk-09" }), c), "");
+  assert.equal(
+    gate.run(agent({ subagent_type: "builder", prompt: "role: reviewer\nbk-09" }), c),
+    "",
+    "role line wins",
+  );
+});
+
+test("start-gate: no role line and a ranked item gives the note, never a count or deny, in any mode", () => {
+  for (const mode of ["warn", "enforce"]) {
+    const c = mk({ modes: { "start-gate": mode } });
+    fullSeats(c.home);
+    jf(c.home, "ranked.json", { items: ["bk-09"] });
+    for (const p of [
+      agent({
+        subagent_type: "general-purpose",
+        description: "Revert the bk-09 change",
+        prompt: "go",
+      }),
+      session({ name: "bk-09", prompt: "build it" }),
+      session({ name: "lt-build-2", title: "R-424 review", prompt: "bk-09" }),
+    ]) {
+      const out = hookOut(gate.run(p, c));
+      assert.equal(out.permissionDecision, undefined, `${mode} ${JSON.stringify(p)}`);
+      assert.match(out.additionalContext, /^start-gate: names bk-09 but has no/);
+    }
+    assert.equal(gate.run(agent({ prompt: "look at the board" }), c), "");
+    assert.equal(gate.run(session({ proposal_id: "p1" }), c), "");
+  }
+});
+
+test("start-gate: an old seats.json says so", () => {
+  const c = mk();
+  jf(c.home, "seats.json", { machine: "pc", caps: { pc: 4 }, seats: [] });
+  jf(c.home, "ranked.json", { items: ["bk-12"] });
+  utimesSync(join(c.home, "seats.json"), new Date(NOW - 3 * HOUR), new Date(NOW - 3 * HOUR));
+  const out = gate.run(agent({ subagent_type: "builder", prompt: "bk-12" }), c);
+  assert.match(hookOut(out).additionalContext, /seats\.json is 3 h old: recount before trusting/);
+});
+
+// ---- start-gate: a builder on a risky ranked item (money, db, tenancy, signin) needs a panel decision record.
+const panelSeats = (home) => jf(home, "seats.json", { machine: "pc", caps: { pc: 4 }, seats: [] });
+
+test("start-gate: risky item without a decision record is refused in enforce, warned in warn", () => {
+  for (const risk of ["money", "db", "tenancy", "signin", "Database", "sign-in"]) {
+    const c = mk({ modes: { "start-gate": "enforce" } });
+    panelSeats(c.home);
+    jf(c.home, "ranked.json", { items: [{ id: "bk-12", risk }] });
+    const out = hookOut(gate.run(session({ prompt: "role: builder\nbuild bk-12" }), c));
+    assert.equal(out.permissionDecision, "deny", risk);
+    assert.match(
+      out.permissionDecisionReason,
+      /bk-12 has risk class \S+ and no architect-panel decision record: run \/architect-panel bk-12/,
+    );
+    assert.match(out.permissionDecisionReason, /risky items build only from a panel decision/);
+  }
+  const w = mk();
+  panelSeats(w.home);
+  jf(w.home, "ranked.json", { items: [{ id: "bk-12", risk: "money", decision: "" }] });
+  const warn = hookOut(gate.run(agent({ subagent_type: "builder", prompt: "bk-12" }), w));
+  assert.equal(warn.permissionDecision, undefined);
+  assert.match(warn.additionalContext, /^WARN-ONLY.*run \/architect-panel bk-12/s);
+});
+
+test("start-gate: a decision path to an existing file clears it; a missing file does not", () => {
+  const c = mk({ modes: { "start-gate": "enforce" } });
+  panelSeats(c.home);
+  const abs = join(c.home, "panel", "decision.md");
+  mkdirSync(dirname(abs), { recursive: true });
+  writeFileSync(abs, "# decision");
+  const start = session({ prompt: "role: builder\nbuild bk-12" });
+  jf(c.home, "ranked.json", { items: [{ id: "bk-12", risk: "money", decision: abs }] });
+  assert.equal(gate.run(start, c), "", "absolute path that exists");
+  jf(c.home, "ranked.json", {
+    items: [{ id: "bk-12", risk: "db", decision: "panel/decision.md" }],
+  });
+  assert.equal(gate.run(start, c), "", "path relative to home that exists");
+  jf(c.home, "ranked.json", { items: [{ id: "bk-12", risk: "db", decision: "panel/nope.md" }] });
+  const gone = hookOut(gate.run(start, c));
+  assert.equal(gone.permissionDecision, "deny");
+  assert.match(
+    gone.permissionDecisionReason,
+    /bk-12 decision record panel\/nope\.md not found: run \/architect-panel bk-12/,
+  );
+});
+
+test("start-gate: no risk class, other risk words, reviewers, role-less and non-lead starts are never panel-refused", () => {
+  const c = mk({ modes: { "start-gate": "enforce" } });
+  panelSeats(c.home);
+  jf(c.home, "ranked.json", {
+    items: ["bk-1", { id: "bk-2" }, { id: "bk-3", risk: "ui" }, { id: "bk-4", risk: "money" }],
+  });
+  for (const id of ["bk-1", "bk-2"])
+    assert.equal(gate.run(session({ prompt: `role: builder\nbuild ${id}` }), c), "", id);
+  const ui = hookOut(gate.run(session({ prompt: "role: builder\nbuild bk-3" }), c));
+  assert.equal(ui.permissionDecision, undefined, "an unknown risk word is a note, never a deny");
+  assert.match(ui.additionalContext, /^start-gate: bk-3 risk "ui" is not a panel class/);
+  assert.equal(gate.run(session({ prompt: "role: reviewer\nreview bk-4" }), c), "");
+  const roleless = hookOut(gate.run(session({ name: "bk-4", prompt: "build it" }), c));
+  assert.equal(roleless.permissionDecision, undefined);
+  assert.match(roleless.additionalContext, /^start-gate: names bk-4 but has no/);
+  const builder4 = session({ prompt: "role: builder\nbuild bk-4" });
+  assert.equal(gate.run(builder4, { ...c, env: { RF_LANE: "bk-1" } }), "", "non-lead");
+});
+
+test("start-gate: seat cap and missing panel record are both named in one refusal", () => {
+  const c = mk({ modes: { "start-gate": "enforce" } });
+  fullSeats(c.home);
+  jf(c.home, "ranked.json", { items: [{ id: "bk-12", risk: "tenancy" }] });
+  const out = hookOut(gate.run(session({ prompt: "role: builder\nbuild bk-12" }), c));
+  assert.match(out.permissionDecisionReason, /cap is 4; bk-12 has risk class tenancy/);
+});
+
+test("start-gate: every ranked id the brief names is panel-checked, not only the first", () => {
+  for (const [items, brief] of [
+    [["bk-1", { id: "bk-9", risk: "money" }], "build bk-9 (after bk-1 lands)"],
+    [[{ id: "bk-9", risk: "money" }, "bk-1"], "build bk-1; do not touch bk-9"],
+  ]) {
+    for (const mode of ["warn", "enforce"]) {
+      const c = mk({ modes: { "start-gate": mode } });
+      panelSeats(c.home);
+      jf(c.home, "ranked.json", { items });
+      const out = hookOut(gate.run(session({ prompt: `role: builder\n${brief}` }), c));
+      const text = mode === "enforce" ? out.permissionDecisionReason : out.additionalContext;
+      if (mode === "enforce") assert.equal(out.permissionDecision, "deny", brief);
+      else assert.equal(out.permissionDecision, undefined, brief);
+      assert.match(text, /bk-9 has risk class money .*run \/architect-panel bk-9/, brief);
+    }
+  }
+  const c = mk({ modes: { "start-gate": "enforce" } });
+  panelSeats(c.home);
+  jf(c.home, "ranked.json", {
+    items: [
+      { id: "bk-8", risk: "db" },
+      { id: "bk-9", risk: "money" },
+    ],
+  });
+  const both = hookOut(gate.run(session({ prompt: "role: builder\nbk-8 then bk-9" }), c));
+  assert.match(both.permissionDecisionReason, /run \/architect-panel bk-8; bk-9 has risk/);
+});
+
+test("start-gate: risk aliases map to the four classes, arrays count, unknown words get a note", () => {
+  const cases = {
+    signin: ["auth", "login", "sign in", "sign-in", "Sign In", "signin", "sign_in", " sign  in "],
+    money: ["billing", "payment", "invoice", "ledger", "money"],
+    db: ["migration", "schema", "prisma", "database", "db"],
+    tenancy: ["tenant", "multi-tenant", "tenancy"],
+  };
+  for (const [cls, words] of Object.entries(cases))
+    for (const risk of [...words, ...words.map((w) => [w])]) {
+      assert.equal(gate.riskOf(risk).risk, cls, JSON.stringify(risk));
+      const c = mk({ modes: { "start-gate": "enforce" } });
+      panelSeats(c.home);
+      jf(c.home, "ranked.json", { items: [{ id: "bk-12", risk }] });
+      const out = hookOut(gate.run(session({ prompt: "role: builder\nbuild bk-12" }), c));
+      assert.equal(out.permissionDecision, "deny", JSON.stringify(risk));
+      assert.match(out.permissionDecisionReason, new RegExp(`bk-12 has risk class ${cls} `));
+    }
+  assert.equal(gate.riskOf(["ui", "payment"]).risk, "money", "any risky element counts");
+  const c = mk({ modes: { "start-gate": "enforce" } });
+  panelSeats(c.home);
+  jf(c.home, "ranked.json", {
+    items: [
+      { id: "bk-12", risk: "perf" },
+      { id: "bk-13", risk: [] },
+    ],
+  });
+  const odd = hookOut(gate.run(session({ prompt: "role: builder\nbuild bk-12" }), c));
+  assert.equal(odd.permissionDecision, undefined);
+  assert.match(odd.additionalContext, /bk-12 risk "perf" is not a panel class/);
+  assert.equal(gate.run(session({ prompt: "role: builder\nbuild bk-13" }), c), "", "empty array");
+});
+
+test("start-gate: the decision path must be a file; '.' and a directory are refused", () => {
+  const c = mk({ modes: { "start-gate": "enforce" } });
+  panelSeats(c.home);
+  mkdirSync(join(c.home, "panel"), { recursive: true });
+  const start = session({ prompt: "role: builder\nbuild bk-12" });
+  for (const decision of [".", "panel", join(c.home, "panel")]) {
+    jf(c.home, "ranked.json", { items: [{ id: "bk-12", risk: "money", decision }] });
+    const out = hookOut(gate.run(start, c));
+    assert.equal(out.permissionDecision, "deny", decision);
+    assert.match(out.permissionDecisionReason, /not found: run \/architect-panel bk-12/);
+  }
+});
+
+test("start-gate: machine from host/target, local/this, hosts map, caps key; unknown gets a note", () => {
+  const c = mk({ modes: { "start-gate": "enforce" } });
+  jf(c.home, "seats.json", {
+    machine: "pc",
+    caps: { pc: 1, laptop: 1 },
+    hosts: { "win-laptop": "laptop" },
+    seats: [{ item: "bk-1" }, { item: "bk-2", machine: "laptop" }],
+  });
+  jf(c.home, "ranked.json", { items: ["bk-12"] });
+  const at = (extra) => gate.run(agent({ subagent_type: "builder", prompt: "bk-12", ...extra }), c);
+  for (const extra of [{}, { host: "local" }, { target: "this" }, { host: "pc" }])
+    assert.match(
+      hookOut(at(extra)).permissionDecisionReason,
+      /seats on pc, cap is 1/,
+      JSON.stringify(extra),
+    );
+  assert.match(
+    hookOut(at({ host: "win-laptop" })).permissionDecisionReason,
+    /seats on laptop, cap is 1/,
+  );
+  assert.match(
+    hookOut(at({ target: "laptop" })).permissionDecisionReason,
+    /seats on laptop, cap is 1/,
+  );
+  const unknown = hookOut(at({ host: "mac-mini" }));
+  assert.equal(unknown.permissionDecision, undefined);
+  assert.match(
+    unknown.additionalContext,
+    /unknown machine mac-mini: not counted, add it to seats\.json hosts/,
+  );
+});

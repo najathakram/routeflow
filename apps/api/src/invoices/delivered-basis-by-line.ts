@@ -127,6 +127,18 @@ export function basisFromRows(
   return { hasMutations: qualifying.length > 0, byLineId };
 }
 
+/**
+ * B1458 (W-1447, SA-1531 M-3): the pieces of a line that were never billed, `qty - billable`, never below 0. A line with no
+ * evidence row of its own bills in full (billable = qty), so it has none. The returns receive freezes a truck return's share
+ * of it on `ReturnItem.neverBilledQty`.
+ */
+export function neverBilledQtyFromBasis(
+  li: { id: string; qty: unknown },
+  basis: DeliveredBasis,
+): number {
+  return Math.max(0, Number(li.qty ?? 0) - billableQtyFromBasis(li, basis));
+}
+
 export function billableQtyFromBasis(
   li: { id: string; qty: unknown },
   basis: DeliveredBasis,

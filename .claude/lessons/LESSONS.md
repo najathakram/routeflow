@@ -113,13 +113,6 @@
 - **Guard:** #4563 (merged 2026-11-26, `8e183d480a`) carries the odd-byte drop, the hook refusal on an unexpected exit code and the `sh -e` self-test; the crash was PC-only and a retry changed nothing.
 
 
-### L-395 · 2026-11-19 · tooling · a guard that matches file names read from `+++ b/` diff headers decodes git's C-quoting (or takes names from `-z` output), and withholds any name git quoted (#4363)
-
-- **Symptom:** the push guard printed, or failed to match, a path whose name held unusual bytes: git writes such a name in double quotes with octal escapes, and the `b/` prefix then sits inside the quotes.
-- **Root cause:** the header parser took the bytes after `+++ ` as the name, so a quoted name was matched, and echoed, in its escaped form.
-- **Lesson:** **Take names from NUL-separated output (`-z`) where git offers it; where only a header line exists, decode the quoting (octal bytes, backslash escapes, the prefix inside the quotes) before matching, and never print a name git quoted. A guard's output names shas and counts, not the text it matched.**
-- **Guard:** `scripts/leak-check.self-test.mjs` cases for quoted and variant file names in hook and range mode (red before the round-1 fix); `parseHeaderPath` in `scripts/leak-check.mjs`.
-
 ### L-388 · 2026-11-15 · tooling · `gh run list --json conclusion` is the empty string, not null, while a run is in progress; map it to a marker explicitly and key timers by run id plus attempt (#4324)
 
 - **Symptom:** a window's hang guard cancelled a healthy rerun of #4324: the lead's script read a tab-split row, the in-progress conclusion was `""`, and the field after it shifted.
@@ -203,6 +196,27 @@
 
 ## domain
 
+### L-424 · 2026-11-29 · domain · a marker an async-event handler writes is ended by every terminal exit of its session, in either event order; the provider does not order its events (#4604, SA-1340; #4590, W-1518)
+
+- **Symptom:** a settled plan pick that was refused unapplied could arrive before its own unpaid completion. The late completion wrote the link marker, the link stayed pending, and every later checkout was refused as still clearing and every price push skipped until staff acted. #4590 had already closed three other exits that left the same marker pending.
+- **Root cause:** the handler ended the session's marker on the exits someone had tested in the usual order (completion, then settle). A refused-pick exit did not pass `sessionMarker`, so with the events reversed nothing ended the link. Money failed safe; the business was stuck.
+- **Lesson:** **When a webhook handler writes a state marker, list every terminal outcome of the session (paid, refused, failed debit, expired, cancelled) and make each one end that session's marker through the one writer, whatever order the events arrive in. Test each terminal exit with its events in both orders, and keep the writer's own "only this session, only if nothing is linked" guard so an extra end is inert.**
+- **Guard:** the SA-1340 and W-1518 cases in `apps/api/src/billing/` specs (a refused settle before its unpaid completion is not pending; an orphan card-pick row never ends a new session's link); the fix-revert probe of dropping `sessionMarker` turns three red.
+
+### L-425 · 2026-11-29 · domain · a requirement stamped once at a lifecycle step goes stale when its inputs change later; derive it live through one function that the gate and every open read call (#4606, B149, B186)
+
+- **Symptom:** a stop's age/ID requirement was written onto the stop at dispatch. An order linked to the stop later, or a category flag switched mid-run, left the driver screen saying the stop was not regulated while the completion gate refused it.
+- **Root cause:** two readers answered one question: the dispatch-time stamp (read by every screen) and the live check at completion. Nothing recomputed the stamp when its inputs moved, so the screen and the gate disagreed.
+- **Lesson:** **A requirement whose inputs can change after a lifecycle step is derived live by one exported function, and the gate and every read of an open item call it; only a finished item keeps the value recorded when it finished. Delete the stamp-at-step writer rather than adding a second recompute. Prove it with a case that changes an input after the step and reads again.**
+- **Guard:** `stopRegulatedRequirements()` in `apps/api/src/common/regulated-delivery.ts`; `routes/run-projections.regulated-b149.spec.ts` (only that file reads the category flags to derive a requirement), `routes/routes.regulated-live-b149.spec.ts`, `common/regulated-live-stop.db.spec.ts` (REG-B186 R1, R2). Cf. [[L-368]] (one shared predicate).
+
+### L-426 · 2026-11-29 · domain · a loop that writes a value computed from a read taken before the loop double-posts a repeated key; resolve every entry to one row first, refuse a repeat, and write with increment (#4588, B1520)
+
+- **Symptom:** a purchase-order receive of `[{A, 8}, {A, 8}]` against 10 outstanding answered 200: stock went up 16 with two movements while the line's `qtyReceived` read 8, so 6 more could still be received. A line id plus the same line's product id did the same.
+- **Root cause:** each payload entry was checked against the PO lines read before the loop, so both entries passed the outstanding check, and the line write set `qtyReceived` to the stale read plus this entry, overwriting the first entry's write while the stock post ran twice.
+- **Lesson:** **Before any write, resolve every request entry to exactly one target row with a pure helper (an id wins; a non-unique fallback key is a 400), refuse a row named twice rather than summing it, and write counters as `{ increment }`, never as a value derived from an earlier read. Test the repeat by id, by mixed keys and in either order, and assert nothing was written.**
+- **Guard:** `apps/api/src/inventory/po-receive-resolve.ts` and its spec; `inventory.po-receive-repeat.spec.ts`, `b1520-po-receive-repeat.db.spec.ts` (REG-B1520). Cf. [[L-301]] (read the guard value under the lock).
+
 ### L-404 · 2026-11-24 · domain · the year in every document number is the tenant's calendar year through one helper, and a repo-truth scan fails a minting file that reads the server clock (#4475, W-1199)
 
 - **Symptom:** at 23:30 on 31 December in New York a UTC server minted 2027 for estimates, credit notes, returns, POs and bills while invoices said 2026.
@@ -230,13 +244,6 @@
 - **Root cause:** the first PR put the rule only in the web: the read sent a flag and the page confirmed. The write route never asked for proof that the person had seen it, so the confirm was advice. A "changed since sent" test that compared the stored fingerprint to one stage only also listed an invoice emailed as a draft and later sent final with the same lines.
 - **Lesson:** **When a screen confirms before a write has a side effect the person did not ask for, the route takes an explicit ack field and refuses without it (a coded 409 that names what would change), checked after the row lock and after the older refusals, with the exempt callers listed. The page sends the ack after the confirm and handles a 409 from a read that went stale by opening the same confirm with the server's numbers.**
 - **Guard:** `orders.service.sent-revert-ack.spec.ts`, `order-edit-revert-set.ack.spec.ts`, `invoice-changed-since-sent.spec.ts` and `SentInvoiceEditConfirm.n2.test.tsx` (#4396).
-
-### L-375 · 2026-11-12 · domain · a flag the middleware reads to route a browser is set by every path that starts a session, impersonation included (B1304)
-
-- **Symptom:** "Sign in as admin" from a browser that also held a buyer session bounced `/dashboard` to `/login`: the guard read the browser as buyer-only.
-- **Root cause:** `resolveOperatorPathGuard` trusts the `rf-op-auth` presence cookie, which a normal operator sign-in sets; `setImpersonation` stored the tokens but never set the cookie.
-- **Lesson:** **Every code path that makes a browser an operator (sign-in, impersonation, any future switch) calls the one helper that sets the presence cookie, and every exit path clears it unless the browser holds operator tokens of its own. Test it through the real guard with no mocks of the helpers.**
-- **Guard:** `lib/impersonation.presence.test.ts` (5 tests, real guard and helpers). Open: the automatic exits in `lib/api-client.ts` clear the tokens but not the cookie (see the register). Cf. [[L-369]].
 
 ### L-368 · 2026-11-05 · domain · a guard that asks "does a document stand on this order" counts every link that ties a document to it, through one shared predicate
 
@@ -353,14 +360,6 @@
 - **Root cause:** with `inertia` on, ScrollTrigger's snap takes its velocity from the scrubbed timeline catching up to the page, which keeps moving after the hand has stopped, so it snapped to a beat in the direction of that stale speed.
 - **Lesson:** **A snap on a scrubbed timeline sets `inertia: false` and lets `snapTo` settle on the nearest beat; a snap is proved with real wheel input and the snap switched on, because a test that sets `scrollTo` never feels the speed. A script writes the scroll position only after the person has stopped (a scroll-end wait), or it cancels their scroll.**
 - **Guard:** `apps/web/e2e/84-site-proof-wheel.spec.ts` T9 (real wheel input, snap on; seen red at the middle commit with inertia on); the comment beside `snap` in `public/site/graphics/rf-wheel-up.js`. Cf. [[L-381]], [[L-392]] (the same PR repaired another raw-control-byte pin).
-
-### L-382 · 2026-11-13 · web · a reveal reached at rest is recorded as played at once; one played-list serves every reveal path (B1324)
-
-- **Symptom:** on the marketing pages a section already on screen at load, an anchor arrival, or the return from print blanked its text and faded it back in, or replayed a timeline on the next scroll.
-- **Root cause:** each reveal path (per-element reveal, settle, timelines) kept its own memory of what had played, and a trigger reached inside a ScrollTrigger refresh recorded nothing. `once: true` was tried as the record and abandoned: it removes the trigger, which shifts the trigger list under later refreshes and changes the trigger count against a fresh load.
-- **Lesson:** **Keep ONE played-list for every reveal path. A trigger reached at rest (inside a refresh, from an anchor, on the print return) is pushed to it at once and leaves its content as it is; only a callback from a scroll update plays. Never use `once` as the record.**
-- **Guard:** `apps/web/e2e/85-site-proof-pages.spec.ts` T1 (same trigger count as a fresh load after print) and T2 (no heading waits for a scroll), and its replay cell, which asserts the at-rest precondition before it measures. Cf. [[L-377]].
-
 
 ### L-385 · 2026-11-15 · web · one exported predicate says whether a key starts a scan run; each screen decides only where the scan goes (#4320, B1310, B1314)
 

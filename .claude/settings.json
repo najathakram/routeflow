@@ -44,11 +44,24 @@
         "hooks": [
           { "type": "command", "command": "node .claude/hooks/ops-status.mjs", "timeout": 5 }
         ]
+      },
+      {
+        "hooks": [
+          { "type": "command", "command": "node .claude/hooks/stale-checkout.mjs", "timeout": 5 },
+          { "type": "command", "command": "node .claude/hooks/orders-expiry.mjs", "timeout": 5 },
+          { "type": "command", "command": "node .claude/hooks/ask-record.mjs", "timeout": 5 },
+          { "type": "command", "command": "node .claude/hooks/state-reprint.mjs", "timeout": 5 }
+        ]
       }
     ],
     "UserPromptSubmit": [
       {
         "hooks": [{ "type": "command", "command": "node .claude/hooks/ops-brief.mjs" }]
+      },
+      {
+        "hooks": [
+          { "type": "command", "command": "node .claude/hooks/ask-record.mjs", "timeout": 5 }
+        ]
       }
     ],
     "PreToolUse": [
@@ -56,6 +69,18 @@
         "matcher": "SendMessage|mcp__ccd_session_mgmt__send_message",
         "hooks": [
           { "type": "command", "command": "node .claude/hooks/fact-check.mjs", "timeout": 25 }
+        ]
+      },
+      {
+        "matcher": "SendMessage|mcp__ccd_session_mgmt__send_message",
+        "hooks": [
+          { "type": "command", "command": "node .claude/hooks/assign-guard.mjs", "timeout": 5 }
+        ]
+      },
+      {
+        "matcher": "Agent|Task|mcp__ccd_session__start_session",
+        "hooks": [
+          { "type": "command", "command": "node .claude/hooks/start-gate.mjs", "timeout": 5 }
         ]
       }
     ],
@@ -83,6 +108,11 @@
       {
         "hooks": [
           { "type": "command", "command": "node .claude/hooks/ops-status.mjs", "timeout": 5 }
+        ]
+      },
+      {
+        "hooks": [
+          { "type": "command", "command": "node .claude/hooks/question-count.mjs", "timeout": 5 }
         ]
       }
     ],
