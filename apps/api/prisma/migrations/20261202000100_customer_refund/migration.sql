@@ -13,14 +13,12 @@
 -- threshold is a policy-registry money value (PR3a), not a column.
 --
 -- Additive only: a new empty table and two new types. Nothing dropped, rewritten or back-filled.
--- LOCK PROFILE: two transactions.
---   1. Types, table, CHECKs added NOT VALID, indexes and FKs. The table is new, so the indexes build on no rows; each FK takes a
---      brief SHARE ROW EXCLUSIVE on its referenced table (no scan of an existing row: the new table is empty).
---   2. VALIDATE the six CHECKs (SHARE UPDATE EXCLUSIVE on the new, empty table only).
---   `SET LOCAL lock_timeout = '5s'` bounds every wait. A timeout in 1 rolls it back (recorded FAILED; recover with
---   `prisma migrate resolve --rolled-back 20261202000100_customer_refund` from apps/api, then re-run; NEVER `--applied`). A
---   timeout in 2 leaves 1 applied with the CHECKs already enforced on every new row; recover the same way after dropping the
---   objects of 1 (rollback below), then re-run.
+-- LOCK PROFILE: ONE transaction. Types, table, its six CHECKs, indexes and FKs. The table is new and empty, so the CHECKs and
+--   indexes check and build on no rows (no NOT VALID / VALIDATE pass is needed); each FK takes SHARE ROW EXCLUSIVE on its
+--   referenced table ("Tenant", "Customer", "Return", "AdvancePayment", "CreditNote", "Invoice", "Order"), held to COMMIT:
+--   writes to those tables wait for the few milliseconds the folder runs; reads are never blocked.
+--   `SET LOCAL lock_timeout = '5s'` bounds every wait. A timeout rolls the whole folder back (recorded FAILED; recover with
+--   `prisma migrate resolve --rolled-back 20261202000100_customer_refund` from apps/api, then re-run; NEVER `--applied`).
 -- DEPLOY ORDER (L-184): Sitting 3. Fresh backup, `prod-migrate.mjs`, `schema-drift.mjs` exit 0, THEN merge. No existing table
 -- gains a column, so the code running before the merge is unaffected; the merge still waits for the folder.
 -- Rollback (nothing references the objects yet):
@@ -74,24 +72,24 @@ CREATE TABLE "CustomerRefund" (
     CONSTRAINT "CustomerRefund_pkey" PRIMARY KEY ("id")
 );
 
--- AddCheck (NOT VALID; validated in transaction 2)
+-- AddCheck (the table is new and empty: nothing to validate)
 ALTER TABLE "CustomerRefund"
   ADD CONSTRAINT "CustomerRefund_amount_positive_chk"
-    CHECK ("amount" > 0 AND "amount" <> 'NaN'::numeric) NOT VALID,
+    CHECK ("amount" > 0 AND "amount" <> 'NaN'::numeric),
   ADD CONSTRAINT "CustomerRefund_threshold_not_nan_chk"
-    CHECK ("thresholdAtRequest" <> 'NaN'::numeric) NOT VALID,
+    CHECK ("thresholdAtRequest" <> 'NaN'::numeric),
   ADD CONSTRAINT "CustomerRefund_source_matches_kind_chk"
     CHECK (
       ("sourceKind" = 'RETURN' AND "returnId" IS NOT NULL AND "advancePaymentId" IS NULL AND "creditNoteId" IS NULL)
       OR ("sourceKind" = 'ADVANCE' AND "advancePaymentId" IS NOT NULL AND "returnId" IS NULL AND "creditNoteId" IS NULL)
       OR ("sourceKind" = 'CREDIT_NOTE' AND "creditNoteId" IS NOT NULL AND "returnId" IS NULL AND "advancePaymentId" IS NULL)
-    ) NOT VALID,
+    ),
   ADD CONSTRAINT "CustomerRefund_tender_not_credit_chk"
-    CHECK ("tender" IS NULL OR "tender" NOT IN ('CREDIT_NOTE', 'ADVANCE')) NOT VALID,
+    CHECK ("tender" IS NULL OR "tender" NOT IN ('CREDIT_NOTE', 'ADVANCE')),
   ADD CONSTRAINT "CustomerRefund_tender_known_chk"
-    CHECK ("tender" IS NOT NULL OR "sourceKind" = 'RETURN') NOT VALID,
+    CHECK ("tender" IS NOT NULL OR "sourceKind" = 'RETURN'),
   ADD CONSTRAINT "CustomerRefund_paid_has_date_chk"
-    CHECK ("status" <> 'PAID' OR "refundedAt" IS NOT NULL) NOT VALID;
+    CHECK ("status" <> 'PAID' OR "refundedAt" IS NOT NULL);
 
 -- CreateIndex
 CREATE UNIQUE INDEX "CustomerRefund_returnId_key" ON "CustomerRefund"("returnId");
@@ -143,18 +141,5 @@ ALTER TABLE "CustomerRefund" ADD CONSTRAINT "CustomerRefund_invoiceId_fkey" FORE
 
 -- AddForeignKey
 ALTER TABLE "CustomerRefund" ADD CONSTRAINT "CustomerRefund_orderId_fkey" FOREIGN KEY ("orderId") REFERENCES "Order"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
-
-COMMIT;
-
-BEGIN;
-SET LOCAL lock_timeout = '5s';
-
--- ValidateConstraint
-ALTER TABLE "CustomerRefund" VALIDATE CONSTRAINT "CustomerRefund_amount_positive_chk";
-ALTER TABLE "CustomerRefund" VALIDATE CONSTRAINT "CustomerRefund_threshold_not_nan_chk";
-ALTER TABLE "CustomerRefund" VALIDATE CONSTRAINT "CustomerRefund_source_matches_kind_chk";
-ALTER TABLE "CustomerRefund" VALIDATE CONSTRAINT "CustomerRefund_tender_not_credit_chk";
-ALTER TABLE "CustomerRefund" VALIDATE CONSTRAINT "CustomerRefund_tender_known_chk";
-ALTER TABLE "CustomerRefund" VALIDATE CONSTRAINT "CustomerRefund_paid_has_date_chk";
 
 COMMIT;

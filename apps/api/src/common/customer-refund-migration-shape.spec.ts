@@ -4,8 +4,8 @@ import { CustomerRefundSourceKind, CustomerRefundStatus } from "@prisma/client";
 
 /**
  * SA-1552 PR0 (one refund model), DB Sitting 3: two new enums and the new "CustomerRefund" table in one additive folder.
- * Transaction 1 creates the types, the table, its six CHECKs NOT VALID, the indexes and the FKs; transaction 2 validates the
- * CHECKs. No existing table or type is altered. Pins the SQL text.
+ * One transaction creates the types, the table, its six CHECKs (plain: the table is new and empty), the indexes and the FKs.
+ * No existing table or type is altered. Pins the SQL text.
  */
 const FOLDER = "20261202000100_customer_refund";
 const MIGRATIONS_DIR = join(__dirname, "..", "..", "prisma", "migrations");
@@ -15,7 +15,7 @@ const executable = sql
   .filter((line) => !line.trim().startsWith("--"))
   .join("\n");
 const squash = (s: string) => s.replace(/\s+/g, " ").trim();
-const [tx1, tx2] = executable.split(/^COMMIT;/m);
+const tx1 = executable;
 
 const CHECKS = [
   "CustomerRefund_amount_positive_chk",
@@ -33,11 +33,12 @@ describe("SA-1552 PR0 CustomerRefund migration folder", () => {
     expect(all.filter((n) => n.startsWith("20261202000100"))).toEqual([FOLDER]);
   });
 
-  it("is two bounded transactions: build, then validate", () => {
-    expect((executable.match(/^BEGIN;/gm) ?? []).length).toBe(2);
-    expect((executable.match(/^COMMIT;/gm) ?? []).length).toBe(2);
-    expect((executable.match(/SET LOCAL lock_timeout = '5s'/g) ?? []).length).toBe(2);
-    expect(tx2).not.toMatch(/CREATE|ADD CONSTRAINT|ALTER TYPE/);
+  it("is one bounded transaction (SA-582 wrap)", () => {
+    expect((executable.match(/^BEGIN;/gm) ?? []).length).toBe(1);
+    expect((executable.match(/^COMMIT;/gm) ?? []).length).toBe(1);
+    expect((executable.match(/SET LOCAL lock_timeout = '5s'/g) ?? []).length).toBe(1);
+    expect(executable.trim().startsWith("BEGIN;")).toBe(true);
+    expect(executable.trim().endsWith("COMMIT;")).toBe(true);
   });
 
   it("creates the two enums with exactly the ruled values", () => {
@@ -58,15 +59,12 @@ describe("SA-1552 PR0 CustomerRefund migration folder", () => {
     ]);
   });
 
-  it("adds each of the six CHECKs NOT VALID in transaction 1 and validates each in transaction 2", () => {
+  it("adds each of the six CHECKs, enforced from the first row (never NOT VALID)", () => {
     for (const name of CHECKS) {
-      expect(squash(tx1)).toMatch(
-        new RegExp(`ADD CONSTRAINT "${name}" CHECK \\(.*?\\) NOT VALID[,;]`),
-      );
-      expect(tx2).toContain(`VALIDATE CONSTRAINT "${name}";`);
+      expect(squash(tx1)).toMatch(new RegExp(`ADD CONSTRAINT "${name}" CHECK \\(.*?\\)[,;]`));
     }
     expect((tx1.match(/\bCHECK\b/g) ?? []).length).toBe(CHECKS.length);
-    expect((tx2.match(/VALIDATE CONSTRAINT/g) ?? []).length).toBe(CHECKS.length);
+    expect(executable).not.toMatch(/NOT VALID|VALIDATE CONSTRAINT/);
   });
 
   it("the CHECKs say what the ruling says", () => {
