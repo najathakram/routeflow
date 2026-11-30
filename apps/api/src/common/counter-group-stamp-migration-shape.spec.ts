@@ -28,10 +28,19 @@ const statements = () =>
     .filter((s) => s);
 
 describe("W-1496 T3a-2 migration folder (COUNTER stamp)", () => {
-  it("sorts after every other folder", () => {
+  it("sorts after folder 1 and the other 2026-12-01 folders, and owns its timestamp alone", () => {
     const all = readdirSync(MIGRATIONS_DIR).filter((n) => n !== "migration_lock.toml");
     expect(all).toContain(FOLDER);
-    for (const other of all.filter((n) => n !== FOLDER)) expect(FOLDER > other).toBe(true);
+    expect(all).toContain("20261201000100_staff_roles_surface_layouts");
+    // folder 1 (the enum add) must commit first; 000300/000400/000500 are reserved for other lanes and may not exist yet
+    for (const before of [
+      "20261201000100_staff_roles_surface_layouts",
+      "20261201000300",
+      "20261201000400",
+      "20261201000500",
+    ])
+      expect(FOLDER > before).toBe(true);
+    expect(all.filter((n) => n.startsWith("20261201000900"))).toEqual([FOLDER]);
   });
 
   it("is one bounded transaction holding exactly one UPDATE", () => {
@@ -86,5 +95,9 @@ describe("W-1496 T3a-2 migration folder (COUNTER stamp)", () => {
     expect(h).toContain(
       `array_remove("deniedPermissionGroups", 'COUNTER'::"OperatorPermissionGroup")`,
     );
+    // one rollback path: the folder stays recorded, the strip runs again once the old deploy serves
+    expect(h).toMatch(/STAYS recorded as applied/);
+    expect(h).toMatch(/ONCE MORE when the old\s*\n?--\s*deploy reaches SUCCESS/);
+    expect(h).not.toMatch(/nothing can write it/);
   });
 });

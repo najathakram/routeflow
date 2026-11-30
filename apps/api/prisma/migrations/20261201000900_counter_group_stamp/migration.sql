@@ -27,12 +27,20 @@
 -- Run this folder's rollback SQL (below) BEFORE any Railway rollback behind the deploy that carries COUNTER.
 --
 -- Rollback. REQUIRED before any Railway rollback behind the deploy that carries COUNTER (not optional cleanup):
+--   BEGIN;
+--   SET LOCAL lock_timeout = '5s';
 --   UPDATE "User" SET "deniedPermissionGroups" = array_remove("deniedPermissionGroups", 'COUNTER'::"OperatorPermissionGroup"),
 --          "permissionsVersion" = "permissionsVersion" + 1
 --    WHERE 'COUNTER'::"OperatorPermissionGroup" = ANY("deniedPermissionGroups");
--- This also strips any COUNTER deny written later; that is fine before T3b, because nothing can write it. After a rollback, once the
--- deploy that carries COUNTER is back, run this folder's UPDATE (below) by hand: the folder stays recorded as applied, so
--- `migrate deploy` will not run it again. It is safe to repeat.
+--   COMMIT;
+-- The folder STAYS recorded as applied in "_prisma_migrations" (do NOT delete its row): a deleted row lets a later `prod-migrate.mjs`
+-- re-apply this folder, possibly before the deploy that carries COUNTER is back, which recreates the P2023 fault. `prisma migrate
+-- resolve --rolled-back` is only for a FAILED apply (above), never for this.
+-- The rollback UPDATE also strips every COUNTER deny written after this folder ran. On this base nothing writes COUNTER; once T0/T0m
+-- land (SA-1550 point 5: until T3b, COUNTER is set from ORDERS), new code does, so run the rollback UPDATE ONCE MORE when the old
+-- deploy reaches SUCCESS, to strip the values the new code wrote in between (otherwise P2023 at login).
+-- When the deploy that carries COUNTER is back after a rollback, run this folder's forward UPDATE (below) by hand, in the same
+-- BEGIN / SET LOCAL lock_timeout / COMMIT wrapper: `migrate deploy` will not run a folder recorded as applied. It is safe to repeat.
 
 BEGIN;
 SET LOCAL lock_timeout = '5s';

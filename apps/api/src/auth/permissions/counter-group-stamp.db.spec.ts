@@ -69,11 +69,15 @@ describeDb("COUNTER stamp (20261201000900) — real Postgres (W-1496 T3a-2)", ()
     const without = await make("n", UserRole.OPERATOR, ["BAD_DEBT"]);
     const already = await make("a", UserRole.OPERATOR, ["ORDERS", "COUNTER"]);
     const driver = await make("d", UserRole.DRIVER, ["ORDERS"]);
+    const counterOnly = await make("c", UserRole.OPERATOR, ["COUNTER"]);
+    const dupOrders = await make("dd", UserRole.OPERATOR, ["ORDERS", "ORDERS"]);
     const before = {
       withOrders: await read(withOrders.id),
       without: await read(without.id),
       already: await read(already.id),
       driver: await read(driver.id),
+      counterOnly: await read(counterOnly.id),
+      dupOrders: await read(dupOrders.id),
     };
 
     await prisma.$executeRawUnsafe(STAMP_SQL);
@@ -95,13 +99,25 @@ describeDb("COUNTER stamp (20261201000900) — real Postgres (W-1496 T3a-2)", ()
     expect(d.deniedPermissionGroups).toEqual(["ORDERS", "COUNTER"]);
     expect(d.permissionsVersion).toBe(before.driver.permissionsVersion + 1);
 
-    // idempotent
+    // a COUNTER deny without ORDERS is left exactly as it was
+    const e = await read(counterOnly.id);
+    expect(e.deniedPermissionGroups).toEqual(["COUNTER"]);
+    expect(e.permissionsVersion).toBe(before.counterOnly.permissionsVersion);
+
+    // a duplicated ORDERS gets ONE COUNTER, one version bump
+    const f = await read(dupOrders.id);
+    expect(f.deniedPermissionGroups).toEqual(["ORDERS", "ORDERS", "COUNTER"]);
+    expect(f.permissionsVersion).toBe(before.dupOrders.permissionsVersion + 1);
+
+    // idempotent (relies on the serial DB runner: no other spec writes these rows in between)
     await prisma.$executeRawUnsafe(STAMP_SQL);
     for (const [id, snap] of [
       [withOrders.id, a],
       [without.id, b],
       [already.id, c],
       [driver.id, d],
+      [counterOnly.id, e],
+      [dupOrders.id, f],
     ] as const) {
       const again = await read(id);
       expect(again.deniedPermissionGroups).toEqual(snap.deniedPermissionGroups);
