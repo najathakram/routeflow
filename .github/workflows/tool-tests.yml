@@ -42,6 +42,8 @@ on:
       - "scripts/lib/pr-size.mjs"
       - "scripts/lib/check-git-hooks.mjs"
       - "scripts/lib/scrubbed-git-env.cjs"
+      # scripts/ci/workflows.test.mjs (W-1547 guard) reads the verify chain to see which tests CI runs.
+      - "scripts/verify-chain.txt"
   # Every master push, unfiltered (ci.yml rule 3, 2026-11-30): this job's tests read files outside
   # its own paths, so a merge another check owned can still turn it red (#4625). master-green reads it.
   push:
