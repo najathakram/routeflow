@@ -193,3 +193,49 @@ describe("W-1477 S2b: send stamps sentAt", () => {
     });
   });
 });
+
+/**
+ * R-513 MEDIUM-1: on the S2b head send read the PO with no lock and wrote SENT by id, so a cancel that committed
+ * between that read and the write was overwritten. The mock plays the race: one PO row, and the cancel commits right
+ * after the first read of it (old code) or while send waits on the row lock (fixed code). Either way send must see
+ * CANCELLED, refuse, and write nothing.
+ */
+describe("W-1477 S2b: send never overwrites a concurrent cancel (R-513 MEDIUM-1)", () => {
+  it("a cancel that commits between send's read and its write: send is refused and the PO stays CANCELLED", async () => {
+    const { prisma, service, order } = await setup("DRAFT");
+    const row = { id: "po-1", status: "DRAFT" };
+    const cancelCommits = () => {
+      if (row.status === "DRAFT") {
+        row.status = "CANCELLED";
+        order.push("cancel-commits");
+      }
+    };
+    prisma.txExecuteRaw.mockImplementation(async (strings: TemplateStringsArray) => {
+      const sql = Array.isArray(strings) ? strings.join("?") : String(strings);
+      if (/"PurchaseOrder"[\s\S]*FOR UPDATE/.test(sql)) {
+        // The cancel holds the row; send's lock is granted once it commits.
+        cancelCommits();
+        order.push("lock");
+      }
+      return 0;
+    });
+    prisma.purchaseOrder.findUnique.mockImplementation(async () => {
+      const seen = { ...row };
+      order.push(`read:${seen.status}`);
+      cancelCommits(); // with no lock held, nothing stops the cancel landing right after this read
+      return seen;
+    });
+    prisma.purchaseOrder.update.mockImplementation(async (a: any) => {
+      order.push("write");
+      Object.assign(row, a.data);
+      return { ...row };
+    });
+
+    const r = await outcome(service.sendPurchaseOrder("po-1"));
+    expect(r.error).toBeInstanceOf(BadRequestException);
+    expect(r.error.message).toBe("Only DRAFT purchase orders can be sent");
+    expect(prisma.purchaseOrder.update).not.toHaveBeenCalled();
+    expect(row.status).toBe("CANCELLED");
+    expect(order).toEqual(["cancel-commits", "lock", "read:CANCELLED"]);
+  });
+});

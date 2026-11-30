@@ -15,7 +15,12 @@ import { showToast } from "../../../lib/toast";
 import { confirm } from "../../../lib/confirm";
 import { fmtCalendarDate } from "../../../lib/format-date";
 import { poLineSubtotal } from "../../../lib/po-line-subtotal";
-import { poActions, poDisplayTotal } from "../../../lib/po-list-logic";
+import {
+  poActions,
+  poCanCancel,
+  poDisplayTotal,
+  poLifecycleLine,
+} from "../../../lib/po-list-logic";
 import { linePack, unitsLabel } from "@routeflow/pricing";
 
 function statusPill(status: POStatus): {
@@ -72,12 +77,9 @@ export default function PurchaseOrderDetailScreen() {
   // a value the server has never returned (schema value is "PARTIAL") — so once
   // a PO went partial, the Receive action silently vanished from this screen.
   // W-1477 S1: one rule with web and the server (poActions); Close was RECEIVED-only here.
-  const {
-    receive: canReceive,
-    send: canSend,
-    close: canClose,
-    cancel: canCancel,
-  } = poActions(po.status);
+  const { receive: canReceive, send: canSend, close: canClose } = poActions(po.status);
+  // W-1477 S2b: not offered while a live supplier bill is linked (web and the server refuse it too).
+  const canCancel = poCanCancel(po);
 
   const handleSend = () => {
     confirm(
@@ -119,11 +121,7 @@ export default function PurchaseOrderDetailScreen() {
   };
 
   // W-1477 S2b: the lifecycle dates each transition stamps; POs from before show none.
-  const lifecycle = [
-    { label: "Sent", at: po.sentAt },
-    { label: "Closed", at: po.closedAt },
-    { label: "Cancelled", at: po.cancelledAt },
-  ].filter((d): d is { label: string; at: string } => !!d.at);
+  const lifecycle = poLifecycleLine(po);
 
   const totalOrdered = po.items.reduce((sum, it) => sum + Number(it.qtyOrdered), 0);
   const totalReceived = po.items.reduce((sum, it) => sum + Number(it.qtyReceived), 0);
@@ -153,13 +151,7 @@ export default function PurchaseOrderDetailScreen() {
             {po.expectedDate ? (
               <Text style={styles.meta}>Expected {fmtCalendarDate(po.expectedDate, "short")}</Text>
             ) : null}
-            {lifecycle.length > 0 ? (
-              <Text style={styles.meta}>
-                {lifecycle
-                  .map((d) => `${d.label} ${new Date(d.at).toLocaleDateString()}`)
-                  .join(" · ")}
-              </Text>
-            ) : null}
+            {lifecycle ? <Text style={styles.meta}>{lifecycle}</Text> : null}
             {po.notes ? <Text style={styles.notes}>{po.notes}</Text> : null}
           </View>
 

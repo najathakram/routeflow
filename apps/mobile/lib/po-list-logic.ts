@@ -83,3 +83,43 @@ const PO_ACTIONS: Record<PurchaseOrderStatus, PoActionFlags> = {
 export function poActions(status: POStatus): PoActionFlags {
   return PO_ACTIONS[status];
 }
+
+/**
+ * W-1477 S2b (R-513 LOW): Cancel is offered only when the status allows it AND no live supplier bill is linked, the
+ * same rule as web (`PurchaseOrderDetail` canCancel) and the server (cancel refuses a PO with a non-VOID bill).
+ */
+export function poCanCancel(po: {
+  status: POStatus;
+  vendorBill?: { status?: string } | null;
+}): boolean {
+  const liveBill = !!po.vendorBill && po.vendorBill.status !== "VOID";
+  return poActions(po.status).cancel && !liveBill;
+}
+
+/**
+ * W-1477 S2b (R-513 LOW): the lifecycle stamps read like web's `fmtDate` ("Nov 30, 2026", the viewer's local day),
+ * e.g. "Sent Nov 28, 2026 · Cancelled Nov 30, 2026". The stamps are real instants, so local time is right here (not
+ * `fmtCalendarDate`, which is for UTC-midnight calendar dates). Stamps a PO from before never got are left out.
+ */
+export function poLifecycleLine(po: {
+  sentAt?: string | null;
+  closedAt?: string | null;
+  cancelledAt?: string | null;
+}): string {
+  return [
+    { label: "Sent", at: po.sentAt },
+    { label: "Closed", at: po.closedAt },
+    { label: "Cancelled", at: po.cancelledAt },
+  ]
+    .flatMap(({ label, at }) => {
+      const d = at ? new Date(at) : null;
+      if (!d || Number.isNaN(d.getTime())) return [];
+      const day = d.toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+      });
+      return [`${label} ${day}`];
+    })
+    .join(" · ");
+}

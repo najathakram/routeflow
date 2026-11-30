@@ -271,6 +271,45 @@ describe("VendorBillsService — PO-linked bills (units/PO step 7)", () => {
       expect(prisma.vendorBill.create).not.toHaveBeenCalled();
     });
 
+    // R-513 MEDIUM-2: on the S2b head the link read the PO with no row lock, so a cancel could commit between that
+    // read and the bill insert, leaving a live bill on a CANCELLED PO. The mock plays the race on one PO row: the
+    // cancel commits right after the first unlocked read (old code) or while the link waits on the row lock that
+    // cancel holds (fixed code). The link must see CANCELLED and create nothing. The other order (the bill lands
+    // first, then cancel sees it) is cancel's own refusal, pinned in inventory.po-cancel.spec.ts.
+    it("a cancel racing the link: the link waits on the PO row lock, sees CANCELLED and creates no bill", async () => {
+      const row = po({ status: "SENT" });
+      const order: string[] = [];
+      const cancelCommits = () => {
+        if (row.status === "SENT") {
+          row.status = "CANCELLED";
+          order.push("cancel-commits");
+        }
+      };
+      prisma.txExecuteRaw.mockImplementation(
+        async (strings: TemplateStringsArray, ...vals: unknown[]) => {
+          const sql = Array.isArray(strings) ? strings.join("?") : String(strings);
+          if (/"PurchaseOrder"[\s\S]*FOR UPDATE/.test(sql)) {
+            expect(vals[0]).toBe("po-1");
+            cancelCommits(); // the cancel holds the row; the link's lock is granted once it commits
+            order.push("lock");
+          }
+          return 0;
+        },
+      );
+      prisma.purchaseOrder.findUnique.mockImplementation(async () => {
+        const seen = { ...row };
+        order.push(`read:${seen.status}`);
+        cancelCommits(); // with no lock held, nothing stops the cancel landing right after this read
+        return seen;
+      });
+
+      await expect(
+        service.create({ supplierId: "sup-1", purchaseOrderId: "po-1", items: [billLine()] }),
+      ).rejects.toThrow(/was cancelled/);
+      expect(prisma.vendorBill.create).not.toHaveBeenCalled();
+      expect(order).toEqual(["cancel-commits", "lock", "read:CANCELLED"]);
+    });
+
     it("refuses a mapped line whose product is not on the PO", async () => {
       prisma.purchaseOrder.findUnique.mockResolvedValue(po());
       await expect(

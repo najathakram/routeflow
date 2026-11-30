@@ -1826,14 +1826,19 @@ export class InventoryService {
   }
 
   async sendPurchaseOrder(id: string) {
-    const po = await this.prisma.forTenant().purchaseOrder.findUnique({ where: { id } });
-    if (!po) throw new NotFoundException("PO not found");
-    if (po.status !== "DRAFT")
-      throw new BadRequestException("Only DRAFT purchase orders can be sent");
-    // W-1477 S2b: the send stamps when it happened.
-    return this.prisma
-      .forTenant()
-      .purchaseOrder.update({ where: { id }, data: { status: "SENT", sentAt: new Date() } });
+    // W-1477 S2b (R-513 MEDIUM-1): decide under the PO row lock cancel takes, so a cancel that commits first is
+    // seen here (and refused) instead of being overwritten with SENT. The send stamps when it happened.
+    return this.stockTx(async (tx) => {
+      await this.lockPurchaseOrder(tx, id);
+      const po = await tx.purchaseOrder.findUnique({ where: { id }, select: { status: true } });
+      if (!po) throw new NotFoundException("PO not found");
+      if (po.status !== PurchaseOrderStatus.DRAFT)
+        throw new BadRequestException("Only DRAFT purchase orders can be sent");
+      return tx.purchaseOrder.update({
+        where: { id },
+        data: { status: PurchaseOrderStatus.SENT, sentAt: new Date() },
+      });
+    });
   }
 
   async receivePurchaseOrder(id: string, dto: any, userId: string) {

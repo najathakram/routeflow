@@ -50,6 +50,8 @@ export interface PurchaseOrder {
   sentAt?: string | null;
   closedAt?: string | null;
   cancelledAt?: string | null;
+  /** The linked supplier bill, if any (the API's detail read includes it); a VOID one no longer blocks Cancel. */
+  vendorBill?: { id: string; billNumber: string; status: string } | null;
 }
 
 export interface ReceivePODto {

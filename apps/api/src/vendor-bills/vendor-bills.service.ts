@@ -324,6 +324,10 @@ export class VendorBillsService {
     supplierId: string | null,
     items: any[],
   ): Promise<string> {
+    // W-1477 S2b (R-513 MEDIUM-2): the PO row lock cancel takes (InventoryService.lockPurchaseOrder), taken BEFORE
+    // the read, so a cancel and a link serialize: either the link sees CANCELLED, or the cancel sees this bill.
+    await setStockLockTimeout(tx);
+    await tx.$executeRaw`SELECT id FROM "PurchaseOrder" WHERE id = ${purchaseOrderId} AND "tenantId" = ${this.prisma.getTenantId()} FOR UPDATE`;
     const po = await tx.purchaseOrder.findUnique({
       where: { id: purchaseOrderId },
       include: { items: true },
