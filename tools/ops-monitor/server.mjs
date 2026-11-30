@@ -37,6 +37,7 @@ import {
 } from "./lib/mask.mjs";
 import { verifyGithubSignature } from "./lib/webhooks.mjs";
 import { withMergedDeploys } from "./lib/collector.mjs";
+import { buildFreshness, freshnessAlarms, readFreshnessInputs } from "./lib/freshness.mjs";
 import { createIntake, parseTesters, routeScope } from "./lib/intake.mjs";
 import { isStrongSecret } from "./lib/cloud.mjs";
 import { servingCommit } from "./lib/github-truth.mjs";
@@ -777,6 +778,31 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
         maskStatus: maskState().status,
         serving,
       });
+      // L5b: the freshness panel. Machine-local sources; the cloud has none of them (and its
+      // container disk is not a machine's), so its rows read "not measured" except the window.
+      const now = Date.now();
+      snap.freshness = buildFreshness({
+        now,
+        inputs: readFreshnessInputs({
+          env,
+          repoDir: repoRoot,
+          specsDir: specs,
+          machine: cfg.machineId(config, env),
+          visibility: snap.ci?.visibility ?? null,
+          now,
+          ...(opts.cloud
+            ? {
+                machineName: "cloud",
+                home: "/nonexistent-cloud-home",
+                statfs: () => {
+                  throw new Error("cloud");
+                },
+              }
+            : {}),
+        }),
+      });
+      // A stale freshness row is also an alarm, not only a red pill on its own panel (R-431).
+      snap.alarms = [...(snap.alarms ?? []), ...freshnessAlarms(snap.freshness)];
       if (refused) {
         snap.alarms = [
           ...snap.alarms,
