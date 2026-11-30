@@ -119,6 +119,17 @@ test("the read scan: consts from the test's location, joins, new URL, relative i
   ]);
 });
 
+test("the read scan ignores declarations quoted inside a string (fixture code is not a read)", () => {
+  const text = [
+    "const fixture = [",
+    '  "const HERE = dirname(fileURLToPath(import.meta.url));",',
+    "  'const REPO = resolve(HERE, \"..\");',",
+    "];",
+  ].join("\n");
+  const reads = repoReadsOf(text, "scripts/ci/t.test.mjs", { root: "/r", exists: () => true });
+  assert.deepEqual(reads, []);
+});
+
 test("triggers: paths, paths-ignore, folders, GitHub glob meaning", () => {
   const f = prFilter(
     'on:\n  pull_request:\n    paths:\n      - "tools/**"\n      - ".claude/settings.json"\n  push:\n',

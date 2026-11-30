@@ -120,7 +120,8 @@ export function repoReadsOf(text, testFile, { root, exists }) {
     return out;
   };
   for (const line of text.split(/\r?\n/)) {
-    const decl = /\b(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*(.+)$/.exec(line);
+    // A declaration only at the start of a line: quoted fixture code ("const X = ...") is not one.
+    const decl = /^\s*(?:export\s+)?(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*(.+)$/.exec(line);
     if (decl) {
       const [, name, expr] = decl;
       if (/import\.meta\.url|__dirname/.test(expr)) {
