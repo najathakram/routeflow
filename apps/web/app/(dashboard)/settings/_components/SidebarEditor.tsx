@@ -11,7 +11,6 @@ import {
 import { Button, Card, cn, useToast } from "@routeflow/ui/web";
 import { SortableLines, useSortableLine, type LineMove } from "@/components/SortableLines";
 import { useNavLayout, useUpdateNavLayout } from "@/lib/api/nav-layout";
-import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { buildOperatorNavIndex } from "../../_components/build-operator-nav";
 import { applyNavLayout } from "../../_components/nav-layout";
 import type { NavEntry } from "../../_components/nav-config";
@@ -99,17 +98,13 @@ export function SidebarEditor() {
       onSuccess: () => {
         setDraft(null);
         toast({
-          title: "Sidebar saved",
+          title: "Sidebar saved.",
           description: "Everyone sees the new menu.",
           variant: "success",
         });
       },
-      onError: (e) =>
-        toast({
-          title: "Couldn't save the sidebar",
-          description: genericToastCopy(e),
-          variant: "error",
-        }),
+      // SA-C: one fixed line; never the server's own message (B986)
+      onError: () => toast({ title: "Couldn't save the sidebar. Try again.", variant: "error" }),
     });
 
   const atCap = current.pinned.length >= NAV_LAYOUT_MAX_PINNED;
@@ -117,9 +112,9 @@ export function SidebarEditor() {
   return (
     <div className="space-y-4">
       <p className="text-sm text-navy/70">
-        Choose the order of the menu, pin up to {NAV_LAYOUT_MAX_PINNED} pages to the top and hide
-        pages your team doesn&apos;t use. This changes the menu for everyone in your business. It
-        never changes who can open a page.
+        Choose the menu order, pin up to {NAV_LAYOUT_MAX_PINNED} pages to the top, and hide pages
+        your team doesn&apos;t use. Hiding a page only takes it out of the menu. It doesn&apos;t
+        change who can open it.
       </p>
 
       <PresetChooser
@@ -140,7 +135,7 @@ export function SidebarEditor() {
               {current.pinned.length} of {NAV_LAYOUT_MAX_PINNED} pinned
               {atCap && (
                 <span className="ml-2 text-navy/80">
-                  You can pin up to {NAV_LAYOUT_MAX_PINNED} pages.
+                  You can pin up to {NAV_LAYOUT_MAX_PINNED} pages. Unpin one to pin another.
                 </span>
               )}
             </p>
@@ -375,7 +370,7 @@ function LeafControls({
         )}
       </IconButton>
       {leaf.href === NAV_LAYOUT_NEVER_HIDDEN ? (
-        <span className="h-9 w-9 shrink-0" aria-hidden />
+        <span className="h-9 w-9 shrink-0" title="Settings always stays in the menu." aria-hidden />
       ) : (
         <IconButton
           label={`${hidden ? "Show" : "Hide"} ${leaf.label}`}
