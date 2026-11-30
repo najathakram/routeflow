@@ -1,6 +1,7 @@
 import { readFileSync } from "fs";
 import { join } from "path";
-import { PURCHASE_ORDER_STATUS_VALUES } from "@routeflow/types";
+// The real shared list (bare "@routeflow/types" maps to a hand mock in this jest config).
+import { PURCHASE_ORDER_STATUS_VALUES } from "@routeflow/types/api/enums";
 import { poActions, poStatusPill } from "../lib/po-list-logic";
 
 // W-1477 S1: mobile offered Close only on RECEIVED while web (and now the server) allow SENT, PARTIAL

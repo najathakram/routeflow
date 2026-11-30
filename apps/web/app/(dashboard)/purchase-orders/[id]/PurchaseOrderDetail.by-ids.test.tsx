@@ -47,6 +47,7 @@ jest.mock("@/lib/api/inventory", () => ({
   usePurchaseOrder: () => ({ data: po, isLoading: false, isError: false, refetch: jest.fn() }),
   useSendPurchaseOrder: () => ({ mutate: jest.fn(), isPending: false }),
   useClosePurchaseOrder: () => ({ mutate: jest.fn(), isPending: false }),
+  useCancelPurchaseOrder: () => ({ mutate: jest.fn(), isPending: false }),
   useReceivePurchaseOrder: () => ({ mutate: jest.fn(), isPending: false }),
   useUpdatePurchaseOrder: () => ({ mutate: jest.fn(), isPending: false }),
   useSuppliers: () => ({ data: [{ id: "s1", name: "Acme Supply", isActive: true }] }),
