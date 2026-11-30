@@ -42,11 +42,23 @@ export function hasTool(tool, root = ROOT) {
   }
 }
 
-/** { types, subjectMax } from commitlint.config.js; the conventional defaults if it cannot be read. */
-export function loadRules(root = ROOT) {
+/**
+ * This repo's commitlint.config.js, or null when it cannot be read. The path is a LITERAL on purpose: the row-195
+ * guard spec (apps/api/src/common/scripts-live-target-guard.spec.ts) treats any computed require as a possible DB
+ * client, and this file loads none.
+ */
+export function readCommitlintConfig() {
+  try {
+    return createRequire(import.meta.url)("../commitlint.config.js");
+  } catch {
+    return null;
+  }
+}
+
+/** { types, subjectMax, headerMax, footerMax } from a commitlint config; the conventional defaults where unset. */
+export function loadRules(cfg = readCommitlintConfig()) {
   const rules = { types: null, subjectMax: null, headerMax: 100, footerMax: 100 };
   try {
-    const cfg = createRequire(join(root, "package.json"))(join(root, "commitlint.config.js"));
     const te = cfg?.rules?.["type-enum"];
     if (Array.isArray(te?.[2]) && te[2].length) rules.types = te[2];
     const sm = cfg?.rules?.["subject-max-length"];

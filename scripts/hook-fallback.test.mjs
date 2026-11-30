@@ -2,7 +2,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -18,7 +25,7 @@ import {
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const { scrubbedGitEnv } = createRequire(import.meta.url)("./lib/scrubbed-git-env.cjs");
-const RULES = loadRules(ROOT);
+const RULES = loadRules();
 
 test("the rules come from commitlint.config.js (the 11 house types, subject limit 72)", () => {
   assert.deepEqual([...RULES.types].sort(), [
@@ -273,4 +280,26 @@ test("fake tree, no node_modules: the size check still runs in the fallback path
   const r = git(dir, ["commit", "-q", "-m", "chore: add a big file"]);
   assert.notEqual(r.status, 0, r.stdout + r.stderr);
   assert.notEqual(git(dir, ["rev-parse", "-q", "--verify", "HEAD"]).status, 0);
+});
+
+test("loadRules reads the repo config by default and an injected config otherwise", () => {
+  assert.ok(RULES.types.includes("chore") && RULES.subjectMax === 72 && RULES.footerMax === 100);
+  const off = loadRules({
+    rules: { "footer-max-line-length": [0], "subject-max-length": [2, "always", 50] },
+  });
+  assert.equal(off.footerMax, Infinity);
+  assert.equal(off.subjectMax, 50);
+  assert.ok(off.types.includes("feat"), "conventional types when the config names none");
+  assert.equal(loadRules(null).headerMax, 100);
+});
+
+test("row 195: the fallback loads modules only by literal paths (a computed require counts as a DB client)", () => {
+  const src = readFileSync(join(ROOT, "scripts", "hook-fallback.mjs"), "utf8");
+  assert.doesNotMatch(
+    src,
+    /createRequire\([^)]*\)\(\s*[^"'\s]/,
+    "computed createRequire(...)(...) load",
+  );
+  assert.doesNotMatch(src, /\bimport\(\s*[^"'\s)]/, "computed import()");
+  assert.doesNotMatch(src, /\b(require|req)\(\s*[^"'\s)]/, "computed require()");
 });
