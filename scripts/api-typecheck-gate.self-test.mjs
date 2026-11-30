@@ -152,6 +152,45 @@ test("R-466: a 16 GB machine with 6.5 GB free STARTS; a 64 GB machine with 10 GB
   );
 });
 
+test("R-466: an 8 GB machine is never blocked forever: the default floor is always reachable and it starts", async () => {
+  // For every machine size, the default floor sits well below total RAM, so freeing memory always lets it start.
+  for (const totalGb of [2, 4, 8, 12, 16, 24, 32, 64, 128]) {
+    const f = freeFloor({ env: {}, totalBytes: totalGb * GB, readFile: noLimits });
+    assert.ok(f.bytes <= 0.4 * totalGb * GB + 1, `${totalGb} GB: floor ${f.bytes / GB} GB`);
+    assert.ok(f.bytes < totalGb * GB, `${totalGb} GB: the floor must be below total RAM`);
+  }
+  // An 8 GB machine with 3.5 GB free (floor 3.2) starts at once: no wait line, no timeout.
+  const lines = [];
+  const g = await enterApiTypecheckGate({
+    env: {},
+    dir: tmp(),
+    ...clock(),
+    log: (l) => lines.push(l),
+    tryLock: () => true,
+    free: () => 3.5 * GB,
+    floorInfo: () => freeFloor({ env: {}, totalBytes: 8 * GB, readFile: noLimits }),
+  });
+  assert.equal(g.ok, true);
+  assert.deepEqual(lines, []);
+  // Under its normal lanes it may dip below 3.2 GB; it waits, and starts the moment 3.2 GB frees up.
+  const c = clock();
+  const t0 = c.now();
+  const busy = await enterApiTypecheckGate({
+    env: {},
+    dir: tmp(),
+    ...c,
+    log: () => {},
+    tryLock: () => true,
+    free: () => (c.now() - t0 < 10 * 60_000 ? 2 * GB : 3.2 * GB),
+    floorInfo: () => freeFloor({ env: {}, totalBytes: 8 * GB, readFile: noLimits }),
+  });
+  assert.equal(busy.ok, true);
+  assert.ok(
+    c.now() - t0 < 11 * 60_000,
+    "it starts once the floor is free, long before the 180 min max wait",
+  );
+});
+
 test("R-466: a bad value's note is printed once when the gate starts", async () => {
   const lines = [];
   const g = await enterApiTypecheckGate({
