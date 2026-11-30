@@ -13,6 +13,7 @@ import {
   classifyChange,
   effectiveVerify,
   formatTable,
+  keepGoingFor,
   importClosure,
   parseChain,
   readEffectiveVerify,
@@ -412,4 +413,96 @@ test("a linked node_modules is refused with a clear message (item 6)", () => {
   assert.equal(links.length, 1);
   assert.match(linkRefusal(links), /refused\. node_modules is a link/);
   assert.equal(linkRefusal([]), null);
+});
+
+// ---- R2-B row 2: CI runs every step and lists ALL failures; a local push still stops at the first ----------
+
+test("keepGoingFor: CI keeps going, a local run (and FULL_VERIFY without CI) stops at the first failure", () => {
+  assert.equal(keepGoingFor({ CI: "true" }), true);
+  assert.equal(keepGoingFor({ CI: "1" }), true);
+  assert.equal(keepGoingFor({}), false);
+  assert.equal(keepGoingFor({ CI: "" }), false);
+  assert.equal(keepGoingFor({ FULL_VERIFY: "1" }), false);
+  assert.equal(keepGoingFor({ RF_VERIFY_ALL: "1" }), false);
+});
+
+test("runChain keepGoing: every step runs, the list names ALL failures, exit is the first failure's code", () => {
+  const chain = `a | static |  | a
+b | static |  | b
+c | static |  | c
+d | static |  | d
+`;
+  const sel = selectSteps(parseChain(chain), { files: null, env: { CI: "true" } });
+  const ran = [];
+  const logs = [];
+  const { code, results, failed } = runChain(sel, {
+    spawn: (s) => {
+      ran.push(s.id);
+      return s.id === "b" ? 4 : s.id === "d" ? null : 0; // d is killed (null status)
+    },
+    log: (m) => logs.push(m),
+    keepGoing: true,
+  });
+  assert.deepEqual(ran, ["a", "b", "c", "d"], "a failure must not stop a CI run");
+  assert.equal(code, 4, "exit with the FIRST failed step's code");
+  assert.deepEqual(failed, ["b", "d"]);
+  assert.equal(results.length, 4);
+  const all = logs.join("\n");
+  assert.match(all, /verify-chain: 2 of 4 steps FAILED: b \(exit 4\), d \(exit 1\)/);
+  assert.doesNotMatch(all, /later steps not run/);
+  assert.match(logs.at(-1), /verify-chain: 2 of 4 steps FAILED/, "the failure list is the LAST line");
+});
+
+test("runChain keepGoing with no failure exits 0 and prints no failure list", () => {
+  const sel = selectSteps(parseChain(FAKE), { files: null, env: {} });
+  const logs = [];
+  const { code, failed } = runChain(sel, { spawn: () => 0, log: (m) => logs.push(m), keepGoing: true });
+  assert.equal(code, 0);
+  assert.deepEqual(failed, []);
+  assert.doesNotMatch(logs.join("\n"), /FAILED/);
+});
+
+test("runChain without keepGoing (a local push) still stops at the first failure and reports only it", () => {
+  const sel = selectSteps(parseChain(FAKE), { files: null, env: {} });
+  const ran = [];
+  const { code, failed } = runChain(sel, {
+    spawn: (s) => (ran.push(s.id), s.id === "lint" ? 2 : 3),
+    log: () => {},
+  });
+  assert.equal(code, 2);
+  assert.deepEqual(ran, ["lint"]);
+  assert.deepEqual(failed, ["lint"]);
+});
+
+/** A chain file with every required id passing, plus two planted failures, for the real CLI. */
+function cliChain() {
+  const ok = 'node -e "process.exit(0)"';
+  const lines = [`planted-one | static |  | node -e "process.exit(5)"`];
+  for (const id of REQUIRED_IDS) lines.push(`${id} | static |  | ${ok}`);
+  lines.push(`planted-two | static |  | node -e "process.exit(6)"`);
+  const dir = mkdtempSync(join(tmpdir(), "r2b-chain-"));
+  const file = join(dir, "chain.txt");
+  writeFileSync(file, lines.join("\n") + "\n");
+  return file;
+}
+
+const runCli = (file, env) =>
+  spawnSync(process.execPath, [join(ROOT, "scripts", "verify-chain.mjs"), "--chain", file], {
+    cwd: ROOT,
+    encoding: "utf8",
+    env: { ...process.env, CI: "", FULL_VERIFY: "", RF_VERIFY_ALL: "", ...env },
+  });
+
+test("the CLI under CI runs past a failure and ends with the list of every failed step", () => {
+  const r = runCli(cliChain(), { CI: "true" });
+  assert.equal(r.status, 5, r.stdout + r.stderr);
+  assert.match(r.stdout, /verify-chain: 2 of \d+ steps FAILED: planted-one \(exit 5\), planted-two \(exit 6\)/);
+  assert.match(r.stdout, /> verify-chain: launch-once-self-test/, "steps after the first failure ran");
+});
+
+test("the CLI on a local run stops at the first failure (unchanged push behaviour)", () => {
+  const r = runCli(cliChain(), {});
+  assert.equal(r.status, 5, r.stdout + r.stderr);
+  assert.match(r.stdout, /step "planted-one" failed \(exit 5\); later steps not run/);
+  assert.doesNotMatch(r.stdout, /> verify-chain: check-git-hooks/);
 });

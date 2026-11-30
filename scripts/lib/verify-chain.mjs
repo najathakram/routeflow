@@ -153,10 +153,19 @@ export function formatTable(results) {
 }
 
 /**
- * Run the selected steps in order, stop at the first failure (exactly the old `&&` behaviour). `spawn(step)`
- * returns the exit status (null/undefined = killed = failure). Returns { code, results }; prints through `log`.
+ * CI runs every step and lists ALL failures (R2-B, owner box 2026-11-30): one CI round shows every red step, not
+ * just the first (#4614 took 3 rounds). A local run (the pre-push hook) still stops at the first failure: it is
+ * the fast loop, and FULL_VERIFY=1 alone does not change that.
  */
-export function runChain(selection, { spawn, now = Date.now, log = console.log }) {
+export const keepGoingFor = (env = {}) => Boolean(env.CI);
+
+/**
+ * Run the selected steps in order. Default: stop at the first failure (exactly the old `&&` behaviour).
+ * `keepGoing` (CI): run every step, then print one last line naming every failed step. `spawn(step)` returns
+ * the exit status (null/undefined = killed = failure). Exit code = the FIRST failed step's code (0 = all passed).
+ * Returns { code, results, failed: [ids] }; prints through `log`.
+ */
+export function runChain(selection, { spawn, now = Date.now, log = console.log, keepGoing = false }) {
   const results = [];
   let code = 0;
   for (const { step, run, why } of selection) {
@@ -175,14 +184,25 @@ export function runChain(selection, { spawn, now = Date.now, log = console.log }
       code: status === 0 ? 0 : Number.isInteger(status) ? status : 1,
     };
     results.push(r);
-    if (r.code !== 0) {
-      code = r.code;
-      log(`\nverify-chain: step "${step.id}" failed (exit ${r.code}); later steps not run.`);
-      break;
+    if (r.code === 0) continue;
+    if (code === 0) code = r.code;
+    if (keepGoing) {
+      log(`\nverify-chain: step "${step.id}" failed (exit ${r.code}); CI keeps going.`);
+      continue;
     }
+    log(`\nverify-chain: step "${step.id}" failed (exit ${r.code}); later steps not run.`);
+    break;
   }
   log("\n" + formatTable(results));
-  return { code, results };
+  const bad = results.filter((r) => !r.skipped && r.code !== 0);
+  if (keepGoing && bad.length) {
+    const ran = results.filter((r) => !r.skipped).length;
+    log(
+      `verify-chain: ${bad.length} of ${ran} steps FAILED: ` +
+        bad.map((r) => `${r.id} (exit ${r.code})`).join(", "),
+    );
+  }
+  return { code, results, failed: bad.map((r) => r.id) };
 }
 
 /**
