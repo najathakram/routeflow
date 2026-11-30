@@ -354,6 +354,8 @@ model User {
   /// W-1496 T3a (SA-1550 #4): the named role this user was last stamped from. Composite FK with StaffRole on (tenantId, id), so a
   /// role of another business can never be linked; deleting a linked role is REFUSED (Restrict; T3c nulls the links first). Nothing
   /// reads it until T3c. CHECK "User_staffRoleId_tenant_chk" (SQL only): a linked user always has a tenant (MATCH SIMPLE skips a NULL).
+  /// Write it ONLY as this scalar, never through the `staffRole` relation (trigger "User_staffRole_tenant_lock", SQL only, and
+  /// staff-role-link-writes.pin.spec.ts): the relation key shares tenantId, so a relation write would set tenantId too.
   staffRoleId         String?
   /// W-1496 T3a (SA-1550 #4): the name of the role this user was based on, written whenever the link is cleared ("Custom (based on X)").
   /// Nothing writes it in T3a.

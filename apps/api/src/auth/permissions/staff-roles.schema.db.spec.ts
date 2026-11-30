@@ -132,6 +132,106 @@ describeDb(
       }
     });
 
+    describe("a user's business never changes through the role link (trigger User_staffRole_tenant_lock)", () => {
+      const LOCKED = /user_staff_role_tenant_lock/;
+      let otherId: string;
+      let foreignRoleId: string;
+
+      beforeAll(async () => {
+        const slug = assertTestTenant(`qa-roles-d-${RUN_SUFFIX}`, "staff-roles.schema.db.spec.ts");
+        otherId = (await prisma.tenant.create({ data: { slug, name: `Acme fourth ${slug}` } })).id;
+        foreignRoleId = (
+          await prisma.staffRole.create({ data: { tenantId: otherId, name: "Foreign link" } })
+        ).id;
+      });
+
+      afterAll(async () => {
+        await prisma.user.deleteMany({ where: { tenantId: otherId } }).catch(() => undefined);
+        await prisma.staffRole.deleteMany({ where: { tenantId: otherId } }).catch(() => undefined);
+        await prisma.tenant.delete({ where: { id: otherId } }).catch(() => undefined);
+      });
+
+      const unchanged = async (id: string, staffRoleId: string | null) => {
+        const after = await prisma.user.findUniqueOrThrow({ where: { id } });
+        expect(after.tenantId).toBe(tenantId);
+        expect(after.staffRoleId).toBe(staffRoleId);
+      };
+
+      it("a relation connect to another business's role is refused, for an unlinked and a linked user", async () => {
+        const free = await operator("connect-free");
+        await expect(
+          prisma.user.update({
+            where: { id: free.id },
+            data: { staffRole: { connect: { id: foreignRoleId } } },
+          }),
+        ).rejects.toThrow(LOCKED);
+        await unchanged(free.id, null);
+
+        const own = await role("Own link");
+        const linked = await operator("connect-linked", { staffRoleId: own.id });
+        await expect(
+          prisma.user.update({
+            where: { id: linked.id },
+            data: { staffRole: { connect: { id: foreignRoleId } } },
+          }),
+        ).rejects.toThrow(LOCKED);
+        await unchanged(linked.id, own.id);
+        await prisma.user.update({ where: { id: linked.id }, data: { staffRoleId: null } });
+      });
+
+      it("a relation connect from the role side is refused the same way", async () => {
+        const u = await operator("connect-from-role");
+        await expect(
+          prisma.staffRole.update({
+            where: { id: foreignRoleId },
+            data: { users: { connect: { id: u.id } } },
+          }),
+        ).rejects.toThrow(LOCKED);
+        await unchanged(u.id, null);
+      });
+
+      it("a relation disconnect on a linked user is refused (it would clear the tenant too); the scalar clear works", async () => {
+        const own = await role("Disconnect");
+        const u = await operator("disconnect", { staffRoleId: own.id });
+        await expect(
+          prisma.user.update({ where: { id: u.id }, data: { staffRole: { disconnect: true } } }),
+        ).rejects.toThrow(LOCKED);
+        await unchanged(u.id, own.id);
+        await prisma.user.update({ where: { id: u.id }, data: { staffRoleId: null } });
+        await unchanged(u.id, null);
+      });
+
+      it("scalar writes: a foreign role id is refused (FK), moving a linked user is refused, an own role links", async () => {
+        const u = await operator("scalar");
+        await expect(
+          prisma.user.update({ where: { id: u.id }, data: { staffRoleId: foreignRoleId } }),
+        ).rejects.toThrow(/foreign key|violat|Foreign key/i);
+        await expect(
+          prisma.user.update({
+            where: { id: u.id },
+            data: { tenantId: otherId, staffRoleId: foreignRoleId },
+          }),
+        ).rejects.toThrow(LOCKED);
+        await unchanged(u.id, null);
+        const own = await role("Scalar own");
+        await prisma.user.update({ where: { id: u.id }, data: { staffRoleId: own.id } });
+        await unchanged(u.id, own.id);
+        await expect(
+          prisma.$executeRaw`UPDATE "User" SET "tenantId" = NULL WHERE "id" = ${u.id}`,
+        ).rejects.toThrow(LOCKED);
+        await unchanged(u.id, own.id);
+        await prisma.user.update({ where: { id: u.id }, data: { staffRoleId: null } });
+      });
+
+      it("an unlinked user's tenantId still changes as before (the lock is about the link only)", async () => {
+        const u = await operator("unlinked-move");
+        await prisma.user.update({ where: { id: u.id }, data: { tenantId: otherId } });
+        const after = await prisma.user.findUniqueOrThrow({ where: { id: u.id } });
+        expect(after.tenantId).toBe(otherId);
+        expect(after.staffRoleId).toBeNull();
+      });
+    });
+
     it("a user with a role link but no tenant is refused (CHECK; a NULL tenantId would skip the composite FK)", async () => {
       const r = await role("Tenantless");
       await expect(
