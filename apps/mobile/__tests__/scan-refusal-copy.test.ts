@@ -3,6 +3,7 @@ import { join } from "path";
 import {
   SCAN_PLAN_LIMIT_MOBILE_BODY,
   SCAN_PLAN_LIMIT_TITLE,
+  SCAN_PLAN_UPGRADE_MOBILE_BODY,
   SCAN_REFUSAL_COPY,
   SCAN_UNREADABLE_COPY,
   scanFailureMessage,
@@ -18,15 +19,30 @@ const http = (status: number, data: Record<string, unknown>) => ({ response: { s
 
 describe("scanFailureMessage (mobile bill scan)", () => {
   it.each([
-    ["ADDON_GATE", "the ocr add-on gate"],
-    ["PLAN_GATE", "the bills plan flag"],
-  ])("a 403 %s (%s) is the plan-limit copy with the web-dashboard step", (code) => {
+    ["ADDON_GATE", "the ocr add-on gate", SCAN_PLAN_LIMIT_MOBILE_BODY],
+    ["PLAN_GATE", "the bills plan flag", SCAN_PLAN_UPGRADE_MOBILE_BODY],
+  ])("a 403 %s (%s) is the plan-limit copy with the web-dashboard step", (code, _label, body) => {
     const msg = scanFailureMessage(
       http(403, { code, message: "Upgrade required: raw server text" }),
     );
-    expect(msg).toBe(`${SCAN_PLAN_LIMIT_TITLE}. ${SCAN_PLAN_LIMIT_MOBILE_BODY}`);
+    expect(msg).toBe(`${SCAN_PLAN_LIMIT_TITLE}. ${body}`);
     expect(msg).toMatch(/web dashboard/);
     expect(msg).not.toMatch(/clearer photo|raw server text|Settings → Billing/i);
+  });
+
+  // W-1568 r3 (R-532 MEDIUM-1): manual entry sits behind the same plan flag, permission, role and tenant-status guards
+  // as the scan; only the ocr add-on gates the scan alone, so only ADDON_GATE promises the manual path.
+  it.each([
+    [http(403, { code: "ADDON_GATE" }), true],
+    [http(403, { code: "PLAN_GATE", upgrade: { planKey: "GROWTH", addonSku: null } }), false],
+    [http(403, { code: "PLAN_GATE", upgrade: { planKey: null, addonSku: null } }), false],
+    [http(403, { code: "PLAN_GATE_UNAVAILABLE" }), false],
+    [http(403, { code: "READ_ONLY" }), false],
+    [http(403, { code: "PERMISSION_DENIED" }), false],
+    [http(403, { message: "Forbidden" }), false],
+    [http(422, { code: "AI_SCAN_REJECTED" }), false],
+  ] as const)("%j promises the manual path: %s", (err, byHand) => {
+    expect(scanFailureMessage(err).includes("You can still enter the bill by hand.")).toBe(byHand);
   });
 
   it("an unreadable page is the shared photo copy, not the server's text", () => {

@@ -4,6 +4,7 @@ import { SCAN_LOCK_BODY, SCAN_LOCK_TITLE } from "./scan-po-lock";
 import {
   SCAN_PLAN_LIMIT_TITLE,
   SCAN_PLAN_LIMIT_WEB_BODY,
+  SCAN_PLAN_UPGRADE_WEB_BODY,
   SCAN_REFUSAL_COPY,
   SCAN_UNREADABLE_COPY,
   scanRefusalKind,
@@ -79,20 +80,20 @@ describe("scanFailureCopy (SA-1102 A-4 M1-1)", () => {
   });
 
   // W-1568: a bill scan refused by the plan (the ocr add-on gate or the AP-bills plan flag) is a plan limit, never a
-  // bad photo. The upgrade line points at Settings → Billing on web.
+  // bad photo. The upgrade line points at Settings → Billing on web. Only the add-on (which gates the scan alone)
+  // adds the manual path; the bills flag gates manual entry too (R-532 MEDIUM-1).
   it.each([
-    ["the ocr add-on gate", { code: "ADDON_GATE", message: "x" }],
-    ["the bills plan flag", { code: "PLAN_GATE", message: "x" }],
-  ])("a bill-scan 403 from %s reads as a plan limit with the web upgrade step", (_label, body) => {
-    const c = scanFailureCopy(http(403, body), false);
-    expect(c).toEqual({
-      title: SCAN_PLAN_LIMIT_TITLE,
-      description: SCAN_PLAN_LIMIT_WEB_BODY,
-      rowError: SCAN_PLAN_LIMIT_WEB_BODY,
-    });
-    expect(c.description).toMatch(/Settings → Billing/);
-    expect(JSON.stringify(c)).not.toMatch(/clearer photo/i);
-  });
+    ["the ocr add-on gate", { code: "ADDON_GATE", message: "x" }, SCAN_PLAN_LIMIT_WEB_BODY],
+    ["the bills plan flag", { code: "PLAN_GATE", message: "x" }, SCAN_PLAN_UPGRADE_WEB_BODY],
+  ])(
+    "a bill-scan 403 from %s reads as a plan limit with the web upgrade step",
+    (_label, body, description) => {
+      const c = scanFailureCopy(http(403, body), false);
+      expect(c).toEqual({ title: SCAN_PLAN_LIMIT_TITLE, description, rowError: description });
+      expect(c.description).toMatch(/Settings → Billing/);
+      expect(JSON.stringify(c)).not.toMatch(/clearer photo/i);
+    },
+  );
 
   it("a PO-intent plan lock still shows the purchase-order lock copy", () => {
     expect(scanFailureCopy(http(403, { code: "PLAN_GATE" }), true).title).toBe(SCAN_LOCK_TITLE);
@@ -148,7 +149,7 @@ describe("scanFailureCopy (SA-1102 A-4 M1-1)", () => {
     const c = scanFailureCopy(http(403, { code: "PLAN_GATE", upgrade }), false);
     expect(c.title).toBe(SCAN_REFUSAL_COPY["plan-denied"].title);
     expect(JSON.stringify(c)).not.toMatch(/upgrade|Settings → Billing|clearer photo/i);
-    expect(c.description).toMatch(/enter the bill by hand/);
+    expect(c.description).not.toMatch(/enter the bill by hand/); // R-532 MEDIUM-1: the flag gates manual entry too
     const named = { ...upgrade, planKey: "GROWTH" };
     expect(scanFailureCopy(http(403, { code: "PLAN_GATE", upgrade: named }), false).title).toBe(
       SCAN_PLAN_LIMIT_TITLE,
@@ -184,7 +185,11 @@ describe("scanFailureCopy (SA-1102 A-4 M1-1)", () => {
 describe("scanRefusalKind (W-1568, shared by web and mobile)", () => {
   it.each([
     [http(403, { code: "ADDON_GATE" }), "plan-limit"],
-    [http(403, { code: "PLAN_GATE" }), "plan-limit"],
+    [http(403, { code: "PLAN_GATE" }), "plan-upgrade"],
+    [
+      http(403, { code: "PLAN_GATE", upgrade: { planKey: "GROWTH", addonSku: null } }),
+      "plan-upgrade",
+    ],
     [http(422, { code: "AI_SCAN_REJECTED" }), "unreadable"],
     [http(400, { code: "AI_SCAN_REJECTED" }), "unreadable"],
     [http(422, { code: "AI_PARSE_FAILED" }), "unreadable"],
@@ -201,5 +206,64 @@ describe("scanRefusalKind (W-1568, shared by web and mobile)", () => {
     [null, "other"],
   ])("%j -> %s", (err, kind) => {
     expect(scanRefusalKind(err)).toBe(kind);
+  });
+});
+
+// W-1568 r3 (R-532 MEDIUM-1): "You can still enter the bill by hand." only where manual entry really stays open.
+// Manual entry (POST /vendor-bills) sits behind the same AP-bills plan flag, FINANCE permission, role and tenant-status
+// guards as the scan; only the ocr add-on (ADDON_GATE) gates the scan alone. The literal pins the wording itself.
+const BY_HAND = "You can still enter the bill by hand.";
+
+describe("the by-hand sentence appears only where manual entry stays open (R-532 MEDIUM-1)", () => {
+  const named = {
+    planKey: "GROWTH",
+    planMonthlyPrice: 99,
+    addonSku: null,
+    addonMonthlyPrice: null,
+  };
+  it.each([
+    ["ADDON_GATE: the ocr add-on gates the scan alone", http(403, { code: "ADDON_GATE" }), true],
+    [
+      "PLAN_GATE with an upgrade target: the bills flag gates manual entry too",
+      http(403, { code: "PLAN_GATE", upgrade: named }),
+      false,
+    ],
+    ["PLAN_GATE with no upgrade field", http(403, { code: "PLAN_GATE" }), false],
+    [
+      "PLAN_GATE override DENY (plan-denied)",
+      http(403, { code: "PLAN_GATE", upgrade: { planKey: null, addonSku: null } }),
+      false,
+    ],
+    ["PLAN_GATE_UNAVAILABLE (unavailable)", http(403, { code: "PLAN_GATE_UNAVAILABLE" }), false],
+    ["READ_ONLY (read-only)", http(403, { code: "READ_ONLY" }), false],
+    ["PERMISSION_DENIED (not-allowed)", http(403, { code: "PERMISSION_DENIED" }), false],
+    ["an uncoded 403 (refused)", http(403, { message: "Forbidden" }), false],
+    ["AI_SCAN_REJECTED (unreadable)", http(422, { code: "AI_SCAN_REJECTED" }), false],
+  ] as const)("%s", (_label, err, byHand) => {
+    const c = scanFailureCopy(err, false);
+    expect(c.description.includes(BY_HAND)).toBe(byHand);
+    expect(c.rowError.includes(BY_HAND)).toBe(byHand);
+  });
+
+  it("every row of the shared table is decided, on web and on mobile", () => {
+    const byHand: Record<string, boolean> = {
+      "plan-limit": true,
+      "plan-upgrade": false,
+      "plan-denied": false,
+      unavailable: false,
+      "read-only": false,
+      "not-allowed": false,
+      refused: false,
+      unreadable: false,
+    };
+    expect(Object.keys(SCAN_REFUSAL_COPY).sort()).toEqual(Object.keys(byHand).sort());
+    for (const [kind, row] of Object.entries(SCAN_REFUSAL_COPY)) {
+      expect([kind, "web", row.web.includes(BY_HAND)]).toEqual([kind, "web", byHand[kind]]);
+      expect([kind, "mobile", row.mobile.includes(BY_HAND)]).toEqual([
+        kind,
+        "mobile",
+        byHand[kind],
+      ]);
+    }
   });
 });

@@ -52,6 +52,9 @@ describe("bill-scan refusal inventory (W-1568, R-525 M1)", () => {
     "common/ai-key-failure.ts", // AI_KEY_INVALID / AI_UNAVAILABLE
   ])
     for (const c of codesIn(read(rel))) harvested.add(c);
+  // R-532 LOW-2: the controller handler too, not only the service method it calls.
+  for (const c of methodCodes(read("vendor-bills/vendor-bills.controller.ts"), "scanInvoice"))
+    harvested.add(c);
   for (const c of methodCodes(read("vendor-bills/vendor-bills.service.ts"), "scanInvoice"))
     harvested.add(c);
   for (const c of methodCodes(read("platform-admin/platform-config.service.ts"), "prepareAiCall"))
