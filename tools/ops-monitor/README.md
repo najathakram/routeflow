@@ -112,6 +112,30 @@ rebase is re-allocated before it is pushed.
 Env: `RF_LANE`, `RF_MACHINE`, `RF_ACTOR`, `RF_OPS_HOME` (default `~/.routeflow/ops`), `RF_SPECS_DIR`,
 `RF_SPECS_REMOTE`, `RF_BOARD_DIR`, `RF_OPS_GATE=off` (disables the Stop gate).
 
+## Freshness panel (`lib/freshness.mjs`)
+
+One row per routine: its age, its limit, and a state of ok, stale or **not measured**. A row whose source is missing says "not measured", never a green; a record that exists but does not parse reads stale ("unreadable"). All sources are read-only and machine-local, so the cloud instance shows them as not measured (except the public window, which comes from the specs clone).
+
+| Row                        | Source                                                                                    | Limit                                |
+| -------------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------ |
+| Push-check queue           | `~/.routeflow/heavy-slot/queue/<ms>-<pid>-<rand>.json` (count, oldest wait from the name) | 30 min                               |
+| Scheduler heartbeat        | `~/.routeflow/fleet/scheduler-heartbeat.json`                                             | 10 min                               |
+| Merge desk, last run       | `~/.routeflow/fleet/merge-desk.json`                                                      | 30 min                               |
+| Owner ask, last record     | `~/.routeflow/fleet/owner-ask.json`                                                       | 24 h                                 |
+| Code map refresh           | `fleet/code-map.json`, else `.claude/code-map/_meta.json` `generatedAt`                   | 24 h                                 |
+| Graph refresh              | `fleet/graph.json`, else `graphify-out/BUILT_AT` mtime                                    | 24 h                                 |
+| Free disk (this machine)   | `fs.statfsSync(home)`                                                                     | under 10 GB is stale                 |
+| Free disk (other machines) | `fleet/disk-<machine>.json` `{ machine, freeGb, at }`                                     | under 10 GB, or older than 30 min    |
+| Public-window deadline     | specs `ops/visibility-window.json` `{ openedAt, deadline }` + repo visibility             | stale past the deadline while PUBLIC |
+
+A fleet record is one JSON object. Its time is the first of `at`, `ts`, `updatedAt`, `endedAt`, `generatedAt`. Only a record with none of those keys falls back to the file's mtime. A key that is present but null means **never ran** and reads stale (the launcher writes `at: null` when it has never had a good run). `ok: false`, `overall: "RED"` or an `error` field reads stale too, citing `reason`, `failedAt` or the error.
+
+**Jobs:** one row per `~/.routeflow/fleet/jobs/<id>.json` (`{ id, finishedAt, ok, exitCode, tail }`). It is stale on `ok: false`, or when older than twice the job's `everyMinutes` in `scripts/fleet/jobs.json`. A job listed there for this platform with no record yet reads not measured. A job with no `everyMinutes` (missing from `jobs.json`) has no limit, so a good run reads not measured, never ok; a failed one is still stale. A `finishedAt` in the future reads not measured.
+
+**Public window:** past the deadline, only an explicit PRIVATE reads closed. PUBLIC, or a visibility the GitHub source could not read, reads stale.
+
+Every stale row also adds a `freshness-stale` warn alarm to the snapshot. This machine's disk row is named as `scripts/fleet/probe.mjs` names its disk file (`scripts/fleet/config.json` `machine.hosts[hostname]`, else `machine.default`, else `pc`), so that file is not shown twice. `RF_HEAVY_SLOT_DIR` and `RF_FLEET_DIR` override the two folders.
+
 ## Hooks (`.claude/settings.json`)
 
 - `.claude/hooks/ops-post-push.mjs` (PostToolUse, Bash): a successful `git push` to

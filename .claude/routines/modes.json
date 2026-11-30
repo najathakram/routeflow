@@ -1,0 +1,4 @@
+{
+  "start-gate": "warn",
+  "assign-guard": "warn"
+}

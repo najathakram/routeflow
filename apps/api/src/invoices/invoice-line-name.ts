@@ -26,6 +26,18 @@ export const ORDER_LINE_PRODUCT_SELECT = {
   unitsPerBox: true,
   trackedCategoryId: true,
   trackedSubcategoryId: true,
+  category: true, // W-1485: the free-text category a new invoice line is stamped with (productCategoryLabelOf)
+} as const;
+
+/**
+ * THE include of every order read that feeds `buildInvoiceItemData` (an order's non-cancelled lines): the frozen
+ * composition rows, the product facts above, and the line's own tracked category (W-1485: its name is the heading of a
+ * SEPARATE_SECTION line). One constant, so a loader cannot miss a field the builder reads (the F1 / F2 class).
+ */
+export const ORDER_LINE_INCLUDE = {
+  components: { orderBy: { position: "asc" as const } },
+  product: { select: ORDER_LINE_PRODUCT_SELECT },
+  trackedCategory: { select: { name: true, invoiceTreatment: true } },
 } as const;
 
 export interface LineNameProduct extends DisplayNameProduct {

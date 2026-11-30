@@ -1,0 +1,28 @@
+# gitleaks config for the PR secrets scan (.github/workflows/secrets-scan.yml).
+# Defaults stay on; only documented false positives are allowed below, each with a reason.
+title = "routeflow gitleaks"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "known false positives"
+paths = [
+  # lockfile integrity hashes look like high-entropy keys
+  '''package-lock\.json$''',
+]
+# Placeholder VALUES, wherever they appear (example env files included), matched against the detected
+# secret. No file is allowlisted whole, so a real secret pasted into an .env.example is still caught.
+# scripts/ci/gitleaks-config.test.mjs checks every secret-named value in the tracked .env.example
+# files against this list.
+regexes = [
+  '''^$''',
+  '''(?i)^change-?me''',
+  '''(?i)^your[-_]''',
+  '''(?i)^replace-with-''',
+  # plain placeholder words used as example values (POSTGRES_PASSWORD=pass)
+  '''(?i)^(user|pass|password|secret)$''',
+  '''^<[^>]*>$''',
+  '''(?i)^x{3,}''',
+  '''(?i)(example\.(com|org|net)|localhost|127\.0\.0\.1)''',
+]

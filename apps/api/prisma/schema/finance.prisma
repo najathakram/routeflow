@@ -262,6 +262,10 @@ model Invoice {
   createdAt              DateTime                 @default(now())
   updatedAt              DateTime                 @updatedAt
   tenantId               String?
+  // W-1485 / SA-1308: the line-grouping mode FROZEN at create (null = none, the order shown today; "category" = headings over the
+  // stored order). Written only in an invoice.create literal, through seedLineGrouping; no edit, restatement or PATCH writes it.
+  // DISPLAY ONLY: never money. Null for every invoice that exists before the switch.
+  lineGrouping           String?
 
   customer           Customer               @relation(fields: [customerId], references: [id])
   tenant             Tenant?                @relation(fields: [tenantId], references: [id])
@@ -434,6 +438,9 @@ model InvoiceItem {
   baseLabel          String?
   packLabel          String?
   lineCode           String?
+  // W-1485 / SA-1308: the category heading snapshotted when the line was created (the tracked category name for a
+  // SEPARATE_SECTION line, else the trimmed Product.category; null = uncategorised). DISPLAY ONLY, never money, never a live join.
+  productCategoryLabel String?
 
   // Units program S6 (SA-795 (g), G1): the invoice unit snapshot taken at issue (unit word + pieces per
   // that unit). DISPLAY ONLY: never read by totals, tax, payments, credits or the ledger. Null = legacy.

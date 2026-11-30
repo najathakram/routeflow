@@ -510,3 +510,4 @@ Catch-up (2026-11-27, window 50): [packages/landing-2026-11-27-w50.md](packages/
 Catch-up (2026-11-27, window 51): [packages/landing-2026-11-27-w51.md](packages/landing-2026-11-27-w51.md): `payment-terms.ts` (termDays, PAYMENT_TERM_PRESETS), `invoice-status-tone.ts`, `tenant-bucket.ts`, `BuyerEditClosedReason`.
 
 Catch-up (2026-11-28, window 52): [packages/landing-2026-11-28-w52.md](packages/landing-2026-11-28-w52.md) — plan-pick error codes and fixed sentences, issued-invoice edit types, `editableFreeUnits` in pricing.
+Catch-up (2026-11-29, window 54): [packages/landing-2026-11-29-w54.md](packages/landing-2026-11-29-w54.md) — `subscription-term` helpers in pricing, regulated POD reasons and lines, `LEGACY_IMPORT_*` codes.

@@ -9,6 +9,7 @@ import type { ResolvedLineUnits } from "../products/line-units";
 import { isUnitAware } from "../orders/unit-line-build";
 import { buildInvoiceUnitLine } from "./invoice-unit-line";
 import { displayLineDescription } from "./invoice-line-name";
+import { productCategoryLabelOf } from "./invoice-line-grouping";
 import { priceLineItem, type LineOverrideCtx } from "./invoice-line-override";
 import {
   categoryTaxSnapshotOf,
@@ -92,7 +93,12 @@ export function buildManualInvoiceLines(
         tenantId,
       });
       subtotal += unitLine.subtotal;
-      return { ...unitLine, ...stamp };
+      // W-1485: the heading is frozen with the line (a SEPARATE_SECTION line takes its tracked category's name)
+      return {
+        ...unitLine,
+        ...stamp,
+        productCategoryLabel: productCategoryLabelOf({ product, trackedCategory: category }),
+      };
     }
     const livePack = product?.unitsPerBox; // the ONE read of the live pack (line-units call-site ratchet)
     let qty = item.qty;
@@ -221,6 +227,7 @@ export function buildManualInvoiceLines(
       // line even if the product is re-classified afterward.
       trackedCategoryId: product?.trackedCategoryId ?? null,
       trackedSubcategoryId: product?.trackedSubcategoryId ?? null,
+      productCategoryLabel: productCategoryLabelOf({ product, trackedCategory: category }), // W-1485: frozen with the line
       // RF-4: per-line category tax snapshot (folded into taxTotal below).
       categoryTaxAmount,
       // B297 (SA-088): the rate trio categoryTaxAmount was computed from.

@@ -1782,6 +1782,7 @@ export class ImportService {
               paidAt,
               notes,
               terms,
+              lineGrouping: null, // W-1485: a historical document is never grouped
               items: { create: itemsData },
             },
           });

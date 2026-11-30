@@ -148,7 +148,10 @@ export const COPIERS: Copier[] = [
       R510_STAMP, // row 510: order -> invoice carries the staff override (no re-warn), split included
     // #2717 M3: the FIXED stamp and the frozen component rows ride `...invoiceCompositionFields(...)`, an opaque
     // local spread (invoice-line-composition.ts), for exactly the pieces this bill covers.
-    rederived: "description msrp taxRate compositionMode recipeId recipeVersion position", // position: stampFromOrder after the literal
+    // W-1485: productCategoryLabel is the heading the line was created under, read from the order line's product at THIS build
+    // (productCategoryLabelOf); the restatement rebuilds carry the stored label by orderItemId (invoice-line-grouping.ts).
+    rederived:
+      "description msrp taxRate compositionMode recipeId recipeVersion position productCategoryLabel", // position: stampFromOrder after the literal
     components: "carried",
     reset: "discount " + INVOICE_UNIT_RESET,
     // #2169 (SA-395): built from a request line, never a copy of a system-stamped source line.
@@ -166,7 +169,8 @@ export const COPIERS: Copier[] = [
       // #2169 (SA-395): a duplicated NSF fee line stays a real system-written NSF line — carried
       // verbatim, same as every other snapshot column here.
       "categoryTaxType categoryTaxRate categoryPriceIncludesTax systemKind " + // B297: the source line's trio, verbatim
-      "overrideReason overriddenBy", // H3b: travel with the override price they explain
+      "overrideReason overriddenBy " + // H3b: travel with the override price they explain
+      "productCategoryLabel", // W-1485: a copy keeps the heading its source line was created under (the copy's lineGrouping is re-seeded)
     // unit lines are refused (409); order-linked invoices are refused (RF-011), and composed lines exist only on those
     na: "unitLabel orderItemId compositionMode recipeId recipeVersion",
     // row 510: a duplicate is a new sale, re-judged; the source line's override is never copied.
@@ -205,7 +209,7 @@ export const COPIERS: Copier[] = [
     // B659: the category tax is priced at CONVERT time from the live category (never a quote-date
     // rate), and the B297 trio is stamped beside it (`...categorySnapshot`, an opaque spread).
     rederived:
-      "taxRate msrp trackedCategoryId trackedSubcategoryId categoryTaxAmount categoryTaxType categoryTaxRate categoryPriceIncludesTax position", // position: stampInvoicePositions after the literal
+      "taxRate msrp trackedCategoryId trackedSubcategoryId categoryTaxAmount categoryTaxType categoryTaxRate categoryPriceIncludesTax position productCategoryLabel", // position: stampInvoicePositions after the literal; productCategoryLabel: W-1485, the live product/category at convert time
     // row 510: the estimate line has no stamp; a convert is re-judged (a fresh override is a new stamp, not a copy).
     // SA-827: the display-unit snapshot is frozen at the new invoice's own first issue.
     reset: "discount " + R510_STAMP + " " + INVOICE_UNIT_RESET,
@@ -229,7 +233,7 @@ export const COPIERS: Copier[] = [
     carried: "description productId qty unitPrice discount taxRate",
     // InvoicesService.create prices the category tax and stamps the B297 trio from the LIVE category.
     rederived:
-      "subtotal msrp categoryTaxAmount categoryTaxType categoryTaxRate categoryPriceIncludesTax position", // position: stamped inside InvoicesService.create, in the template rows' read order
+      "subtotal msrp categoryTaxAmount categoryTaxType categoryTaxRate categoryPriceIncludesTax position productCategoryLabel", // position: stamped inside InvoicesService.create, in the template rows' read order; productCategoryLabel (W-1485): stamped there too, from the live product
     // #2169 (SA-395): a template-generated line, never a copy of a system-stamped source line.
     na: "originalPrice priceType promoFreeUnits notes orderItemId systemKind compositionMode recipeId recipeVersion overrideReason overriddenBy", // RecurringInvoiceItem has none of these columns
     // row 510 (#2093): a breached line is skipped, never stamped; an override is never carried forward.
@@ -348,7 +352,8 @@ export const COPIERS: Copier[] = [
     target: "ReturnItem",
     anchor: { via: "prop", name: "items" },
     carried: "productId qty reason restock condition notes sourceOrderItemId", // SA-1042 B9b: a line item records its line
-    na: "unitPrice subtotal taxAmount categoryTax priceSource originalPrice overrideReason overriddenBy", // priced later by priceReturn
+    // priced later by priceReturn; B1458: neverBilledQty is frozen later, at receive (never at create)
+    na: "unitPrice subtotal taxAmount categoryTax priceSource originalPrice overrideReason overriddenBy neverBilledQty",
     gaps: {
       ...P0A_LABELS,
       boxes: "B665",
@@ -367,6 +372,7 @@ export const COPIERS: Copier[] = [
     carried:
       "productId reason restock condition sourceOrderId sourceInvoiceItemId sourceOrderItemId unitPrice subtotal taxAmount categoryTax priceSource originalPrice overrideReason overriddenBy",
     rederived: "qty", // TRUE pieces, unlike C11 (B660)
+    na: "neverBilledQty", // B1458 / SA-1544 L-3: an INLINE row never carries a never-billed split (null)
     gaps: {
       ...P0A_LABELS,
       boxes: "B660",
@@ -385,7 +391,7 @@ export const COPIERS: Copier[] = [
     reset: "taxRate " + INVOICE_UNIT_RESET, // taxRate forced 0
     rederived: R510_STAMP + " position", // position: stampInvoicePositions in the file's row order; row 510: the import marker (see R510_STAMP), written after the loop, not in this literal
     // #2169 (SA-395): an imported CSV line, never a copy of a system-stamped source line.
-    na: "originalPrice msrp priceType boxes pieces unitsPerBox promoFreeUnits notes orderItemId trackedCategoryId trackedSubcategoryId categoryTaxAmount unitLabel categoryTaxType categoryTaxRate categoryPriceIncludesTax systemKind compositionMode recipeId recipeVersion overrideReason overriddenBy",
+    na: "productCategoryLabel originalPrice msrp priceType boxes pieces unitsPerBox promoFreeUnits notes orderItemId trackedCategoryId trackedSubcategoryId categoryTaxAmount unitLabel categoryTaxType categoryTaxRate categoryPriceIncludesTax systemKind compositionMode recipeId recipeVersion overrideReason overriddenBy",
     components: "na",
     // row 510 (#2093): historical import is exempt; it STAMPS the fixed "Imported (historical)" marker (importing user,
     // rules matched at import) AFTER the loop, through import-restriction-marker.ts: re-derived from the live rules.

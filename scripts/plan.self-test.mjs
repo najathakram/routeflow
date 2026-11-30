@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { BLOCK_AT, WARN_AT } from "./lib/pr-size.mjs";
+import { readEffectiveVerify } from "./lib/verify-chain.mjs";
 import { checkAll, main } from "./plan.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -224,8 +225,8 @@ try {
     /import\s*\{[^}]*\bBLOCK_AT\b[^}]*\bWARN_AT\b[^}]*\}\s*from\s*"\.\/lib\/pr-size\.mjs"/;
   check("P11 imports WARN_AT and BLOCK_AT, never redefines", imported.test(src), true);
   check("P11 no local WARN_AT/BLOCK_AT", /(const|let|var)\s+(WARN_AT|BLOCK_AT)\b/.test(src), false);
-  const verify = JSON.parse(readFileSync(path.join(HERE, "..", "package.json"), "utf8")).scripts
-    .verify;
+  // The full chain in run order: package.json's verify line with the chain file expanded.
+  const verify = readEffectiveVerify(path.join(HERE, ".."));
   const wired = ["scripts/plan.self-test.mjs", "scripts/plan.mjs --check-all"];
   check(
     "P11 verify runs the self-test and --check-all",

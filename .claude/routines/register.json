@@ -1,0 +1,277 @@
+{
+  "note": "One row per fleet routine. kind: hook (file in .claude/hooks; event names the settings.json hook event whose command runs it), script (repo file; settingsRegistered:true plus event means settings.json runs it under that event), git-hook, ci (workflow file; an enforce row must have an automatic trigger), job (scheduled job id, not checkable here), none. mode: enforce (blocks), warn (prints), record (only logs), none (no enforcer). A row with modeKey takes its mode from .claude/routines/modes.json (the one switch: warn, enforce or off) and carries no mode field of its own, so flipping a hook is one line there. The register spec prints the table; rows with mode none or off are the owner's list.",
+  "routines": [
+    {
+      "id": "R1",
+      "routine": "Leak check before push",
+      "binds": "every lane",
+      "kind": "git-hook",
+      "ref": ".husky/pre-push",
+      "mode": "enforce"
+    },
+    {
+      "id": "R2",
+      "routine": "Test-tenant guard",
+      "binds": "scripts",
+      "kind": "script",
+      "ref": "scripts/lib/test-tenants.cjs",
+      "mode": "enforce"
+    },
+    {
+      "id": "R3",
+      "routine": "Agent telemetry",
+      "binds": "SubagentStop",
+      "kind": "hook",
+      "ref": ".claude/hooks/agent-log.mjs",
+      "event": "SubagentStop",
+      "mode": "record"
+    },
+    {
+      "id": "R4",
+      "routine": "Lessons per bug fix (Gate 3, trailer-deferrable)",
+      "binds": "fixer",
+      "kind": "hook",
+      "ref": ".claude/hooks/stop.mjs",
+      "event": "Stop",
+      "mode": "enforce"
+    },
+    {
+      "id": "R5",
+      "routine": "Code map refresh (Gate 2, trailer-deferrable)",
+      "binds": "bookkeeping PR",
+      "kind": "hook",
+      "ref": ".claude/hooks/stop.mjs",
+      "event": "Stop",
+      "mode": "enforce"
+    },
+    {
+      "id": "R6",
+      "routine": "Stale checkout warning",
+      "binds": "every session",
+      "kind": "hook",
+      "ref": ".claude/hooks/stale-checkout.mjs",
+      "event": "SessionStart",
+      "mode": "warn"
+    },
+    {
+      "id": "R7",
+      "routine": "Graph refresh",
+      "binds": "each machine",
+      "kind": "none",
+      "ref": "",
+      "mode": "none",
+      "note": "no scheduler yet (scripts/graph-refresh.mjs exists, nothing runs it)"
+    },
+    {
+      "id": "R8",
+      "routine": "Ops item and event updates",
+      "binds": "lanes, lead",
+      "kind": "hook",
+      "ref": ".claude/hooks/ops-stop.mjs",
+      "event": "Stop",
+      "mode": "enforce",
+      "note": "enforce; third identical block passes"
+    },
+    {
+      "id": "R9",
+      "routine": "Owner-ask ledger",
+      "binds": "lead",
+      "kind": "hook",
+      "ref": ".claude/hooks/ask-record.mjs",
+      "event": "UserPromptSubmit",
+      "mode": "record",
+      "note": "records and reprints; nothing blocks on an old ask yet"
+    },
+    {
+      "id": "R10a",
+      "routine": "Builder seat cap and ranked-item start",
+      "binds": "lead",
+      "kind": "hook",
+      "ref": ".claude/hooks/start-gate.mjs",
+      "event": "PreToolUse",
+      "modeKey": "start-gate"
+    },
+    {
+      "id": "R10b",
+      "routine": "State reprint after compact or resume",
+      "binds": "lead",
+      "kind": "hook",
+      "ref": ".claude/hooks/state-reprint.mjs",
+      "event": "SessionStart",
+      "mode": "warn"
+    },
+    {
+      "id": "R11",
+      "routine": "Bug register close-outs (Gate 4, report only)",
+      "binds": "merge desk",
+      "kind": "hook",
+      "ref": ".claude/hooks/stop.mjs",
+      "event": "Stop",
+      "mode": "warn"
+    },
+    {
+      "id": "R12",
+      "routine": "Bookkeeping follow-up PR",
+      "binds": "lead, desk",
+      "kind": "hook",
+      "ref": ".claude/hooks/stop.mjs",
+      "event": "Stop",
+      "mode": "warn",
+      "note": "trailer only; no collector"
+    },
+    {
+      "id": "R13",
+      "routine": "Handoff card and next-lead prompt",
+      "binds": "lead",
+      "kind": "none",
+      "ref": "",
+      "mode": "none",
+      "note": "state-reprint reads the newest card but nothing writes one"
+    },
+    {
+      "id": "R14",
+      "routine": "IDLE SWEEP",
+      "binds": "lead",
+      "kind": "none",
+      "ref": "",
+      "mode": "none",
+      "note": "session cron, dies with the session"
+    },
+    {
+      "id": "R15",
+      "routine": "OPS WATCH pass",
+      "binds": "lead",
+      "kind": "none",
+      "ref": "",
+      "mode": "none",
+      "note": "session cron"
+    },
+    {
+      "id": "R16",
+      "routine": "Fact-check before sends",
+      "binds": "lead, lanes",
+      "kind": "hook",
+      "ref": ".claude/hooks/fact-check.mjs",
+      "event": "PreToolUse",
+      "mode": "warn"
+    },
+    {
+      "id": "R16b",
+      "routine": "Double assignment of one item",
+      "binds": "lead",
+      "kind": "hook",
+      "ref": ".claude/hooks/assign-guard.mjs",
+      "event": "PreToolUse",
+      "modeKey": "assign-guard"
+    },
+    {
+      "id": "R17",
+      "routine": "Skills drift check",
+      "binds": "every session",
+      "kind": "script",
+      "ref": "scripts/skills-drift.mjs",
+      "event": "SessionStart",
+      "settingsRegistered": true,
+      "mode": "warn"
+    },
+    {
+      "id": "R17b",
+      "routine": "Git hooks installed check",
+      "binds": "every session",
+      "kind": "script",
+      "ref": "scripts/check-git-hooks.mjs",
+      "event": "SessionStart",
+      "settingsRegistered": true,
+      "mode": "warn"
+    },
+    {
+      "id": "R18",
+      "routine": "Design Gate (Gate 6, dark)",
+      "binds": "author, reviewer",
+      "kind": "hook",
+      "ref": ".claude/hooks/stop.mjs",
+      "event": "Stop",
+      "mode": "warn"
+    },
+    {
+      "id": "R19",
+      "routine": "Temporary orders expire",
+      "binds": "lead",
+      "kind": "hook",
+      "ref": ".claude/hooks/orders-expiry.mjs",
+      "event": "SessionStart",
+      "mode": "warn"
+    },
+    {
+      "id": "R19b",
+      "routine": "Questions to the owner outside the question box (count)",
+      "binds": "lead",
+      "kind": "hook",
+      "ref": ".claude/hooks/question-count.mjs",
+      "event": "Stop",
+      "mode": "record",
+      "note": "counts only, never blocks"
+    },
+    {
+      "id": "R20",
+      "routine": "Retro every ten runs",
+      "binds": "lead",
+      "kind": "none",
+      "ref": "",
+      "mode": "none"
+    },
+    {
+      "id": "R22",
+      "routine": "Catches log",
+      "binds": "reviewer",
+      "kind": "none",
+      "ref": "",
+      "mode": "none"
+    },
+    {
+      "id": "R24",
+      "routine": "Post-deploy check",
+      "binds": "CI",
+      "kind": "ci",
+      "ref": ".github/workflows/ci.yml",
+      "mode": "enforce",
+      "note": "the e2e job runs on Railway's deployment_status (post-deploy.yml is manual dispatch only)"
+    },
+    {
+      "id": "R25",
+      "routine": "Disk janitor",
+      "binds": "lead with owner yes",
+      "kind": "none",
+      "ref": "",
+      "mode": "none",
+      "note": "by hand"
+    },
+    {
+      "id": "R26",
+      "routine": "Visibility watchdog liveness",
+      "binds": "lead",
+      "kind": "none",
+      "ref": "",
+      "mode": "none",
+      "note": "no liveness check"
+    },
+    {
+      "id": "R27",
+      "routine": "Daily owner digest",
+      "binds": "nobody",
+      "kind": "none",
+      "ref": "",
+      "mode": "none"
+    },
+    {
+      "id": "R28",
+      "routine": "Plane triage brief",
+      "binds": "every session",
+      "kind": "script",
+      "ref": "scripts/campaign/plane-triage.mjs",
+      "event": "SessionStart",
+      "settingsRegistered": true,
+      "mode": "warn"
+    }
+  ]
+}

@@ -17,6 +17,7 @@ import {
   revertedNumbers,
 } from "./reconcile.mjs";
 import { summarizeChecks } from "./collector.mjs";
+import { itemGithub, truthFresh } from "./github-truth.mjs";
 import { memberName, membersOf, resolveLaneId } from "./config.mjs";
 
 export { linkItemFor };
@@ -272,6 +273,7 @@ export function buildSnapshot({
   authEnabled,
   mask: maskFn = (t) => t,
   maskStatus = null,
+  serving = null,
 }) {
   const specsData = sources.specs?.data ?? null;
   const cfg = config ?? specsData?.config;
@@ -287,6 +289,11 @@ export function buildSnapshot({
   const gh = sources.github?.data ?? null;
   const openRaw = gh?.open ?? [];
   const mergedRaw = gh?.merged ?? [];
+  // L5a: GitHub's own PR facts, only while the github source is ok and fresh; otherwise "not
+  // measured" (the collector keeps its last good data, which must never read as a current green).
+  const truthOk = truthFresh(sources.github, now, cfg?.thresholds?.sourceStaleFactor ?? 3);
+  const truthRows = gh?.truth instanceof Map ? [...gh.truth.values()] : (gh?.truth ?? []);
+  const truth = truthOk ? new Map(truthRows.map((r) => [r.number, r])) : null;
   const branchesRaw = sources.branches?.data?.branches ?? [];
   const areasOf = (files) => uniq((files ?? []).map((f) => fileToArea(f).area));
 
@@ -306,6 +313,7 @@ export function buildSnapshot({
     draft: Boolean(p.draft),
     branch: p.branch,
     headSha: p.headSha ?? null,
+    mergeable: truth?.get(p.number)?.mergeable ?? null,
     checks: p.checks ?? null,
     ...checkGateOf(p.runs),
     updatedAt: p.updatedAt ?? null,
@@ -319,6 +327,7 @@ export function buildSnapshot({
     branch: p.branch,
     mergedAt: p.mergedAt ?? null,
     mergeSha: p.mergeSha ?? null,
+    live: truth?.get(p.number)?.live ?? null,
     url: p.url ?? null,
     item: linkItemFor({ number: p.number, branch: p.branch, title: p.title, body: p.body }, state),
   }));
@@ -694,6 +703,7 @@ export function buildSnapshot({
       out.awaitingDeploy = { pr: landed.number, mergedAt: iso(landed.at) };
     }
     if (info?.answered && out.answeredAt === null) out.answeredAt = iso(info.at);
+    out.github = itemGithub(state.items.get(out.id)?.links?.prs ?? [], truth, truthOk);
   }
   const ownerQueue = stateItems
     .filter(
@@ -1138,6 +1148,7 @@ export function buildSnapshot({
   return {
     generatedAt: iso(now),
     machine,
+    serving: { commit: serving },
     ...(typeof authEnabled === "boolean" ? { authEnabled } : {}),
     ...(maskStatus ? { maskStatus } : {}),
     sources: outSources,
