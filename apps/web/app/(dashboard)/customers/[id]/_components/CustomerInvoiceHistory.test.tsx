@@ -5,8 +5,27 @@ import { CustomerInvoiceHistory } from "./CustomerInvoiceHistory";
 // W-1468: the customer page's invoice history is server-paged, server-filtered and server-sorted.
 const useInvoices = jest.fn();
 const refetch = jest.fn();
+const downloadMutate = jest.fn();
 jest.mock("@/lib/api/invoices", () => ({
   useInvoices: (...a: unknown[]) => useInvoices(...a),
+  useDownloadInvoicePdf: () => ({
+    mutate: (...a: unknown[]) => downloadMutate(...a),
+    isPending: false,
+  }),
+}));
+const apiGet = jest.fn();
+jest.mock("@/lib/api-client", () => ({
+  apiClient: { get: (...a: unknown[]) => apiGet(...a) },
+}));
+const downloadCsv = jest.fn();
+jest.mock("@/lib/export", () => ({
+  ...jest.requireActual("@/lib/export"),
+  downloadCsv: (...a: unknown[]) => downloadCsv(...a),
+}));
+const toast = jest.fn();
+jest.mock("@routeflow/ui/web", () => ({
+  ...jest.requireActual("@routeflow/ui/web"),
+  useToast: () => ({ toast: (...a: unknown[]) => toast(...a) }),
 }));
 const print = jest.fn();
 jest.mock("@/lib/use-print-invoice", () => ({
@@ -47,6 +66,10 @@ beforeEach(() => {
   useInvoices.mockReset();
   refetch.mockReset();
   print.mockReset();
+  downloadMutate.mockReset();
+  apiGet.mockReset();
+  downloadCsv.mockReset();
+  toast.mockReset();
   rows = [row("1")];
   total = 1;
   isError = false;
@@ -225,5 +248,96 @@ describe("states", () => {
     fireEvent.click(screen.getByRole("button", { name: "Paid" }));
     expect(screen.getByText("No invoices match")).toBeInTheDocument();
     expect(screen.queryByText("Create Invoice")).not.toBeInTheDocument();
+  });
+
+  // LT-4 (backlog row 02 follow-up): download one invoice's PDF from its row, and export the history as CSV.
+  it("downloads that row's PDF through the shared hook, named by its invoice number", () => {
+    rows = [row("1"), row("2")];
+    total = 2;
+    view();
+    fireEvent.click(screen.getByRole("button", { name: "Download invoice INV-2 as PDF" }));
+    expect(downloadMutate).toHaveBeenCalledTimes(1);
+    expect(downloadMutate.mock.calls[0][0]).toBe("2");
+    // the success callback saves the blob under the invoice number
+    const click = jest.fn();
+    const realCreate = document.createElement.bind(document);
+    const spy = jest.spyOn(document, "createElement").mockImplementation((tag: string) => {
+      const el = realCreate(tag);
+      if (tag === "a") (el as HTMLAnchorElement).click = click;
+      return el;
+    });
+    const createUrl = jest.fn(() => "blob:x");
+    const revokeUrl = jest.fn();
+    Object.assign(URL, { createObjectURL: createUrl, revokeObjectURL: revokeUrl });
+    act(() => downloadMutate.mock.calls[0][1].onSuccess({ url: "u", blob: new Blob(["%PDF"]) }));
+    const anchor = spy.mock.results.find((r) => (r.value as HTMLElement).tagName === "A")
+      ?.value as HTMLAnchorElement;
+    expect(anchor.download).toBe("INV-2.pdf");
+    expect(click).toHaveBeenCalledTimes(1);
+    spy.mockRestore();
+  });
+
+  it("a failed PDF says so instead of failing silently", () => {
+    view();
+    fireEvent.click(screen.getByRole("button", { name: "Download invoice INV-1 as PDF" }));
+    act(() => downloadMutate.mock.calls[0][1].onError(new Error("boom")));
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Couldn't download the PDF", variant: "error" }),
+    );
+  });
+
+  it("exports the CSV with the view's own filters from page 1 [only the page on screen: 25 rows]", async () => {
+    rows = [row("1")];
+    total = 30;
+    apiGet.mockResolvedValue({
+      data: {
+        data: [
+          row("1", {
+            invoiceNumber: "INV-9",
+            isOverdue: true,
+            dueDate: "2026-11-19T00:00:00.000Z",
+          }),
+        ],
+        meta: { total: 30 },
+      },
+    });
+    view();
+    fireEvent.click(screen.getByRole("button", { name: "Overdue" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
+    });
+    expect(apiGet).toHaveBeenCalledWith("/invoices", {
+      params: expect.objectContaining({ customerId: "c1", isOverdue: true, page: 1, limit: 1000 }),
+    });
+    expect(downloadCsv).toHaveBeenCalledTimes(1);
+    const [filename, headers, csvRows] = downloadCsv.mock.calls[0];
+    expect(filename).toMatch(/^customer-invoices-\d{4}-\d{2}-\d{2}\.csv$/);
+    expect(headers[0]).toBe("Invoice #");
+    expect(csvRows[0][0]).toBe("INV-9");
+    expect(csvRows[0][7]).toBe(10);
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it("over 1,000 rows it exports the first 1,000 and says how many were left", async () => {
+    apiGet.mockResolvedValue({ data: { data: [row("1")], meta: { total: 1250 } } });
+    view();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
+    });
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Exported the first 1000 invoices", variant: "warning" }),
+    );
+  });
+
+  it("a failed export says so", async () => {
+    apiGet.mockRejectedValue(new Error("network"));
+    view();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
+    });
+    expect(downloadCsv).not.toHaveBeenCalled();
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Export failed", variant: "error" }),
+    );
   });
 });

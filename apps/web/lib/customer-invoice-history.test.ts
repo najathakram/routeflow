@@ -1,8 +1,12 @@
 import {
   DUE_SOON_DAYS,
+  HISTORY_CSV_HEADERS,
+  HISTORY_EXPORT_LIMIT,
   HISTORY_FILTERS,
   HISTORY_PAGE_SIZE,
   SEARCH_DEBOUNCE_MS,
+  historyCsvRows,
+  historyExportParams,
   historyQueryParams,
   invoiceRowFigures,
   type HistoryFilter,
@@ -93,5 +97,79 @@ describe("invoiceRowFigures (T14)", () => {
       credit: 0,
       daysOverdue: null,
     });
+  });
+});
+
+// LT-4 (backlog row 02 follow-up): CSV export of the history. The export runs the SAME server filters as the screen,
+// from page 1, up to the list API's 1,000-row ceiling, and writes the same figures the table shows.
+describe("historyExportParams", () => {
+  it("keeps the view's filter, search and sort, from page 1 at the export limit", () => {
+    expect(HISTORY_EXPORT_LIMIT).toBe(1000);
+    const p = historyExportParams({
+      customerId: "c1",
+      filter: "overdue",
+      search: " INV-9 ",
+      sortBy: "dueDate",
+      sortOrder: "asc",
+      page: 4,
+    });
+    expect(p).toEqual({
+      customerId: "c1",
+      page: 1,
+      limit: 1000,
+      sortBy: "dueDate",
+      sortOrder: "asc",
+      isOverdue: true,
+      search: "INV-9",
+    });
+  });
+});
+
+describe("historyCsvRows", () => {
+  const inv = {
+    invoiceNumber: "INV-7",
+    issueDate: "2026-11-01T00:00:00.000Z",
+    dueDate: "2026-11-10T00:00:00.000Z",
+    total: 120.5,
+    paidAmount: 20,
+    creditApplied: 5.1,
+    advanceApplied: 0.2,
+    balanceDue: 95.2,
+    isOverdue: true,
+    status: "PARTIAL",
+  };
+
+  it("has one header per column the table shows, plus credit as its own column", () => {
+    expect(HISTORY_CSV_HEADERS).toEqual([
+      "Invoice #",
+      "Date",
+      "Due Date",
+      "Total",
+      "Paid",
+      "Credit",
+      "Balance Due",
+      "Days overdue",
+      "Status",
+    ]);
+  });
+
+  it("writes the table's figures: cash paid, credit apart, days overdue on the tenant day [credit folded into paid: 25.30]", () => {
+    expect(historyCsvRows([inv as never], "2026-11-29")).toEqual([
+      ["INV-7", "2026-11-01", "2026-11-10", "120.50", "20.00", "5.30", "95.20", 19, "PARTIAL"],
+    ]);
+  });
+
+  it("a row that is not overdue has an empty days cell, never 0, and missing dates are empty", () => {
+    const row = {
+      ...inv,
+      isOverdue: false,
+      issueDate: null,
+      dueDate: null,
+      creditApplied: 0,
+      advanceApplied: 0,
+    };
+    expect(historyCsvRows([row as never], "2026-11-29")).toEqual([
+      ["INV-7", "", "", "120.50", "20.00", "0.00", "95.20", "", "PARTIAL"],
+    ]);
   });
 });

@@ -77,6 +77,64 @@ export function historyQueryParams(state: HistoryQueryState): HistoryQueryParams
   return params;
 }
 
+/** The list API's row ceiling (`limit` ≤ 1000): the CSV holds at most this many invoices. */
+export const HISTORY_EXPORT_LIMIT = 1000;
+
+/** The CSV export runs the view's own server filters, search and sort, from page 1 at the export limit. */
+export function historyExportParams(state: HistoryQueryState): HistoryQueryParams {
+  return { ...historyQueryParams({ ...state, page: 1 }), limit: HISTORY_EXPORT_LIMIT };
+}
+
+export const HISTORY_CSV_HEADERS = [
+  "Invoice #",
+  "Date",
+  "Due Date",
+  "Total",
+  "Paid",
+  "Credit",
+  "Balance Due",
+  "Days overdue",
+  "Status",
+] as const;
+
+const money = (n: number | null | undefined) => roundMoney(Number(n ?? 0)).toFixed(2);
+const day = (d: string | null | undefined) => (d ? d.split("T")[0] : "");
+
+/** The CSV rows: the same figures the table shows (cash paid, credit apart, days overdue on the tenant day). */
+export function historyCsvRows(
+  invoices: ReadonlyArray<
+    Pick<
+      Invoice,
+      | "invoiceNumber"
+      | "issueDate"
+      | "dueDate"
+      | "total"
+      | "balanceDue"
+      | "status"
+      | "paidAmount"
+      | "creditApplied"
+      | "advanceApplied"
+      | "isOverdue"
+    >
+  >,
+  tenantDay: string | undefined,
+): (string | number)[][] {
+  return invoices.map((inv) => {
+    const { paid, credit, daysOverdue } = invoiceRowFigures(inv, tenantDay);
+    return [
+      inv.invoiceNumber,
+      day(inv.issueDate),
+      day(inv.dueDate),
+      money(inv.total),
+      money(paid),
+      money(credit),
+      money(inv.balanceDue),
+      daysOverdue ? daysOverdue : "", // as the table: no count shows a dash, never 0
+      inv.status,
+    ];
+  });
+}
+
 /**
  * The Paid / credit / Days overdue cells of one row. Paid is the server's cash `paidAmount`; credit is shown beside it
  * (never folded in); days overdue only when the server says the invoice is overdue.
