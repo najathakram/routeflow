@@ -55,6 +55,7 @@ const TENANT_TABLES = [
   "PurchaseOrderReceiptLine",
   "PurchaseOrderCharge",
   "PurchaseOrderChargeAllocation",
+  "PurchaseOrderChargePosting",
   "VendorBill",
   "VendorBillItem",
   "BillPayment",

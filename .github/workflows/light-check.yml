@@ -20,12 +20,17 @@ on:
       - ".vscode/**"
       - "LICENSE"
       - "local-assets/**"
+  # Every master push, unfiltered (ci.yml rule 3, 2026-11-30): this job's tests read files outside
+  # its own paths, so a merge another check owned can still turn it red (#4625). master-green reads it.
+  push:
+    branches: [master]
 
 permissions:
   contents: read
 
+# A PR run is keyed on its number; a master push on its commit, so one merge never cancels another's run.
 concurrency:
-  group: light-check-${{ github.event.pull_request.number }}
+  group: light-check-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 jobs:
