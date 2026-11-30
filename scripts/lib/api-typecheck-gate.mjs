@@ -18,8 +18,14 @@
 // exit 75; it never skips.
 import os from "node:os";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
-import { parseVmStat, resolveDir } from "./heavy-slot.mjs";
+import {
+  GB,
+  LIMITS_FILE,
+  freeBytes,
+  freeFloorFrom,
+  gbText as gb,
+  limitsPathFor,
+} from "./machine-limits.mjs";
 import { acquireLock, ownerPath, releaseLock } from "./mkdir-lock.mjs";
 import { readFileSync } from "node:fs";
 
@@ -27,7 +33,6 @@ export const LOCK_NAME = "api-typecheck.lock";
 export const MAX_DEFAULT_FLOOR_GB = 12;
 export const FLOOR_SHARE_OF_TOTAL = 0.4;
 export const FLOOR_ENV = "RF_TYPECHECK_MIN_FREE_GB";
-export const LIMITS_FILE = "limits.json";
 export const LIMITS_KEY = "typecheckMinFreeGb";
 export const WAIT_LINE_MS = 30_000;
 export const POLL_MS = 2_000;
@@ -37,7 +42,7 @@ export const GATE_LABEL = Object.freeze({
   prefix: "api-typecheck",
   holder: "another API type check",
 });
-const GB = 1024 ** 3;
+export { LIMITS_FILE, freeBytes };
 
 /** True when the gate applies: not CI, not switched off. */
 export const needsGate = (env = process.env) => !env.CI && env.RF_API_TYPECHECK_GATE !== "off";
@@ -46,56 +51,27 @@ export const needsGate = (env = process.env) => !env.CI && env.RF_API_TYPECHECK_
 export const locksDir = (env = process.env, home = os.homedir()) =>
   env.RF_LOCKS_DIR || path.join(home, ".routeflow", "locks");
 
-const asGb = (raw) => {
-  const n = typeof raw === "string" && raw.trim() !== "" ? Number(raw) : raw;
-  return typeof n === "number" && Number.isFinite(n) && n >= 0 ? n : null;
-};
-
 /**
  * This machine's free-RAM floor: { bytes, source, notes }. First valid of: the env var, the machine-local
  * limits.json, then min(12 GB, 0.4 x total). A present but bad value adds a note and falls through, never blocks.
+ * The reader is shared with the verify seats (scripts/lib/machine-limits.mjs).
  */
 export function freeFloor({
   env = process.env,
   totalBytes = os.totalmem(),
-  limitsPath = path.join(resolveDir(env), LIMITS_FILE),
-  readFile = (f) => readFileSync(f, "utf8"),
+  limitsPath = limitsPathFor(env),
+  readFile,
 } = {}) {
-  const notes = [];
-  const raw = env[FLOOR_ENV];
-  if (raw !== undefined && raw !== "") {
-    const n = asGb(raw);
-    if (n !== null) return { bytes: n * GB, source: `${FLOOR_ENV}=${raw}`, notes };
-    notes.push(`${FLOOR_ENV}="${raw}" is not a number of GB >= 0; ignored`);
-  }
-  let text = null;
-  try {
-    text = readFile(limitsPath);
-  } catch {
-    /* no machine-local limits file: the default */
-  }
-  if (text !== null) {
-    let cfg;
-    try {
-      cfg = JSON.parse(text);
-    } catch {
-      notes.push(`${limitsPath} is not valid JSON; ignored`);
-    }
-    if (cfg && typeof cfg === "object" && LIMITS_KEY in cfg) {
-      const n = asGb(cfg[LIMITS_KEY]);
-      if (n !== null) return { bytes: n * GB, source: `${limitsPath} ${LIMITS_KEY}`, notes };
-      notes.push(
-        `${limitsPath} ${LIMITS_KEY}=${JSON.stringify(cfg[LIMITS_KEY])} is not a number of GB >= 0; ignored`,
-      );
-    }
-  }
-  const share = FLOOR_SHARE_OF_TOTAL * totalBytes;
-  const bytes = Math.min(MAX_DEFAULT_FLOOR_GB * GB, share);
-  return {
-    bytes,
-    source: `default min(${MAX_DEFAULT_FLOOR_GB} GB, ${FLOOR_SHARE_OF_TOTAL} x ${gb(totalBytes)} GB total)`,
-    notes,
-  };
+  return freeFloorFrom({
+    env,
+    envName: FLOOR_ENV,
+    key: LIMITS_KEY,
+    maxGb: MAX_DEFAULT_FLOOR_GB,
+    share: FLOOR_SHARE_OF_TOTAL,
+    totalBytes,
+    limitsPath,
+    ...(readFile ? { readFile } : {}),
+  });
 }
 
 /** The longest the gate waits, in ms: RF_API_TYPECHECK_MAX_WAIT_MIN when a positive number, else 180 min. */
@@ -103,22 +79,6 @@ export function maxWaitMs(env = process.env) {
   const n = Number(env.RF_API_TYPECHECK_MAX_WAIT_MIN);
   return (Number.isFinite(n) && n > 0 ? n : DEFAULT_MAX_WAIT_MIN) * 60_000;
 }
-
-/** Free bytes now. On darwin, reclaimable pages count as free (vm_stat), as the heavy slot reads it. */
-export function freeBytes({ freemem = os.freemem, platform = process.platform, vmStat } = {}) {
-  let free = freemem();
-  if (platform === "darwin") {
-    try {
-      const text = vmStat ? vmStat() : execFileSync("vm_stat", { encoding: "utf8", timeout: 5000 });
-      free = parseVmStat(text) ?? free;
-    } catch {
-      /* keep os.freemem() */
-    }
-  }
-  return free;
-}
-
-const gb = (bytes) => (bytes / GB).toFixed(1);
 
 function readOwner(lockPath) {
   try {
