@@ -1,0 +1,22 @@
+{
+  "repo": "najathakram/routeflow",
+  "requiredChecks": ["Verify", "Parity"],
+  "requiredAlways": [],
+  "requiredWhenPresent": ["pr-form", "secrets-scan", "light-check", "tool-tests"],
+  "ciIgnore": ["**.md", ".claude/**", "docs/**", ".vscode/**", "local-assets/**", "LICENSE"],
+  "skipOkChecks": ["E2E gate (freshness)", "E2E (Playwright)"],
+  "neverMerge": [4467, 4408, 4307],
+  "productPaused": true,
+  "productPrefixes": ["apps/", "packages/"],
+  "dbPrefixes": ["apps/api/prisma/"],
+  "trailer": "Bookkeeping-Follow-Up: pending",
+  "codeRoots": ["apps/", "packages/", "scripts/", ".github/"],
+  "trustedClassifier": false,
+  "untrustedPrefixes": ["apps/mobile/", "apps/web/"],
+  "notes": [
+    "requiredChecks: needed on every PR ci.yml runs on (any file outside ciIgnore, which mirrors ci.yml paths-ignore).",
+    "requiredAlways: needed on every PR; add lane 2's light-check and pr-form once they run on every PR. protect-master.mjs requires only these.",
+    "requiredWhenPresent: lane 2 checks that exist only after lane 2 merges; absent = fine (PRs opened before that), present = must be completed and success (pending, failed or skipped refuses). Move one to requiredAlways once it runs on every PR.",
+    "trustedClassifier: true lets a tier-2 code PR merge on one mark, except paths under untrustedPrefixes (from replay-tier.mjs)."
+  ]
+}

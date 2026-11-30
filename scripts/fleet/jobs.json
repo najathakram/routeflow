@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "jobs": [
+    {
+      "id": "desk-dry-run",
+      "command": ["node", "scripts/fleet/merge-desk.mjs"],
+      "everyMinutes": 10,
+      "timeoutSec": 240,
+      "machine": "win32"
+    },
+    {
+      "id": "watchdog-alive",
+      "command": [
+        "node",
+        "scripts/fleet/probe.mjs",
+        "watchdog",
+        "--lock",
+        "C:/ClaudeCode/routeflow/local-assets/visibility-watchdog.lock"
+      ],
+      "everyMinutes": 5,
+      "timeoutSec": 60,
+      "machine": "win32"
+    },
+    {
+      "id": "disk-floor",
+      "command": ["node", "scripts/fleet/probe.mjs", "disk", "--path", ".", "--min-gb", "15"],
+      "everyMinutes": 15,
+      "timeoutSec": 30,
+      "machine": "any"
+    },
+    {
+      "id": "push-queue-wait",
+      "command": [
+        "node",
+        "scripts/fleet/probe.mjs",
+        "queue",
+        "--dir",
+        "C:/Users/admin/.routeflow/heavy-slot/queue",
+        "--max-min",
+        "30"
+      ],
+      "everyMinutes": 5,
+      "timeoutSec": 30,
+      "machine": "win32"
+    },
+    {
+      "id": "ops-health",
+      "command": [
+        "node",
+        "scripts/fleet/probe.mjs",
+        "ops",
+        "--url",
+        "http://127.0.0.1:4317/api/health"
+      ],
+      "everyMinutes": 5,
+      "timeoutSec": 30,
+      "machine": "win32"
+    },
+    {
+      "id": "canary",
+      "command": ["node", "scripts/fleet/probe.mjs", "canary"],
+      "everyMinutes": 5,
+      "timeoutSec": 30,
+      "machine": "any"
+    }
+  ]
+}
