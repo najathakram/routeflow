@@ -1,7 +1,18 @@
 // node --test scripts/verify-affected-replay.test.mjs — the affected-scope replay (infra-l1 item 8), git and turbo faked.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { replay, scopeMisses, summarize, turboTestPackages } from "./verify-affected-replay.mjs";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  replay,
+  replayExitCode,
+  scopeMisses,
+  summarize,
+  touchesWorkspace,
+  turboArgs,
+  turboCommand,
+  turboTestPackages,
+} from "./verify-affected-replay.mjs";
 
 test("scopeMisses: a scoped decision that leaves out a package Turbo tests is a miss; full mode never misses", () => {
   assert.deepEqual(
@@ -31,7 +42,7 @@ test("replay walks the commits, counts misses and keeps uncomputable commits apa
   const run = (cmd, args) => {
     if (args[0] === "log") return "aaa\nbbb\nccc\n";
     if (args[0] === "diff") return args.at(-1) === "ccc" ? null : "apps/api/src/x.ts\n";
-    if (args.includes("--filter=...[aaa^...aaa]"))
+    if (args.includes("--filter=...[aaa~1...aaa]"))
       return JSON.stringify({
         tasks: [{ task: "test", package: "@routeflow/web", command: "jest" }],
       });
@@ -65,4 +76,63 @@ test("replayExitCode: a miss is 2; errors or an empty scoped sample is 1; only a
   assert.equal(replayExitCode({ misses: 0, errors: 1, scoped: 5 }), 1);
   assert.equal(replayExitCode({ misses: 0, errors: 0, scoped: 0 }), 1);
   assert.equal(replayExitCode({ misses: 0, errors: 0, scoped: 5 }), 0);
+});
+
+// R-422: under cmd.exe the old `--filter=...[C^...C]` lost its `^`, Turbo selected nothing, and an empty
+// selection counted as a clean scoped row. These cases are red on that behaviour.
+test("R-422: turbo argv carries no ^ and names the parent as ~1", () => {
+  assert.deepEqual(turboArgs("abc"), ["run", "test", "--dry=json", "--filter=...[abc~1...abc]"]);
+  const seen = [];
+  const run = (cmd, args) => {
+    seen.push([cmd, ...args]);
+    if (args[0] === "log") return "abc\n";
+    if (args[0] === "diff") return "apps/api/src/x.ts\n";
+    return JSON.stringify({
+      tasks: [{ task: "test", package: "@routeflow/api", command: "jest" }],
+    });
+  };
+  replay({ n: 1, run, log: () => {}, turbo: { cmd: "node", args: ["turbo-entry"] } });
+  assert.ok(seen.length >= 3);
+  for (const argv of seen)
+    assert.ok(!argv.join(" ").includes("^"), `argv has a ^: ${argv.join(" ")}`);
+  assert.deepEqual(seen.at(-1).slice(0, 2), ["node", "turbo-entry"]);
+});
+
+test("R-422: Turbo selecting no test package for a workspace diff is an ERROR row and a non-zero exit", () => {
+  const run = (cmd, args) => {
+    if (args[0] === "log") return "aaa\nbbb\n";
+    if (args[0] === "diff")
+      return args.at(-1) === "aaa" ? "apps/api/src/x.ts\n" : "docs/readme.md\n";
+    return JSON.stringify({ tasks: [] }); // what the stripped-^ filter produced
+  };
+  const logs = [];
+  const { rows, summary } = replay({ n: 2, run, log: (m) => logs.push(m) });
+  const aaa = rows.find((r) => r.sha === "aaa");
+  assert.match(aaa.error, /no test package for a workspace diff/);
+  assert.equal(summary.errors, 1);
+  assert.equal(
+    summary.checked,
+    1,
+    "a non-workspace diff with nothing to test is still a checked row",
+  );
+  assert.notEqual(replayExitCode(summary), 0);
+  assert.match(logs.join("\n"), /ERROR aaa .*no test package/);
+});
+
+test("R-422: touchesWorkspace sees apps/* and packages/* only", () => {
+  assert.equal(touchesWorkspace(["apps/api/src/a.ts"]), true);
+  assert.equal(touchesWorkspace(["packages/pricing/src/a.ts"]), true);
+  assert.equal(touchesWorkspace(["scripts/x.mjs", "docs/a.md", "apps"]), false);
+});
+
+test("R-422: turbo runs with no shell: node + node_modules/turbo/bin/turbo, a .exe directly", () => {
+  const c = turboCommand("/r", "", "/bin/node");
+  assert.equal(c.cmd, "/bin/node");
+  assert.deepEqual(c.args, [join("/r", "node_modules", "turbo", "bin", "turbo")]);
+  assert.deepEqual(turboCommand("/r", "C:/t/turbo.exe", "/bin/node"), {
+    cmd: "C:/t/turbo.exe",
+    args: [],
+  });
+  const src = readFileSync(new URL("./verify-affected-replay.mjs", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /shell\s*:\s*true/, "the replay must never spawn through a shell");
 });

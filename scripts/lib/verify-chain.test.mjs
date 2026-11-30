@@ -160,6 +160,15 @@ test("M3: a change to only .claude/skills/plane/SKILL.md is code and runs the pl
   assert.match(r.stdout, /^RUN  plane-sync-self-test$/m);
 });
 
+test("R-422 L: a change to only .claude/skills/future-proof/SKILL.md runs stop-gate6-spec (it reads that file)", () => {
+  const only = cli("--list", "--files", ".claude/skills/future-proof/SKILL.md");
+  assert.equal(only.status, 0);
+  assert.match(only.stdout, /^RUN  stop-gate6-spec$/m);
+  const app = cli("--list", "--files", "apps/api/src/main.ts");
+  assert.equal(app.status, 0);
+  assert.doesNotMatch(app.stdout, /^RUN  stop-gate6-spec$/m);
+});
+
 test("package.json keeps the bookends app specs pin; the expanded chain has every old step in a valid order", () => {
   const v = readEffectiveVerify(ROOT);
   assert.ok(
