@@ -132,6 +132,8 @@ const ENUM_TABLE: Array<[string, keyof typeof PrismaEnums]> = [
   // SA-1215 set 4 (P-85): two brand-new Prisma enums, mirrored immediately (123 -> 125).
   ["PURCHASE_ORDER_CHARGE_KIND_VALUES", "PurchaseOrderChargeKind"],
   ["PURCHASE_ORDER_CHARGE_BASIS_VALUES", "PurchaseOrderChargeBasis"],
+  // W-1483 P2: a brand-new Prisma enum, mirrored immediately (131 -> 132).
+  ["PURCHASE_ORDER_CHARGE_POSTING_MODE_VALUES", "PurchaseOrderChargePostingMode"],
   ["ROUTE_RUN_STATUS_VALUES", "RouteRunStatus"],
   ["ROUTE_RUN_STOP_STATUS_VALUES", "RouteRunStopStatus"],
   ["HANDOFF_REALM_VALUES", "HandoffRealm"],
@@ -340,11 +342,15 @@ describe("enum parity: packages/types/api/enums.ts vs @prisma/client", () => {
 // rows (the web import screen shows batch status, file kind, issue severity, document kind, line kind and match method)
 // (125 → 131). IMPORTED_SUMMARY is a value on an existing enum, mirrored in INVOICE_ITEM_SYSTEM_KIND_VALUES; it does not
 // move the count.
+// Triage for PurchaseOrderChargePostingMode (W-1483 P2, migration 20261129000200_landed_cost_posting): a brand-new Prisma enum,
+// mirrored as `PURCHASE_ORDER_CHARGE_POSTING_MODE_VALUES` + its `ENUM_TABLE` row above (131 -> 132). LANDED_COST (MovementType) and
+// MANUAL (PurchaseOrderChargeBasis) are values on existing enums (migration 20261129000100_landed_cost_enums), mirrored in
+// MOVEMENT_TYPE_VALUES / PURCHASE_ORDER_CHARGE_BASIS_VALUES; they do not move the count.
 // Triage for SurfaceKind and SurfaceScope (W-1496 T3a, migration 20261201000100_staff_roles_surface_layouts): two brand-new
 // Prisma enums on the saved-layout table, both MIRRORED as SURFACE_KIND_VALUES / SURFACE_SCOPE_VALUES + their ENUM_TABLE rows
-// above (SA-1550 #1; T7c / T8b read them) (131 -> 133). COUNTER is a value on the existing OperatorPermissionGroup, mirrored in
+// above (SA-1550 #1; T7c / T8b read them) (132 -> 134). COUNTER is a value on the existing OperatorPermissionGroup, mirrored in
 // OPERATOR_PERMISSION_GROUP_VALUES; it does not move the count.
-const PINNED_PRISMA_ENUM_COUNT = 133;
+const PINNED_PRISMA_ENUM_COUNT = 134;
 
 describe("enum triage tripwire: generated Prisma enum count (L-072)", () => {
   it("pins the number of generated Prisma enums — a new enum must be triaged into ENUM_TABLE or explicitly left unmirrored", () => {

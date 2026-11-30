@@ -1,4 +1,7 @@
 import { BadRequestException, NotFoundException } from "@nestjs/common";
+import { UserRole } from "@prisma/client";
+import type { JwtPayload } from "../auth/jwt-payload.interface";
+import type { PrismaService } from "../prisma/prisma.service";
 import { InsightWindowError } from "../analytics/demand-range";
 import { ProductInsightsController } from "./product-insights.controller";
 import type { ProductInsightsService } from "./product-insights.service";
@@ -50,6 +53,10 @@ describe("ProductInsightsController (#2118)", () => {
     prepareCsvExport: jest.Mock;
   };
   let controller: ProductInsightsController;
+  let userFindFirst: jest.Mock;
+  const asUser = (role: UserRole): JwtPayload =>
+    ({ sub: "u1", role, tenantId: "t1", username: "u" }) as unknown as JwtPayload;
+  const admin = asUser(UserRole.TENANT_ADMIN);
 
   beforeEach(() => {
     service = {
@@ -57,28 +64,69 @@ describe("ProductInsightsController (#2118)", () => {
       getProductSalesPage: jest.fn(),
       prepareCsvExport: jest.fn(),
     };
-    controller = new ProductInsightsController(service as unknown as ProductInsightsService);
+    userFindFirst = jest.fn();
+    controller = new ProductInsightsController(
+      service as unknown as ProductInsightsService,
+      {
+        user: { findFirst: userFindFirst },
+      } as unknown as PrismaService,
+    );
   });
 
   it("answers 400 for a refused window and a forged cursor; a 404 passes through", async () => {
     service.getProductInsights.mockRejectedValueOnce(new InsightWindowError("too long"));
-    await expect(controller.getInsights("p1", {})).rejects.toBeInstanceOf(BadRequestException);
+    await expect(controller.getInsights("p1", {}, admin)).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
 
     service.getProductSalesPage.mockRejectedValueOnce(new InvalidLineCursorError());
-    await expect(controller.getSales("p1", { cursor: "x" })).rejects.toBeInstanceOf(
+    await expect(controller.getSales("p1", { cursor: "x" }, admin)).rejects.toBeInstanceOf(
       BadRequestException,
     );
 
     service.getProductInsights.mockRejectedValueOnce(new NotFoundException("Product not found"));
-    await expect(controller.getInsights("p1", {})).rejects.toBeInstanceOf(NotFoundException);
+    await expect(controller.getInsights("p1", {}, admin)).rejects.toBeInstanceOf(NotFoundException);
   });
 
   it("passes the query through untouched", async () => {
     service.getProductInsights.mockResolvedValue({ ok: true });
-    await controller.getInsights("p1", { from: "2026-01-01", grain: "week" });
-    expect(service.getProductInsights).toHaveBeenCalledWith("p1", {
-      from: "2026-01-01",
-      grain: "week",
+    await controller.getInsights("p1", { from: "2026-01-01", grain: "week" }, admin);
+    expect(service.getProductInsights).toHaveBeenCalledWith(
+      "p1",
+      { from: "2026-01-01", grain: "week" },
+      { costVisible: true },
+    );
+  });
+
+  describe("W-1498 T9b: the viewer the service receives", () => {
+    it("a TENANT_ADMIN sees cost, with no permissions read", async () => {
+      await controller.getSales("p1", {}, admin);
+      expect(service.getProductSalesPage).toHaveBeenCalledWith("p1", {}, { costVisible: true });
+      expect(userFindFirst).not.toHaveBeenCalled();
+    });
+
+    it("an OPERATOR denied PRICING does not, on both routes", async () => {
+      userFindFirst.mockResolvedValue({
+        deniedPermissionGroups: ["PRICING"],
+        permissionsVersion: 1,
+      });
+      const op = asUser(UserRole.OPERATOR);
+      await controller.getInsights("p1", {}, op);
+      await controller.getSales("p1", {}, op);
+      expect(service.getProductInsights).toHaveBeenCalledWith("p1", {}, { costVisible: false });
+      expect(service.getProductSalesPage).toHaveBeenCalledWith("p1", {}, { costVisible: false });
+    });
+
+    it("an OPERATOR holding PRICING does", async () => {
+      userFindFirst.mockResolvedValue({ deniedPermissionGroups: [], permissionsVersion: 1 });
+      await controller.getSales("p1", {}, asUser(UserRole.OPERATOR));
+      expect(service.getProductSalesPage).toHaveBeenCalledWith("p1", {}, { costVisible: true });
+    });
+
+    it("an OPERATOR whose row is gone is refused cost (fail closed)", async () => {
+      userFindFirst.mockResolvedValue(null);
+      await controller.getSales("p1", {}, asUser(UserRole.OPERATOR));
+      expect(service.getProductSalesPage).toHaveBeenCalledWith("p1", {}, { costVisible: false });
     });
   });
 

@@ -177,7 +177,10 @@ describe("InvoicesService: B1396 a payment never lands on an invoice that is not
     it.each(NOT_PAYABLE)("a %s invoice: coded 400 with the reason, zero writes", async (status) => {
       invoiceIs(status);
       const err: any = await service
-        .recordStandalonePayment(alloc, { source: "STAFF_ALLOCATION" })
+        .recordStandalonePayment(alloc, {
+          source: "STAFF_ALLOCATION",
+          allocationCheck: "SEEN_MATCHES",
+        })
         .catch((e: unknown) => e);
       expect(err).toEqual(refusedWith(status));
       expect(err.getStatus()).toBe(400);
@@ -186,13 +189,19 @@ describe("InvoicesService: B1396 a payment never lands on an invoice that is not
 
     it("control: STRIPE_SETTLE onto a DRAFT invoice still records PAID (the processor already took the money)", async () => {
       invoiceIs("DRAFT");
-      await service.recordStandalonePayment(alloc, { source: "STRIPE_SETTLE" } as any);
+      await service.recordStandalonePayment(alloc, {
+        source: "STRIPE_SETTLE",
+        allocationCheck: "SEEN_MATCHES",
+      } as any);
       expect(prisma.invoicePayment.create).toHaveBeenCalledTimes(1);
     });
 
     it("control: a SENT invoice takes the payment", async () => {
       invoiceIs("SENT");
-      await service.recordStandalonePayment(alloc, { source: "STAFF_ALLOCATION" });
+      await service.recordStandalonePayment(alloc, {
+        source: "STAFF_ALLOCATION",
+        allocationCheck: "SEEN_MATCHES",
+      });
       expect(prisma.invoicePayment.create).toHaveBeenCalledTimes(1);
     });
   });
@@ -217,15 +226,18 @@ describe("B1396 inventory: every invoice payment writer goes through the one ref
   });
 
   it("the standalone writer refuses through assertStandalonePayable, before any write", () => {
-    const at = service.indexOf("assertStandalonePayable(invoice.status");
+    const writer = src("invoices/standalone-payment-writer.ts");
+    const at = writer.indexOf("assertStandalonePayable(invoice.status");
     expect(at).toBeGreaterThan(-1);
-    expect(at).toBeLessThan(service.indexOf("assertUnconfirmedAllocationFits(", at));
+    expect(at).toBeLessThan(writer.indexOf("assertUnconfirmedAllocationFits(", at));
   });
 
   it("the service has no refusal of its own: no status compare, no hand-built message", () => {
-    expect(service).not.toMatch(/paymentRefusal\(|standalonePaymentRefusal\(/);
-    expect(service).not.toMatch(/Cannot record payment on/);
-    expect(service).not.toMatch(/is \$\{refused\}/);
+    for (const text of [service, src("invoices/standalone-payment-writer.ts")]) {
+      expect(text).not.toMatch(/paymentRefusal\(|standalonePaymentRefusal\(/);
+      expect(text).not.toMatch(/Cannot record payment on/);
+      expect(text).not.toMatch(/is \$\{refused\}/);
+    }
   });
 
   it("both asserts and the standalone refusal delegate to paymentRefusal: one copy of the rule", () => {

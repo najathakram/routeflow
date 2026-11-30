@@ -146,6 +146,11 @@ const ALLOWED_PREEXISTING = new Map<string, string>([
   [`${L}|Product|SupplierProduct`, GAP],
   [`${L}|Supplier|SupplierProduct`, GAP],
   [`${L}|Supplier|SupplierCredit`, GAP],
+  // W-1483 P2 (SA-1341): the append-only posting table RESTRICTs Product and StockMovement. wipe-tenant-fresh-start.js is a script
+  // the session preamble forbids a builder to edit, so the gap is allow-listed here and flagged to the lead: the fix is
+  // `purchaseOrderChargePosting` in NUKE_MODELS ahead of `stockMovement` (and these two entries then fail "still fires").
+  [`${L}|StockMovement|PurchaseOrderChargePosting`, GAP],
+  [`${L}|Product|PurchaseOrderChargePosting`, GAP],
 ]);
 
 const key = (v: Violation) => `${v.list}|${v.model}|${v.referencing}`;

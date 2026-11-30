@@ -157,6 +157,10 @@ const INVOICE_ITEM = {
   displayUnit: "keep",
   // SA-1029: derived { price, unit } per-piece cell beside a pack line, display only
   perBaseUnit: "keep",
+  // W-1485 PR-2a: declared for the grouped portal render; the projection drops both until PR-2b (stacked on the
+  // PR-1 columns) adds them to CUSTOMER_INVOICE_ITEM_FIELDS and flips these to "keep"
+  productCategoryLabel: "strip",
+  systemKind: "strip",
 } satisfies Record<keyof BuyerInvoiceItem, Plan>;
 
 const PAYMENT = {

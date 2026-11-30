@@ -131,6 +131,7 @@ model Tenant {
   purchaseOrderReceiptLines PurchaseOrderReceiptLine[]
   purchaseOrderCharges     PurchaseOrderCharge[]
   purchaseOrderChargeAllocations PurchaseOrderChargeAllocation[]
+  purchaseOrderChargePostings PurchaseOrderChargePosting[]
   orderItems               OrderItem[]
   deliveryMutations        DeliveryMutation[]
   transactions             Transaction[]
@@ -382,6 +383,7 @@ model User {
   receivedPoReceipts   PurchaseOrderReceipt[] @relation("PoReceiptReceivedBy")
   createdPoCharges     PurchaseOrderCharge[] @relation("PoChargeCreatedBy")
   voidedPoCharges      PurchaseOrderCharge[] @relation("PoChargeVoidedBy")
+  createdPoChargePostings PurchaseOrderChargePosting[] @relation("PoChargePostingCreatedBy")
   stockCountLines      StockCountLine[]
   expenses             Expense[]
   messages             Message[]
