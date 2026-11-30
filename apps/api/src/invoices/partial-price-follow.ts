@@ -1,5 +1,5 @@
 import { BadRequestException, Logger } from "@nestjs/common";
-import { ORDER_LINE_PRODUCT_SELECT } from "./invoice-line-name";
+import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
 import { InvoiceStatus } from "@prisma/client";
 import { draftBillsLessThanOrder } from "./invoice-partition";
 import { isNsfLine } from "./nsf-line";
@@ -130,13 +130,7 @@ export async function planPartialPriceFollow(
   const order = await db.order.findUnique({
     where: { id: orderId },
     include: {
-      lineItems: {
-        where: { status: { not: "CANCELLED" } },
-        include: {
-          components: { orderBy: { position: "asc" } },
-          product: { select: ORDER_LINE_PRODUCT_SELECT },
-        },
-      },
+      lineItems: { where: { status: { not: "CANCELLED" } }, include: ORDER_LINE_INCLUDE },
     },
   });
   if (!order) return none;

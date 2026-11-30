@@ -8,6 +8,7 @@
 // POSITIVE pass token that verify-turbo writes only when every planned turbo call returned the number 0.
 //
 // Hermetic: stub "verify" commands in a temp dir, no git, no turbo, no heavy slot.
+import { readEffectiveVerify } from "./lib/verify-chain.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import {
   existsSync,
@@ -357,11 +358,11 @@ try {
   const pkg = JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8"));
   ok(
     "the verify chain ends with the commit step (nothing after it can be skipped unseen)",
-    pkg.scripts.verify.trim().endsWith("node scripts/verify-gate.mjs commit"),
+    readEffectiveVerify(ROOT).trim().endsWith("node scripts/verify-gate.mjs commit"),
   );
   ok(
     "the verify chain runs this self-test",
-    pkg.scripts.verify.includes("node scripts/verify-gate.self-test.mjs"),
+    readEffectiveVerify(ROOT).includes("node scripts/verify-gate.self-test.mjs"),
   );
   const vt = readFileSync(path.join(ROOT, "scripts", "verify-turbo.mjs"), "utf8");
   ok(

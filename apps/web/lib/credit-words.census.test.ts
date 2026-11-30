@@ -29,7 +29,6 @@ const ALLOW: Record<string, number> = {
   "lib/credit-note-error-copy.ts": 7,
   "lib/day-closed-copy.ts": 1,
   "lib/refund-slip.ts": 2,
-  "lib/refund-toast.ts": 1,
 };
 
 const ROOT = path.join(__dirname, "..");

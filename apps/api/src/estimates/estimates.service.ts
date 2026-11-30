@@ -38,6 +38,7 @@ import {
   withFamilyNames,
 } from "../invoices/invoice-line-name";
 import { buildManualInvoiceLines } from "../invoices/manual-invoice-lines";
+import { configReaderOf, seedLineGrouping } from "../invoices/invoice-line-grouping";
 import { loadManualLineContext, zeroExemptCategoryTax } from "../invoices/manual-invoice-context";
 import { packAtSaleByProduct, toSaleLedgerLines } from "../invoices/pack-at-sale";
 import { resolveLineUnits } from "../products/line-units";
@@ -812,6 +813,7 @@ export class EstimatesService {
             // boxes/pieces/unitsPerBox carry-through — itemsData already carries the same
             // triplet (via packSnapshot / estimateLinePack, never the live product) PLUS the
             // regulated levy, unit resolution and MSRP snapshot #1177's mapper never had.
+            lineGrouping: await seedLineGrouping(configReaderOf(tx)), // W-1485: the setting as it stands at conversion
             items: { create: itemsData },
           },
           include: { customer: { select: { id: true, businessName: true } }, items: true },

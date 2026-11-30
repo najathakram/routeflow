@@ -73,6 +73,8 @@ export interface FingerprintSource {
   paymentTermsLabel?: string | null;
   /** "draft" | "final": the PDF / email stage this fingerprint is for (a final after a proforma is a new document). */
   variant?: string | null;
+  /** W-1485: the invoice's frozen line-grouping mode (null = none); hashed only when set. */
+  lineGrouping?: string | null;
   notes?: string | null;
   terms?: string | null;
   subtotal?: Num;
@@ -115,6 +117,8 @@ export interface FingerprintSource {
     subtotal?: Num;
     categoryTaxAmount?: Num;
     trackedCategory?: { name?: string | null } | null;
+    /** W-1485: the category heading frozen on the line at creation; hashed only on a grouped invoice. */
+    productCategoryLabel?: string | null;
     /** The printed item code (barcode / SKU), read live from the product like the PDF does. */
     product?: { unitSku?: string | null; barcode?: string | null; sku?: string | null } | null;
     components?: ReadonlyArray<{
@@ -135,10 +139,13 @@ export interface FingerprintSource {
 
 /** The canonical, customer-visible content. Field order is fixed here, so the JSON (and the hash) is stable. */
 export function fingerprintContent(src: FingerprintSource): unknown {
+  // W-1485 / SA-1308: a grouped invoice also hashes its mode and each line's frozen label; an ungrouped (null) one
+  // adds nothing, so its JSON (and hash) is byte-for-byte what it was before the columns existed.
+  const grouped = !!src.lineGrouping;
   const addr = src.customer?.addresses?.[0];
   const listed = src.payments ?? [];
   const paid = splitConfirmed(listed.filter((p) => p.status === CONFIRMED_PAYMENT.status) as never);
-  return {
+  const content = {
     n: text(src.invoiceNumber),
     issued: day(src.issueDate),
     due: day(src.dueDate),
@@ -193,8 +200,10 @@ export function fingerprintContent(src: FingerprintSource): unknown {
         .slice()
         .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
         .map((c) => [text(c.name), qty3(c.qty)]),
+      ...(grouped ? [text(it.productCategoryLabel)] : []),
     ]),
   };
+  return grouped ? { ...content, grouping: text(src.lineGrouping) } : content;
 }
 
 /** `v1:<sha256 hex>` of the customer-visible content. */

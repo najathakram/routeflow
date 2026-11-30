@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Self-test for scripts/lib/check-git-hooks.mjs (B642). Real temp git repos, no network, no jest.
 // Wired into `npm run verify`. Exit 0 when every check passes, 1 otherwise.
+import { readEffectiveVerify } from "./lib/verify-chain.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
@@ -598,12 +599,12 @@ try {
   const FRESHNESS = "node scripts/campaign-check.mjs --freshness-only && ";
   ok(
     "T12a `npm run verify` runs the hooks check right after the freshness pre-step (which campaign-check-freshness T11 pins as first)",
-    pkg.scripts.verify.startsWith(`${FRESHNESS}node scripts/check-git-hooks.mjs && `),
-    pkg.scripts.verify.slice(0, 120),
+    readEffectiveVerify(ROOT).startsWith(`${FRESHNESS}node scripts/check-git-hooks.mjs && `),
+    readEffectiveVerify(ROOT).slice(0, 120),
   );
   ok(
     "T12b verify runs this self-test",
-    pkg.scripts.verify.includes("node scripts/check-git-hooks.self-test.mjs"),
+    readEffectiveVerify(ROOT).includes("node scripts/check-git-hooks.self-test.mjs"),
   );
   ok(
     "T12c `prepare` does NOT reference the guard (Docker builds run prepare with no .git)",

@@ -41,6 +41,7 @@ import { assertCustomPricesAllowed } from "../orders/staff-override";
 import { buildInvoiceUnitLine } from "./invoice-unit-line";
 import { isNsfLine } from "./nsf-line";
 import { LINE_NAME_PRODUCT_SELECT, displayLineDescription } from "./invoice-line-name";
+import { editedLineLabel } from "./invoice-line-grouping";
 import { priceLineItem, type LineOverrideCtx } from "./invoice-line-override";
 import {
   categoryTaxSnapshotOf,
@@ -245,6 +246,7 @@ interface PlanCtx {
       priceTier5?: unknown;
       trackedCategoryId?: string | null;
       trackedSubcategoryId?: string | null;
+      category?: string | null; // W-1485: the heading a new / substituted line is stamped with
     }
   >;
   categoryMap: ReadonlyMap<string, any>;
@@ -424,6 +426,10 @@ export function buildEditedLines(ctx: PlanCtx): EditedLine[] {
       const data = {
         ...built,
         ...stamp,
+        ...editedLineLabel(keepsRow, {
+          product,
+          trackedCategory: levy.lineCategoryId ? ctx.categoryMap.get(levy.lineCategoryId) : null,
+        }), // W-1485: only a new row / a substituted product takes the live heading
         trackedCategoryId: levy.lineCategoryId,
         trackedSubcategoryId: keepsRow
           ? (row.trackedSubcategoryId ?? null)
@@ -538,6 +544,10 @@ export function buildEditedLines(ctx: PlanCtx): EditedLine[] {
           : (product?.trackedSubcategoryId ?? null),
         categoryTaxAmount: levy.amount,
         ...levy.categoryTrio,
+        ...editedLineLabel(keepsRow, {
+          product,
+          trackedCategory: levy.lineCategoryId ? ctx.categoryMap.get(levy.lineCategoryId) : null,
+        }), // W-1485: as above
         notes: item.notes ?? null,
         msrp: null as number | null,
         ...stamp,
@@ -691,6 +701,7 @@ export async function loadEditCatalog(
             packAuto: true,
             trackedCategoryId: true,
             trackedSubcategoryId: true,
+            category: true, // W-1485: the label a new line is stamped with
           },
         })
       : [];

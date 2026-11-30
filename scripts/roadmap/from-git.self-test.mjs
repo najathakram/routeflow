@@ -7,6 +7,7 @@
 //
 // T11-T17, T36 (test-plan.md). Fixture repo G is a throwaway `git init` tree, env scrubbed via
 // plane-client.mjs's scrubbedGitEnv() (the worktree-hook trap).
+import { readEffectiveVerify } from "../lib/verify-chain.mjs";
 import {
   existsSync,
   mkdirSync,
@@ -480,7 +481,7 @@ function t17v() {
   const pkg = JSON.parse(
     readFileSync(fileURLToPath(new URL("../../package.json", import.meta.url)), "utf8"),
   );
-  const verify = typeof pkg.scripts?.verify === "string" ? pkg.scripts.verify : "";
+  const verify = readEffectiveVerify(new URL("../..", import.meta.url));
   checkTrue(
     "T17v verify chain runs scripts/roadmap/from-git.self-test.mjs",
     verify
