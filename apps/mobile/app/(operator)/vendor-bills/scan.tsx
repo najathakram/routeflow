@@ -41,6 +41,7 @@ import {
   type ScannedItemEx,
 } from "../../../lib/vendor-bill-scan";
 import { showToast } from "../../../lib/toast";
+import { scanFailureMessage } from "../../../lib/scan-refusal-copy";
 import { fmtCalendarDate } from "../../../lib/format-date";
 import { chooseAction, confirm } from "../../../lib/confirm";
 import { roundMoney } from "@routeflow/pricing";
@@ -99,11 +100,8 @@ export default function ScanInvoiceScreen() {
       },
       onError: (e: any) => {
         setStep("upload");
-        showToast(
-          e?.response?.data?.message ??
-            e?.message ??
-            "Could not read invoice. Try a clearer photo.",
-        );
+        // W-1568: a plan limit or an unreadable page is closed copy, never the server's text.
+        showToast(scanFailureMessage(e));
       },
     });
   };

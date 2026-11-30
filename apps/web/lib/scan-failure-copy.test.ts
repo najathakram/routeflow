@@ -1,6 +1,12 @@
 import { scanFailureCopy } from "./scan-failure-copy";
 import { SCAN_FAILED_COPY } from "./reason-copy";
 import { SCAN_LOCK_BODY, SCAN_LOCK_TITLE } from "./scan-po-lock";
+import {
+  SCAN_PLAN_LIMIT_TITLE,
+  SCAN_PLAN_LIMIT_WEB_BODY,
+  SCAN_UNREADABLE_COPY,
+  scanRefusalKind,
+} from "@routeflow/types/scan-refusal-copy";
 
 const http = (status: number, data: Record<string, unknown>) => ({ response: { status, data } });
 
@@ -68,5 +74,53 @@ describe("scanFailureCopy (SA-1102 A-4 M1-1)", () => {
       rowError: SCAN_FAILED_COPY,
     });
     expect(JSON.stringify(c)).not.toMatch(/boom/);
+  });
+
+  // W-1568: a bill scan refused by the plan (the ocr add-on gate or the AP-bills plan flag) is a plan limit, never a
+  // bad photo. The upgrade line points at Settings → Billing on web.
+  it.each([
+    ["the ocr add-on gate", { code: "ADDON_GATE", message: "x" }],
+    ["the bills plan flag", { code: "PLAN_GATE", message: "x" }],
+  ])("a bill-scan 403 from %s reads as a plan limit with the web upgrade step", (_label, body) => {
+    const c = scanFailureCopy(http(403, body), false);
+    expect(c).toEqual({
+      title: SCAN_PLAN_LIMIT_TITLE,
+      description: SCAN_PLAN_LIMIT_WEB_BODY,
+      rowError: SCAN_PLAN_LIMIT_WEB_BODY,
+    });
+    expect(c.description).toMatch(/Settings → Billing/);
+    expect(JSON.stringify(c)).not.toMatch(/clearer photo/i);
+  });
+
+  it("a PO-intent plan lock still shows the purchase-order lock copy", () => {
+    expect(scanFailureCopy(http(403, { code: "PLAN_GATE" }), true).title).toBe(SCAN_LOCK_TITLE);
+  });
+
+  it("a 403 without a gate code (a role denial) is not a plan limit", () => {
+    expect(scanFailureCopy(http(403, { message: "Forbidden" }), false).title).not.toBe(
+      SCAN_PLAN_LIMIT_TITLE,
+    );
+  });
+
+  it("an unreadable page keeps the photo copy, from the one shared sentence", () => {
+    expect(SCAN_FAILED_COPY).toBe(SCAN_UNREADABLE_COPY);
+    const c = scanFailureCopy(http(422, { code: "AI_SCAN_REJECTED", message: "x" }), false);
+    expect(c.description).toBe(SCAN_UNREADABLE_COPY);
+  });
+});
+
+describe("scanRefusalKind (W-1568, shared by web and mobile)", () => {
+  it.each([
+    [http(403, { code: "ADDON_GATE" }), "plan-limit"],
+    [http(403, { code: "PLAN_GATE" }), "plan-limit"],
+    [http(422, { code: "AI_SCAN_REJECTED" }), "unreadable"],
+    [http(400, { code: "AI_SCAN_REJECTED" }), "unreadable"],
+    [http(403, { message: "Forbidden" }), "other"],
+    [http(403, { code: "AI_MONTHLY_CAP_REACHED" }), "other"],
+    [http(200, { code: "PLAN_GATE" }), "other"],
+    [new Error("Network Error"), "other"],
+    [null, "other"],
+  ])("%j -> %s", (err, kind) => {
+    expect(scanRefusalKind(err)).toBe(kind);
   });
 });
