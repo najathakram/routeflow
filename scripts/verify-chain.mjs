@@ -150,6 +150,13 @@ const fsForImports = {
       return false;
     }
   },
+  isDir: (rel) => {
+    try {
+      return lstatSync(join(ROOT, rel)).isDirectory();
+    } catch {
+      return false;
+    }
+  },
 };
 
 function main() {

@@ -242,9 +242,14 @@ export function relativeSpecifiers(text) {
   return [...out];
 }
 
-/** The script file a step's command runs (`node [--test] <file>`), repo-relative; null when there is none. */
+/**
+ * The script file a step's command runs (`node [--import <preload>] [--test] <file>`), repo-relative; null when
+ * there is none. The preload is the read tracer (scripts/lib/read-trace.mjs), which the scripts/lib/ floor covers.
+ */
 export function stepScript(cmd) {
-  const m = /^node\s+(?:--test\s+)?([^\s"']+\.(?:mjs|cjs|js))(?:\s|$)/.exec(cmd.trim());
+  const m = /^node\s+(?:--import\s+\S+\s+)?(?:--test\s+)?([^\s"']+\.(?:mjs|cjs|js))(?:\s|$)/.exec(
+    cmd.trim(),
+  );
   return m ? m[1] : null;
 }
 
@@ -294,6 +299,10 @@ export function importClosure(file, fs, maxDepth = 8) {
     }
     frontier = next;
   }
+  if (frontier.some((f) => !seen.has(f)))
+    throw new Error(
+      `importClosure(${root}): import depth passes ${maxDepth}; the closure would be incomplete`,
+    );
   return [...seen];
 }
 
@@ -306,9 +315,16 @@ export function widenPaths(steps, fs) {
   return steps.map((s) => {
     if (!s.tags.has("selftest") || s.paths.length === 0) return s;
     const script = stepScript(s.cmd);
-    const closure = script ? importClosure(script, fs) : null;
+    // A closure that cannot be computed in full (unreadable script, a cap hit) is not a safe scope: run always.
+    let closure = null;
+    let reads = [];
+    try {
+      closure = script ? importClosure(script, fs) : null;
+      if (closure && fs.isFile) reads = readClosure(script, fs);
+    } catch {
+      closure = null;
+    }
     if (!closure) return { ...s, paths: [] };
-    const reads = fs.isFile ? readClosure(script, fs) : [];
     return { ...s, paths: [...new Set([...s.paths, "scripts/lib/", ...closure, ...reads])] };
   });
 }
@@ -320,12 +336,20 @@ export function widenPaths(steps, fs) {
 const ROOT_JOIN = /join\(\s*ROOT\s*((?:,\s*["'][^"'\n]+["']\s*)+)\)/g;
 const QUOTED = /["'`]([A-Za-z0-9_.@-][A-Za-z0-9_.@/-]*)["'`]/g;
 const DATA_EXT = /\.(?:mjs|cjs|js|ts|tsx|json|jsonl|txt|ya?ml|toml|md|sh)$/;
+// A walk, readdir or glob over `join(ROOT, ...)` depends on every file below that directory (MED-1).
+const DIR_READ =
+  /\b(?:readdirSync|readdir|opendirSync|opendir|globSync|glob|walk\w*|list\w*Files?)\(\s*join\(\s*ROOT\s*((?:,\s*["'][^"'\n]+["']\s*)+)\)/g;
 
-/** Pure. Repo-relative names a module's text points at as data: `join(ROOT, "a", "b")` and quoted repo paths. */
+/**
+ * Pure. Repo-relative names a module's text points at as data: `join(ROOT, "a", "b")` and quoted repo paths, plus
+ * "a/b/" (a directory) for a readdir/glob/walk over `join(ROOT, "a", "b")`.
+ */
 export function readTargets(text) {
   const out = new Set();
   for (const m of String(text).matchAll(ROOT_JOIN))
     out.add([...m[1].matchAll(/["']([^"']+)["']/g)].map((p) => p[1]).join("/"));
+  for (const m of String(text).matchAll(DIR_READ))
+    out.add(`${[...m[1].matchAll(/["']([^"']+)["']/g)].map((p) => p[1]).join("/")}/`);
   for (const m of String(text).matchAll(QUOTED)) {
     const s = m[1].replace(/^\.\//, "");
     if (s.includes("/") || DATA_EXT.test(s)) out.add(s);
@@ -341,7 +365,11 @@ export function readClosure(file, fs, maxScripts = 200) {
   const files = new Set();
   const queue = [file];
   const done = new Set();
-  while (queue.length && done.size < maxScripts) {
+  while (queue.length) {
+    if (done.size >= maxScripts)
+      throw new Error(
+        `readClosure(${file}): more than ${maxScripts} scripts; the closure would be incomplete`,
+      );
     const script = queue.shift();
     if (done.has(script)) continue;
     done.add(script);
@@ -354,6 +382,13 @@ export function readClosure(file, fs, maxScripts = 200) {
         continue;
       }
       for (const name of readTargets(text)) {
+        if (name.endsWith("/")) {
+          const d = [name.slice(0, -1), joinRel(dirOf(f), name.slice(0, -1))].find(
+            (c) => c && fs.isDir?.(c),
+          );
+          if (d) files.add(`${d}/`);
+          continue;
+        }
         // A name is repo-relative (`join(ROOT, ...)`) or relative to the module naming it (`resolve(here, "x.mjs")`).
         const t = [name, joinRel(dirOf(f), name)].find((c) => c !== null && fs.isFile(c));
         if (!t || files.has(t)) continue;
@@ -365,7 +400,7 @@ export function readClosure(file, fs, maxScripts = 200) {
   return [...files].sort();
 }
 
-/** True when a path list covers `file` (a `dir/` entry covers everything under it). */
+/** True when a path list covers `file` (a `dir/` entry covers everything under it, a `dir/` read needs one at/above). */
 export const pathsCover = (paths, file) =>
   paths.some((p) => (p.endsWith("/") ? file.startsWith(p) : file === p));
 
