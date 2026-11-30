@@ -35,6 +35,7 @@ registry-root-self-test | selftest,tree |  | node scripts/registry-root.self-tes
 registry-clone-self-test | selftest | scripts/registry-clone.self-test.mjs;scripts/registry-clone.mjs;scripts/lib/ | node scripts/registry-clone.self-test.mjs
 registry-land-self-test | selftest | scripts/registry-land.self-test.mjs;scripts/registry-land.mjs;scripts/lib/ | node scripts/registry-land.self-test.mjs
 registry-write-self-test | selftest | scripts/registry-write.self-test.mjs;scripts/registry-write.mjs;scripts/lib/ | node scripts/registry-write.self-test.mjs
+data-integrity-report-self-test | selftest | scripts/data-integrity-report.self-test.mjs;scripts/data-integrity-report.mjs;packages/pricing/src/payment-confirmation.ts | node scripts/data-integrity-report.self-test.mjs
 google-signin-check-self-test | selftest | scripts/lib/google-signin-check.self-test.mjs;scripts/lib/google-signin-check.mjs;scripts/lib/;package.json;scripts/verify-chain.txt;scripts/lib/verify-chain.mjs | node scripts/lib/google-signin-check.self-test.mjs
 plane-sync-self-test | selftest | scripts/campaign/plane-sync.self-test.mjs;scripts/campaign/plane-sync.mjs;scripts/campaign/;.claude/skills/plane/ | node scripts/campaign/plane-sync.self-test.mjs
 plane-intake-self-test | selftest | scripts/campaign/plane-intake.self-test.mjs;scripts/campaign/plane-intake.mjs;scripts/campaign/;.claude/skills/plane/ | node scripts/campaign/plane-intake.self-test.mjs
