@@ -585,7 +585,7 @@ describe("PaymentRequestsService", () => {
         expect.objectContaining({ totalAmount: 45 }),
         {
           source: "STRIPE_SETTLE", // SA-1124 PR-1b: money that already moved at the processor
-          assertAllocationsWithinBalance: true,
+          allocationCheck: "WITHIN_BALANCE",
           onDisplaced: expect.any(Function),
           capturedExternally: expect.objectContaining({ source: "STRIPE" }),
         },
@@ -613,7 +613,7 @@ describe("PaymentRequestsService", () => {
         expect.objectContaining({ method: "ACH", settledAt: "2026-08-21T12:00:00.000Z" }),
         {
           source: "STRIPE_SETTLE", // SA-1124 PR-1b: money that already moved at the processor
-          assertAllocationsWithinBalance: true,
+          allocationCheck: "WITHIN_BALANCE",
           onDisplaced: expect.any(Function),
           capturedExternally: expect.objectContaining({ source: "STRIPE" }),
         },
@@ -640,7 +640,7 @@ describe("PaymentRequestsService", () => {
         expect.objectContaining({ method: "CREDIT_CARD", settledAt: null }),
         {
           source: "STRIPE_SETTLE", // SA-1124 PR-1b: money that already moved at the processor
-          assertAllocationsWithinBalance: true,
+          allocationCheck: "WITHIN_BALANCE",
           onDisplaced: expect.any(Function),
           capturedExternally: expect.objectContaining({ source: "STRIPE" }),
         },
@@ -926,7 +926,7 @@ describe("PaymentRequestsService", () => {
         expect(dto.method).toBe("CASH");
         expect(opts).toEqual({
           source: "STAFF_ALLOCATION", // SA-1124 PR-1b: a staff approval is gated
-          assertAllocationsWithinBalance: true,
+          allocationCheck: "WITHIN_BALANCE",
           inTx: expect.any(Function),
         });
       });

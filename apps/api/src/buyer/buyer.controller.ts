@@ -1343,9 +1343,9 @@ export class BuyerController {
     const paidCount = paidInvoiceCount + summary.settledCount;
     const { unpaidCount, overdueCount, unpaidTotal } = summary;
 
-    // Recent payments (last 20)
+    // Recent payments (last 20): CONFIRMED only (W-1469 H-1), never a voided or draft row.
     const payments = await db.invoicePayment.findMany({
-      where: { invoice: { customerId } },
+      where: { invoice: { customerId }, ...CONFIRMED_PAYMENT },
       include: { invoice: { select: { invoiceNumber: true } } },
       orderBy: { paidAt: "desc" },
       take: 20,
