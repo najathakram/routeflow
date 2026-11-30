@@ -158,7 +158,7 @@ describe("InvoicesService — B763", () => {
           { invoiceId: "inv-1", amount: 33.33 },
         ],
       } as any,
-      { source: "STAFF_ALLOCATION" },
+      { source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
     );
 
     expect(prisma.advancePayment.create).toHaveBeenCalledWith(
