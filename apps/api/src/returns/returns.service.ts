@@ -1807,9 +1807,11 @@ export class ReturnsService {
       const code = (err as { getResponse?: () => { code?: string } })?.getResponse?.()?.code;
       const message = `${(err as Error)?.message ?? err}`;
       if (code && REFUND_APPLY_EXPECTED_REFUSALS.has(code)) {
-        this.logger.warn(`Refund credit kept as store credit (${code}): ${where}: ${message}`);
+        this.logger.warn(
+          `Refund credit not applied, kept as credit (${code}): ${where}: ${message}`,
+        );
       } else {
-        this.logger.error(`Refund credit apply failed, kept as store credit: ${where}: ${message}`);
+        this.logger.error(`Refund credit apply failed, kept as credit: ${where}: ${message}`);
       }
       return null;
     }
