@@ -1,3 +1,4 @@
+import type { PurchaseOrderStatus } from "@routeflow/types";
 import type { POStatus } from "./api/purchase-orders";
 
 /**
@@ -58,11 +59,22 @@ export function formatPoMoney(n: number): string {
  * W-1477 S1: which actions a purchase order offers in each status. The same rule as web
  * (`apps/web/app/(dashboard)/purchase-orders/[id]/po-detail-logic.ts` poActions) and the server's
  * close guard: Close is for a PO that was sent (SENT, PARTIAL or RECEIVED), never a DRAFT or a CLOSED one.
+ * Keyed by the shared status type, so a new status does not compile until it has a row.
  */
-export function poActions(status: POStatus): { send: boolean; receive: boolean; close: boolean } {
-  return {
-    send: status === "DRAFT",
-    receive: status === "SENT" || status === "PARTIAL",
-    close: status === "SENT" || status === "PARTIAL" || status === "RECEIVED",
-  };
+export interface PoActionFlags {
+  send: boolean;
+  receive: boolean;
+  close: boolean;
+}
+
+const PO_ACTIONS: Record<PurchaseOrderStatus, PoActionFlags> = {
+  DRAFT: { send: true, receive: false, close: false },
+  SENT: { send: false, receive: true, close: true },
+  PARTIAL: { send: false, receive: true, close: true },
+  RECEIVED: { send: false, receive: false, close: true },
+  CLOSED: { send: false, receive: false, close: false },
+};
+
+export function poActions(status: POStatus): PoActionFlags {
+  return PO_ACTIONS[status];
 }
