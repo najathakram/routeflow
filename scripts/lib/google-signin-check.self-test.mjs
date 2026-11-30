@@ -16,6 +16,7 @@
  * Exits 0 when every check passes, 1 otherwise (wired into `npm run verify` by WP2).
  */
 
+import { readEffectiveVerify } from "./verify-chain.mjs";
 import { createServer } from "node:http";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -831,7 +832,7 @@ const runT8 = () => {
   );
   check(
     "T8/R7: verify chain runs the google-signin-check self-test",
-    pkg.scripts?.verify?.includes("google-signin-check.self-test") ?? false,
+    readEffectiveVerify(REPO_ROOT).includes("google-signin-check.self-test"),
     true,
   );
 };

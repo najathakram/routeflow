@@ -19,7 +19,7 @@
 // `--changedSince` follows imports, not file reads, so a source pin (a spec that reads a page's text with fs) would not
 // run when only that page changed: FAST also runs, by path, every non-api spec whose read file the diff touched
 // (`planFsReadSpecs`, derived by `findSameWorkspaceReaders`; #4108).
-import { cpus as osCpus, totalmem } from "node:os";
+import { cpus as osCpus, freemem, totalmem } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join } from "node:path";
 import { spawnAsync, withHeavySlot } from "./lib/heavy-slot.mjs";
@@ -425,8 +425,29 @@ const LOW_MEM_VERIFY_CONCURRENCY = "1";
 const LOW_MEM_JEST_MAX_WORKERS = "2";
 
 /** `max(2, floor(cpus * 0.75 / concurrency))`: jest workers per test task on a roomy shared host. */
-export function jestWorkerBudget({ cpus, concurrency }) {
-  return Math.max(2, Math.floor((cpus * 0.75) / concurrency));
+export function jestWorkerBudget({ cpus, concurrency, freeMemBytes, sharers = 2 }) {
+  const byCpu = Math.max(2, Math.floor((cpus * 0.75) / concurrency));
+  if (!Number.isFinite(freeMemBytes)) return byCpu;
+  return Math.min(byCpu, memoryWorkerCap({ freeMemBytes, concurrency, sharers }));
+}
+
+/**
+ * Free memory the host should keep after this run's jest workers start (infra-l1: 6 GB). The cap below is an
+ * ESTIMATE, not a guarantee: it assumes 1 GB per jest worker and ignores the API type check and anything else
+ * the host starts later.
+ */
+export const MEM_FLOOR_BYTES = 6 * 1024 ** 3;
+/** Planning estimate of one jest worker's resident memory. */
+export const WORKER_MEM_BYTES = 1024 ** 3;
+
+/**
+ * Pure. How many jest workers per test task fit above the floor when `sharers` verify runs may start
+ * at the same moment and each sees the same free-memory reading (so the headroom is split between them).
+ * Never below 1: a starved host still runs, one worker at a time.
+ */
+export function memoryWorkerCap({ freeMemBytes, concurrency, sharers = 2 }) {
+  const headroom = (freeMemBytes - MEM_FLOOR_BYTES) / Math.max(1, sharers);
+  return Math.max(1, Math.floor(headroom / (Math.max(1, concurrency) * WORKER_MEM_BYTES)));
 }
 
 /** Pure — no env/os read inside. `env` is a plain object (e.g. `process.env`); `totalMemBytes`
@@ -434,7 +455,7 @@ export function jestWorkerBudget({ cpus, concurrency }) {
  *  `os.cpus().length`; omitted/invalid = no worker budget). Returns the two resolved values
  *  plus `message` (a single explanatory line) — `null` when nothing was defaulted, so CI, a
  *  real high-memory host, or an already-fully-explicit low-memory host prints nothing new. */
-export function chooseVerifyDefaults({ totalMemBytes, env, cpus }) {
+export function chooseVerifyDefaults({ totalMemBytes, env, cpus, freeMemBytes }) {
   const hasEnvConcurrency = "VERIFY_CONCURRENCY" in env;
   const hasEnvJestWorkers = "JEST_MAX_WORKERS" in env;
   const envConcurrency = env.VERIFY_CONCURRENCY || "";
@@ -469,7 +490,7 @@ export function chooseVerifyDefaults({ totalMemBytes, env, cpus }) {
   if (!env.CI && !isLowMem && !hasEnvJestWorkers && hasBudgetInputs) {
     const parsed = Number.parseInt(verifyConcurrency, 10);
     const concurrency = Number.isInteger(parsed) && parsed > 0 ? parsed : 2;
-    const workers = jestWorkerBudget({ cpus, concurrency });
+    const workers = jestWorkerBudget({ cpus, concurrency, freeMemBytes });
     return {
       verifyConcurrency,
       jestMaxWorkers: String(workers),
@@ -578,6 +599,7 @@ export function finishRun({ fast, status, log = console.log }) {
 }
 
 export async function main() {
+  const mainStarted = Date.now();
   const refusal = laneRefusal(process.env.RF_VERIFY_LANE || "", process.env);
   if (refusal) {
     console.error(refusal);
@@ -589,6 +611,7 @@ export async function main() {
     totalMemBytes: totalmem(),
     env: process.env,
     cpus: osCpus().length,
+    freeMemBytes: freemem(),
   });
   if (defaults.message) console.log(defaults.message);
   const JEST_MAX_WORKERS = defaults.jestMaxWorkers;
@@ -732,7 +755,10 @@ export async function main() {
   // The whole turbo step is ONE heavy-slot hold (scripts/lib/heavy-slot.mjs): one verify at a time
   // per host, FIFO, fail closed when the wait cap passes. Calls run strictly in order, awaited.
   const ran = [];
+  const slotAsked = Date.now();
+  let slotGot = null;
   const status = await withHeavySlot({ label: "verify" }, async () => {
+    slotGot = Date.now();
     let since = Date.now();
     const planned = await executePlan(
       plan.calls,
@@ -767,6 +793,13 @@ export async function main() {
     console.log(
       "verify-turbo: no pass token written (nothing was planned, or a call did not finish green).",
     );
+  // infra-l1: the chain runner's timing table does not cover this step, so it prints its own.
+  const s = (ms) => `${Math.round(ms / 1000)}s`;
+  const end = Date.now();
+  console.log(
+    `verify-turbo: total ${s(end - mainStarted)}` +
+      (slotGot ? ` (heavy-slot wait ${s(slotGot - slotAsked)}, held ${s(end - slotGot)})` : ""),
+  );
   // Last line of a fast run: a related-tests-only pass is not a merge-ready claim.
   process.exit(finishRun({ fast: runMode.fast, status }));
 }
