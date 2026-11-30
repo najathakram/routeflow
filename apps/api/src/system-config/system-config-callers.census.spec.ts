@@ -105,7 +105,7 @@ const TABLE: Record<string, Row> = {
     "REQUEST",
   ),
   "system-config/settings.controller.ts": R(
-    45, // SA-1197: +1, the invoice layout's showAccountBalance set; SA-1209: +1, the sidebar layout set
+    45, // SA-1197: +1, the invoice layout's showAccountBalance set; SA-1209: +1, the sidebar layout set (W-1499 S1: the writeNavLayout delegation)
     "SettingsController (@Roles, tenant JWT); receiptFooter already refuses without a tenant",
     "REQUEST",
   ),
@@ -137,8 +137,9 @@ const CALL = new RegExp(
   `\\b(?:systemConfig|systemConfigService|svc)\\s*\\??\\.\\s*(?:${METHODS})\\s*\\(`,
   "g",
 );
-// A delegation to a free function that takes the service (readInvoiceLayout is the one reader of the invoice switches).
-const FREE_FN = /\b(?:currentTaxRate|readInvoiceLayout)\s*\(/g;
+// A delegation to a free function that takes the service (readInvoiceLayout is the one reader of the invoice switches;
+// writeNavLayout, W-1499 S1, is the one writer of the sidebar layout).
+const FREE_FN = /\b(?:currentTaxRate|readInvoiceLayout|writeNavLayout)\s*\(/g;
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
