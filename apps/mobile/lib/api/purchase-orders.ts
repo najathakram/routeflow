@@ -156,6 +156,8 @@ export function useReceivePO() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["purchase-orders"] });
       qc.invalidateQueries({ queryKey: ["inventory"] });
+      // W-1478: named outright (the prefix above already covers it) so a narrowed key cannot drop it.
+      qc.invalidateQueries({ queryKey: ["inventory", "stock-position"] });
     },
   });
 }

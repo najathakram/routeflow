@@ -291,7 +291,7 @@ export default function NewPurchaseOrderScreen() {
                     Try again
                   </Text>
                 </Text>
-              ) : stockPositions.isLoading ? (
+              ) : stockPositions.isFetching ? (
                 <Text style={styles.stockText}>Checking stock…</Text>
               ) : null
             ) : null}

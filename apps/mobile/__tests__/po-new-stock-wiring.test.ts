@@ -47,4 +47,20 @@ describe("New PO screen: stock line wiring (W-1478)", () => {
     expect(screen).toContain("Try again");
     expect(screen).toMatch(/stockPositions\.refetch\(\)/);
   });
+
+  it("a newly picked product with no figures yet says Checking stock while the read is in flight (isFetching, not isLoading)", () => {
+    // keepPreviousData keeps isLoading false on a key change, so isLoading would leave the new line blank.
+    expect(screen).toMatch(
+      /stockPositions\.isFetching\s*\?\s*\(\s*<Text style=\{styles\.stockText\}>Checking stock…/,
+    );
+    expect(screen).not.toMatch(/stockPositions\.isLoading/);
+  });
+
+  it("receiving a PO refreshes the stock lines, as web does", () => {
+    const receive = api.slice(api.indexOf("export function useReceivePO"));
+    const body = receive.slice(0, receive.indexOf("\n}\n"));
+    expect(body).toMatch(
+      /invalidateQueries\(\{\s*queryKey:\s*\["inventory",\s*"stock-position"\]\s*\}\)/,
+    );
+  });
 });

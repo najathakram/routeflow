@@ -9,9 +9,13 @@ export interface StockPositionItem {
   productId: string;
   /** `Product.currentStock`: free to sell (placed orders already took theirs). null = a RECIPE product. */
   availablePieces: number | null;
-  /** Held by PENDING / CONFIRMED orders that have not left the building (>= 0). null = a RECIPE product. */
+  /**
+   * Still to deliver from the building (>= 0): qty - deliveredQty on non-cancelled lines of PENDING, CONFIRMED and
+   * PARTIALLY_DELIVERED orders, counter sales excluded, whatever has been invoiced. OUT_FOR_DELIVERY is on a truck
+   * and not counted. null = a RECIPE product.
+   */
   reservedPieces: number | null;
-  /** Available + reserved: what is physically in the building. null = a RECIPE product. */
+  /** availablePieces + reservedPieces: what is in the building until delivered. null = a RECIPE product. */
   onHandPieces: number | null;
   /** Still to come on SENT / PARTIAL purchase orders. */
   incomingPieces: number;
@@ -24,7 +28,7 @@ export interface StockPositionItem {
 export interface StockPositionResponse {
   items: StockPositionItem[];
   /**
-   * false when the open-order read hit its window (the newest orders only), so `reservedPieces` may be
+   * false when the placed-order read hit its window (the newest 2000 orders only), so `reservedPieces` may be
    * understated. Callers may show the figure as "at least".
    */
   reservedComplete: boolean;

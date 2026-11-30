@@ -1,38 +1,97 @@
 import { OrderStatus, Prisma } from "@prisma/client";
 import { MAX_STOCK_POSITION_IDS as SHARED_MAX } from "@routeflow/types";
-import { openOrderLinesWithOrderCount } from "../orders/open-order-lines";
-import { CARD_OPEN_STATUSES } from "../products/product-open-orders.service";
-import { MAX_STOCK_POSITION_IDS, RESERVED_ORDER_CAP, readStockPositions } from "./stock-position";
+import {
+  IN_BUILDING_ORDER_STATUSES,
+  MAX_STOCK_POSITION_IDS,
+  RESERVED_ORDER_CAP,
+  readStockPositions,
+} from "./stock-position";
 
-jest.mock("../orders/open-order-lines", () => ({ openOrderLinesWithOrderCount: jest.fn() }));
-
-// W-1478 T1-T5, T7: the pure stock-position read, over a mocked tenant client. "Reserved" is the product
-// page's open-orders rule (one definition), so the open-order read is mocked at the module boundary.
+// W-1478 T1-T5, T7, over an in-memory tenant client. Owner ruling 2026-11-30: "On hand" is what is in the
+// building until delivered, so Reserved is what placed orders still have to DELIVER from the building
+// (PENDING, CONFIRMED, the undelivered rest of PARTIALLY_DELIVERED), whatever has been invoiced. Goods on a
+// truck (OUT_FOR_DELIVERY) are not in the building. The fake honours the status / product / counter-sale
+// filters it is sent and also serves ISSUED invoices, so a read that subtracts billing shows a wrong VALUE.
 const P = "11111111-1111-4111-8111-111111111111";
 const T = "tenant-test";
 const D = (n: number) => new Prisma.Decimal(n);
-const openReads = openOrderLinesWithOrderCount as jest.Mock;
+
+interface FakeOrderLine {
+  id: string;
+  productId: string;
+  status: string;
+  qty: number;
+  deliveredQty: number;
+}
+interface FakeOrder {
+  id: string;
+  status: OrderStatus;
+  counterSale: boolean;
+  lineItems: FakeOrderLine[];
+}
+let lineSeq = 0;
+const ord = (
+  status: OrderStatus,
+  qty: number,
+  deliveredQty = 0,
+  productId = P,
+  over: Partial<FakeOrder> = {},
+): FakeOrder => {
+  lineSeq += 1;
+  return {
+    id: `o${lineSeq}`,
+    status,
+    counterSale: false,
+    lineItems: [{ id: `l${lineSeq}`, productId, status: "PENDING", qty, deliveredQty }],
+    ...over,
+  };
+};
+
+const inIds = (id: string, f: string | { in: string[] }) =>
+  typeof f === "string" ? id === f : f.in.includes(id);
+
+/** Orders and ISSUED invoice lines ({ orderItemId, qty }) the fake client holds. */
+let orders: FakeOrder[] = [];
+let issued: { orderItemId: string; qty: number }[] = [];
 
 function makeDb() {
   return {
     product: { findMany: jest.fn().mockResolvedValue([]) },
     purchaseOrder: { findMany: jest.fn().mockResolvedValue([]) },
+    order: {
+      findMany: jest.fn(async (args: any) => {
+        const w = args.where;
+        const lineWhere = args.select.lineItems.where;
+        return orders
+          .filter(
+            (o) =>
+              w.status.in.includes(o.status) &&
+              (w.counterSale === false ? !o.counterSale : true) &&
+              o.lineItems.some((l) => inIds(l.productId, w.lineItems.some.productId)),
+          )
+          .slice(0, args.take)
+          .map((o) => ({
+            ...o,
+            createdAt: new Date("2026-11-01T00:00:00Z"),
+            orderDate: null,
+            customer: { id: "c-acme", businessName: "Acme Foods" },
+            customerId: "c-acme",
+            orderNumber: null,
+            lineItems: o.lineItems.filter(
+              (l) => inIds(l.productId, lineWhere.productId) && l.status !== "CANCELLED",
+            ),
+          }));
+      }),
+    },
+    invoice: {
+      findMany: jest.fn(async (args: any) => {
+        const ids: string[] = args.where.items.some.orderItemId.in;
+        const items = issued.filter((i) => ids.includes(i.orderItemId));
+        return items.length ? [{ items }] : [];
+      }),
+    },
   } as any;
 }
-
-const oLine = (
-  status: OrderStatus,
-  qty: number,
-  deliveredQty = 0,
-  remainingQty = qty,
-  productId = P,
-) => ({
-  productId,
-  status,
-  qty,
-  deliveredQty,
-  remainingQty,
-});
 
 function poLine(poId: string, status: string, ordered: number, received: number) {
   return { poId, status, item: { productId: P, qtyOrdered: D(ordered), qtyReceived: D(received) } };
@@ -60,20 +119,19 @@ function t1Db() {
 }
 
 beforeEach(() => {
-  openReads.mockReset();
-  // PENDING 4 (billed 0), OUT_FOR_DELIVERY 2, PARTIALLY_DELIVERED 5 with 3 delivered (remaining 2).
-  openReads.mockResolvedValue({
-    lines: [
-      oLine(OrderStatus.PENDING, 4),
-      oLine(OrderStatus.OUT_FOR_DELIVERY, 2),
-      oLine(OrderStatus.PARTIALLY_DELIVERED, 5, 3, 5),
-    ],
-    ordersRead: 3,
-  });
+  lineSeq = 0;
+  issued = [];
+  // PENDING 4, CONFIRMED 3, OUT_FOR_DELIVERY 2 (on a truck), PARTIALLY_DELIVERED 5 with 3 delivered.
+  orders = [
+    ord(OrderStatus.PENDING, 4),
+    ord(OrderStatus.CONFIRMED, 3),
+    ord(OrderStatus.OUT_FOR_DELIVERY, 2),
+    ord(OrderStatus.PARTIALLY_DELIVERED, 5, 3),
+  ];
 });
 
 describe("readStockPositions", () => {
-  it("T1: available, reserved (open-orders rule), on hand, incoming and drafts", async () => {
+  it("T1: available, reserved (still to deliver from the building), on hand, incoming and drafts", async () => {
     const db = t1Db();
     const res = await readStockPositions(db, T, [P]);
     expect(res).toEqual({
@@ -82,21 +140,46 @@ describe("readStockPositions", () => {
         {
           productId: P,
           availablePieces: 24,
-          reservedPieces: 8,
-          onHandPieces: 32,
+          reservedPieces: 9, // 4 + 3 + (5 - 3); the 2 on the truck are not in the building
+          onHandPieces: 33,
           incomingPieces: 12,
           incomingPoCount: 1,
           draftPieces: 12,
         },
       ],
     });
-    expect(openReads).toHaveBeenCalledWith(db, {
+    const args = db.order.findMany.mock.calls[0][0];
+    expect(args.where).toEqual({
       tenantId: T,
-      productId: [P],
-      statuses: CARD_OPEN_STATUSES,
-      take: RESERVED_ORDER_CAP,
-      excludeCounterSales: true,
+      status: { in: IN_BUILDING_ORDER_STATUSES },
+      counterSale: false,
+      lineItems: { some: { productId: { in: [P] } } },
     });
+    expect(args.take).toBe(RESERVED_ORDER_CAP);
+    expect(args.select.lineItems.where).toEqual({
+      productId: { in: [P] },
+      status: { not: "CANCELLED" },
+    });
+    expect([...IN_BUILDING_ORDER_STATUSES].sort()).toEqual(
+      [OrderStatus.CONFIRMED, OrderStatus.PARTIALLY_DELIVERED, OrderStatus.PENDING].sort(),
+    );
+  });
+
+  it("owner ruling: a CONFIRMED order already invoiced at order time (deposit-at-order) still counts as Reserved", async () => {
+    orders = [ord(OrderStatus.CONFIRMED, 6)];
+    issued = [{ orderItemId: "l1", qty: 6 }]; // invoice.depositCollectAtOrder: billed in full at order time
+    const db = t1Db();
+    const [item] = (await readStockPositions(db, T, [P])).items;
+    expect(item.reservedPieces).toBe(6);
+    expect(item.onHandPieces).toBe(30);
+    expect(db.invoice.findMany).not.toHaveBeenCalled(); // billing never decides what is in the building
+  });
+
+  it("owner ruling: an OUT_FOR_DELIVERY order is on a truck, not in the building, so it reserves nothing", async () => {
+    orders = [ord(OrderStatus.OUT_FOR_DELIVERY, 7)];
+    const [item] = (await readStockPositions(t1Db(), T, [P])).items;
+    expect(item.reservedPieces).toBe(0);
+    expect(item.onHandPieces).toBe(24);
   });
 
   it("T2: excludePoId leaves that PO out of the query", async () => {
@@ -123,11 +206,14 @@ describe("readStockPositions", () => {
     expect(item.draftPieces).toBe(12);
   });
 
-  it("T4: a fully delivered part-delivered line and a billed-out line reserve nothing", async () => {
-    openReads.mockResolvedValue({
-      lines: [oLine(OrderStatus.PARTIALLY_DELIVERED, 5, 5, 5), oLine(OrderStatus.PENDING, 3, 0, 0)],
-      ordersRead: 2,
-    });
+  it("T4: a fully delivered part-delivered line, a cancelled line and a counter sale reserve nothing", async () => {
+    const cancelled = ord(OrderStatus.PENDING, 8);
+    cancelled.lineItems[0].status = "CANCELLED";
+    orders = [
+      ord(OrderStatus.PARTIALLY_DELIVERED, 5, 5),
+      cancelled,
+      ord(OrderStatus.PENDING, 9, 0, P, { counterSale: true }),
+    ];
     const [item] = (await readStockPositions(t1Db(), T, [P])).items;
     expect(item.reservedPieces).toBe(0);
     expect(item.onHandPieces).toBe(24);
@@ -139,21 +225,20 @@ describe("readStockPositions", () => {
       { id: P, currentStock: D(1), kind: "SIMPLE" },
       { id: "other", currentStock: D(1), kind: "SIMPLE" },
     ]);
-    openReads.mockResolvedValue({
-      lines: [
-        oLine(OrderStatus.PENDING, 0.1),
-        oLine(OrderStatus.CONFIRMED, 0.2),
-        oLine(OrderStatus.PENDING, 3, 0, 3, "other"),
-      ],
-      ordersRead: 3,
-    });
+    orders = [
+      ord(OrderStatus.PENDING, 0.1),
+      ord(OrderStatus.CONFIRMED, 0.2),
+      ord(OrderStatus.PENDING, 3, 0, "other"),
+    ];
     const res = await readStockPositions(db, T, [P, "other"]);
     expect(res.items.map((i) => i.reservedPieces)).toEqual([0.3, 3]);
   });
 
   it("T4: a full order window reports reservedComplete false", async () => {
-    openReads.mockResolvedValue({ lines: [], ordersRead: RESERVED_ORDER_CAP });
-    expect((await readStockPositions(t1Db(), T, [P])).reservedComplete).toBe(false);
+    orders = Array.from({ length: RESERVED_ORDER_CAP }, () => ord(OrderStatus.PENDING, 1));
+    const res = await readStockPositions(t1Db(), T, [P]);
+    expect(res.reservedComplete).toBe(false);
+    expect(res.items[0].reservedPieces).toBe(RESERVED_ORDER_CAP);
   });
 
   it("T5: an empty list returns no items and never queries", async () => {
@@ -161,7 +246,7 @@ describe("readStockPositions", () => {
     expect(await readStockPositions(db, T, [])).toEqual({ items: [], reservedComplete: true });
     expect(await readStockPositions(db, T, [""])).toEqual({ items: [], reservedComplete: true });
     expect(db.product.findMany).not.toHaveBeenCalled();
-    expect(openReads).not.toHaveBeenCalled();
+    expect(db.order.findMany).not.toHaveBeenCalled();
   });
 
   it("T5: the API cap mirrors the shared @routeflow/types cap (a value import would crash dist)", () => {
@@ -180,7 +265,7 @@ describe("readStockPositions", () => {
 
   it("T5: unknown products are absent and items keep input order", async () => {
     const db = makeDb();
-    openReads.mockResolvedValue({ lines: [], ordersRead: 0 });
+    orders = [];
     db.product.findMany.mockResolvedValue([
       { id: "b", currentStock: D(2), kind: "SIMPLE" },
       { id: "a", currentStock: D(1), kind: "SIMPLE" },
@@ -195,10 +280,10 @@ describe("readStockPositions", () => {
     const [item] = (await readStockPositions(db, T, [P])).items;
     expect(item.availablePieces).toBe(2);
     expect(db.product.findMany).toHaveBeenCalledTimes(1);
+    expect(db.order.findMany).toHaveBeenCalledTimes(1);
     expect(db.purchaseOrder.findMany).toHaveBeenCalledTimes(1);
     expect(db.purchaseOrder.findMany.mock.calls[0][0].select.items.where).toEqual({
       productId: { in: [P] },
     });
-    expect(openReads.mock.calls[0][0]).toBe(db);
   });
 });

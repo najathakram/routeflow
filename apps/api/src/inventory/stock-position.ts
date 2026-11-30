@@ -1,9 +1,7 @@
-import { ProductKind, PurchaseOrderStatus } from "@prisma/client";
+import { ItemStatus, OrderStatus, ProductKind, PurchaseOrderStatus } from "@prisma/client";
 // Type-only: @routeflow/types has no compiled entry, so a value import would crash `node dist/main.js`.
 import type { StockPositionItem, StockPositionResponse } from "@routeflow/types";
 import { roundQty } from "../common/invoiced-sales";
-import { openOrderLinesWithOrderCount, type OpenOrderLinesDb } from "../orders/open-order-lines";
-import { CARD_OPEN_STATUSES, cardRemainingQty } from "../products/product-open-orders.service";
 
 /** Most product ids one call reads. Mirrors @routeflow/types MAX_STOCK_POSITION_IDS (pinned by the spec). */
 export const MAX_STOCK_POSITION_IDS = 200;
@@ -15,13 +13,30 @@ const OPEN_PO_STATUSES: PurchaseOrderStatus[] = [
   PurchaseOrderStatus.PARTIAL,
 ];
 
-/** Newest open ORDERS read for "Reserved"; a full window reports `reservedComplete: false`. */
+/**
+ * Owner ruling 2026-11-30: "On hand" is what is in the building until it is delivered. Stock leaves
+ * `currentStock` when an order is placed (CREATE / PROMOTE), so the placed orders whose goods are still
+ * in the building are added back: PENDING, CONFIRMED, and the undelivered rest of PARTIALLY_DELIVERED (a
+ * partial delivery is not a stock movement, order-pd-quantities.ts). OUT_FOR_DELIVERY goods are on a
+ * truck, not in the building, so they are left out. Billing plays no part: an order invoiced at order
+ * time (invoice.depositCollectAtOrder) is still in the building.
+ */
+export const IN_BUILDING_ORDER_STATUSES: OrderStatus[] = [
+  OrderStatus.PENDING,
+  OrderStatus.CONFIRMED,
+  OrderStatus.PARTIALLY_DELIVERED,
+];
+
+/** Newest placed ORDERS read for "Reserved"; a full window reports `reservedComplete: false`. */
 export const RESERVED_ORDER_CAP = 2000;
 
 interface StockProductRow {
   id: string;
   currentStock: unknown;
   kind: ProductKind;
+}
+interface StockOrderRow {
+  lineItems: { productId: string; qty: unknown; deliveredQty: unknown }[];
 }
 interface StockPoRow {
   id: string;
@@ -33,7 +48,8 @@ interface StockPoRow {
  * The slice of the tenant-scoped client (`prisma.forTenant()`) this read uses. Rows come back
  * as `unknown[]` and are cast once below, next to the `select` that fixes their shape.
  */
-export interface StockPositionDb extends OpenOrderLinesDb {
+export interface StockPositionDb {
+  order: { findMany(args: any): Promise<unknown[]> };
   product: { findMany(args: any): Promise<unknown[]> };
   purchaseOrder: { findMany(args: any): Promise<unknown[]> };
 }
@@ -43,8 +59,8 @@ const num = (v: unknown): number => Math.round(Number(v ?? 0) * 1000) / 1000;
 
 /**
  * W-1478: where each product stands, in PIECES. Read-only; `db` is the tenant-scoped client
- * (`prisma.forTenant()`). Reserved is the product page's open-orders rule (one definition): what the
- * open orders (CARD_OPEN_STATUSES, counter sales excluded) still owe, via `cardRemainingQty`.
+ * (`prisma.forTenant()`). Reserved is what placed orders still have to deliver from the building
+ * (IN_BUILDING_ORDER_STATUSES, counter sales excluded): qty - deliveredQty per line. On hand = available + reserved.
  * `opts` is an object so a per-location filter is one field later.
  */
 export async function readStockPositions(
@@ -56,17 +72,26 @@ export async function readStockPositions(
   const ids = [...new Set(productIds.filter(Boolean))].slice(0, MAX_STOCK_POSITION_IDS);
   if (ids.length === 0) return { items: [], reservedComplete: true };
 
-  const [productRows, open, poRows] = await Promise.all([
+  const [productRows, orderRows, poRows] = await Promise.all([
     db.product.findMany({
       where: { id: { in: ids } },
       select: { id: true, currentStock: true, kind: true },
     }),
-    openOrderLinesWithOrderCount(db, {
-      tenantId,
-      productId: ids,
-      statuses: CARD_OPEN_STATUSES,
+    db.order.findMany({
+      where: {
+        tenantId,
+        status: { in: IN_BUILDING_ORDER_STATUSES },
+        counterSale: false,
+        lineItems: { some: { productId: { in: ids } } },
+      },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: RESERVED_ORDER_CAP,
-      excludeCounterSales: true,
+      select: {
+        lineItems: {
+          where: { productId: { in: ids }, status: { not: ItemStatus.CANCELLED } },
+          select: { productId: true, qty: true, deliveredQty: true },
+        },
+      },
     }),
     // Read THROUGH PurchaseOrder: its tenantId is always set, while an older nested-created line may
     // carry a NULL one that a tenant-scoped line read would drop (B929).
@@ -90,10 +115,14 @@ export async function readStockPositions(
   const products = productRows as StockProductRow[];
   const pos = poRows as StockPoRow[];
 
+  const orders = orderRows as StockOrderRow[];
+
   const held = new Map<string, number>();
-  for (const l of open.lines) {
-    const left = cardRemainingQty(l);
-    if (left > 0) held.set(l.productId, (held.get(l.productId) ?? 0) + left);
+  for (const o of orders) {
+    for (const l of o.lineItems ?? []) {
+      const left = num(l.qty) - num(l.deliveredQty);
+      if (left > 0) held.set(l.productId, (held.get(l.productId) ?? 0) + left);
+    }
   }
 
   const incoming = new Map<string, { pieces: number; pos: Set<string>; draft: number }>();
@@ -129,5 +158,5 @@ export async function readStockPositions(
       draftPieces: num(inc?.draft),
     });
   }
-  return { items, reservedComplete: open.ordersRead < RESERVED_ORDER_CAP };
+  return { items, reservedComplete: orders.length < RESERVED_ORDER_CAP };
 }
