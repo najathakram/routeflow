@@ -9,20 +9,26 @@
 //   1. Lock: the lockdir <~/.routeflow/locks>/api-typecheck.lock (scripts/lib/mkdir-lock.mjs: owner.json holds the
 //      pid, a start stamp and a boot stamp; a lockdir whose pid is gone, or predates this boot, is broken). A second
 //      type check WAITS, printing one line every 30 s, instead of starting.
-//   2. Free-RAM floor: with the lock held, it waits until at least 12 GB is free, printing one line every 30 s.
+//   2. Free-RAM floor: with the lock held, it waits until the machine's floor is free, printing one line every 30 s.
+//      The floor (R-466: a fixed 12 GB could never be met on the 16 GB Mac mini or an 8 GB machine), first that is
+//      valid: RF_TYPECHECK_MIN_FREE_GB; `typecheckMinFreeGb` in <heavy-slot dir>/limits.json (machine-local); else
+//      min(12 GB, 0.4 x total RAM): 12 on 64 GB, 6.4 on 16 GB, 3.2 on 8 GB. A bad value is noted and skipped.
 //   3. The caller runs the worker and releases (the lock is also released on exit or a signal).
-// Not in CI (one job per runner) and not with RF_API_TYPECHECK_GATE=off. RF_API_TYPECHECK_MIN_FREE_GB moves the
-// floor; RF_LOCKS_DIR moves the lock (tests). Past RF_API_TYPECHECK_MAX_WAIT_MIN (default 180) the check FAILS with
+// Not in CI (one job per runner) and not with RF_API_TYPECHECK_GATE=off. RF_LOCKS_DIR moves the lock (tests). Past RF_API_TYPECHECK_MAX_WAIT_MIN (default 180) the check FAILS with
 // exit 75; it never skips.
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { parseVmStat } from "./heavy-slot.mjs";
+import { parseVmStat, resolveDir } from "./heavy-slot.mjs";
 import { acquireLock, ownerPath, releaseLock } from "./mkdir-lock.mjs";
 import { readFileSync } from "node:fs";
 
 export const LOCK_NAME = "api-typecheck.lock";
-export const DEFAULT_MIN_FREE_GB = 12;
+export const MAX_DEFAULT_FLOOR_GB = 12;
+export const FLOOR_SHARE_OF_TOTAL = 0.4;
+export const FLOOR_ENV = "RF_TYPECHECK_MIN_FREE_GB";
+export const LIMITS_FILE = "limits.json";
+export const LIMITS_KEY = "typecheckMinFreeGb";
 export const WAIT_LINE_MS = 30_000;
 export const POLL_MS = 2_000;
 export const DEFAULT_MAX_WAIT_MIN = 180;
@@ -40,12 +46,56 @@ export const needsGate = (env = process.env) => !env.CI && env.RF_API_TYPECHECK_
 export const locksDir = (env = process.env, home = os.homedir()) =>
   env.RF_LOCKS_DIR || path.join(home, ".routeflow", "locks");
 
-/** The free-RAM floor in bytes: RF_API_TYPECHECK_MIN_FREE_GB when it is a number >= 0, else 12 GB. */
-export function minFreeBytes(env = process.env) {
-  const n = Number(env.RF_API_TYPECHECK_MIN_FREE_GB);
-  return (env.RF_API_TYPECHECK_MIN_FREE_GB ?? "") !== "" && Number.isFinite(n) && n >= 0
-    ? n * GB
-    : DEFAULT_MIN_FREE_GB * GB;
+const asGb = (raw) => {
+  const n = typeof raw === "string" && raw.trim() !== "" ? Number(raw) : raw;
+  return typeof n === "number" && Number.isFinite(n) && n >= 0 ? n : null;
+};
+
+/**
+ * This machine's free-RAM floor: { bytes, source, notes }. First valid of: the env var, the machine-local
+ * limits.json, then min(12 GB, 0.4 x total). A present but bad value adds a note and falls through, never blocks.
+ */
+export function freeFloor({
+  env = process.env,
+  totalBytes = os.totalmem(),
+  limitsPath = path.join(resolveDir(env), LIMITS_FILE),
+  readFile = (f) => readFileSync(f, "utf8"),
+} = {}) {
+  const notes = [];
+  const raw = env[FLOOR_ENV];
+  if (raw !== undefined && raw !== "") {
+    const n = asGb(raw);
+    if (n !== null) return { bytes: n * GB, source: `${FLOOR_ENV}=${raw}`, notes };
+    notes.push(`${FLOOR_ENV}="${raw}" is not a number of GB >= 0; ignored`);
+  }
+  let text = null;
+  try {
+    text = readFile(limitsPath);
+  } catch {
+    /* no machine-local limits file: the default */
+  }
+  if (text !== null) {
+    let cfg;
+    try {
+      cfg = JSON.parse(text);
+    } catch {
+      notes.push(`${limitsPath} is not valid JSON; ignored`);
+    }
+    if (cfg && typeof cfg === "object" && LIMITS_KEY in cfg) {
+      const n = asGb(cfg[LIMITS_KEY]);
+      if (n !== null) return { bytes: n * GB, source: `${limitsPath} ${LIMITS_KEY}`, notes };
+      notes.push(
+        `${limitsPath} ${LIMITS_KEY}=${JSON.stringify(cfg[LIMITS_KEY])} is not a number of GB >= 0; ignored`,
+      );
+    }
+  }
+  const share = FLOOR_SHARE_OF_TOTAL * totalBytes;
+  const bytes = Math.min(MAX_DEFAULT_FLOOR_GB * GB, share);
+  return {
+    bytes,
+    source: `default min(${MAX_DEFAULT_FLOOR_GB} GB, ${FLOOR_SHARE_OF_TOTAL} x ${gb(totalBytes)} GB total)`,
+    notes,
+  };
 }
 
 /** The longest the gate waits, in ms: RF_API_TYPECHECK_MAX_WAIT_MIN when a positive number, else 180 min. */
@@ -110,6 +160,7 @@ export async function enterApiTypecheckGate({
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
   log = (line) => console.error(line),
   free = () => freeBytes(),
+  floorInfo = () => freeFloor({ env }),
   tryLock = tryLockOnce,
   pollMs = POLL_MS,
   waitLineMs = WAIT_LINE_MS,
@@ -117,7 +168,8 @@ export async function enterApiTypecheckGate({
   if (!needsGate(env))
     return { ok: true, skipped: env.CI ? "CI" : "RF_API_TYPECHECK_GATE=off", release: () => {} };
   const lockPath = path.join(dir, LOCK_NAME);
-  const floor = minFreeBytes(env);
+  const { bytes: floor, source: floorSource, notes } = floorInfo();
+  for (const n of notes) log(`api-typecheck: note: ${n}; the floor comes from the next source.`);
   const start = now();
   const deadline = start + maxWaitMs(env);
   let lastLine = -Infinity;
@@ -153,7 +205,7 @@ export async function enterApiTypecheckGate({
     }
     if (due()) {
       log(
-        `api-typecheck: waiting for free RAM: ${gb(f)} GB free, the floor is ${gb(floor)} GB (the worker peaks near 12 GB). Waited ${waited()} s.`,
+        `api-typecheck: waiting for free RAM: ${gb(f)} GB free, the floor is ${gb(floor)} GB (${floorSource}). Waited ${waited()} s.`,
       );
       lastLine = now();
     }

@@ -1,5 +1,5 @@
 // node scripts/api-typecheck-gate.self-test.mjs   (fix/one-api-typecheck-at-a-time)
-// Pins the API type-check gate: one per machine (a second one waits), a free-RAM floor, a wait line every 30 s,
+// Pins the API type-check gate: one per machine (a second one waits), a per-machine free-RAM floor (R-466), a wait line every 30 s,
 // a dead holder's lock is broken, past the max wait it fails (exit 75) and never skips, and the ratchet enters it
 // before it spawns the worker.
 import { test } from "node:test";
@@ -10,14 +10,15 @@ import os from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
-  DEFAULT_MIN_FREE_GB,
+  FLOOR_ENV,
+  MAX_DEFAULT_FLOOR_GB,
   GATE_TIMEOUT_EXIT_CODE,
   LOCK_NAME,
   WAIT_LINE_MS,
   enterApiTypecheckGate,
   locksDir,
   maxWaitMs,
-  minFreeBytes,
+  freeFloor,
   needsGate,
 } from "./lib/api-typecheck-gate.mjs";
 import { bootStamp, ownerPath } from "./lib/mkdir-lock.mjs";
@@ -34,17 +35,139 @@ function clock() {
   return { now: () => t, sleep: async (ms) => void (t += ms) };
 }
 
-test("the floor is 12 GB, the wait line every 30 s; env moves the floor, the lock dir and the max wait", () => {
-  assert.equal(DEFAULT_MIN_FREE_GB, 12);
+/** A fixed 12 GB floor, so the waiting cases read the same on any machine. */
+const FLOOR12 = () => ({ bytes: 12 * GB, source: "test floor", notes: [] });
+const noLimits = () => {
+  throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+};
+
+test("the wait line is every 30 s; env moves the lock dir and the max wait", () => {
   assert.equal(WAIT_LINE_MS, 30_000);
-  assert.equal(minFreeBytes({}), 12 * GB);
-  assert.equal(minFreeBytes({ RF_API_TYPECHECK_MIN_FREE_GB: "4" }), 4 * GB);
-  for (const bad of ["", "abc", "-1"])
-    assert.equal(minFreeBytes({ RF_API_TYPECHECK_MIN_FREE_GB: bad }), 12 * GB, bad);
   assert.equal(locksDir({}, "/home/x"), join("/home/x", ".routeflow", "locks"));
   assert.equal(locksDir({ RF_LOCKS_DIR: "/t" }, "/home/x"), "/t");
   assert.equal(maxWaitMs({}), 180 * 60_000);
   assert.equal(maxWaitMs({ RF_API_TYPECHECK_MAX_WAIT_MIN: "2" }), 120_000);
+});
+
+test("R-466: the default floor is min(12 GB, 0.4 x total RAM): 12 on 64 GB, 6.4 on 16 GB, 3.2 on 8 GB", () => {
+  assert.equal(MAX_DEFAULT_FLOOR_GB, 12);
+  const at = (totalGb) => freeFloor({ env: {}, totalBytes: totalGb * GB, readFile: noLimits });
+  assert.equal(at(64).bytes, 12 * GB);
+  assert.equal(at(16).bytes, 0.4 * 16 * GB);
+  assert.equal(at(8).bytes, 0.4 * 8 * GB);
+  for (const t of [8, 16, 64])
+    assert.ok(at(t).bytes < t * GB, `the floor must be reachable on ${t} GB`);
+  assert.equal(at(16).source, "default min(12 GB, 0.4 x 16.0 GB total)");
+  assert.deepEqual(at(16).notes, []);
+});
+
+test("R-466: the env override wins over limits.json and the default; limits.json wins over the default", () => {
+  const limits = () => JSON.stringify({ typecheckMinFreeGb: 5 });
+  const env = freeFloor({ env: { [FLOOR_ENV]: "2.5" }, totalBytes: 64 * GB, readFile: limits });
+  assert.equal(env.bytes, 2.5 * GB);
+  assert.equal(env.source, "RF_TYPECHECK_MIN_FREE_GB=2.5");
+  const file = freeFloor({
+    env: {},
+    totalBytes: 64 * GB,
+    limitsPath: "/m/limits.json",
+    readFile: limits,
+  });
+  assert.equal(file.bytes, 5 * GB);
+  assert.equal(file.source, "/m/limits.json typecheckMinFreeGb");
+  // The default limits path is the heavy-slot dir's limits.json (RF_HEAVY_SLOT_DIR honoured).
+  let read = null;
+  freeFloor({
+    env: { RF_HEAVY_SLOT_DIR: "/hs" },
+    totalBytes: 64 * GB,
+    readFile: (f) => ((read = f), noLimits()),
+  });
+  assert.equal(read, join("/hs", "limits.json"));
+});
+
+test("R-466: a bad env or config value falls back with a note, never blocks", () => {
+  const def = 12 * GB;
+  for (const raw of ["abc", "-1", "NaN"]) {
+    const f = freeFloor({ env: { [FLOOR_ENV]: raw }, totalBytes: 64 * GB, readFile: noLimits });
+    assert.equal(f.bytes, def, raw);
+    assert.match(f.notes[0], new RegExp(`RF_TYPECHECK_MIN_FREE_GB="${raw}" is not a number`));
+  }
+  for (const [text, why] of [
+    ["{not json", /is not valid JSON/],
+    ['{"typecheckMinFreeGb":"lots"}', /typecheckMinFreeGb="lots" is not a number/],
+    ['{"typecheckMinFreeGb":-3}', /typecheckMinFreeGb=-3 is not a number/],
+  ]) {
+    const f = freeFloor({
+      env: {},
+      totalBytes: 64 * GB,
+      limitsPath: "/m/limits.json",
+      readFile: () => text,
+    });
+    assert.equal(f.bytes, def, text);
+    assert.match(f.source, /^default/);
+    assert.match(f.notes[0], why);
+  }
+  // A bad env value falls to a good limits.json, not straight to the default.
+  const chain = freeFloor({
+    env: { [FLOOR_ENV]: "x" },
+    totalBytes: 64 * GB,
+    readFile: () => '{"typecheckMinFreeGb":4}',
+  });
+  assert.equal(chain.bytes, 4 * GB);
+  // A file without the key is not a note.
+  assert.deepEqual(freeFloor({ env: {}, totalBytes: 64 * GB, readFile: () => "{}" }).notes, []);
+});
+
+test("R-466: a 16 GB machine with 6.5 GB free STARTS; a 64 GB machine with 10 GB free WAITS (floor and source printed)", async () => {
+  const floorOf = (totalGb) => () =>
+    freeFloor({ env: {}, totalBytes: totalGb * GB, readFile: noLimits });
+  const mini = [];
+  const m = await enterApiTypecheckGate({
+    env: {},
+    dir: tmp(),
+    ...clock(),
+    log: (l) => mini.push(l),
+    tryLock: () => true,
+    free: () => 6.5 * GB,
+    floorInfo: floorOf(16),
+  });
+  assert.equal(m.ok, true);
+  assert.deepEqual(mini, [], "no wait on the 16 GB machine");
+  const c = clock();
+  const start = c.now();
+  const pc = [];
+  const g = await enterApiTypecheckGate({
+    env: {},
+    dir: tmp(),
+    ...c,
+    log: (l) => pc.push(l),
+    tryLock: () => true,
+    free: () => (c.now() - start < 40_000 ? 10 * GB : 12 * GB),
+    floorInfo: floorOf(64),
+  });
+  assert.equal(g.ok, true);
+  assert.equal(pc.length, 2, pc.join("\n"));
+  assert.ok(
+    pc[0].includes("10.0 GB free, the floor is 12.0 GB (default min(12 GB, 0.4 x 64.0 GB total))"),
+    pc[0],
+  );
+});
+
+test("R-466: a bad value's note is printed once when the gate starts", async () => {
+  const lines = [];
+  const g = await enterApiTypecheckGate({
+    env: { [FLOOR_ENV]: "abc" },
+    dir: tmp(),
+    ...clock(),
+    log: (l) => lines.push(l),
+    tryLock: () => true,
+    free: PLENTY,
+  });
+  assert.equal(g.ok, true);
+  assert.equal(lines.length, 1);
+  assert.match(
+    lines[0],
+    /note: RF_TYPECHECK_MIN_FREE_GB="abc" is not a number of GB >= 0; ignored/,
+  );
 });
 
 test("CI and RF_API_TYPECHECK_GATE=off skip the gate without touching the lock", async () => {
@@ -90,6 +213,7 @@ test("with the lock held it waits for 12 GB free, printing every 30 s, then runs
     ...c,
     log: (l) => lines.push(l),
     free: () => (c.now() - start < 70_000 ? 5 * GB : 13 * GB),
+    floorInfo: FLOOR12,
     tryLock: () => true,
   });
   assert.equal(g.ok, true);
@@ -101,6 +225,7 @@ test("with the lock held it waits for 12 GB free, printing every 30 s, then runs
     dir: tmp(),
     ...clock(),
     free: () => 12 * GB,
+    floorInfo: FLOOR12,
     tryLock: () => true,
   });
   assert.equal(at.ok, true);
@@ -121,7 +246,14 @@ test("past the max wait it FAILS with exit 75 and says the check did not run (ne
   assert.match(busy.reason, /the type check did NOT run \(exit 75\)/);
   // A RAM timeout releases the lock it took.
   const dir = tmp();
-  const low = await enterApiTypecheckGate({ env, dir, ...clock(), log: () => {}, free: () => GB });
+  const low = await enterApiTypecheckGate({
+    env,
+    dir,
+    ...clock(),
+    log: () => {},
+    free: () => GB,
+    floorInfo: FLOOR12,
+  });
   assert.equal(low.ok, false);
   assert.match(low.reason, /12\.0 GB of free RAM/);
   assert.equal(
