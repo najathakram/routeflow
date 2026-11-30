@@ -22,6 +22,7 @@ import {
   SEAT_HELD_ENV,
   SEAT_TIMEOUT_EXIT_CODE,
   enterVerifySeat,
+  heldSeatFromEnv,
   maxWaitMs,
   needsSeat,
   readSeats,
@@ -264,18 +265,159 @@ test("an 8 GB machine is never blocked forever: its default floor is 2 GB, under
   assert.equal(r.ok, true);
 });
 
-test("no seat in CI, with RF_VERIFY_CAP_GATE=off, outside `npm run verify`, or inside a seated verify", () => {
+test("no seat in CI, with RF_VERIFY_CAP_GATE=off, or outside `npm run verify`", () => {
   assert.equal(needsSeat({ npm_lifecycle_event: "verify" }), true);
   assert.equal(needsSeat({ npm_lifecycle_event: "verify", CI: "true" }), false);
   assert.equal(needsSeat({ npm_lifecycle_event: "verify", RF_VERIFY_CAP_GATE: "off" }), false);
   assert.equal(needsSeat({ npm_lifecycle_event: "test" }), false);
   assert.equal(needsSeat({}), false);
-  assert.equal(needsSeat({ npm_lifecycle_event: "verify", [SEAT_HELD_ENV]: "1:42" }), false);
+  // A marker alone never switches the seat off: it is checked against a live seat (below).
+  assert.equal(needsSeat({ npm_lifecycle_event: "verify", [SEAT_HELD_ENV]: "1:42:t" }), true);
   const dir = tmp("seats-");
   const r = enterVerifySeat({ env: { CI: "true" }, dir });
   assert.equal(r.ok, true);
   assert.equal(r.skipped, "CI");
   assert.equal(readSeats(dir).length, 0);
+});
+
+test("the cap boundary, wherever the seats sit: cap-1 live seats leave one free, exactly cap live seats refuse", () => {
+  const seatAt = (dir, index, pid) => {
+    mkdirSync(join(dir, `verify-seat-${index}.lock`));
+    writeFileSync(
+      join(dir, `verify-seat-${index}.lock`, "owner.json"),
+      JSON.stringify({ pid, token: `t${index}`, at: Date.now(), bootAt: bootStamp() }),
+    );
+  };
+  // cap 2, seats 1 and 5 live (5 is above the cap): exactly cap -> refused, though index 0 is free.
+  const full = tmp("seats-");
+  seatAt(full, 1, holderProcess().pid);
+  seatAt(full, 5, holderProcess().pid);
+  const refused = trySeat({ dir: full, cap: 2, holder: { pid: holderProcess().pid } });
+  assert.ok(refused.busy, "2 live seats at cap 2 must refuse");
+  assert.equal(refused.busy.length, 2);
+  assert.equal(existsSync(join(full, "verify-seat-0.lock")), false, "the refused run took no seat");
+  // cap 2, one live seat above the cap: cap-1 -> it takes the lowest free index.
+  const oneFree = tmp("seats-");
+  seatAt(oneFree, 5, holderProcess().pid);
+  const got = trySeat({ dir: oneFree, cap: 2, holder: { pid: holderProcess().pid } });
+  assert.ok(!got.busy, "1 live seat at cap 2 must leave one free");
+  assert.equal(got.index, 0);
+  // cap 3, contiguous: 2 live -> runs in seat 2; 3 live -> refused.
+  const row = tmp("seats-");
+  seatAt(row, 0, holderProcess().pid);
+  seatAt(row, 1, holderProcess().pid);
+  assert.equal(trySeat({ dir: row, cap: 3, holder: { pid: holderProcess().pid } }).index, 2);
+  assert.ok(trySeat({ dir: row, cap: 3, holder: { pid: holderProcess().pid } }).busy);
+});
+
+/** enterVerifySeat with the gate's audit pointed at a temp log; returns the stderr lines and the log text. */
+const enterAudited = (dir, holderPid, env, auditLog) => {
+  const lines = [];
+  const r = enterVerifySeat({
+    env: { ...VERIFY_ENV, RF_VERIFY_CAP_MAX_WAIT_MIN: "0", ...env },
+    dir,
+    holder: { pid: holderPid, branch: "chore/audited" },
+    log: (l) => lines.push(l),
+    free: () => 64 * GB,
+    capInfo: () => ({ cap: 3, source: "test cap", notes: [] }),
+    floorInfo: () => ({ bytes: 0, source: "test floor", notes: [] }),
+    auditLog,
+    gitHead: () => "abc1234",
+  });
+  return { r, lines, log: existsSync(auditLog) ? readFileSync(auditLog, "utf8") : "" };
+};
+
+test("RF_VERIFY_CAP_GATE=off is LOUD: one stderr line and one .git/skip-verify.log line per verify", () => {
+  const dir = tmp("seats-");
+  const auditLog = join(tmp("git-"), "skip-verify.log");
+  const shell = holderProcess().pid;
+  const first = enterAudited(dir, shell, { RF_VERIFY_CAP_GATE: "off" }, auditLog);
+  assert.equal(first.r.ok, true);
+  assert.equal(first.r.skipped, "RF_VERIFY_CAP_GATE=off");
+  assert.equal(readSeats(dir).length, 0);
+  assert.equal(first.lines.length, 1, first.lines.join("\n"));
+  assert.ok(first.lines[0].includes("RF_VERIFY_CAP_GATE=off"), first.lines[0]);
+  assert.ok(first.lines[0].includes("NO seat"), first.lines[0]);
+  assert.ok(first.lines[0].includes(auditLog), "the line says where it was logged");
+  const logged = first.log.trim().split("\n");
+  assert.equal(logged.length, 1, first.log);
+  // The audit log's own shape: stamp | branch | sha | docs-only=… | reason.
+  const fields = logged[0].split(" | ");
+  assert.equal(fields.length, 5, logged[0]);
+  assert.ok(!Number.isNaN(Date.parse(fields[0])), fields[0]);
+  assert.equal(fields[1], "chore/audited");
+  assert.equal(fields[2], "abc1234");
+  assert.equal(fields[3], "docs-only=no");
+  assert.ok(fields[4].includes("RF_VERIFY_CAP_GATE=off") && fields[4].includes(`pid ${shell}`));
+  // The next step of the SAME verify (campaign-check, then verify-chain) adds neither line again.
+  const second = enterAudited(dir, shell, { RF_VERIFY_CAP_GATE: "off" }, auditLog);
+  assert.equal(second.lines.length, 0, second.lines.join("\n"));
+  assert.equal(second.log.trim().split("\n").length, 1);
+  // Another verify is another line.
+  const other = enterAudited(dir, holderProcess().pid, { RF_VERIFY_CAP_GATE: "off" }, auditLog);
+  assert.equal(other.lines.length, 1);
+  assert.equal(other.log.trim().split("\n").length, 2);
+});
+
+test("an inherited RF_VERIFY_SEAT_HELD does not skip the seat: it is ignored OUT LOUD and a seat is taken", () => {
+  const dir = tmp("seats-");
+  const parent = holderProcess();
+  const held = enter(dir, parent.pid).r; // a real seat, owned by `parent`
+  const owner = readSeats(dir)[0].owner;
+  const dead = spawnSync(process.execPath, ["-e", "0"]).pid;
+  const cases = {
+    "a bad shape": "yes",
+    "the old seat:pid shape": `${held.index + 1}:${parent.pid}`,
+    "a seat not owned by that pid": `${held.index + 1}:${holderProcess().pid}:${owner.token}`,
+    "a wrong token (a reused pid)": `${held.index + 1}:${parent.pid}:not-the-token`,
+    "a seat nobody holds": `3:${parent.pid}:${owner.token}`,
+    "an exited pid": `${held.index + 1}:${dead}:${owner.token}`,
+  };
+  // A seat whose holder exited but is not broken yet: pid and token match, the pid is gone.
+  const deadDir = tmp("seats-");
+  mkdirSync(join(deadDir, "verify-seat-0.lock"));
+  writeFileSync(
+    join(deadDir, "verify-seat-0.lock", "owner.json"),
+    JSON.stringify({ pid: dead, token: "dt", at: Date.now(), bootAt: bootStamp() }),
+  );
+  const gone = heldSeatFromEnv({ [SEAT_HELD_ENV]: `1:${dead}:dt` }, deadDir);
+  assert.equal(gone.held, false, "a marker naming an exited holder does not count");
+  assert.ok(gone.note.includes("exited"), gone.note);
+  assert.equal(
+    heldSeatFromEnv({ [SEAT_HELD_ENV]: `1:${dead}:dt` }, deadDir, { alive: () => true }).held,
+    true,
+    "the same marker counts while its holder lives",
+  );
+  for (const [what, marker] of Object.entries(cases)) {
+    const seats = readSeats(dir).length;
+    const shell = holderProcess().pid;
+    const { r, lines } = enter(dir, shell, { env: { [SEAT_HELD_ENV]: marker } });
+    assert.equal(r.ok, true, what);
+    assert.equal(r.skipped, undefined, `${what}: must not skip the seat`);
+    assert.equal(readSeats(dir).length, seats + 1, `${what}: a seat was taken`);
+    assert.ok(
+      lines.some((l) => l.includes(SEAT_HELD_ENV) && l.includes("ignored")),
+      `${what}: ${lines.join("\n")}`,
+    );
+    r.release();
+  }
+});
+
+test("a marker naming the parent's live seat (seat, pid and token) skips quietly and takes no second seat", () => {
+  const dir = tmp("seats-");
+  const parent = holderProcess();
+  const held = enter(dir, parent.pid).r;
+  assert.ok(held.marker.startsWith(`${held.index + 1}:${parent.pid}:`), held.marker);
+  assert.equal(held.marker.split(":")[2], readSeats(dir)[0].owner.token);
+  enter(dir, holderProcess().pid);
+  enter(dir, holderProcess().pid); // the machine is now full
+  const { r, lines } = enter(dir, holderProcess().pid, { env: { [SEAT_HELD_ENV]: held.marker } });
+  assert.equal(r.ok, true);
+  assert.ok(r.skipped && r.skipped.includes("inside a seated verify"), String(r.skipped));
+  assert.equal(lines.length, 0, lines.join("\n"));
+  assert.equal(readSeats(dir).length, 3);
+  // A re-entrant step hands out the same marker, so its own children skip too.
+  assert.equal(enter(dir, parent.pid).r.marker, held.marker);
 });
 
 // The wiring: the real CLI, run as `npm run verify` runs it, refuses a 4th verify before any chain step runs.
@@ -330,12 +472,12 @@ test("verify-chain CLI: with a free seat it runs, the seat is owned by its paren
   const r = runCli(f, locks);
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.ok(r.stdout.includes("verify seat 3 of 3"), r.stdout);
+  const mine = readSeats(locks).find((s) => s.index === 2);
   assert.equal(
     readFileSync(marker, "utf8"),
-    `3:${process.pid}`,
-    "the step saw RF_VERIFY_SEAT_HELD",
+    `3:${process.pid}:${mine.owner.token}`,
+    "the step saw RF_VERIFY_SEAT_HELD, bound to the seat's pid and token",
   );
-  const mine = readSeats(locks).find((s) => s.index === 2);
   assert.equal(
     mine.owner.pid,
     process.pid,
@@ -346,12 +488,16 @@ test("verify-chain CLI: with a free seat it runs, the seat is owned by its paren
 
 test("verify-chain CLI: --list, CI and a nested run take no seat even when the machine is full", () => {
   const locks = tmp("cli-locks-");
-  for (const c of [holderProcess(), holderProcess(), holderProcess()]) enter(locks, c.pid);
+  const parent = enter(locks, holderProcess().pid).r;
+  for (const c of [holderProcess(), holderProcess()]) enter(locks, c.pid);
   const { f } = chainFile();
   const ci = runCli(f, locks, { CI: "true" });
   assert.equal(ci.status, 0, ci.stdout + ci.stderr);
-  const nested = runCli(f, locks, { [SEAT_HELD_ENV]: "1:1" });
+  const nested = runCli(f, locks, { [SEAT_HELD_ENV]: parent.marker });
   assert.equal(nested.status, 0, nested.stdout + nested.stderr);
+  const inherited = runCli(f, locks, { [SEAT_HELD_ENV]: "1:1:stale" });
+  assert.equal(inherited.status, 75, "an inherited marker does not get past a full machine");
+  assert.ok(inherited.stderr.includes("ignored"), inherited.stderr);
   const list = spawnSync(
     process.execPath,
     [join(ROOT, "scripts", "verify-chain.mjs"), "--list", "--chain", f],
@@ -371,4 +517,49 @@ test("verify-chain CLI: --list, CI and a nested run take no seat even when the m
   );
   assert.equal(list.status, 0, list.stdout + list.stderr);
   assert.equal(readSeats(locks).length, 3);
+});
+
+// LOW 2 (R-492): `campaign-check --freshness-only` is the FIRST step of `npm run verify` (before verify-chain), so it
+// takes the seat; verify-chain, the next step of the same shell, finds it (re-entrant).
+const runFreshness = (locks, extraEnv = {}) =>
+  spawnSync(process.execPath, [join(ROOT, "scripts", "campaign-check.mjs"), "--freshness-only"], {
+    cwd: ROOT,
+    encoding: "utf8",
+    timeout: 90_000,
+    env: {
+      ...process.env,
+      CI: "",
+      RF_VERIFY_CAP_GATE: "",
+      [SEAT_HELD_ENV]: "",
+      npm_lifecycle_event: "verify",
+      RF_LOCKS_DIR: locks,
+      RF_HEAVY_SLOT_DIR: tmp("heavy-"),
+      RF_VERIFY_CAP: "3",
+      RF_VERIFY_MIN_FREE_GB: "0",
+      RF_VERIFY_CAP_MAX_WAIT_MIN: "0",
+      CAMPAIGN_CHECK_STATUS_DIR: tmp("no-status-"),
+      ...extraEnv,
+    },
+  });
+
+test("campaign-check --freshness-only takes the seat first: on a full machine it exits 75 before any check", () => {
+  const locks = tmp("cc-locks-");
+  for (const c of [holderProcess(), holderProcess(), holderProcess()]) enter(locks, c.pid);
+  const r = runFreshness(locks);
+  assert.equal(r.status, 75, r.stdout + r.stderr);
+  assert.ok(r.stderr.includes("verify-cap: REFUSED"), r.stderr);
+  assert.equal(r.stdout.trim(), "", "no freshness work ran");
+});
+
+test("campaign-check --freshness-only holds the seat for its shell; verify-chain next re-enters it", () => {
+  const locks = tmp("cc-locks-");
+  for (const c of [holderProcess(), holderProcess()]) enter(locks, c.pid);
+  runFreshness(locks); // its own exit code depends on this checkout's reports; the seat is what is pinned here
+  const mine = readSeats(locks).find((s) => s.owner?.pid === process.pid);
+  assert.ok(mine, "campaign-check took a seat owned by its parent shell");
+  const { f } = chainFile();
+  const chain = runCli(f, locks);
+  assert.equal(chain.status, 0, chain.stdout + chain.stderr);
+  assert.ok(chain.stdout.includes("already held by this verify"), chain.stdout);
+  assert.equal(readSeats(locks).length, 3, "no second seat for the same verify");
 });

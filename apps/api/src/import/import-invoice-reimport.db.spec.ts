@@ -317,6 +317,46 @@ describeDb(
         expect(await state(inv.id)).toEqual({ status: InvoiceStatus.PAID, payments: 1 });
       }, 30_000);
 
+      // W-1469 H-1: a VOID prior (a bounced check, a voided typo) must not stop the synthetic payment,
+      // or the invoice reads PAID with nothing confirmed. An in-flight DRAFT/PENDING prior still does
+      // (row 498 DEDUPE_STATUSES: a non-VOID payment is money already on file).
+      it("REG-W1469-H1 a VOID prior payment does not count: the re-import still writes the synthetic payment", async () => {
+        const { tenantId } = await seed("ref-void");
+        const ref = `zoho-${RUN}-void`;
+        const inv = await importOpen(tenantId, ref);
+        await prisma.invoicePayment.create({
+          data: { tenantId, invoiceId: inv.id, amount: 500, method: "CHECK", status: "VOID" },
+        });
+
+        const r = await importInvoices(tenantId, numberlessCsv(ref, "0", "Paid"));
+
+        expect(r.errors).toEqual([]);
+        expect(r.updated).toBe(1);
+        // Before the fix: 0 confirmed (the VOID row was taken for an existing payment).
+        expect(
+          await prisma.invoicePayment.count({ where: { invoiceId: inv.id, status: "PAID" } }),
+        ).toBe(1);
+        expect(await state(inv.id)).toEqual({ status: InvoiceStatus.PAID, payments: 2 });
+      }, 30_000);
+
+      it("W-1469-H1 pin: a PENDING prior payment still counts: no second, synthetic payment", async () => {
+        const { tenantId } = await seed("ref-pending");
+        const ref = `zoho-${RUN}-pending`;
+        const inv = await importOpen(tenantId, ref);
+        await prisma.invoicePayment.create({
+          data: { tenantId, invoiceId: inv.id, amount: 500, method: "CHECK", status: "PENDING" },
+        });
+
+        const r = await importInvoices(tenantId, numberlessCsv(ref, "0", "Paid"));
+
+        expect(r.errors).toEqual([]);
+        expect(r.updated).toBe(1);
+        expect(
+          await prisma.invoicePayment.count({ where: { invoiceId: inv.id, status: "PAID" } }),
+        ).toBe(0);
+        expect((await state(inv.id)).payments).toBe(1);
+      }, 30_000);
+
       it("race: a void committed while the numberless re-import waits on the Invoice lock ⇒ row error, VOID, no synthetic payment", async () => {
         const { tenantId } = await seed("ref-race");
         const ref = `zoho-${RUN}-race`;
