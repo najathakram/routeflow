@@ -9228,6 +9228,10 @@ describe("InvoicesService", () => {
         },
       ]);
       prisma.advancePayment.updateMany.mockResolvedValue({ count: 1 });
+      // The row as re-read under the lock: its note changed after the unlocked read.
+      prisma.advancePayment.findUnique.mockResolvedValue({
+        notes: "Driver at-door over-collection, edited",
+      });
     };
 
     it("REG-B306 a RUN-tagged excess advance is reversible and the run's collected-cash total excludes advances whose payments were voided", async () => {
@@ -9240,11 +9244,14 @@ describe("InvoicesService", () => {
       // W-1554: the write is conditional on the balance and reference it read.
       expect(prisma.advancePayment.updateMany).toHaveBeenCalledWith({
         where: { id: "adv-1", balance: 5, reference: "RUN:run-1:STOP:stop-1" },
-        data: expect.objectContaining({
-          balance: 0,
-          reference: "RUN:run-1:STOP:stop-1:REVERSED",
-          notes: expect.stringContaining("REVERSED"),
-        }),
+        data: { balance: 0, reference: "RUN:run-1:STOP:stop-1:REVERSED" },
+      });
+      // W-1554 L1: the REVERSED line is appended to the note as it is after the locked write.
+      expect(prisma.advancePayment.update).toHaveBeenCalledWith({
+        where: { id: "adv-1" },
+        data: {
+          notes: expect.stringMatching(/^Driver at-door over-collection, edited\nREVERSED .*: /),
+        },
       });
       expect(prisma.advancePayment.findMany).toHaveBeenCalledWith({
         where: { reference: "RUN:run-1:STOP:stop-1" },

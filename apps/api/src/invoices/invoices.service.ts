@@ -1411,13 +1411,20 @@ export class InvoicesService {
       // nothing and the reversal is refused instead of zeroing money that was just applied.
       const { count } = await tx.advancePayment.updateMany({
         where: { id: a.id, balance: a.balance, reference: a.reference },
-        data: {
-          balance: 0,
-          reference: `${a.reference}:REVERSED`,
-          notes: `${a.notes ?? ""}\nREVERSED ${new Date().toISOString()}: ${reason}`,
-        },
+        data: { balance: 0, reference: `${a.reference}:REVERSED` },
       });
       if (count !== 1) throw applied(a.id);
+      // The note is appended to the row as it is NOW, never rebuilt from the unlocked read above: this tx
+      // holds the row lock since the write, so a note committed meanwhile is kept.
+      const current = await tx.advancePayment.findUnique({
+        where: { id: a.id },
+        select: { notes: true },
+      });
+      const line = `REVERSED ${new Date().toISOString()}: ${reason}`;
+      await tx.advancePayment.update({
+        where: { id: a.id },
+        data: { notes: current?.notes ? `${current.notes}\n${line}` : line },
+      });
     }
     return advances.length;
   }

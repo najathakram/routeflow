@@ -141,6 +141,35 @@ describeDb(
       }
     });
 
+    it("REG-W1554-L1 a note committed while the reversal waits is kept: the REVERSED line is appended, not overwritten", async () => {
+      const a = await doorAdvance();
+      await holder.query("BEGIN");
+      // A notes-only edit: balance and reference untouched, so the reversal still goes through.
+      await holder.query(
+        `UPDATE "AdvancePayment" SET notes = notes || E'\\nstaff note 1554' WHERE id = $1`,
+        [a.id],
+      );
+
+      const reversal = reverseInTx(a.runId, a.stopId);
+      const settled = reversal.then(
+        (n) => ({ ok: true as const, n }),
+        (e) => ({ ok: false as const, e }),
+      );
+      await awaitBlockedWrite(obs, reversal);
+      await holder.query("COMMIT");
+      expect(await settled).toEqual({ ok: true, n: 1 });
+
+      const notes = (await obs.query(`SELECT notes FROM "AdvancePayment" WHERE id = $1`, [a.id]))
+        .rows[0].notes as string;
+      // The wrong value first: before the fix the note was rebuilt from the stale read, losing this line.
+      expect(notes).toContain("staff note 1554");
+      expect(notes.split("\n")).toEqual([
+        "Driver at-door over-collection",
+        "staff note 1554",
+        expect.stringMatching(/^REVERSED .*: door payments voided$/),
+      ]);
+    });
+
     it("an untouched advance is still reversed: balance 0.00, reference :REVERSED, one row", async () => {
       const a = await doorAdvance();
       await expect(reverseInTx(a.runId, a.stopId)).resolves.toBe(1);
