@@ -2,6 +2,7 @@ import { defineConfig, devices } from "@playwright/test";
 import path from "path";
 import { requireBaseUrl } from "./lib/e2e-setup-guard";
 import { isLocalOnlyLane } from "./lib/local-fulfilment-guard";
+import { selectSuite, suiteFromEnv } from "./lib/e2e-suites";
 
 /**
  * Playwright configuration for full Chrome UI coverage against Railway.
@@ -33,9 +34,13 @@ const BASE_URL = requireBaseUrl();
 // Path to the pre-authenticated storage state files created by the setup project
 const AUTH_DIR = path.join(__dirname, "e2e/setup/.auth");
 
-export default defineConfig({
+// P6: E2E_SUITE picks the app or the marketing projects (lib/e2e-suites.ts); unset runs every
+// project. The marketing suite is signed out, so it skips the global setup (operator sign-in, seed).
+const SUITE = suiteFromEnv(process.env);
+
+const config = defineConfig({
   testDir: "./e2e",
-  globalSetup: "./e2e/setup/global.setup.ts",
+  globalSetup: SUITE === "marketing" ? undefined : "./e2e/setup/global.setup.ts",
   fullyParallel: false, // sequential within a spec; specs run in parallel
   forbidOnly: !!process.env.CI,
   retries: 2, // Railway can have cold-start latency; always retry twice
@@ -1315,3 +1320,8 @@ export default defineConfig({
       : []),
   ],
 });
+
+// P6: the after-deploy run (E2E_SUITE=app) leaves the marketing projects to the nightly workflow.
+config.projects = selectSuite(config.projects ?? [], SUITE);
+
+export default config;
