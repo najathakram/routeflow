@@ -39,6 +39,10 @@ jobs:
     name: Marketing E2E (nightly)
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # issues: write is for the last step only (the board alert), with this job's own token.
+    permissions:
+      contents: read
+      issues: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -73,3 +77,15 @@ jobs:
           name: playwright-report-marketing-nightly-${{ github.run_number }}
           path: apps/web/playwright-report/
           retention-days: 7
+
+      # A red or timed-out SCHEDULED run posts one line on the newest open "Verdict board N" issue
+      # (scripts/ci/board-alert.mjs looks it up: the board rolls over) as github-actions[bot], with
+      # this job's own token: no new secret. A manual dispatch posts nothing; whoever started it is
+      # watching. Pinned by scripts/ci/board-alert.test.mjs.
+      - name: Post the failure on the board
+        if: (failure() || cancelled()) && github.event_name == 'schedule'
+        run: node scripts/ci/board-alert.mjs "Marketing E2E nightly" "$RUN_URL"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
