@@ -65,7 +65,7 @@ function installShield() {
   window.addEventListener = function (
     this: Window,
     type: string,
-    listener: EventListenerOrEventListenerObject | null,
+    listener: EventListenerOrEventListenerObject,
     options?: boolean | AddEventListenerOptions,
   ) {
     if (shieldOpen && type === "popstate" && typeof listener === "function") {
@@ -82,10 +82,10 @@ function installShield() {
   window.removeEventListener = function (
     this: Window,
     type: string,
-    listener: EventListenerOrEventListenerObject | null,
+    listener: EventListenerOrEventListenerObject,
     options?: boolean | EventListenerOptions,
   ) {
-    return remove.call(this, type, (listener && shielded.get(listener)) ?? listener, options);
+    return remove.call(this, type, shielded.get(listener) ?? listener, options);
   } as typeof window.removeEventListener;
 }
 
