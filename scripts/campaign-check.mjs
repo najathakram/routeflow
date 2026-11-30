@@ -119,7 +119,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { scrubbedGitEnv } from "./lib/check-git-hooks.mjs";
 import { registryRoot } from "./lib/registry-root.mjs";
-import { isFastMode } from "./lib/verify-scope.mjs";
+import { currentBranch, isFastMode } from "./lib/verify-scope.mjs";
+import { enterVerifySeat } from "./lib/verify-seats.mjs";
 import { runStaticClaims } from "./campaign/static-claims.mjs";
 import forceRun from "./lib/campaign-force-run.cjs";
 import { normalizeEvidence } from "./campaign/normalize-evidence.mjs";
@@ -135,6 +136,22 @@ const REPO_ROOT = path.resolve(__dirname, "..");
 function main() {
   // ---- CLI ----
   const args = process.argv.slice(2);
+  // The verify cap (scripts/lib/verify-seats.mjs): `--freshness-only` is the FIRST step of `npm run verify` and runs
+  // turbo's dry-run, so the seat is taken here, before any check; verify-chain, the next step of the same shell,
+  // re-enters it. Outside `npm run verify` and in CI this is a no-op.
+  if (args.includes("--freshness-only")) {
+    const seat = enterVerifySeat({
+      holder: { pid: process.ppid, branch: currentBranch(REPO_ROOT), cwd: REPO_ROOT },
+    });
+    if (!seat.ok) {
+      console.error(seat.reason);
+      process.exit(seat.code);
+    }
+    if (!seat.skipped)
+      console.error(
+        `campaign-check: verify seat ${seat.index + 1} of ${seat.cap} (${seat.capSource})`,
+      );
+  }
   function flag(name) {
     const i = args.indexOf(`--${name}`);
     return i === -1 ? undefined : args[i + 1];

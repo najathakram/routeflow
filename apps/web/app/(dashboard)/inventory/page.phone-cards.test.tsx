@@ -213,9 +213,15 @@ describe("InventoryPage: phone cards", () => {
       within(cards[2]).getByRole("button", { name: "More actions for Acme Zed Kit" }),
     );
     const menu = await screen.findAllByRole("menuitem");
-    expect(menu.map((m) => m.textContent)).toEqual(["Movements", "Assign to variants"]);
+    expect(menu.map((m) => m.textContent)).toEqual([
+      "Movements",
+      "Sales history",
+      "Assign to variants",
+    ]);
     expect(menu[0]).toHaveAttribute("href", "/inventory/movements?product=p-all");
-    await user.click(menu[1]);
+    // W-1498 R5: one click to the product's Sales card.
+    expect(menu[1]).toHaveAttribute("href", "/products/p-all#h-sales");
+    await user.click(menu[2]);
     expect(screen.getByTestId("split-open")).toHaveTextContent("Acme Zed Kit");
 
     // A product with a cost: Adjust inline, Set cost in the menu (same handler).
@@ -226,6 +232,7 @@ describe("InventoryPage: phone cards", () => {
     expect(menu0.map((m) => m.textContent)).toEqual([
       "Set cost",
       "Movements",
+      "Sales history",
       "Assign to variants",
     ]);
     await user.click(menu0[0]);
@@ -236,13 +243,25 @@ describe("InventoryPage: phone cards", () => {
       within(cards[1]).getByRole("button", { name: "More actions for Acme Widget" }),
     );
     const menu1 = await screen.findAllByRole("menuitem");
-    expect(menu1.map((m) => m.textContent)).toEqual(["Movements"]);
+    expect(menu1.map((m) => m.textContent)).toEqual(["Movements", "Sales history"]);
     await user.keyboard("{Escape}");
 
     await user.click(within(cards[1]).getByRole("button", { name: "Set cost" }));
     expect(screen.getByTestId("set-cost-open")).toHaveTextContent("Acme Widget");
     await user.click(within(cards[0]).getByRole("button", { name: "Adjust" }));
     expect(screen.getByRole("button", { name: /save adjustment/i })).toBeInTheDocument();
+  });
+
+  it("W-1498 T11b: the desktop stock row links Sales history to the product's Sales card", () => {
+    setViewportWidth(DESKTOP);
+    const { container } = render(<InventoryPage />);
+    const row = within(container.querySelector("table") as HTMLElement)
+      .getByText("Acme Widget")
+      .closest("tr") as HTMLElement;
+    expect(within(row).getByRole("link", { name: "Sales history" })).toHaveAttribute(
+      "href",
+      "/products/p-out#h-sales",
+    );
   });
 
   it("marks only the out-of-stock amount in the danger tone, as the table does", () => {
