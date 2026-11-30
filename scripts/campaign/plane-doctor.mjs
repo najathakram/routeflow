@@ -241,7 +241,10 @@ function checkPackage() {
   if (missingScripts.length > 0) {
     return result("package", "FAIL", `missing scripts: ${missingScripts.join(", ")}`);
   }
-  const verify = scripts.verify ?? "";
+  // infra-l1: the middle of the verify chain lives in scripts/verify-chain.txt (one step per line).
+  const chainFile = join(repoRoot(), "scripts", "verify-chain.txt");
+  const chain = existsSync(chainFile) ? readFileSync(chainFile, "utf8") : "";
+  const verify = `${scripts.verify ?? ""}\n${chain}`;
   const missingInVerify = REQUIRED_VERIFY_SUBSTRINGS.filter((s) => !verify.includes(s));
   if (missingInVerify.length > 0) {
     return result("package", "FAIL", `verify missing: ${missingInVerify.join(", ")}`);

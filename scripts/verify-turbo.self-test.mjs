@@ -22,6 +22,7 @@
  *     fall-back to the FULL plan without a merge-base, campaign-check's deferral only under the
  *     explicit RF_VERIFY_MODE=fast, and the mode-suffixed verified-tree marker.
  */
+import { readEffectiveVerify } from "./lib/verify-chain.mjs";
 import {
   existsSync,
   mkdirSync,
@@ -75,6 +76,9 @@ import {
   settlesReports,
   jestPassthrough,
   jestWorkerBudget,
+  memoryWorkerCap,
+  MEM_FLOOR_BYTES,
+  WORKER_MEM_BYTES,
   LOW_MEM_THRESHOLD_BYTES,
   VERIFY_EXCLUDE_ALLOWED,
   parseVerifyExclude,
@@ -405,12 +409,12 @@ check(
 const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
 check(
   "S7c verify runs the turbo step through verify-turbo.mjs",
-  pkg.scripts.verify.includes("node scripts/verify-turbo.mjs"),
+  readEffectiveVerify(ROOT).includes("node scripts/verify-turbo.mjs"),
   true,
 );
 check(
   "S7d verify no longer calls turbo directly for the test step",
-  pkg.scripts.verify.includes("turbo run check-types lint test"),
+  readEffectiveVerify(ROOT).includes("turbo run check-types lint test"),
   false,
 );
 
@@ -429,7 +433,7 @@ check(
 // run on a HIT, so it MUST come before verify-turbo in the verify chain; nothing else enforces the
 // order. Locally it defers to `--reports-only`, which verify-turbo runs inside its slot.
 {
-  const chain = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).scripts.verify;
+  const chain = readEffectiveVerify(ROOT);
   const fresh = chain.indexOf("--freshness-only");
   const scoped = chain.indexOf("verify-turbo.mjs");
   check(
@@ -585,6 +589,37 @@ check(
   ),
   Array(3).fill({ verifyConcurrency: "", jestMaxWorkers: "", message: null }),
 );
+// infra-l1 item 7: free memory caps the worker budget so two verifies started together never take the host under 6 GB.
+{
+  const GB = 1024 ** 3;
+  check(
+    "WC13m1 no free-memory reading = the cpu-only budget, unchanged",
+    jestWorkerBudget({ cpus: 14, concurrency: 2 }),
+    5,
+  );
+  check(
+    "WC13m2 plenty of free memory leaves the cpu budget alone",
+    jestWorkerBudget({ cpus: 14, concurrency: 2, freeMemBytes: 64 * GB }),
+    5,
+  );
+  check(
+    "WC13m3 a tight host is capped by memory (10 GB free, 2 sharers, 2 tasks: 2 workers)",
+    jestWorkerBudget({ cpus: 14, concurrency: 2, freeMemBytes: 14 * GB }),
+    2,
+  );
+  check(
+    "WC13m4 below the floor still runs one worker, never zero",
+    jestWorkerBudget({ cpus: 14, concurrency: 2, freeMemBytes: 1 * GB }),
+    1,
+  );
+  // The guarantee itself: sharers x tasks x workers x per-worker memory never reaches into the floor.
+  const worst = [8, 12, 16, 24, 32, 64].every((g) => {
+    const free = g * GB;
+    const w = memoryWorkerCap({ freeMemBytes: free, concurrency: 2, sharers: 2 });
+    return w === 1 || free - 2 * 2 * w * WORKER_MEM_BYTES >= MEM_FLOOR_BYTES;
+  });
+  check("WC13m5 two simultaneous starts never plan memory below the 6 GB floor", worst, true);
+}
 check(
   "WC13b3 jestWorkerBudget: max(2, floor(cpus*0.75/concurrency)) across cpu counts and concurrency",
   [
