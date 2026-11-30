@@ -348,7 +348,8 @@ export const COPIERS: Copier[] = [
     target: "ReturnItem",
     anchor: { via: "prop", name: "items" },
     carried: "productId qty reason restock condition notes sourceOrderItemId", // SA-1042 B9b: a line item records its line
-    na: "unitPrice subtotal taxAmount categoryTax priceSource originalPrice overrideReason overriddenBy", // priced later by priceReturn
+    // priced later by priceReturn; B1458: neverBilledQty is frozen later, at receive (never at create)
+    na: "unitPrice subtotal taxAmount categoryTax priceSource originalPrice overrideReason overriddenBy neverBilledQty",
     gaps: {
       ...P0A_LABELS,
       boxes: "B665",
@@ -367,6 +368,7 @@ export const COPIERS: Copier[] = [
     carried:
       "productId reason restock condition sourceOrderId sourceInvoiceItemId sourceOrderItemId unitPrice subtotal taxAmount categoryTax priceSource originalPrice overrideReason overriddenBy",
     rederived: "qty", // TRUE pieces, unlike C11 (B660)
+    na: "neverBilledQty", // B1458 / SA-1544 L-3: an INLINE row never carries a never-billed split (null)
     gaps: {
       ...P0A_LABELS,
       boxes: "B660",

@@ -1,5 +1,6 @@
 import { packFromOwnSplit, roundMoney } from "@routeflow/pricing";
 import { CREDIT_SOURCE_EXCLUDED } from "../invoices/invoice-status-sets";
+import { billedPart } from "../returns/never-billed-split";
 
 /**
  * SA-628 — ONE per-line credit headroom for credit notes AND return refunds (a line may never be credited past its value
@@ -302,7 +303,7 @@ async function externalRefundReturned(
   const rows: Array<{
     orderId?: string | null;
     refundMethod?: string | null;
-    items?: Array<{ productId: string; qty: unknown; sourceOrderItemId?: string | null }>;
+    items?: Array<ReplayedReturnItem>;
   }> =
     (await db.return?.findMany?.({
       where: {
@@ -316,7 +317,9 @@ async function externalRefundReturned(
       select: {
         orderId: true,
         refundMethod: true,
-        items: { select: { productId: true, qty: true, sourceOrderItemId: true } },
+        items: {
+          select: { productId: true, qty: true, sourceOrderItemId: true, neverBilledQty: true },
+        },
       },
     })) ?? [];
   const out: ReturnedQty[] = [];
@@ -327,23 +330,34 @@ async function externalRefundReturned(
       out.push({
         productId: it.productId,
         orderItemId: it.sourceOrderItemId ?? null,
-        qty: Number(it.qty),
+        qty: Number(billedPart(it).qty),
       });
   }
   return out;
 }
 
-/** The items of the Returns behind these itemless credit notes, as the replay reads them. */
+/**
+ * A replayed Return item. B1458 (W-1447): a refund only ever credited its BILLED part, so the replay counts `qty -
+ * neverBilledQty` (`billedPart`): the never-billed pieces of a truck return took no line value and leave the headroom alone.
+ */
+export interface ReplayedReturnItem {
+  productId: string;
+  qty: unknown;
+  sourceOrderItemId?: string | null;
+  neverBilledQty?: unknown;
+}
+
+/** The items of the Returns behind these itemless credit notes, as the replay reads them (their billed part, B1458). */
 const returnedOf = (
   returns: Array<{
-    items: Array<{ productId: string; qty: unknown; sourceOrderItemId?: string | null }>;
+    items: Array<ReplayedReturnItem>;
   }>,
 ): ReturnedQty[] =>
   returns.flatMap((ret) =>
     (ret.items ?? []).map((it) => ({
       productId: it.productId,
       orderItemId: it.sourceOrderItemId ?? null,
-      qty: Number(it.qty),
+      qty: Number(billedPart(it).qty),
     })),
   );
 
@@ -363,19 +377,21 @@ export async function loadUnlinkedRefundReturns(
 ): Promise<{
   returns: Array<{
     creditNoteId: string;
-    items: Array<{ productId: string; qty: unknown; sourceOrderItemId?: string | null }>;
+    items: Array<ReplayedReturnItem>;
   }>;
   amount: number;
 }> {
   const rows: Array<{
     creditNoteId: string | null;
-    items: Array<{ productId: string; qty: unknown; sourceOrderItemId?: string | null }>;
+    items: Array<ReplayedReturnItem>;
   }> =
     (await db.return?.findMany?.({
       where: { orderId, kind: { not: "INLINE" }, creditNoteId: { not: null } },
       select: {
         creditNoteId: true,
-        items: { select: { productId: true, qty: true, sourceOrderItemId: true } },
+        items: {
+          select: { productId: true, qty: true, sourceOrderItemId: true, neverBilledQty: true },
+        },
       },
     })) ?? [];
   const noteIds = [
@@ -605,7 +621,7 @@ export async function loadLineCredits(
     select: { id: true },
   });
   const returns: Array<{
-    items: Array<{ productId: string; qty: unknown; sourceOrderItemId?: string | null }>;
+    items: Array<ReplayedReturnItem>;
   }> = [];
   if (itemless.length > 0) {
     returns.push(
@@ -614,7 +630,11 @@ export async function loadLineCredits(
         // return (counted by the inline term above), the same filter the order-level query below carries, so a future
         // stamp of an invoice/credit-note link on an inline note cannot count it twice.
         where: { creditNoteId: { in: itemless.map((c) => c.id) }, kind: { not: "INLINE" } },
-        select: { items: { select: { productId: true, qty: true, sourceOrderItemId: true } } },
+        select: {
+          items: {
+            select: { productId: true, qty: true, sourceOrderItemId: true, neverBilledQty: true },
+          },
+        },
       })),
     );
   }
@@ -752,7 +772,7 @@ export async function loadOrderPool(
           select: { id: true },
         });
   const returns: Array<{
-    items: Array<{ productId: string; qty: unknown; sourceOrderItemId?: string | null }>;
+    items: Array<ReplayedReturnItem>;
   }> = [];
   if (itemless.length > 0) {
     returns.push(
@@ -765,7 +785,11 @@ export async function loadOrderPool(
           kind: { not: "INLINE" },
           orderId,
         },
-        select: { items: { select: { productId: true, qty: true, sourceOrderItemId: true } } },
+        select: {
+          items: {
+            select: { productId: true, qty: true, sourceOrderItemId: true, neverBilledQty: true },
+          },
+        },
       })),
     );
   }
