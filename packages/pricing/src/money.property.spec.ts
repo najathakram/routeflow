@@ -37,6 +37,13 @@ describe("roundMoney (W-1505 U0)", () => {
     expect(roundMoney(-0.004999995)).toBe(-0.01);
   });
 
+  it("does not lift a value outside the pre-round tolerance: 0.0049994 -> 0 [R-490]", () => {
+    // Pins the tolerance's width: a roundMoney that rounded to 2 places first (or used a wider
+    // pre-round) would lift this to 0.01 and still pass every other case here.
+    expect(roundMoney(0.0049994)).toBe(0);
+    expect(roundMoney(-0.0049994) + 0).toBe(0); // -0 from the sign split
+  });
+
   it("leaves a whole-cent amount exactly as it is [a cent moved]", () => {
     fc.assert(
       fc.property(signedCents, (c) => roundMoney(c / 100) === c / 100),
@@ -44,7 +51,7 @@ describe("roundMoney (W-1505 U0)", () => {
     );
   });
 
-  it("rounds a half cent away from zero [2.135 -> 2.13]", () => {
+  it("rounds a half cent away from zero [2.135 -> 2.14]", () => {
     fc.assert(
       fc.property(fc.integer({ min: 0, max: 10_000_000 }), (c) => {
         const half = (2 * c + 1) / 200; // c.5 cents
