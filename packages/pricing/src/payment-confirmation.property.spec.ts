@@ -13,6 +13,12 @@ import {
   sumConfirmed,
 } from "./payment-confirmation";
 
+// Deterministic in CI (R-475): one fixed seed for every property here; set FC_SEED to explore other
+// inputs locally. On failure fast-check reports "{ seed, path }" and the counterexample, so a red
+// run replays exactly with FC_SEED=<seed>.
+const FC_SEED = Number(process.env.FC_SEED ?? 1505);
+fc.configureGlobal({ seed: FC_SEED });
+
 const STATUSES = ["PAID", "DRAFT", "PENDING", "VOID"] as const;
 const METHODS = ["CASH", "CHECK", "ACH", CREDIT_NOTE_METHOD, ADVANCE_METHOD] as const;
 

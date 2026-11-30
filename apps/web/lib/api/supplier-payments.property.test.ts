@@ -8,6 +8,12 @@ import fc from "fast-check";
 import { roundMoney } from "@routeflow/pricing";
 import { waterfallAllocations } from "./supplier-payments";
 
+// Deterministic in CI (R-475): one fixed seed for every property here; set FC_SEED to explore other
+// inputs locally. On failure fast-check reports "{ seed, path }" and the counterexample, so a red
+// run replays exactly with FC_SEED=<seed>.
+const FC_SEED = Number(process.env.FC_SEED ?? 1505);
+fc.configureGlobal({ seed: FC_SEED });
+
 const target = fc.record({
   id: fc.uuid(),
   dueCents: fc.integer({ min: -1_000, max: 5_000_000 }),

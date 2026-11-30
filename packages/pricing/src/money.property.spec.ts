@@ -10,13 +10,33 @@ import fc from "fast-check";
 import { computeLineSubtotal, isWholeCents, normalizeBoxesPieces, roundMoney } from "./pricing";
 import { fromCents, toCents } from "./cents";
 
+// Deterministic in CI (R-475): one fixed seed for every property here; set FC_SEED to explore other
+// inputs locally. On failure fast-check reports "{ seed, path }" and the counterexample, so a red
+// run replays exactly with FC_SEED=<seed>.
+const FC_SEED = Number(process.env.FC_SEED ?? 1505);
+fc.configureGlobal({ seed: FC_SEED });
+
 const RUNS = { numRuns: 500 };
 const cents = fc.integer({ min: 0, max: 100_000_000 }); // $0 to $1,000,000.00
 const signedCents = fc.integer({ min: -100_000_000, max: 100_000_000 });
 const pack = fc.integer({ min: 2, max: 144 });
 const count = fc.integer({ min: 0, max: 10_000 });
 
+// roundMoney pre-rounds |x| * 100 to 4 decimals (toFixed(4)) before Math.round, so a value within
+// 0.5e-4 cents (5e-7 dollars) below a half cent is lifted onto it and rounds up: 0.004999995 -> 0.01,
+// a move of 0.005000005. The pre-round is deliberate (it absorbs float noise such as 1.005 * 100 =
+// 100.49999999999999), so the honest bound is half a cent plus that pre-round tolerance (+ float eps).
+const HALF_CENT_WITH_PRE_ROUND = 0.005 + 5e-7 + 1e-9;
+
 describe("roundMoney (W-1505 U0)", () => {
+  it("lifts a value within the pre-round tolerance of a half cent, and stays inside the bound [R-475]", () => {
+    expect(roundMoney(0.004999995)).toBe(0.01);
+    expect(Math.abs(roundMoney(0.004999995) - 0.004999995)).toBeLessThanOrEqual(
+      HALF_CENT_WITH_PRE_ROUND,
+    );
+    expect(roundMoney(-0.004999995)).toBe(-0.01);
+  });
+
   it("leaves a whole-cent amount exactly as it is [a cent moved]", () => {
     fc.assert(
       fc.property(signedCents, (c) => roundMoney(c / 100) === c / 100),
@@ -42,7 +62,7 @@ describe("roundMoney (W-1505 U0)", () => {
           isWholeCents(r) &&
           roundMoney(r) === r &&
           roundMoney(-x) === -r + 0 &&
-          Math.abs(r - x) <= 0.005 + 1e-9
+          Math.abs(r - x) <= HALF_CENT_WITH_PRE_ROUND
         );
       }),
       RUNS,
