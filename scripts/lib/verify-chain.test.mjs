@@ -14,7 +14,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { importSpecifier } from "./read-trace.mjs";
 import {
   TREE_TAG,
   chainAsText,
@@ -376,7 +377,9 @@ const TRACED = [
   "verify-gate-self-test",
   "verify-turbo-affected-self-test",
 ];
-const TRACER = join(ROOT, "scripts", "lib", "read-trace.mjs");
+const TRACER_PATH = join(ROOT, "scripts", "lib", "read-trace.mjs");
+// R-520 HIGH: `--import` takes a URL or a relative specifier; an absolute Windows path ("C:\\...") is read as scheme "c:".
+const TRACER = importSpecifier(TRACER_PATH);
 
 test("C2: the scoped C2 rows run under the read tracer, skip an app-only diff, and verify-turbo's real-repo half is unscoped", () => {
   const chain = widenPaths(realChain(), realFs);
@@ -409,8 +412,32 @@ test("C2: the scoped C2 rows run under the read tracer, skip an app-only diff, a
   assert.ok(ran(["scripts/lib/verify-result.mjs"]).includes("verify-gate-self-test"));
 });
 
+test("C2 R-520 HIGH: the tracer is preloaded by file URL, never by a raw path (a Windows C:\\ path is a URL scheme)", () => {
+  assert.match(TRACER, /^file:\/\/\//, "the test spawns preload by file URL");
+  // Why a raw path fails on Windows: "C:\\..." parses as a URL whose scheme is "c:", which --import refuses.
+  assert.equal(new URL("C:\\r\\scripts\\lib\\read-trace.mjs").protocol, "c:");
+  // The Windows form, built here on any OS where node:url can (Node >= 22 takes { windows: true }; CI's Node 20 cannot).
+  const win = (f) => pathToFileURL(f, { windows: true });
+  if (win("C:\\a").href === "file:///C:/a")
+    assert.equal(
+      importSpecifier("C:\\r\\scripts\\lib\\read-trace.mjs", win),
+      "file:///C:/r/scripts/lib/read-trace.mjs",
+    );
+  // Every --import this file spawns goes through importSpecifier, not a bare join().
+  const self = readFileSync(fileURLToPath(import.meta.url), "utf8");
+  assert.ok(!/"--import",\s*join\(/.test(self), "no spawn passes --import a raw joined path");
+});
+
+test("C2 R-520 MED: the tracer's temp dir comes from os.tmpdir(), so a run with TMPDIR unset still works", () => {
+  const src = readFileSync(TRACER_PATH, "utf8");
+  assert.ok(!/process\.env\.TMPDIR/.test(src), "no TMPDIR-or-/tmp fallback (Windows has neither)");
+  assert.match(src, /os\.tmpdir\(\)/);
+  const ok = tracedRun('import "node:fs";\n', "scripts/t.mjs", {}, ["TMPDIR", "TEMP", "TMP"]);
+  assert.equal(ok.status, 0, ok.err);
+});
+
 // A scratch repo with one scoped row and a script; returns the traced run's { status, err }.
-function tracedRun(script, paths, extra = {}) {
+function tracedRun(script, paths, extra = {}, unset = []) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "read-trace-")));
   const files = {
     "scripts/verify-chain.txt": `t | selftest | ${paths} | node --import ./scripts/lib/read-trace.mjs scripts/t.mjs\n`,
@@ -426,6 +453,7 @@ function tracedRun(script, paths, extra = {}) {
   const env = { ...process.env, RF_READ_TRACE_ROW: "t", RF_READ_TRACE_ROOT: dir };
   delete env.RF_READ_TRACE_FILE;
   delete env.NODE_OPTIONS;
+  for (const k of unset) delete env[k];
   const r = spawnSync(process.execPath, ["--import", TRACER, join(dir, "scripts", "t.mjs")], {
     cwd: dir,
     encoding: "utf8",
