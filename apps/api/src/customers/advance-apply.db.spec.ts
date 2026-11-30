@@ -30,6 +30,7 @@ import { TenantContextService } from "../tenant/tenant-context.service";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { warmLockPool } from "../common/testing/warm-lock-pool";
 import {
+  BARRIER_MS,
   buildDbPaymentServices,
   createPaymentSeeder,
   invoiceMoney,
@@ -283,44 +284,98 @@ describeDb("P5 applyAdvancePaymentToInvoice on a real database", () => {
     expect((await balanceOf(ap1)) + (await balanceOf(ap2))).toBe(60);
   }, 60_000);
 
-  it("race (cross-writer): an $80 advance apply and a $60 ledger payment on one $100 invoice never overpay it", async () => {
-    // The two writers share no advisory key (the advance takes the customer `order-merge` lock, the ledger takes none),
-    // so only the invoice row lock orders them: the advance's `SELECT ... FOR UPDATE` (customers.service.ts) against the
-    // ledger's `lockInvoicesForPayment`. Both pause after their first invoice read. Without the advance's row lock it
-    // reads the invoice unpaid while the ledger holds the row, and its $80 lands after the ledger's $60: $140 paid.
-    const { tenantId, customerId } = await world("race-cross");
+  /**
+   * R-519 L1: the cross-writer race in a FIXED order, one row per order, so both outcomes run on every pass (the old single
+   * row asserted whichever writer happened to win the invoice lock, and only "ledger first" had ever run). The first writer
+   * runs through a client that pauses for `BARRIER_MS` right after its first invoice read, which each writer makes only
+   * after taking the invoice row lock (`SELECT ... FOR UPDATE` in customers.service.ts; `lockInvoicesForPayment` in the
+   * ledger). The second writer starts only once the first holds that lock and is paused, so with the lock it waits and
+   * reads the first one's committed payment; without the advance's `FOR UPDATE` either order pays $140 on a $100 invoice.
+   */
+  async function crossWriterInOrder(first: "advance" | "ledger") {
+    const { tenantId, customerId } = await world(`race-cross-${first}`);
     const invoiceId = await seed.invoice(tenantId, customerId, 100);
     const apId = await seedAdvance(tenantId, customerId, 80);
     await warmLockPool("order-merge", 1);
-    const barrier = makeBarrier();
-    const { customers, bookkeeping } = buildDbPaymentServices(
-      prismaPausingAfterFirstRead(prisma, "invoice", "findUnique", barrier),
+    const hold = holdAfterFirstRead();
+    const paused = buildDbPaymentServices(
+      prismaPausingAfterFirstRead(prisma, "invoice", "findUnique", hold),
     );
-
-    const results = await Promise.allSettled([
+    const plain = buildDbPaymentServices(prisma);
+    const advance = (s: typeof plain) =>
       tenantCtx.run(tenantId, () =>
-        customers.applyAdvancePaymentToInvoice(apId, { invoiceId }, customerId),
-      ),
-      tenantCtx.run(tenantId, () =>
-        bookkeeping.recordPayment(invoiceId, { amount: 60, method: "CASH" } as any),
-      ),
-    ]);
-
-    const money = await invoiceMoney(prisma, invoiceId);
-    const [advance, ledger] = results.map((r) => r.status);
-    expect(advance).toBe("fulfilled");
-    // Whichever writer takes the row first, the second one reads the first one's committed payment.
-    if (ledger === "rejected") {
-      // the advance went first: $80 applied, the ledger's $60 is refused against the $20 left
-      expect((results[1] as PromiseRejectedResult).reason.message).toBe(
-        "Payment of 60 exceeds remaining balance of 20.00",
+        s.customers.applyAdvancePaymentToInvoice(apId, { invoiceId }, customerId),
       );
-      expect(money).toEqual({ status: "PARTIAL", paid: 80, rows: 1, amounts: [80] });
-      expect(await balanceOf(apId)).toBe(0);
-    } else {
-      // the ledger went first: $60 paid, the advance applies only the $40 left and keeps $40
-      expect(money).toEqual({ status: "PAID", paid: 100, rows: 2, amounts: [40, 60] });
-      expect(await balanceOf(apId)).toBe(40);
-    }
+    const ledger = (s: typeof plain) =>
+      tenantCtx.run(tenantId, () =>
+        s.bookkeeping.recordPayment(invoiceId, { amount: 60, method: "CASH" } as any),
+      );
+
+    let firstDoneAt = Infinity;
+    const firstRun = (first === "advance" ? advance(paused) : ledger(paused)).finally(() => {
+      firstDoneAt = Date.now();
+    });
+    await hold.reachedWithin(10_000); // the first writer holds the invoice lock and is paused
+    const secondStartedAt = Date.now();
+    const secondRun = first === "advance" ? ledger(plain) : advance(plain);
+    const [r1, r2] = await Promise.allSettled([firstRun, secondRun]);
+    // The second writer really overlapped the first (it did not simply start after the first had committed).
+    expect(secondStartedAt).toBeLessThan(firstDoneAt);
+    const byWriter =
+      first === "advance" ? { advance: r1, ledger: r2 } : { advance: r2, ledger: r1 };
+    return { invoiceId, apId, ...byWriter, money: await invoiceMoney(prisma, invoiceId) };
+  }
+
+  it("race (cross-writer, advance first): the $80 advance applies, the ledger's $60 is refused against the $20 left", async () => {
+    const { apId, advance, ledger, money } = await crossWriterInOrder("advance");
+    expect(advance.status).toBe("fulfilled");
+    expect(ledger.status).toBe("rejected");
+    expect((ledger as PromiseRejectedResult).reason.message).toBe(
+      "Payment of 60 exceeds remaining balance of 20.00",
+    );
+    // Without the advance's row lock the ledger reads the invoice unpaid during the pause: $140 paid, 2 rows.
+    expect(money).toEqual({ status: "PARTIAL", paid: 80, rows: 1, amounts: [80] });
+    expect(await balanceOf(apId)).toBe(0);
+  }, 60_000);
+
+  it("race (cross-writer, ledger first): the ledger's $60 lands, the advance applies only the $40 left and keeps $40", async () => {
+    const { apId, advance, ledger, money } = await crossWriterInOrder("ledger");
+    expect(ledger.status).toBe("fulfilled");
+    expect(advance.status).toBe("fulfilled");
+    // Without the advance's row lock it reads the invoice unpaid while the ledger holds the row: $80 lands, $140 paid.
+    expect(money).toEqual({ status: "PAID", paid: 100, rows: 2, amounts: [40, 60] });
+    expect(await balanceOf(apId)).toBe(40);
   }, 60_000);
 });
+
+/**
+ * R-519 L1: a one-party stand-in for `makeBarrier` (same shape, so `prismaPausingAfterFirstRead` takes it). `arrive()`
+ * signals `reached` and then holds the transaction open for `ms`, so the test can start the second writer while the
+ * first one holds its lock. `reachedWithin` fails the test instead of hanging if the first writer never gets there.
+ */
+function holdAfterFirstRead(ms = BARRIER_MS) {
+  let arrived = 0;
+  let signal!: () => void;
+  const reached = new Promise<void>((r) => (signal = r));
+  return {
+    get arrived() {
+      return arrived;
+    },
+    async arrive() {
+      arrived += 1;
+      signal();
+      await new Promise((r) => setTimeout(r, ms));
+    },
+    reachedWithin(timeoutMs: number) {
+      return Promise.race([
+        reached,
+        new Promise<never>((_, reject) =>
+          setTimeout(
+            () => reject(new Error("the first writer never reached its invoice read")),
+            timeoutMs,
+          ),
+        ),
+      ]);
+    },
+  };
+}
