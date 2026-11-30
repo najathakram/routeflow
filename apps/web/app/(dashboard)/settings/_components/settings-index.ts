@@ -186,6 +186,17 @@ const ENTRIES: IndexEntry[] = [
       "reset password",
     ],
   },
+  {
+    // W-1499 S2: the business's menu layout (pin, hide, reorder). Admin only, like PATCH /settings/nav-layout.
+    id: "sidebar",
+    kind: "item",
+    label: "Sidebar",
+    desc: "Reorder, pin and hide menu pages",
+    href: "/settings?tab=sidebar",
+    groupKey: "business",
+    show: "admin",
+    keywords: ["menu", "sidebar", "navigation", "nav", "pin", "hide", "reorder", "layout"],
+  },
   // ── Invoicing & payments · Selling & pricing ─────────────────────────────────────────────
   {
     id: "invoicing",
@@ -940,7 +951,7 @@ export function searchIndex(q: string, entries: IndexEntry[]): IndexEntry[] {
 
 /** Row order inside each hub/rail group (direction 2b); ids not listed sort last. */
 export const GROUP_ROWS: Record<string, string[]> = {
-  business: ["business-profile", "plan-billing", "user-management"],
+  business: ["business-profile", "plan-billing", "user-management", "sidebar"],
   fulfilment: ["fulfillment", "out-of-stock-ordering", "route-defaults"],
   counter: ["counter-sales", "counter-quick-keys", "day-close"],
   selling: ["tier-names", "costing", "units", "product-labels"],

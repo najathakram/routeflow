@@ -36,6 +36,7 @@ const TAB_KEYS = [
   "account",
   "regulated",
   "fulfilment",
+  "sidebar",
 ];
 
 const admin = buildIndex({ isAdmin: true, fleet: true });
