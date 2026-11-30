@@ -282,7 +282,12 @@ describe("states", () => {
     fireEvent.click(screen.getByRole("button", { name: "Download invoice INV-1 as PDF" }));
     act(() => downloadMutate.mock.calls[0][1].onError(new Error("boom")));
     expect(toast).toHaveBeenCalledWith(
-      expect.objectContaining({ title: "Couldn't download the PDF", variant: "error" }),
+      // SA-C 7285813529: the house "Couldn't …" / "Try again." pattern, no "Please".
+      expect.objectContaining({
+        title: "Couldn't download the PDF",
+        description: "Try again.",
+        variant: "error",
+      }),
     );
   });
 
@@ -325,7 +330,12 @@ describe("states", () => {
       fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
     });
     expect(toast).toHaveBeenCalledWith(
-      expect.objectContaining({ title: "Exported the first 1000 invoices", variant: "warning" }),
+      // SA-C 7285813529: a thousands separator, and how to get the rest.
+      expect.objectContaining({
+        title: "Exported the first 1,000 invoices",
+        description: "Narrow the filters to export the rest.",
+        variant: "warning",
+      }),
     );
   });
 
@@ -337,7 +347,12 @@ describe("states", () => {
     });
     expect(downloadCsv).not.toHaveBeenCalled();
     expect(toast).toHaveBeenCalledWith(
-      expect.objectContaining({ title: "Export failed", variant: "error" }),
+      // SA-C 7285813529: say what failed (an export, not a load), never a bare "failed".
+      expect.objectContaining({
+        title: "Couldn't export the CSV",
+        description: "Try again.",
+        variant: "error",
+      }),
     );
   });
 });

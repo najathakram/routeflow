@@ -151,7 +151,7 @@ export function CustomerInvoiceHistory({
       onError: () => {
         toast({
           title: "Couldn't download the PDF",
-          description: "Please try again.",
+          description: "Try again.",
           variant: "error",
         });
         done();
@@ -178,16 +178,16 @@ export function CustomerInvoiceHistory({
       const all = payload.meta?.total ?? list.length;
       if (all > HISTORY_EXPORT_LIMIT) {
         toast({
-          title: `Exported the first ${HISTORY_EXPORT_LIMIT} invoices`,
-          description: `Narrow the filter or search to export the other ${all - HISTORY_EXPORT_LIMIT}.`,
+          title: `Exported the first ${HISTORY_EXPORT_LIMIT.toLocaleString("en-US")} invoices`,
+          description: "Narrow the filters to export the rest.",
           variant: "warning",
         });
       }
     } catch {
       // B986: never a raw server message in the UI; the toast says what to do.
       toast({
-        title: "Export failed",
-        description: "Couldn't load the invoices. Please try again.",
+        title: "Couldn't export the CSV",
+        description: "Try again.",
         variant: "error",
       });
     } finally {
