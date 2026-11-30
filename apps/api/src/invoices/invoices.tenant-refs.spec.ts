@@ -144,7 +144,7 @@ describe("InvoicesService — tenant refs (681 sites 2, 3, 10)", () => {
           method: "CASH",
           allocations,
         } as never,
-        { source: "STAFF_ALLOCATION" },
+        { source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
       );
 
     beforeEach(() => {

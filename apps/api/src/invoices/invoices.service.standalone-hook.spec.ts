@@ -130,7 +130,10 @@ describe("InvoicesService — row 615 standalone payment hook", () => {
     });
 
     it("(e) a call with no hook writes the same rows, with the buyer's reference as entered", async () => {
-      const plain = await service.recordStandalonePayment(dto(), { source: "STAFF_ALLOCATION" });
+      const plain = await service.recordStandalonePayment(dto(), {
+        source: "STAFF_ALLOCATION",
+        allocationCheck: "SEEN_MATCHES",
+      });
       const plainRows = prisma.invoicePayment.create.mock.calls.map(([a]: any) => a.data);
       const plainAdvance = prisma.advancePayment.create.mock.calls.map(([a]: any) => a.data);
       prisma.invoicePayment.create.mockClear();
@@ -138,6 +141,7 @@ describe("InvoicesService — row 615 standalone payment hook", () => {
 
       const hooked = await service.recordStandalonePayment(dto(), {
         source: "STAFF_ALLOCATION",
+        allocationCheck: "SEEN_MATCHES",
         inTx: async () => undefined,
       });
       const hookedRows = prisma.invoicePayment.create.mock.calls.map(([a]: any) => a.data);
@@ -161,6 +165,7 @@ describe("InvoicesService — row 615 standalone payment hook", () => {
 
       const result = await service.recordStandalonePayment(dto(), {
         source: "STAFF_ALLOCATION",
+        allocationCheck: "SEEN_MATCHES",
         inTx,
       });
 
@@ -178,6 +183,7 @@ describe("InvoicesService — row 615 standalone payment hook", () => {
       await expect(
         service.recordStandalonePayment(dto(), {
           source: "STAFF_ALLOCATION",
+          allocationCheck: "SEEN_MATCHES",
           inTx: async () => {
             throw new Error("claim lost");
           },

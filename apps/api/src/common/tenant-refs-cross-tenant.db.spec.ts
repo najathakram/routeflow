@@ -186,7 +186,7 @@ describeDb("681: cross-tenant refs are refused against real rows - real Postgres
               method: "CASH",
               allocations: [],
             } as never,
-            { source: "STAFF_ALLOCATION" },
+            { source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
           ),
         ),
       ).rejects.toThrow(NotFoundException);
