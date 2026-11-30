@@ -1798,10 +1798,16 @@ export class ReturnsService {
           .reduce((sum, p) => sum + Number(p.amount), 0),
       );
       if (applied <= 0) return null;
+      // W-1575 D: "kept as credit" is the note's own credit left after the apply, read here, never refund minus applied.
+      const note = await this.prisma.forTenant().creditNote.findUnique({
+        where: { id: creditNoteId },
+        select: { amount: true, amountUsed: true },
+      });
       return {
         invoiceNumber: inv.invoiceNumber,
         applied,
         balanceDue: confirmedBalance(inv.total, inv.payments),
+        kept: note ? Math.max(0, roundMoney(Number(note.amount) - Number(note.amountUsed))) : 0,
       };
     } catch (err) {
       const code = (err as { getResponse?: () => { code?: string } })?.getResponse?.()?.code;

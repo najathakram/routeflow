@@ -203,11 +203,13 @@ export function useRefundReturn() {
   return useMutation<RefundReturnResult, Error, RefundReturnDto>({
     mutationFn: ({ id, ...data }) =>
       apiClient.post(`/returns/${id}/refund`, data).then((r) => r.data as RefundReturnResult),
-    onSuccess: (_, { id }) => {
+    onSuccess: (res, { id }) => {
       qc.invalidateQueries({ queryKey: ["returns"] });
       qc.invalidateQueries({ queryKey: ["returns", id] });
       qc.invalidateQueries({ queryKey: ["admin", "returns"] });
       qc.invalidateQueries({ queryKey: ["credit-notes"] });
+      // W-1575 C (mirrors web): the credit was applied to the return's own invoice, so its balance changed.
+      if (res?.creditApplied) qc.invalidateQueries({ queryKey: ["invoices"] });
     },
   });
 }
