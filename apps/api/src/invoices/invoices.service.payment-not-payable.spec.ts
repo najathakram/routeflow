@@ -217,15 +217,18 @@ describe("B1396 inventory: every invoice payment writer goes through the one ref
   });
 
   it("the standalone writer refuses through assertStandalonePayable, before any write", () => {
-    const at = service.indexOf("assertStandalonePayable(invoice.status");
+    const writer = src("invoices/standalone-payment-writer.ts");
+    const at = writer.indexOf("assertStandalonePayable(invoice.status");
     expect(at).toBeGreaterThan(-1);
-    expect(at).toBeLessThan(service.indexOf("assertUnconfirmedAllocationFits(", at));
+    expect(at).toBeLessThan(writer.indexOf("assertUnconfirmedAllocationFits(", at));
   });
 
   it("the service has no refusal of its own: no status compare, no hand-built message", () => {
-    expect(service).not.toMatch(/paymentRefusal\(|standalonePaymentRefusal\(/);
-    expect(service).not.toMatch(/Cannot record payment on/);
-    expect(service).not.toMatch(/is \$\{refused\}/);
+    for (const text of [service, src("invoices/standalone-payment-writer.ts")]) {
+      expect(text).not.toMatch(/paymentRefusal\(|standalonePaymentRefusal\(/);
+      expect(text).not.toMatch(/Cannot record payment on/);
+      expect(text).not.toMatch(/is \$\{refused\}/);
+    }
   });
 
   it("both asserts and the standalone refusal delegate to paymentRefusal: one copy of the rule", () => {

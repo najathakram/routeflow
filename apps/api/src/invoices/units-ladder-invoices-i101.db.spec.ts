@@ -566,7 +566,9 @@ describeDb("I-101 invoices branch: unit lines on the ladder 10 / 200 / 4800, rea
       await raw.invoice.updateMany({ where: { orderId: order.id }, data: { status: "SENT" } });
       const day = (d: number) => new Date(Date.now() + d * 86_400_000).toISOString().slice(0, 10);
       const res = await inTenant(() =>
-        insights.getProductInsights(productId, { from: day(-1), to: day(1) } as any),
+        insights.getProductInsights(productId, { from: day(-1), to: day(1) } as any, {
+          costVisible: false,
+        }),
       );
       expect(res.totals).toMatchObject({
         invoicedQtyPieces: l.count * l.factor,

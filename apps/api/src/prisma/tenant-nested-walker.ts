@@ -46,6 +46,7 @@ const OWNING_WITH_OTHER_FK_NAME: ReadonlySet<string> = new Set([
   "BuyerMergeRequest.initiatingTenant", // FK scalar: initiatedByTenantId
   "PurchaseOrderReceipt.reverses", // FK scalar: reversesReceiptId
   "PurchaseOrderCharge.reverses", // FK scalar: reversesChargeId
+  "PurchaseOrderChargePosting.reverses", // FK scalar: reversesPostingId
 ]);
 
 function holdsFk(m: Prisma.DMMF.Model, f: Prisma.DMMF.Field): boolean {

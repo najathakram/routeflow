@@ -83,4 +83,5 @@ export * from "./landed-cost";
 export * from "./buyer-edit-line";
 export * from "./subscription-term";
 export * from "./payment-allocation";
+export * from "./line-margin";
 export * from "./invoice-line-groups";
