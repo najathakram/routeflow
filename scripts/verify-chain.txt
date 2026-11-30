@@ -85,3 +85,4 @@ verify-chain-test | selftest,required | scripts/verify-chain.mjs;scripts/lib/ver
 verify-affected-replay-test | selftest | scripts/verify-affected-replay.mjs;scripts/verify-affected-replay.test.mjs;scripts/lib/verify-scope.mjs | node --test scripts/verify-affected-replay.test.mjs
 hook-fallback-test | selftest | scripts/hook-fallback.mjs;scripts/hook-fallback.test.mjs;scripts/check-staged-file-size.mjs;.husky/;commitlint.config.js | node --test scripts/hook-fallback.test.mjs
 verify-scope-test | selftest | scripts/lib/verify-scope.mjs;scripts/lib/verify-scope.test.mjs | node --test scripts/lib/verify-scope.test.mjs
+api-typecheck-gate-self-test | selftest | scripts/lib/api-typecheck-gate.mjs;scripts/api-typecheck-gate.self-test.mjs;scripts/lib/mkdir-lock.mjs;apps/api/scripts/check-types-ratchet.mjs | node scripts/api-typecheck-gate.self-test.mjs
