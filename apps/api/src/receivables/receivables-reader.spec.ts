@@ -6,9 +6,11 @@ import { Logger } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { classifyInvoiceBalance } from "../invoices/invoice-balance-classify";
 import { overdueCutoff } from "../common/calendar-date";
+import { confirmedPaidAtSql, paymentAsOfDateSql } from "../invoices/invoice-balance-sql";
 import {
   RECEIVABLES_ROWS_WARN,
   readReceivables,
+  receivablesAtSql,
   receivablesSql,
   toReceivableRow,
 } from "./receivables-reader";
@@ -280,5 +282,144 @@ describe("T16: totals never truncate", () => {
     expect(summary.owed).toBe(50_501.01); // 50,001 x 1.01, in cents
     expect(warn).toHaveBeenCalledTimes(1);
     warn.mockRestore();
+  });
+});
+
+describe("W-1475 S1: historical mode (`at`), SA-1557 B1/B7", () => {
+  // America/Chicago: local midnight after 2026-10-31 (still CDT, UTC-5). The statement's day is 10-31.
+  const AT = new Date("2026-11-01T05:00:00.000Z");
+  const atScope = { ...scope, at: AT };
+  /** `at` rides as a bound value (a Date or its ISO text), never as SQL text. */
+  const bindsAt = (sql: Sql, at: Date) =>
+    sql.values.some((v) =>
+      v instanceof Date ? v.getTime() === at.getTime() : v === at.toISOString(),
+    );
+
+  it("`at` absent reads today's body unchanged: one call, the same SQL text and values", async () => {
+    const { db, calls } = fakeDb([sqlRow()]);
+    await readReceivables(db, { ...scope, customerIds: ["acme-1"] });
+    expect(calls).toHaveLength(1);
+    const today = receivablesSql("t-acme", ["acme-1"]);
+    expect(calls[0].sql).toBe(today.sql);
+    expect(calls[0].values).toEqual(today.values);
+  });
+
+  it("`at` present reads the historical body: ONE call, `at` bound, no NOW(), no updatedAt", async () => {
+    const { db, calls } = fakeDb([]);
+    await readReceivables(db, { ...atScope, customerIds: ["acme-1", "acme-2"] });
+    expect(calls).toHaveLength(1);
+    const hist = receivablesAtSql("t-acme", AT, ["acme-1", "acme-2"]);
+    expect(calls[0].sql).toBe(hist.sql);
+    expect(calls[0].sql).not.toBe(receivablesSql("t-acme", ["acme-1", "acme-2"]).sql);
+    expect(bindsAt(calls[0], AT)).toBe(true);
+    expect(calls[0].values).toContain("t-acme");
+    expect(calls[0].values).toContainEqual(["acme-1", "acme-2"]);
+    expect(calls[0].sql).not.toContain(AT.toISOString());
+    expect(calls[0].sql).not.toContain("2026-11-01");
+    expect(calls[0].sql).not.toMatch(/NOW\(\)/i);
+    expect(calls[0].sql).not.toMatch(/updatedAt/);
+  });
+
+  it("the historical body: issued before `at`, write-off by date, the order join tenant-scoped, paid at `at`", () => {
+    const hist = receivablesAtSql("t-acme", AT);
+    expect(hist.sql).toMatch(/"i"\."issueDate"\s*</);
+    expect(hist.sql).toMatch(/"i"\."writtenOffAt"\s*>/);
+    expect(hist.sql).toMatch(/"o"\."tenantId"\s*=/);
+    expect(hist.sql).toContain(confirmedPaidAtSql("i", AT).sql);
+    expect(hist.sql).not.toContain(receivablesSql("t-acme").sql);
+    expect(hist.sql).not.toMatch(/ANY\(/); // no customer filter unless asked
+    expect(hist.sql).not.toMatch(/NOW\(\)|updatedAt/i);
+    expect(hist.values.filter((v) => v === "t-acme").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("B7: the payment's as-of date is GREATEST(settledAt ?? paidAt, the invoice's issueDate), once", () => {
+    const asOf = paymentAsOfDateSql("p", "i");
+    expect(asOf.sql).toMatch(
+      /GREATEST\(\s*COALESCE\(\s*"p"\."settledAt",\s*"p"\."paidAt"\s*\),\s*"i"\."issueDate"\s*\)/,
+    );
+    expect(() => paymentAsOfDateSql("p; DROP", "i")).toThrow(/alias/);
+    expect(() => paymentAsOfDateSql("p", "i x")).toThrow(/alias/);
+  });
+
+  it("B1: a payment counts at `at` when collected before it AND (PAID now, or VOID with voidedAt ?? bouncedAt after `at`)", () => {
+    const paid = confirmedPaidAtSql("i", AT);
+    expect(paid.sql).toContain(paymentAsOfDateSql("i_p", "i").sql);
+    expect(paid.sql).toMatch(/COALESCE\(\s*"i_p"\."voidedAt",\s*"i_p"\."bouncedAt"\s*\)\s*>/);
+    expect(paid.values).toContain("PAID");
+    expect(paid.values).toContain("VOID");
+    expect(paid.values).not.toContain("PENDING");
+    expect(paid.values).not.toContain("DRAFT");
+    expect(bindsAt(paid, AT)).toBe(true);
+    expect(paid.sql).not.toMatch(/NOW\(\)|updatedAt/i);
+    expect(() => confirmedPaidAtSql("i x", AT)).toThrow(/alias/);
+    expect(() => confirmedPaidAtSql("i", new Date("nope"))).toThrow();
+  });
+
+  it("`at` at or after `now`, or not a valid Date, throws before any read", async () => {
+    const { db, calls } = fakeDb([sqlRow()]);
+    await expect(readReceivables(db, { ...scope, at: NOW })).rejects.toThrow(/\bat\b/);
+    await expect(
+      readReceivables(db, { ...scope, at: new Date(NOW.getTime() + 1) }),
+    ).rejects.toThrow(/\bat\b/);
+    await expect(readReceivables(db, { ...scope, at: new Date("nope") })).rejects.toThrow(/\bat\b/);
+    await expect(
+      readReceivables(db, { ...scope, at: "2026-11-01" as unknown as Date }),
+    ).rejects.toThrow(/\bat\b/);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("T32 (unit half): every existing guard runs before any SQL in historical mode", async () => {
+    const { db, calls } = fakeDb([sqlRow()]);
+    await expect(readReceivables(db, { ...atScope, tenantId: "" })).rejects.toThrow(/tenant id/);
+    await expect(
+      readReceivables(db, { ...atScope, tenantContext: { getOrNull: () => "t-other" } }),
+    ).rejects.toThrow(/differs/);
+    await expect(readReceivables(db, { ...atScope, zone: undefined as never })).rejects.toThrow(
+      /zone/,
+    );
+    await expect(readReceivables(db, { ...atScope, intervalDays: 0 })).rejects.toThrow(/interval/);
+    const none = await readReceivables(db, { ...atScope, customerIds: [] });
+    expect(none.rows).toEqual([]);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("T6: daysPastDue and the bucket are judged on the tenant day before `at` (10-31), not on `now`", async () => {
+    const { db } = fakeDb([
+      sqlRow({ id: "due-1031", dueDate: new Date("2026-10-31T00:00:00.000Z") }),
+      sqlRow({ id: "due-1030", dueDate: new Date("2026-10-30T00:00:00.000Z") }),
+      sqlRow({ id: "due-0831", dueDate: new Date("2026-08-31T00:00:00.000Z") }),
+    ]);
+    const { rows, summary } = await readReceivables(db, atScope);
+    expect(rows.map((r) => [r.invoiceId, r.daysPastDue, r.bucket])).toEqual([
+      ["due-1031", 0, "current"],
+      ["due-1030", 1, "b1"],
+      ["due-0831", 61, "b3"],
+    ]);
+    expect(summary.overdue).toBe(200);
+  });
+
+  it("kind at `at`: PAID and WRITTEN_OFF today were OWED then; a delivered DRAFT stays DELIVERED_NOT_INVOICED", async () => {
+    const { db } = fakeDb([
+      sqlRow({ id: "paid-now", status: "PAID", confirmedPaid: "60.00" }),
+      sqlRow({ id: "wo-later", status: "WRITTEN_OFF", total: "80.00" }),
+      sqlRow({ id: "open", status: "PARTIAL", total: "200.00", confirmedPaid: "95.00" }),
+      sqlRow({ id: "draft", status: "DRAFT", orderStatus: "DELIVERED", total: "50.00" }),
+    ]);
+    const { rows, summary } = await readReceivables(db, atScope);
+    expect(rows.map((r) => [r.invoiceId, r.kind, r.status, r.balance])).toEqual([
+      ["paid-now", "OWED", "PAID", 40],
+      ["wo-later", "OWED", "WRITTEN_OFF", 80],
+      ["open", "OWED", "PARTIAL", 105],
+      ["draft", "DELIVERED_NOT_INVOICED", "DRAFT", 50],
+    ]);
+    expect(rows.find((r) => r.invoiceId === "draft")?.bucket).toBeNull();
+    expect(summary.owed).toBe(225);
+    expect(summary.deliveredNotInvoiced).toBe(50);
+    expect(summary.openBalance).toBe(275);
+  });
+
+  it("today's mapper is unchanged: a PAID row still throws in the default body", async () => {
+    const { db } = fakeDb([sqlRow({ status: "PAID" })]);
+    await expect(readReceivables(db, scope)).rejects.toThrow(/not read/);
   });
 });

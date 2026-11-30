@@ -1,0 +1,537 @@
+/**
+ * W-1475 S1 (SA-1557 B1 / B7): the receivables reader's HISTORICAL mode (`at`) on a real Postgres.
+ *
+ * - T4-T7 + SA-1557 reds 1-3 and 8, at reader level: what was owed at the end of a past tenant day (10-31,
+ *   America/Chicago), each invoice with its balance then, aged on that day.
+ * - T12: the historical body at `now` equals today's body row for row and cent for cent on a consistent fixture
+ *   (the exported SQL is called directly, since `readReceivables` refuses `at >= now`).
+ * - T32: tenant B's rows never reach tenant A's historical read.
+ *
+ * Every tenant is a throwaway `qa-w1475s1-*` slug approved by `assertTestTenant`, deleted in `afterAll`. Dummy data,
+ * `acme` names only.
+ */
+import { randomUUID } from "crypto";
+import {
+  InvoiceStatus,
+  OrderStatus,
+  Prisma,
+  type PaymentMethod,
+  type PaymentStatus,
+} from "@prisma/client";
+import { PrismaService } from "../prisma/prisma.service";
+import { TenantContextService } from "../tenant/tenant-context.service";
+import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
+import { startOfLocalDay } from "../common/calendar-date";
+import { POST_DELIVERY_ORDER_STATUSES } from "../common/terminal-order-statuses";
+import { confirmedPaidAtSql, paymentAsOfDateSql } from "../invoices/invoice-balance-sql";
+import { readReceivables, receivablesAtSql, receivablesSql } from "./receivables-reader";
+
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
+
+const FILE = "receivables-at.db.spec.ts";
+const RUN = randomUUID().slice(0, 8);
+const ZONE = "America/Chicago";
+/** The end of tenant day 2026-10-31 in Chicago: local midnight after it (2026-11-01T05:00Z). */
+const AT = startOfLocalDay("2026-11-01", ZONE);
+/** A pinned "now" after every fixture date (L-353: no wall clock in a money proof). */
+const NOW = new Date("2026-12-01T18:00:00.000Z");
+
+/** A stored calendar date (UTC midnight of the day it names), the shape issueDate / dueDate are written in. */
+const day = (d: string) => new Date(`${d}T00:00:00.000Z`);
+/** A real instant mid-afternoon Chicago time on day `d` (20:00Z = 15:00 CDT / 14:00 CST). */
+const inst = (d: string) => new Date(`${d}T20:00:00.000Z`);
+
+interface PaymentSeed {
+  amount: number;
+  status: PaymentStatus;
+  method?: PaymentMethod;
+  paidAt: Date;
+  settledAt?: Date;
+  voidedAt?: Date;
+  bouncedAt?: Date;
+}
+
+interface InvoiceSeed {
+  number: string;
+  status: InvoiceStatus;
+  total: number;
+  issueDate: Date;
+  dueDate?: Date | null;
+  writtenOffAt?: Date | null;
+  orderStatus?: OrderStatus | null;
+  /** Link the invoice to an order of ANOTHER tenant (the R1 order-join guard). */
+  foreignOrderId?: string;
+  payments?: PaymentSeed[];
+}
+
+describeDb("readReceivables historical mode (`at`), W-1475 S1, real Postgres", () => {
+  let prisma: PrismaService;
+  const tenantIds: string[] = [];
+  const ids = new Map<string, string>(); // invoice number -> id
+  const paymentIds = new Map<string, string>(); // label -> payment id
+  let tenantA = "";
+  let tenantB = "";
+  let tenantP = "";
+  let customerB = "";
+  let foreignDeliveredOrder = "";
+
+  async function makeTenant(tag: string): Promise<{ tenantId: string; customerId: string }> {
+    const slug = assertTestTenant(`qa-w1475s1-${tag}-${RUN}`, FILE) as string;
+    const tenantId = (await prisma.tenant.create({ data: { slug, name: `W1475S1 ${slug}` } })).id;
+    tenantIds.push(tenantId);
+    const user = await prisma.user.create({
+      data: { email: `${slug}@example.invalid`, username: slug, role: "CUSTOMER", tenantId },
+    });
+    const customerId = (
+      await prisma.customer.create({
+        data: { userId: user.id, businessName: `acme ${tag}`, contactName: "acme", tenantId },
+      })
+    ).id;
+    return { tenantId, customerId };
+  }
+
+  async function seedInvoice(
+    tenantId: string,
+    customerId: string,
+    s: InvoiceSeed,
+  ): Promise<string> {
+    const orderId =
+      s.foreignOrderId ??
+      (s.orderStatus
+        ? (
+            await prisma.order.create({
+              data: {
+                tenantId,
+                customerId,
+                status: s.orderStatus,
+                total: 0,
+                orderNumber: `ORD-${s.number}-${RUN}`,
+              },
+            })
+          ).id
+        : undefined);
+    const inv = await prisma.invoice.create({
+      data: {
+        tenantId,
+        customerId,
+        orderId,
+        invoiceNumber: `${s.number}-${RUN}`,
+        status: s.status,
+        subtotal: s.total,
+        total: s.total,
+        issueDate: s.issueDate,
+        dueDate: s.dueDate ?? null,
+        writtenOffAt: s.writtenOffAt ?? null,
+      },
+    });
+    ids.set(s.number, inv.id);
+    for (const [n, p] of (s.payments ?? []).entries()) {
+      const row = await prisma.invoicePayment.create({
+        data: {
+          tenantId,
+          invoiceId: inv.id,
+          amount: p.amount,
+          method: p.method ?? "CASH",
+          status: p.status,
+          paidAt: p.paidAt,
+          settledAt: p.settledAt ?? null,
+          voidedAt: p.voidedAt ?? null,
+          bouncedAt: p.bouncedAt ?? null,
+        },
+      });
+      paymentIds.set(`${s.number}#${n}`, row.id);
+    }
+    return inv.id;
+  }
+
+  beforeAll(async () => {
+    requireLocalDatabaseUrl();
+    prisma = new PrismaService(new TenantContextService());
+    await prisma.$connect();
+
+    // Tenant B first: its delivered order is the foreign order a tenant-A draft points at (R1 guard).
+    const b = await makeTenant("b");
+    tenantB = b.tenantId;
+    customerB = b.customerId;
+    foreignDeliveredOrder = (
+      await prisma.order.create({
+        data: {
+          tenantId: tenantB,
+          customerId: customerB,
+          status: OrderStatus.DELIVERED,
+          total: 0,
+          orderNumber: `ORD-B-${RUN}`,
+        },
+      })
+    ).id;
+    await seedInvoice(tenantB, customerB, {
+      number: "B-1",
+      status: InvoiceStatus.SENT,
+      total: 70,
+      issueDate: day("2026-10-01"),
+      dueDate: day("2026-10-31"),
+    });
+
+    // Tenant A: fixture F1 (spec section 6) plus the SA-1557 reds.
+    const a = await makeTenant("a");
+    tenantA = a.tenantId;
+    const seeds: InvoiceSeed[] = [
+      // T4: 60 by cheque paid 10-20, settled 10-22 (< AT) counts; 40 paid 11-05 does not. PAID today.
+      {
+        number: "INV-1",
+        status: InvoiceStatus.PAID,
+        total: 100,
+        issueDate: day("2026-09-10"),
+        dueDate: day("2026-10-10"),
+        payments: [
+          {
+            amount: 60,
+            status: "PAID",
+            method: "CHECK",
+            paidAt: inst("2026-10-20"),
+            settledAt: inst("2026-10-22"),
+          },
+          { amount: 40, status: "PAID", paidAt: inst("2026-11-05") },
+        ],
+      },
+      // T4: credit 25 applied 10-15 counts; a cheque of 70 paid 10-28 and bounced 11-02 (> AT) counted then.
+      {
+        number: "INV-2",
+        status: InvoiceStatus.PARTIAL,
+        total: 200,
+        issueDate: day("2026-10-01"),
+        dueDate: day("2026-10-31"),
+        payments: [
+          { amount: 25, status: "PAID", method: "CREDIT_NOTE", paidAt: inst("2026-10-15") },
+          {
+            amount: 70,
+            status: "VOID",
+            method: "CHECK",
+            paidAt: inst("2026-10-28"),
+            bouncedAt: inst("2026-11-02"),
+          },
+        ],
+      },
+      // T5: written off 11-10 (> AT) is still owed at AT.
+      {
+        number: "INV-5",
+        status: InvoiceStatus.WRITTEN_OFF,
+        total: 80,
+        issueDate: day("2026-08-01"),
+        dueDate: day("2026-08-31"),
+        writtenOffAt: inst("2026-11-10"),
+      },
+      // T5: a VOID invoice is out at every date (B1).
+      {
+        number: "INV-6",
+        status: InvoiceStatus.VOID,
+        total: 50,
+        issueDate: day("2026-10-05"),
+        dueDate: day("2026-11-04"),
+      },
+      // WRITTEN_OFF with no date: out at every date. Written off before AT: out.
+      {
+        number: "INV-WO-NULL",
+        status: InvoiceStatus.WRITTEN_OFF,
+        total: 80,
+        issueDate: day("2026-08-01"),
+        dueDate: day("2026-08-31"),
+      },
+      {
+        number: "INV-WO-EARLY",
+        status: InvoiceStatus.WRITTEN_OFF,
+        total: 80,
+        issueDate: day("2026-08-01"),
+        dueDate: day("2026-08-31"),
+        writtenOffAt: inst("2026-10-20"),
+      },
+      // T7 / red 2: cheque paidAt 10-30 (< AT), settledAt 11-02 (> AT): not counted at AT. PAID today.
+      {
+        number: "INV-T7",
+        status: InvoiceStatus.PAID,
+        total: 100,
+        issueDate: day("2026-10-01"),
+        dueDate: day("2026-11-15"),
+        payments: [
+          {
+            amount: 100,
+            status: "PAID",
+            method: "CHECK",
+            paidAt: inst("2026-10-30"),
+            settledAt: inst("2026-11-02"),
+          },
+        ],
+      },
+      // Red 1: PAID collected the day before AT counts; VOID voided after AT counts; VOID with no dates never
+      // counted (no updatedAt fallback); PENDING and DRAFT never count. 100 - 30 - 20 = 50.
+      {
+        number: "INV-R1",
+        status: InvoiceStatus.PARTIAL,
+        total: 100,
+        issueDate: day("2026-10-01"),
+        dueDate: day("2026-11-30"),
+        payments: [
+          { amount: 30, status: "PAID", paidAt: inst("2026-10-31") },
+          {
+            amount: 20,
+            status: "VOID",
+            paidAt: inst("2026-10-10"),
+            voidedAt: inst("2026-11-05"),
+          },
+          { amount: 10, status: "VOID", paidAt: inst("2026-10-10") },
+          { amount: 5, status: "PENDING", paidAt: inst("2026-10-10") },
+          { amount: 5, status: "DRAFT", paidAt: inst("2026-10-10") },
+        ],
+      },
+      // Red 8 / B7: a deposit collected 10-17, three days before the 10-20 issue, is dated on the issue day.
+      {
+        number: "INV-DEP",
+        status: InvoiceStatus.PARTIAL,
+        total: 100,
+        issueDate: day("2026-10-20"),
+        dueDate: day("2026-11-19"),
+        payments: [{ amount: 30, status: "PAID", paidAt: inst("2026-10-17") }],
+      },
+      // A delivered draft is DELIVERED_NOT_INVOICED; a draft on an undelivered order is out.
+      {
+        number: "INV-DRAFT-DEL",
+        status: InvoiceStatus.DRAFT,
+        total: 50,
+        issueDate: day("2026-10-20"),
+        orderStatus: OrderStatus.DELIVERED,
+      },
+      {
+        number: "INV-DRAFT-PEND",
+        status: InvoiceStatus.DRAFT,
+        total: 50,
+        issueDate: day("2026-10-20"),
+        orderStatus: OrderStatus.PENDING,
+      },
+      // R1 guard: a tenant-A draft on tenant B's DELIVERED order reads no order status, so it is out.
+      {
+        number: "INV-DRAFT-FOREIGN",
+        status: InvoiceStatus.DRAFT,
+        total: 50,
+        issueDate: day("2026-10-20"),
+        foreignOrderId: foreignDeliveredOrder,
+      },
+      // Issued after AT: out. Paid in full before AT: out.
+      {
+        number: "INV-LATER",
+        status: InvoiceStatus.SENT,
+        total: 60,
+        issueDate: day("2026-11-05"),
+        dueDate: day("2026-12-05"),
+      },
+      {
+        number: "INV-PAID-BEFORE",
+        status: InvoiceStatus.PAID,
+        total: 50,
+        issueDate: day("2026-09-01"),
+        dueDate: day("2026-10-01"),
+        payments: [{ amount: 50, status: "PAID", paidAt: inst("2026-09-15") }],
+      },
+    ];
+    for (const s of seeds) await seedInvoice(tenantA, a.customerId, s);
+
+    // Tenant P: the T12 parity matrix, consistent data (every date in the past, a PAID invoice is paid in full,
+    // a write-off is dated, a voided payment's reversal date is in the past).
+    const p = await makeTenant("p");
+    tenantP = p.tenantId;
+    const past = inst("2026-10-10");
+    const PAYMENT_SETS: PaymentSeed[][] = [
+      [],
+      [{ amount: 40, status: "PAID", paidAt: past }],
+      [{ amount: 100, status: "PAID", paidAt: past }],
+      [{ amount: 110, status: "PAID", paidAt: past }],
+      [{ amount: 60, status: "PENDING", paidAt: past }],
+      [
+        { amount: 33.33, status: "PAID", paidAt: past, settledAt: inst("2026-10-12") },
+        { amount: 50, status: "DRAFT", paidAt: past },
+        { amount: 10, status: "VOID", paidAt: past, voidedAt: inst("2026-10-11") },
+        { amount: 15, status: "VOID", method: "CHECK", paidAt: past, bouncedAt: past },
+        { amount: 5, status: "VOID", paidAt: past },
+      ],
+    ];
+    const fullyPaid = (set: PaymentSeed[]) =>
+      set.reduce((s, x) => s + (x.status === "PAID" ? x.amount : 0), 0) >= 100;
+    let n = 0;
+    const orderStatuses: Array<OrderStatus | null> = [null, ...Object.values(OrderStatus)];
+    for (const status of Object.values(InvoiceStatus))
+      for (const orderStatus of status === InvoiceStatus.DRAFT ? orderStatuses : [null])
+        for (const payments of PAYMENT_SETS) {
+          if (status === InvoiceStatus.PAID && !fullyPaid(payments)) continue; // consistent data only
+          n += 1;
+          await seedInvoice(tenantP, p.customerId, {
+            number: `P-${n}`,
+            status,
+            total: 100,
+            issueDate: day("2026-09-01"),
+            dueDate: day("2026-10-15"),
+            writtenOffAt: status === InvoiceStatus.WRITTEN_OFF ? inst("2026-10-20") : null,
+            orderStatus,
+            payments,
+          });
+        }
+  }, 180_000);
+
+  afterAll(async () => {
+    const swallow = () => undefined;
+    if (prisma && tenantIds.length) {
+      // Invoices before orders across every tenant: a tenant-A invoice points at a tenant-B order.
+      const where = { where: { tenantId: { in: tenantIds } } };
+      await prisma.invoicePayment.deleteMany(where).catch(swallow);
+      await prisma.invoice.deleteMany(where).catch(swallow);
+      await prisma.order.deleteMany(where).catch(swallow);
+      await prisma.customer.deleteMany(where).catch(swallow);
+      await prisma.user.deleteMany(where).catch(swallow);
+      await prisma.tenantConfig.deleteMany(where).catch(swallow);
+      await prisma.tenant.deleteMany({ where: { id: { in: tenantIds } } }).catch(swallow);
+    }
+    await prisma?.$disconnect();
+  });
+
+  const readA = (over: { at?: Date; customerIds?: string[] } = {}) =>
+    readReceivables(prisma, {
+      tenantId: tenantA,
+      now: NOW,
+      zone: ZONE,
+      tenantContext: null,
+      at: AT,
+      ...over,
+    });
+  const num = (invoiceId: string) =>
+    [...ids].find(([, id]) => id === invoiceId)?.[0] ?? `?${invoiceId}`;
+
+  it("T4-T7: the invoices open at the end of 10-31, each with its balance then, aged on that day", async () => {
+    const { rows, summary } = await readA();
+    const got = rows
+      .map((r) => [num(r.invoiceId), r.kind, r.balance, r.daysPastDue, r.bucket] as const)
+      .sort((x, y) => x[0].localeCompare(y[0]));
+    expect(got).toEqual([
+      ["INV-1", "OWED", 40, 21, "b1"], // T4: 60 settled 10-22 counts, 40 paid 11-05 does not
+      ["INV-2", "OWED", 105, 0, "current"], // T4: 25 credit + 70 bounced 11-02 counted; T6 due 10-31 = 0 late
+      ["INV-5", "OWED", 80, 61, "b3"], // T5: written off 11-10, after AT
+      ["INV-DEP", "OWED", 70, 0, "current"], // B7: the deposit counts (dated 10-20 < AT)
+      ["INV-DRAFT-DEL", "DELIVERED_NOT_INVOICED", 50, 0, null],
+      ["INV-R1", "OWED", 50, 0, "current"], // red 1: 30 + 20 counted; no-date VOID, PENDING, DRAFT never
+      ["INV-T7", "OWED", 100, 0, "current"], // T7: settled 11-02, after AT, not counted
+    ]);
+    // T5 / red 3: VOID invoice absent; WRITTEN_OFF with no date or before AT absent; later / paid / undelivered /
+    // foreign-order drafts absent.
+    const absent = [
+      "INV-6",
+      "INV-WO-NULL",
+      "INV-WO-EARLY",
+      "INV-LATER",
+      "INV-PAID-BEFORE",
+      "INV-DRAFT-PEND",
+      "INV-DRAFT-FOREIGN",
+    ].map((k) => ids.get(k));
+    expect(rows.filter((r) => absent.includes(r.invoiceId))).toEqual([]);
+    // T6: overdue on the statement day = INV-1 (due 10-10) + INV-5 (due 08-31); INV-2 (due 10-31) has its day of grace.
+    expect(summary.overdue).toBe(120);
+    expect(summary.owed).toBe(445);
+    expect(summary.deliveredNotInvoiced).toBe(50);
+    expect(summary.openBalance).toBe(495);
+  });
+
+  it("T7: one tenant day earlier, the bounced cheque is still counted and the 10-31 payment is not", async () => {
+    const at1030 = startOfLocalDay("2026-10-31", ZONE); // end of 10-30
+    const { rows } = await readA({ at: at1030 });
+    const bal = (k: string) => rows.find((r) => r.invoiceId === ids.get(k))?.balance;
+    expect(bal("INV-2")).toBe(105); // bounced 11-02, still counted at the end of 10-30
+    expect(bal("INV-R1")).toBe(80); // the 30 paid 10-31 had not been collected yet
+    expect(bal("INV-1")).toBe(40);
+  });
+
+  it("red 8 / B7: a deposit collected before issue is dated on the issue day (SQL as-of date)", async () => {
+    const asOf = async (label: string) => {
+      const rows = (await prisma.$queryRaw(
+        Prisma.sql`SELECT ${paymentAsOfDateSql("p", "i")} AS "asOf" FROM "InvoicePayment" "p"
+          JOIN "Invoice" "i" ON "i"."id" = "p"."invoiceId"
+          WHERE "p"."id" = ${paymentIds.get(label)} AND "i"."tenantId" = ${tenantA}`,
+      )) as { asOf: Date }[];
+      expect(rows).toHaveLength(1);
+      return new Date(rows[0].asOf).toISOString();
+    };
+    expect(await asOf("INV-DEP#0")).toBe(day("2026-10-20").toISOString()); // 10-17 -> the issue day
+    expect(await asOf("INV-T7#0")).toBe(inst("2026-11-02").toISOString()); // settledAt wins over paidAt
+    expect(await asOf("INV-1#1")).toBe(inst("2026-11-05").toISOString()); // paidAt after issue: itself
+
+    const paidAt = async (at: Date) => {
+      const rows = (await prisma.$queryRaw(
+        Prisma.sql`SELECT (${confirmedPaidAtSql("i", at)})::text AS "paid" FROM "Invoice" "i"
+          WHERE "i"."id" = ${ids.get("INV-DEP")} AND "i"."tenantId" = ${tenantA}`,
+      )) as { paid: string }[];
+      return Number(rows[0].paid);
+    };
+    // Collected 10-17, issued 10-20: between the two it has not counted yet; from the issue instant on, it has.
+    expect(await paidAt(new Date("2026-10-19T00:00:00.000Z"))).toBe(0);
+    expect(await paidAt(new Date("2026-10-20T00:00:00.001Z"))).toBe(30);
+  });
+
+  it("T12: at `now`, the historical body equals today's body row for row and cent for cent (consistent data)", async () => {
+    const at = new Date(); // after every fixture date; the exported SQL is called directly
+    type Raw = {
+      id: string;
+      status: string;
+      orderStatus: string | null;
+      total: string;
+      confirmedPaid: string;
+    };
+    const cents = (v: string) => Math.round(Number(v) * 100);
+    const shape = (r: Raw) => ({
+      id: r.id,
+      status: r.status,
+      total: cents(r.total),
+      confirmedPaid: cents(r.confirmedPaid),
+    });
+    const postDelivery: readonly string[] = POST_DELIVERY_ORDER_STATUSES;
+    const today = ((await prisma.$queryRaw(receivablesSql(tenantP))) as Raw[])
+      // the historical body reads only delivered drafts (OTHER_DRAFT never was a receivable)
+      .filter(
+        (r) => r.status !== "DRAFT" || (r.orderStatus && postDelivery.includes(r.orderStatus)),
+      )
+      .map(shape)
+      .sort((x, y) => x.id.localeCompare(y.id));
+    const hist = ((await prisma.$queryRaw(receivablesAtSql(tenantP, at))) as Raw[])
+      .map(shape)
+      .sort((x, y) => x.id.localeCompare(y.id));
+    expect(today.length).toBeGreaterThan(10); // the matrix is not vacuous
+    expect(hist).toEqual(today);
+    const sum = (rs: typeof today) => rs.reduce((s, r) => s + r.total - r.confirmedPaid, 0);
+    expect(sum(hist)).toBe(sum(today));
+  });
+
+  it("T32: tenant B's rows never reach tenant A's historical read; B reads its own", async () => {
+    const { rows } = await readA();
+    const bIds = (
+      await prisma.invoice.findMany({ where: { tenantId: tenantB }, select: { id: true } })
+    ).map((r) => r.id);
+    expect(bIds.length).toBeGreaterThan(0);
+    expect(rows.filter((r) => bIds.includes(r.invoiceId))).toEqual([]);
+    expect(rows.every((r) => [...ids.values()].includes(r.invoiceId))).toBe(true);
+    // Asking tenant A for tenant B's customer reads nothing.
+    expect((await readA({ customerIds: [customerB] })).rows).toEqual([]);
+    // The fixture is live: tenant B's own historical read finds its invoice.
+    const own = await readReceivables(prisma, {
+      tenantId: tenantB,
+      now: NOW,
+      zone: ZONE,
+      tenantContext: null,
+      at: AT,
+    });
+    expect(own.rows.map((r) => [r.invoiceId, r.balance])).toEqual([[ids.get("B-1"), 70]]);
+  });
+
+  it("T32: an empty tenant throws before any SQL in historical mode", async () => {
+    const spy = jest.spyOn(prisma, "$queryRaw");
+    await expect(
+      readReceivables(prisma, { tenantId: "", now: NOW, zone: ZONE, tenantContext: null, at: AT }),
+    ).rejects.toThrow(/tenant id/);
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+});
