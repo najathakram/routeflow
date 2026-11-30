@@ -126,7 +126,7 @@
 {"id":"B1380","batch":"F65","tier":"T1","state":"queued","pr":null,"proof":null,"evidence":null}
 {"id":"B1381","batch":"F65","tier":"T1","state":"queued","pr":null,"proof":null,"evidence":null}
 {"id":"B1382","batch":"F65","tier":"T1","state":"already-fixed","pr":null,"proof":null,"evidence":"Fixed by #4509 (merged 2026-11-25): BUYER_LINE_QTY_MAX clamp on web cart and mobile box; QtyStepper.limits.test.tsx and buyer-cart-line.test.ts (fixed in 18428dd1901a9b85098705ac219d13aa2410d870)","sha":"18428dd1901a9b85098705ac219d13aa2410d870"}
-{"id":"B1383","batch":"F65","tier":"T1","state":"regressed","pr":null,"proof":null,"evidence":"#4513 was PR-A only (staff sites); the buyer display sites are PR-B, branch not merged. Closes when PR-B lands (R-183 F1)","sha":"e7c4f7be38d6554b4f5da4e92e4dd983bb07ce62","dischargeEvidence":null}
+{"id":"B1383","batch":"F65","tier":"T1","state":"proven","pr":4595,"proof":"REG-B1383 jest: a piece word with a pack size names the box and the pieces in it (priced-per-label.spec.ts, product-unit-label.test.ts)","evidence":"#4513 was PR-A only (staff sites); the buyer display sites are PR-B, branch not merged. Closes when PR-B lands (R-183 F1)","sha":"e7c4f7be38d6554b4f5da4e92e4dd983bb07ce62","dischargeEvidence":null,"buildPlan":null}
 {"id":"B1384","batch":"F65","tier":"T1","state":"queued","pr":null,"proof":null,"evidence":null}
 {"id":"B1385","batch":"F65","tier":"T1","state":"already-fixed","pr":null,"proof":null,"evidence":"Fixed by #4512 (merged 2026-11-25): one filterAvailableAdvances plus DRAFT_PAYMENT_HAS_EXCESS refusal; specs available-credit.draft-advance.spec.ts (fixed in c81df0b225857d98dd1a1b7d4b3e33e19105e352)","sha":"c81df0b225857d98dd1a1b7d4b3e33e19105e352"}
 {"id":"B1386","batch":"F65","tier":"T1","state":"already-fixed","pr":null,"proof":null,"evidence":"Fixed by #4559: every CUSTOMER quantity writer refuses BUYER_LINE_QTY_OVER_MAX; REG-B1386 specs (fixed in d2aa0997ca340da5c91d09bf35e8659f0d741291)","sha":"d2aa0997ca340da5c91d09bf35e8659f0d741291"}
@@ -198,7 +198,7 @@
 {"id":"B738","batch":"F65","tier":"T1","state":"already-fixed","pr":null,"proof":null,"evidence":"Fixed earlier (SA-1167 R5); proved by REG spec in #4376 (B738), red on the bug's own wrong value with the fix reverted (fixed in f38034d760268212ac5f24c81572c577d8ad3a5a)","sha":"f38034d760268212ac5f24c81572c577d8ad3a5a"}
 {"id":"B741","batch":"F65","tier":"T1","state":"already-fixed","pr":null,"proof":null,"evidence":"Fixed earlier (SA-1167 R5); proved by REG spec in #4376 (B741), red on the bug's own wrong value with the fix reverted (fixed in f38034d760268212ac5f24c81572c577d8ad3a5a)","sha":"f38034d760268212ac5f24c81572c577d8ad3a5a"}
 {"id":"B1518","batch":"F65","tier":"T1","state":"queued","pr":null,"proof":null,"evidence":null}
-{"id":"B1520","batch":"F65","tier":"T1","state":"queued","pr":null,"proof":null,"evidence":null}
+{"id":"B1520","batch":"F65","tier":"T1","state":"proven","pr":4588,"proof":"REG-B1520 jest + db spec: a PO receive naming one line twice is a 400 and writes nothing (inventory.po-receive-repeat.spec.ts, b1520-po-receive-repeat.db.spec.ts)","evidence":null,"buildPlan":null}
 {"id":"B1521","batch":"F65","tier":"T1","state":"queued","pr":null,"proof":null,"evidence":null}
 {"id":"B1522","batch":"F65","tier":"T1","state":"queued","pr":null,"proof":null,"evidence":null}
 {"id":"B1523","batch":"F65","tier":"T1","state":"queued","pr":null,"proof":null,"evidence":null}
@@ -208,3 +208,5 @@
 {"id":"B1525","batch":"F65","tier":"T2","state":"queued","pr":null,"proof":null,"evidence":null}
 {"id":"B1527","batch":"F65","tier":"T1","state":"queued","pr":null,"proof":null,"evidence":null}
 {"id":"B1528","batch":"F65","tier":"T2","state":"queued","pr":null,"proof":null,"evidence":null}
+{"id":"B1237","batch":"F65","tier":"T1","state":"queued","pr":null,"proof":null,"evidence":null,"buildPlan":null}
+{"id":"B1238","batch":"F65","tier":"T1","state":"queued","pr":null,"proof":null,"evidence":null,"buildPlan":null}
