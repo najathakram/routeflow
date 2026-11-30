@@ -119,3 +119,34 @@ test("the CLI reads the register and the spec folder, exit 1 on a problem", () =
   assert.equal(main(["--web", web, "--now", "2026-12-20T00:00:00Z"], io), 1);
   assert.ok(out.some((l) => /Q-1 expired on 2026-12-14/.test(l)));
 });
+
+// R-495 LOWs: describe titles, multi-line template titles, and both problems on one entry.
+test("a tagged test.describe title is found [only test( calls were seen]", () => {
+  const t = taggedSpecs({
+    "e2e/c.spec.ts":
+      "test.describe(\"orders @quarantine\", () => {});\ntest.describe.serial('serial @quarantine', () => {});\n",
+  });
+  assert.deepEqual(t, [
+    { spec: "e2e/c.spec.ts", title: "orders @quarantine" },
+    { spec: "e2e/c.spec.ts", title: "serial @quarantine" },
+  ]);
+});
+
+test("a template-literal title spanning lines is found [a line-bound match misses it]", () => {
+  const src = "test(`totals after a long\n  refund @quarantine`, async () => {});\n";
+  assert.deepEqual(taggedSpecs({ "e2e/d.spec.ts": src }), [
+    { spec: "e2e/d.spec.ts", title: "totals after a long\n  refund @quarantine" },
+  ]);
+});
+
+test("an entry both over 14 days and expired reports both problems [only the first was reported]", () => {
+  const r = checkQuarantine({
+    register: { entries: [entry({ addedAt: "2026-11-01", expiresAt: "2026-11-20" })] },
+    specs: { "e2e/42-orders.spec.ts": SPEC },
+    now: NOW,
+  });
+  assert.deepEqual(r.problems, [
+    "Q-1 lasts 19 days (limit 14)",
+    "Q-1 expired on 2026-11-20: fix the test or remove it, never extend silently",
+  ]);
+});

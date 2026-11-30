@@ -18,7 +18,11 @@ export const MAX_DAYS = 14;
 export const TAG = "@quarantine";
 const DAY = 86_400_000;
 const FIELDS = ["id", "spec", "title", "reason", "addedAt", "expiresAt", "owner"];
-const TITLE_RE = /\btest(?:\.(?:only|skip|fixme|fail|slow))?\(\s*(["'`])((?:\\.|(?!\1).)*)\1/g;
+// test(...), test.only/skip/fixme/fail/slow(...), test.describe(...) and its .only/.skip/.serial/.parallel/.fixme
+// forms. A title may be a template literal over several lines ([\s\S], not `.`); a quote or backtick inside it can
+// only appear escaped.
+const TITLE_RE =
+  /\btest(?:\.(?:describe|only|skip|fixme|fail|slow|serial|parallel))*\(\s*(["'`])((?:\\[\s\S]|(?!\1)[\s\S])*?)\1/g;
 
 /** Tagged test titles per spec file: [{ spec, title }], in file then source order. */
 export function taggedSpecs(specs) {
@@ -56,8 +60,9 @@ export function checkQuarantine({ register, specs, now = Date.now() }) {
       }
     } else {
       const days = Math.round((expires - added) / DAY);
+      // Both can hold at once: an over-long entry that has also run out reports both (R-495).
       if (days > MAX_DAYS) problems.push(`${id} lasts ${days} days (limit ${MAX_DAYS})`);
-      else if (now >= expires + DAY) {
+      if (now >= expires + DAY) {
         problems.push(
           `${id} expired on ${e.expiresAt}: fix the test or remove it, never extend silently`,
         );
