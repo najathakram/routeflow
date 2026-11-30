@@ -1,6 +1,7 @@
 import { ItemStatus, OrderStatus, ProductKind, PurchaseOrderStatus } from "@prisma/client";
 // Type-only: @routeflow/types has no compiled entry, so a value import would crash `node dist/main.js`.
 import type { StockPositionItem, StockPositionResponse } from "@routeflow/types";
+import { toPieces } from "@routeflow/pricing";
 import { roundQty } from "../common/invoiced-sales";
 
 /** Most product ids one call reads. Mirrors @routeflow/types MAX_STOCK_POSITION_IDS (pinned by the spec). */
@@ -34,9 +35,19 @@ interface StockProductRow {
   id: string;
   currentStock: unknown;
   kind: ProductKind;
+  /** The live pack: sizes a line that did not snapshot its own (an old-style boxed line). */
+  unitsPerBox: unknown;
 }
 interface StockOrderRow {
-  lineItems: { productId: string; qty: unknown; deliveredQty: unknown }[];
+  lineItems: {
+    productId: string;
+    qty: unknown;
+    deliveredQty: unknown;
+    boxes: unknown;
+    pieces: unknown;
+    unitsPerBox: unknown;
+    unitLabel: unknown;
+  }[];
 }
 interface StockPoRow {
   id: string;
@@ -75,7 +86,7 @@ export async function readStockPositions(
   const [productRows, orderRows, poRows] = await Promise.all([
     db.product.findMany({
       where: { id: { in: ids } },
-      select: { id: true, currentStock: true, kind: true },
+      select: { id: true, currentStock: true, kind: true, unitsPerBox: true },
     }),
     db.order.findMany({
       where: {
@@ -89,7 +100,15 @@ export async function readStockPositions(
       select: {
         lineItems: {
           where: { productId: { in: ids }, status: { not: ItemStatus.CANCELLED } },
-          select: { productId: true, qty: true, deliveredQty: true },
+          select: {
+            productId: true,
+            qty: true,
+            deliveredQty: true,
+            boxes: true,
+            pieces: true,
+            unitsPerBox: true,
+            unitLabel: true,
+          },
         },
       },
     }),
@@ -116,11 +135,15 @@ export async function readStockPositions(
   const pos = poRows as StockPoRow[];
 
   const orders = orderRows as StockOrderRow[];
+  const livePack = new Map(products.map((p) => [p.id, p.unitsPerBox]));
 
+  // A line's qty and deliveredQty are in its OWN stored unit (BOXES on an old-style boxed line with no
+  // split), so both go through the order save's one conversion (SA-1086 `toPieces`), never local math.
   const held = new Map<string, number>();
   for (const o of orders) {
     for (const l of o.lineItems ?? []) {
-      const left = num(l.qty) - num(l.deliveredQty);
+      const pack = livePack.get(l.productId);
+      const left = toPieces(l, l.qty, pack) - toPieces(l, l.deliveredQty ?? 0, pack);
       if (left > 0) held.set(l.productId, (held.get(l.productId) ?? 0) + left);
     }
   }

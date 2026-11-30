@@ -22,6 +22,11 @@ interface FakeOrderLine {
   status: string;
   qty: number;
   deliveredQty: number;
+  /** The sale-time unit snapshot; all null on an old-style boxed line (qty is in BOXES). */
+  boxes?: number | null;
+  pieces?: number | null;
+  unitsPerBox?: number | null;
+  unitLabel?: string | null;
 }
 interface FakeOrder {
   id: string;
@@ -217,6 +222,48 @@ describe("readStockPositions", () => {
     const [item] = (await readStockPositions(t1Db(), T, [P])).items;
     expect(item.reservedPieces).toBe(0);
     expect(item.onHandPieces).toBe(24);
+  });
+
+  it("MINOR-1: an old-style boxed line (qty in boxes, no split) reserves boxes x pieces per box", async () => {
+    const db = t1Db();
+    db.product.findMany.mockResolvedValue([
+      { id: P, currentStock: D(24), kind: "SIMPLE", unitsPerBox: 12 },
+    ]);
+    const legacy = ord(OrderStatus.CONFIRMED, 2); // 2 BOXES of a 12-pack, no box/piece split stored
+    Object.assign(legacy.lineItems[0], {
+      boxes: null,
+      pieces: null,
+      unitsPerBox: null,
+      unitLabel: null,
+    });
+    const partLegacy = ord(OrderStatus.PARTIALLY_DELIVERED, 3, 1); // 3 boxes, 1 box delivered: 2 boxes left
+    Object.assign(partLegacy.lineItems[0], {
+      boxes: null,
+      pieces: null,
+      unitsPerBox: null,
+      unitLabel: null,
+    });
+    const split = ord(OrderStatus.PENDING, 14); // a box-split line: qty already in pieces (1 box + 2)
+    Object.assign(split.lineItems[0], { boxes: 1, pieces: 2, unitsPerBox: 12, unitLabel: null });
+    orders = [legacy, partLegacy, split];
+    const [item] = (await readStockPositions(db, T, [P])).items;
+    expect(item.reservedPieces).toBe(2 * 12 + 2 * 12 + 14);
+    expect(item.onHandPieces).toBe(24 + 62);
+    expect(db.product.findMany.mock.calls[0][0].select).toEqual({
+      id: true,
+      currentStock: true,
+      kind: true,
+      unitsPerBox: true,
+    });
+    expect(db.order.findMany.mock.calls[0][0].select.lineItems.select).toEqual({
+      productId: true,
+      qty: true,
+      deliveredQty: true,
+      boxes: true,
+      pieces: true,
+      unitsPerBox: true,
+      unitLabel: true,
+    });
   });
 
   it("T4: lines are summed per product and rounded to 3 dp", async () => {
