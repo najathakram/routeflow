@@ -182,7 +182,10 @@ describe("SA-404f — payment writers lock before they read (void-first)", () =>
       total: 100,
       payments: [],
     } as any);
-    await service.recordStandalonePayment(standalone(), { source: "STAFF_ALLOCATION" }); // NO assertAllocationsWithinBalance
+    await service.recordStandalonePayment(standalone(), {
+      source: "STAFF_ALLOCATION",
+      allocationCheck: "SEEN_MATCHES",
+    }); // no seenBalance: the row is unchecked, as before
     expect(log.indexOf("lock Invoice")).toBeGreaterThan(-1);
     expect(log.indexOf("lock Invoice")).toBeLessThan(log.indexOf("read invoice"));
   });
@@ -201,7 +204,10 @@ describe("SA-404f — payment writers lock before they read (void-first)", () =>
       // The refusal's own message — a bare BadRequestException would also match the allocation
       // totals check and pass for the wrong reason.
       await expect(
-        service.recordStandalonePayment(standalone(), { source: "STAFF_ALLOCATION" }),
+        service.recordStandalonePayment(standalone(), {
+          source: "STAFF_ALLOCATION",
+          allocationCheck: "SEEN_MATCHES",
+        }),
       ).rejects.toThrow(status === "VOID" ? /is voided/ : /is written-off/);
       expect(prisma.invoicePayment.create).not.toHaveBeenCalled();
     }
@@ -295,7 +301,10 @@ describe("SA-404f — payment writers lock before they read (void-first)", () =>
         total: 100,
         payments: [],
       } as any);
-      await service.recordStandalonePayment(standalone(), { source: "STAFF_ALLOCATION" });
+      await service.recordStandalonePayment(standalone(), {
+        source: "STAFF_ALLOCATION",
+        allocationCheck: "SEEN_MATCHES",
+      });
       expect(prisma.tenantTransaction).toHaveBeenCalledTimes(2);
       expect(prisma.invoicePayment.create).toHaveBeenCalledTimes(1);
     });
@@ -317,6 +326,7 @@ describe("SA-404f — payment writers lock before they read (void-first)", () =>
       } as any);
       const result = await service.recordStandalonePayment(standalone(), {
         source: "STAFF_ALLOCATION",
+        allocationCheck: "SEEN_MATCHES",
       });
       expect(result.payments).toHaveLength(1); // only the committed attempt's rows are returned
       expect(prisma.tenantTransaction).toHaveBeenCalledTimes(2);

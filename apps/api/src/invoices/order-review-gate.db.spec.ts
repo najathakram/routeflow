@@ -322,7 +322,7 @@ describeDb("the offline price-review gate on a real database (SA-1124 PR-1b)", (
           method: "CASH",
           allocations: [{ invoiceId: s.invoiceId!, amount: 10 }],
         } as any,
-        { source: "STAFF_ALLOCATION" },
+        { source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
       ),
     ).catch((e) => e);
     expect(standalone).toBeInstanceOf(ConflictException);
@@ -349,7 +349,7 @@ describeDb("the offline price-review gate on a real database (SA-1124 PR-1b)", (
           reference: `pi_1124${RUN}`,
           allocations: [{ invoiceId: s.invoiceId!, amount: 10 }],
         } as any,
-        { source: "STRIPE_SETTLE" },
+        { source: "STRIPE_SETTLE", allocationCheck: "SEEN_MATCHES" },
       ),
     );
     expect(await paymentRows(s.invoiceId!)).toBe(1);

@@ -35,6 +35,7 @@ registry-root-self-test | selftest,tree |  | node scripts/registry-root.self-tes
 registry-clone-self-test | selftest | scripts/registry-clone.self-test.mjs;scripts/registry-clone.mjs;scripts/lib/ | node scripts/registry-clone.self-test.mjs
 registry-land-self-test | selftest | scripts/registry-land.self-test.mjs;scripts/registry-land.mjs;scripts/lib/ | node scripts/registry-land.self-test.mjs
 registry-write-self-test | selftest | scripts/registry-write.self-test.mjs;scripts/registry-write.mjs;scripts/lib/ | node scripts/registry-write.self-test.mjs
+data-integrity-report-self-test | selftest | scripts/data-integrity-report.self-test.mjs;scripts/data-integrity-report.mjs;packages/pricing/src/payment-confirmation.ts | node scripts/data-integrity-report.self-test.mjs
 google-signin-check-self-test | selftest | scripts/lib/google-signin-check.self-test.mjs;scripts/lib/google-signin-check.mjs;scripts/lib/;package.json;scripts/verify-chain.txt;scripts/lib/verify-chain.mjs | node scripts/lib/google-signin-check.self-test.mjs
 plane-sync-self-test | selftest | scripts/campaign/plane-sync.self-test.mjs;scripts/campaign/plane-sync.mjs;scripts/campaign/;.claude/skills/plane/ | node scripts/campaign/plane-sync.self-test.mjs
 plane-intake-self-test | selftest | scripts/campaign/plane-intake.self-test.mjs;scripts/campaign/plane-intake.mjs;scripts/campaign/;.claude/skills/plane/ | node scripts/campaign/plane-intake.self-test.mjs
@@ -85,4 +86,5 @@ verify-chain-test | selftest,required | scripts/verify-chain.mjs;scripts/lib/ver
 verify-affected-replay-test | selftest | scripts/verify-affected-replay.mjs;scripts/verify-affected-replay.test.mjs;scripts/lib/verify-scope.mjs | node --test scripts/verify-affected-replay.test.mjs
 hook-fallback-test | selftest | scripts/hook-fallback.mjs;scripts/hook-fallback.test.mjs;scripts/check-staged-file-size.mjs;.husky/;commitlint.config.js | node --test scripts/hook-fallback.test.mjs
 verify-scope-test | selftest | scripts/lib/verify-scope.mjs;scripts/lib/verify-scope.test.mjs | node --test scripts/lib/verify-scope.test.mjs
-api-typecheck-gate-self-test | selftest | scripts/lib/api-typecheck-gate.mjs;scripts/api-typecheck-gate.self-test.mjs;scripts/lib/mkdir-lock.mjs;apps/api/scripts/check-types-ratchet.mjs | node scripts/api-typecheck-gate.self-test.mjs
+api-typecheck-gate-self-test | selftest | scripts/lib/api-typecheck-gate.mjs;scripts/lib/machine-limits.mjs;scripts/api-typecheck-gate.self-test.mjs;scripts/lib/mkdir-lock.mjs;apps/api/scripts/check-types-ratchet.mjs | node scripts/api-typecheck-gate.self-test.mjs
+verify-seats-self-test | selftest | scripts/lib/verify-seats.mjs;scripts/verify-seats.self-test.mjs;scripts/lib/machine-limits.mjs;scripts/lib/mkdir-lock.mjs;scripts/verify-chain.mjs | node scripts/verify-seats.self-test.mjs

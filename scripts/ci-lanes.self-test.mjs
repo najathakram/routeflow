@@ -12,11 +12,13 @@ import { fileURLToPath } from "node:url";
 import {
   LANES,
   NOT_IN_VERIFY,
+  OUT_OF_VERIFY_LANES,
   TURBO_TEST,
   expectedMatrix,
   matrixCheck,
   matrixFromWorkflow,
   mergeCampaignReports,
+  outOfVerifyCoverage,
   parityCheck,
   repoTruthCoverage,
 } from "./ci-lanes.mjs";
@@ -120,11 +122,63 @@ check(
   excludedCount,
   tracked.filter((f) => /\.(db|smtp)\.spec\.ts$/.test(f)).length,
 );
-// Moves only with the db/smtp spec set: update it in the same PR that adds or removes one of those specs.
+// ND3 (C1): coverage, not a count. Every out-of-Verify spec is run by exactly one out-of-Verify lane and no
+// lane matches nothing, so a dropped spec still goes red but adding one needs no edit here. (It replaced
+// a count pin that every PR adding a .db.spec had to bump, and that made those PRs conflict.)
+const apiTracked = spawnSync("git", ["ls-files", "apps/api"], {
+  cwd: ROOT,
+  encoding: "utf8",
+  maxBuffer: 1 << 26,
+})
+  .stdout.split(/\r?\n/)
+  .filter(Boolean);
+const cov = outOfVerifyCoverage(apiTracked);
+check("ND3 every tracked db/smtp spec is in exactly one out-of-Verify lane", cov.problems, []);
 check(
-  "ND3 count pin: 590 spec files are outside Verify by the db/smtp configs",
-  excludedCount,
-  590,
+  "ND3a a NEW db spec under src is covered with no edit to this file",
+  outOfVerifyCoverage([...apiTracked, "apps/api/src/zz-new/brand-new.db.spec.ts"]).ok,
+  true,
+);
+const strayDb = outOfVerifyCoverage([...apiTracked, "apps/api/test/stray.db.spec.ts"]);
+check(
+  "ND3b a db spec no lane runs (outside the jest root) is red",
+  [strayDb.ok, has(strayDb, "in NO out-of-Verify lane: apps/api/test/stray.db.spec.ts")],
+  [false, true],
+);
+const dbTwoLanes = outOfVerifyCoverage(apiTracked, [
+  ...OUT_OF_VERIFY_LANES,
+  { id: "db-copy", root: "apps/api/src/", regex: /\.db\.spec\.ts$/, ci: null },
+]);
+check(
+  "ND3c a db spec two lanes run is red",
+  [dbTwoLanes.ok, has(dbTwoLanes, "in 2 out-of-Verify lanes (db, db-copy)")],
+  [false, true],
+);
+const ghostLane = outOfVerifyCoverage(apiTracked, [
+  ...OUT_OF_VERIFY_LANES,
+  { id: "ghost", root: "apps/api/src/", regex: /\.ghost\.spec\.ts$/, ci: null },
+]);
+check(
+  "ND3d a lane whose pattern matches no file is red",
+  [ghostLane.ok, has(ghostLane, "lane ghost matches no file")],
+  [false, true],
+);
+check(
+  "ND3e the lanes are the db and smtp configs' own regexes (derived, not typed)",
+  OUT_OF_VERIFY_LANES.map((l) => [l.id, l.regex.source]),
+  [
+    ["db", cfgRegex("jest.db.config.js")],
+    ["smtp", cfgRegex("jest.smtp.config.js")],
+  ],
+);
+const dbLane = OUT_OF_VERIFY_LANES.find((l) => l.id === "db");
+const dbWorkflow = readFileSync(path.join(ROOT, dbLane.ci.workflow), "utf8")
+  .split(/\r?\n/)
+  .filter((l) => !/^\s*#/.test(l));
+check(
+  "ND3f the db lane is a real CI step: its workflow runs its command",
+  dbWorkflow.some((l) => l.trim() === `run: ${dbLane.ci.run}`),
+  true,
 );
 
 // -- ci.yml wiring: a parity job BESIDE today's single Verify, nothing else moved ------------------
