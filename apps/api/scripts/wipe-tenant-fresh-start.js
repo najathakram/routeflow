@@ -72,6 +72,10 @@ const NUKE_MODELS = [
   "invoiceItem",
   "invoicePayment",
   "invoiceWriteOffEvent",
+  // SA-1313 (Sitting 2): collections rows hold RESTRICT FKs into invoice and customer, so they go first.
+  "collectionEntry",
+  "invoiceFollowUpState",
+  "customerCollectionState",
   "orderItem",
   "orderTemplateItem",
   "routeRunStop",
