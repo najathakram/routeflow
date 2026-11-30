@@ -187,9 +187,14 @@ describe("SidebarEditor", () => {
   });
 
   // ── W-1500 (item 35): the grouping presets ────────────────────────────────────────────────────
-  it("choosing Invoice-led and saving sends the preset, Finance first and Invoices pinned, keeping the rest", async () => {
+  it("choosing Invoices first and saving sends the preset, Finance first and Invoices pinned, keeping the rest", async () => {
     renderEditor(layout({ pinned: ["/orders"], hidden: ["/estimates"] }));
-    fireEvent.click(await screen.findByRole("radio", { name: /Invoice-led/ }));
+    fireEvent.click(await screen.findByRole("radio", { name: /Invoices first/ }));
+    // SA-C: plain words; the stored id stays invoice-led
+    expect(
+      screen.getByText("Like Sales first, with Finance at the top and Invoices pinned."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Invoice-led/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
     expect(patch.mock.calls[0][1]).toEqual({
@@ -210,7 +215,7 @@ describe("SidebarEditor", () => {
     expect(patch).not.toHaveBeenCalled();
   });
 
-  it("a business with no delivery and no counter sees Invoice-led marked Suggested; one with delivery does not", async () => {
+  it("a business with no delivery and no counter sees Invoices first marked Suggested; one with delivery does not", async () => {
     get.mockResolvedValue({ data: { navLayout: layout() } });
     const { unmount } = renderWithProviders(
       <OperatorNavContextProvider value={{ ...ctx, routesAccess: false, deliveryAccess: false }}>
@@ -218,11 +223,11 @@ describe("SidebarEditor", () => {
       </OperatorNavContextProvider>,
     );
     expect(
-      await screen.findByRole("radio", { name: /Invoice-led.*Suggested/ }),
+      await screen.findByRole("radio", { name: /Invoices first.*Suggested/ }),
     ).toBeInTheDocument();
     unmount();
     renderEditor();
-    expect(await screen.findByRole("radio", { name: /Invoice-led/ })).toBeInTheDocument();
+    expect(await screen.findByRole("radio", { name: /Invoices first/ })).toBeInTheDocument();
     expect(screen.queryByText("Suggested")).toBeNull();
   });
 
