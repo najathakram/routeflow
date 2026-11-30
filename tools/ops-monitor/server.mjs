@@ -39,6 +39,8 @@ import { verifyGithubSignature } from "./lib/webhooks.mjs";
 import { withMergedDeploys } from "./lib/collector.mjs";
 import { createIntake, parseTesters, routeScope } from "./lib/intake.mjs";
 import { isStrongSecret } from "./lib/cloud.mjs";
+import { servingCommit } from "./lib/github-truth.mjs";
+import { execFileSync } from "node:child_process";
 
 export { withMergedDeploys };
 
@@ -747,6 +749,15 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
         throw new StartupError(redact(err?.message ?? err, [env.GITHUB_TOKEN]));
       }
     }
+    // L5a: the commit this monitor serves, shown on the page (Railway's sha, else this code's HEAD).
+    const serving = servingCommit(env, () =>
+      execFileSync("git", ["rev-parse", "HEAD"], {
+        cwd: dirname(fileURLToPath(import.meta.url)),
+        encoding: "utf8",
+        timeout: 5000,
+        stdio: ["ignore", "pipe", "ignore"],
+      }),
+    );
     let refused = null;
     let viewsTimer = null;
     let snapTimer = null;
@@ -764,6 +775,7 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
         machine: cfg.machineId(config, env),
         mask: maskOne,
         maskStatus: maskState().status,
+        serving,
       });
       if (refused) {
         snap.alarms = [
