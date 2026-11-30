@@ -22,6 +22,7 @@ import { invoiceLineQtyText } from "@routeflow/pricing";
 import { invoiceDisplayRows } from "../../../lib/invoice-line-sections";
 import { buyerInvoiceTotalsRows, totalsRowText } from "../../../lib/buyer-invoice-totals";
 import { invoiceLineUnitNoun, usesUnitDisplay } from "../../../lib/invoice-line-display";
+import { buyerInvoicePill } from "../../../lib/invoice-status-pill";
 
 // buyer.ts's BuyerInvoiceItem doesn't declare `msrp` yet even though the
 // server now snapshots it onto every InvoiceItem (display-only, per PIECE)
@@ -34,23 +35,6 @@ type ItemMsrpField = { msrp?: number | null };
 // Invoice and GET /buyer/invoices/:id returns it already. Null/undefined
 // (historical invoices predating this field) renders nothing.
 type InvoiceTermsLabelField = { paymentTermsLabel?: string | null };
-
-function invoicePill(status: string, isOverdue?: boolean) {
-  if (isOverdue) return { variant: "gray" as const, label: "Overdue" };
-  switch (status) {
-    case "PAID":
-      return { variant: "green" as const, label: "Paid" };
-    case "PARTIAL":
-      return { variant: "orange" as const, label: "Partial" };
-    case "SENT":
-    case "VIEWED":
-      return { variant: "orange" as const, label: "Unpaid" };
-    case "VOID":
-      return { variant: "gray" as const, label: "Void" };
-    default:
-      return { variant: "gray" as const, label: status };
-  }
-}
 
 // Real timestamp (has a meaningful time-of-day) — kept in the viewer's local
 // time, unlike the invoice issue/due dates below which are UTC-midnight
@@ -83,7 +67,7 @@ export default function CustomerInvoiceDetailScreen() {
     );
   }
 
-  const p = invoicePill(invoice.status, invoice.isOverdue);
+  const p = buyerInvoicePill(invoice.status, invoice.isOverdue);
   const balanceDue = Number(invoice.balanceDue ?? invoice.amountDue ?? 0);
   const totalsRows = buyerInvoiceTotalsRows(invoice); // server figures, no hard-coded tax name or rate
   const paidAmount = Number(invoice.paidAmount ?? invoice.amountPaid ?? 0);

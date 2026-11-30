@@ -33,8 +33,13 @@ import {
   Clock,
   Wallet,
 } from "lucide-react";
-import { Badge, Button, Card, Modal, cn, TAP_TARGET, useToast } from "@routeflow/ui/web";
+import { Button, Card, Modal, cn, TAP_TARGET, useToast } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
+import {
+  InvoiceStatusBadge,
+  customerDetailRibbon,
+  staffDetailRibbon,
+} from "@/lib/invoice-status-display";
 import {
   useInvoice,
   useSendInvoice,
@@ -240,29 +245,20 @@ function DraftPaymentBadge() {
 
 // ─── Status ribbon (diagonal corner badge on invoice doc) ─────────────────────
 
-function StatusRibbon({ status }: { status: InvoiceStatus }) {
+// W-1470 PR-2: staff read the shared tone; a customer keeps master's ribbon (both in lib/invoice-status-display).
+function StatusRibbon({ status, staff }: { status: InvoiceStatus; staff: boolean }) {
   if (status === "DRAFT") return null;
-
-  const ribbonStyle: Record<string, { bg: string; text: string; label: string }> = {
-    SENT: { bg: "bg-teal-500", text: "text-white", label: "Sent" },
-    VIEWED: { bg: "bg-purple-500", text: "text-white", label: "Viewed" },
-    PARTIAL: { bg: "bg-yellow-500", text: "text-white", label: "Partial" },
-    PAID: { bg: "bg-green-500", text: "text-white", label: "Paid" },
-    VOID: { bg: "bg-red-500", text: "text-white", label: "Void" },
-    OVERDUE: { bg: "bg-red-500", text: "text-white", label: "Overdue" },
-    WRITTEN_OFF: { bg: "bg-stone-500", text: "text-white", label: "Written off" },
-  };
-
-  const r = ribbonStyle[status];
+  const r = staff ? staffDetailRibbon(status) : customerDetailRibbon(status);
   if (!r) return null;
 
   return (
     <div className="pointer-events-none absolute right-0 top-0 h-24 w-24 overflow-hidden">
       <div
+        data-testid="invoice-status-ribbon"
+        data-invoice-status={status}
         className={cn(
           "absolute right-[-28px] top-[18px] w-[120px] rotate-45 py-1 text-center text-xs font-bold tracking-wider shadow-sm uppercase",
-          r.bg,
-          r.text,
+          r.className,
         )}
       >
         {r.label}
@@ -2222,7 +2218,7 @@ export default function InvoiceDetailPage() {
             <h1 className="font-mono text-xl font-semibold tracking-tight text-navy">
               {invoice.invoiceNumber}
             </h1>
-            <Badge status={status} />
+            <InvoiceStatusBadge status={status} staff={isStaff} />
             {user?.role !== "CUSTOMER" && <ToCollectChip state={invoice.toCollect} />}
             <TenantInvoiceRevisionMarks
               revisedAt={invoice.revisedAt}
@@ -2519,7 +2515,7 @@ export default function InvoiceDetailPage() {
         <div className="lg:col-span-2">
           <div className="relative overflow-hidden rounded-lg border border-surface-border bg-white p-8 shadow-card">
             {/* Status ribbon */}
-            <StatusRibbon status={status} />
+            <StatusRibbon status={status} staff={isStaff} />
 
             {/* Invoice letterhead */}
             <div className="mb-6 flex items-start justify-between gap-4">

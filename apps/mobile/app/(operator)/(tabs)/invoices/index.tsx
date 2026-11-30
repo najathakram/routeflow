@@ -16,6 +16,7 @@ import { FilterChipRow, NavAction, NavBar, Pill, SearchBar } from "@routeflow/ui
 import { useAdminInvoices, type AdminInvoice } from "../../../../lib/api/admin";
 import { fmtCalendarDate } from "../../../../lib/format-date";
 import { invoiceListParams } from "../../../../lib/invoice-list-params";
+import { staffInvoicePill } from "../../../../lib/invoice-status-pill";
 
 const FILTERS = [
   { id: "ALL", label: "All" },
@@ -27,30 +28,6 @@ const FILTERS = [
 ] as const;
 
 type FilterId = (typeof FILTERS)[number]["id"];
-
-function statusPill(status: string): {
-  variant: "brand" | "green" | "orange" | "red" | "gray";
-  label: string;
-} {
-  switch (status) {
-    case "DRAFT":
-      return { variant: "gray", label: "Draft" };
-    case "SENT":
-      return { variant: "brand", label: "Sent" };
-    case "VIEWED":
-      return { variant: "brand", label: "Viewed" };
-    case "PARTIAL":
-      return { variant: "orange", label: "Partial" };
-    case "PAID":
-      return { variant: "green", label: "Paid" };
-    case "OVERDUE":
-      return { variant: "red", label: "Overdue" };
-    case "VOID":
-      return { variant: "gray", label: "Voided" };
-    default:
-      return { variant: "gray", label: status };
-  }
-}
 
 function fmtCurrency(n: number | string | undefined): string {
   const v = typeof n === "string" ? Number(n) : (n ?? 0);
@@ -135,8 +112,8 @@ export default function InvoicesListScreen() {
 }
 
 function Row({ inv, onPress }: { inv: AdminInvoice; onPress: () => void }) {
-  // Treat as overdue if computed isOverdue flag is set, regardless of stored status
-  const s = inv.isOverdue ? { variant: "red" as const, label: "Overdue" } : statusPill(inv.status);
+  // The server's isOverdue reads red Overdue whatever the stored status (W-1470: staffInvoicePill)
+  const s = staffInvoicePill(inv.status, inv.isOverdue);
   const dueLabel = useMemo(() => {
     if (!inv.dueDate) return "";
     return `Due ${fmtCalendarDate(inv.dueDate)}`;

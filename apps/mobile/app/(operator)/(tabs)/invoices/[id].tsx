@@ -84,6 +84,7 @@ import {
 } from "../../../../lib/invoice-send-logic";
 import { ShipmentSection, ShipmentEditModal } from "../../../../components/ShipmentSection";
 import { shipmentForDisplay } from "../../../../lib/shipment-display";
+import { staffInvoicePill } from "../../../../lib/invoice-status-pill";
 
 // admin.ts's AdminInvoice.payments doesn't declare the image fields even
 // though the API already returns them (findOne's `payments` include has no
@@ -108,25 +109,6 @@ function fmtCurrency(n: number | string | undefined): string {
 // it already. Widen locally rather than touching admin.ts's canonical type
 // (out of scope for this change — same pattern used elsewhere for msrp).
 type InvoiceTermsLabelField = { paymentTermsLabel?: string | null };
-
-function statusPill(status: string) {
-  switch (status) {
-    case "DRAFT":
-      return { variant: "gray" as const, label: "Draft" };
-    case "SENT":
-      return { variant: "brand" as const, label: "Sent" };
-    case "PARTIAL":
-      return { variant: "orange" as const, label: "Partial" };
-    case "PAID":
-      return { variant: "green" as const, label: "Paid" };
-    case "OVERDUE":
-      return { variant: "red" as const, label: "Overdue" };
-    case "VOID":
-      return { variant: "gray" as const, label: "Voided" };
-    default:
-      return { variant: "gray" as const, label: status };
-  }
-}
 
 export default function InvoiceDetailScreen() {
   const router = useRouter();
@@ -210,7 +192,7 @@ export default function InvoiceDetailScreen() {
     );
   }
 
-  const s = statusPill(invoice.status);
+  const s = staffInvoicePill(invoice.status);
   // Row 398: the header tax holds the regular tax plus the levy; the totals show them apart (shared invoiceTaxSplit).
   const taxLines = invoiceTaxLines(invoice as Parameters<typeof invoiceTaxLines>[0]);
   const balance = invoice.balanceDue ?? invoice.total;
@@ -753,7 +735,7 @@ export default function InvoiceDetailScreen() {
               </Text>
               <View style={{ gap: 8, marginTop: 6 }}>
                 {siblingInvoices.map((sib) => {
-                  const sp = statusPill(sib.status);
+                  const sp = staffInvoicePill(sib.status);
                   return (
                     <Pressable
                       key={sib.id}

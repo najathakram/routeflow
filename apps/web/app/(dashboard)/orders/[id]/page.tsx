@@ -56,7 +56,8 @@ import { useOrderOverpayGuard } from "./_components/OrderOverpayNotice";
 import { useOrderStaleRevision } from "./_components/OrderStaleNotice";
 import { rebaseOnReload } from "./_components/order-edit-rebase";
 import { describeCancelImpact } from "@/lib/cancel-impact";
-import { fmtCalendarDate, isInternalEmail } from "@/lib/formatting";
+import { isInternalEmail } from "@/lib/formatting";
+import { OrderInvoiceStatusLine } from "./_components/OrderInvoiceStatusLine";
 import { formatMoney } from "@/lib/format";
 import { OrderRevisionLog } from "./_components/OrderRevisionLog";
 import { SendInvoiceModal, type InvoiceModalData } from "./_components/SendInvoiceModal";
@@ -1993,14 +1994,11 @@ export default function OrderDetailPage() {
                           {inv.invoiceNumber}
                         </span>
                       </div>
-                      <div className="flex items-center gap-2">
-                        <Badge status={inv.status as BadgeStatus} />
-                        {inv.dueDate && (
-                          <span className="text-xs text-navy/70">
-                            Due {fmtCalendarDate(inv.dueDate)}
-                          </span>
-                        )}
-                      </div>
+                      <OrderInvoiceStatusLine
+                        status={inv.status}
+                        dueDate={inv.dueDate}
+                        staff={isStaff}
+                      />
                       <div className="flex items-center gap-3">
                         <button
                           type="button"
