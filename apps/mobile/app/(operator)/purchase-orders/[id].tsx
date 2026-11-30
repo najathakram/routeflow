@@ -110,7 +110,7 @@ export default function PurchaseOrderDetailScreen() {
 
   const handleCancel = () => {
     confirm(
-      "Cancel PO?",
+      "Cancel this purchase order?",
       "Nothing was received against it, so no stock moves. This cannot be undone.",
       () =>
         cancelMut.mutate(id ?? "", {

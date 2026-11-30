@@ -322,7 +322,7 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
                   <th className="px-3 py-2 text-left font-medium">Entry</th>
                   <th className="px-3 py-2 text-right font-medium">Qty (pcs)</th>
                   <th className="px-3 py-2 text-right font-medium">Unit cost</th>
-                  <th className="px-3 py-2 text-left font-medium">By</th>
+                  <th className="px-3 py-2 text-left font-medium">Received by</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-surface-border">
@@ -359,7 +359,8 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
             },
             onError: (e: any) =>
               toast({
-                title: e?.response?.data?.message ?? "Failed to cancel PO.",
+                title:
+                  e?.response?.data?.message ?? "Couldn't cancel the purchase order. Try again.",
                 variant: "error",
               }),
           })

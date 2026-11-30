@@ -261,7 +261,7 @@ describe("PurchaseOrderDetail", () => {
       }),
     );
     const section = screen.getByRole("region", { name: "Receipts" });
-    expect(within(section).getByRole("columnheader", { name: "By" })).toBeInTheDocument();
+    expect(within(section).getByRole("columnheader", { name: "Received by" })).toBeInTheDocument();
     const rows = within(section).getAllByRole("row").slice(1);
     expect(within(rows[0]).getByText("acme-receiver")).toBeInTheDocument();
     expect(within(rows[1]).getByText("—")).toBeInTheDocument();
