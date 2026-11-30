@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // `npm run verify` runs this between its fixed bookends (package.json): the steps live in scripts/verify-chain.txt,
-// one per line; this runs them in order, stops at the first failure with that step's exit code, and prints a
-// per-step timing table at the end and on failure.
+// one per line; this runs them in order and prints a per-step timing table. A local run stops at the first failure
+// with that step's exit code; under CI every step runs and the last line lists ALL failed steps (exit = the first's).
 //
 //   node scripts/verify-chain.mjs              run the chain
 //   node scripts/verify-chain.mjs --list       print what WOULD run and why, run nothing
@@ -16,6 +16,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { changedFilesSince, currentBranch } from "./lib/verify-scope.mjs";
 import {
   classifyChange,
+  keepGoingFor,
   parseChain,
   runChain,
   runsAll,
@@ -185,6 +186,7 @@ function main() {
     return;
   }
   const { code } = runChain(selection, {
+    keepGoing: keepGoingFor(process.env),
     spawn: (step) =>
       spawnSync(step.cmd, {
         cwd: ROOT,
