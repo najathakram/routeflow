@@ -311,6 +311,81 @@ check(
   ],
   [true, true, true, true, false],
 );
+// -- runner switch: dispatch runner=self-hosted-lanes runs the 8 PR lanes on the laptop pool ----------
+// The pool's runners carry [self-hosted, Linux, X64, routeflow-lane, laptop] (#4608); a job lands on a
+// runner holding every label it asks for, so the lanes ask for the four the whole pool shares.
+/** The lanes job's runs-on, read as { <runner input>: labels, default: label }; null if unreadable. */
+const runsOnMap = (text) => {
+  const line = /^ {4}runs-on: \$\{\{ (.+) \}\}\s*$/m.exec(text)?.[1];
+  if (!line) return null;
+  const out = {};
+  const arms = line.split(" || ");
+  for (const arm of arms.slice(0, -1)) {
+    const m = /^inputs\.runner == '([\w-]+)' && fromJSON\('(\[[^']*\])'\)$/.exec(arm);
+    if (!m) return null;
+    out[m[1]] = JSON.parse(m[2]);
+  }
+  const d = /^'([\w-]+)'$/.exec(arms.at(-1));
+  if (!d) return null;
+  out.default = d[1];
+  return out;
+};
+const runnerOptions = (text) =>
+  /^ {8}options: \[([^\]]*)\]\s*$/m
+    .exec(text)?.[1]
+    .split(",")
+    .map((s) => s.trim()) ?? null;
+const lanesOf = (text) =>
+  text
+    .split(/\r?\n/)
+    .filter((l) => !/^\s*#/.test(l))
+    .join("\n");
+check(
+  "MX12 runs-on: self-hosted = the ephemeral runner, self-hosted-lanes = the routeflow-lane pool",
+  runsOnMap(lanesJob),
+  {
+    "self-hosted": ["self-hosted", "routeflow-ephemeral"],
+    "self-hosted-lanes": ["self-hosted", "Linux", "X64", "routeflow-lane"],
+    default: "ubuntu-latest",
+  },
+);
+check(
+  "MX12b the dispatch input offers exactly hosted + every runs-on runner; self-hosted-lanes gets the PR list",
+  [
+    runnerOptions(ciCode.join("\n")),
+    // the matrix keys `full` on the exact value, so self-hosted-lanes falls through to the 8 PR lanes
+    /^ {8}lane: \$\{\{ fromJSON\(inputs\.runner == 'self-hosted' && '\["full"\]' \|\|/m.test(
+      lanesJob,
+    ),
+    matrixFromWorkflow(ci).pr.length,
+  ],
+  [["hosted", ...Object.keys(runsOnMap(lanesJob) ?? {}).filter((k) => k !== "default")], true, 8],
+);
+check(
+  "MX12c no token persisted on either self-hosted runner; neither self-hosted dispatch starts E2E",
+  [
+    /persist-credentials: \$\{\{ !startsWith\(inputs\.runner, 'self-hosted'\) \}\}/.test(lanesJob),
+    /\(github\.event_name == 'workflow_dispatch' && !startsWith\(inputs\.runner, 'self-hosted'\)\)/.test(
+      job("e2e-gate"),
+    ),
+  ],
+  [true, true],
+);
+const noLaneLabel = lanesOf(ci).replace(`"X64","routeflow-lane"]`, `"X64"]`);
+const lanesToHosted = lanesOf(ci).replace(
+  `inputs.runner == 'self-hosted-lanes' && fromJSON('["self-hosted","Linux","X64","routeflow-lane"]') || `,
+  "",
+);
+check(
+  "MX12d probes: a pool label dropped, or the switch removed, is red; an unreadable runs-on is null",
+  [
+    noLaneLabel !== lanesOf(ci) &&
+      JSON.stringify(runsOnMap(noLaneLabel)) !== JSON.stringify(runsOnMap(lanesJob)),
+    lanesToHosted !== lanesOf(ci) && runsOnMap(lanesToHosted)["self-hosted-lanes"] === undefined,
+    runsOnMap("    runs-on: ${{ inputs.runner == self-hosted-lanes || 'ubuntu-latest' }}"),
+  ],
+  [true, true, null],
+);
 check(
   "RT1 turbo lanes run test:repo-truth as well as test (web/mobile/scanning cross-workspace specs)",
   TURBO_TEST.slice(0, 4),
