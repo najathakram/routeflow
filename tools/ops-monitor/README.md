@@ -112,6 +112,24 @@ rebase is re-allocated before it is pushed.
 Env: `RF_LANE`, `RF_MACHINE`, `RF_ACTOR`, `RF_OPS_HOME` (default `~/.routeflow/ops`), `RF_SPECS_DIR`,
 `RF_SPECS_REMOTE`, `RF_BOARD_DIR`, `RF_OPS_GATE=off` (disables the Stop gate).
 
+## Freshness panel (`lib/freshness.mjs`)
+
+One row per routine: its age, its limit, and a state of ok, stale or **not measured**. A row whose source is missing or unreadable says "not measured", never a green. All sources are read-only and machine-local, so the cloud instance shows them as not measured (except the public window, which comes from the specs clone).
+
+| Row                        | Source                                                                                    | Limit                                |
+| -------------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------ |
+| Push-check queue           | `~/.routeflow/heavy-slot/queue/<ms>-<pid>-<rand>.json` (count, oldest wait from the name) | 30 min                               |
+| Scheduler heartbeat        | `~/.routeflow/fleet/scheduler-heartbeat.json`                                             | 10 min                               |
+| Merge desk, last run       | `~/.routeflow/fleet/merge-desk.json`                                                      | 30 min                               |
+| Owner ask, last record     | `~/.routeflow/fleet/owner-ask.json`                                                       | 24 h                                 |
+| Code map refresh           | `fleet/code-map.json`, else `.claude/code-map/_meta.json` `generatedAt`                   | 24 h                                 |
+| Graph refresh              | `fleet/graph.json`, else `graphify-out/BUILT_AT` mtime                                    | 24 h                                 |
+| Free disk (this machine)   | `fs.statfsSync(home)`                                                                     | under 10 GB is stale                 |
+| Free disk (other machines) | `fleet/disk-<machine>.json` `{ machine, freeGb, at }`                                     | under 10 GB, or older than 30 min    |
+| Public-window deadline     | specs `ops/visibility-window.json` `{ openedAt, deadline }` + repo visibility             | stale past the deadline while PUBLIC |
+
+A fleet record is one JSON object. Its time is the first of `at`, `ts`, `updatedAt`, `endedAt`, `generatedAt`, else the file's mtime. `RF_HEAVY_SLOT_DIR` and `RF_FLEET_DIR` override the two folders.
+
 ## Hooks (`.claude/settings.json`)
 
 - `.claude/hooks/ops-post-push.mjs` (PostToolUse, Bash): a successful `git push` to

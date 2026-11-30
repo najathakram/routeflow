@@ -452,6 +452,14 @@
     "Which session is on which branch, and when it last moved",
   );
   makePanel(
+    "freshness",
+    "Freshness",
+    "",
+    [],
+    "Fresh",
+    "How old each routine's last run is, against its limit",
+  );
+  makePanel(
     "map",
     "System map",
     "wide",
@@ -2757,6 +2765,38 @@
     banner.textContent = a ? a.message : "";
   }
 
+  // L5b: one row per routine. "not measured" is shown as such, never as a green.
+  const FRESH_PILL = {
+    ok: ["ok", "ok"],
+    stale: ["err", "stale"],
+    "not-measured": ["info", "not measured"],
+  };
+  function renderFreshness() {
+    const body = clear(panels.freshness.body);
+    const rows = Array.isArray(snap.freshness) ? snap.freshness : [];
+    for (const r of rows) {
+      const [cls, word] = FRESH_PILL[r.state] ?? FRESH_PILL["not-measured"];
+      body.append(
+        el(
+          "div",
+          { class: "lane", "data-fresh": r.id },
+          el(
+            "div",
+            { class: "lh" },
+            el("span", { class: "title", text: r.label }),
+            el("span", { class: `pill ${cls}`, text: word }),
+            el("span", { class: "muted", text: r.value ?? "not measured" }),
+          ),
+          r.detail ? el("div", { class: "muted", text: r.detail }) : null,
+        ),
+      );
+    }
+    if (!rows.length)
+      body.append(
+        el("div", { class: "empty", text: "Not measured: this snapshot has no freshness rows." }),
+      );
+  }
+
   function renderAll() {
     renderStaleBanner();
     renderHeader();
@@ -2765,6 +2805,7 @@
     renderCi();
     renderLanes();
     renderMachines();
+    renderFreshness();
     renderMap();
     renderReleases();
     renderOwner();
