@@ -178,6 +178,10 @@ const EXEMPT: Record<string, Reason> = {
   "scripts/f07-conservation-report.mjs": "read-only",
   // Computed import() loads only the risk-path classifier; its one write is a markdown report file.
   "scripts/factory-scoreboard.mjs": "not-a-db-client",
+  // In scope only through review-tier.mjs's import (directly, or via merge-desk.mjs); the fleet merge
+  // desk reads gh and git, never a database.
+  "scripts/fleet/merge-desk.mjs": "not-a-db-client",
+  "scripts/fleet/replay-tier.mjs": "not-a-db-client",
   // The DB-spec lane runner: creates and drops only its own rf_dbspec_* databases on the local compose
   // Postgres (SPEC_DB_PATTERN enforced), never a tenant table.
   "scripts/local-db-specs.mjs": "local-only",
