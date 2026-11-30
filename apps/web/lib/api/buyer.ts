@@ -576,6 +576,8 @@ export function useBuyerCreateChangeRequest() {
 export interface BuyerInvoiceDetail extends BuyerInvoiceDetailAccount {
   id: string;
   invoiceNumber: string;
+  /** W-1485: "category" = print headings over the stored line order; frozen at create, null on every older invoice. */
+  lineGrouping?: string | null;
   /** The business's "Show price per piece on invoices" switch: true = the Per piece column is off (owner ruling 2026-11-04). */
   hidePerPiece?: boolean;
   /** Row 401: the server's answer to "a counter sale paid at the till" — no due date / terms shown. */
