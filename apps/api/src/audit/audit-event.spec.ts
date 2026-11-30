@@ -7,9 +7,19 @@ import { AUDIT_REASON_MAX } from "./audit-event-registry";
  * W-1504 PR-1 (R1, R2; T1, T2): `writeAuditEvent` is the one writer of the v1 audit envelope. It writes exactly one
  * `AuditLog` row in the caller's transaction, and refuses (throws, writes nothing) anything it cannot record honestly.
  */
+type Written = Record<string, unknown> & { meta: Record<string, unknown> };
+type CreateArgs = { data: Record<string, unknown> };
+
 function fakeTx(impl?: () => Promise<unknown>) {
-  const create = jest.fn(impl ?? (async () => ({ id: "a1" })));
+  const create = jest.fn<Promise<unknown>, [CreateArgs]>(impl ?? (async () => ({ id: "a1" })));
   return { tx: { auditLog: { create } }, create };
+}
+
+/** The data of the one `auditLog.create` call (fails the test when there was none). */
+function written(create: jest.Mock<Promise<unknown>, [CreateArgs]>): Written {
+  const call = create.mock.calls[0];
+  if (!call) throw new Error("auditLog.create was not called");
+  return call[0].data as Written;
 }
 
 const staff = { userId: "u-1", impersonatedBy: null, via: "STAFF" as const };
@@ -63,7 +73,7 @@ describe("writeAuditEvent: the v1 envelope (T2, R1)", () => {
       after: { status: "VOID" },
       refs: [],
     });
-    expect(create.mock.calls[0][0].data).toMatchObject({
+    expect(written(create)).toMatchObject({
       action: "VOIDED",
       entityType: "CreditNote",
       entityId: "cn-1",
@@ -76,7 +86,7 @@ describe("writeAuditEvent: the v1 envelope (T2, R1)", () => {
       support.tx,
       voidEvent({ actor: { userId: "u-1", impersonatedBy: "sa-9", via: "STAFF" } }),
     );
-    expect(support.create.mock.calls[0][0].data).toMatchObject({
+    expect(written(support.create)).toMatchObject({
       userId: "u-1",
       impersonatedBy: "sa-9",
     });
@@ -86,7 +96,7 @@ describe("writeAuditEvent: the v1 envelope (T2, R1)", () => {
       system.tx,
       voidEvent({ actor: { userId: null, impersonatedBy: null, via: "SYSTEM" } }),
     );
-    expect(system.create.mock.calls[0][0].data).toMatchObject({
+    expect(written(system.create)).toMatchObject({
       userId: null,
       impersonatedBy: null,
       meta: expect.objectContaining({ via: "SYSTEM" }),
@@ -96,25 +106,25 @@ describe("writeAuditEvent: the v1 envelope (T2, R1)", () => {
   it("trims the reason, stores a blank one as null, and caps it at AUDIT_REASON_MAX", async () => {
     const trimmed = fakeTx();
     await writeAuditEvent(trimmed.tx, voidEvent({ reason: "  Duplicate  " }));
-    expect(trimmed.create.mock.calls[0][0].data.meta.reason).toBe("Duplicate");
+    expect(written(trimmed.create).meta.reason).toBe("Duplicate");
 
     const blank = fakeTx();
     await writeAuditEvent(blank.tx, voidEvent({ reason: "   " }));
-    expect(blank.create.mock.calls[0][0].data.meta.reason).toBeNull();
+    expect(written(blank.create).meta.reason).toBeNull();
 
     const none = fakeTx();
     await writeAuditEvent(none.tx, voidEvent());
-    expect(none.create.mock.calls[0][0].data.meta.reason).toBeNull();
+    expect(written(none.create).meta.reason).toBeNull();
 
     const long = fakeTx();
     await writeAuditEvent(long.tx, voidEvent({ reason: "x".repeat(AUDIT_REASON_MAX + 40) }));
-    expect(long.create.mock.calls[0][0].data.meta.reason).toHaveLength(AUDIT_REASON_MAX);
+    expect(written(long.create).meta.reason).toHaveLength(AUDIT_REASON_MAX);
   });
 
   it("carries `extra` only when the writer passes it (an adopted row keeps its old keys there)", async () => {
     const without = fakeTx();
     await writeAuditEvent(without.tx, voidEvent());
-    expect(without.create.mock.calls[0][0].data.meta).not.toHaveProperty("extra");
+    expect(written(without.create).meta).not.toHaveProperty("extra");
 
     const withExtra = fakeTx();
     await writeAuditEvent(withExtra.tx, {
@@ -128,7 +138,7 @@ describe("writeAuditEvent: the v1 envelope (T2, R1)", () => {
       refs: [],
       extra: { amount: 300, preTax: 300, reason: "Closed business" },
     });
-    expect(withExtra.create.mock.calls[0][0].data.meta).toMatchObject({
+    expect(written(withExtra.create).meta).toMatchObject({
       v: 1,
       reason: "Closed business",
       extra: { amount: 300, preTax: 300, reason: "Closed business" },
