@@ -107,3 +107,76 @@ export interface SendAccountStatementEmailResult {
   warning?: string;
   fromAddress?: string;
 }
+
+// ─── W-1475 (row 09): statement options, groupings and sections ─────────────────────────────────────────────────────
+//
+// One options object drives the statement view, its PDF and its email (web, mobile, buyer twins). Days are the
+// tenant's calendar days, "YYYY-MM-DD"; the server turns them into instants once (`resolveStatementWindow`) and
+// refuses a day after the tenant's today, `from` after `to`, a period over 13 months (`STATEMENT_RANGE_MAX_MONTHS`
+// in `@routeflow/pricing`), and options of the other kind, each a 400 with a code from `API_ERROR_CODES`
+// (`STATEMENT_DATE_AFTER_TODAY`, `STATEMENT_RANGE_INVERTED`, `STATEMENT_RANGE_TOO_LONG`, `STATEMENT_OPTION_MISMATCH`).
+// The value lists below are pinned equal to pricing's `STATEMENT_KINDS`, `STATEMENT_GROUPINGS` and
+// `STATEMENT_SECTION_KEYS` by `packages/pricing/src/statement.spec.ts`.
+
+/**
+ * - `OPEN`: what the customer owes as of a day (default today); outstanding invoices only.
+ * - `ACTIVITY`: a period `from`-`to` (default this month): opening balance, the period's invoices, payments, credits
+ *   and named adjustments, closing balance.
+ */
+export const STATEMENT_KIND_VALUES = ["OPEN", "ACTIVITY"] as const;
+export type StatementKind = (typeof STATEMENT_KIND_VALUES)[number];
+
+/**
+ * How a business groups the invoices on its statements (owner 11-29), policy `invoicing.statementGrouping`:
+ * - `status`: Unpaid, Partly paid, Paid (an activity statement adds "Open from before" the period);
+ * - `aging`: the aging buckets by days late, "Not sent yet" for delivered drafts (never a bucket), and Paid.
+ */
+export const STATEMENT_GROUPING_VALUES = ["status", "aging"] as const;
+export type StatementGrouping = (typeof STATEMENT_GROUPING_VALUES)[number];
+
+/**
+ * Every section key, in print order within a grouping: status `unpaid`, `partly_paid`, `paid`, `open_before`; aging
+ * `current`, `b1`..`b4` (`AGING_BUCKET_VALUES`), `not_sent`, `paid`. An empty section is never sent.
+ */
+export const STATEMENT_SECTION_KEY_VALUES = [
+  "unpaid",
+  "partly_paid",
+  "paid",
+  "open_before",
+  "current",
+  "b1",
+  "b2",
+  "b3",
+  "b4",
+  "not_sent",
+] as const;
+export type StatementSectionKey = (typeof STATEMENT_SECTION_KEY_VALUES)[number];
+
+/** The statement request's options (query string on the GETs, body fields on the email POST). All optional. */
+export interface StatementOptions {
+  /** default `OPEN` */
+  kind?: StatementKind;
+  /** `OPEN` only: the day the figures are read at, at its end (default the tenant's today) */
+  asOf?: string;
+  /** `ACTIVITY` only: the period's first day (default the first of `to`'s month) */
+  from?: string;
+  /** `ACTIVITY` only: the period's last day, inclusive (default the tenant's today) */
+  to?: string;
+}
+
+/** A section's bold totals, server-summed in cents; clients never add rows up. */
+export interface StatementSectionTotals {
+  /** Σ invoice totals */
+  original: number;
+  /** Σ paid and credited at the statement's moment */
+  paid: number;
+  /** Σ remaining balances (each clamped at 0) */
+  remaining: number;
+}
+
+/** One section of a statement: its rows in the server's order, and their totals. */
+export interface StatementSectionDto<Row> {
+  key: StatementSectionKey;
+  rows: Row[];
+  totals: StatementSectionTotals;
+}

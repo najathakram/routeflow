@@ -86,3 +86,4 @@ export * from "./subscription-term";
 export * from "./line-margin";
 export * from "./invoice-line-groups";
 export * from "./receivables";
+export * from "./statement";
