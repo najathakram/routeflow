@@ -4,8 +4,10 @@
  * refund with no tender stores null and the day's `tenderKnown` stays false. Store credit has no tender (the server 400s one).
  * Pure so the request shape and the choice are pinned without a navigator.
  */
+import { formatReceiptMoney, roundMoney } from "@routeflow/pricing";
 import type { InlineRefundTender } from "@routeflow/types";
-import type { RefundMethod, RefundReturnDto } from "./api/returns";
+import { refundCreditAppliedLine } from "@routeflow/types/refund-credit-copy";
+import type { RefundMethod, RefundReturnDto, RefundReturnResult } from "./api/returns";
 
 export const STANDARD_REFUND_TENDERS: ReadonlyArray<{ value: InlineRefundTender; label: string }> =
   [
@@ -42,4 +44,21 @@ export function refundTenderChoiceActions(
     { label: "Not recorded", style: "default" as const, onPress: () => pick(undefined) },
     { label: "Cancel", style: "cancel" as const },
   ];
+}
+
+/**
+ * SA-1553 r1 (row 28, mobile mirrors web refundSuccessToast): the toast after a STANDARD refund. When the store credit was applied
+ * to the return's own invoice it says where (SA-C's words, one copy in @routeflow/types); otherwise today's text.
+ */
+export function standardRefundSuccessMessage(
+  method: RefundMethod,
+  res?: Pick<RefundReturnResult, "refundAmount" | "creditApplied"> | null,
+): string {
+  if (method !== "CREDIT_NOTE") return "Refund recorded";
+  const line = refundCreditAppliedLine(
+    res?.creditApplied,
+    roundMoney(Number(res?.refundAmount ?? 0) - Number(res?.creditApplied?.applied ?? 0)),
+    formatReceiptMoney,
+  );
+  return line ? `Credit issued. ${line}` : "Store credit issued";
 }

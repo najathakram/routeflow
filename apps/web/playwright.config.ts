@@ -1,7 +1,9 @@
 import { defineConfig, devices } from "@playwright/test";
 import path from "path";
+import { e2eRunOptions } from "./lib/e2e-run-options";
 import { requireBaseUrl } from "./lib/e2e-setup-guard";
 import { isLocalOnlyLane } from "./lib/local-fulfilment-guard";
+import { selectSuite, suiteFromEnv } from "./lib/e2e-suites";
 
 /**
  * Playwright configuration for full Chrome UI coverage against Railway.
@@ -30,16 +32,26 @@ import { isLocalOnlyLane } from "./lib/local-fulfilment-guard";
 // lib/e2e-setup-guard.ts (the setup project additionally vets locality + tenant).
 const BASE_URL = requireBaseUrl();
 
+// Workers, retries, trace and the @quarantine skip (LT-5): defaults unchanged; see lib/e2e-run-options.ts.
+const RUN = e2eRunOptions(process.env);
+
 // Path to the pre-authenticated storage state files created by the setup project
 const AUTH_DIR = path.join(__dirname, "e2e/setup/.auth");
 
-export default defineConfig({
+// P6: E2E_SUITE picks the app or the marketing projects (lib/e2e-suites.ts); unset runs every
+// project. The marketing suite is signed out, so it skips the global setup (operator sign-in, seed).
+const SUITE = suiteFromEnv(process.env);
+
+const config = defineConfig({
   testDir: "./e2e",
-  globalSetup: "./e2e/setup/global.setup.ts",
+  globalSetup: SUITE === "marketing" ? undefined : "./e2e/setup/global.setup.ts",
   fullyParallel: false, // sequential within a spec; specs run in parallel
   forbidOnly: !!process.env.CI,
-  retries: 2, // Railway can have cold-start latency; always retry twice
-  workers: process.env.CI ? 1 : 2,
+  retries: RUN.retries, // default 2: Railway can have cold-start latency
+  workers: RUN.workers, // default 1 on CI, 2 locally
+  // The gate skips @quarantine titles (each listed in e2e/quarantine.json with a 14-day expiry);
+  // E2E_INCLUDE_QUARANTINE=1 runs them (nightly).
+  grepInvert: RUN.grepInvert,
 
   timeout: 60_000, // 60 s per test (Railway cold-start latency)
   expect: { timeout: 15_000 }, // 15 s per assertion
@@ -59,7 +71,7 @@ export default defineConfig({
     headless: !process.env.PLAYWRIGHT_HEADED,
     screenshot: "only-on-failure",
     video: "retain-on-failure",
-    trace: "retain-on-failure",
+    trace: RUN.trace,
     actionTimeout: 20_000,
     navigationTimeout: 30_000,
   },
@@ -1315,3 +1327,8 @@ export default defineConfig({
       : []),
   ],
 });
+
+// P6: the after-deploy run (E2E_SUITE=app) leaves the marketing projects to the nightly workflow.
+config.projects = selectSuite(config.projects ?? [], SUITE);
+
+export default config;

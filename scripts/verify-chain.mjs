@@ -143,6 +143,20 @@ export function chainProblem(steps, required = REQUIRED_IDS) {
 const fsForImports = {
   read: (rel) => readFileSync(join(ROOT, rel), "utf8"),
   exists: (rel) => existsSync(join(ROOT, rel)),
+  isFile: (rel) => {
+    try {
+      return lstatSync(join(ROOT, rel)).isFile();
+    } catch {
+      return false;
+    }
+  },
+  isDir: (rel) => {
+    try {
+      return lstatSync(join(ROOT, rel)).isDirectory();
+    } catch {
+      return false;
+    }
+  },
 };
 
 function main() {
@@ -190,7 +204,7 @@ function main() {
       console.log(
         `verify-chain: verify seat ${seat.index + 1} of ${seat.cap} (${seat.capSource})${seat.reentrant ? ", already held by this verify" : ""}`,
       );
-      process.env[SEAT_HELD_ENV] = `${seat.index + 1}:${process.ppid}`;
+      process.env[SEAT_HELD_ENV] = seat.marker; // "<seat>:<pid>:<token>": counts only while that seat is held
     }
   }
   const selection = selectSteps(steps, { files, env: process.env });
