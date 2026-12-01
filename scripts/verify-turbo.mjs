@@ -33,6 +33,9 @@ import {
   decideScope,
   fastStampLine,
   isFastMode,
+  isStaticMode,
+  STATIC_NOT_PROOF_LINE,
+  STATIC_VERIFY_BANNER,
   loadScriptSpecs,
   loadWorkspaces,
   mergeBaseSha,
@@ -587,15 +590,25 @@ export async function executePlan(calls, runCall, ran = [], failFast = false) {
  * tests outside any slot, where the slot log can't see the load. A fast run enforces no reports,
  * a failed plan has already lost, and CI holds no slot, so its end-of-chain check does this.
  */
-export function settlesReports({ fast, status, env }) {
-  return status === 0 && !fast && !env.CI;
+export function settlesReports({ fast, staticRun = false, status, env }) {
+  return status === 0 && !fast && !staticRun && !env.CI;
 }
 
-/** The last line of a fast run is the not-proof stamp; any other run prints nothing new. */
-export function finishRun({ fast, status, log = console.log }) {
-  const stamp = fastStampLine(fast);
+/** The last line of a fast or static run is its not-proof stamp; any other run prints nothing new. */
+export function finishRun({ fast, staticRun = false, status, log = console.log }) {
+  const stamp = fastStampLine(fast) ?? (staticRun ? STATIC_NOT_PROOF_LINE : null);
   if (stamp) log(stamp);
   return status;
+}
+
+/**
+ * The lane a run plans (pure). CI's chain lane sets RF_VERIFY_LANE=static itself (laneRefusal keeps that CI-only).
+ * B1 STATIC VERIFY: the hook's RF_VERIFY_MODE=static on a feature branch plans the same tsc/eslint-only calls
+ * locally. Anything else ("" = planAll) is unchanged.
+ */
+export function localLane(env, branch) {
+  if (env.RF_VERIFY_LANE) return env.RF_VERIFY_LANE;
+  return isStaticMode(env) && wantsFastVerify({ env, branch }) ? "static" : "";
 }
 
 export async function main() {
@@ -663,6 +676,10 @@ export async function main() {
     mergeBase: mergeBaseSha(ROOT),
   });
   if (runMode.message) console.log(runMode.message);
+  // STATIC VERIFY (B1): types + lint only, Jest in CI. Never under CI / FULL_VERIFY=1 / master (localLane).
+  const lane = localLane(process.env, currentBranch(ROOT));
+  const staticRun = lane === "static" && !process.env.CI;
+  if (staticRun) console.log(STATIC_VERIFY_BANNER);
   let excluded;
   try {
     excluded = parseVerifyExclude(
@@ -721,7 +738,7 @@ export async function main() {
     scope,
     excluded,
     splitJest: Boolean(JEST_MAX_WORKERS) || failFast,
-    lane: process.env.RF_VERIFY_LANE || "",
+    lane,
     fast: runMode.fast,
     pins,
     fsRead,
@@ -777,7 +794,8 @@ export async function main() {
       console.log(failFastReport(ROOT, since, plan.calls, ran).join("\n"));
       for (const line of notRunLines(plan.calls, ran)) console.log(line);
     }
-    if (!settlesReports({ fast: runMode.fast, status: planned, env: process.env })) return planned;
+    if (!settlesReports({ fast: runMode.fast, staticRun, status: planned, env: process.env }))
+      return planned;
     const settled = await spawnAsync(
       process.execPath,
       [join(ROOT, "scripts", "campaign-check.mjs"), "--reports-only"],
@@ -801,7 +819,7 @@ export async function main() {
       (slotGot ? ` (heavy-slot wait ${s(slotGot - slotAsked)}, held ${s(end - slotGot)})` : ""),
   );
   // Last line of a fast run: a related-tests-only pass is not a merge-ready claim.
-  process.exit(finishRun({ fast: runMode.fast, status }));
+  process.exit(finishRun({ fast: runMode.fast, staticRun, status }));
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
