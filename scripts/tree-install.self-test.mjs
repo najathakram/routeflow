@@ -11,6 +11,8 @@ import os from "node:os";
 import path from "node:path";
 import {
   FORMAT,
+  FULL_INSTALL_GB,
+  MIN_FREE_GB,
   MANIFEST,
   PLAN_FILE,
   Refusal,
@@ -175,9 +177,14 @@ const storeDir = path.join(storeBase, `v${FORMAT}`, sha);
 
 // floors
 check(
-  "store build under 20 GB is refused before queueing",
+  "floors: 20 GB to link, 25 GB for a full install (floor + its ~2 GB write)",
+  [MIN_FREE_GB, FULL_INSTALL_GB],
+  [20, 25],
+);
+check(
+  "store build under 25 GB is refused before queueing",
   await outcome(() =>
-    buildStore(treeA, path.join(storeBase, "v2"), sha, deps([], { freeGb: () => 19.9 })),
+    buildStore(treeA, path.join(storeBase, "v2"), sha, deps([], { freeGb: () => 24.9 })),
   ),
   "refused",
 );
@@ -186,12 +193,12 @@ const stepCalls = [];
 const stepRun = (c, args) => (stepCalls.push(`${c} ${args.join(" ")}`), 0);
 check(
   "slot step under the floor at grant: 2, npm not run",
-  [storeStep(tmp, { run: stepRun, freeGb: () => 12, log: () => {} }), stepCalls.length],
+  [storeStep(tmp, { run: stepRun, freeGb: () => 24.9, log: () => {} }), stepCalls.length],
   [2, 0],
 );
 check(
   "slot step runs npm ci --ignore-scripts",
-  [storeStep(tmp, { run: stepRun, freeGb: () => 25, log: () => {} }), stepCalls],
+  [storeStep(tmp, { run: stepRun, freeGb: () => 25.1, log: () => {} }), stepCalls],
   [0, ["npm ci --ignore-scripts --no-audit --no-fund"]],
 );
 
@@ -359,11 +366,29 @@ check(
 );
 const treeE = mkTree("treeE");
 check(
-  "kill switch under the floor is refused",
+  "kill switch under 25 GB is refused",
   await outcome(() =>
-    main(["--tree", treeE], deps([], { env: { ...env, RF_TREE_INSTALL: "off" }, freeGb: () => 5 })),
+    main(
+      ["--tree", treeE],
+      deps([], { env: { ...env, RF_TREE_INSTALL: "off" }, freeGb: () => 22 }),
+    ),
   ),
   "refused",
+);
+const callsE = [];
+check(
+  "linking from a sealed store under 20 GB is refused, nothing written",
+  [
+    await outcome(() => main(["--tree", treeE], deps(callsE, { freeGb: () => 19.9 }))),
+    callsE.length,
+    fs.existsSync(path.join(treeE, "node_modules")),
+  ],
+  ["refused", 0, false],
+);
+check(
+  "linking needs only the 20 GB floor",
+  await main(["--tree", treeE], deps([], { freeGb: () => 20.5 })),
+  0,
 );
 check(
   "an existing node_modules is refused",

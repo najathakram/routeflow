@@ -2,7 +2,7 @@
 // Install a NEW worktree's node_modules in ~1.5 min from a shared read-only store (infra review A1, part A).
 //   node scripts/tree-install.mjs [--tree <dir>]      kill switch: RF_TREE_INSTALL=off (plain npm ci instead)
 // Store <RF_INSTALL_STORE or ~/.routeflow/install-store>/v2/<sha256 of package-lock.json>: one `npm ci --ignore-scripts`
-// per lockfile under the heavy slot, 20 GB free-disk floor checked when queueing AND at slot grant. Sealed only if every
+// per lockfile under the heavy slot, needing 25 GB free (20 GB floor + its ~2 GB write) when queueing AND at slot grant. Sealed only if every
 // lockfile package is at its locked version (`npm ls` reports ~1,800 "extraneous" on a clean install, so it cannot gate),
 // with each file's size and one content sha256 recorded, every file made read-only (an in-place write fails loudly).
 // Tree: its OWN node_modules directories with HARDLINKED files. Per tree: every directory, the @routeflow/* workspace
@@ -18,7 +18,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const MIN_FREE_GB = 20;
+export const MIN_FREE_GB = 20; // the house floor: linking a tree (~0.1 GB) needs this much
+export const FULL_INSTALL_GB = MIN_FREE_GB + 5; // a store build or plain npm ci writes ~2 GB more
 export const FORMAT = 2;
 export const MANIFEST = ".tree-install-store.json";
 export const PLAN_FILE = ".tree-install-plan.json";
@@ -151,8 +152,10 @@ export function runCmd(cmd, args, { cwd, env = process.env } = {}) {
 /** Inside the heavy slot: re-check the floor at grant time, then `npm ci --ignore-scripts` in `dir`. 2 = refused. */
 export function storeStep(dir, { run = runCmd, freeGb = freeGbOf, log = console.log } = {}) {
   const free = freeGb(dir);
-  if (!(free >= MIN_FREE_GB)) {
-    log(`tree-install: refused at slot grant: ${free.toFixed(1)} GB free, floor ${MIN_FREE_GB} GB`);
+  if (!(free >= FULL_INSTALL_GB)) {
+    log(
+      `tree-install: refused at slot grant: ${free.toFixed(1)} GB free, needs ${FULL_INSTALL_GB} GB`,
+    );
     return 2;
   }
   return run("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], { cwd: dir });
@@ -166,10 +169,10 @@ function underSlot(tree, label, dir, run) {
   });
 }
 
-function floorOrRefuse(where, freeGb, what) {
+function floorOrRefuse(where, freeGb, what, need = FULL_INSTALL_GB) {
   const free = freeGb(nearestExisting(where));
-  if (!(free >= MIN_FREE_GB))
-    throw new Refusal(`${what} refused: ${free.toFixed(1)} GB free, floor ${MIN_FREE_GB} GB`);
+  if (!(free >= need))
+    throw new Refusal(`${what} refused: ${free.toFixed(1)} GB free, needs ${need} GB`);
 }
 
 /** Build, check and seal the store for `tree`'s lockfile (temp folder, then rename). Returns the manifest. */
@@ -312,6 +315,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   const deep = env.RF_TREE_INSTALL_DEEP === "1";
   const bad = plan ? checkStore(storeDir, manifest, plan, sha, { deep }) : ["no plan file"];
   if (bad.length) return fallback(`store check failed: ${bad.slice(0, 3).join("; ")}`);
+  floorOrRefuse(tree, freeGb, "tree link", MIN_FREE_GB);
   const t1 = now();
   await materialize(storeDir, tree, plan, { builtIn: manifest.builtIn });
   const marker = { lockSha: sha, store: storeDir };
