@@ -41,6 +41,9 @@ on:
       - "apps/api/scripts/lib/**"
       - "apps/api/jest.db.config.js"
       - "apps/api/package.json"
+      # A dependency-only bump (the lockfile alone) can change what these specs prove; pinned by
+      # scripts/ci-lanes.self-test.mjs ND3i (lockfilePathProblems).
+      - "package-lock.json"
       - "apps/api/src/**/*.db.spec.ts"
       - "apps/api/src/common/testing/**"
       # B100/F16b (2026-09-08): invoice/estimate number reservation now runs in

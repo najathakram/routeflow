@@ -15,7 +15,7 @@ import { randomUUID } from "crypto";
 import { CronExpression } from "@nestjs/schedule";
 import { LeaderCron } from "../common/cron-lock";
 import { withAdvisoryLock, LockTimeoutError, LockUnavailableError } from "../common/db-locks";
-import { Prisma, TenantPlan } from "@prisma/client";
+import { BillingCycle, Prisma, TenantPlan } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   cancelOpenLink,
@@ -2190,6 +2190,10 @@ export class BillingService {
       session.metadata?.interval === "year" || session.metadata?.interval === "month"
         ? session.metadata.interval
         : undefined;
+    // B1400 (SA-1304 v3 Y1): the cycle rides the interval, under the same conditional (no interval, no cycle write), so
+    // a yearly checkout never leaves cycle MONTHLY beside interval year. The values are the shared BillingCycle set.
+    const cycle: BillingCycle | undefined =
+      billingInterval === "year" ? "ANNUAL" : billingInterval === "month" ? "MONTHLY" : undefined;
 
     // B445: checkout stamps `metadata.planKey` (createCheckoutSession, :291); `metadata.plan`
     // is the legacy fallback. present-only — never overwrite an existing non-null planKey with
@@ -2580,12 +2584,14 @@ export class BillingService {
         basePriceSnapshot: pick && !planKeyForCheckout ? null : resolvedBasePrice,
         ...(period ?? {}),
         billingInterval,
+        ...(cycle ? { cycle } : {}), // B1400
       },
       update: {
         stripeSubId: subscriptionId,
         stripeCustomerId: session.customer as string,
         ...(period ?? {}),
         ...(billingInterval ? { billingInterval } : {}),
+        ...(cycle ? { cycle } : {}), // B1400
         // SA-733 D7 / b2b review: a CATCH-UP checkout turns manual invoicing off HERE, in the apply transaction and
         // BEFORE the trailing coupon sync (coupon-state forces couponFull=false on an externalPayment row). Nothing
         // else on this base clears externalPayment on a card checkout.

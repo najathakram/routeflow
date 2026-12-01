@@ -13,7 +13,10 @@ function harness(payment: Record<string, unknown> | null, invoicePayments: unkno
       update: jest.fn().mockResolvedValue({}),
       count: jest.fn().mockResolvedValue(0),
     },
-    advancePayment: { update: jest.fn().mockResolvedValue({}) },
+    advancePayment: {
+      update: jest.fn().mockResolvedValue({}),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }), // W-1556: the conditional credit matched
+    },
     invoice: {
       findUnique: jest.fn().mockResolvedValue({
         id: "inv-1",
@@ -82,8 +85,12 @@ describe("voidPaymentInTx", () => {
       advancePaymentId: "adv-1",
     });
     await voidPaymentInTx(h.deps, h.tx, h.after, "inv-1", "p-2", null);
-    expect(h.tx.advancePayment.update).toHaveBeenCalledWith({
-      where: { id: "adv-1" },
+    // W-1556: the one conditional write, never onto a reversed advance.
+    expect(h.tx.advancePayment.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: "adv-1",
+        OR: [{ reference: null }, { NOT: { reference: { endsWith: ":REVERSED" } } }],
+      },
       data: { balance: { increment: 30 } },
     });
   });
