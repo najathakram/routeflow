@@ -93,6 +93,8 @@ import {
   processUseRefusal,
   EXECUTE_DEPS,
 } from "./janitor.mjs";
+// A namespace import too: a not-yet-exported name then fails its own case, not the whole file.
+import * as J from "./janitor.mjs";
 
 // Run inside a git hook, GIT_DIR / GIT_INDEX_FILE / GIT_WORK_TREE would point every `git -C <tmp>`
 // below at the REAL repo. Scrub them before any git call (the janitor inherits this env).
@@ -4040,6 +4042,208 @@ t("paths: a listed orphan dir or stray file is reported, never removed", () => {
     );
     assert.match(planModulesOnlyTree("C:/wt/held", "C:/wt/main", ops, true).refused, /locked/);
   });
+}
+
+// Pass speed (2026-12-01): a pass took ~2 h because every detached tree ran about 6,000 uncached
+// `git merge-base` calls. These count the real git processes through GIT_TRACE2_EVENT, no mocks.
+{
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "janitor-speed-")));
+  const main = join(root, "main");
+  const wtRoot = join(root, "wt");
+  const git = (cwd, ...args) =>
+    execFileSync("git", ["-C", cwd, ...args], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      env: fixtureGitEnv(),
+    }).trim();
+  const id = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+  const old = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000);
+  const idle = (wt) => {
+    const gd = git(wt, "rev-parse", "--absolute-git-dir");
+    utimesSync(join(gd, "logs", "HEAD"), old, old);
+  };
+  const commit = (cwd, parent, msg) =>
+    git(cwd, ...id, "commit-tree", `${parent}^{tree}`, "-p", parent, "-m", msg);
+  let traceNo = 0;
+  /** Run `fn` and return the argv of every git process it started, plus its result. */
+  const traced = (fn) => {
+    const file = join(root, `trace-${traceNo++}.jsonl`);
+    process.env.GIT_TRACE2_EVENT = file;
+    let result;
+    try {
+      result = fn();
+    } finally {
+      delete process.env.GIT_TRACE2_EVENT;
+    }
+    const argvs = !existsSync(file)
+      ? []
+      : readFileSync(file, "utf8")
+          .split("\n")
+          .filter(Boolean)
+          .map((l) => JSON.parse(l))
+          .filter((e) => e.event === "start")
+          .map((e) => e.argv);
+    return { result, argvs };
+  };
+  const mergeBases = (argvs) => argvs.filter((a) => a.includes("--is-ancestor")).length;
+  try {
+    execFileSync("git", ["init", "-q", "-b", "master", main], { env: fixtureGitEnv() });
+    writeFileSync(join(main, ".gitignore"), "node_modules/\n");
+    git(main, "add", ".gitignore");
+    git(main, ...id, "commit", "-q", "-m", "base");
+    const base = git(main, "rev-parse", "HEAD");
+    git(main, ...id, "commit", "-q", "--allow-empty", "-m", "second");
+    const second = git(main, "rev-parse", "HEAD");
+    git(main, "update-ref", "refs/remotes/origin/master", second);
+    const side = commit(main, base, "side work"); // not on master
+    const sideTop = commit(main, side, "side work 2"); // descends from side
+
+    t("memo: the same two shas ask git once, for a yes and for a no", () => {
+      for (const [a, d, want] of [
+        [base, second, true],
+        [side, second, false],
+      ]) {
+        const first = traced(() => J.isAncestorOrSelf(main, a, d));
+        const again = traced(() => J.isAncestorOrSelf(main, a, d));
+        assert.equal(first.result, want);
+        assert.equal(again.result, want);
+        assert.equal(mergeBases(first.argvs), 1);
+        assert.equal(again.argvs.length, 0, "the second ask must not start git");
+      }
+    });
+    t("memo: a ref name is never cached, so a moved ref is read again", () => {
+      git(main, "update-ref", "refs/heads/moving", base);
+      assert.equal(J.isAncestorOrSelf(main, second, "refs/heads/moving"), false);
+      git(main, "update-ref", "refs/heads/moving", second);
+      assert.equal(J.isAncestorOrSelf(main, second, "refs/heads/moving"), true);
+    });
+    t("memo: a failed ask (object missing) is not cached as a no", () => {
+      const other = join(root, "other");
+      execFileSync("git", ["clone", "-q", main, other], { env: fixtureGitEnv() });
+      const later = commit(other, second, "made elsewhere");
+      git(other, "update-ref", "refs/heads/later", later);
+      assert.equal(J.isAncestorOrSelf(main, second, later), false);
+      git(main, "fetch", "-q", other, "later");
+      assert.equal(J.isAncestorOrSelf(main, second, later), true);
+    });
+
+    // 40 merged PRs whose heads do not contain the tip: the old code asked git twice for each.
+    const noise = Array.from({ length: 40 }, (_, i) => ({
+      number: 100 + i,
+      headRefOid: commit(main, base, `noise ${i}`),
+      mergeCommit: { oid: second },
+    }));
+    noise.push({ number: 999, headRefOid: "0".repeat(40), mergeCommit: { oid: second } });
+    t("PR cover: a bounded number of git processes, whatever the number of PRs", () => {
+      const miss = traced(() => mergedPrCoversTip(main, side, noise));
+      assert.equal(miss.result, false);
+      assert.ok(
+        miss.argvs.length <= 4,
+        `${miss.argvs.length} git processes for ${noise.length} PRs`,
+      );
+      const covering = { number: 1, headRefOid: sideTop, mergeCommit: { oid: second } };
+      const hit = traced(() => mergedPrCoversTip(main, side, [...noise, covering]));
+      assert.equal(hit.result, true);
+      assert.ok(hit.argvs.length <= 5, `${hit.argvs.length} git processes with a covering PR`);
+    });
+    t("PR cover: same answers as before (head itself, behind, ahead, unmerged, missing)", () => {
+      const pr = (headRefOid, oid = second) => [{ headRefOid, mergeCommit: { oid } }];
+      assert.equal(mergedPrCoversTip(main, sideTop, pr(sideTop)), true);
+      assert.equal(mergedPrCoversTip(main, side, pr(sideTop)), true);
+      assert.equal(mergedPrCoversTip(main, sideTop, pr(side)), false, "tip ahead of the PR head");
+      assert.equal(mergedPrCoversTip(main, side, pr(sideTop, sideTop)), false, "not on master");
+      assert.equal(mergedPrCoversTip(main, side, pr("0".repeat(40))), false);
+      assert.equal(mergedPrCoversTip(main, "1".repeat(40), pr(sideTop)), false, "missing tip");
+      assert.equal(mergedPrCoversTip(main, side, pr(sideTop), "refs/heads/nope"), false);
+    });
+
+    // Owner rule 2026-12-01: cleanup removes only work that is already on origin/master.
+    t("PR heads: merged PRs of every base, past 3,000; a failed answer proves nothing", () => {
+      let asked = [];
+      const prs = J.ghMergedPrs(main, (cmd, args) => {
+        asked = [cmd, ...args];
+        return "[]";
+      });
+      assert.deepEqual(prs, []);
+      assert.deepEqual(asked.slice(0, 3), ["gh", "pr", "list"]);
+      assert.equal(asked[asked.indexOf("--state") + 1], "merged");
+      assert.ok(!asked.includes("--base"), "a base filter hides merged PRs that did reach master");
+      assert.ok(Number(asked[asked.indexOf("--limit") + 1]) >= 10000);
+      assert.equal(
+        J.ghMergedPrs(main, () => null),
+        null,
+      );
+      assert.equal(
+        J.ghMergedPrs(main, () => "not json"),
+        null,
+      );
+    });
+    t("PR heads: on GitHub is not enough; the PR's merge commit must be on master", () => {
+      const atHead = join(wtRoot, "at-pr-head");
+      git(main, "worktree", "add", "-q", "--detach", atHead, sideTop);
+      idle(atHead);
+      const removal = (prs) =>
+        buildPlan(main, main, wtRoot, { paths: [atHead], prs }).actions.some(
+          (a) => a.kind === "worktree",
+        );
+      try {
+        const pr = (mergeCommit) => [{ number: 5, headRefOid: sideTop, mergeCommit }];
+        assert.equal(removal(pr({ oid: second })), true, "merged and landed on master");
+        assert.equal(removal(pr({ oid: sideTop })), false, "merged into a base that never landed");
+        assert.equal(removal(pr(null)), false, "closed without merging");
+      } finally {
+        git(main, "worktree", "remove", "--force", atHead);
+      }
+    });
+
+    const listed = join(wtRoot, "listed");
+    git(main, "worktree", "add", "-q", "--detach", listed, base);
+    mkdirSync(join(listed, "node_modules", "p"), { recursive: true });
+    idle(listed);
+    const bystander = join(wtRoot, "bystander");
+    git(main, "worktree", "add", "-q", "-b", "feat/bystander", bystander, base);
+    idle(bystander);
+    const touches = (argvs, wt) => argvs.filter((a) => a.some((x) => samePath(x, wt, true))).length;
+    const planFor = (paths, extra = {}) =>
+      buildPlan(main, main, wtRoot, { paths, prs: [], ...extra });
+
+    t("paths: only the listed trees are evaluated; the rest are counted, not read", () => {
+      const { result, argvs } = traced(() => planFor([listed]));
+      assert.ok(
+        result.actions.some((a) => a.kind === "worktree" && samePath(a.target, listed, true)),
+      );
+      assert.equal(touches(argvs, bystander), 0, "git ran against an unlisted tree");
+      assert.ok(result.actions.every((a) => samePath(a.worktreePath ?? a.target, listed, true)));
+      assert.ok(!result.skipped.some((s) => s.worktree === "bystander"));
+      assert.ok(
+        result.skipped.some((s) => /2 tree\(s\) not in --paths: not evaluated/.test(s.reason)),
+      );
+    });
+    t("paths: --report-unlisted evaluates the other trees again", () => {
+      const { result, argvs } = traced(() => planFor([listed], { reportUnlisted: true }));
+      assert.ok(touches(argvs, bystander) > 0);
+      assert.ok(result.skipped.some((s) => s.worktree === "bystander"));
+    });
+    t("paths: without --paths every tree is still evaluated", () => {
+      const { argvs } = traced(() => buildPlan(main, main, wtRoot, { prs: [] }));
+      assert.ok(touches(argvs, bystander) > 0);
+    });
+    t("paths: a link FROM an unlisted tree still protects the listed tree", () => {
+      mkdirSync(join(bystander, "node_modules"), { recursive: true });
+      const link = join(bystander, "node_modules", "borrowed");
+      symlinkSync(join(listed, "node_modules", "p"), link, "junction");
+      try {
+        const r = planFor([listed]);
+        assert.ok(!r.actions.some((a) => a.kind === "worktree"));
+        assert.ok(r.skipped.some((s) => /link into it/.test(s.reason)));
+      } finally {
+        if (process.platform === "win32") rmdirSync(link);
+        else unlinkSync(link);
+      }
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 }
 
 console.log(`\njanitor self-test: ${pass} passed, ${failures.length} failed`);

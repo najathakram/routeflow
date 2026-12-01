@@ -58,7 +58,9 @@
 //   node scripts/janitor.mjs --worktrees-only [--apply]   steps 1-3 only: never docker, npm cache,
 //                                               proofs or Jest; no free-space target unless given
 //   node scripts/janitor.mjs --paths <file> [--apply]     act ONLY on the listed trees (implies
-//                                               --worktrees-only); every other tree is report-only.
+//                                               --worktrees-only). Only they are evaluated; other
+//                                               trees are just counted (--report-unlisted reports
+//                                               them). Every tree is still scanned for links in.
 //                                               A listed DETACHED tree may go on the detached-HEAD
 //                                               proof; a listed tree with a missing/damaged index
 //                                               or a stale index.lock may go when its HEAD is on
@@ -822,17 +824,49 @@ export function mainlineCommits(repoRoot, masterRef = "origin/master") {
   return mainlineCache.get(key);
 }
 
+const FULL_SHA = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
+// Whether one commit is behind another never changes, so an answer git actually gave about two full
+// shas is kept for the run. A ref name can move, and a failed ask (missing object, a spawn that died
+// under load) is no answer: neither is ever cached.
+const ancestryCache = new Map();
+
 /** Does `ancestor` exist and lie in `descendant`'s history (or equal it)? Any failure: false. */
-function isAncestorOrSelf(repoRoot, ancestor, descendant) {
+export function isAncestorOrSelf(repoRoot, ancestor, descendant) {
   if (!ancestor || !descendant) return false;
+  const key =
+    FULL_SHA.test(ancestor) && FULL_SHA.test(descendant)
+      ? `${repoRoot}\0${ancestor}\0${descendant}`
+      : null;
+  if (key && ancestryCache.has(key)) return ancestryCache.get(key);
   try {
     execFileSync("git", ["-C", repoRoot, "merge-base", "--is-ancestor", ancestor, descendant], {
       stdio: "ignore",
     });
+    if (key) ancestryCache.set(key, true);
     return true;
-  } catch {
+  } catch (e) {
+    if (key && e.status === 1) ancestryCache.set(key, false); // exit 1 is git's real "no"
     return false; // not an ancestor, or an object missing locally: not proven
   }
+}
+
+const commitOf = (repoRoot, rev) =>
+  trySh("git", ["-C", repoRoot, "rev-parse", "--verify", "--quiet", `${rev}^{commit}`]);
+
+/**
+ * The commits above `tip` on the way to any of `heads`, from ONE rev-list (--ancestry-path): a head
+ * in this set has `tip` in its history. One merge-base per head cost about 3,000 processes per tree.
+ * A head with no local object is left out (--ignore-missing). A missing tip or any failure: null.
+ */
+function commitsAbove(repoRoot, tip, heads) {
+  const bottom = commitOf(repoRoot, tip);
+  if (!bottom) return null;
+  const out = gitRaw(
+    repoRoot,
+    ["rev-list", "--ancestry-path", "--ignore-missing", "--stdin"],
+    Buffer.from(`^${bottom}\n${heads.filter((h) => FULL_SHA.test(h)).join("\n")}\n`),
+  );
+  return out && new Set(out.toString("utf8").split("\n").filter(Boolean));
 }
 
 /**
@@ -847,13 +881,18 @@ function isAncestorOrSelf(repoRoot, ancestor, descendant) {
  */
 export function mergedPrCoversTip(repoRoot, tip, prs, masterRef = "origin/master") {
   if (!tip || !Array.isArray(prs)) return false;
-  return prs.some((p) => {
-    const head = p?.headRefOid;
-    const mergeCommit = p?.mergeCommit?.oid;
-    if (!head || !mergeCommit) return false;
-    if (!isAncestorOrSelf(repoRoot, mergeCommit, masterRef)) return false;
-    return head === tip || isAncestorOrSelf(repoRoot, tip, head);
-  });
+  const merged = prs.filter((p) => p?.headRefOid && p?.mergeCommit?.oid);
+  if (merged.length === 0) return false;
+  // Who holds the tip first (one process for every PR), then "on master?" for those few only.
+  const above = commitsAbove(
+    repoRoot,
+    tip,
+    merged.map((p) => p.headRefOid),
+  );
+  const covering = merged.filter((p) => p.headRefOid === tip || above?.has(p.headRefOid));
+  if (covering.length === 0) return false;
+  const master = commitOf(repoRoot, masterRef); // a sha, so the answers below are cached
+  return covering.some((p) => isAncestorOrSelf(repoRoot, p.mergeCommit.oid, master));
 }
 
 /** B800/#1732: GitHub says a MERGED PR on this branch covers this local tip. Any failure: false. */
@@ -1268,23 +1307,25 @@ function findNodeModulesDirs(worktreePath) {
 // a plain `git worktree remove`; never --force, never a recursive delete).
 // ---------------------------------------------------------------------------
 
-/** Merged-into-master PRs (`number,headRefOid,mergeCommit`) in ONE gh call; null when gh can't answer. */
-function ghMergedPrs(repoRoot) {
-  const out = trySh(
+/**
+ * Every merged PR (`number,headRefOid,mergeCommit`), whatever its base, in ONE gh call; null when gh
+ * can't answer. Being merged proves nothing by itself: mergedPrCoversTip and the tree proof both
+ * require the merge commit on origin/master. A cut-off list only proves fewer trees.
+ */
+export function ghMergedPrs(repoRoot, run = trySh) {
+  const out = run(
     "gh",
     [
       "pr",
       "list",
       "--state",
       "merged",
-      "--base",
-      "master",
       "--limit",
-      "3000",
+      "10000",
       "--json",
       "number,headRefOid,mergeCommit",
     ],
-    { cwd: repoRoot, timeout: 120_000, maxBuffer: 64 * 1024 * 1024 },
+    { cwd: repoRoot, timeout: 300_000, maxBuffer: 64 * 1024 * 1024 },
   );
   try {
     return out ? JSON.parse(out) : null;
@@ -1464,7 +1505,19 @@ export function buildPlan(repoRoot, mainCheckoutPath, worktreesRoot, opts = {}) 
     }
   }
 
-  for (const wt of worktrees) {
+  // --paths acts only on listed trees, so only they are evaluated (each one costs git calls). The
+  // link scan above still covers EVERY tree: a link from an unlisted one must protect a listed one.
+  const listedOnly = !!paths && !opts.reportUnlisted;
+  const candidates = listedOnly ? worktrees.filter((w) => isListed(w.path)) : worktrees;
+  if (listedOnly) {
+    skipped.push({
+      worktree: "(unlisted)",
+      branch: "-",
+      reason: `${worktrees.length - candidates.length} tree(s) not in --paths: not evaluated, nor orphan dirs, proofs or caches (--report-unlisted reports them)`,
+    });
+  }
+
+  for (const wt of candidates) {
     const name = wt.path.split(/[\\/]/).pop();
     const isMainCheckout = resolve(wt.path) === resolve(mainCheckoutPath);
     const plainCandidate = !isMainCheckout && !wt.locked && !isProtectedWorktreeName(name);
@@ -1563,6 +1616,7 @@ export function buildPlan(repoRoot, mainCheckoutPath, worktreesRoot, opts = {}) 
       skipped.push({ worktree: name, branch: wt.branch, reason: verdict.reason });
     }
   }
+  if (listedOnly) return { actions, skipped };
 
   if (existsSync(worktreesRoot)) {
     const listedPaths = worktrees.map((w) => w.path);
@@ -2815,7 +2869,11 @@ function main() {
     );
   }
 
-  let { actions, skipped } = buildPlan(repoRoot, mainCheckoutPath, worktreesRoot, { paths });
+  const reportUnlisted = argv.includes("--report-unlisted");
+  let { actions, skipped } = buildPlan(repoRoot, mainCheckoutPath, worktreesRoot, {
+    paths,
+    reportUnlisted,
+  });
   const allowFile = flagValue(argv, "--allow-list", null);
   if (allowFile) {
     const al = buildAllowListActions(
