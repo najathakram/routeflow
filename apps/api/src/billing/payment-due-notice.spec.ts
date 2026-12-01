@@ -28,7 +28,9 @@ const month = (m: number, id: string, status = "PAID") => ({
   periodKey: `k-${id}`,
 });
 
-async function realPaymentDue(o: { monthly?: number; invoices?: any[] } = {}) {
+async function realPaymentDue(
+  o: { monthly?: number; invoices?: any[]; billingStart?: string } = {},
+) {
   const monthly = o.monthly ?? 99;
   const db = fakeCatchupDb({
     subs: [{ tenantId: "t1", planKey: "GROWTH" }],
@@ -56,7 +58,7 @@ async function realPaymentDue(o: { monthly?: number; invoices?: any[] } = {}) {
       entityType: "tenant",
       action: AdminAuditAction.TENANT_BILLING_START_OVERRIDE,
       createdAt: new Date("2026-11-30T01:00:00Z"),
-      meta: { billingStart: "2026-12-01T12:00:00.000Z" },
+      meta: { billingStart: o.billingStart ?? "2026-12-01T12:00:00.000Z" },
     },
   });
   const stripe = fakeStripeCatchup() as any;
@@ -127,6 +129,16 @@ describe("PR-N1 the payment notice", () => {
     const svc = await realPaymentDue({ invoices: [month(9, "oct", "OPEN"), month(10, "nov")] });
     const facts = await svc.noticeFacts("t1", DEC_9);
     expect(facts).toMatchObject({ openRfInvoiceCount: 1, supersededOpenCount: 0 });
+  });
+
+  it("an INVALID latest override written since 11-30 is not Tier A: no notice facts, 0 sends, nothing counted", async () => {
+    // Dec 15 is not a 1st: validateBillingStart refuses it, the planner reads invalid_billing_start and hides the bill
+    const svc = await realPaymentDue({ billingStart: "2026-12-15T12:00:00.000Z" });
+    expect(await svc.noticeFacts("t1", DEC_9)).toBeNull();
+    const h = noticeHarness({ paymentDue: svc });
+    const run = await h.cron.runAt(DEC_9);
+    expect(h.sendPlatform).not.toHaveBeenCalled();
+    expect(run).toMatchObject({ sent: {}, wouldSend: {}, held: 0, failed: 0 });
   });
 
   it("N1.7 card needed: the email shows no amount, the add-by date and the first charge date", () => {

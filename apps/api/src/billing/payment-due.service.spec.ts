@@ -1473,3 +1473,20 @@ describe("G2: an UNSIGNED session created after the signing deploy is a defect, 
     expect(logged()).not.toContain("unsigned_after_signing");
   });
 });
+
+describe("PR-N1 PaymentDueService.noticeFacts: Tier A reads only a VALID override", () => {
+  const AT = new Date("2026-11-30T02:00:00Z");
+  it("gives the latest override time for a valid override and null for an invalid one", async () => {
+    const facts = async (valid: boolean) => {
+      const { svc } = make({
+        report: report({
+          billingStartOverride: { billingStart: "2026-12-15T12:00:00.000Z", valid },
+          billingStartOverrideAt: AT,
+        }),
+      });
+      return svc.noticeFacts("t1", NOW);
+    };
+    expect((await facts(true))?.billingStartOverrideAt).toEqual(AT);
+    expect((await facts(false))?.billingStartOverrideAt).toBeNull();
+  });
+});
