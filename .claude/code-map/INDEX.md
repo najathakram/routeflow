@@ -3,6 +3,7 @@
 > Signature-level index of this repo. **Read this first; open only the files it points to.**
 > Last reconciled: see [`_meta.json`](_meta.json) `mappedSha`. Maintained by the `code-map`
 > skill — update it surgically after changes; trust the code over the map when they disagree.
+> Every file's exports and routes: [`generated/`](generated/README.md) (auto, fleet job).
 
 ## Stack & shape
 
