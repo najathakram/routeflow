@@ -1399,10 +1399,17 @@ export default function NewInvoicePage() {
 
   // The builder's "Adjustment" is signed: negative is an invoice discount, positive a surcharge
   // (the same mapping the submit handlers send). All footer money is rounded once, in pricing.
-  const { subtotal, tax, total } = invoiceFooterTotals(items.map(toTotalsLine), {
+  // C-7: a New sale is an order. Its line has no discount or per-line tax slot, and the server taxes
+  // every line at the tenant rate unless the customer is exempt, so the sale path previews exactly that.
+  const saleBasis = basis === "newSale";
+  const totalsLineOf = (it: LineItemState) =>
+    toTotalsLine(saleBasis ? { ...it, discount: 0, taxable: true } : it);
+  const shownLineTotal = (it: LineItemState) => computeInvoiceLineTotal(totalsLineOf(it));
+  const { subtotal, tax, total } = invoiceFooterTotals(items.map(totalsLineOf), {
     discount: adjustment < 0 ? Math.abs(adjustment) : 0,
     shipping: adjustment > 0 ? adjustment : 0,
     taxRate,
+    ...(saleBasis ? { isTaxExempt: customer?.isTaxExempt === true } : {}),
     discountBase: newDocumentDiscountBase(), // SA-1141 R7: a new invoice is stamped 'now'
   });
   // BF-9: the seeded blank row (qty 1) is not a line; count only rows the cashier has filled.
@@ -1984,6 +1991,8 @@ export default function NewInvoicePage() {
       ...(deliveredOn ? { deliveredOn } : {}), // empty until the tenant's day is known: then nothing is sent
       notes: notes.trim() || undefined,
       ...(adjustment < 0 ? { discountAmount: Math.abs(adjustment) } : {}),
+      // C-7: a surcharge is the order's untaxed shipping fee, as the footer previews it.
+      ...(adjustment > 0 ? { shippingFee: adjustment } : {}),
       ...(backdatedTo ? { orderDate: backdatedTo } : {}),
       // Only post a due date some term actually produced: the operator's
       // pick, their hand-typed date, or the tenant default once it seeded.
@@ -2625,9 +2634,10 @@ export default function NewInvoicePage() {
                   <span>Item details</span>
                   <span className="text-right">Qty</span>
                   <span className="text-right">Rate</span>
-                  <span className="text-right">Discount</span>
+                  {/* C-7: a sale line carries no discount or tax choice; the slots stay so columns align. */}
+                  {isSale ? <span /> : <span className="text-right">Discount</span>}
                   {showAvgCost && <span className="text-right text-navy/70">Avg. cost</span>}
-                  <span className="text-center">Tax</span>
+                  {isSale ? <span /> : <span className="text-center">Tax</span>}
                   <span />
                 </div>
 
@@ -2942,18 +2952,22 @@ export default function NewInvoicePage() {
                       )}
                     </div>
 
-                    {/* Discount */}
-                    <div className="max-md:col-span-2 md:contents">
-                      <span className={MOBILE_FIELD_LABEL}>Discount</span>
-                      <MoneyInput
-                        aria-label="Line discount"
-                        min={0}
-                        placeholder="0.00"
-                        value={item.discount || null}
-                        onChange={(v) => updateItem(item.key, { discount: v ?? 0 })}
-                        className="h-9 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 max-md:h-11 max-md:w-full"
-                      />
-                    </div>
+                    {/* Discount (not on a sale line, C-7) */}
+                    {isSale ? (
+                      <span className="max-md:hidden" />
+                    ) : (
+                      <div className="max-md:col-span-2 md:contents">
+                        <span className={MOBILE_FIELD_LABEL}>Discount</span>
+                        <MoneyInput
+                          aria-label="Line discount"
+                          min={0}
+                          placeholder="0.00"
+                          value={item.discount || null}
+                          onChange={(v) => updateItem(item.key, { discount: v ?? 0 })}
+                          className="h-9 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 max-md:h-11 max-md:w-full"
+                        />
+                      </div>
+                    )}
 
                     {/* Avg cost (optional column) */}
                     {showAvgCost && (
@@ -2965,16 +2979,20 @@ export default function NewInvoicePage() {
                       </div>
                     )}
 
-                    {/* Taxable checkbox */}
-                    <label className="flex cursor-pointer items-center justify-center max-md:col-span-2 max-md:min-h-11 max-md:justify-start max-md:gap-2">
-                      <input
-                        type="checkbox"
-                        checked={item.taxable}
-                        onChange={(e) => updateItem(item.key, { taxable: e.target.checked })}
-                        className="h-4 w-4 rounded border-surface-border text-brand-500 focus:ring-brand-500 max-md:h-5 max-md:w-5"
-                      />
-                      <span className="text-sm font-medium text-navy/70 md:hidden">Tax</span>
-                    </label>
+                    {/* Taxable checkbox (not on a sale line: the server taxes it, C-7) */}
+                    {isSale ? (
+                      <span className="max-md:hidden" />
+                    ) : (
+                      <label className="flex cursor-pointer items-center justify-center max-md:col-span-2 max-md:min-h-11 max-md:justify-start max-md:gap-2">
+                        <input
+                          type="checkbox"
+                          checked={item.taxable}
+                          onChange={(e) => updateItem(item.key, { taxable: e.target.checked })}
+                          className="h-4 w-4 rounded border-surface-border text-brand-500 focus:ring-brand-500 max-md:h-5 max-md:w-5"
+                        />
+                        <span className="text-sm font-medium text-navy/70 md:hidden">Tax</span>
+                      </label>
+                    )}
 
                     {/* Remove */}
                     <button
@@ -2992,7 +3010,7 @@ export default function NewInvoicePage() {
                       className="flex items-center justify-end gap-2 text-sm font-semibold text-navy max-md:col-span-2 md:hidden"
                     >
                       <span className="text-xs font-medium text-navy/70">Line total</span>
-                      {fmt(lineTotal(item))}
+                      {fmt(shownLineTotal(item))}
                     </div>
                   </div>
                 ))}
@@ -3012,7 +3030,7 @@ export default function NewInvoicePage() {
                     <span />
                     <span />
                     <span className="col-span-1 text-right text-xs font-medium text-navy/70">
-                      = {fmt(lineTotal(item))}
+                      = {fmt(shownLineTotal(item))}
                     </span>
                     {showAvgCost && <span />}
                     <span />
