@@ -203,12 +203,15 @@ export function buildStore(tree, storeRoot, sha, deps = {}) {
     );
   const plan = planStore(tmp, workspaces);
   const contentSha = contentHash(tmp, plan);
-  const manifest = { format: FORMAT, lockSha: sha, workspaces, builtIn: tmp, contentSha };
-  fs.writeFileSync(path.join(tmp, PLAN_FILE), JSON.stringify(plan));
+  const planJson = JSON.stringify(plan);
+  const planSha = lockSha(Buffer.from(planJson));
+  const manifest = { format: FORMAT, lockSha: sha, workspaces, builtIn: tmp, contentSha, planSha };
+  fs.writeFileSync(path.join(tmp, PLAN_FILE), planJson);
   for (const [rel] of plan.files)
     fs.chmodSync(path.join(tmp, rel), fs.statSync(path.join(tmp, rel)).mode & 0o555);
   manifest.sealedAtMs = now();
   fs.writeFileSync(path.join(tmp, MANIFEST), JSON.stringify(manifest, null, 2));
+  for (const f of [PLAN_FILE, MANIFEST]) fs.chmodSync(path.join(tmp, f), 0o444);
   try {
     fs.renameSync(tmp, path.join(storeRoot, sha));
     return manifest;
@@ -229,13 +232,30 @@ async function pool(items, fn, n = 64) {
   await Promise.all(Array.from({ length: Math.min(n, items.length) }, worker));
 }
 
-/** Hardlink / copy / re-link the plan into the tree. Every link target is checked before the first write. */
-export async function materialize(storeDir, tree, plan, { builtIn = null } = {}) {
-  const targets = plan.links.map(({ rel, raw }) => {
+/** Where each store link goes in the tree: a workspace folder, or an entry of the plan inside a node_modules root
+ *  (macOS .bin links). Anything else, or a file target on Windows, is refused here, before the first write. */
+export function linkTargets(storeDir, tree, plan, workspaces, builtIn = null) {
+  const dirs = new Set(plan.dirs);
+  const entries = new Set([...plan.dirs, ...plan.files.map(([r]) => r), ...plan.copies]);
+  for (const l of plan.links) entries.add(l.rel);
+  const roots = moduleRoots(workspaces);
+  return plan.links.map(({ rel, raw }) => {
     const target = rebaseLink(raw, path.join(storeDir, rel), storeDir, tree, builtIn);
-    if (!fs.existsSync(target)) throw new Refusal(`link ${rel} needs ${target} in the tree`);
-    return { at: path.join(tree, rel), target };
+    const to = path.relative(tree, target).split(path.sep).join("/");
+    let isDir;
+    if (workspaces.includes(to)) {
+      isDir = fs.statSync(target, { throwIfNoEntry: false })?.isDirectory();
+      if (!isDir) throw new Refusal(`link ${rel} needs the workspace folder ${to} in the tree`);
+    } else if (roots.some((r) => to.startsWith(`${r}/`)) && entries.has(to)) isDir = dirs.has(to);
+    else throw new Refusal(`link ${rel} -> ${to}: not a workspace folder or a store entry`);
+    if (IS_WIN && !isDir) throw new Refusal(`link ${rel}: Windows links need a directory target`);
+    return { at: path.join(tree, rel), target, isDir };
   });
+}
+
+/** Hardlink / copy / re-link the plan into the tree. Every link target is judged before the first write. */
+export async function materialize(storeDir, tree, plan, { builtIn = null, workspaces = [] } = {}) {
+  const targets = linkTargets(storeDir, tree, plan, workspaces, builtIn);
   const levels = new Map(); // parents before children; each level in parallel
   for (const d of plan.dirs) {
     const depth = d.split("/").length;
@@ -252,9 +272,7 @@ export async function materialize(storeDir, tree, plan, { builtIn = null } = {})
     fs.copyFileSync(path.join(storeDir, rel), path.join(tree, rel));
     fs.chmodSync(path.join(tree, rel), 0o644);
   }
-  for (const { at, target } of targets) {
-    const isDir = fs.statSync(target).isDirectory();
-    if (IS_WIN && !isDir) throw new Refusal(`${at}: Windows links need a directory target`);
+  for (const { at, target, isDir } of targets) {
     if (IS_WIN) fs.symlinkSync(target, at, "junction");
     else fs.symlinkSync(path.relative(path.dirname(at), target), at, isDir ? "dir" : "file");
   }
@@ -293,9 +311,12 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   if (!fs.existsSync(lockPath)) throw new Refusal(`${tree} has no package-lock.json`);
   const sha = lockSha(fs.readFileSync(lockPath));
   const workspaces = workspaceDirs(JSON.parse(fs.readFileSync(lockPath, "utf8")));
-  const has = (r) => fs.lstatSync(path.join(tree, r), { throwIfNoEntry: false });
-  const present = moduleRoots(workspaces).filter(has);
-  if (present.length) throw new Refusal(`${tree} already has ${present.join(", ")}; nothing done`);
+  const refuseIfModules = (when) => {
+    const has = (r) => fs.lstatSync(path.join(tree, r), { throwIfNoEntry: false });
+    const present = moduleRoots(workspaces).filter(has);
+    if (present.length) throw new Refusal(`${tree} ${when} has ${present.join(", ")}; not linked`);
+  };
+  refuseIfModules("already");
   const storeRoot = storeRootFor(env);
   const storeDir = path.join(storeRoot, sha);
   let manifest = readJson(path.join(storeDir, MANIFEST));
@@ -311,13 +332,21 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     return fallback(`store ${storeRoot} is on another volume (no hardlinks)`);
   const t0 = now();
   if (!manifest) manifest = buildStore(tree, storeRoot, sha, { run, freeGb, log, now });
-  const plan = readJson(path.join(storeDir, PLAN_FILE));
+  let planBuf = null;
+  try {
+    planBuf = fs.readFileSync(path.join(storeDir, PLAN_FILE));
+  } catch {} // a missing plan fails the seal check below
+  const plan =
+    planBuf && lockSha(planBuf) === manifest.planSha ? JSON.parse(String(planBuf)) : null;
   const deep = env.RF_TREE_INSTALL_DEEP === "1";
-  const bad = plan ? checkStore(storeDir, manifest, plan, sha, { deep }) : ["no plan file"];
+  const bad = plan
+    ? checkStore(storeDir, manifest, plan, sha, { deep })
+    : ["plan file differs from the seal"];
   if (bad.length) return fallback(`store check failed: ${bad.slice(0, 3).join("; ")}`);
   floorOrRefuse(tree, freeGb, "tree link", MIN_FREE_GB);
+  refuseIfModules("now"); // something may have installed while the store was built
   const t1 = now();
-  await materialize(storeDir, tree, plan, { builtIn: manifest.builtIn });
+  await materialize(storeDir, tree, plan, { builtIn: manifest.builtIn, workspaces });
   const marker = { lockSha: sha, store: storeDir };
   fs.writeFileSync(path.join(tree, "node_modules", TREE_MARKER), JSON.stringify(marker));
   const secs = (ms) => `${(ms / 1000).toFixed(1)} s`;

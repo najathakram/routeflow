@@ -9,6 +9,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 import {
   FORMAT,
   FULL_INSTALL_GB,
@@ -20,7 +21,9 @@ import {
   buildStore,
   checkStore,
   classify,
+  linkTargets,
   lockSha,
+  materialize,
   lockfileMismatches,
   main,
   rebaseLink,
@@ -396,6 +399,126 @@ check(
   "refused",
 );
 check("unknown argument is refused", await outcome(() => main(["--dry-run"], deps([]))), "refused");
+
+// fix 2: a node_modules that appears while the store builds (slot wait) is refused before any link
+const treeF = mkTree("treeF");
+const storeBase2 = path.join(tmp, "store2");
+const callsF = [];
+const racing = (cmd, args, opts) => {
+  const r = fakeRun(callsF)(cmd, args, opts);
+  if (args.at(-2) === "--store-step") write(path.join(treeF, "node_modules", "other", "x.js"), "x");
+  return r;
+};
+check(
+  "node_modules made during the store build: refused, nothing linked",
+  [
+    await outcome(() =>
+      main(["--tree", treeF], deps(callsF, { env: { RF_INSTALL_STORE: storeBase2 }, run: racing })),
+    ),
+    fs.readdirSync(path.join(treeF, "node_modules")),
+    fs.existsSync(path.join(storeBase2, `v${FORMAT}`, sha, MANIFEST)),
+  ],
+  ["refused", ["other"], true],
+);
+
+// fix 3: every link target is judged before the first write
+const treeG = mkTree("treeG");
+fs.mkdirSync(path.join(treeG, "scripts"));
+const one = {
+  dirs: ["node_modules"],
+  files: [plan.files.find(([r]) => r.endsWith("index.js"))],
+  copies: [],
+};
+const evil = { ...one, links: [{ rel: "node_modules/evil", raw: path.join(storeDir, "scripts") }] };
+check(
+  "a link to a tree folder that is not a workspace: refused, tree untouched",
+  [
+    await outcome(() => materialize(storeDir, treeG, evil, { workspaces: workspaceDirs(LOCK) })),
+    fs.existsSync(path.join(treeG, "node_modules")),
+  ],
+  ["refused", false],
+);
+const wsFile = {
+  ...one,
+  links: [
+    { rel: "node_modules/f", raw: path.join(storeDir, "packages", "pricing", "package.json") },
+  ],
+};
+check(
+  "a link to a file inside a workspace: refused, tree untouched",
+  [
+    await outcome(() => materialize(storeDir, treeG, wsFile, { workspaces: workspaceDirs(LOCK) })),
+    fs.existsSync(path.join(treeG, "node_modules")),
+  ],
+  ["refused", false],
+);
+const bin = { ...one, links: [{ rel: "node_modules/.bin/lp", raw: "../left-pad/index.js" }] };
+check(
+  "a .bin link to a store file: allowed off Windows, refused (file target) on Windows",
+  await outcome(() => linkTargets(storeDir, treeG, bin, workspaceDirs(LOCK))),
+  IS_WIN ? "refused" : "no throw",
+);
+
+// LOW: the plan file is sealed by its hash
+const planPath = path.join(storeDir, PLAN_FILE);
+const planOrig = fs.readFileSync(planPath);
+fs.chmodSync(planPath, 0o644);
+fs.writeFileSync(planPath, JSON.stringify({ ...plan, files: plan.files.slice(1) }));
+const treeH = mkTree("treeH");
+const callsH = [];
+check(
+  "a changed plan file: falls back to npm ci, no links",
+  [
+    await main(["--tree", treeH], deps(callsH)),
+    callsH[0].args[3],
+    fs.existsSync(path.join(treeH, "node_modules", TREE_MARKER)),
+  ],
+  [0, "tree-install-fallback", false],
+);
+fs.writeFileSync(planPath, planOrig);
+fs.chmodSync(planPath, 0o444);
+
+// fix 1(a), Windows: which deleters flip the read-only flag that a store file shares with its tree links
+if (IS_WIN) {
+  const proof = path.join(tmp, "deleters");
+  const sh = (c, a, cwd) => spawnSync(c, a, { cwd, encoding: "utf8", windowsHide: true }).status;
+  const flips = {};
+  for (const how of [
+    "del /f",
+    "rmdir /s /q",
+    "git worktree remove",
+    "node rm",
+    "git bash rm -rf",
+  ]) {
+    const d = path.join(proof, how.replace(/[^a-z]+/g, "-"));
+    const sfile = path.join(d, "store", "f.js");
+    write(sfile, "sealed");
+    fs.chmodSync(sfile, 0o444);
+    const repo = path.join(d, "repo");
+    const wt = path.join(repo, "wt");
+    write(path.join(repo, ".gitignore"), "node_modules");
+    sh("git", ["init", "-q"], repo);
+    sh("git", ["add", ".gitignore"], repo);
+    sh("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "t"], repo);
+    sh("git", ["worktree", "add", "-q", "--detach", wt], repo);
+    const link = path.join(wt, "node_modules", "p", "f.js");
+    fs.mkdirSync(path.dirname(link), { recursive: true });
+    fs.linkSync(sfile, link);
+    if (how === "del /f") sh("cmd", ["/c", "del", "/f", "/q", link]);
+    else if (how === "rmdir /s /q") sh("cmd", ["/c", "rmdir", "/s", "/q", wt]);
+    else if (how === "git worktree remove") sh("git", ["worktree", "remove", "--force", wt], repo);
+    else if (how === "node rm") fs.rmSync(wt, { recursive: true, force: true });
+    else sh("rm", ["-rf", wt]);
+    flips[how] = [!fs.existsSync(link), Boolean(fs.statSync(sfile).mode & 0o200)];
+  }
+  check("deleters on Windows: [link gone, store file writable after]", flips, {
+    "del /f": [true, true],
+    "rmdir /s /q": [true, true],
+    "git worktree remove": [true, true],
+    "node rm": [true, false],
+    "git bash rm -rf": [true, false],
+  });
+}
 
 fs.rmSync(tmp, { recursive: true, force: true }); // our own temp dir only (fs.rm unlinks junctions, never follows them)
 console.log(`\ntree-install self-test: ${passed} passed, ${failures} failed`);
