@@ -13,6 +13,8 @@ import { shouldSkipInPlaceResync } from "../orders/merge-idempotency";
 import { resolvePendingMirror } from "./pending-mirror";
 import { sendFieldsFor } from "./invoice-send-state";
 import { issuedRecomputeOf } from "./stored-tax-state";
+import { configReaderOf } from "./invoice-line-grouping";
+import { roundMoney } from "@routeflow/pricing";
 
 /**
  * SA-1508 (A1-6 / A2-6): who may edit an invoice, and what its Edit button does. ONE decision, read by the invoice
@@ -28,7 +30,35 @@ import { issuedRecomputeOf } from "./stored-tax-state";
  *  - admin: VOID, WRITTEN_OFF, ORDER_LINKED / PART_OF_ORDER, ISSUE_DATE, DEPOSIT; then, on a MONEY edit only:
  *    FILED, PAYING_CASH, PAYING_ONLINE, PENDING_PAYMENT, PAID, CREDIT, UNIT_LINE, TOTAL_NOT_FROM_LINES, ZERO_TOTAL.
  * A DRAFT is judged by today's rule (an order's pending mirror edits on the order), unchanged.
+ *
+ * IF-2a (PR 12): with the tenant switch `invoices.correctIssued` on, PARTIAL and PAID are editable in place, a confirmed
+ * payment no longer refuses by itself, and CREDIT is judged per cited line (quantity, money and product) instead of
+ * "any credit". Off, every answer is today's.
  */
+
+/** IF-2a: the tenant switch. On only for the exact string "true"; absent or anything else is off. */
+export const CORRECT_ISSUED_KEY = "invoices.correctIssued";
+
+/** Read the switch through the tenant-scoped client or the tenant transaction (never the base client). */
+export async function readCorrectIssued(
+  db: { systemConfig: { findFirst(args: any): Promise<{ value: string } | null> } },
+  tenantId?: string | null,
+): Promise<boolean> {
+  return (await configReaderOf(db, tenantId).get(CORRECT_ISSUED_KEY)) === "true";
+}
+
+/**
+ * IF-2a: the switch changes a decision only for a PARTIAL or PAID invoice, or a money edit judged on a confirmed
+ * payment or a credit. Anywhere else it is not read, so an unpaid, uncredited invoice reads exactly what it read before.
+ */
+export function correctIssuedMatters(
+  status: string,
+  i: Pick<InvoiceEditInputs, "payments" | "creditAgainst">,
+): boolean {
+  return (
+    PAID_STATUSES.includes(status) || (i.payments?.confirmed ?? 0) > 0 || i.creditAgainst === true
+  );
+}
 
 /** What a save changes. `undefined` (the detail read) is judged as the edit screen's money edit. */
 export interface InvoiceEditChange {
@@ -38,6 +68,11 @@ export interface InvoiceEditChange {
   depositChanged?: boolean;
   /** The total the save would write (ZERO_TOTAL judges it on a money edit). */
   newTotal?: number;
+  /**
+   * IF-2a: per STORED line id, what the save would write (a removed line is `{ qty: 0, subtotal: 0 }`). The subtotal
+   * is the planner's `computeLineSubtotal` figure, rounded; `productChanged` is the matcher's flag.
+   */
+  lineChanges?: Record<string, { qty: number; subtotal: number; productChanged?: boolean }>;
 }
 
 export interface InvoiceEditInputs {
@@ -62,6 +97,12 @@ export interface InvoiceEditInputs {
   filedBlocked?: boolean;
   /** Set by the consent step (commit 6): the stored total is not what the lines sum to. */
   totalNotFromLines?: boolean;
+  /** IF-2a: the tenant switch `invoices.correctIssued` (absent = off). */
+  correctIssued?: boolean;
+  /** IF-2a: per invoice line, the quantity credited plus returned and the money credited by live credit notes. */
+  creditByLine?: Record<string, { qty: number; amount: number }>;
+  /** IF-2a: a live credit note with an item that cites no line, or with no items (refuses any money edit, on). */
+  uncitedCredit?: boolean;
 }
 
 export interface InvoiceEditDecision {
@@ -69,7 +110,7 @@ export interface InvoiceEditDecision {
   blocked: InvoiceEditBlocked | null;
 }
 
-/** The statuses an issued invoice can be edited in (SA-1508 section 7); PARTIAL and PAID wait for PR-3. */
+/** The statuses an issued invoice can be edited in (SA-1508 section 7); IF-2a adds PARTIAL and PAID with the switch on. */
 export const EDITABLE_ISSUED_STATUSES: readonly string[] = [
   InvoiceStatus.SENT,
   InvoiceStatus.VIEWED,
@@ -110,8 +151,10 @@ export function invoiceEditDecision(
   if (change?.depositChanged) return refuse("DEPOSIT", i);
 
   const money = change?.money ?? true;
-  // PARTIAL and PAID are PR-3's: the in-place edit is for an invoice nobody has paid.
-  if (!EDITABLE_ISSUED_STATUSES.includes(i.status)) return refuse("PAID", i);
+  const on = i.correctIssued === true;
+  // Off: the in-place edit is for an invoice nobody has paid. On (IF-2a): PARTIAL and PAID too.
+  if (!EDITABLE_ISSUED_STATUSES.includes(i.status) && !(on && PAID_STATUSES.includes(i.status)))
+    return refuse("PAID", i);
   if (money) {
     if (i.filedBlocked) return refuse("FILED", i);
     if (i.openRequests?.cash) return refuse("PAYING_CASH", i);
@@ -119,13 +162,34 @@ export function invoiceEditDecision(
     const live = i.payments?.live ?? 0;
     const confirmed = i.payments?.confirmed ?? 0;
     if (live > confirmed) return refuse("PENDING_PAYMENT", i);
-    if (confirmed > 0) return refuse("PAID", i);
-    if (i.creditAgainst) return refuse("CREDIT", i);
+    if (!on && confirmed > 0) return refuse("PAID", i);
+    if (on ? creditRefuses(i, change) : i.creditAgainst) return refuse("CREDIT", i);
     if (i.hasUnitLine) return refuse("UNIT_LINE", i);
     if (i.totalNotFromLines) return refuse("TOTAL_NOT_FROM_LINES", i);
     if (change?.newTotal !== undefined && change.newTotal <= 0) return refuse("ZERO_TOTAL", i);
   }
   return { action: "EDIT", blocked: null };
+}
+
+const PAID_STATUSES: readonly string[] = [InvoiceStatus.PARTIAL, InvoiceStatus.PAID];
+
+/**
+ * IF-2a: does a money edit cut into what a credit note or a return already took? A cited line refuses when its new
+ * quantity is below credited plus returned, its new subtotal is below the money credited, or its product changes
+ * (treated as a removal). A credit note citing no line refuses every money edit (Lens Q1). Other lines, and
+ * increases, pass. The detail read (no `lineChanges`) judges only the uncited case.
+ */
+function creditRefuses(i: InvoiceEditInputs, change?: InvoiceEditChange): boolean {
+  if (i.uncitedCredit) return true;
+  const changes = change?.lineChanges ?? {};
+  for (const [lineId, credited] of Object.entries(i.creditByLine ?? {})) {
+    const next = changes[lineId];
+    if (!next) continue;
+    if (next.productChanged) return true;
+    if (next.qty < credited.qty) return true;
+    if (roundMoney(next.subtotal) < roundMoney(credited.amount)) return true;
+  }
+  return false;
 }
 
 /** Plain server-side words for the 409 body (the clients render their own fixed copy from `reason`). */
@@ -227,6 +291,52 @@ export async function loadInvoiceEditInputs(
 }
 
 /**
+ * IF-2a: what live credit notes and returns already took from each line. `qty` is the credited quantity plus the
+ * returned quantity (a return not REJECTED or CANCELLED); `amount` is the money credited. A live credit note with an
+ * item that cites no line of this invoice, or with no items at all, is `uncitedCredit`.
+ */
+export async function creditByLineOf(
+  db: any,
+  invoiceId: string,
+  lineIds: string[],
+): Promise<Pick<InvoiceEditInputs, "creditByLine" | "uncitedCredit">> {
+  const notes: Array<{
+    items: Array<{ invoiceItemId: string | null; qty: unknown; amount: unknown }>;
+  }> = await db.creditNote.findMany({
+    where: { invoiceId, status: { not: "VOID" } },
+    select: { items: { select: { invoiceItemId: true, qty: true, amount: true } } },
+  });
+  const returns: Array<{ sourceInvoiceItemId: string | null; qty: unknown }> = lineIds.length
+    ? await db.returnItem.findMany({
+        where: {
+          sourceInvoiceItemId: { in: lineIds },
+          return: { status: { notIn: ["REJECTED", "CANCELLED"] } },
+        },
+        select: { sourceInvoiceItemId: true, qty: true },
+      })
+    : [];
+  const onInvoice = new Set(lineIds);
+  const creditByLine: Record<string, { qty: number; amount: number }> = {};
+  const at = (id: string) => (creditByLine[id] ??= { qty: 0, amount: 0 });
+  let uncitedCredit = false;
+  for (const note of notes) {
+    if (note.items.length === 0) uncitedCredit = true;
+    for (const item of note.items) {
+      if (!item.invoiceItemId || !onInvoice.has(item.invoiceItemId)) {
+        uncitedCredit = true;
+        continue;
+      }
+      const line = at(item.invoiceItemId);
+      line.qty += Number(item.qty);
+      line.amount = roundMoney(line.amount + Number(item.amount));
+    }
+  }
+  for (const r of returns)
+    if (r.sourceInvoiceItemId) at(r.sourceInvoiceItemId).qty += Number(r.qty);
+  return { creditByLine, uncitedCredit };
+}
+
+/**
  * SA-1508 section 6: an order edit provably reaches this invoice when, after delivery, the partition of the order's
  * lines to its invoices is clean and the order is fully invoiced (the R1 in-place restatement); before delivery, when
  * the invoice carries no live payment row (the B1372 revert set and the deposit lockstep). Otherwise it does not.
@@ -274,6 +384,22 @@ export async function invoiceStaffDetailFields(
     admin && inv.status !== InvoiceStatus.DRAFT
       ? await loadInvoiceEditInputs(prisma.forTenant(), inv)
       : {};
+  // IF-2a: the switch, so the Edit button agrees with the save (which re-reads it under the lock); read only where it
+  // can change the decision, and the per-line credit only when there is credit to judge.
+  const correctIssued =
+    admin &&
+    inv.status !== InvoiceStatus.DRAFT &&
+    !inv.orderId &&
+    correctIssuedMatters(inv.status, read) &&
+    (await readCorrectIssued(prisma.forTenant(), prisma.getTenantId()));
+  const perLine =
+    correctIssued && read.creditAgainst
+      ? await creditByLineOf(
+          prisma.forTenant(),
+          inv.id,
+          (inv.items ?? []).map((l) => l.id),
+        )
+      : {};
   const d = invoiceEditDecision({
     admin,
     status: inv.status,
@@ -286,6 +412,8 @@ export async function invoiceStaffDetailFields(
       inv.order as any,
     ),
     ...read,
+    ...perLine,
+    correctIssued,
   });
   // A3-M1: the rate the screen shows and sends on a stored-rate-0 goods line; the lock reads the same value.
   const rate =

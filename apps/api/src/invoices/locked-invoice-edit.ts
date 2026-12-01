@@ -13,6 +13,9 @@ import {
   INVOICE_EDIT_REFUSAL_MESSAGES,
   invoiceEditDecision,
   loadInvoiceEditInputs,
+  correctIssuedMatters,
+  creditByLineOf,
+  readCorrectIssued,
   type InvoiceEditChange,
 } from "./invoice-edit-policy";
 import { headerKeysChanged, invoiceHeaderData, type EditedLine } from "./invoice-edit-plan";
@@ -307,12 +310,15 @@ export function editModeOf(
   inv: { status: unknown; orderId?: string | null },
   actor: JwtPayload | undefined,
   tenantId: string | null | undefined,
+  /** IF-2a: the tenant switch, read by the caller (only a PARTIAL or PAID invoice's answer depends on it here). */
+  correctIssued = false,
 ): EditMode {
   if (inv.status === InvoiceStatus.DRAFT) return "DRAFT";
   const { blocked } = invoiceEditDecision({
     admin: isAdminInTenant(actor, tenantId),
     status: String(inv.status),
     orderId: inv.orderId,
+    correctIssued,
   });
   if (blocked) throw invoiceEditRefusal(blocked);
   return "ISSUED";
@@ -359,7 +365,7 @@ export async function assertEditableUnderLock(
   const { invoice: inv } = locked;
   const admin = isAdminInTenant(edit.actor, edit.tenantId);
   // The loader reads only what a MONEY edit is judged on; an order-linked invoice is refused before it matters.
-  const loaded =
+  const loaded: Partial<Awaited<ReturnType<typeof loadInvoiceEditInputs>>> =
     admin && change.money && !inv.orderId
       ? await loadInvoiceEditInputs(
           tx,
@@ -370,6 +376,21 @@ export async function assertEditableUnderLock(
             items: locked.storedRows,
           },
           { payments: locked.payments },
+        )
+      : {};
+  // IF-2a: the switch is read under the lock, through the tenant transaction, only where it can change the decision;
+  // this read decides. The per-line credit is read only when there is credit to judge.
+  const correctIssued =
+    admin &&
+    !inv.orderId &&
+    correctIssuedMatters(String(inv.status), loaded) &&
+    (await readCorrectIssued(tx, edit.tenantId));
+  const perLine =
+    correctIssued && loaded.creditAgainst
+      ? await creditByLineOf(
+          tx,
+          inv.id,
+          locked.storedRows.map((r) => r.id),
         )
       : {};
   // A2-N1 rule 6: a money edit of an invoice whose stored figures its lines do not explain needs the admin's consent.
@@ -390,10 +411,15 @@ export async function assertEditableUnderLock(
       status: String(inv.status),
       orderId: inv.orderId,
       ...loaded,
+      ...perLine,
       totalNotFromLines: !!consent.body,
+      correctIssued,
     },
     {
       ...change,
+      ...(correctIssued && change.lines
+        ? { lineChanges: lineChangesOf(locked.storedRows, change.lines) }
+        : {}),
       issueDateChanged: keys.includes("issueDate"),
       depositChanged: keys.includes("depositPercent") || keys.includes("depositDueDate"),
     },
@@ -407,6 +433,29 @@ export async function assertEditableUnderLock(
   if (!change.money) return;
   await assertSalesNotLockedForEdit(tx, { tenantId: edit.tenantId as string, invoiceId: inv.id });
   await unitAware.assertInvoiceRewriteAllowed(tx, inv);
+}
+
+/**
+ * IF-2a: per STORED line, what the save writes: a kept line's quantity and its planner subtotal (rounded), and whether
+ * its product changed; a line the payload dropped is `{ qty: 0, subtotal: 0 }`.
+ */
+export function lineChangesOf(
+  storedRows: ReadonlyArray<{ id: string; productId?: string | null }>,
+  lines: ReadonlyArray<EditedLine>,
+): NonNullable<InvoiceEditChange["lineChanges"]> {
+  const out: NonNullable<InvoiceEditChange["lineChanges"]> = {};
+  for (const row of storedRows) out[row.id] = { qty: 0, subtotal: 0 };
+  const byId = new Map(storedRows.map((r) => [r.id, r]));
+  for (const l of lines) {
+    const row = l.rowId ? byId.get(l.rowId) : undefined;
+    if (!row) continue;
+    out[row.id] = {
+      qty: Number(l.data.qty ?? 0),
+      subtotal: roundMoney(Number(l.data.subtotal ?? 0)),
+      productChanged: (l.data.productId ?? null) !== (row.productId ?? null),
+    };
+  }
+  return out;
 }
 
 /** The two header money fields rounded to cents at intake (B1047): 10.005 must not store as 10.00 while the total counts 10.01. */
@@ -531,6 +580,10 @@ export function assertNotOverpaidByEdit(
     throw new ConflictException({
       code: API_ERROR_CODES.INVOICE_TOTAL_BELOW_PAID,
       message: `This change would take the invoice total ($${roundMoney(newTotal).toFixed(2)}) below the $${roundMoney(paid).toFixed(2)} already paid or credited. Remove the credit first, or change the lines or discount.`,
+      // IF-2a (Lens Q2): the figures beside the message, switch on or off
+      paid,
+      newTotal: roundMoney(newTotal),
+      excess: over(newTotal),
     });
   }
 }
