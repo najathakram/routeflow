@@ -228,6 +228,7 @@ export * from "./api/order-tracking";
 export * from "./api/onboarding";
 export * from "./api/order-tracking-view";
 export * from "./api/error-codes";
+export * from "./api/audit-events";
 export * from "./api/app-links";
 export * from "./api/ai-allowance";
 export * from "./api/policies";
