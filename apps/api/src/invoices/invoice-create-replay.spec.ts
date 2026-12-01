@@ -97,10 +97,11 @@ describe("IF-1a: POST /invoices replays on its Idempotency-Key", () => {
           InvoicePdfService,
           StorageService,
           RegulatedLedgerService,
-        ]
-          .concat([AuthorizationGuardService, CreditNotesService, MessagingService] as any[])
-          .concat([CommissionEngineService] as any[])
-          .map((p) => stub(p)),
+          AuthorizationGuardService,
+          CreditNotesService,
+          MessagingService,
+          CommissionEngineService,
+        ].map((p) => ({ provide: p, useValue: {} })),
       ],
     }).compile();
     service = module.get(InvoicesService);

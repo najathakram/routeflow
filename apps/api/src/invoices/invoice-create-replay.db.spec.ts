@@ -87,10 +87,11 @@ describeDb("IF-1a POST /invoices Idempotency-Key, real Postgres", () => {
           InvoicePdfService,
           StorageService,
           RegulatedLedgerService,
-        ]
-          .concat([AuthorizationGuardService, CreditNotesService, MessagingService] as any[])
-          .concat([CommissionEngineService] as any[])
-          .map((p) => stub(p)),
+          AuthorizationGuardService,
+          CreditNotesService,
+          MessagingService,
+          CommissionEngineService,
+        ].map((p) => ({ provide: p, useValue: {} })),
       ],
     }).compile();
     invoices = module.get(InvoicesService);
