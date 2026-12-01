@@ -1,10 +1,12 @@
 #!/usr/bin/env node
-// Self-test for scripts/tree-install.mjs (part A): temp dirs only, no npm. The heavy-slot `npm ci` is a fake runner
-// that writes a node_modules. Proves: hardlinks share data; generated folders are left out; npm's hidden lockfile is
-// a per-tree copy; workspace links point into the TREE; the store is sealed read-only and checked before linking
-// (size, mtime, read-only, and the deep content hash), a failed check or the kill switch falls back to a plain
-// npm ci; the disk floor refuses (before queueing and at slot grant); an existing node_modules is refused; and tree B
-// is byte-for-byte unchanged after tree A runs its tools (generate, in-place write attempt, replace, delete).
+// Self-test for scripts/tree-install.mjs (part A): temp dirs only; the heavy-slot `npm ci` is a fake runner that
+// writes a node_modules. Proves: hardlinks share data; generated folders are left out; npm's hidden lockfile is a
+// per-tree copy; workspace links point into the TREE and nothing else is linked; the store is sealed (read-only plus,
+// on Windows, the real deny ACE; a stand-in elsewhere) and checked before linking (size, mtime, ACE sample); a failed
+// check, a non-Windows host or the kill switch falls back to a plain npm ci; the disk floors refuse; a node_modules
+// present at start or made during the store build is refused; tree B is byte-for-byte unchanged after tree A runs its
+// tools; on Windows, npm rebuild running a package's in-place-writing install script cannot change the store, and 7
+// tree deleters each remove a linked tree while the store keeps refusing writes and the next tree still links.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -83,12 +85,13 @@ const LOCK = {
   name: "acme",
   lockfileVersion: 3,
   packages: {
-    "": { name: "acme", workspaces: ["apps/*", "packages/*"] },
+    "": { name: "acme", workspaces: ["apps/*", "packages/*"], dependencies: { writer: "1.0.0" } },
     "apps/api": { name: "@acme/api" },
     "packages/pricing": { name: "@acme/pricing" },
     "node_modules/@acme/api": { resolved: "apps/api", link: true },
     "node_modules/@acme/pricing": { resolved: "packages/pricing", link: true },
     "node_modules/left-pad": { version: "1.0.0" },
+    "node_modules/writer": { version: "1.0.0", hasInstallScript: true },
     "node_modules/fsevents": { version: "2.3.3", optional: true },
     "apps/api/node_modules/only-api": { version: "2.0.0" },
   },
@@ -139,7 +142,11 @@ const mkTree = (name) => {
   const t = path.join(tmp, name);
   write(
     path.join(t, "package.json"),
-    JSON.stringify({ name: "acme", scripts: { postinstall: "build" } }),
+    JSON.stringify({
+      name: "acme",
+      dependencies: { writer: "1.0.0" },
+      scripts: { postinstall: "build" },
+    }),
   );
   write(path.join(t, "package-lock.json"), JSON.stringify(LOCK, null, 2));
   write(
@@ -165,6 +172,12 @@ const fakeRun = (calls) => (cmd, args, opts) => {
   );
   mkLink(path.join(d, "packages", "pricing"), path.join(d, "node_modules", "@acme", "pricing"));
   mkLink(path.join(d, "apps", "api"), path.join(d, "node_modules", "@acme", "api"));
+  write(path.join(d, "node_modules", "writer", "index.js"), "original\n");
+  const script = "node -e \"require('fs').writeFileSync('index.js','changed')\"";
+  write(
+    path.join(d, "node_modules", "writer", "package.json"),
+    JSON.stringify({ name: "writer", version: "1.0.0", scripts: { install: script } }),
+  );
   return 0;
 };
 const fakeAcl = {
@@ -231,7 +244,11 @@ write(path.join(conf, "node_modules", "left-pad", "package.json"), '{"version":"
 check(
   "lockfileMismatches: wrong version and missing non-optional; optional may be absent",
   lockfileMismatches(conf, LOCK),
-  ["node_modules/left-pad: not 1.0.0", "apps/api/node_modules/only-api: missing"],
+  [
+    "node_modules/left-pad: not 1.0.0",
+    "node_modules/writer: missing",
+    "apps/api/node_modules/only-api: missing",
+  ],
 );
 
 // install tree A (builds the store)
@@ -338,9 +355,26 @@ check(
   treeHash(path.join(treeB, "node_modules")),
   before,
 );
+if (IS_WIN) {
+  fs.unlinkSync(path.join(treeB, "node_modules", ".package-lock.json")); // the fixture's is empty: npm would trust it
+  const r = spawnSync("npm rebuild writer --foreground-scripts", {
+    cwd: treeB,
+    shell: true,
+    encoding: "utf8",
+    windowsHide: true,
+  });
+  check(
+    "npm rebuild in a linked tree: the install script's in-place write is refused, store unchanged",
+    [
+      r.status !== 0 && /EPERM|EACCES/.test(r.stdout + r.stderr),
+      fs.readFileSync(path.join(storeDir, "node_modules", "writer", "index.js"), "utf8"),
+    ],
+    [true, "original\n"],
+  );
+}
 check(
   "store passes its check after tree A ran its tools",
-  checkStore(storeDir, manifest, plan, sha, { deep: true, acl: testAcl }),
+  checkStore(storeDir, manifest, plan, sha, { acl: testAcl }),
   [],
 );
 
@@ -372,24 +406,6 @@ check(
   fs.existsSync(path.join(treeC, "node_modules", TREE_MARKER)),
   false,
 );
-const old = new Date(manifest.sealedAtMs - 5000);
-fs.writeFileSync(sf, "module.exports = 2;\n"); // same size, new content, old mtime, sealed again
-fs.utimesSync(sf, old, old);
-reseal(sf);
-check(
-  "stat check alone misses a same-size rewrite with an old mtime",
-  checkStore(storeDir, manifest, plan, sha, { acl: testAcl }),
-  [],
-);
-check(
-  "the deep check catches it",
-  checkStore(storeDir, manifest, plan, sha, { deep: true, acl: testAcl }),
-  ["content hash differs from the seal"],
-);
-unseal(sf);
-fs.writeFileSync(sf, "module.exports = 1;\n");
-fs.utimesSync(sf, old, old);
-fs.chmodSync(sf, 0o444);
 reseal(sf);
 const treeN = mkTree("treeN");
 const callsN = [];
@@ -448,9 +464,6 @@ check("unknown argument is refused", await outcome(() => main(["--dry-run"], dep
 const treeF = mkTree("treeF");
 const storeBase2 = path.join(tmp, "store2");
 const callsF = [];
-const v2b = path.join(storeBase2, `v${FORMAT}`);
-fs.mkdirSync(path.join(v2b, "x.building-999999999-1"), { recursive: true });
-fs.mkdirSync(path.join(v2b, `y.building-${process.pid}-1`), { recursive: true });
 const racing = (cmd, args, opts) => {
   const r = fakeRun(callsF)(cmd, args, opts);
   if (args.at(-2) === "--store-step") write(path.join(treeF, "node_modules", "other", "x.js"), "x");
@@ -466,11 +479,6 @@ check(
     fs.existsSync(path.join(storeBase2, `v${FORMAT}`, sha, MANIFEST)),
   ],
   ["refused", ["other"], true],
-);
-check(
-  "the next build removed an ended run's .building folder, kept a live one",
-  fs.readdirSync(v2b).filter((d) => d.includes(".building-")),
-  [`y.building-${process.pid}-1`],
 );
 
 // fix 3: every link target is judged before the first write

@@ -10,10 +10,9 @@
 // Tree: its OWN node_modules directories with HARDLINKED files; per tree: every directory, the workspace links (into
 // this tree's apps/* and packages/*), npm's .package-lock.json (a copy), .prisma/.cache (left out, written fresh). Then
 // root + workspace postinstall (package dist, prisma generate) and git hooks. Before linking: every file's size and
-// mtime, and the ACE on the store root plus 64 sampled files (RF_TREE_INSTALL_DEEP=1 re-hashes content). A failed
-// check, another volume, a non-Windows host (no seal yet) or the kill switch runs a plain npm ci in the tree. NEVER
-// links node_modules itself to another tree or the store (lesson 10-23); refuses a tree with any node_modules. Deletes
-// only its own unfinished .building-* folders. Exit 0 ok, 1 failed, 2 refused.
+// mtime, and the ACE on the store root plus 64 sampled files. A failed check, another volume, a non-Windows host (no
+// seal yet) or the kill switch runs a plain npm ci in the tree. NEVER links node_modules itself to another tree or the
+// store (lesson 10-23); refuses a tree with any node_modules; never deletes. Exit 0 ok, 1 failed, 2 refused.
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -121,7 +120,7 @@ export function contentHash(storeDir, plan) {
 
 /** Pre-link check: format and lockfile match, every file's size and mtime, the ACE on the root and a fixed sample.
  *  A cleared read-only flag alone is not a fault (tree deleters clear it; the ACE still holds). */
-export function checkStore(storeDir, manifest, plan, sha, { deep = false, acl = winAcl } = {}) {
+export function checkStore(storeDir, manifest, plan, sha, { acl = winAcl } = {}) {
   if (manifest?.format !== FORMAT || manifest.lockSha !== sha)
     return [`manifest is not format ${FORMAT} for this lockfile`];
   const bad = [];
@@ -136,8 +135,6 @@ export function checkStore(storeDir, manifest, plan, sha, { deep = false, acl = 
   const unsealed = acl.missing([storeDir, ...sample]);
   if (unsealed.length)
     bad.push(`deny ACE missing on ${unsealed.length} of ${sample.length + 1} sampled`);
-  if (!bad.length && deep && contentHash(storeDir, plan) !== manifest.contentSha)
-    bad.push("content hash differs from the seal");
   return bad;
 }
 
@@ -208,13 +205,6 @@ export function buildStore(tree, storeRoot, sha, deps = {}) {
   const { run = runCmd, freeGb = freeGbOf, log = console.log, now = Date.now, acl = winAcl } = deps;
   floorOrRefuse(storeRoot, freeGb, "store build");
   fs.mkdirSync(storeRoot, { recursive: true });
-  for (const d of fs.readdirSync(storeRoot)) {
-    const pid = Number(/\.building-(\d+)-/.exec(d)?.[1]);
-    if (pid && !alive(pid)) {
-      log(`tree-install: removing ${d}, an unfinished build of a run that ended`);
-      fs.rmSync(path.join(storeRoot, d), { recursive: true, force: true }); // never a sealed store
-    }
-  }
   const tmp = path.join(storeRoot, `${sha}.building-${process.pid}-${now()}`);
   const lock = JSON.parse(fs.readFileSync(path.join(tree, "package-lock.json"), "utf8"));
   const workspaces = workspaceDirs(lock);
@@ -263,14 +253,6 @@ export function buildStore(tree, storeRoot, sha, deps = {}) {
     }
   }
 }
-
-const alive = (pid) => {
-  try {
-    return process.kill(pid, 0) || true;
-  } catch (e) {
-    return e.code === "EPERM";
-  }
-};
 
 /** Run `fn` over `items`, 64 at a time. */
 async function pool(items, fn, n = 64) {
@@ -381,10 +363,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   } catch {} // a missing plan fails the seal check below
   const plan =
     planBuf && lockSha(planBuf) === manifest.planSha ? JSON.parse(String(planBuf)) : null;
-  const deep = env.RF_TREE_INSTALL_DEEP === "1";
-  const bad = plan
-    ? checkStore(storeDir, manifest, plan, sha, { deep, acl })
-    : ["plan file differs from the seal"];
+  const bad = plan ? checkStore(storeDir, manifest, plan, sha, { acl }) : ["plan file differs"];
   if (bad.length) return fallback(`store check failed: ${bad.slice(0, 3).join("; ")}`);
   floorOrRefuse(tree, freeGb, "tree link", MIN_FREE_GB);
   refuseIfModules("now"); // something may have installed while the store was built
