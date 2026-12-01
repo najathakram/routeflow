@@ -1721,6 +1721,11 @@ test("R-709 #4: cd, Set-Location and pushd move the push's directory like git -C
     pushes("Set-Location -Path 'C:/wt/y'; git push origin feat/x", "powershell")[0].dir,
     "C:/wt/y",
   );
+  assert.equal(
+    pushes("Push-Location C:/wt/z; git push origin feat/x", "powershell")[0].dir,
+    "C:/wt/z",
+  );
+  assert.deepEqual(pushes("Pop-Location; git push origin feat/x", "powershell"), []);
   // a cd whose target the hook cannot know: the push is not checked anywhere (never a false record)
   assert.deepEqual(pushes('cd "$WT" && git push origin feat/x'), []);
   assert.deepEqual(pushes("cd - && git push origin feat/x"), []);

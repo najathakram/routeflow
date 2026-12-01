@@ -465,7 +465,16 @@ export function detectOpsActions(command, response = {}, shell = "bash") {
   return out;
 }
 
-const CD_WORDS = new Set(["cd", "chdir", "pushd", "set-location", "sl", "popd", "pop-location"]);
+const CD_WORDS = new Set([
+  "cd",
+  "chdir",
+  "pushd",
+  "push-location",
+  "set-location",
+  "sl",
+  "popd",
+  "pop-location",
+]);
 
 /**
  * Where a directory-changing segment goes: undefined when it is not one, null when the hook cannot
