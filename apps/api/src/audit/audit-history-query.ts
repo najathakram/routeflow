@@ -14,6 +14,7 @@ import {
   toHistoryFields,
   type StoredAuditRow,
 } from "./audit-history-fields";
+import { API_ERROR_CODES } from "../common/api-error-codes";
 import type { PrismaService } from "../prisma/prisma.service";
 
 /**
@@ -166,6 +167,25 @@ function movementLine(m: MovementRow): Line {
   };
 }
 
+const FEED_MAX_MS = AUDIT_ACTIVITY_DEFAULT_DAYS * 86_400_000;
+
+/**
+ * SA-Q7 (prod 2026-12-01): the feed walks the createdAt index and filters by tenant (no (tenantId, createdAt) index
+ * yet: PR-S). Bounded to 30 days its p95 is 8.26 ms; unbounded it walks the whole index (p95 980 ms). So EVERY feed
+ * query carries both bounds, at most 30 days apart, and a wider ask is a 400 before any query. A cursor is ANDed with
+ * this window, so paging never reads past it. Widen only after PR-S lands.
+ */
+function feedWindow(scope: AuditHistoryScope): { gte: Date; lte: Date } {
+  const lte = scope.to ?? scope.now ?? new Date();
+  const gte = scope.from ?? new Date(lte.getTime() - FEED_MAX_MS);
+  if (lte.getTime() - gte.getTime() > FEED_MAX_MS)
+    throw new BadRequestException({
+      code: API_ERROR_CODES.AUDIT_RANGE_TOO_WIDE,
+      message: `Pick a range of ${AUDIT_ACTIVITY_DEFAULT_DAYS} days or less.`,
+    });
+  return { gte, lte };
+}
+
 function checkScope(scope: AuditHistoryScope): number {
   if (!scope.tenantId)
     throw new Error("readAuditHistory needs a tenant id (never an unscoped read)");
@@ -187,6 +207,7 @@ export async function readAuditHistory(
   scope: AuditHistoryScope,
 ): Promise<AuditHistoryPage> {
   const limit = checkScope(scope);
+  const window = scope.entity ? null : feedWindow(scope);
   const { tenantId } = scope;
   const cursor = scope.cursor ? decodeAuditCursor(scope.cursor) : null;
   const take = limit + 1;
@@ -241,11 +262,9 @@ export async function readAuditHistory(
       lines.push(...(moves as MovementRow[]).map(movementLine));
     }
   } else {
-    const now = scope.now ?? new Date();
-    const from = scope.from ?? new Date(now.getTime() - AUDIT_ACTIVITY_DEFAULT_DAYS * 86_400_000);
     await audit({
       action: { in: auditReadableActions(scope.area) },
-      createdAt: { gte: from, ...(scope.to ? { lte: scope.to } : {}) },
+      createdAt: window!,
       ...(scope.actorId ? { userId: scope.actorId } : {}),
     });
   }

@@ -69,3 +69,75 @@ describe("audit cursor", () => {
     expect(() => decodeAuditCursor(c)).toThrow(BadRequestException);
   });
 });
+
+/**
+ * SA-Q7 (prod, 2026-12-01): the 30-day feed's p95 is 8.26 ms; the unbounded feed walks the whole createdAt index
+ * (p95 980 ms). Until PR-S's (tenantId, createdAt) index lands, every feed query carries a createdAt window of at most
+ * AUDIT_ACTIVITY_DEFAULT_DAYS, and a wider ask is refused with AUDIT_RANGE_TOO_WIDE before any query.
+ */
+describe("the Activity feed is always bounded (SA-Q7)", () => {
+  const DAY = 86_400_000;
+  const now = new Date("2026-12-01T12:00:00.000Z");
+  const feedDb = () => {
+    const calls: { where: unknown }[] = [];
+    const db = {
+      auditLog: { findMany: jest.fn(async (a: { where: unknown }) => (calls.push(a), [])) },
+      user: { findMany: jest.fn(async () => []) },
+    };
+    return { db: db as never, calls };
+  };
+  const windowOf = (where: unknown): { gte: Date; lte: Date } => {
+    const and = (where as { AND: Record<string, unknown>[] }).AND;
+    const range = and.map((w) => w.createdAt).find(Boolean) as { gte?: Date; lte?: Date };
+    expect(range?.gte).toBeInstanceOf(Date);
+    expect(range?.lte).toBeInstanceOf(Date);
+    return range as { gte: Date; lte: Date };
+  };
+  const feed = (extra: Record<string, unknown>) => ({
+    tenantId: "t1",
+    tenantContext: ctx("t1"),
+    now,
+    ...extra,
+  });
+
+  it.each([
+    ["no range", {}],
+    ["only from", { from: new Date(now.getTime() - 10 * DAY) }],
+    ["only to", { to: new Date(now.getTime() - 40 * DAY) }],
+    ["a full 30 days", { from: new Date(now.getTime() - 30 * DAY), to: now }],
+  ])("%s: the feed query carries both bounds, at most 30 days apart", async (_n, extra) => {
+    const { db, calls } = feedDb();
+    await readAuditHistory(db, feed(extra));
+    expect(calls).toHaveLength(1);
+    const { gte, lte } = windowOf(calls[0].where);
+    expect(lte.getTime() - gte.getTime()).toBeLessThanOrEqual(30 * DAY);
+  });
+
+  it("no range reads the last 30 days up to now", async () => {
+    const { db, calls } = feedDb();
+    await readAuditHistory(db, feed({}));
+    expect(windowOf(calls[0].where)).toEqual({ gte: new Date(now.getTime() - 30 * DAY), lte: now });
+  });
+
+  it.each([
+    ["from 31 days ago", { from: new Date(now.getTime() - 31 * DAY) }],
+    ["a 2-year range", { from: new Date("2024-01-01T00:00:00Z"), to: now }],
+  ])("%s is refused with AUDIT_RANGE_TOO_WIDE before any query", async (_n, extra) => {
+    const err = await readAuditHistory(neverDb(), feed(extra)).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(BadRequestException);
+    expect((err as BadRequestException).getResponse()).toMatchObject({
+      code: "AUDIT_RANGE_TOO_WIDE",
+    });
+  });
+
+  it("a cursor older than the window still reads inside it (the bound is ANDed with the cursor)", async () => {
+    const { db, calls } = feedDb();
+    const page = await readAuditHistory(
+      db,
+      feed({ cursor: encodeAuditCursor(new Date(now.getTime() - 400 * DAY), "z") }),
+    );
+    const { gte } = windowOf(calls[0].where);
+    expect(gte).toEqual(new Date(now.getTime() - 30 * DAY));
+    expect(page).toEqual({ entries: [], nextCursor: null });
+  });
+});
