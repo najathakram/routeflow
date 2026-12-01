@@ -63,6 +63,8 @@ const BASE_ROOT_FILES = [
 ];
 
 // NORMALISE: the ONLY edits applied to child output before comparing. Each carries its reason.
+// The regex entries also run over the fixture's stored rows on load (normaliseStored), so a new
+// entry takes effect against an existing fixture without a re-capture.
 // (Paths are added per run: tree root and machine root -> <ROOT>, registry dir -> <REG>,
 // doctor home -> <HOME>, ops-file dir -> <OPS>; each in raw, forward-slash and JSON-escaped form.)
 const NORMALISE = [
@@ -77,6 +79,12 @@ const NORMALISE = [
     re: /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/g,
     to: "<TS>",
     why: "plane-triage --brief and plane-retro --json print the wall-clock time of the run",
+  },
+  {
+    name: "retro-date",
+    re: /"date": "\d{4}-\d{2}-\d{2}"/g,
+    to: '"date": "<DAY>"',
+    why: "plane-retro --json prints the calendar day of the run",
   },
   {
     name: "path-separators",
@@ -447,7 +455,23 @@ function loadFixture() {
     throw new Error(`fixture has ${have.size} cases, test ${want.length}`);
   if (!(Number.isInteger(fx.t12?.baseWrites) && fx.t12.baseWrites > 0))
     throw new Error("fixture t12.baseWrites must be a positive integer (the red-on-base oracle)");
+  for (const f of have.values()) normaliseStored(f);
   return { fx, have, rootFiles };
+}
+
+// The fixture holds output normalised by the NORMALISE list of its capture day. Re-apply today's
+// regex entries (idempotent: every `to` is outside its own `re`) so both sides of a compare are
+// normalised by the same list.
+function normaliseStored(fixtureCase) {
+  const apply = (text) => {
+    let out = String(text);
+    for (const n of NORMALISE) out = out.replace(n.re, n.to);
+    return out;
+  };
+  for (const r of fixtureCase.rows) {
+    r.stdout = apply(r.stdout);
+    r.stderr = apply(r.stderr);
+  }
 }
 
 // ── T12 ──────────────────────────────────────────────────────────────────────
