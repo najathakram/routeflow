@@ -15,12 +15,17 @@ import { isDeliveredLine, isLiveDeliveredLine } from "./delivered-line-lock";
  *  - CORRECT(basis): an admin may restate the delivery (quantity, box split, price, take-off); never a substitution, a
  *    product change or a unit-label change (guards in delivered-line-lock.ts). The basis says what evidence moves with
  *    it: NONE (no rows: the column only), OFFICE (the office's rows, restated in place), ROUTE (PR-1c).
+ *  - BILL_ONLY (IF-1S): only on an invoice-led sale, for a caller who may correct the invoice but not restock. The bill
+ *    may be cut below what shipped and nothing goes back on the shelf (the engine is IF-1S PR 2; until then the guards
+ *    treat it like any line that is not CORRECT).
  *  - LOCKED(reason): refused. The reasons are separate and named so a later ruling turns one into CORRECT by changing
  *    this function (and adding its rules), never by rewriting a guard. PR-1c flips ROUTE (case 6) and RETURN (case 7).
  *
  * Cases, first hit wins:
  *  1 not a live delivered line: EDIT   2 unit line: UNIT   3 not a tenant admin / no tenant: ROLE
- *  4 DELIVERED: REOPEN_FIRST; any status but CONFIRMED / PARTIALLY_DELIVERED: STATUS
+ *  3b (IF-1S) invoice-led, a caller who may correct the invoice but is not an admin: BILL_ONLY where an admin would get
+ *     CORRECT, else ROLE
+ *  4 DELIVERED: REOPEN_FIRST (CORRECTABLE when invoice-led, IF-1S); any status but CONFIRMED / PARTIALLY_DELIVERED: STATUS
  *  5 the order's stop is not COMPLETED: ON_RUN
  *  6 a driver / stop row on the line, a COMPLETED stop, or any run link on the order (routeRunId): ROUTE (SA-1533 M-3)
  *  7 a live return: RETURN   8 partly invoiced: SPLIT_BILL   9 a linked invoice WRITTEN_OFF: WRITTEN_OFF
@@ -147,12 +152,19 @@ export function deliveredLineEditMode(
       role: UserRole.TENANT_ADMIN,
       hasTenant: true,
     });
+    // 3b IF-1S: on an invoice-led sale, a caller who may correct the invoice but not restock gets the bill-only half
+    // of what an admin could do here, and nothing an admin could not.
+    if (facts.invoiceLed && facts.mayCorrectIssued && asAdmin.mode === "CORRECT")
+      return { mode: "BILL_ONLY" };
     return locked("ROLE", {
       operatorNote: facts.role === UserRole.OPERATOR && asAdmin.mode === "CORRECT",
     });
   }
-  if (facts.orderStatus === OrderStatus.DELIVERED) return locked("REOPEN_FIRST"); // 4
-  if (!CORRECTABLE_STATUSES.includes(facts.orderStatus))
+  // 4 (IF-1S): an invoice-led sale is corrected from its invoice after delivery, so DELIVERED is correctable there.
+  const invoiceLedDelivered = facts.invoiceLed && facts.orderStatus === OrderStatus.DELIVERED;
+  if (facts.orderStatus === OrderStatus.DELIVERED && !invoiceLedDelivered)
+    return locked("REOPEN_FIRST");
+  if (!invoiceLedDelivered && !CORRECTABLE_STATUSES.includes(facts.orderStatus))
     return locked("STATUS", { status: facts.orderStatus });
   if (facts.onRun) return locked("ON_RUN"); // 5
   const office = facts.officeLineIds.has(line.id);

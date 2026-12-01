@@ -1,6 +1,8 @@
 import { Logger } from "@nestjs/common";
 import { InvoiceStatus, UserRole } from "@prisma/client";
+import { isAdminInTenant } from "../common/admin-in-tenant";
 import { evidenceOrigin, isEvidenceRow, writtenOnRoute } from "../invoices/delivered-basis-by-line";
+import { isInvoiceLed } from "../invoices/invoice-led";
 import { liveReturnWhere } from "../returns/live-return-guard";
 import {
   deliveredLineEditMode,
@@ -116,8 +118,8 @@ export async function loadDeliveredLineFacts(
     partlyInvoiced: shouldSkipInPlaceResync(i.held),
     writtenOffInvoiceNumber: writtenOff?.invoiceNumber ?? null,
     shipmentBilled: (await carrierGuard.carrierEditGuard(i.deps, i.order)).withCarrier,
-    invoiceLed: false,
-    mayCorrectIssued: false,
+    invoiceLed: await isInvoiceLed(i.deps.featureConfig, i.tenantId), // IF-1S, off by default
+    mayCorrectIssued: isAdminInTenant(i.user, i.tenantId), // the invoice edit policy's own predicate
   };
 }
 
