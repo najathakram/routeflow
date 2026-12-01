@@ -45,6 +45,15 @@
       "mode": "enforce"
     },
     {
+      "id": "R5b",
+      "routine": "Code map auto-refresh (generated symbol index + mappedSha)",
+      "binds": "fleet scheduler",
+      "kind": "job",
+      "ref": "code-map-refresh",
+      "mode": "enforce",
+      "note": "fleet job (scripts/fleet/jobs.json, win32): scripts/fleet/code-map-job.mjs regenerates .claude/code-map/generated/** from origin/master with scripts/code-map-gen.mjs (no LLM) and opens or updates ONE docs-only PR (branch docs/code-map-auto) for the desk; prose stays hand-written, generated/NEEDS-PROSE.md flags new modules; a failure leaves ~/.routeflow/fleet/code-map-alert.txt, which ops-health shows"
+    },
+    {
       "id": "R6",
       "routine": "Stale checkout warning",
       "binds": "every session",

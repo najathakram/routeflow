@@ -62,7 +62,7 @@
         "--url",
         "http://127.0.0.1:4317/api/health",
         "--alerts",
-        "C:/ClaudeCode/rf-mobile-release/graphify-out/REFRESH-ALERT.txt"
+        "C:/ClaudeCode/rf-mobile-release/graphify-out/REFRESH-ALERT.txt,C:/Users/admin/.routeflow/fleet/code-map-alert.txt"
       ],
       "everyMinutes": 5,
       "timeoutSec": 30,
@@ -89,6 +89,13 @@
       ],
       "everyMinutes": 5,
       "timeoutSec": 60,
+      "machine": "win32"
+    },
+    {
+      "id": "code-map-refresh",
+      "command": ["node", "scripts/fleet/code-map-job.mjs", "--min-gap-min", "180"],
+      "everyMinutes": 30,
+      "timeoutSec": 240,
       "machine": "win32"
     }
   ]
