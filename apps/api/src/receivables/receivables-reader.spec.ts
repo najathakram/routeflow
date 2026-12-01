@@ -5,7 +5,7 @@
 import { Logger } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { classifyInvoiceBalance } from "../invoices/invoice-balance-classify";
-import { overdueCutoff } from "../common/calendar-date";
+import { overdueCutoff, startOfLocalDay } from "../common/calendar-date";
 import { confirmedPaidAtSql } from "../invoices/invoice-balance-sql";
 import {
   RECEIVABLES_ROWS_WARN,
@@ -327,7 +327,7 @@ describe("W-1475 S1: historical mode (`at`), SA-B B1/B7", () => {
     expect(hist.sql).toMatch(/"i"\."issueDate"\s*</);
     expect(hist.sql).toMatch(/"i"\."writtenOffAt"\s*>=/);
     expect(hist.sql).toMatch(/"o"\."tenantId"\s*=/);
-    expect(hist.sql).toContain(confirmedPaidAtSql("i", AT).sql);
+    expect(hist.sql).toContain(confirmedPaidAtSql("i", receivablesAtCut(AT, ZONE)).sql);
     expect(hist.sql).not.toContain(receivablesSql("t-acme").sql);
     expect(hist.sql).not.toMatch(/ANY\(/); // no customer filter unless asked
     expect(hist.sql).not.toMatch(/NOW\(\)|updatedAt/i);
@@ -359,8 +359,13 @@ describe("W-1475 S1: historical mode (`at`), SA-B B1/B7", () => {
   });
 
   it("B1: a payment counts at `at` when collected before it AND (PAID now, or VOID with voidedAt ?? bouncedAt after `at`)", () => {
-    const paid = confirmedPaidAtSql("i", AT);
-    expect(paid.sql).toMatch(/COALESCE\(\s*"i_p"\."settledAt",\s*"i_p"\."paidAt"\s*\)\s*<\s*\?/);
+    const cut = receivablesAtCut(AT, ZONE);
+    const paid = confirmedPaidAtSql("i", cut);
+    // ruling (c): a collection typed as a day (exactly 00:00Z) is a stamp, cut like issueDate; else an instant
+    expect(paid.sql).toMatch(
+      /CASE WHEN (COALESCE\("i_p"\."settledAt", "i_p"\."paidAt"\)) = date_trunc\('day', \1\) THEN \1 < \?::timestamp ELSE \1 < \?::timestamp END/,
+    );
+    expect(paid.values).toContain("2026-11-01T00:00:00.000Z"); // the stamp cut, beside the instant `at`
     // half-open: a reversal AT `at` is on the next day, so the payment still counted at `at`
     expect(paid.sql).toMatch(/COALESCE\(\s*"i_p"\."voidedAt",\s*"i_p"\."bouncedAt"\s*\)\s*>=\s*\?/);
     expect(paid.values).toContain("PAID");
@@ -369,8 +374,44 @@ describe("W-1475 S1: historical mode (`at`), SA-B B1/B7", () => {
     expect(paid.values).not.toContain("DRAFT");
     expect(bindsAt(paid, AT)).toBe(true);
     expect(paid.sql).not.toMatch(/NOW\(\)|updatedAt/i);
-    expect(() => confirmedPaidAtSql("i x", AT)).toThrow(/alias/);
-    expect(() => confirmedPaidAtSql("i", new Date("nope"))).toThrow();
+    expect(() => confirmedPaidAtSql("i x", cut)).toThrow(/alias/);
+    expect(() => confirmedPaidAtSql("i", { ...cut, at: new Date("nope") })).toThrow();
+  });
+
+  /** The code of a read's refusal (the 500's body), or what came back when the refusal was not coded. */
+  const codeOf = (p: Promise<unknown>) =>
+    p.then(
+      () => "resolved",
+      (e) =>
+        (e as { getResponse?: () => { code?: string } }).getResponse?.()?.code ??
+        `uncoded: ${String(e)}`,
+    );
+
+  it("coded refusal RECEIVABLES_AT_NOT_DAY_END: `at` is not a local midnight in the zone (DST-safe), before any read", async () => {
+    const { db, calls } = fakeDb([sqlRow()]);
+    for (const at of [
+      new Date("2026-11-01T00:00:00.000Z"), // UTC midnight, 19:00 CDT
+      new Date(AT.getTime() + 1),
+      new Date("2026-11-02T05:00:00.000Z"), // 23:00 CST: 11-01 ends at 06:00Z after the DST change
+      new Date("nope"),
+      "2026-11-01" as unknown as Date,
+    ])
+      expect(await codeOf(readReceivables(db, { ...scope, at }))).toBe(
+        "RECEIVABLES_AT_NOT_DAY_END",
+      );
+    expect(calls).toHaveLength(0);
+  });
+
+  it("coded refusal RECEIVABLES_AT_NOT_PAST: a day end at or after `now`, before any read", async () => {
+    const { db, calls } = fakeDb([sqlRow()]);
+    expect(await codeOf(readReceivables(db, { ...scope, now: AT, at: AT }))).toBe(
+      "RECEIVABLES_AT_NOT_PAST",
+    );
+    const dec2 = startOfLocalDay("2026-12-02", "America/Chicago");
+    expect(await codeOf(readReceivables(db, { ...scope, at: dec2 }))).toBe(
+      "RECEIVABLES_AT_NOT_PAST",
+    );
+    expect(calls).toHaveLength(0);
   });
 
   it("`at` at or after `now`, or not a valid Date, throws before any read", async () => {
