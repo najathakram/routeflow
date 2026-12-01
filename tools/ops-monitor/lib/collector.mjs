@@ -58,10 +58,11 @@ export const DEFAULT_CI_GATES = ["verify", "e2e"];
 const [OWNER, REPO] = GITHUB_REPO.split("/");
 const CONTEXTS = `statusCheckRollup { state contexts(first: 50) { nodes { __typename ... on CheckRun { name conclusion status startedAt completedAt checkSuite { createdAt updatedAt } } ... on StatusContext { context state } } } }`;
 // Open PRs come 100 a page (GitHub's maximum); the github source follows pageInfo for the rest,
-// so the board never silently drops PRs past the first page.
+// so the board never silently drops PRs past the first page. Paged by CREATED_AT: a PR updated
+// mid-scan keeps its place, where UPDATED_AT would move it to a page already read.
 const OPEN_PRS = (
   after,
-) => `open: pullRequests(states: OPEN, first: 100,${after} orderBy: {field: UPDATED_AT, direction: DESC}) {
+) => `open: pullRequests(states: OPEN, first: 100,${after} orderBy: {field: CREATED_AT, direction: DESC}) {
       pageInfo { hasNextPage endCursor }
       nodes { number state mergeable title body isDraft headRefName headRefOid baseRefName updatedAt url
         commits(last: 1) { nodes { commit { ${CONTEXTS} } } }
@@ -1095,6 +1096,12 @@ export function createCollector({
         }
         open.pageInfo = more?.pageInfo ?? { hasNextPage: false };
       }
+      // Past the ceiling the list is partial: a failed source (ops-health RED with this reason)
+      // keeps the last full data, never a cut-off list shown as all.
+      if (open?.pageInfo?.hasNextPage)
+        fail(
+          `more than ${OPEN_PAGES_MAX * 100} open PRs; read ${open.nodes.length}, raise OPEN_PAGES_MAX`,
+        );
       return githubData(json);
     },
 

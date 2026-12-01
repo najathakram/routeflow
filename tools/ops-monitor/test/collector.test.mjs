@@ -14,6 +14,7 @@ import {
   parseRailwayStatus,
   CLOUD_INTERVALS,
   GRAPHQL_QUERY,
+  OPEN_PAGE_QUERY,
   RAILWAY_QUERIES,
   mergeDeploys,
   parseGithubDeployments,
@@ -2079,4 +2080,30 @@ test("github source (token): the same cursor walk over the HTTP API", async () =
     [1, 2, 3],
   );
   assert.equal(bodies[1].variables.after, "C1");
+});
+
+test("GRAPHQL_QUERY pages open PRs by CREATED_AT (an update mid-scan cannot move a PR across pages)", () => {
+  assert.match(
+    GRAPHQL_QUERY,
+    /open: pullRequests\(states: OPEN, first: 100, orderBy: \{field: CREATED_AT/,
+  );
+  assert.match(OPEN_PAGE_QUERY, /after: \$after, orderBy: \{field: CREATED_AT/);
+});
+
+test("github source: more open PRs than the page ceiling is a failed source, never a silent cut-off", async () => {
+  // 6 pages, each saying there is another: the 5-page ceiling stops with hasNextPage still true
+  const page = (n) => openPage([n], `C${n}`);
+  const { c } = mk(
+    {},
+    {
+      "gh api graphql": (args) => {
+        const after = args.find((a) => a.startsWith("after="))?.slice(6) ?? "";
+        const n = after ? Number(after.slice(1)) + 1 : 1;
+        return { code: 0, stdout: page(n), stderr: "" };
+      },
+    },
+  );
+  await c.runOnce("github");
+  assert.equal(c.sources.github.ok, false);
+  assert.match(c.sources.github.error, /more than 500 open PRs/);
 });
