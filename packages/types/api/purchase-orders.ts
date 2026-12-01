@@ -22,3 +22,18 @@ export interface PurchaseOrderBillLink {
   billNumber: string;
   status: string;
 }
+
+/**
+ * W-1477 S3a: the body of `POST /inventory/purchase-orders/:id/send`. No body marks the PO sent. `email: true` emails
+ * the PO to its supplier with the PDF attached and marks it sent only when the email is delivered; `to` overrides the
+ * supplier's address for this one send.
+ */
+export interface SendPurchaseOrderRequest {
+  email?: boolean;
+  to?: string;
+}
+
+/** W-1477 S3a: `GET /inventory/purchase-orders/:id/pdf`, a signed URL that downloads without a JWT. */
+export interface PurchaseOrderPdfResponse {
+  url: string;
+}

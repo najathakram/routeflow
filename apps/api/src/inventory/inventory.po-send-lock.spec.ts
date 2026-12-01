@@ -1,0 +1,80 @@
+import { Test } from "@nestjs/testing";
+import { BadRequestException } from "@nestjs/common";
+import { InventoryService } from "./inventory.service";
+import { PrismaService } from "../prisma/prisma.service";
+import { createMockPrisma } from "../testing/prisma-mock";
+import { StockAlertService } from "../stock-alerts/stock-alert.service";
+import { wireStockHelper } from "./testing/stock-helper-mock";
+
+/**
+ * W-1477 S3a: Send reads the PO's status under its row lock (FIX 7209030264, slice 3). On master the read and the
+ * write were two bare calls with no lock, so a send racing a receive or a second send decided on a stale status. The
+ * supplier email calls this after a delivered send, so it is the one place the status moves to SENT.
+ */
+async function setup(status: string | null) {
+  const prisma = createMockPrisma();
+  wireStockHelper(prisma);
+  const order: string[] = [];
+  prisma.txExecuteRaw.mockImplementation(async (strings: TemplateStringsArray) => {
+    const sql = Array.isArray(strings) ? strings.join("?") : String(strings);
+    if (/"PurchaseOrder"[\s\S]*FOR UPDATE/.test(sql)) order.push("lock");
+    return 0;
+  });
+  prisma.purchaseOrder.findUnique.mockImplementation(async () => {
+    order.push("read");
+    return status == null ? null : { status };
+  });
+  prisma.purchaseOrder.update.mockImplementation(async (a: any) => {
+    order.push("write");
+    return { id: "po-1", ...a.data };
+  });
+  const mod = await Test.createTestingModule({
+    providers: [
+      InventoryService,
+      { provide: PrismaService, useValue: prisma },
+      {
+        provide: StockAlertService,
+        useValue: { fireForProducts: jest.fn().mockResolvedValue({ notified: 0 }) },
+      },
+    ],
+  }).compile();
+  return { prisma, service: mod.get(InventoryService), order };
+}
+
+describe("W-1477 S3a: sendPurchaseOrder decides under the PO row lock", () => {
+  it("a DRAFT is locked, read, then written SENT", async () => {
+    const { prisma, service, order } = await setup("DRAFT");
+    const res: any = await service.sendPurchaseOrder("po-1");
+    expect(res.status).toBe("SENT");
+    expect(order).toEqual(["lock", "read", "write"]);
+    expect(prisma.purchaseOrder.update).toHaveBeenCalledWith({
+      where: { id: "po-1" },
+      data: { status: "SENT" },
+    });
+  });
+
+  it.each(["SENT", "PARTIAL", "RECEIVED", "CLOSED"])(
+    "a %s PO is refused after the locked read and nothing is written",
+    async (status) => {
+      const { prisma, service, order } = await setup(status);
+      const e = await service.sendPurchaseOrder("po-1").then(
+        () => null,
+        (err) => err,
+      );
+      expect(e).toBeInstanceOf(BadRequestException);
+      expect(e.message).toBe("Only DRAFT purchase orders can be sent");
+      expect(order).toEqual(["lock", "read"]);
+      expect(prisma.purchaseOrder.update).not.toHaveBeenCalled();
+    },
+  );
+
+  it("an unknown PO is a 404", async () => {
+    const { prisma, service } = await setup(null);
+    const e = await service.sendPurchaseOrder("po-x").then(
+      () => null,
+      (err) => err,
+    );
+    expect(e?.getStatus?.()).toBe(404);
+    expect(prisma.purchaseOrder.update).not.toHaveBeenCalled();
+  });
+});
