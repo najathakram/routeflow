@@ -12,8 +12,10 @@
 --                              another business; NEVER SET NULL or CASCADE, either would rewrite "User"."tenantId"). CHECKs
 --                              "User_capabilities_disjoint" and "User_staffRoleId_tenant_chk" (a MATCH SIMPLE key skips a NULL tenantId,
 --                              so a linked user must have one). Index ("tenantId","staffRoleId").
---                              Trigger "User_staffRole_tenant_lock" (BEFORE UPDATE OF "tenantId","staffRoleId", function
---                              "user_staff_role_tenant_lock"): a user's "tenantId" never changes while a role link is set before or
+--                              Trigger "User_staffRole_tenant_lock" (BEFORE INSERT OR UPDATE OF "tenantId","staffRoleId", function
+--                              "user_staff_role_tenant_lock"): a user is created unlinked (an INSERT with a "staffRoleId" is refused:
+--                              a relation connect on create takes "tenantId" from the role, which no row check can tell from a create
+--                              in that business); a user's "tenantId" never changes while a role link is set before or
 --                              after the write, and is never set to NULL by a direct write (pg_trigger_depth() = 1); only the
 --                              "Tenant" ON DELETE SET NULL cascade, which runs one trigger level down, may clear it. The FK key shares "tenantId", so a Prisma relation write on "staffRole" (connect,
 --                              disconnect) sets both columns at once, which the composite FK alone cannot tell from a legal row. The
@@ -160,13 +162,20 @@ ALTER TABLE "User" VALIDATE CONSTRAINT "User_capabilities_disjoint";
 ALTER TABLE "User" VALIDATE CONSTRAINT "User_staffRoleId_tenant_chk";
 ALTER TABLE "SurfaceLayout" VALIDATE CONSTRAINT "SurfaceLayout_tenant_scope_chk";
 
--- A user's business never changes while a role link is set before or after the write, and no direct write sets it to NULL (a
+-- A user is created unlinked (an INSERT that carries a link is refused; link it afterwards with the scalar UPDATE). A user's business
+-- never changes while a role link is set before or after the write, and no direct write sets it to NULL (a
 -- relation disconnect on an unlinked user would); the Tenant delete cascade runs at trigger depth 2 and passes (see the header). Fires
 -- only when an UPDATE names "tenantId" or "staffRoleId"; the scalar link write and the scalar clear keep "tenantId" and pass. The text
 -- names the guard only.
 CREATE FUNCTION "user_staff_role_tenant_lock"() RETURNS trigger
 LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 BEGIN
+  IF TG_OP = 'INSERT' THEN
+    IF NEW."staffRoleId" IS NOT NULL THEN
+      RAISE EXCEPTION 'user_staff_role_tenant_lock' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+  END IF;
   IF NEW."tenantId" IS DISTINCT FROM OLD."tenantId"
      AND (OLD."staffRoleId" IS NOT NULL OR NEW."staffRoleId" IS NOT NULL) THEN
     RAISE EXCEPTION 'user_staff_role_tenant_lock' USING ERRCODE = '23514';
@@ -178,6 +187,6 @@ BEGIN
 END;
 $$;
 
-CREATE TRIGGER "User_staffRole_tenant_lock" BEFORE UPDATE OF "tenantId", "staffRoleId" ON "User" FOR EACH ROW EXECUTE FUNCTION "user_staff_role_tenant_lock"();
+CREATE TRIGGER "User_staffRole_tenant_lock" BEFORE INSERT OR UPDATE OF "tenantId", "staffRoleId" ON "User" FOR EACH ROW EXECUTE FUNCTION "user_staff_role_tenant_lock"();
 
 COMMIT;

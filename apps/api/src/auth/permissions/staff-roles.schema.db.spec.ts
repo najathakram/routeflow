@@ -42,16 +42,22 @@ describeDb(
 
     const role = (name: string, over: Record<string, unknown> = {}) =>
       prisma.staffRole.create({ data: { tenantId, name, ...over } as never });
-    const operator = (tag: string, over: Record<string, unknown> = {}) =>
-      prisma.user.create({
+    // A user is created unlinked (the trigger refuses an INSERT that carries a link); a link in `over` is written afterwards as the
+    // scalar staffRoleId, the only shape the app may use.
+    const operator = async (tag: string, over: Record<string, unknown> = {}) => {
+      const { staffRoleId, ...rest } = over as { staffRoleId?: string };
+      const u = await prisma.user.create({
         data: {
           tenantId,
           role: UserRole.OPERATOR,
           username: `roles-${tag}-${RUN_SUFFIX}`,
           email: `roles-${tag}-${RUN_SUFFIX}@example.test`,
-          ...over,
+          ...rest,
         } as never,
       });
+      if (staffRoleId === undefined) return u;
+      return prisma.user.update({ where: { id: u.id }, data: { staffRoleId } });
+    };
 
     it("T2: two roles with one name in one tenant are refused (unique); overlapping capability lists are refused (CHECK)", async () => {
       await role("Warehouse");
@@ -213,6 +219,33 @@ describeDb(
         await unchanged(u.id, null);
       });
 
+      it("a create that carries a link is refused, however it is written (a relation connect takes the role's business)", async () => {
+        const own = await role("Create link");
+        const shapes: Record<string, Record<string, unknown>> = {
+          // without the lock this lands the user in the ROLE's business, not the one it connects
+          "tenant connect + foreign role connect": {
+            tenant: { connect: { id: tenantId } },
+            staffRole: { connect: { id: foreignRoleId } },
+          },
+          "foreign role connect alone": { staffRole: { connect: { id: foreignRoleId } } },
+          "own role as the scalar": { tenantId, staffRoleId: own.id },
+        };
+        for (const [shape, extra] of Object.entries(shapes)) {
+          const username = `roles-create-${shape.replace(/W+/g, "-")}-${RUN_SUFFIX}`;
+          await expect(
+            prisma.user.create({
+              data: {
+                role: UserRole.OPERATOR,
+                username,
+                email: `${username}@example.test`,
+                ...extra,
+              } as never,
+            }),
+          ).rejects.toThrow(LOCKED);
+          expect(await prisma.user.count({ where: { username } })).toBe(0);
+        }
+      });
+
       it("a tenant hard delete still clears its users' tenantId (the ON DELETE SET NULL cascade passes the lock)", async () => {
         const slug = assertTestTenant(`qa-roles-e-${RUN_SUFFIX}`, "staff-roles.schema.db.spec.ts");
         const gone = await prisma.tenant.create({ data: { slug, name: `Acme fifth ${slug}` } });
@@ -266,12 +299,14 @@ describeDb(
       });
     });
 
-    it("a user with a role link but no tenant is refused (CHECK; a NULL tenantId would skip the composite FK)", async () => {
+    it("a user with a role link but no tenant is refused (the lock refuses any linked INSERT; the CHECK stands behind it, since a NULL tenantId would skip the composite FK)", async () => {
       const r = await role("Tenantless");
       await expect(
         prisma.$executeRaw`INSERT INTO "User" ("id","email","username","role","staffRoleId","updatedAt")
         VALUES (${randomUUID()}, ${`nt-${RUN_SUFFIX}@example.test`}, ${`nt-${RUN_SUFFIX}`}, 'OPERATOR', ${r.id}, now())`,
-      ).rejects.toThrow(/staffRoleId_tenant_chk|check constraint|foreign key/i);
+      ).rejects.toThrow(
+        /user_staff_role_tenant_lock|staffRoleId_tenant_chk|check constraint|foreign key/i,
+      );
     });
 
     it("a TENANT layout whose scopeId is not its own tenantId is refused (CHECK); ROLE and USER rows take any text", async () => {

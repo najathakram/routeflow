@@ -15,19 +15,56 @@ const ROOTS = ["src", "scripts", "prisma"].map((d) => join(API_ROOT, d));
 const SOURCE = /\.(ts|js|mjs|cjs)$/;
 const SKIP_DIR = new Set(["node_modules", "dist", "migrations", "__fixtures__"]);
 
-const RELATION_WRITE =
-  /\bstaffRole\s*:\s*\{\s*(connect|connectOrCreate|disconnect|create|set|update|upsert|delete)\b/;
-const ROLE_WRITE_CALL = /\.staffRole\s*\.\s*(create|createMany|update|updateMany|upsert)\s*\(/g;
-const USERS_RELATION = /\busers\s*:\s*\{/;
+/** A property key, bare or quoted ("staffRole", 'staffRole', `staffRole`), as a regex source. */
+const key = (name: string) =>
+  String.raw`(?:\b${name}\b|["'` + "`" + String.raw`]${name}["'` + "`" + "])";
+// Any staffRole property on an object literal, wherever the object is built (a write input assembled elsewhere and passed in
+// as `data` is caught where it is built). Only read shapes pass: `true`, `false`, or an object opening with select / include
+// / is / isNot.
+const STAFF_ROLE_KEY = new RegExp(key("staffRole") + String.raw`\s*:\s*`, "g");
+const READ_VALUE = /^(?:true\b|false\b|\{\s*(?:select|include|is|isNot)\b)/;
+const STAFF_ROLE_SHORTHAND = /[{,]\s*staffRole\s*(?=[,}])/g;
+const STAFF_ROLE_STRING = /["'`]staffRole["'`](?!\s*:)/g;
+// Role-side writes: a users write inside a staffRole model call, or inside a nested staffRoles block (the Tenant side).
+const ROLE_SIDE_OPENERS = [
+  /\.staffRole\s*\.\s*(?:create|createMany|update|updateMany|upsert)\s*\(/g,
+  new RegExp(key("staffRoles") + String.raw`\s*:\s*\{`, "g"),
+];
+const USERS_WRITE = new RegExp(
+  key("users") +
+    String.raw`\s*:(?!\s*(?:true\b|false\b|\{\s*(?:select|include|where|orderBy|take|skip)\b))`,
+);
+
+/** The text from the opening bracket at `open` to its matching close (or the end of the text). */
+function balanced(text: string, open: number): string {
+  const o = text[open];
+  const c = o === "(" ? ")" : "}";
+  let depth = 0;
+  for (let i = open; i < text.length; i++) {
+    if (text[i] === o) depth++;
+    else if (text[i] === c && --depth === 0) return text.slice(open, i + 1);
+  }
+  return text.slice(open);
+}
 
 /** The offending snippets in one file's text, or none. */
 function linkWriteViolations(text: string): string[] {
   const out: string[] = [];
-  const direct = text.match(new RegExp(RELATION_WRITE.source, "g"));
-  if (direct) out.push(...direct);
-  for (const m of text.matchAll(ROLE_WRITE_CALL)) {
-    const body = text.slice(m.index ?? 0, (m.index ?? 0) + 1500);
-    if (USERS_RELATION.test(body)) out.push(`${m[0]} ... users: {`);
+  for (const m of text.matchAll(STAFF_ROLE_KEY)) {
+    const at = (m.index ?? 0) + m[0].length;
+    if (!READ_VALUE.test(text.slice(at, at + 40))) out.push(`${m[0]}${text.slice(at, at + 30)}`);
+  }
+  for (const m of text.matchAll(STAFF_ROLE_SHORTHAND)) {
+    const close = text.indexOf("}", (m.index ?? 0) + m[0].length);
+    const destructuring = close >= 0 && /^\s*=(?![=>])/.test(text.slice(close + 1));
+    if (!destructuring) out.push(`shorthand ${m[0].trim()}`);
+  }
+  for (const m of text.matchAll(STAFF_ROLE_STRING)) out.push(`string ${m[0]}`);
+  for (const opener of ROLE_SIDE_OPENERS) {
+    for (const m of text.matchAll(opener)) {
+      const block = balanced(text, (m.index ?? 0) + m[0].length - 1);
+      if (USERS_WRITE.test(block)) out.push(`${m[0]} ... users: {`);
+    }
   }
   return out;
 }
@@ -49,7 +86,7 @@ function walk(dir: string, acc: string[] = []): string[] {
 }
 
 describe("staff-role link writes (W-1496 T3a-1, SA-1550 #4)", () => {
-  it("the matcher catches every relation-write form and passes the scalar form", () => {
+  it("the matcher catches every relation-write form (quoted, built elsewhere, Tenant-side) and passes the scalar form and reads", () => {
     for (const op of [
       "connect",
       "connectOrCreate",
@@ -70,6 +107,34 @@ describe("staff-role link writes (W-1496 T3a-1, SA-1550 #4)", () => {
         `await tx.staffRole.update({ where: { id }, data: { users: { connect: [{ id: u }] } } })`,
       ),
     ).toHaveLength(1);
+    // a quoted key, an input built elsewhere, the shorthand, a string key
+    for (const src of [
+      `data: { "staffRole": { connect: { id } } }`,
+      `data: { 'staffRole': { disconnect: true } }`,
+      `const link = { connect: { id: roleId } };\nawait tx.user.update({ where, data: { staffRole: link } })`,
+      `const input = { name, staffRole: buildLink(roleId) };`,
+      `await tx.user.update({ where, data: { name, staffRole } })`,
+      `data["staffRole"] = link;`,
+    ]) {
+      expect([src, linkWriteViolations(src).length]).toEqual([src, 1]);
+    }
+    // Tenant-side nesting: staffRoles -> create -> users -> connect
+    for (const src of [
+      `await tx.tenant.update({ where, data: { staffRoles: { create: { name: "x", users: { connect: [{ id }] } } } } })`,
+      `await prisma.tenant.create({ data: { "staffRoles": { create: [{ name, "users": { connect: { id } } }] } } })`,
+    ]) {
+      expect([src, linkWriteViolations(src).length]).toEqual([src, 1]);
+    }
+    // reads pass
+    for (const src of [
+      `select: { staffRole: { select: { name: true } } }`,
+      `where: { staffRole: { is: { name } } }`,
+      `const { staffRole } = user;`,
+      `await tx.staffRole.update({ where: { id }, data: { name }, include: { users: true } })`,
+      `await prisma.tenant.create({ data: { users: { create: [{ username }] }, staffRoles: { create: { name } } } })`,
+    ]) {
+      expect([src, linkWriteViolations(src)]).toEqual([src, []]);
+    }
     expect(linkWriteViolations(`data: { staffRoleId: role.id }`)).toEqual([]);
     expect(linkWriteViolations(`include: { staffRole: true }`)).toEqual([]);
     expect(
