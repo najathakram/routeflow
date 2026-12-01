@@ -1,4 +1,4 @@
-import { BadRequestException, type ExecutionContext } from "@nestjs/common";
+import { BadRequestException, Logger, type ExecutionContext } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { Reflector } from "@nestjs/core";
 import { Test } from "@nestjs/testing";
@@ -181,6 +181,25 @@ describe("SettingsController: navLayout (SA-1209 F-1)", () => {
       layout(["/orders"]),
     );
     expect(JSON.parse(store.get(k(NAV_LAYOUT_CONFIG_KEY))!)).toEqual(layout(["/orders"]));
+  });
+
+  it("R-567 LOW: the failed-audit log names the tenant and the error, code or not", async () => {
+    const logged = jest.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+    try {
+      (prisma.auditLog.create as jest.Mock).mockRejectedValueOnce(new Error("db down"));
+      await controller.updateNavLayout(layout(["/orders"]), admin);
+      (prisma.auditLog.create as jest.Mock).mockRejectedValueOnce(
+        Object.assign(new Error("unique"), { code: "P2002" }),
+      );
+      await controller.updateNavLayout(layout(["/orders"]), admin);
+      const lines = logged.mock.calls.map(([m]) => String(m));
+      expect(lines).toEqual([
+        expect.stringMatching(/tenant acme.*db down/),
+        expect.stringMatching(/tenant acme.*P2002/),
+      ]);
+    } finally {
+      logged.mockRestore();
+    }
   });
 
   it("the reader drops /settings from hidden and collapses duplicates", async () => {

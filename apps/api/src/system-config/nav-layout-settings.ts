@@ -1,5 +1,6 @@
 import { BadRequestException, Logger } from "@nestjs/common";
 import type { NavLayout } from "@routeflow/types";
+import type { SystemConfigService } from "./system-config.service";
 
 /**
  * The per-tenant sidebar layout (SA-1209): the key, the limit, the tolerant reader and the shape check.
@@ -70,11 +71,11 @@ export function validateNavLayoutInput(raw: unknown): NavLayout {
 // The PATCH and (later) the W-1501 presets both call this, so the shape check and the audit row never fork.
 
 export interface NavLayoutWriteDeps {
-  /** The tenant-scoped config store (SystemConfigService: it refuses a write with no tenant). */
-  svc: {
-    get(key: string): Promise<string | null>;
-    set(key: string, value: string): Promise<unknown>;
-  };
+  /**
+   * The tenant-scoped config store: it refuses a write with no tenant. Typed by the service's name so the SA-1102
+   * caller census sees and classifies this writer's read and write (R-567).
+   */
+  svc: Pick<SystemConfigService, "get" | "set">;
   auditLog: { create(args: { data: Record<string, unknown> }): Promise<unknown> };
 }
 
@@ -114,8 +115,16 @@ export async function writeNavLayout(
       },
     });
   } catch (err: unknown) {
+    // R-567 LOW: name the tenant and the failure (the code when there is one, else the message), so it can be found
+    const e = err as { code?: unknown; message?: unknown } | null;
+    const why =
+      typeof e?.code === "string" || typeof e?.code === "number"
+        ? String(e.code)
+        : typeof e?.message === "string"
+          ? e.message
+          : "unknown error";
     new Logger("writeNavLayout").error(
-      `Failed to write the sidebar layout audit row: ${(err as { code?: string })?.code ?? "error"}`,
+      `Failed to write the sidebar layout audit row for tenant ${actor.tenantId}: ${why}`,
     );
   }
   return after;
