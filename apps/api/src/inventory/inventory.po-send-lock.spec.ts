@@ -1,5 +1,6 @@
 import { Test } from "@nestjs/testing";
-import { BadRequestException } from "@nestjs/common";
+import { BadRequestException, ServiceUnavailableException } from "@nestjs/common";
+import { API_ERROR_CODES } from "../common/api-error-codes";
 import { InventoryService } from "./inventory.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { createMockPrisma } from "../testing/prisma-mock";
@@ -75,6 +76,41 @@ describe("W-1477 S3a: sendPurchaseOrder decides under the PO row lock", () => {
       (err) => err,
     );
     expect(e?.getStatus?.()).toBe(404);
+    expect(prisma.purchaseOrder.update).not.toHaveBeenCalled();
+  });
+});
+
+describe("W-1477 S3a (R-545): a lock wait on the send flip is retried, never a raw 500", () => {
+  const lockTimeout = () => Object.assign(new Error("lock timeout"), { code: "55P03" });
+
+  it("a lock timeout re-runs the whole flip, which then marks the PO SENT", async () => {
+    const { prisma, service, order } = await setup("DRAFT");
+    let attempts = 0;
+    prisma.txExecuteRaw.mockImplementation(async (strings: TemplateStringsArray) => {
+      const sql = Array.isArray(strings) ? strings.join("?") : String(strings);
+      if (!/"PurchaseOrder"[\s\S]*FOR UPDATE/.test(sql)) return 0;
+      attempts += 1;
+      if (attempts === 1) throw lockTimeout();
+      order.push("lock");
+      return 0;
+    });
+    const res: any = await service.sendPurchaseOrder("po-1");
+    expect(res.status).toBe("SENT");
+    expect(attempts).toBe(2);
+    expect(order).toEqual(["lock", "read", "write"]);
+  });
+
+  it("when every attempt times out, the caller gets the coded, retryable 503 and nothing is written", async () => {
+    const { prisma, service } = await setup("DRAFT");
+    prisma.txExecuteRaw.mockImplementation(async () => {
+      throw lockTimeout();
+    });
+    const e = await service.sendPurchaseOrder("po-1").then(
+      () => null,
+      (err) => err,
+    );
+    expect(e).toBeInstanceOf(ServiceUnavailableException);
+    expect(e.getResponse()).toMatchObject({ code: API_ERROR_CODES.LOCK_UNAVAILABLE });
     expect(prisma.purchaseOrder.update).not.toHaveBeenCalled();
   });
 });

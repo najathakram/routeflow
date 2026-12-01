@@ -36,6 +36,7 @@ import { RegulatedLedgerService, type FiledPeriod } from "../regulated/regulated
 import { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { lockOrderRow } from "../credit-notes/credit-note-locks";
 import { assertCreditCustomerNotWalkIn } from "../credit-notes/walk-in-credit-guard";
+import { creditNoteRemaining } from "../customers/available-credit";
 import {
   addCredits,
   toHeadroomLine,
@@ -1802,6 +1803,7 @@ export class ReturnsService {
         invoiceNumber: inv.invoiceNumber,
         applied,
         balanceDue: confirmedBalance(inv.total, inv.payments),
+        kept: await this.keptAfterApply(creditNoteId, where),
       };
     } catch (err) {
       const code = (err as { getResponse?: () => { code?: string } })?.getResponse?.()?.code;
@@ -1814,6 +1816,26 @@ export class ReturnsService {
         this.logger.error(`Refund credit apply failed, kept as credit: ${where}: ${message}`);
       }
       return null;
+    }
+  }
+
+  /**
+   * W-1575 D: "kept as credit" is the note's own credit left after the apply (available-credit.ts, SA-1208 D7). The apply
+   * has already committed, so this read never throws (#4700 R-592 M1): a failed read shows 0 kept and logs a warning,
+   * and the refund still reports the credit as applied.
+   */
+  private async keptAfterApply(creditNoteId: string, where: string): Promise<number> {
+    try {
+      const note = await this.prisma.forTenant().creditNote.findUnique({
+        where: { id: creditNoteId },
+        select: { amount: true, amountUsed: true, status: true, expiresAt: true },
+      });
+      return note ? creditNoteRemaining(note, new Date()) : 0;
+    } catch (err) {
+      this.logger.warn(
+        `Refund credit applied; its kept-as-credit figure was not read: ${where}: ${(err as Error)?.message ?? err}`,
+      );
+      return 0;
     }
   }
 
