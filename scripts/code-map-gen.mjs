@@ -20,8 +20,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
-const require = createRequire(import.meta.url);
-const { stripCommentsAndStrings } = require("./lib/graph-core.cjs");
+const { stripCommentsAndStrings } = createRequire(import.meta.url)("./lib/graph-core.cjs");
 
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const MAP_DIR = ".claude/code-map";
