@@ -82,10 +82,12 @@ import { TOBACCO_CATEGORY_NAME, isTobaccoCategoryName } from "../common/tobacco-
 import {
   assertBarcodeAvailable,
   lockBarcodeCodes,
+  lockProductRow,
   mapBarcodeUniqueViolation,
   syncProductBarcodesFromLegacy,
   syncProductImagesFromLegacy,
 } from "./product-catalog-sync";
+import { costChanged, writeCostChanged, type CostVia } from "./cost-audit";
 import {
   labelIdForText,
   labelNameKey,
@@ -1163,6 +1165,11 @@ export class ProductsService {
        * controller passes it directly.
        */
       reparentVia?: FamilyAssignVia;
+      /**
+       * W-1504 R9: REQUIRED (a plain Error otherwise) when this write changes `standardCost` at 4 dp, so the
+       * `product.cost-changed` row names its door: STAFF (the PATCH controller, the family doors) or IMPORT.
+       */
+      costVia?: CostVia;
     },
   ) {
     // 681 site 16: a client-sent tracked category must be this tenant's own, proven before any tx.
@@ -1436,6 +1443,14 @@ export class ProductsService {
       throw new Error(
         "ProductsService.update changed parentProductId without options.reparentVia (use assignToParent / unlinkFromParent)",
       );
+    }
+    // W-1504 R9: refuse before the transaction (an echo of the stored cost at 4 dp is not a change and passes).
+    if (
+      dto.standardCost !== undefined &&
+      costChanged(existing.standardCost, dto.standardCost) &&
+      !options?.costVia
+    ) {
+      throw new Error("ProductsService.update changed standardCost without options.costVia");
     }
     const txDone = this.prisma.tenantTransaction(async (tx: any) => {
       // units_v1: a pack edit (unit word, size or regulated section) must not invalidate the levels on
@@ -1716,11 +1731,15 @@ export class ProductsService {
           actorId: options?.actorId,
         });
       }
+      // W-1504 R9: a cost write takes this row's lock first (the UPDATE right after would take it anyway), so the cost it
+      // replaces is read under the lock.
+      const costWrite = data.standardCost !== undefined;
+      if (costWrite) await lockProductRow(tx, tenantId, id);
       // The category text this write REPLACES, read inside the tx (the label sync below compares name keys against it,
       // never the pre-transaction read). A plain read: the UPDATE right after takes the row lock (house lock order).
       const before = await tx.product.findFirst({
         where: { id },
-        select: { category: true, parentProductId: true },
+        select: { category: true, parentProductId: true, standardCost: true },
       });
       let row;
       try {
@@ -1731,6 +1750,24 @@ export class ProductsService {
         } catch (mapped) {
           mapNameUniqueViolation(mapped, dto.name ?? existing.name, !!existing.parentProductId);
         }
+      }
+      // W-1504 R9: one product.cost-changed row when the cost really moved (4 dp), in this transaction.
+      if (costWrite && costChanged(before?.standardCost, row.standardCost)) {
+        // In-tx twin of the pre-tx guard: a cost that moved after findOne(), or a pack introduction's scaled cost.
+        if (!options?.costVia) {
+          throw new Error("ProductsService.update changed standardCost without options.costVia");
+        }
+        await writeCostChanged(tx, {
+          tenantId,
+          productId: id,
+          before: before?.standardCost,
+          after: row.standardCost,
+          actor: {
+            userId: options.actorId ?? null,
+            impersonatedBy: options.impersonatedBy ?? null,
+            via: options.costVia,
+          },
+        });
       }
       // Sync from the row the UPDATE returned (the post-write values, under its row lock), not from
       // `existing`: a concurrent image upload between the read and this write would otherwise be
@@ -2036,8 +2073,11 @@ export class ProductsService {
       {
         packPrecondition: "internal", // the move itself writes no pack field; extraChanges (the import) may carry unitsPerBox, a trusted internal write
         reparentVia: opts.via,
+        // W-1504 R9: extraChanges (the import's cost cell) is audited under the door's via.
+        costVia: opts.via === "import" ? "IMPORT" : "STAFF",
         suppressEmit: opts.suppressEmit,
         actorId: opts.actorId ?? null,
+        impersonatedBy: opts.impersonatedBy ?? null,
         actorName: opts.actorName ?? null,
       },
     );
