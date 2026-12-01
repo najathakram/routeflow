@@ -565,6 +565,8 @@ export const API_ERROR_CODES = {
   INVOICE_RECIPIENT_MISSING: "INVOICE_RECIPIENT_MISSING",
   /** W-1477 S3a: a purchase order email has no routable recipient (none on the supplier, none entered). */
   PO_SUPPLIER_EMAIL_MISSING: "PO_SUPPLIER_EMAIL_MISSING",
+  /** W-1477 S3b (R-610): the PO email was delivered but its status did not move (503); a retry flips it without emailing again. */
+  PO_SENT_STATUS_PENDING: "PO_SENT_STATUS_PENDING",
   EMAIL_SEND_FAILED: "EMAIL_SEND_FAILED",
   /** #2088: the same invoice was emailed too many times in a short window (429). */
   EMAIL_SEND_THROTTLED: "EMAIL_SEND_THROTTLED",
