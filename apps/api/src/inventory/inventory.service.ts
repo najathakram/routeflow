@@ -1695,7 +1695,8 @@ export class InventoryService {
     const [data, total] = await Promise.all([
       this.prisma.forTenant().purchaseOrder.findMany({
         where,
-        include: { supplier: { select: { id: true, name: true } }, items: true },
+        // W-1477 S3b: the row's Send to supplier fills its address from the supplier's email.
+        include: { supplier: { select: { id: true, name: true, email: true } }, items: true },
         skip,
         take: limit,
         orderBy: { createdAt: "desc" },

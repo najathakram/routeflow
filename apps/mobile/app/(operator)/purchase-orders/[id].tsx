@@ -5,6 +5,7 @@ import { ios } from "@routeflow/ui/tokens";
 import { NavBackButton, NavBar, Pill } from "@routeflow/ui/mobile/ios";
 import {
   usePurchaseOrder,
+  usePurchaseOrderPdf,
   useSendPO,
   useClosePO,
   type POItem,
@@ -12,10 +13,17 @@ import {
 } from "../../../lib/api/purchase-orders";
 import { showToast } from "../../../lib/toast";
 import { confirm } from "../../../lib/confirm";
+import { ACTIVATION_BUDGET_MS, sharePdf } from "../../../lib/share-pdf";
 import { fmtCalendarDate } from "../../../lib/format-date";
 import { poLineSubtotal } from "../../../lib/po-line-subtotal";
 import { fmtReceiptAt, poReceiptRows } from "../../../lib/po-receipts";
-import { poActions, poDisplayTotal } from "../../../lib/po-list-logic";
+import {
+  PO_SEND_WORDS,
+  poActions,
+  poDisplayTotal,
+  poSendConfirm,
+  poSendTo,
+} from "../../../lib/po-list-logic";
 import { linePack, unitsLabel } from "@routeflow/pricing";
 
 function statusPill(status: POStatus): {
@@ -49,6 +57,7 @@ export default function PurchaseOrderDetailScreen() {
   const { data: po, isLoading } = usePurchaseOrder(id ?? "");
   const sendMut = useSendPO();
   const closeMut = useClosePO();
+  const pdfMut = usePurchaseOrderPdf();
 
   if (isLoading || !po) {
     return (
@@ -71,17 +80,49 @@ export default function PurchaseOrderDetailScreen() {
   // W-1477 S1: one rule with web and the server (poActions); Close was RECEIVED-only here.
   const { receive: canReceive, send: canSend, close: canClose } = poActions(po.status);
 
+  // W-1477 S3b: the words are web's (PO_SEND_WORDS). Send to supplier emails the PO with its PDF attached and marks it
+  // sent only when the email is delivered; Mark as sent only marks it; Share PDF hands the PDF to the share sheet.
+  const sendTo = poSendTo(po);
   const handleSend = () => {
+    if (!sendTo) return;
+    const ask = poSendConfirm(po, sendTo);
     confirm(
-      "Send PO?",
-      "This will mark the PO as Sent to the supplier.",
+      ask.title,
+      ask.message,
       () =>
-        sendMut.mutate(id ?? "", {
-          onSuccess: () => showToast("PO sent to supplier"),
-          onError: (e: any) => showToast(e?.response?.data?.message ?? e?.message ?? "Try again."),
-        }),
+        sendMut.mutate(
+          { id: po.id, email: true, to: sendTo },
+          {
+            onSuccess: (res) => showToast(PO_SEND_WORDS.sent(po.poNumber, res?.sentTo ?? sendTo)),
+            onError: () => showToast(PO_SEND_WORDS.sendFailed(po.poNumber)),
+          },
+        ),
       { confirmText: "Send" },
     );
+  };
+
+  const handleMarkSent = () =>
+    sendMut.mutate(
+      { id: po.id },
+      {
+        onSuccess: () => showToast(PO_SEND_WORDS.markedSent(po.poNumber)),
+        onError: () => showToast(PO_SEND_WORDS.markFailed(po.poNumber)),
+      },
+    );
+
+  const handleSharePdf = async () => {
+    const tappedAt = Date.now();
+    try {
+      const url = await pdfMut.mutateAsync(po.id);
+      await sharePdf({
+        url,
+        filename: `${po.poNumber}.pdf`,
+        dialogTitle: po.poNumber,
+        budgetMs: Math.max(0, ACTIVATION_BUDGET_MS - (Date.now() - tappedAt)),
+      });
+    } catch {
+      showToast(PO_SEND_WORDS.pdfFailed(po.poNumber));
+    }
   };
 
   const handleClose = () => {
@@ -159,16 +200,34 @@ export default function PurchaseOrderDetailScreen() {
             </Pressable>
           ) : null}
 
-          {/* Send PO button (DRAFT → SENT) */}
+          {/* Send to supplier (email + PDF) and Mark as sent: DRAFT → SENT */}
           {canSend ? (
             <Pressable
-              style={[styles.receiveBtn, { backgroundColor: ios.system.orangeInk }]}
+              style={[
+                styles.receiveBtn,
+                { backgroundColor: ios.system.orangeInk },
+                !sendTo && { opacity: 0.5 },
+              ]}
               onPress={handleSend}
-              disabled={sendMut.isPending}
+              disabled={sendMut.isPending || !sendTo}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: sendMut.isPending || !sendTo }}
+              accessibilityHint={sendTo ? undefined : PO_SEND_WORDS.noEmail}
             >
               <Text style={styles.receiveBtnText}>
-                {sendMut.isPending ? "Sending…" : "Send to Supplier"}
+                {sendMut.isPending ? "Sending…" : PO_SEND_WORDS.send}
               </Text>
+            </Pressable>
+          ) : null}
+          {canSend && !sendTo ? <Text style={styles.meta}>{PO_SEND_WORDS.noEmail}</Text> : null}
+          {canSend ? (
+            <Pressable
+              style={[styles.receiveBtn, { backgroundColor: ios.label2 }]}
+              onPress={handleMarkSent}
+              disabled={sendMut.isPending}
+              accessibilityRole="button"
+            >
+              <Text style={styles.receiveBtnText}>{PO_SEND_WORDS.markSent}</Text>
             </Pressable>
           ) : null}
 
@@ -184,6 +243,18 @@ export default function PurchaseOrderDetailScreen() {
               </Text>
             </Pressable>
           ) : null}
+
+          {/* Share PDF: any status */}
+          <Pressable
+            style={[styles.receiveBtn, { backgroundColor: ios.label2 }]}
+            onPress={handleSharePdf}
+            disabled={pdfMut.isPending}
+            accessibilityRole="button"
+          >
+            <Text style={styles.receiveBtnText}>
+              {pdfMut.isPending ? "Preparing…" : PO_SEND_WORDS.sharePdf}
+            </Text>
+          </Pressable>
 
           {/* Items table */}
           {po.items.length > 0 ? (
