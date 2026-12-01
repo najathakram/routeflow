@@ -1,10 +1,13 @@
 import { PURCHASE_ORDER_STATUS_VALUES } from "@routeflow/types";
 import {
   PO_FILTERS,
+  PO_SEND_WORDS,
   formatPoMoney,
   poDisplayTotal,
   poFilterFromLabel,
   poListStatusParam,
+  poSendConfirm,
+  poSendTo,
   poStatusPill,
 } from "../lib/po-list-logic";
 
@@ -94,5 +97,37 @@ describe("filters", () => {
     expect(poFilterFromLabel("Open")).toBe("OPEN");
     expect(poFilterFromLabel("Received")).toBe("RECEIVED");
     expect(poFilterFromLabel("nonsense")).toBe("ALL");
+  });
+});
+
+describe("W-1477 S3b: sending a PO to its supplier (SA-C's words, the same as web)", () => {
+  it("the send address is the supplier's email, trimmed; none when it is blank or missing", () => {
+    expect(poSendTo({ supplier: { email: "  orders@acme.test " } })).toBe("orders@acme.test");
+    expect(poSendTo({ supplier: { email: "   " } })).toBeNull();
+    expect(poSendTo({ supplier: { email: null } })).toBeNull();
+    expect(poSendTo({ supplier: undefined })).toBeNull();
+  });
+
+  it("the confirm names the PO and the address, and says the notes print on the PDF when there are notes", () => {
+    expect(poSendConfirm({ poNumber: "PO-0007", notes: "Dock 2" }, "orders@acme.test")).toEqual({
+      title: "Send to supplier?",
+      message: "Email PO-0007 to orders@acme.test. Notes print on the PDF.",
+    });
+    expect(poSendConfirm({ poNumber: "PO-0007", notes: "  " }, "orders@acme.test").message).toBe(
+      "Email PO-0007 to orders@acme.test.",
+    );
+  });
+
+  it("the words", () => {
+    expect(PO_SEND_WORDS.send).toBe("Send to supplier");
+    expect(PO_SEND_WORDS.markSent).toBe("Mark as sent");
+    expect(PO_SEND_WORDS.sharePdf).toBe("Share PDF");
+    expect(PO_SEND_WORDS.noEmail).toBe("Add an email for this supplier to send the PO.");
+    expect(PO_SEND_WORDS.sent("PO-0007", "orders@acme.test")).toBe(
+      "Sent PO-0007 to orders@acme.test.",
+    );
+    expect(PO_SEND_WORDS.sendFailed("PO-0007")).toBe("Couldn't send PO-0007. Try again.");
+    expect(PO_SEND_WORDS.markedSent("PO-0007")).toBe("PO-0007 marked as sent.");
+    expect(PO_SEND_WORDS.markFailed("PO-0007")).toBe("Couldn't mark PO-0007 as sent. Try again.");
   });
 });
