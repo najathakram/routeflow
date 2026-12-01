@@ -20,9 +20,10 @@ const DAY = 86_400_000;
 const FIELDS = ["id", "spec", "title", "reason", "addedAt", "expiresAt", "owner"];
 // test(...), test.only/skip/fixme/fail/slow(...), test.describe(...) and its .only/.skip/.serial/.parallel/.fixme
 // forms. A title may be a template literal over several lines ([\s\S], not `.`); a quote or backtick inside it can
-// only appear escaped.
+// only appear escaped. A backslash is consumed only by the escape branch (`(?!\1|\\)`), so the two branches never
+// match the same text: an unclosed title full of backslashes fails in linear time, not exponential (R-537).
 const TITLE_RE =
-  /\btest(?:\.(?:describe|only|skip|fixme|fail|slow|serial|parallel))*\(\s*(["'`])((?:\\[\s\S]|(?!\1)[\s\S])*?)\1/g;
+  /\btest(?:\.(?:describe|only|skip|fixme|fail|slow|serial|parallel))*\(\s*(["'`])((?:\\[\s\S]|(?!\1|\\)[\s\S])*?)\1/g;
 
 /** Tagged test titles per spec file: [{ spec, title }], in file then source order. */
 export function taggedSpecs(specs) {

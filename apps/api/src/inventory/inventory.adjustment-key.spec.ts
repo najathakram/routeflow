@@ -5,6 +5,8 @@ import { BadRequestException, ConflictException, Logger } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { InventoryService } from "./inventory.service";
 import { InventoryController } from "./inventory.controller";
+import type { PurchaseOrderPdfService } from "./purchase-order-pdf.service";
+import type { PurchaseOrderSendEmailService } from "./purchase-order-send-email";
 import { InventoryMovementsExportService } from "./inventory-movements-export.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { IdempotencyService } from "../common/idempotency.service";
@@ -282,6 +284,8 @@ describe("InventoryController POST movements/adjustment: the Idempotency-Key hea
     const ctrl = new InventoryController(
       { recordAdjustment } as unknown as InventoryService,
       {} as unknown as InventoryMovementsExportService,
+      {} as unknown as PurchaseOrderPdfService,
+      {} as unknown as PurchaseOrderSendEmailService,
     );
     await ctrl.recordAdjustment(body, { id: "user-1" }, "key-1");
     await ctrl.recordAdjustment(body, { id: "user-1" });

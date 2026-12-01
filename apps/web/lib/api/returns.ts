@@ -8,6 +8,7 @@ import type {
   FiledPeriod,
   InlineRefundTender,
   ReturnKind,
+  RefundCreditApplied,
   UnbilledReturnItem,
 } from "@routeflow/types";
 export type {
@@ -232,7 +233,11 @@ export interface ProcessRefundDto {
   tender?: InlineRefundTender;
 }
 
-export type ProcessRefundResult = Return & { unbilledItems?: UnbilledReturnItem[] };
+/** SA-1553 r1: `creditApplied` is what a store-credit refund applied to its own source invoice (null when nothing was). */
+export type ProcessRefundResult = Return & {
+  unbilledItems?: UnbilledReturnItem[];
+  creditApplied?: RefundCreditApplied | null;
+};
 
 export function useProcessRefund() {
   const qc = useQueryClient();
