@@ -45,6 +45,15 @@
       "mode": "enforce"
     },
     {
+      "id": "R5b",
+      "routine": "Code map auto-refresh (generated symbol index + mappedSha)",
+      "binds": "fleet scheduler",
+      "kind": "job",
+      "ref": "code-map-refresh",
+      "mode": "enforce",
+      "note": "fleet job (scripts/fleet/jobs.json, win32): scripts/fleet/code-map-job.mjs every 5 min, on any origin/master move, regenerates the map from origin/master with scripts/code-map-gen.mjs (no LLM), rewrites the machine-local live copy ~/.routeflow/code-map-live/ (orient points lanes at it) and, at most hourly, opens or updates ONE docs-only PR (branch docs/code-map-auto) for the desk; prose stays hand-written, generated/NEEDS-PROSE.md flags new modules; a failure leaves ~/.routeflow/fleet/code-map-alert.txt, which ops-health shows"
+    },
+    {
       "id": "R6",
       "routine": "Stale checkout warning",
       "binds": "every session",
@@ -57,10 +66,10 @@
       "id": "R7",
       "routine": "Graph refresh",
       "binds": "each machine",
-      "kind": "none",
-      "ref": "",
-      "mode": "none",
-      "note": "no scheduler yet (scripts/graph-refresh.mjs exists, nothing runs it)"
+      "kind": "job",
+      "ref": "graph-refresh",
+      "mode": "enforce",
+      "note": "fleet job (scripts/fleet/jobs.json, win32): scripts/fleet/graph-job.mjs every 5 min starts scripts/graph-refresh.mjs on the host: --incremental (changed files only, no heavy slot) on any origin/master move, a full rebuild nightly or after a failed incremental canary or run (at most every 2 h, only with the heavy-slot queue empty); a failure leaves graphify-out/REFRESH-ALERT.txt, which ops-health shows"
     },
     {
       "id": "R8",
