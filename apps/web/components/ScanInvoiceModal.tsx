@@ -58,6 +58,8 @@ import { roundMoney } from "@routeflow/pricing";
 import { RAISED_PO_NOTE, poIntentRefusal, raisePoBlocker } from "@/lib/raise-po";
 import { SCAN_LOCK_BODY, isScanPlanLock } from "@/lib/scan-po-lock";
 import { scanFailureCopy } from "@/lib/scan-failure-copy";
+import { useAuth } from "@/lib/auth-context";
+import { isAccountAdmin } from "@/lib/auth";
 import { buildVendorBillPayload } from "@/lib/scan-bill-payload";
 import { RaisePoToggle } from "./RaisePoToggle";
 import { apiClient } from "@/lib/api-client";
@@ -389,6 +391,7 @@ export function ScanInvoiceModal({
   onPurchaseOrderCreated,
 }: Props) {
   const { toast } = useToast();
+  const { user } = useAuth();
   const [step, setStep] = React.useState<"upload" | "processing" | "review">("upload");
   // Row index a "Create product from this line" quick-create is open for.
   const [createFromRow, setCreateFromRow] = React.useState<number | null>(null);
@@ -730,7 +733,7 @@ export function ScanInvoiceModal({
       // A plan gate that closed after the page loaded answers 403: show the friendly lock copy,
       // never the server's raw message. Every failure reads as closed copy (lib/scan-failure-copy.ts).
       const planLocked = intent === "purchase-order" && isScanPlanLock(err);
-      const failure = scanFailureCopy(err, planLocked);
+      const failure = scanFailureCopy(err, planLocked, isAccountAdmin(user));
       if (singleFlow) {
         toast({ title: failure.title, description: failure.description, variant: "error" });
         setStep("upload");

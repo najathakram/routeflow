@@ -18,6 +18,10 @@ describe("planPickCopy", () => {
     ],
     [API_ERROR_CODES.PLAN_PICK_ASK_FOR_LINK, "To pay for a new plan, ask us for a payment link."],
     [
+      API_ERROR_CODES.SUBSCRIBE_YEARLY_PLAN,
+      "Your plan is billed yearly, so plan changes go through us. Contact us to change your plan.",
+    ],
+    [
       API_ERROR_CODES.CHECKOUT_PAYMENT_IN_PROGRESS,
       "A payment for your plan is still going through. Try again in a few minutes.",
     ],
