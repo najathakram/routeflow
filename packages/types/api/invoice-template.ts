@@ -178,7 +178,7 @@ export const INVOICE_TEMPLATE_SECTIONS: readonly InvoiceTemplateSection[] = [
   {
     id: "availableCredit",
     group: "account",
-    label: "Available credit",
+    label: "Show credit on account",
     help: "",
     control: { kind: "pending", owner: "W-1486 PR-6" },
   },
@@ -197,14 +197,14 @@ export const INVOICE_TEMPLATE_SECTIONS: readonly InvoiceTemplateSection[] = [
   {
     id: "showPaymentInstructions",
     group: "payment",
-    label: "How to pay",
+    label: "Show how to pay",
     help: "",
     control: { kind: "pending", owner: "W-1486 PR-5" },
   },
   {
     id: "hideDueTerms",
     group: "payment",
-    label: "Due date and terms",
+    label: "Show due date and terms",
     help: "",
     control: { kind: "pending", owner: "W-1486 PR-4" },
   },
@@ -239,14 +239,15 @@ export const INVOICE_TEMPLATE_SECTIONS: readonly InvoiceTemplateSection[] = [
   {
     id: "footerText",
     group: "text",
-    label: "Footer",
+    label: "Footer text",
     help: "",
     control: { kind: "pending", owner: "W-1486 PR-4" },
   },
   {
     id: "poweredBy",
     group: "text",
-    label: "Powered by RouteFlow and the generated date",
+    // the product name comes from the one brand constant at render (templateLabel), never typed here (SA-C)
+    label: "Powered by {brand} and the generated date",
     help: "Printed in the footer of every invoice.",
     control: { kind: "locked" },
   },
@@ -276,4 +277,12 @@ export interface InvoiceSettingsDto {
    *  placement so the deposit can be paid immediately; the order stays
    *  editable until delivery. */
   depositCollectAtOrder?: boolean;
+}
+
+/**
+ * A row's label as the editor prints it: `{brand}` is the product name from the one brand constant
+ * (`@routeflow/types/brand`, kept off this package's root so the API never loads it). Pure.
+ */
+export function templateLabel(label: string, brandName: string): string {
+  return label.split("{brand}").join(brandName);
 }
