@@ -351,3 +351,15 @@ test("claim ids never collide: same-minute claims get distinct ids; a reused --r
   assert.equal(reused.code, 2);
   assert.match(reused.err, /already used on #9000/);
 });
+
+// ── R-648d: delta R ids in CLAIM lines, --reviewer and verdict-line ──────────
+test("delta R ids (R-646d, R-597d2) parse in CLAIM lines and are accepted by claim and verdict-line", () => {
+  assert.equal(parseClaim(`CLAIM R-646d · pc-7 · #9000 at ${SHA} · slot delta`).reviewer, "R-646d");
+  const f = fakeGh();
+  const c = run(["claim", "--pr", "9000", "--seat", "pc-7", "--reviewer", "R-646d"], f);
+  assert.equal(c.code, 0, c.err);
+  const argv = ["verdict-line", "--pr", "9000", "--seat", "pc-7", "--reviewer", "R-597d2"];
+  const line = run([...argv, "--verdict", "PASS", "--sha", SHA], f).out;
+  assert.equal(parseVerdict(line).reviewer, "R-597d2");
+  assert.equal(run(["claim", "--pr", "9000", "--seat", "pc-7", "--reviewer", "R-6x-1"], f).code, 2);
+});
