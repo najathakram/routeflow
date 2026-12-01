@@ -25,13 +25,20 @@ import {
   writeAtomic,
 } from "./lib.mjs";
 import { isDocsOnly, listFiles, marksNeeded, prPaths } from "./read-rule.mjs";
-import { TRUSTED_AUTHORS, independentPasses, listVerdicts, readsAt } from "./verdicts.mjs";
+import {
+  R_ID,
+  R_ID_RE,
+  TRUSTED_AUTHORS,
+  independentPasses,
+  listVerdicts,
+  readsAt,
+} from "./verdicts.mjs";
 
 export const CLAIM_TTL_MIN = 90;
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const SEP = String.raw`\s*[·|]\s*`;
 export const CLAIM_RE = new RegExp(
-  String.raw`^\**\s*CLAIM\s+(R-\d+)` +
+  String.raw`^\**\s*CLAIM\s+(${R_ID})(?![\w-])` +
     SEP +
     String.raw`([\w.-]+)` +
     SEP +
@@ -348,7 +355,8 @@ export function main(
       while (used.has(`R-${ms}`)) ms++;
       reviewer = `R-${ms}`;
     }
-    if (!/^R-\d+$/.test(reviewer)) return (log.error("--reviewer must look like R-123"), 2);
+    if (!R_ID_RE.test(reviewer))
+      return (log.error("--reviewer must look like R-123 or a delta id like R-123d"), 2);
     const other = [...(used.get(reviewer) ?? [])].filter((s) => s !== o.seat);
     if (other.length)
       return (log.error(`${reviewer} is already used on #${n} by ${other.join(", ")}`), 2);
@@ -378,7 +386,7 @@ export function main(
   }
   if (o._ === "verdict-line") {
     if (
-      !/^R-\d+$/.test(o.reviewer ?? "") ||
+      !R_ID_RE.test(o.reviewer ?? "") ||
       !/^[\w.-]+$/.test(o.seat ?? "") ||
       !/^(PASS|FAIL)$/.test(o.verdict ?? "") ||
       !/^[0-9a-f]{40}$/.test(o.sha ?? "")

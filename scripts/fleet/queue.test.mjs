@@ -390,3 +390,15 @@ test("verdict-line and claim carry this session; a claim from the builder sessio
   assert.equal(other.code, 0, other.err);
   assert.ok(f.calls.some((x) => x.includes("slot 1 · sess=sess-reader-9")));
 });
+
+// ── R-648d: delta R ids in CLAIM lines, --reviewer and verdict-line ──────────
+test("delta R ids (R-646d, R-597d2) parse in CLAIM lines and are accepted by claim and verdict-line", () => {
+  assert.equal(parseClaim(`CLAIM R-646d · pc-7 · #9000 at ${SHA} · slot delta`).reviewer, "R-646d");
+  const f = fakeGh();
+  const c = run(["claim", "--pr", "9000", "--seat", "pc-7", "--reviewer", "R-646d"], f);
+  assert.equal(c.code, 0, c.err);
+  const argv = ["verdict-line", "--pr", "9000", "--seat", "pc-7", "--reviewer", "R-597d2"];
+  const line = run([...argv, "--verdict", "PASS", "--sha", SHA], f).out;
+  assert.equal(parseVerdict(line).reviewer, "R-597d2");
+  assert.equal(run(["claim", "--pr", "9000", "--seat", "pc-7", "--reviewer", "R-6x-1"], f).code, 2);
+});

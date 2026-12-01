@@ -5,10 +5,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { globMatch, isRegisterPath, marksNeeded, run } from "./merge-desk.mjs";
+import { MERGE_RESERVE_MS, globMatch, isRegisterPath, marksNeeded, run } from "./merge-desk.mjs";
 import { registrySource } from "../lib/registry-root.mjs";
 import { mark } from "./mark.mjs";
-import { acquireLock, loadConfig } from "./lib.mjs";
+import { GH_TIMEOUT_MS, acquireLock, loadConfig } from "./lib.mjs";
 
 const SHA = "a".repeat(40);
 const OTHER = "b".repeat(40);
@@ -1063,7 +1063,7 @@ test("PLANTED the merge is saved to desk-state.json before the Ops note (a SIGKI
 test("PLANTED too little budget left for a merge: refused before gh pr merge", async () => {
   const w = world();
   let t = T0;
-  const r = await desk(w, { deskBudgetSec: 100, mergeReserveSec: 60 }, 1, ["--apply"], tmp(), {
+  const r = await desk(w, { deskBudgetSec: 200, deskKillSec: 100 }, 1, ["--apply"], tmp(), {
     now: () => new Date((t += 20_000)), // every clock read is 20 s later
   });
   assert.ok(!r.merged, r.lines);
@@ -1074,4 +1074,52 @@ test("PLANTED close+reopen is capped per run", async () => {
   const r = await desk(w, { maxReopensPerRun: 0 });
   assert.ok(!w.calls.some((c) => c.startsWith("pr close")), r.lines);
   assert.match(r.lines, /reopen cap/);
+});
+
+// ── Read fixes R-646d / R-648d: delta R ids, fail closed on a malformed VERDICT, merge reserve ────────────
+test("PLANTED a delta-id FAIL (R-646d) blocks; a d2-id PASS (R-597d2) counts", async () => {
+  const w = world({
+    comments: [
+      { body: verdict("R-1", "pc-7") },
+      { body: verdict("R-2", "mac-2") },
+      { body: verdict("R-646d", "mac-3", "FAIL") },
+    ],
+  });
+  w.at(SHA).statuses = noMarks();
+  assert.match((await refusedBy(w, "no-failed-review")).lines, /R-646d \(mac-3\) FAIL/);
+  const ok = world({
+    comments: [{ body: verdict("R-1", "pc-7") }, { body: verdict("R-597d2", "mac-2") }],
+  });
+  ok.at(SHA).statuses = noMarks();
+  assert.ok((await desk(ok)).merged);
+});
+test("PLANTED a VERDICT line naming this PR that does not parse refuses with a DESK ALERT", async () => {
+  const bad = `VERDICT R-9 · mac-3 · #9000 at ${SHA.slice(0, 12)} · FAIL`;
+  const w = world({
+    comments: [{ body: verdict("R-1", "pc-7") }, { body: verdict("R-2", "mac-2") }, { body: bad }],
+  });
+  w.at(SHA).statuses = noMarks();
+  const r = await refusedBy(w, "no-malformed-verdict");
+  assert.ok(
+    r.notes.some((n) => /DESK ALERT/.test(n) && /malformed VERDICT/.test(n)),
+    r.notes.join("\n"),
+  );
+  // A malformed line about ANOTHER PR, or a non-member's, is not this PR's business.
+  const other = world({
+    comments: [
+      { body: verdict("R-1", "pc-7") },
+      { body: verdict("R-2", "mac-2") },
+      { body: `VERDICT R-9 · mac-3 · #9001 at abc · FAIL` },
+      { body: bad, assoc: "NONE" },
+    ],
+  });
+  other.at(SHA).statuses = noMarks();
+  assert.ok((await desk(other)).merged);
+});
+test("PINNED the merge reserve covers gh merge + gh view timeouts plus margin; deskKillSec is the job timeout", () => {
+  assert.equal(MERGE_RESERVE_MS, 2 * GH_TIMEOUT_MS + 10_000);
+  assert.equal(MERGE_RESERVE_MS, 130_000);
+  const jobs = JSON.parse(fs.readFileSync(new URL("./jobs.json", import.meta.url), "utf8"));
+  const job = (jobs.jobs ?? jobs).find((j) => j.id === "desk-apply");
+  assert.equal(config.deskKillSec, job.timeoutSec);
 });
