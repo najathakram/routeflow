@@ -43,7 +43,7 @@ describeDb("readAuditHistory (real Postgres)", () => {
   const audit = (ev: AuditEvent) => prisma.$transaction((tx) => writeAuditEvent(tx, ev));
 
   const read = (tenantId: string, scope: Partial<Parameters<typeof readAuditHistory>[1]>) =>
-    readAuditHistory(prisma, { tenantId, tenantContext: null, ...scope });
+    readAuditHistory(prisma, { tenantId, tenantContext: null, costVisible: true, ...scope });
 
   const voided = (tenantId: string, invoiceId: string, refs: { type: string; id: string }[] = []) =>
     audit({

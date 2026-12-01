@@ -26,7 +26,9 @@ describeDb("audit routes (real Postgres, real RolesGuard)", () => {
   let seed: ReturnType<typeof createPaymentSeeder>;
   let tenantId: string;
   let invoiceId: string;
-  const staff: Record<"admin" | "opFinanceOff" | "opFinanceOn" | "buyer", string> = {} as never;
+  let productId: string;
+  const staff: Record<"admin" | "opFinanceOff" | "opFinanceOn" | "opNoCost" | "buyer", string> =
+    {} as never;
 
   beforeAll(async () => {
     prisma = new PrismaService(new TenantContextService());
@@ -49,7 +51,18 @@ describeDb("audit routes (real Postgres, real RolesGuard)", () => {
     await user("admin", "TENANT_ADMIN");
     await user("opFinanceOff", "OPERATOR", ["FINANCE"]);
     await user("opFinanceOn", "OPERATOR", ["BAD_DEBT"]);
+    await user("opNoCost", "OPERATOR", ["PRICING"]);
     await user("buyer", "CUSTOMER");
+    productId = (
+      await prisma.product.create({
+        data: {
+          tenantId,
+          name: `acme-cost-${tenantId.slice(0, 8)}`,
+          unit: "each",
+          pricePerUnit: 1,
+        },
+      })
+    ).id;
     // AuditTx refuses the global client: the row goes through a transaction, as the writers do.
     await prisma.$transaction((tx) =>
       writeAuditEvent(tx, {
@@ -59,6 +72,17 @@ describeDb("audit routes (real Postgres, real RolesGuard)", () => {
         actor: { userId: staff.admin, impersonatedBy: null, via: "STAFF" },
         before: { status: "SENT" },
         after: { status: "VOID" },
+        refs: [],
+      }),
+    );
+    await prisma.$transaction((tx) =>
+      writeAuditEvent(tx, {
+        tenantId,
+        action: "product.cost-changed",
+        entity: { type: "Product", id: productId },
+        actor: { userId: staff.admin, impersonatedBy: null, via: "STAFF" },
+        before: { standardCost: 3 },
+        after: { standardCost: 5 },
         refs: [],
       }),
     );
@@ -94,6 +118,7 @@ describeDb("audit routes (real Postgres, real RolesGuard)", () => {
       const t = { in: seed.tenantIds };
       await prisma.auditLog.deleteMany({ where: { tenantId: t } });
       await prisma.invoice.deleteMany({ where: { tenantId: t } });
+      await prisma.product.deleteMany({ where: { tenantId: t } });
       await prisma.customer.deleteMany({ where: { tenantId: t } });
       await prisma.user.deleteMany({ where: { tenantId: t } });
       await prisma.tenant.deleteMany({ where: { id: t } });
@@ -131,7 +156,11 @@ describeDb("audit routes (real Postgres, real RolesGuard)", () => {
     expect((await get("/audit/activity", "opFinanceOn", "OPERATOR")).status).toBe(403);
     const res = await get("/audit/activity", "admin", "TENANT_ADMIN");
     expect(res.status).toBe(200);
-    expect(res.body.entries.map((e: { action: string }) => e.action)).toEqual(["invoice.voided"]);
+    // Newest first: the cost change was written after the void.
+    expect(res.body.entries.map((e: { action: string }) => e.action)).toEqual([
+      "product.cost-changed",
+      "invoice.voided",
+    ]);
   });
 
   it("SA-Q7: an activity range wider than 30 days is a 400 AUDIT_RANGE_TOO_WIDE; 30 days is read", async () => {
@@ -150,6 +179,22 @@ describeDb("audit routes (real Postgres, real RolesGuard)", () => {
       "TENANT_ADMIN",
     );
     expect(ok.status).toBe(200);
+  });
+
+  it("R13: a cost-change row reaches only a caller who may see cost", async () => {
+    const path = `/audit/history?entityType=Product&entityId=${productId}`;
+    const actions = (r: { body: { entries: { action: string }[] } }) =>
+      r.body.entries.map((e) => e.action);
+    const admin = await get(path, "admin", "TENANT_ADMIN");
+    expect(admin.status).toBe(200);
+    expect(actions(admin)).toContain("product.cost-changed");
+    const opWithPricing = await get(path, "opFinanceOn", "OPERATOR");
+    expect(opWithPricing.status).toBe(200);
+    expect(actions(opWithPricing)).toContain("product.cost-changed");
+    const opNoCost = await get(path, "opNoCost", "OPERATOR");
+    expect(opNoCost.status).toBe(200);
+    expect(actions(opNoCost)).not.toContain("product.cost-changed");
+    expect(JSON.stringify(opNoCost.body)).not.toMatch(/standardCost/);
   });
 
   it("T32: a buyer token is refused on both routes; no token is refused", async () => {

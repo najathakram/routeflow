@@ -9,6 +9,7 @@ import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { operatorDeniedGroups } from "../auth/permissions/operator-denied-groups";
 import { permissionDeniedException } from "../auth/permissions/permission-errors";
 import { RequirePermission } from "../auth/permissions/permission.decorators";
+import { maySeeCost } from "../common/cost-fields";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { AUDIT_EVENT_REGISTRY, type AuditEventRule } from "./audit-event-registry";
@@ -44,6 +45,11 @@ export async function assertMayReadHistory(
     throw permissionDeniedException([group]);
 }
 
+/** R13 (R-715): whether this caller may see cost rows: the one cost-access rule, the deny list read live. */
+export async function mayReadCostRows(prisma: PrismaService, user: JwtPayload): Promise<boolean> {
+  return maySeeCost({ role: user.role, deniedGroups: await operatorDeniedGroups(prisma, user) });
+}
+
 /**
  * W-1504 PR-7a-2 (R13): History and Activity. Staff only: a buyer, a driver-only account or no token never reaches
  * either route. TENANT_ADMIN satisfies `@Roles(OPERATOR)`.
@@ -70,6 +76,7 @@ export class AuditController {
       entity: { type: q.entityType, id: q.entityId },
       cursor: q.cursor,
       limit: q.limit,
+      costVisible: await mayReadCostRows(this.prisma, user),
     });
   }
 
@@ -93,6 +100,7 @@ export class AuditController {
       to,
       cursor: q.cursor,
       limit: q.limit,
+      costVisible: await mayReadCostRows(this.prisma, user),
     });
   }
 }
