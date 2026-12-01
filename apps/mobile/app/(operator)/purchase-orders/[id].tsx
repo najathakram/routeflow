@@ -14,7 +14,8 @@ import { showToast } from "../../../lib/toast";
 import { confirm } from "../../../lib/confirm";
 import { fmtCalendarDate } from "../../../lib/format-date";
 import { poLineSubtotal } from "../../../lib/po-line-subtotal";
-import { poDisplayTotal } from "../../../lib/po-list-logic";
+import { fmtReceiptAt, poReceiptRows } from "../../../lib/po-receipts";
+import { poActions, poDisplayTotal } from "../../../lib/po-list-logic";
 import { linePack, unitsLabel } from "@routeflow/pricing";
 
 function statusPill(status: POStatus): {
@@ -67,9 +68,8 @@ export default function PurchaseOrderDetailScreen() {
   // Wave E / imp-10b, L-072: this used to compare against "PARTIALLY_RECEIVED",
   // a value the server has never returned (schema value is "PARTIAL") — so once
   // a PO went partial, the Receive action silently vanished from this screen.
-  const canReceive = po.status === "SENT" || po.status === "PARTIAL";
-  const canSend = po.status === "DRAFT";
-  const canClose = po.status === "RECEIVED";
+  // W-1477 S1: one rule with web and the server (poActions); Close was RECEIVED-only here.
+  const { receive: canReceive, send: canSend, close: canClose } = poActions(po.status);
 
   const handleSend = () => {
     confirm(
@@ -104,6 +104,7 @@ export default function PurchaseOrderDetailScreen() {
   // B698: the stored total, else the sum of the STORED line totals — never qtyOrdered x unitCost.
   // Same helper the LIST row uses, so the two screens can never disagree on one order's total.
   const displayTotal = poDisplayTotal(po);
+  const receiptRows = poReceiptRows(po.receipts);
 
   return (
     <SafeAreaView style={styles.safe} edges={["top", "left", "right"]}>
@@ -197,6 +198,37 @@ export default function PurchaseOrderDetailScreen() {
               </View>
             </View>
           ) : null}
+
+          {/* W-1477 S2a: receipts history — who received what, and when (same rows as web). */}
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>Receipts</Text>
+            {receiptRows.length === 0 ? (
+              <Text style={styles.itemSub}>Nothing received yet.</Text>
+            ) : (
+              receiptRows.map((r, i) => (
+                <View
+                  key={r.id}
+                  style={[
+                    styles.itemRow,
+                    i > 0 && {
+                      borderTopWidth: StyleSheet.hairlineWidth,
+                      borderTopColor: ios.separator,
+                    },
+                  ]}
+                >
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.itemName} numberOfLines={1}>
+                      {r.product}
+                    </Text>
+                    <Text style={styles.itemSub}>
+                      {r.entry} · {fmtReceiptAt(r.at)} · By {r.by}
+                    </Text>
+                  </View>
+                  <Text style={styles.itemTotal}>{r.quantity} pcs</Text>
+                </View>
+              ))
+            )}
+          </View>
         </View>
         <View style={{ height: 24 }} />
       </ScrollView>

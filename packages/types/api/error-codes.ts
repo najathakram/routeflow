@@ -549,6 +549,12 @@ export const API_ERROR_CODES = {
   // 683 (SA-896): DELETE /settings/financial-data refused while the tenant holds regulated records.
   FINANCIAL_WIPE_BLOCKED_REGULATED: "FINANCIAL_WIPE_BLOCKED_REGULATED",
   ALLOCATIONS_EXCEED_PAYMENT: "ALLOCATIONS_EXCEED_PAYMENT",
+  /**
+   * 409 from POST /invoices/payments/record and the buyer payment settle/approve paths (W-1471 A2, SA-1549): an
+   * allocation was made against a balance that has moved. Body `{ changed: [{ invoiceId, invoiceNumber, seenBalance,
+   * balance }] }` with each changed invoice's fresh balance. Nothing is written; refresh the figures and save again.
+   */
+  ALLOCATION_BALANCE_CHANGED: "ALLOCATION_BALANCE_CHANGED",
   INVOICE_CHANGED_DURING_EDIT: "INVOICE_CHANGED_DURING_EDIT",
   EMAIL_NOT_CONFIGURED: "EMAIL_NOT_CONFIGURED",
   /** W-1286 (SA-1202 C28): an invoice email has no routable recipient (none on file, or an import sentinel). Read the code, never the message. */
@@ -600,6 +606,7 @@ export const API_ERROR_CODES = {
   PLAN_CHANGE_STRIPE_AHEAD: "PLAN_CHANGE_STRIPE_AHEAD",
   PLAN_PRICE_INVALID: "PLAN_PRICE_INVALID",
   CHECKOUT_ANNUAL_NOT_SUPPORTED: "CHECKOUT_ANNUAL_NOT_SUPPORTED",
+  SUBSCRIBE_YEARLY_PLAN: "SUBSCRIBE_YEARLY_PLAN",
   CHECKOUT_ANCHOR_WINDOW: "CHECKOUT_ANCHOR_WINDOW",
   TENANT_ADMIN_LOCKED: "TENANT_ADMIN_LOCKED",
   TENANT_CANCEL_SUBSCRIPTION_FIRST: "TENANT_CANCEL_SUBSCRIPTION_FIRST",
