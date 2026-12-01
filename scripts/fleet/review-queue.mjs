@@ -6,17 +6,17 @@
 //   review-queue.mjs next --seat S            the item this seat should take next (its own delta reads first)
 //   review-queue.mjs claim --pr N --seat S [--reviewer R-n] [--dry-run]
 //                                             posts "CLAIM R-n · S · #N at <head sha> · slot <k>" on the PR
-//   review-queue.mjs verdict-line --pr N --seat S --reviewer R-n --verdict PASS|FAIL
-//                                             prints the canonical VERDICT first line for the head sha
-// Reads needed: 2 unless every path is docs (config.docsGlobs) - the desk's rule while trustedClassifier is false.
+//   review-queue.mjs verdict-line --pr N --seat S --reviewer R-n --verdict PASS|FAIL --sha <sha read>
+//                                             prints the canonical VERDICT first line; refused if the head moved
+// Reads needed: the desk's own rule (read-rule.mjs marksNeeded) on every path, old and new (renames included).
 // Risk class comes from scripts/review-tier.mjs, run as a child process and cached per head sha.
 // Claims and verdicts live as PR comments (first line), so every machine sees the same queue.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { registrySource } from "../lib/registry-root.mjs";
 import { appendLog, fleetDir, ghJson, ghRun, loadConfig, writeAtomic } from "./lib.mjs";
+import { isDocsOnly, listFiles, marksNeeded, prPaths } from "./read-rule.mjs";
 import { TRUSTED_AUTHORS, independentPasses, listVerdicts, readsAt } from "./verdicts.mjs";
 
 export const CLAIM_TTL_MIN = 90;
@@ -37,34 +37,16 @@ export function parseClaim(body = "") {
   return m ? { reviewer: m[1], seat: m[2], pr: Number(m[3]), sha: m[4], slot: m[5] ?? null } : null;
 }
 
-const glob = (f, g) =>
-  g.startsWith("**/*")
-    ? f.endsWith(g.slice(4))
-    : g.startsWith("**")
-      ? f.endsWith(g.slice(2))
-      : g.endsWith("/**")
-        ? f.startsWith(g.slice(0, -2))
-        : f === g;
+/** The desk's own rule (read-rule.mjs), on every path old and new: never a second copy. */
+export const readsNeeded = ({ paths, tier, config }) =>
+  marksNeeded({ tier, docsOnly: isDocsOnly(paths, config), paths, config });
 
-/** Same rule as the desk: docs-only (every path a docs glob, none in the bug register) needs 1, else 2. */
-export function readsNeeded({ paths, tier, config, registerPrefix = registrySource().prefix }) {
-  const register = registerPrefix;
-  const docsOnly =
-    paths.length > 0 &&
-    paths.every(
-      (f) =>
-        (config.docsGlobs ?? []).some((g) => glob(f, g)) &&
-        f !== register &&
-        !f.startsWith(`${register}/`),
-    );
-  if (docsOnly) return 1;
-  if (
-    tier === 2 &&
-    config.trustedClassifier &&
-    !paths.some((f) => (config.untrustedPrefixes ?? []).some((p) => f.startsWith(p)))
-  )
-    return 1;
-  return 2;
+/** R id -> seats that used it on PR n, in claims and verdicts. */
+export function usedIds(gh, repo, n) {
+  const used = new Map();
+  for (const x of [...listClaims(gh, repo, n), ...listVerdicts(gh, repo, n)])
+    used.set(x.reviewer, (used.get(x.reviewer) ?? new Set()).add(x.seat));
+  return used;
 }
 
 /** Trusted CLAIM comments on PR n. */
@@ -174,7 +156,7 @@ export function render(entries, at) {
     ``,
     `Built ${at} from GitHub by the fleet scheduler (scripts/fleet/review-queue.mjs, every 5 min). Do not edit by hand.`,
     ``,
-    `Take work: \`node scripts/fleet/review-queue.mjs next --seat <seat>\`, then \`claim --pr N --seat <seat>\`. Post the verdict as a PR comment whose FIRST line is \`VERDICT R-<n> · <seat> · #<pr> at <40-char head sha> · PASS|FAIL\` (\`verdict-line\` prints it). The merge desk counts only that line, on the exact head sha. Two-read PRs: both slots may be claimed at once, by different seats. Never read a PR your own seat built. A claim lapses after ${CLAIM_TTL_MIN} min without a verdict.`,
+    `Take work: \`node scripts/fleet/review-queue.mjs next --seat <seat>\`, then \`claim --pr N --seat <seat>\`. Post the verdict as a PR comment whose FIRST line is \`VERDICT R-<n> · <seat> · #<pr> at <40-char head sha> · PASS|FAIL\` (\`verdict-line --sha <the sha you read>\` prints it, and refuses if the head moved). R ids are never shared between seats. The merge desk counts only that line, on the exact head sha. Two-read PRs: both slots may be claimed at once, by different seats. Never read a PR your own seat built. A claim lapses after ${CLAIM_TTL_MIN} min without a verdict.`,
     ``,
     `| PR | head | class | reads | done at head | open items |`,
     `|---|---|---|---|---|---|`,
@@ -227,14 +209,17 @@ export function build({
     "--limit",
     "200",
     "--json",
-    "number,headRefOid,isDraft,files",
+    "number,headRefOid,isDraft",
   ])
     .filter((p) => !p.isDraft && !(config.neverMerge ?? []).includes(p.number))
     .sort((a, b) => a.number - b.number);
   const entries = [];
   for (const p of prs) {
     const t = tier(p.number, p.headRefOid);
-    const paths = (p.files ?? []).map((f) => f.path);
+    // Saved per PR: a SIGKILL at the job timeout keeps every answer so far (the next run starts warm).
+    if (!tierOf) writeAtomic(cacheFile, cache);
+    // REST files API, as the desk reads it: old AND new path of each rename.
+    const paths = prPaths(listFiles(gh, config.repo, p.number));
     const need = readsNeeded({ paths, tier: t.tier, config });
     entries.push(
       entryFor({
@@ -344,8 +329,18 @@ export function main(
       e.items.some((i) => i.claimedBy?.endsWith(`/${o.seat}`))
     )
       return (log.error(`#${n}: ${o.seat} already holds a read here; two reads need two seats`), 2);
-    const reviewer = o.reviewer ?? `R-${Math.floor(now() / 60_000) % 100_000_000}`;
+    // R ids are the desk's read keys: never shared between seats. Default: epoch ms, bumped past any id in use.
+    const used = usedIds(gh, config.repo, n);
+    let reviewer = o.reviewer;
+    if (!reviewer) {
+      let ms = now();
+      while (used.has(`R-${ms}`)) ms++;
+      reviewer = `R-${ms}`;
+    }
     if (!/^R-\d+$/.test(reviewer)) return (log.error("--reviewer must look like R-123"), 2);
+    const other = [...(used.get(reviewer) ?? [])].filter((s) => s !== o.seat);
+    if (other.length)
+      return (log.error(`${reviewer} is already used on #${n} by ${other.join(", ")}`), 2);
     const line = `CLAIM ${reviewer} · ${o.seat} · #${n} at ${e.sha} · slot ${item.slot}`;
     if (o["dry-run"]) return (log.log(`would post: ${line}`), 0);
     gh([
@@ -368,10 +363,16 @@ export function main(
     if (
       !/^R-\d+$/.test(o.reviewer ?? "") ||
       !/^[\w.-]+$/.test(o.seat ?? "") ||
-      !/^(PASS|FAIL)$/.test(o.verdict ?? "")
+      !/^(PASS|FAIL)$/.test(o.verdict ?? "") ||
+      !/^[0-9a-f]{40}$/.test(o.sha ?? "")
     )
-      return (log.error("needs --pr N --seat S --reviewer R-n --verdict PASS|FAIL"), 2);
-    const sha = ghJson(gh, [
+      return (
+        log.error(
+          "needs --pr N --seat S --reviewer R-n --verdict PASS|FAIL --sha <40-char sha you read>",
+        ),
+        2
+      );
+    const head = ghJson(gh, [
       "pr",
       "view",
       String(o.pr),
@@ -380,11 +381,25 @@ export function main(
       "--json",
       "headRefOid",
     ]).headRefOid;
-    log.log(`VERDICT ${o.reviewer} · ${o.seat} · #${o.pr} at ${sha} · ${o.verdict}`);
+    // The line names the sha READ, never whatever the head is now: a push in between must not turn a PASS
+    // onto unread code.
+    if (head !== o.sha)
+      return (
+        log.error(
+          `head moved since your read (${o.sha.slice(0, 10)} -> ${String(head).slice(0, 10)}); read the delta`,
+        ),
+        2
+      );
+    const other = [...(usedIds(gh, config.repo, o.pr).get(o.reviewer) ?? [])].filter(
+      (s) => s !== o.seat,
+    );
+    if (other.length)
+      return (log.error(`${o.reviewer} is already used on #${o.pr} by ${other.join(", ")}`), 2);
+    log.log(`VERDICT ${o.reviewer} · ${o.seat} · #${o.pr} at ${o.sha} · ${o.verdict}`);
     return 0;
   }
   log.error(
-    "usage: review-queue.mjs build [--publish] | next --seat S | claim --pr N --seat S [--reviewer R-n] [--dry-run] | verdict-line --pr N --seat S --reviewer R-n --verdict PASS|FAIL",
+    "usage: review-queue.mjs build [--publish] | next --seat S | claim --pr N --seat S [--reviewer R-n] [--dry-run] | verdict-line --pr N --seat S --reviewer R-n --verdict PASS|FAIL --sha <sha read>",
   );
   return 2;
 }

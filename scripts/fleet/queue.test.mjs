@@ -174,7 +174,7 @@ test("nextFor: own delta first; never a PR this seat already read or claimed", (
 });
 
 /** Fake gh: one PR with given comments; records posts. */
-function fakeGh({ comments = [], body = "" } = {}) {
+function fakeGh({ comments = [], body = "", files = null } = {}) {
   const calls = [];
   const gh = (args) => {
     const a = args.join(" ");
@@ -184,6 +184,10 @@ function fakeGh({ comments = [], body = "" } = {}) {
         { number: 9000, headRefOid: SHA, isDraft: false, files: [{ path: "scripts/x.mjs" }] },
       ]);
     if (args[0] === "pr" && args[1] === "view") return JSON.stringify({ headRefOid: SHA });
+    if (/pulls\/9000\/files/.test(a))
+      return (files ?? [["scripts/x.mjs", ""]])
+        .map(([n, prev]) => JSON.stringify([n, prev, prev ? "renamed" : "modified", 1, 0]))
+        .join("\n");
     if (/issues\/9000\/comments\?/.test(a))
       return comments.map((b, i) => JSON.stringify([i, iso(5), "OWNER", b])).join("\n");
     if (args[1] === `repos/${config.repo}/issues/9000/comments`) return "{}";
@@ -230,7 +234,19 @@ test("claim --dry-run posts nothing; verdict-line prints the canonical line for 
   );
   assert.ok(!f.calls.some((x) => x.includes("body=")));
   const line = run(
-    ["verdict-line", "--pr", "9000", "--seat", "pc-7", "--reviewer", "R-1", "--verdict", "PASS"],
+    [
+      "verdict-line",
+      "--pr",
+      "9000",
+      "--seat",
+      "pc-7",
+      "--reviewer",
+      "R-1",
+      "--verdict",
+      "PASS",
+      "--sha",
+      SHA,
+    ],
     f,
   ).out;
   assert.equal(line, `VERDICT R-1 · pc-7 · #9000 at ${SHA} · PASS`);
@@ -258,4 +274,80 @@ test("build writes json + md; publish rewrites the issue only when the table cha
 test("render never prints PR titles (public issue): only numbers, shas, seats", () => {
   const md = render([entry({})], "2026-12-01T08:00:00Z");
   assert.doesNotMatch(md, /title/i);
+});
+
+// ── Read fixes R-647 / R-648 ─────────────────────────────────────────────────
+test("readsNeeded is the desk's rule: docs-only needs 2 at tier 1 or an unknown tier", () => {
+  assert.equal(readsNeeded({ paths: ["docs/a.md"], tier: 1, config }), 2);
+  assert.equal(readsNeeded({ paths: ["docs/a.md"], tier: undefined, config }), 2);
+  assert.equal(readsNeeded({ paths: ["docs/a.md"], tier: 2, config }), 1);
+});
+
+test("build reads old AND new paths: a rename from apps/ into docs/ needs 2", () => {
+  const f = fakeGh({ files: [["docs/x.md", "apps/web/x.ts"]] });
+  const docs = fakeGh({ files: [["docs/x.md", ""]] });
+  const dirs = [
+    fs.mkdtempSync(path.join(os.tmpdir(), "rq-")),
+    fs.mkdtempSync(path.join(os.tmpdir(), "rq-")),
+  ];
+  for (const [g, d] of [
+    [f, dirs[0]],
+    [docs, dirs[1]],
+  ])
+    main(["build"], {
+      gh: g.gh,
+      config,
+      dir: d,
+      now: () => T0,
+      tierOf: () => ({ tier: 2, cls: "green" }),
+      log: { log() {}, error() {} },
+    });
+  const need = (d) =>
+    JSON.parse(fs.readFileSync(path.join(d, "review-queue.json"), "utf8")).entries[0].need;
+  assert.equal(need(dirs[0]), 2, "rename out of apps/");
+  assert.equal(need(dirs[1]), 1, "plain docs at tier 2");
+});
+
+test("verdict-line needs --sha, the sha read; a moved head prints nothing", () => {
+  const f = fakeGh();
+  const base = [
+    "verdict-line",
+    "--pr",
+    "9000",
+    "--seat",
+    "pc-7",
+    "--reviewer",
+    "R-1",
+    "--verdict",
+    "PASS",
+  ];
+  assert.equal(run(base, f).code, 2);
+  const moved = run([...base, "--sha", OLD], f);
+  assert.equal(moved.code, 2);
+  assert.equal(moved.out, "");
+  assert.match(moved.err, /head moved since your read/);
+});
+
+test("claim ids never collide: same-minute claims get distinct ids; a reused --reviewer is refused", () => {
+  const first = fakeGh();
+  const a = run(["claim", "--pr", "9000", "--seat", "pc-7"], first);
+  assert.equal(a.code, 0, a.err);
+  const posted = first.calls
+    .find((x) => x.includes("body=CLAIM"))
+    .split("body=")[1]
+    .split("\n")[0];
+  const idA = parseClaim(posted).reviewer;
+  const second = fakeGh({ comments: [posted] });
+  const b = run(["claim", "--pr", "9000", "--seat", "mac-2"], second);
+  assert.equal(b.code, 0, b.err);
+  const idB = parseClaim(
+    second.calls.find((x) => x.includes("body=CLAIM")).split("body=")[1],
+  ).reviewer;
+  assert.notEqual(idA, idB);
+  const reused = run(
+    ["claim", "--pr", "9000", "--seat", "mac-2", "--reviewer", idA],
+    fakeGh({ comments: [posted] }),
+  );
+  assert.equal(reused.code, 2);
+  assert.match(reused.err, /already used on #9000/);
 });

@@ -17,48 +17,19 @@ import {
   parseMarkDescription,
   writeAtomic,
 } from "./lib.mjs";
-import { registrySource } from "../lib/registry-root.mjs";
+import { isDocsOnly, listFiles, marksNeeded, matchesAny, prPaths } from "./read-rule.mjs";
 import { independentPasses, listVerdicts, readsAt, testedBase } from "./verdicts.mjs";
+
+// The path and read-count rules live in read-rule.mjs (shared with review-queue.mjs); re-exported for callers.
+export { globMatch, isRegisterPath, listFiles, marksNeeded, matchesAny } from "./read-rule.mjs";
 
 /** Never merged by the desk, whatever config.json says (owner: never merge these). */
 export const HARD_NEVER_MERGE = Object.freeze([4467, 4307, 4408]);
 
-const startsAny = (f, prefixes = []) => prefixes.some((p) => f.startsWith(p));
 export const startsAnyCI = (f, prefixes = []) =>
   prefixes.some((p) => f.toLowerCase().startsWith(p.toLowerCase()));
 const LOG_KEEP = 2000;
-
-/** The bug register feeds campaign-check, so a PR touching it is never docs-only, even a .md file. */
-export const isRegisterPath = (f, prefix = registrySource().prefix) =>
-  f === prefix || f.startsWith(`${prefix}/`);
-
-/** Tiny glob: "**.md" or "**" + "/*.md" (suffix), "dir/**" (prefix), or an exact path. */
-export const globMatch = (f, g) => {
-  if (g.startsWith("**/*")) return f.endsWith(g.slice(4));
-  if (g.startsWith("**")) return f.endsWith(g.slice(2));
-  if (g.endsWith("/**")) return f.startsWith(g.slice(0, -2));
-  return f === g;
-};
-export const matchesAny = (f, globs = []) => globs.some((g) => globMatch(f, g));
 export const ignoredByCi = (f, globs) => matchesAny(f, globs);
-
-/** All PR files from the REST files API (gives previous_filename for renames), paginated. */
-export function listFiles(gh, repo, n) {
-  const out = gh([
-    "api",
-    "--paginate",
-    `repos/${repo}/pulls/${n}/files?per_page=100`,
-    "--jq",
-    '.[] | [.filename, (.previous_filename // ""), .status, .additions, .deletions] | @json',
-  ]);
-  return String(out)
-    .split("\n")
-    .filter((l) => l.trim())
-    .map((l) => {
-      const [filename, previous, status, additions, deletions] = JSON.parse(l);
-      return { filename, previous: previous || null, status, additions, deletions };
-    });
-}
 
 /** Default tier source: scripts/review-tier.mjs in --pr mode, fed every path (old and new). Failure = tier 1. */
 export async function defaultTierOf(n, gh, files) {
@@ -138,14 +109,6 @@ export function checkGates({ runs, statuses, required, config, workflows = new M
   return { pending, failed, missing, greenRuns: greenRuns.length };
 }
 
-/** One mark only when every path (old and new) is green docs; otherwise the trustedClassifier rule. */
-export function marksNeeded({ tier, docsOnly, paths, config }) {
-  if (tier !== 2) return 2;
-  if (docsOnly) return 1;
-  const untrusted = paths.some((f) => startsAny(f, config.untrustedPrefixes));
-  return config.trustedClassifier && !untrusted ? 1 : 2;
-}
-
 /** Evaluate one PR into gates [{ name, ok, detail }]. Network gates are skipped once a static gate refuses. */
 export async function evaluate(
   n,
@@ -164,10 +127,9 @@ export async function evaluate(
   ]);
   const sha = pr.headRefOid;
   const files = listFiles(gh, config.repo, n);
-  const paths = [...new Set(files.flatMap((f) => [f.filename, f.previous].filter(Boolean)))];
+  const paths = prPaths(files);
   const renamed = files.filter((f) => f.previous).length;
-  const docsOnly =
-    paths.length > 0 && paths.every((f) => matchesAny(f, config.docsGlobs) && !isRegisterPath(f));
+  const docsOnly = isDocsOnly(paths, config);
   let behind = null;
   try {
     behind = ghJson(gh, ["api", `repos/${config.repo}/compare/master...${sha}`]).behind_by ?? null;
