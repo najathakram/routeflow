@@ -69,6 +69,8 @@ module.exports = {
     "^@routeflow/types/plan-pick-copy$": "<rootDir>/../../packages/types/plan-pick-copy.ts",
     // SA-1553 r1: the refund toast words shared with web, same subpath trick (the package root is stubbed).
     "^@routeflow/types/refund-credit-copy$": "<rootDir>/../../packages/types/refund-credit-copy.ts",
+    // W-1477 S3b: the PO send words shared with web, same subpath trick (the package root is stubbed).
+    "^@routeflow/types/po-send-copy$": "<rootDir>/../../packages/types/po-send-copy.ts",
     // SA-776: the shared read-only copy composer, same subpath trick (the package root is stubbed).
     "^@routeflow/types/read-only-copy$": "<rootDir>/../../packages/types/read-only-copy.ts",
     // SA-1299 P4: the shared payment-refusal sentences (web + mobile), same subpath trick.

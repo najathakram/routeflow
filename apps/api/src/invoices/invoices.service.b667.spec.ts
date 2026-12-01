@@ -9,6 +9,8 @@
  * this file stays self-contained and small.
  */
 
+// B1530: the back-sync's stock settle is proven on Postgres (backsync-stock-parity.db.spec.ts); these mock-Prisma cases test the line rewrite.
+jest.mock("./backsync-stock-settle", () => ({ settleBackSyncStock: jest.fn() }));
 // Prevent Jest from traversing ESM-only dependencies
 jest.mock("./invoice-pdf.service", () => ({
   InvoicePdfService: jest.fn().mockImplementation(() => ({

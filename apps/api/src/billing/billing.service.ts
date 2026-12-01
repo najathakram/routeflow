@@ -688,6 +688,38 @@ export class BillingService {
   }
 
   /**
+   * AUTOPAY-1 PR-1 (C3): the plan's monthly figure a pick session for `planKey` would bill, read the way the session reads
+   * it (`readPickTerms`, then {@link offerPlanPricing}): the pinned version and the business's own fee for the plan it is
+   * on, the published price for another. The quote's CHECKOUT `monthly` is this, never the catalog `subtotalMonthly`.
+   * Reads only; a pick the checkout would refuse throws the same coded refusal here.
+   */
+  async checkoutPickMonthly(tenantId: string, planKey: string): Promise<number> {
+    const terms = await readPickTerms(
+      { prisma: this.prisma, catalog: this.catalog! },
+      tenantId,
+      planKey,
+    );
+    const plan = await this.offerPlanPricing(terms, () =>
+      this.pricing.resolveTenantPricing(tenantId),
+    );
+    return roundMoney(plan.monthly);
+  }
+
+  /**
+   * The plan line an offer bills: a DIFFERENT picked plan at its published price, else the plan the business is on, from
+   * `pinned` (its pin and own fee). The read is passed in so the slot's reader (`checkoutOffer`) names it under the lock.
+   */
+  private async offerPlanPricing(
+    pick: PickTerms | undefined,
+    pinned: () => Promise<{ planKey: string; planName: string; monthly: number }>,
+  ): Promise<{ planKey: string; planName: string; monthly: number }> {
+    if (pick && !pick.sameAsPinned) {
+      return { planKey: pick.planKey, planName: pick.planName, monthly: pick.monthly! };
+    }
+    return pinned();
+  }
+
+  /**
    * The checkout's refusals that read the business's subscription, any catch-up claim, an overdue invoice and Stripe.
    * Called outside the lock as the fast refusal, and again under a plan pick's hold (`beforeOffer`).
    */
@@ -776,9 +808,9 @@ export class BillingService {
       moved ? { asPlanKey: moved.planKey } : {},
     );
     const anchor = planCheckoutAnchor(new Date());
-    const pricing = moved
-      ? { planKey: moved.planKey, planName: moved.planName, monthly: moved.monthly! }
-      : await this.pricing.resolveTenantPricing(tenantId);
+    const pricing = await this.offerPlanPricing(pick, () =>
+      this.pricing.resolveTenantPricing(tenantId),
+    );
     const priceData = moved
       ? await this.pricing.checkoutPriceData(tenantId, interval, undefined, { plan: pricing })
       : await this.pricing.checkoutPriceData(tenantId, interval);
@@ -2408,8 +2440,9 @@ export class BillingService {
       );
     }
     /** Re-judged under the tenant row lock, from the row as it is NOW (a racing completion or a manual
-     *  activation may have committed since the read above). A moved stored id is a retryable conflict. */
-    const recheckUnderLock = async (tx: Prisma.TransactionClient): Promise<void> => {
+     *  activation may have committed since the read above). A moved stored id is a retryable conflict.
+     *  Returns whether the row is manual-pay (externalPayment) under the lock. */
+    const recheckUnderLock = async (tx: Prisma.TransactionClient): Promise<boolean> => {
       const current = await tx.tenantSubscription.findUnique({
         where: { tenantId },
         select: { stripeSubId: true, externalPayment: true },
@@ -2430,6 +2463,19 @@ export class BillingService {
           : null;
       const verdict = this.judgeDuplicate(session, subscriptionId, current, storedLive, manualAt);
       if (verdict) throw new DuplicateCheckoutSignal(verdict);
+      return current?.externalPayment === true;
+    };
+    /** B1153 (SA ruling (b)): a SETTLED ordinary checkout on a row that was manual-pay under the lock turned manual
+     *  invoicing off in the upsert: one platform notice, in the same transaction. A catch-up clears by design: none. */
+    const noticeManualReplacedTx = async (tx: Prisma.TransactionClient, wasManual: boolean) => {
+      if (!wasManual || !settled || isCatchupSession(session)) return;
+      await writeAdminNotice(tx, {
+        tenantId,
+        action: AdminAuditAction.STRIPE_CARD_REPLACED_MANUAL_PAY,
+        message:
+          "A card payment now bills this business, so its manual (bank transfer) invoicing was turned off. Check that no RouteFlow invoice for the same period is still open.",
+        meta: { checkoutSessionId: session.id ?? null, stripeSubId: subscriptionId },
+      });
     };
 
     // Lane B A2 / B593: the plan being LEFT is the stored subscription key, else the legacy
@@ -2592,10 +2638,11 @@ export class BillingService {
         ...(period ?? {}),
         ...(billingInterval ? { billingInterval } : {}),
         ...(cycle ? { cycle } : {}), // B1400
-        // SA-733 D7 / b2b review: a CATCH-UP checkout turns manual invoicing off HERE, in the apply transaction and
-        // BEFORE the trailing coupon sync (coupon-state forces couponFull=false on an externalPayment row). Nothing
-        // else on this base clears externalPayment on a card checkout.
-        ...(isCatchupSession(session) ? { externalPayment: false } : {}),
+        // SA-733 D7 / B1153 (SA ruling (b) settled-only): a CATCH-UP checkout, and any SETTLED one, turns manual invoicing
+        // off HERE, in the apply transaction and BEFORE the trailing coupon sync (coupon-state forces couponFull=false on
+        // an externalPayment row). An unsettled bank debit stays manual-pay (a failed debit leaves the subscription
+        // linked, onCheckoutAsyncPaymentFailed) and clears on its settled async_payment_succeeded redelivery.
+        ...(settled || isCatchupSession(session) ? { externalPayment: false } : {}),
         ...(planKeyForCheckout ? { planKey: planKeyForCheckout } : {}),
         ...(applyPick && planKeyForCheckout
           ? { currentPlan: planKeyToEnum(planKeyForCheckout) }
@@ -2641,7 +2688,7 @@ export class BillingService {
                 // subscription writes and the AuditLog insert (its Tenant FK takes KEY SHARE).
                 await lockTenantForLedger(tx, tenantId);
                 // X1: judged again under the lock; a duplicate throws, so the hook's writes above roll back.
-                await recheckUnderLock(tx);
+                const wasManual = await recheckUnderLock(tx);
                 const payingBefore =
                   applyPick && planKeyForCheckout ? await this.payingBaseTx(tx, tenantId) : null;
                 const previousSubId = await this.storedStripeSubIdTx(tx, tenantId);
@@ -2673,6 +2720,7 @@ export class BillingService {
                   existingOverride?.planKey,
                 );
                 const row = await tx.tenantSubscription.upsert(upsertArgs);
+                await noticeManualReplacedTx(tx, wasManual);
                 if (applyPick && planKeyForCheckout) {
                   await this.applyPickedTermsTx(tx, tenantId, pick);
                   await this.emitPickPlanChangedTx(tx, tenantId, payingBefore, row, session.id);
@@ -2747,7 +2795,7 @@ export class BillingService {
               if (await this.hasAppliedMarker(tenantId, session.id, tx)) return ALREADY_APPLIED;
             }
             await lockTenantForLedger(tx, tenantId);
-            await recheckUnderLock(tx);
+            const wasManual = await recheckUnderLock(tx);
             const payingBefore =
               applyPick && planKeyForCheckout ? await this.payingBaseTx(tx, tenantId) : null;
             const previousSubId = await this.storedStripeSubIdTx(tx, tenantId);
@@ -2759,6 +2807,7 @@ export class BillingService {
               existingOverride?.planKey,
             );
             const row = await tx.tenantSubscription.upsert(upsertArgs);
+            await noticeManualReplacedTx(tx, wasManual);
             if (applyPick && planKeyForCheckout) {
               await this.applyPickedTermsTx(tx, tenantId, pick);
               await this.emitPickPlanChangedTx(tx, tenantId, payingBefore, row, session.id);

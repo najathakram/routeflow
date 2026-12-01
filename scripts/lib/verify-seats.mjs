@@ -44,6 +44,7 @@ import {
   wholeIn,
 } from "./machine-limits.mjs";
 import { bootStamp, pidAlive, sleepSync } from "./mkdir-lock.mjs";
+import { heldSlotFor } from "./heavy-slot.mjs";
 
 export const SEAT_PREFIX = "verify-seat-";
 export const DEFAULT_CAP = 3;
@@ -327,6 +328,8 @@ export function enterVerifySeat({
   waitLineMs = WAIT_LINE_MS,
   auditLog, // default: <git dir of holder.cwd>/skip-verify.log, resolved only when the gate is off
   gitHead = (cwd) => gitOut(cwd ?? process.cwd(), ["rev-parse", "--short", "HEAD"]),
+  // A6: the live heavy-slot hold this verify was started inside (RF_HEAVY_SLOT_TOKEN), or null.
+  outerSlot = () => heldSlotFor(env),
 } = {}) {
   if (!needsSeat(env)) {
     const skipped = env.CI
@@ -366,6 +369,19 @@ export function enterVerifySeat({
     got = trySeat({ dir, cap, holder, now, alive, log });
     if (!got.busy) break;
     const running = got.busy.map(describe).join("; ");
+    // A6 lock order is seat, then heavy slot. A verify started inside a heavy-slot hold must not wait for a seat:
+    // the seat holders queue for that same slot, so the wait idles it until the cap (60 min, seen 12-01).
+    const outer = outerSlot();
+    if (outer)
+      return {
+        ok: false,
+        code: SEAT_TIMEOUT_EXIT_CODE,
+        reason:
+          `verify-cap: REFUSED (lock order): this verify runs inside the heavy-slot hold "${outer.label}" ` +
+          `(pid ${outer.pid}) and all verify seats are taken (cap ${cap}, ${capSource}): ${running}. Waiting would ` +
+          "keep that slot idle while the seat holders queue for it. Push with a bare `git push` (the pre-push " +
+          `verify takes its own seat, then its own slot). Exit ${SEAT_TIMEOUT_EXIT_CODE}.`,
+      };
     if (now() >= deadline)
       return {
         ok: false,
