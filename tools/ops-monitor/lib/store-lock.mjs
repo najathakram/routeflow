@@ -59,19 +59,31 @@ export function gitProcessStarts() {
 /** One check of <dir>/.git/index.lock; returns the line to report, or null when there is no lock. */
 export function clearStaleStoreLock({ dir, note, now = Date.now(), gitStarts = gitProcessStarts }) {
   const lock = join(dir, ".git", "index.lock");
-  let mtime;
+  let first;
   try {
-    mtime = statSync(lock).mtimeMs;
+    first = statSync(lock);
   } catch {
     return null; // no lock: the normal case
   }
-  const v = staleLockVerdict({ lockMtimeMs: mtime, now, gitStarts: gitStarts() });
+  const v = staleLockVerdict({ lockMtimeMs: first.mtimeMs, now, gitStarts: gitStarts() });
   let line = v.line;
   if (v.clear) {
+    // Listing git processes can take ~20 s; a git that took the lock again meanwhile rewrote it
+    // (or removed and re-created it). Remove only the very file that was judged stale.
+    let again = null;
     try {
-      rmSync(lock);
-    } catch (e) {
-      line = `store index.lock stale but could not be removed: ${e.code ?? e.message}`;
+      again = statSync(lock);
+    } catch {
+      // gone already
+    }
+    if (!again || again.mtimeMs !== first.mtimeMs || again.size !== first.size) {
+      line = `store index.lock changed while checking; left`;
+    } else {
+      try {
+        rmSync(lock);
+      } catch (e) {
+        line = `store index.lock stale but could not be removed: ${e.code ?? e.message}`;
+      }
     }
   }
   try {
