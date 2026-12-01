@@ -40,6 +40,8 @@ export const AdminAuditAction = {
   TENANT_MANUAL_ACTIVATION_COVERAGE_VOID: "TENANT_MANUAL_ACTIVATION_COVERAGE_VOID",
   TENANT_MANUAL_ACTIVATION_COVERAGE_RESTORE: "TENANT_MANUAL_ACTIVATION_COVERAGE_RESTORE",
   TENANT_BILLING_START_OVERRIDE: "TENANT_BILLING_START_OVERRIDE",
+  /** AUTOPAY-1 PR-N1: the "pay / add your card" email went to the admins; meta = stage, claim, amount, hold date. */
+  PAYMENT_NOTICE_SENT: "PAYMENT_NOTICE_SENT",
   /** SA-733r9: a catch-up line under Stripe's $0.50 minimum was forgiven (one row per session id). */
   CATCHUP_MINIMUM_FORGIVEN: "catchup.minimum-forgiven",
   TENANT_DELETED: "TENANT_DELETED",
@@ -161,6 +163,7 @@ export const ADMIN_AUDIT_ACTION_LABELS: Record<AdminAuditActionCode, string> = {
   TENANT_MANUAL_ACTIVATION_COVERAGE_RESTORE:
     "Manual activation coverage restored (billing correction)",
   TENANT_BILLING_START_OVERRIDE: "Billing start set (billing correction)",
+  PAYMENT_NOTICE_SENT: "Payment notice emailed",
   "catchup.minimum-forgiven": "Catch-up line under the card minimum forgiven",
   TENANT_DELETED: "Tenant deleted",
   TENANT_CONFIG_UPDATED: "Configuration updated",

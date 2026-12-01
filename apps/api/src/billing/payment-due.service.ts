@@ -69,6 +69,20 @@ export interface PaymentDueView {
   cardBy: string | null;
 }
 
+/** AUTOPAY-1 PR-N1: the figures the payment notice email states, read at send time (`noticeFacts`). */
+export interface PaymentNoticeFacts {
+  kind: "due" | "card_needed";
+  /** 0 when only a card is needed: that email states no amount. */
+  amountCents: number;
+  periodLabel: string | null;
+  /** A: the first monthly charge. */
+  anchorAt: Date;
+  /** D = A - 72 h, the plan's `termsHoldUntil`: the "pay by" / "add your card by" date. */
+  holdUntil: Date;
+  /** A catch-up session is already open (catchupState set): no email. */
+  sessionOpen: boolean;
+}
+
 /**
  * Row 542c: the terms the banner SHOWED when the admin clicked (the SA-796 precondition pattern). Only compared with
  * the fresh plan's own view; never used for pricing, never passed to Stripe.
@@ -158,14 +172,40 @@ export class PaymentDueService {
   }
 
   /**
+   * AUTOPAY-1 PR-N1: what the "pay / add your card" email says, from the very read the banner and `pay()` use, plus
+   * the plan's A and its hold date D (the view hides D while a payment is due). Null when there is nothing to say.
+   */
+  async noticeFacts(tenantId: string, now: Date = new Date()): Promise<PaymentNoticeFacts | null> {
+    const { view, dates } = await this.read(tenantId, now);
+    if (!dates || (!view.due && !view.cardNeeded)) return null;
+    const sub = (await this.prisma.tenantSubscription.findUnique({
+      where: { tenantId },
+      select: { catchupState: true },
+    })) as { catchupState: string | null } | null;
+    return {
+      kind: view.due ? "due" : "card_needed",
+      amountCents: view.due ? view.amountCents : 0,
+      periodLabel: view.periodLabel,
+      anchorAt: dates.anchorAt,
+      holdUntil: dates.holdUntil,
+      sessionOpen: !!sub?.catchupState,
+    };
+  }
+
+  /**
    * The view AND the planner's own stub total from ONE planner read, so `pay` prices the session from the very read
    * that decided eligibility (never the view's display amount, never a client value).
    */
   private async read(
     tenantId: string,
     now: Date,
-  ): Promise<{ view: PaymentDueView; stubCents: number; terms: TermsOf | null }> {
-    const none = { view: NOT_DUE, stubCents: 0, terms: null };
+  ): Promise<{
+    view: PaymentDueView;
+    stubCents: number;
+    terms: TermsOf | null;
+    dates: { anchorAt: Date; holdUntil: Date } | null;
+  }> {
+    const none = { view: NOT_DUE, stubCents: 0, terms: null, dates: null };
     const report = await this.catchup.plan(tenantId, now);
     if (report.tenantClass !== "PRODUCTION") return none;
     if (report.ineligible.some(HIDES_THE_BILL)) return none;
@@ -183,6 +223,7 @@ export class PaymentDueService {
         plan,
         now,
       });
+    const dates = { anchorAt: plan.anchorAt, holdUntil: plan.termsHoldUntil };
     // SA-801 / SA-806: nothing is charged now (the stub-free `trial` shape, or a line forgiven under the Stripe
     // minimum): the card is still needed, by D. Same eligibility as a bill (PRODUCTION, ACTIVE, manual invoicing, no
     // hiding ineligibility): an app-trial (TRIAL status) or read-only tenant is refused above by `tenant_not_active`.
@@ -196,6 +237,7 @@ export class PaymentDueService {
         },
         stubCents: plan.stub.totalCents,
         terms,
+        dates,
       };
     }
     const zone = await resolveZone(this.prisma, { tenantId });
@@ -212,6 +254,7 @@ export class PaymentDueService {
       },
       stubCents: plan.stub.totalCents,
       terms,
+      dates,
     };
   }
 
