@@ -11,9 +11,16 @@
       "redOnFail": true
     },
     {
-      "id": "desk-dry-run",
-      "command": ["node", "scripts/fleet/merge-desk.mjs"],
-      "everyMinutes": 10,
+      "id": "review-queue",
+      "command": ["node", "scripts/fleet/review-queue.mjs", "build", "--publish"],
+      "everyMinutes": 5,
+      "timeoutSec": 180,
+      "machine": "win32"
+    },
+    {
+      "id": "desk-apply",
+      "command": ["node", "scripts/fleet/merge-desk.mjs", "--apply"],
+      "everyMinutes": 5,
       "timeoutSec": 240,
       "machine": "win32"
     },
@@ -60,7 +67,9 @@
         "scripts/fleet/probe.mjs",
         "ops",
         "--url",
-        "http://127.0.0.1:4317/api/health"
+        "http://127.0.0.1:4317/api/health",
+        "--alerts",
+        "C:/ClaudeCode/rf-mobile-release/graphify-out/REFRESH-ALERT.txt,C:/Users/admin/.routeflow/fleet/code-map-alert.txt,C:/Users/admin/.routeflow/fleet/ops-run-alert.txt"
       ],
       "everyMinutes": 5,
       "timeoutSec": 30,
@@ -72,6 +81,48 @@
       "everyMinutes": 5,
       "timeoutSec": 30,
       "machine": "any"
+    },
+    {
+      "id": "graph-refresh",
+      "command": [
+        "node",
+        "scripts/fleet/graph-job.mjs",
+        "--host",
+        "C:/ClaudeCode/rf-mobile-release",
+        "--min-behind",
+        "1",
+        "--min-gap-min",
+        "120",
+        "--full-every-h",
+        "24"
+      ],
+      "everyMinutes": 5,
+      "timeoutSec": 60,
+      "machine": "win32"
+    },
+    {
+      "id": "master-green",
+      "command": ["node", "scripts/ci/master-green.mjs"],
+      "everyMinutes": 5,
+      "timeoutSec": 60,
+      "machine": "win32",
+      "redOnFail": true
+    },
+    {
+      "id": "master-advisories",
+      "command": ["node", "scripts/ci-audit-critical.mjs"],
+      "everyMinutes": 30,
+      "timeoutSec": 180,
+      "machine": "win32",
+      "redOnFail": true
+    },
+    {
+      "id": "code-map-refresh",
+      "command": ["node", "scripts/fleet/code-map-job.mjs", "--min-gap-min", "60"],
+      "everyMinutes": 5,
+      "timeoutSec": 240,
+      "machine": "win32",
+      "redOnFail": true
     }
   ]
 }

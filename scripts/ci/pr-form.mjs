@@ -18,11 +18,14 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { TRAILER_RE, hasBookkeepingTrailer, lastOwnCommit } from "../lib/bookkeeping-trailer.mjs";
 
 // "warn" | "error": what a code PR without a Design Gate gets. Flip to "error" only with stop.mjs Gate 6.
 export const DESIGN_GATE_MODE = "warn";
 
-export const TRAILER_RE = /^Bookkeeping-Follow-Up:\s*pending/im;
+// The trailer rule (which commits, and a plain line match, never git's %(trailers) parser) lives in one place,
+// shared with stop.mjs Gates 2/3: scripts/lib/bookkeeping-trailer.mjs.
+export { TRAILER_RE };
 export const DESIGN_GATE_RE = /^#{1,3}\s+Design Gate\b/im;
 const COMMIT_GATE_RE = /\bDesign Gate\b|^Design-Gate:/im;
 const REVERT_RE = /^Revert "/;
@@ -58,6 +61,8 @@ export const isCodeFile = (f) =>
 export function evaluatePrForm({
   files,
   headMessage,
+  // #4727 / R-677: the newest non-merge commit among the branch's own commits (not on the base).
+  lastCommitMessage = headMessage,
   body,
   headRef,
   actor,
@@ -74,7 +79,7 @@ export function evaluatePrForm({
   const mapChanged = names.some((f) => f.startsWith(".claude/code-map/"));
   const lessonsChanged = names.some((f) => f.startsWith(".claude/lessons/"));
   const isFix = /^fix\//.test(headRef || "");
-  const hasTrailer = TRAILER_RE.test(headMessage || "");
+  const hasTrailer = hasBookkeepingTrailer(headMessage, lastCommitMessage);
 
   const needsTrailer = (codeChanged && !mapChanged) || (isFix && !lessonsChanged);
   if (needsTrailer && !hasTrailer) {
@@ -82,7 +87,8 @@ export function evaluatePrForm({
       "head commit lacks the trailer `Bookkeeping-Follow-Up: pending` (code-map/lessons are updated in the docs-only follow-up PR; same rule as stop.mjs Gate 2 and Gate 3).",
     );
   }
-  const commitBody = (headMessage || "").split("\n").slice(1).join("\n");
+  const bodyOf = (m) => (m || "").split("\n").slice(1).join("\n");
+  const commitBody = `${bodyOf(headMessage)}\n${bodyOf(lastCommitMessage)}`;
   const gateFindings = designGateMode === "error" ? errors : warnings;
   if (codeChanged && DESIGN_GATE_RE.test(body || "")) {
     try {
@@ -132,9 +138,26 @@ export function run({ env = process.env, gh = defaultGh, log = console } = {}) {
     return 2;
   }
   const head = JSON.parse(gh(["api", `repos/${repo}/commits/${headSha}`]));
+  // #4727 / R-677: a merge head ("merge master") carries no trailer of its own. Read the newest non-merge commit among
+  // the branch's OWN commits: the compare API lists the commits on the head that are not on the base (from their
+  // merge-base), so master's squash commits, which carry the trailer too, are never read whatever the merge order.
+  // No checkout history is needed (CI clones at depth 1). No base sha: the head's message alone.
+  const baseSha = pr.base?.sha;
+  const own = baseSha
+    ? JSON.parse(
+        gh([
+          "api",
+          "--paginate",
+          "--slurp",
+          `repos/${repo}/compare/${baseSha}...${headSha}?per_page=100`,
+        ]),
+      ).flatMap((page) => page?.commits ?? [])
+    : [];
+  const last = lastOwnCommit(own);
   const { errors, warnings, skipped } = evaluatePrForm({
     files,
     headMessage: head?.commit?.message ?? "",
+    lastCommitMessage: last?.commit?.message ?? "",
     body: pr.body ?? "",
     headRef: pr.head?.ref ?? "",
     actor: pr.user?.login ?? "",

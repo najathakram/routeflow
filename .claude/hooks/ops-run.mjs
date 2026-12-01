@@ -11,19 +11,28 @@
  * so the hook's own main guard runs it with this process's stdin, stdout, stderr and exit code.
  *
  *   RF_OPS_TREE=local   always run this tree's copy (a builder testing a hook change live)
- *   RF_OPS_TREE=<path>  use that tree as the ops tree
+ *   RF_OPS_TREE=<path>  use that tree as the ops tree (it still has to pass the check below)
+ *
+ * REFUSED, LOUDLY (runs this tree's copy, one stderr line, and ~/.routeflow/fleet/ops-run-alert.txt,
+ * which ops-health turns RED on; the next good run removes it):
+ *   - the heartbeat is older than HEARTBEAT_MAX_MS (a dead scheduler leaves a tree nobody refreshes);
+ *   - the ops tree fails treeProblem(): uncommitted or untracked files, or a HEAD that is not on
+ *     origin/master. Its code runs in every session on the machine, so it must be master as merged.
+ *     The result is cached for CHECK_TTL_MS so a hook does not spawn git on every tool call.
  *
  * FAIL OPEN: a path that is not .claude/hooks/ops-*.mjs runs nothing (exit 0); an ops-tree copy that
  * cannot be imported falls back to this tree's copy; if that fails too, exit 0.
  */
-import { readFileSync } from "node:fs";
-import { existsSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, posix, resolve, win32 } from "node:path";
+import { basename, dirname, join, posix, resolve, win32 } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const OWN_ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const HOOK_RE = /^\.claude\/hooks\/ops-(?!run\.mjs$)[a-z][a-z-]*\.mjs$/;
+export const HEARTBEAT_MAX_MS = 30 * 60_000;
+const CHECK_TTL_MS = 60_000;
 
 /** Absolute, forward slashes, no trailing slash, lower-cased on case-insensitive platforms. */
 function sameTreeKey(p, platform) {
@@ -33,20 +42,86 @@ function sameTreeKey(p, platform) {
   return platform === "win32" || platform === "darwin" ? s.toLowerCase() : s;
 }
 
-/** The ops tree: RF_OPS_TREE (a path), else the scheduler heartbeat's checkout, else null. */
-export function opsTree({
+/**
+ * Why `tree` may not serve hooks (null when it may): it must be a clean checkout (no uncommitted
+ * or untracked files) whose HEAD is a commit on origin/master. The scheduler's heartbeat writer runs
+ * the same check before it publishes a tree.
+ */
+export function treeProblem(tree) {
+  const git = (args) =>
+    spawnSync("git", ["-C", tree, ...args], {
+      encoding: "utf8",
+      timeout: 15_000,
+      windowsHide: true,
+    });
+  const st = git(["status", "--porcelain"]);
+  if (st.status !== 0) return "not a git checkout";
+  if (st.stdout.trim()) return "has uncommitted changes";
+  const on = git(["merge-base", "--is-ancestor", "HEAD", "origin/master"]);
+  if (on.status === 1) return "HEAD is not on origin/master";
+  if (on.status !== 0) return "cannot tell whether HEAD is on origin/master";
+  return null;
+}
+
+/** treeProblem, remembered per tree for CHECK_TTL_MS in <fleet>/ops-tree-check.json. */
+function cachedCheck(fleet, now) {
+  const file = join(fleet, "ops-tree-check.json");
+  return (tree) => {
+    try {
+      const c = JSON.parse(readFileSync(file, "utf8"));
+      if (c.tree === tree && now() - c.at < CHECK_TTL_MS) return c.problem ?? null;
+    } catch {
+      // no cache yet
+    }
+    const problem = treeProblem(tree);
+    try {
+      writeFileSync(file, JSON.stringify({ tree, at: now(), problem }));
+    } catch {
+      // the cache is an optimisation
+    }
+    return problem;
+  };
+}
+
+/**
+ * The ops tree and, when one was named but refused, why: { tree, problem }.
+ * RF_OPS_TREE (a path), else the scheduler heartbeat's checkout; RF_OPS_TREE=local or no heartbeat
+ * at all is a quiet { tree: null, problem: null }.
+ */
+export function chooseTree({
   env = process.env,
   home = homedir(),
   read = (f) => readFileSync(f, "utf8"),
+  now = Date.now,
+  check,
 } = {}) {
   const forced = env.RF_OPS_TREE?.trim();
-  if (forced && forced !== "local") return resolve(forced);
+  if (forced === "local") return { tree: null, problem: null };
+  const test = check ?? cachedCheck(join(home, ".routeflow", "fleet"), now);
+  const vet = (tree) => {
+    const why = test(tree);
+    return why ? { tree: null, problem: `ops tree ${tree}: ${why}` } : { tree, problem: null };
+  };
+  if (forced) return vet(resolve(forced));
+  let hb;
   try {
-    const hb = JSON.parse(read(join(home, ".routeflow", "fleet", "scheduler-heartbeat.json")));
-    return typeof hb?.checkout === "string" && hb.checkout ? resolve(hb.checkout) : null;
+    hb = JSON.parse(read(join(home, ".routeflow", "fleet", "scheduler-heartbeat.json")));
   } catch {
-    return null;
+    return { tree: null, problem: null };
   }
+  if (typeof hb?.checkout !== "string" || !hb.checkout) {
+    return hb?.checkoutRefused
+      ? { tree: null, problem: `the scheduler refused the ops tree ${hb.checkoutRefused}` }
+      : { tree: null, problem: null };
+  }
+  const at = Date.parse(hb.at ?? "");
+  if (!Number.isFinite(at)) return { tree: null, problem: "scheduler heartbeat has no time" };
+  if (now() - at > HEARTBEAT_MAX_MS)
+    return {
+      tree: null,
+      problem: `scheduler heartbeat ${Math.round((now() - at) / 60_000)} min old`,
+    };
+  return vet(resolve(hb.checkout));
 }
 
 /**
@@ -69,14 +144,38 @@ export function resolveHook(
     : { target: own, fallback: null, from: "own" };
 }
 
+/** A refusal is said once per run on stderr and kept in the alert file; a good run clears it. */
+function report(problem, rel) {
+  const alert = join(homedir(), ".routeflow", "fleet", "ops-run-alert.txt");
+  try {
+    if (!problem) {
+      if (existsSync(alert)) rmSync(alert, { force: true });
+      return;
+    }
+    process.stderr.write(`ops-run: ${problem}; ran this tree's ${basename(rel)}\n`);
+    mkdirSync(dirname(alert), { recursive: true });
+    writeFileSync(alert, `${new Date().toISOString()} ops-run: ${problem}\n`);
+  } catch {
+    // fail open
+  }
+}
+
 async function runModule(file) {
   process.argv[1] = file; // the hook's main guard compares its own URL with argv[1]
   await import(pathToFileURL(file).href);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
-  const plan = resolveHook(process.argv[2], { tree: opsTree() });
+  const rel = process.argv[2];
+  let chosen = { tree: null, problem: null };
+  try {
+    if (typeof rel === "string" && HOOK_RE.test(rel)) chosen = chooseTree();
+  } catch {
+    // fail open: this tree's copy
+  }
+  const plan = resolveHook(rel, { tree: chosen.tree });
   if (plan) {
+    if (process.env.RF_OPS_TREE?.trim() !== "local") report(chosen.problem, rel);
     try {
       await runModule(plan.target);
     } catch {

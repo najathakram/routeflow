@@ -894,11 +894,7 @@ test("settings.json: the old trackers are retired, the ops hooks are appended, t
   ]);
   // Every ops hook goes through the trampoline (current code from the ops tree), never directly:
   // a direct registration would run the session tree's copy, and next to a trampoline one, twice.
-  assert.deepEqual(
-    all.filter((c) => /node \.claude\/hooks\/ops-(?!run\.mjs)/.test(c)),
-    [],
-    "no direct ops hook registration",
-  );
+  assert.deepEqual(all.filter(directOpsHook), [], "no direct ops hook registration");
   assert.ok(
     Array.isArray(settings.permissions.allow) && settings.permissions.allow.includes("WebFetch"),
     "permissions untouched",
@@ -926,4 +922,28 @@ test("brief hook: a client-names.json that does not parse prints one note and no
   } finally {
     rmSync(env.root, { recursive: true, force: true });
   }
+});
+
+/** A hook command that runs an ops hook directly, i.e. not as the trampoline's argument. */
+function directOpsHook(c) {
+  const s = String(c).trim();
+  if (/^node \.claude\/hooks\/ops-run\.mjs \.claude\/hooks\/ops-[\w-]+\.mjs$/.test(s)) return false;
+  return /ops-(?!run\.mjs)[\w-]+\.mjs/.test(s);
+}
+
+test("directOpsHook: every way of naming an ops hook directly is caught; the trampoline form is not", () => {
+  for (const c of [
+    "node .claude/hooks/ops-stop.mjs",
+    "node ./.claude/hooks/ops-stop.mjs",
+    'node "C:/ClaudeCode/x/.claude/hooks/ops-post-push.mjs"',
+    "node .claude\\hooks\\ops-status.mjs",
+    'cd "$CLAUDE_PROJECT_DIR" && node .claude/hooks/ops-brief.mjs',
+  ])
+    assert.equal(directOpsHook(c), true, c);
+  for (const c of [
+    "node .claude/hooks/ops-run.mjs .claude/hooks/ops-post-push.mjs",
+    "node .claude/hooks/stop.mjs",
+    "node .claude/hooks/post_tool_use.mjs",
+  ])
+    assert.equal(directOpsHook(c), false, c);
 });

@@ -8,6 +8,7 @@ import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { treeProblem } from "../../.claude/hooks/ops-run.mjs";
 import { HERE, fleetDir, writeAtomic } from "./lib.mjs";
 
 export const REPO_ROOT = path.resolve(HERE, "..", "..");
@@ -138,8 +139,23 @@ export function status({
 }
 
 /** After a run: the heartbeat the Ops page and status() read. */
-export function writeHeartbeat({ dir, jobs, now = () => Date.now(), platform, checkout, head }) {
+export function writeHeartbeat({
+  dir,
+  jobs,
+  now = () => Date.now(),
+  platform,
+  checkout,
+  head,
+  check = treeProblem,
+}) {
   const hb = { at: new Date(now()).toISOString(), ok: true, overall: "?", checkout, head };
+  // Every session on the machine runs its Ops hooks from this checkout (ops-run.mjs), so only a
+  // clean tree on origin/master is published; ops-run runs the same check on its side.
+  const refused = checkout ? check(checkout) : null;
+  if (refused) {
+    hb.checkout = null;
+    hb.checkoutRefused = `${checkout}: ${refused}`;
+  }
   // Write a fresh heartbeat first so status() judges the jobs, not this run's own previous heartbeat.
   writeAtomic(heartbeatFile(dir), hb);
   const s = status({ jobs, dir, now, platform });

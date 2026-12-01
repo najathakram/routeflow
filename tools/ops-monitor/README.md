@@ -146,6 +146,13 @@ with current code. `RF_OPS_TREE=local` runs the session tree's own copy, for tes
 live. A copy that will not import falls back to the local one. The same tree serves the CLI:
 `node <checkout>/tools/ops-monitor/bin/rf.mjs`.
 
+The ops tree must be clean master. Its `git status --porcelain` must be empty, and its HEAD must be on
+origin/master. The scheduler does not publish a checkout that fails this check
+(`checkoutRefused` says why). ops-run refuses a tree that fails it, and also a heartbeat older than
+30 minutes. A refused run uses the session's own copy, prints one `ops-run:` line on stderr, and
+writes `~/.routeflow/fleet/ops-run-alert.txt`, which turns ops-health RED. The next good run
+removes the file.
+
 - `.claude/hooks/ops-post-push.mjs` (PostToolUse, Bash and PowerShell): a successful `git push` to
   najathakram/routeflow or a `gh pr create|ready|merge|close` records its own event (detached; never
   slows or fails the tool call).

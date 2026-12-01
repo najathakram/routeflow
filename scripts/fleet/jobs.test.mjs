@@ -83,6 +83,7 @@ test("heartbeat: every run writes scheduler-heartbeat.json {at, ok, overall, che
     platform: "darwin",
     checkout: "C:/x",
     head: "abc",
+    check: () => null,
   });
   assert.deepEqual(readJ(path.join(dir, "scheduler-heartbeat.json")), hb);
   assert.deepEqual(hb, {
@@ -92,6 +93,34 @@ test("heartbeat: every run writes scheduler-heartbeat.json {at, ok, overall, che
     checkout: "C:/x",
     head: "abc",
   });
+});
+test("heartbeat: an ops tree that is not clean master is never published; the reason is", async () => {
+  const dir = tmp();
+  const hb = writeHeartbeat({
+    dir,
+    jobs,
+    now: () => T0,
+    platform: "darwin",
+    checkout: "C:/x",
+    head: "abc",
+    check: (tree) => (tree === "C:/x" ? "has uncommitted changes" : null),
+  });
+  assert.equal(hb.checkout, null);
+  assert.equal(hb.checkoutRefused, "C:/x: has uncommitted changes");
+  assert.equal(readJ(path.join(dir, "scheduler-heartbeat.json")).checkout, null);
+});
+test("heartbeat: the default check is ops-run's own treeProblem (one check, both sides)", async () => {
+  const dir = tmp();
+  const hb = writeHeartbeat({
+    dir,
+    jobs,
+    now: () => T0,
+    platform: "darwin",
+    checkout: path.join(dir, "no-repo"),
+    head: "abc",
+  });
+  assert.equal(hb.checkout, null);
+  assert.match(hb.checkoutRefused, /not a git checkout/);
 });
 test("status: green, red when late over twice the interval, amber on a failing job", async () => {
   const dir = tmp();
@@ -407,4 +436,33 @@ test("run mode has a whole-run hard stop", () => {
   const src = fs.readFileSync(new URL("./jobs.mjs", import.meta.url), "utf8");
   assert.match(src, /setTimeout\(\(\) => process\.exit\(3\), RUN_HARD_STOP_MS\)\.unref\(\)/);
   assert.match(src, /RUN_HARD_STOP_MS = 270_000/);
+});
+
+// A5 (infra review 2026-12-01): a red master or a new critical advisory turned every open PR red before anyone
+// saw it (the advisory alone: 22 red chain lanes in 12 h). Both are checked on master on a schedule and page as RED.
+test("seed jobs: master-green and master-advisories run on a schedule and are redOnFail", () => {
+  const all = loadJobs();
+  const g = all.find((j) => j.id === "master-green");
+  const a = all.find((j) => j.id === "master-advisories");
+  assert.ok(g && a, "both jobs are seeded");
+  assert.deepEqual(g.command, ["node", "scripts/ci/master-green.mjs"]);
+  assert.deepEqual(a.command, ["node", "scripts/ci-audit-critical.mjs"]);
+  assert.equal(g.redOnFail, true);
+  assert.equal(a.redOnFail, true);
+  assert.ok(g.everyMinutes <= 5, "master-green every 5 min or more often");
+  assert.ok(a.everyMinutes <= 30, "advisories at least every 30 min");
+  for (const j of [g, a])
+    assert.ok(j.timeoutSec * 1000 < 270_000, `${j.id} fits the run's hard stop`);
+  for (const f of [g.command[1], a.command[1]])
+    assert.ok(fs.existsSync(new URL(`../../${f}`, import.meta.url)), `${f} exists`);
+});
+
+test("seed jobs: ops-health turns RED on ops-run's alert (a stale heartbeat or a refused ops tree)", () => {
+  const job = loadJobs().find((j) => j.id === "ops-health");
+  const i = job.command.indexOf("--alerts");
+  assert.ok(i > 0, "ops-health has --alerts");
+  assert.ok(
+    job.command[i + 1].split(",").some((f) => f.endsWith("/.routeflow/fleet/ops-run-alert.txt")),
+    job.command[i + 1],
+  );
 });

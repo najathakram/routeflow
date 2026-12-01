@@ -479,6 +479,20 @@ export function mergedFromView(text) {
   }
 }
 
+/**
+ * Arguments for scripts/fleet/record-builder.mjs (the `fleet/builder` status the merge desk compares readers
+ * against), or null: a verified push of a non-default branch, or `gh pr create` with a number, by a session
+ * with a usable id.
+ */
+export function builderRecordArgs(action, verified, session) {
+  if (!/^[\w-]{4,60}$/.test(session ?? "")) return null;
+  if (action.kind === "push" && verified && !["master", "main"].includes(verified.branch))
+    return ["--branch", verified.branch, "--sha", verified.sha, "--session", session];
+  if (action.kind === "pr" && action.action === "create" && Number.isInteger(action.number))
+    return ["--pr", String(action.number), "--session", session];
+  return null;
+}
+
 // ════════════════════════════════════════════════════════════════════════
 // ── IO ─────────────────────────────────────────────────────────────────
 // ════════════════════════════════════════════════════════════════════════
@@ -651,10 +665,33 @@ function spawnLanding(number, env) {
   }
 }
 
-function spawnRecorder(args, env) {
+/**
+ * The detached `rf event` recorder. It starts in the session's own tree (`cwd`): rf takes the lane
+ * from its cwd, and under ops-run ROOT is the ops tree, which belongs to no lane. RF_OPS_RF swaps
+ * the recorder (tests), as RF_OPS_GH swaps gh.
+ */
+function spawnRecorder(args, env, cwd) {
   try {
-    const rf = join(ROOT, "tools", "ops-monitor", "bin", "rf.mjs");
+    const rf = process.env.RF_OPS_RF || join(ROOT, "tools", "ops-monitor", "bin", "rf.mjs");
     const child = spawn(process.execPath, [rf, ...args], {
+      cwd: cwd && existsSync(cwd) ? cwd : ROOT,
+      detached: true,
+      stdio: "ignore",
+      windowsHide: true,
+      env,
+    });
+    child.unref();
+  } catch {
+    // best effort
+  }
+}
+
+/** Detached record-builder.mjs run; trees cut before it existed have no script and record nothing. */
+function spawnBuilderRecord(args, env) {
+  const script = join(ROOT, "scripts", "fleet", "record-builder.mjs");
+  if (!args || !existsSync(script)) return;
+  try {
+    const child = spawn(process.execPath, [script, ...args], {
       cwd: ROOT,
       detached: true,
       stdio: "ignore",
@@ -731,7 +768,7 @@ async function runConfirm(raw) {
     seen,
     owns: (j) => ownsPending(j.file, j.ts),
     append: (file, entry) => appendAction(file, entry),
-    record: (args) => spawnRecorder(args, env),
+    record: (args) => spawnRecorder(args, env, job.cwd),
     land: (number) => spawnLanding(number, env),
   });
 }
@@ -794,7 +831,8 @@ async function main() {
       if (!v) continue;
       appendAction(file, { ts, kind: "push", branch: v.branch, sha: v.sha });
       const args = ["event", "push", "--branch", v.branch, "--sha", v.sha];
-      spawnRecorder([...args, "--repo", "najathakram/routeflow", "--quiet"], env);
+      spawnRecorder([...args, "--repo", "najathakram/routeflow", "--quiet"], env, cwd);
+      spawnBuilderRecord(builderRecordArgs(a, v, session), env);
     } else if (a.verify) {
       // No TTY: gh printed nothing. The detached recorder confirms before anything is recorded.
       // A pending line goes in synchronously so the Stop gate waits for the confirmation.
@@ -820,7 +858,8 @@ async function main() {
       appendAction(file, { ts, kind: "pr", action: a.action, number: a.number, branch });
       const args = ["event", "pr", "--number", String(a.number), "--action", a.action];
       if (branch) args.push("--branch", branch);
-      spawnRecorder([...args, "--quiet"], env);
+      spawnRecorder([...args, "--quiet"], env, cwd);
+      spawnBuilderRecord(builderRecordArgs(a, null, session), env);
     }
   }
 }

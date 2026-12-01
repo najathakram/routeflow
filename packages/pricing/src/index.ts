@@ -87,3 +87,4 @@ export * from "./payment-allocation";
 export * from "./line-margin";
 export * from "./invoice-line-groups";
 export * from "./receivables";
+export * from "./statement";

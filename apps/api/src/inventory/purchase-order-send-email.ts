@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from "@nestjs/common";
+import { BadRequestException, Injectable, ServiceUnavailableException } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { EmailService } from "../email/email.service";
 import { emailParagraph, type EmailLayoutSpec } from "../email/email-layout";
@@ -18,9 +18,14 @@ import { PurchaseOrderPdfService } from "./purchase-order-pdf.service";
  * `delivered:false`): the flip is `InventoryService.sendPurchaseOrder`, which re-reads the PO under its row lock, so a
  * PO someone else sent meanwhile is a 400 there. Two people emailing one draft at the same moment could both email
  * before one wins the flip; that is accepted (spec, Risks), a pre-send claim would need a column.
+ *
+ * R-610: an email is never sent twice for one draft. A delivered PURCHASE_ORDER_SENT row for this PO while it is still a
+ * DRAFT can only mean the flip failed after the send (nothing moves a PO back to DRAFT), so a retry skips the render and
+ * the email and only flips, to the address the email went to. A flip that runs out of lock retries after a delivered
+ * email is the coded 503 PO_SENT_STATUS_PENDING, which says it was sent; never "Nothing was saved; please retry".
  */
 export interface PoSendEmailDeps {
-  prisma: Pick<PrismaService, "getTenantId">;
+  prisma: Pick<PrismaService, "getTenantId" | "emailDelivery">;
   inventory: Pick<InventoryService, "getPurchaseOrder" | "sendPurchaseOrder">;
   emailService: Pick<EmailService, "isEmailConfigured" | "send">;
   pdf: Pick<PurchaseOrderPdfService, "loadTenant" | "render">;
@@ -75,6 +80,25 @@ export async function sendPurchaseOrderEmail(deps: PoSendEmailDeps, id: string, 
   // The same refusal the plain send gives, before anything leaves the building.
   if (po.status !== "DRAFT")
     throw new BadRequestException("Only DRAFT purchase orders can be sent");
+
+  const tenantId = deps.prisma.getTenantId();
+  const prior = tenantId
+    ? await deps.prisma.emailDelivery.findFirst({
+        where: {
+          tenantId,
+          kind: "PURCHASE_ORDER_SENT",
+          entityType: "PurchaseOrder",
+          entityId: po.id,
+          status: "SENT",
+        },
+        orderBy: { createdAt: "desc" },
+        select: { toAddress: true },
+      })
+    : null;
+  if (prior) {
+    const sent = await flipAfterDelivered(deps, po, prior.toAddress);
+    return { ...sent, sentTo: prior.toAddress };
+  }
   const recipient = poRecipient(to, po.supplier?.email);
 
   if (!(await deps.emailService.isEmailConfigured())) {
@@ -91,7 +115,6 @@ export async function sendPurchaseOrderEmail(deps: PoSendEmailDeps, id: string, 
   const pdf = await deps.pdf.render(po, tenant, now);
   const mail = buildPurchaseOrderEmail(po, tenant?.businessName);
 
-  const tenantId = deps.prisma.getTenantId();
   const result = await deps.emailService.send({
     tenantId,
     to: recipient,
@@ -119,12 +142,29 @@ export async function sendPurchaseOrderEmail(deps: PoSendEmailDeps, id: string, 
     });
   }
 
-  const sent = await deps.inventory.sendPurchaseOrder(id);
+  const sent = await flipAfterDelivered(deps, po, recipient);
   return {
     ...sent,
     sentTo: recipient,
     ...(result.smtpFallbackReason ? { warning: result.smtpFallbackReason } : {}),
   };
+}
+
+/** The flip after a delivered email: lock exhaustion says the email went out (R-610); any other error passes as it is. */
+async function flipAfterDelivered(
+  deps: PoSendEmailDeps,
+  po: { id: string; poNumber: string },
+  to: string,
+) {
+  try {
+    return await deps.inventory.sendPurchaseOrder(po.id);
+  } catch (e) {
+    if (!(e instanceof ServiceUnavailableException)) throw e;
+    throw new ServiceUnavailableException({
+      code: API_ERROR_CODES.PO_SENT_STATUS_PENDING,
+      message: `Sent ${po.poNumber} to ${to}, but its status didn't update. Refresh to see it. Sending again won't email the supplier twice.`,
+    });
+  }
 }
 
 /** The injectable face of `sendPurchaseOrderEmail` (the inventory module owns it). */
