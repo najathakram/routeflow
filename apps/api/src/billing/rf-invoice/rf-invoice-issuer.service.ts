@@ -165,7 +165,7 @@ export class RfInvoiceIssuerService {
       }
       try {
         // a read error throws to the catch below: counted failed, nothing issued, retried next run (SA amend 3)
-        if (await yields(sub.tenantId, now)) {
+        if ((await yields(sub.tenantId, now)).prompted) {
           summary.yielded.push(sub.tenantId);
           continue;
         }

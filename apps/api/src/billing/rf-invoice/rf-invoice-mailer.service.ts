@@ -59,7 +59,8 @@ export interface RemindSummary {
   mode: ReturnType<typeof rfInvoicingMode>;
   considered: number;
   sent: number;
-  /** Tenants RouteFlow is prompting for a card (PR-I): not reminded while the prompt stands. */
+  /** Tenants RouteFlow is prompting for a card with at least one invoice the card settlement would void (PR-I): those
+   * invoices are not reminded while the prompt stands; their kept invoices still are. */
   yielded: string[];
 }
 
@@ -229,7 +230,8 @@ export class RfInvoiceMailerService {
     const summary: RemindSummary = { mode, considered: 0, sent: 0, yielded: [] };
     if (mode !== "live") return summary;
     const yields = await cardPromptYield(this.prisma, this.paymentDue);
-    const send = new Map<string, boolean>(); // one read per tenant per run; a read error sends it nothing
+    // one read per tenant per run: the ids whose reminders yield, or null after a read error (that tenant gets nothing)
+    const yieldIds = new Map<string, ReadonlySet<string> | null>();
 
     const today = dayStart(now);
     const lastStage = RF_INVOICE_REMINDER_STAGES[RF_INVOICE_REMINDER_STAGES.length - 1];
@@ -263,17 +265,22 @@ export class RfInvoiceMailerService {
         dayStart(row.issuedAt).getTime() >= dayStart(row.dueDate).getTime() + stage.days * DAY_MS
       )
         continue;
-      if (!send.has(row.tenantId)) {
-        const prompted = await yields(row.tenantId, now).catch((e: Error) => {
+      if (!yieldIds.has(row.tenantId)) {
+        const y = await yields(row.tenantId, now).catch((e: Error) => {
           this.logger.error(
             `rf invoice reminders: card-prompt read failed for ${row.tenantId}: ${e.message}`,
           );
           return null;
         });
-        if (prompted) summary.yielded.push(row.tenantId);
-        send.set(row.tenantId, prompted === false);
+        yieldIds.set(row.tenantId, y ? y.ids : null);
       }
-      if (!send.get(row.tenantId)) continue;
+      const ids = yieldIds.get(row.tenantId);
+      if (!ids) continue;
+      // SA "PR-I yield scope" (a): only an invoice the card settlement would void yields; a kept one is reminded
+      if (ids.has(row.id)) {
+        if (!summary.yielded.includes(row.tenantId)) summary.yielded.push(row.tenantId);
+        continue;
+      }
       summary.considered++;
       try {
         if (await this.sendAutoRow(row, stage.trigger, now)) summary.sent++;

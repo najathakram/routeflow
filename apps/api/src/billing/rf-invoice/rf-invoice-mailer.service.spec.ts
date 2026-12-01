@@ -495,6 +495,7 @@ describe("RfInvoiceMailerService", () => {
     const prompted = {
       view: { due: true, cardNeeded: false },
       billingStartOverrideAt: new Date("2026-11-30T12:00:00.000Z"),
+      supersededOpenIds: ["inv-1", "inv-2"],
     };
 
     it("I.3: runRemind skips an OPEN invoice of a prompted business", async () => {
@@ -532,6 +533,20 @@ describe("RfInvoiceMailerService", () => {
         facts: async () => early,
       });
       expect(await outside.svc.runRemind(NOW)).toMatchObject({ sent: 1, yielded: [] });
+    });
+
+    it("I.6: a prompted business with one kept and one superseded OPEN invoice: runRemind reminds the kept one, not the superseded one", async () => {
+      // SA "PR-I yield scope" (a): only the invoices settle would void yield; a kept invoice (period at or before
+      // paid-through) is never paid by the card, so its reminder is its only message. With I.5's kept half
+      // (card notice held), a business always gets one message, never neither.
+      const { svc, sendPlatform } = make({
+        invoices: [inv("inv-1", { dueDate: dueIn(-7) }), inv("inv-2", { dueDate: dueIn(-7) })],
+        facts: async () => ({ ...prompted, supersededOpenIds: ["inv-2"] }),
+      });
+      expect(await svc.runRemind(NOW)).toMatchObject({ sent: 1, yielded: ["tenant-acme"] });
+      const subjects = sendPlatform.mock.calls.map((c) => c[0].subject as string);
+      expect(subjects.length).toBeGreaterThan(0);
+      expect(subjects.every((t) => t.includes("RF-2026-0001"))).toBe(true);
     });
   });
 
