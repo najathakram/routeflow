@@ -87,7 +87,7 @@
 //                                               window; under 24 a tree must ALSO be clean with every
 //                                               commit on the live origin.
 //                                               Known limit: on macOS/Linux a rename never fails for a held
-//                                               cwd, so only the `lsof` cwd list and the 24h rule guard there.
+//                                               cwd, so only the `lsof` cwd list and the idle window guard there.
 //
 // Preflight threshold guidance (enforced for installs by heavy-slot (install class) and install-guard):
 //   > 10 GB  normal — proceed with anything
