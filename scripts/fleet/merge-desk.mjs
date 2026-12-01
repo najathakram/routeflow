@@ -11,6 +11,7 @@ import {
   appendLog,
   builderFromStatuses,
   fleetDir,
+  GH_TIMEOUT_MS,
   ghJson,
   ghRun,
   loadConfig,
@@ -18,7 +19,10 @@ import {
   writeAtomic,
 } from "./lib.mjs";
 import { registrySource } from "../lib/registry-root.mjs";
-import { independentPasses, listVerdicts, readsAt, testedBase } from "./verdicts.mjs";
+import { independentPasses, readVerdictComments, readsAt, testedBase } from "./verdicts.mjs";
+
+/** Time a merge needs once started: gh pr merge + gh pr view (each up to GH_TIMEOUT_MS) plus 10 s margin. */
+export const MERGE_RESERVE_MS = 2 * GH_TIMEOUT_MS + 10_000;
 
 /** Never merged by the desk, whatever config.json says (owner: never merge these). */
 export const HARD_NEVER_MERGE = Object.freeze([4467, 4307, 4408]);
@@ -273,7 +277,14 @@ export async function evaluate(
   add("some-check-passed", c.greenRuns > 0, "no completed successful check run on this sha");
 
   // Reads come from two places: review/pass-N statuses (mark.mjs) and canonical VERDICT comments (verdicts.mjs).
-  const reads = readsAt(listVerdicts(gh, config.repo, n), sha);
+  const vc = readVerdictComments(gh, config.repo, n);
+  const reads = readsAt(vc.verdicts, sha);
+  // Fail closed: a VERDICT line for this PR the desk cannot read may be a FAIL; never merge past it.
+  add(
+    "no-malformed-verdict",
+    vc.malformed.length === 0,
+    `ALERT malformed VERDICT line(s), fix or re-post in the canonical form: ${vc.malformed.map((m) => `"${m.line}"`).join("; ")}`,
+  );
   const badReview = statuses
     .filter((s) => s.context.startsWith("review/") && s.state !== "success")
     .map((s) => `${s.context}=${s.state}`)
@@ -432,7 +443,7 @@ export async function run(argv, deps = {}) {
   const maxMerges = config.maxMergesPerRun ?? 1;
   const maxReopens = config.maxReopensPerRun ?? 2;
   const budgetMs = (config.deskBudgetSec ?? 200) * 1000;
-  const reserveMs = (config.mergeReserveSec ?? 60) * 1000;
+  const killMs = (config.deskKillSec ?? 240) * 1000; // jobs.json desk-apply timeoutSec: SIGKILL, no finally
   const started = now().getTime();
   const stateFile = path.join(dir, "desk-state.json");
   let state = readState(stateFile);
@@ -606,8 +617,9 @@ export async function run(argv, deps = {}) {
           const key = `${ev.sha}|${why.map((g) => g.name).join(",")}`;
           if (apply && state.notes[n] !== key) {
             state.notes[n] = key;
+            const alarm = why.some((g) => g.name === "no-malformed-verdict") ? "DESK ALERT " : "";
             ops(
-              `desk SKIP #${n} at ${ev.sha.slice(0, 10)}: ${why.map((g) => `${g.name}: ${g.detail}`).join("; ")}`,
+              `${alarm}desk SKIP #${n} at ${ev.sha.slice(0, 10)}: ${why.map((g) => `${g.name}: ${g.detail}`).join("; ")}`,
             );
           }
           continue;
@@ -635,10 +647,11 @@ export async function run(argv, deps = {}) {
           continue;
         }
         // The job is SIGKILLed at its timeout (no finally): only start a merge with time left to confirm and save.
-        const left = budgetMs - (now().getTime() - started);
-        if (left < reserveMs) {
+        // Measured against the kill (deskKillSec), not deskBudgetSec: the reserve covers both gh timeouts.
+        const left = killMs - (now().getTime() - started);
+        if (left < MERGE_RESERVE_MS) {
           log.log(
-            `#${n} ${b} => REFUSE time budget: ${Math.round(left / 1000)}s left, a merge needs ${reserveMs / 1000}s; next run`,
+            `#${n} ${b} => REFUSE time budget: ${Math.round(left / 1000)}s before the job kill, a merge needs ${MERGE_RESERVE_MS / 1000}s; next run`,
           );
           summary.refused++;
           record({ pr: n, sha: ev.sha, decision: "refused", why: ["time budget before merge"] });

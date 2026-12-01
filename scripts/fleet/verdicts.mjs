@@ -3,14 +3,18 @@
 // An optional "(...)" may follow the R number ("VERDICT R-548 (delta re-read) · pc-7 · ..."); "|" may stand in
 // for "·"; the line may be wrapped in ** for bold. Anything else (a short sha, no R number, "R-585 PASS #N")
 // is not a verdict for the desk. Only comments by repo members count (author_association), because the repo
-// is public during CI windows and anyone can comment there.
+// is public during CI windows and anyone can comment there. A member's comment whose first line starts with
+// VERDICT and names this PR but does not parse is MALFORMED: the desk refuses on it (fail closed), never skips it.
+// R ids: R-<n> with an optional delta suffix, a letter and optional digits (R-646d, R-597d2).
 // Shared by merge-desk.mjs (the merge gate) and review-queue.mjs (who still needs to read what).
 
 export const TRUSTED_AUTHORS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+export const R_ID = String.raw`R-\d+(?:[a-z]\d*)?`;
+export const R_ID_RE = new RegExp(`^${R_ID}$`);
 
 const SEP = String.raw`\s*[·|]\s*`;
 export const VERDICT_RE = new RegExp(
-  String.raw`^\**\s*VERDICT\s+(R-\d+)(?:\s*\([^)\n]*\))?` +
+  String.raw`^\**\s*VERDICT\s+(${R_ID})(?![\w-])(?:\s*\([^)\n]*\))?` +
     SEP +
     String.raw`([\w.-]+)` +
     SEP +
@@ -28,7 +32,21 @@ export function parseVerdict(body = "") {
 }
 
 /** Every trusted verdict comment on PR n, oldest first: [{ reviewer, seat, pr, sha, verdict, at, id }]. */
-export function listVerdicts(gh, repo, n) {
+export const listVerdicts = (gh, repo, n) => readVerdictComments(gh, repo, n).verdicts;
+
+/**
+ * A member's first line that starts with VERDICT and names this PR (or no PR number at all) but does not parse.
+ * Returns the line, or null.
+ */
+export function malformedVerdict(body, n) {
+  const first = String(body).split(/\r?\n/, 1)[0].trim();
+  if (!/^\**\s*VERDICT\b/i.test(first) || parseVerdict(first)) return null;
+  const names = new RegExp(`#${Number(n)}(?!\\d)`).test(first) || !/#\d+/.test(first);
+  return names ? first : null;
+}
+
+/** { verdicts, malformed: [{ line, at, id }] } from the trusted comments on PR n, oldest first. */
+export function readVerdictComments(gh, repo, n) {
   const out = gh([
     "api",
     "--paginate",
@@ -36,15 +54,18 @@ export function listVerdicts(gh, repo, n) {
     "--jq",
     ".[] | [.id, .created_at, .author_association, .body] | @json",
   ]);
-  const rows = [];
+  const verdicts = [];
+  const malformed = [];
   for (const l of String(out).split("\n")) {
     if (!l.trim()) continue;
     const [id, at, assoc, body] = JSON.parse(l);
     if (!TRUSTED_AUTHORS.has(assoc)) continue;
     const v = parseVerdict(body);
-    if (v && v.pr === Number(n)) rows.push({ ...v, at, id });
+    if (v && v.pr === Number(n)) verdicts.push({ ...v, at, id });
+    const bad = malformedVerdict(body, n);
+    if (bad) malformed.push({ line: bad.slice(0, 160), at, id });
   }
-  return rows;
+  return { verdicts, malformed };
 }
 
 /**
