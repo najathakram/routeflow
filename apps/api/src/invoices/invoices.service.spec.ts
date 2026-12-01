@@ -48,6 +48,10 @@ import { SellingRestrictionsService } from "../selling-restrictions/selling-rest
 import { fillSparseCasBasis } from "./testing/sparse-line-fixtures";
 import { tillCalls, TILL_ADMIN } from "../testing/till-user";
 
+/** What `invoice.update({ data: { items: { create } }, include: { items: true } })` returns: the created lines as rows. */
+const rowsOf = (items: any) =>
+  (items?.create ?? []).map((l: any, i: number) => ({ id: `item-${i + 1}`, ...l }));
+
 const mockCompressDocument = compressDocument as jest.Mock;
 
 /** #2175: a caller-owned AfterCommit queue for InTx calls whose emits these tests don't assert. */
@@ -1348,7 +1352,8 @@ describe("InvoicesService", () => {
       prisma.customer.findFirst.mockResolvedValue({ isTaxExempt: false });
       prisma.invoiceItem.deleteMany.mockResolvedValue({});
       prisma.invoice.update.mockImplementation((args: any) =>
-        Promise.resolve({ id: "inv-dep", ...args.data }),
+        // `include: { items: true }`: the update returns the lines it created as rows (IF-2b reads them).
+        Promise.resolve({ id: "inv-dep", ...args.data, items: rowsOf(args.data.items) }),
       );
       prisma.orderItem.findMany.mockResolvedValue([{ id: "li1" }]);
       prisma.orderItem.update.mockResolvedValue({});
@@ -3009,7 +3014,8 @@ describe("InvoicesService", () => {
       prisma.invoice.aggregate.mockResolvedValue({ _sum: { shippingFee: 0 } });
       prisma.orderItem.findMany.mockResolvedValue([{ id: "li1" }]);
       prisma.invoice.update.mockImplementation((args: any) =>
-        Promise.resolve({ id: "inv-dep", ...args.data }),
+        // `include: { items: true }`: the update returns the lines it created as rows (IF-2b reads them).
+        Promise.resolve({ id: "inv-dep", ...args.data, items: rowsOf(args.data.items) }),
       );
 
       await service.reconcileOrderDraftInvoice("o-dep", { basis: "order" });

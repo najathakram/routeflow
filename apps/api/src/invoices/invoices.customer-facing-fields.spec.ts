@@ -55,6 +55,7 @@ function serviceReading(row: ReturnType<typeof invoiceRow>) {
         customer: { findFirst: jest.fn().mockResolvedValue({ id: "cust-1" }) },
         auditLog: {
           groupBy: jest.fn().mockResolvedValue([]),
+          count: jest.fn().mockResolvedValue(0), // IF-2b revisionCount: no money edit yet
           findFirst: jest.fn().mockResolvedValue(null), // #2088: no tracked email
         }, // revisedAt: never revised
       }),
