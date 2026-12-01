@@ -47,6 +47,7 @@ import { computeLineSubtotal, roundMoney } from "@routeflow/pricing";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import { fillSparseCasBasis } from "./testing/sparse-line-fixtures";
 import { tillCalls, TILL_ADMIN } from "../testing/till-user";
+import { REVISION_LINE_SELECT } from "./invoice-audit";
 
 /** What `invoice.update({ data: { items: { create } }, include: { items: true } })` returns: the created lines as rows. */
 const rowsOf = (items: any) =>
@@ -1377,6 +1378,17 @@ describe("InvoicesService", () => {
       expect("depositDueDate" in data).toBe(false);
       // Payments are read (for the status recompute) but never written here.
       expect("payments" in data).toBe(false);
+    });
+
+    it("IF-2b: the mirror's lines are read with every revision field (the audit row's `before` is not blank)", async () => {
+      armDepositReconcile();
+
+      await service.reconcileOrderDraftInvoice("o-dep", { basis: "order" });
+
+      const prior = prisma.invoiceItem.findMany.mock.calls.find(
+        ([a]: any[]) => a?.where?.invoiceId === "inv-dep",
+      );
+      expect(prior?.[0].select).toMatchObject(REVISION_LINE_SELECT);
     });
 
     it("B1098: an edited total BELOW what is already paid is held out of PAID (balance floors at 0)", async () => {

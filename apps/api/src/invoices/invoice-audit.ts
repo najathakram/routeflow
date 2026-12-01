@@ -24,6 +24,16 @@ function write(
   });
 }
 
+/** IF-2b: what a reader must select for `revisionFigures`: a writer that hands over a narrower row records nulls. */
+const selectOf = (fields: string) =>
+  Object.fromEntries(fields.split(" ").map((k) => [k, true])) as Record<string, true>;
+export const REVISION_LINE_SELECT = selectOf(
+  "id productId description notes qty boxes pieces unitPrice discount subtotal",
+);
+export const REVISION_HEADER_SELECT = selectOf(
+  "discount shippingFee taxAmount total dueDate paymentTermsLabel terms referenceNumber subject notes",
+);
+
 /** IF-2b: an invoice as one revision saw it (a row with its lines). Header fields are read as values, never as a flag. */
 export type RevisionView = {
   lines: Array<Record<string, any>>;
