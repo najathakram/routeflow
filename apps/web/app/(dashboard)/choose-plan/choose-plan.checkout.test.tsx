@@ -126,6 +126,35 @@ describe("AUTOPAY-1 W2: choose a plan and pay", () => {
     expect(screen.getByRole("button", { name: "Not now" })).toBeInTheDocument();
   });
 
+  it("W2 fix round: the confirm lists every line the checkout bills, a trial's add-on too", () => {
+    mockQuote.mockImplementation(
+      (
+        body: { planKey: string; cycle: "MONTHLY" | "ANNUAL" },
+        h: { onSuccess: (q: unknown) => void },
+      ) => {
+        const q = checkoutQuote(body.planKey, body.cycle, 99);
+        h.onSuccess({
+          ...q,
+          change: {
+            ...q.change,
+            checkoutLines: [
+              { name: "Core", quantity: 1, monthly: 99 },
+              { name: "Forecasting", quantity: 2, monthly: 50 },
+            ],
+          },
+        });
+      },
+    );
+    render(<ChoosePlanPage />);
+    pickCore();
+    const box = within(
+      screen.getByRole("button", { name: "Continue to payment" }).closest("div.p-5") as HTMLElement,
+    );
+    expect(box.getByText("Core is $99.00 a month.")).toBeInTheDocument();
+    expect(box.getByText("Forecasting (2) is $50.00 a month.")).toBeInTheDocument();
+    expect(box.getByText("In all, $149.00 a month.")).toBeInTheDocument();
+  });
+
   it("W2.1b: Continue to payment posts {planKey, shown} to the checkout and never subscribes", () => {
     render(<ChoosePlanPage />);
     pickCore();

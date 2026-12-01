@@ -1,3 +1,8 @@
+import { ForbiddenException } from "@nestjs/common";
+import { Reflector } from "@nestjs/core";
+import { FORBIDDEN_MESSAGE } from "@nestjs/core/guards/constants";
+import { RolesGuard } from "../auth/guards/roles.guard";
+import { NoImpersonationGuard } from "../auth/guards/no-impersonation.guard";
 import { SettingsBillingController } from "./settings-billing.controller";
 import { QuoteDto } from "./dto/quote.dto";
 import { cardFirstUnavailable } from "./subscription-mutation.service";
@@ -527,5 +532,80 @@ describe("W2.12: the quote with an unreadable card-first switch", () => {
       code: "CARD_FIRST_UNAVAILABLE",
       message: "Couldn't change your plan right now. Nothing was changed. Try again in a moment.",
     });
+  });
+});
+
+// AUTOPAY-1 W2 fix round: the quote's CHECKOUT answer is checkout's own admission. Whoever createCheckout's guards refuse
+// gets that same refusal from the quote, before any figure is read. createCheckout's refusal is taken from its real guards:
+// Nest runs the class guards then the route's, and a guard that returns false becomes ForbiddenException(FORBIDDEN_MESSAGE).
+describe("W2 fix round: quote admission aligned with checkout", () => {
+  const SUBSCRIBE = {
+    action: "SUBSCRIBE",
+    proratedNow: null,
+    effectiveAt: null,
+    keepsRenewalAt: null,
+    fromPlanKey: "STARTER",
+    seatAckRequired: false,
+  };
+  const dto = { planKey: "CORE", cycle: "MONTHLY" } as QuoteDto;
+  const reflector = new Reflector();
+  const contextFor = (user: object) =>
+    ({
+      getHandler: () => SettingsBillingController.prototype.createCheckout,
+      getClass: () => SettingsBillingController,
+      switchToHttp: () => ({
+        getRequest: () => ({ user, method: "POST", url: "/api/v1/billing/subscription/checkout" }),
+      }),
+    }) as any;
+  const checkoutRefusal = async (user: object): Promise<any> => {
+    if (!(await new RolesGuard(reflector).canActivate(contextFor(user))))
+      return new ForbiddenException(FORBIDDEN_MESSAGE);
+    try {
+      await new NoImpersonationGuard(reflector, { log: jest.fn() } as any).canActivate(
+        contextFor(user),
+      );
+    } catch (e) {
+      return e;
+    }
+    return null;
+  };
+  const refusalOf = (p: Promise<unknown>): Promise<any> =>
+    p.then(
+      () => null,
+      (e) => e,
+    );
+
+  it.each([
+    ["an OPERATOR", { tenantId: "t1", sub: "u1", role: "OPERATOR" }],
+    [
+      "an admin in a support session",
+      { tenantId: "t1", sub: "u1", role: "TENANT_ADMIN", impersonatedBy: "sa-1" },
+    ],
+  ])("%s gets the same refusal from the quote as from createCheckout", async (_who, user) => {
+    const want = await checkoutRefusal(user);
+    expect(want).toBeInstanceOf(ForbiddenException);
+    const { controller, billing } = make({
+      change: SUBSCRIBE,
+      cardFirst: true,
+      selfPay: { eligible: true, reason: "trial_expired" },
+    });
+    const got = await refusalOf(controller.quote(user as any, dto));
+    expect({ status: got?.getStatus?.(), body: got?.getResponse?.() }).toEqual({
+      status: want.getStatus(),
+      body: want.getResponse(),
+    });
+    expect(billing.checkoutPickMonthly).not.toHaveBeenCalled();
+  });
+
+  it("a workspace admin outside a support session is admitted by both", async () => {
+    const admin = { tenantId: "t1", sub: "u1", role: "TENANT_ADMIN" };
+    expect(await checkoutRefusal(admin)).toBeNull();
+    const { controller } = make({
+      change: SUBSCRIBE,
+      cardFirst: true,
+      selfPay: { eligible: true, reason: "trial_expired" },
+    });
+    const result: any = await controller.quote(admin as any, dto);
+    expect(result.change).toMatchObject({ action: "CHECKOUT" });
   });
 });

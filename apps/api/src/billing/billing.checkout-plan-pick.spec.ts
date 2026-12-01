@@ -10,6 +10,7 @@ import {
 import { BillingService } from "./billing.service";
 import { openCheckoutSession } from "./open-checkout-session";
 import { PlanCatalogService } from "./plan-catalog.service";
+import { SettingsBillingController } from "./settings-billing.controller";
 
 /**
  * SA-1547 PR-5 (SA-1319 R1 / R1a): a `{ planKey }` pick on the one checkout path WRITES NOTHING. The plan, its catalog
@@ -611,4 +612,81 @@ describe("DI: the plan catalog is a required provider", () => {
     expect(i).toBeGreaterThan(-1);
     expect(optional).not.toContain(i);
   });
+});
+
+// AUTOPAY-1 W2 fix round (R-664 MAJOR): the confirm a pick shows lists every line the session bills, a trial's add-on too,
+// with the same amounts. The quote here is the real controller over the real BillingService, so the confirm's lines and
+// the session's line_items come from the same reads.
+describe("W2 fix round: the pick confirm lists exactly the lines the checkout bills", () => {
+  const addonLine = (unitAmount: number, quantity: number) => ({
+    price_data: {
+      currency: "usd",
+      unit_amount: unitAmount,
+      recurring: { interval: "month" },
+      product: "prod_addon_fc",
+    },
+    quantity,
+  });
+  const quoteFor = (h: ReturnType<typeof make>) =>
+    new SettingsBillingController(
+      {
+        getSubscription: jest.fn(async () => ({
+          selfPay: { eligible: true, reason: "trial_expired" },
+        })),
+      } as any,
+      { quote: jest.fn(async () => ({ subtotalMonthly: 1, lines: [] })) } as any,
+      {
+        ...h.mutations,
+        planChangePreview: jest.fn(async () => ({
+          action: "SUBSCRIBE",
+          proratedNow: null,
+          effectiveAt: null,
+          keepsRenewalAt: null,
+        })),
+        planGateOutcome: jest.fn(async () => ({ kind: "CHECKOUT" })),
+      } as any,
+      h.billing,
+      {} as any,
+      { read: jest.fn(async () => "on"), isEnabled: jest.fn(async () => true) } as any,
+    );
+  const admin = { tenantId: "t1", sub: "u1", role: "TENANT_ADMIN" };
+  /** What the session bills, per line: the month's amount in cents and the quantity. */
+  const billed = (h: ReturnType<typeof make>) =>
+    (h.create.mock.calls[0][0] as any).line_items.map((l: any) => ({
+      cents: l.price_data.unit_amount * l.quantity,
+      quantity: l.quantity,
+    }));
+  /** What the confirm lists, per line, in the same terms. */
+  const confirmed = (change: any) =>
+    change?.checkoutLines?.map((l: any) => ({
+      cents: Math.round(l.monthly * 100),
+      quantity: l.quantity,
+    }));
+
+  it.each([
+    ["its own plan", "STARTER", "STARTER"],
+    ["another plan", "GROWTH", "GROWTH"],
+  ])(
+    "an add-on the checkout starts billing: picking %s, the confirm's lines and amounts are the session's",
+    async (_l, planKey, planName) => {
+      const h = make({ planKey: "STARTER" });
+      h.mutations.checkoutAddonLines.mockImplementation(async () => ({
+        lineItems: [addonLine(2500, 2)],
+        skus: ["FORECASTING"],
+        names: ["Forecasting"],
+        invalid: [],
+      }));
+      const quote: any = await quoteFor(h).quote(
+        admin as any,
+        {
+          planKey,
+          cycle: "MONTHLY",
+        } as any,
+      );
+      await h.billing.createCheckoutSession("t1", pick(planKey).opts);
+      expect(billed(h)).toHaveLength(2);
+      expect(confirmed(quote.change)).toEqual(billed(h));
+      expect(quote.change.checkoutLines.map((l: any) => l.name)).toEqual([planName, "Forecasting"]);
+    },
+  );
 });

@@ -28,3 +28,26 @@ describe("checkoutPickConfirmCopy", () => {
     expect([c.confirm, c.dismiss]).toEqual(["Continue to payment", "Not now"]);
   });
 });
+
+// AUTOPAY-1 W2 fix round (R-664 MAJOR): the confirm lists every line the checkout bills (the server's `change.checkoutLines`),
+// a trial's add-on too, and the month's total when there is more than one line.
+describe("checkoutPickConfirmCopy with the checkout's lines", () => {
+  const c = checkoutPickConfirmCopy({
+    planName: "Core",
+    checkoutLines: [
+      { name: "Core", quantity: 1, monthly: "$99.00" },
+      { name: "Forecasting", quantity: 2, monthly: "$50.00" },
+    ],
+    total: "$149.00",
+    firstChargeDay: "January 1, 2027",
+  } as any);
+
+  it("lists the plan, each add-on with its quantity, the total, then today's part-month", () => {
+    expect(c.lines).toEqual([
+      "Core is $99.00 a month.",
+      "Forecasting (2) is $50.00 a month.",
+      "In all, $149.00 a month.",
+      "Today you pay only for the days until January 1, 2027. Your first full month is charged on January 1, 2027.",
+    ]);
+  });
+});
