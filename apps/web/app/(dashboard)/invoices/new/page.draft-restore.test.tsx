@@ -188,6 +188,27 @@ describe("ROW 447 — unsaved new-invoice draft", () => {
     expect(footerTotal()).toBe("$30.00");
   });
 
+  it("C-7: a new-sale draft saved with a line discount previews without it (a sale line has none)", async () => {
+    seed({
+      basis: "newSale",
+      lines: [
+        {
+          productId: "p-1",
+          description: "Widget",
+          qty: 3,
+          unitPrice: 10,
+          discount: 5,
+          taxable: false,
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    renderWithProviders(<NewInvoicePage />);
+    await user.click(await screen.findByRole("button", { name: "Restore" }));
+    expect(await screen.findByRole("heading", { name: "New sale" })).toBeInTheDocument();
+    expect(footerTotal()).toBe("$30.00");
+  });
+
   it("Discard clears the storage and removes the banner", async () => {
     seed();
     const user = userEvent.setup();
