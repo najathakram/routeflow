@@ -105,7 +105,7 @@ describeDb("User feature-group columns — real Postgres", () => {
 
     const mine = await service.effective({ sub: op.id, tenantId, role: UserRole.OPERATOR });
     expect(mine.version).toBe(2);
-    expect(mine.groups).toEqual(ALL.filter((g) => g !== "REPORTS"));
+    expect(mine.groups).toEqual(ALL.filter((g) => g !== "REPORTS" && g !== "PAYMENT_SPLIT")); // R-559: no grant record
 
     // The same id presented with another tenant's id finds no row: no groups.
     const crossTenant = await service.effective({

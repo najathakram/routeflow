@@ -9,7 +9,10 @@ import {
   allPermissionGroups,
   permissionForPath,
 } from "@routeflow/types";
-import { OPERATOR_DEFAULT_DENIED_GROUPS } from "../auth/permissions/operator-default-denied";
+import {
+  OPERATOR_DEFAULT_DENIED_GROUPS,
+  OPERATOR_GRANT_REQUIRED_GROUPS,
+} from "../auth/permissions/operator-default-denied";
 
 /**
  * The shared per-operator feature-group contract (`packages/types/api/permissions.ts`): the switch
@@ -85,12 +88,12 @@ describe("GROUP_INTRODUCED", () => {
       label: "Write off bad debts",
       order: 10,
     });
-    // the only group that is not baseline: every other one stays default-on
+    // the OFF groups: BAD_DEBT and the money group PAYMENT_SPLIT (R-554); every other one stays default-on
     expect(
       OPERATOR_PERMISSION_GROUP_VALUES.filter(
         (k) => GROUP_INTRODUCED[k].restrictedDefault === "OFF",
       ),
-    ).toEqual(["BAD_DEBT"]);
+    ).toEqual(["BAD_DEBT", "PAYMENT_SPLIT"]);
   });
 });
 
@@ -201,7 +204,7 @@ describe("COUNTER group and the editable flag (W-1496 T3a, SA-1550 #5)", () => {
       restrictedDefault: "ON",
       editable: false,
     });
-    expect([...OPERATOR_DEFAULT_DENIED_GROUPS]).toEqual(["BAD_DEBT"]);
+    expect([...OPERATOR_DEFAULT_DENIED_GROUPS]).not.toContain("COUNTER");
   });
 
   it("every group has a boolean editable flag; only COUNTER (until T3b) and PAYMENT_SPLIT (until A3) are false", () => {
@@ -214,7 +217,9 @@ describe("COUNTER group and the editable flag (W-1496 T3a, SA-1550 #5)", () => {
     ]);
   });
 
-  it("a new StaffRole's deniedGroups default equals OPERATOR_DEFAULT_DENIED_GROUPS (SA-1550 #7)", () => {
+  // A grant-required group (PAYMENT_SPLIT, R-559) is denied where it is checked, so the column defaults need not carry it:
+  // the folder that adds an enum value cannot use it, and an existing row never would.
+  it("a new StaffRole's deniedGroups default equals OPERATOR_DEFAULT_DENIED_GROUPS minus the grant-required groups (SA-1550 #7)", () => {
     const schema = fs.readFileSync(
       path.join(REPO_ROOT, "apps", "api", "prisma", "schema", "tenancy.prisma"),
       "utf8",
@@ -226,7 +231,11 @@ describe("COUNTER group and the editable flag (W-1496 T3a, SA-1550 #5)", () => {
       .split(",")
       .map((x) => x.trim())
       .filter(Boolean);
-    expect([...fromSchema].sort()).toEqual([...OPERATOR_DEFAULT_DENIED_GROUPS].sort());
+    expect([...fromSchema].sort()).toEqual(
+      OPERATOR_DEFAULT_DENIED_GROUPS.filter(
+        (g) => !OPERATOR_GRANT_REQUIRED_GROUPS.includes(g),
+      ).sort(),
+    );
     // and the column default the User row carries is the same list
     expect(schema).toContain(
       "deniedPermissionGroups OperatorPermissionGroup[] @default([" + fromSchema.join(", ") + "])",
@@ -284,13 +293,13 @@ describe("PAYMENT_SPLIT group (W-1469 H-4a, lead ruling 11-30 09:23Z)", () => {
     expect(row!.description).toMatch(/once hand splitting ships/);
   });
 
-  it("ships ON (not default-denied), introduced 2026-12, and is NOT editable until A3", () => {
+  it("ships OFF (default-denied, a new money group: R-554), introduced 2026-12, and is NOT editable until A3", () => {
     expect(GROUP_INTRODUCED.PAYMENT_SPLIT).toEqual({
       addedIn: "2026-12",
-      restrictedDefault: "ON",
+      restrictedDefault: "OFF",
       editable: false,
     });
-    expect([...OPERATOR_DEFAULT_DENIED_GROUPS]).not.toContain("PAYMENT_SPLIT");
+    expect([...OPERATOR_DEFAULT_DENIED_GROUPS]).toContain("PAYMENT_SPLIT");
   });
 
   it("is left out of the switch list an editor draws and a write may change (the editable groups)", () => {

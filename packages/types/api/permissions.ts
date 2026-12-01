@@ -115,7 +115,8 @@ export const GROUP_INTRODUCED: Record<
   FINANCE: { addedIn: "2026-10", restrictedDefault: "ON", editable: true },
   NOTIFICATIONS: { addedIn: "2026-10", restrictedDefault: "ON", editable: true },
   REPORTS: { addedIn: "2026-10", restrictedDefault: "ON", editable: true },
-  // SA-1050 (owner 2026-10-20, "off by default"): the first group that ships OFF. Every later group keeps default-on.
+  // SA-1050 (owner 2026-10-20, "off by default"): the first group that ships OFF. A later group keeps default-on unless its
+  // entry records a decision (PAYMENT_SPLIT below).
   BAD_DEBT: { addedIn: "2026-10", restrictedDefault: "OFF", editable: true },
   // W-1496 T3a (SA-930 Q3, SA-1550 #5): ships ON for everyone (not in OPERATOR_DEFAULT_DENIED_GROUPS) and is NEVER a live switch
   // before T3b: `granted` is the full set of groups that are ON, so a client that omitted COUNTER would deny it on save. T0/T0m
@@ -123,10 +124,12 @@ export const GROUP_INTRODUCED: Record<
   // 20261201000900_counter_group_stamp copies existing ORDERS denies onto it. T3b flips `editable` to true and deletes the
   // derive rule with the ORDERS lock.
   COUNTER: { addedIn: "2026-12", restrictedDefault: "ON", editable: false },
-  // W-1469 H-4a (lead ruling 11-30 09:23Z): ships ON (the brief is silent on the default) and is NEVER a live switch before A3,
-  // for the same reason as COUNTER: a client that omitted it would deny it on save. Nothing reads it until hand splitting
-  // ships; A3 flips `editable` to true.
-  PAYMENT_SPLIT: { addedIn: "2026-12", restrictedDefault: "ON", editable: false },
+  // W-1469 H-4a, decision recorded (lead, R-554 + R-559, 11-30): ships OFF, the second group after BAD_DEBT that does. A new
+  // money group defaults to DENY. The API denies it where it is checked (no grant record = denied, OPERATOR_GRANT_REQUIRED_GROUPS),
+  // so an operator that already exists never holds it by default. It is NEVER a live switch before A3, for the same reason as
+  // COUNTER: a client that omitted it would change it on save. Nothing reads it until hand splitting ships; A3 adds the grant
+  // record and flips `editable` to true.
+  PAYMENT_SPLIT: { addedIn: "2026-12", restrictedDefault: "OFF", editable: false },
 };
 
 /** Whether the permission check only reports (`shadow`) or applies (`live`) the groups. */

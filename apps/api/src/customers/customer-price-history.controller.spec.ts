@@ -86,8 +86,11 @@ describe("CustomerPriceHistoryController", () => {
       const controller = new CustomerPriceHistoryController(service as any, prisma as any);
       await controller.getPriceHistory("c1", "p1", undefined, "all", operator);
       const opts = service.getHistory.mock.calls[0][2];
-      expect(opts.deniedGroups).toEqual(expect.arrayContaining(["ORDERS", "FINANCE"]));
-      expect(opts.deniedGroups).toHaveLength(2);
+      // + PAYMENT_SPLIT: a grant-required group, denied with no grant record (R-559)
+      expect(opts.deniedGroups).toEqual(
+        expect.arrayContaining(["ORDERS", "FINANCE", "PAYMENT_SPLIT"]),
+      );
+      expect(opts.deniedGroups).toHaveLength(3);
     });
 
     it("a TENANT_ADMIN passes none and costs no permissions read", async () => {
