@@ -293,11 +293,11 @@ export function isStaticMode(env = process.env) {
 }
 
 export const STATIC_VERIFY_BANNER =
-  "STATIC VERIFY (owner 2026-12-01): type checks + lint for affected workspaces, plus every repo-scan pin spec; the other Jest suites run in CI only. FULL_VERIFY=1 runs everything; RF_VERIFY_JEST=1 adds the related tests.";
+  "STATIC VERIFY (owner 2026-12-01): type checks + lint for affected workspaces, plus every *.pin.spec and the named walkers (no-bare-cron, REPO_WIDE_PINS); every other Jest suite, other repo-scan tripwires included, runs in CI only. FULL_VERIFY=1 runs everything; RF_VERIFY_JEST=1 adds the related tests.";
 
 /** The last line of a static run (and of the hook's skip line): a types+lint pass is not a merge-ready claim. */
 export const STATIC_NOT_PROOF_LINE =
-  "static: not proof (type checks, lint and repo-scan pins only; the other Jest suites run in CI, which must be green before a merge)";
+  "static: not proof (type checks, lint, *.pin.spec and the named walkers only; every other Jest suite, other repo-scan tripwires included, runs in CI, which must be green before a merge)";
 
 /**
  * "A fast push is not proof" (lead ruling 2026-10-28). Three PRs passed a fast push while red on a

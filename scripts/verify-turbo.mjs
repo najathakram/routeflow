@@ -266,7 +266,7 @@ export function planTurboCalls(opts) {
     const args = c.args.filter((a) => a !== "test" && a !== "test:repo-truth");
     if (args.some((a) => !a.startsWith("--"))) calls.push({ ...c, args });
   }
-  // The LOCAL static run (never CI's chain lane, whose jest lanes run these) appends the repo-scan pin calls.
+  // The LOCAL static run (never CI's chain lane, whose jest lanes run these) appends the pin calls (*.pin.spec + named walkers).
   calls.push(...(opts.staticPins ?? []));
   return { ...plan, calls, note: calls.length ? null : plan.note };
 }
@@ -286,33 +286,73 @@ export const PIN_SPEC_PATTERN = "\\.pin\\.spec\\.tsx?$";
  * Cost (measured 12-01 in an installed tree): all api scan specs in ONE --runInBand call took 283 s, as long as the
  * api#test run B1 removed. So each workspace gets up to two calls: its pin specs as ONE path pattern (PIN_SPEC_PATTERN,
  * not 89 paths: on Windows npx runs through cmd.exe, whose 8191-character line a path list would cross) in parallel
- * under STATIC_PIN_WORKERS, and the other scan specs by path, --runInBand (REPO_WIDE_PINS spawn real children, the
- * same reason as withPins). Pure.
+ * under `workers` (STATIC_PIN_WORKERS, or fewer: staticPinWorkers), and the other scan specs by path, --runInBand
+ * (REPO_WIDE_PINS spawn real children, the same reason as withPins). Each call carries `specCount`, the number of
+ * spec FILES it runs (a pattern call counts its pin files, not the pattern).
+ * SCOPE (R-662): this is `*.pin.spec` plus the NAMED walkers only. Many repo-scan tripwires are not named `.pin`
+ * (writer censuses, enum parity, ...); those run in CI only until they are registered (follow-up row).
+ * `--testPathIgnorePatterns=/node_modules/` replaces each workspace's own ignore list, so api's repo-truth-lane pins
+ * (invoice-delete-sites.pin, write-off-ledger.pin) run here too, on purpose: they are pins. Pure.
  */
 export const STATIC_PIN_WORKERS = 4;
-export function planStaticPins({ pinFiles, workspaces, excluded = [] }) {
+/** Pin workers under the run's jest cap (R-662): a numeric JEST_MAX_WORKERS (the low-memory default is 2) lowers it. */
+export function staticPinWorkers(jestMaxWorkers) {
+  const n = /^[1-9]\d*$/.test(String(jestMaxWorkers ?? "")) ? Number(jestMaxWorkers) : Infinity;
+  return Math.min(STATIC_PIN_WORKERS, n);
+}
+export function planStaticPins({
+  pinFiles,
+  workspaces,
+  excluded = [],
+  workers = STATIC_PIN_WORKERS,
+}) {
   const byDir = new Map();
   const add = (file) => {
     const ws = workspaces.find((w) => file.startsWith(`${w.dir}/`));
     if (!ws || excluded.includes(ws.name)) return;
-    if (!byDir.has(ws.dir)) byDir.set(ws.dir, { pins: false, serial: new Set() });
-    if (PIN_FILE_RE.test(file)) byDir.get(ws.dir).pins = true;
-    else byDir.get(ws.dir).serial.add(file.slice(ws.dir.length + 1));
+    if (!byDir.has(ws.dir)) byDir.set(ws.dir, { pins: new Set(), serial: new Set() });
+    const rel = file.slice(ws.dir.length + 1);
+    byDir.get(ws.dir)[PIN_FILE_RE.test(file) ? "pins" : "serial"].add(rel);
   };
   for (const f of [...pinFiles, ...STATIC_SCAN_SPECS, ...REPO_WIDE_PINS.map((p) => p.file)]) add(f);
   // "--" ends the array option (see withPins); every flag sits before it.
-  const call = (cwd, flags, paths) => ({
+  const call = (cwd, flags, paths, specCount) => ({
     pins: true,
     staticPins: true,
     cwd,
+    specCount,
     argv: ["jest", "--testPathIgnorePatterns=/node_modules/", ...flags, "--", ...paths],
   });
   return [...byDir.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
     .flatMap(([dir, { pins, serial }]) => [
-      ...(pins ? [call(dir, [`--maxWorkers=${STATIC_PIN_WORKERS}`], [PIN_SPEC_PATTERN])] : []),
-      ...(serial.size ? [call(dir, ["--runInBand"], [...serial].sort())] : []),
+      ...(pins.size ? [call(dir, [`--maxWorkers=${workers}`], [PIN_SPEC_PATTERN], pins.size)] : []),
+      ...(serial.size ? [call(dir, ["--runInBand"], [...serial].sort(), serial.size)] : []),
     ]);
+}
+
+/** The run's "+ STATIC PINS" line (pure): spec FILES, not argv entries (R-662: the pattern used to count as 1). */
+export function staticPinsLine(calls) {
+  const n = calls.reduce((sum, c) => sum + (c.specCount ?? 0), 0);
+  const dirs = [...new Set(calls.map((c) => c.cwd))].join(", ");
+  return `+ STATIC PINS: ${n} specs (*.pin.spec + named walkers) run in ${dirs}; other repo-scan tripwires run in CI.`;
+}
+
+/**
+ * The pin, static-pin and by-path source-read calls: plain jest from the call's own workspace. Its status IS the call's
+ * (R-662: a failing pin refuses the push through executePlan; a signal's null is a failure). The pin call is serialized
+ * by its own flags; the by-path call gets a worker cap (pinArgv), put before the paths: a flag appended after the "--"
+ * separator would be read as a path pattern.
+ */
+export function makePinJest({ root, jestMaxWorkers, spawn = spawnAsync }) {
+  return async (c) => {
+    const r = await spawn("npx", pinArgv(c, jestMaxWorkers), {
+      cwd: join(root, c.cwd),
+      stdio: "inherit",
+      shell: process.platform === "win32",
+    });
+    return r.status ?? 1;
+  };
 }
 
 /** Every tracked `*.pin.spec.ts(x)` (repo paths). Throws when git cannot list them: a static push fails closed. */
@@ -711,17 +751,7 @@ export async function main() {
     return r.status ?? 1;
   }
 
-  /** The repo-pin and by-path source-read calls: plain jest from the call's own workspace. */
-  async function pinJest(c) {
-    // The pin call is serialized by its own --runInBand; the by-path call gets a worker cap (pinArgv), put before the
-    // paths: a flag appended after the "--" separator would be read as a path pattern.
-    const r = await spawnAsync("npx", pinArgv(c, JEST_MAX_WORKERS), {
-      cwd: join(ROOT, c.cwd),
-      stdio: "inherit",
-      shell: process.platform === "win32",
-    });
-    return r.status ?? 1;
-  }
+  const pinJest = makePinJest({ root: ROOT, jestMaxWorkers: JEST_MAX_WORKERS });
 
   const scope = decideScope(ROOT);
   // FAST VERIFY: the explicit switch (hook-exported RF_VERIFY_MODE=fast) + the branch policy + a
@@ -790,14 +820,16 @@ export async function main() {
     fsRead = reads.specs;
     if (reads.line) console.log(reads.line);
   }
-  // B1 follow-up: a LOCAL static push still runs every repo-scan pin (they see no diff, so no scope narrows them).
+  // B1 follow-up: a LOCAL static push still runs every *.pin.spec and the named walkers (they see no diff, so no scope narrows them).
   const staticPins = staticRun
-    ? planStaticPins({ pinFiles: listPinSpecs(ROOT), workspaces: loadWorkspaces(ROOT), excluded })
+    ? planStaticPins({
+        pinFiles: listPinSpecs(ROOT),
+        workspaces: loadWorkspaces(ROOT),
+        excluded,
+        workers: staticPinWorkers(JEST_MAX_WORKERS),
+      })
     : null;
-  if (staticPins?.length)
-    console.log(
-      `+ STATIC PINS: ${staticPins.reduce((n, c) => n + c.argv.length - c.argv.indexOf("--") - 1, 0)} repo-scan specs run (${staticPins.map((c) => c.cwd).join(", ")}).`,
-    );
+  if (staticPins?.length) console.log(staticPinsLine(staticPins));
   const plan = planTurboCalls({
     scope,
     excluded,

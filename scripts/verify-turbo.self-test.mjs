@@ -94,6 +94,9 @@ import {
   STATIC_SCAN_SPECS,
   PIN_SPEC_PATTERN,
   STATIC_PIN_WORKERS,
+  staticPinWorkers,
+  staticPinsLine,
+  makePinJest,
   laneRefusal,
   localLane,
 } from "./verify-turbo.mjs";
@@ -1809,8 +1812,10 @@ check(
   );
   check(
     "SV5b the static stamp says what was skipped and where it runs",
-    /type checks, lint and repo-scan pins/.test(STATIC_NOT_PROOF_LINE) &&
-      /CI/.test(STATIC_NOT_PROOF_LINE),
+    // R-662: exactly what runs (*.pin.spec + the named walkers), never "repo-scan pins" (most tripwires are not .pin).
+    STATIC_NOT_PROOF_LINE.includes(
+      "type checks, lint, *.pin.spec and the named walkers only; every other Jest suite, other repo-scan tripwires included, runs in CI",
+    ) && !/repo-scan pins/.test(STATIC_NOT_PROOF_LINE),
     true,
   );
   const files = ["apps/web/lib/a.ts"];
@@ -1952,6 +1957,8 @@ check(
       REPO_WIDE_PINS.every((p) => serialApi.includes(p.file.replace(/^apps\/api\//, ""))),
       calls.some((c) => paths(c).some((p) => p.includes("plan-key-writers"))),
       [STATIC_SCAN_SPECS, STATIC_PIN_WORKERS],
+      // spec FILES per call (a duplicate pin path counts once; the pattern is never counted as a spec)
+      calls.map((c) => c.specCount),
     ],
     [
       [
@@ -1969,6 +1976,7 @@ check(
       true,
       false,
       [["apps/api/src/common/no-bare-cron.spec.ts"], 4],
+      [1, serialApi.length, 1],
     ],
   );
   check(
@@ -2013,12 +2021,77 @@ check(
   check(
     "SPIN5 main() plans the pins only for a LOCAL static run and hands them to planTurboCalls",
     [
-      /const staticPins = staticRun\s*\?\s*planStaticPins\(\{ pinFiles: listPinSpecs\(ROOT\)/.test(
+      /const staticPins = staticRun\s*\?\s*planStaticPins\(\{\s*pinFiles: listPinSpecs\(ROOT\)/.test(
         src,
       ),
       /planTurboCalls\(\{[^}]*\bstaticPins,/.test(src),
     ],
     [true, true],
+  );
+  // R-662 LOW: the pins honour the low-memory jest cap (chooseVerifyDefaults' JEST_MAX_WORKERS=2 below 24 GB).
+  check(
+    "SPIN6 pin workers: a numeric JEST_MAX_WORKERS below 4 lowers them (low-memory 2); unset / higher / a percentage keep 4",
+    [
+      ["", "2", "1", "8", "50%", "0", undefined].map(staticPinWorkers),
+      flags(planStaticPins({ pinFiles, workspaces, workers: 2 })[0]),
+      chooseVerifyDefaults({ totalMemBytes: 16 * 1024 ** 3, env: {} }).jestMaxWorkers,
+      /workers: staticPinWorkers\(JEST_MAX_WORKERS\)/.test(src),
+    ],
+    [
+      [4, 2, 1, 4, 4, 4, 4],
+      ["jest", "--testPathIgnorePatterns=/node_modules/", "--maxWorkers=2"],
+      "2",
+      true,
+    ],
+  );
+  // R-662 LOW: a failing pin call refuses the push. main()'s pin runner is makePinJest; its status goes to executePlan,
+  // whose non-zero result writes no pass token (stageRun). A runner that drops the status would let a red pin through.
+  const statusOf = async (status) => {
+    const seen = [];
+    const runPin = makePinJest({
+      root: "/r",
+      jestMaxWorkers: "",
+      spawn: async (cmd, argv, opts) => {
+        seen.push([cmd, argv, opts.cwd]);
+        return { status: argv.includes(PIN_SPEC_PATTERN) ? status : 0 };
+      },
+    });
+    return {
+      st: await executePlan(
+        local.calls.filter((c) => c.staticPins),
+        runPin,
+      ),
+      seen,
+    };
+  };
+  const red = await statusOf(1);
+  const killed = await statusOf(null);
+  const green = await statusOf(0);
+  check(
+    "SPIN7 a failing pin call refuses the push: the runner's status reaches executePlan (1 -> 1, a signal's null -> 1, 0 -> 0)",
+    [
+      red.st,
+      killed.st,
+      green.st,
+      red.seen.map(([cmd, , cwd]) => [cmd, cwd.replace(/\\/g, "/")]),
+      /const pinJest = makePinJest\(\{ root: ROOT, jestMaxWorkers: JEST_MAX_WORKERS \}\)/.test(src),
+    ],
+    [
+      1,
+      1,
+      0,
+      [
+        ["npx", "/r/apps/api"],
+        ["npx", "/r/apps/api"],
+        ["npx", "/r/packages/pricing"],
+      ],
+      true,
+    ],
+  );
+  check(
+    "SPIN8 the STATIC PINS line counts spec files and names its scope (*.pin.spec + named walkers; the rest in CI)",
+    staticPinsLine(calls),
+    `+ STATIC PINS: ${2 + serialApi.length} specs (*.pin.spec + named walkers) run in apps/api, packages/pricing; other repo-scan tripwires run in CI.`,
   );
 }
 // FP: a fast push is not proof (lead ruling 2026-10-28). Every fast run says so, and a diff that can
