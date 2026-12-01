@@ -146,7 +146,7 @@ with current code. `RF_OPS_TREE=local` runs the session tree's own copy, for tes
 live. A copy that will not import falls back to the local one. The same tree serves the CLI:
 `node <checkout>/tools/ops-monitor/bin/rf.mjs`.
 
-- `.claude/hooks/ops-post-push.mjs` (PostToolUse, Bash): a successful `git push` to
+- `.claude/hooks/ops-post-push.mjs` (PostToolUse, Bash and PowerShell): a successful `git push` to
   najathakram/routeflow or a `gh pr create|ready|merge|close` records its own event (detached; never
   slows or fails the tool call).
 - `.claude/hooks/ops-stop.mjs` (Stop): refuses to end a turn after a push or PR whose event is

@@ -878,7 +878,10 @@ test("settings.json: the old trackers are retired, the ops hooks are appended, t
   ]);
   assertInOrder("PostToolUse", [
     { matcher: "Write|Edit|MultiEdit", command: "node .claude/hooks/post_tool_use.mjs" },
-    { matcher: "Bash", command: "node .claude/hooks/ops-run.mjs .claude/hooks/ops-post-push.mjs" },
+    {
+      matcher: "Bash|PowerShell",
+      command: "node .claude/hooks/ops-run.mjs .claude/hooks/ops-post-push.mjs",
+    },
     {
       matcher: "Write|Edit|MultiEdit|SendMessage",
       command: "node .claude/hooks/ops-run.mjs .claude/hooks/ops-post-plan.mjs",

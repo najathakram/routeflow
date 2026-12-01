@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * PostToolUse (matcher: Bash) recorder for the ops monitor. When the Bash command that just
+ * PostToolUse (matcher: Bash|PowerShell) recorder for the ops monitor. When the command that just
  * ran was a REAL `git push` or `gh pr create|ready|merge|close|edit` against
  * najathakram/routeflow, it (1) appends the action to this session's turn-actions file (the
  * Stop gate, ops-stop.mjs, reads it) and (2) spawns `rf event push|pr` DETACHED so the event
@@ -330,16 +330,76 @@ function prAction(tokens, stdout, text) {
 }
 
 /**
- * Candidate actions in one Bash command (pushes still need the tracking-ref check in IO).
- * response = { stdout, stderr, interrupted }. Background calls are filtered by the caller.
+ * A PowerShell command in the form splitCommand reads: `{` and `}` outside quotes become command
+ * breaks, a backtick line continuation becomes a space and any other backtick escape yields its
+ * character (an escaped `"` stays escaped). Quoted text is otherwise left as it is.
  */
-export function detectOpsActions(command, response = {}) {
+export function fromPowerShell(cmd) {
+  const s = String(cmd ?? "");
+  let out = "";
+  let q = null;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === "`" && q !== "'") {
+      const n = s[i + 1];
+      if (n === "\r" && s[i + 2] === "\n") i++;
+      if (n === "\n" || n === "\r") out += " ";
+      else if (n !== undefined) out += n === '"' ? '\\"' : n;
+      i++;
+      continue;
+    }
+    if (q) {
+      if (c === q) q = null;
+      out += c;
+    } else if (c === "'" || c === '"') {
+      q = c;
+      out += c;
+    } else out += c === "{" || c === "}" ? "\n" : c;
+  }
+  return out;
+}
+
+const LEAD_WORDS = new Set(["then", "do", "else", "elif", "if", "while", "until", "!"]);
+const PS_LEAD_WORDS = new Set(["if", "elseif", "else", "while", "try", "finally"]);
+
+/** Drops the control words in front of a command (`then git push`, `if ($?) git push`). */
+function stripLeadWords(tokens, shell) {
+  let t = tokens;
+  for (;;) {
+    const w = t[0]?.toLowerCase();
+    if (shell === "powershell" ? PS_LEAD_WORDS.has(w) : LEAD_WORDS.has(t[0])) {
+      t = t.slice(1);
+      continue;
+    }
+    if (shell === "powershell" && t[0]?.startsWith("(")) {
+      let depth = 0;
+      let i = 0;
+      for (; i < t.length; i++) {
+        for (const ch of t[i]) depth += ch === "(" ? 1 : ch === ")" ? -1 : 0;
+        if (depth <= 0) break;
+      }
+      t = t.slice(i + 1);
+      continue;
+    }
+    break;
+  }
+  // `& "C:\Program Files\Git\cmd\git.exe" push`: the program by its base name.
+  const m = /(?:^|[\\/])(git|gh)(?:\.exe)?$/i.exec(t[0] ?? "");
+  return m ? [m[1].toLowerCase(), ...t.slice(1)] : t;
+}
+
+/**
+ * Candidate actions in one Bash or PowerShell command (pushes still need the tracking-ref check
+ * in IO). response = { stdout, stderr, interrupted }. Background calls are filtered by the caller.
+ */
+export function detectOpsActions(command, response = {}, shell = "bash") {
   if (response?.interrupted) return [];
   const stdout = String(response?.stdout ?? "");
   const text = `${stdout}\n${String(response?.stderr ?? "")}`;
   const out = [];
-  for (const raw of splitCommand(command)) {
-    const tokens = tokenize(raw);
+  const cmd = shell === "powershell" ? fromPowerShell(command) : command;
+  for (const raw of splitCommand(cmd)) {
+    const tokens = stripLeadWords(tokenize(raw), shell);
     const g = normalizeGit(tokens);
     if (g && g.rest[0] === "push") {
       const a = pushAction(g.rest.slice(1), g.dir);
@@ -635,7 +695,8 @@ async function main() {
   if (typeof command !== "string" || !/\bgit\b|\bgh\b/.test(command)) return;
   if (!existsSync(join(ROOT, "tools", "ops-monitor", "bin", "rf.mjs"))) return;
 
-  const actions = detectOpsActions(command, payload.tool_response ?? {});
+  const shell = payload.tool_name === "PowerShell" ? "powershell" : "bash";
+  const actions = detectOpsActions(command, payload.tool_response ?? {}, shell);
   if (actions.length === 0) return;
 
   const { opsHome } = await import(lib("config.mjs"));

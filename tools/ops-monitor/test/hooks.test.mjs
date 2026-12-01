@@ -82,6 +82,50 @@ test("detect: chained git add . && git push", () => {
   assert.equal(out[0].refspec, "feat/y");
 });
 
+// The PowerShell tool is the default shell on the Windows PC: its pushes must count too.
+const ps = (cmd, res = {}) => detectOpsActions(cmd, res, "powershell");
+const refspecs = (acts) => acts.map((a) => a.refspec ?? `${a.action}:${a.number}`);
+
+test("detect (powershell): if ($?) { git push } and if/else blocks", () => {
+  assert.deepEqual(refspecs(ps("git add .; if ($?) { git push -u origin feat/x }")), ["feat/x"]);
+  assert.deepEqual(
+    refspecs(
+      ps('if ($LASTEXITCODE -eq 0) { git push origin feat/y } else { Write-Host "no push" }'),
+    ),
+    ["feat/y"],
+  );
+  assert.deepEqual(refspecs(ps("try { git push origin feat/t } catch { }")), ["feat/t"]);
+});
+
+test("detect (powershell): backtick continuation, call operator and a git.exe path", () => {
+  assert.deepEqual(refspecs(ps("git push `\n  origin feat/z")), ["feat/z"]);
+  assert.deepEqual(refspecs(ps("& git push origin feat/w")), ["feat/w"]);
+  assert.deepEqual(refspecs(ps('& "C:\\Program Files\\Git\\cmd\\git.exe" push origin feat/v')), [
+    "feat/v",
+  ]);
+});
+
+test("detect (powershell): quoted text and braces inside quotes are never a push", () => {
+  assert.deepEqual(ps('Write-Host "git push origin x"'), []);
+  assert.deepEqual(ps("Write-Host '{ git push origin x }'"), []);
+  assert.deepEqual(ps('Write-Host "{ git push origin x }"'), []);
+});
+
+test("detect (powershell): gh pr merge inside a block is a candidate", () => {
+  assert.deepEqual(refspecs(ps("if ($?) { gh pr merge 3515 --squash }", SILENT)), ["merge:3515"]);
+});
+
+test("detect (bash): then / do / else keywords do not hide a push", () => {
+  assert.deepEqual(refspecs(detect("if git diff --quiet; then git push origin feat/u; fi")), [
+    "feat/u",
+  ]);
+  assert.deepEqual(refspecs(detect("for i in 1; do git push origin feat/d; done")), ["feat/d"]);
+  assert.deepEqual(
+    refspecs(detect("[ -n x ] || echo a; if false; then :; else git push origin feat/e; fi")),
+    ["feat/e"],
+  );
+});
+
 test("detect: interrupted, delete, dry-run and tag pushes are not actions", () => {
   assert.deepEqual(detect("git push origin x", { interrupted: true }), []);
   assert.deepEqual(detect("git push origin --delete x"), []);
@@ -1178,6 +1222,23 @@ test("post-push hook: quoted env assignment and pipe parse as a push", rfOnly, (
     'SKIP_VERIFY=1 SKIP_VERIFY_REASON="docs only" git push origin feat/hook-test 2>&1 | tail -5';
   run(POST, env, postIn("sess-env", repo, cmd));
   assert.equal(readActions(actionsFile(env.home, "sess-env")).length, 1);
+});
+
+test("post-push hook: a PowerShell-tool push is recorded like a Bash one", rfOnly, () => {
+  const env = mkEnv();
+  const repo = tempRepo(RF_URL);
+  trackHead(repo);
+  const input = JSON.stringify({
+    session_id: "sess-ps",
+    cwd: repo,
+    tool_name: "PowerShell",
+    tool_input: { command: "git add .; if ($?) { git push -u origin feat/hook-test }" },
+    tool_response: { stdout: "", stderr: "", interrupted: false },
+  });
+  assert.equal(run(POST, env, input).status, 0);
+  const acts = readActions(actionsFile(env.home, "sess-ps"));
+  assert.equal(acts.length, 1);
+  assert.equal(acts[0].branch, "feat/hook-test");
 });
 
 test("post-push hook: background calls record nothing", rfOnly, () => {
