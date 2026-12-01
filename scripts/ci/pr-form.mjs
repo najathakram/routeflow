@@ -18,7 +18,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { MAX_MERGE_HOPS, TRAILER_RE, hasBookkeepingTrailer } from "../lib/bookkeeping-trailer.mjs";
+import { TRAILER_RE, hasBookkeepingTrailer, lastOwnCommit } from "../lib/bookkeeping-trailer.mjs";
 
 // "warn" | "error": what a code PR without a Design Gate gets. Flip to "error" only with stop.mjs Gate 6.
 export const DESIGN_GATE_MODE = "warn";
@@ -61,7 +61,7 @@ export const isCodeFile = (f) =>
 export function evaluatePrForm({
   files,
   headMessage,
-  // #4727: the newest non-merge commit on the head's first-parent chain (= headMessage when the head is no merge).
+  // #4727 / R-677: the newest non-merge commit among the branch's own commits (not on the base).
   lastCommitMessage = headMessage,
   body,
   headRef,
@@ -137,13 +137,23 @@ export function run({ env = process.env, gh = defaultGh, log = console } = {}) {
     log.error("::error title=pr-form::the PR has no head sha");
     return 2;
   }
-  const commitAt = (sha) => JSON.parse(gh(["api", `repos/${repo}/commits/${sha}`]));
-  const head = commitAt(headSha);
-  // #4727: a merge head ("merge master") carries no trailer of its own. Follow FIRST parents (the branch side, never
-  // the merged-in side) to the newest non-merge commit. No checkout history is needed (CI clones at depth 1).
-  let last = head;
-  for (let hop = 0; (last?.parents?.length ?? 0) > 1 && hop < MAX_MERGE_HOPS; hop++)
-    last = commitAt(last.parents[0].sha);
+  const head = JSON.parse(gh(["api", `repos/${repo}/commits/${headSha}`]));
+  // #4727 / R-677: a merge head ("merge master") carries no trailer of its own. Read the newest non-merge commit among
+  // the branch's OWN commits: the compare API lists the commits on the head that are not on the base (from their
+  // merge-base), so master's squash commits, which carry the trailer too, are never read whatever the merge order.
+  // No checkout history is needed (CI clones at depth 1). No base sha: the head's message alone.
+  const baseSha = pr.base?.sha;
+  const own = baseSha
+    ? JSON.parse(
+        gh([
+          "api",
+          "--paginate",
+          "--slurp",
+          `repos/${repo}/compare/${baseSha}...${headSha}?per_page=100`,
+        ]),
+      ).flatMap((page) => page?.commits ?? [])
+    : [];
+  const last = lastOwnCommit(own);
   const { errors, warnings, skipped } = evaluatePrForm({
     files,
     headMessage: head?.commit?.message ?? "",

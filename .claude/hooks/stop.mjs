@@ -116,13 +116,14 @@ function isMainCheckoutOnMaster() {
 // code-map/lessons update to a docs-only follow-up PR opened right after
 // merge, by carrying this trailer on its HEAD commit. Gates 2 and 3 both
 // treat the trailer as a satisfying condition instead of blocking.
-// #4727: HEAD, or the branch's newest non-merge commit when HEAD is a
-// "merge master" commit (which carries no trailer of its own); a plain line
-// match, never git's own trailer parser. One rule with pr-form:
+// #4727 / R-677: HEAD, or the branch's newest non-merge commit, both among
+// the commits NOT on origin/master (a "merge master" HEAD carries no trailer
+// of its own, and master's squash commits must never lend theirs); a plain
+// line match, never git's own trailer parser. One rule with pr-form:
 // scripts/lib/bookkeeping-trailer.mjs.
 const branchMessages = branchCommitMessages((args) => {
   const r = spawnSync("git", args, { encoding: "utf8" });
-  return r.status === 0 ? r.stdout : "";
+  return r.status === 0 ? r.stdout || "" : "";
 });
 const bookkeepingDeferred = hasBookkeepingTrailer(...branchMessages);
 
@@ -524,7 +525,8 @@ try {
 // main checkout's — lane worktrees have none of their own) matched to the branch
 // by an sa-<nnn> / b<nnnn> id in the branch name or by the branch slug in the
 // file name, whose text carries a `## Design Gate` heading; or (b) the HEAD
-// commit body mentioning "Design Gate" (a Lite/Hotfix block, or a
+// commit body, or the branch's last real commit under a merge HEAD (the same
+// base-bounded read as Gates 2/3, `branchMessages`), mentioning "Design Gate" (a Lite/Hotfix block, or a
 // `Design-Gate: <spec path>` trailer). Flipping it to enforced is a separate,
 // owner-approved diff after RUN-LOG evidence (.claude/skills/future-proof/).
 try {
