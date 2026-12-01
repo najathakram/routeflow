@@ -279,7 +279,7 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     const order = await prisma.order.create({
       data: { customerId: customer.id, status: "DELIVERED", subtotal: total, total, tenantId },
     });
-    const items = [];
+    const items: { id: string }[] = [];
     for (const l of lines) {
       const li = await prisma.orderItem.create({
         data: {
