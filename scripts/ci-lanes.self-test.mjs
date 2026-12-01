@@ -659,6 +659,30 @@ check(
   ],
   [false, false, false],
 );
+// A5 (infra review 2026-12-01): web's `tsc --noEmit` has no heap flag of its own and died at node's ~2 GB default
+// (exit 134, "heap out of memory") in the chain lane: 4 chain runs in 12 h, 2 of them on master. The chain lane
+// exports a default heap of min(CHECK_TYPES_HEAP_MB, 4096) for every other node in its (serial) verify; the api
+// type check still passes its own flag after NODE_OPTIONS, so its heap is unchanged.
+const nodeHeapFacts = (step) => {
+  const lines = step.split("\n");
+  const open = lines.findIndex((l) => /^ {10}if \[ "\$LANE" = chain \]; then$/.test(l));
+  const close = lines.findIndex((l, i) => i > open && /^ {10}fi$/.test(l));
+  const exp = lines.findIndex((l) => /^ {12}export CHECK_TYPES_HEAP_MB$/.test(l));
+  const node = lines.findIndex((l) =>
+    /^ {12}export NODE_OPTIONS="--max-old-space-size=\$\(\( CHECK_TYPES_HEAP_MB < 4096 \? CHECK_TYPES_HEAP_MB : 4096 \)\)"$/.test(
+      l,
+    ),
+  );
+  return open >= 0 && exp > open && node > exp && node < close;
+};
+check(
+  "MX14c the chain lane exports a node default heap of min(api heap, 4096) MB inside its chain block (web tsc OOM)",
+  [
+    nodeHeapFacts(verifyLane),
+    nodeHeapFacts(verifyLane.replace(/^ {12}export NODE_OPTIONS=.*\n/m, "")),
+  ],
+  [true, false],
+);
 check(
   "RT1 turbo lanes run test:repo-truth as well as test (web/mobile/scanning cross-workspace specs)",
   TURBO_TEST.slice(0, 4),

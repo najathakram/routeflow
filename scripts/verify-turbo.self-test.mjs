@@ -47,6 +47,8 @@ import {
   decideScope,
   fastStampLine,
   isFastMode,
+  isStaticMode,
+  STATIC_NOT_PROOF_LINE,
   loadScriptSpecs,
   loadWorkspaces,
   mergeBaseSha,
@@ -88,6 +90,7 @@ import {
   planPins,
   planTurboCalls,
   laneRefusal,
+  localLane,
 } from "./verify-turbo.mjs";
 import {
   PHASE0_PREBUILD,
@@ -1367,7 +1370,7 @@ check(
   [false, false, false, true, false, false],
 );
 check(
-  "FV1f verify-mode: fast needs the policy AND a merge-base; anything else is full",
+  "FV1f verify-mode (B1, owner 2026-12-01): a feature-branch push is STATIC (no Jest); CI / FULL_VERIFY=1 / master are full",
   [
     resolveVerifyMode({ env: {}, branch: "feat/x", mergeBase: SHA }),
     resolveVerifyMode({ env: {}, branch: "feat/x", mergeBase: null }),
@@ -1375,7 +1378,22 @@ check(
     resolveVerifyMode({ env: { FULL_VERIFY: "1" }, branch: "feat/x", mergeBase: SHA }),
     resolveVerifyMode({ env: {}, branch: "master", mergeBase: SHA }),
   ],
-  ["fast", "full", "full", "full", "full"],
+  ["static", "static", "full", "full", "full"],
+);
+check(
+  "FV1f2 verify-mode: RF_VERIFY_JEST=1 opts back into the related-tests run (fast needs a merge-base; never under CI/FULL)",
+  [
+    resolveVerifyMode({ env: { RF_VERIFY_JEST: "1" }, branch: "feat/x", mergeBase: SHA }),
+    resolveVerifyMode({ env: { RF_VERIFY_JEST: "1" }, branch: "feat/x", mergeBase: null }),
+    resolveVerifyMode({ env: { RF_VERIFY_JEST: "1", CI: "1" }, branch: "feat/x", mergeBase: SHA }),
+    resolveVerifyMode({
+      env: { RF_VERIFY_JEST: "1", FULL_VERIFY: "1" },
+      branch: "feat/x",
+      mergeBase: SHA,
+    }),
+    resolveVerifyMode({ env: { RF_VERIFY_JEST: "yes" }, branch: "feat/x", mergeBase: SHA }),
+  ],
+  ["fast", "full", "full", "full", "static"],
 );
 {
   // the real CLI, with the ambient switches stripped (this file runs inside the pre-push hook)
@@ -1388,14 +1406,15 @@ check(
     }).stdout.trim();
   const canFast = mergeBaseSha(ROOT) !== null;
   check(
-    "FV1g CLI: feature branch -> fast (when origin/master resolves); FULL_VERIFY=1 / CI / master -> full",
+    "FV1g CLI: feature branch -> static; RF_VERIFY_JEST=1 -> fast (when origin/master resolves); FULL_VERIFY=1 / CI / master -> full",
     [
       cli({}, "--branch", "feat/x"),
+      cli({ RF_VERIFY_JEST: "1" }, "--branch", "feat/x"),
       cli({ FULL_VERIFY: "1" }, "--branch", "feat/x"),
       cli({ CI: "true" }, "--branch", "feat/x"),
       cli({}, "--branch", "master"),
     ],
-    [canFast ? "fast" : "full", "full", "full", "full"],
+    ["static", canFast ? "fast" : "full", "full", "full", "full"],
   );
 }
 {
@@ -1677,23 +1696,24 @@ check(
     true,
   );
   check(
-    "FV7b hook exports RF_VERIFY_MODE=fast on `fast`, unsets it otherwise, fails to full",
+    "FV7b hook exports RF_VERIFY_MODE=fast / =static on that mode, unsets it otherwise, fails to full",
     [
       hook.includes(
-        'if [ "$verify_mode" = "fast" ]; then export RF_VERIFY_MODE=fast; else unset RF_VERIFY_MODE; fi',
+        'case "$verify_mode" in fast) export RF_VERIFY_MODE=fast ;; static) export RF_VERIFY_MODE=static ;; *) unset RF_VERIFY_MODE ;; esac',
       ),
       /verify_mode="\$\(node scripts\/verify-mode\.mjs[^\n]*\|\| verify_mode=full/.test(hook),
     ],
     [true, true],
   );
   check(
-    "FV7c marker keys present: <tree>:fast, <tree>:affected (S7b), bare <tree> for FULL_VERIFY=1",
+    "FV7c marker keys present: <tree>:fast, <tree>:static (B1), <tree>:affected (S7b), bare <tree> for FULL_VERIFY=1",
     [
       hook.includes('tree_key="$tree:fast"'),
+      hook.includes('tree_key="$tree:static"'),
       hook.includes('tree_key="$tree:affected"'),
       hook.includes('else tree_key="$tree"; fi'),
     ],
-    [true, true, true],
+    [true, true, true, true],
   );
 }
 {
@@ -1709,10 +1729,193 @@ check(
     return r.status === 0 ? r.stdout : `sh failed: ${r.stderr}`;
   };
   check(
-    "FV7d the marker block, executed: fast / FULL_VERIFY=1 / CI-shaped keys are pairwise distinct",
-    [keyFor("fast", ""), keyFor("full", "1"), keyFor("full", "")],
-    ["abc123:fast", "abc123", "abc123:affected"],
+    "FV7d the marker block, executed: fast / static / FULL_VERIFY=1 / CI-shaped keys are pairwise distinct",
+    [keyFor("fast", ""), keyFor("static", ""), keyFor("full", "1"), keyFor("full", "")],
+    ["abc123:fast", "abc123:static", "abc123", "abc123:affected"],
   );
+}
+// SV: STATIC VERIFY (B1, owner box 2026-12-01 "Yes, move to CI"). A feature-branch push keeps type checks (api's
+// check-types IS the spec type ratchet) and lint; Jest runs only in CI, and a merge still needs every CI check green.
+{
+  check(
+    "SV1 the switch: only an exact RF_VERIFY_MODE=static, never under CI / FULL_VERIFY=1",
+    [
+      isStaticMode({}),
+      isStaticMode({ RF_VERIFY_MODE: "fast" }),
+      isStaticMode({ RF_VERIFY_MODE: "STATIC" }),
+      isStaticMode({ RF_VERIFY_MODE: "static" }),
+      isStaticMode({ RF_VERIFY_MODE: "static", CI: "true" }),
+      isStaticMode({ RF_VERIFY_MODE: "static", FULL_VERIFY: "1" }),
+      isFastMode({ RF_VERIFY_MODE: "static" }),
+    ],
+    [false, false, false, true, false, false, false],
+  );
+  check(
+    "SV2 localLane: static on a feature branch; CI's RF_VERIFY_LANE wins; master / FULL_VERIFY=1 / no switch plan everything",
+    [
+      localLane({ RF_VERIFY_MODE: "static" }, "feat/x"),
+      localLane({ RF_VERIFY_LANE: "static", CI: "1" }, "feat/x"),
+      localLane({ RF_VERIFY_MODE: "static" }, "master"),
+      localLane({ RF_VERIFY_MODE: "static", FULL_VERIFY: "1" }, "feat/x"),
+      localLane({ RF_VERIFY_MODE: "fast" }, "feat/x"),
+      localLane({}, "feat/x"),
+    ],
+    ["static", "static", "", "", "", ""],
+  );
+  const svScope = decideScope(
+    gitRoot,
+    { RF_VERIFY_MODE: "static" },
+    { branch: "feat/x", files: ["apps/api/src/a.ts"], stale: [] },
+  );
+  const sv = planTurboCalls({
+    scope: svScope,
+    excluded: [],
+    splitJest: true,
+    lane: localLane({ RF_VERIFY_MODE: "static" }, "feat/x"),
+  });
+  check(
+    "SV3 the static plan: check-types + lint only, no jest call, no test task",
+    [
+      sv.calls.length > 0,
+      sv.calls.every((c) => !c.jest && !c.pins && !c.fsRead),
+      sv.calls.every((c) => c.args.includes("check-types") && c.args.includes("lint")),
+      sv.calls.some((c) => c.args.includes("test") || c.args.includes("test:repo-truth")),
+      sv.calls.some((c) => c.args.includes("--filter=@routeflow/api")),
+    ],
+    [true, true, true, false, true],
+  );
+  check(
+    "SV4 a static run never settles campaign reports (it ran no jest)",
+    [
+      settlesReports({ fast: false, staticRun: true, status: 0, env: {} }),
+      settlesReports({ fast: false, staticRun: false, status: 0, env: {} }),
+    ],
+    [false, true],
+  );
+  const lines = (o) => {
+    const out = [];
+    finishRun({ ...o, status: 0, log: (l) => out.push(l) });
+    return out;
+  };
+  check(
+    "SV5 a static run ends with its own not-proof line; fast keeps its line; full prints nothing new",
+    [lines({ fast: false, staticRun: true }), lines({ fast: true }), lines({ fast: false })],
+    [[STATIC_NOT_PROOF_LINE], [FAST_NOT_PROOF_LINE], []],
+  );
+  check(
+    "SV5b the static stamp says what was skipped and where it runs",
+    /type checks \+ lint/.test(STATIC_NOT_PROOF_LINE) && /CI/.test(STATIC_NOT_PROOF_LINE),
+    true,
+  );
+  const files = ["apps/web/lib/a.ts"];
+  const stale = ["@routeflow/api"];
+  check(
+    "SV6 static, like fast, does not widen the scope for stale campaign reports (no jest runs locally)",
+    decideScope(gitRoot, { RF_VERIFY_MODE: "static" }, { branch: "feat/x", files, stale })
+      .workspaces,
+    decideScope(gitRoot, { RF_VERIFY_MODE: "fast" }, { branch: "feat/x", files, stale }).workspaces,
+  );
+  const vtSrc = readFileSync(join(ROOT, "scripts", "verify-turbo.mjs"), "utf8");
+  check(
+    "SV7 main() wires the static run: lane from localLane, settle + finish carry staticRun",
+    [
+      /const lane = localLane\(process\.env, currentBranch\(ROOT\)\)/.test(vtSrc) &&
+        /^ {4}lane,$/m.test(vtSrc),
+      /settlesReports\(\{ fast: runMode\.fast, staticRun,/.test(vtSrc),
+      /finishRun\(\{ fast: runMode\.fast, staticRun,/.test(vtSrc),
+      /laneRefusal\(process\.env\.RF_VERIFY_LANE/.test(vtSrc),
+    ],
+    [true, true, true, true],
+  );
+  check(
+    "SV8 the hook carries the exact static stamp (skip line and after-pass line)",
+    hook.includes(`fast_stamp="${STATIC_NOT_PROOF_LINE}"`),
+    true,
+  );
+  const dir = mkdtempSync(join(tmpdir(), "static-verify-cc-"));
+  try {
+    const status = join(dir, "status");
+    const runs = join(dir, "runs");
+    mkdirSync(status);
+    mkdirSync(runs);
+    writeFileSync(
+      join(status, "F01.jsonl"),
+      JSON.stringify({ id: "B1", batch: "F01", tier: "T1", state: "proven" }) + "\n",
+    );
+    const env = { ...cleanVerifyEnv(), CAMPAIGN_CHECK_STATUS_DIR: status };
+    const run = (extra) =>
+      spawnSync(
+        process.execPath,
+        [join(ROOT, "scripts", "campaign-check.mjs"), "--runs-dir", runs],
+        {
+          cwd: ROOT,
+          encoding: "utf8",
+          env: { ...env, ...extra },
+        },
+      );
+    const ok = run({ RF_VERIFY_MODE: "static" });
+    check(
+      "SV9a campaign-check, static: a T1 claim with NO report passes; coverage deferred to CI (static verify)",
+      [
+        ok.status,
+        ok.stdout.includes("campaign-check: report coverage deferred to CI (static verify)"),
+      ],
+      [0, true],
+    );
+    const ignored = run({ RF_VERIFY_MODE: "static", CI: "true" });
+    check(
+      "SV9b RF_VERIFY_MODE=static under CI prints the ignored notice (never silently honoured)",
+      /RF_VERIFY_MODE=static ignored/.test(ignored.stderr),
+      true,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+{
+  // SV10 (lead 2026-12-01): a broken pre-push blocks every push, so the hook's verify section is RUN, not read. Its real
+  // text from the marker line to the end, in sh, in a throwaway repo, with `node` stubbed: verify-mode answers
+  // `static`, and verify-gate fails the way it does when a static check (tsc / eslint) fails. The hook must exit
+  // non-zero, must not print the skip line, and the gate must have seen RF_VERIFY_MODE=static and the :static key.
+  const repo = mkdtempSync(join(tmpdir(), "sv10-hook-"));
+  try {
+    const git = (...a) =>
+      spawnSync("git", a, { cwd: repo, encoding: "utf8", env: cleanVerifyEnv(scrubbedGitEnv()) });
+    git("init", "-q", "-b", "feat/x");
+    writeFileSync(join(repo, "a.txt"), "a\n");
+    git("add", "a.txt");
+    git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "a");
+    const from = hook.indexOf('marker="$(git rev-parse --git-dir)/rf-verified"');
+    const section = hook.slice(from);
+    const run = (gateExit) => {
+      const stub =
+        `node() { case "$1" in\n` +
+        `  scripts/verify-mode.mjs) echo static ;;\n` +
+        `  scripts/verify-gate.mjs) echo "GATE mode=$RF_VERIFY_MODE key=$6"; return ${gateExit} ;;\n` +
+        `  *) return 0 ;;\nesac; }\nbranch=feat/x\n`;
+      return spawnSync("sh", ["-c", stub + section], {
+        cwd: repo,
+        encoding: "utf8",
+        env: cleanVerifyEnv(scrubbedGitEnv()),
+      });
+    };
+    const red = run(1);
+    const green = run(0);
+    check(
+      "SV10 the hook, executed: a failing static check exits non-zero (push refused); a passing one exits 0 with the static stamp",
+      [
+        from > -1,
+        red.status,
+        /GATE mode=static key=[0-9a-f]+:static/.test(red.stdout),
+        /already passed/.test(red.stdout),
+        green.status,
+        green.stdout.includes(STATIC_NOT_PROOF_LINE),
+      ],
+      [true, 1, true, false, 0, true],
+    );
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
 }
 // FP: a fast push is not proof (lead ruling 2026-10-28). Every fast run says so, and a diff that can
 // break a repo-wide pin (scripts, hooks, manifests, api common) also runs the pins + `-script` specs.

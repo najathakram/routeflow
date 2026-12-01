@@ -15,9 +15,9 @@ jest.mock("../api-client", () => ({
 const KEY = ["inventory", "stock-position", "p1", ""];
 
 describe.each([
-  ["send", useSendPurchaseOrder],
-  ["close", useClosePurchaseOrder],
-])("W-1478 %s refreshes the stock figures", (_name, useHook) => {
+  ["send", useSendPurchaseOrder, { id: "po-1" }],
+  ["close", useClosePurchaseOrder, "po-1"],
+] as const)("W-1478 %s refreshes the stock figures", (_name, useHook, arg) => {
   it("invalidates the stock-position read", async () => {
     post.mockResolvedValue({ data: { ok: true } });
     const qc = new QueryClient();
@@ -25,9 +25,14 @@ describe.each([
     const wrapper = ({ children }: { children: React.ReactNode }) => (
       <QueryClientProvider client={qc}>{children}</QueryClientProvider>
     );
-    const { result } = renderHook(() => useHook(), { wrapper });
+    const { result } = renderHook(
+      () => (useHook as () => { mutate(a: unknown): void; isSuccess: boolean })(),
+      {
+        wrapper,
+      },
+    );
     await act(async () => {
-      result.current.mutate("po-1");
+      result.current.mutate(arg);
     });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(qc.getQueryState(KEY)?.isInvalidated).toBe(true);
