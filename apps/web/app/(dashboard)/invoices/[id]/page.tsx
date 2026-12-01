@@ -3049,6 +3049,8 @@ export default function InvoiceDetailPage() {
         onConfirm={handleUpdateTerms}
         invoice={invoice}
         isPending={updateTerms.isPending}
+        // W-1487 item 22: after issue only a tenant admin changes the terms (the API's isAdminInTenant).
+        canChangeTerms={status === "DRAFT" || user?.role === "TENANT_ADMIN"}
       />
 
       <Modal

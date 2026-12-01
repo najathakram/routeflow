@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { Button, Modal } from "@routeflow/ui/web";
+import { API_ERROR_CODES } from "@routeflow/types";
 import type { Invoice } from "@/lib/api/invoices";
 import { fmtCalendarDate } from "@/lib/formatting";
 import { getDaysForTerms, addDaysIso } from "@/lib/invoice-terms";
@@ -31,7 +32,6 @@ export function EditTermsModal({
   /** W-1487 item 22: may this caller change the due date and payment terms (an admin, or any editor on a DRAFT)? */
   canChangeTerms?: boolean;
 }) {
-  void canChangeTerms; // stub: red first
   const [dueDate, setDueDate] = React.useState("");
   const [paymentTermsLabel, setPaymentTermsLabel] = React.useState("");
   const [referenceNumber, setReferenceNumber] = React.useState("");
@@ -47,20 +47,24 @@ export function EditTermsModal({
     setSubject(invoice.subject ?? "");
   }, [isOpen, invoice]);
 
+  // W-1487 item 22: the due date and terms are sent only when they changed, and only by a caller who may change them
+  // (the API refuses the others with 403). An unchanged stored label is never re-sent, so it is never re-validated.
+  const termsHeld = canChangeTerms === false;
+  const storedDueDate = invoice.dueDate ? invoice.dueDate.slice(0, 10) : "";
+  const storedLabel = invoice.paymentTermsLabel ?? "";
+
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (termsInvalid) return;
     onConfirm({
       // dueDate stays undefined-when-empty: the DTO takes an ISO date and this
       // modal never clears a due date.
-      dueDate: dueDate || undefined,
-      // The three text fields are sent even when empty: "" is how this modal
-      // CLEARS a stale label / reference / subject (the server maps it to null,
-      // same convention as the DRAFT edit page and the customer/supplier
-      // default-terms selects). Collapsing them to undefined would make the
-      // server treat a deliberately blanked field as "leave unchanged" and the
-      // old value would reappear on the next refetch.
-      paymentTermsLabel,
+      ...(!termsHeld && dueDate && dueDate !== storedDueDate ? { dueDate } : {}),
+      // The text fields are sent even when empty: "" is how this modal CLEARS a stale
+      // label / reference / subject (the server maps it to null). Collapsing them to
+      // undefined would make the server treat a deliberately blanked field as "leave
+      // unchanged" and the old value would reappear on the next refetch.
+      ...(!termsHeld && paymentTermsLabel !== storedLabel ? { paymentTermsLabel } : {}),
       referenceNumber: referenceNumber.trim(),
       subject: subject.trim(),
     });
@@ -92,6 +96,8 @@ export function EditTermsModal({
             <label className="mb-1.5 block text-sm font-medium text-navy/80">Due Date</label>
             <input
               type="date"
+              aria-label="Due date"
+              disabled={termsHeld}
               value={dueDate}
               onChange={(e) => setDueDate(e.target.value)}
               className={inputCls}
@@ -100,6 +106,8 @@ export function EditTermsModal({
           <div>
             <label className="mb-1.5 block text-sm font-medium text-navy/80">Terms</label>
             <PaymentTermsSelect
+              aria-label="Payment terms"
+              disabled={termsHeld}
               value={paymentTermsLabel}
               emptyLabel="Select terms…"
               onInvalidChange={setTermsInvalid}
@@ -121,7 +129,11 @@ export function EditTermsModal({
         {/* Only promise the recalculation when there IS an issue date to anchor
             it — the onChange above is a no-op without one, so the copy would
             otherwise describe behavior the user cannot get. */}
-        {invoice.issueDate ? (
+        {termsHeld ? (
+          <p className="text-xs text-navy/60">
+            Only an admin can change the due date or payment terms.
+          </p>
+        ) : invoice.issueDate ? (
           <p className="text-xs text-navy/50">
             Picking a term recalculates the due date from the issue date (
             {fmtCalendarDate(invoice.issueDate)}).
@@ -154,6 +166,9 @@ export function EditTermsModal({
 
 /** W-1487 item 22: the description of a failed terms save (the 403 for a non-admin is fixed copy). */
 export function editTermsErrorCopy(err: unknown): string {
-  // stub: red first (today's behaviour, moved from page.tsx)
-  return (err as any)?.response?.data?.message ?? "Please try again.";
+  const data = (err as { response?: { data?: { code?: unknown; message?: unknown } } })?.response
+    ?.data;
+  if (data?.code === API_ERROR_CODES.INVOICE_TERMS_ADMIN_ONLY)
+    return "Only an admin can change the payment terms of an issued invoice.";
+  return typeof data?.message === "string" ? data.message : "Please try again.";
 }

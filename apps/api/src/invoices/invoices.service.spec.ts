@@ -8235,6 +8235,8 @@ describe("InvoicesService", () => {
 
     // ─── WP3 note (item 6 of this package): updateTerms ────────────────────
     describe("updateTerms — narrow post-issue correction", () => {
+      // W-1487 item 22: after issue only an admin changes the terms or due date (invoice-terms-edit.admin.spec.ts).
+      const ADMIN = { sub: "u-admin", role: "TENANT_ADMIN" };
       it("rejects a VOID invoice", async () => {
         prisma.invoice.findUnique.mockResolvedValue({
           id: "inv-void",
@@ -8246,7 +8248,7 @@ describe("InvoicesService", () => {
         });
 
         await expect(
-          service.updateTerms("inv-void", { paymentTermsLabel: "Net 45" }),
+          service.updateTerms("inv-void", { paymentTermsLabel: "Net 45" }, ADMIN),
         ).rejects.toBeInstanceOf(BadRequestException);
         expect(prisma.invoice.update).not.toHaveBeenCalled();
       });
@@ -8262,7 +8264,7 @@ describe("InvoicesService", () => {
         });
 
         await expect(
-          service.updateTerms("inv-wo", { paymentTermsLabel: "Net 45" }),
+          service.updateTerms("inv-wo", { paymentTermsLabel: "Net 45" }, ADMIN),
         ).rejects.toBeInstanceOf(BadRequestException);
       });
 
@@ -8277,10 +8279,10 @@ describe("InvoicesService", () => {
         });
         prisma.invoice.update.mockResolvedValue({ id: "inv-paid", status: InvoiceStatus.PAID });
 
-        await service.updateTerms("inv-paid", { paymentTermsLabel: "Net 45 (corrected)" });
+        await service.updateTerms("inv-paid", { paymentTermsLabel: "Net 60" }, ADMIN);
 
         const data = (prisma.invoice.update.mock.calls[0][0] as any).data;
-        expect(data.paymentTermsLabel).toBe("Net 45 (corrected)");
+        expect(data.paymentTermsLabel).toBe("Net 60");
         expect(data.status).toBe(InvoiceStatus.PAID);
       });
 
@@ -8296,7 +8298,7 @@ describe("InvoicesService", () => {
         prisma.invoice.update.mockResolvedValue({ id: "inv-over", status: InvoiceStatus.SENT });
 
         const future = new Date(Date.now() + 30 * 86_400_000).toISOString();
-        await service.updateTerms("inv-over", { dueDate: future });
+        await service.updateTerms("inv-over", { dueDate: future }, ADMIN);
 
         const data = (prisma.invoice.update.mock.calls[0][0] as any).data;
         expect(data.status).toBe(InvoiceStatus.SENT);
@@ -8314,7 +8316,7 @@ describe("InvoicesService", () => {
         prisma.invoice.update.mockResolvedValue({ id: "inv-sent", status: InvoiceStatus.OVERDUE });
 
         const past = new Date(Date.now() - 5 * 86_400_000).toISOString();
-        await service.updateTerms("inv-sent", { dueDate: past });
+        await service.updateTerms("inv-sent", { dueDate: past }, ADMIN);
 
         const data = (prisma.invoice.update.mock.calls[0][0] as any).data;
         expect(data.status).toBe(InvoiceStatus.OVERDUE);
@@ -8331,7 +8333,7 @@ describe("InvoicesService", () => {
         });
         prisma.invoice.update.mockResolvedValue({ id: "inv-note" });
 
-        await service.updateTerms("inv-note", { dueDate: "2026-07-01" });
+        await service.updateTerms("inv-note", { dueDate: "2026-07-01" }, ADMIN);
 
         const data = (prisma.invoice.update.mock.calls[0][0] as any).data;
         expect(data.internalNotes).toContain("existing note");
@@ -8353,7 +8355,7 @@ describe("InvoicesService", () => {
         });
         prisma.invoice.update.mockResolvedValue({ id: "inv-order-linked" });
 
-        await service.updateTerms("inv-order-linked", { referenceNumber: "PO-42" });
+        await service.updateTerms("inv-order-linked", { referenceNumber: "PO-42" }, ADMIN);
 
         expect(resyncSpy).not.toHaveBeenCalled();
       });
@@ -8371,11 +8373,15 @@ describe("InvoicesService", () => {
         });
         prisma.invoice.update.mockResolvedValue({ id: "inv-clear" });
 
-        await service.updateTerms("inv-clear", {
-          paymentTermsLabel: "",
-          referenceNumber: "",
-          subject: "",
-        });
+        await service.updateTerms(
+          "inv-clear",
+          {
+            paymentTermsLabel: "",
+            referenceNumber: "",
+            subject: "",
+          },
+          ADMIN,
+        );
 
         const data = (prisma.invoice.update.mock.calls[0][0] as any).data;
         expect(data.paymentTermsLabel).toBeNull();
