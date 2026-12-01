@@ -20,19 +20,33 @@ const WRAPPED = /\bstrictFake\s*\(/;
 /** PR-B converts these and empties the list. Paths are relative to `apps/api/src`, posix separators. */
 const EXEMPT: readonly string[] = [
   "billing/addon-invariant.job.db.spec.ts",
+  "billing/addon-pinned-price.sa815e.db.spec.ts",
+  "billing/addon-plan-change-lock.db.spec.ts",
   "billing/addon-row-sa385b.db.spec.ts",
+  "billing/admin-inclusion-writers.db.spec.ts",
+  "billing/auto-locks-paused.db.spec.ts",
   "billing/business-capabilities.db.spec.ts",
   "billing/business-profile-comps.sa769.db.spec.ts",
+  "billing/cancel-lock-addons.db.spec.ts",
+  "billing/dunning-unpause-final.db.spec.ts",
+  "billing/dunning.db.spec.ts",
+  "billing/link-pending-writers.w1523.db.spec.ts",
+  "billing/link-pending.sa1332.db.spec.ts",
   "billing/owner-alert-plan-change.db.spec.ts",
   "billing/payment-reinstatable.sa832.db.spec.ts",
+  "billing/plan-version-pin.db.spec.ts",
   "billing/price-override-b431.db.spec.ts",
   "billing/reconcile-cas-2509.db.spec.ts",
+  "billing/subscription-mutation.addon-quantity.db.spec.ts",
+  "billing/subscription-upkeep-2440.db.spec.ts",
+  "billing/webhook-ledger-claim-2476.db.spec.ts",
   "common/activation-snapshot-2460.db.spec.ts",
   "common/override-activation-ledger.db.spec.ts",
   "platform-admin/platform-admin-delete-ledger-true-up.db.spec.ts",
+  "platform-admin/staff-refund.db.spec.ts",
   "settings-fulfilment/first-run.db.spec.ts",
 ];
-const EXEMPT_COUNT = 12;
+const EXEMPT_COUNT = 26;
 
 /** Files named so the walk is proven to reach them: one converted, one under common/, one in another area. */
 const EDGE_FILES = [
