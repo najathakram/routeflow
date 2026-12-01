@@ -1872,6 +1872,51 @@ check(
     rmSync(dir, { recursive: true, force: true });
   }
 }
+{
+  // SV10 (lead 2026-12-01): a broken pre-push blocks every push, so the hook's verify section is RUN, not read. Its real
+  // text from the marker line to the end, in sh, in a throwaway repo, with `node` stubbed: verify-mode answers
+  // `static`, and verify-gate fails the way it does when a static check (tsc / eslint) fails. The hook must exit
+  // non-zero, must not print the skip line, and the gate must have seen RF_VERIFY_MODE=static and the :static key.
+  const repo = mkdtempSync(join(tmpdir(), "sv10-hook-"));
+  try {
+    const git = (...a) =>
+      spawnSync("git", a, { cwd: repo, encoding: "utf8", env: cleanVerifyEnv() });
+    git("init", "-q", "-b", "feat/x");
+    writeFileSync(join(repo, "a.txt"), "a\n");
+    git("add", "a.txt");
+    git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "a");
+    const from = hook.indexOf('marker="$(git rev-parse --git-dir)/rf-verified"');
+    const section = hook.slice(from);
+    const run = (gateExit) => {
+      const stub =
+        `node() { case "$1" in\n` +
+        `  scripts/verify-mode.mjs) echo static ;;\n` +
+        `  scripts/verify-gate.mjs) echo "GATE mode=$RF_VERIFY_MODE key=$6"; return ${gateExit} ;;\n` +
+        `  *) return 0 ;;\nesac; }\nbranch=feat/x\n`;
+      return spawnSync("sh", ["-c", stub + section], {
+        cwd: repo,
+        encoding: "utf8",
+        env: cleanVerifyEnv(),
+      });
+    };
+    const red = run(1);
+    const green = run(0);
+    check(
+      "SV10 the hook, executed: a failing static check exits non-zero (push refused); a passing one exits 0 with the static stamp",
+      [
+        from > -1,
+        red.status,
+        /GATE mode=static key=[0-9a-f]+:static/.test(red.stdout),
+        /already passed/.test(red.stdout),
+        green.status,
+        green.stdout.includes(STATIC_NOT_PROOF_LINE),
+      ],
+      [true, 1, true, false, 0, true],
+    );
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+}
 // FP: a fast push is not proof (lead ruling 2026-10-28). Every fast run says so, and a diff that can
 // break a repo-wide pin (scripts, hooks, manifests, api common) also runs the pins + `-script` specs.
 {
