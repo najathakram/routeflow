@@ -362,9 +362,12 @@ describeDb(
         await save(s, { items: screen(s, { qty: 2 }) }); // at the returned quantity: allowed
         expect(Number((await read(s))!.items[0].qty)).toBe(2);
       });
-      it("a REJECTED return does not count: quantity to 1 is 200", async () => {
+      it("a REJECTED return does not count in the per-line read: quantity to 1 is 200", async () => {
         const s = await paidInvoice("return-rejected", { status: "PARTIAL", paid: 5 });
+        // a live amount-only credit of 1.00 on the line, so the per-line read runs (10.00 stays above it)
+        await creditNote(s, 1, [{ invoiceItemId: s.rows[0].id, amount: 1 }]);
         await returnOf(s, 2, "REJECTED");
+        // wrong value: 409 CREDIT, the rejected return counted as 2 back
         await save(s, { items: screen(s, { qty: 1 }) });
         expect(Number((await read(s))!.items[0].qty)).toBe(1);
       });
