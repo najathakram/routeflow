@@ -707,6 +707,30 @@ check(
   false,
 );
 
+// Windows: store paths past MAX_PATH (260): the real store root is long (~/.routeflow/install-store/v2/<64-hex sha>)
+if (IS_WIN) {
+  const deep = path.join(tmp, "long", "d".repeat(90), "e".repeat(90));
+  const longFile = path.join(deep, "f".repeat(60), "g".repeat(40) + ".js");
+  write(longFile, "x");
+  check(
+    "a path past 260 chars: winAcl seals it and reads the ACE back",
+    [longFile.length > 260, await outcome(() => winAcl.seal(deep)), winAcl.missing([longFile])],
+    [true, "no throw", []],
+  );
+  const longStore = { RF_INSTALL_STORE: path.join(tmp, "ls", "s".repeat(90), "t".repeat(60)) };
+  const callsL = [];
+  check(
+    "a store whose paths pass 260 chars: built, sealed and linked; the next tree links with no fallback",
+    [
+      await main(["--tree", mkTree("treeL1")], deps(callsL, { env: longStore, acl: winAcl })),
+      callsL[0].args[3],
+      await main(["--tree", mkTree("treeL2")], deps(callsL, { env: longStore, acl: winAcl })),
+      callsL.filter((c) => c.args[3] === "tree-install-fallback").length,
+    ],
+    [0, "tree-install-store", 0, 0],
+  );
+}
+
 // Windows: the seal fails if icacls could not seal every file (it exits 0 on a partial failure)
 if (IS_WIN) {
   const part = path.join(tmp, "partial");

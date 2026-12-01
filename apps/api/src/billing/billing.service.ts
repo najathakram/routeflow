@@ -67,6 +67,7 @@ import { PlatformPricingService } from "./platform-pricing.service";
 import { PlanCatalogService } from "./plan-catalog.service";
 import { pinPlanVersionTx } from "./plan-version-pin";
 import { isPayingRow } from "./mrr.service";
+import { cycleOfInterval } from "./subscribe-cycle-guard";
 import {
   applyCouponStateTx,
   resetCouponState,
@@ -2223,9 +2224,8 @@ export class BillingService {
         ? session.metadata.interval
         : undefined;
     // B1400 (SA-1304 v3 Y1): the cycle rides the interval, under the same conditional (no interval, no cycle write), so
-    // a yearly checkout never leaves cycle MONTHLY beside interval year. The values are the shared BillingCycle set.
-    const cycle: BillingCycle | undefined =
-      billingInterval === "year" ? "ANNUAL" : billingInterval === "month" ? "MONTHLY" : undefined;
+    // a yearly checkout never leaves cycle MONTHLY beside interval year. Through the one mapping (cycleOfInterval).
+    const cycle: BillingCycle | undefined = cycleOfInterval(billingInterval);
 
     // B445: checkout stamps `metadata.planKey` (createCheckoutSession, :291); `metadata.plan`
     // is the legacy fallback. present-only — never overwrite an existing non-null planKey with

@@ -197,21 +197,28 @@ const PS_MISSING =
   'foreach ($p in ($env:RF_ACE_PATHS -split "`n")) { if ($p) { $r = (Get-Acl -LiteralPath $p).GetAccessRules(' +
   "$true, $true, [Security.Principal.SecurityIdentifier]) | Where-Object { $_.AccessControlType -eq 'Deny' -and " +
   "$_.IdentityReference.Value -eq 'S-1-1-0' -and (([int]$_.FileSystemRights) -band 6) -eq 6 }; if (-not $r) { $p } } }";
+// \\?\ lifts the 260-char MAX_PATH limit for icacls and Get-Acl; store paths pass it (a 64-hex sha dir, deep packages)
+const LONG = "\\\\?\\";
+const long = (p) => (p.startsWith(LONG) ? p : LONG + path.resolve(p));
 /** The Windows seal. seal(dir): the deny ACE on dir and everything in it. missing(paths): the paths without it. */
 export const winAcl = {
   seal(dir) {
     const opts = { encoding: "utf8", windowsHide: true };
-    const r = spawnSync("icacls", [dir, "/deny", ACE, "/T", "/C", "/Q"], opts);
+    const r = spawnSync("icacls", [long(dir), "/deny", ACE, "/T", "/C", "/Q"], opts);
     // /C exits 0 even when files failed; stdout ends "Successfully processed N files; Failed processing M files"
     const [ok, failed] = (String(r.stdout).match(/\d+/g) ?? []).slice(-2).map(Number);
     if (r.status !== 0 || failed !== 0)
       throw new Error(`icacls sealed ${ok} of ${ok + failed} paths in ${dir} (exit ${r.status})`);
   },
   missing(paths) {
-    const env = { ...process.env, RF_ACE_PATHS: paths.join("\n") };
+    const env = { ...process.env, RF_ACE_PATHS: paths.map(long).join("\n") };
     const args = ["-NoProfile", "-NonInteractive", "-Command", PS_MISSING];
     const r = spawnSync("powershell", args, { env, encoding: "utf8", windowsHide: true });
-    return r.status === 0 ? r.stdout.split(/\r?\n/).filter(Boolean) : paths;
+    if (r.status !== 0) return paths;
+    return r.stdout
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((p) => p.slice(LONG.length));
   },
 };
 
