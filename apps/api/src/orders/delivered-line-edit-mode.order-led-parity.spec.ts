@@ -10,7 +10,13 @@ import { isLiveDeliveredLine } from "./delivered-line-lock";
 type Ref =
   | { mode: "EDIT" }
   | { mode: "CORRECT"; basis: string }
-  | { mode: "LOCKED"; reason: string; operatorNote?: boolean; invoiceNumber?: string | null; status?: string };
+  | {
+      mode: "LOCKED";
+      reason: string;
+      operatorNote?: boolean;
+      invoiceNumber?: string | null;
+      status?: string;
+    };
 
 function referenceMode(
   line: { id: string; status?: unknown; deliveredQty?: unknown; unitLabel?: unknown },
@@ -21,7 +27,9 @@ function referenceMode(
   if (typeof line.unitLabel === "string" && line.unitLabel.trim() !== "") return locked("UNIT");
   if (!(facts.role === "TENANT_ADMIN" && facts.hasTenant)) {
     const asAdmin = referenceMode(line, { ...facts, role: "TENANT_ADMIN", hasTenant: true });
-    return locked("ROLE", { operatorNote: facts.role === "OPERATOR" && asAdmin.mode === "CORRECT" });
+    return locked("ROLE", {
+      operatorNote: facts.role === "OPERATOR" && asAdmin.mode === "CORRECT",
+    });
   }
   if (facts.orderStatus === "DELIVERED") return locked("REOPEN_FIRST");
   if (!["CONFIRMED", "PARTIALLY_DELIVERED"].includes(facts.orderStatus))
@@ -47,7 +55,13 @@ describe("IF-1S PR 1: order-led parity (switch off)", () => {
     let cases = 0;
     for (const role of ["TENANT_ADMIN", "OPERATOR", "DRIVER", "SUPER_ADMIN", undefined])
       for (const hasTenant of B)
-        for (const orderStatus of ["CONFIRMED", "PARTIALLY_DELIVERED", "DELIVERED", "PENDING", "REFUSED"])
+        for (const orderStatus of [
+          "CONFIRMED",
+          "PARTIALLY_DELIVERED",
+          "DELIVERED",
+          "PENDING",
+          "REFUSED",
+        ])
           for (const onRun of B)
             for (const stopCompleted of B)
               for (const routeRunLinked of B)
@@ -64,7 +78,12 @@ describe("IF-1S PR 1: order-led parity (switch off)", () => {
                                   [true, false],
                                   [true, true],
                                 ]) {
-                                  const line = { id: "L1", status: "PENDING", deliveredQty, unitLabel };
+                                  const line = {
+                                    id: "L1",
+                                    status: "PENDING",
+                                    deliveredQty,
+                                    unitLabel,
+                                  };
                                   const facts: DeliveredLineFacts = {
                                     role,
                                     hasTenant,
@@ -73,8 +92,12 @@ describe("IF-1S PR 1: order-led parity (switch off)", () => {
                                     stopCompleted,
                                     routeRunLinked,
                                     orderRouteRows,
-                                    routeLineIds: new Set(rows === "route" || rows === "both" ? ["L1"] : []),
-                                    officeLineIds: new Set(rows === "office" || rows === "both" ? ["L1"] : []),
+                                    routeLineIds: new Set(
+                                      rows === "route" || rows === "both" ? ["L1"] : [],
+                                    ),
+                                    officeLineIds: new Set(
+                                      rows === "office" || rows === "both" ? ["L1"] : [],
+                                    ),
                                     liveReturn,
                                     partlyInvoiced,
                                     writtenOffInvoiceNumber,
@@ -87,7 +110,9 @@ describe("IF-1S PR 1: order-led parity (switch off)", () => {
                                   const got = JSON.stringify(deliveredLineEditMode(line, facts));
                                   const want = JSON.stringify(referenceMode(line, facts));
                                   if (got !== want && misses.length < 10)
-                                    misses.push(`${JSON.stringify({ ...facts, routeLineIds: rows, officeLineIds: undefined, line })}: ${got} != ${want}`);
+                                    misses.push(
+                                      `${JSON.stringify({ ...facts, routeLineIds: rows, officeLineIds: undefined, line })}: ${got} != ${want}`,
+                                    );
                                 }
     expect(cases).toBe(614_400); // 5 roles x 2 x 5 statuses x 2^4 x 4 row shapes x 2^6 x 3 corrector pairs
     expect(misses).toEqual([]);

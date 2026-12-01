@@ -32,11 +32,15 @@ const importsInvoiceLed = (text: string) =>
 describe("IF-1S invoice-led switch census", () => {
   it("the setting key is read in one file, by a closed caller list, and by no stock writer", () => {
     expect(files.length).toBeGreaterThan(500); // the walk saw the tree
-    const keyFiles = files.filter((f) => f.text.includes(INVOICE_EDIT_MOVES_STOCK_KEY)).map((f) => f.rel);
+    const keyFiles = files
+      .filter((f) => f.text.includes(INVOICE_EDIT_MOVES_STOCK_KEY))
+      .map((f) => f.rel);
     expect(keyFiles).toContain("invoices/invoice-led.ts");
     expect(keyFiles.filter((f) => !KEY_FILES.includes(f))).toEqual([]);
 
-    const callers = files.filter((f) => f.rel !== "invoices/invoice-led.ts" && importsInvoiceLed(f.text));
+    const callers = files.filter(
+      (f) => f.rel !== "invoices/invoice-led.ts" && importsInvoiceLed(f.text),
+    );
     expect(callers.map((f) => f.rel).sort()).toEqual([...CALLERS].sort());
     expect(callers.filter((f) => NO_STOCK_WRITER(f.rel)).map((f) => f.rel)).toEqual([]);
   });
@@ -91,9 +95,7 @@ describe("loadDeliveredLineFacts: the three IF-1S facts", () => {
     });
 
   beforeEach(() => {
-    jest
-      .spyOn(carrierGuard, "carrierEditGuard")
-      .mockResolvedValue({ withCarrier: false } as never);
+    jest.spyOn(carrierGuard, "carrierEditGuard").mockResolvedValue({ withCarrier: false } as never);
   });
   afterEach(() => jest.restoreAllMocks());
 

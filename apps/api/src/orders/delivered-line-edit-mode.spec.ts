@@ -221,7 +221,10 @@ describe("deliveredLineEditMode", () => {
     // Owner box 1 (decision section 12): "back in stock" is open to anyone who may correct invoices; the business may
     // limit it to admins. The record's brief predates the box and said BILL_ONLY here; the lead ruled (b) on 12-01.
     it("invoice-led: a non-admin corrector with no restriction gets CORRECT (owner box 1)", () => {
-      expect(deliveredLineEditMode(line, corrector())).toEqual({ mode: "CORRECT", basis: "OFFICE" });
+      expect(deliveredLineEditMode(line, corrector())).toEqual({
+        mode: "CORRECT",
+        basis: "OFFICE",
+      });
       expect(deliveredLineEditMode(line, corrector({ officeLineIds: new Set() }))).toEqual({
         mode: "CORRECT",
         basis: "NONE",
@@ -243,9 +246,10 @@ describe("deliveredLineEditMode", () => {
 
     it("invoice-led: a caller who may not correct issued invoices stays LOCKED ROLE", () => {
       for (const role of ["OPERATOR", "DRIVER", "BUYER", "SUPER_ADMIN"])
-        expect(
-          deliveredLineEditMode(line, led({ role, mayCorrectIssued: false })),
-        ).toMatchObject({ mode: "LOCKED", reason: "ROLE" });
+        expect(deliveredLineEditMode(line, led({ role, mayCorrectIssued: false }))).toMatchObject({
+          mode: "LOCKED",
+          reason: "ROLE",
+        });
     });
 
     it("invoice-led: route-run line stays LOCKED ROUTE; unit line stays LOCKED UNIT; live return, written-off, shipment-billed and on-run stay locked", () => {
@@ -264,7 +268,9 @@ describe("deliveredLineEditMode", () => {
         expect(deliveredLineEditMode(line, led(over))).toMatchObject({ mode: "LOCKED", reason });
         // the invoice corrector is never handed a line an admin could not correct, limited or not
         for (const restockAdminOnly of [false, true])
-          expect(deliveredLineEditMode(line, corrector({ ...over, restockAdminOnly }))).toMatchObject({
+          expect(
+            deliveredLineEditMode(line, corrector({ ...over, restockAdminOnly })),
+          ).toMatchObject({
             mode: "LOCKED",
           });
       }
@@ -286,7 +292,9 @@ describe("deliveredLineEditMode", () => {
 
     it("a BILL_ONLY decision never lets a cut below delivered through: PR 2's engine opens it, not this PR", () => {
       expect(() => assertQtyNotBelowDelivered(10, 10, 8, { mode: "BILL_ONLY" })).toThrow();
-      expect(() => assertQtyNotBelowDelivered(10, 10, 8, { mode: "CORRECT", basis: "NONE" })).not.toThrow();
+      expect(() =>
+        assertQtyNotBelowDelivered(10, 10, 8, { mode: "CORRECT", basis: "NONE" }),
+      ).not.toThrow();
     });
 
     it("lineEditFields: BILL_ONLY goes on the wire as itself, with no locked reason and basis NONE", () => {

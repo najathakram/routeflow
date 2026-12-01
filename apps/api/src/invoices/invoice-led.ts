@@ -13,8 +13,7 @@
 export const INVOICE_EDIT_MOVES_STOCK_KEY = "invoices.editMovesStock";
 
 export type InvoiceLedConfig =
-  | { getEffectiveMode(tenantId: string, key: string): Promise<string> }
-  | undefined;
+  { getEffectiveMode(tenantId: string, key: string): Promise<string> } | undefined;
 
 export async function isInvoiceLed(
   featureConfig: InvoiceLedConfig,
