@@ -1,12 +1,10 @@
 import { Module } from "@nestjs/common";
 import { JwtModule } from "@nestjs/jwt";
-import { BullModule } from "@nestjs/bull";
 import { ConfigModule, ConfigService } from "@nestjs/config";
 import { TenantsService } from "./tenants.service";
 import { TenantsController } from "./tenants.controller";
 import { PublicTenantsController } from "./public-tenants.controller";
 import { PublicPlacesController } from "./public-places.controller";
-import { SIGNUP_MAIL_QUEUE } from "../common/address-request-queue";
 import { SignupMailProcessor } from "./signup-mail.processor";
 import { EmailModule } from "../email/email.module";
 import { StorageModule } from "../storage/storage.module";
@@ -19,7 +17,6 @@ import { PolicyModule } from "../policy/policy.module";
     StorageModule,
     BillingModule,
     PolicyModule,
-    BullModule.registerQueue({ name: SIGNUP_MAIL_QUEUE }),
     JwtModule.registerAsync({
       imports: [ConfigModule],
       inject: [ConfigService],
