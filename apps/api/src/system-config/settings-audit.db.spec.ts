@@ -125,11 +125,45 @@ describeDb(
         ],
         [
           "email.smtpPassword",
-          // before/after are null here; #4697's writer records a secret setting as { key } -> { key, changed: true }
-          expect.objectContaining({ extra: { key: "email.smtpPassword" } }),
+          // #4697's writer records a secret setting as { key } -> { key, changed: true }, never a value
+          expect.objectContaining({
+            before: { key: "email.smtpPassword" },
+            after: { key: "email.smtpPassword", changed: true },
+            extra: { key: "email.smtpPassword" },
+          }),
         ],
       ]);
       expect(JSON.stringify(rows.map((r) => r.meta))).not.toContain("qa-not-a-real-password");
+    });
+
+    it('R-597 F1: PATCH /settings/margin with a category an admin named "Game Tokens" saves every setting in the batch', async () => {
+      const t = await tenant("margin");
+      const body = {
+        costingMethod: "LAST_COST",
+        defaultMarginFloor: 0.2,
+        categoryFloors: { "Game Tokens": 0.25, Produce: 0.1 },
+      };
+      await expect(
+        inRequest(t, () => controller.updateMarginConfig(body as never)),
+      ).resolves.not.toThrow();
+      expect(await inRequest(t, () => svc.getMarginConfig())).toEqual({
+        costingMethod: "LAST_COST",
+        defaultMarginFloor: 0.2,
+        categoryFloors: { "Game Tokens": 0.25, Produce: 0.1 },
+      });
+      const rows = await settingRows(t);
+      expect(rows.map((r) => r.entityId).sort()).toEqual([
+        "costing.method",
+        "margin.floor.category.Game Tokens",
+        "margin.floor.category.Produce",
+        "margin.floor.default",
+      ]);
+      expect(
+        rows.find((r) => r.entityId === "margin.floor.category.Game Tokens")!.meta,
+      ).toMatchObject({
+        after: { value: "0.25" },
+        extra: { key: "margin.floor.category.*", item: "Game Tokens", values: true },
+      });
     });
 
     it("T23: a key whose own writer records it (the sidebar layout) gets no second row", async () => {

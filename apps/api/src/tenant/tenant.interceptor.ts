@@ -21,11 +21,12 @@ export class TenantInterceptor implements NestInterceptor {
     const tenantless = user?.role === "SUPER_ADMIN" ? "SUPER_ADMIN" : "ANONYMOUS";
     const label = `${context.getClass?.()?.name ?? "?"}.${context.getHandler?.()?.name ?? "?"}`;
     // SA-970 §2.3: the add-on writer reads the impersonating admin from this context. W-1504 PR-5b: and the audit
-    // writers read the signed-in user from it (audit/request-actor.ts).
+    // writers read the signed-in user and its role from it (audit/request-actor.ts).
     return runWithImpersonation(
       user?.impersonatedBy,
       () => this.tenantContext.run(tenantId, () => next.handle(), tenantless, label),
       user?.sub,
+      user?.role,
     );
   }
 }

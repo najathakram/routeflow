@@ -143,11 +143,105 @@ describe("settings-audit (W-1504 PR-5b, R11)", () => {
       (k) => !SECRET_KEYS.has(k) && !SETTINGS_KEYS_WITH_OWN_AUDIT_ROW.has(k),
     );
     expect(copied.length).toBeGreaterThan(0);
-    for (const key of copied) {
+    for (const row of copied) {
+      const wildcard = row.endsWith(".*");
+      const key = wildcard ? `${row.slice(0, -1)}qa-item` : row;
+      const [a, b] =
+        key === "remittance.config"
+          ? ['{"bankName":"QA A"}', '{"bankName":"QA B"}']
+          : ["qa-a", "qa-b"];
       const { tx, create } = fakeTx();
-      await expect(write(tx, key, "qa-a", "qa-b")).resolves.toBeUndefined();
-      expect(create.mock.calls[0][0].data.meta.extra).toEqual({ key, values: true });
+      await expect(write(tx, key, a, b)).resolves.toBeUndefined();
+      const extra = create.mock.calls[0][0].data.meta.extra;
+      if (wildcard) expect(extra).toEqual({ key: row, item: "qa-item", values: true });
+      else if (key === "remittance.config")
+        expect(extra).toEqual({ key, values: true, changed: ["bankName"] });
+      else expect(extra).toEqual({ key, values: true });
     }
+  });
+
+  it("R-597 F1: a margin category an admin names with a credential word saves (key is the registry row, the name is item)", async () => {
+    for (const category of ["Game Tokens", "Secret Menu", "password reset kits"]) {
+      const key = `margin.floor.category.${category}`;
+      const { tx, create } = fakeTx();
+      // the real scanner (#4697) refuses a { key: <credential name>, ... } that carries anything else
+      await expect(write(tx, key, "0.1", "0.2")).resolves.toBeUndefined();
+      expect(create.mock.calls[0][0].data).toMatchObject({
+        entityId: key, // the row still names the exact setting
+        meta: {
+          before: { value: "0.1" },
+          after: { value: "0.2" },
+          extra: { key: "margin.floor.category.*", item: category, values: true },
+        },
+      });
+    }
+  });
+
+  it("R-597 F3: a secret key's save always writes its key-only row, even when the caller cannot compare values", async () => {
+    const { tx, create } = fakeTx();
+    await write(tx, "email.smtpPassword", null, "qa-new");
+    await auditSettingChange(tx, {
+      tenantId: "t-1",
+      key: "zoho.clientSecret",
+      before: "qa-same", // a same-value re-save of a secret is still recorded (no compare for secrets)
+      after: "qa-same",
+      secret: true,
+      actor,
+    });
+    expect(create.mock.calls.map((c) => c[0].data.meta.extra)).toEqual([
+      { key: "email.smtpPassword" },
+      { key: "zoho.clientSecret" },
+    ]);
+  });
+
+  it("R-597 F6: remittance bank account and routing numbers are kept to their last 4, the changed fields named", async () => {
+    const before = {
+      bankName: "QA Bank",
+      accountNumber: "000123456789",
+      routingNumber: "021000021",
+    };
+    const after = { ...before, accountNumber: "000987654321", notes: "pay by the 5th" };
+    const { tx, create } = fakeTx();
+    await write(tx, "remittance.config", JSON.stringify(before), JSON.stringify(after));
+    const meta = create.mock.calls[0][0].data.meta;
+    expect(JSON.parse(meta.before.value)).toEqual({
+      bankName: "QA Bank",
+      accountNumber: "••••6789",
+      routingNumber: "••••0021",
+    });
+    expect(JSON.parse(meta.after.value)).toEqual({
+      bankName: "QA Bank",
+      accountNumber: "••••4321",
+      routingNumber: "••••0021",
+      notes: "pay by the 5th",
+    });
+    expect(meta.extra).toEqual({
+      key: "remittance.config",
+      values: true,
+      changed: ["accountNumber", "notes"],
+    });
+    for (const full of ["000123456789", "000987654321", "021000021"])
+      expect(JSON.stringify(meta)).not.toContain(full);
+  });
+
+  it("R-597 F6: a remittance change whose numbers share their last 4 still names the field; an unreadable blob copies nothing", async () => {
+    const { tx, create } = fakeTx();
+    await write(
+      tx,
+      "remittance.config",
+      '{"accountNumber":"111100001234"}',
+      '{"accountNumber":"999900001234"}',
+    );
+    expect(create.mock.calls[0][0].data.meta.extra).toEqual({
+      key: "remittance.config",
+      values: true,
+      changed: ["accountNumber"],
+    });
+    const bad = fakeTx();
+    await write(bad.tx, "remittance.config", "not json 000123456789", '{"bankName":"QA"}');
+    const meta = bad.create.mock.calls[0][0].data.meta;
+    expect(meta).toMatchObject({ before: null, after: null, extra: { key: "remittance.config" } });
+    expect(JSON.stringify(meta)).not.toContain("000123456789");
   });
 
   it("a failed insert is thrown to the writer (the value rolls back with it), never swallowed", async () => {

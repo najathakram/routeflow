@@ -189,4 +189,30 @@ describeDb("W-1504 PR-5b: staff-account changes write their audit rows (real Pos
       action: "user.admin-changed",
     });
   });
+
+  it("R-597: a platform admin's own token (not impersonating) on a status change is recorded as support: userId null, impersonatedBy the admin", async () => {
+    const u = await mkUser("pa-status", UserRole.OPERATOR);
+    const platformAdmin = randomUUID();
+    await ctx.run(tenantId, () =>
+      runWithImpersonation(
+        null,
+        () =>
+          users.changeStatus(
+            u.id,
+            { status: UserStatus.SUSPENDED } as never,
+            UserRole.SUPER_ADMIN,
+            platformAdmin,
+          ),
+        platformAdmin,
+        UserRole.SUPER_ADMIN,
+      ),
+    );
+    const [row, ...rest] = await rowsFor(u.id);
+    expect(rest).toEqual([]);
+    expect(row).toMatchObject({
+      action: "user.status-changed",
+      userId: null,
+      impersonatedBy: platformAdmin,
+    });
+  });
 });

@@ -91,32 +91,45 @@ export class SystemConfigService {
   }
 
   async set(key: string, value: string): Promise<void> {
+    await this.setMany([[key, value]]);
+  }
+
+  /**
+   * Several keys in ONE transaction (R-597 F4: a batch never opens one interactive transaction per key), all or
+   * nothing. W-1504 PR-5b (R11): each value and its `settings.changed` row commit together; each row (if any) is locked
+   * first, in key order (two batches never deadlock), so `before` is the value this write replaces.
+   */
+  async setMany(entries: [key: string, value: string][]): Promise<void> {
+    if (entries.length === 0) return;
     const tenantId = this.prisma.getTenantId();
-    if (!tenantId) this.refuse("set", key);
-    const toStore = encryptIfSecret(SECRET_KEYS, this.encryption, key, value);
+    if (!tenantId) this.refuse("set", entries[0][0]);
     const actor = requestAuditActor();
-    // W-1504 PR-5b (R11): the value and its `settings.changed` row commit together. The row (if any) is locked first,
-    // so `before` is the value this write replaces, not one a concurrent save already overwrote.
+    const sorted = [...entries].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
     await this.prisma.tenantTransaction(async (tx) => {
-      await tx.$executeRaw`SELECT 1 FROM "SystemConfig" WHERE "tenantId" = ${tenantId} AND key = ${key} FOR UPDATE`;
-      // Use findFirst + create/update instead of upsert because upsert requires
-      // a composite unique key (tenantId_key) that the forTenant() extension
-      // cannot auto-inject into the `where` clause.
-      const existing = await tx.systemConfig.findFirst({ where: { key } });
-      if (existing) {
-        await tx.systemConfig.update({ where: { id: existing.id }, data: { value: toStore } });
-      } else {
-        // tenantId is injected automatically by the tenant transaction at runtime
-        await tx.systemConfig.create({ data: { key, value: toStore } });
+      for (const [key, value] of sorted) {
+        const secret = SECRET_KEYS.has(key);
+        const toStore = encryptIfSecret(SECRET_KEYS, this.encryption, key, value);
+        await tx.$executeRaw`SELECT 1 FROM "SystemConfig" WHERE "tenantId" = ${tenantId} AND key = ${key} FOR UPDATE`;
+        // Use findFirst + create/update instead of upsert because upsert requires
+        // a composite unique key (tenantId_key) that the forTenant() extension
+        // cannot auto-inject into the `where` clause.
+        const existing = await tx.systemConfig.findFirst({ where: { key } });
+        if (existing) {
+          await tx.systemConfig.update({ where: { id: existing.id }, data: { value: toStore } });
+        } else {
+          // tenantId is injected automatically by the tenant transaction at runtime
+          await tx.systemConfig.create({ data: { key, value: toStore } });
+        }
+        await auditSettingChange(tx, {
+          tenantId,
+          key,
+          // R-597 F3: a secret is never decrypted to compare; its row is key-only and always written
+          before: existing && !secret ? this.decrypt(key, existing.value) : null,
+          after: value,
+          secret,
+          actor,
+        });
       }
-      await auditSettingChange(tx, {
-        tenantId,
-        key,
-        before: existing ? this.decrypt(key, existing.value) : null,
-        after: value,
-        secret: SECRET_KEYS.has(key),
-        actor,
-      });
     });
   }
 
@@ -188,17 +201,14 @@ export class SystemConfigService {
     if (dto.costingMethod !== undefined) {
       assertCostingMethodAllowed(dto.costingMethod, await this.get("costing.method"));
     }
-    const updates: Promise<void>[] = [];
-    if (dto.costingMethod !== undefined)
-      updates.push(this.set("costing.method", dto.costingMethod));
+    // R-597 F1/F4: one transaction for the whole PATCH (every category floor), so a refused key saves none of them
+    const updates: [string, string][] = [];
+    if (dto.costingMethod !== undefined) updates.push(["costing.method", dto.costingMethod]);
     if (dto.defaultMarginFloor !== undefined)
-      updates.push(this.set("margin.floor.default", String(dto.defaultMarginFloor)));
-    if (dto.categoryFloors) {
-      for (const [category, floor] of Object.entries(dto.categoryFloors)) {
-        updates.push(this.set(`margin.floor.category.${category}`, String(floor)));
-      }
-    }
-    await Promise.all(updates);
+      updates.push(["margin.floor.default", String(dto.defaultMarginFloor)]);
+    for (const [category, floor] of Object.entries(dto.categoryFloors ?? {}))
+      updates.push([`margin.floor.category.${category}`, String(floor)]);
+    await this.setMany(updates);
   }
 
   // ─── Remittance / how-to-pay config (P5-14) ─────────────────────────────────

@@ -34,7 +34,7 @@ export type UserAuditRow = {
   lockedUntil: Date | null;
 };
 
-type UserAuditTx = AuditTx & {
+export type UserAuditTx = AuditTx & {
   $executeRaw(query: TemplateStringsArray, ...values: unknown[]): Promise<unknown>;
   user: { findUnique(args: unknown): Promise<unknown> };
 };

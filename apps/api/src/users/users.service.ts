@@ -22,6 +22,7 @@ import {
   lockUserForAudit,
   readUserForAudit,
   type UserAuditEvent,
+  type UserAuditTx,
 } from "./people-audit";
 import { ConfigService } from "@nestjs/config";
 import { User, UserRole, UserStatus } from "@prisma/client";
@@ -308,7 +309,7 @@ export class UsersService {
    * login) has no tenant history, so it is changed without a row.
    */
   private async withUserAudit<T>(
-    tx: any,
+    tx: UserAuditTx,
     user: { id: string; tenantId: string | null },
     events: readonly UserAuditEvent[],
     change: () => T | Promise<T>,

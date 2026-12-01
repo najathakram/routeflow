@@ -286,11 +286,9 @@ export class SettingsController {
     // taxRate and logoUrl stay in SystemConfig (no dedicated TenantConfig column for them yet). They
     // are written LAST (SA-738): a 403/400 or a failed TenantConfig save leaves them untouched.
     const allowed = ["taxRate", "logoUrl"];
-    await Promise.all(
-      allowed
-        .filter((k) => dto[k] !== undefined)
-        .map((k) => this.svc.set(`settings.${k}`, String(dto[k]))),
-    );
+    // R-597 F4: one save at a time (each set is a locked transaction with its audit row; never N at once)
+    for (const k of allowed.filter((k) => dto[k] !== undefined))
+      await this.svc.set(`settings.${k}`, String(dto[k]));
     // SA-762r F6: the receipt footer (validated above) follows taxRate/logoUrl.
     if (receiptFooter !== undefined) await this.svc.set("settings.receiptFooter", receiptFooter);
     // SA-747: the quick keys are settings JSON too, so they follow the TenantConfig save as well.
@@ -398,11 +396,9 @@ export class SettingsController {
         (newUser !== undefined && newUser !== (curUser ?? ""));
       if (mailboxChanged) await this.svc.set("email.smtpPassword", "");
     }
-    await Promise.all(
-      allowed
-        .filter((k) => dto[k] !== undefined && dto[k] !== "••••••••") // don't overwrite with masked password
-        .map((k) => this.svc.set(`email.${k}`, String(dto[k]))),
-    );
+    // R-597 F4: one save at a time; never overwrite with the masked password
+    for (const k of allowed.filter((k) => dto[k] !== undefined && dto[k] !== "••••••••"))
+      await this.svc.set(`email.${k}`, String(dto[k]));
     return this.getEmailSettings();
   }
 

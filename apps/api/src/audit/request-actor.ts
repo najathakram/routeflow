@@ -1,4 +1,8 @@
-import { currentImpersonatedBy, currentRequestUserId } from "../tenant/impersonation-context";
+import {
+  currentImpersonatedBy,
+  currentRequestRole,
+  currentRequestUserId,
+} from "../tenant/impersonation-context";
 import type { AuditEvent } from "./audit-event";
 
 export type AuditActor = AuditEvent["actor"];
@@ -14,9 +18,22 @@ export type AuditActor = AuditEvent["actor"];
  * `via: "SYSTEM"`, never a guessed person.
  */
 export function requestAuditActor(): AuditActor {
-  const userId = currentRequestUserId();
-  const impersonatedBy = currentImpersonatedBy();
-  return userId
-    ? { userId, impersonatedBy, via: "STAFF" }
-    : { userId: null, impersonatedBy, via: "SYSTEM" };
+  const sub = currentRequestUserId();
+  const ids = auditIdentity(sub, currentRequestRole(), currentImpersonatedBy());
+  return { ...ids, via: sub ? "STAFF" : "SYSTEM" };
+}
+
+/**
+ * R-597 (SA-Q9): who a row names. A platform admin acting directly (a SUPER_ADMIN token, not impersonating) is not
+ * tenant staff: the row has no tenant user and names the admin as `impersonatedBy`, so it reads as support in the
+ * tenant's trail. Every other token keeps its own ids. Shared by the audit writers and `AuditInterceptor`.
+ */
+export function auditIdentity(
+  sub: string | null,
+  role: string | null,
+  impersonatedBy: string | null,
+): { userId: string | null; impersonatedBy: string | null } {
+  return role === "SUPER_ADMIN" && sub && !impersonatedBy
+    ? { userId: null, impersonatedBy: sub }
+    : { userId: sub, impersonatedBy };
 }
