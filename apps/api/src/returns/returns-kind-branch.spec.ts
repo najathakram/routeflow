@@ -173,6 +173,7 @@ describe("ReturnsService — kind branch (M6/§2.3): every standard-path method 
       fn({
         return: txReturn,
         returnItem: { findMany: jest.fn().mockResolvedValue([]) },
+        stockMovement: { findMany: jest.fn().mockResolvedValue([]) }, // B1531: no SALE rows, no shelf lift
         order: prisma.order,
         customer: prisma.customer,
         $executeRaw: jest.fn().mockResolvedValue(0),
