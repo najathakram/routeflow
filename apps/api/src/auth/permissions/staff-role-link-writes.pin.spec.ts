@@ -5,8 +5,10 @@ import { join, relative } from "path";
  * W-1496 T3a-1 (SA-1550 #4): the user -> staff role link is written only as the scalar `staffRoleId`, in a tenant-scoped
  * update, after a tenant-scoped read of the role. Never as a Prisma relation write (`staffRole: { connect | disconnect | ... }`
  * on a user, or `users: { ... }` on a role): the relation's key is (tenantId, staffRoleId), so a relation write sets the
- * user's tenantId as well. The database refuses such a write too (trigger "User_staffRole_tenant_lock"); this pin keeps the
- * idiom out of the code so nobody builds on it. Specs are exempt (the DB spec probes the refusal on purpose).
+ * user's tenantId as well. The database refuses the writes that would change it (trigger "User_staffRole_tenant_lock": a
+ * tenantId change while a link is set before or after, and any direct tenantId -> NULL; only the Tenant delete cascade may
+ * clear it); this pin keeps the idiom out of the code so nobody builds on it. Specs are exempt (the DB spec probes the
+ * refusals on purpose).
  */
 const API_ROOT = join(__dirname, "..", "..", "..");
 const ROOTS = ["src", "scripts", "prisma"].map((d) => join(API_ROOT, d));

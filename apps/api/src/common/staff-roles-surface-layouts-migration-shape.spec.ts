@@ -118,6 +118,10 @@ describe("W-1496 T3a-1 migration folder (staff roles, surface layouts, COUNTER)"
     expect(fn).toContain(
       `IF NEW."tenantId" IS DISTINCT FROM OLD."tenantId" AND (OLD."staffRoleId" IS NOT NULL OR NEW."staffRoleId" IS NOT NULL) THEN RAISE EXCEPTION 'user_staff_role_tenant_lock' USING ERRCODE = '23514'`,
     );
+    // and no direct write (trigger depth 1) sets it to NULL; the Tenant ON DELETE SET NULL cascade (depth 2) still may
+    expect(fn).toContain(
+      `IF OLD."tenantId" IS NOT NULL AND NEW."tenantId" IS NULL AND pg_trigger_depth() = 1 THEN RAISE EXCEPTION 'user_staff_role_tenant_lock' USING ERRCODE = '23514'`,
+    );
     expect(fn).toContain("RETURN NEW;");
     const trigger = `CREATE TRIGGER "User_staffRole_tenant_lock" BEFORE UPDATE OF "tenantId", "staffRoleId" ON "User" FOR EACH ROW EXECUTE FUNCTION "user_staff_role_tenant_lock"()`;
     expect(sql).toContain(trigger);

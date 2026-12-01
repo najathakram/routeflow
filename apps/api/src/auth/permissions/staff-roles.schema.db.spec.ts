@@ -201,6 +201,40 @@ describeDb(
         await unchanged(u.id, null);
       });
 
+      it("a relation disconnect on an UNLINKED user is refused too (it would clear the tenant), as is any direct tenantId = NULL", async () => {
+        const u = await operator("disconnect-free");
+        await expect(
+          prisma.user.update({ where: { id: u.id }, data: { staffRole: { disconnect: true } } }),
+        ).rejects.toThrow(LOCKED);
+        await unchanged(u.id, null);
+        await expect(
+          prisma.$executeRaw`UPDATE "User" SET "tenantId" = NULL WHERE "id" = ${u.id}`,
+        ).rejects.toThrow(LOCKED);
+        await unchanged(u.id, null);
+      });
+
+      it("a tenant hard delete still clears its users' tenantId (the ON DELETE SET NULL cascade passes the lock)", async () => {
+        const slug = assertTestTenant(`qa-roles-e-${RUN_SUFFIX}`, "staff-roles.schema.db.spec.ts");
+        const gone = await prisma.tenant.create({ data: { slug, name: `Acme fifth ${slug}` } });
+        const u = await prisma.user.create({
+          data: {
+            tenantId: gone.id,
+            role: UserRole.OPERATOR,
+            username: `roles-cascade-${RUN_SUFFIX}`,
+            email: `roles-cascade-${RUN_SUFFIX}@example.test`,
+          } as never,
+        });
+        try {
+          await prisma.tenant.delete({ where: { id: gone.id } });
+          const after = await prisma.user.findUniqueOrThrow({ where: { id: u.id } });
+          expect(after.tenantId).toBeNull();
+          expect(after.staffRoleId).toBeNull();
+        } finally {
+          await prisma.user.delete({ where: { id: u.id } }).catch(() => undefined);
+          await prisma.tenant.delete({ where: { id: gone.id } }).catch(() => undefined);
+        }
+      });
+
       it("scalar writes: a foreign role id is refused (FK), moving a linked user is refused, an own role links", async () => {
         const u = await operator("scalar");
         await expect(

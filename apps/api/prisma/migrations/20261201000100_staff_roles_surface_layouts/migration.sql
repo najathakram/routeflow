@@ -14,7 +14,8 @@
 --                              so a linked user must have one). Index ("tenantId","staffRoleId").
 --                              Trigger "User_staffRole_tenant_lock" (BEFORE UPDATE OF "tenantId","staffRoleId", function
 --                              "user_staff_role_tenant_lock"): a user's "tenantId" never changes while a role link is set before or
---                              after the write. The FK key shares "tenantId", so a Prisma relation write on "staffRole" (connect,
+--                              after the write, and is never set to NULL by a direct write (pg_trigger_depth() = 1); only the
+--                              "Tenant" ON DELETE SET NULL cascade, which runs one trigger level down, may clear it. The FK key shares "tenantId", so a Prisma relation write on "staffRole" (connect,
 --                              disconnect) sets both columns at once, which the composite FK alone cannot tell from a legal row. The
 --                              link is written only as the scalar "staffRoleId" (pinned by staff-role-link-writes.pin.spec.ts).
 --   "SurfaceKind", "SurfaceScope"  new enums. "SurfaceLayout" new table, unique ("tenantId","surface","scope","scopeId"), FK to "Tenant"
@@ -49,7 +50,8 @@
 -- nothing reads the value yet. Run folder 2's rollback SQL BEFORE any Railway rollback behind the deploy that carries COUNTER.
 --
 -- A hard delete of a "Tenant" fails closed while any user holds a role link: "User"."tenantId" is ON DELETE SET NULL, and the SET NULL
--- trips "User_staffRole_tenant_lock" (and "User_staffRoleId_tenant_chk"). Production deleteTenant is a soft delete; T3c and any cleanup path must clear the links first.
+-- trips "User_staffRole_tenant_lock" (and "User_staffRoleId_tenant_chk"). Its unlinked users are cleared as before (the cascade is not
+-- a direct write). Production deleteTenant is a soft delete; T3c and any cleanup path must clear the links first.
 --
 -- Rollback (nothing references the objects yet). Two cases:
 --   (a) the apply FAILED (for example a lock_timeout): from apps/api run
@@ -158,13 +160,18 @@ ALTER TABLE "User" VALIDATE CONSTRAINT "User_capabilities_disjoint";
 ALTER TABLE "User" VALIDATE CONSTRAINT "User_staffRoleId_tenant_chk";
 ALTER TABLE "SurfaceLayout" VALIDATE CONSTRAINT "SurfaceLayout_tenant_scope_chk";
 
--- A user's business never changes while a role link is set before or after the write (see the header). Fires only when an UPDATE
--- names "tenantId" or "staffRoleId"; the scalar link write and the scalar clear keep "tenantId" and pass. The text names the guard only.
+-- A user's business never changes while a role link is set before or after the write, and no direct write sets it to NULL (a
+-- relation disconnect on an unlinked user would); the Tenant delete cascade runs at trigger depth 2 and passes (see the header). Fires
+-- only when an UPDATE names "tenantId" or "staffRoleId"; the scalar link write and the scalar clear keep "tenantId" and pass. The text
+-- names the guard only.
 CREATE FUNCTION "user_staff_role_tenant_lock"() RETURNS trigger
 LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 BEGIN
   IF NEW."tenantId" IS DISTINCT FROM OLD."tenantId"
      AND (OLD."staffRoleId" IS NOT NULL OR NEW."staffRoleId" IS NOT NULL) THEN
+    RAISE EXCEPTION 'user_staff_role_tenant_lock' USING ERRCODE = '23514';
+  END IF;
+  IF OLD."tenantId" IS NOT NULL AND NEW."tenantId" IS NULL AND pg_trigger_depth() = 1 THEN
     RAISE EXCEPTION 'user_staff_role_tenant_lock' USING ERRCODE = '23514';
   END IF;
   RETURN NEW;
