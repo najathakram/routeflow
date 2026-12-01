@@ -83,7 +83,7 @@ import { billingPauseMode, paymentReinstatable } from "./dunning-config";
 import { adminLockedRefusal } from "./admin-lock-refusal";
 import { transitionToActiveTx, type PauseExit } from "./transition-to-active";
 import { CUSTOM_FEE_UNCHANGED, priceOverrideOf, prorationAllowedFor } from "./price-override";
-import type { AddonBillingMode } from "@routeflow/types";
+import type { AddonBillingMode, PlanChangeAction } from "@routeflow/types";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { ADMIN_AUDIT_ENTITY, AdminAuditAction } from "../platform-admin/audit-actions.constant";
 import { randomUUID } from "crypto";
@@ -136,7 +136,12 @@ import { TENANT_PRICE_LOCK_SELF_SERVE_WAIT_MS, underTenantPriceLock } from "./pr
 import { CardFirstFlagService } from "./card-first-flag.service";
 import { isLinkPending } from "./link-pending";
 import { expireOpenCheckoutSessions } from "./open-checkout-session";
-import { planGateRefusal, selfServePlanGate, type PlanGateOp } from "./self-serve-plan-gate";
+import {
+  planGateRefusal,
+  selfServePlanGate,
+  type PlanGateOp,
+  type PlanGateOutcome,
+} from "./self-serve-plan-gate";
 import { beginStripeFirstPlanChange, planChangeArgs } from "./plan-change-flow";
 import {
   assertTenantLivePaymentsAllowed,
@@ -149,9 +154,6 @@ export interface SubscribeInput {
   cycle: Cycle;
   addons?: Array<{ sku: string; quantity?: number }>;
 }
-
-export type PlanChangeAction =
-  "SUBSCRIBE" | "UPGRADE" | "DOWNGRADE" | "NOOP" | "KEEP_CURRENT" | "CONTACT_SALES";
 
 // The refusal texts (custom, invite-only, off-ladder) and the published-catalog check live in
 // self-checkout-plan-pick.ts: subscribe and the card-first checkout pick share one copy of the rule.
@@ -171,6 +173,10 @@ export interface PlanChangePreview {
   action: PlanChangeAction;
   /** Prorated charge due now — set only for UPGRADE; null otherwise. */
   proratedNow: number | null;
+  /** CHECKOUT only (AUTOPAY-1 PR-1): the first full charge, the anchor the checkout session would use; the quote sends null otherwise. */
+  firstChargeAt?: Date | null;
+  /** CHECKOUT only (AUTOPAY-1 PR-1, C3): the plan's monthly the pick session bills (BillingService.checkoutPickMonthly); null otherwise. */
+  monthly?: number | null;
   /** When a scheduled DOWNGRADE takes effect (period end); null otherwise. */
   effectiveAt: Date | null;
   /** For UPGRADE: the renewal date is unchanged (instant, same-period application). */
@@ -449,23 +455,8 @@ export class SubscriptionMutationService {
     // AUTOPAY-1 PR-G: an unreadable flag still runs the gate; only its Checkout op is refused (below).
     const flag = this.cardFirst ? await this.cardFirst.read() : "off";
     if (flag === "off") return;
-    const [tenant, sub] = await Promise.all([
-      this.prisma.tenant.findUnique({
-        where: { id: tenantId },
-        select: { status: true, readOnlyReason: true },
-      }),
-      this.prisma.tenantSubscription.findUnique({
-        where: { tenantId },
-        select: { stripeSubId: true, externalPayment: true },
-      }),
-    ]);
-    if (!tenant) return; // the caller's own not-found handling owns this
-    const facts = {
-      stripeSubId: sub?.stripeSubId ?? null,
-      externalPayment: sub?.externalPayment ?? false,
-    };
-    const linkPending = await isLinkPending(this.prisma, tenantId, facts.stripeSubId);
-    const outcome = selfServePlanGate(tenant, facts, linkPending, op);
+    const outcome = await this.planGateOutcome(tenantId, op);
+    if (!outcome) return; // no tenant: the caller's own not-found handling owns this
     if (flag === "unknown") {
       // Checkout is the op that would make a card-less business ACTIVE for free; the rest answer as the flag off.
       if (outcome.kind !== "CHECKOUT") return;
@@ -478,6 +469,31 @@ export class SubscriptionMutationService {
     if (outcome.kind === "PROCEED") return;
     if (outcome.kind === "REFUSE") throw planGateRefusal(outcome.code);
     throw planGateRefusal(API_ERROR_CODES.CHOOSE_PLAN_AT_CHECKOUT);
+  }
+
+  /**
+   * `selfServePlanGate`'s outcome for this tenant's `op`, from the facts it reads (status, card subscription, manual pay,
+   * a payment in flight); null when there is no tenant. It reads no switch: `enforceCardFirst` and the quote's route
+   * (AUTOPAY-1 PR-1, settings-billing.controller.ts) each check card-first first.
+   */
+  async planGateOutcome(tenantId: string, op: PlanGateOp): Promise<PlanGateOutcome | null> {
+    const [tenant, sub] = await Promise.all([
+      this.prisma.tenant.findUnique({
+        where: { id: tenantId },
+        select: { status: true, readOnlyReason: true },
+      }),
+      this.prisma.tenantSubscription.findUnique({
+        where: { tenantId },
+        select: { stripeSubId: true, externalPayment: true },
+      }),
+    ]);
+    if (!tenant) return null;
+    const facts = {
+      stripeSubId: sub?.stripeSubId ?? null,
+      externalPayment: sub?.externalPayment ?? false,
+    };
+    const linkPending = await isLinkPending(this.prisma, tenantId, facts.stripeSubId);
+    return selfServePlanGate(tenant, facts, linkPending, op);
   }
 
   /** SA-733r M1: a tenant that owes an overdue invoice gets 409 PAYMENT_OVERDUE on every plan-mutation entry point. */
