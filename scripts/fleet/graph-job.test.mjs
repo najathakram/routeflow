@@ -1,19 +1,16 @@
 // graph-job.test.mjs: the graph-refresh fleet job and the canary's code-only denominator (12-01).
-// Plain node --test, no install. RF_GRAPH_LIVE=1 also runs the canary against the real graph host.
+// Plain node --test, no install. The live check against the real graph is scripts/graph-canary.self-test.mjs.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
 import { alertFile, decide, runChild, slotState, stateFile } from "./graph-job.mjs";
 import { alertLines, opsProbe } from "./probe.mjs";
 
 const require = createRequire(import.meta.url);
 const core = require("../lib/graph-core.cjs");
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "graph-job-"));
 const NOW = Date.parse("2026-12-01T08:00:00Z");
 const idle = { queued: 0, held: 0, slots: 3 };
@@ -259,31 +256,3 @@ test("canary: an unreadable file is kept (a read error never flatters recall)", 
   );
   assert.deepEqual(view.grepOnly, ["apps/api/src/gone.ts"]);
 });
-
-// ---- live: the real graph host (opt-in; CI has no graph) -------------------------------------------
-
-test(
-  "live canary on the graph host passes for all three symbols",
-  { skip: process.env.RF_GRAPH_LIVE !== "1" },
-  () => {
-    const host = process.env.GRAPHIFY_HOST || "C:/ClaudeCode/rf-mobile-release";
-    const r = spawnSync(
-      process.execPath,
-      [path.join(ROOT, "scripts", "graph.mjs"), "canary", "--json"],
-      {
-        cwd: host,
-        encoding: "utf8",
-        env: {
-          ...process.env,
-          GRAPHIFY_GRAPH: path.join(host, "graphify-out", "graph.json"),
-          GRAPHIFY_OFF: "",
-        },
-        timeout: 600_000,
-        maxBuffer: 16 * 1024 * 1024,
-      },
-    );
-    const j = JSON.parse(r.stdout);
-    for (const p of j.per) assert.ok(p.recall >= 0.8, `${p.symbol} recall ${p.recall}`);
-    assert.equal(j.label, "pass");
-  },
-);

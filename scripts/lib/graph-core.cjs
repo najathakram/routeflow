@@ -267,8 +267,9 @@ function canaryEligible(p) {
 }
 
 /**
- * JS/TS text with comments removed and string / template-literal TEXT blanked to spaces (template `${...}`
- * expressions stay code). Regex literals are not special-cased: good enough for a whole-word check.
+ * JS/TS text with comment and string / template-literal TEXT blanked to spaces, same length and same line
+ * breaks as the input, so an offset in the result is an offset in the source (template `${...}` expressions
+ * stay code). Regex literals are not special-cased: good enough for a whole-word check.
  */
 function stripCommentsAndStrings(src) {
   const s = String(src || "");
@@ -282,6 +283,7 @@ function stripCommentsAndStrings(src) {
     if (mode === "code") {
       if (c === "/" && (n === "/" || n === "*")) {
         mode = n === "/" ? "line" : "block";
+        out.push("  ");
         i += 2;
         continue;
       }
@@ -303,21 +305,22 @@ function stripCommentsAndStrings(src) {
     } else if (mode === "line" || mode === "block") {
       if (mode === "block" && c === "*" && n === "/") {
         mode = "code";
+        out.push("  ");
         i += 2;
         continue;
       }
-      if (c === "\n") {
-        out.push("\n");
-        if (mode === "line") mode = "code";
-      }
+      if (c === "\n" && mode === "line") mode = "code";
+      out.push(c === "\n" ? "\n" : " ");
       i++;
     } else if (c === "\\") {
-      i += 2; // escape inside a string or template
+      out.push(n === "\n" ? " \n" : n === undefined ? " " : "  "); // escape inside a string or template
+      i += 2;
     } else if (mode === "tpl") {
       if (c === "`") mode = "code";
       else if (c === "$" && n === "{") {
         tpl.push(0);
         mode = "code";
+        out.push(" ");
         i++;
       }
       out.push(c === "\n" ? "\n" : " ");
