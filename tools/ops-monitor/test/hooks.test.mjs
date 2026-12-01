@@ -1669,3 +1669,135 @@ test("builderRecordArgs: a verified push and gh pr create name the session; anyt
   assert.equal(builderRecordArgs({ kind: "push" }, { branch: "x", sha: "a".repeat(40) }, ""), null);
   assert.equal(builderRecordArgs({ kind: "pr", action: "create", number: null }, null, sess), null);
 });
+
+// ── R-709: pushes the reader showed going unrecorded ──
+const pushes = (cmd, shell = "bash") =>
+  postMod.detectOpsActions(cmd, {}, shell).filter((a) => a.kind === "push");
+
+test("R-709 #1: a PowerShell here-string or a comment with an apostrophe does not hide the push", () => {
+  for (const cmd of [
+    "$m = @'\nit's a \"note\"\n'@\ngit push origin feat/x",
+    '$m = @"\nit\'s $x\n"@\ngit push origin feat/x',
+    "# don't forget\ngit push origin feat/x",
+    "<# it's a\nblock #>\ngit push origin feat/x",
+    "git push origin feat/x # it's done",
+  ]) {
+    const p = pushes(cmd, "powershell");
+    assert.equal(p.length, 1, cmd);
+    assert.equal(p[0].refspec, "feat/x", cmd);
+  }
+});
+
+test("R-709 #3: a push after $( ... ), including the house heredoc commit form, is seen", () => {
+  const heredoc = [
+    "git commit -q -F - -m \"$(cat <<'EOF'",
+    "fix(x): it's (really) done",
+    "EOF",
+    ')" && git push origin feat/x',
+  ].join("\n");
+  for (const cmd of [
+    heredoc,
+    "echo $(date) && git push origin feat/x",
+    'X="$(git rev-parse HEAD)"; git push origin feat/x',
+  ]) {
+    const p = pushes(cmd);
+    assert.equal(p.length, 1, cmd);
+    assert.equal(p[0].refspec, "feat/x", cmd);
+  }
+});
+
+test("R-709 #4: cd, Set-Location and pushd move the push's directory like git -C", () => {
+  assert.equal(
+    pushes("cd C:/ClaudeCode/wt/x && git push origin feat/x")[0].dir,
+    "C:/ClaudeCode/wt/x",
+  );
+  assert.equal(pushes("cd /a && cd b && git -C c push origin feat/x")[0].dir, "/a/b/c");
+  assert.equal(pushes("pushd /a; git push origin feat/x")[0].dir, "/a");
+  assert.equal(
+    pushes("Set-Location C:\\ClaudeCode\\wt\\x; git push origin feat/x", "powershell")[0].dir,
+    "C:\\ClaudeCode\\wt\\x",
+  );
+  assert.equal(
+    pushes("Set-Location -Path 'C:/wt/y'; git push origin feat/x", "powershell")[0].dir,
+    "C:/wt/y",
+  );
+  // a cd whose target the hook cannot know: the push is not checked anywhere (never a false record)
+  assert.deepEqual(pushes('cd "$WT" && git push origin feat/x'), []);
+  assert.deepEqual(pushes("cd - && git push origin feat/x"), []);
+  assert.equal(pushes("git push origin feat/x")[0].dir, undefined);
+});
+
+const bgIn = (sid, repo, command) =>
+  JSON.stringify({
+    session_id: sid,
+    cwd: repo,
+    tool_name: "Bash",
+    tool_input: { command, run_in_background: true },
+    tool_response: {},
+  });
+
+test(
+  "R-709 #2: a background commit+push is recorded with the sha that lands, not HEAD at hook time",
+  rfOnly,
+  async () => {
+    const env = mkEnv();
+    const repo = tempRepo(RF_URL);
+    trackHead(repo); // the branch is already pushed: HEAD at hook time equals the tracking ref
+    const fast = { RF_AWAIT_PUSH_POLL_MS: "100", RF_AWAIT_PUSH_MAX_MS: "20000" };
+    const cmd = "git commit --allow-empty -m next && git push origin feat/hook-test";
+    assert.equal(run(POST, env, bgIn("sess-bgc", repo, cmd), fast).status, 0);
+    const file = actionsFile(env.home, "sess-bgc");
+    await new Promise((r) => setTimeout(r, 500));
+    assert.equal(existsSync(file), false, "the old tracking ref is not this push");
+    gitIn(repo, "commit", "-q", "--allow-empty", "-m", "next"); // the background commit
+    trackHead(repo); // and its push lands
+    assert.ok(await waitFor(() => existsSync(file) && readActions(file).length === 1, 15000));
+    assert.equal(readActions(file)[0].sha, gitIn(repo, "rev-parse", "HEAD"));
+  },
+);
+
+test(
+  "R-709 #2: a tracking ref that moves to a commit without the pushed sha records nothing",
+  rfOnly,
+  async () => {
+    const env = mkEnv();
+    const repo = tempRepo(RF_URL);
+    const fast = { RF_AWAIT_PUSH_POLL_MS: "50", RF_AWAIT_PUSH_MAX_MS: "1500" };
+    run(POST, env, bgIn("sess-bgu", repo, "git push origin feat/hook-test"), fast);
+    const other = gitIn(
+      repo,
+      "commit-tree",
+      "-m",
+      "unrelated",
+      gitIn(repo, "rev-parse", "HEAD^{tree}"),
+    );
+    gitIn(repo, "update-ref", "refs/remotes/origin/feat/hook-test", other);
+    await new Promise((r) => setTimeout(r, 2500));
+    assert.equal(existsSync(actionsFile(env.home, "sess-bgu")), false);
+  },
+);
+
+test(
+  "R-708 #1 on the waiter: a background push's recorder starts in the session's tree",
+  rfOnly,
+  async () => {
+    const env = mkEnv();
+    const repo = tempRepo(RF_URL);
+    const seen = join(env.root, "recorder.json");
+    const fakeRf = join(env.root, "fake-rf.mjs");
+    writeFileSync(
+      fakeRf,
+      "import { writeFileSync } from 'node:fs';\n" +
+        `writeFileSync(${JSON.stringify(seen)}, JSON.stringify({ cwd: process.cwd() }));\n`,
+    );
+    const extra = {
+      RF_AWAIT_PUSH_POLL_MS: "100",
+      RF_AWAIT_PUSH_MAX_MS: "20000",
+      RF_OPS_RF: fakeRf,
+    };
+    run(POST, env, bgIn("sess-bgl", repo, "git push origin feat/hook-test"), extra);
+    trackHead(repo);
+    assert.ok(await waitFor(() => existsSync(seen), 15000));
+    assert.equal(realpathSync(JSON.parse(readFileSync(seen, "utf8")).cwd), realpathSync(repo));
+  },
+);

@@ -78,7 +78,7 @@ function stripHeredocs(cmd) {
 
 /** Index just past the `)` closing the `$(` whose `(` is at i (parens counted; else the end). */
 function skipSubstitution(s, i) {
-  let depth = 0;
+  let depth = 1; // the `(` at i is already open; the loop starts after it
   for (let j = i + 1; j < s.length; j++) {
     if (s[j] === "(") depth++;
     else if (s[j] === ")" && --depth === 0) return j + 1;
@@ -342,6 +342,32 @@ export function fromPowerShell(cmd) {
   let q = null;
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
+    if (!q) {
+      // A here-string (@' or @" to end of line, closed by '@ or "@ at a line start) is one quoted
+      // value: its body, apostrophes and all, never reaches the lexer.
+      const here = /^@(['"])[ \t]*\r?\n/.exec(s.slice(i, i + 4));
+      if (here) {
+        const close = s.slice(i).search(new RegExp(`\\n${here[1]}@`));
+        out += "''";
+        if (close < 0) break;
+        i += close + 2; // onto the closing @; the loop steps past it
+        continue;
+      }
+      // Comments: <# ... #> blocks, and # to the end of the line where # starts a word.
+      if (c === "<" && s[i + 1] === "#") {
+        const end = s.indexOf("#>", i + 2);
+        if (end < 0) break;
+        out += " ";
+        i = end + 1;
+        continue;
+      }
+      if (c === "#" && (i === 0 || /\s/.test(s[i - 1]))) {
+        const nl = s.indexOf("\n", i);
+        if (nl < 0) break;
+        i = nl - 1;
+        continue;
+      }
+    }
     if (c === "`" && q !== "'") {
       const n = s[i + 1];
       if (n === "\r" && s[i + 2] === "\n") i++;
@@ -415,18 +441,52 @@ export function detectOpsActions(command, response = {}, shell = "bash") {
   const text = `${stdout}\n${String(response?.stderr ?? "")}`;
   const out = [];
   const cmd = shell === "powershell" ? fromPowerShell(command) : command;
+  let here = ""; // where earlier cd / Set-Location / pushd segments moved the command
+  let lost = false; // a move the hook cannot follow: later pushes are not checked anywhere
   for (const raw of splitCommand(cmd)) {
     const tokens = stripLeadWords(tokenize(raw), shell);
+    const to = cdTarget(tokens);
+    if (to !== undefined) {
+      if (to === null) lost = true;
+      else here = joinDir(here, to);
+      continue;
+    }
     const g = normalizeGit(tokens);
     if (g && g.rest[0] === "push") {
-      const a = pushAction(g.rest.slice(1), g.dir);
+      if (lost) continue; // checking it in the wrong tree could record a push that never happened
+      const a = pushAction(g.rest.slice(1), here ? joinDir(here, g.dir ?? "") : g.dir);
       if (a) out.push(a);
     } else if (tokens[0] === "gh" && tokens[1] === "pr") {
       const a = prAction(tokens.slice(1), stdout, text);
+      if (a && here && !lost) a.dir = here;
       if (a) out.push(a);
     }
   }
   return out;
+}
+
+const CD_WORDS = new Set(["cd", "chdir", "pushd", "set-location", "sl", "popd", "pop-location"]);
+
+/**
+ * Where a directory-changing segment goes: undefined when it is not one, null when the hook cannot
+ * know (cd -, popd, a $VAR or ~ path, a flag it does not read), else the path as written.
+ */
+function cdTarget(tokens) {
+  const w = tokens[0]?.toLowerCase();
+  if (!CD_WORDS.has(w)) return undefined;
+  if (w === "popd" || w === "pop-location") return null;
+  let dir = tokens[1];
+  if (/^-(?:path|literalpath)$/i.test(dir ?? "")) dir = tokens[2];
+  else if (dir?.startsWith("-")) return null;
+  if (!dir || /[$~%`]/.test(dir)) return null;
+  return dir;
+}
+
+/** `b` taken from `a` (either may be empty); an absolute `b` stands alone. */
+function joinDir(a, b) {
+  if (!b) return a;
+  if (!a || /^(?:[A-Za-z]:)?[\\/]/.test(b)) return b;
+  return `${a.replace(/[\\/]+$/, "")}/${b}`;
 }
 
 /** Pushed branch name from a refspec; null when it names the current branch (or nothing). */
@@ -706,10 +766,28 @@ function spawnBuilderRecord(args, env) {
 
 const lib = (name) => pathToFileURL(join(ROOT, "tools", "ops-monitor", "lib", name)).href;
 
+/** True when `ancestor` is `sha` or one of its ancestors (exit code, not output). */
+function contains(cwd, sha, ancestor) {
+  if (sha === ancestor) return true;
+  try {
+    execFileSync("git", ["merge-base", "--is-ancestor", ancestor, sha], {
+      cwd,
+      timeout: 10000,
+      windowsHide: true,
+      stdio: "ignore",
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * A background push (often a heavy-slot wrapper waiting for its slot) has not run when the hook
- * fires. This detached waiter records it only once the local tracking ref reaches the pushed sha,
- * the same proof a foreground push needs; a push that never lands records nothing.
+ * fires, and a background `commit && push` has not even made its commit. This detached waiter
+ * records it once the local tracking ref MOVES from where it stood at spawn (`job.before`) to a
+ * commit that contains HEAD at hook time (`job.sha`), and records the sha the ref then holds. A push
+ * that never lands, or a ref moved by something unrelated, records nothing.
  */
 async function runAwaitPush(raw) {
   if (process.env.RF_OPS_GATE === "off" || process.env.CI) return;
@@ -718,14 +796,20 @@ async function runAwaitPush(raw) {
   const end = Date.now() + (Number(process.env.RF_AWAIT_PUSH_MAX_MS) || 3 * 3_600_000);
   const ref = `refs/remotes/${job.remote}/${job.branch}`;
   while (Date.now() < end) {
-    if (git(job.cwd, ["rev-parse", "--verify", "-q", ref]) === job.sha) {
+    const now = git(job.cwd, ["rev-parse", "--verify", "-q", ref]);
+    if (
+      /^[0-9a-f]{40}$/.test(now) &&
+      now !== (job.before ?? "") &&
+      contains(job.cwd, now, job.sha)
+    ) {
       const { appendAction } = await import(lib("turn-actions.mjs"));
-      appendAction(job.file, { ts: Date.now(), kind: "push", branch: job.branch, sha: job.sha });
-      const args = ["event", "push", "--branch", job.branch, "--sha", job.sha];
-      spawnRecorder([...args, "--repo", "najathakram/routeflow", "--quiet"], {
-        ...process.env,
-        RF_ACTOR: job.actor,
-      });
+      appendAction(job.file, { ts: Date.now(), kind: "push", branch: job.branch, sha: now });
+      const args = ["event", "push", "--branch", job.branch, "--sha", now];
+      spawnRecorder(
+        [...args, "--repo", "najathakram/routeflow", "--quiet"],
+        { ...process.env, RF_ACTOR: job.actor },
+        job.cwd,
+      );
       return;
     }
     await new Promise((r) => setTimeout(r, poll));
@@ -825,7 +909,16 @@ async function main() {
     const ts = Date.now();
     if (a.kind === "push" && background) {
       const t = pushTarget(cwd, a.refspec);
-      if (t) spawnAwaitPush({ ...t, cwd, remote, file, actor: env.RF_ACTOR });
+      if (t) {
+        // The tracking ref as it stands now: the waiter records only a move away from it.
+        const before = git(cwd, [
+          "rev-parse",
+          "--verify",
+          "-q",
+          `refs/remotes/${remote}/${t.branch}`,
+        ]);
+        spawnAwaitPush({ ...t, before, cwd, remote, file, actor: env.RF_ACTOR });
+      }
     } else if (a.kind === "push") {
       const v = verifiedPush(cwd, remote, a.refspec);
       if (!v) continue;
