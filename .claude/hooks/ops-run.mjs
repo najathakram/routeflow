@@ -17,8 +17,7 @@
  * which ops-health turns RED on; the next good run removes it):
  *   - the heartbeat is older than HEARTBEAT_MAX_MS (a dead scheduler leaves a tree nobody refreshes);
  *   - the ops tree fails treeProblem(): uncommitted or untracked files, or a HEAD that is not on
- *     origin/master. Its code runs in every session on the machine, so it must be master as merged.
- *     The result is cached for CHECK_TTL_MS so a hook does not spawn git on every tool call.
+ *     origin/master (R-708). The result is cached for CHECK_TTL_MS so a hook does not spawn git on every tool call.
  *
  * FAIL OPEN: a path that is not .claude/hooks/ops-*.mjs runs nothing (exit 0); an ops-tree copy that
  * cannot be imported falls back to this tree's copy; if that fails too, exit 0.

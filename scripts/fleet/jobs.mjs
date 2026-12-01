@@ -149,8 +149,8 @@ export function writeHeartbeat({
   check = treeProblem,
 }) {
   const hb = { at: new Date(now()).toISOString(), ok: true, overall: "?", checkout, head };
-  // Every session on the machine runs its Ops hooks from this checkout (ops-run.mjs), so only a
-  // clean tree on origin/master is published; ops-run runs the same check on its side.
+  // Only a clean tree on origin/master is published as the ops tree (R-708); ops-run.mjs runs the
+  // same check on its side.
   const refused = checkout ? check(checkout) : null;
   if (refused) {
     hb.checkout = null;
