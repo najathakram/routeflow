@@ -114,6 +114,7 @@ import {
 import { TenantLogo } from "@/components/TenantLogo";
 import { ShipmentCard } from "@/components/ShipmentCard";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { useCreditLimitGuard } from "@/components/CreditLimitGuardDialog";
 import { useTenant } from "@/components/tenant-provider";
 import { isAccountAdmin } from "@/lib/auth";
 import { useAuth } from "@/lib/auth-context";
@@ -1480,6 +1481,7 @@ export default function InvoiceDetailPage() {
   const sendInvoice = useSendInvoice();
   const sendInvoiceEmail = useSendInvoiceEmail();
   const sendInvoiceReminder = useSendInvoiceReminder();
+  const credit = useCreditLimitGuard(invoice?.customer?.id); // C-2: a send refused for credit
   const voidInvoice = useVoidInvoice();
   const reopenInvoice = useReopenInvoice();
   const recordPayment = useRecordInvoicePayment();
@@ -1749,6 +1751,7 @@ export default function InvoiceDetailPage() {
           });
         },
         onError: (e: any) => {
+          if (credit.caught(e)) return;
           // R5: the API now refuses to claim "sent" when email isn't set up / the send
           // failed. On EMAIL_NOT_CONFIGURED, take the operator straight to Email settings.
           const code = e?.response?.data?.code;
@@ -1793,7 +1796,10 @@ export default function InvoiceDetailPage() {
           variant: "success",
         });
       },
-      onError: (e) => toast({ title: "Failed", description: e.message, variant: "error" }),
+      onError: (e) => {
+        if (credit.caught(e)) return setSendBlocked(null);
+        toast({ title: "Failed", description: e.message, variant: "error" });
+      },
     });
   };
 
@@ -3263,6 +3269,7 @@ export default function InvoiceDetailPage() {
         </p>
       </Modal>
 
+      {credit.dialog}
       <NoEmailModal
         reason={sendBlocked}
         onClose={() => setSendBlocked(null)}
