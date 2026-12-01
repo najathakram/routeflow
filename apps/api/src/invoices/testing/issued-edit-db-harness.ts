@@ -205,6 +205,8 @@ export function issuedEditDbHarness(
     await p.creditNote.deleteMany({ where: { tenantId } });
     await p.systemConfig.deleteMany({ where: { tenantId } });
     await p.buyerPaymentRequest.deleteMany({ where: { tenantId } });
+    await p.returnItem.deleteMany({ where: { tenantId } });
+    await p.return.deleteMany({ where: { tenantId } });
     await p.invoiceItem.deleteMany({ where: { OR: [{ tenantId }, { invoice: { tenantId } }] } });
     await p.invoice.deleteMany({ where: { tenantId } });
     await p.orderItem.deleteMany({ where: { tenantId } });

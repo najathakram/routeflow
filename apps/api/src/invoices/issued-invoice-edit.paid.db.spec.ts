@@ -174,12 +174,14 @@ describeDb(
 
     it("PAID 100.00, quantity 10 to 8: 409 INVOICE_TOTAL_BELOW_PAID with paid, newTotal and excess; nothing written", async () => {
       const s = await paidInvoice("below");
+      const auditBefore = await prisma.auditLog.count({ where: { tenantId: s.tenantId } });
       await refusedUntouched(
         s,
         { items: screen(s, { qty: 8 }) },
         { code: "INVOICE_TOTAL_BELOW_PAID", paid: 100, newTotal: 80, excess: 20 },
       );
       expect(await revisions(s)).toHaveLength(0);
+      expect(await prisma.auditLog.count({ where: { tenantId: s.tenantId } })).toBe(auditBefore); // 0 audit rows
       expect((await read(s))!.payments).toHaveLength(1);
     });
 
@@ -224,9 +226,14 @@ describeDb(
       const ledgerBefore = await prisma.regulatedSalesLedger.count({
         where: { tenantId: s.tenantId },
       });
-      // TREE: add the terms field under its update-DTO name (paymentTermsLabel at 06559bb8bf; confirm on the base)
       await save(s, { items: screen(s), discount: 0, shippingFee: 0, notes: "gate code 42" });
+      // Payment terms are not on the update DTO: they go through their own door, PATCH /invoices/:id/terms
+      await run(s.tenantId, () =>
+        invoicesService.updateTerms(s.inv.id, { paymentTermsLabel: "Net 30" }),
+      );
       const after = (await read(s))!;
+      expect(after.notes).toBe("gate code 42");
+      expect(after.paymentTermsLabel).toBe("Net 30");
       expect(after.status).toBe("PAID");
       expect(after.paidAt?.toISOString()).toBe(PAID_AT.toISOString());
       expect(commission.syncInvoiceCommissionSafe).not.toHaveBeenCalled();
@@ -314,6 +321,58 @@ describeDb(
         });
         // wrong value: 200
         await refusedUntouched(s, { items: screen(s, { productId: other.id }) }, refused("CREDIT"));
+      });
+      /** A return of `qty` against the invoice's first line (a return hangs off an order: a separate one here). */
+      const returnOf = async (s: S, qty: number, status: "PENDING" | "REJECTED") => {
+        const order = await prisma.order.create({
+          data: {
+            tenantId: s.tenantId,
+            customerId: s.customerId,
+            orderNumber: `ORD-IF2A-RET-${RUN_SUFFIX}-${s.inv.id.slice(0, 8)}-${status}`,
+            status: "DELIVERED",
+            subtotal: 0,
+            total: 0,
+          },
+        });
+        const ret = await prisma.return.create({
+          data: {
+            tenantId: s.tenantId,
+            orderId: order.id,
+            customerId: s.customerId,
+            reason: "DAMAGED",
+            status,
+          },
+        });
+        await prisma.returnItem.create({
+          data: {
+            tenantId: s.tenantId,
+            returnId: ret.id,
+            productId: s.rows[0].productId!,
+            qty,
+            sourceInvoiceItemId: s.rows[0].id,
+          },
+        });
+      };
+      it("a live return of 2 against the line, no credit note: quantity to 1 is 409 CREDIT (the quantity rule alone)", async () => {
+        // paid 5.00: a cut to 10.00 stays above what is paid; no money is credited, so only the quantity rule refuses
+        const s = await paidInvoice("return-live", { status: "PARTIAL", paid: 5 });
+        await returnOf(s, 2, "PENDING");
+        // wrong value: 200, the line cut below what came back
+        await refusedUntouched(s, { items: screen(s, { qty: 1 }) }, refused("CREDIT"));
+        await save(s, { items: screen(s, { qty: 2 }) }); // at the returned quantity: allowed
+        expect(Number((await read(s))!.items[0].qty)).toBe(2);
+      });
+      it("a REJECTED return does not count: quantity to 1 is 200", async () => {
+        const s = await paidInvoice("return-rejected", { status: "PARTIAL", paid: 5 });
+        await returnOf(s, 2, "REJECTED");
+        await save(s, { items: screen(s, { qty: 1 }) });
+        expect(Number((await read(s))!.items[0].qty)).toBe(1);
+      });
+      it("a credit note whose item cites no line (invoiceItemId null) refuses a money edit", async () => {
+        const s = await paidInvoice("credit-null-item", { status: "PARTIAL", paid: 50 });
+        await creditNote(s, 5, [{ invoiceItemId: null, amount: 5 }]);
+        // wrong value: 200, an uncited credit judged as no credit
+        await refusedUntouched(s, { items: screen(s, { qty: 12 }) }, refused("CREDIT"));
       });
       it("a live credit note that cites no line refuses a money edit; a figure-free save passes", async () => {
         const s = await paidInvoice("credit-uncited", { status: "PARTIAL", paid: 50 });

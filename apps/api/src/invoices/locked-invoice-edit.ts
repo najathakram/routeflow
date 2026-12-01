@@ -436,8 +436,9 @@ export async function assertEditableUnderLock(
 }
 
 /**
- * IF-2a: per STORED line, what the save writes: a kept line's quantity and its planner subtotal (rounded), and whether
- * its product changed; a line the payload dropped is `{ qty: 0, subtotal: 0 }`.
+ * IF-2a: per STORED line the save CHANGES, what it writes: a kept line's quantity and its planner subtotal (rounded), and
+ * whether its product changed; a line the payload dropped is `{ qty: 0, subtotal: 0 }`. A line the planner marks
+ * untouched is left out, so credit already on it never refuses an edit of another line.
  */
 export function lineChangesOf(
   storedRows: ReadonlyArray<{ id: string; productId?: string | null }>,
@@ -449,6 +450,10 @@ export function lineChangesOf(
   for (const l of lines) {
     const row = l.rowId ? byId.get(l.rowId) : undefined;
     if (!row) continue;
+    if (l.untouched) {
+      delete out[row.id];
+      continue;
+    }
     out[row.id] = {
       qty: Number(l.data.qty ?? 0),
       subtotal: roundMoney(Number(l.data.subtotal ?? 0)),

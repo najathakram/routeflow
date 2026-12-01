@@ -15,6 +15,7 @@ import { sendFieldsFor } from "./invoice-send-state";
 import { issuedRecomputeOf } from "./stored-tax-state";
 import { configReaderOf } from "./invoice-line-grouping";
 import { roundMoney } from "@routeflow/pricing";
+import { creditDriftTol, piecesPerQtyOf } from "../credit-notes/line-credit-headroom";
 
 /**
  * SA-1508 (A1-6 / A2-6): who may edit an invoice, and what its Edit button does. ONE decision, read by the invoice
@@ -99,8 +100,11 @@ export interface InvoiceEditInputs {
   totalNotFromLines?: boolean;
   /** IF-2a: the tenant switch `invoices.correctIssued` (absent = off). */
   correctIssued?: boolean;
-  /** IF-2a: per invoice line, the quantity credited plus returned and the money credited by live credit notes. */
-  creditByLine?: Record<string, { qty: number; amount: number }>;
+  /**
+   * IF-2a: per invoice line, the quantity credited plus returned (in the line's own unit, 3 places), the money credited by
+   * live credit notes, and how many credit items make up that money (for the headroom's drift allowance).
+   */
+  creditByLine?: Record<string, { qty: number; amount: number; items?: number }>;
   /** IF-2a: a live credit note with an item that cites no line, or with no items (refuses any money edit, on). */
   uncitedCredit?: boolean;
 }
@@ -179,6 +183,9 @@ const PAID_STATUSES: readonly string[] = [InvoiceStatus.PARTIAL, InvoiceStatus.P
  * (treated as a removal). A credit note citing no line refuses every money edit (Lens Q1). Other lines, and
  * increases, pass. The detail read (no `lineChanges`) judges only the uncited case.
  */
+const QTY_EPS = 0.001;
+const round3 = (n: number): number => Math.round(n * 1000) / 1000;
+
 function creditRefuses(i: InvoiceEditInputs, change?: InvoiceEditChange): boolean {
   if (i.uncitedCredit) return true;
   const changes = change?.lineChanges ?? {};
@@ -186,8 +193,13 @@ function creditRefuses(i: InvoiceEditInputs, change?: InvoiceEditChange): boolea
     const next = changes[lineId];
     if (!next) continue;
     if (next.productChanged) return true;
-    if (next.qty < credited.qty) return true;
-    if (roundMoney(next.subtotal) < roundMoney(credited.amount)) return true;
+    if (next.qty < credited.qty - QTY_EPS) return true;
+    // The credit-note headroom lets a line's credits exceed its subtotal by its drift allowance (SA-1054 A-3): same here.
+    if (
+      roundMoney(credited.amount) >
+      roundMoney(next.subtotal) + creditDriftTol(credited.items ?? 0)
+    )
+      return true;
   }
   return false;
 }
@@ -292,8 +304,9 @@ export async function loadInvoiceEditInputs(
 
 /**
  * IF-2a: what live credit notes and returns already took from each line. `qty` is the credited quantity plus the
- * returned quantity (a return not REJECTED or CANCELLED); `amount` is the money credited. A live credit note with an
- * item that cites no line of this invoice, or with no items at all, is `uncitedCredit`.
+ * returned quantity (a return not REJECTED or CANCELLED); `amount` is the money credited. A return counts in pieces, so
+ * it is put in the line's own unit with the headroom's `piecesPerQtyOf`; sums are kept to 3 places. A live credit note
+ * with an item that cites no line of this invoice, or with no items at all, is `uncitedCredit`.
  */
 export async function creditByLineOf(
   db: any,
@@ -315,9 +328,30 @@ export async function creditByLineOf(
         select: { sourceInvoiceItemId: true, qty: true },
       })
     : [];
+  const lines: Array<{
+    id: string;
+    qty: unknown;
+    boxes: number | null;
+    pieces: number | null;
+    unitsPerBox: number | null;
+    product: { unitsPerBox: number | null } | null;
+  }> = returns.length
+    ? await db.invoiceItem.findMany({
+        where: { id: { in: lineIds } },
+        select: {
+          id: true,
+          qty: true,
+          boxes: true,
+          pieces: true,
+          unitsPerBox: true,
+          product: { select: { unitsPerBox: true } },
+        },
+      })
+    : [];
+  const perQty = new Map(lines.map((l) => [l.id, piecesPerQtyOf(l)]));
   const onInvoice = new Set(lineIds);
-  const creditByLine: Record<string, { qty: number; amount: number }> = {};
-  const at = (id: string) => (creditByLine[id] ??= { qty: 0, amount: 0 });
+  const creditByLine: Record<string, { qty: number; amount: number; items: number }> = {};
+  const at = (id: string) => (creditByLine[id] ??= { qty: 0, amount: 0, items: 0 });
   let uncitedCredit = false;
   for (const note of notes) {
     if (note.items.length === 0) uncitedCredit = true;
@@ -327,12 +361,16 @@ export async function creditByLineOf(
         continue;
       }
       const line = at(item.invoiceItemId);
-      line.qty += Number(item.qty);
+      line.qty = round3(line.qty + Number(item.qty));
       line.amount = roundMoney(line.amount + Number(item.amount));
+      line.items += 1;
     }
   }
-  for (const r of returns)
-    if (r.sourceInvoiceItemId) at(r.sourceInvoiceItemId).qty += Number(r.qty);
+  for (const r of returns) {
+    if (!r.sourceInvoiceItemId) continue;
+    const line = at(r.sourceInvoiceItemId);
+    line.qty = round3(line.qty + Number(r.qty) / (perQty.get(r.sourceInvoiceItemId) ?? 1));
+  }
   return { creditByLine, uncitedCredit };
 }
 

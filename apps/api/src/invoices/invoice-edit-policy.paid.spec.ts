@@ -1,5 +1,6 @@
 import { InvoiceStatus } from "@prisma/client";
-import { invoiceEditDecision, type InvoiceEditInputs } from "./invoice-edit-policy";
+import { creditByLineOf, invoiceEditDecision, type InvoiceEditInputs } from "./invoice-edit-policy";
+import { lineChangesOf } from "./locked-invoice-edit";
 
 // the send state is its own module's concern; here it is a stub (as in invoice-edit-policy.spec.ts)
 jest.mock("./invoice-send-state", () => ({
@@ -105,6 +106,14 @@ describe("IF-2a: switch on, credit is judged per cited line, by quantity, money 
       reasonOf(credited, money({ l1: { qty: 1, subtotal: 10 }, l2: { qty: 5, subtotal: 50 } })),
     ).toBe("CREDIT");
   });
+  it("the quantity rule alone: credited {2, 5.00}, the line to 1 at 10.00 (subtotal still above the credit): CREDIT", () => {
+    const qtyOnly = base({
+      status: InvoiceStatus.PARTIAL,
+      creditByLine: { l1: { qty: 2, amount: 5 } },
+    });
+    // wrong value: EDIT (the amount rule passes: 10.00 >= 5.00; only the quantity rule refuses)
+    expect(reasonOf(qtyOnly, money({ l1: { qty: 1, subtotal: 10 } }))).toBe("CREDIT");
+  });
   it("a cited line removed outright counts as 0: CREDIT", () => {
     expect(reasonOf(credited, money({ l1: { qty: 0, subtotal: 0 } }))).toBe("CREDIT");
   });
@@ -182,5 +191,63 @@ describe("IF-2a: switch off (guard), the decider answers as today", () => {
       correctIssued?: boolean;
     };
     expect(reasonOf(absent as InvoiceEditInputs, money())).toBe("PAID");
+  });
+});
+
+describe("IF-2a: credited quantities and money are compared the way the credit headroom counts them", () => {
+  it("a credited quantity summed with float drift (0.1 + 0.2) does not refuse a line kept at 0.3", () => {
+    const drift = base({ creditByLine: { l1: { qty: 0.1 + 0.2, amount: 3, items: 2 } } });
+    // wrong value: CREDIT (0.3 < 0.30000000000000004)
+    expect(decide(drift, money({ l1: { qty: 0.3, subtotal: 3 } }))).toEqual(EDIT);
+  });
+  it("credits a cent over the line (the headroom's drift allowance) do not refuse; ten cents over do", () => {
+    const over = (amount: number) => base({ creditByLine: { l1: { qty: 0, amount, items: 3 } } });
+    expect(decide(over(10.01), money({ l1: { qty: 10, subtotal: 10 } }))).toEqual(EDIT);
+    expect(reasonOf(over(10.1), money({ l1: { qty: 10, subtotal: 10 } }))).toBe("CREDIT");
+  });
+  it("creditByLineOf: a return in pieces counts in the line's own unit; credited quantities keep 3 places", async () => {
+    const db = {
+      creditNote: {
+        findMany: jest
+          .fn()
+          .mockResolvedValue([
+            { items: [{ invoiceItemId: "l2", qty: 0.1, amount: 1 }] },
+            { items: [{ invoiceItemId: "l2", qty: 0.2, amount: 2 }] },
+          ]),
+      },
+      returnItem: {
+        findMany: jest.fn().mockResolvedValue([{ sourceInvoiceItemId: "l1", qty: 12 }]),
+      },
+      invoiceItem: {
+        findMany: jest.fn().mockResolvedValue([
+          // a selling-unit line: qty is boxes of 12
+          { id: "l1", qty: 10, boxes: null, pieces: null, unitsPerBox: 12, product: null },
+          { id: "l2", qty: 1, boxes: null, pieces: null, unitsPerBox: null, product: null },
+        ]),
+      },
+    };
+    const out = await creditByLineOf(db, "inv-1", ["l1", "l2"]);
+    // wrong values: l1 qty 12 (pieces read as boxes), l2 qty 0.30000000000000004
+    expect(out.creditByLine).toEqual({
+      l1: { qty: 1, amount: 0, items: 0 },
+      l2: { qty: 0.3, amount: 3, items: 2 },
+    });
+    expect(out.uncitedCredit).toBe(false);
+  });
+  it("lineChangesOf: an untouched line is left out (its credit is not judged); a dropped line is { 0, 0 }", () => {
+    const stored = [
+      { id: "l1", productId: "p1" },
+      { id: "l2", productId: "p2" },
+      { id: "l3", productId: "p3" },
+    ];
+    const lines = [
+      { rowId: "l1", untouched: true, data: { qty: 10, subtotal: 100, productId: "p1" } },
+      { rowId: "l2", untouched: false, data: { qty: 4, subtotal: 40.004, productId: "p9" } },
+    ];
+    // wrong value: l1 judged as { qty: 10, subtotal: 100 }, so drift on it would refuse an edit of l2
+    expect(lineChangesOf(stored, lines)).toEqual({
+      l2: { qty: 4, subtotal: 40, productChanged: true },
+      l3: { qty: 0, subtotal: 0 },
+    });
   });
 });

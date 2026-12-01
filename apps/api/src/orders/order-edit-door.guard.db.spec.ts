@@ -28,6 +28,7 @@ jest.mock("../notifications/notifications.service", () => ({
 }));
 
 import { Logger } from "@nestjs/common";
+import { UserRole } from "@prisma/client";
 import { describeDb } from "../common/testing/db-spec";
 import { EncryptionService } from "../common/encryption.service";
 import { SystemConfigService } from "../system-config/system-config.service";
@@ -92,7 +93,7 @@ describeDb("IF-2a guard: the order door on a PAID order-linked invoice - real Po
   async function paidSale(label: string, opts: { shortDrop?: number } = {}) {
     const tenantId = await h.newTenant(label);
     const tag = `${h.runSuffix}-${label}`;
-    const mk = (role: string) =>
+    const mk = (role: UserRole) =>
       prisma.user.create({
         data: {
           email: `${role}-${tag}@example.invalid`,
@@ -101,8 +102,8 @@ describeDb("IF-2a guard: the order door on a PAID order-linked invoice - real Po
           tenantId,
         },
       });
-    const operatorUser = await mk("OPERATOR");
-    const customerUser = await mk("CUSTOMER");
+    const operatorUser = await mk(UserRole.OPERATOR);
+    const customerUser = await mk(UserRole.CUSTOMER);
     const customer = await prisma.customer.create({
       data: {
         userId: customerUser.id,
