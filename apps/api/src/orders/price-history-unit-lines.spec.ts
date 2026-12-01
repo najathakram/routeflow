@@ -69,7 +69,15 @@ function fakeFindMany(rows: Row[]) {
 
 const history = (rows: Row[], customerId = "c1") =>
   OrdersService.prototype.getCustomerPriceHistory.call(
-    { prisma: { forTenant: () => ({ orderItem: { findMany: fakeFindMany(rows) } }) } } as any,
+    {
+      prisma: {
+        forTenant: () => ({
+          orderItem: { findMany: fakeFindMany(rows) },
+          // n3: plain-invoice lines are read too; none here (price-history-invoice-lines.spec.ts covers them)
+          invoiceItem: { findMany: async () => [] },
+        }),
+      },
+    } as any,
     customerId,
   );
 
