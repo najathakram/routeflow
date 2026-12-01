@@ -19,7 +19,7 @@ const GATE_LANDS_LATER: Readonly<Record<string, string>> = {
   BAD_DEBT:
     "SA-1050: PR-0 ships the group, denied by default, with no reader; PR-3's write-off and reinstate handlers gate on it",
   PAYMENT_SPLIT:
-    "W-1469 H-4a: ships the group, on for everyone and not editable, with no reader; the hand-splitting handler gates on it (A3)",
+    "W-1469 H-4a: ships the group dark (denied to every operator: grant-required, no grant record) and not editable, with no reader; the hand-splitting handler gates on it (A3)",
   COUNTER:
     "W-1496 T3a: ships the group, on for everyone, with no reader; T3b moves USE_POS_MODE (and the till routes) onto it",
 };
