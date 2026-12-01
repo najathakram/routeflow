@@ -64,6 +64,17 @@ describe("W-1503 A1 planAllocation: the order", () => {
     expect(amounts(p.rows)).toEqual({ a: 100, b: 50 });
   });
 
+  it("R-568: on one issue date, INV-999 created 09:00 pays before INV-1000 created 10:00 [a flipped or missing createdAt tiebreak pays INV-1000 first on the number]", () => {
+    const later = t("k", "INV-1000", "2026-11-04T00:00:00Z", "2026-11-04T10:00:00.000Z", 50);
+    const earlier = t("j", "INV-999", "2026-11-04T00:00:00Z", "2026-11-04T09:00:00.000Z", 50);
+    expect(sortForAllocation([later, earlier]).map((x) => x.number)).toEqual([
+      "INV-999",
+      "INV-1000",
+    ]);
+    const p = ok(planAllocation({ total: 50, targets: [later, earlier], fillRest: true }));
+    expect(amounts(p.rows)).toEqual({ j: 50 });
+  });
+
   it("numbers compare by code unit, not locale: INV-8 before inv-7 [localeCompare puts inv-7 first]", () => {
     const lower = t("l", "inv-7", "2026-11-01T00:00:00Z", "2026-11-01T00:00:00Z", 100);
     const upper = t("u", "INV-8", "2026-11-01T00:00:00Z", "2026-11-01T00:00:00Z", 100);
@@ -313,6 +324,24 @@ describe("W-1503 A1 planAllocation: cap, excess, cents", () => {
     expect(p.allocated).toBe(300);
     expect(p.excess).toBe(200);
     expect(p.truncated).toBe(false);
+  });
+
+  it("R-568: 0.1 + 0.2 places 0.30 through roundMoney and does not throw [unrounded: 0.30000000000000004 fails the whole-cents check]", () => {
+    const total = 0.1 + 0.2;
+    const one = [t("a", "1", "2026-11-01", "2026-11-01", 1)];
+    const filled = ok(planAllocation({ total, targets: one, fillRest: true }));
+    expect(filled.rows).toEqual([{ id: "a", amount: 0.3 }]);
+    expect(filled.allocated).toBe(0.3);
+    const pinned = ok(
+      planAllocation({
+        total: 1,
+        targets: one,
+        pinned: [{ id: "a", amount: total }],
+        fillRest: false,
+      }),
+    );
+    expect(pinned.rows).toEqual([{ id: "a", amount: 0.3 }]);
+    expect(pinned.excess).toBe(0.7);
   });
 
   it("cents at the roundMoney boundary: whole cents everywhere, allocated + excess = roundMoney(total)", () => {

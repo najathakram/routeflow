@@ -8,7 +8,8 @@
  *   - a declaration named `waterfallAllocations`, `waterfallBillAllocations`, `oldestInvoicesFirst` or
  *     `allocateOldestFirst` (a function, or a const holding a function);
  *   - any `.sort(` or `.toSorted(` whose comparator reads `issueDate` or `billDate` AND compares with
- *     `localeCompare` or by subtracting epochs (`.getTime()`, `Date.parse`). The comparator may be inline or
+ *     `localeCompare`, by subtracting epochs (`.getTime()`, `Date.parse`, a unary plus, `Number(...)`,
+ *     `.valueOf()`), or with a relational ternary (R-568). The comparator may be inline or
  *     named and declared in the same file (`function byDate`, `const byDate = ...`). Found on the TypeScript AST,
  *     because the customer modal's sort spans several lines and a line regex counts it as 0.
  *
@@ -93,12 +94,22 @@ const isMethodCall = (n: ts.Node, names: ReadonlySet<string>): n is ts.CallExpre
   ts.isPropertyAccessExpression(n.expression) &&
   names.has(n.expression.name.text);
 
-/** True when `node` holds a call to `.getTime()` or `Date.parse(...)`. */
+/**
+ * True when `node` turns a date into epoch milliseconds: `.getTime()`, `Date.parse(...)`, and (R-568) the
+ * repo's other idioms: a unary plus (`+new Date(a.issueDate)`), `Number(...)` and `.valueOf()`.
+ */
 function readsEpoch(node: ts.Node): boolean {
   let found = false;
   const visit = (n: ts.Node) => {
     if (found) return;
-    if (isMethodCall(n, new Set(["getTime"]))) found = true;
+    if (isMethodCall(n, new Set(["getTime", "valueOf"]))) found = true;
+    else if (ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.PlusToken) found = true;
+    else if (
+      ts.isCallExpression(n) &&
+      ts.isIdentifier(n.expression) &&
+      n.expression.text === "Number"
+    )
+      found = true;
     else if (
       ts.isCallExpression(n) &&
       ts.isPropertyAccessExpression(n.expression) &&
@@ -113,9 +124,18 @@ function readsEpoch(node: ts.Node): boolean {
   return found;
 }
 
+const RELATIONAL = new Set<ts.SyntaxKind>([
+  ts.SyntaxKind.LessThanToken,
+  ts.SyntaxKind.GreaterThanToken,
+  ts.SyntaxKind.LessThanEqualsToken,
+  ts.SyntaxKind.GreaterThanEqualsToken,
+]);
+
 /**
  * A comparator orders by a document date when its body reads `issueDate` or `billDate` AND compares with
- * `localeCompare` or by subtracting epochs (`a.getTime() - b.getTime()`, `Date.parse(a) - Date.parse(b)`).
+ * `localeCompare`, by subtracting epochs (`a.getTime() - b.getTime()`, `Date.parse(a) - Date.parse(b)`,
+ * `+new Date(a) - +new Date(b)`, `Number(a) - Number(b)`, `a.valueOf() - b.valueOf()`), or with a relational
+ * ternary.
  */
 function isDateComparator(fn: ts.Node): boolean {
   let date = false;
@@ -123,6 +143,13 @@ function isDateComparator(fn: ts.Node): boolean {
   const visit = (n: ts.Node) => {
     if (ts.isIdentifier(n) && (n.text === "issueDate" || n.text === "billDate")) date = true;
     if (isMethodCall(n, new Set(["localeCompare"]))) compares = true;
+    // R-568: a relational ternary (`a.issueDate < b.issueDate ? -1 : 1`) compares too.
+    if (
+      ts.isConditionalExpression(n) &&
+      ts.isBinaryExpression(n.condition) &&
+      RELATIONAL.has(n.condition.operatorToken.kind)
+    )
+      compares = true;
     if (
       ts.isBinaryExpression(n) &&
       n.operatorToken.kind === ts.SyntaxKind.MinusToken &&
@@ -250,6 +277,29 @@ describe("W-1503 A1 pin: no local payment allocators", () => {
     [
       "Date.parse subtraction",
       ["rows.toSorted((a, b) => Date.parse(a.issueDate) - Date.parse(b.issueDate));"],
+      1,
+    ],
+    // R-568: the repo's own date-sort idioms. Each counted 0 before.
+    [
+      "a unary-plus epoch subtraction",
+      ["rows.sort((a, b) => +new Date(a.issueDate) - +new Date(b.issueDate));"],
+      1,
+    ],
+    [
+      "a Number(...) epoch subtraction",
+      ["rows.sort((a, b) => Number(new Date(a.issueDate)) - Number(new Date(b.issueDate)));"],
+      1,
+    ],
+    [
+      "a .valueOf() epoch subtraction",
+      ["bills.toSorted((a, b) => a.billDate.valueOf() - b.billDate.valueOf());"],
+      1,
+    ],
+    [
+      "a relational ternary",
+      [
+        "rows.sort((a, b) => (a.issueDate < b.issueDate ? -1 : a.issueDate > b.issueDate ? 1 : 0));",
+      ],
       1,
     ],
     [
