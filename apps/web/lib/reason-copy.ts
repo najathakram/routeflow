@@ -1,4 +1,5 @@
 import { API_ERROR_CODES } from "@routeflow/types";
+import { SCAN_UNREADABLE_COPY } from "@routeflow/types/scan-refusal-copy";
 import { aiResetDay } from "./ai-paused";
 import { RUN_SEND_FAILED_PREFIX, RUN_UNFINALIZED_PREFIX } from "./api/invoices";
 import type { ReturnReason } from "./api/returns";
@@ -213,7 +214,8 @@ export function describeSaveError(err: unknown): string {
 
 // ─── Scan modal ──────────────────────────────────────────────────────────────
 
-export const SCAN_FAILED_COPY = "We couldn't read this page. Try a clearer photo.";
+// W-1568: one sentence for web and mobile (@routeflow/types/scan-refusal-copy).
+export const SCAN_FAILED_COPY = SCAN_UNREADABLE_COPY;
 export const RECORDS_FAILED_COPY = "We couldn't create the records. Please try again.";
 
 /** A scan the server refused because this business used its monthly AI allowance (403 AI_MONTHLY_CAP_REACHED). */

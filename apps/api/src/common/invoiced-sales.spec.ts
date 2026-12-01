@@ -14,6 +14,7 @@ import {
   fetchCostIndex,
   fetchInvoicedSaleLines,
   fetchProductCostFacts,
+  knownPieceCostAt,
   netOf,
   resolveUnitCost,
   roundQty,
@@ -684,5 +685,36 @@ describe("small helpers", () => {
     expect(roundQty(1.23456)).toBe(1.235);
     expect(roundQty(Number.NaN)).toBe(0);
     expect(roundQty(Number.POSITIVE_INFINITY)).toBe(0);
+  });
+});
+
+describe("knownPieceCostAt (W-1498 T3: no current-average fallback)", () => {
+  const at = new Date("2026-06-05");
+  const snap = (cost: number) =>
+    buildCostIndex([
+      { productId: "p1", effectiveAt: new Date("2026-06-01"), avgCostAfter: D(cost) },
+    ]);
+  const none = buildCostIndex([]);
+
+  it("a snapshot at or before the day wins", () => {
+    expect(knownPieceCostAt(snap(1.2), "p1", at, undefined)).toBe(1.2);
+  });
+
+  it("no snapshot + STANDARD costing -> the standard cost", () => {
+    const facts = { costingMethod: "STANDARD", standardCost: D(0.9), averageCost: D(3) } as any;
+    expect(knownPieceCostAt(none, "p1", at, facts)).toBe(0.9);
+  });
+
+  it("no snapshot + AVERAGE costing -> unknown (today's average is not the cost at the sale day)", () => {
+    const facts = { costingMethod: "AVERAGE", standardCost: null, averageCost: D(3) } as any;
+    expect(knownPieceCostAt(none, "p1", at, facts)).toBeNull();
+  });
+
+  it("a zero snapshot is unknown, not free", () => {
+    expect(knownPieceCostAt(snap(0), "p1", at, undefined)).toBeNull();
+  });
+
+  it("no snapshot and no facts -> unknown", () => {
+    expect(knownPieceCostAt(none, "p1", at, undefined)).toBeNull();
   });
 });

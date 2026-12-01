@@ -14,6 +14,7 @@ import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { changedFilesSince, currentBranch } from "./lib/verify-scope.mjs";
+import { SEAT_HELD_ENV, enterVerifySeat } from "./lib/verify-seats.mjs";
 import {
   classifyChange,
   keepGoingFor,
@@ -142,6 +143,20 @@ export function chainProblem(steps, required = REQUIRED_IDS) {
 const fsForImports = {
   read: (rel) => readFileSync(join(ROOT, rel), "utf8"),
   exists: (rel) => existsSync(join(ROOT, rel)),
+  isFile: (rel) => {
+    try {
+      return lstatSync(join(ROOT, rel)).isFile();
+    } catch {
+      return false;
+    }
+  },
+  isDir: (rel) => {
+    try {
+      return lstatSync(join(ROOT, rel)).isDirectory();
+    } catch {
+      return false;
+    }
+  },
 };
 
 function main() {
@@ -173,6 +188,23 @@ function main() {
     if (refusal) {
       console.error(refusal);
       process.exit(1);
+    }
+  }
+  if (!list) {
+    // The verify cap: a 4th concurrent `npm run verify` on this machine waits, then is refused (exit 75). The seat
+    // belongs to the npm script shell (our parent), so it covers every later step of this verify.
+    const seat = enterVerifySeat({
+      holder: { pid: process.ppid, branch: currentBranch(ROOT), cwd: ROOT },
+    });
+    if (!seat.ok) {
+      console.error(seat.reason);
+      process.exit(seat.code);
+    }
+    if (!seat.skipped) {
+      console.log(
+        `verify-chain: verify seat ${seat.index + 1} of ${seat.cap} (${seat.capSource})${seat.reentrant ? ", already held by this verify" : ""}`,
+      );
+      process.env[SEAT_HELD_ENV] = seat.marker; // "<seat>:<pid>:<token>": counts only while that seat is held
     }
   }
   const selection = selectSteps(steps, { files, env: process.env });

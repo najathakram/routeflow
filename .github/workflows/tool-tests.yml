@@ -23,6 +23,9 @@ on:
       - ".github/workflows/**"
       - ".claude/settings.json"
       - ".claude/hooks/**"
+      # Any test file, at any depth (W-1547 N1): a PR that adds a *.test.mjs with no CI home runs this job,
+      # so scripts/ci/workflows.test.mjs fails that PR itself instead of the next PR that happens to trigger.
+      - "**.test.mjs"
       # Files these tests read outside the folders above, directly or through a module they import
       # (scripts/ci/path-filters.test.mjs follows imports transitively and fails when one is missing):
       # gitleaks-config, static-claims, launch-once -> heavy-slot -> janitor, and the merge desk's
@@ -42,6 +45,8 @@ on:
       - "scripts/lib/pr-size.mjs"
       - "scripts/lib/check-git-hooks.mjs"
       - "scripts/lib/scrubbed-git-env.cjs"
+      # scripts/ci/workflows.test.mjs (W-1547 guard) reads the verify chain to see which tests CI runs.
+      - "scripts/verify-chain.txt"
   # Every master push, unfiltered (ci.yml rule 3, 2026-11-30): this job's tests read files outside
   # its own paths, so a merge another check owned can still turn it red (#4625). master-green reads it.
   push:

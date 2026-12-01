@@ -10,6 +10,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { enterApiTypecheckGate } from "../../../scripts/lib/api-typecheck-gate.mjs";
 import { spawnAsync, withHeavySlot } from "../../../scripts/lib/heavy-slot.mjs";
 import {
   HEAP_MB,
@@ -47,6 +48,14 @@ if (needsHeavySlot(process.env)) {
   process.exit(code);
 }
 
+// One API type check per machine and a free-RAM floor, inside a heavy slot or not (a verify holding a slot skips the
+// slot above, so two verifies ran two ~12 GB workers at once on 2026-11-30). Waits; past its max wait it fails, never skips.
+const gate = await enterApiTypecheckGate();
+if (!gate.ok) {
+  console.error(gate.reason);
+  process.exit(gate.code);
+}
+
 const heapFlag = `--max-old-space-size=${HEAP_MB}`;
 const nodeOptions = [process.env.NODE_OPTIONS ?? "", heapFlag].join(" ").trim();
 const res = spawnSync(process.execPath, [heapFlag, WORKER, CONFIG], {
@@ -55,6 +64,7 @@ const res = spawnSync(process.execPath, [heapFlag, WORKER, CONFIG], {
   maxBuffer: 512 * 1024 * 1024,
   env: { ...process.env, NODE_OPTIONS: nodeOptions },
 });
+gate.release();
 
 const oom = classifyWorkerExit(res);
 if (oom) {

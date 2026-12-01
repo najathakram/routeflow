@@ -103,7 +103,10 @@ describe("InvoicesService — B1385 a draft payment is not credit", () => {
     service = module.get(InvoicesService);
   });
 
-  const write = (over: Record<string, unknown>, opts: any = { source: "STAFF_ALLOCATION" }) =>
+  const write = (
+    over: Record<string, unknown>,
+    opts: any = { source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
+  ) =>
     service.recordStandalonePayment(
       { customerId: "cust-1", totalAmount: 500, method: "CASH", allocations: [], ...over } as any,
       opts,
@@ -184,7 +187,7 @@ describe("InvoicesService — B1385 a draft payment is not credit", () => {
   });
 
   describe("the STRIPE_SETTLE exemption is exactly one clause wide (SA note on #4512)", () => {
-    const settle = { source: "STRIPE_SETTLE" } as any;
+    const settle = { source: "STRIPE_SETTLE", allocationCheck: "SEEN_MATCHES" } as any;
     const invoiceIs = (status: InvoiceStatus) =>
       prisma.invoice.findFirst.mockResolvedValue({
         id: "inv-1",

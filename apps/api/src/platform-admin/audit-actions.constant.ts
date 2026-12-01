@@ -56,6 +56,8 @@ export const AdminAuditAction = {
   ADDON_CHECKOUT_ITEM_UNUSABLE: "ADDON_CHECKOUT_ITEM_UNUSABLE",
   /** A PAID checkout was refused because no Stripe customer / subscription row exists to verify it against. */
   STRIPE_PAID_CHECKOUT_NOT_APPLIED: "STRIPE_PAID_CHECKOUT_NOT_APPLIED",
+  /** B1153: a settled card checkout turned a manual-pay (bank transfer) business's manual invoicing off. */
+  STRIPE_CARD_REPLACED_MANUAL_PAY: "STRIPE_CARD_REPLACED_MANUAL_PAY",
   /** A checkout's bank debit (ACH) FAILED after the tenant was linked to its subscription: it was never activated by it. */
   STRIPE_ASYNC_PAYMENT_FAILED: "STRIPE_ASYNC_PAYMENT_FAILED",
   /** A checkout listed add-on SKUs that no recognised Stripe item carries: not billed, no second item created. */
@@ -173,6 +175,7 @@ export const ADMIN_AUDIT_ACTION_LABELS: Record<AdminAuditActionCode, string> = {
   STRIPE_DUPLICATE_CHECKOUT: "Duplicate checkout (refund needed)",
   ADDON_CHECKOUT_ITEM_UNUSABLE: "Checkout add-on not billed (no usable quantity)",
   STRIPE_PAID_CHECKOUT_NOT_APPLIED: "Paid checkout not applied (reconcile in Stripe)",
+  STRIPE_CARD_REPLACED_MANUAL_PAY: "Card payment replaced manual invoicing (check open invoices)",
   STRIPE_ASYNC_PAYMENT_FAILED: "Bank debit failed (checkout not paid)",
   ADDON_CHECKOUT_ITEMS_UNRECOGNISED: "Checkout add-on items not recognised (check Stripe)",
   STRIPE_SUBSCRIPTION_NOT_FOUND: "Stripe subscription not found (check account/mode)",

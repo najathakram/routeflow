@@ -293,13 +293,59 @@ test("loadRules reads the repo config by default and an injected config otherwis
   assert.equal(loadRules(null).headerMax, 100);
 });
 
+/**
+ * Every module load in `src` whose path is not a string literal, as the row-195 guard spec sees one: `import(x)`,
+ * `require(x)` / a createRequire-bound loader `(x)`, and `createRequire(...)(x)`. The createRequire call's own
+ * parentheses are skipped BALANCED, so a nested `createRequire(join(a, "b"))(join(c, "d"))` is seen (R-462: a
+ * `[^)]*` regex stopped at the first `)` and missed it). Comments are dropped first; `req.resolve(x)` loads nothing.
+ */
+function computedLoads(src) {
+  const code = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`])\/\/.*$/gm, "$1");
+  const loaders = new Set(["require"]);
+  for (const m of code.matchAll(/\b(?:const|let|var)\s+(\w+)\s*=\s*createRequire\(/g))
+    loaders.add(m[1]);
+  const isLiteral = (i) => /^\s*["'`]/.test(code.slice(i));
+  const closeOf = (open) => {
+    for (let i = open, depth = 0; i < code.length; i++) {
+      if (code[i] === "(") depth++;
+      else if (code[i] === ")" && --depth === 0) return i;
+    }
+    return -1;
+  };
+  const out = [];
+  for (const m of code.matchAll(/(?<![\w.$])(import|\w+)\s*\(/g)) {
+    const name = m[1];
+    const open = m.index + m[0].length - 1;
+    if (name === "createRequire") {
+      const close = closeOf(open);
+      const after = code.slice(close + 1).match(/^\s*\(/);
+      if (close !== -1 && after && !isLiteral(close + 1 + after[0].length))
+        out.push(code.slice(m.index, close + 1) + "(…)");
+    } else if ((name === "import" || loaders.has(name)) && !isLiteral(open + 1))
+      out.push(`${name}(…)`);
+  }
+  return out;
+}
+
+test("computedLoads sees every computed load, the nested createRequire form included (R-462)", () => {
+  const computed = [
+    'createRequire(join(root, "package.json"))(join(root, "commitlint.config.js"))', // the original row-195 offender
+    'createRequire(import.meta.url)(join(ROOT, "x.js"))',
+    "const req = createRequire(import.meta.url);\nreq(name)",
+    "require(path.join(a, b))",
+    "await import(url)",
+  ];
+  for (const src of computed) assert.equal(computedLoads(src).length, 1, src);
+  const literal = [
+    'createRequire(import.meta.url)("../commitlint.config.js")',
+    'const req = createRequire(join(root, "package.json"));\nreq.resolve(p)',
+    'require("node:fs"); await import("./x.mjs")',
+    "// require(x) in a comment\n/* import(y) */",
+  ];
+  for (const src of literal) assert.deepEqual(computedLoads(src), [], src);
+});
+
 test("row 195: the fallback loads modules only by literal paths (a computed require counts as a DB client)", () => {
   const src = readFileSync(join(ROOT, "scripts", "hook-fallback.mjs"), "utf8");
-  assert.doesNotMatch(
-    src,
-    /createRequire\([^)]*\)\(\s*[^"'\s]/,
-    "computed createRequire(...)(...) load",
-  );
-  assert.doesNotMatch(src, /\bimport\(\s*[^"'\s)]/, "computed import()");
-  assert.doesNotMatch(src, /\b(require|req)\(\s*[^"'\s)]/, "computed require()");
+  assert.deepEqual(computedLoads(src), []);
 });

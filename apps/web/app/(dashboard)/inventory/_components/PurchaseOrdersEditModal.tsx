@@ -6,6 +6,7 @@ import { Button, useToast } from "@routeflow/ui/web";
 import { MODAL_BODY, MODAL_FOOTER, MODAL_FORM, MODAL_PANEL } from "./modal-panel";
 import {
   usePurchaseOrder,
+  useStockPositions,
   useUpdatePurchaseOrder,
   type UpdatePurchaseOrderInput,
 } from "@/lib/api/inventory";
@@ -97,6 +98,11 @@ function EditModalBody({
   const productById = scan.productById;
   const unitsPerBoxFor = (productId: string) =>
     Number(productById.get(productId)?.unitsPerBox ?? 0);
+  // W-1478: this order's own incoming is left out of the stock figures it is being edited against.
+  const stock = useStockPositions(
+    lines.map((l) => l.productId),
+    { excludePoId: po.id },
+  );
   const [error, setError] = React.useState<string | null>(null);
   /** The pending payload while the operator answers "Re-apply to inventory?". */
   const [pending, setPending] = React.useState<UpdatePurchaseOrderInput | null>(null);
@@ -309,6 +315,13 @@ function EditModalBody({
                 products={scan.allProducts}
                 received={received}
                 fallbackName={nameFor}
+                stock={{
+                  byId: stock.data ?? new Map(),
+                  loading: stock.isLoading,
+                  error: stock.isError,
+                  onRetry: () => void stock.refetch(),
+                  reservedComplete: stock.reservedComplete,
+                }}
               />
 
               <div>

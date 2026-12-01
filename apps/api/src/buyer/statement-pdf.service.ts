@@ -2,8 +2,8 @@ import React from "react";
 import { Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { renderToBuffer } from "@react-pdf/renderer";
 import { PrismaService } from "../prisma/prisma.service";
-import { resolveZone } from "../common/tenant-time-zone";
 import { StorageService } from "../storage/storage.service";
+import { loadPdfLetterhead } from "../common/pdf-letterhead";
 import { StatementService } from "./statement.service";
 import { StatementPdfTemplate, StatementTenantInfo } from "./statement-pdf-template";
 import type { AccountStatement } from "@routeflow/types";
@@ -108,48 +108,6 @@ export class StatementPdfService {
 
   /** The letterhead data for a render: the tenant's config plus its logo as a data URI (a logo that fails to load is skipped). */
   async loadTenant(): Promise<StatementTenantInfo | null> {
-    const tenantId = this.prisma.getTenantId();
-    if (!tenantId) return null;
-    // SA-738r (R-536): the zone is read by the one reader, beside the letterhead read, never off this row
-    const [cfg, { zone: timeZone }] = await Promise.all([
-      this.prisma.tenantConfig.findUnique({
-        where: { tenantId },
-        select: {
-          businessName: true,
-          addressLine1: true,
-          addressLine2: true,
-          city: true,
-          state: true,
-          zip: true,
-          country: true,
-          phone: true,
-          website: true,
-          customerEmail: true,
-          primaryColor: true,
-          logoKey: true,
-        },
-      }),
-      resolveZone(this.prisma, { tenantId }),
-    ]);
-    if (!cfg) return null;
-    const tenant: StatementTenantInfo = { ...cfg, timeZone };
-    if (cfg.logoKey) {
-      try {
-        const buf = await this.storage.download(cfg.logoKey);
-        const lower = cfg.logoKey.toLowerCase();
-        const mime =
-          lower.endsWith(".jpg") || lower.endsWith(".jpeg")
-            ? "image/jpeg"
-            : lower.endsWith(".svg")
-              ? "image/svg+xml"
-              : "image/png";
-        tenant.logoDataUri = `data:${mime};base64,${buf.toString("base64")}`;
-      } catch (err) {
-        this.logger.warn(
-          `Failed to load tenant logo ${cfg.logoKey}: ${err instanceof Error ? err.message : err}`,
-        );
-      }
-    }
-    return tenant;
+    return loadPdfLetterhead(this.prisma, this.storage, this.logger);
   }
 }
