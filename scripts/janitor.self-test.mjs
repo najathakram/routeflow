@@ -25,7 +25,7 @@ import {
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { scrubbedGitEnv } from "./lib/check-git-hooks.mjs";
-import { basename, dirname, join, resolve, sep } from "node:path";
+import { basename, delimiter, dirname, join, resolve, sep } from "node:path";
 import {
   isProtectedWorktreeName,
   isProtectedBranch,
@@ -4486,6 +4486,140 @@ t("paths: a listed orphan dir or stray file is reported, never removed", () => {
       assert.match(run(2).refused[0]?.reason ?? "", /uncommitted/);
       rmSync(join(lane, "new.txt"));
       assert.throws(() => run(1), /--idle-hours/);
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+// Unknown flags (lead 2026-12-01). A destructive tool must refuse what it does not parse: `--paths=<file>
+// --apply` was ignored as an unknown token, the scope was dropped and the run applied to EVERY tree; a
+// mistyped flag next to --apply did the same. Each refusal below happens before anything is planned.
+{
+  const accepted = [
+    [],
+    ["--apply"],
+    ["--apply", "--target", "15"],
+    ["--preflight"],
+    ["--preflight", "12"],
+    ["--stale-branches"],
+    ["--allow-list", "f.txt"],
+    ["--worktrees-only", "--apply"],
+    ["--paths", "f.txt", "--apply"],
+    ["--paths", "f.txt", "--report-unlisted"],
+    ["--only", "7"],
+    ["--only", "1,7", "--apply"],
+    ["--paths", "f.txt", "--modules-only", "--sizes", "--idle-hours", "2", "--apply"],
+  ];
+  const refused = [
+    [["--bogus"], /--bogus/],
+    [["--apply", "--path", "f.txt"], /--path\b/],
+    [["--paths", "f.txt", "--aply"], /--aply/],
+    [["--paths=f.txt", "--apply"], /--paths=f\.txt/],
+    [["--target=15"], /--target=15/],
+    [["--apply=1"], /--apply=1/],
+    [["-a"], /"-a"/],
+    [["--apply", "stray"], /stray/],
+    [["--paths"], /--paths/],
+    [["--paths", "--apply"], /--paths/],
+    [["--paths", "a.txt", "--paths", "b.txt"], /--paths/],
+    [["--target", "abc"], /--target/],
+    [["--preflight", "x"], /--preflight/],
+  ];
+  t("flags: every documented form is accepted", () => {
+    for (const argv of accepted) assert.doesNotThrow(() => J.validateCliArgs(argv), argv.join(" "));
+  });
+  t("flags: an unknown, mistyped, `=`, stray or repeated option is refused and named", () => {
+    for (const [argv, named] of refused) {
+      assert.throws(() => J.validateCliArgs(argv), named, argv.join(" "));
+    }
+  });
+
+  // The CLI itself, in a throwaway repo whose temp dir, PATH and sentinels make even the old
+  // behaviour harmless: no docker/npm/gh on PATH, TEMP redirected, stale Jest + proof entries only
+  // inside the fixture. A refused run exits 2, prints no plan, and every sentinel survives.
+  const root = mkdtempSync(join(tmpdir(), "janitor-flags-"));
+  try {
+    const main = join(root, "main");
+    const scratch = join(root, "tmp");
+    mkdirSync(main);
+    mkdirSync(scratch);
+    const g = (...args) =>
+      execFileSync("git", ["-C", main, ...args], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+        env: fixtureGitEnv(),
+      }).trim();
+    g("init", "-q", "-b", "master");
+    writeFileSync(join(main, "a"), "1");
+    g("add", "a");
+    g("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c1");
+    const old = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000);
+    const sentinel = (...parts) => {
+      const p = join(main, ...parts);
+      mkdirSync(dirname(p), { recursive: true });
+      writeFileSync(p, "x");
+      utimesSync(p, old, old);
+      utimesSync(dirname(p), old, old);
+      return p;
+    };
+    const staleJest = sentinel("apps", "api", ".jest-cache", "stale-entry");
+    const staleProof = sentinel("local-assets", "proofs", "old-proof", "f.txt");
+    // Only the tools the janitor itself needs (git, df) stay on PATH: no docker, npm or gh.
+    const dirOf = (tool) =>
+      (process.env.PATH ?? "")
+        .split(delimiter)
+        .find((d) => d && (existsSync(join(d, `${tool}.exe`)) || existsSync(join(d, tool))));
+    const safeEnv = Object.fromEntries(
+      Object.entries(fixtureGitEnv()).filter(([k]) => !/^(path|temp|tmp|tmpdir)$/i.test(k)),
+    );
+    Object.assign(safeEnv, {
+      PATH: [
+        ...new Set([
+          dirOf("git"),
+          dirOf("df"),
+          process.platform === "win32" ? join(process.env.SystemRoot ?? "", "System32") : "",
+        ]),
+      ]
+        .filter(Boolean)
+        .join(delimiter),
+      TEMP: scratch,
+      TMP: scratch,
+      TMPDIR: scratch,
+    });
+    const cliSafe = (...args) =>
+      spawnSync(process.execPath, [join(import.meta.dirname, "janitor.mjs"), ...args], {
+        cwd: main,
+        env: safeEnv,
+        encoding: "utf8",
+        timeout: 120_000,
+      });
+    const survivors = () => existsSync(staleJest) && existsSync(staleProof);
+    const cliRefused = [
+      ["an unknown flag", ["--bogus"]],
+      ["--paths=file --apply", ["--paths=drop.txt", "--apply"]],
+      [
+        "--paths=file --apply that would reach every tree",
+        ["--paths=drop.txt", "--apply", "--target", "1000000"],
+      ],
+      ["--apply with a mistyped --paths", ["--apply", "--path", "drop.txt", "--target", "1000000"]],
+      ["--apply with a mistyped --apply", ["--paths", "drop.txt", "--aply"]],
+      ["--apply with --target=<n>", ["--apply", "--target=1000000"]],
+      ["--apply with a stray word", ["--apply", "stray", "--target", "1000000"]],
+    ];
+    for (const [what, args] of cliRefused) {
+      t(`flags: the CLI refuses ${what} and removes nothing`, () => {
+        const r = cliSafe(...args);
+        assert.equal(r.status, 2, `exit ${r.status}: ${r.stdout}${r.stderr}`);
+        assert.equal(r.stdout, "", "no plan, no free-space line, nothing applied");
+        assert.match(r.stderr, /^janitor: /);
+        assert.ok(survivors(), "a stale Jest entry or proof dir was removed");
+      });
+    }
+    t("flags: the CLI still runs a documented read-only form", () => {
+      const r = cliSafe("--preflight", "1");
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      assert.match(r.stdout, /free space:/);
     });
   } finally {
     rmSync(root, { recursive: true, force: true });

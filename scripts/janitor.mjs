@@ -48,7 +48,8 @@
 // a BARE `cmd /c rmdir "<path>"` (no `/s`, which only detaches the reparse
 // point) BEFORE running `cmd /c rmdir /s /q "<path>"` on what remains.
 //
-// Usage:
+// Usage (an option not listed here, one written --option=value, a stray word, or a repeated option
+// exits 2 before anything runs; values go after a space):
 //   node scripts/janitor.mjs                    report-only (default)
 //   node scripts/janitor.mjs --apply [--target <gb>]   reclaim, default target 10
 //   node scripts/janitor.mjs --preflight <gb>   exit 1 if free space < <gb>
@@ -2903,6 +2904,57 @@ function flagValue(argv, name, fallback) {
   return i >= 0 && argv[i + 1] ? argv[i + 1] : fallback;
 }
 
+const FLAGS_PLAIN = new Set([
+  "--apply",
+  "--worktrees-only",
+  "--modules-only",
+  "--sizes",
+  "--report-unlisted",
+  "--stale-branches",
+]);
+const FLAGS_WITH_VALUE = new Set(["--paths", "--target", "--allow-list", "--only", "--idle-hours"]);
+const FLAGS_NUMERIC = new Set(["--target", "--preflight"]);
+
+/**
+ * A destructive tool refuses what it does not parse (lead 2026-12-01): `--paths=<file> --apply` was an
+ * unknown token, so the scope was dropped and the run applied to every tree. Throws on an unknown or
+ * mistyped option, on any `--option=value`, on a stray word, on a repeated or valueless value option and
+ * on a non-numeric --target / --preflight. `--preflight` takes an optional number.
+ */
+export function validateCliArgs(argv) {
+  const seen = new Set();
+  const bad = (msg) => {
+    throw new Error(
+      `${msg}. Options: ${[...FLAGS_PLAIN, ...FLAGS_WITH_VALUE, "--preflight"].join(" ")}. Nothing was run`,
+    );
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const a = String(argv[i]);
+    if (a.startsWith("--") && a.includes("="))
+      bad(
+        `${JSON.stringify(a)}: write the value after a space (${a.split("=")[0]} <value>), not with "="`,
+      );
+    if (FLAGS_PLAIN.has(a)) continue;
+    const takes = FLAGS_WITH_VALUE.has(a) || a === "--preflight";
+    if (!takes)
+      bad(
+        a.startsWith("-")
+          ? `unknown option ${JSON.stringify(a)}`
+          : `unexpected argument ${JSON.stringify(a)}`,
+      );
+    if (seen.has(a)) bad(`${a} was given twice`);
+    seen.add(a);
+    const v = argv[i + 1] === undefined ? undefined : String(argv[i + 1]);
+    if (v === undefined || v.startsWith("-")) {
+      if (a === "--preflight") continue;
+      bad(`${a} needs a value after it`);
+    }
+    i++;
+    if (FLAGS_NUMERIC.has(a) && !/^\d+(\.\d+)?$/.test(v))
+      bad(`${a} needs a number, got ${JSON.stringify(v)}`);
+  }
+}
+
 function runStaleBranches(repoRoot) {
   sh("git", ["-C", repoRoot, "fetch", "origin", "master"]);
   const remoteOut = trySh("git", ["-C", repoRoot, "branch", "-r"]) ?? "";
@@ -2933,6 +2985,12 @@ function runStaleBranches(repoRoot) {
 
 function main() {
   const argv = process.argv.slice(2);
+  try {
+    validateCliArgs(argv);
+  } catch (e) {
+    console.error(`janitor: ${e.message}`);
+    process.exit(2);
+  }
 
   // --preflight is a free-space check only; it needs no repo context.
   if (argv.includes("--preflight")) {
