@@ -9,7 +9,7 @@
  *     `allocateOldestFirst` (a function, or a const holding a function);
  *   - any `.sort(` or `.toSorted(` whose comparator reads `issueDate` or `billDate` AND compares with
  *     `localeCompare`, by subtracting epochs (`.getTime()`, `Date.parse`, a unary plus, `Number(...)`,
- *     `.valueOf()`), or with a relational ternary (R-568). The comparator may be inline or
+ *     `.valueOf()`), or with a relational compare on the ISO strings (R-568, R-599). The comparator may be inline or
  *     named and declared in the same file (`function byDate`, `const byDate = ...`). Found on the TypeScript AST,
  *     because the customer modal's sort spans several lines and a line regex counts it as 0.
  *
@@ -135,7 +135,7 @@ const RELATIONAL = new Set<ts.SyntaxKind>([
  * A comparator orders by a document date when its body reads `issueDate` or `billDate` AND compares with
  * `localeCompare`, by subtracting epochs (`a.getTime() - b.getTime()`, `Date.parse(a) - Date.parse(b)`,
  * `+new Date(a) - +new Date(b)`, `Number(a) - Number(b)`, `a.valueOf() - b.valueOf()`), or with a relational
- * ternary.
+ * compare (`<`, `>`, `<=`, `>=`: a ternary, an if/return or a difference of booleans).
  */
 function isDateComparator(fn: ts.Node): boolean {
   let date = false;
@@ -143,13 +143,9 @@ function isDateComparator(fn: ts.Node): boolean {
   const visit = (n: ts.Node) => {
     if (ts.isIdentifier(n) && (n.text === "issueDate" || n.text === "billDate")) date = true;
     if (isMethodCall(n, new Set(["localeCompare"]))) compares = true;
-    // R-568: a relational ternary (`a.issueDate < b.issueDate ? -1 : 1`) compares too.
-    if (
-      ts.isConditionalExpression(n) &&
-      ts.isBinaryExpression(n.condition) &&
-      RELATIONAL.has(n.condition.operatorToken.kind)
-    )
-      compares = true;
+    // R-568 / R-599: an ISO-string relational compare (`<`, `>`, `<=`, `>=`) compares too, wherever it sits: a
+    // ternary, an if/return, or a difference of two booleans.
+    if (ts.isBinaryExpression(n) && RELATIONAL.has(n.operatorToken.kind)) compares = true;
     if (
       ts.isBinaryExpression(n) &&
       n.operatorToken.kind === ts.SyntaxKind.MinusToken &&
@@ -299,6 +295,23 @@ describe("W-1503 A1 pin: no local payment allocators", () => {
       "a relational ternary",
       [
         "rows.sort((a, b) => (a.issueDate < b.issueDate ? -1 : a.issueDate > b.issueDate ? 1 : 0));",
+      ],
+      1,
+    ],
+    // R-599 LOW: ISO-string relational compares outside a ternary.
+    [
+      "an ISO-string relational difference (valid in a .js file)",
+      ["rows.sort((a, b) => (a.issueDate > b.issueDate) - (a.issueDate < b.issueDate));"],
+      1,
+    ],
+    [
+      "an ISO-string relational if/return",
+      [
+        "bills.sort((a, b) => {",
+        "  if (a.billDate < b.billDate) return -1;",
+        "  if (a.billDate > b.billDate) return 1;",
+        "  return 0;",
+        "});",
       ],
       1,
     ],

@@ -221,11 +221,19 @@ export function planAllocation(input: {
   };
 }
 
-/** When a payment stopped counting: voidedAt, else bouncedAt, else null. Never createdAt or updatedAt. */
+/**
+ * When a payment stopped counting: voidedAt, else bouncedAt, else null. Never createdAt or updatedAt. A present
+ * date that does not parse is a programmer error and throws a RangeError (R-599): an Invalid Date would compare
+ * as no date at all.
+ */
 export function voidDateOf(p: {
   voidedAt?: string | Date | null;
   bouncedAt?: string | Date | null;
 }): Date | null {
   const d = p.voidedAt ?? p.bouncedAt ?? null;
-  return d == null ? null : d instanceof Date ? d : new Date(d);
+  if (d == null) return null;
+  const date = d instanceof Date ? d : new Date(d);
+  if (!Number.isFinite(date.getTime()))
+    throw new RangeError(`voidDateOf: "${String(d)}" is not a date`);
+  return date;
 }

@@ -604,6 +604,11 @@ describe("W-1503 A1 adapters: one per document (SA-1320 §1)", () => {
 });
 
 describe("W-1503 A1 voidDateOf", () => {
+  it("R-599 NIT: a present date that does not parse throws a RangeError [an Invalid Date would read as no void]", () => {
+    expect(() => voidDateOf({ voidedAt: "not a date" })).toThrow(RangeError);
+    expect(() => voidDateOf({ bouncedAt: new Date("nope") })).toThrow(RangeError);
+  });
+
   it("is voidedAt, else bouncedAt, else null [never createdAt]", () => {
     const v = new Date("2026-11-20T00:00:00Z");
     const b = new Date("2026-11-21T00:00:00Z");
