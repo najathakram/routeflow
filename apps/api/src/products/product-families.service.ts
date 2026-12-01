@@ -16,6 +16,7 @@ import { EntitlementsService } from "../billing/entitlements.service";
 import { FeatureConfigService } from "../billing/feature-config.service";
 import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { PrismaService } from "../prisma/prisma.service";
+import { writeCostChanged } from "./cost-audit";
 import {
   codeTakenBy,
   familyGridConflicts,
@@ -510,7 +511,13 @@ export class ProductFamiliesService {
   }
 
   /** PATCH /products/:id/variants: ALL-OR-NOTHING add / update / deactivate on one family, <= 200 rows in total. */
-  async updateVariants(familyId: string, dto: UpdateFamilyVariantsDto, actorId: string | null) {
+  async updateVariants(
+    familyId: string,
+    dto: UpdateFamilyVariantsDto,
+    actorId: string | null,
+    /** W-1504 R9: the support session behind the actor, named on a cost row. */
+    opts?: { impersonatedBy?: string | null },
+  ) {
     const tenantId = this.tenant();
     const add = dto.add ?? [];
     const update = dto.update ?? [];
@@ -684,6 +691,21 @@ export class ProductFamiliesService {
             codes: claimed,
           });
         }
+        // W-1504 R9: the costs a cost edit replaces, read under the variants' row locks taken above.
+        const costEdits = update.filter((u) => u.standardCost !== undefined).map((u) => u.id);
+        const oldCosts = new Map<string, Prisma.Decimal | null>(
+          costEdits.length > 0
+            ? (
+                await tx.product.findMany({
+                  where: { tenantId, id: { in: costEdits } },
+                  select: { id: true, standardCost: true },
+                })
+              ).map((p: { id: string; standardCost: Prisma.Decimal | null }) => [
+                p.id,
+                p.standardCost,
+              ])
+            : [],
+        );
         const priceEdits = update.filter((u) => u.pricePerUnit !== undefined).map((u) => u.id);
         const oldPrices = new Map<string, Record<FamilyPriceColumn, Prisma.Decimal | null>>(
           priceEdits.length > 0
@@ -731,6 +753,20 @@ export class ProductFamiliesService {
                 : {}),
             },
           });
+          if (u.standardCost !== undefined) {
+            // eslint-disable-next-line no-await-in-loop -- one row per variant whose cost moved (4 dp), same tx
+            await writeCostChanged(tx, {
+              tenantId,
+              productId: u.id,
+              before: oldCosts.get(u.id),
+              after: cost4(u.standardCost),
+              actor: {
+                userId: actorId,
+                impersonatedBy: opts?.impersonatedBy ?? null,
+                via: "STAFF",
+              },
+            });
+          }
           if (u.barcode !== undefined || u.unitsPerBox !== undefined) {
             // eslint-disable-next-line no-await-in-loop
             const row: { barcode: string | null; unitsPerBox: number | null } =

@@ -102,6 +102,7 @@ import {
   finalizeOrderRecompute,
   withOrderRecomputeLock,
 } from "./finalize-order-recompute";
+import { settleBackSyncStock } from "./backsync-stock-settle";
 import {
   billableQtyFromBasis,
   deliveredBasisByLine,
@@ -296,7 +297,7 @@ import {
 } from "./invoice-send-guard";
 import { writeOffInvoice } from "./invoice-write-off";
 import { updateInvoiceTerms } from "./invoice-terms-edit";
-import { invoiceStaffDetailFields } from "./invoice-edit-policy";
+import { invoiceStaffDetailFields, readCorrectIssued } from "./invoice-edit-policy";
 import {
   reopenInvoiceFlow,
   revertInvoiceToDraftFlow,
@@ -2268,11 +2269,11 @@ export class InvoicesService {
    * lines into phantom box splits). Cancels order lines no invoice bills; preserves the order's
    * effective tax rate. No-op when the order has no surviving (non-void) invoices.
    */
-  async recomputeOrderFromInvoices(orderId: string, tx?: any) {
+  async recomputeOrderFromInvoices(orderId: string, tx?: any, actorId?: string | null) {
     // SA-093 (#1185 round 5, item B) -- see withOrderRecomputeLock's own doc for the deadlock analysis.
     if (!tx) {
       return withOrderRecomputeLock(this.prisma, orderId, (innerTx) =>
-        this.recomputeOrderFromInvoices(orderId, innerTx),
+        this.recomputeOrderFromInvoices(orderId, innerTx, actorId),
       );
     }
     const db = tx;
@@ -2402,6 +2403,9 @@ export class InvoicesService {
       invoices,
       touched,
     });
+    const deps = { logger: this.logger, tenantId }; // B1530: the rewrite settles stock like an order edit
+    if (touched.lines)
+      await settleBackSyncStock(db, deps, order, order.lineItems as any[], actorId);
     // Row 372 MF2: an invoice edit that rewrote the order's lines moves its revision (an open editor is stale).
     await bumpRevisionIfSaleMoved(db, tenantId, order, totals, touched);
     return totals;
@@ -3007,7 +3011,14 @@ export class InvoicesService {
     if (dto.items?.some(requestsUnit) && (inv.status !== InvoiceStatus.DRAFT || inv.orderId)) {
       throw new BadRequestException("Selling by a unit can't be set on an invoice edit yet.");
     }
-    const mode = editModeOf(inv, actor, this.prisma.getTenantId()); // SA-1508: DRAFT, or an admin's issued edit
+    const mode = editModeOf(
+      inv,
+      actor,
+      this.prisma.getTenantId(),
+      // IF-2a: only a PARTIAL or PAID invoice's mode depends on the switch; the lock re-reads it and decides
+      (inv.status === InvoiceStatus.PAID || inv.status === InvoiceStatus.PARTIAL) &&
+        (await readCorrectIssued(this.prisma.forTenant(), this.prisma.getTenantId())),
+    ); // SA-1508: DRAFT, or an admin's issued edit
     await this.assertOrderInvoiceUnlocked(inv);
     resolveShipmentText(dto, inv); // row 507: a CHANGED formula-led carrier / tracking is a coded 400
     // B297 PR5 (D4a): a DRAFT can carry regulated SALE rows (split drafts book them at creation): a line,
@@ -3217,7 +3228,7 @@ export class InvoicesService {
       });
       // Backward sync: keep the linked order in step with the edited invoice.
       // SA-233/235: ALWAYS the full coverage recompute (no payload-shape gate); identical rows are skipped inside it.
-      if (inv.orderId) await this.recomputeOrderFromInvoices(inv.orderId);
+      if (inv.orderId) await this.recomputeOrderFromInvoices(inv.orderId, undefined, actor?.sub);
       return updated;
     }
 
