@@ -3,7 +3,7 @@ import { join } from "path";
 import { OPERATOR_PERMISSION_GROUP_VALUES } from "@routeflow/types";
 
 /**
- * W-1496 T3a-1 (SA-1548 D2 + D4), T1: folder 1 is schema only. Two new tables (StaffRole, SurfaceLayout), three columns on
+ * W-1496 T3a-1 (SA-1548 D2 + D4), T1: folder 1 is schema only. Two new tables (StaffRole, SurfaceLayout), four columns on
  * User, two enums, four CHECKs, one trigger on User and one new OperatorPermissionGroup value (COUNTER). No data step: the COUNTER stamp is folder 2
  * (20261201000900_counter_group_stamp, another PR), which runs after this deploy is serving (a value added in a transaction
  * cannot be used until it commits, and a client generated without it throws P2023).
