@@ -910,7 +910,7 @@ export class ReturnsService {
     const [lines, basis, others, order] = await Promise.all([
       tx.orderItem.findMany({
         where: { orderId },
-        select: { id: true, productId: true, qty: true, status: true },
+        select: { id: true, productId: true, qty: true, deliveredQty: true, status: true },
       }),
       deliveredBasisByLine(tx, orderId),
       tx.returnItem.findMany({
