@@ -422,11 +422,27 @@ export async function run(argv, deps = {}) {
     opsNote = defaultOpsNote,
   } = deps;
   const apply = argv.includes("--apply");
+  // Kill switch and single desk: --apply runs only on the machine that holds the opt-in file. Deleting it stops
+  // the desk within one run; no other machine (the laptop's scheduler) ever runs a second desk. Dry runs ignore it.
+  const switchFile = path.join(dir, "desk-apply.on");
+  if (apply && !fs.existsSync(switchFile)) {
+    log.log(`desk: off on this machine (no ${switchFile}); nothing done`);
+    return 0;
+  }
   const maxMerges = config.maxMergesPerRun ?? 1;
+  const maxReopens = config.maxReopensPerRun ?? 2;
   const budgetMs = (config.deskBudgetSec ?? 200) * 1000;
+  const reserveMs = (config.mergeReserveSec ?? 60) * 1000;
   const started = now().getTime();
   const stateFile = path.join(dir, "desk-state.json");
-  const state = readState(stateFile);
+  let state = readState(stateFile);
+  const save = () => {
+    try {
+      writeAtomic(stateFile, state);
+    } catch (e) {
+      log.log(`desk: state not saved: ${e.message}`);
+    }
+  };
   // Ops: every merge, every alert, and a skip whenever its reason (sha + refusing gates) changes. Apply only.
   const ops = (text) => {
     if (!apply) return;
@@ -456,6 +472,7 @@ export async function run(argv, deps = {}) {
     log.log("desk: another desk holds the lock; nothing done");
     return 0;
   }
+  if (apply) state = readState(stateFile); // re-read under the lock: never start from state another run rewrites
   const record = (rec) => appendLog(logFile, { apply, ...rec }, now);
   const summary = {
     mode: apply ? "apply" : "dry",
@@ -540,6 +557,8 @@ export async function run(argv, deps = {}) {
             const every = (config.reopenEveryMin ?? 60) * 60_000;
             if (last && last.sha === ev.sha && now().getTime() - Date.parse(last.at) < every) {
               log.log(`#${n} ${b} => fresh Verify already asked at ${last.at}; waiting`);
+            } else if ((summary.reopened ?? 0) >= maxReopens) {
+              log.log(`#${n} ${b} => reopen cap ${maxReopens} per run reached; next run`);
             } else {
               const reason = why.map((g) => g.detail).join("; ");
               try {
@@ -615,6 +634,16 @@ export async function run(argv, deps = {}) {
           record({ pr: n, sha: ev.sha, decision: "would-merge" });
           continue;
         }
+        // The job is SIGKILLed at its timeout (no finally): only start a merge with time left to confirm and save.
+        const left = budgetMs - (now().getTime() - started);
+        if (left < reserveMs) {
+          log.log(
+            `#${n} ${b} => REFUSE time budget: ${Math.round(left / 1000)}s left, a merge needs ${reserveMs / 1000}s; next run`,
+          );
+          summary.refused++;
+          record({ pr: n, sha: ev.sha, decision: "refused", why: ["time budget before merge"] });
+          break;
+        }
         try {
           gh([
             "pr",
@@ -666,6 +695,7 @@ export async function run(argv, deps = {}) {
         ]
           .filter((m) => m.mergeCommit)
           .slice(-30);
+        save(); // before anything else: a kill from here on must not lose the merge (overlap rule)
         const mc = after.mergeCommit?.oid ?? "?";
         log.log(`#${n} ${b} => MERGED ${ev.sha.slice(0, 10)} as ${String(mc).slice(0, 10)}`);
         record({
@@ -696,13 +726,7 @@ export async function run(argv, deps = {}) {
     log.log(`desk: error ${summary.error}`);
     return 1;
   } finally {
-    if (apply) {
-      try {
-        writeAtomic(stateFile, state);
-      } catch (e) {
-        log.log(`desk: state not saved: ${e.message}`);
-      }
-    }
+    if (apply) save();
     lock.release();
     trimLog(logFile);
     writeAtomic(path.join(dir, "merge-desk.json"), { at: now().toISOString(), ...summary });

@@ -48,16 +48,24 @@ export function listVerdicts(gh, repo, n) {
 }
 
 /**
- * Reads on one sha. passes: distinct reviewers that PASSed (latest verdict per reviewer wins, so a reviewer who
- * FAILed then PASSed the SAME sha counts as PASS); fails: reviewers whose latest verdict on the sha is FAIL.
+ * Reads on one sha (verdicts oldest first). Keyed by R id AND seat, so a reused R id from another seat can never
+ * overwrite a FAIL. fails: seats whose latest verdict on the sha is FAIL; a seat's FAIL blocks until that SAME
+ * seat posts a newer PASS on the sha (any R id, e.g. its delta re-read). passes: latest PASS per R id + seat,
+ * from seats whose latest verdict is PASS.
  */
 export function readsAt(verdicts, sha) {
   const latest = new Map();
-  for (const v of verdicts) if (v.sha === sha) latest.set(v.reviewer, v);
-  const all = [...latest.values()];
+  const seatLast = new Map();
+  for (const v of verdicts) {
+    if (v.sha !== sha) continue;
+    latest.set(`${v.reviewer}|${v.seat}`, v);
+    seatLast.set(v.seat, v);
+  }
   return {
-    passes: all.filter((v) => v.verdict === "PASS"),
-    fails: all.filter((v) => v.verdict === "FAIL"),
+    passes: [...latest.values()].filter(
+      (v) => v.verdict === "PASS" && seatLast.get(v.seat).verdict === "PASS",
+    ),
+    fails: [...seatLast.values()].filter((v) => v.verdict === "FAIL"),
   };
 }
 
