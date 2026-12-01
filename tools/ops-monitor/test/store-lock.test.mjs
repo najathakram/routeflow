@@ -78,3 +78,24 @@ test("clearStaleStoreLock: no lock -> null and no note; an owned lock stays", ()
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("clearStaleStoreLock: a lock rewritten while git processes are listed is left alone", () => {
+  const dir = store();
+  try {
+    const lock = join(dir, ".git", "index.lock");
+    writeFileSync(lock, "");
+    const t = (NOW - 20 * MIN) / 1000;
+    utimesSync(lock, t, t);
+    const note = join(dir, "store-lock.txt");
+    // a git process takes the lock again during the (up to 20 s) process listing
+    const gitStarts = () => {
+      writeFileSync(lock, "a fresh index being written");
+      return [];
+    };
+    const line = clearStaleStoreLock({ dir, note, now: NOW, gitStarts });
+    assert.equal(existsSync(lock), true);
+    assert.match(line, /changed while checking; left/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
