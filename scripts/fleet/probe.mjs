@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Small read-only probes for the job runner. One line out, exit 0 = ok, 1 = red.
 // usage: probe.mjs watchdog --lock <file> [--repo owner/name] | disk --path <p> --min-gb <n>
-//        | queue --dir <d> --max-min <n> | ops --url <u> | canary | refresh [--max-behind <n>]
+//        | queue --dir <d> --max-min <n> | ops --url <u> [--alerts <file>,<file>] | canary
+//        | refresh [--max-behind <n>]
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -181,12 +182,33 @@ export function queueProbe({
   );
 }
 
-export async function opsProbe({ url, fetchFn = fetch }) {
+/**
+ * Alert files the routines leave when they fail (graph REFRESH-ALERT.txt, code-map-alert.txt): the first
+ * line of each one that exists, so ops-health shows a failed refresh instead of it sitting in a folder.
+ */
+export function alertLines(files = [], read = (f) => fs.readFileSync(f, "utf8")) {
+  const out = [];
+  for (const f of files) {
+    let text;
+    try {
+      text = read(f);
+    } catch {
+      continue; // no alert file = no alert
+    }
+    const first = String(text).trim().split("\n")[0].slice(0, 200);
+    out.push(`ALERT ${path.basename(f)}: ${first || "(empty)"}`);
+  }
+  return out;
+}
+
+export async function opsProbe({ url, alerts = [], fetchFn = fetch, read }) {
+  const extra = alertLines(alerts, read);
+  const tail = extra.length ? ` | ${extra.join(" | ")}` : "";
   try {
     const j = await (await fetchFn(url, { signal: AbortSignal.timeout(5000) })).json();
-    return res(j.ok === true, `ops monitor ok=${j.ok}`);
+    return res(j.ok === true && !extra.length, `ops monitor ok=${j.ok}${tail}`);
   } catch (e) {
-    return res(false, `ops monitor unreachable: ${e.message}`);
+    return res(false, `ops monitor unreachable: ${e.message}${tail}`);
   }
 }
 
@@ -204,7 +226,8 @@ export async function main(argv, deps = {}) {
   if (kind === "watchdog") r = watchdogProbe({ lock: o.lock, repo: o.repo, ...deps });
   else if (kind === "disk") r = diskProbe({ p: o.path, minGb: Number(o["min-gb"]), ...deps });
   else if (kind === "queue") r = queueProbe({ dir: o.dir, maxMin: Number(o["max-min"]), ...deps });
-  else if (kind === "ops") r = await opsProbe({ url: o.url, ...deps });
+  else if (kind === "ops")
+    r = await opsProbe({ url: o.url, alerts: o.alerts ? o.alerts.split(",") : [], ...deps });
   else if (kind === "refresh")
     r = refreshProbe({ maxBehind: Number(o["max-behind"] ?? 20), ...deps });
   else if (kind === "canary") r = res(true, `canary alive ${new Date().toISOString()}`);
