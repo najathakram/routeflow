@@ -22,6 +22,7 @@ import {
   unslottedReason,
   withHeavySlot,
 } from "./lib/heavy-slot.mjs";
+import { formatSeatStatus, locksDir, verifyCap } from "./lib/verify-seats.mjs";
 
 const USAGE = `heavy-slot.mjs — one heavy local job at a time per host
 
@@ -89,6 +90,8 @@ export async function main(
   }
   if (cli.status) {
     console.log(formatStatus(resolveDir()));
+    const { cap, source } = verifyCap({ env: process.env });
+    console.log(formatSeatStatus({ dir: locksDir(process.env), cap, capSource: source }));
     return 0;
   }
   const refusal = bareNpmReason(cli.cmd, cli.args);
