@@ -146,17 +146,25 @@ function world(o = {}) {
   };
   return w;
 }
-async function desk(w, extra = {}, tier = 1, argv = ["--apply"], dir = tmp()) {
+/** A temp fleet dir with the desk's opt-in switch file. */
+function onDir() {
+  const d = tmp();
+  fs.writeFileSync(path.join(d, "desk-apply.on"), "");
+  return d;
+}
+async function desk(w, extra = {}, tier = 1, argv = ["--apply"], dir = tmp(), opts = {}) {
   const lines = [];
   const notes = [];
+  // The machine-local opt-in switch: on by default here; a test turns it off with { switchOn: false }.
+  if (opts.switchOn !== false) fs.writeFileSync(path.join(dir, "desk-apply.on"), "");
   const code = await run(argv, {
-    opsNote: (t) => notes.push(t),
+    opsNote: (t) => (opts.onNote?.(t, dir), notes.push(t)),
     gh: w.gh,
     config: { ...config, ...extra },
     dir,
     tierOf: async () => ({ tier, reason: "test" }),
     log: { log: (s) => lines.push(s) },
-    now: () => new Date(T0),
+    now: opts.now ?? (() => new Date(T0)),
   });
   assert.equal(code, 0);
   const read = (f) =>
@@ -470,7 +478,7 @@ test("PLANTED rename: the tier classifier receives both paths", async () => {
     opsNote: () => {},
     gh: w.gh,
     config,
-    dir: tmp(),
+    dir: onDir(),
     tierOf: async (n, gh, files) => ((seen = files), { tier: 1, reason: "x" }),
     log: { log() {} },
     now: () => new Date(T0),
@@ -709,7 +717,7 @@ test("PLANTED classifier throws: treated as tier 1 (two marks needed)", async ()
     opsNote: () => {},
     gh: w.gh,
     config,
-    dir: tmp(),
+    dir: onDir(),
     tierOf: async () => {
       throw new Error("boom");
     },
@@ -761,7 +769,7 @@ test("desk logs keep the last 2000 lines", async () => {
   assert.equal(n, 2000);
 });
 test("a second desk is refused by a live lock", async () => {
-  const dir = tmp();
+  const dir = onDir();
   fs.writeFileSync(path.join(dir, "desk.lock"), JSON.stringify({ pid: 1, nonce: "x", at: T0 }));
   const w = world();
   const lines = [];
@@ -1002,4 +1010,68 @@ test("PLANTED requireVerdictSession: a VERDICT without sess, or with no builder 
   });
   both.at(SHA).statuses = noMarks();
   assert.ok((await desk(both, { requireVerdictSession: true })).merged);
+});
+
+// ── Read fixes R-645 / R-646 ─────────────────────────────────────────────────
+test("PLANTED kill switch: --apply without ~/.routeflow/fleet/desk-apply.on makes no gh call and no merge", async () => {
+  const w = world();
+  const r = await desk(w, {}, 1, ["--apply"], tmp(), { switchOn: false });
+  assert.equal(w.calls.length, 0, w.calls.join(", "));
+  assert.match(r.lines, /desk-apply\.on/);
+  const on = world();
+  assert.ok((await desk(on)).merged, "file present: today's behaviour");
+  const dry = world();
+  const d = await desk(dry, {}, 1, [], tmp(), { switchOn: false });
+  assert.match(d.lines, /would merge/, "the dry run ignores the switch");
+});
+test("PLANTED same R id from another seat cannot hide a FAIL (A FAIL, B PASS, C PASS)", async () => {
+  const w = world({
+    comments: [
+      { body: verdict("R-5", "seat-a", "FAIL") },
+      { body: verdict("R-5", "seat-b") },
+      { body: verdict("R-6", "seat-c") },
+    ],
+  });
+  w.at(SHA).statuses = noMarks();
+  assert.match((await refusedBy(w, "no-failed-review")).lines, /R-5 \(seat-a\) FAIL/);
+  // The SAME seat's later PASS (a delta re-read, any R id) clears its own FAIL.
+  const cleared = world({
+    comments: [
+      { body: verdict("R-5", "seat-a", "FAIL") },
+      { body: verdict("R-55", "seat-a") },
+      { body: verdict("R-6", "seat-c") },
+    ],
+  });
+  cleared.at(SHA).statuses = noMarks();
+  assert.ok((await desk(cleared)).merged);
+});
+test("PLANTED the merge is saved to desk-state.json before the Ops note (a SIGKILL after it loses nothing)", async () => {
+  const w = world();
+  let seen = null;
+  const r = await desk(w, {}, 1, ["--apply"], tmp(), {
+    onNote: (t, dir) => {
+      if (/MERGED/.test(t))
+        seen = JSON.parse(fs.readFileSync(path.join(dir, "desk-state.json"), "utf8"));
+    },
+  });
+  assert.ok(r.merged);
+  assert.deepEqual(
+    seen?.recentMerges?.map((m) => m.pr),
+    [9000],
+  );
+});
+test("PLANTED too little budget left for a merge: refused before gh pr merge", async () => {
+  const w = world();
+  let t = T0;
+  const r = await desk(w, { deskBudgetSec: 100, mergeReserveSec: 60 }, 1, ["--apply"], tmp(), {
+    now: () => new Date((t += 20_000)), // every clock read is 20 s later
+  });
+  assert.ok(!r.merged, r.lines);
+  assert.match(r.lines, /budget/);
+});
+test("PLANTED close+reopen is capped per run", async () => {
+  const w = world({ testedLag: 50 });
+  const r = await desk(w, { maxReopensPerRun: 0 });
+  assert.ok(!w.calls.some((c) => c.startsWith("pr close")), r.lines);
+  assert.match(r.lines, /reopen cap/);
 });

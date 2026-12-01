@@ -17,48 +17,19 @@ import {
   parseMarkDescription,
   writeAtomic,
 } from "./lib.mjs";
-import { registrySource } from "../lib/registry-root.mjs";
+import { isDocsOnly, listFiles, marksNeeded, matchesAny, prPaths } from "./read-rule.mjs";
 import { independentPasses, listVerdicts, readsAt, testedBase } from "./verdicts.mjs";
+
+// The path and read-count rules live in read-rule.mjs (shared with review-queue.mjs); re-exported for callers.
+export { globMatch, isRegisterPath, listFiles, marksNeeded, matchesAny } from "./read-rule.mjs";
 
 /** Never merged by the desk, whatever config.json says (owner: never merge these). */
 export const HARD_NEVER_MERGE = Object.freeze([4467, 4307, 4408]);
 
-const startsAny = (f, prefixes = []) => prefixes.some((p) => f.startsWith(p));
 export const startsAnyCI = (f, prefixes = []) =>
   prefixes.some((p) => f.toLowerCase().startsWith(p.toLowerCase()));
 const LOG_KEEP = 2000;
-
-/** The bug register feeds campaign-check, so a PR touching it is never docs-only, even a .md file. */
-export const isRegisterPath = (f, prefix = registrySource().prefix) =>
-  f === prefix || f.startsWith(`${prefix}/`);
-
-/** Tiny glob: "**.md" or "**" + "/*.md" (suffix), "dir/**" (prefix), or an exact path. */
-export const globMatch = (f, g) => {
-  if (g.startsWith("**/*")) return f.endsWith(g.slice(4));
-  if (g.startsWith("**")) return f.endsWith(g.slice(2));
-  if (g.endsWith("/**")) return f.startsWith(g.slice(0, -2));
-  return f === g;
-};
-export const matchesAny = (f, globs = []) => globs.some((g) => globMatch(f, g));
 export const ignoredByCi = (f, globs) => matchesAny(f, globs);
-
-/** All PR files from the REST files API (gives previous_filename for renames), paginated. */
-export function listFiles(gh, repo, n) {
-  const out = gh([
-    "api",
-    "--paginate",
-    `repos/${repo}/pulls/${n}/files?per_page=100`,
-    "--jq",
-    '.[] | [.filename, (.previous_filename // ""), .status, .additions, .deletions] | @json',
-  ]);
-  return String(out)
-    .split("\n")
-    .filter((l) => l.trim())
-    .map((l) => {
-      const [filename, previous, status, additions, deletions] = JSON.parse(l);
-      return { filename, previous: previous || null, status, additions, deletions };
-    });
-}
 
 /** Default tier source: scripts/review-tier.mjs in --pr mode, fed every path (old and new). Failure = tier 1. */
 export async function defaultTierOf(n, gh, files) {
@@ -138,14 +109,6 @@ export function checkGates({ runs, statuses, required, config, workflows = new M
   return { pending, failed, missing, greenRuns: greenRuns.length };
 }
 
-/** One mark only when every path (old and new) is green docs; otherwise the trustedClassifier rule. */
-export function marksNeeded({ tier, docsOnly, paths, config }) {
-  if (tier !== 2) return 2;
-  if (docsOnly) return 1;
-  const untrusted = paths.some((f) => startsAny(f, config.untrustedPrefixes));
-  return config.trustedClassifier && !untrusted ? 1 : 2;
-}
-
 /** Evaluate one PR into gates [{ name, ok, detail }]. Network gates are skipped once a static gate refuses. */
 export async function evaluate(
   n,
@@ -164,10 +127,9 @@ export async function evaluate(
   ]);
   const sha = pr.headRefOid;
   const files = listFiles(gh, config.repo, n);
-  const paths = [...new Set(files.flatMap((f) => [f.filename, f.previous].filter(Boolean)))];
+  const paths = prPaths(files);
   const renamed = files.filter((f) => f.previous).length;
-  const docsOnly =
-    paths.length > 0 && paths.every((f) => matchesAny(f, config.docsGlobs) && !isRegisterPath(f));
+  const docsOnly = isDocsOnly(paths, config);
   let behind = null;
   try {
     behind = ghJson(gh, ["api", `repos/${config.repo}/compare/master...${sha}`]).behind_by ?? null;
@@ -435,11 +397,27 @@ export async function run(argv, deps = {}) {
     opsNote = defaultOpsNote,
   } = deps;
   const apply = argv.includes("--apply");
+  // Kill switch and single desk: --apply runs only on the machine that holds the opt-in file. Deleting it stops
+  // the desk within one run; no other machine (the laptop's scheduler) ever runs a second desk. Dry runs ignore it.
+  const switchFile = path.join(dir, "desk-apply.on");
+  if (apply && !fs.existsSync(switchFile)) {
+    log.log(`desk: off on this machine (no ${switchFile}); nothing done`);
+    return 0;
+  }
   const maxMerges = config.maxMergesPerRun ?? 1;
+  const maxReopens = config.maxReopensPerRun ?? 2;
   const budgetMs = (config.deskBudgetSec ?? 200) * 1000;
+  const reserveMs = (config.mergeReserveSec ?? 60) * 1000;
   const started = now().getTime();
   const stateFile = path.join(dir, "desk-state.json");
-  const state = readState(stateFile);
+  let state = readState(stateFile);
+  const save = () => {
+    try {
+      writeAtomic(stateFile, state);
+    } catch (e) {
+      log.log(`desk: state not saved: ${e.message}`);
+    }
+  };
   // Ops: every merge, every alert, and a skip whenever its reason (sha + refusing gates) changes. Apply only.
   const ops = (text) => {
     if (!apply) return;
@@ -469,6 +447,7 @@ export async function run(argv, deps = {}) {
     log.log("desk: another desk holds the lock; nothing done");
     return 0;
   }
+  if (apply) state = readState(stateFile); // re-read under the lock: never start from state another run rewrites
   const record = (rec) => appendLog(logFile, { apply, ...rec }, now);
   const summary = {
     mode: apply ? "apply" : "dry",
@@ -553,6 +532,8 @@ export async function run(argv, deps = {}) {
             const every = (config.reopenEveryMin ?? 60) * 60_000;
             if (last && last.sha === ev.sha && now().getTime() - Date.parse(last.at) < every) {
               log.log(`#${n} ${b} => fresh Verify already asked at ${last.at}; waiting`);
+            } else if ((summary.reopened ?? 0) >= maxReopens) {
+              log.log(`#${n} ${b} => reopen cap ${maxReopens} per run reached; next run`);
             } else {
               const reason = why.map((g) => g.detail).join("; ");
               try {
@@ -628,6 +609,16 @@ export async function run(argv, deps = {}) {
           record({ pr: n, sha: ev.sha, decision: "would-merge" });
           continue;
         }
+        // The job is SIGKILLed at its timeout (no finally): only start a merge with time left to confirm and save.
+        const left = budgetMs - (now().getTime() - started);
+        if (left < reserveMs) {
+          log.log(
+            `#${n} ${b} => REFUSE time budget: ${Math.round(left / 1000)}s left, a merge needs ${reserveMs / 1000}s; next run`,
+          );
+          summary.refused++;
+          record({ pr: n, sha: ev.sha, decision: "refused", why: ["time budget before merge"] });
+          break;
+        }
         try {
           gh([
             "pr",
@@ -679,6 +670,7 @@ export async function run(argv, deps = {}) {
         ]
           .filter((m) => m.mergeCommit)
           .slice(-30);
+        save(); // before anything else: a kill from here on must not lose the merge (overlap rule)
         const mc = after.mergeCommit?.oid ?? "?";
         log.log(`#${n} ${b} => MERGED ${ev.sha.slice(0, 10)} as ${String(mc).slice(0, 10)}`);
         record({
@@ -709,13 +701,7 @@ export async function run(argv, deps = {}) {
     log.log(`desk: error ${summary.error}`);
     return 1;
   } finally {
-    if (apply) {
-      try {
-        writeAtomic(stateFile, state);
-      } catch (e) {
-        log.log(`desk: state not saved: ${e.message}`);
-      }
-    }
+    if (apply) save();
     lock.release();
     trimLog(logFile);
     writeAtomic(path.join(dir, "merge-desk.json"), { at: now().toISOString(), ...summary });
