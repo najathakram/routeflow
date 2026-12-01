@@ -190,7 +190,8 @@ const uncommittedCode = changed.filter(isCode);
 if (hasMap && uncommittedCode.length > 0 && !changed.some(isMap) && !bookkeepingDeferred) {
   const list = uncommittedCode.slice(0, 10).join("\n  ");
   process.stderr.write(
-    `Stop gate: code changed but .claude/code-map/ was not updated (CLAUDE.md code-map routine).\n` +
+    `Stop gate: code changed but .claude/code-map/ was not updated (CLAUDE.md code-map routine; ` +
+      `the hand-written map only: generated/** and _meta.json do not count).\n` +
       `${HOW_TO_FIX}\n\nChanged code files:\n  ${list}\n`,
   );
   process.exit(2);
@@ -198,7 +199,7 @@ if (hasMap && uncommittedCode.length > 0 && !changed.some(isMap) && !bookkeeping
 
 // (b) committed drift: code committed AFTER the last commit that touched the
 // map (any session's leftovers, not just this one's). Self-anchoring: the
-// fixing commit touches .claude/code-map/ and becomes the new anchor, and a
+// fixing commit touches the hand-written map and becomes the new anchor, and a
 // commit carrying code + map together is always clean. An uncommitted
 // code-map change counts as the fix in progress — don't re-block.
 if (hasMap && !changed.some(isMap) && !bookkeepingDeferred) {
@@ -217,7 +218,8 @@ if (hasMap && !changed.some(isMap) && !bookkeepingDeferred) {
       const list = codeDrift.slice(0, 10).join("\n  ");
       process.stderr.write(
         `Stop gate: the code map is STALE — code was committed after the last ` +
-          `.claude/code-map/ update (${lastMap.slice(0, 7)}) without refreshing the map ` +
+          `hand-written .claude/code-map/ update (${lastMap.slice(0, 7)}; generated/** and ` +
+          `_meta.json do not count) without refreshing the map ` +
           `(CLAUDE.md code-map routine).\n${HOW_TO_FIX}\n\n` +
           `Unmapped code files (first 10 of ${codeDrift.length}):\n  ${list}\n`,
       );

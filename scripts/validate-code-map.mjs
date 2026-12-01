@@ -387,7 +387,8 @@ if (meta && typeof meta.mappedSha === "string" && meta.mappedSha) {
           const msg =
             `STALE: ${rel(META)}'s mappedSha (${meta.mappedSha.slice(0, 8)}) is behind HEAD ` +
             `(${head.slice(0, 8)}) by ${drift.length} changed file(s) under apps/**, ` +
-            `packages/**, scripts/** with no corresponding .claude/code-map/** update. Check ` +
+            `packages/**, scripts/** with no corresponding hand-written .claude/code-map/** ` +
+            `update (generated/** and _meta.json do not count). Check ` +
             `with: git diff --name-only ${meta.mappedSha} HEAD. Fix with: ` +
             `node scripts/validate-code-map.mjs --stamp (after updating the map).`;
           if (onMaster) {
