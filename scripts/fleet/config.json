@@ -22,6 +22,7 @@
   "maxBehindBy": 20,
   "maxMergesPerRun": 1,
   "deskBudgetSec": 200,
+  "reopenEveryMin": 60,
   "machine": { "default": "pc", "hosts": {} },
   "notes": [
     "Every path gate runs on the new AND the previous path of a renamed file.",
@@ -36,6 +37,7 @@
     "maxBehindBy: a PR ci.yml runs on is judged by the base its latest ci.yml pull_request run TESTED (Merge <head> into <base> in the Parity job log), as gated-merge.sh did; other PRs by the branch lag.",
     "maxMergesPerRun: merges per desk run; the next run re-reads every PR against the new master. deskBudgetSec: stop starting new PRs after this.",
     "productPaused false since the owner resumed product (11-30). neverMerge is backed by HARD_NEVER_MERGE in merge-desk.mjs.",
+    "B2 train: no-overlap-since-test refuses a PR whose files overlap a desk merge (recentMerges in desk-state.json) that landed after its tested base. When tested-base-fresh / no-overlap-since-test are the ONLY refusals, the desk closes and reopens the PR for a fresh Verify (never a rerun), once per sha per reopenEveryMin.",
     "maxBehindBy is a STOP-GAP for base drift (no strict branch protection): a code PR further behind master is refused until updated.",
     "minHeadAgeMinutes: refuse while the head commit is younger, so late-starting workflows register.",
     "machine: name for disk-<machine>.json (pc | laptop | mac); hosts maps a hostname to a name, default otherwise."
