@@ -163,7 +163,14 @@ function makeFakeStore(tenantId: string | null) {
     tobaccoReport: noRegulated,
     regulatedFiling: noRegulated,
   };
-  const txClient = { ...models, ...regulated, $executeRaw: jest.fn().mockResolvedValue(0) };
+  // W-1504 PR-5b: the wipe writes one tenant.financial-data-cleared row in the same transaction.
+  const auditLog = { create: jest.fn().mockResolvedValue({}) };
+  const txClient = {
+    ...models,
+    ...regulated,
+    auditLog,
+    $executeRaw: jest.fn().mockResolvedValue(0),
+  };
 
   // The REAL tenant proxy from prisma.service.ts, not an imitation of it. `deleteMany` is
   // in its SCOPED_METHODS, so it rewrites every call as `where: { ...args.where, tenantId }`

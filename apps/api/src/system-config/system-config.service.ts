@@ -4,6 +4,8 @@ import { EncryptionService } from "../common/encryption.service";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { decryptIfSecret, encryptIfSecret } from "../common/secret-at-rest";
 import { assertCostingMethodAllowed } from "../inventory/costing-method-policy";
+import { requestAuditActor } from "../audit/request-actor";
+import { auditSettingChange } from "./settings-audit";
 
 /**
  * Seller remit-to / how-to-pay info shown to buyers (P5-14). Stored as ONE JSON
@@ -89,20 +91,33 @@ export class SystemConfigService {
   }
 
   async set(key: string, value: string): Promise<void> {
-    if (!this.prisma.getTenantId()) this.refuse("set", key);
+    const tenantId = this.prisma.getTenantId();
+    if (!tenantId) this.refuse("set", key);
     const toStore = encryptIfSecret(SECRET_KEYS, this.encryption, key, value);
-    // Use findFirst + create/update instead of upsert because upsert requires
-    // a composite unique key (tenantId_key) that the forTenant() extension
-    // cannot auto-inject into the `where` clause.
-    const existing = await this.prisma.forTenant().systemConfig.findFirst({ where: { key } });
-    if (existing) {
-      await this.prisma
-        .forTenant()
-        .systemConfig.update({ where: { id: existing.id }, data: { value: toStore } });
-    } else {
-      // tenantId is injected automatically by forTenant() at runtime
-      await (this.prisma.forTenant().systemConfig.create as any)({ data: { key, value: toStore } });
-    }
+    const actor = requestAuditActor();
+    // W-1504 PR-5b (R11): the value and its `settings.changed` row commit together. The row (if any) is locked first,
+    // so `before` is the value this write replaces, not one a concurrent save already overwrote.
+    await this.prisma.tenantTransaction(async (tx) => {
+      await tx.$executeRaw`SELECT 1 FROM "SystemConfig" WHERE "tenantId" = ${tenantId} AND key = ${key} FOR UPDATE`;
+      // Use findFirst + create/update instead of upsert because upsert requires
+      // a composite unique key (tenantId_key) that the forTenant() extension
+      // cannot auto-inject into the `where` clause.
+      const existing = await tx.systemConfig.findFirst({ where: { key } });
+      if (existing) {
+        await tx.systemConfig.update({ where: { id: existing.id }, data: { value: toStore } });
+      } else {
+        // tenantId is injected automatically by the tenant transaction at runtime
+        await tx.systemConfig.create({ data: { key, value: toStore } });
+      }
+      await auditSettingChange(tx, {
+        tenantId,
+        key,
+        before: existing ? this.decrypt(key, existing.value) : null,
+        after: value,
+        secret: SECRET_KEYS.has(key),
+        actor,
+      });
+    });
   }
 
   async getAll(prefix: string): Promise<Record<string, string>> {
