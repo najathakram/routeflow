@@ -1,6 +1,7 @@
 import { roundMoney } from "@routeflow/pricing";
 import {
   addCalendarDays,
+  calendarDayRange,
   calendarDateFromIso,
   startOfLocalDay,
   tenantTodayDay,
@@ -83,10 +84,8 @@ export async function buyerSpendTotal(
         status: ACCRUAL_REVENUE_STATUSES,
         ...(sinceDay
           ? {
-              issueDate: {
-                gte: new Date(`${sinceDay}T00:00:00.000Z`),
-                lte: new Date(`${tenantTodayDay(zone, now)}T00:00:00.000Z`),
-              },
+              // Half-open [sinceDay, tomorrow): an issueDate written with a time of day still counts on its day.
+              issueDate: calendarDayRange(sinceDay, tenantTodayDay(zone, now)),
             }
           : {}),
       },

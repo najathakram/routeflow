@@ -26,6 +26,7 @@ const matches = (row: Row, where: Row): boolean =>
       if (op === "not") return v !== arg;
       if (op === "gte") return v >= arg;
       if (op === "lte") return v <= arg;
+      if (op === "lt") return v < arg;
       throw new Error(`fake db: unsupported filter ${key}.${op}`);
     });
   });
@@ -104,6 +105,26 @@ describe("buyerSpendTotal: windows (SA-1217 LOW-2, M2)", () => {
       inv: [
         inv({ total: 1, issueDate: day("2026-10-17") }), // 29 days back
         inv({ total: 10, issueDate: day("2026-10-16") }), // 30 days back
+      ],
+    });
+    expect(await win(db, 29)).toBe(1);
+    expect(await win(db, 89)).toBe(11);
+  });
+
+  // An issueDate stored with a time of day (estimate conversion writes now()) is still on its day: the window is
+  // half-open [start of the first day, start of tomorrow), so today 15:00 and the first day at 15:00 are both in.
+  it("an invoice at today 15:00 counts in Last 30 and Last 90", async () => {
+    const db = mk({ inv: [inv({ total: 25, issueDate: at("2026-11-15") })] });
+    expect(await win(db, 29)).toBe(25);
+    expect(await win(db, 89)).toBe(25);
+  });
+
+  it("the first day of each window counts at 15:00 too; tomorrow 15:00 never does", async () => {
+    const db = mk({
+      inv: [
+        inv({ total: 1, issueDate: at("2026-10-17") }), // first day of Last 30
+        inv({ total: 10, issueDate: at("2026-08-18") }), // first day of Last 90
+        inv({ total: 100, issueDate: at("2026-11-16") }), // tomorrow
       ],
     });
     expect(await win(db, 29)).toBe(1);
