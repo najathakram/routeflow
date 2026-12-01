@@ -1,10 +1,12 @@
 import { BadRequestException } from "@nestjs/common";
 import type { AuditRef, AuditSnapshot, AuditVia } from "@routeflow/types";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { SECRET_KEYS } from "../system-config/system-config.service";
 import {
   AUDIT_EVENT_REGISTRY,
   AUDIT_REASON_MAX,
-  AUDIT_SECRET_KEYS,
+  AUDIT_SECRET_EXACT_KEYS,
+  AUDIT_SECRET_WORDS,
   AUDIT_VIA_VALUES,
   type AuditEventId,
 } from "./audit-event-registry";
@@ -20,6 +22,8 @@ import {
  */
 export type AuditTx = {
   auditLog: { create(args: { data: Record<string, unknown> }): Promise<unknown> };
+  /** An interactive transaction client omits `$connect`; the global client has it, so it does not compile here. */
+  $connect?: never;
 };
 
 export type AuditEvent = {
@@ -43,26 +47,76 @@ export type AuditEvent = {
   extra?: Record<string, unknown>;
 };
 
-const SECRET = new Set(AUDIT_SECRET_KEYS.map((k) => k.toLowerCase()));
 const VIA = new Set<string>(AUDIT_VIA_VALUES);
+const SECRET_EXACT = new Set<string>(AUDIT_SECRET_EXACT_KEYS);
 
-/** The first deny-listed key anywhere in a snapshot (objects and arrays, any depth, any letter case). */
-function secretKeyIn(value: unknown): string | null {
-  if (Array.isArray(value)) {
-    for (const v of value) {
-      const hit = secretKeyIn(v);
-      if (hit) return hit;
+/** The stored meta is walked to at most this depth (below the envelope root); deeper, or a cycle, is refused. */
+export const AUDIT_META_MAX_DEPTH = 8;
+/** ... and at most this many values in all; more is refused. */
+export const AUDIT_META_MAX_NODES = 2000;
+
+/** Lowercased, with `_`, `-` and `.` removed: `Client_Secret`, `client.secret` and `clientSecret` are one name. */
+const normalise = (name: string) => name.toLowerCase().replace(/[_.-]/g, "");
+
+function namesCredential(name: string): boolean {
+  const n = normalise(name);
+  return SECRET_EXACT.has(n) || AUDIT_SECRET_WORDS.some((w) => n.includes(w));
+}
+
+/** A `{ key }` object may name a secret setting (that it changed); it may not carry anything beside it. */
+const KEY_ONLY = new Set(["key", "changed"]);
+
+/**
+ * The one scan of everything the row stores: before, after, extra and refs, at any depth. Throws on a credential-named
+ * key, on a `{ key, ... }` object whose key names a credential and still carries a value, and on a meta deeper or larger
+ * than the caps (so a cycle or a runaway snapshot is refused, never walked forever).
+ */
+function scanMeta(action: string, meta: unknown): void {
+  let nodes = 0;
+  const walk = (value: unknown, depth: number): void => {
+    if (++nodes > AUDIT_META_MAX_NODES) throw new Error(`audit: ${action} meta is too large`);
+    if (value === null || typeof value !== "object") return;
+    if (depth > AUDIT_META_MAX_DEPTH) throw new Error(`audit: ${action} meta is too deep`);
+    if (Array.isArray(value)) {
+      for (const v of value) walk(v, depth + 1);
+      return;
     }
-    return null;
-  }
-  if (value && typeof value === "object") {
-    for (const [k, v] of Object.entries(value)) {
-      if (SECRET.has(k.toLowerCase())) return k;
-      const hit = secretKeyIn(v);
-      if (hit) return hit;
+    const entries = Object.entries(value);
+    for (const [k, v] of entries) {
+      if (namesCredential(k)) throw new Error(`audit: ${action} meta holds the secret key "${k}"`);
+      if (
+        k === "key" &&
+        typeof v === "string" &&
+        namesCredential(v) &&
+        entries.some(([other]) => !KEY_ONLY.has(other))
+      )
+        throw new Error(`audit: ${action} meta holds the value of the secret key "${v}"`);
+      walk(v, depth + 1);
     }
-  }
-  return null;
+  };
+  walk(meta, 0);
+}
+
+/** The settings key a SystemConfig snapshot names (`{ key }`), when it is one of the encrypted secret settings. */
+function secretSettingKey(snapshot: AuditSnapshot | null): string | null {
+  const key = snapshot?.key;
+  return typeof key === "string" && SECRET_KEYS.has(key) ? key : null;
+}
+
+/**
+ * A secret setting (SystemConfig's `SECRET_KEYS`: the entity id, or a `{ key }` snapshot) records only that it
+ * changed: `{ key }` before and `{ key, changed: true }` after, never a value.
+ */
+function settingSnapshots(
+  entityType: string,
+  ev: AuditEvent,
+): Pick<AuditEvent, "before" | "after"> {
+  if (entityType !== "SystemConfig") return { before: ev.before, after: ev.after };
+  const key = SECRET_KEYS.has(ev.entity.id)
+    ? ev.entity.id
+    : (secretSettingKey(ev.before) ?? secretSettingKey(ev.after));
+  if (!key) return { before: ev.before, after: ev.after };
+  return { before: { key }, after: { key, changed: true } };
 }
 
 export async function writeAuditEvent(tx: AuditTx, ev: AuditEvent): Promise<void> {
@@ -88,8 +142,18 @@ export async function writeAuditEvent(tx: AuditTx, ev: AuditEvent): Promise<void
       message: "Add a reason for this change.",
     });
 
-  const secret = secretKeyIn(ev.before) ?? secretKeyIn(ev.after);
-  if (secret) throw new Error(`audit: ${ev.action} snapshot holds the secret key "${secret}"`);
+  const { before, after } = settingSnapshots(rule.entityType, ev);
+  const meta = {
+    v: 1,
+    via: ev.actor.via,
+    before,
+    after,
+    reason,
+    refs: ev.refs,
+    ...(ev.extra ? { extra: ev.extra } : {}),
+  };
+  // Nothing reaches the row unscanned: the scan reads the exact object that is stored.
+  scanMeta(ev.action, meta);
 
   await tx.auditLog.create({
     data: {
@@ -99,15 +163,7 @@ export async function writeAuditEvent(tx: AuditTx, ev: AuditEvent): Promise<void
       action: rule.action,
       entityType: rule.entityType,
       entityId: ev.entity.id,
-      meta: {
-        v: 1,
-        via: ev.actor.via,
-        before: ev.before,
-        after: ev.after,
-        reason,
-        refs: ev.refs,
-        ...(ev.extra ? { extra: ev.extra } : {}),
-      },
+      meta,
     },
   });
 }

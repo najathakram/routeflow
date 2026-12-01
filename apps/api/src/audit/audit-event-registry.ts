@@ -54,16 +54,15 @@ export const AUDIT_ENTITY_TYPE_VALUES = [
 /** A reason is trimmed and cut to this length (the credit-note void DTO's `MaxLength(500)`). */
 export const AUDIT_REASON_MAX = 500;
 
-/** Keys a before/after snapshot may never hold, at any depth, in any letter case. */
-export const AUDIT_SECRET_KEYS = [
-  "password",
-  "passwordHash",
-  "pin",
-  "pinHash",
-  "token",
-  "apiKey",
-  "secret",
-] as const;
+/**
+ * Credential words. A stored meta key (anywhere: before, after, extra, refs, any depth) is refused when, lowercased
+ * with `_`, `-` and `.` removed, it CONTAINS one of these (`smtpPassword`, `client_secret`, `refreshToken`,
+ * `api-key`), and so is a `{ key }` object whose key names one while it still carries a value.
+ */
+export const AUDIT_SECRET_WORDS = ["password", "secret", "token", "apikey"] as const;
+
+/** Refused only as the whole normalised key (`pinned` and `spinner` are ordinary keys). */
+export const AUDIT_SECRET_EXACT_KEYS = ["pin", "pinhash"] as const;
 
 type Reason = AuditEventRule["reason"];
 /** One registry row in a table: [id, reason, label, overrides]. The stored action is the id unless overridden. */
@@ -158,7 +157,7 @@ export const AUDIT_EVENT_REGISTRY = {
     ["return.refund-recorded", "optional", "Refund recorded"],
   ]),
   ...area("COST", "Product", CATALOG, [["product.cost-changed", "none", "Cost changed"]]),
-  // People: never a secret value in before/after (AUDIT_SECRET_KEYS).
+  // People: never a credential in the stored meta (AUDIT_SECRET_WORDS).
   ...area("PEOPLE", "User", TENANT_ADMIN, [
     ["user.created", "none", "Staff member added"],
     ["user.role-changed", "none", "Role changed"],

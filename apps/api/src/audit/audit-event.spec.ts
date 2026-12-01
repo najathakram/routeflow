@@ -1,7 +1,13 @@
 import { BadRequestException } from "@nestjs/common";
 import { API_ERROR_CODES } from "../common/api-error-codes";
-import { writeAuditEvent, type AuditEvent } from "./audit-event";
+import {
+  AUDIT_META_MAX_DEPTH,
+  AUDIT_META_MAX_NODES,
+  writeAuditEvent,
+  type AuditEvent,
+} from "./audit-event";
 import { AUDIT_REASON_MAX } from "./audit-event-registry";
+import { SECRET_KEYS } from "../system-config/system-config.service";
 
 /**
  * W-1504 PR-1 (R1, R2; T1, T2): `writeAuditEvent` is the one writer of the v1 audit envelope. It writes exactly one
@@ -221,5 +227,138 @@ describe("writeAuditEvent: refusals write nothing (T1, R2; L-202 no fail-open)",
     await refused(voidEvent({ after: { list: [{ apiKey: "x" }] } }), /secret/);
     for (const key of ["password", "pin", "pinHash", "secret"])
       await refused(voidEvent({ before: { [key]: "x" } }), /secret/);
+  });
+});
+
+describe("writeAuditEvent: every stored meta field is scanned before the insert", () => {
+  async function refused(ev: AuditEvent, match: RegExp) {
+    const { tx, create } = fakeTx();
+    await expect(writeAuditEvent(tx, ev)).rejects.toThrow(match);
+    expect(create).not.toHaveBeenCalled();
+  }
+
+  it.each([
+    "smtpPassword",
+    "clientSecret",
+    "api_key",
+    "API-Key",
+    "refreshToken",
+    "tokenHash",
+    "client.secret",
+    "Password_Confirm",
+  ])("a key containing a credential word (%s), in any letter case or separator", async (key) => {
+    await refused(voidEvent({ before: { [key]: "x" } }), /secret/);
+  });
+
+  it("every SystemConfig secret key name, used as a snapshot key", async () => {
+    for (const key of SECRET_KEYS) await refused(voidEvent({ after: { [key]: "x" } }), /secret/);
+  });
+
+  it("a { key, value } snapshot whose key names a credential", async () => {
+    await refused(voidEvent({ before: { key: "zoho.refreshToken", value: "x" } }), /secret/);
+    await refused(
+      voidEvent({ after: { changes: [{ key: "email.smtpPassword", value: "x" }] } }),
+      /secret/,
+    );
+  });
+
+  it("a credential nested in extra", async () => {
+    await refused(
+      voidEvent({ extra: { provider: { settings: { clientSecret: "x" } } } }),
+      /secret/,
+    );
+  });
+
+  it("a credential carried on a ref", async () => {
+    await refused(
+      voidEvent({ refs: [{ type: "Order", id: "ord-1", token: "x" } as never] }),
+      /secret/,
+    );
+    await refused(
+      voidEvent({ refs: [{ type: "Order", id: "ord-1", label: { apiKey: "x" } } as never] }),
+      /secret/,
+    );
+  });
+
+  it("pin and pinHash stay exact matches: pinned or spinner are ordinary keys", async () => {
+    await refused(voidEvent({ before: { PIN: "1234" } }), /secret/);
+    const { tx, create } = fakeTx();
+    await writeAuditEvent(tx, voidEvent({ before: { pinned: true, spinner: "a" } }));
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it("a snapshot nested deeper than the cap, or a cycle, is refused, never walked forever", async () => {
+    let deep: Record<string, unknown> = { status: "VOID" };
+    for (let i = 0; i < AUDIT_META_MAX_DEPTH + 2; i++) deep = { child: deep };
+    await refused(voidEvent({ after: deep }), /too deep/);
+    const loop: Record<string, unknown> = { status: "VOID" };
+    loop.self = loop;
+    await refused(voidEvent({ after: loop }), /too deep/);
+  });
+
+  it("a snapshot larger than the cap is refused", async () => {
+    const rows = Array.from({ length: AUDIT_META_MAX_NODES + 1 }, (_, i) => ({ id: `r${i}` }));
+    await refused(voidEvent({ after: { rows } }), /too large/);
+  });
+});
+
+describe("writeAuditEvent: a secret setting records only that it changed", () => {
+  const settings = (over: Partial<AuditEvent>): AuditEvent => ({
+    tenantId: "t-acme",
+    action: "settings.changed",
+    entity: { type: "SystemConfig", id: "invoice.prefix" },
+    actor: staff,
+    before: { value: "INV" },
+    after: { value: "AC" },
+    refs: [],
+    ...over,
+  });
+
+  it.each([...SECRET_KEYS])("entity id %s: no before or after value is stored", async (key) => {
+    const { tx, create } = fakeTx();
+    await writeAuditEvent(
+      tx,
+      settings({
+        entity: { type: "SystemConfig", id: key },
+        before: { value: "old-v" },
+        after: { value: "new-v" },
+      }),
+    );
+    const data = written(create);
+    expect(data.meta).toMatchObject({ before: { key }, after: { key, changed: true } });
+    expect(JSON.stringify(data)).not.toMatch(/old-v|new-v/);
+  });
+
+  it.each([...SECRET_KEYS])(
+    "a { key: %s } snapshot: no before or after value is stored",
+    async (key) => {
+      const { tx, create } = fakeTx();
+      await writeAuditEvent(
+        tx,
+        settings({ before: { key, value: "old-v" }, after: { key, value: "new-v" } }),
+      );
+      const data = written(create);
+      expect(data.meta).toMatchObject({ before: { key }, after: { key, changed: true } });
+      expect(JSON.stringify(data)).not.toMatch(/old-v|new-v/);
+    },
+  );
+
+  it("an ordinary setting keeps its before and after values", async () => {
+    const { tx, create } = fakeTx();
+    await writeAuditEvent(tx, settings({}));
+    expect(written(create).meta).toMatchObject({
+      before: { value: "INV" },
+      after: { value: "AC" },
+    });
+  });
+});
+
+describe("writeAuditEvent: takes a transaction client, never the global one", () => {
+  it("is a compile-time refusal (a client with $connect is not an AuditTx)", () => {
+    const globalClient = { auditLog: { create: jest.fn() }, $connect: jest.fn() };
+    const call = () =>
+      // @ts-expect-error the global client is not a transaction client
+      writeAuditEvent(globalClient, voidEvent());
+    expect(typeof call).toBe("function");
   });
 });

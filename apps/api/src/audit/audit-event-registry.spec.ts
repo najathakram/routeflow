@@ -25,7 +25,8 @@ describe("audit registry: the API copy equals the shared list (L-072)", () => {
     "AUDIT_VIA_VALUES",
     "AUDIT_AREA_VALUES",
     "AUDIT_ENTITY_TYPE_VALUES",
-    "AUDIT_SECRET_KEYS",
+    "AUDIT_SECRET_WORDS",
+    "AUDIT_SECRET_EXACT_KEYS",
     "AUDIT_REASON_MAX",
   ])("%s", (name) => {
     expect(shared[name]).toBeDefined();
