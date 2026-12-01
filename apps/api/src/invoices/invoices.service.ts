@@ -2268,11 +2268,11 @@ export class InvoicesService {
    * lines into phantom box splits). Cancels order lines no invoice bills; preserves the order's
    * effective tax rate. No-op when the order has no surviving (non-void) invoices.
    */
-  async recomputeOrderFromInvoices(orderId: string, tx?: any) {
+  async recomputeOrderFromInvoices(orderId: string, tx?: any, actorId?: string | null) {
     // SA-093 (#1185 round 5, item B) -- see withOrderRecomputeLock's own doc for the deadlock analysis.
     if (!tx) {
       return withOrderRecomputeLock(this.prisma, orderId, (innerTx) =>
-        this.recomputeOrderFromInvoices(orderId, innerTx),
+        this.recomputeOrderFromInvoices(orderId, innerTx, actorId),
       );
     }
     const db = tx;
@@ -2403,7 +2403,8 @@ export class InvoicesService {
       touched,
     });
     const deps = { logger: this.logger, tenantId }; // B1530: the rewrite settles stock like an order edit
-    if (touched.lines) await settleBackSyncStock(db, deps, order, order.lineItems as any[]);
+    if (touched.lines)
+      await settleBackSyncStock(db, deps, order, order.lineItems as any[], actorId);
     // Row 372 MF2: an invoice edit that rewrote the order's lines moves its revision (an open editor is stale).
     await bumpRevisionIfSaleMoved(db, tenantId, order, totals, touched);
     return totals;
@@ -3219,7 +3220,7 @@ export class InvoicesService {
       });
       // Backward sync: keep the linked order in step with the edited invoice.
       // SA-233/235: ALWAYS the full coverage recompute (no payload-shape gate); identical rows are skipped inside it.
-      if (inv.orderId) await this.recomputeOrderFromInvoices(inv.orderId);
+      if (inv.orderId) await this.recomputeOrderFromInvoices(inv.orderId, undefined, actor?.sub);
       return updated;
     }
 
