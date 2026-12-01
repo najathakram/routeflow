@@ -4025,6 +4025,72 @@ describe("PlatformAdminService — audit provenance", () => {
     expect(res.data[1].tenant).toBeNull();
   });
 
+  it("R-636 follow-up: a row with no userId names its actor from impersonatedBy (a platform admin acting directly)", async () => {
+    (prisma as any).auditLog.findMany.mockResolvedValue([
+      {
+        id: "log-3",
+        tenantId: TENANT_ID,
+        userId: null,
+        impersonatedBy: "super-1",
+        action: "user.status-changed",
+        entityType: "User",
+        entityId: "u-9",
+        ip: null,
+        meta: {},
+        createdAt: new Date(),
+      },
+      {
+        id: "log-4",
+        tenantId: null,
+        userId: "super-1",
+        impersonatedBy: null,
+        action: "PATCH /platform-admin/tenants/x/status",
+        entityType: "platform-admin",
+        entityId: "tenants",
+        ip: null,
+        meta: null,
+        createdAt: new Date(),
+      },
+    ]);
+    (prisma as any).auditLog.count.mockResolvedValue(2);
+    prisma.user.findMany.mockResolvedValue([
+      { id: "super-1", username: "aaron", email: "aaron@rf.co", role: "SUPER_ADMIN" },
+    ] as any);
+    prisma.tenant.findMany.mockResolvedValue([
+      { id: TENANT_ID, slug: "acme", name: "Acme Corp" },
+    ] as any);
+
+    const res = await service.getAuditLogs({}, 1, 50);
+
+    const platformActor = {
+      id: "super-1",
+      username: "aaron",
+      email: "aaron@rf.co",
+      isPlatform: true,
+    };
+    expect(res.data[0].actor).toEqual(platformActor);
+    // the backoffice row (no tenant) written by the interceptor still names the admin by userId
+    expect(res.data[1].actor).toEqual(platformActor);
+    expect(prisma.user.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: { in: ["super-1"] } } }),
+    );
+  });
+
+  it("R-636 follow-up: the userId filter also matches a row whose userId is null and whose impersonatedBy is that user", async () => {
+    (prisma as any).auditLog.findMany.mockResolvedValue([]);
+    (prisma as any).auditLog.count.mockResolvedValue(0);
+    prisma.user.findMany.mockResolvedValue([] as any);
+    prisma.tenant.findMany.mockResolvedValue([] as any);
+
+    await service.getAuditLogs({ userId: "super-1" }, 1, 50);
+
+    const where = { OR: [{ userId: "super-1" }, { userId: null, impersonatedBy: "super-1" }] };
+    expect((prisma as any).auditLog.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where }),
+    );
+    expect((prisma as any).auditLog.count).toHaveBeenCalledWith({ where });
+  });
+
   it("exposes known action facets for the filter dropdown", () => {
     const facets = service.getAuditLogFacets();
     expect(facets.actions.find((a) => a.code === "IMPERSONATION_STARTED")?.label).toBe(
