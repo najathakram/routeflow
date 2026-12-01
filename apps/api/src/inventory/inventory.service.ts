@@ -57,6 +57,7 @@ import { resolveReceiveLines, type ReceiveResolveFault } from "./po-receive-reso
 import { bareVariantLabel } from "../products/product-variant-name";
 import { effectiveCostingMethod } from "./costing-method-policy";
 import { writeCostChanged } from "../products/cost-audit";
+import { assertUniqueCostBasisProducts } from "./cost-basis-duplicates";
 import { costDecimal, planLotConsumption } from "./costing";
 import { REPLAY_CORRECTION_PREFIX, foldLedger, isReplayCorrection } from "./fold-ledger";
 import { resolveSaleCost, saleMovementRow } from "./sale-movement";
@@ -2932,6 +2933,8 @@ export class InventoryService {
     performedById: string,
     impersonatedBy: string | null = null,
   ) {
+    // R-660: one entry per product, checked on the payload before any read (the HTTP pipe refuses it first).
+    assertUniqueCostBasisProducts(dto.items);
     const productIds = Array.from(new Set(dto.items.map((i) => i.productId)));
     const products = await this.prisma
       .forTenant()

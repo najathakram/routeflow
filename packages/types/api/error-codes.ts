@@ -1232,6 +1232,8 @@ export const API_ERROR_CODES = {
   LEGACY_IMPORT_COMMITTED_REF: "LEGACY_IMPORT_COMMITTED_REF",
   /** 400 from any write whose audit row needs a reason (its AUDIT_EVENT_REGISTRY row says `reason: "required"`) when the reason is blank. Nothing was changed (W-1504). */
   AUDIT_REASON_REQUIRED: "AUDIT_REASON_REQUIRED",
+  /** 400 from bulk Set cost when one product appears twice in `items`: which cost wins is ambiguous, so nothing is written (W-1504 R-660). Send each product once. */
+  SET_COST_DUPLICATE_PRODUCT: "SET_COST_DUPLICATE_PRODUCT",
 } as const;
 
 /** The `flag` of a PLAN_GATE body that gates a count (a meter), not a feature flag. Not an error code. */

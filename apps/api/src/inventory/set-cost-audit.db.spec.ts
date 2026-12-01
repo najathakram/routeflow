@@ -257,4 +257,39 @@ describeDb("W-1504 R9 inventory Set cost writes product.cost-changed: real Postg
     expect(await prisma.stockMovement.count({ where: { productId: p.id } })).toBe(0);
     expect(await costRows(w, p.id)).toHaveLength(0);
   });
+
+  // R-660 F1 (r2-b, R660-1/R660-2): a bulk Set cost naming one product twice read a stale "before" (one locked read for
+  // the whole batch) and could leave a trail that disagrees with the stored cost. Ruling: refuse it, 400, nothing written.
+  it.each([
+    ["PC-8 (R660-1) [p 5, p 7] from 3", 5, 7],
+    ["PC-9 (R660-2) [p 5, p 3] from 3", 5, 3],
+  ])(
+    "%s is a 400 SET_COST_DUPLICATE_PRODUCT: no row, no movement, cost unchanged",
+    async (_n, a, b) => {
+      const w = await world("dup");
+      const p = await seedProduct(w, "Twice");
+
+      const err = await inTenant(w, () =>
+        inventory.bulkSetCostBasis(
+          {
+            items: [
+              { productId: p.id, unitCost: a },
+              { productId: p.id, unitCost: b },
+            ],
+          } as never,
+          w.userId,
+        ),
+      ).catch((e: unknown) => e);
+
+      expect((err as { getStatus?: () => number }).getStatus?.()).toBe(400);
+      expect((err as { getResponse: () => unknown }).getResponse()).toMatchObject({
+        code: "SET_COST_DUPLICATE_PRODUCT",
+      });
+      expect(await costRows(w)).toHaveLength(0);
+      expect(Number((await productOf(p.id)).standardCost)).toBe(3);
+      expect(
+        await prisma.stockMovement.count({ where: { tenantId: w.tenantId, productId: p.id } }),
+      ).toBe(0);
+    },
+  );
 });
