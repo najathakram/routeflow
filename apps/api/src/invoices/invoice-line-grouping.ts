@@ -1,3 +1,5 @@
+import { InternalServerErrorException } from "@nestjs/common";
+import { API_ERROR_CODES } from "../common/api-error-codes";
 import { LINE_GROUPING_SEED_KEY } from "./invoice-layout";
 
 /**
@@ -30,19 +32,25 @@ export async function seedLineGrouping(systemConfig: {
 
 /**
  * `seedLineGrouping`'s reader over a Prisma client or transaction, for a caller that holds no SystemConfigService (the
- * estimate convert, as `configuredTaxRateFraction` does). `db` is tenant-scoped (a `tenantTransaction` tx or `forTenant()`).
- * A caller that can run with NO request tenant (`forTenant()` then falls back to an unscoped client) passes its explicit
- * `tenantId`, which goes into the `where`, so the read can never see another tenant's row.
+ * estimate convert, as `configuredTaxRateFraction` does). Every read is `where { tenantId, key }`. The `tenantId` is
+ * REQUIRED: a missing one (null, undefined or "") throws the coded 500 `SYSTEM_CONFIG_TENANT_REQUIRED` before any
+ * query, the same refusal SystemConfigService gives; there is no key-only fallback. Every caller is pinned by the spec.
  */
 export function configReaderOf(
   db: { systemConfig: { findFirst(args: any): Promise<{ value: string } | null> } },
-  tenantId?: string | null,
+  tenantId: string | null | undefined,
 ) {
+  if (!tenantId) {
+    throw new InternalServerErrorException({
+      code: API_ERROR_CODES.SYSTEM_CONFIG_TENANT_REQUIRED,
+      message: "Settings were read without a business. This is a RouteFlow bug.",
+    });
+  }
   return {
     get: async (key: string) =>
       (
         await db.systemConfig.findFirst({
-          where: tenantId ? { tenantId, key } : { key },
+          where: { tenantId, key },
           select: { value: true },
         })
       )?.value ?? null,
