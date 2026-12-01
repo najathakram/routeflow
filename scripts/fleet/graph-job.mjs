@@ -7,7 +7,8 @@
 // starts scripts/graph-refresh.mjs DETACHED and returns. Near-realtime (owner ask 2026-12-01: keep the graph
 // almost realtime at no token cost): the job runs every 5 min and there are two kinds of refresh.
 //   INCREMENTAL (graph-refresh --incremental: only the files changed since BUILT_AT, AST, no LLM, no heavy
-//     slot) whenever origin/master is >= --min-behind (1) commits past BUILT_AT's sha.
+//     slot QUEUE) whenever origin/master is >= --min-behind (1) commits past BUILT_AT's sha. It still obeys the
+//     heavy slot's machine caps (~/.routeflow/heavy-slot/max-cpu, max-mem): over one, it waits for the next tick.
 //   FULL (graph-refresh in the heavy slot) when the last full rebuild is >= --full-every-h old (nightly), the
 //     last incremental's canary did not pass, or the last run failed; and only when the last full start was
 //     >= --min-gap-min ago and the heavy-slot queue is empty with a slot free (never delays a verify or push).
@@ -23,6 +24,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  inspectMaxCpuFile,
+  inspectMaxMemFile,
+  loadOverReason,
+  parseLoadPct,
+  sampleMachineLoad,
+} from "../lib/heavy-slot.mjs";
 import { HERE, fleetDir, writeAtomic } from "./lib.mjs";
 
 export const DEFAULT_HOST = "C:/ClaudeCode/rf-mobile-release";
@@ -98,6 +106,7 @@ export function decide({
   minGapMin = DEFAULT_MIN_GAP_MIN,
   fullEveryH = DEFAULT_FULL_EVERY_H,
   slot,
+  loadOver = null,
 }) {
   const where = `graph@${builtSha ? builtSha.slice(0, 9) : "none"} ${behind ?? "?"} behind`;
   const alertNote = alert ? `; REFRESH-ALERT: ${alert.trim().split("\n")[0].slice(0, 160)}` : "";
@@ -139,11 +148,19 @@ export function decide({
     if (!wait) return out(true, "full", true, `full rebuild due (${fullWhy}), starting`);
     // a healthy graph keeps moving incrementally while the full rebuild waits; a failing one does not retry
     if (moved && builtSha && !lastFailed)
-      return out(true, "incremental", true, `full due (${fullWhy}) but ${wait}; incremental now`);
+      return incremental(`full due (${fullWhy}) but ${wait}`, "incremental now");
     return out(false, null, true, `full rebuild due (${fullWhy}), ${wait}`);
   }
   if (!moved) return out(false, null, true, `fresh (incremental at >= ${minBehind})`);
-  return out(true, "incremental", true, "master moved, starting incremental refresh");
+  return incremental("master moved", "starting incremental refresh");
+
+  // an incremental run (~3 min, one python process) skips the heavy-slot QUEUE but still obeys the slot's
+  // machine caps (max-cpu / max-mem): over a cap it waits for the next 5-min tick instead of adding load
+  function incremental(why, go) {
+    return loadOver
+      ? out(false, null, true, `${why}; incremental waits: machine ${loadOver}`)
+      : out(true, "incremental", true, `${why}, ${go}`);
+  }
 }
 
 function gitOut(host, ...args) {
@@ -260,7 +277,21 @@ const flags = (argv) => {
   return o;
 };
 
-export function main(argv = process.argv.slice(2)) {
+/** The heavy slot's machine caps (max-cpu / max-mem files, else its env defaults) vs one load sample. */
+export async function machineOver(slotDir, sample = sampleMachineLoad) {
+  const cap = (f, env) => (f.state === "ok" ? f.value : parseLoadPct(env));
+  const caps = {
+    maxCpuPct: cap(inspectMaxCpuFile(slotDir), process.env.RF_HEAVY_SLOT_MAX_CPU_PCT),
+    maxMemPct: cap(inspectMaxMemFile(slotDir), process.env.RF_HEAVY_SLOT_MAX_MEM_PCT),
+  };
+  try {
+    return loadOverReason(await sample(), caps);
+  } catch {
+    return null; // an unreadable sample never blocks the graph
+  }
+}
+
+export async function main(argv = process.argv.slice(2), { sample = sampleMachineLoad } = {}) {
   const child = argv[0] === "child";
   const o = flags(child ? argv.slice(1) : argv);
   const host = path.resolve(o.host || process.env.GRAPHIFY_HOST || DEFAULT_HOST);
@@ -271,12 +302,16 @@ export function main(argv = process.argv.slice(2)) {
   }
   const slotDir = o["slot-dir"] || path.join(os.homedir(), ".routeflow", "heavy-slot");
   const facts = gather({ host, slotDir });
-  const d = decide({
+  const opts = {
     ...facts,
     minBehind: Number(o["min-behind"] ?? DEFAULT_MIN_BEHIND),
     minGapMin: Number(o["min-gap-min"] ?? DEFAULT_MIN_GAP_MIN),
     fullEveryH: Number(o["full-every-h"] ?? DEFAULT_FULL_EVERY_H),
-  });
+  };
+  let d = decide(opts);
+  // only an incremental start pays the ~3 s machine sample (a full one waits in the slot's own admission)
+  if (d.launch && d.mode === "incremental")
+    d = decide({ ...opts, loadOver: await machineOver(slotDir, sample) });
   if (facts.state.finishedAt && facts.state.exitCode && !facts.alert)
     d.line += `; last run exited ${facts.state.exitCode}`;
   if (facts.state.pid && !facts.state.finishedAt && !facts.running)
@@ -289,5 +324,5 @@ export function main(argv = process.argv.slice(2)) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  process.exitCode = main();
+  process.exitCode = await main();
 }
