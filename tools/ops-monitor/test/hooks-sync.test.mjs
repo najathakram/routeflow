@@ -870,25 +870,32 @@ test("settings.json: the old trackers are retired, the ops hooks are appended, t
   );
   assertInOrder("SessionStart", [
     { matcher: null, command: "node scripts/check-git-hooks.mjs --warn" },
-    { matcher: null, command: "node .claude/hooks/ops-brief.mjs" },
-    { matcher: null, command: "node .claude/hooks/ops-status.mjs" },
+    { matcher: null, command: "node .claude/hooks/ops-run.mjs .claude/hooks/ops-brief.mjs" },
+    { matcher: null, command: "node .claude/hooks/ops-run.mjs .claude/hooks/ops-status.mjs" },
   ]);
   assertInOrder("UserPromptSubmit", [
-    { matcher: null, command: "node .claude/hooks/ops-brief.mjs" },
+    { matcher: null, command: "node .claude/hooks/ops-run.mjs .claude/hooks/ops-brief.mjs" },
   ]);
   assertInOrder("PostToolUse", [
     { matcher: "Write|Edit|MultiEdit", command: "node .claude/hooks/post_tool_use.mjs" },
-    { matcher: "Bash", command: "node .claude/hooks/ops-post-push.mjs" },
+    { matcher: "Bash", command: "node .claude/hooks/ops-run.mjs .claude/hooks/ops-post-push.mjs" },
     {
       matcher: "Write|Edit|MultiEdit|SendMessage",
-      command: "node .claude/hooks/ops-post-plan.mjs",
+      command: "node .claude/hooks/ops-run.mjs .claude/hooks/ops-post-plan.mjs",
     },
   ]);
   assertInOrder("Stop", [
     { matcher: null, command: "node .claude/hooks/stop.mjs" },
-    { matcher: null, command: "node .claude/hooks/ops-stop.mjs" },
-    { matcher: null, command: "node .claude/hooks/ops-status.mjs" },
+    { matcher: null, command: "node .claude/hooks/ops-run.mjs .claude/hooks/ops-stop.mjs" },
+    { matcher: null, command: "node .claude/hooks/ops-run.mjs .claude/hooks/ops-status.mjs" },
   ]);
+  // Every ops hook goes through the trampoline (current code from the ops tree), never directly:
+  // a direct registration would run the session tree's copy, and next to a trampoline one, twice.
+  assert.deepEqual(
+    all.filter((c) => /node \.claude\/hooks\/ops-(?!run\.mjs)/.test(c)),
+    [],
+    "no direct ops hook registration",
+  );
   assert.ok(
     Array.isArray(settings.permissions.allow) && settings.permissions.allow.includes("WebFetch"),
     "permissions untouched",
