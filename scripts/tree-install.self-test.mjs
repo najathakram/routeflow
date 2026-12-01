@@ -540,6 +540,70 @@ fs.writeFileSync(planPath, planOrig);
 fs.chmodSync(planPath, 0o444);
 reseal(planPath);
 
+// a stopped run's rerun: node_modules with no tree-install marker gets the recovery hint
+const message = async (fn) => {
+  try {
+    await fn();
+    return "no throw";
+  } catch (e) {
+    return e.message;
+  }
+};
+const treeK = mkTree("treeK");
+write(path.join(treeK, "node_modules", "left-pad", "index.js"), "half\n");
+check(
+  "node_modules with no marker (a stopped run): refused with the recovery hint",
+  /stopped part-way.*delete/.test(await message(() => main(["--tree", treeK], deps([])))),
+  true,
+);
+check(
+  "node_modules with the marker (a finished install): plain refusal, no hint",
+  /stopped part-way/.test(await message(() => main(["--tree", treeA], deps([])))),
+  false,
+);
+
+// Windows: the seal fails if icacls could not seal every file (it exits 0 on a partial failure)
+if (IS_WIN) {
+  const part = path.join(tmp, "partial");
+  write(path.join(part, "a.js"), "a");
+  write(path.join(part, "sub", "b.js"), "b");
+  icacls(path.join(part, "sub", "b.js"), "/deny", "*S-1-3-4:(WDAC)"); // the owner loses WRITE_DAC
+  check(
+    "winAcl.seal on a partial icacls failure throws",
+    (await outcome(() => winAcl.seal(part))).startsWith(
+      "threw icacls sealed 3 of 4 paths in " + part,
+    ),
+    true,
+  );
+  const storeBase3 = path.join(tmp, "store3");
+  const treeP = mkTree("treeP");
+  const calls = [];
+  const lockOne = (cmd, args, opts) => {
+    const r = fakeRun(calls)(cmd, args, opts);
+    if (args.at(-2) === "--store-step")
+      icacls(
+        path.join(args.at(-1), "node_modules", "left-pad", "index.js"),
+        "/deny",
+        "*S-1-3-4:(WDAC)",
+      );
+    return r;
+  };
+  const env3 = { RF_INSTALL_STORE: storeBase3 };
+  check(
+    "a partly sealed store build: install fails, no store renamed into place, tree untouched",
+    [
+      (
+        await outcome(() =>
+          main(["--tree", treeP], deps(calls, { env: env3, acl: winAcl, run: lockOne })),
+        )
+      ).startsWith("threw icacls sealed"),
+      fs.existsSync(path.join(storeBase3, `v${FORMAT}`, sha)),
+      fs.existsSync(path.join(treeP, "node_modules")),
+    ],
+    [true, false, false],
+  );
+}
+
 // Windows: every tree deleter removes a linked tree; the store stays sealed and the next tree links
 if (IS_WIN) {
   const repo = mkTree("repo");

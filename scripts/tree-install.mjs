@@ -28,6 +28,7 @@ export const PLAN_FILE = ".tree-install-plan.json";
 export const TREE_MARKER = ".tree-install.json";
 export const ACE = "*S-1-1-0:(WD,AD)"; // Everyone: deny write-data + append (WA would block hardlinking)
 export const ACE_SAMPLE = 64;
+const RECOVER = "delete the tree's node_modules (any tool; the store stays), then re-run";
 const IS_WIN = process.platform === "win32";
 const SELF = fileURLToPath(import.meta.url);
 // More libuv threads for the parallel link step (read when the pool first starts).
@@ -158,8 +159,12 @@ const PS_MISSING =
 /** The Windows seal. seal(dir): the deny ACE on dir and everything in it. missing(paths): the paths without it. */
 export const winAcl = {
   seal(dir) {
-    const r = spawnSync("icacls", [dir, "/deny", ACE, "/T", "/C", "/Q"], { windowsHide: true });
-    if (r.status !== 0) throw new Error(`icacls could not seal ${dir} (exit ${r.status})`);
+    const opts = { encoding: "utf8", windowsHide: true };
+    const r = spawnSync("icacls", [dir, "/deny", ACE, "/T", "/C", "/Q"], opts);
+    // /C exits 0 even when files failed; stdout ends "Successfully processed N files; Failed processing M files"
+    const [ok, failed] = (String(r.stdout).match(/\d+/g) ?? []).slice(-2).map(Number);
+    if (r.status !== 0 || failed !== 0)
+      throw new Error(`icacls sealed ${ok} of ${ok + failed} paths in ${dir} (exit ${r.status})`);
   },
   missing(paths) {
     const env = { ...process.env, RF_ACE_PATHS: paths.join("\n") };
@@ -338,7 +343,10 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   const refuseIfModules = (when) => {
     const has = (r) => fs.lstatSync(path.join(tree, r), { throwIfNoEntry: false });
     const present = moduleRoots(workspaces).filter(has);
-    if (present.length) throw new Refusal(`${tree} ${when} has ${present.join(", ")}; not linked`);
+    if (!present.length) return;
+    const done = when === "now" || fs.existsSync(path.join(tree, "node_modules", TREE_MARKER));
+    const hint = done ? "" : `; a run may have stopped part-way: ${RECOVER}`;
+    throw new Refusal(`${tree} ${when} has ${present.join(", ")}; not linked${hint}`);
   };
   refuseIfModules("already");
   const storeRoot = storeRootFor(env);
@@ -371,8 +379,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   try {
     await materialize(storeDir, tree, plan, { builtIn: manifest.builtIn, workspaces });
   } catch (e) {
-    e.message += `. Linking stopped part-way: delete this tree's node_modules folders with any tool (a delete never `;
-    e.message += "touches the store), then re-run.";
+    e.message += `. Linking stopped part-way: ${RECOVER}.`;
     throw e;
   }
   const marker = { lockSha: sha, store: storeDir };
