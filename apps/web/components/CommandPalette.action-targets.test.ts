@@ -2,21 +2,23 @@ import { existsSync, readFileSync } from "fs";
 import { join } from "path";
 
 /**
- * B1019 class pin: every create entry in the command palette pushes `<base>?action=new`
- * (via `createHref("<base>")` or a literal `?action=` target). A page that never reads the
- * `action` search param silently ignores it and just lists records, so each base's page file
- * must read it. Add the page-side handling (see products/page.tsx) when adding a new base.
+ * B1019 class pin: every quick action with `opensCreate` goes to `<href>?action=new`
+ * (quickActionHref in nav-index.ts, which the command palette and every other surface use).
+ * A page that never reads the `action` search param silently ignores it and just lists
+ * records, so each such page file must read it. Add the page-side handling (see
+ * products/page.tsx) when adding a new `opensCreate: true` action.
  */
-const paletteSrc = readFileSync(join(__dirname, "CommandPalette.tsx"), "utf8");
+const dashboard = join(__dirname, "..", "app", "(dashboard)");
+const navIndexSrc = readFileSync(join(dashboard, "_components", "nav-index.ts"), "utf8");
 
 function bases(): string[] {
   const found = new Set<string>();
-  for (const m of paletteSrc.matchAll(/createHref\(\s*"(\/[^"]*)"\s*\)/g)) found.add(m[1]);
-  for (const m of paletteSrc.matchAll(/["'`](\/[A-Za-z0-9/_-]*)\?action=/g)) found.add(m[1]);
+  for (const m of navIndexSrc.matchAll(/href:\s*"(\/[^"]*)",\s*opensCreate:\s*true/g))
+    found.add(m[1]);
   return [...found].sort();
 }
 
-const pageFile = (base: string) => join(__dirname, "..", "app", "(dashboard)", base, "page.tsx");
+const pageFile = (base: string) => join(dashboard, base, "page.tsx");
 
 describe("CommandPalette create targets (B1019)", () => {
   it("finds the create bases it is meant to pin", () => {
@@ -30,8 +32,8 @@ describe("CommandPalette create targets (B1019)", () => {
     const reads = /get\(\s*["']action["']\s*\)/.test(src);
     if (!reads) {
       throw new Error(
-        `CommandPalette pushes ${base}?action=new but ${base}/page.tsx never reads the "action" ` +
-          `search param, so the palette's create entry only lists records and never opens the create UI.`,
+        `Quick action opens ${base}?action=new but ${base}/page.tsx never reads the "action" ` +
+          `search param, so the create entry only lists records and never opens the create UI.`,
       );
     }
   });
