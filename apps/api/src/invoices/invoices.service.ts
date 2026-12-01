@@ -98,6 +98,7 @@ import {
   finalizeOrderRecompute,
   withOrderRecomputeLock,
 } from "./finalize-order-recompute";
+import { settleBackSyncStock } from "./backsync-stock-settle";
 import {
   billableQtyFromBasis,
   deliveredBasisByLine,
@@ -2401,6 +2402,8 @@ export class InvoicesService {
       invoices,
       touched,
     });
+    const deps = { logger: this.logger, tenantId }; // B1530: the rewrite settles stock like an order edit
+    if (touched.lines) await settleBackSyncStock(db, deps, order, order.lineItems as any[]);
     // Row 372 MF2: an invoice edit that rewrote the order's lines moves its revision (an open editor is stale).
     await bumpRevisionIfSaleMoved(db, tenantId, order, totals, touched);
     return totals;
