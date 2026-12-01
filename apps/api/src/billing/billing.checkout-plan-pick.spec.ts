@@ -691,3 +691,71 @@ describe("W2 fix round: the pick confirm lists exactly the lines the checkout bi
     },
   );
 });
+
+// AUTOPAY-1 W2 fix round (lead, after R-666 on W1): the Pay now confirm's lines come from the same list a bodyless
+// session bills, never from the business's add-on rows at catalog price. Server side only: the subscription view's
+// selfPay carries checkoutLines/checkoutTotal for the W1 confirm to print.
+describe("W2 fix round: the Pay now confirm's lines are the bodyless session's line items", () => {
+  const addonLine = (unitAmount: number, quantity: number) => ({
+    price_data: {
+      currency: "usd",
+      unit_amount: unitAmount,
+      recurring: { interval: "month" },
+      product: "prod_addon_fc",
+    },
+    quantity,
+  });
+
+  it("an add-on the checkout starts billing: the view's Pay now lines and amounts are the session's", async () => {
+    const h = make({ planKey: "STARTER" });
+    h.mutations.checkoutAddonLines.mockImplementation(async () => ({
+      lineItems: [addonLine(2500, 2)],
+      skus: ["FORECASTING"],
+      names: ["Forecasting"],
+      invalid: [],
+    }));
+    const controller = new SettingsBillingController(
+      {
+        getSubscription: jest.fn(async () => ({
+          planKey: "STARTER",
+          selfPay: {
+            eligible: true,
+            reason: "trial_expired",
+            planKey: "STARTER",
+            planName: "Starter",
+            monthly: 99,
+            // the rows at catalog price, the reading W1's confirm used (three rows, one SKU the checkout never bills)
+            addons: [
+              { name: "Forecasting", monthly: 30 },
+              { name: "Forecasting", monthly: 30 },
+              { name: "Routing Pro", monthly: 40 },
+            ],
+            firstFullChargeAt: new Date("2027-01-01T12:00:00.000Z"),
+          },
+        })),
+      } as any,
+      {} as any,
+      h.mutations,
+      h.billing,
+      {} as any,
+    );
+    const view: any = await controller.getSubscription({
+      tenantId: "t1",
+      sub: "u1",
+      role: "TENANT_ADMIN",
+    } as any);
+    await h.billing.createCheckoutSession("t1", self);
+    const billed = (h.create.mock.calls[0][0] as any).line_items.map((l: any) => ({
+      cents: l.price_data.unit_amount * l.quantity,
+      quantity: l.quantity,
+    }));
+    expect(billed).toHaveLength(2);
+    const shown = view.selfPay?.checkoutLines?.map((l: any) => ({
+      cents: Math.round(l.monthly * 100),
+      quantity: l.quantity,
+    }));
+    expect(shown).toEqual(billed);
+    expect(view.selfPay.checkoutLines.map((l: any) => l.name)).toEqual(["STARTER", "Forecasting"]);
+    expect(view.selfPay.checkoutTotal).toBe(149);
+  });
+});

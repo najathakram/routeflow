@@ -39,6 +39,10 @@ function make(
     gate?: { kind: string; code?: string };
     /** AUTOPAY-1 PR-1 (C3): the monthly a pick session bills (BillingService.checkoutPickMonthly). */
     pickMonthly?: number;
+    /** W2 fix round: the lines a pick session bills (checkoutPickLines); default the plan line only. */
+    pickLines?: Array<{ name: string; quantity: number; monthly: number }>;
+    /** W2 fix round: the lines a bodyless Pay now session bills (checkoutPayNowLines); default the plan line only. */
+    payNowLines?: Array<{ name: string; quantity: number; monthly: number }>;
   } = {},
 ) {
   const subscription = {
@@ -69,8 +73,13 @@ function make(
     // W2 fix round: the quote's CHECKOUT reads every line the session bills (here the plan line only)
     checkoutPickLines: jest.fn().mockResolvedValue({
       monthly: opts.pickMonthly ?? 99,
-      lines: [{ name: "Core", quantity: 1, monthly: opts.pickMonthly ?? 99 }],
+      lines: opts.pickLines ?? [{ name: "Core", quantity: 1, monthly: opts.pickMonthly ?? 99 }],
       total: opts.pickMonthly ?? 99,
+    }),
+    checkoutPayNowLines: jest.fn().mockResolvedValue({
+      monthly: 99,
+      lines: opts.payNowLines ?? [{ name: "Starter", quantity: 1, monthly: 99 }],
+      total: 99,
     }),
   } as any;
   // AUTOPAY-1 PR-1: the card-first switch (absent = OFF) and the gate's outcome for a plan pick
@@ -640,5 +649,102 @@ describe("W2 fix round: quote admission aligned with checkout", () => {
     });
     const result: any = await controller.quote(admin as any, dto);
     expect(result.change).toMatchObject({ action: "CHECKOUT" });
+  });
+});
+
+// AUTOPAY-1 W2 fix round (lead, after R-666): the checkout's verify compares the LINES the confirm showed with the lines the
+// session would bill (plan and add-ons), for both confirms: the plan pick (W2) and the bodyless Pay now (W1). And the anchor
+// half of verify is pinned on its own: everything else holds, only the first charge day moved.
+describe("W2 fix round: verify compares the confirm's lines and pins the anchor", () => {
+  const user: AuthUser = { tenantId: "t1", sub: "u1", role: "TENANT_ADMIN" };
+  const ANCHOR = "2027-01-01T12:00:00.000Z";
+  const MOVED = "2026-12-01T12:00:00.000Z";
+  const selfPay = {
+    eligible: true,
+    reason: "trial_expired",
+    monthly: 99,
+    firstFullChargeAt: new Date(ANCHOR),
+  };
+  const PLAN = { name: "Core", quantity: 1, monthly: 99 };
+  const ADDON = { name: "Forecasting", quantity: 2, monthly: 50 };
+  const STARTER = { name: "Starter", quantity: 1, monthly: 99 };
+  beforeEach(() => jest.useFakeTimers({ now: new Date("2026-12-10T15:00:00.000Z") }));
+  afterEach(() => jest.useRealTimers());
+
+  /** A pick hands the gate to the session (it runs under the hold): run it. */
+  const pickRun = async (o: object, shown: unknown) => {
+    const h = make({ selfPay, cardFirst: true, ...o } as any);
+    await h.controller.createCheckout(user as any, { planKey: "CORE", shown } as any);
+    const [, opts] = h.billing.createCheckoutSession.mock.calls[0];
+    return { ...h, run: opts.pick.gate as () => Promise<void> };
+  };
+  const conflict = { response: expect.objectContaining({ code: "PAYMENT_TERMS_CHANGED" }) };
+
+  it("plan pick: a confirm that left out an add-on line the session bills is a 409", async () => {
+    const { run } = await pickRun(
+      { pickLines: [PLAN, ADDON] },
+      { monthly: 99, firstFullChargeAt: ANCHOR, checkoutLines: [PLAN] },
+    );
+    await expect(run()).rejects.toMatchObject(conflict);
+  });
+
+  it("plan pick: a confirm whose add-on amount moved is a 409", async () => {
+    const { run } = await pickRun(
+      { pickLines: [PLAN, ADDON] },
+      { monthly: 99, firstFullChargeAt: ANCHOR, checkoutLines: [PLAN, { ...ADDON, monthly: 40 }] },
+    );
+    await expect(run()).rejects.toMatchObject(conflict);
+  });
+
+  it("Pay now: a confirm that left out an add-on line the session bills is a 409, no session", async () => {
+    const { controller, billing } = make({ selfPay, payNowLines: [STARTER, ADDON] } as any);
+    await expect(
+      controller.createCheckout(
+        user as any,
+        {
+          shown: { monthly: 99, firstFullChargeAt: ANCHOR, checkoutLines: [STARTER] },
+        } as any,
+      ),
+    ).rejects.toMatchObject(conflict);
+    expect(billing.createCheckoutSession).not.toHaveBeenCalled();
+  });
+
+  it("anchor pin, plan pick: every line and the monthly hold, only the first charge day moved: 409", async () => {
+    const { run } = await pickRun(
+      { pickLines: [PLAN, ADDON] },
+      { monthly: 99, firstFullChargeAt: MOVED, checkoutLines: [PLAN, ADDON] },
+    );
+    await expect(run()).rejects.toMatchObject(conflict);
+  });
+
+  it("anchor pin, Pay now: every line and the monthly hold, only the first charge day moved: 409", async () => {
+    const { controller, billing } = make({ selfPay, payNowLines: [STARTER, ADDON] } as any);
+    await expect(
+      controller.createCheckout(
+        user as any,
+        {
+          shown: { monthly: 99, firstFullChargeAt: MOVED, checkoutLines: [STARTER, ADDON] },
+        } as any,
+      ),
+    ).rejects.toMatchObject(conflict);
+    expect(billing.createCheckoutSession).not.toHaveBeenCalled();
+  });
+
+  it("everything the confirm showed holds: both shapes open their session", async () => {
+    const pick = await pickRun(
+      { pickLines: [PLAN, ADDON] },
+      { monthly: 99, firstFullChargeAt: ANCHOR, checkoutLines: [PLAN, ADDON] },
+    );
+    await expect(pick.run()).resolves.toBeUndefined();
+    const payNow = make({ selfPay, payNowLines: [STARTER, ADDON] } as any);
+    await payNow.controller.createCheckout(
+      user as any,
+      {
+        shown: { monthly: 99, firstFullChargeAt: ANCHOR, checkoutLines: [STARTER, ADDON] },
+      } as any,
+    );
+    expect(payNow.billing.createCheckoutSession).toHaveBeenCalledWith("t1", {
+      surface: "TENANT_SELF",
+    });
   });
 });
