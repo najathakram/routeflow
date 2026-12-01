@@ -57,7 +57,7 @@ for (const name of want) {
   const pass = !!p && p.recall !== null && p.recall >= 0.8;
   ok &&= pass;
   console.log(
-    `${pass ? "ok  " : "FAIL"} ${name}: ${p ? `${p.found}/${p.total} code files (${Math.round((p.recall ?? 0) * 100)}%), ${p.mentionOnly} mention-only not counted${p.missed?.length ? `; missed ${p.missed.join(", ")}` : ""}` : "absent"}`,
+    `${pass ? "ok  " : "FAIL"} ${name}: ${p ? `${p.found}/${p.total} code files (${((p.recall ?? 0) * 100).toFixed(0)}%), ${p.mentionOnly} mention-only not counted${p.missed?.length ? `; missed ${p.missed.join(", ")}` : ""}` : "absent"}`,
   );
 }
 console.log(`${ok ? "PASS" : "FAIL"} graph-canary on ${host} (${j.note || "graph loaded"})`);
