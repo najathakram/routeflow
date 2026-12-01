@@ -164,7 +164,7 @@ test("a plain line match, never git's %(trailers) parser: a blank line before Co
 test("stop.mjs Gate 2: a merge-master HEAD over a trailer commit defers bookkeeping (exit 0)", () => {
   const r = normalOrder(`feat: x\n\n${TRAILER}`, { ".claude/code-map/_meta.json": "{}\n" });
   try {
-    r.write("apps/api/schema.prisma", "// change\n");
+    r.write("apps/api/prisma/schema/fixture.prisma", "// change\n");
     const res = r.stop();
     assert.equal(res.status, 0, res.stderr);
     assert.match(res.stdout, /Gate 2: bookkeeping deferred/);
@@ -181,7 +181,7 @@ test("stop.mjs Gate 2: the planted reverse-order branch with no trailer of its o
     masterSquash(r, 1);
     r.git("checkout", "-q", "-b", "feat/y2", "master");
     r.merge("feat/y", "Merge branch 'feat/y' into feat/y2");
-    r.write("apps/api/schema.prisma", "// change\n");
+    r.write("apps/api/prisma/schema/fixture.prisma", "// change\n");
     const res = r.stop();
     assert.equal(res.status, 2, res.stdout);
     assert.match(res.stderr, /code-map\/ was not updated/);
@@ -194,7 +194,7 @@ test("stop.mjs Gate 6: a Design-Gate line on the last real commit under a merge-
   const r = makeRepo({ ".claude/skills/future-proof/SKILL.md": "---\nname: future-proof\n---\n" });
   try {
     r.git("checkout", "-q", "-b", "feat/gate-below-merge");
-    r.write("apps/api/schema.prisma", "// committed change\n");
+    r.write("apps/api/prisma/schema/fixture.prisma", "// committed change\n");
     r.git("add", "apps");
     r.git("commit", "-q", "-m", "feat: x\n\nDesign-Gate: local-assets/specs/sa-999-x.md");
     masterSquash(r, 1);
@@ -209,7 +209,7 @@ test("stop.mjs Gate 6: a Design-Gate line on the last real commit under a merge-
     });
     try {
       bare.git("checkout", "-q", "-b", "feat/no-gate");
-      bare.write("apps/api/schema.prisma", "// committed change\n");
+      bare.write("apps/api/prisma/schema/fixture.prisma", "// committed change\n");
       bare.git("add", "apps");
       bare.git("commit", "-q", "-m", "feat: x");
       masterSquash(bare, 1);
