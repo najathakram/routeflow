@@ -21,6 +21,7 @@
   "minHeadAgeMinutes": 10,
   "maxBehindBy": 20,
   "maxMergesPerRun": 1,
+  "reviewQueueIssue": 4716,
   "deskBudgetSec": 200,
   "machine": { "default": "pc", "hosts": {} },
   "notes": [
@@ -36,6 +37,7 @@
     "maxBehindBy: a PR ci.yml runs on is judged by the base its latest ci.yml pull_request run TESTED (Merge <head> into <base> in the Parity job log), as gated-merge.sh did; other PRs by the branch lag.",
     "maxMergesPerRun: merges per desk run; the next run re-reads every PR against the new master. deskBudgetSec: stop starting new PRs after this.",
     "productPaused false since the owner resumed product (11-30). neverMerge is backed by HARD_NEVER_MERGE in merge-desk.mjs.",
+    "reviewQueueIssue: the GitHub issue whose body review-queue.mjs rewrites every 5 min (only when the table changes). Readers self-claim with review-queue.mjs next/claim; claims are PR comments, CLAIM R-<n> · <seat> · #<pr> at <sha> · slot <k>.",
     "maxBehindBy is a STOP-GAP for base drift (no strict branch protection): a code PR further behind master is refused until updated.",
     "minHeadAgeMinutes: refuse while the head commit is younger, so late-starting workflows register.",
     "machine: name for disk-<machine>.json (pc | laptop | mac); hosts maps a hostname to a name, default otherwise."

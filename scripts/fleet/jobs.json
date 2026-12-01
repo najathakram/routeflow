@@ -11,6 +11,13 @@
       "redOnFail": true
     },
     {
+      "id": "review-queue",
+      "command": ["node", "scripts/fleet/review-queue.mjs", "build", "--publish"],
+      "everyMinutes": 5,
+      "timeoutSec": 180,
+      "machine": "win32"
+    },
+    {
       "id": "desk-apply",
       "command": ["node", "scripts/fleet/merge-desk.mjs", "--apply"],
       "everyMinutes": 5,
