@@ -200,6 +200,8 @@ export function issuedEditDbHarness(
     await p.salesAgentRate.deleteMany({ where: { tenantId } });
     await p.salesAgent.deleteMany({ where: { tenantId } });
     await p.auditLog.deleteMany({ where: { tenantId } });
+    // SA-1050 A-1 WIPE: the write-off events go before the invoices they point at (ON DELETE RESTRICT).
+    await p.invoiceWriteOffEvent.deleteMany({ where: { tenantId } });
     await p.invoicePayment.deleteMany({ where: { invoice: { tenantId } } });
     await p.creditNoteItem.deleteMany({ where: { tenantId } });
     await p.creditNote.deleteMany({ where: { tenantId } });
