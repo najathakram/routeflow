@@ -1,4 +1,6 @@
+import { InvoiceStatus } from "@prisma/client";
 import { sumConfirmed } from "@routeflow/pricing";
+import { OPEN_INVOICE_STATUSES } from "../invoices/invoice-status-sets";
 
 /**
  * Test-only (SA-1551 R2): the rows `receivablesSql` would return for Prisma-shaped invoice fixtures, so a unit spec that
@@ -26,7 +28,8 @@ export interface ReceivableFixture {
   order?: { status: string } | null;
 }
 
-const READ = new Set(["SENT", "VIEWED", "PARTIAL", "OVERDUE", "DRAFT"]);
+/** The reader's own status set: every owed status plus DRAFT (receivables-reader.ts READ_STATUSES). */
+const READ = new Set<string>([...OPEN_INVOICE_STATUSES, InvoiceStatus.DRAFT]);
 
 export function receivablesRawRows(fixtures: readonly ReceivableFixture[]) {
   return fixtures
