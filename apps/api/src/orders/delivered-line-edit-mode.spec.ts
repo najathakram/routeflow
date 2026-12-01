@@ -25,6 +25,8 @@ const facts = (over: Partial<DeliveredLineFacts> = {}): DeliveredLineFacts => ({
   partlyInvoiced: false,
   writtenOffInvoiceNumber: null,
   shipmentBilled: false,
+  invoiceLed: false,
+  mayCorrectIssued: false,
   ...over,
 });
 

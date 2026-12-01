@@ -31,6 +31,7 @@ export const LINE_EDIT_MODES = [
   "EDIT",
   "CORRECT",
   "LOCKED",
+  "BILL_ONLY",
 ] as const satisfies readonly LineEditMode[];
 export const LOCKED_REASONS = [
   "ROLE",
@@ -88,6 +89,10 @@ export interface DeliveredLineFacts {
   writtenOffInvoiceNumber: string | null;
   /** A bills-at-shipment order the carrier holds (`carrierEditGuard().withCarrier`). */
   shipmentBilled: boolean;
+  /** IF-1S: the tenant's sales are invoice-led (`isInvoiceLed`, api/invoices/invoice-led.ts). Off by default. */
+  invoiceLed: boolean;
+  /** IF-1S: the caller may correct an issued invoice (`isAdminInTenant`, the invoice edit policy's own predicate). */
+  mayCorrectIssued: boolean;
 }
 
 export interface DeliveredModeLine {
@@ -100,6 +105,8 @@ export interface DeliveredModeLine {
 export type LineEditDecision =
   | { mode: "EDIT" }
   | { mode: "CORRECT"; basis: CorrectionBasis }
+  /** IF-1S: invoice-led, a caller who may correct the invoice but not restock: the bill may drop, the shelf does not move. */
+  | { mode: "BILL_ONLY" }
   | {
       mode: "LOCKED";
       reason: LineLockedReason;
@@ -195,6 +202,8 @@ export const NO_ORDER_FACTS: DeliveredLineFacts = {
   partlyInvoiced: false,
   writtenOffInvoiceNumber: null,
   shipmentBilled: false,
+  invoiceLed: false,
+  mayCorrectIssued: false,
 };
 
 /** True when `isDeliveredLine` holds but the line is not live (a struck-off delivered line, legacy data). */

@@ -116,6 +116,8 @@ export async function loadDeliveredLineFacts(
     partlyInvoiced: shouldSkipInPlaceResync(i.held),
     writtenOffInvoiceNumber: writtenOff?.invoiceNumber ?? null,
     shipmentBilled: (await carrierGuard.carrierEditGuard(i.deps, i.order)).withCarrier,
+    invoiceLed: false,
+    mayCorrectIssued: false,
   };
 }
 
