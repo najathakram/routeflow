@@ -6,7 +6,17 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { createRequire } from "node:module";
-import { alertFile, decide, machineOver, runChild, slotState, stateFile } from "./graph-job.mjs";
+import {
+  STALE_RUN_MIN,
+  alertFile,
+  decide,
+  machineOver,
+  recordLostRun,
+  runChild,
+  slotState,
+  staleReason,
+  stateFile,
+} from "./graph-job.mjs";
 import { alertLines, opsProbe } from "./probe.mjs";
 
 const require = createRequire(import.meta.url);
@@ -117,6 +127,76 @@ test("decide: never overlaps a running refresh", () => {
   });
   assert.equal(d.launch, false);
   assert.match(d.line, /incremental running \(pid 7/);
+});
+
+test("staleReason: a dead pid with no result, or a live one past the age limit, is a lost run", () => {
+  const st = (mode, minAgo) => ({
+    pid: 41,
+    mode,
+    startedAt: new Date(NOW - minAgo * 60_000).toISOString(),
+  });
+  // a live, young run is really running
+  assert.equal(staleReason(st("incremental", 5), NOW, true), null);
+  // finished, or never started: nothing lost
+  assert.equal(staleReason({ ...st("full", 900), finishedAt: "x" }, NOW, false), null);
+  assert.equal(staleReason({}, NOW, false), null);
+  // killed without a result (reboot): the pid is gone and no finishedAt was written
+  assert.match(
+    staleReason(st("incremental", 5), NOW, false),
+    /pid 41 .*ended without recording a result/,
+  );
+  // a recycled Windows pid keeps "alive" true forever: the age limit per mode turns it stale
+  const inc = STALE_RUN_MIN.incremental;
+  assert.equal(staleReason(st("incremental", inc - 1), NOW, true), null);
+  assert.match(
+    staleReason(st("incremental", inc + 1), NOW, true),
+    /still marked running after \d+ min .*recycled pid/,
+  );
+  const full = STALE_RUN_MIN.full;
+  assert.equal(staleReason(st("full", full - 1), NOW, true), null);
+  assert.match(staleReason(st("full", full + 1), NOW, true), /stale/);
+  // an unreadable start time cannot prove a run young
+  assert.match(
+    staleReason({ pid: 41, mode: "incremental", startedAt: "junk" }, NOW, true),
+    /stale/,
+  );
+});
+
+test("recordLostRun: a lost run turns red (alert) and counts as a failed run, so a full rebuild follows", () => {
+  const dir = tmp();
+  const host = tmp();
+  fs.writeFileSync(
+    stateFile(dir),
+    JSON.stringify({ pid: 41, mode: "incremental", startedAt: "s" }),
+  );
+  recordLostRun({ host, dir, reason: "run pid 41 ended without recording a result", now: NOW });
+  assert.match(
+    fs.readFileSync(alertFile(host), "utf8"),
+    /graph-job: run pid 41 ended without recording a result/,
+  );
+  const st = JSON.parse(fs.readFileSync(stateFile(dir), "utf8"));
+  assert.equal(st.exitCode, -1);
+  assert.ok(st.finishedAt);
+  assert.equal(st.pid, 41);
+  // the next decide sees a failed run with an alert: red, and a full rebuild is due
+  const d = decide({
+    ...base,
+    behind: 3,
+    lastExitCode: st.exitCode,
+    alert: fs.readFileSync(alertFile(host), "utf8"),
+  });
+  assert.equal(d.ok, false);
+  assert.equal(d.mode, "full");
+  // graph-refresh's own, more specific alert is kept
+  fs.writeFileSync(alertFile(host), "update timed out\n");
+  recordLostRun({ host, dir, reason: "r", now: NOW });
+  assert.equal(fs.readFileSync(alertFile(host), "utf8"), "update timed out\n");
+});
+
+test("decide: a lost run seen on a dry run is red and named", () => {
+  const d = decide({ ...base, behind: 0, lost: "run pid 41 ended without recording a result" });
+  assert.equal(d.ok, false);
+  assert.match(d.line, /LOST RUN: run pid 41 ended/);
 });
 
 test("decide: an alert on file is not ok and is shown, but a retry still starts when due", () => {
@@ -234,6 +314,35 @@ test("stripCommentsAndStrings drops comments and string text, keeps template exp
   assert.equal(core.mentionsInCode("@RequireAddon('x')", "RequireAddon"), true);
   assert.equal(core.mentionsInCode("RequireAddonX()", "RequireAddon"), false, "whole word");
   assert.equal(core.mentionsInCode("const s = 'it\\'s RequireAddon';", "RequireAddon"), false);
+});
+
+test("stripCommentsAndStrings: regex literals are neither comments nor strings, and their text is not code", () => {
+  const code = "getTierPrice(p)";
+  // master read each of these as an open template, string or comment and hid the code after it
+  for (const re of ["/[`]/", '/"/', "/'/", "/https?:\\/\\//", "/\\/*x/"]) {
+    const src = `const re = ${re}; const v = ${code};\nconst w = ${code};`;
+    const out = core.stripCommentsAndStrings(src);
+    assert.equal(out.split("\n").length, 2, `line count kept for ${re}`);
+    assert.equal(out.length, src.length, `length kept for ${re}`);
+    assert.equal((out.match(/getTierPrice/g) || []).length, 2, `code after ${re} stays code`);
+  }
+  // regex text is not a call site; flags and the call after it are code
+  assert.equal(core.mentionsInCode("if (/RequireAddon/i.test(s)) x();", "RequireAddon"), false);
+  assert.equal(core.mentionsInCode("return /RequireAddon/.test(s);", "RequireAddon"), false);
+  assert.equal(
+    core.mentionsInCode("xs.filter((l) => /[/]RequireAddon/.test(l));", "RequireAddon"),
+    false,
+  );
+  // division is not a regex
+  assert.equal(
+    core.mentionsInCode("const r = a / b; const s = c / getTierPrice(x);", "getTierPrice"),
+    true,
+  );
+  assert.equal(core.mentionsInCode("const r = (a) / 2 / getTierPrice(y);", "getTierPrice"), true);
+  assert.equal(core.mentionsInCode("const r = xs[0] / getTierPrice(y);", "getTierPrice"), true);
+  // JSX self-closing and closing tags are not regex literals
+  assert.equal(core.mentionsInCode("<br/> {getTierPrice(p)}", "getTierPrice"), true);
+  assert.equal(core.mentionsInCode("<b>x</b>{getTierPrice(p)}", "getTierPrice"), true);
 });
 
 test("canaryEligible: JS/TS source only, no specs, no test support", () => {

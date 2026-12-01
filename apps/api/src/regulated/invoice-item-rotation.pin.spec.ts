@@ -53,6 +53,12 @@ const SITES: Record<string, { class: RotationClass; why: string }> = {
   },
 };
 
+/** Test-only teardown sites (file#function -> why): never production, so no ledger class applies. Stale entries fail too. */
+const TEST_ONLY: Record<string, string> = {
+  "invoices/testing/issued-edit-db-harness.ts#cleanupTenant":
+    "Test-only DB-spec harness of the IF-2a issued-invoice edit specs (invoices/testing, imported only by *.db.spec.ts): afterAll teardown deletes every row of its own throwaway qa-* tenant, ledger included",
+};
+
 const SRC = join(__dirname, "..");
 const ROTATION = /\binvoiceItem\.(delete|deleteMany)\(/;
 /** A nested `items: { deleteMany | delete }` counts only inside an INVOICE update (vendor-bill items are not invoice items). */
@@ -160,9 +166,9 @@ describe("Row 683 pin R-P2: every InvoiceItem rotation is classified", () => {
         rotationSites(siteKey(relative(SRC, f)), readFileSync(f, "utf8")),
       ),
     );
-    const unclassified = [...found].filter((k) => !SITES[k]);
+    const unclassified = [...found].filter((k) => !SITES[k] && !TEST_ONLY[k]);
     expect(unclassified).toEqual([]);
-    const stale = Object.keys(SITES).filter((k) => !found.has(k));
+    const stale = [...Object.keys(SITES), ...Object.keys(TEST_ONLY)].filter((k) => !found.has(k));
     expect(stale).toEqual([]);
   });
 });
