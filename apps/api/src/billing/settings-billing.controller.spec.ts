@@ -3,6 +3,10 @@ import { Reflector } from "@nestjs/core";
 import { FORBIDDEN_MESSAGE } from "@nestjs/core/guards/constants";
 import { RolesGuard } from "../auth/guards/roles.guard";
 import { NoImpersonationGuard } from "../auth/guards/no-impersonation.guard";
+import { Roles } from "../auth/decorators/roles.decorator";
+import { NoImpersonation } from "../auth/decorators/no-impersonation.decorator";
+import { UserRole } from "@prisma/client";
+import { assertRouteAdmission } from "./checkout-admission";
 import { SettingsBillingController } from "./settings-billing.controller";
 import { QuoteDto } from "./dto/quote.dto";
 import { cardFirstUnavailable } from "./subscription-mutation.service";
@@ -10,6 +14,8 @@ import { cardFirstUnavailable } from "./subscription-mutation.service";
 interface AuthUser {
   tenantId: string | null;
   sub?: string;
+  role?: string;
+  impersonatedBy?: string;
 }
 
 /** Instantiate the controller with mocked proration + mutations (+ billing) only (no
@@ -60,6 +66,12 @@ function make(
         opts.checkoutResult ?? { checkoutUrl: "https://checkout.stripe.com/x", sessionId: "cs_1" },
       ),
     checkoutPickMonthly: jest.fn().mockResolvedValue(opts.pickMonthly ?? 99),
+    // W2 fix round: the quote's CHECKOUT reads every line the session bills (here the plan line only)
+    checkoutPickLines: jest.fn().mockResolvedValue({
+      monthly: opts.pickMonthly ?? 99,
+      lines: [{ name: "Core", quantity: 1, monthly: opts.pickMonthly ?? 99 }],
+      total: opts.pickMonthly ?? 99,
+    }),
   } as any;
   // AUTOPAY-1 PR-1: the card-first switch (absent = OFF) and the gate's outcome for a plan pick
   const cardFirst =
@@ -129,7 +141,7 @@ describe("AUTOPAY-1 PR-1: the server names the route on the quote", () => {
   /** C2: every action but CHECKOUT carries the two CHECKOUT fields as null. */
   const plain = (change: object) => ({ ...change, monthly: null, firstChargeAt: null });
   const dto = { planKey: "CORE", cycle: "MONTHLY" } as QuoteDto;
-  const user: AuthUser = { tenantId: "t1", sub: "u1" };
+  const user: AuthUser = { tenantId: "t1", sub: "u1", role: "TENANT_ADMIN" };
   afterEach(() => jest.useRealTimers());
 
   it("1.1 card-first ON: a TRIAL's quote returns change.action CHECKOUT and firstChargeAt = the checkout anchor", async () => {
@@ -143,12 +155,12 @@ describe("AUTOPAY-1 PR-1: the server names the route on the quote", () => {
   });
 
   it("1.1 (C3) the CHECKOUT monthly is the figure the pick session bills, never the catalog subtotalMonthly", async () => {
-    // pinned 99 vs published 79 is pinned end to end in billing.checkout-plan-pick.spec.ts (checkoutPickMonthly)
+    // pinned 99 vs published 79 is pinned end to end in billing.checkout-plan-pick.spec.ts (checkoutPickMonthly, checkoutPickLines)
     const { controller, billing } = make({ change: SUBSCRIBE, cardFirst: true, pickMonthly: 99 });
     const result: any = await controller.quote(user as any, dto);
     expect(result.subtotalMonthly).toBe(173);
     expect(result.change.monthly).toBe(99);
-    expect(billing.checkoutPickMonthly).toHaveBeenCalledWith("t1", "CORE");
+    expect(billing.checkoutPickLines).toHaveBeenCalledWith("t1", "CORE");
   });
 
   it("1.1 inside the 91 minutes before a 1st the quote still names CHECKOUT, with the anchor it reopens on", async () => {
@@ -167,7 +179,7 @@ describe("AUTOPAY-1 PR-1: the server names the route on the quote", () => {
     const result: any = await controller.quote(user as any, dto);
     expect(result.change).toEqual(plain(SUBSCRIBE));
     expect(mutations.planGateOutcome).not.toHaveBeenCalled();
-    expect(billing.checkoutPickMonthly).not.toHaveBeenCalled();
+    expect(billing.checkoutPickLines).not.toHaveBeenCalled();
   });
 
   it("1.2 card-first ON but the gate does not send this business to Checkout: the quote stays SUBSCRIBE", async () => {
@@ -190,7 +202,7 @@ describe("AUTOPAY-1 PR-1: the server names the route on the quote", () => {
 });
 
 describe("AUTOPAY-1 PR-1: checkout compares the terms the page showed", () => {
-  const user: AuthUser = { tenantId: "t1", sub: "u1" };
+  const user: AuthUser = { tenantId: "t1", sub: "u1", role: "TENANT_ADMIN" };
   const selfPay = {
     eligible: true,
     reason: "trial_expired",
@@ -275,7 +287,7 @@ describe("SettingsBillingController.createCheckout (WP3c, R2.9)", () => {
   it("starts a checkout session for the tenant's own pinned plan with no body and no return URLs (billing.service owns them)", async () => {
     process.env.FRONTEND_URL = "https://app.example.com";
     const { controller, billing } = make();
-    const user: AuthUser = { tenantId: "t1", sub: "u1" };
+    const user: AuthUser = { tenantId: "t1", sub: "u1", role: "TENANT_ADMIN" };
 
     const result = await controller.createCheckout(user as any);
 
@@ -298,7 +310,7 @@ describe("SettingsBillingController.createCheckout (WP3c, R2.9)", () => {
       planKey: "LITE",
       selfPay: { eligible: false, reason: "not_self_pay_state" },
     });
-    const user: AuthUser = { tenantId: "t1", sub: "u1" };
+    const user: AuthUser = { tenantId: "t1", sub: "u1", role: "TENANT_ADMIN" };
 
     await expect(controller.createCheckout(user as any)).rejects.toThrow(/not available/i);
     expect(billing.createCheckoutSession).not.toHaveBeenCalled();
@@ -434,7 +446,7 @@ describe("W2.11: the quote's CHECKOUT asks checkout's own admission first", () =
     seatAckRequired: false,
   };
   const dto = { planKey: "CORE", cycle: "MONTHLY" } as QuoteDto;
-  const user: AuthUser = { tenantId: "t1", sub: "u1" };
+  const user: AuthUser = { tenantId: "t1", sub: "u1", role: "TENANT_ADMIN" };
   const quoteFor = (selfPay: { eligible: boolean; reason: string }) =>
     make({ change: SUBSCRIBE, cardFirst: true, selfPay });
 
@@ -445,7 +457,7 @@ describe("W2.11: the quote's CHECKOUT asks checkout's own admission first", () =
       await expect(controller.quote(user as any, dto)).rejects.toMatchObject({
         response: expect.objectContaining({ reason }),
       });
-      expect(billing.checkoutPickMonthly).not.toHaveBeenCalled();
+      expect(billing.checkoutPickLines).not.toHaveBeenCalled();
     },
   );
 
@@ -456,7 +468,7 @@ describe("W2.11: the quote's CHECKOUT asks checkout's own admission first", () =
       await expect(controller.quote(user as any, dto)).rejects.toMatchObject({
         response: expect.objectContaining({ reason }),
       });
-      expect(billing.checkoutPickMonthly).not.toHaveBeenCalled();
+      expect(billing.checkoutPickLines).not.toHaveBeenCalled();
     },
   );
 
@@ -465,7 +477,7 @@ describe("W2.11: the quote's CHECKOUT asks checkout's own admission first", () =
     await expect(controller.quote(user as any, dto)).rejects.toMatchObject({
       response: expect.objectContaining({ code: "PLAN_PICK_ASK_FOR_LINK" }),
     });
-    expect(billing.checkoutPickMonthly).not.toHaveBeenCalled();
+    expect(billing.checkoutPickLines).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -477,7 +489,7 @@ describe("W2.11: the quote's CHECKOUT asks checkout's own admission first", () =
       const { controller, billing } = quoteFor(selfPay);
       const result = await controller.quote(user as any, dto);
       expect(result.change).toMatchObject({ action: "CHECKOUT", monthly: 99 });
-      expect(billing.checkoutPickMonthly).toHaveBeenCalledWith("t1", "CORE");
+      expect(billing.checkoutPickLines).toHaveBeenCalledWith("t1", "CORE");
     },
   );
 });
@@ -495,7 +507,7 @@ describe("W2.12: the quote with an unreadable card-first switch", () => {
     seatAckRequired: false,
   };
   const dto = { planKey: "CORE", cycle: "MONTHLY" } as QuoteDto;
-  const user: AuthUser = { tenantId: "t1", sub: "u1" };
+  const user: AuthUser = { tenantId: "t1", sub: "u1", role: "TENANT_ADMIN" };
 
   it("unknown + CHECKOUT: the 503 CARD_FIRST_UNAVAILABLE, no pick read and no checkout admission read", async () => {
     const { controller, billing, subscription } = make({
@@ -508,7 +520,7 @@ describe("W2.12: the quote with an unreadable card-first switch", () => {
       status: 503,
       response: expect.objectContaining({ code: "CARD_FIRST_UNAVAILABLE" }),
     });
-    expect(billing.checkoutPickMonthly).not.toHaveBeenCalled();
+    expect(billing.checkoutPickLines).not.toHaveBeenCalled();
     expect(subscription.getSubscription).not.toHaveBeenCalled();
   });
 
@@ -594,7 +606,28 @@ describe("W2 fix round: quote admission aligned with checkout", () => {
       status: want.getStatus(),
       body: want.getResponse(),
     });
-    expect(billing.checkoutPickMonthly).not.toHaveBeenCalled();
+    expect(billing.checkoutPickLines).not.toHaveBeenCalled();
+  });
+
+  it("the admission is read from the route's own decorators, never a copy", () => {
+    class Probe {
+      @Roles(UserRole.OPERATOR)
+      wide() {}
+      @Roles(UserRole.TENANT_ADMIN)
+      @NoImpersonation("billing")
+      narrow() {}
+    }
+    const operator = { role: "OPERATOR" };
+    expect(() => assertRouteAdmission(operator, Probe.prototype.wide)).not.toThrow();
+    expect(() => assertRouteAdmission(operator, Probe.prototype.narrow)).toThrow(FORBIDDEN_MESSAGE);
+    expect(() =>
+      assertRouteAdmission(
+        { role: "TENANT_ADMIN", impersonatedBy: "sa-1" },
+        Probe.prototype.narrow,
+      ),
+    ).toThrow(ForbiddenException);
+    // a route with no @Roles admits nobody, as RolesGuard
+    expect(() => assertRouteAdmission({ role: "TENANT_ADMIN" }, {})).toThrow(FORBIDDEN_MESSAGE);
   });
 
   it("a workspace admin outside a support session is admitted by both", async () => {

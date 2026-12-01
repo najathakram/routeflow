@@ -363,7 +363,8 @@ export default function ChoosePlanPage() {
       {preview && changeAction === "CHECKOUT" && (
         <CheckoutConfirm
           planName={preview.planName}
-          monthly={preview.change?.monthly ?? null}
+          checkoutLines={preview.change?.checkoutLines ?? null}
+          total={preview.change?.checkoutTotal ?? null}
           firstChargeAt={preview.change?.firstChargeAt ?? null}
           zone={zone}
           busy={isCommitting || quote.isPending}
@@ -453,10 +454,14 @@ export default function ChoosePlanPage() {
   );
 }
 
-/** AUTOPAY-1 W2: the confirm before Stripe. Figures are the quote's own; the day is on the business's clock. */
+/**
+ * AUTOPAY-1 W2: the confirm before Stripe. Figures are the quote's own (every line the session bills, R-664); the day is
+ * on the business's clock. Without the server's lines Continue stays off: it never confirms the plan line alone.
+ */
 function CheckoutConfirm(p: {
   planName: string;
-  monthly: number | null;
+  checkoutLines: { name: string; quantity: number; monthly: number }[] | null;
+  total: number | null;
   firstChargeAt: string | null;
   zone: string | null;
   busy: boolean;
@@ -464,10 +469,20 @@ function CheckoutConfirm(p: {
   onDismiss: () => void;
 }) {
   const day = p.firstChargeAt && p.zone ? formatChargeDate(p.firstChargeAt, p.zone) : null;
-  const ready = p.monthly != null && day != null;
+  const lines = p.checkoutLines?.length ? p.checkoutLines : null;
+  const ready = lines != null && p.total != null && day != null;
+  // until the server's lines arrive the box shows a placeholder and Continue stays off
+  const shown: { name: string; quantity: number; monthly: number | null }[] = lines ?? [
+    { name: p.planName, quantity: 1, monthly: null },
+  ];
   const copy = checkoutPickConfirmCopy({
     planName: p.planName,
-    monthly: p.monthly != null ? fmt(p.monthly) : "…",
+    checkoutLines: shown.map((l) => ({
+      name: l.name,
+      quantity: l.quantity,
+      monthly: l.monthly != null ? fmt(l.monthly) : "…",
+    })),
+    total: p.total != null ? fmt(p.total) : "…",
     firstChargeDay: day ?? "…",
   });
   return (

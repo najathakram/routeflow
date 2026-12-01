@@ -6,6 +6,7 @@ import {
   type EnableAddonResult,
   type BillingPortalResult,
   type CheckoutStart,
+  type CheckoutPickLine,
   type CheckoutRequest,
   type CheckoutShown,
   type MeterKey,
@@ -95,6 +96,10 @@ export interface PlanChange {
   firstChargeAt?: string | null;
   /** CHECKOUT only (AUTOPAY-1 PR-1, C3): the plan's monthly the session bills; print this, never subtotalMonthly. null otherwise. */
   monthly?: number | null;
+  /** CHECKOUT only (W2 fix round, R-664): every line the session bills, plan first; the confirm prints exactly these. */
+  checkoutLines?: CheckoutPickLine[] | null;
+  /** CHECKOUT only: the month's total of `checkoutLines`. */
+  checkoutTotal?: number | null;
   effectiveAt: string | null;
   keepsRenewalAt: string | null;
   warning?: string;

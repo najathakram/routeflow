@@ -60,6 +60,9 @@ const checkoutQuote = (planKey: string, cycle: "MONTHLY" | "ANNUAL", monthly = 9
     keepsRenewalAt: null,
     seatAckRequired: false,
     monthly,
+    // W2 fix round: every line the session bills (here the plan line only) and their total
+    checkoutLines: [{ name: planKey === "CORE" ? "Core" : "Starter", quantity: 1, monthly }],
+    checkoutTotal: monthly,
     firstChargeAt: FIRST,
   },
 });
@@ -141,6 +144,7 @@ describe("AUTOPAY-1 W2: choose a plan and pay", () => {
               { name: "Core", quantity: 1, monthly: 99 },
               { name: "Forecasting", quantity: 2, monthly: 50 },
             ],
+            checkoutTotal: 149,
           },
         });
       },

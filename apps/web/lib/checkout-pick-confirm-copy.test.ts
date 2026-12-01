@@ -5,7 +5,8 @@ import { checkoutPickConfirmCopy } from "@routeflow/types/plan-pick-copy";
 describe("checkoutPickConfirmCopy", () => {
   const c = checkoutPickConfirmCopy({
     planName: "Core",
-    monthly: "$99.00",
+    checkoutLines: [{ name: "Core", quantity: 1, monthly: "$99.00" }],
+    total: "$99.00",
     firstChargeDay: "January 1, 2027",
   });
 
@@ -40,7 +41,7 @@ describe("checkoutPickConfirmCopy with the checkout's lines", () => {
     ],
     total: "$149.00",
     firstChargeDay: "January 1, 2027",
-  } as any);
+  });
 
   it("lists the plan, each add-on with its quantity, the total, then today's part-month", () => {
     expect(c.lines).toEqual([

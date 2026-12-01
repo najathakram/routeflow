@@ -2542,11 +2542,13 @@ export class SubscriptionMutationService {
   ): Promise<{
     lineItems: ReturnType<typeof checkoutAddonLineItem>[];
     skus: string[];
+    /** The catalog name of each line, `names[i]` for `lineItems[i]` (the pick confirm lists them). */
+    names: string[];
     /** Quiet reads only: add-ons dropped for an unparseable includedAtPlan (a user's checkout throws instead). */
     invalid: { sku: string; value: string }[];
   }> {
     const invalid: { sku: string; value: string }[] = [];
-    const none = { lineItems: [], skus: [], invalid };
+    const none = { lineItems: [], skus: [], names: [], invalid };
     // SA-693: a comp is a platform grant — never billed, so never a line and never a reason to refuse.
     const active = await this.prisma.tenantAddon.findMany({
       where: billableAddonWhere({ tenantId, active: true }),
@@ -2633,6 +2635,7 @@ export class SubscriptionMutationService {
         ),
       ),
       skus: billable.map((b) => b.def.sku),
+      names: billable.map((b) => b.def.name),
       invalid,
     };
   }

@@ -57,6 +57,7 @@ import { CardFirstFlagService } from "./card-first-flag.service";
 import { PLAN_PICK_OFF_MESSAGE, planGateRefusal } from "./self-serve-plan-gate";
 import { firstChargeAnchor } from "./checkout-anchor";
 import { sameInstant } from "./catchup-session-terms";
+import { assertRouteAdmission } from "./checkout-admission";
 
 import { PermissionBase } from "../auth/permissions/permission.decorators";
 /**
@@ -112,6 +113,8 @@ export class CheckoutPlanPickDto implements CheckoutRequest {
 interface AuthUser {
   tenantId: string | null;
   sub?: string;
+  /** The token's role (checkout's admission reads it on the quote's CHECKOUT answer). */
+  role?: string;
   /** The platform admin's id in a support session (the token's `impersonatedBy`). */
   impersonatedBy?: string;
 }
@@ -124,6 +127,8 @@ interface AuthUser {
  * SA-778: every mutating route except `quote` (read-like, no state change) carries
  * `@NoImpersonation("billing")`, so a support session can see these pages but not act on them.
  * billing-support-session.pin.spec.ts fails the build when a new mutation lacks it.
+ * The quote's CHECKOUT answer is the exception inside `quote`: it checks checkout's own admission
+ * (`checkout-admission.ts`), so it refuses whoever the checkout route refuses.
  */
 @ApiTags("billing")
 @ApiBearerAuth()
@@ -201,9 +206,10 @@ export class SettingsBillingController {
     // AUTOPAY-1 PR-1: the server names the route. Card-first ON, a pick the gate sends to Checkout (a business with no
     // card subscription) is paid there: CHECKOUT, with the anchor the session would bill the first full fee on.
     // OFF (or no switch) it stays SUBSCRIBE; an UPGRADE / DOWNGRADE is a card payer's instant switch and is never renamed.
-    // C3: `monthly` is the figure the pick session bills (`checkoutPickMonthly`, the session's own read: the pinned
-    // version and own fee for the plan it is on), never `subtotalMonthly` (the published catalog). Every other action
-    // carries both as null.
+    // C3: `monthly` is the figure the pick session bills (the session's own read: the pinned version and own fee for the
+    // plan it is on), never `subtotalMonthly` (the published catalog). Every other action carries both as null.
+    // W2 fix round: `checkoutLines` is every line the session bills, the plan's and each add-on's, from the builder the
+    // session uses (`checkoutPickLines`); the confirm lists exactly these. Only CHECKOUT carries it.
     // W2.12: the switch is read once. Unreadable and the pick would go to Checkout: PR-G's 503 (its one thrower), with
     // nothing else read; unreadable and anything else quotes exactly as the flag off.
     const flag =
@@ -213,16 +219,21 @@ export class SettingsBillingController {
     if (user.tenantId && flag !== "off") {
       const outcome = await this.mutations.planGateOutcome(user.tenantId, "subscribe");
       if (outcome?.kind === "CHECKOUT") {
+        // checkout's admission first, in its guards' order: whoever createCheckout refuses gets that refusal here
+        this.assertCheckoutAdmission(user);
         if (flag === "unknown") throw cardFirstUnavailable();
         // AUTOPAY-1 W2 (SA on R-644): only where checkout itself would admit the pick. Its own admission, not a copy: a
         // refusal there is the quote's answer (the same 403 reason or coded refusal), with no figure and no date.
-        await this.checkoutGate(user.tenantId, dto.planKey);
+        await this.checkoutGate(user, dto.planKey);
+        const pick = await this.billing.checkoutPickLines(user.tenantId, dto.planKey);
         return {
           ...quote,
           change: {
             ...change,
             action: "CHECKOUT",
-            monthly: await this.billing.checkoutPickMonthly(user.tenantId, dto.planKey),
+            monthly: pick.monthly,
+            checkoutLines: pick.lines,
+            checkoutTotal: pick.total,
             firstChargeAt: firstChargeAnchor(new Date()),
           },
         };
@@ -364,7 +375,7 @@ export class SettingsBillingController {
     // AUTOPAY-1 PR-1 (C5): the shown terms are compared inside the gate, so on BOTH paths before any session is created
     // or reused (a pick's gate runs under the hold, before the slot lists or opens a session)
     const gate = async () => {
-      const selfPay = await this.checkoutGate(tenantId, planKey);
+      const selfPay = await this.checkoutGate(user, planKey);
       if (dto?.shown) await this.assertShownTermsHold(tenantId, planKey, selfPay, dto.shown);
     };
     // a plan pick runs the gate itself, under the checkout's hold (and early), after the wall; no pick: as before
@@ -405,11 +416,19 @@ export class SettingsBillingController {
     }
   }
 
+  /** createCheckout's own admission (its `@Roles` and `@NoImpersonation`), read from its decorators: never a copy. */
+  private assertCheckoutAdmission(user: AuthUser): void {
+    assertRouteAdmission(user, SettingsBillingController.prototype.createCheckout);
+  }
+
   /**
    * The server's verdict on this checkout: a session to pay, or (card-first ON, a plan picked) a trial business choosing
-   * its plan. Returns the `selfPay` it read (the bodyless Pay now terms).
+   * its plan. Returns the `selfPay` it read (the bodyless Pay now terms). Checkout's admission is checked first, so a caller
+   * whose own guards are wider (the quote) cannot reach a verdict checkout would never give.
    */
-  private async checkoutGate(tenantId: string, planKey: string | undefined) {
+  private async checkoutGate(user: AuthUser, planKey: string | undefined) {
+    this.assertCheckoutAdmission(user);
+    const tenantId = this.tenantIdOf(user);
     // SA-1325 Q1: picking a plan is live only with card-first ON (no service counts as OFF); refused before any customer
     if (planKey && (await this.cardFirst?.isEnabled()) !== true) {
       throw new ForbiddenException({ message: PLAN_PICK_OFF_MESSAGE, reason: "plan_pick_off" });

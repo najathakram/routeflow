@@ -665,7 +665,8 @@ describe("W2 fix round: the pick confirm lists exactly the lines the checkout bi
 
   it.each([
     ["its own plan", "STARTER", "STARTER"],
-    ["another plan", "GROWTH", "GROWTH"],
+    // the picked plan's line carries its published name (readPickTerms), as the session names its product
+    ["another plan", "GROWTH", "Growth"],
   ])(
     "an add-on the checkout starts billing: picking %s, the confirm's lines and amounts are the session's",
     async (_l, planKey, planName) => {

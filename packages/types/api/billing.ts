@@ -284,6 +284,17 @@ export interface CheckoutShown {
   firstFullChargeAt: string | null;
 }
 
+/**
+ * AUTOPAY-1 W2 fix round: one line a plan-pick checkout session bills, as the quote's CHECKOUT `change.checkoutLines`
+ * lists them: the plan's line first, then each add-on the checkout starts billing. `monthly` is the line's month in
+ * dollars (unit price × quantity, rounded); the confirm prints exactly these lines.
+ */
+export interface CheckoutPickLine {
+  name: string;
+  quantity: number;
+  monthly: number;
+}
+
 /** `POST /billing/subscription/checkout` body. No body = Pay now on the plan the business is on; `shown` is optional for one release. */
 export interface CheckoutRequest {
   planKey?: string;
