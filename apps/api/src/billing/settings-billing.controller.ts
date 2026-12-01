@@ -210,7 +210,10 @@ export class SettingsBillingController {
       (await this.cardFirst?.isEnabled()) === true
     ) {
       const outcome = await this.mutations.planGateOutcome(user.tenantId, "subscribe");
-      if (outcome?.kind === "CHECKOUT")
+      if (outcome?.kind === "CHECKOUT") {
+        // AUTOPAY-1 W2 (SA on R-644): only where checkout itself would admit the pick. Its own admission, not a copy: a
+        // refusal there is the quote's answer (the same 403 reason or coded refusal), with no figure and no date.
+        await this.checkoutGate(user.tenantId, dto.planKey);
         return {
           ...quote,
           change: {
@@ -220,6 +223,7 @@ export class SettingsBillingController {
             firstChargeAt: firstChargeAnchor(new Date()),
           },
         };
+      }
     }
     return { ...quote, change: change && { ...change, monthly: null, firstChargeAt: null } };
   }

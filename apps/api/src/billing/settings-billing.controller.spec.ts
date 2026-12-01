@@ -409,3 +409,64 @@ describe("SettingsBillingController.prorationPreview — says how the add-on is 
     },
   );
 });
+
+// AUTOPAY-1 W2 item 9 (SA ruling on R-644): the quote names CHECKOUT only where checkout would admit the pick. It asks
+// checkout's own admission (`checkoutGate`), so a business the gate sends to Stripe but checkout refuses gets that refusal
+// on the quote, with no figure and no date, instead of "pay $X" followed by a 403.
+describe("W2.11: the quote's CHECKOUT asks checkout's own admission first", () => {
+  const SUBSCRIBE = {
+    action: "SUBSCRIBE",
+    proratedNow: null,
+    effectiveAt: null,
+    keepsRenewalAt: null,
+    fromPlanKey: "STARTER",
+    seatAckRequired: false,
+  };
+  const dto = { planKey: "CORE", cycle: "MONTHLY" } as QuoteDto;
+  const user: AuthUser = { tenantId: "t1", sub: "u1" };
+  const quoteFor = (selfPay: { eligible: boolean; reason: string }) =>
+    make({ change: SUBSCRIBE, cardFirst: true, selfPay });
+
+  it.each(["not_reinstatable", "live_subscription"])(
+    "a %s business gets checkout's own refusal, no figure, no pick-price read",
+    async (reason) => {
+      const { controller, billing } = quoteFor({ eligible: false, reason });
+      await expect(controller.quote(user as any, dto)).rejects.toMatchObject({
+        response: expect.objectContaining({ reason }),
+      });
+      expect(billing.checkoutPickMonthly).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["live_payments_off", "no_price", "coupon_full", "not_paying_row"])(
+    "a %s business is refused on the quote the way checkout refuses it",
+    async (reason) => {
+      const { controller, billing } = quoteFor({ eligible: false, reason });
+      await expect(controller.quote(user as any, dto)).rejects.toMatchObject({
+        response: expect.objectContaining({ reason }),
+      });
+      expect(billing.checkoutPickMonthly).not.toHaveBeenCalled();
+    },
+  );
+
+  it("an ACTIVE business with no card gets the coded ask-us refusal checkout gives", async () => {
+    const { controller, billing } = quoteFor({ eligible: false, reason: "active_no_card" });
+    await expect(controller.quote(user as any, dto)).rejects.toMatchObject({
+      response: expect.objectContaining({ code: "PLAN_PICK_ASK_FOR_LINK" }),
+    });
+    expect(billing.checkoutPickMonthly).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { eligible: false, reason: "trial_active" },
+    { eligible: true, reason: "trial_expired" },
+  ])(
+    "a business checkout admits ($reason) still gets CHECKOUT with its figure",
+    async (selfPay) => {
+      const { controller, billing } = quoteFor(selfPay);
+      const result = await controller.quote(user as any, dto);
+      expect(result.change).toMatchObject({ action: "CHECKOUT", monthly: 99 });
+      expect(billing.checkoutPickMonthly).toHaveBeenCalledWith("t1", "CORE");
+    },
+  );
+});

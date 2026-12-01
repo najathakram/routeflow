@@ -309,7 +309,7 @@ const CODE_COPY: Record<string, string> = {
   // SA-733r5 (billing go-live): a manual-pay account completes card setup through its RouteFlow contact, and a card
   // checkout already in progress blocks a second one. Fixed sentences; no ids.
   [API_ERROR_CODES.EXTERNAL_PAYMENT_USE_CATCHUP]:
-    "Your account is invoiced directly. Your RouteFlow contact will send you a secure link to set up card payment.",
+    "Your account is billed by invoice, so plan changes go through us. Contact us to change your plan.",
   // SA-774 (card first, then active): a plan is picked at checkout; fixed sentences, no ids.
   [API_ERROR_CODES.USE_PLAN_CHANGE]:
     "Your plan is paid by card. Use Change plan to switch, and the new price is prorated.",

@@ -377,9 +377,11 @@ export function useBillingPortal() {
 }
 
 export function useCreateCheckout() {
-  return useMutation<CheckoutStart, Error, void>({
-    mutationFn: () =>
-      apiClient.post("/billing/subscription/checkout").then((r) => assertCheckoutStartable(r.data)),
+  return useMutation<CheckoutStart, Error, CheckoutRequest | void>({
+    mutationFn: (body) =>
+      apiClient
+        .post("/billing/subscription/checkout", body ?? undefined)
+        .then((r) => assertCheckoutStartable(r.data)),
     // The page words a refused checkout (ADDON_BILLING_PENDING_CHECKOUT) inline; no second toast.
     meta: { localErrorToast: isMappedCheckoutError },
     // SA-1139: embedded opens the panel in place; hosted keeps today's redirect.
@@ -438,6 +440,8 @@ export interface PlanChangeMutations {
     options?: PlanChangeMutateOptions,
   ) => void;
   subscribe: (body: QuoteInput, options?: PlanChangeMutateOptions) => void;
+  /** AUTOPAY-1 W2: a CHECKOUT quote opens the card checkout with the terms it showed (`useCreateCheckout`). */
+  checkout: (body: CheckoutRequest, options?: PlanChangeMutateOptions) => void;
 }
 
 /** What {@link dispatchPlanChange} did, so a caller can react without re-reading
@@ -446,7 +450,7 @@ export interface PlanChangeMutations {
 export type PlanChangeDispatch =
   | { outcome: "contact-sales" }
   | { outcome: "none"; action: "NOOP" | "KEEP_CURRENT" }
-  | { outcome: "dispatched"; action: "SUBSCRIBE" | "UPGRADE" | "DOWNGRADE" };
+  | { outcome: "dispatched"; action: "SUBSCRIBE" | "UPGRADE" | "DOWNGRADE" | "CHECKOUT" };
 
 /**
  * Single routing point for committing a quote (ruling §2/§9 B58 web): a quote's
@@ -472,14 +476,25 @@ export function dispatchPlanChange(
   const action = preview.change?.action ?? "SUBSCRIBE";
   if (action === "CONTACT_SALES") return { outcome: "contact-sales" };
   if (action === "NOOP" || action === "KEEP_CURRENT") return { outcome: "none", action };
-  if (action === "UPGRADE") {
+  if (action === "CHECKOUT") {
+    // AUTOPAY-1 W2: the server's own terms, copied verbatim (the web works out no figure); the checkout is monthly only,
+    // so the body carries no cycle. A mismatch under the server's lock is a 409 PAYMENT_TERMS_CHANGED.
+    mutations.checkout(
+      {
+        planKey: preview.planKey,
+        shown: {
+          monthly: preview.change?.monthly as number,
+          firstFullChargeAt: preview.change?.firstChargeAt as string,
+        },
+      },
+      options,
+    );
+  } else if (action === "UPGRADE") {
     mutations.upgrade({ planKey: preview.planKey }, options);
   } else if (action === "DOWNGRADE") {
     mutations.downgrade({ targetPlanKey: preview.planKey, retainedUserIds: [] }, options);
   } else {
     mutations.subscribe({ planKey: preview.planKey, cycle: mutations.cycle }, options);
   }
-  // AUTOPAY-1 PR-1: until PR-W2 adds its checkout branch, a CHECKOUT quote (card-first ON only) still posts subscribe,
-  // today's path, so the outcome names what was posted.
-  return { outcome: "dispatched", action: action === "CHECKOUT" ? "SUBSCRIBE" : action };
+  return { outcome: "dispatched", action };
 }
