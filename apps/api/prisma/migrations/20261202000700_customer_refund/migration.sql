@@ -18,7 +18,7 @@
 --   referenced table ("Tenant", "Customer", "Return", "AdvancePayment", "CreditNote", "Invoice", "Order"), held to COMMIT:
 --   writes to those tables wait for the few milliseconds the folder runs; reads are never blocked.
 --   `SET LOCAL lock_timeout = '5s'` bounds every wait. A timeout rolls the whole folder back (recorded FAILED; recover with
---   `prisma migrate resolve --rolled-back 20261202000100_customer_refund` from apps/api, then re-run; NEVER `--applied`).
+--   `prisma migrate resolve --rolled-back 20261202000700_customer_refund` from apps/api, then re-run; NEVER `--applied`).
 -- DEPLOY ORDER (L-184): Sitting 3. Fresh backup, `prod-migrate.mjs`, `schema-drift.mjs` exit 0, THEN merge. No existing table
 -- gains a column, so the code running before the merge is unaffected; the merge still waits for the folder.
 -- Rollback (nothing references the objects yet):
