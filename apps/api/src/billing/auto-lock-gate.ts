@@ -23,6 +23,8 @@ export type AutoLockKind = (typeof AUTO_LOCK_KINDS)[number];
 
 /** `PlatformConfig.key` of the switch. Missing = PAUSED. */
 export const AUTO_LOCKS_PAUSED_KEY = "platform.autoLocksPaused";
+/** AUTOPAY-1 PR-D: `PlatformConfig.key` of the kinds the pause no longer holds (a JSON array). Missing = none. */
+export const AUTO_LOCK_RELEASED_KINDS_KEY = "platform.autoLockReleasedKinds";
 /** `BillingNotificationLog.milestone` prefix of a skip claim. */
 export const AUTO_LOCK_SKIP_MILESTONE_PREFIX = "AUTO_LOCK_PAUSED:";
 /** `AuditLog.action` written once per newly claimed skip. */
@@ -50,6 +52,11 @@ export interface AutoLockSwitch {
    * a bare stub = no boundary known = no notice is stale (the pre-412 behaviour).
    */
   unpausedSince?(): Promise<Date | null>;
+  /**
+   * AUTOPAY-1 PR-D: the kinds the pause no longer holds, for every class. Absent on a bare stub, or a read that
+   * throws, = nothing released.
+   */
+  releasedKinds?(): Promise<ReadonlySet<string>>;
 }
 
 /** The kind of a skip claim row, or null when `milestone` is not one of ours. */
@@ -64,19 +71,31 @@ export function autoLockKindOfMilestone(milestone: string): AutoLockKind | null 
  * (so PRODUCTION, a missing class and any unknown value are held; QA keeps locking). `switch` is undefined only
  * for a service built bare in a unit spec; `billing.module-wiring.spec.ts` pins that production injects it.
  * The switch read is cached (<= 30 s) and fails CLOSED (paused) on a read error, so the gate is safe to call
- * from inside a transaction. `kind` is the seam for a per-tenant or per-kind hold (SA-775 G8).
+ * from inside a transaction. AUTOPAY-1 PR-D: a `kind` the switch lists as released locks while paused too.
  */
 export async function autoLockAllowed(
   autoLocks: AutoLockSwitch | null | undefined,
   tenant: { id: string; class: string | null | undefined },
   kind: AutoLockKind,
 ): Promise<boolean> {
-  void kind;
   if (!autoLocks) return true;
   // Fail closed (SA-775 S2): while paused ONLY an explicitly non-production class may lock. PRODUCTION, a missing or
   // null class and any unknown value are PROTECTED, so a row the code cannot classify is never the one that locks.
   if (!(await autoLocks.isPaused())) return true;
-  return !autoLockClassProtected(tenant.class);
+  if (!autoLockClassProtected(tenant.class)) return true;
+  return autoLockKindReleased(autoLocks, kind);
+}
+
+/** AUTOPAY-1 PR-D: is `kind` released while paused? A missing reader or a read error releases nothing. */
+async function autoLockKindReleased(
+  autoLocks: AutoLockSwitch,
+  kind: AutoLockKind,
+): Promise<boolean> {
+  try {
+    return (await autoLocks.releasedKinds?.())?.has(kind) === true;
+  } catch {
+    return false;
+  }
 }
 
 export interface AutoLockSkip {

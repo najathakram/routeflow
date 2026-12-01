@@ -4,7 +4,7 @@
  * A Prisma mock accepts any `updateMany` filter, so the compare-and-swaps that carry SA-450 are
  * only proven here: the lookup by `stripeSubId` + customer, ACTIVE → CANCELLED booking the −MRR
  * row exactly once, SUSPENDED → CANCELLED booking nothing, TRIAL never forced, `past_due` writing
- * no status, and payment_failed counting + linking the billing portal. SA-461: the price sync
+ * no status, and payment_failed counting + linking Settings > Billing (B881). SA-461: the price sync
  * refuses (`no_base_item`) when every Stripe item is a known add-on.
  *
  * `BillingService` is constructed directly with REAL `PrismaClient` + `BillingEventService`, and
@@ -205,7 +205,7 @@ describeDb("BillingService — #2440 subscription upkeep, real Postgres (SA-450/
     expect(await prisma.billingEvent.count({ where: { tenantId: t.tenantId } })).toBe(0);
   });
 
-  it("SA-450 (4): payment_failed ⇒ failedPaymentCount 1, status unchanged, email carries the portal URL", async () => {
+  it("SA-450 (4): payment_failed ⇒ failedPaymentCount 1, status unchanged, email links Settings > Billing (B881)", async () => {
     const t = await makeTenant("failed", TenantStatus.ACTIVE);
     await prisma.user.create({
       data: {
@@ -227,10 +227,12 @@ describeDb("BillingService — #2440 subscription upkeep, real Postgres (SA-450/
     expect(sub.failedPaymentCount).toBe(1);
     expect(await statusOf(t.tenantId)).toBe("ACTIVE");
     expect(email.send).toHaveBeenCalledTimes(1);
-    expect(email.send.mock.calls[0][0].html).toContain(PORTAL_URL);
+    expect(email.send.mock.calls[0][0].html).toContain("/settings/billing");
+    expect(email.send.mock.calls[0][0].html).not.toContain(PORTAL_URL);
+    expect(stripe.createBillingPortalSession).not.toHaveBeenCalled();
   });
 
-  it("SA-450 (4): a billing-portal failure still sends the email, with the fallback text", async () => {
+  it("SA-450 (4): a billing-portal outage cannot touch the email (B881: no portal call)", async () => {
     const t = await makeTenant("portal-down", TenantStatus.ACTIVE);
     await prisma.user.create({
       data: {
@@ -252,7 +254,7 @@ describeDb("BillingService — #2440 subscription upkeep, real Postgres (SA-450/
     });
     expect(sub.failedPaymentCount).toBe(1);
     expect(email.send).toHaveBeenCalledTimes(1);
-    expect(email.send.mock.calls[0][0].html).toContain("contacting support");
+    expect(email.send.mock.calls[0][0].html).toContain("/settings/billing");
     expect(email.send.mock.calls[0][0].html).not.toContain(PORTAL_URL);
   });
 

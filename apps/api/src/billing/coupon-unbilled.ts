@@ -17,7 +17,6 @@ export const COUPON_SYNC_EXPAND = ["discounts"] as const;
 /**
  * Per-request options for BOTH Stripe calls of a sync: capped well inside the 5-minute webhook claim lease
  * and never retried by the SDK (a timeout throws, so the ledger records an error and Stripe redelivers).
- * Mirrors `PAYMENT_FAILED_PORTAL_REQUEST` in billing.service.ts.
  */
 export const COUPON_SYNC_REQUEST = { timeoutMs: 10_000, maxNetworkRetries: 0 } as const;
 

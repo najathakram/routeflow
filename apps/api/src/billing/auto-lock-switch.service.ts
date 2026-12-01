@@ -1,6 +1,12 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
-import { AUTO_LOCKS_PAUSED_KEY, type AutoLockSwitch } from "./auto-lock-gate";
+import {
+  AUTO_LOCK_KINDS,
+  AUTO_LOCK_RELEASED_KINDS_KEY,
+  AUTO_LOCKS_PAUSED_KEY,
+  type AutoLockKind,
+  type AutoLockSwitch,
+} from "./auto-lock-gate";
 
 export interface AutoLockSwitchState {
   paused: boolean;
@@ -28,6 +34,19 @@ export function parseAutoLockAt(raw: string | null | undefined): Date | null {
     return Number.isNaN(d.getTime()) ? null : d;
   } catch {
     return null;
+  }
+}
+
+/** AUTOPAY-1 PR-D: the known kinds in a stored JSON array; anything else (missing, malformed, not an array) = none. */
+export function parseAutoLockReleased(raw: string | null | undefined): ReadonlySet<AutoLockKind> {
+  try {
+    const v: unknown = JSON.parse(raw ?? "");
+    if (!Array.isArray(v)) return new Set();
+    return new Set(
+      (AUTO_LOCK_KINDS as readonly unknown[]).filter((k) => v.includes(k)) as AutoLockKind[],
+    );
+  } catch {
+    return new Set();
   }
 }
 
@@ -134,6 +153,26 @@ export class AutoLockSwitchService implements AutoLockSwitch {
    */
   async unpausedSince(): Promise<Date | null> {
     return (await this.getState()).unpausedAt;
+  }
+
+  /**
+   * AUTOPAY-1 PR-D: the kinds the pause no longer holds, from ONE key (`AUTO_LOCK_RELEASED_KINDS_KEY`). Read only
+   * for a paused, protected tenant's lock decision, uncached so a revoked release is seen at once. A read error
+   * releases nothing (the held direction), like the switch.
+   */
+  async releasedKinds(): Promise<ReadonlySet<AutoLockKind>> {
+    try {
+      const rows = await this.prisma.$queryRaw<{ value: string }[]>`
+        SELECT value FROM "PlatformConfig" WHERE key = ${AUTO_LOCK_RELEASED_KINDS_KEY} LIMIT 1
+      `;
+      return parseAutoLockReleased(rows[0]?.value);
+    } catch (err) {
+      this.logger.error(
+        "Failed to read platform.autoLockReleasedKinds - nothing released",
+        err as Error,
+      );
+      return new Set();
+    }
   }
 
   /** Super admin only (the controller): writes the switch with its reason and actor, then refreshes the cache. */

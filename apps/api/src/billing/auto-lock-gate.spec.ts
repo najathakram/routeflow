@@ -1,3 +1,4 @@
+import { Logger } from "@nestjs/common";
 import {
   AUTO_LOCK_KINDS,
   AUTO_LOCK_SKIP_AUDIT_ACTION,
@@ -6,6 +7,7 @@ import {
   recordAutoLockSkip,
   type AutoLockKind,
 } from "./auto-lock-gate";
+import { AutoLockSwitchService } from "./auto-lock-switch.service";
 
 const sw = (paused: boolean) => ({ isPaused: jest.fn().mockResolvedValue(paused) });
 
@@ -132,5 +134,52 @@ describe("recordAutoLockSkip", () => {
     const warn = jest.fn();
     expect(await recordAutoLockSkip(client, skip, { warn })).toBe(false);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("skip_record_failed"));
+  });
+});
+
+/**
+ * AUTOPAY-1 PR-D: a per-kind release while the switch is paused. The released kinds live under ONE PlatformConfig key
+ * (missing = nothing released, so this ships dark); a released kind locks for every class, any other kind stays held.
+ */
+describe("autoLockAllowed: a kind released while the switch is paused (AUTOPAY-1 PR-D)", () => {
+  const PROD = { id: "t", class: "PRODUCTION" };
+  const releasing = (kinds: () => Promise<ReadonlySet<string>>) => ({
+    isPaused: jest.fn().mockResolvedValue(true),
+    releasedKinds: jest.fn(kinds),
+  });
+  const service = (queryRaw: jest.Mock) =>
+    new AutoLockSwitchService({ $queryRaw: queryRaw } as any) as unknown as {
+      releasedKinds?: () => Promise<ReadonlySet<string>>;
+    };
+
+  it("switch paused, kind payment_overdue released: a PRODUCTION dunning pause is allowed and trial_expired stays held", async () => {
+    const sw = releasing(async () => new Set(["payment_overdue"]));
+    expect(await autoLockAllowed(sw, PROD, "payment_overdue")).toBe(true);
+    expect(await autoLockAllowed(sw, PROD, "trial_expired")).toBe(false);
+  });
+
+  it("release read error = nothing released", async () => {
+    // the gate: a release read that throws holds the lock
+    const sw = releasing(async () => {
+      throw new Error("db down");
+    });
+    expect(await autoLockAllowed(sw, PROD, "payment_overdue")).toBe(false);
+    // the switch service: a PlatformConfig read error answers the empty set
+    const logged = jest.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+    const svc = service(jest.fn().mockRejectedValue(new Error("db down")));
+    expect(await svc.releasedKinds?.()).toEqual(new Set());
+    logged.mockRestore();
+  });
+
+  it("releasedKinds() reads ONE PlatformConfig key; unknown kinds and malformed values release nothing", async () => {
+    const read = (value: string | null) =>
+      service(jest.fn().mockResolvedValue(value == null ? [] : [{ value }])).releasedKinds?.();
+    expect(await read('["payment_overdue","nope"]')).toEqual(new Set(["payment_overdue"]));
+    for (const v of [null, "", "payment_overdue", '{"kinds":["payment_overdue"]}', "[1]"]) {
+      expect(await read(v)).toEqual(new Set());
+    }
+    const q = jest.fn().mockResolvedValue([]);
+    await service(q).releasedKinds?.();
+    expect(q.mock.calls[0].slice(1)).toEqual(["platform.autoLockReleasedKinds"]);
   });
 });
