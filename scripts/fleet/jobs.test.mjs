@@ -456,3 +456,13 @@ test("seed jobs: master-green and master-advisories run on a schedule and are re
   for (const f of [g.command[1], a.command[1]])
     assert.ok(fs.existsSync(new URL(`../../${f}`, import.meta.url)), `${f} exists`);
 });
+
+test("seed jobs: ops-health turns RED on ops-run's alert (a stale heartbeat or a refused ops tree)", () => {
+  const job = loadJobs().find((j) => j.id === "ops-health");
+  const i = job.command.indexOf("--alerts");
+  assert.ok(i > 0, "ops-health has --alerts");
+  assert.ok(
+    job.command[i + 1].split(",").some((f) => f.endsWith("/.routeflow/fleet/ops-run-alert.txt")),
+    job.command[i + 1],
+  );
+});
