@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { createRequire } from "node:module";
-import { alertFile, decide, runChild, slotState, stateFile } from "./graph-job.mjs";
+import { alertFile, decide, machineOver, runChild, slotState, stateFile } from "./graph-job.mjs";
 import { alertLines, opsProbe } from "./probe.mjs";
 
 const require = createRequire(import.meta.url);
@@ -43,6 +43,34 @@ test("decide: any master move starts an INCREMENTAL refresh, even with the heavy
   }
 });
 
+test("decide: an incremental obeys the heavy slot's machine caps and waits a tick when over", () => {
+  const d = decide({ ...base, behind: 2, loadOver: "memory 81% > 75%" });
+  assert.equal(d.launch, false);
+  assert.equal(d.ok, true);
+  assert.match(d.line, /master moved; incremental waits: machine memory 81% > 75%/);
+  // the same holds for the incremental that runs while a full rebuild waits
+  const old = { ...base, lastFullAtMs: NOW - 25 * H, lastFullStartMs: NOW - 25 * H };
+  assert.equal(decide({ ...old, behind: 2, slot: busy, loadOver: "cpu 95% > 90%" }).launch, false);
+  // a full rebuild is not sampled here: the heavy slot's own admission checks the load
+  assert.equal(decide({ ...old, behind: 2, loadOver: "cpu 95% > 90%" }).mode, "full");
+});
+
+test("machineOver reads the heavy slot's max-cpu / max-mem files; a failed sample never blocks", async () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, "max-cpu"), "90\n");
+  fs.writeFileSync(path.join(dir, "max-mem"), "75\n");
+  const at = (cpuPct, memPct) => async () => ({ cpuPct, memPct });
+  assert.equal(await machineOver(dir, at(50, 60)), null);
+  assert.equal(await machineOver(dir, at(50, 80)), "memory 80% > 75%");
+  assert.equal(await machineOver(dir, at(95, 10)), "cpu 95% > 90%");
+  assert.equal(
+    await machineOver(dir, async () => {
+      throw new Error("no sample");
+    }),
+    null,
+  );
+});
+
 test("decide: a missing graph needs a FULL build", () => {
   const d = decide({ ...base, builtSha: null, behind: null, lastFullStartMs: null });
   assert.equal(d.launch, true);
@@ -59,7 +87,7 @@ test("decide: the nightly full rebuild runs once a day, only on an idle heavy sl
   // busy slot and master moved: incremental meanwhile
   const m = decide({ ...old, behind: 3, slot: busy });
   assert.equal(m.mode, "incremental");
-  assert.match(m.line, /waiting for an idle heavy slot \(4 queued, 3\/3 held\); incremental now/);
+  assert.match(m.line, /waiting for an idle heavy slot \(4 queued, 3\/3 held\), incremental now/);
   assert.equal(decide({ ...old, behind: 3, slot: { queued: 0, held: 2, slots: 3 } }).mode, "full");
 });
 
