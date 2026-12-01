@@ -161,14 +161,38 @@ describe("SA-1551 R2: bookkeeping reads receivables through readReceivables", ()
     expect(data.map((r: any) => r.ageDays)).toEqual([0, 0]);
   });
 
+  it("R-609: a period's due is what is still owed on the invoices issued in it; a delivered draft is never due", async () => {
+    seed([
+      sent("last-month", 100, "2026-12-15", { issueDate: day("2026-10-15") }),
+      sent("today", 40, "2026-12-30", { issueDate: day("2026-11-30") }),
+      deliveredDraft("draft-today", 50, { issueDate: day("2026-11-30") }),
+    ]);
+    const { today, thisMonth, thisYear } = ((await service.getFinanceDashboard()) as any)
+      .summaryTable;
+    expect(today.due).toBe(40); // not 140 (the October invoice is not today's), not 90 (the draft is not owed)
+    expect(thisMonth.due).toBe(40);
+    expect(thisYear.due).toBe(140);
+  });
+
+  it("R-609: a customer's invoiceCount counts invoices that still owe (owed + delivered), never a draft on an open order", async () => {
+    seed([
+      sent("owed", 100, "2026-12-15", { issueDate: day("2026-11-01") }),
+      deliveredDraft("delivered", 50),
+      sent("open-order-draft", 70, null, { status: "DRAFT", orderStatus: "CONFIRMED" }),
+    ]);
+    const { data } = (await service.getCustomerBalanceSummary()) as any;
+    expect(data[0]).toMatchObject({ invoiceCount: 2, balance: 150, deliveredNotInvoiced: 50 });
+  });
+
   it("aging details: the issue-date window and the customer filter still apply, newest issue first", async () => {
     seed([
       sent("a", 10, "2026-11-01", { issueDate: day("2026-10-01") }),
       sent("b", 20, "2026-11-01", { issueDate: day("2026-10-20") }),
       sent("c", 30, "2026-11-01", { issueDate: day("2026-11-05") }),
+      sent("z", 40, "2026-11-01", { issueDate: day("2026-09-30") }), // R-609: the day before `from`
     ]);
     const { data } = await service.getArAgingDetails("2026-10-01", "2026-10-31");
-    expect(data.map((r: any) => r.id)).toEqual(["b", "a"]);
+    expect(data.map((r: any) => r.id)).toEqual(["b", "a"]); // both bounds: z (before) and c (after) stay out
     await service.getArAgingDetails(undefined, undefined, "c1");
     const statement = prisma.$queryRaw.mock.calls.at(-1)?.[0] as { values?: unknown[] };
     expect(statement.values).toEqual(expect.arrayContaining([["c1"]])); // one bound customer array
