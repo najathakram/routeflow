@@ -130,6 +130,14 @@ describe("the Activity feed is always bounded (SA-Q7)", () => {
     });
   });
 
+  it("a start after the end is a 400 before any query, never an empty page", async () => {
+    const err = await readAuditHistory(
+      neverDb(),
+      feed({ from: now, to: new Date(now.getTime() - DAY) }),
+    ).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(BadRequestException);
+  });
+
   it("a cursor older than the window still reads inside it (the bound is ANDed with the cursor)", async () => {
     const { db, calls } = feedDb();
     const page = await readAuditHistory(

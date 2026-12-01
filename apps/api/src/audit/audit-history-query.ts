@@ -1,6 +1,11 @@
 import { BadRequestException } from "@nestjs/common";
 import type { Prisma } from "@prisma/client";
-import type { AuditArea, AuditHistoryEntry, AuditHistoryPage } from "@routeflow/types";
+import type {
+  AuditArea,
+  AuditHistoryEntry,
+  AuditHistoryPage,
+  MovementType,
+} from "@routeflow/types";
 import {
   AUDIT_ACTIVITY_DEFAULT_DAYS,
   AUDIT_HISTORY_CHILD_MAX,
@@ -122,7 +127,7 @@ function auditLine(r: StoredAuditRow): Line {
 type MovementRow = {
   id: string;
   createdAt: Date;
-  type: string;
+  type: MovementType;
   quantity: { toString(): string } | number;
   stockAfter: { toString(): string } | number | null;
   performedById: string | null;
@@ -131,7 +136,8 @@ type MovementRow = {
   reference: string | null;
 };
 
-const MOVEMENT_LABEL: Record<string, string> = {
+// Keyed by the shared MovementType mirror (L-072): a new movement type does not compile until it has a label.
+const MOVEMENT_LABEL: Record<MovementType, string> = {
   ADJUSTMENT: "Stock adjusted",
   PURCHASE: "Stock received",
   SALE: "Stock sold",
@@ -153,7 +159,7 @@ function movementLine(m: MovementRow): Line {
       id: m.id,
       at: m.createdAt.toISOString(),
       action: `stock.${m.type.toLowerCase()}`,
-      label: MOVEMENT_LABEL[m.type] ?? "Stock changed",
+      label: MOVEMENT_LABEL[m.type],
       area: "STOCK",
       bySupport: false,
       via: null,
@@ -178,6 +184,7 @@ const FEED_MAX_MS = AUDIT_ACTIVITY_DEFAULT_DAYS * 86_400_000;
 function feedWindow(scope: AuditHistoryScope): { gte: Date; lte: Date } {
   const lte = scope.to ?? scope.now ?? new Date();
   const gte = scope.from ?? new Date(lte.getTime() - FEED_MAX_MS);
+  if (gte > lte) throw new BadRequestException("The start date is after the end date.");
   if (lte.getTime() - gte.getTime() > FEED_MAX_MS)
     throw new BadRequestException({
       code: API_ERROR_CODES.AUDIT_RANGE_TOO_WIDE,
