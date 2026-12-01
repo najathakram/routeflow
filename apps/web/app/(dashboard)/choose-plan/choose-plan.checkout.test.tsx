@@ -22,11 +22,17 @@ jest.mock("@/lib/tenant-timezone", () => ({
   useTenantTimeZoneQuery: () => ({ zone: "America/Chicago", isError: false }),
 }));
 
-const plan = (planKey: string, name: string, sortOrder: number, monthly: number) => ({
+const plan = (
+  planKey: string,
+  name: string,
+  sortOrder: number,
+  monthly: number,
+  annual: number,
+) => ({
   planKey,
   name,
   monthlyPrice: monthly,
-  annualPrice: monthly * 10,
+  annualPrice: annual, // a literal: only the allow-listed files derive a yearly price (row 280 pin)
   isCustom: false,
   seatsIncluded: 5,
   routesConcurrent: 2,
@@ -65,7 +71,7 @@ jest.mock("@/lib/api/billing", () => ({
   ...jest.requireActual("@/lib/api/billing"),
   usePlans: () => ({
     isLoading: false,
-    data: { plans: [plan("CORE", "Core", 1, 79)], annualCheckout: true },
+    data: { plans: [plan("CORE", "Core", 1, 79, 790)], annualCheckout: true },
   }),
   useRecommendation: () => ({ data: { currentPlanKey: "STARTER", recommendedPlanKey: "CORE" } }),
   useSubscription: () => ({ data: { planKey: "STARTER", status: "TRIAL", renewalAt: null } }),
