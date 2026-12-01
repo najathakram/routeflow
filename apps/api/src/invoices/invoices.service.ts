@@ -331,11 +331,9 @@ export type { StandalonePaymentResult } from "./dto/create-invoice.dto";
 @Injectable()
 export class InvoicesService {
   private readonly logger = new Logger(InvoicesService.name);
-  private readonly creditDeps = () => ({
-    prisma: this.prisma,
-    entitlements: this.entitlements,
-    logger: this.logger,
-  });
+  private creditDeps() {
+    return { prisma: this.prisma, entitlements: this.entitlements, logger: this.logger };
+  }
 
   constructor(
     private readonly prisma: PrismaService,
@@ -2984,7 +2982,7 @@ export class InvoicesService {
     // #2197: the same literal calendar-day stamp create() writes.
     const issueDate = dto.issueDate ? issueDateStamp(dto.issueDate) : undefined;
     const due = dueDateStamps(dto); // #2256: and the due dates, before either rewrite path runs
-    const creditCheck = await credit.issuedEditCreditCheck(this.creditDeps(), mode); // C-2: off-tx
+    const creditCheck = await credit.issuedEditCreditCheck(() => this.creditDeps(), mode); // C-2: off-tx
     const edit = {
       mode,
       actor,

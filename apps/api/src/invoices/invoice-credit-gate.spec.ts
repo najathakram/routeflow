@@ -142,8 +142,8 @@ describe("C-2 raise: an issued plain invoice's raise is the order-edit guard", (
 
   it("an issued edit resolves the check (flag rule, switch off = always): true; a DRAFT edit: false", async () => {
     const { deps } = db({});
-    await expect(issuedEditCreditCheck(deps, "ISSUED")).resolves.toBe(true);
-    await expect(issuedEditCreditCheck(deps, "DRAFT")).resolves.toBe(false);
+    await expect(issuedEditCreditCheck(() => deps, "ISSUED")).resolves.toBe(true);
+    await expect(issuedEditCreditCheck(() => deps, "DRAFT")).resolves.toBe(false);
   });
 
   it("raise 100 -> 180 with 950 counted (this invoice inside it), limit 1000: 409 at 1030", async () => {

@@ -198,7 +198,7 @@ describe("InvoicesService — C-2 credit gate on send (Lens fix 1)", () => {
           send: true,
           items: [{ description: "Widget", qty: 1, unitPrice: 500 }],
         } as any,
-        STAFF,
+        { ...STAFF, role: "TENANT_ADMIN" }, // an admin: the price-edit check lets the typed price through
       ),
     ).rejects.toMatchObject({
       response: { code: "CREDIT_LIMIT_EXCEEDED", invoiceId: "inv-kept", limit: 1000 },

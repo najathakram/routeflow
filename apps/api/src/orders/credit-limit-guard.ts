@@ -248,7 +248,11 @@ const isCreditLimitExceeded = (e: unknown): e is ConflictException =>
   (e.getResponse() as { code?: string } | undefined)?.code ===
     API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED;
 
-const ACTION_LABEL = { order: "new order", delivery: "delivery", invoice: "invoice" } as const;
+const ACTION_LABEL = {
+  order: "new order",
+  delivery: "delivery",
+  invoice: "plain invoice",
+} as const;
 
 /** What an ENFORCED denial tells someone who may not see the customer's figures (a buyer). */
 const GENERIC_DENIAL = "This order can't be placed right now. Please contact your account manager.";
