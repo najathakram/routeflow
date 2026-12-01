@@ -109,6 +109,8 @@ export class ImportController {
     if (!file) throw new BadRequestException("No file uploaded");
     return this.importService.importProducts(file.buffer, user.sub, {
       dryRun: dryRun === "true",
+      // W-1504 R9: a support-run import names the support user on its audit rows (cost rows and the summary row)
+      impersonatedBy: user.impersonatedBy ?? null,
       fileName: file.originalname,
       // a large regrouping apply is queued (SA-823 section 5); the preview is always synchronous
       allowBackground: true,
