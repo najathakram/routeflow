@@ -11,6 +11,8 @@ import {
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantStatusGuard } from "../tenant/tenant-status.guard";
 import { fromCents, roundMoney, toCents } from "@routeflow/pricing";
+// AUTOPAY-1 PR-1 (L-072): declared once, in the shared package (type-only: erased at compile).
+import type { PlanChangeAction } from "@routeflow/types";
 import { PlanCatalogService, PlanVersionWithCatalog } from "./plan-catalog.service";
 import { ProrationService } from "./proration.service";
 import { SubscriptionService } from "./subscription.service";
@@ -136,7 +138,13 @@ import { TENANT_PRICE_LOCK_SELF_SERVE_WAIT_MS, underTenantPriceLock } from "./pr
 import { CardFirstFlagService } from "./card-first-flag.service";
 import { isLinkPending } from "./link-pending";
 import { expireOpenCheckoutSessions } from "./open-checkout-session";
-import { planGateRefusal, selfServePlanGate, type PlanGateOp } from "./self-serve-plan-gate";
+import {
+  planGateRefusal,
+  selfServePlanGate,
+  type PlanGateOp,
+  type PlanGateSubscription,
+  type PlanGateTenant,
+} from "./self-serve-plan-gate";
 import { beginStripeFirstPlanChange, planChangeArgs } from "./plan-change-flow";
 import {
   assertTenantLivePaymentsAllowed,
@@ -149,9 +157,6 @@ export interface SubscribeInput {
   cycle: Cycle;
   addons?: Array<{ sku: string; quantity?: number }>;
 }
-
-export type PlanChangeAction =
-  "SUBSCRIBE" | "UPGRADE" | "DOWNGRADE" | "NOOP" | "KEEP_CURRENT" | "CONTACT_SALES";
 
 // The refusal texts (custom, invite-only, off-ladder) and the published-catalog check live in
 // self-checkout-plan-pick.ts: subscribe and the card-first checkout pick share one copy of the rule.
@@ -447,7 +452,23 @@ export class SubscriptionMutationService {
    */
   private async enforceCardFirst(tenantId: string, op: PlanGateOp): Promise<void> {
     if (!this.cardFirst || !(await this.cardFirst.isEnabled())) return;
-    const [tenant, sub] = await Promise.all([
+    const f = await this.planGateFacts(tenantId);
+    if (!f) return; // the caller's own not-found handling owns this
+    const outcome = selfServePlanGate(f.tenant, f.sub, f.linkPending, op);
+    if (outcome.kind === "PROCEED") return;
+    if (outcome.kind === "REFUSE") throw planGateRefusal(outcome.code);
+    throw planGateRefusal(API_ERROR_CODES.CHOOSE_PLAN_AT_CHECKOUT);
+  }
+
+  /**
+   * The facts {@link selfServePlanGate} decides on: the tenant, whether it pays by card or by hand, and a payment in
+   * flight. Null when the tenant is gone. Read-only; the card-first gate above and the quote's CHECKOUT route
+   * (AUTOPAY-1 PR-1, settings-billing.controller.ts) read the same ones.
+   */
+  async planGateFacts(
+    tenantId: string,
+  ): Promise<{ tenant: PlanGateTenant; sub: PlanGateSubscription; linkPending: boolean } | null> {
+    const [tenant, row] = await Promise.all([
       this.prisma.tenant.findUnique({
         where: { id: tenantId },
         select: { status: true, readOnlyReason: true },
@@ -457,16 +478,16 @@ export class SubscriptionMutationService {
         select: { stripeSubId: true, externalPayment: true },
       }),
     ]);
-    if (!tenant) return; // the caller's own not-found handling owns this
-    const facts = {
-      stripeSubId: sub?.stripeSubId ?? null,
-      externalPayment: sub?.externalPayment ?? false,
+    if (!tenant) return null;
+    const sub = {
+      stripeSubId: row?.stripeSubId ?? null,
+      externalPayment: row?.externalPayment ?? false,
     };
-    const linkPending = await isLinkPending(this.prisma, tenantId, facts.stripeSubId);
-    const outcome = selfServePlanGate(tenant, facts, linkPending, op);
-    if (outcome.kind === "PROCEED") return;
-    if (outcome.kind === "REFUSE") throw planGateRefusal(outcome.code);
-    throw planGateRefusal(API_ERROR_CODES.CHOOSE_PLAN_AT_CHECKOUT);
+    return {
+      tenant,
+      sub,
+      linkPending: await isLinkPending(this.prisma, tenantId, sub.stripeSubId),
+    };
   }
 
   /** SA-733r M1: a tenant that owes an overdue invoice gets 409 PAYMENT_OVERDUE on every plan-mutation entry point. */

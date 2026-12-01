@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   Body,
+  ConflictException,
   Controller,
   ForbiddenException,
   Get,
@@ -15,7 +16,19 @@ import {
 } from "@nestjs/common";
 import { UserRole } from "@prisma/client";
 import { ApiTags, ApiOperation, ApiBearerAuth } from "@nestjs/swagger";
-import { IsNotEmpty, IsOptional, IsString, MaxLength } from "class-validator";
+import { Type } from "class-transformer";
+import {
+  IsISO8601,
+  IsNotEmpty,
+  IsNumber,
+  IsObject,
+  IsOptional,
+  IsString,
+  MaxLength,
+  Min,
+  ValidateNested,
+} from "class-validator";
+import type { PlanCheckoutShown } from "@routeflow/types";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../auth/guards/roles.guard";
 import { Roles } from "../auth/decorators/roles.decorator";
@@ -39,12 +52,25 @@ import {
 } from "./billing-return-paths";
 import { selfPayForViewer } from "./self-checkout-eligibility";
 import { CardFirstFlagService } from "./card-first-flag.service";
-import { PLAN_PICK_OFF_MESSAGE, planGateRefusal } from "./self-serve-plan-gate";
+import { PLAN_PICK_OFF_MESSAGE, planGateRefusal, selfServePlanGate } from "./self-serve-plan-gate";
+import { planCheckoutAnchor, quotedCheckoutAnchor } from "./checkout-anchor";
+import { sameInstant } from "./catchup-session-terms";
 
 import { PermissionBase } from "../auth/permissions/permission.decorators";
+/** AUTOPAY-1 PR-1: the terms the CHECKOUT quote showed. Only compared with the server's fresh terms; never priced. */
+export class PlanCheckoutShownDto implements PlanCheckoutShown {
+  @IsNumber({ allowNaN: false, allowInfinity: false })
+  @Min(0)
+  monthly: number;
+
+  @IsISO8601({ strict: true })
+  firstChargeAt: string;
+}
+
 /**
- * SA-1547 card-first: the checkout body. A plan KEY and nothing else: the global pipe's `forbidNonWhitelisted` makes a
- * price, an interval or an add-on a 400. Which keys may be picked is the published catalog's call (`readPickTerms`).
+ * SA-1547 card-first: the checkout body. A plan KEY (and, AUTOPAY-1, the terms its quote showed) and nothing else: the
+ * global pipe's `forbidNonWhitelisted` makes a price, an interval or an add-on a 400. Which keys may be picked is the
+ * published catalog's call (`readPickTerms`).
  */
 export class CheckoutPlanPickDto {
   @IsOptional()
@@ -52,6 +78,13 @@ export class CheckoutPlanPickDto {
   @IsNotEmpty()
   @MaxLength(64)
   planKey?: string;
+
+  /** AUTOPAY-1 PR-1: optional for one release (absent = no precondition); comes only with a `planKey`. */
+  @IsOptional()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => PlanCheckoutShownDto)
+  shown?: PlanCheckoutShownDto;
 }
 
 interface AuthUser {
@@ -143,6 +176,19 @@ export class SettingsBillingController {
     const change = user.tenantId
       ? await this.mutations.planChangePreview(user.tenantId, dto.planKey, dto.cycle)
       : null;
+    // AUTOPAY-1 PR-1: the server names the route. Card-first ON (a strict true: no service or an unknown value is OFF)
+    // and the plan gate sends this business to Checkout: CHECKOUT, with the anchor its first full charge lands on.
+    if (
+      user.tenantId &&
+      change?.action === "SUBSCRIBE" &&
+      (await this.cardFirst?.isEnabled()) === true
+    ) {
+      const f = await this.mutations.planGateFacts(user.tenantId);
+      if (f && selfServePlanGate(f.tenant, f.sub, f.linkPending, "subscribe").kind === "CHECKOUT") {
+        const firstChargeAt = quotedCheckoutAnchor(new Date());
+        return { ...quote, change: { ...change, action: "CHECKOUT" as const, firstChargeAt } };
+      }
+    }
     return { ...quote, change };
   }
 
@@ -276,7 +322,13 @@ export class SettingsBillingController {
   async createCheckout(@CurrentUser() user: AuthUser, @Body() dto?: CheckoutPlanPickDto) {
     const tenantId = this.tenantIdOf(user);
     const planKey = dto?.planKey;
-    const gate = () => this.checkoutGate(tenantId, planKey);
+    const shown = dto?.shown;
+    if (shown && !planKey) throw new BadRequestException("Shown terms come with a plan pick.");
+    // AUTOPAY-1 PR-1: the shown terms are checked after the verdict, inside the gate (before any customer or session)
+    const gate = async () => {
+      await this.checkoutGate(tenantId, planKey);
+      if (planKey && shown) await this.assertShownTermsHold(planKey, shown);
+    };
     // a plan pick runs the gate itself, under the checkout's hold (and early), after the wall; no pick: as before
     if (planKey)
       return this.billing.createCheckoutSession(tenantId, {
@@ -285,6 +337,19 @@ export class SettingsBillingController {
       });
     await gate();
     return this.billing.createCheckoutSession(tenantId, { surface: "TENANT_SELF" });
+  }
+
+  /** AUTOPAY-1 PR-1: the quote's fee and first charge date must still hold (the payment-due 542c pattern), else 409. */
+  private async assertShownTermsHold(planKey: string, shown: PlanCheckoutShown): Promise<void> {
+    const fresh = await this.proration.quote({ planKey, cycle: "MONTHLY" });
+    const fee = fresh.lines.find((l) => l.type === "plan")?.monthly;
+    const anchor = planCheckoutAnchor(new Date()).anchorAt.toISOString();
+    if (fee !== shown.monthly || !sameInstant(shown.firstChargeAt, anchor)) {
+      throw new ConflictException({
+        code: API_ERROR_CODES.PAYMENT_TERMS_CHANGED,
+        message: "The price or the first charge date changed since this page loaded.",
+      });
+    }
   }
 
   /** The server's verdict on this checkout: a session to pay, or (card-first ON, a plan picked) a trial business choosing its plan. */

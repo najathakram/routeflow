@@ -83,6 +83,18 @@ export function planCheckoutAnchor(now: Date): CheckoutAnchorPlan {
   };
 }
 
+/**
+ * The anchor a screen QUOTES for a checkout started at `now` (the Pay now confirm, a CHECKOUT plan quote): the one
+ * {@link planCheckoutAnchor} would use, and inside its 91-minute refusal the anchor it uses once it reopens. Never throws.
+ */
+export function quotedCheckoutAnchor(now: Date): Date {
+  try {
+    return planCheckoutAnchor(now).anchorAt;
+  } catch {
+    return nextCheckoutAnchor(new Date(now.getTime() + MIN_ANCHOR_LEAD_MS));
+  }
+}
+
 /** The `subscription_data` fragment (anchor + proration) merged into a new-subscription session. */
 export function checkoutAnchorParams(plan: CheckoutAnchorPlan): {
   billing_cycle_anchor: number;

@@ -1,4 +1,9 @@
-import { SettingsBillingController } from "./settings-billing.controller";
+import { BadRequestException, ConflictException, Logger } from "@nestjs/common";
+import { API_ERROR_CODES } from "../common/api-error-codes";
+import { buildGlobalValidationPipe } from "../common/global-validation-pipe";
+import { pinWallClock } from "../testing/pin-clock";
+import { CardFirstFlagService } from "./card-first-flag.service";
+import { CheckoutPlanPickDto, SettingsBillingController } from "./settings-billing.controller";
 import { QuoteDto } from "./dto/quote.dto";
 
 interface AuthUser {
@@ -244,4 +249,171 @@ describe("SettingsBillingController.prorationPreview — says how the add-on is 
       expect(mutations.addonEnableRefusal).toHaveBeenCalledWith("t1", "FORECASTING");
     },
   );
+});
+
+// ─── AUTOPAY-1 PR-1: the server names the route (CHECKOUT + firstChargeAt; the checkout's shown terms) ──────────
+describe("AUTOPAY-1 PR-1: the quote names CHECKOUT and the checkout checks the shown terms", () => {
+  // mid-month: the next checkout anchor is the 1st at 12:00 UTC, outside the 91-minute refusal (L-353)
+  beforeEach(() => pinWallClock("2026-11-15T09:00:00Z"));
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+  const ANCHOR = new Date("2026-12-01T12:00:00.000Z");
+  const SUBSCRIBE = {
+    action: "SUBSCRIBE",
+    proratedNow: null,
+    effectiveAt: null,
+    keepsRenewalAt: null,
+    fromPlanKey: "STARTER",
+    seatAckRequired: false,
+  };
+  const TRIAL_FACTS = {
+    tenant: { status: "TRIAL", readOnlyReason: null },
+    sub: { stripeSubId: null, externalPayment: false },
+    linkPending: false,
+  };
+
+  /** The controller over mocks; `createCheckoutSession` runs the pick's gate first, as the real slot does. */
+  function route(o: { cardFirst?: unknown; facts?: unknown; planMonthly?: number } = {}) {
+    const opened: string[] = [];
+    const proration = {
+      quote: jest.fn().mockResolvedValue({
+        subtotalMonthly: o.planMonthly ?? 99,
+        lines: [{ type: "plan", key: "CORE", monthly: o.planMonthly ?? 99 }],
+      }),
+    } as any;
+    const mutations = {
+      planChangePreview: jest.fn().mockResolvedValue(SUBSCRIBE),
+      planGateFacts: jest.fn().mockResolvedValue("facts" in o ? o.facts : TRIAL_FACTS),
+    } as any;
+    const subscription = {
+      getSubscription: jest.fn().mockResolvedValue({
+        planKey: "STARTER",
+        selfPay: { eligible: false, reason: "trial_active" },
+      }),
+    } as any;
+    const billing = {
+      createCheckoutSession: jest.fn(async (_t: string, opts: any) => {
+        await opts.pick?.gate();
+        opened.push("cs_1");
+        return {
+          uiMode: "hosted",
+          sessionId: "cs_1",
+          checkoutUrl: "https://checkout.stripe.test/x",
+        };
+      }),
+    } as any;
+    const controller = new SettingsBillingController(
+      subscription,
+      proration,
+      mutations,
+      billing,
+      {} as any,
+      ("cardFirst" in o ? o.cardFirst : { isEnabled: async () => true }) as any,
+    );
+    return { controller, mutations, opened };
+  }
+  const quoteDto = { planKey: "CORE", cycle: "MONTHLY" } as QuoteDto;
+  const t1 = { tenantId: "t1", sub: "u1" } as any;
+
+  it("1.1 card-first ON: a TRIAL's quote returns change.action CHECKOUT and firstChargeAt = the checkout anchor", async () => {
+    const { controller, mutations } = route();
+    const res: any = await controller.quote(t1, quoteDto);
+    expect({ action: res.change.action, firstChargeAt: res.change.firstChargeAt }).toEqual({
+      action: "CHECKOUT",
+      firstChargeAt: ANCHOR,
+    });
+    expect(res.change).toEqual({ ...SUBSCRIBE, action: "CHECKOUT", firstChargeAt: ANCHOR });
+    expect(mutations.planGateFacts).toHaveBeenCalledWith("t1");
+  });
+
+  // an unrecognised stored value through the REAL flag service: only the literal "on" enables card-first
+  const unknownFlag = new CardFirstFlagService({
+    $queryRaw: jest.fn().mockResolvedValue([{ value: "maybe" }]),
+  } as any);
+  it.each([
+    ["no flag service", undefined],
+    ["the flag OFF", { isEnabled: async () => false }],
+    ["an unknown stored value", unknownFlag],
+    ["a non-boolean answer", { isEnabled: async () => "on" }],
+  ])("1.2 card-first OFF or unknown (%s): the quote stays SUBSCRIBE", async (_n, cardFirst) => {
+    jest.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+    const { controller, mutations } = route({ cardFirst });
+    const res: any = await controller.quote(t1, quoteDto);
+    expect(res.change).toEqual(SUBSCRIBE);
+    expect(mutations.planGateFacts).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      "a card payer",
+      {
+        ...TRIAL_FACTS,
+        tenant: { status: "ACTIVE" },
+        sub: { stripeSubId: "sub_1", externalPayment: false },
+      },
+    ],
+    [
+      "a manual-pay business",
+      { ...TRIAL_FACTS, sub: { stripeSubId: null, externalPayment: true } },
+    ],
+    ["a payment in flight", { ...TRIAL_FACTS, linkPending: true }],
+    ["a gone tenant", null],
+  ])(
+    "1.2 card-first ON, the gate does not say CHECKOUT (%s): the quote stays SUBSCRIBE",
+    async (_n, facts) => {
+      const { controller } = route({ facts });
+      const res: any = await controller.quote(t1, quoteDto);
+      expect(res.change).toEqual(SUBSCRIBE);
+    },
+  );
+
+  it("1.3 checkout with shown terms that no longer hold returns 409 PAYMENT_TERMS_CHANGED and opens no session", async () => {
+    const { controller, opened } = route({ planMonthly: 149 }); // the fee moved from 99 to 149
+    const shown = { monthly: 99, firstChargeAt: ANCHOR.toISOString() };
+    const out = await controller.createCheckout(t1, { planKey: "CORE", shown }).catch((e) => e);
+    expect(out).toBeInstanceOf(ConflictException);
+    expect((out as ConflictException).getResponse()).toMatchObject({
+      code: API_ERROR_CODES.PAYMENT_TERMS_CHANGED,
+    });
+    expect(opened).toEqual([]);
+  });
+
+  it("1.3 a moved first charge date is a 409 too; terms that hold open the session", async () => {
+    const moved = { monthly: 99, firstChargeAt: "2027-01-01T12:00:00.000Z" };
+    const a = route();
+    const out = await a.controller
+      .createCheckout(t1, { planKey: "CORE", shown: moved })
+      .catch((e) => e);
+    expect((out as ConflictException).getResponse?.()).toMatchObject({
+      code: API_ERROR_CODES.PAYMENT_TERMS_CHANGED,
+    });
+    expect(a.opened).toEqual([]);
+    const b = route();
+    const held = { monthly: 99, firstChargeAt: ANCHOR.toISOString() };
+    await expect(
+      b.controller.createCheckout(t1, { planKey: "CORE", shown: held }),
+    ).resolves.toMatchObject({
+      sessionId: "cs_1",
+    });
+    expect(b.opened).toEqual(["cs_1"]);
+  });
+
+  it("1.3 the body pipe accepts shown terms beside a planKey and refuses a half-filled one", async () => {
+    const pipe = buildGlobalValidationPipe();
+    const run = (body: unknown) =>
+      pipe.transform(body, { type: "body", metatype: CheckoutPlanPickDto });
+    const shown = { monthly: 99, firstChargeAt: ANCHOR.toISOString() };
+    await expect(run({ planKey: "CORE", shown })).resolves.toMatchObject({
+      planKey: "CORE",
+      shown,
+    });
+    await expect(run({ planKey: "CORE", shown: { monthly: 99 } })).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+    await expect(
+      route().controller.createCheckout(t1, { shown } as CheckoutPlanPickDto),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
 });

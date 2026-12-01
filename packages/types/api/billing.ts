@@ -351,3 +351,29 @@ export interface BillingPaymentsPage {
   nextCursor: string | null;
   stripeUnavailable: boolean;
 }
+
+/**
+ * AUTOPAY-1 PR-1: what a quoted plan pick does, named by the server (`POST /billing/quote` -> `change.action`). One
+ * list for the API and the web (L-072): never redeclare it. CHECKOUT = card-first is on and the business has no card
+ * subscription, so it chooses its plan at Stripe Checkout; the quote then carries `firstChargeAt` (the checkout anchor).
+ */
+export const PLAN_CHANGE_ACTION_VALUES = [
+  "SUBSCRIBE",
+  "UPGRADE",
+  "DOWNGRADE",
+  "NOOP",
+  "KEEP_CURRENT",
+  "CONTACT_SALES",
+  "CHECKOUT",
+] as const;
+export type PlanChangeAction = (typeof PLAN_CHANGE_ACTION_VALUES)[number];
+
+/**
+ * AUTOPAY-1 PR-1: the terms a CHECKOUT quote showed, sent with the plan pick on `POST /billing/subscription/checkout`.
+ * Only COMPARED with the server's fresh terms (a mismatch is 409 `PAYMENT_TERMS_CHANGED` and no session is opened);
+ * they never price anything. `monthly` is the plan line's monthly fee; `firstChargeAt` is the quote's ISO instant.
+ */
+export interface PlanCheckoutShown {
+  monthly: number;
+  firstChargeAt: string;
+}

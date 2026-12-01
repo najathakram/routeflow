@@ -7,6 +7,7 @@ import {
   type BillingPortalResult,
   type CheckoutStart,
   type MeterKey,
+  type PlanChangeAction,
   type SubscriptionView,
 } from "@routeflow/types";
 import { apiClient } from "../api-client";
@@ -77,8 +78,8 @@ export interface QuoteLine {
   included: boolean;
 }
 
-export type PlanChangeAction =
-  "SUBSCRIBE" | "UPGRADE" | "DOWNGRADE" | "KEEP_CURRENT" | "CONTACT_SALES" | "NOOP";
+// AUTOPAY-1 PR-1 (L-072): declared once, in @routeflow/types; re-exported for this module's callers.
+export type { PlanChangeAction };
 
 /** Mirrors apps/api/src/billing/subscription-mutation.service.ts's PlanChangePreview
  * (dates serialize to ISO strings over the wire). `null` on the quote when the caller
@@ -88,6 +89,8 @@ export interface PlanChange {
   proratedNow: number | null;
   effectiveAt: string | null;
   keepsRenewalAt: string | null;
+  /** CHECKOUT only (AUTOPAY-1 PR-1): the ISO instant of the first full charge (the checkout anchor). */
+  firstChargeAt?: string | null;
   warning?: string;
   /** B1371: always false. There is no seat limit on any plan, so a downgrade never deactivates
    *  staff accounts and needs no acknowledgement. Kept for one release, then removed. */
@@ -437,7 +440,7 @@ export interface PlanChangeMutations {
 export type PlanChangeDispatch =
   | { outcome: "contact-sales" }
   | { outcome: "none"; action: "NOOP" | "KEEP_CURRENT" }
-  | { outcome: "dispatched"; action: "SUBSCRIBE" | "UPGRADE" | "DOWNGRADE" };
+  | { outcome: "dispatched"; action: "SUBSCRIBE" | "UPGRADE" | "DOWNGRADE" | "CHECKOUT" };
 
 /**
  * Single routing point for committing a quote (ruling §2/§9 B58 web): a quote's
@@ -468,6 +471,7 @@ export function dispatchPlanChange(
   } else if (action === "DOWNGRADE") {
     mutations.downgrade({ targetPlanKey: preview.planKey, retainedUserIds: [] }, options);
   } else {
+    // CHECKOUT (AUTOPAY-1) posts subscribe as SUBSCRIBE did, until the web routes it to Checkout in a later PR.
     mutations.subscribe({ planKey: preview.planKey, cycle: mutations.cycle }, options);
   }
   return { outcome: "dispatched", action };
