@@ -14,5 +14,5 @@ export function checkoutAnchorWindowCopy(err: unknown): string | null {
   const retryAt = new Date(typeof body.retryAt === "string" ? body.retryAt : NaN);
   return Number.isNaN(retryAt.getTime())
     ? CHECKOUT_REOPENS_SOON_COPY
-    : `Checkout reopens at ${retryAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+    : `Checkout reopens at ${retryAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. Try again then.`;
 }

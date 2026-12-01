@@ -28,9 +28,9 @@ export const CHECKOUT_PAYMENT_IN_PROGRESS_SENTENCE =
   "A payment for your plan is still going through. Try again in a few minutes.";
 
 /**
- * AUTOPAY-1 W2: the confirm a plan pick shows before it goes to Stripe (CHECKOUT quote). Every figure is the server's,
- * already formatted by the caller (`change.monthly`, `change.firstChargeAt` in the business's zone).
- * PLACEHOLDER WORDS until the decision record's "Confirm, trial picks a plan" copy is pasted (asked on #4608, 7306622730).
+ * AUTOPAY-1 W2 (SA-C 7307199290): the confirm a plan pick shows before it goes to Stripe (CHECKOUT quote). It states every
+ * charge the click causes: today's part-month (prorated to the anchor) and the first full month on the anchor. Every figure
+ * is the server's, formatted by the caller (`change.monthly`; `change.firstChargeAt` as a long day in the business's zone).
  */
 export function checkoutPickConfirmCopy(p: {
   planName: string;
@@ -39,8 +39,11 @@ export function checkoutPickConfirmCopy(p: {
 }) {
   return {
     title: `Start the ${p.planName} plan`,
-    body: `${p.planName} is ${p.monthly} a month. Your first full charge is on ${p.firstChargeDay}.`,
-    note: "You'll enter your card on Stripe's secure payment page.",
+    lines: [
+      `${p.planName} is ${p.monthly} a month.`,
+      `Today you pay only for the days until ${p.firstChargeDay}. Your first full month is charged on ${p.firstChargeDay}.`,
+    ],
+    note: "You'll add your card on the next screen, in Stripe's secure checkout.",
     confirm: "Continue to payment",
     dismiss: "Not now",
   };

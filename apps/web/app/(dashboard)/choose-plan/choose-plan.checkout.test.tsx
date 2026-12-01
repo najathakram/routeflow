@@ -103,7 +103,15 @@ describe("AUTOPAY-1 W2: choose a plan and pay", () => {
       screen.getByRole("button", { name: "Continue to payment" }).closest("div.p-5") as HTMLElement,
     );
     expect(box.getByText(/\$99\.00/)).toBeInTheDocument();
-    expect(box.getByText(/January 1, 2027/)).toBeInTheDocument();
+    expect(box.getByText("Core is $99.00 a month.")).toBeInTheDocument();
+    expect(
+      box.getByText(
+        "Today you pay only for the days until January 1, 2027. Your first full month is charged on January 1, 2027.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      box.getByText("You'll add your card on the next screen, in Stripe's secure checkout."),
+    ).toBeInTheDocument();
     expect(box.queryByText(/\$79/)).toBeNull(); // subtotalMonthly / the line's cyclePrice
     expect(screen.queryByText(/\$12\.34/)).toBeNull(); // proratedNow
     expect(screen.queryByText("Due today")).toBeNull();
@@ -204,7 +212,8 @@ describe("AUTOPAY-1 W2: choose a plan and pay", () => {
     );
     expect(mockToast).toHaveBeenCalledWith(
       expect.objectContaining({
-        description: `Checkout reopens at ${at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`,
+        title: "Checkout isn't open yet",
+        description: `Checkout reopens at ${at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. Try again then.`,
       }),
     );
   });

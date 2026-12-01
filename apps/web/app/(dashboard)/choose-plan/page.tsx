@@ -473,7 +473,11 @@ function CheckoutConfirm(p: {
   return (
     <Card className="p-5">
       <h2 className="mb-2 text-base font-semibold text-slate-900">{copy.title}</h2>
-      <p className="text-sm text-slate-700">{copy.body}</p>
+      {copy.lines.map((line) => (
+        <p key={line} className="text-sm text-slate-700">
+          {line}
+        </p>
+      ))}
       <p className="mt-1 text-xs text-slate-500">{copy.note}</p>
       <div className="mt-4 flex gap-2">
         <Button className="flex-1" onClick={p.onConfirm} disabled={p.busy || !ready}>

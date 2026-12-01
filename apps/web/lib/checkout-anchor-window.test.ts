@@ -16,7 +16,7 @@ describe("checkoutAnchorWindowCopy", () => {
       }),
     );
     expect(copy).toBe(
-      `Checkout reopens at ${at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`,
+      `Checkout reopens at ${at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. Try again then.`,
     );
   });
 
