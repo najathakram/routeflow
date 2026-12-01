@@ -217,9 +217,15 @@ describe("afterIssuedEditInTx: the audit row", () => {
       notes: "gate 4",
       items: [row({ qty: 3, unitPrice: 50, subtotal: 150 })],
     });
-    await afterIssuedEditInTx({ commissionEngine: commission() }, tx, lockedOf(), after, ctx(), {
-      money: true,
-    });
+    const voided = [{ amount: 30, status: "VOID" }]; // not confirmed: the status basis leaves it out
+    await afterIssuedEditInTx(
+      { commissionEngine: commission() },
+      tx,
+      lockedOf(cur(), voided),
+      after,
+      ctx(),
+      { money: true },
+    );
     expect(tx.auditLog.create).toHaveBeenCalledTimes(1);
     const [data] = rows(tx);
     expect(data).toMatchObject({
@@ -259,8 +265,8 @@ describe("afterIssuedEditInTx: the audit row", () => {
       taxAmount: 0,
       total: 100,
       dueDate: FUTURE.toISOString(),
-      // IF-2b: header fields are values, never a flag; `paid` is null (this writer is not handed the payments)
-      paid: null,
+      // IF-2b: header fields are values, never a flag; `paid` is the confirmed payments (#4733 hands them over)
+      paid: 0,
       paymentTermsLabel: null,
       terms: null,
       referenceNumber: null,

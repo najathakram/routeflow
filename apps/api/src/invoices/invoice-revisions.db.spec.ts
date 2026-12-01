@@ -281,8 +281,9 @@ describeDb("IF-2b: the invoice revision record (real Postgres)", () => {
     const [row] = await revisedRows(s);
     expect(row.meta).toMatchObject({
       source: "invoice-edit",
-      before: { paymentTermsLabel: "Net 30", referenceNumber: "PO-ACME-1" },
-      after: { paymentTermsLabel: "Net 15", referenceNumber: "PO-ACME-2" },
+      // paid: the confirmed payments on both sides (none here), not null
+      before: { paymentTermsLabel: "Net 30", referenceNumber: "PO-ACME-1", paid: 0 },
+      after: { paymentTermsLabel: "Net 15", referenceNumber: "PO-ACME-2", paid: 0 },
     });
   }, 120_000);
 
