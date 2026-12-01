@@ -144,6 +144,11 @@ export const RULES = [
   },
   { glob: "scripts/{ci-*,post-deploy-check.mjs}", cls: "red", why: "CI and post-deploy gates" },
   { glob: "scripts/{push-guard,size-ratchet-gate}*", cls: "red", why: "pre-push guards" },
+  {
+    glob: "scripts/lib/docs-only.mjs",
+    cls: "red",
+    why: "decides the size-ratchet gate's docs-only exemption",
+  },
   { glob: "apps/api/prisma.config.ts", cls: "red", why: "Prisma schema/migrations wiring" },
   { glob: `${API}/main.ts`, cls: "red", why: "API boot (global pipes, guards, CORS)" },
   { glob: "apps/web/middleware.ts", cls: "red", why: "web auth and tenant middleware" },
