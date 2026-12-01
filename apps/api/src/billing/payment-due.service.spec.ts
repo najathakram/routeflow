@@ -64,12 +64,14 @@ function report(over: Record<string, unknown> = {}, stub: Record<string, unknown
     tenantStatus: "ACTIVE",
     eligible: true,
     ineligible: [] as string[],
+    rfInvoices: { open: 0, paid: 0 },
     plan: {
       ok: true,
       shape: "trial_one_time",
       anchorAt: NOV_1,
       trialEndAt: NOV_1,
       termsHoldUntil: OCT_29,
+      voidInvoiceIds: [] as string[],
       stub: {
         from: OCT_1,
         to: NOV_1,

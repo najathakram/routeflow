@@ -1,41 +1,57 @@
+import { BillingNotificationService } from "../billing/billing-notification.service";
 import { PaymentDueNoticeCron } from "../billing/payment-due-notice.cron";
-import type { PaymentNoticeFacts } from "../billing/payment-due.service";
+import type { PaymentDueView, PaymentNoticeFacts } from "../billing/payment-due.service";
 
-/** AUTOPAY-1 PR-N1 spec support: the notice cron over an in-memory database (claims keep the real unique key). */
+/**
+ * AUTOPAY-1 PR-N1 spec support: the notice cron and the REAL BillingNotificationService claim path over an in-memory
+ * database (the claim keeps Postgres's unique (tenantId, milestone, key)).
+ */
 export const DEC_9 = new Date("2026-12-09T10:00:00Z");
-export const noticeFacts = (o: Partial<PaymentNoticeFacts> = {}): PaymentNoticeFacts => ({
-  kind: "due",
+const DUE: PaymentDueView = {
+  due: true,
+  pastDue: true,
   amountCents: 9900,
   periodLabel: "December 2026",
+  periodStart: "2026-12-01T12:00:00.000Z",
+  cardNeeded: false,
+  chargeStartsOn: null,
+  cardBy: null,
+};
+export const CARD: Partial<PaymentDueView> = {
+  due: false,
+  pastDue: false,
+  amountCents: 0,
+  periodLabel: null,
+  periodStart: null,
+  cardNeeded: true,
+  chargeStartsOn: "2027-01-01T12:00:00.000Z",
+  cardBy: "2026-12-29T12:00:00.000Z",
+};
+export const noticeFacts = (
+  o: Partial<Omit<PaymentNoticeFacts, "view">> & { view?: Partial<PaymentDueView> } = {},
+): PaymentNoticeFacts => ({
   anchorAt: new Date("2027-01-01T12:00:00Z"),
-  holdUntil: new Date("2026-12-29T12:00:00Z"),
-  sessionOpen: false,
+  termsHoldUntil: new Date("2026-12-29T12:00:00Z"),
+  openRfInvoiceCount: 0,
+  supersededOpenCount: 0,
+  claimHeld: false,
+  // Tier A: an owner-approved billing start written after the date
+  billingStartOverrideAt: new Date("2026-11-30T01:00:00Z"),
   ...o,
+  view: { ...DUE, ...(o.view ?? {}) },
 });
-/** A valid owner billing-start marker written after the Tier A date. */
-export const ownerMarker = (tenantId: string, createdAt = "2026-11-30T01:00:00Z") => ({
-  tenantId,
-  createdAt: new Date(createdAt),
-  meta: { billingStart: "2026-12-01T12:00:00.000Z" },
-});
-
-type T = { id: string; name?: string; class?: string; status?: string; deletedAt?: Date | null };
 
 export function noticeHarness(
   o: {
-    tenants?: T[];
+    tenants?: { id: string; class?: string }[];
     facts?: (tenantId: string, now: Date) => PaymentNoticeFacts | null;
     paymentDue?: { noticeFacts: (id: string, now: Date) => Promise<PaymentNoticeFacts | null> };
-    base?: Record<string, any>;
     switchValue?: string | Error;
-    markers?: ReturnType<typeof ownerMarker>[];
-    openInvoices?: number;
     admins?: { email: string; username: string | null }[];
     delivered?: boolean;
   } = {},
 ) {
   const tenants = (o.tenants ?? [{ id: "t1" }]).map((t) => ({
-    name: "Acme Retail",
     class: "PRODUCTION",
     status: "ACTIVE",
     deletedAt: null,
@@ -45,7 +61,6 @@ export function noticeHarness(
   const k = (d: { tenantId: string; milestone: string; key: string }) =>
     `${d.tenantId}|${d.milestone}|${d.key}`;
   const prisma: any = {
-    ...(o.base ?? {}),
     $queryRaw: jest.fn(async () => {
       if (o.switchValue instanceof Error) throw o.switchValue;
       return o.switchValue === undefined ? [] : [{ value: o.switchValue }];
@@ -58,22 +73,18 @@ export function noticeHarness(
           .filter((t) => !a.cursor || t.id > a.cursor.id)
           .slice(0, a.take),
       ),
-    },
-    rfInvoice: {
-      ...(o.base?.rfInvoice ?? {}),
-      count: jest.fn(async (a: any) => (a.where.status === "OPEN" ? (o.openInvoices ?? 0) : 0)),
+      findUnique: jest.fn(async () => ({ name: "Acme Retail", slug: "qa-acme" })),
     },
     billingNotificationLog: {
       create: jest.fn(async ({ data }: any) => {
-        if (claims.has(k(data))) throw Object.assign(new Error("duplicate key"), { code: "P2002" });
+        if (claims.has(k(data))) {
+          throw Object.assign(new Error("duplicate key"), { code: "P2002" });
+        }
         claims.add(k(data));
       }),
       delete: jest.fn(async ({ where }: any) => claims.delete(k(where.tenantId_milestone_key))),
     },
-    auditLog: {
-      findMany: jest.fn(async () => o.markers ?? tenants.map((t) => ownerMarker(t.id))),
-      create: jest.fn(async () => ({})),
-    },
+    auditLog: { create: jest.fn(async () => ({})) },
     user: {
       findMany: jest.fn(async () => o.admins ?? [{ email: "owner@acme.test", username: "Jamie" }]),
     },
@@ -84,8 +95,9 @@ export function noticeHarness(
       (o.facts ?? (() => noticeFacts()))(id, now),
     ),
   };
-  const sendPlatform = jest.fn(async () => ({ delivered: o.delivered ?? true }));
-  const cron = new PaymentDueNoticeCron(prisma, paymentDue as any, { sendPlatform } as any);
+  const sendPlatform = jest.fn(async (_m: any) => ({ delivered: o.delivered ?? true }));
+  const notifications = new BillingNotificationService(prisma, { sendPlatform } as any);
+  const cron = new PaymentDueNoticeCron(prisma, paymentDue as any, notifications);
   const sent = () => sendPlatform.mock.calls.map((c: any[]) => c[0]);
   return { cron, prisma, claims, sendPlatform, sent };
 }

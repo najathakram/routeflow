@@ -20,7 +20,10 @@ import {
   BillingEmailTemplate,
   RfInvoiceEmailInput,
   RfInvoiceEmailKind,
+  billingSettingsUrl,
 } from "./billing-notification.templates";
+import { type PaymentNotice, noticeClaim, paymentNoticeEmail } from "./payment-due-notice";
+import type { PaymentNoticeFacts } from "./payment-due.service";
 
 // N3 (2026-09-16): sends billing-lifecycle emails to the tenant admin(s), fail-closed and
 // idempotent per (tenant, milestone[, key]) via BillingNotificationLog's unique constraint.
@@ -170,6 +173,23 @@ export class BillingNotificationService {
       if (result.delivered) delivered++;
     }
     return { admins: admins.length, delivered };
+  }
+
+  /**
+   * AUTOPAY-1 PR-N1: the "pay / add your card" email to every account admin, once per tenant, stage (the reminder is
+   * its own milestone), anchor and amount, through the same claim as every billing email. The link is built before
+   * the claim, so a missing web base never burns one.
+   */
+  async notifyPaymentDue(
+    tenantId: string,
+    notice: PaymentNotice,
+    facts: PaymentNoticeFacts,
+  ): Promise<RfInvoiceDeliveryResult> {
+    const { milestone, key } = noticeClaim(notice, facts);
+    const billingUrl = billingSettingsUrl();
+    return this.sendIfClaimed(tenantId, milestone, key, (_admin, businessName, dateFor) =>
+      paymentNoticeEmail({ notice, facts, businessName, dateFor, billingUrl }),
+    );
   }
 
   private async sendIfClaimed(

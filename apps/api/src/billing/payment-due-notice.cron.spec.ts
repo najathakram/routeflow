@@ -10,18 +10,19 @@ jest.mock("../common/db-locks", () => ({
 
 import { readFileSync } from "fs";
 import { join } from "path";
-import { AdminAuditAction } from "../platform-admin/audit-actions.constant";
-import { PaymentDueNoticeCron } from "./payment-due-notice.cron";
+import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { DEC_9, noticeFacts, noticeHarness } from "../testing/payment-notice-harness";
+import { PaymentDueNoticeCron } from "./payment-due-notice.cron";
 
 /** AUTOPAY-1 PR-N1: the hourly "pay / add your card" email, one per tenant, stage, anchor and amount. */
 describe("PR-N1 the notice cron", () => {
-  it("is a leader-only cron named billing.paymentDueNotice, registered in the billing module", () => {
+  it("is a leader-only cron named billing.paymentDueNotice, registered, with no claim path of its own", () => {
     const src = readFileSync(join(__dirname, "payment-due-notice.cron.ts"), "utf8");
     expect(src).toMatch(
       /@LeaderCron\("10 \* \* \* \*", "billing\.paymentDueNotice"\)\s*\n\s*async run\(/,
     );
     expect(src).not.toMatch(/@Cron\(/);
+    expect(src).not.toMatch(/billingNotificationLog/);
     expect(readFileSync(join(__dirname, "billing.module.ts"), "utf8")).toMatch(
       /\bPaymentDueNoticeCron,/,
     );
@@ -32,14 +33,12 @@ describe("PR-N1 the notice cron", () => {
     const replica = new PaymentDueNoticeCron(
       h.prisma,
       { noticeFacts: async () => noticeFacts() } as any,
-      {
-        sendPlatform: h.sendPlatform,
-      } as any,
+      (h.cron as any).notifications,
     );
     await Promise.all([h.cron.runAt(DEC_9), replica.runAt(DEC_9)]);
     await h.cron.runAt(new Date(+DEC_9 + 3600_000));
     expect(h.sendPlatform).toHaveBeenCalledTimes(1);
-    expect(h.claims.size).toBe(1);
+    expect([...h.claims]).toEqual(["t1|PAYMENT_NOTICE:due|2027-01-01T12:00:00.000Z:9900"]);
   });
 
   it("N1.3 a re-plan (anchor Jan 1 to Feb 1, 9900 to 19800) sends exactly one new notice with the new amount and date", async () => {
@@ -47,10 +46,9 @@ describe("PR-N1 the notice cron", () => {
     const h = noticeHarness({ facts: () => f });
     await h.cron.runAt(DEC_9);
     f = noticeFacts({
-      amountCents: 19800,
-      periodLabel: "December 2026 to January 2027",
+      view: { amountCents: 19800, periodLabel: "December 2026 to January 2027" },
       anchorAt: new Date("2027-02-01T12:00:00Z"),
-      holdUntil: new Date("2027-01-29T12:00:00Z"),
+      termsHoldUntil: new Date("2027-01-29T12:00:00Z"),
     });
     const later = new Date("2026-12-30T10:00:00Z");
     await h.cron.runAt(later);
@@ -91,36 +89,49 @@ describe("PR-N1 the notice cron", () => {
     ]);
   });
 
-  it("N1.6 an open session (catchupState set) sends nothing", async () => {
-    const h = noticeHarness({ facts: () => noticeFacts({ sessionOpen: true }) });
+  it("N1.6 an open session (a held catch-up claim) sends nothing", async () => {
+    const h = noticeHarness({ facts: () => noticeFacts({ claimHeld: true }) });
     await h.cron.runAt(DEC_9);
     expect(h.sendPlatform).not.toHaveBeenCalled();
     expect(h.claims.size).toBe(0);
   });
 
-  it("N1.9 an OPEN RouteFlow invoice holds the notice: 0 sends and a recorded hold", async () => {
-    const h = noticeHarness({ openInvoices: 1 });
+  it("N1.9 an OPEN RouteFlow invoice holds the notice: 0 sends, a recorded hold, no claim row; it goes once cleared", async () => {
+    let open = 1;
+    const h = noticeHarness({ facts: () => noticeFacts({ openRfInvoiceCount: open }) });
     const run = await h.cron.runAt(DEC_9);
     expect(h.sendPlatform).not.toHaveBeenCalled();
-    expect(h.claims.size).toBe(0);
+    expect(h.prisma.billingNotificationLog.create).not.toHaveBeenCalled();
     expect(run).toMatchObject({ held: 1, sent: {} });
+    open = 0;
+    await h.cron.runAt(new Date(+DEC_9 + 3600_000));
+    expect(h.sendPlatform).toHaveBeenCalledTimes(1);
   });
 
-  it("N1.12 each send writes the claim and a PAYMENT_NOTICE_SENT audit row; a failed send writes neither (L-401)", async () => {
+  it("N1.12 each send writes the claim and a payment-notice.sent audit row; a failed or empty send writes neither (L-401)", async () => {
     const h = noticeHarness();
     await h.cron.runAt(DEC_9);
     expect(h.claims.size).toBe(1);
     expect(h.prisma.auditLog.create).toHaveBeenCalledTimes(1);
     expect(h.prisma.auditLog.create.mock.calls[0][0].data).toMatchObject({
       tenantId: "t1",
-      action: AdminAuditAction.PAYMENT_NOTICE_SENT,
-      meta: { stage: "due", milestone: "PAYMENT_NOTICE:due", amountCents: 9900 },
+      action: AUDIT_ACTIONS.PAYMENT_NOTICE_SENT,
+      meta: {
+        stage: "due",
+        reminder: false,
+        anchorAt: "2027-01-01T12:00:00.000Z",
+        amountCents: 9900,
+        recipients: 1,
+      },
     });
+    expect(AUDIT_ACTIONS.PAYMENT_NOTICE_SENT).toBe("payment-notice.sent");
 
-    const fail = noticeHarness({ delivered: false });
-    expect(await fail.cron.runAt(DEC_9)).toMatchObject({ failed: 1, sent: {} });
-    expect(fail.claims.size).toBe(0);
-    expect(fail.prisma.auditLog.create).not.toHaveBeenCalled();
+    for (const o of [{ delivered: false }, { admins: [] }]) {
+      const fail = noticeHarness(o);
+      expect(await fail.cron.runAt(DEC_9)).toMatchObject({ failed: 1, sent: {} });
+      expect(fail.claims.size).toBe(0);
+      expect(fail.prisma.auditLog.create).not.toHaveBeenCalled();
+    }
   });
 
   it("one tenant failing never stops the next", async () => {

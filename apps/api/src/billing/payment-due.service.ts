@@ -71,16 +71,20 @@ export interface PaymentDueView {
 
 /** AUTOPAY-1 PR-N1: the figures the payment notice email states, read at send time (`noticeFacts`). */
 export interface PaymentNoticeFacts {
-  kind: "due" | "card_needed";
-  /** 0 when only a card is needed: that email states no amount. */
-  amountCents: number;
-  periodLabel: string | null;
+  /** The banner's view (`due` keeps `cardBy = null`; the email reads the hold date below). */
+  view: PaymentDueView;
   /** A: the first monthly charge. */
   anchorAt: Date;
-  /** D = A - 72 h, the plan's `termsHoldUntil`: the "pay by" / "add your card by" date. */
-  holdUntil: Date;
-  /** A catch-up session is already open (catchupState set): no email. */
-  sessionOpen: boolean;
+  /** D = A - 72 h: the "pay by" / "add your card by" date. */
+  termsHoldUntil: Date;
+  /** Every OPEN RouteFlow invoice of the business (the planner's own read): any one holds the notice. */
+  openRfInvoiceCount: number;
+  /** The OPEN invoices settlement would void (`plan.voidInvoiceIds`); PR-I reads it. */
+  supersededOpenCount: number;
+  /** A catch-up claim is held (a session is open or settling): no email. */
+  claimHeld: boolean;
+  /** When the latest VALID billing-start override was written (Tier A), else null. */
+  billingStartOverrideAt: Date | null;
 }
 
 /**
@@ -176,20 +180,8 @@ export class PaymentDueService {
    * the plan's A and its hold date D (the view hides D while a payment is due). Null when there is nothing to say.
    */
   async noticeFacts(tenantId: string, now: Date = new Date()): Promise<PaymentNoticeFacts | null> {
-    const { view, dates } = await this.read(tenantId, now);
-    if (!dates || (!view.due && !view.cardNeeded)) return null;
-    const sub = (await this.prisma.tenantSubscription.findUnique({
-      where: { tenantId },
-      select: { catchupState: true },
-    })) as { catchupState: string | null } | null;
-    return {
-      kind: view.due ? "due" : "card_needed",
-      amountCents: view.due ? view.amountCents : 0,
-      periodLabel: view.periodLabel,
-      anchorAt: dates.anchorAt,
-      holdUntil: dates.holdUntil,
-      sessionOpen: !!sub?.catchupState,
-    };
+    const { view, facts } = await this.read(tenantId, now);
+    return facts && (view.due || view.cardNeeded) ? { view, ...facts } : null;
   }
 
   /**
@@ -203,9 +195,9 @@ export class PaymentDueService {
     view: PaymentDueView;
     stubCents: number;
     terms: TermsOf | null;
-    dates: { anchorAt: Date; holdUntil: Date } | null;
+    facts: Omit<PaymentNoticeFacts, "view"> | null;
   }> {
-    const none = { view: NOT_DUE, stubCents: 0, terms: null, dates: null };
+    const none = { view: NOT_DUE, stubCents: 0, terms: null, facts: null };
     const report = await this.catchup.plan(tenantId, now);
     if (report.tenantClass !== "PRODUCTION") return none;
     if (report.ineligible.some(HIDES_THE_BILL)) return none;
@@ -223,7 +215,16 @@ export class PaymentDueService {
         plan,
         now,
       });
-    const dates = { anchorAt: plan.anchorAt, holdUntil: plan.termsHoldUntil };
+    const facts = {
+      anchorAt: plan.anchorAt,
+      termsHoldUntil: plan.termsHoldUntil,
+      openRfInvoiceCount: report.rfInvoices.open,
+      supersededOpenCount: plan.voidInvoiceIds.length,
+      claimHeld: report.claimState != null,
+      billingStartOverrideAt: report.billingStartOverride?.valid
+        ? (report.billingStartOverrideAt ?? null)
+        : null,
+    };
     // SA-801 / SA-806: nothing is charged now (the stub-free `trial` shape, or a line forgiven under the Stripe
     // minimum): the card is still needed, by D. Same eligibility as a bill (PRODUCTION, ACTIVE, manual invoicing, no
     // hiding ineligibility): an app-trial (TRIAL status) or read-only tenant is refused above by `tenant_not_active`.
@@ -237,7 +238,7 @@ export class PaymentDueService {
         },
         stubCents: plan.stub.totalCents,
         terms,
-        dates,
+        facts,
       };
     }
     const zone = await resolveZone(this.prisma, { tenantId });
@@ -254,7 +255,7 @@ export class PaymentDueService {
       },
       stubCents: plan.stub.totalCents,
       terms,
-      dates,
+      facts,
     };
   }
 

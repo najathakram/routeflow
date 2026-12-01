@@ -1,36 +1,23 @@
 import { Injectable, Logger } from "@nestjs/common";
+import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { LeaderCron } from "../common/cron-lock";
-import { resolveZone } from "../common/tenant-time-zone";
-import { webBaseUrl } from "../config/web-base-url";
-import { EmailService } from "../email/email.service";
-import { AdminAuditAction } from "../platform-admin/audit-actions.constant";
 import { PrismaService } from "../prisma/prisma.service";
-import { accountAdminsOf } from "./account-admins";
-import { API_BILLING_PORTAL_RETURN_PATH } from "./billing-return-paths";
-import { writeAdminNotice } from "./manual-invoice-notice";
-import {
-  PAYMENT_NOTICE_BATCH,
-  type PaymentNoticeStage,
-  noticeClaim,
-  noticeStage,
-  paymentNoticeEmail,
-} from "./payment-due-notice";
+import { BillingNotificationService } from "./billing-notification.service";
+import { PAYMENT_NOTICE_BATCH, noticeStage } from "./payment-due-notice";
 import { PaymentDueService } from "./payment-due.service";
-import { ownerStartedTenants, paymentNoticesOn } from "./payment-notice-audience";
+import { inPaymentNoticeAudience, paymentNoticesOn } from "./payment-notice-audience";
 
-type Counts = Partial<Record<PaymentNoticeStage, number>>;
+type Counts = Record<string, number>;
 export interface PaymentNoticeRun {
+  /** Per `<stage>[:reminder]`. */
   sent: Counts;
   /** Tier B while the switch is off: what would have gone out. */
   wouldSend: Counts;
   skipped: number;
-  /** An OPEN RouteFlow invoice exists: no card prompt beside it (the lead tells the owner). */
+  /** An OPEN RouteFlow invoice exists: no card prompt beside it, and no claim (it goes once the invoice clears). */
   held: number;
   failed: number;
 }
-
-const bump = (c: Counts, s: PaymentNoticeStage) => (c[s] = (c[s] ?? 0) + 1);
-const isUnique = (e: unknown) => (e as { code?: string } | null)?.code === "P2002";
 
 /**
  * AUTOPAY-1 PR-N1: RouteFlow emails a business's admins (never a customer) when its catch-up is due or a card is
@@ -43,41 +30,31 @@ export class PaymentDueNoticeCron {
   constructor(
     private readonly prisma: PrismaService,
     private readonly paymentDue: PaymentDueService,
-    private readonly email: EmailService,
+    private readonly notifications: BillingNotificationService,
   ) {}
 
   @LeaderCron("10 * * * *", "billing.paymentDueNotice")
-  async run(): Promise<PaymentNoticeRun | null> {
+  async run(): Promise<PaymentNoticeRun> {
     return this.prisma.forSystem("billing: payment due notices across businesses", () =>
       this.runAt(new Date()),
     );
   }
 
-  async runAt(now: Date): Promise<PaymentNoticeRun | null> {
-    let billingUrl: string;
-    try {
-      billingUrl = webBaseUrl() + API_BILLING_PORTAL_RETURN_PATH;
-    } catch (e) {
-      this.logger.error(`payment notices off this run: ${(e as Error).message}`);
-      return null;
-    }
-    const [switchOn, tierA] = await Promise.all([
-      paymentNoticesOn(this.prisma),
-      ownerStartedTenants(this.prisma),
-    ]);
+  async runAt(now: Date): Promise<PaymentNoticeRun> {
+    const switchOn = await paymentNoticesOn(this.prisma);
     const run: PaymentNoticeRun = { sent: {}, wouldSend: {}, skipped: 0, held: 0, failed: 0 };
     let cursor: string | undefined;
     for (;;) {
-      const page: { id: string; name: string }[] = await this.prisma.tenant.findMany({
+      const page: { id: string }[] = await this.prisma.tenant.findMany({
         where: { class: "PRODUCTION", status: "ACTIVE", deletedAt: null },
         orderBy: { id: "asc" },
         take: PAYMENT_NOTICE_BATCH,
         ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-        select: { id: true, name: true },
+        select: { id: true },
       });
       for (const t of page) {
         try {
-          await this.one(t, now, switchOn || tierA.has(t.id), billingUrl, run);
+          await this.one(t.id, now, switchOn, run);
         } catch (e) {
           run.failed++;
           this.logger.warn(`payment notice for ${t.id} failed: ${(e as Error).message}`);
@@ -90,65 +67,42 @@ export class PaymentDueNoticeCron {
     return run;
   }
 
-  private async one(
-    t: { id: string; name: string },
-    now: Date,
-    live: boolean,
-    billingUrl: string,
-    run: PaymentNoticeRun,
-  ): Promise<void> {
-    const facts = await this.paymentDue.noticeFacts(t.id, now);
-    const stage = facts && !facts.sessionOpen ? noticeStage(facts, now) : null;
-    if (!facts || !stage) return;
-    if (!live) return void bump(run.wouldSend, stage);
-    if (await this.prisma.rfInvoice.count({ where: { tenantId: t.id, status: "OPEN" } })) {
+  private async one(tenantId: string, now: Date, switchOn: boolean, run: PaymentNoticeRun) {
+    const facts = await this.paymentDue.noticeFacts(tenantId, now);
+    const notice = facts && !facts.claimHeld ? noticeStage(facts, now) : null;
+    if (!facts || !notice) return;
+    const label = `${notice.stage}${notice.reminder ? ":reminder" : ""}`;
+    if (!inPaymentNoticeAudience(facts.billingStartOverrideAt, switchOn)) {
+      run.wouldSend[label] = (run.wouldSend[label] ?? 0) + 1;
+      return;
+    }
+    if (facts.openRfInvoiceCount > 0) {
       run.held++;
-      this.logger.warn(`payment notice held for ${t.id}: an OPEN RouteFlow invoice exists`);
+      this.logger.warn(
+        `payment notice held for ${tenantId}: ${facts.openRfInvoiceCount} OPEN RouteFlow invoice(s)`,
+      );
       return;
     }
-    const claim = { tenantId: t.id, ...noticeClaim(stage, facts) };
-    try {
-      await this.prisma.billingNotificationLog.create({ data: claim });
-    } catch (e) {
-      if (!isUnique(e)) throw e;
-      run.skipped++;
-      return;
-    }
-    let delivered = 0;
-    try {
-      const admins = await accountAdminsOf(this.prisma, t.id);
-      const { zone } = await resolveZone(this.prisma, { tenantId: t.id });
-      const mail = paymentNoticeEmail({
-        stage,
-        facts,
-        businessName: t.name,
-        timeZone: zone,
-        billingUrl,
-      });
-      for (const a of admins) {
-        if ((await this.email.sendPlatform({ tenantId: t.id, to: a.email, ...mail })).delivered)
-          delivered++;
-      }
-    } finally {
-      // L-401: a claim means delivered. Nothing went out: release it so the next run retries.
-      if (!delivered) {
-        await this.prisma.billingNotificationLog.delete({
-          where: { tenantId_milestone_key: claim },
-        });
-      }
-    }
-    if (!delivered) return void run.failed++;
-    await writeAdminNotice(this.prisma, {
-      tenantId: t.id,
-      action: AdminAuditAction.PAYMENT_NOTICE_SENT,
-      message: `Payment notice (${stage}) emailed to ${delivered} admin(s).`,
-      meta: {
-        stage,
-        ...claim,
-        amountCents: facts.amountCents,
-        holdUntil: facts.holdUntil.toISOString(),
+    const res = await this.notifications.notifyPaymentDue(tenantId, notice, facts);
+    if (res.status === "skipped") return void run.skipped++;
+    if (res.status !== "sent") return void run.failed++;
+    // L-401: the audit row records a delivered email, so it is written only after `sent`.
+    await this.prisma.auditLog.create({
+      data: {
+        tenantId,
+        userId: null,
+        action: AUDIT_ACTIONS.PAYMENT_NOTICE_SENT,
+        entityType: "tenant",
+        entityId: tenantId,
+        meta: {
+          stage: notice.stage,
+          reminder: notice.reminder,
+          anchorAt: facts.anchorAt.toISOString(),
+          amountCents: facts.view.due ? facts.view.amountCents : 0,
+          recipients: res.recipients,
+        },
       },
     });
-    bump(run.sent, stage);
+    run.sent[label] = (run.sent[label] ?? 0) + 1;
   }
 }

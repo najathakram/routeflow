@@ -1,6 +1,7 @@
 import { fromCents } from "@routeflow/pricing";
 import { BRAND } from "../common/brand";
-import { type BuiltEmail, routeflowNotice } from "../email/routeflow-mail";
+import { routeflowNotice } from "../email/routeflow-mail";
+import type { BillingEmailTemplate } from "./billing-notification.templates";
 import type { PaymentNoticeFacts } from "./payment-due.service";
 
 /**
@@ -10,55 +11,54 @@ import type { PaymentNoticeFacts } from "./payment-due.service";
 export const PAYMENT_NOTICE_REMINDER_LEAD_MS = 72 * 3600_000;
 export const PAYMENT_NOTICE_BATCH = 200;
 
-export type PaymentNoticeStage = "due" | "due_reminder" | "card_needed" | "card_needed_reminder";
-
-/** One stage per read: the reminder inside the 72 h before the hold date, nothing once it has passed. */
-export function noticeStage(f: PaymentNoticeFacts, now: Date): PaymentNoticeStage | null {
-  const left = f.holdUntil.getTime() - now.getTime();
-  if (left <= 0) return null;
-  return left <= PAYMENT_NOTICE_REMINDER_LEAD_MS ? `${f.kind}_reminder` : f.kind;
+export interface PaymentNotice {
+  stage: "due" | "card_needed";
+  /** Inside the 72 h before the hold date: its own claim, so it goes once after the first email. */
+  reminder: boolean;
 }
 
-/** Claim per tenant, stage, anchor and amount: a re-plan or a fee change is a new notice; a re-run is not. */
-export function noticeClaim(stage: PaymentNoticeStage, f: PaymentNoticeFacts) {
+/** One notice per read: the reminder inside the 72 h before the hold date, nothing once it has passed. */
+export function noticeStage(f: PaymentNoticeFacts, now: Date): PaymentNotice | null {
+  const left = f.termsHoldUntil.getTime() - now.getTime();
+  if (left <= 0) return null;
   return {
-    milestone: `PAYMENT_NOTICE:${stage}`,
-    key: `${f.anchorAt.toISOString()}:${f.amountCents}`,
+    stage: f.view.due ? "due" : "card_needed",
+    reminder: left <= PAYMENT_NOTICE_REMINDER_LEAD_MS,
   };
 }
 
-const day = (d: Date, timeZone: string) =>
-  new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    timeZone,
-  }).format(d);
+/** `PAYMENT_NOTICE:<stage>[:reminder]` per anchor and amount: a re-plan or a fee change is a new notice. */
+export function noticeClaim(n: PaymentNotice, f: PaymentNoticeFacts) {
+  return {
+    milestone: `PAYMENT_NOTICE:${n.stage}${n.reminder ? ":reminder" : ""}`,
+    key: `${f.anchorAt.toISOString()}:${f.view.due ? f.view.amountCents : 0}`,
+  };
+}
+
 const usd = (cents: number) =>
   new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(fromCents(cents));
 
 export function paymentNoticeEmail(p: {
-  stage: PaymentNoticeStage;
+  notice: PaymentNotice;
   facts: PaymentNoticeFacts;
   businessName: string;
-  timeZone: string;
+  dateFor: (d: Date) => string;
   billingUrl: string;
-}): BuiltEmail {
-  const { facts: f } = p;
-  const holdOn = day(f.holdUntil, p.timeZone);
-  const chargeOn = day(f.anchorAt, p.timeZone);
-  const reminder = p.stage.endsWith("_reminder") ? "Reminder: " : "";
-  const due = f.kind === "due";
-  const heading = `${reminder}${due ? "your payment is due" : "add your card"}`;
+}): BillingEmailTemplate {
+  const { view } = p.facts;
+  const holdOn = p.dateFor(p.facts.termsHoldUntil);
+  const chargeOn = p.dateFor(p.facts.anchorAt);
+  const due = p.notice.stage === "due";
+  const heading = `${p.notice.reminder ? "Reminder: y" : "Y"}our ${due ? "payment is due" : "card is needed"}`;
   return routeflowNotice({
-    subject: `${heading.charAt(0).toUpperCase()}${heading.slice(1)} — ${p.businessName}`,
-    heading: `${heading.charAt(0).toUpperCase()}${heading.slice(1)}`,
+    subject: `${heading} — ${p.businessName}`,
+    heading,
     lines: due
       ? [
           [
             "Pay ",
-            { b: usd(f.amountCents) },
-            ` for your ${f.periodLabel} subscription by `,
+            { b: usd(view.amountCents) },
+            ` for your ${view.periodLabel} subscription by `,
             { b: holdOn },
             ` to keep using ${BRAND.name}.`,
           ],
