@@ -1,4 +1,4 @@
-import type { PaymentDueShown, PaymentDueView } from "@routeflow/types";
+import type { CheckoutShown, PaymentDueShown, PaymentDueView, SelfPayView } from "@routeflow/types";
 import { fromCents } from "@routeflow/pricing";
 import { formatMoney } from "./format";
 import { hasCardReminder, type BannerDismiss, type BannerRole } from "./subscription-banner-state";
@@ -23,6 +23,16 @@ export function shownTermsOf(view: PaymentDueView): PaymentDueShown {
     periodStart: view.periodStart,
     cardBy: view.cardBy,
   };
+}
+
+/**
+ * AUTOPAY-1 W1 (item 5): the Pay now confirm's terms, sent with the click so the server can refuse a stale read (409
+ * PAYMENT_TERMS_CHANGED). A straight copy of the two `selfPay` fields the confirm printed; compared, never charged.
+ */
+export function checkoutShownOf(
+  selfPay: Pick<SelfPayView, "monthly" | "firstFullChargeAt">,
+): CheckoutShown {
+  return { monthly: selfPay.monthly, firstFullChargeAt: selfPay.firstFullChargeAt };
 }
 
 export type PaymentDueKind = "past-due" | "due" | "failed-renewal" | "card-reminder";

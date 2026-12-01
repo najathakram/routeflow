@@ -377,9 +377,11 @@ export function useBillingPortal() {
 }
 
 export function useCreateCheckout() {
-  return useMutation<CheckoutStart, Error, void>({
-    mutationFn: () =>
-      apiClient.post("/billing/subscription/checkout").then((r) => assertCheckoutStartable(r.data)),
+  return useMutation<CheckoutStart, Error, CheckoutRequest | void>({
+    mutationFn: (body) =>
+      apiClient
+        .post("/billing/subscription/checkout", body ?? undefined)
+        .then((r) => assertCheckoutStartable(r.data)),
     // The page words a refused checkout (ADDON_BILLING_PENDING_CHECKOUT) inline; no second toast.
     meta: { localErrorToast: isMappedCheckoutError },
     // SA-1139: embedded opens the panel in place; hosted keeps today's redirect.

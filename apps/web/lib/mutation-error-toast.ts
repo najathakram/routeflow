@@ -5,7 +5,7 @@ import { safeTextBodyCopy } from "./safe-text-error-copy";
 import { markReadOnlyRefused } from "./read-only-gate";
 import type { SubscriptionView } from "@routeflow/types";
 import { readOnlyCopyForView } from "./read-only-copy";
-import { ownsBillingBanner } from "./subscription-banner-state";
+import { ownsBillingBanner, payNowOffer } from "./subscription-banner-state";
 
 /**
  * The app-wide MutationCache error handler (extracted from `app/providers.tsx`, #1965 so it is
@@ -97,13 +97,16 @@ export function handleMutationError(
       variant: "warning",
       // billing-ux section 4: choosing a plan is the way out of an expired trial only; every other reason (cancelled,
       // set by an administrator) gets the Billing page. The reason is the cached view's, else the 403 body's.
+      // AUTOPAY-1 W1: the server offers Pay now (selfPay.eligible): the Billing page's Pay now, whatever the reason.
       ...(isAdmin
-        ? (view?.readOnlyReason ?? data?.reason) === "trial_expired"
-          ? { action: { label: "Choose a plan", onClick: () => router.push("/choose-plan") } }
-          : typeof window !== "undefined" &&
-              window.location.pathname.startsWith("/settings/billing")
-            ? {} // already on the Billing page: an action to it would do nothing
-            : { action: { label: "Billing", onClick: () => router.push("/settings/billing") } }
+        ? payNowOffer(view, true) === "pay-now"
+          ? { action: { label: "Pay now", onClick: () => router.push("/settings/billing") } }
+          : (view?.readOnlyReason ?? data?.reason) === "trial_expired"
+            ? { action: { label: "Choose a plan", onClick: () => router.push("/choose-plan") } }
+            : typeof window !== "undefined" &&
+                window.location.pathname.startsWith("/settings/billing")
+              ? {} // already on the Billing page: an action to it would do nothing
+              : { action: { label: "Billing", onClick: () => router.push("/settings/billing") } }
         : {}),
     });
     return;

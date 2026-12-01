@@ -1,0 +1,128 @@
+/**
+ * AUTOPAY-1 W1 (items 1-2): who is offered Pay now, and the trial-ended banner. The server's verdict (`selfPay.eligible`)
+ * decides; never a reason string alone, never the browser's clock.
+ */
+import type { PaymentDueView, SelfPayView, SubscriptionView } from "@routeflow/types";
+import {
+  ASK_ADMIN_TO_PAY,
+  isTrialEndedView,
+  payNowOffer,
+  paymentDueSlot,
+  subscriptionBannerState,
+} from "./subscription-banner-state";
+import { checkoutShownOf } from "./payment-due";
+
+const selfPay = (over: Partial<SelfPayView> = {}): SelfPayView => ({
+  eligible: true,
+  reason: "trial_expired",
+  planKey: "STARTER",
+  planName: "Starter",
+  monthly: 99,
+  addons: [],
+  firstFullChargeAt: "2027-01-01T12:00:00.000Z",
+  ...over,
+});
+
+const view = (over: Partial<SubscriptionView> = {}): SubscriptionView =>
+  ({
+    planKey: "STARTER",
+    planName: "Starter",
+    status: "TRIAL",
+    cycle: "MONTHLY",
+    monthlyPrice: 99,
+    annualPrice: null,
+    isCustom: false,
+    renewalAt: null,
+    cancelAtPeriodEnd: false,
+    downgradeToPlanKey: null,
+    downgradeEffectiveAt: null,
+    trialEndsAt: "2026-11-20T12:00:00.000Z",
+    addons: [],
+    flags: [],
+    paymentRequired: false,
+    ...over,
+  }) as SubscriptionView;
+
+describe("W1.1 payNowOffer keys on selfPay.eligible, never on the reason", () => {
+  it.each(["trial_expired", "lite_payment_due", "active_no_card"] as const)(
+    "eligible (%s): an admin gets pay-now, staff get ask-admin",
+    (reason) => {
+      const v = view({ selfPay: selfPay({ reason }) });
+      expect(payNowOffer(v, true)).toBe("pay-now");
+      expect(payNowOffer(v, false)).toBe("ask-admin");
+    },
+  );
+
+  it("a cancelled trial the server offers Pay now is offered it (today's trial_expired-only check missed it)", () => {
+    const v = view({
+      status: "READ_ONLY",
+      readOnlyReason: "trial_cancelled",
+      selfPay: selfPay({ reason: "trial_expired" }),
+    });
+    expect(payNowOffer(v, true)).toBe("pay-now");
+  });
+
+  it("not eligible, even with the trial_expired reason: nobody is offered Pay now", () => {
+    const v = view({ selfPay: selfPay({ eligible: false, reason: "trial_expired" }) });
+    expect(payNowOffer(v, true)).toBeNull();
+    expect(payNowOffer(v, false)).toBeNull();
+  });
+
+  it("no selfPay (an older server): null, so every caller keeps today's action", () => {
+    expect(payNowOffer(view(), true)).toBeNull();
+    expect(payNowOffer(null, true)).toBeNull();
+  });
+});
+
+describe("W1.2 the trial-ended banner", () => {
+  it("TRIAL, eligible, trial_expired: an amber strip with Pay now for an admin", () => {
+    const v = view({ selfPay: selfPay() });
+    expect(isTrialEndedView(v)).toBe(true);
+    const s = subscriptionBannerState(v, "admin");
+    expect(s.kind).toBe("trial-ended");
+    expect(s.inShell).toBe(true);
+    expect(s.action).toEqual({ label: "Pay now", intent: "pay-now" });
+    expect(s.copy).toMatch(/^Your free trial has ended\./);
+  });
+
+  it("staff read the ask line and get no control", () => {
+    const s = subscriptionBannerState(view({ selfPay: selfPay() }), "staff");
+    expect(s.kind).toBe("trial-ended");
+    expect(s.action).toBeNull();
+    expect(s.copy).toContain(ASK_ADMIN_TO_PAY);
+  });
+
+  it("never the browser's clock: a past trialEndsAt with no eligible selfPay is no banner", () => {
+    const past = view({ trialEndsAt: "2020-01-01T00:00:00.000Z" });
+    expect(isTrialEndedView(past)).toBe(false);
+    expect(subscriptionBannerState(past, "admin").kind).toBe("none");
+    const notEligible = view({ selfPay: selfPay({ eligible: false }) });
+    expect(subscriptionBannerState(notEligible, "admin").kind).toBe("none");
+  });
+
+  it("an eligible TRIAL with another reason (a trial still running) is no banner", () => {
+    const running = view({ selfPay: selfPay({ reason: "trial_active" }) });
+    expect(subscriptionBannerState(running, "admin").kind).toBe("none");
+  });
+
+  it("precedence: a payable catch-up owns the one slot; the trial-ended strip and it never both show", () => {
+    const s = subscriptionBannerState(view({ selfPay: selfPay() }), "admin");
+    const due = { due: true, amountCents: 9900 } as PaymentDueView;
+    expect(paymentDueSlot(s, due)).toBe("payment-due");
+    expect(paymentDueSlot(s, null)).toBe("strip");
+  });
+});
+
+describe("W1.5 checkoutShownOf copies the two shown fields verbatim", () => {
+  it("monthly and firstFullChargeAt, nothing else, no rounding", () => {
+    const shown = checkoutShownOf(selfPay({ monthly: 98.5 }));
+    expect(shown).toEqual({ monthly: 98.5, firstFullChargeAt: "2027-01-01T12:00:00.000Z" });
+  });
+
+  it("nulls stay null (the confirm showed none)", () => {
+    expect(checkoutShownOf(selfPay({ monthly: null, firstFullChargeAt: null }))).toEqual({
+      monthly: null,
+      firstFullChargeAt: null,
+    });
+  });
+});
