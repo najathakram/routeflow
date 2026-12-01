@@ -52,7 +52,12 @@ import { applyCouponStateTx, readCouponStateFromStripe } from "./coupon-state";
 import { markNeedsReconcile } from "./needs-reconcile";
 import { NO_COUPON } from "./coupon-unbilled";
 import { b58GuardRefusal } from "./b58-guard";
-import { assertSubscribeNotAnnual } from "./subscribe-cycle-guard";
+import {
+  assertSubscribeNotAnnual,
+  assertSubscribeNotYearlyRow,
+  billingIntervalOf,
+  SUBSCRIBE_YEARLY_PLAN_MESSAGE,
+} from "./subscribe-cycle-guard";
 import { withAdvisoryLock, LockTimeoutError, LockUnavailableError } from "../common/db-locks";
 import {
   BILLING_EVENTS,
@@ -331,11 +336,6 @@ function isAnnualStripeBilled(
   return billingIntervalOf(sub) !== "month";
 }
 
-/** The billing interval: `billingInterval` (a Stripe checkout stamps it; `cycle` stays MONTHLY), else the cycle. */
-function billingIntervalOf(sub: { billingInterval?: string | null; cycle?: unknown }): string {
-  return sub.billingInterval ?? (sub.cycle === "ANNUAL" ? "year" : "month");
-}
-
 /**
  * How a tenant's self-serve add-on is billed (owner rulings 2026-10-03):
  *  - STRIPE:   a Stripe subscription item (Stripe configured AND a `stripeSubId`).
@@ -560,7 +560,7 @@ export class SubscriptionMutationService {
       }),
       this.prisma.tenantSubscription.findUnique({
         where: { tenantId },
-        select: { planKey: true, cycle: true, periodEnd: true },
+        select: { planKey: true, cycle: true, periodEnd: true, billingInterval: true },
       }),
     ]);
     // #2583 / SA-513: a deleted tenant is refused before the transaction.
@@ -573,6 +573,9 @@ export class SubscriptionMutationService {
       );
       throw adminLockedRefusal();
     }
+    // SA-1347: a yearly row is never changed by subscribe() (A5), refused before any Stripe side effect
+    // below, and again under the lock.
+    assertSubscribeNotYearlyRow(priorSub);
 
     // The plan we are changing FROM — resolved through the legacy enum, so a subscription
     // predating plans-as-data (planKey NULL) is ranked instead of read as "no plan".
@@ -698,6 +701,7 @@ export class SubscriptionMutationService {
             planVersionId: true,
             cycle: true,
             periodEnd: true,
+            billingInterval: true, // SA-1347: the yearly-row re-check under the lock
             priceOverrideMonthly: true,
             basePriceSnapshot: true,
             stripeSubId: true,
@@ -726,6 +730,8 @@ export class SubscriptionMutationService {
           message: "Your plan changed while this was being processed — please try again.",
         });
       }
+      // SA-1347: the yearly-row refusal again, on the row re-read under the lock, before any write.
+      assertSubscribeNotYearlyRow(lockedSub);
       // #2189 / SA-389 (1): the B58 guard again, on the LOCKED rows, before any write.
       const lockedRefusal = b58GuardRefusal({
         status: lockedTenant.status,
@@ -1133,7 +1139,20 @@ export class SubscriptionMutationService {
     // against — the cron only ever picks up a non-null downgradeEffectiveAt — so it routes to
     // SUBSCRIBE, which is what sets the period.
     const fromKey = this.resolveFromPlanKey(priorSub?.planKey, tenant?.plan);
+    // SA-1347: subscribe() refuses a yearly row (assertSubscribeNotYearlyRow), so the preview never routes
+    // one to SUBSCRIBE: every pick that is not NOOP / KEEP_CURRENT is a contact-us.
+    const yearlyRow = priorSub != null && billingIntervalOf(priorSub) !== "month";
+    const yearlyContact = (): PlanChangePreview => ({
+      action: "CONTACT_SALES",
+      proratedNow: null,
+      effectiveAt: null,
+      keepsRenewalAt: null,
+      fromPlanKey: fromKey,
+      seatAckRequired: false,
+      warning: SUBSCRIBE_YEARLY_PLAN_MESSAGE,
+    });
     if (tenant?.status !== "ACTIVE" || !priorSub || !fromKey || priorSub.periodEnd == null) {
+      if (yearlyRow) return yearlyContact();
       return {
         action: "SUBSCRIBE",
         proratedNow: null,
@@ -1186,6 +1205,7 @@ export class SubscriptionMutationService {
         seatAckRequired: false,
       };
     }
+    if (yearlyRow) return yearlyContact();
 
     // Fetched HERE, not at the top: `getPublishedCatalog()` is uncached and `proration.quote`
     // already runs it on every /billing/quote — the SUBSCRIBE/NOOP/KEEP_CURRENT returns above

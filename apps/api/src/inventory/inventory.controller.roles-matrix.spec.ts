@@ -27,6 +27,7 @@ const EXPECTED: Record<string, UserRole[]> = {
   // cost correction is admin-only
   recomputeCosts: ADMIN,
   // everything else is class-level OPERATOR
+  stockPosition: OP, // W-1478: PO-screen stock read, same gate as PO create
   exportMovementsCsv: OP,
   recordPurchase: OP,
   recordAdjustment: OP,
@@ -50,6 +51,7 @@ const EXPECTED: Record<string, UserRole[]> = {
   createPO: OP,
   updatePO: OP,
   sendPO: OP,
+  getPOPdf: OP,
   receivePO: OP,
   closePO: OP,
   getForecasting: OP,

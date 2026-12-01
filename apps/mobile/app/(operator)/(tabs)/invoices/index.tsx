@@ -74,7 +74,12 @@ export default function InvoicesListScreen() {
       {customerId ? (
         <Pressable
           style={styles.customerChip}
-          onPress={() => setCustomerId(undefined)}
+          onPress={() => {
+            // R-455: clear the route param too (as the orders tab does), so the next "View invoices" for the SAME
+            // customer changes the param again and re-scopes the tab; clearing only the state left the param unchanged.
+            setCustomerId(undefined);
+            router.setParams({ customerId: undefined });
+          }}
           accessibilityRole="button"
           accessibilityLabel="Clear customer filter"
         >

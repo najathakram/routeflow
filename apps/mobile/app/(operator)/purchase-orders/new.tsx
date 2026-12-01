@@ -6,8 +6,8 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { ios } from "@routeflow/ui/tokens";
 import { FormField, FormSection, FormSheet, FormTextInput } from "../../../components/FormSheet";
 import { OptionPickerSheet } from "../../../components/OptionPickerSheet";
-import { useCreatePO, useSuppliers } from "../../../lib/api/purchase-orders";
-import { normalizeBoxesPieces, roundUnitCost } from "@routeflow/pricing";
+import { useCreatePO, useStockPositions, useSuppliers } from "../../../lib/api/purchase-orders";
+import { normalizeBoxesPieces, roundUnitCost, stockPositionLines } from "@routeflow/pricing";
 import { useProductPickerStore, type PickedProduct } from "../../../store/productPickerStore";
 import { showToast } from "../../../lib/toast";
 
@@ -95,6 +95,8 @@ export default function NewPurchaseOrderScreen() {
   const [expectedDate, setExpectedDate] = useState("");
   const [notes, setNotes] = useState("");
   const [items, setItems] = useState<LineItem[]>([EMPTY_ITEM(0)]);
+  // W-1478: one read for every picked product's stock (same endpoint and text as web).
+  const stockPositions = useStockPositions(items.map((it) => it.productId));
 
   const getSelection = useProductPickerStore((s) => s.selections);
   const clearSelection = useProductPickerStore((s) => s.clearSelection);
@@ -264,6 +266,35 @@ export default function NewPurchaseOrderScreen() {
                 </View>
               </Pressable>
             </FormField>
+            {item.productId ? (
+              stockPositions.data?.byId.get(item.productId) ? (
+                <Text style={styles.stockText}>
+                  {stockPositionLines(
+                    stockPositions.data.byId.get(item.productId)!,
+                    item.unitsPerBox,
+                    { reservedComplete: stockPositions.data?.reservedComplete },
+                  ).map((part, i) => (
+                    <Text key={part.key} style={part.warn ? styles.stockWarn : undefined}>
+                      {i > 0 ? " · " : ""}
+                      {part.text}
+                    </Text>
+                  ))}
+                </Text>
+              ) : stockPositions.isError ? (
+                <Text style={styles.stockText}>
+                  Stock unavailable.{" "}
+                  <Text
+                    style={styles.stockRetry}
+                    accessibilityRole="button"
+                    onPress={() => void stockPositions.refetch()}
+                  >
+                    Try again
+                  </Text>
+                </Text>
+              ) : stockPositions.isFetching ? (
+                <Text style={styles.stockText}>Checking stock…</Text>
+              ) : null
+            ) : null}
             {item.unitsPerBox > 1 ? (
               <>
                 <View style={styles.row2}>
@@ -384,6 +415,9 @@ const styles = StyleSheet.create({
     letterSpacing: 0.3,
     textTransform: "uppercase",
   },
+  stockText: { fontSize: 11, fontFamily: "Inter_400Regular", color: ios.label3 },
+  stockWarn: { color: ios.system.redInk },
+  stockRetry: { color: ios.brand, fontFamily: "Inter_600SemiBold" },
   removeText: { fontSize: 13, fontFamily: "Inter_500Medium", color: ios.system.redInk },
   row2: { flexDirection: "row", gap: 10 },
   addItemBtn: {

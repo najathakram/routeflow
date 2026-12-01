@@ -272,7 +272,7 @@ describe("InvoicesService — every payment write rounds (#2293)", () => {
             { invoiceId: "inv-1", amount: 10 },
           ],
         } as any,
-        { source: "STAFF_ALLOCATION" },
+        { source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
       );
       expect(createdAt(0).bankCharges).toBe(0.33);
       expect(createdAt(1).bankCharges).toBe(0.33);
@@ -286,7 +286,7 @@ describe("InvoicesService — every payment write rounds (#2293)", () => {
           bankCharges: null,
           allocations: [{ invoiceId: "inv-1", amount: 10 }],
         } as any,
-        { source: "STAFF_ALLOCATION" },
+        { source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
       );
       expect(createdAt(0).bankCharges).toBeNull();
     });

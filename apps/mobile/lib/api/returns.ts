@@ -1,6 +1,10 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
-import type { CreateReturnItemDto, InlineRefundTender } from "@routeflow/types";
+import type {
+  CreateReturnItemDto,
+  InlineRefundTender,
+  RefundCreditApplied,
+} from "@routeflow/types";
 export type { CreateReturnItemDto } from "@routeflow/types";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -191,11 +195,14 @@ export interface RefundReturnDto {
   tender?: InlineRefundTender;
 }
 
+/** SA-1553 r1: what a store-credit refund applied to its own source invoice (null when nothing was). */
+export type RefundReturnResult = Return & { creditApplied?: RefundCreditApplied | null };
+
 export function useRefundReturn() {
   const qc = useQueryClient();
-  return useMutation<Return, Error, RefundReturnDto>({
+  return useMutation<RefundReturnResult, Error, RefundReturnDto>({
     mutationFn: ({ id, ...data }) =>
-      apiClient.post(`/returns/${id}/refund`, data).then((r) => r.data as Return),
+      apiClient.post(`/returns/${id}/refund`, data).then((r) => r.data as RefundReturnResult),
     onSuccess: (_, { id }) => {
       qc.invalidateQueries({ queryKey: ["returns"] });
       qc.invalidateQueries({ queryKey: ["returns", id] });

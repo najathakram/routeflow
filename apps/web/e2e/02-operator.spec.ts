@@ -9,6 +9,20 @@ import { test, expect, type Page, type APIRequestContext } from "@playwright/tes
 import { setTenantCookie, loginAsOperator, logout, fillWorkspaceIfShown } from "./helpers/auth";
 import { TENANT_SLUG } from "./helpers/constants";
 import { apiBase, operatorAccessToken } from "./helpers/api";
+import { scanCreateLabel } from "../lib/scan-create-label";
+import { scanFailureCopy } from "../lib/scan-failure-copy";
+
+// W-1563: the scanner's button labels and failure copy come from the app's own source, so a copy edit
+// moves these tests with it (OP-17b/e/g went stale on the W-785 / #2794 / #2799 copy changes).
+const SINGLE_BILL_SCAN = {
+  intent: "bill",
+  invoiceCount: 1,
+  creatableBills: 1,
+  creatableExpenses: 1,
+  creatablePos: 0,
+} as const;
+const CREATE_BILL_LABEL = scanCreateLabel({ ...SINGLE_BILL_SCAN, createMode: "bill" });
+const CREATE_BILL_AND_EXPENSE_LABEL = scanCreateLabel({ ...SINGLE_BILL_SCAN, createMode: "both" });
 
 /** Bearer + tenant headers for a direct API call, or null when unauthenticated. */
 async function apiHeaders(
@@ -516,27 +530,32 @@ test.describe("Operator — Tenant Dashboard", () => {
       expect(dialog.message()).toMatch(/aren't linked to a product/i);
       void dialog.dismiss();
     });
-    await page.getByRole("button", { name: /create vendor bill/i }).click();
+    await page.getByRole("button", { name: CREATE_BILL_LABEL, exact: true }).click();
     await page.waitForTimeout(800);
     expect(billPosted).toBe(false);
   });
 
-  test("OP-17g REG-OCR-2 single scan surfaces the server's error message instead of the generic file hint", async ({
+  test("OP-17g REG-OCR-2 single scan of a gated 403 shows the closed scan-failure copy, never the server's text", async ({
     page,
   }) => {
-    // The scan-invoice call is gated (403 ADDON_GATE) — the modal must surface
-    // the server's own message, not the generic "check the file" hint.
+    // The scan-invoice call is gated (403 ADDON_GATE). Since #2799 the modal shows closed copy from
+    // lib/scan-failure-copy.ts and never the server's own message; the expected toast is computed
+    // from that module, so a copy edit cannot strand this test (W-1563).
+    const gateBody = {
+      statusCode: 403,
+      error: "Forbidden",
+      code: "ADDON_GATE",
+      addonKeys: ["ocr"],
+      message: 'This feature requires the "ocr" add-on.',
+    };
+    // W-1568 r4: the seeded "admin" user is an OPERATOR, not an account admin, so the modal shows
+    // the non-admin plan copy ("Ask an admin to change your plan.").
+    const expected = scanFailureCopy({ response: { status: 403, data: gateBody } }, false, false);
     await page.route("**/vendor-bills/scan-invoice", (route) =>
       route.fulfill({
         status: 403,
         contentType: "application/json",
-        body: JSON.stringify({
-          statusCode: 403,
-          error: "Forbidden",
-          code: "ADDON_GATE",
-          addonKeys: ["ocr"],
-          message: 'This feature requires the "ocr" add-on.',
-        }),
+        body: JSON.stringify(gateBody),
       }),
     );
 
@@ -555,10 +574,10 @@ test.describe("Operator — Tenant Dashboard", () => {
     const scanErrorToast = page
       .getByRole("region", { name: /notifications/i })
       .getByRole("listitem")
-      .filter({ hasText: /ocr/i });
+      .filter({ hasText: expected.title });
     await expect(scanErrorToast).toBeVisible({ timeout: 15_000 });
-    await expect(scanErrorToast).toContainText('This feature requires the "ocr" add-on.');
-    await expect(page.getByText("Please check the file and try again.")).toHaveCount(0);
+    await expect(scanErrorToast).toContainText(expected.description);
+    await expect(page.getByText(gateBody.message)).toHaveCount(0);
   });
 
   /**
@@ -947,7 +966,7 @@ test.describe("Operator — Tenant Dashboard", () => {
       .selectOption({ label: "E2E Supplies" });
 
     page.on("dialog", (dialog) => void dialog.accept());
-    await page.getByRole("button", { name: /create bill & expense/i }).click();
+    await page.getByRole("button", { name: CREATE_BILL_AND_EXPENSE_LABEL, exact: true }).click();
 
     // Bill created, expense failed → modal stays open, nothing closed over.
     await expect.poll(() => billPosts, { timeout: 15_000 }).toBe(1);
@@ -957,7 +976,7 @@ test.describe("Operator — Tenant Dashboard", () => {
     expect(billBodies[0].taxAmount).toBe(5);
 
     // Second attempt: the already-created bill is SKIPPED, only the expense retries.
-    await page.getByRole("button", { name: /create bill & expense/i }).click();
+    await page.getByRole("button", { name: CREATE_BILL_AND_EXPENSE_LABEL, exact: true }).click();
     await expect.poll(() => expenseBodies.length, { timeout: 15_000 }).toBe(2);
     expect(billPosts).toBe(1);
     expect(expenseBodies[1].referenceNumber).toBe("INV-A-1");

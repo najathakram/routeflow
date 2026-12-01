@@ -1,4 +1,5 @@
 import { roundMoney } from "@routeflow/pricing";
+import { invoiceStatusView } from "@/lib/invoice-status-display";
 import type { Invoice } from "@/lib/api/invoices";
 import { daysPastDue } from "@/lib/days-past-due";
 import { OPEN_INVOICE_STATUS_LIST } from "@/lib/open-invoice-status";
@@ -77,17 +78,80 @@ export function historyQueryParams(state: HistoryQueryState): HistoryQueryParams
   return params;
 }
 
+/** The list API's row ceiling (`limit` ≤ 1000): the CSV holds at most this many invoices. */
+export const HISTORY_EXPORT_LIMIT = 1000;
+
+/** The CSV export runs the view's own server filters, search and sort, from page 1 at the export limit. */
+export function historyExportParams(state: HistoryQueryState): HistoryQueryParams {
+  return { ...historyQueryParams({ ...state, page: 1 }), limit: HISTORY_EXPORT_LIMIT };
+}
+
+export const HISTORY_CSV_HEADERS = [
+  "Invoice #",
+  "Date",
+  "Due Date",
+  "Total",
+  "Paid",
+  "Credit",
+  "Advance",
+  "Balance Due",
+  "Days overdue",
+  "Status",
+] as const;
+
+const money = (n: number | null | undefined) => roundMoney(Number(n ?? 0)).toFixed(2);
+const day = (d: string | null | undefined) => (d ? d.split("T")[0] : "");
+
+/** The CSV rows: the same figures the table shows (cash paid; credit and advance each apart, R-455; days overdue on the tenant day). */
+export function historyCsvRows(
+  invoices: ReadonlyArray<
+    Pick<
+      Invoice,
+      | "invoiceNumber"
+      | "issueDate"
+      | "dueDate"
+      | "total"
+      | "balanceDue"
+      | "status"
+      | "paidAmount"
+      | "creditApplied"
+      | "advanceApplied"
+      | "isOverdue"
+    >
+  >,
+  tenantDay: string | undefined,
+): (string | number)[][] {
+  return invoices.map((inv) => {
+    const { paid, credit, advance, daysOverdue } = invoiceRowFigures(inv, tenantDay);
+    return [
+      inv.invoiceNumber,
+      day(inv.issueDate),
+      day(inv.dueDate),
+      money(inv.total),
+      money(paid),
+      money(credit),
+      money(advance),
+      money(inv.balanceDue),
+      daysOverdue ? daysOverdue : "", // as the table: no count shows a dash, never 0
+      // R-581: the word the table shows (the one staff status rule), never the raw status.
+      invoiceStatusView(inv.status, inv.dueDate, { isOverdue: inv.isOverdue, tenantDay }).label,
+    ];
+  });
+}
+
 /**
- * The Paid / credit / Days overdue cells of one row. Paid is the server's cash `paidAmount`; credit is shown beside it
- * (never folded in); days overdue only when the server says the invoice is overdue.
+ * The Paid / credit / advance / Days overdue cells of one row. Paid is the server's cash `paidAmount`; credit-note money
+ * and advance money are each shown beside it under their own word (R-455: never folded into one "credit" figure, and
+ * never into Paid); days overdue only when the server says the invoice is overdue.
  */
 export function invoiceRowFigures(
   inv: Pick<Invoice, "paidAmount" | "creditApplied" | "advanceApplied" | "isOverdue" | "dueDate">,
   tenantDay: string | undefined,
-): { paid: number; credit: number; daysOverdue: number | null } {
+): { paid: number; credit: number; advance: number; daysOverdue: number | null } {
   return {
     paid: inv.paidAmount ?? 0,
-    credit: roundMoney((inv.creditApplied ?? 0) + (inv.advanceApplied ?? 0)),
+    credit: roundMoney(inv.creditApplied ?? 0),
+    advance: roundMoney(inv.advanceApplied ?? 0),
     daysOverdue: inv.isOverdue === true && tenantDay ? daysPastDue(tenantDay, inv.dueDate) : null,
   };
 }

@@ -537,7 +537,12 @@ describe("SubscriptionMutationService.subscribe (MRR = signed change)", () => {
     it("an ACTIVE tenant's omitted add-on is still dropped (only a trial is spared)", async () => {
       const { svc, tx, events } = make({
         tenantStatus: "ACTIVE",
-        sub: { planKey: "BUSINESS", cycle: "ANNUAL", basePriceSnapshot: 349 },
+        sub: {
+          planKey: "BUSINESS",
+          cycle: "ANNUAL",
+          billingInterval: "month",
+          basePriceSnapshot: 349,
+        },
         priorAddons: [trialRow("CUSTOMER_PACK_100", { priceSnapshot: 12 })],
       });
 
@@ -680,7 +685,12 @@ describe("SubscriptionMutationService.subscribe (MRR = signed change)", () => {
   it("PIN T10: ACTIVE cycle switch to a LOWER plan (ANNUAL→MONTHLY) still nets a NEGATIVE plan delta and disables dropped add-ons — the B58 guard must NOT fire on a cycle switch", async () => {
     const { svc, tx, events } = make({
       tenantStatus: "ACTIVE",
-      sub: { planKey: "BUSINESS", cycle: "ANNUAL", basePriceSnapshot: 349 }, // #2460: a consistent row carries its snapshot (the ledger nets against it, SA-464).
+      sub: {
+        planKey: "BUSINESS",
+        cycle: "ANNUAL",
+        billingInterval: "month",
+        basePriceSnapshot: 349,
+      }, // SA-1347: month+ANNUAL (a past catch-up; a yearly row is refused). #2460: a consistent row carries its snapshot (the ledger nets against it, SA-464).
       priorAddons: [
         {
           id: "a1",
@@ -1198,6 +1208,7 @@ describe("#2223 SA-444c — subscribe() and the downgrade preview keep the overr
       sub: {
         planKey: "STARTER",
         cycle: "ANNUAL",
+        billingInterval: "month", // SA-1347: a past catch-up's month+ANNUAL row, billed monthly (a yearly row is refused)
         stripeSubId: null, // manual-activation shape: no provider subscription (SA-A, BP-1 test ruling)
         priceOverrideMonthly: 80,
         basePriceSnapshot: 80,
@@ -1225,6 +1236,7 @@ describe("#2223 SA-444c — subscribe() and the downgrade preview keep the overr
       sub: {
         planKey: "STARTER",
         cycle: "ANNUAL",
+        billingInterval: "month", // SA-1347: a past catch-up's month+ANNUAL row, billed monthly (a yearly row is refused)
         stripeSubId: null, // manual-activation shape: no provider subscription (SA-A, BP-1 test ruling)
         priceOverrideMonthly: 80,
         basePriceSnapshot: null,
@@ -1262,7 +1274,7 @@ describe("#2223 SA-444c — subscribe() and the downgrade preview keep the overr
   it("subscribe()'s locked re-read selects the override it keeps", async () => {
     const { svc, tx, prisma } = make({
       tenantStatus: "ACTIVE",
-      sub: { planKey: "STARTER", cycle: "ANNUAL", stripeSubId: null }, // no provider subscription (SA-A)
+      sub: { planKey: "STARTER", cycle: "ANNUAL", billingInterval: "month", stripeSubId: null }, // no provider subscription (SA-A); SA-1347: month+ANNUAL
     });
     expect((await prisma.tenantSubscription.findUnique({} as any)).stripeSubId).toBeNull();
     await svc.subscribe("t1", { planKey: "STARTER", cycle: "MONTHLY" }, "admin");
@@ -4783,5 +4795,129 @@ describe("B1406 — subscribe() refuses cycle ANNUAL for every tenant (T31, T32)
     });
     await refusal(m.svc.subscribe("t1", { planKey: "STARTER", cycle: "ANNUAL" }, "u1"));
     noWrites(m);
+  });
+});
+
+// SA-1347 (R-416 finding 1 on #4605): B1400 makes `cycle` true, so the B58 guard's cycle exemption no
+// longer stops a yearly row. subscribe() refuses a yearly row itself (A5: "an existing yearly row is
+// refused too"), read through the one interval reader, pre-tx and under the lock; the preview never
+// routes a yearly row to SUBSCRIBE.
+describe("SA-1347 — subscribe() refuses a yearly row; the preview offers contact", () => {
+  const MID = () => ({
+    periodStart: new Date(Date.now() - 100 * 86400000),
+    periodEnd: new Date(Date.now() + 265 * 86400000),
+  });
+  const YEARLY_STRIPE = () => ({
+    ...BILLED_SUB,
+    planKey: "STARTER",
+    cycle: "ANNUAL",
+    billingInterval: "year",
+    externalPayment: false,
+    ...MID(),
+  });
+  const YEARLY_WORDS =
+    "Your plan is billed yearly, so plan changes go through us. Contact us to change your plan."; // SA-C 7260900144
+  const yearlyRefusal = async (p: Promise<unknown>) => {
+    const err: any = await p.then(
+      () => null,
+      (e) => e,
+    );
+    expect(err).toBeInstanceOf(ConflictException);
+    expect(err.getResponse()).toMatchObject({
+      code: API_ERROR_CODES.SUBSCRIBE_YEARLY_PLAN,
+      message: YEARLY_WORDS,
+    });
+  };
+  const noWrites = (m: ReturnType<typeof make>) => {
+    expect(m.tx.tenantSubscription.upsert).not.toHaveBeenCalled();
+    expect(emitted(m.events)).not.toContain(BILLING_EVENTS.PLAN_CHANGED);
+  };
+  const noStripe = (m: ReturnType<typeof make>) => {
+    expect(m.stripe.updateSubscription).not.toHaveBeenCalled();
+    expect(m.stripe.client.subscriptionItems.create).not.toHaveBeenCalled();
+    expect(m.stripe.client.subscriptionItems.update).not.toHaveBeenCalled();
+    expect(m.stripe.client.subscriptionItems.del).not.toHaveBeenCalled();
+  };
+
+  it("red 1: a yearly Stripe row mid-period, card-first off, picks BUSINESS/MONTHLY: 409, no write, no Stripe call", async () => {
+    const m = make({ tenantStatus: "ACTIVE", sub: YEARLY_STRIPE() });
+    await yearlyRefusal(m.svc.subscribe("t1", { planKey: "BUSINESS", cycle: "MONTHLY" }, "u1"));
+    noWrites(m);
+    expect(m.prisma.$transaction).not.toHaveBeenCalled();
+    noStripe(m);
+  });
+
+  it("red 2: monthly before the lock, yearly under it: 409 from the locked re-read, nothing written", async () => {
+    // Pre-tx: a monthly row with no live period yet (B58 lets subscribe() set it). Under the lock: the
+    // same plan, now a yearly Stripe row mid-period (a concurrent commit). Same fromKey, so only the
+    // locked yearly check can stop it.
+    const monthly = { ...BILLED_SUB, planKey: "STARTER", externalPayment: false, periodEnd: null };
+    const m = make({ tenantStatus: "ACTIVE", sub: monthly });
+    m.tx.tenantSubscription.findUnique.mockResolvedValue(YEARLY_STRIPE());
+    await yearlyRefusal(m.svc.subscribe("t1", { planKey: "BUSINESS", cycle: "MONTHLY" }, "u1"));
+    expect(m.prisma.$transaction).toHaveBeenCalled();
+    noWrites(m);
+    noStripe(m);
+  });
+
+  it("red 3: a staff yearly row (cycle ANNUAL, no interval, external payment) picks MONTHLY: 409", async () => {
+    const m = make({
+      tenantStatus: "ACTIVE",
+      sub: {
+        planKey: "STARTER",
+        cycle: "ANNUAL",
+        billingInterval: null,
+        externalPayment: true,
+        stripeSubId: null,
+        basePriceSnapshot: 59,
+        ...MID(),
+      },
+    });
+    await yearlyRefusal(m.svc.subscribe("t1", { planKey: "BUSINESS", cycle: "MONTHLY" }, "u1"));
+    noWrites(m);
+  });
+
+  it.each([
+    ["another plan", "BUSINESS"],
+    ["its own plan", "STARTER"],
+  ])(
+    "red 4: the preview of a yearly row picking %s on MONTHLY is CONTACT_SALES with the words",
+    async (_l, key) => {
+      const { svc } = make({ tenantStatus: "ACTIVE", sub: YEARLY_STRIPE() });
+      const preview: any = await svc.planChangePreview("t1", key, "MONTHLY");
+      expect(preview).toMatchObject({ action: "CONTACT_SALES", warning: YEARLY_WORDS });
+    },
+  );
+
+  it("red 4b: the preview of a yearly row that is not ACTIVE is CONTACT_SALES, never SUBSCRIBE", async () => {
+    const { svc } = make({ tenantStatus: "READ_ONLY", sub: YEARLY_STRIPE() });
+    const preview: any = await svc.planChangePreview("t1", "BUSINESS", "MONTHLY");
+    expect(preview).toMatchObject({ action: "CONTACT_SALES", warning: YEARLY_WORDS });
+  });
+
+  it("guard: re-picking the yearly row's own plan on ANNUAL in the preview stays NOOP", async () => {
+    const { svc } = make({ tenantStatus: "ACTIVE", sub: YEARLY_STRIPE() });
+    const preview: any = await svc.planChangePreview("t1", "STARTER", "ANNUAL");
+    expect(preview.action).toBe("NOOP");
+  });
+
+  it("guard: a month+ANNUAL row (a past catch-up, billed monthly) still subscribes and previews SUBSCRIBE", async () => {
+    const monthAnnual = () => ({ ...YEARLY_STRIPE(), billingInterval: "month" });
+    const m = make({ tenantStatus: "ACTIVE", sub: monthAnnual() });
+    await m.svc.subscribe("t1", { planKey: "BUSINESS", cycle: "MONTHLY" }, "u1");
+    expect(m.tx.tenantSubscription.upsert).toHaveBeenCalledTimes(1);
+    const p = make({ tenantStatus: "ACTIVE", sub: monthAnnual() });
+    const preview: any = await p.svc.planChangePreview("t1", "BUSINESS", "MONTHLY");
+    expect(preview.action).toBe("SUBSCRIBE");
+  });
+
+  it("guard: an ANNUAL input is still refused with the checkout code, first", async () => {
+    const m = make({ tenantStatus: "ACTIVE", sub: YEARLY_STRIPE() });
+    const err: any = await m.svc
+      .subscribe("t1", { planKey: "BUSINESS", cycle: "ANNUAL" }, "u1")
+      .catch((e: unknown) => e);
+    expect(err.getResponse()).toMatchObject({
+      code: API_ERROR_CODES.CHECKOUT_ANNUAL_NOT_SUPPORTED,
+    });
   });
 });
