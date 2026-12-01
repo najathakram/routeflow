@@ -14,12 +14,14 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
+import { pathToFileURL } from "node:url";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import {
   DEFAULT_CAP,
+  SEAT_FS,
   SEAT_QUEUE_DIR,
   formatSeatStatus,
   seatTicketName,
@@ -748,4 +750,160 @@ test("seat status: holders, then the queue in grant order with each waiter's pos
 test("heavy-slot status prints the seat section", () => {
   const src = readFileSync(join(ROOT, "scripts", "heavy-slot.mjs"), "utf8");
   assert.match(src, /formatSeatStatus\(/);
+});
+
+// ---- seat-lock race (lead 2026-12-01 ~10:05Z: five pushes refused at once with "EPERM ... verify-seat-2.lock") ----
+const raceError = (code) =>
+  Object.assign(new Error(`${code}: operation not permitted (forced)`), { code });
+/** SEAT_FS whose mkdir throws `code` for paths matching `re`, `times` times. */
+const racyFs = (re, code, times = Infinity) => {
+  let left = times;
+  return {
+    ...SEAT_FS,
+    mkdir: (p) => {
+      if (re.test(p) && left-- > 0) throw raceError(code);
+      return SEAT_FS.mkdir(p);
+    },
+  };
+};
+/** A seat dir whose holder has exited (as after "freed verify seat 1: its holder (pid 12412) has exited"). */
+const deadSeat = (dir, index) => {
+  const pid = spawnSync(process.execPath, ["-e", ""]).pid;
+  const p = join(dir, `verify-seat-${index}.lock`);
+  mkdirSync(p, { recursive: true });
+  writeFileSync(
+    join(p, "owner.json"),
+    JSON.stringify({ pid, token: `dead-${index}`, at: Date.now(), bootAt: bootStamp() }),
+  );
+  return pid;
+};
+
+for (const code of ["EPERM", "EBUSY", "EACCES"]) {
+  test(`race: ${code} on a seat mkdir means "taken": the next seat is tried, nothing throws`, () => {
+    const dir = tmp("seats-race-");
+    const got = trySeat({
+      dir,
+      cap: 3,
+      holder: { pid: holderProcess().pid },
+      fs: racyFs(/verify-seat-0\.lock$/, code),
+    });
+    assert.equal(got.index, 1, JSON.stringify(got));
+  });
+}
+
+test("race: a lost break (rename EPERM while another waiter breaks the dead seat) is not an error", () => {
+  const dir = tmp("seats-race-");
+  deadSeat(dir, 0);
+  const lines = [];
+  const got = trySeat({
+    dir,
+    cap: 2,
+    holder: { pid: holderProcess().pid },
+    log: (l) => lines.push(l),
+    fs: {
+      ...SEAT_FS,
+      rename: () => {
+        throw raceError("EPERM");
+      },
+    },
+  });
+  assert.equal(got.index, 1, "the dead seat is skipped, not counted live, and not thrown on");
+  assert.ok(
+    !lines.some((l) => l.includes("freed")),
+    "only the waiter that won the rename says freed",
+  );
+});
+
+test("race: EPERM on the ONLY free seat waits and retries, then seats; the verify never fails on it", () => {
+  const dir = tmp("seats-race-");
+  const clock = fakeClock();
+  const lines = [];
+  const r = enterVerifySeat({
+    env: { ...VERIFY_ENV, RF_VERIFY_CAP_MAX_WAIT_MIN: "1" },
+    dir,
+    holder: { pid: holderProcess().pid, branch: "chore/race" },
+    now: clock.now,
+    sleep: clock.sleep,
+    log: (l) => lines.push(l),
+    free: () => 64 * GB,
+    capInfo: () => ({ cap: 1, source: "test cap", notes: [] }),
+    floorInfo: () => ({ bytes: 0, source: "test floor", notes: [] }),
+    fs: racyFs(/verify-seat-0\.lock$/, "EPERM", 3),
+  });
+  assert.equal(r.ok, true, lines.join("\n"));
+  assert.equal(r.index, 0);
+  r.release();
+});
+
+test("race: a non-race fs error still fails loudly (ENOSPC is not 'taken')", () => {
+  const dir = tmp("seats-race-");
+  assert.throws(
+    () =>
+      trySeat({
+        dir,
+        cap: 1,
+        holder: { pid: holderProcess().pid },
+        fs: racyFs(/verify-seat-0\.lock$/, "ENOSPC"),
+      }),
+    /ENOSPC/,
+  );
+});
+
+test("race: 6 real waiters on one freed seat, each with a forced EPERM: all seat in turn, none fails, never two at once", () => {
+  const dir = tmp("seats-race-");
+  deadSeat(dir, 0); // cap 1: the one seat is held by an exited pid, so every waiter tries to break it at once
+  const lib = pathToFileURL(join(ROOT, "scripts", "lib", "verify-seats.mjs")).href;
+  const child = join(tmp("seats-race-child-"), "waiter.mjs");
+  writeFileSync(
+    child,
+    `import { SEAT_FS, enterVerifySeat } from ${JSON.stringify(lib)};
+let forced = 1;
+const fs = { ...SEAT_FS, mkdir: (p) => { if (forced-- > 0) throw Object.assign(new Error("EPERM forced"), { code: "EPERM" }); return SEAT_FS.mkdir(p); } };
+const r = enterVerifySeat({
+  env: { npm_lifecycle_event: "verify", RF_VERIFY_CAP_MAX_WAIT_MIN: "1" },
+  dir: process.argv[2],
+  holder: { pid: process.pid, branch: "chore/race-" + process.pid },
+  log: () => {},
+  free: () => 64 * 2 ** 30,
+  capInfo: () => ({ cap: 1, source: "race test", notes: [] }),
+  floorInfo: () => ({ bytes: 0, source: "race test", notes: [] }),
+  pollMs: 40,
+  outerSlot: () => null,
+  fs,
+});
+if (!r.ok) { console.log(JSON.stringify({ ok: false, code: r.code, reason: r.reason })); process.exit(3); }
+const start = Date.now();
+const until = start + 250; while (Date.now() < until) {}
+const end = Date.now();
+r.release();
+console.log(JSON.stringify({ ok: true, start, end }));
+`,
+  );
+  const N = 6;
+  const procs = Array.from({ length: N }, () =>
+    spawn(process.execPath, [child, dir], { stdio: ["ignore", "pipe", "pipe"] }),
+  );
+  return Promise.all(
+    procs.map(
+      (p) =>
+        new Promise((res) => {
+          let out = "";
+          let err = "";
+          p.stdout.on("data", (d) => (out += d));
+          p.stderr.on("data", (d) => (err += d));
+          p.on("close", (code) => res({ code, out, err }));
+        }),
+    ),
+  ).then((results) => {
+    for (const r of results)
+      assert.equal(r.code, 0, `a waiter failed (exit ${r.code}): ${r.out}${r.err}`);
+    const spans = results.map((r) => JSON.parse(r.out.trim())).sort((a, b) => a.start - b.start);
+    for (let i = 1; i < spans.length; i++)
+      assert.ok(
+        spans[i].start >= spans[i - 1].end,
+        `two waiters held the one seat at once: ${JSON.stringify(spans)}`,
+      );
+    assert.equal(readSeats(dir).length, 0, "every seat released");
+    assert.deepEqual(queueNames(dir), [], "every ticket removed");
+  });
 });

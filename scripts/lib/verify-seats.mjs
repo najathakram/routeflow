@@ -29,6 +29,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -176,6 +177,21 @@ export function seatBreakReason(seat, { now, alive, boot, mtimeMs }) {
 // PRIORITY_AGE_CAP_MS ago joins the priority group. A ticket whose pid exited, that predates this boot, or whose
 // heartbeat is over TICKET_STALE_MS old is reaped. Only waiters running this code write tickets.
 export const SEAT_QUEUE_DIR = "verify-seat-queue";
+
+// Seat-lock race (lead 2026-12-01 ~10:05Z: five pushes refused at once with "EPERM ... verify-seat-2.lock" after a
+// dead holder's seat was freed). On Windows a directory that another process is deleting or creating answers
+// mkdir/rm/write with EPERM, EBUSY or EACCES (and ENOTEMPTY / ENOENT mid-delete). Those mean "someone else is on
+// that seat right now": try the next seat or wait. They are never a verify failure.
+export const SEAT_RACE_CODES = new Set(["EPERM", "EBUSY", "EACCES", "ENOTEMPTY", "ENOENT"]);
+export const isSeatRace = (e) => SEAT_RACE_CODES.has(e?.code);
+/** rm that loses a race quietly (true when the path is gone afterwards or someone else holds it). */
+function quietRm(p, opts = { force: true }) {
+  try {
+    rmSync(p, opts);
+  } catch (e) {
+    if (!isSeatRace(e)) throw e;
+  }
+}
 export const TICKET_STALE_MS = 120_000;
 const queueDirOf = (dir) => path.join(dir, SEAT_QUEUE_DIR);
 
@@ -209,7 +225,7 @@ export function readSeatQueue(
       (typeof t.bootAt === "number" && Math.abs(t.bootAt - boot) > 5000) ||
       alive(t.pid, t.bootAt) === false ||
       now - (t.heartbeatAt ?? t.at ?? 0) > TICKET_STALE_MS;
-    if (stale) rmSync(file, { force: true });
+    if (stale) quietRm(file);
     else live.push({ ...t, name });
   }
   const first = (t) => grantsFirst(t, now);
@@ -258,6 +274,7 @@ export function trySeat({
   boot = bootStamp(),
   log = () => {},
   admit = () => true,
+  fs = SEAT_FS,
 }) {
   mkdirSync(dir, { recursive: true });
   const live = [];
@@ -276,11 +293,7 @@ export function trySeat({
     }
     const why = seatBreakReason(seat, { now: now(), alive, boot, mtimeMs });
     if (why) {
-      const again = readOwner(seat.path);
-      if (seat.owner ? again?.token === seat.owner.token : again === null) {
-        rmSync(seat.path, { recursive: true, force: true });
-        log(`verify-cap: freed verify seat ${seat.index + 1}: ${why}.`);
-      }
+      if (breakSeat(seat, { fs })) log(`verify-cap: freed verify seat ${seat.index + 1}: ${why}.`);
       continue;
     }
     live.push(seat);
@@ -293,21 +306,56 @@ export function trySeat({
     if (taken.has(i)) continue;
     const p = seatPath(dir, i);
     try {
-      mkdirSync(p);
+      fs.mkdir(p);
     } catch (e) {
-      if (e.code === "EEXIST") continue;
+      if (e.code === "EEXIST" || isSeatRace(e)) continue; // taken, or mid-delete by another waiter
       throw e;
     }
     const token = randomUUID();
     try {
-      writeFileSync(ownerFile(p), JSON.stringify({ ...holder, token, at: now(), bootAt: boot }));
+      fs.writeFile(ownerFile(p), JSON.stringify({ ...holder, token, at: now(), bootAt: boot }));
     } catch (e) {
-      rmSync(p, { recursive: true, force: true });
+      quietRm(p, { recursive: true, force: true });
+      if (isSeatRace(e)) continue;
       throw e;
     }
     return { index: i, reentrant: false, path: p, token };
   }
   return { busy: live.map((s) => s.owner).filter(Boolean) };
+}
+
+/** The fs calls a seat attempt makes; tests swap one to force the Windows race codes. */
+export const SEAT_FS = Object.freeze({
+  mkdir: (p) => mkdirSync(p),
+  writeFile: (p, text) => writeFileSync(p, text),
+  rename: (a, b) => renameSync(a, b),
+});
+
+/**
+ * Break a dead seat atomically: rename it to a unique tombstone (only one waiter can win the rename), check the
+ * tombstone still holds the owner judged dead, then delete it. If a fresh holder took the seat in between, it is
+ * renamed back. True when this call freed the seat; a lost race is false, never an error.
+ */
+function breakSeat(seat, { fs = SEAT_FS } = {}) {
+  const tomb = `${seat.path}.broken-${process.pid}-${randomUUID().slice(0, 8)}`;
+  try {
+    fs.rename(seat.path, tomb);
+  } catch (e) {
+    if (isSeatRace(e) || e.code === "EEXIST") return false; // another waiter is breaking it
+    throw e;
+  }
+  const got = readOwner(tomb);
+  const same = seat.owner ? got?.token === seat.owner.token : got === null;
+  if (!same) {
+    try {
+      fs.rename(tomb, seat.path); // a fresh holder's seat: give it back
+    } catch {
+      /* the slot was re-taken meanwhile; the fresh holder's release is a token-checked no-op */
+    }
+    return false;
+  }
+  quietRm(tomb, { recursive: true, force: true });
+  return true;
 }
 
 /**
@@ -409,6 +457,9 @@ export function enterVerifySeat({
   gitHead = (cwd) => gitOut(cwd ?? process.cwd(), ["rev-parse", "--short", "HEAD"]),
   // A6: the live heavy-slot hold this verify was started inside (RF_HEAVY_SLOT_TOKEN), or null.
   outerSlot = () => heldSlotFor(env),
+  fs = SEAT_FS,
+  // Waiters woken by the same freed seat must not retry in lockstep (the 10:05Z EPERM burst): up to half a poll.
+  jitter = () => Math.floor(Math.random() * (pollMs / 2)),
 } = {}) {
   if (!needsSeat(env)) {
     const skipped = env.CI
@@ -465,7 +516,7 @@ export function enterVerifySeat({
   mkdirSync(qdir, { recursive: true });
   beat();
   const dropTicket = () => {
-    rmSync(ticketPath, { force: true });
+    quietRm(ticketPath);
     process.off("exit", dropTicket);
   };
   process.on("exit", dropTicket);
@@ -483,7 +534,12 @@ export function enterVerifySeat({
 
   let got;
   for (;;) {
-    got = trySeat({ dir, cap, holder, now, alive, log, admit });
+    try {
+      got = trySeat({ dir, cap, holder, now, alive, log, admit, fs });
+    } catch (e) {
+      dropTicket(); // every seat race is handled inside trySeat; anything else is a real failure
+      throw e;
+    }
     if (!got.busy) break;
     const running = got.busy.map(describe).join("; ") || "none";
     const ahead = got.queued ? "; waiters ahead in the seat queue get the free seat(s) first" : "";
@@ -521,13 +577,13 @@ export function enterVerifySeat({
       );
       lastLine = now();
     }
-    sleep(pollMs);
+    sleep(pollMs + jitter());
   }
   dropTicket(); // seated (or re-entrant): out of the queue before the RAM-floor wait
   const release = () => {
     if (!got.path) return; // re-entrant: the first step of this verify owns the seat
     const o = readOwner(got.path);
-    if (o?.token === got.token) rmSync(got.path, { recursive: true, force: true });
+    if (o?.token === got.token) quietRm(got.path, { recursive: true, force: true });
   };
   const marker = seatMarker(got.index, holder.pid, got.token);
   if (got.reentrant)
