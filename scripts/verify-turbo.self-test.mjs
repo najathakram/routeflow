@@ -89,6 +89,10 @@ import {
   planFsReadSpecs,
   planPins,
   planTurboCalls,
+  planStaticPins,
+  listPinSpecs,
+  STATIC_SCAN_SPECS,
+  PIN_SPEC_PATTERN,
   laneRefusal,
   localLane,
 } from "./verify-turbo.mjs";
@@ -1804,7 +1808,8 @@ check(
   );
   check(
     "SV5b the static stamp says what was skipped and where it runs",
-    /type checks \+ lint/.test(STATIC_NOT_PROOF_LINE) && /CI/.test(STATIC_NOT_PROOF_LINE),
+    /type checks, lint and repo-scan pins/.test(STATIC_NOT_PROOF_LINE) &&
+      /CI/.test(STATIC_NOT_PROOF_LINE),
     true,
   );
   const files = ["apps/web/lib/a.ts"];
@@ -1916,6 +1921,100 @@ check(
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }
+}
+// SPIN: STATIC PINS (B1 follow-up, lead 2026-12-01). #4724 went red in CI on pricing's no-hand-rolled-money-rounding and
+// #4730 on api's fixture-git-env-scrub: both SCAN the repo, so a static push (no Jest) never ran them. Every repo-scan
+// spec now runs on a local static push, one call per workspace; CI's chain lane (lane "static", no staticPins) is
+// unchanged because its jest lanes run these already.
+{
+  const workspaces = [
+    { name: "@routeflow/api", dir: "apps/api" },
+    { name: "@routeflow/pricing", dir: "packages/pricing" },
+    { name: "web", dir: "apps/web" },
+  ];
+  const pinFiles = [
+    "packages/pricing/src/no-hand-rolled-money-rounding.pin.spec.ts",
+    "apps/api/src/billing/plan-key-writers.pin.spec.ts",
+    "apps/api/src/billing/plan-key-writers.pin.spec.ts",
+  ];
+  const calls = planStaticPins({ pinFiles, workspaces });
+  const apiFiles = calls[0].argv.slice(calls[0].argv.indexOf("--") + 1);
+  check(
+    "SPIN1 one call per workspace (sorted), run from it; api serialized; pins as ONE pattern; no-bare-cron + every REPO_WIDE_PIN by path",
+    [
+      calls.map((c) => [c.cwd, c.pins, c.staticPins]),
+      calls[0].argv.slice(0, calls[0].argv.indexOf("--")),
+      calls[1].argv,
+      apiFiles.includes("src/common/no-bare-cron.spec.ts"),
+      REPO_WIDE_PINS.every((p) => apiFiles.includes(p.file.replace(/^apps\/api\//, ""))),
+      [
+        apiFiles.filter((f) => f === PIN_SPEC_PATTERN).length,
+        apiFiles.some((f) => f.includes("plan-key-writers")),
+      ],
+      STATIC_SCAN_SPECS,
+    ],
+    [
+      [
+        ["apps/api", true, true],
+        ["packages/pricing", true, true],
+      ],
+      ["jest", "--testPathIgnorePatterns=/node_modules/", "--runInBand"],
+      ["jest", "--testPathIgnorePatterns=/node_modules/", "--", "\\.pin\\.spec\\.tsx?$"],
+      true,
+      true,
+      [1, false],
+      ["apps/api/src/common/no-bare-cron.spec.ts"],
+    ],
+  );
+  check(
+    "SPIN2 VERIFY_EXCLUDE drops a workspace's pin call; a file outside every workspace is ignored",
+    planStaticPins({
+      pinFiles: [...pinFiles, "tools/x/y.pin.spec.ts"],
+      workspaces,
+      excluded: ["@routeflow/api"],
+    }).map((c) => c.cwd),
+    ["packages/pricing"],
+  );
+  const scope = { mode: "scoped", workspaces: ["@routeflow/api"], changed: [] };
+  const local = planTurboCalls({ scope, lane: "static", staticPins: calls });
+  const ci = planTurboCalls({ scope, lane: "static" });
+  check(
+    "SPIN3 the LOCAL static plan = tsc/eslint calls + the pin calls; CI's chain lane (no staticPins) has no pin call",
+    [
+      local.calls.filter((c) => c.staticPins).length,
+      local.calls.filter((c) => !c.pins).map((c) => c.args),
+      ci.calls.some((c) => c.pins || c.jest),
+      planTurboCalls({ scope, staticPins: calls }).calls.some((c) => c.staticPins),
+    ],
+    [2, ci.calls.map((c) => c.args), false, false],
+  );
+  const real = listPinSpecs(ROOT);
+  check(
+    "SPIN4 listPinSpecs reads the real tracked set: only *.pin.spec.ts(x), and it includes the pin #4724 tripped",
+    [
+      real.length > 0 && real.every((f) => /\.pin\.spec\.tsx?$/.test(f)),
+      real.includes("packages/pricing/src/no-hand-rolled-money-rounding.pin.spec.ts"),
+      existsSync(join(ROOT, STATIC_SCAN_SPECS[0])),
+      // cmd.exe caps a command line at 8191 chars (npx runs through it on Windows): the real plan stays far below.
+      planStaticPins({ pinFiles: real, workspaces: loadWorkspaces(ROOT) }).every(
+        (c) => c.argv.join(" ").length < 3000,
+      ),
+      new RegExp(PIN_SPEC_PATTERN).test("C:\\r\\apps\\api\\src\\x\\a.pin.spec.ts") &&
+        !new RegExp(PIN_SPEC_PATTERN).test("apps/api/src/x/a.spec.ts"),
+    ],
+    [true, true, true, true, true],
+  );
+  const src = readFileSync(join(ROOT, "scripts", "verify-turbo.mjs"), "utf8");
+  check(
+    "SPIN5 main() plans the pins only for a LOCAL static run and hands them to planTurboCalls",
+    [
+      /const staticPins = staticRun\s*\?\s*planStaticPins\(\{ pinFiles: listPinSpecs\(ROOT\)/.test(
+        src,
+      ),
+      /planTurboCalls\(\{[^}]*\bstaticPins,/.test(src),
+    ],
+    [true, true],
+  );
 }
 // FP: a fast push is not proof (lead ruling 2026-10-28). Every fast run says so, and a diff that can
 // break a repo-wide pin (scripts, hooks, manifests, api common) also runs the pins + `-script` specs.

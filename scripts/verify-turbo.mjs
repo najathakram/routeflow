@@ -19,6 +19,7 @@
 // `--changedSince` follows imports, not file reads, so a source pin (a spec that reads a page's text with fs) would not
 // run when only that page changed: FAST also runs, by path, every non-api spec whose read file the diff touched
 // (`planFsReadSpecs`, derived by `findSameWorkspaceReaders`; #4108).
+import { execFileSync } from "node:child_process";
 import { cpus as osCpus, freemem, totalmem } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join } from "node:path";
@@ -265,7 +266,62 @@ export function planTurboCalls(opts) {
     const args = c.args.filter((a) => a !== "test" && a !== "test:repo-truth");
     if (args.some((a) => !a.startsWith("--"))) calls.push({ ...c, args });
   }
+  // The LOCAL static run (never CI's chain lane, whose jest lanes run these) appends the repo-scan pin calls.
+  calls.push(...(opts.staticPins ?? []));
   return { ...plan, calls, note: calls.length ? null : plan.note };
+}
+
+/** Repo-scan specs a static push runs that are not named `*.pin.spec.ts` (REPO_WIDE_PINS adds the api walkers). */
+export const STATIC_SCAN_SPECS = ["apps/api/src/common/no-bare-cron.spec.ts"];
+const PIN_FILE_RE = /\.pin\.spec\.tsx?$/;
+/** The jest path pattern for every pin spec of one workspace. */
+export const PIN_SPEC_PATTERN = "\\.pin\\.spec\\.tsx?$";
+
+/**
+ * STATIC pins (B1 follow-up, lead 2026-12-01; #4724 went red in CI on pricing's no-hand-rolled-money-rounding, #4730
+ * on api's fixture-git-env-scrub). A static push skips Jest, but these specs SCAN the repo (any workspace's files,
+ * scripts/, hooks), so no affected-scope rule relates them to the diff: every one runs on every static push, one
+ * jest call per workspace, from that workspace. `pinFiles` is the tracked `*.pin.spec.ts(x)` list (repo paths);
+ * `workspaces` is loadWorkspaces' [{ name, dir }]. A workspace named in `excluded` (VERIFY_EXCLUDE) is dropped.
+ * The api call carries --runInBand: REPO_WIDE_PINS spawn real children (same reason as withPins). Pure.
+ * A workspace's pin specs travel as ONE path pattern (PIN_SPEC_PATTERN), not 89 paths: on Windows npx runs through
+ * cmd.exe, whose 8191-character command line a growing path list would cross. Other scan specs go by path.
+ */
+export function planStaticPins({ pinFiles, workspaces, excluded = [] }) {
+  const byDir = new Map();
+  const add = (file) => {
+    const ws = workspaces.find((w) => file.startsWith(`${w.dir}/`));
+    if (!ws || excluded.includes(ws.name)) return;
+    if (!byDir.has(ws.dir)) byDir.set(ws.dir, new Set());
+    byDir
+      .get(ws.dir)
+      .add(PIN_FILE_RE.test(file) ? PIN_SPEC_PATTERN : file.slice(ws.dir.length + 1));
+  };
+  for (const f of [...pinFiles, ...STATIC_SCAN_SPECS, ...REPO_WIDE_PINS.map((p) => p.file)]) add(f);
+  return [...byDir.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([dir, files]) => ({
+      pins: true,
+      staticPins: true,
+      cwd: dir,
+      // "--" ends the array option (see withPins); every flag sits before it.
+      argv: [
+        "jest",
+        "--testPathIgnorePatterns=/node_modules/",
+        ...(dir === "apps/api" ? ["--runInBand"] : []),
+        "--",
+        ...[...files].sort(),
+      ],
+    }));
+}
+
+/** Every tracked `*.pin.spec.ts(x)` (repo paths). Throws when git cannot list them: a static push fails closed. */
+export function listPinSpecs(root) {
+  const out = execFileSync("git", ["ls-files", "-z", "--", "*.pin.spec.ts", "*.pin.spec.tsx"], {
+    cwd: root,
+    encoding: "utf8",
+  });
+  return out.split("\0").filter(Boolean);
 }
 
 /**
@@ -734,6 +790,14 @@ export async function main() {
     fsRead = reads.specs;
     if (reads.line) console.log(reads.line);
   }
+  // B1 follow-up: a LOCAL static push still runs every repo-scan pin (they see no diff, so no scope narrows them).
+  const staticPins = staticRun
+    ? planStaticPins({ pinFiles: listPinSpecs(ROOT), workspaces: loadWorkspaces(ROOT), excluded })
+    : null;
+  if (staticPins?.length)
+    console.log(
+      `+ STATIC PINS: ${staticPins.reduce((n, c) => n + c.argv.length - c.argv.indexOf("--") - 1, 0)} repo-scan specs run (${staticPins.map((c) => c.cwd).join(", ")}).`,
+    );
   const plan = planTurboCalls({
     scope,
     excluded,
@@ -743,6 +807,7 @@ export async function main() {
     pins,
     fsRead,
     repoTruth: workspacesWithScript(ROOT, "test:repo-truth").map((w) => w.name),
+    staticPins,
   });
   if (plan.note) console.log(plan.note);
   // Fail fast BEFORE queueing for the slot: a generated Prisma client that predates this checkout's
