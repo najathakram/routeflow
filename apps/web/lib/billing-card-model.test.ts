@@ -28,17 +28,42 @@ function view(over: Partial<SubscriptionView> = {}): SubscriptionView {
 }
 
 describe("billingCardModel (SA-777)", () => {
-  it("Current: pill, '$X / month', autopay sub line, only the portal button", () => {
+  it("Current: pill, the next charge's amount and day, autopay sub line, only the portal button", () => {
     const m = billingCardModel(
       view({ billingState: "current", outstandingTotal: 0 }),
       "admin",
       NOW,
     )!;
     expect(m.pill).toEqual({ label: "Current", tone: "success" });
-    expect(m.amountLine).toBe("$149.00 / month");
+    expect(m.amountLine).toBe("$149.00 on Nov 1");
     expect(m.subLine).toBe("Autopay on · Visa •••• 4242 · next charge Nov 1");
     expect(m.pay).toBeNull();
     expect(m.portal).toBe(true);
+  });
+
+  it("card on file with cancelAtPeriodEnd true does not say Autopay on", () => {
+    // AUTOPAY-1 PR-S: a scheduled cancel means no automatic payment is coming.
+    const m = billingCardModel(
+      view({ billingState: "current", cancelAtPeriodEnd: true }),
+      "admin",
+      NOW,
+    )!;
+    expect(m.subLine).not.toMatch(/Autopay on/);
+    expect(m.subLine).toBe("Visa •••• 4242");
+  });
+
+  it("current: the line shows the next charge date and nextCharge.amount; with no preview it shows no amount", () => {
+    // The amount is Stripe's preview of the next invoice (a $99 override, say), never the catalog price.
+    const next = { amount: 99, date: "2026-11-01T12:00:00.000Z", dateLabel: "Nov 1" };
+    const m = billingCardModel(view({ billingState: "current", nextCharge: next }), "admin", NOW)!;
+    expect(m.amountLine).toBe("$99.00 on Nov 1");
+    const none = billingCardModel(
+      view({ billingState: "current", nextCharge: null }),
+      "admin",
+      NOW,
+    )!;
+    expect(none.amountLine).toBeNull();
+    expect(JSON.stringify(none)).not.toMatch(/149/);
   });
 
   it("Current with a card expiring within 30 days: amber 'Card expires 10/26'", () => {

@@ -5077,7 +5077,7 @@ describe("onCheckoutCompleted: a PAID pick session applies its own terms, settle
         await (h.svc as any).onCheckoutCompleted(unpaid());
         h.link();
         const mutations = Object.create(SubscriptionMutationService.prototype) as any;
-        mutations.cardFirst = { isEnabled: jest.fn().mockResolvedValue(true) };
+        mutations.cardFirst = { read: jest.fn().mockResolvedValue("on") };
         mutations.prisma = {
           tenant: {
             findUnique: jest.fn().mockResolvedValue({ status: "TRIAL", readOnlyReason: null }),

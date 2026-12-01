@@ -152,6 +152,7 @@ export * from "./invoice-status-tone"; // W-1470: the one invoice status table (
 export * from "./piece-synonyms";
 export * from "./api/enums";
 export * from "./api/invoice-account"; // SA-1197: the invoice account block rows + its one label map
+export * from "./api/invoice-template"; // W-1486: the one list of invoice template sections + the invoice settings DTO
 export * from "./api/payment-receipt"; // SA-1208 D1: the read-only receipt view (types and one pure label helper)
 export * from "./api/product-count";
 export * from "./api/billing";
@@ -168,6 +169,7 @@ export * from "./order-route-stop-copy";
 export * from "./counter-default-tender";
 export * from "./no-longer-fits-copy";
 export * from "./api/purchase-orders";
+export * from "./po-send-copy";
 export * from "./api/customers";
 export * from "./api/statement";
 export * from "./api/products";
