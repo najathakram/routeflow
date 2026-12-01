@@ -1,6 +1,6 @@
 import { BadRequestException, NotFoundException } from "@nestjs/common";
 import { InvoiceStatus } from "@prisma/client";
-import { roundMoney } from "@routeflow/pricing";
+import { creditAdvanceBalanceInTx } from "../customers/advance-balance-write";
 import type { AfterCommit } from "../common/after-commit";
 import { statusFromPayments } from "./invoice-status";
 import { CONFIRMED_PAYMENT, sumConfirmed } from "./payment-predicates";
@@ -56,10 +56,8 @@ export async function voidPaymentInTx(
   // inverse. Without this the wallet is silently understated (the bug credit
   // notes had before their unapply primitive).
   if ((payment.method as any) === "ADVANCE" && (payment as any).advancePaymentId) {
-    await tx.advancePayment.update({
-      where: { id: (payment as any).advancePaymentId },
-      data: { balance: { increment: roundMoney(Number(payment.amount)) } },
-    });
+    // W-1556: the one conditional write; a reversed advance takes nothing back (coded 409, tx rolls back).
+    await creditAdvanceBalanceInTx(tx, (payment as any).advancePaymentId, Number(payment.amount));
   }
 
   await tx.invoicePayment.update({
