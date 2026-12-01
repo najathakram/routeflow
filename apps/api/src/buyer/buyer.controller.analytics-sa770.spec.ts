@@ -106,4 +106,34 @@ describe("BuyerController.getAnalytics — overdue means a balance is due (SA-77
     prisma.tenantConfig.findUnique.mockResolvedValue({ timezone: "Pacific/Auckland" });
     expect((await analytics(dueOct1)).invoiceBreakdown).toMatchObject({ overdue: 1, unpaid: 0 });
   });
+
+  // W-1469 H-1: the buyer's "recent payments" lists only CONFIRMED payments. The fake applies the
+  // query's own `status` filter the way Postgres would, so a reader that sends none gets every row.
+  // W-1573: a PENDING row (a post-dated cheque) is held, not collected, so it is excluded too; a
+  // filter of "not VOID" or "held" would show it. The fake reads an exact value, `in` or `not`.
+  it("REG-W1469-H1 recentPayments: PAID $50, VOID $500, DRAFT $20 and PENDING $30 on file ⇒ the buyer sees $50 only", async () => {
+    const rows = [
+      { amount: 50, status: "PAID" },
+      { amount: 500, status: "VOID" },
+      { amount: 20, status: "DRAFT" },
+      { amount: 30, status: "PENDING" },
+    ].map((r, i) => ({
+      ...r,
+      method: "CHECK",
+      paidAt: new Date(`2026-11-0${i + 1}T12:00:00.000Z`),
+      invoice: { invoiceNumber: `INV-${i + 1}` },
+    }));
+    prisma.invoicePayment.findMany.mockImplementation(async ({ where }: any) =>
+      rows.filter((r) => {
+        const f = where?.status;
+        if (f === undefined) return true;
+        if (typeof f === "string") return r.status === f;
+        if (f.in) return f.in.includes(r.status);
+        if (f.not !== undefined) return r.status !== f.not;
+        throw new Error(`unsupported status filter ${JSON.stringify(f)}`);
+      }),
+    );
+    const res = await analytics([]);
+    expect(res.recentPayments.map((p: any) => p.amount)).toEqual([50]);
+  });
 });

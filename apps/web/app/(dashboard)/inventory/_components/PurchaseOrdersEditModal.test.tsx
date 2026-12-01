@@ -28,7 +28,10 @@ let mockDetail: PurchaseOrder | undefined;
 jest.mock("@/lib/api/inventory", () => ({
   useUpdatePurchaseOrder: () => ({ mutate, isPending: mockPending }),
   usePurchaseOrder: () => ({ data: mockDetail, isError: false }),
+  useStockPositions: (...a: unknown[]) => mockStock(...a),
 }));
+// W-1478: the stock read the edit form shows under each line (excludes this PO's own incoming).
+const mockStock = jest.fn();
 
 // B1526: the edit form now carries the scan bar, which reads the catalog (parent and kind) once.
 jest.mock("@/lib/api/products", () => ({
@@ -101,7 +104,34 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockDetail = undefined;
   mockPending = false;
+  mockStock.mockReturnValue({
+    data: new Map([
+      [
+        "p1",
+        {
+          productId: "p1",
+          availablePieces: 24,
+          reservedPieces: 6,
+          onHandPieces: 30,
+          incomingPieces: 0,
+          incomingPoCount: 0,
+          draftPieces: 0,
+        },
+      ],
+    ]),
+    isLoading: false,
+    isError: false,
+    refetch: jest.fn(),
+  });
   mutate.mockImplementation((_vars, opts) => opts?.onSuccess?.());
+});
+
+describe("W-1478 stock line (T10)", () => {
+  it("reads the stock with excludePoId = this PO and shows On hand", () => {
+    renderModal(draft());
+    expect(mockStock).toHaveBeenCalledWith(["p1"], { excludePoId: "po1" });
+    expect(screen.getByTestId("po-line-on-hand").textContent).toContain("On hand 30 pcs");
+  });
 });
 
 describe("prefill", () => {

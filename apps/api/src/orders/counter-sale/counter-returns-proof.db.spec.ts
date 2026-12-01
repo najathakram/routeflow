@@ -97,6 +97,7 @@ describeDb("D8 - the counter return money on Postgres", () => {
   let taxed: Env; // settings.taxRate 8.25 (percent)
   const tenantIds: string[] = [];
   const userIds: string[] = [];
+  const categoryIds: string[] = [];
 
   const staff = (env: Env): JwtPayload =>
     ({
@@ -285,6 +286,7 @@ describeDb("D8 - the counter return money on Postgres", () => {
     await raw.order.deleteMany(where).catch(swallow);
     await raw.auditLog.deleteMany(where).catch(swallow);
     await raw.product.deleteMany(where).catch(swallow);
+    await raw.trackedCategory.deleteMany({ where: { id: { in: categoryIds } } }).catch(swallow);
     await raw.customer.deleteMany(where).catch(swallow);
     await raw.systemConfig.deleteMany(where).catch(swallow);
     await raw.tenantConfig.deleteMany(where).catch(swallow);
@@ -566,6 +568,55 @@ describeDb("D8 - the counter return money on Postgres", () => {
     expect(res.cashTendered).toBeCloseTo(64.95, 2);
     expect(confirmedRemaining(invoiceTotal, f.payments)).toBeCloseTo(0, 2);
     expect(res.balanceDue).toBeCloseTo(0, 2);
+  }, 60_000);
+
+  it("R7) W-1494 spec 2: a regulated, taxed product returned at the till books ONE ledger REVERSAL that mirrors its SALE row", async () => {
+    const category = await raw.trackedCategory.create({
+      data: {
+        name: `Acme regulated ${randomUUID().slice(0, 6)}`,
+        taxType: "NONE",
+        tenantId: taxed.tenantId,
+      },
+    });
+    categoryIds.push(category.id);
+    const reg40 = await mkProduct(taxed, "reg40", "40.00");
+    await raw.product.update({ where: { id: reg40 }, data: { trackedCategoryId: category.id } });
+    const customerId = await mkCustomer(taxed);
+    const source = await ring(taxed, customerId, lines(reg40), { method: "ON_ACCOUNT" });
+    const key = randomUUID();
+    await ring(
+      taxed,
+      customerId,
+      lines(taxed.big),
+      { method: "CASH" },
+      {
+        key,
+        inlineReturn: returnOf(reg40, `rk-${key}`),
+      },
+    );
+    const f = await footprint(taxed, key);
+    const rows = await raw.regulatedSalesLedger.findMany({
+      where: { tenantId: taxed.tenantId, trackedCategoryId: category.id },
+      orderBy: { createdAt: "asc" },
+    });
+    const view = rows.map((r) => ({
+      entryType: r.entryType,
+      orderId: r.orderId,
+      returnId: r.returnId,
+      qty: Number(r.qty),
+      netSales: Number(r.netSales),
+    }));
+    obs("R7 ledger", view);
+    expect(view).toEqual([
+      { entryType: "SALE", orderId: source.orderId, returnId: null, qty: 1, netSales: 40 },
+      {
+        entryType: "REVERSAL",
+        orderId: source.orderId,
+        returnId: f.returns[0].id,
+        qty: -1,
+        netSales: -40,
+      },
+    ]);
   }, 60_000);
 
   /** A source sale of one box of `case24`, then a $100 sale ringing that box back through the till's request. */
