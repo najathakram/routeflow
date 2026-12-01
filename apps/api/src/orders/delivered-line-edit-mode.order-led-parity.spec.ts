@@ -89,7 +89,7 @@ describe("IF-1S PR 1: order-led parity (switch off)", () => {
                                   if (got !== want && misses.length < 10)
                                     misses.push(`${JSON.stringify({ ...facts, routeLineIds: rows, officeLineIds: undefined, line })}: ${got} != ${want}`);
                                 }
-    expect(cases).toBeGreaterThan(1_000_000);
+    expect(cases).toBe(614_400); // 5 roles x 2 x 5 statuses x 2^4 x 4 row shapes x 2^6 x 3 corrector pairs
     expect(misses).toEqual([]);
   });
 });

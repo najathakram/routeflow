@@ -72,7 +72,7 @@ describe("isInvoiceLed", () => {
   });
 });
 
-describe("loadDeliveredLineFacts: the two IF-1S facts", () => {
+describe("loadDeliveredLineFacts: the three IF-1S facts", () => {
   const db = {
     deliveryMutation: { findMany: jest.fn(async () => []) },
     return: { count: jest.fn(async () => 0) },
