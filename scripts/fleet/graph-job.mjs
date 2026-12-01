@@ -57,6 +57,44 @@ const readText = (f) => {
   }
 };
 
+/**
+ * How long a run may stay "running" before it is treated as lost, per mode. A full run includes its wait
+ * in the heavy-slot queue (often 40+ min) plus the build; an incremental measured 175-273 s on 12-01.
+ * Past the limit a live pid is most likely a recycled Windows pid, so the run is never trusted again.
+ */
+export const STALE_RUN_MIN = { incremental: 30, full: 360 };
+
+/**
+ * Why the recorded run is lost, or null. Lost = no result was recorded and either its pid is gone (killed,
+ * e.g. by a reboot) or it has been "running" past STALE_RUN_MIN (stale, or a recycled pid that kept
+ * pidAlive true forever). A lost run is never left looking healthy (R-649, 12-01).
+ */
+export function staleReason(state, now, alive) {
+  if (!state?.pid || state.finishedAt) return null;
+  const mode = state.mode === "full" ? "full" : "incremental";
+  const who = `run pid ${state.pid} (${mode}, started ${state.startedAt ?? "?"})`;
+  if (!alive) return `${who} ended without recording a result`;
+  const startMs = Date.parse(state.startedAt ?? "");
+  const ageMin = Number.isFinite(startMs) ? Math.floor((now - startMs) / 60_000) : Infinity;
+  if (ageMin <= STALE_RUN_MIN[mode]) return null;
+  return `${who} still marked running after ${Number.isFinite(ageMin) ? ageMin : "?"} min (limit ${STALE_RUN_MIN[mode]}): stale, or a recycled pid`;
+}
+
+/**
+ * Close a lost run: an alert (kept if graph-refresh left a more specific one) turns ops-health red, and
+ * exit -1 makes the next decide treat it as a failed run, so only a full rebuild retries. Never kills the
+ * pid: it may belong to another process now.
+ */
+export function recordLostRun({ host, dir = fleetDir(), reason, now = Date.now() }) {
+  const at = new Date(now).toISOString();
+  if (!fs.existsSync(alertFile(host))) {
+    fs.mkdirSync(path.dirname(alertFile(host)), { recursive: true });
+    fs.writeFileSync(alertFile(host), `${at} graph-job: ${reason}; see ${logFile(dir)}\n`);
+  }
+  const state = readJson(stateFile(dir)) ?? {};
+  writeAtomic(stateFile(dir), { ...state, finishedAt: at, exitCode: -1, lost: reason });
+}
+
 export function pidAlive(pid, kill = process.kill.bind(process)) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
@@ -107,14 +145,16 @@ export function decide({
   fullEveryH = DEFAULT_FULL_EVERY_H,
   slot,
   loadOver = null,
+  lost = null,
 }) {
   const where = `graph@${builtSha ? builtSha.slice(0, 9) : "none"} ${behind ?? "?"} behind`;
   const alertNote = alert ? `; REFRESH-ALERT: ${alert.trim().split("\n")[0].slice(0, 160)}` : "";
+  const lostNote = lost ? `; LOST RUN: ${lost}` : "";
   const out = (launch, mode, ok, why) => ({
     launch,
     mode,
-    ok: ok && !alert,
-    line: `${where}: ${why}${alertNote}`,
+    ok: ok && !alert && !lost,
+    line: `${where}: ${why}${alertNote}${lostNote}`,
   });
   if (running)
     return out(
@@ -185,10 +225,10 @@ export function gather({ host, dir = fleetDir(), slotDir, now = Date.now() }) {
     if (n && /^\d+$/.test(n)) behind = Number(n);
   }
   const state = readJson(stateFile(dir)) ?? {};
+  const open = Boolean(state.pid && !state.finishedAt);
+  const lost = open ? staleReason(state, now, pidAlive(state.pid)) : null;
   const running =
-    state.pid && !state.finishedAt && pidAlive(state.pid)
-      ? { pid: state.pid, startedAt: state.startedAt, mode: state.mode }
-      : null;
+    open && !lost ? { pid: state.pid, startedAt: state.startedAt, mode: state.mode } : null;
   // records written before 2026-12-01 have no mode: they were full builds
   const lastFull = built?.lastFullAt ?? (built && !built.mode ? built.builtAt : null);
   return {
@@ -201,6 +241,7 @@ export function gather({ host, dir = fleetDir(), slotDir, now = Date.now() }) {
     lastFullStartMs: state.lastFullStartedAt ? Date.parse(state.lastFullStartedAt) : null,
     alert: readText(alertFile(host)),
     running,
+    lost,
     now,
     slot: slotState(slotDir),
     state,
@@ -301,7 +342,13 @@ export async function main(argv = process.argv.slice(2), { sample = sampleMachin
     return 1;
   }
   const slotDir = o["slot-dir"] || path.join(os.homedir(), ".routeflow", "heavy-slot");
-  const facts = gather({ host, slotDir });
+  let facts = gather({ host, slotDir });
+  // a lost run (killed, stale, recycled pid) is closed as a failure before deciding: red now, full next
+  if (facts.lost && !o["dry-run"]) {
+    recordLostRun({ host, reason: facts.lost });
+    console.error(`graph-job: closed a lost run: ${facts.lost}`);
+    facts = gather({ host, slotDir });
+  }
   const opts = {
     ...facts,
     minBehind: Number(o["min-behind"] ?? DEFAULT_MIN_BEHIND),
@@ -314,8 +361,6 @@ export async function main(argv = process.argv.slice(2), { sample = sampleMachin
     d = decide({ ...opts, loadOver: await machineOver(slotDir, sample) });
   if (facts.state.finishedAt && facts.state.exitCode && !facts.alert)
     d.line += `; last run exited ${facts.state.exitCode}`;
-  if (facts.state.pid && !facts.state.finishedAt && !facts.running)
-    d.line += `; last run (pid ${facts.state.pid}) ended without recording a result`;
   if (d.launch && !o["dry-run"])
     d.line += ` ${d.mode} (pid ${launchChild({ host, mode: d.mode })})`;
   else if (d.launch) d.line += " (dry run: not started)";

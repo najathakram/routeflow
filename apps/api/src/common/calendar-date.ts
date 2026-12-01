@@ -298,6 +298,20 @@ export function tenantTodayDay(zone: string | null | undefined, now: Date = new 
 }
 
 /**
+ * W-1475 S1 ruling (c): the day a payment was collected (`settledAt ?? paidAt`). Both columns take a typed day
+ * (IsDateString: mobile record-payment sends the typed text), stored as its UTC-midnight stamp, beside real instants.
+ * A value at exactly 00:00:00.000Z keeps its literal date; any other value takes the tenant-local day. The SQL twin is
+ * `collectedBeforeSql` (invoices/invoice-balance-sql.ts); receivables-at.db.spec.ts pins the two equal.
+ */
+export function collectedDayOf(value: Date, zone: string | null | undefined): string {
+  if (!(value instanceof Date) || Number.isNaN(value.getTime()))
+    throw new RangeError("collectedDayOf: not a valid Date");
+  return value.toISOString().endsWith("T00:00:00.000Z")
+    ? calendarDateFromIso(value)
+    : tenantTodayDay(zone, value);
+}
+
+/**
  * Whole calendar days past the due date on the tenant's own calendar. `tenantDay` is the tenant's "today"
  * (YYYY-MM-DD) and `dueDate` the stored UTC-midnight calendar date. 0 = due today, not yet due, or no due date.
  * Same count as web's `daysPastDue` (apps/web/lib/days-past-due.ts).
