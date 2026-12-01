@@ -19,6 +19,10 @@ import { LegacyBatchService } from "./legacy-batch.service";
 import { hashJobToken } from "./stage-job";
 import { StageRunner } from "./stage-runner";
 import { StageWriter } from "./stage-writer";
+import { OpeningItemsService } from "../opening-balance/opening-items.service";
+
+/** IF-3a: a MigrationSource other than the history stage's own QUICKBOOKS. */
+const OTHER_SOURCE = "CSV";
 
 describeDb("R-402 B1 / M1: documents shared between batches (real Postgres)", () => {
   let h: StageHarness;
@@ -246,5 +250,74 @@ describeDb("R-402 B1 / M1: documents shared between batches (real Postgres)", ()
       ["ERROR", "DOCUMENT_STAGED_CONCURRENTLY"],
     ]);
     expect(await docsIn(batchId)).toBe(0);
+  });
+
+  describe("IF-3a: a history file meets an opening item", () => {
+    const openItems = (T: string, source: string) =>
+      h.as(T, () =>
+        new OpeningItemsService(h.svc, { getEffectiveMode: async () => "on" } as any).upload(
+          "acme-user",
+          { cutoverDate: "2026-11-30", source: source as any },
+          {
+            bytes: Buffer.from(
+              "Customer,Number,Date,Due Date,Open Balance\r\nAcme Foods,1001,9/15/2026,10/15/2026,75.00\r\n",
+            ),
+            fileName: "acme-open-items.csv",
+          },
+        ),
+      );
+    const history = async (T: string) => {
+      const batchId = await h.seedBatch(T, { status: "PARSING" });
+      const fileId = await h.seedFile(T, batchId);
+      const read = await readRows([
+        acmeRow("1001", "Acme Foods", "9/15/2026", "Widget", "15", "5.00", "75.00"),
+      ]);
+      await h.as(T, () => writer.stageFile(stageInput({ tenantId: T, batchId, fileId }, read)));
+      return batchId;
+    };
+    const issueCodes = (batchId: string) =>
+      h.prisma.legacyImportIssue
+        .findMany({ where: { batchId } })
+        .then((r) => r.map((i) => [i.severity, i.code, i.message]));
+    const env = process.env.LEGACY_IMPORT_ENABLED;
+    beforeAll(() => {
+      process.env.LEGACY_IMPORT_ENABLED = "true";
+    });
+    afterAll(() => {
+      process.env.LEGACY_IMPORT_ENABLED = env;
+    });
+
+    it("a later history file under the same source carries invoice 1001: still 1 staged row for 1001", async () => {
+      const T = await h.tenant("oi-same");
+      await openItems(T, "QUICKBOOKS");
+      const batchId = await history(T);
+      expect(
+        await h.count(
+          `SELECT count(*)::int AS n FROM "LegacySalesDocument" WHERE "tenantId" = $1 AND "sourceNumber" = '1001'`,
+          T,
+        ),
+      ).toBe(1);
+      expect(await issueCodes(batchId)).toEqual([
+        [
+          "ERROR",
+          "OPENING_ITEM_MATCH",
+          expect.stringContaining("already brought in as an open item"),
+        ],
+      ]);
+    });
+
+    it("a later history file under another source carries A's invoice 1001: an ERROR and 0 new rows", async () => {
+      const T = await h.tenant("oi-other");
+      await openItems(T, OTHER_SOURCE);
+      const batchId = await history(T);
+      expect(await docsIn(batchId)).toBe(0);
+      expect(await issueCodes(batchId)).toEqual([
+        [
+          "ERROR",
+          "OPENING_ITEM_MATCH",
+          expect.stringContaining("already brought in as an open item"),
+        ],
+      ]);
+    });
   });
 });
