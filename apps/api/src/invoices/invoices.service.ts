@@ -621,8 +621,7 @@ export class InvoicesService {
       throw err;
     }
 
-    // dto.send: DRAFT → SENT after the commit; row 466: a send failure still hands the client its id (invoice-create-replay.ts)
-    return replay.deliver(invoice, dto.send, (id) => this.send(id));
+    return replay.deliver(invoice, dto.send, (id) => this.send(id)); // dto.send, row 466: invoice-create-replay.ts
   }
 
   /**

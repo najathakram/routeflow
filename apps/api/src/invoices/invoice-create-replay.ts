@@ -14,8 +14,8 @@ import { sendAfterCommit } from "./send-after-commit";
  *    its key commit or roll back together. A twin found here returns the twin's invoice; its own number, reserved
  *    before the transaction (B100), is the gap that trade already accepts.
  *  - The same key with a different body is 409 INVOICE_CREATE_KEY_CONFLICT, before anything is written.
- *  - R-635 M1: a key whose invoice has since been deleted is 410 INVOICE_REPLAY_TARGET_REMOVED. `before()` finds it,
- *    so it writes nothing and reserves no number (a client retries with a new key).
+ *  - R-635 M1 / R-633: a key whose invoice has since been deleted or voided is 410 INVOICE_REPLAY_TARGET_REMOVED.
+ *    `before()` finds it, so it writes nothing and reserves no number (a client retries with a new key).
  *  - R-635 M2 (`deliver`): a create-and-send replay found by `before()` sends the invoice when it is still DRAFT (the
  *    first request's send failed after its commit, row 466); `markSent` re-checks the status under its lock. A twin
  *    found in `run()` is never sent here: its own request, still running, sends it.
@@ -83,10 +83,11 @@ export function invoiceCreateReplay(
     const inv = await prisma
       .forTenant()
       .invoice.findUnique({ where: { id }, include: CREATED_INCLUDE });
-    if (inv) return inv;
+    if (inv && inv.status !== "VOID") return inv;
     throw new GoneException({
       code: API_ERROR_CODES.INVOICE_REPLAY_TARGET_REMOVED,
-      message: "The invoice this Idempotency-Key created has been deleted. Retry with a new key.",
+      message:
+        "The invoice this Idempotency-Key created has been deleted or voided. Retry with a new key.",
     });
   };
 
