@@ -5096,3 +5096,10 @@ citations, closed-out with its own post-init assertion guard).
 - **Root cause:** the per-line update branch of `updateOrderItems` skips any non-positive quantity for every existing line (`if (qty <= 0) continue`), so `qty: 0` never reached a quantity write. The brief named the input, not the branch it takes.
 - **Lesson:** **Before a probe's result is read as a verdict, read the code path the entry condition takes at the base and name the branch; a "no change" outcome is evidence only if that branch contains the write under test. Probe a value the generic skip lets through (a positive one), and say which branch each value reaches.**
 - **Guard:** none automatic. SA-E111 records the miss; the red pin for the floor (B1330) lands with F-1, and B1336 tracks the silent `qty: 0` skip itself.
+
+### L-394 · 2026-11-19 · web · a scroll snap with inertia on reads its speed from the scrub's catch-up, not the hand, and throws a stopped scroll to a far beat; keep inertia off and drive the snap with real wheel input (#4367)
+
+- **Symptom:** on the home wheel a flick that stopped inside the come-apart was thrown to the far end of the wheel about 1.5 s later (T9: 600 to 1118, then 1698).
+- **Root cause:** with `inertia` on, ScrollTrigger's snap takes its velocity from the scrubbed timeline catching up to the page, which keeps moving after the hand has stopped, so it snapped to a beat in the direction of that stale speed.
+- **Lesson:** **A snap on a scrubbed timeline sets `inertia: false` and lets `snapTo` settle on the nearest beat; a snap is proved with real wheel input and the snap switched on, because a test that sets `scrollTo` never feels the speed. A script writes the scroll position only after the person has stopped (a scroll-end wait), or it cancels their scroll.**
+- **Guard:** `apps/web/e2e/84-site-proof-wheel.spec.ts` T9 (real wheel input, snap on; seen red at the middle commit with inertia on); the comment beside `snap` in `public/site/graphics/rf-wheel-up.js`. Cf. [[L-381]], [[L-392]] (the same PR repaired another raw-control-byte pin).

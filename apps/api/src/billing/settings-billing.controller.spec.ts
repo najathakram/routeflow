@@ -19,6 +19,12 @@ function make(
     refusal?: { code: string; message: string } | null;
     /** SA-690: the tenant's status is TRIAL. */
     trial?: boolean;
+    /** AUTOPAY-1 PR-1: the card-first switch (undefined = no service, which reads as OFF). */
+    cardFirst?: boolean;
+    /** AUTOPAY-1 PR-1: selfServePlanGate's outcome for this tenant's pick (default CHECKOUT, a card-less TRIAL). */
+    gate?: { kind: string; code?: string };
+    /** AUTOPAY-1 PR-1 (C3): the monthly a pick session bills (BillingService.checkoutPickMonthly). */
+    pickMonthly?: number;
   } = {},
 ) {
   const subscription = {
@@ -45,13 +51,21 @@ function make(
       .mockResolvedValue(
         opts.checkoutResult ?? { checkoutUrl: "https://checkout.stripe.com/x", sessionId: "cs_1" },
       ),
+    checkoutPickMonthly: jest.fn().mockResolvedValue(opts.pickMonthly ?? 99),
   } as any;
+  // AUTOPAY-1 PR-1: the card-first switch (absent = OFF) and the gate's outcome for a plan pick
+  const cardFirst =
+    opts.cardFirst === undefined
+      ? undefined
+      : { isEnabled: jest.fn().mockResolvedValue(opts.cardFirst) };
+  mutations.planGateOutcome = jest.fn().mockResolvedValue(opts.gate ?? { kind: "CHECKOUT" });
   const controller = new SettingsBillingController(
     subscription,
     proration,
     mutations,
     billing,
     {} as any,
+    cardFirst as any,
   );
   return { controller, subscription, proration, mutations, billing };
 }
@@ -69,7 +83,8 @@ describe("SettingsBillingController.quote (REG-B58 T3)", () => {
 
     const result = await controller.quote(user as any, dto);
 
-    expect(result.change).toEqual(change);
+    // AUTOPAY-1 PR-1 (C2): every action but CHECKOUT carries monthly and firstChargeAt as null
+    expect(result.change).toEqual({ ...change, monthly: null, firstChargeAt: null });
     expect(result.subtotalMonthly).toBe(173); // still the underlying quote, not replaced
     expect(mutations.planChangePreview).toHaveBeenCalledWith("t1", dto.planKey, dto.cycle);
     expect(proration.quote).toHaveBeenCalledWith(dto);
@@ -88,6 +103,155 @@ describe("SettingsBillingController.quote (REG-B58 T3)", () => {
     expect(result.change).toBeNull();
     expect(mutations.planChangePreview).not.toHaveBeenCalled();
     expect(proration.quote).toHaveBeenCalledWith(dto);
+  });
+});
+
+describe("AUTOPAY-1 PR-1: the server names the route on the quote", () => {
+  const SUBSCRIBE = {
+    action: "SUBSCRIBE",
+    proratedNow: null,
+    effectiveAt: null,
+    keepsRenewalAt: null,
+    fromPlanKey: "STARTER",
+    seatAckRequired: false,
+  };
+  /** C2: every action but CHECKOUT carries the two CHECKOUT fields as null. */
+  const plain = (change: object) => ({ ...change, monthly: null, firstChargeAt: null });
+  const dto = { planKey: "CORE", cycle: "MONTHLY" } as QuoteDto;
+  const user: AuthUser = { tenantId: "t1", sub: "u1" };
+  afterEach(() => jest.useRealTimers());
+
+  it("1.1 card-first ON: a TRIAL's quote returns change.action CHECKOUT and firstChargeAt = the checkout anchor", async () => {
+    jest.useFakeTimers({ now: new Date("2026-12-10T15:00:00.000Z") });
+    const { controller, mutations } = make({ change: SUBSCRIBE, cardFirst: true });
+    const result: any = await controller.quote(user as any, dto);
+    expect(result.change).toMatchObject({ action: "CHECKOUT" });
+    // the anchor the checkout session would use: the next 1st at 12:00 UTC
+    expect(result.change.firstChargeAt).toEqual(new Date("2027-01-01T12:00:00.000Z"));
+    expect(mutations.planGateOutcome).toHaveBeenCalledWith("t1", "subscribe");
+  });
+
+  it("1.1 (C3) the CHECKOUT monthly is the figure the pick session bills, never the catalog subtotalMonthly", async () => {
+    // pinned 99 vs published 79 is pinned end to end in billing.checkout-plan-pick.spec.ts (checkoutPickMonthly)
+    const { controller, billing } = make({ change: SUBSCRIBE, cardFirst: true, pickMonthly: 99 });
+    const result: any = await controller.quote(user as any, dto);
+    expect(result.subtotalMonthly).toBe(173);
+    expect(result.change.monthly).toBe(99);
+    expect(billing.checkoutPickMonthly).toHaveBeenCalledWith("t1", "CORE");
+  });
+
+  it("1.1 inside the 91 minutes before a 1st the quote still names CHECKOUT, with the anchor it reopens on", async () => {
+    jest.useFakeTimers({ now: new Date("2026-12-01T11:00:00.000Z") });
+    const { controller } = make({ change: SUBSCRIBE, cardFirst: true });
+    const result: any = await controller.quote(user as any, dto);
+    expect(result.change).toMatchObject({ action: "CHECKOUT" });
+    expect(result.change.firstChargeAt).toEqual(new Date("2027-01-01T12:00:00.000Z"));
+  });
+
+  it.each([
+    ["OFF", false],
+    ["unknown (no switch service)", undefined],
+  ])("1.2 card-first %s: the quote stays SUBSCRIBE", async (_label, cardFirst) => {
+    const { controller, mutations, billing } = make({ change: SUBSCRIBE, cardFirst });
+    const result: any = await controller.quote(user as any, dto);
+    expect(result.change).toEqual(plain(SUBSCRIBE));
+    expect(mutations.planGateOutcome).not.toHaveBeenCalled();
+    expect(billing.checkoutPickMonthly).not.toHaveBeenCalled();
+  });
+
+  it("1.2 card-first ON but the gate does not send this business to Checkout: the quote stays SUBSCRIBE", async () => {
+    const { controller } = make({
+      change: SUBSCRIBE,
+      cardFirst: true,
+      gate: { kind: "REFUSE", code: "CHECKOUT_PAYMENT_PROCESSING" },
+    });
+    const result: any = await controller.quote(user as any, dto);
+    expect(result.change).toEqual(plain(SUBSCRIBE));
+  });
+
+  it("1.2 an UPGRADE is never renamed (a card payer keeps the instant switch)", async () => {
+    const upgrade = { ...SUBSCRIBE, action: "UPGRADE", proratedNow: 12.3 };
+    const { controller, mutations } = make({ change: upgrade, cardFirst: true });
+    const result: any = await controller.quote(user as any, dto);
+    expect(result.change).toEqual(plain(upgrade));
+    expect(mutations.planGateOutcome).not.toHaveBeenCalled();
+  });
+});
+
+describe("AUTOPAY-1 PR-1: checkout compares the terms the page showed", () => {
+  const user: AuthUser = { tenantId: "t1", sub: "u1" };
+  const selfPay = {
+    eligible: true,
+    reason: "trial_expired",
+    monthly: 99,
+    firstFullChargeAt: new Date("2027-01-01T12:00:00.000Z"),
+  };
+  const ANCHOR = "2027-01-01T12:00:00.000Z";
+  afterEach(() => jest.useRealTimers());
+
+  it("1.3 checkout with shown terms that no longer hold returns 409 PAYMENT_TERMS_CHANGED and opens no session", async () => {
+    const { controller, billing } = make({ selfPay } as any);
+    const shown = { monthly: 79, firstFullChargeAt: ANCHOR };
+    const err: any = await controller
+      .createCheckout(user as any, { shown } as any)
+      .catch((e: unknown) => e);
+    expect(err?.getStatus?.()).toBe(409);
+    expect(err.getResponse()).toMatchObject({ code: "PAYMENT_TERMS_CHANGED" });
+    expect(billing.createCheckoutSession).not.toHaveBeenCalled();
+  });
+
+  it("1.3 a moved first charge date is a change too", async () => {
+    const { controller, billing } = make({ selfPay } as any);
+    const shown = { monthly: 99, firstFullChargeAt: "2026-12-01T12:00:00.000Z" };
+    await expect(controller.createCheckout(user as any, { shown } as any)).rejects.toMatchObject({
+      response: { code: "PAYMENT_TERMS_CHANGED" },
+    });
+    expect(billing.createCheckoutSession).not.toHaveBeenCalled();
+  });
+
+  it("1.3 terms that still hold open the session (the same instant in another ISO form is equal)", async () => {
+    const { controller, billing } = make({ selfPay } as any);
+    const shown = { monthly: 99.0, firstFullChargeAt: "2027-01-01T12:00:00Z" };
+    await controller.createCheckout(user as any, { shown } as any);
+    expect(billing.createCheckoutSession).toHaveBeenCalledWith("t1", { surface: "TENANT_SELF" });
+  });
+
+  /** A pick hands the gate to the session (it runs under the hold, before any session is listed or opened): run it. */
+  const pickGate = async (o: { pickMonthly?: number }, shown: unknown) => {
+    const h = make({ selfPay, cardFirst: true, ...o } as any);
+    await h.controller.createCheckout(user as any, { planKey: "CORE", shown } as any);
+    const [, opts] = h.billing.createCheckoutSession.mock.calls[0];
+    return { ...h, run: opts.pick.gate as () => Promise<void> };
+  };
+
+  it("1.3 (C5) a pick compares too: the quote's monthly that no longer holds is a 409 from the gate", async () => {
+    jest.useFakeTimers({ now: new Date("2026-12-10T15:00:00.000Z") });
+    const { run, billing } = await pickGate(
+      { pickMonthly: 199 },
+      { monthly: 179, firstFullChargeAt: ANCHOR },
+    );
+    await expect(run()).rejects.toMatchObject({ response: { code: "PAYMENT_TERMS_CHANGED" } });
+    // the fresh figure is the pick's own read, never selfPay.monthly (the plan the business is on)
+    expect(billing.checkoutPickMonthly).toHaveBeenCalledWith("t1", "CORE");
+  });
+
+  it("1.3 (C5) a pick whose date moved is a 409; a pick whose terms hold passes", async () => {
+    jest.useFakeTimers({ now: new Date("2026-12-10T15:00:00.000Z") });
+    const moved = await pickGate(
+      { pickMonthly: 199 },
+      { monthly: 199, firstFullChargeAt: "2026-12-01T12:00:00Z" },
+    );
+    await expect(moved.run()).rejects.toMatchObject({
+      response: { code: "PAYMENT_TERMS_CHANGED" },
+    });
+    const holds = await pickGate({ pickMonthly: 199 }, { monthly: 199, firstFullChargeAt: ANCHOR });
+    await expect(holds.run()).resolves.toBeUndefined();
+  });
+
+  it("no shown terms = no precondition (one release, like payment-due/pay): no compare read", async () => {
+    const { run, billing } = await pickGate({ pickMonthly: 199 }, undefined);
+    await expect(run()).resolves.toBeUndefined();
+    expect(billing.checkoutPickMonthly).not.toHaveBeenCalled();
   });
 });
 

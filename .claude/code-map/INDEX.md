@@ -3,6 +3,7 @@
 > Signature-level index of this repo. **Read this first; open only the files it points to.**
 > Last reconciled: see [`_meta.json`](_meta.json) `mappedSha`. Maintained by the `code-map`
 > skill — update it surgically after changes; trust the code over the map when they disagree.
+> Every file's exports and routes: [`generated/`](generated/README.md) (auto, fleet job).
 
 ## Stack & shape
 
@@ -95,14 +96,6 @@ Every row here is a pointer, not a description — open the linked file for the 
 | Order drafts: autosave, local mirror, resume | [`api`](api/codemap-refresh-2026-11-22.md#order-drafts) → `drafts/drafts.service.ts`; web `lib/order-draft/engine.ts` |
 | Payment receipts: idempotency key, ref dedupe, edit | [`api`](api/codemap-refresh-2026-11-22.md#payment-receipts) → `invoices/payment-idempotency.ts`, `payment-ref-dedupe.ts` |
 | Billing catch-up: claim, plan, checkout | [`api`](api/codemap-refresh-2026-11-22.md#billing-catchup) → `billing/catchup-claim.ts`, `catchup-plan.ts`, `catchup-checkout.service.ts` |
-| Advance credit filter, DRAFT payment refusals | [`api`](api/landing-2026-11-25-w48.md) → `src/customers/available-credit.ts` |
-| Typed sums in order builder boxes | [`packages`](packages/landing-2026-11-25-w48.md) → `pricing/src/quantity-expression.ts`, `web/components/use-sum-qty.tsx` |
-| Buyer line quantity bound (100,000) | [`packages`](packages/landing-2026-11-25-w48.md) → `pricing/src/unit-price-limit.ts`, `unit-line-count.ts` |
-| Price label naming the box | [`packages`](packages/landing-2026-11-25-w48.md) → `pricing/src/priced-per-label.ts` |
-| Edit leave guard, one-flight save | [`web`](web/landing-2026-11-25-w48.md) → `orders/[id]/edit-leave-guard.tsx`, `lib/api/single-flight.ts` |
-| Buyer edit grid steps by the box | [`packages`](packages/landing-2026-11-26-w49.md) → `pricing/src/buyer-edit-line.ts` |
-| History import, pure parts (parse, adapters, match, bind) | [`api`](api/landing-2026-11-26-w49.md) → `src/legacy-import/` |
-| Subscribe refuses a yearly cycle | [`api`](api/landing-2026-11-26-w49.md) → `src/billing/subscribe-cycle-guard.ts` |
 | Far-from-list price note | [`web`](web/landing-2026-11-26-w49.md) → `lib/far-from-list.ts` |
 | Brand seam (mail and layout name, origin, logo) | [`api`](api/landing-2026-11-26-w49.md) → `src/common/brand.ts` |
 | Payments wall (no Stripe session for a non-PRODUCTION business) | [`api`](api/landing-2026-11-27-w50.md) → `src/billing/live-payments-wall.ts` |
@@ -140,6 +133,13 @@ Every row here is a pointer, not a description — open the linked file for the 
 | CI Verify lanes and the final Verify gate | [`api`](api/landing-2026-11-30-w55.md) → `scripts/ci-lanes.mjs` |
 | Merge desk, review marks, fleet jobs | [`api`](api/landing-2026-11-30-w55.md) → `scripts/fleet/merge-desk.mjs` |
 | Fleet routines register and hook modes | [`api`](api/landing-2026-11-30-w55.md) → `.claude/routines/register.json`, `modes.json` |
+| Edit a paid or part-paid invoice in place (correctIssued, per-line credit) | [`api`](api/landing-2026-12-01-w56.md) → `src/invoices/invoice-edit-policy.ts` `creditByLineOf` |
+| Issued-invoice edit DB harness (qa-* tenants) | [`api`](api/landing-2026-12-01-w56.md) → `src/invoices/testing/issued-edit-db-harness.ts` |
+| Invoice-led switch, BILL_ONLY line edit mode (dark) | [`api`](api/landing-2026-12-01-w56.md) → `src/invoices/invoice-led.ts`, `src/orders/delivered-line-edit-mode.ts` |
+| Settings reader needs a tenant (configReaderOf) | [`api`](api/landing-2026-12-01-w56.md) → `src/invoices/invoice-line-grouping.ts` |
+| Receivables owed at the end of a past day (`at`) | [`api`](api/landing-2026-12-01-w56.md) → `src/receivables/receivables-reader.ts` `receivablesAtSql` |
+| Collected-day rule, SQL and TS twins | [`api`](api/landing-2026-12-01-w56.md) → `src/invoices/invoice-balance-sql.ts` `collectedBeforeSql`, `src/common/calendar-date.ts` |
+| Grid keyboard nav for inline editing (Enter, arrows, Escape) | [`web`](web/landing-2026-12-01-w56.md) → `lib/use-grid-nav.ts` |
 
 - **Verification layers:** 4 — `npm run verify` (types+lint+test) → `post-deploy-check`
   (read-only authenticated probe) → `feature-smoke` (write-path, approved test tenant only) →

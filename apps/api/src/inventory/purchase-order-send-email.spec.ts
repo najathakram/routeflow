@@ -1,4 +1,9 @@
-import { BadRequestException, NotFoundException } from "@nestjs/common";
+import {
+  BadRequestException,
+  NotFoundException,
+  ServiceUnavailableException,
+} from "@nestjs/common";
+import { API_ERROR_CODES } from "../common/api-error-codes";
 import {
   buildPurchaseOrderEmail,
   sendPurchaseOrderEmail,
@@ -13,7 +18,15 @@ import {
  */
 const PDF = Buffer.from("%PDF-1.4 acme");
 
-function setup(over: { status?: string; supplierEmail?: string | null; delivered?: boolean } = {}) {
+function setup(
+  over: {
+    status?: string;
+    supplierEmail?: string | null;
+    delivered?: boolean;
+    /** R-610: the address of an earlier delivered PURCHASE_ORDER_SENT email for this PO, if any. */
+    priorSentTo?: string;
+  } = {},
+) {
   const po = {
     id: "po-1",
     poNumber: "PO-2026-0007",
@@ -37,7 +50,15 @@ function setup(over: { status?: string; supplierEmail?: string | null; delivered
   };
   const calls: string[] = [];
   const deps = {
-    prisma: { getTenantId: () => "tenant-acme" },
+    prisma: {
+      getTenantId: () => "tenant-acme",
+      emailDelivery: {
+        findFirst: jest.fn(async () => {
+          calls.push("prior");
+          return over.priorSentTo ? { toAddress: over.priorSentTo } : null;
+        }),
+      },
+    },
     inventory: {
       getPurchaseOrder: jest.fn(async () => {
         calls.push("read");
@@ -65,6 +86,7 @@ function setup(over: { status?: string; supplierEmail?: string | null; delivered
       }),
     },
   } as unknown as PoSendEmailDeps & {
+    prisma: { emailDelivery: { findFirst: jest.Mock } };
     inventory: { getPurchaseOrder: jest.Mock; sendPurchaseOrder: jest.Mock };
     emailService: { isEmailConfigured: jest.Mock; send: jest.Mock };
     pdf: { loadTenant: jest.Mock; render: jest.Mock };
@@ -82,7 +104,7 @@ describe("sendPurchaseOrderEmail (W-1477 S3a)", () => {
   it("emails the supplier once with the PDF attached and one delivery row, then flips to SENT", async () => {
     const { deps, calls } = setup();
     const res = await sendPurchaseOrderEmail(deps, "po-1");
-    expect(calls).toEqual(["read", "render", "send", "flip"]);
+    expect(calls).toEqual(["read", "prior", "render", "send", "flip"]);
     const sent = deps.emailService.send.mock.calls[0][0];
     expect(sent).toEqual(
       expect.objectContaining({
@@ -188,5 +210,58 @@ describe("buildPurchaseOrderEmail (W-1477 S3a)", () => {
     expect(mail.text).toBe(
       "Please find purchase order PO-2026-0007 attached. Reply to this email with any questions.",
     );
+  });
+});
+
+describe("sendPurchaseOrderEmail: a delivered email is never sent twice (W-1477 S3b, R-610)", () => {
+  const lockExhausted = () =>
+    new ServiceUnavailableException({
+      code: API_ERROR_CODES.LOCK_UNAVAILABLE,
+      message: "Another stock change was in progress. Nothing was saved; please retry.",
+    });
+
+  it("a delivered email whose flip runs out of lock retries says it was sent and the status did not move", async () => {
+    const { deps } = setup();
+    deps.inventory.sendPurchaseOrder.mockRejectedValue(lockExhausted());
+    const e = await refusal(sendPurchaseOrderEmail(deps, "po-1"));
+    expect(deps.emailService.send).toHaveBeenCalledTimes(1);
+    expect(e).toBeInstanceOf(ServiceUnavailableException);
+    const body = e.getResponse();
+    expect(body.code).toBe(API_ERROR_CODES.PO_SENT_STATUS_PENDING);
+    expect(body.message).toBe(
+      "Sent PO-2026-0007 to orders@acme.test, but its status didn't update. Refresh to see it. Sending again won't email the supplier twice.",
+    );
+    expect(body.message).not.toMatch(/Nothing was saved/);
+  });
+
+  it("a retry after a delivered email only flips: no render, no second email, and it names the address it went to", async () => {
+    const { deps, calls } = setup({ priorSentTo: "buyer@acme.test" });
+    const res: any = await sendPurchaseOrderEmail(deps, "po-1", "someone-else@acme.test");
+    expect(calls).toEqual(["read", "prior", "flip"]);
+    expect(deps.emailService.send).not.toHaveBeenCalled();
+    expect(deps.pdf.render).not.toHaveBeenCalled();
+    expect(res.status).toBe("SENT");
+    expect(res.sentTo).toBe("buyer@acme.test");
+    expect(deps.prisma.emailDelivery.findFirst).toHaveBeenCalledWith({
+      where: {
+        tenantId: "tenant-acme",
+        kind: "PURCHASE_ORDER_SENT",
+        entityType: "PurchaseOrder",
+        entityId: "po-1",
+        status: "SENT",
+      },
+      orderBy: { createdAt: "desc" },
+      select: { toAddress: true },
+    });
+  });
+
+  it("any other flip error is passed on as it is", async () => {
+    const { deps } = setup();
+    deps.inventory.sendPurchaseOrder.mockRejectedValue(
+      new BadRequestException("Only DRAFT purchase orders can be sent"),
+    );
+    const e = await refusal(sendPurchaseOrderEmail(deps, "po-1"));
+    expect(e).toBeInstanceOf(BadRequestException);
+    expect(e.message).toBe("Only DRAFT purchase orders can be sent");
   });
 });
