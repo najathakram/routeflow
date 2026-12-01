@@ -300,6 +300,8 @@ ok(
     "scripts/lib/scrubbed-git-env.d.cts",
     "scripts/heavy-slot.mjs",
     "scripts/lib/heavy-slot.mjs",
+    // the Bookkeeping trailer rule stop.mjs Gates 2/3 and pr-form both read (#4727)
+    "scripts/lib/bookkeeping-trailer.mjs",
   ]),
 );
 ok(

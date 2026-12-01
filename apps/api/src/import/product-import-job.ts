@@ -43,6 +43,8 @@ export function productImportJobReasonCode(reason: string | undefined): string {
 export interface ProductImportJobData {
   tenantId: string;
   userId: string;
+  /** W-1504 R9: the platform admin who started the apply under impersonation; the job's audit rows name it. */
+  impersonatedBy?: string | null;
   fileName?: string;
   /** The uploaded CSV (<= 10 MB), base64. The job re-plans live from it, exactly like a synchronous apply. */
   fileBase64: string;
