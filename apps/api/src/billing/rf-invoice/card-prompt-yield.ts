@@ -1,5 +1,6 @@
 import { inPaymentNoticeAudience, paymentNoticesOn } from "../payment-notice-audience";
 import type { PaymentDueService } from "../payment-due.service";
+import type { PrismaService } from "../../prisma/prisma.service";
 
 /**
  * AUTOPAY-1 PR-I (ruling 1, SA amend 2): a business RouteFlow is prompting for a card (in the notice audience AND
@@ -7,7 +8,7 @@ import type { PaymentDueService } from "../payment-due.service";
  * read once per run; the returned check reads `noticeFacts` and throws when it throws (a read error sends nothing).
  */
 export async function cardPromptYield(
-  prisma: unknown,
+  prisma: Pick<PrismaService, "$queryRaw">,
   paymentDue: Pick<PaymentDueService, "noticeFacts">,
 ): Promise<(tenantId: string, now: Date) => Promise<boolean>> {
   const switchOn = await paymentNoticesOn(prisma);
