@@ -20,6 +20,8 @@
 --                              "Tenant" ON DELETE SET NULL cascade, which runs one trigger level down, may clear it. The FK key shares "tenantId", so a Prisma relation write on "staffRole" (connect,
 --                              disconnect) sets both columns at once, which the composite FK alone cannot tell from a legal row. The
 --                              link is written only as the scalar "staffRoleId" (pinned by staff-role-link-writes.pin.spec.ts).
+--                              T3c (the first writer) creates a user, then links it with the scalar UPDATE, in ONE transaction.
+--                              No writer creates a linked user today (seeds, scripts, e2e fixtures and factories checked 12-01).
 --   "SurfaceKind", "SurfaceScope"  new enums. "SurfaceLayout" new table, unique ("tenantId","surface","scope","scopeId"), FK to "Tenant"
 --                              ON DELETE CASCADE, "scopeId" plain text (no FK), CHECK "SurfaceLayout_tenant_scope_chk" (a TENANT row's
 --                              scopeId is its tenantId), "doc" JSONB.
