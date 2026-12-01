@@ -203,7 +203,7 @@ dirty="$(git status --porcelain 2>/dev/null | head -1)"
 fast_stamp=""
 if [ "$verify_mode" = "fast" ]; then fast_stamp="fast: not proof (related tests only; run FULL_VERIFY=1 or CI before a merge-ready claim)"; fi
 # B1: a static pass is not proof either (pinned to STATIC_NOT_PROOF_LINE by the self-test).
-if [ "$verify_mode" = "static" ]; then fast_stamp="static: not proof (type checks + lint only; Jest runs in CI, which must be green before a merge)"; fi
+if [ "$verify_mode" = "static" ]; then fast_stamp="static: not proof (type checks, lint, *.pin.spec and the named walkers only; every other Jest suite, other repo-scan tripwires included, runs in CI, which must be green before a merge)"; fi
 
 # W-1045: a marker counts only with the evidence file the gate writes beside it; markers from before the gate (some
 # false) carry none, so they are re-verified once instead of trusted.
