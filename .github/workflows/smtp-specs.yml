@@ -29,6 +29,9 @@ on:
       - "apps/api/src/common/testing/smtp-spec.ts"
       - "apps/api/jest.smtp.config.js"
       - "apps/api/package.json"
+      # A dependency-only bump (the lockfile alone) can change what these specs prove; pinned by
+      # scripts/ci-lanes.self-test.mjs ND3i (lockfilePathProblems).
+      - "package-lock.json"
       - "scripts/lib/mailpit-tls.mjs"
       - ".github/workflows/smtp-specs.yml"
   workflow_dispatch:

@@ -1831,13 +1831,17 @@ export class InventoryService {
   }
 
   async sendPurchaseOrder(id: string) {
-    const po = await this.prisma.forTenant().purchaseOrder.findUnique({ where: { id } });
-    if (!po) throw new NotFoundException("PO not found");
-    if (po.status !== "DRAFT")
-      throw new BadRequestException("Only DRAFT purchase orders can be sent");
-    return this.prisma
-      .forTenant()
-      .purchaseOrder.update({ where: { id }, data: { status: "SENT" } });
+    // W-1477 S3a: the status is read under the PO row lock (FIX 7209030264, slice 3), so a send racing a receive,
+    // an edit or another send decides on the row as it is now. The supplier email calls this only after a delivered
+    // send, so the lock is never held across the email.
+    return this.stockTx(async (tx) => {
+      await this.lockPurchaseOrder(tx, id);
+      const po = await tx.purchaseOrder.findUnique({ where: { id }, select: { status: true } });
+      if (!po) throw new NotFoundException("PO not found");
+      if (po.status !== PurchaseOrderStatus.DRAFT)
+        throw new BadRequestException("Only DRAFT purchase orders can be sent");
+      return tx.purchaseOrder.update({ where: { id }, data: { status: PurchaseOrderStatus.SENT } });
+    });
   }
 
   async receivePurchaseOrder(id: string, dto: any, userId: string) {

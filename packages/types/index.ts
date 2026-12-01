@@ -214,6 +214,7 @@ export * from "./api/credit-words"; // SA-1211 A1.4: the one word for credit
 export * from "./api/receipt";
 export * from "./api/counter-quick-keys";
 export * from "./api/nav-layout";
+export * from "./api/list-screens"; // SA-1300: list kit registry and stored column choice
 export * from "./api/import";
 export * from "./api/analytics-insights";
 export * from "./api/fulfilment-methods";
@@ -307,3 +308,6 @@ export * from "./api/stock-position";
 export * from "./stop-completion-key";
 export * from "./api/discount-tax-base";
 export * from "./api/product-name";
+
+// SA-1551 (row 38): the one receivables reader shared contract (kinds, aging buckets, row and summary DTOs).
+export * from "./api/receivables";

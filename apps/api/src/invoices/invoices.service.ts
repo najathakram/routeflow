@@ -36,6 +36,10 @@ import { statusFromPayments } from "./invoice-status";
 import { readInvoiceLayout } from "./invoice-layout";
 import * as acct from "../customers/invoice-account-balance"; // SA-1197: the invoice account block
 import { voidPaymentInTx } from "./payment-void-tx";
+import {
+  creditAdvanceBalanceInTx,
+  reverseAdvanceBalanceInTx,
+} from "../customers/advance-balance-write";
 import { TENANT_ZONE_SELECT, configuredZone, tenantTimeZone } from "../common/tenant-time-zone";
 import { givenPaidInstant, settledInstantOf } from "../common/paid-instant";
 import { resolveEditedPaymentDates } from "./payment-edit-dates";
@@ -1409,10 +1413,7 @@ export class InvoicesService {
       // balance and reference just read: the UPDATE takes the row lock and, at READ COMMITTED,
       // re-checks its WHERE on the row an in-flight writer committed, so a changed advance matches
       // nothing and the reversal is refused instead of zeroing money that was just applied.
-      const { count } = await tx.advancePayment.updateMany({
-        where: { id: a.id, balance: a.balance, reference: a.reference },
-        data: { balance: 0, reference: `${a.reference}:REVERSED` },
-      });
+      const count = await reverseAdvanceBalanceInTx(tx, a);
       if (count !== 1) throw applied(a.id);
       // The note is appended to the row as it is NOW, never rebuilt from the unlocked read above: this tx
       // holds the row lock since the write, so a note committed meanwhile is kept.
@@ -3626,11 +3627,8 @@ export class InvoicesService {
     });
     let advances = 0;
     for (const p of advancePays) {
-      const amt = roundMoney(Number(p.amount));
-      await tx.advancePayment.update({
-        where: { id: p.advancePaymentId },
-        data: { balance: { increment: amt } },
-      });
+      // W-1556: the one conditional write; a reversed advance takes nothing back (coded 409, tx rolls back).
+      const amt = await creditAdvanceBalanceInTx(tx, p.advancePaymentId, Number(p.amount));
       await tx.invoicePayment.delete({ where: { id: p.id } });
       advances = roundMoney(advances + amt);
     }
@@ -4670,10 +4668,12 @@ export class InvoicesService {
         (payment as any).advancePaymentId &&
         payment.status !== "VOID"
       ) {
-        await tx.advancePayment.update({
-          where: { id: (payment as any).advancePaymentId },
-          data: { balance: { increment: roundMoney(Number(payment.amount)) } },
-        });
+        // W-1556: the one conditional write; a reversed advance takes nothing back (coded 409, tx rolls back).
+        await creditAdvanceBalanceInTx(
+          tx,
+          (payment as any).advancePaymentId,
+          Number(payment.amount),
+        );
       }
 
       await tx.invoicePayment.delete({ where: { id: paymentId } });

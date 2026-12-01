@@ -3,6 +3,7 @@
 //
 // AI limits PR-2 (owner 2026-11-05: keys are never stored unencrypted). Secret config rows written before encryption
 // are plaintext (the read path passes them through); this rewrites each through the compiled EncryptionService.
+// W-1181: the same for the legacy per-business SMTP password column, TenantConfig.smtpPassword (one writer, same gates).
 //
 //   node apps/api/scripts/encrypt-legacy-secrets.mjs            # DRY RUN (default): counts per key, no value read
 //   node apps/api/scripts/encrypt-legacy-secrets.mjs --apply    # a local database holding test tenants only

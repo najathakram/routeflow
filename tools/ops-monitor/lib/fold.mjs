@@ -83,6 +83,7 @@ function newItem(id, fields, ts) {
     steps: fields.steps ?? null,
     screen: fields.screen ?? null,
     evidence: fields.evidence ?? null,
+    rejectReason: fields.rejectReason ?? null,
     reportedBy: null, // the actor of the item.new (a member id, a lane, or machine:folder)
     answeredAt: null,
     children: [],
