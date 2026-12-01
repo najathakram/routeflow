@@ -5,22 +5,22 @@
 --   "CustomerRefund"             new table, one row per payout of money to a customer (never a negative InvoicePayment).
 --                                FKs to "Tenant", "Customer", "Return" (unique), "AdvancePayment", "CreditNote", "Invoice" and
 --                                "Order", all ON DELETE RESTRICT. User ids and "againstDayCloseId" are plain ids (no FK).
---                                Six CHECKs: amount > 0 and not NaN; threshold not NaN; exactly the source id that matches
---                                "sourceKind"; tender never CREDIT_NOTE or ADVANCE; tender unknown only on a RETURN refund;
---                                PAID carries "refundedAt". Unique (tenantId, idempotencyKey), (tenantId, refundNumber),
---                                returnId; seven indexes.
+--                                Seven CHECKs: amount > 0; amount not NaN (its own CHECK, the SA-816 form); threshold not
+--                                NaN; exactly the source id that matches "sourceKind"; tender never CREDIT_NOTE or ADVANCE;
+--                                tender unknown only on a RETURN refund; PAID carries "refundedAt". Unique (tenantId, idempotencyKey), (tenantId, refundNumber),
+--                                returnId; nine indexes (every FK column has one, for the RESTRICT checks).
 -- No existing table or type is altered: "OperatorPermissionGroup" and "PaymentIdempotencyKey" are not touched. The approval
 -- threshold is a policy-registry money value (PR3a), not a column.
 --
 -- Additive only: a new empty table and two new types. Nothing dropped, rewritten or back-filled.
--- LOCK PROFILE: ONE transaction. Types, table, its six CHECKs, indexes and FKs. The table is new and empty, so the CHECKs and
+-- LOCK PROFILE: ONE transaction. Types, table, its seven CHECKs, indexes and FKs. The table is new and empty, so the CHECKs and
 --   indexes check and build on no rows (no NOT VALID / VALIDATE pass is needed); each FK takes SHARE ROW EXCLUSIVE on its
 --   referenced table ("Tenant", "Customer", "Return", "AdvancePayment", "CreditNote", "Invoice", "Order"), held to COMMIT:
 --   writes to those tables wait for the few milliseconds the folder runs; reads are never blocked.
 --   `SET LOCAL lock_timeout = '5s'` bounds every wait. A timeout rolls the whole folder back (recorded FAILED; recover with
 --   `prisma migrate resolve --rolled-back 20261202000700_customer_refund` from apps/api, then re-run; NEVER `--applied`).
--- DEPLOY ORDER (L-184): Sitting 3. Fresh backup, `prod-migrate.mjs`, `schema-drift.mjs` exit 0, THEN merge. No existing table
--- gains a column, so the code running before the merge is unaffected; the merge still waits for the folder.
+-- DEPLOY ORDER (L-184): Sitting 3. Fresh backup, `prod-migrate.mjs`, THEN merge, then `schema-drift.mjs` exit 0 after the
+-- deploy. No existing table gains a column, so the code running before the merge is unaffected; the merge still waits for the folder.
 -- Rollback (nothing references the objects yet):
 --   DROP TABLE "CustomerRefund"; DROP TYPE "CustomerRefundStatus"; DROP TYPE "CustomerRefundSourceKind";
 
@@ -75,7 +75,9 @@ CREATE TABLE "CustomerRefund" (
 -- AddCheck (the table is new and empty: nothing to validate)
 ALTER TABLE "CustomerRefund"
   ADD CONSTRAINT "CustomerRefund_amount_positive_chk"
-    CHECK ("amount" > 0 AND "amount" <> 'NaN'::numeric),
+    CHECK ("amount" > 0),
+  ADD CONSTRAINT "CustomerRefund_amount_not_nan"
+    CHECK ("amount" <> 'NaN'::numeric),
   ADD CONSTRAINT "CustomerRefund_threshold_not_nan_chk"
     CHECK ("thresholdAtRequest" <> 'NaN'::numeric),
   ADD CONSTRAINT "CustomerRefund_source_matches_kind_chk"
@@ -114,6 +116,12 @@ CREATE INDEX "CustomerRefund_creditNoteId_idx" ON "CustomerRefund"("creditNoteId
 
 -- CreateIndex
 CREATE INDEX "CustomerRefund_againstDayCloseId_idx" ON "CustomerRefund"("againstDayCloseId");
+
+-- CreateIndex
+CREATE INDEX "CustomerRefund_invoiceId_idx" ON "CustomerRefund"("invoiceId");
+
+-- CreateIndex
+CREATE INDEX "CustomerRefund_orderId_idx" ON "CustomerRefund"("orderId");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "CustomerRefund_tenantId_idempotencyKey_key" ON "CustomerRefund"("tenantId", "idempotencyKey");

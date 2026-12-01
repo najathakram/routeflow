@@ -24,6 +24,8 @@ describeDb(
     let userId = "";
     let customerId = "";
     let advanceId = "";
+    let orderId = "";
+    let returnId = "";
 
     beforeAll(async () => {
       requireLocalDatabaseUrl();
@@ -46,12 +48,36 @@ describeDb(
           data: { customerId, amount: 100, balance: 100, method: "CASH", tenantId },
         })
       ).id;
+      orderId = (
+        await prisma.order.create({
+          data: {
+            tenantId,
+            customerId,
+            orderNumber: `ORD-CRF-${RUN}`,
+            total: 0,
+            status: "DELIVERED",
+          },
+        })
+      ).id;
+      returnId = (
+        await prisma.return.create({
+          data: {
+            tenantId,
+            customerId,
+            orderId,
+            returnNumber: `RET-CRF-${RUN}`,
+            reason: "DAMAGED",
+          },
+        })
+      ).id;
     });
 
     afterAll(async () => {
       const swallow = () => undefined;
       await prisma.customerRefund.deleteMany({ where: { tenantId } }).catch(swallow);
       await prisma.advancePayment.deleteMany({ where: { tenantId } }).catch(swallow);
+      await prisma.return.deleteMany({ where: { tenantId } }).catch(swallow);
+      await prisma.order.deleteMany({ where: { tenantId } }).catch(swallow);
       await prisma.customer.deleteMany({ where: { tenantId } }).catch(swallow);
       await prisma.user.deleteMany({ where: { tenantId } }).catch(swallow);
       await prisma.tenant.delete({ where: { id: tenantId } }).catch(swallow);
@@ -99,10 +125,13 @@ describeDb(
       ).rejects.toThrow(new RegExp(constraint));
     }
 
-    it("rejects a zero, a negative and a NaN amount", async () => {
+    it("rejects a zero and a negative amount", async () => {
       await rejects({ amount: new Prisma.Decimal("0") }, "CustomerRefund_amount_positive_chk");
       await rejects({ amount: new Prisma.Decimal("-1.00") }, "CustomerRefund_amount_positive_chk");
-      await setNaN("amount", "CustomerRefund_amount_positive_chk");
+    });
+
+    it("refuses a NaN amount by its own CHECK, CustomerRefund_amount_not_nan (R-628)", async () => {
+      await setNaN("amount", "CustomerRefund_amount_not_nan");
     });
 
     it("rejects a NaN threshold", async () => {
@@ -112,6 +141,25 @@ describeDb(
     it("rejects a source id that does not match sourceKind", async () => {
       await rejects({ advancePaymentId: null }, "CustomerRefund_source_matches_kind_chk");
       await rejects({ sourceKind: "CREDIT_NOTE" }, "CustomerRefund_source_matches_kind_chk");
+    });
+
+    /** A RETURN refund: its return id only; `over` replaces any field. */
+    const returnRow = (over: Record<string, unknown> = {}) =>
+      row({ sourceKind: "RETURN", advancePaymentId: null, returnId, ...over });
+
+    it("rejects the RETURN branch of the source rule: no return id, or a second source id beside it", async () => {
+      await rejects(returnRow({ returnId: null }), "CustomerRefund_source_matches_kind_chk");
+      await rejects(
+        returnRow({ advancePaymentId: advanceId }),
+        "CustomerRefund_source_matches_kind_chk",
+      );
+    });
+
+    it("accepts a RETURN refund whose tender is not known yet (null tender)", async () => {
+      const r = await prisma.customerRefund.create({
+        data: returnRow({ tender: null, idempotencyKey: `ret-${RUN}` }) as any,
+      });
+      expect([r.sourceKind, r.returnId, r.tender]).toEqual(["RETURN", returnId, null]);
     });
 
     it("rejects a CREDIT_NOTE or ADVANCE tender, and an unknown tender outside a RETURN refund", async () => {

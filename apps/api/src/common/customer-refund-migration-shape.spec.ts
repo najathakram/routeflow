@@ -4,7 +4,7 @@ import { CustomerRefundSourceKind, CustomerRefundStatus } from "@prisma/client";
 
 /**
  * SA-1552 PR0 (one refund model), DB Sitting 3: two new enums and the new "CustomerRefund" table in one additive folder.
- * One transaction creates the types, the table, its six CHECKs (plain: the table is new and empty), the indexes and the FKs.
+ * One transaction creates the types, the table, its seven CHECKs (plain: the table is new and empty), the indexes and the FKs.
  * No existing table or type is altered. Pins the SQL text.
  */
 const FOLDER = "20261202000700_customer_refund";
@@ -19,6 +19,7 @@ const tx1 = executable;
 
 const CHECKS = [
   "CustomerRefund_amount_positive_chk",
+  "CustomerRefund_amount_not_nan",
   "CustomerRefund_threshold_not_nan_chk",
   "CustomerRefund_source_matches_kind_chk",
   "CustomerRefund_tender_not_credit_chk",
@@ -63,7 +64,7 @@ describe("SA-1552 PR0 CustomerRefund migration folder", () => {
     ]);
   });
 
-  it("adds each of the six CHECKs, enforced from the first row (never NOT VALID)", () => {
+  it("adds each of the seven CHECKs, enforced from the first row (never NOT VALID)", () => {
     for (const name of CHECKS) {
       expect(squash(tx1)).toMatch(new RegExp(`ADD CONSTRAINT "${name}" CHECK \\(.*?\\)[,;]`));
     }
@@ -73,7 +74,13 @@ describe("SA-1552 PR0 CustomerRefund migration folder", () => {
 
   it("the CHECKs say what the ruling says", () => {
     const flat = squash(tx1);
-    expect(flat).toContain(`CHECK ("amount" > 0 AND "amount" <> 'NaN'::numeric)`);
+    // R-628: NaN is refused by its own named CHECK (the SA-816 form), never folded into "> 0"
+    expect(flat).toContain(
+      `ADD CONSTRAINT "CustomerRefund_amount_positive_chk" CHECK ("amount" > 0),`,
+    );
+    expect(flat).toContain(
+      `ADD CONSTRAINT "CustomerRefund_amount_not_nan" CHECK ("amount" <> 'NaN'::numeric),`,
+    );
     expect(flat).toContain(
       `CHECK ("tender" IS NULL OR "tender" NOT IN ('CREDIT_NOTE', 'ADVANCE'))`,
     );
@@ -103,6 +110,8 @@ describe("SA-1552 PR0 CustomerRefund migration folder", () => {
       `INDEX "CustomerRefund_advancePaymentId_idx" ON "CustomerRefund"("advancePaymentId")`,
       `INDEX "CustomerRefund_creditNoteId_idx" ON "CustomerRefund"("creditNoteId")`,
       `INDEX "CustomerRefund_againstDayCloseId_idx" ON "CustomerRefund"("againstDayCloseId")`,
+      `INDEX "CustomerRefund_invoiceId_idx" ON "CustomerRefund"("invoiceId")`,
+      `INDEX "CustomerRefund_orderId_idx" ON "CustomerRefund"("orderId")`,
     ]) {
       expect(flat).toContain(idx);
     }
@@ -118,6 +127,11 @@ describe("SA-1552 PR0 CustomerRefund migration folder", () => {
       "invoiceId>Invoice:RESTRICT",
       "orderId>Order:RESTRICT",
     ]);
+    // R-628: every FK column leads an index, so a RESTRICT check on a parent delete never scans this table
+    const leading = new Set(
+      [...flat.matchAll(/INDEX "\w+" ON "CustomerRefund"\("(\w+)"/g)].map((m) => m[1]),
+    );
+    expect(fks.map((fk) => fk.split(">")[0]).filter((col) => !leading.has(col))).toEqual([]);
   });
 
   it("is additive: no existing table or type is altered, nothing dropped or back-filled", () => {

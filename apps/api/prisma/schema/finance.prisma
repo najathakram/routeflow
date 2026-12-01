@@ -300,7 +300,7 @@ model Invoice {
   estimate           Estimate?              @relation("EstimateInvoice")
   // SA-1050 PR-0: the bad-debt ledger rows of this invoice (Restrict: an invoice with history is never deleted).
   writeOffEvents     InvoiceWriteOffEvent[]
-  // SA-1552 PR0: refunds paid out of this row's money (CustomerRefund).
+  // SA-1552 PR0: refunds for this invoice's sale (CustomerRefund.invoiceId: history, not the money paid back).
   customerRefunds CustomerRefund[]
 
   @@unique([tenantId, invoiceNumber])
@@ -1242,6 +1242,8 @@ model CustomerRefund {
   @@index([advancePaymentId])
   @@index([creditNoteId])
   @@index([againstDayCloseId])
+  @@index([invoiceId])
+  @@index([orderId])
 }
 
 // SA-824 (row 661 step 1): the replay store of the customer money-in writers. One row per
