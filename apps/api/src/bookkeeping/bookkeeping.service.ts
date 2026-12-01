@@ -4,6 +4,11 @@ import { assertRefsInTenant } from "../common/assert-refs-in-tenant";
 import { aiKeyRefusedException, aiNotAvailableException } from "../common/ai-key-failure";
 import { flagUnconfirmedOverReserved } from "../invoices/confirmed-basis";
 import { lockBillRows } from "../vendor-bills/bill-locks";
+import {
+  auditBillEvent,
+  staffActor,
+  type SupplierAuditActor,
+} from "../vendor-bills/supplier-audit";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { PrismaService } from "../prisma/prisma.service";
 import {
@@ -689,7 +694,10 @@ export class BookkeepingService implements OnModuleInit {
    * unlinked expense has no bill ledger to pay against, so it just flips
    * status — unchanged from what `batchUpdateExpenseStatus` already does.
    */
-  async bulkMarkPaid(dto: BulkMarkPaidDto): Promise<{
+  async bulkMarkPaid(
+    dto: BulkMarkPaidDto,
+    performedById?: string,
+  ): Promise<{
     paid: number;
     totalAmount: number;
     skipped: { id: string; billNumber: string; reason: string }[];
@@ -724,7 +732,7 @@ export class BookkeepingService implements OnModuleInit {
       try {
         const bill = billsById.get(id);
         if (bill) {
-          const result = await this.payBillFully(bill.id, dto, paidAt);
+          const result = await this.payBillFully(bill.id, dto, paidAt, staffActor(performedById));
           if (result.ok) {
             paid++;
             totalAmount = roundMoney(totalAmount + result.amount);
@@ -749,7 +757,12 @@ export class BookkeepingService implements OnModuleInit {
             skipped.push({ id, billNumber: "", reason: "Linked bill not found" });
             continue;
           }
-          const result = await this.payBillFully(linkedBill.id, dto, paidAt);
+          const result = await this.payBillFully(
+            linkedBill.id,
+            dto,
+            paidAt,
+            staffActor(performedById),
+          );
           if (!result.ok) {
             skipped.push({ id, billNumber: linkedBill.billNumber, reason: result.reason });
             continue;
@@ -793,6 +806,7 @@ export class BookkeepingService implements OnModuleInit {
     billId: string,
     dto: BulkMarkPaidDto,
     paidAt: Date,
+    actor: SupplierAuditActor,
   ): Promise<{ ok: true; amount: number } | { ok: false; reason: string }> {
     return this.prisma.tenantTransaction(async (tx) => {
       // B285: lock the bill before reading its payments (a concurrent payment/void otherwise
@@ -811,7 +825,7 @@ export class BookkeepingService implements OnModuleInit {
       const remaining = roundMoney(Number(bill.totalOwed) - alreadyPaid);
       if (remaining <= 0.001) return { ok: false as const, reason: "No outstanding balance" };
 
-      await tx.billPayment.create({
+      const payment = await tx.billPayment.create({
         data: {
           vendorBillId: bill.id,
           amount: remaining,
@@ -822,9 +836,19 @@ export class BookkeepingService implements OnModuleInit {
       });
       const newPaid = roundMoney(alreadyPaid + remaining);
       const newStatus = newPaid >= Number(bill.totalOwed) - 0.001 ? "PAID" : "PARTIAL";
-      await tx.vendorBill.update({
+      const updated = await tx.vendorBill.update({
         where: { id: bill.id },
         data: { totalPaid: newPaid, status: newStatus as any },
+      });
+      // W-1504 R8: `bill` was read under the row lock above.
+      await auditBillEvent(tx, {
+        tenantId: this.prisma.getTenantId(),
+        action: "supplier-bill.payment-recorded",
+        bill,
+        actor,
+        before: bill,
+        after: updated,
+        refs: [{ type: "BillPayment", id: payment.id }],
       });
 
       return { ok: true as const, amount: remaining };

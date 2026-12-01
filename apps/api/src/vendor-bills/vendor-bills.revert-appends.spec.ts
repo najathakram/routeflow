@@ -90,6 +90,15 @@ interface Harness {
   inventory: { recomputeProductInTx: jest.Mock };
 }
 
+/**
+ * W-1504 PR-4: every void now writes its own `supplier-bill.voided` row, and the degraded row keeps its action with its
+ * old keys under the v1 envelope's `extra`. These tests read the degraded row only.
+ */
+const noReceiptRows = (h: Harness): any[] =>
+  (h.prisma as any).auditLog.create.mock.calls
+    .map((c: any) => c[0].data)
+    .filter((d: any) => d.action === "vendor-bill.void-without-receipt");
+
 async function harness(): Promise<Harness> {
   const prisma = createMockPrisma();
   stock = wireStockHelper(prisma, { ample: true });
@@ -1040,15 +1049,18 @@ describe("B846 sibling — voidBill appends a PURCHASE reversal (the tobacco fil
       expect(out.gapsDetected).toEqual([
         { productId: "prod-1", name: "Widget", stockDrift: 10, noReceiptQty: 10 },
       ]);
-      expect(h.prisma.auditLog.create).toHaveBeenCalledTimes(1);
-      expect(h.prisma.auditLog.create.mock.calls[0][0].data).toMatchObject({
+      expect(noReceiptRows(h)).toHaveLength(1);
+      expect(noReceiptRows(h)[0]).toMatchObject({
         action: "vendor-bill.void-without-receipt",
         entityType: "VendorBill",
         entityId: "bill-1",
         userId: "user-2",
         meta: {
-          billNumber: "B-1",
-          products: [{ productId: "prod-1", found: [], noReceiptQty: "10" }],
+          v: 1,
+          extra: {
+            billNumber: "B-1",
+            products: [{ productId: "prod-1", found: [], noReceiptQty: "10" }],
+          },
         },
       });
     });
@@ -1113,9 +1125,9 @@ describe("B846 sibling — voidBill appends a PURCHASE reversal (the tobacco fil
 
       expect(h.rows.find((r) => r.id === "mv-moved")?.productId).toBe("prod-2");
       expect(D(h.rows.at(-1)?.quantity).eq(-10)).toBe(true);
-      expect(
-        h.prisma.auditLog.create.mock.calls[0][0].data.meta.receiptRowsOnOtherProducts,
-      ).toEqual([{ id: "mv-moved", productId: "prod-2", quantity: "10" }]);
+      expect(noReceiptRows(h)[0].meta.extra.receiptRowsOnOtherProducts).toEqual([
+        { id: "mv-moved", productId: "prod-2", quantity: "10" },
+      ]);
     });
 
     it("V7 (SA-808c): an excess is refused for void and revert alike with the repair copy, and each refusal writes one ledger-excess audit row", async () => {
@@ -1198,7 +1210,7 @@ describe("B846 sibling — voidBill appends a PURCHASE reversal (the tobacco fil
         expect(h.rows.filter((r) => Number(r.quantity) < 0)).toHaveLength(2);
         expect(h.sum({ productId: "prod-1" }).toNumber()).toBe(0);
         expect(h.product.currentStock.toNumber()).toBe(0);
-        expect(h.prisma.auditLog.create).not.toHaveBeenCalled();
+        expect(noReceiptRows(h)).toHaveLength(0);
       }
     });
 
@@ -1225,8 +1237,8 @@ describe("B846 sibling — voidBill appends a PURCHASE reversal (the tobacco fil
       expect(out.gapsDetected).toEqual([
         { productId: "prod-1", name: "Widget", stockDrift: 0, lotsLeft: 20 },
       ]);
-      expect(h.prisma.auditLog.create).toHaveBeenCalledTimes(1);
-      expect(h.prisma.auditLog.create.mock.calls[0][0].data.meta).toMatchObject({
+      expect(noReceiptRows(h)).toHaveLength(1);
+      expect(noReceiptRows(h)[0].meta.extra).toMatchObject({
         billNumber: "B-1",
         products: [{ productId: "prod-1", found: ["mv-1"], noReceiptQty: "0" }],
         lotsLeft: [
@@ -1340,7 +1352,7 @@ describe("B846 sibling — voidBill appends a PURCHASE reversal (the tobacco fil
       expect(h.prisma.stockLot.delete).not.toHaveBeenCalled();
       expect(h.prisma.stockLot.update).not.toHaveBeenCalled();
       // ... but no longer silently, and never in the zero-by-id repair list
-      const meta = h.prisma.auditLog.create.mock.calls[0][0].data.meta;
+      const meta = noReceiptRows(h)[0].meta.extra;
       expect(meta.lotsLeft).toEqual([]);
       expect(meta.lotsUnmatched).toEqual([
         {
