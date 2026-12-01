@@ -32,7 +32,7 @@ import {
 } from "./self-checkout-plan-pick";
 import { EmailService } from "../email/email.service";
 import { routeflowNotice } from "../email/routeflow-mail";
-import { escapeHtml, safeLinkHref } from "../common/html-escape";
+import { escapeHtml } from "../common/html-escape";
 import {
   PAYMENT_FAILED_EMAIL_DEDUPE_STATUSES,
   PAYMENT_FAILED_EMAIL_ENTITY_TYPE,
@@ -110,7 +110,10 @@ import { armNeedsReconcile, clearNeedsReconcile } from "./needs-reconcile";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { isStripeResourceMissing } from "./addon.service";
 import { billableAddonWhere } from "./addon-row";
-import { SUSPENDED_REASON_SUBSCRIPTION_CANCELED } from "./billing-notification.templates";
+import {
+  billingSettingsUrl,
+  SUSPENDED_REASON_SUBSCRIPTION_CANCELED,
+} from "./billing-notification.templates";
 import { writeAdminNotice } from "./manual-invoice-notice";
 import { TENANT_PRICE_LOCK_SELF_SERVE_WAIT_MS, underTenantPriceLock } from "./price-lock";
 import { ADMIN_AUDIT_ENTITY, AdminAuditAction } from "../platform-admin/audit-actions.constant";
@@ -156,9 +159,6 @@ import {
   stripeSubscriptionPeriod,
 } from "./stripe-period";
 
-/** #2476: the payment-failed email's portal call runs inside the webhook's claim lease - cap it so a
- *  slow Stripe can never hold the claim for minutes; on timeout the email falls back to plain text. */
-const PAYMENT_FAILED_PORTAL_REQUEST = { timeoutMs: 10_000, maxNetworkRetries: 0 };
 /**
  * Clock skew allowed between a manual-activation marker (our database clock) and `session.created` (Stripe's):
  * a marker within this many seconds BEFORE the session counts as AFTER it, i.e. stale. Deliberately lopsided:
@@ -3711,7 +3711,8 @@ export class BillingService {
   }
 
   /**
-   * The admin warning for a failed payment (#2440): portal link best-effort, plain-text fallback. Row 346: sent at
+   * The admin warning for a failed payment (#2440). B881 (AUTOPAY-1 PR-D): it links to RouteFlow's own Settings >
+   * Billing, never a Stripe portal session, and goes to every account admin (`accountAdminsOf`). Row 346: sent at
    * most once per invoice per PAYMENT_FAILED_EMAIL_DEDUPE_DAYS (Stripe re-fires payment_failed on every retry); the
    * delivery row it records is the dedupe marker. An event with no invoice id cannot be keyed, so it sends.
    */
@@ -3728,55 +3729,31 @@ export class BillingService {
       );
       return;
     }
-    const adminUser = await this.prisma.user.findFirst({
-      where: { tenantId: sub.tenantId, role: "TENANT_ADMIN", deletedAt: null },
-      select: { email: true, username: true },
-    });
-    if (!adminUser?.email) return;
-    // Best-effort billing-portal link; any portal error (or a non-http(s) URL, which
-    // safeLinkHref refuses) falls back to today's plain text.
-    const href = safeLinkHref(await this.portalUrlOrEmpty(sub.tenantId), "onPaymentFailed");
     const tenantName = sub.tenant.name ?? sub.tenant.slug;
-    const mail = routeflowNotice({
-      subject: `Payment failed — ${tenantName}`,
-      heading: "Payment failed",
-      lines: [
-        `Hello ${adminUser.username},`,
-        ["We were unable to process your subscription payment for ", { b: tenantName }, "."],
-        "Please update your payment method to avoid service interruption.",
-        ...(href
-          ? []
-          : [
-              "You can update your payment details by contacting support or visiting your billing portal.",
-            ]),
-      ],
-      cta: href ? { label: "Update payment method", url: href } : undefined,
-      why: `You are getting this because you manage this ${BRAND.name} account’s billing.`,
-    });
-    await this.email.send({
-      tenantId: sub.tenantId,
-      to: adminUser.email,
-      ...mail,
-      delivery: {
+    for (const admin of await accountAdminsOf(this.prisma, sub.tenantId)) {
+      const mail = routeflowNotice({
+        subject: `Payment failed — ${tenantName}`,
+        heading: "Payment failed",
+        lines: [
+          `Hello ${admin.username ?? admin.email},`,
+          ["We were unable to process your subscription payment for ", { b: tenantName }, "."],
+          "Please update your payment method to avoid service interruption.",
+          `You can update it in ${BRAND.name} under Settings > Billing.`,
+        ],
+        cta: { label: "Open Billing settings", url: billingSettingsUrl() },
+        why: `You are getting this because you manage this ${BRAND.name} account’s billing.`,
+      });
+      await this.email.send({
         tenantId: sub.tenantId,
-        kind: PAYMENT_FAILED_EMAIL_KIND,
-        entityType: PAYMENT_FAILED_EMAIL_ENTITY_TYPE,
-        ...(invoiceId ? { entityId: invoiceId } : {}),
-      },
-    });
-  }
-
-  /** #2440: the tenant's billing-portal URL, or "" on any portal error (logged, never thrown). */
-  private async portalUrlOrEmpty(tenantId: string): Promise<string> {
-    try {
-      // #2476: capped - this runs inside the webhook's claim lease, and the link is best-effort.
-      return (await this.createBillingPortalSession(tenantId, PAYMENT_FAILED_PORTAL_REQUEST))
-        .portalUrl;
-    } catch (e) {
-      this.logger.warn(
-        `Billing portal link unavailable for tenant ${tenantId}: ${(e as Error).message}`,
-      );
-      return "";
+        to: admin.email,
+        ...mail,
+        delivery: {
+          tenantId: sub.tenantId,
+          kind: PAYMENT_FAILED_EMAIL_KIND,
+          entityType: PAYMENT_FAILED_EMAIL_ENTITY_TYPE,
+          ...(invoiceId ? { entityId: invoiceId } : {}),
+        },
+      });
     }
   }
 

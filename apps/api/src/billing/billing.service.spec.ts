@@ -158,6 +158,7 @@ function make(
     tenantAddon: { findMany: jest.fn().mockResolvedValue([]) },
     user: {
       findFirst: jest.fn().mockResolvedValue({ email: "admin@example.test", username: "admin" }),
+      findMany: jest.fn().mockResolvedValue([{ email: "admin@example.test", username: "admin" }]),
     },
     // Row 346: the failed-payment e-mail dedupe lookup finds no earlier delivery by default (without this mock every
     // case would run the fail-open path and its warn).
@@ -3635,7 +3636,7 @@ describe("#2440 subscription upkeep — match by subscription id, status mapping
     });
 
     // SA r-note 5 A1: dark is SILENT to tenants. In off AND dark a real invoice.payment_failed sends exactly master's
-    // #2440 admin email (once per invoice per week, portal link best-effort); the dunning milestone series replaces it ONLY in
+    // #2440 admin email (once per invoice per week, B881: a Settings > Billing link); the dunning milestone series replaces it ONLY in
     // enforced, so a tenant is never told twice and never told by the milestone series in dark.
     describe("A1: the #2440 failed-payment email (restored) vs the enforced milestone series", () => {
       const saved = process.env.BILLING_PAUSE_MODE;
@@ -3645,24 +3646,22 @@ describe("#2440 subscription upkeep — match by subscription id, status mapping
       });
 
       it.each(["dark", "off"])(
-        "%s: a real payment_failed sends exactly ONE admin email carrying the billing-portal link",
+        "%s: a real payment_failed sends exactly ONE admin email linking Settings > Billing (B881: no portal)",
         async (m) => {
           process.env.BILLING_PAUSE_MODE = m;
           const { svc, stripe, email } = make({ sub: FAILING });
           await (svc as any).onPaymentFailed(failed());
-          expect(stripe.createBillingPortalSession.mock.calls[0][0]).toEqual(
-            expect.objectContaining({ customerId: "cus_1" }),
-          );
+          expect(stripe.createBillingPortalSession).not.toHaveBeenCalled();
           expect(email.send).toHaveBeenCalledTimes(1);
           const mail = email.send.mock.calls[0][0];
           expect(mail.subject).toBe("Payment failed — Acme");
-          expect(mail.html).toContain("https://billing.stripe.test/p/session_1");
+          expect(mail.html).toContain("/settings/billing");
           // Lead ruling (Opus delta S1): after A2 nothing interrupts service at 3 days, so master's "within 3 days" is
           // dropped; the rest of master's copy is unchanged.
           expect(mail.html).toContain(
             "Please update your payment method to avoid service interruption.",
           );
-          expect(mail.text).toContain("https://billing.stripe.test/p/session_1");
+          expect(mail.text).not.toContain("https://billing.stripe.test/p/session_1");
           expect(mail.html).not.toMatch(/within|3 days/);
         },
       );
@@ -3682,31 +3681,11 @@ describe("#2440 subscription upkeep — match by subscription id, status mapping
         expect(stripe.createBillingPortalSession).not.toHaveBeenCalled();
       });
 
-      // #2476 Opus MED fold: the portal call runs inside the webhook claim lease - capped.
-      it("#2476: the payment-failed portal call is capped (10 s, no network retries)", async () => {
-        process.env.BILLING_PAUSE_MODE = "dark";
-        const { svc, stripe } = make({ sub: FAILING });
-        await (svc as any).onPaymentFailed(failed());
-        expect(stripe.createBillingPortalSession).toHaveBeenCalledWith(
-          expect.objectContaining({ customerId: "cus_1" }),
-          { timeoutMs: 10_000, maxNetworkRetries: 0 },
-        );
-      });
-
-      it("a portal failure still sends the email, with today's fallback text", async () => {
-        process.env.BILLING_PAUSE_MODE = "dark";
-        const { svc, stripe, email } = make({ sub: FAILING });
-        stripe.createBillingPortalSession.mockRejectedValue(new Error("portal down"));
-        await (svc as any).onPaymentFailed(failed());
-        expect(email.send).toHaveBeenCalledTimes(1);
-        expect(email.send.mock.calls[0][0].html).toContain("contacting support");
-      });
-
       // #2476 / SA-472: the increment is the event's effect; a later throw must never fail the handler.
       it("#2476: an admin lookup that throws AFTER the increment never fails the handler (count once)", async () => {
         process.env.BILLING_PAUSE_MODE = "dark";
         const { svc, prisma, email } = make({ sub: FAILING });
-        prisma.user.findFirst.mockRejectedValue(new Error("db blip"));
+        prisma.user.findMany.mockRejectedValue(new Error("db blip"));
         const warn = jest.spyOn((svc as any).logger, "warn").mockImplementation(() => undefined);
         await expect((svc as any).onPaymentFailed(failed())).resolves.toBeUndefined();
         expect(prisma.tenantSubscription.update).toHaveBeenCalledTimes(1);

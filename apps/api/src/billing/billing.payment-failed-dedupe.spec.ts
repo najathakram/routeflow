@@ -40,7 +40,7 @@ function make(opts: { rows?: Row[]; lookupError?: Error } = {}) {
       update: jest.fn().mockResolvedValue({}),
     },
     user: {
-      findFirst: jest.fn().mockResolvedValue({ email: "admin@example.test", username: "admin" }),
+      findMany: jest.fn().mockResolvedValue([{ email: "admin@example.test", username: "admin" }]),
     },
     emailDelivery: {
       findFirst: jest.fn(async ({ where }: any) => {
@@ -84,7 +84,6 @@ function make(opts: { rows?: Row[]; lookupError?: Error } = {}) {
     {} as any,
   );
   jest.spyOn(svc as any, "syncCoupon").mockResolvedValue(undefined);
-  jest.spyOn(svc as any, "portalUrlOrEmpty").mockResolvedValue("https://billing.example.test/p/1");
   const warn = jest.spyOn((svc as any).logger, "warn").mockImplementation(() => undefined);
   return { svc, prisma, email, rows, warn };
 }
