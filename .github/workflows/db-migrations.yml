@@ -180,8 +180,13 @@ jobs:
 
       # A DB spec may run a report script that imports the compiled predicates from
       # apps/api/dist. The install's postinstalls already ran prisma generate and built packages.
+      #
+      # The nest build ran out of heap at about 2.0 GB (exit 134, a V8 OOM) on the replay job's runner, so the
+      # step sets the heap itself: 4096 MB fits the runner's memory and is twice the default old-space cap.
       - name: Build the api
         run: npm run build -w apps/api
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
 
       - name: DB-backed specs
         run: npm run test:db -w apps/api

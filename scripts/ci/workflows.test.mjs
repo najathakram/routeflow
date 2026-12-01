@@ -342,3 +342,59 @@ test("W-1547: the guard's own matchers (a mutation probe)", () => {
   assert.ok(globToRegExp(".claude/hooks/*.test.mjs").test(".claude/hooks/a.test.mjs"));
   assert.ok(!globToRegExp(".claude/hooks/*.test.mjs").test("xclaude/hooks/a.test.mjs"));
 });
+
+// A stacked PR's base_ref is a feature branch, so the test lanes' base fetch must ALSO bring origin/master: the
+// train pre-check's merge-base fact reads it, and train-precheck-script.spec.ts went red on #4707, #4699, #4693 and
+// #4684 without it. Text pins, no YAML package.
+export function stepBlock(text, name) {
+  const lines = text.split("\n");
+  const at = lines.findIndex((l) => l.includes(`- name: ${name}`));
+  if (at < 0) return "";
+  const indent = lines[at].search(/\S/);
+  let end = lines.length;
+  for (let i = at + 1; i < lines.length; i++) {
+    if (
+      lines[i].trim() !== "" &&
+      lines[i].search(/\S/) <= indent &&
+      !lines[i].trimStart().startsWith("#")
+    ) {
+      end = i;
+      break;
+    }
+  }
+  return lines.slice(at, end).join("\n");
+}
+
+test("ci.yml: the test lanes fetch origin/master whatever the PR's base_ref is (stacked PRs)", () => {
+  const ci = workflows.find((w) => w.file === "ci.yml").text;
+  const step = stepBlock(ci, "Fetch base ref (test lanes)");
+  assert.ok(step, "the 'Fetch base ref (test lanes)' step exists");
+  assert.match(
+    step,
+    /refs\/heads\/\$\{BASE_REF\}:refs\/remotes\/origin\/\$\{BASE_REF\}/,
+    "still fetches the PR's own base",
+  );
+  assert.match(
+    step,
+    /refs\/heads\/master:refs\/remotes\/origin\/master/,
+    "also fetches master by name",
+  );
+  // the master fetch must not be conditional on BASE_REF being master (that is the bug shape: skipped = missing)
+  assert.doesNotMatch(step, /if \[ "\$BASE_REF" = master \]/);
+});
+
+test("the stepBlock helper reads one step and stops at the next", () => {
+  const text =
+    "    steps:\n      - name: A\n        run: a\n      # note\n      - name: B\n        run: b\n";
+  assert.equal(stepBlock(text, "A").includes("run: b"), false);
+  assert.ok(stepBlock(text, "B").includes("run: b"));
+  assert.equal(stepBlock(text, "C"), "");
+});
+
+test("db-migrations.yml: the replay job's api build sets a 4096 MB heap (OOM at ~2.0 GB, exit 134)", () => {
+  const wf = workflows.find((w) => w.file === "db-migrations.yml").text;
+  const step = stepBlock(wf, "Build the api");
+  assert.ok(step, "the 'Build the api' step exists");
+  assert.match(step, /npm run build -w apps\/api/);
+  assert.match(step, /NODE_OPTIONS:\s*--max-old-space-size=4096\b/);
+});
