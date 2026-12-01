@@ -20,8 +20,17 @@ import {
 } from "../../../../lib/api/admin";
 import { useInvoicePdf } from "../../../../lib/api/invoices";
 import { fmtCalendarDate } from "../../../../lib/format-date";
-import { INVOICE_SORTS, invoiceListParams } from "../../../../lib/invoice-list-params";
-import { calendarDayInZone, invoiceRowFigures } from "../../../../lib/invoice-row-figures";
+import {
+  INVOICE_LIST_COPY,
+  INVOICE_SORTS,
+  invoiceListParams,
+  sortChips,
+} from "../../../../lib/invoice-list-params";
+import {
+  calendarDayInZone,
+  invoiceRowFigures,
+  overdueLine,
+} from "../../../../lib/invoice-row-figures";
 import { printPdf } from "../../../../lib/print-pdf";
 import { showToast } from "../../../../lib/toast";
 
@@ -113,7 +122,7 @@ export default function InvoicesListScreen() {
       },
       onError: () => {
         done();
-        showToast("Couldn't print the PDF.");
+        showToast(INVOICE_LIST_COPY.printFailed);
       },
     });
   };
@@ -139,7 +148,7 @@ export default function InvoicesListScreen() {
         }
       />
       <FilterChipRow
-        chips={INVOICE_SORTS.map((s) => ({ label: s.label }))}
+        chips={sortChips()}
         value={INVOICE_SORTS.find((s) => s.id === sort)?.label ?? INVOICE_SORTS[0].label}
         onChange={(label) =>
           setSort(INVOICE_SORTS.find((s) => s.label === label)?.id ?? INVOICE_SORTS[0].id)
@@ -255,9 +264,7 @@ function Row({
           {advance > 0 ? ` · +${fmtCurrency(advance)} advance` : ""}
         </Text>
         {daysOverdue ? (
-          <Text style={[styles.figure, styles.overdue]}>
-            {daysOverdue} {daysOverdue === 1 ? "day" : "days"} overdue
-          </Text>
+          <Text style={[styles.figure, styles.overdue]}>{overdueLine(daysOverdue)}</Text>
         ) : null}
       </View>
     </Pressable>

@@ -37,3 +37,13 @@ export function invoiceListParams(input: {
     ...(customerId ? { customerId } : {}),
   };
 }
+
+/** The Invoices tab's own words (SA-C, #4713). */
+export const INVOICE_LIST_COPY = {
+  printFailed: "Couldn't print the PDF. Try again.",
+} as const;
+
+/** The sort chips as the chip row draws them, each with its accessible name (LT-4: "Sort by {column}"). */
+export function sortChips(): Array<{ label: string; accessibilityLabel: string }> {
+  return INVOICE_SORTS.map((s) => ({ label: s.label, accessibilityLabel: `Sort by ${s.label}` }));
+}

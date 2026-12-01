@@ -57,3 +57,8 @@ export function invoiceRowFigures(
     daysOverdue: inv.isOverdue === true && tenantDay ? daysPastDue(tenantDay, inv.dueDate) : null,
   };
 }
+
+/** The row's overdue figure, in web's two-fact wording (SA-C 7281812566): "Overdue by 1 day", "Overdue by 19 days". */
+export function overdueLine(days: number): string {
+  return `Overdue by ${days} ${days === 1 ? "day" : "days"}`;
+}
