@@ -47,7 +47,8 @@ test("a gate named only in the last real commit's body counts too", () => {
     ...base,
     body: "",
     headMessage: MERGE,
-    lastCommitMessage: "feat: x\n\nDesign-Gate: local-assets/specs/x.md\nBookkeeping-Follow-Up: pending",
+    lastCommitMessage:
+      "feat: x\n\nDesign-Gate: local-assets/specs/x.md\nBookkeeping-Follow-Up: pending",
     files: [f("apps/api/src/a.ts")],
   });
   assert.deepEqual([r.errors, r.warnings], [[], []]);
@@ -196,8 +197,14 @@ test("run(): a merge head is followed down its FIRST parents to the newest non-m
   const log = { log: (m) => out.push(m), error: (m) => out.push(m) };
   // head m2 (merge) -> m1 (merge) -> c1 (the branch's last real commit); m*'s second parents are master commits.
   const commits = (c1Message) => ({
-    m2: { commit: { message: "Merge branch 'master' into feat/x" }, parents: [{ sha: "m1" }, { sha: "x2" }] },
-    m1: { commit: { message: "Merge branch 'master' into feat/x" }, parents: [{ sha: "c1" }, { sha: "x1" }] },
+    m2: {
+      commit: { message: "Merge branch 'master' into feat/x" },
+      parents: [{ sha: "m1" }, { sha: "x2" }],
+    },
+    m1: {
+      commit: { message: "Merge branch 'master' into feat/x" },
+      parents: [{ sha: "c1" }, { sha: "x1" }],
+    },
     c1: { commit: { message: c1Message }, parents: [{ sha: "c0" }] },
   });
   const make = (c1Message) => {
@@ -209,7 +216,11 @@ test("run(): a merge head is followed down its FIRST parents to the newest non-m
       if (u.includes("/files")) return JSON.stringify([[f("apps/api/a.ts")]]);
       const m = /^repos\/o\/r\/commits\/(\w+)$/.exec(u);
       if (m) return JSON.stringify(table[m[1]]);
-      return JSON.stringify({ body: "## Design Gate\nok", head: { ref: "feat/x", sha: "m2" }, user: { login: "u" } });
+      return JSON.stringify({
+        body: "## Design Gate\nok",
+        head: { ref: "feat/x", sha: "m2" },
+        user: { login: "u" },
+      });
     };
     return { gh, asked };
   };
@@ -226,7 +237,10 @@ test("run(): a merge head is followed down its FIRST parents to the newest non-m
   const plain = make("unused");
   const plainGh = (args) =>
     args[args.length - 1] === "repos/o/r/commits/m2"
-      ? JSON.stringify({ commit: { message: "feat: x\n\nBookkeeping-Follow-Up: pending" }, parents: [{ sha: "c0" }] })
+      ? JSON.stringify({
+          commit: { message: "feat: x\n\nBookkeeping-Follow-Up: pending" },
+          parents: [{ sha: "c0" }],
+        })
       : plain.gh(args);
   assert.equal(run({ env, gh: plainGh, log }), 0);
 });
