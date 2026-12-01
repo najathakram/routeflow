@@ -634,6 +634,7 @@ module.exports = {
     LEGACY_IMPORT_FILE_INVALID: "LEGACY_IMPORT_FILE_INVALID",
     LEGACY_IMPORT_COMMITTED_REF: "LEGACY_IMPORT_COMMITTED_REF",
     AUDIT_REASON_REQUIRED: "AUDIT_REASON_REQUIRED",
+    INVOICE_CREATE_KEY_CONFLICT: "INVOICE_CREATE_KEY_CONFLICT",
   },
   // SA-814e: hand copy of packages/types/api/error-codes.ts (pinned to the API's literal by the API parity spec).
   FILING_STALE_COPY:

@@ -91,6 +91,16 @@ export function mintSaleKey(): string {
 export const ADJUSTMENT_KEY_REUSED_COPY =
   "Your earlier adjustment was saved. Check the stock before you save again.";
 
+/** IF-1a: the plain message both clients show when POST /invoices refuses a reused key (the key's first invoice was saved). */
+export const INVOICE_CREATE_KEY_REUSED_COPY =
+  "Your earlier invoice was saved. Check the invoices list before you create it again.";
+
+/** IF-1a: true for the 409 of POST /invoices when its Idempotency-Key already created a DIFFERENT invoice. */
+export function isInvoiceCreateKeyReused(err: unknown): boolean {
+  const res = (err as { response?: { status?: unknown; data?: { code?: unknown } } })?.response;
+  return res?.status === 409 && res.data?.code === API_ERROR_CODES.INVOICE_CREATE_KEY_CONFLICT;
+}
+
 /**
  * True for the 409 of POST /inventory/movements/adjustment when its Idempotency-Key already recorded a DIFFERENT
  * adjustment (the key's first call landed): `IDEMPOTENCY_KEY_CONFLICT` with reason `ADJUSTMENT_MISMATCH`. The reason
@@ -110,7 +120,7 @@ export function isAdjustmentKeyReused(err: unknown): boolean {
 
 /**
  * B1415 M1b (SA-1504): the key holder of a plain write that is not a sale (a stock adjustment on the web form and the
- * mobile sheet). Mirrors `createSaleKeyHolder`, minus the committed-record bookkeeping.
+ * mobile sheet; IF-1a: POST /invoices on both clients). Mirrors `createSaleKeyHolder`, minus the committed-record bookkeeping.
  *  - `keyFor(fingerprint)`: the held key while the body is unchanged (two taps, a retry), and, while the outcome is
  *    UNKNOWN (network, timeout, 5xx: the call may have landed), whatever the body: an edit sends the old key and the
  *    server refuses it (409 IDEMPOTENCY_KEY_CONFLICT, reason ADJUSTMENT_MISMATCH) instead of applying a second, different adjustment. A new key
@@ -130,7 +140,8 @@ export function createAttemptKeyHolder(mint: () => string = mintSaleKey) {
     },
     settle(key: string, outcome: { ok: true } | { ok: false; error: unknown }): void {
       if (!held || held.key !== key) return;
-      if (outcome.ok || isAdjustmentKeyReused(outcome.error)) {
+      const err = outcome.ok ? undefined : outcome.error;
+      if (outcome.ok || isAdjustmentKeyReused(err) || isInvoiceCreateKeyReused(err)) {
         held = null;
         unknown = false;
       } else if (isDefinitiveSaleRefusal(outcome.error)) {
@@ -144,6 +155,26 @@ export function createAttemptKeyHolder(mint: () => string = mintSaleKey) {
       return held ? held.key : null;
     },
   };
+}
+
+/**
+ * IF-1a: one keyed write under a `createAttemptKeyHolder`: the key for this body (reused on a retry of the same body),
+ * then settled by the outcome. `call` sends the key as the `Idempotency-Key` header, never in the body.
+ */
+export async function withAttemptKey<T>(
+  holder: ReturnType<typeof createAttemptKeyHolder>,
+  body: unknown,
+  call: (key: string) => Promise<T>,
+): Promise<T> {
+  const key = holder.keyFor(JSON.stringify(body));
+  try {
+    const out = await call(key);
+    holder.settle(key, { ok: true });
+    return out;
+  } catch (error) {
+    holder.settle(key, { ok: false, error });
+    throw error;
+  }
 }
 
 /** What an UNKNOWN sale outcome names, if anything: the committed order and/or invoice (row 466). */

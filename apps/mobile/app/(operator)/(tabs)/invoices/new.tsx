@@ -132,6 +132,8 @@ import { MoneyTextInput } from "../../../../components/MoneyTextInput";
 import { alertInfo, chooseAction, confirm } from "../../../../lib/confirm";
 import { createSaleAttemptKey } from "../../../../lib/sale-attempt-key";
 import {
+  INVOICE_CREATE_KEY_REUSED_COPY,
+  isInvoiceCreateKeyReused,
   SALE_RECOVERY_COPY,
   saleRecovery,
   type SaleRecovery,
@@ -1609,6 +1611,8 @@ function InvoiceComposer({
           const keptId = keptDraftInvoiceId(err);
           if (keptId) return void onKeptDraft(keptId);
           if (unitNotOfferedCode(err)) return void onUnitNotOffered("Couldn't create invoice");
+          if (isInvoiceCreateKeyReused(err))
+            return alertInfo("Invoice already saved", INVOICE_CREATE_KEY_REUSED_COPY); // IF-1a
           alertInfo(
             "Couldn't create invoice",
             safeTextErrorCopy(err) ?? err?.response?.data?.message ?? err?.message ?? "Try again.",

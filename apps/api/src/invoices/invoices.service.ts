@@ -140,6 +140,8 @@ import type { InvoiceKpiSummary } from "@routeflow/types";
 import { computeInvoiceKpiSummary } from "./invoice-kpi-summary";
 import { CHECK_TRANSITIONS } from "../common/check-transitions";
 import { invoicePaymentKey, keyedPayment, standalonePaymentKey } from "./payment-idempotency";
+import { IdempotencyService } from "../common/idempotency.service";
+import { invoiceCreateReplay } from "./invoice-create-replay";
 import { completionEmailParts } from "./invoice-completion-email";
 import { withPaymentEditRef, type RefCtx } from "./payment-edit-ref";
 import {
@@ -347,6 +349,7 @@ export class InvoicesService {
     // #2198/SA-397: flag.msrp asks the same evaluation point as the route guard.
     private readonly authority: EntitlementAuthority,
     @Optional() private readonly featureConfig?: FeatureConfigService,
+    @Optional() private readonly idempotency?: IdempotencyService, // IF-1a: POST /invoices replay
   ) {}
 
   /** Extracted to msrp-snapshots.ts (size ratchet); stamps each line's MSRP at creation time. */
@@ -464,8 +467,11 @@ export class InvoicesService {
     dto: ManualInvoiceDto,
     actor?: JwtPayload,
     /** SA-1034 rule 6: a call with no options is a "request" (both price-edit checks apply); only the recurring run says otherwise. */
-    opts?: { source: InvoiceSource; warnSite?: LineGuardSite },
+    opts?: { source: InvoiceSource; warnSite?: LineGuardSite; idempotencyKey?: string },
   ) {
+    const replay = invoiceCreateReplay(this.idempotency, this.prisma, opts?.idempotencyKey, dto);
+    const prior = await replay.before(); // IF-1a: a committed replay, before any number is reserved
+    if (prior) return prior;
     const issueDateInput = dto.issueDate ? issueDateStamp(dto.issueDate) : null; // #2197: 400 first
     const due = dueDateStamps(dto); // #2256: the due dates too, refused before any read or write
     assertFiniteInvoiceInput(dto); // N4: NaN is a 400, not a silent $0
@@ -570,7 +576,7 @@ export class InvoicesService {
     const seededGrouping = await grouping.seedLineGrouping(this.systemConfig); // W-1485: frozen at create, read before the tx
     let invoice: any;
     try {
-      invoice = await this.prisma.tenantTransaction(async (tx: any) => {
+      invoice = await replay.run(async (tx: any) => {
         const created = await tx.invoice.create({
           data: {
             invoiceNumber,
@@ -616,7 +622,7 @@ export class InvoicesService {
 
     // If the caller wants to immediately send the invoice, transition DRAFT → SENT
     // Row 466: the draft is committed; a send failure must still hand the client its id.
-    if (dto.send) {
+    if (dto.send && !replay.replayed) {
       return sendAfterCommit({ invoiceId: invoice.id }, () => this.send(invoice.id));
     }
 
