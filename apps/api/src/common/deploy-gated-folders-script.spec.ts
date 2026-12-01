@@ -156,7 +156,15 @@ try {
       if (c.readError) throw Object.assign(new Error("read failed"), { code: c.readError });
       return new Set(c.applied);
     },
-    onOriginMaster: () => (calls.master++, c.onMaster),
+    // The real fetch-then-compare helper, over a fake git: a failed fetch, or HEAD vs origin/master.
+    onOriginMaster: () => {
+      calls.master++;
+      return lib.originMasterCheck((args) =>
+        args[0] === "fetch"
+          ? { status: c.fetchFails ? 128 : 0, stdout: "" }
+          : { status: 0, stdout: args[1] === "HEAD" ? "aaa\\n" : c.onMaster ? "aaa\\n" : "bbb\\n" },
+      );
+    },
     deploysSucceeded: () => (calls.deploys++, { ok: c.deploysOk, detail: "x" }),
     log: quiet,
     exit: (code) => calls.exits.push(code),
@@ -168,7 +176,7 @@ try {
 console.log(JSON.stringify({ ...outcome, calls }));
 `;
 
-function gate(c: Case & { readError?: string }) {
+function gate(c: Case & { readError?: string; fetchFails?: boolean }) {
   const res = spawnSync(process.execPath, ["--input-type=module", "-e", GATE_SHIM], {
     encoding: "utf8",
     env: { ...process.env, GATED_CASE: JSON.stringify(c) },
@@ -191,10 +199,11 @@ describe("enforceDeployGate: a refusal exits GATED_REFUSAL_EXIT and never return
     expect(r.returned).toBe(false);
   });
 
-  it("an unreadable _prisma_migrations exits 4 and throws; a missing table reads as a fresh database", () => {
+  it("an unreadable _prisma_migrations exits GATED_DB_UNREADABLE_EXIT (5) and throws; a missing table reads as a fresh database", () => {
     const r = gate({ ...merged, readError: "ECONNREFUSED" });
-    expect(r.calls.exits).toEqual([4]);
+    expect(r.calls.exits).toEqual([5]);
     expect(r.returned).toBe(false);
+    expect(r.message).toContain("could not read _prisma_migrations (ECONNREFUSED)");
     const fresh = gate({ ...merged, applied: [], readError: "42P01", argv: [] });
     expect(fresh.calls.exits).toEqual([4]); // fresh: folder 1 not applied, folder 2 not named
     expect(fresh.returned).toBe(false);
@@ -217,6 +226,27 @@ describe("enforceDeployGate: a refusal exits GATED_REFUSAL_EXIT and never return
     const r = gate({ ...merged, local: [OLD, ADD], argv: [] });
     expect(r).toMatchObject({ returned: true, ok: true, gatedPending: [] });
     expect(r.calls).toEqual({ read: 0, master: 0, deploys: 0, exits: [] });
+  });
+
+  it("a failed `git fetch origin master` exits GATED_FETCH_FAILED_EXIT (6), never compares a stale origin/master, never asks gh", () => {
+    const r = gate({ ...merged, fetchFails: true });
+    expect(r.calls.exits).toEqual([6]);
+    expect(r.returned).toBe(false);
+    expect(r.message).toContain("git fetch origin master failed");
+    expect(r.calls.deploys).toBe(0);
+  });
+
+  it("the exit codes are deliberate and distinct from prod-migrate's own (1) and the drift check's (0-2)", () => {
+    const res = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `import * as l from "${LIB_HREF}"; console.log(JSON.stringify([l.GATED_REFUSAL_EXIT, l.GATED_DB_UNREADABLE_EXIT, l.GATED_FETCH_FAILED_EXIT]));`,
+      ],
+      { encoding: "utf8", timeout: 30_000 },
+    );
+    expect(JSON.parse(res.stdout)).toEqual([4, 5, 6]);
   });
 
   it("returns the release when every condition holds", () => {
@@ -281,8 +311,15 @@ describe("prod-migrate.mjs enforces the guard", () => {
     );
   });
 
-  describe("end to end: a refused run exits 4 and never reaches prisma", () => {
+  describe("end to end: a refused run exits with its code and never reaches prisma", () => {
     let dir: string;
+    let fakePrisma: string;
+    // A real folder of this tree, gated through the test-only PROD_MIGRATE_GATE_TEST manifest, so a run with a gated
+    // folder present is proven today (before 20261201000900 is in master).
+    const GATED_HERE = "20261129000400_invoice_line_grouping";
+    const NEEDS = "20261129000000_return_item_never_billed_qty";
+    const testManifest = { [GATED_HERE]: { requires: NEEDS, why: "test" } };
+
     beforeAll(() => {
       dir = mkdtempSync(path.join(os.tmpdir(), "gated-e2e-"));
       // Any `npx` call (migrate status / deploy) announces itself; neither spelling touches a database.
@@ -290,12 +327,16 @@ describe("prod-migrate.mjs enforces the guard", () => {
         mode: 0o755,
       });
       writeFileSync(path.join(dir, "npx.cmd"), "@echo STUB_NPX_RAN\r\n@exit /b 0\r\n");
+      // The post-deploy drift child (schema-drift.mjs honours SCHEMA_DRIFT_PRISMA_CLI under jest): no drift.
+      fakePrisma = path.join(dir, "fake-prisma.mjs");
+      writeFileSync(fakePrisma, "process.exit(0);\n");
     });
     afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-    it("--release-gated=<unknown> from this tree: exit 4, no migrate status, no deploy", () => {
+    const prodMigrate = (args: string[], extra: Record<string, string | undefined> = {}) => {
       const env: NodeJS.ProcessEnv = { ...process.env };
       delete env.DATABASE_URL;
+      delete env.PROD_MIGRATE_GATE_TEST;
       for (const k of Object.keys(env))
         if (k.startsWith("RAILWAY_") || k.startsWith("POSTGRES_")) delete env[k];
       Object.assign(env, {
@@ -304,15 +345,58 @@ describe("prod-migrate.mjs enforces the guard", () => {
         POSTGRES_DB: "d",
         RAILWAY_TCP_PROXY_DOMAIN: "127.0.0.1",
         RAILWAY_TCP_PROXY_PORT: "1",
+        SCHEMA_DRIFT_PRISMA_CLI: fakePrisma,
       });
+      for (const [k, v] of Object.entries(extra)) {
+        if (v === undefined) delete env[k];
+        else env[k] = v;
+      }
       const pathKey = Object.keys(env).find((k) => /^path$/i.test(k)) ?? "PATH";
       env[pathKey] = `${dir}${path.delimiter}${env[pathKey] ?? ""}`;
-      const res = spawnSync(process.execPath, [PROD_MIGRATE, "--release-gated=2026_typo"], {
+      return spawnSync(process.execPath, [PROD_MIGRATE, ...args], {
         cwd: API_DIR,
         encoding: "utf8",
         env,
-        timeout: 60_000,
+        timeout: 90_000,
       });
+    };
+    const reachedPrisma = (res: { stdout: string }) =>
+      res.stdout.includes("STUB_NPX_RAN") || res.stdout.includes("=== prisma migrate status ===");
+
+    it("a gated folder present and _prisma_migrations unreachable: exit 5, no prisma command", () => {
+      const res = prodMigrate([], {
+        PROD_MIGRATE_GATE_TEST: JSON.stringify({ manifest: testManifest }),
+      });
+      expect(res.signal).toBeNull();
+      expect(res.stderr).toContain("could not read _prisma_migrations");
+      expect(reachedPrisma(res)).toBe(false);
+      expect(res.status).toBe(5);
+    });
+
+    it("a gated folder present with its read stubbed as applied: the gate passes and the run goes on", () => {
+      const res = prodMigrate([], {
+        PROD_MIGRATE_GATE_TEST: JSON.stringify({ manifest: testManifest, applied: "local" }),
+      });
+      expect(res.signal).toBeNull();
+      expect(res.stderr).toContain("PROD_MIGRATE_GATE_TEST override in effect");
+      expect(res.stdout).toContain("no gated folder pending");
+      expect(res.stdout).toContain("STUB_NPX_RAN");
+      expect(res.status).not.toBe(4);
+      expect(res.status).not.toBe(5);
+    });
+
+    it("the override is ignored outside a jest worker (JEST_WORKER_ID unset), and says so", () => {
+      const res = prodMigrate(["--release-gated=2026_typo"], {
+        JEST_WORKER_ID: undefined,
+        PROD_MIGRATE_GATE_TEST: JSON.stringify({ applied: "local" }),
+      });
+      expect(res.stderr).toContain("PROD_MIGRATE_GATE_TEST is ignored outside test");
+      expect(res.stderr).not.toContain("override in effect");
+      expect(res.status).toBe(4);
+    });
+
+    it("--release-gated=<unknown> from this tree: exit 4, no migrate status, no deploy", () => {
+      const res = prodMigrate(["--release-gated=2026_typo"]);
       expect(res.stderr).not.toContain("Cannot find module");
       expect(res.stderr).toContain("REFUSED (DEPLOY_GATED_FOLDERS)");
       expect(res.stderr).toContain("--release-gated=2026_typo: not a gated folder");

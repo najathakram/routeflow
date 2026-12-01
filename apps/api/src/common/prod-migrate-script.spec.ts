@@ -125,6 +125,18 @@ describe("prod-migrate.mjs contract (R4)", () => {
         SCHEMA_DRIFT_PRISMA_CLI: fakePrisma,
         FAKE_PRISMA_STATUS_EXIT: "0",
         FAKE_PRISMA_DIFF_EXIT: "2",
+        // W-1555: the deploy-gated step reads _prisma_migrations whenever a gated folder is in the tree (from
+        // 20261201000900 on), and 127.0.0.1:1 would refuse it (exit 5). The test-only override stands in for that read
+        // (every local folder applied) and gates a folder already in this tree, so this case runs the gate path today.
+        PROD_MIGRATE_GATE_TEST: JSON.stringify({
+          applied: "local",
+          manifest: {
+            "20261129000400_invoice_line_grouping": {
+              requires: "20261129000000_return_item_never_billed_qty",
+              why: "test",
+            },
+          },
+        }),
       });
       prependToPath(env, dir);
 

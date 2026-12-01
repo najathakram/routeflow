@@ -17,7 +17,8 @@
 //
 // The checks are pure (`checkGatedFolders`, `commitStatusVerdict`). `enforceDeployGate` is the whole step
 // prod-migrate.mjs runs before any prisma command: it gathers the inputs through injected functions and, on a
-// refusal, exits GATED_REFUSAL_EXIT and then throws, so a refused run can never go on to `migrate deploy`.
+// refusal, exits (4 policy, 5 "_prisma_migrations" unreadable, 6 `git fetch` failed) and then throws, so a refused
+// run can never go on to `migrate deploy`.
 
 /** @type {Record<string, { requires: string, why: string }>} */
 export const DEPLOY_GATED_FOLDERS = {
@@ -28,7 +29,61 @@ export const DEPLOY_GATED_FOLDERS = {
   },
 };
 
+// Exit codes of a refused run. prod-migrate.mjs itself exits 1 (missing env) and passes through the drift check's 0-2.
+/** A policy refusal: prerequisite not applied, folder not named, not origin/master, statuses not success, bad name. */
 export const GATED_REFUSAL_EXIT = 4;
+/** "_prisma_migrations" could not be read (unreachable database, permissions...): nothing is known, nothing applied. */
+export const GATED_DB_UNREADABLE_EXIT = 5;
+/** `git fetch origin master` failed: HEAD would be compared with a stale origin/master, so nothing is released. */
+export const GATED_FETCH_FAILED_EXIT = 6;
+
+/** An input of the gate could not be gathered; carries the exit code the refusal uses. */
+export class GateInputFailure extends Error {
+  /** @param {string} message @param {number} exitCode */
+  constructor(message, exitCode) {
+    super(message);
+    this.exitCode = exitCode;
+  }
+}
+
+/**
+ * HEAD = a freshly fetched origin/master. `gitRun(args)` returns `{ status, stdout }` (spawnSync shape). A failed fetch
+ * throws GateInputFailure(GATED_FETCH_FAILED_EXIT): a stale origin/master must never pass as merged master.
+ * @param {(args: string[]) => { status: number | null, stdout?: string }} gitRun
+ */
+export function originMasterCheck(gitRun) {
+  const fetched = gitRun(["fetch", "-q", "origin", "master"]);
+  if (fetched.status !== 0)
+    throw new GateInputFailure(
+      `git fetch origin master failed (exit ${fetched.status}); HEAD cannot be compared with a fresh origin/master`,
+      GATED_FETCH_FAILED_EXIT,
+    );
+  const head = gitRun(["rev-parse", "HEAD"]).stdout?.trim() ?? "";
+  return head !== "" && head === (gitRun(["rev-parse", "origin/master"]).stdout?.trim() ?? "");
+}
+
+/**
+ * TEST ONLY: `PROD_MIGRATE_GATE_TEST` = JSON `{ manifest?, applied?: string[] | "local" }`, honoured ONLY inside a jest
+ * worker (JEST_WORKER_ID set), like schema-drift.mjs's SCHEMA_DRIFT_PRISMA_CLI. `applied` stands in for the
+ * "_prisma_migrations" read ("local" = every folder of this tree); `manifest` replaces DEPLOY_GATED_FOLDERS. Outside a
+ * jest worker it is ignored, and says so. Returns null when not in effect.
+ * @param {NodeJS.ProcessEnv} env
+ * @param {{ error: Function }} [log]
+ */
+export function gateTestOverride(env, log = console) {
+  const raw = env.PROD_MIGRATE_GATE_TEST;
+  if (!raw) return null;
+  if (!env.JEST_WORKER_ID) {
+    log.error(
+      "prod-migrate: PROD_MIGRATE_GATE_TEST is ignored outside test (JEST_WORKER_ID unset); the real gate runs",
+    );
+    return null;
+  }
+  log.error(
+    "prod-migrate: WARNING — PROD_MIGRATE_GATE_TEST override in effect; the deploy-gated read is NOT real",
+  );
+  return JSON.parse(raw);
+}
 
 /** Parse every `--release-gated=<a>[,<b>]` / `--release-gated <a>` argument into a Set of folder names. */
 export function parseReleaseGated(argv) {
@@ -138,8 +193,9 @@ export class GatedRefusal extends Error {}
 /**
  * The whole gate step of prod-migrate.mjs. Skipped (nothing read) when this tree holds no gated folder and the run
  * names none. Otherwise: names that can never be released from this tree are refused before the database is read; then
- * the applied folders are read (a missing "_prisma_migrations" table is a fresh database; any other read error refuses);
- * then `checkGatedFolders` decides. On a refusal: print the reasons, `exit(GATED_REFUSAL_EXIT)`, then throw.
+ * the applied folders are read (a missing "_prisma_migrations" table is a fresh database; any other read error refuses
+ * with GATED_DB_UNREADABLE_EXIT); then `checkGatedFolders` decides (a failed fetch refuses with GATED_FETCH_FAILED_EXIT).
+ * On a refusal: print the reasons, `exit(code)`, then throw.
  * @param {object} input
  * @param {Record<string, { requires: string }>} [input.manifest]
  * @param {string[]} input.localFolders
@@ -165,10 +221,10 @@ export async function enforceDeployGate({
   if (!Object.keys(manifest).some((f) => local.has(f)) && release.size === 0)
     return { ok: true, errors: [], gatedPending: [] };
 
-  const refuse = (errors) => {
+  const refuse = (errors, code = GATED_REFUSAL_EXIT) => {
     log.error("\nREFUSED (DEPLOY_GATED_FOLDERS); nothing was applied:");
     for (const line of errors) log.error(`  - ${line}`);
-    exit(GATED_REFUSAL_EXIT);
+    exit(code);
     throw new GatedRefusal(errors.join("; "));
   };
 
@@ -189,17 +245,26 @@ export async function enforceDeployGate({
     if (err?.code === "42P01")
       applied = new Set(); // no _prisma_migrations table yet
     else
-      refuse([`could not read _prisma_migrations (${err?.code ?? "error"}); nothing was applied`]);
+      refuse(
+        [`could not read _prisma_migrations (${err?.code ?? "error"}); nothing was applied`],
+        GATED_DB_UNREADABLE_EXIT,
+      );
   }
 
-  const verdict = checkGatedFolders({
-    manifest,
-    localFolders,
-    applied,
-    release,
-    onOriginMaster,
-    deploysSucceeded,
-  });
+  let verdict;
+  try {
+    verdict = checkGatedFolders({
+      manifest,
+      localFolders,
+      applied,
+      release,
+      onOriginMaster,
+      deploysSucceeded,
+    });
+  } catch (err) {
+    if (err instanceof GateInputFailure) refuse([err.message], err.exitCode);
+    refuse([`the gate could not gather its inputs: ${err?.message ?? err}`]);
+  }
   if (!verdict.ok) refuse(verdict.errors);
   log.log(
     verdict.gatedPending.length

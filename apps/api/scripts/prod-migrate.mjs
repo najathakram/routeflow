@@ -23,7 +23,12 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { RAILWAY_PROXY_VARS, redactUrl, resolveDatabaseUrl } from "./lib/railway-db-url.mjs";
-import { commitStatusVerdict, enforceDeployGate } from "./lib/deploy-gated-folders.mjs";
+import {
+  commitStatusVerdict,
+  enforceDeployGate,
+  gateTestOverride,
+  originMasterCheck,
+} from "./lib/deploy-gated-folders.mjs";
 
 // Run prisma from apps/api (this script lives in apps/api/scripts) so the schema +
 // prisma.config.ts resolve no matter what CWD the caller invoked us from.
@@ -62,21 +67,23 @@ const run = (cmd) => execSync(cmd, { stdio: "inherit", env, cwd: apiDir });
 
 // DEPLOY_GATED_FOLDERS (lib/deploy-gated-folders.mjs): refuse, before anything is applied, a run that would
 // carry a gated data folder along with everything else `migrate deploy` finds pending. The whole step lives in the
-// lib; on a refusal it exits 4 and throws, so nothing below runs.
-const git = (args) =>
-  spawnSync("git", args, { cwd: apiDir, encoding: "utf8", shell: false }).stdout?.trim() ?? "";
+// lib; on a refusal it exits 4 (policy), 5 (_prisma_migrations unreadable) or 6 (git fetch failed) and throws, so
+// nothing below runs.
+const gitRun = (args) => spawnSync("git", args, { cwd: apiDir, encoding: "utf8", shell: false });
+const localFolders = readdirSync(resolve(apiDir, "prisma", "migrations"), { withFileTypes: true })
+  .filter((d) => d.isDirectory())
+  .map((d) => d.name);
+const gateTest = gateTestOverride(e); // TEST ONLY, jest workers only (see the lib)
 await enforceDeployGate({
-  localFolders: readdirSync(resolve(apiDir, "prisma", "migrations"), { withFileTypes: true })
-    .filter((d) => d.isDirectory())
-    .map((d) => d.name),
+  manifest: gateTest?.manifest,
+  localFolders,
   argv: process.argv.slice(2),
-  readApplied: () => readAppliedMigrations(url),
-  onOriginMaster: () => {
-    git(["fetch", "-q", "origin", "master"]);
-    const head = git(["rev-parse", "HEAD"]);
-    return head !== "" && head === git(["rev-parse", "origin/master"]);
-  },
-  deploysSucceeded: () => commitStatusesSucceeded(git(["rev-parse", "HEAD"])),
+  readApplied: gateTest?.applied
+    ? async () => new Set(gateTest.applied === "local" ? localFolders : gateTest.applied)
+    : () => readAppliedMigrations(url),
+  onOriginMaster: () => originMasterCheck(gitRun),
+  deploysSucceeded: () =>
+    commitStatusesSucceeded(gitRun(["rev-parse", "HEAD"]).stdout?.trim() ?? ""),
 });
 
 /** Folder names recorded applied (finished, not rolled back). Throws on any read error; the gate decides. */
