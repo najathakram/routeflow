@@ -177,6 +177,7 @@ import { CustomerRecordPaymentModal } from "@/components/CustomerRecordPaymentMo
 import { AddressAutocomplete } from "@/components/AddressAutocomplete";
 import { focusRefusedContactField } from "@/lib/refused-text-field";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
+import { useDeniedGroups } from "@/lib/api/my-permissions";
 import { paymentKeyScope, usePaymentSubmitKey } from "@/lib/payment-submit-key";
 import { usePaymentStatusCheck } from "@/lib/use-payment-status-check";
 import { PaymentStatusCheck } from "@/components/PaymentStatusCheck";
@@ -2089,6 +2090,7 @@ function CustomerDetailPageInner({ id }: { id: string }) {
 
   // Customer-level payment allocation (lump sum across open invoices)
   const [isRecordPaymentOpen, setIsRecordPaymentOpen] = React.useState(false);
+  const deniedGroups = useDeniedGroups();
 
   // Advance payment
   const [isAdvanceOpen, setIsAdvanceOpen] = React.useState(false);
@@ -2350,6 +2352,15 @@ function CustomerDetailPageInner({ id }: { id: string }) {
           >
             New Invoice
           </WriteButton>
+          {!deniedGroups.includes("FINANCE") && (
+            <WriteButton
+              size="sm"
+              leftIcon={<Wallet className="h-3.5 w-3.5" />}
+              onClick={() => setIsRecordPaymentOpen(true)}
+            >
+              Record payment
+            </WriteButton>
+          )}
           <ReadOnlyHint className="basis-full text-xs text-slate-600" />
           <RecordReturnAction customerId={id} customerName={customer.businessName} />
         </div>
@@ -3608,20 +3619,6 @@ function CustomerDetailPageInner({ id }: { id: string }) {
             />
           </div>
 
-          {isRecordPaymentOpen && (
-            <CustomerRecordPaymentModal
-              customerId={id}
-              customerName={customer.businessName}
-              onClose={() => setIsRecordPaymentOpen(false)}
-              // useRecordPaymentStandalone only invalidates ["invoices"]; the Open
-              // Balance headline and the advance list on this tab live under
-              // ["customers", id, …] and would otherwise stay stale.
-              onSuccess={() => {
-                void queryClient.invalidateQueries({ queryKey: ["customers", id] });
-              }}
-            />
-          )}
-
           <Modal
             open={isAdvanceOpen}
             onClose={() => setIsAdvanceOpen(false)}
@@ -3752,6 +3749,20 @@ function CustomerDetailPageInner({ id }: { id: string }) {
       </Tabs.Root>
 
       {/* Modals */}
+      {/* W-1474 R1: page level, so the header button opens it on every tab (it was inside Billing). */}
+      {isRecordPaymentOpen && (
+        <CustomerRecordPaymentModal
+          customerId={id}
+          customerName={customer.businessName}
+          onClose={() => setIsRecordPaymentOpen(false)}
+          // useRecordPaymentStandalone only invalidates ["invoices"]; the Open
+          // Balance headline and the advance list on the Billing tab live under
+          // ["customers", id, …] and would otherwise stay stale.
+          onSuccess={() => {
+            void queryClient.invalidateQueries({ queryKey: ["customers", id] });
+          }}
+        />
+      )}
       <CustomerFormModal
         isOpen={isEditOpen}
         onClose={() => setIsEditOpen(false)}

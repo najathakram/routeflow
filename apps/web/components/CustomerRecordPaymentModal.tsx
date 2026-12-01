@@ -275,9 +275,14 @@ export function CustomerRecordPaymentModal({
         <div className="flex items-center justify-between border-b border-surface-border px-6 py-4">
           <div className="flex items-center gap-2">
             <Wallet className="h-5 w-5 text-brand-500" />
-            <h2 className="text-base font-semibold text-navy">
-              Record payment{customerName ? ` — ${customerName}` : ""}
-            </h2>
+            <div>
+              <h2 className="text-base font-semibold text-navy">
+                Record payment{customerName ? ` — ${customerName}` : ""}
+              </h2>
+              <p className="text-xs text-navy/70">
+                Money already received. This does not charge a card.
+              </p>
+            </div>
           </div>
           <button onClick={onClose} className="text-navy/70 hover:text-navy text-xl">
             ×
