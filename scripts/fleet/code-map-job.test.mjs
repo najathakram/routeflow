@@ -15,7 +15,16 @@ import {
   stampMeta,
 } from "../code-map-gen.mjs";
 import { scrubbedGitEnv } from "../lib/check-git-hooks.mjs";
-import { decide, prTitle, realDeps, runJob, stateFile } from "./code-map-job.mjs";
+import {
+  alertFile,
+  decide,
+  main,
+  prTitle,
+  realDeps,
+  runJob,
+  stateFile,
+  writeLive,
+} from "./code-map-job.mjs";
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "code-map-"));
 
@@ -404,6 +413,45 @@ test("runJob: inside the gap the live copy moves with master and nothing is push
   assert.match(r2.line, /pushed/);
   assert.doesNotMatch(r2.line, /live map/);
   assert.notEqual(sh(origin, "rev-parse", "refs/heads/docs/code-map-auto"), pushed);
+});
+
+test("main: every not-ok result writes the alert, not only a throw (R-687 item 1)", async () => {
+  const dir = tmp();
+  const deps = {
+    git: () => {
+      throw new Error("fatal: bad revision 'origin/master'");
+    },
+  };
+  const code = await main(["--no-push"], { dir, deps, liveDir: tmp(), repo: "acme/repo" });
+  assert.equal(code, 1);
+  assert.match(
+    fs.readFileSync(alertFile(dir), "utf8"),
+    /code-map refresh failed: .*origin\/master unreadable/,
+  );
+});
+
+test("jobs.json: a killed or timed-out code-map run turns ops-health red (redOnFail)", () => {
+  const jobs = JSON.parse(fs.readFileSync(new URL("./jobs.json", import.meta.url), "utf8"));
+  const row = (jobs.jobs || jobs).find((j) => j.id === "code-map-refresh");
+  assert.equal(row.redOnFail, true);
+});
+
+test("writeLive refuses a non-empty dir with no LIVE.json and never deletes its files (R-687 item 2)", () => {
+  const liveDir = tmp();
+  fs.writeFileSync(path.join(liveDir, "notes.txt"), "mine\n");
+  const outputs = new Map([[".claude/code-map/generated/README.md", "# map\n"]]);
+  assert.throws(
+    () => writeLive(liveDir, outputs, { sha: "abc", stats: {}, now: 0 }),
+    /not a live code-map dir/,
+  );
+  assert.equal(fs.readFileSync(path.join(liveDir, "notes.txt"), "utf8"), "mine\n");
+  assert.equal(fs.existsSync(path.join(liveDir, "README.md")), false);
+  // an empty dir, or one this job owns (LIVE.json), is fine; stale generated files still go
+  const fresh = tmp();
+  assert.equal(writeLive(fresh, outputs, { sha: "abc", stats: {}, now: 0 }), 1);
+  fs.writeFileSync(path.join(fresh, "old.md"), "stale\n");
+  writeLive(fresh, outputs, { sha: "def", stats: {}, now: 0 });
+  assert.equal(fs.existsSync(path.join(fresh, "old.md")), false);
 });
 
 test("prTitle is a conventional docs commit", () => {

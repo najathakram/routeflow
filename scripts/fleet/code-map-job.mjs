@@ -65,6 +65,18 @@ export function decide({ master, state = {}, now, minGapMin = DEFAULT_MIN_GAP_MI
 
 /** Rewrite the live copy in place: every generated file, stale ones removed, LIVE.json last. */
 export function writeLive(liveDir, outputs, { sha, stats, now }) {
+  // LIVE.json is the proof this job owns the dir: a non-empty dir without it (a typo'd --live-dir, a repo
+  // path) is refused before anything is written or deleted, never wiped (R-687)
+  let names = [];
+  try {
+    names = fs.readdirSync(liveDir);
+  } catch {
+    // no dir yet: created below
+  }
+  if (names.length && !names.includes("LIVE.json"))
+    throw new Error(
+      `${liveDir} is not a live code-map dir (non-empty, no LIVE.json); refusing to write`,
+    );
   const prefix = `${GEN_DIR}/`;
   const keep = new Set();
   for (const [p, text] of outputs) {
@@ -345,7 +357,6 @@ export async function main(argv = process.argv.slice(2), { dir = fleetDir(), ...
       ...(o["live-dir"] ? { liveDir: o["live-dir"] } : {}),
       ...rest,
     });
-    if (r.ok && !o["dry-run"]) fs.rmSync(alertFile(dir), { force: true });
   } catch (e) {
     const msg = String(e.stderr || e.message || e)
       .trim()
@@ -353,12 +364,19 @@ export async function main(argv = process.argv.slice(2), { dir = fleetDir(), ...
       .slice(-2)
       .join(" ")
       .slice(0, 300);
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(
-      alertFile(dir),
-      `${new Date().toISOString()} code-map refresh failed: ${msg}\n`,
-    );
-    r = { ok: false, line: `FAILED: ${msg}` };
+    r = { ok: false, line: `FAILED: ${msg}`, why: msg };
+  }
+  // every not-ok result alerts (a throw, or e.g. an unreadable origin/master); a run the scheduler kills
+  // never gets here, and its redOnFail row in jobs.json turns ops-health red instead (R-687)
+  if (!o["dry-run"]) {
+    if (r.ok) fs.rmSync(alertFile(dir), { force: true });
+    else {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(
+        alertFile(dir),
+        `${new Date().toISOString()} code-map refresh failed: ${r.why ?? r.line}\n`,
+      );
+    }
   }
   console.log(`code-map: ${r.line}`);
   return r.ok ? 0 : 1;
