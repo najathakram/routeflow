@@ -84,7 +84,6 @@ const BASELINE: string[] = [
   "apps/mobile/lib/api/admin.ts::ROUTE_RUN_STATUS_VALUES",
   "apps/mobile/lib/api/admin.ts::USER_STATUS_VALUES",
   "apps/mobile/lib/api/expenses.ts::EXPENSE_STATUS_VALUES",
-  "apps/mobile/lib/api/inventory.ts::MOVEMENT_TYPE_VALUES",
   "apps/mobile/lib/api/invoices.ts::INVOICE_STATUS_VALUES",
   "apps/mobile/lib/api/orders.ts::FULFILL_PATH_VALUES",
   "apps/mobile/lib/api/orders.ts::FULFILL_PATH_VALUES",
@@ -183,6 +182,8 @@ const BASELINE: string[] = [
   "packages/pricing/src/golden.fixtures.ts::PROMOTION_SCOPE_VALUES",
   "packages/pricing/src/golden.fixtures.ts::PROMOTION_TYPE_VALUES",
   "packages/pricing/src/price-authority.ts::PRODUCT_KIND_VALUES",
+  // Landed on master (#4562, SA-1540 P1) after this guard was written; measured at landing.
+  "packages/pricing/src/landed-cost.ts::PURCHASE_ORDER_CHARGE_POSTING_MODE_VALUES",
   "packages/pricing/src/pricing.ts::PROMOTION_SCOPE_VALUES",
   "packages/pricing/src/pricing.ts::PROMOTION_TYPE_VALUES",
   "packages/pricing/src/pricing.ts::TRACKED_CATEGORY_TAX_TYPE_VALUES",
