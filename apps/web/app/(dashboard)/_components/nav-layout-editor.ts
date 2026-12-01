@@ -60,12 +60,14 @@ export function moveRow(
   return [...ids, ...saved.filter((s) => !ids.includes(s))];
 }
 
+/** SA-C (R-529 item 3): the one pin-cap sentence, shown on the cap line and as the disabled Pin button's reason. */
+export const PIN_CAP_LINE = `You can pin up to ${NAV_LAYOUT_MAX_PINNED} pages. Unpin one to pin another.`;
+
 /** Why `href` cannot be pinned now, or null when it can (an already pinned page can always be unpinned). */
 export function pinBlock(layout: NavLayout, href: string): string | null {
   if (layout.pinned.includes(href)) return null;
   if (layout.hidden.includes(href)) return "Show this page to pin it.";
-  if (layout.pinned.length >= NAV_LAYOUT_MAX_PINNED)
-    return `You can pin up to ${NAV_LAYOUT_MAX_PINNED} pages.`;
+  if (layout.pinned.length >= NAV_LAYOUT_MAX_PINNED) return PIN_CAP_LINE;
   return null;
 }
 

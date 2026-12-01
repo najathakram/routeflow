@@ -12,6 +12,7 @@ import type { NavEntry } from "../../_components/nav-config";
 import { useOperatorNavContext } from "../../_components/operator-nav-context";
 import {
   DEFAULT_NAV_LAYOUT,
+  PIN_CAP_LINE,
   editorRows,
   moveRow,
   pinBlock,
@@ -107,11 +108,7 @@ export function SidebarEditor() {
             <h3 className="text-sm font-semibold text-navy">Menu</h3>
             <p className="text-xs text-navy/60" aria-live="polite">
               {current.pinned.length} of {NAV_LAYOUT_MAX_PINNED} pinned
-              {atCap && (
-                <span className="ml-2 text-navy/80">
-                  You can pin up to {NAV_LAYOUT_MAX_PINNED} pages. Unpin one to pin another.
-                </span>
-              )}
+              {atCap && <span className="ml-2 text-navy/80">{PIN_CAP_LINE}</span>}
             </p>
           </div>
           {/* Locked while a save is in flight, so an edit made then is never wiped when the save lands. */}
@@ -265,7 +262,10 @@ function LeafControls({
         )}
       </IconButton>
       {leaf.href === NAV_LAYOUT_NEVER_HIDDEN ? (
-        <span className="h-9 w-9 shrink-0" title="Settings always stays in the menu." aria-hidden />
+        // SA-C LOW: the reason is reachable by a screen reader too, not only a hover title
+        <span className="h-9 w-9 shrink-0" title="Settings always stays in the menu.">
+          <span className="sr-only">Settings always stays in the menu.</span>
+        </span>
       ) : (
         <IconButton
           label={`${hidden ? "Show" : "Hide"} ${leaf.label}`}

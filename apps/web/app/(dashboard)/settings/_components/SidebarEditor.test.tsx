@@ -101,6 +101,11 @@ describe("SidebarEditor", () => {
     expect(
       screen.getByText("You can pin up to 5 pages. Unpin one to pin another."),
     ).toBeInTheDocument();
+    // R-529 item 3: the disabled button's reason is the same full line, never a shorter one
+    expect(pinEstimates).toHaveAttribute(
+      "title",
+      "You can pin up to 5 pages. Unpin one to pin another.",
+    );
     fireEvent.click(pinEstimates);
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     expect(patch).not.toHaveBeenCalled();
@@ -139,6 +144,9 @@ describe("SidebarEditor", () => {
     expect(await screen.findByRole("button", { name: "Hide Customers" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Hide Settings" })).toBeNull();
     expect(screen.getByTitle("Settings always stays in the menu.")).toBeInTheDocument();
+    // SA-C LOW (7302929306): the reason is reachable by a screen reader, never only a title on an aria-hidden span
+    const reason = screen.getByText("Settings always stays in the menu.");
+    expect(reason.closest("[aria-hidden='true']")).toBeNull();
   });
 
   it("SA-C: the help line says hiding a page is not access control", async () => {
@@ -200,7 +208,9 @@ describe("SidebarEditor", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Move Customers up" }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     // SA-C: one line, no second description line
-    expect(await screen.findByText("Couldn't save the sidebar. Try again.")).toBeInTheDocument();
+    const title = await screen.findByText("Couldn't save the sidebar. Try again.");
+    // R-529 LOW: the whole toast is that one line, so no description renders at all
+    expect(title.parentElement).toHaveTextContent(/^Couldn't save the sidebar\. Try again\.$/);
     expect(screen.queryByText(/internal detail the user must not see/)).toBeNull();
     expect(screen.queryByText(/please try again/i)).toBeNull();
   });
