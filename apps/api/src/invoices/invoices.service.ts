@@ -471,7 +471,7 @@ export class InvoicesService {
   ) {
     const replay = invoiceCreateReplay(this.idempotency, this.prisma, opts?.idempotencyKey, dto);
     const prior = await replay.before(); // IF-1a: a committed replay, before any number is reserved
-    if (prior) return prior;
+    if (prior) return replay.deliver(prior, dto.send, (id) => this.send(id));
     const issueDateInput = dto.issueDate ? issueDateStamp(dto.issueDate) : null; // #2197: 400 first
     const due = dueDateStamps(dto); // #2256: the due dates too, refused before any read or write
     assertFiniteInvoiceInput(dto); // N4: NaN is a 400, not a silent $0
@@ -620,13 +620,8 @@ export class InvoicesService {
       throw err;
     }
 
-    // If the caller wants to immediately send the invoice, transition DRAFT → SENT
-    // Row 466: the draft is committed; a send failure must still hand the client its id.
-    if (dto.send && !replay.replayed) {
-      return sendAfterCommit({ invoiceId: invoice.id }, () => this.send(invoice.id));
-    }
-
-    return invoice;
+    // dto.send: DRAFT → SENT after the commit; row 466: a send failure still hands the client its id (invoice-create-replay.ts)
+    return replay.deliver(invoice, dto.send, (id) => this.send(id));
   }
 
   /**

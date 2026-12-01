@@ -1,7 +1,8 @@
-import { ConflictException } from "@nestjs/common";
+import { ConflictException, GoneException } from "@nestjs/common";
 import { createHash } from "crypto";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import type { IdempotencyService } from "../common/idempotency.service";
+import { sendAfterCommit } from "./send-after-commit";
 
 /**
  * IF-1a: the optional Idempotency-Key of POST /invoices (the shape of inventory/po-create-guard.ts).
@@ -13,6 +14,11 @@ import type { IdempotencyService } from "../common/idempotency.service";
  *    its key commit or roll back together. A twin found here returns the twin's invoice; its own number, reserved
  *    before the transaction (B100), is the gap that trade already accepts.
  *  - The same key with a different body is 409 INVOICE_CREATE_KEY_CONFLICT, before anything is written.
+ *  - R-635 M1: a key whose invoice has since been deleted is 410 INVOICE_REPLAY_TARGET_REMOVED. `before()` finds it,
+ *    so it writes nothing and reserves no number (a client retries with a new key).
+ *  - R-635 M2 (`deliver`): a create-and-send replay found by `before()` sends the invoice when it is still DRAFT (the
+ *    first request's send failed after its commit, row 466); `markSent` re-checks the status under its lock. A twin
+ *    found in `run()` is never sent here: its own request, still running, sends it.
  *  - No key (or no IdempotencyService): exactly today's create.
  */
 const SCOPE = "invoiceCreate";
@@ -73,24 +79,42 @@ export function invoiceCreateReplay(
     }
     return hit.invoiceId;
   };
-  const load = (id: string) =>
-    prisma.forTenant().invoice.findUnique({ where: { id }, include: CREATED_INCLUDE });
+  const load = async (id: string) => {
+    const inv = await prisma
+      .forTenant()
+      .invoice.findUnique({ where: { id }, include: CREATED_INCLUDE });
+    if (inv) return inv;
+    throw new GoneException({
+      code: API_ERROR_CODES.INVOICE_REPLAY_TARGET_REMOVED,
+      message: "The invoice this Idempotency-Key created has been deleted. Retry with a new key.",
+    });
+  };
 
   let replayed = false;
+  let committedReplay = false;
   return {
-    /** True once a replay was returned (before or in the transaction): the caller must not send it again. */
-    get replayed(): boolean {
-      return replayed;
-    },
-
     /** The stored invoice for a committed replay, else null. Runs before any number is reserved. */
-    async before(): Promise<unknown> {
+    async before() {
       if (!idem || !key) return null;
       const id = storedId(
         await prisma.tenantTransaction((tx) => idem.check<Stored>(key, tenantId, SCOPE, tx)),
       );
-      if (id) replayed = true;
-      return id ? load(id) : null;
+      if (!id) return null;
+      const inv = await load(id);
+      replayed = committedReplay = true;
+      return inv;
+    },
+
+    /** Row 466 and R-635 M2: the send step of create-and-send, after the commit. Returns what POST /invoices answers. */
+    deliver<T extends { id: string; status?: string }, R>(
+      invoice: T,
+      send: boolean | undefined,
+      sendInvoice: (id: string) => Promise<R>,
+    ): Promise<R> | T {
+      const go = send && (!replayed || (committedReplay && invoice.status === "DRAFT"));
+      return go
+        ? sendAfterCommit({ invoiceId: invoice.id }, () => sendInvoice(invoice.id))
+        : invoice;
     },
 
     /** The create transaction: lock, re-check, `write`, save. Returns the new invoice or the twin's. */
