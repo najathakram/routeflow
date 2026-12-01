@@ -496,7 +496,5 @@ export function dispatchPlanChange(
   } else {
     mutations.subscribe({ planKey: preview.planKey, cycle: mutations.cycle }, options);
   }
-  // AUTOPAY-1 PR-1: until PR-W2 adds its checkout branch, a CHECKOUT quote (card-first ON only) still posts subscribe,
-  // today's path, so the outcome names what was posted.
-  return { outcome: "dispatched", action: action === "CHECKOUT" ? "SUBSCRIBE" : action };
+  return { outcome: "dispatched", action };
 }
