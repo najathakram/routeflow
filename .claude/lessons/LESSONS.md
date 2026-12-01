@@ -193,6 +193,13 @@
 
 ## domain
 
+### L-429 · 2026-12-01 · domain · a scoped reader takes its business id as a required argument and refuses an empty one before any query (#4751)
+
+- **Symptom:** `configReaderOf` accepted a call with no business id, and one caller made such a call.
+- **Root cause:** the id was an optional parameter, so leaving it out compiled and ran instead of failing.
+- **Lesson:** **Make the business id of a scoped reader a required parameter with no default, and refuse a null, undefined or empty value with a coded error before any query. Sweep every caller with a scan pin, because a type that allows `null` or `undefined` still compiles at a call site that forgot the id.**
+- **Guard:** `apps/api/src/invoices/invoice-line-grouping.spec.ts`: "a missing tenantId (null / undefined / "") is refused with a coded error and runs no query" and "every caller in apps/api/src passes a tenantId" (both red on master); error code `SYSTEM_CONFIG_TENANT_REQUIRED`.
+
 ### L-427 · 2026-11-30 · domain · when a quantity feeds money, store its billed and never-billed split once, when the state is claimed under the lock, and every money reader takes one helper (#4597, B1458)
 
 - **Symptom:** a return of pieces the customer was never charged for (ordered 12, billed 10, 2 brought back) refunded $10.00 and booked a tax REVERSAL of 2; the same happened after a delivered correction lowered the line.
@@ -357,13 +364,6 @@
 - **Root cause:** the box committed on every keystroke and a scanner types digits as keys, so each prefix was a valid quantity and the last one accepted stayed.
 - **Lesson:** **Where a scanner can type into a focused box, hold the text and commit once on a boundary through the screen's own commit path, refuse an out-of-range whole with one sentence, and clear the held ref before the commit so the blur after an Enter refocus finds nothing. Make the mode opt-in per screen; the order builder keeps per-keystroke commit. Cf. [[L-385]].**
 - **Guard:** `use-held-qty.ts`; `CounterSaleScreen.qty-hold.test.tsx`, `CounterLineRow.qty-refusal.test.tsx` (a scanned code, Esc, Undo merge).
-
-### L-394 · 2026-11-19 · web · a scroll snap with inertia on reads its speed from the scrub's catch-up, not the hand, and throws a stopped scroll to a far beat; keep inertia off and drive the snap with real wheel input (#4367)
-
-- **Symptom:** on the home wheel a flick that stopped inside the come-apart was thrown to the far end of the wheel about 1.5 s later (T9: 600 to 1118, then 1698).
-- **Root cause:** with `inertia` on, ScrollTrigger's snap takes its velocity from the scrubbed timeline catching up to the page, which keeps moving after the hand has stopped, so it snapped to a beat in the direction of that stale speed.
-- **Lesson:** **A snap on a scrubbed timeline sets `inertia: false` and lets `snapTo` settle on the nearest beat; a snap is proved with real wheel input and the snap switched on, because a test that sets `scrollTo` never feels the speed. A script writes the scroll position only after the person has stopped (a scroll-end wait), or it cancels their scroll.**
-- **Guard:** `apps/web/e2e/84-site-proof-wheel.spec.ts` T9 (real wheel input, snap on; seen red at the middle commit with inertia on); the comment beside `snap` in `public/site/graphics/rf-wheel-up.js`. Cf. [[L-381]], [[L-392]] (the same PR repaired another raw-control-byte pin).
 
 ### L-385 · 2026-11-15 · web · one exported predicate says whether a key starts a scan run; each screen decides only where the scan goes (#4320, B1310, B1314)
 

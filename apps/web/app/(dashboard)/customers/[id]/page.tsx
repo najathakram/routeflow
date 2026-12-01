@@ -2415,6 +2415,7 @@ function CustomerDetailPageInner({ id }: { id: string }) {
               statement={statement}
               statementFailed={statementFailed}
               onViewInvoices={() => setActiveTab("invoices")}
+              onViewBilling={() => setActiveTab("billing")}
             />
 
             {/* New fields & tags row */}
