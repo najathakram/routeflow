@@ -1,7 +1,7 @@
 import { NotFoundException } from "@nestjs/common";
 import { roundMoney } from "@routeflow/pricing";
 import type { InvoiceRevisionEntry } from "@routeflow/types";
-import { revisedRowsOf } from "./invoice-detail-read";
+import { revisedAtByInvoice, revisedRowsOf } from "./invoice-detail-read";
 
 /**
  * IF-2b (decision record 2026-12-01 invoice-first, section 11): the `invoice.revised` audit row IS the revision record.
@@ -59,3 +59,25 @@ export async function revisionCountOf(
   ]);
   return all - figureFree;
 }
+
+/** IF-2b: the invoice read's revision fields: when it was last revised, and how many money edits it has had. */
+export async function revisionFieldsOf(
+  db: Parameters<typeof revisedAtByInvoice>[0] & Parameters<typeof revisionCountOf>[0],
+  invoiceId: string,
+) {
+  const [revisedAt, revisionCount] = await Promise.all([
+    revisedAtByInvoice(db, [invoiceId]).then((m) => m.get(invoiceId) ?? null),
+    revisionCountOf(db, invoiceId),
+  ]);
+  return { revisedAt, revisionCount };
+}
+
+/** IF-2b: both sides of an order-edit restatement: the row before with the lines it billed, the row after with its own. */
+export const revisionSides = <B extends object, A extends { items?: unknown[] | null }>(
+  before: B,
+  beforeLines: unknown[] | null | undefined,
+  after: A,
+) => ({
+  before: { ...before, lines: (beforeLines ?? []) as Array<Record<string, any>> },
+  after: { ...after, lines: (after.items ?? []) as Array<Record<string, any>> },
+});

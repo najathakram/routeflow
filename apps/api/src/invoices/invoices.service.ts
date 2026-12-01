@@ -62,8 +62,8 @@ import {
   discountModeOf,
   newDocumentDiscountMode,
 } from "../common/discount-tax-mode";
-import { deriveInvoiceDetailFields, revisedAtByInvoice } from "./invoice-detail-read";
-import { readInvoiceRevisions, revisionCountOf } from "./invoice-revisions";
+import { deriveInvoiceDetailFields } from "./invoice-detail-read";
+import { readInvoiceRevisions, revisionFieldsOf, revisionSides } from "./invoice-revisions";
 import * as du from "./invoice-display-unit"; // SA-827 display units
 import {
   HANDOVER_SOLD_BY_SELECT,
@@ -1603,13 +1603,11 @@ export class InvoicesService {
       where: { invoiceId: draft.id },
       // 683 (SA-789 F2): the regulated content too, compared after the re-create below
       select: {
-        ...REVISION_LINE_SELECT, // IF-2b: the mirror's revision row `before`
+        ...REVISION_LINE_SELECT, // IF-2b: the mirror's revision row `before` (with qty, subtotal)
         orderItemId: true,
         productId: true, // W-1485: the carry matches on the product too
         productCategoryLabel: true, // W-1485: carried onto the rebuilt lines
         unitsPerBox: true,
-        qty: true,
-        subtotal: true,
         trackedCategoryId: true,
         trackedSubcategoryId: true,
         unitLabel: true,
@@ -1728,8 +1726,7 @@ export class InvoicesService {
       await auditRestatement(db, {
         orderId,
         actor: opts.actor ?? null,
-        before: { ...(draft as any), lines: priorItems }, // IF-2b: full before/after values
-        after: { ...updated, lines: updated.items ?? [] },
+        ...revisionSides(draft, priorItems, updated), // IF-2b: full before/after values
         linesChanged: countLinesChanged(priorItems, itemsData),
         paid: splitConfirmed((draft as any).payments).cash, // external money only
       });
@@ -2143,8 +2140,7 @@ export class InvoicesService {
         await auditRestatement(db, {
           orderId: order.id,
           actor: opts?.actor ?? null,
-          before: { ...pd.draft, lines: pd.draft.items ?? [] }, // IF-2b: full before/after values
-          after: { ...inv, lines: inv.items ?? [] },
+          ...revisionSides(pd.draft, pd.draft.items, inv), // IF-2b: full before/after values
           linesChanged: countLinesChanged(pd.draft.items ?? [], pd.itemsData),
           paid: splitConfirmed(pd.draft.payments).cash, // external money only
         });
@@ -2895,7 +2891,6 @@ export class InvoicesService {
     return computeInvoiceKpiSummary(deps, viewerToday, user);
   }
 
-  /** IF-2b: the invoice's revision entries, oldest first (staff route; another tenant's invoice is a 404). */
   revisions(id: string) {
     return readInvoiceRevisions(this.prisma.forTenant(), id);
   }
@@ -2987,8 +2982,7 @@ export class InvoicesService {
         new Date(),
         (await this.resolveTenantInvoiceDefaults()).timezone,
       ),
-      revisedAt: (await revisedAtByInvoice(db, [id])).get(id) ?? null,
-      revisionCount: await revisionCountOf(db, id), // IF-2b: money edits only
+      ...(await revisionFieldsOf(db, id)), // IF-2b: revisedAt, and revisionCount (money edits only)
       items: withFamilyNames(
         invoiceLinesInOrder(await du.itemsWithDisplayUnits(db, inv, this.entitlements)),
       ), // SA-1058; #2717 M3 + SA-827; the order reads the stored text, the family name composes after it
