@@ -11,6 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import {
+  ACE,
   FORMAT,
   FULL_INSTALL_GB,
   MIN_FREE_GB,
@@ -28,6 +29,7 @@ import {
   main,
   rebaseLink,
   storeStep,
+  winAcl,
   workspaceDirs,
 } from "./tree-install.mjs";
 
@@ -165,6 +167,23 @@ const fakeRun = (calls) => (cmd, args, opts) => {
   mkLink(path.join(d, "apps", "api"), path.join(d, "node_modules", "@acme", "api"));
   return 0;
 };
+const fakeAcl = {
+  stripped: new Set(),
+  seal() {},
+  missing: (ps) => ps.filter((p) => fakeAcl.stripped.has(p)),
+};
+const testAcl = IS_WIN ? winAcl : fakeAcl;
+const icacls = (...a) => spawnSync("icacls", a, { windowsHide: true }).status;
+const unseal = (p) => (IS_WIN ? icacls(p, "/remove:d", "*S-1-1-0") : fakeAcl.stripped.add(p));
+const reseal = (p) => (IS_WIN ? icacls(p, "/deny", ACE) : fakeAcl.stripped.delete(p));
+const tryWrite = (p) => {
+  try {
+    fs.writeFileSync(p, "tampered");
+    return "wrote";
+  } catch (e) {
+    return ["EPERM", "EACCES"].includes(e.code) ? "refused" : e.code;
+  }
+};
 const env = { RF_INSTALL_STORE: storeBase };
 const deps = (calls, extra = {}) => ({
   env,
@@ -172,6 +191,7 @@ const deps = (calls, extra = {}) => ({
   log: () => {},
   freeGb: () => 50,
   ensureHooks: () => {},
+  acl: testAcl,
   ...extra,
 });
 const treeA = mkTree("treeA");
@@ -299,13 +319,16 @@ const before = treeHash(path.join(treeB, "node_modules"));
 write(path.join(treeA, "node_modules", ".prisma", "client", "index.js"), "generated\n"); // prisma generate
 write(path.join(treeA, "node_modules", ".cache", "jest", "x"), "cache\n"); // tool caches
 fs.appendFileSync(hidden, "\n"); // npm rewrites its hidden lockfile
-let inPlace = "wrote";
-try {
-  fs.writeFileSync(tf, "tampered"); // a stray in-place write
-} catch (e) {
-  inPlace = ["EPERM", "EACCES"].includes(e.code) ? "blocked" : e.code;
+check("an in-place write to a linked file is refused", ROOT ? "refused" : tryWrite(tf), "refused");
+if (IS_WIN) {
+  const ps = ["-NoProfile", "-Command", `Set-Content -LiteralPath '${tf}' -Value x`];
+  const st = spawnSync("powershell", ps, { windowsHide: true }).status;
+  check(
+    "PowerShell Set-Content on a linked file is refused",
+    [st !== 0, fs.readFileSync(sf, "utf8")],
+    [true, "module.exports = 1;\n"],
+  );
 }
-check("an in-place write to a linked file is blocked", ROOT ? "blocked" : inPlace, "blocked");
 const pj = path.join(treeA, "node_modules", "left-pad", "package.json");
 fs.unlinkSync(pj); // replace = unlink + create
 fs.writeFileSync(pj, '{"version":"9.9.9"}');
@@ -317,15 +340,25 @@ check(
 );
 check(
   "store passes its check after tree A ran its tools",
-  checkStore(storeDir, manifest, plan, sha, { deep: true }),
+  checkStore(storeDir, manifest, plan, sha, { deep: true, acl: testAcl }),
   [],
 );
 
-// a broken store falls back to a plain npm ci in the tree
+// the seal: a cleared read-only flag is not a fault (tree deleters clear it); a missing ACE is
 fs.chmodSync(sf, 0o644);
-check("checkStore: a writable store file is caught", checkStore(storeDir, manifest, plan, sha), [
-  `node_modules/left-pad/index.js: writable`,
-]);
+check(
+  "a cleared read-only flag alone is not a fault",
+  checkStore(storeDir, manifest, plan, sha, { acl: testAcl }),
+  [],
+);
+if (IS_WIN)
+  check("the ACE still refuses a write once the flag is cleared", tryWrite(sf), "refused");
+unseal(sf);
+check(
+  "checkStore: a store file without the ACE is caught",
+  checkStore(storeDir, manifest, plan, sha, { acl: testAcl }).map((b) => b.replace(/ of \d+/, "")),
+  ["deny ACE missing on 1 sampled"],
+);
 const treeC = mkTree("treeC");
 const callsC = [];
 check("tree C: failed check falls back, exit 0", await main(["--tree", treeC], deps(callsC)), 0);
@@ -339,21 +372,32 @@ check(
   fs.existsSync(path.join(treeC, "node_modules", TREE_MARKER)),
   false,
 );
-fs.writeFileSync(sf, "module.exports = 2;\n"); // same size, new content
-fs.utimesSync(sf, new Date(manifest.sealedAtMs - 5000), new Date(manifest.sealedAtMs - 5000));
-fs.chmodSync(sf, 0o444);
+const old = new Date(manifest.sealedAtMs - 5000);
+fs.writeFileSync(sf, "module.exports = 2;\n"); // same size, new content, old mtime, sealed again
+fs.utimesSync(sf, old, old);
+reseal(sf);
 check(
   "stat check alone misses a same-size rewrite with an old mtime",
-  checkStore(storeDir, manifest, plan, sha),
+  checkStore(storeDir, manifest, plan, sha, { acl: testAcl }),
   [],
 );
-check("the deep check catches it", checkStore(storeDir, manifest, plan, sha, { deep: true }), [
-  "content hash differs from the seal",
-]);
-fs.chmodSync(sf, 0o644);
+check(
+  "the deep check catches it",
+  checkStore(storeDir, manifest, plan, sha, { deep: true, acl: testAcl }),
+  ["content hash differs from the seal"],
+);
+unseal(sf);
 fs.writeFileSync(sf, "module.exports = 1;\n");
-fs.utimesSync(sf, new Date(manifest.sealedAtMs - 5000), new Date(manifest.sealedAtMs - 5000));
+fs.utimesSync(sf, old, old);
 fs.chmodSync(sf, 0o444);
+reseal(sf);
+const treeN = mkTree("treeN");
+const callsN = [];
+check(
+  "a host with no seal (non-Windows): plain npm ci",
+  [await main(["--tree", treeN], deps(callsN, { acl: null })), callsN[0].args[3]],
+  [0, "tree-install-fallback"],
+);
 
 // kill switch, floor on the fallback, existing node_modules
 const treeD = mkTree("treeD");
@@ -404,6 +448,9 @@ check("unknown argument is refused", await outcome(() => main(["--dry-run"], dep
 const treeF = mkTree("treeF");
 const storeBase2 = path.join(tmp, "store2");
 const callsF = [];
+const v2b = path.join(storeBase2, `v${FORMAT}`);
+fs.mkdirSync(path.join(v2b, "x.building-999999999-1"), { recursive: true });
+fs.mkdirSync(path.join(v2b, `y.building-${process.pid}-1`), { recursive: true });
 const racing = (cmd, args, opts) => {
   const r = fakeRun(callsF)(cmd, args, opts);
   if (args.at(-2) === "--store-step") write(path.join(treeF, "node_modules", "other", "x.js"), "x");
@@ -419,6 +466,11 @@ check(
     fs.existsSync(path.join(storeBase2, `v${FORMAT}`, sha, MANIFEST)),
   ],
   ["refused", ["other"], true],
+);
+check(
+  "the next build removed an ended run's .building folder, kept a live one",
+  fs.readdirSync(v2b).filter((d) => d.includes(".building-")),
+  [`y.building-${process.pid}-1`],
 );
 
 // fix 3: every link target is judged before the first write
@@ -454,14 +506,15 @@ check(
 );
 const bin = { ...one, links: [{ rel: "node_modules/.bin/lp", raw: "../left-pad/index.js" }] };
 check(
-  "a .bin link to a store file: allowed off Windows, refused (file target) on Windows",
+  "a link into node_modules (not a workspace folder): refused",
   await outcome(() => linkTargets(storeDir, treeG, bin, workspaceDirs(LOCK))),
-  IS_WIN ? "refused" : "no throw",
+  "refused",
 );
 
 // LOW: the plan file is sealed by its hash
 const planPath = path.join(storeDir, PLAN_FILE);
 const planOrig = fs.readFileSync(planPath);
+unseal(planPath);
 fs.chmodSync(planPath, 0o644);
 fs.writeFileSync(planPath, JSON.stringify({ ...plan, files: plan.files.slice(1) }));
 const treeH = mkTree("treeH");
@@ -477,47 +530,72 @@ check(
 );
 fs.writeFileSync(planPath, planOrig);
 fs.chmodSync(planPath, 0o444);
+reseal(planPath);
 
-// fix 1(a), Windows: which deleters flip the read-only flag that a store file shares with its tree links
+// Windows: every tree deleter removes a linked tree; the store stays sealed and the next tree links
 if (IS_WIN) {
-  const proof = path.join(tmp, "deleters");
+  const repo = mkTree("repo");
   const sh = (c, a, cwd) => spawnSync(c, a, { cwd, encoding: "utf8", windowsHide: true }).status;
-  const flips = {};
-  for (const how of [
-    "del /f",
-    "rmdir /s /q",
-    "git worktree remove",
-    "node rm",
-    "git bash rm -rf",
-  ]) {
-    const d = path.join(proof, how.replace(/[^a-z]+/g, "-"));
-    const sfile = path.join(d, "store", "f.js");
-    write(sfile, "sealed");
-    fs.chmodSync(sfile, 0o444);
-    const repo = path.join(d, "repo");
-    const wt = path.join(repo, "wt");
-    write(path.join(repo, ".gitignore"), "node_modules");
-    sh("git", ["init", "-q"], repo);
-    sh("git", ["add", ".gitignore"], repo);
-    sh("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "t"], repo);
+  write(path.join(repo, ".gitignore"), "node_modules\n");
+  write(path.join(repo, ".gitattributes"), "* -text\n"); // same lockfile bytes, so the same store
+  sh("git", ["init", "-q"], repo);
+  sh(
+    "git",
+    [
+      "add",
+      "package.json",
+      "package-lock.json",
+      "apps",
+      "packages",
+      ".gitignore",
+      ".gitattributes",
+    ],
+    repo,
+  );
+  sh("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "t"], repo);
+  const deleters = {
+    "del /f /s /q": (wt) =>
+      sh("cmd", ["/c", "del", "/f", "/s", "/q", path.join(wt, "node_modules")]),
+    "rmdir /s /q": (wt) => sh("cmd", ["/c", "rmdir", "/s", "/q", wt]),
+    "git worktree remove": (wt) => sh("git", ["worktree", "remove", wt], repo),
+    "git worktree remove --force": (wt) => sh("git", ["worktree", "remove", "--force", wt], repo),
+    "Remove-Item -Recurse -Force": (wt) =>
+      sh("powershell", [
+        "-NoProfile",
+        "-Command",
+        `Remove-Item -LiteralPath '${wt}' -Recurse -Force`,
+      ]),
+    "node rm": (wt) => (fs.rmSync(wt, { recursive: true, force: true }), 0),
+    "git bash rm -rf": (wt) => sh("rm", ["-rf", wt]),
+  };
+  const rows = {};
+  const want = {};
+  let n = 0;
+  for (const [how, del] of Object.entries(deleters)) {
+    const wt = path.join(tmp, `wt${n++}`);
     sh("git", ["worktree", "add", "-q", "--detach", wt], repo);
-    const link = path.join(wt, "node_modules", "p", "f.js");
-    fs.mkdirSync(path.dirname(link), { recursive: true });
-    fs.linkSync(sfile, link);
-    if (how === "del /f") sh("cmd", ["/c", "del", "/f", "/q", link]);
-    else if (how === "rmdir /s /q") sh("cmd", ["/c", "rmdir", "/s", "/q", wt]);
-    else if (how === "git worktree remove") sh("git", ["worktree", "remove", "--force", wt], repo);
-    else if (how === "node rm") fs.rmSync(wt, { recursive: true, force: true });
-    else sh("rm", ["-rf", wt]);
-    flips[how] = [!fs.existsSync(link), Boolean(fs.statSync(sfile).mode & 0o200)];
+    const calls = [];
+    const linked = (await main(["--tree", wt], deps(calls))) === 0 && calls.length === 2;
+    const link = path.join(wt, "node_modules", "left-pad", "index.js");
+    const delExit = del(wt);
+    const after = checkStore(storeDir, manifest, plan, sha);
+    rows[how] = {
+      linked,
+      delExit,
+      linkGone: !fs.existsSync(link),
+      storeWrite: tryWrite(sf),
+      after,
+    };
+    want[how] = { linked: true, delExit: 0, linkGone: true, storeWrite: "refused", after: [] };
   }
-  check("deleters on Windows: [link gone, store file writable after]", flips, {
-    "del /f": [true, true],
-    "rmdir /s /q": [true, true],
-    "git worktree remove": [true, true],
-    "node rm": [true, false],
-    "git bash rm -rf": [true, false],
-  });
+  check("every deleter: tree linked, removed, store write refused, store check clean", rows, want);
+  const last = mkTree("treeLast");
+  const callsL = [];
+  check(
+    "the next tree after all deleters links with no fallback",
+    [await main(["--tree", last], deps(callsL)), callsL.length, fs.readFileSync(sf, "utf8")],
+    [0, 2, "module.exports = 1;\n"],
+  );
 }
 
 fs.rmSync(tmp, { recursive: true, force: true }); // our own temp dir only (fs.rm unlinks junctions, never follows them)
