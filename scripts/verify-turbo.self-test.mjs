@@ -93,6 +93,7 @@ import {
   listPinSpecs,
   STATIC_SCAN_SPECS,
   PIN_SPEC_PATTERN,
+  STATIC_PIN_WORKERS,
   laneRefusal,
   localLane,
 } from "./verify-turbo.mjs";
@@ -1938,32 +1939,36 @@ check(
     "apps/api/src/billing/plan-key-writers.pin.spec.ts",
   ];
   const calls = planStaticPins({ pinFiles, workspaces });
-  const apiFiles = calls[0].argv.slice(calls[0].argv.indexOf("--") + 1);
+  const paths = (c) => c.argv.slice(c.argv.indexOf("--") + 1);
+  const flags = (c) => c.argv.slice(0, c.argv.indexOf("--"));
+  const serialApi = paths(calls[1]);
   check(
-    "SPIN1 one call per workspace (sorted), run from it; api serialized; pins as ONE pattern; no-bare-cron + every REPO_WIDE_PIN by path",
+    "SPIN1 per workspace (sorted): pins as ONE pattern in parallel (4 workers); other scan specs by path, in band",
     [
       calls.map((c) => [c.cwd, c.pins, c.staticPins]),
-      calls[0].argv.slice(0, calls[0].argv.indexOf("--")),
-      calls[1].argv,
-      apiFiles.includes("src/common/no-bare-cron.spec.ts"),
-      REPO_WIDE_PINS.every((p) => apiFiles.includes(p.file.replace(/^apps\/api\//, ""))),
-      [
-        apiFiles.filter((f) => f === PIN_SPEC_PATTERN).length,
-        apiFiles.some((f) => f.includes("plan-key-writers")),
-      ],
-      STATIC_SCAN_SPECS,
+      calls.map(flags),
+      calls.map((c) => paths(c).filter((p) => p === PIN_SPEC_PATTERN).length),
+      serialApi.includes("src/common/no-bare-cron.spec.ts"),
+      REPO_WIDE_PINS.every((p) => serialApi.includes(p.file.replace(/^apps\/api\//, ""))),
+      calls.some((c) => paths(c).some((p) => p.includes("plan-key-writers"))),
+      [STATIC_SCAN_SPECS, STATIC_PIN_WORKERS],
     ],
     [
       [
         ["apps/api", true, true],
+        ["apps/api", true, true],
         ["packages/pricing", true, true],
       ],
-      ["jest", "--testPathIgnorePatterns=/node_modules/", "--runInBand"],
-      ["jest", "--testPathIgnorePatterns=/node_modules/", "--", "\\.pin\\.spec\\.tsx?$"],
+      [
+        ["jest", "--testPathIgnorePatterns=/node_modules/", "--maxWorkers=4"],
+        ["jest", "--testPathIgnorePatterns=/node_modules/", "--runInBand"],
+        ["jest", "--testPathIgnorePatterns=/node_modules/", "--maxWorkers=4"],
+      ],
+      [1, 0, 1],
       true,
       true,
-      [1, false],
-      ["apps/api/src/common/no-bare-cron.spec.ts"],
+      false,
+      [["apps/api/src/common/no-bare-cron.spec.ts"], 4],
     ],
   );
   check(
@@ -1986,7 +1991,7 @@ check(
       ci.calls.some((c) => c.pins || c.jest),
       planTurboCalls({ scope, staticPins: calls }).calls.some((c) => c.staticPins),
     ],
-    [2, ci.calls.map((c) => c.args), false, false],
+    [3, ci.calls.map((c) => c.args), false, false],
   );
   const real = listPinSpecs(ROOT);
   check(

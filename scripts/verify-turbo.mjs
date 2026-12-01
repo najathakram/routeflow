@@ -281,38 +281,38 @@ export const PIN_SPEC_PATTERN = "\\.pin\\.spec\\.tsx?$";
  * STATIC pins (B1 follow-up, lead 2026-12-01; #4724 went red in CI on pricing's no-hand-rolled-money-rounding, #4730
  * on api's fixture-git-env-scrub). A static push skips Jest, but these specs SCAN the repo (any workspace's files,
  * scripts/, hooks), so no affected-scope rule relates them to the diff: every one runs on every static push, one
- * jest call per workspace, from that workspace. `pinFiles` is the tracked `*.pin.spec.ts(x)` list (repo paths);
+ * jest call set per workspace, from that workspace. `pinFiles` is the tracked `*.pin.spec.ts(x)` list (repo paths);
  * `workspaces` is loadWorkspaces' [{ name, dir }]. A workspace named in `excluded` (VERIFY_EXCLUDE) is dropped.
- * The api call carries --runInBand: REPO_WIDE_PINS spawn real children (same reason as withPins). Pure.
- * A workspace's pin specs travel as ONE path pattern (PIN_SPEC_PATTERN), not 89 paths: on Windows npx runs through
- * cmd.exe, whose 8191-character command line a growing path list would cross. Other scan specs go by path.
+ * Cost (measured 12-01 in an installed tree): all api scan specs in ONE --runInBand call took 283 s, as long as the
+ * api#test run B1 removed. So each workspace gets up to two calls: its pin specs as ONE path pattern (PIN_SPEC_PATTERN,
+ * not 89 paths: on Windows npx runs through cmd.exe, whose 8191-character line a path list would cross) in parallel
+ * under STATIC_PIN_WORKERS, and the other scan specs by path, --runInBand (REPO_WIDE_PINS spawn real children, the
+ * same reason as withPins). Pure.
  */
+export const STATIC_PIN_WORKERS = 4;
 export function planStaticPins({ pinFiles, workspaces, excluded = [] }) {
   const byDir = new Map();
   const add = (file) => {
     const ws = workspaces.find((w) => file.startsWith(`${w.dir}/`));
     if (!ws || excluded.includes(ws.name)) return;
-    if (!byDir.has(ws.dir)) byDir.set(ws.dir, new Set());
-    byDir
-      .get(ws.dir)
-      .add(PIN_FILE_RE.test(file) ? PIN_SPEC_PATTERN : file.slice(ws.dir.length + 1));
+    if (!byDir.has(ws.dir)) byDir.set(ws.dir, { pins: false, serial: new Set() });
+    if (PIN_FILE_RE.test(file)) byDir.get(ws.dir).pins = true;
+    else byDir.get(ws.dir).serial.add(file.slice(ws.dir.length + 1));
   };
   for (const f of [...pinFiles, ...STATIC_SCAN_SPECS, ...REPO_WIDE_PINS.map((p) => p.file)]) add(f);
+  // "--" ends the array option (see withPins); every flag sits before it.
+  const call = (cwd, flags, paths) => ({
+    pins: true,
+    staticPins: true,
+    cwd,
+    argv: ["jest", "--testPathIgnorePatterns=/node_modules/", ...flags, "--", ...paths],
+  });
   return [...byDir.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([dir, files]) => ({
-      pins: true,
-      staticPins: true,
-      cwd: dir,
-      // "--" ends the array option (see withPins); every flag sits before it.
-      argv: [
-        "jest",
-        "--testPathIgnorePatterns=/node_modules/",
-        ...(dir === "apps/api" ? ["--runInBand"] : []),
-        "--",
-        ...[...files].sort(),
-      ],
-    }));
+    .flatMap(([dir, { pins, serial }]) => [
+      ...(pins ? [call(dir, [`--maxWorkers=${STATIC_PIN_WORKERS}`], [PIN_SPEC_PATTERN])] : []),
+      ...(serial.size ? [call(dir, ["--runInBand"], [...serial].sort())] : []),
+    ]);
 }
 
 /** Every tracked `*.pin.spec.ts(x)` (repo paths). Throws when git cannot list them: a static push fails closed. */
