@@ -55,7 +55,7 @@ describe("PR-N1 the notice cron", () => {
     await h.cron.runAt(new Date(+later + 3600_000));
     expect(h.sendPlatform).toHaveBeenCalledTimes(2);
     expect(h.sent()[1].text).toContain("$198.00");
-    expect(h.sent()[1].text).toContain("Jan 29, 2027");
+    expect(h.sent()[1].text).toContain("January 29, 2027");
   });
 
   it("N1.4 TEST-class business: 0 sends", async () => {
@@ -147,6 +147,17 @@ describe("PR-N1 the notice cron", () => {
       expect(fail.claims.size).toBe(0);
       expect(fail.prisma.auditLog.create).not.toHaveBeenCalled();
     }
+  });
+
+  it("R-596 F2/F5 a crash between the claim and the send releases the claim: no audit, and the next run sends once", async () => {
+    const h = noticeHarness();
+    h.sendPlatform.mockRejectedValueOnce(new Error("mail provider down"));
+    expect(await h.cron.runAt(DEC_9)).toMatchObject({ failed: 1, sent: {} });
+    expect(h.claims.size).toBe(0);
+    expect(h.prisma.auditLog.create).not.toHaveBeenCalled();
+    expect(await h.cron.runAt(DEC_9)).toMatchObject({ failed: 0, sent: { due: 1 } });
+    await h.cron.runAt(DEC_9);
+    expect(h.sendPlatform).toHaveBeenCalledTimes(2);
   });
 
   it("one tenant failing never stops the next", async () => {

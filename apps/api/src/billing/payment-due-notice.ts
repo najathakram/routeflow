@@ -1,6 +1,7 @@
 import { fromCents } from "@routeflow/pricing";
 import { BRAND } from "../common/brand";
 import { routeflowNotice } from "../email/routeflow-mail";
+import { DUNNING_FALLBACK_ZONE } from "./dunning-config";
 import type { BillingEmailTemplate } from "./billing-notification.templates";
 import type { PaymentNoticeFacts } from "./payment-due.service";
 
@@ -35,6 +36,21 @@ export function noticeClaim(n: PaymentNotice, f: PaymentNoticeFacts) {
   };
 }
 
+/**
+ * SA ruling on R-564: a deadline prints as its instant's calendar day in the business's zone, long-form en-US, the
+ * web banner's `formatChargeDate` rule (SA-801/806). Read with "before", never "by", never a clock time: that day is
+ * never later than the instant in any zone. A bad zone falls back to UTC (`DUNNING_FALLBACK_ZONE`).
+ */
+export function noticeDeadlineDay(instant: Date, zone: string): string {
+  const fmt = (timeZone: string) =>
+    new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "long", day: "numeric" });
+  try {
+    return fmt(zone).format(instant);
+  } catch {
+    return fmt(DUNNING_FALLBACK_ZONE).format(instant);
+  }
+}
+
 const usd = (cents: number) =>
   new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(fromCents(cents));
 
@@ -42,12 +58,13 @@ export function paymentNoticeEmail(p: {
   notice: PaymentNotice;
   facts: PaymentNoticeFacts;
   businessName: string;
-  dateFor: (d: Date) => string;
+  /** The business's resolved zone (`resolveZone`). */
+  zone: string;
   billingUrl: string;
 }): BillingEmailTemplate {
   const { view } = p.facts;
-  const holdOn = p.dateFor(p.facts.termsHoldUntil);
-  const chargeOn = p.dateFor(p.facts.anchorAt);
+  const holdOn = noticeDeadlineDay(p.facts.termsHoldUntil, p.zone);
+  const chargeOn = noticeDeadlineDay(p.facts.anchorAt, p.zone);
   const due = p.notice.stage === "due";
   const heading = `${p.notice.reminder ? "Reminder: y" : "Y"}our ${due ? "payment is due" : "card is needed"}`;
   return routeflowNotice({
@@ -58,7 +75,7 @@ export function paymentNoticeEmail(p: {
           [
             "Pay ",
             { b: usd(view.amountCents) },
-            ` for your ${view.periodLabel} subscription by `,
+            ` for your ${view.periodLabel} subscription before `,
             { b: holdOn },
             ` to keep using ${BRAND.name}.`,
           ],
@@ -66,7 +83,7 @@ export function paymentNoticeEmail(p: {
         ]
       : [
           [
-            "Add your card by ",
+            "Add your card before ",
             { b: holdOn },
             ` to keep ${BRAND.name} running for ${p.businessName}.`,
           ],

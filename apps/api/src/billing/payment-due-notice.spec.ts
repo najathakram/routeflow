@@ -8,10 +8,12 @@ import {
   PAYMENT_NOTICE_REMINDER_LEAD_MS,
   type PaymentNotice,
   noticeClaim,
+  noticeDeadlineDay,
   noticeStage,
   paymentNoticeEmail,
 } from "./payment-due-notice";
 import { PaymentDueService } from "./payment-due.service";
+import { formatChargeDate } from "../../../web/lib/payment-due";
 
 /**
  * AUTOPAY-1 PR-N1: the email's figures come from the banner's own planner read. The December case: $99 a month, the
@@ -28,7 +30,9 @@ const month = (m: number, id: string, status = "PAID") => ({
   periodKey: `k-${id}`,
 });
 
-async function realPaymentDue(o: { monthly?: number; invoices?: any[] } = {}) {
+async function realPaymentDue(
+  o: { monthly?: number; invoices?: any[]; billingStart?: string } = {},
+) {
   const monthly = o.monthly ?? 99;
   const db = fakeCatchupDb({
     subs: [{ tenantId: "t1", planKey: "GROWTH" }],
@@ -56,7 +60,7 @@ async function realPaymentDue(o: { monthly?: number; invoices?: any[] } = {}) {
       entityType: "tenant",
       action: AdminAuditAction.TENANT_BILLING_START_OVERRIDE,
       createdAt: new Date("2026-11-30T01:00:00Z"),
-      meta: { billingStart: "2026-12-01T12:00:00.000Z" },
+      meta: { billingStart: o.billingStart ?? "2026-12-01T12:00:00.000Z" },
     },
   });
   const stripe = fakeStripeCatchup() as any;
@@ -84,18 +88,15 @@ async function realPaymentDue(o: { monthly?: number; invoices?: any[] } = {}) {
   return new PaymentDueService(prisma, catchup, claim, stripe);
 }
 
+/** The html body as read: tags out (the date sits in its own <b>). */
+const plain = (html: string) => html.replace(/<[^>]+>/g, "");
+
 const email = (notice: PaymentNotice, f = noticeFacts()) =>
   paymentNoticeEmail({
     notice,
     facts: f,
     businessName: "Acme Retail",
-    dateFor: (d) =>
-      new Intl.DateTimeFormat("en-US", {
-        month: "short",
-        day: "numeric",
-        year: "numeric",
-        timeZone: "America/Chicago",
-      }).format(d),
+    zone: "America/Chicago",
     billingUrl: "https://app.example.test/settings/billing",
   });
 
@@ -115,10 +116,10 @@ describe("PR-N1 the payment notice", () => {
     const h = noticeHarness({ paymentDue: svc });
     await h.cron.runAt(DEC_9);
     expect(h.sendPlatform).toHaveBeenCalledTimes(1);
-    for (const body of [h.sent()[0].text, h.sent()[0].html]) {
+    for (const body of [h.sent()[0].text, plain(h.sent()[0].html)]) {
       expect(body).toContain("$99.00");
       expect(body).toContain("December 2026");
-      expect(body).toContain("Dec 29, 2026");
+      expect(body).toContain("before December 29, 2026");
     }
   });
 
@@ -129,13 +130,46 @@ describe("PR-N1 the payment notice", () => {
     expect(facts).toMatchObject({ openRfInvoiceCount: 1, supersededOpenCount: 0 });
   });
 
+  it("an INVALID latest override written since 11-30 is not Tier A: no notice facts, 0 sends, nothing counted", async () => {
+    // Dec 15 is not a 1st: validateBillingStart refuses it, the planner reads invalid_billing_start and hides the bill
+    const svc = await realPaymentDue({ billingStart: "2026-12-15T12:00:00.000Z" });
+    expect(await svc.noticeFacts("t1", DEC_9)).toBeNull();
+    const h = noticeHarness({ paymentDue: svc });
+    const run = await h.cron.runAt(DEC_9);
+    expect(h.sendPlatform).not.toHaveBeenCalled();
+    expect(run).toMatchObject({ sent: {}, wouldSend: {}, held: 0, failed: 0 });
+  });
+
+  it("deadline prints the hold instant's day in the tenant zone, with before (SA ruling on R-564)", () => {
+    const hold = new Date("2026-12-29T12:00:00Z");
+    for (const [zone, day] of [
+      ["America/Chicago", "December 29, 2026"],
+      ["Pacific/Kiritimati", "December 30, 2026"], // UTC+14: the hold is Dec 30 02:00 local
+    ]) {
+      expect(noticeDeadlineDay(hold, zone)).toBe(day);
+      expect(noticeDeadlineDay(hold, zone)).toBe(formatChargeDate(hold.toISOString(), zone));
+      const m = paymentNoticeEmail({
+        notice: { stage: "due", reminder: false },
+        facts: noticeFacts({ termsHoldUntil: hold }),
+        businessName: "Acme Retail",
+        zone,
+        billingUrl: "https://app.example.test/settings/billing",
+      });
+      for (const body of [m.text, plain(m.html)]) {
+        expect(body).toContain(`before ${day}`);
+        expect(body).not.toMatch(/\bby\b/);
+      }
+    }
+    expect(noticeDeadlineDay(hold, "Not/AZone")).toBe("December 29, 2026"); // UTC fallback
+  });
+
   it("N1.7 card needed: the email shows no amount, the add-by date and the first charge date", () => {
     const m = email({ stage: "card_needed", reminder: false }, noticeFacts({ view: CARD }));
-    for (const body of [m.text, m.html]) {
+    for (const body of [m.text, plain(m.html)]) {
       expect(body).not.toMatch(/\$\d/);
-      expect(body).toContain("Add your card by");
-      expect(body).toContain("Dec 29, 2026");
-      expect(body).toContain("Jan 1, 2027");
+      expect(body).toContain("Add your card before");
+      expect(body).toContain("before December 29, 2026");
+      expect(body).toContain("January 1, 2027");
     }
   });
 
@@ -161,6 +195,19 @@ describe("PR-N1 the payment notice", () => {
     for (const hrs of [96, 71, 70, 1]) await h.cron.runAt(at(hrs * 3600_000));
     await h.cron.runAt(at(-3600_000));
     expect(h.sent().map((m) => m.subject.startsWith("Reminder"))).toEqual([false, true]);
+  });
+
+  it("R-596 F3 a first contact inside the 72 h is not worded as a reminder, but takes the reminder's claim", async () => {
+    const f = noticeFacts();
+    const h = noticeHarness();
+    const run = await h.cron.runAt(new Date(+f.termsHoldUntil - 70 * 3600_000));
+    expect(run.sent).toEqual({ "due:reminder": 1 });
+    expect(h.sent()[0].subject).toMatch(/^Your payment is due/);
+    expect([...h.claims]).toEqual([
+      `t1|PAYMENT_NOTICE:due:reminder|${noticeClaim({ stage: "due", reminder: true }, f).key}`,
+    ]);
+    await h.cron.runAt(new Date(+f.termsHoldUntil - 3600_000));
+    expect(h.sendPlatform).toHaveBeenCalledTimes(1);
   });
 
   it("N1.11 the button is the web base + /settings/billing, never a stripe.com URL", async () => {
