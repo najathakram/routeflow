@@ -38,8 +38,16 @@ on:
       - "scripts/janitor.mjs"
       - "scripts/lib/registry-root.mjs"
       - "scripts/lib/registry-source.json"
-      # pr-form's trailer rule, shared with stop.mjs Gates 2/3 (#4727)
+      # pr-form's trailer rule, shared with stop.mjs Gates 2/3 (#4727), and what the scan follows from
+      # bookkeeping-trailer.test.mjs's stop.mjs source pin (the hook's registry and plane chains).
       - "scripts/lib/bookkeeping-trailer.mjs"
+      - "scripts/campaign/**"
+      - "scripts/lib/mkdir-lock.mjs"
+      - "scripts/lib/register-freshness.mjs"
+      - "scripts/lib/registry-records.mjs"
+      - "scripts/lib/registry-write.mjs"
+      - "scripts/lib/registry-clone.mjs"
+      - "package.json"
       - "scripts/review-tier.mjs"
       - "scripts/risk-class.mjs"
       - "scripts/lib/risk-paths.mjs"
