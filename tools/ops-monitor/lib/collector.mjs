@@ -57,14 +57,26 @@ export const DEFAULT_CI_GATES = ["verify", "e2e"];
 
 const [OWNER, REPO] = GITHUB_REPO.split("/");
 const CONTEXTS = `statusCheckRollup { state contexts(first: 50) { nodes { __typename ... on CheckRun { name conclusion status startedAt completedAt checkSuite { createdAt updatedAt } } ... on StatusContext { context state } } } }`;
-export const GRAPHQL_QUERY = `query {
-  repository(owner: "${OWNER}", name: "${REPO}") {
-    visibility
-    open: pullRequests(states: OPEN, first: 60, orderBy: {field: UPDATED_AT, direction: DESC}) {
+// Open PRs come 100 a page (GitHub's maximum); the github source follows pageInfo for the rest,
+// so the board never silently drops PRs past the first page.
+const OPEN_PRS = (
+  after,
+) => `open: pullRequests(states: OPEN, first: 100,${after} orderBy: {field: UPDATED_AT, direction: DESC}) {
+      pageInfo { hasNextPage endCursor }
       nodes { number state mergeable title body isDraft headRefName headRefOid baseRefName updatedAt url
         commits(last: 1) { nodes { commit { ${CONTEXTS} } } }
         files(first: 100) { nodes { path } } }
-    }
+    }`;
+export const OPEN_PAGES_MAX = 5;
+export const OPEN_PAGE_QUERY = `query($after: String) {
+  repository(owner: "${OWNER}", name: "${REPO}") {
+    ${OPEN_PRS(" after: $after,")}
+  }
+}`;
+export const GRAPHQL_QUERY = `query {
+  repository(owner: "${OWNER}", name: "${REPO}") {
+    visibility
+    ${OPEN_PRS("")}
     merged: pullRequests(states: MERGED, first: 50, orderBy: {field: UPDATED_AT, direction: DESC}) {
       nodes { number state title body headRefName headRefOid mergedAt url baseRefName mergeCommit { oid status { contexts { context state } } } }
     }
@@ -1022,49 +1034,67 @@ export function createCollector({
 
     async github() {
       const token = env.GITHUB_TOKEN;
-      let json;
-      if (token) {
-        let res;
-        try {
-          res = await fetchFn("https://api.github.com/graphql", {
-            method: "POST",
-            headers: {
-              authorization: `bearer ${token}`,
-              "content-type": "application/json",
-              "user-agent": "routeflow-ops-monitor",
-            },
-            body: JSON.stringify({ query: GRAPHQL_QUERY }),
-            signal: AbortSignal.timeout(30000),
-          });
-        } catch (e) {
-          fail(`github API request failed: ${redact(e?.message ?? e, [token]).slice(0, 200)}`);
+      // One GraphQL call over the token API (cloud) or the gh CLI (local); fails the source on error.
+      const ask = async (query, variables) => {
+        let json;
+        if (token) {
+          let res;
+          try {
+            res = await fetchFn("https://api.github.com/graphql", {
+              method: "POST",
+              headers: {
+                authorization: `bearer ${token}`,
+                "content-type": "application/json",
+                "user-agent": "routeflow-ops-monitor",
+              },
+              body: JSON.stringify(variables ? { query, variables } : { query }),
+              signal: AbortSignal.timeout(30000),
+            });
+          } catch (e) {
+            fail(`github API request failed: ${redact(e?.message ?? e, [token]).slice(0, 200)}`);
+          }
+          const text = await res.text();
+          if (!res.ok) fail(`github API ${res.status}: ${redact(text, [token]).slice(0, 200)}`);
+          try {
+            json = JSON.parse(text);
+          } catch {
+            fail("github API returned invalid JSON");
+          }
+          if (json.errors?.length && !json.data) {
+            fail(
+              `github graphql: ${redact(json.errors[0].message ?? "error", [token]).slice(0, 200)}`,
+            );
+          }
+          return json;
         }
-        const text = await res.text();
-        if (!res.ok) fail(`github API ${res.status}: ${redact(text, [token]).slice(0, 200)}`);
+        const vars = Object.entries(variables ?? {}).flatMap(([k, v]) => ["-f", `${k}=${v}`]);
+        const r = await exec("gh", ["api", "graphql", "-f", `query=${query}`, ...vars], {
+          cwd: repoRoot,
+        });
+        if (r.code !== 0)
+          fail(`gh failed (${r.code}): ${(r.stderr || r.stdout).trim().slice(0, 300)}`);
         try {
-          json = JSON.parse(text);
+          json = JSON.parse(r.stdout);
         } catch {
-          fail("github API returned invalid JSON");
+          fail("gh returned invalid JSON");
         }
-        if (json.errors?.length && !json.data) {
-          fail(
-            `github graphql: ${redact(json.errors[0].message ?? "error", [token]).slice(0, 200)}`,
-          );
+        if (json.errors?.length && !json.data)
+          fail(`gh graphql: ${json.errors[0].message ?? "error"}`);
+        return json;
+      };
+      const json = await ask(GRAPHQL_QUERY);
+      const open = json?.data?.repository?.open;
+      const seen = new Set((open?.nodes ?? []).map((n) => n?.number));
+      for (let page = 1; open?.pageInfo?.hasNextPage && page < OPEN_PAGES_MAX; page++) {
+        const more = (await ask(OPEN_PAGE_QUERY, { after: open.pageInfo.endCursor }))?.data
+          ?.repository?.open;
+        for (const n of more?.nodes ?? []) {
+          if (!n || seen.has(n.number)) continue; // an update between pages can repeat a PR
+          seen.add(n.number);
+          open.nodes.push(n);
         }
-        return githubData(json);
+        open.pageInfo = more?.pageInfo ?? { hasNextPage: false };
       }
-      const r = await exec("gh", ["api", "graphql", "-f", `query=${GRAPHQL_QUERY}`], {
-        cwd: repoRoot,
-      });
-      if (r.code !== 0)
-        fail(`gh failed (${r.code}): ${(r.stderr || r.stdout).trim().slice(0, 300)}`);
-      try {
-        json = JSON.parse(r.stdout);
-      } catch {
-        fail("gh returned invalid JSON");
-      }
-      if (json.errors?.length && !json.data)
-        fail(`gh graphql: ${json.errors[0].message ?? "error"}`);
       return githubData(json);
     },
 

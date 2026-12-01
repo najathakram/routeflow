@@ -30,7 +30,7 @@ const GB = 1024 ** 3;
 export function parseQueue(text) {
   const t = String(text ?? "");
   if (!t.trim()) return null;
-  return t.split(/\r?\n/).filter((l) => /^queue \d+ of \d+:/.test(l)).length;
+  return t.split(/\r?\n/).filter((l) => /^queue \d+ of \d+( \(priority\))?:/.test(l)).length;
 }
 
 const short = (s) => (typeof s === "string" ? s.slice(0, 10) : String(s));

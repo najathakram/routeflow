@@ -161,3 +161,13 @@ test("runSelfcheck: drift twice -> RED with the list; drift once -> OK", async (
   assert.equal(down.ok, false);
   assert.match(down.line, /monitor unreachable/);
 });
+
+test("parseQueue counts priority waiters too (heavy-slot prints them as 'queue N of M (priority):')", () => {
+  const text = [
+    "holder: verify on feat/x — pid 1, 3.0 min, heartbeat 9s ago (slot-1.lock)",
+    "queue 1 of 3 (priority): infra-ops-c1-ci on infra/ops-writer-fix — pid 12060, waiting 13.1 min",
+    "queue 2 of 3: verify on fix/a — pid 31284, waiting 9.0 min",
+    "queue 3 of 3: local:test:db on fix/b — pid 6352, waiting 5.4 min",
+  ].join("\n");
+  assert.equal(parseQueue(text), 3);
+});
