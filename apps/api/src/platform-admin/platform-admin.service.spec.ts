@@ -4076,6 +4076,44 @@ describe("PlatformAdminService — audit provenance", () => {
     );
   });
 
+  it("R-640: on an impersonation row (both ids set) the actor is userId, never impersonatedBy", async () => {
+    (prisma as any).auditLog.findMany.mockResolvedValue([
+      {
+        id: "log-5",
+        tenantId: TENANT_ID,
+        userId: "user-1",
+        impersonatedBy: "super-1",
+        action: "order.updated",
+        entityType: "Order",
+        entityId: "o-1",
+        ip: null,
+        meta: {},
+        createdAt: new Date(),
+      },
+    ]);
+    (prisma as any).auditLog.count.mockResolvedValue(1);
+    prisma.user.findMany.mockResolvedValue([
+      { id: "user-1", username: "maria", email: "maria@acme.test", role: "ADMIN" },
+      { id: "super-1", username: "aaron", email: "aaron@rf.co", role: "SUPER_ADMIN" },
+    ] as any);
+    prisma.tenant.findMany.mockResolvedValue([
+      { id: TENANT_ID, slug: "acme", name: "Acme Corp" },
+    ] as any);
+
+    const res = await service.getAuditLogs({}, 1, 50);
+
+    // wrong value (impersonatedBy ?? userId): the platform admin, aaron
+    expect(res.data[0].actor).toEqual({
+      id: "user-1",
+      username: "maria",
+      email: "maria@acme.test",
+      isPlatform: false,
+    });
+    expect(prisma.user.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: { in: ["user-1"] } } }),
+    );
+  });
+
   it("R-636 follow-up: the userId filter also matches a row whose userId is null and whose impersonatedBy is that user", async () => {
     (prisma as any).auditLog.findMany.mockResolvedValue([]);
     (prisma as any).auditLog.count.mockResolvedValue(0);
