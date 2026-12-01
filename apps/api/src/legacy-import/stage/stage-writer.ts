@@ -3,7 +3,13 @@ import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { PrismaService } from "../../prisma/prisma.service";
 import { MONEY_TOTAL_LIMIT } from "../parse/parse-money";
 import { describeChange, documentLinesTotal } from "./document-hash";
-import { LEGACY_SOURCE, STAGE_DOCUMENT_CHUNK, STAGE_ISSUE_CHUNK } from "./stage-constants";
+import { normalizeCustomerName } from "../bind/customer-score";
+import {
+  DEAD_BATCH_STATUSES,
+  LEGACY_SOURCE,
+  STAGE_DOCUMENT_CHUNK,
+  STAGE_ISSUE_CHUNK,
+} from "./stage-constants";
 import { toDocumentRow, toLineRows } from "./stage-rows";
 import {
   BatchNotParsingError,
@@ -303,6 +309,7 @@ export class StageWriter {
         kind: true,
         sourceTxnSpace: true,
         sourceTxnId: true,
+        file: { select: { kind: true } },
         _count: { select: { lines: true } },
         lines: { where: { lineNo: 1 }, select: { physicalLine: true }, take: 1 },
       },
@@ -312,9 +319,31 @@ export class StageWriter {
     const docs: ReturnType<typeof toDocumentRow>[] = [];
     const lines: ReturnType<typeof toLineRows> = [];
 
+    const opening = await this.openingItemsOfOtherSources(tx, at, chunk);
+
     for (const d of chunk) {
       const row = toDocumentRow(d, at);
       const staged = existingByKey.get(d.sourceKey);
+
+      // IF-3a never-twice rule 1: an open item already brought in (this key, or another source's same customer and
+      // number) is the one staged row for this document; history never adds a second one.
+      const key = `${d.docNumber.trim().toLowerCase()}|${normalizeCustomerName(d.customerKey ?? "")}`;
+      if (
+        (staged?.file?.kind === "OPEN_ITEMS" && staged.batchId !== at.batchId) ||
+        opening.has(key)
+      ) {
+        outcome.held += 1;
+        issues.push(
+          this.docIssue(
+            at.fileId,
+            d,
+            "ERROR",
+            STAGE_ISSUE_CODES.OPENING_ITEM_MATCH,
+            `Document ${d.docNumber} was already brought in as an open item, so it was not stored.`,
+          ),
+        );
+        continue;
+      }
 
       if (d.sourceTxn) {
         // eslint-disable-next-line no-await-in-loop
@@ -391,6 +420,35 @@ export class StageWriter {
       outcome.lines += lines.length;
     }
     await this.writeIssues(tx, at, issues);
+  }
+
+  /**
+   * IF-3a: the open items a live opening batch staged under ANOTHER source with one of this chunk's document numbers
+   * (case-insensitive), as `number|normalised customer` keys. The same source meets the row on the key unique instead.
+   */
+  private async openingItemsOfOtherSources(
+    tx: any,
+    at: Placement,
+    chunk: readonly StageDocument[],
+  ): Promise<Set<string>> {
+    const numbers = [...new Set(chunk.map((d) => d.docNumber.trim()).filter((n) => n !== ""))];
+    if (numbers.length === 0) return new Set();
+    const rows = await tx.legacySalesDocument.findMany({
+      where: {
+        tenantId: at.tenantId,
+        source: { not: LEGACY_SOURCE },
+        file: { kind: "OPEN_ITEMS" },
+        batch: { status: { notIn: [...DEAD_BATCH_STATUSES] } },
+        OR: numbers.map((n) => ({ sourceNumber: { equals: n, mode: "insensitive" } })),
+      },
+      select: { sourceNumber: true, sourceCustomerKey: true },
+    });
+    return new Set(
+      rows.map(
+        (r: { sourceNumber: string | null; sourceCustomerKey: string }) =>
+          `${(r.sourceNumber ?? "").trim().toLowerCase()}|${normalizeCustomerName(r.sourceCustomerKey)}`,
+      ),
+    );
   }
 
   /**

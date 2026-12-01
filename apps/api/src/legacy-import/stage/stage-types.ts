@@ -28,6 +28,8 @@ export const STAGE_ISSUE_CODES = {
   DOCUMENT_TOTAL_OUT_OF_RANGE: "DOCUMENT_TOTAL_OUT_OF_RANGE",
   /** SA-1346 (M1): two imports staged the same key at once and the retry hit it again. The file failed, nothing of it is stored. */
   DOCUMENT_STAGED_CONCURRENTLY: "DOCUMENT_STAGED_CONCURRENTLY",
+  /** IF-3a never-twice rule 1: the document was already brought in as an open item (same key, or another source's). */
+  OPENING_ITEM_MATCH: "OPENING_ITEM_MATCH",
 } as const;
 export type StageIssueCode = (typeof STAGE_ISSUE_CODES)[keyof typeof STAGE_ISSUE_CODES];
 
