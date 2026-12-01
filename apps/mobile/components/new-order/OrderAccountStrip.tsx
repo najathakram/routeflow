@@ -5,11 +5,7 @@ import { ios } from "@routeflow/ui/tokens";
 import { useOrderAccountStrip } from "../../lib/api/account-strip";
 import { accountStripView, todayInZone } from "../../lib/order-account-strip";
 
-/**
- * What the picked customer owes, right under the customer chip (web twin: CustomerAccountStrip). It informs and offers and
- * NEVER blocks the order (the credit-limit switch stays the only gate). Every figure is the server's; the view model is
- * `accountStripView`. Record payment reuses the existing standalone payment screen (payments/record); staff only.
- */
+/** What the customer owes (web twin: CustomerAccountStrip). Informs, NEVER blocks the order. */
 export function OrderAccountStrip({
   customerId,
   customerName,
@@ -32,7 +28,7 @@ export function OrderAccountStrip({
   if (view.kind !== "ready") {
     return (
       <View style={styles.wrap}>
-        <View style={[styles.bar, styles.neutral]} accessibilityRole="text">
+        <View style={[styles.bar, styles.neutral]}>
           <Text style={styles.line}>{view.line}</Text>
           {view.kind === "failed" ? (
             <Pressable onPress={q.retry} hitSlop={10} accessibilityRole="button">
@@ -44,6 +40,7 @@ export function OrderAccountStrip({
     );
   }
 
+  const go = (href: unknown) => router.push(href as never);
   return (
     <View style={styles.wrap}>
       <Pressable
@@ -62,7 +59,7 @@ export function OrderAccountStrip({
             <Pressable
               key={r.id}
               style={styles.row}
-              onPress={() => router.push(`/(operator)/(tabs)/invoices/${r.id}` as any)}
+              onPress={() => go(`/(operator)/(tabs)/invoices/${r.id}`)}
               accessibilityRole="button"
             >
               <Text style={styles.rowText}>{r.label}</Text>
@@ -71,9 +68,9 @@ export function OrderAccountStrip({
           {view.moreCount > 0 ? (
             <Text style={styles.more}>{`+${view.moreCount} more on the statement`}</Text>
           ) : null}
-          <View style={styles.footer}>
+          <View style={[styles.row, styles.footer]}>
             <Pressable
-              onPress={() => router.push(`/(operator)/customers/${customerId}/statement` as any)}
+              onPress={() => go(`/(operator)/customers/${customerId}/statement`)}
               accessibilityRole="button"
               hitSlop={8}
             >
@@ -81,10 +78,10 @@ export function OrderAccountStrip({
             </Pressable>
             <Pressable
               onPress={() =>
-                router.push({
+                go({
                   pathname: "/(operator)/payments/record",
                   params: { customerId: customerId ?? "", customerName: customerName ?? "" },
-                } as any)
+                })
               }
               accessibilityRole="button"
               hitSlop={8}
@@ -98,38 +95,24 @@ export function OrderAccountStrip({
   );
 }
 
+const box = { borderRadius: 10, borderWidth: 1 } as const;
 const styles = StyleSheet.create({
   wrap: { paddingHorizontal: 16, paddingTop: 8 },
   bar: {
+    ...box,
     minHeight: 44,
-    borderRadius: 10,
-    borderWidth: 1,
     paddingHorizontal: 12,
-    paddingVertical: 8,
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
     gap: 12,
   },
   neutral: { borderColor: ios.separator, backgroundColor: ios.bgElev },
   warn: { borderColor: "#FCD34D", backgroundColor: "#FFFBEB" },
   line: { flex: 1, fontSize: 13, fontFamily: "Inter_600SemiBold", color: ios.label },
   action: { fontSize: 13, fontFamily: "Inter_600SemiBold", color: ios.brand },
-  list: {
-    marginTop: 6,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: ios.separator,
-    overflow: "hidden",
-  },
+  list: { ...box, marginTop: 6, borderColor: ios.separator, overflow: "hidden" },
   row: { minHeight: 44, justifyContent: "center", paddingHorizontal: 12 },
   rowText: { fontSize: 13, fontFamily: "Inter_400Regular", color: ios.label },
-  footer: {
-    minHeight: 44,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 12,
-  },
+  footer: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   more: { fontSize: 12, color: ios.label2, paddingHorizontal: 12, paddingBottom: 6 },
 });

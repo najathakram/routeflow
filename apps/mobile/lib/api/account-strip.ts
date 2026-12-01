@@ -2,80 +2,54 @@ import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { OPEN_INVOICE_STATUS_VALUES } from "@routeflow/types";
 import { apiClient } from "../api-client";
 import type { CustomerStatement } from "./customers";
-import type { Read } from "../order-account-strip";
+import type { Read, StripInvoice } from "../order-account-strip";
 
-/**
- * The reads behind the New order account strip (web twin: CustomerAccountStrip). Nothing is written. The owed amount is
- * the operator statement's own `outstandingAmount` (same key as the customer page, so one fetch); the open list and the
- * overdue count are `GET /invoices` as the server filters them.
- */
-interface InvoiceRow {
-  id: string;
-  invoiceNumber: string;
-  issueDate?: string | null;
-  dueDate?: string | null;
-  balanceDue?: number | null;
-  createdAt?: string | null;
-}
-interface InvoicePage {
-  data: InvoiceRow[];
-  meta?: { total?: number };
-}
+type InvoicePage = { data?: StripInvoice[]; meta?: { total?: number } };
 
-const LIST_LIMIT = 100;
-
-/** A read that cannot start (paused offline) is a failed read, never a spinner. */
+/** Paused offline = failed, never a spinner. */
 export function readOf<T, U>(q: UseQueryResult<T>, pick: (d: T) => U): Read<U> {
   if (q.isSuccess) return { state: "ready", data: pick(q.data) };
   if (q.isError || q.fetchStatus === "paused") return { state: "failed" };
   return { state: "loading" };
 }
 
-const listInvoices = (params: Record<string, unknown>) =>
-  apiClient
-    .get<InvoicePage>("/invoices", { params, paramsSerializer: { indexes: null } })
-    .then((r) => r.data);
+const useInvoiceList = (key: string, id: string, params: Record<string, unknown>) =>
+  useQuery<InvoicePage>({
+    queryKey: ["invoices", "account-strip", key, id],
+    queryFn: () =>
+      apiClient
+        .get("/invoices", {
+          params: { customerId: id, page: 1, ...params },
+          paramsSerializer: { indexes: null },
+        })
+        .then((r) => r.data),
+    enabled: !!id,
+  });
 
 export function useOrderAccountStrip(customerId: string | null) {
   const id = customerId ?? "";
-  const on = !!id;
   const statement = useQuery<CustomerStatement>({
     queryKey: ["customers", id, "statement"],
     queryFn: () => apiClient.get(`/customers/${id}/statement`).then((r) => r.data),
-    enabled: on,
+    enabled: !!id,
   });
-  const open = useQuery({
-    queryKey: ["invoices", "account-strip", "open", id],
-    queryFn: () =>
-      listInvoices({
-        customerId: id,
-        statuses: [...OPEN_INVOICE_STATUS_VALUES],
-        sortBy: "issueDate",
-        sortOrder: "asc",
-        page: 1,
-        limit: LIST_LIMIT,
-      }),
-    enabled: on,
+  const open = useInvoiceList("open", id, {
+    statuses: [...OPEN_INVOICE_STATUS_VALUES],
+    sortBy: "issueDate",
+    sortOrder: "asc",
+    limit: 100,
   });
-  const overdue = useQuery({
-    queryKey: ["invoices", "account-strip", "overdue", id],
-    queryFn: () =>
-      listInvoices({
-        customerId: id,
-        isOverdue: true,
-        sortBy: "dueDate",
-        sortOrder: "asc",
-        page: 1,
-        limit: 1,
-      }),
-    enabled: on,
+  const overdue = useInvoiceList("overdue", id, {
+    isOverdue: true,
+    sortBy: "dueDate",
+    sortOrder: "asc",
+    limit: 1,
   });
   const settings = useQuery<{ timezone?: string | null }>({
     queryKey: ["settings"],
     queryFn: () => apiClient.get("/settings").then((r) => r.data),
-    enabled: on,
+    enabled: !!id,
   });
-  const zone = settings.data?.timezone || null;
   return {
     owed: readOf(statement, (s) => s.outstandingAmount),
     open: readOf(open, (p) => ({
@@ -86,7 +60,7 @@ export function useOrderAccountStrip(customerId: string | null) {
       total: p.meta?.total ?? 0,
       oldestDueDate: p.data?.[0]?.dueDate ?? null,
     })),
-    zone,
+    zone: settings.data?.timezone || null,
     retry: () => {
       void statement.refetch();
       void open.refetch();

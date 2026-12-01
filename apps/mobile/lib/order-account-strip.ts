@@ -1,10 +1,5 @@
-/**
- * View model for the New order account strip (web twin: CustomerAccountStrip). Pure: no api-client or react imports.
- * It informs and never blocks; it computes NO amount (the owed figure and the counts are the server's); a failed read
- * says so and is never $0; no customer renders nothing.
- */
+/** New order account strip view model (web twin: CustomerAccountStrip). Pure; computes no amount (server figures). */
 export const ACCOUNT_STRIP_FAILED_COPY = "Couldn't load account info";
-export const ACCOUNT_STRIP_LOADING_COPY = "Checking account…";
 
 export type Read<T> = { state: "loading" } | { state: "failed" } | { state: "ready"; data: T };
 
@@ -22,13 +17,8 @@ export interface AccountStripInput {
   owed: Read<number>;
   open: Read<{ rows: StripInvoice[]; total: number }>;
   overdue: Read<{ total: number; oldestDueDate: string | null }>;
-  /** The business's calendar day (YYYY-MM-DD); null when its zone is unknown (day counts are dropped). */
+  /** Business calendar day (YYYY-MM-DD); null = zone unknown, day counts dropped. */
   today: string | null;
-}
-
-export interface StripRow {
-  id: string;
-  label: string;
 }
 
 export type AccountStripView =
@@ -40,8 +30,7 @@ export type AccountStripView =
       tone: "warn" | "neutral";
       line: string;
       expandable: boolean;
-      rows: StripRow[];
-      /** Open invoices beyond the rows listed (server total less rows listed). */
+      rows: { id: string; label: string }[];
       moreCount: number;
     };
 
@@ -49,7 +38,6 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 const money = (n: number) =>
   `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-/** The calendar day in an IANA zone, as YYYY-MM-DD (UTC when the zone is unknown). */
 export function todayInZone(zone: string, now: Date): string {
   try {
     return new Intl.DateTimeFormat("en-CA", {
@@ -63,7 +51,6 @@ export function todayInZone(zone: string, now: Date): string {
   }
 }
 
-/** Whole calendar days past a stored UTC-midnight due date; 0 when not late or unknown. */
 function daysPastDue(today: string | null, dueDate: string | null | undefined): number {
   if (!today || !dueDate || !/^\d{4}-\d{2}-\d{2}$/.test(today)) return 0;
   const due = dueDate.slice(0, 10);
@@ -81,7 +68,7 @@ export function accountStripView(input: AccountStripInput): AccountStripView {
     return { kind: "failed", line: ACCOUNT_STRIP_FAILED_COPY };
   }
   if (owed.state !== "ready" || open.state !== "ready" || overdue.state !== "ready") {
-    return { kind: "loading", line: ACCOUNT_STRIP_LOADING_COPY };
+    return { kind: "loading", line: "Checking account…" };
   }
   const page = open.data.rows;
   const rows = page
@@ -100,14 +87,8 @@ export function accountStripView(input: AccountStripInput): AccountStripView {
     });
   const openCount = Math.max(open.data.total, page.length);
   if (openCount === 0 && owed.data <= 0) {
-    return {
-      kind: "ready",
-      tone: "neutral",
-      line: "No open invoices",
-      expandable: false,
-      rows: [],
-      moreCount: 0,
-    };
+    const line = "No open invoices";
+    return { kind: "ready", tone: "neutral", line, expandable: false, rows: [], moreCount: 0 };
   }
   const overdueCount = overdue.data.total;
   const late = daysPastDue(today, overdue.data.oldestDueDate);
