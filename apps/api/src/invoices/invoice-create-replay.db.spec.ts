@@ -58,6 +58,7 @@ describeDb("IF-1a POST /invoices Idempotency-Key, real Postgres", () => {
     return inTenant(() => invoices.create(dto(unitPrice), undefined, keyed(key)));
   };
   const invoiceRows = () => prisma.invoice.findMany({ where: { tenantId } });
+  const seq = (n: string) => Number(n.match(/(\d+)$/)?.[1]);
 
   beforeAll(async () => {
     requireLocalDatabaseUrl();
@@ -144,6 +145,24 @@ describeDb("IF-1a POST /invoices Idempotency-Key, real Postgres", () => {
     expect(a.id).toBe(rows[0].id);
     expect(b.id).toBe(rows[0].id);
     expect(b.invoiceNumber).toBe(rows[0].invoiceNumber);
+    // R-635 LOW: the loser passed before() and reserved a number (B100) before it met the twin: that number is the gap
+    const next: any = await create(`if1a-race-next-${run}`);
+    expect(seq(next.invoiceNumber)).toBe(seq(rows[0].invoiceNumber) + 2);
+  });
+
+  it("4d. R-635 M1: a replay whose invoice was deleted is a 410 and burns no number", async () => {
+    const first: any = await create(`if1a-gone-${run}`);
+    await prisma.invoiceItem.deleteMany({ where: { invoiceId: first.id } });
+    await prisma.invoice.deleteMany({ where: { id: first.id } });
+    const err: any = await create(`if1a-gone-${run}`).then(
+      (inv) => inv,
+      (e) => e,
+    );
+    expect(err?.getStatus?.()).toBe(410);
+    expect(err?.getResponse?.()).toMatchObject({ code: "INVOICE_REPLAY_TARGET_REMOVED" });
+    expect(await invoiceRows()).toHaveLength(0);
+    const next: any = await create(`if1a-gone-next-${run}`);
+    expect(seq(next.invoiceNumber)).toBe(seq(first.invoiceNumber) + 1);
   });
 
   it("4b. a sequential replay reserves no number: the next new invoice takes the very next one", async () => {
@@ -152,7 +171,6 @@ describeDb("IF-1a POST /invoices Idempotency-Key, real Postgres", () => {
     const next: any = await create(`if1a-next-${run}`);
     expect(replay.id).toBe(first.id);
     expect(await invoiceRows()).toHaveLength(2);
-    const seq = (n: string) => Number(n.match(/(\d+)$/)?.[1]);
     expect(seq(next.invoiceNumber)).toBe(seq(first.invoiceNumber) + 1);
   });
 

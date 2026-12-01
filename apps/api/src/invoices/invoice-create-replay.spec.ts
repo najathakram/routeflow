@@ -27,6 +27,7 @@ import { CommissionEngineService } from "../sales-agents/commission-engine.servi
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import { IdempotencyService } from "../common/idempotency.service";
 import { createMockPrisma } from "../testing/prisma-mock";
+import { invoiceCreateFingerprint } from "./invoice-create-replay";
 
 /** Untyped on purpose: the red run calls the service as it was, before `idempotencyKey` existed. */
 const keyed = (idempotencyKey?: string): any => ({ source: "request", idempotencyKey });
@@ -108,9 +109,10 @@ describe("IF-1a: POST /invoices replays on its Idempotency-Key", () => {
     jest
       .spyOn(service as any, "resolveTenantInvoiceDefaults")
       .mockResolvedValue({ notes: null, terms: null });
-    send = jest
-      .spyOn(service, "send")
-      .mockImplementation(async (id: string) => ({ ...rows.get(id), status: "SENT" }) as any);
+    send = jest.spyOn(service, "send").mockImplementation(async (id: string) => {
+      rows.get(id).status = "SENT";
+      return { ...rows.get(id) } as any;
+    });
   });
 
   it("1. the same key and body twice: one invoice, one number, one send; the replay returns it", async () => {
@@ -162,6 +164,48 @@ describe("IF-1a: POST /invoices replays on its Idempotency-Key", () => {
     expect(idem.acquireLock).not.toHaveBeenCalled();
     expect(idem.check).not.toHaveBeenCalled();
     expect(idem.save).not.toHaveBeenCalled();
+  });
+
+  it("5. R-635 M1: a replay whose invoice was deleted is a 410 INVOICE_REPLAY_TARGET_REMOVED; no number, no write", async () => {
+    const first: any = await service.create(body(), undefined, keyed("k-gone"));
+    rows.delete(first.id); // the invoice was deleted after the key landed
+    const err = await service.create(body(), undefined, keyed("k-gone")).then(
+      (inv: any) => inv,
+      (e) => e,
+    );
+    expect(err?.getStatus?.()).toBe(410);
+    expect(err?.getResponse?.()).toMatchObject({ code: "INVOICE_REPLAY_TARGET_REMOVED" });
+    expect(numbering.reserveNext).toHaveBeenCalledTimes(1); // the replay burned no number
+    expect(prisma.invoice.create).toHaveBeenCalledTimes(1); // and wrote nothing
+  });
+
+  it("6. R-635 M2: a create-and-send replay of a still-DRAFT invoice (the first send failed) sends it", async () => {
+    send.mockRejectedValueOnce(new Error("smtp down"));
+    await expect(service.create(body(10, true), undefined, keyed("k-draft"))).rejects.toThrow();
+    expect(rows.get("inv-1").status).toBe("DRAFT"); // the draft was kept, unsent
+    const again: any = await service.create(body(10, true), undefined, keyed("k-draft"));
+    expect(again.id).toBe("inv-1");
+    expect(again.status).toBe("SENT");
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenLastCalledWith("inv-1");
+    expect(prisma.invoice.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("6b. a create-and-send replay of an invoice already SENT does not send it again", async () => {
+    await service.create(body(10, true), undefined, keyed("k-sent"));
+    await service.create(body(10, true), undefined, keyed("k-sent"));
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("7. a twin found only in run() (check misses in before()) is never sent by this request", async () => {
+    rows.set("inv-twin", { id: "inv-twin", status: "DRAFT", items: [], payments: [] });
+    const twin = { fingerprint: invoiceCreateFingerprint(body(10, true)), invoiceId: "inv-twin" };
+    idem.check.mockResolvedValueOnce(null).mockResolvedValueOnce(twin);
+    const out: any = await service.create(body(10, true), undefined, keyed("k-twin"));
+    expect(out.id).toBe("inv-twin");
+    expect(idem.check).toHaveBeenCalledTimes(2); // before() missed, run() hit
+    expect(prisma.invoice.create).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledTimes(0); // the twin's own request sends it
   });
 });
 
