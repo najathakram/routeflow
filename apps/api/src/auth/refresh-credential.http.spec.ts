@@ -23,8 +23,8 @@ const request = require("supertest");
  */
 
 const JWT = {
-  secret: "test-jwt-secret-0123456789-abcdefghijklmnop",
-  refreshSecret: "test-refresh-secret",
+  secret: crypto.randomBytes(32).toString("hex"),
+  refreshSecret: crypto.randomBytes(32).toString("hex"),
   expiresIn: "15m",
   refreshExpiresIn: "7d",
 };
@@ -183,7 +183,10 @@ describe("refresh carrier order: body token first (b355)", () => {
   });
 
   it.each([
-    ["a bad signature", () => jwt.sign({ sub: A, type: "staff" }, { secret: "not-the-secret" })],
+    [
+      "a bad signature",
+      () => jwt.sign({ sub: A, type: "staff" }, { secret: crypto.randomBytes(32).toString("hex") }),
+    ],
     [
       "an expired token",
       () =>
