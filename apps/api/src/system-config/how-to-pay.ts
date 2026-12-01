@@ -1,3 +1,4 @@
+import type { InvoiceStatus } from "@prisma/client";
 import { isPaidAtSale, type PaidAtSaleInvoice } from "@routeflow/pricing";
 import {
   REMITTANCE_FIELDS,
@@ -40,12 +41,29 @@ export function howToPayRows(cfg: RemittanceConfig): HowToPayRow[] {
   });
 }
 
-const CLOSED = new Set(["PAID", "VOID", "WRITTEN_OFF"]);
+/**
+ * Does an invoice in this state still ask to be paid? A `Record<InvoiceStatus, …>` so a new status fails type-check
+ * until someone decides it here (L-072: never a hand-typed list of enum values).
+ */
+const ASKS_FOR_PAYMENT: Record<InvoiceStatus, boolean> = {
+  DRAFT: true,
+  SENT: true,
+  VIEWED: true,
+  PARTIAL: true,
+  OVERDUE: true,
+  PAID: false,
+  VOID: false,
+  WRITTEN_OFF: false,
+};
 
 /**
  * The invoice rule (W-1486 R6): may this invoice print payment instructions? Not when it is closed or was paid at the
  * counter. Statements do not use it: a statement prints the rows whenever a remittance field is set (W-1475 R9).
  */
 export function howToPayApplies(inv: PaidAtSaleInvoice & { status: string }): boolean {
-  return !isPaidAtSale(inv) && !CLOSED.has(inv.status);
+  // A status this build does not know asks for nothing (the conservative answer).
+  return (
+    !isPaidAtSale(inv) &&
+    (ASKS_FOR_PAYMENT as Partial<Record<string, boolean>>)[inv.status] === true
+  );
 }
