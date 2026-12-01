@@ -315,6 +315,9 @@ const CODE_COPY: Record<string, string> = {
     "Your plan is paid by card. Use Change plan to switch, and the new price is prorated.",
   [API_ERROR_CODES.CHECKOUT_PAYMENT_PROCESSING]:
     "Your card payment is still being confirmed. This change is available once it clears.",
+  // AUTOPAY-1 W2.12 (SA-C 7307573633): the card-first switch couldn't be read; a plan pick changed nothing.
+  [API_ERROR_CODES.CARD_FIRST_UNAVAILABLE]:
+    "Couldn't change your plan right now. Nothing was changed. Try again in a moment.",
   [API_ERROR_CODES.CHOOSE_PLAN_AT_CHECKOUT]:
     "Choose your plan at checkout. Your plan starts once your payment clears.",
   [API_ERROR_CODES.CATCHUP_SESSION_OPEN]:

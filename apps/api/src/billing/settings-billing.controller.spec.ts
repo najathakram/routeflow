@@ -1,5 +1,6 @@
 import { SettingsBillingController } from "./settings-billing.controller";
 import { QuoteDto } from "./dto/quote.dto";
+import { cardFirstUnavailable } from "./subscription-mutation.service";
 
 interface AuthUser {
   tenantId: string | null;
@@ -21,6 +22,8 @@ function make(
     trial?: boolean;
     /** AUTOPAY-1 PR-1: the card-first switch (undefined = no service, which reads as OFF). */
     cardFirst?: boolean;
+    /** AUTOPAY-1 W2.12: the tri-state read (PR-G); defaults to the boolean above. */
+    cardFirstState?: "on" | "off" | "unknown";
     /** AUTOPAY-1 PR-1: selfServePlanGate's outcome for this tenant's pick (default CHECKOUT, a card-less TRIAL). */
     gate?: { kind: string; code?: string };
     /** AUTOPAY-1 PR-1 (C3): the monthly a pick session bills (BillingService.checkoutPickMonthly). */
@@ -57,7 +60,10 @@ function make(
   const cardFirst =
     opts.cardFirst === undefined
       ? undefined
-      : { isEnabled: jest.fn().mockResolvedValue(opts.cardFirst) };
+      : {
+          isEnabled: jest.fn().mockResolvedValue(opts.cardFirst),
+          read: jest.fn().mockResolvedValue(opts.cardFirstState ?? (opts.cardFirst ? "on" : "off")),
+        };
   mutations.planGateOutcome = jest.fn().mockResolvedValue(opts.gate ?? { kind: "CHECKOUT" });
   const controller = new SettingsBillingController(
     subscription,
@@ -469,4 +475,57 @@ describe("W2.11: the quote's CHECKOUT asks checkout's own admission first", () =
       expect(billing.checkoutPickMonthly).toHaveBeenCalledWith("t1", "CORE");
     },
   );
+});
+
+// AUTOPAY-1 W2.12 (lead 7307505375): the quote reads the card-first switch once. Unreadable and the pick would go to
+// Checkout: PR-G's 503 through its one thrower, and nothing else is read. Unreadable and anything else: the quote is
+// exactly the flag-off one.
+describe("W2.12: the quote with an unreadable card-first switch", () => {
+  const SUBSCRIBE = {
+    action: "SUBSCRIBE",
+    proratedNow: null,
+    effectiveAt: null,
+    keepsRenewalAt: null,
+    fromPlanKey: "STARTER",
+    seatAckRequired: false,
+  };
+  const dto = { planKey: "CORE", cycle: "MONTHLY" } as QuoteDto;
+  const user: AuthUser = { tenantId: "t1", sub: "u1" };
+
+  it("unknown + CHECKOUT: the 503 CARD_FIRST_UNAVAILABLE, no pick read and no checkout admission read", async () => {
+    const { controller, billing, subscription } = make({
+      change: SUBSCRIBE,
+      cardFirst: true,
+      cardFirstState: "unknown",
+      gate: { kind: "CHECKOUT" },
+    });
+    await expect(controller.quote(user as any, dto)).rejects.toMatchObject({
+      status: 503,
+      response: expect.objectContaining({ code: "CARD_FIRST_UNAVAILABLE" }),
+    });
+    expect(billing.checkoutPickMonthly).not.toHaveBeenCalled();
+    expect(subscription.getSubscription).not.toHaveBeenCalled();
+  });
+
+  it("unknown + PROCEED: the same quote as with the flag off", async () => {
+    const unknown = make({
+      change: SUBSCRIBE,
+      cardFirst: true,
+      cardFirstState: "unknown",
+      gate: { kind: "PROCEED" },
+    });
+    const off = make({ change: SUBSCRIBE, cardFirst: false });
+    expect(await unknown.controller.quote(user as any, dto)).toEqual(
+      await off.controller.quote(user as any, dto),
+    );
+  });
+
+  it("the 503's words are the one thrower's (SA-C), never a second copy", () => {
+    const err = cardFirstUnavailable();
+    expect(err.getStatus()).toBe(503);
+    expect(err.getResponse()).toEqual({
+      code: "CARD_FIRST_UNAVAILABLE",
+      message: "Couldn't change your plan right now. Nothing was changed. Try again in a moment.",
+    });
+  });
 });

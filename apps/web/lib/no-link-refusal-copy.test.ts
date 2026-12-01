@@ -24,3 +24,15 @@ describe("W2.9: no refusal sentence sends the business for a link", () => {
     );
   });
 });
+
+// AUTOPAY-1 W2 item 8 / W2.12 (SA-C 7307573633): an unreadable card-first switch says what failed and that nothing changed.
+it("W2.12: CARD_FIRST_UNAVAILABLE is worded by code, never the server's message", () => {
+  expect(
+    codedToastCopy({
+      response: {
+        status: 503,
+        data: { code: API_ERROR_CODES.CARD_FIRST_UNAVAILABLE, message: "raw" },
+      },
+    }),
+  ).toBe("Couldn't change your plan right now. Nothing was changed. Try again in a moment.");
+});

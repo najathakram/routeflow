@@ -236,4 +236,24 @@ describe("AUTOPAY-1 W2: choose a plan and pay", () => {
     expect(toast).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(toast.mock.calls[0])).not.toContain("raw server words");
   });
+  it("W2.12: a 503 CARD_FIRST_UNAVAILABLE quote shows its sentence and no figure", () => {
+    const unavailable = {
+      response: {
+        status: 503,
+        data: { code: API_ERROR_CODES.CARD_FIRST_UNAVAILABLE, message: "raw" },
+      },
+    };
+    mockQuote.mockImplementation((_b: unknown, h: { onError: (e: unknown) => void }) =>
+      h.onError(unavailable),
+    );
+    render(<ChoosePlanPage />);
+    pickCore();
+    expect(screen.queryByRole("button", { name: "Continue to payment" })).toBeNull();
+    expect(screen.queryByText(/$99/)).toBeNull();
+    const toast = jest.fn();
+    handleMutationError(unavailable, { meta: undefined }, toast, { push: jest.fn() });
+    expect(JSON.stringify(toast.mock.calls[0])).toContain(
+      "Couldn't change your plan right now. Nothing was changed. Try again in a moment.",
+    );
+  });
 });

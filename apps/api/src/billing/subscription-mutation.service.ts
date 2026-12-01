@@ -373,6 +373,17 @@ export type AddonBilling = AddonBillingMode;
  * Payment rails (Stripe card capture) are orthogonal (BillingService/StripeService);
  * this service owns the internal entitlement state.
  */
+/**
+ * AUTOPAY-1 PR-G / W2: the ONE 503 for a card-first switch that cannot be read when the pick would go to Checkout. The plan
+ * gate and the quote both throw it; nothing copies its words (SA-C 7307573633).
+ */
+export function cardFirstUnavailable(): ServiceUnavailableException {
+  return new ServiceUnavailableException({
+    code: API_ERROR_CODES.CARD_FIRST_UNAVAILABLE,
+    message: "Couldn't change your plan right now. Nothing was changed. Try again in a moment.",
+  });
+}
+
 @Injectable()
 export class SubscriptionMutationService {
   constructor(
@@ -460,11 +471,7 @@ export class SubscriptionMutationService {
     if (flag === "unknown") {
       // Checkout is the op that would make a card-less business ACTIVE for free; the rest answer as the flag off.
       if (outcome.kind !== "CHECKOUT") return;
-      throw new ServiceUnavailableException({
-        code: API_ERROR_CODES.CARD_FIRST_UNAVAILABLE,
-        message:
-          "We couldn't check how this plan is paid for. Nothing was changed. Try again in a moment.",
-      });
+      throw cardFirstUnavailable();
     }
     if (outcome.kind === "PROCEED") return;
     if (outcome.kind === "REFUSE") throw planGateRefusal(outcome.code);

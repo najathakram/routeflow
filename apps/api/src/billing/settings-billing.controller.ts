@@ -40,7 +40,7 @@ import { SubscriptionService } from "./subscription.service";
 import { INTERACTIVE_STRIPE_REQUEST, trimBillingViewForRole } from "./subscription-billing-extras";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { ProrationService } from "./proration.service";
-import { SubscriptionMutationService } from "./subscription-mutation.service";
+import { SubscriptionMutationService, cardFirstUnavailable } from "./subscription-mutation.service";
 import { BillingService } from "./billing.service";
 import { BillingPaymentsService } from "./billing-payments.service";
 import { isLivePaymentsRefusal } from "./live-payments-wall";
@@ -204,13 +204,16 @@ export class SettingsBillingController {
     // C3: `monthly` is the figure the pick session bills (`checkoutPickMonthly`, the session's own read: the pinned
     // version and own fee for the plan it is on), never `subtotalMonthly` (the published catalog). Every other action
     // carries both as null.
-    if (
-      user.tenantId &&
-      change?.action === "SUBSCRIBE" &&
-      (await this.cardFirst?.isEnabled()) === true
-    ) {
+    // W2.12: the switch is read once. Unreadable and the pick would go to Checkout: PR-G's 503 (its one thrower), with
+    // nothing else read; unreadable and anything else quotes exactly as the flag off.
+    const flag =
+      user.tenantId && change?.action === "SUBSCRIBE" && this.cardFirst
+        ? await this.cardFirst.read()
+        : "off";
+    if (user.tenantId && flag !== "off") {
       const outcome = await this.mutations.planGateOutcome(user.tenantId, "subscribe");
       if (outcome?.kind === "CHECKOUT") {
+        if (flag === "unknown") throw cardFirstUnavailable();
         // AUTOPAY-1 W2 (SA on R-644): only where checkout itself would admit the pick. Its own admission, not a copy: a
         // refusal there is the quote's answer (the same 403 reason or coded refusal), with no figure and no date.
         await this.checkoutGate(user.tenantId, dto.planKey);
