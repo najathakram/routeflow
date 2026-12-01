@@ -12,6 +12,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { scrubbedGitEnv } from "./lib/check-git-hooks.mjs";
 import {
   ACE,
   FORMAT,
@@ -607,7 +608,10 @@ if (IS_WIN) {
 // Windows: every tree deleter removes a linked tree; the store stays sealed and the next tree links
 if (IS_WIN) {
   const repo = mkTree("repo");
-  const sh = (c, a, cwd) => spawnSync(c, a, { cwd, encoding: "utf8", windowsHide: true }).status;
+  // scrubbed: under a hook git exports GIT_DIR etc., and an inherited GIT_DIR would point
+  // these fixture git calls at the real repository
+  const sh = (c, a, cwd) =>
+    spawnSync(c, a, { cwd, env: scrubbedGitEnv(), encoding: "utf8", windowsHide: true }).status;
   write(path.join(repo, ".gitignore"), "node_modules\n");
   write(path.join(repo, ".gitattributes"), "* -text\n"); // same lockfile bytes, so the same store
   sh("git", ["init", "-q"], repo);
