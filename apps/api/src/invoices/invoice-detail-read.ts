@@ -72,16 +72,3 @@ export const revisedRowsOf = (invoiceId: string) => ({
   entityId: invoiceId,
   action: AUDIT_ACTIONS.INVOICE_REVISED,
 });
-
-/** IF-2b: the invoice read's `revisionCount`, money edits only (a figure-free save is an entry, not a money revision). */
-export async function revisionCountOf(
-  db: { auditLog: { count(args: any): Promise<number> } },
-  invoiceId: string,
-): Promise<number> {
-  const where = revisedRowsOf(invoiceId);
-  const [all, figureFree] = await Promise.all([
-    db.auditLog.count({ where }),
-    db.auditLog.count({ where: { ...where, meta: { path: ["figureFree"], equals: true } } }),
-  ]);
-  return all - figureFree;
-}

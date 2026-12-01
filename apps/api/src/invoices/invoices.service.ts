@@ -62,12 +62,8 @@ import {
   discountModeOf,
   newDocumentDiscountMode,
 } from "../common/discount-tax-mode";
-import {
-  deriveInvoiceDetailFields,
-  revisedAtByInvoice,
-  revisionCountOf,
-} from "./invoice-detail-read";
-import { readInvoiceRevisions } from "./invoice-revisions";
+import { deriveInvoiceDetailFields, revisedAtByInvoice } from "./invoice-detail-read";
+import { readInvoiceRevisions, revisionCountOf } from "./invoice-revisions";
 import * as du from "./invoice-display-unit"; // SA-827 display units
 import {
   HANDOVER_SOLD_BY_SELECT,
