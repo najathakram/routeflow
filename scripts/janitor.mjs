@@ -83,6 +83,9 @@
 //                                               stops the whole run. Report-first (files per tree; --sizes
 //                                               adds exact GB, ~20-45 s a tree); --apply clears tree by
 //                                               tree and reports GB freed.
+//                                               --idle-hours <n> (default 24, at least 2) shortens that
+//                                               window; under 24 a tree must ALSO be clean with every
+//                                               commit on the live origin.
 //                                               Known limit: on macOS/Linux a rename never fails for a held
 //                                               cwd, so only the `lsof` cwd list and the 24h rule guard there.
 //
@@ -146,6 +149,8 @@ export function jestCacheDeleteRefusal(targetReal, rootsReal, { caseInsensitive 
 }
 export const DEFAULT_TARGET_GB = 10;
 export const RECENT_ACTIVITY_HOURS = 24;
+/** --modules-only --idle-hours floor (owner 2026-12-01: "no session activity in 2 hours"). */
+export const MIN_MODULES_IDLE_HOURS = 2;
 
 // ---------------------------------------------------------------------------
 // Pure classification logic — unit-tested with fixtures in
@@ -2458,11 +2463,76 @@ export function modulesOnlyRefusal(info) {
   }
   if (info.inUseBy == null) return "the process scan failed, so something may be using it";
   if (info.inUseBy.length > 0) return `a running process uses it (${info.inUseBy[0]})`;
-  if (isRecentlyActive(info.headMs, info.nowMs) || isRecentlyActive(info.indexMs, info.nowMs)) {
-    // The same RECENT_ACTIVITY_HOURS every other janitor rule uses: one idle number, not two.
-    return `HEAD or index touched in the last ${RECENT_ACTIVITY_HOURS}h (or unknown)`;
+  const hours = info.idleHours ?? RECENT_ACTIVITY_HOURS;
+  const recent = (ms) => isRecentlyActive(ms, info.nowMs, hours);
+  if (recent(info.headMs) || recent(info.indexMs)) {
+    return `HEAD or index touched in the last ${hours}h (or unknown)`;
   }
   return null;
+}
+
+/**
+ * `--idle-hours <n>` for --modules-only: RECENT_ACTIVITY_HOURS when absent. Anything unsure throws,
+ * as does a value under MIN_MODULES_IDLE_HOURS or the flag on any other kind of run.
+ */
+export function parseIdleHours(argv) {
+  const flags = argv.filter((a) => a.startsWith("--idle-hours"));
+  if (flags.length === 0) return RECENT_ACTIVITY_HOURS;
+  if (!argv.includes("--modules-only"))
+    throw new Error("--idle-hours only works with --modules-only");
+  const value =
+    flags.length === 1 && flags[0] === "--idle-hours" ? argv[argv.indexOf("--idle-hours") + 1] : "";
+  if (!/^[0-9]+$/.test(value ?? "") || Number(value) < MIN_MODULES_IDLE_HOURS) {
+    throw new Error(
+      `--idle-hours needs one whole number of at least ${MIN_MODULES_IDLE_HOURS}, written once, after a space`,
+    );
+  }
+  return Number(value);
+}
+
+/**
+ * Every commit id origin holds RIGHT NOW (branches, tags, PR heads); null when it cannot be listed.
+ * Never the cached refs/remotes, which outlive a deleted branch. A PR's test-merge ref is left out.
+ */
+export function listOriginShas(repoRoot, run = trySh) {
+  const out = run("git", ["-C", repoRoot, "ls-remote", "origin"], {
+    timeout: 120_000,
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  if (out == null) return null;
+  return out
+    .split("\n")
+    .map((line) => line.trim().split("\t"))
+    .filter(([sha, ref]) => FULL_SHA.test(sha) && ref && !/^refs\/pull\/\d+\/merge$/.test(ref))
+    .map(([sha]) => sha);
+}
+
+/**
+ * Why a tree is not "clean, with every commit on origin", or null. --no-optional-locks because a
+ * plain status rewrites the index, whose age is the idle test. Any unknown is a reason.
+ */
+export function unpushedOrDirtyReason(tree, originShas) {
+  const status = trySh("git", [
+    "--no-optional-locks",
+    "-C",
+    tree,
+    "status",
+    "--porcelain",
+    "--untracked-files=normal", // a status.showUntrackedFiles=no config must not hide work
+  ]);
+  // HEAD is resolved first: --ignore-missing below would drop an unreadable one and count zero.
+  const head = commitOf(tree, "HEAD");
+  if (status == null || !head) return "its git status or HEAD cannot be read";
+  if (status !== "") return "uncommitted changes";
+  if (!originShas) return "origin could not be listed, so nothing proves its commits are there";
+  const ahead = gitRaw(
+    tree,
+    ["rev-list", "--count", "--ignore-missing", "--stdin"],
+    Buffer.from(`${[head, ...originShas.map((sha) => `^${sha}`)].join("\n")}\n`),
+  );
+  if (!ahead) return "its commits could not be compared with origin";
+  const count = Number(ahead.toString("utf8").trim());
+  return count === 0 ? null : `${count} commit(s) not on origin`;
 }
 
 let runProcessPaths; // { list } once read: one process listing per janitor run
@@ -2628,8 +2698,14 @@ export function planModulesOnlyTree(listed, mainCheckoutPath, ops, caseInsensiti
     headMs: ops.headMs(wt.path),
     indexMs: ops.indexMs(wt.path),
     nowMs: ops.nowMs,
+    idleHours: ops.idleHours,
   });
   if (why) return { refused: why };
+  // A shorter idle window covers only work that is safe elsewhere: clean, every commit on origin.
+  if ((ops.idleHours ?? RECENT_ACTIVITY_HOURS) < RECENT_ACTIVITY_HOURS) {
+    const work = ops.workReason ? ops.workReason(wt.path) : "its git state cannot be read";
+    if (work !== null) return { refused: work };
+  }
   const found = ops.findDirs(wt.path);
   if (found.unknown.length > 0) {
     return {
@@ -2673,8 +2749,11 @@ const gbOf = (bytes) => bytes / 1024 ** 3;
 export function runModulesOnly(
   paths,
   { repoRoot, mainCheckoutPath },
-  { apply = false, sizes = false, io = {} } = {},
+  { apply = false, sizes = false, idleHours = RECENT_ACTIVITY_HOURS, io = {} } = {},
 ) {
+  if (!(idleHours >= MIN_MODULES_IDLE_HOURS)) {
+    throw new Error(`--idle-hours must be at least ${MIN_MODULES_IDLE_HOURS}`);
+  }
   const log = io.log ?? ((m) => console.log(m));
   const now = io.now ?? (() => Date.now());
   const clock = io.clock ?? (() => performance.now());
@@ -2687,7 +2766,17 @@ export function runModulesOnly(
     `scanned ${worktrees.length} worktree(s) for links in ${((clock() - t0) / 1000).toFixed(1)} s; ` +
       `process list ${procPaths == null ? "UNREADABLE (every tree will be refused)" : `${procPaths.length} path(s)`}`,
   );
+  // Asked once per run, and only when the short window needs it.
+  const originShas = idleHours < RECENT_ACTIVITY_HOURS ? listOriginShas(repoRoot) : null;
+  if (idleHours < RECENT_ACTIVITY_HOURS) {
+    log(
+      `idle window ${idleHours}h: a tree must also be clean with every commit on origin ` +
+        `(${originShas ? `${originShas.length} origin refs` : "origin UNLISTABLE: every tree will be refused"})`,
+    );
+  }
   const ops = {
+    idleHours,
+    workReason: (tree) => unpushedOrDirtyReason(tree, originShas),
     worktrees,
     linkScan,
     procPaths,
@@ -2860,7 +2949,9 @@ function main() {
   }
 
   let only;
+  let idleHours;
   try {
+    idleHours = parseIdleHours(argv);
     only = parseOnlySteps(argv);
     if (only && argv.includes("--modules-only"))
       throw new Error("--only cannot narrow a --modules-only run");
@@ -2890,7 +2981,7 @@ function main() {
     const { failed, stopped } = runModulesOnly(
       paths,
       { repoRoot, mainCheckoutPath },
-      { apply, sizes },
+      { apply, sizes, idleHours },
     );
     if (failed.length || stopped) process.exit(1);
     return;

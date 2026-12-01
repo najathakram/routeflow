@@ -4340,6 +4340,158 @@ t("paths: a listed orphan dir or stray file is reported, never removed", () => {
   }
 }
 
+// --idle-hours (owner 2026-12-01: node_modules of a PUSHED, clean tree with no session activity in
+// 2 hours). Below the 24 h default, modules-only also proves "clean and every commit on origin".
+{
+  const HOUR = 60 * 60 * 1000;
+  const NOW = 1_800_000_000_000;
+  const info = (ageMs, idleHours) => ({
+    name: "lane",
+    isMainCheckout: false,
+    isLocked: false,
+    linkedFrom: [],
+    inUseBy: [],
+    headMs: NOW - ageMs,
+    indexMs: NOW - ageMs,
+    nowMs: NOW,
+    idleHours,
+  });
+  t("idle hours: the boundary is exactly the number given; 24 h when none is", () => {
+    assert.equal(modulesOnlyRefusal(info(2 * HOUR, 2)), null);
+    assert.match(modulesOnlyRefusal(info(2 * HOUR - 1, 2)), /last 2h/);
+    assert.match(modulesOnlyRefusal({ ...info(3 * HOUR, 2), indexMs: NOW - HOUR }), /last 2h/);
+    assert.match(modulesOnlyRefusal(info(23 * HOUR, undefined)), /last 24h/);
+    assert.equal(modulesOnlyRefusal(info(24 * HOUR, undefined)), null);
+  });
+  t("idle hours: read strictly, never under 2, and only for --modules-only", () => {
+    const run = (...a) => J.parseIdleHours(["--modules-only", ...a]);
+    assert.equal(run(), 24);
+    assert.equal(run("--idle-hours", "2"), 2);
+    assert.equal(run("--idle-hours", "48"), 48);
+    for (const bad of [
+      ["--idle-hours"],
+      ["--idle-hours", "1"],
+      ["--idle-hours", "0"],
+      ["--idle-hours", "-2"],
+      ["--idle-hours", "2.5"],
+      ["--idle-hours", "2h"],
+      ["--idle-hours=2"],
+      ["--idle-hours", "2", "--idle-hours", "3"],
+    ]) {
+      assert.throws(() => run(...bad), /--idle-hours/, JSON.stringify(bad));
+    }
+    assert.throws(() => J.parseIdleHours(["--idle-hours", "2"]), /--modules-only/);
+  });
+  t(
+    "idle hours: under 24 h a tree is refused unless its git state is proven; at 24 h unasked",
+    () => {
+      let asked = 0;
+      const ops = (idleHours, workReason) => ({
+        worktrees: [{ path: "C:/wt/main" }, { path: "C:/wt/lane" }],
+        linkScan: { links: [], unknown: {} },
+        procPaths: [],
+        headMs: () => NOW - 30 * HOUR,
+        indexMs: () => NOW - 30 * HOUR,
+        findDirs: () => ({ dirs: ["x"], links: [], unknown: [] }),
+        nowMs: NOW,
+        idleHours,
+        workReason,
+      });
+      const plan = (o) => planModulesOnlyTree("C:/wt/lane", "C:/wt/main", o, true);
+      assert.match(plan(ops(2, undefined)).refused ?? "", /git state/);
+      assert.equal(plan(ops(2, () => "uncommitted changes")).refused, "uncommitted changes");
+      assert.ok(plan(ops(2, () => null)).tree);
+      assert.ok(plan(ops(24, () => (asked++, "uncommitted changes"))).tree);
+      assert.equal(asked, 0, "the 24 h default keeps ignoring git state");
+    },
+  );
+
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "janitor-idle-")));
+  const origin = join(root, "origin.git");
+  const main = join(root, "main");
+  const lane = join(root, "wt", "lane");
+  const git = (cwd, ...args) =>
+    execFileSync("git", ["-C", cwd, ...args], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      env: fixtureGitEnv(),
+    }).trim();
+  const id = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+  try {
+    execFileSync("git", ["init", "-q", "--bare", origin], { env: fixtureGitEnv() });
+    execFileSync("git", ["init", "-q", "-b", "master", main], { env: fixtureGitEnv() });
+    writeFileSync(join(main, ".gitignore"), "node_modules/\n");
+    writeFileSync(join(main, "a.txt"), "a");
+    git(main, "add", ".gitignore", "a.txt");
+    git(main, ...id, "commit", "-q", "-m", "base");
+    git(main, "remote", "add", "origin", origin);
+    git(main, "push", "-q", "origin", "master");
+    git(main, "worktree", "add", "-q", "-b", "feat/lane", lane, "master");
+    mkdirSync(join(lane, "node_modules", "p"), { recursive: true });
+    writeFileSync(join(lane, "node_modules", "p", "i.js"), "x");
+    const why = () => J.unpushedOrDirtyReason(lane, J.listOriginShas(main));
+
+    t("idle hours: clean and on origin passes, without rewriting the index", () => {
+      const index = join(git(lane, "rev-parse", "--absolute-git-dir"), "index");
+      const old = new Date(Date.now() - 3 * 24 * HOUR);
+      utimesSync(join(lane, "a.txt"), old, old); // stale stat data: a plain status would refresh it
+      utimesSync(index, old, old);
+      assert.equal(why(), null);
+      assert.ok(Math.abs(lstatSync(index).mtimeMs - old.getTime()) < 2000, "index was rewritten");
+    });
+    t("idle hours: an edit or an untracked file refuses, whatever the status config hides", () => {
+      git(main, "config", "status.showUntrackedFiles", "no");
+      writeFileSync(join(lane, "new.txt"), "n");
+      assert.match(why() ?? "", /uncommitted/);
+      rmSync(join(lane, "new.txt"));
+      writeFileSync(join(lane, "a.txt"), "changed");
+      assert.match(why() ?? "", /uncommitted/);
+      writeFileSync(join(lane, "a.txt"), "a");
+      assert.equal(why(), null);
+    });
+    t("idle hours: only the LIVE origin counts; a cached ref or a PR merge ref does not", () => {
+      git(lane, ...id, "commit", "-q", "--allow-empty", "-m", "local work");
+      assert.match(why() ?? "", /1 commit\(s\) not on origin/);
+      git(main, "update-ref", "refs/remotes/origin/feat/gone", git(lane, "rev-parse", "HEAD"));
+      assert.match(why() ?? "", /not on origin/, "a stale cached ref must not count");
+      git(lane, "push", "-q", "origin", "HEAD:refs/pull/9/merge");
+      assert.match(
+        why() ?? "",
+        /not on origin/,
+        "a PR's test-merge ref is not the work being kept",
+      );
+      git(lane, "push", "-q", "origin", "HEAD:refs/pull/9/head");
+      assert.equal(why(), null);
+    });
+    t("idle hours: an unlisted origin or an unreadable tree refuses", () => {
+      assert.match(J.unpushedOrDirtyReason(lane, null) ?? "", /origin could not be listed/);
+      assert.match(J.unpushedOrDirtyReason(join(root, "nowhere"), []) ?? "", /cannot be read/);
+      assert.equal(
+        J.listOriginShas(main, () => null),
+        null,
+      );
+    });
+    t("idle hours: a 2 h run takes the clean pushed tree and refuses it once dirty", () => {
+      const io = {
+        log: () => {},
+        listProcessPaths: () => [],
+        headMs: () => Date.now() - 3 * HOUR,
+        indexMs: () => Date.now() - 3 * HOUR,
+      };
+      const run = (idleHours) =>
+        runModulesOnly([lane], { repoRoot: main, mainCheckoutPath: main }, { idleHours, io });
+      assert.equal(run(2).trees, 1);
+      assert.match(run(24).refused[0]?.reason ?? "", /last 24h/);
+      writeFileSync(join(lane, "new.txt"), "n");
+      assert.match(run(2).refused[0]?.reason ?? "", /uncommitted/);
+      rmSync(join(lane, "new.txt"));
+      assert.throws(() => run(1), /--idle-hours/);
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
 console.log(`\njanitor self-test: ${pass} passed, ${failures.length} failed`);
 if (failures.length) {
   for (const f of failures) console.error(`  FAIL ${f}`);
