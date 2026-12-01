@@ -50,7 +50,9 @@
 //   2. Otherwise, compute `drift` = the files changed between
 //      `mappedSha..HEAD` (`git diff --name-only`) that fall under `apps/**`,
 //      `packages/**`, or `scripts/**`, and `mapTouched` = whether any file
-//      under `.claude/code-map/**` changed in that same range. This list
+//      of the HAND-written map changed in that same range (`isHandMapPath`:
+//      `.claude/code-map/**` minus the fleet job's `generated/**` and
+//      `_meta.json`, which never count as reviewed notes). This list
 //      deliberately omits `.github/**`, `.husky/**`, and root config files —
 //      those don't describe the shipped app/package/script surface the map
 //      indexes, so a workflow or lint-config-only change is never drift.
@@ -102,6 +104,7 @@ import { readFileSync, readdirSync, existsSync, statSync, writeFileSync } from "
 import { execFileSync, spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isHandMapPath } from "./lib/bookkeeping-trailer.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
@@ -358,7 +361,7 @@ if (meta && typeof meta.mappedSha === "string" && meta.mappedSha) {
         });
         const changed = diffOut.split(/\r?\n/).filter(Boolean);
         const drift = changed.filter((f) => /^(apps|packages|scripts)\//.test(f));
-        const mapTouched = changed.some((f) => f.startsWith(".claude/code-map/"));
+        const mapTouched = changed.some(isHandMapPath);
         const stale = drift.length > 0 && !mapTouched;
         if (stale) {
           let branch = "";

@@ -12,9 +12,12 @@
  * never blocked). Blocks when
  * (a) this session has uncommitted code changes but no code-map change, or
  * (b) commits since the last commit that touched `.claude/code-map/` (found
- *     via `git log -1 -- .claude/code-map`, NOT by reading `_meta.json`'s
+ *     via `git log -1 -- <HAND_MAP_PATHSPECS>`, NOT by reading `_meta.json`'s
  *     content) touched code without any of them touching the map (drift left
  *     behind by an earlier session).
+ * "The map" is the HAND-written map only (isHandMapPath,
+ * scripts/lib/bookkeeping-trailer.mjs): the fleet job's generated/** and
+ * _meta.json never satisfy (a) or re-anchor (b).
  * Test/spec files (`*.spec.ts`, `*.test.ts`, `__tests__/`) don't count as
  * "code" for either gate — they don't need a map entry of their own.
  *
@@ -55,8 +58,10 @@ import {
 } from "../../scripts/lib/registry-root.mjs";
 import { scrubbedGitEnv } from "../../scripts/lib/check-git-hooks.mjs";
 import {
+  HAND_MAP_PATHSPECS,
   branchCommitMessages,
   hasBookkeepingTrailer,
+  isHandMapPath,
 } from "../../scripts/lib/bookkeeping-trailer.mjs";
 
 // The register location comes from the one contract module. In clone mode the register is a
@@ -166,7 +171,7 @@ const isCode = (f) =>
   /^(apps|packages|scripts)\/.*\.(ts|tsx|js|jsx|cjs|mjs|prisma)$/.test(norm(f)) &&
   !SKIP.test(f) &&
   !TEST_FILE.test(norm(f));
-const isMap = (f) => norm(f).startsWith(".claude/code-map/");
+const isMap = isHandMapPath; // generated/** and _meta.json are the fleet job's, never a map update
 const hasMap = existsSync(".claude/code-map/_meta.json");
 
 const HOW_TO_FIX =
@@ -197,7 +202,12 @@ if (hasMap && uncommittedCode.length > 0 && !changed.some(isMap) && !bookkeeping
 // commit carrying code + map together is always clean. An uncommitted
 // code-map change counts as the fix in progress — don't re-block.
 if (hasMap && !changed.some(isMap) && !bookkeepingDeferred) {
-  const lastMap = sh("git log -1 --format=%H -- .claude/code-map").out.trim();
+  // argv, not a shell string: the `:(exclude)` pathspecs carry parentheses
+  const lastMap = (
+    spawnSync("git", ["log", "-1", "--format=%H", "--", ...HAND_MAP_PATHSPECS], {
+      encoding: "utf8",
+    }).stdout || ""
+  ).trim();
   if (/^[0-9a-f]{40}$/i.test(lastMap)) {
     const codeDrift = sh(`git diff --name-only ${lastMap} HEAD -- apps packages scripts`)
       .out.split(/\r?\n/)
