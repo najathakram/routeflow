@@ -1,5 +1,8 @@
-import { act, renderHook } from "@testing-library/react";
-import { useListKit, useMemoryColumnStore, type ListKitColumn } from "./useListKit";
+import * as React from "react";
+import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import type { ColumnDef } from "@tanstack/react-table";
+import { ListTable } from "./ListTable";
+import { useListKit, useMemoryColumnStore, type ListKitColumn, type ListSort } from "./useListKit";
 
 // SA-1300: the kit's list state. Sort lives in the URL; only columns with a server sort key sort;
 // the column store is read tolerantly and a not-hideable column never hides.
@@ -10,6 +13,9 @@ jest.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(window.location.search),
   useRouter: () => ({ replace }),
 }));
+
+// useSearchParams reads the live location, so a rerender after a write sees it.
+const query = () => new URLSearchParams(window.location.search);
 
 const COLUMNS: readonly ListKitColumn[] = [
   { id: "number", label: "Credit note", hideable: false, sortKey: "creditNoteNumber" },
@@ -22,8 +28,6 @@ function useHarness(initialHidden: string[] = []) {
   const store = useMemoryColumnStore(initialHidden);
   return useListKit({ columns: COLUMNS, store, defaultSort: DEFAULT_SORT });
 }
-
-const query = () => new URLSearchParams(window.location.search);
 
 beforeEach(() => {
   replace.mockClear();
@@ -106,5 +110,95 @@ describe("useListKit sort", () => {
     expect(replace).toHaveBeenLastCalledWith("/credit-notes?sort=amount&dir=desc", {
       scroll: false,
     });
+  });
+});
+
+describe("useListKit sort writes", () => {
+  it("one URL write per sort change: the new order and page 1 go out together", () => {
+    window.history.replaceState(null, "", "/credit-notes?page=3");
+    const spy = jest.spyOn(window.history, "replaceState");
+    const { result, rerender } = renderHook(() => useHarness());
+    act(() => result.current.onSortingChange([{ id: "amount", desc: true }]));
+    rerender();
+    // The mocked router.replace is the only writer: one call, one history write.
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(window.location.search).toBe("?sort=amount&dir=desc");
+    spy.mockRestore();
+  });
+
+  it("with the screen's filter writer, a sort is one write through it, and it resets the page", () => {
+    const write = jest.fn();
+    const { result } = renderHook(() =>
+      useListKit({
+        columns: COLUMNS,
+        store: { value: undefined, save: jest.fn() },
+        defaultSort: DEFAULT_SORT,
+        write,
+      }),
+    );
+    act(() => result.current.onSortingChange([{ id: "amount", desc: false }]));
+    expect(write).toHaveBeenCalledTimes(1);
+    const params = new URLSearchParams("page=3&status=OPEN");
+    write.mock.calls[0][0](params);
+    expect(params.toString()).toBe("page=3&status=OPEN&sort=amount&dir=asc");
+    // No keepPage: the screen's writer drops `page` in that same write.
+    expect(write.mock.calls[0][1]?.keepPage).toBeFalsy();
+    expect(replace).not.toHaveBeenCalled();
+  });
+});
+
+// R-583 M1: a header click on the column that holds the default order must reverse it. TanStack
+// clears the sort on the step after the column's second direction; the kit read that clear as
+// "back to the default", which is the order already shown, so the header could never reverse it.
+type Row = { number: string; amount: number };
+const ROWS: Row[] = [
+  { number: "CN-2", amount: 5 },
+  { number: "CN-1", amount: 9 },
+];
+const TABLE_COLUMNS: ColumnDef<Row, unknown>[] = [
+  // A text column: TanStack sorts it ascending first, so from the default (descending) its next
+  // step is the clear.
+  { id: "number", accessorKey: "number", header: "Credit note" },
+  { id: "amount", accessorKey: "amount", header: "Amount" },
+];
+
+function KitTable({ defaultSort }: { defaultSort: ListSort }) {
+  const store = useMemoryColumnStore();
+  const kit = useListKit({ columns: COLUMNS, store, defaultSort });
+  return <ListTable data={ROWS} columns={TABLE_COLUMNS} kitColumns={COLUMNS} kit={kit} />;
+}
+
+// A fresh element each time, so a rerender re-reads the URL (the mocked search params do not
+// re-render on their own).
+const ui = () => <KitTable defaultSort={{ key: "creditNoteNumber", dir: "desc" }} />;
+
+describe("useListKit header clicks on the default column (R-583 M1)", () => {
+  it("reverses the default order, then turns it back", () => {
+    const { rerender } = render(ui());
+    const header = () => screen.getByRole("columnheader", { name: /Credit note/ });
+    expect(header()).toHaveAttribute("aria-sort", "descending");
+    fireEvent.click(header());
+    rerender(ui());
+    expect(query().get("sort")).toBe("creditNoteNumber");
+    expect(query().get("dir")).toBe("asc");
+    expect(header()).toHaveAttribute("aria-sort", "ascending");
+    fireEvent.click(header());
+    rerender(ui());
+    expect(query().get("sort")).toBeNull();
+    expect(header()).toHaveAttribute("aria-sort", "descending");
+  });
+
+  it("a clear on another column still goes back to the default order", () => {
+    window.history.replaceState(null, "", "/credit-notes?sort=amount&dir=asc");
+    const { rerender } = render(ui());
+    // Amount sorts descending first, so from ascending its next step is the clear.
+    fireEvent.click(screen.getByRole("columnheader", { name: /Amount/ }));
+    rerender(ui());
+    expect(query().get("sort")).toBeNull();
+    expect(screen.getByRole("columnheader", { name: /Credit note/ })).toHaveAttribute(
+      "aria-sort",
+      "descending",
+    );
   });
 });

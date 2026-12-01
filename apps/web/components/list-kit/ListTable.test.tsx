@@ -1,6 +1,6 @@
 import * as React from "react";
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import type { ColumnDef } from "@tanstack/react-table";
+import type { ColumnDef, SortingState } from "@tanstack/react-table";
 import { ListTable } from "./ListTable";
 import type { ListKitColumn } from "./useListKit";
 
@@ -23,14 +23,14 @@ const kitColumns: readonly ListKitColumn[] = [
   { id: "amount", label: "Amount", hideable: true, sortKey: "amount" },
 ];
 
-function setup(columnVisibility = {}) {
+function setup(columnVisibility = {}, sorting: SortingState = []) {
   const onSortingChange = jest.fn();
   render(
     <ListTable
       data={data}
       columns={columns}
       kitColumns={kitColumns}
-      kit={{ sorting: [], onSortingChange, columnVisibility }}
+      kit={{ sorting, onSortingChange, columnVisibility }}
     />,
   );
   return { onSortingChange };
@@ -51,12 +51,21 @@ describe("ListTable", () => {
     expect(onSortingChange).not.toHaveBeenCalled();
   });
 
-  it("a column with a sort key hands the click to the kit and keeps the server's row order", () => {
+  it("a column with a sort key hands the click to the kit", () => {
     const { onSortingChange } = setup();
     const header = screen.getByRole("columnheader", { name: /Amount/ });
     expect(header).toHaveAttribute("aria-sort", "none");
     fireEvent.click(header);
     expect(onSortingChange).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the server's row order under an active sort", () => {
+    // Amount descending in the browser would put CN-1 (9) first; the server's order is kept.
+    setup({}, [{ id: "amount", desc: true }]);
+    expect(screen.getByRole("columnheader", { name: /Amount/ })).toHaveAttribute(
+      "aria-sort",
+      "descending",
+    );
     expect(firstCells()).toEqual(["CN-2", "CN-1"]);
   });
 
