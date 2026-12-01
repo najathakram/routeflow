@@ -73,7 +73,7 @@ describe("refresh carrier order: body token first (b355)", () => {
   };
 
   /** A signed staff refresh token for `sub`; `withRow` stores its session row. */
-  const session = (sub: string, withRow = true, rowId = crypto.randomUUID()) => {
+  const session = (sub: string, withRow = true, rowId: string = crypto.randomUUID()) => {
     const token = jwt.sign(
       { sub, type: "staff", jti: crypto.randomUUID() },
       { secret: JWT.refreshSecret, expiresIn: "7d", audience: STAFF_REFRESH_AUDIENCE },
