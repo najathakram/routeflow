@@ -75,6 +75,7 @@ import { fmt, fmtCalendarDate, fmtDate } from "@/lib/formatting";
 import { useUrlPage, useClampPage } from "@/lib/hooks/useUrlPage";
 import { useFleetAccess } from "@/lib/api/addons";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
+import { ReportPicker } from "./_components/ReportPicker";
 
 const CHART_COLORS = [
   "#3b82f6",
@@ -2467,30 +2468,11 @@ function FinanceReportsContent() {
     <ToastContext.Provider value={{ toast }}>
       <div data-testid="reports-layout" className="flex h-full flex-col md:flex-row">
         {/* Below md: a native picker replaces the rail (same selectReport as the rail buttons) */}
-        <div
-          data-testid="reports-picker"
-          className="shrink-0 border-b border-surface-border bg-white px-4 py-3 md:hidden"
-        >
-          <label htmlFor="report-picker" className="mb-1 block text-xs font-medium text-navy/70">
-            Report
-          </label>
-          <select
-            id="report-picker"
-            value={activeReport}
-            onChange={(e) => selectReport(e.target.value)}
-            className="h-11 w-full rounded border border-surface-border bg-white px-3 text-sm text-navy"
-          >
-            {reportGroups.map((group) => (
-              <optgroup key={group.id} label={group.label}>
-                {group.reports.map((report) => (
-                  <option key={report.id} value={report.id}>
-                    {report.label}
-                  </option>
-                ))}
-              </optgroup>
-            ))}
-          </select>
-        </div>
+        <ReportPicker
+          groups={reportGroups}
+          value={activeReport}
+          onSelect={(id) => selectReport(id)}
+        />
         {/* Left: Report catalog (md and up) */}
         <div
           data-testid="reports-rail"
