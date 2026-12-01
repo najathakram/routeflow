@@ -218,8 +218,27 @@ describe("deliveredLineEditMode", () => {
       });
     });
 
-    it("invoice-led: DELIVERED order, non-admin who may correct the invoice, shipped line is BILL_ONLY", () => {
-      expect(deliveredLineEditMode(line, corrector())).toEqual({ mode: "BILL_ONLY" });
+    // Owner box 1 (decision section 12): "back in stock" is open to anyone who may correct invoices; the business may
+    // limit it to admins. The record's brief predates the box and said BILL_ONLY here; the lead ruled (b) on 12-01.
+    it("invoice-led: a non-admin corrector with no restriction gets CORRECT (owner box 1)", () => {
+      expect(deliveredLineEditMode(line, corrector())).toEqual({ mode: "CORRECT", basis: "OFFICE" });
+      expect(deliveredLineEditMode(line, corrector({ officeLineIds: new Set() }))).toEqual({
+        mode: "CORRECT",
+        basis: "NONE",
+      });
+    });
+
+    it("invoice-led: a caller restricted from restocking (restockAdminOnly on, non-admin) gets BILL_ONLY", () => {
+      expect(deliveredLineEditMode(line, corrector({ restockAdminOnly: true }))).toEqual({
+        mode: "BILL_ONLY",
+      });
+    });
+
+    it("invoice-led: the admin-only limit never takes CORRECT from an admin", () => {
+      expect(deliveredLineEditMode(line, led({ restockAdminOnly: true }))).toEqual({
+        mode: "CORRECT",
+        basis: "OFFICE",
+      });
     });
 
     it("invoice-led: a caller who may not correct issued invoices stays LOCKED ROLE", () => {
@@ -243,10 +262,13 @@ describe("deliveredLineEditMode", () => {
       ];
       for (const [over, reason] of cases) {
         expect(deliveredLineEditMode(line, led(over))).toMatchObject({ mode: "LOCKED", reason });
-        // the invoice corrector is never handed a line an admin could not correct
-        expect(deliveredLineEditMode(line, corrector(over))).toMatchObject({ mode: "LOCKED" });
+        // the invoice corrector is never handed a line an admin could not correct, limited or not
+        for (const restockAdminOnly of [false, true])
+          expect(deliveredLineEditMode(line, corrector({ ...over, restockAdminOnly }))).toMatchObject({
+            mode: "LOCKED",
+          });
       }
-      for (const f of [led(), corrector()])
+      for (const f of [led(), corrector(), corrector({ restockAdminOnly: true })])
         expect(deliveredLineEditMode({ ...line, unitLabel: "case" }, f)).toMatchObject({
           mode: "LOCKED",
           reason: "UNIT",

@@ -110,4 +110,8 @@ describe("loadDeliveredLineFacts: the two IF-1S facts", () => {
     expect((await load("on", { role: "TENANT_ADMIN" }, null)).mayCorrectIssued).toBe(false);
     expect((await load("on", undefined, "t1")).mayCorrectIssued).toBe(false);
   });
+
+  it("restockAdminOnly is off until its settings row lands (owner box 1: anyone who may correct invoices restocks)", async () => {
+    expect((await load("on", { role: "TENANT_ADMIN" }, "t1")).restockAdminOnly).toBe(false);
+  });
 });
