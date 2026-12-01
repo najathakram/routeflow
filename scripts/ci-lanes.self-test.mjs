@@ -491,7 +491,7 @@ check(
   ],
   [true, true, true, true, false],
 );
-// -- runner switch: dispatch runner=self-hosted-lanes runs the 8 PR lanes on the laptop pool ----------
+// -- runner switch: dispatch runner=self-hosted-lanes runs the 9 PR lanes on the laptop pool ----------
 // The pool's runners carry [self-hosted, Linux, X64, routeflow-lane, laptop] (#4608); a job lands on a
 // runner holding every label it asks for, so the lanes ask for the four the whole pool shares.
 /**
