@@ -282,12 +282,18 @@ export async function readReceivables(
     throw new Error("readReceivables: the tenant id differs from the request's tenant");
   const intervalDays = scope.intervalDays ?? AGING_INTERVAL_DAYS;
   agingBucketOf(null, intervalDays); // refuses a bad interval before any read
-  // a historical `at` is refused, coded, before any read: not a day end, or not before `now`
+  // a historical `at` is refused, coded, before any read: not a day end, not before `now`, or newest-first
   const cut = scope.at === undefined ? null : receivablesAtCut(scope.at, zone);
   if (cut && cut.at.getTime() >= now.getTime())
     throw new InternalServerErrorException({
       code: API_ERROR_CODES.RECEIVABLES_AT_NOT_PAST,
       message: "readReceivables: `at` must be before `now` (read today's figures without `at`)",
+    });
+  if (cut && scope.order === "issuedNewestFirst")
+    throw new InternalServerErrorException({
+      code: API_ERROR_CODES.RECEIVABLES_AT_ORDER_UNSUPPORTED,
+      message:
+        "readReceivables: a historical read is in due order only (issuedNewestFirst is today's)",
     });
   if (scope.customerIds && scope.customerIds.length === 0)
     return { rows: [], summary: summarizeReceivables([]) };
