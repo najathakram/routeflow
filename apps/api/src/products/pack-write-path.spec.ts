@@ -46,6 +46,7 @@ const OUTSIDE_WRITERS: readonly string[] = [
   "apps/api/src/inventory/testing/sa802-world.ts", // SA-802 / SA-828 DB-spec fixture (qa-sa802-* tenants), never production
   "apps/api/src/invoices/invoice-display-unit.ts", // SA-827/SA-1029: display snapshot writes only; its tier-price selects trip the text scan
   "apps/api/src/invoices/invoice-restriction-lines.ts",
+  "apps/api/src/invoices/testing/issued-edit-db-harness.ts", // IF-2a DB-spec fixture that seeds priced products (qa-* tenants), never production
   "apps/api/src/orders/testing/units-fold-db-harness.ts", // a test fixture that seeds units-fold tenants (qa-ufold-*), never production
   "apps/api/src/products/family-price.ts", // propagateFamilyPrice updateMany writes all five columns through pickPriceColumns (computed keys)
   "apps/api/src/products/product-families.service.ts",

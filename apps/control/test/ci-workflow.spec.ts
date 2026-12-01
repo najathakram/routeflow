@@ -6,7 +6,7 @@
  *    install and the three scripts the ruling asks for, and ci.yml's lanes `if:` minus the push clause;
  *  - ci.yml's lane step sets `VERIFY_EXCLUDE` to include `@routeflow/control`, so product PRs
  *    neither run nor wait on control (scripts/verify-turbo.mjs honours it);
- *  - LANES (2026-11-30): ci.yml's `lanes` matrix lists the 8 lanes (fail-fast: false) and exactly one
+ *  - LANES (2026-11-30): ci.yml's `lanes` matrix lists the 9 lanes (fail-fast: false) and exactly one
  *    job is named `Verify`: it needs the lanes and is red unless every lane succeeded;
  *  - COVERAGE: every repo path control's specs (or its running server) read outside apps/control is
  *    matched by a `paths:` glob in control.yml. Otherwise a PR that edits such a file would break a
@@ -282,7 +282,8 @@ const PR_LANES = [
   "api-unit-3/3",
   "api-scripts",
   "api-repo-truth",
-  "web",
+  "web-1/2",
+  "web-2/2",
   "mobile+packages",
 ];
 
@@ -295,7 +296,7 @@ function matrixLists(text: string): string[][] {
 }
 
 describe("ci.yml — the lanes matrix and its one final Verify gate (owner 2026-11-30)", () => {
-  it("lanes is a fail-fast: false matrix: PR = the 8 lanes, master push = the cross-cutting 3, self-hosted = full", () => {
+  it("lanes is a fail-fast: false matrix: PR = the 9 lanes, master push = the cross-cutting 3, self-hosted = full", () => {
     const job = block(CI_YML, /^ {2}lanes:\s*$/, 2).join("\n");
     expect(job).toMatch(/^ {6}fail-fast: false\s*$/m);
     expect(job).toMatch(/^ {4}name: Lane \$\{\{ matrix\.lane \}\}\s*$/m);
