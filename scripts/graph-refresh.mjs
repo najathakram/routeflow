@@ -414,7 +414,7 @@ async function refreshBuild(o) {
     `git -C ${host} checkout -f --detach ${target.slice(0, 9)}`,
     "re-apply the overlay (.graphifyignore code-only list + source export condition)",
     `${py || "<graphify python NOT FOUND>"} -m graphify update ${host}   (timeout ${BUILD_TIMEOUT_MS / 1000} s, no --force)`,
-    "canary: graph.mjs canary (getTierPrice RequireAddon decrementStockForSale >= 80% of grep's non-test files)",
+    "canary: graph.mjs canary (getTierPrice RequireAddon decrementStockForSale >= 80% of grep's non-test code files)",
     "write graphify-out/BUILT_AT (sha, time, nodes, canary); a failed canary also writes cross-package: blind",
     "prune every dated backup folder except the newest",
     "restart + warm the MCP server",

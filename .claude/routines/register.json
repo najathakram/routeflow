@@ -57,10 +57,10 @@
       "id": "R7",
       "routine": "Graph refresh",
       "binds": "each machine",
-      "kind": "none",
-      "ref": "",
-      "mode": "none",
-      "note": "no scheduler yet (scripts/graph-refresh.mjs exists, nothing runs it)"
+      "kind": "job",
+      "ref": "graph-refresh",
+      "mode": "enforce",
+      "note": "fleet job (scripts/fleet/jobs.json, win32): scripts/fleet/graph-job.mjs starts scripts/graph-refresh.mjs on the host when origin/master is >= 10 ahead, at most every 2 h, only with the heavy-slot queue empty; a failure leaves graphify-out/REFRESH-ALERT.txt, which ops-health shows"
     },
     {
       "id": "R8",
