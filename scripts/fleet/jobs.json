@@ -92,6 +92,22 @@
       "everyMinutes": 5,
       "timeoutSec": 60,
       "machine": "win32"
+    },
+    {
+      "id": "master-green",
+      "command": ["node", "scripts/ci/master-green.mjs"],
+      "everyMinutes": 5,
+      "timeoutSec": 60,
+      "machine": "win32",
+      "redOnFail": true
+    },
+    {
+      "id": "master-advisories",
+      "command": ["node", "scripts/ci-audit-critical.mjs"],
+      "everyMinutes": 30,
+      "timeoutSec": 180,
+      "machine": "win32",
+      "redOnFail": true
     }
   ]
 }

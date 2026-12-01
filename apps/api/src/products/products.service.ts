@@ -483,7 +483,8 @@ export class ProductsService {
         where,
         skip,
         take: limit,
-        orderBy: { name: "asc" },
+        // IF-9a: id breaks name ties so offset paging never repeats or skips a row.
+        orderBy: [{ name: "asc" }, { id: "asc" }],
         include: includeRelations,
       }),
       this.prisma.forTenant().product.count({ where }),

@@ -19,6 +19,7 @@ import {
   formatStatus,
   resolveDir,
   spawnAsync,
+  unslottedReason,
   withHeavySlot,
 } from "./lib/heavy-slot.mjs";
 
@@ -95,19 +96,26 @@ export async function main(
     console.error(refusal);
     return 2;
   }
+  const job = async () => {
+    let r = await spawn(cli.cmd, cli.args);
+    // Windows .cmd shims (npm, npx) need a shell; retry once that way on a plain ENOENT.
+    if (r.error?.code === "ENOENT" && process.platform === "win32") {
+      r = await spawn(cli.cmd, cli.args, { shell: true });
+    }
+    if (r.error) console.error(`heavy-slot: ${r.error.message}`);
+    after(cli.cmd, cli.args, r.status);
+    return r.status ?? 1;
+  };
+  // A6: a push or a whole verify takes its own seat and slot inside; holding one around it deadlocked the queue.
+  const unslotted = unslottedReason(cli.cmd, cli.args);
+  if (unslotted) {
+    console.error(unslotted);
+    return job();
+  }
   try {
     return await withHeavySlot(
       { label: cli.label, branch: cli.branch, kind: jobKind(cli.cmd, cli.args), ...slotOpts },
-      async () => {
-        let r = await spawn(cli.cmd, cli.args);
-        // Windows .cmd shims (npm, npx) need a shell; retry once that way on a plain ENOENT.
-        if (r.error?.code === "ENOENT" && process.platform === "win32") {
-          r = await spawn(cli.cmd, cli.args, { shell: true });
-        }
-        if (r.error) console.error(`heavy-slot: ${r.error.message}`);
-        after(cli.cmd, cli.args, r.status);
-        return r.status ?? 1;
-      },
+      job,
     );
   } catch (e) {
     console.error(e instanceof Error ? e.message : String(e));
