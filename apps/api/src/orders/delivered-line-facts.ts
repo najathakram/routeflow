@@ -120,6 +120,7 @@ export async function loadDeliveredLineFacts(
     shipmentBilled: (await carrierGuard.carrierEditGuard(i.deps, i.order)).withCarrier,
     invoiceLed: await isInvoiceLed(i.deps.featureConfig, i.tenantId), // IF-1S, off by default
     mayCorrectIssued: isAdminInTenant(i.user, i.tenantId), // the invoice edit policy's own predicate
+    restockAdminOnly: false, // IF-1S box 1: the admin-only limit's settings row lands in a later slice
   };
 }
 

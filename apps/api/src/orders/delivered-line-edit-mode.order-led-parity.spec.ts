@@ -59,7 +59,11 @@ describe("IF-1S PR 1: order-led parity (switch off)", () => {
                           for (const shipmentBilled of B)
                             for (const unitLabel of [null, "case"])
                               for (const deliveredQty of [0, 10])
-                                for (const mayCorrectIssued of B) {
+                                for (const [mayCorrectIssued, restockAdminOnly] of [
+                                  [false, false],
+                                  [true, false],
+                                  [true, true],
+                                ]) {
                                   const line = { id: "L1", status: "PENDING", deliveredQty, unitLabel };
                                   const facts: DeliveredLineFacts = {
                                     role,
@@ -77,6 +81,7 @@ describe("IF-1S PR 1: order-led parity (switch off)", () => {
                                     shipmentBilled,
                                     invoiceLed: false,
                                     mayCorrectIssued,
+                                    restockAdminOnly,
                                   };
                                   cases++;
                                   const got = JSON.stringify(deliveredLineEditMode(line, facts));
@@ -84,7 +89,7 @@ describe("IF-1S PR 1: order-led parity (switch off)", () => {
                                   if (got !== want && misses.length < 10)
                                     misses.push(`${JSON.stringify({ ...facts, routeLineIds: rows, officeLineIds: undefined, line })}: ${got} != ${want}`);
                                 }
-    expect(cases).toBeGreaterThan(400_000);
+    expect(cases).toBeGreaterThan(1_000_000);
     expect(misses).toEqual([]);
   });
 });

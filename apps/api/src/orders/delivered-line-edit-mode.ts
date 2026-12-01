@@ -98,6 +98,11 @@ export interface DeliveredLineFacts {
   invoiceLed: boolean;
   /** IF-1S: the caller may correct an issued invoice (`isAdminInTenant`, the invoice edit policy's own predicate). */
   mayCorrectIssued: boolean;
+  /**
+   * IF-1S owner box 1 (decision section 12): "back in stock" is open to anyone who may correct invoices unless the
+   * business limits it to admins. This is that limit. false until the settings row lands (a later IF-1S slice).
+   */
+  restockAdminOnly: boolean;
 }
 
 export interface DeliveredModeLine {
@@ -216,6 +221,7 @@ export const NO_ORDER_FACTS: DeliveredLineFacts = {
   shipmentBilled: false,
   invoiceLed: false,
   mayCorrectIssued: false,
+  restockAdminOnly: false,
 };
 
 /** True when `isDeliveredLine` holds but the line is not live (a struck-off delivered line, legacy data). */
