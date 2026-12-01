@@ -26,9 +26,9 @@ export type CustomerPriceHistory = Record<
  * price when staff chose it (MANUAL), else null. A tier price above Retail comes back here as SPECIAL, and the number
  * alone can't tell it from an upsell. It's never "the newest MANUAL row": a newer line below list ends an upsell.
  *
- * n3 (owner ruling 12-01, lead 7328399827): a line on a PLAIN invoice (no order behind it, not VOID) is a saved price too,
- * under the same filters, and the newest saved line across orders and plain invoices wins. A line billed FROM an order is
- * never read twice: only invoices with no `orderId` are read, so the order line alone counts for it.
+ * n3 (owner ruling 12-01, lead 7328399827): a line on a PLAIN invoice (no order behind it; not VOID, not DRAFT) is a paid
+ * price too, under the same filters. Across orders and plain invoices the newest SALE wins (business dates, see below). A
+ * line billed FROM an order is never read twice: only invoices with no `orderId` are read, so the order line counts for it.
  */
 export async function loadCustomerPriceHistory(
   db: PriceHistoryDb,
@@ -53,10 +53,10 @@ export async function loadCustomerPriceHistory(
         order: { customerId, customer: notWalkIn, status: { notIn: [OrderStatus.CANCELLED] } },
         ...line,
       },
-      // Order by updatedAt so the MOST RECENTLY SAVED override wins (per table here, across both below).
+      // Order by updatedAt so the MOST RECENTLY SAVED override wins among orders (unchanged).
       orderBy: { updatedAt: "desc" },
       distinct: ["productId"],
-      select,
+      select: { ...select, order: { select: { orderDate: true, createdAt: true } } },
     }),
     db.invoiceItem.findMany({
       where: {
@@ -64,23 +64,37 @@ export async function loadCustomerPriceHistory(
           customerId,
           customer: notWalkIn,
           orderId: null,
-          status: { not: InvoiceStatus.VOID },
+          // a VOID invoice was never a sale, and a DRAFT has not been issued (paid) yet
+          status: { notIn: [InvoiceStatus.VOID, InvoiceStatus.DRAFT] },
         },
         ...line,
       },
-      orderBy: { updatedAt: "desc" },
+      // the newest SALE among plain invoices (its business date), then the newest save
+      orderBy: [{ invoice: { issueDate: "desc" } }, { updatedAt: "desc" }],
       distinct: ["productId"],
-      select,
+      select: { ...select, invoice: { select: { issueDate: true } } },
     }),
   ]);
-  const newest = new Map<string, (typeof orderLines)[number]>();
-  for (const item of [...orderLines, ...invoiceLines]) {
-    if (!item.productId) continue;
-    const held = newest.get(item.productId);
-    if (!held || item.updatedAt.valueOf() > held.updatedAt.valueOf())
-      newest.set(item.productId, item);
+  // Across the two tables the newest SALE wins: the order's business date (else its entry time) against the invoice's
+  // issue date, never `updatedAt` alone, which billing, delivery or a notes edit bumps on an old line. A tie is settled
+  // by the newest save. (An unreadable date counts as oldest.)
+  const at = (d: Date | string | null | undefined) => (d == null ? 0 : new Date(d).getTime() || 0);
+  const ranked = [
+    ...orderLines.map((l) => ({
+      l,
+      sale: at(l.order?.orderDate ?? l.order?.createdAt),
+      saved: at(l.updatedAt),
+    })),
+    ...invoiceLines.map((l) => ({ l, sale: at(l.invoice?.issueDate), saved: at(l.updatedAt) })),
+  ];
+  const newest = new Map<string, (typeof ranked)[number]>();
+  for (const r of ranked) {
+    if (!r.l.productId) continue;
+    const held = newest.get(r.l.productId);
+    if (!held || r.sale > held.sale || (r.sale === held.sale && r.saved > held.saved))
+      newest.set(r.l.productId, r);
   }
-  const items = [...newest.values()];
+  const items = [...newest.values()].map((r) => r.l);
 
   return Object.fromEntries(
     items

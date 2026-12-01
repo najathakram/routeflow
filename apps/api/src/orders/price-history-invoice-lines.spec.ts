@@ -3,8 +3,9 @@
  * customer's last price paid, so a price set on a plain invoice is the last price staff see on the next order. A line
  * billed from an order is never read twice: only invoices with no `orderId` are read, and the order line already counts.
  *
- * Like price-history-unit-lines.spec.ts, the Prisma client is a FAKE THAT EVALUATES the `where` the query really builds
- * (and throws on a key it does not model), so dropping a filter from the query turns a case here red.
+ * Like price-history-unit-lines.spec.ts, the Prisma client is a FAKE THAT EVALUATES the `where` and the `orderBy` the
+ * query really builds (and throws on a key it does not model), so dropping a filter or flipping a sort turns a case red.
+ * Times are whole days (1 = Mon, 2 = Tue, 3 = Wed).
  */
 import { InvoiceStatus, OrderStatus, PriceType } from "@prisma/client";
 import { loadCustomerPriceHistory } from "./customer-price-history-query";
@@ -18,7 +19,13 @@ interface Line {
   updatedAt: number;
 }
 interface OrderLine extends Line {
-  order: { customerId: string; status: OrderStatus; isWalkIn: boolean | null };
+  order: {
+    customerId: string;
+    status: OrderStatus;
+    isWalkIn: boolean | null;
+    orderDate: number | null;
+    createdAt: number;
+  };
 }
 interface InvoiceLine extends Line {
   invoice: {
@@ -26,8 +33,11 @@ interface InvoiceLine extends Line {
     orderId: string | null;
     status: InvoiceStatus;
     isWalkIn: boolean | null;
+    issueDate: number;
   };
 }
+
+const day = (n: number) => new Date(Date.UTC(2026, 10, n));
 
 const walkInOk = (where: any, isWalkIn: boolean | null) => {
   const or = where?.customer?.OR as Array<{ isWalkIn: boolean | null }> | undefined;
@@ -73,12 +83,38 @@ function fakeFindMany<T extends Line>(rows: T[], parentKey: "order" | "invoice")
       "unitLabel",
     ]);
     let out = rows.filter(keep);
-    if (args.orderBy) out = [...out].sort((a, b) => b.updatedAt - a.updatedAt);
+    // Evaluates the sort the query asks for: `updatedAt` and `<parent>.issueDate`, each "asc" or "desc", in order.
+    const keys = [args.orderBy ?? []].flat() as Array<Record<string, any>>;
+    const valueOf = (r: any, k: Record<string, any>): [number, string] => {
+      if (k.updatedAt) return [r.updatedAt, k.updatedAt];
+      if (k[parentKey]?.issueDate) return [r[parentKey].issueDate, k[parentKey].issueDate];
+      throw new Error(`fake does not model orderBy ${JSON.stringify(k)}`);
+    };
+    out = [...out].sort((a, b) => {
+      for (const k of keys) {
+        const [x, dir] = valueOf(a, k);
+        const [y] = valueOf(b, k);
+        if (x !== y) return dir === "desc" ? y - x : x - y;
+      }
+      return 0;
+    });
     if (args.distinct?.[0] === "productId") {
       const seen = new Set<string>();
       out = out.filter((r) => (seen.has(r.productId) ? false : (seen.add(r.productId), true)));
     }
-    return out.map((r) => ({ ...r, updatedAt: new Date(r.updatedAt * 1000) }));
+    return out.map((r: any) => ({
+      ...r,
+      updatedAt: day(r.updatedAt),
+      ...(parentKey === "order"
+        ? {
+            order: {
+              ...r.order,
+              orderDate: r.order.orderDate == null ? null : day(r.order.orderDate),
+              createdAt: day(r.order.createdAt),
+            },
+          }
+        : { invoice: { ...r.invoice, issueDate: day(r.invoice.issueDate) } }),
+    }));
   };
 }
 
@@ -101,13 +137,27 @@ const base: Line = {
 };
 const orderLine = (over: Partial<OrderLine> = {}): OrderLine => ({
   ...base,
-  order: { customerId: "c1", status: OrderStatus.CONFIRMED, isWalkIn: null },
   ...over,
+  order: {
+    customerId: "c1",
+    status: OrderStatus.CONFIRMED,
+    isWalkIn: null,
+    orderDate: null,
+    createdAt: 1,
+    ...over.order,
+  },
 });
 const invoiceLine = (over: Partial<InvoiceLine> = {}): InvoiceLine => ({
   ...base,
-  invoice: { customerId: "c1", orderId: null, status: InvoiceStatus.SENT, isWalkIn: null },
   ...over,
+  invoice: {
+    customerId: "c1",
+    orderId: null,
+    status: InvoiceStatus.SENT,
+    isWalkIn: null,
+    issueDate: 1,
+    ...over.invoice,
+  },
 });
 
 describe("last price paid reads plain-invoice lines (n3 owner ruling)", () => {
@@ -125,7 +175,41 @@ describe("last price paid reads plain-invoice lines (n3 owner ruling)", () => {
     });
   });
 
-  it("the newest saved line wins across orders and plain invoices, either way round", async () => {
+  it("review MAJOR: the newest SALE wins, not the newest touch. Billing an older order does not beat a newer plain invoice", async () => {
+    // Mon: order O1, p1 at $55 (MANUAL). Tue: a plain invoice sells p1 at $50 (MANUAL). Wed: O1 is billed, which bumps
+    // its line's updatedAt. The last price paid is Tuesday's $50.
+    const o1 = orderLine({ unitPrice: 55, updatedAt: 3, order: { createdAt: 1 } as any });
+    const tue = invoiceLine({ unitPrice: 50, updatedAt: 2, invoice: { issueDate: 2 } as any });
+    expect(await history([o1], [tue])).toEqual({
+      p1: { lastPrice: 50, stickyPrice: 50, listPriceAtTime: 42 },
+    });
+    // and the other way round: a notes edit on an old plain-invoice line never makes its price the newest
+    const oldInvoice = invoiceLine({
+      unitPrice: 39,
+      updatedAt: 9,
+      invoice: { issueDate: 1 } as any,
+    });
+    const thuOrder = orderLine({ unitPrice: 55, updatedAt: 4, order: { createdAt: 4 } as any });
+    expect((await history([thuOrder], [oldInvoice])).p1.lastPrice).toBe(55);
+  });
+
+  it("an order's business date (orderDate) is its sale date when set, not its entry time", async () => {
+    const backDated = orderLine({ unitPrice: 55, order: { orderDate: 1, createdAt: 5 } as any });
+    const tue = invoiceLine({ unitPrice: 50, invoice: { issueDate: 2 } as any });
+    expect((await history([backDated], [tue])).p1.lastPrice).toBe(50);
+  });
+
+  it("among plain invoices the newest issue date wins, whatever was saved last", async () => {
+    const tue = invoiceLine({ unitPrice: 50, updatedAt: 2, invoice: { issueDate: 2 } as any });
+    const monEditedLater = invoiceLine({
+      unitPrice: 39,
+      updatedAt: 9,
+      invoice: { issueDate: 1 } as any,
+    });
+    expect((await history([], [monEditedLater, tue])).p1.lastPrice).toBe(50);
+  });
+
+  it("on the same sale date the newest save wins, either way round", async () => {
     const olderOrder = orderLine({ unitPrice: 50, updatedAt: 1 });
     const newerInvoice = invoiceLine({
       unitPrice: 39,
@@ -158,11 +242,19 @@ describe("last price paid reads plain-invoice lines (n3 owner ruling)", () => {
     expect(await history([], [billedCopy])).toEqual({});
   });
 
-  it("a VOID plain invoice counts for nothing", async () => {
-    const voided = invoiceLine({
-      invoice: { customerId: "c1", orderId: null, status: InvoiceStatus.VOID, isWalkIn: null },
-    });
+  it("a VOID or DRAFT plain invoice counts for nothing (never a sale / not issued yet)", async () => {
+    const voided = invoiceLine({ invoice: { status: InvoiceStatus.VOID } as any });
+    const draft = invoiceLine({ invoice: { status: InvoiceStatus.DRAFT } as any });
     expect(await history([], [voided])).toEqual({});
+    expect(await history([], [draft])).toEqual({});
+  });
+
+  it("a written-off or paid plain invoice still counts: the price was charged", async () => {
+    for (const status of [InvoiceStatus.WRITTEN_OFF, InvoiceStatus.PAID, InvoiceStatus.OVERDUE]) {
+      expect((await history([], [invoiceLine({ invoice: { status } as any })])).p1.lastPrice).toBe(
+        50,
+      );
+    }
   });
 
   it("keeps every order-side exclusion on invoice lines: PROMO, a unit line, no original price, a walk-in, another customer", async () => {
