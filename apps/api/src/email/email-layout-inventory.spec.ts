@@ -43,6 +43,7 @@ const FILES: Record<string, Role> = {
   "customers/portal-invite-email.ts": "layout",
   "documents/render-order-receipt.ts": "layout",
   "email/email.service.ts": "layout",
+  "inventory/purchase-order-send-email.ts": "layout",
   "messaging/providers/email-notification-template.ts": "layout",
   "messaging/staff-order-email.ts": "layout",
   "orders/counter-sale/day-close/z-report-email.ts": "layout",

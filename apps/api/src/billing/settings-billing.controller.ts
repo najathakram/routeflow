@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Body,
   Controller,
   ForbiddenException,
@@ -15,7 +16,21 @@ import {
 } from "@nestjs/common";
 import { UserRole } from "@prisma/client";
 import { ApiTags, ApiOperation, ApiBearerAuth } from "@nestjs/swagger";
-import { IsNotEmpty, IsOptional, IsString, MaxLength } from "class-validator";
+import { Type } from "class-transformer";
+import {
+  IsISO8601,
+  IsNotEmpty,
+  IsNumber,
+  IsObject,
+  IsOptional,
+  IsString,
+  MaxLength,
+  Min,
+  ValidateIf,
+  ValidateNested,
+} from "class-validator";
+import { toCents } from "@routeflow/pricing";
+import type { CheckoutRequest, CheckoutShown } from "@routeflow/types";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../auth/guards/roles.guard";
 import { Roles } from "../auth/decorators/roles.decorator";
@@ -40,18 +55,58 @@ import {
 import { selfPayForViewer } from "./self-checkout-eligibility";
 import { CardFirstFlagService } from "./card-first-flag.service";
 import { PLAN_PICK_OFF_MESSAGE, planGateRefusal } from "./self-serve-plan-gate";
+import { firstChargeAnchor } from "./checkout-anchor";
+import { sameInstant } from "./catchup-session-terms";
 
 import { PermissionBase } from "../auth/permissions/permission.decorators";
 /**
- * SA-1547 card-first: the checkout body. A plan KEY and nothing else: the global pipe's `forbidNonWhitelisted` makes a
- * price, an interval or an add-on a 400. Which keys may be picked is the published catalog's call (`readPickTerms`).
+ * AUTOPAY-1 PR-1 (red team 6, the `payment-due/pay` contract; SA C4): the plan terms the confirm SHOWED. `monthly` is
+ * the PLAN's monthly as shown: `selfPay.monthly` for a bodyless Pay now, the quote's `change.monthly` for a plan pick;
+ * add-on lines are not compared (they come from the business's own rows). `firstFullChargeAt` is
+ * `selfPay.firstFullChargeAt` or `change.firstChargeAt`. Only COMPARED with the server's fresh terms, never used for
+ * pricing. Both keys are required (null where the confirm showed none), so a half-filled body cannot match by omission.
  */
-export class CheckoutPlanPickDto {
+export class CheckoutShownTermsDto implements CheckoutShown {
+  @ValidateIf((_o, v) => v !== null)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  monthly: number | null;
+
+  @ValidateIf((_o, v) => v !== null)
+  @IsISO8601({ strict: true })
+  firstFullChargeAt: string | null;
+}
+
+/** Do the shown terms equal the server's fresh terms (cents, and the same instant)? */
+function shownTermsHold(
+  shown: CheckoutShownTermsDto,
+  fresh: { monthly: number | null; firstFullChargeAt: Date | string | null },
+): boolean {
+  const cents = (v: number | null) => (v == null ? null : toCents(v));
+  const iso = (v: Date | string | null) => (v == null ? null : new Date(v).toISOString());
+  return (
+    cents(shown.monthly) === cents(fresh.monthly) &&
+    sameInstant(shown.firstFullChargeAt, iso(fresh.firstFullChargeAt))
+  );
+}
+
+/**
+ * SA-1547 card-first: the checkout body. A plan KEY, and (AUTOPAY-1 PR-1) the shown terms; nothing else: the global
+ * pipe's `forbidNonWhitelisted` makes a price, an interval or an add-on a 400 (inside `shown` too). Which keys may be
+ * picked is the published catalog's call (`readPickTerms`).
+ */
+export class CheckoutPlanPickDto implements CheckoutRequest {
   @IsOptional()
   @IsString()
   @IsNotEmpty()
   @MaxLength(64)
   planKey?: string;
+
+  @IsOptional()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => CheckoutShownTermsDto)
+  shown?: CheckoutShownTermsDto;
 }
 
 interface AuthUser {
@@ -143,7 +198,30 @@ export class SettingsBillingController {
     const change = user.tenantId
       ? await this.mutations.planChangePreview(user.tenantId, dto.planKey, dto.cycle)
       : null;
-    return { ...quote, change };
+    // AUTOPAY-1 PR-1: the server names the route. Card-first ON, a pick the gate sends to Checkout (a business with no
+    // card subscription) is paid there: CHECKOUT, with the anchor the session would bill the first full fee on.
+    // OFF (or no switch) it stays SUBSCRIBE; an UPGRADE / DOWNGRADE is a card payer's instant switch and is never renamed.
+    // C3: `monthly` is the figure the pick session bills (`checkoutPickMonthly`, the session's own read: the pinned
+    // version and own fee for the plan it is on), never `subtotalMonthly` (the published catalog). Every other action
+    // carries both as null.
+    if (
+      user.tenantId &&
+      change?.action === "SUBSCRIBE" &&
+      (await this.cardFirst?.isEnabled()) === true
+    ) {
+      const outcome = await this.mutations.planGateOutcome(user.tenantId, "subscribe");
+      if (outcome?.kind === "CHECKOUT")
+        return {
+          ...quote,
+          change: {
+            ...change,
+            action: "CHECKOUT",
+            monthly: await this.billing.checkoutPickMonthly(user.tenantId, dto.planKey),
+            firstChargeAt: firstChargeAnchor(new Date()),
+          },
+        };
+    }
+    return { ...quote, change: change && { ...change, monthly: null, firstChargeAt: null } };
   }
 
   @PermissionBase("cross-cutting lookup other areas need (spec-operator-permissions §4.3)")
@@ -276,7 +354,12 @@ export class SettingsBillingController {
   async createCheckout(@CurrentUser() user: AuthUser, @Body() dto?: CheckoutPlanPickDto) {
     const tenantId = this.tenantIdOf(user);
     const planKey = dto?.planKey;
-    const gate = () => this.checkoutGate(tenantId, planKey);
+    // AUTOPAY-1 PR-1 (C5): the shown terms are compared inside the gate, so on BOTH paths before any session is created
+    // or reused (a pick's gate runs under the hold, before the slot lists or opens a session)
+    const gate = async () => {
+      const selfPay = await this.checkoutGate(tenantId, planKey);
+      if (dto?.shown) await this.assertShownTermsHold(tenantId, planKey, selfPay, dto.shown);
+    };
     // a plan pick runs the gate itself, under the checkout's hold (and early), after the wall; no pick: as before
     if (planKey)
       return this.billing.createCheckoutSession(tenantId, {
@@ -287,17 +370,48 @@ export class SettingsBillingController {
     return this.billing.createCheckoutSession(tenantId, { surface: "TENANT_SELF" });
   }
 
-  /** The server's verdict on this checkout: a session to pay, or (card-first ON, a plan picked) a trial business choosing its plan. */
-  private async checkoutGate(tenantId: string, planKey: string | undefined): Promise<void> {
+  /**
+   * AUTOPAY-1 PR-1 (C4/C5, the `payment-due/pay` contract): the confirm's terms must still hold, else 409
+   * PAYMENT_TERMS_CHANGED and nothing is opened. Fresh terms: a pick's are the quote's own reads (`checkoutPickMonthly`
+   * and the anchor); a bodyless Pay now's are `selfPay`'s.
+   */
+  private async assertShownTermsHold(
+    tenantId: string,
+    planKey: string | undefined,
+    selfPay: { monthly?: number | null; firstFullChargeAt?: Date | string | null } | undefined,
+    shown: CheckoutShownTermsDto,
+  ): Promise<void> {
+    const fresh = planKey
+      ? {
+          monthly: await this.billing.checkoutPickMonthly(tenantId, planKey),
+          firstFullChargeAt: firstChargeAnchor(new Date()),
+        }
+      : {
+          monthly: selfPay?.monthly ?? null,
+          firstFullChargeAt: selfPay?.firstFullChargeAt ?? null,
+        };
+    if (!shownTermsHold(shown, fresh)) {
+      throw new ConflictException({
+        code: API_ERROR_CODES.PAYMENT_TERMS_CHANGED,
+        message: "The price or the first charge date changed since this page loaded.",
+      });
+    }
+  }
+
+  /**
+   * The server's verdict on this checkout: a session to pay, or (card-first ON, a plan picked) a trial business choosing
+   * its plan. Returns the `selfPay` it read (the bodyless Pay now terms).
+   */
+  private async checkoutGate(tenantId: string, planKey: string | undefined) {
     // SA-1325 Q1: picking a plan is live only with card-first ON (no service counts as OFF); refused before any customer
     if (planKey && (await this.cardFirst?.isEnabled()) !== true) {
       throw new ForbiddenException({ message: PLAN_PICK_OFF_MESSAGE, reason: "plan_pick_off" });
     }
     const { selfPay } = await this.subscription.getSubscription(tenantId);
-    if (selfPay?.eligible) return;
+    if (selfPay?.eligible) return selfPay;
     if (await this.cardFirst?.isEnabled()) {
       // card-first: a TRIAL business that picks a plan pays now (a bodyless TRIAL request is still refused)
-      if (planKey && selfPay?.reason === "trial_active") return;
+      if (planKey && selfPay?.reason === "trial_active") return selfPay;
       if (selfPay?.reason === "active_no_card") {
         throw planGateRefusal(API_ERROR_CODES.PLAN_PICK_ASK_FOR_LINK);
       }
