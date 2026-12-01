@@ -93,8 +93,8 @@
     },
     {
       "id": "code-map-refresh",
-      "command": ["node", "scripts/fleet/code-map-job.mjs", "--min-gap-min", "180"],
-      "everyMinutes": 30,
+      "command": ["node", "scripts/fleet/code-map-job.mjs", "--min-gap-min", "60"],
+      "everyMinutes": 5,
       "timeoutSec": 240,
       "machine": "win32"
     }

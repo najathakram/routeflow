@@ -188,14 +188,23 @@ test("stampMeta sets the generator's fields and keeps hand-written ones", () => 
 
 // ---- the job ------------------------------------------------------------------------------------
 
-test("decide: only when master moved, and never more than once per gap", () => {
+test("decide: the live copy follows every master move; the PR push waits for the gap", () => {
   const now = Date.parse("2026-12-01T10:00:00Z");
-  assert.equal(decide({ master: null, now }).go, false);
-  assert.equal(decide({ master: "m1", state: { lastMaster: "m1" }, now }).go, false);
-  assert.equal(decide({ master: "m2", state: { lastMaster: "m1" }, now }).go, true);
-  const recent = { lastMaster: "m1", lastPushAt: "2026-12-01T08:00:00Z" };
-  assert.equal(decide({ master: "m2", state: recent, now, minGapMin: 180 }).go, false);
-  assert.equal(decide({ master: "m2", state: recent, now, minGapMin: 60 }).go, true);
+  const v = (master, state, minGapMin) => {
+    const d = decide({ master, state, now, minGapMin });
+    return [d.local, d.push];
+  };
+  assert.deepEqual(v(null, {}), [false, false]);
+  const done = { lastMaster: "m1", lastPushedMaster: "m1" };
+  assert.deepEqual(v("m1", done), [false, false]);
+  assert.match(decide({ master: "m1", state: done, now }).line, /unchanged/);
+  assert.deepEqual(v("m2", done), [true, true]);
+  const recent = { ...done, lastPushAt: "2026-12-01T09:30:00Z" };
+  assert.deepEqual(v("m2", recent, 60), [true, false]);
+  // later run, same master, gap now passed: push without rewriting the live copy
+  const live = { ...recent, lastMaster: "m2" };
+  assert.match(decide({ master: "m2", state: live, now, minGapMin: 60 }).line, /PR batched/);
+  assert.deepEqual(v("m2", { ...live, lastPushAt: "2026-12-01T08:59:00Z" }, 60), [false, true]);
 });
 
 const sh = (cwd, ...args) =>
@@ -256,7 +265,8 @@ test("runJob end to end: opens ONE PR, then updates it with a fast-forward merge
     node: (args) => leakScans.push(fs.readFileSync(args[2], "utf8")),
     build: (rev) => buildAll({ rev, cwd: work }),
   };
-  const opts = { deps, dir, repo: "acme/repo", minGapMin: 0, format: async (m) => m };
+  const liveDir = path.join(tmp(), "live");
+  const opts = { deps, dir, liveDir, repo: "acme/repo", minGapMin: 0, format: async (m) => m };
 
   const r1 = await runJob({ ...opts, now: Date.parse("2026-12-01T00:00:00Z") });
   assert.equal(r1.ok, true, r1.line);
@@ -272,6 +282,18 @@ test("runJob end to end: opens ONE PR, then updates it with a fast-forward merge
     ".claude/code-map/generated/README.md",
     ".claude/code-map/generated/api/orders.md",
   ]);
+  // the live copy: same generated files, no _meta stamp, LIVE.json names the sha
+  assert.deepEqual(fs.readdirSync(liveDir).sort(), [
+    "LIVE.json",
+    "NEEDS-PROSE.md",
+    "README.md",
+    "api",
+  ]);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(liveDir, "LIVE.json"), "utf8")).sha, master1);
+  assert.equal(
+    fs.readFileSync(path.join(liveDir, "api", "orders.md"), "utf8").trimEnd(),
+    sh(work, "show", `${head1}:.claude/code-map/generated/api/orders.md`),
+  );
   const meta = JSON.parse(sh(work, "show", `${head1}:.claude/code-map/_meta.json`));
   assert.equal(meta.mappedSha, master1.slice(0, 10));
   assert.equal(meta.notes, "hand");
@@ -326,11 +348,56 @@ test("runJob: a leak-check hit stops everything before git or GitHub", async () 
     build: (rev) => buildAll({ rev, cwd: work }),
   };
   await assert.rejects(
-    runJob({ deps, dir: tmp(), repo: "acme/repo", minGapMin: 0, format: async (m) => m }),
+    runJob({
+      deps,
+      dir: tmp(),
+      liveDir: path.join(tmp(), "live"),
+      repo: "acme/repo",
+      minGapMin: 0,
+      format: async (m) => m,
+    }),
     /leak-check refused/,
   );
   assert.deepEqual(fake.calls, []);
   assert.throws(() => sh(origin, "rev-parse", "--verify", "refs/heads/docs/code-map-auto"));
+});
+
+test("runJob: inside the gap the live copy moves with master and nothing is pushed", async () => {
+  const { work, origin, write } = fixtureRepo();
+  const dir = tmp();
+  const liveDir = path.join(tmp(), "live");
+  const fake = fakeGh();
+  const deps = {
+    ...realDeps(work),
+    gh: fake.gh,
+    node: () => "",
+    build: (rev) => buildAll({ rev, cwd: work }),
+  };
+  const opts = { deps, dir, liveDir, repo: "acme/repo", minGapMin: 60, format: async (m) => m };
+  await runJob({ ...opts, now: Date.parse("2026-12-01T00:00:00Z") });
+  const pushed = sh(origin, "rev-parse", "refs/heads/docs/code-map-auto");
+  write(
+    "apps/api/src/orders/order-stock.ts",
+    "export function decrementStockForSale(deps, tx) {}\nexport const later = (z) => z;\n",
+  );
+  sh(work, "commit", "-q", "-am", "feat: later");
+  sh(work, "push", "-q", "origin", "master");
+  sh(work, "fetch", "-q", "origin");
+  const calls = fake.calls.length;
+  const r = await runJob({ ...opts, now: Date.parse("2026-12-01T00:10:00Z") });
+  assert.match(r.line, /live map 3 files; PR batched \(gap 60 min\)/);
+  assert.match(fs.readFileSync(path.join(liveDir, "api", "orders.md"), "utf8"), /later\(z\)/);
+  assert.equal(sh(origin, "rev-parse", "refs/heads/docs/code-map-auto"), pushed);
+  assert.equal(fake.calls.length, calls);
+  // --no-push never pushes, even when the gap has passed
+  const n = await runJob({ ...opts, noPush: true, now: Date.parse("2026-12-01T05:00:00Z") });
+  assert.match(n.line, /live map current \(--no-push\)/);
+  assert.equal(sh(origin, "rev-parse", "refs/heads/docs/code-map-auto"), pushed);
+  // an hour later the same master is pushed, without rewriting the live copy again
+  const r2 = await runJob({ ...opts, now: Date.parse("2026-12-01T01:01:00Z") });
+  assert.match(r2.line, /pushed/);
+  assert.doesNotMatch(r2.line, /live map/);
+  assert.notEqual(sh(origin, "rev-parse", "refs/heads/docs/code-map-auto"), pushed);
 });
 
 test("prTitle is a conventional docs commit", () => {

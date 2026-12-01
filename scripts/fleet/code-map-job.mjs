@@ -1,10 +1,15 @@
 #!/usr/bin/env node
 // code-map-job.mjs: the fleet job that keeps the mechanical code map current (2026-12-01).
-// usage: code-map-job.mjs [--branch docs/code-map-auto] [--min-gap-min 180] [--dry-run]
+// usage: code-map-job.mjs [--branch docs/code-map-auto] [--min-gap-min 60] [--live-dir <dir>] [--no-push] [--dry-run]
+//   --no-push: rewrite the live copy only (a manual refresh never pushes)
 //
-// When origin/master moves (runner-refresh fetches it), regenerate .claude/code-map/generated/** and the
-// _meta.json stamp from origin/master's OWN objects (scripts/code-map-gen.mjs --rev), and when that changes
-// anything, open or update ONE docs-only PR "docs(code-map): auto-refresh to <sha>" for the merge desk.
+// Every 5 min, when origin/master moved (runner-refresh fetches it), regenerate the map from origin/master's
+// OWN objects (scripts/code-map-gen.mjs --rev, ~8 s, no LLM) and:
+//   1. ALWAYS rewrite the machine-local LIVE copy (~/.routeflow/code-map-live/: the generated/** files plus
+//      LIVE.json {sha, at, stats}), so lanes read a map that is at most one run behind master (orient
+//      points at it);
+//   2. at most once per --min-gap-min (hourly), when the map changed, open or update ONE docs-only PR
+//      "docs(code-map): auto-refresh to <sha>" (generated/** + the _meta.json stamp) for the merge desk.
 // No checkout, no branch switch, no force: the commit is built with a throwaway index (read-tree master,
 // add the generated blobs, write-tree) and, when the bot branch already exists, it is a MERGE of
 // [branch head, origin/master] whose tree is master + the generated files, so a plain push fast-forwards
@@ -22,7 +27,8 @@ import { HERE, fleetDir, loadConfig, writeAtomic } from "./lib.mjs";
 
 const REPO_ROOT = path.resolve(HERE, "..", "..");
 export const DEFAULT_BRANCH = "docs/code-map-auto";
-export const DEFAULT_MIN_GAP_MIN = 180;
+export const DEFAULT_MIN_GAP_MIN = 60;
+export const DEFAULT_LIVE_DIR = path.join(os.homedir(), ".routeflow", "code-map-live");
 export const stateFile = (dir = fleetDir()) => path.join(dir, "code-map-state.json");
 export const alertFile = (dir = fleetDir()) => path.join(dir, "code-map-alert.txt");
 export const prTitle = (sha) => `docs(code-map): auto-refresh to ${sha.slice(0, 10)}`;
@@ -35,18 +41,52 @@ const readJson = (f) => {
   }
 };
 
-/** The pure verdict: {go, line}. */
+/**
+ * The pure verdict: {local, push, line}. local = rewrite the live copy (master moved since it was written);
+ * push = refresh the PR (master moved since the last push or no-op verdict, and the gap has passed).
+ */
 export function decide({ master, state = {}, now, minGapMin = DEFAULT_MIN_GAP_MIN }) {
-  if (!master) return { go: false, line: "origin/master unreadable" };
+  if (!master) return { local: false, push: false, line: "origin/master unreadable" };
   const where = `master ${master.slice(0, 10)}${state.pr ? `, PR #${state.pr}` : ""}`;
-  if (state.lastMaster === master) return { go: false, line: `${where}: unchanged since last run` };
+  const local = state.lastMaster !== master;
   const gap = state.lastPushAt ? (now - Date.parse(state.lastPushAt)) / 60_000 : Infinity;
-  if (gap < minGapMin)
+  const pushPending = state.lastPushedMaster !== master;
+  const push = pushPending && gap >= minGapMin;
+  if (!local && !push)
     return {
-      go: false,
-      line: `${where}: moved; last push ${gap.toFixed(0)} min ago (gap ${minGapMin})`,
+      local,
+      push,
+      line: pushPending
+        ? `${where}: live map current; PR batched (last push ${gap.toFixed(0)} min ago, gap ${minGapMin})`
+        : `${where}: unchanged since last run`,
     };
-  return { go: true, line: `${where}: regenerating` };
+  return { local, push, line: `${where}: regenerating` };
+}
+
+/** Rewrite the live copy in place: every generated file, stale ones removed, LIVE.json last. */
+export function writeLive(liveDir, outputs, { sha, stats, now }) {
+  const prefix = `${GEN_DIR}/`;
+  const keep = new Set();
+  for (const [p, text] of outputs) {
+    if (!p.startsWith(prefix)) continue;
+    const rel = p.slice(prefix.length);
+    keep.add(rel.split("/").join(path.sep));
+    const dest = path.join(liveDir, rel);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    const tmpFile = `${dest}.tmp-${process.pid}`;
+    fs.writeFileSync(tmpFile, text);
+    fs.renameSync(tmpFile, dest);
+  }
+  const walk = (d, rel = "") => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const r = rel ? path.join(rel, e.name) : e.name;
+      if (e.isDirectory()) walk(path.join(d, e.name), r);
+      else if (r !== "LIVE.json" && !keep.has(r)) fs.rmSync(path.join(d, e.name), { force: true });
+    }
+  };
+  walk(liveDir);
+  writeAtomic(path.join(liveDir, "LIVE.json"), { sha, at: new Date(now).toISOString(), stats });
+  return keep.size;
 }
 
 export function prBody(stats) {
@@ -133,6 +173,8 @@ export async function runJob({
   now = Date.now(),
   repo = loadConfig().repo,
   format = prettierFormat,
+  liveDir = DEFAULT_LIVE_DIR,
+  noPush = false,
 }) {
   const state = readJson(stateFile(dir)) ?? {};
   let master = null;
@@ -142,15 +184,39 @@ export async function runJob({
     // reported by decide
   }
   const d = decide({ master, state, now, minGapMin });
-  if (!d.go) return { ok: !!master, line: d.line };
+  if (noPush && d.push) {
+    d.push = false;
+    if (!d.local) d.line = `master ${master.slice(0, 10)}: live map current (--no-push)`;
+  }
+  if (!d.local && !d.push) return { ok: !!master, line: d.line };
   const b = deps.build(master);
-  if (!b.changed) {
+  const at = new Date(now).toISOString();
+  let liveNote = "";
+  if (d.local && !dryRun) {
+    const n = writeLive(liveDir, b.outputs, { sha: master, stats: b.stats, now });
+    liveNote = `; live map ${n} files`;
+  }
+  // a docs-only bookkeeping of "nothing to push for this master": stop re-checking it
+  const settle = (extra = {}) =>
     writeAtomic(stateFile(dir), {
       ...state,
       lastMaster: master,
-      lastRunAt: new Date(now).toISOString(),
+      lastRunAt: at,
+      ...extra,
     });
-    return { ok: true, line: `master ${master.slice(0, 10)}: generated map already current` };
+  if (!d.push) {
+    if (!dryRun) settle();
+    return {
+      ok: true,
+      line: `master ${master.slice(0, 10)}${liveNote}; PR batched (gap ${minGapMin} min)`,
+    };
+  }
+  if (!b.changed) {
+    if (!dryRun) settle({ lastPushedMaster: master });
+    return {
+      ok: true,
+      line: `master ${master.slice(0, 10)}${liveNote}; generated map already current`,
+    };
   }
   const files = await format(
     new Map([
@@ -190,13 +256,9 @@ export async function runJob({
       message: `${title}\n\n${b.stats.files} files, ${b.stats.modules} modules; ${b.stats.needsProse} modules need prose.\nGenerated by scripts/code-map-gen.mjs (fleet job code-map-refresh).`,
       tmpDir,
     });
-    const base = `master ${master.slice(0, 10)}: ${b.stats.files} files, ${b.stats.modules} modules, ${b.stats.needsProse} need prose`;
+    const base = `master ${master.slice(0, 10)}: ${b.stats.files} files, ${b.stats.modules} modules, ${b.stats.needsProse} need prose${liveNote}`;
     if (!built) {
-      writeAtomic(stateFile(dir), {
-        ...state,
-        lastMaster: master,
-        lastRunAt: new Date(now).toISOString(),
-      });
+      if (!dryRun) settle({ lastPushedMaster: master });
       return { ok: true, line: `${base}; the PR branch already holds this map` };
     }
     if (dryRun)
@@ -248,8 +310,9 @@ export async function runJob({
     }
     writeAtomic(stateFile(dir), {
       lastMaster: master,
-      lastPushAt: new Date(now).toISOString(),
-      lastRunAt: new Date(now).toISOString(),
+      lastPushedMaster: master,
+      lastPushAt: at,
+      lastRunAt: at,
       head: built.commit,
       pr,
       stats: b.stats,
@@ -263,7 +326,7 @@ export async function runJob({
 const flags = (argv) => {
   const o = {};
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === "--dry-run") o["dry-run"] = true;
+    if (argv[i] === "--dry-run" || argv[i] === "--no-push") o[argv[i].slice(2)] = true;
     else if (argv[i].startsWith("--")) o[argv[i].slice(2)] = argv[++i];
   }
   return o;
@@ -278,6 +341,8 @@ export async function main(argv = process.argv.slice(2), { dir = fleetDir(), ...
       branch: o.branch || DEFAULT_BRANCH,
       minGapMin: Number(o["min-gap-min"] ?? DEFAULT_MIN_GAP_MIN),
       dryRun: !!o["dry-run"],
+      noPush: !!o["no-push"],
+      ...(o["live-dir"] ? { liveDir: o["live-dir"] } : {}),
       ...rest,
     });
     if (r.ok && !o["dry-run"]) fs.rmSync(alertFile(dir), { force: true });

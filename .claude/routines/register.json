@@ -51,7 +51,7 @@
       "kind": "job",
       "ref": "code-map-refresh",
       "mode": "enforce",
-      "note": "fleet job (scripts/fleet/jobs.json, win32): scripts/fleet/code-map-job.mjs regenerates .claude/code-map/generated/** from origin/master with scripts/code-map-gen.mjs (no LLM) and opens or updates ONE docs-only PR (branch docs/code-map-auto) for the desk; prose stays hand-written, generated/NEEDS-PROSE.md flags new modules; a failure leaves ~/.routeflow/fleet/code-map-alert.txt, which ops-health shows"
+      "note": "fleet job (scripts/fleet/jobs.json, win32): scripts/fleet/code-map-job.mjs every 5 min, on any origin/master move, regenerates the map from origin/master with scripts/code-map-gen.mjs (no LLM), rewrites the machine-local live copy ~/.routeflow/code-map-live/ (orient points lanes at it) and, at most hourly, opens or updates ONE docs-only PR (branch docs/code-map-auto) for the desk; prose stays hand-written, generated/NEEDS-PROSE.md flags new modules; a failure leaves ~/.routeflow/fleet/code-map-alert.txt, which ops-health shows"
     },
     {
       "id": "R6",
