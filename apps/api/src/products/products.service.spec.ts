@@ -762,6 +762,7 @@ describe("ProductsService", () => {
         {
           packPrecondition: "internal",
           reparentVia: "bulk_assign",
+          costVia: "STAFF", // W-1504 R9: a staff door's cost cell is audited via STAFF
           suppressEmit: true,
           actorId: null,
           actorName: null,

@@ -3158,6 +3158,10 @@ export class ImportService {
                   packPrecondition: "internal",
                   reparentVia: "import",
                   suppressEmit: true,
+                  // W-1504 R9: a cost cell that changes the product writes its product.cost-changed row (via IMPORT)
+                  // in this product's update transaction, naming the importing user.
+                  actorId: userId,
+                  costVia: "IMPORT",
                 },
               );
               anyWrite = true;
