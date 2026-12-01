@@ -126,7 +126,14 @@ printf '%s\n' "$refs" | node scripts/push-guard.mjs || exit 1
 # review queue know which session built the head, for pushes from any tool (Bash, PowerShell,
 # background). Before the SKIP_VERIFY hatch so skipped-verify pushes record too; it returns at once
 # and can never fail the push. Without CLAUDE_CODE_SESSION_ID (a human push) it says so in one line.
-printf '%s\n' "$refs" | node scripts/fleet/record-builder.mjs --pre-push "$1" || true
+# The EXIT trap writes this hook's own exit status to a marker: a push refused below (ratchet,
+# verify) stops its waiter at once instead of leaving it polling. Guarded by the file's existence so a
+# planted tree without it (the B892 spec's fixture) runs no node on a missing module.
+if [ -f scripts/fleet/record-builder.mjs ]; then
+  rf_builder_marker="$(git rev-parse --absolute-git-dir)/rf-builder-hook-$$"
+  trap '{ echo $? > "$rf_builder_marker"; } 2>/dev/null || true' EXIT
+  printf '%s\n' "$refs" | node scripts/fleet/record-builder.mjs --pre-push "$1" --hook-marker "$rf_builder_marker" || true
+fi
 
 # #2865: the size ratchet (apps/api size-ratchet.spec.ts, CI's test:repo-truth lane) runs on EVERY
 # push, ahead of the SKIP_VERIFY hatch and the verified-tree fast path, so skipping verify can no

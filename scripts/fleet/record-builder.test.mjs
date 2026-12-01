@@ -120,7 +120,7 @@ test("PLANTED fromPrePush spawns one detached waiter per branch with the session
 });
 
 /** A waiter world: the remote ref answers in order (last one repeats); the clock moves 1 min per sleep. */
-function waiter({ remote, prsAfter = 0, builder = null }) {
+function waiter({ remote, prsAfter = 0, builder = null, hook = () => null }) {
   let t = 0;
   let polls = 0;
   let prPolls = 0;
@@ -139,6 +139,7 @@ function waiter({ remote, prsAfter = 0, builder = null }) {
       t += 60_000;
     },
     now: () => t,
+    hookStatus: () => hook(t),
   };
   const o = {
     branch: "infra/x",
@@ -147,6 +148,7 @@ function waiter({ remote, prsAfter = 0, builder = null }) {
     session: "sess-builder-1",
     waitMin: 10,
     prWaitMin: 5,
+    landMin: 3,
   };
   return { f, deps, o, polls: () => polls };
 }
@@ -185,4 +187,50 @@ test("PLANTED .husky/pre-push hands its refs to record-builder before the SKIP_V
   );
   assert.ok(call > hook.indexOf('refs="$(cat)"'));
   assert.match(hook.slice(call, hook.indexOf("\n", call)), /\|\| true$/);
+});
+
+// ── R-723 (plan-w1504 on #4764): B892 fixture, refused pushes ────────────────────────────────────────────
+test("PLANTED the pre-push call is guarded by the file's existence and passes the hook-exit marker", () => {
+  const hook = fs.readFileSync(new URL("../../.husky/pre-push", import.meta.url), "utf8");
+  const call = hook.indexOf("scripts/fleet/record-builder.mjs --pre-push");
+  const block = hook.slice(hook.lastIndexOf("\nif ", call), hook.indexOf("\nfi", call));
+  // A planted tree without record-builder.mjs (the B892 spec's fixture) must not run node on a missing file.
+  assert.match(block, /^\nif \[ -f scripts\/fleet\/record-builder\.mjs \]; then/);
+  // The hook's own exit status reaches the waiter through an EXIT trap, so a refused push stops it early.
+  assert.match(block, /trap '[^']*\$\?[^']*"\$rf_builder_marker"[^']*' EXIT/);
+  assert.match(block, /--hook-marker "\$rf_builder_marker"/);
+});
+
+test("PLANTED a waiter stops at once when the pre-push hook ended non-zero (refused push)", async () => {
+  // The hook is refused at minute 2 (ratchet, verify): the remote never moves.
+  const w = waiter({ remote: [OLD], hook: (t) => (t >= 120_000 ? 1 : null) });
+  assert.equal(await waitAndRecord(w.o, w.deps), "pre-push refused the push");
+  assert.ok(w.polls() <= 4, `polled ${w.polls()} times`);
+  assert.equal(w.f.posted().length, 0);
+});
+
+test("PLANTED once the hook passed, a waiter gives the ref landMin to move, not the full waitMin", async () => {
+  const w = waiter({ remote: [OLD], hook: () => 0 });
+  assert.equal(await waitAndRecord(w.o, w.deps), "push never landed");
+  assert.ok(w.polls() <= 5, `polled ${w.polls()} times (landMin 3, waitMin 10)`);
+  // While the hook still runs (long verify), the full waitMin applies and a late landing still records.
+  const slow = waiter({ remote: [OLD, OLD, OLD, OLD, OLD, OLD, SHA], hook: () => null });
+  assert.equal(await waitAndRecord(slow.o, slow.deps), "recorded");
+});
+
+test("PLANTED fromPrePush passes the marker to each waiter and clears a stale marker first", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rbm-"));
+  const marker = path.join(dir, "rf-builder-hook-123");
+  fs.writeFileSync(marker, "1\n"); // a stale one from an earlier push with the same pid
+  const spawned = [];
+  fromPrePush({
+    refs: `refs/heads/infra/x ${SHA} refs/heads/infra/x ${OLD}\n`,
+    remote: "origin",
+    session: "sess-builder-1",
+    hookMarker: marker,
+    spawn: (a) => spawned.push(a.join(" ")),
+    log: { log: () => {}, error: () => {} },
+  });
+  assert.ok(spawned[0].includes(`--hook-marker ${marker}`), spawned[0]);
+  assert.equal(fs.existsSync(marker), false);
 });

@@ -95,8 +95,13 @@ export function prePushTargets(refs) {
   return out;
 }
 
-/** From the pre-push hook: one detached waiter per pushed branch. Returns how many were started. */
-export function fromPrePush({ refs, remote, session, spawn, log = console }) {
+/**
+ * From the pre-push hook: one detached waiter per pushed branch. Returns how many were started. hookMarker: the
+ * file the hook's EXIT trap writes its exit status to; a stale one (an earlier push, same shell pid) is removed
+ * first, so the waiters only ever read this push's status.
+ */
+export function fromPrePush({ refs, remote, session, hookMarker, spawn, log = console }) {
+  if (hookMarker) fs.rmSync(hookMarker, { force: true });
   const targets = prePushTargets(refs);
   if (!targets.length) return 0;
   if (!SESSION_RE.test(session ?? "")) {
@@ -118,24 +123,54 @@ export function fromPrePush({ refs, remote, session, spawn, log = console }) {
       remote,
       "--session",
       session,
+      ...(hookMarker ? ["--hook-marker", hookMarker] : []),
     ]);
   return targets.length;
+}
+
+/** The pre-push hook's exit status from its marker: a number, or null while the hook still runs. */
+export function readHookStatus(file) {
+  if (!file) return null;
+  try {
+    const n = Number.parseInt(fs.readFileSync(file, "utf8").trim(), 10);
+    return Number.isNaN(n) ? null : n;
+  } catch {
+    return null;
+  }
 }
 
 /**
  * The detached waiter: poll the remote ref until it is the pushed sha, then record, retrying while the branch has
  * no open PR. Returns what happened (logged; the tests read it). lsRemote: the sha, null (no such ref), or
- * undefined (could not ask: keep waiting).
+ * undefined (could not ask: keep waiting). While the hook runs (verify can be long) it waits up to waitMin;
+ * once the hook has ended it stops at once on a refusal (non-zero), and gives a passed push landMin to land.
  */
 export async function waitAndRecord(
   o,
-  { gh, config, dir, log, lsRemote, sleep, now, pollMs = 20_000, prPollMs = 60_000 },
+  {
+    gh,
+    config,
+    dir,
+    log,
+    lsRemote,
+    sleep,
+    now,
+    hookStatus = () => readHookStatus(o.hookMarker),
+    pollMs = 20_000,
+    prPollMs = 60_000,
+  },
 ) {
   const start = now();
+  let passedAt = null;
   for (;;) {
     const at = lsRemote(o.remote, o.branch);
     if (at === o.sha) break;
     if (at && at !== o.old) return "ref moved to another sha";
+    const hook = hookStatus();
+    if (hook !== null && hook !== 0) return "pre-push refused the push";
+    if (hook === 0) passedAt ??= now();
+    if (passedAt !== null && now() - passedAt >= (o.landMin ?? 10) * 60_000)
+      return "push never landed";
     if (now() - start >= o.waitMin * 60_000) return "push never landed";
     await sleep(pollMs);
   }
@@ -181,6 +216,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         refs: fs.readFileSync(0, "utf8"),
         remote: o["pre-push"],
         session: process.env.CLAUDE_CODE_SESSION_ID,
+        hookMarker: o["hook-marker"],
         spawn: (args) =>
           nodeSpawn(process.execPath, [self, ...args], {
             detached: true,
@@ -194,7 +230,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       const why = await waitAndRecord(
         {
           ...o,
+          hookMarker: o["hook-marker"],
           waitMin: config.builderRecordWaitMin ?? 120,
+          landMin: config.builderRecordLandMin ?? 10,
           prWaitMin: config.builderRecordPrWaitMin ?? 30,
         },
         {
