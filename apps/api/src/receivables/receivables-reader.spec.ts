@@ -414,6 +414,18 @@ describe("W-1475 S1: historical mode (`at`), SA-B B1/B7", () => {
     expect(calls).toHaveLength(0);
   });
 
+  it("coded refusal RECEIVABLES_AT_ORDER_UNSUPPORTED: historical mode with order issuedNewestFirst, before any SQL", async () => {
+    const { db, calls } = fakeDb([sqlRow()]);
+    expect(await codeOf(readReceivables(db, { ...atScope, order: "issuedNewestFirst" }))).toBe(
+      "RECEIVABLES_AT_ORDER_UNSUPPORTED",
+    );
+    expect(calls).toHaveLength(0);
+    // the due order still reads historically, and today's body still takes newest-first
+    await readReceivables(db, { ...atScope, order: "due" });
+    await readReceivables(db, { ...scope, order: "issuedNewestFirst" });
+    expect(calls).toHaveLength(2);
+  });
+
   it("`at` at or after `now`, or not a valid Date, throws before any read", async () => {
     const { db, calls } = fakeDb([sqlRow()]);
     await expect(readReceivables(db, { ...scope, at: NOW })).rejects.toThrow(/\bat\b/);
