@@ -44,7 +44,7 @@ import {
   wholeIn,
 } from "./machine-limits.mjs";
 import { bootStamp, pidAlive, sleepSync } from "./mkdir-lock.mjs";
-import { heldSlotFor } from "./heavy-slot.mjs";
+import { PRIORITY_AGE_CAP_MS, heldSlotFor } from "./heavy-slot.mjs";
 
 export const SEAT_PREFIX = "verify-seat-";
 export const DEFAULT_CAP = 3;
@@ -169,9 +169,85 @@ export function seatBreakReason(seat, { now, alive, boot, mtimeMs }) {
   return null;
 }
 
+// FIFO seat queue (lead 2026-12-01: a re-push waited 105 min while later waiters took seats). A waiter writes a ticket
+// <dir>/verify-seat-queue/<zero-padded enqueue ms>-<pid>-<rand>.json and takes a free seat only when its rank among the
+// live tickets is below the number of free seats. Grant order: priority tickets (RF_HEAVY_SLOT_PRIORITY=high, the same
+// switch as the heavy-slot queue) first, then the rest, FIFO within each; a normal ticket queued over
+// PRIORITY_AGE_CAP_MS ago joins the priority group. A ticket whose pid exited, that predates this boot, or whose
+// heartbeat is over TICKET_STALE_MS old is reaped. Only waiters running this code write tickets.
+export const SEAT_QUEUE_DIR = "verify-seat-queue";
+export const TICKET_STALE_MS = 120_000;
+const queueDirOf = (dir) => path.join(dir, SEAT_QUEUE_DIR);
+
+/** Ticket file name: sorts lexicographically == by enqueue time. */
+export const seatTicketName = (ms, pid, rand) =>
+  `${String(ms).padStart(15, "0")}-${pid}-${rand}.json`;
+
+/** Live tickets in grant order ([{ name, pid, branch, at, priority }]); dead or stale ones are removed on the way. */
+export function readSeatQueue(
+  dir,
+  { now = Date.now(), alive = pidAlive, boot = bootStamp() } = {},
+) {
+  let names = [];
+  try {
+    names = readdirSync(queueDirOf(dir));
+  } catch {
+    return [];
+  }
+  const live = [];
+  for (const name of names.filter((n) => n.endsWith(".json")).sort()) {
+    const file = path.join(queueDirOf(dir), name);
+    let t = null;
+    try {
+      t = JSON.parse(readFileSync(file, "utf8"));
+    } catch {
+      continue; // being written (or broken): not counted; a crashed writer's pid check reaps nothing here
+    }
+    const stale =
+      !t ||
+      typeof t.pid !== "number" ||
+      (typeof t.bootAt === "number" && Math.abs(t.bootAt - boot) > 5000) ||
+      alive(t.pid, t.bootAt) === false ||
+      now - (t.heartbeatAt ?? t.at ?? 0) > TICKET_STALE_MS;
+    if (stale) rmSync(file, { force: true });
+    else live.push({ ...t, name });
+  }
+  const first = (t) => grantsFirst(t, now);
+  return [...live.filter(first), ...live.filter((t) => !first(t))];
+}
+
+/** A ticket in the priority group: RF_HEAVY_SLOT_PRIORITY=high, or queued over PRIORITY_AGE_CAP_MS ago. */
+const grantsFirst = (t, now) => t.priority === "high" || now - t.at > PRIORITY_AGE_CAP_MS;
+
+/** `heavy-slot status` seat section: live holders, then the queue in grant order with each waiter's position. */
+export function formatSeatStatus({ dir, cap, capSource, now = Date.now(), alive = pidAlive }) {
+  const boot = bootStamp();
+  const held = readSeats(dir).filter((s) => {
+    let mtimeMs = null;
+    try {
+      mtimeMs = statSync(s.path).mtimeMs;
+    } catch {
+      return false;
+    }
+    return !seatBreakReason(s, { now, alive, boot, mtimeMs });
+  });
+  const lines = [`verify seats: ${held.length} of ${cap} held (${capSource}); seats: ${dir}`];
+  for (const s of held)
+    lines.push(`  seat ${s.index + 1}: ${s.owner ? describe(s.owner) : "owner unreadable"}`);
+  const q = readSeatQueue(dir, { now, alive, boot });
+  q.forEach((t, i) =>
+    lines.push(
+      `seat queue ${i + 1} of ${q.length}: pid ${t.pid}${t.branch ? ` on ${t.branch}` : ""}, ` +
+        `waiting ${((now - t.at) / 60_000).toFixed(1)} min${grantsFirst(t, now) ? " (priority)" : ""}`,
+    ),
+  );
+  return lines.join("\n");
+}
+
 /**
  * One attempt: { index, reentrant } when `holder` holds (or now takes) a seat; { busy: [owners] } when `cap` live
- * seats are held by others. Dead seats are broken on the way (only if the owner is still the one judged dead).
+ * seats are held by others, or when `admit(freeSeats)` says waiters ahead in the queue get the free ones first
+ * ({ busy, queued: true }). Dead seats are broken on the way (only if the owner is still the one judged dead).
  */
 export function trySeat({
   dir,
@@ -181,6 +257,7 @@ export function trySeat({
   alive = pidAlive,
   boot = bootStamp(),
   log = () => {},
+  admit = () => true,
 }) {
   mkdirSync(dir, { recursive: true });
   const live = [];
@@ -209,6 +286,8 @@ export function trySeat({
     live.push(seat);
   }
   if (live.length >= cap) return { busy: live.map((s) => s.owner).filter(Boolean) };
+  if (!admit(cap - live.length))
+    return { busy: live.map((s) => s.owner).filter(Boolean), queued: true };
   const taken = new Set(live.map((s) => s.index));
   for (let i = 0; i < cap; i++) {
     if (taken.has(i)) continue;
@@ -364,40 +443,87 @@ export function enterVerifySeat({
   let lastLine = -Infinity;
   const due = () => now() - lastLine >= waitLineMs;
 
+  // FIFO ticket, written before the first try so two arrivals at once are ordered by enqueue time.
+  const boot = bootStamp();
+  const qdir = queueDirOf(dir);
+  const enqueuedAt = now();
+  const ticketName = seatTicketName(enqueuedAt, holder.pid, randomUUID().slice(0, 8));
+  const ticketPath = path.join(qdir, ticketName);
+  const priority = env.RF_HEAVY_SLOT_PRIORITY === "high" ? { priority: "high" } : {};
+  const beat = () =>
+    writeFileSync(
+      ticketPath,
+      JSON.stringify({
+        pid: holder.pid,
+        branch: holder.branch,
+        at: enqueuedAt,
+        heartbeatAt: now(),
+        bootAt: boot,
+        ...priority,
+      }),
+    );
+  mkdirSync(qdir, { recursive: true });
+  beat();
+  const dropTicket = () => {
+    rmSync(ticketPath, { force: true });
+    process.off("exit", dropTicket);
+  };
+  process.on("exit", dropTicket);
+  const position = () => {
+    const q = readSeatQueue(dir, { now: now(), alive, boot });
+    return { rank: q.findIndex((t) => t.name === ticketName), total: q.length };
+  };
+  // Admitted only when fewer live waiters are ahead than there are free seats.
+  const admit = (freeSeats) => {
+    const { rank, total } = position();
+    if (rank !== -1) return rank < freeSeats;
+    beat(); // our ticket was reaped (a long sleep): re-enter at the back
+    return total < freeSeats;
+  };
+
   let got;
   for (;;) {
-    got = trySeat({ dir, cap, holder, now, alive, log });
+    got = trySeat({ dir, cap, holder, now, alive, log, admit });
     if (!got.busy) break;
-    const running = got.busy.map(describe).join("; ");
+    const running = got.busy.map(describe).join("; ") || "none";
+    const ahead = got.queued ? "; waiters ahead in the seat queue get the free seat(s) first" : "";
     // A6 lock order is seat, then heavy slot. A verify started inside a heavy-slot hold must not wait for a seat:
     // the seat holders queue for that same slot, so the wait idles it until the cap (60 min, seen 12-01).
     const outer = outerSlot();
-    if (outer)
+    if (outer) {
+      dropTicket();
       return {
         ok: false,
         code: SEAT_TIMEOUT_EXIT_CODE,
         reason:
           `verify-cap: REFUSED (lock order): this verify runs inside the heavy-slot hold "${outer.label}" ` +
-          `(pid ${outer.pid}) and all verify seats are taken (cap ${cap}, ${capSource}): ${running}. Waiting would ` +
+          `(pid ${outer.pid}) and no verify seat is free for it (cap ${cap}, ${capSource}): ${running}${ahead}. Waiting would ` +
           "keep that slot idle while the seat holders queue for it. Push with a bare `git push` (the pre-push " +
           `verify takes its own seat, then its own slot). Exit ${SEAT_TIMEOUT_EXIT_CODE}.`,
       };
-    if (now() >= deadline)
+    }
+    if (now() >= deadline) {
+      dropTicket();
       return {
         ok: false,
         code: SEAT_TIMEOUT_EXIT_CODE,
         reason:
           `verify-cap: REFUSED: ${got.busy.length} verifies are already running on this machine (cap ${cap}, ${capSource}): ` +
-          `${running}. Waited ${waited()} s. Retry when one finishes (RF_VERIFY_CAP_MAX_WAIT_MIN sets the wait). Exit ${SEAT_TIMEOUT_EXIT_CODE}.`,
+          `${running}${ahead}. Waited ${waited()} s. Retry when one finishes (RF_VERIFY_CAP_MAX_WAIT_MIN sets the wait). Exit ${SEAT_TIMEOUT_EXIT_CODE}.`,
       };
+    }
     if (due()) {
+      beat(); // heartbeat every wait line (30 s), well inside TICKET_STALE_MS
+      const { rank, total } = position();
+      const where = rank === -1 ? "" : `; queue position ${rank + 1} of ${total}`;
       log(
-        `verify-cap: waiting for a verify seat: ${got.busy.length} of ${cap} in use (${capSource}): ${running}. Waited ${waited()} s. Seats: ${dir}`,
+        `verify-cap: waiting for a verify seat: ${got.busy.length} of ${cap} in use (${capSource}): ${running}${where}. Waited ${waited()} s. Seats: ${dir}`,
       );
       lastLine = now();
     }
     sleep(pollMs);
   }
+  dropTicket(); // seated (or re-entrant): out of the queue before the RAM-floor wait
   const release = () => {
     if (!got.path) return; // re-entrant: the first step of this verify owns the seat
     const o = readOwner(got.path);

@@ -7,6 +7,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   utimesSync,
@@ -19,6 +20,9 @@ import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import {
   DEFAULT_CAP,
+  SEAT_QUEUE_DIR,
+  formatSeatStatus,
+  seatTicketName,
   SEAT_HELD_ENV,
   SEAT_TIMEOUT_EXIT_CODE,
   enterVerifySeat,
@@ -31,7 +35,7 @@ import {
   verifyFloor,
 } from "./lib/verify-seats.mjs";
 import { GB } from "./lib/machine-limits.mjs";
-import { bootStamp } from "./lib/mkdir-lock.mjs";
+import { bootStamp, pidAlive } from "./lib/mkdir-lock.mjs";
 import { REQUIRED_IDS } from "./verify-chain.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -612,4 +616,136 @@ test("a verify inside a heavy-slot hold still takes a FREE seat (only the wait i
   assert.equal(r.ok, true);
   assert.equal(readSeats(dir).length, 1);
   r.release();
+});
+
+// ---- FIFO seat queue (lead 2026-12-01: bk-20's re-push waited 105 min while later waiters took seats) ----------
+/** A waiter's ticket as another (new-code) verify writes it: a live pid, queued `agoMs` ago, heartbeat now. */
+const ticketFor = (dir, pid, { agoMs = 5_000, priority, heartbeatAgoMs = 0, branch } = {}) => {
+  const q = join(dir, SEAT_QUEUE_DIR);
+  mkdirSync(q, { recursive: true });
+  const at = Date.now() - agoMs;
+  const name = seatTicketName(at, pid, "abc123");
+  writeFileSync(
+    join(q, name),
+    JSON.stringify({
+      pid,
+      branch: branch ?? `feat/waiter-${pid}`,
+      at,
+      heartbeatAt: Date.now() - heartbeatAgoMs,
+      bootAt: bootStamp(),
+      ...(priority ? { priority } : {}),
+    }),
+  );
+  return name;
+};
+const queueNames = (dir) => {
+  try {
+    return readdirSync(join(dir, SEAT_QUEUE_DIR)).sort();
+  } catch {
+    return [];
+  }
+};
+const fill = (dir, n) => {
+  for (let i = 0; i < n; i++) assert.equal(enter(dir, holderProcess().pid).r.ok, true);
+};
+
+test("FIFO: a new verify does NOT take the one free seat ahead of an older waiter; it waits at position 2 of 2", () => {
+  const dir = tmp("seats-fifo-");
+  fill(dir, 2); // cap 3: one seat free
+  const older = holderProcess();
+  const olderTicket = ticketFor(dir, older.pid);
+  const { r, lines } = enter(dir, holderProcess().pid);
+  assert.equal(r.ok, false, "the later verify must not jump the queue");
+  assert.equal(r.code, SEAT_TIMEOUT_EXIT_CODE);
+  assert.ok(
+    lines.some((l) => l.includes("waiting for a verify seat") && l.includes("position 2 of 2")),
+    lines.join("\n"),
+  );
+  assert.equal(readSeats(dir).length, 2, "the free seat was left for the older waiter");
+  assert.deepEqual(queueNames(dir), [olderTicket], "the refused waiter removed its own ticket");
+});
+
+test("FIFO: once the older waiter is gone (process exited), the next waiter takes the seat", () => {
+  const dir = tmp("seats-fifo-");
+  fill(dir, 2);
+  const older = holderProcess();
+  ticketFor(dir, older.pid);
+  older.kill();
+  for (let i = 0; i < 50 && pidAlive(older.pid); i++)
+    spawnSync(process.execPath, ["-e", "setTimeout(()=>{},100)"]);
+  const { r } = enter(dir, holderProcess().pid);
+  assert.equal(r.ok, true);
+  assert.equal(readSeats(dir).length, 3);
+  assert.deepEqual(
+    queueNames(dir),
+    [],
+    "the dead waiter's ticket is reaped and the new one removed",
+  );
+  r.release();
+});
+
+test("FIFO: two free seats admit the SECOND in line too (rank below the free count)", () => {
+  const dir = tmp("seats-fifo-");
+  fill(dir, 1); // cap 3: two free
+  ticketFor(dir, holderProcess().pid);
+  const { r } = enter(dir, holderProcess().pid);
+  assert.equal(r.ok, true);
+  r.release();
+});
+
+test("FIFO: a stale ticket (no heartbeat for over 2 min) does not block", () => {
+  const dir = tmp("seats-fifo-");
+  fill(dir, 2);
+  ticketFor(dir, holderProcess().pid, { heartbeatAgoMs: 3 * 60_000 });
+  const { r } = enter(dir, holderProcess().pid);
+  assert.equal(r.ok, true);
+  assert.deepEqual(queueNames(dir), []);
+  r.release();
+});
+
+test("priority: RF_HEAVY_SLOT_PRIORITY=high goes ahead of an older NORMAL waiter, FIFO behind an older HIGH one", () => {
+  const dir = tmp("seats-fifo-");
+  fill(dir, 2);
+  ticketFor(dir, holderProcess().pid); // older, normal
+  const high = enter(dir, holderProcess().pid, { env: { RF_HEAVY_SLOT_PRIORITY: "high" } });
+  assert.equal(high.r.ok, true, "high jumps a normal waiter");
+  high.r.release();
+
+  const dir2 = tmp("seats-fifo-");
+  fill(dir2, 2);
+  ticketFor(dir2, holderProcess().pid, { priority: "high" }); // older, high
+  const second = enter(dir2, holderProcess().pid, { env: { RF_HEAVY_SLOT_PRIORITY: "high" } });
+  assert.equal(second.r.ok, false, "FIFO within the high group");
+});
+
+test("priority: a normal ticket queued over 120 min ago counts as high, so a new high waiter queues behind it", () => {
+  const dir = tmp("seats-fifo-");
+  fill(dir, 2);
+  ticketFor(dir, holderProcess().pid, { agoMs: 121 * 60_000 });
+  const { r } = enter(dir, holderProcess().pid, { env: { RF_HEAVY_SLOT_PRIORITY: "high" } });
+  assert.equal(r.ok, false);
+});
+
+test("seat status: holders, then the queue in grant order with each waiter's position and wait", () => {
+  const dir = tmp("seats-fifo-");
+  fill(dir, 3);
+  const a = holderProcess();
+  const b = holderProcess();
+  ticketFor(dir, a.pid, { agoMs: 10 * 60_000, branch: "feat/first" });
+  ticketFor(dir, b.pid, { agoMs: 2 * 60_000, branch: "feat/second" });
+  const text = formatSeatStatus({ dir, cap: 3, capSource: "test cap" });
+  assert.match(text, /verify seats: 3 of 3 held \(test cap\)/);
+  assert.match(
+    text,
+    new RegExp(`seat queue 1 of 2: pid ${a.pid} on feat/first, waiting 10\.0 min`),
+  );
+  assert.match(
+    text,
+    new RegExp(`seat queue 2 of 2: pid ${b.pid} on feat/second, waiting 2\.0 min`),
+  );
+});
+
+test("heavy-slot status prints the seat section", () => {
+  const src = readFileSync(join(ROOT, "scripts", "heavy-slot.mjs"), "utf8");
+  assert.match(src, /formatSeatStatus\(/);
 });
