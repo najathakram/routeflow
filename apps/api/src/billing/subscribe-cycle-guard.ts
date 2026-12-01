@@ -1,4 +1,5 @@
 import { ConflictException } from "@nestjs/common";
+import type { BillingCycle } from "@prisma/client";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 
 /**
@@ -17,12 +18,26 @@ export function assertSubscribeNotAnnual(cycle: string | null | undefined): void
   }
 }
 
+/**
+ * B1400 (R-528): the ONE interval -> cycle mapping. "year" is ANNUAL, "month" is MONTHLY, and anything else has no
+ * cycle (undefined), so each caller decides what an unknown interval means and none guesses one. Pinned to round-trip
+ * with {@link intervalOfCycle} for every interval and every BillingCycle by subscribe-cycle-guard.spec.ts.
+ */
+export function cycleOfInterval(interval: string | null | undefined): BillingCycle | undefined {
+  return interval === "year" ? "ANNUAL" : interval === "month" ? "MONTHLY" : undefined;
+}
+
+/** B1400: the cycle -> interval mapping, the inverse of {@link cycleOfInterval}. ANNUAL is "year"; any other is "month". */
+export function intervalOfCycle(cycle: unknown): "month" | "year" {
+  return cycle === "ANNUAL" ? "year" : "month";
+}
+
 /** The billing interval: the interval a checkout stamped (`billingInterval`), else the cycle. */
 export function billingIntervalOf(sub: {
   billingInterval?: string | null;
   cycle?: unknown;
 }): string {
-  return sub.billingInterval ?? (sub.cycle === "ANNUAL" ? "year" : "month");
+  return sub.billingInterval ?? intervalOfCycle(sub.cycle);
 }
 
 /**

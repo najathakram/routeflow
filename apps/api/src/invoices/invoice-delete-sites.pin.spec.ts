@@ -56,7 +56,7 @@ describe("SA-1050 A-1: every Invoice delete site is classed (repo truth)", () =>
 
   it("exactly the classed files delete Invoice rows (a new site fails until it is classed)", () => {
     expect(sites).toEqual(Object.keys(CLASSES).sort());
-    expect(sites).toHaveLength(8);
+    expect(sites).toHaveLength(9);
   });
 
   it.each(Object.entries(CLASSES).filter(([, cls]) => cls === "WIPE"))(

@@ -297,7 +297,7 @@ import {
 } from "./invoice-send-guard";
 import { writeOffInvoice } from "./invoice-write-off";
 import { updateInvoiceTerms } from "./invoice-terms-edit";
-import { invoiceStaffDetailFields } from "./invoice-edit-policy";
+import { invoiceStaffDetailFields, readCorrectIssued } from "./invoice-edit-policy";
 import {
   reopenInvoiceFlow,
   revertInvoiceToDraftFlow,
@@ -3011,7 +3011,14 @@ export class InvoicesService {
     if (dto.items?.some(requestsUnit) && (inv.status !== InvoiceStatus.DRAFT || inv.orderId)) {
       throw new BadRequestException("Selling by a unit can't be set on an invoice edit yet.");
     }
-    const mode = editModeOf(inv, actor, this.prisma.getTenantId()); // SA-1508: DRAFT, or an admin's issued edit
+    const mode = editModeOf(
+      inv,
+      actor,
+      this.prisma.getTenantId(),
+      // IF-2a: only a PARTIAL or PAID invoice's mode depends on the switch; the lock re-reads it and decides
+      (inv.status === InvoiceStatus.PAID || inv.status === InvoiceStatus.PARTIAL) &&
+        (await readCorrectIssued(this.prisma.forTenant(), this.prisma.getTenantId())),
+    ); // SA-1508: DRAFT, or an admin's issued edit
     await this.assertOrderInvoiceUnlocked(inv);
     resolveShipmentText(dto, inv); // row 507: a CHANGED formula-led carrier / tracking is a coded 400
     // B297 PR5 (D4a): a DRAFT can carry regulated SALE rows (split drafts book them at creation): a line,

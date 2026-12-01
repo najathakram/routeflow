@@ -1709,6 +1709,35 @@ describe("BillingCronService", () => {
     expect(data.periodEnd.toISOString()).toBe("2026-02-01T00:00:00.000Z");
   });
 
+  // B1400 LOW-1 pin: rollCycles keys on the cycle alone. A year checkout now writes ANNUAL, so its row rolls twelve
+  // months. A legacy year row still stamped MONTHLY (no backfill in B1400; the lead records those rows for a DB
+  // sitting) rolls one month. The sitting flips the second row to 2027-01-01.
+  it.each([
+    ["ANNUAL", "2027-01-01T00:00:00.000Z"],
+    ["MONTHLY", "2026-02-01T00:00:00.000Z"],
+  ])(
+    "B1400 pin: a year-checkout row (externalPayment: false) with cycle %s rolls to %s",
+    async (cycle, want) => {
+      const periodEnd = new Date("2026-01-01T00:00:00.000Z");
+      const periodStart = new Date("2025-01-01T00:00:00.000Z");
+      const { svc, prisma } = make({
+        rollSubs: [
+          {
+            tenantId: "t1",
+            cycle,
+            billingInterval: "year",
+            externalPayment: false,
+            periodStart,
+            periodEnd,
+          },
+        ],
+      });
+      await svc.rollCycles();
+      const data = prisma.tenantSubscription.update.mock.calls[0][0].data;
+      expect(data.periodEnd.toISOString()).toBe(want);
+    },
+  );
+
   // SA-744r2: an external row with no periodStart on record has no observed length to preserve; it follows
   // the calendar by its label (it used to fall back to addCycle).
   it("rollCycles rolls an external row with periodStart: null onto the calendar by its label", async () => {

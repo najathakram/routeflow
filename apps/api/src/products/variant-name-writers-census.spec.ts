@@ -218,6 +218,11 @@ const BLOCKS: Record<string, BlockPin> = {
     why: "test fixture: seeds a standalone product for the SA-802 / SA-828 db specs (qa-sa802-*), never production",
     standalone: true,
   },
+  "src/invoices/testing/issued-edit-db-harness.ts": {
+    blocks: { "afterAll:create": 1 },
+    why: "test harness: seeds a standalone product for the IF-2a issued-edit db specs (its own qa-* tenants only), never production",
+    standalone: true,
+  },
   "src/orders/testing/units-fold-db-harness.ts": {
     blocks: { "seedFoldTenant:create": 1 },
     why: "test fixture: seeds standalone products for the D3 units-fold db specs (qa-ufold-* tenants), never production",

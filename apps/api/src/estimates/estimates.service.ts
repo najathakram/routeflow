@@ -813,7 +813,7 @@ export class EstimatesService {
             // boxes/pieces/unitsPerBox carry-through — itemsData already carries the same
             // triplet (via packSnapshot / estimateLinePack, never the live product) PLUS the
             // regulated levy, unit resolution and MSRP snapshot #1177's mapper never had.
-            lineGrouping: await seedLineGrouping(configReaderOf(tx)), // W-1485: the setting as it stands at conversion
+            lineGrouping: await seedLineGrouping(configReaderOf(tx, tenantId)), // W-1485: the setting at conversion
             items: { create: itemsData },
           },
           include: { customer: { select: { id: true, businessName: true } }, items: true },

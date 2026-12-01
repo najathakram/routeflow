@@ -130,6 +130,8 @@ describe("TrackedCategory writer inventory (Row 430)", () => {
       "DB-spec fixture cleanup (deleteMany of the throwaway tenant's rows)",
     "orders/testing/units-fold-db-harness.ts":
       "DB-spec fixture setup and cleanup of the throwaway fold tenant's rows",
+    "invoices/testing/issued-edit-db-harness.ts":
+      "IF-2a issued-edit DB-spec harness cleanup (deleteMany of its own throwaway qa-* tenant's rows)",
     "tracked-categories/tracked-category-writers.ts":
       "the scanner itself (its docs and patterns spell the shapes)",
     "products/tripwire-scan.ts":

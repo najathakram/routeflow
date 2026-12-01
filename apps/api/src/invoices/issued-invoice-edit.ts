@@ -110,12 +110,16 @@ export async function afterIssuedEditInTx(
     "NOT_PAID",
   );
   if (status !== before.status) {
+    // IF-2a: the paid date follows the status, as the payment writers set it: into PAID now, out of PAID null.
+    const paidAt =
+      status === "PAID" ? { paidAt: new Date() } : before.status === "PAID" ? { paidAt: null } : {};
     const row = await tx.invoice.update({
       where: { id: before.id },
-      data: { status },
+      data: { status, ...paidAt },
       select: { status: true, updatedAt: true },
     });
     after.status = status;
+    if ("paidAt" in paidAt) after.paidAt = paidAt.paidAt;
     after.updatedAt = row?.updatedAt ?? after.updatedAt;
   }
   if (opts.money) await deps.commissionEngine?.syncInvoiceCommissionSafe(before.id, tx);

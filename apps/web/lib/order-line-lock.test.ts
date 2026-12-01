@@ -4,6 +4,7 @@ import {
   takeOffFields,
   deliveredLockedLineIds,
   isLineDeliveredLocked,
+  isLineCorrectable,
   lockedLineHint,
   savedTitle,
   CORRECTED_SAVED_TITLE,
@@ -162,5 +163,28 @@ describe("take-off payload (SA-1533 (s))", () => {
       { id: "old", action: "DELETE" },
       { id: "gone", action: "DELETE" },
     ]);
+  });
+});
+
+describe("IF-1S PR 1: a mode this screen does not know (BILL_ONLY)", () => {
+  // The server may send BILL_ONLY once a business's sales are invoice-led (dark today). This screen predates it: it must
+  // never offer the correction controls for it, and on a DELIVERED order it must answer exactly what it answers for
+  // LOCKED. PR 4 (the correction sheet, web and mobile) gives BILL_ONLY its own controls.
+  const line = (lineEditMode: string) =>
+    ({ id: "L1", deliveredQty: 10, lineEditMode }) as unknown as Parameters<
+      typeof isLineDeliveredLocked
+    >[1];
+
+  it("BILL_ONLY or an unknown mode never reads as correctable", () => {
+    for (const mode of ["BILL_ONLY", "SOMETHING_NEW"])
+      expect(isLineCorrectable(line(mode) as never)).toBe(false);
+    expect(isLineCorrectable(line("CORRECT") as never)).toBe(true);
+  });
+
+  it("on a DELIVERED order BILL_ONLY or an unknown mode locks exactly like LOCKED", () => {
+    for (const mode of ["BILL_ONLY", "SOMETHING_NEW"])
+      expect(isLineDeliveredLocked("DELIVERED", line(mode))).toBe(
+        isLineDeliveredLocked("DELIVERED", line("LOCKED")),
+      );
   });
 });

@@ -293,11 +293,11 @@ export function isStaticMode(env = process.env) {
 }
 
 export const STATIC_VERIFY_BANNER =
-  "STATIC VERIFY (owner 2026-12-01): type checks + lint for affected workspaces; Jest runs in CI only. FULL_VERIFY=1 runs everything; RF_VERIFY_JEST=1 adds the related tests.";
+  "STATIC VERIFY (owner 2026-12-01): type checks + lint for affected workspaces, plus every *.pin.spec and the named walkers (no-bare-cron, REPO_WIDE_PINS); every other Jest suite, other repo-scan tripwires included, runs in CI only. FULL_VERIFY=1 runs everything; RF_VERIFY_JEST=1 adds the related tests.";
 
 /** The last line of a static run (and of the hook's skip line): a types+lint pass is not a merge-ready claim. */
 export const STATIC_NOT_PROOF_LINE =
-  "static: not proof (type checks + lint only; Jest runs in CI, which must be green before a merge)";
+  "static: not proof (type checks, lint, *.pin.spec and the named walkers only; every other Jest suite, other repo-scan tripwires included, runs in CI, which must be green before a merge)";
 
 /**
  * "A fast push is not proof" (lead ruling 2026-10-28). Three PRs passed a fast push while red on a
@@ -584,7 +584,7 @@ export function decideScope(root, env = process.env, probe = {}) {
   // FAST VERIFY (isFastMode): local runs execute related tests only, and campaign-check defers report
   // coverage to CI, so a stale report is no reason to widen the run — and the --print-stale spawn is
   // skipped outright. Outside fast mode this is exactly the previous behaviour.
-  // STATIC VERIFY runs no jest at all, so the same holds.
+  // STATIC VERIFY runs no scoped jest at all (only the repo-wide scan pins), so the same holds.
   if (isFastMode(env) || isStaticMode(env)) return withStale(scope, []);
   const stale = "stale" in probe ? probe.stale : staleWorkspaces(root, workspaces);
   return withStale(scope, stale);

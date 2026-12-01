@@ -219,6 +219,10 @@ const REGISTRY: Record<string, Entry> = {
     kind: "exempt",
     reason: "DB-spec seed of stock-only lines (no recipe), never a production writer",
   },
+  "invoices/testing/issued-edit-db-harness.ts::issuedEditDbHarness": {
+    kind: "exempt",
+    reason: "DB-spec seed of issued-invoice lines for a qa-* tenant, never a production writer",
+  },
   "common/testing/copier-contract/copier-ast.ts::?": {
     kind: "exempt",
     reason: "a comment in the copier AST helper",

@@ -61,6 +61,8 @@ const fakeTx = (over: { requests?: any[]; credits?: number; returns?: number } =
   buyerPaymentRequest: { findMany: jest.fn().mockResolvedValue(over.requests ?? []) },
   creditNote: { count: jest.fn().mockResolvedValue(over.credits ?? 0) },
   returnItem: { count: jest.fn().mockResolvedValue(over.returns ?? 0) },
+  // IF-2a: the switch, read only for a PAID/PARTIAL invoice or a confirmed payment or credit; off (no row) here
+  systemConfig: { findFirst: jest.fn().mockResolvedValue(null) },
   order: { findUnique: jest.fn() },
 });
 const bodyOf = async (p: Promise<unknown>) => {
@@ -213,6 +215,22 @@ describe("assertEditableUnderLock: money gates only for a money edit", () => {
       tx,
       expect.objectContaining({ id: "inv-1" }),
     );
+  });
+
+  it("IF-2a: the switch is read only where it can change the decision (a paid status, a confirmed payment, a credit)", async () => {
+    const clean = fakeTx();
+    await assertEditableUnderLock(clean, lockedOf(), ctx(), { money: true, newTotal: 50 });
+    await assertEditableUnderLock(clean, lockedOf(), ctx(), { money: false });
+    expect(clean.systemConfig.findFirst).not.toHaveBeenCalled(); // unpaid, uncredited: master's reads only
+    for (const [locked, over] of [
+      [lockedOf({}, confirmed), {}],
+      [lockedOf(), { credits: 1 }],
+      [lockedOf({ status: InvoiceStatus.PAID }), {}],
+    ] as const) {
+      const tx = fakeTx(over);
+      await bodyOf(assertEditableUnderLock(tx, locked, ctx(), { money: true, newTotal: 50 }));
+      expect(tx.systemConfig.findFirst).toHaveBeenCalledTimes(1);
+    }
   });
 
   it("the issue date and the deposit are refused even on a figure-free save, only when they change", async () => {

@@ -35,6 +35,12 @@ describe("line edit mode parity (@routeflow/types vs api)", () => {
     expect(sorted(shared().LINE_EDIT_MODE_VALUES ?? [])).toEqual(sorted(LINE_EDIT_MODES));
   });
 
+  it("LINE_EDIT_MODES equals the wire's values (IF-1S: 4, with BILL_ONLY on both sides)", () => {
+    const wire = sorted(shared().LINE_EDIT_MODE_VALUES ?? []);
+    expect(wire).toEqual(sorted(LINE_EDIT_MODES));
+    expect(wire).toEqual(["BILL_ONLY", "CORRECT", "EDIT", "LOCKED"]);
+  });
+
   it("the locked reasons are set-equal", () => {
     expect(sorted(shared().LOCKED_REASON_VALUES ?? [])).toEqual(sorted(LOCKED_REASONS));
   });

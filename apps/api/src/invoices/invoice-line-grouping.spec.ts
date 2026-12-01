@@ -107,12 +107,37 @@ describe("configReaderOf (tenant scope of the seed read)", () => {
     });
   });
 
-  it("without a tenantId the read stays where { key } (the caller's client is already scoped)", async () => {
-    const { findFirst, db } = dbReturning(null);
-    expect(await seedLineGrouping(configReaderOf(db))).toBeNull();
-    expect(findFirst).toHaveBeenCalledWith({
-      where: { key: "invoice.showCategorySections" },
-      select: { value: true },
-    });
+  it.each([null, undefined, ""])(
+    "a missing tenantId (%p) is refused with a coded error and runs no query",
+    (tenantId) => {
+      const { findFirst, db } = dbReturning("true");
+      let thrown: any;
+      try {
+        configReaderOf(db, tenantId as any);
+      } catch (e) {
+        thrown = e;
+      }
+      expect(thrown?.getResponse?.()).toMatchObject({ code: "SYSTEM_CONFIG_TENANT_REQUIRED" });
+      expect(findFirst).not.toHaveBeenCalled();
+    },
+  );
+
+  it("every caller in apps/api/src passes a tenantId (two arguments)", () => {
+    const root = path.join(__dirname, "..");
+    const calls: string[] = [];
+    const walk = (dir: string) => {
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        const p = path.join(dir, e.name);
+        if (e.isDirectory()) walk(p);
+        else if (e.name.endsWith(".ts") && !e.name.endsWith(".spec.ts")) {
+          for (const m of fs.readFileSync(p, "utf8").matchAll(/configReaderOf\(([^()]*)\)/g)) {
+            calls.push(`${path.relative(root, p)}: ${m[1]}`);
+          }
+        }
+      }
+    };
+    walk(root);
+    expect(calls.length).toBeGreaterThanOrEqual(2);
+    for (const c of calls) expect(c).toMatch(/: [^,]+, *\S+/);
   });
 });

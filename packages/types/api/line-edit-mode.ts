@@ -5,8 +5,12 @@
 // The api cannot value-import this package, so it keeps its own literals, pinned set-equal to these (and the copy
 // below word for word) by `apps/api/src/orders/delivered-line-edit-mode.parity.spec.ts`.
 
-/** EDIT: an ordinary line. CORRECT: an admin may restate the delivery. LOCKED: refused, see `lockedReason`. */
-export const LINE_EDIT_MODE_VALUES = ["EDIT", "CORRECT", "LOCKED"] as const;
+/**
+ * EDIT: an ordinary line. CORRECT: an admin may restate the delivery. LOCKED: refused, see `lockedReason`.
+ * BILL_ONLY (IF-1S, invoice-led sales only): the bill may be cut below what shipped, but nothing goes back on the shelf.
+ * A screen that does not know BILL_ONLY must treat it as LOCKED, never as CORRECT.
+ */
+export const LINE_EDIT_MODE_VALUES = ["EDIT", "CORRECT", "LOCKED", "BILL_ONLY"] as const;
 export type LineEditMode = (typeof LINE_EDIT_MODE_VALUES)[number];
 
 /**
