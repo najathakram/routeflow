@@ -5,14 +5,61 @@ import { CustomerInvoiceHistory } from "./CustomerInvoiceHistory";
 // W-1468: the customer page's invoice history is server-paged, server-filtered and server-sorted.
 const useInvoices = jest.fn();
 const refetch = jest.fn();
-const downloadMutate = jest.fn();
+/**
+ * R-581: the PDF hook behaves as TanStack Query v5's useMutation does. Each download is a promise the test settles;
+ * `mutateAsync` returns it, while `mutate`'s per-call callbacks fire ONLY for the latest call (each mutate() detaches
+ * the observer from the one before), so a flat mock can't hide a lost first download.
+ */
+type Download = {
+  id: string;
+  resolve: (v: { url: string; blob: Blob }) => void;
+  reject: (e: unknown) => void;
+};
+const downloads: Download[] = [];
+let latestMutate: object | null = null;
+const startDownload = (id: string) =>
+  new Promise<{ url: string; blob: Blob }>((resolve, reject) =>
+    downloads.push({ id, resolve, reject }),
+  );
 jest.mock("@/lib/api/invoices", () => ({
   useInvoices: (...a: unknown[]) => useInvoices(...a),
   useDownloadInvoicePdf: () => ({
-    mutate: (...a: unknown[]) => downloadMutate(...a),
+    mutate: (
+      id: string,
+      cbs?: {
+        onSuccess?: (v: { url: string; blob: Blob }) => void;
+        onError?: (e: unknown) => void;
+      },
+    ) => {
+      const mine = {};
+      latestMutate = mine;
+      startDownload(id).then(
+        (v) => latestMutate === mine && cbs?.onSuccess?.(v),
+        (e) => latestMutate === mine && cbs?.onError?.(e),
+      );
+    },
+    mutateAsync: (id: string) => startDownload(id),
     isPending: false,
   }),
 }));
+const settle = (i: number, how: "ok" | "fail") =>
+  act(async () => {
+    if (how === "ok") downloads[i].resolve({ url: "u", blob: new Blob(["%PDF"]) });
+    else downloads[i].reject(new Error("boom"));
+  });
+/** Anchor clicks, by the file name each anchor saved. */
+function captureSaves() {
+  const saved: string[] = [];
+  const realCreate = document.createElement.bind(document);
+  const spy = jest.spyOn(document, "createElement").mockImplementation((tag: string) => {
+    const el = realCreate(tag);
+    if (tag === "a")
+      (el as HTMLAnchorElement).click = () => saved.push((el as HTMLAnchorElement).download);
+    return el;
+  });
+  Object.assign(URL, { createObjectURL: jest.fn(() => "blob:x"), revokeObjectURL: jest.fn() });
+  return { saved, restore: () => spy.mockRestore() };
+}
 const apiGet = jest.fn();
 jest.mock("@/lib/api-client", () => ({
   apiClient: { get: (...a: unknown[]) => apiGet(...a) },
@@ -66,7 +113,8 @@ beforeEach(() => {
   useInvoices.mockReset();
   refetch.mockReset();
   print.mockReset();
-  downloadMutate.mockReset();
+  downloads.length = 0;
+  latestMutate = null;
   apiGet.mockReset();
   downloadCsv.mockReset();
   toast.mockReset();
@@ -271,36 +319,59 @@ describe("states", () => {
   });
 
   // LT-4 (backlog row 02 follow-up): download one invoice's PDF from its row, and export the history as CSV.
-  it("downloads that row's PDF through the shared hook, named by its invoice number", () => {
+  it("downloads that row's PDF through the shared hook, named by its invoice number", async () => {
     rows = [row("1"), row("2")];
     total = 2;
     view();
+    const cap = captureSaves();
     fireEvent.click(screen.getByRole("button", { name: "Download invoice INV-2 as PDF" }));
-    expect(downloadMutate).toHaveBeenCalledTimes(1);
-    expect(downloadMutate.mock.calls[0][0]).toBe("2");
-    // the success callback saves the blob under the invoice number
-    const click = jest.fn();
-    const realCreate = document.createElement.bind(document);
-    const spy = jest.spyOn(document, "createElement").mockImplementation((tag: string) => {
-      const el = realCreate(tag);
-      if (tag === "a") (el as HTMLAnchorElement).click = click;
-      return el;
-    });
-    const createUrl = jest.fn(() => "blob:x");
-    const revokeUrl = jest.fn();
-    Object.assign(URL, { createObjectURL: createUrl, revokeObjectURL: revokeUrl });
-    act(() => downloadMutate.mock.calls[0][1].onSuccess({ url: "u", blob: new Blob(["%PDF"]) }));
-    const anchor = spy.mock.results.find((r) => (r.value as HTMLElement).tagName === "A")
-      ?.value as HTMLAnchorElement;
-    expect(anchor.download).toBe("INV-2.pdf");
-    expect(click).toHaveBeenCalledTimes(1);
-    spy.mockRestore();
+    expect(downloads.map((d) => d.id)).toEqual(["2"]);
+    await settle(0, "ok");
+    expect(cap.saved).toEqual(["INV-2.pdf"]);
+    cap.restore();
   });
 
-  it("a failed PDF says so instead of failing silently", () => {
+  it("R-581: two overlapping downloads both save, and each spinner clears [mutate's callbacks: INV-1 lost, stuck]", async () => {
+    rows = [row("1"), row("2")];
+    total = 2;
+    view();
+    const cap = captureSaves();
+    const button = (n: string) =>
+      screen.getByRole("button", { name: `Download invoice INV-${n} as PDF` });
+    fireEvent.click(button("1"));
+    fireEvent.click(button("2"));
+    expect(downloads.map((d) => d.id)).toEqual(["1", "2"]);
+    expect(button("1")).toBeDisabled();
+    expect(button("2")).toBeDisabled();
+    await settle(0, "ok");
+    expect(cap.saved).toEqual(["INV-1.pdf"]);
+    expect(button("1")).not.toBeDisabled();
+    expect(button("2")).toBeDisabled();
+    await settle(1, "ok");
+    expect(cap.saved).toEqual(["INV-1.pdf", "INV-2.pdf"]);
+    expect(button("2")).not.toBeDisabled();
+    cap.restore();
+  });
+
+  it("R-581: the first of two overlapping downloads failing still says so and clears its spinner", async () => {
+    rows = [row("1"), row("2")];
+    total = 2;
+    view();
+    const button = (n: string) =>
+      screen.getByRole("button", { name: `Download invoice INV-${n} as PDF` });
+    fireEvent.click(button("1"));
+    fireEvent.click(button("2"));
+    await settle(0, "fail");
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Couldn't download the PDF" }),
+    );
+    expect(button("1")).not.toBeDisabled();
+  });
+
+  it("a failed PDF says so instead of failing silently", async () => {
     view();
     fireEvent.click(screen.getByRole("button", { name: "Download invoice INV-1 as PDF" }));
-    act(() => downloadMutate.mock.calls[0][1].onError(new Error("boom")));
+    await settle(0, "fail");
     expect(toast).toHaveBeenCalledWith(
       // SA-C 7285813529: the house "Couldn't …" / "Try again." pattern, no "Please".
       expect.objectContaining({

@@ -133,37 +133,35 @@ export function CustomerInvoiceHistory({
 
   // LT-4 (row 02 follow-up): one invoice's PDF from its row, through the shared two-step download (RF-075: the
   // storage URL needs the JWT, so the blob is saved through a same-origin object URL, never window.open).
-  const downloadRow = (inv: Pick<Invoice, "id" | "invoiceNumber">) => {
+  // R-581: awaited per call. `mutate`'s per-call callbacks fire only for the latest call (TanStack Query v5), so a
+  // second row's download would drop the first one's save, its error toast and its spinner.
+  const downloadRow = async (inv: Pick<Invoice, "id" | "invoiceNumber">) => {
     if (downloadingIds.has(inv.id)) return;
     setDownloadingIds((prev) => new Set(prev).add(inv.id));
-    const done = () =>
+    try {
+      const { blob } = await downloadPdf.mutateAsync(inv.id);
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = blobUrl;
+      a.download = `${inv.invoiceNumber || inv.id}.pdf`;
+      a.rel = "noopener noreferrer";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+    } catch {
+      toast({
+        title: "Couldn't download the PDF",
+        description: "Try again.",
+        variant: "error",
+      });
+    } finally {
       setDownloadingIds((prev) => {
         const next = new Set(prev);
         next.delete(inv.id);
         return next;
       });
-    downloadPdf.mutate(inv.id, {
-      onSuccess: ({ blob }) => {
-        const blobUrl = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = blobUrl;
-        a.download = `${inv.invoiceNumber || inv.id}.pdf`;
-        a.rel = "noopener noreferrer";
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
-        done();
-      },
-      onError: () => {
-        toast({
-          title: "Couldn't download the PDF",
-          description: "Try again.",
-          variant: "error",
-        });
-        done();
-      },
-    });
+    }
   };
 
   // The CSV runs the view's own server filters, search and sort, from page 1 (up to the list API's 1,000 rows),
@@ -411,7 +409,7 @@ export function CustomerInvoiceHistory({
                             title="Download PDF"
                             aria-label={`Download invoice ${inv.invoiceNumber} as PDF`}
                             disabled={downloadingIds.has(inv.id)}
-                            onClick={() => downloadRow(inv)}
+                            onClick={() => void downloadRow(inv)}
                             className="rounded p-1.5 text-navy/70 transition-colors hover:bg-white hover:text-navy disabled:opacity-50"
                           >
                             {downloadingIds.has(inv.id) ? (

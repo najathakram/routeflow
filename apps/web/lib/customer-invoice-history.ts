@@ -1,4 +1,5 @@
 import { roundMoney } from "@routeflow/pricing";
+import { invoiceStatusView } from "@/lib/invoice-status-display";
 import type { Invoice } from "@/lib/api/invoices";
 import { daysPastDue } from "@/lib/days-past-due";
 import { OPEN_INVOICE_STATUS_LIST } from "@/lib/open-invoice-status";
@@ -132,7 +133,8 @@ export function historyCsvRows(
       money(advance),
       money(inv.balanceDue),
       daysOverdue ? daysOverdue : "", // as the table: no count shows a dash, never 0
-      inv.status,
+      // R-581: the word the table shows (the one staff status rule), never the raw status.
+      invoiceStatusView(inv.status, inv.dueDate, { isOverdue: inv.isOverdue, tenantDay }).label,
     ];
   });
 }

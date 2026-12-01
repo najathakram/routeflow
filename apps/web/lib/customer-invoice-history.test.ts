@@ -168,9 +168,16 @@ describe("historyCsvRows", () => {
         "0.20",
         "95.20",
         19,
-        "PARTIAL",
+        "Partial · Overdue by 19 days",
       ],
     ]);
+  });
+
+  it("R-581: the Status cell is the word the table shows, never the raw status [SENT]", () => {
+    const sent = { ...inv, status: "SENT", paidAmount: 0, creditApplied: 0, advanceApplied: 0 };
+    expect(historyCsvRows([sent as never], "2026-11-29")[0][9]).toBe("Overdue by 19 days");
+    const paid = { ...inv, status: "PAID", isOverdue: false, balanceDue: 0 };
+    expect(historyCsvRows([paid as never], "2026-11-29")[0][9]).toBe("Paid");
   });
 
   it("a row that is not overdue has an empty days cell, never 0, and missing dates are empty", () => {
@@ -183,7 +190,7 @@ describe("historyCsvRows", () => {
       advanceApplied: 0,
     };
     expect(historyCsvRows([row as never], "2026-11-29")).toEqual([
-      ["INV-7", "", "", "120.50", "20.00", "0.00", "0.00", "95.20", "", "PARTIAL"],
+      ["INV-7", "", "", "120.50", "20.00", "0.00", "0.00", "95.20", "", "Partial"],
     ]);
   });
 });
