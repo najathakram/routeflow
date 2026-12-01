@@ -20,7 +20,7 @@ function service(opts: {
   const svc = Object.create(SubscriptionMutationService.prototype) as Record<string, unknown>;
   svc.prisma = prisma;
   if (opts.flag !== "absent")
-    svc.cardFirst = { isEnabled: jest.fn(async () => opts.flag === true) };
+    svc.cardFirst = { read: jest.fn(async () => (opts.flag === true ? "on" : "off")) };
   const run = (op: "subscribe" | "upgrade" | "downgrade") =>
     (svc.enforceCardFirst as (t: string, o: string) => Promise<void>).call(svc, "t1", op);
   return { run, prisma };
