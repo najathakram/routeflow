@@ -81,7 +81,11 @@ export class PaymentDueNoticeCron {
     const kept = facts.openRfInvoiceCount - facts.supersededOpenCount;
     if (kept > 0) {
       run.held++;
-      this.logger.warn(`payment notice held for ${tenantId}: ${kept} OPEN RouteFlow invoice(s)`);
+      // R-607 LOW: name the kept invoices (settle won't void them) so a held business is findable in the logs
+      const ids = await this.keptOpenIds(tenantId, facts.supersededOpenIds).catch(() => null);
+      this.logger.warn(
+        `payment notice held for ${tenantId}: ${kept} kept OPEN RouteFlow invoice(s)${ids?.length ? ` (${ids.join(", ")})` : ""}`,
+      );
       return;
     }
     const res = await this.notifications.notifyPaymentDue(tenantId, notice, facts);
@@ -105,5 +109,15 @@ export class PaymentDueNoticeCron {
       },
     });
     run.sent[label] = (run.sent[label] ?? 0) + 1;
+  }
+
+  /** The tenant's OPEN RouteFlow invoices settle would keep; read only on the rare held path, for the log line. */
+  private async keptOpenIds(tenantId: string, superseded: readonly string[]): Promise<string[]> {
+    const rows: { id: string }[] = await this.prisma.rfInvoice.findMany({
+      where: { tenantId, status: "OPEN" },
+      select: { id: true },
+      orderBy: { id: "asc" },
+    });
+    return rows.map((r) => r.id).filter((id) => !superseded.includes(id));
   }
 }
