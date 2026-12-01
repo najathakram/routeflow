@@ -25,7 +25,11 @@ describe("useCreateCheckout", () => {
     const { result } = renderHook(() => useCreateCheckout(), { wrapper });
     const body = {
       planKey: "BUSINESS",
-      shown: { monthly: 99, firstFullChargeAt: "2027-01-01T06:00:00.000Z" },
+      shown: {
+        monthly: 99,
+        firstFullChargeAt: "2027-01-01T06:00:00.000Z",
+        checkoutLines: [{ name: "Business", quantity: 1, monthly: 99 }],
+      },
     };
     act(() => result.current.mutate(body));
     await waitFor(() => expect(mockPost).toHaveBeenCalled());

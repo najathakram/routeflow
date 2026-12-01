@@ -175,7 +175,7 @@ export interface PlanChangePreview {
   proratedNow: number | null;
   /** CHECKOUT only (AUTOPAY-1 PR-1): the first full charge, the anchor the checkout session would use; the quote sends null otherwise. */
   firstChargeAt?: Date | null;
-  /** CHECKOUT only (AUTOPAY-1 PR-1, C3): the plan's monthly the pick session bills (BillingService.checkoutPickMonthly); null otherwise. */
+  /** CHECKOUT only (AUTOPAY-1 PR-1, C3): the plan's monthly the pick session bills (BillingService.checkoutPickLines); null otherwise. */
   monthly?: number | null;
   /** When a scheduled DOWNGRADE takes effect (period end); null otherwise. */
   effectiveAt: Date | null;

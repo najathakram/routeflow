@@ -694,28 +694,12 @@ export class BillingService {
   }
 
   /**
-   * AUTOPAY-1 PR-1 (C3): the plan's monthly figure a pick session for `planKey` would bill, read the way the session reads
-   * it (`readPickTerms`, then {@link offerPlanPricing}): the pinned version and the business's own fee for the plan it is
-   * on, the published price for another. The quote's CHECKOUT `monthly` is this, never the catalog `subtotalMonthly`.
-   * Reads only; a pick the checkout would refuse throws the same coded refusal here.
-   */
-  async checkoutPickMonthly(tenantId: string, planKey: string): Promise<number> {
-    const terms = await readPickTerms(
-      { prisma: this.prisma, catalog: this.catalog! },
-      tenantId,
-      planKey,
-    );
-    const plan = await this.offerPlanPricing(terms, () =>
-      this.pricing.resolveTenantPricing(tenantId),
-    );
-    return roundMoney(plan.monthly);
-  }
-
-  /**
    * AUTOPAY-1 W2 fix round (R-664): every line a pick session for `planKey` would bill, for the confirm the quote answers:
    * the plan's line, then each add-on the checkout starts billing (a trial's add-on too), with the amounts the session
-   * charges. `monthly` is the plan line's figure ({@link checkoutPickMonthly}'s). A pick the checkout would refuse throws
-   * the same coded refusal here.
+   * charges. `monthly` is the plan line's figure (AUTOPAY-1 PR-1 C3), read the way the session reads it (`readPickTerms`,
+   * then {@link offerPlanPricing}): the pinned version and the business's own fee for the plan it is on, the published
+   * price for another; the quote's CHECKOUT `monthly` is this, never the catalog `subtotalMonthly`. A pick the checkout
+   * would refuse throws the same coded refusal here.
    */
   async checkoutPickLines(
     tenantId: string,
@@ -727,6 +711,16 @@ export class BillingService {
       planKey,
     );
     return this.offerConfirmLines(tenantId, terms);
+  }
+
+  /**
+   * W2 fix round (after R-666): every line a bodyless Pay now session would bill, for its confirm (the plan the business
+   * is on, then each add-on the checkout starts billing), with the amounts and the total. Read-only, no Stripe call.
+   */
+  async checkoutPayNowLines(
+    tenantId: string,
+  ): Promise<{ monthly: number; lines: CheckoutPickLine[]; total: number }> {
+    return this.offerConfirmLines(tenantId, undefined);
   }
 
   /**

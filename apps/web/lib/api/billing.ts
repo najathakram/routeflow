@@ -490,6 +490,8 @@ export function dispatchPlanChange(
         shown: {
           monthly: preview.change?.monthly as number,
           firstFullChargeAt: preview.change?.firstChargeAt as string,
+          // W2 fix round: every line the confirm listed, verbatim; the server compares them with what it would bill
+          checkoutLines: preview.change?.checkoutLines ?? [],
         },
       },
       options,

@@ -457,7 +457,7 @@ describe("AUTOPAY-1 PR-1 (C3): the quote's CHECKOUT monthly is the figure the pi
   it("pinned 99, published 79: its own plan quotes 99, and the session bills 99", async () => {
     const h = make({ planKey: "STARTER", pinnedVersionId: "v9", lockedMonthly: 99 });
     h.catalog.getPublishedCatalog.mockResolvedValue(publishedAt79);
-    expect(await h.billing.checkoutPickMonthly("t1", "STARTER")).toBe(99);
+    expect((await h.billing.checkoutPickLines("t1", "STARTER")).monthly).toBe(99);
     await h.billing.createCheckoutSession("t1", pick("STARTER").opts);
     expect((h.create.mock.calls[0][0] as any).line_items[0].price_data.unit_amount).toBe(9900);
     expect(meta(h)).toMatchObject({ quotedMonthly: "99" });
@@ -465,14 +465,14 @@ describe("AUTOPAY-1 PR-1 (C3): the quote's CHECKOUT monthly is the figure the pi
 
   it("another plan quotes its published price, the same one the session bills", async () => {
     const h = make({ planKey: "STARTER", pinnedVersionId: "v9", lockedMonthly: 99 });
-    expect(await h.billing.checkoutPickMonthly("t1", "GROWTH")).toBe(299);
+    expect((await h.billing.checkoutPickLines("t1", "GROWTH")).monthly).toBe(299);
     await h.billing.createCheckoutSession("t1", pick("GROWTH").opts);
     expect((h.create.mock.calls[0][0] as any).line_items[0].price_data.unit_amount).toBe(29900);
   });
 
   it("a pick the checkout refuses is refused by the quote's read too, and it writes nothing", async () => {
     const h = make({ planKey: "STARTER", override: 120 });
-    const e = await rejection(h.billing.checkoutPickMonthly("t1", "GROWTH"));
+    const e = await rejection(h.billing.checkoutPickLines("t1", "GROWTH"));
     expect(e).toBeInstanceOf(ConflictException);
     expect(e.getResponse()).toMatchObject({ code: API_ERROR_CODES.CUSTOM_FEE_PLAN_PICK_REFUSED });
     expect(h.prisma.tenantSubscription.upsert).not.toHaveBeenCalled();

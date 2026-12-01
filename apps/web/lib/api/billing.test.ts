@@ -154,6 +154,11 @@ describe("dispatchPlanChange — AUTOPAY-1 W2 CHECKOUT", () => {
       ...change("CHECKOUT"),
       monthly: 99,
       firstChargeAt: "2027-01-01T06:00:00.000Z",
+      checkoutLines: [
+        { name: "Business", quantity: 1, monthly: 99 },
+        { name: "Forecasting", quantity: 2, monthly: 50 },
+      ],
+      checkoutTotal: 149,
     } as PlanChange,
   });
 
@@ -164,7 +169,15 @@ describe("dispatchPlanChange — AUTOPAY-1 W2 CHECKOUT", () => {
     expect(m.checkout).toHaveBeenCalledWith(
       {
         planKey: "BUSINESS",
-        shown: { monthly: 99, firstFullChargeAt: "2027-01-01T06:00:00.000Z" },
+        // W2 fix round: the lines the confirm listed ride verbatim, add-ons included
+        shown: {
+          monthly: 99,
+          firstFullChargeAt: "2027-01-01T06:00:00.000Z",
+          checkoutLines: [
+            { name: "Business", quantity: 1, monthly: 99 },
+            { name: "Forecasting", quantity: 2, monthly: 50 },
+          ],
+        },
       },
       opts,
     );

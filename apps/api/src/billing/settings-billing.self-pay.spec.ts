@@ -22,6 +22,7 @@ const SELF_PAY_OK = {
   addons: [],
   firstFullChargeAt: new Date("2026-12-01T12:00:00.000Z"),
 };
+const PAY_NOW_LINES = [{ name: "Starter", quantity: 1, monthly: 99 }];
 const SELF_PAY_TRIAL = { ...SELF_PAY_OK, eligible: false, reason: "trial_active" };
 
 function make(selfPay: unknown, planKey = "STARTER", cardFirst?: boolean) {
@@ -32,6 +33,9 @@ function make(selfPay: unknown, planKey = "STARTER", cardFirst?: boolean) {
     createCheckoutSession: jest
       .fn()
       .mockResolvedValue({ uiMode: "hosted", checkoutUrl: "https://checkout.stripe.test/x" }),
+    checkoutPayNowLines: jest
+      .fn()
+      .mockResolvedValue({ monthly: 99, lines: PAY_NOW_LINES, total: 99 }),
   } as any;
   const controller = new SettingsBillingController(
     subscription,
@@ -98,7 +102,12 @@ describe("SettingsBillingController.getSubscription: selfPay on the wire (R4, R5
       tenantId: "t1",
       role: "TENANT_ADMIN",
     } as any);
-    expect(view.selfPay).toEqual(SELF_PAY_OK);
+    // AUTOPAY-1 W2: an eligible view also carries the Pay now confirm's lines, from the checkout's own builder.
+    expect(view.selfPay).toEqual({
+      ...SELF_PAY_OK,
+      checkoutLines: PAY_NOW_LINES,
+      checkoutTotal: 99,
+    });
   });
 
   it("R5: an OPERATOR never sees eligible true", async () => {
@@ -215,9 +224,13 @@ describe("SA-1547 PR-5 R7: the checkout body takes a planKey and nothing else", 
 
   // AUTOPAY-1 PR-1 (C5): the one other key is a confirm's `shown` terms, a nested DTO (compared, never priced from).
   it("accepts the shown terms, nulls included", async () => {
-    const shown = { monthly: 99, firstFullChargeAt: "2027-01-01T12:00:00.000Z" };
+    const shown = {
+      monthly: 99,
+      firstFullChargeAt: "2027-01-01T12:00:00.000Z",
+      checkoutLines: [{ name: "Starter", quantity: 1, monthly: 99 }],
+    };
     await expect(run({ shown })).resolves.toMatchObject({ shown });
-    const empty = { monthly: null, firstFullChargeAt: null };
+    const empty = { monthly: null, firstFullChargeAt: null, checkoutLines: [] };
     await expect(run({ shown: empty })).resolves.toMatchObject({ shown: empty });
   });
 

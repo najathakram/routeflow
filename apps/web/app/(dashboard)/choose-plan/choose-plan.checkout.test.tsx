@@ -67,6 +67,9 @@ const checkoutQuote = (planKey: string, cycle: "MONTHLY" | "ANNUAL", monthly = 9
   },
 });
 
+/** The lines the default CHECKOUT quote lists (the plan line only), sent back verbatim in `shown`. */
+const CORE_LINES = [{ name: "Core", quantity: 1, monthly: 99 }];
+
 const mockQuote = jest.fn();
 const mockSubscribe = jest.fn();
 const mockCheckout = jest.fn();
@@ -164,7 +167,10 @@ describe("AUTOPAY-1 W2: choose a plan and pay", () => {
     pickCore();
     fireEvent.click(screen.getByRole("button", { name: "Continue to payment" }));
     expect(mockCheckout).toHaveBeenCalledWith(
-      { planKey: "CORE", shown: { monthly: 99, firstFullChargeAt: FIRST } },
+      {
+        planKey: "CORE",
+        shown: { monthly: 99, firstFullChargeAt: FIRST, checkoutLines: CORE_LINES },
+      },
       expect.any(Object),
     );
     expect(mockSubscribe).not.toHaveBeenCalled();
@@ -190,7 +196,10 @@ describe("AUTOPAY-1 W2: choose a plan and pay", () => {
     expect(screen.queryByText(/\/yr|\$790/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Continue to payment" }));
     const body = mockCheckout.mock.calls[0][0];
-    expect(body).toEqual({ planKey: "CORE", shown: { monthly: 99, firstFullChargeAt: FIRST } });
+    expect(body).toEqual({
+      planKey: "CORE",
+      shown: { monthly: 99, firstFullChargeAt: FIRST, checkoutLines: CORE_LINES },
+    });
     expect(mockSubscribe).not.toHaveBeenCalled();
   });
 

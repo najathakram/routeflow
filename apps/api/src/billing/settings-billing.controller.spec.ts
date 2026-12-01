@@ -37,7 +37,7 @@ function make(
     cardFirstState?: "on" | "off" | "unknown";
     /** AUTOPAY-1 PR-1: selfServePlanGate's outcome for this tenant's pick (default CHECKOUT, a card-less TRIAL). */
     gate?: { kind: string; code?: string };
-    /** AUTOPAY-1 PR-1 (C3): the monthly a pick session bills (BillingService.checkoutPickMonthly). */
+    /** AUTOPAY-1 PR-1 (C3): the monthly a pick session bills (BillingService.checkoutPickLines). */
     pickMonthly?: number;
     /** W2 fix round: the lines a pick session bills (checkoutPickLines); default the plan line only. */
     pickLines?: Array<{ name: string; quantity: number; monthly: number }>;
@@ -69,7 +69,6 @@ function make(
       .mockResolvedValue(
         opts.checkoutResult ?? { checkoutUrl: "https://checkout.stripe.com/x", sessionId: "cs_1" },
       ),
-    checkoutPickMonthly: jest.fn().mockResolvedValue(opts.pickMonthly ?? 99),
     // W2 fix round: the quote's CHECKOUT reads every line the session bills (here the plan line only)
     checkoutPickLines: jest.fn().mockResolvedValue({
       monthly: opts.pickMonthly ?? 99,
@@ -164,7 +163,7 @@ describe("AUTOPAY-1 PR-1: the server names the route on the quote", () => {
   });
 
   it("1.1 (C3) the CHECKOUT monthly is the figure the pick session bills, never the catalog subtotalMonthly", async () => {
-    // pinned 99 vs published 79 is pinned end to end in billing.checkout-plan-pick.spec.ts (checkoutPickMonthly, checkoutPickLines)
+    // pinned 99 vs published 79 is pinned end to end in billing.checkout-plan-pick.spec.ts (checkoutPickLines)
     const { controller, billing } = make({ change: SUBSCRIBE, cardFirst: true, pickMonthly: 99 });
     const result: any = await controller.quote(user as any, dto);
     expect(result.subtotalMonthly).toBe(173);
@@ -219,11 +218,14 @@ describe("AUTOPAY-1 PR-1: checkout compares the terms the page showed", () => {
     firstFullChargeAt: new Date("2027-01-01T12:00:00.000Z"),
   };
   const ANCHOR = "2027-01-01T12:00:00.000Z";
+  /** The lines the default mocks say each session bills (the plan line only), so each 409 below is for its own reason. */
+  const STARTER_LINE = { name: "Starter", quantity: 1, monthly: 99 };
+  const CORE_199 = { name: "Core", quantity: 1, monthly: 199 };
   afterEach(() => jest.useRealTimers());
 
   it("1.3 checkout with shown terms that no longer hold returns 409 PAYMENT_TERMS_CHANGED and opens no session", async () => {
     const { controller, billing } = make({ selfPay } as any);
-    const shown = { monthly: 79, firstFullChargeAt: ANCHOR };
+    const shown = { monthly: 79, firstFullChargeAt: ANCHOR, checkoutLines: [STARTER_LINE] };
     const err: any = await controller
       .createCheckout(user as any, { shown } as any)
       .catch((e: unknown) => e);
@@ -234,7 +236,11 @@ describe("AUTOPAY-1 PR-1: checkout compares the terms the page showed", () => {
 
   it("1.3 a moved first charge date is a change too", async () => {
     const { controller, billing } = make({ selfPay } as any);
-    const shown = { monthly: 99, firstFullChargeAt: "2026-12-01T12:00:00.000Z" };
+    const shown = {
+      monthly: 99,
+      firstFullChargeAt: "2026-12-01T12:00:00.000Z",
+      checkoutLines: [STARTER_LINE],
+    };
     await expect(controller.createCheckout(user as any, { shown } as any)).rejects.toMatchObject({
       response: { code: "PAYMENT_TERMS_CHANGED" },
     });
@@ -243,7 +249,11 @@ describe("AUTOPAY-1 PR-1: checkout compares the terms the page showed", () => {
 
   it("1.3 terms that still hold open the session (the same instant in another ISO form is equal)", async () => {
     const { controller, billing } = make({ selfPay } as any);
-    const shown = { monthly: 99.0, firstFullChargeAt: "2027-01-01T12:00:00Z" };
+    const shown = {
+      monthly: 99.0,
+      firstFullChargeAt: "2027-01-01T12:00:00Z",
+      checkoutLines: [STARTER_LINE],
+    };
     await controller.createCheckout(user as any, { shown } as any);
     expect(billing.createCheckoutSession).toHaveBeenCalledWith("t1", { surface: "TENANT_SELF" });
   });
@@ -260,30 +270,34 @@ describe("AUTOPAY-1 PR-1: checkout compares the terms the page showed", () => {
     jest.useFakeTimers({ now: new Date("2026-12-10T15:00:00.000Z") });
     const { run, billing } = await pickGate(
       { pickMonthly: 199 },
-      { monthly: 179, firstFullChargeAt: ANCHOR },
+      { monthly: 179, firstFullChargeAt: ANCHOR, checkoutLines: [CORE_199] },
     );
     await expect(run()).rejects.toMatchObject({ response: { code: "PAYMENT_TERMS_CHANGED" } });
     // the fresh figure is the pick's own read, never selfPay.monthly (the plan the business is on)
-    expect(billing.checkoutPickMonthly).toHaveBeenCalledWith("t1", "CORE");
+    expect(billing.checkoutPickLines).toHaveBeenCalledWith("t1", "CORE");
   });
 
   it("1.3 (C5) a pick whose date moved is a 409; a pick whose terms hold passes", async () => {
     jest.useFakeTimers({ now: new Date("2026-12-10T15:00:00.000Z") });
     const moved = await pickGate(
       { pickMonthly: 199 },
-      { monthly: 199, firstFullChargeAt: "2026-12-01T12:00:00Z" },
+      { monthly: 199, firstFullChargeAt: "2026-12-01T12:00:00Z", checkoutLines: [CORE_199] },
     );
     await expect(moved.run()).rejects.toMatchObject({
       response: { code: "PAYMENT_TERMS_CHANGED" },
     });
-    const holds = await pickGate({ pickMonthly: 199 }, { monthly: 199, firstFullChargeAt: ANCHOR });
+    const holds = await pickGate(
+      { pickMonthly: 199 },
+      { monthly: 199, firstFullChargeAt: ANCHOR, checkoutLines: [CORE_199] },
+    );
     await expect(holds.run()).resolves.toBeUndefined();
   });
 
   it("no shown terms = no precondition (one release, like payment-due/pay): no compare read", async () => {
     const { run, billing } = await pickGate({ pickMonthly: 199 }, undefined);
     await expect(run()).resolves.toBeUndefined();
-    expect(billing.checkoutPickMonthly).not.toHaveBeenCalled();
+    expect(billing.checkoutPickLines).not.toHaveBeenCalled();
+    expect(billing.checkoutPayNowLines).not.toHaveBeenCalled();
   });
 });
 
