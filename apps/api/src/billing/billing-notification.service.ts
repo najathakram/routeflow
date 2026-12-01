@@ -187,8 +187,9 @@ export class BillingNotificationService {
   ): Promise<RfInvoiceDeliveryResult> {
     const { milestone, key } = noticeClaim(notice, facts);
     const billingUrl = billingSettingsUrl();
-    return this.sendIfClaimed(tenantId, milestone, key, (_admin, businessName, dateFor) =>
-      paymentNoticeEmail({ notice, facts, businessName, dateFor, billingUrl }),
+    const { zone } = await resolveZone(this.prisma, { tenantId });
+    return this.sendIfClaimed(tenantId, milestone, key, (_admin, businessName) =>
+      paymentNoticeEmail({ notice, facts, businessName, zone, billingUrl }),
     );
   }
 

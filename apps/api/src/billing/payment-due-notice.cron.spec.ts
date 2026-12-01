@@ -55,7 +55,7 @@ describe("PR-N1 the notice cron", () => {
     await h.cron.runAt(new Date(+later + 3600_000));
     expect(h.sendPlatform).toHaveBeenCalledTimes(2);
     expect(h.sent()[1].text).toContain("$198.00");
-    expect(h.sent()[1].text).toContain("Jan 29, 2027");
+    expect(h.sent()[1].text).toContain("January 29, 2027");
   });
 
   it("N1.4 TEST-class business: 0 sends", async () => {
