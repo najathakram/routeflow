@@ -1882,8 +1882,17 @@ function DocumentsTab({ customerId }: { customerId: string }) {
 
 // ── Page ──────────────────────────────────────────────────────────────────────
 
-/** B1397: shown on a history row the server flags `available: false` (its source payment is not PAID). */
-const ADVANCE_NOT_CONFIRMED = "Not confirmed — can't be applied";
+/**
+ * B1397: shown on a history row the server flags `available: false`, by the reason it sends (SA-C 7316766137). A
+ * pending payment waits to clear (the statement's own word); a voided one never will, so it never says so.
+ */
+const ADVANCE_UNAVAILABLE: Record<
+  NonNullable<AdvancePaymentHistoryRow["unavailableReason"]>,
+  string
+> = {
+  pending: `${STATEMENT_COPY.waitingToClear}. It can be applied once the payment clears.`,
+  void: "Its payment was voided, so it can't be applied.",
+};
 
 function CustomerDetailPageInner({ id }: { id: string }) {
   const tenantDay = useTenantToday(); // row 325: the business's own day (undefined until the zone is known)
@@ -3596,7 +3605,9 @@ function CustomerDetailPageInner({ id }: { id: string }) {
                           {fmtDate(ap.createdAt)}
                         </p>
                         {ap.available === false && (
-                          <p className="mt-0.5 text-xs text-amber-700">{ADVANCE_NOT_CONFIRMED}</p>
+                          <p className="mt-0.5 text-xs text-amber-700">
+                            {ADVANCE_UNAVAILABLE[ap.unavailableReason ?? "void"]}
+                          </p>
                         )}
                         <ReviewFlagNotice notes={ap.notes} role={user?.role} compact />
                       </li>

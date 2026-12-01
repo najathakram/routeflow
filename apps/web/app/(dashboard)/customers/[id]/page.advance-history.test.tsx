@@ -5,10 +5,12 @@ import CustomerDetailPage from "./page";
 
 /**
  * B1397: the staff "Advance payments" history card must list an advance whose source payment is not confirmed
- * (the history route returns it with `available: false`) and say it can't be applied yet. The filtered route (the
+ * (the history route returns it with `available: false`) and say why it can't be applied. The filtered route (the
  * apply picker's list) omits that row, so a page still reading it loses the row.
+ * SA-C 7316766137: a pending source waits to clear; a voided one never will, so it never says "Waiting to clear".
  */
-const NOT_CONFIRMED = "Not confirmed — can't be applied";
+const PENDING_LINE = "Waiting to clear. It can be applied once the payment clears.";
+const VOID_LINE = "Its payment was voided, so it can't be applied.";
 const mockGet = jest.fn();
 jest.mock("next/navigation", () => ({
   useParams: () => ({ id: "c1" }),
@@ -53,6 +55,7 @@ const advance = (id: string, amount: number, reference: string, createdAt: strin
 });
 const ok = advance("adv-ok", 300, "REF-300", "2026-11-02T00:00:00.000Z");
 const draft = advance("adv-draft", 200, "REF-200", "2026-11-01T00:00:00.000Z");
+const voided = advance("adv-void", 150, "REF-150", "2026-10-30T00:00:00.000Z");
 const route = (url: string) => {
   if (url === "/customers/c1") return Promise.resolve({ data: customer });
   if (url === "/customers/c1/statement") {
@@ -63,8 +66,9 @@ const route = (url: string) => {
   if (url === "/customers/c1/advance-payments/history") {
     return Promise.resolve({
       data: [
-        { ...ok, available: true },
-        { ...draft, available: false },
+        { ...ok, available: true, unavailableReason: null },
+        { ...draft, available: false, unavailableReason: "pending" },
+        { ...voided, available: false, unavailableReason: "void" },
       ],
     });
   }
@@ -78,14 +82,19 @@ describe("customers/[id] Advance payments history (B1397)", () => {
     mockGet.mockImplementation(route);
   });
 
-  it("lists the unconfirmed advance and says it can't be applied, once", async () => {
+  it("lists both unavailable advances, each with its own reason, once", async () => {
     renderWithProviders(<CustomerDetailPage />);
     const row = (await screen.findByText(/REF-200/)).closest("li") as HTMLElement;
     expect(row).toBeTruthy();
-    expect(row.textContent).toContain(NOT_CONFIRMED);
-    expect(screen.getAllByText(NOT_CONFIRMED)).toHaveLength(1);
+    expect(row.textContent).toContain(PENDING_LINE);
+    expect(screen.getAllByText(PENDING_LINE)).toHaveLength(1);
+    const voidRow = screen.getByText(/REF-150/).closest("li") as HTMLElement;
+    expect(voidRow.textContent).toContain(VOID_LINE);
+    expect(voidRow.textContent).not.toContain("Waiting to clear");
+    expect(screen.getAllByText(VOID_LINE)).toHaveLength(1);
     const okRow = screen.getByText(/REF-300/).closest("li") as HTMLElement;
-    expect(okRow.textContent).not.toContain(NOT_CONFIRMED);
+    expect(okRow.textContent).not.toContain(PENDING_LINE);
+    expect(okRow.textContent).not.toContain(VOID_LINE);
     expect(mockGet).toHaveBeenCalledWith("/customers/c1/advance-payments/history");
   });
 });
