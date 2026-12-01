@@ -262,6 +262,24 @@ describe("SA-763r P-3: restating an issued invoice is audited and never shows an
     });
   });
 
+  describe("site 3: the issued deposit mirror restated at delivery (rebuildIssuedDepositMirrorOnDelivery)", () => {
+    it("IF-2b: the revision's before line carries the stored unit price, read through the method's own select", async () => {
+      seed("SENT", { depositPercent: 50 }, "DELIVERED");
+      Object.assign(db.invoiceItems[0], { unitPrice: 2.35, description: "Acme crate" });
+      cutLineInHalf();
+      db.honorItemSelect = true; // read lines through the method's own select, like Prisma
+
+      await (service as any).rebuildIssuedDepositMirrorOnDelivery("ord-1", prisma);
+
+      const [revised] = auditRows();
+      expect(revised.action).toBe(AUDIT_ACTIONS.INVOICE_REVISED);
+      expect(revised.meta.before.lines[0]).toMatchObject({
+        unitPrice: 2.35,
+        description: "Acme crate",
+      });
+    });
+  });
+
   describe("an open DRAFT is not a revision", () => {
     it("the pending mirror restated by an edit writes no audit row", async () => {
       seed("DRAFT");

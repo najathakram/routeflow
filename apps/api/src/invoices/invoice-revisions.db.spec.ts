@@ -38,6 +38,7 @@ import { SellingRestrictionsService } from "../selling-restrictions/selling-rest
 import { EstimatesService } from "../estimates/estimates.service";
 import { NumberingService } from "../import/numbering.service";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
+import { runWithImpersonation } from "../tenant/impersonation-context";
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
@@ -342,6 +343,27 @@ describeDb("IF-2b: the invoice revision record (real Postgres)", () => {
     await save(s, 11, {}, s.actor({ impersonatedBy: "support-user-1" }));
     const [entry] = await as(s, () => invoices.revisions(s.invoiceId));
     expect(entry).toMatchObject({ byUserId: s.adminId, impersonatedBy: "support-user-1" });
+  }, 120_000);
+
+  it("an order edit made under a support session names the support user as well", async () => {
+    const s = await seed("support-order", true);
+    await prisma.orderItem.update({
+      where: { id: s.orderItemId! },
+      data: { qty: 12, subtotal: 120, invoicedQty: 12 },
+    });
+    await prisma.order.update({ where: { id: s.orderId! }, data: { subtotal: 120, total: 120 } });
+    await as(s, () =>
+      runWithImpersonation("support-user-2", () =>
+        invoices.resyncOrderInvoicesForEdit(s.orderId!, undefined, undefined, s.adminId),
+      ),
+    );
+
+    const [entry] = await as(s, () => invoices.revisions(s.invoiceId));
+    expect(entry).toMatchObject({
+      source: "order-edit",
+      byUserId: s.adminId,
+      impersonatedBy: "support-user-2",
+    });
   }, 120_000);
 
   it("tenant B asks for tenant A's revisions: 404, nothing listed", async () => {

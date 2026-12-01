@@ -213,7 +213,7 @@ import {
   withOrderBillingLock,
 } from "./order-billing-lock";
 import { reconcileSplitOrderDrafts, type SplitReconcileDeps } from "./split-draft-reconcile";
-import { auditRestatement, countLinesChanged, REVISION_LINE_SELECT } from "./invoice-audit";
+import { auditRestatement, countLinesChanged, REVISION_SELECT } from "./invoice-audit";
 import { rebuildKeptItems } from "./kept-invoice-lines";
 import { assertSalesNotLockedForEdit } from "../regulated/filing-lock";
 import {
@@ -1603,7 +1603,7 @@ export class InvoicesService {
       where: { invoiceId: draft.id },
       // 683 (SA-789 F2): the regulated content too, compared after the re-create below
       select: {
-        ...REVISION_LINE_SELECT, // IF-2b: the mirror's revision row `before` (with qty, subtotal)
+        ...REVISION_SELECT.line, // IF-2b: the mirror's revision row `before` (with qty, subtotal)
         orderItemId: true,
         productId: true, // W-1485: the carry matches on the product too
         productCategoryLabel: true, // W-1485: carried onto the rebuilt lines
@@ -1890,11 +1890,8 @@ export class InvoicesService {
         status: true,
         deliveryBatchId: true,
         depositPercent: true,
-        total: true,
-        discount: true,
-        shippingFee: true,
-        dueDate: true,
-        items: { select: { orderItemId: true, unitsPerBox: true, qty: true, subtotal: true } },
+        ...REVISION_SELECT.header, // IF-2b: the restatement's revision row `before` (+ total, fees, due date)
+        items: { select: { ...REVISION_SELECT.line, orderItemId: true, unitsPerBox: true } },
         payments: { select: { amount: true, status: true, method: true } },
       },
     });

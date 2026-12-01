@@ -1,4 +1,5 @@
 import { OVERPAID_EPSILON, roundMoney } from "@routeflow/pricing";
+import { currentImpersonatedBy } from "../tenant/impersonation-context";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { sumConfirmed } from "./payment-predicates";
 
@@ -33,6 +34,8 @@ export const REVISION_LINE_SELECT = selectOf(
 export const REVISION_HEADER_SELECT = selectOf(
   "discount shippingFee taxAmount total dueDate paymentTermsLabel terms referenceNumber subject notes",
 );
+/** Both revision selects under one name, for a reader that spreads them into its own select. */
+export const REVISION_SELECT = { header: REVISION_HEADER_SELECT, line: REVISION_LINE_SELECT };
 
 /** IF-2b: an invoice as one revision saw it (a row with its lines). Header fields are read as values, never as a flag. */
 export type RevisionView = {
@@ -122,7 +125,9 @@ function writeRevised(
     after: revisionFigures(p.after, p.paid),
     ...p.extra,
   };
-  const extra = p.impersonatedBy ? { impersonatedBy: p.impersonatedBy } : {};
+  // IF-2b: the support user rides on every writer, passed or read from the request's support session.
+  const impersonatedBy = p.impersonatedBy ?? currentImpersonatedBy();
+  const extra = impersonatedBy ? { impersonatedBy } : {};
   return write(tx, AUDIT_ACTIONS.INVOICE_REVISED, p.invoiceId, p.actor, meta, extra);
 }
 
