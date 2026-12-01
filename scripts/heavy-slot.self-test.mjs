@@ -25,6 +25,8 @@ import {
   DEFAULT_SLOTS,
   GRANT_RULE,
   bareNpmReason,
+  heldSlotFor,
+  unslottedReason,
   HISTORY_MAX_LINES,
   HOLD_CAP_EXIT_CODE,
   HeavySlotTimeout,
@@ -2541,6 +2543,88 @@ check(
       [true, null],
     );
   }
+}
+
+{
+  // A6 (infra review 2026-12-01): `run --label push -- git push` held a slot while the pre-push verify waited up to
+  // 60 min for a verify seat whose holders were queued for that same slot. A push or a whole `npm run verify` takes
+  // its own seat and slot inside, so the CLI runs them WITHOUT a slot (and the network push never holds one).
+  const U = (cmd, args) => unslottedReason(cmd, args) !== null;
+  check(
+    "U1 git push (any form) and npm run verify run without a slot; other git/npm jobs still take one",
+    [
+      U("git", ["push", "-u", "origin", "feat/x"]),
+      U("git", ["-C", "../tree", "push"]),
+      U("C:\\Program Files\\Git\\cmd\\git.exe", ["push"]),
+      U("git push origin feat/x", []),
+      U("npm", ["run", "verify"]),
+      U("npm.cmd", ["run-script", "verify"]),
+      U("bash", ["-c", "npm run verify && git push origin feat/x"]),
+      U("git", ["status"]),
+      U("git", ["-c", "push.default=current", "status"]),
+      U("npm", ["test"]),
+      U("npm", ["run", "verify:affected-replay"]),
+      U("bash", ["-c", "npx tsc --noEmit -p apps/api"]),
+      U(process.execPath, ["-e", "1"]),
+    ],
+    [true, true, true, true, true, true, true, false, false, false, false, false, false],
+  );
+
+  const dir = mkTmp();
+  const saved = { ...process.env };
+  delete process.env.CI;
+  delete process.env.RF_HEAVY_SLOT;
+  delete process.env.RF_HEAVY_SLOT_TOKEN;
+  Object.assign(process.env, { RF_HEAVY_SLOT_DIR: dir, RF_HEAVY_SLOTS: "1" });
+  const seen = [];
+  let code;
+  try {
+    code = await cliMain(["run", "--label", "push", "--", "git", "push", "origin", "feat/x"], {
+      spawn: async (cmd, args) => {
+        seen.push([
+          cmd,
+          args.join(" "),
+          readdirSync(dir).filter((n) => n.endsWith(".lock")).length,
+          process.env.RF_HEAVY_SLOT_TOKEN ?? null,
+        ]);
+        return { status: 4 };
+      },
+      after: () => {},
+    });
+  } finally {
+    for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
+    Object.assign(process.env, saved);
+  }
+  check(
+    "U2 run -- git push: the push runs with no slot lock and no slot token, keeps its exit code, writes no history row",
+    [code, seen, existsSync(path.join(dir, "history.jsonl"))],
+    [4, [["git", "push origin feat/x", 0, null]], false],
+  );
+
+  // heldSlotFor: the inherited token counts only while its lock is live.
+  const d2 = mkTmp();
+  writeFileSync(
+    path.join(d2, "slot-0.lock"),
+    JSON.stringify({
+      pid: process.pid,
+      host: os.hostname(),
+      label: "push",
+      branch: "feat/x",
+      token: "tok-1",
+      startedAt: Date.now(),
+      heartbeatAt: Date.now(),
+    }),
+  );
+  check(
+    "U3 heldSlotFor names the live hold behind RF_HEAVY_SLOT_TOKEN, null for another token, no token or CI",
+    [
+      heldSlotFor({ RF_HEAVY_SLOT_DIR: d2, RF_HEAVY_SLOT_TOKEN: "tok-1" })?.label,
+      heldSlotFor({ RF_HEAVY_SLOT_DIR: d2, RF_HEAVY_SLOT_TOKEN: "tok-2" }),
+      heldSlotFor({ RF_HEAVY_SLOT_DIR: d2 }),
+      heldSlotFor({ RF_HEAVY_SLOT_DIR: d2, RF_HEAVY_SLOT_TOKEN: "tok-1", CI: "true" }),
+    ],
+    ["push", null, null, null],
+  );
 }
 
 for (const d of tmpDirs) rmSync(d, { recursive: true, force: true });
