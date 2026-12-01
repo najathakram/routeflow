@@ -23,6 +23,7 @@ import {
   HAND_SPLIT_MODE,
   checkHandSplit,
   mayHandSplit,
+  planScopeOf,
   withFreshPlan,
 } from "./payment-allocation.service";
 import { CONFIRMED_PAYMENT, sumConfirmed } from "./payment-predicates";
@@ -71,6 +72,7 @@ export class StandalonePaymentWriter {
     const { tenantShort, start } = await this.nextPaymentNumber(dto.allocations.length);
     // W-1503 A3: only the staff record route sets `handSplit`; the grant is read once, outside the retried tx.
     const hand = opts.handSplit && {
+      at: planScopeOf(this.prisma),
       mayHand: await mayHandSplit(this.prisma, opts.handSplit.principal),
       mode: opts.handSplit.mode ?? HAND_SPLIT_MODE,
       label: `standalone payment group=${paymentGroupId}`,
@@ -144,7 +146,8 @@ export class StandalonePaymentWriter {
           ));
         } catch (e) {
           // W-1503 A3 (= M1-10): the staff 409 carries the fresh plan for the same hand-set pins and scope.
-          if (hand && e instanceof ConflictException) throw await withFreshPlan(tx, e, handReq);
+          if (hand && e instanceof ConflictException)
+            throw await withFreshPlan(tx, hand.at, e, handReq);
           throw e;
         }
         if (unchecked.length > 0)

@@ -17,8 +17,8 @@ import { operatorDeniedGroups } from "../auth/permissions/operator-denied-groups
 import type { PermissionPrincipal } from "../auth/permissions/operator-permissions.service";
 import { staffMay } from "../auth/permissions/staff-capabilities";
 import { PrismaService } from "../prisma/prisma.service";
-import { freshAllocationBalance } from "./allocation-guard";
-import { OPEN_INVOICE_STATUSES } from "./invoice-status-sets";
+import { readReceivables } from "../receivables/receivables-reader";
+import type { RawSqlDb } from "./invoice-balance-sql";
 
 const logger = new Logger("PaymentAllocation");
 
@@ -38,35 +38,67 @@ export interface PaymentPlanRequest {
   scopeInvoiceIds?: readonly string[];
 }
 
-type Db = { invoice: { findMany(args: unknown): Promise<any[]> } };
+type Db = RawSqlDb & { invoice: { findMany(args: unknown): Promise<any[]> } };
+
+/** Whose invoices a plan reads: the business, and the request's tenant context (`readReceivables` checks they match). */
+export interface PlanScope {
+  tenantId: string;
+  tenantContext: { getOrNull(): string | null } | null;
+}
+
+/** The plan scope of the current request. A request with no business reads nothing. */
+export function planScopeOf(prisma: PrismaService): PlanScope {
+  const tenantId = prisma.getTenantId();
+  if (!tenantId) throw new ForbiddenException("A business is required to plan a payment");
+  return { tenantId, tenantContext: { getOrNull: () => prisma.getTenantId() } };
+}
 
 const day = (d: Date | string | null | undefined) =>
   d == null ? null : (d instanceof Date ? d : new Date(d)).toISOString();
 
 /**
- * The plan over the customer's open invoices, read now: `planAllocation` over the issued invoices still owed (the
- * invoice list's balance, the one A2 compares `seenBalance` with), every one of them a row in allocation order.
- * Reads only; `db` is the request's tenant client or the writer's transaction.
+ * The plan over the customer's open invoices, read now: `planAllocation` over the issued invoices still owed, every
+ * one of them a row in allocation order. The balances come from `readReceivables` (SA-1551), the invoice list's figure
+ * that A2 compares `seenBalance` with; a second read by id adds only `createdAt` (the planner's tie-break) and the
+ * unconfirmed payments. Reads only; `db` is the request's tenant client or the writer's transaction.
  */
-export async function planPayment(db: Db, req: PaymentPlanRequest): Promise<PaymentPreview> {
-  const found = await db.invoice.findMany({
-    where: {
-      customerId: req.customerId,
-      status: { in: [...OPEN_INVOICE_STATUSES] },
-      ...(req.scopeInvoiceIds ? { id: { in: [...req.scopeInvoiceIds] } } : {}),
-    },
-    include: {
-      payments: {
-        where: BLOCKING_PAYMENT, // DRAFT, PAID, PENDING: the balance counts PAID only
-        select: { id: true, paymentNumber: true, amount: true, status: true },
-      },
-    },
+export async function planPayment(
+  db: Db,
+  at: PlanScope,
+  req: PaymentPlanRequest,
+): Promise<PaymentPreview> {
+  const scope = req.scopeInvoiceIds && new Set(req.scopeInvoiceIds);
+  const { rows: owed } = await readReceivables(db, {
+    ...at,
+    now: new Date(),
+    zone: null, // only the balance is read; buckets are unused
+    customerIds: [req.customerId],
   });
-  const open = found
-    .map((inv) => ({ inv, balance: freshAllocationBalance(inv) }))
-    .filter((o) => o.balance > 0);
-  const byId = new Map(open.map((o) => [o.inv.id as string, o]));
-  const targets = open.map((o) => invoiceAllocationTarget({ ...o.inv, balanceDue: o.balance }));
+  const open = owed.filter((r) => r.kind === "OWED" && (!scope || scope.has(r.invoiceId)));
+  const extra = open.length
+    ? await db.invoice.findMany({
+        where: { id: { in: open.map((r) => r.invoiceId) } },
+        select: {
+          id: true,
+          createdAt: true,
+          payments: {
+            where: BLOCKING_PAYMENT, // DRAFT, PAID, PENDING: the balance counts PAID only
+            select: { id: true, paymentNumber: true, amount: true, status: true },
+          },
+        },
+      })
+    : [];
+  const extraOf = new Map(extra.map((e) => [e.id as string, e]));
+  const byId = new Map(open.map((r) => [r.invoiceId, r]));
+  const targets = open.map((r) =>
+    invoiceAllocationTarget({
+      id: r.invoiceId,
+      invoiceNumber: r.invoiceNumber,
+      issueDate: r.issueDate,
+      createdAt: extraOf.get(r.invoiceId)?.createdAt ?? r.issueDate,
+      balanceDue: r.balance,
+    }),
+  );
   const pins = (req.pinned ?? []).map((p) => ({ id: p.invoiceId, amount: p.amount }));
   const plan = planAllocation({
     total: req.totalAmount,
@@ -81,16 +113,16 @@ export async function planPayment(db: Db, req: PaymentPlanRequest): Promise<Paym
   const pinIds = new Set(pins.map((p) => p.id));
   const listed = sortForAllocation(targets).slice(0, MAX_ALLOCATION_ROWS);
   const rows = listed.map(({ id }) => {
-    const { inv, balance } = byId.get(id)!;
+    const r = byId.get(id)!;
     const amount = placed.get(id) ?? 0;
     return {
       invoiceId: id,
-      invoiceNumber: inv.invoiceNumber,
-      issueDate: day(inv.issueDate)!,
-      dueDate: day(inv.dueDate),
-      balanceBefore: balance,
+      invoiceNumber: r.invoiceNumber,
+      issueDate: day(r.issueDate)!,
+      dueDate: day(r.dueDate),
+      balanceBefore: r.balance,
       amount,
-      balanceAfter: roundMoney(Math.max(0, balance - amount)),
+      balanceAfter: roundMoney(Math.max(0, r.balance - amount)),
       handSet: pinIds.has(id),
     };
   });
@@ -102,7 +134,7 @@ export async function planPayment(db: Db, req: PaymentPlanRequest): Promise<Paym
     truncated: plan.truncated,
     placeable: roundMoney(rows.reduce((s, r) => s + r.balanceBefore, 0)),
     unconfirmed: listed.flatMap(({ id }) =>
-      (byId.get(id)!.inv.payments ?? [])
+      (extraOf.get(id)?.payments ?? [])
         .filter((p: any) => isBlockingPayment(p) && p.status !== CONFIRMED_STATUS)
         .map((p: any) => ({
           invoiceId: id,
@@ -154,9 +186,9 @@ export async function checkHandSplit(
     allocations: ReadonlyArray<{ invoiceId: string; amount: number; handSet?: boolean }>;
     scopeInvoiceIds?: readonly string[];
   },
-  ctx: { mayHand: boolean; mode: HandSplitMode; label: string },
+  ctx: { at: PlanScope; mayHand: boolean; mode: HandSplitMode; label: string },
 ): Promise<void> {
-  const fresh = await planPayment(db, { ...req, pinned: [], fillRest: true });
+  const fresh = await planPayment(db, ctx.at, { ...req, pinned: [], fillRest: true });
   if (fresh.ok) {
     const cap = new Map(fresh.rows.map((r) => [r.invoiceId, r.balanceBefore]));
     const want = centsMap(fresh.rows);
@@ -186,11 +218,12 @@ export async function checkHandSplit(
 /** The fresh plan a staff 409 carries: the same hand-set pins and scope, read inside the refused transaction. */
 export async function withFreshPlan(
   db: Db,
+  at: PlanScope,
   e: ConflictException,
   req: Parameters<typeof checkHandSplit>[1],
 ): Promise<ConflictException> {
   const pinned = req.allocations.filter((a) => a.handSet);
-  const plan = await planPayment(db, { ...req, pinned, fillRest: true });
+  const plan = await planPayment(db, at, { ...req, pinned, fillRest: true });
   return new ConflictException({ ...(e.getResponse() as object), plan });
 }
 
@@ -201,6 +234,6 @@ export class PaymentAllocationService {
   /** POST /invoices/payments/preview: no lock, no write, no key. An unknown customer is the usual 404. */
   async preview(req: PaymentPlanRequest): Promise<PaymentPreview> {
     await assertRefsInTenant(this.prisma, { customerIds: [req.customerId] });
-    return planPayment(this.prisma.forTenant(), req);
+    return planPayment(this.prisma.forTenant(), planScopeOf(this.prisma), req);
   }
 }

@@ -29,7 +29,11 @@ import { InvoicesService } from "./invoices.service";
 import { createMockPrisma } from "../testing/prisma-mock";
 import { buildSplitInvoicesService } from "./testing/split-invoice-service";
 import { paymentRequestHash } from "./payment-idempotency";
-import { PaymentAllocationService } from "./payment-allocation.service";
+import { PaymentAllocationService, planScopeOf } from "./payment-allocation.service";
+
+/** The receivables reader's statement (`receivablesSql`): the only raw read over "Invoice" in these paths. */
+const isReceivablesSql = (sql: any) =>
+  Array.isArray(sql?.strings) && sql.strings.join("?").includes('FROM "Invoice" "i"');
 
 const OPERATOR = { sub: "op-1", tenantId: "test-tenant", role: "OPERATOR" } as any;
 
@@ -66,13 +70,40 @@ describe("W-1503 A3: payment preview and hand-split check", () => {
       "inv-new": inv("inv-new", "INV-2", "2026-11-01T12:00:00Z", 50),
     };
     p.invoice.findFirst.mockImplementation(async ({ where }: any) => invoices[where.id] ?? null);
+    // one client for the request, its forTenant() view and the transaction, so every read below sees these mocks
+    p.forTenant.mockReturnValue(p);
+    p.tenantTransaction.mockImplementation((fn: any) => fn(p));
+    p.$transaction.mockImplementation((fn: any) => fn(p));
+    // readReceivables' one statement: this tenant's and customer's issued invoices (and drafts), as SQL text rows
+    p.$queryRaw.mockImplementation(async (sql: any) => {
+      if (!isReceivablesSql(sql)) return [];
+      const values = sql.values.flat();
+      if (!values.includes("test-tenant") || !values.includes("cust-1")) return [];
+      return Object.values(invoices)
+        .filter((i: any) => ["SENT", "VIEWED", "PARTIAL", "OVERDUE", "DRAFT"].includes(i.status))
+        .map((i: any) => ({
+          id: i.id,
+          invoiceNumber: i.invoiceNumber,
+          customerId: "cust-1",
+          status: i.status,
+          orderStatus: null,
+          total: String(i.total),
+          confirmedPaid: String(
+            i.payments
+              .filter((x: any) => x.status === "PAID")
+              .reduce((a: number, x: any) => a + x.amount, 0),
+          ),
+          dueDate: i.dueDate,
+          issueDate: i.issueDate,
+          sentAt: null,
+          depositPercent: null,
+          depositDueDate: null,
+          expectedPaymentMethod: null,
+        }));
+    });
+    // the by-id reads: the lock helper's and the planner's createdAt + payments read
     p.invoice.findMany.mockImplementation(async ({ where }: any) =>
-      Object.values(invoices).filter(
-        (i: any) =>
-          where.customerId === "cust-1" &&
-          where.status.in.includes(i.status) &&
-          (!where.id?.in || where.id.in.includes(i.id)),
-      ),
+      Object.values(invoices).filter((i: any) => where.id?.in?.includes(i.id)),
     );
     p.invoicePayment.create.mockImplementation(async ({ data }: any) => ({ id: "pay-1", ...data }));
     denied.mockReset().mockResolvedValue(["FINANCE"]); // no grant unless a test says so
@@ -82,6 +113,12 @@ describe("W-1503 A3: payment preview and hand-split check", () => {
     new PaymentAllocationService(prisma as any).preview({ customerId: "cust-1", ...body } as any);
 
   describe("the preview", () => {
+    it("a request with no business plans nothing: no scope, no read", () => {
+      (prisma as any).getTenantId.mockReturnValue(null);
+      expect(() => planScopeOf(prisma as any)).toThrow(ForbiddenException);
+      expect((prisma as any).$queryRaw).not.toHaveBeenCalled();
+    });
+
     it("fills oldest first and answers every open invoice's balance before and after", async () => {
       const res: any = await preview({ totalAmount: 120 });
       expect(res).toMatchObject({
@@ -350,9 +387,9 @@ describe("W-1503 A3: payment preview and hand-split check", () => {
         } as any,
         { source: "STAFF_ALLOCATION", allocationCheck: "WITHIN_BALANCE" },
       );
-      // the lock helper reads by id; the open-set read is the one by customer
-      const openSetReads = (prisma as any).invoice.findMany.mock.calls.filter(
-        ([a]: any) => a?.where?.customerId,
+      // the open set is read only through readReceivables; no check, no read
+      const openSetReads = (prisma as any).$queryRaw.mock.calls.filter(([a]: any) =>
+        isReceivablesSql(a),
       );
       expect(openSetReads).toHaveLength(0);
       expect(denied).not.toHaveBeenCalled();
