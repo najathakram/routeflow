@@ -765,6 +765,7 @@ describe("ProductsService", () => {
           costVia: "STAFF", // W-1504 R9: a staff door's cost cell is audited via STAFF
           suppressEmit: true,
           actorId: null,
+          impersonatedBy: null,
           actorName: null,
         },
       );

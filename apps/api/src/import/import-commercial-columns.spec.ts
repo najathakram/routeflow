@@ -791,6 +791,25 @@ describe("ImportService — commercial columns (B858/B859)", () => {
       ]);
     });
 
+    it("W-1504 R9 (#4702 R-560): a support-run import names the support user on the cost row and the summary row", async () => {
+      prisma.product.findFirst.mockImplementation(async (args: any) =>
+        args?.where?.sku === "SKU-A"
+          ? { id: "p-SKU-A", name: "SKU-A", sku: "SKU-A", pricePerUnit: 10, standardCost: 2.5 }
+          : null,
+      );
+      const csv = "Item Name,SKU,Cost\nSKU-A,SKU-A,2.75\n";
+
+      await service.importProducts(Buffer.from(csv), "user-1", { impersonatedBy: "sa-1" } as never);
+
+      expect(productsService.update.mock.calls[0]?.[2]).toEqual(
+        expect.objectContaining({ costVia: "IMPORT", actorId: "user-1", impersonatedBy: "sa-1" }),
+      );
+      const familyImport = (service as any).familyImport;
+      expect(familyImport.recordApplied).toHaveBeenCalledWith(
+        expect.objectContaining({ actorId: "user-1", impersonatedBy: "sa-1" }),
+      );
+    });
+
     it("a new product pack is written; an existing null pack is filled; an equal pack is no diff", async () => {
       prisma.product.findFirst.mockImplementation(async (args: any) =>
         args?.where?.sku === "NULL-PACK"
@@ -816,6 +835,7 @@ describe("ImportService — commercial columns (B858/B859)", () => {
           reparentVia: "import",
           suppressEmit: true,
           actorId: "user-1",
+          impersonatedBy: null,
           costVia: "IMPORT",
         },
       ]);

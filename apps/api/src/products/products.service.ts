@@ -2076,6 +2076,7 @@ export class ProductsService {
         costVia: opts.via === "import" ? "IMPORT" : "STAFF",
         suppressEmit: opts.suppressEmit,
         actorId: opts.actorId ?? null,
+        impersonatedBy: opts.impersonatedBy ?? null,
         actorName: opts.actorName ?? null,
       },
     );
