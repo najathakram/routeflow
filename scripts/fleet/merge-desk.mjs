@@ -2,6 +2,7 @@
 // The only path to master. Dry-run unless --apply. One line per gate per open PR; merges only when ALL hold.
 // usage: merge-desk.mjs [--apply] [--pr N]
 // Every path gate runs on BOTH the new and the previous path of a renamed file.
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,6 +18,10 @@ import {
   writeAtomic,
 } from "./lib.mjs";
 import { registrySource } from "../lib/registry-root.mjs";
+import { independentPasses, listVerdicts, readsAt, testedBase } from "./verdicts.mjs";
+
+/** Never merged by the desk, whatever config.json says (owner: never merge these). */
+export const HARD_NEVER_MERGE = Object.freeze([4467, 4307, 4408]);
 
 const startsAny = (f, prefixes = []) => prefixes.some((p) => f.startsWith(p));
 export const startsAnyCI = (f, prefixes = []) =>
@@ -167,11 +172,18 @@ export async function evaluate(n, { gh, config, tierOf, now = () => Date.now() }
     // unknown: refused below for code PRs
   }
   const maxBehind = config.maxBehindBy ?? 20;
+  // ci.yml runs on any path outside ciIgnore; such a PR is judged by the base its CI TESTED (as gated-merge.sh
+  // does), not by how far its branch lags. A PR ci.yml skips falls back to the branch lag.
+  const ciRuns = paths.some((f) => !matchesAny(f, config.ciIgnore));
 
   add("open", pr.state === "OPEN", pr.state);
   add("base-is-master", pr.baseRefName === "master", pr.baseRefName);
   add("not-draft", !pr.isDraft, "draft");
-  add("not-never-merge", !config.neverMerge.includes(n), "on the never-merge list");
+  add(
+    "not-never-merge",
+    !HARD_NEVER_MERGE.includes(n) && !(config.neverMerge ?? []).includes(n),
+    "on the never-merge list",
+  );
   const nmp = paths.filter((f) => startsAnyCI(f, config.neverMergePaths));
   add("no-never-merge-paths", nmp.length === 0, `never-merge path: ${nmp[0] ?? ""}`);
   add(
@@ -195,11 +207,12 @@ export async function evaluate(n, { gh, config, tierOf, now = () => Date.now() }
       ? "UNKNOWN: GitHub is still computing; retry next run"
       : pr.mergeable,
   );
-  add(
-    "not-too-far-behind",
-    docsOnly || (behind !== null && behind <= maxBehind),
-    `behind master by ${behind ?? "unknown"} (max ${maxBehind}); update the branch`,
-  );
+  if (!ciRuns)
+    add(
+      "not-too-far-behind",
+      docsOnly || (behind !== null && behind <= maxBehind),
+      `behind master by ${behind ?? "unknown"} (max ${maxBehind}); update the branch`,
+    );
   const later = [
     "head-old-enough",
     "checks-complete",
@@ -210,6 +223,7 @@ export async function evaluate(n, { gh, config, tierOf, now = () => Date.now() }
     "marks-on-this-sha",
   ];
   if (!docsOnly) later.push("bookkeeping-trailer");
+  if (ciRuns && !docsOnly) later.push("tested-base-fresh");
   if (gates.some((g) => !g.ok)) {
     for (const name of later) add(name, false, "skipped: an earlier gate refused");
     return { sha, gates, ok: false, behind };
@@ -243,7 +257,6 @@ export async function evaluate(n, { gh, config, tierOf, now = () => Date.now() }
   const runs = cr.check_runs ?? [];
   const st = ghJson(gh, ["api", `repos/${config.repo}/commits/${sha}/status?per_page=100`]);
   const statuses = st.statuses ?? [];
-  const ciRuns = paths.some((f) => !matchesAny(f, config.ciIgnore));
   const required = [...(config.requiredAlways ?? []), ...(ciRuns ? config.requiredChecks : [])];
   const workflows = suiteWorkflows(gh, config.repo, sha);
   const c = checkGates({ runs, statuses, required, config, workflows });
@@ -256,14 +269,13 @@ export async function evaluate(n, { gh, config, tierOf, now = () => Date.now() }
   add("required-checks-present", c.missing.length === 0, `missing: ${c.missing.join(", ")}`);
   add("some-check-passed", c.greenRuns > 0, "no completed successful check run on this sha");
 
-  const badReview = statuses.filter(
-    (s) => s.context.startsWith("review/") && s.state !== "success",
-  );
-  add(
-    "no-failed-review",
-    badReview.length === 0,
-    `${badReview.map((s) => `${s.context}=${s.state}`).join(", ")} on this sha`,
-  );
+  // Reads come from two places: review/pass-N statuses (mark.mjs) and canonical VERDICT comments (verdicts.mjs).
+  const reads = readsAt(listVerdicts(gh, config.repo, n), sha);
+  const badReview = statuses
+    .filter((s) => s.context.startsWith("review/") && s.state !== "success")
+    .map((s) => `${s.context}=${s.state}`)
+    .concat(reads.fails.map((v) => `${v.reviewer} (${v.seat}) FAIL`));
+  add("no-failed-review", badReview.length === 0, `${badReview.join(", ")} on this sha`);
 
   let t;
   try {
@@ -296,7 +308,15 @@ export async function evaluate(n, { gh, config, tierOf, now = () => Date.now() }
     markOk = false;
     markDetail = "a mark came from the builder session";
   }
-  add("marks-on-this-sha", markOk, markDetail);
+  // Comment verdicts: distinct reviewer AND seat per counted read. The builder seat is not machine-known here.
+  const counted = independentPasses(reads.passes);
+  const commentOk = counted.length >= need;
+  add(
+    "marks-on-this-sha",
+    markOk || commentOk,
+    `${markDetail}; VERDICT comments: ${counted.length} independent PASS on ${sha.slice(0, 10)}` +
+      (counted.length ? ` (${counted.map((v) => `${v.reviewer}/${v.seat}`).join(", ")})` : ""),
+  );
 
   if (!docsOnly) {
     add(
@@ -305,7 +325,28 @@ export async function evaluate(n, { gh, config, tierOf, now = () => Date.now() }
       "head commit lacks the trailer",
     );
   }
-  return { sha, gates, ok: gates.every((g) => g.ok), behind };
+
+  // Last and dearest (one job log): the base the PR's CI tested must be master or at most maxBehind behind it.
+  let testedLag = null;
+  if (ciRuns && !docsOnly) {
+    if (gates.some((g) => !g.ok))
+      add("tested-base-fresh", false, "skipped: an earlier gate refused");
+    else {
+      const tb = testedBase(gh, config.repo, sha);
+      if (tb.error) add("tested-base-fresh", false, `tested base unknown: ${tb.error}`);
+      else {
+        const cmp = ghJson(gh, ["api", `repos/${config.repo}/compare/${tb.base}...master`]);
+        testedLag =
+          cmp.status === "identical" ? 0 : cmp.status === "ahead" ? (cmp.ahead_by ?? null) : null;
+        add(
+          "tested-base-fresh",
+          testedLag !== null && testedLag <= maxBehind,
+          `CI run ${tb.runId} tested on ${tb.base.slice(0, 10)}, ${testedLag ?? cmp.status} behind master (max ${maxBehind}); needs a fresh Verify (close+reopen)`,
+        );
+      }
+    }
+  }
+  return { sha, gates, ok: gates.every((g) => g.ok), behind, testedLag };
 }
 
 /** Keep the last `keep` lines of a log file. */
@@ -318,6 +359,32 @@ export function trimLog(file, keep = LOG_KEEP) {
   }
 }
 
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+/** Ops board note (`rf event note --text`), run from this checkout (the scheduler's master tree). */
+export function defaultOpsNote(text) {
+  execFileSync(
+    process.execPath,
+    [
+      path.join(REPO_ROOT, "tools", "ops-monitor", "bin", "rf.mjs"),
+      "event",
+      "note",
+      "--text",
+      text,
+    ],
+    { cwd: REPO_ROOT, stdio: ["ignore", "pipe", "pipe"], timeout: 30_000, windowsHide: true },
+  );
+}
+
+const readState = (file) => {
+  try {
+    const s = JSON.parse(fs.readFileSync(file, "utf8"));
+    return { notes: s.notes ?? {}, holds: s.holds ?? {} };
+  } catch {
+    return { notes: {}, holds: {} };
+  }
+};
+
 export async function run(argv, deps = {}) {
   const {
     gh = ghRun,
@@ -326,8 +393,34 @@ export async function run(argv, deps = {}) {
     tierOf = defaultTierOf,
     log = console,
     now = () => new Date(),
+    opsNote = defaultOpsNote,
   } = deps;
   const apply = argv.includes("--apply");
+  const maxMerges = config.maxMergesPerRun ?? 1;
+  const budgetMs = (config.deskBudgetSec ?? 200) * 1000;
+  const started = now().getTime();
+  const stateFile = path.join(dir, "desk-state.json");
+  const state = readState(stateFile);
+  // Ops: every merge, every alert, and a skip whenever its reason (sha + refusing gates) changes. Apply only.
+  const ops = (text) => {
+    if (!apply) return;
+    try {
+      opsNote(text.slice(0, 900));
+    } catch (e) {
+      log.log(
+        `desk: ops note failed: ${String(e.stderr || e.message)
+          .trim()
+          .slice(0, 200)}`,
+      );
+    }
+  };
+  const alert = (n, sha, text) => {
+    summary.alerts.push(`#${n}: ${text}`);
+    ops(
+      `DESK ALERT #${n}${sha ? ` at ${sha.slice(0, 10)}` : ""}: ${text}. Skipped; the desk holds this PR at this sha until the lead clears holds["${n}"] in ~/.routeflow/fleet/desk-state.json.`,
+    );
+    if (sha) state.holds[n] = sha;
+  };
   const only = argv.includes("--pr") ? Number(argv[argv.indexOf("--pr") + 1]) : null;
   const logFile = path.join(dir, apply ? "desk.log" : "desk-dry.log");
   const lock = apply
@@ -338,7 +431,14 @@ export async function run(argv, deps = {}) {
     return 0;
   }
   const record = (rec) => appendLog(logFile, { apply, ...rec }, now);
-  const summary = { mode: apply ? "apply" : "dry", open: 0, merged: 0, refused: 0, error: null };
+  const summary = {
+    mode: apply ? "apply" : "dry",
+    open: 0,
+    merged: 0,
+    refused: 0,
+    alerts: [],
+    error: null,
+  };
   try {
     const open = ghJson(gh, [
       "pr",
@@ -355,13 +455,32 @@ export async function run(argv, deps = {}) {
       "number",
     ])
       .map((p) => p.number)
-      .filter((n) => only === null || n === only);
+      .filter((n) => only === null || n === only)
+      .sort((a, b) => a - b); // oldest first
     summary.open = open.length;
     for (const n of open) {
+      if (summary.merged >= maxMerges) {
+        log.log(
+          `desk: ${maxMerges} merge(s) this run; the rest wait for the next run (fresh state)`,
+        );
+        break;
+      }
+      if (now().getTime() - started > budgetMs) {
+        log.log(`desk: time budget ${budgetMs / 1000}s used; the rest wait for the next run`);
+        break;
+      }
       lock.refresh();
       try {
         const ev = await evaluate(n, { gh, config, tierOf, now: () => now().getTime() });
         const b = `behind=${ev.behind ?? "?"}`;
+        if (state.holds[n] && state.holds[n] !== ev.sha) delete state.holds[n]; // new head: hold lapses
+        if (state.holds[n])
+          ev.gates.push({
+            name: "not-held",
+            ok: false,
+            detail: `held after a desk alert at ${ev.sha.slice(0, 10)}; the lead clears holds["${n}"] in desk-state.json`,
+          });
+        ev.ok = ev.gates.every((g) => g.ok);
         for (const g of ev.gates)
           log.log(
             `#${n} ${b} ${g.ok ? "ok     " : "REFUSED"} ${g.name}${g.ok ? "" : ": " + g.detail}`,
@@ -377,6 +496,13 @@ export async function run(argv, deps = {}) {
             decision: "refused",
             why: why.map((g) => `${g.name}: ${g.detail}`),
           });
+          const key = `${ev.sha}|${why.map((g) => g.name).join(",")}`;
+          if (apply && state.notes[n] !== key) {
+            state.notes[n] = key;
+            ops(
+              `desk SKIP #${n} at ${ev.sha.slice(0, 10)}: ${why.map((g) => `${g.name}: ${g.detail}`).join("; ")}`,
+            );
+          }
           continue;
         }
         const head = ghJson(gh, [
@@ -401,19 +527,57 @@ export async function run(argv, deps = {}) {
           record({ pr: n, sha: ev.sha, decision: "would-merge" });
           continue;
         }
-        gh([
+        try {
+          gh([
+            "pr",
+            "merge",
+            String(n),
+            "--repo",
+            config.repo,
+            "--squash",
+            "--match-head-commit",
+            ev.sha,
+          ]);
+        } catch (e) {
+          const why = String(e.stderr || e.message)
+            .trim()
+            .slice(0, 300);
+          log.log(`#${n} ${b} => MERGE FAILED: ${why}`);
+          summary.refused++;
+          record({ pr: n, sha: ev.sha, decision: "alert", why: [`merge failed: ${why}`] });
+          alert(n, ev.sha, `gh pr merge failed: ${why}`);
+          continue;
+        }
+        const after = ghJson(gh, [
           "pr",
-          "merge",
+          "view",
           String(n),
           "--repo",
           config.repo,
-          "--squash",
-          "--match-head-commit",
-          ev.sha,
+          "--json",
+          "state,mergeCommit",
         ]);
+        if (after.state !== "MERGED") {
+          log.log(`#${n} ${b} => MERGE NOT CONFIRMED: state ${after.state}`);
+          summary.refused++;
+          record({ pr: n, sha: ev.sha, decision: "alert", why: [`state ${after.state}`] });
+          alert(n, ev.sha, `merge ran but the PR is ${after.state}`);
+          continue;
+        }
         summary.merged++;
-        log.log(`#${n} ${b} => MERGED ${ev.sha.slice(0, 10)}`);
-        record({ pr: n, sha: ev.sha, decision: "merged" });
+        delete state.notes[n];
+        const mc = after.mergeCommit?.oid ?? "?";
+        log.log(`#${n} ${b} => MERGED ${ev.sha.slice(0, 10)} as ${String(mc).slice(0, 10)}`);
+        record({
+          pr: n,
+          sha: ev.sha,
+          decision: "merged",
+          mergeCommit: mc,
+          testedLag: ev.testedLag,
+        });
+        ops(
+          `desk MERGED #${n} (squash) head ${ev.sha.slice(0, 10)} -> master ${String(mc).slice(0, 10)}; tested base ${ev.testedLag ?? "n/a"} behind; every gate green`,
+        );
       } catch (e) {
         const why = String(e.stderr || e.message)
           .trim()
@@ -432,6 +596,13 @@ export async function run(argv, deps = {}) {
     log.log(`desk: error ${summary.error}`);
     return 1;
   } finally {
+    if (apply) {
+      try {
+        writeAtomic(stateFile, state);
+      } catch (e) {
+        log.log(`desk: state not saved: ${e.message}`);
+      }
+    }
     lock.release();
     trimLog(logFile);
     writeAtomic(path.join(dir, "merge-desk.json"), { at: now().toISOString(), ...summary });

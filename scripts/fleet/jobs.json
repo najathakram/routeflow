@@ -11,9 +11,9 @@
       "redOnFail": true
     },
     {
-      "id": "desk-dry-run",
-      "command": ["node", "scripts/fleet/merge-desk.mjs"],
-      "everyMinutes": 10,
+      "id": "desk-apply",
+      "command": ["node", "scripts/fleet/merge-desk.mjs", "--apply"],
+      "everyMinutes": 5,
       "timeoutSec": 240,
       "machine": "win32"
     },

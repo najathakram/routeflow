@@ -8,7 +8,7 @@
   "skipOkChecks": ["E2E gate (freshness)", "E2E (Playwright)"],
   "neverMerge": [4467, 4408, 4307],
   "neverMergePaths": [],
-  "productPaused": true,
+  "productPaused": false,
   "productPrefixes": ["apps/", "packages/"],
   "productExempt": [
     "apps/control/test/ci-workflow.spec.ts",
@@ -20,6 +20,8 @@
   "untrustedPrefixes": ["apps/mobile/", "apps/web/"],
   "minHeadAgeMinutes": 10,
   "maxBehindBy": 20,
+  "maxMergesPerRun": 1,
+  "deskBudgetSec": 200,
   "machine": { "default": "pc", "hosts": {} },
   "notes": [
     "Every path gate runs on the new AND the previous path of a renamed file.",
@@ -30,6 +32,10 @@
     "trustedClassifier: true lets a tier-2 code PR merge on one mark, except paths under untrustedPrefixes (from replay-tier.mjs).",
     "productExempt: exact paths (no globs) ignored by the product pause, old and new path both.",
     "dbPrefixes, neverMergePaths and productPrefixes compare case-insensitively (productExempt stays exact).",
+    "Reads: review/pass-N statuses (mark.mjs) OR canonical VERDICT comments by repo members (verdicts.mjs): first line `VERDICT R-<n> · <seat> · #<pr> at <40-char sha> · PASS|FAIL`. Two reads need distinct R ids AND seats. Any FAIL on the head sha refuses.",
+    "maxBehindBy: a PR ci.yml runs on is judged by the base its latest ci.yml pull_request run TESTED (Merge <head> into <base> in the Parity job log), as gated-merge.sh did; other PRs by the branch lag.",
+    "maxMergesPerRun: merges per desk run; the next run re-reads every PR against the new master. deskBudgetSec: stop starting new PRs after this.",
+    "productPaused false since the owner resumed product (11-30). neverMerge is backed by HARD_NEVER_MERGE in merge-desk.mjs.",
     "maxBehindBy is a STOP-GAP for base drift (no strict branch protection): a code PR further behind master is refused until updated.",
     "minHeadAgeMinutes: refuse while the head commit is younger, so late-starting workflows register.",
     "machine: name for disk-<machine>.json (pc | laptop | mac); hosts maps a hostname to a name, default otherwise."
