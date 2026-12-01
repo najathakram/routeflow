@@ -5,6 +5,7 @@ import {
   NO_ORDER_FACTS,
   type DeliveredLineFacts,
 } from "./delivered-line-edit-mode";
+import { assertQtyNotBelowDelivered } from "./delivered-line-lock";
 
 /**
  * SA-1506 PR-1a (Amendment 1, C1): one test per decision, so a later ruling flips ONE reason by changing the decider
@@ -200,6 +201,81 @@ describe("deliveredLineEditMode", () => {
     ];
     for (const [v, reason] of variants)
       expect(deliveredLineEditMode(line, facts(v))).toMatchObject({ mode: "LOCKED", reason });
+  });
+
+  describe("IF-1S PR 1: invoice-led sales (switch on)", () => {
+    const led = (over: Partial<DeliveredLineFacts> = {}) =>
+      facts({ invoiceLed: true, mayCorrectIssued: true, orderStatus: "DELIVERED", ...over });
+    const corrector = (over: Partial<DeliveredLineFacts> = {}) =>
+      led({ role: "OPERATOR", ...over });
+
+    it("invoice-led: DELIVERED order, admin, plain shipped line is CORRECT", () => {
+      expect(deliveredLineEditMode(line, led())).toEqual({ mode: "CORRECT", basis: "OFFICE" });
+      expect(deliveredLineEditMode(line, led({ officeLineIds: new Set() }))).toEqual({
+        mode: "CORRECT",
+        basis: "NONE",
+      });
+    });
+
+    it("invoice-led: DELIVERED order, non-admin who may correct the invoice, shipped line is BILL_ONLY", () => {
+      expect(deliveredLineEditMode(line, corrector())).toEqual({ mode: "BILL_ONLY" });
+    });
+
+    it("invoice-led: a caller who may not correct issued invoices stays LOCKED ROLE", () => {
+      for (const role of ["OPERATOR", "DRIVER", "BUYER", "SUPER_ADMIN"])
+        expect(
+          deliveredLineEditMode(line, led({ role, mayCorrectIssued: false })),
+        ).toMatchObject({ mode: "LOCKED", reason: "ROLE" });
+    });
+
+    it("invoice-led: route-run line stays LOCKED ROUTE; unit line stays LOCKED UNIT; live return, written-off, shipment-billed and on-run stay locked", () => {
+      const cases: Array<[Partial<DeliveredLineFacts>, string]> = [
+        [{ routeLineIds: new Set(["L1"]) }, "ROUTE"],
+        [{ routeRunLinked: true }, "ROUTE"],
+        [{ stopCompleted: true }, "ROUTE"],
+        [{ orderRouteRows: true }, "ROUTE"],
+        [{ liveReturn: true }, "RETURN"],
+        [{ writtenOffInvoiceNumber: "INV-7" }, "WRITTEN_OFF"],
+        [{ shipmentBilled: true }, "SHIPMENT_BILLED"],
+        [{ onRun: true }, "ON_RUN"],
+        [{ partlyInvoiced: true }, "SPLIT_BILL"],
+      ];
+      for (const [over, reason] of cases) {
+        expect(deliveredLineEditMode(line, led(over))).toMatchObject({ mode: "LOCKED", reason });
+        // the invoice corrector is never handed a line an admin could not correct
+        expect(deliveredLineEditMode(line, corrector(over))).toMatchObject({ mode: "LOCKED" });
+      }
+      for (const f of [led(), corrector()])
+        expect(deliveredLineEditMode({ ...line, unitLabel: "case" }, f)).toMatchObject({
+          mode: "LOCKED",
+          reason: "UNIT",
+        });
+    });
+
+    it("invoice-led: the statuses outside CONFIRMED / PARTIALLY_DELIVERED / DELIVERED stay LOCKED STATUS", () => {
+      for (const orderStatus of ["DRAFT", "PENDING", "OUT_FOR_DELIVERY", "REFUSED", "CANCELLED"])
+        expect(deliveredLineEditMode(line, led({ orderStatus }))).toEqual({
+          mode: "LOCKED",
+          reason: "STATUS",
+          status: orderStatus,
+        });
+    });
+
+    it("a BILL_ONLY decision never lets a cut below delivered through: PR 2's engine opens it, not this PR", () => {
+      expect(() => assertQtyNotBelowDelivered(10, 10, 8, { mode: "BILL_ONLY" })).toThrow();
+      expect(() => assertQtyNotBelowDelivered(10, 10, 8, { mode: "CORRECT", basis: "NONE" })).not.toThrow();
+    });
+
+    it("lineEditFields: BILL_ONLY goes on the wire as itself, with no locked reason and basis NONE", () => {
+      expect(lineEditFields({ mode: "BILL_ONLY" })).toEqual({
+        lineEditMode: "BILL_ONLY",
+        lockedReason: null,
+        correctionBasis: "NONE",
+        correctMinQty: 0,
+        priceLocked: false,
+        needsReason: false,
+      });
+    });
   });
 
   it("lineEditFields: the wire fields of each decision (PR-1a: min 0, price not locked, no reason asked)", () => {

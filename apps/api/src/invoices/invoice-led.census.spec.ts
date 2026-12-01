@@ -1,0 +1,113 @@
+import * as fs from "fs";
+import * as path from "path";
+import * as carrierGuard from "../orders/order-carrier-guard";
+import { loadDeliveredLineFacts } from "../orders/delivered-line-facts";
+import { INVOICE_EDIT_MOVES_STOCK_KEY, isInvoiceLed } from "./invoice-led";
+
+/**
+ * IF-1S PR 1 (decision 2026-12-01, "Switch"): the invoice-led switch is read in ONE file, by a closed caller list, and by
+ * no stock writer. The branch decides what a line edit may do; it never reaches `applyStockMovements`. A new caller is
+ * added to CALLERS in the same diff that adds it, and a reader checks why.
+ */
+const SRC = path.resolve(__dirname, "..");
+const KEY_FILES = ["invoices/invoice-led.ts", "billing/feature-registry.ts"];
+const CALLERS = ["orders/delivered-line-facts.ts"];
+const NO_STOCK_WRITER = (rel: string) =>
+  rel.startsWith("inventory/") || rel.startsWith("returns/") || rel === "orders/order-stock.ts";
+
+function sources(dir: string, out: string[] = []): string[] {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) sources(p, out);
+    else if (/\.ts$/.test(e.name) && !/\.(spec|test)\.ts$/.test(e.name)) out.push(p);
+  }
+  return out;
+}
+const rel = (p: string) => path.relative(SRC, p).split(path.sep).join("/");
+const files = sources(SRC).map((p) => ({ rel: rel(p), text: fs.readFileSync(p, "utf8") }));
+const importsInvoiceLed = (text: string) =>
+  /from\s+["'](?:\.\.?\/)+(?:invoices\/)?invoice-led["']/.test(text) ||
+  /require\(\s*["'](?:\.\.?\/)+(?:invoices\/)?invoice-led["']\s*\)/.test(text);
+
+describe("IF-1S invoice-led switch census", () => {
+  it("the setting key is read in one file, by a closed caller list, and by no stock writer", () => {
+    expect(files.length).toBeGreaterThan(500); // the walk saw the tree
+    const keyFiles = files.filter((f) => f.text.includes(INVOICE_EDIT_MOVES_STOCK_KEY)).map((f) => f.rel);
+    expect(keyFiles).toContain("invoices/invoice-led.ts");
+    expect(keyFiles.filter((f) => !KEY_FILES.includes(f))).toEqual([]);
+
+    const callers = files.filter((f) => f.rel !== "invoices/invoice-led.ts" && importsInvoiceLed(f.text));
+    expect(callers.map((f) => f.rel).sort()).toEqual([...CALLERS].sort());
+    expect(callers.filter((f) => NO_STOCK_WRITER(f.rel)).map((f) => f.rel)).toEqual([]);
+  });
+
+  it("the census recognises an import of the helper (a renamed path cannot slip past it)", () => {
+    expect(importsInvoiceLed(`import { isInvoiceLed } from "../invoices/invoice-led";`)).toBe(true);
+    expect(importsInvoiceLed(`import { isInvoiceLed } from "./invoice-led";`)).toBe(true);
+    expect(importsInvoiceLed(`const m = require("../invoices/invoice-led");`)).toBe(true);
+    expect(importsInvoiceLed(`import { x } from "./invoice-led-other";`)).toBe(false);
+  });
+});
+
+describe("isInvoiceLed", () => {
+  const cfg = (mode: string | Error) => ({
+    getEffectiveMode: jest.fn(async () => {
+      if (mode instanceof Error) throw mode;
+      return mode;
+    }),
+  });
+
+  it("is on only for the literal mode 'on', read under the one key", async () => {
+    const on = cfg("on");
+    expect(await isInvoiceLed(on, "t1")).toBe(true);
+    expect(on.getEffectiveMode).toHaveBeenCalledWith("t1", "invoices.editMovesStock");
+  });
+
+  it("is off by default: unset (no registry row), off, any other value, a read error, no tenant, no service", async () => {
+    for (const mode of ["unset", "off", "On", " on", "true", new Error("db down")])
+      expect(await isInvoiceLed(cfg(mode), "t1")).toBe(false);
+    expect(await isInvoiceLed(cfg("on"), null)).toBe(false);
+    expect(await isInvoiceLed(cfg("on"), undefined)).toBe(false);
+    expect(await isInvoiceLed(undefined, "t1")).toBe(false);
+  });
+});
+
+describe("loadDeliveredLineFacts: the two IF-1S facts", () => {
+  const db = {
+    deliveryMutation: { findMany: jest.fn(async () => []) },
+    return: { count: jest.fn(async () => 0) },
+    invoice: { findFirst: jest.fn(async () => null) },
+    order: { findUnique: jest.fn(async () => ({ routeRunId: null, routeRunStopId: null })) },
+  };
+  const load = (mode: string, user: { role?: string } | undefined, tenantId: string | null) =>
+    loadDeliveredLineFacts({
+      deps: { featureConfig: { getEffectiveMode: jest.fn(async () => mode) } } as never,
+      db,
+      order: { id: "o1", status: "DELIVERED", tenantId: "t1" } as never,
+      held: [],
+      status: "DELIVERED",
+      user,
+      tenantId,
+    });
+
+  beforeEach(() => {
+    jest
+      .spyOn(carrierGuard, "carrierEditGuard")
+      .mockResolvedValue({ withCarrier: false } as never);
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  it("invoiceLed is the tenant switch read through isInvoiceLed, for the REQUEST's tenant", async () => {
+    expect((await load("on", { role: "TENANT_ADMIN" }, "t1")).invoiceLed).toBe(true);
+    expect((await load("unset", { role: "TENANT_ADMIN" }, "t1")).invoiceLed).toBe(false);
+    expect((await load("on", { role: "TENANT_ADMIN" }, null)).invoiceLed).toBe(false);
+  });
+
+  it("mayCorrectIssued is the invoice edit policy's predicate (isAdminInTenant): a tenant admin with a tenant", async () => {
+    expect((await load("on", { role: "TENANT_ADMIN" }, "t1")).mayCorrectIssued).toBe(true);
+    for (const role of ["OPERATOR", "DRIVER", "SUPER_ADMIN"])
+      expect((await load("on", { role }, "t1")).mayCorrectIssued).toBe(false);
+    expect((await load("on", { role: "TENANT_ADMIN" }, null)).mayCorrectIssued).toBe(false);
+    expect((await load("on", undefined, "t1")).mayCorrectIssued).toBe(false);
+  });
+});
