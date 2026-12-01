@@ -111,6 +111,27 @@ describe("useListKit sort", () => {
       scroll: false,
     });
   });
+
+  it("a new search goes back to page 1, because the server searches the whole list", () => {
+    jest.useFakeTimers();
+    try {
+      window.history.replaceState(null, "", "/credit-notes?page=3");
+      const { result, rerender } = renderHook(() => useHarness());
+      expect(result.current.page).toBe(3);
+      act(() => result.current.setSearch("acme"));
+      // The search reaches the URL once the typing settles. Two layers drop the page: the search
+      // hook's own write and the kit's reset. This pin goes red only with both gone.
+      act(() => {
+        jest.advanceTimersByTime(300);
+      });
+      rerender();
+      expect(query().get("search")).toBe("acme");
+      expect(query().get("page")).toBeNull();
+      expect(result.current.page).toBe(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });
 
 describe("useListKit sort writes", () => {
@@ -200,5 +221,22 @@ describe("useListKit header clicks on the default column (R-583 M1)", () => {
       "aria-sort",
       "descending",
     );
+  });
+
+  it("reverses an ascending default on a number column too, then turns it back", () => {
+    // The other shape of default: ascending, on a number column.
+    const asc = () => <KitTable defaultSort={{ key: "amount", dir: "asc" }} />;
+    const { rerender } = render(asc());
+    const header = () => screen.getByRole("columnheader", { name: /Amount/ });
+    expect(header()).toHaveAttribute("aria-sort", "ascending");
+    fireEvent.click(header());
+    rerender(asc());
+    expect(query().get("sort")).toBe("amount");
+    expect(query().get("dir")).toBe("desc");
+    expect(header()).toHaveAttribute("aria-sort", "descending");
+    fireEvent.click(header());
+    rerender(asc());
+    expect(query().get("sort")).toBeNull();
+    expect(header()).toHaveAttribute("aria-sort", "ascending");
   });
 });

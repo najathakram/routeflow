@@ -15,7 +15,7 @@ export interface ListPagerProps {
   totalPages: number;
   /** Plural noun for the count line, for example "credit notes". */
   noun: string;
-  /** Page sizes for the "Per page" choice; omitted, the choice is not shown. */
+  /** Page sizes for the "Rows per page" choice; omitted, the choice is not shown. */
   limits?: readonly number[];
   onLimitChange?: (limit: number) => void;
 }
@@ -57,7 +57,7 @@ export function ListPager({
         <p className="text-sm text-navy/70">{pagerSummary(page, limit, total, noun)}</p>
         {limits && onLimitChange && (
           <label className="flex items-center gap-1.5">
-            <span className="text-xs text-navy/70">Per page:</span>
+            <span className="text-xs text-navy/70">Rows per page</span>
             <select
               value={limit}
               onChange={(e) => {

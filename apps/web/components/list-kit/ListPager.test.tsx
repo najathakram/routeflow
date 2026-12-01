@@ -84,4 +84,21 @@ describe("ListPager (K13)", () => {
     expect(onLimitChange).toHaveBeenCalledWith(50);
     expect(setPage).toHaveBeenCalledWith(1);
   });
+
+  it('labels the page size "Rows per page", the select\'s name too (SA-C words)', () => {
+    render(
+      <ListPager
+        page={1}
+        setPage={jest.fn()}
+        limit={20}
+        total={45}
+        totalPages={3}
+        noun="notes"
+        limits={[10, 20, 50, 100]}
+        onLimitChange={jest.fn()}
+      />,
+    );
+    expect(screen.getByRole("combobox", { name: "Rows per page" })).toHaveValue("20");
+    expect(screen.queryByText(/Per page:/)).toBeNull();
+  });
 });
