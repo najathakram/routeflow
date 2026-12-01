@@ -3,22 +3,35 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { importSpecifier } from "./read-trace.mjs";
 import {
   TREE_TAG,
   chainAsText,
   classifyChange,
   effectiveVerify,
   formatTable,
+  keepGoingFor,
   importClosure,
   parseChain,
+  readClosure,
   readEffectiveVerify,
+  readTargets,
   runChain,
   selectSteps,
   stepScript,
+  uncoveredReads,
   widenPaths,
 } from "./verify-chain.mjs";
 import {
@@ -62,6 +75,7 @@ test("required steps are pinned by name, not by a count (item 3)", () => {
     "check-git-hooks",
     "campaign-ledger-early",
     "verify-turbo-self-test",
+    "verify-turbo-affected-self-test",
     "bugs-self-test",
     "plane-doctor-offline",
     "check-git-hooks-self-test",
@@ -287,7 +301,272 @@ const WHOLE_TREE_IDS = ["registry-root-self-test", "scan-signatures"];
 const realFs = {
   read: (rel) => readFileSync(join(ROOT, rel), "utf8"),
   exists: (rel) => existsSync(join(ROOT, rel)),
+  isFile: (rel) => {
+    try {
+      return lstatSync(join(ROOT, rel)).isFile();
+    } catch {
+      return false;
+    }
+  },
+  isDir: (rel) => {
+    try {
+      return lstatSync(join(ROOT, rel)).isDirectory();
+    } catch {
+      return false;
+    }
+  },
 };
+
+test("C2: readTargets names join(ROOT, ...) and quoted repo paths, not URLs, node: modules or computed joins", () => {
+  const text = [
+    'const a = readFileSync(join(ROOT, ".husky", "pre-push"), "utf8");',
+    'const b = JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8"));',
+    'spawnSync("node", ["scripts/campaign-check.mjs"]);',
+    'const c = path.resolve(here, "tool.mjs");',
+    'import x from "node:fs"; const u = "https://example.com/a.json";',
+    'readFileSync(join(ROOT, "scripts", name));',
+  ].join("\n");
+  const got = readTargets(text);
+  for (const want of [".husky/pre-push", "package.json", "scripts/campaign-check.mjs", "tool.mjs"])
+    assert.ok(got.includes(want), want);
+  for (const not of ["node:fs", "https://example.com/a.json", "scripts"])
+    assert.ok(!got.includes(not), not);
+});
+
+test("C2: widenPaths adds the data files the static scan names (a floor; the runtime trace is the guard)", () => {
+  const files = {
+    "scripts/t.self-test.mjs":
+      'const T = path.resolve(here, "t.mjs");\nreadFileSync(join(ROOT, "data", "in.json"));\n',
+    "scripts/t.mjs": 'const cfg = readFileSync(join(ROOT, "conf", "c.txt"), "utf8");\n',
+    "data/in.json": "{}",
+    "conf/c.txt": "x",
+  };
+  const fs = {
+    read: (p) => {
+      if (!(p in files)) throw new Error("ENOENT");
+      return files[p];
+    },
+    exists: (p) => p in files,
+    isFile: (p) => p in files,
+  };
+  const [raw] = parseChain(
+    "t | selftest | scripts/t.self-test.mjs | node scripts/t.self-test.mjs\n",
+  );
+  assert.deepEqual(readClosure("scripts/t.self-test.mjs", fs), [
+    "conf/c.txt",
+    "data/in.json",
+    "scripts/t.mjs",
+    "scripts/t.self-test.mjs",
+  ]);
+  assert.deepEqual(uncoveredReads(raw, fs), ["conf/c.txt", "data/in.json", "scripts/t.mjs"]);
+  assert.deepEqual(
+    ids(selectSteps([raw], { files: ["conf/c.txt"], env: {} })),
+    [],
+    "red: the bare scope misses it",
+  );
+  const [step] = widenPaths([raw], fs);
+  assert.deepEqual(uncoveredReads(step, fs), []);
+  assert.deepEqual(ids(selectSteps([step], { files: ["conf/c.txt"], env: {} })), ["t"]);
+  assert.deepEqual(ids(selectSteps([step], { files: ["apps/web/a.tsx"], env: {} })), []);
+});
+
+// The guard (R-497 HIGH-2): a RUNTIME trace, not the static scan that also widens the paths. These rows run their script
+// under scripts/lib/read-trace.mjs, which fails the step when the run reads a repo path its widened paths do not cover.
+const TRACED = [
+  "entitlement-sweep-self-test",
+  "verify-gate-self-test",
+  "verify-turbo-affected-self-test",
+];
+const TRACER_PATH = join(ROOT, "scripts", "lib", "read-trace.mjs");
+// R-520 HIGH: `--import` takes a URL or a relative specifier; an absolute Windows path ("C:\\...") is read as scheme "c:".
+const TRACER = importSpecifier(TRACER_PATH);
+
+test("C2: the scoped C2 rows run under the read tracer, skip an app-only diff, and verify-turbo's real-repo half is unscoped", () => {
+  const chain = widenPaths(realChain(), realFs);
+  const byId = (id) => chain.find((s) => s.id === id);
+  for (const id of TRACED) {
+    const s = byId(id);
+    assert.ok(s?.paths.length > 0, `${id} is path-scoped`);
+    assert.match(
+      s.cmd,
+      /^node --import \.\/scripts\/lib\/read-trace\.mjs /,
+      `${id} runs under the tracer`,
+    );
+    assert.equal(s.env.RF_READ_TRACE_ROW, id, `${id} names itself to the tracer`);
+  }
+  // Any row that runs under the tracer must name itself, or the exit check fails on "no step".
+  for (const s of chain.filter((x) => /read-trace\.mjs/.test(x.cmd)))
+    assert.equal(s.env.RF_READ_TRACE_ROW, s.id, `${s.id} names itself to the tracer`);
+  // HIGH-1: the real-repo half walks apps/ and packages/ (workspace graph, -script specs, FS12), so it runs always.
+  assert.deepEqual(byId("verify-turbo-self-test").paths, []);
+  const ran = (files) => ids(selectSteps(chain, { files, env: {} }));
+  const appOnly = ran(["apps/web/app/(dashboard)/products/tier-ladder-wiring.static.test.ts"]);
+  for (const id of TRACED) assert.ok(!appOnly.includes(id), `${id} skips an app-only diff`);
+  assert.ok(
+    appOnly.includes("verify-turbo-self-test"),
+    "the reviewer's FS12 probe runs the real-repo half",
+  );
+  assert.ok(ran(["scripts/entitlement-sweep.mjs"]).includes("entitlement-sweep-self-test"));
+  assert.ok(ran(["scripts/lib/verify-scope.mjs"]).includes("verify-turbo-affected-self-test"));
+  assert.ok(ran([".husky/pre-push"]).includes("verify-gate-self-test"));
+  assert.ok(ran(["scripts/lib/verify-result.mjs"]).includes("verify-gate-self-test"));
+});
+
+test("C2 R-520 HIGH: the tracer is preloaded by file URL, never by a raw path (a Windows C:\\ path is a URL scheme)", () => {
+  assert.match(TRACER, /^file:\/\/\//, "the test spawns preload by file URL");
+  // Why a raw path fails on Windows: "C:\\..." parses as a URL whose scheme is "c:", which --import refuses.
+  assert.equal(new URL("C:\\r\\scripts\\lib\\read-trace.mjs").protocol, "c:");
+  // The Windows form, built here on any OS where node:url can (Node >= 22 takes { windows: true }; CI's Node 20 cannot).
+  const win = (f) => pathToFileURL(f, { windows: true });
+  if (win("C:\\a").href === "file:///C:/a")
+    assert.equal(
+      importSpecifier("C:\\r\\scripts\\lib\\read-trace.mjs", win),
+      "file:///C:/r/scripts/lib/read-trace.mjs",
+    );
+  // Every --import this file spawns goes through importSpecifier, not a bare join().
+  const self = readFileSync(fileURLToPath(import.meta.url), "utf8");
+  assert.ok(!/"--import",\s*join\(/.test(self), "no spawn passes --import a raw joined path");
+});
+
+test("C2 R-520 MED: the tracer's temp dir comes from os.tmpdir(), so a run with TMPDIR unset still works", () => {
+  const src = readFileSync(TRACER_PATH, "utf8");
+  assert.ok(!/process\.env\.TMPDIR/.test(src), "no TMPDIR-or-/tmp fallback (Windows has neither)");
+  assert.match(src, /os\.tmpdir\(\)/);
+  const ok = tracedRun('import "node:fs";\n', "scripts/t.mjs", {}, ["TMPDIR", "TEMP", "TMP"]);
+  assert.equal(ok.status, 0, ok.err);
+});
+
+// A scratch repo with one scoped row and a script; returns the traced run's { status, err }.
+function tracedRun(script, paths, extra = {}, unset = []) {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "read-trace-")));
+  const files = {
+    "scripts/verify-chain.txt": `t | selftest | ${paths} | node --import ./scripts/lib/read-trace.mjs scripts/t.mjs\n`,
+    "scripts/t.mjs": script,
+    "docs/adr/0001-a.md": "# a\n",
+    "apps/web/page.tsx": "x\n",
+    ...extra,
+  };
+  for (const [rel, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, rel)), { recursive: true });
+    writeFileSync(join(dir, rel), text);
+  }
+  const env = { ...process.env, RF_READ_TRACE_ROW: "t", RF_READ_TRACE_ROOT: dir };
+  delete env.RF_READ_TRACE_FILE;
+  delete env.NODE_OPTIONS;
+  for (const k of unset) delete env[k];
+  const r = spawnSync(process.execPath, ["--import", TRACER, join(dir, "scripts", "t.mjs")], {
+    cwd: dir,
+    encoding: "utf8",
+    env,
+  });
+  return { status: r.status, err: r.stderr };
+}
+const ADR_PROBE = [
+  'import { readFileSync } from "node:fs";',
+  'import { join } from "node:path";',
+  "const ROOT = process.cwd();",
+  'const name = ["0001", "a.md"].join("-");',
+  'readFileSync(join(ROOT, "docs", "adr", name), "utf8");',
+  "",
+].join("\n");
+
+test('C2 HIGH-2 probe: a computed join(ROOT, "docs", "adr", name) read outside the scope goes RED and is named', () => {
+  // The static scan cannot see this read (the name is computed), so the scope passes it; the runtime trace does not.
+  assert.ok(
+    !readTargets(ADR_PROBE).some((t) => t.startsWith("docs/adr/0001")),
+    "invisible to the static scan",
+  );
+  const red = tracedRun(ADR_PROBE, "scripts/t.mjs");
+  assert.equal(red.status, 1, red.err);
+  assert.match(red.err, /read-trace \(t\): 1 path\(s\)/);
+  assert.match(red.err, /^ {2}docs\/adr\/0001-a\.md$/m);
+  const green = tracedRun(ADR_PROBE, "scripts/t.mjs;docs/adr/");
+  assert.equal(green.status, 0, green.err);
+});
+
+test("C2 tracer: a directory walk needs a dir/ entry, a node child's reads are traced, a failing script keeps its status", () => {
+  const walk =
+    'import { readdirSync } from "node:fs";\nreaddirSync(process.cwd() + "/apps/web");\n';
+  const dirRed = tracedRun(walk, "scripts/t.mjs;apps/web/page.tsx");
+  assert.equal(dirRed.status, 1, dirRed.err);
+  assert.match(dirRed.err, /apps\/web\/ \(directory read\)/);
+  assert.equal(tracedRun(walk, "scripts/t.mjs;apps/web/").status, 0);
+  const child = [
+    'import { spawnSync } from "node:child_process";',
+    // Computed names, so the static scan cannot widen the scope to them: only the trace sees them.
+    'spawnSync(process.execPath, [["scripts", "c.mjs"].join("/")], { stdio: "inherit" });',
+    "",
+  ].join("\n");
+  const kid = {
+    "scripts/c.mjs":
+      'import { readFileSync } from "node:fs";\nreadFileSync(["apps", "web", "page.tsx"].join("/"));\n',
+  };
+  const childRed = tracedRun(child, "scripts/t.mjs", kid);
+  assert.equal(childRed.status, 1, childRed.err);
+  assert.match(childRed.err, /^ {2}apps\/web\/page\.tsx$/m);
+  assert.equal(tracedRun(child, "scripts/t.mjs;apps/web/page.tsx", kid).status, 0);
+  assert.equal(
+    tracedRun("process.exit(3);\n", "scripts/t.mjs").status,
+    3,
+    "a red script stays red",
+  );
+  const unnamed = tracedRun("\n", "scripts/t.mjs");
+  assert.equal(unnamed.status, 0);
+});
+
+test("C2 MED-1 / LOW-1: a readdir/glob/walk over join(ROOT, ...) widens to the directory; a cap throws and the row runs always", () => {
+  const got = readTargets(
+    // Assembled, so this file's own text does not widen verify-chain-test to apps/api/src/.
+    [
+      "readdir",
+      'Sync(join(ROOT, "apps", "api", "src"));\nwalk',
+      'Files(join(ROOT, "packages"));\n',
+    ].join(""),
+  );
+  assert.ok(got.includes("apps/api/src/") && got.includes("packages/"), JSON.stringify(got));
+  assert.ok(
+    !readTargets('const WS = ["apps/web/", "packages/ui/"];\n').some((t) => t.endsWith("/")),
+    "a quoted prefix is not a read",
+  );
+  const files = {
+    "scripts/t.self-test.mjs": 'readdirSync(join(ROOT, "fix", "d"));\nimport "./a.mjs";\n',
+    "scripts/a.mjs": 'import "./b.mjs";\n',
+    "scripts/b.mjs": "",
+  };
+  const fs = {
+    read: (p) => {
+      if (!(p in files)) throw new Error("ENOENT");
+      return files[p];
+    },
+    exists: (p) => p in files,
+    isFile: (p) => p in files,
+    isDir: (p) => p === "fix/d",
+  };
+  assert.ok(readClosure("scripts/t.self-test.mjs", fs).includes("fix/d/"));
+  const [raw] = parseChain(
+    "t | selftest | scripts/t.self-test.mjs | node scripts/t.self-test.mjs\n",
+  );
+  const [step] = widenPaths([raw], fs);
+  assert.ok(step.paths.includes("fix/d/"));
+  assert.deepEqual(ids(selectSteps([step], { files: ["fix/d/new.json"], env: {} })), ["t"]);
+  assert.throws(() => importClosure("scripts/t.self-test.mjs", fs, 1), /import depth passes 1/);
+  assert.throws(() => readClosure("scripts/t.self-test.mjs", fs, 0), /more than 0 scripts/);
+  // widenPaths turns a cap hit into "always run", never a silent partial scope.
+  const deep = { ...files };
+  for (let i = 0; i < 12; i++) deep[`scripts/d${i}.mjs`] = `import "./d${i + 1}.mjs";\n`;
+  deep["scripts/d12.mjs"] = "";
+  deep["scripts/t.self-test.mjs"] = 'import "./d0.mjs";\n';
+  const dfs = {
+    ...fs,
+    read: (p) => {
+      if (!(p in deep)) throw new Error("ENOENT");
+      return deep[p];
+    },
+    exists: (p) => p in deep,
+    isFile: (p) => p in deep,
+  };
+  assert.deepEqual(widenPaths([raw], dfs)[0].paths, []);
+});
 
 test("parseChain refuses paths on a tree step; a tree selftest runs even on a docs-only / ledger-only diff", () => {
   assert.throws(
@@ -412,4 +691,111 @@ test("a linked node_modules is refused with a clear message (item 6)", () => {
   assert.equal(links.length, 1);
   assert.match(linkRefusal(links), /refused\. node_modules is a link/);
   assert.equal(linkRefusal([]), null);
+});
+
+// ---- R2-B row 2: CI runs every step and lists ALL failures; a local push still stops at the first ----------
+
+test("keepGoingFor: CI keeps going, a local run (and FULL_VERIFY without CI) stops at the first failure", () => {
+  assert.equal(keepGoingFor({ CI: "true" }), true);
+  assert.equal(keepGoingFor({ CI: "1" }), true);
+  assert.equal(keepGoingFor({}), false);
+  assert.equal(keepGoingFor({ CI: "" }), false);
+  assert.equal(keepGoingFor({ FULL_VERIFY: "1" }), false);
+  assert.equal(keepGoingFor({ RF_VERIFY_ALL: "1" }), false);
+});
+
+test("runChain keepGoing: every step runs, the list names ALL failures, exit is the first failure's code", () => {
+  const chain = `a | static |  | a
+b | static |  | b
+c | static |  | c
+d | static |  | d
+`;
+  const sel = selectSteps(parseChain(chain), { files: null, env: { CI: "true" } });
+  const ran = [];
+  const logs = [];
+  const { code, results, failed } = runChain(sel, {
+    spawn: (s) => {
+      ran.push(s.id);
+      return s.id === "b" ? 4 : s.id === "d" ? null : 0; // d is killed (null status)
+    },
+    log: (m) => logs.push(m),
+    keepGoing: true,
+  });
+  assert.deepEqual(ran, ["a", "b", "c", "d"], "a failure must not stop a CI run");
+  assert.equal(code, 4, "exit with the FIRST failed step's code");
+  assert.deepEqual(failed, ["b", "d"]);
+  assert.equal(results.length, 4);
+  const all = logs.join("\n");
+  assert.match(all, /verify-chain: 2 of 4 steps FAILED: b \(exit 4\), d \(exit 1\)/);
+  assert.doesNotMatch(all, /later steps not run/);
+  assert.match(
+    logs.at(-1),
+    /verify-chain: 2 of 4 steps FAILED/,
+    "the failure list is the LAST line",
+  );
+});
+
+test("runChain keepGoing with no failure exits 0 and prints no failure list", () => {
+  const sel = selectSteps(parseChain(FAKE), { files: null, env: {} });
+  const logs = [];
+  const { code, failed } = runChain(sel, {
+    spawn: () => 0,
+    log: (m) => logs.push(m),
+    keepGoing: true,
+  });
+  assert.equal(code, 0);
+  assert.deepEqual(failed, []);
+  assert.doesNotMatch(logs.join("\n"), /FAILED/);
+});
+
+test("runChain without keepGoing (a local push) still stops at the first failure and reports only it", () => {
+  const sel = selectSteps(parseChain(FAKE), { files: null, env: {} });
+  const ran = [];
+  const { code, failed } = runChain(sel, {
+    spawn: (s) => (ran.push(s.id), s.id === "lint" ? 2 : 3),
+    log: () => {},
+  });
+  assert.equal(code, 2);
+  assert.deepEqual(ran, ["lint"]);
+  assert.deepEqual(failed, ["lint"]);
+});
+
+/** A chain file with every required id passing, plus two planted failures, for the real CLI. */
+function cliChain() {
+  const ok = 'node -e "process.exit(0)"';
+  const lines = [`planted-one | static |  | node -e "process.exit(5)"`];
+  for (const id of REQUIRED_IDS) lines.push(`${id} | static |  | ${ok}`);
+  lines.push(`planted-two | static |  | node -e "process.exit(6)"`);
+  const dir = mkdtempSync(join(tmpdir(), "r2b-chain-"));
+  const file = join(dir, "chain.txt");
+  writeFileSync(file, lines.join("\n") + "\n");
+  return file;
+}
+
+const runCli = (file, env) =>
+  spawnSync(process.execPath, [join(ROOT, "scripts", "verify-chain.mjs"), "--chain", file], {
+    cwd: ROOT,
+    encoding: "utf8",
+    env: { ...process.env, CI: "", FULL_VERIFY: "", RF_VERIFY_ALL: "", ...env },
+  });
+
+test("the CLI under CI runs past a failure and ends with the list of every failed step", () => {
+  const r = runCli(cliChain(), { CI: "true" });
+  assert.equal(r.status, 5, r.stdout + r.stderr);
+  assert.match(
+    r.stdout,
+    /verify-chain: 2 of \d+ steps FAILED: planted-one \(exit 5\), planted-two \(exit 6\)/,
+  );
+  assert.match(
+    r.stdout,
+    /> verify-chain: launch-once-self-test/,
+    "steps after the first failure ran",
+  );
+});
+
+test("the CLI on a local run stops at the first failure (unchanged push behaviour)", () => {
+  const r = runCli(cliChain(), {});
+  assert.equal(r.status, 5, r.stdout + r.stderr);
+  assert.match(r.stdout, /step "planted-one" failed \(exit 5\); later steps not run/);
+  assert.doesNotMatch(r.stdout, /> verify-chain: check-git-hooks/);
 });

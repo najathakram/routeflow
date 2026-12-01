@@ -60,6 +60,7 @@ import {
 } from "./lib/verify-scope.mjs";
 import { resolveVerifyMode } from "./verify-mode.mjs";
 import { describeMissing, importClosure, relativeImports } from "./lib/import-closure.mjs";
+import { cleanVerifyEnv, IDENT, stubMain } from "./lib/verify-turbo-fixture.mjs";
 // Pure builders only — never `main`, which is side-effecting. Safe to import: verify-turbo.mjs's
 // direct-execution guard means importing it does NOT spawn turbo or call process.exit.
 import {
@@ -197,23 +198,13 @@ function isUnder(root, p, pathImpl = path) {
 }
 
 // The env every spawned verify script (the real main(), verify-mode, campaign-check) starts from.
-// This file runs INSIDE the pre-push hook, which exports RF_VERIFY_MODE=fast (and a held heavy-slot
-// token), and a developer may have FULL_VERIFY / CI / VERIFY_EXCLUDE / JEST_MAX_WORKERS set: any of
-// them would silently change the plan a fixture's main() runs. So no ambient verify knob reaches a
-// spawned script; a case sets what it needs explicitly on top. The W-1045 gate exports its nonce, result path and tree
-// key around the whole chain too: a nested main() that inherited them would write the pass stage with the REAL nonce
-// before the real verify-turbo runs (proven on Linux, where these cases run).
-const AMBIENT_VERIFY_KNOBS =
-  /^(CI|RF_VERIFY_FAIL_FAST|FULL_VERIFY|RF_VERIFY_MODE|RF_VERIFY_LANE|RF_VERIFY_RESULT_FILE|RF_VERIFY_NONCE|RF_VERIFY_TREE_KEY|VERIFY_EXCLUDE|VERIFY_CONCURRENCY|JEST_MAX_WORKERS|RF_HEAVY_SLOT.*|CAMPAIGN_CHECK_.*)$/;
-const cleanVerifyEnv = (base = scrubbedGitEnv()) =>
-  Object.fromEntries(Object.entries(base).filter(([k]) => !AMBIENT_VERIFY_KNOBS.test(k)));
-
+// AMBIENT_VERIFY_KNOBS / cleanVerifyEnv / IDENT / stubMain: scripts/lib/verify-turbo-fixture.mjs.
+// Defined here, not in the shared lib: fixture-git-env-scrub.spec.ts trusts only a scrub it sees in this file.
 const fixtureEnv = () => ({
   ...scrubbedGitEnv(),
   GIT_CONFIG_GLOBAL: "/dev/null",
   GIT_CONFIG_SYSTEM: "/dev/null",
 });
-const IDENT = ["-c", "user.name=verify-scope-fixture", "-c", "user.email=fixture@invalid"];
 
 function runMoveFixture() {
   const tmpRoot = realpathSync(tmpdir());
@@ -1108,64 +1099,12 @@ check(
   );
 }
 
-// End to end: the REAL main() with a stub `npx` first on PATH that records its argv. CI=1 makes
-// the scope FULL without touching git; JEST_MAX_WORKERS selects the split path. POSIX only (the
-// stub is a shell script; Windows' npx is a .cmd and `shell: true`).
+// End to end: the REAL main() with a stub `npx` first on PATH (stubMain). CI=1 makes the scope FULL without touching
+// git. POSIX only. The AFFECTED cases against a fixture repo live in verify-turbo-affected.self-test.mjs (C2).
 if (process.platform !== "win32") {
   const stubDir = mkdtempSync(join(tmpdir(), "verify-turbo-stub-"));
   try {
-    const log = join(stubDir, "calls.log");
-    const counter = join(stubDir, "count");
-    // The stub records its argv, then exits with the Nth status of STUB_EXIT_SEQ ("0,3,5": call 1
-    // exits 0, call 2 exits 3, call 3 exits 5; calls past the list, or no list, exit 0).
-    writeFileSync(
-      join(stubDir, "npx"),
-      [
-        "#!/bin/sh",
-        `printf '%s\\n' "$*" >> "${log}"`,
-        `n=$(cat "${counter}" 2>/dev/null || echo 0)`,
-        "n=$((n + 1))",
-        `echo "$n" > "${counter}"`,
-        "IFS=,",
-        "set -- $STUB_EXIT_SEQ",
-        'eval "code=\\${$n:-0}"',
-        'exit "$code"',
-        "",
-      ].join("\n"),
-      { mode: 0o755 },
-    );
-    // `opts.script` / `opts.cwd` aim the real main() at a fixture repo (the AFFECTED cases below);
-    // `opts.ci === false` leaves CI unset so decideScope reads the fixture's git diff.
-    const runMain = (extraEnv, opts = {}) => {
-      writeFileSync(log, "");
-      writeFileSync(counter, "0");
-      const env = {
-        ...cleanVerifyEnv(),
-        PATH: `${stubDir}:${process.env.PATH}`,
-        // The AFFECTED cases below run without CI and so really take the heavy-job slot: keep it in
-        // a throwaway dir, never the host's real ~/.routeflow/heavy-slot.
-        RF_HEAVY_SLOT_DIR: join(stubDir, "slot"),
-        CI: "1",
-        ...extraEnv,
-      };
-      if (opts.ci === false) delete env.CI;
-      if (!("STUB_EXIT_SEQ" in extraEnv)) delete env.STUB_EXIT_SEQ;
-      const r = spawnSync(
-        process.execPath,
-        [opts.script ?? join(ROOT, "scripts", "verify-turbo.mjs")],
-        {
-          cwd: opts.cwd ?? ROOT,
-          encoding: "utf8",
-          env,
-        },
-      );
-      return {
-        status: r.status,
-        out: r.stdout,
-        err: r.stderr,
-        calls: readFileSync(log, "utf8").split("\n").filter(Boolean),
-      };
-    };
+    const runMain = stubMain(stubDir, ROOT);
     const off = runMain({});
     check(
       "VX19 main(): VERIFY_EXCLUDE unset = one turbo call, no negative filter, no banner",
@@ -1301,232 +1240,6 @@ if (process.platform !== "win32") {
       );
     } finally {
       rmSync(stageDir, { recursive: true, force: true });
-    }
-
-    // AFFECTED needs a real scoped decision, so main() runs from a scratch repo that holds a copy of
-    // the script and its lib, a feature branch one apps/api file ahead of origin/master, and no
-    // campaign-check (staleWorkspaces fails open to []). Same B420 discipline as runMoveFixture:
-    // GIT_*-free env, identity as -c flags, and nothing is written before the toplevel is proven.
-    const fixDir = realpathSync(mkdtempSync(join(tmpdir(), "verify-affected-")));
-    try {
-      const fgit = (...args) =>
-        spawnSync("git", [...IDENT, ...args], { cwd: fixDir, encoding: "utf8", env: fixtureEnv() });
-      const init = fgit("init", "-q", "-b", "master");
-      const top = fgit("rev-parse", "--show-toplevel").stdout.trim();
-      if (init.status !== 0 || realpathSync(top) !== fixDir) {
-        check("VX25 fixture repo resolves to the scratch dir (refusing to write)", top, fixDir);
-      } else {
-        const put = (rel, text) => {
-          mkdirSync(dirname(join(fixDir, rel)), { recursive: true });
-          writeFileSync(join(fixDir, rel), text);
-        };
-        // The copy list is the script plus everything it imports, derived (VC); a file it imports that is
-        // missing fails here by name instead of as an unexplained fixture crash.
-        const closure = importClosure(ROOT, "scripts/verify-turbo.mjs");
-        check("VX25a the fixture copy list is complete", describeMissing(closure.missing), "");
-        for (const rel of ["scripts/verify-turbo.mjs", ...closure.files]) {
-          put(rel, readFileSync(join(ROOT, rel), "utf8"));
-        }
-        // The report step's stub: it records its argv and whether the slot is held, then exits with
-        // STUB_REPORTS_EXIT. The real script would force real test runs in this fixture.
-        put(
-          "scripts/campaign-check.mjs",
-          [
-            'import { appendFileSync } from "node:fs";',
-            'if (!process.argv.includes("--reports-only")) process.exit(0);',
-            "const held = process.env.RF_HEAVY_SLOT_TOKEN ? 'held' : 'free';",
-            "appendFileSync(process.env.STUB_REPORTS_LOG, `--reports-only ${held}\\n`);",
-            "process.exit(Number(process.env.STUB_REPORTS_EXIT || 0));",
-            "",
-          ].join("\n"),
-        );
-        for (const [dir, name] of [
-          ["apps/api", "@routeflow/api"],
-          ["apps/control", "@routeflow/control"],
-          ["packages/pricing", "@routeflow/pricing"],
-        ]) {
-          // main() discovers the repo-truth workspaces from package.json (cross-workspace-lane.spec):
-          // the root declares the workspace globs and api carries the lane script, as in the real repo.
-          const scripts = dir === "apps/api" ? { "test:repo-truth": "jest" } : undefined;
-          put(`${dir}/package.json`, JSON.stringify({ name, scripts }));
-        }
-        put("package.json", JSON.stringify({ workspaces: ["apps/*", "packages/*"] }));
-        // The Prisma freshness preflight runs here too (CI is unset, api is in the plan), so the
-        // fixture carries a schema folder and a generated client that is FRESH for it, resolved the
-        // way apps/api finds its own (@prisma/client -> .prisma/client). Same text on both sides is
-        // fresh by prisma-fresh's block comparison; no preflight seam exists or is needed.
-        const FIX_SCHEMA = "model Probe {\n  id String @id\n}\n";
-        const genDir = "apps/api/node_modules/.prisma/client";
-        // File name `prisma generate` writes into the generated client. Assembled from parts so this
-        // file never spells the retired single-source-schema path the no-single-schema-path spec
-        // scans for (this stub is the CLIENT'S copy, never a source schema).
-        const GENERATED_COPY = ["schema", "prisma"].join(".");
-        put("apps/api/prisma/schema/_base.prisma", FIX_SCHEMA);
-        put(
-          "apps/api/node_modules/@prisma/client/package.json",
-          JSON.stringify({ name: "@prisma/client" }),
-        );
-        put(`${genDir}/package.json`, JSON.stringify({ name: ".prisma/client" }));
-        put(`${genDir}/${GENERATED_COPY}`, FIX_SCHEMA);
-        fgit("add", "-A", "-f");
-        fgit("commit", "-q", "-m", "base");
-        fgit("update-ref", "refs/remotes/origin/master", "HEAD");
-        fgit("checkout", "-q", "-b", "feat/x");
-        put("apps/api/src/x.ts", "export const x = 1;\n");
-        fgit("add", "-A");
-        fgit("commit", "-q", "-m", "change");
-        const reportsLog = join(stubDir, "reports.log");
-        const aff = (extraEnv) =>
-          runMain(
-            { STUB_REPORTS_LOG: reportsLog, ...extraEnv },
-            {
-              ci: false,
-              cwd: fixDir,
-              script: join(fixDir, "scripts", "verify-turbo.mjs"),
-            },
-          );
-        const reportRuns = (extraEnv) => {
-          writeFileSync(reportsLog, "");
-          const r = aff(extraEnv);
-          return [r.status, readFileSync(reportsLog, "utf8").split("\n").filter(Boolean)];
-        };
-        check(
-          "RS1 main(): a green plan settles its reports once, inside the slot",
-          reportRuns({ JEST_MAX_WORKERS: "" }),
-          [0, ["--reports-only held"]],
-        );
-        check(
-          "RS2 main(): a report step that fails fails the verify with its status",
-          reportRuns({ JEST_MAX_WORKERS: "", STUB_REPORTS_EXIT: "9" }),
-          [9, ["--reports-only held"]],
-        );
-        check(
-          "RS3 main(): a red plan forces no tests",
-          reportRuns({ JEST_MAX_WORKERS: "", STUB_EXIT_SEQ: "3" }),
-          [3, []],
-        );
-        const affUnsplit = aff({ STUB_EXIT_SEQ: "3,5", JEST_MAX_WORKERS: "" });
-        check(
-          "VX25 main() AFFECTED unsplit: the scope is really AFFECTED, 2 calls ran, first non-zero (3) wins",
-          [/AFFECTED SCOPE/.test(affUnsplit.out), affUnsplit.calls.length, affUnsplit.status],
-          [true, 2, 3],
-        );
-        const affSplit = aff({ STUB_EXIT_SEQ: "0,3,5", JEST_MAX_WORKERS: "2" });
-        check(
-          "VX26 main() AFFECTED split: all 3 calls ran, first non-zero (3, not the last 5) wins",
-          [/AFFECTED SCOPE/.test(affSplit.out), affSplit.calls.length, affSplit.status],
-          [true, 3, 3],
-        );
-        // VX28: the pre-push hook exports RF_VERIFY_MODE=fast around this whole file, and a developer
-        // may have the other knobs set. None of it may reach the fixture's main(): with every one
-        // polluted in the OUTER environment the AFFECTED fixture still runs the AFFECTED plan.
-        const polluted = {
-          RF_VERIFY_MODE: "fast",
-          FULL_VERIFY: "1",
-          CI: "1",
-          VERIFY_EXCLUDE: "@routeflow/control",
-          JEST_MAX_WORKERS: "2",
-          RF_HEAVY_SLOT_TOKEN: "inherited",
-        };
-        const savedOuter = Object.fromEntries(
-          Object.keys(polluted).map((k) => [k, process.env[k]]),
-        );
-        Object.assign(process.env, polluted);
-        let affPolluted;
-        try {
-          affPolluted = aff({ STUB_EXIT_SEQ: "3,5", JEST_MAX_WORKERS: "" });
-        } finally {
-          for (const [k, v] of Object.entries(savedOuter)) {
-            if (v === undefined) delete process.env[k];
-            else process.env[k] = v;
-          }
-        }
-        check(
-          "VX28 main() AFFECTED ignores ambient RF_VERIFY_MODE/FULL_VERIFY/CI/VERIFY_EXCLUDE/JEST_MAX_WORKERS",
-          [/AFFECTED SCOPE/.test(affPolluted.out), affPolluted.calls.length, affPolluted.status],
-          [true, 2, 3],
-        );
-        // VX27: the same faithful run with a generated client that predates the schema folder is
-        // refused by the preflight BEFORE the slot and before any turbo call (the preflight is not
-        // weakened by the fixture; VX25/26 pass because the client above really is fresh).
-        put(`${genDir}/${GENERATED_COPY}`, "model Probe {\n  id String @id\n  old Int\n}\n");
-        const affStale = aff({ STUB_EXIT_SEQ: "0" });
-        check(
-          "VX27 main() AFFECTED with a stale Prisma client: exit 1, STALE message, no turbo call",
-          [affStale.status, /STALE Prisma client/.test(affStale.err), affStale.calls.length],
-          [1, true, 0],
-        );
-        // VX29 (#4116 review): the original hole, through the REAL main(). A diff that changes ONLY a page a
-        // source pin reads: --changedSince never reaches that pin, so the by-path call is the only thing that
-        // can see it. A red pin must fail the run and write no token. The mutant `fsRead = null` drops the
-        // call, so the by-path call is asserted present and the exit non-zero, never just a status.
-        put(`${genDir}/${GENERATED_COPY}`, FIX_SCHEMA); // VX27 left the client stale on purpose
-        fgit("checkout", "-q", "-b", "feat/page-base", "refs/remotes/origin/master");
-        put("apps/web/package.json", JSON.stringify({ name: "@routeflow/web" }));
-        put("apps/web/app/x/page.tsx", "export default function Page() {\n  return null;\n}\n");
-        put(
-          "apps/web/app/x/page.test.tsx",
-          [
-            'import { readFileSync } from "node:fs";',
-            'import { join } from "node:path";',
-            'it("pins the page", () => {',
-            '  readFileSync(join(__dirname, "page.tsx"), "utf8");',
-            "});",
-            "",
-          ].join("\n"),
-        );
-        fgit("add", "-A", "-f");
-        fgit("commit", "-q", "-m", "web base");
-        fgit("update-ref", "refs/remotes/origin/master", "HEAD");
-        fgit("checkout", "-q", "-b", "feat/page-only");
-        put("apps/web/app/x/page.tsx", "export default function Page() {\n  return 1;\n}\n");
-        fgit("add", "-A");
-        fgit("commit", "-q", "-m", "page only");
-        const tokenFile29 = join(stubDir, "vx29-token");
-        const stage29 = `${tokenFile29}.turbo`;
-        const fast = (seq) => {
-          rmSync(stage29, { force: true });
-          const r = aff({
-            RF_VERIFY_MODE: "fast",
-            JEST_MAX_WORKERS: "",
-            RF_VERIFY_RESULT_FILE: tokenFile29,
-            RF_VERIFY_NONCE: "nonce-29",
-            RF_VERIFY_TREE_KEY: "tree-29",
-            STUB_EXIT_SEQ: seq,
-          });
-          return { ...r, token: existsSync(stage29) };
-        };
-        const byPathAt = (calls) => calls.findIndex((c) => /--runTestsByPath/.test(c));
-        const greenFast = fast("0");
-        const at29 = byPathAt(greenFast.calls);
-        check(
-          "VX29a main() FAST, page-only diff, green pin: the by-path call runs (capped, naming the pin) and the pass is staged",
-          [
-            greenFast.status,
-            greenFast.calls[at29],
-            greenFast.calls.length - 1 === at29,
-            greenFast.token,
-          ],
-          [
-            0,
-            "jest --passWithNoTests --maxWorkers=4 --runTestsByPath app/x/page.test.tsx",
-            true,
-            true,
-          ],
-        );
-        const redFast = fast(
-          Array.from({ length: greenFast.calls.length }, (_, i) => (i === at29 ? "7" : "0")).join(
-            ",",
-          ),
-        );
-        check(
-          "VX29 main() FAST, page-only diff, RED pin: exit non-zero, the by-path call ran, NO token written",
-          [redFast.status, byPathAt(redFast.calls) === at29 && at29 >= 0, redFast.token],
-          [7, true, false],
-        );
-      }
-    } finally {
-      rmSync(fixDir, { recursive: true, force: true });
     }
   } finally {
     rmSync(stubDir, { recursive: true, force: true });

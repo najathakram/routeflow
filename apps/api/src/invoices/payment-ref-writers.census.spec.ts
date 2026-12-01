@@ -45,21 +45,28 @@ const WRITERS: Record<
   { creates: number; kind: Kind; why: string; capacity: Array<{ kind: CapacityKind; why: string }> }
 > = {
   "invoices/invoices.service.ts": {
-    creates: 3,
+    creates: 2,
     kind: "GUARDED",
-    why: "writeInvoicePayment + writeStandalonePayment run behind keyedPayment (payment-idempotency.ts), which composes the predicate; the third create is recordDeliveryPaymentInTx (a driver's at-door cash: it carries no reference).",
+    why: "writeInvoicePayment runs behind keyedPayment (payment-idempotency.ts), which composes the predicate; the second create is recordDeliveryPaymentInTx (a driver's at-door cash: it carries no reference).",
     capacity: [
       {
         kind: "CAPACITY",
         why: "recordPayment: capacityRefusal on every capacity-consuming status (2299).",
       },
       {
-        kind: "CONFIRMED",
-        why: "writeStandalonePayment: the office path keeps [L-O2] (no capacity refusal; Σ allocations <= payment) and the captured path (capturedExternally) is CAPTURED, confirmed-basis and never refused (SA-858 amended). Confirmed-basis by owner 7b = A (W-769).",
-      },
-      {
         kind: "SPILL",
         why: "recordDeliveryPaymentInTx caps on the CONFIRMED balance; excess to the advance (follow-up row).",
+      },
+    ],
+  },
+  "invoices/standalone-payment-writer.ts": {
+    creates: 1,
+    kind: "GUARDED",
+    why: "writeStandalonePayment runs behind keyedPayment (InvoicesService.recordStandalonePayment), which composes the predicate.",
+    capacity: [
+      {
+        kind: "CONFIRMED",
+        why: "writeStandalonePayment: the office path keeps [L-O2] (no capacity refusal; Σ allocations <= payment) and the captured path (capturedExternally) is CAPTURED, confirmed-basis and never refused (SA-858 amended). Confirmed-basis by owner 7b = A (W-769).",
       },
     ],
   },
@@ -202,6 +209,7 @@ describe("row 498: the InvoicePayment writer census", () => {
     // M2: the files whose inTx / claim hooks run UNDER the lock are scanned too (they must never take the merge lock).
     const hookFiles = [
       "invoices/invoices.service.ts",
+      "invoices/standalone-payment-writer.ts",
       "payment-requests/payment-requests.service.ts",
     ].map((rel) => path.join(SRC, rel));
     for (const f of [...takers, ...callers, ...hookFiles]) {
@@ -278,8 +286,12 @@ const ADVANCE_WRITERS: Record<string, { creates: number; why: string }> = {
     why: "GUARDED: createAdvancePayment (POST /customers/:id/advance-payments) runs behind keyedPayment with and without a key (the ADVANCE_PAYMENT scope is no longer skipped), so it repeats neither an advance nor an invoice payment.",
   },
   "invoices/invoices.service.ts": {
-    creates: 2,
-    why: "GUARDED VIA PARENT: the standalone payment's excess advance (writeStandalonePayment, behind keyedPayment: its group check counts the advance) and recordDeliveryPaymentInTx's at-door over-collection (a driver's cash: no customer-typed reference, a server RUN:/STOP: reference).",
+    creates: 1,
+    why: "recordDeliveryPaymentInTx's at-door over-collection (a driver's cash: no customer-typed reference, a server RUN:/STOP: reference).",
+  },
+  "invoices/standalone-payment-writer.ts": {
+    creates: 1,
+    why: "GUARDED VIA PARENT: the standalone payment's excess advance (writeStandalonePayment, behind keyedPayment: its group check counts the advance).",
   },
 };
 const ADVANCE_RE = /advancePayment\s*\.\s*(?:create|createMany|createManyAndReturn|upsert)\b/g;
@@ -327,7 +339,11 @@ describe("W-769: the confirmed-basis axis (S1/S2)", () => {
   });
 
   it("S1 every real-money writer file reaches it; the stored-value appliers do not (they stay on capacity)", () => {
-    for (const f of ["invoices/invoices.service.ts", "bookkeeping/bookkeeping.service.ts"])
+    for (const f of [
+      "invoices/invoices.service.ts",
+      "invoices/standalone-payment-writer.ts",
+      "bookkeeping/bookkeeping.service.ts",
+    ])
       expect({
         f,
         reaches:

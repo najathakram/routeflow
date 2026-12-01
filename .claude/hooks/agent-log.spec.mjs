@@ -216,6 +216,41 @@ const soloDir = (name, lines) => {
   );
 }
 
+{
+  // T1 (LT-3): an untyped stop with no transcript anywhere is an internal call, not an agent with a missing cost.
+  const none = path.join(tmp, "no-such-session.jsonl");
+  const internal = buildRow({
+    session_id: "s",
+    transcript_path: none,
+    agent_id: "zz",
+    agent_type: "",
+  });
+  check(
+    "A8 an untyped stop with no transcript is kind internal",
+    [internal.kind, internal.nullReason],
+    ["internal", "internal call: no agent type and no transcript"],
+  );
+  const typed = buildRow({
+    session_id: "s",
+    transcript_path: none,
+    agent_id: "zz",
+    agent_type: "general-purpose",
+  });
+  check(
+    "A8b a typed agent with no transcript stays an agent with no cost",
+    [typed.kind, typed.nullReason],
+    ["agent", "no transcript"],
+  );
+  const priced = soloDir("priced", [
+    line("p1", "claude-haiku-4-5", "2026-10-28T05:00:00.000Z", usage(10, 10)),
+  ]);
+  check(
+    "A8c a priced row is kind agent",
+    [priced.kind, typeof priced.costUsd],
+    ["agent", "number"],
+  );
+}
+
 rmSync(tmp, { recursive: true, force: true });
 console.log(`agent-log spec: ${passed} passed, ${failures} failed`);
 process.exit(failures ? 1 : 0);

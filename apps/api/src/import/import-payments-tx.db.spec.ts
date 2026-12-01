@@ -211,6 +211,62 @@ describeDb("#2262 import payments + Invoice row in one transaction (real Postgre
     );
   }, 30_000);
 
+  // W-1469 H-1: the Zoho-reference dedupe counts only CONFIRMED payments. A VOID row with the same
+  // reference (a voided typo, a bounced check) is not the payment this row records again.
+  it("REG-W1469-H1 a VOID payment with the same reference does not dedupe: the re-recorded payment is written", async () => {
+    const { tenantId, customerId } = await seed("void-ref");
+    const inv = await seedInvoice(tenantId, customerId, `INV-${YEAR}-7301`);
+    const zohoId = `zp-${RUN}-7301`;
+    await prisma.invoicePayment.create({
+      data: {
+        tenantId,
+        invoiceId: inv.id,
+        amount: 100,
+        method: "CHECK",
+        reference: zohoId,
+        status: "VOID",
+      },
+    });
+    const csv = `Invoice Number,Amount Applied to Invoice,Mode,Date,InvoicePayment ID\nINV-${YEAR}-7301,100,Cash,${YEAR}-01-02,${zohoId}\n`;
+    const result = await tenantCtx.run(tenantId, () =>
+      importService.importPayments(Buffer.from(csv), "user-1"),
+    );
+    // Before the fix: imported 0, skipped 1 (the VOID row was taken for the duplicate).
+    expect({ imported: result.imported, skipped: result.skipped }).toEqual({
+      imported: 1,
+      skipped: 0,
+    });
+    expect(
+      await prisma.invoicePayment.count({ where: { invoiceId: inv.id, status: "PAID" } }),
+    ).toBe(1);
+  }, 30_000);
+
+  // Pin (row 498 DEDUPE_STATUSES): an in-flight PENDING check with the same reference is still a
+  // duplicate. H-1 narrows the dedupe to non-VOID, never to confirmed-only.
+  it("W-1469-H1 pin: a PENDING payment with the same reference still dedupes", async () => {
+    const { tenantId, customerId } = await seed("pending-ref");
+    const inv = await seedInvoice(tenantId, customerId, `INV-${YEAR}-7302`);
+    const zohoId = `zp-${RUN}-7302`;
+    await prisma.invoicePayment.create({
+      data: {
+        tenantId,
+        invoiceId: inv.id,
+        amount: 100,
+        method: "CHECK",
+        reference: zohoId,
+        status: "PENDING",
+      },
+    });
+    const csv = `Invoice Number,Amount Applied to Invoice,Mode,Date,InvoicePayment ID\nINV-${YEAR}-7302,100,Cash,${YEAR}-01-02,${zohoId}\n`;
+    const result = await tenantCtx.run(tenantId, () =>
+      importService.importPayments(Buffer.from(csv), "user-1"),
+    );
+    expect({ imported: result.imported, skipped: result.skipped }).toEqual({
+      imported: 0,
+      skipped: 1,
+    });
+  }, 30_000);
+
   it("(b) a void committed while the import waits on the Invoice lock ⇒ row error, NO payment, stays VOID (SA-424 N1)", async () => {
     const { tenantId, customerId } = await seed("serial");
     const inv = await seedInvoice(tenantId, customerId, `INV-${YEAR}-7301`);

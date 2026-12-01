@@ -130,6 +130,8 @@ const ENUM_TABLE: Array<[string, keyof typeof PrismaEnums]> = [
   // SA-1215 set 4 (P-85): two brand-new Prisma enums, mirrored immediately (123 -> 125).
   ["PURCHASE_ORDER_CHARGE_KIND_VALUES", "PurchaseOrderChargeKind"],
   ["PURCHASE_ORDER_CHARGE_BASIS_VALUES", "PurchaseOrderChargeBasis"],
+  // W-1483 P2: a brand-new Prisma enum, mirrored immediately (131 -> 132).
+  ["PURCHASE_ORDER_CHARGE_POSTING_MODE_VALUES", "PurchaseOrderChargePostingMode"],
   ["ROUTE_RUN_STATUS_VALUES", "RouteRunStatus"],
   ["ROUTE_RUN_STOP_STATUS_VALUES", "RouteRunStopStatus"],
   ["HANDOFF_REALM_VALUES", "HandoffRealm"],
@@ -205,147 +207,279 @@ describe("enum parity: packages/types/api/enums.ts vs @prisma/client", () => {
   });
 });
 
-// ─── Triage tripwire: no generated enum arrives unnoticed (L-072) ──────────────────────────────
+// ─── Triage: every generated Prisma enum is mirrored or deliberately unmirrored, by NAME (L-072) ──
 
 /**
- * `ENUM_TABLE` above is a deliberate SUBSET — the enums `packages/types/api/enums.ts`
- * actually mirrors, 40 of the 80 the client generates today. Asserting the two sets EQUAL
- * would therefore be wrong: most Prisma enums have no client-side mirror and need none.
+ * `ENUM_TABLE` above is the mirrored SUBSET: most generated enums have no client-side mirror and need none. What has
+ * to be caught is a NEW enum arriving unnoticed, because the next thing that happens to it is web or mobile
+ * hand-typing a union (the L-072 drift class). So every generated enum is triaged by name:
+ *   - mirrored: exactly one `ENUM_TABLE` row, whose `*_VALUES` const has the Prisma members (set-equal, same length);
+ *   - deliberately unmirrored: listed in `UNMIRRORED_PRISMA_ENUMS`.
+ * And every mirror is real: an `ENUM_TABLE` row names a generated enum, every `*_VALUES` in packages/types/api/enums.ts
+ * (the Prisma-mirror file) has a row or is listed in `ENUMS_TS_NON_PRISMA_VALUES`, and no `*_VALUES` export anywhere in
+ * `@routeflow/types` is named after a Prisma enum without a row.
  *
- * What still has to be caught is a NEW enum arriving unnoticed, because the next thing that
- * happens to a new enum is web or mobile hand-typing it — the exact L-072 drift class this
- * file exists for. So pin the count instead. When this test fails, do the triage first:
- *   - enum ADDED → either add its `*_VALUES` array to `packages/types/api/enums.ts` plus a row
- *     to `ENUM_TABLE`, or decide deliberately that no app mirrors it — then bump the constant;
- *   - enum REMOVED → drop its `ENUM_TABLE` row (if it had one), then bump the constant.
- * Bumping the number without that decision is the one way to defeat this tripwire.
+ * W-1572 (2026-11-30): this replaced a pinned TOTAL count (`PINNED_PRISMA_ENUM_COUNT`, last 132). Two schema PRs that
+ * each add a different enum could never both pass it (each pinned its own total: 133, 134, 135), the same collision
+ * class as the ND3 pin C1 removed. Names never collide: a new enum adds its own row (or its own unmirrored entry) and
+ * nothing else. The per-enum triage history the count carried is in git (`git log -p -- <this file>`).
  */
-// Triage for TenantClass (Phase 0 T1, 2026-09-13): originally left unmirrored — server-only,
-// no web/mobile surface read or hand-typed it. The 743 fix round (T1, F1/N6) adds the shared
-// `TENANT_CLASS_VALUES` mirror (`packages/types/api/enums.ts`) + an `ENUM_TABLE` row above,
-// consumed by `create-tenant.dto.ts`'s `@IsIn` and the admin "New Tenant" form — see
-// REG-743-N6 below.
-//
-// Triage for CheckReturnReason (post-dated check payments PR-1, 2026-09-15): a brand-new enum,
-// added with its `CHECK_RETURN_REASON_VALUES` mirror + `ENUM_TABLE` row in the SAME PR (unlike
-// PaymentStatus gaining `PENDING` or NotificationEvent gaining `CHECK_RETURNED`, which add a
-// VALUE to an enum this file already tracks/doesn't track — those never move this count).
-// Triage for ReturnKind (Returns Inside Order Creation, PR-1a, 2026-09-15): new Prisma enum,
-// mirrored immediately as `RETURN_KIND_VALUES` + an `ENUM_TABLE` row above — the value
-// (STANDARD/INLINE) is read by every `kind`-branching returns.service.ts method landing in
-// this PR. `RETURN_HOLD_REASON_VALUES`/`RETURN_PRICE_SOURCE_VALUES` (same file) are NOT
-// generated Prisma enums (plain-string columns, see Return.holdReason's schema comment), so
-// they add no row here and do not move this count.
-// Triage for MailboxProvider/MailboxConnectionStatus (email-connect-google, PR-2, 2026-09-17):
-// two brand-new Prisma enums, mirrored immediately as `MAILBOX_PROVIDER_VALUES`/
-// `MAILBOX_CONNECTION_STATUS_VALUES` + their `ENUM_TABLE` rows in this same PR.
-// Triage for FeatureOverrideEffect (Feature grants PR-1, 2026-09-16): new Prisma enum, mirrored
-// immediately as `FEATURE_OVERRIDE_EFFECT_VALUES` + an `ENUM_TABLE` row above — read by
-// `FeatureOverrideService` to decide GRANT/DENY.
-// Triage for DemoBookingStatus (public demo booking, 2026-09-16): new Prisma enum, mirrored
-// immediately as `DEMO_BOOKING_STATUS_VALUES` + an `ENUM_TABLE` row above.
-// (2026-09-17, combined migration-batch merge tree): Feature grants PR-1 and demo booking each
-// independently anticipated the other landing first and bumped this constant by only +1; merged
-// together the true count is +2 over the pre-both baseline (86 → 88), verified directly via
-// `Object.keys(PrismaEnums.$Enums).length` against the merged Prisma client, not summed by hand.
-// Triage for FeatureOverrideKind + FeatureSource (feature grants v2, brief A, 2026-09-17): two
-// brand-new Prisma enums in the SAME migration — verified via
-// `node apps/api/scripts/split-prisma-schema.mjs --check` (88 → 90), not summed by hand.
-// (2026-09-17, migration-batch-2 merge tree): feature grants v2 brief A and email-connect-google
-// (MailboxProvider, MailboxConnectionStatus) merged together — the true count is verified
-// directly via `node apps/api/scripts/split-prisma-schema.mjs --check` (92) against the merged
-// schema folder, never summed by hand.
-// Triage for LabelMode + RestrictionJurisdiction + RestrictionSurface (schema spine PR-S1,
-// 2026-09-19): three brand-new Prisma enums in the SAME migration batch (units/PO minimal,
-// multi-category labels, selling restrictions) — mirrored immediately as `LABEL_MODE_VALUES`/
-// `RESTRICTION_JURISDICTION_VALUES`/`RESTRICTION_SURFACE_VALUES` + their `ENUM_TABLE` rows
-// above; verified via `node apps/api/scripts/split-prisma-schema.mjs --check` (92 → 95).
-// Triage for SnapshotReason (Lane B A2, 2026-09-19): one brand-new Prisma enum in the
-// tenant_feature_config_snapshot migration — mirrored immediately as `SNAPSHOT_REASON_VALUES` +
-// its `ENUM_TABLE` row above; verified via `node apps/api/scripts/split-prisma-schema.mjs --check`
-// (95 → 96).
-// Triage for InvoiceItemSystemKind (#2169, SA-395, 2026-09-26): one brand-new Prisma enum
-// (migration 20260926120000_2169_invoice_item_system_kind) — mirrored immediately as
-// `INVOICE_ITEM_SYSTEM_KIND_VALUES` + its `ENUM_TABLE` row above; verified via
-// `node apps/api/scripts/split-prisma-schema.mjs --check` (96 → 97).
-// Triage for CreditNoteApplyBlockReason (SA-436 PR-1, #2401, 2026-09-27): one brand-new Prisma
-// enum (migration 20260927043000_sa436_credit_auto_apply_off) — mirrored immediately as
-// `CREDIT_NOTE_APPLY_BLOCK_REASON_VALUES` + its `ENUM_TABLE` row above; verified via
-// `node apps/api/scripts/split-prisma-schema.mjs --check` (97 → 98).
-// Triage for OnboardingStage + OnboardingCaseStatus + OnboardingStepStatus + OnboardingActorType
-// (#2159 S1, 2026-09-27): four brand-new Prisma enums (migration
-// 20260927060000_onboarding_s1_cases) — mirrored immediately in packages/types/api/onboarding.ts +
-// their `ENUM_TABLE` rows above; verified via `Object.keys(PrismaEnums.$Enums).length` (98 → 102).
-// Triage for IntakeSectionKey + IntakeSectionStatus (#2159 S2, 2026-09-27): two brand-new Prisma
-// enums (migration 20260927070000_onboarding_s2_intake) — mirrored immediately in
-// packages/types/api/onboarding.ts + their `ENUM_TABLE` rows above (102 → 104).
-// Triage for HandoffRealm (#2653, 2026-09-28): one brand-new Prisma enum (migration
-// 20260929190000_2653_auth_handoff_code), mirrored immediately as HANDOFF_REALM_VALUES in
-// packages/types/api/enums.ts + its `ENUM_TABLE` row above (110 → 111, after M1's four, M2's RecipeStatus and M3's CompositionMode).
+const UNMIRRORED_PRISMA_ENUMS: ReadonlySet<string> = new Set([
+  // The 28 generated enums the count pin left unmirrored (132 total, 104 mirrored, 2026-11-30). To mirror one, add its
+  // `*_VALUES` const and `ENUM_TABLE` row and remove it here. A NEW entry carries its reason on its line.
+  "AddonUnit",
+  "BuyerMergeRequestStatus",
+  "BuyerPaymentRequestKind",
+  "BuyerPaymentRequestStatus",
+  "CommissionAdjustmentKind",
+  "DisconnectedBy",
+  "DriverStatus",
+  "ImportEntityType",
+  "InviteMethod",
+  "LedgerEntryType",
+  "MergeInitiator",
+  "MessageChannel",
+  "MutationType",
+  "NotificationEvent",
+  "OrderSource",
+  "PaymentIdempotencyState", // SA-824: server-only; the clients read the by-key body's lowercase `state`
+  "PlanVersionStatus",
+  "Platform",
+  "RouteKind",
+  "StagingRecordStatus",
+  "StockAlertStatus",
+  "StockCountLineMode",
+  "ThreadStatus",
+  "TobaccoReportStatus",
+  "TriageStatus",
+  "TxnStatus",
+  "UserRole",
+  "WaApprovalStatus",
+]);
 
-// Triage for ProductKind + PackagingLevel + BarcodeSymbology + BarcodeOrigin (#2717 M1, SA-572a,
-// #2728 P1, 2026-09-28): four brand-new Prisma enums (migration
-// 20260928230000_2717_m1_catalog_barcodes_images) — mirrored immediately in
-// packages/types/api/enums.ts + their `ENUM_TABLE` rows above; verified via
-// `node apps/api/scripts/split-prisma-schema.mjs --check` (104 → 108).
-// Triage for RecipeStatus (#2717 M2, SA-574, 2026-09-29): one brand-new Prisma enum (migration
-// 20260929120000_2717_m2_recipes) — mirrored immediately as `RECIPE_STATUS_VALUES` in
-// packages/types/api/enums.ts + its `ENUM_TABLE` row above (108 → 109).
-// Triage for EmailDeliveryStatus (SA-603): brand-new enum, mirrored as
-// `EMAIL_DELIVERY_STATUS_VALUES` + its `ENUM_TABLE` row (109 → 110).
-// Triage for PolicyScopeType (SA-138 phase 1, folded into the SA-603 bundle): brand-new enum,
-// mirrored as `POLICY_SCOPE_TYPE_VALUES` + its `ENUM_TABLE` row (110 → 111).
-// Triage for CompositionMode (#2717 M3, SA-572): brand-new enum, mirrored as `COMPOSITION_MODE_VALUES` + its
-// `ENUM_TABLE` row (109 → 110); the SA-603 bundle's two (EmailDeliveryStatus, PolicyScopeType) follow (110 → 112).
-// Triage for HandoffRealm (#2653, landed on master): mirrored as `HANDOFF_REALM_VALUES` (112 → 113 once merged with the bundle).
-// Triage for FulfillPath (SA-650): an existing enum gaining PICKUP — a value, not a new enum, so the count stays 113;
-// mirrored as `FULFILL_PATH_VALUES` + its `ENUM_TABLE` row.
-// Triage for OperatorPermissionGroup (per-operator feature groups): a brand-new Prisma enum (migration
-// 20261009120000_operator_permission_groups), mirrored as `OPERATOR_PERMISSION_GROUP_VALUES` + its `ENUM_TABLE`
-// row above; verified via `node apps/api/scripts/split-prisma-schema.mjs --check` (113 → 114).
-// Triage for TaxRateSource + InvoiceOrderBillingRole (sitting 4, SA-772 folders 1 and 3; migrations
-// 20261020090100_sales_tax_snapshot + 20261020090300_invoice_order_billing_role): two brand-new Prisma enums, mirrored
-// immediately as `TAX_RATE_SOURCE_VALUES` / `INVOICE_ORDER_BILLING_ROLE_VALUES` + their `ENUM_TABLE` rows above. Derived
-// from the merged schema folder (`grep -h "^enum " apps/api/prisma/schema/*.prisma | wc -l`: 114 on master af182eaad,
-// 116 with the bundle), not hand-picked (114 → 116).
-// Triage for PaymentIdempotencyScope (SA-824, migration 20261021090000_payment_idempotency_key): a brand-new
-// Prisma enum, MIRRORED as `PAYMENT_IDEMPOTENCY_SCOPE_VALUES` + its `ENUM_TABLE` row above (`PaymentKeyScope` in
-// packages/types/api/payment-key.ts is now derived from it, no hand-typed copy; the by-key answers carry it to the
-// web and mobile clients) (116 → 117).
-// Triage for PaymentIdempotencyState (SA-824 race ruling 1, the same unapplied migration folder): a brand-new Prisma
-// enum, explicitly LEFT UNMIRRORED: server-only (CLAIMED / COMPLETED / TOMBSTONED of a key row); the clients read the
-// resolve / by-key body's lowercase `state` ("found" | "tombstoned"), never this enum (117 → 118).
-// Triage for InvoiceUnitDefault (SA-827 PR2, migration 20261020120000_customer_invoice_unit_default) and
-// AdjustmentReason (SA-804(3), SA-828 row 657, migration 20261020130000_stock_movement_adjustment_reason): two
-// brand-new Prisma enums, mirrored as `INVOICE_UNIT_DEFAULT_VALUES` / `ADJUSTMENT_REASON_VALUES` + their `ENUM_TABLE`
-// rows (118 → 120).
-// Triage for TenantStatus, TenantPlan, UserStatus, BuyerAccountStatus and CustomerLinkStatus (SA-1049 R5): five
-// EXISTING Prisma enums the platform-admin badge hand-typed, now mirrored as `TENANT_STATUS_VALUES` …
-// `CUSTOMER_LINK_STATUS_VALUES` + their `ENUM_TABLE` rows above. No enum was added there, so it did not move the count.
-// Triage for CounterDrawerEventKind (W-819, migration 20261024120000_counter_drawer_event): mirrored as
-// `COUNTER_DRAWER_EVENT_KIND_VALUES` + its `ENUM_TABLE` row (the till reads `kind` in the event body) (120 → 121).
-// Triage for InvoiceWriteOffKind (SA-1050 PR-0, migration 20261105120000_invoice_write_off_events_and_bad_debt_group): a
-// brand-new Prisma enum, mirrored as `INVOICE_WRITE_OFF_KIND_VALUES` + its `ENUM_TABLE` row above (121 → 122). The same
-// folder adds BAD_DEBT to the existing OperatorPermissionGroup (a value, not an enum, so no count change from it).
-// Triage for OrderReviewFlagKind (SA-1124 PR-0, migration 20261110000000_order_review_flags_offline): a brand-new Prisma
-// enum, mirrored as `ORDER_REVIEW_FLAG_KIND_VALUES` + its `ENUM_TABLE` row above (122 → 123).
-// Triage for PurchaseOrderChargeKind and PurchaseOrderChargeBasis (SA-1215 set 4, migration 20261124000200_po_charges): two
-// brand-new Prisma enums, mirrored as `PURCHASE_ORDER_CHARGE_KIND_VALUES` / `PURCHASE_ORDER_CHARGE_BASIS_VALUES` + their
-// `ENUM_TABLE` rows above (123 -> 125).
-// Triage for LegacyImportBatchStatus, LegacyImportFileKind, LegacyImportIssueSeverity, LegacySalesDocumentKind,
-// LegacySalesLineKind, LegacyItemMatchMethod (SA-1295 A2, migration 20261126000000_legacy_import_stage1): six brand-new
-// Prisma enums, all MIRRORED as LEGACY_IMPORT_BATCH_STATUS_VALUES … LEGACY_ITEM_MATCH_METHOD_VALUES + their ENUM_TABLE
-// rows (the web import screen shows batch status, file kind, issue severity, document kind, line kind and match method)
-// (125 → 131). IMPORTED_SUMMARY is a value on an existing enum, mirrored in INVOICE_ITEM_SYSTEM_KIND_VALUES; it does not
-// move the count.
-const PINNED_PRISMA_ENUM_COUNT = 131;
+/** `*_VALUES` exports of packages/types/api/enums.ts that are NOT generated Prisma enums (so they have no row). */
+const ENUMS_TS_NON_PRISMA_VALUES: ReadonlySet<string> = new Set([
+  "OPEN_INVOICE_STATUS_VALUES", // a subset of INVOICE_STATUS_VALUES (pinned by open-invoice-statuses-pin.spec.ts)
+  "ORDER_STATUS_GROUP_VALUES", // UX guide B12: list status groups
+  "RESTRICTION_ADDRESS_PRECEDENCE_VALUES", // a SystemConfig value, not a column enum
+  "RETURN_HOLD_REASON_VALUES", // Return.holdReason is a plain-string column
+  "RETURN_PRICE_SOURCE_VALUES", // a plain-string column
+  "TO_COLLECT_METHOD_VALUES", // SA-1026: a subset of PAYMENT_METHOD_VALUES
+  "TO_COLLECT_STATE_VALUES", // SA-1026: a derived wire state
+]);
 
-describe("enum triage tripwire: generated Prisma enum count (L-072)", () => {
-  it("pins the number of generated Prisma enums — a new enum must be triaged into ENUM_TABLE or explicitly left unmirrored", () => {
-    expect(Object.keys(PrismaEnums.$Enums).length).toBe(PINNED_PRISMA_ENUM_COUNT);
-    // ENUM_TABLE is the mirrored subset, never the whole set — a future edit that turns this
-    // into an equality assertion would be wrong, so pin the relationship it actually has.
-    expect(ENUM_TABLE.length).toBeLessThan(PINNED_PRISMA_ENUM_COUNT);
+interface TriageInput {
+  /** Generated enums by name: `@prisma/client`'s `$Enums`. */
+  prismaEnums: Record<string, Record<string, string>>;
+  table: ReadonlyArray<readonly [string, string]>;
+  unmirrored: ReadonlySet<string>;
+  /** Every export of `@routeflow/types`. */
+  shared: Record<string, unknown>;
+  /** The `*_VALUES` names packages/types/api/enums.ts exports. */
+  enumsTsValues: readonly string[];
+  enumsTsNonPrisma: ReadonlySet<string>;
+}
+
+/** "ESTIMATE_STATUS" and "EstimateStatus" both become "estimatestatus". */
+const squash = (name: string) => name.replace(/_/g, "").toLowerCase();
+
+/** Every way the mirrors and the generated enums disagree; [] when they agree. Pure: the red cases feed it fixtures. */
+function triageProblems(i: TriageInput): string[] {
+  const problems: string[] = [];
+  const mirrorsOf = new Map<string, string[]>();
+  const enumsOf = new Map<string, string[]>();
+  for (const [c, e] of i.table) {
+    mirrorsOf.set(e, [...(mirrorsOf.get(e) ?? []), c]);
+    enumsOf.set(c, [...(enumsOf.get(c) ?? []), e]);
+  }
+  for (const [e, cs] of mirrorsOf)
+    if (cs.length > 1)
+      problems.push(`${e} has ${cs.length} mirrors (${cs.join(", ")}); exactly one`);
+  for (const [c, es] of enumsOf)
+    if (es.length > 1)
+      problems.push(`${c} has ${es.length} ENUM_TABLE rows (${es.join(", ")}); exactly one`);
+
+  for (const e of Object.keys(i.prismaEnums)) {
+    const mirrored = mirrorsOf.has(e);
+    const unmirrored = i.unmirrored.has(e);
+    if (!mirrored && !unmirrored)
+      problems.push(
+        `Prisma enum ${e} is untriaged: add its *_VALUES mirror and ENUM_TABLE row, or list it in UNMIRRORED_PRISMA_ENUMS with a reason`,
+      );
+    if (mirrored && unmirrored)
+      problems.push(`Prisma enum ${e} is both mirrored and listed unmirrored`);
+  }
+  for (const e of i.unmirrored)
+    if (!(e in i.prismaEnums))
+      problems.push(`UNMIRRORED_PRISMA_ENUMS lists ${e}, which is not a generated Prisma enum`);
+
+  for (const [c, e] of i.table) {
+    const prisma = i.prismaEnums[e];
+    if (!prisma) {
+      problems.push(
+        `orphan mirror ${c}: ENUM_TABLE maps it to ${e}, which is not a generated Prisma enum`,
+      );
+      continue;
+    }
+    const actual = i.shared[c];
+    if (!Array.isArray(actual)) {
+      problems.push(`${c} (mirror of ${e}) is not an array export of @routeflow/types`);
+      continue;
+    }
+    const expected = Object.values(prisma);
+    const missing = expected.filter((v) => !actual.includes(v));
+    const extra = actual.filter((v) => !expected.includes(v as string));
+    if (missing.length > 0 || extra.length > 0 || actual.length !== expected.length)
+      problems.push(
+        `${c} does not match Prisma ${e}: missing [${missing.join(", ")}], extra [${extra.join(", ")}], ` +
+          `${actual.length} members vs ${expected.length}`,
+      );
+  }
+
+  const rowed = new Set(i.table.map(([c]) => c));
+  for (const c of i.enumsTsValues)
+    if (!rowed.has(c) && !i.enumsTsNonPrisma.has(c))
+      problems.push(
+        `orphan mirror ${c} in packages/types/api/enums.ts: no ENUM_TABLE row, and not listed in ENUMS_TS_NON_PRISMA_VALUES`,
+      );
+  for (const c of i.enumsTsNonPrisma)
+    if (!i.enumsTsValues.includes(c))
+      problems.push(
+        `ENUMS_TS_NON_PRISMA_VALUES lists ${c}, which packages/types/api/enums.ts does not export`,
+      );
+  const enumBySquashed = new Map(Object.keys(i.prismaEnums).map((e) => [squash(e), e]));
+  for (const c of Object.keys(i.shared)) {
+    if (!c.endsWith("_VALUES") || rowed.has(c)) continue;
+    const e = enumBySquashed.get(squash(c.slice(0, -"_VALUES".length)));
+    if (e)
+      problems.push(
+        `${c} is named after Prisma enum ${e} but has no ENUM_TABLE row (an unpinned mirror)`,
+      );
+  }
+  return problems;
+}
+
+const PRISMA_ENUMS = PrismaEnums.$Enums as unknown as Record<string, Record<string, string>>;
+const ENUMS_TS_VALUES = Array.from(
+  fs
+    .readFileSync(path.join(REPO_ROOT, "packages/types/api/enums.ts"), "utf8")
+    .matchAll(/^export const ([A-Z][A-Z0-9_]*_VALUES)\b/gm),
+).map((m) => m[1]);
+const REAL: TriageInput = {
+  prismaEnums: PRISMA_ENUMS,
+  table: ENUM_TABLE,
+  unmirrored: UNMIRRORED_PRISMA_ENUMS,
+  shared: SHARED,
+  enumsTsValues: ENUMS_TS_VALUES,
+  enumsTsNonPrisma: ENUMS_TS_NON_PRISMA_VALUES,
+};
+
+describe("enum triage (L-072, W-1572): every generated Prisma enum is mirrored or deliberately unmirrored, by name", () => {
+  it("the real mirrors and the generated enums agree, with no count to bump", () => {
+    expect(triageProblems(REAL)).toEqual([]);
+    // Guards against a vacuous pass (an empty client, an unreadable enums.ts).
+    expect(Object.keys(PRISMA_ENUMS).length).toBeGreaterThan(ENUM_TABLE.length);
+    expect(ENUMS_TS_VALUES.length).toBeGreaterThan(ENUM_TABLE.length / 2);
+  });
+
+  it("RED: a Prisma enum with no mirror and no unmirrored entry", () => {
+    const prismaEnums = { ...PRISMA_ENUMS, AcmeWidgetState: { OPEN: "OPEN" } };
+    expect(triageProblems({ ...REAL, prismaEnums })).toEqual([
+      expect.stringContaining("Prisma enum AcmeWidgetState is untriaged"),
+    ]);
+  });
+
+  it("RED: a mirror missing a member, with an extra member, or with a duplicated member", () => {
+    const real = SHARED.ESTIMATE_STATUS_VALUES as string[];
+    const sameLengthMissing = [real[0], ...real.slice(0, -1)]; // the last member gone, a duplicate in its place
+    for (const wrong of [
+      real.slice(1),
+      [...real, "EXPIRED"],
+      [...real, real[0]],
+      sameLengthMissing,
+    ]) {
+      const problems = triageProblems({
+        ...REAL,
+        shared: { ...SHARED, ESTIMATE_STATUS_VALUES: wrong },
+      });
+      expect(problems).toEqual([
+        expect.stringContaining("ESTIMATE_STATUS_VALUES does not match Prisma EstimateStatus"),
+      ]);
+    }
+  });
+
+  it("RED: an orphan mirror (its enum gone, or a *_VALUES in enums.ts with no row)", () => {
+    const { EstimateStatus: _gone, ...prismaEnums } = PRISMA_ENUMS;
+    expect(triageProblems({ ...REAL, prismaEnums })).toEqual([
+      expect.stringContaining("orphan mirror ESTIMATE_STATUS_VALUES"),
+    ]);
+    expect(
+      triageProblems({ ...REAL, enumsTsValues: [...ENUMS_TS_VALUES, "ACME_GHOST_VALUES"] }),
+    ).toEqual([expect.stringContaining("orphan mirror ACME_GHOST_VALUES")]);
+  });
+
+  it("RED: a *_VALUES export named after an unmirrored Prisma enum but left out of ENUM_TABLE", () => {
+    const shared = { ...SHARED, ROUTE_KIND_VALUES: Object.values(PRISMA_ENUMS.RouteKind) };
+    expect(triageProblems({ ...REAL, shared })).toEqual([
+      expect.stringContaining("ROUTE_KIND_VALUES is named after Prisma enum RouteKind"),
+    ]);
+  });
+
+  it("RED: a stale or contradictory unmirrored entry, two mirrors of one enum, a stale non-Prisma entry", () => {
+    expect(
+      triageProblems({ ...REAL, unmirrored: new Set([...UNMIRRORED_PRISMA_ENUMS, "AcmeRemoved"]) }),
+    ).toEqual([expect.stringContaining("UNMIRRORED_PRISMA_ENUMS lists AcmeRemoved")]);
+    expect(
+      triageProblems({
+        ...REAL,
+        unmirrored: new Set([...UNMIRRORED_PRISMA_ENUMS, "EstimateStatus"]),
+      }),
+    ).toEqual([expect.stringContaining("EstimateStatus is both mirrored and listed unmirrored")]);
+    const table = [...ENUM_TABLE, ["QUOTE_STATUS_VALUES", "EstimateStatus"] as const];
+    const shared = { ...SHARED, QUOTE_STATUS_VALUES: SHARED.ESTIMATE_STATUS_VALUES };
+    expect(triageProblems({ ...REAL, table, shared })).toEqual([
+      expect.stringContaining("EstimateStatus has 2 mirrors"),
+    ]);
+    const twin = { ...PRISMA_ENUMS, AcmeTwinStatus: PRISMA_ENUMS.EstimateStatus };
+    const twinTable = [...ENUM_TABLE, ["ESTIMATE_STATUS_VALUES", "AcmeTwinStatus"] as const];
+    expect(triageProblems({ ...REAL, prismaEnums: twin, table: twinTable })).toEqual([
+      expect.stringContaining("ESTIMATE_STATUS_VALUES has 2 ENUM_TABLE rows"),
+    ]);
+    expect(
+      triageProblems({
+        ...REAL,
+        enumsTsNonPrisma: new Set([...ENUMS_TS_NON_PRISMA_VALUES, "ACME_OLD_VALUES"]),
+      }),
+    ).toEqual([expect.stringContaining("ENUMS_TS_NON_PRISMA_VALUES lists ACME_OLD_VALUES")]);
+  });
+
+  it("GREEN: a new enum AND its mirror need only the new row, no count edit", () => {
+    const prismaEnums = { ...PRISMA_ENUMS, AcmeWidgetState: { OPEN: "OPEN", SHUT: "SHUT" } };
+    const table = [...ENUM_TABLE, ["ACME_WIDGET_STATE_VALUES", "AcmeWidgetState"] as const];
+    const shared = { ...SHARED, ACME_WIDGET_STATE_VALUES: ["OPEN", "SHUT"] };
+    const enumsTsValues = [...ENUMS_TS_VALUES, "ACME_WIDGET_STATE_VALUES"];
+    expect(triageProblems({ ...REAL, prismaEnums, table, shared, enumsTsValues })).toEqual([]);
+  });
+
+  it("GREEN: two PRs that each add a different enum both pass alone AND merged (the count pin's collision)", () => {
+    const pr = (name: string, constName: string) => ({
+      prismaEnums: { [name]: { A: "A" } },
+      table: [[constName, name] as const],
+      shared: { [constName]: ["A"] },
+    });
+    const a = pr("AcmeAlphaKind", "ACME_ALPHA_KIND_VALUES");
+    const b = pr("AcmeBetaKind", "ACME_BETA_KIND_VALUES");
+    const apply = (...prs: Array<ReturnType<typeof pr>>) =>
+      triageProblems({
+        ...REAL,
+        prismaEnums: Object.assign({}, PRISMA_ENUMS, ...prs.map((p) => p.prismaEnums)),
+        table: [...ENUM_TABLE, ...prs.flatMap((p) => p.table)],
+        shared: Object.assign({}, SHARED, ...prs.map((p) => p.shared)),
+        enumsTsValues: [...ENUMS_TS_VALUES, ...prs.flatMap((p) => p.table.map(([c]) => c))],
+      });
+    expect(apply(a)).toEqual([]);
+    expect(apply(b)).toEqual([]);
+    expect(apply(a, b)).toEqual([]);
   });
 });
 
@@ -466,7 +600,7 @@ describe("regression: hand-typed web/mobile enum mirrors must not re-drift (L-07
 describe("REG-743-N6: TenantClass mirror is pinned", () => {
   it("TenantClass mirror is pinned", () => {
     // No `TENANT_CLASS_VALUES` export exists in packages/types/api/enums.ts yet
-    // (see the triage note above `PINNED_PRISMA_ENUM_COUNT`) — `SHARED` therefore
+    // (it was then left unmirrored by triage) — `SHARED` therefore
     // has no such key and `readSharedEnums()`'s import guard falls through to an
     // empty actual array, which can never equal the four real Prisma values.
     // Fails on head with the empty-array vs. 4-member mismatch; passes once

@@ -7,6 +7,10 @@
  * C7 (observe and report): a charge and its replacement (the self-RESTRICT `reversesChargeId`), and a receipt and its
  * reversal (`reversesReceiptId`, reached through the PO cascade), go in one wipe.
  *
+ * C8 (W-1483 P2): a posted allocation can never be deleted (the posting's FK to it is RESTRICT), and the wipe cascades charge
+ * -> allocation, so the wipe deletes the tenant's postings (a posting and its reversal) FIRST. On the old order it aborts on the
+ * posting FK and rolls back.
+ *
  * Runs only under `npm run local:test:db`. Every tenant is a throwaway `qa-wpc-<run>-<n>` slug (`assertTestTenant`).
  */
 import { Test } from "@nestjs/testing";
@@ -60,6 +64,12 @@ describeDb("SA-1268 C6/C7: clearFinancialData with PO charges (real Postgres)", 
     const swallow = () => undefined;
     for (const tenantId of tenantIds) {
       const po = { po: { tenantId } };
+      // postings first (RESTRICT to their allocation), then their movements
+      await prisma.purchaseOrderChargePosting
+        .deleteMany({ where: { tenantId, reversesPostingId: { not: null } } })
+        .catch(swallow);
+      await prisma.purchaseOrderChargePosting.deleteMany({ where: { tenantId } }).catch(swallow);
+      await prisma.stockMovement.deleteMany({ where: { tenantId } }).catch(swallow);
       // replacements first: the self-RESTRICT links block a one-statement delete of a chain only if mis-ordered
       await prisma.purchaseOrderCharge
         .deleteMany({ where: { ...po, reversesChargeId: { not: null } } })
@@ -169,6 +179,44 @@ describeDb("SA-1268 C6/C7: clearFinancialData with PO charges (real Postgres)", 
     receiptLines: await prisma.purchaseOrderReceiptLine.count({ where: { tenantId } }),
   });
 
+  /** A posting on the actual charge's allocation, a LANDED_COST movement for it, and a reversal posting of the first. */
+  async function seedPostings(s: { tenantId: string; actualId: string }, productId: string) {
+    const allocation = await prisma.purchaseOrderChargeAllocation.findFirstOrThrow({
+      where: { chargeId: s.actualId },
+    });
+    const movement = await prisma.stockMovement.create({
+      data: { tenantId: s.tenantId, productId, type: "LANDED_COST", quantity: 0, costValue: 120 },
+    });
+    const posting = (over: Record<string, unknown>) => ({
+      tenantId: s.tenantId,
+      chargeAllocationId: allocation.id,
+      productId,
+      allocated: 120,
+      toStock: 120,
+      toOpenOrders: 0,
+      toCogs: 0,
+      received: 10,
+      inStock: 10,
+      openOrderPieces: 0,
+      alreadyInvoiced: 0,
+      mode: "CAPITALISED" as const,
+      effectiveAt: new Date("2026-11-01T00:00:00Z"),
+      ...over,
+    });
+    const first = await prisma.purchaseOrderChargePosting.create({
+      data: posting({ stockMovementId: movement.id }),
+    });
+    await prisma.purchaseOrderChargePosting.create({
+      data: posting({
+        reversesPostingId: first.id,
+        allocated: -120,
+        toStock: -120,
+        received: -10,
+        inStock: -10,
+      }),
+    });
+  }
+
   it("C6: a tenant with one ACTUAL charge on a bill wipes: no charges, bills or POs afterwards (master order: P2003 rollback)", async () => {
     const s = await seed("one", false);
 
@@ -191,6 +239,29 @@ describeDb("SA-1268 C6/C7: clearFinancialData with PO charges (real Postgres)", 
 
     await wipe(s.tenantId);
 
+    expect(await counts(s.tenantId)).toEqual({
+      charges: 0,
+      allocations: 0,
+      bills: 0,
+      pos: 0,
+      receipts: 0,
+      receiptLines: 0,
+    });
+  }, 60_000);
+
+  it("C8: a posted charge (a posting and its reversal on the allocation) wipes: no postings, charges, bills or POs afterwards", async () => {
+    const s = await seed("posted", false);
+    const product = await prisma.product.findFirstOrThrow({ where: { tenantId: s.tenantId } });
+    await seedPostings(s, product.id);
+    expect(await prisma.purchaseOrderChargePosting.count({ where: { tenantId: s.tenantId } })).toBe(
+      2,
+    );
+
+    await wipe(s.tenantId);
+
+    expect(await prisma.purchaseOrderChargePosting.count({ where: { tenantId: s.tenantId } })).toBe(
+      0,
+    );
     expect(await counts(s.tenantId)).toEqual({
       charges: 0,
       allocations: 0,

@@ -1,2 +1,8 @@
 node scripts/check-staged-file-size.mjs
-npx lint-staged
+# Format staged files with lint-staged (prettier). A tree with no packages (no node_modules) cannot run it: the
+# dependency-free size check above is the whole hook there, it says so in one line, and CI runs the format check.
+if node scripts/hook-fallback.mjs has lint-staged; then
+  npx lint-staged
+else
+  node scripts/hook-fallback.mjs notice pre-commit
+fi

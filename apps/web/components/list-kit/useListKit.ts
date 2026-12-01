@@ -1,11 +1,13 @@
 "use client";
 
 import * as React from "react";
+import { usePathname, useRouter } from "next/navigation";
 import type { OnChangeFn, SortingState, VisibilityState } from "@tanstack/react-table";
 import { readListPrefHidden, type ListColumnRule } from "@routeflow/types";
 import { useUrlSearch } from "@/lib/hooks/useUrlSearch";
 import { useResetPageOnChange, useUrlPage } from "@/lib/hooks/useUrlPage";
-import { useUrlSort, type SortDir } from "@/lib/hooks/useUrlSort";
+import { SORT_PARAM_KEYS, useUrlSort, type SortDir } from "@/lib/hooks/useUrlSort";
+import type { UrlParamsWriter } from "@/lib/hooks/useUrlFilters";
 
 // The one home of list state for a kit list (SA-1300 (a)). Search, page and sort live in the URL
 // through the existing hooks, so Back from a row and a reload keep them. Hidden columns go through a
@@ -43,9 +45,17 @@ export interface UseListKitOptions {
   defaultSort: ListSort;
   /** The URL key of the search box (defaults to `search`). */
   searchKey?: string;
+  /**
+   * A screen with a filter hook passes that hook's `writeParams`, so a sort goes out on the same
+   * `router.replace` path as the filters (Next drops a pending replace when a replaceState lands
+   * beside it; see useUrlSort). Without it the kit writes with `router.replace` itself.
+   */
+  write?: UrlParamsWriter;
 }
 
-export function useListKit({ columns, store, defaultSort, searchKey }: UseListKitOptions) {
+export function useListKit({ columns, store, defaultSort, searchKey, write }: UseListKitOptions) {
+  const router = useRouter();
+  const pathname = usePathname();
   const [search, setSearch, debouncedSearch] = useUrlSearch(searchKey);
   const [page, setPage] = useUrlPage();
 
@@ -53,8 +63,38 @@ export function useListKit({ columns, store, defaultSort, searchKey }: UseListKi
     const keys = columns.map((c) => c.sortKey).filter((k): k is string => !!k);
     return [...new Set([defaultSort.key, ...keys])];
   }, [columns, defaultSort.key]);
-  const [sortKey, sortDir, setSort] = useUrlSort(allowed, defaultSort.key, defaultSort.dir);
+  // useUrlSort reads the sort; the kit writes it, because a kit list's server sorts the whole list
+  // and a new order must start again at page 1 in the SAME write (R-583: one write per change).
+  const [sortKey, sortDir] = useUrlSort(allowed, defaultSort.key, defaultSort.dir);
   const sort = React.useMemo<ListSort>(() => ({ key: sortKey, dir: sortDir }), [sortKey, sortDir]);
+
+  const setSort = React.useCallback(
+    (key: string, dir: SortDir) => {
+      const isDefault =
+        !allowed.includes(key) || (key === defaultSort.key && dir === defaultSort.dir);
+      const apply = (params: URLSearchParams) => {
+        if (isDefault) {
+          for (const k of SORT_PARAM_KEYS) params.delete(k);
+        } else {
+          params.set("sort", key);
+          params.set("dir", dir);
+        }
+      };
+      if (write) {
+        // No keepPage: the screen's writer drops `page` in this same write.
+        write(apply);
+        return;
+      }
+      const params = new URLSearchParams(window.location.search);
+      const before = params.toString();
+      apply(params);
+      params.delete("page");
+      const qs = params.toString();
+      if (qs === before) return;
+      router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    },
+    [allowed, defaultSort.key, defaultSort.dir, write, router, pathname],
+  );
 
   const hidden = React.useMemo(
     () => readListPrefHidden(store.value, columns),
@@ -88,18 +128,25 @@ export function useListKit({ columns, store, defaultSort, searchKey }: UseListKi
       const next = typeof updater === "function" ? updater(sorting) : updater;
       const first = next[0];
       if (!first) {
-        setSort(defaultSort.key, defaultSort.dir);
+        // TanStack clears a column after its second direction. When the shown order is the
+        // default's own key, "back to the default" would change nothing, so the header could never
+        // reverse it (R-583 M1): reverse it instead. Any other column goes back to the default.
+        if (sort.key === defaultSort.key) {
+          setSort(sort.key, sort.dir === "desc" ? "asc" : "desc");
+        } else {
+          setSort(defaultSort.key, defaultSort.dir);
+        }
         return;
       }
       const col = columns.find((c) => c.id === first.id);
       if (!col?.sortKey) return;
       setSort(col.sortKey, first.desc ? "desc" : "asc");
     },
-    [columns, defaultSort.key, defaultSort.dir, setSort, sorting],
+    [columns, defaultSort.key, defaultSort.dir, setSort, sort, sorting],
   );
 
-  // The server sorts the whole list, so a new search or a new order starts again at page 1.
-  useResetPageOnChange(setPage, [debouncedSearch, sort.key, sort.dir]);
+  // A new search starts again at page 1. A new order does so in its own write (setSort above).
+  useResetPageOnChange(setPage, [debouncedSearch]);
 
   return {
     search,

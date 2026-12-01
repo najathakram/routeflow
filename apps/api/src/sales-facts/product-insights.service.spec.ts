@@ -79,27 +79,31 @@ describe("ProductInsightsService (#2118)", () => {
   describe("fail-closed context", () => {
     it("refuses a tenant-less (SUPER_ADMIN) context before reading anything", async () => {
       prisma.getTenantId.mockReturnValue(null);
-      await expect(service.getProductInsights("p1", {})).rejects.toBeInstanceOf(
-        BadRequestException,
-      );
-      await expect(service.getProductSalesPage("p1", {})).rejects.toBeInstanceOf(
-        BadRequestException,
-      );
+      await expect(
+        service.getProductInsights("p1", {}, { costVisible: false }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      await expect(
+        service.getProductSalesPage("p1", {}, { costVisible: false }),
+      ).rejects.toBeInstanceOf(BadRequestException);
       expect(prisma.invoice.findMany).not.toHaveBeenCalled();
     });
 
     it("404s an unknown product (a deactivated one is still found by id)", async () => {
       prisma.product.findFirst.mockResolvedValue(null);
-      await expect(service.getProductInsights("nope", {})).rejects.toBeInstanceOf(
-        NotFoundException,
-      );
+      await expect(
+        service.getProductInsights("nope", {}, { costVisible: false }),
+      ).rejects.toBeInstanceOf(NotFoundException);
       const where = prisma.product.findFirst.mock.calls[0][0].where;
       expect(where).toEqual({ id: "nope", tenantId: "test-tenant" }); // no isActive filter
     });
 
     it("refuses an over-long window before any line read (the controller answers 400)", async () => {
       await expect(
-        service.getProductInsights("p1", { from: "2023-01-01", to: "2026-09-25" }),
+        service.getProductInsights(
+          "p1",
+          { from: "2023-01-01", to: "2026-09-25" },
+          { costVisible: false },
+        ),
       ).rejects.toBeInstanceOf(InsightWindowError);
       expect(prisma.invoice.findMany).not.toHaveBeenCalled();
     });
@@ -107,7 +111,11 @@ describe("ProductInsightsService (#2118)", () => {
 
   describe("GET insights — read shapes", () => {
     it("reads lines THROUGH Invoice, accrual basis, explicit tenant, exact issue-day window", async () => {
-      await service.getProductInsights("p1", { from: "2026-06-01", to: "2026-08-31" });
+      await service.getProductInsights(
+        "p1",
+        { from: "2026-06-01", to: "2026-08-31" },
+        { costVisible: false },
+      );
 
       expect(prisma.invoiceItem.findMany).not.toHaveBeenCalled();
       const args = prisma.invoice.findMany.mock.calls[0][0];
@@ -126,7 +134,11 @@ describe("ProductInsightsService (#2118)", () => {
     });
 
     it("windows credit notes on the REAL instants of the tenant's local days (A5)", async () => {
-      await service.getProductInsights("p1", { from: "2026-06-01", to: "2026-08-31" });
+      await service.getProductInsights(
+        "p1",
+        { from: "2026-06-01", to: "2026-08-31" },
+        { costVisible: false },
+      );
 
       const cn = prisma.creditNote.findMany.mock.calls[0][0].where;
       expect(cn).toEqual({
@@ -142,7 +154,11 @@ describe("ProductInsightsService (#2118)", () => {
     });
 
     it("SA-401a: the credit-note read stays amount-only per item — { invoiceItemId, amount }, nothing that could drive a proration", async () => {
-      await service.getProductInsights("p1", { from: "2026-06-01", to: "2026-08-31" });
+      await service.getProductInsights(
+        "p1",
+        { from: "2026-06-01", to: "2026-08-31" },
+        { costVisible: false },
+      );
       const select = prisma.creditNote.findMany.mock.calls[0][0].select;
       expect(select.items).toEqual({ select: { invoiceItemId: true, amount: true } });
     });
@@ -162,7 +178,11 @@ describe("ProductInsightsService (#2118)", () => {
           items: [],
         },
       ]);
-      await service.getProductInsights("p1", { from: "2026-06-01", to: "2026-08-31" });
+      await service.getProductInsights(
+        "p1",
+        { from: "2026-06-01", to: "2026-08-31" },
+        { costVisible: false },
+      );
       const second = prisma.creditNote.findMany.mock.calls[1][0];
       expect(second.where).toEqual({
         tenantId: "test-tenant",
@@ -175,7 +195,11 @@ describe("ProductInsightsService (#2118)", () => {
     it("reads returns of the product ONLY through window-bounded terms: an external refund in the window, or a credit note created in it — never all-time", async () => {
       // The credit-note term's ids come from a join bounded on the note's createdAt.
       prisma.$queryRaw.mockResolvedValueOnce([{ id: "r-cn" }]);
-      await service.getProductInsights("p1", { from: "2026-06-01", to: "2026-08-31" });
+      await service.getProductInsights(
+        "p1",
+        { from: "2026-06-01", to: "2026-08-31" },
+        { costVisible: false },
+      );
 
       const window = {
         gte: new Date("2026-06-01T04:00:00.000Z"),
@@ -200,7 +224,11 @@ describe("ProductInsightsService (#2118)", () => {
 
     it("an unconfigured tenant (no TenantConfig) uses UTC day bounds, never a guessed zone", async () => {
       prisma.tenantConfig.findUnique.mockResolvedValue(null);
-      const res = await service.getProductInsights("p1", { from: "2026-06-01", to: "2026-06-30" });
+      const res = await service.getProductInsights(
+        "p1",
+        { from: "2026-06-01", to: "2026-06-30" },
+        { costVisible: false },
+      );
       expect(res.window.timezone).toBe("UTC");
       expect(prisma.creditNote.findMany.mock.calls[0][0].where.createdAt).toEqual({
         gte: new Date("2026-06-01T00:00:00.000Z"),
@@ -227,7 +255,11 @@ describe("ProductInsightsService (#2118)", () => {
         },
       ]);
 
-      const res = await service.getProductInsights("p1", { from: "2026-07-01", to: "2026-07-31" });
+      const res = await service.getProductInsights(
+        "p1",
+        { from: "2026-07-01", to: "2026-07-31" },
+        { costVisible: false },
+      );
 
       expect(res.totals).toMatchObject({
         lineGross: 60,
@@ -249,7 +281,7 @@ describe("ProductInsightsService (#2118)", () => {
     it("plan §E pin: 3 invoices × 2 lines, limit 4 → 4 lines + cursor; the next page → 2 lines, no cursor", async () => {
       prisma.invoice.findMany.mockResolvedValueOnce([inv(1), inv(2), inv(3)]);
 
-      const page1 = await service.getProductSalesPage("p1", { limit: 4 });
+      const page1 = await service.getProductSalesPage("p1", { limit: 4 }, { costVisible: false });
 
       expect(page1.lines.map((l) => l.lineId)).toEqual([
         "inv-1-line-2",
@@ -264,10 +296,14 @@ describe("ProductInsightsService (#2118)", () => {
       // The DB answers the inclusive keyset "at or after inv-2": inv-2 is re-read, and both of
       // its lines were already served, so only inv-3's come back.
       prisma.invoice.findMany.mockResolvedValueOnce([inv(2), inv(3)]);
-      const page2 = await service.getProductSalesPage("p1", {
-        limit: 4,
-        cursor: page1.nextCursor as string,
-      });
+      const page2 = await service.getProductSalesPage(
+        "p1",
+        {
+          limit: 4,
+          cursor: page1.nextCursor as string,
+        },
+        { costVisible: false },
+      );
       expect(page2.lines.map((l) => l.lineId)).toEqual(["inv-3-line-2", "inv-3-line-1"]);
       expect(page2.nextCursor).toBeNull();
 
@@ -289,7 +325,7 @@ describe("ProductInsightsService (#2118)", () => {
 
     it("a page can end mid-invoice and the next one resumes after the served line", async () => {
       prisma.invoice.findMany.mockResolvedValueOnce([inv(1), inv(2), inv(3)]);
-      const page1 = await service.getProductSalesPage("p1", { limit: 3 });
+      const page1 = await service.getProductSalesPage("p1", { limit: 3 }, { costVisible: false });
       expect(page1.lines.map((l) => l.lineId)).toEqual([
         "inv-1-line-2",
         "inv-1-line-1",
@@ -297,10 +333,14 @@ describe("ProductInsightsService (#2118)", () => {
       ]);
 
       prisma.invoice.findMany.mockResolvedValueOnce([inv(2), inv(3)]);
-      const page2 = await service.getProductSalesPage("p1", {
-        limit: 3,
-        cursor: page1.nextCursor as string,
-      });
+      const page2 = await service.getProductSalesPage(
+        "p1",
+        {
+          limit: 3,
+          cursor: page1.nextCursor as string,
+        },
+        { costVisible: false },
+      );
       expect(page2.lines.map((l) => l.lineId)).toEqual([
         "inv-2-line-1",
         "inv-3-line-2",
@@ -310,11 +350,15 @@ describe("ProductInsightsService (#2118)", () => {
     });
 
     it("filters to one buyer and keeps the accrual predicate", async () => {
-      await service.getProductSalesPage("p1", {
-        customerId: "c9",
-        from: "2026-01-01",
-        to: "2026-01-31",
-      });
+      await service.getProductSalesPage(
+        "p1",
+        {
+          customerId: "c9",
+          from: "2026-01-01",
+          to: "2026-01-31",
+        },
+        { costVisible: false },
+      );
       const where = prisma.invoice.findMany.mock.calls[0][0].where;
       expect(where).toMatchObject({
         tenantId: "test-tenant",
@@ -328,9 +372,9 @@ describe("ProductInsightsService (#2118)", () => {
     });
 
     it("refuses a forged cursor (the controller answers 400)", async () => {
-      await expect(service.getProductSalesPage("p1", { cursor: "e30" })).rejects.toBeInstanceOf(
-        InvalidLineCursorError,
-      );
+      await expect(
+        service.getProductSalesPage("p1", { cursor: "e30" }, { costVisible: false }),
+      ).rejects.toBeInstanceOf(InvalidLineCursorError);
     });
 
     it("badges written-off lines and carries each line's credited amount and returned pieces", async () => {
@@ -353,7 +397,7 @@ describe("ProductInsightsService (#2118)", () => {
         },
       ]);
 
-      const page = await service.getProductSalesPage("p1", {});
+      const page = await service.getProductSalesPage("p1", {}, { costVisible: false });
 
       expect(page.lines).toHaveLength(2);
       expect(page.lines.every((l) => l.writtenOff)).toBe(true);
@@ -381,7 +425,7 @@ describe("ProductInsightsService (#2118)", () => {
       // Even a product that is NOT boxed today never reinterprets the stored snapshot.
       prisma.product.findFirst.mockResolvedValue({ ...PRODUCT_ROW, unitsPerBox: null });
 
-      const page = await service.getProductSalesPage("p1", {});
+      const page = await service.getProductSalesPage("p1", {}, { costVisible: false });
 
       expect(page.lines).toHaveLength(1);
       expect(page.lines[0]).toMatchObject({ qty: 3, lineTotal: 90, perPiece: null }); // never 30
@@ -467,6 +511,205 @@ describe("ProductInsightsService (#2118)", () => {
       await expect(
         service.prepareCsvExport("p1", { from: "2026-09-01", to: "2026-08-01" }),
       ).rejects.toBeInstanceOf(InsightWindowError);
+    });
+  });
+
+  describe("W-1498 margin (T4, T5)", () => {
+    const tenPieces = (id: string, subtotal: number, over: Record<string, unknown> = {}) => ({
+      id,
+      createdAt: new Date("2026-07-18T15:00:00Z"),
+      qty: D(10),
+      subtotal: D(subtotal),
+      unitPrice: D(2.5),
+      originalPrice: null,
+      priceType: "STANDARD",
+      boxes: 0,
+      pieces: 10,
+      unitsPerBox: 12,
+      unitLabel: null,
+      ...over,
+    });
+    const SNAPSHOT = [
+      { productId: "p1", effectiveAt: new Date("2026-07-01T00:00:00Z"), avgCostAfter: D(1.2) },
+    ];
+
+    it("T4: a cost viewer gets costOfSale / margin / marginFraction per line", async () => {
+      prisma.invoice.findMany.mockResolvedValueOnce([inv(2, { items: [tenPieces("l1", 25)] })]);
+      prisma.stockMovement.findMany.mockResolvedValue(SNAPSHOT);
+      prisma.product.findMany.mockResolvedValue([]);
+
+      const page = await service.getProductSalesPage("p1", {}, { costVisible: true });
+
+      expect(page.lines[0]).toMatchObject({ costOfSale: 12, margin: 13, marginFraction: 0.52 });
+      const read = prisma.stockMovement.findMany.mock.calls[0][0];
+      expect(read.where.productId).toBe("p1");
+      // Bounded to the page: from its oldest sale day to a day past its newest (inv(2) is 2026-07-18).
+      expect(read.where.effectiveAt).toEqual({
+        gte: new Date("2026-07-18T00:00:00.000Z"),
+        lte: new Date("2026-07-19T00:00:00.000Z"),
+      });
+      // Plus one opening snapshot strictly before the page.
+      const opening = prisma.stockMovement.findFirst.mock.calls[0][0];
+      expect(opening.where.effectiveAt).toEqual({ lt: new Date("2026-07-18T00:00:00.000Z") });
+    });
+
+    it("T4: a snapshot dated after the sale day never costs that sale", async () => {
+      prisma.invoice.findMany.mockResolvedValueOnce([inv(2, { items: [tenPieces("l1", 25)] })]);
+      prisma.stockMovement.findMany.mockResolvedValue([
+        ...SNAPSHOT,
+        { productId: "p1", effectiveAt: new Date("2026-07-18T09:00:00Z"), avgCostAfter: D(2) },
+      ]);
+      prisma.product.findMany.mockResolvedValue([]);
+
+      const page = await service.getProductSalesPage("p1", {}, { costVisible: true });
+
+      // The 09:00 receipt on the sale day is after the sale's midnight stamp: cost stays 1.20.
+      expect(page.lines[0]).toMatchObject({ costOfSale: 12, margin: 13 });
+    });
+
+    /** An in-memory StockMovement history that honours the bounds the service asks for. */
+    function movementHistory(rows: { effectiveAt: string; cost: number }[]) {
+      const all = rows.map((r, i) => ({
+        id: `m${i}`,
+        productId: "p1",
+        effectiveAt: new Date(r.effectiveAt),
+        createdAt: new Date(r.effectiveAt),
+        avgCostAfter: D(r.cost),
+      }));
+      const inBounds = (where: any) =>
+        all.filter((m) => {
+          const e = where?.effectiveAt ?? {};
+          const t = m.effectiveAt.getTime();
+          if (e.gte && t < e.gte.getTime()) return false;
+          if (e.gt && t <= e.gt.getTime()) return false;
+          if (e.lte && t > e.lte.getTime()) return false;
+          if (e.lt && t >= e.lt.getTime()) return false;
+          return true;
+        });
+      const sortBy = (rows: typeof all, orderBy: any) => {
+        const desc = JSON.stringify(orderBy ?? []).includes('"desc"');
+        return [...rows].sort((a, b) =>
+          desc
+            ? b.effectiveAt.getTime() - a.effectiveAt.getTime()
+            : a.effectiveAt.getTime() - b.effectiveAt.getTime(),
+        );
+      };
+      prisma.stockMovement.findMany.mockImplementation(async (args: any) =>
+        sortBy(inBounds(args?.where), args?.orderBy),
+      );
+      prisma.stockMovement.findFirst.mockImplementation(
+        async (args: any) => sortBy(inBounds(args?.where), args?.orderBy)[0] ?? null,
+      );
+    }
+
+    it("bounded cost read: the oldest sale on the page takes the last snapshot BEFORE the page, not an older one", async () => {
+      // inv(12) = 2026-07-08 and inv(2) = 2026-07-18. History: 06-01 at 0.50, 07-01 at 1.20 (the one in
+      // force on 07-08), 07-10 at 2.00 (in force on 07-18), 08-01 at 9.00 (after the page).
+      prisma.invoice.findMany.mockResolvedValueOnce([
+        inv(2, { items: [tenPieces("l1", 25)] }),
+        inv(12, { items: [tenPieces("l2", 25)] }),
+      ]);
+      movementHistory([
+        { effectiveAt: "2026-06-01T00:00:00Z", cost: 0.5 },
+        { effectiveAt: "2026-07-01T00:00:00Z", cost: 1.2 },
+        { effectiveAt: "2026-07-10T00:00:00Z", cost: 2 },
+        { effectiveAt: "2026-08-01T00:00:00Z", cost: 9 },
+      ]);
+      prisma.product.findMany.mockResolvedValue([]);
+
+      const page = await service.getProductSalesPage("p1", {}, { costVisible: true });
+
+      const byId = Object.fromEntries(page.lines.map((l) => [l.lineId, l]));
+      expect(byId.l2).toMatchObject({ costOfSale: 12, margin: 13 }); // 10 × 1.20, never 0.50 or 2.00
+      expect(byId.l1).toMatchObject({ costOfSale: 20, margin: 5 }); // 10 × 2.00, never 9.00
+      // The span read never reaches back before the page's oldest sale day: no whole-history scan.
+      for (const [args] of prisma.stockMovement.findMany.mock.calls) {
+        expect(args.where.effectiveAt.gte).toEqual(new Date("2026-07-08T00:00:00.000Z"));
+      }
+    });
+
+    it("bounded cost read (insights): a line on the window's first day takes the snapshot before the window", async () => {
+      prisma.invoice.findMany.mockResolvedValueOnce([
+        inv(2, { items: [tenPieces("l1", 25)] }), // 07-18
+      ]);
+      movementHistory([
+        { effectiveAt: "2026-05-01T00:00:00Z", cost: 0.5 },
+        { effectiveAt: "2026-06-20T00:00:00Z", cost: 1.2 },
+      ]);
+      prisma.product.findMany.mockResolvedValue([]);
+
+      const res = await service.getProductInsights(
+        "p1",
+        { from: "2026-07-01", to: "2026-07-31" },
+        { costVisible: true },
+      );
+
+      expect(res.totals.margin).toMatchObject({ costOfSale: 12, margin: 13, uncostedLines: 0 });
+      for (const [args] of prisma.stockMovement.findMany.mock.calls) {
+        expect(args.where.effectiveAt.gte).toBeDefined();
+      }
+    });
+
+    it("T4: a viewer without cost gets NO cost keys and no cost read is made", async () => {
+      prisma.invoice.findMany.mockResolvedValueOnce([inv(2, { items: [tenPieces("l1", 25)] })]);
+
+      const page = await service.getProductSalesPage("p1", {}, { costVisible: false });
+
+      const keys = Object.keys(page.lines[0]);
+      expect(keys).not.toContain("costOfSale");
+      expect(keys).not.toContain("margin");
+      expect(keys).not.toContain("marginFraction");
+      expect(prisma.stockMovement.findMany).not.toHaveBeenCalled();
+    });
+
+    it("T4: an unknown cost is present-but-null on the line", async () => {
+      prisma.invoice.findMany.mockResolvedValueOnce([inv(2, { items: [tenPieces("l1", 25)] })]);
+      prisma.stockMovement.findMany.mockResolvedValue([]);
+      prisma.product.findMany.mockResolvedValue([]);
+
+      const page = await service.getProductSalesPage("p1", {}, { costVisible: true });
+
+      expect(page.lines[0]).toMatchObject({ costOfSale: null, margin: null, marginFraction: null });
+    });
+
+    it("T5: totals.margin sums the costed lines and counts the uncosted one", async () => {
+      // inv(2) = 2026-07-18 (costed: snapshot 07-01); inv(18) = 2026-07-02 (also costed) would
+      // not show uncosted, so cost only lines dated on/after 07-10 by dating the snapshot there.
+      prisma.invoice.findMany.mockResolvedValueOnce([
+        inv(2, { items: [tenPieces("l1", 25)] }), // 07-18
+        inv(12, { items: [tenPieces("l2", 10)] }), // 07-08, before the snapshot
+      ]);
+      prisma.stockMovement.findMany.mockResolvedValue([
+        { productId: "p1", effectiveAt: new Date("2026-07-10T00:00:00Z"), avgCostAfter: D(1.2) },
+      ]);
+      prisma.product.findMany.mockResolvedValue([]);
+
+      const res = await service.getProductInsights(
+        "p1",
+        { from: "2026-07-01", to: "2026-07-31" },
+        { costVisible: true },
+      );
+
+      expect(res.totals.margin).toEqual({
+        costedGross: 25,
+        costOfSale: 12,
+        margin: 13,
+        marginFraction: 0.52,
+        uncostedLines: 1,
+      });
+    });
+
+    it("T5: without cost there is no margin key on totals and no cost read", async () => {
+      prisma.invoice.findMany.mockResolvedValueOnce([inv(2, { items: [tenPieces("l1", 25)] })]);
+
+      const res = await service.getProductInsights(
+        "p1",
+        { from: "2026-07-01", to: "2026-07-31" },
+        { costVisible: false },
+      );
+
+      expect("margin" in res.totals).toBe(false);
+      expect(prisma.stockMovement.findMany).not.toHaveBeenCalled();
     });
   });
 });
