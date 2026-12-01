@@ -16,6 +16,7 @@ import { issuedRecomputeOf } from "./stored-tax-state";
 import { configReaderOf } from "./invoice-line-grouping";
 import { roundMoney } from "@routeflow/pricing";
 import { creditDriftTol, piecesPerQtyOf } from "../credit-notes/line-credit-headroom";
+import { roundQty } from "../common/invoiced-sales";
 
 /**
  * SA-1508 (A1-6 / A2-6): who may edit an invoice, and what its Edit button does. ONE decision, read by the invoice
@@ -183,8 +184,8 @@ const PAID_STATUSES: readonly string[] = [InvoiceStatus.PARTIAL, InvoiceStatus.P
  * (treated as a removal). A credit note citing no line refuses every money edit (Lens Q1). Other lines, and
  * increases, pass. The detail read (no `lineChanges`) judges only the uncited case.
  */
+/** A credited quantity is Decimal(10,3); this is the credit headroom's own quantity allowance (line-credit-headroom.ts EPS). */
 const QTY_EPS = 0.001;
-const round3 = (n: number): number => Math.round(n * 1000) / 1000;
 
 function creditRefuses(i: InvoiceEditInputs, change?: InvoiceEditChange): boolean {
   if (i.uncitedCredit) return true;
@@ -361,7 +362,7 @@ export async function creditByLineOf(
         continue;
       }
       const line = at(item.invoiceItemId);
-      line.qty = round3(line.qty + Number(item.qty));
+      line.qty = roundQty(line.qty + Number(item.qty));
       line.amount = roundMoney(line.amount + Number(item.amount));
       line.items += 1;
     }
@@ -369,7 +370,7 @@ export async function creditByLineOf(
   for (const r of returns) {
     if (!r.sourceInvoiceItemId) continue;
     const line = at(r.sourceInvoiceItemId);
-    line.qty = round3(line.qty + Number(r.qty) / (perQty.get(r.sourceInvoiceItemId) ?? 1));
+    line.qty = roundQty(line.qty + Number(r.qty) / (perQty.get(r.sourceInvoiceItemId) ?? 1));
   }
   return { creditByLine, uncitedCredit };
 }
