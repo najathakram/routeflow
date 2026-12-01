@@ -461,7 +461,31 @@ function foreignChanges(porcelain) {
     });
 }
 
+// graphify's own incremental entry point (its post-commit hook makes the same call): re-extract the listed
+// files only; graphify intersects them with its detected code set, so docs and deleted paths are safe to pass.
+const INCREMENTAL_PY = [
+  "import json, sys",
+  "from pathlib import Path",
+  "from graphify.watch import _rebuild_code",
+  "host = Path(sys.argv[1])",
+  "files = json.load(open(sys.argv[2], encoding='utf-8'))",
+  "ok = _rebuild_code(host, changed_paths=[host / f for f in files], block_on_lock=True)",
+  "sys.exit(0 if ok else 1)",
+].join("\n");
+
+/** Files changed between two commits (deletions included: graphify drops their nodes). null = git failed. */
+function changedFiles(host, from, to, gitFn) {
+  const r = gitFn(host, "diff", "--name-only", "--no-renames", from, to);
+  if (!r.ok) return null;
+  return r.stdout
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
+}
+
 module.exports = {
+  INCREMENTAL_PY,
+  changedFiles,
   SCOPE_DIRS,
   DEFAULT_CAP,
   DEFAULT_DEPTH,

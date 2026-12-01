@@ -69,7 +69,7 @@
       "kind": "job",
       "ref": "graph-refresh",
       "mode": "enforce",
-      "note": "fleet job (scripts/fleet/jobs.json, win32): scripts/fleet/graph-job.mjs starts scripts/graph-refresh.mjs on the host when origin/master is >= 10 ahead, at most every 2 h, only with the heavy-slot queue empty; a failure leaves graphify-out/REFRESH-ALERT.txt, which ops-health shows"
+      "note": "fleet job (scripts/fleet/jobs.json, win32): scripts/fleet/graph-job.mjs every 5 min starts scripts/graph-refresh.mjs on the host: --incremental (changed files only, no heavy slot) on any origin/master move, a full rebuild nightly or after a failed incremental canary or run (at most every 2 h, only with the heavy-slot queue empty); a failure leaves graphify-out/REFRESH-ALERT.txt, which ops-health shows"
     },
     {
       "id": "R8",

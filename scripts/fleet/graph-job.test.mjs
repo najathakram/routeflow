@@ -13,56 +13,82 @@ const require = createRequire(import.meta.url);
 const core = require("../lib/graph-core.cjs");
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "graph-job-"));
 const NOW = Date.parse("2026-12-01T08:00:00Z");
+const H = 3_600_000;
 const idle = { queued: 0, held: 0, slots: 3 };
+const busy = { queued: 4, held: 3, slots: 3 };
+// a healthy graph: last full 2 h ago, last run ok
 const base = {
   builtSha: "8fdcb57272",
+  builtMode: "full",
+  builtCanary: "pass",
+  lastFullAtMs: NOW - 2 * H,
+  lastExitCode: 0,
+  lastFullStartMs: NOW - 2 * H,
   alert: null,
   running: null,
-  lastStartMs: null,
   now: NOW,
   slot: idle,
 };
 
 // ---- decide -------------------------------------------------------------------------------------
 
-test("decide: fresh under the threshold, due at it", () => {
-  assert.equal(decide({ ...base, behind: 9 }).launch, false);
-  assert.match(decide({ ...base, behind: 9 }).line, /fresh/);
-  const d = decide({ ...base, behind: 10 });
+test("decide: any master move starts an INCREMENTAL refresh, even with the heavy slot busy", () => {
+  assert.equal(decide({ ...base, behind: 0 }).launch, false);
+  assert.match(decide({ ...base, behind: 0 }).line, /fresh/);
+  for (const slot of [idle, busy]) {
+    const d = decide({ ...base, behind: 1, slot });
+    assert.equal(d.launch, true);
+    assert.equal(d.mode, "incremental");
+    assert.equal(d.ok, true);
+  }
+});
+
+test("decide: a missing graph needs a FULL build", () => {
+  const d = decide({ ...base, builtSha: null, behind: null, lastFullStartMs: null });
   assert.equal(d.launch, true);
-  assert.equal(d.ok, true);
+  assert.equal(d.mode, "full");
 });
 
-test("decide: a missing graph is always due", () => {
-  assert.equal(decide({ ...base, builtSha: null, behind: null }).launch, true);
+test("decide: the nightly full rebuild runs once a day, only on an idle heavy slot", () => {
+  const old = { ...base, lastFullAtMs: NOW - 25 * H, lastFullStartMs: NOW - 25 * H };
+  const d = decide({ ...old, behind: 0 });
+  assert.equal(d.mode, "full");
+  assert.match(d.line, /last full rebuild 25 h ago/);
+  // busy slot: no full; master did not move, so nothing at all
+  assert.equal(decide({ ...old, behind: 0, slot: busy }).launch, false);
+  // busy slot and master moved: incremental meanwhile
+  const m = decide({ ...old, behind: 3, slot: busy });
+  assert.equal(m.mode, "incremental");
+  assert.match(m.line, /waiting for an idle heavy slot \(4 queued, 3\/3 held\); incremental now/);
+  assert.equal(decide({ ...old, behind: 3, slot: { queued: 0, held: 2, slots: 3 } }).mode, "full");
 });
 
-test("decide: never more than once per gap, even after a failure", () => {
-  const d = decide({ ...base, behind: 78, lastStartMs: NOW - 119 * 60_000 });
+test("decide: a failed incremental canary triggers a full rebuild", () => {
+  const d = decide({ ...base, builtMode: "incremental", builtCanary: "blind", behind: 0 });
+  assert.equal(d.mode, "full");
+  assert.match(d.line, /incremental canary blind/);
+  // a full build's own blind canary does not loop full rebuilds
+  assert.equal(decide({ ...base, builtCanary: "blind", behind: 0 }).launch, false);
+});
+
+test("decide: after a failed run only a full rebuild retries, at most once per gap", () => {
+  const failed = { ...base, lastExitCode: 1, behind: 5 };
+  const d = decide({ ...failed, lastFullStartMs: NOW - 119 * 60_000 });
   assert.equal(d.launch, false);
-  assert.match(d.line, /last start 119 min ago/);
-  assert.equal(decide({ ...base, behind: 78, lastStartMs: NOW - 121 * 60_000 }).launch, true);
-});
-
-test("decide: waits while anything is queued or every slot is held (never delays a verify)", () => {
-  assert.equal(
-    decide({ ...base, behind: 78, slot: { queued: 1, held: 0, slots: 3 } }).launch,
-    false,
-  );
-  assert.equal(
-    decide({ ...base, behind: 78, slot: { queued: 0, held: 3, slots: 3 } }).launch,
-    false,
-  );
-  assert.equal(
-    decide({ ...base, behind: 78, slot: { queued: 0, held: 2, slots: 3 } }).launch,
-    true,
-  );
+  assert.match(d.line, /last full start 119 min ago \(gap 120\)/);
+  assert.equal(decide({ ...failed, lastFullStartMs: NOW - 121 * 60_000 }).mode, "full");
+  // no incremental retry loop every 5 min while the full one waits for the slot
+  assert.equal(decide({ ...failed, lastFullStartMs: null, slot: busy }).launch, false);
 });
 
 test("decide: never overlaps a running refresh", () => {
-  const d = decide({ ...base, behind: 78, running: { pid: 7, startedAt: "x" } });
+  const d = decide({
+    ...base,
+    behind: 78,
+    running: { pid: 7, startedAt: "x", mode: "incremental" },
+  });
   assert.equal(d.launch, false);
-  assert.match(d.line, /refresh running \(pid 7/);
+  assert.match(d.line, /incremental running \(pid 7/);
 });
 
 test("decide: an alert on file is not ok and is shown, but a retry still starts when due", () => {
@@ -88,24 +114,31 @@ test("slotState reads queue tickets, held slot locks and the slots file", () => 
   assert.deepEqual(slotState(path.join(dir, "missing")), { queued: 0, held: 0, slots: 1 });
 });
 
+test("runChild: incremental passes --incremental, full passes --min-behind 0", () => {
+  const dir = tmp();
+  const host = tmp();
+  const seen = [];
+  const run = (_node, args) => (seen.push(args.slice(1).join(" ")), { status: 0 });
+  runChild({ host, mode: "incremental", dir, log: () => {}, run });
+  runChild({ host, mode: "full", dir, log: () => {}, run });
+  assert.match(seen[0], /--host .* --incremental --min-behind 1$/);
+  assert.match(seen[1], /--host .* --min-behind 0$/);
+  assert.equal(JSON.parse(fs.readFileSync(stateFile(dir), "utf8")).mode, "full");
+});
+
 test("runChild: a non-zero exit with no alert writes one; success records exit 0", () => {
   const dir = tmp();
   const host = tmp();
   fs.writeFileSync(stateFile(dir), JSON.stringify({ pid: 11, startedAt: "s" }));
-  assert.equal(
-    runChild({ host, minBehind: 10, dir, log: () => {}, run: () => ({ status: 2 }) }),
-    2,
-  );
+  assert.equal(runChild({ host, dir, log: () => {}, run: () => ({ status: 2 }) }), 2);
   assert.match(fs.readFileSync(alertFile(host), "utf8"), /graph-refresh exited 2/);
   const st = JSON.parse(fs.readFileSync(stateFile(dir), "utf8"));
   assert.equal(st.exitCode, 2);
   assert.equal(st.pid, 11);
   assert.ok(st.finishedAt);
+  assert.ok(Number.isInteger(st.durationMs));
   fs.rmSync(alertFile(host));
-  assert.equal(
-    runChild({ host, minBehind: 10, dir, log: () => {}, run: () => ({ status: 0 }) }),
-    0,
-  );
+  assert.equal(runChild({ host, dir, log: () => {}, run: () => ({ status: 0 }) }), 0);
   assert.equal(fs.existsSync(alertFile(host)), false);
 });
 
@@ -114,8 +147,21 @@ test("runChild keeps graph-refresh's own, more specific alert", () => {
   const host = tmp();
   fs.mkdirSync(path.join(host, "graphify-out"));
   fs.writeFileSync(alertFile(host), "update timed out\n");
-  runChild({ host, minBehind: 10, dir, log: () => {}, run: () => ({ status: 1 }) });
+  runChild({ host, dir, log: () => {}, run: () => ({ status: 1 }) });
   assert.equal(fs.readFileSync(alertFile(host), "utf8"), "update timed out\n");
+});
+
+test("graph-refresh: changedFiles lists the diff (deletions included); a git failure is null", () => {
+  const ok = (_h, ...args) => {
+    assert.deepEqual(args, ["diff", "--name-only", "--no-renames", "a1", "b2"]);
+    return { ok: true, stdout: "apps/api/src/x.ts\nold/gone.ts\n\n" };
+  };
+  assert.deepEqual(core.changedFiles("h", "a1", "b2", ok), ["apps/api/src/x.ts", "old/gone.ts"]);
+  assert.equal(
+    core.changedFiles("h", "a1", "b2", () => ({ ok: false })),
+    null,
+  );
+  assert.match(core.INCREMENTAL_PY, /_rebuild_code\(host, changed_paths=/);
 });
 
 // ---- ops-health shows the alert -------------------------------------------------------------------
