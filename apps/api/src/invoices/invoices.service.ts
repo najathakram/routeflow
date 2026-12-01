@@ -243,6 +243,7 @@ import {
 import { loadResyncInputs } from "./resync-plan";
 import { issueDateStamp, addCalendarDays, startOfCalendarDay } from "../common/calendar-date";
 import { termDays } from "./payment-terms"; // W-1487: one table (Net 7/90/custom Net N)
+import { resolveDefaultTermsFor, type DefaultTerms } from "./default-terms"; // C-2 commit 1 (ratchet)
 import { calendarFieldStamp, dueDateStamps, dueStamp, numberYear } from "./invoice-due-dates";
 import { counterPay, type CounterPayOpts, type TillUser } from "./counter-payment-guard";
 import { API_ERROR_CODES } from "../common/api-error-codes";
@@ -355,69 +356,9 @@ export class InvoicesService {
     return stampMsrpSnapshots(this.prisma, this.authority, db, customerId, itemsData);
   }
 
-  /**
-   * Resolve the effective default invoice terms and corresponding due-days offset.
-   *
-   * A per-customer `defaultPaymentTerms` override ("this customer is always Net
-   * 60") wins over the tenant SystemConfig default when one is set; otherwise
-   * falls back to the existing tenant-only behavior. Callers that generate an
-   * invoice FROM an order should pass the order's customerId so the customer's
-   * override is honored.
-   *
-   * Also carries back the customer's `defaultDepositPercent` (or null) from the
-   * SAME customer row — order-generation callers use it to auto-apply the
-   * customer's "50% upfront" deposit default without a second query.
-   *
-   * Also resolves `effectiveDepositPercent`: the tenant-wide deposit default
-   * (`invoice.depositDefaultPercent`, WP-D1) folded against the customer's own
-   * override. The customer ALWAYS wins when it's explicitly set — a positive
-   * value is their percent, an explicit 0 is an opt-out — and only a customer
-   * with NO override (null/undefined) inherits the tenant default. Callers that
-   * generate an invoice FROM an order use this (not customerDepositPercent) to
-   * decide the deposit that actually applies.
-   */
-  async resolveDefaultTerms(customerId?: string): Promise<{
-    terms: string;
-    dueDays: number;
-    customerDepositPercent: number | null;
-    effectiveDepositPercent: number | null;
-  }> {
-    let customerDepositPercent: number | null = null;
-    let terms: string;
-    let dueDays: number;
-    if (customerId) {
-      const customer = await this.prisma.forTenant().customer.findFirst({
-        where: { id: customerId },
-        select: { defaultPaymentTerms: true, defaultDepositPercent: true },
-      });
-      customerDepositPercent =
-        customer?.defaultDepositPercent != null ? Number(customer.defaultDepositPercent) : null;
-      if (customer?.defaultPaymentTerms) {
-        terms = customer.defaultPaymentTerms;
-        dueDays = termDays(terms) ?? 30;
-      } else {
-        const stored = await this.systemConfig.get("invoice.defaultTerms");
-        terms = stored || "Net 30";
-        dueDays = termDays(terms) ?? 30;
-      }
-    } else {
-      const stored = await this.systemConfig.get("invoice.defaultTerms");
-      terms = stored || "Net 30";
-      dueDays = termDays(terms) ?? 30;
-    }
-    // Customer wins when SET: >0 = their percent, 0 = explicit opt-out.
-    // null/undefined = inherit the tenant default (if any).
-    const tenantDepositRaw = await this.systemConfig.get("invoice.depositDefaultPercent");
-    const tenantDepositPercent = tenantDepositRaw ? Number(tenantDepositRaw) : null;
-    const effectiveDepositPercent =
-      customerDepositPercent != null
-        ? customerDepositPercent > 0
-          ? customerDepositPercent
-          : null
-        : tenantDepositPercent && tenantDepositPercent > 0
-          ? tenantDepositPercent
-          : null;
-    return { terms, dueDays, customerDepositPercent, effectiveDepositPercent };
+  /** The effective default terms + deposit for a customer (body: default-terms.ts, size ratchet). */
+  resolveDefaultTerms(customerId?: string): Promise<DefaultTerms> {
+    return resolveDefaultTermsFor(this.prisma, this.systemConfig, customerId);
   }
 
   /**
