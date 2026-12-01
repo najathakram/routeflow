@@ -2,8 +2,9 @@ import { OperatorPermissionGroup } from "@prisma/client";
 
 /**
  * SA-1050 A-5: the groups an account starts without when it becomes an OPERATOR (owner 2026-10-20, "off by
- * default"). `updateUser` stamps the list (`operatorEntryStamp`) on a driver or customer moved to OPERATOR. For BAD_DEBT the column
- * default stamps it on a NEW account and the data folder stamped the operators that already existed. One API literal,
+ * default"). `updateUser` stamps the list (`operatorEntryStamp`) on a driver or customer moved to OPERATOR. For
+ * BAD_DEBT the column default stamps it on a NEW account and the data folder stamped the operators that already
+ * existed. One API literal,
  * pinned equal to the OFF set of `GROUP_INTRODUCED` in `permission-groups-contract.spec.ts`: the next OFF group is one
  * registry row and one entry here.
  */
