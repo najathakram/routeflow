@@ -56,20 +56,24 @@ export function malformedVerdict(body, n) {
 }
 
 /**
- * The shas a malformed line names (lowercase): the token after "at" if there is one, else every 7-40 hex token
- * with a letter in it (so "#4722" or a comment id never counts as a sha). [] = names no sha.
+ * Every token in a malformed line that could be a sha (lowercase): a run of 7+ hex characters with no letter or
+ * digit on either side and no "#" before it. Over-inclusive on purpose: "R-1764612345678d", "defaced" and
+ * "at 20261201" all count, so they keep the line blocking (see malformedBlocks).
  */
 export function malformedShas(line) {
-  const at = /\bat\s+([0-9a-f]{7,40})(?![0-9a-z])/i.exec(line);
-  if (at) return [at[1].toLowerCase()];
-  const toks = String(line).match(/(?<![#\w])[0-9a-f]{7,40}(?!\w)/gi) ?? [];
-  return toks.filter((t) => /[a-f]/i.test(t)).map((t) => t.toLowerCase());
+  return (String(line).match(/(?<![#0-9a-z])[0-9a-f]{7,}(?![0-9a-z])/gi) ?? []).map((t) =>
+    t.toLowerCase(),
+  );
 }
 
-/** A malformed line blocks head `sha` unless it names only other shas (a stale line must not block forever). */
+/**
+ * A malformed line blocks head `sha` unless EVERY sha-like token it carries is a full 40-hex sha other than the
+ * head (a stale line about an older head must not block forever). Anything shorter, or no sha at all, blocks.
+ */
 export function malformedBlocks(m, sha) {
+  const head = String(sha).toLowerCase();
   const shas = malformedShas(m.line);
-  return shas.length === 0 || shas.some((s) => String(sha).toLowerCase().startsWith(s));
+  return !(shas.length > 0 && shas.every((s) => s.length === 40 && s !== head));
 }
 
 /** { verdicts, malformed: [{ line, at, id }] } from the trusted comments on PR n, oldest first. */

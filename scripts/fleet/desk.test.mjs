@@ -1116,20 +1116,30 @@ test("PLANTED a VERDICT line naming this PR that does not parse refuses with a D
   other.at(SHA).statuses = noMarks();
   assert.ok((await desk(other)).merged);
 });
-test("PLANTED a malformed VERDICT at an OLDER head does not block a new head; at this head or with no sha it does", async () => {
+test("PLANTED a malformed VERDICT naming only full 40-hex OLDER heads does not block; anything else does", async () => {
   const two = [{ body: verdict("R-1", "pc-7") }, { body: verdict("R-2", "mac-2") }];
   const at = (body) => {
     const w = world({ comments: [...two, { body }] });
     w.at(SHA).statuses = noMarks();
     return w;
   };
-  // The reader fixed things by pushing; the stale line names the old head only. It must not block forever.
-  assert.ok((await desk(at(`VERDICT R-9 · mac-3 · #9000 at ${"b".repeat(12)} · FAIL`))).merged);
-  assert.ok((await desk(at(`VERDICT R-9 mac-3 #9000 FAIL (old head ${"b".repeat(40)})`))).merged);
-  // Naming this head (any 7+ prefix, any case) or no sha at all still refuses, with the edit-or-delete text.
+  // The reader fixed things by pushing; the stale line names only a full 40-hex older head. It must not block forever.
+  const old = "b".repeat(40);
+  assert.ok((await desk(at(`VERDICT R-9 delta · mac-3 · #9000 at ${old} · FAIL`))).merged);
+  assert.ok(
+    (await desk(at(`VERDICT R-9 mac-3 #9000 FAIL (old head ${old.toUpperCase()})`))).merged,
+  );
+  // Anything else still refuses, with the edit-or-delete text: this head (full or any 7+ prefix, any case), a
+  // short sha, no sha, an epoch-ms R id read as hex, a date after "at", a hex-looking word, an old sha plus a short one.
   for (const bad of [
+    `VERDICT R-9 delta · mac-3 · #9000 at ${SHA} · FAIL`,
     `VERDICT R-9 · mac-3 · #9000 at ${"A".repeat(7)} · FAIL`,
+    `VERDICT R-9 · mac-3 · #9000 at ${"b".repeat(12)} · FAIL`,
     `VERDICT R-9 · mac-3 · #9000 · FAIL`,
+    `VERDICT R-1764612345678d · mac-3 · #9000 · FAIL`,
+    `VERDICT R-9 · mac-3 · #9000 at 20261201 · FAIL`,
+    `VERDICT R-9 · mac-3 · #9000 · FAIL (defaced build)`,
+    `VERDICT R-9 delta · mac-3 · #9000 at ${old} · FAIL (see abc1234)`,
   ]) {
     const r = await refusedBy(at(bad), "no-malformed-verdict");
     assert.match(r.lines, /edit that comment, or delete it; a new comment does not clear it/);
