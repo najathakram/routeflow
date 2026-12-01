@@ -177,6 +177,26 @@ describe("PurchaseOrderDetail", () => {
       );
     });
 
+    it("R-610: an email that went out but whose status did not move says it was sent, never 'Couldn't send'", () => {
+      show(withEmail());
+      fireEvent.click(screen.getByRole("button", { name: "Send to supplier" }));
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Send" }));
+      const opts = sendMutate.mock.calls[0]?.[1] as { onError: (e: unknown) => void };
+      opts.onError({
+        response: { data: { code: "PO_SENT_STATUS_PENDING", message: "Sent PO-0007 to x, but …" } },
+      });
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "Sent PO-0007, but its status didn't update. Refresh to see it.",
+          variant: "warning",
+        }),
+      );
+      expect(toast).not.toHaveBeenCalledWith(
+        expect.objectContaining({ title: "Couldn't send PO-0007. Try again." }),
+      );
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
     it("with no supplier email, Send to supplier is disabled and says why", () => {
       show(po());
       expect(screen.getByRole("button", { name: "Send to supplier" })).toBeDisabled();
@@ -196,20 +216,59 @@ describe("PurchaseOrderDetail", () => {
       );
     });
 
+    // R-610 LOW: a tab opened after the request answers is stopped by popup blockers, so the tab is claimed on the
+    // click, before the request, and pointed at the signed URL when it arrives.
     it.each(["DRAFT", "SENT", "CLOSED"])(
-      "%s: Download PDF opens the signed URL",
+      "%s: Download PDF claims the tab on the click, then opens the signed URL in it",
       async (status) => {
-        const open = jest.spyOn(window, "open").mockImplementation(() => null);
-        pdfMutateAsync.mockResolvedValue("https://files.example/po.pdf");
+        const tab = { location: { href: "" }, opener: {} as unknown, close: jest.fn() };
+        const open = jest.spyOn(window, "open").mockImplementation(() => tab as unknown as Window);
+        let answer!: (url: string) => void;
+        pdfMutateAsync.mockReturnValue(new Promise<string>((r) => (answer = r)));
         show(po({ status }));
         fireEvent.click(screen.getByRole("button", { name: "Download PDF" }));
+        expect(open).toHaveBeenCalledWith("", "_blank");
+        expect(tab.opener).toBeNull();
         expect(pdfMutateAsync).toHaveBeenCalledWith("po1");
-        await waitFor(() =>
-          expect(open).toHaveBeenCalledWith("https://files.example/po.pdf", "_blank", "noopener"),
-        );
+        answer("https://files.example/po.pdf");
+        await waitFor(() => expect(tab.location.href).toBe("https://files.example/po.pdf"));
+        expect(tab.close).not.toHaveBeenCalled();
         open.mockRestore();
       },
     );
+
+    it("Download PDF with the tab refused falls back to a download link", async () => {
+      const open = jest.spyOn(window, "open").mockImplementation(() => null);
+      const clicked: Array<{ href: string; download: string }> = [];
+      const click = jest.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+        this: HTMLAnchorElement,
+      ) {
+        clicked.push({ href: this.href, download: this.download });
+      });
+      pdfMutateAsync.mockResolvedValue("https://files.example/po.pdf");
+      show(po());
+      fireEvent.click(screen.getByRole("button", { name: "Download PDF" }));
+      await waitFor(() =>
+        expect(clicked).toEqual([
+          { href: "https://files.example/po.pdf", download: "PO-0007.pdf" },
+        ]),
+      );
+      click.mockRestore();
+      open.mockRestore();
+    });
+
+    it("Download PDF that fails closes the claimed tab and says so", async () => {
+      const tab = { location: { href: "" }, opener: null, close: jest.fn() };
+      const open = jest.spyOn(window, "open").mockImplementation(() => tab as unknown as Window);
+      pdfMutateAsync.mockRejectedValue(new Error("boom"));
+      show(po());
+      fireEvent.click(screen.getByRole("button", { name: "Download PDF" }));
+      await waitFor(() => expect(tab.close).toHaveBeenCalled());
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "Couldn't open the PDF for PO-0007. Try again." }),
+      );
+      open.mockRestore();
+    });
   });
 
   it("SENT offers Receive and Close, and Receive opens the existing modal for this PO", () => {

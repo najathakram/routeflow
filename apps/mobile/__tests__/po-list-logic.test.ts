@@ -7,6 +7,7 @@ import {
   poFilterFromLabel,
   poListStatusParam,
   poSendConfirm,
+  poSendFailure,
   poSendTo,
   poStatusPill,
 } from "../lib/po-list-logic";
@@ -129,5 +130,43 @@ describe("W-1477 S3b: sending a PO to its supplier (SA-C's words, the same as we
     expect(PO_SEND_WORDS.sendFailed("PO-0007")).toBe("Couldn't send PO-0007. Try again.");
     expect(PO_SEND_WORDS.markedSent("PO-0007")).toBe("PO-0007 marked as sent.");
     expect(PO_SEND_WORDS.markFailed("PO-0007")).toBe("Couldn't mark PO-0007 as sent. Try again.");
+  });
+});
+
+describe("W-1477 S3b (R-610): a failed send shows the API's reason on mobile too, and a delivered email is never called a failure", () => {
+  const apiError = (data: unknown) => ({ response: { data } });
+
+  it("a refused send carries the API's own reason under the failure line (web shows the same)", () => {
+    expect(
+      poSendFailure(
+        "PO-0007",
+        apiError({ code: "EMAIL_NOT_CONFIGURED", message: "Email isn't set up yet." }),
+      ),
+    ).toEqual({ title: "Couldn't send PO-0007. Try again.", reason: "Email isn't set up yet." });
+  });
+
+  it("no reason when the error has no message text (a network failure, a blank message)", () => {
+    expect(poSendFailure("PO-0007", new Error("Network Error"))).toEqual({
+      title: "Couldn't send PO-0007. Try again.",
+    });
+    expect(poSendFailure("PO-0007", apiError({ message: "   " }))).toEqual({
+      title: "Couldn't send PO-0007. Try again.",
+    });
+    expect(poSendFailure("PO-0007", null)).toEqual({ title: "Couldn't send PO-0007. Try again." });
+  });
+
+  it("an email that was delivered but whose status did not move says so, never 'Couldn't send'", () => {
+    expect(
+      poSendFailure(
+        "PO-0007",
+        apiError({
+          code: "PO_SENT_STATUS_PENDING",
+          message: "Sent PO-0007 to orders@acme.test, but …",
+        }),
+      ),
+    ).toEqual({
+      title: "Sent PO-0007, but its status didn't update. Refresh to see it.",
+      sent: true,
+    });
   });
 });
