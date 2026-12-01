@@ -56,6 +56,7 @@ import { poLineFromInput } from "./po-line-input";
 import { resolveReceiveLines, type ReceiveResolveFault } from "./po-receive-resolve";
 import { bareVariantLabel } from "../products/product-variant-name";
 import { effectiveCostingMethod } from "./costing-method-policy";
+import { writeCostChanged } from "../products/cost-audit";
 import { costDecimal, planLotConsumption } from "./costing";
 import { REPLAY_CORRECTION_PREFIX, foldLedger, isReplayCorrection } from "./fold-ledger";
 import { resolveSaleCost, saleMovementRow } from "./sale-movement";
@@ -2062,6 +2063,8 @@ export class InventoryService {
         currentStock: true,
         averageCost: true,
         costingMethod: true,
+        // W-1504 R9 (PR-5c): the before of a STANDARD product's Set cost, read under the lock.
+        standardCost: true,
       },
     });
     return new Map(rows.map((r) => [r.id, r]));
@@ -2902,7 +2905,12 @@ export class InventoryService {
   }
 
   /** Manually set a product's average cost. Audited via a COST_BASIS movement (qty 0). */
-  async setCostBasis(productId: string, dto: SetCostBasisDto, performedById: string) {
+  async setCostBasis(
+    productId: string,
+    dto: SetCostBasisDto,
+    performedById: string,
+    impersonatedBy: string | null = null,
+  ) {
     const product = await this.prisma.forTenant().product.findUnique({ where: { id: productId } });
     if (!product) throw new NotFoundException("Product not found");
     assertSellableLines([product]); // WS8: a FAMILY has no cost basis (no stock)
@@ -2914,12 +2922,16 @@ export class InventoryService {
         await this.lockProducts(tx, [productId]);
         const locked = (await this.readLockedStockRows(tx, [productId])).get(productId);
         if (!locked) throw new NotFoundException("Product not found");
-        return this.setCostBasisInTx(tx, locked, dto, performedById);
+        return this.setCostBasisInTx(tx, locked, dto, { userId: performedById, impersonatedBy });
       }),
     );
   }
 
-  async bulkSetCostBasis(dto: BulkSetCostBasisDto, performedById: string) {
+  async bulkSetCostBasis(
+    dto: BulkSetCostBasisDto,
+    performedById: string,
+    impersonatedBy: string | null = null,
+  ) {
     const productIds = Array.from(new Set(dto.items.map((i) => i.productId)));
     const products = await this.prisma
       .forTenant()
@@ -2947,7 +2959,7 @@ export class InventoryService {
             tx,
             locked,
             { unitCost: item.unitCost, notes: dto.notes, applyToLots: dto.applyToLots },
-            performedById,
+            { userId: performedById, impersonatedBy },
           );
           movementIds.push(movement.id);
         }
@@ -2959,11 +2971,12 @@ export class InventoryService {
   /** `product` is the row the caller read INSIDE its tx, after `lockProducts` (SA-767 L-2). */
   private async setCostBasisInTx(
     tx: Prisma.TransactionClient,
-    product: { id: string; costingMethod: CostingMethod },
+    product: { id: string; costingMethod: CostingMethod; standardCost: Prisma.Decimal | null },
     dto: SetCostBasisDto,
-    performedById: string,
+    actor: { userId: string; impersonatedBy: string | null },
     reference?: string,
   ) {
+    const performedById = actor.userId;
     const unitCost = costDecimal(dto.unitCost);
 
     // A STANDARD product is valued from standardCost, so also set it — otherwise
@@ -2986,6 +2999,19 @@ export class InventoryService {
       },
     ]);
     const movement = await tx.stockMovement.findUniqueOrThrow({ where: { id: applied.id } });
+
+    // W-1504 R9 (PR-5c): the helper wrote standardCost only for a STANDARD product (it read the method under the
+    // lock, as `product` was). That is a cost change like a product edit's: the same row, via STAFF, in this tx. The
+    // same cost at 4 dp writes none.
+    if (product.costingMethod === CostingMethod.STANDARD) {
+      await writeCostChanged(tx, {
+        tenantId: this.stockTenantId(),
+        productId: product.id,
+        before: product.standardCost,
+        after: unitCost,
+        actor: { userId: actor.userId, impersonatedBy: actor.impersonatedBy, via: "STAFF" },
+      });
+    }
 
     if (dto.applyToLots) {
       await tx.stockLot.updateMany({
@@ -3397,7 +3423,7 @@ export class InventoryService {
   async commitStockCountSession(
     id: string,
     dto: CommitStockCountSessionDto,
-    user: { sub: string },
+    user: { sub: string; impersonatedBy?: string | null },
   ): Promise<StockCountCommitOutcome> {
     const session = await this.prisma.forTenant().stockCountSession.findUnique({
       where: { id },
@@ -3527,7 +3553,7 @@ export class InventoryService {
     rawEffectiveDate?: string;
     notes?: string;
     finishWithSkips: boolean;
-    user: { sub: string };
+    user: { sub: string; impersonatedBy?: string | null };
   }): Promise<StockCountCommitOutcome> {
     const { id, reference, rawEffectiveDate, notes, finishWithSkips, user } = args;
 
@@ -3622,6 +3648,7 @@ export class InventoryService {
         effectiveDate,
         notes,
         userId: user.sub,
+        impersonatedBy: user.impersonatedBy ?? null,
         finishWithSkips,
       });
       // A product that became a FAMILY after the pre-checks, found under the batch lock (SA-767 n2).
@@ -3742,6 +3769,7 @@ export class InventoryService {
       effectiveDate: Date;
       notes?: string;
       userId: string;
+      impersonatedBy: string | null;
       finishWithSkips: boolean;
     },
   ) {
@@ -3802,7 +3830,7 @@ export class InventoryService {
                 unitCost: Number(line.unitCostOverride),
                 notes: `Stock count ${reference}`,
               } as SetCostBasisDto,
-              ctx.userId,
+              { userId: ctx.userId, impersonatedBy: ctx.impersonatedBy },
               reference,
             );
             costMovementIds.push(movement.id);

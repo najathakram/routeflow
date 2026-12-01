@@ -185,7 +185,8 @@ export class InventoryController {
   commitStockCountSession(
     @Param("id") id: string,
     @Body() dto: CommitStockCountSessionDto,
-    @CurrentUser() user: { sub: string },
+    // W-1504 R9 (PR-5c): a count's cost correction names a support session's operator on its cost row.
+    @CurrentUser() user: { sub: string; impersonatedBy?: string | null },
   ) {
     return this.inventoryService.commitStockCountSession(id, dto, user);
   }
@@ -207,15 +208,18 @@ export class InventoryController {
   setCostBasis(
     @Param("id") id: string,
     @Body() dto: SetCostBasisDto,
-    @CurrentUser() user: { id: string },
+    @CurrentUser() user: { id: string; impersonatedBy?: string | null },
   ) {
-    return this.inventoryService.setCostBasis(id, dto, user.id);
+    return this.inventoryService.setCostBasis(id, dto, user.id, user.impersonatedBy ?? null);
   }
 
   @RequirePermission("PRICING")
   @Post("cost-basis/bulk")
-  bulkSetCostBasis(@Body() dto: BulkSetCostBasisDto, @CurrentUser() user: { id: string }) {
-    return this.inventoryService.bulkSetCostBasis(dto, user.id);
+  bulkSetCostBasis(
+    @Body() dto: BulkSetCostBasisDto,
+    @CurrentUser() user: { id: string; impersonatedBy?: string | null },
+  ) {
+    return this.inventoryService.bulkSetCostBasis(dto, user.id, user.impersonatedBy ?? null);
   }
 
   // B562 PR-3 (SA-136 §4): TENANT_ADMIN only (platform admin included), dry run by default. The
