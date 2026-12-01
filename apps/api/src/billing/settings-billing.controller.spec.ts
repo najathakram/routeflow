@@ -25,6 +25,8 @@ function make(
     gate?: { kind: string; code?: string };
     /** AUTOPAY-1 PR-1 (C3): the monthly a pick session bills (BillingService.checkoutPickMonthly). */
     pickMonthly?: number;
+    /** AUTOPAY-1 W1 (item 9): the pinned monthly read again under the hold (BillingService.checkoutPinnedMonthly). */
+    pinnedMonthly?: number;
   } = {},
 ) {
   const subscription = {
@@ -52,6 +54,7 @@ function make(
         opts.checkoutResult ?? { checkoutUrl: "https://checkout.stripe.com/x", sessionId: "cs_1" },
       ),
     checkoutPickMonthly: jest.fn().mockResolvedValue(opts.pickMonthly ?? 99),
+    checkoutPinnedMonthly: jest.fn().mockResolvedValue(opts.pinnedMonthly ?? 99),
   } as any;
   // AUTOPAY-1 PR-1: the card-first switch (absent = OFF) and the gate's outcome for a plan pick
   const cardFirst =
@@ -210,10 +213,40 @@ describe("AUTOPAY-1 PR-1: checkout compares the terms the page showed", () => {
   });
 
   it("1.3 terms that still hold open the session (the same instant in another ISO form is equal)", async () => {
+    jest.useFakeTimers({ now: new Date("2026-12-10T15:00:00.000Z") });
     const { controller, billing } = make({ selfPay } as any);
     const shown = { monthly: 99.0, firstFullChargeAt: "2027-01-01T12:00:00Z" };
     await controller.createCheckout(user as any, { shown } as any);
+    expect(billing.createCheckoutSession).toHaveBeenCalledWith("t1", {
+      surface: "TENANT_SELF",
+      verify: expect.any(Function),
+    });
+    // W1 (item 9): the recheck the session runs under its hold passes on the same pinned figure
+    const [, opts] = billing.createCheckoutSession.mock.calls[0];
+    await expect(opts.verify()).resolves.toBeUndefined();
+    expect(billing.checkoutPinnedMonthly).toHaveBeenCalledWith("t1");
+  });
+
+  it("W1 (item 9) the recheck under the hold is a 409 when the pinned figure moved after the fast compare", async () => {
+    jest.useFakeTimers({ now: new Date("2026-12-10T15:00:00.000Z") });
+    const { controller, billing } = make({ selfPay, pinnedMonthly: 109 } as any);
+    await controller.createCheckout(
+      user as any,
+      {
+        shown: { monthly: 99, firstFullChargeAt: ANCHOR },
+      } as any,
+    );
+    const [, opts] = billing.createCheckoutSession.mock.calls[0];
+    await expect(opts.verify()).rejects.toMatchObject({
+      response: { code: "PAYMENT_TERMS_CHANGED" },
+    });
+  });
+
+  it("W1 (item 9) a bodyless request with no shown terms passes no recheck", async () => {
+    const { controller, billing } = make({ selfPay } as any);
+    await controller.createCheckout(user as any, undefined);
     expect(billing.createCheckoutSession).toHaveBeenCalledWith("t1", { surface: "TENANT_SELF" });
+    expect(billing.checkoutPinnedMonthly).not.toHaveBeenCalled();
   });
 
   /** A pick hands the gate to the session (it runs under the hold, before any session is listed or opened): run it. */

@@ -77,6 +77,13 @@ export class CheckoutShownTermsDto implements CheckoutShown {
   firstFullChargeAt: string | null;
 }
 
+/** The one 409 for shown terms that no longer hold: nothing is opened. */
+const termsChanged = () =>
+  new ConflictException({
+    code: API_ERROR_CODES.PAYMENT_TERMS_CHANGED,
+    message: "The price or the first charge date changed since this page loaded.",
+  });
+
 /** Do the shown terms equal the server's fresh terms (cents, and the same instant)? */
 function shownTermsHold(
   shown: CheckoutShownTermsDto,
@@ -367,7 +374,22 @@ export class SettingsBillingController {
         pick: { planKey, gate },
       });
     await gate();
-    return this.billing.createCheckoutSession(tenantId, { surface: "TENANT_SELF" });
+    // AUTOPAY-1 W1 (item 9): the compare above is the fast refusal (nothing created); the same compare runs again under
+    // the hold against a fresh pinned read, so a fee written in between is a 409 too. No shown terms, no recheck.
+    const shown = dto?.shown;
+    return this.billing.createCheckoutSession(tenantId, {
+      surface: "TENANT_SELF",
+      ...(shown ? { verify: () => this.assertPinnedTermsHold(tenantId, shown) } : {}),
+    });
+  }
+
+  /** AUTOPAY-1 W1 (item 9): a bodyless Pay now's shown terms against the pin, read under the checkout's hold. */
+  private async assertPinnedTermsHold(tenantId: string, shown: CheckoutShownTermsDto) {
+    const fresh = {
+      monthly: await this.billing.checkoutPinnedMonthly(tenantId),
+      firstFullChargeAt: firstChargeAnchor(new Date()),
+    };
+    if (!shownTermsHold(shown, fresh)) throw termsChanged();
   }
 
   /**
@@ -390,12 +412,7 @@ export class SettingsBillingController {
           monthly: selfPay?.monthly ?? null,
           firstFullChargeAt: selfPay?.firstFullChargeAt ?? null,
         };
-    if (!shownTermsHold(shown, fresh)) {
-      throw new ConflictException({
-        code: API_ERROR_CODES.PAYMENT_TERMS_CHANGED,
-        message: "The price or the first charge date changed since this page loaded.",
-      });
-    }
+    if (!shownTermsHold(shown, fresh)) throw termsChanged();
   }
 
   /**

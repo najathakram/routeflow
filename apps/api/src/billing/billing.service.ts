@@ -595,7 +595,15 @@ export class BillingService {
     tenantId: string,
     // SA-1139: `surface` is REQUIRED and never defaulted (the admin link is hosted, a tenant's own checkout follows the switch).
     // SA-1547 card-first: `pick` is a plan the business chose (nothing is written for it: the session carries the terms).
-    opts: { interval?: "month" | "year"; surface: CheckoutSurface; pick?: CheckoutPick },
+    // AUTOPAY-1 W1 (item 9): `verify` re-checks a bodyless Pay now's shown terms UNDER the hold (its `beforeOffer`), so a fee
+    // written between the controller's fast compare and the hold is a 409, not a session at the new fee. A pick ignores it
+    // (its gate already compares under the hold).
+    opts: {
+      interval?: "month" | "year";
+      surface: CheckoutSurface;
+      pick?: CheckoutPick;
+      verify?: () => Promise<void>;
+    },
   ): Promise<CheckoutStart> {
     assertCheckoutSurface(opts?.surface); // before anything is read, claimed or created
 
@@ -682,7 +690,7 @@ export class BillingService {
                 pick.planKey,
               );
             }
-          : undefined,
+          : opts.verify,
       },
     );
   }
@@ -703,6 +711,14 @@ export class BillingService {
       this.pricing.resolveTenantPricing(tenantId),
     );
     return roundMoney(plan.monthly);
+  }
+
+  /**
+   * AUTOPAY-1 W1 (item 9): the plan's monthly a bodyless Pay now session bills, the same read `selfPay.monthly` is built
+   * from (`resolveTenantPricing`, subscription.service). The controller compares it again under the hold.
+   */
+  async checkoutPinnedMonthly(tenantId: string): Promise<number> {
+    return roundMoney((await this.pricing.resolveTenantPricing(tenantId)).monthly);
   }
 
   /**

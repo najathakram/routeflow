@@ -10,6 +10,8 @@ import {
 import { BillingService } from "./billing.service";
 import { openCheckoutSession } from "./open-checkout-session";
 import { PlanCatalogService } from "./plan-catalog.service";
+import { SettingsBillingController } from "./settings-billing.controller";
+import { firstChargeAnchor } from "./checkout-anchor";
 
 /**
  * SA-1547 PR-5 (SA-1319 R1 / R1a): a `{ planKey }` pick on the one checkout path WRITES NOTHING. The plan, its catalog
@@ -600,6 +602,73 @@ describe("R10 / R11: one hold, the wall first", () => {
     const err = await rejection(h.billing.createCheckoutSession("t1", pick("GROWTH").opts));
     expect(err.getResponse()).toMatchObject({ code: API_ERROR_CODES.EXTERNAL_PAYMENT_USE_CATCHUP });
     expect(h.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("AUTOPAY-1 W1.10: a bodyless Pay now re-checks its shown terms under the price lock", () => {
+  /** The real controller in front of the real BillingService: the gate reads `selfPay` (99), the hold reads the pin again. */
+  function payNow(h: ReturnType<typeof make>, gateMonthly: number) {
+    const anchor = firstChargeAnchor(new Date());
+    const subscription: any = {
+      getSubscription: jest.fn(async () => ({
+        planKey: "STARTER",
+        selfPay: {
+          eligible: true,
+          reason: "trial_expired",
+          monthly: gateMonthly,
+          firstFullChargeAt: anchor,
+        },
+      })),
+    };
+    const controller = new SettingsBillingController(
+      subscription,
+      {} as any,
+      {} as any,
+      h.billing,
+      {} as any,
+      undefined,
+    );
+    const shown = { monthly: gateMonthly, firstFullChargeAt: anchor.toISOString() };
+    return controller.createCheckout({ tenantId: "t1", sub: "u1" } as any, { shown } as any);
+  }
+
+  it("bodyless Pay now: a fee written between the gate and the hold is a 409 from the recheck under the lock, and no session is listed or created", async () => {
+    const h = make();
+    // the pinned read: 99 when the gate built selfPay, 109 once the hold is taken (a fee written in between)
+    h.pricing.resolveTenantPricing.mockImplementation(async () => {
+      log.push("pinned");
+      return { planKey: "STARTER", planName: "STARTER", monthly: depth > 0 ? 109 : 99 };
+    });
+    const err = await rejection(payNow(h, 99));
+    expect(err).toBeInstanceOf(ConflictException);
+    expect(err.getResponse()).toMatchObject({ code: API_ERROR_CODES.PAYMENT_TERMS_CHANGED });
+    expect(log.indexOf("pinned")).toBeGreaterThan(log.indexOf("lock")); // the 409 came from the read under the hold
+    expect(h.list).not.toHaveBeenCalled();
+    expect(h.expire).not.toHaveBeenCalled();
+    expect(h.create).not.toHaveBeenCalled();
+  });
+
+  it("the same fee under the hold: the recheck passes and ONE session opens at 99", async () => {
+    const h = make();
+    h.pricing.resolveTenantPricing.mockImplementation(async () => {
+      log.push("pinned");
+      return { planKey: "STARTER", planName: "STARTER", monthly: 99 };
+    });
+    await payNow(h, 99);
+    const inHold = log.slice(log.indexOf("lock") + 1);
+    expect(inHold.indexOf("pinned")).toBeGreaterThan(-1);
+    expect(inHold.indexOf("pinned")).toBeLessThan(inHold.indexOf("session"));
+    expect(h.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("checkoutPinnedMonthly is the pin's monthly through roundMoney (the read selfPay.monthly is built from)", async () => {
+    const h = make();
+    h.pricing.resolveTenantPricing.mockResolvedValue({
+      planKey: "STARTER",
+      planName: "STARTER",
+      monthly: 98.996,
+    });
+    await expect(h.billing.checkoutPinnedMonthly("t1")).resolves.toBe(99);
   });
 });
 
