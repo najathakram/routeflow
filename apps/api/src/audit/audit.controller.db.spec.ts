@@ -134,6 +134,24 @@ describeDb("audit routes (real Postgres, real RolesGuard)", () => {
     expect(res.body.entries.map((e: { action: string }) => e.action)).toEqual(["invoice.voided"]);
   });
 
+  it("SA-Q7: an activity range wider than 30 days is a 400 AUDIT_RANGE_TOO_WIDE; 30 days is read", async () => {
+    const to = new Date();
+    const back = (days: number) => new Date(to.getTime() - days * 86_400_000).toISOString();
+    const wide = await get(
+      `/audit/activity?from=${back(60)}&to=${to.toISOString()}`,
+      "admin",
+      "TENANT_ADMIN",
+    );
+    expect(wide.status).toBe(400);
+    expect(wide.body).toMatchObject({ code: "AUDIT_RANGE_TOO_WIDE" });
+    const ok = await get(
+      `/audit/activity?from=${back(30)}&to=${to.toISOString()}`,
+      "admin",
+      "TENANT_ADMIN",
+    );
+    expect(ok.status).toBe(200);
+  });
+
   it("T32: a buyer token is refused on both routes; no token is refused", async () => {
     expect((await get(history(), "buyer", "CUSTOMER")).status).toBe(403);
     expect((await get("/audit/activity", "buyer", "CUSTOMER")).status).toBe(403);
