@@ -177,23 +177,42 @@ test("generate: a module bigger than the part cap splits, every part under 100,0
   for (const p of parts) assert.ok(Buffer.byteLength(outputs.get(p)) < 100_000, p);
 });
 
-test("stampMeta sets the generator's fields and keeps hand-written ones", () => {
-  const out = JSON.parse(
-    stampMeta(JSON.stringify({ mappedSha: "old", notes: "hand", areas: ["api"] }), {
-      sha: "c".repeat(40),
-      stats: { files: 3, modules: 2, parts: 2, needsProse: 1 },
-      now: "2026-12-01T00:00:00.000Z",
-    }),
-  );
-  assert.equal(out.mappedSha, "cccccccccc");
-  assert.equal(out.notes, "hand");
+const STAMP_ARGS = {
+  sha: "c".repeat(40),
+  stats: { files: 3, modules: 2, parts: 2, needsProse: 1 },
+  now: "2026-12-01T00:00:00.000Z",
+};
+
+test("stampMeta writes only its generated block and keeps hand-written fields", () => {
+  const hand = {
+    mappedSha: "770a8a2465",
+    generatedAt: "2026-11-30T00:00:00Z",
+    notes: "hand",
+    areas: ["api"],
+  };
+  const out = JSON.parse(stampMeta(JSON.stringify(hand), STAMP_ARGS));
   assert.deepEqual(out.generated, {
     sha: "cccccccccc",
+    generatedAt: "2026-12-01T00:00:00.000Z",
     files: 3,
     modules: 2,
     parts: 2,
     needsProse: 1,
   });
+  const { generated, ...rest } = out;
+  assert.deepEqual(rest, hand);
+});
+
+// mappedSha means "hand notes reviewed to here": only a hand landing (validate-code-map --stamp)
+// moves it. A generator write would satisfy the STALE gate for notes nobody reviewed.
+test("stampMeta never touches mappedSha (present, absent, broken _meta.json)", () => {
+  const present = JSON.parse(stampMeta('{ "mappedSha": "770a8a2465" }', STAMP_ARGS));
+  assert.equal(present.mappedSha, "770a8a2465");
+  for (const text of ["{}", "not json"]) {
+    const out = JSON.parse(stampMeta(text, STAMP_ARGS));
+    assert.equal(Object.hasOwn(out, "mappedSha"), false, text);
+    assert.equal(out.generated.sha, "cccccccccc", text);
+  }
 });
 
 // ---- the job ------------------------------------------------------------------------------------
@@ -310,7 +329,8 @@ test("runJob end to end: opens ONE PR, then updates it with a fast-forward merge
     sh(work, "show", `${head1}:.claude/code-map/generated/api/orders.md`),
   );
   const meta = JSON.parse(sh(work, "show", `${head1}:.claude/code-map/_meta.json`));
-  assert.equal(meta.mappedSha, master1.slice(0, 10));
+  assert.equal(meta.generated.sha, master1.slice(0, 10));
+  assert.equal(meta.mappedSha, "0000000000", "the auto PR never moves the hand-notes sha");
   assert.equal(meta.notes, "hand");
 
   // same master again: nothing to do

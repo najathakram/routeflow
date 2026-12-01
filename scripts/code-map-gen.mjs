@@ -7,8 +7,9 @@
 // <top dir>/<next dir>; packages: <package>) listing every source file and its exported symbols with
 // parameter names, class public methods, and Nest routes. Plus generated/README.md (the module table)
 // and generated/NEEDS-PROSE.md (modules no hand-written map file mentions yet: a person or the code-map
-// skill adds a sentence). It also stamps _meta.json: mappedSha, generatedAt, generated{}.
-// The hand-written map (INDEX.md, <area>.md, <area>/*.md, CHANGELOG) is never touched.
+// skill adds a sentence). It also stamps its own _meta.json block, generated{sha, generatedAt, ...}.
+// The hand-written map (INDEX.md, <area>.md, <area>/*.md, CHANGELOG) and the hand fields of _meta.json
+// (mappedSha = hand notes reviewed to here, set only by validate-code-map --stamp) are never touched.
 // Deterministic: same source -> same bytes (sorted, no clock in the generated/ files).
 //
 // --rev reads files from git objects (the fleet job passes origin/master, no checkout needed); without it
@@ -378,18 +379,21 @@ export function generate({ files, handDocs = new Map(), sha }) {
   };
 }
 
-/** _meta.json text with the generator's fields set; every other field kept as it is. */
+/**
+ * _meta.json text with the generator's own `generated` block set; every other field kept as it is.
+ * Never writes mappedSha: it means "hand notes reviewed to here", and the STALE gate in
+ * validate-code-map.mjs trusts it, so only a hand landing (`--stamp`) may move it.
+ */
 export function stampMeta(metaText, { sha, stats, now }) {
   let meta = {};
   try {
     meta = JSON.parse(metaText);
   } catch {
-    // a broken _meta.json is rebuilt with the generator's fields only
+    // a broken _meta.json is rebuilt with the generator's block only
   }
-  meta.mappedSha = sha.slice(0, 10);
-  meta.generatedAt = now;
   meta.generated = {
     sha: sha.slice(0, 10),
+    generatedAt: now,
     files: stats.files,
     modules: stats.modules,
     parts: stats.parts,
