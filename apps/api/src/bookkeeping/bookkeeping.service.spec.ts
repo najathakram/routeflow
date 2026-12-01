@@ -45,6 +45,11 @@ import { PlatformConfigService } from "../platform-admin/platform-config.service
 import { AI_TASKS, type AiTask } from "../platform-admin/ai-models";
 import { PrismaService } from "../prisma/prisma.service";
 import { createMockPrisma } from "../testing/prisma-mock";
+import {
+  customersFromFindMany,
+  isReceivablesStatement,
+  receivablesFromFindMany,
+} from "../testing/receivables-raw-rows";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import * as invoiceStatus from "../invoices/invoice-status";
 import { tenantTimeZone } from "../common/tenant-time-zone";
@@ -86,6 +91,9 @@ describe("BookkeepingService", () => {
 
   beforeEach(async () => {
     prisma = createMockPrisma();
+    // SA-1551 R2: the receivables reader's one statement answers from the seeded invoice.findMany fixtures
+    prisma.$queryRaw.mockImplementation(receivablesFromFindMany(prisma) as any);
+    prisma.customer.findMany.mockImplementation(customersFromFindMany(prisma) as any);
     invoiceService = { getOrGenerate: jest.fn() };
     recordAiUsage = jest.fn();
     mockAnthropicCreate.mockReset();
@@ -699,7 +707,9 @@ describe("BookkeepingService", () => {
         { total: 300, payments: [{ amount: 100, status: "PAID" }] },
       ]);
       prisma.invoicePayment.aggregate.mockResolvedValue({ _sum: { amount: 1500 } });
-      prisma.$queryRaw.mockResolvedValue([{ count: 3 }]); // SA-770: the overdue count is the balance-due SQL
+      prisma.$queryRaw.mockImplementation(
+        receivablesFromFindMany(prisma, () => [{ count: 3 }]) as any,
+      ); // SA-770: the overdue count is the balance-due SQL
 
       const result = await service.getSummary();
 
@@ -723,7 +733,9 @@ describe("BookkeepingService", () => {
       prisma.return.aggregate.mockResolvedValue({ _sum: { refundAmount: null } });
       prisma.invoice.findMany.mockResolvedValue([]);
       prisma.invoicePayment.aggregate.mockResolvedValue({ _sum: { amount: null } });
-      prisma.$queryRaw.mockResolvedValue([{ count: 0 }]);
+      prisma.$queryRaw.mockImplementation(
+        receivablesFromFindMany(prisma, () => [{ count: 0 }]) as any,
+      );
 
       const result = await service.getSummary();
 
@@ -746,13 +758,17 @@ describe("BookkeepingService", () => {
       prisma.invoicePayment.aggregate.mockResolvedValue({ _sum: { amount: 0 } });
       prisma.getTenantId.mockReturnValue("tenant-acme");
       // COUNT(*) comes back from Postgres as a bigint
-      prisma.$queryRaw.mockResolvedValue([{ count: BigInt(2) }]);
+      prisma.$queryRaw.mockImplementation(
+        receivablesFromFindMany(prisma, () => [{ count: BigInt(2) }]) as any,
+      );
 
       const result = await service.getSummary();
 
       expect(result.overdueCount).toBe(2);
       expect(prisma.invoice.count).not.toHaveBeenCalled(); // the status + due-date-only count was the bug
-      const { sql, values } = prisma.$queryRaw.mock.calls[0][0] as {
+      const { sql, values } = prisma.$queryRaw.mock.calls
+        .map((c: any[]) => c[0])
+        .find((q: unknown) => !isReceivablesStatement(q)) as {
         sql: string;
         values: unknown[];
       };
@@ -845,7 +861,9 @@ describe("BookkeepingService", () => {
       prisma.creditNote.aggregate.mockResolvedValue({ _sum: { amount: 0 } });
       prisma.return.aggregate.mockResolvedValue({ _sum: { refundAmount: 0 } });
       prisma.invoicePayment.aggregate.mockResolvedValue({ _sum: { amount: 0 } });
-      prisma.$queryRaw.mockResolvedValue([{ count: 0 }]);
+      prisma.$queryRaw.mockImplementation(
+        receivablesFromFindMany(prisma, () => [{ count: 0 }]) as any,
+      );
     });
 
     it("getSummary: receivables = ONLY the owing balance (overpaid + owing: 50, not 50 - 30 = 20)", async () => {
@@ -870,24 +888,24 @@ describe("BookkeepingService", () => {
       expect((await service.getMobileDashboard()).totalOutstanding).toBe(0);
     });
 
-    // The receivables reads select their payments explicitly: dropping `status` would make
-    // confirmedBalance see no CONFIRMED rows and silently show GROSS receivables while the mocks stay green.
-    // (only the OPEN-status receivables reads; the accrual-sales read has its own amount-only select)
-    const paymentsSelect = (calls: any[][]) =>
-      calls
-        .filter((c) => c[0]?.where?.status?.in?.includes("SENT") && c[0]?.select?.payments)
-        .map((c) => c[0].select.payments);
-    it("getSummary and getMobileDashboard select the payments' amount AND status (confirmed rows only)", async () => {
+    // SA-1551 R2: getSummary and getMobileDashboard read what is owed through the one receivables statement, whose
+    // paid column counts CONFIRMED (PAID) payments only (confirmedPaidSql), never an open-status findMany of their own.
+    it("getSummary and getMobileDashboard read owed money through the receivables statement (confirmed rows only)", async () => {
       prisma.invoice.findMany.mockResolvedValue([]);
       await service.getSummary();
       await service.getMobileDashboard();
-      const sels = paymentsSelect(prisma.invoice.findMany.mock.calls);
-      expect(sels).toHaveLength(2);
-      for (const sel of sels)
-        expect(sel).toEqual({
-          where: { status: "PAID" },
-          select: { amount: true, status: true },
-        });
+      const statements = prisma.$queryRaw.mock.calls
+        .map((c: any[]) => c[0] as { sql: string; values: unknown[] })
+        .filter((q) => isReceivablesStatement(q));
+      expect(statements).toHaveLength(2);
+      for (const q of statements) {
+        expect(q.sql).toMatch(/p\."status" = (\?|\$\d+)::"PaymentStatus"/);
+        expect(q.values).toContain("PAID");
+      }
+      const openReads = prisma.invoice.findMany.mock.calls.filter((c: any[]) =>
+        c[0]?.where?.status?.in?.includes("SENT"),
+      );
+      expect(openReads).toEqual([]);
     });
 
     it("getFinanceDashboard: AR aging never goes negative and its buckets sum to the total", async () => {
@@ -913,7 +931,12 @@ describe("BookkeepingService", () => {
     });
 
     it("guard: getFinanceDashboard's summary-table 'due' is the clamped balance", async () => {
-      prisma.invoice.findMany.mockResolvedValue([overpaid(), owing()]);
+      // "due" is what is still owed on the invoices issued in the period (SA-1551 R2 reads it from the aging rows)
+      const today = new Date();
+      prisma.invoice.findMany.mockResolvedValue([
+        { ...overpaid(), issueDate: today },
+        { ...owing(), issueDate: today },
+      ]);
       const { summaryTable } = await service.getFinanceDashboard();
       expect(summaryTable.today.due).toBe(50);
     });
