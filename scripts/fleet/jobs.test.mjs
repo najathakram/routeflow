@@ -83,6 +83,7 @@ test("heartbeat: every run writes scheduler-heartbeat.json {at, ok, overall, che
     platform: "darwin",
     checkout: "C:/x",
     head: "abc",
+    check: () => null,
   });
   assert.deepEqual(readJ(path.join(dir, "scheduler-heartbeat.json")), hb);
   assert.deepEqual(hb, {
@@ -92,6 +93,34 @@ test("heartbeat: every run writes scheduler-heartbeat.json {at, ok, overall, che
     checkout: "C:/x",
     head: "abc",
   });
+});
+test("heartbeat: an ops tree that is not clean master is never published; the reason is", async () => {
+  const dir = tmp();
+  const hb = writeHeartbeat({
+    dir,
+    jobs,
+    now: () => T0,
+    platform: "darwin",
+    checkout: "C:/x",
+    head: "abc",
+    check: (tree) => (tree === "C:/x" ? "has uncommitted changes" : null),
+  });
+  assert.equal(hb.checkout, null);
+  assert.equal(hb.checkoutRefused, "C:/x: has uncommitted changes");
+  assert.equal(readJ(path.join(dir, "scheduler-heartbeat.json")).checkout, null);
+});
+test("heartbeat: the default check is ops-run's own treeProblem (one check, both sides)", async () => {
+  const dir = tmp();
+  const hb = writeHeartbeat({
+    dir,
+    jobs,
+    now: () => T0,
+    platform: "darwin",
+    checkout: path.join(dir, "no-repo"),
+    head: "abc",
+  });
+  assert.equal(hb.checkout, null);
+  assert.match(hb.checkoutRefused, /not a git checkout/);
 });
 test("status: green, red when late over twice the interval, amber on a failing job", async () => {
   const dir = tmp();
