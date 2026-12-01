@@ -9,6 +9,9 @@
 //   up but the snapshot is old or a source is down   RED; ours past 4x the limit is restarted
 //   up and started by hand                 leave it alone (never kill what we did not start)
 //
+// "Down" means two health misses 15 s apart, never one. Each pass also clears a stale specs-store
+// index.lock (lib/store-lock.mjs) and notes it in <opsHome>/store-lock.txt for ops-health.
+//
 // "Ours" = the pid recorded in <opsHome>/writer-pid.json whose command line is still our
 // server.mjs --views (pid reuse is never killed). One line out; exit 0 = ok, 1 = red.
 // usage: ops-writer.mjs --machine <ops machine id> [--url http://127.0.0.1:4317] [--max-age-sec 180]
@@ -17,7 +20,8 @@ import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync } fr
 import { writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { REPO_ROOT, loadConfig, machineId, opsHome } from "../lib/config.mjs";
+import { REPO_ROOT, loadConfig, machineId, opsHome, specsDir } from "../lib/config.mjs";
+import { clearStaleStoreLock } from "../lib/store-lock.mjs";
 
 const LOG_MAX_BYTES = 5 * 1024 * 1024;
 
@@ -54,7 +58,7 @@ export function decide({ health, now, maxAgeMs, ours, changed }) {
 }
 
 /** One pass. Every effect goes through `deps` (tests pass fakes). */
-export async function superviseOnce({ writerMachine, maxAgeMs }, deps) {
+export async function superviseOnce({ writerMachine, maxAgeMs, retryMs = 15_000 }, deps) {
   if (deps.machine !== writerMachine)
     return {
       ok: true,
@@ -65,17 +69,33 @@ export async function superviseOnce({ writerMachine, maxAgeMs }, deps) {
   const cmd = record?.pid ? deps.commandLine(record.pid) : null;
   const ours = Boolean(cmd && /ops-monitor[\\/]server\.mjs/.test(cmd) && /--views/.test(cmd));
   const changed = ours && record.sha ? deps.codeChanged(record.sha, deps.head) : null;
-  const d = decide({ health: await deps.health(), now, maxAgeMs, ours, changed });
-  if (d.action === "none") return d;
+  const lockLine = deps.clearStoreLock ? deps.clearStoreLock() : null;
+  const tell = (r) => (lockLine ? { ...r, line: `${r.line}; ${lockLine}` } : r);
+  // one 5 s miss is not "down": a busy writer (a long sync) can miss one; act on two in a row
+  let health = await deps.health();
+  let missedOnce = false;
+  if (!health) {
+    await deps.sleep(retryMs);
+    health = await deps.health();
+    missedOnce = Boolean(health);
+  }
+  const d = decide({ health, now, maxAgeMs, ours, changed });
+  if (d.action === "none")
+    return tell(
+      missedOnce ? { ...d, line: `${d.line} (missed one health check; answered the retry)` } : d,
+    );
   if (d.action === "restart") {
     deps.kill(record.pid);
     if (!(await deps.waitDown()))
-      return { ok: false, line: `${d.line}; old pid ${record.pid} did not stop` };
+      return tell({ ok: false, line: `${d.line}; old pid ${record.pid} did not stop` });
   }
   const pid = deps.start();
-  if (!pid) return { ok: false, line: `${d.line}; start failed` };
+  if (!pid) return tell({ ok: false, line: `${d.line}; start failed` });
   deps.writeRecord({ pid, sha: deps.head, startedAt: new Date(now).toISOString() });
-  return { ok: d.ok, line: `${d.line}; started pid ${pid} at ${String(deps.head).slice(0, 10)}` };
+  return tell({
+    ok: d.ok,
+    line: `${d.line}; started pid ${pid} at ${String(deps.head).slice(0, 10)}`,
+  });
 }
 
 /** Starts `node <server> --views` detached, output to `log`; returns the pid (0 on failure). */
@@ -151,6 +171,9 @@ export async function main(argv = process.argv.slice(2)) {
     machine: machineId(loadConfig()),
     head: gitOut(["rev-parse", "HEAD"]),
     health: () => fetchHealth(url),
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+    clearStoreLock: () =>
+      clearStaleStoreLock({ dir: specsDir(), note: join(home, "store-lock.txt") }),
     readRecord: () => {
       try {
         return JSON.parse(readFileSync(recordFile, "utf8"));

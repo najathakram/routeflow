@@ -5,13 +5,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { globMatch, isRegisterPath, marksNeeded, run } from "./merge-desk.mjs";
+import { MERGE_RESERVE_MS, globMatch, isRegisterPath, marksNeeded, run } from "./merge-desk.mjs";
 import { registrySource } from "../lib/registry-root.mjs";
 import { mark } from "./mark.mjs";
-import { acquireLock, loadConfig } from "./lib.mjs";
+import { GH_TIMEOUT_MS, acquireLock, loadConfig } from "./lib.mjs";
 
 const SHA = "a".repeat(40);
 const OTHER = "b".repeat(40);
+const BASE = "d".repeat(40);
 const T0 = Date.parse("2026-11-30T00:00:00Z");
 const config = { ...loadConfig(), productPaused: false };
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "desk-"));
@@ -44,6 +45,9 @@ function world(o = {}) {
     draft: false,
     mergeable: "MERGEABLE",
     behind: 0,
+    testedLag: 0,
+    comments: [],
+    jobs: [{ id: 77, name: "Parity", conclusion: "success" }],
     bySha: {},
     ...o,
   };
@@ -69,7 +73,8 @@ function world(o = {}) {
         isDraft: w.draft,
         changedFiles: w.changedFiles ?? w.files.length,
         mergeable: w.mergeable,
-        state: "OPEN",
+        state: w.mergedNow ? "MERGED" : "OPEN",
+        mergeCommit: w.mergedNow ? { oid: "c".repeat(40) } : null,
         baseRefName: "master",
       });
     }
@@ -79,7 +84,26 @@ function world(o = {}) {
           JSON.stringify([f.filename, f.previous ?? "", f.previous ? "renamed" : "modified", 5, 1]),
         )
         .join("\n");
-    if (/\/compare\//.test(a)) return JSON.stringify({ behind_by: w.behind, ahead_by: 1 });
+    // compare/master...<head> = branch lag; compare/<tested base>...master = how far master moved on since.
+    if (/\/compare\/master\.\.\./.test(a))
+      return JSON.stringify({ behind_by: w.behind, ahead_by: 1 });
+    if (/\/compare\/[0-9a-f]{40}\.\.\.master/.test(a))
+      return JSON.stringify(
+        w.testedLag === 0
+          ? { status: "identical", ahead_by: 0 }
+          : w.testedLag === "diverged"
+            ? { status: "diverged", ahead_by: 3 }
+            : { status: "ahead", ahead_by: w.testedLag },
+      );
+    if (/issues\/\d+\/comments/.test(a))
+      return w.comments
+        .map((c, i) =>
+          JSON.stringify([i + 1, c.at ?? "2026-11-30T00:00:00Z", c.assoc ?? "OWNER", c.body]),
+        )
+        .join("\n");
+    if (/actions\/runs\/\d+\/jobs/.test(a)) return JSON.stringify({ jobs: w.jobs });
+    if (/actions\/jobs\/\d+\/logs/.test(a))
+      return w.jobLog ?? `HEAD is now at 1234567 Merge ${w.head} into ${BASE}\n`;
     const ar = /actions\/runs\?head_sha=([0-9a-f]{40})/.exec(a);
     if (ar) {
       // [check_suite_id, workflow path, event] per Actions run; default: suite 1 is ci.yml.
@@ -105,21 +129,42 @@ function world(o = {}) {
         });
       return JSON.stringify({ commit: { message: s.message, committer: { date: s.date } } });
     }
-    if (args[0] === "pr" && args[1] === "merge") return "";
+    // compare/<tested base>...<a desk merge commit>: "ahead" = that merge landed after the tested base.
+    if (/\/compare\/[0-9a-f]{40}\.\.\.[0-9a-f]{40}/.test(a))
+      return JSON.stringify({ status: w.mergeAfterBase ?? "ahead", ahead_by: 1 });
+    if (args[0] === "pr" && (args[1] === "close" || args[1] === "reopen")) {
+      if (args[1] === "reopen" && w.reopenError)
+        throw Object.assign(new Error("x"), { stderr: w.reopenError });
+      return "";
+    }
+    if (args[0] === "pr" && args[1] === "merge") {
+      if (w.mergeError) throw Object.assign(new Error("merge refused"), { stderr: w.mergeError });
+      w.mergedNow = !w.mergeNoop;
+      return "";
+    }
     throw new Error(`unexpected gh ${a}`);
   };
   return w;
 }
-async function desk(w, extra = {}, tier = 1, argv = ["--apply"]) {
-  const dir = tmp();
+/** A temp fleet dir with the desk's opt-in switch file. */
+function onDir() {
+  const d = tmp();
+  fs.writeFileSync(path.join(d, "desk-apply.on"), "");
+  return d;
+}
+async function desk(w, extra = {}, tier = 1, argv = ["--apply"], dir = tmp(), opts = {}) {
   const lines = [];
+  const notes = [];
+  // The machine-local opt-in switch: on by default here; a test turns it off with { switchOn: false }.
+  if (opts.switchOn !== false) fs.writeFileSync(path.join(dir, "desk-apply.on"), "");
   const code = await run(argv, {
+    opsNote: (t) => (opts.onNote?.(t, dir), notes.push(t)),
     gh: w.gh,
     config: { ...config, ...extra },
     dir,
     tierOf: async () => ({ tier, reason: "test" }),
     log: { log: (s) => lines.push(s) },
-    now: () => new Date(T0),
+    now: opts.now ?? (() => new Date(T0)),
   });
   assert.equal(code, 0);
   const read = (f) =>
@@ -130,6 +175,8 @@ async function desk(w, extra = {}, tier = 1, argv = ["--apply"]) {
     log: read("desk.log"),
     dry: read("desk-dry.log"),
     summary: read("merge-desk.json"),
+    state: read("desk-state.json"),
+    notes,
     dir,
   };
 }
@@ -428,9 +475,10 @@ test("PLANTED rename: the tier classifier receives both paths", async () => {
   });
   let seen;
   await run(["--apply"], {
+    opsNote: () => {},
     gh: w.gh,
     config,
-    dir: tmp(),
+    dir: onDir(),
     tierOf: async (n, gh, files) => ((seen = files), { tier: 1, reason: "x" }),
     log: { log() {} },
     now: () => new Date(T0),
@@ -506,10 +554,155 @@ test("PLANTED mergeable UNKNOWN or CONFLICTING: refused by mergeable", async () 
   );
   await refusedBy(world({ mergeable: "CONFLICTING" }), "mergeable");
 });
-test("PLANTED code PR too far behind master: refused by not-too-far-behind; behind shown", async () => {
-  const r = await refusedBy(world({ behind: 21 }), "not-too-far-behind");
+test("PLANTED PR ci.yml skips, too far behind master: refused by not-too-far-behind; behind shown", async () => {
+  const hooks = { files: [{ filename: ".claude/hooks/x.mjs" }] };
+  const r = await refusedBy(world({ ...hooks, behind: 21 }), "not-too-far-behind");
   assert.match(r.lines, /#9000 behind=21 /);
-  assert.ok((await desk(world({ behind: 20 }))).merged);
+  assert.ok((await desk(world({ ...hooks, behind: 20 }))).merged);
+});
+test("PLANTED code PR: a lagging BRANCH is fine when the base its CI tested is fresh (gated-merge.sh rule)", async () => {
+  const r = await desk(world({ behind: 60, testedLag: 20 }));
+  assert.ok(r.merged, r.lines);
+  assert.doesNotMatch(r.lines, /not-too-far-behind/);
+});
+test("PLANTED code PR whose CI tested a base > maxBehindBy, diverged, or unknown: refused by tested-base-fresh", async () => {
+  assert.match(
+    (await refusedBy(world({ testedLag: 21 }), "tested-base-fresh")).lines,
+    /21 behind master \(max 20\); needs a fresh Verify \(close\+reopen\)/,
+  );
+  await refusedBy(world({ testedLag: "diverged" }), "tested-base-fresh");
+  assert.match(
+    (await refusedBy(world({ jobLog: "no merge line here" }), "tested-base-fresh")).lines,
+    /tested base unknown/,
+  );
+  assert.match(
+    (
+      await refusedBy(
+        world({ jobs: [{ id: 1, name: "Parity", conclusion: "failure" }] }),
+        "tested-base-fresh",
+      )
+    ).lines,
+    /no successful job/,
+  );
+  // The Merge line must name THIS head: a log for another sha does not count.
+  await refusedBy(world({ jobLog: `Merge ${OTHER} into ${BASE}` }), "tested-base-fresh");
+});
+test("PLANTED tested base is read only when every other gate passed (one job log per mergeable PR)", async () => {
+  const w = world({ mergeable: "CONFLICTING" });
+  await refusedBy(w, "mergeable");
+  assert.ok(!w.calls.some((c) => /actions\/jobs\/\d+\/logs/.test(c)));
+});
+
+const verdict = (r, seat, v = "PASS", sha = SHA, n = 9000) =>
+  `VERDICT ${r} · ${seat} · #${n} at ${sha} · ${v}\n\nbody`;
+const noMarks = () => [builderStatus];
+test("PLANTED two canonical VERDICT comments (distinct R and seat) on the head sha: merged without marks", async () => {
+  const w = world({
+    comments: [{ body: verdict("R-1", "pc-7") }, { body: verdict("R-2 (delta re-read)", "mac-2") }],
+  });
+  w.at(SHA).statuses = noMarks();
+  const r = await desk(w);
+  assert.ok(r.merged, r.lines);
+});
+test("PLANTED VERDICT comments that must NOT count: refused by marks-on-this-sha", async () => {
+  const cases = [
+    [verdict("R-1", "pc-7"), verdict("R-2", "pc-7")], // same seat
+    [verdict("R-1", "pc-7"), verdict("R-1", "mac-2")], // same reviewer id
+    [verdict("R-1", "pc-7"), verdict("R-2", "mac-2", "PASS", OTHER)], // another sha
+    [verdict("R-1", "pc-7"), verdict("R-2", "mac-2", "PASS", SHA, 9001)], // another PR
+    [verdict("R-1", "pc-7"), `VERDICT R-2 · mac-2 · #9000 at ${SHA.slice(0, 10)} · PASS`], // short sha
+    [verdict("R-1", "pc-7"), `R-2 PASS #9000 at ${SHA}`], // not the canonical line
+    [verdict("R-1", "pc-7"), `note first\n${verdict("R-2", "mac-2")}`], // not the first line
+  ];
+  for (const bodies of cases) {
+    const w = world({ comments: bodies.map((body) => ({ body })) });
+    w.at(SHA).statuses = noMarks();
+    await refusedBy(w, "marks-on-this-sha");
+  }
+});
+test("PLANTED a VERDICT by a non-member (public window) never counts", async () => {
+  const w = world({
+    comments: [{ body: verdict("R-1", "pc-7") }, { body: verdict("R-2", "mac-2"), assoc: "NONE" }],
+  });
+  w.at(SHA).statuses = noMarks();
+  await refusedBy(w, "marks-on-this-sha");
+});
+test("PLANTED a FAIL VERDICT on the head sha refuses even with two PASSes; a FAIL on an older sha does not", async () => {
+  const pass2 = [{ body: verdict("R-1", "pc-7") }, { body: verdict("R-2", "mac-2") }];
+  const w = world({ comments: [...pass2, { body: verdict("R-3", "mac-3", "FAIL") }] });
+  w.at(SHA).statuses = noMarks();
+  assert.match((await refusedBy(w, "no-failed-review")).lines, /R-3 \(mac-3\) FAIL/);
+  const old = world({ comments: [{ body: verdict("R-3", "mac-3", "FAIL", OTHER) }, ...pass2] });
+  old.at(SHA).statuses = noMarks();
+  assert.ok((await desk(old)).merged);
+});
+test("PLANTED one VERDICT is enough for a docs-only PR, never for tier 1 code", async () => {
+  const docs = world({
+    files: [{ filename: "docs/x.md" }],
+    comments: [{ body: verdict("R-1", "pc-7") }],
+  });
+  docs.at(SHA).statuses = noMarks();
+  assert.ok((await desk(docs, {}, 2)).merged);
+  const code = world({ comments: [{ body: verdict("R-1", "pc-7") }] });
+  code.at(SHA).statuses = noMarks();
+  await refusedBy(code, "marks-on-this-sha");
+});
+test("PLANTED never-merge is hard-coded: an emptied config list still refuses #4467, #4307, #4408", async () => {
+  for (const n of [4467, 4307, 4408])
+    await refusedBy(world({ n }), "not-never-merge", { neverMerge: [] });
+});
+test("Ops: a merge is noted; a skip is noted once per (sha, refusing gates); dry run notes nothing", async () => {
+  const ok = await desk(world());
+  assert.match(
+    ok.notes.join("\n"),
+    /desk MERGED #9000 \(squash\) head aaaaaaaaaa -> master cccccccccc/,
+  );
+  const dir = tmp();
+  const a = await desk(world({ mergeable: "CONFLICTING" }), {}, 1, ["--apply"], dir);
+  assert.equal(a.notes.length, 1);
+  assert.match(a.notes[0], /desk SKIP #9000 at aaaaaaaaaa: mergeable: CONFLICTING/);
+  const b = await desk(world({ mergeable: "CONFLICTING" }), {}, 1, ["--apply"], dir);
+  assert.equal(b.notes.length, 0, "same reason, no second note");
+  const c = await desk(world({ draft: true, mergeable: "CONFLICTING" }), {}, 1, ["--apply"], dir);
+  assert.equal(c.notes.length, 1, "reason changed, noted again");
+  assert.equal((await desk(world({ mergeable: "CONFLICTING" }), {}, 1, [])).notes.length, 0);
+});
+test("PLANTED merge command fails: alert to Ops, PR held at that sha, no retry next run", async () => {
+  const dir = tmp();
+  const r = await desk(
+    world({ mergeError: "GraphQL: Base branch was modified" }),
+    {},
+    1,
+    ["--apply"],
+    dir,
+  );
+  assert.match(
+    r.notes.join("\n"),
+    /DESK ALERT #9000 at aaaaaaaaaa: gh pr merge failed: GraphQL: Base branch/,
+  );
+  assert.deepEqual(JSON.parse(r.state).holds, { 9000: SHA });
+  const again = world();
+  await desk(again, {}, 1, ["--apply"], dir);
+  assert.ok(!again.calls.some((c) => c.startsWith("pr merge")), "held: no second attempt");
+  // A new head lifts the hold (the builder pushed; every gate is re-proven on the new sha).
+  const moved = world({ head: OTHER });
+  assert.ok((await desk(moved, {}, 1, ["--apply"], dir)).merged);
+});
+test("PLANTED merge ran but the PR is not MERGED: alert and hold", async () => {
+  const r = await desk(world({ mergeNoop: true }));
+  assert.match(r.notes.join("\n"), /DESK ALERT #9000 .*merge ran but the PR is OPEN/);
+  assert.equal(JSON.parse(r.summary).merged, 0);
+});
+test("one merge per run by default: the second green PR waits for the next run", async () => {
+  const w = world();
+  const gh = w.gh;
+  w.gh = (args) =>
+    args[0] === "pr" && args[1] === "list"
+      ? JSON.stringify([{ number: 9000 }, { number: 9000 }])
+      : gh(args);
+  const r = await desk(w);
+  assert.equal(w.calls.filter((c) => c.startsWith("pr merge")).length, 1);
+  assert.match(r.lines, /1 merge\(s\) this run/);
 });
 test("PLANTED code PR without the trailer: refused by bookkeeping-trailer", async () => {
   const w = world();
@@ -521,9 +714,10 @@ test("PLANTED classifier throws: treated as tier 1 (two marks needed)", async ()
   w.at(SHA).statuses.pop();
   const lines = [];
   await run(["--apply"], {
+    opsNote: () => {},
     gh: w.gh,
     config,
-    dir: tmp(),
+    dir: onDir(),
     tierOf: async () => {
       throw new Error("boom");
     },
@@ -560,6 +754,7 @@ test("desk logs keep the last 2000 lines", async () => {
   const dir = tmp();
   fs.writeFileSync(path.join(dir, "desk-dry.log"), "x\n".repeat(2500));
   await run([], {
+    opsNote: () => {},
     gh: w.gh,
     config,
     dir,
@@ -574,11 +769,12 @@ test("desk logs keep the last 2000 lines", async () => {
   assert.equal(n, 2000);
 });
 test("a second desk is refused by a live lock", async () => {
-  const dir = tmp();
+  const dir = onDir();
   fs.writeFileSync(path.join(dir, "desk.lock"), JSON.stringify({ pid: 1, nonce: "x", at: T0 }));
   const w = world();
   const lines = [];
   await run(["--apply"], {
+    opsNote: () => {},
     gh: w.gh,
     config,
     dir,
@@ -691,4 +887,223 @@ test("mark --dry-run posts nothing", () => {
   const w = markWorld();
   assert.equal(tryMark({ ...base, "dry-run": true }, w).code, 0);
   assert.ok(!w.calls.some((c) => c.includes("statuses/")));
+});
+
+const seedState = (dir, st) =>
+  fs.writeFileSync(path.join(dir, "desk-state.json"), JSON.stringify(st));
+const NL = String.fromCharCode(10);
+test("B2: a PR held back ONLY by a stale test gets close+reopen (never a rerun), once per sha per hour", async () => {
+  const dir = tmp();
+  const w = world({ testedLag: 25 });
+  const r = await desk(w, {}, 1, ["--apply"], dir);
+  assert.ok(!r.merged);
+  assert.deepEqual(
+    w.calls
+      .filter((c) => /^pr (close|reopen)/.test(c))
+      .map((c) => c.split(" ").slice(0, 3).join(" ")),
+    ["pr close 9000", "pr reopen 9000"],
+  );
+  assert.ok(!w.calls.some((c) => /rerun/.test(c)));
+  assert.match(r.notes.join(NL), /desk CLOSE\+REOPEN #9000 at aaaaaaaaaa for a fresh Verify/);
+  assert.equal(JSON.parse(r.state).reopens[9000].sha, SHA);
+  const again = world({ testedLag: 25 });
+  const r2 = await desk(again, {}, 1, ["--apply"], dir);
+  assert.ok(!again.calls.some((c) => c.startsWith("pr close")), "no second close within the hour");
+  assert.match(r2.lines, /fresh Verify already asked/);
+});
+test("B2: no close+reopen when any other gate also refuses, when the base is unknown, or in a dry run", async () => {
+  const marks = world({ testedLag: 25 });
+  marks.at(SHA).statuses.pop();
+  await desk(marks);
+  const unknown = world({ jobLog: "nothing" });
+  await desk(unknown);
+  const dry = world({ testedLag: 25 });
+  await desk(dry, {}, 1, []);
+  for (const w of [marks, unknown, dry]) assert.ok(!w.calls.some((c) => c.startsWith("pr close")));
+});
+test("B2: reopen fails after close: DESK ALERT says the PR was left closed", async () => {
+  const r = await desk(world({ testedLag: 25, reopenError: "HTTP 502" }));
+  assert.match(
+    r.notes.join(NL),
+    /DESK ALERT #9000 .*PR LEFT CLOSED: reopen after close failed: HTTP 502/,
+  );
+});
+test("B2 train: a desk merge after the tested base that shares a file makes the test stale", async () => {
+  const dir = tmp();
+  const m = {
+    pr: 8999,
+    files: ["scripts/x.mjs"],
+    mergeCommit: "e".repeat(40),
+    at: "2026-11-30T00:00:00Z",
+  };
+  seedState(dir, { recentMerges: [m] });
+  const w = world({ testedLag: 3 });
+  const r = await desk(w, {}, 1, ["--apply"], dir);
+  assert.ok(!r.merged);
+  assert.match(
+    r.lines,
+    /REFUSED no-overlap-since-test: #8999 merged after the tested base and shares files/,
+  );
+  assert.ok(
+    w.calls.some((c) => c.startsWith("pr close 9000")),
+    "stale-only: fresh Verify asked",
+  );
+  // The same merge already inside the tested base, or no shared file: merged.
+  const d2 = tmp();
+  seedState(d2, { recentMerges: [m] });
+  assert.ok(
+    (await desk(world({ testedLag: 3, mergeAfterBase: "behind" }), {}, 1, ["--apply"], d2)).merged,
+  );
+  const d3 = tmp();
+  seedState(d3, { recentMerges: [{ ...m, files: ["docs/other.md"] }] });
+  assert.ok((await desk(world({ testedLag: 3 }), {}, 1, ["--apply"], d3)).merged);
+});
+test("B2 train: a merge is recorded with its files for the next PR's overlap check", async () => {
+  const r = await desk(world());
+  const st = JSON.parse(r.state);
+  assert.deepEqual(
+    st.recentMerges.map((m) => [m.pr, m.files, m.mergeCommit]),
+    [[9000, ["scripts/x.mjs"], "c".repeat(40)]],
+  );
+});
+
+// ── Read fixes R-645 / R-646 ─────────────────────────────────────────────────
+test("PLANTED kill switch: --apply without ~/.routeflow/fleet/desk-apply.on makes no gh call and no merge", async () => {
+  const w = world();
+  const r = await desk(w, {}, 1, ["--apply"], tmp(), { switchOn: false });
+  assert.equal(w.calls.length, 0, w.calls.join(", "));
+  assert.match(r.lines, /desk-apply\.on/);
+  const on = world();
+  assert.ok((await desk(on)).merged, "file present: today's behaviour");
+  const dry = world();
+  const d = await desk(dry, {}, 1, [], tmp(), { switchOn: false });
+  assert.match(d.lines, /would merge/, "the dry run ignores the switch");
+});
+test("PLANTED same R id from another seat cannot hide a FAIL (A FAIL, B PASS, C PASS)", async () => {
+  const w = world({
+    comments: [
+      { body: verdict("R-5", "seat-a", "FAIL") },
+      { body: verdict("R-5", "seat-b") },
+      { body: verdict("R-6", "seat-c") },
+    ],
+  });
+  w.at(SHA).statuses = noMarks();
+  assert.match((await refusedBy(w, "no-failed-review")).lines, /R-5 \(seat-a\) FAIL/);
+  // The SAME seat's later PASS (a delta re-read, any R id) clears its own FAIL.
+  const cleared = world({
+    comments: [
+      { body: verdict("R-5", "seat-a", "FAIL") },
+      { body: verdict("R-55", "seat-a") },
+      { body: verdict("R-6", "seat-c") },
+    ],
+  });
+  cleared.at(SHA).statuses = noMarks();
+  assert.ok((await desk(cleared)).merged);
+});
+test("PLANTED the merge is saved to desk-state.json before the Ops note (a SIGKILL after it loses nothing)", async () => {
+  const w = world();
+  let seen = null;
+  const r = await desk(w, {}, 1, ["--apply"], tmp(), {
+    onNote: (t, dir) => {
+      if (/MERGED/.test(t))
+        seen = JSON.parse(fs.readFileSync(path.join(dir, "desk-state.json"), "utf8"));
+    },
+  });
+  assert.ok(r.merged);
+  assert.deepEqual(
+    seen?.recentMerges?.map((m) => m.pr),
+    [9000],
+  );
+});
+test("PLANTED too little budget left for a merge: refused before gh pr merge", async () => {
+  const w = world();
+  let t = T0;
+  const r = await desk(w, { deskBudgetSec: 200, deskKillSec: 100 }, 1, ["--apply"], tmp(), {
+    now: () => new Date((t += 20_000)), // every clock read is 20 s later
+  });
+  assert.ok(!r.merged, r.lines);
+  assert.match(r.lines, /budget/);
+});
+test("PLANTED close+reopen is capped per run", async () => {
+  const w = world({ testedLag: 50 });
+  const r = await desk(w, { maxReopensPerRun: 0 });
+  assert.ok(!w.calls.some((c) => c.startsWith("pr close")), r.lines);
+  assert.match(r.lines, /reopen cap/);
+});
+
+// ── Read fixes R-646d / R-648d: delta R ids, fail closed on a malformed VERDICT, merge reserve ────────────
+test("PLANTED a delta-id FAIL (R-646d) blocks; a d2-id PASS (R-597d2) counts", async () => {
+  const w = world({
+    comments: [
+      { body: verdict("R-1", "pc-7") },
+      { body: verdict("R-2", "mac-2") },
+      { body: verdict("R-646d", "mac-3", "FAIL") },
+    ],
+  });
+  w.at(SHA).statuses = noMarks();
+  assert.match((await refusedBy(w, "no-failed-review")).lines, /R-646d \(mac-3\) FAIL/);
+  const ok = world({
+    comments: [{ body: verdict("R-1", "pc-7") }, { body: verdict("R-597d2", "mac-2") }],
+  });
+  ok.at(SHA).statuses = noMarks();
+  assert.ok((await desk(ok)).merged);
+});
+test("PLANTED a VERDICT line naming this PR that does not parse refuses with a DESK ALERT", async () => {
+  const bad = `VERDICT R-9 · mac-3 · #9000 at ${SHA.slice(0, 12)} · FAIL`;
+  const w = world({
+    comments: [{ body: verdict("R-1", "pc-7") }, { body: verdict("R-2", "mac-2") }, { body: bad }],
+  });
+  w.at(SHA).statuses = noMarks();
+  const r = await refusedBy(w, "no-malformed-verdict");
+  assert.ok(
+    r.notes.some((n) => /DESK ALERT/.test(n) && /malformed VERDICT/.test(n)),
+    r.notes.join("\n"),
+  );
+  // A malformed line about ANOTHER PR, or a non-member's, is not this PR's business.
+  const other = world({
+    comments: [
+      { body: verdict("R-1", "pc-7") },
+      { body: verdict("R-2", "mac-2") },
+      { body: `VERDICT R-9 · mac-3 · #9001 at abc · FAIL` },
+      { body: bad, assoc: "NONE" },
+    ],
+  });
+  other.at(SHA).statuses = noMarks();
+  assert.ok((await desk(other)).merged);
+});
+test("PLANTED a malformed VERDICT naming only full 40-hex OLDER heads does not block; anything else does", async () => {
+  const two = [{ body: verdict("R-1", "pc-7") }, { body: verdict("R-2", "mac-2") }];
+  const at = (body) => {
+    const w = world({ comments: [...two, { body }] });
+    w.at(SHA).statuses = noMarks();
+    return w;
+  };
+  // The reader fixed things by pushing; the stale line names only a full 40-hex older head. It must not block forever.
+  const old = "b".repeat(40);
+  assert.ok((await desk(at(`VERDICT R-9 delta · mac-3 · #9000 at ${old} · FAIL`))).merged);
+  assert.ok(
+    (await desk(at(`VERDICT R-9 mac-3 #9000 FAIL (old head ${old.toUpperCase()})`))).merged,
+  );
+  // Anything else still refuses, with the edit-or-delete text: this head (full or any 7+ prefix, any case), a
+  // short sha, no sha, an epoch-ms R id read as hex, a date after "at", a hex-looking word, an old sha plus a short one.
+  for (const bad of [
+    `VERDICT R-9 delta · mac-3 · #9000 at ${SHA} · FAIL`,
+    `VERDICT R-9 · mac-3 · #9000 at ${"A".repeat(7)} · FAIL`,
+    `VERDICT R-9 · mac-3 · #9000 at ${"b".repeat(12)} · FAIL`,
+    `VERDICT R-9 · mac-3 · #9000 · FAIL`,
+    `VERDICT R-1764612345678d · mac-3 · #9000 · FAIL`,
+    `VERDICT R-9 · mac-3 · #9000 at 20261201 · FAIL`,
+    `VERDICT R-9 · mac-3 · #9000 · FAIL (defaced build)`,
+    `VERDICT R-9 delta · mac-3 · #9000 at ${old} · FAIL (see abc1234)`,
+  ]) {
+    const r = await refusedBy(at(bad), "no-malformed-verdict");
+    assert.match(r.lines, /edit that comment, or delete it; a new comment does not clear it/);
+  }
+});
+test("PINNED the merge reserve covers gh merge + gh view timeouts plus margin; deskKillSec is the job timeout", () => {
+  assert.equal(MERGE_RESERVE_MS, 2 * GH_TIMEOUT_MS + 10_000);
+  assert.equal(MERGE_RESERVE_MS, 130_000);
+  const jobs = JSON.parse(fs.readFileSync(new URL("./jobs.json", import.meta.url), "utf8"));
+  const job = (jobs.jobs ?? jobs).find((j) => j.id === "desk-apply");
+  assert.equal(config.deskKillSec, job.timeoutSec);
 });

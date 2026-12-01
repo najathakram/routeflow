@@ -1,0 +1,80 @@
+// A git process killed mid-commit leaves <store>/.git/index.lock behind; the writer clears it only
+// when it is old AND no live git process could own it.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync } from "node:fs";
+import { writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { clearStaleStoreLock, staleLockVerdict } from "../lib/store-lock.mjs";
+
+const NOW = Date.parse("2026-12-01T09:00:00Z");
+const MIN = 60_000;
+
+test("staleLockVerdict: no lock, a young lock, or a possible owner leaves it", () => {
+  assert.equal(staleLockVerdict({ lockMtimeMs: null, now: NOW, gitStarts: [] }), null);
+  const young = staleLockVerdict({ lockMtimeMs: NOW - 2 * MIN, now: NOW, gitStarts: [] });
+  assert.equal(young.clear, false);
+  assert.match(young.line, /2 min old; left/);
+  const owned = staleLockVerdict({
+    lockMtimeMs: NOW - 20 * MIN,
+    now: NOW,
+    gitStarts: [NOW - 30 * MIN],
+  });
+  assert.equal(owned.clear, false);
+  assert.match(owned.line, /a git process that started before it is still running/);
+  const unknown = staleLockVerdict({ lockMtimeMs: NOW - 20 * MIN, now: NOW, gitStarts: null });
+  assert.equal(unknown.clear, false);
+  assert.match(unknown.line, /could not list git processes/);
+});
+
+test("staleLockVerdict: old and no git process alive from before it -> clear", () => {
+  const v = staleLockVerdict({
+    lockMtimeMs: NOW - 20 * MIN,
+    now: NOW,
+    gitStarts: [NOW - 1 * MIN], // started after the lock: cannot be its owner
+  });
+  assert.equal(v.clear, true);
+  assert.match(v.line, /cleared a stale store index\.lock \(20 min old\)/);
+});
+
+function store() {
+  const dir = mkdtempSync(join(tmpdir(), "store-lock-"));
+  mkdirSync(join(dir, ".git"));
+  return dir;
+}
+
+test("clearStaleStoreLock: removes an old unowned lock and leaves a dated note for ops-health", () => {
+  const dir = store();
+  try {
+    const lock = join(dir, ".git", "index.lock");
+    writeFileSync(lock, "");
+    const t = (NOW - 20 * MIN) / 1000;
+    utimesSync(lock, t, t);
+    const note = join(dir, "store-lock.txt");
+    const line = clearStaleStoreLock({ dir, note, now: NOW, gitStarts: () => [] });
+    assert.match(line, /cleared a stale store index\.lock/);
+    assert.equal(existsSync(lock), false);
+    assert.match(readFileSync(note, "utf8"), /^2026-12-01T09:00:00\.000Z cleared a stale store/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("clearStaleStoreLock: no lock -> null and no note; an owned lock stays", () => {
+  const dir = store();
+  try {
+    const note = join(dir, "store-lock.txt");
+    assert.equal(clearStaleStoreLock({ dir, note, now: NOW, gitStarts: () => [] }), null);
+    assert.equal(existsSync(note), false);
+    const lock = join(dir, ".git", "index.lock");
+    writeFileSync(lock, "");
+    const t = (NOW - 20 * MIN) / 1000;
+    utimesSync(lock, t, t);
+    const line = clearStaleStoreLock({ dir, note, now: NOW, gitStarts: () => [NOW - 60 * MIN] });
+    assert.match(line, /left/);
+    assert.equal(existsSync(lock), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

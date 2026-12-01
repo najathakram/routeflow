@@ -437,3 +437,41 @@ test("run mode has a whole-run hard stop", () => {
   assert.match(src, /setTimeout\(\(\) => process\.exit\(3\), RUN_HARD_STOP_MS\)\.unref\(\)/);
   assert.match(src, /RUN_HARD_STOP_MS = 270_000/);
 });
+
+// A5 (infra review 2026-12-01): a red master or a new critical advisory turned every open PR red before anyone
+// saw it (the advisory alone: 22 red chain lanes in 12 h). Both are checked on master on a schedule and page as RED.
+test("seed jobs: master-green and master-advisories run on a schedule and are redOnFail", () => {
+  const all = loadJobs();
+  const g = all.find((j) => j.id === "master-green");
+  const a = all.find((j) => j.id === "master-advisories");
+  assert.ok(g && a, "both jobs are seeded");
+  assert.deepEqual(g.command, ["node", "scripts/ci/master-green.mjs"]);
+  assert.deepEqual(a.command, ["node", "scripts/ci-audit-critical.mjs"]);
+  assert.equal(g.redOnFail, true);
+  assert.equal(a.redOnFail, true);
+  assert.ok(g.everyMinutes <= 5, "master-green every 5 min or more often");
+  assert.ok(a.everyMinutes <= 30, "advisories at least every 30 min");
+  for (const j of [g, a])
+    assert.ok(j.timeoutSec * 1000 < 270_000, `${j.id} fits the run's hard stop`);
+  for (const f of [g.command[1], a.command[1]])
+    assert.ok(fs.existsSync(new URL(`../../${f}`, import.meta.url)), `${f} exists`);
+});
+
+test("ops probe: a dated note from the last 24 h is quoted without turning it red; an old one is not", async () => {
+  const fresh = { ok: true, generatedAt: new Date(T0 - 30_000).toISOString(), sources: {} };
+  const fetchFn = async () => ({ json: async () => fresh });
+  const now = () => T0;
+  const files = {
+    "/o/store-lock.txt": `${new Date(T0 - 3_600_000).toISOString()} cleared a stale store index.lock (20 min old)\n`,
+    "/o/old.txt": `${new Date(T0 - 2 * 86_400_000).toISOString()} cleared a stale store index.lock\n`,
+  };
+  const read = (f) => {
+    if (!(f in files)) throw new Error("ENOENT");
+    return files[f];
+  };
+  const r = await opsProbe({ url: "u", now, fetchFn, read, notes: ["/o/store-lock.txt", "/nope"] });
+  assert.equal(r.ok, true);
+  assert.match(r.line, /NOTE store-lock\.txt: .*cleared a stale store index\.lock \(20 min old\)/);
+  const o = await opsProbe({ url: "u", now, fetchFn, read, notes: ["/o/old.txt"] });
+  assert.doesNotMatch(o.line, /NOTE/);
+});
