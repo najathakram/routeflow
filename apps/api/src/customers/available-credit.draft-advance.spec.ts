@@ -137,6 +137,7 @@ describe("B1385: an unconfirmed payment's leftover is not spendable credit", () 
       );
       expect(prisma.invoicePayment.create).not.toHaveBeenCalled();
       expect(prisma.advancePayment.update).not.toHaveBeenCalled();
+      expect(prisma.advancePayment.updateMany).not.toHaveBeenCalled();
       expect(prisma.invoice.update).not.toHaveBeenCalled();
     });
   });

@@ -29,8 +29,9 @@
 # each rounding up to a full billed minute. Hence: one job, one install.
 #
 # RULES that follow from the budget, and that a future edit must not quietly break:
-#   1. ubuntu-latest ONLY, except Verify dispatched with runner=self-hosted (runbook:
-#      docs/runbooks/self-hosted-runner.md). Windows bills 2x and macOS 10x.
+#   1. ubuntu-latest ONLY, except Verify dispatched with runner=self-hosted (one ephemeral `full`
+#      job; runbook: docs/runbooks/self-hosted-runner.md) or runner=self-hosted-lanes (the 8 PR
+#      lanes on the routeflow-lane runner pool). Windows bills 2x and macOS 10x.
 #   2. Do not add a job that installs dependencies. Add a STEP to a lane of `lanes`.
 #      AMENDED 2026-11-30 (owner, OPPORTUNITIES row 1): `lanes` is a matrix over the 8 lanes of
 #      scripts/ci-lanes.mjs (LANES), one install each, `fail-fast: false`, so a run takes the longest
@@ -143,13 +144,14 @@ on:
 
   # Manual trigger — runs BOTH jobs. This is the documented recovery path after a
   # Railway deploy is re-run (see the e2e job's readiness gate). runner=self-hosted
-  # runs Verify alone, on a train head (docs/runbooks/self-hosted-runner.md).
+  # runs Verify alone, on a train head (docs/runbooks/self-hosted-runner.md); runner=self-hosted-lanes
+  # runs Verify alone too, as the 8 PR lanes on the routeflow-lane pool instead of ubuntu-latest.
   workflow_dispatch:
     inputs:
       runner:
-        description: "Where Verify runs. self-hosted needs tools/ci-runner/launch-once.mjs on the PC."
+        description: "Where Verify runs. self-hosted needs tools/ci-runner/launch-once.mjs on the PC; self-hosted-lanes needs the routeflow-lane pool up."
         type: choice
-        options: [hosted, self-hosted]
+        options: [hosted, self-hosted, self-hosted-lanes]
         default: hosted
 
 # PR runs group per-ref (a new push cancels the stale run). Deploy-driven runs
@@ -200,8 +202,13 @@ jobs:
     # No step here uses the token, so hold it to the least, in case the repo default ever widens.
     permissions:
       contents: read
-    # `inputs` is empty on every event but dispatch, so a PR always gets ubuntu-latest.
-    runs-on: ${{ inputs.runner == 'self-hosted' && fromJSON('["self-hosted","routeflow-ephemeral"]') || 'ubuntu-latest' }}
+    # `inputs` is empty on every event but dispatch, so a PR always gets ubuntu-latest. self-hosted: the
+    # one-job ephemeral runner (tools/ci-runner/runner-lib.mjs LABELS). self-hosted-lanes: the same 8 PR
+    # lanes on the routeflow-lane pool; every runner there carries these four labels (pinned in MX12).
+    # R-556: except the chain lane, which stays on ubuntu-latest. Its api type check peaks at about 12.3 GB
+    # (W-1570) and the pool runners are 9 GB containers, so on the pool it is killed (exit 137, no log).
+    # Pinned in MX12e.
+    runs-on: ${{ inputs.runner == 'self-hosted' && fromJSON('["self-hosted","routeflow-ephemeral"]') || inputs.runner == 'self-hosted-lanes' && matrix.lane != 'chain' && fromJSON('["self-hosted","Linux","X64","routeflow-lane"]') || 'ubuntu-latest' }}
     # The cap is 60 and each lane's budget 56 (SA-1195 A1): the cap counts from job start, setup takes
     # 1.4-2.5 min, so 2.5 + 56 + 1 min kill grace lands the step's session kill before the cap.
     # control's ci-workflow.spec.ts pins budget + grace <= cap - 3 for every ci-budget.sh line.
@@ -211,12 +218,12 @@ jobs:
       fail-fast: false
       matrix:
         # self-hosted dispatch: ["full"]. Master push: LANES rows with `masterPush`. Otherwise every
-        # LANES row, in table order.
+        # LANES row, in table order (a self-hosted-lanes dispatch included: `full` keys on the exact value).
         lane: ${{ fromJSON(inputs.runner == 'self-hosted' && '["full"]' || github.event_name == 'push' && '["chain","api-repo-truth","mobile+packages"]' || '["chain","api-unit-1/3","api-unit-2/3","api-unit-3/3","api-scripts","api-repo-truth","web","mobile+packages"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: ${{ inputs.runner != 'self-hosted' }}
+          persist-credentials: ${{ !startsWith(inputs.runner, 'self-hosted') }}
 
       # DARK (R3): report the PR's own counted size (scripts/pr-size.mjs, one rule in
       # scripts/lib/pr-size.mjs) as a ::warning:: annotation. Never fails the job. The checkout is
@@ -362,6 +369,10 @@ jobs:
             CHECK_TYPES_HEAP_MB=$(node scripts/ci/type-check-heap.mjs)
             export CHECK_TYPES_HEAP_MB
             echo "::notice title=Lane chain::api type-check heap ${CHECK_TYPES_HEAP_MB} MB"
+            # A5: web's `tsc --noEmit` has no heap flag and died at node's ~2 GB default (exit 134; master red
+            # twice on 12-01). Every other node in this serial verify gets min(api heap, 4096) MB; the api
+            # type check passes its own flag after NODE_OPTIONS, so its heap is unchanged. Pinned by MX14c.
+            export NODE_OPTIONS="--max-old-space-size=$(( CHECK_TYPES_HEAP_MB < 4096 ? CHECK_TYPES_HEAP_MB : 4096 ))"
           fi
           if [ "$LANE" = chain ] || [ "$LANE" = full ]; then
             bash scripts/ci-budget.sh 56m 60 npm run verify
@@ -451,7 +462,8 @@ jobs:
       # jest lanes' reports (scripts/ci-lanes.mjs --merge-campaign; api is whole only when all four api
       # writers uploaded) and run campaign-check with full enforcement (no RF_VERIFY_LANE here). Plain
       # node, no install: campaign-check imports nothing from node_modules. Not on a master push (three
-      # lanes) and not on a self-hosted dispatch (its `full` lane ran campaign-check inside verify).
+      # lanes) and not on a self-hosted dispatch (its `full` lane ran campaign-check inside verify). A
+      # self-hosted-lanes dispatch runs the 8 PR lanes, so it merges here like a PR.
       - if: github.event_name != 'push' && inputs.runner != 'self-hosted'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -580,7 +592,7 @@ jobs:
     if: >
       (github.event_name == 'deployment_status' && github.event.deployment_status.state == 'success') ||
       github.event_name == 'repository_dispatch' ||
-      (github.event_name == 'workflow_dispatch' && inputs.runner != 'self-hosted')
+      (github.event_name == 'workflow_dispatch' && !startsWith(inputs.runner, 'self-hosted'))
     outputs:
       run: ${{ steps.freshness.outputs.run }}
       reason: ${{ steps.freshness.outputs.reason }}
@@ -983,6 +995,11 @@ jobs:
           # P6: app health only. The marketing-site projects run nightly in e2e-marketing-nightly.yml
           # (apps/web/lib/e2e-suites.ts; scripts/ci/e2e-suites.test.mjs pins both sides).
           E2E_SUITE: app
+          # C5: one retry, not the config default of 2 (lib/e2e-run-options.ts). Over 19 after-deploy runs
+          # (2026-11-29/30) a retry rescued 1 test, while 48-66 retries a run spent the 38-minute budget on
+          # tests that failed all 3 attempts. A flaky test goes in e2e/quarantine.json (@quarantine), not
+          # into more retries. Pinned by scripts/ci/e2e-quarantine-wiring.test.mjs.
+          E2E_RETRIES: "1"
           PLAYWRIGHT_BASE_URL: ${{ secrets.PLAYWRIGHT_BASE_URL || 'https://routeflowweb-production.up.railway.app' }}
           PLAYWRIGHT_TENANT_SLUG: ${{ secrets.PLAYWRIGHT_TENANT_SLUG || 'e2e-routeflow' }}
           # Optional — see the job comment. Empty (secret absent) = seed skipped.

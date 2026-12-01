@@ -36,6 +36,7 @@ import { RegulatedLedgerService, type FiledPeriod } from "../regulated/regulated
 import { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { lockOrderRow } from "../credit-notes/credit-note-locks";
 import { assertCreditCustomerNotWalkIn } from "../credit-notes/walk-in-credit-guard";
+import { creditNoteRemaining } from "../customers/available-credit";
 import {
   addCredits,
   toHeadroomLine,
@@ -90,7 +91,9 @@ import { assertCounterWindowOpen } from "./counter-close-window";
 import { refundTenderData, refundTenderOfColumn } from "./refund-tender";
 import { roundMoney, unitWords } from "@routeflow/pricing";
 import type { ProcessRefundDto } from "./dto/process-refund.dto";
-import { CREDIT_SOURCE_EXCLUDED } from "../invoices/invoice-status-sets";
+import { CREDIT_SOURCE_EXCLUDED, OPEN_INVOICE_STATUSES } from "../invoices/invoice-status-sets";
+import { confirmedBalance } from "../invoices/invoice-balance-classify";
+import type { RefundCreditApplied } from "@routeflow/types";
 import { IdempotencyService } from "../common/idempotency.service";
 import { NumberingService } from "../import/numbering.service";
 import {
@@ -276,6 +279,19 @@ export function isReturnable(status: string, userRole: string | undefined | null
     status === "DELIVERED" || (status === "REFUSED" && userRole != null && userRole !== "CUSTOMER")
   );
 }
+
+/**
+ * SA-1553: the refusals `applyToInvoice` gives for a reason the refund expects (the source became paid, void or forgiven, the note
+ * was spent by a racing apply or expired, nothing is owed, or the order has an open price review). A refund that meets one keeps
+ * its credit as store credit and logs a warning; any other failure logs an error. Neither fails the refund.
+ */
+const REFUND_APPLY_EXPECTED_REFUSALS: ReadonlySet<string> = new Set([
+  API_ERROR_CODES.CREDIT_NOTE_NOT_APPLICABLE,
+  API_ERROR_CODES.CREDIT_NOTE_INVOICE_NOT_APPLICABLE,
+  API_ERROR_CODES.CREDIT_NOTE_NOTHING_TO_APPLY,
+  API_ERROR_CODES.CREDIT_NOTE_EXPIRED,
+  API_ERROR_CODES.ORDER_REVIEW_REQUIRED,
+]);
 
 @Injectable()
 export class ReturnsService {
@@ -1740,7 +1756,87 @@ export class ReturnsService {
       }
       throw err;
     }
-    return withUnbilled({ ...updated, creditNoteId: cn.id });
+    // SA-1553 + r1 (row 28): the credit lands on its own source invoice, in its own transaction after the mint (never nested).
+    const creditApplied = await this.applyRefundCreditToSource(id, cn.id, sourceInvoiceId);
+    return withUnbilled({ ...updated, creditNoteId: cn.id, creditApplied });
+  }
+
+  /**
+   * SA-1553 + r1 (W-1494, row 28): apply a STANDARD return's freshly minted store credit to its OWN source invoice, so an
+   * unpaid $100 sale with a $40 return owes $60 with no stray $40 (the INLINE path already settles its credit on its source).
+   * Runs after the claim and the mint have committed, through the public `CreditNotesService.applyToInvoice` (its own locks,
+   * Serializable, retried), with no amount: it applies min(note, balance). Only a SENT, VIEWED, PARTIAL or OVERDUE source
+   * (OPEN_INVOICE_STATUSES): a DRAFT is rebuilt by the delivered reconcile, and a paid, void or forgiven one has nothing to take.
+   * Never the customer's other invoices (that is the send-time sweep's job, SA-436).
+   *
+   * It NEVER fails the refund: an expected refusal (nothing to apply, an open price review, a note a racing apply spent) logs a
+   * warning, anything else logs an error, and both leave the note as store credit (today's state). Returns what was applied,
+   * or null when nothing was.
+   */
+  private async applyRefundCreditToSource(
+    returnId: string,
+    creditNoteId: string,
+    sourceInvoiceId: string | undefined,
+  ): Promise<RefundCreditApplied | null> {
+    if (!sourceInvoiceId) return null;
+    const where = `return ${returnId}, credit note ${creditNoteId}, invoice ${sourceInvoiceId}`;
+    try {
+      const source = await this.prisma.forTenant().invoice.findUnique({
+        where: { id: sourceInvoiceId },
+        select: { status: true },
+      });
+      if (!source || !(OPEN_INVOICE_STATUSES as readonly string[]).includes(source.status)) {
+        return null;
+      }
+      const inv = await this.creditNotes.applyToInvoice(creditNoteId, sourceInvoiceId);
+      if (!inv) return null;
+      const applied = roundMoney(
+        (inv.payments ?? [])
+          .filter(
+            (p) =>
+              p.creditNoteId === creditNoteId && p.method === "CREDIT_NOTE" && p.status === "PAID",
+          )
+          .reduce((sum, p) => sum + Number(p.amount), 0),
+      );
+      if (applied <= 0) return null;
+      return {
+        invoiceNumber: inv.invoiceNumber,
+        applied,
+        balanceDue: confirmedBalance(inv.total, inv.payments),
+        kept: await this.keptAfterApply(creditNoteId, where),
+      };
+    } catch (err) {
+      const code = (err as { getResponse?: () => { code?: string } })?.getResponse?.()?.code;
+      const message = `${(err as Error)?.message ?? err}`;
+      if (code && REFUND_APPLY_EXPECTED_REFUSALS.has(code)) {
+        this.logger.warn(
+          `Refund credit not applied, kept as credit (${code}): ${where}: ${message}`,
+        );
+      } else {
+        this.logger.error(`Refund credit apply failed, kept as credit: ${where}: ${message}`);
+      }
+      return null;
+    }
+  }
+
+  /**
+   * W-1575 D: "kept as credit" is the note's own credit left after the apply (available-credit.ts, SA-1208 D7). The apply
+   * has already committed, so this read never throws (#4700 R-592 M1): a failed read shows 0 kept and logs a warning,
+   * and the refund still reports the credit as applied.
+   */
+  private async keptAfterApply(creditNoteId: string, where: string): Promise<number> {
+    try {
+      const note = await this.prisma.forTenant().creditNote.findUnique({
+        where: { id: creditNoteId },
+        select: { amount: true, amountUsed: true, status: true, expiresAt: true },
+      });
+      return note ? creditNoteRemaining(note, new Date()) : 0;
+    } catch (err) {
+      this.logger.warn(
+        `Refund credit applied; its kept-as-credit figure was not read: ${where}: ${(err as Error)?.message ?? err}`,
+      );
+      return 0;
+    }
   }
 
   /**

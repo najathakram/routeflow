@@ -419,6 +419,69 @@ function* npmCallsInShell(args) {
   }
 }
 
+const exeBase = (c) =>
+  String(c ?? "")
+    .split(/[\\/]/)
+    .pop()
+    .replace(/\.(cmd|exe|bat|ps1)$/i, "")
+    .toLowerCase();
+const GIT_VALUE_OPTS = new Set([
+  "-C",
+  "-c",
+  "--git-dir",
+  "--work-tree",
+  "--namespace",
+  "--exec-path",
+]);
+
+/**
+ * A6 (infra review 2026-12-01): why `cmd args` runs WITHOUT a heavy slot, or null when it takes one. A `git push`
+ * and a whole `npm run verify` take a verify seat and then their own slot inside (lock order: seat, then slot).
+ * Wrapped in a slot they held it idle while their verify waited up to 60 min for a seat whose holders were queued
+ * for that same slot; and the network part of a push never needs a slot.
+ */
+export function unslottedReason(cmd, args = []) {
+  const c = String(cmd ?? "").trim();
+  const base = exeBase(c);
+  const list = args.map(String);
+  const why = (what) =>
+    `heavy-slot: "${what}" runs WITHOUT a slot: it takes a verify seat and then its own slot inside, and a slot ` +
+    "held around it sat idle while it waited for a seat (A6, 12-01). Running it now.";
+  if (base === "git") {
+    for (let i = 0; i < list.length; i++) {
+      if (!list[i].startsWith("-")) return list[i] === "push" ? why("git push") : null;
+      if (GIT_VALUE_OPTS.has(list[i])) i++;
+    }
+    return null;
+  }
+  if (base === "npm") {
+    const at = npmVerbIndex(list);
+    const verb = at < 0 ? "" : list[at].toLowerCase();
+    if (verb !== "run" && verb !== "run-script") return null;
+    const script = list.slice(at + 1).find((a) => !a.startsWith("-"));
+    return script === "verify" ? why("npm run verify") : null;
+  }
+  if (/\s/.test(c)) {
+    const words = c.split(/\s+/);
+    return unslottedReason(words[0], [...words.slice(1), ...list]);
+  }
+  if (!SHELLS.has(base)) return null;
+  for (const seg of list.join(" ").split(/&&|\|\||[;|\n]/)) {
+    const w = seg
+      .replace(/['"`()]/g, " ")
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    for (let i = 0; i < w.length; i++) {
+      const b = exeBase(w[i]);
+      if (b !== "git" && b !== "npm") continue;
+      const r = unslottedReason(w[i], w.slice(i + 1));
+      if (r) return r;
+    }
+  }
+  return null;
+}
+
 function npmVerbIndex(args) {
   for (let i = 0; i < args.length; i++) {
     const a = String(args[i]);
@@ -730,6 +793,21 @@ function reap(file, judged) {
   } catch {
     /* someone else removed it first */
   }
+}
+
+/**
+ * A6: the live slot lock this process inherited (RF_HEAVY_SLOT_TOKEN, which withHeavySlot sets for its children)
+ * as `{ label, pid, branch }`, or null (no token, CI, or that holder is gone). Read-only: reaps nothing.
+ */
+export function heldSlotFor(
+  env = process.env,
+  { now = Date.now(), hostname = os.hostname() } = {},
+) {
+  const token = env.RF_HEAVY_SLOT_TOKEN;
+  if (!token || env.CI) return null;
+  const { holders } = readState(resolveDir(env), { now, hostname });
+  const h = holders.find((x) => x.entry.token === token);
+  return h ? { label: h.entry.label, pid: h.entry.pid, branch: h.entry.branch } : null;
 }
 
 /** Locks and tickets as they are right now, stale ones removed (`reapStale`) or just flagged. */

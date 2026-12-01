@@ -278,6 +278,53 @@ export function outOfVerifyCiProblems(
   return problems;
 }
 
+/** Every workflow that is a lane's CI home: each out-of-Verify lane's, plus control.yml (OWN_WORKFLOW). */
+export const LANE_WORKFLOWS = [
+  ...new Set([
+    ...OUT_OF_VERIFY_LANES.filter((l) => l.ci).map((l) => l.ci.workflow),
+    ".github/workflows/control.yml",
+  ]),
+];
+
+/**
+ * W-1561 follow-up (R-538): a lane workflow with a `paths:` filter must list `package-lock.json` in EVERY such block,
+ * or a dependency-only bump that changes behaviour (a mail, ORM or driver package) runs none of its specs. A workflow
+ * with no filter runs on every PR and passes. Comment lines do not count. Returns named problems.
+ */
+export function lockfilePathProblems(
+  workflows = LANE_WORKFLOWS,
+  readWorkflow = (f) => readFileSync(path.join(ROOT, f), "utf8"),
+) {
+  const problems = [];
+  for (const f of workflows) {
+    let text;
+    try {
+      text = readWorkflow(f);
+    } catch {
+      problems.push(`workflow ${f} not found`);
+      continue;
+    }
+    const code = text.split(/\r?\n/).filter((x) => !/^\s*#/.test(x));
+    const blocks = [];
+    code.forEach((x, i) => {
+      const m = /^( *)paths:\s*$/.exec(x);
+      if (!m) return;
+      const entries = [];
+      for (let j = i + 1; j < code.length; j++) {
+        const e = /^( *)- *(.+?)\s*$/.exec(code[j]);
+        if (!e || e[1].length <= m[1].length) break;
+        entries.push(e[2].replace(/^(["'])(.*)\1$/, "$2"));
+      }
+      blocks.push(entries);
+    });
+    if (blocks.some((b) => !b.includes("package-lock.json")))
+      problems.push(
+        `${f}: its paths filter does not list package-lock.json (a dependency-only bump would skip it)`,
+      );
+  }
+  return problems;
+}
+
 /**
  * Coverage, not a count (C1): every tracked `*.db.spec.ts` / `*.smtp.spec.ts` under apps/api is run by exactly
  * one out-of-Verify lane, and every lane matches at least one file. A dropped or stranded spec is red; adding
