@@ -140,11 +140,31 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
       },
     );
   // The signed URL opens without a sign-in; the PDF is drawn when asked, so it shows the PO as it is now.
+  // R-610: the tab is claimed on the click, before the request (a tab opened after an await is stopped by popup
+  // blockers), then pointed at the URL; a refused tab falls back to a download link, and a failure closes the tab.
   const downloadPdf = async () => {
+    let tab: Window | null = null;
+    try {
+      tab = window.open("", "_blank");
+      if (tab) tab.opener = null;
+    } catch {
+      tab = null;
+    }
     try {
       const url = await pdf.mutateAsync(po.id);
-      window.open(url, "_blank", "noopener");
+      if (tab) {
+        tab.location.href = url;
+        return;
+      }
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${po.poNumber}.pdf`;
+      link.rel = "noopener";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
     } catch {
+      tab?.close();
       toast({ title: PO_SEND_WORDS.pdfFailed(po.poNumber), variant: "error" });
     }
   };

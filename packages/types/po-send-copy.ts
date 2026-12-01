@@ -1,3 +1,5 @@
+import { API_ERROR_CODES } from "./api/error-codes";
+
 /**
  * W-1477 S3b (SA-C): the words for sending a purchase order to its supplier, shared by web
  * (`purchase-orders/[id]/po-detail-logic.ts`) and mobile (`lib/po-list-logic.ts`) so the two cannot drift. Pure.
@@ -19,6 +21,8 @@ export const PO_SEND_WORDS = {
   markedSent: (poNumber: string) => `${poNumber} marked as sent.`,
   markFailed: (poNumber: string) => `Couldn't mark ${poNumber} as sent. Try again.`,
   pdfFailed: (poNumber: string) => `Couldn't open the PDF for ${poNumber}. Try again.`,
+  sentStatusPending: (poNumber: string) =>
+    `Sent ${poNumber}, but its status didn't update. Refresh to see it.`,
 } as const;
 
 /** The address a send goes to by default: the supplier's email, trimmed; null when there is none. */
@@ -37,4 +41,24 @@ export function poSendConfirm(
     title: PO_SEND_WORDS.confirmTitle,
     message: po.notes?.trim() ? `${base} ${PO_SEND_WORDS.notesOnPdf}` : base,
   };
+}
+
+/**
+ * R-610: what a failed Send to supplier tells the user, the same on web and mobile. A refusal carries the API's own
+ * reason under the failure line; an email that was delivered but whose status did not move (PO_SENT_STATUS_PENDING)
+ * says it was sent, never "Couldn't send", because a retry would only flip it.
+ */
+export function poSendFailure(
+  poNumber: string,
+  e: unknown,
+): { title: string; reason?: string; sent?: true } {
+  const data = (e as { response?: { data?: { code?: unknown; message?: unknown } } } | null)
+    ?.response?.data;
+  if (data?.code === API_ERROR_CODES.PO_SENT_STATUS_PENDING)
+    return { title: PO_SEND_WORDS.sentStatusPending(poNumber), sent: true };
+  const m = data?.message;
+  const reason = typeof m === "string" && m.trim() ? m : undefined;
+  return reason
+    ? { title: PO_SEND_WORDS.sendFailed(poNumber), reason }
+    : { title: PO_SEND_WORDS.sendFailed(poNumber) };
 }

@@ -3,7 +3,7 @@
 import * as React from "react";
 import { Send } from "lucide-react";
 import { Button, Modal, useToast } from "@routeflow/ui/web";
-import { PO_SEND_WORDS, poSendTo } from "@routeflow/types";
+import { PO_SEND_WORDS, poSendFailure, poSendTo } from "@routeflow/types";
 import { useSendPurchaseOrder } from "@/lib/api/inventory";
 
 /** What the send needs to know about a purchase order (the list row and the detail both have it). */
@@ -13,11 +13,6 @@ export interface SendablePurchaseOrder {
   notes?: string | null;
   supplier?: { email?: string | null } | null;
 }
-
-const apiMessage = (e: unknown): string | undefined => {
-  const m = (e as { response?: { data?: { message?: unknown } } } | null)?.response?.data?.message;
-  return typeof m === "string" && m.trim() ? m : undefined;
-};
 
 /**
  * W-1477 S3b: Send to supplier. The address starts as the supplier's email and may be changed for this one send; the
@@ -56,12 +51,17 @@ export function SendPurchaseOrderDialog({
           });
           onClose();
         },
-        onError: (e) =>
-          toast({
-            title: PO_SEND_WORDS.sendFailed(po.poNumber),
-            description: apiMessage(e),
-            variant: "error",
-          }),
+        // R-610: one failure rule with mobile (poSendFailure). An email that went out but whose status did not move
+        // says so and closes, since a retry would only flip it.
+        onError: (e) => {
+          const f = poSendFailure(po.poNumber, e);
+          if (f.sent) {
+            toast({ title: f.title, variant: "warning" });
+            onClose();
+            return;
+          }
+          toast({ title: f.title, description: f.reason, variant: "error" });
+        },
       },
     );
   };

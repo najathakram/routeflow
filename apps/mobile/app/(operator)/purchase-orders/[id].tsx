@@ -12,7 +12,7 @@ import {
   type POStatus,
 } from "../../../lib/api/purchase-orders";
 import { showToast } from "../../../lib/toast";
-import { confirm } from "../../../lib/confirm";
+import { alertInfo, confirm } from "../../../lib/confirm";
 import { ACTIVATION_BUDGET_MS, sharePdf } from "../../../lib/share-pdf";
 import { fmtCalendarDate } from "../../../lib/format-date";
 import { poLineSubtotal } from "../../../lib/po-line-subtotal";
@@ -22,6 +22,7 @@ import {
   poActions,
   poDisplayTotal,
   poSendConfirm,
+  poSendFailure,
   poSendTo,
 } from "../../../lib/po-list-logic";
 import { linePack, unitsLabel } from "@routeflow/pricing";
@@ -94,7 +95,12 @@ export default function PurchaseOrderDetailScreen() {
           { id: po.id, email: true, to: sendTo },
           {
             onSuccess: (res) => showToast(PO_SEND_WORDS.sent(po.poNumber, res?.sentTo ?? sendTo)),
-            onError: () => showToast(PO_SEND_WORDS.sendFailed(po.poNumber)),
+            // R-610: web's failure rule (poSendFailure): the API's reason shows under the line, as web's toast shows it.
+            onError: (e) => {
+              const f = poSendFailure(po.poNumber, e);
+              if (f.reason) alertInfo(f.title, f.reason);
+              else showToast(f.title);
+            },
           },
         ),
       { confirmText: "Send" },

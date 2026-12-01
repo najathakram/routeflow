@@ -1,5 +1,5 @@
 import * as React from "react";
-import { render, screen, fireEvent, within, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, within, waitFor } from "@testing-library/react";
 import { PurchaseOrderDetail } from "./PurchaseOrderDetail";
 import { poActions } from "./po-detail-logic";
 import { fmtDate } from "@/lib/formatting";
@@ -182,9 +182,13 @@ describe("PurchaseOrderDetail", () => {
       fireEvent.click(screen.getByRole("button", { name: "Send to supplier" }));
       fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Send" }));
       const opts = sendMutate.mock.calls[0]?.[1] as { onError: (e: unknown) => void };
-      opts.onError({
-        response: { data: { code: "PO_SENT_STATUS_PENDING", message: "Sent PO-0007 to x, but …" } },
-      });
+      act(() =>
+        opts.onError({
+          response: {
+            data: { code: "PO_SENT_STATUS_PENDING", message: "Sent PO-0007 to x, but …" },
+          },
+        }),
+      );
       expect(toast).toHaveBeenCalledWith(
         expect.objectContaining({
           title: "Sent PO-0007, but its status didn't update. Refresh to see it.",
