@@ -1,13 +1,14 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { Button, Card, cn } from "@routeflow/ui/web";
 import { OpenBalanceButton } from "@/components/account-statement/OpenBalanceButton";
 import { STATEMENT_COPY } from "@/lib/account-statement-display";
 import { useCounterCustomerCredit } from "@/lib/api/counter-customer-credit";
 import type { CustomerStatement } from "@/lib/api/customers";
 import { STATEMENT_UNAVAILABLE, statementMoney } from "@/lib/customer-statement-display";
-import { fmt, fmtCalendarDate } from "@/lib/formatting";
+import { fmt, fmtCalendarDate, fmtDate } from "@/lib/formatting";
 
 /**
  * W-1467: the Profile tab's one "Money" card. Every figure is the server's (`statementMoney`: a failed or loading read is
@@ -18,11 +19,13 @@ export function CustomerMoneyOverview({
   statement,
   statementFailed,
   onViewInvoices,
+  onViewBilling,
 }: {
   customerId: string;
   statement: CustomerStatement | undefined;
   statementFailed: boolean;
   onViewInvoices: () => void;
+  onViewBilling: () => void;
 }) {
   const { view } = useCounterCustomerCredit(customerId);
   const money = (pick: (s: CustomerStatement) => number | null | undefined) =>
@@ -37,13 +40,15 @@ export function CustomerMoneyOverview({
       ? `${dueSoon.count} ${dueSoon.count === 1 ? "invoice" : "invoices"} · next ${fmtCalendarDate(dueSoon.nextDueDate)}`
       : "Nothing due";
 
+  const recent = unavailable ? [] : statement.transactions.slice(0, 5);
+
   const t = view.terms;
   const termsValue =
     t.state === "loading" ? "…" : t.state === "failed" ? STATEMENT_UNAVAILABLE : null;
 
   return (
     <Card title="Money">
-      <div className="grid grid-cols-1 gap-x-6 gap-y-5 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="grid grid-cols-1 gap-x-6 gap-y-5 sm:grid-cols-2 lg:grid-cols-4">
         <Tile label="Open balance">
           <span
             className={cn(
@@ -83,6 +88,14 @@ export function CustomerMoneyOverview({
           </p>
         </Tile>
 
+        <Tile label="Total invoiced">
+          <Figure>{money((x) => x.lifetimeInvoiced)}</Figure>
+        </Tile>
+
+        <Tile label="Payments received">
+          <Figure>{money((x) => x.lifetimeReceived)}</Figure>
+        </Tile>
+
         <Tile label="Terms">
           {termsValue !== null ? (
             <Figure>{termsValue}</Figure>
@@ -95,6 +108,36 @@ export function CustomerMoneyOverview({
             <Figure>Not set</Figure>
           )}
         </Tile>
+      </div>
+
+      <div className="mt-6 space-y-2 border-t border-surface-border pt-4">
+        <p className="text-sm font-medium text-navy">Recent transactions</p>
+        {unavailable ? (
+          <p className="text-sm text-navy/70">{STATEMENT_UNAVAILABLE}</p>
+        ) : recent.length === 0 ? (
+          <p className="text-sm text-navy/70">No transactions yet</p>
+        ) : (
+          <ul aria-label="Recent transactions" className="divide-y divide-surface-border">
+            {recent.map((tx) => (
+              <li key={tx.id} className="flex items-center justify-between gap-4 py-2 text-sm">
+                <span className="w-28 shrink-0 text-xs text-navy/70">{fmtDate(tx.date)}</span>
+                <span className="min-w-0 flex-1 truncate text-navy">
+                  {tx.type === "INVOICE" ? (
+                    <Link href={`/invoices/${tx.id}`} className="underline">
+                      {tx.description}
+                    </Link>
+                  ) : (
+                    tx.description
+                  )}
+                </span>
+                <span className="font-medium text-navy">{fmt(Math.abs(tx.amount))}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        <Button type="button" variant="link" size="sm" onClick={onViewBilling}>
+          View all in Billing
+        </Button>
       </div>
     </Card>
   );
