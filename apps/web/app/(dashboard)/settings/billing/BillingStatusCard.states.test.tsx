@@ -47,11 +47,11 @@ const card = (v: SubscriptionView, role = "TENANT_ADMIN") =>
 describe("Billing card states (SA-777)", () => {
   beforeEach(() => post.mockReset());
 
-  it("Current (admin): pill, '$149.00 / month', autopay line, only the portal button", () => {
+  it("Current (admin): pill, '$149.00 on Dec 1', autopay line, only the portal button", () => {
     card(view({ billingState: "current", outstandingTotal: 0 }));
     const c = screen.getByTestId("billing-card");
     expect(within(c).getByText("Current")).toBeInTheDocument();
-    expect(within(c).getByText("$149.00 / month")).toBeInTheDocument();
+    expect(within(c).getByText("$149.00 on Dec 1")).toBeInTheDocument();
     expect(
       within(c).getByText("Autopay on · Visa •••• 4242 · next charge Dec 1"),
     ).toBeInTheDocument();

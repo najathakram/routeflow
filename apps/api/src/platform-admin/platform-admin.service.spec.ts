@@ -35,6 +35,7 @@ import { MrrService } from "../billing/mrr.service";
 import { FeatureOverrideService } from "../billing/feature-override.service";
 import { PlanTransitionConfigService } from "../billing/plan-transition-config.service";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { assertSubscribeNotYearlyRow } from "../billing/subscribe-cycle-guard";
 import { StripeService } from "../billing/stripe.service";
 import { fakeStripeSubscription } from "../testing/fake-stripe-subscription";
 import { ScheduledPriceChangeService } from "../billing/scheduled-price-change";
@@ -2927,6 +2928,56 @@ describe("PlatformAdminService — audit provenance", () => {
       downgradeToPlanKey: null,
       downgradeEffectiveAt: null,
       retainedUserIds: [],
+    });
+  });
+
+  // B1400 round 1 (R-528 MEDIUM 2): staff activation writes the interval beside the cycle, through the one mapping.
+  // The yearly-row refusal trusts the interval first, so a cycle written alone leaves a stale interval in charge.
+  describe("B1400: staff activation writes billingInterval with cycle", () => {
+    const activate = async (billingPeriodDays: number) => {
+      prisma.tenant.findUnique.mockResolvedValue({
+        id: TENANT_ID,
+        slug: "acme",
+        class: "PRODUCTION",
+      } as any);
+      prisma.tenant.update.mockResolvedValue({
+        id: TENANT_ID,
+        slug: "acme",
+        status: "ACTIVE",
+        plan: "PROFESSIONAL",
+      } as any);
+      planCatalogService.getPublishedVersion.mockResolvedValue({
+        id: "v-1",
+        definitions: [{ planKey: "SCALE", monthlyPrice: 349, isCustom: false }],
+      } as any);
+      await service.activateManualSubscription(
+        TENANT_ID,
+        { plan: "PROFESSIONAL", billingPeriodDays, paymentMethod: "BANK_TRANSFER" } as any,
+        ADMIN_ID,
+      );
+      return (prisma as any).tenantSubscription.upsert.mock.calls[0][0];
+    };
+
+    it("a 365-day activation over a past monthly checkout writes ANNUAL + year, and the row is refused as yearly [interval not written: still month, passes]", async () => {
+      const args = await activate(365);
+      expect(args.create).toMatchObject({ cycle: "ANNUAL", billingInterval: "year" });
+      expect(args.update).toMatchObject({ cycle: "ANNUAL", billingInterval: "year" });
+      const row = { billingInterval: "month", cycle: "MONTHLY", ...args.update };
+      let code: unknown = "not refused";
+      try {
+        assertSubscribeNotYearlyRow(row);
+      } catch (e: any) {
+        code = e.getResponse?.().code;
+      }
+      expect(code).toBe(API_ERROR_CODES.SUBSCRIBE_YEARLY_PLAN);
+    });
+
+    it("a 30-day activation over a past yearly checkout writes MONTHLY + month, and the row passes [interval not written: still year, refused]", async () => {
+      const args = await activate(30);
+      expect(args.create).toMatchObject({ cycle: "MONTHLY", billingInterval: "month" });
+      expect(args.update).toMatchObject({ cycle: "MONTHLY", billingInterval: "month" });
+      const row = { billingInterval: "year", cycle: "ANNUAL", ...args.update };
+      expect(() => assertSubscribeNotYearlyRow(row)).not.toThrow();
     });
   });
 
