@@ -10,6 +10,8 @@ import { buildGlobalValidationPipe } from "../common/global-validation-pipe";
 import { listenOnLoopback } from "../common/testing/listen-loopback";
 import { InventoryController } from "./inventory.controller";
 import { InventoryMovementsExportService } from "./inventory-movements-export.service";
+import { PurchaseOrderPdfService } from "./purchase-order-pdf.service";
+import { PurchaseOrderSendEmailService } from "./purchase-order-send-email";
 import { InventoryService } from "./inventory.service";
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -38,6 +40,8 @@ describe("a reserved stock reference over HTTP (B640)", () => {
       providers: [
         { provide: InventoryService, useValue: inventory },
         { provide: InventoryMovementsExportService, useValue: {} },
+        { provide: PurchaseOrderPdfService, useValue: {} },
+        { provide: PurchaseOrderSendEmailService, useValue: {} },
       ],
     })
       .overrideGuard(JwtAuthGuard)

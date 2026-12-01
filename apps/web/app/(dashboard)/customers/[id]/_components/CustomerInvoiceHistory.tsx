@@ -77,6 +77,13 @@ export function CustomerInvoiceHistory({
   const to = Math.min(page * HISTORY_PAGE_SIZE, total);
   const narrowed = filter !== "all" || search.trim() !== "";
 
+  // R-455: when the total shrinks under the current page (an invoice voided or paid elsewhere, then a refetch), step
+  // back to the last page that exists instead of showing an empty page with "Showing 51–25 of 25".
+  const lastPage = meta ? Math.max(1, meta.totalPages) : null;
+  React.useEffect(() => {
+    if (lastPage !== null && page > lastPage) setPage(lastPage);
+  }, [lastPage, page]);
+
   const pickFilter = (key: HistoryFilter) => {
     setFilter(key);
     setPage(1);
@@ -171,7 +178,7 @@ export function CustomerInvoiceHistory({
               type="search"
               value={searchText}
               onChange={(e) => setSearchText(e.target.value)}
-              placeholder="Search invoice #"
+              placeholder="Invoice #, tracking # or name"
               aria-label="Search invoices"
               className="ml-1 w-44 rounded-lg border border-surface-border bg-white px-3 py-1 text-xs text-navy placeholder:text-navy/50"
             />
@@ -245,7 +252,7 @@ export function CustomerInvoiceHistory({
                 {invoices.map((inv) => {
                   const isOverdue = inv.isOverdue === true; // the server's one rule (row 318c), not status
                   const balanceDue = inv.balanceDue ?? 0;
-                  const { paid, credit, daysOverdue } = invoiceRowFigures(inv, tenantDay);
+                  const { paid, credit, advance, daysOverdue } = invoiceRowFigures(inv, tenantDay);
                   return (
                     <tr key={inv.id} className="transition-colors hover:bg-surface-secondary/40">
                       <td className="px-6 py-3">
@@ -269,6 +276,11 @@ export function CustomerInvoiceHistory({
                         {fmt(paid)}
                         {credit > 0 && (
                           <span className="block text-xs text-navy/70">+{fmt(credit)} credit</span>
+                        )}
+                        {advance > 0 && (
+                          <span className="block text-xs text-navy/70">
+                            +{fmt(advance)} advance
+                          </span>
                         )}
                       </td>
                       <td
