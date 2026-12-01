@@ -6,7 +6,10 @@ import {
   type EnableAddonResult,
   type BillingPortalResult,
   type CheckoutStart,
+  type CheckoutRequest,
+  type CheckoutShown,
   type MeterKey,
+  type PlanChangeAction,
   type SubscriptionView,
 } from "@routeflow/types";
 import { apiClient } from "../api-client";
@@ -77,8 +80,10 @@ export interface QuoteLine {
   included: boolean;
 }
 
-export type PlanChangeAction =
-  "SUBSCRIBE" | "UPGRADE" | "DOWNGRADE" | "KEEP_CURRENT" | "CONTACT_SALES" | "NOOP";
+// AUTOPAY-1 PR-1: the route the quote names has one home, @routeflow/types (it now includes CHECKOUT).
+export type { PlanChangeAction };
+// AUTOPAY-1 PR-1 (C6): the checkout body and its shown terms, one home in @routeflow/types (PR-W2 sends them).
+export type { CheckoutRequest, CheckoutShown };
 
 /** Mirrors apps/api/src/billing/subscription-mutation.service.ts's PlanChangePreview
  * (dates serialize to ISO strings over the wire). `null` on the quote when the caller
@@ -86,6 +91,10 @@ export type PlanChangeAction =
 export interface PlanChange {
   action: PlanChangeAction;
   proratedNow: number | null;
+  /** CHECKOUT only (AUTOPAY-1 PR-1): the first full charge, the anchor the checkout would use (ISO); null otherwise. */
+  firstChargeAt?: string | null;
+  /** CHECKOUT only (AUTOPAY-1 PR-1, C3): the plan's monthly the session bills; print this, never subtotalMonthly. null otherwise. */
+  monthly?: number | null;
   effectiveAt: string | null;
   keepsRenewalAt: string | null;
   warning?: string;
@@ -470,5 +479,7 @@ export function dispatchPlanChange(
   } else {
     mutations.subscribe({ planKey: preview.planKey, cycle: mutations.cycle }, options);
   }
-  return { outcome: "dispatched", action };
+  // AUTOPAY-1 PR-1: until PR-W2 adds its checkout branch, a CHECKOUT quote (card-first ON only) still posts subscribe,
+  // today's path, so the outcome names what was posted.
+  return { outcome: "dispatched", action: action === "CHECKOUT" ? "SUBSCRIBE" : action };
 }
