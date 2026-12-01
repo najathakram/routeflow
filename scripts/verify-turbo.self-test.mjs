@@ -1880,7 +1880,7 @@ check(
   const repo = mkdtempSync(join(tmpdir(), "sv10-hook-"));
   try {
     const git = (...a) =>
-      spawnSync("git", a, { cwd: repo, encoding: "utf8", env: cleanVerifyEnv() });
+      spawnSync("git", a, { cwd: repo, encoding: "utf8", env: cleanVerifyEnv(scrubbedGitEnv()) });
     git("init", "-q", "-b", "feat/x");
     writeFileSync(join(repo, "a.txt"), "a\n");
     git("add", "a.txt");
@@ -1896,7 +1896,7 @@ check(
       return spawnSync("sh", ["-c", stub + section], {
         cwd: repo,
         encoding: "utf8",
-        env: cleanVerifyEnv(),
+        env: cleanVerifyEnv(scrubbedGitEnv()),
       });
     };
     const red = run(1);
