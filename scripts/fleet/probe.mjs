@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Small read-only probes for the job runner. One line out, exit 0 = ok, 1 = red.
 // usage: probe.mjs watchdog --lock <file> [--repo owner/name] | disk --path <p> --min-gb <n>
-//        | queue --dir <d> --max-min <n> | ops --url <u> [--alerts <file>,<file>] [--max-age-sec <n>]
+//        | queue --dir <d> --max-min <n> | ops --url <u> [--alerts <f>,<f>] [--notes <f>,<f>] [--max-age-sec <n>]
 //        | canary | refresh [--max-behind <n>]
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -202,6 +202,27 @@ export function alertLines(files = [], read = (f) => fs.readFileSync(f, "utf8"))
 }
 
 /**
+ * Dated notes (a first line starting with an ISO time, e.g. the writer's store-lock.txt): quoted for
+ * 24 h, never red. A missing or undated file says nothing.
+ */
+export function noteLines(files = [], read = (f) => fs.readFileSync(f, "utf8"), now = Date.now) {
+  const out = [];
+  for (const f of files) {
+    let text;
+    try {
+      text = read(f);
+    } catch {
+      continue;
+    }
+    const first = String(text).trim().split("\n")[0].slice(0, 200);
+    const at = Date.parse(first.split(" ")[0]);
+    if (Number.isFinite(at) && now() - at < 86_400_000)
+      out.push(`NOTE ${path.basename(f)}: ${first}`);
+  }
+  return out;
+}
+
+/**
  * ops-health: the monitor answers AND its snapshot is younger than maxAgeSec AND every source is ok
  * AND no routine alert file is present. /api/health always says ok:true while the process lives, so
  * "up" alone cannot see a stale board.
@@ -209,13 +230,15 @@ export function alertLines(files = [], read = (f) => fs.readFileSync(f, "utf8"))
 export async function opsProbe({
   url,
   alerts = [],
+  notes = [],
   fetchFn = fetch,
   read,
   now = Date.now,
   maxAgeSec = 180,
 }) {
   const extra = alertLines(alerts, read);
-  const tail = extra.length ? ` | ${extra.join(" | ")}` : "";
+  const said = [...extra, ...noteLines(notes, read, now)];
+  const tail = said.length ? ` | ${said.join(" | ")}` : "";
   let j;
   try {
     j = await (await fetchFn(url, { signal: AbortSignal.timeout(5000) })).json();
@@ -253,6 +276,7 @@ export async function main(argv, deps = {}) {
     r = await opsProbe({
       url: o.url,
       alerts: o.alerts ? o.alerts.split(",") : [],
+      notes: o.notes ? o.notes.split(",") : [],
       maxAgeSec: Number(o["max-age-sec"] ?? 180),
       ...deps,
     });

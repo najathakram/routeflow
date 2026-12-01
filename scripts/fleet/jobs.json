@@ -76,7 +76,9 @@
         "--url",
         "http://127.0.0.1:4317/api/health",
         "--alerts",
-        "C:/ClaudeCode/rf-mobile-release/graphify-out/REFRESH-ALERT.txt,C:/Users/admin/.routeflow/fleet/code-map-alert.txt"
+        "C:/ClaudeCode/rf-mobile-release/graphify-out/REFRESH-ALERT.txt,C:/Users/admin/.routeflow/fleet/code-map-alert.txt",
+        "--notes",
+        "C:/Users/admin/.routeflow/ops/store-lock.txt"
       ],
       "everyMinutes": 5,
       "timeoutSec": 30,

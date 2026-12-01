@@ -456,3 +456,22 @@ test("seed jobs: master-green and master-advisories run on a schedule and are re
   for (const f of [g.command[1], a.command[1]])
     assert.ok(fs.existsSync(new URL(`../../${f}`, import.meta.url)), `${f} exists`);
 });
+
+test("ops probe: a dated note from the last 24 h is quoted without turning it red; an old one is not", async () => {
+  const fresh = { ok: true, generatedAt: new Date(T0 - 30_000).toISOString(), sources: {} };
+  const fetchFn = async () => ({ json: async () => fresh });
+  const now = () => T0;
+  const files = {
+    "/o/store-lock.txt": `${new Date(T0 - 3_600_000).toISOString()} cleared a stale store index.lock (20 min old)\n`,
+    "/o/old.txt": `${new Date(T0 - 2 * 86_400_000).toISOString()} cleared a stale store index.lock\n`,
+  };
+  const read = (f) => {
+    if (!(f in files)) throw new Error("ENOENT");
+    return files[f];
+  };
+  const r = await opsProbe({ url: "u", now, fetchFn, read, notes: ["/o/store-lock.txt", "/nope"] });
+  assert.equal(r.ok, true);
+  assert.match(r.line, /NOTE store-lock\.txt: .*cleared a stale store index\.lock \(20 min old\)/);
+  const o = await opsProbe({ url: "u", now, fetchFn, read, notes: ["/o/old.txt"] });
+  assert.doesNotMatch(o.line, /NOTE/);
+});

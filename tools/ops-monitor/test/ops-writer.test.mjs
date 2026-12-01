@@ -79,6 +79,7 @@ function fakes(over = {}) {
     codeChanged: () => null,
     kill: (pid) => calls.push(["kill", pid]),
     waitDown: async () => true,
+    sleep: async () => {},
     start: () => {
       calls.push(["start"]);
       return 4242;
@@ -175,3 +176,43 @@ test("startServer: the detached writer never holds the job's stdio (the job retu
 });
 
 test("module exports startServer", () => assert.equal(typeof startServer, "function"));
+
+test("superviseOnce: one missed health check is retried; a writer that answers the retry is left alone", async () => {
+  let n = 0;
+  const { deps, calls } = fakes({
+    health: async () => (n++ === 0 ? null : fresh),
+    sleep: async (ms) => calls.push(["sleep", ms]),
+  });
+  const r = await superviseOnce({ writerMachine: "windows", maxAgeMs: MAX }, deps);
+  assert.equal(n, 2);
+  assert.deepEqual(
+    calls.map((c) => c[0]),
+    ["sleep"],
+  );
+  assert.equal(r.ok, true);
+  assert.match(r.line, /missed one health check/);
+});
+
+test("superviseOnce: two missed health checks in a row -> ours is restarted", async () => {
+  let n = 0;
+  const { deps, calls } = fakes({
+    health: async () => (n++, null),
+    sleep: async () => {},
+    readRecord: () => ({ pid: 77, sha: "b".repeat(40) }),
+    commandLine: () => "node C:/x/tools/ops-monitor/server.mjs --views",
+  });
+  const r = await superviseOnce({ writerMachine: "windows", maxAgeMs: MAX }, deps);
+  assert.equal(n, 2);
+  assert.deepEqual(
+    calls.map((c) => c[0]),
+    ["kill", "start", "record"],
+  );
+  assert.equal(r.ok, false);
+});
+
+test("superviseOnce: the store-lock check's line is reported with the pass", async () => {
+  const { deps } = fakes({ clearStoreLock: () => "cleared a stale store index.lock (20 min old)" });
+  const r = await superviseOnce({ writerMachine: "windows", maxAgeMs: MAX }, deps);
+  assert.equal(r.ok, true);
+  assert.match(r.line, /writer up.*; cleared a stale store index\.lock \(20 min old\)/);
+});
