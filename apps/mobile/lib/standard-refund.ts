@@ -4,7 +4,7 @@
  * refund with no tender stores null and the day's `tenderKnown` stays false. Store credit has no tender (the server 400s one).
  * Pure so the request shape and the choice are pinned without a navigator.
  */
-import { formatReceiptMoney, roundMoney } from "@routeflow/pricing";
+import { formatReceiptMoney } from "@routeflow/pricing";
 import type { InlineRefundTender } from "@routeflow/types";
 import { refundCreditAppliedLine } from "@routeflow/types/refund-credit-copy";
 import type { RefundMethod, RefundReturnDto, RefundReturnResult } from "./api/returns";
@@ -55,10 +55,6 @@ export function standardRefundSuccessMessage(
   res?: Pick<RefundReturnResult, "refundAmount" | "creditApplied"> | null,
 ): string {
   if (method !== "CREDIT_NOTE") return "Refund recorded";
-  const line = refundCreditAppliedLine(
-    res?.creditApplied,
-    roundMoney(Number(res?.refundAmount ?? 0) - Number(res?.creditApplied?.applied ?? 0)),
-    formatReceiptMoney,
-  );
+  const line = refundCreditAppliedLine(res?.creditApplied, formatReceiptMoney);
   return line ? `Credit issued. ${line}` : "Store credit issued";
 }
