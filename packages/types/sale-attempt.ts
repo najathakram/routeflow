@@ -110,8 +110,8 @@ export const INVOICE_REPLAY_TARGET_REMOVED_COPY =
  * or deleted. Nothing was written and no number was reserved; the only way on is a NEW key, so the holder drops it.
  */
 export function isInvoiceReplayTargetRemoved(err: unknown): boolean {
-  void err;
-  return false; // stub: red first
+  const res = (err as { response?: { status?: unknown; data?: { code?: unknown } } })?.response;
+  return res?.status === 410 && res.data?.code === API_ERROR_CODES.INVOICE_REPLAY_TARGET_REMOVED;
 }
 
 /**
@@ -139,7 +139,8 @@ export function isAdjustmentKeyReused(err: unknown): boolean {
  *    server refuses it (409 IDEMPOTENCY_KEY_CONFLICT, reason ADJUSTMENT_MISMATCH) instead of applying a second, different adjustment. A new key
  *    otherwise (a changed body after a known outcome, or after a settled attempt).
  *  - `settle(key, outcome)`: only for the key still held (a slow older call cannot clear a newer attempt). A success
- *    clears the key; so does the key-conflict 409 (it proves the first call landed) and, when the outcome was known, a
+ *    clears the key; so does the key-conflict 409 (it proves the first call landed), the invoice-create 410 (the key's
+ *    invoice was voided or deleted: only a new key can go on, R-633d) and, when the outcome was known, a
  *    definitive refusal. After an unknown outcome a refusal proves nothing, so the key stays; any other failure marks
  *    the outcome unknown.
  */
@@ -154,7 +155,12 @@ export function createAttemptKeyHolder(mint: () => string = mintSaleKey) {
     settle(key: string, outcome: { ok: true } | { ok: false; error: unknown }): void {
       if (!held || held.key !== key) return;
       const err = outcome.ok ? undefined : outcome.error;
-      if (outcome.ok || isAdjustmentKeyReused(err) || isInvoiceCreateKeyReused(err)) {
+      if (
+        outcome.ok ||
+        isAdjustmentKeyReused(err) ||
+        isInvoiceCreateKeyReused(err) ||
+        isInvoiceReplayTargetRemoved(err)
+      ) {
         held = null;
         unknown = false;
       } else if (isDefinitiveSaleRefusal(outcome.error)) {

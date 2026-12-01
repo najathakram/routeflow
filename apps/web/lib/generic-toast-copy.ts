@@ -48,8 +48,10 @@ import { paymentKeyRefusalCopy } from "@routeflow/types/payment-submit-key";
 import {
   ADJUSTMENT_KEY_REUSED_COPY,
   INVOICE_CREATE_KEY_REUSED_COPY,
+  INVOICE_REPLAY_TARGET_REMOVED_COPY,
   isAdjustmentKeyReused,
   isInvoiceCreateKeyReused,
+  isInvoiceReplayTargetRemoved,
 } from "@routeflow/types/sale-attempt";
 import { paymentRefusalCopy } from "@routeflow/types/payment-refusal-copy";
 
@@ -626,6 +628,7 @@ export function genericToastCopy(err: unknown, surfaceRefusal?: string): string 
   // and reason (the stock adjustment hooks no longer touch the response body).
   if (isAdjustmentKeyReused(err)) return ADJUSTMENT_KEY_REUSED_COPY;
   if (isInvoiceCreateKeyReused(err)) return INVOICE_CREATE_KEY_REUSED_COPY; // IF-1a: same, for POST /invoices
+  if (isInvoiceReplayTargetRemoved(err)) return INVOICE_REPLAY_TARGET_REMOVED_COPY; // R-633d: voided/deleted
   const coded = codedToastCopy(err);
   if (coded) return coded;
   if (!err || typeof err !== "object") return GENERIC_COPY;

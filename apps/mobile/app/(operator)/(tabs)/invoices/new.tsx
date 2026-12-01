@@ -133,7 +133,9 @@ import { alertInfo, chooseAction, confirm } from "../../../../lib/confirm";
 import { createSaleAttemptKey } from "../../../../lib/sale-attempt-key";
 import {
   INVOICE_CREATE_KEY_REUSED_COPY,
+  INVOICE_REPLAY_TARGET_REMOVED_COPY,
   isInvoiceCreateKeyReused,
+  isInvoiceReplayTargetRemoved,
   SALE_RECOVERY_COPY,
   saleRecovery,
   type SaleRecovery,
@@ -1613,6 +1615,8 @@ function InvoiceComposer({
           if (unitNotOfferedCode(err)) return void onUnitNotOffered("Couldn't create invoice");
           if (isInvoiceCreateKeyReused(err))
             return alertInfo("Invoice already saved", INVOICE_CREATE_KEY_REUSED_COPY); // IF-1a
+          if (isInvoiceReplayTargetRemoved(err))
+            return alertInfo("Couldn't create invoice", INVOICE_REPLAY_TARGET_REMOVED_COPY); // R-633d
           alertInfo(
             "Couldn't create invoice",
             safeTextErrorCopy(err) ?? err?.response?.data?.message ?? err?.message ?? "Try again.",
