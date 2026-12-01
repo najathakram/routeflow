@@ -1,5 +1,3 @@
-import * as fs from "fs";
-import * as path from "path";
 import {
   createAttemptKeyHolder,
   isInvoiceCreateKeyReused,
@@ -9,7 +7,8 @@ import {
 
 /**
  * IF-1a (mirrors web lib/api/invoices.create-key.test.tsx): mobile's POST /invoices carries one Idempotency-Key per
- * create attempt as a HEADER, through the shared `withAttemptKey` + `createAttemptKeyHolder`.
+ * create attempt as a HEADER, through the shared `withAttemptKey` + `createAttemptKeyHolder`. The hook itself is pinned by
+ * behaviour in `invoice-create-hook.test.ts`.
  */
 const body = (unitPrice = 10) => ({ customerId: "c1", items: [{ qty: 1, unitPrice }] });
 
@@ -62,14 +61,5 @@ describe("IF-1a: one key per invoice-create attempt", () => {
       }),
     ).toBe(false);
     expect(isInvoiceReplayTargetRemoved(new Error("timeout"))).toBe(false);
-  });
-
-  it("the mobile hook posts through withAttemptKey with the key as the Idempotency-Key header", () => {
-    const src = fs.readFileSync(path.resolve(__dirname, "../lib/api/invoices.ts"), "utf8");
-    const hook = src.slice(src.indexOf("export function useCreateInvoice("));
-    const fn = hook.slice(0, hook.indexOf("\n}\n"));
-    expect(fn).toMatch(/useState\(createAttemptKeyHolder\)/);
-    expect(fn).toMatch(/withAttemptKey\(keys, dto,/);
-    expect(fn).toMatch(/\.post\("\/invoices", dto, \{ headers: \{ "Idempotency-Key": key \} \}\)/);
   });
 });
