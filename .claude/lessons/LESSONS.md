@@ -193,11 +193,11 @@
 
 ## domain
 
-### L-429 · 2026-12-01 · domain · a helper that reads rows by a business id takes it as a required argument, and an empty one throws before any query; the query's shape never depends on whether the id is there (#4751)
+### L-429 · 2026-12-01 · domain · a scoped reader takes its business id as a required argument and refuses an empty one before any query (#4751)
 
-- **Symptom:** `configReaderOf` let a caller leave the business id out. One caller did, and the code compiled and ran.
-- **Root cause:** the id was an optional parameter, and its presence chose between two `where` shapes, so omitting it was a valid call, not an error.
-- **Lesson:** **Make the business id of a scoped reader a required parameter with no default, throw a coded error on a null, undefined or empty value before any query, and never pick the `where` shape by whether the id is present. Sweep every caller with a scan pin, because a type that allows `null` or `undefined` still compiles at a call site that forgot the id.**
+- **Symptom:** `configReaderOf` accepted a call with no business id, and one caller made such a call.
+- **Root cause:** the id was an optional parameter, so leaving it out compiled and ran instead of failing.
+- **Lesson:** **Make the business id of a scoped reader a required parameter with no default, and refuse a null, undefined or empty value with a coded error before any query. Sweep every caller with a scan pin, because a type that allows `null` or `undefined` still compiles at a call site that forgot the id.**
 - **Guard:** `apps/api/src/invoices/invoice-line-grouping.spec.ts`: "a missing tenantId (null / undefined / "") is refused with a coded error and runs no query" and "every caller in apps/api/src passes a tenantId" (both red on master); error code `SYSTEM_CONFIG_TENANT_REQUIRED`.
 
 ### L-427 · 2026-11-30 · domain · when a quantity feeds money, store its billed and never-billed split once, when the state is claimed under the lock, and every money reader takes one helper (#4597, B1458)
