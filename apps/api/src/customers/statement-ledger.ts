@@ -22,6 +22,11 @@ export function buildStatementLedger<E extends StatementLedgerEvent>(input: {
   try {
     return statementLedger(input);
   } catch (e) {
+    if (e instanceof RangeError)
+      throw new InternalServerErrorException({
+        code: API_ERROR_CODES.STATEMENT_LEDGER_BAD_INPUT,
+        message: "This statement could not be balanced. Nothing was sent; support has the details.",
+      });
     if (!(e instanceof StatementLedgerError)) throw e;
     throw new InternalServerErrorException({
       code:

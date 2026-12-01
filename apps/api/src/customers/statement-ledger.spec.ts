@@ -61,14 +61,31 @@ describe("buildStatementLedger", () => {
     });
   });
 
-  it("any other error (a bad input) passes through unchanged", () => {
+  it.each([
+    ["a negative amount", { kind: "payment", amount: -1, day: "2026-03-02" }],
+    ["a non-number amount", { kind: "payment", amount: Number.NaN, day: "2026-03-02" }],
+    ["a bad day", { kind: "payment", amount: 1, day: "2026-3-2" }],
+  ])(
+    "%s is a 500 with STATEMENT_LEDGER_BAD_INPUT, not a bare RangeError (R-613 NIT)",
+    (_n, event) => {
+      const e = caught(() =>
+        buildStatementLedger({ ...period, closing: 0, events: [event as never] }),
+      );
+      expect(e).toBeInstanceOf(InternalServerErrorException);
+      expect((e as InternalServerErrorException).getResponse()).toMatchObject({
+        code: API_ERROR_CODES.STATEMENT_LEDGER_BAD_INPUT,
+      });
+    },
+  );
+
+  it("any other error passes through unchanged", () => {
     const e = caught(() =>
       buildStatementLedger({
         ...period,
         closing: 0,
-        events: [{ kind: "payment", amount: -1, day: "2026-03-02" }],
+        events: [{ kind: "nope", amount: 1, day: "2026-03-02" } as never],
       }),
     );
-    expect(e).toBeInstanceOf(RangeError);
+    expect(e).not.toBeInstanceOf(InternalServerErrorException);
   });
 });

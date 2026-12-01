@@ -448,7 +448,7 @@ describe("statementLedger (T8, R4): a restated opening, so every period foots by
     expect(JSON.stringify(l)).not.toMatch(/residual|plug/i);
   });
 
-  it("lines run in day order (the caller's order on a tie); an event after the period is not on this statement", () => {
+  it("lines run in day order (charges before credits on a tie, else the caller's order); an event after the period is not on this statement", () => {
     const l = statementLedger({
       ...period,
       closing: 60,
@@ -462,11 +462,29 @@ describe("statementLedger (T8, R4): a restated opening, so every period foots by
     });
     expect(l.lines.map((x) => [x.ref, x.balance])).toEqual([
       ["a", 100],
-      ["b", 60],
-      ["c", 65],
+      ["c", 105],
+      ["b", 65],
       ["d", 60],
     ]);
     expect(l.opening).toBe(0);
+  });
+
+  it("R-613: a deposit listed before its invoice on the same day (B7) never prints a negative running balance", () => {
+    // statementEventDay puts a deposit on its invoice's issue day; the caller lists the deposit first
+    const l = statementLedger({
+      ...period,
+      closing: 70,
+      events: [
+        { kind: "payment", amount: 30, day: "2026-03-04", ref: "deposit" },
+        { kind: "invoice", amount: 100, day: "2026-03-04", ref: "INV-7" },
+      ],
+    });
+    // wrong value (caller order): ["deposit", -30] first
+    expect(l.lines.map((x) => [x.ref, x.balance])).toEqual([
+      ["INV-7", 100],
+      ["deposit", 70],
+    ]);
+    expect(l.lines.every((x) => x.balance >= 0)).toBe(true);
   });
 
   describe("the shapes a dated ledger alone cannot carry all foot (R-551 MAJOR)", () => {
@@ -590,7 +608,10 @@ describe("statementLedger (T8, R4): a restated opening, so every period foots by
     expect(l.charges).toBe(110.2);
     expect(l.payments).toBe(115);
     expect(l.adjustments).toEqual({ returnedPayments: 70, writtenOff: 80, overpaid: 15 });
-    expect(l.lines.map((x) => x.balance)).toEqual([0.3, 30.3, -14.7, 0.3, -69.7, 0.3, 80.3, 0.3]);
+    // one day: the charges (invoice, overpaid, returned payment) print first, then the credits (R-613)
+    expect(l.lines.map((x) => x.balance)).toEqual([
+      0.3, 30.3, 45.3, 115.3, 195.3, 150.3, 80.3, 0.3,
+    ]);
   });
 
   it("refuses a negative or non-number amount, an unknown line kind, a bad day and an inverted period", () => {

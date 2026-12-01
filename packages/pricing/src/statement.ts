@@ -334,7 +334,7 @@ function isoDay(value: string, name: string): string {
  * Builds an activity statement's ledger from ONE dated source: every event of the invoices the statement basis holds
  * today (a voided invoice, or one back in an open order, is not in it at all: W-1475 A2), each invoice at today's
  * total (A4). The opening is the events before `fromDay`; the lines are the events from `fromDay` to `toDay` in day
- * order (the caller's order on a tie), with a running balance; later events are not on this statement. Because the
+ * order (on a tie, charges before credits, else the caller's order), with a running balance; later events are not on this statement. Because the
  * opening and the lines come from the same source, a void, a void and reissue, a reopen that edits the total, or a
  * drop back to an open order all foot: a past statement shows today's figures, as A4 accepts.
  *
@@ -368,7 +368,14 @@ export function statementLedger<E extends StatementLedgerEvent>(input: {
   }
   if (opening < 0) throw new StatementLedgerError("negative_opening", 0, fromCents(opening));
 
-  inPeriod.sort((a, b) => (a.event.day < b.event.day ? -1 : a.event.day > b.event.day ? 1 : 0)); // stable
+  // stable; on a tie a charge prints before a credit (R-613: a same-day deposit never runs the balance below zero)
+  inPeriod.sort((a, b) =>
+    a.event.day !== b.event.day
+      ? a.event.day < b.event.day
+        ? -1
+        : 1
+      : LEDGER_SIGN[b.event.kind] - LEDGER_SIGN[a.event.kind],
+  );
   let running = opening;
   const lines = inPeriod.map(({ event, cents }) => {
     byKind[event.kind] += cents;
