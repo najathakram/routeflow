@@ -147,7 +147,10 @@ export function marksNeeded({ tier, docsOnly, paths, config }) {
 }
 
 /** Evaluate one PR into gates [{ name, ok, detail }]. Network gates are skipped once a static gate refuses. */
-export async function evaluate(n, { gh, config, tierOf, now = () => Date.now() }) {
+export async function evaluate(
+  n,
+  { gh, config, tierOf, now = () => Date.now(), recentMerges = [] },
+) {
   const gates = [];
   const add = (name, ok, detail = "") => gates.push({ name, ok, detail });
   const pr = ghJson(gh, [
@@ -226,7 +229,7 @@ export async function evaluate(n, { gh, config, tierOf, now = () => Date.now() }
   if (ciRuns && !docsOnly) later.push("tested-base-fresh");
   if (gates.some((g) => !g.ok)) {
     for (const name of later) add(name, false, "skipped: an earlier gate refused");
-    return { sha, gates, ok: false, behind };
+    return { sha, gates, ok: false, behind, paths };
   }
 
   const commit = ghJson(gh, ["api", `repos/${config.repo}/commits/${sha}`]).commit ?? {};
@@ -343,10 +346,28 @@ export async function evaluate(n, { gh, config, tierOf, now = () => Date.now() }
           testedLag !== null && testedLag <= maxBehind,
           `CI run ${tb.runId} tested on ${tb.base.slice(0, 10)}, ${testedLag ?? cmp.status} behind master (max ${maxBehind}); needs a fresh Verify (close+reopen)`,
         );
+        // Train rule: a desk merge that landed AFTER this PR's tested base and touches one of its files makes
+        // that test stale, however few commits behind it is.
+        if (testedLag !== null && testedLag > 0) {
+          const mine = new Set(paths);
+          const stale = recentMerges.filter((m) => {
+            if (m.pr === n || !(m.files ?? []).some((f) => mine.has(f))) return false;
+            const c = ghJson(gh, [
+              "api",
+              `repos/${config.repo}/compare/${tb.base}...${m.mergeCommit}`,
+            ]);
+            return c.status === "ahead" || c.status === "diverged";
+          });
+          add(
+            "no-overlap-since-test",
+            stale.length === 0,
+            `#${stale.map((m) => m.pr).join(", #")} merged after the tested base and shares files; needs a fresh Verify (close+reopen)`,
+          );
+        }
       }
     }
   }
-  return { sha, gates, ok: gates.every((g) => g.ok), behind, testedLag };
+  return { sha, gates, ok: gates.every((g) => g.ok), behind, testedLag, paths };
 }
 
 /** Keep the last `keep` lines of a log file. */
@@ -379,9 +400,14 @@ export function defaultOpsNote(text) {
 const readState = (file) => {
   try {
     const s = JSON.parse(fs.readFileSync(file, "utf8"));
-    return { notes: s.notes ?? {}, holds: s.holds ?? {} };
+    return {
+      notes: s.notes ?? {},
+      holds: s.holds ?? {},
+      reopens: s.reopens ?? {},
+      recentMerges: s.recentMerges ?? [],
+    };
   } catch {
-    return { notes: {}, holds: {} };
+    return { notes: {}, holds: {}, reopens: {}, recentMerges: [] };
   }
 };
 
@@ -471,7 +497,13 @@ export async function run(argv, deps = {}) {
       }
       lock.refresh();
       try {
-        const ev = await evaluate(n, { gh, config, tierOf, now: () => now().getTime() });
+        const ev = await evaluate(n, {
+          gh,
+          config,
+          tierOf,
+          now: () => now().getTime(),
+          recentMerges: state.recentMerges,
+        });
         const b = `behind=${ev.behind ?? "?"}`;
         if (state.holds[n] && state.holds[n] !== ev.sha) delete state.holds[n]; // new head: hold lapses
         if (state.holds[n])
@@ -496,6 +528,62 @@ export async function run(argv, deps = {}) {
             decision: "refused",
             why: why.map((g) => `${g.name}: ${g.detail}`),
           });
+          // B2: when the ONLY thing between a PR and the merge is a stale test, ask for a fresh Verify by
+          // close+reopen (never a rerun: a rerun re-tests the old merge ref). Once per sha per reopenEveryMin.
+          const STALE = new Set(["tested-base-fresh", "no-overlap-since-test"]);
+          if (
+            apply &&
+            why.length > 0 &&
+            why.every((g) => STALE.has(g.name) && !g.detail.startsWith("tested base unknown"))
+          ) {
+            const last = state.reopens[n];
+            const every = (config.reopenEveryMin ?? 60) * 60_000;
+            if (last && last.sha === ev.sha && now().getTime() - Date.parse(last.at) < every) {
+              log.log(`#${n} ${b} => fresh Verify already asked at ${last.at}; waiting`);
+            } else {
+              const reason = why.map((g) => g.detail).join("; ");
+              try {
+                gh([
+                  "pr",
+                  "close",
+                  String(n),
+                  "--repo",
+                  config.repo,
+                  "--comment",
+                  `Desk: close+reopen for a fresh Verify on current master. ${reason}`,
+                ]);
+              } catch (e) {
+                alert(
+                  n,
+                  ev.sha,
+                  `close for a fresh Verify failed: ${String(e.stderr || e.message)
+                    .trim()
+                    .slice(0, 200)}`,
+                );
+                continue;
+              }
+              try {
+                gh(["pr", "reopen", String(n), "--repo", config.repo]);
+              } catch (e) {
+                alert(
+                  n,
+                  ev.sha,
+                  `PR LEFT CLOSED: reopen after close failed: ${String(e.stderr || e.message)
+                    .trim()
+                    .slice(0, 200)}; reopen it by hand`,
+                );
+                continue;
+              }
+              state.reopens[n] = { sha: ev.sha, at: now().toISOString() };
+              summary.reopened = (summary.reopened ?? 0) + 1;
+              log.log(`#${n} ${b} => CLOSE+REOPEN for a fresh Verify`);
+              record({ pr: n, sha: ev.sha, decision: "reopened", why: [reason] });
+              ops(
+                `desk CLOSE+REOPEN #${n} at ${ev.sha.slice(0, 10)} for a fresh Verify: ${reason}`,
+              );
+              continue;
+            }
+          }
           const key = `${ev.sha}|${why.map((g) => g.name).join(",")}`;
           if (apply && state.notes[n] !== key) {
             state.notes[n] = key;
@@ -566,6 +654,18 @@ export async function run(argv, deps = {}) {
         }
         summary.merged++;
         delete state.notes[n];
+        delete state.reopens[n];
+        state.recentMerges = [
+          ...state.recentMerges,
+          {
+            pr: n,
+            files: ev.paths ?? [],
+            mergeCommit: after.mergeCommit?.oid ?? null,
+            at: now().toISOString(),
+          },
+        ]
+          .filter((m) => m.mergeCommit)
+          .slice(-30);
         const mc = after.mergeCommit?.oid ?? "?";
         log.log(`#${n} ${b} => MERGED ${ev.sha.slice(0, 10)} as ${String(mc).slice(0, 10)}`);
         record({

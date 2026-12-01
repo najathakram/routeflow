@@ -129,6 +129,14 @@ function world(o = {}) {
         });
       return JSON.stringify({ commit: { message: s.message, committer: { date: s.date } } });
     }
+    // compare/<tested base>...<a desk merge commit>: "ahead" = that merge landed after the tested base.
+    if (/\/compare\/[0-9a-f]{40}\.\.\.[0-9a-f]{40}/.test(a))
+      return JSON.stringify({ status: w.mergeAfterBase ?? "ahead", ahead_by: 1 });
+    if (args[0] === "pr" && (args[1] === "close" || args[1] === "reopen")) {
+      if (args[1] === "reopen" && w.reopenError)
+        throw Object.assign(new Error("x"), { stderr: w.reopenError });
+      return "";
+    }
     if (args[0] === "pr" && args[1] === "merge") {
       if (w.mergeError) throw Object.assign(new Error("merge refused"), { stderr: w.mergeError });
       w.mergedNow = !w.mergeNoop;
@@ -871,4 +879,82 @@ test("mark --dry-run posts nothing", () => {
   const w = markWorld();
   assert.equal(tryMark({ ...base, "dry-run": true }, w).code, 0);
   assert.ok(!w.calls.some((c) => c.includes("statuses/")));
+});
+
+const seedState = (dir, st) =>
+  fs.writeFileSync(path.join(dir, "desk-state.json"), JSON.stringify(st));
+const NL = String.fromCharCode(10);
+test("B2: a PR held back ONLY by a stale test gets close+reopen (never a rerun), once per sha per hour", async () => {
+  const dir = tmp();
+  const w = world({ testedLag: 25 });
+  const r = await desk(w, {}, 1, ["--apply"], dir);
+  assert.ok(!r.merged);
+  assert.deepEqual(
+    w.calls
+      .filter((c) => /^pr (close|reopen)/.test(c))
+      .map((c) => c.split(" ").slice(0, 3).join(" ")),
+    ["pr close 9000", "pr reopen 9000"],
+  );
+  assert.ok(!w.calls.some((c) => /rerun/.test(c)));
+  assert.match(r.notes.join(NL), /desk CLOSE\+REOPEN #9000 at aaaaaaaaaa for a fresh Verify/);
+  assert.equal(JSON.parse(r.state).reopens[9000].sha, SHA);
+  const again = world({ testedLag: 25 });
+  const r2 = await desk(again, {}, 1, ["--apply"], dir);
+  assert.ok(!again.calls.some((c) => c.startsWith("pr close")), "no second close within the hour");
+  assert.match(r2.lines, /fresh Verify already asked/);
+});
+test("B2: no close+reopen when any other gate also refuses, when the base is unknown, or in a dry run", async () => {
+  const marks = world({ testedLag: 25 });
+  marks.at(SHA).statuses.pop();
+  await desk(marks);
+  const unknown = world({ jobLog: "nothing" });
+  await desk(unknown);
+  const dry = world({ testedLag: 25 });
+  await desk(dry, {}, 1, []);
+  for (const w of [marks, unknown, dry]) assert.ok(!w.calls.some((c) => c.startsWith("pr close")));
+});
+test("B2: reopen fails after close: DESK ALERT says the PR was left closed", async () => {
+  const r = await desk(world({ testedLag: 25, reopenError: "HTTP 502" }));
+  assert.match(
+    r.notes.join(NL),
+    /DESK ALERT #9000 .*PR LEFT CLOSED: reopen after close failed: HTTP 502/,
+  );
+});
+test("B2 train: a desk merge after the tested base that shares a file makes the test stale", async () => {
+  const dir = tmp();
+  const m = {
+    pr: 8999,
+    files: ["scripts/x.mjs"],
+    mergeCommit: "e".repeat(40),
+    at: "2026-11-30T00:00:00Z",
+  };
+  seedState(dir, { recentMerges: [m] });
+  const w = world({ testedLag: 3 });
+  const r = await desk(w, {}, 1, ["--apply"], dir);
+  assert.ok(!r.merged);
+  assert.match(
+    r.lines,
+    /REFUSED no-overlap-since-test: #8999 merged after the tested base and shares files/,
+  );
+  assert.ok(
+    w.calls.some((c) => c.startsWith("pr close 9000")),
+    "stale-only: fresh Verify asked",
+  );
+  // The same merge already inside the tested base, or no shared file: merged.
+  const d2 = tmp();
+  seedState(d2, { recentMerges: [m] });
+  assert.ok(
+    (await desk(world({ testedLag: 3, mergeAfterBase: "behind" }), {}, 1, ["--apply"], d2)).merged,
+  );
+  const d3 = tmp();
+  seedState(d3, { recentMerges: [{ ...m, files: ["docs/other.md"] }] });
+  assert.ok((await desk(world({ testedLag: 3 }), {}, 1, ["--apply"], d3)).merged);
+});
+test("B2 train: a merge is recorded with its files for the next PR's overlap check", async () => {
+  const r = await desk(world());
+  const st = JSON.parse(r.state);
+  assert.deepEqual(
+    st.recentMerges.map((m) => [m.pr, m.files, m.mergeCommit]),
+    [[9000, ["scripts/x.mjs"], "c".repeat(40)]],
+  );
 });
