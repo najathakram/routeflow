@@ -76,11 +76,12 @@ export class PaymentDueNoticeCron {
       run.wouldSend[label] = (run.wouldSend[label] ?? 0) + 1;
       return;
     }
-    if (facts.openRfInvoiceCount > 0) {
+    // PR-I (SA amend 5): only an OPEN invoice settle would NOT void holds it; the superseded ones are no longer
+    // reminded (runRemind yields), so holding on them too would leave the business with neither message.
+    const kept = facts.openRfInvoiceCount - facts.supersededOpenCount;
+    if (kept > 0) {
       run.held++;
-      this.logger.warn(
-        `payment notice held for ${tenantId}: ${facts.openRfInvoiceCount} OPEN RouteFlow invoice(s)`,
-      );
+      this.logger.warn(`payment notice held for ${tenantId}: ${kept} OPEN RouteFlow invoice(s)`);
       return;
     }
     const res = await this.notifications.notifyPaymentDue(tenantId, notice, facts);

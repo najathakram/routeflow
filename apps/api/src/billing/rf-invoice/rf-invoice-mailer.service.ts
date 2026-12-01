@@ -11,6 +11,8 @@ import { LeaderCron } from "../../common/cron-lock";
 import { PrismaService } from "../../prisma/prisma.service";
 import { writeAdminNotice } from "../manual-invoice-notice";
 import { BillingNotificationService } from "../billing-notification.service";
+import { PaymentDueService } from "../payment-due.service";
+import { cardPromptYield } from "./card-prompt-yield";
 import {
   RF_INVOICE_AUDIT_ACTIONS,
   RF_INVOICE_REMINDER_CATCHUP_DAYS,
@@ -57,6 +59,8 @@ export interface RemindSummary {
   mode: ReturnType<typeof rfInvoicingMode>;
   considered: number;
   sent: number;
+  /** Tenants RouteFlow is prompting for a card (PR-I): not reminded while the prompt stands. */
+  yielded: string[];
 }
 
 /**
@@ -72,6 +76,7 @@ export class RfInvoiceMailerService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly notifier: BillingNotificationService,
+    private readonly paymentDue: PaymentDueService,
   ) {}
 
   // ─── Manual resend ────────────────────────────────────────────────────────
@@ -221,8 +226,10 @@ export class RfInvoiceMailerService {
    */
   async runRemind(now: Date): Promise<RemindSummary> {
     const mode = rfInvoicingMode();
-    const summary: RemindSummary = { mode, considered: 0, sent: 0 };
+    const summary: RemindSummary = { mode, considered: 0, sent: 0, yielded: [] };
     if (mode !== "live") return summary;
+    const yields = await cardPromptYield(this.prisma, this.paymentDue);
+    const send = new Map<string, boolean>(); // one read per tenant per run; a read error sends it nothing
 
     const today = dayStart(now);
     const lastStage = RF_INVOICE_REMINDER_STAGES[RF_INVOICE_REMINDER_STAGES.length - 1];
@@ -256,6 +263,17 @@ export class RfInvoiceMailerService {
         dayStart(row.issuedAt).getTime() >= dayStart(row.dueDate).getTime() + stage.days * DAY_MS
       )
         continue;
+      if (!send.has(row.tenantId)) {
+        const prompted = await yields(row.tenantId, now).catch((e: Error) => {
+          this.logger.error(
+            `rf invoice reminders: card-prompt read failed for ${row.tenantId}: ${e.message}`,
+          );
+          return null;
+        });
+        if (prompted) summary.yielded.push(row.tenantId);
+        send.set(row.tenantId, prompted === false);
+      }
+      if (!send.get(row.tenantId)) continue;
       summary.considered++;
       try {
         if (await this.sendAutoRow(row, stage.trigger, now)) summary.sent++;
@@ -263,7 +281,10 @@ export class RfInvoiceMailerService {
         this.logger.error(`rf invoice reminder failed for ${row.id}: ${(e as Error).message}`);
       }
     }
-    if (summary.sent) this.logger.log(`rf invoice reminders: sent ${summary.sent}`);
+    if (summary.sent || summary.yielded.length)
+      this.logger.log(
+        `rf invoice reminders: sent ${summary.sent}, yielded ${summary.yielded.length}`,
+      );
     return summary;
   }
 

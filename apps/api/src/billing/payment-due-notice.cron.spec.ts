@@ -108,6 +108,21 @@ describe("PR-N1 the notice cron", () => {
     expect(h.sendPlatform).toHaveBeenCalledTimes(1);
   });
 
+  it("I.5 after PR-I, a prompted business whose only OPEN invoice is superseded at settle gets the card notice and no reminder", async () => {
+    // the reminder half is I.3 (runRemind yields to this prompt); here: the hold counts only invoices settle keeps
+    const only = noticeHarness({
+      facts: () => noticeFacts({ openRfInvoiceCount: 1, supersededOpenCount: 1 }),
+    });
+    expect(await only.cron.runAt(DEC_9)).toMatchObject({ held: 0 });
+    expect(only.sendPlatform).toHaveBeenCalledTimes(1);
+    // an OPEN invoice settle would NOT void still holds it (N1.9)
+    const kept = noticeHarness({
+      facts: () => noticeFacts({ openRfInvoiceCount: 2, supersededOpenCount: 1 }),
+    });
+    expect(await kept.cron.runAt(DEC_9)).toMatchObject({ held: 1, sent: {} });
+    expect(kept.sendPlatform).not.toHaveBeenCalled();
+  });
+
   it("N1.12 each send writes the claim and a payment-notice.sent audit row; a failed or empty send writes neither (L-401)", async () => {
     const h = noticeHarness();
     await h.cron.runAt(DEC_9);

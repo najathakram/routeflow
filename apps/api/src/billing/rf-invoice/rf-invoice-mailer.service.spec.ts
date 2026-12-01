@@ -76,6 +76,9 @@ function make(
     invoices?: any[];
     admins?: { email: string; username: string | null }[];
     deliver?: boolean;
+    /** PR-I: PaymentDueService.noticeFacts (null = no card prompt, the default) and the notice switch. */
+    facts?: (tenantId: string) => Promise<unknown>;
+    switchOn?: boolean;
   } = {},
 ) {
   const invoices = (opts.invoices ?? []).map((r) => ({ ...r }));
@@ -136,15 +139,17 @@ function make(
     },
     tenant: { findUnique: jest.fn(async () => ({ name: "Acme Retail", slug: "acme" })) },
     tenantConfig: { findUnique: jest.fn(async () => null) },
+    $queryRaw: jest.fn(async () => (opts.switchOn ? [{ value: "on" }] : [])),
     $transaction: jest.fn(async (fn: any) => fn(prisma)),
   };
+  const paymentDue = { noticeFacts: jest.fn(opts.facts ?? (async () => null)) };
   const sendPlatform = jest.fn(async (_mail?: any) => ({
     delivered: opts.deliver !== false,
     transport: "smtp",
   }));
   const notifier = new BillingNotificationService(prisma, { sendPlatform } as any);
-  const svc = new RfInvoiceMailerService(prisma, notifier);
-  return { svc, prisma, invoices, audits, sendPlatform };
+  const svc = new RfInvoiceMailerService(prisma, notifier, paymentDue as any);
+  return { svc, prisma, invoices, audits, sendPlatform, paymentDue };
 }
 
 const sent = (audits: any[]) => audits.filter((a) => a.action === "RF_INVOICE_SENT");
@@ -483,6 +488,50 @@ describe("RfInvoiceMailerService", () => {
       await expect(svc.sendAuto("inv-1", "issue", NOW)).resolves.toBeUndefined();
       await expect(svc.sendAuto("ghost", "issue", NOW)).resolves.toBeUndefined();
       expect(sendPlatform).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("AUTOPAY-1 PR-I: reminders yield to the card prompt", () => {
+    const prompted = {
+      view: { due: true, cardNeeded: false },
+      billingStartOverrideAt: new Date("2026-11-30T12:00:00.000Z"),
+    };
+
+    it("I.3: runRemind skips an OPEN invoice of a prompted business", async () => {
+      const { svc, sendPlatform, paymentDue } = make({
+        invoices: [
+          inv("inv-1", { dueDate: dueIn(-7) }),
+          inv("inv-2", { dueDate: dueIn(-14) }),
+          inv("inv-3", { dueDate: dueIn(-7), tenantId: "tenant-other" }),
+        ],
+        facts: async (t) => (t === "tenant-acme" ? prompted : null),
+      });
+      expect(await svc.runRemind(NOW)).toMatchObject({ sent: 1, yielded: ["tenant-acme"] });
+      expect(sendPlatform.mock.calls.every((c) => !/RF-2026-000[12]/.test(c[0].subject))).toBe(
+        true,
+      );
+      // one read per tenant per run, however many of its invoices are due a reminder
+      expect(paymentDue.noticeFacts.mock.calls.map((c) => c[0]).sort()).toEqual([
+        "tenant-acme",
+        "tenant-other",
+      ]);
+    });
+
+    it("I.3: a noticeFacts read error sends that tenant nothing; a business outside the audience is reminded", async () => {
+      const failing = make({
+        invoices: [inv("inv-1", { dueDate: dueIn(-7) })],
+        facts: async () => {
+          throw new Error("planner read failed");
+        },
+      });
+      expect(await failing.svc.runRemind(NOW)).toMatchObject({ sent: 0, yielded: [] });
+      expect(failing.sendPlatform).not.toHaveBeenCalled();
+      const early = { ...prompted, billingStartOverrideAt: new Date("2026-11-01T00:00:00.000Z") };
+      const outside = make({
+        invoices: [inv("inv-1", { dueDate: dueIn(-7) })],
+        facts: async () => early,
+      });
+      expect(await outside.svc.runRemind(NOW)).toMatchObject({ sent: 1, yielded: [] });
     });
   });
 
