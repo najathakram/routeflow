@@ -174,7 +174,7 @@ test("nextFor: own delta first; never a PR this seat already read or claimed", (
 });
 
 /** Fake gh: one PR with given comments; records posts. */
-function fakeGh({ comments = [], body = "" } = {}) {
+function fakeGh({ comments = [], body = "", builder = "sess-builder-1" } = {}) {
   const calls = [];
   const gh = (args) => {
     const a = args.join(" ");
@@ -184,6 +184,10 @@ function fakeGh({ comments = [], body = "" } = {}) {
         { number: 9000, headRefOid: SHA, isDraft: false, files: [{ path: "scripts/x.mjs" }] },
       ]);
     if (args[0] === "pr" && args[1] === "view") return JSON.stringify({ headRefOid: SHA });
+    if (a.includes(`commits/${SHA}/status`))
+      return JSON.stringify({
+        statuses: [{ context: "fleet/builder", state: "success", description: `sess=${builder}` }],
+      });
     if (/issues\/9000\/comments\?/.test(a))
       return comments.map((b, i) => JSON.stringify([i, iso(5), "OWNER", b])).join("\n");
     if (args[1] === `repos/${config.repo}/issues/9000/comments`) return "{}";
@@ -193,7 +197,7 @@ function fakeGh({ comments = [], body = "" } = {}) {
   };
   return { gh, calls };
 }
-const run = (argv, f, dir = fs.mkdtempSync(path.join(os.tmpdir(), "rq-"))) => {
+const run = (argv, f, dir = fs.mkdtempSync(path.join(os.tmpdir(), "rq-")), session = null) => {
   const out = [];
   const err = [];
   const code = main(argv, {
@@ -202,6 +206,7 @@ const run = (argv, f, dir = fs.mkdtempSync(path.join(os.tmpdir(), "rq-"))) => {
     dir,
     now: () => T0,
     tierOf: () => ({ tier: 1, cls: "red" }),
+    session,
     log: { log: (s) => out.push(s), error: (s) => err.push(s) },
   });
   return { code, out: out.join("\n"), err: err.join("\n"), dir };
@@ -240,6 +245,7 @@ test("claim --dry-run posts nothing; verdict-line prints the canonical line for 
     pr: 9000,
     sha: SHA,
     verdict: "PASS",
+    session: null,
   });
 });
 
@@ -258,4 +264,34 @@ test("build writes json + md; publish rewrites the issue only when the table cha
 test("render never prints PR titles (public issue): only numbers, shas, seats", () => {
   const md = render([entry({})], "2026-12-01T08:00:00Z");
   assert.doesNotMatch(md, /title/i);
+});
+
+test("verdict-line and claim carry this session; a claim from the builder session is refused", () => {
+  const f = fakeGh();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rq-"));
+  const argv = [
+    "verdict-line",
+    "--pr",
+    "9000",
+    "--seat",
+    "pc-7",
+    "--reviewer",
+    "R-1",
+    "--verdict",
+    "FAIL",
+  ];
+  const line = run(argv, f, dir, "sess-reader-9").out;
+  assert.equal(line, `VERDICT R-1 · pc-7 · #9000 at ${SHA} · FAIL · sess=sess-reader-9`);
+  assert.equal(parseVerdict(line).session, "sess-reader-9");
+  const own = run(["claim", "--pr", "9000", "--seat", "pc-7"], f, dir, "sess-builder-1");
+  assert.equal(own.code, 2);
+  assert.match(own.err, /built by this session/);
+  const other = run(
+    ["claim", "--pr", "9000", "--seat", "pc-7", "--reviewer", "R-5"],
+    f,
+    dir,
+    "sess-reader-9",
+  );
+  assert.equal(other.code, 0, other.err);
+  assert.ok(f.calls.some((x) => x.includes("slot 1 · sess=sess-reader-9")));
 });

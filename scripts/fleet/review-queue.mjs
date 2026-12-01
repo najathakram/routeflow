@@ -16,7 +16,15 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { registrySource } from "../lib/registry-root.mjs";
-import { appendLog, fleetDir, ghJson, ghRun, loadConfig, writeAtomic } from "./lib.mjs";
+import {
+  appendLog,
+  builderFromStatuses,
+  fleetDir,
+  ghJson,
+  ghRun,
+  loadConfig,
+  writeAtomic,
+} from "./lib.mjs";
 import { TRUSTED_AUTHORS, independentPasses, listVerdicts, readsAt } from "./verdicts.mjs";
 
 export const CLAIM_TTL_MIN = 90;
@@ -174,7 +182,7 @@ export function render(entries, at) {
     ``,
     `Built ${at} from GitHub by the fleet scheduler (scripts/fleet/review-queue.mjs, every 5 min). Do not edit by hand.`,
     ``,
-    `Take work: \`node scripts/fleet/review-queue.mjs next --seat <seat>\`, then \`claim --pr N --seat <seat>\`. Post the verdict as a PR comment whose FIRST line is \`VERDICT R-<n> · <seat> · #<pr> at <40-char head sha> · PASS|FAIL\` (\`verdict-line\` prints it). The merge desk counts only that line, on the exact head sha. Two-read PRs: both slots may be claimed at once, by different seats. Never read a PR your own seat built. A claim lapses after ${CLAIM_TTL_MIN} min without a verdict.`,
+    `Take work: \`node scripts/fleet/review-queue.mjs next --seat <seat>\`, then \`claim --pr N --seat <seat>\`. Post the verdict as a PR comment whose FIRST line is \`VERDICT R-<n> · <seat> · #<pr> at <40-char head sha> · PASS|FAIL · sess=<session id>\` (\`verdict-line\` prints it with your session). The merge desk counts only that line, on the exact head sha, and never a read from the session that pushed the head. Two-read PRs: both slots may be claimed at once, by different seats. Never read a PR your own seat built; \`claim\` refuses one your session pushed. A claim lapses after ${CLAIM_TTL_MIN} min without a verdict.`,
     ``,
     `| PR | head | class | reads | done at head | open items |`,
     `|---|---|---|---|---|---|`,
@@ -309,9 +317,12 @@ export function main(
     log = console,
     now = () => Date.now(),
     tierOf,
+    session = process.env.CLAUDE_CODE_SESSION_ID ?? null,
   } = {},
 ) {
   const o = args(argv);
+  // This reader's session, appended to CLAIM and VERDICT lines so the desk can tell it from the builder's.
+  const sess = /^[\w-]{4,60}$/.test(session ?? "") ? ` · sess=${session}` : "";
   if (o._ === "build") {
     const r = build({ gh, config, dir, now, tierOf });
     const open = r.entries.filter((e) => e.state === "read").length;
@@ -346,7 +357,13 @@ export function main(
       return (log.error(`#${n}: ${o.seat} already holds a read here; two reads need two seats`), 2);
     const reviewer = o.reviewer ?? `R-${Math.floor(now() / 60_000) % 100_000_000}`;
     if (!/^R-\d+$/.test(reviewer)) return (log.error("--reviewer must look like R-123"), 2);
-    const line = `CLAIM ${reviewer} · ${o.seat} · #${n} at ${e.sha} · slot ${item.slot}`;
+    const st = ghJson(gh, ["api", `repos/${config.repo}/commits/${e.sha}/status?per_page=100`]);
+    if (sess && builderFromStatuses(st.statuses) === session)
+      return (
+        log.error(`#${n}: head ${e.sha.slice(0, 10)} was built by this session; read another PR`),
+        2
+      );
+    const line = `CLAIM ${reviewer} · ${o.seat} · #${n} at ${e.sha} · slot ${item.slot}${sess}`;
     if (o["dry-run"]) return (log.log(`would post: ${line}`), 0);
     gh([
       "api",
@@ -380,7 +397,7 @@ export function main(
       "--json",
       "headRefOid",
     ]).headRefOid;
-    log.log(`VERDICT ${o.reviewer} · ${o.seat} · #${o.pr} at ${sha} · ${o.verdict}`);
+    log.log(`VERDICT ${o.reviewer} · ${o.seat} · #${o.pr} at ${sha} · ${o.verdict}${sess}`);
     return 0;
   }
   log.error(

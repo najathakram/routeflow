@@ -958,3 +958,48 @@ test("B2 train: a merge is recorded with its files for the next PR's overlap che
     [[9000, ["scripts/x.mjs"], "c".repeat(40)]],
   );
 });
+
+// Builder ≠ reader, machine-checked: a VERDICT line may end "· sess=<id>" (review-queue.mjs verdict-line adds it).
+const vs = (r, seat, sess) =>
+  `VERDICT ${r} · ${seat} · #9000 at ${SHA} · PASS · sess=${sess}\n\nbody`;
+test("PLANTED a VERDICT carrying the builder's session never counts", async () => {
+  const w = world({
+    comments: [
+      { body: vs("R-1", "pc-7", "rev-aaa1") },
+      { body: vs("R-2", "mac-2", "builder-sess-1") },
+    ],
+  });
+  w.at(SHA).statuses = noMarks();
+  assert.match(
+    (await refusedBy(w, "marks-on-this-sha")).lines,
+    /R-2\/mac-2 is the builder session/,
+  );
+  const ok = world({
+    comments: [{ body: vs("R-1", "pc-7", "rev-aaa1") }, { body: vs("R-2", "mac-2", "rev-bbb2") }],
+  });
+  ok.at(SHA).statuses = noMarks();
+  assert.ok((await desk(ok)).merged);
+});
+test("PLANTED requireVerdictSession: a VERDICT without sess, or with no builder record, never counts", async () => {
+  const bare = world({
+    comments: [{ body: vs("R-1", "pc-7", "rev-aaa1") }, { body: verdict("R-2", "mac-2") }],
+  });
+  bare.at(SHA).statuses = noMarks();
+  assert.match(
+    (await refusedBy(bare, "marks-on-this-sha", { requireVerdictSession: true })).lines,
+    /R-2\/mac-2 has no sess=/,
+  );
+  const noBuilder = world({
+    comments: [{ body: vs("R-1", "pc-7", "rev-aaa1") }, { body: vs("R-2", "mac-2", "rev-bbb2") }],
+  });
+  noBuilder.at(SHA).statuses = [];
+  assert.match(
+    (await refusedBy(noBuilder, "marks-on-this-sha", { requireVerdictSession: true })).lines,
+    /no fleet\/builder status/,
+  );
+  const both = world({
+    comments: [{ body: vs("R-1", "pc-7", "rev-aaa1") }, { body: vs("R-2", "mac-2", "rev-bbb2") }],
+  });
+  both.at(SHA).statuses = noMarks();
+  assert.ok((await desk(both, { requireVerdictSession: true })).merged);
+});

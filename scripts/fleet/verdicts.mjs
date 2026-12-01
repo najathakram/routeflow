@@ -2,7 +2,8 @@
 //   VERDICT R-<n> · <seat> · #<pr> at <full 40-char head sha> · PASS|FAIL
 // An optional "(...)" may follow the R number ("VERDICT R-548 (delta re-read) · pc-7 · ..."); "|" may stand in
 // for "·"; the line may be wrapped in ** for bold. Anything else (a short sha, no R number, "R-585 PASS #N")
-// is not a verdict for the desk. Only comments by repo members count (author_association), because the repo
+// is not a verdict for the desk. An optional trailing "· sess=<session id>" names the reader's session, so the
+// desk can refuse a read from the session that built the head (record-builder.mjs records it). Only comments by repo members count (author_association), because the repo
 // is public during CI windows and anyone can comment there.
 // Shared by merge-desk.mjs (the merge gate) and review-queue.mjs (who still needs to read what).
 
@@ -16,7 +17,8 @@ export const VERDICT_RE = new RegExp(
     SEP +
     String.raw`#(\d+)\s+at\s+([0-9a-f]{40})` +
     SEP +
-    String.raw`\**\s*(PASS|FAIL)\b`,
+    String.raw`\**\s*(PASS|FAIL)\b` +
+    String.raw`(?:${SEP}sess=([\w-]{4,60}))?`,
 );
 
 /** Parse one comment body. Returns { reviewer, seat, pr, sha, verdict } or null. First line only. */
@@ -24,7 +26,14 @@ export function parseVerdict(body = "") {
   const first = String(body).split(/\r?\n/, 1)[0].trim();
   const m = VERDICT_RE.exec(first);
   if (!m) return null;
-  return { reviewer: m[1], seat: m[2], pr: Number(m[3]), sha: m[4], verdict: m[5] };
+  return {
+    reviewer: m[1],
+    seat: m[2],
+    pr: Number(m[3]),
+    sha: m[4],
+    verdict: m[5],
+    session: m[6] ?? null,
+  };
 }
 
 /** Every trusted verdict comment on PR n, oldest first: [{ reviewer, seat, pr, sha, verdict, at, id }]. */
