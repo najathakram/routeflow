@@ -83,6 +83,9 @@ export function noticeHarness(
         claims.add(k(data));
       }),
       delete: jest.fn(async ({ where }: any) => claims.delete(k(where.tenantId_milestone_key))),
+      findUnique: jest.fn(async ({ where }: any) =>
+        claims.has(k(where.tenantId_milestone_key)) ? { id: "claim" } : null,
+      ),
     },
     auditLog: { create: jest.fn(async () => ({})) },
     user: {

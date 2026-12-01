@@ -197,6 +197,19 @@ describe("PR-N1 the payment notice", () => {
     expect(h.sent().map((m) => m.subject.startsWith("Reminder"))).toEqual([false, true]);
   });
 
+  it("R-596 F3 a first contact inside the 72 h is not worded as a reminder, but takes the reminder's claim", async () => {
+    const f = noticeFacts();
+    const h = noticeHarness();
+    const run = await h.cron.runAt(new Date(+f.termsHoldUntil - 70 * 3600_000));
+    expect(run.sent).toEqual({ "due:reminder": 1 });
+    expect(h.sent()[0].subject).toMatch(/^Your payment is due/);
+    expect([...h.claims]).toEqual([
+      `t1|PAYMENT_NOTICE:due:reminder|${noticeClaim({ stage: "due", reminder: true }, f).key}`,
+    ]);
+    await h.cron.runAt(new Date(+f.termsHoldUntil - 3600_000));
+    expect(h.sendPlatform).toHaveBeenCalledTimes(1);
+  });
+
   it("N1.11 the button is the web base + /settings/billing, never a stripe.com URL", async () => {
     const before = process.env.WEB_URL;
     process.env.WEB_URL = "https://app.example.test/";

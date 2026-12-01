@@ -134,6 +134,17 @@ describe("PR-N1 the notice cron", () => {
     }
   });
 
+  it("R-596 F2/F5 a crash between the claim and the send releases the claim: no audit, and the next run sends once", async () => {
+    const h = noticeHarness();
+    h.sendPlatform.mockRejectedValueOnce(new Error("mail provider down"));
+    expect(await h.cron.runAt(DEC_9)).toMatchObject({ failed: 1, sent: {} });
+    expect(h.claims.size).toBe(0);
+    expect(h.prisma.auditLog.create).not.toHaveBeenCalled();
+    expect(await h.cron.runAt(DEC_9)).toMatchObject({ failed: 0, sent: { due: 1 } });
+    await h.cron.runAt(DEC_9);
+    expect(h.sendPlatform).toHaveBeenCalledTimes(2);
+  });
+
   it("one tenant failing never stops the next", async () => {
     const h = noticeHarness({
       tenants: [{ id: "a" }, { id: "b" }],
