@@ -21,6 +21,7 @@ import { ADDON_QTY_MAX, AddonQuantityStepper } from "./AddonQuantityStepper";
 import { meterLabel } from "@/lib/billing-meter-label";
 import { ASK_ADMIN_TO_PAY, ownsBillingBanner } from "@/lib/subscription-banner-state";
 import { PayNowConfirm } from "@/components/billing/PayNowConfirm";
+import { checkoutErrorCopy } from "@/lib/checkout-error-copy";
 import {
   useSubscription,
   useUsage,
@@ -110,8 +111,6 @@ const ADDON_REFUSED_COPY =
 // so the TRIAL enable sheet says WHEN it starts costing money. The retired interim gate's advice
 // ("Turn it off before adding your card...") is gone from the sheet.
 const TRIAL_BILLED_COPY = "It is billed from your first paid month, once you add your card.";
-const CHECKOUT_FAILED_COPY = "We couldn't start checkout. Nothing was changed. Please try again.";
-const CHECKOUT_REOPENS_SOON_COPY = "Checkout reopens in a few minutes.";
 const addonIncludedCopy = (name: string) => `${name} is already included in your plan.`;
 // SA-1099 WP5: the workspace already has what this add-on grants (a courtesy or an override), so a purchase adds nothing.
 const addonAlreadyHaveCopy = (name: string) =>
@@ -128,32 +127,6 @@ const ADDON_UNBILLED_COPY =
  *  (anything else: retryable). */
 export type EnableAddonError =
   "annual" | "included" | "have" | "unbilled" | "changed" | "refused" | "failed" | null;
-
-/** The copy for a failed "Complete payment" checkout. A trial tenant refused because of add-ons it
- *  switched on (`ADDON_BILLING_PENDING_CHECKOUT`) is shown that error's own message (the API's
- *  authored copy, "Turn off <add-ons> before adding your card ..."); every other failure is fixed
- *  copy, never the server's text. */
-function checkoutErrorCopy(err: unknown): string {
-  const body = (err as { response?: { data?: { code?: unknown; message?: unknown } } } | undefined)
-    ?.response?.data;
-  if (body?.code === API_ERROR_CODES.ADDON_BILLING_PENDING_CHECKOUT) {
-    const text = body.message; // the one deliberate raw-message read on this page (allowlisted)
-    // B1143 (W1.8): no fallback advice of our own; an empty message is the plain failure sentence
-    return typeof text === "string" && text.trim() ? text : CHECKOUT_FAILED_COPY;
-  }
-  if (body?.code === API_ERROR_CODES.CHECKOUT_ANCHOR_WINDOW) {
-    // F3: fixed copy plus the browser-local time of the `retryAt` FIELD (never the server's message).
-    const retryAt = new Date(
-      typeof (body as { retryAt?: unknown }).retryAt === "string"
-        ? (body as { retryAt: string }).retryAt
-        : NaN,
-    );
-    return Number.isNaN(retryAt.getTime())
-      ? CHECKOUT_REOPENS_SOON_COPY
-      : `Checkout reopens at ${retryAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
-  }
-  return CHECKOUT_FAILED_COPY;
-}
 
 /** Maps a refusal `code` (the preview's `refusal.code` or the enable call's `response.data.code`)
  *  to the fixed block reason; a code this page does not know is the generic "other" block. */

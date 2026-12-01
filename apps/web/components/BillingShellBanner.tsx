@@ -57,9 +57,18 @@ export function BillingStripReserve({ scope }: { scope: string | null }) {
  * AUTOPAY-1 W1 (item 2): a trial past its end, offered Pay now. The admin's Pay now opens the confirm (the server's terms);
  * staff read the ask line and get no control.
  */
-function TrialEndedStrip({ view, state }: { view: SubscriptionView; state: BannerState }) {
+function TrialEndedStrip({
+  view,
+  state,
+  hideAction,
+}: {
+  view: SubscriptionView;
+  state: BannerState;
+  /** On the Billing page, which has its own Pay now: the strip says the sentence only (one Pay now on screen). */
+  hideAction: boolean;
+}) {
   const [open, setOpen] = React.useState(false);
-  const admin = state.action?.intent === "pay-now";
+  const admin = state.action?.intent === "pay-now" && !hideAction;
   return (
     <div
       data-testid="subscription-strip"
@@ -163,7 +172,8 @@ export function BillingShellBanner({
       );
     }
     // W1: the catch-up banner above owns the slot when it shows (the two never render together)
-    if (state.kind === "trial-ended") return <TrialEndedStrip view={view} state={state} />;
+    if (state.kind === "trial-ended")
+      return <TrialEndedStrip view={view} state={state} hideAction={onBillingPage} />;
     return state.inShell ? (
       <SubscriptionStrip view={view} role={role} state={state} hideBillingLink={onBillingPage} />
     ) : null;

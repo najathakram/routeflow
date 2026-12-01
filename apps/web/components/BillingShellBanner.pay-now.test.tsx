@@ -20,10 +20,11 @@ jest.mock("@/lib/api/billing", () => ({
   useBillingPortal: () => ({ mutate: jest.fn(), isPending: false }),
   useCreateCheckout: () => ({ mutate: mockCheckout, isPending: false }),
 }));
+let mockPath = "/orders";
 jest.mock("next/navigation", () => ({
   ...jest.requireActual("next/navigation"),
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
-  usePathname: () => "/orders",
+  usePathname: () => mockPath,
   useSearchParams: () => new URLSearchParams(""),
 }));
 jest.mock("@/lib/tenant-timezone", () => ({
@@ -62,6 +63,7 @@ const view = (over: Partial<SubscriptionView> = {}): SubscriptionView => ({
 beforeEach(() => {
   jest.clearAllMocks();
   mockDue = undefined;
+  mockPath = "/orders";
   window.localStorage.clear();
   window.sessionStorage.clear();
 });
@@ -75,6 +77,14 @@ describe("W1.2 the trial-ended strip in the shell", () => {
     await userEvent.click(within(strip).getByRole("button", { name: "Pay now" }));
     expect(await screen.findByTestId("pay-now-plan")).toHaveTextContent("Team$149.00/month");
     expect(mockCheckout).not.toHaveBeenCalled();
+  });
+
+  it("on the Billing page (its own Pay now) the strip says the sentence with no second Pay now", () => {
+    mockPath = "/settings/billing";
+    renderWithProviders(<BillingShellBanner scope="acme" view={view()} userRole="TENANT_ADMIN" />);
+    const strip = screen.getByTestId("subscription-strip");
+    expect(within(strip).getByText(/^Your free trial has ended\./)).toBeInTheDocument();
+    expect(within(strip).queryByRole("button")).toBeNull();
   });
 
   it("staff read the ask line, with no control", () => {

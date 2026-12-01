@@ -6,7 +6,7 @@ import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient } from "@tanstack/react-query";
 import { API_ERROR_CODES, type SelfPayView } from "@routeflow/types";
-import { renderWithProviders, screen, within } from "@/test-utils/render";
+import { act, renderWithProviders, screen, within } from "@/test-utils/render";
 import { PayNowConfirm, PAY_NOW_COPY } from "./PayNowConfirm";
 
 const mockMutate = jest.fn();
@@ -110,15 +110,67 @@ describe("W1.4 a 409 PAYMENT_TERMS_CHANGED re-reads the terms", () => {
     expect(spy).toHaveBeenCalledWith({ queryKey: ["billing"] });
   });
 
-  it("another refusal re-reads nothing (its own toast says why)", async () => {
+  it("another refusal re-reads nothing", async () => {
     const client = new QueryClient();
     const spy = jest.spyOn(client, "invalidateQueries");
     open({}, true, client);
     await userEvent.click(screen.getByRole("button", { name: PAY_NOW_COPY.confirm }));
-    mockMutate.mock.calls[0][1].onError({
-      response: { status: 409, data: { code: API_ERROR_CODES.CHECKOUT_ANCHOR_WINDOW } },
-    });
+    act(() =>
+      mockMutate.mock.calls[0][1].onError({
+        response: { status: 409, data: { code: API_ERROR_CODES.CHECKOUT_ANCHOR_WINDOW } },
+      }),
+    );
     expect(spy).not.toHaveBeenCalledWith({ queryKey: ["billing"] });
+  });
+});
+
+describe("a refusal the hook keeps out of the global toast is said on the confirm", () => {
+  // useCreateCheckout's meta.localErrorToast (isMappedCheckoutError) mutes the global toast for these codes, so the
+  // confirm must say them itself or the click fails in silence.
+  it("CHECKOUT_ANCHOR_WINDOW: 'Checkout reopens at <local time>' from the retryAt field, never the server's words", async () => {
+    open();
+    await userEvent.click(screen.getByRole("button", { name: PAY_NOW_COPY.confirm }));
+    const retryAt = "2026-12-01T12:01:00.000Z";
+    act(() =>
+      mockMutate.mock.calls[0][1].onError({
+        response: {
+          status: 409,
+          data: {
+            code: API_ERROR_CODES.CHECKOUT_ANCHOR_WINDOW,
+            message: "SERVER-WORDS",
+            retryAt,
+          },
+        },
+      }),
+    );
+    const local = new Date(retryAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    expect(screen.getByRole("alert")).toHaveTextContent(`Checkout reopens at ${local}`);
+    expect(screen.queryByText("SERVER-WORDS")).toBeNull();
+  });
+
+  it("a code the global toast already words shows nothing inline (no second message)", async () => {
+    open();
+    await userEvent.click(screen.getByRole("button", { name: PAY_NOW_COPY.confirm }));
+    act(() =>
+      mockMutate.mock.calls[0][1].onError({
+        response: { status: 409, data: { code: API_ERROR_CODES.PAYMENT_TERMS_CHANGED } },
+      }),
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("a new click clears the last refusal", async () => {
+    open();
+    const go = screen.getByRole("button", { name: PAY_NOW_COPY.confirm });
+    await userEvent.click(go);
+    act(() =>
+      mockMutate.mock.calls[0][1].onError({
+        response: { status: 409, data: { code: API_ERROR_CODES.CHECKOUT_ANCHOR_WINDOW } },
+      }),
+    );
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    await userEvent.click(go);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });
 

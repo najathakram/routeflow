@@ -5,7 +5,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { API_ERROR_CODES, type SelfPayView } from "@routeflow/types";
 import { Modal, Button } from "@routeflow/ui/web";
 import { DIALOG_FIT, DIALOG_FOOTER_BUTTON } from "@/components/dialog-mobile-fit";
-import { apiErrorCodeOf, useCreateCheckout } from "@/lib/api/billing";
+import { apiErrorCodeOf, isMappedCheckoutError, useCreateCheckout } from "@/lib/api/billing";
+import { checkoutErrorCopy } from "@/lib/checkout-error-copy";
 import { guardCounterLeave } from "@/lib/counter-cart-signal";
 import { checkoutShownOf, formatChargeDate } from "@/lib/payment-due";
 import { ASK_ADMIN_TO_PAY, billingMoney } from "@/lib/subscription-banner-state";
@@ -49,7 +50,11 @@ export function PayNowConfirm({
   const firstDay =
     selfPay.firstFullChargeAt && zone ? formatChargeDate(selfPay.firstFullChargeAt, zone) : null;
 
+  // A refusal the hook keeps out of the global toast (isMappedCheckoutError) is said here, or the click fails in silence.
+  const [refusal, setRefusal] = React.useState<string | null>(null);
+
   const pay = () => {
+    setRefusal(null);
     const go = () =>
       checkout.mutate(
         { shown: checkoutShownOf(selfPay) },
@@ -59,6 +64,7 @@ export function PayNowConfirm({
             if (apiErrorCodeOf(err) === API_ERROR_CODES.PAYMENT_TERMS_CHANGED) {
               void qc.invalidateQueries({ queryKey: ["billing"] });
             }
+            if (isMappedCheckoutError(err)) setRefusal(checkoutErrorCopy(err));
           },
         },
       );
@@ -106,6 +112,11 @@ export function PayNowConfirm({
         </ul>
         {firstDay && <p>{PAY_NOW_COPY.firstCharge(firstDay)}</p>}
         {isAdmin ? <p>{PAY_NOW_COPY.stripe}</p> : <p>{ASK_ADMIN_TO_PAY}</p>}
+        {refusal && (
+          <p role="alert" className="text-red-700">
+            {refusal}
+          </p>
+        )}
       </div>
     </Modal>
   );
