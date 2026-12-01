@@ -197,6 +197,7 @@ export class ProductsController {
     return this.productsService.update(id, dto, {
       packPrecondition: "client",
       reparentVia: "editor",
+      costVia: "STAFF", // W-1504 R9: a cost edit here is audited as a staff change
       clientAgent: userAgent ?? null,
       actorId: user.sub ?? null,
       actorName: user.username ?? null,

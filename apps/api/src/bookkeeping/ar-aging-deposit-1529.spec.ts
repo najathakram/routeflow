@@ -41,6 +41,7 @@ import { SystemConfigService } from "../system-config/system-config.service";
 import { PlatformConfigService } from "../platform-admin/platform-config.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { createMockPrisma } from "../testing/prisma-mock";
+import { customersFromFindMany, receivablesFromFindMany } from "../testing/receivables-raw-rows";
 
 const MOCK_TXN = {
   id: "txn-1",
@@ -79,6 +80,9 @@ describe("BookkeepingService.getArAgingInvoices — deposit visibility (#1529 / 
 
   beforeEach(async () => {
     prisma = createMockPrisma();
+    // SA-1551 R2: the receivables reader's one statement answers from the seeded invoice.findMany fixtures
+    prisma.$queryRaw.mockImplementation(receivablesFromFindMany(prisma) as any);
+    prisma.customer.findMany.mockImplementation(customersFromFindMany(prisma) as any);
     invoiceService = { getOrGenerate: jest.fn() };
     recordAiUsage = jest.fn();
     mockAnthropicCreate.mockReset();
@@ -237,12 +241,13 @@ describe("BookkeepingService.getArAgingInvoices — deposit visibility (#1529 / 
     };
     prisma.invoice.findMany.mockResolvedValue([
       inv("inv-sent", { ...pastDeposit }),
-      inv("inv-draft", { ...pastDeposit, status: "DRAFT" }),
+      inv("inv-draft", { ...pastDeposit, status: "DRAFT", orderStatus: "DELIVERED" }),
     ]);
     const result: any = await service.getArAgingInvoices();
-    expect(result.buckets.current).toHaveLength(2);
+    // SA-1551 R2: the delivered DRAFT is its own line (deliveredInvoices), never a bucket row
+    expect(result.buckets.current.map((e: any) => e.id)).toEqual(["inv-sent"]);
     expect(result.depositOverdue).toEqual({ count: 1, outstanding: 500 });
-    expect(result.buckets.current.find((e: any) => e.id === "inv-draft").depositOverdue).toBe(
+    expect(result.deliveredInvoices.find((e: any) => e.id === "inv-draft").depositOverdue).toBe(
       false,
     );
   });
@@ -258,6 +263,7 @@ describe("BookkeepingService.getArAgingInvoices — deposit visibility (#1529 / 
       }),
       inv("inv-draft", {
         status: "DRAFT",
+        orderStatus: "DELIVERED",
         dueDate: past,
         total: 40,
         customer: { id: "cust-1", businessName: "Acme" },
@@ -266,6 +272,7 @@ describe("BookkeepingService.getArAgingInvoices — deposit visibility (#1529 / 
     const row = ((await service.getCustomerBalanceSummary()) as any).data[0];
     expect(row.balance).toBe(140);
     expect(row.overdue).toBe(100);
+    expect(row.deliveredNotInvoiced).toBe(40); // SA-1551 R2: its own column
     expect(row.invoiceCount).toBe(2);
   });
 

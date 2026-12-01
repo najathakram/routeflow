@@ -14,7 +14,7 @@ import { scrubbedGitEnv } from "./check-git-hooks.mjs";
 // key around the whole chain too: a nested main() that inherited them would write the pass stage with the REAL nonce
 // before the real verify-turbo runs (proven on Linux, where these cases run).
 export const AMBIENT_VERIFY_KNOBS =
-  /^(CI|RF_VERIFY_FAIL_FAST|FULL_VERIFY|RF_VERIFY_MODE|RF_VERIFY_LANE|RF_VERIFY_RESULT_FILE|RF_VERIFY_NONCE|RF_VERIFY_TREE_KEY|VERIFY_EXCLUDE|VERIFY_CONCURRENCY|JEST_MAX_WORKERS|RF_HEAVY_SLOT.*|CAMPAIGN_CHECK_.*)$/;
+  /^(CI|RF_VERIFY_FAIL_FAST|FULL_VERIFY|RF_VERIFY_MODE|RF_VERIFY_JEST|RF_VERIFY_LANE|RF_VERIFY_RESULT_FILE|RF_VERIFY_NONCE|RF_VERIFY_TREE_KEY|VERIFY_EXCLUDE|VERIFY_CONCURRENCY|JEST_MAX_WORKERS|RF_HEAVY_SLOT.*|CAMPAIGN_CHECK_.*)$/;
 export const cleanVerifyEnv = (base = scrubbedGitEnv()) =>
   Object.fromEntries(Object.entries(base).filter(([k]) => !AMBIENT_VERIFY_KNOBS.test(k)));
 

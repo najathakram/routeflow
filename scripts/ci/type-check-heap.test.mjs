@@ -6,6 +6,8 @@ import {
   CEILING_MB,
   FLOOR_MB,
   RESERVE_MB,
+  availableMb,
+  cgroupAvailableMb,
   chainHeapMb,
   memAvailableMb,
 } from "./type-check-heap.mjs";
@@ -42,4 +44,23 @@ test("MemAvailable is read from /proc/meminfo text in kB", () => {
     "MemTotal:       16367088 kB\nMemFree:         1000000 kB\nMemAvailable:   14999552 kB\n";
   assert.equal(memAvailableMb(text), 14648);
   assert.ok(Number.isNaN(memAvailableMb("MemTotal: 1 kB\n")));
+});
+
+test("R-556: a container's cgroup room is read from memory.max - memory.current", () => {
+  const gib = 1024 * 1024 * 1024;
+  assert.equal(cgroupAvailableMb(`${9 * gib}\n`, `${1 * gib}\n`), 8192);
+  assert.ok(Number.isNaN(cgroupAvailableMb("max\n", "123\n")), "no limit");
+  assert.ok(Number.isNaN(cgroupAvailableMb(null, null)), "cgroup v1 or no files");
+  assert.ok(Number.isNaN(cgroupAvailableMb("garbage", "1")));
+});
+
+test("R-556: the smaller reading wins, so a 9 GB container under a 16 GB host gets a 9 GB-sized heap", () => {
+  const gib = 1024 * 1024 * 1024;
+  // the host shows ~14.6 GB available; the container's cap leaves 8 GB
+  const avail = availableMb(14648, cgroupAvailableMb(`${9 * gib}`, `${1 * gib}`));
+  assert.equal(avail, 8192);
+  assert.equal(chainHeapMb(avail), 8192 - RESERVE_MB);
+  // no cgroup limit: MemAvailable alone, today's 12288 on the 16 GB hosted runner
+  assert.equal(chainHeapMb(availableMb(14648, NaN)), 12288);
+  assert.ok(Number.isNaN(availableMb(NaN, NaN)));
 });
