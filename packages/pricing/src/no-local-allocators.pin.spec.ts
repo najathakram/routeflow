@@ -7,11 +7,15 @@
  * (skipping generated dirs):
  *   - a declaration named `waterfallAllocations`, `waterfallBillAllocations`, `oldestInvoicesFirst` or
  *     `allocateOldestFirst` (a function, or a const holding a function);
- *   - any `.sort(` callback whose body reads `issueDate` or `billDate` AND calls `localeCompare`. Found on the
- *     TypeScript AST, because the customer modal's sort spans several lines and a line regex counts it as 0.
+ *   - any `.sort(` or `.toSorted(` whose comparator reads `issueDate` or `billDate` AND compares with
+ *     `localeCompare` or by subtracting epochs (`.getTime()`, `Date.parse`). The comparator may be inline or
+ *     named and declared in the same file (`function byDate`, `const byDate = ...`). Found on the TypeScript AST,
+ *     because the customer modal's sort spans several lines and a line regex counts it as 0.
  *
- * What it does not cover: the delivery-stop `orderBy` (Prisma, invoices.service.ts; slice A4) and the buyer
- * `buildAllocation` (pinned by payment-requests.allocation-sites.pin.spec.ts; slice A3b).
+ * What it does not cover, so review must: a comparator imported from another file, a waterfall written as a
+ * class or object method under a new name, and a sort on a renamed date field. Also outside it: the delivery-stop
+ * `orderBy` (Prisma, invoices.service.ts; slice A4) and the buyer `buildAllocation` (pinned by
+ * payment-requests.allocation-sites.pin.spec.ts; slice A3b).
  */
 import { readFileSync, readdirSync, statSync } from "fs";
 import { join, relative, sep } from "path";
@@ -81,45 +85,91 @@ function walk(dir: string, out: string[]): void {
   }
 }
 
-/** Pure: the allocator count of one source text. */
+const SORTS = new Set(["sort", "toSorted"]);
+
+/** A call `x.<name>(...)`. */
+const isMethodCall = (n: ts.Node, names: ReadonlySet<string>): n is ts.CallExpression =>
+  ts.isCallExpression(n) &&
+  ts.isPropertyAccessExpression(n.expression) &&
+  names.has(n.expression.name.text);
+
+/** True when `node` holds a call to `.getTime()` or `Date.parse(...)`. */
+function readsEpoch(node: ts.Node): boolean {
+  let found = false;
+  const visit = (n: ts.Node) => {
+    if (found) return;
+    if (isMethodCall(n, new Set(["getTime"]))) found = true;
+    else if (
+      ts.isCallExpression(n) &&
+      ts.isPropertyAccessExpression(n.expression) &&
+      ts.isIdentifier(n.expression.expression) &&
+      n.expression.expression.text === "Date" &&
+      n.expression.name.text === "parse"
+    )
+      found = true;
+    else ts.forEachChild(n, visit);
+  };
+  visit(node);
+  return found;
+}
+
+/**
+ * A comparator orders by a document date when its body reads `issueDate` or `billDate` AND compares with
+ * `localeCompare` or by subtracting epochs (`a.getTime() - b.getTime()`, `Date.parse(a) - Date.parse(b)`).
+ */
+function isDateComparator(fn: ts.Node): boolean {
+  let date = false;
+  let compares = false;
+  const visit = (n: ts.Node) => {
+    if (ts.isIdentifier(n) && (n.text === "issueDate" || n.text === "billDate")) date = true;
+    if (isMethodCall(n, new Set(["localeCompare"]))) compares = true;
+    if (
+      ts.isBinaryExpression(n) &&
+      n.operatorToken.kind === ts.SyntaxKind.MinusToken &&
+      (readsEpoch(n.left) || readsEpoch(n.right))
+    )
+      compares = true;
+    ts.forEachChild(n, visit);
+  };
+  visit(fn);
+  return date && compares;
+}
+
+const isFn = (n: ts.Node | undefined): n is ts.ArrowFunction | ts.FunctionExpression =>
+  !!n && (ts.isArrowFunction(n) || ts.isFunctionExpression(n));
+
+/**
+ * Pure: the allocator count of one source text. Counts a declaration with an allocator's name, and every
+ * `.sort(` / `.toSorted(` whose comparator orders by a document date: an inline comparator, or a NAMED one
+ * declared in the same file (`function byDate`, `const byDate = (a, b) => ...`). It does not follow a comparator
+ * imported from another file, a class or object method, or a sort keyed on a renamed date field: those are the
+ * review's job.
+ */
 export function countAllocators(fileName: string, text: string): number {
   const sf = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true);
-  let count = 0;
-  const bodyReads = (node: ts.Node): { date: boolean; locale: boolean } => {
-    let date = false;
-    let locale = false;
-    const visit = (n: ts.Node) => {
-      if (ts.isIdentifier(n) && (n.text === "issueDate" || n.text === "billDate")) date = true;
-      if (
-        ts.isCallExpression(n) &&
-        ts.isPropertyAccessExpression(n.expression) &&
-        n.expression.name.text === "localeCompare"
-      )
-        locale = true;
-      ts.forEachChild(n, visit);
-    };
-    visit(node);
-    return { date, locale };
+  const comparators = new Map<string, ts.Node>();
+  const collect = (node: ts.Node) => {
+    if (ts.isFunctionDeclaration(node) && node.name) comparators.set(node.name.text, node);
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && isFn(node.initializer))
+      comparators.set(node.name.text, node.initializer);
+    ts.forEachChild(node, collect);
   };
+  collect(sf);
+
+  let count = 0;
   const visit = (node: ts.Node) => {
     if (ts.isFunctionDeclaration(node) && node.name && NAMES.has(node.name.text)) count++;
     if (
       ts.isVariableDeclaration(node) &&
       ts.isIdentifier(node.name) &&
       NAMES.has(node.name.text) &&
-      node.initializer &&
-      (ts.isArrowFunction(node.initializer) || ts.isFunctionExpression(node.initializer))
+      isFn(node.initializer)
     )
       count++;
-    if (
-      ts.isCallExpression(node) &&
-      ts.isPropertyAccessExpression(node.expression) &&
-      node.expression.name.text === "sort" &&
-      node.arguments[0] &&
-      (ts.isArrowFunction(node.arguments[0]) || ts.isFunctionExpression(node.arguments[0]))
-    ) {
-      const r = bodyReads(node.arguments[0]);
-      if (r.date && r.locale) count++;
+    if (isMethodCall(node, SORTS) && node.arguments[0]) {
+      const arg = node.arguments[0];
+      const fn = isFn(arg) ? arg : ts.isIdentifier(arg) ? comparators.get(arg.text) : undefined;
+      if (fn && isDateComparator(fn)) count++;
     }
     ts.forEachChild(node, visit);
   };
@@ -165,5 +215,54 @@ describe("W-1503 A1 pin: no local payment allocators", () => {
       "rows.sort((a, b) => a.total - b.total);",
     ].join("\n");
     expect(countAllocators("x.ts", src)).toBe(3);
+  });
+
+  // R-478 / R-479 L2: the three forms the first rule missed. Each is one allocator; the neighbours are not.
+  it.each<[string, string[], number]>([
+    [
+      ".toSorted with localeCompare [the .sort-only rule counts 0]",
+      ["const open = rows.toSorted((a, b) => a.issueDate.localeCompare(b.issueDate));"],
+      1,
+    ],
+    [
+      "a named comparator function [an inline-only rule counts 0]",
+      [
+        "function byIssue(a, b) {",
+        "  return a.issueDate.localeCompare(b.issueDate);",
+        "}",
+        "rows.sort(byIssue);",
+      ],
+      1,
+    ],
+    [
+      "a named const comparator with getTime subtraction",
+      [
+        "const oldest = (a, b) => new Date(a.billDate).getTime() - new Date(b.billDate).getTime();",
+        "bills.sort(oldest);",
+      ],
+      1,
+    ],
+    [
+      "an inline getTime subtraction [a localeCompare-only rule counts 0]",
+      ["rows.sort((a, b) => a.issueDate.getTime() - b.issueDate.getTime());"],
+      1,
+    ],
+    [
+      "Date.parse subtraction",
+      ["rows.toSorted((a, b) => Date.parse(a.issueDate) - Date.parse(b.issueDate));"],
+      1,
+    ],
+    [
+      "not counted: an amount sort, a date read with no compare, an unresolved comparator",
+      [
+        "rows.sort((a, b) => a.total - b.total);",
+        "rows.sort((a, b) => (a.issueDate ? 1 : 0) - (b.issueDate ? 1 : 0));",
+        "rows.sort(importedComparator);",
+        "rows.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());",
+      ],
+      0,
+    ],
+  ])("%s", (_name, lines, expected) => {
+    expect(countAllocators("x.ts", lines.join("\n"))).toBe(expected);
   });
 });

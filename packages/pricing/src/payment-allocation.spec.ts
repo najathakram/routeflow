@@ -1,29 +1,42 @@
 import fc from "fast-check";
 import {
   ALLOCATION_ORDER,
-  AllocationPlanError,
   MAX_ALLOCATION_ROWS,
+  billAllocationTarget,
   compareForAllocation,
+  invoiceAllocationTarget,
   planAllocation,
   sortForAllocation,
   voidDateOf,
+  type AllocationPlan,
+  type AllocationPlanOk,
   type AllocationTarget,
 } from "./payment-allocation";
 import { isWholeCents, roundMoney } from "./pricing";
 
 /**
- * W-1503 A1: one payment planner. Order is issuedAt, createdAt, number, id (epoch ms; code unit, never
- * localeCompare); the plan places pins first, then a greedy waterfall over the rest, all through roundMoney.
+ * W-1503 A1: one payment planner. Order is issuedAt (createdAt when there is none), createdAt, number, id (epoch
+ * ms; code unit, never localeCompare); the plan places pins first, then a greedy waterfall over the rest, all
+ * through roundMoney. A plan a person could ask for but that cannot be made is RETURNED as a refusal
+ * (`{ ok: false, code, pinId? }`, SA-1320 §2); only a programmer error throws, as a RangeError.
  * Each case names the wrong value a broken planner would give, in brackets.
  */
 
 const t = (
   id: string,
   number: string,
-  issuedAt: string,
+  issuedAt: string | null,
   createdAt: string,
   balance: number,
 ): AllocationTarget => ({ id, number, issuedAt, createdAt, balance });
+
+/** The plan, or a failed test naming the refusal. */
+const ok = (p: AllocationPlan): AllocationPlanOk => {
+  if (!p.ok) throw new Error(`expected a plan, got the refusal ${p.code} (${p.pinId ?? "-"})`);
+  return p;
+};
+/** The refusal code, or "planned" when the planner placed money. */
+const refusal = (p: AllocationPlan): string => (p.ok ? "planned" : p.code);
 
 // Case 1 fixture: A, B, then C and D sharing a date and a created millisecond.
 const A = t("a", "INV-001", "2026-11-01T00:00:00Z", "2026-11-05T00:00:00Z", 100);
@@ -41,127 +54,227 @@ describe("W-1503 A1 planAllocation: the order", () => {
   });
 
   it("$250 pays A, B, then C before D on the number tiebreak [no tiebreak keeps D first: D=50, C=0]", () => {
-    const p = planAllocation({ total: 250, targets: [D, C, B, A], fillRest: true });
+    const p = ok(planAllocation({ total: 250, targets: [D, C, B, A], fillRest: true }));
     expect(amounts(p.rows)).toEqual({ a: 100, b: 100, c: 50 });
     expect(p.rows.map((r) => r.id)).toEqual(["a", "b", "c"]);
   });
 
   it("$150 pays A in full first because issuedAt leads [createdAt first gives B=100, A=50]", () => {
-    const p = planAllocation({ total: 150, targets: [D, C, B, A], fillRest: true });
+    const p = ok(planAllocation({ total: 150, targets: [D, C, B, A], fillRest: true }));
     expect(amounts(p.rows)).toEqual({ a: 100, b: 50 });
   });
 
   it("numbers compare by code unit, not locale: INV-8 before inv-7 [localeCompare puts inv-7 first]", () => {
     const lower = t("l", "inv-7", "2026-11-01T00:00:00Z", "2026-11-01T00:00:00Z", 100);
     const upper = t("u", "INV-8", "2026-11-01T00:00:00Z", "2026-11-01T00:00:00Z", 100);
-    const p = planAllocation({ total: 100, targets: [lower, upper], fillRest: true });
+    const p = ok(planAllocation({ total: 100, targets: [lower, upper], fillRest: true }));
     expect(amounts(p.rows)).toEqual({ u: 100 });
     expect(compareForAllocation(upper, lower)).toBeLessThan(0);
   });
 
   it("id breaks a full tie, and Date and ISO string inputs compare the same", () => {
     const x = t("x2", "N", "2026-11-01T00:00:00Z", "2026-11-01T00:00:00Z", 1);
-    const y = {
-      ...t("x1", "N", "", "", 1),
+    const y: AllocationTarget = {
+      id: "x1",
+      number: "N",
       issuedAt: new Date("2026-11-01T00:00:00Z"),
       createdAt: new Date("2026-11-01T00:00:00Z"),
+      balance: 1,
     };
     expect(sortForAllocation([x, y]).map((r) => r.id)).toEqual(["x1", "x2"]);
+  });
+
+  it("an undated target sorts by its createdAt, never first [epoch 0: U is paid before A]", () => {
+    // U was created Nov 10, so it comes after A (issued Nov 1) and B (issued Nov 3).
+    const U = t("u", "INV-050", null, "2026-11-10T00:00:00Z", 100);
+    expect(sortForAllocation([U, B, A]).map((x) => x.id)).toEqual(["a", "b", "u"]);
+    const p = ok(planAllocation({ total: 150, targets: [U, B, A], fillRest: true }));
+    expect(amounts(p.rows)).toEqual({ a: 100, b: 50 });
+  });
+
+  it("an undated target's fallback date is compared as its issue date [createdAt-only puts B first]", () => {
+    // U's fallback is Nov 2; B is issued Nov 3 but created Nov 2 too. On the date, U comes first; a planner that
+    // skipped the date for U would tie them on createdAt and put B first on the number.
+    const U = t("u", "ZZZ", null, "2026-11-02T00:00:00Z", 100);
+    expect(sortForAllocation([B, U]).map((x) => x.id)).toEqual(["u", "b"]);
   });
 });
 
 describe("W-1503 A1 planAllocation: pins", () => {
   it("a pin plus fill: D=40 then the waterfall A=100, B=100, C=10, excess 0", () => {
-    const p = planAllocation({
-      total: 250,
-      targets: [A, B, C, D],
-      pinned: [{ id: "d", amount: 40 }],
-      fillRest: true,
-    });
+    const p = ok(
+      planAllocation({
+        total: 250,
+        targets: [A, B, C, D],
+        pinned: [{ id: "d", amount: 40 }],
+        fillRest: true,
+      }),
+    );
     expect(amounts(p.rows)).toEqual({ d: 40, a: 100, b: 100, c: 10 });
     expect(p.allocated).toBe(250);
     expect(p.excess).toBe(0);
   });
 
   it("a pinned target is never filled again by the waterfall [A gets 40 and then 100: two rows]", () => {
-    const p = planAllocation({
-      total: 250,
-      targets: [A, B, C, D],
-      pinned: [{ id: "a", amount: 40 }],
-      fillRest: true,
-    });
+    const p = ok(
+      planAllocation({
+        total: 250,
+        targets: [A, B, C, D],
+        pinned: [{ id: "a", amount: 40 }],
+        fillRest: true,
+      }),
+    );
     expect(p.rows.filter((r) => r.id === "a")).toEqual([{ id: "a", amount: 40 }]);
     expect(amounts(p.rows)).toEqual({ a: 40, b: 100, c: 100, d: 10 });
   });
 
   it("fillRest false places only the pin; the rest is excess [210, not 0]", () => {
-    const p = planAllocation({
-      total: 250,
-      targets: [A, B, C, D],
-      pinned: [{ id: "d", amount: 40 }],
-      fillRest: false,
-    });
+    const p = ok(
+      planAllocation({
+        total: 250,
+        targets: [A, B, C, D],
+        pinned: [{ id: "d", amount: 40 }],
+        fillRest: false,
+      }),
+    );
     expect(amounts(p.rows)).toEqual({ d: 40 });
     expect(p.excess).toBe(210);
   });
 
-  const code = (fn: () => unknown) => {
-    try {
-      fn();
-    } catch (e) {
-      expect(e).toBeInstanceOf(AllocationPlanError);
-      return (e as AllocationPlanError).code;
-    }
-    return "no error";
-  };
-
-  it("refuses a pin above its balance [the plan places 120]", () => {
-    expect(
-      code(() =>
-        planAllocation({
-          total: 250,
-          targets: [A],
-          pinned: [{ id: "a", amount: 120 }],
-          fillRest: true,
-        }),
-      ),
-    ).toBe("PIN_OVER_BALANCE");
+  it("a pin above its balance is refused, returned not thrown [the plan places 120]", () => {
+    const p = planAllocation({
+      total: 250,
+      targets: [A],
+      pinned: [{ id: "a", amount: 120 }],
+      fillRest: true,
+    });
+    expect(p).toEqual({ ok: false, code: "PIN_OVER_BALANCE", pinId: "a" });
   });
 
-  it("refuses pins summing above the total, an unknown id and a negative pin", () => {
+  it("pins summing above the total, an unknown id and a negative pin are refused with their pin", () => {
     expect(
-      code(() =>
-        planAllocation({
-          total: 150,
-          targets: [A, B],
-          pinned: [
-            { id: "a", amount: 100 },
-            { id: "b", amount: 100 },
-          ],
-          fillRest: true,
-        }),
+      planAllocation({
+        total: 150,
+        targets: [A, B],
+        pinned: [
+          { id: "a", amount: 100 },
+          { id: "b", amount: 100 },
+        ],
+        fillRest: true,
+      }),
+    ).toEqual({ ok: false, code: "PINS_OVER_TOTAL", pinId: "b" });
+    expect(
+      planAllocation({
+        total: 50,
+        targets: [A],
+        pinned: [{ id: "zzz", amount: 1 }],
+        fillRest: true,
+      }),
+    ).toEqual({ ok: false, code: "PIN_UNKNOWN_TARGET", pinId: "zzz" });
+    expect(
+      planAllocation({
+        total: 50,
+        targets: [A],
+        pinned: [{ id: "a", amount: -1 }],
+        fillRest: true,
+      }),
+    ).toEqual({ ok: false, code: "PIN_NEGATIVE", pinId: "a" });
+  });
+
+  it("R-478 HIGH: two pins on one invoice are refused [each passes alone: 120 lands on a balance of 100]", () => {
+    const p = planAllocation({
+      total: 200,
+      targets: [A],
+      pinned: [
+        { id: "a", amount: 60 },
+        { id: "a", amount: 60 },
+      ],
+      fillRest: false,
+    });
+    expect(p).toEqual({ ok: false, code: "PIN_DUPLICATE", pinId: "a" });
+  });
+
+  it("R-478 HIGH: a target listed twice is refused [the waterfall fills it twice: two rows of 100 on a]", () => {
+    const p = planAllocation({ total: 200, targets: [A, A], fillRest: true });
+    expect(refusal(p)).toBe("TARGET_DUPLICATE");
+  });
+
+  it("a pin on a real target past the 200 cap is TARGET_CAP [PIN_UNKNOWN_TARGET hides that it exists]", () => {
+    const many = Array.from({ length: 201 }, (_, i) =>
+      t(
+        `t${String(i).padStart(3, "0")}`,
+        `N-${String(i).padStart(3, "0")}`,
+        "2026-11-01",
+        "2026-11-01",
+        1,
       ),
-    ).toBe("PINS_OVER_TOTAL");
+    );
     expect(
-      code(() =>
+      planAllocation({
+        total: 5,
+        targets: many,
+        pinned: [{ id: "t200", amount: 1 }],
+        fillRest: false,
+      }),
+    ).toEqual({ ok: false, code: "TARGET_CAP", pinId: "t200" });
+    expect(
+      planAllocation({
+        total: 5,
+        targets: many,
+        pinned: [{ id: "nope", amount: 1 }],
+        fillRest: false,
+      }),
+    ).toEqual({ ok: false, code: "PIN_UNKNOWN_TARGET", pinId: "nope" });
+  });
+
+  it("a zero pin on a credit target is a no-op [PIN_OVER_BALANCE: 0 is above -5]", () => {
+    const credit = t("cr", "CR-1", "2026-11-01", "2026-11-01", -5);
+    const p = ok(
+      planAllocation({
+        total: 100,
+        targets: [credit, B],
+        pinned: [{ id: "cr", amount: 0 }],
+        fillRest: true,
+      }),
+    );
+    expect(amounts(p.rows)).toEqual({ b: 100 });
+    expect(p.excess).toBe(0);
+  });
+});
+
+describe("W-1503 A1 planAllocation: programmer errors throw RangeError (SA-1320 §2)", () => {
+  it.each<[string, () => unknown]>([
+    ["a non-finite total", () => planAllocation({ total: NaN, targets: [A], fillRest: true })],
+    ["an infinite total", () => planAllocation({ total: Infinity, targets: [A], fillRest: true })],
+    [
+      "a negative total [clamped to 0 today]",
+      () => planAllocation({ total: -1, targets: [A], fillRest: true }),
+    ],
+    [
+      "a non-finite balance",
+      () => planAllocation({ total: 1, targets: [{ ...A, balance: NaN }], fillRest: true }),
+    ],
+    [
+      "a non-finite pin",
+      () =>
         planAllocation({
-          total: 50,
+          total: 1,
           targets: [A],
-          pinned: [{ id: "zzz", amount: 1 }],
+          pinned: [{ id: "a", amount: NaN }],
           fillRest: true,
         }),
-      ),
-    ).toBe("PIN_UNKNOWN_TARGET");
-    expect(
-      code(() =>
-        planAllocation({
-          total: 50,
-          targets: [A],
-          pinned: [{ id: "a", amount: -1 }],
-          fillRest: true,
-        }),
-      ),
-    ).toBe("PIN_NEGATIVE");
+    ],
+    [
+      "an issue date that does not parse [epoch 0: sorts first]",
+      () =>
+        planAllocation({ total: 1, targets: [{ ...A, issuedAt: "not a date" }], fillRest: true }),
+    ],
+    [
+      "a created date that does not parse",
+      () => planAllocation({ total: 1, targets: [{ ...A, createdAt: "" }], fillRest: true }),
+    ],
+  ])("%s", (_name, fn) => {
+    expect(fn).toThrow(RangeError);
   });
 });
 
@@ -177,7 +290,7 @@ describe("W-1503 A1 planAllocation: cap, excess, cents", () => {
         1,
       ),
     );
-    const p = planAllocation({ total: 500, targets: [...many].reverse(), fillRest: true });
+    const p = ok(planAllocation({ total: 500, targets: [...many].reverse(), fillRest: true }));
     expect(p.rows).toHaveLength(200);
     expect(p.rows[0].id).toBe("t000");
     expect(p.rows[199].id).toBe("t199");
@@ -187,31 +300,35 @@ describe("W-1503 A1 planAllocation: cap, excess, cents", () => {
   });
 
   it("a total above every balance leaves excess, unlabelled [allocated 500]", () => {
-    const p = planAllocation({
-      total: 500,
-      targets: [
-        t("a", "1", "2026-11-01", "2026-11-01", 100),
-        t("b", "2", "2026-11-02", "2026-11-02", 200),
-      ],
-      fillRest: true,
-    });
+    const p = ok(
+      planAllocation({
+        total: 500,
+        targets: [
+          t("a", "1", "2026-11-01", "2026-11-01", 100),
+          t("b", "2", "2026-11-02", "2026-11-02", 200),
+        ],
+        fillRest: true,
+      }),
+    );
     expect(p.allocated).toBe(300);
     expect(p.excess).toBe(200);
     expect(p.truncated).toBe(false);
   });
 
   it("cents at the roundMoney boundary: whole cents everywhere, allocated + excess = roundMoney(total)", () => {
-    const p = planAllocation({
-      total: 100.005,
-      targets: [
-        t("a", "1", "2026-11-01", "2026-11-01", 33.33),
-        t("b", "2", "2026-11-02", "2026-11-02", 33.33),
-        t("c", "3", "2026-11-03", "2026-11-03", 33.34),
-        t("z", "4", "2026-11-04", "2026-11-04", 0),
-        t("n", "5", "2026-11-05", "2026-11-05", -5),
-      ],
-      fillRest: true,
-    });
+    const p = ok(
+      planAllocation({
+        total: 100.005,
+        targets: [
+          t("a", "1", "2026-11-01", "2026-11-01", 33.33),
+          t("b", "2", "2026-11-02", "2026-11-02", 33.33),
+          t("c", "3", "2026-11-03", "2026-11-03", 33.34),
+          t("z", "4", "2026-11-04", "2026-11-04", 0),
+          t("n", "5", "2026-11-05", "2026-11-05", -5),
+        ],
+        fillRest: true,
+      }),
+    );
     expect(amounts(p.rows)).toEqual({ a: 33.33, b: 33.33, c: 33.34 });
     for (const r of p.rows) expect(isWholeCents(r.amount)).toBe(true);
     expect(roundMoney(p.allocated + p.excess)).toBe(roundMoney(100.005));
@@ -276,7 +393,7 @@ describe("W-1503 A1 planAllocation: matches today's waterfall", () => {
       total,
       targets.map((x) => ({ id: x.id, amountDue: x.balance })),
     );
-    const plan = planAllocation({ total, targets, fillRest: true });
+    const plan = ok(planAllocation({ total, targets, fillRest: true }));
     expect(plan.rows).toEqual(legacy.allocations);
     expect(plan.allocated).toBe(legacy.allocated);
     expect(plan.excess).toBe(legacy.excess);
@@ -284,9 +401,12 @@ describe("W-1503 A1 planAllocation: matches today's waterfall", () => {
 });
 
 describe("W-1503 A1 planAllocation: properties (fast-check)", () => {
+  // Ids from a small set, so repeated targets and repeated pins come up often.
+  const IDS = ["a", "b", "c", "d", "e", "f", "g", "h"];
   const target = fc.record({
-    id: fc.uuid(),
+    id: fc.constantFrom(...IDS),
     number: fc.string({ maxLength: 6 }),
+    dated: fc.boolean(),
     day: fc.integer({ min: 1, max: 28 }),
     minute: fc.integer({ min: 0, max: 1439 }),
     cents: fc.integer({ min: -500, max: 50_000 }),
@@ -294,6 +414,7 @@ describe("W-1503 A1 planAllocation: properties (fast-check)", () => {
   const toTarget = (r: {
     id: string;
     number: string;
+    dated: boolean;
     day: number;
     minute: number;
     cents: number;
@@ -301,49 +422,71 @@ describe("W-1503 A1 planAllocation: properties (fast-check)", () => {
     t(
       r.id,
       r.number,
-      `2026-11-${String(r.day).padStart(2, "0")}T00:00:00Z`,
+      r.dated ? `2026-11-${String(r.day).padStart(2, "0")}T00:00:00Z` : null,
       new Date(Date.UTC(2026, 10, 1, 0, r.minute)).toISOString(),
       r.cents / 100,
     );
+  const pin = fc.record({
+    id: fc.constantFrom(...IDS, "zz"),
+    cents: fc.integer({ min: 0, max: 50_000 }),
+  });
 
-  it("whole cents, no row above its balance, allocated + excess = total, and input order never matters", () => {
+  it("the rows on each target never sum above its balance; whole cents; allocated + excess = total; order-free", () => {
     fc.assert(
       fc.property(
-        fc.uniqueArray(target, { selector: (r) => r.id, maxLength: 30 }),
+        fc.array(target, { maxLength: 12 }),
+        fc.array(pin, { maxLength: 4 }),
         fc.integer({ min: 0, max: 2_000_000 }),
-        (raw, totalCents) => {
+        fc.boolean(),
+        (raw, rawPins, totalCents, fillRest) => {
           const targets = raw.map(toTarget);
+          const pinned = rawPins.map((p) => ({ id: p.id, amount: p.cents / 100 }));
           const total = totalCents / 100;
-          const p = planAllocation({ total, targets, fillRest: true });
+          const p = planAllocation({ total, targets, pinned, fillRest });
+          const ids = targets.map((x) => x.id);
+          const pinIds = pinned.map((x) => x.id);
+          if (new Set(ids).size !== ids.length) {
+            expect(refusal(p)).toBe("TARGET_DUPLICATE");
+            return;
+          }
+          if (new Set(pinIds).size !== pinIds.length) {
+            expect(refusal(p)).toBe("PIN_DUPLICATE");
+            return;
+          }
+          if (!p.ok) return;
           const byId = new Map(targets.map((x) => [x.id, x]));
+          const sums = new Map<string, number>();
           for (const r of p.rows) {
             expect(isWholeCents(r.amount)).toBe(true);
             expect(r.amount).toBeGreaterThan(0);
-            expect(r.amount).toBeLessThanOrEqual(roundMoney(byId.get(r.id)!.balance));
+            sums.set(r.id, roundMoney((sums.get(r.id) ?? 0) + r.amount));
           }
-          expect(new Set(p.rows.map((r) => r.id)).size).toBe(p.rows.length);
+          for (const [id, sum] of sums) {
+            expect(sum).toBeLessThanOrEqual(roundMoney(byId.get(id)!.balance));
+          }
           expect(roundMoney(p.allocated + p.excess)).toBe(roundMoney(total));
           expect(p.allocated).toBe(roundMoney(p.rows.reduce((s, r) => s + r.amount, 0)));
           const shuffled = planAllocation({
             total,
             targets: [...targets].reverse(),
-            fillRest: true,
+            pinned,
+            fillRest,
           });
           expect(shuffled).toEqual(p);
         },
       ),
-      { numRuns: 300 },
+      { numRuns: 500 },
     );
   });
 
   it("greedy: every target sorted before the last paid one is paid in full", () => {
     fc.assert(
       fc.property(
-        fc.uniqueArray(target, { selector: (r) => r.id, maxLength: 20 }),
+        fc.uniqueArray(target, { selector: (r) => r.id, maxLength: 8 }),
         fc.integer({ min: 0, max: 500_000 }),
         (raw, totalCents) => {
           const targets = raw.map(toTarget);
-          const p = planAllocation({ total: totalCents / 100, targets, fillRest: true });
+          const p = ok(planAllocation({ total: totalCents / 100, targets, fillRest: true }));
           if (!p.rows.length) return;
           const paid = new Map(p.rows.map((r) => [r.id, r.amount]));
           const sorted = sortForAllocation(targets).filter((x) => roundMoney(x.balance) > 0);
@@ -369,6 +512,65 @@ describe("W-1503 A1 targets carry stored figures only", () => {
       items: [],
     };
     expect(bad.balance).toBe(1);
+  });
+});
+
+describe("W-1503 A1 adapters: one per document (SA-1320 §1)", () => {
+  it("an invoice maps issueDate, invoiceNumber and its stored balanceDue", () => {
+    expect(
+      invoiceAllocationTarget({
+        id: "inv1",
+        invoiceNumber: "INV-7",
+        issueDate: "2026-11-03T00:00:00Z",
+        createdAt: "2026-11-09T00:00:00Z",
+        balanceDue: 42.5,
+      }),
+    ).toEqual({
+      id: "inv1",
+      number: "INV-7",
+      issuedAt: "2026-11-03T00:00:00Z",
+      createdAt: "2026-11-09T00:00:00Z",
+      balance: 42.5,
+    });
+  });
+
+  it("a bill maps billDate, billNumber and its stored balance, passing a null billDate through", () => {
+    const row = {
+      id: "b1",
+      billNumber: "SUP-9",
+      billDate: null,
+      createdAt: "2026-11-09T00:00:00Z",
+      balance: 10,
+    };
+    expect(billAllocationTarget(row)).toEqual({
+      id: "b1",
+      number: "SUP-9",
+      issuedAt: null,
+      createdAt: "2026-11-09T00:00:00Z",
+      balance: 10,
+    });
+    expect(billAllocationTarget({ ...row, billDate: "2026-11-02T00:00:00Z" }).issuedAt).toBe(
+      "2026-11-02T00:00:00Z",
+    );
+  });
+
+  it("a bill with no billDate sorts by its createdAt through the adapter [epoch 0: it is paid first]", () => {
+    const dated = billAllocationTarget({
+      id: "old",
+      billNumber: "SUP-1",
+      billDate: "2026-11-01T00:00:00Z",
+      createdAt: "2026-11-01T00:00:00Z",
+      balance: 100,
+    });
+    const undated = billAllocationTarget({
+      id: "new",
+      billNumber: "SUP-2",
+      billDate: null,
+      createdAt: "2026-11-20T00:00:00Z",
+      balance: 100,
+    });
+    const p = ok(planAllocation({ total: 100, targets: [undated, dated], fillRest: true }));
+    expect(amounts(p.rows)).toEqual({ old: 100 });
   });
 });
 
