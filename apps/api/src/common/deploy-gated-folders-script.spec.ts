@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -135,16 +136,191 @@ describe("DEPLOY_GATED_FOLDERS: runs that pass", () => {
   });
 });
 
+/**
+ * enforceDeployGate (the whole gate step prod-migrate.mjs runs) with every input injected. `exit` is recorded instead of
+ * exiting, so the case can also prove a refusal never RETURNS: after exit(GATED_REFUSAL_EXIT) the gate throws, so even a
+ * build whose exit did not stop the process could not reach `migrate deploy`.
+ */
+const GATE_SHIM = `
+import * as lib from "${LIB_HREF}";
+const c = JSON.parse(process.env.GATED_CASE);
+const calls = { read: 0, master: 0, deploys: 0, exits: [] };
+const quiet = { log: () => {}, error: () => {} };
+let outcome;
+try {
+  const v = await lib.enforceDeployGate({
+    localFolders: c.local,
+    argv: c.argv,
+    readApplied: async () => {
+      calls.read++;
+      if (c.readError) throw Object.assign(new Error("read failed"), { code: c.readError });
+      return new Set(c.applied);
+    },
+    onOriginMaster: () => (calls.master++, c.onMaster),
+    deploysSucceeded: () => (calls.deploys++, { ok: c.deploysOk, detail: "x" }),
+    log: quiet,
+    exit: (code) => calls.exits.push(code),
+  });
+  outcome = { returned: true, ok: v.ok, gatedPending: v.gatedPending };
+} catch (e) {
+  outcome = { returned: false, message: String(e && e.message) };
+}
+console.log(JSON.stringify({ ...outcome, calls }));
+`;
+
+function gate(c: Case & { readError?: string }) {
+  const res = spawnSync(process.execPath, ["--input-type=module", "-e", GATE_SHIM], {
+    encoding: "utf8",
+    env: { ...process.env, GATED_CASE: JSON.stringify(c) },
+    timeout: 30_000,
+  });
+  expect(res.stderr).not.toMatch(/Cannot find module|SyntaxError|is not a function/);
+  return JSON.parse(res.stdout.trim().split("\n").pop()!) as {
+    returned: boolean;
+    ok?: boolean;
+    gatedPending?: string[];
+    message?: string;
+    calls: { read: number; master: number; deploys: number; exits: number[] };
+  };
+}
+
+describe("enforceDeployGate: a refusal exits GATED_REFUSAL_EXIT and never returns", () => {
+  it("a refused verdict (folder 1 skipped) exits 4 and throws", () => {
+    const r = gate({ ...merged, applied: [OLD] });
+    expect(r.calls.exits).toEqual([4]);
+    expect(r.returned).toBe(false);
+  });
+
+  it("an unreadable _prisma_migrations exits 4 and throws; a missing table reads as a fresh database", () => {
+    const r = gate({ ...merged, readError: "ECONNREFUSED" });
+    expect(r.calls.exits).toEqual([4]);
+    expect(r.returned).toBe(false);
+    const fresh = gate({ ...merged, applied: [], readError: "42P01", argv: [] });
+    expect(fresh.calls.exits).toEqual([4]); // fresh: folder 1 not applied, folder 2 not named
+    expect(fresh.returned).toBe(false);
+  });
+
+  it("an unknown --release-gated is refused even with no gated folder in the tree, before the database is read", () => {
+    const r = gate({ ...merged, local: [OLD, ADD], argv: ["--release-gated=2026_typo"] });
+    expect(r.calls.exits).toEqual([4]);
+    expect(r.returned).toBe(false);
+    expect(r.calls.read).toBe(0);
+  });
+
+  it("a --release-gated for a gated folder absent from this tree is refused before the database is read", () => {
+    const r = gate({ ...merged, local: [OLD, ADD], argv: [`--release-gated=${USE}`] });
+    expect(r.calls.exits).toEqual([4]);
+    expect(r.calls.read).toBe(0);
+  });
+
+  it("skips entirely (no read, no exit) with no gated folder in the tree and no --release-gated", () => {
+    const r = gate({ ...merged, local: [OLD, ADD], argv: [] });
+    expect(r).toMatchObject({ returned: true, ok: true, gatedPending: [] });
+    expect(r.calls).toEqual({ read: 0, master: 0, deploys: 0, exits: [] });
+  });
+
+  it("returns the release when every condition holds", () => {
+    const r = gate(merged);
+    expect(r).toMatchObject({ returned: true, ok: true, gatedPending: [USE] });
+    expect(r.calls.exits).toEqual([]);
+  });
+});
+
+describe("commitStatusVerdict: the api deploy must be among the successes", () => {
+  const verdict = (body: unknown) => {
+    const res = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `import { commitStatusVerdict } from "${LIB_HREF}"; console.log(JSON.stringify(commitStatusVerdict(JSON.parse(process.env.BODY), "abc")));`,
+      ],
+      { encoding: "utf8", env: { ...process.env, BODY: JSON.stringify(body) }, timeout: 30_000 },
+    );
+    expect(res.stderr).not.toMatch(/SyntaxError|is not a function|does not provide an export/);
+    return JSON.parse(res.stdout) as { ok: boolean; detail: string };
+  };
+  const st = (context: string, state = "success") => ({ context, state });
+  const all = [
+    st("routeflow - routeflow"),
+    st("routeflow - @routeflow/web"),
+    st("routeflow - @routeflow/mobile"),
+    st("routeflow - @routeflow/api"),
+  ];
+
+  it("passes when the combined state is success and the api context is one of them", () => {
+    expect(verdict({ state: "success", total_count: 4, statuses: all }).ok).toBe(true);
+  });
+
+  it("refuses a combined success that has no api context (it never posted)", () => {
+    const noApi = all.filter((s) => !s.context.endsWith("@routeflow/api"));
+    const v = verdict({ state: "success", total_count: 3, statuses: noApi });
+    expect(v.ok).toBe(false);
+    expect(v.detail).toContain("routeflow - @routeflow/api");
+  });
+
+  it("refuses a pending api, a non-success combined state, and an empty list", () => {
+    const pendingApi = [...all.slice(0, 3), st("routeflow - @routeflow/api", "pending")];
+    expect(verdict({ state: "pending", total_count: 4, statuses: pendingApi }).ok).toBe(false);
+    expect(verdict({ state: "failure", total_count: 4, statuses: all }).ok).toBe(false);
+    expect(verdict({ state: "success", total_count: 0, statuses: [] }).ok).toBe(false);
+  });
+});
+
 describe("prod-migrate.mjs enforces the guard", () => {
   const src = readFileSync(PROD_MIGRATE, "utf8");
 
-  it("checks gated folders and exits GATED_REFUSAL_EXIT before migrate status and migrate deploy", () => {
-    const check = src.indexOf("checkGatedFolders({");
-    const exit = src.indexOf("process.exit(GATED_REFUSAL_EXIT)");
-    expect(check).toBeGreaterThan(0);
-    expect(exit).toBeGreaterThan(check);
-    expect(src.indexOf('run("npx prisma migrate status")')).toBeGreaterThan(exit);
-    expect(src.indexOf('run("npx prisma migrate deploy")')).toBeGreaterThan(exit);
+  it("runs the one gate step before any prisma command, and holds no gate logic of its own", () => {
+    const gateCall = src.indexOf("await enforceDeployGate({");
+    expect(gateCall).toBeGreaterThan(0);
+    expect(src.match(/enforceDeployGate\(/g)).toHaveLength(1);
+    const firstPrisma = src.search(/run\("npx prisma /);
+    expect(firstPrisma).toBeGreaterThan(gateCall);
+    expect(src).not.toMatch(
+      /checkGatedFolders\(|GATED_REFUSAL_EXIT|statuses\.?\s*\?\?|total_count/,
+    );
+  });
+
+  describe("end to end: a refused run exits 4 and never reaches prisma", () => {
+    let dir: string;
+    beforeAll(() => {
+      dir = mkdtempSync(path.join(os.tmpdir(), "gated-e2e-"));
+      // Any `npx` call (migrate status / deploy) announces itself; neither spelling touches a database.
+      writeFileSync(path.join(dir, "npx"), "#!/bin/sh\necho STUB_NPX_RAN\nexit 0\n", {
+        mode: 0o755,
+      });
+      writeFileSync(path.join(dir, "npx.cmd"), "@echo STUB_NPX_RAN\r\n@exit /b 0\r\n");
+    });
+    afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+    it("--release-gated=<unknown> from this tree: exit 4, no migrate status, no deploy", () => {
+      const env: NodeJS.ProcessEnv = { ...process.env };
+      delete env.DATABASE_URL;
+      for (const k of Object.keys(env))
+        if (k.startsWith("RAILWAY_") || k.startsWith("POSTGRES_")) delete env[k];
+      Object.assign(env, {
+        POSTGRES_USER: "u",
+        POSTGRES_PASSWORD: "p",
+        POSTGRES_DB: "d",
+        RAILWAY_TCP_PROXY_DOMAIN: "127.0.0.1",
+        RAILWAY_TCP_PROXY_PORT: "1",
+      });
+      const pathKey = Object.keys(env).find((k) => /^path$/i.test(k)) ?? "PATH";
+      env[pathKey] = `${dir}${path.delimiter}${env[pathKey] ?? ""}`;
+      const res = spawnSync(process.execPath, [PROD_MIGRATE, "--release-gated=2026_typo"], {
+        cwd: API_DIR,
+        encoding: "utf8",
+        env,
+        timeout: 60_000,
+      });
+      expect(res.stderr).not.toContain("Cannot find module");
+      expect(res.stderr).toContain("REFUSED (DEPLOY_GATED_FOLDERS)");
+      expect(res.stderr).toContain("--release-gated=2026_typo: not a gated folder");
+      expect(res.stdout).not.toContain("STUB_NPX_RAN");
+      expect(res.stdout).not.toContain("=== prisma migrate status ===");
+      expect(res.stdout).not.toContain("=== prisma migrate deploy ===");
+      expect(res.status).toBe(4);
+    });
   });
 
   it("every manifest prerequisite sorts before its gated folder", () => {

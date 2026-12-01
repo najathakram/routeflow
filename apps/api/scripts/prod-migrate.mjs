@@ -13,7 +13,8 @@
 // differs from the prisma/schema folder. It never prints the password.
 // Before `migrate deploy` it enforces DEPLOY_GATED_FOLDERS (lib/deploy-gated-folders.mjs): a pending gated
 // data folder is refused (exit 4, nothing applied) unless its prerequisite is recorded applied and the run
-// names it with `--release-gated=<folder>` from origin/master with every commit status a success. This is a permanent
+// names it with `--release-gated=<folder>` from origin/master with every commit status a success (the api deploy's among them).
+// A `--release-gated` for a folder that is not gated, or not in this tree, is always refused. This is a permanent
 // release step (step 1 of the canonical deploy flow in CLAUDE.md) — not a one-off
 // script that is safe to delete after use.
 import { execSync, spawnSync } from "node:child_process";
@@ -22,12 +23,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { RAILWAY_PROXY_VARS, redactUrl, resolveDatabaseUrl } from "./lib/railway-db-url.mjs";
-import {
-  DEPLOY_GATED_FOLDERS,
-  GATED_REFUSAL_EXIT,
-  checkGatedFolders,
-  parseReleaseGated,
-} from "./lib/deploy-gated-folders.mjs";
+import { commitStatusVerdict, enforceDeployGate } from "./lib/deploy-gated-folders.mjs";
 
 // Run prisma from apps/api (this script lives in apps/api/scripts) so the schema +
 // prisma.config.ts resolve no matter what CWD the caller invoked us from.
@@ -65,39 +61,25 @@ console.log(`Target host: ${redactUrl(url)}`);
 const run = (cmd) => execSync(cmd, { stdio: "inherit", env, cwd: apiDir });
 
 // DEPLOY_GATED_FOLDERS (lib/deploy-gated-folders.mjs): refuse, before anything is applied, a run that would
-// carry a gated data folder along with everything else `migrate deploy` finds pending.
-const localFolders = readdirSync(resolve(apiDir, "prisma", "migrations"), { withFileTypes: true })
-  .filter((d) => d.isDirectory())
-  .map((d) => d.name);
-if (localFolders.some((f) => DEPLOY_GATED_FOLDERS[f])) {
-  console.log("\n=== deploy-gated folders ===");
-  const applied = await readAppliedMigrations(url);
-  const git = (args) =>
-    spawnSync("git", args, { cwd: apiDir, encoding: "utf8", shell: false }).stdout?.trim() ?? "";
-  const verdict = checkGatedFolders({
-    localFolders,
-    applied,
-    release: parseReleaseGated(process.argv.slice(2)),
-    onOriginMaster: () => {
-      git(["fetch", "-q", "origin", "master"]);
-      const head = git(["rev-parse", "HEAD"]);
-      return head !== "" && head === git(["rev-parse", "origin/master"]);
-    },
-    deploysSucceeded: () => commitStatusesSucceeded(git(["rev-parse", "HEAD"])),
-  });
-  if (!verdict.ok) {
-    console.error("\nREFUSED (DEPLOY_GATED_FOLDERS); nothing was applied:");
-    for (const line of verdict.errors) console.error(`  - ${line}`);
-    process.exit(GATED_REFUSAL_EXIT);
-  }
-  console.log(
-    verdict.gatedPending.length
-      ? `released: ${verdict.gatedPending.join(", ")}`
-      : "no gated folder pending",
-  );
-}
+// carry a gated data folder along with everything else `migrate deploy` finds pending. The whole step lives in the
+// lib; on a refusal it exits 4 and throws, so nothing below runs.
+const git = (args) =>
+  spawnSync("git", args, { cwd: apiDir, encoding: "utf8", shell: false }).stdout?.trim() ?? "";
+await enforceDeployGate({
+  localFolders: readdirSync(resolve(apiDir, "prisma", "migrations"), { withFileTypes: true })
+    .filter((d) => d.isDirectory())
+    .map((d) => d.name),
+  argv: process.argv.slice(2),
+  readApplied: () => readAppliedMigrations(url),
+  onOriginMaster: () => {
+    git(["fetch", "-q", "origin", "master"]);
+    const head = git(["rev-parse", "HEAD"]);
+    return head !== "" && head === git(["rev-parse", "origin/master"]);
+  },
+  deploysSucceeded: () => commitStatusesSucceeded(git(["rev-parse", "HEAD"])),
+});
 
-/** Folder names recorded applied (finished, not rolled back). A fresh database has none. */
+/** Folder names recorded applied (finished, not rolled back). Throws on any read error; the gate decides. */
 async function readAppliedMigrations(connectionString) {
   const { Client } = createRequire(import.meta.url)("pg");
   const client = new Client({ connectionString });
@@ -107,18 +89,12 @@ async function readAppliedMigrations(connectionString) {
       `SELECT migration_name FROM "_prisma_migrations" WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL`,
     );
     return new Set(rows.map((r) => r.migration_name));
-  } catch (err) {
-    if (err?.code === "42P01") return new Set(); // no _prisma_migrations table yet
-    console.error(
-      `\nREFUSED (DEPLOY_GATED_FOLDERS): could not read _prisma_migrations (${err?.code ?? "error"}); nothing was applied`,
-    );
-    process.exit(GATED_REFUSAL_EXIT);
   } finally {
     await client.end().catch(() => undefined);
   }
 }
 
-/** Combined commit status on GitHub (every Railway service posts one; L-360): success only, none pending. */
+/** The commit statuses on GitHub (every Railway service posts one; L-360), judged by commitStatusVerdict. */
 function commitStatusesSucceeded(sha) {
   if (!sha) return { ok: false, detail: "no HEAD sha" };
   const res = spawnSync("gh", ["api", `repos/{owner}/{repo}/commits/${sha}/status`], {
@@ -127,17 +103,13 @@ function commitStatusesSucceeded(sha) {
     shell: false,
   });
   if (res.status !== 0) return { ok: false, detail: `gh could not read the statuses of ${sha}` };
+  let body;
   try {
-    const body = JSON.parse(res.stdout);
-    const states = (body.statuses ?? []).map((s) => `${s.context}=${s.state}`).join(", ");
-    if (body.state === "success" && body.total_count > 0) return { ok: true, detail: states };
-    return {
-      ok: false,
-      detail: `combined state ${body.state} on ${sha} (${states || "no statuses"})`,
-    };
+    body = JSON.parse(res.stdout);
   } catch {
     return { ok: false, detail: `unreadable status response for ${sha}` };
   }
+  return commitStatusVerdict(body, sha);
 }
 
 console.log("\n=== prisma migrate status ===");

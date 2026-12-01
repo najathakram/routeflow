@@ -10,11 +10,14 @@
 //   1. its prerequisite folder is already recorded as applied in "_prisma_migrations" (finished, not rolled back);
 //   2. the run names it: `--release-gated=<folder>` (repeatable, or comma-separated);
 //   3. this tree's HEAD is origin/master (the folder ships from the merged sha, never from a branch);
-//   4. every status on that commit is a success (the deploys that carry the code are serving; L-360).
+//   4. every status on that commit is a success, and the api deploy's own status is one of them (the deploys
+//      that carry the code are serving; L-360; `commitStatusVerdict`).
 // A `--release-gated` that names a folder that is not gated, or not pending, is refused as well (a typo
-// must never read as a release).
+// must never read as a release), even from a tree that holds no gated folder at all.
 //
-// The checks are pure (`checkGatedFolders`); prod-migrate.mjs gathers the inputs and exits non-zero on a refusal.
+// The checks are pure (`checkGatedFolders`, `commitStatusVerdict`). `enforceDeployGate` is the whole step
+// prod-migrate.mjs runs before any prisma command: it gathers the inputs through injected functions and, on a
+// refusal, exits GATED_REFUSAL_EXIT and then throws, so a refused run can never go on to `migrate deploy`.
 
 /** @type {Record<string, { requires: string, why: string }>} */
 export const DEPLOY_GATED_FOLDERS = {
@@ -97,4 +100,111 @@ export function checkGatedFolders({
   }
 
   return { ok: errors.length === 0, errors, gatedPending };
+}
+
+/** The commit-status contexts that must be present AND success before a gated folder is released (the api serves the reads). */
+export const REQUIRED_STATUS_CONTEXTS = ["routeflow - @routeflow/api"];
+
+/**
+ * The verdict on a GitHub combined-status body (`GET /repos/{owner}/{repo}/commits/{sha}/status`): the combined state is
+ * success, at least one status is in, and every REQUIRED_STATUS_CONTEXTS context is present with state success. A
+ * combined success cannot see a context that never posted, so the api one is named.
+ * @param {{ state?: string, total_count?: number, statuses?: Array<{ context: string, state: string }> }} body
+ * @param {string} sha
+ * @returns {{ ok: boolean, detail: string }}
+ */
+export function commitStatusVerdict(body, sha) {
+  const list = Array.isArray(body?.statuses) ? body.statuses : [];
+  const states = list.map((s) => `${s.context}=${s.state}`).join(", ");
+  if (body?.state !== "success" || !(body?.total_count > 0))
+    return {
+      ok: false,
+      detail: `combined state ${body?.state} on ${sha} (${states || "no statuses"})`,
+    };
+  const missing = REQUIRED_STATUS_CONTEXTS.filter(
+    (ctx) => !list.some((s) => s.context === ctx && s.state === "success"),
+  );
+  if (missing.length)
+    return {
+      ok: false,
+      detail: `no success status for ${missing.join(", ")} on ${sha} (${states})`,
+    };
+  return { ok: true, detail: states };
+}
+
+/** Thrown after a refusal's exit, so a refused run can never return into `migrate deploy`. */
+export class GatedRefusal extends Error {}
+
+/**
+ * The whole gate step of prod-migrate.mjs. Skipped (nothing read) when this tree holds no gated folder and the run
+ * names none. Otherwise: names that can never be released from this tree are refused before the database is read; then
+ * the applied folders are read (a missing "_prisma_migrations" table is a fresh database; any other read error refuses);
+ * then `checkGatedFolders` decides. On a refusal: print the reasons, `exit(GATED_REFUSAL_EXIT)`, then throw.
+ * @param {object} input
+ * @param {Record<string, { requires: string }>} [input.manifest]
+ * @param {string[]} input.localFolders
+ * @param {string[]} input.argv
+ * @param {() => Promise<Set<string>>} input.readApplied
+ * @param {() => boolean} input.onOriginMaster
+ * @param {() => { ok: boolean, detail: string }} input.deploysSucceeded
+ * @param {{ log: Function, error: Function }} [input.log]
+ * @param {(code: number) => void} [input.exit]
+ */
+export async function enforceDeployGate({
+  manifest = DEPLOY_GATED_FOLDERS,
+  localFolders,
+  argv,
+  readApplied,
+  onOriginMaster,
+  deploysSucceeded,
+  log = console,
+  exit = process.exit,
+}) {
+  const release = parseReleaseGated(argv);
+  const local = new Set(localFolders);
+  if (!Object.keys(manifest).some((f) => local.has(f)) && release.size === 0)
+    return { ok: true, errors: [], gatedPending: [] };
+
+  const refuse = (errors) => {
+    log.error("\nREFUSED (DEPLOY_GATED_FOLDERS); nothing was applied:");
+    for (const line of errors) log.error(`  - ${line}`);
+    exit(GATED_REFUSAL_EXIT);
+    throw new GatedRefusal(errors.join("; "));
+  };
+
+  log.log("\n=== deploy-gated folders ===");
+  const early = [];
+  for (const name of release) {
+    if (!manifest[name])
+      early.push(`--release-gated=${name}: not a gated folder (DEPLOY_GATED_FOLDERS)`);
+    else if (!local.has(name))
+      early.push(`--release-gated=${name}: not pending in this tree (absent, or already applied)`);
+  }
+  if (early.length) refuse(early);
+
+  let applied;
+  try {
+    applied = await readApplied();
+  } catch (err) {
+    if (err?.code === "42P01")
+      applied = new Set(); // no _prisma_migrations table yet
+    else
+      refuse([`could not read _prisma_migrations (${err?.code ?? "error"}); nothing was applied`]);
+  }
+
+  const verdict = checkGatedFolders({
+    manifest,
+    localFolders,
+    applied,
+    release,
+    onOriginMaster,
+    deploysSucceeded,
+  });
+  if (!verdict.ok) refuse(verdict.errors);
+  log.log(
+    verdict.gatedPending.length
+      ? `released: ${verdict.gatedPending.join(", ")}`
+      : "no gated folder pending",
+  );
+  return verdict;
 }
