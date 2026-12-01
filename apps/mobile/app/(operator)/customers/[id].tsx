@@ -48,7 +48,8 @@ import {
 import { usePaymentStatusCheck } from "../../../lib/use-payment-status-check";
 import { PaymentStatusNotice } from "../../../components/PaymentStatusNotice";
 import { useRecordReturn } from "../../../hooks/useRecordReturn";
-import { dueSoonCaption, termsText } from "../../../lib/customer-money";
+import { dueSoonAmount, dueSoonCaption, termsText } from "../../../lib/customer-money";
+import { useInvoiceSettings } from "../../../lib/api/admin";
 
 function fmt(n: number | string | null | undefined): string {
   const v = n == null ? 0 : typeof n === "string" ? Number(n) : n;
@@ -79,6 +80,11 @@ export default function CustomerDetailScreen() {
     hasSalesAgents,
   );
   const { data: statement } = useCustomerStatement(isCreateAlias ? "" : (id ?? ""));
+  // R-454: the business default terms, for a customer with none of its own (undefined while pending or failed).
+  const { data: invoiceSettings, isSuccess: invoiceSettingsReady } = useInvoiceSettings();
+  const businessDefaultTerms = invoiceSettingsReady
+    ? (invoiceSettings?.defaultTerms ?? null)
+    : undefined;
   const deleteMut = useDeleteCustomer();
   const { data: tierLabels } = useTierLabels();
   const [advanceOpen, setAdvanceOpen] = useState(false);
@@ -256,7 +262,7 @@ export default function CustomerDetailScreen() {
                 <Text
                   style={[styles.statValue, (statement?.dueSoon?.balance ?? 0) > 0 && styles.amber]}
                 >
-                  {fmt(statement?.dueSoon?.balance)}
+                  {dueSoonAmount(statement?.dueSoon, fmt)}
                 </Text>
                 <Text style={styles.statLabel}>Due soon</Text>
                 {dueSoonCaption(statement?.dueSoon) ? (
@@ -291,7 +297,12 @@ export default function CustomerDetailScreen() {
                 value={<Text style={styles.rowValue}>{fmt(creditLimit)}</Text>}
               />
             ) : null}
-            <Row label="Terms" value={<Text style={styles.rowValue}>{termsText(customer)}</Text>} />
+            <Row
+              label="Terms"
+              value={
+                <Text style={styles.rowValue}>{termsText(customer, businessDefaultTerms)}</Text>
+              }
+            />
             <Row
               label="Pricing tier"
               value={

@@ -12,8 +12,16 @@
 # so with at least one deploy a day the total goes down, not up. Read the budget block at the top
 # of ci.yml before adding a second schedule.
 #
+# C5: the same job then runs the QUARANTINED app tests (@quarantine titles, apps/web/e2e/quarantine.json),
+# which the after-deploy gate skips, so a quarantined test still runs every night. That part is signed
+# in (operator sign-in, tenant secrets) but never seeds: SKIP_E2E_SEED=true, the after-deploy run keeps
+# the e2e tenant seeded. It is non-blocking (continue-on-error): its pass/fail list goes to the run
+# summary and never decides the nightly's result or the board alert. With an empty register it costs
+# nothing: the full install and the run are skipped.
+#
 # Pins: scripts/ci/e2e-suites.test.mjs (schedule, E2E_SUITE=marketing here, E2E_SUITE=app on the
-# after-deploy runs) and apps/web/lib/e2e-suites.test.ts (which spec files each suite runs).
+# after-deploy runs), apps/web/lib/e2e-suites.test.ts (which spec files each suite runs) and
+# scripts/ci/e2e-quarantine-wiring.test.mjs (the quarantined run).
 # ─────────────────────────────────────────────────────────────────────────────
 
 name: E2E marketing nightly
@@ -38,7 +46,13 @@ jobs:
   marketing:
     name: Marketing E2E (nightly)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # 27 for the marketing run, then (only with a non-empty quarantine register) about 3 for the full
+    # install and at most 12 for the quarantined tests.
+    timeout-minutes: 45
+    # issues: write is for the last step only (the board alert), with this job's own token.
+    permissions:
+      contents: read
+      issues: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -73,3 +87,63 @@ jobs:
           name: playwright-report-marketing-nightly-${{ github.run_number }}
           path: apps/web/playwright-report/
           retention-days: 7
+
+      # ── C5: the quarantined app tests (see the header). Non-blocking: each step is continue-on-error,
+      # so none of them turns the nightly red or fires the board alert below. They run after a red
+      # marketing run too, never after a cancel. An empty register skips the install and the run.
+      - name: Count the quarantine register
+        id: quarantine
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: node -e 'const r = require("./apps/web/e2e/quarantine.json"); console.log("entries=" + r.entries.length)' >> "$GITHUB_OUTPUT"
+
+      - name: Install the app suite (full install; postinstall builds the shared packages)
+        if: ${{ !cancelled() && steps.quarantine.outputs.entries != '0' }}
+        continue-on-error: true
+        run: npm ci --engine-strict=false
+
+      # Signed in, never seeding (SKIP_E2E_SEED). E2E_INCLUDE_QUARANTINE=1 lifts the config's @quarantine
+      # skip and --grep keeps only those titles; the setup project still runs as their dependency.
+      - name: Run the quarantined app tests (non-blocking)
+        id: quarantined
+        if: ${{ !cancelled() && steps.quarantine.outputs.entries != '0' }}
+        continue-on-error: true
+        working-directory: apps/web
+        timeout-minutes: 12
+        run: rm -f ../../.campaign/runs/web-e2e.json && npx playwright test --grep @quarantine --pass-with-no-tests --global-timeout=600000
+        env:
+          E2E_SUITE: app
+          E2E_INCLUDE_QUARANTINE: "1"
+          SKIP_E2E_SEED: "true"
+          PLAYWRIGHT_BASE_URL: ${{ inputs.web_url || secrets.PLAYWRIGHT_BASE_URL || 'https://routeflowweb-production.up.railway.app' }}
+          PLAYWRIGHT_TENANT_SLUG: ${{ secrets.PLAYWRIGHT_TENANT_SLUG || 'e2e-routeflow' }}
+          E2E_DRIVER_PASSWORD: ${{ secrets.E2E_DRIVER_PASSWORD }}
+          PLAYWRIGHT_SA_USERNAME: ${{ secrets.PLAYWRIGHT_SA_USERNAME }}
+          PLAYWRIGHT_SA_PASSWORD: ${{ secrets.PLAYWRIGHT_SA_PASSWORD }}
+          CI: "true"
+
+      - name: Quarantined tests to the run summary
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: node scripts/ci/e2e-quarantine-summary.mjs apps/web/e2e/quarantine.json .campaign/runs/web-e2e.json >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the quarantined run's report
+        if: ${{ !cancelled() && steps.quarantined.outcome == 'failure' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report-quarantine-nightly-${{ github.run_number }}
+          path: apps/web/playwright-report/
+          retention-days: 7
+
+      # A red or timed-out SCHEDULED run posts one line on the newest open "Verdict board N" issue
+      # (scripts/ci/board-alert.mjs looks it up: the board rolls over) as github-actions[bot], with
+      # this job's own token: no new secret. A manual dispatch posts nothing; whoever started it is
+      # watching. Pinned by scripts/ci/board-alert.test.mjs.
+      - name: Post the failure on the board
+        if: (failure() || cancelled()) && github.event_name == 'schedule'
+        run: node scripts/ci/board-alert.mjs "Marketing E2E nightly" "$RUN_URL"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

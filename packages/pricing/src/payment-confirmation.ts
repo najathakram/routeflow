@@ -101,9 +101,11 @@ export interface ConfirmablePaymentRow {
 export function sumConfirmed(
   payments: ReadonlyArray<Pick<ConfirmablePaymentRow, "amount" | "status">> | null | undefined,
 ): number {
-  return (payments ?? [])
-    .filter((p) => p.status === CONFIRMED_STATUS)
-    .reduce((sum, p) => sum + Number(p.amount), 0);
+  return roundMoney(
+    (payments ?? [])
+      .filter((p) => p.status === CONFIRMED_STATUS)
+      .reduce((sum, p) => sum + Number(p.amount), 0),
+  );
 }
 
 export interface SplitConfirmedResult {
@@ -123,7 +125,8 @@ export interface SplitConfirmedResult {
  * ONE call over ONE filtered array instead of re-filtering independently
  * (B421 — a CREDIT_NOTE application rendering/counting as "Paid" cash was
  * exactly that kind of re-filtering drift). `cash + creditApplied +
- * advanceApplied === sumConfirmed(payments)` always.
+ * advanceApplied` equals `sumConfirmed(payments)` to the cent, always; each
+ * figure is rounded money (P5: 0.70 + 0.10 is 0.8, never 0.7999999999999999).
  */
 export function splitConfirmed(
   payments: ReadonlyArray<ConfirmablePaymentRow> | null | undefined,
@@ -138,7 +141,12 @@ export function splitConfirmed(
     else if (p.method === ADVANCE_METHOD) advanceApplied += amount;
     else cash += amount;
   }
-  return { cash, creditApplied, advanceApplied };
+  // P5: each bucket is a money figure (a write or a DTO field), so it is rounded like sumHeld; 0.70 + 0.10 is 0.8.
+  return {
+    cash: roundMoney(cash),
+    creditApplied: roundMoney(creditApplied),
+    advanceApplied: roundMoney(advanceApplied),
+  };
 }
 
 /** The subset of an already-serialized invoice/DTO carrying pre-split figures

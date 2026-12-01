@@ -283,6 +283,41 @@ describe("PurchaseOrderDetail", () => {
     expect(within(rows[2]).getByText("Received")).toBeInTheDocument();
   });
 
+  it("receipts say who received each entry, and a dash when no user was recorded (W-1477 S2a)", () => {
+    show(
+      po({
+        status: "PARTIAL",
+        receipts: [
+          {
+            id: "m2",
+            kind: "RECEIPT",
+            productId: "p1",
+            productName: "Widget",
+            quantity: 20,
+            unitCost: 6,
+            at: "2026-10-03T10:00:00.000Z",
+            receivedBy: { id: "u1", username: "acme-receiver" },
+          },
+          {
+            id: "m1",
+            kind: "RECEIPT",
+            productId: "p1",
+            productName: "Widget",
+            quantity: 5,
+            unitCost: 6,
+            at: "2026-10-02T10:00:00.000Z",
+            receivedBy: null,
+          },
+        ],
+      }),
+    );
+    const section = screen.getByRole("region", { name: "Receipts" });
+    expect(within(section).getByRole("columnheader", { name: "By" })).toBeInTheDocument();
+    const rows = within(section).getAllByRole("row").slice(1);
+    expect(within(rows[0]).getByText("acme-receiver")).toBeInTheDocument();
+    expect(within(rows[1]).getByText("—")).toBeInTheDocument();
+  });
+
   it("links the bill (Open bill) when the plan has bills, and not otherwise", () => {
     const bill = { id: "b1", billNumber: "BILL-2026-0003", status: "DRAFT" };
     const first = show(po({ vendorBill: bill }));

@@ -242,9 +242,14 @@ export function relativeSpecifiers(text) {
   return [...out];
 }
 
-/** The script file a step's command runs (`node [--test] <file>`), repo-relative; null when there is none. */
+/**
+ * The script file a step's command runs (`node [--import <preload>] [--test] <file>`), repo-relative; null when
+ * there is none. The preload is the read tracer (scripts/lib/read-trace.mjs), which the scripts/lib/ floor covers.
+ */
 export function stepScript(cmd) {
-  const m = /^node\s+(?:--test\s+)?([^\s"']+\.(?:mjs|cjs|js))(?:\s|$)/.exec(cmd.trim());
+  const m = /^node\s+(?:--import\s+\S+\s+)?(?:--test\s+)?([^\s"']+\.(?:mjs|cjs|js))(?:\s|$)/.exec(
+    cmd.trim(),
+  );
   return m ? m[1] : null;
 }
 
@@ -294,19 +299,116 @@ export function importClosure(file, fs, maxDepth = 8) {
     }
     frontier = next;
   }
+  if (frontier.some((f) => !seen.has(f)))
+    throw new Error(
+      `importClosure(${root}): import depth passes ${maxDepth}; the closure would be incomplete`,
+    );
   return [...seen];
 }
 
 /**
- * Widen every path-gated self-test: `scripts/lib/` as a floor plus every file its script reaches by import.
- * A gated step whose script cannot be named or read loses its gate (always runs). Returns new step objects.
+ * Widen every path-gated self-test: `scripts/lib/` as a floor plus every file its script reaches by import and,
+ * when `fs.isFile` is given, every file that closure READS (`readClosure`, C2: a scope must cover its inputs, not
+ * only its source). A gated step whose script cannot be named or read loses its gate (always runs).
  */
 export function widenPaths(steps, fs) {
   return steps.map((s) => {
     if (!s.tags.has("selftest") || s.paths.length === 0) return s;
     const script = stepScript(s.cmd);
-    const closure = script ? importClosure(script, fs) : null;
+    // A closure that cannot be computed in full (unreadable script, a cap hit) is not a safe scope: run always.
+    let closure = null;
+    let reads = [];
+    try {
+      closure = script ? importClosure(script, fs) : null;
+      if (closure && fs.isFile) reads = readClosure(script, fs);
+    } catch {
+      closure = null;
+    }
     if (!closure) return { ...s, paths: [] };
-    return { ...s, paths: [...new Set([...s.paths, "scripts/lib/", ...closure])] };
+    return { ...s, paths: [...new Set([...s.paths, "scripts/lib/", ...closure, ...reads])] };
   });
+}
+
+// ── Read coverage (C2) ────────────────────────────────────────────────────────────────────────────────────
+// A path scope is safe only when it names every file the step READS, not only its own source (#4635: a guard read
+// scripts/verify-chain.txt outside its paths and master went red). Static and over-inclusive on purpose: the
+// caller keeps only names that are real files.
+const ROOT_JOIN = /join\(\s*ROOT\s*((?:,\s*["'][^"'\n]+["']\s*)+)\)/g;
+const QUOTED = /["'`]([A-Za-z0-9_.@-][A-Za-z0-9_.@/-]*)["'`]/g;
+const DATA_EXT = /\.(?:mjs|cjs|js|ts|tsx|json|jsonl|txt|ya?ml|toml|md|sh)$/;
+// A walk, readdir or glob over `join(ROOT, ...)` depends on every file below that directory (MED-1).
+const DIR_READ =
+  /\b(?:readdirSync|readdir|opendirSync|opendir|globSync|glob|walk\w*|list\w*Files?)\(\s*join\(\s*ROOT\s*((?:,\s*["'][^"'\n]+["']\s*)+)\)/g;
+
+/**
+ * Pure. Repo-relative names a module's text points at as data: `join(ROOT, "a", "b")` and quoted repo paths, plus
+ * "a/b/" (a directory) for a readdir/glob/walk over `join(ROOT, "a", "b")`.
+ */
+export function readTargets(text) {
+  const out = new Set();
+  for (const m of String(text).matchAll(ROOT_JOIN))
+    out.add([...m[1].matchAll(/["']([^"']+)["']/g)].map((p) => p[1]).join("/"));
+  for (const m of String(text).matchAll(DIR_READ))
+    out.add(`${[...m[1].matchAll(/["']([^"']+)["']/g)].map((p) => p[1]).join("/")}/`);
+  for (const m of String(text).matchAll(QUOTED)) {
+    const s = m[1].replace(/^\.\//, "");
+    // A quoted "dir/" is a prefix, not a read: only a readdir/glob/walk call (DIR_READ) widens to a directory.
+    if (s.endsWith("/")) continue;
+    if (s.includes("/") || DATA_EXT.test(s)) out.add(s);
+  }
+  return [...out];
+}
+
+/**
+ * Every repo file a step script reaches: its import closure, every real file those modules name as data, and the
+ * same again for each script it names (a spawned tool), to a fixed point. `fs.isFile(rel)` decides "real file".
+ */
+export function readClosure(file, fs, maxScripts = 200) {
+  const files = new Set();
+  const queue = [file];
+  const done = new Set();
+  while (queue.length) {
+    if (done.size >= maxScripts)
+      throw new Error(
+        `readClosure(${file}): more than ${maxScripts} scripts; the closure would be incomplete`,
+      );
+    const script = queue.shift();
+    if (done.has(script)) continue;
+    done.add(script);
+    for (const f of importClosure(script, fs) ?? []) {
+      files.add(f);
+      let text = "";
+      try {
+        text = fs.read(f);
+      } catch {
+        continue;
+      }
+      for (const name of readTargets(text)) {
+        if (name.endsWith("/")) {
+          const d = [name.slice(0, -1), joinRel(dirOf(f), name.slice(0, -1))].find(
+            (c) => c && fs.isDir?.(c),
+          );
+          if (d) files.add(`${d}/`);
+          continue;
+        }
+        // A name is repo-relative (`join(ROOT, ...)`) or relative to the module naming it (`resolve(here, "x.mjs")`).
+        const t = [name, joinRel(dirOf(f), name)].find((c) => c !== null && fs.isFile(c));
+        if (!t || files.has(t)) continue;
+        files.add(t);
+        if (/\.(?:mjs|cjs|js)$/.test(t) && !done.has(t)) queue.push(t);
+      }
+    }
+  }
+  return [...files].sort();
+}
+
+/** True when a path list covers `file` (a `dir/` entry covers everything under it, a `dir/` read needs one at/above). */
+export const pathsCover = (paths, file) =>
+  paths.some((p) => (p.endsWith("/") ? file.startsWith(p) : file === p));
+
+/** Files a path-scoped step reads that its (widened) paths do not cover: [] means the scope is safe. */
+export function uncoveredReads(step, fs) {
+  const script = stepScript(step.cmd);
+  if (!script || step.paths.length === 0) return [];
+  return readClosure(script, fs).filter((f) => !pathsCover(step.paths, f));
 }

@@ -40,7 +40,19 @@ export function balanceDueSql(alias: string): Prisma.Sql {
   if (!IDENTIFIER.test(alias))
     throw new Error(`balanceDueSql: "${alias}" is not a plain SQL alias`);
   const a = Prisma.raw(`"${alias}"`);
-  return Prisma.sql`${a}."total" - COALESCE((SELECT SUM(p."amount") FROM "InvoicePayment" p WHERE p."invoiceId" = ${a}."id" AND p."status" = ${CONFIRMED_STATUS}::"PaymentStatus"), 0) > 0.005`;
+  return Prisma.sql`${a}."total" - ${confirmedPaidSql(alias)} > 0.005`;
+}
+
+/**
+ * SA-1551: the SQL "Σ confirmed payments" of the `"Invoice"` row named `alias` (0 when it has none), the one expression
+ * the "owes" filter above and the receivables reader's paid column share. Same rule as `sumConfirmed`: every method
+ * counts, only `CONFIRMED_STATUS` rows. A per-invoice scalar: no statement sums across invoices.
+ */
+export function confirmedPaidSql(alias: string): Prisma.Sql {
+  if (!IDENTIFIER.test(alias))
+    throw new Error(`confirmedPaidSql: "${alias}" is not a plain SQL alias`);
+  const a = Prisma.raw(`"${alias}"`);
+  return Prisma.sql`COALESCE((SELECT SUM(p."amount") FROM "InvoicePayment" p WHERE p."invoiceId" = ${a}."id" AND p."status" = ${CONFIRMED_STATUS}::"PaymentStatus"), 0)`;
 }
 
 export interface OverdueScope {

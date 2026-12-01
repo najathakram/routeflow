@@ -11,6 +11,8 @@ export interface PurchaseOrderReceipt {
   unitCost: number | null;
   /** ISO timestamp. */
   at: string;
+  /** W-1477 S2a: the user who posted the entry; null when none was recorded, absent from an older server. */
+  receivedBy?: { id: string; username: string } | null;
   reversesId?: string;
 }
 

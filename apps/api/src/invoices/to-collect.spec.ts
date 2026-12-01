@@ -158,9 +158,30 @@ describe("A-G7: expectedPaymentMethod is written only in to-collect.ts (OP-7)", 
   const WRITE =
     /expectedPaymentMethod\s*:\s*(?!true\b|false\b|null\b|\{)\S|[{,]\s*expectedPaymentMethod\s*[,}]/g;
 
+  // Read-only mappers: the column is SELECTed and copied into a read DTO (an interface member and `field: row.field`),
+  // which this text scan cannot tell from a write. Each entry is pinned below to make no database write at all, and to
+  // the exact number of matches it has today, so one more site in that file fails here.
+  const READ_ONLY_MAPPERS = new Map([
+    // SA-1551 R1: the receivables row carries the decoration (T15). 3 = the `ReceivableRow` and `SqlRow` members and
+    // the one mapper line.
+    ["receivables/receivables-reader.ts", 3],
+  ]);
+  const DB_WRITE =
+    /\.\s*(?:create|createMany|update|updateMany|upsert|delete|deleteMany)\s*\(|\$executeRaw|UPDATE\s+"Invoice"/;
+
+  it("each read-only mapper exists, makes no database write, and keeps its pinned match count", () => {
+    for (const [f, count] of READ_ONLY_MAPPERS) {
+      const text = readFileSync(join(SRC, f), "utf8");
+      expect({ f, writes: DB_WRITE.test(text), matches: (text.match(WRITE) ?? []).length }).toEqual(
+        { f, writes: false, matches: count },
+      );
+    }
+  });
+
   it("no other non-spec file assigns it", () => {
     const writers = sourceFiles(SRC)
       .filter((f) => rel(f) !== "invoices/to-collect.ts")
+      .filter((f) => !READ_ONLY_MAPPERS.has(rel(f)))
       .filter((f) => WRITE.test(readFileSync(f, "utf8")))
       .map(rel);
     WRITE.lastIndex = 0;
