@@ -1,24 +1,28 @@
 #!/usr/bin/env node
-// Self-test for scripts/tree-install.mjs: temp dirs only, no npm (the store build's `npm ci` is a fake runner that
-// writes a node_modules). Proves: hardlinks share data, generated folders are left out, npm's hidden lockfile is a
-// per-tree copy, workspace links point into the TREE (never the store or another tree), a store file cannot be
-// changed through a tree, the disk floor refuses a store build, an existing node_modules is refused, --dry-run
-// writes nothing, and --stores only reports.
+// Self-test for scripts/tree-install.mjs (part A): temp dirs only, no npm. The heavy-slot `npm ci` is a fake runner
+// that writes a node_modules. Proves: hardlinks share data; generated folders are left out; npm's hidden lockfile is
+// a per-tree copy; workspace links point into the TREE; the store is sealed read-only and checked before linking
+// (size, mtime, read-only, and the deep content hash), a failed check or the kill switch falls back to a plain
+// npm ci; the disk floor refuses (before queueing and at slot grant); an existing node_modules is refused; and tree B
+// is byte-for-byte unchanged after tree A runs its tools (generate, in-place write attempt, replace, delete).
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
+  FORMAT,
   MANIFEST,
+  PLAN_FILE,
   Refusal,
   TREE_MARKER,
   buildStore,
   checkStore,
   classify,
   lockSha,
+  lockfileMismatches,
   main,
   rebaseLink,
   storeStep,
-  storesReport,
   workspaceDirs,
 } from "./tree-install.mjs";
 
@@ -32,15 +36,7 @@ const check = (name, got, want) => {
     `${ok ? "  ok  " : "  FAIL"} ${name}${ok ? "" : `\n        got  ${JSON.stringify(got)}\n        want ${JSON.stringify(want)}`}`,
   );
 };
-const refusal = (fn) => {
-  try {
-    fn();
-    return "no throw";
-  } catch (e) {
-    return e instanceof Refusal ? "refused" : `threw ${e.message}`;
-  }
-};
-const refusalAsync = async (fn) => {
+const outcome = async (fn) => {
   try {
     await fn();
     return "no throw";
@@ -53,10 +49,27 @@ const write = (p, s) => {
   fs.writeFileSync(p, s);
 };
 const IS_WIN = process.platform === "win32";
+const ROOT = process.getuid?.() === 0; // root ignores the read-only bit; the guard is for lane users
 const mkLink = (target, at) => {
   fs.mkdirSync(path.dirname(at), { recursive: true });
   if (IS_WIN) fs.symlinkSync(target, at, "junction");
   else fs.symlinkSync(path.relative(path.dirname(at), target), at, "dir");
+};
+/** sha256 of every regular file under dir (paths + content), links not followed. */
+const treeHash = (dir) => {
+  const h = crypto.createHash("sha256");
+  const walk = (d) => {
+    for (const e of fs
+      .readdirSync(d, { withFileTypes: true })
+      .sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      const p = path.join(d, e.name);
+      if (e.isSymbolicLink()) h.update(`L${path.relative(dir, p)}`);
+      else if (e.isDirectory()) walk(p);
+      else h.update(`F${path.relative(dir, p)}\0`).update(fs.readFileSync(p));
+    }
+  };
+  walk(dir);
+  return h.digest("hex");
 };
 
 const LOCK = {
@@ -69,366 +82,296 @@ const LOCK = {
     "node_modules/@acme/api": { resolved: "apps/api", link: true },
     "node_modules/@acme/pricing": { resolved: "packages/pricing", link: true },
     "node_modules/left-pad": { version: "1.0.0" },
-    "node_modules/outside": { resolved: "../elsewhere", link: true },
+    "node_modules/fsevents": { version: "2.3.3", optional: true },
+    "apps/api/node_modules/only-api": { version: "2.0.0" },
   },
 };
 
 // ── pure helpers ──
-check("workspaceDirs: link targets inside the repo only", workspaceDirs(LOCK), [
+check("workspaceDirs: link targets inside the repo", workspaceDirs(LOCK), [
   "apps/api",
   "packages/pricing",
 ]);
 check("lockSha is sha256 hex", lockSha(Buffer.from("x")).length, 64);
-check("classify .cache -> skip", classify(".cache/babel/x.json"), "skip");
-check("classify .prisma -> skip", classify(".prisma/client/index.js"), "skip");
-check("classify hidden lockfile -> copy", classify(".package-lock.json"), "copy");
 check(
-  "classify nested .package-lock.json is a normal file",
-  classify("foo/.package-lock.json"),
-  "link",
+  "classify .cache / .prisma -> skip",
+  [classify(".cache/a"), classify(".prisma/client/i.js")],
+  ["skip", "skip"],
 );
+check("classify hidden lockfile -> copy", classify(".package-lock.json"), "copy");
+check("classify nested .package-lock.json -> link", classify("foo/.package-lock.json"), "link");
 check("classify package file -> link", classify("left-pad/index.js"), "link");
-check("classify our own marker -> skip", classify(TREE_MARKER), "skip");
 const sRoot = path.resolve("/s/store");
 const tRoot = path.resolve("/t/tree");
+const inStore = path.join(sRoot, "node_modules", "@acme", "pricing");
 check(
-  "rebaseLink: absolute store target -> same place in the tree",
-  rebaseLink(
-    path.join(sRoot, "packages", "pricing") + path.sep,
-    path.join(sRoot, "node_modules", "@acme", "pricing"),
-    sRoot,
-    tRoot,
-  ),
+  "rebaseLink: absolute",
+  rebaseLink(path.join(sRoot, "packages", "pricing"), inStore, sRoot, tRoot),
   path.join(tRoot, "packages", "pricing"),
 );
 check(
-  "rebaseLink: relative target -> same place in the tree",
-  rebaseLink(
-    "../../packages/pricing",
-    path.join(sRoot, "node_modules", "@acme", "pricing"),
-    sRoot,
-    tRoot,
-  ),
+  "rebaseLink: relative",
+  rebaseLink("../../packages/pricing", inStore, sRoot, tRoot),
   path.join(tRoot, "packages", "pricing"),
 );
 check(
-  "rebaseLink: \\\\?\\ prefix is stripped",
-  IS_WIN
-    ? rebaseLink(
-        `\\\\?\\${sRoot}\\packages\\x`,
-        path.join(sRoot, "node_modules", "x"),
-        sRoot,
-        tRoot,
-      )
-    : path.join(tRoot, "packages", "x"),
-  path.join(tRoot, "packages", "x"),
-);
-check(
-  "rebaseLink: a Windows junction still naming the temp build folder -> the tree",
-  rebaseLink(
-    path.join(sRoot + ".building-1-2", "apps", "api"),
-    path.join(sRoot, "node_modules", "@acme", "api"),
-    sRoot,
-    tRoot,
-    sRoot + ".building-1-2",
-  ),
+  "rebaseLink: a junction naming the temp build folder",
+  rebaseLink(path.join(`${sRoot}.b`, "apps", "api"), inStore, sRoot, tRoot, `${sRoot}.b`),
   path.join(tRoot, "apps", "api"),
 );
 check(
-  "rebaseLink: a target outside the store is refused",
-  refusal(() =>
-    rebaseLink(
-      path.resolve("/other/tree/packages/x"),
-      path.join(sRoot, "node_modules", "x"),
-      sRoot,
-      tRoot,
-    ),
-  ),
+  "rebaseLink: outside the store is refused",
+  await outcome(() => rebaseLink(path.resolve("/other/tree/packages/x"), inStore, sRoot, tRoot)),
   "refused",
 );
-check(
-  "storesReport: unmatched store is removable, matched is not",
-  storesReport(
-    ["a", "b", "c"],
-    [
-      { sha: "a", installedFrom: "a" },
-      { sha: "a", installedFrom: null },
-      { sha: "x", installedFrom: "c" },
-    ],
-  ).map((r) => `${r.sha}:${r.matching}/${r.installed}/${r.removable}`),
-  ["a:2/1/false", "b:0/0/true", "c:0/1/false"],
-);
 
-// ── fixture: a tree, and a store built by a fake `npm ci` ──
+// ── fixture ──
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "tree-install-"));
-const storeRoot = path.join(tmp, "store");
+const storeBase = path.join(tmp, "store");
 const mkTree = (name) => {
   const t = path.join(tmp, name);
   write(
     path.join(t, "package.json"),
-    JSON.stringify({ name: "acme", scripts: { postinstall: "build-pricing" } }),
+    JSON.stringify({ name: "acme", scripts: { postinstall: "build" } }),
   );
   write(path.join(t, "package-lock.json"), JSON.stringify(LOCK, null, 2));
-  write(path.join(t, ".npmrc"), "engine-strict=true\n");
   write(
     path.join(t, "apps", "api", "package.json"),
-    JSON.stringify({ name: "@acme/api", scripts: { postinstall: "prisma generate" } }),
+    JSON.stringify({ scripts: { postinstall: "prisma generate" } }),
   );
-  write(
-    path.join(t, "packages", "pricing", "package.json"),
-    JSON.stringify({ name: "@acme/pricing" }),
-  );
-  write(path.join(t, "packages", "pricing", "src.ts"), "export const x = 1;\n");
+  write(path.join(t, "packages", "pricing", "package.json"), "{}");
   return t;
 };
-const treeA = mkTree("treeA");
-const sha = lockSha(fs.readFileSync(path.join(treeA, "package-lock.json")));
-const LOCK_WITHOUT_OUTSIDE = (() => {
-  // the real store build must not see the ../elsewhere link (it would be refused); drop it for the fixtures
-  const l = structuredClone(LOCK);
-  delete l.packages["node_modules/outside"];
-  return l;
-})();
-for (const t of [treeA])
-  write(path.join(t, "package-lock.json"), JSON.stringify(LOCK_WITHOUT_OUTSIDE, null, 2));
-const sha2 = lockSha(fs.readFileSync(path.join(treeA, "package-lock.json")));
-
-const fakeNpmCi = (calls) => (cmd, args, opts) => {
-  calls.push({ cmd: path.basename(cmd), args, cwd: opts.cwd });
-  // the heavy slot runs `node tree-install.mjs --store-step <dir>`, which runs npm ci in <dir>
+/** Fake runner: the slot's `--store-step <dir>` "runs npm ci" by writing a node_modules into <dir>. */
+const fakeRun = (calls) => (cmd, args, opts) => {
+  calls.push({ args, cwd: opts.cwd });
   if (args.at(-2) !== "--store-step") return 0;
-  const cwd = args.at(-1);
-  write(path.join(cwd, "node_modules", "left-pad", "index.js"), "module.exports = 1;\n");
-  write(path.join(cwd, "node_modules", "left-pad", "package.json"), "{}\n");
-  write(path.join(cwd, "node_modules", ".package-lock.json"), "{}\n");
-  write(path.join(cwd, "node_modules", ".cache", "x.json"), "{}\n");
-  write(path.join(cwd, "node_modules", ".prisma", "client", "index.js"), "stale\n");
+  const d = args.at(-1);
+  write(path.join(d, "node_modules", "left-pad", "index.js"), "module.exports = 1;\n");
+  write(path.join(d, "node_modules", "left-pad", "package.json"), '{"version":"1.0.0"}');
+  write(path.join(d, "node_modules", ".package-lock.json"), "{}\n");
+  write(path.join(d, "node_modules", ".cache", "x.json"), "{}\n");
+  write(path.join(d, "node_modules", ".prisma", "client", "index.js"), "stale\n");
   write(
-    path.join(cwd, "apps", "api", "node_modules", "only-api", "index.js"),
-    "module.exports = 2;\n",
+    path.join(d, "apps", "api", "node_modules", "only-api", "package.json"),
+    '{"version":"2.0.0"}',
   );
-  mkLink(path.join(cwd, "packages", "pricing"), path.join(cwd, "node_modules", "@acme", "pricing"));
-  mkLink(path.join(cwd, "apps", "api"), path.join(cwd, "node_modules", "@acme", "api"));
+  mkLink(path.join(d, "packages", "pricing"), path.join(d, "node_modules", "@acme", "pricing"));
+  mkLink(path.join(d, "apps", "api"), path.join(d, "node_modules", "@acme", "api"));
   return 0;
 };
+const env = { RF_INSTALL_STORE: storeBase };
+const deps = (calls, extra = {}) => ({
+  env,
+  run: fakeRun(calls),
+  log: () => {},
+  freeGb: () => 50,
+  ensureHooks: () => {},
+  ...extra,
+});
+const treeA = mkTree("treeA");
+const sha = lockSha(fs.readFileSync(path.join(treeA, "package-lock.json")));
+const storeDir = path.join(storeBase, `v${FORMAT}`, sha);
 
-// floor: refuse before writing anything
+// floors
 check(
-  "store build under the 20 GB floor is refused",
-  refusal(() =>
-    buildStore(treeA, storeRoot, sha2, { run: fakeNpmCi([]), freeGb: () => 19.9, log: () => {} }),
+  "store build under 20 GB is refused before queueing",
+  await outcome(() =>
+    buildStore(treeA, path.join(storeBase, "v2"), sha, deps([], { freeGb: () => 19.9 })),
   ),
   "refused",
 );
-check("refused build wrote nothing", fs.existsSync(storeRoot), false);
-
-// the step inside the slot re-checks the floor at grant time
+check("refused build wrote nothing", fs.existsSync(storeBase), false);
 const stepCalls = [];
-const stepRun = (cmd, args, o) => (stepCalls.push(`${cmd} ${args.join(" ")}`), 0);
+const stepRun = (c, args) => (stepCalls.push(`${c} ${args.join(" ")}`), 0);
 check(
-  "store step under the floor at grant: exit 2, npm not run",
+  "slot step under the floor at grant: 2, npm not run",
   [storeStep(tmp, { run: stepRun, freeGb: () => 12, log: () => {} }), stepCalls.length],
   [2, 0],
 );
 check(
-  "store step over the floor runs npm ci --ignore-scripts",
+  "slot step runs npm ci --ignore-scripts",
   [storeStep(tmp, { run: stepRun, freeGb: () => 25, log: () => {} }), stepCalls],
   [0, ["npm ci --ignore-scripts --no-audit --no-fund"]],
 );
 
-// dry run writes nothing
-const dryLog = [];
+// lockfile conformance
+const conf = path.join(tmp, "conf");
+write(path.join(conf, "node_modules", "left-pad", "package.json"), '{"version":"0.9.0"}');
 check(
-  "--dry-run exits 0",
-  await main(["--tree", treeA, "--dry-run"], {
-    env: { RF_INSTALL_STORE: storeRoot },
-    log: (s) => dryLog.push(s),
-    freeGb: () => 50,
-  }),
-  0,
-);
-check(
-  "--dry-run reports the missing store",
-  dryLog.some((l) => /MISSING/.test(l)),
-  true,
-);
-check(
-  "--dry-run wrote no store and no node_modules",
-  [fs.existsSync(storeRoot), fs.existsSync(path.join(treeA, "node_modules"))],
-  [false, false],
+  "lockfileMismatches: wrong version and missing non-optional; optional may be absent",
+  lockfileMismatches(conf, LOCK),
+  ["node_modules/left-pad: not 1.0.0", "apps/api/node_modules/only-api: missing"],
 );
 
-// real install (fake npm)
-const calls = [];
-const deps = {
-  env: { RF_INSTALL_STORE: storeRoot },
-  run: fakeNpmCi(calls),
-  log: () => {},
-  freeGb: () => 50,
-  ensureHooks: () => {},
-};
-check("install exits 0", await main(["--tree", treeA], deps), 0);
-const storeDir = path.join(storeRoot, sha2);
-check("store has a manifest", fs.existsSync(path.join(storeDir, MANIFEST)), true);
+// install tree A (builds the store)
+const callsA = [];
+check("tree A installs", await main(["--tree", treeA], deps(callsA)), 0);
 check(
-  "store build went through the heavy slot with --ignore-scripts",
-  [calls[0].args.slice(1, 4), calls[0].args.at(-2)],
+  "store build went through the slot as --store-step",
+  [callsA[0].args.slice(1, 4), callsA[0].args.at(-2)],
   [["run", "--label", "tree-install-store"], "--store-step"],
 );
+const manifest = JSON.parse(fs.readFileSync(path.join(storeDir, MANIFEST), "utf8"));
+const plan = JSON.parse(fs.readFileSync(path.join(storeDir, PLAN_FILE), "utf8"));
 check(
-  "store drops generated .cache/.prisma",
-  [
-    fs.existsSync(path.join(storeDir, "node_modules", ".cache")),
-    fs.existsSync(path.join(storeDir, "node_modules", ".prisma")),
-  ],
+  "manifest: format, lockfile, content sha",
+  [manifest.format, manifest.lockSha, manifest.contentSha.length],
+  [FORMAT, sha, 64],
+);
+check(
+  "store left out .cache and .prisma",
+  [".cache", ".prisma"].map((g) => fs.existsSync(path.join(storeDir, "node_modules", g))),
   [false, false],
 );
 const sf = path.join(storeDir, "node_modules", "left-pad", "index.js");
 const tf = path.join(treeA, "node_modules", "left-pad", "index.js");
+check("store files are read-only", Boolean(fs.statSync(sf).mode & 0o222), false);
 check(
   "tree file is a hardlink of the store file",
   fs.statSync(tf).ino === fs.statSync(sf).ino && fs.statSync(tf).nlink >= 2,
   true,
 );
 check(
-  "workspace-only dep linked too",
-  fs.existsSync(path.join(treeA, "apps", "api", "node_modules", "only-api", "index.js")),
+  "workspace-only dep linked",
+  fs.existsSync(path.join(treeA, "apps", "api", "node_modules", "only-api", "package.json")),
   true,
 );
 check(
-  "tree node_modules is a real directory, not a link",
+  "tree node_modules is a real directory",
   fs.lstatSync(path.join(treeA, "node_modules")).isSymbolicLink(),
-  false,
-);
-check(
-  "tree package dir is a real directory",
-  fs.lstatSync(path.join(treeA, "node_modules", "left-pad")).isSymbolicLink(),
   false,
 );
 const hidden = path.join(treeA, "node_modules", ".package-lock.json");
 check(
-  "hidden lockfile is a per-tree copy (nlink 1, writable)",
+  "hidden lockfile is a writable per-tree copy",
   [fs.statSync(hidden).nlink, Boolean(fs.statSync(hidden).mode & 0o200)],
   [1, true],
 );
 check(
-  "no .cache / .prisma taken from the store",
-  [
-    fs.existsSync(path.join(treeA, "node_modules", ".cache")),
-    fs.existsSync(path.join(treeA, "node_modules", ".prisma")),
-  ],
+  "no .cache/.prisma taken from the store",
+  [".cache", ".prisma"].map((g) => fs.existsSync(path.join(treeA, "node_modules", g))),
   [false, false],
 );
-const wl = path.join(treeA, "node_modules", "@acme", "pricing");
 check(
-  "workspace link resolves into THIS tree",
-  fs.realpathSync(wl),
+  "workspace link resolves into tree A",
+  fs.realpathSync(path.join(treeA, "node_modules", "@acme", "pricing")),
   fs.realpathSync(path.join(treeA, "packages", "pricing")),
 );
 check(
-  "tree marker names the store",
+  "marker names the store",
   JSON.parse(fs.readFileSync(path.join(treeA, "node_modules", TREE_MARKER), "utf8")).lockSha,
-  sha2,
+  sha,
 );
-let writeErr = "wrote";
-try {
-  fs.writeFileSync(tf, "tampered");
-} catch (e) {
-  writeErr = e.code === "EPERM" || e.code === "EACCES" ? "blocked" : e.code;
-}
-// root ignores the read-only bit (some containers run as root); the guard is for lane users
 check(
-  "writing a linked file in place is blocked (read-only)",
-  process.getuid?.() === 0 ? "blocked" : writeErr,
-  "blocked",
-);
-check("store file unchanged", fs.readFileSync(sf, "utf8"), "module.exports = 1;\n");
-check(
-  "postinstall ran at the root and in the workspace that has one",
-  calls.slice(1).map((c) => `${path.relative(treeA, c.cwd) || "."}:${c.args.join(" ")}`),
+  "postinstall ran at the root and in apps/api",
+  callsA.slice(1).map((c) => `${path.relative(treeA, c.cwd) || "."}:${c.args.join(" ")}`),
   [".:run postinstall --if-present", `${path.join("apps", "api")}:run postinstall`],
 );
 
-// a second tree reuses the store (no npm ci), and deleting its link leaves the store intact
+// tree B reuses the store; then tree A's tools run; tree B must be byte-for-byte unchanged
 const treeB = mkTree("treeB");
-write(path.join(treeB, "package-lock.json"), JSON.stringify(LOCK_WITHOUT_OUTSIDE, null, 2));
-const calls2 = [];
-check("second tree exits 0", await main(["--tree", treeB], { ...deps, run: fakeNpmCi(calls2) }), 0);
+const callsB = [];
 check(
-  "second tree ran no npm ci",
-  calls2.some((c) => c.args.includes("--store-step")),
-  false,
+  "tree B installs without npm ci",
+  [
+    await main(["--tree", treeB], deps(callsB)),
+    callsB.some((c) => c.args.includes("--store-step")),
+  ],
+  [0, false],
 );
 check(
-  "second tree's workspace link resolves into treeB, not treeA",
+  "tree B's workspace link resolves into tree B",
   fs.realpathSync(path.join(treeB, "node_modules", "@acme", "pricing")),
   fs.realpathSync(path.join(treeB, "packages", "pricing")),
 );
-fs.unlinkSync(path.join(treeB, "node_modules", "left-pad", "index.js"));
+const before = treeHash(path.join(treeB, "node_modules"));
+write(path.join(treeA, "node_modules", ".prisma", "client", "index.js"), "generated\n"); // prisma generate
+write(path.join(treeA, "node_modules", ".cache", "jest", "x"), "cache\n"); // tool caches
+fs.appendFileSync(hidden, "\n"); // npm rewrites its hidden lockfile
+let inPlace = "wrote";
+try {
+  fs.writeFileSync(tf, "tampered"); // a stray in-place write
+} catch (e) {
+  inPlace = ["EPERM", "EACCES"].includes(e.code) ? "blocked" : e.code;
+}
+check("an in-place write to a linked file is blocked", ROOT ? "blocked" : inPlace, "blocked");
+const pj = path.join(treeA, "node_modules", "left-pad", "package.json");
+fs.unlinkSync(pj); // replace = unlink + create
+fs.writeFileSync(pj, '{"version":"9.9.9"}');
+fs.unlinkSync(path.join(treeA, "apps", "api", "node_modules", "only-api", "package.json")); // delete
 check(
-  "unlinking in treeB keeps the store and treeA",
-  [fs.existsSync(sf), fs.existsSync(tf)],
-  [true, true],
+  "tree B unchanged after tree A ran its tools",
+  treeHash(path.join(treeB, "node_modules")),
+  before,
 );
-const manifest = JSON.parse(fs.readFileSync(path.join(storeDir, MANIFEST), "utf8"));
-check("checkStore: nothing changed or writable", checkStore(storeDir, manifest), {
-  changed: [],
-  writable: [],
-});
-
-// refusals
 check(
-  "existing node_modules is refused",
-  await refusalAsync(() => main(["--tree", treeA], deps)),
+  "store passes its check after tree A ran its tools",
+  checkStore(storeDir, manifest, plan, sha, { deep: true }),
+  [],
+);
+
+// a broken store falls back to a plain npm ci in the tree
+fs.chmodSync(sf, 0o644);
+check("checkStore: a writable store file is caught", checkStore(storeDir, manifest, plan, sha), [
+  `node_modules/left-pad/index.js: writable`,
+]);
+const treeC = mkTree("treeC");
+const callsC = [];
+check("tree C: failed check falls back, exit 0", await main(["--tree", treeC], deps(callsC)), 0);
+check(
+  "fallback ran npm ci in the tree under the slot, then postinstall",
+  [callsC[0].args[3], callsC[0].args.at(-1), callsC.length],
+  ["tree-install-fallback", treeC, 3],
+);
+check(
+  "fallback made no links",
+  fs.existsSync(path.join(treeC, "node_modules", TREE_MARKER)),
+  false,
+);
+fs.writeFileSync(sf, "module.exports = 2;\n"); // same size, new content
+fs.utimesSync(sf, new Date(manifest.sealedAtMs - 5000), new Date(manifest.sealedAtMs - 5000));
+fs.chmodSync(sf, 0o444);
+check(
+  "stat check alone misses a same-size rewrite with an old mtime",
+  checkStore(storeDir, manifest, plan, sha),
+  [],
+);
+check("the deep check catches it", checkStore(storeDir, manifest, plan, sha, { deep: true }), [
+  "content hash differs from the seal",
+]);
+fs.chmodSync(sf, 0o644);
+fs.writeFileSync(sf, "module.exports = 1;\n");
+fs.utimesSync(sf, new Date(manifest.sealedAtMs - 5000), new Date(manifest.sealedAtMs - 5000));
+fs.chmodSync(sf, 0o444);
+
+// kill switch, floor on the fallback, existing node_modules
+const treeD = mkTree("treeD");
+const callsD = [];
+check(
+  "RF_TREE_INSTALL=off: plain npm ci, no links",
+  [
+    await main(["--tree", treeD], deps(callsD, { env: { ...env, RF_TREE_INSTALL: "off" } })),
+    callsD[0].args[3],
+    fs.existsSync(path.join(treeD, "node_modules", TREE_MARKER)),
+  ],
+  [0, "tree-install-fallback", false],
+);
+const treeE = mkTree("treeE");
+check(
+  "kill switch under the floor is refused",
+  await outcome(() =>
+    main(["--tree", treeE], deps([], { env: { ...env, RF_TREE_INSTALL: "off" }, freeGb: () => 5 })),
+  ),
   "refused",
 );
-const treeC = mkTree("treeC"); // a different lockfile (it keeps the ../elsewhere entry) -> its own store
 check(
-  "a different lockfile installs from its own store",
-  await main(["--tree", treeC], { ...deps, run: fakeNpmCi([]) }),
-  0,
+  "an existing node_modules is refused",
+  await outcome(() => main(["--tree", treeA], deps([]))),
+  "refused",
 );
-check("treeC got its own store", fs.existsSync(path.join(storeRoot, sha, MANIFEST)), true);
+check("unknown argument is refused", await outcome(() => main(["--dry-run"], deps([]))), "refused");
 
-// --verify on an already-installed tree runs the checks only (no install, no refusal)
-const vCalls = [];
-check(
-  "--verify on an installed tree: checks only, exit 0",
-  await main(["--tree", treeA, "--verify"], {
-    ...deps,
-    run: (c, args) => (vCalls.push(args.join(" ")), 0),
-  }),
-  0,
-);
-check(
-  "--verify ran check-types under the heavy slot, then the Jest spec; no npm ci, no postinstall",
-  [vCalls.length, /tree-install-verify -- npm run check-types$/.test(vCalls[0]), vCalls[1]],
-  [2, true, "jest src/common/enum-parity.spec.ts"],
-);
-
-// --stores report
-const report = [];
-check(
-  "--stores exits 0",
-  await main(["--stores", "--tree", treeA], {
-    env: { RF_INSTALL_STORE: storeRoot },
-    log: (s) => report.push(s),
-    treeLockShas: () => [{ dir: treeA, sha: sha2, installedFrom: sha2 }],
-  }),
-  0,
-);
-check(
-  "--stores marks the unused stores removable, the used one in use",
-  report.map((l) => `${l.slice(0, 4)}:${/REMOVABLE/.test(l) ? "R" : "U"}`).sort(),
-  [`${sha.slice(0, 4)}:R`, `${sha2.slice(0, 4)}:U`].sort(),
-);
-check(
-  "--stores deleted nothing",
-  [sha, sha2].every((s) => fs.existsSync(path.join(storeRoot, s))),
-  true,
-);
-
-// cleanup: our own temp dir only (fs.rm unlinks junctions, never follows them)
-fs.rmSync(tmp, { recursive: true, force: true });
+fs.rmSync(tmp, { recursive: true, force: true }); // our own temp dir only (fs.rm unlinks junctions, never follows them)
 console.log(`\ntree-install self-test: ${passed} passed, ${failures} failed`);
 process.exit(failures ? 1 : 0);
