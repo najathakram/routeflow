@@ -1,4 +1,3 @@
-import { roundMoney } from "@routeflow/pricing";
 import { refundCreditAppliedLine } from "@routeflow/types/refund-credit-copy";
 import type { ProcessRefundResult } from "@/lib/api/returns";
 import { formatMoney } from "@/lib/format";
@@ -24,13 +23,7 @@ export function refundSuccessToast(
   if (nothingRefunded) {
     return { title: "Nothing to refund", description: unbilled.map((u) => u.message).join(" ") };
   }
-  const applied = minted
-    ? refundCreditAppliedLine(
-        res.creditApplied,
-        roundMoney(Number(res.refundAmount ?? 0) - Number(res.creditApplied?.applied ?? 0)),
-        formatMoney,
-      )
-    : null;
+  const applied = minted ? refundCreditAppliedLine(res.creditApplied, formatMoney) : null;
   return {
     title:
       unbilled.length > 0

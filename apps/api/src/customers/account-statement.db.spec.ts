@@ -245,7 +245,8 @@ describeDb("account statement (SA-1078), real Postgres", () => {
         operator: operator.outstandingAmount,
         mine: mine.outstandingAmount,
         summary: summary?.balance,
-        aging: aging.totals.total,
+        // SA-1551 section 4: open balance = owed + delivered, not invoiced (the aging total is owed money only)
+        aging: Math.round((aging.totals.total + aging.deliveredNotInvoiced) * 100) / 100,
       }).toEqual({
         account: EXPECTED,
         operator: EXPECTED,
@@ -253,10 +254,16 @@ describeDb("account statement (SA-1078), real Postgres", () => {
         summary: EXPECTED,
         aging: EXPECTED,
       });
-      // D3c: a counted DRAFT is never overdue, so it sits in the Current bucket (its due date is far out here; the
-      // aging unit spec pins an old due date)
-      expect(aging.buckets.current.map((e: any) => e.status)).toContain("DRAFT");
-      expect(aging.buckets.current.find((e: any) => e.status === "DRAFT")?.balance).toBe(80);
+      expect({ owed: aging.totals.total, delivered: aging.deliveredNotInvoiced }).toEqual({
+        owed: 1750.1,
+        delivered: 80,
+      });
+      // SA-1551 section 4 / T1: a delivered DRAFT is never aged; it is its own line, in no bucket
+      expect(
+        aging.deliveredInvoices.map((e: any) => [e.invoiceNumber.split("-").pop(), e.balance]),
+      ).toEqual([["zdel", 80]]);
+      for (const rows of Object.values(aging.buckets) as any[][])
+        expect(rows.map((e) => e.status)).not.toContain("DRAFT");
       // and the rows are the whole answer
       expect(account.openInvoices.reduce((t, r) => Math.round((t + r.unpaid) * 100) / 100, 0)).toBe(
         EXPECTED,

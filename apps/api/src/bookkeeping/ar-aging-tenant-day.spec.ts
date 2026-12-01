@@ -33,6 +33,11 @@ import { SystemConfigService } from "../system-config/system-config.service";
 import { PlatformConfigService } from "../platform-admin/platform-config.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { createMockPrisma } from "../testing/prisma-mock";
+import {
+  customersFromFindMany,
+  isReceivablesStatement,
+  receivablesFromFindMany,
+} from "../testing/receivables-raw-rows";
 
 describe("B331: AR aging counts days past due on the tenant's calendar day", () => {
   let service: BookkeepingService;
@@ -40,6 +45,9 @@ describe("B331: AR aging counts days past due on the tenant's calendar day", () 
 
   beforeEach(async () => {
     prisma = createMockPrisma();
+    // SA-1551 R2: the receivables reader's one statement answers from the seeded invoice.findMany fixtures
+    prisma.$queryRaw.mockImplementation(receivablesFromFindMany(prisma) as any);
+    prisma.customer.findMany.mockImplementation(customersFromFindMany(prisma) as any);
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         {
@@ -79,7 +87,9 @@ describe("B331: AR aging counts days past due on the tenant's calendar day", () 
     prisma.creditNote.aggregate.mockResolvedValue({ _sum: { amount: 0 } });
     prisma.return.aggregate.mockResolvedValue({ _sum: { refundAmount: 0 } });
     prisma.invoicePayment.aggregate.mockResolvedValue({ _sum: { amount: 0 } });
-    prisma.$queryRaw.mockResolvedValue([{ count: 0 }]);
+    prisma.$queryRaw.mockImplementation(
+      receivablesFromFindMany(prisma, () => [{ count: 0 }]) as any,
+    );
   });
   afterEach(() => jest.useRealTimers());
 
@@ -137,25 +147,32 @@ describe("B331: AR aging counts days past due on the tenant's calendar day", () 
     expect(result.buckets.days1_30.map((e: any) => e.id)).toEqual(["inv-1"]);
   });
 
-  it("SA-1164 D3c: a counted DRAFT with an old due date is never overdue and sits in Current", async () => {
+  // SA-1551 R2 (T1): a delivered DRAFT is never aged and never in the total; it is its own line.
+  it("SA-1164 D3c / SA-1551 T1: a delivered DRAFT with an old due date is never overdue and never in a bucket", async () => {
     at(CHICAGO_NOW);
     zone("America/Chicago");
     prisma.invoice.findMany.mockResolvedValue([
-      { ...invoice("2026-08-01T00:00:00.000Z"), id: "inv-draft", status: "DRAFT" },
+      {
+        ...invoice("2026-08-01T00:00:00.000Z"),
+        id: "inv-draft",
+        status: "DRAFT",
+        orderStatus: "DELIVERED",
+      },
       invoice("2026-08-01T00:00:00.000Z"),
     ]);
 
     const result: any = await service.getArAgingInvoices();
 
-    expect(result.buckets.current.map((e: any) => e.id)).toEqual(["inv-draft"]);
+    expect(result.buckets.current).toEqual([]);
     expect(
       Object.values(result.buckets)
         .flat()
-        .map((e: any) => e.id)
-        .sort(),
-    ).toEqual(["inv-1", "inv-draft"]);
-    expect(result.totals.current).toBe(100);
-    expect(result.totals.total).toBe(200);
+        .map((e: any) => e.id),
+    ).toEqual(["inv-1"]);
+    expect(result.deliveredInvoices.map((e: any) => e.id)).toEqual(["inv-draft"]);
+    expect(result.deliveredNotInvoiced).toBe(100);
+    expect(result.totals.current).toBe(0);
+    expect(result.totals.total).toBe(100);
   });
 
   // Tokyo is UTC+9: 20:00Z on Dec 1 is 05:00 on Dec 2 locally, so Nov 1 is 31 tenant days late
@@ -203,13 +220,10 @@ describe("B331: AR aging counts days past due on the tenant's calendar day", () 
     expect(arAging.days1_15).toBe(100);
   });
 
-  it("pin: the two aging blocks use the shared tenant-day count, no raw 86400000 maths", () => {
+  it("pin: the aging reads age through the one reader (tenant-day daysPastDue), no day maths of their own", () => {
     const src = readFileSync(join(__dirname, "bookkeeping.service.ts"), "utf8");
-    const agingLines = src.split(/\r?\n/).filter((l) => /\bconst daysPast\b/.test(l));
-    expect(agingLines).toHaveLength(2);
-    for (const l of agingLines) {
-      expect(l).not.toMatch(/86_?400_?000/);
-      expect(l).toContain("daysLateOn(tenantTodayDay(tz, now), inv.dueDate)");
-    }
+    // SA-1551 R2: the buckets come from readReceivables (daysLateOn on the tenant's day, in the reader's mapper)
+    expect(src).not.toMatch(/\bconst daysPast\b/);
+    expect(src.match(/\breadReceivables\(/g)?.length ?? 0).toBeGreaterThanOrEqual(6);
   });
 });
