@@ -31,7 +31,9 @@ export const PLAN_FILE = ".tree-install-plan.json";
 export const TREE_MARKER = ".tree-install.json";
 export const ACE = "*S-1-1-0:(WD,AD)"; // Everyone: deny write-data + append (WA would block hardlinking)
 export const ACE_SAMPLE = 64;
-const RECOVER = "delete the tree's node_modules (any tool; the store stays), then re-run";
+const RECOVER =
+  "delete only the tree's node_modules (janitor --paths, logged, or a plain rm of that one folder; " +
+  "never a recursive delete aimed at the store), then re-run";
 const IS_WIN = process.platform === "win32";
 const SELF = fileURLToPath(import.meta.url);
 // More libuv threads for the parallel link step (read when the pool first starts).
@@ -154,16 +156,37 @@ const sameContent = (storeDir, plan, manifest) => {
   }
 };
 
+/**
+ * The ONLY delete under the store root (lead ruling 2026-12-01): a link entry (unlinked, never followed) or a path
+ * strictly inside this run's own build before its manifest is written. Anything else throws, so no path recurses
+ * into a store; a quarantine is a rename. The self-test pins that tree-install.mjs has no other delete call.
+ */
+export function storeRemove(p, ownBuild = null) {
+  const st = fs.lstatSync(p, { throwIfNoEntry: false });
+  if (!st) return;
+  if (st.isSymbolicLink()) {
+    try {
+      fs.unlinkSync(p);
+    } catch {
+      fs.rmdirSync(p); // a Windows junction: the entry goes, its target is untouched
+    }
+    return;
+  }
+  const rel = ownBuild ? path.relative(ownBuild, p) : "";
+  const own = !!rel && !rel.startsWith("..") && !path.isAbsolute(rel);
+  const building = !!ownBuild && path.basename(ownBuild).includes(`.building-${process.pid}-`);
+  if (!own || !building || fs.existsSync(path.join(ownBuild, MANIFEST)))
+    throw new Error(
+      `tree-install: refused to delete ${p} (store-root guard: link entries and own build only)`,
+    );
+  fs.rmSync(p, { recursive: true, force: true });
+}
+
 /** The store's link entries: the plan holds them and each tree gets its own; unlinked, never followed. */
 function dropLinks(storeDir, plan) {
   for (const { rel } of plan.links) {
     const p = path.join(storeDir, rel);
-    if (!fs.lstatSync(p, { throwIfNoEntry: false })?.isSymbolicLink()) continue;
-    try {
-      fs.unlinkSync(p);
-    } catch {
-      fs.rmdirSync(p); // a Windows junction
-    }
+    if (fs.lstatSync(p, { throwIfNoEntry: false })?.isSymbolicLink()) storeRemove(p);
   }
 }
 
@@ -260,10 +283,7 @@ export function buildStore(tree, storeRoot, sha, deps = {}) {
   fs.mkdirSync(storeRoot, { recursive: true });
   for (const d of fs.readdirSync(storeRoot)) {
     const pid = Number(/\.building-(\d+)-/.exec(d)?.[1]);
-    if (pid && !alive(pid)) {
-      log(`tree-install: removing ${d}, an unfinished build of a run that ended`);
-      fs.rmSync(path.join(storeRoot, d), { recursive: true, force: true }); // never a sealed store
-    }
+    if (pid && !alive(pid)) log(`tree-install: ${d} is an ended run's build; left for part B's GC`);
   }
   const tmp = path.join(storeRoot, `${sha}.building-${process.pid}-${now()}`);
   const lock = JSON.parse(fs.readFileSync(path.join(tree, "package-lock.json"), "utf8"));
@@ -279,8 +299,7 @@ export function buildStore(tree, storeRoot, sha, deps = {}) {
   if (status === 2) throw new Refusal(`store build refused at slot grant (disk floor): ${tmp}`);
   if (status !== 0) throw new Error(`store build: npm ci exited ${status}; left at ${tmp}`);
   for (const root of moduleRoots(workspaces))
-    for (const gen of [".cache", ".prisma"])
-      fs.rmSync(path.join(tmp, root, gen), { recursive: true, force: true }); // our own temp store only
+    for (const gen of [".cache", ".prisma"]) storeRemove(path.join(tmp, root, gen), tmp);
   const bad = lockfileMismatches(tmp, lock);
   if (bad.length)
     throw new Error(

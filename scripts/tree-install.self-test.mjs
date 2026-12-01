@@ -31,6 +31,7 @@ import {
   lockfileMismatches,
   main,
   rebaseLink,
+  storeRemove,
   storeStep,
   winAcl,
   workspaceDirs,
@@ -622,9 +623,44 @@ check(
   ["refused", ["other"], true],
 );
 check(
-  "the next build removed an ended run's .building folder, kept a live one",
+  "the next build deletes no other run's .building folder, ended or live (part B's GC removes them)",
   fs.readdirSync(v2b).filter((d) => d.includes(".building-")),
-  [`y.building-${process.pid}-1`],
+  ["x.building-999999999-1", `y.building-${process.pid}-1`],
+);
+// R-725 LOW: an ended run's build that cannot be deleted (Windows: a deny-delete ACE; elsewhere a read-only parent)
+// must not stop the next build: nothing deletes it, so the store builds and the tree links with no fallback
+const storeStuck = path.join(tmp, "store-stuck");
+const stuck = path.join(storeStuck, `v${FORMAT}`, "z.building-999999999-1");
+write(path.join(stuck, "locked", "f.js"), "x");
+const lockStuck = (on) =>
+  IS_WIN
+    ? spawnSync(
+        "icacls",
+        on
+          ? [stuck, "/deny", "*S-1-1-0:(OI)(CI)(DE,DC)", "/T", "/Q"]
+          : [stuck, "/remove:d", "*S-1-1-0", "/T", "/Q"],
+      )
+    : fs.chmodSync(path.join(stuck, "locked"), on ? 0o555 : 0o755);
+lockStuck(true);
+const callsZ = [];
+let codeZ;
+const outZ = await outcome(async () => {
+  codeZ = await main(
+    ["--tree", mkTree("treeZ")],
+    deps(callsZ, { env: { RF_INSTALL_STORE: storeStuck } }),
+  );
+});
+lockStuck(false);
+check(
+  "an ended run's build that cannot be deleted does not stop the next build: built, linked, no fallback",
+  [
+    outZ,
+    codeZ,
+    callsZ[0]?.args[3],
+    callsZ.filter((c) => c.args[3] === "tree-install-fallback").length,
+    fs.existsSync(path.join(stuck, "locked", "f.js")),
+  ],
+  ["no throw", 0, "tree-install-store", 0, true],
 );
 
 // fix 3: every link target is judged before the first write
@@ -705,6 +741,64 @@ check(
   "node_modules with the marker (a finished install): plain refusal, no hint",
   /stopped part-way/.test(await message(() => main(["--tree", treeA], deps([])))),
   false,
+);
+
+// The store-root guard (lead ruling 2026-12-01): under the store root only a link entry (never followed) or a path
+// inside this run's own unsealed build may be deleted; a quarantine is a rename. Nothing else, by any code path.
+const gRoot = path.join(tmp, "guard", "v2");
+const sealedDir = path.join(gRoot, "s".repeat(8));
+write(path.join(sealedDir, "node_modules", "a", "i.js"), "x");
+const gTarget = path.join(tmp, "guard", "target");
+write(path.join(gTarget, "k.js"), "k");
+const linkEntry = path.join(sealedDir, "node_modules", "lnk");
+fs.symlinkSync(gTarget, linkEntry, "junction");
+const ownB = path.join(gRoot, `s.building-${process.pid}-1`);
+write(path.join(ownB, ".cache", "c"), "c");
+const otherB = path.join(gRoot, "s.building-999999999-1");
+write(path.join(otherB, ".cache", "c"), "c");
+const refusedDel = async (fn) => /refused to delete/.test(await message(fn));
+check(
+  "the store-root guard refuses a sealed store's folder, another run's build, and its own build's root",
+  [
+    await refusedDel(() => storeRemove(path.join(sealedDir, "node_modules"))),
+    await refusedDel(() => storeRemove(sealedDir, ownB)),
+    await refusedDel(() => storeRemove(path.join(otherB, ".cache"), otherB)),
+    await refusedDel(() => storeRemove(ownB, ownB)),
+    fs.existsSync(path.join(sealedDir, "node_modules", "a", "i.js")),
+    fs.existsSync(path.join(otherB, ".cache", "c")),
+  ],
+  [true, true, true, true, true, true],
+);
+check(
+  "the store-root guard unlinks a link entry (its target untouched) and clears a path in this run's own build",
+  [
+    await outcome(() => storeRemove(linkEntry)),
+    fs.existsSync(linkEntry),
+    fs.existsSync(path.join(gTarget, "k.js")),
+    await outcome(() => storeRemove(path.join(ownB, ".cache"), ownB)),
+    fs.existsSync(path.join(ownB, ".cache")),
+  ],
+  ["no throw", false, true, "no throw", false],
+);
+write(path.join(ownB, ".prisma", "p"), "p");
+write(path.join(ownB, MANIFEST), "{}");
+check(
+  "the store-root guard refuses even this run's own build once its manifest is written (sealing)",
+  [
+    await refusedDel(() => storeRemove(path.join(ownB, ".prisma"), ownB)),
+    fs.existsSync(path.join(ownB, ".prisma", "p")),
+  ],
+  [true, true],
+);
+const src = fs.readFileSync(path.join(import.meta.dirname, "tree-install.mjs"), "utf8");
+const guardFn = /export function storeRemove[\s\S]*?\n}\n/.exec(src)?.[0] ?? "";
+check(
+  "every delete in tree-install.mjs goes through the store-root guard",
+  [
+    guardFn.length > 0,
+    src.replace(guardFn, "").match(/\b(rmSync|rmdirSync|unlinkSync|rm|rmdir|unlink)\s*\(/g) ?? [],
+  ],
+  [true, []],
 );
 
 // Windows: store paths past MAX_PATH (260): the real store root is long (~/.routeflow/install-store/v2/<64-hex sha>)
