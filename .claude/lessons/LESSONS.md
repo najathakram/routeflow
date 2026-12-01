@@ -318,6 +318,7 @@
 - **Root cause:** the brief named the call sites, and the change declared "the single add-on ledger writer" without sweeping the tree, so an unnamed writer kept a second formula.
 - **Lesson:** **Before declaring one writer for a ledger or event stream, grep the whole tree for every emit of those events and every `amountDelta:` site, not only the call sites the brief named. Route each one through the writer or exempt it explicitly.**
 - **Guard:** #2186: `subscribe()` (`subscription-mutation.service.ts` :395-421 at review) was the writer the sweep missed and now calls `emitAddonDelta`. On master, `ADDON_ENABLED/DISABLED` is emitted only in `billing/addon-ledger.ts`. No structural pin yet; propose one beside `mrr-paying-predicate.parity.spec.ts`.
+- **Recurrence (2026-12-01, B1530, #4710):** the same shape on stock. Order stock has one settle (`settleStockForEdit`, behind `applyStockMovements`), but the invoice-to-order back-sync (`recomputeOrderFromInvoices`) rewrote order lines' sale qty without it. A delivered order's draft raised 10 to 12 left the SALE rows at -10, and the ledger agreed with itself, so the drift report could not see it. Sweep every writer of an order line's `qty`/`status`/units, not only the screens that edit orders. When a second path settles after delivery, decide what a cut means before it books a credit: goods that left come back only through a Return (IF-1S section 13a). Guard: `apps/api/src/invoices/backsync-stock-parity.db.spec.ts` (REG-B1530, real Postgres, each pin red under its own mutant).
 
 ## security
 
