@@ -1,14 +1,18 @@
 #!/usr/bin/env node
 // graph-job.mjs: the fleet job that keeps the graph host fresh (routine R7, turned on 2026-12-01).
-// usage: graph-job.mjs [--host <dir>] [--min-behind 10] [--min-gap-min 120] [--slot-dir <d>] [--dry-run]
-//        graph-job.mjs child --host <dir> --min-behind <n>     (the detached runner; never by hand)
+// usage: graph-job.mjs [--host <dir>] [--min-behind 1] [--min-gap-min 120] [--full-every-h 24] [--slot-dir <d>] [--dry-run]
+//        graph-job.mjs child --host <dir> --mode incremental|full     (the detached runner; never by hand)
 //
-// Every run is quick (the scheduler's whole run stops at 270 s, a graph build takes minutes): it decides,
-// and when a build is due it starts scripts/graph-refresh.mjs DETACHED and returns. A build is due when
-//   origin/master is >= --min-behind commits past BUILT_AT's sha, AND
-//   the last start was >= --min-gap-min ago (failed or not, so a broken build retries at most every 2 h), AND
-//   no refresh is still running (state pid alive), AND
-//   the heavy-slot queue is empty with a slot free (a graph build never delays a verify or a push check).
+// Every run is quick (the scheduler's whole run stops at 270 s): it decides, and when a refresh is due it
+// starts scripts/graph-refresh.mjs DETACHED and returns. Near-realtime (owner ask 2026-12-01: keep the graph
+// almost realtime at no token cost): the job runs every 5 min and there are two kinds of refresh.
+//   INCREMENTAL (graph-refresh --incremental: only the files changed since BUILT_AT, AST, no LLM, no heavy
+//     slot) whenever origin/master is >= --min-behind (1) commits past BUILT_AT's sha.
+//   FULL (graph-refresh in the heavy slot) when the last full rebuild is >= --full-every-h old (nightly), the
+//     last incremental's canary did not pass, or the last run failed; and only when the last full start was
+//     >= --min-gap-min ago and the heavy-slot queue is empty with a slot free (never delays a verify or push).
+//     A due full that must wait still lets a healthy incremental run meanwhile.
+// No refresh starts while one is running (state pid alive).
 // It never fetches: runner-refresh (the "first" job, same .git) fetches every 5 min.
 // The child runs graph-refresh.mjs (which takes the heavy slot itself) and, when it exits non-zero without
 // leaving an alert, writes graphify-out/REFRESH-ALERT.txt so the failure is never silent. ops-health shows
@@ -22,8 +26,9 @@ import { fileURLToPath } from "node:url";
 import { HERE, fleetDir, writeAtomic } from "./lib.mjs";
 
 export const DEFAULT_HOST = "C:/ClaudeCode/rf-mobile-release";
-export const DEFAULT_MIN_BEHIND = 10;
+export const DEFAULT_MIN_BEHIND = 1;
 export const DEFAULT_MIN_GAP_MIN = 120;
+export const DEFAULT_FULL_EVERY_H = 24;
 const REPO_ROOT = path.resolve(HERE, "..", "..");
 export const stateFile = (dir = fleetDir()) => path.join(dir, "graph-refresh-state.json");
 export const logFile = (dir = fleetDir()) => path.join(dir, "graph-refresh.log");
@@ -74,43 +79,71 @@ export function slotState(dir, { list = (d) => fs.readdirSync(d), read = readTex
 }
 
 /**
- * The pure verdict. Inputs are facts; returns {launch, ok, line}.
+ * The pure verdict. Inputs are facts; returns {launch, mode, ok, line}.
  * ok=false only for what needs a human look: an alert on file, an unreadable host, or a run that
  * stopped without saying so.
  */
 export function decide({
   behind,
   builtSha,
+  builtMode = null,
+  builtCanary = null,
+  lastFullAtMs = null,
+  lastExitCode = null,
+  lastFullStartMs = null,
   alert,
   running,
-  lastStartMs,
   now,
   minBehind = DEFAULT_MIN_BEHIND,
   minGapMin = DEFAULT_MIN_GAP_MIN,
+  fullEveryH = DEFAULT_FULL_EVERY_H,
   slot,
 }) {
   const where = `graph@${builtSha ? builtSha.slice(0, 9) : "none"} ${behind ?? "?"} behind`;
   const alertNote = alert ? `; REFRESH-ALERT: ${alert.trim().split("\n")[0].slice(0, 160)}` : "";
-  const out = (launch, ok, why) => ({
+  const out = (launch, mode, ok, why) => ({
     launch,
+    mode,
     ok: ok && !alert,
     line: `${where}: ${why}${alertNote}`,
   });
   if (running)
-    return out(false, true, `refresh running (pid ${running.pid}, since ${running.startedAt})`);
-  if (behind === null && builtSha)
-    return out(false, false, "cannot count commits behind (bad sha?)");
-  if (builtSha && behind < minBehind) return out(false, true, `fresh (refresh at >= ${minBehind})`);
-  const gapMin = lastStartMs ? (now - lastStartMs) / 60_000 : Infinity;
-  if (gapMin < minGapMin)
-    return out(false, true, `due, but last start ${gapMin.toFixed(0)} min ago (gap ${minGapMin})`);
-  if (slot.queued > 0 || slot.held >= slot.slots)
     return out(
       false,
+      null,
       true,
-      `due, waiting for an idle heavy slot (${slot.queued} queued, ${slot.held}/${slot.slots} held)`,
+      `${running.mode || "refresh"} running (pid ${running.pid}, since ${running.startedAt})`,
     );
-  return out(true, true, "due, starting graph-refresh");
+  if (behind === null && builtSha)
+    return out(false, null, false, "cannot count commits behind (bad sha?)");
+  const fullAgeH = lastFullAtMs ? (now - lastFullAtMs) / 3_600_000 : Infinity;
+  const lastFailed = Number.isInteger(lastExitCode) && lastExitCode !== 0;
+  const fullWhy = !builtSha
+    ? "no graph yet"
+    : lastFailed
+      ? `last run exited ${lastExitCode}`
+      : builtMode === "incremental" && builtCanary && builtCanary !== "pass"
+        ? `incremental canary ${builtCanary}`
+        : fullAgeH >= fullEveryH
+          ? `last full rebuild ${Number.isFinite(fullAgeH) ? `${fullAgeH.toFixed(0)} h` : "never"} ago`
+          : null;
+  const moved = !builtSha || behind >= minBehind;
+  if (fullWhy) {
+    const gapMin = lastFullStartMs ? (now - lastFullStartMs) / 60_000 : Infinity;
+    const wait =
+      gapMin < minGapMin
+        ? `last full start ${gapMin.toFixed(0)} min ago (gap ${minGapMin})`
+        : slot.queued > 0 || slot.held >= slot.slots
+          ? `waiting for an idle heavy slot (${slot.queued} queued, ${slot.held}/${slot.slots} held)`
+          : null;
+    if (!wait) return out(true, "full", true, `full rebuild due (${fullWhy}), starting`);
+    // a healthy graph keeps moving incrementally while the full rebuild waits; a failing one does not retry
+    if (moved && builtSha && !lastFailed)
+      return out(true, "incremental", true, `full due (${fullWhy}) but ${wait}; incremental now`);
+    return out(false, null, true, `full rebuild due (${fullWhy}), ${wait}`);
+  }
+  if (!moved) return out(false, null, true, `fresh (incremental at >= ${minBehind})`);
+  return out(true, "incremental", true, "master moved, starting incremental refresh");
 }
 
 function gitOut(host, ...args) {
@@ -137,14 +170,20 @@ export function gather({ host, dir = fleetDir(), slotDir, now = Date.now() }) {
   const state = readJson(stateFile(dir)) ?? {};
   const running =
     state.pid && !state.finishedAt && pidAlive(state.pid)
-      ? { pid: state.pid, startedAt: state.startedAt }
+      ? { pid: state.pid, startedAt: state.startedAt, mode: state.mode }
       : null;
+  // records written before 2026-12-01 have no mode: they were full builds
+  const lastFull = built?.lastFullAt ?? (built && !built.mode ? built.builtAt : null);
   return {
     builtSha,
     behind,
+    builtMode: built?.mode ?? null,
+    builtCanary: built?.canary ?? null,
+    lastFullAtMs: lastFull ? Date.parse(lastFull) : null,
+    lastExitCode: state.finishedAt && Number.isInteger(state.exitCode) ? state.exitCode : null,
+    lastFullStartMs: state.lastFullStartedAt ? Date.parse(state.lastFullStartedAt) : null,
     alert: readText(alertFile(host)),
     running,
-    lastStartMs: state.startedAt ? Date.parse(state.startedAt) : null,
     now,
     slot: slotState(slotDir),
     state,
@@ -152,45 +191,45 @@ export function gather({ host, dir = fleetDir(), slotDir, now = Date.now() }) {
 }
 
 /** Start the detached child, record its pid. */
-export function launchChild({
-  host,
-  minBehind,
-  dir = fleetDir(),
-  spawnFn = spawn,
-  now = Date.now(),
-}) {
+export function launchChild({ host, mode, dir = fleetDir(), spawnFn = spawn, now = Date.now() }) {
   fs.mkdirSync(dir, { recursive: true });
   const fd = fs.openSync(logFile(dir), "a");
   const child = spawnFn(
     process.execPath,
-    [fileURLToPath(import.meta.url), "child", "--host", host, "--min-behind", String(minBehind)],
+    [fileURLToPath(import.meta.url), "child", "--host", host, "--mode", mode],
     { cwd: REPO_ROOT, detached: true, stdio: ["ignore", fd, fd], windowsHide: true },
   );
   child.unref?.();
   fs.closeSync(fd);
-  writeAtomic(stateFile(dir), { pid: child.pid, startedAt: new Date(now).toISOString(), host });
+  const prev = readJson(stateFile(dir)) ?? {};
+  const startedAt = new Date(now).toISOString();
+  writeAtomic(stateFile(dir), {
+    pid: child.pid,
+    startedAt,
+    host,
+    mode,
+    lastFullStartedAt: mode === "full" ? startedAt : (prev.lastFullStartedAt ?? null),
+  });
   return child.pid;
 }
 
 /** The detached runner: graph-refresh, then record the result; a silent failure becomes an alert. */
 export function runChild({
   host,
-  minBehind,
+  mode = "incremental",
   dir = fleetDir(),
   run = spawnSync,
   log = (s) => process.stdout.write(s),
 }) {
   const started = readJson(stateFile(dir)) ?? {};
-  log(`\n=== ${new Date().toISOString()} graph-refresh --host ${host} --min-behind ${minBehind}\n`);
+  // incremental: changed files only, no heavy slot; full: --min-behind 0 so a nightly rebuild runs even when
+  // master has not moved, inside the heavy slot graph-refresh takes itself
+  const args = mode === "full" ? ["--min-behind", "0"] : ["--incremental", "--min-behind", "1"];
+  log(`\n=== ${new Date().toISOString()} graph-refresh --host ${host} ${args.join(" ")}\n`);
+  const t0 = Date.now();
   const r = run(
     process.execPath,
-    [
-      path.join(REPO_ROOT, "scripts", "graph-refresh.mjs"),
-      "--host",
-      host,
-      "--min-behind",
-      String(minBehind),
-    ],
+    [path.join(REPO_ROOT, "scripts", "graph-refresh.mjs"), "--host", host, ...args],
     { cwd: REPO_ROOT, stdio: "inherit", windowsHide: true },
   );
   const code = r.status ?? 1;
@@ -204,8 +243,10 @@ export function runChild({
   writeAtomic(stateFile(dir), {
     ...started,
     pid: started.pid ?? process.pid,
+    mode,
     finishedAt: new Date().toISOString(),
     exitCode: code,
+    durationMs: Date.now() - t0,
   });
   return code;
 }
@@ -223,8 +264,7 @@ export function main(argv = process.argv.slice(2)) {
   const child = argv[0] === "child";
   const o = flags(child ? argv.slice(1) : argv);
   const host = path.resolve(o.host || process.env.GRAPHIFY_HOST || DEFAULT_HOST);
-  const minBehind = Number(o["min-behind"] ?? DEFAULT_MIN_BEHIND);
-  if (child) return runChild({ host, minBehind });
+  if (child) return runChild({ host, mode: o.mode === "full" ? "full" : "incremental" });
   if (!fs.existsSync(path.join(host, ".git"))) {
     console.log(`graph host ${host} is not a checkout`);
     return 1;
@@ -233,14 +273,16 @@ export function main(argv = process.argv.slice(2)) {
   const facts = gather({ host, slotDir });
   const d = decide({
     ...facts,
-    minBehind,
+    minBehind: Number(o["min-behind"] ?? DEFAULT_MIN_BEHIND),
     minGapMin: Number(o["min-gap-min"] ?? DEFAULT_MIN_GAP_MIN),
+    fullEveryH: Number(o["full-every-h"] ?? DEFAULT_FULL_EVERY_H),
   });
   if (facts.state.finishedAt && facts.state.exitCode && !facts.alert)
     d.line += `; last run exited ${facts.state.exitCode}`;
   if (facts.state.pid && !facts.state.finishedAt && !facts.running)
     d.line += `; last run (pid ${facts.state.pid}) ended without recording a result`;
-  if (d.launch && !o["dry-run"]) d.line += ` (pid ${launchChild({ host, minBehind })})`;
+  if (d.launch && !o["dry-run"])
+    d.line += ` ${d.mode} (pid ${launchChild({ host, mode: d.mode })})`;
   else if (d.launch) d.line += " (dry run: not started)";
   console.log(d.line);
   return d.ok ? 0 : 1;

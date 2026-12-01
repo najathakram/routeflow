@@ -83,9 +83,11 @@
         "--host",
         "C:/ClaudeCode/rf-mobile-release",
         "--min-behind",
-        "10",
+        "1",
         "--min-gap-min",
-        "120"
+        "120",
+        "--full-every-h",
+        "24"
       ],
       "everyMinutes": 5,
       "timeoutSec": 60,
