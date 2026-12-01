@@ -49,6 +49,8 @@ const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs")
 
 const SPEC = "entitlement-sweep.controller.db.spec.ts";
 const SWITCH = "PLAN_FLAG_ENFORCEMENT";
+/** The sweep's page cap (entitlement-sweep.service.ts MAX_LIMIT). */
+const SWEEP_PAGE_MAX = 100;
 
 type Bits = Record<string, boolean | null>;
 
@@ -65,11 +67,17 @@ describeDb("FG-1 WP1: entitlement sweep endpoint (real Postgres)", () => {
   const t = {} as Record<"starter" | "growth" | "lite" | "deny", string>;
   const savedSwitch = process.env[SWITCH];
 
-  async function tenant(label: string, planKey: string, versionId: string): Promise<string> {
+  async function tenant(
+    label: string,
+    planKey: string,
+    versionId: string,
+    id?: string,
+  ): Promise<string> {
     const slug = assertTestTenant(`qa-sweep-${run}-${label}`, SPEC);
     const name = `Acme Sweep Fixture ${label} ${run}`;
     const row = await prisma.tenant.create({
       data: {
+        ...(id ? { id } : {}),
         slug,
         name,
         class: TenantClass.PRODUCTION,
@@ -92,6 +100,25 @@ describeDb("FG-1 WP1: entitlement sweep endpoint (real Postgres)", () => {
     request(app.getHttpServer())
       .get(`/platform-admin/entitlements/sweep${qs}`)
       .set("x-test-role", role);
+  /**
+   * Every page, through the cursor: the first page's header (mode, planFlagEnforcement) with all pages' tenants merged.
+   * A fixture can sit on any page (see the fillers in beforeAll), so a bits check never reads one page alone.
+   */
+  const sweepAllPages = async () => {
+    const first = await sweepPage(`?limit=${SWEEP_PAGE_MAX}`);
+    expect(first.status).toBe(200);
+    const tenants = [...first.body.tenants];
+    let cursor: string | null = first.body.nextCursor;
+    while (cursor) {
+      const res: request.Response = await sweepPage(
+        `?limit=${SWEEP_PAGE_MAX}&cursor=${encodeURIComponent(cursor)}`,
+      );
+      expect(res.status).toBe(200);
+      tenants.push(...res.body.tenants);
+      cursor = res.body.nextCursor;
+    }
+    return { ...first.body, tenants };
+  };
 
   let sweepSvc: EntitlementSweepService;
 
@@ -142,6 +169,13 @@ describeDb("FG-1 WP1: entitlement sweep endpoint (real Postgres)", () => {
       })
     ).id;
 
+    // The sweep pages tenants by id (MAX_LIMIT 100), and a shared database holds other specs' tenants, so a fixture
+    // can sit on any page. Seed a full page of fillers whose ids sort first: the fixtures are then never on page 1,
+    // every run, and a test that reads one page instead of walking them goes red here, not as a CI flake.
+    for (let i = 0; i < SWEEP_PAGE_MAX; i++) {
+      const id = `00000000-0000-4000-8000-${run}${i.toString(16).padStart(4, "0")}`;
+      await tenant(`fill${i}`, "STARTER", published.id, id);
+    }
     t.starter = await tenant("starter", "STARTER", published.id);
     t.growth = await tenant("growth", "GROWTH", growthVersionId);
     t.lite = await tenant("lite", "LITE", published.id);
@@ -238,10 +272,9 @@ describeDb("FG-1 WP1: entitlement sweep endpoint (real Postgres)", () => {
   });
 
   it("super admin: the bits are right for a few keys per plan, switch unset", async () => {
-    const res = await sweepPage("?limit=100");
-    expect(res.status).toBe(200);
+    const body = await sweepAllPages();
     const expectBits = (tenantId: string, key: string, want: Partial<Bits>) =>
-      expect({ key, ...bitsFor(res.body, tenantId, key) }).toMatchObject({ key, ...want });
+      expect({ key, ...bitsFor(body, tenantId, key) }).toMatchObject({ key, ...want });
 
     // STARTER, no rows
     expectBits(t.starter, "tobacco_dealer", {
@@ -311,9 +344,9 @@ describeDb("FG-1 WP1: entitlement sweep endpoint (real Postgres)", () => {
       courtesy: false,
     });
     // strict is a bit on every gated key (WP2 makes it differ from effective)
-    expect(typeof bitsFor(res.body, t.growth, "ocr")?.strict).toBe("boolean");
+    expect(typeof bitsFor(body, t.growth, "ocr")?.strict).toBe("boolean");
 
-    const row = res.body.tenants.find((x: any) => x.id === hashTenantId(t.lite));
+    const row = body.tenants.find((x: any) => x.id === hashTenantId(t.lite));
     expect(row.class).toBe("PRODUCTION");
     expect(row.inputsHash).toMatch(/^[0-9a-f]{16,}$/);
     // one row per distinct multi-key @RequireAddon set
@@ -325,14 +358,13 @@ describeDb("FG-1 WP1: entitlement sweep endpoint (real Postgres)", () => {
 
   it("switch 'on': a Starter without the flag is no longer checked, and the page says so", async () => {
     process.env[SWITCH] = "on";
-    const res = await sweepPage("?limit=100");
-    expect(res.status).toBe(200);
-    expect(res.body.planFlagEnforcement).toBe("on");
-    expect(bitsFor(res.body, t.starter, "flag.credit_limits")?.old).toBe(false);
-    expect(bitsFor(res.body, t.growth, "flag.credit_limits")?.old).toBe(true);
+    const body = await sweepAllPages();
+    expect(body.planFlagEnforcement).toBe("on");
+    expect(bitsFor(body, t.starter, "flag.credit_limits")?.old).toBe(false);
+    expect(bitsFor(body, t.growth, "flag.credit_limits")?.old).toBe(true);
     // switch on: the credit row is no longer courtesy (the flag decides)
-    expect(bitsFor(res.body, t.starter, "flag.credit_limits")?.courtesy).toBe(false);
-    expect(bitsFor(res.body, t.growth, "flag.credit_limits")?.courtesy).toBe(false);
+    expect(bitsFor(body, t.starter, "flag.credit_limits")?.courtesy).toBe(false);
+    expect(bitsFor(body, t.growth, "flag.credit_limits")?.courtesy).toBe(false);
   }, 60_000);
 
   it("the first page carries mode + planFlagEnforcement and no other env; later pages omit them", async () => {
