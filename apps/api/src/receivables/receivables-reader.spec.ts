@@ -6,10 +6,11 @@ import { Logger } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { classifyInvoiceBalance } from "../invoices/invoice-balance-classify";
 import { overdueCutoff } from "../common/calendar-date";
-import { confirmedPaidAtSql, paymentAsOfDateSql } from "../invoices/invoice-balance-sql";
+import { confirmedPaidAtSql } from "../invoices/invoice-balance-sql";
 import {
   RECEIVABLES_ROWS_WARN,
   readReceivables,
+  receivablesAtCut,
   receivablesAtSql,
   receivablesSql,
   toReceivableRow,
@@ -285,9 +286,10 @@ describe("T16: totals never truncate", () => {
   });
 });
 
-describe("W-1475 S1: historical mode (`at`), SA-1557 B1/B7", () => {
+describe("W-1475 S1: historical mode (`at`), SA-B B1/B7", () => {
   // America/Chicago: local midnight after 2026-10-31 (still CDT, UTC-5). The statement's day is 10-31.
   const AT = new Date("2026-11-01T05:00:00.000Z");
+  const ZONE = "America/Chicago";
   const atScope = { ...scope, at: AT };
   /** `at` rides as a bound value (a Date or its ISO text), never as SQL text. */
   const bindsAt = (sql: Sql, at: Date) =>
@@ -308,7 +310,7 @@ describe("W-1475 S1: historical mode (`at`), SA-1557 B1/B7", () => {
     const { db, calls } = fakeDb([]);
     await readReceivables(db, { ...atScope, customerIds: ["acme-1", "acme-2"] });
     expect(calls).toHaveLength(1);
-    const hist = receivablesAtSql("t-acme", AT, ["acme-1", "acme-2"]);
+    const hist = receivablesAtSql("t-acme", AT, ZONE, ["acme-1", "acme-2"]);
     expect(calls[0].sql).toBe(hist.sql);
     expect(calls[0].sql).not.toBe(receivablesSql("t-acme", ["acme-1", "acme-2"]).sql);
     expect(bindsAt(calls[0], AT)).toBe(true);
@@ -321,9 +323,9 @@ describe("W-1475 S1: historical mode (`at`), SA-1557 B1/B7", () => {
   });
 
   it("the historical body: issued before `at`, write-off by date, the order join tenant-scoped, paid at `at`", () => {
-    const hist = receivablesAtSql("t-acme", AT);
+    const hist = receivablesAtSql("t-acme", AT, ZONE);
     expect(hist.sql).toMatch(/"i"\."issueDate"\s*</);
-    expect(hist.sql).toMatch(/"i"\."writtenOffAt"\s*>/);
+    expect(hist.sql).toMatch(/"i"\."writtenOffAt"\s*>=/);
     expect(hist.sql).toMatch(/"o"\."tenantId"\s*=/);
     expect(hist.sql).toContain(confirmedPaidAtSql("i", AT).sql);
     expect(hist.sql).not.toContain(receivablesSql("t-acme").sql);
@@ -332,19 +334,35 @@ describe("W-1475 S1: historical mode (`at`), SA-1557 B1/B7", () => {
     expect(hist.values.filter((v) => v === "t-acme").length).toBeGreaterThanOrEqual(2);
   });
 
-  it("B7: the payment's as-of date is GREATEST(settledAt ?? paidAt, the invoice's issueDate), once", () => {
-    const asOf = paymentAsOfDateSql("p", "i");
-    expect(asOf.sql).toMatch(
-      /GREATEST\(\s*COALESCE\(\s*"p"\."settledAt",\s*"p"\."paidAt"\s*\),\s*"i"\."issueDate"\s*\)/,
-    );
-    expect(() => paymentAsOfDateSql("p; DROP", "i")).toThrow(/alias/);
-    expect(() => paymentAsOfDateSql("p", "i x")).toThrow(/alias/);
+  it("the day cut: instants against `at`, the calendar issueDate against the stamp of the day `at` begins", () => {
+    expect(receivablesAtCut(AT, ZONE)).toEqual({
+      at: AT,
+      day: "2026-10-31",
+      issuedBefore: new Date("2026-11-01T00:00:00.000Z"),
+    });
+    // the issue cutoff is the stamp 11-01T00:00Z, never the instant 11-01T05:00Z (a day late in Chicago)
+    const hist = receivablesAtSql("t-acme", AT, ZONE);
+    expect(hist.values).toContain("2026-11-01T00:00:00.000Z");
+    expect(hist.sql).toMatch(/"i"\."issueDate"\s*<\s*\$\d+::timestamp/);
+    // east of UTC the stamp is the same day; with no zone, UTC
+    expect(receivablesAtCut(new Date("2026-10-31T15:00:00.000Z"), "Asia/Tokyo")).toEqual({
+      at: new Date("2026-10-31T15:00:00.000Z"),
+      day: "2026-10-31",
+      issuedBefore: new Date("2026-11-01T00:00:00.000Z"),
+    });
+    expect(receivablesAtCut(new Date("2026-11-01T00:00:00.000Z"), null).day).toBe("2026-10-31");
+    // DST: the end of 2026-11-01 in Chicago is 06:00Z (CST), not 05:00Z
+    expect(receivablesAtCut(new Date("2026-11-02T06:00:00.000Z"), ZONE).day).toBe("2026-11-01");
+    expect(() => receivablesAtCut(new Date("2026-11-02T05:00:00.000Z"), ZONE)).toThrow(/midnight/);
+    expect(() => receivablesAtCut(new Date(AT.getTime() + 1), ZONE)).toThrow(/midnight/);
+    expect(() => receivablesAtSql("t-acme", new Date(AT.getTime() - 1), ZONE)).toThrow(/midnight/);
   });
 
   it("B1: a payment counts at `at` when collected before it AND (PAID now, or VOID with voidedAt ?? bouncedAt after `at`)", () => {
     const paid = confirmedPaidAtSql("i", AT);
-    expect(paid.sql).toContain(paymentAsOfDateSql("i_p", "i").sql);
-    expect(paid.sql).toMatch(/COALESCE\(\s*"i_p"\."voidedAt",\s*"i_p"\."bouncedAt"\s*\)\s*>/);
+    expect(paid.sql).toMatch(/COALESCE\(\s*"i_p"\."settledAt",\s*"i_p"\."paidAt"\s*\)\s*<\s*\$/);
+    // half-open: a reversal AT `at` is on the next day, so the payment still counted at `at`
+    expect(paid.sql).toMatch(/COALESCE\(\s*"i_p"\."voidedAt",\s*"i_p"\."bouncedAt"\s*\)\s*>=\s*\$/);
     expect(paid.values).toContain("PAID");
     expect(paid.values).toContain("VOID");
     expect(paid.values).not.toContain("PENDING");
@@ -365,6 +383,10 @@ describe("W-1475 S1: historical mode (`at`), SA-1557 B1/B7", () => {
     await expect(
       readReceivables(db, { ...scope, at: "2026-11-01" as unknown as Date }),
     ).rejects.toThrow(/\bat\b/);
+    // not the end of a tenant day: refused, never rounded to one
+    await expect(
+      readReceivables(db, { ...scope, at: new Date("2026-11-01T00:00:00.000Z") }),
+    ).rejects.toThrow(/midnight/);
     expect(calls).toHaveLength(0);
   });
 

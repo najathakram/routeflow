@@ -6,6 +6,8 @@
  * - T12: the historical body at `now` equals today's body row for row and cent for cent on a consistent fixture
  *   (the exported SQL is called directly, since `readReceivables` refuses `at >= now`).
  * - T32: tenant B's rows never reach tenant A's historical read.
+ * - R-613 (binding on S3): the day boundary is exact. Real instants (collection, reversal, write-off) are cut at the
+ *   local midnight `at`, half-open; the calendar-date `issueDate` is cut at the stamp of the day `at` begins.
  *
  * Every tenant is a throwaway `qa-w1475s1-*` slug approved by `assertTestTenant`, deleted in `afterAll`. Dummy data,
  * `acme` names only.
@@ -21,9 +23,9 @@ import {
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
-import { startOfLocalDay } from "../common/calendar-date";
+import { addCalendarDays, startOfLocalDay, tenantTodayDay } from "../common/calendar-date";
 import { POST_DELIVERY_ORDER_STATUSES } from "../common/terminal-order-statuses";
-import { confirmedPaidAtSql, paymentAsOfDateSql } from "../invoices/invoice-balance-sql";
+import { confirmedPaidAtSql } from "../invoices/invoice-balance-sql";
 import { readReceivables, receivablesAtSql, receivablesSql } from "./receivables-reader";
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -41,6 +43,8 @@ const NOW = new Date("2026-12-01T18:00:00.000Z");
 const day = (d: string) => new Date(`${d}T00:00:00.000Z`);
 /** A real instant mid-afternoon Chicago time on day `d` (20:00Z = 15:00 CDT / 14:00 CST). */
 const inst = (d: string) => new Date(`${d}T20:00:00.000Z`);
+/** 1 ms before AT: 23:59:59.999 CDT on 10-31, already UTC day 11-01. */
+const JUST_BEFORE = new Date(AT.getTime() - 1);
 
 interface PaymentSeed {
   amount: number;
@@ -73,6 +77,7 @@ describeDb("readReceivables historical mode (`at`), W-1475 S1, real Postgres", (
   let tenantA = "";
   let tenantB = "";
   let tenantP = "";
+  let tenantE = "";
   let customerB = "";
   let foreignDeliveredOrder = "";
 
@@ -335,6 +340,61 @@ describeDb("readReceivables historical mode (`at`), W-1475 S1, real Postgres", (
     ];
     for (const s of seeds) await seedInvoice(tenantA, a.customerId, s);
 
+    // Tenant E: the R-613 day boundary at AT (11-01T05:00Z, local midnight after 10-31).
+    const e = await makeTenant("e");
+    tenantE = e.tenantId;
+    const edge: InvoiceSeed[] = [
+      // issued (stamped) 11-01: 11-01T00:00Z is before the instant AT, but its day is after the statement's day
+      {
+        number: "E-ISSUE",
+        status: InvoiceStatus.SENT,
+        total: 40,
+        issueDate: day("2026-11-01"),
+        dueDate: day("2026-12-01"),
+      },
+      // 100 - 10 - 30 - 9 = 51
+      {
+        number: "E-PAY",
+        status: InvoiceStatus.PARTIAL,
+        total: 100,
+        issueDate: day("2026-10-01"),
+        dueDate: day("2026-11-30"),
+        payments: [
+          { amount: 10, status: "PAID", paidAt: JUST_BEFORE }, // collected 23:59:59.999 local: counts
+          { amount: 20, status: "PAID", paidAt: AT }, // collected at local midnight: the next day
+          { amount: 4, status: "PAID", paidAt: inst("2026-10-25"), settledAt: AT }, // settled at midnight: not yet
+          { amount: 30, status: "VOID", paidAt: inst("2026-10-10"), voidedAt: AT }, // reversed next day: counted
+          { amount: 5, status: "VOID", paidAt: inst("2026-10-10"), voidedAt: JUST_BEFORE }, // reversed on 10-31
+          {
+            amount: 7,
+            status: "VOID",
+            paidAt: inst("2026-10-10"),
+            voidedAt: inst("2026-10-31"),
+            bouncedAt: inst("2026-11-03"),
+          }, // voidedAt wins over bouncedAt: reversed on 10-31
+          { amount: 9, status: "VOID", method: "CHECK", paidAt: inst("2026-10-10"), bouncedAt: AT }, // counted
+        ],
+      },
+      // written off at local midnight: still open at the end of 10-31; 1 ms earlier: out
+      {
+        number: "E-WO-AT",
+        status: InvoiceStatus.WRITTEN_OFF,
+        total: 25,
+        issueDate: day("2026-10-01"),
+        dueDate: day("2026-11-30"),
+        writtenOffAt: AT,
+      },
+      {
+        number: "E-WO-BEFORE",
+        status: InvoiceStatus.WRITTEN_OFF,
+        total: 25,
+        issueDate: day("2026-10-01"),
+        dueDate: day("2026-11-30"),
+        writtenOffAt: JUST_BEFORE,
+      },
+    ];
+    for (const s of edge) await seedInvoice(tenantE, e.customerId, s);
+
     // Tenant P: the T12 parity matrix, consistent data (every date in the past, a PAID invoice is paid in full,
     // a write-off is dated, a voided payment's reversal date is in the past).
     const p = await makeTenant("p");
@@ -446,34 +506,54 @@ describeDb("readReceivables historical mode (`at`), W-1475 S1, real Postgres", (
     expect(bal("INV-1")).toBe(40);
   });
 
-  it("red 8 / B7: a deposit collected before issue is dated on the issue day (SQL as-of date)", async () => {
-    const asOf = async (label: string) => {
-      const rows = (await prisma.$queryRaw(
-        Prisma.sql`SELECT ${paymentAsOfDateSql("p", "i")} AS "asOf" FROM "InvoicePayment" "p"
-          JOIN "Invoice" "i" ON "i"."id" = "p"."invoiceId"
-          WHERE "p"."id" = ${paymentIds.get(label)} AND "i"."tenantId" = ${tenantA}`,
-      )) as { asOf: Date }[];
-      expect(rows).toHaveLength(1);
-      return new Date(rows[0].asOf).toISOString();
-    };
-    expect(await asOf("INV-DEP#0")).toBe(day("2026-10-20").toISOString()); // 10-17 -> the issue day
-    expect(await asOf("INV-T7#0")).toBe(inst("2026-11-02").toISOString()); // settledAt wins over paidAt
-    expect(await asOf("INV-1#1")).toBe(inst("2026-11-05").toISOString()); // paidAt after issue: itself
-
+  it("red 8 / B7: a deposit collected before issue counts from the issue day; the invoice is not read before it", async () => {
+    const dep = async (endOf: string) =>
+      (await readA({ at: startOfLocalDay(endOf, ZONE) })).rows.find(
+        (r) => r.invoiceId === ids.get("INV-DEP"),
+      );
+    // end of 10-19 (10-20T05:00Z): the 10-20 stamp is before that instant, but the invoice is not issued yet
+    expect(await dep("2026-10-20")).toBeUndefined();
+    // end of 10-20, the issue day: the deposit collected 10-17 counts, 100 - 30
+    expect((await dep("2026-10-21"))?.balance).toBe(70);
+    // the payment column alone counts by collection instant (settledAt ?? paidAt); B7 is the row's issue-day cut
     const paidAt = async (at: Date) => {
       const rows = (await prisma.$queryRaw(
         Prisma.sql`SELECT (${confirmedPaidAtSql("i", at)})::text AS "paid" FROM "Invoice" "i"
           WHERE "i"."id" = ${ids.get("INV-DEP")} AND "i"."tenantId" = ${tenantA}`,
       )) as { paid: string }[];
+      expect(rows).toHaveLength(1);
       return Number(rows[0].paid);
     };
-    // Collected 10-17, issued 10-20: between the two it has not counted yet; from the issue instant on, it has.
-    expect(await paidAt(new Date("2026-10-19T00:00:00.000Z"))).toBe(0);
-    expect(await paidAt(new Date("2026-10-20T00:00:00.001Z"))).toBe(30);
+    expect(await paidAt(new Date("2026-10-17T19:59:59.999Z"))).toBe(0);
+    expect(await paidAt(new Date("2026-10-17T20:00:00.001Z"))).toBe(30);
+  });
+
+  it("R-613: the day boundary is exact (instants at the local midnight, the issue day by its stamp)", async () => {
+    const readE = (at: Date) =>
+      readReceivables(prisma, { tenantId: tenantE, now: NOW, zone: ZONE, tenantContext: null, at });
+    const label = (id: string) => [...ids].find(([, v]) => v === id)?.[0];
+    const { rows, summary } = await readE(AT);
+    const got = rows.map((r) => [label(r.invoiceId) ?? "", r.kind, r.balance] as const);
+    expect([...got].sort((x, y) => x[0].localeCompare(y[0]))).toEqual([
+      ["E-PAY", "OWED", 51],
+      ["E-WO-AT", "OWED", 25],
+    ]);
+    expect(summary.openBalance).toBe(76);
+    // one tenant day later (the end of 11-01 is 06:00Z, CST): the 11-01 invoice is on, the midnight payments counted
+    const next = await readE(startOfLocalDay("2026-11-02", ZONE));
+    expect(next.rows.map((r) => [label(r.invoiceId), r.balance])).toEqual([
+      ["E-PAY", 100 - 10 - 20 - 4], // 30 and 9 reversed at 11-01 00:00 local, 7 and 5 on 10-31
+      ["E-ISSUE", 40],
+    ]);
   });
 
   it("T12: at `now`, the historical body equals today's body row for row and cent for cent (consistent data)", async () => {
-    const at = new Date(); // after every fixture date; the exported SQL is called directly
+    // the end of the real tenant today: after every fixture date; the exported SQL is called directly
+    const tomorrow = addCalendarDays(
+      new Date(`${tenantTodayDay(ZONE, new Date())}T00:00:00.000Z`),
+      1,
+    );
+    const at = startOfLocalDay(tomorrow.toISOString().slice(0, 10), ZONE);
     type Raw = {
       id: string;
       status: string;
@@ -496,7 +576,7 @@ describeDb("readReceivables historical mode (`at`), W-1475 S1, real Postgres", (
       )
       .map(shape)
       .sort((x, y) => x.id.localeCompare(y.id));
-    const hist = ((await prisma.$queryRaw(receivablesAtSql(tenantP, at))) as Raw[])
+    const hist = ((await prisma.$queryRaw(receivablesAtSql(tenantP, at, ZONE))) as Raw[])
       .map(shape)
       .sort((x, y) => x.id.localeCompare(y.id));
     expect(today.length).toBeGreaterThan(10); // the matrix is not vacuous
