@@ -206,6 +206,16 @@ describe("SubscriptionBillingExtras.read (B4 view fields)", () => {
     expect(stripe.getInvoiceFacts).toHaveBeenCalledTimes(1);
     expect(stripe.getDefaultCardSummary).toHaveBeenCalledTimes(1);
   });
+
+  it("a price override clears the next-charge cache", async () => {
+    const { extras, stripe } = make();
+    expect((await extras.read("t1", SUB)).nextCharge?.amount).toBe(149);
+    // AUTOPAY-1 PR-S: the platform admin sets a $99 fee; Stripe's preview now says so.
+    stripe.previewNextInvoice.mockResolvedValue({ amount_due: 9900 });
+    extras.forgetNextCharge("t1"); // the one call updateTenantPriceOverride makes after its write
+    expect((await extras.read("t1", SUB)).nextCharge?.amount).toBe(99);
+    expect(stripe.previewNextInvoice).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("SubscriptionBillingExtras.hostedInvoiceUrl (the admin's Pay link)", () => {

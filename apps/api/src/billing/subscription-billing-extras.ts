@@ -196,6 +196,11 @@ export class SubscriptionBillingExtras {
     };
   }
 
+  /** AUTOPAY-1 PR-S: a price override changes what the next renewal charges; drop the cached preview (and card). */
+  forgetNextCharge(tenantId: string): void {
+    this.cache.delete(`card:${tenantId}`);
+  }
+
   /**
    * The hosted invoice page for the admin's Pay button. Null unless Stripe still shows the invoice as OWED (B3's one
    * predicate: `open` with an amount remaining) - a paid / void / written-off invoice must never get a pay link.

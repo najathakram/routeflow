@@ -105,7 +105,7 @@ import {
   type LeavingAddon,
 } from "../billing/addon-inclusion";
 import { dunningZone } from "../billing/dunning-zone";
-import { formatInZone } from "../billing/subscription-billing-extras";
+import { formatInZone, SubscriptionBillingExtras } from "../billing/subscription-billing-extras";
 import { SubscriptionMutationService } from "../billing/subscription-mutation.service";
 import { TenantStatusGuard } from "../tenant/tenant-status.guard";
 import { API_ERROR_CODES } from "../common/api-error-codes";
@@ -224,6 +224,8 @@ export class PlatformAdminService {
     @Optional() private readonly dunning?: DunningService,
     // SA-786 S2: bills an add-on the old plan included after an instant down-move committed (STRIPE mode).
     @Optional() private readonly mutations?: SubscriptionMutationService,
+    // AUTOPAY-1 PR-S: a price override drops the cached next-charge preview (else stale up to 5 min).
+    @Optional() private readonly billingExtras?: SubscriptionBillingExtras,
   ) {}
 
   /**
@@ -2603,6 +2605,7 @@ export class PlatformAdminService {
       }
     }
 
+    this.billingExtras?.forgetNextCharge(id);
     const pricing = await this.platformPricingService.resolveTenantPricing(id);
     // The audit row goes BEFORE the ledger half: the price has changed, so an admin must never get a 500
     // with no audit trail. The ledger converges on the next sync if its half fails.

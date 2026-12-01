@@ -22,7 +22,7 @@ export type CardState = "current" | "due" | "overdue" | "processing" | "read-onl
 export interface BillingCardModel {
   state: CardState;
   pill: { label: string; tone: "success" | "info" | "warning" | "neutral" };
-  /** The 28/34 line: "$149.00 / month", "$149.00 due by Oct 15", ... null hides it (a missing field hides its line). */
+  /** The 28/34 line: "$149.00 on Nov 1", "$149.00 due by Oct 15", ... null hides it (a missing field hides its line). */
   amountLine: string | null;
   /** The 13/18 line under it. */
   subLine: string | null;
@@ -112,16 +112,17 @@ export function billingCardModel(
   let subTone: BillingCardModel["subTone"] = "normal";
 
   if (state === "current") {
-    const price = view.cycle === "ANNUAL" ? view.annualPrice : view.monthlyPrice;
-    amountLine =
-      price != null && !view.isCustom
-        ? `${billingMoney(price)} / ${view.cycle === "ANNUAL" ? "year" : "month"}`
-        : null;
+    // AUTOPAY-1 PR-S: a scheduled cancel charges nothing, so it is neither "Autopay on" nor a next charge.
+    const ending = view.cancelAtPeriodEnd === true;
     // Autopay facts are an admin's (the API trims them for an operator); a missing part hides itself.
     const card = view.paymentMethodSummary;
-    const next = view.nextCharge;
+    const next = ending ? null : view.nextCharge;
+    // What Stripe's preview says the next invoice charges: never the catalog price (no fallback amount).
+    amountLine = next
+      ? `${billingMoney(next.amount)}${next.dateLabel ? ` on ${next.dateLabel}` : ""}`
+      : null;
     const parts = [
-      card ? "Autopay on" : null,
+      card && !ending ? "Autopay on" : null,
       card ? `${brand(card.brand)} •••• ${card.last4}` : null,
       next?.dateLabel ? `next charge ${next.dateLabel}` : null,
     ].filter((p): p is string => !!p);

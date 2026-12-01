@@ -59,6 +59,7 @@ export const BILLING_STATUS_STATES = Object.keys(STATE_SET) as BillingStatusStat
 export type BillingStatusSubscription = Pick<
   SubscriptionView<Date | string>,
   | "status"
+  | "cancelAtPeriodEnd"
   | "trialEndsAt"
   | "readOnlyReason"
   | "pastDueInvoiceId"
@@ -258,10 +259,12 @@ function decide(i: BillingStatusInput): Decision {
   }
 
   // Never "paid up" on a guess: Stripe must have answered (`billingState === "current"`), a card must be on file, and
-  // a next charge must exist (it proves a subscription; the sentence needs both figures, S12).
+  // a next charge must exist (it proves a subscription; the sentence needs both figures, S12). A scheduled cancel
+  // (AUTOPAY-1 PR-S) means no automatic payment is coming: say nothing.
   if (
     s.status === ACTIVE &&
     s.billingState === "current" &&
+    !s.cancelAtPeriodEnd &&
     s.paymentMethodSummary &&
     s.nextCharge
   ) {
