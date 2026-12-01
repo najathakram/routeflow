@@ -180,9 +180,10 @@ export const SEAT_QUEUE_DIR = "verify-seat-queue";
 
 // Seat-lock race (lead 2026-12-01 ~10:05Z: five pushes refused at once with "EPERM ... verify-seat-2.lock" after a
 // dead holder's seat was freed). On Windows a directory that another process is deleting or creating answers
-// mkdir/rm/write with EPERM, EBUSY or EACCES (and ENOTEMPTY / ENOENT mid-delete). Those mean "someone else is on
-// that seat right now": try the next seat or wait. They are never a verify failure.
-export const SEAT_RACE_CODES = new Set(["EPERM", "EBUSY", "EACCES", "ENOTEMPTY", "ENOENT"]);
+// mkdir/rm/write with EPERM or EBUSY (and ENOTEMPTY / ENOENT mid-delete). Those mean "someone else is on that seat
+// right now": try the next seat or wait. They are never a verify failure. EACCES is NOT one (R-661): libuv maps the
+// Windows sharing and delete-pending races to EBUSY / EPERM, so EACCES is a real permission fault and fails at once.
+export const SEAT_RACE_CODES = new Set(["EPERM", "EBUSY", "ENOTEMPTY", "ENOENT"]);
 export const isSeatRace = (e) => SEAT_RACE_CODES.has(e?.code);
 /** rm that loses a race quietly (true when the path is gone afterwards or someone else holds it). */
 function quietRm(p, opts = { force: true }) {
