@@ -226,11 +226,20 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
    * rows through the one writer. Variants:
    *  - `on`: the switch (default on);
    *  - `dA`: A's delivered figure (default 10, with an office DELIVERED row); 0 = a legacy line with no figure and no row;
+   *  - `qA`: A's quantity (default 10); with `dA` above it, an over-delivered line (a later cut below what left);
+   *  - `partial`: the order is PARTIALLY_DELIVERED and a line delivered short of its qty is PARTIAL;
    *  - `withB`: a second line, 5 x B at $4, delivered `withB.d` (an office row when d > 0);
    *  - `paid`: a CASH payment on the invoice.
    */
   async function seed(
-    opts: { on?: boolean; dA?: number; withB?: { d: number }; paid?: number } = {},
+    opts: {
+      on?: boolean;
+      dA?: number;
+      qA?: number;
+      partial?: boolean;
+      withB?: { d: number };
+      paid?: number;
+    } = {},
   ) {
     tenantSeq += 1;
     const slug = assertTestTenant(`qa-if1s2-${RUN}-${tenantSeq}`, "invoice-led-edit.db.spec.ts");
@@ -272,12 +281,18 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     const pC = await product("C", 5, 40);
     const dA = opts.dA ?? 10;
     const lines = [
-      { product: pA, qty: 10, price: 5, d: dA },
+      { product: pA, qty: opts.qA ?? 10, price: 5, d: dA },
       ...(opts.withB ? [{ product: pB, qty: 5, price: 4, d: opts.withB.d }] : []),
     ];
     const total = lines.reduce((s, l) => s + l.qty * l.price, 0);
     const order = await prisma.order.create({
-      data: { customerId: customer.id, status: "DELIVERED", subtotal: total, total, tenantId },
+      data: {
+        customerId: customer.id,
+        status: opts.partial ? "PARTIALLY_DELIVERED" : "DELIVERED",
+        subtotal: total,
+        total,
+        tenantId,
+      },
     });
     const items: { id: string }[] = [];
     for (const l of lines) {
@@ -286,7 +301,7 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
           tenantId,
           orderId: order.id,
           productId: l.product.id,
-          status: "DELIVERED",
+          status: opts.partial && l.d < l.qty ? "PARTIAL" : "DELIVERED",
           qty: l.qty,
           deliveredQty: l.d,
           invoicedQty: l.qty,
@@ -318,7 +333,7 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
           lines.map((l) => ({
             productId: l.product.id,
             type: MovementType.SALE,
-            quantity: -l.qty,
+            quantity: -Math.max(l.qty, l.d), // booked = max(qty, delivered), as the engine books it
             reference: orderStockReference(order.id),
             notes: "CREATE",
           })),
@@ -673,5 +688,75 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     const r = await truckReturn(s, 10);
     expect(await returnedOf(s)).toBe(10);
     expect(r).toEqual({ neverBilled: 0, estimate: 50 });
+  }, 90_000);
+
+  // --- Amendment 1 pins (R-731): the switch-off over-delivered line, partial delivery, the void step -------------------
+
+  /** An office (OPERATOR-created) STANDARD return of `qty` x A, approved and received with restock: billed first. */
+  async function officeReturn(s: Seeded, qty: number) {
+    const created: any = await tenantCtx.run(s.tenantId, () =>
+      returnsService.create(
+        { orderId: s.order.id, reason: "EXCESS_ORDER", items: [{ productId: s.pA.id, qty }] },
+        s.users.OPERATOR,
+        "OPERATOR",
+      ),
+    );
+    await tenantCtx.run(s.tenantId, () => returnsService.approve(created.id));
+    await tenantCtx.run(s.tenantId, () =>
+      returnsService.receive(created.id, s.users.OPERATOR, { restock: true }),
+    );
+    const item: any = await prisma.returnItem.findFirstOrThrow({ where: { returnId: created.id } });
+    const estimate = Number(
+      ((await tenantCtx.run(s.tenantId, () => returnsService.findOne(created.id))) as any)
+        .refundEstimate ?? 0,
+    );
+    return { neverBilled: Number(item.neverBilledQty ?? 0), estimate };
+  }
+
+  it("Amendment 1, switch off, order-led {qty 2, delivered 4}: a truck return of 3 is taken (stock +3), never-billed first: 2 never billed, refund 1 piece (5.00)", async () => {
+    const s = await seed({ on: false, qA: 2, dA: 4 });
+    const r = await truckReturn(s, 3); // master: 400 (the cap read qty 2)
+    expect(await returnedOf(s)).toBe(3);
+    expect(r).toEqual({ neverBilled: 2, estimate: 5 });
+  }, 90_000);
+
+  it("Amendment 1, switch off, order-led {qty 2, delivered 4}: an office return of 3 is taken (stock +3), billed first: refund never above the 2 billed pieces (10.00)", async () => {
+    const s = await seed({ on: false, qA: 2, dA: 4 });
+    const r = await officeReturn(s, 3); // master: 400 (the cap read qty 2)
+    expect(await returnedOf(s)).toBe(3);
+    expect(r).toEqual({ neverBilled: 0, estimate: 10 }); // wrong value: 15.00 (a refund for a piece nobody paid for)
+  }, 90_000);
+
+  it("Amendment 1, switch off, order-led {qty 2, delivered 4}: a return of 5 is a 400, no RETURN row", async () => {
+    const s = await seed({ on: false, qA: 2, dA: 4 });
+    await expect(truckReturn(s, 5)).rejects.toMatchObject({ status: 400 });
+    expect(await returnedOf(s)).toBe(0);
+  }, 90_000);
+
+  it("R-731 minor 1: PARTIALLY_DELIVERED 10 / delivered 6, kept cut to 8: one +2 row, delivered stays 6, replay moves nothing", async () => {
+    const s = await seed({ partial: true, dA: 6 });
+    const items = [{ id: s.lineA.id, qty: 8, billOnly: true }];
+    await edit(s, items);
+    expect(
+      (await newRows(s)).map((r) => ({ p: r.productId, type: r.type, q: Number(r.quantity) })),
+    ).toEqual([{ p: s.pA.id, type: "SALE", q: 2 }]); // booked 10 -> 8: only the 2 that never left come back
+    const a = await lineOf(s.lineA.id);
+    expect({ qty: Number(a.qty), d: Number(a.deliveredQty) }).toEqual({ qty: 8, d: 6 });
+    expect(await onHand(s.pA.id)).toBe(92);
+    expect(await invoiceQtyOf(s, s.pA.id)).toBe(8);
+    await expectParity(s);
+    await expectReplayMovesNothing(s, items);
+  }, 90_000);
+
+  it("R-731 minor 2: kept take-off of the only billed line goes to the void step: 409 ORDER_EDIT_EMPTIES_INVOICE, 0 rows", async () => {
+    const s = await seed();
+    await expect(edit(s, [{ id: s.lineA.id, action: "CANCEL", billOnly: true }])).rejects.toEqual(
+      conflictCode("ORDER_EDIT_EMPTIES_INVOICE"),
+    ); // wrong value: 200 and an invoice billing nothing
+    expect(await newRows(s)).toEqual([]);
+    const a = await lineOf(s.lineA.id);
+    expect({ status: a.status, qty: Number(a.qty) }).toEqual({ status: "DELIVERED", qty: 10 });
+    expect(await invoiceQtyOf(s, s.pA.id)).toBe(10);
+    await expectParity(s);
   }, 90_000);
 });
