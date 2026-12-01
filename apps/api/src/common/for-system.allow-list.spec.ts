@@ -84,6 +84,10 @@ export const ALLOWED: ReadonlyArray<{ file: string; reason: string }> = [
     file: "onboarding/onboarding-lifecycle.service.ts",
     reason: "onboarding: purge expired intake files across businesses",
   },
+  {
+    file: "billing/payment-due-notice.cron.ts",
+    reason: "billing: payment due notices across businesses",
+  },
 ];
 
 export interface Found {
@@ -343,6 +347,12 @@ export const CONVERTED_JOBS: ReadonlyArray<{
     cls: "OnboardingLifecycleService",
     method: "purgeIntakeFilesCron",
     reason: "onboarding: purge expired intake files across businesses",
+  },
+  {
+    file: "billing/payment-due-notice.cron.ts",
+    cls: "PaymentDueNoticeCron",
+    method: "run",
+    reason: "billing: payment due notices across businesses",
   },
 ];
 
