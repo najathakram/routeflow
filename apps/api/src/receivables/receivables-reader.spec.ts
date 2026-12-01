@@ -104,6 +104,18 @@ describe("readReceivables: guards (T8)", () => {
     expect(calls[0].sql).not.toMatch(/NOW\(\)/i);
     expect(receivablesSql("t-acme").sql).not.toMatch(/ANY\(/);
   });
+
+  it("orders in SQL: by customer and due date, or newest issue date first with the invoice number as tiebreak", async () => {
+    const { db, calls } = fakeDb([sqlRow()]);
+    await readReceivables(db, { ...scope, order: "issuedNewestFirst" });
+    const by = (sql: string) => sql.slice(sql.lastIndexOf("ORDER BY")).replace(/\s+/g, " ").trim();
+    expect(by(calls[0].sql)).toBe(
+      'ORDER BY "i"."issueDate" DESC, "i"."invoiceNumber" ASC, "i"."id"',
+    );
+    expect(by(receivablesSql("t-acme").sql)).toBe(
+      'ORDER BY "i"."customerId", "i"."dueDate" ASC NULLS FIRST, "i"."id"',
+    );
+  });
 });
 
 describe("the one mapper", () => {

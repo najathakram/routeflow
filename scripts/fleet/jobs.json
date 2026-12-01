@@ -60,7 +60,9 @@
         "scripts/fleet/probe.mjs",
         "ops",
         "--url",
-        "http://127.0.0.1:4317/api/health"
+        "http://127.0.0.1:4317/api/health",
+        "--alerts",
+        "C:/ClaudeCode/rf-mobile-release/graphify-out/REFRESH-ALERT.txt"
       ],
       "everyMinutes": 5,
       "timeoutSec": 30,
@@ -72,6 +74,24 @@
       "everyMinutes": 5,
       "timeoutSec": 30,
       "machine": "any"
+    },
+    {
+      "id": "graph-refresh",
+      "command": [
+        "node",
+        "scripts/fleet/graph-job.mjs",
+        "--host",
+        "C:/ClaudeCode/rf-mobile-release",
+        "--min-behind",
+        "1",
+        "--min-gap-min",
+        "120",
+        "--full-every-h",
+        "24"
+      ],
+      "everyMinutes": 5,
+      "timeoutSec": 60,
+      "machine": "win32"
     },
     {
       "id": "master-green",

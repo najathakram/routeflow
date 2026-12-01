@@ -165,6 +165,9 @@ describe("A-G7: expectedPaymentMethod is written only in to-collect.ts (OP-7)", 
     // SA-1551 R1: the receivables row carries the decoration (T15). 3 = the `ReceivableRow` and `SqlRow` members and
     // the one mapper line.
     ["receivables/receivables-reader.ts", 3],
+    // SA-1551 R2: the test-only mapper from invoice fixtures to the reader's SQL row (no database at all). 1 = the
+    // mapped row line.
+    ["testing/receivables-raw-rows.ts", 1],
   ]);
   const DB_WRITE =
     /\.\s*(?:create|createMany|update|updateMany|upsert|delete|deleteMany)\s*\(|\$executeRaw|UPDATE\s+"Invoice"/;
