@@ -688,6 +688,38 @@ export class BillingService {
   }
 
   /**
+   * AUTOPAY-1 PR-1 (C3): the plan's monthly figure a pick session for `planKey` would bill, read the way the session reads
+   * it (`readPickTerms`, then {@link offerPlanPricing}): the pinned version and the business's own fee for the plan it is
+   * on, the published price for another. The quote's CHECKOUT `monthly` is this, never the catalog `subtotalMonthly`.
+   * Reads only; a pick the checkout would refuse throws the same coded refusal here.
+   */
+  async checkoutPickMonthly(tenantId: string, planKey: string): Promise<number> {
+    const terms = await readPickTerms(
+      { prisma: this.prisma, catalog: this.catalog! },
+      tenantId,
+      planKey,
+    );
+    const plan = await this.offerPlanPricing(terms, () =>
+      this.pricing.resolveTenantPricing(tenantId),
+    );
+    return roundMoney(plan.monthly);
+  }
+
+  /**
+   * The plan line an offer bills: a DIFFERENT picked plan at its published price, else the plan the business is on, from
+   * `pinned` (its pin and own fee). The read is passed in so the slot's reader (`checkoutOffer`) names it under the lock.
+   */
+  private async offerPlanPricing(
+    pick: PickTerms | undefined,
+    pinned: () => Promise<{ planKey: string; planName: string; monthly: number }>,
+  ): Promise<{ planKey: string; planName: string; monthly: number }> {
+    if (pick && !pick.sameAsPinned) {
+      return { planKey: pick.planKey, planName: pick.planName, monthly: pick.monthly! };
+    }
+    return pinned();
+  }
+
+  /**
    * The checkout's refusals that read the business's subscription, any catch-up claim, an overdue invoice and Stripe.
    * Called outside the lock as the fast refusal, and again under a plan pick's hold (`beforeOffer`).
    */
@@ -776,9 +808,9 @@ export class BillingService {
       moved ? { asPlanKey: moved.planKey } : {},
     );
     const anchor = planCheckoutAnchor(new Date());
-    const pricing = moved
-      ? { planKey: moved.planKey, planName: moved.planName, monthly: moved.monthly! }
-      : await this.pricing.resolveTenantPricing(tenantId);
+    const pricing = await this.offerPlanPricing(pick, () =>
+      this.pricing.resolveTenantPricing(tenantId),
+    );
     const priceData = moved
       ? await this.pricing.checkoutPriceData(tenantId, interval, undefined, { plan: pricing })
       : await this.pricing.checkoutPriceData(tenantId, interval);

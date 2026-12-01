@@ -4,6 +4,7 @@
  * Tests use the standard createMockPrisma() helper so no real DB is needed.
  */
 
+jest.mock("./backsync-stock-settle", () => ({ settleBackSyncStock: jest.fn() })); // B1530: db spec
 // Prevent Jest from traversing ESM-only dependencies
 jest.mock("./invoice-pdf.service", () => ({
   InvoicePdfService: jest.fn().mockImplementation(() => ({

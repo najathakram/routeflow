@@ -38,6 +38,11 @@ import { SystemConfigService } from "../system-config/system-config.service";
 import { PlatformConfigService } from "../platform-admin/platform-config.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { createMockPrisma } from "../testing/prisma-mock";
+import {
+  customersFromFindMany,
+  isReceivablesStatement,
+  receivablesFromFindMany,
+} from "../testing/receivables-raw-rows";
 
 const MOCK_TXN = {
   id: "txn-1",
@@ -76,6 +81,9 @@ describe("BookkeepingService — overdue ages in the tenant zone (#2493/SA-488)"
 
   beforeEach(async () => {
     prisma = createMockPrisma();
+    // SA-1551 R2: the receivables reader's one statement answers from the seeded invoice.findMany fixtures
+    prisma.$queryRaw.mockImplementation(receivablesFromFindMany(prisma) as any);
+    prisma.customer.findMany.mockImplementation(customersFromFindMany(prisma) as any);
     invoiceService = { getOrGenerate: jest.fn() };
     recordAiUsage = jest.fn();
     mockAnthropicCreate.mockReset();
@@ -181,11 +189,17 @@ describe("BookkeepingService — overdue ages in the tenant zone (#2493/SA-488)"
   it("summary's overdue count uses the tenant's day as its cutoff", async () => {
     zone(LA);
     prisma.invoice.findMany.mockResolvedValue([]);
-    prisma.$queryRaw.mockResolvedValue([{ count: 0 }]);
+    prisma.$queryRaw.mockImplementation(
+      receivablesFromFindMany(prisma, () => [{ count: 0 }]) as any,
+    );
     await service.getSummary().catch(() => undefined);
     // SA-770: the count is the balance-due SQL; the cutoff rides as a bound value.
-    expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
-    const { values } = prisma.$queryRaw.mock.calls[0][0] as { values: unknown[] };
+    expect(
+      prisma.$queryRaw.mock.calls.filter((c: any[]) => !isReceivablesStatement(c[0])),
+    ).toHaveLength(1);
+    const { values } = prisma.$queryRaw.mock.calls
+      .map((c: any[]) => c[0])
+      .find((q: unknown) => !isReceivablesStatement(q)) as { values: unknown[] };
     // The LA tenant's today is still Sep 25, so only invoices due BEFORE Sep 25 count.
     expect(values).toContain(due.toISOString());
   });

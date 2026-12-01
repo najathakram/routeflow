@@ -85,6 +85,7 @@ lead-relay-self-test | selftest | scripts/lead-relay.self-test.mjs;scripts/lead-
 merged-prs-self-test | selftest | scripts/lib/merged-prs.self-test.mjs;scripts/lib/merged-prs.mjs;scripts/lib/ | node scripts/lib/merged-prs.self-test.mjs
 lane-idle-self-test | selftest | scripts/lane-idle.self-test.mjs;scripts/lane-idle.mjs;scripts/lib/ | node scripts/lane-idle.self-test.mjs
 link-node-modules-self-test | selftest | scripts/link-node-modules.self-test.mjs;scripts/link-node-modules.mjs | node scripts/link-node-modules.self-test.mjs
+tree-install-self-test | selftest | scripts/tree-install.self-test.mjs;scripts/tree-install.mjs | node scripts/tree-install.self-test.mjs
 verify-gate-self-test | selftest,required,env:RF_READ_TRACE_ROW=verify-gate-self-test | scripts/verify-gate.mjs;scripts/verify-gate.self-test.mjs;scripts/verify-turbo.mjs;package.json;.husky/pre-push;scripts/verify-chain.txt | node --import ./scripts/lib/read-trace.mjs scripts/verify-gate.self-test.mjs
 launch-once-self-test | selftest | tools/ci-runner/launch-once.self-test.mjs;tools/ci-runner/launch-once.mjs;tools/ci-runner/ | node tools/ci-runner/launch-once.self-test.mjs
 verify-chain-test | selftest,required | scripts/verify-chain.mjs;scripts/lib/verify-chain.mjs;scripts/lib/verify-chain.test.mjs;scripts/verify-chain.txt;package.json | node --test scripts/lib/verify-chain.test.mjs

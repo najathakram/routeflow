@@ -4775,7 +4775,7 @@ describe("B1406 — subscribe() refuses cycle ANNUAL for every tenant (T31, T32)
 
   it("T31(ii): card-first flag ON, picks ANNUAL: the year refusal answers BEFORE the card-first gate (not CHOOSE_PLAN_AT_CHECKOUT)", async () => {
     const m = make({ tenantStatus: "TRIAL", sub: CARD_PAYER });
-    (m.svc as any).cardFirst = { isEnabled: jest.fn().mockResolvedValue(true) };
+    (m.svc as any).cardFirst = { read: jest.fn().mockResolvedValue("on") };
     (m.prisma as any).auditLog = { findFirst: jest.fn().mockResolvedValue(null) }; // isLinkPending read
     await refusal(m.svc.subscribe("t1", { planKey: "STARTER", cycle: "ANNUAL" }, "u1"));
     noWrites(m);
