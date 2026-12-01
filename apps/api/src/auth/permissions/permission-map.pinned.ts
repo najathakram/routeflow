@@ -27,6 +27,8 @@ export const PERMISSION_MAP: Readonly<Record<string, string>> = {
   "AnalyticsController.getTurnover": "REPORTS",
   "AppController.healthCheck": "UNGUARDED",
   "AppLinksController.get": "BASE",
+  "AuditController.activity": "ADMIN",
+  "AuditController.history": "FINANCE|CATALOG",
   "AuthController.appleLink": "UNGUARDED",
   "AuthController.appleNonce": "UNGUARDED",
   "AuthController.appleNotifications": "UNGUARDED",

@@ -1,0 +1,157 @@
+/**
+ * W-1504 PR-7a-2 (R13; T32), real Postgres over HTTP: History and Activity behind the real `RolesGuard` and the
+ * handler's enforced read access. Only the JWT check is replaced (the token's claims come from test headers). The
+ * global permissions mode is shadow, so the FINANCE refusal below can only come from the handler's own check.
+ * Throwaway `qa-audit-*` tenants (`assertTestTenant` via the payment seeder). DB lane.
+ */
+import request from "supertest";
+import { INestApplication, ValidationPipe } from "@nestjs/common";
+import { Test } from "@nestjs/testing";
+import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
+import { RolesGuard } from "../auth/guards/roles.guard";
+import { OperatorPermissionsService } from "../auth/permissions/operator-permissions.service";
+import { createPaymentSeeder } from "../common/testing/payment-db-harness";
+import { describeDb } from "../common/testing/db-spec";
+import { listenOnLoopback } from "../common/testing/listen-loopback";
+import { PrismaService } from "../prisma/prisma.service";
+import { TenantContextService } from "../tenant/tenant-context.service";
+import { writeAuditEvent } from "./audit-event";
+import { AuditController } from "./audit.controller";
+
+const FILE = "audit.controller.db.spec.ts";
+
+describeDb("audit routes (real Postgres, real RolesGuard)", () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+  let seed: ReturnType<typeof createPaymentSeeder>;
+  let tenantId: string;
+  let invoiceId: string;
+  const staff: Record<"admin" | "opFinanceOff" | "opFinanceOn" | "buyer", string> = {} as never;
+
+  beforeAll(async () => {
+    prisma = new PrismaService(new TenantContextService());
+    await prisma.$connect();
+    seed = createPaymentSeeder(prisma, "auditr", FILE);
+    tenantId = await seed.tenant("routes");
+    invoiceId = await seed.invoice(tenantId, await seed.customer(tenantId), 40);
+    const user = async (k: keyof typeof staff, role: string, denied: string[] = []) => {
+      const u = await prisma.user.create({
+        data: {
+          email: `${k}-${tenantId.slice(0, 8)}@example.invalid`,
+          username: `acme-${k}-${tenantId.slice(0, 8)}`,
+          role,
+          tenantId,
+          deniedPermissionGroups: denied,
+        } as never,
+      });
+      staff[k] = (u as { id: string }).id;
+    };
+    await user("admin", "TENANT_ADMIN");
+    await user("opFinanceOff", "OPERATOR", ["FINANCE"]);
+    await user("opFinanceOn", "OPERATOR", ["BAD_DEBT"]);
+    await user("buyer", "CUSTOMER");
+    // AuditTx refuses the global client: the row goes through a transaction, as the writers do.
+    await prisma.$transaction((tx) =>
+      writeAuditEvent(tx, {
+        tenantId,
+        action: "invoice.voided",
+        entity: { type: "invoice", id: invoiceId },
+        actor: { userId: staff.admin, impersonatedBy: null, via: "STAFF" },
+        before: { status: "SENT" },
+        after: { status: "VOID" },
+        refs: [],
+      }),
+    );
+
+    const moduleRef = await Test.createTestingModule({
+      controllers: [AuditController],
+      providers: [
+        { provide: PrismaService, useValue: prisma },
+        TenantContextService,
+        OperatorPermissionsService,
+        RolesGuard,
+      ],
+    })
+      .overrideGuard(JwtAuthGuard)
+      .useValue({
+        canActivate: (ctx: any) => {
+          const req = ctx.switchToHttp().getRequest();
+          const role = req.headers["x-test-role"];
+          if (!role) return false; // no token
+          req.user = { sub: req.headers["x-test-sub"], tenantId, role };
+          return true;
+        },
+      })
+      .compile();
+    app = moduleRef.createNestApplication();
+    app.useGlobalPipes(new ValidationPipe({ transform: true, whitelist: true }));
+    await listenOnLoopback(app);
+  });
+
+  afterAll(async () => {
+    await app?.close();
+    if (seed?.tenantIds.length) {
+      const t = { in: seed.tenantIds };
+      await prisma.auditLog.deleteMany({ where: { tenantId: t } });
+      await prisma.invoice.deleteMany({ where: { tenantId: t } });
+      await prisma.customer.deleteMany({ where: { tenantId: t } });
+      await prisma.user.deleteMany({ where: { tenantId: t } });
+      await prisma.tenant.deleteMany({ where: { id: t } });
+    }
+    await prisma?.$disconnect();
+  });
+
+  const get = (path: string, who?: keyof typeof staff, role?: string) => {
+    const r = request(app.getHttpServer()).get(path);
+    return who ? r.set("x-test-role", role!).set("x-test-sub", staff[who]) : r;
+  };
+  const history = () => `/audit/history?entityType=invoice&entityId=${invoiceId}`;
+
+  it("a tenant admin reads the invoice's history, with the actor's name", async () => {
+    const res = await get(history(), "admin", "TENANT_ADMIN");
+    expect(res.status).toBe(200);
+    expect(res.body.entries).toHaveLength(1);
+    expect(res.body.entries[0]).toMatchObject({
+      label: "Invoice voided",
+      actor: { id: staff.admin },
+    });
+  });
+
+  it("an operator with FINANCE on reads it", async () => {
+    expect((await get(history(), "opFinanceOn", "OPERATOR")).status).toBe(200);
+  });
+
+  it("T32: an operator with FINANCE off gets 403 (enforced although the guard is in shadow)", async () => {
+    const res = await get(history(), "opFinanceOff", "OPERATOR");
+    expect(res.status).toBe(403);
+    expect(res.body).toMatchObject({ code: "PERMISSION_DENIED", groups: ["FINANCE"] });
+  });
+
+  it("T32: an operator asking for /audit/activity gets 403; the tenant admin gets 200", async () => {
+    expect((await get("/audit/activity", "opFinanceOn", "OPERATOR")).status).toBe(403);
+    const res = await get("/audit/activity", "admin", "TENANT_ADMIN");
+    expect(res.status).toBe(200);
+    expect(res.body.entries.map((e: { action: string }) => e.action)).toEqual(["invoice.voided"]);
+  });
+
+  it("T32: a buyer token is refused on both routes; no token is refused", async () => {
+    expect((await get(history(), "buyer", "CUSTOMER")).status).toBe(403);
+    expect((await get("/audit/activity", "buyer", "CUSTOMER")).status).toBe(403);
+    expect((await get(history())).status).toBe(403);
+  });
+
+  it("an operator never reads people history; an unknown entity type is a 400", async () => {
+    expect(
+      (
+        await get(
+          `/audit/history?entityType=User&entityId=${staff.admin}`,
+          "opFinanceOn",
+          "OPERATOR",
+        )
+      ).status,
+    ).toBe(403);
+    expect(
+      (await get(`/audit/history?entityType=Order&entityId=x`, "admin", "TENANT_ADMIN")).status,
+    ).toBe(400);
+  });
+});
