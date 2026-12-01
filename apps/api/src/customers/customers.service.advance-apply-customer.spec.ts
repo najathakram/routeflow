@@ -1,6 +1,6 @@
 import "reflect-metadata";
 import { Test, TestingModule } from "@nestjs/testing";
-import { BadRequestException, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
@@ -57,6 +57,7 @@ describe("CustomersService.applyAdvancePaymentToInvoice — customer match (B808
   const expectNothingWritten = () => {
     expect(prisma.invoicePayment.create).not.toHaveBeenCalled();
     expect(prisma.advancePayment.update).not.toHaveBeenCalled();
+    expect(prisma.advancePayment.updateMany).not.toHaveBeenCalled();
     expect(prisma.invoice.update).not.toHaveBeenCalled();
   };
 
@@ -92,6 +93,8 @@ describe("CustomersService.applyAdvancePaymentToInvoice — customer match (B808
     const target = service as unknown as { applyAdvancePaymentToInvoice: ApplyFn };
     apply = (apId, dto, routeCustomerId) =>
       target.applyAdvancePaymentToInvoice(apId, dto, routeCustomerId);
+    // W-1556: the apply debits through one conditional write; by default it matches.
+    prisma.advancePayment.updateMany.mockResolvedValue({ count: 1 });
   });
 
   it("refuses an invoice that belongs to another customer: 400 with the mismatch code, nothing written", async () => {
@@ -123,9 +126,10 @@ describe("CustomersService.applyAdvancePaymentToInvoice — customer match (B808
   it("applies the lesser of the advance balance and the invoice balance for the same customer ($100 advance, $60 invoice -> $60 applied, $40 left)", async () => {
     let balance = 100;
     prisma.advancePayment.findUnique.mockImplementation(async () => advanceOf("cust-a", balance));
-    prisma.advancePayment.update.mockImplementation(async ({ data }: any) => {
+    prisma.advancePayment.updateMany.mockImplementation(async ({ where, data }: any) => {
+      if (balance < where.balance.gte) return { count: 0 };
       balance = Math.round((balance - Number(data.balance.decrement)) * 100) / 100;
-      return { id: "ap-1", balance };
+      return { count: 1 };
     });
     prisma.invoice.findUnique.mockResolvedValue(invoiceOf("cust-a", 60));
 
@@ -143,13 +147,40 @@ describe("CustomersService.applyAdvancePaymentToInvoice — customer match (B808
         }),
       }),
     );
-    expect(prisma.advancePayment.update).toHaveBeenCalledWith(
+    expect(prisma.advancePayment.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({ data: { balance: { decrement: 60 } } }),
     );
     expect(balance).toBe(40);
     expect(prisma.invoice.update).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ status: "PAID" }) }),
     );
+  });
+
+  // W-1556 (SA-1552): the advance read above takes no row lock, so a run reversal (balance 0, :REVERSED) or another
+  // draw can commit before the decrement. The decrement is ONE conditional write (not reversed, balance >= amount);
+  // when it matches nothing the apply throws a coded 409 so its tx rolls back (the InvoicePayment row with it) and the
+  // invoice status is never recomputed off money that was not drawn.
+  it("REG-W1556 refuses (409 ADVANCE_BALANCE_CHANGED) when the conditional decrement matches nothing, and never recomputes the invoice", async () => {
+    prisma.advancePayment.findUnique.mockResolvedValue(advanceOf("cust-a", 100));
+    prisma.invoice.findUnique.mockResolvedValue(invoiceOf("cust-a", 60));
+    prisma.advancePayment.updateMany.mockResolvedValue({ count: 0 }); // reversed (or drawn below 60) meanwhile
+
+    const err: any = await apply("ap-1", { invoiceId: "inv-1" }, "cust-a").catch((e) => e);
+
+    expect(err).toBeInstanceOf(ConflictException);
+    expect(err.getResponse()).toEqual(
+      expect.objectContaining({ code: API_ERROR_CODES.ADVANCE_BALANCE_CHANGED }),
+    );
+    expect(prisma.advancePayment.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: "ap-1",
+        balance: { gte: 60 },
+        OR: [{ reference: null }, { NOT: { reference: { endsWith: ":REVERSED" } } }],
+      },
+      data: { balance: { decrement: 60 } },
+    });
+    expect(prisma.advancePayment.update).not.toHaveBeenCalled();
+    expect(prisma.invoice.update).not.toHaveBeenCalled();
   });
 
   describe("SA-964 §3: a partial apply persists OVERDUE only once the due day ENDED in the tenant's zone", () => {
