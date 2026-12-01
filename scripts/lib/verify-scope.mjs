@@ -283,6 +283,23 @@ export function isFastMode(env = process.env) {
 }
 
 /**
+ * STATIC VERIFY (B1, owner box 2026-12-01 "Should Jest move to CI ... keeping type checks and lint in the local check?"
+ * -> "Yes, move to CI"). The switch the hook exports from scripts/verify-mode.mjs on a feature branch: check-types
+ * (api's IS the spec type ratchet) and lint for the affected scope, no Jest at all; CI runs every suite and a merge
+ * still needs every CI check green. Exactly RF_VERIFY_MODE=static, never under CI or FULL_VERIFY=1, like isFastMode.
+ */
+export function isStaticMode(env = process.env) {
+  return env.RF_VERIFY_MODE === "static" && !env.CI && env.FULL_VERIFY !== "1";
+}
+
+export const STATIC_VERIFY_BANNER =
+  "STATIC VERIFY (owner 2026-12-01): type checks + lint for affected workspaces; Jest runs in CI only. FULL_VERIFY=1 runs everything; RF_VERIFY_JEST=1 adds the related tests.";
+
+/** The last line of a static run (and of the hook's skip line): a types+lint pass is not a merge-ready claim. */
+export const STATIC_NOT_PROOF_LINE =
+  "static: not proof (type checks + lint only; Jest runs in CI, which must be green before a merge)";
+
+/**
  * "A fast push is not proof" (lead ruling 2026-10-28). Three PRs passed a fast push while red on a
  * full verify: the related-only lane never runs the repo-wide pins, and the api unit config ignores
  * every `-script.spec.ts`. So (1) every fast run ends with this exact line, here, in verify-turbo and
@@ -567,7 +584,8 @@ export function decideScope(root, env = process.env, probe = {}) {
   // FAST VERIFY (isFastMode): local runs execute related tests only, and campaign-check defers report
   // coverage to CI, so a stale report is no reason to widen the run — and the --print-stale spawn is
   // skipped outright. Outside fast mode this is exactly the previous behaviour.
-  if (isFastMode(env)) return withStale(scope, []);
+  // STATIC VERIFY runs no jest at all, so the same holds.
+  if (isFastMode(env) || isStaticMode(env)) return withStale(scope, []);
   const stale = "stale" in probe ? probe.stale : staleWorkspaces(root, workspaces);
   return withStale(scope, stale);
 }
