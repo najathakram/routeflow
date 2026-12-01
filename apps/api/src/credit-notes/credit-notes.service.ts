@@ -17,6 +17,7 @@ import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { RegulatedLedgerService, type FiledPeriod } from "../regulated/regulated-ledger.service";
 import { creditRoomRefusal } from "../regulated/credit-reversal-room";
 import { roundMoney, sumConfirmed, remainingCapacity } from "@routeflow/pricing";
+import { creditAdvanceBalanceInTx } from "../customers/advance-balance-write";
 import { InvoiceStatus, PaymentMethod } from "@prisma/client";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { NumberingService } from "../import/numbering.service";
@@ -1630,11 +1631,12 @@ export class CreditNotesService {
     // Skipped only when tenantId is unknown (the documented unwrapped-tx / fire-and-forget
     // case in settleOrderCreditsInTx's own tenantId param), so that narrow legitimate case
     // keeps its pre-existing (id-only) behaviour rather than silently updating zero rows.
-    if (tenantId) {
-      await tx.$executeRaw`UPDATE "AdvancePayment" SET balance = LEAST(amount, balance + ${restore}) WHERE id = ${payment.advancePaymentId} AND "tenantId" = ${tenantId}`;
-    } else {
-      await tx.$executeRaw`UPDATE "AdvancePayment" SET balance = LEAST(amount, balance + ${restore}) WHERE id = ${payment.advancePaymentId}`;
-    }
+    // W-1556: the same capped statement, now in the one advance writer, which also refuses a reversed advance
+    // (coded 409, the order-edit tx rolls back) instead of returning money onto it.
+    await creditAdvanceBalanceInTx(tx, payment.advancePaymentId, restore, {
+      capAtAmount: true,
+      tenantId,
+    });
 
     const inv = await tx.invoice.findUnique({
       where: { id: payment.invoiceId },
