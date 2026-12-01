@@ -179,6 +179,20 @@ describe("IF-1a: POST /invoices replays on its Idempotency-Key", () => {
     expect(prisma.invoice.create).toHaveBeenCalledTimes(1); // and wrote nothing
   });
 
+  it("5b. R-633: a replay whose invoice was voided is the same 410; no number, no write, no send", async () => {
+    const first: any = await service.create(body(10, true), undefined, keyed("k-void"));
+    rows.get(first.id).status = "VOID"; // the invoice was voided after the key landed
+    const err = await service.create(body(10, true), undefined, keyed("k-void")).then(
+      (inv: any) => inv,
+      (e) => e,
+    );
+    expect(err?.getStatus?.()).toBe(410);
+    expect(err?.getResponse?.()).toMatchObject({ code: "INVOICE_REPLAY_TARGET_REMOVED" });
+    expect(numbering.reserveNext).toHaveBeenCalledTimes(1);
+    expect(prisma.invoice.create).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledTimes(1); // only the first create sent it
+  });
+
   it("6. R-635 M2: a create-and-send replay of a still-DRAFT invoice (the first send failed) sends it", async () => {
     send.mockRejectedValueOnce(new Error("smtp down"));
     await expect(service.create(body(10, true), undefined, keyed("k-draft"))).rejects.toThrow();

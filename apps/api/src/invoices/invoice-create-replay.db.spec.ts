@@ -165,6 +165,20 @@ describeDb("IF-1a POST /invoices Idempotency-Key, real Postgres", () => {
     expect(seq(next.invoiceNumber)).toBe(seq(first.invoiceNumber) + 1);
   });
 
+  it("4e. R-633: a replay whose invoice was voided is the same 410 and burns no number", async () => {
+    const first: any = await create(`if1a-void-${run}`);
+    await prisma.invoice.updateMany({ where: { id: first.id }, data: { status: "VOID" } });
+    const err: any = await create(`if1a-void-${run}`).then(
+      (inv) => inv,
+      (e) => e,
+    );
+    expect(err?.getStatus?.()).toBe(410);
+    expect(err?.getResponse?.()).toMatchObject({ code: "INVOICE_REPLAY_TARGET_REMOVED" });
+    expect(await invoiceRows()).toHaveLength(1);
+    const next: any = await create(`if1a-void-next-${run}`);
+    expect(seq(next.invoiceNumber)).toBe(seq(first.invoiceNumber) + 1);
+  });
+
   it("4b. a sequential replay reserves no number: the next new invoice takes the very next one", async () => {
     const first: any = await create(`if1a-seq-${run}`);
     const replay: any = await create(`if1a-seq-${run}`);
