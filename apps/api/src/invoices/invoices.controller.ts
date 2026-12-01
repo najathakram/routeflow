@@ -223,8 +223,12 @@ export class InvoicesController {
    * VOID/WRITTEN_OFF (see `InvoicesService.updateTerms`).
    */
   @Patch(":id/terms")
-  updateTerms(@Param("id") id: string, @Body() dto: UpdateInvoiceTermsDto) {
-    return this.invoicesService.updateTerms(id, dto);
+  updateTerms(
+    @Param("id") id: string,
+    @Body() dto: UpdateInvoiceTermsDto,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return this.invoicesService.updateTerms(id, dto, user);
   }
 
   @Post(":id/send") send(@Param("id") id: string) {

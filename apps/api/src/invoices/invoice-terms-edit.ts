@@ -40,16 +40,23 @@ export interface InvoiceTermsDeps {
  * calls exactly this shape). The internalNotes breadcrumb alone is the
  * reported choice; see this package's report for the full reasoning.
  */
+export type InvoiceTermsInput = {
+  dueDate?: string;
+  paymentTermsLabel?: string;
+  referenceNumber?: string;
+  subject?: string;
+};
+
+/** W-1487 item 22: who is changing the terms (the request's JWT). */
+export type TermsActor = { sub?: string; role?: string | null; impersonatedBy?: string | null };
+
 export async function updateInvoiceTerms(
   deps: InvoiceTermsDeps,
   id: string,
-  dto: {
-    dueDate?: string;
-    paymentTermsLabel?: string;
-    referenceNumber?: string;
-    subject?: string;
-  },
+  dto: InvoiceTermsInput,
+  actor?: TermsActor,
 ) {
+  void actor; // stub: red first
   const tz = await tenantTimeZone(deps.prisma); // SA-495a: the tenant's due day, once per call
   const inv = await deps.prisma.forTenant().invoice.findUnique({
     where: { id },

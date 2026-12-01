@@ -296,7 +296,7 @@ import {
   externalPaidOn,
 } from "./invoice-send-guard";
 import { writeOffInvoice } from "./invoice-write-off";
-import { updateInvoiceTerms } from "./invoice-terms-edit";
+import { updateInvoiceTerms, type InvoiceTermsInput, type TermsActor } from "./invoice-terms-edit";
 import { invoiceStaffDetailFields, readCorrectIssued } from "./invoice-edit-policy";
 import {
   reopenInvoiceFlow,
@@ -3299,16 +3299,8 @@ export class InvoicesService {
   }
 
   /** WP3: narrow post-issue correction (due date, terms label, reference, subject). Body: invoice-terms-edit.ts. */
-  async updateTerms(
-    id: string,
-    dto: {
-      dueDate?: string;
-      paymentTermsLabel?: string;
-      referenceNumber?: string;
-      subject?: string;
-    },
-  ) {
-    return updateInvoiceTerms({ prisma: this.prisma }, id, dto);
+  async updateTerms(id: string, dto: InvoiceTermsInput, actor?: TermsActor) {
+    return updateInvoiceTerms({ prisma: this.prisma }, id, dto, actor); // W-1487: admins only after issue, audited
   }
 
   /**
