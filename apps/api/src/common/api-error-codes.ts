@@ -458,6 +458,10 @@ export const API_ERROR_CODES = {
   STATEMENT_LEDGER_NEGATIVE_OPENING: "STATEMENT_LEDGER_NEGATIVE_OPENING",
   /** 500 from the customer statement routes (W-1475): an activity ledger event with a bad amount or day (or an inverted period) reached the ledger. A code bug; nothing is printed. */
   STATEMENT_LEDGER_BAD_INPUT: "STATEMENT_LEDGER_BAD_INPUT",
+  /** 500 from the receivables reader (W-1475 S1): a historical `at` that is not a local midnight in the tenant's zone (the end of a statement day). A code bug; nothing was read. */
+  RECEIVABLES_AT_NOT_DAY_END: "RECEIVABLES_AT_NOT_DAY_END",
+  /** 500 from the receivables reader (W-1475 S1): a historical `at` at or after `now` (today's figures come from the default body). A code bug; nothing was read. */
+  RECEIVABLES_AT_NOT_PAST: "RECEIVABLES_AT_NOT_PAST",
   SUPPLIER_PAYMENT_NOT_POSITIVE: "SUPPLIER_PAYMENT_NOT_POSITIVE",
   SUPPLIER_PAYMENT_FULLY_PAID: "SUPPLIER_PAYMENT_FULLY_PAID",
   SUPPLIER_PAYMENT_OVER_BALANCE: "SUPPLIER_PAYMENT_OVER_BALANCE",

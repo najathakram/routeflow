@@ -1,4 +1,4 @@
-import { Logger } from "@nestjs/common";
+import { InternalServerErrorException, Logger } from "@nestjs/common";
 import { InvoiceStatus, Prisma } from "@prisma/client";
 import {
   AGING_INTERVAL_DAYS,
@@ -8,6 +8,7 @@ import {
   type ReceivableKind,
   type ReceivablesSummary,
 } from "@routeflow/pricing";
+import { API_ERROR_CODES } from "../common/api-error-codes";
 import { daysLateOn, startOfLocalDay, tenantTodayDay } from "../common/calendar-date";
 import { POST_DELIVERY_ORDER_STATUSES } from "../common/terminal-order-statuses";
 import { computeDepositFields } from "../invoices/deposit-fields";
@@ -17,6 +18,7 @@ import {
   confirmedPaidAtSql,
   confirmedPaidSql,
   type RawSqlDb,
+  type ReceivablesAtCut,
 } from "../invoices/invoice-balance-sql";
 import { OPEN_INVOICE_STATUSES } from "../invoices/invoice-status-sets";
 import { CONFIRMED_STATUS } from "../invoices/payment-predicates";
@@ -152,17 +154,14 @@ export function receivablesSql(
  * - the calendar-date `issueDate` against the stamp of the day `at` begins: issued on or before the statement's day.
  *   Never against `at`: a UTC-midnight stamp read as an instant moves a day for a west-of-UTC tenant.
  */
-export function receivablesAtCut(
-  at: Date,
-  zone: string | null,
-): { at: Date; day: string; issuedBefore: Date } {
-  if (!(at instanceof Date) || Number.isNaN(at.getTime()))
-    throw new Error("receivables: `at` must be a valid Date");
-  const nextDay = tenantTodayDay(zone, at);
-  if (startOfLocalDay(nextDay, zone).getTime() !== at.getTime())
-    throw new Error(
-      `receivables: \`at\` must be a local midnight in ${zone ?? "UTC"} (the end of a statement day), got ${at.toISOString()}`,
-    );
+export function receivablesAtCut(at: Date, zone: string | null): ReceivablesAtCut {
+  const valid = at instanceof Date && !Number.isNaN(at.getTime());
+  const nextDay = valid ? tenantTodayDay(zone, at) : "";
+  if (!valid || startOfLocalDay(nextDay, zone).getTime() !== at.getTime())
+    throw new InternalServerErrorException({
+      code: API_ERROR_CODES.RECEIVABLES_AT_NOT_DAY_END,
+      message: `receivables: \`at\` must be a local midnight in ${zone ?? "UTC"} (the end of a statement day), got ${valid ? at.toISOString() : String(at)}`,
+    });
   return {
     at,
     day: tenantTodayDay(zone, new Date(at.getTime() - 1)),
@@ -185,7 +184,7 @@ export function receivablesAtSql(
 ): Prisma.Sql {
   const cut = receivablesAtCut(at, zone);
   const t = Prisma.sql`${cut.at.toISOString()}::timestamp`;
-  const paid = confirmedPaidAtSql("i", cut.at);
+  const paid = confirmedPaidAtSql("i", cut);
   return Prisma.sql`SELECT "i"."id" AS "id", "i"."invoiceNumber" AS "invoiceNumber", "i"."customerId" AS "customerId",
       "i"."status"::text AS "status", "o"."status"::text AS "orderStatus",
       "i"."total"::text AS "total", (${paid})::text AS "confirmedPaid",
@@ -283,16 +282,13 @@ export async function readReceivables(
     throw new Error("readReceivables: the tenant id differs from the request's tenant");
   const intervalDays = scope.intervalDays ?? AGING_INTERVAL_DAYS;
   agingBucketOf(null, intervalDays); // refuses a bad interval before any read
-  const at = scope.at;
-  if (at !== undefined) {
-    if (!(at instanceof Date) || Number.isNaN(at.getTime()))
-      throw new Error("readReceivables: `at` must be a valid Date");
-    if (at.getTime() >= now.getTime())
-      throw new Error(
-        "readReceivables: `at` must be before `now` (read today's figures without `at`)",
-      );
-  }
-  const cut = at === undefined ? null : receivablesAtCut(at, zone); // refuses a non-midnight `at` before any read
+  // a historical `at` is refused, coded, before any read: not a day end, or not before `now`
+  const cut = scope.at === undefined ? null : receivablesAtCut(scope.at, zone);
+  if (cut && cut.at.getTime() >= now.getTime())
+    throw new InternalServerErrorException({
+      code: API_ERROR_CODES.RECEIVABLES_AT_NOT_PAST,
+      message: "readReceivables: `at` must be before `now` (read today's figures without `at`)",
+    });
   if (scope.customerIds && scope.customerIds.length === 0)
     return { rows: [], summary: summarizeReceivables([]) };
 

@@ -55,27 +55,44 @@ export function confirmedPaidSql(alias: string): Prisma.Sql {
   return Prisma.sql`COALESCE((SELECT SUM(p."amount") FROM "InvoicePayment" p WHERE p."invoiceId" = ${a}."id" AND p."status" = ${CONFIRMED_STATUS}::"PaymentStatus"), 0)`;
 }
 
+/** W-1475 S1: a historical read's cut (`receivablesAtCut`): `at` is a local midnight, `issuedBefore` the stamp of its day. */
+export interface ReceivablesAtCut {
+  at: Date;
+  /** The statement's day, the tenant day before `at` ("YYYY-MM-DD"). */
+  day: string;
+  issuedBefore: Date;
+}
+
 /**
- * W-1475 S1 (SA-B B1): the SQL "Σ amounts that counted toward the `"Invoice"` row named `alias` at the instant `at`",
- * the historical twin of `confirmedPaidSql` (same columns, plus time; `at` is bound, never SQL text, never `NOW()`).
- * A payment counts when it was collected before `at` (`settledAt ?? paidAt`, the `collectedDateOf` rule) AND either it
- * is confirmed now, or it is VOID and was reversed at or after `at` (`voidedAt ?? bouncedAt`: it counted until it was
- * reversed). A VOID payment with neither date never counted (today's behaviour); PENDING and DRAFT never count.
- *
- * Every column here is a real instant, so `at` is compared as one (half-open: an event AT `at` is on the next day, so
- * a reversal at `at` had not happened yet). The invoice's issue day, a calendar-date column, is the caller's filter
- * (`receivablesAtSql`); B7 (a deposit dates on its invoice's issue day) follows from it, since a row is only read once
- * its issue day is on or before the statement's day. A per-invoice scalar: no statement sums across invoices.
+ * W-1475 S1 ruling (c), the SQL twin of `collectedDayOf`: the `"InvoicePayment"` row `alias` was collected
+ * (`settledAt ?? paidAt`) on or before the cut's day. A value at exactly midnight UTC is a typed day's stamp, cut like
+ * `issueDate` (before `issuedBefore`); any other value is an instant, cut at `at`. Both bound, never `NOW()`.
  */
-export function confirmedPaidAtSql(alias: string, at: Date): Prisma.Sql {
+export function collectedBeforeSql(alias: string, cut: ReceivablesAtCut): Prisma.Sql {
+  if (!IDENTIFIER.test(alias))
+    throw new Error(`collectedBeforeSql: "${alias}" is not a plain SQL alias`);
+  const c = Prisma.raw(`COALESCE("${alias}"."settledAt", "${alias}"."paidAt")`);
+  return Prisma.sql`CASE WHEN ${c} = date_trunc('day', ${c}) THEN ${c} < ${cutoffSql(cut.issuedBefore)} ELSE ${c} < ${cutoffSql(cut.at)} END`;
+}
+
+/**
+ * W-1475 S1 (SA-B B1): the SQL "Σ amounts that counted toward the `"Invoice"` row named `alias` at the end of the cut's
+ * day", the historical twin of `confirmedPaidSql` (same columns, plus time; every value bound, never `NOW()`). A payment
+ * counts when it was collected on or before the day (`collectedBeforeSql`, ruling c) AND either it is confirmed now, or
+ * it is VOID and was reversed at or after `at` (`voidedAt ?? bouncedAt`, ruling b: it counted until it was reversed). A
+ * VOID payment with neither date never counted (today's behaviour); PENDING and DRAFT never count. The invoice's issue
+ * day is the caller's filter (`receivablesAtSql`); B7 (a deposit dates on its invoice's issue day) follows from it. A
+ * per-invoice scalar: no statement sums across invoices.
+ */
+export function confirmedPaidAtSql(alias: string, cut: ReceivablesAtCut): Prisma.Sql {
   if (!IDENTIFIER.test(alias))
     throw new Error(`confirmedPaidAtSql: "${alias}" is not a plain SQL alias`);
-  if (!(at instanceof Date) || Number.isNaN(at.getTime()))
-    throw new Error("confirmedPaidAtSql needs a valid `at`");
+  for (const d of [cut.at, cut.issuedBefore])
+    if (!(d instanceof Date) || Number.isNaN(d.getTime()))
+      throw new Error("confirmedPaidAtSql needs a valid cut");
   const a = Prisma.raw(`"${alias}"`);
   const p = Prisma.raw(`"${alias}_p"`);
-  const t = cutoffSql(at);
-  return Prisma.sql`COALESCE((SELECT SUM(${p}."amount") FROM "InvoicePayment" ${p} WHERE ${p}."invoiceId" = ${a}."id" AND COALESCE(${p}."settledAt", ${p}."paidAt") < ${t} AND (${p}."status" = ${CONFIRMED_STATUS}::"PaymentStatus" OR (${p}."status" = ${PaymentStatus.VOID}::"PaymentStatus" AND COALESCE(${p}."voidedAt", ${p}."bouncedAt") >= ${t}))), 0)`;
+  return Prisma.sql`COALESCE((SELECT SUM(${p}."amount") FROM "InvoicePayment" ${p} WHERE ${p}."invoiceId" = ${a}."id" AND ${collectedBeforeSql(`${alias}_p`, cut)} AND (${p}."status" = ${CONFIRMED_STATUS}::"PaymentStatus" OR (${p}."status" = ${PaymentStatus.VOID}::"PaymentStatus" AND COALESCE(${p}."voidedAt", ${p}."bouncedAt") >= ${cutoffSql(cut.at)}))), 0)`;
 }
 
 export interface OverdueScope {
