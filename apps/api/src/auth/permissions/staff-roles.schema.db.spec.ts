@@ -231,7 +231,7 @@ describeDb(
           "own role as the scalar": { tenantId, staffRoleId: own.id },
         };
         for (const [shape, extra] of Object.entries(shapes)) {
-          const username = `roles-create-${shape.replace(/W+/g, "-")}-${RUN_SUFFIX}`;
+          const username = `roles-create-${shape.replace(/\W+/g, "-")}-${RUN_SUFFIX}`;
           await expect(
             prisma.user.create({
               data: {
@@ -307,6 +307,27 @@ describeDb(
       ).rejects.toThrow(
         /user_staff_role_tenant_lock|staffRoleId_tenant_chk|check constraint|foreign key/i,
       );
+    });
+
+    it("UPDATE a tenantless user's staffRoleId -> refused by User_staffRoleId_tenant_chk", async () => {
+      // the CHECK is the only guard on this path: the lock passes (tenantId stays NULL) and the MATCH SIMPLE key skips a NULL
+      const r = await role("Tenantless update");
+      const tenantless = await prisma.user.create({
+        data: {
+          role: UserRole.OPERATOR,
+          username: `nt-upd-${RUN_SUFFIX}`,
+          email: `nt-upd-${RUN_SUFFIX}@example.test`,
+        } as never,
+      });
+      try {
+        await expect(
+          prisma.user.update({ where: { id: tenantless.id }, data: { staffRoleId: r.id } }),
+        ).rejects.toThrow(/staffRoleId_tenant_chk/);
+        const after = await prisma.user.findUniqueOrThrow({ where: { id: tenantless.id } });
+        expect(after.staffRoleId).toBeNull();
+      } finally {
+        await prisma.user.delete({ where: { id: tenantless.id } }).catch(() => undefined);
+      }
     });
 
     it("a TENANT layout whose scopeId is not its own tenantId is refused (CHECK); ROLE and USER rows take any text", async () => {
