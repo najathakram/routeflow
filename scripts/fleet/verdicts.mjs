@@ -55,6 +55,23 @@ export function malformedVerdict(body, n) {
   return names ? first : null;
 }
 
+/**
+ * The shas a malformed line names (lowercase): the token after "at" if there is one, else every 7-40 hex token
+ * with a letter in it (so "#4722" or a comment id never counts as a sha). [] = names no sha.
+ */
+export function malformedShas(line) {
+  const at = /\bat\s+([0-9a-f]{7,40})(?![0-9a-z])/i.exec(line);
+  if (at) return [at[1].toLowerCase()];
+  const toks = String(line).match(/(?<![#\w])[0-9a-f]{7,40}(?!\w)/gi) ?? [];
+  return toks.filter((t) => /[a-f]/i.test(t)).map((t) => t.toLowerCase());
+}
+
+/** A malformed line blocks head `sha` unless it names only other shas (a stale line must not block forever). */
+export function malformedBlocks(m, sha) {
+  const shas = malformedShas(m.line);
+  return shas.length === 0 || shas.some((s) => String(sha).toLowerCase().startsWith(s));
+}
+
 /** { verdicts, malformed: [{ line, at, id }] } from the trusted comments on PR n, oldest first. */
 export function readVerdictComments(gh, repo, n) {
   const out = gh([
