@@ -40,6 +40,7 @@ import { SystemConfigService } from "../system-config/system-config.service";
 import { PlatformConfigService } from "../platform-admin/platform-config.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { createMockPrisma } from "../testing/prisma-mock";
+import { customersFromFindMany, receivablesFromFindMany } from "../testing/receivables-raw-rows";
 
 const MOCK_TXN = {
   id: "txn-1",
@@ -78,6 +79,9 @@ describe("BookkeepingService AR aging: To collect (SA-1026 A-G11)", () => {
 
   beforeEach(async () => {
     prisma = createMockPrisma();
+    // SA-1551 R2: the receivables reader's one statement answers from the seeded invoice.findMany fixtures
+    prisma.$queryRaw.mockImplementation(receivablesFromFindMany(prisma) as any);
+    prisma.customer.findMany.mockImplementation(customersFromFindMany(prisma) as any);
     invoiceService = { getOrGenerate: jest.fn() };
     recordAiUsage = jest.fn();
     mockAnthropicCreate.mockReset();
