@@ -79,6 +79,8 @@ export const AUDIT_ACTIONS = {
   ORDER_LINE_CORRECTED: "order.line-corrected",
   /** SA-737: a STANDARD return's cash/card/check refund recorded; meta {returnId, returnNumber, orderId, customerId, invoiceIds, amount, tender, actor, impersonatedBy}. */
   STANDARD_REFUND_RECORDED: "return.refund-recorded",
+  /** AUTOPAY-1 PR-N1: the "pay / add your card" email was delivered to the account admins (written only after `sent`); entityId = the tenant, meta {stage, reminder, anchorAt, amountCents, recipients}. */
+  PAYMENT_NOTICE_SENT: "payment-notice.sent",
 } as const;
 
 export type AuditActionName = (typeof AUDIT_ACTIONS)[keyof typeof AUDIT_ACTIONS];
