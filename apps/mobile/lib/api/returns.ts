@@ -203,11 +203,18 @@ export function useRefundReturn() {
   return useMutation<RefundReturnResult, Error, RefundReturnDto>({
     mutationFn: ({ id, ...data }) =>
       apiClient.post(`/returns/${id}/refund`, data).then((r) => r.data as RefundReturnResult),
-    onSuccess: (_, { id }) => {
+    onSuccess: (res, { id }) => {
       qc.invalidateQueries({ queryKey: ["returns"] });
       qc.invalidateQueries({ queryKey: ["returns", id] });
       qc.invalidateQueries({ queryKey: ["admin", "returns"] });
       qc.invalidateQueries({ queryKey: ["credit-notes"] });
+      // W-1575 C: the credit was applied to the return's own invoice, so its balance changed. Same keys as
+      // useApplyCreditNote: the operator invoice and order screens read lib/api/admin.ts's own keys (#4700 R-563).
+      if (res?.creditApplied) {
+        for (const queryKey of [["invoices"], ["admin", "invoices"], ["admin", "orders"]]) {
+          qc.invalidateQueries({ queryKey });
+        }
+      }
     },
   });
 }

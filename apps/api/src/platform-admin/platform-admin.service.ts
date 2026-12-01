@@ -105,10 +105,11 @@ import {
   type LeavingAddon,
 } from "../billing/addon-inclusion";
 import { dunningZone } from "../billing/dunning-zone";
-import { formatInZone } from "../billing/subscription-billing-extras";
+import { formatInZone, SubscriptionBillingExtras } from "../billing/subscription-billing-extras";
 import { SubscriptionMutationService } from "../billing/subscription-mutation.service";
 import { TenantStatusGuard } from "../tenant/tenant-status.guard";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { intervalOfCycle } from "../billing/subscribe-cycle-guard";
 import { AppConfig } from "../config/configuration";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { UpdateTenantStatusDto } from "./dto/update-tenant-status.dto";
@@ -224,6 +225,8 @@ export class PlatformAdminService {
     @Optional() private readonly dunning?: DunningService,
     // SA-786 S2: bills an add-on the old plan included after an instant down-move committed (STRIPE mode).
     @Optional() private readonly mutations?: SubscriptionMutationService,
+    // AUTOPAY-1 PR-S: a price override drops the cached next-charge preview (else stale up to 5 min).
+    @Optional() private readonly billingExtras?: SubscriptionBillingExtras,
   ) {}
 
   /**
@@ -1455,6 +1458,9 @@ export class PlatformAdminService {
     let periodEnd = new Date(now.getTime() + dto.billingPeriodDays * 24 * 60 * 60 * 1000);
     // B863 / SA-277: 365-day prepaid = ANNUAL, shorter = MONTHLY; external rows roll length-preserving (rollCycles).
     const cycle: "MONTHLY" | "ANNUAL" = dto.billingPeriodDays >= 365 ? "ANNUAL" : "MONTHLY";
+    // B1400 (R-528): the interval is written beside the cycle, through the one mapping. The yearly-row refusal reads
+    // the interval first, so a cycle written alone would leave a past checkout's interval in charge of the row.
+    const billingInterval = intervalOfCycle(cycle);
 
     // Lane B A2b: the plan being LEFT, read before the transaction so the catalog read in
     // `prepare()` also happens outside it. A tenant with no subscription row falls back to
@@ -1618,6 +1624,7 @@ export class PlatformAdminService {
               periodStart,
               periodEnd,
               cycle,
+              billingInterval,
               externalPayment: true,
               externalPaymentMethod: dto.paymentMethod,
               externalPaymentRef: dto.paymentRef ?? null,
@@ -1630,6 +1637,7 @@ export class PlatformAdminService {
               periodStart,
               periodEnd,
               cycle,
+              billingInterval,
               // Rolling the period forward disarms every pending transition. A downgrade left
               // armed now points at the OLD (already past) period end, so the very next 02:00
               // sweep would fire it against the subscription this admin just activated.
@@ -2603,6 +2611,7 @@ export class PlatformAdminService {
       }
     }
 
+    this.billingExtras?.forgetNextCharge(id);
     const pricing = await this.platformPricingService.resolveTenantPricing(id);
     // The audit row goes BEFORE the ledger half: the price has changed, so an admin must never get a 500
     // with no audit trail. The ledger converges on the next sync if its half fails.
