@@ -12,7 +12,6 @@ import {
   settingKeyRegistered,
 } from "./settings-audit";
 import { SECRET_KEYS } from "./system-config.service";
-import { credentialViolations, namesCredential } from "../testing/audit-credential-scan";
 
 const actor = { userId: "u-1", impersonatedBy: null, via: "STAFF" as const };
 
@@ -83,16 +82,32 @@ describe("settings-audit (W-1504 PR-5b, R11)", () => {
     });
   });
 
-  it("an unlisted key and a secret key record the key only", async () => {
-    for (const [key, before, after] of [
-      ["qa.unlisted", "qa-old-value", "qa-new-value"],
-      ["email.smtpPassword", "old-secret", "new-secret"],
-      ["zoho.refreshToken", null, "qa-refresh-token"],
+  it("an unlisted key and a secret key record the key only (a secret as { key } -> { key, changed }, #4697)", async () => {
+    for (const [key, before, after, snap] of [
+      ["qa.unlisted", "qa-old-value", "qa-new-value", { before: null, after: null }],
+      [
+        "email.smtpPassword",
+        "old-secret",
+        "new-secret",
+        {
+          before: { key: "email.smtpPassword" },
+          after: { key: "email.smtpPassword", changed: true },
+        },
+      ],
+      [
+        "zoho.refreshToken",
+        null,
+        "qa-refresh-token",
+        {
+          before: { key: "zoho.refreshToken" },
+          after: { key: "zoho.refreshToken", changed: true },
+        },
+      ],
     ] as const) {
       const { tx, create } = fakeTx();
       await write(tx, key, before, after);
       const meta = create.mock.calls[0][0].data.meta;
-      expect(meta).toMatchObject({ before: null, after: null });
+      expect(meta).toMatchObject(snap);
       expect(meta.extra).toEqual({ key }); // the key alone: nothing beside it
       expect(JSON.stringify(meta)).not.toContain(after);
     }
@@ -106,7 +121,7 @@ describe("settings-audit (W-1504 PR-5b, R11)", () => {
     expect(create).not.toHaveBeenCalled();
   });
 
-  it("R-565: every row passes #4697's credential scan (a secret, an unlisted, a credential-named and a value key)", async () => {
+  it("R-565: every row passes #4697's real scanner (a secret, an unlisted, a credential-named and a value key)", async () => {
     for (const [key, before, after] of [
       ["email.smtpPassword", "old-secret", "new-secret"],
       ["zoho.clientSecret", null, "qa-client-secret"],
@@ -117,16 +132,22 @@ describe("settings-audit (W-1504 PR-5b, R11)", () => {
       ["invoice.hideBarcodes", "false", "true"],
     ] as const) {
       const { tx, create } = fakeTx();
-      await write(tx, key, before, after);
-      expect([key, credentialViolations(create.mock.calls[0][0].data.meta)]).toEqual([key, []]);
+      // writeAuditEvent scans the exact stored meta and throws on a credential: a resolved write passed it
+      await expect(write(tx, key, before, after)).resolves.toBeUndefined();
+      expect([key, create.mock.calls.length]).toEqual([key, 1]);
     }
   });
 
-  it("R-565: no key whose values are copied names a credential (so a values row never carries one)", () => {
+  it("R-565: every key whose values are copied passes the real scanner with its values", async () => {
     const copied = SETTINGS_AUDIT_VALUE_KEYS.filter(
       (k) => !SECRET_KEYS.has(k) && !SETTINGS_KEYS_WITH_OWN_AUDIT_ROW.has(k),
     );
-    expect(copied.filter(namesCredential)).toEqual([]);
+    expect(copied.length).toBeGreaterThan(0);
+    for (const key of copied) {
+      const { tx, create } = fakeTx();
+      await expect(write(tx, key, "qa-a", "qa-b")).resolves.toBeUndefined();
+      expect(create.mock.calls[0][0].data.meta.extra).toEqual({ key, values: true });
+    }
   });
 
   it("a failed insert is thrown to the writer (the value rolls back with it), never swallowed", async () => {

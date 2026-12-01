@@ -3,9 +3,8 @@
  * fields only; unlock and reset always record; a permission change carries its version in refs; the snapshot select
  * names no secret column; every live `user.*` PEOPLE row except `user.created` has exactly one event here.
  */
-import type { AuditTx } from "../audit/audit-event";
+import { writeAuditEvent, type AuditTx } from "../audit/audit-event";
 import { AUDIT_EVENT_REGISTRY } from "../audit/audit-event-registry";
-import { credentialViolations } from "../testing/audit-credential-scan";
 import {
   USER_AUDIT_SELECT,
   USER_EVENTS,
@@ -144,7 +143,7 @@ describe("people-audit (W-1504 PR-5b, R10)", () => {
     expect(JSON.stringify(rows()[0].meta)).not.toContain("$2b$");
   });
 
-  it("R-565: every event's row passes #4697's credential scan (the first-sign-in flag is stored as mustResetCredential)", async () => {
+  it("R-565: every event's row passes #4697's real scanner (the first-sign-in flag is stored as mustResetCredential)", async () => {
     const { tx, rows } = fakeTx();
     const moved: UserAuditRow = {
       role: "TENANT_ADMIN",
@@ -164,8 +163,20 @@ describe("people-audit (W-1504 PR-5b, R10)", () => {
         .map((r) => r.action)
         .sort(),
     ).toEqual([...Object.values(USER_EVENTS).map((e) => e.action), "user.created"].sort());
-    for (const r of rows())
-      expect([r.action, credentialViolations(r.meta)]).toEqual([r.action, []]);
+    // each row went through writeAuditEvent, which scans the stored meta and throws on a credential-named key
+    expect(JSON.stringify(rows().map((r) => r.meta))).not.toMatch(/password/i);
+    // the control: the real scanner refuses the old stored name, so the rename is what keeps a reset from rolling back
+    await expect(
+      writeAuditEvent(tx, {
+        tenantId: "t-1",
+        action: "user.password-reset",
+        entity: { type: "User", id: "u-1" },
+        actor,
+        before: { forcePasswordChange: false },
+        after: { forcePasswordChange: true },
+        refs: [],
+      }),
+    ).rejects.toThrow(/secret key "forcePasswordChange"/);
     // the select reads the column; only the stored name changes
     expect(USER_AUDIT_SELECT.forcePasswordChange).toBe(true);
   });

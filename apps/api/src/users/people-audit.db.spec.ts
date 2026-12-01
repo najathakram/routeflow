@@ -10,7 +10,6 @@ import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { runWithImpersonation } from "../tenant/impersonation-context";
-import { credentialViolations } from "../testing/audit-credential-scan";
 import { UsersService } from "./users.service";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -166,7 +165,8 @@ describeDb("W-1504 PR-5b: staff-account changes write their audit rows (real Pos
       if (typeof v === "string") values.push(v);
     };
     walk(row.meta);
-    expect(credentialViolations(row.meta)).toEqual([]); // no credential-named key (#4697's scan)
+    // the row exists, so #4697's scanner in writeAuditEvent passed it; the check is repeated on the stored row
+    expect(JSON.stringify(row.meta)).not.toMatch(/password|secret|token/i);
     const stored = await prisma.user.findUniqueOrThrow({ where: { id: u.id } });
     for (const v of values) {
       expect(v).not.toMatch(/^\$2[aby]?\$/); // bcrypt
