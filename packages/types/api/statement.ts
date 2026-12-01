@@ -168,7 +168,7 @@ export interface StatementOptions {
 export interface StatementSectionTotals {
   /** Σ invoice totals */
   original: number;
-  /** Σ paid and credited at the statement's moment */
+  /** Σ paid and credited at the statement's moment, each row at most its total (an overpayment shows as credit) */
   paid: number;
   /** Σ remaining balances (each clamped at 0) */
   remaining: number;

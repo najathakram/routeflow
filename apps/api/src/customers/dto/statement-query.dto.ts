@@ -1,5 +1,7 @@
-import { STATEMENT_KINDS, type StatementKind } from "@routeflow/pricing";
-import type { StatementOptions } from "@routeflow/types";
+// The runtime list is pricing's (the API never value-imports @routeflow/types, L-261); it is pinned equal to
+// STATEMENT_KIND_VALUES by pricing's statement spec, and the type is the shared one (L-072).
+import { STATEMENT_KINDS } from "@routeflow/pricing";
+import type { StatementKind, StatementOptions } from "@routeflow/types";
 import { IsIn, IsOptional, Matches } from "class-validator";
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;

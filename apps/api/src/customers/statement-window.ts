@@ -1,4 +1,5 @@
 import { BadRequestException } from "@nestjs/common";
+// Runtime lists come from pricing (the API never value-imports @routeflow/types, L-261), pinned to the shared ones.
 import { STATEMENT_KINDS, STATEMENT_RANGE_MAX_MONTHS } from "@routeflow/pricing";
 import type { StatementOptions } from "@routeflow/types";
 import { API_ERROR_CODES } from "../common/api-error-codes";

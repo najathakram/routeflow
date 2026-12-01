@@ -16,7 +16,8 @@ import {
   STATEMENT_KINDS,
   STATEMENT_RANGE_MAX_MONTHS,
   STATEMENT_SECTION_KEYS,
-  StatementLedgerMismatchError,
+  StatementLedgerError,
+  statementEventDay,
   statementLedger,
   statementSections,
   statusGroupOf,
@@ -104,6 +105,7 @@ describe("statementSections, STATUS grouping (R6)", () => {
       sections: [],
       totalDue: 0,
       overdue: 0,
+      overpaid: 0,
     });
   });
 
@@ -299,15 +301,123 @@ describe("statementSections, T15 property: both groupings add up to the reader's
   });
 });
 
-describe("statementLedger (T8, R4): opening + movements = closing, or it throws; never a plug", () => {
+describe("statementSections: a row's columns foot, and an overpayment shows as credit (R-551 #3, R-557)", () => {
+  const open = { kind: "OPEN" } as const;
+
+  it("an overpaid row prints Paid = Original and Remaining 0; the excess is the row's and the statement's `overpaid`", () => {
+    const s = statementSections(
+      [
+        row({ invoiceId: "over", total: 100, paid: 120, balance: 0 }),
+        row({ invoiceId: "part", total: 50, paid: 20, balance: 30 }),
+      ],
+      "status",
+      open,
+    );
+    const paid = s.sections.find((x) => x.key === "paid");
+    expect(paid?.totals).toEqual({ original: 100, paid: 100, remaining: 0 });
+    expect(paid?.rows[0]).toMatchObject({
+      invoiceId: "over",
+      paid: 120,
+      paidShown: 100,
+      overpaid: 20,
+    });
+    expect(s.sections.find((x) => x.key === "partly_paid")?.rows[0]).toMatchObject({
+      paidShown: 20,
+      overpaid: 0,
+    });
+    expect(s.overpaid).toBe(20);
+    expect(s.totalDue).toBe(30); // the excess is credit, never subtracted from what is due (SA-1197)
+    for (const x of s.sections)
+      expect(toCents(x.totals.original) - toCents(x.totals.paid)).toBe(toCents(x.totals.remaining));
+  });
+
+  it("refuses a row whose columns do not foot: paid + balance above the total while open, or below it", () => {
+    expect(() =>
+      statementSections(
+        [row({ invoiceId: "o", total: 100, paid: 30, balance: 80 })],
+        "status",
+        open,
+      ),
+    ).toThrow(/foot/);
+    expect(() =>
+      statementSections(
+        [row({ invoiceId: "o", total: 100, paid: 10, balance: 80 })],
+        "aging",
+        open,
+      ),
+    ).toThrow(/foot/);
+    expect(() =>
+      statementSections(
+        [row({ invoiceId: "o", total: 100, paid: 99.99, balance: 0 })],
+        "status",
+        open,
+      ),
+    ).toThrow(/foot/);
+  });
+
+  it("refuses an unknown kind, and a days-past-due that is not a number", () => {
+    expect(() => statementSections([], "status", { kind: "FOO" as never })).toThrow(/kind/);
+    expect(() =>
+      statementSections([row({ invoiceId: "o", daysPastDue: Number.NaN })], "status", open),
+    ).toThrow(/daysPastDue/);
+    expect(() =>
+      statementSections(
+        [row({ invoiceId: "o", daysPastDue: Number.POSITIVE_INFINITY })],
+        "aging",
+        open,
+      ),
+    ).toThrow(/daysPastDue/);
+  });
+
+  it("ACTIVITY: a settled invoice issued before the period is Paid, never 'Open from before', in both groupings", () => {
+    const rows = [
+      row({ invoiceId: "old-paid", issueDay: "2026-09-02", total: 70, paid: 70, balance: 0 }),
+      row({ invoiceId: "old-open", issueDay: "2026-09-03", total: 40, paid: 0, balance: 40 }),
+    ];
+    const activity = { kind: "ACTIVITY", fromDay: "2026-10-01" } as const;
+    expect(
+      statementSections(rows, "status", activity).sections.map((x) => [
+        x.key,
+        x.rows.map((r) => r.invoiceId),
+      ]),
+    ).toEqual([
+      ["paid", ["old-paid"]],
+      ["open_before", ["old-open"]],
+    ]);
+    expect(
+      statementSections(rows, "aging", activity).sections.map((x) => [
+        x.key,
+        x.rows.map((r) => r.invoiceId),
+      ]),
+    ).toEqual([
+      ["current", ["old-open"]],
+      ["paid", ["old-paid"]],
+    ]);
+  });
+});
+
+describe("statementLedger (T8, R4): a restated opening, so every period foots by construction; never a plug", () => {
+  // The period under test: March 2026. Every event carries the day it lands on the customer's account and today's
+  // figures (W-1475 A4); a voided invoice or one back in an open order is not in the source at all (A2).
+  const period = { fromDay: "2026-03-01", toDay: "2026-03-31" } as const;
   const events = [
-    { kind: "invoice", amount: 200, ref: "INV-2" },
-    { kind: "payment", amount: 150, ref: "chk 1" },
-    { kind: "credit", amount: 25, ref: "CN-1" },
+    { kind: "invoice", amount: 300, day: "2026-02-10", ref: "INV-1" },
+    { kind: "invoice", amount: 200, day: "2026-03-05", ref: "INV-2" },
+    { kind: "payment", amount: 150, day: "2026-03-12", ref: "chk 1" },
+    { kind: "credit", amount: 25, day: "2026-03-20", ref: "CN-1" },
   ] as const;
 
-  it("opening 300, charges 200, payments 150, credits 25 close at 325, with a running balance and no residual key", () => {
-    const l = statementLedger({ opening: 300, closing: 325, events });
+  const reasonOf = (fn: () => unknown): unknown => {
+    try {
+      fn();
+    } catch (e) {
+      return e instanceof StatementLedgerError ? e.reason : e;
+    }
+    return "no throw";
+  };
+
+  it("opening is the events before the period (300); charges 200, payments 150, credits 25 close at 325; no residual key", () => {
+    const l = statementLedger({ ...period, closing: 325, events });
     expect(l).toEqual({
       opening: 300,
       charges: 200,
@@ -316,64 +426,225 @@ describe("statementLedger (T8, R4): opening + movements = closing, or it throws;
       adjustments: { returnedPayments: 0, writtenOff: 0, overpaid: 0 },
       closing: 325,
       lines: [
-        { kind: "invoice", amount: 200, ref: "INV-2", signed: 200, balance: 500 },
-        { kind: "payment", amount: 150, ref: "chk 1", signed: -150, balance: 350 },
-        { kind: "credit", amount: 25, ref: "CN-1", signed: -25, balance: 325 },
+        {
+          kind: "invoice",
+          amount: 200,
+          day: "2026-03-05",
+          ref: "INV-2",
+          signed: 200,
+          balance: 500,
+        },
+        {
+          kind: "payment",
+          amount: 150,
+          day: "2026-03-12",
+          ref: "chk 1",
+          signed: -150,
+          balance: 350,
+        },
+        { kind: "credit", amount: 25, day: "2026-03-20", ref: "CN-1", signed: -25, balance: 325 },
       ],
     });
-    expect(Object.keys(l)).not.toContain("adjustments_residual");
     expect(JSON.stringify(l)).not.toMatch(/residual|plug/i);
   });
 
-  it("a closing one cent off throws a StatementLedgerMismatchError carrying both figures", () => {
+  it("lines run in day order (the caller's order on a tie); an event after the period is not on this statement", () => {
+    const l = statementLedger({
+      ...period,
+      closing: 60,
+      events: [
+        { kind: "payment", amount: 40, day: "2026-03-09", ref: "b" },
+        { kind: "invoice", amount: 100, day: "2026-03-02", ref: "a" },
+        { kind: "invoice", amount: 5, day: "2026-03-09", ref: "c" },
+        { kind: "payment", amount: 5, day: "2026-03-09", ref: "d" },
+        { kind: "payment", amount: 60, day: "2026-04-01", ref: "april" },
+      ],
+    });
+    expect(l.lines.map((x) => [x.ref, x.balance])).toEqual([
+      ["a", 100],
+      ["b", 60],
+      ["c", 65],
+      ["d", 60],
+    ]);
+    expect(l.opening).toBe(0);
+  });
+
+  describe("the shapes a dated ledger alone cannot carry all foot (R-551 MAJOR)", () => {
+    it("void in the period: the voided invoice is out of the source, so it is out of the opening too (0 → 0)", () => {
+      // INV-9 (100, issued 02-10) was voided on 03-15. The source today has no INV-9 at all.
+      const l = statementLedger({ ...period, closing: 0, events: [] });
+      expect(l).toMatchObject({ opening: 0, charges: 0, closing: 0, lines: [] });
+    });
+
+    it("void plus reissue: only the reissue is charged, on its own day (0 → 95)", () => {
+      const l = statementLedger({
+        ...period,
+        closing: 95,
+        events: [{ kind: "invoice", amount: 95, day: "2026-03-16", ref: "INV-10 (reissue)" }],
+      });
+      expect(l).toMatchObject({ opening: 0, charges: 95, closing: 95 });
+    });
+
+    it("reopen and edit 100 → 120: the invoice carries today's total on its issue day, so the opening is restated to 90", () => {
+      const l = statementLedger({
+        ...period,
+        closing: 90,
+        events: [
+          { kind: "invoice", amount: 120, day: "2026-02-10" },
+          { kind: "payment", amount: 30, day: "2026-02-20" },
+        ],
+      });
+      expect(l).toMatchObject({ opening: 90, charges: 0, payments: 0, closing: 90, lines: [] });
+    });
+
+    it("dropped back to an open order (OTHER_DRAFT) in the period: out of the source, out of the opening (0 → 0)", () => {
+      // Before: INV-11 (80, issued 02-12, nothing paid). It went back to an open order on 03-03.
+      const l = statementLedger({
+        ...period,
+        closing: 40,
+        events: [{ kind: "invoice", amount: 40, day: "2026-02-25", ref: "INV-12" }],
+      });
+      expect(l).toMatchObject({ opening: 40, closing: 40, lines: [] });
+    });
+
+    it("B7: a deposit taken before the invoice is issued lands on the issue day, inside the period with its invoice", () => {
+      const day = statementEventDay("2026-02-20", "2026-03-04");
+      expect(day).toBe("2026-03-04");
+      expect(statementEventDay("2026-03-10", "2026-03-04")).toBe("2026-03-10");
+      const l = statementLedger({
+        ...period,
+        closing: 150,
+        events: [
+          { kind: "invoice", amount: 200, day: "2026-03-04", ref: "INV-13" },
+          { kind: "payment", amount: 50, day, ref: "deposit" },
+        ],
+      });
+      expect(l).toMatchObject({ opening: 0, charges: 200, payments: 50, closing: 150 });
+      // Dated on the day it was collected instead, the deposit alone would make the opening negative: refused, coded.
+      expect(
+        reasonOf(() =>
+          statementLedger({
+            ...period,
+            closing: 150,
+            events: [
+              { kind: "invoice", amount: 200, day: "2026-03-04" },
+              { kind: "payment", amount: 50, day: "2026-02-20" },
+            ],
+          }),
+        ),
+      ).toBe("negative_opening");
+    });
+  });
+
+  it("a closing one cent off is a coded StatementLedgerError (mismatch) carrying both figures, never a plug line", () => {
     let caught: unknown;
     try {
-      statementLedger({ opening: 300, closing: 325.01, events });
+      statementLedger({ ...period, closing: 325.01, events });
     } catch (e) {
       caught = e;
     }
-    expect(caught).toBeInstanceOf(StatementLedgerMismatchError);
-    expect(caught).toMatchObject({ closing: 325.01, computed: 325 });
+    expect(caught).toBeInstanceOf(StatementLedgerError);
+    expect(caught).toMatchObject({ reason: "mismatch", expected: 325.01, computed: 325 });
+  });
+
+  it("a negative or non-number closing is a coded mismatch, not a bare RangeError", () => {
+    expect(reasonOf(() => statementLedger({ ...period, closing: -1, events }))).toBe("mismatch");
+    expect(reasonOf(() => statementLedger({ ...period, closing: Number.NaN, events }))).toBe(
+      "mismatch",
+    );
+  });
+
+  it("a negative opening is a coded StatementLedgerError (negative_opening) with the figure", () => {
+    let caught: unknown;
+    try {
+      statementLedger({
+        ...period,
+        closing: 0,
+        events: [{ kind: "payment", amount: 12.5, day: "2026-02-01" }],
+      });
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught).toBeInstanceOf(StatementLedgerError);
+    expect(caught).toMatchObject({ reason: "negative_opening", computed: -12.5 });
   });
 
   it("named adjustments: a returned payment and an overpayment add, a write-off subtracts; sums run in cents", () => {
+    const d = "2026-03-02";
     const l = statementLedger({
-      opening: 0.1,
+      ...period,
       closing: 0.3,
       events: [
-        { kind: "invoice", amount: 0.2 },
-        { kind: "invoice", amount: 30 },
-        { kind: "payment", amount: 45 },
-        { kind: "overpaid", amount: 15 },
-        { kind: "payment", amount: 70 },
-        { kind: "returned_payment", amount: 70 },
-        { kind: "invoice", amount: 80 },
-        { kind: "written_off", amount: 80 },
+        { kind: "invoice", amount: 0.1, day: "2026-02-01" },
+        { kind: "invoice", amount: 0.2, day: d },
+        { kind: "invoice", amount: 30, day: d },
+        { kind: "payment", amount: 45, day: d },
+        { kind: "overpaid", amount: 15, day: d },
+        { kind: "payment", amount: 70, day: d },
+        { kind: "returned_payment", amount: 70, day: d },
+        { kind: "invoice", amount: 80, day: d },
+        { kind: "written_off", amount: 80, day: d },
       ],
     });
+    expect(l.opening).toBe(0.1);
     expect(l.charges).toBe(110.2);
     expect(l.payments).toBe(115);
     expect(l.adjustments).toEqual({ returnedPayments: 70, writtenOff: 80, overpaid: 15 });
     expect(l.lines.map((x) => x.balance)).toEqual([0.3, 30.3, -14.7, 0.3, -69.7, 0.3, 80.3, 0.3]);
   });
 
-  it("refuses a negative or non-number amount and an unknown line kind", () => {
+  it("refuses a negative or non-number amount, an unknown line kind, a bad day and an inverted period", () => {
+    const one = (e: Record<string, unknown>) =>
+      statementLedger({ ...period, closing: 0, events: [{ day: "2026-03-02", ...e } as never] });
+    expect(() => one({ kind: "payment", amount: -5 })).toThrow();
+    expect(() => one({ kind: "payment", amount: Number.NaN })).toThrow();
+    expect(() => one({ kind: "adjustment", amount: 1 })).toThrow(/kind/);
+    expect(() => one({ kind: "payment", amount: 1, day: "2026-3-2" })).toThrow(/day/);
     expect(() =>
-      statementLedger({ opening: 0, closing: 0, events: [{ kind: "payment", amount: -5 }] }),
-    ).toThrow();
+      statementLedger({ fromDay: "2026-03-31", toDay: "2026-03-01", closing: 0, events: [] }),
+    ).toThrow(/after/);
     expect(() =>
-      statementLedger({
-        opening: 0,
-        closing: 0,
-        events: [{ kind: "payment", amount: Number.NaN }],
+      statementLedger({ fromDay: "", toDay: "2026-03-01", closing: 0, events: [] }),
+    ).toThrow(/day/);
+  });
+
+  it("property: for any dated source and any period, it foots and the closing is the events up to the period's end", () => {
+    const dayArb = fc
+      .integer({ min: 0, max: 89 })
+      .map((n) => new Date(Date.UTC(2026, 1, 1 + n)).toISOString().slice(0, 10));
+    const sourceArb = fc.array(
+      fc.record({
+        invoice: fc.integer({ min: 1, max: 1_000_000 }),
+        paidShare: fc.integer({ min: 0, max: 120 }),
+        issue: dayArb,
+        lag: fc.integer({ min: -20, max: 30 }),
       }),
-    ).toThrow();
-    expect(() =>
-      statementLedger({
-        opening: 0,
-        closing: 0,
-        events: [{ kind: "adjustment" as never, amount: 1 }],
+      { maxLength: 25 },
+    );
+    fc.assert(
+      fc.property(sourceArb, dayArb, dayArb, (source, a, b) => {
+        const [fromDay, toDay] = a <= b ? [a, b] : [b, a];
+        const ev: { kind: "invoice" | "payment" | "overpaid"; amount: number; day: string }[] = [];
+        for (const s of source) {
+          const paid = Math.floor((s.invoice * s.paidShare) / 100);
+          const collected = new Date(Date.parse(`${s.issue}T00:00:00Z`) + s.lag * 86_400_000)
+            .toISOString()
+            .slice(0, 10);
+          const day = statementEventDay(collected, s.issue);
+          ev.push({ kind: "invoice", amount: fromCents(s.invoice), day: s.issue });
+          if (paid > 0) ev.push({ kind: "payment", amount: fromCents(paid), day });
+          if (paid > s.invoice)
+            ev.push({ kind: "overpaid", amount: fromCents(paid - s.invoice), day });
+        }
+        const sign = { invoice: 1, payment: -1, overpaid: 1 } as const;
+        const closingCents = ev
+          .filter((e) => e.day <= toDay)
+          .reduce((n, e) => n + sign[e.kind] * toCents(e.amount), 0);
+        const l = statementLedger({ fromDay, toDay, closing: fromCents(closingCents), events: ev });
+        expect(l.closing).toBe(fromCents(closingCents));
+        expect(l.opening).toBeGreaterThanOrEqual(0);
       }),
-    ).toThrow(/kind/);
+      { numRuns: 300 },
+    );
   });
 });

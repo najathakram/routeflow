@@ -1,3 +1,4 @@
+import type { StatementGrouping, StatementKind, StatementSectionTotals } from "@routeflow/types";
 import { fromCents, toCents } from "./cents";
 import { roundMoney } from "./pricing";
 import {
@@ -19,16 +20,22 @@ import {
  * - The statement basis is the reader's `openBalance` (owed + delivered, not invoiced; owner 11-18, SA-1551 section 4):
  *   `totalDue` is the sum of every section's remaining balance and equals it to the cent.
  * - A delivered draft is never overdue and never in an aging bucket. Unapplied credit is never subtracted (SA-1197).
- * - `statementLedger` throws rather than print an unnamed residual line.
+ * - `statementLedger` derives the opening from the same dated, today-total events as the period's lines (a restated
+ *   opening, W-1475 A4), so every period foots by construction; a gap left over is a code bug, refused with a coded
+ *   `StatementLedgerError`, never printed as an unnamed residual line.
+ * - The kind, grouping and totals types are `@routeflow/types`' (L-072); the value lists here are pinned equal to its
+ *   `*_VALUES` by the spec. The API reads the lists from this built package because it never value-imports
+ *   `@routeflow/types` (L-261).
  */
 
 /** Pinned equal to `STATEMENT_KIND_VALUES` in `@routeflow/types` by the spec. */
-export const STATEMENT_KINDS = ["OPEN", "ACTIVITY"] as const;
-export type StatementKind = (typeof STATEMENT_KINDS)[number];
+export const STATEMENT_KINDS = ["OPEN", "ACTIVITY"] as const satisfies readonly StatementKind[];
 
 /** Pinned equal to `STATEMENT_GROUPING_VALUES` in `@routeflow/types` by the spec. */
-export const STATEMENT_GROUPINGS = ["status", "aging"] as const;
-export type StatementGrouping = (typeof STATEMENT_GROUPINGS)[number];
+export const STATEMENT_GROUPINGS = [
+  "status",
+  "aging",
+] as const satisfies readonly StatementGrouping[];
 
 /** The longest activity period, in months (owner Q7a, 11-30). */
 export const STATEMENT_RANGE_MAX_MONTHS = 13;
@@ -70,23 +77,26 @@ export interface StatementRow {
   issueDay: string;
   /** The invoice total (today's: totals have no history, W-1475 A4). */
   total: number;
-  /** Paid and credited at the statement's moment. */
+  /** Paid and credited at the statement's moment; above `total` only on an overpaid row (balance 0). */
   paid: number;
-  /** Remaining at the statement's moment, clamped at 0 by the reader. */
+  /** Remaining at the statement's moment, clamped at 0 by the reader. `paid + balance = total` while it is open. */
   balance: number;
   /** Whole tenant days past due on the statement's day (0 = not late). Ignored for a delivered draft. */
   daysPastDue: number;
 }
 
-export interface StatementSectionTotals {
-  original: number;
-  paid: number;
-  remaining: number;
-}
+/** A row as a statement prints it: the caller's row plus its printed Paid and any excess. */
+export type StatementSectionRow<R extends StatementRow> = R & {
+  /** What the Paid column prints: `total - balance`, never above the invoice total. */
+  paidShown: number;
+  /** Paid above the total (an overpayment), shown as credit; 0 on every other row. */
+  overpaid: number;
+};
 
 export interface StatementSection<R extends StatementRow = StatementRow> {
   key: StatementSectionKey;
-  rows: R[];
+  rows: StatementSectionRow<R>[];
+  /** original - paid = remaining in every section, to the cent. */
   totals: StatementSectionTotals;
 }
 
@@ -98,6 +108,8 @@ export interface StatementSections<R extends StatementRow = StatementRow> {
   totalDue: number;
   /** Σ remaining of owed rows that are late on the statement's day; a delivered draft never counts. */
   overdue: number;
+  /** Σ overpayments: shown as credit, never subtracted from `totalDue` (SA-1197). */
+  overpaid: number;
 }
 
 export interface StatementSectionsOptions {
@@ -136,7 +148,8 @@ function sectionOf(
 
 /**
  * Groups a statement's rows into sections with bold totals. Rows keep the caller's order inside a section. Throws on
- * a row a statement never lists (an `OTHER_DRAFT`), a negative figure, or a balance above the invoice total.
+ * an unknown kind or grouping, a row a statement never lists (an `OTHER_DRAFT`), a figure that is negative or not a
+ * number, or a row whose columns do not foot (`paid + balance = total`, or `balance = 0` and `paid >= total`).
  */
 export function statementSections<R extends StatementRow>(
   rows: readonly R[],
@@ -145,6 +158,8 @@ export function statementSections<R extends StatementRow>(
 ): StatementSections<R> {
   if (!(STATEMENT_GROUPINGS as readonly string[]).includes(grouping))
     throw new Error(`statementSections: unknown grouping ${String(grouping)}`);
+  if (!(STATEMENT_KINDS as readonly string[]).includes(opts.kind))
+    throw new Error(`statementSections: unknown kind ${String(opts.kind)}`);
   if (opts.kind === "ACTIVITY" ? !ISO_DAY.test(opts.fromDay ?? "") : opts.fromDay !== undefined)
     throw new Error(
       `statementSections: an ACTIVITY statement needs fromDay as YYYY-MM-DD, an OPEN one takes none (got ${String(opts.fromDay)})`,
@@ -155,9 +170,10 @@ export function statementSections<R extends StatementRow>(
   const order = STATEMENT_SECTION_KEYS[grouping] as readonly StatementSectionKey[];
   const byKey = new Map<
     StatementSectionKey,
-    { rows: R[]; original: number; paid: number; remaining: number }
+    { rows: StatementSectionRow<R>[]; original: number; paid: number; remaining: number }
   >();
   let overdueCents = 0;
+  let overpaidCents = 0;
 
   for (const row of rows) {
     if (row.kind !== "OWED" && row.kind !== "DELIVERED_NOT_INVOICED")
@@ -173,20 +189,30 @@ export function statementSections<R extends StatementRow>(
         throw new RangeError(
           `statementSections: ${name} of ${row.invoiceId} is negative (${value})`,
         );
+    finite(row.daysPastDue, "daysPastDue");
     const original = toCents(row.total);
     const remaining = toCents(row.balance);
+    const paid = toCents(row.paid);
     if (remaining > original)
       throw new RangeError(
         `statementSections: the balance of ${row.invoiceId} (${row.balance}) is above its total (${row.total})`,
       );
+    // Open: paid + balance = total exactly. Settled: paid >= total, and the excess is an overpayment (credit).
+    if (remaining > 0 ? paid + remaining !== original : paid < original)
+      throw new RangeError(
+        `statementSections: the columns of ${row.invoiceId} do not foot (total ${row.total}, paid ${row.paid}, balance ${row.balance})`,
+      );
+    const paidShown = original - remaining;
+    const excess = paid - paidShown;
 
     const key = sectionOf(row, grouping, opts, intervalDays);
     const section = byKey.get(key) ?? { rows: [], original: 0, paid: 0, remaining: 0 };
     byKey.set(key, section);
-    section.rows.push(row);
+    section.rows.push({ ...row, paidShown: fromCents(paidShown), overpaid: fromCents(excess) });
     section.original += original;
-    section.paid += toCents(row.paid);
+    section.paid += paidShown;
     section.remaining += remaining;
+    overpaidCents += excess;
     if (row.kind === "OWED" && remaining > 0 && row.daysPastDue > 0) overdueCents += remaining;
   }
 
@@ -206,7 +232,13 @@ export function statementSections<R extends StatementRow>(
     ];
   });
   const dueCents = [...byKey.values()].reduce((n, s) => n + s.remaining, 0);
-  return { grouping, sections, totalDue: fromCents(dueCents), overdue: fromCents(overdueCents) };
+  return {
+    grouping,
+    sections,
+    totalDue: fromCents(dueCents),
+    overdue: fromCents(overdueCents),
+    overpaid: fromCents(overpaidCents),
+  };
 }
 
 /**
@@ -234,8 +266,10 @@ const LEDGER_SIGN = {
 
 export interface StatementLedgerEvent {
   kind: StatementLedgerKind;
-  /** The event's amount, never negative: the kind gives the sign. */
+  /** The event's amount, never negative: the kind gives the sign. An invoice carries TODAY's total (W-1475 A4). */
   amount: number;
+  /** The tenant day it lands on the account, "YYYY-MM-DD" (a payment or credit: {@link statementEventDay}). */
+  day: string;
 }
 
 export type StatementLedgerLine<E extends StatementLedgerEvent> = E & {
@@ -255,48 +289,104 @@ export interface StatementLedger<E extends StatementLedgerEvent = StatementLedge
   lines: StatementLedgerLine<E>[];
 }
 
-/** The activity ledger did not add up: `opening` + the lines ≠ `closing`. The API answers 500, never a plug line. */
-export class StatementLedgerMismatchError extends Error {
+/**
+ * Why a ledger was refused. Either one is a bug in the code that built the events, never a customer's state; the API
+ * maps each to its own code (`STATEMENT_LEDGER_MISMATCH`, `STATEMENT_LEDGER_NEGATIVE_OPENING`).
+ * - `mismatch`: the restated opening plus the period's lines is not the closing balance read for the period's end.
+ * - `negative_opening`: the events before the period net below zero, which the statement basis never does.
+ */
+export type StatementLedgerFailure = "mismatch" | "negative_opening";
+
+/** A refused ledger: the reason, and the figures that disagree. Never printed as a plug line. */
+export class StatementLedgerError extends Error {
   constructor(
-    readonly closing: number,
+    readonly reason: StatementLedgerFailure,
+    /** the closing passed in (`mismatch`), or 0, the least an opening may be (`negative_opening`) */
+    readonly expected: number,
     readonly computed: number,
   ) {
     super(
-      `statementLedger: opening plus the lines is ${computed}, not the closing balance ${closing}`,
+      reason === "mismatch"
+        ? `statementLedger: the opening plus the lines is ${computed}, not the closing balance ${expected}`
+        : `statementLedger: the events before the period net to ${computed}, below zero`,
     );
-    this.name = "StatementLedgerMismatchError";
+    this.name = "StatementLedgerError";
   }
 }
 
 /**
- * Builds an activity statement's ledger: lines in the caller's order with a running balance, and the totals by kind.
- * Throws `StatementLedgerMismatchError` unless opening + Σ signed lines equals `closing` to the cent: there is no
- * unnamed residual, so a gap is a bug to find, never a line on a customer's document.
+ * The day a payment or credit lands on a statement (W-1475 B7): the day it was taken, or the invoice's issue day when
+ * it was taken before (a deposit), so a deposit never sits alone in an earlier period's opening.
+ */
+export function statementEventDay(takenDay: string, issueDay: string): string {
+  isoDay(takenDay, "takenDay");
+  isoDay(issueDay, "issueDay");
+  return takenDay > issueDay ? takenDay : issueDay;
+}
+
+function isoDay(value: string, name: string): string {
+  if (typeof value !== "string" || !ISO_DAY.test(value))
+    throw new RangeError(`statement: ${name} is not a YYYY-MM-DD day (${String(value)})`);
+  return value;
+}
+
+/**
+ * Builds an activity statement's ledger from ONE dated source: every event of the invoices the statement basis holds
+ * today (a voided invoice, or one back in an open order, is not in it at all: W-1475 A2), each invoice at today's
+ * total (A4). The opening is the events before `fromDay`; the lines are the events from `fromDay` to `toDay` in day
+ * order (the caller's order on a tie), with a running balance; later events are not on this statement. Because the
+ * opening and the lines come from the same source, a void, a void and reissue, a reopen that edits the total, or a
+ * drop back to an open order all foot: a past statement shows today's figures, as A4 accepts.
+ *
+ * `closing` is the balance read independently for the period's end (the reader); it must equal opening + Σ lines to
+ * the cent, else a coded `StatementLedgerError` ("mismatch"). An opening below zero is refused ("negative_opening").
  */
 export function statementLedger<E extends StatementLedgerEvent>(input: {
-  opening: number;
+  fromDay: string;
+  toDay: string;
   closing: number;
   events: readonly E[];
 }): StatementLedger<E> {
+  const fromDay = isoDay(input.fromDay, "fromDay");
+  const toDay = isoDay(input.toDay, "toDay");
+  if (fromDay > toDay)
+    throw new RangeError(`statementLedger: fromDay ${fromDay} is after toDay ${toDay}`);
+
   const byKind = Object.fromEntries(STATEMENT_LEDGER_KINDS.map((k) => [k, 0])) as Record<
     StatementLedgerKind,
     number
   >;
-  let running = toCents(input.opening);
-  const lines = input.events.map((event) => {
+  let opening = 0;
+  const inPeriod: { event: E; cents: number }[] = [];
+  for (const event of input.events) {
     if (!(STATEMENT_LEDGER_KINDS as readonly string[]).includes(event.kind))
       throw new Error(`statementLedger: unknown line kind ${String(event.kind)}`);
     const cents = toCents(event.amount); // refuses a negative or non-number amount
+    const day = isoDay(event.day, "event day");
+    if (day < fromDay) opening += LEDGER_SIGN[event.kind] * cents;
+    else if (day <= toDay) inPeriod.push({ event, cents });
+  }
+  if (opening < 0) throw new StatementLedgerError("negative_opening", 0, fromCents(opening));
+
+  inPeriod.sort((a, b) => (a.event.day < b.event.day ? -1 : a.event.day > b.event.day ? 1 : 0)); // stable
+  let running = opening;
+  const lines = inPeriod.map(({ event, cents }) => {
     byKind[event.kind] += cents;
     const signed = LEDGER_SIGN[event.kind] * cents;
     running += signed;
     return { ...event, signed: fromCents(signed), balance: fromCents(running) };
   });
-  const closing = toCents(input.closing);
-  if (running !== closing)
-    throw new StatementLedgerMismatchError(fromCents(closing), fromCents(running));
+
+  const closing = input.closing;
+  if (
+    typeof closing !== "number" ||
+    !Number.isFinite(closing) ||
+    closing < 0 ||
+    toCents(closing) !== running
+  )
+    throw new StatementLedgerError("mismatch", closing, fromCents(running));
   return {
-    opening: fromCents(toCents(input.opening)),
+    opening: fromCents(opening),
     charges: fromCents(byKind.invoice),
     payments: fromCents(byKind.payment),
     credits: fromCents(byKind.credit),
@@ -305,7 +395,7 @@ export function statementLedger<E extends StatementLedgerEvent>(input: {
       writtenOff: fromCents(byKind.written_off),
       overpaid: fromCents(byKind.overpaid),
     },
-    closing: fromCents(closing),
+    closing: fromCents(running),
     lines,
   };
 }
