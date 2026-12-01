@@ -302,6 +302,7 @@ export const PERMISSION_MAP: Readonly<Record<string, string>> = {
   "CustomersController.geocodeAllAddresses": "CUSTOMERS",
   "CustomersController.getAccountStatement": "FINANCE|CUSTOMERS",
   "CustomersController.getAccountStatementPdf": "FINANCE|CUSTOMERS",
+  "CustomersController.getAdvancePaymentHistory": "FINANCE|CUSTOMERS",
   "CustomersController.getAdvancePayments": "FINANCE|CUSTOMERS",
   "CustomersController.getCustomerPrices": "BASE",
   "CustomersController.getIncomeChart": "FINANCE|REPORTS",
