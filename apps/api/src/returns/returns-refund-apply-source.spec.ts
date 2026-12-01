@@ -132,6 +132,49 @@ describe("ReturnsService.processRefund applies the store credit to its own sourc
     });
   });
 
+  // #4700 R-563: `kept` goes through creditNoteRemaining (SA-1208 D7), so a note VOID or expired when it is read shows
+  // 0 kept, never amount - amountUsed.
+  it.each([
+    ["VOID", { status: "VOID", expiresAt: null }],
+    ["expired", { status: "ISSUED", expiresAt: new Date("2020-01-01T00:00:00Z") }],
+  ])("REG-W1575-D a %s note shows 0 kept as credit", async (_label, state) => {
+    aReturn(SENT_INVOICE);
+    creditNotes.applyToInvoice.mockResolvedValue({
+      invoiceNumber: "INV-1",
+      total: 100,
+      payments: [{ amount: 30, method: "CREDIT_NOTE", creditNoteId: "cn-1", status: "PAID" }],
+    });
+    prisma.creditNote.findUnique.mockResolvedValue({ amount: 40, amountUsed: 30, ...state });
+    const res: any = await service.processRefund("ret-1");
+    expect(res.creditApplied.kept).toBe(0);
+    expect(prisma.creditNote.findUnique.mock.calls.at(-1)[0].select).toMatchObject({
+      status: true,
+      expiresAt: true,
+    });
+  });
+
+  // #4700 R-592 M1: the apply has committed, so a failed kept read never turns it into "not applied".
+  it("REG-W1575-D a failed note read after the apply keeps creditApplied, with 0 kept and a warning", async () => {
+    aReturn(SENT_INVOICE);
+    creditNotes.applyToInvoice.mockResolvedValue({
+      invoiceNumber: "INV-1",
+      total: 100,
+      payments: [{ amount: 30, method: "CREDIT_NOTE", creditNoteId: "cn-1", status: "PAID" }],
+    });
+    prisma.creditNote.findUnique.mockRejectedValue(new Error("connection reset"));
+    const res: any = await service.processRefund("ret-1");
+    expect(res.creditApplied).toEqual({
+      invoiceNumber: "INV-1",
+      applied: 30,
+      balanceDue: 70,
+      kept: 0,
+    });
+    expect(logError).not.toHaveBeenCalled();
+    expect(logWarn).toHaveBeenCalledWith(
+      expect.stringContaining("kept-as-credit figure was not read"),
+    );
+  });
+
   // W-1575 B (R-508): a VOID or WRITTEN_OFF source is never auto-applied and the credit stays store credit. A source closed
   // between the claim and the apply's own fresh read is the live case: the note is minted and kept.
   it.each(["VOID", "WRITTEN_OFF"])(

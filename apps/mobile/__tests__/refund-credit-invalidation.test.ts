@@ -42,12 +42,15 @@ describe("useRefundReturn refreshes the invoice it applied credit to (W-1575 C)"
       id: "ret-1",
       creditApplied: { invoiceNumber: "INV-1", applied: 40, balanceDue: 60, kept: 0 },
     });
-    expect(keys).toContain('["invoices"]');
+    // Same keys as useApplyCreditNote (#4700 R-563): the operator invoice and order screens read the admin keys.
+    expect(keys).toEqual(
+      expect.arrayContaining(['["invoices"]', '["admin","invoices"]', '["admin","orders"]']),
+    );
   });
 
   it("nothing applied: the invoice keys are left alone, the return and credit keys still refresh", () => {
     const keys = loadRefundMutation().keysAfter({ id: "ret-1", creditApplied: null });
-    expect(keys).not.toContain('["invoices"]');
+    expect(keys.filter((k: string) => /invoices|orders/.test(k))).toEqual([]);
     expect(keys).toEqual(expect.arrayContaining(['["returns"]', '["credit-notes"]']));
   });
 });

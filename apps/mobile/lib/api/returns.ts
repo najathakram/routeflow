@@ -208,8 +208,13 @@ export function useRefundReturn() {
       qc.invalidateQueries({ queryKey: ["returns", id] });
       qc.invalidateQueries({ queryKey: ["admin", "returns"] });
       qc.invalidateQueries({ queryKey: ["credit-notes"] });
-      // W-1575 C (mirrors web): the credit was applied to the return's own invoice, so its balance changed.
-      if (res?.creditApplied) qc.invalidateQueries({ queryKey: ["invoices"] });
+      // W-1575 C: the credit was applied to the return's own invoice, so its balance changed. Same keys as
+      // useApplyCreditNote: the operator invoice and order screens read lib/api/admin.ts's own keys (#4700 R-563).
+      if (res?.creditApplied) {
+        for (const queryKey of [["invoices"], ["admin", "invoices"], ["admin", "orders"]]) {
+          qc.invalidateQueries({ queryKey });
+        }
+      }
     },
   });
 }
