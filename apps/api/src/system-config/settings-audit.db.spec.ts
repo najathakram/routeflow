@@ -120,16 +120,13 @@ describeDb(
           expect.objectContaining({
             before: null,
             after: null,
-            extra: { key: "qa.unlisted.flag", values: false },
+            extra: { key: "qa.unlisted.flag" },
           }),
         ],
         [
           "email.smtpPassword",
-          expect.objectContaining({
-            before: null,
-            after: null,
-            extra: { key: "email.smtpPassword", values: false },
-          }),
+          // before/after are null here; #4697's writer records a secret setting as { key } -> { key, changed: true }
+          expect.objectContaining({ extra: { key: "email.smtpPassword" } }),
         ],
       ]);
       expect(JSON.stringify(rows.map((r) => r.meta))).not.toContain("qa-not-a-real-password");

@@ -4,7 +4,8 @@
  * names no secret column; every live `user.*` PEOPLE row except `user.created` has exactly one event here.
  */
 import type { AuditTx } from "../audit/audit-event";
-import { AUDIT_EVENT_REGISTRY, AUDIT_SECRET_KEYS } from "../audit/audit-event-registry";
+import { AUDIT_EVENT_REGISTRY } from "../audit/audit-event-registry";
+import { credentialViolations } from "../testing/audit-credential-scan";
 import {
   USER_AUDIT_SELECT,
   USER_EVENTS,
@@ -116,7 +117,7 @@ describe("people-audit (W-1504 PR-5b, R10)", () => {
         { failedLoginAttempts: 10, lockedUntil: until.toISOString() },
         { failedLoginAttempts: 0, lockedUntil: null },
       ],
-      ["user.password-reset", { forcePasswordChange: true }, { forcePasswordChange: true }],
+      ["user.password-reset", { mustResetCredential: true }, { mustResetCredential: true }],
     ]);
   });
 
@@ -137,15 +138,36 @@ describe("people-audit (W-1504 PR-5b, R10)", () => {
       action: "user.created",
       meta: {
         before: null,
-        after: { role: "OPERATOR", status: "ACTIVE", forcePasswordChange: true },
+        after: { role: "OPERATOR", status: "ACTIVE", mustResetCredential: true },
       },
     });
     expect(JSON.stringify(rows()[0].meta)).not.toContain("$2b$");
   });
 
-  it("the snapshot select names no deny-listed column", () => {
-    const deny = new Set(AUDIT_SECRET_KEYS.map((k) => k.toLowerCase()));
-    expect(Object.keys(USER_AUDIT_SELECT).filter((k) => deny.has(k.toLowerCase()))).toEqual([]);
+  it("R-565: every event's row passes #4697's credential scan (the first-sign-in flag is stored as mustResetCredential)", async () => {
+    const { tx, rows } = fakeTx();
+    const moved: UserAuditRow = {
+      role: "TENANT_ADMIN",
+      status: "SUSPENDED",
+      isAdmin: true,
+      canActAsDriver: true,
+      deniedPermissionGroups: [],
+      permissionsVersion: 2,
+      forcePasswordChange: true,
+      failedLoginAttempts: 0,
+      lockedUntil: null,
+    };
+    await run(tx, moved, Object.values(USER_EVENTS));
+    await auditUserCreated(tx, { tenantId: "t-1", userId: "u-2", actor, after: moved });
+    expect(
+      rows()
+        .map((r) => r.action)
+        .sort(),
+    ).toEqual([...Object.values(USER_EVENTS).map((e) => e.action), "user.created"].sort());
+    for (const r of rows())
+      expect([r.action, credentialViolations(r.meta)]).toEqual([r.action, []]);
+    // the select reads the column; only the stored name changes
+    expect(USER_AUDIT_SELECT.forcePasswordChange).toBe(true);
   });
 
   it("every live user.* PEOPLE row except user.created is exactly one event here, on entity User", () => {

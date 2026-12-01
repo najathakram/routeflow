@@ -62,6 +62,16 @@ export async function lockUserForAudit(
   return readUserForAudit(tx, userId);
 }
 
+/**
+ * The name a field is STORED under in an audit row, when it differs from the column. The audit scanner refuses any key
+ * that names a credential (password, secret, token, apikey: #4697), so the first-sign-in flag `forcePasswordChange`
+ * is recorded as `mustResetCredential`, the same boolean. Read through `storedName` only.
+ */
+export const AUDIT_STORED_NAME: Partial<Record<UserAuditField, string>> = {
+  forcePasswordChange: "mustResetCredential",
+};
+const storedName = (f: UserAuditField) => AUDIT_STORED_NAME[f] ?? f;
+
 const norm = (v: unknown): unknown =>
   v instanceof Date ? v.toISOString() : Array.isArray(v) ? [...v].map(String).sort() : v;
 const same = (a: unknown, b: unknown) => JSON.stringify(norm(a)) === JSON.stringify(norm(b));
@@ -115,7 +125,8 @@ export async function auditUserChanges(
     const moved = ev.fields.filter((f) => !same(args.before[f], args.after[f]));
     if (!ev.always && moved.length === 0) continue;
     const keys = ev.always ? ev.fields : moved;
-    const pick = (row: UserAuditRow) => Object.fromEntries(keys.map((f) => [f, norm(row[f])]));
+    const pick = (row: UserAuditRow) =>
+      Object.fromEntries(keys.map((f) => [storedName(f), norm(row[f])]));
     const refs: AuditRef[] =
       ev.action === "user.permissions-changed"
         ? [{ type: "permissionsVersion", id: String(args.after.permissionsVersion) }]
@@ -132,7 +143,7 @@ export async function auditUserChanges(
   }
 }
 
-/** `user.created`: no before; after is the new account's role, status and first-sign-in flag (never its password). */
+/** `user.created`: no before; after is the new account's role, status and first-sign-in flag (`mustResetCredential`), never its password. */
 export async function auditUserCreated(
   tx: AuditTx,
   args: {
@@ -151,7 +162,7 @@ export async function auditUserCreated(
     after: {
       role: args.after.role,
       status: args.after.status,
-      forcePasswordChange: args.after.forcePasswordChange,
+      [storedName("forcePasswordChange")]: args.after.forcePasswordChange,
     },
     refs: [],
   });

@@ -10,7 +10,7 @@ import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { runWithImpersonation } from "../tenant/impersonation-context";
-import { AUDIT_SECRET_KEYS } from "../audit/audit-event-registry";
+import { credentialViolations } from "../testing/audit-credential-scan";
 import { UsersService } from "./users.service";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -156,19 +156,17 @@ describeDb("W-1504 PR-5b: staff-account changes write their audit rows (real Pos
     expect(rest).toEqual([]);
     expect(row.action).toBe("user.password-reset");
     expect(row.meta).toMatchObject({
-      before: { forcePasswordChange: false },
-      after: { forcePasswordChange: true },
+      before: { mustResetCredential: false },
+      after: { mustResetCredential: true },
     });
-    const keys: string[] = [];
     const values: string[] = [];
     const walk = (v: unknown) => {
       if (Array.isArray(v)) return v.forEach(walk);
-      if (v && typeof v === "object")
-        return Object.entries(v).forEach(([k, x]) => (keys.push(k.toLowerCase()), walk(x)));
+      if (v && typeof v === "object") return Object.values(v).forEach(walk);
       if (typeof v === "string") values.push(v);
     };
     walk(row.meta);
-    for (const secret of AUDIT_SECRET_KEYS) expect(keys).not.toContain(secret.toLowerCase());
+    expect(credentialViolations(row.meta)).toEqual([]); // no credential-named key (#4697's scan)
     const stored = await prisma.user.findUniqueOrThrow({ where: { id: u.id } });
     for (const v of values) {
       expect(v).not.toMatch(/^\$2[aby]?\$/); // bcrypt

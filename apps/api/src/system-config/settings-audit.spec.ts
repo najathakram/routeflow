@@ -12,6 +12,7 @@ import {
   settingKeyRegistered,
 } from "./settings-audit";
 import { SECRET_KEYS } from "./system-config.service";
+import { credentialViolations, namesCredential } from "../testing/audit-credential-scan";
 
 const actor = { userId: "u-1", impersonatedBy: null, via: "STAFF" as const };
 
@@ -91,7 +92,8 @@ describe("settings-audit (W-1504 PR-5b, R11)", () => {
       const { tx, create } = fakeTx();
       await write(tx, key, before, after);
       const meta = create.mock.calls[0][0].data.meta;
-      expect(meta).toMatchObject({ before: null, after: null, extra: { key, values: false } });
+      expect(meta).toMatchObject({ before: null, after: null });
+      expect(meta.extra).toEqual({ key }); // the key alone: nothing beside it
       expect(JSON.stringify(meta)).not.toContain(after);
     }
   });
@@ -102,6 +104,29 @@ describe("settings-audit (W-1504 PR-5b, R11)", () => {
     await write(tx, "settings.navLayout", "{}", '{"pinned":[]}');
     await write(tx, "anthropic.apiKey", null, "sk-ant-qa");
     expect(create).not.toHaveBeenCalled();
+  });
+
+  it("R-565: every row passes #4697's credential scan (a secret, an unlisted, a credential-named and a value key)", async () => {
+    for (const [key, before, after] of [
+      ["email.smtpPassword", "old-secret", "new-secret"],
+      ["zoho.clientSecret", null, "qa-client-secret"],
+      ["zoho.refreshToken", null, "qa-refresh-token"],
+      ["qa.unlistedAccessToken", null, "qa-token-value"],
+      ["qa.unlisted", "a", "b"],
+      ["invoice.defaultTerms", "Net 15", "Net 30"],
+      ["invoice.hideBarcodes", "false", "true"],
+    ] as const) {
+      const { tx, create } = fakeTx();
+      await write(tx, key, before, after);
+      expect([key, credentialViolations(create.mock.calls[0][0].data.meta)]).toEqual([key, []]);
+    }
+  });
+
+  it("R-565: no key whose values are copied names a credential (so a values row never carries one)", () => {
+    const copied = SETTINGS_AUDIT_VALUE_KEYS.filter(
+      (k) => !SECRET_KEYS.has(k) && !SETTINGS_KEYS_WITH_OWN_AUDIT_ROW.has(k),
+    );
+    expect(copied.filter(namesCredential)).toEqual([]);
   });
 
   it("a failed insert is thrown to the writer (the value rolls back with it), never swallowed", async () => {

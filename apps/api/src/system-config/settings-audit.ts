@@ -1,5 +1,6 @@
 import { writeAuditEvent, type AuditTx } from "../audit/audit-event";
 import type { AuditActor } from "../audit/request-actor";
+import { INVOICE_LAYOUT_KEYS } from "../invoices/invoice-layout";
 
 /**
  * W-1504 PR-5b (R11, SA-Q5 default): the `settings.changed` row `SystemConfig.set` writes, one per changed key, in the
@@ -9,8 +10,10 @@ import type { AuditActor } from "../audit/request-actor";
  *
  * The API never value-imports `@routeflow/types` at runtime, so the registry's SystemConfig keys are copied here;
  * `settings-audit.spec.ts` pins the copy equal to the shared registry (the L-072 pattern). Edit both together.
+ * The invoice layout switches come from `INVOICE_LAYOUT_KEYS`: invoice-layout.ts is the one file that may spell an
+ * `invoice.hide*` / `invoice.show*` key (invoice-layout.sites.spec.ts).
  */
-export const SETTINGS_AUDIT_VALUE_KEYS = [
+export const SETTINGS_AUDIT_VALUE_KEYS: readonly string[] = [
   "settings.taxRate",
   "settings.logoUrl",
   "settings.quickKeys",
@@ -31,12 +34,7 @@ export const SETTINGS_AUDIT_VALUE_KEYS = [
   "route.defaultDepotLat",
   "route.defaultDepotLng",
   "invoice.defaultTerms",
-  "invoice.hideOriginalPrice",
-  "invoice.hideBarcodes",
-  "invoice.hidePerPiece",
-  "invoice.hideAmountPaid",
-  "invoice.hideBalanceDue",
-  "invoice.showAccountBalance",
+  ...Object.values(INVOICE_LAYOUT_KEYS),
   "invoice.depositDefaultPercent",
   "invoice.depositCollectAtOrder",
   "costing.method",
@@ -57,7 +55,7 @@ export const SETTINGS_AUDIT_VALUE_KEYS = [
   "credit_limit.enforce_delivery",
   "notifications.staffCc",
   "signup.firstRun",
-] as const;
+];
 
 /**
  * Keys whose own writer already records the change, so `SystemConfig.set` does not write a second row:
@@ -79,7 +77,8 @@ export function settingKeyRegistered(key: string): boolean {
 /**
  * One `settings.changed` row for a value that moved (an unchanged re-save writes none). `before` is the stored value
  * read under the row lock (null when the key did not exist), `after` the value written, both in plaintext as the caller
- * sees them; `secret` keys never carry either.
+ * sees them; `secret` keys never carry either. When no value is copied, `extra` is `{ key }` alone: the audit scanner
+ * (#4697) accepts a bare `{ key }` for any setting, but refuses a credential-named key that carries anything else.
  */
 export async function auditSettingChange(
   tx: AuditTx,
@@ -103,6 +102,6 @@ export async function auditSettingChange(
     before: values && args.before !== null ? { value: args.before } : null,
     after: values ? { value: args.after } : null,
     refs: [],
-    extra: { key: args.key, values },
+    extra: values ? { key: args.key, values: true } : { key: args.key },
   });
 }
