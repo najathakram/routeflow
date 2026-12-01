@@ -1,5 +1,6 @@
 import { OVERPAID_EPSILON, roundMoney } from "@routeflow/pricing";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
+import { sumConfirmed } from "./payment-predicates";
 
 /**
  * SA-763r P-3: the invoice-money audit rows, written IN the writer's own transaction (an audit row for a
@@ -23,48 +24,97 @@ function write(
   });
 }
 
-/** R5.1: a re-sync of a NON-DRAFT invoice (the final document was restated). The issue date never moves. */
-export function auditInvoiceRevised(
-  tx: AuditTx,
-  p: {
-    invoiceId: string;
-    orderId: string | null;
-    actor: string | null;
-    totalBefore: number;
-    totalAfter: number;
-    linesChanged: number;
-  },
-) {
-  const { invoiceId, actor, ...meta } = p;
-  return write(tx, AUDIT_ACTIONS.INVOICE_REVISED, invoiceId, actor, { invoiceId, actor, ...meta });
-}
-
-type EditView = {
+/** IF-2b: an invoice as one revision saw it (a row with its lines). Header fields are read as values, never as a flag. */
+export type RevisionView = {
   lines: Array<Record<string, any>>;
   discount: unknown;
   shippingFee: unknown;
   taxAmount: unknown;
   total: unknown;
-  dueDate: Date | null | undefined;
+  dueDate: Date | string | null | undefined;
+  paymentTermsLabel?: unknown;
+  terms?: unknown;
+  referenceNumber?: unknown;
+  subject?: unknown;
   notes?: unknown;
 };
 const num = (v: unknown) => roundMoney(Number(v ?? 0));
+const text = (v: unknown) => (v == null ? null : String(v));
+/** A line's own words, null when empty: the product is optional, so the description can be the line's only name. */
+const words = (v: unknown) => (v == null || v === "" ? null : String(v));
 const lineView = (l: Record<string, any>) => ({
   id: l.id,
   productId: l.productId ?? null,
+  description: words(l.description),
+  notes: words(l.notes),
   qty: Number(l.qty ?? 0),
   boxes: l.boxes ?? null,
   pieces: l.pieces ?? null,
   unitPrice: num(l.unitPrice),
+  discount: num(l.discount),
   subtotal: num(l.subtotal),
 });
-const figures = (v: EditView) => ({
-  lines: v.lines.map(lineView),
-  discount: num(v.discount),
-  shippingFee: num(v.shippingFee),
-  taxAmount: num(v.taxAmount),
-  dueDate: v.dueDate ? new Date(v.dueDate).toISOString() : null,
-});
+
+/**
+ * IF-2b: THE one figures builder for both `invoice.revised` writers (the audit row is the revision record, section 11).
+ * Money through `roundMoney`; `paid` is the confirmed payments (the status basis), null when the writer did not read them.
+ */
+export function revisionFigures(v: RevisionView, paid: number | null) {
+  return {
+    lines: v.lines.map(lineView),
+    discount: num(v.discount),
+    shippingFee: num(v.shippingFee),
+    taxAmount: num(v.taxAmount),
+    total: num(v.total),
+    dueDate: v.dueDate ? new Date(v.dueDate).toISOString() : null,
+    paid: paid == null ? null : num(paid),
+    paymentTermsLabel: text(v.paymentTermsLabel),
+    terms: text(v.terms),
+    referenceNumber: text(v.referenceNumber),
+    subject: text(v.subject),
+    notes: text(v.notes),
+  };
+}
+
+/** The confirmed payments on a row read with its `payments`, or null when the row carries none. */
+const paidOf = (v: { payments?: unknown }) =>
+  Array.isArray(v.payments) ? roundMoney(sumConfirmed(v.payments as any)) : null;
+
+/** The ONE `invoice.revised` write: both writers build their meta here, through `revisionFigures` (census-pinned). */
+function writeRevised(
+  tx: AuditTx,
+  p: {
+    source: "invoice-edit" | "order-edit";
+    invoiceId: string;
+    orderId?: string | null;
+    actor: string | null;
+    impersonatedBy?: string | null;
+    fromStatus: string;
+    toStatus: string;
+    before: RevisionView;
+    after: RevisionView;
+    paid: number | null;
+    linesChanged: number;
+    extra?: object;
+  },
+) {
+  const meta = {
+    source: p.source,
+    invoiceId: p.invoiceId,
+    ...(p.orderId !== undefined && { orderId: p.orderId }),
+    actor: p.actor,
+    fromStatus: p.fromStatus,
+    toStatus: p.toStatus,
+    totalBefore: num(p.before.total),
+    totalAfter: num(p.after.total),
+    linesChanged: p.linesChanged,
+    before: revisionFigures(p.before, p.paid),
+    after: revisionFigures(p.after, p.paid),
+    ...p.extra,
+  };
+  const extra = p.impersonatedBy ? { impersonatedBy: p.impersonatedBy } : {};
+  return write(tx, AUDIT_ACTIONS.INVOICE_REVISED, p.invoiceId, p.actor, meta, extra);
+}
 
 /**
  * SA-1508: an admin edited an ISSUED invoice in place. ONE `invoice.revised` row per real edit, in the editing
@@ -80,42 +130,36 @@ export function auditIssuedInvoiceEdit(
     impersonatedBy?: string | null;
     fromStatus: string;
     toStatus: string;
-    before: EditView;
-    after: EditView;
+    before: RevisionView & { payments?: unknown };
+    after: RevisionView;
     figureFree: boolean;
     consented: boolean;
   },
 ) {
   const { before, after } = p;
-  const lineKeys = (v: EditView) =>
+  const lineKeys = (v: RevisionView) =>
     v.lines.map((l) => ({ orderItemId: l.id, qty: l.qty, subtotal: l.subtotal }));
-  const meta = {
+  return writeRevised(tx, {
     source: "invoice-edit",
     invoiceId: p.invoiceId,
     actor: p.actor,
+    impersonatedBy: p.impersonatedBy,
     fromStatus: p.fromStatus,
     toStatus: p.toStatus,
-    totalBefore: num(before.total),
-    totalAfter: num(after.total),
+    before,
+    after,
+    paid: paidOf(before),
     linesChanged: countLinesChanged(lineKeys(before), lineKeys(after)),
-    before: figures(before),
-    after: figures(after),
-    notesChanged: (before.notes ?? null) !== (after.notes ?? null),
-    figureFree: p.figureFree,
-    ...(p.consented && {
-      consented: true,
-      taxBefore: num(before.taxAmount),
-      taxAfter: num(after.taxAmount),
-    }),
-  };
-  return write(
-    tx,
-    AUDIT_ACTIONS.INVOICE_REVISED,
-    p.invoiceId,
-    p.actor,
-    meta,
-    p.impersonatedBy ? { impersonatedBy: p.impersonatedBy } : {},
-  );
+    extra: {
+      notesChanged: (before.notes ?? null) !== (after.notes ?? null),
+      figureFree: p.figureFree,
+      ...(p.consented && {
+        consented: true,
+        taxBefore: num(before.taxAmount),
+        taxAfter: num(after.taxAmount),
+      }),
+    },
+  });
 }
 
 /** SA-1050 rule 3: a write-off. `amount` is the confirmed balance written off, `preTax` its pre-tax share (the event's figures). */
@@ -172,29 +216,36 @@ export function countLinesChanged(prior: PriorLine[], next: PriorLine[]): number
 export async function auditRestatement(
   tx: AuditTx,
   p: {
-    invoiceId: string;
     orderId: string | null;
     actor: string | null;
-    totalBefore: number;
-    totalAfter: number;
+    /** The invoice row read before the restatement, with its `payments` (the revision's `paid`). */
+    before: RevisionView & { id: string; status: string; payments?: unknown };
+    after: RevisionView & { status: string };
     linesChanged: number;
+    /** External money only: the overpaid judge's basis. */
     paid: number;
   },
 ) {
-  await auditInvoiceRevised(tx, {
-    invoiceId: p.invoiceId,
+  const invoiceId = p.before.id;
+  await writeRevised(tx, {
+    source: "order-edit",
+    invoiceId,
     orderId: p.orderId,
     actor: p.actor,
-    totalBefore: p.totalBefore,
-    totalAfter: p.totalAfter,
+    fromStatus: p.before.status,
+    toStatus: p.after.status,
+    before: p.before,
+    after: p.after,
+    paid: paidOf(p.before),
     linesChanged: p.linesChanged,
   });
-  const overpaidBy = roundMoney(p.paid - p.totalAfter);
+  const totalAfter = num(p.after.total);
+  const overpaidBy = roundMoney(p.paid - totalAfter);
   if (overpaidBy > OVERPAID_EPSILON)
     await auditOverpaidAfterRestatement(tx, {
-      invoiceId: p.invoiceId,
+      invoiceId,
       paid: roundMoney(p.paid),
-      total: p.totalAfter,
+      total: totalAfter,
       overpaidBy,
       actor: p.actor,
     });

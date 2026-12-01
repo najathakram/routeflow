@@ -2,8 +2,9 @@
  * SA-763r P-3 (R5.1 + M6, B1098), over the stateful fake in ./testing/split-invoice-fake-db.ts:
  *
  *  - a restatement of a NON-DRAFT invoice (the issued deposit mirror, and the post-delivery re-sync)
- *    writes ONE `invoice.revised` row {invoiceId, orderId, actor, totalBefore, totalAfter, linesChanged}
- *    in the restating transaction; the issue date is never part of the update;
+ *    writes ONE `invoice.revised` row {source "order-edit", invoiceId, orderId, actor, the status move, totalBefore,
+ *    totalAfter, linesChanged, and the full before/after values (IF-2b)} in the restating transaction; the issue date
+ *    is never part of the update;
  *  - when the new total is below what was paid, the invoice is held OUT of PAID (SENT, or OVERDUE past the
  *    due day) and an `invoice.overpaid-after-restatement` row {invoiceId, paid, total, overpaidBy} is written
  *    at BOTH restating sites;
@@ -114,13 +115,56 @@ describe("SA-763r P-3: restating an issued invoice is audited and never shows an
       ]);
       const [revised, overpaid] = auditRows();
       expect(revised).toMatchObject({ entityType: "invoice", entityId: "inv-1", userId: "user-1" });
+      // IF-2b: the order-edit writer stores full before/after values, through the one figures builder.
+      // `line`: the stored row's own words and box split (the fixture's prior row has none; the rebuilt row takes the
+      // product's name and the order line's 5 boxes).
+      const values = (
+        qty: number,
+        subtotal: number,
+        taxAmount: number,
+        total: number,
+        line: { description: string | null; boxes: number | null; pieces: number | null },
+      ) => ({
+        lines: [
+          {
+            id: expect.any(String),
+            productId: "p-1",
+            ...line,
+            notes: null,
+            qty,
+            unitPrice: expect.any(Number),
+            discount: 0,
+            subtotal,
+          },
+        ],
+        discount: 0,
+        shippingFee: 0,
+        taxAmount,
+        total,
+        dueDate: null,
+        paid: ORDER_TOTAL,
+        paymentTermsLabel: null,
+        terms: null,
+        referenceNumber: null,
+        subject: null,
+        notes: null,
+      });
       expect(revised.meta).toEqual({
+        source: "order-edit",
         invoiceId: "inv-1",
         orderId: "ord-1",
         actor: "user-1",
+        fromStatus: "SENT",
+        toStatus: "SENT",
         totalBefore: ORDER_TOTAL,
         totalAfter: 152.63,
         linesChanged: 1,
+        before: values(120, 282, 23.27, ORDER_TOTAL, {
+          description: null,
+          boxes: null,
+          pieces: null,
+        }),
+        after: values(60, 141, 11.63, 152.63, { description: "Widget", boxes: 5, pieces: 0 }),
       });
       expect(overpaid.meta).toEqual({
         invoiceId: "inv-1",
@@ -164,12 +208,20 @@ describe("SA-763r P-3: restating an issued invoice is audited and never shows an
         AUDIT_ACTIONS.INVOICE_OVERPAID_AFTER_RESTATEMENT,
       ]);
       expect(auditRows()[0].meta).toMatchObject({
+        source: "order-edit",
         invoiceId: "inv-1",
         orderId: "ord-1",
         actor: "user-9",
+        fromStatus: "PAID",
+        toStatus: "SENT",
         totalBefore: ORDER_TOTAL,
         totalAfter: 152.63,
         linesChanged: 1,
+        before: {
+          lines: [expect.objectContaining({ qty: 120, subtotal: 282 })],
+          paid: ORDER_TOTAL,
+        },
+        after: { lines: [expect.objectContaining({ qty: 60, subtotal: 141 })], total: 152.63 },
       });
       expect(auditRows()[1].meta).toMatchObject({ overpaidBy: 152.64, actor: "user-9" });
       expect(db.invoiceUpdateCalls[0].data).not.toHaveProperty("issueDate");

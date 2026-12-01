@@ -65,3 +65,23 @@ export async function revisedAtByInvoice(
   });
   return new Map(rows.filter((r) => r.entityId).map((r) => [r.entityId, r._max.createdAt]));
 }
+
+/** IF-2b: the `invoice.revised` rows of one invoice (the revision record; read by the revisions list and the count). */
+export const revisedRowsOf = (invoiceId: string) => ({
+  entityType: "invoice",
+  entityId: invoiceId,
+  action: AUDIT_ACTIONS.INVOICE_REVISED,
+});
+
+/** IF-2b: the invoice read's `revisionCount`, money edits only (a figure-free save is an entry, not a money revision). */
+export async function revisionCountOf(
+  db: { auditLog: { count(args: any): Promise<number> } },
+  invoiceId: string,
+): Promise<number> {
+  const where = revisedRowsOf(invoiceId);
+  const [all, figureFree] = await Promise.all([
+    db.auditLog.count({ where }),
+    db.auditLog.count({ where: { ...where, meta: { path: ["figureFree"], equals: true } } }),
+  ]);
+  return all - figureFree;
+}
