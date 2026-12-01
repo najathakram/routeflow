@@ -244,6 +244,7 @@ import { loadResyncInputs } from "./resync-plan";
 import { issueDateStamp, addCalendarDays, startOfCalendarDay } from "../common/calendar-date";
 import { termDays } from "./payment-terms"; // W-1487: one table (Net 7/90/custom Net N)
 import { resolveDefaultTermsFor, type DefaultTerms } from "./default-terms"; // C-2 commit 1 (ratchet)
+import * as credit from "./invoice-credit-gate"; // C-2: the credit limit on plain invoices
 import { calendarFieldStamp, dueDateStamps, dueStamp, numberYear } from "./invoice-due-dates";
 import { counterPay, type CounterPayOpts, type TillUser } from "./counter-payment-guard";
 import { API_ERROR_CODES } from "../common/api-error-codes";
@@ -330,6 +331,11 @@ export type { StandalonePaymentResult } from "./dto/create-invoice.dto";
 @Injectable()
 export class InvoicesService {
   private readonly logger = new Logger(InvoicesService.name);
+  private readonly creditDeps = () => ({
+    prisma: this.prisma,
+    entitlements: this.entitlements,
+    logger: this.logger,
+  });
 
   constructor(
     private readonly prisma: PrismaService,
@@ -559,7 +565,9 @@ export class InvoicesService {
     // If the caller wants to immediately send the invoice, transition DRAFT → SENT
     // Row 466: the draft is committed; a send failure must still hand the client its id.
     if (dto.send) {
-      return sendAfterCommit({ invoiceId: invoice.id }, () => this.send(invoice.id));
+      return sendAfterCommit({ invoiceId: invoice.id }, () =>
+        this.send(invoice.id, { principal: actor }),
+      );
     }
 
     return invoice;
@@ -2976,7 +2984,16 @@ export class InvoicesService {
     // #2197: the same literal calendar-day stamp create() writes.
     const issueDate = dto.issueDate ? issueDateStamp(dto.issueDate) : undefined;
     const due = dueDateStamps(dto); // #2256: and the due dates, before either rewrite path runs
-    const edit = { mode, actor, tenantId: this.prisma.getTenantId(), dto, issueDate, due }; // SA-1508 gate context
+    const creditCheck = await credit.issuedEditCreditCheck(this.creditDeps(), mode); // C-2: off-tx
+    const edit = {
+      mode,
+      actor,
+      tenantId: this.prisma.getTenantId(),
+      dto,
+      issueDate,
+      due,
+      creditCheck,
+    }; // SA-1508
 
     // units_v1: BOTH rewrite paths — the item replace (re-split at the LIVE pack) and the
     // discount/shipping recompute, whose order back-sync writes onto the linked order's lines.
@@ -3275,12 +3292,16 @@ export class InvoicesService {
     return assertOrderInvoiceUnlockedFor(this.prisma, this.featureConfig, inv, opts);
   }
 
-  async send(id: string, opts?: { allowPreDelivery?: boolean; suppressNotify?: boolean }) {
+  async send(
+    id: string,
+    opts?: { allowPreDelivery?: boolean; suppressNotify?: boolean; principal?: JwtPayload | null },
+  ) {
     const inv = await this.findOneOrThrow(id);
     const refusal = sendRefusal(inv.status); // #2255: fast pre-tx; markSent re-checks under the lock
     if (refusal) throw new BadRequestException(refusal);
     await this.assertOrderInvoiceUnlocked(inv, opts);
     if (inv.orderId) await assertOrderReviewed(this.prisma.forTenant(), inv.orderId); // SA-1124 PR-1b
+    await credit.assertPlainInvoiceSendCredit(this.creditDeps(), inv, opts?.principal); // C-2
     // P5-13: SENT flip + oldest-first credit auto-apply are ONE atomic operation.
     // Idempotent on re-send. If the tx throws, the send fails — money first.
     const { updated, auto } = await this.markSent(id, inv.orderId);
@@ -3421,7 +3442,7 @@ export class InvoicesService {
     if (refusal) throw new BadRequestException(refusal);
     await this.assertOrderInvoiceUnlocked(inv);
     if (inv.orderId) await assertOrderReviewed(this.prisma.forTenant(), inv.orderId); // SA-1124 PR-1b
-
+    await credit.assertPlainInvoiceSendCredit(this.creditDeps(), inv, opts?.principal); // C-2: before the email
     const recipientEmail = resolveRecipientEmail(overrideEmail, inv.customer?.email);
 
     // R5: fail FAST when no email transport is configured — don't generate a PDF, don't
