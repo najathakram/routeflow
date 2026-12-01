@@ -38,6 +38,12 @@ const TABLE: Record<string, Row> = {
     "BuyerTenantInterceptor sets the seller's tenant for GET remittance",
     "CTX",
   ),
+  "buyer/statement-pdf.service.ts": R(
+    1,
+    "W-1475 S4a remittance read in loadTenant: CustomersController print / month / email (tenant JWT); BuyerController current / month (BuyerTenantInterceptor)",
+    "REQUEST",
+    "CTX",
+  ),
   "common/tax-rate.ts": R(
     1,
     "free function; callers are orders.service and inline-returns-quote",
