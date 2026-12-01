@@ -18,11 +18,14 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { MAX_MERGE_HOPS, TRAILER_RE, hasBookkeepingTrailer } from "../lib/bookkeeping-trailer.mjs";
 
 // "warn" | "error": what a code PR without a Design Gate gets. Flip to "error" only with stop.mjs Gate 6.
 export const DESIGN_GATE_MODE = "warn";
 
-export const TRAILER_RE = /^Bookkeeping-Follow-Up:\s*pending/im;
+// The trailer rule (which commits, and a plain line match, never git's %(trailers) parser) lives in one place,
+// shared with stop.mjs Gates 2/3: scripts/lib/bookkeeping-trailer.mjs.
+export { TRAILER_RE };
 export const DESIGN_GATE_RE = /^#{1,3}\s+Design Gate\b/im;
 const COMMIT_GATE_RE = /\bDesign Gate\b|^Design-Gate:/im;
 const REVERT_RE = /^Revert "/;
@@ -58,6 +61,8 @@ export const isCodeFile = (f) =>
 export function evaluatePrForm({
   files,
   headMessage,
+  // #4727: the newest non-merge commit on the head's first-parent chain (= headMessage when the head is no merge).
+  lastCommitMessage = headMessage,
   body,
   headRef,
   actor,
@@ -74,7 +79,7 @@ export function evaluatePrForm({
   const mapChanged = names.some((f) => f.startsWith(".claude/code-map/"));
   const lessonsChanged = names.some((f) => f.startsWith(".claude/lessons/"));
   const isFix = /^fix\//.test(headRef || "");
-  const hasTrailer = TRAILER_RE.test(headMessage || "");
+  const hasTrailer = hasBookkeepingTrailer(headMessage, lastCommitMessage);
 
   const needsTrailer = (codeChanged && !mapChanged) || (isFix && !lessonsChanged);
   if (needsTrailer && !hasTrailer) {
@@ -82,7 +87,8 @@ export function evaluatePrForm({
       "head commit lacks the trailer `Bookkeeping-Follow-Up: pending` (code-map/lessons are updated in the docs-only follow-up PR; same rule as stop.mjs Gate 2 and Gate 3).",
     );
   }
-  const commitBody = (headMessage || "").split("\n").slice(1).join("\n");
+  const bodyOf = (m) => (m || "").split("\n").slice(1).join("\n");
+  const commitBody = `${bodyOf(headMessage)}\n${bodyOf(lastCommitMessage)}`;
   const gateFindings = designGateMode === "error" ? errors : warnings;
   if (codeChanged && DESIGN_GATE_RE.test(body || "")) {
     try {
@@ -131,10 +137,17 @@ export function run({ env = process.env, gh = defaultGh, log = console } = {}) {
     log.error("::error title=pr-form::the PR has no head sha");
     return 2;
   }
-  const head = JSON.parse(gh(["api", `repos/${repo}/commits/${headSha}`]));
+  const commitAt = (sha) => JSON.parse(gh(["api", `repos/${repo}/commits/${sha}`]));
+  const head = commitAt(headSha);
+  // #4727: a merge head ("merge master") carries no trailer of its own. Follow FIRST parents (the branch side, never
+  // the merged-in side) to the newest non-merge commit. No checkout history is needed (CI clones at depth 1).
+  let last = head;
+  for (let hop = 0; (last?.parents?.length ?? 0) > 1 && hop < MAX_MERGE_HOPS; hop++)
+    last = commitAt(last.parents[0].sha);
   const { errors, warnings, skipped } = evaluatePrForm({
     files,
     headMessage: head?.commit?.message ?? "",
+    lastCommitMessage: last?.commit?.message ?? "",
     body: pr.body ?? "",
     headRef: pr.head?.ref ?? "",
     actor: pr.user?.login ?? "",

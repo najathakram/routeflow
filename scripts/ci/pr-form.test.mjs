@@ -21,6 +21,37 @@ test("code PR without trailer fails", () => {
   assert.equal(r.errors.length, 1);
   assert.match(r.errors[0], /Bookkeeping-Follow-Up/);
 });
+// #4727: a "merge master" commit as the PR head carries no trailer of its own.
+const MERGE = "Merge remote-tracking branch 'origin/master' into feat/x";
+test("a merge-master head whose last real commit carries the trailer passes", () => {
+  const r = evaluatePrForm({
+    ...base,
+    headMessage: MERGE,
+    lastCommitMessage: "feat: x\n\nBookkeeping-Follow-Up: pending",
+    files: [f("apps/api/src/a.ts")],
+  });
+  assert.deepEqual(r.errors, []);
+});
+test("a merge-master head with no trailer on it or on the last real commit fails", () => {
+  const r = evaluatePrForm({
+    ...base,
+    headMessage: MERGE,
+    lastCommitMessage: "feat: x",
+    files: [f("apps/api/src/a.ts")],
+  });
+  assert.equal(r.errors.length, 1);
+  assert.match(r.errors[0], /Bookkeeping-Follow-Up/);
+});
+test("a gate named only in the last real commit's body counts too", () => {
+  const r = evaluatePrForm({
+    ...base,
+    body: "",
+    headMessage: MERGE,
+    lastCommitMessage: "feat: x\n\nDesign-Gate: local-assets/specs/x.md\nBookkeeping-Follow-Up: pending",
+    files: [f("apps/api/src/a.ts")],
+  });
+  assert.deepEqual([r.errors, r.warnings], [[], []]);
+});
 test("missing Design Gate: a warning in warn mode (tonight's default), an error in error mode", () => {
   assert.equal(DESIGN_GATE_MODE, "warn");
   const noGate = { ...base, body: "no gate", files: [f("scripts/x.mjs")] };
@@ -159,4 +190,43 @@ test("run() reads PR data through the injected gh and returns the exit code", ()
   assert.equal(run({ env, gh: make("feat: x\n\nBookkeeping-Follow-Up: pending"), log }), 0);
   assert.ok(out.some((m) => /::warning title=pr-form::no Design Gate/.test(m)));
   assert.equal(run({ env: {}, gh: make("x"), log }), 2);
+});
+test("run(): a merge head is followed down its FIRST parents to the newest non-merge commit (#4727)", () => {
+  const out = [];
+  const log = { log: (m) => out.push(m), error: (m) => out.push(m) };
+  // head m2 (merge) -> m1 (merge) -> c1 (the branch's last real commit); m*'s second parents are master commits.
+  const commits = (c1Message) => ({
+    m2: { commit: { message: "Merge branch 'master' into feat/x" }, parents: [{ sha: "m1" }, { sha: "x2" }] },
+    m1: { commit: { message: "Merge branch 'master' into feat/x" }, parents: [{ sha: "c1" }, { sha: "x1" }] },
+    c1: { commit: { message: c1Message }, parents: [{ sha: "c0" }] },
+  });
+  const make = (c1Message) => {
+    const asked = [];
+    const table = commits(c1Message);
+    const gh = (args) => {
+      const u = args[args.length - 1];
+      asked.push(u);
+      if (u.includes("/files")) return JSON.stringify([[f("apps/api/a.ts")]]);
+      const m = /^repos\/o\/r\/commits\/(\w+)$/.exec(u);
+      if (m) return JSON.stringify(table[m[1]]);
+      return JSON.stringify({ body: "## Design Gate\nok", head: { ref: "feat/x", sha: "m2" }, user: { login: "u" } });
+    };
+    return { gh, asked };
+  };
+  const env = { GITHUB_REPOSITORY: "o/r", PR_NUMBER: "1" };
+  const good = make("feat: x\n\nBookkeeping-Follow-Up: pending");
+  assert.equal(run({ env, gh: good.gh, log }), 0, out.join("\n"));
+  assert.deepEqual(
+    good.asked.filter((u) => u.includes("/commits/")),
+    ["repos/o/r/commits/m2", "repos/o/r/commits/m1", "repos/o/r/commits/c1"],
+    "first parents only, never a master-side second parent",
+  );
+  assert.equal(run({ env, gh: make("feat: x").gh, log }), 1, "no trailer anywhere: red");
+  // a non-merge head is read once, as before
+  const plain = make("unused");
+  const plainGh = (args) =>
+    args[args.length - 1] === "repos/o/r/commits/m2"
+      ? JSON.stringify({ commit: { message: "feat: x\n\nBookkeeping-Follow-Up: pending" }, parents: [{ sha: "c0" }] })
+      : plain.gh(args);
+  assert.equal(run({ env, gh: plainGh, log }), 0);
 });

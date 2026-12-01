@@ -54,6 +54,10 @@ import {
   syncStatePath,
 } from "../../scripts/lib/registry-root.mjs";
 import { scrubbedGitEnv } from "../../scripts/lib/check-git-hooks.mjs";
+import {
+  branchCommitMessages,
+  hasBookkeepingTrailer,
+} from "../../scripts/lib/bookkeeping-trailer.mjs";
 
 // The register location comes from the one contract module. In clone mode the register is a
 // separate git repo: Gate 4 only reports its lag and Gate 5 reads it through CLONE_DIR.
@@ -112,9 +116,15 @@ function isMainCheckoutOnMaster() {
 // code-map/lessons update to a docs-only follow-up PR opened right after
 // merge, by carrying this trailer on its HEAD commit. Gates 2 and 3 both
 // treat the trailer as a satisfying condition instead of blocking.
-const bookkeepingDeferred = /^Bookkeeping-Follow-Up:\s*pending/im.test(
-  sh("git log -1 --format=%B").out,
-);
+// #4727: HEAD, or the branch's newest non-merge commit when HEAD is a
+// "merge master" commit (which carries no trailer of its own); a plain line
+// match, never git's own trailer parser. One rule with pr-form:
+// scripts/lib/bookkeeping-trailer.mjs.
+const branchMessages = branchCommitMessages((args) => {
+  const r = spawnSync("git", args, { encoding: "utf8" });
+  return r.status === 0 ? r.stdout : "";
+});
+const bookkeepingDeferred = hasBookkeepingTrailer(...branchMessages);
 
 let changed = [];
 try {
@@ -559,7 +569,7 @@ try {
       const specHasGate = matched.some((p) =>
         /^#{1,3}\s+.*\bDesign Gate\b/im.test(readFileSync(p, "utf8")),
       );
-      const commitHasGate = /Design[- ]Gate/i.test(sh("git log -1 --format=%B").out);
+      const commitHasGate = branchMessages.some((m) => /Design[- ]Gate/i.test(m));
       if (!specHasGate && !commitHasGate) {
         process.stderr.write(
           `Design Gate (R19, dark — warn only): no gate found for ${branch} — ` +
