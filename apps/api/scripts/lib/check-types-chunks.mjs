@@ -4,8 +4,8 @@
 // (scripts/lib/check-types-worker.mjs), and their diagnostics are merged, deduplicated on (file, line, column, code)
 // (mergeChunkResults): a source diagnostic every chunk reports counts once. The verdict rules are unchanged
 // (check-types-ratchet-core.mjs evaluate()).
-// 12-01, the real api program: one program 565 diagnostics, peak 12,679 MB RSS, 347 s; K=8 at 2 at a time the same
-// 565 by position and code, chunk peaks 4,655-5,451 MB, 609 s on a loaded PC. CHECK_TYPES_CHUNKS=1 is one program.
+// 12-01, the real api program: one program 565 diagnostics, peak 12,728 MB RSS, 272 s; K=8 at 2 at a time the same
+// 565 by position and code, chunk peaks 4,655-5,196 MB, 308 s on the same PC. CHECK_TYPES_CHUNKS=1 is one program.
 import { spawn } from "node:child_process";
 import path from "node:path";
 
