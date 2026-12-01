@@ -16,3 +16,35 @@ export function assertSubscribeNotAnnual(cycle: string | null | undefined): void
     });
   }
 }
+
+/** The billing interval: the interval a checkout stamped (`billingInterval`), else the cycle. */
+export function billingIntervalOf(sub: {
+  billingInterval?: string | null;
+  cycle?: unknown;
+}): string {
+  return sub.billingInterval ?? (sub.cycle === "ANNUAL" ? "year" : "month");
+}
+
+/**
+ * SA-1347: what a yearly row is told by subscribe() and by the plan-change preview. SA-C: the api's copy of
+ * `YEARLY_PLAN_PICK_REFUSED_SENTENCE` (packages/types/plan-pick-copy.ts), pinned byte-equal by self-serve-plan-gate.spec.ts.
+ */
+export const SUBSCRIBE_YEARLY_PLAN_MESSAGE =
+  "Your plan is billed yearly, so plan changes go through us. Contact us to change your plan.";
+
+/**
+ * SA-1347 (A5's "an existing yearly row is refused too"): subscribe() never acts on a row billed by the
+ * year, whatever the tenant's status, plan, card or flag. Read through {@link billingIntervalOf}, so a
+ * row whose interval is month (a past catch-up) is billed monthly and passes, whatever its cycle.
+ * subscribe() calls it pre-tx and again on the row re-read under the lock, like the B58 guard.
+ */
+export function assertSubscribeNotYearlyRow(
+  sub: { billingInterval?: string | null; cycle?: unknown } | null | undefined,
+): void {
+  if (sub && billingIntervalOf(sub) !== "month") {
+    throw new ConflictException({
+      code: API_ERROR_CODES.SUBSCRIBE_YEARLY_PLAN,
+      message: SUBSCRIBE_YEARLY_PLAN_MESSAGE,
+    });
+  }
+}
