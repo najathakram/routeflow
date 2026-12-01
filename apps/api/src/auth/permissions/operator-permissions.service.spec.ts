@@ -18,6 +18,7 @@ import { operatorDeniedGroups } from "./operator-denied-groups";
 import {
   OPERATOR_DEFAULT_DENIED_GROUPS,
   OPERATOR_GRANT_REQUIRED_GROUPS,
+  operatorEntryStamp,
 } from "./operator-default-denied";
 
 const ALL = Object.values(OperatorPermissionGroup);
@@ -336,8 +337,26 @@ describe("PAYMENT_SPLIT: no grant record = denied, at the check (R-554, R-559)",
     expect(naming).toEqual(["auth/permissions/operator-default-denied.ts"]);
   });
 
-  it("is in the role-change stamp list as well, and in the grant-required list the check applies", () => {
+  it("is in the default-denied list and in the grant-required list the check applies", () => {
     expect([...OPERATOR_DEFAULT_DENIED_GROUPS]).toContain("PAYMENT_SPLIT");
     expect([...OPERATOR_GRANT_REQUIRED_GROUPS]).toEqual(["PAYMENT_SPLIT"]);
+  });
+});
+
+describe("operatorEntryStamp: what a row entering OPERATOR gets pushed onto its deny list (SA-1050 A-5)", () => {
+  it("an empty list gets BAD_DEBT only: a grant-required group is never stamped, the check denies it (R-559)", () => {
+    expect(operatorEntryStamp([])).toEqual(["BAD_DEBT"]);
+  });
+
+  it("a list that already denies BAD_DEBT gets nothing, so the version does not move", () => {
+    expect(operatorEntryStamp(["BAD_DEBT"])).toEqual([]);
+    expect(operatorEntryStamp(["ORDERS", "BAD_DEBT"])).toEqual([]);
+  });
+
+  it("no stamp ever carries a grant-required group, whatever the row denies", () => {
+    for (const denied of [[], ["ORDERS"], ["BAD_DEBT"], ALL] as OperatorPermissionGroup[][]) {
+      for (const g of OPERATOR_GRANT_REQUIRED_GROUPS)
+        expect(operatorEntryStamp(denied)).not.toContain(g);
+    }
   });
 });

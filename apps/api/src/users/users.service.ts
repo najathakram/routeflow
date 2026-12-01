@@ -9,7 +9,7 @@ import {
 } from "@nestjs/common";
 import { AuditService } from "../audit/audit.service";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
-import { OPERATOR_DEFAULT_DENIED_GROUPS } from "../auth/permissions/operator-default-denied";
+import { operatorEntryStamp } from "../auth/permissions/operator-default-denied";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { SUPPORT_SESSION_REFUSAL_MESSAGE } from "../auth/guards/no-impersonation.guard";
 import { assertNotWalkIn } from "../customers/walk-in-protected";
@@ -503,14 +503,13 @@ export class UsersService {
       await this.observeDriverRowGate("updateUser", user.tenantId);
     }
 
-    // SA-1050 A-5: a row that ENTERS the operator role starts without the groups the owner keeps off by default.
+    // SA-1050 A-5: a row that ENTERS the operator role starts without the groups the owner keeps off by default
+    // (a grant-required group is denied at the check instead, never stamped: `operatorEntryStamp`).
     // The server decides this from the stored row, never from the DTO; a row that already denies every one of them
     // writes neither the list nor the version.
     const deniedNow = user.deniedPermissionGroups ?? [];
     const defaultDenied =
-      roleChanged && dto.role === UserRole.OPERATOR
-        ? OPERATOR_DEFAULT_DENIED_GROUPS.filter((g) => !deniedNow.includes(g))
-        : [];
+      roleChanged && dto.role === UserRole.OPERATOR ? operatorEntryStamp(deniedNow) : [];
 
     // An EXPLICIT field pick, never a spread of the body (SA-726 M5): whatever a caller manages to put on
     // the DTO, only the role, email and username come from it. `status`, `canActAsDriver` and `tenantId` have
