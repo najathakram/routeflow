@@ -269,7 +269,12 @@ export class SubscriptionService {
   private async selfPayOf(
     tenantId: string,
     i: {
-      ent: { status: string; readOnlyReason?: string | null; planKey: string };
+      ent: {
+        status: string;
+        readOnlyReason?: string | null;
+        planKey: string;
+        trialEndsAt?: Date | null;
+      };
       sub: {
         stripeSubId?: string | null;
         externalPayment?: boolean | null;
@@ -288,6 +293,9 @@ export class SubscriptionService {
       addons: [] as Array<{ name: string; monthly: number | null }>,
       firstFullChargeAt: null as Date | null,
     };
+    // AUTOPAY-1 PR-E: ONE clock for this read; the trial-ended fact and the anchor below see the same instant.
+    const now = new Date();
+    const trialEnd = i.ent.trialEndsAt;
     try {
       // This runs on every billing read: the audit trail and the tenant row are read only when the cheap facts could
       // still say yes (an ACTIVE or locked-by-admin business is settled by the facts already in hand).
@@ -303,6 +311,8 @@ export class SubscriptionService {
         couponCoversAll: i.sub?.couponFull === true,
         linkPending: stripeSubId ? await isLinkPending(this.prisma, tenantId, stripeSubId) : false,
         monthly: i.monthly,
+        // the end instant reached, billing-status.ts's own rule (`<=`); judged here, the helper stays clock-free
+        trialEnded: trialEnd != null && new Date(trialEnd).getTime() <= now.getTime(),
       };
       let verdict = selfCheckoutEligibility(facts);
       if (verdict.eligible) {
@@ -329,7 +339,6 @@ export class SubscriptionService {
           monthly,
         });
       }
-      const now = new Date();
       // Inside the 91 minutes before a 1st the slot refuses; the anchor it will use once it reopens is the next one.
       const anchor = (() => {
         try {

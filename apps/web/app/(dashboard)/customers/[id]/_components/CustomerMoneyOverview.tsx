@@ -30,7 +30,7 @@ export function CustomerMoneyOverview({
   const unavailable = statementFailed || !statement;
 
   const dueSoon = unavailable ? undefined : statement.dueSoon;
-  const dueLabel = dueSoon ? `Due in the next ${dueSoon.windowDays} days` : "Due soon";
+  const dueLabel = dueSoon ? `Due within ${dueSoon.windowDays} days` : "Due soon";
   const dueCaption = !dueSoon
     ? STATEMENT_UNAVAILABLE
     : dueSoon.count > 0

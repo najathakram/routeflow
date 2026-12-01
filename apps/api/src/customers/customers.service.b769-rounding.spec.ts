@@ -61,6 +61,7 @@ describe("CustomersService — B769 money rounding", () => {
   });
 
   it("REG-B769 applyAdvancePaymentToInvoice rounds a sub-cent apply amount before writing (10.005 -> 10.01)", async () => {
+    prisma.advancePayment.updateMany.mockResolvedValue({ count: 1 }); // W-1556: the conditional debit matched
     prisma.advancePayment.findUnique.mockResolvedValue({
       id: "ap-1",
       balance: 1000,
@@ -85,7 +86,7 @@ describe("CustomersService — B769 money rounding", () => {
     expect(prisma.invoicePayment.create).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ amount: 10.01 }) }),
     );
-    expect(prisma.advancePayment.update).toHaveBeenCalledWith(
+    expect(prisma.advancePayment.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({ data: { balance: { decrement: 10.01 } } }),
     );
   });

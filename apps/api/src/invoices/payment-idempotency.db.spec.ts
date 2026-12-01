@@ -255,6 +255,7 @@ describeDb(
       const winner = asTenant(() =>
         invoicesA.recordStandalonePayment(dto, {
           source: "STAFF_ALLOCATION",
+          allocationCheck: "SEEN_MATCHES",
           idempotencyKey: key,
           inTx: async () => {
             winnerInTx();
@@ -268,7 +269,11 @@ describeDb(
       let loserDoneAt = 0;
       const loser = asTenant(() =>
         invoicesB
-          .recordStandalonePayment(dto, { source: "STAFF_ALLOCATION", idempotencyKey: key })
+          .recordStandalonePayment(dto, {
+            source: "STAFF_ALLOCATION",
+            allocationCheck: "SEEN_MATCHES",
+            idempotencyKey: key,
+          })
           .then((r) => {
             loserDoneAt = Date.now(); // the loser's OWN resolve time, not the Promise.all's
             return r;
@@ -300,6 +305,7 @@ describeDb(
         asTenant(() =>
           invoicesA.recordStandalonePayment(dto, {
             source: "STAFF_ALLOCATION",
+            allocationCheck: "SEEN_MATCHES",
             idempotencyKey: key,
             inTx: async () => {
               throw new Error("injected failure after the claim");
@@ -314,7 +320,11 @@ describeDb(
       });
 
       const retry: any = await asTenant(() =>
-        invoicesB.recordStandalonePayment(dto, { source: "STAFF_ALLOCATION", idempotencyKey: key }),
+        invoicesB.recordStandalonePayment(dto, {
+          source: "STAFF_ALLOCATION",
+          allocationCheck: "SEEN_MATCHES",
+          idempotencyKey: key,
+        }),
       );
       expect(retry.replayed).toBeUndefined();
       const afterRetry = await state();
@@ -332,12 +342,14 @@ describeDb(
       const a: any = await one.asTenant(() =>
         invoicesA.recordStandalonePayment(one.dto, {
           source: "STAFF_ALLOCATION",
+          allocationCheck: "SEEN_MATCHES",
           idempotencyKey: key,
         }),
       );
       const b: any = await two.asTenant(() =>
         invoicesB.recordStandalonePayment(two.dto, {
           source: "STAFF_ALLOCATION",
+          allocationCheck: "SEEN_MATCHES",
           idempotencyKey: key,
         }),
       );
@@ -486,6 +498,7 @@ describeDb(
         .asTenant(() =>
           invoicesA.recordStandalonePayment(seeded.dto, {
             source: "STAFF_ALLOCATION",
+            allocationCheck: "SEEN_MATCHES",
             idempotencyKey: key,
             inTx: async () => {
               inTx();
@@ -548,6 +561,7 @@ describeDb(
         .asTenant(() =>
           invoicesA.recordStandalonePayment(seeded.dto, {
             source: "STAFF_ALLOCATION",
+            allocationCheck: "SEEN_MATCHES",
             idempotencyKey: key,
           }),
         )
@@ -614,6 +628,7 @@ describeDb(
       const paid: any = await one.asTenant(() =>
         invoicesA.recordStandalonePayment(one.dto, {
           source: "STAFF_ALLOCATION",
+          allocationCheck: "SEEN_MATCHES",
           idempotencyKey: key,
         }),
       );
@@ -668,6 +683,7 @@ describeDb(
         .asTenant(() =>
           invoicesA.recordStandalonePayment(seeded.dto, {
             source: "STAFF_ALLOCATION",
+            allocationCheck: "SEEN_MATCHES",
             idempotencyKey: key,
           }),
         )
@@ -716,6 +732,7 @@ describeDb(
       const paid: any = await x.asTenant(() =>
         invoicesA.recordStandalonePayment(x.dto, {
           source: "STAFF_ALLOCATION",
+          allocationCheck: "SEEN_MATCHES",
           idempotencyKey: key,
         }),
       );
@@ -731,6 +748,7 @@ describeDb(
         .asTenant(() =>
           invoicesB.recordStandalonePayment(x.dto, {
             source: "STAFF_ALLOCATION",
+            allocationCheck: "SEEN_MATCHES",
             idempotencyKey: key,
           }),
         )

@@ -118,6 +118,24 @@ export interface ProductInsightsTotals {
    *  Distinguishes "never sold" from "nothing in this window". */
   firstSaleAt: string | null;
   lastSaleAt: string | null;
+  /** W-1498: the window's margin. The KEY is present only for a viewer who may see cost
+   *  (`maySeeCost`: an admin, or an operator holding PRICING); absent otherwise, never null. */
+  margin?: ProductInsightsMargin;
+}
+
+/** W-1498: margin over the window's lines whose cost and pieces are known (at the sale day,
+ *  before returns and credits). Uncosted lines are counted, never guessed. */
+export interface ProductInsightsMargin {
+  /** Σ line subtotals of the costed lines. */
+  costedGross: number;
+  /** Σ pieces × piece cost at each line's sale day, over the costed lines. */
+  costOfSale: number;
+  /** costedGross − costOfSale. */
+  margin: number;
+  /** margin ÷ costedGross (4dp); null when costedGross ≤ 0. */
+  marginFraction: number | null;
+  /** Lines in the window with no known piece cost or no known piece count. */
+  uncostedLines: number;
 }
 
 export interface ProductInsightsLastSale {
@@ -222,6 +240,37 @@ export interface ProductInsightSaleLine extends ProductSaleLine {
   /** Pieces returned against this line with a netting event. Exact for INLINE returns (they
    *  record their source line); a STANDARD return records none and counts only in totals. */
   returnedQty: number;
+  /** W-1498: the three cost keys are present only for a viewer who may see cost (absent, never
+   *  null, otherwise). Present-but-null = the cost or the piece count is unknown for this line.
+   *  pieces × piece cost at the sale day (point-in-time average, else STANDARD cost). */
+  costOfSale?: number | null;
+  /** lineTotal − costOfSale, before returns and credits. */
+  margin?: number | null;
+  /** margin ÷ lineTotal (4dp); null when lineTotal ≤ 0 or the margin is unknown. */
+  marginFraction?: number | null;
+}
+
+/** W-1498: the period presets the insights panel and the product Sales cards (web and mobile)
+ *  offer — trailing calendar months ending in the month of today. */
+export const INSIGHT_PERIOD_PRESETS = [
+  { months: 3, label: "3M", aria: "Last 3 months" },
+  { months: 6, label: "6M", aria: "Last 6 months" },
+  { months: 12, label: "12M", aria: "Last 12 months" },
+  { months: 24, label: "24M", aria: "Last 24 months" },
+] as const;
+export type InsightPeriodMonths = (typeof INSIGHT_PERIOD_PRESETS)[number]["months"];
+
+/**
+ * The first day of a trailing N-calendar-month window ending in the month of `today`
+ * ("YYYY-MM-DD" in, "YYYY-MM-DD" out) — the server's own 12-month default, generalized.
+ */
+export function insightPeriodFrom(today: string, months: number): string {
+  const y = Number(today.slice(0, 4));
+  const m = Number(today.slice(5, 7));
+  const idx = y * 12 + (m - 1) - (months - 1);
+  const fy = Math.floor(idx / 12);
+  const fm = (idx % 12) + 1;
+  return `${fy}-${String(fm).padStart(2, "0")}-01`;
 }
 
 export interface ProductSalesPageQuery {

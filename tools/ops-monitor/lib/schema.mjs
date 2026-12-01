@@ -109,6 +109,8 @@ const ITEM_FIELDS = {
   // Tester intake (rf item new --type bug --status draft): how to see it, where, and a link to proof.
   steps: (v) => v === null || (typeof v === "string" && v.length <= STEPS_MAX),
   screen: (v) => v === null || (typeof v === "string" && v.length <= 200),
+  // Why the lead rejected a tester's draft (rf triage reject); the tester reads it under My reports.
+  rejectReason: (v) => v === null || (typeof v === "string" && v.length <= 600),
   // A link to a hosted screenshot or recording; never a local path (no binaries in git).
   evidence: (v) =>
     v === null || (typeof v === "string" && v.length <= 500 && /^https?:\/\/\S+$/.test(v)),

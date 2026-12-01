@@ -47,7 +47,7 @@ describe("CustomerMoneyOverview", () => {
     expect(screen.getByText("Money")).toBeInTheDocument();
     expect(screen.getByText("$1,200.00")).toBeInTheDocument();
     expect(screen.getByText("$300.00")).toBeInTheDocument();
-    expect(screen.getByText("Due in the next 7 days")).toBeInTheDocument();
+    expect(screen.getByText("Due within 7 days")).toBeInTheDocument();
     expect(screen.getByText("$410.50")).toBeInTheDocument();
     expect(screen.getByText(/2 invoices/)).toBeInTheDocument();
     expect(screen.getByText(new RegExp(fmtCalendarDate("2026-12-03")))).toBeInTheDocument();

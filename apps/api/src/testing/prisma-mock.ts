@@ -211,6 +211,7 @@ export function createMockPrisma(): MockPrisma {
     purchaseOrder: modelProxy(),
     purchaseOrderItem: modelProxy(),
     purchaseOrderCharge: modelProxy(), // SA-1268 (cleared by the financial-data wipe)
+    purchaseOrderChargePosting: modelProxy(), // W-1483 P2 (cleared by the wipe, before the charges)
     tenantAddon: modelProxy(),
     tobaccoReport: modelProxy(),
     tenantConfig: modelProxy(),

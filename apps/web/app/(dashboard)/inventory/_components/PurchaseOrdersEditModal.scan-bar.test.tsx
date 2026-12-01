@@ -22,6 +22,12 @@ let mockDetail: PurchaseOrder | undefined;
 jest.mock("@/lib/api/inventory", () => ({
   useUpdatePurchaseOrder: () => ({ mutate, isPending: false }),
   usePurchaseOrder: () => ({ data: mockDetail, isError: false }),
+  useStockPositions: () => ({
+    data: new Map(),
+    isLoading: false,
+    isError: false,
+    refetch: jest.fn(),
+  }),
 }));
 jest.mock("@/lib/api/products", () => ({
   useProducts: () => ({ data: { data: [] }, isFetching: false }),
