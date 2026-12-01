@@ -12,8 +12,9 @@ import { seesBillingMoney } from "./subscription-billing-extras";
  * SA-1547 PR-3 (ruling 2026-11-26, section 2): WHO IS OFFERED "Pay now" - the one pure helper every surface and the
  * checkout route read. It returns a coded reason, never a bare boolean.
  *
- * Live: an invited LITE business that is not ACTIVE (today's behaviour), and a trial-expired READ_ONLY business
- * (`trial_expired`, `trial_cancelled`). Not live: a TRIAL with days left (B1, owner-final 2026-11-24), ACTIVE with no card
+ * Live: an invited LITE business that is not ACTIVE (today's behaviour), a trial-expired READ_ONLY business
+ * (`trial_expired`, `trial_cancelled`), and a TRIAL past its end whose expiry the rollout pause holds (AUTOPAY-1 PR-E,
+ * the caller's `trialEnded` fact). Not live: a TRIAL with days left (B1, owner-final 2026-11-24), ACTIVE with no card
  * (until owner box Q4), a dunning READ_ONLY (keeps the Pay invoice strip), externalPayment (keeps the catch-up banner),
  * a full coupon, a $0 or unpriceable plan.
  *
@@ -64,6 +65,8 @@ export interface SelfCheckoutFacts {
   linkPending: boolean;
   /** The server price (the quoted fee, else the catalog): null when it cannot be priced. */
   monthly: number | null;
+  /** AUTOPAY-1 PR-E: `trialEndsAt <= now` on the caller's one captured `now`, billing-status's rule (no clock here). */
+  trialEnded: boolean;
 }
 
 export interface SelfCheckoutVerdict {
@@ -105,6 +108,8 @@ export function selfCheckoutEligibility(f: SelfCheckoutFacts): SelfCheckoutVerdi
       ? yes("lite_payment_due")
       : no("not_self_pay_state");
   }
+  // A TRIAL past its end (the expiry held by the rollout pause) pays like a trial-expired lock; days left is B1.
+  if (f.status === "TRIAL" && f.trialEnded) return yes("trial_expired");
   if (f.status === "TRIAL") return { eligible: SELF_PAY_DURING_TRIAL, reason: "trial_active" };
   if (isTrialLock(f.status, f.readOnlyReason)) return yes("trial_expired");
   if (f.status === "ACTIVE") return no("active_no_card");
