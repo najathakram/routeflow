@@ -21,6 +21,12 @@ let mockDetail: PurchaseOrder | undefined;
 jest.mock("@/lib/api/inventory", () => ({
   useUpdatePurchaseOrder: () => ({ mutate, isPending: false }),
   usePurchaseOrder: () => ({ data: mockDetail, isError: false }),
+  useStockPositions: () => ({
+    data: new Map(),
+    isLoading: false,
+    isError: false,
+    refetch: jest.fn(),
+  }),
 }));
 
 // B1526: the edit form now carries the scan bar, which reads the catalog (parent and kind) once.

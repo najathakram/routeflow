@@ -217,4 +217,41 @@ describeDb("encrypt-legacy-secrets core (AI limits PR-2)", () => {
     expect(await read(t, "email.smtpPassword")).toBe("third-PLAINTEXT-6666");
     expect(await audits(t)).toEqual([]);
   });
+
+  it("L-8 (W-1181): a plaintext TenantConfig.smtpPassword is encrypted in place; an empty or encrypted one is left alone", async () => {
+    const t = await makeTenant(5);
+    const plainCfg = await prisma.tenantConfig.create({
+      data: { tenantId: t, smtpPassword: "legacy-smtp-PLAINTEXT-7777" },
+    });
+    const t2 = await makeTenant(6);
+    const sealed = cipher.encrypt("already-sealed");
+    await prisma.tenantConfig.create({ data: { tenantId: t2, smtpPassword: sealed } });
+    const tcPass = async (tenantId: string) =>
+      (
+        await pool.query(`SELECT "smtpPassword" FROM "TenantConfig" WHERE "tenantId" = $1`, [
+          tenantId,
+        ])
+      ).rows[0]?.smtpPassword as string;
+    try {
+      const refs = mine(await core.plaintextRefs(pool)).filter((r) => r.table === "TenantConfig");
+      expect(refs).toEqual([
+        { table: "TenantConfig", id: plainCfg.id, tenantId: t, key: "smtpPassword" },
+      ]);
+      expect(await core.keyCanary(pool, cipher)).toBe("ok");
+      const res = await core.encryptAll({ client: pool, cipher, refs, apply: true, log });
+      expect(res).toMatchObject({ encrypted: 1, failed: 0 });
+      const after = await tcPass(t);
+      expect(after).toMatch(ENCRYPTED_FORMAT);
+      expect(cipher.decrypt(after)).toBe("legacy-smtp-PLAINTEXT-7777");
+      expect(await tcPass(t2)).toBe(sealed);
+      expect((await audits(t)).map((r) => r.meta)).toEqual([
+        { key: "smtpPassword", actor: "script" },
+      ]);
+      expect(
+        mine(await core.plaintextRefs(pool)).filter((r) => r.table === "TenantConfig"),
+      ).toEqual([]);
+    } finally {
+      await prisma.tenantConfig.deleteMany({ where: { tenantId: { in: [t, t2] } } });
+    }
+  });
 });

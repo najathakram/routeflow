@@ -377,7 +377,11 @@ describeDb("sales-facts — real Postgres (#2118, plan §E)", () => {
     expect(tenantNet).toEqual({ gross: 100, creditNotes: 45, externalRefunds: 20, net: 35 });
 
     const res = await asTenant(t, () =>
-      insights.getProductInsights(p.id, { from: "2026-06-01", to: "2026-06-30" }),
+      insights.getProductInsights(
+        p.id,
+        { from: "2026-06-01", to: "2026-06-30" },
+        { costVisible: false },
+      ),
     );
     expect(res.totals).toMatchObject({
       lineGross: 100,
@@ -422,7 +426,11 @@ describeDb("sales-facts — real Postgres (#2118, plan §E)", () => {
     });
 
     const res = await asTenant(t, () =>
-      insights.getProductInsights(p.id, { from: "2026-06-01", to: "2026-06-30" }),
+      insights.getProductInsights(
+        p.id,
+        { from: "2026-06-01", to: "2026-06-30" },
+        { costVisible: false },
+      ),
     );
     expect(res.totals).toMatchObject({
       returnedQtyPieces: 0,
@@ -456,8 +464,16 @@ describeDb("sales-facts — real Postgres (#2118, plan §E)", () => {
 
     const [ord, reg] = await asTenant(t, () =>
       Promise.all([
-        insights.getProductInsights(ordinary.id, { from: "2026-06-01", to: "2026-06-30" }),
-        insights.getProductInsights(regulated.id, { from: "2026-06-01", to: "2026-06-30" }),
+        insights.getProductInsights(
+          ordinary.id,
+          { from: "2026-06-01", to: "2026-06-30" },
+          { costVisible: false },
+        ),
+        insights.getProductInsights(
+          regulated.id,
+          { from: "2026-06-01", to: "2026-06-30" },
+          { costVisible: false },
+        ),
       ]),
     );
     expect(ord.totals).toMatchObject({
@@ -471,7 +487,11 @@ describeDb("sales-facts — real Postgres (#2118, plan §E)", () => {
       unattributedCredits: 0,
     });
     const page = await asTenant(t, () =>
-      insights.getProductSalesPage(ordinary.id, { from: "2026-06-01", to: "2026-06-30" }),
+      insights.getProductSalesPage(
+        ordinary.id,
+        { from: "2026-06-01", to: "2026-06-30" },
+        { costVisible: false },
+      ),
     );
     expect(page.lines[0]).toMatchObject({ lineId: items[0].id, creditedAmount: 12 });
   });
@@ -488,7 +508,8 @@ describeDb("sales-facts — real Postgres (#2118, plan §E)", () => {
       lines: [{ productId: p.id, qty: 10, subtotal: 100 }],
     });
     const june = { from: "2026-06-01", to: "2026-06-30" };
-    const read = () => asTenant(t, () => insights.getProductInsights(p.id, june));
+    const read = () =>
+      asTenant(t, () => insights.getProductInsights(p.id, june, { costVisible: false }));
     const base = await read();
 
     // OUTSIDE: its note was created in May (a legacy row with no refundedAt).
@@ -585,8 +606,16 @@ describeDb("sales-facts — real Postgres (#2118, plan §E)", () => {
 
     const [r1, r2, gross, credits] = await asTenant(t, async () =>
       Promise.all([
-        insights.getProductInsights(p1.id, { from: "2026-06-01", to: "2026-06-30" }),
-        insights.getProductInsights(p2.id, { from: "2026-06-01", to: "2026-06-30" }),
+        insights.getProductInsights(
+          p1.id,
+          { from: "2026-06-01", to: "2026-06-30" },
+          { costVisible: false },
+        ),
+        insights.getProductInsights(
+          p2.id,
+          { from: "2026-06-01", to: "2026-06-30" },
+          { costVisible: false },
+        ),
         facts.tenantGrossBreakdown(t, facts.issueWindow("2026-06-01", "2026-06-30")),
         facts.tenantCreditBreakdown(t, facts.instantWindow("2026-06-01", "2026-06-30", "UTC")),
       ]),
@@ -639,7 +668,11 @@ describeDb("sales-facts — real Postgres (#2118, plan §E)", () => {
     });
 
     const res = await asTenant(t, () =>
-      insights.getProductInsights(p.id, { from: "2026-05-01", to: "2026-05-31" }),
+      insights.getProductInsights(
+        p.id,
+        { from: "2026-05-01", to: "2026-05-31" },
+        { costVisible: false },
+      ),
     );
     expect(res.totals).toMatchObject({
       invoicedQtyPieces: 20,
@@ -650,7 +683,11 @@ describeDb("sales-facts — real Postgres (#2118, plan §E)", () => {
     });
     expect(res.buyers[0]).toMatchObject({ customerId: c.id, orders: 1, qtyPieces: 20 });
     const page = await asTenant(t, () =>
-      insights.getProductSalesPage(p.id, { from: "2026-05-01", to: "2026-05-31" }),
+      insights.getProductSalesPage(
+        p.id,
+        { from: "2026-05-01", to: "2026-05-31" },
+        { costVisible: false },
+      ),
     );
     expect(page.lines.map((l) => l.qty)).toEqual([8, 12]);
   });
@@ -677,7 +714,11 @@ describeDb("sales-facts — real Postgres (#2118, plan §E)", () => {
       });
 
       const res = await asTenant(t1, () =>
-        insights.getProductInsights(p.id, { from: "2026-04-01", to: "2026-04-30" }),
+        insights.getProductInsights(
+          p.id,
+          { from: "2026-04-01", to: "2026-04-30" },
+          { costVisible: false },
+        ),
       );
       expect(res.totals).toMatchObject({
         invoicedQtyPieces: 6,
@@ -686,13 +727,21 @@ describeDb("sales-facts — real Postgres (#2118, plan §E)", () => {
         buyers: 1,
       });
       const page = await asTenant(t1, () =>
-        insights.getProductSalesPage(p.id, { from: "2026-04-01", to: "2026-04-30" }),
+        insights.getProductSalesPage(
+          p.id,
+          { from: "2026-04-01", to: "2026-04-30" },
+          { costVisible: false },
+        ),
       );
       expect(page.lines).toHaveLength(2);
       // And from the other tenant, the product does not exist.
       await expect(
         asTenant(t2, () =>
-          insights.getProductInsights(p.id, { from: "2026-04-01", to: "2026-04-30" }),
+          insights.getProductInsights(
+            p.id,
+            { from: "2026-04-01", to: "2026-04-30" },
+            { costVisible: false },
+          ),
         ),
       ).rejects.toBeInstanceOf(NotFoundException);
     } finally {
@@ -710,7 +759,11 @@ describeDb("sales-facts — real Postgres (#2118, plan §E)", () => {
     });
 
     const before = await asTenant(t, () =>
-      insights.getProductInsights(p.id, { from: "2026-03-01", to: "2026-03-31" }),
+      insights.getProductInsights(
+        p.id,
+        { from: "2026-03-01", to: "2026-03-31" },
+        { costVisible: false },
+      ),
     );
     expect(before.product.isActive).toBe(false);
     expect(before.totals.lineGross).toBe(70);
@@ -745,7 +798,11 @@ describeDb("sales-facts — real Postgres (#2118, plan §E)", () => {
     });
 
     const after = await asTenant(t, () =>
-      insights.getProductInsights(p.id, { from: "2026-03-01", to: "2026-03-31" }),
+      insights.getProductInsights(
+        p.id,
+        { from: "2026-03-01", to: "2026-03-31" },
+        { costVisible: false },
+      ),
     );
     expect(after.series).toEqual(before.series);
     expect(after.totals).toEqual(before.totals);
@@ -773,7 +830,11 @@ describeDb("sales-facts — real Postgres (#2118, plan §E)", () => {
     });
 
     const res = await asTenant(t, () =>
-      insights.getProductInsights(p.id, { from: "2026-02-01", to: "2026-02-28" }),
+      insights.getProductInsights(
+        p.id,
+        { from: "2026-02-01", to: "2026-02-28" },
+        { costVisible: false },
+      ),
     );
     expect(res.totals).toMatchObject({
       invoicedQtyPieces: 33, // 27 + 6 — the legacy line's pieces are unknown (10 boxes or 10 pieces?)
@@ -814,7 +875,11 @@ describeDb("sales-facts — real Postgres (#2118, plan §E)", () => {
     });
 
     const res = await asTenant(t, () =>
-      insights.getProductInsights(p.id, { from: "2026-02-01", to: "2026-02-28" }),
+      insights.getProductInsights(
+        p.id,
+        { from: "2026-02-01", to: "2026-02-28" },
+        { costVisible: false },
+      ),
     );
     expect(res.totals).toMatchObject({
       invoicedQtyPieces: 24,
@@ -823,7 +888,11 @@ describeDb("sales-facts — real Postgres (#2118, plan §E)", () => {
     });
     expect(res.price).toMatchObject({ avgPerPiece: 2.5, minPerPiece: 2.5, maxPerPiece: 2.5 });
     const page = await asTenant(t, () =>
-      insights.getProductSalesPage(p.id, { from: "2026-02-01", to: "2026-02-28" }),
+      insights.getProductSalesPage(
+        p.id,
+        { from: "2026-02-01", to: "2026-02-28" },
+        { costVisible: false },
+      ),
     );
     expect(page.lines.map((l) => [l.qty, l.perPiece])).toEqual(
       expect.arrayContaining([
@@ -854,11 +923,19 @@ describeDb("sales-facts — real Postgres (#2118, plan §E)", () => {
     });
 
     const res = await asTenant(t, () =>
-      insights.getProductInsights(p.id, { from: "2026-01-01", to: "2026-01-31" }),
+      insights.getProductInsights(
+        p.id,
+        { from: "2026-01-01", to: "2026-01-31" },
+        { costVisible: false },
+      ),
     );
     expect(res.totals).toMatchObject({ lineGross: 40, invoicedQtyPieces: 4 });
     const page = await asTenant(t, () =>
-      insights.getProductSalesPage(p.id, { from: "2026-01-01", to: "2026-01-31" }),
+      insights.getProductSalesPage(
+        p.id,
+        { from: "2026-01-01", to: "2026-01-31" },
+        { costVisible: false },
+      ),
     );
     expect(page.lines).toHaveLength(1);
     expect(page.lines[0].writtenOff).toBe(true);
@@ -897,7 +974,11 @@ describeDb("sales-facts — real Postgres (#2118, plan §E)", () => {
     await note(6, "2026-12-01T05:00:00Z"); // Dec 1 00:00 EST — first instant OUT
 
     const res = await asTenant(t, () =>
-      insights.getProductInsights(p.id, { from: "2026-10-01", to: "2026-11-30", grain: "month" }),
+      insights.getProductInsights(
+        p.id,
+        { from: "2026-10-01", to: "2026-11-30", grain: "month" },
+        { costVisible: false },
+      ),
     );
     expect(res.series.map((s) => [s.date, s.lineGross, s.credits])).toEqual([
       ["2026-10-01", 0, 5], // 2 + 3
@@ -921,11 +1002,17 @@ describeDb("sales-facts — real Postgres (#2118, plan §E)", () => {
       });
     }
     const q = { from: "2026-08-01", to: "2026-08-31", limit: 4 };
-    const page1 = await asTenant(t, () => insights.getProductSalesPage(p.id, q));
+    const page1 = await asTenant(t, () =>
+      insights.getProductSalesPage(p.id, q, { costVisible: false }),
+    );
     expect(page1.lines).toHaveLength(4);
     expect(page1.nextCursor).not.toBeNull();
     const page2 = await asTenant(t, () =>
-      insights.getProductSalesPage(p.id, { ...q, cursor: page1.nextCursor as string }),
+      insights.getProductSalesPage(
+        p.id,
+        { ...q, cursor: page1.nextCursor as string },
+        { costVisible: false },
+      ),
     );
     expect(page2.lines).toHaveLength(2);
     expect(page2.nextCursor).toBeNull();
@@ -943,9 +1030,15 @@ describeDb("sales-facts — real Postgres (#2118, plan §E)", () => {
     ]);
 
     // A page boundary INSIDE an invoice (limit 3) also never repeats or skips a line.
-    const a = await asTenant(t, () => insights.getProductSalesPage(p.id, { ...q, limit: 3 }));
+    const a = await asTenant(t, () =>
+      insights.getProductSalesPage(p.id, { ...q, limit: 3 }, { costVisible: false }),
+    );
     const b = await asTenant(t, () =>
-      insights.getProductSalesPage(p.id, { ...q, limit: 3, cursor: a.nextCursor as string }),
+      insights.getProductSalesPage(
+        p.id,
+        { ...q, limit: 3, cursor: a.nextCursor as string },
+        { costVisible: false },
+      ),
     );
     expect([...a.lines, ...b.lines].map((l) => l.lineId)).toEqual(all.map((l) => l.lineId));
     expect(b.nextCursor).toBeNull();
@@ -966,7 +1059,9 @@ describeDb("sales-facts — real Postgres (#2118, plan §E)", () => {
       });
     }
     const q = { from: "2026-08-01", to: "2026-08-31" };
-    const whole = await asTenant(t, () => insights.getProductSalesPage(p.id, { ...q, limit: 500 }));
+    const whole = await asTenant(t, () =>
+      insights.getProductSalesPage(p.id, { ...q, limit: 500 }, { costVisible: false }),
+    );
     expect(whole.lines).toHaveLength(9);
     expect(whole.nextCursor).toBeNull();
     const order = whole.lines.map((l) => l.lineId);
@@ -978,7 +1073,7 @@ describeDb("sales-facts — real Postgres (#2118, plan §E)", () => {
       for (let guard = 0; guard < 20; guard += 1) {
         // eslint-disable-next-line no-await-in-loop
         const page = await asTenant(t, () =>
-          insights.getProductSalesPage(p.id, { ...q, limit, cursor }),
+          insights.getProductSalesPage(p.id, { ...q, limit, cursor }, { costVisible: false }),
         );
         walked.push(...page.lines.map((l) => l.lineId));
         if (!page.nextCursor) break;

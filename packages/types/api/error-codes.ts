@@ -549,10 +549,18 @@ export const API_ERROR_CODES = {
   // 683 (SA-896): DELETE /settings/financial-data refused while the tenant holds regulated records.
   FINANCIAL_WIPE_BLOCKED_REGULATED: "FINANCIAL_WIPE_BLOCKED_REGULATED",
   ALLOCATIONS_EXCEED_PAYMENT: "ALLOCATIONS_EXCEED_PAYMENT",
+  /**
+   * 409 from POST /invoices/payments/record and the buyer payment settle/approve paths (W-1471 A2, SA-1549): an
+   * allocation was made against a balance that has moved. Body `{ changed: [{ invoiceId, invoiceNumber, seenBalance,
+   * balance }] }` with each changed invoice's fresh balance. Nothing is written; refresh the figures and save again.
+   */
+  ALLOCATION_BALANCE_CHANGED: "ALLOCATION_BALANCE_CHANGED",
   INVOICE_CHANGED_DURING_EDIT: "INVOICE_CHANGED_DURING_EDIT",
   EMAIL_NOT_CONFIGURED: "EMAIL_NOT_CONFIGURED",
   /** W-1286 (SA-1202 C28): an invoice email has no routable recipient (none on file, or an import sentinel). Read the code, never the message. */
   INVOICE_RECIPIENT_MISSING: "INVOICE_RECIPIENT_MISSING",
+  /** W-1477 S3a: a purchase order email has no routable recipient (none on the supplier, none entered). */
+  PO_SUPPLIER_EMAIL_MISSING: "PO_SUPPLIER_EMAIL_MISSING",
   EMAIL_SEND_FAILED: "EMAIL_SEND_FAILED",
   /** #2088: the same invoice was emailed too many times in a short window (429). */
   EMAIL_SEND_THROTTLED: "EMAIL_SEND_THROTTLED",
@@ -600,6 +608,7 @@ export const API_ERROR_CODES = {
   PLAN_CHANGE_STRIPE_AHEAD: "PLAN_CHANGE_STRIPE_AHEAD",
   PLAN_PRICE_INVALID: "PLAN_PRICE_INVALID",
   CHECKOUT_ANNUAL_NOT_SUPPORTED: "CHECKOUT_ANNUAL_NOT_SUPPORTED",
+  SUBSCRIBE_YEARLY_PLAN: "SUBSCRIBE_YEARLY_PLAN",
   CHECKOUT_ANCHOR_WINDOW: "CHECKOUT_ANCHOR_WINDOW",
   TENANT_ADMIN_LOCKED: "TENANT_ADMIN_LOCKED",
   TENANT_CANCEL_SUBSCRIPTION_FIRST: "TENANT_CANCEL_SUBSCRIPTION_FIRST",
