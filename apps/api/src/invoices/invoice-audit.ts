@@ -42,16 +42,16 @@ export type RevisionView = {
   taxAmount: unknown;
   total: unknown;
   dueDate: Date | string | null | undefined;
-  paymentTermsLabel?: unknown;
-  terms?: unknown;
-  referenceNumber?: unknown;
-  subject?: unknown;
-  notes?: unknown;
+  paymentTermsLabel?: string | null;
+  terms?: string | null;
+  referenceNumber?: string | null;
+  subject?: string | null;
+  notes?: string | null;
 };
 const num = (v: unknown) => roundMoney(Number(v ?? 0));
-const text = (v: unknown) => (v == null ? null : String(v));
+const text = (v: string | null | undefined) => v ?? null;
 /** A line's own words, null when empty: the product is optional, so the description can be the line's only name. */
-const words = (v: unknown) => (v == null || v === "" ? null : String(v));
+const words = (v: string | null | undefined) => (v == null || v === "" ? null : v);
 const lineView = (l: Record<string, any>) => ({
   id: l.id,
   productId: l.productId ?? null,
