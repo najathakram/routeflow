@@ -7,7 +7,7 @@ jest.mock("./invoice-pdf.service", () => ({ InvoicePdfService: jest.fn() }));
 jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
 
 import { Test } from "@nestjs/testing";
-import { ConflictException } from "@nestjs/common";
+import { ConflictException, type InjectionToken, type Provider } from "@nestjs/common";
 import { InvoicesService } from "./invoices.service";
 import { InvoicesController } from "./invoices.controller";
 import { InvoicePdfService } from "./invoice-pdf.service";
@@ -77,7 +77,10 @@ describe("IF-1a: POST /invoices replays on its Idempotency-Key", () => {
     prisma.invoice.findUnique.mockImplementation(
       async (args: any) => rows.get(args.where.id) ?? null,
     );
-    const stub = (provide: unknown, useValue: unknown = {}) => ({ provide, useValue });
+    const stub = (provide: InjectionToken, useValue: unknown = {}): Provider => ({
+      provide,
+      useValue,
+    });
     const module = await Test.createTestingModule({
       providers: [
         InvoicesService,

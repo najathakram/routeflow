@@ -7,6 +7,7 @@
 jest.mock("./invoice-pdf.service", () => ({ InvoicePdfService: jest.fn() }));
 jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
 
+import type { InjectionToken, Provider } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import { randomUUID } from "crypto";
 import { InvoicesService } from "./invoices.service";
@@ -63,7 +64,10 @@ describeDb("IF-1a POST /invoices Idempotency-Key, real Postgres", () => {
     tenantCtx = new TenantContextService();
     prisma = new PrismaService(tenantCtx);
     await prisma.$connect();
-    const stub = (provide: unknown, useValue: unknown = {}) => ({ provide, useValue });
+    const stub = (provide: InjectionToken, useValue: unknown = {}): Provider => ({
+      provide,
+      useValue,
+    });
     const module = await Test.createTestingModule({
       providers: [
         InvoicesService,
