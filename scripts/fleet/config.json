@@ -10,7 +10,10 @@
   "neverMergePaths": [],
   "productPaused": true,
   "productPrefixes": ["apps/", "packages/"],
-  "productExempt": ["apps/control/test/ci-workflow.spec.ts"],
+  "productExempt": [
+    "apps/control/test/ci-workflow.spec.ts",
+    "apps/control/test/workflow-triggers.spec.ts"
+  ],
   "dbPrefixes": ["apps/api/prisma/", "apps/api/prisma.config.ts", "apps/api/src/prisma/"],
   "trailer": "Bookkeeping-Follow-Up: pending",
   "trustedClassifier": false,

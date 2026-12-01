@@ -448,6 +448,12 @@ function StockTable({
                       Movements
                     </Link>
                     <Link
+                      href={`/products/${item.id}#h-sales`}
+                      className="text-xs text-brand-500 hover:underline"
+                    >
+                      Sales history
+                    </Link>
+                    <Link
                       href={`/products/${item.id}`}
                       className="text-xs text-brand-500 hover:underline"
                     >

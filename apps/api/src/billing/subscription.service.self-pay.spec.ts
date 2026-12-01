@@ -1,6 +1,7 @@
 import { BadRequestException } from "@nestjs/common";
 import { SubscriptionService } from "./subscription.service";
 import { pinWallClock } from "../testing/pin-clock";
+import { billingStatusOf } from "./billing-status";
 
 /**
  * SA-1547 PR-3 R4 (the wire carries what the confirm prints): `getSubscription` returns `selfPay` with the plan
@@ -12,6 +13,7 @@ const PINNED = "2026-11-15T09:00:00Z";
 function build(opts: {
   status?: string;
   readOnlyReason?: string | null;
+  trialEndsAt?: Date | null;
   planKey?: string;
   stripeSubId?: string | null;
   priceOverrideMonthly?: number | null;
@@ -55,7 +57,7 @@ function build(opts: {
       status: opts.status ?? "READ_ONLY",
       readOnlyReason: opts.readOnlyReason === undefined ? "trial_expired" : opts.readOnlyReason,
       planVersionId: "v7",
-      trialEndsAt: null,
+      trialEndsAt: opts.trialEndsAt ?? null,
     }),
   } as any;
   return new SubscriptionService(
@@ -123,6 +125,37 @@ describe("SubscriptionService.getSubscription: selfPay (R4)", () => {
 
   it("R1: a TRIAL business with days left gets selfPay.eligible false", async () => {
     const view = await build({ status: "TRIAL", readOnlyReason: null }).getSubscription("t1");
+    expect(view.selfPay).toMatchObject({ eligible: false, reason: "trial_active" });
+  });
+
+  // AUTOPAY-1 PR-E: a TRIAL whose end has passed while the rollout pause holds the expiry (status still TRIAL).
+  const trialEndingAt = (msBeforeNow: number) =>
+    build({
+      status: "TRIAL",
+      readOnlyReason: null,
+      trialEndsAt: new Date(new Date(PINNED).getTime() - msBeforeNow),
+    });
+
+  it("TRIAL 1h past end -> trial_expired eligible", async () => {
+    const view = await trialEndingAt(60 * 60 * 1000).getSubscription("t1");
+    expect(view.selfPay).toMatchObject({ eligible: true, reason: "trial_expired" });
+  });
+
+  it("at the exact millisecond of the end it is eligible, and billing-status agrees (one rule: end <= now)", async () => {
+    const view = await trialEndingAt(0).getSubscription("t1");
+    expect(view.selfPay).toMatchObject({ eligible: true, reason: "trial_expired" });
+    const status = billingStatusOf({
+      subscription: view,
+      paymentDue: { due: false, cardNeeded: false } as any,
+      now: new Date(PINNED),
+      timeZone: "America/Chicago",
+      isAdmin: true,
+    });
+    expect(status).toMatchObject({ state: "trial_ended", action: { kind: "pay_now" } });
+  });
+
+  it("one millisecond before the end it is still a trial with days left: not eligible (B1)", async () => {
+    const view = await trialEndingAt(-1).getSubscription("t1");
     expect(view.selfPay).toMatchObject({ eligible: false, reason: "trial_active" });
   });
 

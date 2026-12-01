@@ -12,8 +12,12 @@ import {
   ACCRUAL_CREDIT_NOTE_FILTER,
   ACCRUAL_REVENUE_STATUSES,
   EXTERNAL_REFUND_FILTER,
+  fetchCostIndexBetween,
+  fetchProductCostFacts,
+  knownPieceCostAt,
   roundQty,
 } from "../common/invoiced-sales";
+import type { PieceCostLookup } from "./product-margin";
 import { noteReturnWhere, refundNet, splitTax, type SplitTax } from "../common/refund-net-terms";
 import { addCalendarDays } from "../analytics/demand-range";
 import { standardRestockResolver } from "../returns/returns-restock-pieces";
@@ -201,6 +205,26 @@ export class SalesFactsService {
 
   private db() {
     return this.prisma.forTenant();
+  }
+
+  /**
+   * W-1498: the piece cost of one product on any sale day in [from, until]: the point-in-time
+   * snapshot, else STANDARD cost, else null (never today's average). Tenant-scoped reads
+   * (`forTenant()`), once per request, bounded to the window plus one opening snapshot.
+   */
+  async pieceCostLookup(
+    tenantId: string,
+    productId: string,
+    from: Date,
+    until: Date,
+  ): Promise<PieceCostLookup> {
+    const db = this.db();
+    const [index, facts] = await Promise.all([
+      fetchCostIndexBetween(db, productId, from, until),
+      fetchProductCostFacts(db, [productId]),
+    ]);
+    const productFacts = facts.get(productId);
+    return (at) => knownPieceCostAt(index, productId, at, productFacts);
   }
 
   /** The request's tenant; refuses a tenant-less (SUPER_ADMIN) context instead of reading unscoped. */

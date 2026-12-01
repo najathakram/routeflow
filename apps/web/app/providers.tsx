@@ -11,6 +11,7 @@ import { I18nProvider } from "@/lib/i18n";
 import { ReAuthProvider } from "@/components/ReAuthProvider";
 import { PlanGateNotice } from "@/components/PlanGateNotice";
 import { NoWheelNumberInputs } from "@/components/NoWheelNumberInputs";
+import { RecordKitProvider } from "@/components/record-kit/record-leave-guard";
 import type { SubscriptionView } from "@routeflow/types";
 import { handleMutationError } from "@/lib/mutation-error-toast";
 
@@ -62,7 +63,10 @@ export function Providers({ children }: { children: React.ReactNode }) {
       <NoWheelNumberInputs />
       <I18nProvider>
         <ReAuthProvider>
-          <QueryProviders>{children}</QueryProviders>
+          <QueryProviders>
+            {/* W-1502 item 37: a record with unsaved edits asks before any navigation leaves it. */}
+            <RecordKitProvider>{children}</RecordKitProvider>
+          </QueryProviders>
         </ReAuthProvider>
       </I18nProvider>
     </ToastProvider>
