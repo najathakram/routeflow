@@ -11,6 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   LANES,
+  turboLaneArgs,
   LANE_WORKFLOWS,
   NOT_IN_VERIFY,
   OUT_OF_VERIFY_LANES,
@@ -95,7 +96,29 @@ check(
 );
 
 // -- the lane table --------------------------------------------------------------------------------
-check("LT1 eight lanes, ids unique", [LANES.length, new Set(LANES.map((l) => l.id)).size], [8, 8]);
+check("LT1 nine lanes, ids unique", [LANES.length, new Set(LANES.map((l) => l.id)).size], [9, 9]);
+// B4 (infra review 2026-12-01): web was the longest lane (14-19 min on green runs; the next is chain at 11-15), so
+// it runs as two jest shards. Each shard lane runs web's test and test:repo-truth with --shard=k/2; both write
+// web.json, so the final Verify unions them and calls it whole only when both uploaded (MC1/MC2 rules).
+const webLanes = LANES.filter((l) => l.turbo?.includes("@routeflow/web"));
+check(
+  "WS1 web runs as two shard lanes, each passing its own --shard to jest after the worker cap",
+  [
+    webLanes.map((l) => l.id),
+    webLanes.map((l) => turboLaneArgs(l).slice(-3).join(" ")),
+    webLanes.every((l) => l.campaign?.includes("web")),
+  ],
+  [
+    ["web-1/2", "web-2/2"],
+    ["-- --maxWorkers=2 --shard=1/2", "-- --maxWorkers=2 --shard=2/2"],
+    true,
+  ],
+);
+check(
+  "WS2 an unsharded turbo lane's argv is unchanged (mobile+packages)",
+  turboLaneArgs(LANES.find((l) => l.id === "mobile+packages")).slice(-2),
+  ["--", "--maxWorkers=2"],
+);
 check(
   "LT2 one chain lane, three api-unit shards of 3",
   [
@@ -409,10 +432,11 @@ const allApi = Object.fromEntries(
 );
 const whole = mergeCampaignReports({
   ...allApi,
-  web: { "web.json": rep("abc", 7, { partial: false }) },
+  "web-1/2": { "web.json": rep("abc", 7, { partial: false }) },
+  "web-2/2": { "web.json": rep("abc", 9, { partial: false }) },
 });
 check(
-  "MC1 every api writer uploaded: one whole api.json (union of suites, oldest generatedAt), web.json as-is",
+  "MC1 every api writer uploaded: one whole api.json (union of suites, oldest generatedAt); both web shards: one web.json",
   [
     whole.problems,
     whole.files["api.json"].partial,
@@ -420,8 +444,9 @@ check(
     whole.files["api.json"].numTotalTests,
     whole.files["api.json"].generatedAt,
     whole.files["web.json"].generatedAt,
+    whole.files["web.json"].partial,
   ],
-  [[], false, 4, 10, "2026-11-30T08:01:00.000Z", "2026-11-30T08:07:00.000Z"],
+  [[], false, 4, 10, "2026-11-30T08:01:00.000Z", "2026-11-30T08:07:00.000Z", false],
 );
 const noShard = { ...allApi };
 delete noShard["api-unit-2/3"];
@@ -433,14 +458,15 @@ check(
 );
 check(
   "MC3 a one-writer report keeps its own partial flag (never laundered)",
-  mergeCampaignReports({ web: { "web.json": rep("abc", 7) } }).files["web.json"].partial,
+  mergeCampaignReports({ "mobile+packages": { "mobile.json": rep("abc", 7) } }).files["mobile.json"]
+    .partial,
   true,
 );
 check(
   "MC4 an unknown lane, a report its lane does not list, and lanes on different commits are problems",
   [
     mergeCampaignReports({ nope: {} }).problems.length,
-    mergeCampaignReports({ web: { "api.json": rep("abc", 1) } }).problems.length > 0,
+    mergeCampaignReports({ "web-1/2": { "api.json": rep("abc", 1) } }).problems.length > 0,
     mergeCampaignReports({ ...allApi, "api-scripts": { "api.json": rep("zzz", 4) } })
       .problems.join("|")
       .includes("different commits"),
@@ -513,16 +539,16 @@ check(
   },
 );
 check(
-  "MX12b the dispatch input offers exactly hosted + every runs-on runner; self-hosted-lanes gets the PR list",
+  "MX12b the dispatch input offers exactly hosted + every runs-on runner; self-hosted-lanes gets the PR list (9 lanes)",
   [
     runnerOptions(ciCode.join("\n")),
-    // the matrix keys `full` on the exact value, so self-hosted-lanes falls through to the 8 PR lanes
+    // the matrix keys `full` on the exact value, so self-hosted-lanes falls through to the 9 PR lanes
     /^ {8}lane: \$\{\{ fromJSON\(inputs\.runner == 'self-hosted' && '\["full"\]' \|\|/m.test(
       lanesJob,
     ),
     matrixFromWorkflow(ci).pr.length,
   ],
-  [["hosted", ...Object.keys(runsOnMap(lanesJob) ?? {}).filter((k) => k !== "default")], true, 8],
+  [["hosted", ...Object.keys(runsOnMap(lanesJob) ?? {}).filter((k) => k !== "default")], true, 9],
 );
 check(
   "MX12c no token persisted on either self-hosted runner; neither self-hosted dispatch starts E2E",
