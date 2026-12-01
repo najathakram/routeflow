@@ -145,6 +145,18 @@ import {
   splitReturnItems,
 } from "./never-billed-split";
 
+/** The order-line columns `create()` reads: the pack evidence the piece-axis cap reads (SA-158), price, and the line's name. */
+const RETURN_CREATE_LINE_SELECT = {
+  ...PACK_LINE_SELECT,
+  unitPrice: true,
+  subtotal: true,
+  name: true,
+} as const;
+
+/** B1531: a product's name as its order line carries it (already read, no query), for a message the office reads. */
+const lineNameOf = (lines: any[] | undefined, productId: string): string | undefined =>
+  (lines ?? []).find((l) => l.productId === productId && l.name)?.name;
+
 /** B1458: the billed part of each item, an item with none left out (`splitReturnItems(...).billed`). */
 const billedItemsOf = (items: any[]): any[] => splitReturnItems(items ?? []).billed;
 
@@ -402,13 +414,7 @@ export class ReturnsService {
           // silently no-ops against a real query — see returns-overreturn.spec.ts's
           // CANCELLED-line probe, which only caught this because it mocked fields the
           // real query never selected).
-          lineItems: {
-            select: {
-              ...PACK_LINE_SELECT, // id + the pack evidence the piece-axis cap reads (SA-158)
-              unitPrice: true,
-              subtotal: true,
-            },
-          },
+          lineItems: { select: RETURN_CREATE_LINE_SELECT },
           invoices: { select: { id: true } },
         },
       });
@@ -448,12 +454,14 @@ export class ReturnsService {
       await tx.$executeRaw`SELECT id FROM "Order" WHERE id = ${dto.orderId} FOR UPDATE`;
       // SA-1101 A-3 N1: the status read above was taken BEFORE this lock. A Deliver again that committed in between
       // moved the order out of REFUSED, and a return recorded on it now would be restocked on goods that went out again.
+      // B1531: the lines too, so every cap below (and the shelf gap) reads them under the lock, not the unlocked read above.
       const lockedStatus = await tx.order.findUnique({
         where: { id: dto.orderId },
-        select: { status: true },
+        select: { status: true, lineItems: { select: RETURN_CREATE_LINE_SELECT } },
       });
       if (!lockedStatus || !isReturnable(lockedStatus.status, userRole))
         throw new BadRequestException("Returns can only be submitted for delivered orders");
+      if (lockedStatus.lineItems) order.lineItems = lockedStatus.lineItems;
 
       // B4/m-6: prior-returned pieces per product, shared with the (PR-1c/1d) INLINE
       // capture flow — sums STANDARD Return rows AND (once they exist) INLINE
@@ -530,7 +538,7 @@ export class ReturnsService {
           )
             throw new ConflictException({
               code: API_ERROR_CODES.RETURN_BASIS_UNRESOLVED,
-              message: `Product ${item.productId}: this order's pack for it is not known, so a driver cannot record this return. Ask the office to record it.`,
+              message: `${lineNameOf(order.lineItems, item.productId) ?? `Product ${item.productId}`}: this order's pack for it is not known, so a driver cannot record this return. Ask the office to record it.`,
             });
           // SA-161: a legacy line whose pack cannot be resolved. Typed and sold share the line's own unit,
           // so the cap is exact with no pack (master's arithmetic); nothing is guessed or written. The one

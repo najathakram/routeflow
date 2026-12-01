@@ -39,7 +39,8 @@ import { DEAD_RETURN_STATUSES } from "./return-statuses";
 import { orderStockReference } from "../orders/order-stock";
 import {
   liveInvoiceItemsByLine,
-  productPackBasis,
+  orderPackBasis,
+  packLinesOf,
   type ProductPackBasis,
 } from "./returns-restock-pieces";
 
@@ -114,7 +115,8 @@ export function firstNonCancelledLine(
  * The pack basis of every product on the order's non-cancelled lines: a line's factor comes from
  * `resolvePackFactors` (own split, unit-aware label, else its one linked live InvoiceItem), and a
  * product's factor from `productPackBasis` (all lines must agree). Only the ambiguous lines touch the
- * DB (`tx.invoiceItem`), so a split or unit-aware order costs no extra query.
+ * DB (`tx.invoiceItem`), so a split or unit-aware order costs no extra query. B1531: a product with no live line reads a proven
+ * pack from its cancelled lines (`orderPackBasis`).
  */
 export async function standardPackBases(
   tx: any,
@@ -122,16 +124,16 @@ export async function standardPackBases(
   lines: OrderLineForPieces[],
   loadInvoiceItems: (lineIds: string[]) => Promise<Map<string, any[]>> = liveInvoiceItemsByLine(tx),
 ): Promise<Map<string, ProductPackBasis>> {
-  const live = (lines ?? []).filter((li) => li.productId && li.status !== "CANCELLED");
+  const scoped = packLinesOf(lines ?? []);
   const packs = await resolvePackFactors({
     orderId,
-    lines: live as PackLine[],
+    lines: scoped as PackLine[],
     loadInvoiceItems,
   });
   const out = new Map<string, ProductPackBasis>();
-  for (const li of live) {
+  for (const li of scoped) {
     if (!out.has(li.productId as string))
-      out.set(li.productId as string, productPackBasis(live, packs, li.productId as string));
+      out.set(li.productId as string, orderPackBasis(scoped, packs, li.productId as string));
   }
   return out;
 }
@@ -149,9 +151,8 @@ export async function standardPackBasesForOrders(
   const withLines = orders.filter((o) => o?.id && (o.lineItems?.length ?? 0) > 0);
   const ambiguousIds = new Set<string>();
   for (const o of withLines)
-    for (const li of o.lineItems as OrderLineForPieces[])
-      if (li.id && li.productId && li.status !== "CANCELLED" && needsPackResolution(li as PackLine))
-        ambiguousIds.add(li.id);
+    for (const li of packLinesOf(o.lineItems as OrderLineForPieces[]))
+      if (li.id && needsPackResolution(li as PackLine)) ambiguousIds.add(li.id);
   const evidence =
     ambiguousIds.size > 0
       ? await liveInvoiceItemsByLine(tx)([...ambiguousIds])
@@ -249,7 +250,9 @@ export type ShelfGap = { pieces: number; factor: number } | { unresolved: true; 
  * that left the shelf, so a reader of the lines alone refused goods that came back on the truck, or priced never-delivered
  * pieces as billed and refunded them. Product level, because a SALE row names no line: it covers a product on several lines
  * of one pack. A product with no SALE row has no entry (no stock truth: today's line basis is the known residual), and nor
- * does one with no live line. IF-1S PR 2 moves "what left" onto the line itself; the rule stays and its source changes. Pure.
+ * does one with no line at all. A product DROPPED from the draft (every line cancelled) bills nothing, so all it booked out is
+ * the gap, in the pack its cancelled lines prove (`orderPackBasis`); none proven is `unresolved`. IF-1S PR 2 moves "what
+ * left" onto the line itself; the rule stays and its source changes. Pure.
  */
 export function shelfGapByProduct(
   lines: readonly OrderLineForPieces[],
@@ -258,8 +261,9 @@ export function shelfGapByProduct(
 ): Map<string, ShelfGap> {
   const out = new Map<string, ShelfGap>();
   for (const [productId, booked] of bookedOut) {
-    const live = lines.filter((l) => l.productId === productId && l.status !== "CANCELLED");
-    if (live.length === 0) continue;
+    const mine = lines.filter((l) => l.productId === productId);
+    if (mine.length === 0) continue;
+    const live = mine.filter((l) => l.status !== "CANCELLED");
     const pack = packFactorOrReason(bases, productId);
     if ("unknown" in pack) {
       out.set(productId, { unresolved: true, reason: pack.reason });

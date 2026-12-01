@@ -4,7 +4,7 @@
  */
 import { freezeNeverBilled } from "./never-billed-split";
 import { shelfGapByProduct, shelfPiecesOf } from "./returns-pieces.util";
-import type { ProductPackBasis } from "./returns-restock-pieces";
+import { orderPackBasis, packLinesOf, type ProductPackBasis } from "./returns-restock-pieces";
 
 const bases = (entries: Array<[string, ProductPackBasis]>) => new Map(entries);
 const line = (id: string, productId: string, qty: number, status = "DELIVERED") => ({
@@ -56,16 +56,42 @@ describe("B1531 shelfGapByProduct", () => {
     expect(shelfPiecesOf(gaps, "p")).toBe(0);
   });
 
-  it("has no entry without SALE rows (no stock truth) or without a live line", () => {
+  it("has no entry without SALE rows (no stock truth) or without any line", () => {
     const gaps = shelfGapByProduct(
-      [line("A", "p", 0), line("B", "q", 2, "CANCELLED")],
-      new Map([["q", 5]]),
-      bases([
-        ["p", { factor: 1 }],
-        ["q", { factor: 1 }],
-      ]),
+      [line("A", "p", 0)],
+      new Map([["r", 5]]),
+      bases([["p", { factor: 1 }]]),
     );
     expect(gaps.size).toBe(0);
+  });
+
+  it("a product dropped from the draft (every line cancelled): all it booked out is the gap, in its proven pack", () => {
+    const lines = [line("B", "q", 0, "CANCELLED")];
+    expect(shelfGapByProduct(lines, new Map([["q", 10]]), bases([["q", { factor: 1 }]]))).toEqual(
+      new Map([["q", { pieces: 10, factor: 1 }]]),
+    );
+    // no proven pack (a boxed line's split is cleared by the cancel): unresolved, never a guessed gap
+    const none = shelfGapByProduct(lines, new Map([["q", 10]]), bases([["q", { noLines: true }]]));
+    expect(none.get("q")).toMatchObject({ unresolved: true });
+    expect(shelfPiecesOf(none, "q")).toBe(0);
+  });
+});
+
+describe("B1531 the pack of a product dropped from the draft", () => {
+  const packs = new Map<string, any>();
+  it("reads live lines only while the product has one; else its cancelled lines", () => {
+    const lines = [
+      line("A", "p", 6),
+      line("A0", "p", 0, "CANCELLED"),
+      line("B", "q", 0, "CANCELLED"),
+    ];
+    expect(packLinesOf(lines).map((l) => l.id)).toEqual(["A", "B"]);
+    expect(orderPackBasis(lines, packs, "q")).toEqual({ factor: 1 });
+  });
+  it("keeps noLines when the cancelled lines prove no pack (a boxed line, its split cleared)", () => {
+    const lines = [line("B", "q", 0, "CANCELLED")];
+    const unknown = new Map([["B", { unknown: true, reason: "no positive qty" }]]);
+    expect(orderPackBasis(lines, unknown as any, "q")).toEqual({ noLines: true });
   });
 });
 
@@ -109,6 +135,18 @@ describe("B1531 freezeNeverBilled offLine", () => {
       new Map([["p", 4]]),
     );
     expect(got.get("i2")).toBe(1);
+  });
+
+  it("a product dropped from the draft (no live line) freezes its whole gap as never billed", () => {
+    const got = freezeNeverBilled(
+      [{ id: "i4", productId: "q", qty: 10 }],
+      [line("B", "q", 0, "CANCELLED")],
+      noEvidence,
+      [],
+      { byLine: new Map(), unattributed: new Map() },
+      new Map([["q", 10]]),
+    );
+    expect(got.get("i4")).toBe(10);
   });
 
   it("without an off-line gap is today's split", () => {

@@ -26,6 +26,9 @@
  *                      driver's return is refused 409 RETURN_BASIS_UNRESOLVED.  master: taken, priced as billed
  *   pin  unresolved office  the same order, an OPERATOR's return only refuses (2 over the line's 1) or caps (1 is taken,
  *                      billed first): no never-billed split, refund no more than the 5.00 billed
+ *   REG-B1531 dropped  refused at the door after delivery, dropped from the draft (the recompute CANCELS its line: qty 0, no
+ *                      invoice line), 10 left: a driver's return of 10 is taken, stock +10, neverBilledQty 10, refund 0.00;
+ *                      an office return of 10 is taken too, stock +10.   master: 400 "was not in the original order"
  *
  * A throwaway `qa-b1531-<run>-<n>` tenant per case (`assertTestTenant`), deleted in FK order. Collected only by
  * `jest.db.config.js`; run with `npm run local:test:db`.
@@ -146,6 +149,8 @@ describeDb(
       pieces?: number;
       unitsPerBox?: number;
       linkInvoice?: boolean;
+      /** dropped from the draft: the recompute CANCELS the line (qty 0, split cleared) and bills no invoice line for it */
+      dropped?: boolean;
     }
     async function seedOrder(
       label: string,
@@ -204,7 +209,7 @@ describeDb(
             productId: product.id,
             name: product.name,
             position: i,
-            status: l.qty > 0 ? "DELIVERED" : "PENDING",
+            status: l.dropped ? "CANCELLED" : l.qty > 0 ? "DELIVERED" : "PENDING",
             qty: l.qty,
             unitPrice: 5,
             subtotal: l.qty * 5,
@@ -244,18 +249,19 @@ describeDb(
           data: { tenantId, invoiceId: invoice.id, amount, method: "CASH", status: "PAID" },
         });
       for (const [i, l] of o.lines.entries())
-        await prisma.invoiceItem.create({
-          data: {
-            tenantId,
-            invoiceId: invoice.id,
-            ...(l.linkInvoice === false ? {} : { orderItemId: lineIds[i] }),
-            productId: product.id,
-            description: "B1531 product",
-            qty: l.billed,
-            unitPrice: 5,
-            subtotal: l.billed * 5,
-          } as any,
-        });
+        if (!l.dropped)
+          await prisma.invoiceItem.create({
+            data: {
+              tenantId,
+              invoiceId: invoice.id,
+              ...(l.linkInvoice === false ? {} : { orderItemId: lineIds[i] }),
+              productId: product.id,
+              description: "B1531 product",
+              qty: l.billed,
+              unitPrice: 5,
+              subtotal: l.billed * 5,
+            } as any,
+          });
       if (o.left > 0)
         await prisma.stockMovement.create({
           data: {
@@ -416,9 +422,55 @@ describeDb(
         (e) => e,
       ); // master: "taken", priced as billed
       expect(err?.response?.code).toBe("RETURN_BASIS_UNRESOLVED");
+      expect(err?.response?.message).toMatch(/^B1531 product: /); // the line's name, not the product id
       expect(err?.status).toBe(409);
       expect(await stockOf(s)).toBe(before);
     }, 60_000);
+
+    it.each([["DRIVER"], ["OPERATOR"]])(
+      "REG-B1531 dropped (%s): refused at the door after delivery and dropped from the draft (line CANCELLED, qty 0, no invoice line), 10 left: the return of 10 is taken and restocks 10",
+      async (role) => {
+        const s = await seedOrder(`dropped-${role.toLowerCase()}`, {
+          left: 10,
+          lines: [{ qty: 0, kept: 0, billed: 0, dropped: true }],
+        });
+        const before = await stockOf(s);
+        const created: any = await inTenant(s, () =>
+          returns.create(
+            {
+              orderId: s.orderId,
+              reason: "EXCESS_ORDER",
+              items: [{ productId: s.productId, qty: 10 }],
+            },
+            s.users[role],
+            role,
+          ),
+        ); // master: 400 "Product <id> was not in the original order"
+        await inTenant(s, () => returns.approve(created.id));
+        await inTenant(s, () => returns.receive(created.id, s.users.OPERATOR));
+        expect((await stockOf(s)) - before).toBe(10);
+        const item: any = await prisma.returnItem.findFirstOrThrow({
+          where: { returnId: created.id },
+        });
+        if (role === "DRIVER") {
+          // never billed, all of it: nothing to credit
+          expect(Number(item.neverBilledQty)).toBe(10);
+          await inTenant(s, () =>
+            returns.processRefund(
+              created.id,
+              { method: "CREDIT_NOTE" } as any,
+              {
+                sub: s.users.OPERATOR,
+                role: "OPERATOR",
+              } as any,
+            ),
+          );
+          const row = await prisma.return.findUniqueOrThrow({ where: { id: created.id } });
+          expect(Number(row.refundAmount ?? 0)).toBe(0);
+        } else expect(item.neverBilledQty).toBeNull(); // an office return is billed first (SA-1328)
+      },
+      60_000,
+    );
 
     it("pin (unresolved office): on the same legacy order an OPERATOR's return can only refuse or cap: never a never-billed split, never above billed", async () => {
       const s = await seedOrder("unresolved-office", {

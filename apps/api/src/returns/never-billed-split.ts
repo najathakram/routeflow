@@ -133,9 +133,9 @@ export function freezeNeverBilled(
     linePool.set(li.id, gap + (offLine.get(li.productId) ?? 0));
     productPool.set(li.productId, (productPool.get(li.productId) ?? 0) + gap);
   }
+  // a product dropped from the draft (no live line) has a pool of its gap alone: all of it never billed
   for (const [productId, q] of offLine)
-    if (productPool.has(productId) && q > EPS)
-      productPool.set(productId, productPool.get(productId)! + q);
+    if (q > EPS) productPool.set(productId, (productPool.get(productId) ?? 0) + q);
   for (const [productId, q] of invoiced.unattributed) {
     if (productPool.has(productId) && q > EPS)
       productPool.set(productId, productPool.get(productId)! - q);
