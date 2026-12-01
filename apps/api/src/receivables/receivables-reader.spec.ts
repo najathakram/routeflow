@@ -343,7 +343,7 @@ describe("W-1475 S1: historical mode (`at`), SA-B B1/B7", () => {
     // the issue cutoff is the stamp 11-01T00:00Z, never the instant 11-01T05:00Z (a day late in Chicago)
     const hist = receivablesAtSql("t-acme", AT, ZONE);
     expect(hist.values).toContain("2026-11-01T00:00:00.000Z");
-    expect(hist.sql).toMatch(/"i"\."issueDate"\s*<\s*\$\d+::timestamp/);
+    expect(hist.sql).toMatch(/"i"\."issueDate"\s*<\s*\?::timestamp/);
     // east of UTC the stamp is the same day; with no zone, UTC
     expect(receivablesAtCut(new Date("2026-10-31T15:00:00.000Z"), "Asia/Tokyo")).toEqual({
       at: new Date("2026-10-31T15:00:00.000Z"),
@@ -360,9 +360,9 @@ describe("W-1475 S1: historical mode (`at`), SA-B B1/B7", () => {
 
   it("B1: a payment counts at `at` when collected before it AND (PAID now, or VOID with voidedAt ?? bouncedAt after `at`)", () => {
     const paid = confirmedPaidAtSql("i", AT);
-    expect(paid.sql).toMatch(/COALESCE\(\s*"i_p"\."settledAt",\s*"i_p"\."paidAt"\s*\)\s*<\s*\$/);
+    expect(paid.sql).toMatch(/COALESCE\(\s*"i_p"\."settledAt",\s*"i_p"\."paidAt"\s*\)\s*<\s*\?/);
     // half-open: a reversal AT `at` is on the next day, so the payment still counted at `at`
-    expect(paid.sql).toMatch(/COALESCE\(\s*"i_p"\."voidedAt",\s*"i_p"\."bouncedAt"\s*\)\s*>=\s*\$/);
+    expect(paid.sql).toMatch(/COALESCE\(\s*"i_p"\."voidedAt",\s*"i_p"\."bouncedAt"\s*\)\s*>=\s*\?/);
     expect(paid.values).toContain("PAID");
     expect(paid.values).toContain("VOID");
     expect(paid.values).not.toContain("PENDING");

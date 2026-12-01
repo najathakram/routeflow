@@ -8,11 +8,16 @@ import {
   type ReceivableKind,
   type ReceivablesSummary,
 } from "@routeflow/pricing";
-import { daysLateOn, tenantTodayDay } from "../common/calendar-date";
+import { daysLateOn, startOfLocalDay, tenantTodayDay } from "../common/calendar-date";
 import { POST_DELIVERY_ORDER_STATUSES } from "../common/terminal-order-statuses";
 import { computeDepositFields } from "../invoices/deposit-fields";
 import { confirmedBalance } from "../invoices/invoice-balance-classify";
-import { balanceDueSql, confirmedPaidSql, type RawSqlDb } from "../invoices/invoice-balance-sql";
+import {
+  balanceDueSql,
+  confirmedPaidAtSql,
+  confirmedPaidSql,
+  type RawSqlDb,
+} from "../invoices/invoice-balance-sql";
 import { OPEN_INVOICE_STATUSES } from "../invoices/invoice-status-sets";
 import { CONFIRMED_STATUS } from "../invoices/payment-predicates";
 
@@ -32,6 +37,8 @@ import { CONFIRMED_STATUS } from "../invoices/payment-predicates";
  * - PENDING and DRAFT payments never lower a balance. Unapplied credit is never subtracted (SA-1197): it is its own
  *   read (`customers/available-credit.ts`), shown beside. `invoices/credit-exposure.ts` keeps its own basis (owner 11-30).
  * - `db` may be a transaction client, so a caller can read this and the credit in one snapshot.
+ * - W-1475 S1: with `at`, the same question at a past moment (`receivablesAtSql`, the historical body). Without it, the
+ *   body above, unchanged: today's figures never come from the historical body, so they cannot drift.
  */
 
 /** Row lists page in memory after the one read, at most this many rows a page (the totals always read every row). */
@@ -58,6 +65,11 @@ export interface ReceivablesScope {
    * its context, and a request tenant that differs from `tenantId` throws; a cron or system path passes `null`.
    */
   tenantContext: { getOrNull(): string | null } | null;
+  /**
+   * W-1475 S1: what was owed at this instant, a local midnight in `zone` (the end of the statement's day), before `now`.
+   * Absent = today's body, unchanged. Rows are aged on the statement's day (`receivablesAtCut(at, zone).day`).
+   */
+  at?: Date;
 }
 
 export interface ReceivableRow {
@@ -100,6 +112,8 @@ interface SqlRow {
 const OWED_STATUSES: readonly string[] = OPEN_INVOICE_STATUSES;
 const READ_STATUSES: readonly string[] = [...OPEN_INVOICE_STATUSES, InvoiceStatus.DRAFT];
 const POST_DELIVERY: readonly string[] = POST_DELIVERY_ORDER_STATUSES;
+/** W-1475 S1: the issued statuses the historical body reads as owed then (WRITTEN_OFF by date; VOID never, A2). */
+const AT_OWED_STATUSES: readonly string[] = [...OPEN_INVOICE_STATUSES, InvoiceStatus.PAID];
 
 function statusIn(statuses: readonly string[]): Prisma.Sql {
   return Prisma.join(statuses.map((s) => Prisma.sql`${s}::"InvoiceStatus"`));
@@ -131,6 +145,66 @@ export function receivablesSql(
     }`;
 }
 
+/**
+ * W-1475 S1: the moment a historical read is judged at. `at` must be a local midnight in the tenant's zone (the end of
+ * the statement's day, the only instant a statement asks about), so each column class is cut exactly (SA-906):
+ * - real instants (a payment's collection and reversal, `writtenOffAt`) against `at` itself, half-open;
+ * - the calendar-date `issueDate` against the stamp of the day `at` begins: issued on or before the statement's day.
+ *   Never against `at`: a UTC-midnight stamp read as an instant moves a day for a west-of-UTC tenant.
+ */
+export function receivablesAtCut(
+  at: Date,
+  zone: string | null,
+): { at: Date; day: string; issuedBefore: Date } {
+  if (!(at instanceof Date) || Number.isNaN(at.getTime()))
+    throw new Error("receivables: `at` must be a valid Date");
+  const nextDay = tenantTodayDay(zone, at);
+  if (startOfLocalDay(nextDay, zone).getTime() !== at.getTime())
+    throw new Error(
+      `receivables: \`at\` must be a local midnight in ${zone ?? "UTC"} (the end of a statement day), got ${at.toISOString()}`,
+    );
+  return {
+    at,
+    day: tenantTodayDay(zone, new Date(at.getTime() - 1)),
+    issuedBefore: new Date(`${nextDay}T00:00:00.000Z`),
+  };
+}
+
+/**
+ * W-1475 S1 (SA-B B1, spec §5): the historical body, what was owed at the end of the statement's day. Same columns and
+ * order as `receivablesSql`, so the one mapper reads both. Issued on or before the day; a VOID invoice is out at every
+ * date (A2); WRITTEN_OFF is open until `writtenOffAt`, out at every date when it has none (A3); a DRAFT only on a
+ * post-delivery order (the `RECEIVABLE_DRAFT_WHERE` set; another draft never was a receivable); paid at `at` is
+ * `confirmedPaidAtSql`; today's total (A4). Tenant-bound on the invoice and the order join, every value bound, no `NOW()`.
+ */
+export function receivablesAtSql(
+  tenantId: string,
+  at: Date,
+  zone: string | null,
+  customerIds?: readonly string[],
+): Prisma.Sql {
+  const cut = receivablesAtCut(at, zone);
+  const t = Prisma.sql`${cut.at.toISOString()}::timestamp`;
+  const paid = confirmedPaidAtSql("i", cut.at);
+  return Prisma.sql`SELECT "i"."id" AS "id", "i"."invoiceNumber" AS "invoiceNumber", "i"."customerId" AS "customerId",
+      "i"."status"::text AS "status", "o"."status"::text AS "orderStatus",
+      "i"."total"::text AS "total", (${paid})::text AS "confirmedPaid",
+      "i"."dueDate" AS "dueDate", "i"."issueDate" AS "issueDate", "i"."sentAt" AS "sentAt",
+      "i"."depositPercent"::text AS "depositPercent", "i"."depositDueDate" AS "depositDueDate",
+      "i"."expectedPaymentMethod"::text AS "expectedPaymentMethod"
+    FROM "Invoice" "i"
+    LEFT JOIN "Order" "o" ON "o"."id" = "i"."orderId" AND "o"."tenantId" = ${tenantId}
+      AND "i"."status" = ${InvoiceStatus.DRAFT}::"InvoiceStatus"
+    WHERE "i"."tenantId" = ${tenantId}
+      AND "i"."issueDate" < ${cut.issuedBefore.toISOString()}::timestamp
+      AND ("i"."status" IN (${statusIn(AT_OWED_STATUSES)})
+        OR ("i"."status" = ${InvoiceStatus.WRITTEN_OFF}::"InvoiceStatus" AND "i"."writtenOffAt" >= ${t})
+        OR ("i"."status" = ${InvoiceStatus.DRAFT}::"InvoiceStatus" AND "o"."status"::text IN (${Prisma.join([...POST_DELIVERY])})))
+      ${customerIds ? Prisma.sql`AND "i"."customerId" = ANY(${[...customerIds]}::text[])` : Prisma.empty}
+      AND "i"."total" - ${paid} > 0.005
+    ORDER BY "i"."customerId", "i"."dueDate" ASC NULLS FIRST, "i"."id"`;
+}
+
 const money = (v: string | null, field: string, id: string): number => {
   const n = Number(v);
   if (v == null || !Number.isFinite(n))
@@ -138,18 +212,28 @@ const money = (v: string | null, field: string, id: string): number => {
   return n;
 };
 
-function kindOf(status: string, orderStatus: string | null): ReceivableKind {
+/** Which body a row came from: `at` reads PAID and WRITTEN_OFF as owed then, and never an OTHER_DRAFT. */
+export type ReceivablesBody = "today" | "at";
+
+function kindOf(status: string, orderStatus: string | null, body: ReceivablesBody): ReceivableKind {
   if (OWED_STATUSES.includes(status)) return "OWED";
-  if (status === InvoiceStatus.DRAFT)
-    return orderStatus && POST_DELIVERY.includes(orderStatus)
-      ? "DELIVERED_NOT_INVOICED"
-      : "OTHER_DRAFT";
+  if (body === "at" && (status === InvoiceStatus.PAID || status === InvoiceStatus.WRITTEN_OFF))
+    return "OWED";
+  if (status === InvoiceStatus.DRAFT) {
+    if (orderStatus && POST_DELIVERY.includes(orderStatus)) return "DELIVERED_NOT_INVOICED";
+    if (body === "today") return "OTHER_DRAFT";
+  }
   throw new Error(`receivables: status ${status} is not read`);
 }
 
 /** The ONE mapper from a SQL row to a reader row. Throws on any undefined field rather than ship a hole. */
-export function toReceivableRow(r: SqlRow, todayDay: string, intervalDays: number): ReceivableRow {
-  const kind = kindOf(r.status, r.orderStatus);
+export function toReceivableRow(
+  r: SqlRow,
+  todayDay: string,
+  intervalDays: number,
+  body: ReceivablesBody = "today",
+): ReceivableRow {
+  const kind = kindOf(r.status, r.orderStatus, body);
   const total = money(r.total, "total", r.id);
   const confirmedPaid = money(r.confirmedPaid, "confirmedPaid", r.id);
   const daysPastDue = daysLateOn(todayDay, r.dueDate);
@@ -199,19 +283,32 @@ export async function readReceivables(
     throw new Error("readReceivables: the tenant id differs from the request's tenant");
   const intervalDays = scope.intervalDays ?? AGING_INTERVAL_DAYS;
   agingBucketOf(null, intervalDays); // refuses a bad interval before any read
+  const at = scope.at;
+  if (at !== undefined) {
+    if (!(at instanceof Date) || Number.isNaN(at.getTime()))
+      throw new Error("readReceivables: `at` must be a valid Date");
+    if (at.getTime() >= now.getTime())
+      throw new Error(
+        "readReceivables: `at` must be before `now` (read today's figures without `at`)",
+      );
+  }
+  const cut = at === undefined ? null : receivablesAtCut(at, zone); // refuses a non-midnight `at` before any read
   if (scope.customerIds && scope.customerIds.length === 0)
     return { rows: [], summary: summarizeReceivables([]) };
 
   const sqlRows = (await db.$queryRaw(
-    receivablesSql(tenantId, scope.customerIds, scope.order),
+    cut
+      ? receivablesAtSql(tenantId, cut.at, zone, scope.customerIds)
+      : receivablesSql(tenantId, scope.customerIds, scope.order),
   )) as SqlRow[];
   if (sqlRows.length >= RECEIVABLES_ROWS_WARN)
     logger.warn(
       `receivables: ${sqlRows.length} owing rows for one tenant read (warn at ${RECEIVABLES_ROWS_WARN}); time for the SQL-aggregate body`,
     );
-  const todayDay = tenantTodayDay(zone, now);
+  // the statement's day in historical mode (the tenant day before `at`), else the tenant's today
+  const todayDay = cut ? cut.day : tenantTodayDay(zone, now);
   const rows = sqlRows
-    .map((r) => toReceivableRow(r, todayDay, intervalDays))
+    .map((r) => toReceivableRow(r, todayDay, intervalDays, cut ? "at" : "today"))
     .filter((r) => r.balance > 0);
   return { rows, summary: summarizeReceivables(rows) };
 }

@@ -1,5 +1,5 @@
 import { BadRequestException, UnprocessableEntityException } from "@nestjs/common";
-import { InvoiceStatus, Prisma } from "@prisma/client";
+import { InvoiceStatus, PaymentStatus, Prisma } from "@prisma/client";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { confirmedBalance } from "./invoice-balance-classify";
 import { OPEN_INVOICE_STATUSES } from "./invoice-status-sets";
@@ -53,6 +53,29 @@ export function confirmedPaidSql(alias: string): Prisma.Sql {
     throw new Error(`confirmedPaidSql: "${alias}" is not a plain SQL alias`);
   const a = Prisma.raw(`"${alias}"`);
   return Prisma.sql`COALESCE((SELECT SUM(p."amount") FROM "InvoicePayment" p WHERE p."invoiceId" = ${a}."id" AND p."status" = ${CONFIRMED_STATUS}::"PaymentStatus"), 0)`;
+}
+
+/**
+ * W-1475 S1 (SA-B B1): the SQL "Σ amounts that counted toward the `"Invoice"` row named `alias` at the instant `at`",
+ * the historical twin of `confirmedPaidSql` (same columns, plus time; `at` is bound, never SQL text, never `NOW()`).
+ * A payment counts when it was collected before `at` (`settledAt ?? paidAt`, the `collectedDateOf` rule) AND either it
+ * is confirmed now, or it is VOID and was reversed at or after `at` (`voidedAt ?? bouncedAt`: it counted until it was
+ * reversed). A VOID payment with neither date never counted (today's behaviour); PENDING and DRAFT never count.
+ *
+ * Every column here is a real instant, so `at` is compared as one (half-open: an event AT `at` is on the next day, so
+ * a reversal at `at` had not happened yet). The invoice's issue day, a calendar-date column, is the caller's filter
+ * (`receivablesAtSql`); B7 (a deposit dates on its invoice's issue day) follows from it, since a row is only read once
+ * its issue day is on or before the statement's day. A per-invoice scalar: no statement sums across invoices.
+ */
+export function confirmedPaidAtSql(alias: string, at: Date): Prisma.Sql {
+  if (!IDENTIFIER.test(alias))
+    throw new Error(`confirmedPaidAtSql: "${alias}" is not a plain SQL alias`);
+  if (!(at instanceof Date) || Number.isNaN(at.getTime()))
+    throw new Error("confirmedPaidAtSql needs a valid `at`");
+  const a = Prisma.raw(`"${alias}"`);
+  const p = Prisma.raw(`"${alias}_p"`);
+  const t = cutoffSql(at);
+  return Prisma.sql`COALESCE((SELECT SUM(${p}."amount") FROM "InvoicePayment" ${p} WHERE ${p}."invoiceId" = ${a}."id" AND COALESCE(${p}."settledAt", ${p}."paidAt") < ${t} AND (${p}."status" = ${CONFIRMED_STATUS}::"PaymentStatus" OR (${p}."status" = ${PaymentStatus.VOID}::"PaymentStatus" AND COALESCE(${p}."voidedAt", ${p}."bouncedAt") >= ${t}))), 0)`;
 }
 
 export interface OverdueScope {
