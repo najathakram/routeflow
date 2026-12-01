@@ -43,6 +43,8 @@ export interface ReceivableRowDto {
   bucket: AgingBucket | null;
   depositAmount: number | null;
   depositDueDate: string | null;
+  /** The deposit is past its due day and not yet covered by confirmed payments (an OWED row only). */
+  depositOverdue: boolean;
   expectedPaymentMethod: string | null;
 }
 

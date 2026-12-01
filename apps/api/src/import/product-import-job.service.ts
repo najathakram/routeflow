@@ -31,6 +31,7 @@ export class ProductImportJobService {
 
   async enqueue(input: {
     userId: string;
+    impersonatedBy?: string | null;
     fileName?: string;
     buffer: Buffer;
   }): Promise<{ jobId: string }> {
@@ -41,6 +42,7 @@ export class ProductImportJobService {
       {
         tenantId,
         userId: input.userId,
+        impersonatedBy: input.impersonatedBy ?? null,
         fileName: input.fileName,
         fileBase64: input.buffer.toString("base64"),
       },
