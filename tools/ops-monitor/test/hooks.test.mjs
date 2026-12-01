@@ -126,6 +126,29 @@ test("detect (bash): then / do / else keywords do not hide a push", () => {
   );
 });
 
+test("detect: a push run through the heavy-slot wrapper or env is still a push", () => {
+  assert.deepEqual(
+    refspecs(
+      detect(
+        "RF_HEAVY_SLOT_PRIORITY=high node scripts/heavy-slot.mjs run --label push --cwd . -- git push -u origin feat/autopay-x 2>&1 | tail -5",
+      ),
+    ),
+    ["feat/autopay-x"],
+  );
+  assert.deepEqual(
+    refspecs(
+      ps(
+        "node C:\\ClaudeCode\\wt\\a\\scripts\\heavy-slot.mjs run --label push -- git push origin feat/p",
+      ),
+    ),
+    ["feat/p"],
+  );
+  assert.deepEqual(refspecs(detect("env SKIP_VERIFY=1 git push origin feat/env")), ["feat/env"]);
+  // the wrapper running something else is not a push
+  assert.deepEqual(detect("node scripts/heavy-slot.mjs run --label verify -- npm run verify"), []);
+  assert.deepEqual(detect("node scripts/heavy-slot.mjs status"), []);
+});
+
 test("detect: interrupted, delete, dry-run and tag pushes are not actions", () => {
   assert.deepEqual(detect("git push origin x", { interrupted: true }), []);
   assert.deepEqual(detect("git push origin --delete x"), []);
@@ -1241,14 +1264,58 @@ test("post-push hook: a PowerShell-tool push is recorded like a Bash one", rfOnl
   assert.equal(acts[0].branch, "feat/hook-test");
 });
 
-test("post-push hook: background calls record nothing", rfOnly, () => {
+test(
+  "post-push hook: a background push is recorded once its tracking ref reaches the pushed sha",
+  rfOnly,
+  async () => {
+    const env = mkEnv();
+    const repo = tempRepo(RF_URL);
+    const input = JSON.stringify({
+      session_id: "sess-bgw",
+      cwd: repo,
+      tool_name: "Bash",
+      tool_input: {
+        command:
+          "node scripts/heavy-slot.mjs run --label push -- git push -u origin feat/hook-test",
+        run_in_background: true,
+      },
+      tool_response: {},
+    });
+    const fast = { RF_AWAIT_PUSH_POLL_MS: "100", RF_AWAIT_PUSH_MAX_MS: "20000" };
+    assert.equal(run(POST, env, input, fast).status, 0);
+    const file = actionsFile(env.home, "sess-bgw");
+    assert.equal(existsSync(file), false, "nothing yet: the push is still waiting for its slot");
+    trackHead(repo); // the wrapper's push lands
+    assert.ok(await waitFor(() => existsSync(file) && readActions(file).length === 1, 15000));
+    const [a] = readActions(file);
+    assert.equal(a.kind, "push");
+    assert.equal(a.branch, "feat/hook-test");
+    assert.equal(a.sha, gitIn(repo, "rev-parse", "HEAD"));
+  },
+);
+
+test("post-push hook: a background push that never lands records nothing", rfOnly, async () => {
+  const env = mkEnv();
+  const repo = tempRepo(RF_URL);
+  const input = JSON.stringify({
+    session_id: "sess-bgn",
+    cwd: repo,
+    tool_input: { command: "git push origin feat/hook-test", run_in_background: true },
+    tool_response: {},
+  });
+  run(POST, env, input, { RF_AWAIT_PUSH_POLL_MS: "50", RF_AWAIT_PUSH_MAX_MS: "400" });
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.equal(existsSync(actionsFile(env.home, "sess-bgn")), false);
+});
+
+test("post-push hook: background calls that are not pushes record nothing", rfOnly, () => {
   const env = mkEnv();
   const repo = tempRepo(RF_URL);
   trackHead(repo);
   const input = JSON.stringify({
     session_id: "sess-bg",
     cwd: repo,
-    tool_input: { command: "git push origin feat/hook-test", run_in_background: true },
+    tool_input: { command: "gh pr merge 3515 --squash", run_in_background: true },
     tool_response: {},
   });
   assert.equal(run(POST, env, input).status, 0);

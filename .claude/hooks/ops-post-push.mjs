@@ -9,7 +9,8 @@
  * Truth, not output text: a push counts only when the local tracking ref
  * (refs/remotes/<remote>/<branch>) equals the commit that was pushed, which git updates only on
  * a successful push. A gh merge/create counts only when its own success line / URL is in the
- * output. Background calls (run_in_background) are ignored: their output says nothing.
+ * output. A background call (run_in_background) has no output yet: only its pushes count, through a
+ * detached waiter that records each once its tracking ref reaches the pushed sha (up to 3 h).
  *
  * Fail-open contract: any exception, missing file, CI environment or RF_OPS_GATE=off -> exit 0
  * and print nothing. This hook runs in every session of the repo, so a false positive costs
@@ -332,7 +333,8 @@ function prAction(tokens, stdout, text) {
 /**
  * A PowerShell command in the form splitCommand reads: `{` and `}` outside quotes become command
  * breaks, a backtick line continuation becomes a space and any other backtick escape yields its
- * character (an escaped `"` stays escaped). Quoted text is otherwise left as it is.
+ * character (an escaped `"` stays escaped), and a backslash (a literal in PowerShell) is doubled
+ * outside single quotes. Quoted text is otherwise left as it is.
  */
 export function fromPowerShell(cmd) {
   const s = String(cmd ?? "");
@@ -346,6 +348,10 @@ export function fromPowerShell(cmd) {
       if (n === "\n" || n === "\r") out += " ";
       else if (n !== undefined) out += n === '"' ? '\\"' : n;
       i++;
+      continue;
+    }
+    if (c === "\\" && q !== "'") {
+      out += "\\\\"; // a literal in PowerShell; doubled so the shell lexer keeps one
       continue;
     }
     if (q) {
@@ -382,6 +388,17 @@ function stripLeadWords(tokens, shell) {
       continue;
     }
     break;
+  }
+  // `env A=1 git push`: the command after env's assignments.
+  if (t[0] === "env") {
+    t = t.slice(1);
+    while (/^[A-Za-z_][A-Za-z0-9_]*=/.test(t[0] ?? "")) t = t.slice(1);
+  }
+  // `node scripts/heavy-slot.mjs run ... -- git push ...`: the wrapped command.
+  if (t[0] === "node" && /(?:^|[\\/])heavy-slot\.mjs$/.test(t[1] ?? "") && t[2] === "run") {
+    const at = t.indexOf("--");
+    if (at < 0) return [];
+    return stripLeadWords(t.slice(at + 1), shell);
   }
   // `& "C:\Program Files\Git\cmd\git.exe" push`: the program by its base name.
   const m = /(?:^|[\\/])(git|gh)(?:\.exe)?$/i.exec(t[0] ?? "");
@@ -500,6 +517,18 @@ function verifiedPush(cwd, remote, refspec) {
   ]).split(/\r?\n/);
   if (!/^[0-9a-f]{40}$/.test(pushed ?? "") || pushed !== tracked) return null;
   return { branch, sha: pushed };
+}
+
+/** { branch, sha } a push of `refspec` sends, read from the checkout now; null when unknown. */
+function pushTarget(cwd, refspec) {
+  let branch = branchFromRefspec(refspec);
+  if (!branch) {
+    const head = git(cwd, ["rev-parse", "--abbrev-ref", "HEAD"]);
+    if (!head || head === "HEAD") return null;
+    branch = head;
+  }
+  const sha = git(cwd, ["rev-parse", sourceFromRefspec(refspec)]);
+  return /^[0-9a-f]{40}$/.test(sha) ? { branch, sha } : null;
 }
 
 /**
@@ -640,6 +669,45 @@ function spawnRecorder(args, env) {
 
 const lib = (name) => pathToFileURL(join(ROOT, "tools", "ops-monitor", "lib", name)).href;
 
+/**
+ * A background push (often a heavy-slot wrapper waiting for its slot) has not run when the hook
+ * fires. This detached waiter records it only once the local tracking ref reaches the pushed sha,
+ * the same proof a foreground push needs; a push that never lands records nothing.
+ */
+async function runAwaitPush(raw) {
+  if (process.env.RF_OPS_GATE === "off" || process.env.CI) return;
+  const job = JSON.parse(raw);
+  const poll = Number(process.env.RF_AWAIT_PUSH_POLL_MS) || 20_000;
+  const end = Date.now() + (Number(process.env.RF_AWAIT_PUSH_MAX_MS) || 3 * 3_600_000);
+  const ref = `refs/remotes/${job.remote}/${job.branch}`;
+  while (Date.now() < end) {
+    if (git(job.cwd, ["rev-parse", "--verify", "-q", ref]) === job.sha) {
+      const { appendAction } = await import(lib("turn-actions.mjs"));
+      appendAction(job.file, { ts: Date.now(), kind: "push", branch: job.branch, sha: job.sha });
+      const args = ["event", "push", "--branch", job.branch, "--sha", job.sha];
+      spawnRecorder([...args, "--repo", "najathakram/routeflow", "--quiet"], {
+        ...process.env,
+        RF_ACTOR: job.actor,
+      });
+      return;
+    }
+    await new Promise((r) => setTimeout(r, poll));
+  }
+}
+
+function spawnAwaitPush(job) {
+  try {
+    const child = spawn(
+      process.execPath,
+      [fileURLToPath(import.meta.url), "--await-push", JSON.stringify(job)],
+      { detached: true, stdio: "ignore", windowsHide: true, env: process.env },
+    );
+    child.unref();
+  } catch {
+    // best effort
+  }
+}
+
 async function runConfirm(raw) {
   if (process.env.RF_OPS_GATE === "off" || process.env.CI) return;
   const job = JSON.parse(raw);
@@ -683,6 +751,7 @@ function spawnConfirm(job) {
 
 async function main() {
   if (process.argv[2] === "--confirm-merge") return runConfirm(process.argv[3] ?? "{}");
+  if (process.argv[2] === "--await-push") return runAwaitPush(process.argv[3] ?? "{}");
   let payload;
   try {
     payload = JSON.parse(readFileSync(0, "utf8") || "{}");
@@ -690,13 +759,18 @@ async function main() {
     return;
   }
   if (process.env.RF_OPS_GATE === "off" || process.env.CI) return;
-  if (payload?.tool_input?.run_in_background === true) return;
+  // A background call has no output yet: only its pushes count, through the detached waiter.
+  const background = payload?.tool_input?.run_in_background === true;
   const command = payload?.tool_input?.command;
   if (typeof command !== "string" || !/\bgit\b|\bgh\b/.test(command)) return;
   if (!existsSync(join(ROOT, "tools", "ops-monitor", "bin", "rf.mjs"))) return;
 
   const shell = payload.tool_name === "PowerShell" ? "powershell" : "bash";
-  const actions = detectOpsActions(command, payload.tool_response ?? {}, shell);
+  const actions = detectOpsActions(
+    command,
+    background ? {} : (payload.tool_response ?? {}),
+    shell,
+  ).filter((a) => !background || a.kind === "push");
   if (actions.length === 0) return;
 
   const { opsHome } = await import(lib("config.mjs"));
@@ -712,7 +786,10 @@ async function main() {
     // Only the product repo; routeflow-specs (or any other remote) never counts.
     if (!REPO_URL_RE.test(git(cwd, ["config", "--get", `remote.${remote}.url`]))) continue;
     const ts = Date.now();
-    if (a.kind === "push") {
+    if (a.kind === "push" && background) {
+      const t = pushTarget(cwd, a.refspec);
+      if (t) spawnAwaitPush({ ...t, cwd, remote, file, actor: env.RF_ACTOR });
+    } else if (a.kind === "push") {
       const v = verifiedPush(cwd, remote, a.refspec);
       if (!v) continue;
       appendAction(file, { ts, kind: "push", branch: v.branch, sha: v.sha });
