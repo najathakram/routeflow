@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Small read-only probes for the job runner. One line out, exit 0 = ok, 1 = red.
 // usage: probe.mjs watchdog --lock <file> [--repo owner/name] | disk --path <p> --min-gb <n>
-//        | queue --dir <d> --max-min <n> | ops --url <u> | canary | refresh [--max-behind <n>]
+//        | queue --dir <d> --max-min <n> | ops --url <u> [--max-age-sec <n>] | canary | refresh [--max-behind <n>]
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -181,13 +181,28 @@ export function queueProbe({
   );
 }
 
-export async function opsProbe({ url, fetchFn = fetch }) {
+/**
+ * ops-health: the monitor answers AND its snapshot is younger than maxAgeSec AND every source is ok.
+ * /api/health always says ok:true while the process lives, so "up" alone cannot see a stale board.
+ */
+export async function opsProbe({ url, fetchFn = fetch, now = Date.now, maxAgeSec = 180 }) {
+  let j;
   try {
-    const j = await (await fetchFn(url, { signal: AbortSignal.timeout(5000) })).json();
-    return res(j.ok === true, `ops monitor ok=${j.ok}`);
+    j = await (await fetchFn(url, { signal: AbortSignal.timeout(5000) })).json();
   } catch (e) {
     return res(false, `ops monitor unreachable: ${e.message}`);
   }
+  if (j?.ok !== true) return res(false, `ops monitor ok=${j?.ok}`);
+  const gen = Date.parse(j.generatedAt ?? "");
+  if (!Number.isFinite(gen)) return res(false, "ops monitor up but has no snapshot yet");
+  const ageSec = (now() - gen) / 1000;
+  if (ageSec > maxAgeSec)
+    return res(false, `ops monitor up but its snapshot ${(ageSec / 60).toFixed(0)} min old`);
+  const down = Object.entries(j.sources ?? {})
+    .filter(([, ok]) => ok !== true)
+    .map(([k]) => k);
+  if (down.length) return res(false, `ops monitor up but source down: ${down.join(", ")}`);
+  return res(true, `ops monitor ok, snapshot ${ageSec.toFixed(0)} s old`);
 }
 
 const flags = (rest) => {
@@ -204,7 +219,8 @@ export async function main(argv, deps = {}) {
   if (kind === "watchdog") r = watchdogProbe({ lock: o.lock, repo: o.repo, ...deps });
   else if (kind === "disk") r = diskProbe({ p: o.path, minGb: Number(o["min-gb"]), ...deps });
   else if (kind === "queue") r = queueProbe({ dir: o.dir, maxMin: Number(o["max-min"]), ...deps });
-  else if (kind === "ops") r = await opsProbe({ url: o.url, ...deps });
+  else if (kind === "ops")
+    r = await opsProbe({ url: o.url, maxAgeSec: Number(o["max-age-sec"] ?? 180), ...deps });
   else if (kind === "refresh")
     r = refreshProbe({ maxBehind: Number(o["max-behind"] ?? 20), ...deps });
   else if (kind === "canary") r = res(true, `canary alive ${new Date().toISOString()}`);

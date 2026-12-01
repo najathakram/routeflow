@@ -1,0 +1,209 @@
+#!/usr/bin/env node
+// Supervisor for the single `--views` writer (auto-status, register sync, intake pull, views).
+// The fleet scheduler runs it every 5 minutes from the ops tree (the scheduler checkout, which
+// runner-refresh fast-forwards to origin/master), so the writer always runs current code:
+//
+//   down (health unreachable)              start it (RED for this run, so a crash loop shows)
+//   ours and no longer answering           restart it
+//   up, ours, tools/ops-monitor changed    restart it on the new code
+//   up but the snapshot is old or a source is down   RED; ours past 4x the limit is restarted
+//   up and started by hand                 leave it alone (never kill what we did not start)
+//
+// "Ours" = the pid recorded in <opsHome>/writer-pid.json whose command line is still our
+// server.mjs --views (pid reuse is never killed). One line out; exit 0 = ok, 1 = red.
+// usage: ops-writer.mjs --machine <ops machine id> [--url http://127.0.0.1:4317] [--max-age-sec 180]
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync } from "node:fs";
+import { writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { REPO_ROOT, loadConfig, machineId, opsHome } from "../lib/config.mjs";
+
+const LOG_MAX_BYTES = 5 * 1024 * 1024;
+
+/** Why the health answer is not good (null when it is). */
+export function healthProblem(health, now, maxAgeMs) {
+  if (!health) return "unreachable";
+  const gen = Date.parse(health.generatedAt ?? "");
+  if (!Number.isFinite(gen)) return "no snapshot yet";
+  if (now - gen > maxAgeMs) return `snapshot ${Math.round((now - gen) / 60_000)} min old`;
+  const down = Object.entries(health.sources ?? {})
+    .filter(([, ok]) => ok !== true)
+    .map(([k]) => k);
+  return down.length ? `source down: ${down.join(", ")}` : null;
+}
+
+/** Pure: { action: "none" | "start" | "restart", ok, line }. */
+export function decide({ health, now, maxAgeMs, ours, changed }) {
+  const problem = healthProblem(health, now, maxAgeMs);
+  if (problem === "unreachable")
+    return ours
+      ? { action: "restart", ok: false, line: "writer stopped answering; restarting it" }
+      : { action: "start", ok: false, line: "writer was down; starting it" };
+  if (problem) {
+    const gen = Date.parse(health.generatedAt ?? "");
+    const wedged = ours && (!Number.isFinite(gen) || now - gen > 4 * maxAgeMs);
+    return wedged
+      ? { action: "restart", ok: false, line: `writer up but ${problem}; restarting it` }
+      : { action: "none", ok: false, line: `writer up but ${problem}` };
+  }
+  if (!ours) return { action: "none", ok: true, line: "writer up (not started by the scheduler)" };
+  return changed === true
+    ? { action: "restart", ok: true, line: "writer up; ops code changed, restarting on it" }
+    : { action: "none", ok: true, line: "writer up on current code" };
+}
+
+/** One pass. Every effect goes through `deps` (tests pass fakes). */
+export async function superviseOnce({ writerMachine, maxAgeMs }, deps) {
+  if (deps.machine !== writerMachine)
+    return {
+      ok: true,
+      line: `not the writer machine (${deps.machine}; writer is ${writerMachine})`,
+    };
+  const now = deps.now();
+  const record = deps.readRecord();
+  const cmd = record?.pid ? deps.commandLine(record.pid) : null;
+  const ours = Boolean(cmd && /ops-monitor[\\/]server\.mjs/.test(cmd) && /--views/.test(cmd));
+  const changed = ours && record.sha ? deps.codeChanged(record.sha, deps.head) : null;
+  const d = decide({ health: await deps.health(), now, maxAgeMs, ours, changed });
+  if (d.action === "none") return d;
+  if (d.action === "restart") {
+    deps.kill(record.pid);
+    if (!(await deps.waitDown()))
+      return { ok: false, line: `${d.line}; old pid ${record.pid} did not stop` };
+  }
+  const pid = deps.start();
+  if (!pid) return { ok: false, line: `${d.line}; start failed` };
+  deps.writeRecord({ pid, sha: deps.head, startedAt: new Date(now).toISOString() });
+  return { ok: d.ok, line: `${d.line}; started pid ${pid} at ${String(deps.head).slice(0, 10)}` };
+}
+
+/** Starts `node <server> --views` detached, output to `log`; returns the pid (0 on failure). */
+export function startServer({ server, cwd, log }) {
+  mkdirSync(dirname(log), { recursive: true });
+  try {
+    if (statSync(log).size > LOG_MAX_BYTES) renameSync(log, `${log}.1`);
+  } catch {
+    // no log yet
+  }
+  const fd = openSync(log, "a");
+  try {
+    const child = spawn(process.execPath, [server, "--views"], {
+      cwd,
+      detached: true,
+      windowsHide: true,
+      stdio: ["ignore", fd, fd],
+    });
+    child.on("error", () => {});
+    child.unref();
+    return child.pid ?? 0;
+  } catch {
+    return 0;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function commandLine(pid) {
+  const opts = { encoding: "utf8", timeout: 20_000, windowsHide: true };
+  const r =
+    process.platform === "win32"
+      ? spawnSync(
+          "powershell",
+          [
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            `(Get-CimInstance Win32_Process -Filter "ProcessId=${Number(pid)}").CommandLine`,
+          ],
+          opts,
+        )
+      : spawnSync("ps", ["-o", "command=", "-p", String(pid)], opts);
+  return r.status === 0 ? (r.stdout || "").trim() || null : null;
+}
+
+const gitOut = (args) =>
+  execFileSync("git", args, { cwd: REPO_ROOT, encoding: "utf8", timeout: 30_000 }).trim();
+
+async function fetchHealth(url) {
+  try {
+    const r = await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(5000) });
+    return r.ok ? await r.json() : null;
+  } catch {
+    return null;
+  }
+}
+
+function flags(argv) {
+  const o = {};
+  for (let i = 0; i < argv.length; i++)
+    if (argv[i].startsWith("--")) o[argv[i].slice(2)] = argv[i + 1];
+  return o;
+}
+
+export async function main(argv = process.argv.slice(2)) {
+  const o = flags(argv);
+  const url = o.url ?? "http://127.0.0.1:4317";
+  const home = opsHome();
+  const recordFile = join(home, "writer-pid.json");
+  const deps = {
+    now: () => Date.now(),
+    machine: machineId(loadConfig()),
+    head: gitOut(["rev-parse", "HEAD"]),
+    health: () => fetchHealth(url),
+    readRecord: () => {
+      try {
+        return JSON.parse(readFileSync(recordFile, "utf8"));
+      } catch {
+        return null;
+      }
+    },
+    writeRecord: (r) => {
+      mkdirSync(home, { recursive: true });
+      writeFileSync(`${recordFile}.tmp`, `${JSON.stringify({ ...r, tree: REPO_ROOT }, null, 2)}\n`);
+      renameSync(`${recordFile}.tmp`, recordFile);
+    },
+    commandLine,
+    codeChanged: (from, to) => {
+      try {
+        execFileSync("git", ["diff", "--quiet", from, to, "--", "tools/ops-monitor"], {
+          cwd: REPO_ROOT,
+          timeout: 30_000,
+        });
+        return false;
+      } catch (e) {
+        return e.status === 1 ? true : null; // 1 = differs; anything else = unknown, no restart
+      }
+    },
+    kill: (pid) => {
+      try {
+        process.kill(pid);
+      } catch {
+        // already gone
+      }
+    },
+    waitDown: async () => {
+      for (let i = 0; i < 20; i++) {
+        if (!(await fetchHealth(url))) return true;
+        await new Promise((r) => setTimeout(r, 500));
+      }
+      return false;
+    },
+    start: () =>
+      startServer({
+        server: join(REPO_ROOT, "tools", "ops-monitor", "server.mjs"),
+        cwd: REPO_ROOT,
+        log: join(home, "writer.log"),
+      }),
+  };
+  const r = await superviseOnce(
+    { writerMachine: o.machine, maxAgeMs: Number(o["max-age-sec"] ?? 180) * 1000 },
+    deps,
+  );
+  console.log(`${r.ok ? "OK" : "RED"} ops-writer: ${r.line}`);
+  return r.ok ? 0 : 1;
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  process.exitCode = await main();
+}

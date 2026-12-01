@@ -382,14 +382,43 @@ test("queue probe: age from the zero-padded ms ticket NAME, not the file mtime",
   assert.equal(queueProbe({ dir: "q", maxMin: 30, now: () => T0, list: none }).ok, true);
 });
 test("ops probe", async () => {
-  assert.equal(
-    (await opsProbe({ url: "u", fetchFn: async () => ({ json: async () => ({ ok: true }) }) })).ok,
-    true,
-  );
+  const answer = (j) => async () => ({ json: async () => j });
+  const at = (ms) => new Date(T0 - ms).toISOString();
+  const now = () => T0;
+  const fresh = { ok: true, generatedAt: at(30_000), sources: { github: true, specs: true } };
+  assert.equal((await opsProbe({ url: "u", now, fetchFn: answer(fresh) })).ok, true);
   const down = async () => {
     throw new Error("refused");
   };
-  assert.equal((await opsProbe({ url: "u", fetchFn: down })).ok, false);
+  assert.equal((await opsProbe({ url: "u", now, fetchFn: down })).ok, false);
+  // up is not enough: /api/health always says ok:true, so age and sources decide
+  const old = await opsProbe({
+    url: "u",
+    now,
+    fetchFn: answer({ ...fresh, generatedAt: at(600_000) }),
+  });
+  assert.equal(old.ok, false);
+  assert.match(old.line, /snapshot 10 min old/);
+  const none = await opsProbe({ url: "u", now, fetchFn: answer({ ok: true }) });
+  assert.equal(none.ok, false);
+  const src = await opsProbe({
+    url: "u",
+    now,
+    fetchFn: answer({ ...fresh, sources: { github: true, specs: false } }),
+  });
+  assert.equal(src.ok, false);
+  assert.match(src.line, /specs/);
+  assert.equal(
+    (
+      await opsProbe({
+        url: "u",
+        now,
+        maxAgeSec: 900,
+        fetchFn: answer({ ...fresh, generatedAt: at(600_000) }),
+      })
+    ).ok,
+    true,
+  );
 });
 test("execJob runs a real command with the scheduler's own node and kills one past its timeout", async () => {
   const ok = await execJob({ command: ["node", "-e", "console.log('hi')"], timeoutSec: 20 });

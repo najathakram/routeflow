@@ -54,6 +54,13 @@
       "machine": "win32"
     },
     {
+      "id": "ops-writer",
+      "command": ["node", "tools/ops-monitor/bin/ops-writer.mjs", "--machine", "windows"],
+      "everyMinutes": 5,
+      "timeoutSec": 90,
+      "machine": "win32"
+    },
+    {
       "id": "ops-health",
       "command": [
         "node",
