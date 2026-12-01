@@ -192,10 +192,18 @@ describe("SA-1551 R2: bookkeeping reads receivables through readReceivables", ()
       sent("z", 40, "2026-11-01", { issueDate: day("2026-09-30") }), // R-609: the day before `from`
     ]);
     const { data } = await service.getArAgingDetails("2026-10-01", "2026-10-31");
-    expect(data.map((r: any) => r.id)).toEqual(["b", "a"]); // both bounds: z (before) and c (after) stay out
+    // both bounds: z (before) and c (after) stay out; the rows keep the statement's order (no sort in memory)
+    expect(data.map((r: any) => r.id)).toEqual(["a", "b"]);
     await service.getArAgingDetails(undefined, undefined, "c1");
-    const statement = prisma.$queryRaw.mock.calls.at(-1)?.[0] as { values?: unknown[] };
+    const statement = prisma.$queryRaw.mock.calls.at(-1)?.[0] as {
+      sql: string;
+      values?: unknown[];
+    };
     expect(statement.values).toEqual(expect.arrayContaining([["c1"]])); // one bound customer array
+    // newest issue first, the invoice number as tiebreak, in SQL (the db spec reads the real order)
+    expect(statement.sql.replace(/\s+/g, " ")).toContain(
+      'ORDER BY "i"."issueDate" DESC, "i"."invoiceNumber" ASC',
+    );
   });
 
   describe("wire contract (keys as shipped; new keys are additive)", () => {

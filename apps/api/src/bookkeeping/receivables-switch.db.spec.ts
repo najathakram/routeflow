@@ -100,6 +100,7 @@ describeDb("SA-1551 R2: bookkeeping readers on the one receivables reader (real 
       dueDate?: Date | null;
       sentAt?: Date;
       paid?: number;
+      issueDate?: Date;
     } = {},
   ) {
     seq += 1;
@@ -113,7 +114,7 @@ describeDb("SA-1551 R2: bookkeeping readers on the one receivables reader (real 
         subtotal: total,
         total,
         dueDate: opts.dueDate === undefined ? dayStamp(10) : opts.dueDate,
-        issueDate: dayStamp(-60),
+        issueDate: opts.issueDate ?? dayStamp(-60),
         sentAt: opts.sentAt,
       },
     });
@@ -155,6 +156,21 @@ describeDb("SA-1551 R2: bookkeeping readers on the one receivables reader (real 
     ]);
     const report: any = await as(() => service.getArAgingInvoices());
     expect(report.buckets.days1_30.map((e: any) => e.id)).toEqual([id]);
+  });
+
+  it("aging details are ordered by Postgres: newest issue date first, then invoice number (no in-memory sort)", async () => {
+    // due-date order (the reader's default) would read old, tieB, tieA: the details order must not
+    const old = await invoice(10, { issueDate: dayStamp(-30), dueDate: dayStamp(-5) });
+    const tieA = await invoice(20, { issueDate: dayStamp(-10), dueDate: dayStamp(20) });
+    const tieB = await invoice(30, { issueDate: dayStamp(-10), dueDate: dayStamp(-1) });
+    const numberOf = async (id: string) =>
+      (await prisma.invoice.findUniqueOrThrow({ where: { id } })).invoiceNumber;
+    const tie = [
+      [await numberOf(tieA), tieA],
+      [await numberOf(tieB), tieB],
+    ].sort(([x], [y]) => (x < y ? -1 : 1));
+    const { data } = await as(() => service.getArAgingDetails());
+    expect(data.map((r: any) => r.id)).toEqual([tie[0][1], tie[1][1], old]);
   });
 
   it("T4: the dashboard aging total equals the report total and the summary tiles, with a delivered draft present", async () => {

@@ -49,6 +49,8 @@ export interface ReceivablesScope {
   zone: string | null;
   /** Narrow to these customers (one bound array, however many). An empty list reads nothing. */
   customerIds?: readonly string[];
+  /** Row order, in SQL (never sorted in memory): by customer and due date (default), or newest issue date first. */
+  order?: "due" | "issuedNewestFirst";
   /** The aging interval in days (30 by default). It moves bucket edges only, never a total. */
   intervalDays?: number;
   /**
@@ -104,7 +106,11 @@ function statusIn(statuses: readonly string[]): Prisma.Sql {
 }
 
 /** The one statement. Exported for the statement-count spec and the SQL review; callers use `readReceivables`. */
-export function receivablesSql(tenantId: string, customerIds?: readonly string[]): Prisma.Sql {
+export function receivablesSql(
+  tenantId: string,
+  customerIds?: readonly string[],
+  order: ReceivablesScope["order"] = "due",
+): Prisma.Sql {
   return Prisma.sql`SELECT "i"."id" AS "id", "i"."invoiceNumber" AS "invoiceNumber", "i"."customerId" AS "customerId",
       "i"."status"::text AS "status", "o"."status"::text AS "orderStatus",
       "i"."total"::text AS "total", (${confirmedPaidSql("i")})::text AS "confirmedPaid",
@@ -118,7 +124,11 @@ export function receivablesSql(tenantId: string, customerIds?: readonly string[]
       AND "i"."status" IN (${statusIn(READ_STATUSES)})
       ${customerIds ? Prisma.sql`AND "i"."customerId" = ANY(${[...customerIds]}::text[])` : Prisma.empty}
       AND ${balanceDueSql("i")}
-    ORDER BY "i"."customerId", "i"."dueDate" ASC NULLS FIRST, "i"."id"`;
+    ORDER BY ${
+      order === "issuedNewestFirst"
+        ? Prisma.sql`"i"."issueDate" DESC, "i"."invoiceNumber" ASC, "i"."id"`
+        : Prisma.sql`"i"."customerId", "i"."dueDate" ASC NULLS FIRST, "i"."id"`
+    }`;
 }
 
 const money = (v: string | null, field: string, id: string): number => {
@@ -192,7 +202,9 @@ export async function readReceivables(
   if (scope.customerIds && scope.customerIds.length === 0)
     return { rows: [], summary: summarizeReceivables([]) };
 
-  const sqlRows = (await db.$queryRaw(receivablesSql(tenantId, scope.customerIds))) as SqlRow[];
+  const sqlRows = (await db.$queryRaw(
+    receivablesSql(tenantId, scope.customerIds, scope.order),
+  )) as SqlRow[];
   if (sqlRows.length >= RECEIVABLES_ROWS_WARN)
     logger.warn(
       `receivables: ${sqlRows.length} owing rows for one tenant read (warn at ${RECEIVABLES_ROWS_WARN}); time for the SQL-aggregate body`,

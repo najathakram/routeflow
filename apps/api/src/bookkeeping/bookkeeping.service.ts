@@ -118,13 +118,14 @@ export class BookkeepingService implements OnModuleInit {
   private receivablesScope(
     zone: string | null,
     now: Date,
-    opts: { customerIds?: readonly string[]; intervalDays?: number } = {},
+    opts: Pick<ReceivablesScope, "customerIds" | "intervalDays" | "order"> = {},
   ): ReceivablesScope {
     return {
       tenantId: this.requireTenantId(),
       now,
       zone,
       customerIds: opts.customerIds,
+      order: opts.order,
       intervalDays: opts.intervalDays,
       tenantContext: { getOrNull: () => this.prisma.getTenantId() ?? null },
     };
@@ -2174,7 +2175,11 @@ export class BookkeepingService implements OnModuleInit {
     // is 0 days late (it ages from its due date, never from its issue date).
     const { rows } = await readReceivables(
       this.prisma,
-      this.receivablesScope(tz, now, { customerIds: customerId ? [customerId] : undefined }),
+      // newest issue date first, invoice number as the tiebreak: in SQL, the order master had with its Prisma orderBy
+      this.receivablesScope(tz, now, {
+        customerIds: customerId ? [customerId] : undefined,
+        order: "issuedNewestFirst",
+      }),
     );
     const window = from || to ? calendarDayRange(from, to) : null; // issue-date window, calendar days
     const owed = rows
@@ -2183,11 +2188,6 @@ export class BookkeepingService implements OnModuleInit {
         (r) =>
           !window ||
           ((!window.gte || r.issueDate >= window.gte) && (!window.lt || r.issueDate < window.lt)),
-      )
-      .sort(
-        (x, y) =>
-          y.issueDate.getTime() - x.issueDate.getTime() ||
-          x.invoiceNumber.localeCompare(y.invoiceNumber),
       );
     const names = await this.customerNames(owed.map((r) => r.customerId));
 
