@@ -452,10 +452,8 @@ describeDb(
         const item: any = await prisma.returnItem.findFirstOrThrow({
           where: { returnId: created.id },
         });
-        if (role === "DRIVER") {
-          // never billed, all of it: nothing to credit
-          expect(Number(item.neverBilledQty)).toBe(10);
-          await inTenant(s, () =>
+        const refund = () =>
+          inTenant(s, () =>
             returns.processRefund(
               created.id,
               { method: "CREDIT_NOTE" } as any,
@@ -465,9 +463,18 @@ describeDb(
               } as any,
             ),
           );
-          const row = await prisma.return.findUniqueOrThrow({ where: { id: created.id } });
-          expect(Number(row.refundAmount ?? 0)).toBe(0);
-        } else expect(item.neverBilledQty).toBeNull(); // an office return is billed first (SA-1328)
+        if (role === "DRIVER") {
+          expect(Number(item.neverBilledQty)).toBe(10); // never billed, all of it
+          await refund(); // credits 0.00
+        } else {
+          expect(item.neverBilledQty).toBeNull(); // an office return is billed first (SA-1328)
+          // R-690d LOW: nothing of the product is on the bill, so the office refund is refused, never paid
+          await expect(refund()).rejects.toMatchObject({
+            response: { code: "RETURN_NOTHING_BILLED" },
+          });
+        }
+        const row = await prisma.return.findUniqueOrThrow({ where: { id: created.id } });
+        expect(Number(row.refundAmount ?? 0)).toBe(0);
       },
       60_000,
     );
