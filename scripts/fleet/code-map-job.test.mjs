@@ -14,6 +14,7 @@ import {
   slugOf,
   stampMeta,
 } from "../code-map-gen.mjs";
+import { scrubbedGitEnv } from "../lib/check-git-hooks.mjs";
 import { decide, prTitle, realDeps, runJob, stateFile } from "./code-map-job.mjs";
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "code-map-"));
@@ -208,7 +209,12 @@ test("decide: the live copy follows every master move; the PR push waits for the
 });
 
 const sh = (cwd, ...args) =>
-  execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  execFileSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    env: scrubbedGitEnv(),
+  }).trim();
 
 function fixtureRepo() {
   const root = tmp();
