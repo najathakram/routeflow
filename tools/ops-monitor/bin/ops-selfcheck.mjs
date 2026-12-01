@@ -114,7 +114,8 @@ export async function runSelfcheck(deps) {
   const second = await pass();
   if (!second) return finish(deps, false, "monitor unreachable", []);
   const drift = confirmed(first, second);
-  if (!drift.length) return finish(deps, true, "no drift (a passing difference cleared)", [], first);
+  if (!drift.length)
+    return finish(deps, true, "no drift (a passing difference cleared)", [], first);
   const head = drift.slice(0, 3).map(describe).join("; ");
   const more = drift.length > 3 ? ` (+${drift.length - 3} more)` : "";
   return finish(deps, false, `${drift.length} drift: ${head}${more}`, drift);
