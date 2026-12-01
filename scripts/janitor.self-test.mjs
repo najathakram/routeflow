@@ -4,7 +4,7 @@
 // RouteFlow repo, a real worktree, Docker, or the npm cache; nothing here
 // deletes anything real.
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   existsSync,
   renameSync,
@@ -4241,6 +4241,100 @@ t("paths: a listed orphan dir or stray file is reported, never removed", () => {
         else unlinkSync(link);
       }
     });
+
+    // --only <steps>: clear one kind of junk without a non-scoped run applying every other step.
+    t(
+      "only: the step list is read strictly; anything unsure is an error, never 'all steps'",
+      () => {
+        assert.equal(J.parseOnlySteps(["--apply"]), null);
+        assert.deepEqual([...J.parseOnlySteps(["--only", "7", "--apply"])], [7]);
+        assert.deepEqual([...J.parseOnlySteps(["--only", "1,7"])], [1, 7]);
+        for (const bad of [
+          ["--only"],
+          ["--only", "--apply"],
+          ["--only", ""],
+          ["--only", "0"],
+          ["--only", "8"],
+          ["--only", "7,"],
+          ["--only", "x"],
+          ["--only", "1.5"],
+          ["--only", "07"],
+          ["--only", "7 2"],
+          ["--only=7", "--apply"],
+          ["--only-7"],
+          ["--only", "7", "--only", "2"],
+        ]) {
+          assert.throws(() => J.parseOnlySteps(bad), /--only/, JSON.stringify(bad));
+        }
+      },
+    );
+    t("only: every other step is report-only, and a kept tree removal is plain", () => {
+      const seven = scopePlan(fullPlan(), { only: new Set([7]) });
+      assert.deepEqual(
+        seven.actions.map((a) => a.step),
+        [7],
+      );
+      assert.equal(seven.reported.length, fullPlan().length - 1);
+      assert.ok(seven.reported.every((r) => /^--only, report-only/.test(r.reason)));
+      const two = scopePlan(fullPlan(), { only: new Set([2]) }).actions;
+      assert.deepEqual(
+        two.map((a) => a.step),
+        [2, 2],
+      );
+      assert.ok(two.every((a) => a.plain === true));
+      const both = scopePlan(fullPlan(), { paths: ["/w/a"], only: new Set([7]) });
+      assert.deepEqual(both.actions, [], "--paths keeps steps 1-3, so --only 7 leaves nothing");
+    });
+    const cache = join(bystander, "apps", "api", ".jest-cache");
+    mkdirSync(cache, { recursive: true });
+    const stale = join(cache, "stale-entry");
+    writeFileSync(stale, "x");
+    const tenDays = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000);
+    utimesSync(stale, tenDays, tenDays);
+    t("only: --only 7 plans the stale Jest entries and reads no tree with git", () => {
+      const { result, argvs } = traced(() =>
+        buildPlan(main, main, wtRoot, { prs: [], only: new Set([7]) }),
+      );
+      assert.ok(result.actions.some((a) => a.step === 7 && samePath(a.target, stale, true)));
+      assert.ok(!result.actions.some((a) => a.step <= 3));
+      assert.equal(touches(argvs, bystander) + touches(argvs, listed), 0);
+      assert.ok(result.skipped.some((s) => /trees: not evaluated/.test(s.reason)));
+    });
+    t("only: a run without step 7 plans no Jest entry", () => {
+      const r = buildPlan(main, main, wtRoot, { prs: [], only: new Set([2]) });
+      assert.ok(!r.actions.some((a) => a.step === 7));
+    });
+    // Report-only on purpose: a CLI case must never pass --apply (it would reach this machine).
+    const cli = (...args) =>
+      spawnSync(process.execPath, [join(import.meta.dirname, "janitor.mjs"), ...args], {
+        cwd: main,
+        env: fixtureGitEnv(),
+        encoding: "utf8",
+        timeout: 240_000,
+      });
+    t("only: the CLI refuses a malformed step list before planning anything", () => {
+      for (const args of [["--only=7"], ["--only", "9"], ["--only", "7", "--modules-only"]]) {
+        const r = cli(...args);
+        assert.equal(r.status, 2, `${args.join(" ")} exited ${r.status}`);
+        assert.match(r.stderr, /--only/);
+        assert.ok(!/Plan \(/.test(r.stdout));
+      }
+    });
+    t(
+      "only: the CLI plan under --only 7 holds Jest entries only, with no free-space target",
+      () => {
+        const r = cli("--only", "7");
+        assert.equal(r.status, 0, r.stderr);
+        assert.match(r.stdout, /target Infinity GB/);
+        const plan = r.stdout.split(/\nProtected \//)[0].split(/\nPlan \(\d+ action\(s\)\):\n/)[1];
+        const lines = plan.split("\n").filter((l) => l.startsWith("  "));
+        assert.ok(lines.length >= 1);
+        assert.ok(
+          lines.every((l) => l.startsWith("  [7]")),
+          lines.find((l) => !l.startsWith("  [7]")),
+        );
+      },
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

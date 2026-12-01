@@ -57,6 +57,10 @@
 //                                               worktrees that are clean, on origin/*, idle 24h+
 //   node scripts/janitor.mjs --worktrees-only [--apply]   steps 1-3 only: never docker, npm cache,
 //                                               proofs or Jest; no free-space target unless given
+//   node scripts/janitor.mjs --only <steps> [--apply]     the listed steps only, e.g. `--only 7` for
+//                                               stale Jest entries (no tree is evaluated without a
+//                                               step 1-3). No free-space target unless given. A
+//                                               malformed list stops the run (never "every step").
 //   node scripts/janitor.mjs --paths <file> [--apply]     act ONLY on the listed trees (implies
 //                                               --worktrees-only). Only they are evaluated; other
 //                                               trees are just counted (--report-unlisted reports
@@ -1485,8 +1489,11 @@ export function buildPlan(repoRoot, mainCheckoutPath, worktreesRoot, opts = {}) 
   const actions = [];
   const skipped = [];
   const nowMs = Date.now();
+  // --only without a step 1-3 asks nothing about any tree.
+  const only = opts.only ?? null;
+  const wantTrees = !only || [...WORKTREE_STEPS].some((s) => only.has(s));
   // Row 719: ONE scan of every tree's node_modules links, reused for each candidate below.
-  const linkScan = scanLinkTargets(worktrees.map((w) => w.path));
+  const linkScan = wantTrees ? scanLinkTargets(worktrees.map((w) => w.path)) : null;
   // --paths: only a LISTED tree may use the detached-HEAD proof or the broken-index rule.
   const paths = opts.paths ?? null;
   const isListed = (p) => !!paths && paths.some((x) => samePath(p, x, isWindows()));
@@ -1508,8 +1515,15 @@ export function buildPlan(repoRoot, mainCheckoutPath, worktreesRoot, opts = {}) 
   // --paths acts only on listed trees, so only they are evaluated (each one costs git calls). The
   // link scan above still covers EVERY tree: a link from an unlisted one must protect a listed one.
   const listedOnly = !!paths && !opts.reportUnlisted;
-  const candidates = listedOnly ? worktrees.filter((w) => isListed(w.path)) : worktrees;
-  if (listedOnly) {
+  let candidates = listedOnly ? worktrees.filter((w) => isListed(w.path)) : worktrees;
+  if (!wantTrees) {
+    candidates = [];
+    skipped.push({
+      worktree: "(all)",
+      branch: "-",
+      reason: `${worktrees.length} trees: not evaluated, nor orphan dirs (--only has no step 1-3)`,
+    });
+  } else if (listedOnly) {
     skipped.push({
       worktree: "(unlisted)",
       branch: "-",
@@ -1618,7 +1632,7 @@ export function buildPlan(repoRoot, mainCheckoutPath, worktreesRoot, opts = {}) 
   }
   if (listedOnly) return { actions, skipped };
 
-  if (existsSync(worktreesRoot)) {
+  if (wantTrees && existsSync(worktreesRoot)) {
     const listedPaths = worktrees.map((w) => w.path);
     const dirNames = readdirSync(worktreesRoot);
     for (const orphan of findOrphanWorktreeDirs(listedPaths, dirNames, worktreesRoot)) {
@@ -1701,12 +1715,14 @@ export function buildPlan(repoRoot, mainCheckoutPath, worktreesRoot, opts = {}) 
   // #2671: Jest caches. The legacy SHARED default cache in the OS temp dir (every verify from a new
   // worktree path re-keyed it; it reached 8 GB) and each worktree's per-workspace `.jest-cache`.
   // Only entries untouched for JEST_CACHE_AGE_DAYS go; a live run's recent entries stay.
-  actions.push(
-    ...planJestCacheActions(
-      jestCacheRoots(worktrees.map((w) => w.path).concat(mainCheckoutPath)),
-      now,
-    ),
-  );
+  if (!only || only.has(7)) {
+    actions.push(
+      ...planJestCacheActions(
+        jestCacheRoots(worktrees.map((w) => w.path).concat(mainCheckoutPath)),
+        now,
+      ),
+    );
+  }
 
   return { actions, skipped };
 }
@@ -2330,20 +2346,38 @@ function gitReport(repoRoot, args) {
 
 export const WORKTREE_STEPS = new Set([1, 2, 3]);
 
+/**
+ * `--only <steps>` ("7" or "1,7"): the set of steps, or null when the flag is absent. Anything unsure
+ * throws, because a misread step list must never turn into "every step".
+ */
+export function parseOnlySteps(argv) {
+  const flags = argv.filter((a) => a.startsWith("--only"));
+  if (flags.length === 0) return null;
+  const value =
+    flags.length === 1 && flags[0] === "--only" ? argv[argv.indexOf("--only") + 1] : null;
+  if (!/^[1-7](,[1-7])*$/.test(value ?? "")) {
+    throw new Error(
+      "--only needs one list of steps 1-7, written once, after a space: --only 7 or --only 1,7",
+    );
+  }
+  return new Set(value.split(",").map(Number));
+}
+
 /** --paths entries: an absolute path stands; a relative one is the repo root's, never the cwd's. */
 export function resolveListedPaths(list, root) {
   return list.map((p) => (isAbsolute(p) ? p : resolve(root, p)));
 }
 
 /**
- * Narrow a plan for --worktrees-only / --paths. Both keep steps 1-3 only. --paths also keeps ONLY
- * actions on listed trees, makes each whole-tree removal plain (never --force), and drops a listed
- * tree's node_modules clear when the tree itself is being removed (git takes it, after the junction
- * unlink). Everything dropped comes back in `reported`, so the report still shows it.
+ * Narrow a plan for --only / --worktrees-only / --paths. --only keeps the named steps; the other two
+ * keep steps 1-3. Every narrowed whole-tree removal is plain (never --force). --paths also keeps ONLY
+ * actions on listed trees, and drops a listed tree's node_modules clear when the tree itself is being
+ * removed (git takes it, after the junction unlink). Everything dropped comes back in `reported`, so
+ * the report still shows it.
  */
 export function scopePlan(
   actions,
-  { worktreesOnly = false, paths = null, caseInsensitive = false } = {},
+  { worktreesOnly = false, paths = null, only = null, caseInsensitive = false } = {},
 ) {
   const reported = [];
   const report = (a, why) =>
@@ -2353,11 +2387,13 @@ export function scopePlan(
       reason: `${why}, report-only: would ${describeAction(a)}`,
     });
   const kept = [];
+  const stepsLimited = worktreesOnly || !!paths;
   for (const a of actions) {
-    if (!worktreesOnly && !paths) kept.push(a);
-    else if (!WORKTREE_STEPS.has(a.step)) report(a, paths ? "--paths" : "--worktrees-only");
+    if (only && !only.has(a.step)) report(a, "--only");
+    else if (stepsLimited && !WORKTREE_STEPS.has(a.step))
+      report(a, paths ? "--paths" : "--worktrees-only");
     // Every scoped whole-tree removal is plain: never --force, never a recursive fallback.
-    else kept.push(a.kind === "worktree" ? { ...a, plain: true } : a);
+    else kept.push((stepsLimited || only) && a.kind === "worktree" ? { ...a, plain: true } : a);
   }
   if (!paths) return { actions: kept, reported };
   const isListed = (p) => !!p && paths.some((x) => samePath(p, x, caseInsensitive));
@@ -2823,6 +2859,16 @@ function main() {
     return;
   }
 
+  let only;
+  try {
+    only = parseOnlySteps(argv);
+    if (only && argv.includes("--modules-only"))
+      throw new Error("--only cannot narrow a --modules-only run");
+  } catch (e) {
+    console.error(`janitor: ${e.message}`);
+    process.exit(2);
+  }
+
   const apply = argv.includes("--apply");
   const worktreesOnly = argv.includes("--worktrees-only");
   const pathsFile = flagValue(argv, "--paths", null);
@@ -2849,7 +2895,7 @@ function main() {
     if (failed.length || stopped) process.exit(1);
     return;
   }
-  const scoped = worktreesOnly || !!paths;
+  const scoped = worktreesOnly || !!paths || !!only;
   // A scoped run is not a free-space run: no target unless one is given, so every eligible tree
   // is acted on (a 10 GB default would stop it before the first tree on a roomy disk).
   const target = Number(
@@ -2873,6 +2919,7 @@ function main() {
   let { actions, skipped } = buildPlan(repoRoot, mainCheckoutPath, worktreesRoot, {
     paths,
     reportUnlisted,
+    only,
   });
   const allowFile = flagValue(argv, "--allow-list", null);
   if (allowFile) {
@@ -2886,7 +2933,7 @@ function main() {
     skipped.push(...al.skipped);
   }
   if (scoped) {
-    const sp = scopePlan(actions, { worktreesOnly, paths, caseInsensitive: isWindows() });
+    const sp = scopePlan(actions, { worktreesOnly, paths, only, caseInsensitive: isWindows() });
     actions = sp.actions;
     skipped.push(...sp.reported);
   }
