@@ -115,6 +115,16 @@ export function isInvoiceReplayTargetRemoved(err: unknown): boolean {
 }
 
 /**
+ * IF-1a R-633d2: the ONE fixed copy for POST /invoices' key outcomes, else null. The 409 reused key means the key's first
+ * invoice WAS saved (never "try again": that creates a second one); the 410 means that invoice was voided or deleted.
+ */
+export function invoiceCreateKeyCopy(err: unknown): string | null {
+  if (isInvoiceCreateKeyReused(err)) return INVOICE_CREATE_KEY_REUSED_COPY;
+  if (isInvoiceReplayTargetRemoved(err)) return INVOICE_REPLAY_TARGET_REMOVED_COPY;
+  return null;
+}
+
+/**
  * True for the 409 of POST /inventory/movements/adjustment when its Idempotency-Key already recorded a DIFFERENT
  * adjustment (the key's first call landed): `IDEMPOTENCY_KEY_CONFLICT` with reason `ADJUSTMENT_MISMATCH`. The reason
  * keeps an order-scoped CONFLICT from ever being read as an adjustment. The reason is `API_ERROR_CODES.ADJUSTMENT_MISMATCH`;
