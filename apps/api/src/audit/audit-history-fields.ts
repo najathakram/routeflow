@@ -4,12 +4,13 @@ import {
   AUDIT_VIA_VALUES,
   type AuditEventRule,
 } from "./audit-event-registry";
+import { LEGACY_AUDIT_ADAPTERS, legacyAdapterFor } from "./audit-legacy-adapters";
 
 /**
  * W-1504 PR-7a (R12): how one stored `AuditLog` row becomes the fields of a History line. A v1 row (`meta.v === 1` on
  * its registered `(entityType, action)`, written by `writeAuditEvent`) is returned as stored. Any other row is a
  * "Changed" line with no values (its registry label when the action is registered): a row of unknown shape is never
- * trusted. PR-7b maps the pre-v1 actions' known meta keys through one adapter each.
+ * trusted, unless PR-7b's adapter for its stored `(entityType, action)` maps the meta keys its writer is known to store.
  */
 export type StoredAuditRow = {
   id: string;
@@ -70,8 +71,21 @@ const CHANGED: HistoryFields = {
 export function toHistoryFields(row: StoredAuditRow): HistoryFields {
   const rule = BY_STORED.get(`${row.entityType}\u0000${row.action}`);
   const m = obj(row.meta);
-  if (!rule) return CHANGED;
-  if (m?.v !== 1) return { ...CHANGED, label: rule.label, area: rule.area };
+  if (!rule || m?.v !== 1) {
+    const adapter = legacyAdapterFor(row.action, row.entityType);
+    const base = rule ? { ...CHANGED, label: rule.label, area: rule.area } : CHANGED;
+    if (!adapter) return base;
+    const mapped = adapter.map(m ?? {});
+    return {
+      ...base,
+      label: rule?.label ?? adapter.label,
+      area: rule?.area ?? adapter.area,
+      before: mapped.before ?? null,
+      after: mapped.after ?? null,
+      reason: mapped.reason ?? null,
+      refs: mapped.refs ?? [],
+    };
+  }
   return {
     label: rule.label,
     area: rule.area,
@@ -84,7 +98,11 @@ export function toHistoryFields(row: StoredAuditRow): HistoryFields {
   };
 }
 
-/** The stored actions the Activity feed reads: every registry row's (one area's when asked). */
+/** The stored actions the Activity feed reads: every registry row's and every legacy adapter's (one area's when asked). */
 export function auditReadableActions(area?: AuditArea): string[] {
-  return [...new Set(RULES.filter((r) => !area || r.area === area).map((r) => r.action))].sort();
+  const legacy = Object.entries(LEGACY_AUDIT_ADAPTERS)
+    .filter(([, a]) => !area || a.area === area)
+    .map(([action]) => action);
+  const registered = RULES.filter((r) => !area || r.area === area).map((r) => r.action);
+  return [...new Set([...registered, ...legacy])].sort();
 }
