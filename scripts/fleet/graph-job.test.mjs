@@ -316,6 +316,35 @@ test("stripCommentsAndStrings drops comments and string text, keeps template exp
   assert.equal(core.mentionsInCode("const s = 'it\\'s RequireAddon';", "RequireAddon"), false);
 });
 
+test("stripCommentsAndStrings: regex literals are neither comments nor strings, and their text is not code", () => {
+  const code = "getTierPrice(p)";
+  // master read each of these as an open template, string or comment and hid the code after it
+  for (const re of ["/[`]/", '/"/', "/'/", "/https?:\\/\\//", "/\\/*x/"]) {
+    const src = `const re = ${re}; const v = ${code};\nconst w = ${code};`;
+    const out = core.stripCommentsAndStrings(src);
+    assert.equal(out.split("\n").length, 2, `line count kept for ${re}`);
+    assert.equal(out.length, src.length, `length kept for ${re}`);
+    assert.equal((out.match(/getTierPrice/g) || []).length, 2, `code after ${re} stays code`);
+  }
+  // regex text is not a call site; flags and the call after it are code
+  assert.equal(core.mentionsInCode("if (/RequireAddon/i.test(s)) x();", "RequireAddon"), false);
+  assert.equal(core.mentionsInCode("return /RequireAddon/.test(s);", "RequireAddon"), false);
+  assert.equal(
+    core.mentionsInCode("xs.filter((l) => /[/]RequireAddon/.test(l));", "RequireAddon"),
+    false,
+  );
+  // division is not a regex
+  assert.equal(
+    core.mentionsInCode("const r = a / b; const s = c / getTierPrice(x);", "getTierPrice"),
+    true,
+  );
+  assert.equal(core.mentionsInCode("const r = (a) / 2 / getTierPrice(y);", "getTierPrice"), true);
+  assert.equal(core.mentionsInCode("const r = xs[0] / getTierPrice(y);", "getTierPrice"), true);
+  // JSX self-closing and closing tags are not regex literals
+  assert.equal(core.mentionsInCode("<br/> {getTierPrice(p)}", "getTierPrice"), true);
+  assert.equal(core.mentionsInCode("<b>x</b>{getTierPrice(p)}", "getTierPrice"), true);
+});
+
 test("canaryEligible: JS/TS source only, no specs, no test support", () => {
   assert.equal(core.canaryEligible("apps/api/src/crm/crm.controller.ts"), true);
   assert.equal(core.canaryEligible("apps/api/scripts/demo-seed.js"), true);
