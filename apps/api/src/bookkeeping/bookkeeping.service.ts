@@ -8,16 +8,11 @@ import { CommissionEngineService } from "../sales-agents/commission-engine.servi
 import { PrismaService } from "../prisma/prisma.service";
 import {
   calendarDayRange,
-  daysLateOn,
-  isOverdue,
   overdueCutoff,
-  startOfCalendarDay,
   tenantPeriod,
-  tenantTodayDay,
   type PeriodRange,
   type TenantPeriod,
 } from "../common/calendar-date";
-import { computeDepositFields } from "../invoices/deposit-fields";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import {
   CheckStatus,
@@ -26,7 +21,19 @@ import {
   PaymentStatus,
   CreditNoteStatus,
 } from "@prisma/client";
-import { roundMoney } from "@routeflow/pricing";
+import {
+  AGING_BUCKETS,
+  AGING_INTERVAL_DAYS,
+  agingBucketOf,
+  roundMoney,
+  summarizeReceivables,
+  type AgingBucket,
+} from "@routeflow/pricing";
+import {
+  readReceivables,
+  type ReceivableRow,
+  type ReceivablesScope,
+} from "../receivables/receivables-reader";
 import { isOpenCreditNote } from "../credit-notes/sourced-credit-guard";
 import {
   ACCRUAL_REVENUE_STATUSES,
@@ -101,6 +108,37 @@ export class BookkeepingService implements OnModuleInit {
     const tenantId = this.prisma.getTenantId();
     if (!tenantId) throw new Error("No tenant context for bookkeeping read");
     return tenantId;
+  }
+
+  /**
+   * SA-1551 (row 38) R2: the scope of one `readReceivables` call on this request. Every receivables figure here (aging,
+   * dashboards, summary tiles, the per-customer balance) is read through that ONE reader and summed in
+   * `@routeflow/pricing`; `receivables-readers.inventory.spec.ts` fails on a new inline sum.
+   */
+  private receivablesScope(
+    zone: string | null,
+    now: Date,
+    opts: { customerIds?: readonly string[]; intervalDays?: number } = {},
+  ): ReceivablesScope {
+    return {
+      tenantId: this.requireTenantId(),
+      now,
+      zone,
+      customerIds: opts.customerIds,
+      intervalDays: opts.intervalDays,
+      tenantContext: { getOrNull: () => this.prisma.getTenantId() ?? null },
+    };
+  }
+
+  /** Display names for the reader's rows: names only, never a balance (one read for the whole set). */
+  private async customerNames(ids: readonly string[]): Promise<Map<string, string>> {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return new Map();
+    const rows = await this.prisma.forTenant().customer.findMany({
+      where: { id: { in: unique } },
+      select: { id: true, businessName: true },
+    });
+    return new Map(rows.map((c) => [c.id, c.businessName]));
   }
 
   async findAll(query: ListTransactionsDto) {
@@ -1222,70 +1260,43 @@ export class BookkeepingService implements OnModuleInit {
     const month = tenantPeriod("month", tz, now); // SA-906: this month to date on the tenant's own calendar
     const sevenDaysAgo = new Date(now.getTime() - 7 * 86_400_000);
 
-    const [netSales, outstandingInvoices, paymentsThisWeekResult, overdueCount] = await Promise.all(
-      [
-        // B440: totalRevenue is accrual net sales (this month to date), never
-        // a cash/paidAt-windowed aggregate.
-        fetchAccrualNetSales(
-          this.prisma.forTenant(),
-          this.requireTenantId(),
-          this.windowOf(month),
-          {
-            timeZone: tz,
-          },
-        ),
-        this.prisma.forTenant().invoice.findMany({
-          where: {
-            status: {
-              in: [
-                InvoiceStatus.SENT,
-                InvoiceStatus.VIEWED,
-                InvoiceStatus.PARTIAL,
-                InvoiceStatus.OVERDUE,
-              ],
-            },
-          },
-          select: {
-            total: true,
-            // F03/R1: only a CONFIRMED payment reduces what's outstanding. This
-            // must agree with getMobileDashboard/getFinanceDashboard — the same
-            // tenant reads /bookkeeping/summary and /bookkeeping/dashboard side
-            // by side and they must not disagree.
-            payments: { where: CONFIRMED_PAYMENT, select: { amount: true, status: true } },
-          },
-        }),
-        // F03/R1/T-B11s: weekly receipts are CONFIRMED (PAID) money only —
-        // getCashFlow's basis, not the historical "everything but VOID" one.
-        // B421: same RECEIVED_METHOD_FILTER as getCashFlow.totalIn — a
-        // CREDIT_NOTE application is not a "receipt", an ADVANCE application is.
-        // check-payments PR-2b (M2): collected basis is settledAt ?? paidAt,
-        // same as getCashFlow — never the raw recorded (createdAt) date.
-        this.prisma.forTenant().invoicePayment.aggregate({
-          where: {
-            ...CONFIRMED_PAYMENT,
-            method: RECEIVED_METHOD_FILTER,
-            ...settledDateFilter({ gte: sevenDaysAgo, lte: now }),
-          },
-          _sum: { amount: true },
-        }),
-        // SA-770 (row 294): overdue = past its due day AND a balance is owed (the one SQL predicate),
-        // so an overpaid or exactly-paid invoice that is not yet PAID is not counted.
-        overdueInvoiceCount(this.prisma, this.requireTenantId(), overdueCutoff(now, tz), {
-          statuses: [
-            InvoiceStatus.SENT,
-            InvoiceStatus.VIEWED,
-            InvoiceStatus.PARTIAL,
-            InvoiceStatus.OVERDUE,
-          ],
-        }),
-      ],
-    );
+    const [netSales, receivables, paymentsThisWeekResult, overdueCount] = await Promise.all([
+      // B440: totalRevenue is accrual net sales (this month to date), never
+      // a cash/paidAt-windowed aggregate.
+      fetchAccrualNetSales(this.prisma.forTenant(), this.requireTenantId(), this.windowOf(month), {
+        timeZone: tz,
+      }),
+      // SA-1551 R2: what is owed is the one reader's `owed` (CONFIRMED payments only, each invoice clamped at 0), the
+      // same figure as getMobileDashboard and getFinanceDashboard's aging total.
+      readReceivables(this.prisma, this.receivablesScope(tz, now)),
+      // F03/R1/T-B11s: weekly receipts are CONFIRMED (PAID) money only —
+      // getCashFlow's basis, not the historical "everything but VOID" one.
+      // B421: same RECEIVED_METHOD_FILTER as getCashFlow.totalIn — a
+      // CREDIT_NOTE application is not a "receipt", an ADVANCE application is.
+      // check-payments PR-2b (M2): collected basis is settledAt ?? paidAt,
+      // same as getCashFlow — never the raw recorded (createdAt) date.
+      this.prisma.forTenant().invoicePayment.aggregate({
+        where: {
+          ...CONFIRMED_PAYMENT,
+          method: RECEIVED_METHOD_FILTER,
+          ...settledDateFilter({ gte: sevenDaysAgo, lte: now }),
+        },
+        _sum: { amount: true },
+      }),
+      // SA-770 (row 294): overdue = past its due day AND a balance is owed (the one SQL predicate),
+      // so an overpaid or exactly-paid invoice that is not yet PAID is not counted.
+      overdueInvoiceCount(this.prisma, this.requireTenantId(), overdueCutoff(now, tz), {
+        statuses: [
+          InvoiceStatus.SENT,
+          InvoiceStatus.VIEWED,
+          InvoiceStatus.PARTIAL,
+          InvoiceStatus.OVERDUE,
+        ],
+      }),
+    ]);
 
-    // SA-770 row 310: each open invoice adds its CLAMPED balance, so an overpaid one never nets against
-    // what other customers owe (and float dust is not a receivable).
-    const outstandingReceivables = roundMoney(
-      outstandingInvoices.reduce((sum, inv) => sum + confirmedBalance(inv.total, inv.payments), 0),
-    );
+    // SA-770 row 310: each open invoice adds its CLAMPED balance (summed in cents by @routeflow/pricing)
+    const outstandingReceivables = receivables.summary.owed;
 
     return {
       totalRevenue: netSales.net,
@@ -1311,7 +1322,7 @@ export class BookkeepingService implements OnModuleInit {
     const receipts = this.receiptsWindow("year", new Date()); // collected money: master's year to now (SA-1057 F-4)
     const tenantId = this.requireTenantId();
 
-    const [invoiceAgg, paymentAgg, expenseAgg, outstandingInvoices, netSales, badDebtExpense] =
+    const [invoiceAgg, paymentAgg, expenseAgg, receivables, netSales, badDebtExpense] =
       await Promise.all([
         // Total invoiced (YTD, non-draft/void)
         this.prisma.forTenant().invoice.aggregate({
@@ -1342,25 +1353,8 @@ export class BookkeepingService implements OnModuleInit {
           where: { deletedAt: null, date: { gte: startOfYear } },
           _sum: { amount: true },
         }),
-        // Outstanding receivables (unpaid balances)
-        this.prisma.forTenant().invoice.findMany({
-          where: {
-            status: {
-              in: [
-                InvoiceStatus.SENT,
-                InvoiceStatus.VIEWED,
-                InvoiceStatus.PARTIAL,
-                InvoiceStatus.OVERDUE,
-              ],
-            },
-          },
-          select: {
-            total: true,
-            // F03/R1: only a CONFIRMED payment actually reduces what's outstanding —
-            // a DRAFT one hasn't been collected yet, so the balance still stands.
-            payments: { where: CONFIRMED_PAYMENT, select: { amount: true, status: true } },
-          },
-        }),
+        // Outstanding receivables: the one reader's `owed` (SA-1551 R2), the same figure as getSummary
+        readReceivables(this.prisma, this.receivablesScope(tz, new Date())),
         // B440: revenue = accrual net sales, never totalCollected.
         fetchAccrualNetSales(this.prisma.forTenant(), tenantId, window, { timeZone: tz }),
         // B456: an invoice WRITTEN_OFF this year is a P&L expense the instant
@@ -1372,9 +1366,7 @@ export class BookkeepingService implements OnModuleInit {
     const totalInvoiced = Number(invoiceAgg._sum.total ?? 0);
     const totalCollected = Number(paymentAgg._sum.amount ?? 0);
     const totalExpenses = Number(expenseAgg._sum.amount ?? 0);
-    const totalOutstanding = roundMoney(
-      outstandingInvoices.reduce((sum, inv) => sum + confirmedBalance(inv.total, inv.payments), 0),
-    );
+    const totalOutstanding = receivables.summary.owed;
 
     return {
       revenue: netSales.net,
@@ -1433,50 +1425,18 @@ export class BookkeepingService implements OnModuleInit {
     const todayEnd = this.windowOf(tenantPeriod("today", tz, now)).lte; // end of the tenant's today
     const tenantId = this.requireTenantId();
 
-    const unpaidInvoices = await this.prisma.forTenant().invoice.findMany({
-      where: {
-        status: {
-          in: [
-            InvoiceStatus.SENT,
-            InvoiceStatus.VIEWED,
-            InvoiceStatus.PARTIAL,
-            InvoiceStatus.OVERDUE,
-          ],
-        },
-      },
-      // F03/R1: AR-aging balances net out only CONFIRMED (PAID) payments — a
-      // DRAFT one (unconfirmed) hasn't reduced what's owed, same as excluding
-      // VOID (bounced) ones (P5-12).
-      include: { payments: { where: CONFIRMED_PAYMENT } },
-    });
-
-    let arCurrent = 0,
-      ar1_15 = 0,
-      ar16_30 = 0,
-      ar31_45 = 0,
-      ar45plus = 0;
-    for (const inv of unpaidInvoices) {
-      const bal = confirmedBalance(inv.total, inv.payments);
-      if (bal <= 0) continue;
-      if (!inv.dueDate || !isOverdue(inv.dueDate, now, tz)) {
-        arCurrent += bal;
-        continue;
-      }
-      // B331: whole TENANT calendar days past due, the same day that decides "overdue" above
-      const daysPast = daysLateOn(tenantTodayDay(tz, now), inv.dueDate);
-      if (daysPast <= 15) ar1_15 += bal;
-      else if (daysPast <= 30) ar16_30 += bal;
-      else if (daysPast <= 45) ar31_45 += bal;
-      else ar45plus += bal;
-    }
-    // Each contribution is a cents-exact clamped balance; round the running sums so the buckets and the
-    // total agree to the cent (no float dust between them).
-    arCurrent = roundMoney(arCurrent);
-    ar1_15 = roundMoney(ar1_15);
-    ar16_30 = roundMoney(ar16_30);
-    ar31_45 = roundMoney(ar31_45);
-    ar45plus = roundMoney(ar45plus);
-    const totalReceivables = roundMoney(arCurrent + ar1_15 + ar16_30 + ar31_45 + ar45plus);
+    // SA-1551 R2: ONE receivables read for the whole dashboard (the aging and every period's "due"). Owed money only:
+    // a delivered, unsent DRAFT is its own line (deliveredNotInvoiced), never aged. Buckets are on the tenant's day (B331).
+    const receivables = await readReceivables(this.prisma, this.receivablesScope(tz, now));
+    const aging = receivables.summary;
+    // The 15-day ladder the dashboard cards read today, from the SAME rows (only the edges move, never the total).
+    // Row 26 swaps the cards to the 30-day keys; then these four keys go.
+    const legacy = summarizeReceivables(
+      receivables.rows.map((r) => ({
+        ...r,
+        bucket: r.kind === "OWED" ? agingBucketOf(r.daysPastDue, 15) : null,
+      })),
+    ).byBucket;
 
     const monthlyData: Array<{ month: string; sales: number; receipts: number; expenses: number }> =
       [];
@@ -1572,25 +1532,10 @@ export class BookkeepingService implements OnModuleInit {
           _sum: { amount: true },
         }),
       ]);
-      const dueInvoices = await this.prisma.forTenant().invoice.findMany({
-        where: {
-          status: {
-            in: [
-              InvoiceStatus.SENT,
-              InvoiceStatus.VIEWED,
-              InvoiceStatus.PARTIAL,
-              InvoiceStatus.OVERDUE,
-            ],
-          },
-          issueDate: { gte: from },
-        },
-        // F03/R1: a DRAFT payment hasn't reduced the due balance yet, same as
-        // excluding VOID (bounced) ones (P5-12).
-        include: { payments: { where: CONFIRMED_PAYMENT } },
-      });
-      const due = roundMoney(
-        dueInvoices.reduce((sum, inv) => sum + confirmedBalance(inv.total, inv.payments), 0),
-      );
+      // what is still owed on the invoices issued in this period: the same rows as the aging, issueDate >= the period start
+      const due = summarizeReceivables(
+        receivables.rows.filter((r) => r.kind === "OWED" && r.issueDate >= from),
+      ).owed;
       return { sales: netSales.net, receipts: Number(r._sum.amount ?? 0), due };
     };
     const [today, thisWeek, thisMonth, thisQuarter, thisYear] = await Promise.all([
@@ -1603,12 +1548,17 @@ export class BookkeepingService implements OnModuleInit {
 
     return {
       arAging: {
-        total: totalReceivables,
-        current: arCurrent,
-        days1_15: ar1_15,
-        days16_30: ar16_30,
-        days31_45: ar31_45,
-        days45plus: ar45plus,
+        total: aging.owed,
+        current: aging.byBucket.current,
+        days1_15: legacy.b1,
+        days16_30: legacy.b2,
+        days31_45: legacy.b3,
+        days45plus: legacy.b4,
+        days1_30: aging.byBucket.b1,
+        days31_60: aging.byBucket.b2,
+        days61_90: aging.byBucket.b3,
+        days90plus: aging.byBucket.b4,
+        deliveredNotInvoiced: aging.deliveredNotInvoiced,
       },
       monthlySales: { data: monthlyData, totalSales, totalReceipts, totalExpenses },
       topExpenses,
@@ -1621,122 +1571,90 @@ export class BookkeepingService implements OnModuleInit {
     };
   }
 
-  async getArAgingInvoices(intervalDays = 30) {
+  async getArAgingInvoices(intervalDays = AGING_INTERVAL_DAYS) {
     const now = new Date();
     const tz = await tenantTimeZone(this.prisma); // SA-488: the tenant's due day
-    const interval = Math.max(1, intervalDays);
-    const invoices = await this.prisma.forTenant().invoice.findMany({
-      where: {
-        // SA-1164 22:05Z: a delivered, unsent DRAFT is receivable too (RECEIVABLE_DRAFT_WHERE)
-        OR: [
-          {
-            status: {
-              in: [
-                InvoiceStatus.SENT,
-                InvoiceStatus.VIEWED,
-                InvoiceStatus.PARTIAL,
-                InvoiceStatus.OVERDUE,
-              ],
-            },
-          },
-          RECEIVABLE_DRAFT_WHERE,
-        ],
-      },
-      include: {
-        customer: { select: { id: true, businessName: true } },
-        // F03/R1: AR-aging balances net out CONFIRMED (PAID) payments only — a
-        // DRAFT one hasn't reduced what's owed, same as a VOID (bounced) one
-        // (P5-12). Agrees with getFinanceDashboard's AR bucket except for a delivered DRAFT, which only this report counts (LATER row).
-        payments: { where: CONFIRMED_PAYMENT },
-      },
-    });
+    const interval = Number.isFinite(intervalDays)
+      ? Math.max(1, Math.trunc(intervalDays))
+      : AGING_INTERVAL_DAYS;
+    // SA-1551 R2: the one reader. Owed rows (SENT / VIEWED / PARTIAL / OVERDUE) are aged on the tenant's day (B331); a
+    // delivered, unsent DRAFT (SA-1164) is its own line, never in a bucket or the total.
+    const { rows, summary } = await readReceivables(
+      this.prisma,
+      this.receivablesScope(tz, now, { intervalDays: interval }),
+    );
+    const names = await this.customerNames(rows.map((r) => r.customerId));
 
-    // Dynamic bucket labels based on interval
-    const bucketKeys = [
-      "current",
-      `days1_${interval}`,
-      `days${interval + 1}_${interval * 2}`,
-      `days${interval * 2 + 1}_${interval * 3}`,
-      `days${interval * 3}plus`,
-    ];
+    // The wire keys as shipped (dynamic on the interval): current, days1_N, daysN+1_2N, days2N+1_3N, days3Nplus.
+    const keyOf: Record<AgingBucket, string> = {
+      current: "current",
+      b1: `days1_${interval}`,
+      b2: `days${interval + 1}_${interval * 2}`,
+      b3: `days${interval * 2 + 1}_${interval * 3}`,
+      b4: `days${interval * 3}plus`,
+    };
     const buckets: Record<string, any[]> = {};
-    for (const key of bucketKeys) buckets[key] = [];
+    const totals: Record<string, number> = {};
+    for (const b of AGING_BUCKETS) {
+      buckets[keyOf[b]] = [];
+      totals[keyOf[b]] = summary.byBucket[b];
+    }
+    totals.total = summary.owed;
 
-    // #1529 / SA-517: the deposit's "today" is the tenant's day (the same zone the buckets age in).
-    const todayIso = startOfCalendarDay(now, tz).toISOString().slice(0, 10);
+    const entryOf = (r: ReceivableRow) => ({
+      id: r.invoiceId,
+      invoiceNumber: r.invoiceNumber,
+      customer: { id: r.customerId, businessName: names.get(r.customerId) ?? "" },
+      total: r.total,
+      balance: r.balance,
+      dueDate: r.dueDate,
+      status: r.status,
+      // #1529: the deposit rides each row (an overdue deposit on a not-yet-due invoice stays in Current)
+      depositAmount: r.depositAmount,
+      depositDueDate: r.depositDueDate,
+      depositOverdue: r.depositOverdue,
+      toCollect: toCollectState(r), // SA-1026: staff only; derived by the one rule (invoices/to-collect.ts)
+    });
+    const deliveredInvoices: ReturnType<typeof entryOf>[] = [];
     const depositOverdue = { count: 0, outstanding: 0 };
-    const entries: Array<{
+    const counted: Array<{
       customerId: string;
       businessName: string;
       balance: number;
       toCollect: ReturnType<typeof toCollectState>;
     }> = [];
-
-    for (const inv of invoices) {
-      const paid = sumConfirmed(inv.payments); // the deposit check's full confirmed total
-      const balance = confirmedBalance(inv.total, inv.payments);
-      if (balance <= 0) continue;
-      // #1529: the deposit rides each row (the invoice list's own read-time math); the buckets
-      // below still age by dueDate, so an overdue deposit on a not-yet-due invoice stays CURRENT
-      // and is surfaced by these fields and the top-level summary instead.
-      const deposit = computeDepositFields(inv, paid, todayIso);
-      // SA-1164 D3f: a counted DRAFT was never sent, so its deposit is never late (it stays in the total and in Current)
-      if (inv.status === InvoiceStatus.DRAFT) deposit.depositOverdue = false;
-      if (deposit.depositOverdue) {
-        depositOverdue.count += 1;
-        depositOverdue.outstanding += roundMoney((deposit.depositAmount ?? 0) - paid);
-      }
-      const entry = {
-        id: inv.id,
-        invoiceNumber: inv.invoiceNumber,
-        customer: inv.customer,
-        total: Number(inv.total),
-        balance,
-        dueDate: inv.dueDate,
-        status: inv.status,
-        depositAmount: deposit.depositAmount,
-        depositDueDate: inv.depositDueDate ?? null,
-        depositOverdue: deposit.depositOverdue,
-        toCollect: toCollectState(inv), // SA-1026: staff only; derived by the one rule (invoices/to-collect.ts)
-      };
-      entries.push({
+    for (const r of rows) {
+      if (r.kind === "OTHER_DRAFT") continue; // counted in nothing (SA-1551 section 4)
+      const entry = entryOf(r);
+      counted.push({
         ...entry,
-        customerId: inv.customerId,
-        businessName: inv.customer?.businessName ?? "",
+        customerId: r.customerId,
+        businessName: entry.customer.businessName,
       });
-      // a counted DRAFT is never overdue: it sits in Current whatever its due date says
-      if (inv.status === InvoiceStatus.DRAFT || !inv.dueDate || !isOverdue(inv.dueDate, now, tz)) {
-        buckets[bucketKeys[0]].push(entry);
+      if (r.kind === "DELIVERED_NOT_INVOICED") {
+        deliveredInvoices.push(entry);
         continue;
       }
-      // B331: whole TENANT calendar days past due, the same day that decides "overdue" above
-      const daysPast = daysLateOn(tenantTodayDay(tz, now), inv.dueDate);
-      if (daysPast <= interval) buckets[bucketKeys[1]].push(entry);
-      else if (daysPast <= interval * 2) buckets[bucketKeys[2]].push(entry);
-      else if (daysPast <= interval * 3) buckets[bucketKeys[3]].push(entry);
-      else buckets[bucketKeys[4]].push(entry);
+      buckets[keyOf[r.bucket ?? "current"]].push(entry);
+      if (r.depositOverdue) {
+        depositOverdue.count += 1;
+        depositOverdue.outstanding = roundMoney(
+          depositOverdue.outstanding + roundMoney((r.depositAmount ?? 0) - r.confirmedPaid),
+        );
+      }
     }
-    // Cents-exact balances summed per bucket, rounded so the buckets and the total agree with the
-    // finance dashboard's AR aging to the cent (no float dust).
-    const sum = (arr: any[]) => roundMoney(arr.reduce((s, e) => s + e.balance, 0));
-    const totals: Record<string, number> = {};
-    let grandTotal = 0;
-    for (const key of bucketKeys) {
-      totals[key] = sum(buckets[key]);
-      grandTotal += totals[key];
-    }
-    totals.total = roundMoney(grandTotal);
-    depositOverdue.outstanding = roundMoney(depositOverdue.outstanding);
 
-    // #1529: `depositOverdue` is its own top-level key, never a `totals` key (totals stay the AR
-    // buckets, agreeing with the finance dashboard).
-    // SA-1026: the To collect column, per customer (staff only; the buckets and totals above are untouched).
+    // #1529: `depositOverdue` is its own top-level key, never a `totals` key (totals stay the owed buckets, the finance
+    // dashboard's aging to the cent). SA-1026: the To collect column, per customer (staff only).
     return {
       buckets,
       totals,
       intervalDays: interval,
       depositOverdue,
-      toCollectByCustomer: toCollectByCustomer(entries),
+      toCollectByCustomer: toCollectByCustomer(counted),
+      deliveredNotInvoiced: summary.deliveredNotInvoiced,
+      deliveredInvoices,
+      byCustomer: summary.byCustomer,
     };
   }
 
@@ -1819,22 +1737,29 @@ export class BookkeepingService implements OnModuleInit {
   }
 
   async getCustomerBalanceSummary() {
+    const now = new Date();
+    const tz = await tenantTimeZone(this.prisma); // SA-488: the tenant's due day
+    // SA-1551 R2: what each customer owes (balance = the open balance, overdue, delivered-not-invoiced) is the one
+    // reader's per-customer figure. The read below stays for the SIGNED net position only (invoiced - received).
     // Get all non-void invoices (a DRAFT only when delivered, RECEIVABLE_DRAFT_WHERE) for full invoiced + received calculation
-    const allInvoices = await this.prisma.forTenant().invoice.findMany({
-      where: {
-        // SA-1164 22:05Z: plus a delivered, unsent DRAFT (RECEIVABLE_DRAFT_WHERE)
-        OR: [
-          { status: { notIn: [InvoiceStatus.DRAFT, InvoiceStatus.VOID] } },
-          RECEIVABLE_DRAFT_WHERE,
-        ],
-      },
-      include: {
-        customer: { select: { id: true, businessName: true, contactName: true, phone: true } },
-        // F03/R1: received/balance/overdue count CONFIRMED (PAID) payments only —
-        // a DRAFT one isn't money received, same as a VOID (bounced) one (P5-12).
-        payments: { where: CONFIRMED_PAYMENT },
-      },
-    });
+    const [receivables, allInvoices] = await Promise.all([
+      readReceivables(this.prisma, this.receivablesScope(tz, now)),
+      this.prisma.forTenant().invoice.findMany({
+        where: {
+          // SA-1164 22:05Z: plus a delivered, unsent DRAFT (RECEIVABLE_DRAFT_WHERE)
+          OR: [
+            { status: { notIn: [InvoiceStatus.DRAFT, InvoiceStatus.VOID] } },
+            RECEIVABLE_DRAFT_WHERE,
+          ],
+        },
+        include: {
+          customer: { select: { id: true, businessName: true, contactName: true, phone: true } },
+          // F03/R1: received counts CONFIRMED (PAID) payments only —
+          // a DRAFT one isn't money received, same as a VOID (bounced) one (P5-12).
+          payments: { where: CONFIRMED_PAYMENT },
+        },
+      }),
+    ]);
 
     const byCustomer: Record<
       string,
@@ -1846,22 +1771,13 @@ export class BookkeepingService implements OnModuleInit {
         invoiceCount: number;
         balance: number;
         overdue: number;
+        deliveredNotInvoiced: number;
         invoicedAmount: number;
         receivedAmount: number;
         closingBalance: number;
         indicator: string;
       }
     > = {};
-    const now = new Date();
-    const tz = await tenantTimeZone(this.prisma); // SA-488: the tenant's due day
-    const unpaidStatuses: Set<string> = new Set([
-      InvoiceStatus.DRAFT, // only a RECEIVABLE_DRAFT_WHERE one is read above
-      InvoiceStatus.SENT,
-      InvoiceStatus.VIEWED,
-      InvoiceStatus.PARTIAL,
-      InvoiceStatus.OVERDUE,
-    ]);
-
     for (const inv of allInvoices) {
       const key = inv.customerId;
       if (!byCustomer[key])
@@ -1873,6 +1789,7 @@ export class BookkeepingService implements OnModuleInit {
           invoiceCount: 0,
           balance: 0,
           overdue: 0,
+          deliveredNotInvoiced: 0,
           invoicedAmount: 0,
           receivedAmount: 0,
           closingBalance: 0,
@@ -1882,17 +1799,18 @@ export class BookkeepingService implements OnModuleInit {
       const paid = sumConfirmed(inv.payments);
       byCustomer[key].invoicedAmount += Number(inv.total);
       byCustomer[key].receivedAmount += paid;
+    }
 
-      if (unpaidStatuses.has(inv.status)) {
-        // SA-770 row 310: `balance` (what the customer still OWES) and `overdue` add the CLAMPED invoice
-        // balance, so an overpaid open invoice never nets against the customer's other invoices.
-        const bal = confirmedBalance(inv.total, inv.payments);
-        byCustomer[key].invoiceCount++;
-        byCustomer[key].balance = roundMoney(byCustomer[key].balance + bal);
-        if (inv.status !== InvoiceStatus.DRAFT && isOverdue(inv.dueDate, now, tz)) {
-          byCustomer[key].overdue = roundMoney(byCustomer[key].overdue + bal);
-        }
-      }
+    // SA-770 row 310 / SA-1551: each invoice's CLAMPED balance, summed per customer in @routeflow/pricing, so an overpaid
+    // invoice never nets against the customer's others. `invoiceCount` = the invoices that still owe (owed + delivered).
+    for (const r of receivables.rows)
+      if (r.kind !== "OTHER_DRAFT" && byCustomer[r.customerId])
+        byCustomer[r.customerId].invoiceCount++;
+    for (const cust of Object.values(byCustomer)) {
+      const owes = receivables.summary.byCustomer[cust.customerId];
+      cust.balance = owes?.openBalance ?? 0;
+      cust.overdue = owes?.overdue ?? 0;
+      cust.deliveredNotInvoiced = owes?.deliveredNotInvoiced ?? 0;
     }
 
     // Compute closing balance and indicator for each customer. SIGNED BY DESIGN (a NET position, never
@@ -2252,43 +2170,40 @@ export class BookkeepingService implements OnModuleInit {
   async getArAgingDetails(from?: string, to?: string, customerId?: string) {
     const now = new Date();
     const tz = await tenantTimeZone(this.prisma); // B331: age on the tenant's calendar day
-    const where: any = {
-      status: { in: [InvoiceStatus.SENT, InvoiceStatus.PARTIAL, InvoiceStatus.OVERDUE] },
-    };
-    if (from || to) where.issueDate = calendarDayRange(from, to);
-    if (customerId) where.customerId = customerId;
+    // SA-1551 R2: the one reader. Every owed status (VIEWED too, which this report used to drop); a row with no due date
+    // is 0 days late (it ages from its due date, never from its issue date).
+    const { rows } = await readReceivables(
+      this.prisma,
+      this.receivablesScope(tz, now, { customerIds: customerId ? [customerId] : undefined }),
+    );
+    const window = from || to ? calendarDayRange(from, to) : null; // issue-date window, calendar days
+    const owed = rows
+      .filter((r) => r.kind === "OWED")
+      .filter(
+        (r) =>
+          !window ||
+          ((!window.gte || r.issueDate >= window.gte) && (!window.lt || r.issueDate < window.lt)),
+      )
+      .sort(
+        (x, y) =>
+          y.issueDate.getTime() - x.issueDate.getTime() ||
+          x.invoiceNumber.localeCompare(y.invoiceNumber),
+      );
+    const names = await this.customerNames(owed.map((r) => r.customerId));
 
-    const invoices = await this.prisma.forTenant().invoice.findMany({
-      where,
-      include: {
-        customer: { select: { id: true, businessName: true } },
-        // F03/R1: AR-aging balances net out CONFIRMED (PAID) payments only — a
-        // DRAFT one hasn't reduced what's owed, same as a VOID one (P5-12).
-        payments: { where: CONFIRMED_PAYMENT },
-      },
-      orderBy: { issueDate: "desc" },
-    });
-
-    const data = invoices
-      .map((inv) => {
-        const balance = confirmedBalance(inv.total, inv.payments);
-        const refDate = inv.dueDate ?? inv.issueDate;
-        const ageDays = daysLateOn(tenantTodayDay(tz, now), refDate);
-        return {
-          id: inv.id,
-          date: inv.issueDate,
-          dueDate: inv.dueDate,
-          invoiceNumber: inv.invoiceNumber,
-          status: inv.status,
-          customerName: inv.customer.businessName,
-          customerId: inv.customerId,
-          ageDays,
-          amount: Number(inv.total),
-          balance,
-          toCollect: toCollectState(inv), // SA-1026: staff only
-        };
-      })
-      .filter((row) => row.balance > 0);
+    const data = owed.map((r) => ({
+      id: r.invoiceId,
+      date: r.issueDate,
+      dueDate: r.dueDate,
+      invoiceNumber: r.invoiceNumber,
+      status: r.status,
+      customerName: names.get(r.customerId) ?? "",
+      customerId: r.customerId,
+      ageDays: r.daysPastDue,
+      amount: r.total,
+      balance: r.balance,
+      toCollect: toCollectState(r), // SA-1026: staff only
+    }));
 
     return { data };
   }

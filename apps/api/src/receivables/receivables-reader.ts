@@ -74,6 +74,8 @@ export interface ReceivableRow {
   bucket: AgingBucket | null;
   depositAmount: number | null;
   depositDueDate: Date | null;
+  /** The deposit is past its due day and not yet covered by confirmed payments. Only an OWED row's can be (a DRAFT was never sent). */
+  depositOverdue: boolean;
   expectedPaymentMethod: string | null;
 }
 
@@ -141,6 +143,12 @@ export function toReceivableRow(r: SqlRow, todayDay: string, intervalDays: numbe
   const total = money(r.total, "total", r.id);
   const confirmedPaid = money(r.confirmedPaid, "confirmedPaid", r.id);
   const daysPastDue = daysLateOn(todayDay, r.dueDate);
+  // the deposit amount is never stored: depositPercent x total, by the one rule (deposit-fields.ts, #1529)
+  const deposit = computeDepositFields(
+    { total, depositPercent: r.depositPercent, depositDueDate: r.depositDueDate },
+    confirmedPaid,
+    todayDay,
+  );
   const row: ReceivableRow = {
     invoiceId: r.id,
     invoiceNumber: r.invoiceNumber,
@@ -155,13 +163,9 @@ export function toReceivableRow(r: SqlRow, todayDay: string, intervalDays: numbe
     sentAt: r.sentAt ?? null,
     daysPastDue,
     bucket: kind === "OWED" ? agingBucketOf(r.dueDate ? daysPastDue : null, intervalDays) : null,
-    // the deposit amount is never stored: depositPercent x total, by the one rule (deposit-fields.ts, #1529)
-    depositAmount: computeDepositFields(
-      { total, depositPercent: r.depositPercent, depositDueDate: r.depositDueDate },
-      confirmedPaid,
-      todayDay,
-    ).depositAmount,
+    depositAmount: deposit.depositAmount,
     depositDueDate: r.depositDueDate ?? null,
+    depositOverdue: kind === "OWED" && deposit.depositOverdue, // SA-1164 D3f: an unsent DRAFT's deposit is never late
     expectedPaymentMethod: r.expectedPaymentMethod ?? null,
   };
   for (const [key, value] of Object.entries(row))
