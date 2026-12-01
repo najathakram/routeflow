@@ -16,10 +16,13 @@ import {
 @Global()
 @Module({
   imports: [
+    // One run per job: a worker that dies mid-job is never re-run (Bull's default maxStalledCount is 1), so a reset never
+    // mails a second link that kills the first.
     BullModule.registerQueue(
-      { name: STAFF_ACCOUNT_MAIL_QUEUE },
-      { name: BUYER_ACCOUNT_MAIL_QUEUE },
-      { name: SIGNUP_MAIL_QUEUE },
+      ...[STAFF_ACCOUNT_MAIL_QUEUE, BUYER_ACCOUNT_MAIL_QUEUE, SIGNUP_MAIL_QUEUE].map((name) => ({
+        name,
+        settings: { maxStalledCount: 0 },
+      })),
     ),
   ],
   exports: [BullModule],
