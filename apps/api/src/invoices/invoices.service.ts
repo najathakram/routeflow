@@ -1296,9 +1296,9 @@ export class InvoicesService {
     //    because the office paths above hold no other lock while holding the counter.
     // tenantId is passed explicitly: the fire-and-forget path
     // (createInvoiceFromOrderWithTenant) has no request-context tenant.
-    // W-1485: once, for every sibling. With an explicit tenantId (no request context) the read is where { tenantId, key }.
+    // W-1485: once, for every sibling, always where { tenantId, key }. No tenant at all refuses (coded), never a fallback.
     const seededGrouping = await grouping.seedLineGrouping(
-      tenantId ? grouping.configReaderOf(this.prisma, tenantId) : this.systemConfig,
+      grouping.configReaderOf(this.prisma, tenantId),
     );
     const callerTx = db === this.prisma ? null : db;
     const hoistedBaseNumber = callerTx

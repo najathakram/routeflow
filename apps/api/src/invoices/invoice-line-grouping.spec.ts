@@ -125,19 +125,24 @@ describe("configReaderOf (tenant scope of the seed read)", () => {
   it("every caller in apps/api/src passes a tenantId (two arguments)", () => {
     const root = path.join(__dirname, "..");
     const calls: string[] = [];
+    const conditional: string[] = [];
     const walk = (dir: string) => {
       for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
         const p = path.join(dir, e.name);
         if (e.isDirectory()) walk(p);
         else if (e.name.endsWith(".ts") && !e.name.endsWith(".spec.ts")) {
-          for (const m of fs.readFileSync(p, "utf8").matchAll(/configReaderOf\(([^()]*)\)/g)) {
+          const src = fs.readFileSync(p, "utf8");
+          for (const m of src.matchAll(/configReaderOf\(([^()]*)\)/g)) {
             calls.push(`${path.relative(root, p)}: ${m[1]}`);
           }
+          // a caller never picks another reader when the tenant is missing (that path must fail closed)
+          if (/\?\s*(?:\w+\.)?configReaderOf\(/.test(src)) conditional.push(path.relative(root, p));
         }
       }
     };
     walk(root);
     expect(calls.length).toBeGreaterThanOrEqual(2);
     for (const c of calls) expect(c).toMatch(/: [^,]+, *\S+/);
+    expect(conditional).toEqual([]);
   });
 });
