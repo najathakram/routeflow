@@ -58,7 +58,7 @@ const BASELINE: Record<string, number> = {
   // P10: every apps/web source file of 2,500+ lines, measured on master 2a0af0f319 (wc -l).
   "apps/web/app/(dashboard)/orders/_components/CreateOrderModal.tsx": 3549,
   "apps/web/app/(dashboard)/invoices/new/page.tsx": 3338,
-  "apps/web/app/(dashboard)/invoices/[id]/page.tsx": 3325,
+  "apps/web/app/(dashboard)/invoices/[id]/page.tsx": 3293, // C-2: StatusRibbon -> [id]/StatusRibbon.tsx (was 3325; measured 3293)
   "apps/web/app/(dashboard)/settings/page.tsx": 3148,
   "apps/web/app/(dashboard)/orders/_components/CounterSaleScreen.tsx": 2618,
   "apps/web/app/(dashboard)/vendor-bills/page.tsx": 2611,
