@@ -41,10 +41,22 @@ describe("product import background job", () => {
         {
           tenantId: "tenant-a",
           userId: "user-1",
+          impersonatedBy: null,
           fileName: "f.csv",
           fileBase64: Buffer.from("a,b").toString("base64"),
         },
         expect.objectContaining({ attempts: 1 }),
+      );
+    });
+
+    it("W-1504 R9 (#4702 R-560): a support-run apply stores who impersonated", async () => {
+      await svc.enqueue({
+        userId: "user-1",
+        impersonatedBy: "sa-1",
+        buffer: Buffer.from("a"),
+      } as never);
+      expect(queue.add.mock.calls[0][1]).toEqual(
+        expect.objectContaining({ userId: "user-1", impersonatedBy: "sa-1" }),
       );
     });
 
@@ -147,6 +159,14 @@ describe("product import background job", () => {
       expect(opts.dryRun).toBeFalsy();
       expect(opts.fileName).toBe("f.csv");
       expect(importService.importProducts.mock.calls[0][0].toString()).toBe("x");
+    });
+
+    it("W-1504 R9 (#4702 R-560): the job passes the stored impersonator to the apply", async () => {
+      const { proc, importService } = build();
+      const j = jobWith();
+      j.data.impersonatedBy = "sa-1";
+      await proc.handle(j as never);
+      expect(importService.importProducts.mock.calls[0][2].impersonatedBy).toBe("sa-1");
     });
 
     it("reports progress only when the percent moves (every 1%), with the running counts", async () => {

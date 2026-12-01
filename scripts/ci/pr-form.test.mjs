@@ -21,6 +21,38 @@ test("code PR without trailer fails", () => {
   assert.equal(r.errors.length, 1);
   assert.match(r.errors[0], /Bookkeeping-Follow-Up/);
 });
+// #4727: a "merge master" commit as the PR head carries no trailer of its own.
+const MERGE = "Merge remote-tracking branch 'origin/master' into feat/x";
+test("a merge-master head whose last real commit carries the trailer passes", () => {
+  const r = evaluatePrForm({
+    ...base,
+    headMessage: MERGE,
+    lastCommitMessage: "feat: x\n\nBookkeeping-Follow-Up: pending",
+    files: [f("apps/api/src/a.ts")],
+  });
+  assert.deepEqual(r.errors, []);
+});
+test("a merge-master head with no trailer on it or on the last real commit fails", () => {
+  const r = evaluatePrForm({
+    ...base,
+    headMessage: MERGE,
+    lastCommitMessage: "feat: x",
+    files: [f("apps/api/src/a.ts")],
+  });
+  assert.equal(r.errors.length, 1);
+  assert.match(r.errors[0], /Bookkeeping-Follow-Up/);
+});
+test("a gate named only in the last real commit's body counts too", () => {
+  const r = evaluatePrForm({
+    ...base,
+    body: "",
+    headMessage: MERGE,
+    lastCommitMessage:
+      "feat: x\n\nDesign-Gate: local-assets/specs/x.md\nBookkeeping-Follow-Up: pending",
+    files: [f("apps/api/src/a.ts")],
+  });
+  assert.deepEqual([r.errors, r.warnings], [[], []]);
+});
 test("missing Design Gate: a warning in warn mode (tonight's default), an error in error mode", () => {
   assert.equal(DESIGN_GATE_MODE, "warn");
   const noGate = { ...base, body: "no gate", files: [f("scripts/x.mjs")] };
@@ -159,4 +191,68 @@ test("run() reads PR data through the injected gh and returns the exit code", ()
   assert.equal(run({ env, gh: make("feat: x\n\nBookkeeping-Follow-Up: pending"), log }), 0);
   assert.ok(out.some((m) => /::warning title=pr-form::no Design Gate/.test(m)));
   assert.equal(run({ env: {}, gh: make("x"), log }), 2);
+});
+test("run(): the last real commit comes from the compare API (base...head), never a parent walk (#4727, R-677)", () => {
+  const out = [];
+  const log = { log: (m) => out.push(m), error: (m) => out.push(m) };
+  // The compare API lists the head's commits that are not on the base, oldest first. Merges have two parents.
+  const make = (ownCommits, headMessage = "Merge branch 'master' into feat/x") => {
+    const asked = [];
+    const gh = (args) => {
+      const u = args[args.length - 1];
+      asked.push(u);
+      if (u.includes("/files")) return JSON.stringify([[f("apps/api/a.ts")]]);
+      if (u === "repos/o/r/commits/m2")
+        return JSON.stringify({
+          commit: { message: headMessage },
+          parents: [{ sha: "m1" }, { sha: "x2" }],
+        });
+      if (u === "repos/o/r/compare/b0...m2?per_page=100") {
+        assert.ok(
+          args.includes("--paginate") && args.includes("--slurp"),
+          "every page of a long branch",
+        );
+        return JSON.stringify([{ commits: ownCommits }]);
+      }
+      if (u === "repos/o/r/pulls/1")
+        return JSON.stringify({
+          body: "## Design Gate\nok",
+          head: { ref: "feat/x", sha: "m2" },
+          base: { sha: "b0" },
+          user: { login: "u" },
+        });
+      throw new Error(`unexpected gh call: ${u}`);
+    };
+    return { gh, asked };
+  };
+  const real = (message) => ({ commit: { message }, parents: [{ sha: "p" }] });
+  const merge = (message) => ({ commit: { message }, parents: [{ sha: "p" }, { sha: "q" }] });
+  const env = { GITHUB_REPOSITORY: "o/r", PR_NUMBER: "1" };
+  const T = "feat: x\n\nBookkeeping-Follow-Up: pending";
+
+  const good = make([real("feat: older"), real(T), merge("Merge 1"), merge("Merge 2")]);
+  assert.equal(run({ env, gh: good.gh, log }), 0, out.join("\n"));
+  assert.ok(
+    !good.asked.some((u) => /\/commits\/(m1|x2|p|q)$/.test(u)),
+    "no parent is ever fetched: the walk could reach master's squash commits",
+  );
+  // the NEWEST real commit decides: an older trailer does not cover a newer trailer-less commit
+  assert.equal(
+    run({ env, gh: make([real(T), real("feat: newer, no trailer"), merge("M")]).gh, log }),
+    1,
+  );
+  assert.equal(
+    run({ env, gh: make([real("feat: x"), merge("M")]).gh, log }),
+    1,
+    "no trailer anywhere: red",
+  );
+  // nothing but merges on the branch: the head's own message decides
+  assert.equal(run({ env, gh: make([merge("M")]).gh, log }), 1);
+  assert.equal(
+    run({ env, gh: make([merge(T)], T).gh, log }),
+    0,
+    "a hand-written trailer on the merge head",
+  );
+  // a non-merge head is its own last real commit
+  assert.equal(run({ env, gh: make([real(T)], T).gh, log }), 0);
 });
