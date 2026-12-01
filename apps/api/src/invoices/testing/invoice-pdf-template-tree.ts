@@ -15,7 +15,7 @@ import * as ts from "typescript";
 const INVOICES_DIR = path.join(__dirname, "..");
 
 /** One element of the tree: a react-pdf primitive, a fragment, or a template component. */
-export type PdfEl = { type?: unknown; key?: string | null; props?: Record<string, any> };
+export type PdfEl = { type?: unknown; key?: string | null; props?: Record<string, unknown> };
 
 type TemplateModule = { InvoicePdfTemplate: (p: { invoice: Record<string, unknown> }) => unknown };
 
@@ -36,11 +36,11 @@ export function loadInvoicePdfTemplate(): TemplateModule {
   const load = (id: string) =>
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     require(id.startsWith(".") ? path.resolve(INVOICES_DIR, id) : id);
-  const mod = { exports: {} as Record<string, any> };
+  const mod = { exports: {} as Record<string, unknown> };
   // Test-only: runs the template file just compiled above (as the two specs' copies do); never in dist.
   // eslint-disable-next-line @typescript-eslint/no-implied-eval
   new Function("require", "module", "exports", outputText)(load, mod, mod.exports);
-  cached = mod.exports as TemplateModule;
+  cached = mod.exports as unknown as TemplateModule;
   return cached;
 }
 
