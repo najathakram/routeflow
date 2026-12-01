@@ -91,6 +91,43 @@ describe("splitConfirmed", () => {
   });
 });
 
+describe("P5 defect: confirmed sums are rounded money, never a float residue", () => {
+  // $0.70 + $0.10 as floats is 0.7999999999999999; every figure these return is a monetary write or a DTO field.
+  const paid = (amount: number, method = "CASH") => ({ amount, method, status: CONFIRMED_STATUS });
+
+  it("splitConfirmed: cash, creditApplied and advanceApplied are each exactly 0.8 after 0.70 + 0.10", () => {
+    expect(splitConfirmed([paid(0.7), paid(0.1)]).cash).toBe(0.8);
+    expect(
+      splitConfirmed([paid(0.7, CREDIT_NOTE_METHOD), paid(0.1, CREDIT_NOTE_METHOD)]).creditApplied,
+    ).toBe(0.8);
+    expect(
+      splitConfirmed([paid(0.7, ADVANCE_METHOD), paid(0.1, ADVANCE_METHOD)]).advanceApplied,
+    ).toBe(0.8);
+  });
+
+  it("sumConfirmed is exactly 0.8 after 0.70 + 0.10, and still equals the three split figures", () => {
+    const rows = [paid(0.7), paid(0.1), paid(0.2, CREDIT_NOTE_METHOD), paid(0.1, ADVANCE_METHOD)];
+    expect(sumConfirmed([paid(0.7), paid(0.1)])).toBe(0.8);
+    const s = splitConfirmed(rows);
+    expect(sumConfirmed(rows)).toBe(1.1);
+    expect(Math.round((s.cash + s.creditApplied + s.advanceApplied) * 100)).toBe(110);
+  });
+
+  it("half cents round away from zero: 2.675 -> 2.68 (2.675 is 2.67499999... in floats), -0.005 -> -0.01", () => {
+    expect(splitConfirmed([paid(2.675)]).cash).toBe(2.68);
+    expect(sumConfirmed([paid(2.675)])).toBe(2.68);
+    expect(splitConfirmed([paid(-0.005, CREDIT_NOTE_METHOD)]).creditApplied).toBe(-0.01);
+    expect(sumConfirmed([paid(-0.005)])).toBe(-0.01);
+  });
+
+  it("negative rows (reversals) sum to exact cents: -0.70 + -0.10 is -0.8, not -0.7999999999999999", () => {
+    expect(sumConfirmed([paid(-0.7), paid(-0.1)])).toBe(-0.8);
+    expect(
+      splitConfirmed([paid(-0.7, ADVANCE_METHOD), paid(-0.1, ADVANCE_METHOD)]).advanceApplied,
+    ).toBe(-0.8);
+  });
+});
+
 describe("resolveConfirmedAmounts", () => {
   const payments = [
     { amount: 232, status: "PAID", method: "CASH" },

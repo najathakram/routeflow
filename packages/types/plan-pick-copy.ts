@@ -7,6 +7,9 @@ export const SELF_SERVE_PLAN_NOT_ALLOWED_SENTENCE =
   "This plan can't be chosen here right now. Reload the page to see the plans you can pick, or contact us.";
 export const CUSTOM_FEE_PLAN_PICK_REFUSED_SENTENCE =
   "Your account has its own price, so plan changes go through us. Contact us to change your plan.";
+/** SA-1347 / SA-C: a row billed by the year (SUBSCRIBE_YEARLY_PLAN), in the custom-price sentence's shape. */
+export const YEARLY_PLAN_PICK_REFUSED_SENTENCE =
+  "Your plan is billed yearly, so plan changes go through us. Contact us to change your plan.";
 export const PLAN_PICK_ASK_FOR_LINK_SENTENCE = "To pay for a new plan, ask us for a payment link.";
 /**
  * SA-1325 Q1 (SA-C): a `{ planKey }` pick while card-first is OFF is a 403 with this `reason` (not a code); the clients
