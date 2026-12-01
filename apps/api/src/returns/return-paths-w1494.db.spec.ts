@@ -296,7 +296,7 @@ describeDb("W-1494: the STANDARD return path, $100 sale with a $40 return — re
       unapplied: 0,
       noteStatus: "APPLIED",
       rows: [[s.invoiceId, 40, note.id, false]],
-      creditApplied: { invoiceNumber: s.invoiceNumber, applied: 40, balanceDue: 60 },
+      creditApplied: { invoiceNumber: s.invoiceNumber, applied: 40, balanceDue: 60, kept: 0 },
     });
   });
 
@@ -315,7 +315,8 @@ describeDb("W-1494: the STANDARD return path, $100 sale with a $40 return — re
       status: "PAID",
       unapplied: 10,
       rows: [30],
-      creditApplied: { invoiceNumber: s.invoiceNumber, applied: 30, balanceDue: 0 },
+      // W-1575 D: `kept` is the note's own remaining credit, the same $10 as `unapplied`
+      creditApplied: { invoiceNumber: s.invoiceNumber, applied: 30, balanceDue: 0, kept: 10 },
     });
   });
 
@@ -379,6 +380,7 @@ describeDb("W-1494: the STANDARD return path, $100 sale with a $40 return — re
       invoiceNumber: s.invoiceNumber,
       applied: 40,
       balanceDue: 60,
+      kept: 0,
     });
   });
 
