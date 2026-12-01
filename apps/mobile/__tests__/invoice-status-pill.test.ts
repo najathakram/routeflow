@@ -1,4 +1,4 @@
-import { INVOICE_STATUS_LABEL } from "@routeflow/types";
+import { INVOICE_STATUS_BUYER_LABEL, INVOICE_STATUS_LABEL } from "@routeflow/types";
 import { buyerInvoicePill, staffInvoicePill } from "../lib/invoice-status-pill";
 
 /**
@@ -52,6 +52,14 @@ describe("staffInvoicePill (S-10)", () => {
     expect(staffInvoicePill("PARTIAL", true)).toEqual({ variant: "red", label: "Overdue" });
   });
 
+  it("the detail payload's isOverdue flag decides the pill, and false or absent leaves the stored status (R-517 M3)", () => {
+    const detail = (status: string, isOverdue?: boolean) => staffInvoicePill(status, isOverdue);
+    expect(detail("SENT", true).label).toBe("Overdue");
+    expect(detail("PARTIAL", true).label).toBe("Overdue");
+    expect(detail("SENT", false)).toEqual({ variant: "brand", label: "Sent" });
+    expect(detail("PARTIAL")).toEqual({ variant: "orange", label: "Partial" });
+  });
+
   it("a status this build does not know shows as given, grey", () => {
     expect(staffInvoicePill("SOMETHING_NEW")).toEqual({ variant: "gray", label: "SOMETHING_NEW" });
   });
@@ -65,15 +73,21 @@ describe("buyerInvoicePill (AC11, Q3)", () => {
 
   it("the buyer list's words are unchanged for every status", () => {
     expect(STATUSES.map((s) => [s, buyerInvoicePill(s)])).toEqual([
-      ["DRAFT", { variant: "gray", label: "DRAFT" }],
+      ["DRAFT", { variant: "gray", label: "Draft" }],
       ["SENT", { variant: "orange", label: "Unpaid" }],
       ["VIEWED", { variant: "orange", label: "Unpaid" }],
       ["PARTIAL", { variant: "orange", label: "Partial" }],
       ["PAID", { variant: "green", label: "Paid" }],
       ["OVERDUE", { variant: "red", label: "Overdue" }],
       ["VOID", { variant: "gray", label: "Void" }],
-      ["WRITTEN_OFF", { variant: "gray", label: "WRITTEN_OFF" }],
+      ["WRITTEN_OFF", { variant: "gray", label: "Written Off" }],
     ]);
+  });
+
+  it("a buyer never reads a raw enum word: Draft and Written Off are the buyer labels (R-517 L2)", () => {
+    expect(buyerInvoicePill("DRAFT").label).toBe(INVOICE_STATUS_BUYER_LABEL.DRAFT);
+    expect(buyerInvoicePill("WRITTEN_OFF").label).toBe(INVOICE_STATUS_BUYER_LABEL.WRITTEN_OFF);
+    for (const s of STATUSES) expect(buyerInvoicePill(s).label).not.toMatch(/_|^[A-Z]+$/);
   });
 
   it("an overdue invoice is red Overdue on the buyer detail too [master: grey]", () => {

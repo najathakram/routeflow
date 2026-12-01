@@ -1,7 +1,6 @@
 import * as React from "react";
 import { screen, renderWithProviders } from "@/test-utils/render";
 import { seedSession } from "@/test-utils/session";
-import { INVOICE_STATUS_RIBBON_CLASS } from "@/lib/invoice-status-display";
 import InvoiceDetailPage from "./page";
 
 /**
@@ -70,24 +69,39 @@ const invoice = (over: Record<string, unknown> = {}) => ({
 
 afterEach(() => seedSession(null));
 
+/**
+ * The literal staff ribbon colour per status (R-517 M1). Written out here, never read from INVOICE_STATUS_RIBBON_CLASS:
+ * a test that reads its expected value from the constant under test passes whatever the constant says.
+ */
+const STAFF_RIBBON: Record<string, string> = {
+  SENT: "bg-blue-600 text-white",
+  VIEWED: "bg-blue-600 text-white",
+  PARTIAL: "bg-amber-600 text-white",
+  PAID: "bg-green-600 text-white",
+  OVERDUE: "bg-red-600 text-white",
+  VOID: "bg-gray-500 text-white",
+  WRITTEN_OFF: "bg-stone-500 text-white",
+};
+
 describe("S-9 the staff ribbon and header badge read the shared tone", () => {
   it.each([
-    ["SENT", "info", "Sent", /bg-info-bg/],
-    ["VIEWED", "info", "Viewed", /bg-info-bg/],
-    ["PARTIAL", "warning", "Partial", /bg-warning-bg/],
-    ["PAID", "success", "Paid", /bg-success-bg/],
-    ["OVERDUE", "danger", "Overdue", /bg-danger-bg/],
-    ["VOID", "muted", "Void", /bg-sunken/],
-    ["WRITTEN_OFF", "stone", "Written off", /bg-sunken/],
+    ["SENT", "Sent", /bg-info-bg/],
+    ["VIEWED", "Viewed", /bg-info-bg/],
+    ["PARTIAL", "Partial", /bg-warning-bg/],
+    ["PAID", "Paid", /bg-success-bg/],
+    ["OVERDUE", "Overdue", /bg-danger-bg/],
+    ["VOID", "Void", /bg-sunken/],
+    ["WRITTEN_OFF", "Written off", /bg-sunken/],
   ] as const)(
-    "an OPERATOR's %s ribbon is the %s tone and the badge agrees",
-    (status, tone, word, badge) => {
+    "an OPERATOR's %s ribbon is the pinned literal colour and the badge agrees",
+    (status, word, badge) => {
       seedSession("OPERATOR");
       mockInvoice = invoice({ status, dueDate: "2099-10-01" });
       renderWithProviders(<InvoiceDetailPage />);
       const ribbon = screen.getByTestId("invoice-status-ribbon");
-      for (const cls of INVOICE_STATUS_RIBBON_CLASS[tone].split(" "))
-        expect(ribbon.className).toContain(cls);
+      expect(ribbon.className.split(/\s+/).filter((c) => /^bg-|^text-white$/.test(c))).toEqual(
+        STAFF_RIBBON[status].split(" "),
+      );
       expect(ribbon).toHaveTextContent(word);
       const header = screen.getByTestId("invoice-status-badge");
       expect(header.className).toMatch(badge);

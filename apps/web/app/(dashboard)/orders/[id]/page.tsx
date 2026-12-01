@@ -57,6 +57,7 @@ import { useOrderStaleRevision } from "./_components/OrderStaleNotice";
 import { rebaseOnReload } from "./_components/order-edit-rebase";
 import { describeCancelImpact } from "@/lib/cancel-impact";
 import { isInternalEmail } from "@/lib/formatting";
+import { seesStaffControls } from "@/lib/default-unit-line";
 import { OrderInvoiceStatusLine } from "./_components/OrderInvoiceStatusLine";
 import { formatMoney } from "@/lib/format";
 import { OrderRevisionLog } from "./_components/OrderRevisionLog";
@@ -1997,7 +1998,7 @@ export default function OrderDetailPage() {
                       <OrderInvoiceStatusLine
                         status={inv.status}
                         dueDate={inv.dueDate}
-                        staff={isStaff}
+                        staff={seesStaffControls(user?.role)}
                       />
                       <div className="flex items-center gap-3">
                         <button

@@ -8,8 +8,10 @@ import * as path from "path";
 const src = fs.readFileSync(path.join(__dirname, "page.tsx"), "utf8");
 
 describe("order page invoice card status (F4)", () => {
-  it("uses OrderInvoiceStatusLine with the staff flag", () => {
-    expect(src).toMatch(/<OrderInvoiceStatusLine\b[^>]*\bstaff=\{isStaff\}/);
+  it("uses OrderInvoiceStatusLine with the shared staff rule", () => {
+    expect(src).toMatch(
+      /<OrderInvoiceStatusLine\b[^>]*\bstaff=\{seesStaffControls\(user\?\.role\)\}/,
+    );
   });
 
   it("no longer renders the invoice status with a raw Badge", () => {

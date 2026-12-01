@@ -192,7 +192,7 @@ export default function InvoiceDetailScreen() {
     );
   }
 
-  const s = staffInvoicePill(invoice.status);
+  const s = staffInvoicePill(invoice.status, invoice.isOverdue);
   // Row 398: the header tax holds the regular tax plus the levy; the totals show them apart (shared invoiceTaxSplit).
   const taxLines = invoiceTaxLines(invoice as Parameters<typeof invoiceTaxLines>[0]);
   const balance = invoice.balanceDue ?? invoice.total;
@@ -735,7 +735,7 @@ export default function InvoiceDetailScreen() {
               </Text>
               <View style={{ gap: 8, marginTop: 6 }}>
                 {siblingInvoices.map((sib) => {
-                  const sp = staffInvoicePill(sib.status);
+                  const sp = staffInvoicePill(sib.status, sib.isOverdue);
                   return (
                     <Pressable
                       key={sib.id}

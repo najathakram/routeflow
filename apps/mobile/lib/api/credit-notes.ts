@@ -83,7 +83,13 @@ export function useCreditNote(id: string) {
  */
 export function useInvoicesForCustomer(customerId?: string) {
   return useQuery<{
-    data: Array<{ id: string; invoiceNumber: string; status: string; total: number }>;
+    data: Array<{
+      id: string;
+      invoiceNumber: string;
+      status: string;
+      total: number;
+      isOverdue?: boolean;
+    }>;
   }>({
     queryKey: ["invoices", { customerId, limit: 100 }],
     queryFn: () =>
