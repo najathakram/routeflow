@@ -563,3 +563,53 @@ test("campaign-check --freshness-only holds the seat for its shell; verify-chain
   assert.ok(chain.stdout.includes("already held by this verify"), chain.stdout);
   assert.equal(readSeats(locks).length, 3, "no second seat for the same verify");
 });
+
+// A6 (infra review 2026-12-01): lock order is seat THEN heavy slot (verify-chain takes the seat, verify-turbo the
+// slot). A verify started INSIDE a heavy-slot hold (`heavy-slot run --label push -- git push`) inverted it: the outer
+// slot sat idle while the verify waited up to 60 min for a seat whose holders were queued for that same slot
+// (three `push` rows ended exit 1 at 60.2-60.7 min on 12-01). Such a verify must not wait: it is refused at once.
+test("a verify started inside a heavy-slot hold is refused AT ONCE when the seats are full (no 60 min idle slot)", () => {
+  const dir = tmp("seats-");
+  const running = [holderProcess(), holderProcess(), holderProcess()];
+  for (const c of running) assert.equal(enter(dir, c.pid).r.ok, true);
+  const clock = fakeClock();
+  const lines = [];
+  const r = enterVerifySeat({
+    env: { ...VERIFY_ENV, RF_VERIFY_CAP_MAX_WAIT_MIN: "60" },
+    dir,
+    holder: { pid: holderProcess().pid, branch: "chore/inverted" },
+    now: clock.now,
+    sleep: clock.sleep,
+    log: (l) => lines.push(l),
+    free: () => 64 * GB,
+    capInfo: () => ({ cap: 3, source: "test cap", notes: [] }),
+    floorInfo: () => ({ bytes: 0, source: "test floor", notes: [] }),
+    outerSlot: () => ({ label: "push", pid: 4242 }),
+  });
+  assert.equal(r.ok, false);
+  assert.equal(r.code, SEAT_TIMEOUT_EXIT_CODE);
+  assert.ok(r.reason.includes("lock order"), r.reason);
+  assert.ok(r.reason.includes('"push"'), r.reason);
+  assert.equal(clock.now() - clock.start, 0, "refused without waiting");
+  assert.equal(readSeats(dir).length, 3, "left no seat behind");
+});
+
+test("a verify inside a heavy-slot hold still takes a FREE seat (only the wait is refused)", () => {
+  const dir = tmp("seats-");
+  const clock = fakeClock();
+  const r = enterVerifySeat({
+    env: { ...VERIFY_ENV },
+    dir,
+    holder: { pid: holderProcess().pid, branch: "chore/inverted-free" },
+    now: clock.now,
+    sleep: clock.sleep,
+    log: () => {},
+    free: () => 64 * GB,
+    capInfo: () => ({ cap: 3, source: "test cap", notes: [] }),
+    floorInfo: () => ({ bytes: 0, source: "test floor", notes: [] }),
+    outerSlot: () => ({ label: "push", pid: 4242 }),
+  });
+  assert.equal(r.ok, true);
+  assert.equal(readSeats(dir).length, 1);
+  r.release();
+});

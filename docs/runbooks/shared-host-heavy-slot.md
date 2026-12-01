@@ -56,8 +56,13 @@ host. A hard kill therefore frees the slot after about 2 minutes.
 node scripts/heavy-slot.mjs run --label <x> -- <command> [args...]    # exits with the command's code
 ```
 
-Until this change is on master, wrap a push from a branch that lacks it with this worktree's copy:
-`node <path-to-this-worktree>/scripts/heavy-slot.mjs run --label push -- git push ...`
+**Never wrap `git push` or `npm run verify`.** Push with a bare `git push`. The pre-push verify takes a
+verify seat, then its own heavy slot for the turbo step, and releases both before git sends anything
+over the network. Lock order is always seat, then slot. A slot held around a push inverted that order:
+the wrapper sat on a slot while its verify waited for a seat whose holders were queued for that same
+slot. On 12-01, three `push` holds ended at the 60-min seat timeout (A6, infra review 2026-12-01). The
+CLI now runs those two commands without a slot and says so. A verify that finds itself inside a slot
+hold with every seat taken is refused at once (exit 75) instead of waiting.
 
 ## Before you push
 
