@@ -15,6 +15,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { registrySource } from "../lib/registry-root.mjs";
 import { appendLog, fleetDir, ghJson, ghRun, loadConfig, writeAtomic } from "./lib.mjs";
 import { TRUSTED_AUTHORS, independentPasses, listVerdicts, readsAt } from "./verdicts.mjs";
 
@@ -46,8 +47,8 @@ const glob = (f, g) =>
         : f === g;
 
 /** Same rule as the desk: docs-only (every path a docs glob, none in the bug register) needs 1, else 2. */
-export function readsNeeded({ paths, tier, config }) {
-  const register = config.registerPrefix ?? ".claude/campaign";
+export function readsNeeded({ paths, tier, config, registerPrefix = registrySource().prefix }) {
+  const register = registerPrefix;
   const docsOnly =
     paths.length > 0 &&
     paths.every(

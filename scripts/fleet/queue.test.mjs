@@ -15,6 +15,7 @@ import {
 } from "./review-queue.mjs";
 import { loadConfig } from "./lib.mjs";
 import { parseVerdict } from "./verdicts.mjs";
+import { registrySource } from "../lib/registry-root.mjs";
 
 const SHA = "a".repeat(40);
 const OLD = "b".repeat(40);
@@ -65,7 +66,10 @@ test("parseClaim / parseVerdict: canonical first line only, full sha", () => {
 
 test("readsNeeded: docs-only 1; register path, code, or untrusted classifier 2", () => {
   assert.equal(readsNeeded({ paths: ["docs/a.md"], tier: 2, config }), 1);
-  assert.equal(readsNeeded({ paths: [".claude/campaign/bugs/B1.md"], tier: 2, config }), 2);
+  assert.equal(
+    readsNeeded({ paths: [`${registrySource().prefix}/bugs/B1.md`], tier: 2, config }),
+    2,
+  );
   assert.equal(readsNeeded({ paths: ["scripts/x.mjs"], tier: 2, config }), 2);
   assert.equal(
     readsNeeded({
