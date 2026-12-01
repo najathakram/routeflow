@@ -19,7 +19,13 @@ import {
   writeAtomic,
 } from "./lib.mjs";
 import { isDocsOnly, listFiles, marksNeeded, matchesAny, prPaths } from "./read-rule.mjs";
-import { independentPasses, readVerdictComments, readsAt, testedBase } from "./verdicts.mjs";
+import {
+  independentPasses,
+  malformedBlocks,
+  readVerdictComments,
+  readsAt,
+  testedBase,
+} from "./verdicts.mjs";
 
 /** Time a merge needs once started: gh pr merge + gh pr view (each up to GH_TIMEOUT_MS) plus 10 s margin. */
 export const MERGE_RESERVE_MS = 2 * GH_TIMEOUT_MS + 10_000;
@@ -241,11 +247,13 @@ export async function evaluate(
   // Reads come from two places: review/pass-N statuses (mark.mjs) and canonical VERDICT comments (verdicts.mjs).
   const vc = readVerdictComments(gh, config.repo, n);
   const reads = readsAt(vc.verdicts, sha);
-  // Fail closed: a VERDICT line for this PR the desk cannot read may be a FAIL; never merge past it.
+  // Fail closed: a VERDICT line for this PR the desk cannot read may be a FAIL; never merge past it. A line that
+  // names only other shas is about an older head and does not block this one; a line with no sha always does.
+  const malformed = vc.malformed.filter((m) => malformedBlocks(m, sha));
   add(
     "no-malformed-verdict",
-    vc.malformed.length === 0,
-    `ALERT malformed VERDICT line(s), fix or re-post in the canonical form: ${vc.malformed.map((m) => `"${m.line}"`).join("; ")}`,
+    malformed.length === 0,
+    `ALERT malformed VERDICT line(s) for this head; edit that comment, or delete it; a new comment does not clear it: ${malformed.map((m) => `"${m.line}"`).join("; ")}`,
   );
   const badReview = statuses
     .filter((s) => s.context.startsWith("review/") && s.state !== "success")

@@ -1071,6 +1071,25 @@ test("PLANTED a VERDICT line naming this PR that does not parse refuses with a D
   other.at(SHA).statuses = noMarks();
   assert.ok((await desk(other)).merged);
 });
+test("PLANTED a malformed VERDICT at an OLDER head does not block a new head; at this head or with no sha it does", async () => {
+  const two = [{ body: verdict("R-1", "pc-7") }, { body: verdict("R-2", "mac-2") }];
+  const at = (body) => {
+    const w = world({ comments: [...two, { body }] });
+    w.at(SHA).statuses = noMarks();
+    return w;
+  };
+  // The reader fixed things by pushing; the stale line names the old head only. It must not block forever.
+  assert.ok((await desk(at(`VERDICT R-9 · mac-3 · #9000 at ${"b".repeat(12)} · FAIL`))).merged);
+  assert.ok((await desk(at(`VERDICT R-9 mac-3 #9000 FAIL (old head ${"b".repeat(40)})`))).merged);
+  // Naming this head (any 7+ prefix, any case) or no sha at all still refuses, with the edit-or-delete text.
+  for (const bad of [
+    `VERDICT R-9 · mac-3 · #9000 at ${"A".repeat(7)} · FAIL`,
+    `VERDICT R-9 · mac-3 · #9000 · FAIL`,
+  ]) {
+    const r = await refusedBy(at(bad), "no-malformed-verdict");
+    assert.match(r.lines, /edit that comment, or delete it; a new comment does not clear it/);
+  }
+});
 test("PINNED the merge reserve covers gh merge + gh view timeouts plus margin; deskKillSec is the job timeout", () => {
   assert.equal(MERGE_RESERVE_MS, 2 * GH_TIMEOUT_MS + 10_000);
   assert.equal(MERGE_RESERVE_MS, 130_000);
