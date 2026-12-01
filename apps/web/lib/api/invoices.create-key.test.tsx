@@ -3,7 +3,10 @@ import { renderHook, act } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createTestQueryClient } from "@/test-utils/render";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
-import { INVOICE_CREATE_KEY_REUSED_COPY } from "@routeflow/types/sale-attempt";
+import {
+  INVOICE_CREATE_KEY_REUSED_COPY,
+  INVOICE_REPLAY_TARGET_REMOVED_COPY,
+} from "@routeflow/types/sale-attempt";
 import { API_ERROR_CODES } from "@routeflow/types";
 import { useCreateInvoice } from "./invoices";
 
@@ -56,4 +59,24 @@ it("the reused-key 409 reads as 'your earlier invoice was saved'", () => {
     response: { status: 409, data: { code: API_ERROR_CODES.INVOICE_CREATE_KEY_CONFLICT } },
   };
   expect(genericToastCopy(err)).toBe(INVOICE_CREATE_KEY_REUSED_COPY);
+});
+
+const removed = () => ({
+  response: { status: 410, data: { code: API_ERROR_CODES.INVOICE_REPLAY_TARGET_REMOVED } },
+});
+
+it("R-633d: after the 410 (the key's invoice was voided or deleted) the same body is a new key", async () => {
+  const { result } = renderHook(() => useCreateInvoice(), { wrapper });
+  post.mockRejectedValueOnce(new Error("Network Error")); // unknown: the key is held
+  post.mockRejectedValueOnce(removed());
+  post.mockResolvedValue({ data: { id: "inv-3" } });
+  await act(() => result.current.mutateAsync(dto() as any).catch(() => undefined));
+  await act(() => result.current.mutateAsync(dto() as any).catch(() => undefined));
+  await act(() => result.current.mutateAsync(dto() as any));
+  expect(keyOf(1)).toBe(keyOf(0));
+  expect(keyOf(2)).not.toBe(keyOf(1));
+});
+
+it("R-633d: the 410 reads as 'that invoice was voided or deleted', never 'your earlier invoice was saved'", () => {
+  expect(genericToastCopy(removed())).toBe(INVOICE_REPLAY_TARGET_REMOVED_COPY);
 });

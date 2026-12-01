@@ -101,6 +101,19 @@ export function isInvoiceCreateKeyReused(err: unknown): boolean {
   return res?.status === 409 && res.data?.code === API_ERROR_CODES.INVOICE_CREATE_KEY_CONFLICT;
 }
 
+/** IF-1a R-633d: the plain message both clients show when POST /invoices answers 410: the key's invoice was voided or deleted. */
+export const INVOICE_REPLAY_TARGET_REMOVED_COPY =
+  "That invoice was voided or deleted. Create it again.";
+
+/**
+ * IF-1a R-633d: true for the 410 of POST /invoices when its Idempotency-Key created an invoice that has since been voided
+ * or deleted. Nothing was written and no number was reserved; the only way on is a NEW key, so the holder drops it.
+ */
+export function isInvoiceReplayTargetRemoved(err: unknown): boolean {
+  void err;
+  return false; // stub: red first
+}
+
 /**
  * True for the 409 of POST /inventory/movements/adjustment when its Idempotency-Key already recorded a DIFFERENT
  * adjustment (the key's first call landed): `IDEMPOTENCY_KEY_CONFLICT` with reason `ADJUSTMENT_MISMATCH`. The reason
