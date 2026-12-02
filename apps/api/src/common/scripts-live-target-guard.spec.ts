@@ -174,6 +174,9 @@ const EXEMPT: Record<string, Reason> = {
   "apps/api/scripts/t6-null-rows-report.mjs": "read-only",
   "apps/api/scripts/tidy-regulated-categories.mjs": "test-slug-only",
   "apps/api/scripts/ux-audit-seed.js": "test-slug-only",
+  // In scope only through merge-desk.mjs's import (the never-merge list, R-751); it reads and writes
+  // GitHub PR state through gh, never a database.
+  "scripts/ci/refresh-merge-refs.mjs": "not-a-db-client",
   "scripts/data-integrity-report.mjs": "read-only",
   "scripts/f07-conservation-report.mjs": "read-only",
   // Computed import() loads only the risk-path classifier; its one write is a markdown report file.
