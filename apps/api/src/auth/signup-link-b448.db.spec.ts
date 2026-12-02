@@ -139,7 +139,7 @@ describeDb("B448: the sign-up verification link on a real database", () => {
       ),
     );
 
-    expect(await tenants.resendVerification(target.email)).toBe(false);
+    expect(await tenants.sendVerificationAgain(target.email)).toBe(false);
     expect(mailed).toHaveLength(0);
     expect((await prisma.user.findUniqueOrThrow({ where: { id: target.id } })).status).toBe(
       UserStatus.INACTIVE,
@@ -151,7 +151,7 @@ describeDb("B448: the sign-up verification link on a real database", () => {
     const keeper = await mkUser(tenantId, "keeper", UserStatus.ACTIVE);
     const pending = await mkUser(tenantId, "pending", UserStatus.INACTIVE);
     await issueSignupLink(prisma, pending.id);
-    expect(await tenants.resendVerification(pending.email)).toBe(true);
+    expect(await tenants.sendVerificationAgain(pending.email)).toBe(true);
     const oldLink = lastLinkToken();
     expect(oldLink).not.toBe("");
 
@@ -167,7 +167,7 @@ describeDb("B448: the sign-up verification link on a real database", () => {
 
     await expect(auth.verifyEmailAndLogin(oldLink)).rejects.toMatchObject({ status: 400 });
     mailed = [];
-    expect(await tenants.resendVerification(pending.email)).toBe(false);
+    expect(await tenants.sendVerificationAgain(pending.email)).toBe(false);
     expect(mailed).toHaveLength(0);
     expect((await prisma.user.findUniqueOrThrow({ where: { id: pending.id } })).status).toBe(
       UserStatus.INACTIVE,
@@ -178,9 +178,9 @@ describeDb("B448: the sign-up verification link on a real database", () => {
     const tenantId = await mkTenant("c");
     const pending = await mkUser(tenantId, "solo", UserStatus.INACTIVE);
     await issueSignupLink(prisma, pending.id);
-    expect(await tenants.resendVerification(pending.email)).toBe(true);
+    expect(await tenants.sendVerificationAgain(pending.email)).toBe(true);
     const first = lastLinkToken();
-    expect(await tenants.resendVerification(pending.email)).toBe(true);
+    expect(await tenants.sendVerificationAgain(pending.email)).toBe(true);
     const second = lastLinkToken();
     expect(await liveRows(pending.id)).toBe(1);
 
@@ -197,7 +197,7 @@ describeDb("B448: the sign-up verification link on a real database", () => {
     const tenantId = await mkTenant("e");
     const pending = await mkUser(tenantId, "expired", UserStatus.INACTIVE);
     await issueSignupLink(prisma, pending.id);
-    expect(await tenants.resendVerification(pending.email)).toBe(true);
+    expect(await tenants.sendVerificationAgain(pending.email)).toBe(true);
     const link = lastLinkToken();
     await prisma.userEmailVerificationToken.updateMany({
       where: { userId: pending.id, usedAt: null },
@@ -218,7 +218,7 @@ describeDb("B448: the sign-up verification link on a real database", () => {
       UserStatus.INACTIVE,
       new Date("2026-11-01T00:00:00Z"),
     );
-    expect(await tenants.resendVerification(pending.email)).toBe(true);
+    expect(await tenants.sendVerificationAgain(pending.email)).toBe(true);
     expect(await liveRows(pending.id)).toBe(1);
     await expect(auth.verifyEmailAndLogin(lastLinkToken())).resolves.toHaveProperty("accessToken");
   });
