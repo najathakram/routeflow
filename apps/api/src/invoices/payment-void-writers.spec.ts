@@ -1,7 +1,7 @@
 /**
  * W-1503 H-2 (M1-16): source-scan pin over every write that sets an `InvoicePayment` row's `status`. A row can become VOID
- * only through a writer that (1) dates the void in the same `data` object (`voidedAt`, or `bouncedAt` for the bounce
- * writer, which keeps bouncedAt only) and (2) writes its `payment.*` audit row through `auditPaymentEvent`. `voidDateOf`
+ * only through a writer that (1) dates the void in the same `data` object (`voidedAt`, `withVoidStamp`, or `bouncedAt`
+ * for the bounce writer, which keeps bouncedAt only) and (2) writes its `payment.*` audit row through payment-audit.ts. `voidDateOf`
  * (`@routeflow/pricing`) reads `voidedAt ?? bouncedAt`, so a VOID with neither date would be dated by `createdAt`.
  *
  * Counted: `invoicePayment.update(` / `.updateMany(` / `.upsert(` (also the chained `.invoicePayment\n.updateMany(` form)
@@ -22,10 +22,14 @@ const TABLE: Record<string, { writers: string[]; markers: string[] }> = {
   },
   "invoices/invoices.service.ts": {
     writers: [
-      "updatePayment: status from the edit; voidedAt stamped when the edit sets VOID, cleared when it reopens",
+      "updatePayment: status from the edit, through withVoidStamp (voidedAt set INTO VOID, cleared on a reopen)",
       "setCheckStatus BOUNCED: compare-and-swap to VOID with bouncedAt",
     ],
-    markers: ["auditPaymentEvent("],
+    markers: [
+      "payAudit.withVoidStamp(",
+      "payAudit.auditPaymentEdit(",
+      "payAudit.auditPaymentBounce(",
+    ],
   },
 };
 
@@ -60,22 +64,24 @@ function statusWrites(source: string): StatusWrite[] {
     if (!d) continue;
     let data: string;
     if (d[3]) {
-      // `data: written`: the object literal that name was last bound to before this call.
-      const decl = [
-        ...src
-          .slice(0, m.index)
-          .matchAll(new RegExp(`\\b(?:const|let)\\s+${d[3]}\\s*=\\s*\\{`, "g")),
-      ].pop();
+      // `data: written`: what that name was last bound to before this call, an object literal or a call
+      // (`withVoidStamp(status, { ... })`, whose name is kept so `dated` can read it).
+      const bind = new RegExp(`\\b(?:const|let)\\s+${d[3]}\\s*=\\s*(?:([\\w$.]+)\\s*\\(|\\{)`, "g");
+      const decl = [...src.slice(0, m.index).matchAll(bind)].pop();
       if (!decl) throw new Error(`statusWrites: cannot resolve data: ${d[3]}`);
-      data = balanced(src, decl.index! + decl[0].length - 1);
+      const body = balanced(src, decl.index! + decl[0].length - 1);
+      data = decl[1] ? `${decl[1]}(${body})` : body;
     } else data = balanced(args, d.index + d[0].length - 1);
     if (/(^|[\s,{])status\s*:/.test(data)) out.push({ at: m.index, data });
   }
   return out;
 }
 
-/** A write dates its void when its data names voidedAt or bouncedAt. */
-const dated = (w: StatusWrite) => /\b(voidedAt|bouncedAt)\b/.test(w.data);
+/**
+ * A write dates its void when its data names voidedAt or bouncedAt, or goes through `withVoidStamp` (payment-audit.ts),
+ * whose own stamp payment-audit-writers.spec.ts proves on updatePayment.
+ */
+const dated = (w: StatusWrite) => /\b(voidedAt|bouncedAt|withVoidStamp)\b/.test(w.data);
 
 function sourceFiles(dir: string): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
@@ -115,7 +121,7 @@ describe("InvoicePayment status writers (H-2, M1-16)", () => {
     expect(undated).toEqual([]);
   });
 
-  it("each listed file writes its audit row through auditPaymentEvent", () => {
+  it("each listed file writes its audit row through payment-audit.ts", () => {
     const missing = Object.entries(TABLE).flatMap(([f, r]) => {
       const src = stripComments(fs.readFileSync(path.join(SRC_ROOT, f), "utf8"));
       return r.markers.filter((mk) => !src.includes(mk)).map((mk) => `${f}: ${mk}`);
@@ -136,6 +142,10 @@ describe("InvoicePayment status writers (H-2, M1-16)", () => {
     const namedDated = `const written = { status: s, ...(v && { voidedAt: now }) };\nawait tx.invoicePayment.update({ where: { id }, data: written });`;
     expect(statusWrites(named).map(dated)).toEqual([false]);
     expect(statusWrites(namedDated).map(dated)).toEqual([true]);
+    const stamped = `const written = withVoidStamp(p.status, { status: s });\nawait tx.invoicePayment.update({ where: { id }, data: written });`;
+    const unstamped = `const written = merge(p, { status: s });\nawait tx.invoicePayment.update({ where: { id }, data: written });`;
+    expect(statusWrites(stamped).map(dated)).toEqual([true]);
+    expect(statusWrites(unstamped).map(dated)).toEqual([false]);
     expect(statusWrites(bad).map(dated)).toEqual([false]);
     expect(statusWrites(chained).map(dated)).toEqual([false]);
     expect(statusWrites(good).map(dated)).toEqual([true]);

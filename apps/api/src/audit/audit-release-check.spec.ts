@@ -11,7 +11,7 @@ describe("audit release check (T25)", () => {
     const { lines, missing } = auditReleaseReport([]);
     expect(lines.map((l) => l.id)).toEqual(live.map(([id]) => id));
     expect(missing).toEqual(live.map(([id]) => id));
-    expect(lines.some((l) => l.id === "payment.voided")).toBe(false);
+    expect(lines.some((l) => l.id === "payment.recorded-by-support")).toBe(false); // reserved for H-5
   });
 
   it("one row per live action: nothing missing", () => {
