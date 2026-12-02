@@ -224,6 +224,7 @@ describe("legacy audit rows map through one adapter per stored action (T31)", ()
       },
       {
         label: "Pack size introduced",
+        area: "COST",
         before: { packSize: null, stock: 24, cost: 1 },
         after: { packSize: 12, stock: 2, cost: 12 },
       },
@@ -292,6 +293,27 @@ describe("legacy audit rows map through one adapter per stored action (T31)", ()
     expect(LEGACY_AUDIT_ADAPTERS["inline_return.store_credit_instead"].label).toBe(
       `Refund ${CREDIT_WORDS_API.kept.toLowerCase()}`,
     );
+  });
+
+  it("every adapter that shows a cost figure is a COST row, so it stays hidden without cost access (R13)", () => {
+    // A probe meta answers every key, at the top level (a scalar) and one level down (an object of scalars), so each
+    // adapter shows every key it can ever show; a shown key that names a cost must sit in the COST area.
+    const scalars = new Proxy({}, { get: (_t, k) => (typeof k === "string" ? 1 : undefined) });
+    const nested = new Proxy({}, { get: (_t, k) => (typeof k === "string" ? scalars : undefined) });
+    const showsCost: string[] = [];
+    for (const [action, a] of Object.entries(LEGACY_AUDIT_ADAPTERS)) {
+      const shown = [
+        a.map(scalars as Record<string, unknown>),
+        a.map(nested as Record<string, unknown>),
+      ]
+        .flatMap((f) => [f.before, f.after])
+        .flatMap((snap) => Object.keys(snap ?? {}));
+      if (shown.some((k) => /cost/i.test(k))) showsCost.push(action);
+    }
+    expect(showsCost).toContain("product.pack_introduced");
+    for (const action of showsCost) {
+      expect([action, LEGACY_AUDIT_ADAPTERS[action].area]).toEqual([action, "COST"]);
+    }
   });
 
   it("an adapter applies only on its own entity type", () => {
