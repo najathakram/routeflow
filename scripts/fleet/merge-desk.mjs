@@ -20,6 +20,7 @@ import {
 } from "./lib.mjs";
 import {
   isDocsOnly,
+  isUiPath,
   listFiles,
   marksNeeded,
   matchesAny,
@@ -27,6 +28,7 @@ import {
   trailerExempt,
 } from "./read-rule.mjs";
 import {
+  capturesOk,
   independentPasses,
   malformedBlocks,
   readVerdictComments,
@@ -41,6 +43,7 @@ export const MERGE_RESERVE_MS = 2 * GH_TIMEOUT_MS + 10_000;
 export {
   globMatch,
   isRegisterPath,
+  isUiPath,
   listFiles,
   marksNeeded,
   matchesAny,
@@ -49,6 +52,10 @@ export {
 
 /** Never merged by the desk, whatever config.json says (owner: never merge these). */
 export const HARD_NEVER_MERGE = Object.freeze([4467, 4307, 4408]);
+
+/** The never-merge hold, one definition for every tool that acts on PRs (the desk, refresh-merge-refs). */
+export const onNeverMergeList = (n, config) =>
+  HARD_NEVER_MERGE.includes(n) || (config.neverMerge ?? []).includes(n);
 
 export const startsAnyCI = (f, prefixes = []) =>
   prefixes.some((p) => f.toLowerCase().startsWith(p.toLowerCase()));
@@ -155,6 +162,7 @@ export async function evaluate(
   const renamed = files.filter((f) => f.previous).length;
   const docsOnly = isDocsOnly(paths, config);
   const noTrailer = trailerExempt(paths, config);
+  const uiPaths = paths.filter((f) => isUiPath(f, config));
   let behind = null;
   try {
     behind = ghJson(gh, ["api", `repos/${config.repo}/compare/master...${sha}`]).behind_by ?? null;
@@ -169,11 +177,7 @@ export async function evaluate(
   add("open", pr.state === "OPEN", pr.state);
   add("base-is-master", pr.baseRefName === "master", pr.baseRefName);
   add("not-draft", !pr.isDraft, "draft");
-  add(
-    "not-never-merge",
-    !HARD_NEVER_MERGE.includes(n) && !(config.neverMerge ?? []).includes(n),
-    "on the never-merge list",
-  );
+  add("not-never-merge", !onNeverMergeList(n, config), "on the never-merge list");
   const nmp = paths.filter((f) => startsAnyCI(f, config.neverMergePaths));
   add("no-never-merge-paths", nmp.length === 0, `never-merge path: ${nmp[0] ?? ""}`);
   add(
@@ -212,6 +216,7 @@ export async function evaluate(
     "no-failed-review",
     "marks-on-this-sha",
   ];
+  if (uiPaths.length) later.splice(later.indexOf("marks-on-this-sha"), 0, "ui-captures");
   if (!noTrailer) later.push("bookkeeping-trailer");
   if (ciRuns && !docsOnly) later.push("tested-base-fresh");
   if (gates.some((g) => g.ok !== true)) {
@@ -275,6 +280,21 @@ export async function evaluate(
     .map((s) => `${s.context}=${s.state}`)
     .concat(reads.fails.map((v) => `${v.reviewer} (${v.seat}) FAIL`));
   add("no-failed-review", badReview.length === 0, `${badReview.join(", ")} on this sha`);
+
+  // House rule: Tier 2 UI needs captures at 1440/768/390 from one host at this head before it merges.
+  if (uiPaths.length) {
+    const widths = config.uiCaptureWidths ?? [1440, 768, 390];
+    const tried = vc.captures.map((c) => capturesOk(c.body, n, sha, widths));
+    add(
+      "ui-captures",
+      tried.some((r) => r.ok),
+      `UI file(s) (${uiPaths[0]}${uiPaths.length > 1 ? ` +${uiPaths.length - 1}` : ""}) need a comment whose first line is ` +
+        `"CAPTURES · #${n} at ${sha} · ${widths.join(",")} · host=<machine> · os=<os> · chromium=<version>"` +
+        (tried.length
+          ? ` (${tried.length} CAPTURES comment(s) did not qualify; latest: ${tried[tried.length - 1].why})`
+          : " (none found)"),
+    );
+  }
 
   let t;
   try {
