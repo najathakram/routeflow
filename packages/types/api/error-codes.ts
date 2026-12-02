@@ -559,6 +559,10 @@ export const API_ERROR_CODES = {
    * balance }] }` with each changed invoice's fresh balance. Nothing is written; refresh the figures and save again.
    */
   ALLOCATION_BALANCE_CHANGED: "ALLOCATION_BALANCE_CHANGED",
+  /** 409 from POST /invoices/payments/record (W-1503 A3): the open invoices changed since the preview. Body `{ plan }` is the fresh preview; redraw and save again. */
+  ALLOCATION_PLAN_CHANGED: "ALLOCATION_PLAN_CHANGED",
+  /** 403 from POST /invoices/payments/record (W-1503 A3): a split that is not oldest first, by a person without SPLIT_PAYMENT_BY_HAND. */
+  HAND_ALLOCATION_NOT_ALLOWED: "HAND_ALLOCATION_NOT_ALLOWED",
   INVOICE_CHANGED_DURING_EDIT: "INVOICE_CHANGED_DURING_EDIT",
   EMAIL_NOT_CONFIGURED: "EMAIL_NOT_CONFIGURED",
   /** W-1286 (SA-1202 C28): an invoice email has no routable recipient (none on file, or an import sentinel). Read the code, never the message. */
@@ -645,6 +649,7 @@ export const API_ERROR_CODES = {
   SELF_SERVE_PLAN_NOT_ALLOWED: "SELF_SERVE_PLAN_NOT_ALLOWED",
   CUSTOM_FEE_PLAN_PICK_REFUSED: "CUSTOM_FEE_PLAN_PICK_REFUSED",
   PLAN_PICK_ASK_FOR_LINK: "PLAN_PICK_ASK_FOR_LINK",
+  /** 503 from subscribe / upgrade: the card-first switch could not be read and this pick would make a business with no card ACTIVE. Nothing was written; retry (AUTOPAY-1 PR-G). */
   CARD_FIRST_UNAVAILABLE: "CARD_FIRST_UNAVAILABLE",
   PAYMENT_OVERDUE: "PAYMENT_OVERDUE",
   PAYMENT_STATE_UNKNOWN: "PAYMENT_STATE_UNKNOWN",
@@ -710,6 +715,12 @@ export const API_ERROR_CODES = {
   STATEMENT_LEDGER_NEGATIVE_OPENING: "STATEMENT_LEDGER_NEGATIVE_OPENING",
   /** 500 from the customer statement routes (W-1475): an activity ledger event with a bad amount or day (or an inverted period) reached the ledger. A code bug; nothing is printed. */
   STATEMENT_LEDGER_BAD_INPUT: "STATEMENT_LEDGER_BAD_INPUT",
+  /** 500 from the receivables reader (W-1475 S1): a historical `at` that is not a local midnight in the tenant's zone (the end of a statement day). A code bug; nothing was read. */
+  RECEIVABLES_AT_NOT_DAY_END: "RECEIVABLES_AT_NOT_DAY_END",
+  /** 500 from the receivables reader (W-1475 S1): a historical `at` at or after `now` (today's figures come from the default body). A code bug; nothing was read. */
+  RECEIVABLES_AT_NOT_PAST: "RECEIVABLES_AT_NOT_PAST",
+  /** 500 from the receivables reader (W-1475 S1): a historical `at` with order `issuedNewestFirst`; the historical body reads in due order only. A code bug; nothing was read. */
+  RECEIVABLES_AT_ORDER_UNSUPPORTED: "RECEIVABLES_AT_ORDER_UNSUPPORTED",
   SUPPLIER_PAYMENT_NOT_POSITIVE: "SUPPLIER_PAYMENT_NOT_POSITIVE",
   SUPPLIER_PAYMENT_FULLY_PAID: "SUPPLIER_PAYMENT_FULLY_PAID",
   SUPPLIER_PAYMENT_OVER_BALANCE: "SUPPLIER_PAYMENT_OVER_BALANCE",
@@ -1232,6 +1243,8 @@ export const API_ERROR_CODES = {
   LEGACY_IMPORT_COMMITTED_REF: "LEGACY_IMPORT_COMMITTED_REF",
   /** 400 from any write whose audit row needs a reason (its AUDIT_EVENT_REGISTRY row says `reason: "required"`) when the reason is blank. Nothing was changed (W-1504). */
   AUDIT_REASON_REQUIRED: "AUDIT_REASON_REQUIRED",
+  /** 400 from the Activity feed when the asked range is wider than AUDIT_ACTIVITY_DEFAULT_DAYS (30). The feed reads at most 30 days until a (tenantId, createdAt) index lands (W-1504 SA-Q7). */
+  AUDIT_RANGE_TOO_WIDE: "AUDIT_RANGE_TOO_WIDE",
   /** 400 from bulk Set cost when one product appears twice in `items`: which cost wins is ambiguous, so nothing is written (W-1504 R-660). Send each product once. */
   SET_COST_DUPLICATE_PRODUCT: "SET_COST_DUPLICATE_PRODUCT",
 } as const;

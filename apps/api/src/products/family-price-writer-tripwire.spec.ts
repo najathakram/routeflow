@@ -28,6 +28,8 @@ const ROUTED: Record<string, string[]> = {
 
 /** File -> why a direct column write there can never reach a governed (variant or recipe) row. */
 const EXEMPT: Record<string, string> = {
+  "invoices/testing/issued-edit-db-harness.ts":
+    "Test-only DB-spec harness of the IF-2a issued-invoice edit specs (invoices/testing, imported only by *.db.spec.ts): it creates throwaway standalone Product rows (pricePerUnit) in its own `qa-*` tenants (assertTestTenant), never a governed variant or recipe row and never a live tenant.",
   "inventory/testing/order-stock-world.ts":
     "Test-only seeding fixture of the B284 order-stock DB specs (inventory/testing, imported only by *.db.spec.ts): it creates throwaway Product, Customer and User rows in `qa-*` tenants, never a governed variant or recipe row and never a live tenant.",
   "inventory/testing/count-db-harness.ts":

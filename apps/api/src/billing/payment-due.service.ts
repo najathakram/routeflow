@@ -69,6 +69,26 @@ export interface PaymentDueView {
   cardBy: string | null;
 }
 
+/** AUTOPAY-1 PR-N1: the figures the payment notice email states, read at send time (`noticeFacts`). */
+export interface PaymentNoticeFacts {
+  /** The banner's view (`due` keeps `cardBy = null`; the email reads the hold date below). */
+  view: PaymentDueView;
+  /** A: the first monthly charge. */
+  anchorAt: Date;
+  /** D = A - 72 h: the "pay by" / "add your card by" date. */
+  termsHoldUntil: Date;
+  /** Every OPEN RouteFlow invoice of the business (the planner's own read): any one holds the notice. */
+  openRfInvoiceCount: number;
+  /** The OPEN invoices settlement would void (`plan.voidInvoiceIds`); PR-I reads it. */
+  supersededOpenCount: number;
+  /** Their ids: PR-I yields a reminder only for these (SA "PR-I yield scope" (a)); a kept invoice is still reminded. */
+  supersededOpenIds: string[];
+  /** A catch-up claim is held (a session is open or settling): no email. */
+  claimHeld: boolean;
+  /** When the latest VALID billing-start override was written (Tier A), else null. */
+  billingStartOverrideAt: Date | null;
+}
+
 /**
  * Row 542c: the terms the banner SHOWED when the admin clicked (the SA-796 precondition pattern). Only compared with
  * the fresh plan's own view; never used for pricing, never passed to Stripe.
@@ -158,14 +178,28 @@ export class PaymentDueService {
   }
 
   /**
+   * AUTOPAY-1 PR-N1: what the "pay / add your card" email says, from the very read the banner and `pay()` use, plus
+   * the plan's A and its hold date D (the view hides D while a payment is due). Null when there is nothing to say.
+   */
+  async noticeFacts(tenantId: string, now: Date = new Date()): Promise<PaymentNoticeFacts | null> {
+    const { view, facts } = await this.read(tenantId, now);
+    return facts && (view.due || view.cardNeeded) ? { view, ...facts } : null;
+  }
+
+  /**
    * The view AND the planner's own stub total from ONE planner read, so `pay` prices the session from the very read
    * that decided eligibility (never the view's display amount, never a client value).
    */
   private async read(
     tenantId: string,
     now: Date,
-  ): Promise<{ view: PaymentDueView; stubCents: number; terms: TermsOf | null }> {
-    const none = { view: NOT_DUE, stubCents: 0, terms: null };
+  ): Promise<{
+    view: PaymentDueView;
+    stubCents: number;
+    terms: TermsOf | null;
+    facts: Omit<PaymentNoticeFacts, "view"> | null;
+  }> {
+    const none = { view: NOT_DUE, stubCents: 0, terms: null, facts: null };
     const report = await this.catchup.plan(tenantId, now);
     if (report.tenantClass !== "PRODUCTION") return none;
     if (report.ineligible.some(HIDES_THE_BILL)) return none;
@@ -183,6 +217,17 @@ export class PaymentDueService {
         plan,
         now,
       });
+    const facts = {
+      anchorAt: plan.anchorAt,
+      termsHoldUntil: plan.termsHoldUntil,
+      openRfInvoiceCount: report.rfInvoices.open,
+      supersededOpenCount: plan.voidInvoiceIds.length,
+      supersededOpenIds: [...plan.voidInvoiceIds],
+      claimHeld: report.claimState != null,
+      billingStartOverrideAt: report.billingStartOverride?.valid
+        ? (report.billingStartOverrideAt ?? null)
+        : null,
+    };
     // SA-801 / SA-806: nothing is charged now (the stub-free `trial` shape, or a line forgiven under the Stripe
     // minimum): the card is still needed, by D. Same eligibility as a bill (PRODUCTION, ACTIVE, manual invoicing, no
     // hiding ineligibility): an app-trial (TRIAL status) or read-only tenant is refused above by `tenant_not_active`.
@@ -196,6 +241,7 @@ export class PaymentDueService {
         },
         stubCents: plan.stub.totalCents,
         terms,
+        facts,
       };
     }
     const zone = await resolveZone(this.prisma, { tenantId });
@@ -212,6 +258,7 @@ export class PaymentDueService {
       },
       stubCents: plan.stub.totalCents,
       terms,
+      facts,
     };
   }
 

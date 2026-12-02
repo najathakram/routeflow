@@ -20,6 +20,7 @@ import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../auth/guards/roles.guard";
 import { Roles } from "../auth/decorators/roles.decorator";
 import { CurrentUser } from "../auth/decorators/current-user.decorator";
+import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { PlanFlagGuard } from "../billing/plan-flag.guard";
 import { RequirePlanFlag } from "../billing/require-plan-flag.decorator";
 import { InventoryService } from "./inventory.service";
@@ -67,8 +68,9 @@ export class InventoryController {
   @PermissionBase("cross-cutting lookup other areas need (spec-operator-permissions §4.3)")
   @Get("overview")
   @Roles(UserRole.OPERATOR, UserRole.DRIVER)
-  getStockOverview() {
-    return this.inventoryService.getStockOverview();
+  // Every role above reads the stock rows; the service fills the cost figures only for a cost viewer.
+  getStockOverview(@CurrentUser() user: JwtPayload) {
+    return this.inventoryService.getStockOverview(user);
   }
 
   /** W-1478: stock position for the PO screens (declared before any `:id` route). */
