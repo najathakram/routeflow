@@ -20,3 +20,18 @@ describe("InventoryController — POST purchase-orders/:id/receive body metatype
     expect(paramTypes?.[1]).not.toBe(Object);
   });
 });
+
+describe("InventoryController GET overview: the caller decides the cost figures", () => {
+  it("passes the signed-in user to the service, which applies the cost-access rule", async () => {
+    const getStockOverview = jest.fn().mockResolvedValue([]);
+    const ctrl = new InventoryController(
+      { getStockOverview } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+    const user = { sub: "u-driver", tenantId: "t-1", role: "DRIVER" };
+    await (ctrl.getStockOverview as (u: unknown) => Promise<unknown>)(user);
+    expect(getStockOverview).toHaveBeenCalledWith(user);
+  });
+});

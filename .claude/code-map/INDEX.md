@@ -1,9 +1,9 @@
 # Code Map — RouteFlow
 
 > Signature-level index of this repo. **Read this first; open only the files it points to.**
-> Last reconciled: see [`_meta.json`](_meta.json) `mappedSha`. Maintained by the `code-map`
-> skill — update it surgically after changes; trust the code over the map when they disagree.
-> Every file's exports and routes: [`generated/`](generated/README.md) (auto, fleet job).
+> Maintained by the `code-map` skill — update it surgically; trust the code over the map.
+> Shas: hand notes reviewed to [`_meta.json`](_meta.json) `mappedSha` (hand landings only);
+> [`generated/`](generated/README.md) (every file's exports and routes) at `generated.sha` (fleet job).
 
 ## Stack & shape
 
@@ -55,7 +55,7 @@ Every row here is a pointer, not a description — open the linked file for the 
 | Auth (mobile, SecureStore)                                     | [`mobile`](mobile.md) → `lib/api-client.ts`, `lib/auth.ts`                                                           |
 | A domain end-to-end (e.g. invoices)                            | api `src/invoices/` → web `app/(dashboard)/invoices/` → mobile `lib/api/invoices.ts`                                 |
 | Money / line totals (round, boxed)                             | [`packages`](packages.md) → `pricing` (`computeLineSubtotal`/`normalizeBoxesPieces`/`roundMoney`)                    |
-| Invoice↔Order sync (both directions)                           | api `invoices.service.ts` `reconcileOrderDraftInvoice` (fwd) + `recomputeOrderFromInvoices` (back)                   |
+| Invoice↔Order sync (both directions) | api `invoices.service.ts` `reconcileOrderDraftInvoice` (fwd), `recomputeOrderFromInvoices` (back; stock: `backsync-stock-settle.ts`) |
 | Delivered/billable basis for coverage (evidence, not status)    | `api/catchup-2026-09-21-src.md#invoices` — `invoices/delivered-basis-by-line.ts`                                     |
 | MSRP / suggested retail on invoices                            | in-flight branch, NOT on master — see `api/where-to-find.md`                                                         |
 | Duplicate purchase-invoice detection                           | [`api`](api/feature-modules-6.md) → `import/duplicate-match.service.ts`                                              |

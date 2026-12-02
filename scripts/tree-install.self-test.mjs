@@ -31,6 +31,7 @@ import {
   lockfileMismatches,
   main,
   rebaseLink,
+  storeRemove,
   storeStep,
   winAcl,
   workspaceDirs,
@@ -183,7 +184,11 @@ const fakeRun = (calls) => (cmd, args, opts) => {
 };
 const fakeAcl = {
   stripped: new Set(),
-  seal() {},
+  // Like `icacls <dir> /deny ... /T`: sealing a folder puts the ACE back on everything under it (the heal re-seals).
+  seal(dir) {
+    for (const p of [...fakeAcl.stripped])
+      if (p === dir || p.startsWith(dir + path.sep)) fakeAcl.stripped.delete(p);
+  },
   missing: (ps) => ps.filter((p) => fakeAcl.stripped.has(p)),
 };
 const testAcl = IS_WIN ? winAcl : fakeAcl;
@@ -260,8 +265,8 @@ check(
   [callsA[0].args.slice(1, 4), callsA[0].args.at(-2)],
   [["run", "--label", "tree-install-store"], "--store-step"],
 );
-const manifest = JSON.parse(fs.readFileSync(path.join(storeDir, MANIFEST), "utf8"));
-const plan = JSON.parse(fs.readFileSync(path.join(storeDir, PLAN_FILE), "utf8"));
+let manifest = JSON.parse(fs.readFileSync(path.join(storeDir, MANIFEST), "utf8"));
+let plan = JSON.parse(fs.readFileSync(path.join(storeDir, PLAN_FILE), "utf8"));
 check(
   "manifest: format, lockfile, content sha",
   [manifest.format, manifest.lockSha, manifest.contentSha.length],
@@ -379,6 +384,22 @@ check(
   [],
 );
 
+const linkAt = (l) => fs.lstatSync(path.join(storeDir, l.rel), { throwIfNoEntry: false });
+check(
+  "the sealed store keeps no link entries (the plan has them; their targets dangle after the rename)",
+  [plan.links.length > 0, plan.links.filter(linkAt).length],
+  [true, 0],
+);
+const seen = [];
+const recAcl = { seal() {}, missing: (ps) => (seen.push(ps.slice(1).join("|")), []) };
+for (const offset of [0, 1])
+  checkStore(storeDir, manifest, plan, sha, { acl: recAcl, offset, sample: 2 });
+check(
+  "the ACE sample rotates with the offset (same size, other files)",
+  [seen[0].split("|").length === seen[1].split("|").length, seen[0] !== seen[1]],
+  [true, true],
+);
+
 // the seal: a cleared read-only flag is not a fault (tree deleters clear it); a missing ACE is
 fs.chmodSync(sf, 0o644);
 check(
@@ -394,20 +415,141 @@ check(
   checkStore(storeDir, manifest, plan, sha, { acl: testAcl }).map((b) => b.replace(/ of \d+/, "")),
   ["deny ACE missing on 1 sampled"],
 );
+const reload = () => {
+  manifest = JSON.parse(fs.readFileSync(path.join(storeDir, MANIFEST), "utf8"));
+  plan = JSON.parse(fs.readFileSync(path.join(storeDir, PLAN_FILE), "utf8"));
+};
+const quarantined = () =>
+  fs.readdirSync(path.dirname(storeDir)).filter((d) => d.includes(".quarantine-"));
+const lk = path.join(storeDir, plan.links[0].rel); // part A's layout: the link stays in the store
+unseal(path.dirname(lk));
+fs.symlinkSync(path.join(tmp, "gone", "apps", "api"), lk, "junction"); // its target is gone
+reseal(path.dirname(lk));
 const treeC = mkTree("treeC");
 const callsC = [];
-check("tree C: failed check falls back, exit 0", await main(["--tree", treeC], deps(callsC)), 0);
+const logC = [];
 check(
-  "fallback ran npm ci in the tree under the slot, then postinstall",
-  [callsC[0].args[3], callsC[0].args.at(-1), callsC.length],
-  ["tree-install-fallback", treeC, 3],
+  "missing ACE: full re-hash matches the seal, store re-sealed, tree C links (no npm ci, no rebuild)",
+  [
+    await main(["--tree", treeC], deps(callsC, { log: (m) => logC.push(m) })),
+    callsC.length,
+    logC.some((m) => m.includes("re-sealed")),
+    testAcl.missing([sf]),
+    Boolean(fs.statSync(sf).mode & 0o222),
+    fs.existsSync(path.join(treeC, "node_modules", TREE_MARKER)),
+    Boolean(fs.lstatSync(lk, { throwIfNoEntry: false })),
+  ],
+  [0, 2, true, [], false, true, false],
 );
+if (IS_WIN) {
+  // pinned, not fixed: icacls /deny appends, so each heal adds one deny ACE to every path. Skipping paths that
+  // already have it needs an ACL read of every file (minutes); remove-then-deny leaves an unsealed window.
+  const other = path.join(storeDir, plan.files.find(([r]) => !r.includes("left-pad"))[0]);
+  const denies = spawnSync("icacls", [other], { encoding: "utf8" }).stdout.match(/\(DENY\)/g);
+  check(
+    "one heal adds one deny ACE to an untouched file (2 after build + 1 heal)",
+    denies?.length,
+    2,
+  );
+}
+const late = new Date(manifest.sealedAtMs + 60_000);
+unseal(sf);
+fs.utimesSync(sf, late, late); // a touch: mtime after the seal, content the same
+reseal(sf);
 check(
-  "fallback made no links",
-  fs.existsSync(path.join(treeC, "node_modules", TREE_MARKER)),
-  false,
+  "an mtime after the seal with the same content: re-sealed (mtime put back), tree links",
+  [
+    checkStore(storeDir, manifest, plan, sha, { acl: testAcl }).length,
+    await main(["--tree", mkTree("treeM")], deps([])),
+    checkStore(storeDir, manifest, plan, sha, { acl: testAcl }),
+    quarantined(),
+  ],
+  [1, 0, [], []],
+);
+unseal(sf);
+fs.chmodSync(sf, 0o644);
+fs.writeFileSync(sf, "module.exports = 2;\n"); // same size, new content, old mtime, ACE back
+const old = new Date(manifest.sealedAtMs - 5000);
+fs.utimesSync(sf, old, old);
+reseal(sf);
+check(
+  "a same-size rewrite with an old mtime and the ACE back passes the stat check",
+  checkStore(storeDir, manifest, plan, sha, { acl: testAcl }),
+  [],
+);
+unseal(sf);
+check(
+  "DEEP re-hashes even with another fault: both the missing ACE and the content change are reported",
+  checkStore(storeDir, manifest, plan, sha, { acl: testAcl, deep: true }).map((b) =>
+    b.replace(/ of \d+/, ""),
+  ),
+  ["deny ACE missing on 1 sampled", "content hash differs from the seal"],
 );
 reseal(sf);
+const treeQ = mkTree("treeQ");
+const callsQ = [];
+check(
+  "RF_TREE_INSTALL_DEEP=1 catches it: store quarantined (kept), rebuilt under the slot, tree links",
+  [
+    await main(["--tree", treeQ], deps(callsQ, { env: { ...env, RF_TREE_INSTALL_DEEP: "1" } })),
+    callsQ[0].args[3],
+    quarantined().length,
+    fs.readFileSync(
+      path.join(path.dirname(storeDir), quarantined()[0], "node_modules", "left-pad", "index.js"),
+      "utf8",
+    ),
+    fs.readFileSync(sf, "utf8"),
+    fs.existsSync(path.join(treeQ, "node_modules", TREE_MARKER)),
+  ],
+  [0, "tree-install-store", 1, "module.exports = 2;\n", "module.exports = 1;\n", true],
+);
+reload();
+unseal(sf);
+fs.chmodSync(sf, 0o644);
+fs.writeFileSync(sf, "module.exports = 3;\n"); // a write while the ACE is gone: mtime moves on
+const treeR = mkTree("treeR");
+const callsR = [];
+check(
+  "a missing ACE with changed content: re-hash differs, quarantined, rebuilt, tree links",
+  [
+    await main(["--tree", treeR], deps(callsR)),
+    callsR[0].args[3],
+    quarantined().length,
+    fs.readFileSync(sf, "utf8"),
+  ],
+  [0, "tree-install-store", 2, "module.exports = 1;\n"],
+);
+reload();
+const warns = [];
+const deadAcl = { seal() {}, missing: (ps) => ps }; // the ACE never shows: the heal cannot fix it
+const callsDead = [];
+check(
+  "a store still failing after the heal: npm ci fallback, a stderr WARNING each run",
+  [
+    await main(
+      ["--tree", mkTree("treeDead")],
+      deps(callsDead, { acl: deadAcl, warn: (m) => warns.push(m) }),
+    ),
+    callsDead[0].args[3],
+    warns.length,
+    /^WARNING tree-install: store \w{12} unusable/.test(warns[0]),
+  ],
+  [0, "tree-install-fallback", 1, true],
+);
+check(
+  "the kill switch falls back without a warning",
+  [
+    await main(
+      ["--tree", mkTree("treeK2")],
+      deps([], {
+        env: { ...env, RF_TREE_INSTALL: "off" },
+        warn: (m) => warns.push(m),
+      }),
+    ),
+    warns.length,
+  ],
+  [0, 1],
+);
 const treeN = mkTree("treeN");
 const callsN = [];
 check(
@@ -465,6 +607,9 @@ check("unknown argument is refused", await outcome(() => main(["--dry-run"], dep
 const treeF = mkTree("treeF");
 const storeBase2 = path.join(tmp, "store2");
 const callsF = [];
+const v2b = path.join(storeBase2, `v${FORMAT}`);
+fs.mkdirSync(path.join(v2b, "x.building-999999999-1"), { recursive: true });
+fs.mkdirSync(path.join(v2b, `y.building-${process.pid}-1`), { recursive: true });
 const racing = (cmd, args, opts) => {
   const r = fakeRun(callsF)(cmd, args, opts);
   if (args.at(-2) === "--store-step") write(path.join(treeF, "node_modules", "other", "x.js"), "x");
@@ -480,6 +625,46 @@ check(
     fs.existsSync(path.join(storeBase2, `v${FORMAT}`, sha, MANIFEST)),
   ],
   ["refused", ["other"], true],
+);
+check(
+  "the next build deletes no other run's .building folder, ended or live (part B's GC removes them)",
+  fs.readdirSync(v2b).filter((d) => d.includes(".building-")),
+  ["x.building-999999999-1", `y.building-${process.pid}-1`],
+);
+// R-725 LOW: an ended run's build that cannot be deleted (Windows: a deny-delete ACE; elsewhere a read-only parent)
+// must not stop the next build: nothing deletes it, so the store builds and the tree links with no fallback
+const storeStuck = path.join(tmp, "store-stuck");
+const stuck = path.join(storeStuck, `v${FORMAT}`, "z.building-999999999-1");
+write(path.join(stuck, "locked", "f.js"), "x");
+const lockStuck = (on) =>
+  IS_WIN
+    ? spawnSync(
+        "icacls",
+        on
+          ? [stuck, "/deny", "*S-1-1-0:(OI)(CI)(DE,DC)", "/T", "/Q"]
+          : [stuck, "/remove:d", "*S-1-1-0", "/T", "/Q"],
+      )
+    : fs.chmodSync(path.join(stuck, "locked"), on ? 0o555 : 0o755);
+lockStuck(true);
+const callsZ = [];
+let codeZ;
+const outZ = await outcome(async () => {
+  codeZ = await main(
+    ["--tree", mkTree("treeZ")],
+    deps(callsZ, { env: { RF_INSTALL_STORE: storeStuck } }),
+  );
+});
+lockStuck(false);
+check(
+  "an ended run's build that cannot be deleted does not stop the next build: built, linked, no fallback",
+  [
+    outZ,
+    codeZ,
+    callsZ[0]?.args[3],
+    callsZ.filter((c) => c.args[3] === "tree-install-fallback").length,
+    fs.existsSync(path.join(stuck, "locked", "f.js")),
+  ],
+  ["no throw", 0, "tree-install-store", 0, true],
 );
 
 // fix 3: every link target is judged before the first write
@@ -522,24 +707,23 @@ check(
 
 // LOW: the plan file is sealed by its hash
 const planPath = path.join(storeDir, PLAN_FILE);
-const planOrig = fs.readFileSync(planPath);
 unseal(planPath);
 fs.chmodSync(planPath, 0o644);
 fs.writeFileSync(planPath, JSON.stringify({ ...plan, files: plan.files.slice(1) }));
 const treeH = mkTree("treeH");
 const callsH = [];
+const qBefore = quarantined().length;
 check(
-  "a changed plan file: falls back to npm ci, no links",
+  "a changed plan file: quarantined and rebuilt, tree links",
   [
     await main(["--tree", treeH], deps(callsH)),
     callsH[0].args[3],
+    quarantined().length - qBefore,
     fs.existsSync(path.join(treeH, "node_modules", TREE_MARKER)),
   ],
-  [0, "tree-install-fallback", false],
+  [0, "tree-install-store", 1, true],
 );
-fs.writeFileSync(planPath, planOrig);
-fs.chmodSync(planPath, 0o444);
-reseal(planPath);
+reload();
 
 // a stopped run's rerun: node_modules with no tree-install marker gets the recovery hint
 const message = async (fn) => {
@@ -561,6 +745,64 @@ check(
   "node_modules with the marker (a finished install): plain refusal, no hint",
   /stopped part-way/.test(await message(() => main(["--tree", treeA], deps([])))),
   false,
+);
+
+// The store-root guard (lead ruling 2026-12-01): under the store root only a link entry (never followed) or a path
+// inside this run's own unsealed build may be deleted; a quarantine is a rename. Nothing else, by any code path.
+const gRoot = path.join(tmp, "guard", "v2");
+const sealedDir = path.join(gRoot, "s".repeat(8));
+write(path.join(sealedDir, "node_modules", "a", "i.js"), "x");
+const gTarget = path.join(tmp, "guard", "target");
+write(path.join(gTarget, "k.js"), "k");
+const linkEntry = path.join(sealedDir, "node_modules", "lnk");
+fs.symlinkSync(gTarget, linkEntry, "junction");
+const ownB = path.join(gRoot, `s.building-${process.pid}-1`);
+write(path.join(ownB, ".cache", "c"), "c");
+const otherB = path.join(gRoot, "s.building-999999999-1");
+write(path.join(otherB, ".cache", "c"), "c");
+const refusedDel = async (fn) => /refused to delete/.test(await message(fn));
+check(
+  "the store-root guard refuses a sealed store's folder, another run's build, and its own build's root",
+  [
+    await refusedDel(() => storeRemove(path.join(sealedDir, "node_modules"))),
+    await refusedDel(() => storeRemove(sealedDir, ownB)),
+    await refusedDel(() => storeRemove(path.join(otherB, ".cache"), otherB)),
+    await refusedDel(() => storeRemove(ownB, ownB)),
+    fs.existsSync(path.join(sealedDir, "node_modules", "a", "i.js")),
+    fs.existsSync(path.join(otherB, ".cache", "c")),
+  ],
+  [true, true, true, true, true, true],
+);
+check(
+  "the store-root guard unlinks a link entry (its target untouched) and clears a path in this run's own build",
+  [
+    await outcome(() => storeRemove(linkEntry)),
+    fs.existsSync(linkEntry),
+    fs.existsSync(path.join(gTarget, "k.js")),
+    await outcome(() => storeRemove(path.join(ownB, ".cache"), ownB)),
+    fs.existsSync(path.join(ownB, ".cache")),
+  ],
+  ["no throw", false, true, "no throw", false],
+);
+write(path.join(ownB, ".prisma", "p"), "p");
+write(path.join(ownB, MANIFEST), "{}");
+check(
+  "the store-root guard refuses even this run's own build once its manifest is written (sealing)",
+  [
+    await refusedDel(() => storeRemove(path.join(ownB, ".prisma"), ownB)),
+    fs.existsSync(path.join(ownB, ".prisma", "p")),
+  ],
+  [true, true],
+);
+const src = fs.readFileSync(path.join(import.meta.dirname, "tree-install.mjs"), "utf8");
+const guardFn = /export function storeRemove[\s\S]*?\n}\n/.exec(src)?.[0] ?? "";
+check(
+  "every delete in tree-install.mjs goes through the store-root guard",
+  [
+    guardFn.length > 0,
+    src.replace(guardFn, "").match(/\b(rmSync|rmdirSync|unlinkSync|rm|rmdir|unlink)\s*\(/g) ?? [],
+  ],
+  [true, []],
 );
 
 // Windows: store paths past MAX_PATH (260): the real store root is long (~/.routeflow/install-store/v2/<64-hex sha>)

@@ -26,6 +26,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { findPython, probePort } from "./graph.mjs";
+import { stampGraph } from "./lib/graph-stamp.mjs";
 
 const require = createRequire(import.meta.url);
 const core = require("./lib/graph-core.cjs");
@@ -537,6 +538,12 @@ async function refreshBuild(o) {
   });
   log(
     `BUILT_AT: ${rec.sha.slice(0, 9)}, ${rec.nodes ?? "?"} nodes, canary ${rec.canary}${rec.canary !== "pass" ? " (cross-package: blind, keep the @routeflow/* grep rule)" : ""}`,
+  );
+  const stamp = stampGraph(graph, target);
+  log(
+    stamp === "absent"
+      ? "WARNING: graph.json has no built_at_commit stamp; the MCP server cannot report this graph's sha"
+      : `graph stamp: ${stamp} (${target.slice(0, 9)})`,
   );
   log(`pruned backups: ${pruneBackups(host).join(", ") || "none"}`);
   clearAlert(host);

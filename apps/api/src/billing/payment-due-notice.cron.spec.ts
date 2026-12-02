@@ -8,6 +8,7 @@ jest.mock("../common/db-locks", () => ({
   LockUnavailableError: class extends Error {},
 }));
 
+import { Logger } from "@nestjs/common";
 import { readFileSync } from "fs";
 import { join } from "path";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
@@ -106,6 +107,48 @@ describe("PR-N1 the notice cron", () => {
     open = 0;
     await h.cron.runAt(new Date(+DEC_9 + 3600_000));
     expect(h.sendPlatform).toHaveBeenCalledTimes(1);
+  });
+
+  it("I.5 after PR-I, a prompted business whose only OPEN invoice is superseded at settle gets the card notice and no reminder", async () => {
+    // the reminder half is I.3 (runRemind yields to this prompt); here: the hold counts only invoices settle keeps
+    const only = noticeHarness({
+      facts: () => noticeFacts({ openRfInvoiceCount: 1, supersededOpenCount: 1 }),
+    });
+    expect(await only.cron.runAt(DEC_9)).toMatchObject({ held: 0 });
+    expect(only.sendPlatform).toHaveBeenCalledTimes(1);
+    // an OPEN invoice settle would NOT void still holds it (N1.9)
+    const kept = noticeHarness({
+      facts: () => noticeFacts({ openRfInvoiceCount: 2, supersededOpenCount: 1 }),
+    });
+    expect(await kept.cron.runAt(DEC_9)).toMatchObject({ held: 1, sent: {} });
+    expect(kept.sendPlatform).not.toHaveBeenCalled();
+  });
+
+  it("I.5 (R-607 LOW): the held log line names the kept OPEN invoice ids, not the superseded ones", async () => {
+    const warn = jest.spyOn(Logger.prototype, "warn").mockImplementation(() => undefined);
+    try {
+      const kept = noticeHarness({
+        facts: () =>
+          noticeFacts({
+            openRfInvoiceCount: 2,
+            supersededOpenCount: 1,
+            supersededOpenIds: ["rf-void"],
+          }),
+      });
+      kept.prisma.rfInvoice = {
+        findMany: jest.fn(async () => [{ id: "rf-kept" }, { id: "rf-void" }]),
+      };
+      expect(await kept.cron.runAt(DEC_9)).toMatchObject({ held: 1 });
+      expect(kept.prisma.rfInvoice.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { tenantId: "t1", status: "OPEN" } }),
+      );
+      const held = warn.mock.calls.map((c) => String(c[0])).filter((m) => m.includes("held"));
+      expect(held).toHaveLength(1);
+      expect(held[0]).toContain("rf-kept");
+      expect(held[0]).not.toContain("rf-void");
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("N1.12 each send writes the claim and a payment-notice.sent audit row; a failed or empty send writes neither (L-401)", async () => {

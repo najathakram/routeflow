@@ -352,6 +352,8 @@ export const API_ERROR_CODES = {
   BILL_STATE_CHANGED: "BILL_STATE_CHANGED",
   BILL_VOID: "BILL_VOID",
   RETURN_NOTHING_BILLED: "RETURN_NOTHING_BILLED",
+  /** Amendment 2 (IF-1S), POST /returns/:id/refund 400: never invoiced, and earlier refunds already cover these items. */
+  RETURN_ALREADY_REFUNDED: "RETURN_ALREADY_REFUNDED",
   /** SA-1042 B9b, POST /returns 400: the item names an order line that is not on this order, is CANCELLED, or is another product. */
   RETURN_LINE_NOT_ON_ORDER: "RETURN_LINE_NOT_ON_ORDER",
   /** SA-1042 B9b, POST /returns 400: a line item mixes `qty` with `boxes`/`pieces`, or splits a line that is not split. */
@@ -559,6 +561,10 @@ export const API_ERROR_CODES = {
    * balance }] }` with each changed invoice's fresh balance. Nothing is written; refresh the figures and save again.
    */
   ALLOCATION_BALANCE_CHANGED: "ALLOCATION_BALANCE_CHANGED",
+  /** 409 from POST /invoices/payments/record (W-1503 A3): the open invoices changed since the preview. Body `{ plan }` is the fresh preview; redraw and save again. */
+  ALLOCATION_PLAN_CHANGED: "ALLOCATION_PLAN_CHANGED",
+  /** 403 from POST /invoices/payments/record (W-1503 A3): a split that is not oldest first, by a person without SPLIT_PAYMENT_BY_HAND. */
+  HAND_ALLOCATION_NOT_ALLOWED: "HAND_ALLOCATION_NOT_ALLOWED",
   INVOICE_CHANGED_DURING_EDIT: "INVOICE_CHANGED_DURING_EDIT",
   EMAIL_NOT_CONFIGURED: "EMAIL_NOT_CONFIGURED",
   /** W-1286 (SA-1202 C28): an invoice email has no routable recipient (none on file, or an import sentinel). Read the code, never the message. */
@@ -645,6 +651,7 @@ export const API_ERROR_CODES = {
   SELF_SERVE_PLAN_NOT_ALLOWED: "SELF_SERVE_PLAN_NOT_ALLOWED",
   CUSTOM_FEE_PLAN_PICK_REFUSED: "CUSTOM_FEE_PLAN_PICK_REFUSED",
   PLAN_PICK_ASK_FOR_LINK: "PLAN_PICK_ASK_FOR_LINK",
+  /** 503 from subscribe / upgrade: the card-first switch could not be read and this pick would make a business with no card ACTIVE. Nothing was written; retry (AUTOPAY-1 PR-G). */
   CARD_FIRST_UNAVAILABLE: "CARD_FIRST_UNAVAILABLE",
   PAYMENT_OVERDUE: "PAYMENT_OVERDUE",
   PAYMENT_STATE_UNKNOWN: "PAYMENT_STATE_UNKNOWN",
@@ -1240,6 +1247,10 @@ export const API_ERROR_CODES = {
   AUDIT_REASON_REQUIRED: "AUDIT_REASON_REQUIRED",
   /** 403 from PATCH /invoices/:id/terms (W-1487 item 22): only an admin may change an issued invoice's payment terms or due date. Nothing was written. */
   INVOICE_TERMS_ADMIN_ONLY: "INVOICE_TERMS_ADMIN_ONLY",
+  /** 400 from the Activity feed when the asked range is wider than AUDIT_ACTIVITY_DEFAULT_DAYS (30). The feed reads at most 30 days until a (tenantId, createdAt) index lands (W-1504 SA-Q7). */
+  AUDIT_RANGE_TOO_WIDE: "AUDIT_RANGE_TOO_WIDE",
+  /** 400 from bulk Set cost when one product appears twice in `items`: which cost wins is ambiguous, so nothing is written (W-1504 R-660). Send each product once. */
+  SET_COST_DUPLICATE_PRODUCT: "SET_COST_DUPLICATE_PRODUCT",
 } as const;
 
 /** The `flag` of a PLAN_GATE body that gates a count (a meter), not a feature flag. Not an error code. */

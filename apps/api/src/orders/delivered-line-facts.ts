@@ -64,6 +64,19 @@ const evidenceByModes = new WeakMap<DeliveredModes, LoadedEvidence>();
 /** The evidence the decisions in `modes` were made from (undefined when the order held no live delivered line). */
 export const evidenceOfModes = (modes: DeliveredModes): LoadedEvidence | undefined =>
   evidenceByModes.get(modes);
+const factsByModes = new WeakMap<DeliveredModes, DeliveredLineFacts>();
+/** IF-1S PR 2: the facts the decisions in `modes` were made from (undefined when the order held no live delivered line). */
+export const factsOfModes = (modes: DeliveredModes | undefined): DeliveredLineFacts | undefined =>
+  modes ? factsByModes.get(modes) : undefined;
+
+/**
+ * IF-1S PR 2: the switch read for an edit whose order holds no live delivered line (no facts were loaded): the engine's
+ * delivered-0 refusal and its always-restate. The same helper the facts read, so this file stays its one caller.
+ */
+export const readInvoiceLed = (
+  deps: DeliveredModeInput["deps"],
+  tenantId: string | null | undefined,
+) => isInvoiceLed(deps.featureConfig, tenantId);
 
 export async function loadDeliveredLineFacts(
   i: DeliveredModeInput,
@@ -135,6 +148,7 @@ export async function deliveredLineModes(i: DeliveredModeInput): Promise<Deliver
   const facts = await loadDeliveredLineFacts(i, out);
   for (const l of i.held) if (isDeliveredLine(l)) modes.set(l.id, deliveredLineEditMode(l, facts));
   if (out.evidence) evidenceByModes.set(modes, out.evidence);
+  factsByModes.set(modes, facts);
   return modes;
 }
 

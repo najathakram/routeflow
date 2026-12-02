@@ -1,6 +1,12 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
-import { AUTO_LOCKS_PAUSED_KEY, type AutoLockSwitch } from "./auto-lock-gate";
+import {
+  AUTO_LOCK_KINDS,
+  AUTO_LOCK_RELEASED_KINDS_KEY,
+  AUTO_LOCKS_PAUSED_KEY,
+  type AutoLockKind,
+  type AutoLockSwitch,
+} from "./auto-lock-gate";
 
 export interface AutoLockSwitchState {
   paused: boolean;
@@ -29,6 +35,48 @@ export function parseAutoLockAt(raw: string | null | undefined): Date | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * AUTOPAY-1 PR-D (amendment 6): the stored release value is a JSON object `{"payment_overdue":"<ISO>"}`. A known kind
+ * with a valid instant is released from that instant on (the gate compares it to `now`). A bad entry - an unknown
+ * kind, a non-string or invalid instant - releases nothing; a value that is not a JSON object releases nothing.
+ * Either way `warn` is called ONCE naming the key, echoing at most 64 chars of the value. Missing or blank = none, silently.
+ */
+export function parseAutoLockReleases(
+  raw: string | null | undefined,
+  warn?: (message: string) => void,
+): ReadonlyMap<AutoLockKind, Date> {
+  const out = new Map<AutoLockKind, Date>();
+  if (raw == null || raw.trim() === "") return out;
+  let bad = false;
+  try {
+    const v: unknown = JSON.parse(raw);
+    if (!v || typeof v !== "object" || Array.isArray(v)) {
+      bad = true;
+    } else {
+      for (const [k, at] of Object.entries(v as Record<string, unknown>)) {
+        const d = typeof at === "string" ? new Date(at) : null;
+        if (
+          !(AUTO_LOCK_KINDS as readonly string[]).includes(k) ||
+          !d ||
+          Number.isNaN(d.getTime())
+        ) {
+          bad = true;
+          continue;
+        }
+        out.set(k as AutoLockKind, d);
+      }
+    }
+  } catch {
+    bad = true;
+  }
+  if (bad) {
+    warn?.(
+      `${AUTO_LOCK_RELEASED_KINDS_KEY} has entries that release nothing (want {"<kind>":"<ISO instant>"}): ${raw.slice(0, 64)}`,
+    );
+  }
+  return out;
 }
 
 /**
@@ -134,6 +182,27 @@ export class AutoLockSwitchService implements AutoLockSwitch {
    */
   async unpausedSince(): Promise<Date | null> {
     return (await this.getState()).unpausedAt;
+  }
+
+  /**
+   * AUTOPAY-1 PR-D (amendment 6): each released kind with its release instant, from ONE key
+   * (`AUTO_LOCK_RELEASED_KINDS_KEY`). Read only for a paused, protected tenant's lock decision (or a dunning stale-final
+   * boundary), UNCACHED so a revoked release is seen at once, on this service's own `this.prisma` (a second pool
+   * connection when the caller is inside a transaction). A read error releases nothing (the held direction).
+   */
+  async releases(): Promise<ReadonlyMap<AutoLockKind, Date>> {
+    try {
+      const rows = await this.prisma.$queryRaw<{ value: string }[]>`
+        SELECT value FROM "PlatformConfig" WHERE key = ${AUTO_LOCK_RELEASED_KINDS_KEY} LIMIT 1
+      `;
+      return parseAutoLockReleases(rows[0]?.value, (m) => this.logger.warn(m));
+    } catch (err) {
+      this.logger.error(
+        "Failed to read platform.autoLockReleasedKinds - nothing released",
+        err as Error,
+      );
+      return new Map();
+    }
   }
 
   /** Super admin only (the controller): writes the switch with its reason and actor, then refreshes the cache. */

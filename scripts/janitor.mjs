@@ -48,7 +48,8 @@
 // a BARE `cmd /c rmdir "<path>"` (no `/s`, which only detaches the reparse
 // point) BEFORE running `cmd /c rmdir /s /q "<path>"` on what remains.
 //
-// Usage:
+// Usage (an option not listed here, one written --option=value, a stray word, or a repeated option
+// exits 2 before anything runs; values go after a space):
 //   node scripts/janitor.mjs                    report-only (default)
 //   node scripts/janitor.mjs --apply [--target <gb>]   reclaim, default target 10
 //   node scripts/janitor.mjs --preflight <gb>   exit 1 if free space < <gb>
@@ -57,8 +58,14 @@
 //                                               worktrees that are clean, on origin/*, idle 24h+
 //   node scripts/janitor.mjs --worktrees-only [--apply]   steps 1-3 only: never docker, npm cache,
 //                                               proofs or Jest; no free-space target unless given
+//   node scripts/janitor.mjs --only <steps> [--apply]     the listed steps only, e.g. `--only 7` for
+//                                               stale Jest entries (no tree is evaluated without a
+//                                               step 1-3). No free-space target unless given. A
+//                                               malformed list stops the run (never "every step").
 //   node scripts/janitor.mjs --paths <file> [--apply]     act ONLY on the listed trees (implies
-//                                               --worktrees-only); every other tree is report-only.
+//                                               --worktrees-only). Only they are evaluated; other
+//                                               trees are just counted (--report-unlisted reports
+//                                               them). Every tree is still scanned for links in.
 //                                               A listed DETACHED tree may go on the detached-HEAD
 //                                               proof; a listed tree with a missing/damaged index
 //                                               or a stale index.lock may go when its HEAD is on
@@ -77,8 +84,11 @@
 //                                               stops the whole run. Report-first (files per tree; --sizes
 //                                               adds exact GB, ~20-45 s a tree); --apply clears tree by
 //                                               tree and reports GB freed.
+//                                               --idle-hours <n> (default 24, at least 2) shortens that
+//                                               window; under 24 a tree must ALSO be clean with every
+//                                               commit on the live origin.
 //                                               Known limit: on macOS/Linux a rename never fails for a held
-//                                               cwd, so only the `lsof` cwd list and the 24h rule guard there.
+//                                               cwd, so only the `lsof` cwd list and the idle window guard there.
 //
 // Preflight threshold guidance (enforced for installs by heavy-slot (install class) and install-guard):
 //   > 10 GB  normal — proceed with anything
@@ -140,6 +150,8 @@ export function jestCacheDeleteRefusal(targetReal, rootsReal, { caseInsensitive 
 }
 export const DEFAULT_TARGET_GB = 10;
 export const RECENT_ACTIVITY_HOURS = 24;
+/** --modules-only --idle-hours floor (owner 2026-12-01: "no session activity in 2 hours"). */
+export const MIN_MODULES_IDLE_HOURS = 2;
 
 // ---------------------------------------------------------------------------
 // Pure classification logic — unit-tested with fixtures in
@@ -822,17 +834,49 @@ export function mainlineCommits(repoRoot, masterRef = "origin/master") {
   return mainlineCache.get(key);
 }
 
+const FULL_SHA = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
+// Whether one commit is behind another never changes, so an answer git actually gave about two full
+// shas is kept for the run. A ref name can move, and a failed ask (missing object, a spawn that died
+// under load) is no answer: neither is ever cached.
+const ancestryCache = new Map();
+
 /** Does `ancestor` exist and lie in `descendant`'s history (or equal it)? Any failure: false. */
-function isAncestorOrSelf(repoRoot, ancestor, descendant) {
+export function isAncestorOrSelf(repoRoot, ancestor, descendant) {
   if (!ancestor || !descendant) return false;
+  const key =
+    FULL_SHA.test(ancestor) && FULL_SHA.test(descendant)
+      ? `${repoRoot}\0${ancestor}\0${descendant}`
+      : null;
+  if (key && ancestryCache.has(key)) return ancestryCache.get(key);
   try {
     execFileSync("git", ["-C", repoRoot, "merge-base", "--is-ancestor", ancestor, descendant], {
       stdio: "ignore",
     });
+    if (key) ancestryCache.set(key, true);
     return true;
-  } catch {
+  } catch (e) {
+    if (key && e.status === 1) ancestryCache.set(key, false); // exit 1 is git's real "no"
     return false; // not an ancestor, or an object missing locally: not proven
   }
+}
+
+const commitOf = (repoRoot, rev) =>
+  trySh("git", ["-C", repoRoot, "rev-parse", "--verify", "--quiet", `${rev}^{commit}`]);
+
+/**
+ * The commits above `tip` on the way to any of `heads`, from ONE rev-list (--ancestry-path): a head
+ * in this set has `tip` in its history. One merge-base per head cost about 3,000 processes per tree.
+ * A head with no local object is left out (--ignore-missing). A missing tip or any failure: null.
+ */
+function commitsAbove(repoRoot, tip, heads) {
+  const bottom = commitOf(repoRoot, tip);
+  if (!bottom) return null;
+  const out = gitRaw(
+    repoRoot,
+    ["rev-list", "--ancestry-path", "--ignore-missing", "--stdin"],
+    Buffer.from(`^${bottom}\n${heads.filter((h) => FULL_SHA.test(h)).join("\n")}\n`),
+  );
+  return out && new Set(out.toString("utf8").split("\n").filter(Boolean));
 }
 
 /**
@@ -847,13 +891,18 @@ function isAncestorOrSelf(repoRoot, ancestor, descendant) {
  */
 export function mergedPrCoversTip(repoRoot, tip, prs, masterRef = "origin/master") {
   if (!tip || !Array.isArray(prs)) return false;
-  return prs.some((p) => {
-    const head = p?.headRefOid;
-    const mergeCommit = p?.mergeCommit?.oid;
-    if (!head || !mergeCommit) return false;
-    if (!isAncestorOrSelf(repoRoot, mergeCommit, masterRef)) return false;
-    return head === tip || isAncestorOrSelf(repoRoot, tip, head);
-  });
+  const merged = prs.filter((p) => p?.headRefOid && p?.mergeCommit?.oid);
+  if (merged.length === 0) return false;
+  // Who holds the tip first (one process for every PR), then "on master?" for those few only.
+  const above = commitsAbove(
+    repoRoot,
+    tip,
+    merged.map((p) => p.headRefOid),
+  );
+  const covering = merged.filter((p) => p.headRefOid === tip || above?.has(p.headRefOid));
+  if (covering.length === 0) return false;
+  const master = commitOf(repoRoot, masterRef); // a sha, so the answers below are cached
+  return covering.some((p) => isAncestorOrSelf(repoRoot, p.mergeCommit.oid, master));
 }
 
 /** B800/#1732: GitHub says a MERGED PR on this branch covers this local tip. Any failure: false. */
@@ -1268,23 +1317,25 @@ function findNodeModulesDirs(worktreePath) {
 // a plain `git worktree remove`; never --force, never a recursive delete).
 // ---------------------------------------------------------------------------
 
-/** Merged-into-master PRs (`number,headRefOid,mergeCommit`) in ONE gh call; null when gh can't answer. */
-function ghMergedPrs(repoRoot) {
-  const out = trySh(
+/**
+ * Every merged PR (`number,headRefOid,mergeCommit`), whatever its base, in ONE gh call; null when gh
+ * can't answer. Being merged proves nothing by itself: mergedPrCoversTip and the tree proof both
+ * require the merge commit on origin/master. A cut-off list only proves fewer trees.
+ */
+export function ghMergedPrs(repoRoot, run = trySh) {
+  const out = run(
     "gh",
     [
       "pr",
       "list",
       "--state",
       "merged",
-      "--base",
-      "master",
       "--limit",
-      "3000",
+      "10000",
       "--json",
       "number,headRefOid,mergeCommit",
     ],
-    { cwd: repoRoot, timeout: 120_000, maxBuffer: 64 * 1024 * 1024 },
+    { cwd: repoRoot, timeout: 300_000, maxBuffer: 64 * 1024 * 1024 },
   );
   try {
     return out ? JSON.parse(out) : null;
@@ -1444,8 +1495,11 @@ export function buildPlan(repoRoot, mainCheckoutPath, worktreesRoot, opts = {}) 
   const actions = [];
   const skipped = [];
   const nowMs = Date.now();
+  // --only without a step 1-3 asks nothing about any tree.
+  const only = opts.only ?? null;
+  const wantTrees = !only || [...WORKTREE_STEPS].some((s) => only.has(s));
   // Row 719: ONE scan of every tree's node_modules links, reused for each candidate below.
-  const linkScan = scanLinkTargets(worktrees.map((w) => w.path));
+  const linkScan = wantTrees ? scanLinkTargets(worktrees.map((w) => w.path)) : null;
   // --paths: only a LISTED tree may use the detached-HEAD proof or the broken-index rule.
   const paths = opts.paths ?? null;
   const isListed = (p) => !!paths && paths.some((x) => samePath(p, x, isWindows()));
@@ -1464,7 +1518,26 @@ export function buildPlan(repoRoot, mainCheckoutPath, worktreesRoot, opts = {}) 
     }
   }
 
-  for (const wt of worktrees) {
+  // --paths acts only on listed trees, so only they are evaluated (each one costs git calls). The
+  // link scan above still covers EVERY tree: a link from an unlisted one must protect a listed one.
+  const listedOnly = !!paths && !opts.reportUnlisted;
+  let candidates = listedOnly ? worktrees.filter((w) => isListed(w.path)) : worktrees;
+  if (!wantTrees) {
+    candidates = [];
+    skipped.push({
+      worktree: "(all)",
+      branch: "-",
+      reason: `${worktrees.length} trees: not evaluated, nor orphan dirs (--only has no step 1-3)`,
+    });
+  } else if (listedOnly) {
+    skipped.push({
+      worktree: "(unlisted)",
+      branch: "-",
+      reason: `${worktrees.length - candidates.length} tree(s) not in --paths: not evaluated, nor orphan dirs, proofs or caches (--report-unlisted reports them)`,
+    });
+  }
+
+  for (const wt of candidates) {
     const name = wt.path.split(/[\\/]/).pop();
     const isMainCheckout = resolve(wt.path) === resolve(mainCheckoutPath);
     const plainCandidate = !isMainCheckout && !wt.locked && !isProtectedWorktreeName(name);
@@ -1563,8 +1636,9 @@ export function buildPlan(repoRoot, mainCheckoutPath, worktreesRoot, opts = {}) 
       skipped.push({ worktree: name, branch: wt.branch, reason: verdict.reason });
     }
   }
+  if (listedOnly) return { actions, skipped };
 
-  if (existsSync(worktreesRoot)) {
+  if (wantTrees && existsSync(worktreesRoot)) {
     const listedPaths = worktrees.map((w) => w.path);
     const dirNames = readdirSync(worktreesRoot);
     for (const orphan of findOrphanWorktreeDirs(listedPaths, dirNames, worktreesRoot)) {
@@ -1647,12 +1721,14 @@ export function buildPlan(repoRoot, mainCheckoutPath, worktreesRoot, opts = {}) 
   // #2671: Jest caches. The legacy SHARED default cache in the OS temp dir (every verify from a new
   // worktree path re-keyed it; it reached 8 GB) and each worktree's per-workspace `.jest-cache`.
   // Only entries untouched for JEST_CACHE_AGE_DAYS go; a live run's recent entries stay.
-  actions.push(
-    ...planJestCacheActions(
-      jestCacheRoots(worktrees.map((w) => w.path).concat(mainCheckoutPath)),
-      now,
-    ),
-  );
+  if (!only || only.has(7)) {
+    actions.push(
+      ...planJestCacheActions(
+        jestCacheRoots(worktrees.map((w) => w.path).concat(mainCheckoutPath)),
+        now,
+      ),
+    );
+  }
 
   return { actions, skipped };
 }
@@ -2276,20 +2352,38 @@ function gitReport(repoRoot, args) {
 
 export const WORKTREE_STEPS = new Set([1, 2, 3]);
 
+/**
+ * `--only <steps>` ("7" or "1,7"): the set of steps, or null when the flag is absent. Anything unsure
+ * throws, because a misread step list must never turn into "every step".
+ */
+export function parseOnlySteps(argv) {
+  const flags = argv.filter((a) => a.startsWith("--only"));
+  if (flags.length === 0) return null;
+  const value =
+    flags.length === 1 && flags[0] === "--only" ? argv[argv.indexOf("--only") + 1] : null;
+  if (!/^[1-7](,[1-7])*$/.test(value ?? "")) {
+    throw new Error(
+      "--only needs one list of steps 1-7, written once, after a space: --only 7 or --only 1,7",
+    );
+  }
+  return new Set(value.split(",").map(Number));
+}
+
 /** --paths entries: an absolute path stands; a relative one is the repo root's, never the cwd's. */
 export function resolveListedPaths(list, root) {
   return list.map((p) => (isAbsolute(p) ? p : resolve(root, p)));
 }
 
 /**
- * Narrow a plan for --worktrees-only / --paths. Both keep steps 1-3 only. --paths also keeps ONLY
- * actions on listed trees, makes each whole-tree removal plain (never --force), and drops a listed
- * tree's node_modules clear when the tree itself is being removed (git takes it, after the junction
- * unlink). Everything dropped comes back in `reported`, so the report still shows it.
+ * Narrow a plan for --only / --worktrees-only / --paths. --only keeps the named steps; the other two
+ * keep steps 1-3. Every narrowed whole-tree removal is plain (never --force). --paths also keeps ONLY
+ * actions on listed trees, and drops a listed tree's node_modules clear when the tree itself is being
+ * removed (git takes it, after the junction unlink). Everything dropped comes back in `reported`, so
+ * the report still shows it.
  */
 export function scopePlan(
   actions,
-  { worktreesOnly = false, paths = null, caseInsensitive = false } = {},
+  { worktreesOnly = false, paths = null, only = null, caseInsensitive = false } = {},
 ) {
   const reported = [];
   const report = (a, why) =>
@@ -2299,11 +2393,13 @@ export function scopePlan(
       reason: `${why}, report-only: would ${describeAction(a)}`,
     });
   const kept = [];
+  const stepsLimited = worktreesOnly || !!paths;
   for (const a of actions) {
-    if (!worktreesOnly && !paths) kept.push(a);
-    else if (!WORKTREE_STEPS.has(a.step)) report(a, paths ? "--paths" : "--worktrees-only");
+    if (only && !only.has(a.step)) report(a, "--only");
+    else if (stepsLimited && !WORKTREE_STEPS.has(a.step))
+      report(a, paths ? "--paths" : "--worktrees-only");
     // Every scoped whole-tree removal is plain: never --force, never a recursive fallback.
-    else kept.push(a.kind === "worktree" ? { ...a, plain: true } : a);
+    else kept.push((stepsLimited || only) && a.kind === "worktree" ? { ...a, plain: true } : a);
   }
   if (!paths) return { actions: kept, reported };
   const isListed = (p) => !!p && paths.some((x) => samePath(p, x, caseInsensitive));
@@ -2368,11 +2464,76 @@ export function modulesOnlyRefusal(info) {
   }
   if (info.inUseBy == null) return "the process scan failed, so something may be using it";
   if (info.inUseBy.length > 0) return `a running process uses it (${info.inUseBy[0]})`;
-  if (isRecentlyActive(info.headMs, info.nowMs) || isRecentlyActive(info.indexMs, info.nowMs)) {
-    // The same RECENT_ACTIVITY_HOURS every other janitor rule uses: one idle number, not two.
-    return `HEAD or index touched in the last ${RECENT_ACTIVITY_HOURS}h (or unknown)`;
+  const hours = info.idleHours ?? RECENT_ACTIVITY_HOURS;
+  const recent = (ms) => isRecentlyActive(ms, info.nowMs, hours);
+  if (recent(info.headMs) || recent(info.indexMs)) {
+    return `HEAD or index touched in the last ${hours}h (or unknown)`;
   }
   return null;
+}
+
+/**
+ * `--idle-hours <n>` for --modules-only: RECENT_ACTIVITY_HOURS when absent. Anything unsure throws,
+ * as does a value under MIN_MODULES_IDLE_HOURS or the flag on any other kind of run.
+ */
+export function parseIdleHours(argv) {
+  const flags = argv.filter((a) => a.startsWith("--idle-hours"));
+  if (flags.length === 0) return RECENT_ACTIVITY_HOURS;
+  if (!argv.includes("--modules-only"))
+    throw new Error("--idle-hours only works with --modules-only");
+  const value =
+    flags.length === 1 && flags[0] === "--idle-hours" ? argv[argv.indexOf("--idle-hours") + 1] : "";
+  if (!/^[0-9]+$/.test(value ?? "") || Number(value) < MIN_MODULES_IDLE_HOURS) {
+    throw new Error(
+      `--idle-hours needs one whole number of at least ${MIN_MODULES_IDLE_HOURS}, written once, after a space`,
+    );
+  }
+  return Number(value);
+}
+
+/**
+ * Every commit id origin holds RIGHT NOW (branches, tags, PR heads); null when it cannot be listed.
+ * Never the cached refs/remotes, which outlive a deleted branch. A PR's test-merge ref is left out.
+ */
+export function listOriginShas(repoRoot, run = trySh) {
+  const out = run("git", ["-C", repoRoot, "ls-remote", "origin"], {
+    timeout: 120_000,
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  if (out == null) return null;
+  return out
+    .split("\n")
+    .map((line) => line.trim().split("\t"))
+    .filter(([sha, ref]) => FULL_SHA.test(sha) && ref && !/^refs\/pull\/\d+\/merge$/.test(ref))
+    .map(([sha]) => sha);
+}
+
+/**
+ * Why a tree is not "clean, with every commit on origin", or null. --no-optional-locks because a
+ * plain status rewrites the index, whose age is the idle test. Any unknown is a reason.
+ */
+export function unpushedOrDirtyReason(tree, originShas) {
+  const status = trySh("git", [
+    "--no-optional-locks",
+    "-C",
+    tree,
+    "status",
+    "--porcelain",
+    "--untracked-files=normal", // a status.showUntrackedFiles=no config must not hide work
+  ]);
+  // HEAD is resolved first: --ignore-missing below would drop an unreadable one and count zero.
+  const head = commitOf(tree, "HEAD");
+  if (status == null || !head) return "its git status or HEAD cannot be read";
+  if (status !== "") return "uncommitted changes";
+  if (!originShas) return "origin could not be listed, so nothing proves its commits are there";
+  const ahead = gitRaw(
+    tree,
+    ["rev-list", "--count", "--ignore-missing", "--stdin"],
+    Buffer.from(`${[head, ...originShas.map((sha) => `^${sha}`)].join("\n")}\n`),
+  );
+  if (!ahead) return "its commits could not be compared with origin";
+  const count = Number(ahead.toString("utf8").trim());
+  return count === 0 ? null : `${count} commit(s) not on origin`;
 }
 
 let runProcessPaths; // { list } once read: one process listing per janitor run
@@ -2538,8 +2699,14 @@ export function planModulesOnlyTree(listed, mainCheckoutPath, ops, caseInsensiti
     headMs: ops.headMs(wt.path),
     indexMs: ops.indexMs(wt.path),
     nowMs: ops.nowMs,
+    idleHours: ops.idleHours,
   });
   if (why) return { refused: why };
+  // A shorter idle window covers only work that is safe elsewhere: clean, every commit on origin.
+  if ((ops.idleHours ?? RECENT_ACTIVITY_HOURS) < RECENT_ACTIVITY_HOURS) {
+    const work = ops.workReason ? ops.workReason(wt.path) : "its git state cannot be read";
+    if (work !== null) return { refused: work };
+  }
   const found = ops.findDirs(wt.path);
   if (found.unknown.length > 0) {
     return {
@@ -2583,8 +2750,11 @@ const gbOf = (bytes) => bytes / 1024 ** 3;
 export function runModulesOnly(
   paths,
   { repoRoot, mainCheckoutPath },
-  { apply = false, sizes = false, io = {} } = {},
+  { apply = false, sizes = false, idleHours = RECENT_ACTIVITY_HOURS, io = {} } = {},
 ) {
+  if (!(idleHours >= MIN_MODULES_IDLE_HOURS)) {
+    throw new Error(`--idle-hours must be at least ${MIN_MODULES_IDLE_HOURS}`);
+  }
   const log = io.log ?? ((m) => console.log(m));
   const now = io.now ?? (() => Date.now());
   const clock = io.clock ?? (() => performance.now());
@@ -2597,7 +2767,17 @@ export function runModulesOnly(
     `scanned ${worktrees.length} worktree(s) for links in ${((clock() - t0) / 1000).toFixed(1)} s; ` +
       `process list ${procPaths == null ? "UNREADABLE (every tree will be refused)" : `${procPaths.length} path(s)`}`,
   );
+  // Asked once per run, and only when the short window needs it.
+  const originShas = idleHours < RECENT_ACTIVITY_HOURS ? listOriginShas(repoRoot) : null;
+  if (idleHours < RECENT_ACTIVITY_HOURS) {
+    log(
+      `idle window ${idleHours}h: a tree must also be clean with every commit on origin ` +
+        `(${originShas ? `${originShas.length} origin refs` : "origin UNLISTABLE: every tree will be refused"})`,
+    );
+  }
   const ops = {
+    idleHours,
+    workReason: (tree) => unpushedOrDirtyReason(tree, originShas),
     worktrees,
     linkScan,
     procPaths,
@@ -2724,6 +2904,57 @@ function flagValue(argv, name, fallback) {
   return i >= 0 && argv[i + 1] ? argv[i + 1] : fallback;
 }
 
+const FLAGS_PLAIN = new Set([
+  "--apply",
+  "--worktrees-only",
+  "--modules-only",
+  "--sizes",
+  "--report-unlisted",
+  "--stale-branches",
+]);
+const FLAGS_WITH_VALUE = new Set(["--paths", "--target", "--allow-list", "--only", "--idle-hours"]);
+const FLAGS_NUMERIC = new Set(["--target", "--preflight"]);
+
+/**
+ * A destructive tool refuses what it does not parse (lead 2026-12-01): `--paths=<file> --apply` was an
+ * unknown token, so the scope was dropped and the run applied to every tree. Throws on an unknown or
+ * mistyped option, on any `--option=value`, on a stray word, on a repeated or valueless value option and
+ * on a non-numeric --target / --preflight. `--preflight` takes an optional number.
+ */
+export function validateCliArgs(argv) {
+  const seen = new Set();
+  const bad = (msg) => {
+    throw new Error(
+      `${msg}. Options: ${[...FLAGS_PLAIN, ...FLAGS_WITH_VALUE, "--preflight"].join(" ")}. Nothing was run`,
+    );
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const a = String(argv[i]);
+    if (a.startsWith("--") && a.includes("="))
+      bad(
+        `${JSON.stringify(a)}: write the value after a space (${a.split("=")[0]} <value>), not with "="`,
+      );
+    if (FLAGS_PLAIN.has(a)) continue;
+    const takes = FLAGS_WITH_VALUE.has(a) || a === "--preflight";
+    if (!takes)
+      bad(
+        a.startsWith("-")
+          ? `unknown option ${JSON.stringify(a)}`
+          : `unexpected argument ${JSON.stringify(a)}`,
+      );
+    if (seen.has(a)) bad(`${a} was given twice`);
+    seen.add(a);
+    const v = argv[i + 1] === undefined ? undefined : String(argv[i + 1]);
+    if (v === undefined || v.startsWith("-")) {
+      if (a === "--preflight") continue;
+      bad(`${a} needs a value after it`);
+    }
+    i++;
+    if (FLAGS_NUMERIC.has(a) && !/^\d+(\.\d+)?$/.test(v))
+      bad(`${a} needs a number, got ${JSON.stringify(v)}`);
+  }
+}
+
 function runStaleBranches(repoRoot) {
   sh("git", ["-C", repoRoot, "fetch", "origin", "master"]);
   const remoteOut = trySh("git", ["-C", repoRoot, "branch", "-r"]) ?? "";
@@ -2754,6 +2985,12 @@ function runStaleBranches(repoRoot) {
 
 function main() {
   const argv = process.argv.slice(2);
+  try {
+    validateCliArgs(argv);
+  } catch (e) {
+    console.error(`janitor: ${e.message}`);
+    process.exit(2);
+  }
 
   // --preflight is a free-space check only; it needs no repo context.
   if (argv.includes("--preflight")) {
@@ -2767,6 +3004,18 @@ function main() {
   if (argv.includes("--stale-branches")) {
     runStaleBranches(repoRoot);
     return;
+  }
+
+  let only;
+  let idleHours;
+  try {
+    idleHours = parseIdleHours(argv);
+    only = parseOnlySteps(argv);
+    if (only && argv.includes("--modules-only"))
+      throw new Error("--only cannot narrow a --modules-only run");
+  } catch (e) {
+    console.error(`janitor: ${e.message}`);
+    process.exit(2);
   }
 
   const apply = argv.includes("--apply");
@@ -2790,12 +3039,12 @@ function main() {
     const { failed, stopped } = runModulesOnly(
       paths,
       { repoRoot, mainCheckoutPath },
-      { apply, sizes },
+      { apply, sizes, idleHours },
     );
     if (failed.length || stopped) process.exit(1);
     return;
   }
-  const scoped = worktreesOnly || !!paths;
+  const scoped = worktreesOnly || !!paths || !!only;
   // A scoped run is not a free-space run: no target unless one is given, so every eligible tree
   // is acted on (a 10 GB default would stop it before the first tree on a roomy disk).
   const target = Number(
@@ -2815,7 +3064,12 @@ function main() {
     );
   }
 
-  let { actions, skipped } = buildPlan(repoRoot, mainCheckoutPath, worktreesRoot, { paths });
+  const reportUnlisted = argv.includes("--report-unlisted");
+  let { actions, skipped } = buildPlan(repoRoot, mainCheckoutPath, worktreesRoot, {
+    paths,
+    reportUnlisted,
+    only,
+  });
   const allowFile = flagValue(argv, "--allow-list", null);
   if (allowFile) {
     const al = buildAllowListActions(
@@ -2828,7 +3082,7 @@ function main() {
     skipped.push(...al.skipped);
   }
   if (scoped) {
-    const sp = scopePlan(actions, { worktreesOnly, paths, caseInsensitive: isWindows() });
+    const sp = scopePlan(actions, { worktreesOnly, paths, only, caseInsensitive: isWindows() });
     actions = sp.actions;
     skipped.push(...sp.reported);
   }

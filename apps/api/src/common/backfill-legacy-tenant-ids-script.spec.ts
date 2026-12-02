@@ -821,12 +821,20 @@ describe("backfill-legacy-tenant-ids.mjs CLI contract", () => {
 
   it("B5g: BACKFILL_CONFIRM_TOKEN is gated on JEST_WORKER_ID and never relaxes the attestation", () => {
     const code = cliCodeLines();
-    expect(code).toContain("process.env.JEST_WORKER_ID");
+    // B1553: the jest-worker gate lives in lib/test-override.cjs (its own spec proves the refusals)
+    expect(code).toContain('testOverride("BACKFILL_CONFIRM_TOKEN"');
     expect(code).toContain("WARNING: test override BACKFILL_CONFIRM_TOKEN active");
-    expect(code).toContain("is ignored outside test");
     // --live still refuses without an attested backup, token or no token (B5a proves the exit)
     const res = runCli(["--live"]);
     expect(res.status).toBe(2);
+  });
+
+  it("BACKFILL_CONFIRM_TOKEN under jest is ignored when the target is not provably local (B1553)", () => {
+    // The hook goes through the one helper with the URL this run dials, so a non-local target (or a Railway
+    // shell) ignores it and the typed confirmation is still required.
+    const code = cliCodeLines();
+    expect(code).toMatch(/testOverride\("BACKFILL_CONFIRM_TOKEN", \{\s*dbUrl: databaseUrl,/);
+    expect(code).not.toContain("process.env.JEST_WORKER_ID");
   });
 
   it("B5i: naming both tasks is refused before connecting", () => {
