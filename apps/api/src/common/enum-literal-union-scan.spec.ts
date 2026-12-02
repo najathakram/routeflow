@@ -47,7 +47,11 @@ export function findMirrors(src: string, enums: Map<string, Set<string>>): strin
   return hits;
 }
 
-const SKIP_DIRS = new Set(["node_modules", ".next", "dist", "build", ".expo", "coverage"]);
+// eslint-disable-next-line @typescript-eslint/no-require-imports, @typescript-eslint/no-var-requires
+const { GENERATED_DIRS } = require("../../../../scripts/lib/generated-dirs.cjs") as {
+  GENERATED_DIRS: readonly string[];
+};
+const SKIP_DIRS = new Set([...GENERATED_DIRS, "build"]);
 function walk(dir: string, acc: string[]): string[] {
   if (!fs.existsSync(dir)) return acc;
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
