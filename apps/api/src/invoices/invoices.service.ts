@@ -255,6 +255,7 @@ import { counterPay, type CounterPayOpts, type TillUser } from "./counter-paymen
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { planInvoicedQtyAdjustment } from "./unvoid-billing-claim";
 import { UNVOID_REFUSAL_COPY, assertUnvoidOrderNotCancelled } from "./unvoid-billing-refusal";
+import { assertReopenKeepsRunAdvance } from "./payment-reopen-guard";
 import { NumberingService } from "../import/numbering.service";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import * as iGate from "./invoice-restriction-gate";
@@ -1299,7 +1300,7 @@ export class InvoicesService {
     });
     const applied = (id: string) =>
       new BadRequestException(
-        `The at-door over-collection advance ${id} has already been applied — release its applications before voiding this payment`,
+        `The at-door over-collection advance ${id} has already been applied. Release its applications first, then try again.`,
       );
     for (const a of advances) {
       if (Number(a.balance) !== Number(a.amount)) throw applied(a.id);
@@ -4506,6 +4507,9 @@ export class InvoicesService {
         confirming,
         checkStatus: payment.checkStatus, // W-1473 C6: a bounced check is final (409 PAYMENT_BOUNCED_FINAL)
       });
+      // W-1503 H-3 M2: after C6, before any write. A void that reversed the stop's advance is final.
+      if (payment.status === "VOID" && newPaymentStatus !== "VOID")
+        await assertReopenKeepsRunAdvance(tx, inv.orderId);
 
       const guard = await edit.check(tx, payment, inv.customerId); // a NEW dedupe identity only
       const written = payAudit.withVoidStamp(payment.status, {
@@ -4625,8 +4629,9 @@ export class InvoicesService {
         });
       await assertNoCashRefundOnInvoice(tx, id, inv.orderId); // 409: cash already refunded
       if (inv.payments.length > 0) {
+        // W-1503 H-3 R1 (Amendment 1): VOID rows count. A voided payment is an audit record and its FK is RESTRICT.
         throw new BadRequestException(
-          "Cannot delete an invoice that has recorded payments. Remove all payments first, or void the invoice.",
+          "This invoice has payment history (voided payments count), so it can't be deleted. Void the invoice instead; void any live payment on it first.",
         );
       }
 
