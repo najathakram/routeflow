@@ -1027,4 +1027,15 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     expect(await onHand(s.pA.id)).toBe(90);
     await expectParity(s);
   }, 90_000);
+
+  it("REG-B1591 S5 guard: one edit corrects A (came back 10 to 8) and bills row-less B up 5 to 7: A delivered 8, B is still stamped to 7", async () => {
+    const s = await seed({ rowless: true, withB: { d: 5 } });
+    await edit(s, [
+      { id: s.lineA.id, qty: 8, correctDelivered: true },
+      { id: s.lineB!.id, qty: 7, billOnly: true },
+    ]);
+    const [a, b] = [await lineOf(s.lineA.id), await lineOf(s.lineB!.id)];
+    expect({ a: Number(a.deliveredQty), b: Number(b.deliveredQty) }).toEqual({ a: 8, b: 7 }); // only corrected ids skip
+    await expectParity(s);
+  }, 90_000);
 });
