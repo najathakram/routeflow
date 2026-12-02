@@ -57,8 +57,7 @@ export const ALLOWLIST: Record<string, { count: number; removedBy: string }> = {
   },
   "apps/mobile/lib/order-account-strip.ts": {
     count: 1,
-    removedBy:
-      "A5 mobile twin of CustomerAccountStrip (oldest-open list moves onto sortForAllocation)",
+    removedBy: "mobile twin of A5 (oldest-open list moves onto sortForAllocation)",
   },
   // Display orders, not allocators: they match the rule's shape and stay until a display slice touches them.
   "apps/api/src/regulated/tx-report.ts": {
