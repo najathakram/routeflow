@@ -127,6 +127,7 @@ export class InvoicesController {
       actor: user?.sub ?? null,
       idempotencyKey: optionalIdempotencyKey(rawIdempotencyKey),
       refDedupe: refDedupeFromRequest(user, dto), // row 498: the staff "record anyway" flag
+      handSplit: { principal: user }, // W-1503 A3: this route only (shadow until the FINANCE switch-on)
     });
   }
 
