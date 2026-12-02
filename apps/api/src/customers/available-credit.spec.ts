@@ -581,24 +581,47 @@ describe("SA-1221 M1 / SA-1225: same-tenant gone source, ledger status, batch gr
     expect(used.transactions[0].status).toBe("USED");
   });
 
-  it("MED-2: the batch helper never filters all rows per customer, and 20,000 customers finish under 1 s", async () => {
-    jest.useRealTimers(); // the wall clock is the point here
+  // B1589: this row used to bound the batch to 1 s of wall clock, so machine load alone read red (1765 ms under a
+  // verify holding the heavy slot, 12-02). The property it guards is the SHAPE: one read per table and a constant
+  // number of passes over each table's rows, never a query or a scan per customer. That is counted here, so load
+  // cannot flip it; the credit-note read still stalls 1.1 s to prove it.
+  it("MED-2: the batch helper reads each table once and passes over its rows a fixed number of times, for 20,000 customers", async () => {
+    jest.useRealTimers(); // the stall below is a real timer
     const N = 20000;
     const ids = Array.from({ length: N }, (_, i) => `cust-p${i}`);
     const filterSpies: jest.Mock[] = [];
+    // Every whole-array pass over a table's rows, per table: a per-customer find/filter/some would count N.
+    const SCANS = [
+      "find",
+      "findIndex",
+      "some",
+      "every",
+      "forEach",
+      "map",
+      "reduce",
+      "includes",
+      "indexOf",
+    ];
+    const passes: number[] = [];
     const rowsOf = <T>(list: T[]) => {
       const arr: any = list;
       const spy = jest.fn(arr.filter.bind(arr));
       arr.filter = spy;
       filterSpies.push(spy);
+      const table = passes.push(0) - 1;
+      for (const m of [...SCANS, Symbol.iterator] as const) {
+        const own = (Array.prototype as any)[m];
+        arr[m] = (...args: unknown[]) => {
+          passes[table]++;
+          return own.apply(arr, args);
+        };
+      }
       return arr as T[];
     };
-    // B1589: a loaded machine (a verify holding the heavy slot) is slow everywhere. This read stalls 1.1 s, as
-    // one did under load (1765 ms on 12-02); the helper's shape is unchanged and still correct.
     const loaded = () => new Promise<void>((r) => setTimeout(r, 1100));
     const db: any = {
       creditNote: {
-        findMany: async () => {
+        findMany: jest.fn(async () => {
           await loaded();
           return rowsOf(
             ids.map((customerId) => ({
@@ -609,21 +632,23 @@ describe("SA-1221 M1 / SA-1225: same-tenant gone source, ledger status, batch gr
               expiresAt: null,
             })),
           );
-        },
+        }),
       },
       advancePayment: {
-        findMany: async () => rowsOf(ids.map((customerId) => ({ customerId, balance: 5 }))),
+        findMany: jest.fn(async () =>
+          rowsOf(ids.map((customerId) => ({ customerId, balance: 5 }))),
+        ),
       },
-      invoicePayment: { findMany: async () => [] },
+      invoicePayment: { findMany: jest.fn(async () => []) },
     };
-    const t0 = Date.now();
     const out = await loadAvailableCreditByCustomer(db, ids, NOW);
-    const ms = Date.now() - t0;
     expect(out.size).toBe(N);
     expect(out.get("cust-p19999")).toEqual({ notes: 10, advances: 5, total: 15 });
     expect(filterSpies.reduce((n, s) => n + s.mock.calls.length, 0)).toBe(0);
-    expect(ms).toBeLessThan(1000);
-    // eslint-disable-next-line no-console
-    console.log(`MED-2 20,000-customer batch: ${ms} ms`);
+    expect(db.creditNote.findMany).toHaveBeenCalledTimes(1);
+    expect(db.advancePayment.findMany).toHaveBeenCalledTimes(1);
+    expect(db.invoicePayment.findMany.mock.calls.length).toBeLessThanOrEqual(1);
+    expect(passes).toHaveLength(2);
+    for (const n of passes) expect(n).toBeLessThanOrEqual(2);
   });
 });
