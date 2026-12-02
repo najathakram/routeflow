@@ -27,8 +27,15 @@
   "maxReopensPerRun": 2,
   "deskKillSec": 240,
   "requireVerdictSession": false,
+  "deployStatusContexts": [
+    "routeflow - routeflow",
+    "routeflow - @routeflow/api",
+    "routeflow - @routeflow/web",
+    "routeflow - @routeflow/mobile"
+  ],
   "machine": { "default": "pc", "hosts": {} },
   "notes": [
+    "Run gates (read live each run and again right before a merge, never cached): repo-public (Railway cannot snapshot a private repo) and last-deploy-success (every deployStatusContexts status on master tip is success). An apply run with a failing run gate merges nothing and reopens nothing; one Ops note when the reason changes. Round robin: desk-state.json cursor = the last PR read in full; the next run starts after it. Never-merge, drafts and STATIC_AT_SHA refusals cached at the same head cost no gh call and no budget. A dry run keeps its own desk-dry-state.json.",
     "Every path gate runs on the new AND the previous path of a renamed file.",
     "requiredChecks: needed on every PR ci.yml runs on (any path outside ciIgnore, which mirrors ci.yml paths-ignore).",
     "requiredAlways: needed on every PR; protect-master.mjs requires only these.",

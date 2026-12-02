@@ -2,6 +2,7 @@ import { Test, TestingModule } from "@nestjs/testing";
 import { BadRequestException } from "@nestjs/common";
 import { JwtService } from "@nestjs/jwt";
 import { ConfigService } from "@nestjs/config";
+import { getQueueToken } from "@nestjs/bull";
 import * as bcrypt from "bcrypt";
 import * as crypto from "crypto";
 import { AuthService } from "./auth.service";
@@ -71,6 +72,7 @@ describe("AuthService — password reset (RF-018)", () => {
   let service: AuthService;
   let prisma: ReturnType<typeof createMockPrisma>;
   let emailService: { send: jest.Mock };
+  let queue: { add: jest.Mock };
 
   /** One fixture list drives both user lookups, honouring email, tenant, active/not-deleted, order, take. */
   const stubUsers = (rows: UserRow[]) => {
@@ -93,7 +95,7 @@ describe("AuthService — password reset (RF-018)", () => {
     );
   };
   const reset = (email: string, surface?: string, tenantId?: string) =>
-    (service.requestPasswordReset as unknown as ResetCall).call(service, email, surface, tenantId);
+    (service.issuePasswordResets as unknown as ResetCall).call(service, email, surface, tenantId);
   const createdUserIds = () =>
     (prisma.passwordResetToken.create as jest.Mock).mock.calls.map((c) => c[0].data.userId);
   const sentMails = () =>
@@ -102,6 +104,7 @@ describe("AuthService — password reset (RF-018)", () => {
   beforeEach(async () => {
     prisma = createMockPrisma();
     emailService = { send: jest.fn().mockResolvedValue({ delivered: true, transport: "resend" }) };
+    queue = { add: jest.fn().mockResolvedValue({}) };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -130,6 +133,7 @@ describe("AuthService — password reset (RF-018)", () => {
           },
         },
         { provide: EmailService, useValue: emailService },
+        { provide: getQueueToken("staff-account-mail"), useValue: queue },
         {
           provide: EntitlementsService,
           useValue: { claimsFor: jest.fn().mockResolvedValue(null) },
@@ -155,15 +159,69 @@ describe("AuthService — password reset (RF-018)", () => {
     });
   });
 
-  // ── requestPasswordReset ───────────────────────────────────────────────────
+  // ── the request path: queued, no database call ─────────────────────────────
 
-  describe("requestPasswordReset", () => {
+  describe("requestPasswordReset (queued so the reply is the same for every request)", () => {
+    const FIXED = "If that address is registered you will receive a reset link shortly.";
+    const prismaCalls = () =>
+      [prisma.user, prisma.passwordResetToken].flatMap((model) =>
+        Object.values(model as unknown as Record<string, jest.Mock>).flatMap(
+          (fn) => fn.mock?.calls ?? [],
+        ),
+      );
+
+    it.each([
+      ["an unknown address", [] as UserRow[]],
+      ["a known address", [ROW_A]],
+    ])("R9-1 %s: one password-reset job and no database call", async (_label, rows) => {
+      stubUsers(rows);
+
+      const result = await service.requestPasswordReset("alice@example.com", "web", "t-a");
+
+      expect(result).toEqual({ message: FIXED });
+      expect(queue.add).toHaveBeenCalledTimes(1);
+      expect(queue.add.mock.calls[0]![0]).toBe("password-reset");
+      expect(queue.add.mock.calls[0]![2]).toEqual({
+        attempts: 1,
+        removeOnComplete: true,
+        removeOnFail: true,
+      });
+      expect(prismaCalls()).toHaveLength(0);
+      expect(emailService.send).not.toHaveBeenCalled();
+    });
+
+    it("R9-5 the job data holds exactly the request inputs and no token-shaped field", async () => {
+      await service.requestPasswordReset("Alice@Example.com", "web", "t-a");
+
+      expect(queue.add.mock.calls[0]![1]).toEqual({
+        email: "Alice@Example.com",
+        surface: "web",
+        tenantId: "t-a",
+      });
+    });
+
+    it("R9-4 a queue error still returns the fixed reply, with one log line and no address", async () => {
+      queue.add.mockRejectedValue(new Error("redis down for alice@example.com"));
+      const errorSpy = jest.spyOn((service as any).logger, "error");
+
+      const result = await service.requestPasswordReset("alice@example.com");
+
+      expect(result).toEqual({ message: FIXED });
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+      expect(String(errorSpy.mock.calls[0]![0])).not.toContain("alice@example.com");
+      expect(String(errorSpy.mock.calls[0]![0])).toContain("password-reset");
+    });
+  });
+
+  // ── the worker: today's behaviour, called directly ─────────────────────────
+
+  describe("issuePasswordResets", () => {
     it("creates a token row and fires email when user exists", async () => {
       stubUsers([{ ...ACTIVE_USER, tenantId: "t-1", tenant: { name: "Alpha Supply" } }]);
       (prisma.passwordResetToken.deleteMany as jest.Mock).mockResolvedValue({ count: 0 });
       (prisma.passwordResetToken.create as jest.Mock).mockResolvedValue({});
 
-      const result = await service.requestPasswordReset("alice@example.com");
+      const result = await service.issuePasswordResets("alice@example.com");
 
       expect(result.message).toContain("If that address is registered");
       expect(prisma.passwordResetToken.create).toHaveBeenCalledTimes(1);
@@ -196,7 +254,7 @@ describe("AuthService — password reset (RF-018)", () => {
     it("returns same message when user does NOT exist (no enumeration)", async () => {
       stubUsers([]);
 
-      const result = await service.requestPasswordReset("nobody@example.com");
+      const result = await service.issuePasswordResets("nobody@example.com");
 
       expect(result.message).toContain("If that address is registered");
       expect(prisma.passwordResetToken.create).not.toHaveBeenCalled();
@@ -205,7 +263,7 @@ describe("AuthService — password reset (RF-018)", () => {
     it("links to the current website by default (surface omitted), never the retired mobile-web address", async () => {
       stubUsers([{ ...ACTIVE_USER, tenantId: "t-1", tenant: { name: "Alpha Supply" } }]);
 
-      await service.requestPasswordReset("alice@example.com");
+      await service.issuePasswordResets("alice@example.com");
       await Promise.resolve();
 
       const html = emailService.send.mock.calls[0]![0].html as string;
@@ -220,7 +278,7 @@ describe("AuthService — password reset (RF-018)", () => {
     it("is the branded layout: a button, no token URL as visible text, and a matching text part", async () => {
       stubUsers([{ ...ACTIVE_USER, tenantId: "t-1", tenant: { name: "Alpha Supply" } }]);
 
-      await service.requestPasswordReset("alice@example.com");
+      await service.issuePasswordResets("alice@example.com");
       await Promise.resolve();
 
       const sent = emailService.send.mock.calls[0]![0] as { html: string; text: string };
@@ -235,7 +293,7 @@ describe("AuthService — password reset (RF-018)", () => {
     it('links to the web base URL when surface="web"', async () => {
       stubUsers([{ ...ACTIVE_USER, tenantId: "t-1", tenant: { name: "Alpha Supply" } }]);
 
-      await service.requestPasswordReset("alice@example.com", "web");
+      await service.issuePasswordResets("alice@example.com", "web");
       await Promise.resolve();
 
       const html = emailService.send.mock.calls[0]![0].html as string;
