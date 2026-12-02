@@ -318,24 +318,44 @@ function fixtureRepo() {
   return { work, origin, write };
 }
 
-function fakeGh() {
+function fakeGh({ seed = [] } = {}) {
   const calls = [];
-  let open = [];
+  const prs = [...seed]; // { number, headRefName, state, comments: [] }
+  let next = 4999;
+  const flag = (args, name) => args[args.indexOf(name) + 1];
   return {
     calls,
+    prs,
     gh: (args) => {
       calls.push(args.slice(0, 2).join(" "));
-      if (args[1] === "list") return JSON.stringify(open);
+      if (args[1] === "list")
+        return JSON.stringify(
+          prs
+            .filter((p) => p.state === "open")
+            .map((p) => ({ number: p.number, headRefName: p.headRefName })),
+        );
       if (args[1] === "create") {
-        open = [{ number: 4999 }];
-        return "https://github.com/acme/repo/pull/4999\n";
+        const pr = {
+          number: next++,
+          headRefName: flag(args, "--head"),
+          state: "open",
+          comments: [],
+        };
+        prs.push(pr);
+        return `https://github.com/acme/repo/pull/${pr.number}\n`;
+      }
+      if (args[1] === "close") {
+        const pr = prs.find((p) => p.number === Number(args[2]));
+        pr.state = "closed";
+        pr.comments.push(flag(args, "--comment"));
+        return "";
       }
       return "";
     },
   };
 }
 
-test("runJob end to end: opens ONE PR, then updates it with a fast-forward merge commit (no force)", async () => {
+test("runJob end to end: each refresh is ONE commit on master on a fresh branch + a new PR; the previous bot PR is closed, nothing deleted or forced", async () => {
   const { work, origin, write } = fixtureRepo();
   const dir = tmp();
   const fake = fakeGh();
@@ -355,8 +375,15 @@ test("runJob end to end: opens ONE PR, then updates it with a fast-forward merge
   assert.deepEqual(fake.calls, ["pr list", "pr create"]);
   assert.equal(leakScans.length, 1);
   assert.match(leakScans[0], /docs\(code-map\): auto-refresh to/);
-  const head1 = sh(origin, "rev-parse", "refs/heads/docs/code-map-auto");
   const master1 = sh(work, "rev-parse", "origin/master");
+  const branch1 = `docs/code-map-auto-${master1.slice(0, 10)}`;
+  assert.equal(fake.prs[0].headRefName, branch1);
+  const head1 = sh(origin, "rev-parse", `refs/heads/${branch1}`);
+  assert.equal(
+    sh(work, "log", "-1", "--format=%P", head1),
+    master1,
+    "one commit straight on master",
+  );
   assert.deepEqual(sh(work, "diff", "--name-only", master1, head1).split("\n").sort(), [
     ".claude/code-map/_meta.json",
     ".claude/code-map/generated/NEEDS-PROSE.md",
@@ -384,7 +411,7 @@ test("runJob end to end: opens ONE PR, then updates it with a fast-forward merge
   const r2 = await runJob({ ...opts, now: Date.parse("2026-12-01T01:00:00Z") });
   assert.match(r2.line, /unchanged/);
 
-  // master moves with a new export: the PR branch gets a merge commit [old head, master], pushed without force
+  // master moves with a new export: a NEW branch off the new master, a new PR, the old PR closed
   write(
     "apps/api/src/orders/order-stock.ts",
     "export function decrementStockForSale(deps, tx) {}\nexport const settle = (a) => a;\n",
@@ -394,15 +421,29 @@ test("runJob end to end: opens ONE PR, then updates it with a fast-forward merge
   sh(work, "fetch", "-q", "origin");
   const r3 = await runJob({ ...opts, now: Date.parse("2026-12-01T05:00:00Z") });
   assert.equal(r3.ok, true, r3.line);
-  const head2 = sh(origin, "rev-parse", "refs/heads/docs/code-map-auto");
   const master2 = sh(work, "rev-parse", "origin/master");
-  assert.deepEqual(sh(work, "log", "-1", "--format=%P", head2).split(" "), [head1, master2]);
+  const branch2 = `docs/code-map-auto-${master2.slice(0, 10)}`;
+  assert.notEqual(branch2, branch1);
+  const head2 = sh(origin, "rev-parse", `refs/heads/${branch2}`);
+  assert.equal(sh(work, "log", "-1", "--format=%P", head2), master2, "master is the ONLY parent");
+  assert.ok(
+    !sh(work, "rev-list", head2).split("\n").includes(head1),
+    "the old bot commit is not in the new branch's history",
+  );
   assert.match(
     sh(work, "show", `${head2}:.claude/code-map/generated/api/orders.md`),
     /settle\(a\)/,
   );
-  assert.deepEqual(fake.calls.slice(-2), ["pr list", "pr edit"]);
-  assert.equal(JSON.parse(fs.readFileSync(stateFile(dir), "utf8")).pr, 4999);
+  assert.deepEqual(fake.calls.slice(-3), ["pr list", "pr create", "pr close"]);
+  assert.equal(fake.prs[0].state, "closed");
+  assert.deepEqual(fake.prs[0].comments, ["superseded by #5000"]);
+  assert.equal(fake.prs[1].state, "open");
+  assert.equal(
+    sh(origin, "rev-parse", `refs/heads/${branch1}`),
+    head1,
+    "the old branch is left alone",
+  );
+  assert.equal(JSON.parse(fs.readFileSync(stateFile(dir), "utf8")).pr, 5000);
 
   // a master move that changes no export: no push, no PR call
   write("apps/api/src/orders/notes.txt", "not code\n");
@@ -414,6 +455,75 @@ test("runJob end to end: opens ONE PR, then updates it with a fast-forward merge
   const r4 = await runJob({ ...opts, now: Date.parse("2026-12-01T09:00:00Z") });
   assert.match(r4.line, /already (current|holds)/);
   assert.equal(fake.calls.length, before);
+});
+
+test("runJob: the legacy docs/code-map-auto PR (with its old history) is closed as superseded by the first fresh PR", async () => {
+  const { work } = fixtureRepo();
+  const fake = fakeGh({
+    seed: [
+      { number: 4765, headRefName: "docs/code-map-auto", state: "open", comments: [] },
+      { number: 4801, headRefName: "feat/unrelated", state: "open", comments: [] },
+    ],
+  });
+  const deps = {
+    ...realDeps(work),
+    gh: fake.gh,
+    node: () => "",
+    build: (rev) => buildAll({ rev, cwd: work }),
+  };
+  const r = await runJob({
+    deps,
+    dir: tmp(),
+    liveDir: path.join(tmp(), "live"),
+    repo: "acme/repo",
+    minGapMin: 0,
+    format: async (m) => m,
+    now: Date.parse("2026-12-01T00:00:00Z"),
+  });
+  assert.equal(r.ok, true, r.line);
+  const byNo = Object.fromEntries(fake.prs.map((p) => [p.number, p]));
+  assert.equal(byNo[4765].state, "closed");
+  assert.deepEqual(byNo[4765].comments, ["superseded by #4999"]);
+  assert.equal(byNo[4801].state, "open", "a PR that is not a bot branch is never touched");
+});
+
+test("runJob: a re-run after a failed PR call reuses the pushed branch (no second push, no duplicate PR)", async () => {
+  const { work, origin } = fixtureRepo();
+  const fake = fakeGh();
+  let failCreate = true;
+  const gh = (args) => {
+    if (args[1] === "create" && failCreate) {
+      failCreate = false;
+      throw new Error("gh: network");
+    }
+    return fake.gh(args);
+  };
+  const deps = {
+    ...realDeps(work),
+    gh,
+    node: () => "",
+    build: (rev) => buildAll({ rev, cwd: work }),
+  };
+  const opts = {
+    deps,
+    dir: tmp(),
+    liveDir: path.join(tmp(), "live"),
+    repo: "acme/repo",
+    minGapMin: 0,
+    format: async (m) => m,
+  };
+  await assert.rejects(runJob({ ...opts, now: Date.parse("2026-12-01T00:00:00Z") }), /network/);
+  const master = sh(work, "rev-parse", "origin/master");
+  const branch = `docs/code-map-auto-${master.slice(0, 10)}`;
+  const pushed = sh(origin, "rev-parse", `refs/heads/${branch}`);
+  const r = await runJob({ ...opts, now: Date.parse("2026-12-01T00:10:00Z") });
+  assert.equal(r.ok, true, r.line);
+  assert.equal(
+    sh(origin, "rev-parse", `refs/heads/${branch}`),
+    pushed,
+    "the branch was not pushed twice",
+  );
+  assert.equal(fake.prs.filter((p) => p.state === "open").length, 1);
 });
 
 test("runJob: a leak-check hit stops everything before git or GitHub", async () => {
@@ -441,7 +551,7 @@ test("runJob: a leak-check hit stops everything before git or GitHub", async () 
     /leak-check refused/,
   );
   assert.deepEqual(fake.calls, []);
-  assert.throws(() => sh(origin, "rev-parse", "--verify", "refs/heads/docs/code-map-auto"));
+  assert.equal(sh(origin, "branch", "--list", "docs/code-map-auto*"), "");
 });
 
 test("runJob: inside the gap the live copy moves with master and nothing is pushed", async () => {
@@ -457,7 +567,8 @@ test("runJob: inside the gap the live copy moves with master and nothing is push
   };
   const opts = { deps, dir, liveDir, repo: "acme/repo", minGapMin: 60, format: async (m) => m };
   await runJob({ ...opts, now: Date.parse("2026-12-01T00:00:00Z") });
-  const pushed = sh(origin, "rev-parse", "refs/heads/docs/code-map-auto");
+  const pushed = sh(origin, "branch", "--list", "docs/code-map-auto*");
+  assert.equal(pushed.split("\n").length, 1);
   write(
     "apps/api/src/orders/order-stock.ts",
     "export function decrementStockForSale(deps, tx) {}\nexport const later = (z) => z;\n",
@@ -469,17 +580,21 @@ test("runJob: inside the gap the live copy moves with master and nothing is push
   const r = await runJob({ ...opts, now: Date.parse("2026-12-01T00:10:00Z") });
   assert.match(r.line, /live map 3 files; PR batched \(gap 60 min\)/);
   assert.match(fs.readFileSync(path.join(liveDir, "api", "orders.md"), "utf8"), /later\(z\)/);
-  assert.equal(sh(origin, "rev-parse", "refs/heads/docs/code-map-auto"), pushed);
+  assert.equal(sh(origin, "branch", "--list", "docs/code-map-auto*"), pushed);
   assert.equal(fake.calls.length, calls);
   // --no-push never pushes, even when the gap has passed
   const n = await runJob({ ...opts, noPush: true, now: Date.parse("2026-12-01T05:00:00Z") });
   assert.match(n.line, /live map current \(--no-push\)/);
-  assert.equal(sh(origin, "rev-parse", "refs/heads/docs/code-map-auto"), pushed);
+  assert.equal(sh(origin, "branch", "--list", "docs/code-map-auto*"), pushed);
   // an hour later the same master is pushed, without rewriting the live copy again
   const r2 = await runJob({ ...opts, now: Date.parse("2026-12-01T01:01:00Z") });
   assert.match(r2.line, /pushed/);
   assert.doesNotMatch(r2.line, /live map/);
-  assert.notEqual(sh(origin, "rev-parse", "refs/heads/docs/code-map-auto"), pushed);
+  assert.equal(
+    sh(origin, "branch", "--list", "docs/code-map-auto*").split("\n").length,
+    2,
+    "a new fresh branch, the old one kept",
+  );
 });
 
 test("main: every not-ok result writes the alert, not only a throw (R-687 item 1)", async () => {

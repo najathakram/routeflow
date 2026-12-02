@@ -1,5 +1,5 @@
 import { ApiPropertyOptional } from "@nestjs/swagger";
-import { IsIn, IsNumber, IsOptional, Max, Min, ValidateIf } from "class-validator";
+import { IsBoolean, IsIn, IsNumber, IsOptional, Max, Min, ValidateIf } from "class-validator";
 import {
   PRICE_OVERRIDE_EFFECTIVE,
   type PriceOverrideEffective,
@@ -43,4 +43,13 @@ export class UpdateTenantPriceDto {
   @IsOptional()
   @IsIn(PRICE_OVERRIDE_EFFECTIVE)
   effective?: PriceOverrideEffective;
+
+  @ApiPropertyOptional({
+    default: true,
+    description:
+      "AUTOPAY-1 PR-A4: email a card payer's admins about this change (default true; false skips the email for this one change).",
+  })
+  @IsOptional()
+  @IsBoolean()
+  notify?: boolean;
 }

@@ -285,6 +285,13 @@ export class CustomersController {
     return this.customersService.getAdvancePayments(id);
   }
 
+  @RequirePermission("FINANCE", "CUSTOMERS")
+  @Get(":id/advance-payments/history")
+  @Roles(UserRole.OPERATOR)
+  getAdvancePaymentHistory(@Param("id") id: string) {
+    return this.customersService.getAdvancePaymentHistory(id);
+  }
+
   @RequirePermission("FINANCE")
   @Post(":id/advance-payments/:apId/apply")
   @Roles(UserRole.OPERATOR)

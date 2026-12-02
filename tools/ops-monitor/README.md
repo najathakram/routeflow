@@ -57,6 +57,19 @@ runner-refresh fast-forwards to origin/master) keeps the one `--views` writer up
 `ops-health` is RED when the snapshot is older than 3 min or any source is down, not only when the
 monitor does not answer.
 
+The `ops-selfcheck` job (`bin/ops-selfcheck.mjs`, every 15 min, PC only) compares what the board
+shows with ground truth:
+
+- master sha from `git ls-remote`;
+- open PRs and their head shas, and repo visibility, from `gh`;
+- the live push queue from `heavy-slot status`;
+- free disk from statfs;
+- this machine's session status files.
+
+A difference must still be there in a second pass 90 s later before it counts. Drift makes the job
+RED, which turns its Freshness row stale and raises the `freshness-stale` alarm on the board. The
+list goes to `<opsHome>/selfcheck.json`.
+
 ## The CLI
 
 `node tools/ops-monitor/bin/rf.mjs <command>` (alias it as `rf`). See [LANE-HOWTO.md](LANE-HOWTO.md)
@@ -148,6 +161,21 @@ A fleet record is one JSON object. Its time is the first of `at`, `ts`, `updated
 Every stale row also adds a `freshness-stale` warn alarm to the snapshot. This machine's disk row is named as `scripts/fleet/probe.mjs` names its disk file (`scripts/fleet/config.json` `machine.hosts[hostname]`, else `machine.default`, else `pc`), so that file is not shown twice. `RF_HEAVY_SLOT_DIR` and `RF_FLEET_DIR` override the two folders.
 
 ## Hooks (`.claude/settings.json`)
+
+Every ops hook is registered as `node .claude/hooks/ops-run.mjs .claude/hooks/ops-<name>.mjs`. The
+trampoline runs the hook from the ops tree, the scheduler checkout named in
+`~/.routeflow/fleet/scheduler-heartbeat.json` (`checkout`), which the fleet's runner-refresh job
+fast-forwards to origin/master every 5 minutes. A session in a stale tree still feeds the board
+with current code. `RF_OPS_TREE=local` runs the session tree's own copy, for testing a hook change
+live. A copy that will not import falls back to the local one. The same tree serves the CLI:
+`node <checkout>/tools/ops-monitor/bin/rf.mjs`.
+
+The ops tree must be clean master. Its `git status --porcelain` must be empty, and its HEAD must be on
+origin/master. The scheduler does not publish a checkout that fails this check
+(`checkoutRefused` says why). ops-run refuses a tree that fails it, and also a heartbeat older than
+30 minutes. A refused run uses the session's own copy, prints one `ops-run:` line on stderr, and
+writes `~/.routeflow/fleet/ops-run-alert.txt`, which turns ops-health RED. The next good run
+removes the file.
 
 - `.claude/hooks/ops-post-push.mjs` (PostToolUse, Bash): a successful `git push` to
   najathakram/routeflow or a `gh pr create|ready|merge|close` records its own event (detached; never

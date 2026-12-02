@@ -275,6 +275,21 @@ function jobRow(j, now) {
     limitMs: hasInterval ? 2 * every * MIN : null,
   };
   const source = `fleet/jobs/${j.id}.json`;
+  if (j.paused) {
+    // A deliberate pause is not a failure: shown, never an alarm. The flag file says how to resume.
+    const since = Date.parse(j.paused.since);
+    const when = Number.isFinite(since)
+      ? `${minutes(Math.max(0, now - since))} ago`
+      : "(time unknown)";
+    return {
+      ...notMeasured(
+        base,
+        `paused ${when}${j.paused.reason ? `: ${j.paused.reason}` : ""}; delete fleet/jobs/${j.id}.paused to resume`,
+      ),
+      value: "paused",
+      source: `fleet/jobs/${j.id}.paused`,
+    };
+  }
   if (j.missing) return notMeasured(base, `no record yet (${source})`);
   if (j.readError) return unreadable(base, source, j.readError);
   const at = j.finishedAt ?? j.at ?? null;
@@ -479,6 +494,17 @@ export function readFreshnessInputs({
   for (const j of mine) {
     if (!seen.has(j.id))
       inputs.jobs.push({ id: j.id, missing: true, everyMinutes: j.everyMinutes });
+  }
+  // jobs/<id>.paused (scripts/fleet/jobs.mjs readPause): since = its mtime, reason = its first line
+  for (const j of inputs.jobs) {
+    const f = join(fleetDir, "jobs", `${j.id}.paused`);
+    try {
+      const since = statSync(f).mtime.toISOString();
+      const reason = readFileSync(f, "utf8").split("\n")[0].trim().slice(0, 200) || null;
+      j.paused = { since, reason };
+    } catch {
+      /* not paused */
+    }
   }
   try {
     for (const n of readdirSync(fleetDir)) {
