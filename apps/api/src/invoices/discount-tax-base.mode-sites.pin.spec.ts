@@ -226,6 +226,12 @@ const MODE_SITES: Record<string, string[]> = {
   "apps/api/src/orders/order-merge-fold.ts": ["discountModeOf(winner)", "discountModeOf(winner)"], // SA-1162: the merge pair moved here verbatim
   "apps/api/src/orders/order-totals.ts": ["discountModeOf(order)"],
   "apps/api/src/orders/orders.service.ts": ["newDocumentDiscountMode()"],
+  // C-10: the mobile twin of web's seam below
+  "apps/mobile/lib/discount-tax-base.ts": [
+    "DISCOUNT_PRE_TAX_FROM",
+    "discountTaxBaseOf({ createdAt: now }, DISCOUNT_PRE_TAX_FROM)",
+    "DISCOUNT_PRE_TAX_FROM",
+  ],
   "apps/web/lib/discount-tax-base.ts": [
     "DISCOUNT_PRE_TAX_FROM",
     "discountTaxBaseOf({ createdAt: now }, DISCOUNT_PRE_TAX_FROM)",
