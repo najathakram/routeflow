@@ -11,7 +11,7 @@ import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../auth/guards/roles.guard";
 import { OperatorPermissionsService } from "../auth/permissions/operator-permissions.service";
 import { createPaymentSeeder } from "../common/testing/payment-db-harness";
-import { describeDb } from "../common/testing/db-spec";
+import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { listenOnLoopback } from "../common/testing/listen-loopback";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
@@ -31,6 +31,7 @@ describeDb("audit routes (real Postgres, real RolesGuard)", () => {
     {} as never;
 
   beforeAll(async () => {
+    requireLocalDatabaseUrl(); // refuses a target that is not provably local, before any connection
     prisma = new PrismaService(new TenantContextService());
     await prisma.$connect();
     seed = createPaymentSeeder(prisma, "auditr", FILE);
