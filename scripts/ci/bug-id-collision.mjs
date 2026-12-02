@@ -17,6 +17,9 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { REPO_ROOT, registrySource } from "../lib/registry-root.mjs";
+// The id parsers and the PR-file fragment live in scripts/lib (bug-id-claims.mjs), shared with the mint in
+// `bugs.mjs file` (B1585), so the check here and the mint there read an open PR the same way.
+import { PR_FILES_NODES, addedIds, bugIdsIn } from "../lib/bug-id-claims.mjs";
 
 // Where the register's bug files sit in THIS repo, from the one module that knows (registry-root.mjs).
 // null once the register lives in its own clone (B1-c): then no PR here adds a bug file, and the check
@@ -24,32 +27,14 @@ import { REPO_ROOT, registrySource } from "../lib/registry-root.mjs";
 const SOURCE = registrySource();
 export const BUGS_DIR = SOURCE.repoDir === REPO_ROOT ? `${SOURCE.prefix}/bugs` : null;
 
-const escapeRe = (t) => t.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
-
 /** The bug ids among these repo paths (files directly in `dir`), sorted and unique. */
-export const bugIds = (paths, dir = BUGS_DIR) => {
-  const re = new RegExp(`^${escapeRe(dir)}/(B\\d+)\\.md$`);
-  return [...new Set(paths.map((p) => re.exec(p)?.[1]).filter(Boolean))].sort();
-};
+export const bugIds = (paths, dir = BUGS_DIR) => bugIdsIn(paths, dir);
 
-// The open-PR block. `bugs.mjs file` (scripts/lib/bug-id-claims.mjs) reads the same ids before it mints
-// one (B1585), so the check here and the mint there can never disagree about what an open PR holds.
 const OPEN_PRS = `pullRequests(states: OPEN, first: 100, orderBy: { field: CREATED_AT, direction: ASC }) {
       pageInfo {
         hasNextPage
       }
-      nodes {
-        number
-        files(first: 100) {
-          pageInfo {
-            hasNextPage
-          }
-          nodes {
-            path
-            changeType
-          }
-        }
-      }
+      ${PR_FILES_NODES}
     }`;
 
 export const queryFor = (dir) => `query ($owner: String!, $name: String!, $number: Int!) {
@@ -76,19 +61,6 @@ export const queryFor = (dir) => `query ($owner: String!, $name: String!, $numbe
   }
 }`;
 export const QUERY = BUGS_DIR && queryFor(BUGS_DIR);
-
-/** Just the open PRs (no master, no PR number): what `bugs.mjs file` asks before it mints an id. */
-export const OPEN_PRS_QUERY = `query ($owner: String!, $name: String!) {
-  repository(owner: $owner, name: $name) {
-    ${OPEN_PRS}
-  }
-}`;
-
-export const addedIds = (files, dir) =>
-  bugIds(
-    (files?.nodes ?? []).filter((f) => f.changeType === "ADDED").map((f) => f.path),
-    dir,
-  );
 
 /**
  * `changed`: this PR's changed paths from the local checkout (any status), used only to skip the query when no

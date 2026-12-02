@@ -119,7 +119,7 @@ import {
 } from "../lib/registry-root.mjs";
 import { checkRegisterFresh, freshnessRepoFor } from "../lib/register-freshness.mjs";
 import {
-  claimId as claimBugId,
+  claimExplicitId,
   claimNext,
   claimsDirFor,
   prMax,
@@ -556,18 +556,34 @@ cmds.file = (args) => {
       if (existsSync(recordPath(explicitId)))
         fail(`--id ${explicitId} already has a record at ${recordPath(explicitId)}`);
     }
-    // B1585: take the id in this machine's claim ledger before anything is written. An auto-mint
-    // starts past every id an open PR adds and every id claimed here, and skips a claim it loses.
-    // A claimed id that a later refusal leaves unfiled stays skipped: reserved is not abandoned.
+    // Every argument is checked before the id is claimed (R-1006): a refused --batch/--tier must not
+    // burn a claim.
+    const batch = normBatch(flag(args, "batch"), { optional: true });
+    let tier = null;
+    if (batch) {
+      tier = (flag(args, "tier") ?? "").toUpperCase();
+      if (!/^T[123]$/.test(tier))
+        fail(
+          "--tier T1|T2|T3 is required with --batch — a ledger tier is a ruling, not a default. " +
+            "File without --batch (it lands in `triage`) and set the tier after analysis with `tier`.",
+        );
+    }
+    if (explicitId && claims?.prIds.has(explicitId))
+      fail(
+        `--id ${explicitId} is already added by open PR ` +
+          claims.prIds
+            .get(explicitId)
+            .map((n) => `#${n}`)
+            .join(", "),
+      );
+    // B1585: take the id in this machine's claim ledger, the last step before anything is written. An
+    // auto-mint starts past every id an open PR adds and every id claimed here, and skips a claim it
+    // loses. --id takes a new claim, its own earlier claim, or a lead reservation. A claimed id that a
+    // later refusal leaves unfiled stays skipped: reserved is not abandoned.
     let mintedId = explicitId ?? `B${maxId + 1}`;
     if (claims) {
       if (explicitId) {
-        const prs = claims.prIds.get(explicitId);
-        if (prs)
-          fail(
-            `--id ${explicitId} is already added by open PR ${prs.map((n) => `#${n}`).join(", ")}`,
-          );
-        const c = claimBugId(claims.dir, explicitId, claims.who);
+        const c = claimExplicitId(claims.dir, explicitId, claims.who);
         if (!c.ok)
           fail(
             `--id ${explicitId} is already claimed on this machine` +
@@ -583,7 +599,7 @@ cmds.file = (args) => {
       severity,
       symptom: flag(args, "symptom"),
       register: "open",
-      batch: normBatch(flag(args, "batch"), { optional: true }),
+      batch,
       source: "filed",
       filedAt: new Date().toISOString(),
       // Omitted entirely (never `null`) when empty — JSON.stringify drops an
@@ -603,15 +619,8 @@ cmds.file = (args) => {
     // concurrent case: two sessions filing at once) belongs to a DIFFERENT
     // session's title/batch because that session's catalogue write landed
     // first and got silently clobbered.
-    let tier = null;
     let ledgerWhat = null;
     if (bug.batch) {
-      tier = (flag(args, "tier") ?? "").toUpperCase();
-      if (!/^T[123]$/.test(tier))
-        fail(
-          "--tier T1|T2|T3 is required with --batch — a ledger tier is a ruling, not a default. " +
-            "File without --batch (it lands in `triage`) and set the tier after analysis with `tier`.",
-        );
       // mustBeNew: this id was allocated moments ago as a FRESH one. If a row
       // for it already exists, another writer took it — refuse loudly instead of
       // quietly merging this bug into that one.
@@ -8337,10 +8346,17 @@ cmds["self-test"] = () => {
     };
     // B1585: every fixture tree of one build shares that build's claim ledger and open-PR answer
     // (BUGS_ID_CLAIMS_DIR, BUGS_OPEN_PRS_FILE), never the machine's real ledger or GitHub.
-    const prsData = (nodes, more = false) =>
-      JSON.stringify({
-        data: { repository: { pullRequests: { pageInfo: { hasNextPage: more }, nodes } } },
-      });
+    const page = (nodes, more = false) => ({
+      data: {
+        repository: {
+          pullRequests: {
+            pageInfo: { hasNextPage: more, endCursor: more ? `c${nodes[0]?.number ?? 0}` : null },
+            nodes,
+          },
+        },
+      },
+    });
+    const prsData = (nodes, more = false) => JSON.stringify(page(nodes, more));
     const prNode = (number, ...ids) => ({
       number,
       files: {
@@ -8550,15 +8566,63 @@ cmds["self-test"] = () => {
           [1, true, true, []],
         );
       }
-      // 13. a partial read (over 100 open PRs) warns loudly and still mints.
+      // 13. more than 100 open PRs: every page is read (R-1122), so an id on the newest page counts.
       {
-        const { a } = build("prs-more");
-        setPrs(a, prsData([prNode(4700, "B4")], true));
+        const { a } = build("prs-pages");
+        setPrs(a, JSON.stringify([page([prNode(4700, "B4")], true), page([prNode(4801, "B9")])]));
         const r = fileIn(a);
         check(
-          "REG-B1585 more than 100 open PRs warns and still mints past what it read",
-          [r.code, /more than 100 open PRs/.test(r.out), /filed B5\b/.test(r.out)],
-          [0, true, true],
+          "REG-B1585 more than 100 open PRs: the next page is read too, so B9 on it counts (mints B10)",
+          [r.code, /filed B10\b/.test(r.out)],
+          [0, true],
+        );
+      }
+      // 14. past the page cap the mint refuses (fail closed) rather than skip the newest PRs.
+      {
+        const { a } = build("prs-cap");
+        setPrs(
+          a,
+          JSON.stringify(Array.from({ length: 11 }, (_, i) => page([prNode(5000 + i)], true))),
+        );
+        const before = catalogueOf(a);
+        const r = fileIn(a);
+        check(
+          "REG-B1585 more open PRs than the page cap refuses the mint (catalogue and ledger untouched)",
+          [r.code, /more than 1000 open PRs/.test(r.out), catalogueOf(a) === before, claimsOf(a)],
+          [1, true, true, []],
+        );
+      }
+      // 15. R-1006: every argument is checked before the claim; a tree retakes its own claim.
+      {
+        const { a } = build("claim-late");
+        const bad = fileIn(a, ["--id", "B9", "--batch", "F01"]);
+        check(
+          "REG-B1585 a refused --batch without --tier claims nothing",
+          [bad.code, /--tier T1\|T2\|T3 is required/.test(bad.out), claimsOf(a)],
+          [1, true, []],
+        );
+        mkdirSync(join(a, "..", "claims"), { recursive: true });
+        writeFileSync(join(a, "..", "claims", "B11"), JSON.stringify({ id: "B11", tree: a }));
+        const again = fileIn(a, ["--id", "B11"]);
+        check(
+          "REG-B1585 --id a claim this tree already holds is accepted (a re-run)",
+          [again.code, /filed B11\b/.test(again.out)],
+          [0, true],
+        );
+      }
+      // 16. a lead reservation (tree "lead") is taken by the first tree that files it, and only that one.
+      {
+        const { a, b } = build("lead-claim");
+        mkdirSync(join(a, "..", "claims"), { recursive: true });
+        const claim = join(a, "..", "claims", "B12");
+        writeFileSync(claim, JSON.stringify({ id: "B12", tree: "lead", pid: 0 }));
+        const ra = fileIn(a, ["--id", "B12"], "tree a's bug");
+        const taken = JSON.parse(readFileSync(claim, "utf8"));
+        const rb = fileIn(b, ["--id", "B12"], "tree b's bug");
+        check(
+          "REG-B1585 a lead reservation is taken by its tree and then refused to another",
+          [ra.code, taken.tree, taken.assignedBy, rb.code, /B12 is already claimed/.test(rb.out)],
+          [0, a, "lead", 1, true],
         );
       }
       // 7. which repo is checked: a fixture BUGS_ROOT skips, but a BUGS_ROOT that is this repo's own
