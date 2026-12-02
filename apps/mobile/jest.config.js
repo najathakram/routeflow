@@ -102,6 +102,9 @@ module.exports = {
     "^@routeflow/types/counter-copy$": "<rootDir>/../../packages/types/counter-copy.ts",
     // W-1487: the one payment-terms table (pure, no imports), same subpath trick.
     "^@routeflow/types/payment-terms$": "<rootDir>/../../packages/types/payment-terms.ts",
+    // W-1470 PR-3: the two-fact invoice status (imports the status table, relative only), same subpath trick.
+    "^@routeflow/types/invoice-status-two-fact$":
+      "<rootDir>/../../packages/types/invoice-status-two-fact.ts",
     // W-769: the shared no-longer-fits sentence (pure, no imports), same subpath trick.
     "^@routeflow/types/no-longer-fits-copy$":
       "<rootDir>/../../packages/types/no-longer-fits-copy.ts",

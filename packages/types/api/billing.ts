@@ -92,6 +92,14 @@ export interface SelfPayView<TDate = string> {
   monthly: number | null;
   addons: Array<{ name: string; monthly: number | null }>;
   firstFullChargeAt: TDate | null;
+  /**
+   * W2 fix round: on the subscription view, while Pay now is offered, every line the bodyless session bills (plan first,
+   * then each add-on, from the checkout's own line builder). A confirm prints these, never `addons`. null when the lines
+   * could not be read (no confirm then).
+   */
+  checkoutLines?: CheckoutPickLine[] | null;
+  /** The month's total of `checkoutLines`. */
+  checkoutTotal?: number | null;
 }
 
 export interface SubscriptionView<TDate = string> {
@@ -277,15 +285,29 @@ export interface PaymentDuePayRequest {
 }
 
 /**
- * AUTOPAY-1 PR-1: the plan terms a checkout confirm showed, sent with the click. `monthly` is the PLAN's monthly as
- * shown: `selfPay.monthly` for a bodyless Pay now, the quote's `change.monthly` for a plan pick. Add-on lines are not
- * compared (they come from the business's own rows). `firstFullChargeAt` is `selfPay.firstFullChargeAt` or the
- * quote's `change.firstChargeAt`. Both keys are required (null where the confirm showed none). The API only COMPARES
- * them and refuses a mismatch with 409 `PAYMENT_TERMS_CHANGED` before any session is created or reused.
+ * AUTOPAY-1 PR-1: the terms a checkout confirm showed, sent with the click. `monthly` is the PLAN's monthly as
+ * shown: `selfPay.monthly` for a bodyless Pay now, the quote's `change.monthly` for a plan pick. `firstFullChargeAt` is
+ * `selfPay.firstFullChargeAt` or the quote's `change.firstChargeAt`. W2 fix round: `checkoutLines` is every line the
+ * confirm listed, verbatim (`selfPay.checkoutLines` or the quote's `change.checkoutLines`), plan first; the add-on lines
+ * are compared too. Every key is required (null where the confirm showed none), so a half-filled body cannot match by
+ * omission. The API only COMPARES them and refuses a mismatch with 409 `PAYMENT_TERMS_CHANGED` before any session is
+ * created or reused.
  */
 export interface CheckoutShown {
   monthly: number | null;
   firstFullChargeAt: string | null;
+  checkoutLines: CheckoutPickLine[];
+}
+
+/**
+ * AUTOPAY-1 W2 fix round: one line a plan-pick checkout session bills, as the quote's CHECKOUT `change.checkoutLines`
+ * lists them: the plan's line first, then each add-on the checkout starts billing. `monthly` is the line's month in
+ * dollars (unit price × quantity, rounded); the confirm prints exactly these lines.
+ */
+export interface CheckoutPickLine {
+  name: string;
+  quantity: number;
+  monthly: number;
 }
 
 /** `POST /billing/subscription/checkout` body. No body = Pay now on the plan the business is on; `shown` is optional for one release. */

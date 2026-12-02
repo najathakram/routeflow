@@ -39,6 +39,10 @@ jest.mock("@tanstack/react-query", () => ({
   useQueryClient: () => ({ invalidateQueries: jest.fn() }),
 }));
 
+jest.mock("@/lib/tenant-timezone", () => ({
+  useTenantTimeZoneQuery: () => ({ zone: "America/Chicago", isError: false }),
+}));
+
 jest.mock("@/lib/api/billing", () => ({
   usePlans: () => ({
     isLoading: false,
@@ -64,6 +68,7 @@ jest.mock("@/lib/api/billing", () => ({
   useUpgrade: () => ({ mutate: jest.fn(), isPending: false }),
   useDowngrade: () => ({ mutate: (...a: unknown[]) => mockDowngrade(...a), isPending: false }),
   useResumeSubscription: () => ({ mutate: jest.fn(), isPending: false }),
+  useCreateCheckout: () => ({ mutate: jest.fn(), isPending: false }),
   dispatchPlanChange: jest.fn((preview: unknown, h: { downgrade: (...a: unknown[]) => void }) =>
     h.downgrade(preview),
   ),

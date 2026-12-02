@@ -188,12 +188,17 @@ export const AUDIT_EVENT_REGISTRY = {
   ...area("SETTINGS", "SystemConfig", TENANT_ADMIN, [
     ["settings.changed", "none", "Setting changed"],
     ["tenant.financial-data-cleared", "none", "Financial data cleared", { entityType: "tenant" }],
+    // W-1504 PR-5b: W-1499 S1 (#4660) writes these two itself, never-throw as built (SA-Q2); registered so the reader
+    // renders them. Same stored strings, same entity type.
+    ["settings.navLayout.update", "none", "Sidebar layout changed"],
+    ["settings.navLayout.reset", "none", "Sidebar layout reset"],
   ]),
-  // Reserved: SA-1549 H-2 owns the payment rows, SA-1552 the refund rows, W-1496 T3c/T4 the role rows.
+  // W-1503 H-2 writes the payment rows (invoices/payment-audit.ts); support-recorded waits for H-5. Reserved: SA-1552
+  // the refund rows, W-1496 T3c/T4 the role rows.
   ...area("PAYMENTS", "payment", FINANCE, [
-    ["payment.edited", "none", "Payment edited", RESERVED],
-    ["payment.voided", "none", "Payment voided", RESERVED],
-    ["payment.bounced", "none", "Payment bounced", RESERVED],
+    ["payment.edited", "none", "Payment edited"],
+    ["payment.voided", "none", "Payment voided"],
+    ["payment.bounced", "none", "Payment bounced"],
     ["payment.recorded-by-support", "none", "Payment recorded by RouteFlow support", RESERVED],
   ]),
   ...area("REFUNDS", "CustomerRefund", FINANCE, [

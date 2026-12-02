@@ -1,5 +1,6 @@
 import { Module } from "@nestjs/common";
 import { OrdersService } from "./orders.service";
+import { InvoiceSaleEditor } from "../invoices/correction/invoice-line-to-order-edit";
 import { ChangeRequestsService } from "./change-requests.service";
 import { OrdersController } from "./orders.controller";
 import { AuthModule } from "../auth/auth.module";
@@ -106,6 +107,8 @@ import { StorageModule } from "../storage/storage.module";
   ],
   providers: [
     OrdersService,
+    // IF-1S PR 3: an invoice-led sale's line edit from PATCH /invoices/:id becomes one order edit (attaches to InvoicesService).
+    InvoiceSaleEditor,
     ChangeRequestsService,
     PolicyOversellReader,
     StockAvailabilityService,
