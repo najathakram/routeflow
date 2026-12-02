@@ -2,6 +2,7 @@
  * B862 / SA-1171 K5 (b)(c)(d) — real Postgres, run by the prover on the compose DB (never by the builder): the
  * Driver row follows the role. (b) operator -> DRIVER writes one ACTIVE row; (c) DRIVER -> operator sets it INACTIVE,
  * or is a coded 409 with a SCHEDULED run; (d) two concurrent driver-permit enables leave one row and no error.
+ * B1557: (d2) a permit enable racing a change to DRIVER, and (d3) two concurrent changes to DRIVER, do the same.
  *
  * Run via `npm run local:test:db`. The tenant is a throwaway `qa-drvrow-<run>` slug approved by `assertTestTenant`;
  * afterAll deletes exactly what it made.
@@ -154,12 +155,31 @@ describeDb("users: the Driver row follows the role (B862, SA-1171)", () => {
     expect(await rows(u.id)).toHaveLength(0);
   });
 
-  it("(d) two concurrent permit enables leave one row and no error", async () => {
+  /** Each settled result as "fulfilled", or the rejection's Prisma code (P2002 is the B1557 wrong value). */
+  const outcomes = (out: PromiseSettledResult<unknown>[]) =>
+    out.map((o) => (o.status === "rejected" ? String(o.reason?.code ?? o.reason) : o.status));
+  const enable = (id: string) =>
+    ctx.run(tenantId, () => users.toggleDriverPermit(id, UserRole.TENANT_ADMIN));
+
+  it("(d) REG-B1557 two concurrent permit enables leave one row and no error", async () => {
     const u = await mkUser(UserRole.OPERATOR);
-    const toggle = () =>
-      ctx.run(tenantId, () => users.toggleDriverPermit(u.id, UserRole.TENANT_ADMIN));
-    const out = await Promise.allSettled([toggle(), toggle()]);
-    expect(out.map((o) => o.status)).toEqual(["fulfilled", "fulfilled"]);
+    const out = await Promise.allSettled([enable(u.id), enable(u.id)]);
+    expect(outcomes(out)).toEqual(["fulfilled", "fulfilled"]);
+    expect(await rows(u.id)).toHaveLength(1);
+  });
+
+  it("(d2) REG-B1557 a permit enable racing a change to DRIVER leaves one row and no error", async () => {
+    const u = await mkUser(UserRole.OPERATOR);
+    const out = await Promise.allSettled([enable(u.id), update(u.id, { role: UserRole.DRIVER })]);
+    expect(outcomes(out)).toEqual(["fulfilled", "fulfilled"]);
+    expect(await rows(u.id)).toHaveLength(1);
+  });
+
+  it("(d3) two concurrent changes to DRIVER leave one row and no error", async () => {
+    const u = await mkUser(UserRole.OPERATOR);
+    const toDriver = () => update(u.id, { role: UserRole.DRIVER });
+    const out = await Promise.allSettled([toDriver(), toDriver()]);
+    expect(outcomes(out)).toEqual(["fulfilled", "fulfilled"]);
     expect(await rows(u.id)).toHaveLength(1);
   });
 });
