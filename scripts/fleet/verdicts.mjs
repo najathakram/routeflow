@@ -5,7 +5,9 @@
 // is not a verdict for the desk. Only comments by repo members count (author_association), because the repo
 // is public during CI windows and anyone can comment there. A member's comment whose first line starts with
 // VERDICT and names this PR but does not parse is MALFORMED: the desk refuses on it (fail closed), never skips it.
-// R ids: R-<n> with an optional delta suffix, a letter and optional digits (R-646d, R-597d2).
+// R ids: R-<n> with an optional delta suffix, a letter and optional digits (R-646d, R-597d2). An optional
+// trailing "· sess=<session id>" names the reader's session, so the desk can refuse a read from the session
+// that built the head (record-builder.mjs records it).
 // Shared by merge-desk.mjs (the merge gate) and review-queue.mjs (who still needs to read what).
 
 export const TRUSTED_AUTHORS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
@@ -20,7 +22,8 @@ export const VERDICT_RE = new RegExp(
     SEP +
     String.raw`#(\d+)\s+at\s+([0-9a-f]{40})` +
     SEP +
-    String.raw`\**\s*(PASS|FAIL)\b`,
+    String.raw`\**\s*(PASS|FAIL)\b` +
+    String.raw`(?:${SEP}sess=([\w-]{4,60}))?`,
 );
 
 /** Parse one comment body. Returns { reviewer, seat, pr, sha, verdict } or null. First line only. */
@@ -28,7 +31,14 @@ export function parseVerdict(body = "") {
   const first = String(body).split(/\r?\n/, 1)[0].trim();
   const m = VERDICT_RE.exec(first);
   if (!m) return null;
-  return { reviewer: m[1], seat: m[2], pr: Number(m[3]), sha: m[4], verdict: m[5] };
+  return {
+    reviewer: m[1],
+    seat: m[2],
+    pr: Number(m[3]),
+    sha: m[4],
+    verdict: m[5],
+    session: m[6] ?? null,
+  };
 }
 
 /** Every trusted verdict comment on PR n, oldest first: [{ reviewer, seat, pr, sha, verdict, at, id }]. */

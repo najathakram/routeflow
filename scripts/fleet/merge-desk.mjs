@@ -292,14 +292,27 @@ export async function evaluate(
     markOk = false;
     markDetail = "a mark came from the builder session";
   }
-  // Comment verdicts: distinct reviewer AND seat per counted read. The builder seat is not machine-known here.
-  const counted = independentPasses(reads.passes);
+  // Comment verdicts: distinct reviewer AND seat per counted read, never from the session that pushed this head
+  // (fleet/builder, posted by the post-push hook through record-builder.mjs). With requireVerdictSession a read
+  // must name its session and the head must have a builder record, so builder ≠ reader is checked, not trusted.
+  const excluded = [];
+  const eligible = reads.passes.filter((v) => {
+    const who = `${v.reviewer}/${v.seat}`;
+    if (v.session && v.session === builder) excluded.push(`${who} is the builder session`);
+    else if (config.requireVerdictSession && !v.session) excluded.push(`${who} has no sess=`);
+    else return true;
+    return false;
+  });
+  if (config.requireVerdictSession && !builder && eligible.length)
+    excluded.push(`no fleet/builder status on ${sha.slice(0, 10)}`);
+  const counted = config.requireVerdictSession && !builder ? [] : independentPasses(eligible);
   const commentOk = counted.length >= need;
   add(
     "marks-on-this-sha",
     markOk || commentOk,
     `${markDetail}; VERDICT comments: ${counted.length} independent PASS on ${sha.slice(0, 10)}` +
-      (counted.length ? ` (${counted.map((v) => `${v.reviewer}/${v.seat}`).join(", ")})` : ""),
+      (counted.length ? ` (${counted.map((v) => `${v.reviewer}/${v.seat}`).join(", ")})` : "") +
+      (excluded.length ? `; not counted: ${excluded.join(", ")}` : ""),
   );
 
   if (!docsOnly) {
