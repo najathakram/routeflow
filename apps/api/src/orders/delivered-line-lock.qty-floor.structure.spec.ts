@@ -76,7 +76,6 @@ describe("replace-all refusal and line-delete pins (SA-1149 P-a..P-e)", () => {
     expect(countAcross("orderItem.deleteMany(")).toEqual({
       "customers/customers.service.ts": 3, // customer delete and merge cleanups (no order is merged here)
       "inventory/testing/order-stock-world.ts": 1, // test harness teardown
-      "invoices/correction/testing/invoice-led-db-harness.ts": 1, // IF-1S PR 3: test harness teardown
       "invoices/testing/issued-edit-db-harness.ts": 1, // test harness teardown
       "orders/merge-lock-recheck.ts": 1, // the guarded loser delete (never a delivered line, P-d)
       "orders/order-line-removal.ts": 1, // a removal of a non-delivered line

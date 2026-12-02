@@ -39,6 +39,30 @@ let tenantSeq = 0;
 
 describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Postgres", () => {
   let h: Awaited<ReturnType<typeof buildInvoiceLedHarness>>;
+
+  /** Exactly the tenant's rows, in FK order (the tenant was approved by `assertTestTenant` when it was made). In the spec, as
+   * orders/invoice-led-edit.db.spec.ts does: the delete-site and ledger-writer census walks never count a spec file. */
+  async function cleanupTenant(tenantId: string): Promise<void> {
+    const w = { where: { tenantId } };
+    await h.prisma.regulatedFiling.deleteMany(w);
+    await h.prisma.regulatedSalesLedger.deleteMany(w);
+    await h.prisma.auditLog.deleteMany(w);
+    await h.prisma.stockMovement.deleteMany(w);
+    await h.prisma.returnItem.deleteMany(w);
+    await h.prisma.return.deleteMany(w);
+    await h.prisma.deliveryMutation.deleteMany(w);
+    await h.prisma.invoicePayment.deleteMany(w);
+    await h.prisma.invoiceItem.deleteMany(w);
+    await h.prisma.invoice.deleteMany(w);
+    await h.prisma.orderRevision.deleteMany(w);
+    await h.prisma.orderItem.deleteMany(w);
+    await h.prisma.order.deleteMany(w);
+    await h.prisma.customer.deleteMany(w);
+    await h.prisma.product.deleteMany(w);
+    await h.prisma.trackedCategory.deleteMany(w);
+    await h.prisma.user.deleteMany(w);
+    await h.prisma.tenant.delete({ where: { id: tenantId } });
+  }
   const createdTenantIds: string[] = [];
 
   beforeAll(async () => {
@@ -50,7 +74,7 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
   afterAll(async () => {
     for (const tenantId of createdTenantIds) {
       // eslint-disable-next-line no-await-in-loop
-      await h.cleanupTenant(tenantId).catch(() => undefined); // never masks a test's own result
+      await cleanupTenant(tenantId).catch(() => undefined); // never masks a test's own result
     }
     await h?.prisma.$disconnect();
   }, 120_000);

@@ -158,29 +158,6 @@ export async function buildInvoiceLedHarness() {
   const editor = new InvoiceSaleEditor(prisma, invoicesService, orders, featureConfig as any);
   editor.onModuleInit(); // what Nest does at boot: InvoicesService routes an invoice-led line edit to it
 
-  /** Exactly the tenant's rows, in FK order (the tenant was approved by `assertTestTenant` when it was made). */
-  async function cleanupTenant(tenantId: string): Promise<void> {
-    const w = { where: { tenantId } };
-    await prisma.regulatedFiling.deleteMany(w);
-    await prisma.regulatedSalesLedger.deleteMany(w);
-    await prisma.auditLog.deleteMany(w);
-    await prisma.stockMovement.deleteMany(w);
-    await prisma.returnItem.deleteMany(w);
-    await prisma.return.deleteMany(w);
-    await prisma.deliveryMutation.deleteMany(w);
-    await prisma.invoicePayment.deleteMany(w);
-    await prisma.invoiceItem.deleteMany(w);
-    await prisma.invoice.deleteMany(w);
-    await prisma.orderRevision.deleteMany(w);
-    await prisma.orderItem.deleteMany(w);
-    await prisma.order.deleteMany(w);
-    await prisma.customer.deleteMany(w);
-    await prisma.product.deleteMany(w);
-    await prisma.trackedCategory.deleteMany(w);
-    await prisma.user.deleteMany(w);
-    await prisma.tenant.delete({ where: { id: tenantId } });
-  }
-
   /** The create settle's SALE rows (`ORDER:<orderId>`) through the one writer, as a real sale's creation books them. */
   const bookSale = (
     tenantId: string,
@@ -203,5 +180,5 @@ export async function buildInvoiceLedHarness() {
       ),
     );
 
-  return { prisma, tenantCtx, invoicesService, orders, switchOn, cleanupTenant, bookSale };
+  return { prisma, tenantCtx, invoicesService, orders, switchOn, bookSale };
 }
