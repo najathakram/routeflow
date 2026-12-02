@@ -255,6 +255,24 @@ test("RF_TESTED_MERGE: another runner rebuilds the identical sha later (fixed id
   assert.equal(git(b, "rev-parse", "HEAD"), want);
 });
 
+test("RF_TESTED_MERGE: a runner whose git config changes merges still rebuilds the identical sha (R-904)", () => {
+  const f = fixture();
+  const a = f.clone("plain");
+  assert.equal(run(a, { BASE: f.base, HEAD_SHA: f.head }).code, 0);
+  const want = git(a, "rev-parse", "HEAD");
+  // merge.log appends a shortlog to the message; i18n.commitEncoding writes an encoding header.
+  const cfg = path.join(f.root, "runner.gitconfig");
+  fs.writeFileSync(
+    cfg,
+    "[merge]\n\tlog = true\n\trenames = false\n\tverifySignatures = true\n[i18n]\n\tcommitEncoding = ISO-8859-1\n[rerere]\n\tenabled = true\n",
+  );
+  const b = f.clone("configured");
+  const r = run(b, { BASE: f.base, HEAD_SHA: f.head, WANT: want, GIT_CONFIG_GLOBAL: cfg });
+  assert.equal(r.code, 0, r.out);
+  assert.equal(git(b, "rev-parse", "HEAD"), want);
+  assert.equal(git(b, "log", "-1", "--format=%B"), `Merge ${f.head} into ${f.base}`);
+});
+
 test("RF_TESTED_MERGE: a rebuilt sha that differs from resolve's fails loud", () => {
   const f = fixture();
   const r = run(f.clone("c"), { BASE: f.base, HEAD_SHA: f.head, WANT: "0".repeat(40) });
