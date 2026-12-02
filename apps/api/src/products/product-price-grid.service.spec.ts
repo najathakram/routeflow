@@ -280,6 +280,23 @@ describe("ProductPriceGridService (units v2)", () => {
     expect(cell(dto, "Box", 1)?.source).toBe("auto");
   });
 
+  it("REG-B1581 a stale tier-2 Auto bit shows the pack cell as the price that bills", async () => {
+    // An outside writer (import, productsService, family price) typed tier 2 = 30.00 and left the bit set.
+    const stale = baseProduct({
+      unit: "Case",
+      unitsPerBox: 24,
+      pricePerUnit: "36.00",
+      priceTier2: "30.00",
+      packAuto: 2,
+    });
+    const { service } = build(stale, []);
+    const dto = await service.get(PRODUCT_ID);
+    const at = (ref: string, tier: number) =>
+      dto.rows.find((r) => r.ref === ref)?.cells.find((c) => c.tier === tier);
+    expect(at("pack", 2)).toMatchObject({ source: "set", value: 30 }); // today auto 36
+    expect(at("base", 2)).toMatchObject({ source: "auto", value: 1.25 }); // today auto 1.5
+  });
+
   it("rows the write would refuse say so, by mode and level (SA-1041)", async () => {
     const reasons = async (over: Record<string, unknown>, mode: "on" | "off") => {
       const dto = await build(baseProduct(over), [], { mode }).service.get(PRODUCT_ID);
