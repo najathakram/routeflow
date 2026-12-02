@@ -4,7 +4,7 @@
 > One file per module: every source file with its exports, public methods and routes. Use it to find
 > the file before opening anything; the hand-written area files explain WHY. Source sha: `_meta.json` `generated.sha`.
 
-3784 files in 129 modules.
+3786 files in 129 modules.
 
 - api `apps/api/src/`: 6 files, [_root](api/_root.md)
 - api `apps/api/src/analytics/`: 4 files, [analytics](api/analytics.md)
@@ -97,7 +97,7 @@
 - web `apps/web/components/insights/`: 6 files, [components-insights](web/components-insights.md)
 - web `apps/web/components/inventory/`: 4 files, [components-inventory](web/components-inventory.md)
 - web `apps/web/components/invoices/`: 1 files, [components-invoices](web/components-invoices.md)
-- web `apps/web/components/list-kit/`: 1 files, [components-list-kit](web/components-list-kit.md)
+- web `apps/web/components/list-kit/`: 3 files, [components-list-kit](web/components-list-kit.md)
 - web `apps/web/components/money/`: 1 files, [components-money](web/components-money.md)
 - web `apps/web/components/portal-limits/`: 2 files, [components-portal-limits](web/components-portal-limits.md)
 - web `apps/web/components/price-history/`: 2 files, [components-price-history](web/components-price-history.md)
