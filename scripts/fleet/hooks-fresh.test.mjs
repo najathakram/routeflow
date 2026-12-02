@@ -16,7 +16,13 @@ import {
   outcomeOf,
   recordFireOnExit,
 } from "../lib/hook-fired.mjs";
-import { HOOK_WINDOWS_MIN, evaluate, readFires, runHooksFresh } from "./hooks-fresh.mjs";
+import {
+  HOOK_WINDOWS_MIN,
+  evaluate,
+  readFires,
+  readSessions,
+  runHooksFresh,
+} from "./hooks-fresh.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "hooks-fresh-"));
@@ -113,6 +119,21 @@ const fire = (hook, minAgo, cwd = "C:/ClaudeCode/wt/x") => ({
   cwd,
 });
 const session = (minAgo) => ({ lastActiveAt: iso(NOW - minAgo * MIN) });
+/** A temp tree; `hooked` gives it scripts/lib/hook-fired.mjs (a checkout whose hooks can record a fire). */
+const tree = (hooked) => {
+  const t = tmp();
+  if (hooked) {
+    fs.mkdirSync(path.join(t, "scripts", "lib"), { recursive: true });
+    fs.writeFileSync(path.join(t, "scripts", "lib", "hook-fired.mjs"), "");
+  }
+  return t;
+};
+/** A status file as ops-status writes it: lastActiveAt, cwd, worktree (forward slashes). */
+const statusFile = (dir, name, minAgo, t) =>
+  fs.writeFileSync(
+    path.join(dir, `${name}.json`),
+    JSON.stringify({ ...session(minAgo), cwd: t, worktree: t.replace(/\\/g, "/") }),
+  );
 
 test("HOOK_WINDOWS_MIN names exactly the eight unprovable hooks", () => {
   assert.deepEqual(Object.keys(HOOK_WINDOWS_MIN).sort(), [
@@ -184,7 +205,7 @@ test("runHooksFresh: stale -> exit 1, one line, alert file written; fresh -> exi
   const statusDir = path.join(d, "status");
   const alert = path.join(d, "fleet", "hooks-stale-alert.txt");
   fs.mkdirSync(statusDir);
-  fs.writeFileSync(path.join(statusDir, "s1.json"), JSON.stringify(session(3)));
+  statusFile(statusDir, "s1", 3, tree(true));
   fs.writeFileSync(path.join(statusDir, "s2.json.123.tmp"), "{"); // a writer's temp file is ignored
   const out = [];
   const opts = {
@@ -204,6 +225,53 @@ test("runHooksFresh: stale -> exit 1, one line, alert file written; fresh -> exi
   assert.equal(runHooksFresh({ ...opts, print: (l) => out.push(l) }), 0);
   assert.match(out[1], /^hooks-fresh: 2 fresh, 0 idle/);
   assert.equal(fs.existsSync(alert), false);
+});
+
+test("R-841: a session on a tree without the fire log is not counted, and the line names it", () => {
+  const d = tmp();
+  const statusDir = path.join(d, "status");
+  const alert = path.join(d, "fleet", "hooks-stale-alert.txt");
+  fs.mkdirSync(statusDir);
+  const old = tree(false); // e.g. the main checkout before this change: its hooks cannot record
+  statusFile(statusDir, "old", 3, old);
+  const out = [];
+  const opts = {
+    log: path.join(d, "fired.jsonl"),
+    statusDir,
+    alert,
+    now: NOW,
+    print: (l) => out.push(l),
+    windows: { stop: 60, "start-load": 1440 },
+  };
+  assert.equal(runHooksFresh(opts), 0, out.join("\n"));
+  assert.match(
+    out[0],
+    /^hooks-fresh: 0 fresh, 2 idle; 1 active session on a tree without the fire log \(not counted\): /,
+  );
+  assert.ok(out[0].includes(old.replace(/\\/g, "/")), out[0]);
+  assert.equal(fs.existsSync(alert), false);
+  // A session on a tree that can record, with no fire: STALE as before, and the uncounted one is still named.
+  statusFile(statusDir, "new", 3, tree(true));
+  assert.equal(runHooksFresh(opts), 1);
+  assert.match(
+    out[1],
+    /^hooks-fresh: STALE stop \(0 fires in 60 min, 1 session active\), start-load/,
+  );
+  assert.match(out[1], /1 active session on a tree without the fire log \(not counted\)/);
+  assert.match(fs.readFileSync(alert, "utf8"), /STALE stop/);
+});
+
+test("R-841: a status file with no cwd or worktree is not counted (its tree is unknown)", () => {
+  const d = tmp();
+  fs.writeFileSync(path.join(d, "s.json"), JSON.stringify(session(3)));
+  const r = evaluate({
+    windows: { stop: 60 },
+    now: NOW,
+    fires: [],
+    sessions: readSessions(d),
+    tmpRoot: "C:/Temp",
+  });
+  assert.deepEqual([r[0].state, r[0].active, r[0].uncounted], ["idle", 0, 1]);
 });
 
 test("each of the eight hooks records its fire with its own name", () => {

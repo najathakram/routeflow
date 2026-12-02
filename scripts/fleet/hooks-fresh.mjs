@@ -4,7 +4,8 @@
 //
 // Reads the fire log (scripts/lib/hook-fired.mjs: ~/.routeflow/hooks/fired.jsonl and its .1) and the per-session
 // status files (~/.routeflow/ops/status/*.json, `lastActiveAt`, written by the ops-status hook). A fire from a temp
-// folder (a hook test run) does not count. One line out. Exit 0 = every hook fresh or idle, 1 = at least one STALE:
+// folder (a hook test run) does not count. A session whose tree has no scripts/lib/hook-fired.mjs (an older checkout:
+// its hooks cannot record) is not counted either; the line names those trees (R-841). One line out. Exit 0 = every hook fresh or idle, 1 = at least one STALE:
 // then <alert> holds the line and ops-health turns red on it (probe.mjs ops --alerts); a fresh run removes it.
 //
 //   node scripts/fleet/hooks-fresh.mjs [--log <fired.jsonl>] [--status-dir <dir>] [--alert <file>]
@@ -52,8 +53,15 @@ export function readFires(log) {
   return out;
 }
 
-/** `lastActiveAt` of every session status file (*.json; writers' temp files ignored). */
-export function readSessions(dir) {
+/** True when <tree> has the fire log helper, i.e. its hooks can record a fire (R-841). */
+export const treeCanRecord = (tree) =>
+  !!tree && fs.existsSync(path.join(tree, "scripts", "lib", "hook-fired.mjs"));
+
+/**
+ * Every session status file (*.json; writers' temp files ignored): { lastActiveAt, tree, canRecord }. A session whose
+ * tree (worktree, else cwd) lacks the fire log helper runs hooks that cannot record, so it must not make a hook STALE.
+ */
+export function readSessions(dir, canRecord = treeCanRecord) {
   let names = [];
   try {
     names = fs.readdirSync(dir).filter((n) => n.endsWith(".json"));
@@ -64,7 +72,9 @@ export function readSessions(dir) {
   for (const n of names) {
     try {
       const o = JSON.parse(fs.readFileSync(path.join(dir, n), "utf8"));
-      if (typeof o?.lastActiveAt === "string") out.push({ lastActiveAt: o.lastActiveAt });
+      if (typeof o?.lastActiveAt !== "string") continue;
+      const tree = String(o.worktree || o.cwd || "").replace(/\\/g, "/") || null;
+      out.push({ lastActiveAt: o.lastActiveAt, tree, canRecord: canRecord(tree) });
     } catch {
       /* mid-write */
     }
@@ -77,7 +87,10 @@ const norm = (p) =>
     .replace(/\\/g, "/")
     .toLowerCase();
 
-/** Per hook: { hook, state: fresh | STALE | idle, windowMin, active, fires }. */
+/**
+ * Per hook: { hook, state: fresh | STALE | idle, windowMin, active, uncounted, fires }. `active` counts only sessions
+ * whose tree can record (canRecord !== false); `uncounted` the active ones that cannot (R-841: no false STALE).
+ */
 export function evaluate({
   windows = HOOK_WINDOWS_MIN,
   now = Date.now(),
@@ -93,11 +106,27 @@ export function evaluate({
       const t = Date.parse(iso);
       return t >= since && t <= now + 60_000;
     };
-    const active = sessions.filter((s) => inWindow(s.lastActiveAt)).length;
+    const live = sessions.filter((s) => inWindow(s.lastActiveAt));
+    const active = live.filter((s) => s.canRecord !== false).length;
     const n = real.filter((f) => f.hook === hook && inWindow(f.at)).length;
     const state = n > 0 ? "fresh" : active > 0 ? "STALE" : "idle";
-    return { hook, state, windowMin, active, fires: n };
+    return { hook, state, windowMin, active, uncounted: live.length - active, fires: n };
   });
+}
+
+/** "; N active session(s) on tree(s) without the fire log (not counted): <trees>" over the longest window, or "". */
+function uncountedNote(sessions, windows, now) {
+  const since = now - Math.max(0, ...Object.values(windows)) * 60_000;
+  const cannot = sessions.filter((s) => {
+    const t = Date.parse(s.lastActiveAt);
+    return s.canRecord === false && t >= since && t <= now + 60_000;
+  });
+  if (!cannot.length) return "";
+  const trees = [...new Set(cannot.map((s) => s.tree || "unknown tree"))];
+  const shown =
+    trees.slice(0, 5).join(", ") + (trees.length > 5 ? `, +${trees.length - 5} more` : "");
+  const one = cannot.length === 1;
+  return `; ${cannot.length} active session${one ? "" : "s"} on ${trees.length === 1 ? "a tree" : "trees"} without the fire log (not counted): ${shown}`;
 }
 
 /** The job: one line, the alert file kept in step, exit 0 / 1. */
@@ -109,10 +138,11 @@ export function runHooksFresh({
   windows = HOOK_WINDOWS_MIN,
   print = console.log,
 } = {}) {
-  const rows = evaluate({ windows, now, fires: readFires(log), sessions: readSessions(statusDir) });
+  const sessions = readSessions(statusDir);
+  const rows = evaluate({ windows, now, fires: readFires(log), sessions });
   const count = (s) => rows.filter((r) => r.state === s).length;
   const stale = rows.filter((r) => r.state === "STALE");
-  const tail = `${count("fresh")} fresh, ${count("idle")} idle`;
+  const tail = `${count("fresh")} fresh, ${count("idle")} idle${uncountedNote(sessions, windows, now)}`;
   if (!stale.length) {
     try {
       fs.rmSync(alert, { force: true });
