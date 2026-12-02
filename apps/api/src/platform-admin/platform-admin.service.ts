@@ -18,6 +18,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { EmailService } from "../email/email.service";
 import { routeflowNotice } from "../email/routeflow-mail";
 import { BillingService } from "../billing/billing.service";
+import { BillingNotificationService } from "../billing/billing-notification.service";
 import {
   assertActivationWindowNotEnded,
   assertWindowClearOfPaidInvoices,
@@ -227,6 +228,8 @@ export class PlatformAdminService {
     @Optional() private readonly mutations?: SubscriptionMutationService,
     // AUTOPAY-1 PR-S: a price override drops the cached next-charge preview (else stale up to 5 min).
     @Optional() private readonly billingExtras?: SubscriptionBillingExtras,
+    // AUTOPAY-1 PR-A4: the fee-change email to a card payer's admins, after the audit row.
+    @Optional() private readonly billingNotifications?: BillingNotificationService,
   ) {}
 
   /**
@@ -2480,6 +2483,8 @@ export class PlatformAdminService {
         downgradeToPlanKey: true, // R1 Option B: an early pre-renewal push may have lowered Stripe's price
         stripeSubId: true,
         stripeCustomerId: true,
+        periodEnd: true, // AUTOPAY-1 PR-A4: the next-cycle day in the fee-change email
+        billingInterval: true,
       },
     });
     const nextMonthly =
@@ -2629,7 +2634,43 @@ export class PlatformAdminService {
       );
     }
 
-    return { ...pricing, sync: pushed };
+    // AUTOPAY-1 PR-A4: tell a card payer's admins, after the audit row, in Stripe's own figures. A failed email never
+    // fails the save: the fee has changed either way, and the result says what happened.
+    let notice: "sent" | "skipped" | "no_recipients" | "failed" | "none" = "none";
+    if (
+      dto.notify !== false &&
+      existing?.stripeSubId &&
+      this.billingNotifications &&
+      pushed.synced &&
+      !pushed.unchanged &&
+      pushed.oldAmount != null &&
+      pushed.newAmount != null &&
+      pushed.oldAmount !== pushed.newAmount
+    ) {
+      const prorated = pushed.proration === "create_prorations";
+      const interval =
+        existing.billingInterval === "year"
+          ? "year"
+          : existing.billingInterval === "month"
+            ? "month"
+            : null;
+      try {
+        const sent = await this.billingNotifications.notifyFeeChanged(id, {
+          version: existing.updatedAt,
+          oldAmount: pushed.oldAmount,
+          newAmount: pushed.newAmount,
+          interval,
+          prorated,
+          onDay: prorated ? null : (existing.periodEnd ?? null),
+        });
+        notice = sent.status;
+      } catch (e) {
+        this.logger.warn(`Fee-change email failed for tenant ${id}: ${(e as Error).message}`);
+        notice = "failed";
+      }
+    }
+
+    return { ...pricing, sync: pushed, notice };
   }
 
   /**
