@@ -181,19 +181,22 @@ function refsToCheck(opts) {
 
 /** Rule 3: a pushed commit other than HEAD that changes code goes out unverified. null = fine. */
 function notHeadProblem(ref, base, treeHead) {
-  if (ref.head === treeHead) return null;
-  const diff = git(["diff", "--name-only", "-z", base, ref.head]);
+  // A pushed annotated tag arrives as the TAG object's sha: judge the commit it points at (R-781).
+  const peeled = git(["rev-parse", "--verify", "--quiet", `${ref.head}^{commit}`]);
+  const commit = peeled.status === 0 ? peeled.stdout.trim() : ref.head;
+  if (commit === treeHead) return null;
+  const diff = git(["diff", "--name-only", "-z", base, commit]);
   if (diff.status !== 0)
     throw new Error(
-      `could not diff ${base.slice(0, 10)}..${ref.head.slice(0, 10)}: ${diff.stderr.trim()}`,
+      `could not diff ${base.slice(0, 10)}..${commit.slice(0, 10)}: ${diff.stderr.trim()}`,
     );
-  const files = diff.stdout.split(" ").filter(Boolean);
+  const files = diff.stdout.split("\0").filter(Boolean);
   if (files.length === 0 || isDocsOnly(files)) return null;
   const code = files.filter((f) => !isDocsPath(f));
   return (
-    `pushes ${ref.head.slice(0, 10)}, which is not this tree's HEAD (${treeHead.slice(0, 10)}): the pre-push gate ` +
+    `pushes ${commit.slice(0, 10)}, which is not this tree's HEAD (${treeHead.slice(0, 10)}): the pre-push gate ` +
     `verifies HEAD, so this commit would go out unverified (${code.length} code file(s), e.g. ${code.slice(0, 3).join(", ")}). ` +
-    `Push it from the tree whose HEAD is ${ref.head}.`
+    `Push it from the tree whose HEAD is ${commit}.`
   );
 }
 

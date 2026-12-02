@@ -282,6 +282,24 @@ describe("push-guard.mjs contract (B897)", () => {
         expect(res.stderr).toContain("src/a.ts");
       });
 
+      it("an annotated tag is judged by the commit it points at (R-781): of HEAD passes, of another code commit is refused", () => {
+        write("src/a.ts", "export const a = 1;\n");
+        const other = commit("code");
+        write("src/b.ts", "export const b = 2;\n");
+        const head = commit("HEAD");
+        git(repo, "tag", "-a", "-m", "release", "v-head", head);
+        git(repo, "tag", "-a", "-m", "old", "v-other", other);
+        const tagHead = git(repo, "rev-parse", "v-head");
+        const tagOther = git(repo, "rev-parse", "v-other");
+        expect(tagHead).not.toBe(head); // pre-push hands the hook the TAG object, not the commit
+        expect(guard([], {}, `refs/tags/v-head ${tagHead} refs/tags/v-head ${ZERO}\n`).status).toBe(
+          0,
+        );
+        const res = guard([], {}, `refs/tags/v-other ${tagOther} refs/tags/v-other ${ZERO}\n`);
+        expect(res.status).toBe(1);
+        expect(res.stderr).toContain(other); // names the commit to push from, not the tag object
+      });
+
       it("passes the same commit when it IS HEAD", () => {
         write("src/a.ts", "export const a = 1;\n");
         const head = commit("code");
@@ -355,6 +373,8 @@ describe("push-guard.mjs contract (B897)", () => {
     );
     expect(src).toMatch(/import \{[^}]*\bisDocsOnly\b[^}]*\} from "\.\/lib\/docs-only\.mjs";/);
     expect(src).not.toMatch(/function isDocsPath|CLAUDE_DOCS_SUBTREE_RE/);
+    // R-781 MINOR: a literal NUL byte (once in a split() call) makes git treat the file as binary.
+    expect(src.includes(String.fromCharCode(0))).toBe(false);
   });
 
   it("the fixture env comes from the shared scrub and carries no GIT_* variable", () => {
