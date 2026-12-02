@@ -123,11 +123,23 @@ export function status({
     const age = (now() - Date.parse(last.finishedAt)) / 60_000;
     const late = age > 2 * job.everyMinutes;
     if (late) red = true;
+    // amberExitCodes: exits that mean "could not check right now" (a drained rate limit): AMBER even on a redOnFail
+    // job. A timeout, or any other exit, is still a failure.
+    const softFail =
+      !last.ok && !last.timedOut && (job.amberExitCodes ?? []).includes(last.exitCode);
     if (!last.ok) {
-      if (job.redOnFail) red = true;
+      if (job.redOnFail && !softFail) red = true;
       else amber = true;
     }
-    const mark = late ? "LATE " : last.ok ? "ok   " : job.redOnFail ? "RED  " : "FAIL ";
+    const mark = late
+      ? "LATE "
+      : last.ok
+        ? "ok   "
+        : softFail
+          ? "AMBER"
+          : job.redOnFail
+            ? "RED  "
+            : "FAIL ";
     lines.push(
       `${job.id.padEnd(18)} ${mark} age ${age.toFixed(0)} min (every ${job.everyMinutes}) ${last.tail}`,
     );

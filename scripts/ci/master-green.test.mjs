@@ -209,7 +209,8 @@ test("rateRefusal: at the floor the probe runs; a failed or odd rate read never 
   assert.equal(RATE_FLOOR, 100);
 });
 
-test("a low budget exits 2 (probe failed), never 1: a drained limit is not a red master", () => {
+test("a low budget exits 3, never 1 (red master) or 2 (probe failed): the fleet maps 3 to AMBER", () => {
   assert.notEqual(RATE_EXIT, EXIT.red);
-  assert.equal(RATE_EXIT, 2);
+  assert.notEqual(RATE_EXIT, 2);
+  assert.equal(RATE_EXIT, 3);
 });

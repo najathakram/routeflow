@@ -115,7 +115,8 @@
       "everyMinutes": 5,
       "timeoutSec": 60,
       "machine": "win32",
-      "redOnFail": true
+      "redOnFail": true,
+      "amberExitCodes": [3]
     },
     {
       "id": "master-advisories",

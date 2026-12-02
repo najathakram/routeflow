@@ -129,6 +129,84 @@ test("status: a failed redOnFail job is RED overall", async () => {
     /a\s+RED/,
   );
 });
+// A job may name exit codes that mean "could not check right now" (amberExitCodes): the light is AMBER, never RED,
+// even on a redOnFail job. Any other failure, and a timeout, stays RED. master-green's rate floor uses this
+// (lead ruling, 2026-12-02): a drained GitHub limit is not a red master, and exit 0 would hide a real red.
+test("PLANTED status: a redOnFail job exiting an amberExitCodes code is AMBER, not RED", async () => {
+  const dir = tmp();
+  const aj = [{ ...jobs[0], redOnFail: true, amberExitCodes: [3] }];
+  await runDue({
+    jobs: aj,
+    dir,
+    now: () => T0,
+    exec: async () => ({ code: 3, out: "rate floor", timedOut: false }),
+    platform: "darwin",
+  });
+  const hb = writeHeartbeat({ dir, jobs: aj, now: () => T0, platform: "darwin" });
+  assert.equal(hb.overall, "AMBER");
+  assert.equal(hb.ok, true, "AMBER keeps the heartbeat ok: the scheduler itself is fine");
+  const s = status({ jobs: aj, dir, now: () => T0, platform: "darwin" });
+  assert.equal(s.light, "AMBER");
+  assert.match(s.lines.join("\n"), /a\s+AMBER/);
+  assert.equal(
+    readJ(path.join(dir, "jobs", "a.json")).ok,
+    false,
+    "the run record stays honest: not ok",
+  );
+});
+test("status: any other failure of that job, or a timeout on an amber code, is still RED", async () => {
+  for (const r of [
+    { code: 2, out: "probe failed", timedOut: false },
+    { code: 1, out: "master red", timedOut: false },
+    { code: 3, out: "killed", timedOut: true },
+  ]) {
+    const dir = tmp();
+    const aj = [{ ...jobs[0], redOnFail: true, amberExitCodes: [3] }];
+    await runDue({ jobs: aj, dir, now: () => T0, exec: async () => r, platform: "darwin" });
+    assert.equal(
+      status({ jobs: aj, dir, now: () => T0, platform: "darwin" }).light,
+      "RED",
+      JSON.stringify(r),
+    );
+  }
+});
+test("seed jobs: master-green's rate-floor exit is an amber code and no other exit of it is (AMBER must not become RED)", async () => {
+  const { RATE_EXIT, EXIT } = await import("../ci/master-green.mjs");
+  const g = loadJobs().find((j) => j.id === "master-green");
+  assert.ok(
+    g.amberExitCodes.includes(RATE_EXIT),
+    "jobs.json must map the rate-floor exit to AMBER",
+  );
+  assert.deepEqual(g.amberExitCodes, [RATE_EXIT], "only the rate floor is amber");
+  assert.ok(
+    ![1, 2, ...Object.values(EXIT)].includes(RATE_EXIT),
+    "distinct from red (1), probe failed (2) and ok",
+  );
+  const dir = tmp();
+  await runDue({
+    jobs: [g],
+    dir,
+    now: () => T0,
+    exec: async () => ({ code: RATE_EXIT, out: "floor", timedOut: false }),
+    platform: "win32",
+  });
+  writeHeartbeat({ dir, jobs: [g], now: () => T0, platform: "win32" });
+  const amber = status({ jobs: [g], dir, now: () => T0, platform: "win32" });
+  assert.equal(amber.light, "AMBER");
+  assert.match(amber.lines.join("\n"), /master-green\s+AMBER/);
+  const red = tmp();
+  await runDue({
+    jobs: [g],
+    dir: red,
+    now: () => T0,
+    exec: async () => ({ code: 2, out: "probe failed", timedOut: false }),
+    platform: "win32",
+  });
+  assert.match(
+    status({ jobs: [g], dir: red, now: () => T0, platform: "win32" }).lines.join("\n"),
+    /master-green\s+RED/,
+  );
+});
 test("status: a never-run scheduler is RED; a not-ok heartbeat (launcher: jobs.mjs missing) is RED", () => {
   assert.equal(status({ jobs, dir: tmp(), now: () => T0, platform: "darwin" }).light, "RED");
   const dir = tmp();
