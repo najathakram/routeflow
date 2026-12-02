@@ -1191,6 +1191,8 @@ export interface BusinessSettings {
   taxRate?: number;
   /** IANA zone of the business (GET /settings). */
   timezone?: string | null;
+  /** The business's default customer notes for new invoices (GET /settings; "" when unset). */
+  invoiceNotes?: string;
 }
 
 export interface AppUser {

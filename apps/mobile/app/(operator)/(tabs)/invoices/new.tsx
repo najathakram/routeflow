@@ -122,6 +122,11 @@ import {
 } from "../../../../lib/invoice-totals";
 import { invoiceLineCount, lineCountLabel } from "../../../../lib/invoice-line-count";
 import {
+  INVOICE_NOTES_MAX,
+  invoiceNotesField,
+  seededInvoiceNotes,
+} from "../../../../lib/invoice-notes";
+import {
   DEFAULT_TERMS,
   ISO_DATE,
   TERM_CHIPS,
@@ -487,6 +492,8 @@ function InvoiceComposer({
   const [shippingFee, setShippingFee] = useState<number | null>(null);
   const [referenceNumber, setReferenceNumber] = useState("");
   const [subject, setSubject] = useState("");
+  // C-5: the customer notes, seeded once from the business default as on web.
+  const [notes, setNotes] = useState("");
   // #1529 (SA-517 PR-B): web's opt-in deposit schedule — standalone invoices only (the van-sale
   // DTO has no deposit fields, as on web). No tenant/customer default is prefilled.
   const [depositOpen, setDepositOpen] = useState(false);
@@ -510,6 +517,14 @@ function InvoiceComposer({
   // mapping) and the customer's exempt flag, which zeroes ALL tax server-side —
   // the preview must match or the operator quotes a total the invoice won't have.
   const { data: settings } = useBusinessSettings();
+  const didSeedNotesRef = useRef(false);
+  useEffect(() => {
+    if (didSeedNotesRef.current || !settings) return;
+    didSeedNotesRef.current = true;
+    const seed = seededInvoiceNotes(notes, settings.invoiceNotes);
+    if (seed != null) setNotes(seed);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- seed once, when the settings first arrive (web's rule)
+  }, [settings]);
   const customerQuery = useAdminCustomer(customerId);
   const { data: pickedCustomer } = customerQuery;
   const isTaxExempt = !!pickedCustomer?.isTaxExempt;
@@ -1520,6 +1535,7 @@ function InvoiceComposer({
         customerId,
         items: saleItems,
         deliveredNow,
+        ...invoiceNotesField(notes),
         ...(shippingFee && shippingFee > 0 ? { shippingFee } : {}),
         // Only a genuinely backdated sale carries orderDate — a same-day sale
         // stays unsent so deliveredAt lands at the full current timestamp.
@@ -1598,6 +1614,7 @@ function InvoiceComposer({
         ...(shippingFee && shippingFee > 0 ? { shippingFee } : {}),
         ...(referenceNumber.trim() ? { referenceNumber: referenceNumber.trim() } : {}),
         ...(subject.trim() ? { subject: subject.trim() } : {}),
+        ...invoiceNotesField(notes),
         ...depositPayload(depositOpen, depositPercent, depositDueDate.trim()),
       }),
       {
@@ -1922,6 +1939,8 @@ function InvoiceComposer({
           onChangeReferenceNumber: onReferenceNumberChange,
           subject,
           onChangeSubject: onSubjectChange,
+          notes,
+          onChangeNotes: setNotes,
           showDeposit: !saleMode.eligible,
           depositOpen,
           onToggleDeposit: () => setDepositOpen((o) => !o),
@@ -2002,6 +2021,9 @@ interface InvoiceDetails {
   onChangeReferenceNumber: (v: string) => void;
   subject: string;
   onChangeSubject: (v: string) => void;
+  /** C-5: customer notes, sent on both the sale and the standalone create. */
+  notes: string;
+  onChangeNotes: (v: string) => void;
   /** #1529: the opt-in deposit schedule — hidden on the van-sale path (no deposit fields there). */
   showDeposit: boolean;
   depositOpen: boolean;
@@ -2845,6 +2867,20 @@ function InvoiceDetailsCard({ details: d }: { details: InvoiceDetails }) {
         />
       </View>
 
+      <View style={styles.detailField}>
+        <Text style={styles.detailLabel}>Customer notes</Text>
+        <TextInput
+          value={d.notes}
+          onChangeText={d.onChangeNotes}
+          placeholder="Visible to the customer (optional)"
+          placeholderTextColor={ios.label3}
+          multiline
+          maxLength={INVOICE_NOTES_MAX}
+          style={[styles.detailInput, styles.detailNotes]}
+          testID="invoice-notes"
+        />
+      </View>
+
       {/* Whole-invoice adjustments. Discount comes off AFTER tax; shipping is
           never taxed — the review footer shows both applied. */}
       <View style={styles.detailMoneyRow}>
@@ -3375,6 +3411,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_400Regular",
     color: ios.label,
   },
+  detailNotes: { minHeight: 72, textAlignVertical: "top" },
   detailHelp: { fontSize: 11, fontFamily: "Inter_400Regular", color: ios.label3 },
   depositLink: { fontSize: 13, fontFamily: "Inter_500Medium", color: ios.brand },
   detailMoneyRow: { flexDirection: "row", gap: 10 },
