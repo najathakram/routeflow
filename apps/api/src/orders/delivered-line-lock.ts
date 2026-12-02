@@ -64,6 +64,8 @@ export interface DeliveredLockEntry {
   deliveredTo?: number;
   /** SA-1546 M2: an admin's opt-in to apply the server's delivered correction to a quantity, box or piece change (true only). */
   correctDelivered?: true;
+  /** IF-1S PR 2: the "kept" answer on an invoice-led sale (true only): billed less, nothing came back. */
+  billOnly?: true;
   boxes?: number;
   pieces?: number;
   unitPrice?: number;
@@ -145,6 +147,8 @@ export function assertDeliveredLinesUntouched(
   user: { role?: string } | undefined,
   isDiffPayload: boolean,
   modes: DeliveredModes = NO_MODES,
+  /** IF-1S PR 2: the sale is invoice-led (the facts' own `invoiceLed`); only then is a `billOnly` entry honoured. */
+  invoiceLed = false,
 ): void {
   const delivered = held.filter(isDeliveredLine);
   if (delivered.length === 0) return;
@@ -153,12 +157,14 @@ export function assertDeliveredLinesUntouched(
   const deliveredById = new Map(delivered.map((l) => [l.id, l]));
   const decisionOf = (id: string): LineEditDecision => modes.get(id) ?? EDIT;
   const isCorrect = (id: string) => decisionOf(id).mode === "CORRECT";
+  const keptOk = (id: string, entry: DeliveredLockEntry) =>
+    billOnlyHonoured(entry, decisionOf(id), invoiceLed);
   if (mode.kind === "merge") {
     // SA-1506: an admin's CORRECT line is judged by the correction's own rules, on every status (the lock below skips it).
     for (const entry of dto.items ?? []) {
       const id = entry.id ?? entry.orderItemId;
       const line = id ? deliveredById.get(id) : undefined;
-      if (line && isCorrect(line.id)) assertCorrectEntry(entry, line, dto);
+      if (line && isCorrect(line.id)) assertCorrectEntry(entry, line, dto, keptOk(line.id, entry));
     }
   }
   if (!deliveredLockApplies(order.status)) {
@@ -168,7 +174,13 @@ export function assertDeliveredLinesUntouched(
     if (mode.kind === "merge") {
       for (const entry of dto.items ?? []) {
         const id = entry.id ?? entry.orderItemId;
-        if (id && deliveredById.has(id) && !isCorrect(id) && entryRemovesLine(entry))
+        if (
+          id &&
+          deliveredById.has(id) &&
+          !isCorrect(id) &&
+          !keptOk(id, entry) &&
+          entryRemovesLine(entry)
+        )
           throw deliveredLineRemoved(decisionOf(id));
       }
     }
@@ -179,9 +191,80 @@ export function assertDeliveredLinesUntouched(
   for (const entry of dto.items ?? []) {
     const id = entry.id ?? entry.orderItemId;
     const line = id ? deliveredById.get(id) : undefined;
-    if (line && !isCorrect(line.id) && entryTouchesLine(entry, line))
+    if (line && !isCorrect(line.id) && !keptOk(line.id, entry) && entryTouchesLine(entry, line))
       throw deliveredLineLocked(decisionOf(line.id));
   }
+}
+
+/**
+ * IF-1S PR 2: is this entry's "kept" mark honoured? Only on an invoice-led sale, only where the decider lets the caller
+ * correct the line (CORRECT) or bill it only (BILL_ONLY), and never on a substitution. Anywhere else the mark is dropped by
+ * `reduceDeliveredLineEntries` and the entry gets master's answer.
+ */
+export function billOnlyHonoured(
+  entry: DeliveredLockEntry,
+  decision: LineEditDecision | undefined,
+  invoiceLed: boolean,
+): boolean {
+  return (
+    invoiceLed &&
+    entry.billOnly === true &&
+    entry.substituteProductId == null &&
+    (decision?.mode === "CORRECT" || decision?.mode === "BILL_ONLY")
+  );
+}
+
+/** IF-1S PR 2: "kept" and "came back" on one entry, or "kept" on a substitution, is a 400 before any read or write. */
+export function assertBillOnlyShape(items: ReadonlyArray<DeliveredLockEntry> | undefined): void {
+  for (const entry of items ?? []) {
+    if (entry.billOnly == null) continue;
+    if (
+      entry.billOnly !== true ||
+      entry.correctDelivered != null ||
+      entry.deliveredTo != null ||
+      entry.substituteProductId != null
+    )
+      throw new BadRequestException(
+        "A line is either kept by the customer or came back, not both, and a kept line keeps its product.",
+      );
+  }
+}
+
+const DELIVERY_FIGURE_MISSING_MESSAGE =
+  "This line has no delivered quantity on record. Set what was delivered before changing it.";
+
+/**
+ * IF-1S PR 2 (R-680 N3): on an invoice-led DELIVERED order, a quantity change or take-off of a line with no delivered
+ * figure is refused with the existing code ORDER_DELIVERY_QUANTITIES_MISSING (409, before any write). The decider answers
+ * EDIT for such a line (it is not a live delivered line), so the refusal lives here, on the EDIT path: otherwise the
+ * booked floor reads the legacy {q, d0} as {q, q} and a cut silently restocks (the B1063 shape). Pure.
+ */
+export function assertDeliveredFiguresKnown(
+  status: string,
+  held: ReadonlyArray<DeliveredLockLine & { status?: unknown }>,
+  items: ReadonlyArray<DeliveredLockEntry> | undefined,
+): void {
+  if (touchesFigurelessLine(status, held, items))
+    throw new ConflictException({
+      code: API_ERROR_CODES.ORDER_DELIVERY_QUANTITIES_MISSING,
+      message: DELIVERY_FIGURE_MISSING_MESSAGE,
+    });
+}
+
+/** True when the edit changes the quantity of, or takes off, a live line with no delivered figure on a DELIVERED order. */
+export function touchesFigurelessLine(
+  status: string,
+  held: ReadonlyArray<DeliveredLockLine & { status?: unknown }>,
+  items: ReadonlyArray<DeliveredLockEntry> | undefined,
+): boolean {
+  if (status !== OrderStatus.DELIVERED) return false;
+  const byId = new Map(held.map((l) => [l.id, l]));
+  return (items ?? []).some((entry) => {
+    const id = entry.id ?? entry.orderItemId;
+    const line = id ? byId.get(id) : undefined;
+    if (!line || line.status === "CANCELLED" || isDeliveredLine(line)) return false;
+    return entryRemovesLine(entry) || entryChangesQuantity(entry, line);
+  });
 }
 
 /** CORRECT restates quantity, box split and price, or takes the line off. It never changes what the line IS. */
@@ -189,6 +272,8 @@ function assertCorrectEntry(
   entry: DeliveredLockEntry,
   held: DeliveredLockLine,
   dto: { inlineReturn?: unknown },
+  /** IF-1S PR 2: the entry's "kept" mark is honoured (`billOnlyHonoured`): a cut or take-off that bills less. */
+  kept = false,
 ): void {
   const unitChange =
     typeof entry.unitLabel === "string" &&
@@ -199,12 +284,14 @@ function assertCorrectEntry(
     throw conflict(CORRECT_IDENTITY_MESSAGE);
   // SA-1533 (s): a take-off is a correction only when it says so (`deliveredTo: 0`); a bare DELETE / CANCEL (the mobile
   // screen, old builds) keeps master's removal 409, so a phone cannot restock a delivered line by trashing it.
-  if (entryRemovesLine(entry) && entry.deliveredTo !== 0) throw deliveredLineRemoved(EDIT);
+  // IF-1S PR 2: "kept" (`billOnly`) is the other explicit answer: the line stays, billed less.
+  if (entryRemovesLine(entry) && entry.deliveredTo !== 0 && !kept) throw deliveredLineRemoved(EDIT);
   // SA-1546 M2: a quantity, box or piece change is a correction only when it says so (`correctDelivered: true`, the admin's
   // confirm on the web). Without it the answer is master's lock 409, so mobile and old builds never restate a delivered line.
   if (
     !entryRemovesLine(entry) &&
     entry.correctDelivered !== true &&
+    !kept &&
     entryChangesQuantity(entry, held)
   )
     throw deliveredLineLocked(EDIT);
@@ -300,8 +387,46 @@ export function reduceDeliveredLineEntries<T extends DeliveredLockEntry>(
   held: readonly DeliveredLockLine[],
   items: T[] | undefined,
   modes: DeliveredModes = NO_MODES,
+  /** IF-1S PR 2: the sale is invoice-led (see `assertDeliveredLinesUntouched`). */
+  invoiceLed = false,
 ): T[] | undefined {
   if (!items) return items;
+  const kept = keptEntries(held, items, modes, invoiceLed);
+  const out = reduceRestatedEntries(order, held, kept, modes);
+  return out === kept && kept === items ? items : out;
+}
+
+/**
+ * IF-1S PR 2: an honoured "kept" take-off becomes a cut to 0 that leaves the line live with its delivered figure (booked
+ * stays `max(0, delivered)`, the restatement drops the 0 line from the invoice); an unhonoured mark is dropped, so the entry
+ * gets master's answer. The same array when no entry carries the mark.
+ */
+function keptEntries<T extends DeliveredLockEntry>(
+  held: readonly DeliveredLockLine[],
+  items: T[],
+  modes: DeliveredModes,
+  invoiceLed: boolean,
+): T[] {
+  if (!items.some((e) => e.billOnly != null)) return items;
+  const deliveredLines = new Map(held.filter(isDeliveredLine).map((l) => [l.id, l]));
+  return items.map((entry) => {
+    if (entry.billOnly == null) return entry;
+    const id = entry.id ?? entry.orderItemId;
+    const { billOnly: _mark, ...rest } = entry;
+    if (!id || !deliveredLines.has(id) || !billOnlyHonoured(entry, modes.get(id), invoiceLed))
+      return rest as T;
+    if (!entryRemovesLine(entry)) return entry;
+    const { action: _a, deliveredTo: _d, boxes: _b, pieces: _p, ...cut } = entry;
+    return { ...cut, qty: 0, billOnly: true } as T;
+  });
+}
+
+function reduceRestatedEntries<T extends DeliveredLockEntry>(
+  order: { status: string },
+  held: readonly DeliveredLockLine[],
+  items: T[],
+  modes: DeliveredModes,
+): T[] {
   const pd = deliveredLockApplies(order.status); // the full change lock: every delivered line is cut
   // A2 M8: on CONFIRMED and PARTIALLY_DELIVERED the strip is keyed per LIVE delivered line, for every role: an entry that
   // restates it (no real change) is cut, so it never reprices from live promotions or restates a sent invoice.
@@ -323,6 +448,8 @@ export function reduceDeliveredLineEntries<T extends DeliveredLockEntry>(
       // reprices a sent invoice from a stale price or trips the unit guards.
       if (entryTouchesLine(entry, line))
         return withHeldQtyWhenPriceOnly(withoutUnchangedPriceAndUnit(entry, line), line);
+    } else if (entry.billOnly === true) {
+      return withoutUnchangedPriceAndUnit(entry, line); // IF-1S PR 2: an honoured "kept" cut on a BILL_ONLY line
     } else if (!pd && !(perLine && isLiveDeliveredLine(line) && !entryTouchesLine(entry, line))) {
       return entry;
     }
@@ -371,10 +498,13 @@ export function assertQtyNotBelowDelivered(
   heldQty: unknown,
   nextQty: unknown,
   decision: LineEditDecision = EDIT,
+  /** IF-1S PR 2: the entry carries an honoured "kept" mark (`reduceDeliveredLineEntries` drops any other). */
+  kept = false,
 ): void {
   const delivered = Number(deliveredQty ?? 0);
   if (!(delivered > 0)) return;
   if (decision.mode === "CORRECT") return; // SA-1506: an admin's correction may cut below what was delivered
+  if (kept && decision.mode === "BILL_ONLY") return; // IF-1S PR 2: billed less, nothing came back
   const next = Number(nextQty);
   if (next < delivered - QTY_EPS && next < Number(heldQty ?? 0) - QTY_EPS) {
     throw conflict(refusalWords(decision, DELIVERED_LINE_BELOW_MESSAGE, OPERATOR_BELOW_MESSAGE));

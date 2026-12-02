@@ -8,6 +8,10 @@ import {
   RESERVED_REFERENCE_CONSTRAINT,
   stockReferenceReserved,
 } from "../inventory/reserved-reference";
+import {
+  COST_BASIS_UNIQUE_PRODUCT_CONSTRAINT,
+  setCostDuplicateProduct,
+} from "../inventory/cost-basis-duplicates";
 
 /** The options main.ts has always run the global pipe with. */
 export const GLOBAL_VALIDATION_PIPE_OPTIONS: ValidationPipeOptions = {
@@ -23,6 +27,7 @@ export const GLOBAL_VALIDATION_PIPE_OPTIONS: ValidationPipeOptions = {
  */
 const CODED_CONSTRAINTS: ReadonlyArray<readonly [string, () => HttpException]> = [
   [RESERVED_REFERENCE_CONSTRAINT, stockReferenceReserved], // B640: 400 STOCK_REFERENCE_RESERVED
+  [COST_BASIS_UNIQUE_PRODUCT_CONSTRAINT, setCostDuplicateProduct], // R-660: 400 SET_COST_DUPLICATE_PRODUCT
 ];
 
 function hasConstraint(errors: ValidationError[], name: string): boolean {
