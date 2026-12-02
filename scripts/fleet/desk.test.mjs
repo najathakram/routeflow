@@ -200,6 +200,7 @@ async function desk(w, extra = {}, tier = 1, argv = ["--apply"], dir = tmp(), op
     tierOf: async () => ({ tier, reason: "test" }),
     log: { log: (s) => lines.push(s) },
     now: opts.now ?? (() => new Date(T0)),
+    machine: "pc",
     // file text at the PR head / on master for the overlap import scan; none = every file reads empty
     overlapSources: opts.sources ?? { readPr: () => "", readMaster: () => "", commits: () => [] },
   });
@@ -1237,6 +1238,52 @@ test("B2 train: a merge is recorded with its files for the next PR's overlap che
   );
 });
 
+// Hygiene program B2: a confirmed squash queues the PR's branch for the folder prune (janitor --from-queue).
+test("tree-prune: a confirmed squash queues the PR's branch with machine, pr, heads and merge commit", async () => {
+  const w = world({ row: { headRefName: "feat/x-9000" } });
+  const r = await desk(w);
+  assert.ok(r.merged, r.lines);
+  assert.ok(
+    w.calls.some((c) => /pr list/.test(c) && /headRefName/.test(c)),
+    "the open-PR list must ask for headRefName",
+  );
+  const q = fs
+    .readFileSync(path.join(r.dir, "prune-queue.jsonl"), "utf8")
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l));
+  assert.equal(q.length, 1);
+  assert.deepEqual(
+    [q[0].machine, q[0].pr, q[0].headRef, q[0].headSha, q[0].mergeCommit],
+    ["pc", 9000, "feat/x-9000", SHA, "c".repeat(40)],
+  );
+  assert.ok(fs.existsSync(path.join(r.dir, "prune-queue.start")), "the 24 h clock starts");
+});
+test("tree-prune: a refused PR and a dry run queue nothing", async () => {
+  const refused = await desk(world({ row: { headRefName: "feat/x" }, draft: true }));
+  assert.ok(!refused.merged);
+  assert.equal(fs.existsSync(path.join(refused.dir, "prune-queue.jsonl")), false);
+  const dry = await desk(world({ row: { headRefName: "feat/x" } }), {}, 1, []);
+  assert.equal(fs.existsSync(path.join(dry.dir, "prune-queue.jsonl")), false);
+});
+test("tree-prune: a PR row with no branch name queues nothing and the merge still stands", async () => {
+  const r = await desk(world());
+  assert.ok(r.merged, r.lines);
+  assert.equal(fs.existsSync(path.join(r.dir, "prune-queue.jsonl")), false);
+  assert.equal(JSON.parse(r.state).recentMerges.length, 1);
+});
+test("tree-prune: a queue that cannot be written never blocks or unrecords the merge", async () => {
+  const dir = tmp();
+  fs.mkdirSync(path.join(dir, "prune-queue.jsonl")); // a directory where the file should be: append fails
+  const r = await desk(world({ row: { headRefName: "feat/x" } }), {}, 1, ["--apply"], dir);
+  assert.ok(r.merged, r.lines);
+  assert.equal(
+    JSON.parse(r.state).recentMerges.length,
+    1,
+    "the merge is saved before the queue write",
+  );
+  assert.match(r.lines, /prune queue/i, "the failure is said, not hidden");
+});
 // Builder ≠ reader, machine-checked: a VERDICT line may end "· sess=<id>" (review-queue.mjs verdict-line adds it).
 const vs = (r, seat, sess) =>
   `VERDICT ${r} · ${seat} · #9000 at ${SHA} · PASS · sess=${sess}\n\nbody`;

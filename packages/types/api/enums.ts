@@ -723,8 +723,15 @@ export const OPERATOR_PERMISSION_GROUP_VALUES = [
   "NOTIFICATIONS",
   "REPORTS",
   "BAD_DEBT",
+  "COUNTER",
 ] as const;
 export type OperatorPermissionGroup = (typeof OPERATOR_PERMISSION_GROUP_VALUES)[number];
+
+// W-1496 T3a (SA-1550 #1): the saved-layout table (Prisma `SurfaceLayout`). `surface` names the screen, `scope` who the row applies to.
+export const SURFACE_KIND_VALUES = ["NAV", "DASHBOARD"] as const;
+export type SurfaceKind = (typeof SURFACE_KIND_VALUES)[number];
+export const SURFACE_SCOPE_VALUES = ["TENANT", "ROLE", "USER"] as const;
+export type SurfaceScope = (typeof SURFACE_SCOPE_VALUES)[number];
 
 // SA-1050: the kind of a bad-debt write-off ledger row (Prisma `InvoiceWriteOffKind`). A WRITE_OFF has a positive
 // amount; a REINSTATE is its exact negative. The invoice history reads it on the web.

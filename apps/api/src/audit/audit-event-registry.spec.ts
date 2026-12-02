@@ -135,19 +135,16 @@ describe("audit registry rules (T4)", () => {
     expect(wrong).toEqual([]);
   });
 
-  it("pins the row set: 43 live (32 new + 8 adopted + #4660's 2 nav rows, PR-5b, + W-1487's invoice.terms-changed) and 12 reserved for H-2, SA-1552 and W-1496", () => {
+  it("pins the row set: 46 live (32 new + 8 adopted + #4660's 2 nav rows, PR-5b + H-2's 3 payment rows + W-1487's invoice.terms-changed) and 9 reserved for H-5, SA-1552 and W-1496", () => {
     const by = (s: string) =>
       rows
         .filter(([, r]) => r.status === s)
         .map(([id]) => id)
         .sort();
-    expect(by("live")).toHaveLength(43);
+    expect(by("live")).toHaveLength(46);
     expect(by("live")).toContain("invoice.terms-changed");
     expect(by("reserved")).toEqual([
-      "payment.bounced",
-      "payment.edited",
       "payment.recorded-by-support",
-      "payment.voided",
       "refund.decided",
       "refund.paid",
       "refund.requested",

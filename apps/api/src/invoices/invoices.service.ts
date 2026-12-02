@@ -35,7 +35,8 @@ import { PrismaService } from "../prisma/prisma.service";
 import { statusFromPayments } from "./invoice-status";
 import { readInvoiceLayout } from "./invoice-layout";
 import * as acct from "../customers/invoice-account-balance"; // SA-1197: the invoice account block
-import { voidPaymentInTx } from "./payment-void-tx";
+import { voidPaymentInTx, type PaymentVoidTxDeps } from "./payment-void-tx";
+import * as payAudit from "./payment-audit"; // W-1503 H-2: payment.* audit rows and the void date
 import {
   creditAdvanceBalanceInTx,
   reverseAdvanceBalanceInTx,
@@ -4471,19 +4472,17 @@ export class InvoicesService {
       const newPaymentStatus = dto.status ?? payment.status ?? "PAID";
       const amount = roundMoney(dto.amount); // #2293: ONE rounded value — guard, status, write
 
-      // F03/R1: only a CONFIRMED (PAID) row funds the recomputed status — VOID and
-      // DRAFT both contribute $0, mirroring recordPayment (:4415). Counting a DRAFT
-      // here let an operator flip an invoice to PAID (and stamp paidAt) off money
-      // nobody confirmed — either by editing an unconfirmed payment or by
-      // un-confirming a real one — while sumConfirmed still reported the full
-      // balance due: exactly the B11 damage class CONFIRMED_PAYMENT removes. The
-      // remaining-balance guard below deliberately stays on the full amount so a
-      // DRAFT still cannot be parked above the invoice total.
+      // F03/R1: only a CONFIRMED (PAID) row funds the recomputed status — VOID and DRAFT both
+      // contribute $0, mirroring recordPayment (:4415). Counting a DRAFT here let an operator flip
+      // an invoice to PAID (and stamp paidAt) off money nobody confirmed — either by editing an
+      // unconfirmed payment or by un-confirming a real one — while sumConfirmed still reported the
+      // full balance due: exactly the B11 damage class CONFIRMED_PAYMENT removes. The
+      // remaining-balance guard below deliberately stays on the full amount so a DRAFT still cannot
+      // be parked above the invoice total.
       const effectiveAmount = newPaymentStatus === "PAID" ? amount : 0;
 
-      // F03/R1: the recomputed status still funds only off CONFIRMED (PAID)
-      // payments — an unconfirmed DRAFT "other" payment must not inflate the
-      // status any more than a VOID one.
+      // F03/R1: the recomputed status still funds only off CONFIRMED (PAID) payments — an
+      // unconfirmed DRAFT "other" payment must not inflate the status any more than a VOID one.
       const otherPayments = inv.payments.filter((p) => p.id !== paymentId);
       const othersTotal = sumConfirmed(otherPayments);
       const total = Number(inv.total);
@@ -4497,22 +4496,22 @@ export class InvoicesService {
         amount,
         status: newPaymentStatus,
         confirming,
+        checkStatus: payment.checkStatus, // W-1473 C6: a bounced check is final (409 PAYMENT_BOUNCED_FINAL)
       });
 
       const guard = await edit.check(tx, payment, inv.customerId); // a NEW dedupe identity only
-      await tx.invoicePayment.update({
-        where: { id: paymentId },
-        data: {
-          amount,
-          method: dto.method,
-          reference: dto.reference,
-          notes: dto.notes,
-          ...(dated.movedPaidAt && { paidAt: dated.movedPaidAt }),
-          ...(dated.keptSettledAt !== undefined && { settledAt: dated.keptSettledAt }),
-          ...(dto.bankCharges !== undefined && { bankCharges: roundMoneyOrNull(dto.bankCharges) }),
-          status: newPaymentStatus,
-        },
+      const written = payAudit.withVoidStamp(payment.status, {
+        amount,
+        method: dto.method,
+        reference: dto.reference,
+        notes: dto.notes,
+        ...(dated.movedPaidAt && { paidAt: dated.movedPaidAt }),
+        ...(dated.keptSettledAt !== undefined && { settledAt: dated.keptSettledAt }),
+        ...(dto.bankCharges !== undefined && { bankCharges: roundMoneyOrNull(dto.bankCharges) }),
+        status: newPaymentStatus,
       });
+      await tx.invoicePayment.update({ where: { id: paymentId }, data: written });
+      await payAudit.auditPaymentEdit(tx, this.prisma.getTenantId(), opts.user, payment, written);
       await guard?.recorded(tx, [paymentId], invoiceId);
       if (newPaymentStatus === "PAID") await flagUnconfirmedOverReserved(tx, inv, paymentId); // W-769: what this confirm displaced
 
@@ -4756,7 +4755,7 @@ export class InvoicesService {
       // SA-750r3: the shared close lock FIRST, then the window check on the payment's date, then the void (payment-void-tx.ts).
       await counterPay.lock(tx, till);
       await counterPay.assertPaymentOpen(tx, till, invoiceId, paymentId);
-      return this.voidPaymentInTx(tx, after, invoiceId, paymentId, tz);
+      return this.voidPaymentInTx(tx, after, invoiceId, paymentId, tz, payAudit.staffVoid(user));
     });
   }
 
@@ -4767,20 +4766,15 @@ export class InvoicesService {
     invoiceId: string,
     paymentId: string,
     tz: string | null,
+    why: payAudit.PaymentVoidWhy,
   ) {
-    return voidPaymentInTx(
-      {
-        reverseRunAdvancesInTx: (...args) => this.reverseRunAdvancesInTx(...args),
-        gateway: this.gateway,
-        commissionEngine: this.commissionEngine,
-        tenantId: this.prisma.getTenantId(),
-      },
-      tx,
-      after,
-      invoiceId,
-      paymentId,
-      tz,
-    );
+    const deps: PaymentVoidTxDeps = {
+      reverseRunAdvancesInTx: (...args) => this.reverseRunAdvancesInTx(...args),
+      gateway: this.gateway,
+      commissionEngine: this.commissionEngine,
+      tenantId: this.prisma.getTenantId(),
+    };
+    return voidPaymentInTx(deps, tx, after, invoiceId, paymentId, tz, why);
   }
 
   // ─── P5-12: check lifecycle (Recorded→Deposited→Cleared→Bounced) ──────────
@@ -4883,6 +4877,7 @@ export class InvoicesService {
       if (bounced.count === 0) {
         throw new BadRequestException("Payment is voided — its check status can no longer change");
       }
+      await payAudit.auditPaymentBounce(tx, this.prisma.getTenantId(), by, payment, now, fee);
 
       // F03/R1: CONFIRMED (PAID) payments only.
       const invoice = await tx.invoice.findUnique({

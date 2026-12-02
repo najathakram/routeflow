@@ -227,6 +227,16 @@ describe("genericToastCopy: codes users rely on", () => {
     expect(copy).not.toMatch(/[–—]/);
   });
 
+  it("PAYMENT_BOUNCED_FINAL (W-1473 C6: a bounced check is final) is one fixed plain sentence", () => {
+    const copy = genericToastCopy(
+      err(409, { code: API_ERROR_CODES.PAYMENT_BOUNCED_FINAL, message: "raw server text" }),
+    );
+    expect(copy).toBe(
+      "This check bounced, so it can't be reopened. Record the replacement as a new payment.",
+    );
+    expect(copy).not.toMatch(/[–—]/);
+  });
+
   it("PAYMENT_TERMS_CHANGED (row 542c: the banner's terms no longer hold) is one fixed plain sentence", () => {
     const copy = genericToastCopy(
       err(409, { code: API_ERROR_CODES.PAYMENT_TERMS_CHANGED, message: "raw server text" }),
