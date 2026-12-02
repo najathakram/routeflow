@@ -225,7 +225,7 @@ describe("InvoicesService: ADVANCE applications give money back only to a live a
       });
       expect(prisma.invoicePayment.update).toHaveBeenCalledWith({
         where: { id: "pay-adv" },
-        data: { status: "VOID" },
+        data: { status: "VOID", voidedAt: expect.any(Date) },
       });
     });
 
@@ -352,7 +352,7 @@ describe("InvoicesService: ADVANCE applications give money back only to a live a
         code: API_ERROR_CODES.ADVANCE_REVERSED,
       });
       expect(prisma.invoicePayment.update).not.toHaveBeenCalledWith(
-        expect.objectContaining({ data: { status: "VOID" } }),
+        expect.objectContaining({ data: { status: "VOID", voidedAt: expect.any(Date) } }),
       );
     });
 

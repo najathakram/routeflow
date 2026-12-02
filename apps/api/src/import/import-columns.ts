@@ -503,7 +503,10 @@ export interface ResolvedColumns {
  * A header matching nothing is collected into `unknownColumns` — e.g. "Average Cost" against
  * PRODUCT_COLUMNS, which has no `averageCost` field (SA-284 pin P5).
  */
-export function resolveColumns(headers: string[], registry: ColumnDef[]): ResolvedColumns {
+export function resolveColumns(
+  headers: string[],
+  registry: readonly Pick<ColumnDef, "field" | "aliases">[],
+): ResolvedColumns {
   const byField: Record<string, string> = {};
   const unknownColumns: string[] = [];
 

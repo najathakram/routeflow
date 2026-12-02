@@ -185,16 +185,17 @@ function classify(bug) {
 // ── io ────────────────────────────────────────────────────────────────────
 const readCatalogue = () =>
   existsSync(CATALOGUE())
-    ? readFileSync(CATALOGUE(), "utf8")
+    ? readFileRetry(CATALOGUE(), "utf8")
         .split(/\r?\n/)
         .filter(Boolean)
         .map((l) => JSON.parse(l))
     : [];
 
+// Whole-file replace (B1559): a reader never sees the catalogue half-written.
 function writeCatalogue(rows) {
   rows.sort((a, b) => Number(a.id.slice(1)) - Number(b.id.slice(1)));
   mkdirSync(rootDir(), { recursive: true });
-  writeFileSync(CATALOGUE(), rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+  writeFileAtomic(CATALOGUE(), rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
 }
 
 // Latest state per bug ID, read from the shards campaign-check already guards.
@@ -202,7 +203,7 @@ function readState() {
   const state = new Map();
   if (!existsSync(STATUS_DIR())) return state;
   for (const f of readdirSync(STATUS_DIR()).filter((n) => n.endsWith(".jsonl"))) {
-    const lines = readFileSync(join(STATUS_DIR(), f), "utf8").split(/\r?\n/).filter(Boolean);
+    const lines = readFileRetry(join(STATUS_DIR(), f), "utf8").split(/\r?\n/).filter(Boolean);
     lines.forEach((line, i) => {
       // A crash here used to take down the ENTIRE command with no indication
       // of which shard or line was at fault — and via Gate 4, went completely
@@ -1448,6 +1449,32 @@ function writeFileAtomic(p, text) {
   }
 }
 
+// B1559: writeFileAtomic's temp files are `<file>.<pid>.<8 hex>.tmp` beside their target. A writer
+// killed between the temp write and the rename leaves one behind, untracked under the register
+// prefix, where clone mode's dirty guard would refuse every later register write. Each run removes
+// the ones whose writer is gone; a live writer's (mid-rename right now) is never touched, and an
+// unreadable directory or a failed delete is left for the next run.
+const STRAY_TMP_RE = /\.(\d+)\.[0-9a-f]{8}\.tmp$/;
+function sweepStrayTemps() {
+  for (const dir of new Set([rootDir(), RECORD_DIR(), STATUS_DIR(), dirname(syncStatePath())])) {
+    let names = [];
+    try {
+      names = readdirSync(dir);
+    } catch {
+      continue;
+    }
+    for (const n of names) {
+      const m = STRAY_TMP_RE.exec(n);
+      if (!m || pidAlive(Number(m[1])) !== false) continue;
+      try {
+        rmSync(join(dir, n), { force: true });
+      } catch {
+        /* the next run retries */
+      }
+    }
+  }
+}
+
 const readRecord = (id) =>
   existsSync(recordPath(id)) ? parseRecord(readFileRetry(recordPath(id), "utf8")) : null;
 
@@ -1908,8 +1935,7 @@ cmds.sync = (args) => {
       `sync: unknown flag(s) ${unknown.join(", ")} — usage: sync [--quiet] [--rescan] [--check]`,
     );
 
-  const catalogue = readCatalogue();
-  const state = readState();
+  const { catalogue, state } = readSnapshotLocked();
   const quiet = args.includes("--quiet");
   const check = args.includes("--check");
   const events = [];
@@ -2153,14 +2179,28 @@ function withCatalogueLock(fn) {
 }
 
 // Sorted, so two processes taking the same pair in opposite orders cannot
-// deadlock. Only `move` needs it.
+// deadlock. `move` holds two; `sync`'s snapshot below holds every shard.
 const withShardLocks = (batches, fn) =>
   [...new Set(batches)].sort().reduceRight((next, b) => () => withShardLock(b, next), fn)();
+
+// B1559: the catalogue and every ledger shard, read while their locks are held (catalogue first,
+// then the shards sorted: the one lock order above), so `sync` never reads a file in the middle of
+// another process's read-modify-write. The locks are released before sync writes any record.
+function readSnapshotLocked() {
+  const batches = existsSync(STATUS_DIR())
+    ? readdirSync(STATUS_DIR())
+        .filter((n) => n.endsWith(".jsonl"))
+        .map((n) => n.slice(0, -".jsonl".length))
+    : [];
+  return withCatalogueLock(() =>
+    withShardLocks(batches, () => ({ catalogue: readCatalogue(), state: readState() })),
+  );
+}
 
 function readShard(batch) {
   const p = shardPath(batch);
   if (!existsSync(p)) return { rows: [], eol: "\n" };
-  const raw = readFileSync(p, "utf8");
+  const raw = readFileRetry(p, "utf8");
   const lines = raw.split(/\r?\n/).filter(Boolean);
   return {
     // Same failure mode as readState's per-line parse: a crash here used to
@@ -2245,7 +2285,7 @@ function upsertLedgerRowLocked(batch, row, opts = {}) {
   const ids = rows.map((r) => r.id);
   if (new Set(ids).size !== ids.length) fail(`refusing to write ${batch}: duplicate id in shard`);
   mkdirSync(STATUS_DIR(), { recursive: true });
-  writeFileSync(shardPath(batch), rows.map((r) => JSON.stringify(r)).join(eol) + eol);
+  writeFileAtomic(shardPath(batch), rows.map((r) => JSON.stringify(r)).join(eol) + eol);
   const after = readShard(batch).rows.find((r) => r.id === row.id);
   return { what: i === -1 ? "added" : "updated", row: after };
 }
@@ -2261,7 +2301,7 @@ function dropLedgerRowLocked(batch, id) {
   const next = rows.filter((r) => r.id !== id);
   if (next.length === rows.length) return false;
   mkdirSync(STATUS_DIR(), { recursive: true });
-  writeFileSync(shardPath(batch), next.map((r) => JSON.stringify(r)).join(eol) + eol);
+  writeFileAtomic(shardPath(batch), next.map((r) => JSON.stringify(r)).join(eol) + eol);
   return true;
 }
 function dropLedgerRow(batch, id) {
@@ -2931,12 +2971,12 @@ cmds.discharge = (args) => {
         for (const { path: rp, before } of recordRestores) {
           try {
             if (before === null) rmSync(rp, { force: true });
-            else writeFileSync(rp, before);
+            else writeFileAtomic(rp, before);
           } catch {
             /* best effort — the shard restore and the loud fail() below still fire */
           }
         }
-        writeFileSync(shardFile, snapshot);
+        writeFileAtomic(shardFile, snapshot);
         fail(
           `discharge: ${batch} failed mid-batch and was rolled back to its pre-discharge state (${e.message})`,
         );
@@ -4950,6 +4990,118 @@ cmds["self-test"] = () => {
         for (const id of ids) if (!whole(id)) broken.add(id);
       }
       check("REG-B1559: eight concurrent syncs leave every record whole", [...broken], []);
+    } finally {
+      if (prevRoot === undefined) delete process.env.BUGS_ROOT;
+      else process.env.BUGS_ROOT = prevRoot;
+      if (prevAnchor === undefined) delete process.env.BUGS_SYNC_STATE;
+      else process.env.BUGS_SYNC_STATE = prevAnchor;
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+
+  // B1559 follow-up: the catalogue and the ledger shards were still truncate-then-write, and `sync`
+  // read them with no lock, so a sync landing mid-write could read a torn shard and stamp a wrong
+  // state, or read a torn catalogue and move its anchor past mentions it never matched. And a writer
+  // killed between writeFileAtomic's temp write and its rename left a `*.tmp` behind, untracked under
+  // the register prefix, which in clone mode fails the next write's dirty guard. Pins: no in-place
+  // write of the catalogue or a shard is left; sync waits for a held shard lock and reads what the
+  // holder wrote; a dead writer's temp files are swept by the next run and a live writer's are kept.
+  {
+    const tmp = mkdtempSync(join(tmpdir(), "bugs-b1559b-"));
+    const prevRoot = process.env.BUGS_ROOT;
+    const prevAnchor = process.env.BUGS_SYNC_STATE;
+    process.env.BUGS_ROOT = tmp;
+    process.env.BUGS_SYNC_STATE = join(tmp, "sync-state.json");
+    writeFileSync(join(tmp, "bugs.jsonl"), "");
+    try {
+      // (1) Every catalogue and shard write (and the discharge rollback's restores) goes through
+      // writeFileAtomic. Scans the command code only: fixtures below write shards by hand on purpose.
+      const src = readFileSync(SCRIPT_PATH, "utf8");
+      const prod = src.slice(0, src.indexOf('cmds["self-test"] = () =>'));
+      const inPlace = prod
+        .split("\n")
+        .flatMap((l, i) =>
+          /(^|[\s;{])writeFileSync\((CATALOGUE\(\)|shardPath\(|shardFile\b|rp,)/.test(l)
+            ? [i + 1]
+            : [],
+        );
+      check("REG-B1559b: no in-place write of the catalogue or a ledger shard", inPlace, []);
+
+      // (2) `tier` holds F01's lock mid-write; a sync started meanwhile must wait behind that lock and
+      // then read the new tier, never the shard as it stood before (or mid-write).
+      runCli(
+        [
+          "file",
+          "Raced",
+          "--location",
+          "apps/api/src/raced.ts",
+          "--severity",
+          "low",
+          "--batch",
+          "F01",
+          "--tier",
+          "T1",
+        ],
+        tmp,
+      );
+      runCli(["sync", "--quiet"], tmp);
+      const race = gatedRaceArgv(
+        tmp,
+        { args: ["tier", "B1", "T2", "--why", "re-analysed inside the B1559 race test"] },
+        { args: ["sync", "--quiet"] },
+        { lock: `${shardPath("F01")}.lock`, tag: "-b1559b" },
+      );
+      let raced = { code: 0, out: "" };
+      try {
+        raced = {
+          code: 0,
+          out: execSync("node " + race.argv, {
+            encoding: "utf8",
+            stdio: ["ignore", "pipe", "pipe"],
+            timeout: 240000,
+          }),
+        };
+      } catch (e) {
+        raced = { code: e.status ?? 1, out: `${e.stdout ?? ""}${e.stderr ?? ""}` };
+      }
+      let exits = null;
+      try {
+        exits = JSON.parse(raced.out.trim().split("\n").pop()).map((c) => c.code);
+      } catch {
+        /* reported through the check below */
+      }
+      check(
+        "REG-B1559b: sync waits for a held shard lock, then reads what the holder wrote",
+        {
+          blocked: blockedBehind(race),
+          exits,
+          ledger: readShard("F01").rows.find((r) => r.id === "B1")?.tier ?? null,
+          record: readRecord("B1")?.front.tier ?? null,
+        },
+        { blocked: race.lockPath, exits: [0, 0], ledger: "T2", record: "T2" },
+      );
+
+      // (3) Temp files named the way writeFileAtomic names them: a dead writer's (the pid of a child
+      // that has exited) beside a record, a shard and the catalogue, plus a live writer's (this pid).
+      const dead = spawnSync(process.execPath, ["-e", ""]).pid;
+      const strays = [
+        join(tmp, "bugs", `B1.md.${dead}.0badc0de.tmp`),
+        join(tmp, "status", `F01.jsonl.${dead}.0badc0de.tmp`),
+        join(tmp, `bugs.jsonl.${dead}.0badc0de.tmp`),
+      ];
+      const live = join(tmp, "bugs", `B1.md.${process.pid}.0badc0de.tmp`);
+      for (const f of [...strays, live]) writeFileSync(f, "torn");
+      runCli(["list"], tmp);
+      check(
+        "REG-B1559b: the next run sweeps a dead writer's temp files and keeps a live writer's",
+        {
+          left: strays
+            .filter((f) => existsSync(f))
+            .map((f) => relative(tmp, f).split(sep).join("/")),
+          live: existsSync(live),
+        },
+        { left: [], live: true },
+      );
     } finally {
       if (prevRoot === undefined) delete process.env.BUGS_ROOT;
       else process.env.BUGS_ROOT = prevRoot;
@@ -9555,6 +9707,7 @@ if (cmd !== "self-test") {
     console.error(`bugs: ${e.message}`);
     process.exit(2);
   }
+  sweepStrayTemps();
 }
 // An exception `fail()` did not anticipate (an IO error, a malformed shard a
 // command forgot to guard) used to surface as a raw Node stack trace — this

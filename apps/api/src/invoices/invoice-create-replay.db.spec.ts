@@ -1,0 +1,200 @@
+/**
+ * IF-1a (DB lane): two CONCURRENT POST /invoices under one Idempotency-Key make exactly one invoice; both callers get
+ * it. A sequential replay reserves no second number. Real InvoicesService, NumberingService and IdempotencyService on
+ * real Postgres. The tenant is a throwaway `qa-if1a-<run>` slug approved by `assertTestTenant`; `afterAll` deletes
+ * exactly the rows this file created. Collected only by `jest.db.config.js`.
+ */
+jest.mock("./invoice-pdf.service", () => ({ InvoicePdfService: jest.fn() }));
+jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
+
+import type { InjectionToken, Provider } from "@nestjs/common";
+import { Test } from "@nestjs/testing";
+import { randomUUID } from "crypto";
+import { InvoicesService } from "./invoices.service";
+import { InvoicePdfService } from "./invoice-pdf.service";
+import { PrismaService } from "../prisma/prisma.service";
+import { TenantContextService } from "../tenant/tenant-context.service";
+import { NumberingService } from "../import/numbering.service";
+import { IdempotencyService } from "../common/idempotency.service";
+import { RouteFlowGateway } from "../gateways/routeflow.gateway";
+import { EmailService } from "../email/email.service";
+import { SystemConfigService } from "../system-config/system-config.service";
+import { StorageService } from "../storage/storage.service";
+import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
+import { AuthorizationGuardService } from "../authorizations/authorization-guard.service";
+import { CreditNotesService } from "../credit-notes/credit-notes.service";
+import { MessagingService } from "../messaging/messaging.service";
+import { EntitlementsService } from "../billing/entitlements.service";
+import { CommissionEngineService } from "../sales-agents/commission-engine.service";
+import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
+import { entitlementAuthorityFromEntitlements } from "../testing/entitlement-authority-provider";
+import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
+
+/** Untyped on purpose: the red run calls the service as it was, before `idempotencyKey` existed. */
+const keyed = (idempotencyKey: string): any => ({ source: "request", idempotencyKey });
+
+describeDb("IF-1a POST /invoices Idempotency-Key, real Postgres", () => {
+  let prisma: PrismaService;
+  let tenantCtx: TenantContextService;
+  let invoices: InvoicesService;
+  let idem: IdempotencyService;
+  const run = randomUUID().slice(0, 8);
+  const slug = assertTestTenant(`qa-if1a-${run}`, "invoice-create-replay.db.spec.ts");
+  const keys: string[] = [];
+  let tenantId = "";
+  let customerId = "";
+  let userId = "";
+
+  const inTenant = <T>(fn: () => Promise<T>) => tenantCtx.run(tenantId, fn);
+  const dto = (unitPrice = 10): any => ({
+    customerId,
+    items: [{ description: "Widget", qty: 1, unitPrice }],
+  });
+  const create = (key: string, unitPrice = 10) => {
+    keys.push(key);
+    return inTenant(() => invoices.create(dto(unitPrice), undefined, keyed(key)));
+  };
+  const invoiceRows = () => prisma.invoice.findMany({ where: { tenantId } });
+  const seq = (n: string) => Number(n.match(/(\d+)$/)?.[1]);
+
+  beforeAll(async () => {
+    requireLocalDatabaseUrl();
+    tenantCtx = new TenantContextService();
+    prisma = new PrismaService(tenantCtx);
+    await prisma.$connect();
+    const stub = (provide: InjectionToken, useValue: unknown = {}): Provider => ({
+      provide,
+      useValue,
+    });
+    const module = await Test.createTestingModule({
+      providers: [
+        InvoicesService,
+        NumberingService,
+        IdempotencyService,
+        stub(PrismaService, prisma),
+        stub(SellingRestrictionsService, { assertLinesSellable: jest.fn() }),
+        stub(SystemConfigService, {
+          get: jest.fn().mockResolvedValue(null),
+          getAll: jest.fn().mockResolvedValue({}),
+        }),
+        stub(EntitlementsService, { hasFlag: jest.fn().mockResolvedValue(false) }),
+        entitlementAuthorityFromEntitlements,
+        ...[
+          RouteFlowGateway,
+          EmailService,
+          InvoicePdfService,
+          StorageService,
+          RegulatedLedgerService,
+          AuthorizationGuardService,
+          CreditNotesService,
+          MessagingService,
+          CommissionEngineService,
+        ].map((p) => ({ provide: p, useValue: {} })),
+      ],
+    }).compile();
+    invoices = module.get(InvoicesService);
+    idem = module.get(IdempotencyService);
+
+    tenantId = (await prisma.tenant.create({ data: { slug, name: `IF1a ${slug}` } })).id;
+    await (prisma as any).tenantConfig.create({ data: { tenantId, timezone: "UTC" } });
+    const user = await prisma.user.create({
+      data: {
+        email: `if1a-${run}@example.test`,
+        username: `if1a-${run}`,
+        role: "CUSTOMER",
+        tenantId,
+      },
+    });
+    userId = user.id;
+    customerId = (
+      await prisma.customer.create({
+        data: { userId, businessName: "Acme Retail", contactName: "Tester", tenantId },
+      })
+    ).id;
+  }, 120_000);
+
+  beforeEach(async () => {
+    await prisma.invoiceItem.deleteMany({ where: { tenantId } });
+    await prisma.invoice.deleteMany({ where: { tenantId } });
+  });
+
+  afterAll(async () => {
+    try {
+      const hashes = keys.map((k) => idem.hashFor(k, tenantId, "invoiceCreate"));
+      await prisma.$executeRaw`DELETE FROM "IdempotencyKey" WHERE "keyHash" = ANY(${hashes})`;
+      await prisma.invoiceItem.deleteMany({ where: { tenantId } });
+      await prisma.invoice.deleteMany({ where: { tenantId } });
+      await (prisma as any).numberingSequence.deleteMany({ where: { tenantId } });
+      await prisma.customer.deleteMany({ where: { tenantId } });
+      await prisma.user.deleteMany({ where: { tenantId } });
+      await (prisma as any).tenantConfig.deleteMany({ where: { tenantId } });
+      await prisma.tenant.deleteMany({ where: { id: tenantId } });
+    } finally {
+      await prisma?.$disconnect();
+    }
+  }, 120_000);
+
+  it("4. two concurrent creates under one key: exactly one invoice, and both callers get it", async () => {
+    const key = `if1a-race-${run}`;
+    const [a, b]: any[] = await Promise.all([create(key), create(key)]);
+    const rows = await invoiceRows();
+    expect(rows).toHaveLength(1);
+    expect(a.id).toBe(rows[0].id);
+    expect(b.id).toBe(rows[0].id);
+    expect(b.invoiceNumber).toBe(rows[0].invoiceNumber);
+    // R-635 LOW: the loser passed before() and reserved a number (B100) before it met the twin: that number is the gap
+    const next: any = await create(`if1a-race-next-${run}`);
+    expect(seq(next.invoiceNumber)).toBe(seq(rows[0].invoiceNumber) + 2);
+  });
+
+  it("4d. R-635 M1: a replay whose invoice was deleted is a 410 and burns no number", async () => {
+    const first: any = await create(`if1a-gone-${run}`);
+    await prisma.invoiceItem.deleteMany({ where: { invoiceId: first.id } });
+    await prisma.invoice.deleteMany({ where: { id: first.id } });
+    const err: any = await create(`if1a-gone-${run}`).then(
+      (inv) => inv,
+      (e) => e,
+    );
+    expect(err?.getStatus?.()).toBe(410);
+    expect(err?.getResponse?.()).toMatchObject({ code: "INVOICE_REPLAY_TARGET_REMOVED" });
+    expect(await invoiceRows()).toHaveLength(0);
+    const next: any = await create(`if1a-gone-next-${run}`);
+    expect(seq(next.invoiceNumber)).toBe(seq(first.invoiceNumber) + 1);
+  });
+
+  it("4e. R-633: a replay whose invoice was voided is the same 410 and burns no number", async () => {
+    const first: any = await create(`if1a-void-${run}`);
+    await prisma.invoice.updateMany({ where: { id: first.id }, data: { status: "VOID" } });
+    const err: any = await create(`if1a-void-${run}`).then(
+      (inv) => inv,
+      (e) => e,
+    );
+    expect(err?.getStatus?.()).toBe(410);
+    expect(err?.getResponse?.()).toMatchObject({ code: "INVOICE_REPLAY_TARGET_REMOVED" });
+    expect(await invoiceRows()).toHaveLength(1);
+    const next: any = await create(`if1a-void-next-${run}`);
+    expect(seq(next.invoiceNumber)).toBe(seq(first.invoiceNumber) + 1);
+  });
+
+  it("4b. a sequential replay reserves no number: the next new invoice takes the very next one", async () => {
+    const first: any = await create(`if1a-seq-${run}`);
+    const replay: any = await create(`if1a-seq-${run}`);
+    const next: any = await create(`if1a-next-${run}`);
+    expect(replay.id).toBe(first.id);
+    expect(await invoiceRows()).toHaveLength(2);
+    expect(seq(next.invoiceNumber)).toBe(seq(first.invoiceNumber) + 1);
+  });
+
+  it("4c. the same key with a different body is a 409 INVOICE_CREATE_KEY_CONFLICT and writes nothing", async () => {
+    await create(`if1a-diff-${run}`, 10);
+    const err: any = await create(`if1a-diff-${run}`, 11).then(
+      (inv) => inv,
+      (e) => e,
+    );
+    expect(err?.getResponse?.()).toMatchObject({ code: "INVOICE_CREATE_KEY_CONFLICT" });
+    expect(await invoiceRows()).toHaveLength(1);
+  });
+});

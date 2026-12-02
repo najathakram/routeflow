@@ -13,6 +13,8 @@ import {
   type PriceTier,
 } from "./price-ladder";
 import { getTierPrice } from "./tier-pricing";
+import { materializePack } from "./price-anchor";
+import { roundMoney } from "./pricing";
 import {
   resolveLadderLevel,
   resolveUnitPrice,
@@ -339,5 +341,93 @@ describe("PF-5: a non-pack anchor with no typed Retail keeps the materialized pa
       expect(ladderPrice(view, "pack", tier)).toBe(14.4);
       expect(ladderPrice(view, "base", tier)).toBe(1.2);
     }
+  });
+});
+
+// B1581 / S1 amendment 1 (decision 2026-12-02-import-stock/amend1, PR-A). Fold A2 stores a real Auto tier as 0, so
+// while PACK_WRITE_PATH_COMPLETE is false a positive tier number under an Auto bit that is not a copy of Retail was
+// written outside the write path, and it is what getTierPrice bills.
+describe("REG-B1581 a stale Auto bit over an outside writer's tier number reads as set while the pack write path is incomplete", () => {
+  const caseOf = (priceTier2: string): LadderProduct => ({
+    unit: "Case",
+    unitsPerBox: 24,
+    pricePerUnit: "36.00",
+    priceTier2,
+    priceTier3: "0",
+    priceTier4: "0",
+    priceTier5: "0",
+  });
+  const stale = caseOf("30.00");
+  const clean = caseOf("0");
+  const retailCopy = caseOf("36.00");
+  const packRow = (p: LadderProduct, opts: { writePathComplete?: boolean } = {}) =>
+    buildLadderView(p, [], { packAuto: 2, ...opts }).rows.find((r) => r.ref === "pack")!;
+
+  it.each([
+    ["stale", stale, "set", 30, { priceTier2: 30, packAuto: 28 }],
+    ["clean (guard)", clean, "auto", null, { priceTier2: 0, packAuto: 30 }],
+    ["Retail copy (guard)", retailCopy, "auto", null, { priceTier2: 0, packAuto: 30 }],
+  ] as const)(
+    "%s: reads as set only when the number is positive and not a copy of Retail, while the pack write path is incomplete",
+    (_name, product, source, set1, written) => {
+      const view = buildLadderView(product, [], { packAuto: 2 });
+      const pack = view.rows.find((r) => r.ref === "pack")!;
+      expect(priceSource(pack, 2)).toBe(source);
+      expect(pack.set[1]).toBe(set1);
+      expect(materializePack(view)).toMatchObject(written);
+    },
+  );
+
+  it("stale with writePathComplete: true: the bit is the truth (today's rule)", () => {
+    const pack = packRow(stale, { writePathComplete: true });
+    expect(priceSource(pack, 2)).toBe("auto");
+    expect(pack.set[1]).toBeNull();
+  });
+
+  it("the Retail bit (0) and a pack row with no bits keep today's rule", () => {
+    expect(buildLadderView(stale, []).rows.find((r) => r.ref === "pack")!.set[1]).toBe(30);
+    expect(buildLadderView(stale, [], { packAuto: 0 }).rows[0].set[0]).toBe(36);
+  });
+
+  it("before the flip a pack tier reads what getTierPrice bills, whatever its Auto bit (80,000 cases)", () => {
+    let seed = 4242;
+    const rnd = () => {
+      seed = (seed * 1664525 + 1013904223) % 4294967296;
+      return seed / 4294967296;
+    };
+    const money = () => ((Math.floor(rnd() * 90000) + 100) / 100).toFixed(2);
+    // non-negative columns only (a negative tier is outside this item, ruling 2); some Retail copies
+    const tierCol = (retail: string) => {
+      const r = rnd();
+      return r < 0.35 ? money() : r < 0.55 ? retail : r < 0.8 ? "0" : null;
+    };
+    let ladderMiss = 0;
+    let saveMiss = 0;
+    let cases = 0;
+    for (let i = 0; i < 500; i++) {
+      const retail = money();
+      const row: LadderProduct = {
+        unit: "Box",
+        unitsPerBox: [1, 6, 12, 24][Math.floor(rnd() * 4)],
+        pricePerUnit: retail,
+        priceTier2: tierCol(retail),
+        priceTier3: tierCol(retail),
+        priceTier4: tierCol(retail),
+        priceTier5: tierCol(retail),
+      };
+      for (let packAuto = 0; packAuto < 32; packAuto++) {
+        const view = buildLadderView(row, [], { packAuto });
+        const saved = materializePack(view);
+        for (const t of TIERS) {
+          cases++;
+          const bills = roundMoney(getTierPrice(row, t));
+          if (roundMoney(ladderPrice(view, "pack", t)) !== bills) ladderMiss++;
+          // a Save with no patch moves no plain-line price
+          if (roundMoney(getTierPrice(saved, t)) !== bills) saveMiss++;
+        }
+      }
+    }
+    expect(cases).toBe(80_000);
+    expect({ ladderMiss, saveMiss }).toEqual({ ladderMiss: 0, saveMiss: 0 });
   });
 });
