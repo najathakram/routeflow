@@ -18,8 +18,17 @@ import {
   parseMarkDescription,
   writeAtomic,
 } from "./lib.mjs";
-import { isDocsOnly, listFiles, marksNeeded, matchesAny, prPaths } from "./read-rule.mjs";
 import {
+  isDocsOnly,
+  isUiPath,
+  listFiles,
+  marksNeeded,
+  matchesAny,
+  prPaths,
+  trailerExempt,
+} from "./read-rule.mjs";
+import {
+  capturesOk,
   independentPasses,
   malformedBlocks,
   readVerdictComments,
@@ -31,7 +40,15 @@ import {
 export const MERGE_RESERVE_MS = 2 * GH_TIMEOUT_MS + 10_000;
 
 // The path and read-count rules live in read-rule.mjs (shared with review-queue.mjs); re-exported for callers.
-export { globMatch, isRegisterPath, listFiles, marksNeeded, matchesAny } from "./read-rule.mjs";
+export {
+  globMatch,
+  isRegisterPath,
+  isUiPath,
+  listFiles,
+  marksNeeded,
+  matchesAny,
+  trailerExempt,
+} from "./read-rule.mjs";
 
 /** Never merged by the desk, whatever config.json says (owner: never merge these). */
 export const HARD_NEVER_MERGE = Object.freeze([4467, 4307, 4408]);
@@ -144,6 +161,8 @@ export async function evaluate(
   const paths = prPaths(files);
   const renamed = files.filter((f) => f.previous).length;
   const docsOnly = isDocsOnly(paths, config);
+  const noTrailer = trailerExempt(paths, config);
+  const uiPaths = paths.filter((f) => isUiPath(f, config));
   let behind = null;
   try {
     behind = ghJson(gh, ["api", `repos/${config.repo}/compare/master...${sha}`]).behind_by ?? null;
@@ -197,7 +216,8 @@ export async function evaluate(
     "no-failed-review",
     "marks-on-this-sha",
   ];
-  if (!docsOnly) later.push("bookkeeping-trailer");
+  if (uiPaths.length) later.splice(later.indexOf("marks-on-this-sha"), 0, "ui-captures");
+  if (!noTrailer) later.push("bookkeeping-trailer");
   if (ciRuns && !docsOnly) later.push("tested-base-fresh");
   if (gates.some((g) => g.ok !== true)) {
     for (const name of later) add(name, false, "skipped: an earlier gate refused");
@@ -261,6 +281,21 @@ export async function evaluate(
     .concat(reads.fails.map((v) => `${v.reviewer} (${v.seat}) FAIL`));
   add("no-failed-review", badReview.length === 0, `${badReview.join(", ")} on this sha`);
 
+  // House rule: Tier 2 UI needs captures at 1440/768/390 from one host at this head before it merges.
+  if (uiPaths.length) {
+    const widths = config.uiCaptureWidths ?? [1440, 768, 390];
+    const tried = vc.captures.map((c) => capturesOk(c.body, n, sha, widths));
+    add(
+      "ui-captures",
+      tried.some((r) => r.ok),
+      `UI file(s) (${uiPaths[0]}${uiPaths.length > 1 ? ` +${uiPaths.length - 1}` : ""}) need a comment whose first line is ` +
+        `"CAPTURES · #${n} at ${sha} · ${widths.join(",")} · host=<machine> · os=<os> · chromium=<version>"` +
+        (tried.length
+          ? ` (${tried.length} CAPTURES comment(s) did not qualify; latest: ${tried[tried.length - 1].why})`
+          : " (none found)"),
+    );
+  }
+
   let t;
   try {
     t = await tierOf(n, gh, files);
@@ -315,7 +350,7 @@ export async function evaluate(
       (excluded.length ? `; not counted: ${excluded.join(", ")}` : ""),
   );
 
-  if (!docsOnly) {
+  if (!noTrailer) {
     add(
       "bookkeeping-trailer",
       (commit.message ?? "").split("\n").some((l) => l.trim() === config.trailer),
@@ -376,6 +411,27 @@ export function trimLog(file, keep = LOG_KEEP) {
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
+export const OPS_NOTE_TIMEOUT_MS = 30_000;
+
+/**
+ * Why an Ops note failed, in one line: "timeout 30s" when rf was killed for running long (the writer is busy), else
+ * "exit <code>: <first stderr line>". stderr is a Buffer from execFileSync, and an EMPTY Buffer is truthy, so the old
+ * `e.stderr || e.message` printed nothing at all; read the text first and fall back to the message.
+ */
+export function opsNoteReason(e, timeoutMs = OPS_NOTE_TIMEOUT_MS) {
+  if (e?.code === "ETIMEDOUT" || (e?.killed && e?.status == null)) {
+    return `timeout ${Math.round(timeoutMs / 1000)}s`;
+  }
+  const firstLine = (v) =>
+    String(v ?? "")
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .find(Boolean) ?? "";
+  const detail = firstLine(e?.stderr) || firstLine(e?.message) || "no output";
+  const code = e?.status ?? e?.code ?? e?.signal ?? "?";
+  return `exit ${code}: ${detail}`.slice(0, 200);
+}
+
 /** Ops board note (`rf event note --text`), run from this checkout (the scheduler's master tree). */
 export function defaultOpsNote(text) {
   execFileSync(
@@ -387,7 +443,12 @@ export function defaultOpsNote(text) {
       "--text",
       text,
     ],
-    { cwd: REPO_ROOT, stdio: ["ignore", "pipe", "pipe"], timeout: 30_000, windowsHide: true },
+    {
+      cwd: REPO_ROOT,
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: OPS_NOTE_TIMEOUT_MS,
+      windowsHide: true,
+    },
   );
 }
 
@@ -559,11 +620,7 @@ export async function run(argv, deps = {}) {
     try {
       opsNote(text.slice(0, 900));
     } catch (e) {
-      log.log(
-        `desk: ops note failed: ${String(e.stderr || e.message)
-          .trim()
-          .slice(0, 200)}`,
-      );
+      log.log(`desk: ops note failed: ${opsNoteReason(e)}`);
     }
   };
   const alert = (n, sha, text) => {

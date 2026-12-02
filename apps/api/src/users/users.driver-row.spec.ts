@@ -194,6 +194,7 @@ describe("ensureDriverRow refuses a buyer's login (B862)", () => {
     const tx = {
       driver: { upsert: jest.fn() },
       customer: { findFirst: jest.fn().mockResolvedValue({ id: "c1" }) },
+      $executeRaw: jest.fn().mockResolvedValue(1),
     };
     await expect(ensureDriverRow(tx as never, user)).rejects.toMatchObject({ status: 400 });
     expect(tx.customer.findFirst).toHaveBeenCalledWith(
@@ -206,7 +207,26 @@ describe("ensureDriverRow refuses a buyer's login (B862)", () => {
     const tx = {
       driver: { upsert: jest.fn().mockResolvedValue({ id: "d1" }) },
       customer: { findFirst: jest.fn().mockResolvedValue(null) },
+      $executeRaw: jest.fn().mockResolvedValue(1),
     };
     await expect(ensureDriverRow(tx as never, user)).resolves.toEqual({ id: "d1" });
+  });
+
+  it("B1557: the User row is locked first, before the Driver row is read or written, for every caller", async () => {
+    const calls: string[] = [];
+    const tx = {
+      driver: { upsert: jest.fn(async () => (calls.push("upsert"), { id: "d1" })) },
+      customer: { findFirst: jest.fn(async () => (calls.push("buyer"), null)) },
+      $executeRaw: jest.fn(async (q: TemplateStringsArray, ...v: unknown[]) => {
+        calls.push(`${q.join("?")} [${v.join(",")}]`);
+        return 1;
+      }),
+    };
+    await ensureDriverRow(tx as never, user);
+    expect(calls).toEqual([
+      'SELECT 1 FROM "User" WHERE id = ? FOR UPDATE [u-buyer]',
+      "buyer",
+      "upsert",
+    ]);
   });
 });
