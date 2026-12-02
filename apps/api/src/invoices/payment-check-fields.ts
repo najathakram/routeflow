@@ -17,7 +17,7 @@ import { normalizePaymentRef } from "./payment-ref-dedupe";
  * - A method other than CHECK carries no check details: the three columns are written null.
  */
 export interface CheckFieldsBody {
-  method: PaymentMethod | string;
+  method: PaymentMethod;
   reference?: string | null;
   checkNumber?: string | null;
   checkDate?: string | null;
