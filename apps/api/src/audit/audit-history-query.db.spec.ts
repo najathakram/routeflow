@@ -5,7 +5,7 @@
  */
 import { BRAND } from "../common/brand";
 import { createPaymentSeeder } from "../common/testing/payment-db-harness";
-import { describeDb } from "../common/testing/db-spec";
+import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { writeAuditEvent, type AuditEvent } from "./audit-event";
@@ -19,6 +19,7 @@ describeDb("readAuditHistory (real Postgres)", () => {
   const sys = { userId: null, impersonatedBy: null, via: "SYSTEM" as const };
 
   beforeAll(async () => {
+    requireLocalDatabaseUrl(); // refuses a target that is not provably local, before any connection
     prisma = new PrismaService(new TenantContextService());
     await prisma.$connect();
     seed = createPaymentSeeder(prisma, "audit", FILE);
@@ -44,7 +45,7 @@ describeDb("readAuditHistory (real Postgres)", () => {
   const audit = (ev: AuditEvent) => prisma.$transaction((tx) => writeAuditEvent(tx, ev));
 
   const read = (tenantId: string, scope: Partial<Parameters<typeof readAuditHistory>[1]>) =>
-    readAuditHistory(prisma, { tenantId, tenantContext: null, ...scope });
+    readAuditHistory(prisma, { tenantId, tenantContext: null, costVisible: true, ...scope });
 
   const voided = (tenantId: string, invoiceId: string, refs: { type: string; id: string }[] = []) =>
     audit({
