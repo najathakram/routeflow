@@ -3043,7 +3043,9 @@ export class PlatformAdminService {
     if (filters.tenantId) where.tenantId = filters.tenantId;
     if (filters.action) where.action = filters.action;
     if (filters.entityType) where.entityType = filters.entityType;
-    if (filters.userId) where.userId = filters.userId;
+    // R-636 follow-up: the actor is userId, or impersonatedBy on a row with no userId.
+    if (filters.userId)
+      where.OR = [{ userId: filters.userId }, { userId: null, impersonatedBy: filters.userId }];
     if (filters.from || filters.to) {
       where.createdAt = {
         ...(filters.from ? { gte: new Date(filters.from) } : {}),
@@ -3062,7 +3064,9 @@ export class PlatformAdminService {
 
     // Resolve actor + tenant display names for this page so the UI shows
     // "maria@goldenstate.co" / "Golden State Distribution" instead of raw UUIDs.
-    const userIds = [...new Set(logs.map((l) => l.userId).filter((x): x is string => !!x))];
+    const actorId = (l: { userId: string | null; impersonatedBy: string | null }) =>
+      l.userId ?? l.impersonatedBy;
+    const userIds = [...new Set(logs.map(actorId).filter((x): x is string => !!x))];
     const tenantIds = [...new Set(logs.map((l) => l.tenantId).filter((x): x is string => !!x))];
     // Prisma returns [] for an empty `in`, so these are safe (and cheap) even with no ids.
     const [users, tenants] = await Promise.all([
@@ -3079,7 +3083,8 @@ export class PlatformAdminService {
     const tenantMap = new Map(tenants.map((t) => [t.id, t] as const));
 
     const data = logs.map((log) => {
-      const u = log.userId ? userMap.get(log.userId) : undefined;
+      const id = actorId(log);
+      const u = id ? userMap.get(id) : undefined;
       const t = log.tenantId ? tenantMap.get(log.tenantId) : undefined;
       return {
         ...log,
