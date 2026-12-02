@@ -1,4 +1,5 @@
 import { FulfillPath, OrderStatus } from "@prisma/client";
+import { NotFoundException } from "@nestjs/common";
 import { PackingSlipService } from "./packing-slip.service";
 
 jest.mock("@react-pdf/renderer", () => ({
@@ -92,5 +93,109 @@ describe("PackingSlipService.generate", () => {
     const addr = findMany.mock.calls[0][0].select.customer.select.addresses;
     expect(addr.select.addressType).toBe(true);
     expect(addr.take).toBeUndefined();
+  });
+});
+
+// IF-6a: slips from invoices. Read-only under any shape; a foreign invoice is a 404 with nothing stored.
+describe("PackingSlipService.generate with invoiceIds (IF-6a)", () => {
+  const inv = (id: string, over: any = {}) => ({
+    id,
+    invoiceNumber: `INV-${id}`,
+    status: "SENT",
+    shippingCarrier: null,
+    shippingTrackingNumber: null,
+    customer: { businessName: "B", contactName: "C", addresses: [] },
+    order: null,
+    items: [
+      {
+        description: "Widget",
+        qty: 4,
+        boxes: null,
+        pieces: null,
+        unitLabel: null,
+        systemKind: null,
+        product: null,
+      },
+    ],
+    ...over,
+  });
+
+  function buildTrapped(orders: any[], invoices: any[], allPaths = false) {
+    const writes: string[] = [];
+    const reader = (rows: any[]) =>
+      jest.fn(async ({ where }: any) => rows.filter((r) => where.id.in.includes(r.id)));
+    const reads: Record<string, jest.Mock> = {
+      order: reader(orders),
+      invoice: reader(invoices),
+    };
+    const model = (name: string) =>
+      new Proxy(
+        {},
+        {
+          get: (_t, op: string) => {
+            if (/^(create|update|upsert|delete)/.test(op))
+              return jest.fn(async () => writes.push(`${name}.${op}`));
+            if (op === "findMany" && reads[name]) return reads[name];
+            return jest.fn(async () => null);
+          },
+        },
+      );
+    const client = new Proxy({}, { get: (_t, name: string) => model(name) });
+    const prisma = new Proxy(
+      {
+        forTenant: () => client,
+        getTenantId: () => "t1",
+        tenantConfig: { findUnique: jest.fn(async () => ({ businessName: "Seller" })) },
+        $transaction: jest.fn(async () => writes.push("$transaction")),
+        $executeRaw: jest.fn(async () => writes.push("$executeRaw")),
+      } as any,
+      { get: (t, k: string) => (k in t ? t[k] : model(k)) },
+    );
+    const storage = {
+      upload: jest.fn(async () => "k"),
+      presignedUrl: jest.fn(async (k: string) => `https://signed/${k}`),
+    } as any;
+    const policies = {
+      resolve: jest.fn(async () => (allPaths ? "all_paths" : "ship_only")),
+    } as any;
+    return {
+      svc: new PackingSlipService(prisma, storage, policies),
+      storage,
+      writes,
+      reads,
+    };
+  }
+
+  it("guard: print writes no order, stock, invoice or payment row", async () => {
+    const { svc, writes, storage } = buildTrapped([full("a")], [inv("i1")]);
+    const res = await svc.generate(["a"], ["i1"]);
+    expect(res.included).toEqual(["a", "i1"]);
+    expect(writes).toEqual([]);
+    expect(storage.upload).toHaveBeenCalledTimes(1);
+  });
+
+  it("invoice of another tenant", async () => {
+    const { svc, storage } = buildTrapped([], [inv("mine")]);
+    await expect(svc.generate([], ["foreign"])).rejects.toThrow(NotFoundException);
+    expect(storage.upload).not.toHaveBeenCalled();
+  });
+
+  it("an invoice reads its own items, ordered by position", async () => {
+    const { svc, reads } = buildTrapped([], [inv("i1")]);
+    await svc.generate([], ["i1"]);
+    const sel = reads.invoice.mock.calls[0][0].select;
+    expect(sel.items.orderBy).toEqual([{ position: "asc" }, { createdAt: "asc" }, { id: "asc" }]);
+    expect(Object.keys(sel.items.select)).not.toEqual(expect.arrayContaining(["unitPrice"]));
+    expect(JSON.stringify(sel)).not.toMatch(/price|tax|discount|total|balance|creditNote/i);
+  });
+
+  it("ROUTE order prints only behind orders.packingSlipAllPaths", async () => {
+    const route = full("r", { fulfillPath: FulfillPath.ROUTE });
+    const off = buildTrapped([route], []);
+    expect((await off.svc.generate(["r"])).skipped).toEqual([
+      { orderId: "r", outcome: "NOT_CARRIER_ORDER" },
+    ]);
+    const on = buildTrapped([route], [], true);
+    expect((await on.svc.generate(["r"])).included).toEqual(["r"]);
   });
 });

@@ -18,6 +18,9 @@ describe("OrdersController batch-ship / packing-slips (#3168)", () => {
       user,
     );
     await c.packingSlips({ orderIds: ["a"] } as any);
-    expect(slips.generate).toHaveBeenCalledWith(["a"]);
+    expect(slips.generate).toHaveBeenCalledWith(["a"], undefined);
+    // IF-6a: invoice ids pass through as the second argument.
+    await c.packingSlips({ invoiceIds: ["i1"] } as any);
+    expect(slips.generate).toHaveBeenLastCalledWith(undefined, ["i1"]);
   });
 });
