@@ -383,6 +383,23 @@ describe("W-1503 A3: payment preview and hand-split check", () => {
       expect(code).not.toBe(API_ERROR_CODES.HAND_ALLOCATION_NOT_ALLOWED);
     });
 
+    it("R-849: a row on an open invoice OUTSIDE the scope is not capped away: refused without the grant, nothing written", async () => {
+      // scope [inv-new] plans inv-new only; a smuggled row on open inv-old must count, not read as 0 and slip through
+      const e = await record(
+        [
+          { invoiceId: "inv-new", amount: 50, seenBalance: 50 },
+          { invoiceId: "inv-old", amount: 30, seenBalance: 100 },
+        ],
+        { scopeInvoiceIds: ["inv-new"] },
+      ).catch((x) => x);
+      expect(e).toBeInstanceOf(Error);
+      expect([
+        API_ERROR_CODES.ALLOCATION_PLAN_CHANGED,
+        API_ERROR_CODES.HAND_ALLOCATION_NOT_ALLOWED,
+      ]).toContain((e as any)?.getResponse?.()?.code);
+      expect(created()).toBe(0);
+    });
+
     it("[L-O2] a deliberate overpay on a scope of one is not a hand split: written", async () => {
       const res: any = await record([{ invoiceId: "inv-old", amount: 130, seenBalance: 100 }], {
         scopeInvoiceIds: ["inv-old"],
