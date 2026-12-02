@@ -58,6 +58,8 @@ import { useCustomerRouteAssignments } from "@/lib/api/routes";
 import { useUrlFilters } from "@/lib/hooks/useUrlFilters";
 import { useUrlSearch } from "@/lib/hooks/useUrlSearch";
 import { useUrlPage, useResetPageOnChange, useClampPage } from "@/lib/hooks/useUrlPage";
+import { ListPager } from "@/components/list-kit/ListPager";
+import { useListPageSize } from "@/components/list-kit/useListPageSize";
 import { fmt, displayEmail, NO_EMAIL_COPY } from "@/lib/formatting";
 import { ImportCsvPanel } from "@/components/import/ImportCsvPanel";
 import { ReadOnlyHint, WriteButton, useReadOnlyGate } from "@/lib/read-only-gate";
@@ -259,7 +261,9 @@ export default function CustomersPage() {
     name: string;
   } | null>(null);
   const [page, setPage] = useUrlPage();
-  const [limit, setLimit] = React.useState(20);
+  // IF-9b: the person's rows per page, else the business default, else 20.
+  const pageSize = useListPageSize("customers");
+  const limit = pageSize.limit;
   const [sortBy, setSortBy] = React.useState("");
   const [sortDir, setSortDir] = React.useState<"asc" | "desc">("asc");
   const { toast } = useToast();
@@ -320,7 +324,10 @@ export default function CustomersPage() {
     unassigned: unassignedFilter ? "1" : undefined,
     removed: removedFilter ? "1" : undefined,
   };
-  const { data: result, isLoading, isError, refetch } = useCustomers(customersQueryParams);
+  const customersQuery = useCustomers(customersQueryParams, { enabled: pageSize.ready });
+  const { data: result, isError, refetch } = customersQuery;
+  // Held until the page size is known; a held read is still loading, not an empty list.
+  const isLoading = customersQuery.isLoading || (!pageSize.ready && !result);
   const customers: Customer[] = result?.data ?? [];
   const meta = result?.meta;
   const rowIds = React.useMemo(() => result?.data?.map((c: Customer) => c.id), [result?.data]);
@@ -1437,70 +1444,19 @@ export default function CustomersPage() {
           </div>
         )}
 
-        {/* Pagination footer */}
+        {/* Pagination footer: the list kit pager (IF-9b) */}
         {!isLoading && !isError && meta && (
-          <div className="flex items-center justify-between gap-4 flex-wrap border-t border-surface-border px-4 py-3">
-            <div className="flex items-center gap-3">
-              <p className="text-sm text-navy/70">
-                {meta.total > 0
-                  ? `Showing ${(page - 1) * limit + 1}–${Math.min(page * limit, meta.total)} of ${meta.total} customers`
-                  : "No customers found"}
-              </p>
-              <div className="flex items-center gap-1.5">
-                <span className="text-xs text-navy/70">Per page:</span>
-                <select
-                  value={limit}
-                  onChange={(e) => {
-                    setLimit(Number(e.target.value));
-                    setPage(1);
-                  }}
-                  className="h-8 rounded border border-surface-border bg-white px-2 text-xs text-navy focus:border-brand-500 focus:outline-none focus:ring-1 focus:ring-brand-500"
-                >
-                  {[10, 20, 50, 100].map((n) => (
-                    <option key={n} value={n}>
-                      {n}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-            {(meta.totalPages ?? 1) > 1 && (
-              <div className="flex items-center gap-1">
-                <button
-                  disabled={page <= 1}
-                  onClick={() => setPage((p) => p - 1)}
-                  className="rounded border border-surface-border bg-white px-3 py-1.5 text-sm font-medium text-navy hover:bg-surface-raised disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-                >
-                  Previous
-                </button>
-                {Array.from({ length: Math.min(meta.totalPages ?? 1, 7) }, (_, i) => {
-                  const totalPages = meta.totalPages ?? 1;
-                  const p = totalPages <= 7 ? i + 1 : page <= 4 ? i + 1 : page + i - 3;
-                  if (p < 1 || p > totalPages) return null;
-                  return (
-                    <button
-                      key={p}
-                      onClick={() => setPage(p)}
-                      className={cn(
-                        "rounded border px-3 py-1.5 text-sm font-medium transition-colors",
-                        p === page
-                          ? "border-brand-500 bg-brand-500 text-white"
-                          : "border-surface-border bg-white text-navy hover:bg-surface-raised",
-                      )}
-                    >
-                      {p}
-                    </button>
-                  );
-                })}
-                <button
-                  disabled={page >= (meta.totalPages ?? 1)}
-                  onClick={() => setPage((p) => p + 1)}
-                  className="rounded border border-surface-border bg-white px-3 py-1.5 text-sm font-medium text-navy hover:bg-surface-raised disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-                >
-                  Next
-                </button>
-              </div>
-            )}
+          <div className="border-t border-surface-border px-4 py-3">
+            <ListPager
+              page={page}
+              setPage={setPage}
+              limit={limit}
+              total={meta.total}
+              totalPages={meta.totalPages ?? 1}
+              noun="customers"
+              limits={pageSize.limits}
+              onLimitChange={pageSize.setLimit}
+            />
           </div>
         )}
       </div>
