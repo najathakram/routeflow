@@ -59,10 +59,12 @@ on:
       - "apps/api/src/platform-admin/tenant-bucket-list.ts"
       - "apps/api/src/import/numbering.service.ts"
       - "apps/api/src/invoices/invoices.service.ts"
-      # Hygiene C1a: every invoices file that opens or joins a transaction (withAfterCommit(, ...InTx() is proven
-      # only by the DB specs, and the C1 split moves bodies into new files; the whole folder runs this lane.
-      # Pinned by apps/api/src/invoices/db-path-gate.spec.ts. The per-file entries below predate it.
+      # Hygiene C1a: every invoices or payments file that opens or joins a transaction (withAfterCommit(, ...InTx(,
+      # tenantTransaction(, $transaction() is proven only by the DB specs, and the C1 split moves bodies into new
+      # files (payments/ is its target); both folders run this lane. Pinned by apps/api/src/invoices/db-path-gate.spec.ts,
+      # which also pins every tx file by path. The per-file invoices entries below predate it.
       - "apps/api/src/invoices/**"
+      - "apps/api/src/payments/**"
       # W-1471 A0: the standalone payment writer, moved out of invoices.service.ts.
       - "apps/api/src/invoices/standalone-payment-writer.ts"
       # W-1471 A2: the allocation guard the standalone writer runs before any row is written.
