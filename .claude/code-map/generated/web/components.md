@@ -23,7 +23,7 @@
 - `apps/web/components/ComponentSubLines.tsx`: `ComponentSubLines({…})`
 - `apps/web/components/ConfirmDialog.tsx`: `interface ConfirmDialogProps`, `ConfirmDialog({…})`
 - `apps/web/components/CopyButton.tsx`: `CopyButton({…})`
-- `apps/web/components/CreditLimitGuardDialog.tsx`: `CreditLimitGuardDialog({…})`
+- `apps/web/components/CreditLimitGuardDialog.tsx`: `CreditLimitGuardDialog({…})`, `useCreditLimitGuard(customerId?)`
 - `apps/web/components/CreditRefusalRecordPayment.tsx`: `CreditRefusalRecordPayment({…})`
 - `apps/web/components/CustomerAccountStrip.tsx`: `ACCOUNT_STRIP_FAILED_COPY`, `CustomerAccountStrip({…})`
 - `apps/web/components/CustomerRecordPaymentModal.tsx`: `interface CustomerRecordPaymentModalProps`, `CustomerRecordPaymentModal({…})`

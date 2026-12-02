@@ -140,7 +140,7 @@
 - `apps/web/lib/invoice-terms.ts`: `getDaysForTerms(terms)`, `addDaysIso(iso, days)`
 - `apps/web/lib/invoice-void-copy.ts`: `VOID_FALLBACK_COPY`, `voidFailureDescription(err)`
 - `apps/web/lib/json-export.ts`: `downloadJsonFile(filename, data)`, `jsonExportFilename(prefix, disposition)`
-- `apps/web/lib/kept-draft-invoice.ts`: `keptDraftInvoiceId(err)`, `KEPT_DRAFT_TOAST`, `keptOrderId(err)`, `keptSaleHref(err)`
+- `apps/web/lib/kept-draft-invoice.ts`: `keptDraftInvoiceId(err)`, `KEPT_DRAFT_TOAST`, `keptDraftToast(err)`, `keptOrderId(err)`, `keptSaleHref(err)`
 - `apps/web/lib/kept-labels-copy.ts`: `keptLabelsNote(labels)`, `keptLabelsNoteForBulk(kept)`
 - `apps/web/lib/last-known-routes-access.ts`: `lastKnownRoutesKey(tenantSlug, userId)`, `useLastKnownRoutesAccess(user, routes)`
 - `apps/web/lib/last-workspace.ts`: `isWorkspaceId(text)`, `rememberLastWorkspace(slug)`, `readLastWorkspace()`

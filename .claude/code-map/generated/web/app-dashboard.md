@@ -120,6 +120,7 @@
 - `apps/web/app/(dashboard)/invoices/[id]/InvoicePreviewToggle.tsx`: `InvoicePreviewToggle({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/InvoiceTotalsSummary.tsx`: `interface InvoiceTotalsSummaryProps`, `InvoiceTotalsSummary({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/RemoveCreditButton.tsx`: `RemoveCreditButton({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/StatusRibbon.tsx`: `StatusRibbon({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/SoldUnitQty.tsx`: `SoldUnitQty({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/page.tsx`: `EditInvoicePage()`
 - `apps/web/app/(dashboard)/invoices/[id]/page.tsx`: `InvoiceDetailPage()`
