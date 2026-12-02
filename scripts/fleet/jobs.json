@@ -76,7 +76,7 @@
         "--url",
         "http://127.0.0.1:4317/api/health",
         "--alerts",
-        "C:/ClaudeCode/rf-mobile-release/graphify-out/REFRESH-ALERT.txt,C:/Users/admin/.routeflow/fleet/code-map-alert.txt",
+        "C:/ClaudeCode/rf-mobile-release/graphify-out/REFRESH-ALERT.txt,C:/Users/admin/.routeflow/fleet/code-map-alert.txt,C:/Users/admin/.routeflow/fleet/hooks-stale-alert.txt",
         "--notes",
         "C:/Users/admin/.routeflow/ops/store-lock.txt"
       ],
@@ -139,6 +139,13 @@
       "timeoutSec": 240,
       "machine": "win32",
       "redOnFail": true
+    },
+    {
+      "id": "hooks-fresh",
+      "command": ["node", "scripts/fleet/hooks-fresh.mjs"],
+      "everyMinutes": 15,
+      "timeoutSec": 60,
+      "machine": "win32"
     }
   ]
 }

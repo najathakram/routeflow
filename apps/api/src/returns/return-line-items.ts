@@ -8,7 +8,12 @@
 import { BadRequestException } from "@nestjs/common";
 import { invoiceLineQtyText } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
-import { capBasis, type OrderForPieces, type OrderLineForPieces } from "./returns-pieces.util";
+import {
+  capBasis,
+  shippedQtyOf,
+  type OrderForPieces,
+  type OrderLineForPieces,
+} from "./returns-pieces.util";
 import type { ProductPackBasis } from "./returns-restock-pieces";
 
 export interface LineItemInput {
@@ -166,7 +171,7 @@ export function assertLineCaps(
     const cap = capBasis(packBases, r.productId);
     const factor = cap.mode === "pieces" ? cap.factor : 1;
     const line = (order.lineItems ?? []).find((l) => l.id === r.orderItemId) ?? r.line;
-    const total = Number(line.qty) * factor;
+    const total = shippedQtyOf(line) * factor; // IF-1S PR 2 amendment: what left, never only what is billed
     const taken = (priorByLine.get(r.orderItemId) ?? 0) + (used.get(r.orderItemId) ?? 0);
     const left = Math.max(0, total - taken);
     if (r.pieces > left + 1e-9)
