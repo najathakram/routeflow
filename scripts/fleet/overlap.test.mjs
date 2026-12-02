@@ -222,16 +222,18 @@ test("importCandidates: relative, index, alias and package forms; comments and s
 
 // ---- the git-backed sources, against a real throwaway repo (an origin and a clone of it) ----------------------------
 import { execFileSync } from "node:child_process";
+import { createRequire } from "node:module";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { batchRead, gitSources } from "./overlap.mjs";
 
+const { scrubbedGitEnv } = createRequire(import.meta.url)("../lib/scrubbed-git-env.cjs");
 const sh = (cwd, ...a) =>
   execFileSync(
     "git",
     ["-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false", ...a],
-    { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+    { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: scrubbedGitEnv() },
   ).trim();
 function twoRepos() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "ov-git-"));
