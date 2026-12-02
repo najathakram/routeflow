@@ -142,6 +142,8 @@ import { PlanFlagBootAlert } from "./plan-flag-boot-alert";
     AddonAccessService,
     // SA-786: platform-admin bills an add-on the old plan included after an instant down-move.
     SubscriptionMutationService,
+    // AUTOPAY-1 PR-S: platform-admin's price override clears the next-charge cache.
+    SubscriptionBillingExtras,
     // Platform-admin plan changes move the snapshot MRR run-rate, so they must emit the
     // matching signed BillingEvent delta (see PlatformAdminService.updatePlan).
     BillingEventService,

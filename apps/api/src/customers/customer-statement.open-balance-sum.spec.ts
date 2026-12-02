@@ -90,7 +90,7 @@ describe("D3 count pin: every S9 reader keeps joining the open-balance / receiva
     ["customers/open-balance-basis.ts", "RECEIVABLE_DRAFT_WHERE", 2], // definition + the open-balance where
     ["customers/open-balance-basis.ts", "OPEN_BALANCE_INVOICE_WHERE", 1], // definition
     ["customers/open-balances.ts", "OPEN_BALANCE_INVOICE_WHERE", 2], // import + the read
-    ["bookkeeping/bookkeeping.service.ts", "RECEIVABLE_DRAFT_WHERE", 3], // import + getArAgingInvoices + getCustomerBalanceSummary
+    ["bookkeeping/bookkeeping.service.ts", "RECEIVABLE_DRAFT_WHERE", 2], // import + getCustomerBalanceSummary (aging reads readReceivables, SA-1551 R2)
   ] as const)("%s uses %s exactly %i times", (rel, name, count) => {
     expect(uses(rel, name)).toBe(count);
   });

@@ -1487,6 +1487,8 @@ describe("CustomersService", () => {
     const apOf = (balance: number) => ({ id: "ap-1", balance, customerId: "cust-1" });
     const applyAdv = (invoiceId: string) =>
       service.applyAdvancePaymentToInvoice("ap-1", { invoiceId }, "cust-1");
+    // W-1556: the apply debits through one conditional write; here it matches (not reversed, enough balance).
+    beforeEach(() => prisma.advancePayment.updateMany.mockResolvedValue({ count: 1 }));
 
     it("applyAdvancePaymentToInvoice: a VOID payment is not treated as paid, so the full balance is applied", async () => {
       prisma.advancePayment.findUnique.mockResolvedValue(apOf(100));
@@ -1508,7 +1510,7 @@ describe("CustomersService", () => {
           data: expect.objectContaining({ amount: 100, method: "ADVANCE" }),
         }),
       );
-      expect(prisma.advancePayment.update).toHaveBeenCalledWith(
+      expect(prisma.advancePayment.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({ data: { balance: { decrement: 100 } } }),
       );
     });
@@ -1630,6 +1632,7 @@ describe("CustomersService", () => {
       expect(prisma.invoicePayment.create).not.toHaveBeenCalled();
       expect(prisma.invoice.update).not.toHaveBeenCalled();
       expect(prisma.advancePayment.update).not.toHaveBeenCalled();
+      expect(prisma.advancePayment.updateMany).not.toHaveBeenCalled();
     });
 
     it("REG-B310 two concurrent applies of the SAME advance never drive its balance negative", async () => {
@@ -1644,9 +1647,11 @@ describe("CustomersService", () => {
         balance,
         customerId,
       }));
-      prisma.advancePayment.update.mockImplementation(async ({ data }: any) => {
+      // W-1556: the conditional debit, as Postgres runs it: only while balance >= the amount.
+      prisma.advancePayment.updateMany.mockImplementation(async ({ where, data }: any) => {
+        if (balance < where.balance.gte) return { count: 0 };
         balance = balance - Number(data.balance.decrement);
-        return { id: "ap-1", balance };
+        return { count: 1 };
       });
       prisma.invoice.findUnique.mockImplementation(async ({ where }: any) => ({
         id: where.id,

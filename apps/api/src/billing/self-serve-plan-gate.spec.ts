@@ -1,6 +1,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { SUBSCRIBE_YEARLY_PLAN_MESSAGE } from "./subscribe-cycle-guard";
 import {
   isNeverActivated,
   PLAN_PICK_ASK_FOR_LINK_MESSAGE,
@@ -162,6 +163,19 @@ describe("the api's ask-for-a-link sentence is byte-equal to the shared web/mobi
     expect(m?.[1]).toBe(PLAN_PICK_ASK_FOR_LINK_MESSAGE);
     expect(PLAN_PICK_ASK_FOR_LINK_MESSAGE).toBe(
       "To pay for a new plan, ask us for a payment link.",
+    );
+  });
+
+  it("SA-1347 / SA-C: the yearly-row refusal is byte-equal to the shared copy", () => {
+    const shared = fs.readFileSync(
+      path.resolve(__dirname, "../../../../packages/types/plan-pick-copy.ts"),
+      "utf8",
+    );
+    expect(/YEARLY_PLAN_PICK_REFUSED_SENTENCE\s*=\s*"([^"]*)"/.exec(shared)?.[1]).toBe(
+      SUBSCRIBE_YEARLY_PLAN_MESSAGE,
+    );
+    expect(SUBSCRIBE_YEARLY_PLAN_MESSAGE).toBe(
+      "Your plan is billed yearly, so plan changes go through us. Contact us to change your plan.",
     );
   });
 

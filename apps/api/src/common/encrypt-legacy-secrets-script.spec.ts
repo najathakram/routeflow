@@ -17,7 +17,7 @@ describe("encrypt-legacy-secrets.mjs", () => {
   it("structural: the CLI holds no SQL writer; the core's one UPDATE is row-scoped with a compare-and-swap", () => {
     expect(cli).not.toMatch(/\b(UPDATE|INSERT|DELETE)\b/);
     expect(coreSrc.match(/\bUPDATE\s+"/g)).toHaveLength(1);
-    expect(coreSrc).toMatch(/WHERE id = \$2 AND value = \$3/);
+    expect(coreSrc).toMatch(/WHERE id = \$2 AND "\$\{col\}" = \$3/);
     expect(coreSrc).toMatch(/FOR UPDATE/);
     // never the bulk forms
     expect(coreSrc).not.toMatch(/\b(DELETE|TRUNCATE)\b/);
@@ -84,6 +84,124 @@ describe("encrypt-legacy-secrets.mjs", () => {
     expect(cli).toContain("liveTenantCount(");
     expect(cli.indexOf("keyGate(")).toBeGreaterThan(cli.indexOf("applyGate("));
     expect(cli.indexOf("askOnTty(`")).toBeGreaterThan(cli.indexOf("keyGate("));
+  });
+
+  // ── W-1181: the legacy TenantConfig.smtpPassword column goes through the same one writer ──────────────────────
+  // A fake pg client: records each statement, answers the reads, applies the one UPDATE to its own row store.
+  function fakePool(rows: Record<string, Record<string, Record<string, string | null>>>) {
+    const sql: string[] = [];
+    const tx = {
+      query: async (q: string, params: unknown[] = []) => {
+        sql.push(q);
+        const table = /FROM "(\w+)"|UPDATE "(\w+)"/.exec(q);
+        const t = table?.[1] ?? table?.[2];
+        const col = /SELECT "(\w+)" AS value/.exec(q)?.[1] ?? /SET "(\w+)" =/.exec(q)?.[1];
+        if (/FOR UPDATE/.test(q))
+          return { rows: [{ value: rows[t!][params[0] as string]?.[col!] ?? null }] };
+        if (/^UPDATE/.test(q.trim())) {
+          const [enc, id, old] = params as string[];
+          const row = rows[t!][id];
+          if (!row || row[col!] !== old) return { rowCount: 0 };
+          row[col!] = enc;
+          return { rowCount: 1 };
+        }
+        return { rows: [] };
+      },
+      release: () => undefined,
+    };
+    return { sql, client: { connect: async () => tx } };
+  }
+  const realCipher = () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { EncryptionService } = require("./encryption.service");
+    return new EncryptionService({
+      get: (k: string) => (k === "ENCRYPTION_KEY" ? "cd".repeat(32) : undefined),
+    });
+  };
+  const SHAPE = /^[0-9a-f]{32}:[0-9a-f]{32}:[A-Za-z0-9+/=]+$/;
+
+  it("W-1181: the writer knows exactly three secret tables; TenantConfig keeps its secret in smtpPassword", () => {
+    expect(core.SECRET_COLUMN).toEqual({
+      SystemConfig: "value",
+      PlatformConfig: "value",
+      TenantConfig: "smtpPassword",
+    });
+    expect(Object.isFrozen(core.SECRET_COLUMN)).toBe(true);
+  });
+
+  it("W-1181: a plaintext TenantConfig.smtpPassword is encrypted by the real EncryptionService, compare-and-swap on the column", async () => {
+    const cipher = realCipher();
+    const store = { TenantConfig: { "tc-1": { smtpPassword: "legacy-PLAINTEXT-smtp" } } };
+    const { sql, client } = fakePool(store);
+    const ref = { table: "TenantConfig", id: "tc-1", tenantId: "t-1", key: "smtpPassword" };
+    expect(await core.encryptRow(client, cipher, ref)).toBe("encrypted");
+    const stored = store.TenantConfig["tc-1"].smtpPassword;
+    expect(stored).toMatch(SHAPE);
+    expect(stored).not.toContain("legacy-PLAINTEXT-smtp");
+    expect(cipher.decrypt(stored)).toBe("legacy-PLAINTEXT-smtp");
+    expect(sql.join("\n")).toContain(
+      `SELECT "smtpPassword" AS value FROM "TenantConfig" WHERE id = $1 FOR UPDATE`,
+    );
+    expect(sql.join("\n")).toMatch(
+      /UPDATE "TenantConfig" SET "smtpPassword" = \$1, "updatedAt" = now\(\) WHERE id = \$2 AND "smtpPassword" = \$3/,
+    );
+    // a second pass finds the cipher shape and leaves it alone (idempotent)
+    expect(await core.encryptRow(client, cipher, ref)).toBe("already");
+    expect(store.TenantConfig["tc-1"].smtpPassword).toBe(stored);
+  });
+
+  it("W-1181: a table outside the three is refused before any connection or SQL", async () => {
+    const { sql, client } = fakePool({});
+    const connect = jest.spyOn(client, "connect");
+    await expect(
+      core.encryptRow(client, realCipher(), { table: "User", id: "u", tenantId: "t", key: "x" }),
+    ).rejects.toThrow(/not a secret table/);
+    expect(connect).not.toHaveBeenCalled();
+    expect(sql).toEqual([]);
+  });
+
+  it("W-1181: plaintextRefs lists TenantConfig rows by reference with their business, so a protected one is skipped", async () => {
+    const seen: string[] = [];
+    const client = {
+      query: async (q: string) => {
+        seen.push(q);
+        return /FROM "TenantConfig"/.test(q)
+          ? { rows: [{ id: "tc-9", tenantId: "t-guarded" }] }
+          : { rows: [] };
+      },
+    };
+    const refs = await core.plaintextRefs(client);
+    expect(refs).toEqual([
+      { table: "TenantConfig", id: "tc-9", tenantId: "t-guarded", key: "smtpPassword" },
+    ]);
+    const tcQuery = seen.find((q) => /FROM "TenantConfig"/.test(q))!;
+    expect(tcQuery).toMatch(/SELECT id, "tenantId" FROM "TenantConfig"/); // never the value
+    expect(tcQuery).toMatch(/"smtpPassword" <> '' AND "smtpPassword" !~ \$1/);
+    const res = await core.encryptAll({
+      client: {},
+      cipher: null,
+      refs,
+      apply: true,
+      protectedIds: new Set(["t-guarded"]),
+      log: () => undefined,
+    });
+    expect(res).toMatchObject({ encrypted: 0, skippedProtected: 1 });
+  });
+
+  it("W-1181: the key canary also reads stored TenantConfig.smtpPassword ciphertext", async () => {
+    const cipher = realCipher();
+    const stored = cipher.encrypt("x");
+    const client = {
+      query: async (q: string) =>
+        /FROM "TenantConfig"/.test(q) ? { rows: [{ value: stored }] } : { rows: [] },
+    };
+    expect(await core.keyCanary(client, cipher)).toBe("ok");
+    const wrongKey = {
+      decrypt: () => {
+        throw new Error("bad key");
+      },
+    };
+    expect(await core.keyCanary(client, wrongKey)).toBe("failed");
   });
 
   it("parseAllowProtected: every --allow-protected <id>, ids only", () => {
