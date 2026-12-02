@@ -9,8 +9,23 @@ const config = {
   maxBehindBy: 20,
   overlapRuleOn: true,
   maxBehindNoOverlap: 60,
-  strictFreshPrefixes: ["apps/api/prisma/", "packages/pricing/"],
+  strictFreshPrefixes: [
+    "apps/api/prisma/",
+    "packages/pricing/",
+    ".github/workflows/",
+    "packages/eslint-config/",
+    "packages/typescript-config/",
+  ],
   strictFreshFiles: ["packages/types/api/enums.ts"],
+  strictFreshNames: [
+    "package.json",
+    "package-lock.json",
+    "turbo.json",
+    "tsconfig*.json",
+    "eslint.config.*",
+    "jest.config.*",
+    "babel.config.*",
+  ],
   dbPrefixes: ["apps/api/prisma/", "apps/api/prisma.config.ts", "apps/api/src/prisma/"],
 };
 const delta = (...names) => names.map((filename) => ({ filename, status: "modified" }));
@@ -375,7 +390,7 @@ test("(a) a delta spec that reads source by readFileSync forces 20; other specs 
     readMaster: src(readsSource),
   });
   assert.equal(refused.ok, false);
-  assert.match(refused.detail, /readFileSync/);
+  assert.match(refused.detail, /scans source files/);
   const plain = verdict({
     lag: 45,
     paths: ["apps/web/lib/a.ts"],
@@ -529,11 +544,11 @@ test("PLANTED R-907: the PR is a spec that reads ci.yml, the delta is ci.yml, 45
   const v = verdict({
     lag: 45,
     paths: [spec],
-    delta: delta(".github/workflows/ci.yml"),
+    delta: delta("packages/types/api/new-file.ts"),
     readPr: src({ [spec]: 'const ci = readFileSync(".github/workflows/ci.yml", "utf8");' }),
   });
   assert.equal(v.ok, false, v.detail);
-  assert.match(v.detail, /readFileSync/);
+  assert.match(v.detail, /scans source files/);
   assert.match(v.detail, /workflows\.test\.mjs/);
 });
 
@@ -579,4 +594,98 @@ test("R-907: a PR spec that does not read source, a PR source file that does, an
   assert.equal(removed.ok, true, removed.detail);
   assert.equal(unreadable.ok, false);
   assert.match(unreadable.detail, /unknown|unreadable/);
+});
+
+// R-1004 MAJOR 1: a repo-scan spec is recognised by its shape (it reads or walks files), not by one call.
+const SCAN_SHAPES = {
+  readdirRequire: "for (const f of fs.readdirSync(dir)) { require(path.join(dir, f)); }",
+  promisesReadFile:
+    "const files = await fs.promises.readdir(dir); await fs.promises.readFile(files[0]);",
+  readFileSync: 'const t = fs.readFileSync(path.join(root, "x.ts"), "utf8");',
+  gitLsFiles: 'execSync("git ls-files apps/api/src")',
+};
+test("PLANTED R-1004: a scan spec of any shape in the delta forces 20 (readdirSync+require, promises, git ls-files)", () => {
+  for (const [shape, text] of Object.entries(SCAN_SHAPES)) {
+    const spec = "apps/api/src/common/some-guard.spec.ts";
+    const v = verdict({
+      lag: 45,
+      paths: ["apps/api/src/orders/orders-x.service.ts"],
+      delta: delta(spec),
+      readMaster: src({ [spec]: text }),
+    });
+    assert.equal(v.ok, false, `${shape}: ${v.detail}`);
+  }
+  const plain = verdict({
+    lag: 45,
+    paths: ["apps/api/src/orders/orders-x.service.ts"],
+    delta: delta("apps/api/src/common/plain.spec.ts"),
+    readMaster: src({
+      "apps/api/src/common/plain.spec.ts": "it('adds', () => expect(1 + 1).toBe(2));",
+    }),
+  });
+  assert.equal(plain.ok, true, plain.detail);
+});
+
+test("PLANTED R-1004: a PR that changes a scan spec of any shape forces 20 (readdirSync+require, promises, git ls-files)", () => {
+  for (const [shape, text] of Object.entries(SCAN_SHAPES)) {
+    const spec = "apps/api/src/common/some-guard.spec.ts";
+    const v = verdict({
+      lag: 45,
+      paths: [spec],
+      delta: delta("docs/x.md"),
+      readPr: src({ [spec]: text }),
+    });
+    assert.equal(v.ok, false, `${shape}: ${v.detail}`);
+  }
+});
+
+// R-1004 MAJOR 2: a dependency bump or a lint / TS / Jest / CI config change can fail a PR that imports none of it.
+const TOOLCHAIN = [
+  "package-lock.json",
+  "package.json",
+  "apps/api/package.json",
+  "turbo.json",
+  "apps/api/tsconfig.json",
+  "apps/api/tsconfig.build.json",
+  "apps/api/eslint.config.mjs",
+  "apps/api/jest.config.ts",
+  "apps/mobile/babel.config.js",
+  "packages/eslint-config/index.js",
+  "packages/typescript-config/base.json",
+  ".github/workflows/ci.yml",
+];
+test("PLANTED R-1004: a dependency bump or a lint, TS, Jest or CI config change in the delta forces 20", () => {
+  for (const d of TOOLCHAIN) {
+    const v = verdict({
+      lag: 45,
+      paths: ["apps/api/src/orders/orders-x.service.ts"],
+      delta: delta(d),
+    });
+    assert.equal(v.ok, false, `${d}: ${v.detail}`);
+    assert.ok(v.detail.includes(d), d);
+    assert.equal(
+      verdict({ lag: 20, paths: ["apps/api/src/orders/orders-x.service.ts"], delta: delta(d) }).ok,
+      true,
+      `${d} at 20`,
+    );
+  }
+  for (const near of [
+    "docs/package.json.md",
+    "apps/web/lib/package-notes.ts",
+    "apps/web/lib/turbo-json.ts",
+  ]) {
+    const v = verdict({
+      lag: 45,
+      paths: ["apps/api/src/orders/orders-x.service.ts"],
+      delta: delta(near),
+    });
+    assert.equal(v.ok, true, `${near}: ${v.detail}`);
+  }
+});
+
+test("PLANTED R-1004: a PR that changes a lockfile or toolchain config also takes the plain 20", () => {
+  for (const p of TOOLCHAIN) {
+    const v = verdict({ lag: 45, paths: [p], delta: delta("docs/x.md") });
+    assert.equal(v.ok, false, `${p}: ${v.detail}`);
+  }
 });

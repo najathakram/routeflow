@@ -785,7 +785,7 @@ test("F3b: commits the desk merged itself (desk-state recentMerges) do not count
   });
   assert.ok(r.merged, r.lines);
 });
-test("the shipped config has the overlap rule on: 43 behind with no overlap merges, a desk-state PR touching the service refuses", async () => {
+test("the shipped config has the overlap rule on: 43 behind with no overlap merges, a same-service overlap and 61 behind refuse", async () => {
   assert.equal(
     config.overlapRuleOn,
     true,
@@ -798,6 +798,16 @@ test("the shipped config has the overlap rule on: 43 behind with no overlap merg
   });
   const r = await desk(w);
   assert.ok(r.merged, r.lines);
+  // the same service changed since the tested base: the shipped rule names the overlap and refuses
+  const same = await refusedBy(
+    world({
+      testedLag: 43,
+      files: [{ filename: "apps/api/src/orders/orders.service.ts" }],
+      delta: ["apps/api/src/orders/order-items.service.ts"],
+    }),
+    "tested-base-fresh",
+  );
+  assert.match(same.lines, /same module/);
   await refusedBy(
     world({
       testedLag: 61,
