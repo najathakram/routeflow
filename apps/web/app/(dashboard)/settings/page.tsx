@@ -92,6 +92,7 @@ import { SettingsHub } from "./_components/SettingsHub";
 import { SendingDomainCard } from "./_components/SendingDomainCard";
 import { MailboxCard } from "./_components/MailboxCard";
 import { StripeConnectCard } from "./_components/StripeConnectCard";
+import { SidebarEditor } from "./_components/SidebarEditor";
 import { InvoiceLayoutCard } from "./_components/InvoiceLayoutCard";
 import { InvoiceNumberingCard } from "./_components/InvoiceNumberingCard";
 import { PaymentTermsSelect } from "@/components/PaymentTermsSelect";
@@ -3069,6 +3070,8 @@ function SettingsPageInner() {
       : {}),
     ...(isAdmin
       ? {
+          // W-1499 S2: the menu editor; PATCH /settings/nav-layout is TENANT_ADMIN only.
+          sidebar: { title: "Sidebar", node: <SidebarEditor />, width: "max-w-4xl" },
           regulated: {
             title: "Regulated sections",
             node: <RegulatedSettingsTab />,

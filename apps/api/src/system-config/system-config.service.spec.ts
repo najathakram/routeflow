@@ -59,6 +59,22 @@ describe("SystemConfigService (F5-004 secret encryption)", () => {
     });
   });
 
+  it("R-597 F3: saving a secret key never decrypts the stored value; its key-only row is always written", async () => {
+    prisma.systemConfig.findFirst.mockResolvedValue({
+      id: "cfg-1",
+      key: "email.smtpPassword",
+      value: enc("qa-same"),
+    });
+    await service.set("email.smtpPassword", "qa-same");
+    expect(encryption.decrypt).not.toHaveBeenCalled();
+    expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+    expect(prisma.auditLog.create.mock.calls[0][0].data.meta).toMatchObject({
+      before: { key: "email.smtpPassword" },
+      after: { key: "email.smtpPassword", changed: true },
+      extra: { key: "email.smtpPassword" },
+    });
+  });
+
   it("decrypts a secret key on read", async () => {
     prisma.systemConfig.findFirst.mockResolvedValue({ id: "1", value: enc("sk-secret") });
     const result = await service.get("anthropic.apiKey");
@@ -224,6 +240,26 @@ describe("SystemConfigService margin config: retired costing methods (SA-804 (1)
 
     await expect(service.setMarginConfig({ defaultMarginFloor: 0.3 })).resolves.toBeUndefined();
     await expect(service.setMarginConfig({ costingMethod: "FIFO" })).resolves.toBeUndefined();
+  });
+
+  it("R-597 F1/F4: a category named with a credential word saves, and the whole PATCH is one transaction", async () => {
+    storedMethod(null);
+    await expect(
+      service.setMarginConfig({
+        costingMethod: "LAST_COST",
+        defaultMarginFloor: 0.2,
+        categoryFloors: { "Game Tokens": 0.25, "Secret Menu": 0.3, Produce: 0.1 },
+      }),
+    ).resolves.toBeUndefined();
+    expect(prisma.tenantTransaction).toHaveBeenCalledTimes(1); // not one interactive transaction per key
+    expect(prisma.systemConfig.create.mock.calls.map((c: any) => c[0].data.key).sort()).toEqual([
+      "costing.method",
+      "margin.floor.category.Game Tokens",
+      "margin.floor.category.Produce",
+      "margin.floor.category.Secret Menu",
+      "margin.floor.default",
+    ]);
+    expect(prisma.auditLog.create).toHaveBeenCalledTimes(5);
   });
 
   it("getMarginConfig reads a stored FIFO as WEIGHTED_AVERAGE (the average cost it is costed by)", async () => {

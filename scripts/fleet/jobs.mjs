@@ -11,6 +11,7 @@ import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { SCHEDULER_GIT_TIMEOUT_MS, treeProblem } from "../../.claude/hooks/ops-run.mjs";
 import { HERE, fleetDir, writeAtomic } from "./lib.mjs";
 
 export const REPO_ROOT = path.resolve(HERE, "..", "..");
@@ -156,11 +157,23 @@ export function status({
     const age = (now() - Date.parse(last.finishedAt)) / 60_000;
     const late = age > 2 * job.everyMinutes;
     if (late) red = true;
+    // amberExitCodes: exits that mean "could not check right now" (a drained rate limit): AMBER even on a redOnFail
+    // job. A timeout, or any other exit, is still a failure.
+    const softFail =
+      !last.ok && !last.timedOut && (job.amberExitCodes ?? []).includes(last.exitCode);
     if (!last.ok) {
-      if (job.redOnFail) red = true;
+      if (job.redOnFail && !softFail) red = true;
       else amber = true;
     }
-    const mark = late ? "LATE " : last.ok ? "ok   " : job.redOnFail ? "RED  " : "FAIL ";
+    const mark = late
+      ? "LATE "
+      : last.ok
+        ? "ok   "
+        : softFail
+          ? "AMBER"
+          : job.redOnFail
+            ? "RED  "
+            : "FAIL ";
     lines.push(
       `${job.id.padEnd(18)} ${mark} age ${age.toFixed(0)} min (every ${job.everyMinutes}) ${last.tail}`,
     );
@@ -171,8 +184,23 @@ export function status({
 }
 
 /** After a run: the heartbeat the Ops page and status() read. */
-export function writeHeartbeat({ dir, jobs, now = () => Date.now(), platform, checkout, head }) {
+export function writeHeartbeat({
+  dir,
+  jobs,
+  now = () => Date.now(),
+  platform,
+  checkout,
+  head,
+  check = (tree) => treeProblem(tree, { timeoutMs: SCHEDULER_GIT_TIMEOUT_MS }),
+}) {
   const hb = { at: new Date(now()).toISOString(), ok: true, overall: "?", checkout, head };
+  // Only a clean tree on origin/master is published as the ops tree (R-708); ops-run.mjs runs the
+  // same check on its side.
+  const refused = checkout ? check(checkout) : null;
+  if (refused) {
+    hb.checkout = null;
+    hb.checkoutRefused = `${checkout}: ${refused}`;
+  }
   // Write a fresh heartbeat first so status() judges the jobs, not this run's own previous heartbeat.
   writeAtomic(heartbeatFile(dir), hb);
   const s = status({ jobs, dir, now, platform });
