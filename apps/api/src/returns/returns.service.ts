@@ -145,6 +145,12 @@ import {
   splitReturnItems,
 } from "./never-billed-split";
 import { NO_PRIOR_BILLED, priorBilledOnOrder, type PriorBilled } from "./prior-billed";
+import {
+  CHARGE_ITEM_SELECT,
+  chargedByProductOf,
+  droppedReturnable,
+  type DroppedFigure,
+} from "./returns-returnable";
 import { openNeverInvoicedPool, takeFromPool } from "./never-invoiced-pool";
 
 /** The order-line columns `create()` reads: the pack evidence the piece-axis cap reads (SA-158), price, and the line's name. */
@@ -168,6 +174,37 @@ const lineNameOf = (lines: any[] | undefined, productId: string): string => {
     "This product"
   );
 };
+
+/**
+ * B1531b: the create cap of a product with no live line, in pieces (`droppedReturnable`), with the box-2 words naming the
+ * product. Beyond what is returnable: the part a creditable invoice charges is 409 RETURN_DROPPED_PART_BILLED (a credit note
+ * takes it back), anything more is the over-limit 400. `used` carries what earlier items of this payload took.
+ */
+function capDroppedItem(f: DroppedFigure, qty: number, used: Map<string, number>, name: string) {
+  const unresolved = (message: string) =>
+    new ConflictException({ code: API_ERROR_CODES.RETURN_BASIS_UNRESOLVED, message });
+  if (f.unresolvedReason === "NO_STOCK_RECORD")
+    throw unresolved(
+      `${name} was not taken from stock on this order, so there is nothing to put back. If it is on the shelf, adjust stock in Inventory.`,
+    );
+  if (f.unresolvedReason)
+    throw unresolved(
+      `${name}: Can't be returned here. This product is sold in boxes, and the order no longer shows how it was counted.`,
+    );
+  const taken = used.get(f.productId) ?? 0;
+  const left = Math.max(0, Math.round((f.returnablePieces - taken) * 1000) / 1000);
+  if (qty > left + 1e-6) {
+    if (f.charged > 1e-6 && qty <= left + f.charged + 1e-6)
+      throw new ConflictException({
+        code: API_ERROR_CODES.RETURN_DROPPED_PART_BILLED,
+        message: `${name}: ${Math.round(f.charged * 1000) / 1000} of these were billed. Record them with a credit note.`,
+      });
+    throw new BadRequestException(
+      `${name}: you can return up to ${left} pcs. That is what left on this order and has not come back yet.`,
+    );
+  }
+  used.set(f.productId, taken + qty);
+}
 
 /** B1458: the billed part of each item, an item with none left out (`splitReturnItems(...).billed`). */
 const billedItemsOf = (items: any[]): any[] => splitReturnItems(items ?? []).billed;
@@ -484,7 +521,12 @@ export class ReturnsService {
       // B1531: the lines too, so every cap below (and the shelf gap) reads them under the lock, not the unlocked read above.
       const lockedStatus = await tx.order.findUnique({
         where: { id: dto.orderId },
-        select: { status: true, lineItems: { select: RETURN_CREATE_LINE_SELECT } },
+        select: {
+          status: true,
+          lineItems: { select: RETURN_CREATE_LINE_SELECT },
+          // B1531b C1: what the invoices charge a product with no live line, read under the lock like the lines
+          invoices: { select: { status: true, items: { select: CHARGE_ITEM_SELECT } } },
+        },
       });
       if (!lockedStatus || !isReturnable(lockedStatus.status, userRole))
         throw new BadRequestException("Returns can only be submitted for delivered orders");
@@ -501,11 +543,18 @@ export class ReturnsService {
       // B1531: both caps also hold each product's shelf gap (pieces its SALE rows booked out beyond what its lines say), so a
       // draft saved after delivery (which lowers lines to what was billed) never shrinks what may come back below what left
       // the shelf. Read under the Order lock above.
-      const shelf = shelfGapByProduct(
+      const bookedOut = await bookedOutByProduct(tx, dto.orderId);
+      const shelf = shelfGapByProduct(order.lineItems as any[], bookedOut, packBases);
+      // B1531b: a product with NO live line (dropped from the draft) returns in PIECES from its SALE rows, less prior returns,
+      // less what any creditable invoice charges for it (the figure the office read lists).
+      const dropped = droppedReturnable(
         order.lineItems as any[],
-        await bookedOutByProduct(tx, dto.orderId),
-        packBases,
+        bookedOut,
+        shelf,
+        alreadyReturned,
+        chargedByProductOf(lockedStatus.invoices),
       );
+      const droppedUsed = new Map<string, number>();
 
       // SA-1042 B9b: an item may name its order line. Resolve the line and the count (the stored qty is in the line's own
       // unit, so the pool cap below runs unchanged), then cap each line on its own pieces. Pooled items pass through.
@@ -548,6 +597,24 @@ export class ReturnsService {
         // order (not just the first one `.find()` happened to match) — see
         // returns-pieces.util.ts. A product absent from every live line still 400s,
         // matching the pre-fix "not in the original order" behaviour.
+        // B1531b (amends SA-158 (a) here only): a product with no live line must say its count is pieces; no other may
+        const gone = dropped.get(item.productId);
+        if (item.unit != null || gone) {
+          if (!gone || item.unit !== "PIECES")
+            throw new ConflictException({
+              code: API_ERROR_CODES.RETURN_UNIT_REQUIRED,
+              message: gone
+                ? `${lineNameOf(order.lineItems, item.productId)}: it has no line on this order any more, so send its count in pieces (unit "PIECES").`
+                : `${lineNameOf(order.lineItems, item.productId)} is on this order: send its count without a unit.`,
+            });
+          capDroppedItem(
+            gone,
+            Number(item.qty),
+            droppedUsed,
+            lineNameOf(order.lineItems, item.productId),
+          );
+          continue;
+        }
         const soldLineUnits = soldQtyForProduct(order as any, item.productId);
         if (soldLineUnits <= 0 && !(shelfPiecesOf(shelf, item.productId) > 0))
           throw new BadRequestException(`Product ${item.productId} was not in the original order`);

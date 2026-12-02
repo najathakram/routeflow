@@ -472,7 +472,7 @@ describeDb(
             {
               orderId: s.orderId,
               reason: "EXCESS_ORDER",
-              items: [{ productId: s.productId, qty: 10 }],
+              items: [{ productId: s.productId, qty: 10, unit: "PIECES" }],
             },
             s.users[role],
             role,
@@ -578,6 +578,91 @@ describeDb(
       expect(got.code).toBe("RETURN_BASIS_UNRESOLVED");
       expect(got.message).toMatch(/^B1531 product: /);
       expect(got.message).not.toContain(s.productId);
+    }, 60_000);
+
+    it("REG-B1531b T4 a pooled item for a product with no live line must state its unit", async () => {
+      const s = await seedOrder("t4-unit", {
+        left: 10,
+        lines: [dropped()],
+        second: { left: 5, lines: [{ qty: 5, kept: 5, billed: 5 }] },
+      });
+      const bare: any = await outcome(
+        createAs(s, "OPERATOR", [{ productId: s.productId, qty: 10 }]),
+      );
+      expect(bare).toMatchObject({ status: 409, code: "RETURN_UNIT_REQUIRED" }); // today: taken (201)
+      expect(await prisma.return.count({ where: { tenantId: s.tenantId } })).toBe(0);
+      const live: any = await outcome(
+        createAs(s, "OPERATOR", [{ productId: s.productId2, qty: 1, unit: "PIECES" }]),
+      );
+      expect(live).toMatchObject({ status: 409, code: "RETURN_UNIT_REQUIRED" }); // today: taken
+      expect(await prisma.return.count({ where: { tenantId: s.tenantId } })).toBe(0);
+      expect(
+        await outcome(
+          createAs(s, "OPERATOR", [{ productId: s.productId, qty: 10, unit: "PIECES" }]),
+        ),
+      ).toBe("taken");
+    }, 60_000);
+
+    it("REG-B1531b T5 a boxed dropped product is refused by name until its unit is stored (snapshot 12, 24 booked out)", async () => {
+      const s = await seedOrder("t5-boxed", {
+        left: 24,
+        productPack: 12,
+        lines: [dropped({ unitsPerBox: 12 })],
+      });
+      const before = await stockOf(s);
+      const got: any = await outcome(
+        createAs(s, "OPERATOR", [{ productId: s.productId, qty: 24, unit: "PIECES" }]),
+      ); // today: 400 "Product <id> was not in the original order"
+      expect(got).toMatchObject({ status: 409, code: "RETURN_BASIS_UNRESOLVED" });
+      expect(got.message).toBe(
+        "B1531 product: Can't be returned here. This product is sold in boxes, and the order no longer shows how it was counted.",
+      );
+      expect(await stockOf(s)).toBe(before);
+    }, 60_000);
+
+    it("REG-B1531b T8b pieces billed on an invoice item that names the CANCELLED line are billed, not never billed", async () => {
+      const s = await seedOrder("t8b-linked", {
+        left: 10,
+        invoiceStatus: "DRAFT",
+        lines: [dropped({ billed: 4 })],
+      });
+      const over: any = await outcome(
+        createAs(s, "OPERATOR", [{ productId: s.productId, qty: 10, unit: "PIECES" }]),
+      ); // today: taken, and its receive freezes 10
+      expect(over).toMatchObject({ status: 409, code: "RETURN_DROPPED_PART_BILLED" });
+      expect(over.message).toContain("4 of these were billed");
+      expect(
+        await outcome(
+          createAs(s, "OPERATOR", [{ productId: s.productId, qty: 6, unit: "PIECES" }]),
+        ),
+      ).toBe("taken");
+    }, 60_000);
+
+    it("GUARD G3 two office creates of 10 against a returnable 10 give one 201 and one 400", async () => {
+      const s = await seedOrder("g3-race", { left: 10, lines: [dropped()] });
+      const item = [{ productId: s.productId, qty: 10, unit: "PIECES" }];
+      const got = await Promise.all([
+        outcome(createAs(s, "OPERATOR", item)),
+        outcome(createAs(s, "OPERATOR", item)),
+      ]);
+      expect(got.filter((g) => g === "taken")).toHaveLength(1);
+      expect(got.find((g) => g !== "taken")).toMatchObject({ status: 400 });
+    }, 60_000);
+
+    it("GUARD B1168 a return of a dropped product is capped by the pieces its SALE rows booked out, not by the line's qty or delivered count", async () => {
+      const s = await seedOrder("b1168", { left: 8, lines: [dropped({ deliveredQty: 12 })] });
+      const over: any = await outcome(
+        createAs(s, "OPERATOR", [{ productId: s.productId, qty: 9, unit: "PIECES" }]),
+      );
+      expect(over).toMatchObject({ status: 400 });
+      expect(over.message).toBe(
+        "B1531 product: you can return up to 8 pcs. That is what left on this order and has not come back yet.",
+      );
+      expect(
+        await outcome(
+          createAs(s, "OPERATOR", [{ productId: s.productId, qty: 8, unit: "PIECES" }]),
+        ),
+      ).toBe("taken");
     }, 60_000);
   },
 );
