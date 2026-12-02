@@ -194,14 +194,16 @@ describe("IF-1a: POST /invoices replays on its Idempotency-Key", () => {
   });
 
   it("6. R-635 M2: a create-and-send replay of a still-DRAFT invoice (the first send failed) sends it", async () => {
+    // C-2: both replay send paths pass the request's principal, so the replay sends as the caller.
+    const actor = { sub: "u-admin", role: "TENANT_ADMIN", tenantId: "t1" } as any;
     send.mockRejectedValueOnce(new Error("smtp down"));
-    await expect(service.create(body(10, true), undefined, keyed("k-draft"))).rejects.toThrow();
+    await expect(service.create(body(10, true), actor, keyed("k-draft"))).rejects.toThrow();
     expect(rows.get("inv-1").status).toBe("DRAFT"); // the draft was kept, unsent
-    const again: any = await service.create(body(10, true), undefined, keyed("k-draft"));
+    const again: any = await service.create(body(10, true), actor, keyed("k-draft"));
     expect(again.id).toBe("inv-1");
     expect(again.status).toBe("SENT");
     expect(send).toHaveBeenCalledTimes(2);
-    expect(send).toHaveBeenLastCalledWith("inv-1");
+    expect(send).toHaveBeenLastCalledWith("inv-1", { principal: actor });
     expect(prisma.invoice.create).toHaveBeenCalledTimes(1);
   });
 
