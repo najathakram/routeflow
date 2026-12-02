@@ -122,6 +122,8 @@ import { PlanFlagBootAlert } from "./plan-flag-boot-alert";
     PlanFlagBootAlert,
   ],
   exports: [
+    // AUTOPAY-1 PR-A4: platform-admin emails a card payer's admins when the super admin changes the fee.
+    BillingNotificationService,
     // SA-1146 B-6 (platform-admin billing status) reuses the one assembly.
     BillingStatusService,
     EntitlementSweepService,

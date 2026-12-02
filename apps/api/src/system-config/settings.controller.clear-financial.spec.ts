@@ -163,7 +163,14 @@ function makeFakeStore(tenantId: string | null) {
     tobaccoReport: noRegulated,
     regulatedFiling: noRegulated,
   };
-  const txClient = { ...models, ...regulated, $executeRaw: jest.fn().mockResolvedValue(0) };
+  // W-1504 PR-5b: the wipe writes one tenant.financial-data-cleared row in the same transaction.
+  const auditLog = { create: jest.fn().mockResolvedValue({}) };
+  const txClient = {
+    ...models,
+    ...regulated,
+    auditLog,
+    $executeRaw: jest.fn().mockResolvedValue(0),
+  };
 
   // The REAL tenant proxy from prisma.service.ts, not an imitation of it. `deleteMany` is
   // in its SCOPED_METHODS, so it rewrites every call as `where: { ...args.where, tenantId }`
@@ -179,6 +186,7 @@ function makeFakeStore(tenantId: string | null) {
 
   return {
     rows,
+    auditLog,
     prisma: {
       ...models,
       ...regulated,
@@ -300,6 +308,29 @@ describe("SettingsController#clearFinancialData — DELETE /settings/financial-d
       if (!CHILD_FK[m]) continue;
       expect(rows[m].map((r) => r.id)).not.toContain(`${m}-a`);
     }
+  });
+
+  it("R-597 F5: the wipe writes one tenant.financial-data-cleared row for the caller's tenant, inside the wipe's transaction", async () => {
+    const { auditLog, prisma } = makeFakeStore("tenant-a");
+    const controller = await buildController(prisma);
+    await callClearFinancialData(controller, { confirmTenantId: "tenant-a" });
+    expect(auditLog.create).toHaveBeenCalledTimes(1);
+    const { data } = auditLog.create.mock.calls[0][0];
+    expect(data).toMatchObject({
+      tenantId: "tenant-a",
+      action: "tenant.financial-data-cleared",
+      entityType: "tenant",
+      entityId: "tenant-a",
+      meta: { after: null, before: expect.objectContaining({ invoices: expect.any(Number) }) },
+    });
+    // a failed insert rejects the wipe (the transaction rolls the deletes back with it)
+    const failing = makeFakeStore("tenant-a");
+    failing.auditLog.create.mockRejectedValueOnce(new Error("insert failed"));
+    await expect(
+      callClearFinancialData(await buildController(failing.prisma), {
+        confirmTenantId: "tenant-a",
+      }),
+    ).rejects.toThrow("insert failed");
   });
 
   // REG-B126 — canonical regression pin for the fix landed in #506 (cc8c7d46):

@@ -77,9 +77,10 @@
  * TEST-ONLY HOOK
  *   BACKFILL_CONFIRM_TOKEN — supplies the typed confirmation as a value instead of reading a
  *   TTY, so `apps/api/src/common/backfill-legacy-tenant-ids.db.spec.ts` can execute the --live
- *   path against the compose database. Honoured ONLY inside a jest worker (JEST_WORKER_ID set)
- *   that also sets it, with a WARNING line; ignored — loudly — anywhere else. It does NOT relax
- *   `--backup-attested`, and a value that does not match `BACKFILL <n> ROWS` is still exit 3.
+ *   path against the compose database. Honoured ONLY through lib/test-override.cjs (a jest
+ *   worker, no Railway env, a provably local target), with a WARNING line; ignored — loudly —
+ *   anywhere else. It does NOT relax `--backup-attested`, and a value that does not match
+ *   `BACKFILL <n> ROWS` is still exit 3.
  *
  * EXIT CODES
  *   0  report / dry-run printed, or `--live` applied every ok row
@@ -112,6 +113,7 @@
 import { createRequire } from "node:module";
 import readline from "node:readline";
 import { resolveDatabaseUrl } from "./lib/railway-db-url.mjs";
+import { testOverride } from "./lib/test-override.cjs";
 import guard from "./lib/live-target-guard.cjs";
 import protectedSlugsLib from "./lib/protected-slugs.cjs";
 import {
@@ -498,20 +500,14 @@ function connect(connectionString) {
 // scripts/visibility-watchdog.mjs. It never relaxes --backup-attested: an unattended --live
 // still has to name a backup.
 function confirmTokenOverride() {
-  const raw = process.env.BACKFILL_CONFIRM_TOKEN;
-  if (!raw) return undefined;
-  if (!process.env.JEST_WORKER_ID) {
-    console.error(
-      "backfill-legacy-tenant-ids: BACKFILL_CONFIRM_TOKEN is ignored outside test " +
-        "(JEST_WORKER_ID unset); the confirmation must be typed on a TTY",
-    );
-    return undefined;
-  }
-  console.error(
-    "backfill-legacy-tenant-ids: WARNING: test override BACKFILL_CONFIRM_TOKEN active — " +
+  return testOverride("BACKFILL_CONFIRM_TOKEN", {
+    dbUrl: databaseUrl,
+    tag: "backfill-legacy-tenant-ids",
+    gate: "typed confirmation",
+    warning:
+      "backfill-legacy-tenant-ids: WARNING: test override BACKFILL_CONFIRM_TOKEN active — " +
       "this is NOT an owner-typed confirmation",
-  );
-  return raw;
+  });
 }
 
 function ask(question) {

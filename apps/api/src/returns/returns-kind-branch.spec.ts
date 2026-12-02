@@ -152,7 +152,13 @@ describe("ReturnsService — kind branch (M6/§2.3): every standard-path method 
     prisma.return.count.mockResolvedValue(1);
     const spy = jest.spyOn(service as any, "priceReturn");
     const { data } = await service.findAll({});
-    expect(spy).toHaveBeenCalledWith([], undefined, expect.any(Map), expect.any(Map));
+    expect(spy).toHaveBeenCalledWith(
+      [],
+      undefined,
+      expect.any(Map),
+      expect.any(Map),
+      expect.objectContaining({ refunded: expect.any(Array) }),
+    );
     expect(data[0].refundEstimateReason).not.toBe("INLINE");
   });
 
@@ -173,6 +179,7 @@ describe("ReturnsService — kind branch (M6/§2.3): every standard-path method 
       fn({
         return: txReturn,
         returnItem: { findMany: jest.fn().mockResolvedValue([]) },
+        stockMovement: { findMany: jest.fn().mockResolvedValue([]) }, // B1531: no SALE rows, no shelf lift
         order: prisma.order,
         customer: prisma.customer,
         $executeRaw: jest.fn().mockResolvedValue(0),

@@ -54,6 +54,12 @@ export type AuditHistoryScope = {
   limit?: number;
   /** The clock the feed's default range is judged at. */
   now?: Date;
+  /**
+   * R13 (R-715): whether the caller may see cost (`maySeeCost`, common/cost-fields.ts). False leaves every COST-area
+   * action out of the query (history and feed alike), so a refused caller never receives a cost row. Required: no
+   * caller reads without saying.
+   */
+  costVisible: boolean;
 };
 
 type Cursor = { at: Date; id: string };
@@ -219,9 +225,17 @@ export async function readAuditHistory(
   const cursor = scope.cursor ? decodeAuditCursor(scope.cursor) : null;
   const take = limit + 1;
   const lines: Line[] = [];
+  const hidden = scope.costVisible ? [] : auditReadableActions("COST");
   const audit = async (where: Prisma.AuditLogWhereInput) => {
     const rows = await db.auditLog.findMany({
-      where: { AND: [{ tenantId }, where, after(cursor)] },
+      where: {
+        AND: [
+          { tenantId },
+          where,
+          after(cursor),
+          ...(hidden.length ? [{ action: { notIn: hidden } }] : []),
+        ],
+      },
       orderBy: ORDER,
       take,
       select: AUDIT_SELECT,

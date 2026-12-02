@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { NavLayout } from "@routeflow/types";
 import { apiClient } from "../api-client";
 
@@ -14,5 +14,24 @@ export function useNavLayout(opts: { enabled?: boolean } = {}) {
     retry: false,
     enabled: opts.enabled ?? true,
     select: (s: { navLayout?: NavLayout } | undefined) => s?.navLayout,
+  });
+}
+
+/**
+ * W-1499 S2 / W-1500: the ONE write of the sidebar layout (TENANT_ADMIN), PATCH /settings/nav-layout with the whole
+ * layout. On success the saved layout (the server's normalised copy) goes straight into the shared ["settings"] entry,
+ * so the sidebar changes at once, then the entry is re-read.
+ */
+export function useUpdateNavLayout() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (layout: NavLayout) =>
+      apiClient.patch("/settings/nav-layout", layout).then((r) => r.data as NavLayout),
+    onSuccess: (saved) => {
+      qc.setQueryData(["settings"], (old: Record<string, unknown> | undefined) =>
+        old ? { ...old, navLayout: saved } : old,
+      );
+      void qc.invalidateQueries({ queryKey: ["settings"] });
+    },
   });
 }
