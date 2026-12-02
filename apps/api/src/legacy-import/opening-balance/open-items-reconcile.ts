@@ -1,3 +1,4 @@
+import { toCents } from "@routeflow/pricing";
 import type { SourceAmount } from "./open-items-profile";
 
 export interface SideTotals {
@@ -22,9 +23,10 @@ interface Cents {
   debit: number;
   credit: number;
 }
-const toCents = (n: number) => Math.round(n * 100);
+/** Signed cents through the pricing helper: it refuses negatives, so a credit is scaled by its size. */
+const signedCents = (n: number) => (n < 0 ? -toCents(-n) : toCents(n));
 const add = (into: Cents, balance: number) => {
-  const c = toCents(balance);
+  const c = signedCents(balance);
   if (c > 0) into.debit += c;
   else into.credit -= c;
 };
