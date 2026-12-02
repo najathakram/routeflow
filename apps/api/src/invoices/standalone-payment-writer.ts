@@ -1,4 +1,4 @@
-import { Logger, NotFoundException } from "@nestjs/common";
+import { ConflictException, Logger, NotFoundException } from "@nestjs/common";
 import { CheckStatus, InvoiceStatus, Prisma } from "@prisma/client";
 import { OVERPAID_EPSILON, roundMoney } from "@routeflow/pricing";
 import { randomUUID } from "crypto";
@@ -19,6 +19,13 @@ import type {
 import { auditDeliberateOverpayment } from "./invoice-audit";
 import { assertStandalonePayable, lockInvoicesForPayment } from "./invoice-send-guard";
 import { statusFromPayments } from "./invoice-status";
+import {
+  HAND_SPLIT_MODE,
+  checkHandSplit,
+  mayHandSplit,
+  planScopeOf,
+  withFreshPlan,
+} from "./payment-allocation.service";
 import { CONFIRMED_PAYMENT, sumConfirmed } from "./payment-predicates";
 import { assertDraftHasNoExcess, standaloneAllocationTotals } from "./standalone-payment-totals";
 
@@ -63,6 +70,19 @@ export class StandalonePaymentWriter {
     // back to the shared "singleton" counter (which is how two tenants' first
     // settlements used to collide on the GLOBAL paymentNumber unique).
     const { tenantShort, start } = await this.nextPaymentNumber(dto.allocations.length);
+    // W-1503 A3: only the staff record route sets `handSplit`; the grant is read once, outside the retried tx.
+    const hand = opts.handSplit && {
+      at: planScopeOf(this.prisma),
+      mayHand: await mayHandSplit(this.prisma, opts.handSplit.principal),
+      mode: opts.handSplit.mode ?? HAND_SPLIT_MODE,
+      label: `standalone payment group=${paymentGroupId}`,
+    };
+    const handReq = {
+      customerId: dto.customerId,
+      totalAmount: dto.totalAmount,
+      allocations: dto.allocations,
+      scopeInvoiceIds: dto.scopeInvoiceIds,
+    };
 
     // #2472 (1): a multi-invoice payment can deadlock (40P01) with completeWithPayment — re-run it.
     // W-769: displaced rows are collected per attempt (a retried tx starts empty) and handed out once, after commit
@@ -112,20 +132,30 @@ export class StandalonePaymentWriter {
         // The fresh balance is the invoice list's figure, read under the lock above (it replaces the inline
         // total - Σ confirmed math the buyer path used). WITHIN_BALANCE: the buyer paths' allocation was computed
         // outside the row locks, so a concurrent payment can stale it; on a refusal the caller recomputes and retries.
-        const { unchecked } = assertAllocationBasis(
-          opts.allocationCheck,
-          dto.allocations.map((alloc, i) => ({
-            invoiceId: alloc.invoiceId,
-            invoiceNumber: listed[i].invoiceNumber,
-            amount: alloc.amount,
-            seenBalance: alloc.seenBalance,
-            balance: freshAllocationBalance(listed[i]),
-          })),
-        );
+        let unchecked: string[];
+        try {
+          ({ unchecked } = assertAllocationBasis(
+            opts.allocationCheck,
+            dto.allocations.map((alloc, i) => ({
+              invoiceId: alloc.invoiceId,
+              invoiceNumber: listed[i].invoiceNumber,
+              amount: alloc.amount,
+              seenBalance: alloc.seenBalance,
+              balance: freshAllocationBalance(listed[i]),
+            })),
+          ));
+        } catch (e) {
+          // W-1503 A3 (= M1-10): the staff 409 carries the fresh plan for the same hand-set pins and scope.
+          if (hand && e instanceof ConflictException)
+            throw await withFreshPlan(tx, hand.at, e, handReq);
+          throw e;
+        }
         if (unchecked.length > 0)
           logger.warn(
             `standalone payment group=${paymentGroupId}: no seenBalance on ${unchecked.join(", ")} (an old client; required from A7)`,
           );
+        // W-1503 A3 step 5: the staff list against the plan over the fresh open set, before the first write.
+        if (hand) await checkHandSplit(tx, handReq, hand);
 
         const payments: any[] = [];
         for (let i = 0; i < dto.allocations.length; i++) {

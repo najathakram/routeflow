@@ -106,12 +106,16 @@ export const API_ERROR_CODES = {
   BILL_STATE_CHANGED: "BILL_STATE_CHANGED",
   BILL_VOID: "BILL_VOID",
   RETURN_NOTHING_BILLED: "RETURN_NOTHING_BILLED",
+  /** Amendment 2 (IF-1S), POST /returns/:id/refund 400: never invoiced, and earlier refunds already cover these items. */
+  RETURN_ALREADY_REFUNDED: "RETURN_ALREADY_REFUNDED",
   /** SA-1042 B9b, POST /returns 400: the item names an order line that is not on this order, is CANCELLED, or is another product. */
   RETURN_LINE_NOT_ON_ORDER: "RETURN_LINE_NOT_ON_ORDER",
   /** SA-1042 B9b, POST /returns 400: a line item mixes `qty` with `boxes`/`pieces`, or splits a line that is not split. */
   RETURN_LINE_COUNT_SHAPE: "RETURN_LINE_COUNT_SHAPE",
   /** SA-1042 B9b, POST /returns 400: one product has both line items and pooled items in one payload. */
   RETURN_LINE_MIXED_WITH_POOLED: "RETURN_LINE_MIXED_WITH_POOLED",
+  /** B1531, POST /returns 409: a driver's return of a product whose pack no evidence proves, on an order whose stock was booked out. */
+  RETURN_BASIS_UNRESOLVED: "RETURN_BASIS_UNRESOLVED",
   INVOICE_CHANGED_CONCURRENTLY: "INVOICE_CHANGED_CONCURRENTLY",
   LABEL_NAME_TAKEN: "LABEL_NAME_TAKEN",
   LABEL_CHANGE_IN_PROGRESS: "LABEL_CHANGE_IN_PROGRESS",
@@ -310,6 +314,10 @@ export const API_ERROR_CODES = {
   ALLOCATIONS_EXCEED_PAYMENT: "ALLOCATIONS_EXCEED_PAYMENT",
   // W-1471 A2 (SA-1549): a standalone payment allocated against a balance that moved; body { changed: [...] }.
   ALLOCATION_BALANCE_CHANGED: "ALLOCATION_BALANCE_CHANGED",
+  // W-1503 A3: the open invoices moved since the preview; body { plan } (the fresh plan).
+  ALLOCATION_PLAN_CHANGED: "ALLOCATION_PLAN_CHANGED",
+  // W-1503 A3: a hand split by a person without SPLIT_PAYMENT_BY_HAND.
+  HAND_ALLOCATION_NOT_ALLOWED: "HAND_ALLOCATION_NOT_ALLOWED",
   INVOICE_CHANGED_DURING_EDIT: "INVOICE_CHANGED_DURING_EDIT",
   EMAIL_NOT_CONFIGURED: "EMAIL_NOT_CONFIGURED",
   INVOICE_RECIPIENT_MISSING: "INVOICE_RECIPIENT_MISSING",
@@ -393,6 +401,7 @@ export const API_ERROR_CODES = {
   SELF_SERVE_PLAN_NOT_ALLOWED: "SELF_SERVE_PLAN_NOT_ALLOWED",
   CUSTOM_FEE_PLAN_PICK_REFUSED: "CUSTOM_FEE_PLAN_PICK_REFUSED",
   PLAN_PICK_ASK_FOR_LINK: "PLAN_PICK_ASK_FOR_LINK",
+  /** 503 from subscribe / upgrade: the card-first switch could not be read and this pick would make a business with no card ACTIVE. Nothing was written; retry (AUTOPAY-1 PR-G). */
   CARD_FIRST_UNAVAILABLE: "CARD_FIRST_UNAVAILABLE",
   PAYMENT_OVERDUE: "PAYMENT_OVERDUE",
   PAYMENT_STATE_UNKNOWN: "PAYMENT_STATE_UNKNOWN",
@@ -1002,6 +1011,10 @@ export const API_ERROR_CODES = {
   LEGACY_IMPORT_COMMITTED_REF: "LEGACY_IMPORT_COMMITTED_REF",
   /** 400 from any write whose audit row needs a reason (its AUDIT_EVENT_REGISTRY row says `reason: "required"`) when the reason is blank. Nothing was changed (W-1504). */
   AUDIT_REASON_REQUIRED: "AUDIT_REASON_REQUIRED",
+  /** 400 from the Activity feed when the asked range is wider than AUDIT_ACTIVITY_DEFAULT_DAYS (30). The feed reads at most 30 days until a (tenantId, createdAt) index lands (W-1504 SA-Q7). */
+  AUDIT_RANGE_TOO_WIDE: "AUDIT_RANGE_TOO_WIDE",
+  /** 400 from bulk Set cost when one product appears twice in `items`: which cost wins is ambiguous, so nothing is written (W-1504 R-660). Send each product once. */
+  SET_COST_DUPLICATE_PRODUCT: "SET_COST_DUPLICATE_PRODUCT",
 } as const satisfies Record<string, ApiErrorCode>;
 
 /** The `flag` of a PLAN_GATE body that gates a count (a meter), not a feature flag. Not an error code. */

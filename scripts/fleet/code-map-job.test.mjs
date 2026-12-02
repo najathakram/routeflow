@@ -164,6 +164,53 @@ test("generate: deterministic, one part per module, README, and NEEDS-PROSE flag
   assert.equal(a.stats.needsProse, 2, "brand-new and pricing have no sentence");
 });
 
+// gitleaks' default generic-api-key rule (8.x): a keyword, a short gap, an assignment operator, then a value
+// whose Shannon entropy is over 3.5. This copy is STRICTER than gitleaks (its stopword allowlist is left
+// out), so output that passes here passes the required secrets-scan. Checked against auto PR #4765's 131
+// files: it flags the 2 lines CI flagged, plus 3 that gitleaks' stopwords spare.
+const GENERIC_API_KEY = new RegExp(
+  String.raw`[\w.-]{0,50}?(?:access|auth|(?-i:[Aa]pi|API)|credential|creds|key|passw(?:or)?d|secret|token)` +
+    String.raw`(?:[ \t\w.-]{0,20})[\s'"]{0,3}(?:=|>|:{1,3}=|\|\||:|=>|\?=|,)[\x60'"\s=]{0,5}` +
+    String.raw`([\w.=-]{10,150}|[a-z0-9][a-z0-9+/]{11,}={0,3})(?:[\x60'"\s;]|\\[nr]|$)`,
+  "gi",
+);
+const entropy = (s) => {
+  const f = new Map();
+  for (const c of s) f.set(c, (f.get(c) || 0) + 1);
+  return [...f.values()].reduce((h, n) => h - (n / s.length) * Math.log2(n / s.length), 0);
+};
+const genericKeyHits = (text) =>
+  text
+    .split("\n")
+    .flatMap((line, i) =>
+      [...line.matchAll(GENERIC_API_KEY)]
+        .filter((m) => entropy(m[1]) > 3.5)
+        .map((m) => `${i + 1}: ${m[1]}`),
+    );
+
+test("generate: no generated text trips gitleaks generic-api-key (the secrets-scan false positive on #4765)", () => {
+  // the rule copy is live: the old header shape is caught. It is assembled at runtime, because the
+  // secrets-scan job scans this file's added lines too and a literal copy would trip the real rule.
+  const dir = ["apps", "api", "src", "inventory"].join("/");
+  const oldHeader = `# ${"a" + "pi"}: \`${dir}/\``;
+  assert.deepEqual(genericKeyHits(oldHeader), [`1: ${dir}/`]);
+  // module names whose header the old wording made high-entropy (inventory, regulated were flagged by CI)
+  const files = new Map(
+    ["inventory", "regulated", "authorizations", "bookkeeping", "documents"].map((m) => [
+      `apps/api/src/${m}/${m}.service.ts`,
+      `export function list${m.length}(tenantId, query) {}`,
+    ]),
+  );
+  files.set("apps/web/lib/api/returns.ts", "export const refund = (id) => id;");
+  files.set(
+    "packages/pricing/src/tier-pricing.ts",
+    "export function getTierPrice(product, tier) {}",
+  );
+  const { outputs } = generate({ files, handDocs: new Map(), sha: "a".repeat(40) });
+  const hits = [...outputs].flatMap(([p, text]) => genericKeyHits(text).map((h) => `${p}:${h}`));
+  assert.deepEqual(hits, []);
+});
+
 test("generate: a module bigger than the part cap splits, every part under 100,000 bytes", () => {
   const big = new Map();
   for (let i = 0; i < 2500; i++)
@@ -177,23 +224,42 @@ test("generate: a module bigger than the part cap splits, every part under 100,0
   for (const p of parts) assert.ok(Buffer.byteLength(outputs.get(p)) < 100_000, p);
 });
 
-test("stampMeta sets the generator's fields and keeps hand-written ones", () => {
-  const out = JSON.parse(
-    stampMeta(JSON.stringify({ mappedSha: "old", notes: "hand", areas: ["api"] }), {
-      sha: "c".repeat(40),
-      stats: { files: 3, modules: 2, parts: 2, needsProse: 1 },
-      now: "2026-12-01T00:00:00.000Z",
-    }),
-  );
-  assert.equal(out.mappedSha, "cccccccccc");
-  assert.equal(out.notes, "hand");
+const STAMP_ARGS = {
+  sha: "c".repeat(40),
+  stats: { files: 3, modules: 2, parts: 2, needsProse: 1 },
+  now: "2026-12-01T00:00:00.000Z",
+};
+
+test("stampMeta writes only its generated block and keeps hand-written fields", () => {
+  const hand = {
+    mappedSha: "770a8a2465",
+    generatedAt: "2026-11-30T00:00:00Z",
+    notes: "hand",
+    areas: ["api"],
+  };
+  const out = JSON.parse(stampMeta(JSON.stringify(hand), STAMP_ARGS));
   assert.deepEqual(out.generated, {
     sha: "cccccccccc",
+    generatedAt: "2026-12-01T00:00:00.000Z",
     files: 3,
     modules: 2,
     parts: 2,
     needsProse: 1,
   });
+  const { generated, ...rest } = out;
+  assert.deepEqual(rest, hand);
+});
+
+// mappedSha means "hand notes reviewed to here": only a hand landing (validate-code-map --stamp)
+// moves it. A generator write would satisfy the STALE gate for notes nobody reviewed.
+test("stampMeta never touches mappedSha (present, absent, broken _meta.json)", () => {
+  const present = JSON.parse(stampMeta('{ "mappedSha": "770a8a2465" }', STAMP_ARGS));
+  assert.equal(present.mappedSha, "770a8a2465");
+  for (const text of ["{}", "not json"]) {
+    const out = JSON.parse(stampMeta(text, STAMP_ARGS));
+    assert.equal(Object.hasOwn(out, "mappedSha"), false, text);
+    assert.equal(out.generated.sha, "cccccccccc", text);
+  }
 });
 
 // ---- the job ------------------------------------------------------------------------------------
@@ -252,24 +318,44 @@ function fixtureRepo() {
   return { work, origin, write };
 }
 
-function fakeGh() {
+function fakeGh({ seed = [] } = {}) {
   const calls = [];
-  let open = [];
+  const prs = [...seed]; // { number, headRefName, state, comments: [] }
+  let next = 4999;
+  const flag = (args, name) => args[args.indexOf(name) + 1];
   return {
     calls,
+    prs,
     gh: (args) => {
       calls.push(args.slice(0, 2).join(" "));
-      if (args[1] === "list") return JSON.stringify(open);
+      if (args[1] === "list")
+        return JSON.stringify(
+          prs
+            .filter((p) => p.state === "open")
+            .map((p) => ({ number: p.number, headRefName: p.headRefName })),
+        );
       if (args[1] === "create") {
-        open = [{ number: 4999 }];
-        return "https://github.com/acme/repo/pull/4999\n";
+        const pr = {
+          number: next++,
+          headRefName: flag(args, "--head"),
+          state: "open",
+          comments: [],
+        };
+        prs.push(pr);
+        return `https://github.com/acme/repo/pull/${pr.number}\n`;
+      }
+      if (args[1] === "close") {
+        const pr = prs.find((p) => p.number === Number(args[2]));
+        pr.state = "closed";
+        pr.comments.push(flag(args, "--comment"));
+        return "";
       }
       return "";
     },
   };
 }
 
-test("runJob end to end: opens ONE PR, then updates it with a fast-forward merge commit (no force)", async () => {
+test("runJob end to end: each refresh is ONE commit on master on a fresh branch + a new PR; the previous bot PR is closed, nothing deleted or forced", async () => {
   const { work, origin, write } = fixtureRepo();
   const dir = tmp();
   const fake = fakeGh();
@@ -289,8 +375,15 @@ test("runJob end to end: opens ONE PR, then updates it with a fast-forward merge
   assert.deepEqual(fake.calls, ["pr list", "pr create"]);
   assert.equal(leakScans.length, 1);
   assert.match(leakScans[0], /docs\(code-map\): auto-refresh to/);
-  const head1 = sh(origin, "rev-parse", "refs/heads/docs/code-map-auto");
   const master1 = sh(work, "rev-parse", "origin/master");
+  const branch1 = `docs/code-map-auto-${master1.slice(0, 10)}`;
+  assert.equal(fake.prs[0].headRefName, branch1);
+  const head1 = sh(origin, "rev-parse", `refs/heads/${branch1}`);
+  assert.equal(
+    sh(work, "log", "-1", "--format=%P", head1),
+    master1,
+    "one commit straight on master",
+  );
   assert.deepEqual(sh(work, "diff", "--name-only", master1, head1).split("\n").sort(), [
     ".claude/code-map/_meta.json",
     ".claude/code-map/generated/NEEDS-PROSE.md",
@@ -310,14 +403,15 @@ test("runJob end to end: opens ONE PR, then updates it with a fast-forward merge
     sh(work, "show", `${head1}:.claude/code-map/generated/api/orders.md`),
   );
   const meta = JSON.parse(sh(work, "show", `${head1}:.claude/code-map/_meta.json`));
-  assert.equal(meta.mappedSha, master1.slice(0, 10));
+  assert.equal(meta.generated.sha, master1.slice(0, 10));
+  assert.equal(meta.mappedSha, "0000000000", "the auto PR never moves the hand-notes sha");
   assert.equal(meta.notes, "hand");
 
   // same master again: nothing to do
   const r2 = await runJob({ ...opts, now: Date.parse("2026-12-01T01:00:00Z") });
   assert.match(r2.line, /unchanged/);
 
-  // master moves with a new export: the PR branch gets a merge commit [old head, master], pushed without force
+  // master moves with a new export: a NEW branch off the new master, a new PR, the old PR closed
   write(
     "apps/api/src/orders/order-stock.ts",
     "export function decrementStockForSale(deps, tx) {}\nexport const settle = (a) => a;\n",
@@ -327,15 +421,29 @@ test("runJob end to end: opens ONE PR, then updates it with a fast-forward merge
   sh(work, "fetch", "-q", "origin");
   const r3 = await runJob({ ...opts, now: Date.parse("2026-12-01T05:00:00Z") });
   assert.equal(r3.ok, true, r3.line);
-  const head2 = sh(origin, "rev-parse", "refs/heads/docs/code-map-auto");
   const master2 = sh(work, "rev-parse", "origin/master");
-  assert.deepEqual(sh(work, "log", "-1", "--format=%P", head2).split(" "), [head1, master2]);
+  const branch2 = `docs/code-map-auto-${master2.slice(0, 10)}`;
+  assert.notEqual(branch2, branch1);
+  const head2 = sh(origin, "rev-parse", `refs/heads/${branch2}`);
+  assert.equal(sh(work, "log", "-1", "--format=%P", head2), master2, "master is the ONLY parent");
+  assert.ok(
+    !sh(work, "rev-list", head2).split("\n").includes(head1),
+    "the old bot commit is not in the new branch's history",
+  );
   assert.match(
     sh(work, "show", `${head2}:.claude/code-map/generated/api/orders.md`),
     /settle\(a\)/,
   );
-  assert.deepEqual(fake.calls.slice(-2), ["pr list", "pr edit"]);
-  assert.equal(JSON.parse(fs.readFileSync(stateFile(dir), "utf8")).pr, 4999);
+  assert.deepEqual(fake.calls.slice(-3), ["pr list", "pr create", "pr close"]);
+  assert.equal(fake.prs[0].state, "closed");
+  assert.deepEqual(fake.prs[0].comments, ["superseded by #5000"]);
+  assert.equal(fake.prs[1].state, "open");
+  assert.equal(
+    sh(origin, "rev-parse", `refs/heads/${branch1}`),
+    head1,
+    "the old branch is left alone",
+  );
+  assert.equal(JSON.parse(fs.readFileSync(stateFile(dir), "utf8")).pr, 5000);
 
   // a master move that changes no export: no push, no PR call
   write("apps/api/src/orders/notes.txt", "not code\n");
@@ -347,6 +455,75 @@ test("runJob end to end: opens ONE PR, then updates it with a fast-forward merge
   const r4 = await runJob({ ...opts, now: Date.parse("2026-12-01T09:00:00Z") });
   assert.match(r4.line, /already (current|holds)/);
   assert.equal(fake.calls.length, before);
+});
+
+test("runJob: the legacy docs/code-map-auto PR (with its old history) is closed as superseded by the first fresh PR", async () => {
+  const { work } = fixtureRepo();
+  const fake = fakeGh({
+    seed: [
+      { number: 4765, headRefName: "docs/code-map-auto", state: "open", comments: [] },
+      { number: 4801, headRefName: "feat/unrelated", state: "open", comments: [] },
+    ],
+  });
+  const deps = {
+    ...realDeps(work),
+    gh: fake.gh,
+    node: () => "",
+    build: (rev) => buildAll({ rev, cwd: work }),
+  };
+  const r = await runJob({
+    deps,
+    dir: tmp(),
+    liveDir: path.join(tmp(), "live"),
+    repo: "acme/repo",
+    minGapMin: 0,
+    format: async (m) => m,
+    now: Date.parse("2026-12-01T00:00:00Z"),
+  });
+  assert.equal(r.ok, true, r.line);
+  const byNo = Object.fromEntries(fake.prs.map((p) => [p.number, p]));
+  assert.equal(byNo[4765].state, "closed");
+  assert.deepEqual(byNo[4765].comments, ["superseded by #4999"]);
+  assert.equal(byNo[4801].state, "open", "a PR that is not a bot branch is never touched");
+});
+
+test("runJob: a re-run after a failed PR call reuses the pushed branch (no second push, no duplicate PR)", async () => {
+  const { work, origin } = fixtureRepo();
+  const fake = fakeGh();
+  let failCreate = true;
+  const gh = (args) => {
+    if (args[1] === "create" && failCreate) {
+      failCreate = false;
+      throw new Error("gh: network");
+    }
+    return fake.gh(args);
+  };
+  const deps = {
+    ...realDeps(work),
+    gh,
+    node: () => "",
+    build: (rev) => buildAll({ rev, cwd: work }),
+  };
+  const opts = {
+    deps,
+    dir: tmp(),
+    liveDir: path.join(tmp(), "live"),
+    repo: "acme/repo",
+    minGapMin: 0,
+    format: async (m) => m,
+  };
+  await assert.rejects(runJob({ ...opts, now: Date.parse("2026-12-01T00:00:00Z") }), /network/);
+  const master = sh(work, "rev-parse", "origin/master");
+  const branch = `docs/code-map-auto-${master.slice(0, 10)}`;
+  const pushed = sh(origin, "rev-parse", `refs/heads/${branch}`);
+  const r = await runJob({ ...opts, now: Date.parse("2026-12-01T00:10:00Z") });
+  assert.equal(r.ok, true, r.line);
+  assert.equal(
+    sh(origin, "rev-parse", `refs/heads/${branch}`),
+    pushed,
+    "the branch was not pushed twice",
+  );
+  assert.equal(fake.prs.filter((p) => p.state === "open").length, 1);
 });
 
 test("runJob: a leak-check hit stops everything before git or GitHub", async () => {
@@ -374,7 +551,7 @@ test("runJob: a leak-check hit stops everything before git or GitHub", async () 
     /leak-check refused/,
   );
   assert.deepEqual(fake.calls, []);
-  assert.throws(() => sh(origin, "rev-parse", "--verify", "refs/heads/docs/code-map-auto"));
+  assert.equal(sh(origin, "branch", "--list", "docs/code-map-auto*"), "");
 });
 
 test("runJob: inside the gap the live copy moves with master and nothing is pushed", async () => {
@@ -390,7 +567,8 @@ test("runJob: inside the gap the live copy moves with master and nothing is push
   };
   const opts = { deps, dir, liveDir, repo: "acme/repo", minGapMin: 60, format: async (m) => m };
   await runJob({ ...opts, now: Date.parse("2026-12-01T00:00:00Z") });
-  const pushed = sh(origin, "rev-parse", "refs/heads/docs/code-map-auto");
+  const pushed = sh(origin, "branch", "--list", "docs/code-map-auto*");
+  assert.equal(pushed.split("\n").length, 1);
   write(
     "apps/api/src/orders/order-stock.ts",
     "export function decrementStockForSale(deps, tx) {}\nexport const later = (z) => z;\n",
@@ -402,17 +580,21 @@ test("runJob: inside the gap the live copy moves with master and nothing is push
   const r = await runJob({ ...opts, now: Date.parse("2026-12-01T00:10:00Z") });
   assert.match(r.line, /live map 3 files; PR batched \(gap 60 min\)/);
   assert.match(fs.readFileSync(path.join(liveDir, "api", "orders.md"), "utf8"), /later\(z\)/);
-  assert.equal(sh(origin, "rev-parse", "refs/heads/docs/code-map-auto"), pushed);
+  assert.equal(sh(origin, "branch", "--list", "docs/code-map-auto*"), pushed);
   assert.equal(fake.calls.length, calls);
   // --no-push never pushes, even when the gap has passed
   const n = await runJob({ ...opts, noPush: true, now: Date.parse("2026-12-01T05:00:00Z") });
   assert.match(n.line, /live map current \(--no-push\)/);
-  assert.equal(sh(origin, "rev-parse", "refs/heads/docs/code-map-auto"), pushed);
+  assert.equal(sh(origin, "branch", "--list", "docs/code-map-auto*"), pushed);
   // an hour later the same master is pushed, without rewriting the live copy again
   const r2 = await runJob({ ...opts, now: Date.parse("2026-12-01T01:01:00Z") });
   assert.match(r2.line, /pushed/);
   assert.doesNotMatch(r2.line, /live map/);
-  assert.notEqual(sh(origin, "rev-parse", "refs/heads/docs/code-map-auto"), pushed);
+  assert.equal(
+    sh(origin, "branch", "--list", "docs/code-map-auto*").split("\n").length,
+    2,
+    "a new fresh branch, the old one kept",
+  );
 });
 
 test("main: every not-ok result writes the alert, not only a throw (R-687 item 1)", async () => {

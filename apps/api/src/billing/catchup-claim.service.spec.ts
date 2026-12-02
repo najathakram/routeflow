@@ -359,6 +359,29 @@ describe("invoice.paid settles the claim (and only that)", () => {
     expect(h.db.audits.filter((a) => a.action === "RF_INVOICE_VOIDED")).toHaveLength(2);
   });
 
+  it("I.4: voiding an emailed OPEN invoice at settle raises a review notice naming a possible transfer", async () => {
+    const sent = new Date("2026-11-03T15:00:00Z");
+    const h = make(awaiting(), [
+      { ...octOpen, lastSentAt: sent },
+      { ...novOpen, lastSentAt: null },
+    ]);
+    await h.svc.onInvoicePaid(paidInvoice());
+    const notes = h.db.audits.filter((a) => a.action === "RF_INVOICE_VOIDED");
+    const byNumber = (n: string) => notes.find((a) => a.meta?.number === n)!;
+    expect(byNumber(octOpen.number).meta).toMatchObject({
+      emailedAt: sent.toISOString(),
+      message:
+        `RouteFlow invoice ${octOpen.number} voided: superseded by the card subscription. It was emailed on ` +
+        "2026-11-03, so a bank transfer for it may still arrive; check before treating one as unexpected.",
+    });
+    expect(byNumber(novOpen.number).meta).toMatchObject({
+      emailedAt: null,
+      message: `RouteFlow invoice ${novOpen.number} voided: superseded by the card subscription.`,
+    });
+    // ruling 9: the void itself is unchanged
+    expect([h.inv("inv_oct").status, h.inv("inv_nov").status]).toEqual(["VOID", "VOID"]);
+  });
+
   it("October already PAID: only the OPEN November invoice (period from paid-through on) is voided", async () => {
     const h = make(awaiting(), [octPaid, novOpen]);
     await h.svc.onInvoicePaid(paidInvoice());

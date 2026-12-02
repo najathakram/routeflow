@@ -519,6 +519,31 @@ function foreignChanges(porcelain) {
     });
 }
 
+/**
+ * graph.json's own stamp: graphify writes "built_at_commit": "<sha>" as the LAST key, and the MCP server
+ * reports it ("graph built at <sha>: graph may be stale"). Pure: give it the file's tail (GRAPH_STAMP_TAIL
+ * bytes is plenty). Returns { sha, index } (index = where the 40 sha characters start in `tail`) or null.
+ * Anchored on the closing brace, so a key of that name anywhere else is never matched.
+ */
+const GRAPH_STAMP_TAIL = 512;
+const GRAPH_STAMP_RE = /"built_at_commit"\s*:\s*"([0-9a-f]{40})"\s*\}\s*$/;
+function parseGraphStamp(tail) {
+  const m = GRAPH_STAMP_RE.exec(String(tail ?? ""));
+  if (!m) return null;
+  return { sha: m[1], index: m.index + m[0].indexOf(m[1]) };
+}
+
+/**
+ * One status line for the stamp the MCP server reports (graph.json's) against BUILT_AT's sha: when they differ,
+ * the MCP is telling every session about an older graph than the host has, so read the host through the CLI.
+ */
+function servedStampLine({ stamp, builtSha }) {
+  if (!stamp)
+    return "served: no built_at_commit stamp in graph.json (the MCP cannot report its sha)";
+  if (!builtSha || stamp === builtSha) return `served: @${stamp.slice(0, 9)} (matches BUILT_AT)`;
+  return `graph STALE @${stamp.slice(0, 9)}, use host: the MCP reports an older stamp than BUILT_AT ${builtSha.slice(0, 9)} (node scripts/graph.mjs ...)`;
+}
+
 // graphify's own incremental entry point (its post-commit hook makes the same call): re-extract the listed
 // files only; graphify intersects them with its detected code set, so docs and deleted paths are safe to pass.
 const INCREMENTAL_PY = [
@@ -542,6 +567,9 @@ function changedFiles(host, from, to, gitFn) {
 }
 
 module.exports = {
+  GRAPH_STAMP_TAIL,
+  parseGraphStamp,
+  servedStampLine,
   INCREMENTAL_PY,
   changedFiles,
   SCOPE_DIRS,
