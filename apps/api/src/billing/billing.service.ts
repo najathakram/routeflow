@@ -3679,18 +3679,19 @@ export class BillingService {
   }
 
   /**
-   * Row 346: has the admin already been told about THIS Stripe invoice inside the re-dedupe window? Keyed on the
-   * existing `EmailDelivery` marker (tenant + kind + entityType + entityId = the invoice id), no schema change.
-   * Only a row that actually went out counts (a FAILED / WOULD_SEND row must not silence the next retry). Best-effort:
-   * a lookup error FAILS OPEN (the email is sent) with a warn - a duplicate nudge beats a missed one.
+   * Row 346: which admins were already told about THIS Stripe invoice inside the re-dedupe window? Keyed on the
+   * existing `EmailDelivery` marker (tenant + kind + entityType + entityId = the invoice id), no schema change, and
+   * (AUTOPAY-1 PR-D) per recipient: the normalized `toAddress` of each row that actually went out (SENT / QUEUED), so an
+   * admin whose send FAILED is mailed on Stripe's next retry while the others are not mailed twice. Best-effort: a
+   * lookup error FAILS OPEN (nobody is skipped) with a warn - a duplicate nudge beats a missed one.
    */
   private async paymentFailedEmailAlreadySent(
     tenantId: string,
     invoiceId: string,
-  ): Promise<boolean> {
+  ): Promise<ReadonlySet<string>> {
     try {
       const since = new Date(Date.now() - PAYMENT_FAILED_EMAIL_DEDUPE_DAYS * 24 * 60 * 60 * 1000);
-      const prior = await this.prisma.emailDelivery.findFirst({
+      const prior = await this.prisma.emailDelivery.findMany({
         where: {
           tenantId,
           kind: PAYMENT_FAILED_EMAIL_KIND,
@@ -3699,22 +3700,24 @@ export class BillingService {
           status: { in: [...PAYMENT_FAILED_EMAIL_DEDUPE_STATUSES] },
           createdAt: { gte: since },
         },
-        select: { id: true },
+        select: { toAddress: true },
       });
-      return prior != null;
+      return new Set(prior.map((p) => normalizeRecipient(p.toAddress)));
     } catch (e) {
       this.logger.warn(
         `payment-failed email dedupe lookup failed for tenant ${tenantId} (sending anyway): ${(e as Error)?.message}`,
       );
-      return false;
+      return new Set();
     }
   }
 
   /**
    * The admin warning for a failed payment (#2440). B881 (AUTOPAY-1 PR-D): it links to RouteFlow's own Settings >
    * Billing, never a Stripe portal session, and goes to every account admin (`accountAdminsOf`). Row 346: sent at
-   * most once per invoice per PAYMENT_FAILED_EMAIL_DEDUPE_DAYS (Stripe re-fires payment_failed on every retry); the
-   * delivery row it records is the dedupe marker. An event with no invoice id cannot be keyed, so it sends.
+   * most once per invoice per admin per PAYMENT_FAILED_EMAIL_DEDUPE_DAYS (Stripe re-fires payment_failed on every
+   * retry); the delivery row it records is the dedupe marker. An event with no invoice id cannot be keyed, so it sends.
+   * The sends run CONCURRENTLY, each capped at PAYMENT_FAILED_SEND_CAP_MS, so the whole email step ends within one cap
+   * however many admins there are or however an SMTP server hangs (the webhook lease bound, webhook-ledger-claim.ts).
    */
   private async sendPaymentFailedEmail(
     sub: {
@@ -3723,14 +3726,22 @@ export class BillingService {
     },
     invoiceId?: string,
   ): Promise<void> {
-    if (invoiceId && (await this.paymentFailedEmailAlreadySent(sub.tenantId, invoiceId))) {
-      this.logger.log(
-        `payment-failed email for tenant ${sub.tenantId} skipped: invoice ${invoiceId} was already mailed within ${PAYMENT_FAILED_EMAIL_DEDUPE_DAYS} days`,
-      );
+    const already = invoiceId
+      ? await this.paymentFailedEmailAlreadySent(sub.tenantId, invoiceId)
+      : new Set<string>();
+    const admins = (await accountAdminsOf(this.prisma, sub.tenantId)).filter(
+      (a) => !already.has(normalizeRecipient(a.email)),
+    );
+    if (admins.length === 0) {
+      if (already.size > 0) {
+        this.logger.log(
+          `payment-failed email for tenant ${sub.tenantId} skipped: invoice ${invoiceId} was already mailed within ${PAYMENT_FAILED_EMAIL_DEDUPE_DAYS} days`,
+        );
+      }
       return;
     }
     const tenantName = sub.tenant.name ?? sub.tenant.slug;
-    for (const admin of await accountAdminsOf(this.prisma, sub.tenantId)) {
+    const sendOne = async (admin: { email: string; username: string | null }): Promise<void> => {
       const mail = routeflowNotice({
         subject: `Payment failed — ${tenantName}`,
         heading: "Payment failed",
@@ -3754,6 +3765,15 @@ export class BillingService {
           ...(invoiceId ? { entityId: invoiceId } : {}),
         },
       });
+    };
+    const results = await Promise.allSettled(
+      admins.map((a) => withSendCap(sendOne(a), PAYMENT_FAILED_SEND_CAP_MS)),
+    );
+    const failed = results.filter((r) => r.status === "rejected").length;
+    if (failed > 0) {
+      this.logger.warn(
+        `payment-failed email for tenant ${sub.tenantId}: ${failed} of ${admins.length} admin sends failed or timed out (retried on Stripe's next payment_failed)`,
+      );
     }
   }
 
@@ -4129,4 +4149,21 @@ export class BillingService {
       stripeConfigured: this.stripe.isConfigured,
     };
   }
+}
+
+/** One admin send's cap: above the email transport's worst case (connection 10 s + greeting 10 s + socket 15 s). */
+export const PAYMENT_FAILED_SEND_CAP_MS = 40_000;
+
+/** A recipient address as the dedupe compares it. */
+function normalizeRecipient(address: string): string {
+  return address.trim().toLowerCase();
+}
+
+/** Rejects when `work` has not settled within `ms`; the send itself is not cancelled, only no longer awaited. */
+function withSendCap<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const cap = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`send not settled within ${ms} ms`)), ms);
+  });
+  return Promise.race([work, cap]).finally(() => clearTimeout(timer));
 }

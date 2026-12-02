@@ -134,8 +134,8 @@ export function cardReminderDismiss(
 
 /**
  * The failed-renewal variant (replaces the strip's grace / overdue kinds). AUTOPAY-1 PR-D: when the pause will really
- * lock (`lockThreatOf`, the strip's own gate) it adds the read-only date, the SERVER's label (`graceEndsLabel`), never
- * one derived here.
+ * lock (`lockThreatOf`, the strip's own gate, which reads only `autoLockHeld` = the unpaid-invoice `payment_overdue`
+ * lock) it adds the read-only date, the SERVER's label (`graceEndsLabel`), never one derived here.
  */
 export function failedRenewalCopy(
   role: BannerRole,

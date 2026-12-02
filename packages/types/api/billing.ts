@@ -143,10 +143,14 @@ export interface SubscriptionView<TDate = string> {
   /** True only when the server will really pause an unpaid workspace (BILLING_PAUSE_MODE=enforced). In dark / off the
    *  banner never threatens a read-only date. */
   pauseEnforced?: boolean;
-  /** SA-775 rollout: true when the rollout pause holds the automatic locks a banner would threaten (the unpaid-invoice
-   *  pause, the trial expiry) for THIS tenant, so no banner may promise a read-only date. Computed by the server through
-   *  the same gate the lock writers use; absent / false = today's copy. */
+  /** SA-775 rollout + AUTOPAY-1 PR-D: true when the rollout pause holds THIS tenant's unpaid-invoice
+   *  (`payment_overdue`) lock, so the dunning strip and the failure banner may not promise a read-only date. Computed by
+   *  the server through the same gate the lock writers use; absent / false = today's copy. */
   autoLockHeld?: boolean;
+  /** AUTOPAY-1 PR-D: true when the rollout pause holds THIS tenant's trial-expiry (`trial_expired`) lock, so the trial
+   *  line may not promise read-only after expiry. Kinds release one at a time, so it is its own flag. Absent on an older
+   *  server: readers fall back to `autoLockHeld`. */
+  trialLockHeld?: boolean;
   /** SA-777 - server-derived from the tenant's OPEN Stripe invoices (precedence processing > overdue > due >
    *  current). OMITTED, never zeroed, when Stripe could not answer: the UI then hides the amount and never says
    *  "current". `outstandingTotal` and `payNowUrl` are admins only (an operator's view omits them). */

@@ -23,7 +23,10 @@ export type AutoLockKind = (typeof AUTO_LOCK_KINDS)[number];
 
 /** `PlatformConfig.key` of the switch. Missing = PAUSED. */
 export const AUTO_LOCKS_PAUSED_KEY = "platform.autoLocksPaused";
-/** AUTOPAY-1 PR-D: `PlatformConfig.key` of the kinds the pause no longer holds (a JSON array). Missing = none. */
+/**
+ * AUTOPAY-1 PR-D (SA amendment 6): `PlatformConfig.key` of the kinds the pause no longer holds, each with the instant
+ * its release takes effect - a JSON object `{"payment_overdue":"<ISO>"}`. Missing = none.
+ */
 export const AUTO_LOCK_RELEASED_KINDS_KEY = "platform.autoLockReleasedKinds";
 /** `BillingNotificationLog.milestone` prefix of a skip claim. */
 export const AUTO_LOCK_SKIP_MILESTONE_PREFIX = "AUTO_LOCK_PAUSED:";
@@ -53,10 +56,10 @@ export interface AutoLockSwitch {
    */
   unpausedSince?(): Promise<Date | null>;
   /**
-   * AUTOPAY-1 PR-D: the kinds the pause no longer holds, for every class. Absent on a bare stub, or a read that
-   * throws, = nothing released.
+   * AUTOPAY-1 PR-D (amendment 6): each released kind with its release instant, for every class. A kind whose instant
+   * is after `now` is not released yet. Absent on a bare stub, or a read that throws, = nothing released.
    */
-  releasedKinds?(): Promise<ReadonlySet<string>>;
+  releases?(): Promise<ReadonlyMap<string, Date>>;
 }
 
 /** The kind of a skip claim row, or null when `milestone` is not one of ours. */
@@ -70,31 +73,55 @@ export function autoLockKindOfMilestone(milestone: string): AutoLockKind | null 
  * May this AUTOMATIC lock be written? `false` while the switch is paused unless the class is explicitly TEST, DEMO or INTERNAL
  * (so PRODUCTION, a missing class and any unknown value are held; QA keeps locking). `switch` is undefined only
  * for a service built bare in a unit spec; `billing.module-wiring.spec.ts` pins that production injects it.
- * The switch read is cached (<= 30 s) and fails CLOSED (paused) on a read error, so the gate is safe to call
- * from inside a transaction. AUTOPAY-1 PR-D: a `kind` the switch lists as released locks while paused too.
+ * The switch read is cached (<= 30 s) and fails CLOSED (paused) on a read error. AUTOPAY-1 PR-D: a `kind` released
+ * at or before `now` locks while paused too. That release read is UNCACHED and runs on the service's own
+ * `this.prisma` connection, not the caller's transaction (one extra primary-key read, paused + protected only).
  */
 export async function autoLockAllowed(
   autoLocks: AutoLockSwitch | null | undefined,
   tenant: { id: string; class: string | null | undefined },
   kind: AutoLockKind,
+  now: Date = new Date(),
 ): Promise<boolean> {
   if (!autoLocks) return true;
   // Fail closed (SA-775 S2): while paused ONLY an explicitly non-production class may lock. PRODUCTION, a missing or
   // null class and any unknown value are PROTECTED, so a row the code cannot classify is never the one that locks.
   if (!(await autoLocks.isPaused())) return true;
   if (!autoLockClassProtected(tenant.class)) return true;
-  return autoLockKindReleased(autoLocks, kind);
+  return (await autoLockReleasedAt(autoLocks, kind, now)) !== null;
 }
 
-/** AUTOPAY-1 PR-D: is `kind` released while paused? A missing reader or a read error releases nothing. */
-async function autoLockKindReleased(
+/**
+ * AUTOPAY-1 PR-D (amendment 6): since when may this automatic lock be written? For a PROTECTED tenant the EARLIER of
+ * U (the switch's last unpause, while unpaused) and R (the kind's release instant, when R <= now); neither = null,
+ * the lock is held. Invariant (pinned): for a protected tenant `autoLockAllowed === (lockAllowedSince !== null)`.
+ * An unprotected tenant or no switch has no boundary: null, and callers judge it by `autoLockClassProtected` first.
+ * A dunning final notice sent before this boundary was sent while the lock was held, so it no longer counts.
+ */
+export async function lockAllowedSince(
+  autoLocks: AutoLockSwitch | null | undefined,
+  tenant: { class: string | null | undefined },
+  kind: AutoLockKind,
+  now: Date,
+): Promise<Date | null> {
+  if (!autoLocks || !autoLockClassProtected(tenant.class)) return null;
+  const u = autoLocks.unpausedSince ? await autoLocks.unpausedSince() : null;
+  const r = await autoLockReleasedAt(autoLocks, kind, now);
+  if (u && r) return u.getTime() <= r.getTime() ? u : r;
+  return u ?? r;
+}
+
+/** AUTOPAY-1 PR-D: the instant `kind` was released, when at or before `now`. A missing reader or a read error releases nothing. */
+async function autoLockReleasedAt(
   autoLocks: AutoLockSwitch,
   kind: AutoLockKind,
-): Promise<boolean> {
+  now: Date,
+): Promise<Date | null> {
   try {
-    return (await autoLocks.releasedKinds?.())?.has(kind) === true;
+    const at = (await autoLocks.releases?.())?.get(kind);
+    return at && at.getTime() <= now.getTime() ? at : null;
   } catch {
-    return false;
+    return null;
   }
 }
 

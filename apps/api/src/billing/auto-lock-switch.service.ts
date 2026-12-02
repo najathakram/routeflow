@@ -37,17 +37,46 @@ export function parseAutoLockAt(raw: string | null | undefined): Date | null {
   }
 }
 
-/** AUTOPAY-1 PR-D: the known kinds in a stored JSON array; anything else (missing, malformed, not an array) = none. */
-export function parseAutoLockReleased(raw: string | null | undefined): ReadonlySet<AutoLockKind> {
+/**
+ * AUTOPAY-1 PR-D (amendment 6): the stored release value is a JSON object `{"payment_overdue":"<ISO>"}`. A known kind
+ * with a valid instant is released from that instant on (the gate compares it to `now`). A bad entry - an unknown
+ * kind, a non-string or invalid instant - releases nothing; a value that is not a JSON object releases nothing.
+ * Either way `warn` is called ONCE naming the key, echoing at most 64 chars of the value. Missing or blank = none, silently.
+ */
+export function parseAutoLockReleases(
+  raw: string | null | undefined,
+  warn?: (message: string) => void,
+): ReadonlyMap<AutoLockKind, Date> {
+  const out = new Map<AutoLockKind, Date>();
+  if (raw == null || raw.trim() === "") return out;
+  let bad = false;
   try {
-    const v: unknown = JSON.parse(raw ?? "");
-    if (!Array.isArray(v)) return new Set();
-    return new Set(
-      (AUTO_LOCK_KINDS as readonly unknown[]).filter((k) => v.includes(k)) as AutoLockKind[],
-    );
+    const v: unknown = JSON.parse(raw);
+    if (!v || typeof v !== "object" || Array.isArray(v)) {
+      bad = true;
+    } else {
+      for (const [k, at] of Object.entries(v as Record<string, unknown>)) {
+        const d = typeof at === "string" ? new Date(at) : null;
+        if (
+          !(AUTO_LOCK_KINDS as readonly string[]).includes(k) ||
+          !d ||
+          Number.isNaN(d.getTime())
+        ) {
+          bad = true;
+          continue;
+        }
+        out.set(k as AutoLockKind, d);
+      }
+    }
   } catch {
-    return new Set();
+    bad = true;
   }
+  if (bad) {
+    warn?.(
+      `${AUTO_LOCK_RELEASED_KINDS_KEY} has entries that release nothing (want {"<kind>":"<ISO instant>"}): ${raw.slice(0, 64)}`,
+    );
+  }
+  return out;
 }
 
 /**
@@ -156,22 +185,23 @@ export class AutoLockSwitchService implements AutoLockSwitch {
   }
 
   /**
-   * AUTOPAY-1 PR-D: the kinds the pause no longer holds, from ONE key (`AUTO_LOCK_RELEASED_KINDS_KEY`). Read only
-   * for a paused, protected tenant's lock decision, uncached so a revoked release is seen at once. A read error
-   * releases nothing (the held direction), like the switch.
+   * AUTOPAY-1 PR-D (amendment 6): each released kind with its release instant, from ONE key
+   * (`AUTO_LOCK_RELEASED_KINDS_KEY`). Read only for a paused, protected tenant's lock decision (or a dunning stale-final
+   * boundary), UNCACHED so a revoked release is seen at once, on this service's own `this.prisma` (a second pool
+   * connection when the caller is inside a transaction). A read error releases nothing (the held direction).
    */
-  async releasedKinds(): Promise<ReadonlySet<AutoLockKind>> {
+  async releases(): Promise<ReadonlyMap<AutoLockKind, Date>> {
     try {
       const rows = await this.prisma.$queryRaw<{ value: string }[]>`
         SELECT value FROM "PlatformConfig" WHERE key = ${AUTO_LOCK_RELEASED_KINDS_KEY} LIMIT 1
       `;
-      return parseAutoLockReleased(rows[0]?.value);
+      return parseAutoLockReleases(rows[0]?.value, (m) => this.logger.warn(m));
     } catch (err) {
       this.logger.error(
         "Failed to read platform.autoLockReleasedKinds - nothing released",
         err as Error,
       );
-      return new Set();
+      return new Map();
     }
   }
 

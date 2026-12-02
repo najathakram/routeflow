@@ -40,8 +40,9 @@ export function hasCardReminder(due: PaymentDueView | null | undefined): due is 
 }
 
 /**
- * SA-775 rollout: the ONE "will the pause really lock" rule. `pauseEnforced` says the pause is real, `autoLockHeld`
- * says the rollout switch holds this tenant's lock anyway. Only then may a banner threaten a date.
+ * SA-775 rollout: the ONE "will the pause really lock" rule for the UNPAID-INVOICE lock. `pauseEnforced` says the
+ * pause is real, `autoLockHeld` says the rollout switch holds this tenant's `payment_overdue` lock anyway (PR-D: the
+ * trial-expiry lock is `trialLockHeld`, read by the trial line, never here). Only then may a banner threaten a date.
  */
 export function lockThreatOf(
   view: Pick<SubscriptionView, "pauseEnforced" | "autoLockHeld">,
