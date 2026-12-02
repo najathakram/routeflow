@@ -1,6 +1,7 @@
 import { Injectable, Logger } from "@nestjs/common";
 import type { PaymentMethod } from "@prisma/client";
 import { AuditService } from "../audit/audit.service";
+import { CONFIRMED_PAYMENT } from "../invoices/payment-predicates";
 import { NotificationsService } from "../notifications/notifications.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
@@ -72,7 +73,7 @@ export class ConnectChargeReviewService {
         id: string;
         invoice: { id: string; invoiceNumber: string; internalNotes: string | null };
       }> = await this.prisma.forTenant().invoicePayment.findMany({
-        where: { reference: paymentIntentId, status: "PAID", method: methods },
+        where: { reference: paymentIntentId, ...CONFIRMED_PAYMENT, method: methods },
         select: {
           id: true,
           invoice: { select: { id: true, invoiceNumber: true, internalNotes: true } },

@@ -41,6 +41,9 @@ import {
   type ScannedItemEx,
 } from "../../../lib/vendor-bill-scan";
 import { showToast } from "../../../lib/toast";
+import { scanFailureMessage } from "../../../lib/scan-refusal-copy";
+import { useAuthStore } from "../../../lib/auth-store";
+import { isAccountAdmin } from "../../../lib/user-admin";
 import { fmtCalendarDate } from "../../../lib/format-date";
 import { chooseAction, confirm } from "../../../lib/confirm";
 import { roundMoney } from "@routeflow/pricing";
@@ -57,6 +60,7 @@ type Step = "upload" | "scanning" | "review";
 
 export default function ScanInvoiceScreen() {
   const router = useRouter();
+  const { user } = useAuthStore();
   const [step, setStep] = useState<Step>("upload");
   const [imageUri, setImageUri] = useState<string | null>(null);
   const [scanResult, setScanResult] = useState<ScanResultEx | null>(null);
@@ -99,11 +103,8 @@ export default function ScanInvoiceScreen() {
       },
       onError: (e: any) => {
         setStep("upload");
-        showToast(
-          e?.response?.data?.message ??
-            e?.message ??
-            "Could not read invoice. Try a clearer photo.",
-        );
+        // W-1568: a plan limit or an unreadable page is closed copy, never the server's text.
+        showToast(scanFailureMessage(e, isAccountAdmin(user?.role)));
       },
     });
   };

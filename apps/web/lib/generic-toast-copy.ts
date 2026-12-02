@@ -17,6 +17,7 @@ import {
   PLAN_PICK_OFF_REASON,
   PLAN_PICK_OFF_SENTENCE,
   SELF_SERVE_PLAN_NOT_ALLOWED_SENTENCE,
+  YEARLY_PLAN_PICK_REFUSED_SENTENCE,
 } from "@routeflow/types/plan-pick-copy";
 import {
   routeStopsNotPlacedFromBody,
@@ -78,6 +79,8 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.SELF_SERVE_PLAN_NOT_ALLOWED]: SELF_SERVE_PLAN_NOT_ALLOWED_SENTENCE,
   [API_ERROR_CODES.CUSTOM_FEE_PLAN_PICK_REFUSED]: CUSTOM_FEE_PLAN_PICK_REFUSED_SENTENCE,
   [API_ERROR_CODES.PLAN_PICK_ASK_FOR_LINK]: PLAN_PICK_ASK_FOR_LINK_SENTENCE,
+  // SA-1347 (SA-C): a row billed by the year cannot change plan here
+  [API_ERROR_CODES.SUBSCRIBE_YEARLY_PLAN]: YEARLY_PLAN_PICK_REFUSED_SENTENCE,
   // Row 510: a staff sale of a restricted product. The warning dialog owns the flow (HANDLED_CODES); these are the
   // fixed sentences for a surface with no dialog, never the server's text.
   [API_ERROR_CODES.RESTRICTION_WARNING]:
