@@ -39,6 +39,8 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+// Rule 3's docs-only test: the ONE definition skip-verify-audit and the size-ratchet gate share (#4766).
+import { isDocsOnly, isDocsPath } from "./lib/docs-only.mjs";
 
 export const FORBIDDEN_SEGMENTS = [
   ".jest-cache",
@@ -57,26 +59,6 @@ export const SIZE_ALLOWLIST_PREFIXES = [
   "apps/web/fonts/",
 ];
 const ZERO = /^0+$/;
-
-// Rule 3's docs-only test. A copy of scripts/skip-verify-audit.mjs's rule, kept identical by
-// push-guard-script.spec.ts: the hook fixtures copy each script alone, so neither can import a lib.
-// Inert paths only. `.claude/` is NOT documentation wholesale: `npm run verify` itself executes
-// `.claude/skills/bug-hunt/scripts/scan-signatures.mjs` and `.claude/hooks/stop.mjs` gates turns,
-// so those subtrees are code. Only the registry/notes subtrees count as docs, and only for
-// non-executable files inside them.
-const CLAUDE_DOCS_SUBTREE_RE = /^\.claude\/(code-map|lessons|campaign|pipeline)\//i;
-const EXECUTABLE_EXT_RE = /\.(mjs|js|cjs|ts|sh)$/i;
-
-function isDocsPath(file) {
-  if (/^docs\//i.test(file)) return true;
-  if (/\.md$/i.test(file)) return true;
-  const base = file.split("/").pop() ?? "";
-  if (/^(CHANGELOG|README)/i.test(base)) return true;
-  if (CLAUDE_DOCS_SUBTREE_RE.test(file) && !EXECUTABLE_EXT_RE.test(file)) return true;
-  return false;
-}
-
-export const isDocsOnly = (files) => files.length > 0 && files.every(isDocsPath);
 
 function git(args, opts = {}) {
   return spawnSync("git", args, { encoding: "utf8", maxBuffer: 256 * 1024 * 1024, ...opts });

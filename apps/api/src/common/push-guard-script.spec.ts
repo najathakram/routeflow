@@ -348,17 +348,13 @@ describe("push-guard.mjs contract (B897)", () => {
     });
   });
 
-  it("push-guard's docs-only rule is the same text as skip-verify-audit's (hook fixtures copy each file alone, so neither can import the other)", () => {
-    const read = (f: string) =>
-      fs.readFileSync(path.resolve(__dirname, "../../../../scripts", f), "utf8");
-    const rule = (src: string) => {
-      const start = src.indexOf("const CLAUDE_DOCS_SUBTREE_RE");
-      const end = src.indexOf("\n}\n", src.indexOf("function isDocsPath"));
-      expect(start).toBeGreaterThan(-1);
-      expect(end).toBeGreaterThan(start);
-      return src.slice(start, end);
-    };
-    expect(rule(read("push-guard.mjs"))).toBe(rule(read("skip-verify-audit.mjs")));
+  it("push-guard's docs-only rule is the shared scripts/lib/docs-only.mjs, never a local copy", () => {
+    const src = fs.readFileSync(
+      path.resolve(__dirname, "../../../../scripts/push-guard.mjs"),
+      "utf8",
+    );
+    expect(src).toMatch(/import \{[^}]*\bisDocsOnly\b[^}]*\} from "\.\/lib\/docs-only\.mjs";/);
+    expect(src).not.toMatch(/function isDocsPath|CLAUDE_DOCS_SUBTREE_RE/);
   });
 
   it("the fixture env comes from the shared scrub and carries no GIT_* variable", () => {
