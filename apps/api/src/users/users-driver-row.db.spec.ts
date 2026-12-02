@@ -245,4 +245,59 @@ describeDb("users: the Driver row follows the role (B862, SA-1171)", () => {
     expect(after.role).toBe(UserRole.OPERATOR);
     expect(after.canActAsDriver).toBe(false);
   }, 30_000);
+
+  /**
+   * B1578 (pc-7 R-897 probe, the other interleave): remove goes first and holds its Driver delete while a move off
+   * DRIVER starts. With retireDriverRow locking User first, a remove that wrote Driver then User crossed it
+   * (P2034). This runs the real DriversService.remove, with the probe's 400 ms pause injected right after its
+   * driver.delete. With remove locking User first, the remove wins: the pure-driver login is deleted, and the late
+   * move off DRIVER finds no user (P2025, the same "gone" the service turns into a 404).
+   */
+  it("(d6) REG-B1578 a remove holding its Driver delete, then a move off DRIVER: no deadlock", async () => {
+    const u = await mkUser(UserRole.OPERATOR);
+    await update(u.id, { role: UserRole.DRIVER });
+    const [d] = await rows(u.id);
+    const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const passThrough = <T extends object>(target: T, override: Record<string, unknown>) =>
+      new Proxy(target, {
+        get(t, k) {
+          if (typeof k === "string" && k in override) return override[k];
+          const v = Reflect.get(t, k);
+          return typeof v === "function" ? v.bind(t) : v;
+        },
+      });
+    // remove's own code, with the pause after its Driver delete (the probe's interleave point)
+    const slowDelete = {
+      forTenant: () => prisma.forTenant(),
+      tenantTransaction: (fn: (tx: any) => Promise<unknown>, opts?: unknown) =>
+        prisma.tenantTransaction(
+          (tx: any) =>
+            fn(
+              passThrough(tx, {
+                driver: passThrough(tx.driver, {
+                  delete: async (args: unknown) => {
+                    const r = await tx.driver.delete(args);
+                    await pause(400); // off DRIVER takes its locks here
+                    return r;
+                  },
+                }),
+              }),
+            ),
+          opts as never,
+        ),
+    };
+    const slowDrivers = new DriversService(slowDelete as never, { get: () => undefined } as never);
+    const remove = ctx.run(tenantId, () => slowDrivers.remove(d.id, UserRole.TENANT_ADMIN));
+    await pause(100);
+    const offDriver = ctx.run(tenantId, () =>
+      prisma.tenantTransaction(async (tx) => {
+        await retireDriverRow(tx as never, u.id);
+        await tx.user.update({ where: { id: u.id }, data: { role: UserRole.OPERATOR } });
+      }),
+    );
+    const out = await Promise.allSettled([remove, offDriver]);
+    expect(outcomes(out)).toEqual(["fulfilled", "P2025"]);
+    expect(await rows(u.id)).toHaveLength(0);
+    expect(await prisma.user.findUnique({ where: { id: u.id } })).toBeNull();
+  }, 30_000);
 });
