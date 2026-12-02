@@ -30,9 +30,10 @@ const TABLE: Record<string, Row> = {
   "bookkeeping/bookkeeping.service.ts::BookkeepingService.writeLedgerPayment": T,
   "credit-notes/credit-notes.service.ts::CreditNotesService.applyCreditInTx": T,
   "customers/customers.service.ts::CustomersService.applyAdvancePaymentToInvoiceLocked": T,
-  "invoices/invoices.service.ts::InvoicesService.recordDeliveryPaymentInTx": T,
+  // hygiene C1b: moved to invoice-payments.ts (module functions; InvoicesService keeps same-signature delegates).
+  "invoices/invoice-payments.ts::<fn>.recordDeliveryPaymentInTx": T,
   // SA-824: recordPayment / recordStandalonePayment are the Idempotency-Key entry points; the bodies are these.
-  "invoices/invoices.service.ts::InvoicesService.writeInvoicePayment": T,
+  "invoices/invoice-payments.ts::<fn>.writeInvoicePayment": T,
   "invoices/standalone-payment-writer.ts::StandalonePaymentWriter.writeStandalonePayment": T,
   // #2262 / SA-424: the bulk import now writes payments and the Invoice row in one tx.
   "import/import.service.ts::ImportService.importInvoices": T,

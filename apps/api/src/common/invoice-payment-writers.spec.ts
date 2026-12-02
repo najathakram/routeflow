@@ -58,12 +58,14 @@ const TABLE: Row[] = [
     ],
   },
   {
-    file: "invoices/invoices.service.ts",
+    // hygiene C1b: moved to invoice-payments.ts (both writers; the service keeps same-signature delegates, 0 writers left there)
+    file: "invoices/invoice-payments.ts",
     count: 2,
     guardMarker: "counterPay.assertDatedOk",
     writers: [
       {
-        where: "recordPayment (office door; also the counter tender/pickup with tillLockHeld)",
+        where:
+          "writeInvoicePayment, behind InvoicesService.recordPayment (office door; also the counter tender/pickup with tillLockHeld)",
         class: "till-guarded",
         reason: "shared close lock, DB-clock paidAt and counterPay.assertDatedOk (SA-750r3)",
       },

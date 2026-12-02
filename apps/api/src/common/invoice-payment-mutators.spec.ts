@@ -55,14 +55,11 @@ interface Row {
 
 const TABLE: Row[] = [
   {
+    // hygiene C1b: updatePayment / deletePayment / setCheckStatus moved to invoice-payments.ts (4 of the 5 mutators, with
+    // their assertEditDated / assertOpen markers); the void path's lock + assertPaymentOpen stay here.
     file: "invoices/invoices.service.ts",
-    count: 5,
-    guardMarkers: [
-      "counterPay.lock",
-      "counterPay.assertEditDated",
-      "counterPay.assertOpen(tx, till, payment)",
-      "counterPay.assertPaymentOpen",
-    ],
+    count: 1,
+    guardMarkers: ["counterPay.lock", "counterPay.assertPaymentOpen"],
     mutators: [
       {
         where:
@@ -71,6 +68,18 @@ const TABLE: Row[] = [
         reason:
           "the select is method: ADVANCE with an advancePaymentId, never a till method (the cash was banked when the advance was taken)",
       },
+    ],
+  },
+  {
+    // hygiene C1b: moved to invoice-payments.ts from invoices.service.ts (was 5 there; 1 + 4 conserves the total)
+    file: "invoices/invoice-payments.ts",
+    count: 4,
+    guardMarkers: [
+      "counterPay.lock",
+      "counterPay.assertEditDated",
+      "counterPay.assertOpen(tx, till, payment)",
+    ],
+    mutators: [
       {
         where: "updatePayment (update)",
         class: "till-guarded",

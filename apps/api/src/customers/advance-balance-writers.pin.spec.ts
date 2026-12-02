@@ -62,7 +62,8 @@ export const ADVANCE_BALANCE_WRITERS: readonly { id: string; calls: number; reas
     reason: "an invoice void releases its ADVANCE applications, refused on a reversed advance",
   },
   {
-    id: "invoices/invoices.service.ts#deletePayment",
+    // hygiene C1b: moved to invoice-payments.ts (module function deletePayment; the service keeps a delegate)
+    id: "invoices/invoice-payments.ts#deletePayment",
     calls: 1,
     reason: "deleting an ADVANCE application returns it, refused on a reversed advance",
   },

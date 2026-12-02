@@ -243,7 +243,8 @@ const INVENTORY: Record<string, Row> = {
     kind: "FIELD_ONLY",
     why: "invoicedQty only",
   },
-  "invoices/invoices.service.ts::InvoicesService.setCheckStatus": {
+  // hygiene C1b: moved to invoice-payments.ts (exported module function; the service keeps a delegate)
+  "invoices/invoice-payments.ts::setCheckStatus": {
     kind: "FIELD_ONLY",
     why: "adds a product-less NSF fee line",
   },
@@ -428,6 +429,7 @@ const FREE_WRITER_FILES = [
   "orders/recompute-line-category-taxes.ts",
   "orders/settle-split-free-units.ts",
   "orders/order-merge-fold.ts", // SA-1162: the customer merge pair, moved verbatim out of orders.service.ts
+  "invoices/invoice-payments.ts", // hygiene C1b: the payment write bodies (setCheckStatus's NSF line), moved verbatim out of invoices.service.ts
 ];
 /** Pre-existing free-function line writers under orders/ that predate this scan (shrink-only; classify one to remove it). */
 const KNOWN_UNSCANNED_FREE_WRITERS = [
@@ -482,6 +484,18 @@ function lineWriteDataKeys(node: ts.Node): string[] {
  * A GUARDED row of a listed file declares its full measured set (SA-1162), so a new column it writes fails the build.
  */
 const FREE_WRITER_DATA_KEYS: Record<string, string[]> = {
+  // hygiene C1b: moved to invoice-payments.ts: the product-less NSF fee line (measured set; a new column fails the build)
+  "invoices/invoice-payments.ts::setCheckStatus": [
+    "description",
+    "discount",
+    "invoiceId",
+    "position",
+    "qty",
+    "subtotal",
+    "systemKind",
+    "taxRate",
+    "unitPrice",
+  ],
   "orders/order-cancel-tx.ts::cancelOrderInTx": ["status"],
   "orders/delivered-stamp.ts::clearUnevidencedDelivered": ["deliveredQty"],
   "orders/delivered-stamp.ts::stampDeliveredInFull": ["deliveredQty"],

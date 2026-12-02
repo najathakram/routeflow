@@ -44,7 +44,8 @@ const WRITERS: Record<
   string,
   { creates: number; kind: Kind; why: string; capacity: Array<{ kind: CapacityKind; why: string }> }
 > = {
-  "invoices/invoices.service.ts": {
+  // hygiene C1b: moved to invoice-payments.ts (both creates; InvoicesService keeps the keyedPayment wrapper and delegates)
+  "invoices/invoice-payments.ts": {
     creates: 2,
     kind: "GUARDED",
     why: "writeInvoicePayment runs behind keyedPayment (payment-idempotency.ts), which composes the predicate; the second create is recordDeliveryPaymentInTx (a driver's at-door cash: it carries no reference).",
@@ -159,7 +160,10 @@ describe("row 498: the InvoicePayment writer census", () => {
   it("row 2299 (W-769): recordPayment takes CONFIRMED_BASIS through the ONE helper; bookkeeping only flags", () => {
     const inv = read("invoices/invoices.service.ts");
     expect(inv).not.toMatch(/capacityRefusal\(/);
-    expect(inv).toMatch(/assertPaymentFits\(\{[^}]*realMoney: "CONFIRMED_BASIS/);
+    // hygiene C1b: moved to invoice-payments.ts (writeInvoicePayment's assertPaymentFits call moved with its body)
+    const pay = read("invoices/invoice-payments.ts");
+    expect(pay).not.toMatch(/capacityRefusal\(/);
+    expect(pay).toMatch(/assertPaymentFits\(\{[^}]*realMoney: "CONFIRMED_BASIS/);
     expect(read("invoices/confirmed-basis.ts")).toMatch(/overpay: p\.status === "PAID"/);
     expect(read("bookkeeping/bookkeeping.service.ts")).not.toMatch(/capacityRefusal\(/);
   });
@@ -209,6 +213,7 @@ describe("row 498: the InvoicePayment writer census", () => {
     // M2: the files whose inTx / claim hooks run UNDER the lock are scanned too (they must never take the merge lock).
     const hookFiles = [
       "invoices/invoices.service.ts",
+      "invoices/invoice-payments.ts", // hygiene C1b: moved to invoice-payments.ts (the write bodies the hooks run)
       "invoices/standalone-payment-writer.ts",
       "payment-requests/payment-requests.service.ts",
     ].map((rel) => path.join(SRC, rel));
@@ -230,7 +235,8 @@ describe("row 498: the InvoicePayment writer census", () => {
  */
 type EditKind = "GUARDED" | "SYSTEM_METHOD" | "TO_VOID" | "NO_KEY_FIELD";
 const EDITS: Record<string, Array<{ kind: EditKind; why: string }>> = {
-  "invoices/invoices.service.ts": [
+  // hygiene C1b: moved to invoice-payments.ts (updatePayment + setCheckStatus; 0 edits left in invoices.service.ts)
+  "invoices/invoice-payments.ts": [
     {
       kind: "GUARDED",
       why: "updatePayment: withPaymentEditRef (payment-edit-ref.ts) runs createPaymentRefGuard + withPaymentRefLock when the edit gives the row a new dedupe identity.",
@@ -272,7 +278,8 @@ describe("row 752: the InvoicePayment EDIT census (SA-843)", () => {
     expect(edit).toContain('from "./payment-ref-dedupe"');
     expect(edit).toContain("createPaymentRefGuard");
     expect(edit).toContain("withPaymentRefLock");
-    expect(read("invoices/invoices.service.ts")).toMatch(/withPaymentEditRef\(/);
+    // hygiene C1b: moved to invoice-payments.ts (updatePayment's body)
+    expect(read("invoices/invoice-payments.ts")).toMatch(/withPaymentEditRef\(/);
   });
 });
 
@@ -285,7 +292,8 @@ const ADVANCE_WRITERS: Record<string, { creates: number; why: string }> = {
     creates: 1,
     why: "GUARDED: createAdvancePayment (POST /customers/:id/advance-payments) runs behind keyedPayment with and without a key (the ADVANCE_PAYMENT scope is no longer skipped), so it repeats neither an advance nor an invoice payment.",
   },
-  "invoices/invoices.service.ts": {
+  // hygiene C1b: moved to invoice-payments.ts
+  "invoices/invoice-payments.ts": {
     creates: 1,
     why: "recordDeliveryPaymentInTx's at-door over-collection (a driver's cash: no customer-typed reference, a server RUN:/STOP: reference).",
   },
@@ -341,6 +349,7 @@ describe("W-769: the confirmed-basis axis (S1/S2)", () => {
   it("S1 every real-money writer file reaches it; the stored-value appliers do not (they stay on capacity)", () => {
     for (const f of [
       "invoices/invoices.service.ts",
+      "invoices/invoice-payments.ts", // hygiene C1b: moved to invoice-payments.ts (recordPayment / delivery / updatePayment bodies)
       "invoices/standalone-payment-writer.ts",
       "bookkeeping/bookkeeping.service.ts",
     ])

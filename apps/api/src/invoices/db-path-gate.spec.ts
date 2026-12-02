@@ -27,6 +27,7 @@ const TX_FILES = [
   "apps/api/src/invoices/finalize-order-recompute.ts",
   "apps/api/src/invoices/invoice-create-replay.ts",
   "apps/api/src/invoices/invoice-draft-return.ts",
+  "apps/api/src/invoices/invoice-payments.ts", // hygiene C1b: the payment write bodies moved here from invoices.service.ts
   "apps/api/src/invoices/invoice-send-snapshot.ts",
   "apps/api/src/invoices/invoice-write-off-backfill.ts",
   "apps/api/src/invoices/invoice-write-off.ts",

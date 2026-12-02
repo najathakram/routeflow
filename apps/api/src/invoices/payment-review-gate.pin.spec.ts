@@ -102,14 +102,14 @@ const SITES: Site[] = [
     caller: "ImportService (upload)",
   },
   {
-    file: "invoices/invoices.service.ts",
+    file: "invoices/invoice-payments.ts", // hygiene C1b: moved to invoice-payments.ts
     fn: "writeInvoicePayment",
     gate: "GATED",
     why: "recordPayment: a staff payment on one invoice (also the counter tender, whose orders carry no flag).",
     caller: "InvoicesController.recordPayment, counter-sale tender, pickup-complete",
   },
   {
-    file: "invoices/invoices.service.ts",
+    file: "invoices/invoice-payments.ts", // hygiene C1b: moved to invoice-payments.ts
     fn: "recordDeliveryPaymentInTx",
     gate: "EXEMPT",
     why: "the driver holds the cash at the door: refusing would lose the record of money already taken.",
@@ -302,9 +302,11 @@ describe("the send paths and the DRAFT paths (SA-1124 PR-1b)", () => {
     expect(body).toContain("assertOrderReviewed(");
   });
 
-  it("the guard is called from exactly these places: send, deliverEmail, recordPayment (invoices.service.ts) and the standalone payment writer", () => {
+  it("the guard is called from exactly these places: send, deliverEmail (invoices.service.ts), recordPayment (invoice-payments.ts) and the standalone payment writer", () => {
     const calls = (rel: string) => (strip(read(rel)).match(/assertOrderReviewed\(/g) ?? []).length;
-    expect(calls("invoices/invoices.service.ts")).toBe(3);
+    // hygiene C1b: moved to invoice-payments.ts: recordPayment's body (writeInvoicePayment) took its call (was 3 in the service)
+    expect(calls("invoices/invoices.service.ts")).toBe(2);
+    expect(calls("invoices/invoice-payments.ts")).toBe(1);
     expect(calls("invoices/standalone-payment-writer.ts")).toBe(1);
   });
 

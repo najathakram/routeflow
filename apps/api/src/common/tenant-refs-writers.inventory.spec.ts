@@ -110,7 +110,8 @@ const TABLE: Record<string, Row> = {
   [f("customers/customers.service.ts", "CustomersService.mergeCustomers")]: X(
     "re-points existing estimate / recurring / advance rows from a loaded source customer to a loaded target customer; both come from tenant-scoped reads",
   ),
-  [f("invoices/invoices.service.ts", "InvoicesService.recordDeliveryPaymentInTx")]: X(
+  // hygiene C1b: moved to invoice-payments.ts (module function; InvoicesService keeps a same-signature delegate)
+  [f("invoices/invoice-payments.ts", "recordDeliveryPaymentInTx")]: X(
     "the customer is read off the delivered order the route already loaded, never from a request body",
   ),
   [f("inventory/inventory.service.ts", "InventoryService.createVariantRowInTx")]: X(

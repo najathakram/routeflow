@@ -215,10 +215,12 @@ describe("B1396 inventory: every invoice payment writer goes through the one ref
   const apiSrc = path.join(__dirname, "..");
   const src = (rel: string) => fs.readFileSync(path.join(apiSrc, rel), "utf8");
   const service = src("invoices/invoices.service.ts");
+  // hygiene C1b: moved to invoice-payments.ts (writeInvoicePayment / recordDeliveryPaymentInTx bodies; the service delegates)
+  const payments = src("invoices/invoice-payments.ts");
   const guard = src("invoices/invoice-send-guard.ts");
 
   it("writeInvoicePayment refuses through assertPayable, before the review gate and any write", () => {
-    const body = service.slice(service.indexOf("private async writeInvoicePayment("));
+    const body = payments.slice(payments.indexOf("export async function writeInvoicePayment("));
     const at = body.indexOf("assertPayable(inv.status)");
     expect(at).toBeGreaterThan(-1);
     expect(at).toBeLessThan(body.indexOf("assertOrderReviewed"));
@@ -233,7 +235,7 @@ describe("B1396 inventory: every invoice payment writer goes through the one ref
   });
 
   it("the service has no refusal of its own: no status compare, no hand-built message", () => {
-    for (const text of [service, src("invoices/standalone-payment-writer.ts")]) {
+    for (const text of [service, payments, src("invoices/standalone-payment-writer.ts")]) {
       expect(text).not.toMatch(/paymentRefusal\(|standalonePaymentRefusal\(/);
       expect(text).not.toMatch(/Cannot record payment on/);
       expect(text).not.toMatch(/is \$\{refused\}/);
@@ -261,12 +263,17 @@ describe("B1396 inventory: every invoice payment writer goes through the one ref
       "the history import writes imported payments with their imported invoice (out of scope, SA-1326)",
     "import/import.service.ts#importPayments":
       "the history import's payment file (out of scope, SA-1326)",
-    "invoices/invoices.service.ts#recordDeliveryPaymentInTx":
+    // hygiene C1b: moved to invoice-payments.ts (module function; the service keeps a delegate)
+    "invoices/invoice-payments.ts#recordDeliveryPaymentInTx":
       "the delivery writer's ruled issue-first path: it issues a DRAFT to SENT, then pays",
   };
   it("W-1446: every payment create in apps/api/src is behind the one refusal, or on the named allow-list", () => {
     const CREATE = /\binvoicePayment\s*\.\s*(create|createMany|upsert)\s*\(/g;
-    const METHOD = /^ {2}(?:(?:private|public|protected|static|async)\s+)*([A-Za-z0-9_]+)\s*\(/gm;
+    // A class member (2-space indent) or, since hygiene C1b moved the payment writers to invoice-payments.ts, a top-level
+    // (exported) function declaration. A 2-space `if (` / `for (` inside a module function's body is a statement, not a
+    // holder (a class body never has one at that indent, so class-member attribution is unchanged).
+    const METHOD =
+      /^(?:export\s+)?(?:async\s+)?function\s+([A-Za-z0-9_]+)\s*\(|^ {2}(?:(?:private|public|protected|static|async)\s+)*(?!(?:if|for|while|switch|catch)\b)([A-Za-z0-9_]+)\s*\(/gm;
     const unguarded: string[] = [];
     const seen = new Set<string>();
     const walk = (dir: string) => {
@@ -286,7 +293,7 @@ describe("B1396 inventory: every invoice payment writer goes through the one ref
           for (const d of text.matchAll(METHOD)) {
             if ((d.index ?? 0) > (m.index ?? 0)) break;
             start = d.index ?? 0;
-            name = d[1];
+            name = d[1] ?? d[2];
           }
           const key = `${rel}#${name}`;
           seen.add(key);

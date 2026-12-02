@@ -79,6 +79,14 @@ const ALLOWED: Record<string, string> = {
 /** The size of `ALLOWED`. Lower it when a site moves to the reader; never raise it. */
 const PINNED = 29;
 
+/**
+ * Hygiene C1b: files that hold bodies moved verbatim out of a listed file count as that file's ONE site (the same reads,
+ * split across two files), so a move never raises PINNED.
+ */
+const MOVED_FROM: Record<string, string> = {
+  "invoices/invoice-payments.ts": "invoices/invoices.service.ts",
+};
+
 function membersOf(code: string): Array<{ name: string; body: string }> {
   const starts = [...code.matchAll(MEMBER)];
   return starts.map((m, i) => ({
@@ -96,9 +104,9 @@ function flaggedSites(): string[] {
     if (PER_METHOD.has(rel)) {
       for (const m of membersOf(code))
         if (SET_READ.test(m.body) && MONEY.test(m.body)) sites.push(`${rel}#${m.name}`);
-    } else if (SET_READ.test(code) && MONEY.test(code)) sites.push(rel);
+    } else if (SET_READ.test(code) && MONEY.test(code)) sites.push(MOVED_FROM[rel] ?? rel);
   }
-  return sites.sort();
+  return [...new Set(sites)].sort();
 }
 
 describe("SA-1551 R2: every set-of-invoices balance read goes through readReceivables (enforce)", () => {
