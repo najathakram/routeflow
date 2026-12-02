@@ -2,8 +2,8 @@
 // Bug-id collision check (light-check, pull_request only).
 //
 // WHY (2026-12-02): bug ids collided twice in one night. Two lanes picked B1543/B1544 on unpushed branches,
-// then a third did the same, and each found out only after a merge. A new `.claude/campaign/bugs/B<n>.md`
-// this PR ADDS fails the check when B<n> is already on master, or when an OLDER open PR (lower number) adds
+// then a third did the same, and each found out only after a merge. A new bug file `B<n>.md` in the register's
+// bugs/ folder that this PR ADDS fails the check when B<n> is already on master, or when an OLDER open PR (lower number) adds
 // it too: the first PR opened keeps the id, and the newer one renames.
 //
 // Rate limits (lead's standing rule, 12-02: the shared REST limit hit 0): ONE GraphQL query per run, and none at
@@ -16,16 +16,25 @@
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { REPO_ROOT, registrySource } from "../lib/registry-root.mjs";
 
-const BUG_FILE = /^\.claude\/campaign\/bugs\/(B\d+)\.md$/;
+// Where the register's bug files sit in THIS repo, from the one module that knows (registry-root.mjs).
+// null once the register lives in its own clone (B1-c): then no PR here adds a bug file, and the check
+// has nothing to do.
+const SOURCE = registrySource();
+export const BUGS_DIR = SOURCE.repoDir === REPO_ROOT ? `${SOURCE.prefix}/bugs` : null;
 
-/** The bug ids among these repo paths, sorted and unique. */
-export const bugIds = (paths) =>
-  [...new Set(paths.map((p) => BUG_FILE.exec(p)?.[1]).filter(Boolean))].sort();
+const escapeRe = (t) => t.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
 
-export const QUERY = `query ($owner: String!, $name: String!, $number: Int!) {
+/** The bug ids among these repo paths (files directly in `dir`), sorted and unique. */
+export const bugIds = (paths, dir = BUGS_DIR) => {
+  const re = new RegExp(`^${escapeRe(dir)}/(B\\d+)\\.md$`);
+  return [...new Set(paths.map((p) => re.exec(p)?.[1]).filter(Boolean))].sort();
+};
+
+export const queryFor = (dir) => `query ($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
-    object(expression: "master:.claude/campaign/bugs") {
+    object(expression: "master:${dir}") {
       ... on Tree {
         entries {
           name
@@ -62,22 +71,31 @@ export const QUERY = `query ($owner: String!, $name: String!, $number: Int!) {
     }
   }
 }`;
+export const QUERY = BUGS_DIR && queryFor(BUGS_DIR);
 
-const addedIds = (files) =>
-  bugIds((files?.nodes ?? []).filter((f) => f.changeType === "ADDED").map((f) => f.path));
+const addedIds = (files, dir) =>
+  bugIds(
+    (files?.nodes ?? []).filter((f) => f.changeType === "ADDED").map((f) => f.path),
+    dir,
+  );
 
 /**
  * `changed`: this PR's changed paths from the local checkout (any status), used only to skip the query when no
  * bug file is touched. Returns { ok, lines }.
  */
-export async function run({ env, changed, graphql }) {
-  if (bugIds(changed).length === 0)
+export async function run({ env, changed, graphql, bugsDir = BUGS_DIR }) {
+  if (!bugsDir)
+    return {
+      ok: true,
+      lines: ["bug-id check: the register is not in this repo; nothing to check"],
+    };
+  if (bugIds(changed, bugsDir).length === 0)
     return { ok: true, lines: ["bug-id check: no bug file in this PR"] };
   const number = Number(env.PR_NUMBER);
   const [owner, name] = String(env.GITHUB_REPOSITORY).split("/");
   let data;
   try {
-    data = await graphql(QUERY, { owner, name, number });
+    data = await graphql(queryFor(bugsDir), { owner, name, number });
   } catch (e) {
     return {
       ok: false,
@@ -101,7 +119,7 @@ export async function run({ env, changed, graphql }) {
   // This PR's own changed files come from the query when it is in it; the open-PR list as a fallback.
   const self =
     repo.pullRequest?.files ?? repo.pullRequests.nodes.find((p) => p.number === number)?.files;
-  const mine = addedIds(self);
+  const mine = addedIds(self, bugsDir);
   const onMaster = new Set(
     (repo.object?.entries ?? []).map((e) => /^(B\d+)\.md$/.exec(e.name)?.[1]).filter(Boolean),
   );
@@ -109,7 +127,7 @@ export async function run({ env, changed, graphql }) {
   for (const id of mine) {
     if (onMaster.has(id)) collisions.push(`${id} is already on master`);
     for (const p of repo.pullRequests.nodes)
-      if (p.number < number && addedIds(p.files).includes(id))
+      if (p.number < number && addedIds(p.files, bugsDir).includes(id))
         collisions.push(`${id} is also added by the older open PR #${p.number}`);
   }
   for (const c of collisions)
@@ -122,13 +140,13 @@ export async function run({ env, changed, graphql }) {
 async function main() {
   const env = process.env;
   // The merge checkout's first parent is the base: HEAD^1..HEAD is this PR's change (fetch-depth: 2).
-  const changed = execFileSync(
-    "git",
-    ["diff", "--name-only", "HEAD^1", "HEAD", "--", ".claude/campaign/bugs"],
-    { encoding: "utf8" },
-  )
-    .split("\n")
-    .filter(Boolean);
+  const changed = BUGS_DIR
+    ? execFileSync("git", ["diff", "--name-only", "HEAD^1", "HEAD", "--", BUGS_DIR], {
+        encoding: "utf8",
+      })
+        .split("\n")
+        .filter(Boolean)
+    : [];
   const graphql = async (query, variables) => {
     const res = await fetch("https://api.github.com/graphql", {
       method: "POST",

@@ -2,9 +2,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { bugIds, run, QUERY } from "./bug-id-collision.mjs";
+import { bugIds, run, QUERY, BUGS_DIR } from "./bug-id-collision.mjs";
+import { REPO_ROOT, registrySource } from "../lib/registry-root.mjs";
 
-const bug = (id) => `.claude/campaign/bugs/${id}.md`;
+// Paths come from registry-root.mjs, the one module that may name the register (registry-root self-test P1).
+const bug = (id) => `${BUGS_DIR}/${id}.md`;
 const files = (list) => ({ pageInfo: { hasNextPage: false }, nodes: list });
 const added = (id) => ({ path: bug(id), changeType: "ADDED" });
 
@@ -35,11 +37,32 @@ const TWO = [
 ];
 const env = (n) => ({ GITHUB_REPOSITORY: "acme/repo", PR_NUMBER: String(n) });
 
-test("bugIds: only .claude/campaign/bugs/B<digits>.md counts", () => {
+test("the bug folder comes from registry-root.mjs (tracked mode: <prefix>/bugs in this repo)", () => {
+  const src = registrySource();
+  assert.equal(src.repoDir, REPO_ROOT);
+  assert.equal(BUGS_DIR, `${src.prefix}/bugs`);
+});
+
+test("bugIds: only B<digits>.md directly in the bug folder counts", () => {
   assert.deepEqual(
-    bugIds([bug("B7"), bug("B12"), ".claude/campaign/bugs/_meta.json", "docs/B9.md", bug("B7")]),
+    bugIds([
+      bug("B7"),
+      bug("B12"),
+      `${BUGS_DIR}/_meta.json`,
+      `${BUGS_DIR}/sub/B8.md`,
+      "docs/B9.md",
+      bug("B7"),
+    ]),
     ["B12", "B7"],
   );
+});
+
+test("with the register outside this repo (clone mode) the check passes and calls nothing", async () => {
+  const { graphql, calls } = world({ prs: TWO });
+  const r = await run({ env: env(12), changed: [bug("B1543")], graphql, bugsDir: null });
+  assert.equal(r.ok, true);
+  assert.equal(calls.length, 0);
+  assert.match(r.lines.join("\n"), /not in this repo/);
 });
 
 test("the NEWER of two open PRs that add the same id fails, naming the older PR and the id", async () => {
@@ -86,7 +109,7 @@ test("a PR with no bug file makes NO API call; any bug-file PR makes exactly ONE
 });
 
 test("the query reads master and the open PRs oldest first, 100 at a time (no REST, no paging)", () => {
-  assert.match(QUERY, /object\(expression: "master:\.claude\/campaign\/bugs"\)/);
+  assert.ok(QUERY.includes(`object(expression: "master:${BUGS_DIR}")`), QUERY);
   assert.match(
     QUERY,
     /pullRequests\(states: OPEN, first: 100, orderBy: \{ field: CREATED_AT, direction: ASC \}\)/,
