@@ -13,6 +13,10 @@ import path from "node:path";
 
 const API_DIR = path.resolve(__dirname, "../..");
 const SCRIPT = path.resolve(API_DIR, "scripts/prod-migrate.mjs");
+// NODE_OPTIONS splits on spaces and backslashes are escapes there, so the --require path uses forward slashes.
+const FAKE_GATE_DB_PRELOAD = path
+  .resolve(__dirname, "testing/fake-gate-db.cjs")
+  .replace(/\\/g, "/");
 
 const PROXY_VARS = [
   "POSTGRES_USER",
@@ -129,17 +133,14 @@ describe("prod-migrate.mjs contract (R4)", () => {
         FAKE_PRISMA_STATUS_EXIT: "0",
         FAKE_PRISMA_DIFF_EXIT: "2",
         // W-1555: the deploy-gated step reads _prisma_migrations whenever a gated folder is in the tree (from
-        // 20261201000900 on), and 127.0.0.1:1 would refuse it (exit 5). The test-only override stands in for that read
-        // (every local folder applied) and gates a folder already in this tree, so this case runs the gate path today.
-        PROD_MIGRATE_GATE_TEST: JSON.stringify({
-          applied: "local",
-          manifest: {
-            "20261129000400_invoice_line_grouping": {
-              requires: "20261129000000_return_item_never_billed_qty",
-              why: "test",
-            },
-          },
-        }),
+        // 20261201000900 on), and 127.0.0.1:1 would refuse it (exit 5). The jest-only preload testing/fake-gate-db.cjs
+        // (no hook in the script) lists that gated folder here and stands in for `pg` without a socket, reporting every
+        // listed folder applied, so this case runs the gate path today. It removes itself from NODE_OPTIONS, so the
+        // drift child below runs unaffected.
+        NODE_OPTIONS: `--require ${FAKE_GATE_DB_PRELOAD}`,
+        FAKE_GATE_DB: "applied",
+        FAKE_GATE_DIR: path.resolve(API_DIR, "prisma/migrations"),
+        FAKE_GATE_FOLDER: "20261201000900_counter_group_stamp",
       });
       prependToPath(env, dir);
 
@@ -159,7 +160,11 @@ describe("prod-migrate.mjs contract (R4)", () => {
       expect(res.stderr).toContain(
         "SCHEMA_DRIFT_PRISMA_CLI is ignored: a Railway environment is loaded; the real drift check runs",
       );
-      expect(res.stderr).not.toContain("override in effect");
+      // The gate read came from the stand-in, never a real database.
+      expect(res.stderr).toContain(
+        "FAKE_GATE_DB: every listed folder reported applied (no socket opened)",
+      );
+      expect(res.stdout).toContain("no gated folder pending");
       expect(res.stderr).toContain("post-deploy drift check FAILED");
       expect(res.stdout).not.toContain("✅ Migration applied.");
       // A spawnSync timeout-kill (Node's own {timeout} option firing) also leaves res.status

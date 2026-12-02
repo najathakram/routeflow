@@ -26,7 +26,6 @@ import { RAILWAY_PROXY_VARS, redactUrl, resolveDatabaseUrl } from "./lib/railway
 import {
   commitStatusVerdict,
   enforceDeployGate,
-  gateTestOverride,
   originMasterCheck,
 } from "./lib/deploy-gated-folders.mjs";
 
@@ -73,14 +72,10 @@ const gitRun = (args) => spawnSync("git", args, { cwd: apiDir, encoding: "utf8",
 const localFolders = readdirSync(resolve(apiDir, "prisma", "migrations"), { withFileTypes: true })
   .filter((d) => d.isDirectory())
   .map((d) => d.name);
-const gateTest = gateTestOverride(e); // TEST ONLY, jest workers only (see the lib)
 await enforceDeployGate({
-  manifest: gateTest?.manifest,
   localFolders,
   argv: process.argv.slice(2),
-  readApplied: gateTest?.applied
-    ? async () => new Set(gateTest.applied === "local" ? localFolders : gateTest.applied)
-    : () => readAppliedMigrations(url),
+  readApplied: () => readAppliedMigrations(url),
   onOriginMaster: () => originMasterCheck(gitRun),
   deploysSucceeded: () =>
     commitStatusesSucceeded(gitRun(["rev-parse", "HEAD"]).stdout?.trim() ?? ""),

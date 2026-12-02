@@ -62,29 +62,6 @@ export function originMasterCheck(gitRun) {
   return head !== "" && head === (gitRun(["rev-parse", "origin/master"]).stdout?.trim() ?? "");
 }
 
-/**
- * TEST ONLY: `PROD_MIGRATE_GATE_TEST` = JSON `{ manifest?, applied?: string[] | "local" }`, honoured ONLY inside a jest
- * worker (JEST_WORKER_ID set), like schema-drift.mjs's SCHEMA_DRIFT_PRISMA_CLI. `applied` stands in for the
- * "_prisma_migrations" read ("local" = every folder of this tree); `manifest` replaces DEPLOY_GATED_FOLDERS. Outside a
- * jest worker it is ignored, and says so. Returns null when not in effect.
- * @param {NodeJS.ProcessEnv} env
- * @param {{ error: Function }} [log]
- */
-export function gateTestOverride(env, log = console) {
-  const raw = env.PROD_MIGRATE_GATE_TEST;
-  if (!raw) return null;
-  if (!env.JEST_WORKER_ID) {
-    log.error(
-      "prod-migrate: PROD_MIGRATE_GATE_TEST is ignored outside test (JEST_WORKER_ID unset); the real gate runs",
-    );
-    return null;
-  }
-  log.error(
-    "prod-migrate: WARNING — PROD_MIGRATE_GATE_TEST override in effect; the deploy-gated read is NOT real",
-  );
-  return JSON.parse(raw);
-}
-
 /** Parse every `--release-gated=<a>[,<b>]` / `--release-gated <a>` argument into a Set of folder names. */
 export function parseReleaseGated(argv) {
   const out = new Set();

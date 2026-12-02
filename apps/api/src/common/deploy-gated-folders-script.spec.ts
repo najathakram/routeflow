@@ -18,6 +18,10 @@ import { pathToFileURL } from "node:url";
 const API_DIR = path.resolve(__dirname, "../..");
 const LIB_HREF = pathToFileURL(path.resolve(API_DIR, "scripts/lib/deploy-gated-folders.mjs")).href;
 const PROD_MIGRATE = path.resolve(API_DIR, "scripts/prod-migrate.mjs");
+// NODE_OPTIONS splits on spaces and backslashes are escapes there, so the --require path uses forward slashes.
+const FAKE_GATE_DB_PRELOAD = path
+  .resolve(__dirname, "testing/fake-gate-db.cjs")
+  .replace(/\\/g, "/");
 
 const ADD = "20261201000100_staff_roles_surface_layouts";
 const USE = "20261201000900_counter_group_stamp";
@@ -314,11 +318,15 @@ describe("prod-migrate.mjs enforces the guard", () => {
   describe("end to end: a refused run exits with its code and never reaches prisma", () => {
     let dir: string;
     let fakePrisma: string;
-    // A real folder of this tree, gated through the test-only PROD_MIGRATE_GATE_TEST manifest, so a run with a gated
-    // folder present is proven today (before 20261201000900 is in master).
-    const GATED_HERE = "20261129000400_invoice_line_grouping";
-    const NEEDS = "20261129000000_return_item_never_billed_qty";
-    const testManifest = { [GATED_HERE]: { requires: NEEDS, why: "test" } };
+    // No hook in the script (B1553 ruling, Amendment 1): the jest-only preload testing/fake-gate-db.cjs lists the real
+    // gated folder USE in this tree's migrations folder (so a run with a gated folder present is proven before USE is in
+    // master) and stands in for `pg` without opening a socket. Every stand-in writes a FAKE_GATE_DB marker to stderr.
+    const fakeGate = (db: "applied" | "down") => ({
+      NODE_OPTIONS: `--require ${FAKE_GATE_DB_PRELOAD}`,
+      FAKE_GATE_DB: db,
+      FAKE_GATE_DIR: path.resolve(API_DIR, "prisma/migrations"),
+      FAKE_GATE_FOLDER: USE,
+    });
 
     beforeAll(() => {
       dir = mkdtempSync(path.join(os.tmpdir(), "gated-e2e-"));
@@ -336,7 +344,7 @@ describe("prod-migrate.mjs enforces the guard", () => {
     const prodMigrate = (args: string[], extra: Record<string, string | undefined> = {}) => {
       const env: NodeJS.ProcessEnv = { ...process.env };
       delete env.DATABASE_URL;
-      delete env.PROD_MIGRATE_GATE_TEST;
+      delete env.NODE_OPTIONS;
       for (const k of Object.keys(env))
         if (k.startsWith("RAILWAY_") || k.startsWith("POSTGRES_")) delete env[k];
       Object.assign(env, {
@@ -364,35 +372,38 @@ describe("prod-migrate.mjs enforces the guard", () => {
       res.stdout.includes("STUB_NPX_RAN") || res.stdout.includes("=== prisma migrate status ===");
 
     it("a gated folder present and _prisma_migrations unreachable: exit 5, no prisma command", () => {
-      const res = prodMigrate([], {
-        PROD_MIGRATE_GATE_TEST: JSON.stringify({ manifest: testManifest }),
-      });
+      const res = prodMigrate([], fakeGate("down"));
       expect(res.signal).toBeNull();
+      expect(res.stderr).toContain(`FAKE_GATE_DB: listing ${USE}`);
+      expect(res.stderr).toContain("FAKE_GATE_DB: refusing the connection (no socket opened)");
       expect(res.stderr).toContain("could not read _prisma_migrations");
       expect(reachedPrisma(res)).toBe(false);
       expect(res.status).toBe(5);
     });
 
     it("a gated folder present with its read stubbed as applied: the gate passes and the run goes on", () => {
-      const res = prodMigrate([], {
-        PROD_MIGRATE_GATE_TEST: JSON.stringify({ manifest: testManifest, applied: "local" }),
-      });
+      const res = prodMigrate([], fakeGate("applied"));
       expect(res.signal).toBeNull();
-      expect(res.stderr).toContain("PROD_MIGRATE_GATE_TEST override in effect");
+      expect(res.stderr).toContain(`FAKE_GATE_DB: listing ${USE}`);
+      expect(res.stderr).toContain(
+        "FAKE_GATE_DB: every listed folder reported applied (no socket opened)",
+      );
       expect(res.stdout).toContain("no gated folder pending");
       expect(res.stdout).toContain("STUB_NPX_RAN");
       expect(res.status).not.toBe(4);
       expect(res.status).not.toBe(5);
     });
 
-    it("the override is ignored outside a jest worker (JEST_WORKER_ID unset), and says so", () => {
-      const res = prodMigrate(["--release-gated=2026_typo"], {
-        JEST_WORKER_ID: undefined,
-        PROD_MIGRATE_GATE_TEST: JSON.stringify({ applied: "local" }),
-      });
-      expect(res.stderr).toContain("PROD_MIGRATE_GATE_TEST is ignored outside test");
-      expect(res.stderr).not.toContain("override in effect");
-      expect(res.status).toBe(4);
+    it("the preload refuses to load outside a jest worker (JEST_WORKER_ID unset): the run never starts", () => {
+      const res = prodMigrate([], { ...fakeGate("applied"), JEST_WORKER_ID: undefined });
+      expect(res.signal).toBeNull();
+      expect(res.stderr).toContain(
+        "fake-gate-db.cjs is a jest-only fixture: JEST_WORKER_ID is unset",
+      );
+      expect(res.stderr).not.toContain("FAKE_GATE_DB:");
+      expect(res.stdout).not.toContain("Target host");
+      expect(reachedPrisma(res)).toBe(false);
+      expect(res.status).not.toBe(0);
     });
 
     it("--release-gated=<unknown> from this tree: exit 4, no migrate status, no deploy", () => {
