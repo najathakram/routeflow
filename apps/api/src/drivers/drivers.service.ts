@@ -366,6 +366,10 @@ export class DriversService {
     }
 
     await this.prisma.tenantTransaction(async (tx) => {
+      // B1578: lock the User row first, the order every Driver writer takes (B1557). This transaction deletes the
+      // Driver row and then writes the User, so without it, it races a change off DRIVER or a permit enable on
+      // the same user into a deadlock (P2034).
+      await tx.$executeRaw`SELECT 1 FROM "User" WHERE id = ${driver.userId} FOR UPDATE`;
       const linkedUser = await tx.user.findUnique({
         where: { id: driver.userId },
         select: { role: true },

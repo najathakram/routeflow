@@ -3,7 +3,8 @@
  * Driver row follows the role. (b) operator -> DRIVER writes one ACTIVE row; (c) DRIVER -> operator sets it INACTIVE,
  * or is a coded 409 with a SCHEDULED run; (d) two concurrent driver-permit enables leave one row and no error.
  * B1557: (d2) a permit enable racing a change to DRIVER, and (d3) two concurrent changes to DRIVER, do the same.
- * B1578: (d4) retiring the row (off DRIVER) interleaved with an enable for the same user does not deadlock.
+ * B1578: (d4) retiring the row (off DRIVER) interleaved with an enable for the same user does not deadlock; (d5) nor
+ * does deleting the driver (DriversService.remove) interleaved with a move off DRIVER.
  *
  * Run via `npm run local:test:db`. The tenant is a throwaway `qa-drvrow-<run>` slug approved by `assertTestTenant`;
  * afterAll deletes exactly what it made.
@@ -11,7 +12,7 @@
 import { randomUUID } from "crypto";
 import { UserRole, UserStatus } from "@prisma/client";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
-import { ensureDriverRow, retireDriverRow } from "../drivers/drivers.service";
+import { DriversService, ensureDriverRow, retireDriverRow } from "../drivers/drivers.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { UsersService } from "./users.service";
@@ -26,6 +27,7 @@ describeDb("users: the Driver row follows the role (B862, SA-1171)", () => {
   let prisma: PrismaService;
   let ctx: TenantContextService;
   let users: UsersService;
+  let drivers: DriversService;
   let tenantId: string;
   let n = 0;
 
@@ -57,6 +59,7 @@ describeDb("users: the Driver row follows the role (B862, SA-1171)", () => {
       send: jest.fn().mockResolvedValue(undefined),
     };
     users = new UsersService(prisma, email as never, { get: () => undefined } as never);
+    drivers = new DriversService(prisma, { get: () => undefined } as never);
     const slug = assertTestTenant(`qa-drvrow-${RUN}`, SPEC);
     tenantId = (await prisma.tenant.create({ data: { slug, name: `Driver row ${slug}` } })).id;
   }, 120_000);
@@ -212,5 +215,34 @@ describeDb("users: the Driver row follows the role (B862, SA-1171)", () => {
     const out = await Promise.allSettled([offDriver, enable]);
     expect(outcomes(out)).toEqual(["fulfilled", "fulfilled"]);
     expect(await rows(u.id)).toHaveLength(1);
+  }, 30_000);
+
+  /**
+   * B1578 (third writer, R-929): DriversService.remove deleted the Driver row and then wrote the User, while a
+   * move off DRIVER holds the User and then retires the Driver row. Here the move takes its User lock, pauses so
+   * the remove runs into it, then retires the row and changes the role, in its caller's order.
+   */
+  it("(d5) REG-B1578 deleting a driver interleaved with a move off DRIVER: no deadlock", async () => {
+    const u = await mkUser(UserRole.OPERATOR);
+    await update(u.id, { role: UserRole.DRIVER });
+    const [d] = await rows(u.id);
+    const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const offDriver = ctx.run(tenantId, () =>
+      prisma.tenantTransaction(async (tx) => {
+        await tx.$executeRaw`SELECT 1 FROM "User" WHERE id = ${u.id} FOR UPDATE`;
+        await pause(400); // the remove runs here
+        await retireDriverRow(tx as never, u.id);
+        await tx.user.update({ where: { id: u.id }, data: { role: UserRole.OPERATOR } });
+      }),
+    );
+    await pause(100);
+    const remove = ctx.run(tenantId, () => drivers.remove(d.id, UserRole.TENANT_ADMIN));
+    const out = await Promise.allSettled([offDriver, remove]);
+    expect(outcomes(out)).toEqual(["fulfilled", "fulfilled"]);
+    expect(await rows(u.id)).toHaveLength(0);
+    // the move committed first, so the remove saw an OPERATOR: the login stays, the flag is cleared
+    const after = await prisma.user.findUniqueOrThrow({ where: { id: u.id } });
+    expect(after.role).toBe(UserRole.OPERATOR);
+    expect(after.canActAsDriver).toBe(false);
   }, 30_000);
 });
