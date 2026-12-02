@@ -145,8 +145,8 @@ export class BookkeepingController {
   // list) is the primary caller; ids may also be Expense ids (see service).
   @Post("bills/bulk-mark-paid")
   @HttpCode(HttpStatus.OK)
-  bulkMarkPaid(@Body() dto: BulkMarkPaidDto) {
-    return this.bookkeepingService.bulkMarkPaid(dto);
+  bulkMarkPaid(@Body() dto: BulkMarkPaidDto, @CurrentUser() user: JwtPayload) {
+    return this.bookkeepingService.bulkMarkPaid(dto, user.sub);
   }
 
   @Post("expenses")

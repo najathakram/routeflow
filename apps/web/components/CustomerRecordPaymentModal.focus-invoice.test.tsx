@@ -1,12 +1,14 @@
 import * as React from "react";
 import { fireEvent, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
 import { clearPaymentKeyRegistry } from "@routeflow/types/payment-submit-key";
+import { previewRoute } from "@/test-utils/payment-preview-fake";
 import { CustomerRecordPaymentModal } from "./CustomerRecordPaymentModal";
 
 /**
- * Row 661 (Ask 1): `focusInvoiceId`. "Mark paid" on the New order Account strip opens this dialog with ONE invoice first
- * and the amount at its balance. The other rows stay editable (a cheque that covers two invoices still works); with no
- * prop the dialog is exactly as before (empty amount, oldest first).
+ * Row 661 (Ask 1): `focusInvoiceId`. "Mark paid" on the New order Account strip opens this dialog with the amount at ONE
+ * invoice's balance. W-1503 A5: a focus is a pinned row ("Set by you"), never a sort key, so the rows stay oldest first
+ * and a larger amount spreads around the pin; without SPLIT_PAYMENT_BY_HAND the form pays that one invoice. With no
+ * prop the dialog is as before (empty amount, oldest first).
  */
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
@@ -14,6 +16,11 @@ jest.mock("next/navigation", () => ({
 jest.mock("@/lib/auth-context", () => ({
   ...jest.requireActual("@/lib/auth-context"),
   useAuth: () => ({ user: { id: "u1", role: "OPERATOR" } }),
+}));
+let mockDenied: string[] = [];
+jest.mock("@/lib/api/my-permissions", () => ({
+  ...jest.requireActual("@/lib/api/my-permissions"),
+  useDeniedGroups: () => mockDenied,
 }));
 const mockPost = jest.fn();
 const open = (id: string, n: string, issued: string, balanceDue: number) => ({
@@ -24,19 +31,17 @@ const open = (id: string, n: string, issued: string, balanceDue: number) => ({
   createdAt: `${issued}T00:00:00.000Z`,
   balanceDue,
 });
+const mockOpen = [
+  open("a", "INV-A", "2026-08-01", 100),
+  open("b", "INV-B", "2026-09-01", 200),
+  open("c", "INV-C", "2026-10-01", 50),
+];
+const mockPreview = jest.fn(previewRoute(() => mockOpen)); // W-1503 A5: the server's plan
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
-    get: jest.fn(async () => ({
-      data: {
-        data: [
-          open("a", "INV-A", "2026-08-01", 100),
-          open("b", "INV-B", "2026-09-01", 200),
-          open("c", "INV-C", "2026-10-01", 50),
-        ],
-        meta: {},
-      },
-    })),
-    post: (url: string, ...a: unknown[]) => mockPost(url, ...a),
+    get: jest.fn(async () => ({ data: { data: mockOpen, meta: {} } })),
+    post: (url: string, ...a: unknown[]) =>
+      url === "/invoices/payments/preview" ? mockPreview(url, ...a) : mockPost(url, ...a),
   },
 }));
 
@@ -55,31 +60,41 @@ describe("CustomerRecordPaymentModal: focusInvoiceId (row 661)", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     clearPaymentKeyRegistry();
+    mockDenied = [];
   });
 
-  it("puts the focused invoice first and starts the amount at its balance", async () => {
+  it("pins the focused invoice at its balance and starts the amount there; rows stay oldest first", async () => {
     renderWithProviders(
       <CustomerRecordPaymentModal customerId="c1" focusInvoiceId="b" onClose={jest.fn()} />,
     );
-    await waitFor(() => expect(numbers()).toEqual(["INV-B", "INV-A", "INV-C"]));
+    await waitFor(() => expect(applyInputs()).toEqual(["", "200", ""]));
+    expect(numbers()).toEqual(["INV-A", "INV-B", "INV-C"]);
+    expect((screen.getAllByPlaceholderText("0.00")[0] as HTMLInputElement).value).toBe("200");
+    expect(within(screen.getAllByRole("row")[2]).getByText(/set by you/i)).toBeInTheDocument();
+  });
+
+  it("the other rows stay editable, and a larger amount spreads around the pin oldest first", async () => {
+    renderWithProviders(
+      <CustomerRecordPaymentModal customerId="c1" focusInvoiceId="b" onClose={jest.fn()} />,
+    );
+    await waitFor(() => expect(applyInputs()).toEqual(["", "200", ""]));
+    fireEvent.change(screen.getAllByPlaceholderText("0.00")[0], { target: { value: "250" } });
+    await waitFor(() => expect(applyInputs()).toEqual(["50", "200", ""]));
+    const rows = screen.getAllByRole("row").slice(1);
+    fireEvent.change(within(rows[2]).getByRole("spinbutton"), { target: { value: "10" } });
+    await waitFor(() => expect(applyInputs()).toEqual(["40", "200", "10"]));
+  });
+
+  it("without SPLIT_PAYMENT_BY_HAND a focus pays that one invoice (a scope of one)", async () => {
+    mockDenied = ["FINANCE"];
+    renderWithProviders(
+      <CustomerRecordPaymentModal customerId="c1" focusInvoiceId="b" onClose={jest.fn()} />,
+    );
+    await waitFor(() => expect(numbers()).toEqual(["INV-B"]));
     await waitFor(() =>
       expect((screen.getAllByPlaceholderText("0.00")[0] as HTMLInputElement).value).toBe("200"),
     );
-    expect(applyInputs()).toEqual(["200", "", ""]);
-  });
-
-  it("the other rows stay editable, and a larger amount spills to them oldest first", async () => {
-    renderWithProviders(
-      <CustomerRecordPaymentModal customerId="c1" focusInvoiceId="b" onClose={jest.fn()} />,
-    );
-    await waitFor(() => expect(applyInputs()).toEqual(["200", "", ""]));
-    fireEvent.change(screen.getAllByPlaceholderText("0.00")[0], { target: { value: "250" } });
-    await waitFor(() => expect(applyInputs()).toEqual(["200", "50", ""]));
-    const rows = screen.getAllByRole("row").slice(1);
-    fireEvent.change(within(rows[2]).getByRole("spinbutton"), { target: { value: "10" } });
-    expect(
-      (within(screen.getAllByRole("row")[3]).getByRole("spinbutton") as HTMLInputElement).value,
-    ).toBe("10");
+    expect(mockPreview.mock.calls.at(-1)?.[1]).toMatchObject({ scopeInvoiceIds: ["b"] });
   });
 
   it("with no focus the dialog is unchanged: oldest first and an empty amount", async () => {
@@ -101,5 +116,6 @@ describe("CustomerRecordPaymentModal: focusInvoiceId (row 661)", () => {
       <CustomerRecordPaymentModal customerId="c1" invoiceIds={["c", "a"]} onClose={jest.fn()} />,
     );
     await waitFor(() => expect(numbers()).toEqual(["INV-A", "INV-C"]));
+    expect(mockPreview.mock.calls.at(-1)?.[1]).toMatchObject({ scopeInvoiceIds: ["c", "a"] });
   });
 });

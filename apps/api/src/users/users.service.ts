@@ -14,6 +14,16 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
 import { SUPPORT_SESSION_REFUSAL_MESSAGE } from "../auth/guards/no-impersonation.guard";
 import { assertNotWalkIn } from "../customers/walk-in-protected";
 import { assertMayChangeAccount } from "./admin-account-protection";
+import { requestAuditActor } from "../audit/request-actor";
+import {
+  USER_EVENTS,
+  auditUserChanges,
+  auditUserCreated,
+  lockUserForAudit,
+  readUserForAudit,
+  type UserAuditEvent,
+  type UserAuditTx,
+} from "./people-audit";
 import { ConfigService } from "@nestjs/config";
 import { User, UserRole, UserStatus } from "@prisma/client";
 import * as crypto from "crypto";
@@ -292,6 +302,34 @@ export class UsersService {
     };
   }
 
+  /**
+   * W-1504 PR-5b (R10): runs a staff-account change inside `tx` between its audit reads. The User row is locked and
+   * `before` read under the lock, the change runs, `after` is read, and one row per changed event is written, all in
+   * the writer's transaction (a failed audit insert rolls the change back). An account with no business (a platform
+   * login) has no tenant history, so it is changed without a row.
+   */
+  private async withUserAudit<T>(
+    tx: UserAuditTx,
+    user: { id: string; tenantId: string | null },
+    events: readonly UserAuditEvent[],
+    change: () => T | Promise<T>,
+  ): Promise<Awaited<T>> {
+    const tenantId = user.tenantId;
+    if (!tenantId) return await change();
+    const before = await lockUserForAudit(tx, tenantId, user.id);
+    const result = await change();
+    const after = await readUserForAudit(tx, user.id);
+    await auditUserChanges(tx, {
+      tenantId,
+      userId: user.id,
+      actor: requestAuditActor(),
+      before,
+      after,
+      events,
+    });
+    return result;
+  }
+
   async createOperator(dto: CreateOperatorDto) {
     // B862 / SA-1171 K2: a driver account needs a driver profile, so it is created from the Drivers page (one writer).
     if (dto.role === UserRole.DRIVER) {
@@ -310,23 +348,34 @@ export class UsersService {
     const tempPassword = `${crypto.randomBytes(3).toString("hex").toUpperCase()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
     const hashedPassword = await bcrypt.hash(tempPassword, 10);
 
-    const user = await this.prisma.forTenant().user.create({
-      data: {
-        email: dto.email,
-        username: dto.username,
-        password: hashedPassword,
-        role: UserRole.OPERATOR,
-        forcePasswordChange: true,
-      },
-      select: {
-        id: true,
-        username: true,
-        email: true,
-        role: true,
-        status: true,
-        forcePasswordChange: true,
-        tenantId: true,
-      },
+    // W-1504 PR-5b (R10): the account and its `user.created` row commit together.
+    const user = await this.prisma.tenantTransaction(async (tx) => {
+      const row = await tx.user.create({
+        data: {
+          email: dto.email,
+          username: dto.username,
+          password: hashedPassword,
+          role: UserRole.OPERATOR,
+          forcePasswordChange: true,
+        },
+        select: {
+          id: true,
+          username: true,
+          email: true,
+          role: true,
+          status: true,
+          forcePasswordChange: true,
+          tenantId: true,
+        },
+      });
+      if (row.tenantId)
+        await auditUserCreated(tx, {
+          tenantId: row.tenantId,
+          userId: row.id,
+          actor: requestAuditActor(),
+          after: row,
+        });
+      return row;
     });
 
     await this.sendSetPasswordInvite(user.id, user.email, user.username, user.tenantId);
@@ -359,15 +408,17 @@ export class UsersService {
       user.status === UserStatus.ACTIVE
     )) {
       // F03 slice 2 (SA-1096): a deactivated account's live reset/verify links die in the same transaction.
-      return this.prisma.tenantTransaction(async (tx) => {
-        const updated = await tx.user.update({
-          where: { id: userId },
-          data: { status: dto.status },
-          select,
-        });
-        if (deactivating) await revokeUserLinkTokens(tx, userId);
-        return updated;
-      });
+      return this.prisma.tenantTransaction(async (tx) =>
+        this.withUserAudit(tx, user, [USER_EVENTS.status], async () => {
+          const updated = await tx.user.update({
+            where: { id: userId },
+            data: { status: dto.status },
+            select,
+          });
+          if (deactivating) await revokeUserLinkTokens(tx, userId);
+          return updated;
+        }),
+      );
     }
     // Deactivating an active admin: read the tenant's active admins FOR UPDATE inside the same transaction as the
     // write, so two admins deactivating each other at once serialize and the second sees the first's change.
@@ -384,13 +435,15 @@ export class UsersService {
             "This is the workspace's only active admin. Make someone else an admin before deactivating this account.",
         });
       }
-      const updated = await tx.user.update({
-        where: { id: userId },
-        data: { status: dto.status },
-        select,
+      return this.withUserAudit(tx, user, [USER_EVENTS.status], async () => {
+        const updated = await tx.user.update({
+          where: { id: userId },
+          data: { status: dto.status },
+          select,
+        });
+        await revokeUserLinkTokens(tx, userId);
+        return updated;
       });
-      await revokeUserLinkTokens(tx, userId);
-      return updated;
     });
   }
 
@@ -541,20 +594,27 @@ export class UsersService {
       if (roleChanged && previousRole === UserRole.DRIVER && !user.canActAsDriver) {
         await retireDriverRow(tx, userId);
       }
-      const row = await tx.user.update({
-        where: { id: userId },
-        data,
-        select: {
-          id: true,
-          username: true,
-          email: true,
-          role: true,
-          status: true,
-          isAdmin: true,
-          canActAsDriver: true,
-          forcePasswordChange: true,
-        },
-      });
+      const write = () =>
+        tx.user.update({
+          where: { id: userId },
+          data,
+          select: {
+            id: true,
+            username: true,
+            email: true,
+            role: true,
+            status: true,
+            isAdmin: true,
+            canActAsDriver: true,
+            forcePasswordChange: true,
+          },
+        });
+      // W-1504 PR-5b (R10): a role change writes `user.role-changed`, and `user.permissions-changed` when entering the
+      // operator role adds the default-denied groups. The permission columns move only with the role, so an
+      // identity-only edit takes no audit lock.
+      const row = roleChanged
+        ? await this.withUserAudit(tx, user, [USER_EVENTS.role, USER_EVENTS.permissions], write)
+        : await write();
       if (emailWritten || roleChanged) await revokeUserLinkTokens(tx, userId);
       // B862 / SA-1171 K1: a user who becomes a DRIVER gets their Driver row in this same transaction (one writer).
       if (roleChanged && dto.role === UserRole.DRIVER)
@@ -761,10 +821,15 @@ export class UsersService {
     const user = await this.prisma.forTenant().user.findUnique({ where: { id: userId } });
     if (!user) throw new NotFoundException("User not found");
     assertMayChangeAccount(user, callerRole);
-    await this.prisma.forTenant().user.update({
-      where: { id: userId },
-      data: { failedLoginAttempts: 0, lockedUntil: null },
-    });
+    // W-1504 PR-5b (R10): the unlock and its `user.unlocked` row commit together.
+    await this.prisma.tenantTransaction(async (tx) =>
+      this.withUserAudit(tx, user, [USER_EVENTS.unlocked], () =>
+        tx.user.update({
+          where: { id: userId },
+          data: { failedLoginAttempts: 0, lockedUntil: null },
+        }),
+      ),
+    );
     return { id: userId, unlocked: true };
   }
 
@@ -777,13 +842,16 @@ export class UsersService {
     const hashedPassword = await bcrypt.hash(tempPassword, 10);
     // B461: a reset kills a pending login-email change (one requested from a stolen session must not outlive it), in
     // the same transaction as the write. User row first, then the burn: the lock order of confirm and changeStatus.
-    await this.prisma.tenantTransaction(async (tx) => {
-      await tx.user.update({
-        where: { id: userId },
-        data: { password: hashedPassword, forcePasswordChange: true },
-      });
-      await revokeUserEmailChanges(tx, userId);
-    });
+    // W-1504 PR-5b (R10): `user.password-reset` records the first-sign-in flag only, never the password or its hash.
+    await this.prisma.tenantTransaction(async (tx) =>
+      this.withUserAudit(tx, user, [USER_EVENTS.passwordReset], async () => {
+        await tx.user.update({
+          where: { id: userId },
+          data: { password: hashedPassword, forcePasswordChange: true },
+        });
+        await revokeUserEmailChanges(tx, userId);
+      }),
+    );
 
     // N2 review fix: never email a set-password link for a deactivated/deleted
     // account — an admin resetting a SUSPENDED/INACTIVE user's password (e.g. to
@@ -805,19 +873,21 @@ export class UsersService {
     }
     // F03 slice 2 (SA-1096): a privilege change burns the account's live links in the same transaction.
     const updated = await this.prisma.tenantTransaction(async (tx) => {
-      const row = await tx.user.update({
-        where: { id: userId },
-        data: { isAdmin: !user.isAdmin },
-        select: {
-          id: true,
-          username: true,
-          email: true,
-          role: true,
-          status: true,
-          isAdmin: true,
-          canActAsDriver: true,
-        },
-      });
+      const row = await this.withUserAudit(tx, user, [USER_EVENTS.admin], () =>
+        tx.user.update({
+          where: { id: userId },
+          data: { isAdmin: !user.isAdmin },
+          select: {
+            id: true,
+            username: true,
+            email: true,
+            role: true,
+            status: true,
+            isAdmin: true,
+            canActAsDriver: true,
+          },
+        }),
+      );
       await revokeUserLinkTokens(tx, userId);
       return row;
     });
@@ -846,19 +916,21 @@ export class UsersService {
     if (newValue) await this.observeDriverRowGate("toggleDriverPermit", user.tenantId);
     return this.prisma.tenantTransaction(async (tx) => {
       if (newValue) await ensureDriverRow(tx, user);
-      return tx.user.update({
-        where: { id: userId },
-        data: { canActAsDriver: newValue },
-        select: {
-          id: true,
-          username: true,
-          email: true,
-          role: true,
-          status: true,
-          isAdmin: true,
-          canActAsDriver: true,
-        },
-      });
+      return this.withUserAudit(tx, user, [USER_EVENTS.driverPermit], () =>
+        tx.user.update({
+          where: { id: userId },
+          data: { canActAsDriver: newValue },
+          select: {
+            id: true,
+            username: true,
+            email: true,
+            role: true,
+            status: true,
+            isAdmin: true,
+            canActAsDriver: true,
+          },
+        }),
+      );
     });
   }
 

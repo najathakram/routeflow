@@ -87,6 +87,7 @@ describe("ReturnsService.create — customer lock mutual exclusion (§5 fix-roun
       const tx = {
         return: txReturn,
         returnItem: { findMany: jest.fn().mockResolvedValue([]) },
+        stockMovement: { findMany: jest.fn().mockResolvedValue([]) }, // B1531: no SALE rows, no shelf lift
         order: prisma.order,
         customer: prisma.customer,
         $executeRaw: jest.fn().mockResolvedValue(0),

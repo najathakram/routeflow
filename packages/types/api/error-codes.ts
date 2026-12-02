@@ -360,6 +360,8 @@ export const API_ERROR_CODES = {
   RETURN_LINE_COUNT_SHAPE: "RETURN_LINE_COUNT_SHAPE",
   /** SA-1042 B9b, POST /returns 400: one product has both line items and pooled items in one payload. */
   RETURN_LINE_MIXED_WITH_POOLED: "RETURN_LINE_MIXED_WITH_POOLED",
+  /** B1531, POST /returns 409: a driver's return of a product whose pack no evidence proves, on an order whose stock was booked out. */
+  RETURN_BASIS_UNRESOLVED: "RETURN_BASIS_UNRESOLVED",
   INVOICE_CHANGED_CONCURRENTLY: "INVOICE_CHANGED_CONCURRENTLY",
   LABEL_NAME_TAKEN: "LABEL_NAME_TAKEN",
   LABEL_CHANGE_IN_PROGRESS: "LABEL_CHANGE_IN_PROGRESS",

@@ -592,7 +592,7 @@ describeDb("B1530: an invoice back-sync settles the order's stock, real Postgres
     expect(await stockOf(s.order.id, s.pA.id)).toEqual({ sum: -10, onHand: 94 });
   });
 
-  it("characterisation: a refused route order, draft saved first, then a return of 10 is refused (on-hand stays 10 low)", async () => {
+  it("REG-B1531 a refused route order, draft saved first, then a return of 10 is taken (on-hand back to 100)", async () => {
     const s = await seedDeliveredWithDraft("p", {
       route: true,
       status: "REFUSED",
@@ -602,8 +602,9 @@ describeDb("B1530: an invoice back-sync settles the order's stock, real Postgres
     await edit(s, [{ id: s.item.id, productId: s.pA.id, description: "A", qty: 0, unitPrice: 5 }]);
     const line = await prisma.orderItem.findUnique({ where: { id: s.line.id } });
     expect({ qty: Number(line!.qty), status: line!.status }).toEqual({ qty: 0, status: "PENDING" });
-    const refused = await receivedReturn(s, 10).catch((e: Error) => e);
-    expect((refused as Error).message).toBe("Return qty exceeds what is left on this line: 0.");
-    expect(await stockOf(s.order.id, s.pA.id)).toEqual({ sum: -10, onHand: 90 });
+    // B1531: the cap holds the order's shelf gap (10 booked out, 0 on the lowered line), so the goods come back.
+    // Before the fix: 400 "Return qty exceeds what is left on this line: 0." and on-hand stayed at 90.
+    await receivedReturn(s, 10);
+    expect(await stockOf(s.order.id, s.pA.id)).toMatchObject({ onHand: 100 });
   });
 });
