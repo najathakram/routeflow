@@ -374,7 +374,7 @@ export function refReader({ repoDir, ref, gitFn = git, ready = () => true }) {
  * when its commit is not there yet. A path missing from a ref reads as ""; an unavailable ref or a git failure reads as
  * null (never as ""), so the verdict fails closed. delta(base): files changed base..origin/master, or null.
  */
-export function gitSources({ repoDir, pr, sha, git: gitFn = git, okFn = ok }) {
+export function gitSources({ repoDir, pr, sha, git: gitFn = git, okFn = ok, masterTip = null }) {
   let masterReady = null;
   let headReady = null;
   const fetchOk = (ref) => {
@@ -385,9 +385,22 @@ export function gitSources({ repoDir, pr, sha, git: gitFn = git, okFn = ok }) {
       return false;
     }
   };
-  const master = () =>
-    (masterReady ??=
-      fetchOk("master") || okFn(repoDir, ["rev-parse", "--verify", "origin/master^{commit}"]));
+  // A failed fetch leaves whatever origin/master was fetched last, possibly long ago: the lag comes from today's
+  // master, so a delta against the old ref misses the newest commits (R-903). The local ref is usable only if it
+  // already contains the master tip the lag was measured against (masterTip()); with no tip it is unknown.
+  const localHasTip = () => {
+    let tip = null;
+    try {
+      tip = masterTip?.() ?? null;
+    } catch {
+      return false;
+    }
+    return (
+      /^[0-9a-f]{40}$/.test(String(tip)) &&
+      okFn(repoDir, ["merge-base", "--is-ancestor", tip, "origin/master"])
+    );
+  };
+  const master = () => (masterReady ??= fetchOk("master") || localHasTip());
   const head = () =>
     (headReady ??=
       okFn(repoDir, ["cat-file", "-e", `${sha}^{commit}`]) ||

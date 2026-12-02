@@ -356,7 +356,7 @@ test("(a) a delta file under strictFreshPrefixes or dbPrefixes, or packages/type
   ]) {
     const v = verdict({ lag: 45, paths: ["apps/web/lib/a.ts"], delta: delta(d) });
     assert.equal(v.ok, false, d);
-    assert.match(v.detail, new RegExp(d.replace(/[.*+?^${}()|[]\]/g, "\$&")), d);
+    assert.ok(v.detail.includes(d), d);
     assert.equal(
       verdict({ lag: 20, paths: ["apps/web/lib/a.ts"], delta: delta(d) }).ok,
       true,
@@ -451,4 +451,73 @@ test("the 60 rule is a switch: overlapRuleOn false (or absent) keeps the plain 2
   assert.equal(off.ok, false);
   assert.match(off.detail, /45 behind master \(max 20\); needs a fresh Verify/);
   assert.equal(verdict({ ...args, lag: 20 }).ok, true);
+});
+
+// R-903 MAJOR: a failed master fetch used to fall back to whatever local origin/master happened to exist, so the delta
+// was diffed against an old master and "no overlap" passed at 45 behind. Fetch failed => master is only usable when
+// the local origin/master already contains the tip the lag was measured against; otherwise unknown, so the 20 rule.
+function staleMasterRepos() {
+  const r = twoRepos();
+  r.put("docs/a.md", "1\n");
+  sh(r.work, "add", ".");
+  sh(r.work, "commit", "-q", "-m", "one");
+  const base = sh(r.work, "rev-parse", "HEAD");
+  r.put("apps/api/prisma/schema/sales.prisma", "model X {}\n");
+  sh(r.work, "add", ".");
+  sh(r.work, "commit", "-q", "-m", "two");
+  const tip = sh(r.work, "rev-parse", "HEAD");
+  sh(r.work, "push", "-q", "origin", "master");
+  sh(r.root, "clone", "-q", r.origin, r.clone);
+  const noFetch = (dir, args) => {
+    if (args[0] === "fetch") throw new Error("network down");
+    return sh(dir, ...args);
+  };
+  return { ...r, base, tip, noFetch };
+}
+
+test("PLANTED master fetch fails, a stale local origin/master, 45 behind: refused (R-903)", () => {
+  const r = staleMasterRepos();
+  sh(r.clone, "update-ref", "refs/remotes/origin/master", r.base); // the clone never saw "two"
+  for (const masterTip of [undefined, () => r.tip, () => null]) {
+    const s = gitSources({ repoDir: r.clone, pr: 1, sha: r.base, git: r.noFetch, masterTip });
+    assert.equal(s.delta(r.base), null, "the stale ref is not a delta source");
+    assert.equal(s.commits(r.base), null);
+    assert.equal(s.readMaster("docs/a.md"), null);
+  }
+  // what the desk then does with it: no delta, no commit list => the plain 20 rule at 45 behind
+  const v = staleVerdict({
+    lag: 45,
+    paths: ["apps/api/src/orders/x.ts"],
+    delta: null,
+    capped: true,
+    nonDeskCommits: null,
+    config,
+    readPr: () => "",
+    readMaster: () => null,
+  });
+  assert.equal(v.ok, false);
+});
+
+test("a failed fetch is fine when local origin/master already contains the tip the lag was measured against", () => {
+  const r = staleMasterRepos(); // clone's origin/master is current (tip)
+  const s = gitSources({
+    repoDir: r.clone,
+    pr: 1,
+    sha: r.base,
+    git: r.noFetch,
+    masterTip: () => r.base, // measured against an older tip: local has it and more
+  });
+  assert.deepEqual(
+    s.delta(r.base).map((f) => f.filename),
+    ["apps/api/prisma/schema/sales.prisma"],
+  );
+  assert.equal(s.commits(r.base).length, 1);
+  const unrelated = gitSources({
+    repoDir: r.clone,
+    pr: 1,
+    sha: r.base,
+    git: r.noFetch,
+    masterTip: () => "f".repeat(40), // a tip the clone has never seen
+  });
+  assert.equal(unrelated.delta(r.base), null);
 });

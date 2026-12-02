@@ -717,6 +717,18 @@ test("PLANTED F3b: a non-desk merge since the tested base: the 20 rule", async (
     /REFUSED tested-base-fresh: .*1 commit\(s\) since the tested base are not a desk merge \(9999999 docs\(code-map\)/,
   );
 });
+test("PLANTED R-903: master fetch fails (no delta, no commit list), 45 behind, a tiny API delta: refused", async () => {
+  const w = world({
+    testedLag: 45,
+    files: [{ filename: "apps/web/components/list-kit/ListShell.tsx" }],
+    delta: ["docs/readme.md"],
+  });
+  const r = await desk(w, ON, 1, ["--apply"], tmp(), {
+    sources: { readPr: () => "", readMaster: () => null, commits: () => null, delta: () => null },
+  });
+  assert.ok(!r.merged, r.lines);
+  assert.match(r.lines, /REFUSED tested-base-fresh: .*(unknown|cut at 300)/);
+});
 test("F3b: commits the desk merged itself (desk-state recentMerges) do not count as non-desk", async () => {
   const w = world({
     testedLag: 45,

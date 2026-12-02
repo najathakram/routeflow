@@ -346,7 +346,16 @@ export async function evaluate(
         // the tested base touches this PR's files or their imports; migrations, schema and pricing stay at maxBehind.
         const wide = testedLag !== null && testedLag > maxBehind;
         const src = wide
-          ? (overlapSources ?? gitSources({ repoDir: REPO_DIR, pr: n, sha }))
+          ? (overlapSources ??
+            gitSources({
+              repoDir: REPO_DIR,
+              pr: n,
+              sha,
+              // the master tip the lag above was measured against: a failed fetch may use local origin/master only
+              // if it already contains this commit
+              masterTip: () =>
+                ghJson(gh, ["api", `repos/${config.repo}/commits/master`])?.sha ?? null,
+            }))
           : { readPr: () => "", readMaster: () => "" };
         // delta: local git first (no file cap); the compare API's list (cut at 300) is the fallback
         const gitDelta = wide ? (src.delta?.(tb.base) ?? null) : null;
