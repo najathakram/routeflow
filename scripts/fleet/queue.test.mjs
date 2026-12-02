@@ -174,7 +174,7 @@ test("nextFor: own delta first; never a PR this seat already read or claimed", (
 });
 
 /** Fake gh: one PR with given comments; records posts. */
-function fakeGh({ comments = [], body = "", files = null } = {}) {
+function fakeGh({ comments = [], body = "", files = null, builder = "sess-builder-1" } = {}) {
   const calls = [];
   const gh = (args) => {
     const a = args.join(" ");
@@ -184,6 +184,12 @@ function fakeGh({ comments = [], body = "", files = null } = {}) {
         { number: 9000, headRefOid: SHA, isDraft: false, files: [{ path: "scripts/x.mjs" }] },
       ]);
     if (args[0] === "pr" && args[1] === "view") return JSON.stringify({ headRefOid: SHA });
+    if (a.includes(`commits/${SHA}/status`))
+      return JSON.stringify({
+        statuses: builder
+          ? [{ context: "fleet/builder", state: "success", description: `sess=${builder}` }]
+          : [],
+      });
     if (/pulls\/9000\/files/.test(a))
       return (files ?? [["scripts/x.mjs", ""]])
         .map(([n, prev]) => JSON.stringify([n, prev, prev ? "renamed" : "modified", 1, 0]))
@@ -197,7 +203,7 @@ function fakeGh({ comments = [], body = "", files = null } = {}) {
   };
   return { gh, calls };
 }
-const run = (argv, f, dir = fs.mkdtempSync(path.join(os.tmpdir(), "rq-"))) => {
+const run = (argv, f, dir = fs.mkdtempSync(path.join(os.tmpdir(), "rq-")), session = null) => {
   const out = [];
   const err = [];
   const code = main(argv, {
@@ -206,6 +212,7 @@ const run = (argv, f, dir = fs.mkdtempSync(path.join(os.tmpdir(), "rq-"))) => {
     dir,
     now: () => T0,
     tierOf: () => ({ tier: 1, cls: "red" }),
+    session,
     log: { log: (s) => out.push(s), error: (s) => err.push(s) },
   });
   return { code, out: out.join("\n"), err: err.join("\n"), dir };
@@ -256,6 +263,7 @@ test("claim --dry-run posts nothing; verdict-line prints the canonical line for 
     pr: 9000,
     sha: SHA,
     verdict: "PASS",
+    session: null,
   });
 });
 
@@ -352,6 +360,39 @@ test("claim ids never collide: same-minute claims get distinct ids; a reused --r
   assert.match(reused.err, /already used on #9000/);
 });
 
+// ── Builder ≠ reader: the session that pushed the head ───────────────────────
+test("verdict-line and claim carry this session; a claim from the builder session is refused", () => {
+  const f = fakeGh();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rq-"));
+  const argv = [
+    "verdict-line",
+    "--pr",
+    "9000",
+    "--seat",
+    "pc-7",
+    "--reviewer",
+    "R-1",
+    "--verdict",
+    "FAIL",
+    "--sha",
+    SHA,
+  ];
+  const line = run(argv, f, dir, "sess-reader-9").out;
+  assert.equal(line, `VERDICT R-1 · pc-7 · #9000 at ${SHA} · FAIL · sess=sess-reader-9`);
+  assert.equal(parseVerdict(line).session, "sess-reader-9");
+  const own = run(["claim", "--pr", "9000", "--seat", "pc-7"], f, dir, "sess-builder-1");
+  assert.equal(own.code, 2);
+  assert.match(own.err, /built by this session/);
+  const other = run(
+    ["claim", "--pr", "9000", "--seat", "pc-7", "--reviewer", "R-5"],
+    f,
+    dir,
+    "sess-reader-9",
+  );
+  assert.equal(other.code, 0, other.err);
+  assert.ok(f.calls.some((x) => x.includes("slot 1 · sess=sess-reader-9")));
+});
+
 // ── R-648d: delta R ids in CLAIM lines, --reviewer and verdict-line ──────────
 test("delta R ids (R-646d, R-597d2) parse in CLAIM lines and are accepted by claim and verdict-line", () => {
   assert.equal(parseClaim(`CLAIM R-646d · pc-7 · #9000 at ${SHA} · slot delta`).reviewer, "R-646d");
@@ -362,4 +403,30 @@ test("delta R ids (R-646d, R-597d2) parse in CLAIM lines and are accepted by cla
   const line = run([...argv, "--verdict", "PASS", "--sha", SHA], f).out;
   assert.equal(parseVerdict(line).reviewer, "R-597d2");
   assert.equal(run(["claim", "--pr", "9000", "--seat", "pc-7", "--reviewer", "R-6x-1"], f).code, 2);
+});
+
+// ── Gaps (plan-w1504 on #4754): a missing builder record is visible; claim says when it skipped the check ──
+test("PLANTED the queue table shows builder recorded / unknown per head", () => {
+  const known = run(["build"], fakeGh());
+  const md = fs.readFileSync(path.join(known.dir, "review-queue.md"), "utf8");
+  assert.ok(md.includes("| PR | head | class | reads | done at head | open items | builder |"), md);
+  assert.match(md, /^\| #9000 \| .*\| recorded \|$/m);
+  const none = run(["build"], fakeGh({ builder: null }));
+  const md2 = fs.readFileSync(path.join(none.dir, "review-queue.md"), "utf8");
+  assert.match(md2, /^\| #9000 \| .*\| \*\*unknown\*\* \|$/m);
+  const j = JSON.parse(fs.readFileSync(path.join(none.dir, "review-queue.json"), "utf8"));
+  assert.equal(j.entries[0].builderKnown, false);
+});
+
+test("PLANTED claim with CLAUDE_CODE_SESSION_ID unset warns that the builder check was skipped", () => {
+  const r = run(["claim", "--pr", "9000", "--seat", "pc-7", "--reviewer", "R-5"], fakeGh());
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.err, /CLAUDE_CODE_SESSION_ID is unset: the builder check was skipped/);
+  const withSess = run(
+    ["claim", "--pr", "9000", "--seat", "pc-7", "--reviewer", "R-5"],
+    fakeGh(),
+    undefined,
+    "sess-reader-9",
+  );
+  assert.doesNotMatch(withSess.err, /unset/);
 });

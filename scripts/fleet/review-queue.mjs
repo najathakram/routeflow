@@ -15,7 +15,15 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { appendLog, fleetDir, ghJson, ghRun, loadConfig, writeAtomic } from "./lib.mjs";
+import {
+  appendLog,
+  builderFromStatuses,
+  fleetDir,
+  ghJson,
+  ghRun,
+  loadConfig,
+  writeAtomic,
+} from "./lib.mjs";
 import { isDocsOnly, listFiles, marksNeeded, prPaths } from "./read-rule.mjs";
 import {
   R_ID,
@@ -163,11 +171,13 @@ export function render(entries, at) {
     ``,
     `Built ${at} from GitHub by the fleet scheduler (scripts/fleet/review-queue.mjs, every 5 min). Do not edit by hand.`,
     ``,
-    `Take work: \`node scripts/fleet/review-queue.mjs next --seat <seat>\`, then \`claim --pr N --seat <seat>\`. Post the verdict as a PR comment whose FIRST line is \`VERDICT R-<n> · <seat> · #<pr> at <40-char head sha> · PASS|FAIL\` (\`verdict-line --sha <the sha you read>\` prints it, and refuses if the head moved). R ids are never shared between seats. The merge desk counts only that line, on the exact head sha. Two-read PRs: both slots may be claimed at once, by different seats. Never read a PR your own seat built. A claim lapses after ${CLAIM_TTL_MIN} min without a verdict.`,
+    `Take work: \`node scripts/fleet/review-queue.mjs next --seat <seat>\`, then \`claim --pr N --seat <seat>\`. Post the verdict as a PR comment whose FIRST line is \`VERDICT R-<n> · <seat> · #<pr> at <40-char head sha> · PASS|FAIL · sess=<session id>\` (\`verdict-line --sha <the sha you read>\` prints it with your session, and refuses if the head moved). R ids are never shared between seats. The merge desk counts only that line, on the exact head sha, and never a read from the session that pushed the head. Two-read PRs: both slots may be claimed at once, by different seats. Never read a PR your own seat built; \`claim\` refuses one your session pushed. A claim lapses after ${CLAIM_TTL_MIN} min without a verdict.`,
     ``,
-    `| PR | head | class | reads | done at head | open items |`,
-    `|---|---|---|---|---|---|`,
+    `| PR | head | class | reads | done at head | open items | builder |`,
+    `|---|---|---|---|---|---|---|`,
   ];
+  // builder: whether the head carries a fleet/builder record. "unknown" means the desk cannot tell the builder's
+  // session from a reader's on this head (and, with requireVerdictSession, counts no read on it).
   for (const e of open)
     lines.push(
       `| #${e.pr} | \`${e.sha.slice(0, 10)}\` | ${e.cls} | ${e.need} | ${e.done.join(", ") || "-"} | ${e.items
@@ -176,9 +186,9 @@ export function render(entries, at) {
             ? `delta for ${i.seat} (${i.prior} at ${i.from.slice(0, 10)})${i.claimedBy ? ` claimed ${i.claimedBy}` : ""}`
             : `slot ${i.slot}${i.claimedBy ? ` claimed ${i.claimedBy}` : " OPEN"}`,
         )
-        .join("; ")} |`,
+        .join("; ")} | ${e.builderKnown ? "recorded" : "**unknown**"} |`,
     );
-  if (!open.length) lines.push(`| - | | | | | nothing waiting |`);
+  if (!open.length) lines.push(`| - | | | | | nothing waiting | |`);
   const fail = entries.filter((e) => e.state === "fail");
   const done = entries.filter((e) => e.state === "done");
   lines.push(
@@ -228,8 +238,12 @@ export function build({
     // REST files API, as the desk reads it: old AND new path of each rename.
     const paths = prPaths(listFiles(gh, config.repo, p.number));
     const need = readsNeeded({ paths, tier: t.tier, config });
-    entries.push(
-      entryFor({
+    const st = ghJson(gh, [
+      "api",
+      `repos/${config.repo}/commits/${p.headRefOid}/status?per_page=100`,
+    ]);
+    entries.push({
+      ...entryFor({
         pr: p.number,
         sha: p.headRefOid,
         cls: t.cls,
@@ -239,7 +253,8 @@ export function build({
         claims: listClaims(gh, config.repo, p.number),
         now: now(),
       }),
-    );
+      builderKnown: builderFromStatuses(st.statuses) !== null,
+    });
   }
   const keep = new Set(prs.map((p) => p.headRefOid));
   writeAtomic(cacheFile, Object.fromEntries(Object.entries(cache).filter(([s]) => keep.has(s))));
@@ -301,9 +316,12 @@ export function main(
     log = console,
     now = () => Date.now(),
     tierOf,
+    session = process.env.CLAUDE_CODE_SESSION_ID ?? null,
   } = {},
 ) {
   const o = args(argv);
+  // This reader's session, appended to CLAIM and VERDICT lines so the desk can tell it from the builder's.
+  const sess = /^[\w-]{4,60}$/.test(session ?? "") ? ` · sess=${session}` : "";
   if (o._ === "build") {
     const r = build({ gh, config, dir, now, tierOf });
     const open = r.entries.filter((e) => e.state === "read").length;
@@ -349,7 +367,17 @@ export function main(
     const other = [...(used.get(reviewer) ?? [])].filter((s) => s !== o.seat);
     if (other.length)
       return (log.error(`${reviewer} is already used on #${n} by ${other.join(", ")}`), 2);
-    const line = `CLAIM ${reviewer} · ${o.seat} · #${n} at ${e.sha} · slot ${item.slot}`;
+    const st = ghJson(gh, ["api", `repos/${config.repo}/commits/${e.sha}/status?per_page=100`]);
+    if (sess && builderFromStatuses(st.statuses) === session)
+      return (
+        log.error(`#${n}: head ${e.sha.slice(0, 10)} was built by this session; read another PR`),
+        2
+      );
+    if (!sess)
+      log.error(
+        `claim: CLAUDE_CODE_SESSION_ID is unset: the builder check was skipped and this CLAIM carries no sess= (run it from a Claude session)`,
+      );
+    const line = `CLAIM ${reviewer} · ${o.seat} · #${n} at ${e.sha} · slot ${item.slot}${sess}`;
     if (o["dry-run"]) return (log.log(`would post: ${line}`), 0);
     gh([
       "api",
@@ -403,7 +431,7 @@ export function main(
     );
     if (other.length)
       return (log.error(`${o.reviewer} is already used on #${o.pr} by ${other.join(", ")}`), 2);
-    log.log(`VERDICT ${o.reviewer} · ${o.seat} · #${o.pr} at ${o.sha} · ${o.verdict}`);
+    log.log(`VERDICT ${o.reviewer} · ${o.seat} · #${o.pr} at ${o.sha} · ${o.verdict}${sess}`);
     return 0;
   }
   log.error(

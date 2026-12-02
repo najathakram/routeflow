@@ -2,6 +2,7 @@ import React from "react";
 import { Document, Page, Text, View } from "@react-pdf/renderer";
 import type { MonthlyStatement, StatementLineItem } from "./statement.service";
 import { fmtPdfDate } from "../common/pdf-date";
+import { PdfHowToPay } from "../common/pdf-how-to-pay";
 import {
   DANGER,
   GRAY,
@@ -152,6 +153,9 @@ export function StatementPdfTemplate({
             </Text>
           </View>
         ) : null}
+
+        {/* W-1475 S4a: the remittance tab's rows; nothing prints when no field is set. */}
+        <PdfHowToPay rows={tenant?.howToPay} color={navy} />
 
         <StatementFooter tenant={tenant} generatedAt={generatedAt} styles={styles} />
       </Page>
