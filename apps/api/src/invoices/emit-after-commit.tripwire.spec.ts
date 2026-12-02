@@ -15,6 +15,24 @@ const SRC = path.resolve(__dirname, "..");
 const TX_OPENERS = /(^|\.)(tenantTransaction|\$transaction|withAfterCommit|withPaymentEditRef)$/;
 const DIRECT_EMIT = /(^|\.)gateway\.emit\w+$/;
 
+/** Every non-spec .ts file under invoices/, as "invoices/<rel>" with "/" separators. */
+function invoicesSources(dir = path.join(SRC, "invoices")): string[] {
+  const out: string[] = [];
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) out.push(...invoicesSources(p));
+    else if (/\.ts$/.test(e.name) && !/\.(spec|test)\.ts$/.test(e.name))
+      out.push(path.relative(SRC, p).replace(/\\/g, "/"));
+  }
+  return out.sort();
+}
+
+const SCAN_LIST = [
+  "invoices/invoices.service.ts",
+  "invoices/payment-void-tx.ts",
+  "credit-notes/credit-notes.service.ts",
+];
+
 /** Every direct `gateway.emit*` call that sits inside a tx-opener's function argument. */
 function emitsInsideTx(fileName: string, text: string): string[] {
   const sf = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true);
@@ -56,12 +74,16 @@ describe("#2175 tripwire: no gateway.emit* inside a transaction callback", () =>
     for (const src of clean) expect(emitsInsideTx("control.ts", src)).toEqual([]);
   });
 
-  it.each([
-    "invoices/invoices.service.ts",
-    "invoices/payment-void-tx.ts",
-    "credit-notes/credit-notes.service.ts",
-  ])("%s has no direct emit inside a transaction callback", (rel) => {
+  it.each(SCAN_LIST)("%s has no direct emit inside a transaction callback", (rel) => {
     expect(emitsInsideTx(rel, fs.readFileSync(path.join(SRC, rel), "utf8"))).toEqual([]);
+  });
+
+  it("the scan list is every invoices file with withAfterCommit(", () => {
+    const opensAfterCommit = invoicesSources().filter((rel) =>
+      /withAfterCommit\(/.test(fs.readFileSync(path.join(SRC, rel), "utf8")),
+    );
+    expect(opensAfterCommit.length).toBeGreaterThanOrEqual(2);
+    expect(opensAfterCommit.filter((rel) => !SCAN_LIST.includes(rel))).toEqual([]);
   });
 
   it("never passes vacuously: the queued sites exist, and credit notes still emit (after the tx)", () => {
