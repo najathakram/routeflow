@@ -419,9 +419,13 @@ export class SettingsBillingController {
     const planKey = dto?.planKey;
     // AUTOPAY-1 PR-1 (C5): the shown terms are compared inside the gate, so on BOTH paths before any session is created
     // or reused (a pick's gate runs under the hold, before the slot lists or opens a session)
-    const gate = async () => {
+    const judge = async () => {
       const selfPay = await this.checkoutGate(user, planKey);
       if (dto?.shown) await this.assertShownTermsHold(tenantId, planKey, selfPay, dto.shown);
+      return selfPay;
+    };
+    const gate = async () => {
+      await judge();
     };
     // a plan pick runs the gate itself, under the checkout's hold (and early), after the wall; no pick: as before
     if (planKey)
@@ -429,8 +433,14 @@ export class SettingsBillingController {
         surface: "TENANT_SELF",
         pick: { planKey, gate },
       });
-    await gate();
-    return this.billing.createCheckoutSession(tenantId, { surface: "TENANT_SELF" });
+    const selfPay = await judge();
+    // AUTOPAY-1 PR-A1 fix 1: only a Pay now opened under the active_no_card verdict is marked (it books the ledger move)
+    return this.billing.createCheckoutSession(tenantId, {
+      surface: "TENANT_SELF",
+      ...(selfPay?.eligible && selfPay.reason === "active_no_card"
+        ? { payNow: "active_no_card" as const }
+        : {}),
+    });
   }
 
   /**
@@ -504,6 +514,11 @@ export class SettingsBillingController {
       throw new ForbiddenException({ message: PLAN_PICK_OFF_MESSAGE, reason: "plan_pick_off" });
     }
     const { selfPay } = await this.subscription.getSubscription(tenantId);
+    // AUTOPAY-1 PR-A1: an ACTIVE business with no card pays the plan it holds (bodyless) once its switch is on; a plan
+    // PICK stays refused whatever the verdict, before the eligible early return below would let it through.
+    if (planKey && selfPay?.reason === "active_no_card") {
+      throw planGateRefusal(API_ERROR_CODES.PLAN_PICK_ASK_FOR_LINK);
+    }
     if (selfPay?.eligible) return selfPay;
     if (await this.cardFirst?.isEnabled()) {
       // card-first: a TRIAL business that picks a plan pays now (a bodyless TRIAL request is still refused)
