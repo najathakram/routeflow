@@ -4,7 +4,7 @@
 > One file per module: every source file with its exports, public methods and routes. Use it to find
 > the file before opening anything; the hand-written area files explain WHY. Source sha: `_meta.json` `generated.sha`.
 
-3810 files in 129 modules.
+3820 files in 129 modules.
 
 - api `apps/api/src/`: 6 files, [_root](api/_root.md)
 - api `apps/api/src/analytics/`: 4 files, [analytics](api/analytics.md)
@@ -29,9 +29,9 @@
 - api `apps/api/src/estimates/`: 7 files, [estimates](api/estimates.md)
 - api `apps/api/src/gateways/`: 3 files, [gateways](api/gateways.md)
 - api `apps/api/src/import/`: 38 files, [import](api/import.md)
-- api `apps/api/src/inventory/`: 53 files, [inventory](api/inventory.md)
+- api `apps/api/src/inventory/`: 54 files, [inventory](api/inventory.md)
 - api `apps/api/src/invoices/`: 140 files, [invoices](api/invoices.md)
-- api `apps/api/src/legacy-import/`: 42 files, [legacy-import](api/legacy-import.md)
+- api `apps/api/src/legacy-import/`: 44 files, [legacy-import](api/legacy-import.md)
 - api `apps/api/src/messages/`: 5 files, [messages](api/messages.md)
 - api `apps/api/src/messaging/`: 21 files, [messaging](api/messaging.md)
 - api `apps/api/src/notifications/`: 3 files, [notifications](api/notifications.md)
@@ -50,7 +50,7 @@
 - api `apps/api/src/recurring-invoices/`: 9 files, [recurring-invoices](api/recurring-invoices.md)
 - api `apps/api/src/regulated/`: 33 files, [regulated](api/regulated.md)
 - api `apps/api/src/restrictions-settings/`: 10 files, [restrictions-settings](api/restrictions-settings.md)
-- api `apps/api/src/returns/`: 35 files, [returns](api/returns.md)
+- api `apps/api/src/returns/`: 37 files, [returns](api/returns.md)
 - api `apps/api/src/route-hits/`: 6 files, [route-hits](api/route-hits.md)
 - api `apps/api/src/route-optimization/`: 6 files, [route-optimization](api/route-optimization.md)
 - api `apps/api/src/routes/`: 38 files, [routes](api/routes.md)
@@ -74,7 +74,7 @@
 - api `apps/api/src/units/`: 9 files, [units](api/units.md)
 - api `apps/api/src/uploads/`: 3 files, [uploads](api/uploads.md)
 - api `apps/api/src/users/`: 12 files, [users](api/users.md)
-- api `apps/api/src/vendor-bills/`: 21 files, [vendor-bills](api/vendor-bills.md)
+- api `apps/api/src/vendor-bills/`: 22 files, [vendor-bills](api/vendor-bills.md)
 - web `apps/web/app/`: 6 files, [app](web/app.md)
 - web `apps/web/app/(auth)/`: 15 files, [app-auth](web/app-auth.md)
 - web `apps/web/app/(dashboard)/`: 502 files, [app-dashboard](web/app-dashboard.md)
@@ -97,7 +97,7 @@
 - web `apps/web/components/insights/`: 6 files, [components-insights](web/components-insights.md)
 - web `apps/web/components/inventory/`: 4 files, [components-inventory](web/components-inventory.md)
 - web `apps/web/components/invoices/`: 1 files, [components-invoices](web/components-invoices.md)
-- web `apps/web/components/list-kit/`: 3 files, [components-list-kit](web/components-list-kit.md)
+- web `apps/web/components/list-kit/`: 7 files, [components-list-kit](web/components-list-kit.md)
 - web `apps/web/components/money/`: 1 files, [components-money](web/components-money.md)
 - web `apps/web/components/portal-limits/`: 2 files, [components-portal-limits](web/components-portal-limits.md)
 - web `apps/web/components/price-history/`: 2 files, [components-price-history](web/components-price-history.md)
