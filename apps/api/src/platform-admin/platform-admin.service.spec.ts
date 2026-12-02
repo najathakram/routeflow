@@ -3813,6 +3813,20 @@ describe("PlatformAdminService — audit provenance", () => {
         });
       });
 
+      // #4828 MINOR 1: the interval is the row's billing interval, else its cycle (billingIntervalOf), never the raw column
+      it.each([
+        ["a yearly row with no stamped interval says year", "ANNUAL", "year"],
+        ["a monthly row with no stamped interval says month", "MONTHLY", "month"],
+      ])("A4.10 %s", async (_n, cycle, interval) => {
+        (prisma as any).tenantSubscription.findUnique.mockResolvedValue({
+          ...cardPayer,
+          billingInterval: null,
+          cycle,
+        });
+        await service.updateTenantPriceOverride(TENANT_ID, { monthly: 129 } as any, ADMIN_ID);
+        expect(notifyFeeChanged.mock.calls[0][1]).toMatchObject({ interval });
+      });
+
       it("A4.3 no card subscription: no email, notice none", async () => {
         (prisma as any).tenantSubscription.findUnique.mockResolvedValue({
           ...cardPayer,
