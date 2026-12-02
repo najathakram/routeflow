@@ -351,6 +351,9 @@ const CODE_COPY: Record<string, string> = {
   // SA-862 (W-706): confirming an unconfirmed payment on an invoice a card payment already filled.
   [API_ERROR_CODES.UNCONFIRMED_PAYMENT_SUPERSEDED]:
     "This invoice is already paid. Void this unconfirmed payment, or move it to the customer's credit.",
+  // W-1473 C6: a bounced check stays bounced; the money that replaces it is a new payment.
+  [API_ERROR_CODES.PAYMENT_BOUNCED_FINAL]:
+    "This check bounced, so it can't be reopened. Record the replacement as a new payment.",
   // SA-832 / 453: a subscribe / checkout on a workspace a payment may not reinstate. Fixed sentence, no cause named.
   [API_ERROR_CODES.TENANT_ADMIN_LOCKED]:
     "This workspace is locked and can't take a payment right now. Please contact support.",
