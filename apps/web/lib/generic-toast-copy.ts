@@ -45,7 +45,11 @@ import { sellingRestrictedCopy } from "./selling-restricted-copy";
 import { RULE_ERROR_COPY } from "./restriction-rule-errors";
 import { PRICE_RIGHTS_COPY } from "./price-rights-copy";
 import { paymentKeyRefusalCopy } from "@routeflow/types/payment-submit-key";
-import { ADJUSTMENT_KEY_REUSED_COPY, isAdjustmentKeyReused } from "@routeflow/types/sale-attempt";
+import {
+  ADJUSTMENT_KEY_REUSED_COPY,
+  invoiceCreateKeyCopy,
+  isAdjustmentKeyReused,
+} from "@routeflow/types/sale-attempt";
 import { paymentRefusalCopy } from "@routeflow/types/payment-refusal-copy";
 
 /**
@@ -309,12 +313,15 @@ const CODE_COPY: Record<string, string> = {
   // SA-733r5 (billing go-live): a manual-pay account completes card setup through its RouteFlow contact, and a card
   // checkout already in progress blocks a second one. Fixed sentences; no ids.
   [API_ERROR_CODES.EXTERNAL_PAYMENT_USE_CATCHUP]:
-    "Your account is invoiced directly. Your RouteFlow contact will send you a secure link to set up card payment.",
+    "Your account is billed by invoice, so plan changes go through us. Contact us to change your plan.",
   // SA-774 (card first, then active): a plan is picked at checkout; fixed sentences, no ids.
   [API_ERROR_CODES.USE_PLAN_CHANGE]:
     "Your plan is paid by card. Use Change plan to switch, and the new price is prorated.",
   [API_ERROR_CODES.CHECKOUT_PAYMENT_PROCESSING]:
     "Your card payment is still being confirmed. This change is available once it clears.",
+  // AUTOPAY-1 W2.12 (SA-C 7307573633): the card-first switch couldn't be read; a plan pick changed nothing.
+  [API_ERROR_CODES.CARD_FIRST_UNAVAILABLE]:
+    "Couldn't change your plan right now. Nothing was changed. Try again in a moment.",
   [API_ERROR_CODES.CHOOSE_PLAN_AT_CHECKOUT]:
     "Choose your plan at checkout. Your plan starts once your payment clears.",
   [API_ERROR_CODES.CATCHUP_SESSION_OPEN]:
@@ -344,6 +351,9 @@ const CODE_COPY: Record<string, string> = {
   // SA-862 (W-706): confirming an unconfirmed payment on an invoice a card payment already filled.
   [API_ERROR_CODES.UNCONFIRMED_PAYMENT_SUPERSEDED]:
     "This invoice is already paid. Void this unconfirmed payment, or move it to the customer's credit.",
+  // W-1473 C6: a bounced check stays bounced; the money that replaces it is a new payment.
+  [API_ERROR_CODES.PAYMENT_BOUNCED_FINAL]:
+    "This check bounced, so it can't be reopened. Record the replacement as a new payment.",
   // SA-832 / 453: a subscribe / checkout on a workspace a payment may not reinstate. Fixed sentence, no cause named.
   [API_ERROR_CODES.TENANT_ADMIN_LOCKED]:
     "This workspace is locked and can't take a payment right now. Please contact support.",
@@ -620,6 +630,8 @@ export function genericToastCopy(err: unknown, surfaceRefusal?: string): string 
   // B1415 M1b: an adjustment key reused for a different adjustment means the first one landed. Fixed copy, by code
   // and reason (the stock adjustment hooks no longer touch the response body).
   if (isAdjustmentKeyReused(err)) return ADJUSTMENT_KEY_REUSED_COPY;
+  const invoiceKey = invoiceCreateKeyCopy(err); // IF-1a: POST /invoices' 409 reused key / 410 removed target
+  if (invoiceKey) return invoiceKey;
   const coded = codedToastCopy(err);
   if (coded) return coded;
   if (!err || typeof err !== "object") return GENERIC_COPY;

@@ -167,6 +167,7 @@ export function BillingShellBanner({
         <PaymentDueBanner
           mode="failed-renewal"
           role={role}
+          view={view}
           dismiss={state.dismiss}
           hideBillingLink={onBillingPage}
         />

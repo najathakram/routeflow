@@ -89,14 +89,14 @@
 - **Lesson:** **Merge only through a gate that lists EVERY check run at the exact head sha, required or not, and refuses on FAILURE, CANCELLED, TIMED_OUT or pending (SKIPPED and NEUTRAL pass). The same gate asserts head == the reviewed sha, base == master and not draft. A watcher that prints one check is not a gate.**
 - **Guard:** `tools/lead-kit/merge-gate.sh` in the specs repo (every check at the head sha; head/base/draft asserts). Cf. [[L-335]].
 
-### L-335 · 2026-10-22 · process · a PR's green CI can be for a stale merge ref; after master moves, the check must run on a merge ref whose base is current master
-
-- **Symptom:** #3586 needed update-branch twice before it could merge: its CI was green, but GitHub's merge ref had been built against an older master, so the green said nothing about the merge that would actually land.
-- **Root cause:** GitHub recomputes the PR merge ref lazily; a check that ran before master moved (or after a close/reopen) tested the old base. "All green" was true of a different commit than the one the merge would create.
-- **Lesson:** **Before merging, confirm the checks ran on a merge ref whose base is the CURRENT master: `pulls/N`'s `merge_commit_sha` must have current master among its parents (the run log's "Merge X into Y" names it). If not, update the branch (a merge commit, never a force push), check the PR's own patch-id is unchanged, get the reviewer's re-pin at the new head, and wait for fresh checks; a green from an older base is not a gate. Exception: a master delta disjoint from the PR in files AND package needs no rerun (the base only moved somewhere the PR cannot reach); any shared module reruns.**
-- **Guard:** the lead's merge procedure (update-branch, then fresh CI) and the memory note on close/reopen testing a stale merge ref; none automatic. Cf. [[L-323]].
-
 ## tooling
+
+### L-430 · 2026-12-02 · tooling · a CI job resolves the tree it tests from the PR state when the run starts, never from github.sha on a reopened event and never by fetching a merge ref by name (#4796)
+
+- **Symptom:** a reopened PR ran its checks on the merge GitHub had built before the close, without a commit that had landed on master since (a run tested a merge missing #4779), and a lane that fetched `refs/pull/N/merge` by name died with exit 128 because closing deletes that ref until GitHub rebuilds it.
+- **Root cause:** on a `pull_request` event `github.sha` is the merge GitHub had when the event fired, which a reopen can carry from before the close, and GitHub rebuilds an idle PR's merge only when asked, so it can lag master. A by-name merge ref exists only while GitHub keeps it.
+- **Lesson:** **A job that tests a PR resolves the exact merge commit once, when the run starts, and every lane checks out that sha: the merge's parents must be a base that contains master's tip as of the run's `created_at` and the run's own head (not the current tip, which fails healthy queued runs). On a conflict, a moved head or a timeout it fails loud naming the shas; it never falls back to `github.sha`, and no step fetches a merge ref by name. Push and dispatch pass `github.sha` through. Cf. [[L-335]].**
+- **Guard:** `scripts/ci/resolve-merge.mjs` and `scripts/ci/resolve-merge.test.mjs` (the parent rule, the event-time base, the fail-loud paths, the step env wiring); the `resolve` job in `.github/workflows/ci.yml`, which lanes, Parity and Verify check out.
 
 ### L-428 · 2026-11-30 · tooling · a path-filtered test's inputs are in its workflow's paths, and two PRs green alone can break master together (#4638, #4625)
 
@@ -192,6 +192,13 @@
 - **Guard:** none automatic; the install order in [[L-254]] (`npm ci --ignore-scripts`, `prisma generate`, build `packages/*`), `npm run local:drift` against the compose DB, and the executed-query rule. Cf. archived L-176. Extended 2026-10-21: a DB-backed spec that needs reference data (a published plan catalog) passed on a seeded dev database and failed in CI's fresh replay database. A DB spec seeds the reference data it needs through the shipped idempotent publishers, behind the local-DB guard, and is proved once against an empty migrated database.
 
 ## domain
+
+### L-429 · 2026-12-01 · domain · a scoped reader takes its business id as a required argument and refuses an empty one before any query (#4751)
+
+- **Symptom:** `configReaderOf` accepted a call with no business id, and one caller made such a call.
+- **Root cause:** the id was an optional parameter, so leaving it out compiled and ran instead of failing.
+- **Lesson:** **Make the business id of a scoped reader a required parameter with no default, and refuse a null, undefined or empty value with a coded error before any query. Sweep every caller with a scan pin, because a type that allows `null` or `undefined` still compiles at a call site that forgot the id.**
+- **Guard:** `apps/api/src/invoices/invoice-line-grouping.spec.ts`: "a missing tenantId (null / undefined / "") is refused with a coded error and runs no query" and "every caller in apps/api/src passes a tenantId" (both red on master); error code `SYSTEM_CONFIG_TENANT_REQUIRED`.
 
 ### L-427 · 2026-11-30 · domain · when a quantity feeds money, store its billed and never-billed split once, when the state is claimed under the lock, and every money reader takes one helper (#4597, B1458)
 
@@ -318,6 +325,7 @@
 - **Root cause:** the brief named the call sites, and the change declared "the single add-on ledger writer" without sweeping the tree, so an unnamed writer kept a second formula.
 - **Lesson:** **Before declaring one writer for a ledger or event stream, grep the whole tree for every emit of those events and every `amountDelta:` site, not only the call sites the brief named. Route each one through the writer or exempt it explicitly.**
 - **Guard:** #2186: `subscribe()` (`subscription-mutation.service.ts` :395-421 at review) was the writer the sweep missed and now calls `emitAddonDelta`. On master, `ADDON_ENABLED/DISABLED` is emitted only in `billing/addon-ledger.ts`. No structural pin yet; propose one beside `mrr-paying-predicate.parity.spec.ts`.
+- **Recurrence (2026-12-01, B1530, #4710):** the same shape on stock. Order stock has one settle (`settleStockForEdit`, behind `applyStockMovements`), but the invoice-to-order back-sync (`recomputeOrderFromInvoices`) rewrote order lines' sale qty without it. A delivered order's draft raised 10 to 12 left the SALE rows at -10, and the ledger agreed with itself, so the drift report could not see it. Sweep every writer of an order line's `qty`/`status`/units, not only the screens that edit orders. When a second path settles after delivery, decide what a cut means before it books a credit: goods that left come back only through a Return (IF-1S section 13a). Guard: `apps/api/src/invoices/backsync-stock-parity.db.spec.ts` (REG-B1530, real Postgres, each pin red under its own mutant).
 
 ## security
 
@@ -357,13 +365,6 @@
 - **Root cause:** the box committed on every keystroke and a scanner types digits as keys, so each prefix was a valid quantity and the last one accepted stayed.
 - **Lesson:** **Where a scanner can type into a focused box, hold the text and commit once on a boundary through the screen's own commit path, refuse an out-of-range whole with one sentence, and clear the held ref before the commit so the blur after an Enter refocus finds nothing. Make the mode opt-in per screen; the order builder keeps per-keystroke commit. Cf. [[L-385]].**
 - **Guard:** `use-held-qty.ts`; `CounterSaleScreen.qty-hold.test.tsx`, `CounterLineRow.qty-refusal.test.tsx` (a scanned code, Esc, Undo merge).
-
-### L-394 · 2026-11-19 · web · a scroll snap with inertia on reads its speed from the scrub's catch-up, not the hand, and throws a stopped scroll to a far beat; keep inertia off and drive the snap with real wheel input (#4367)
-
-- **Symptom:** on the home wheel a flick that stopped inside the come-apart was thrown to the far end of the wheel about 1.5 s later (T9: 600 to 1118, then 1698).
-- **Root cause:** with `inertia` on, ScrollTrigger's snap takes its velocity from the scrubbed timeline catching up to the page, which keeps moving after the hand has stopped, so it snapped to a beat in the direction of that stale speed.
-- **Lesson:** **A snap on a scrubbed timeline sets `inertia: false` and lets `snapTo` settle on the nearest beat; a snap is proved with real wheel input and the snap switched on, because a test that sets `scrollTo` never feels the speed. A script writes the scroll position only after the person has stopped (a scroll-end wait), or it cancels their scroll.**
-- **Guard:** `apps/web/e2e/84-site-proof-wheel.spec.ts` T9 (real wheel input, snap on; seen red at the middle commit with inertia on); the comment beside `snap` in `public/site/graphics/rf-wheel-up.js`. Cf. [[L-381]], [[L-392]] (the same PR repaired another raw-control-byte pin).
 
 ### L-385 · 2026-11-15 · web · one exported predicate says whether a key starts a scan run; each screen decides only where the scan goes (#4320, B1310, B1314)
 

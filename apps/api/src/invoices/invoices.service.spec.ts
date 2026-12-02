@@ -4,6 +4,7 @@
  * Tests use the standard createMockPrisma() helper so no real DB is needed.
  */
 
+jest.mock("./backsync-stock-settle", () => ({ settleBackSyncStock: jest.fn() })); // B1530: db spec
 // Prevent Jest from traversing ESM-only dependencies
 jest.mock("./invoice-pdf.service", () => ({
   InvoicePdfService: jest.fn().mockImplementation(() => ({
@@ -3255,6 +3256,7 @@ describe("InvoicesService", () => {
         invoice: prisma.invoice,
         invoicePayment: prisma.invoicePayment,
         advancePayment: prisma.advancePayment,
+        auditLog: prisma.auditLog, // W-1503 H-2: the payment.* row
         $executeRaw: jest.fn().mockResolvedValue(0),
       };
       prisma.tenantTransaction.mockImplementationOnce((fn: any) => fn(tx));
@@ -3564,6 +3566,7 @@ describe("InvoicesService", () => {
         invoice: prisma.invoice,
         invoicePayment: prisma.invoicePayment,
         invoiceItem: prisma.invoiceItem,
+        auditLog: prisma.auditLog, // W-1503 H-2: the payment.* row
         $executeRaw: jest.fn().mockResolvedValue(0),
       };
       prisma.tenantTransaction.mockImplementationOnce((fn: any) => fn(tx));
@@ -6186,6 +6189,7 @@ describe("InvoicesService", () => {
           const tx = {
             invoice: prisma.invoice,
             invoicePayment: prisma.invoicePayment,
+            auditLog: prisma.auditLog, // W-1503 H-2: the payment.* row
             $executeRaw: jest.fn().mockResolvedValue(0),
           };
           prisma.tenantTransaction.mockImplementationOnce((fn: any) => fn(tx));

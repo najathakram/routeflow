@@ -9,6 +9,7 @@
 //   startLoad       T2: the bytes of standing rules a session loads at start, one line for the SessionStart hook.
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
+import { isHandMapPath } from "../lib/bookkeeping-trailer.mjs";
 
 const KB = 1024;
 export const POINTERS_MAX_BYTES = 2 * KB;
@@ -53,9 +54,15 @@ function listMapFiles(dir) {
   return out;
 }
 
-/** T9. Lines of `.claude/code-map/**.md` (not INDEX or CHANGELOG) that name one of `paths`, each prefixed with its file. */
+/**
+ * T9. Lines of the hand-written `.claude/code-map/**.md` (not INDEX or CHANGELOG, not the fleet job's
+ * generated/**, which names every file and would fill the cap first) that name one of `paths`, each
+ * prefixed with its file.
+ */
 export function mapPointers(repoDir, paths, cap = POINTERS_MAX_BYTES) {
-  const files = listMapFiles(join(repoDir, ".claude", "code-map"));
+  const files = listMapFiles(join(repoDir, ".claude", "code-map")).filter((f) =>
+    isHandMapPath(relative(repoDir, f)),
+  );
   const wanted = (paths ?? []).filter(Boolean);
   const lines = [];
   let used = 0;

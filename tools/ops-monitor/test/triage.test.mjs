@@ -227,6 +227,9 @@ before(() => {
     RF_SPECS_REMOTE: remote,
     RF_MACHINE: "testbox",
     RF_REPO_ROOT: product,
+    // the filing tree outright, and a throwaway fleet dir: never this machine's ops tree
+    RF_BUG_TREE: product,
+    RF_FLEET_DIR: join(tmp, "fleet"),
     RF_NO_SYNC: "1",
   };
   for (const k of ["RF_LANE", "RF_ACTOR", "RF_MEMBER"]) delete cliEnv[k];

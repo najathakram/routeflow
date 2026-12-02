@@ -40,6 +40,8 @@ function check(name, ok, detail = "") {
   else failed++;
 }
 const leaks = (s) => WORDS.some((w) => s.toLowerCase().includes(w));
+// The output with every commit id (7 to 40 hex) blanked, for checks that search it for a name fragment.
+const withoutCommitIds = (s) => s.replace(/\b[0-9a-f]{7,40}\b/g, "<commit>");
 
 const tmpRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "leak-check-")));
 let n = 0;
@@ -1171,6 +1173,15 @@ try {
   }
   // ---- fix round 1: git C-quoted names (zero-width, full-width, directory, plain non-ASCII) are never printed ----
   {
+    // A HIT line names its commit, and fixture commit ids are random (dates are not pinned), so a banned
+    // name fragment that is also hex ("caf") once matched the id caf66c0e17, not the name (12-02).
+    // The name search ignores commit ids; everything else in the output still counts.
+    const hit = "leak-check: HIT commit caf66c0e17: 1 added line(s) in (path withheld)";
+    check(
+      "name search: a banned hex fragment inside a commit id is not a printed name",
+      !withoutCommitIds(hit).includes("caf") &&
+        withoutCommitIds(`${hit} caf\u00e9`).includes("caf"),
+    );
     const ZW = "\u200b";
     const BS = String.fromCharCode(92); // git writes a quoted byte as a backslash plus three octal digits
     const cases = [
@@ -1202,7 +1213,8 @@ try {
     for (const [label, name, body, banned] of cases) {
       const { repo, base } = baseRepo();
       const head = commit(repo, { [name]: body });
-      const noName = (r) => !banned.some((b) => r.out.includes(b)) && !leaks(r.out);
+      const noName = (r) =>
+        !banned.some((b) => withoutCommitIds(r.out).includes(b)) && !leaks(r.out);
       const withheld = (r) => /added line\(s\) in \(path withheld\)/.test(r.out);
       const rg = cli(repo, ["--range", `${base}..${head}`]);
       check(

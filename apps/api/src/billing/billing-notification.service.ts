@@ -20,7 +20,17 @@ import {
   BillingEmailTemplate,
   RfInvoiceEmailInput,
   RfInvoiceEmailKind,
+  billingSettingsUrl,
 } from "./billing-notification.templates";
+import {
+  type PaymentNotice,
+  noticeClaim,
+  noticeDeadlineDay,
+  paymentNoticeEmail,
+} from "./payment-due-notice";
+import { feeChangeEmail } from "./fee-change-notice";
+import { toCents } from "@routeflow/pricing";
+import type { PaymentNoticeFacts } from "./payment-due.service";
 
 // N3 (2026-09-16): sends billing-lifecycle emails to the tenant admin(s), fail-closed and
 // idempotent per (tenant, milestone[, key]) via BillingNotificationLog's unique constraint.
@@ -43,6 +53,18 @@ export interface RfInvoiceDeliveryResult {
 interface AdminContact {
   email: string;
   name: string;
+}
+
+/** AUTOPAY-1 PR-A4: one super-admin fee change on a card payer, in Stripe's own figures (dollars). */
+export interface FeeChangeFacts {
+  /** The override row's `updatedAt` BEFORE the change (the push's version). */
+  version: Date | string | null;
+  oldAmount: number;
+  newAmount: number;
+  interval: "month" | "year" | null;
+  prorated: boolean;
+  /** The next-cycle day (the period end); null when unknown. */
+  onDay: Date | string | null;
 }
 
 @Injectable()
@@ -148,6 +170,7 @@ export class BillingNotificationService {
       businessName: string,
       dateFor: (d: Date) => string,
     ) => BillingEmailTemplate,
+    progress: { delivered: number } = { delivered: 0 },
   ): Promise<{ admins: number; delivered: number }> {
     const admins = await this.adminsOf(tenantId);
     if (!admins.length) return { admins: 0, delivered: 0 };
@@ -167,9 +190,73 @@ export class BillingNotificationService {
         text: tmpl.text,
         ...(tmpl.replyTo ? { replyTo: tmpl.replyTo } : {}),
       });
-      if (result.delivered) delivered++;
+      if (result.delivered) {
+        delivered++;
+        progress.delivered++;
+      }
     }
     return { admins: admins.length, delivered };
+  }
+
+  /**
+   * AUTOPAY-1 PR-N1: the "pay / add your card" email to every account admin, once per tenant, stage (the reminder is
+   * its own milestone), anchor and amount, through the same claim as every billing email. The link is built before
+   * the claim, so a missing web base never burns one.
+   */
+  async notifyPaymentDue(
+    tenantId: string,
+    notice: PaymentNotice,
+    facts: PaymentNoticeFacts,
+  ): Promise<RfInvoiceDeliveryResult> {
+    const { milestone, key } = noticeClaim(notice, facts);
+    const billingUrl = billingSettingsUrl();
+    const { zone } = await resolveZone(this.prisma, { tenantId });
+    // R-596 F3: worded as a reminder only when the first email's claim exists (a first contact inside the 72 h is not one)
+    const first = noticeClaim({ ...notice, reminder: false }, facts);
+    const wording = {
+      ...notice,
+      reminder: notice.reminder && (await this.claimed(tenantId, first)),
+    };
+    return this.sendIfClaimed(tenantId, milestone, key, (_admin, businessName) =>
+      paymentNoticeEmail({ notice: wording, facts, businessName, zone, billingUrl }),
+    );
+  }
+
+  /**
+   * AUTOPAY-1 PR-A4: the fee-change email to every account admin of a card payer, once per change: the claim is keyed
+   * on the override row's `updatedAt` BEFORE the change and the new amount in cents, so a double submit sends once and a
+   * new amount is a new email. The next-cycle day prints in the business's zone. Never throws (`sendIfClaimed`).
+   */
+  async notifyFeeChanged(
+    tenantId: string,
+    facts: FeeChangeFacts,
+  ): Promise<RfInvoiceDeliveryResult> {
+    const key = `${facts.version ? new Date(facts.version).toISOString() : "none"}:${toCents(facts.newAmount)}`;
+    const { zone } = await resolveZone(this.prisma, { tenantId });
+    const onDay = facts.onDay ? noticeDeadlineDay(new Date(facts.onDay), zone) : null;
+    return this.sendIfClaimed(tenantId, "FEE_CHANGED", key, (_admin, businessName) =>
+      feeChangeEmail({
+        businessName,
+        oldAmount: facts.oldAmount,
+        newAmount: facts.newAmount,
+        interval: facts.interval,
+        prorated: facts.prorated,
+        onDay,
+      }),
+    );
+  }
+
+  /** Whether a claim row exists; a read error reads as no (the plain wording, never a false "Reminder"). */
+  private async claimed(tenantId: string, c: { milestone: string; key: string }): Promise<boolean> {
+    try {
+      const row = await this.prisma.billingNotificationLog.findUnique({
+        where: { tenantId_milestone_key: { tenantId, milestone: c.milestone, key: c.key } },
+        select: { id: true },
+      });
+      return row != null;
+    } catch {
+      return false;
+    }
   }
 
   private async sendIfClaimed(
@@ -182,10 +269,12 @@ export class BillingNotificationService {
       dateFor: (d: Date) => string,
     ) => BillingEmailTemplate,
   ): Promise<RfInvoiceDeliveryResult> {
+    let won = false;
+    const progress = { delivered: 0 };
     try {
-      const won = await this.claim(tenantId, milestone, key);
+      won = await this.claim(tenantId, milestone, key);
       if (!won) return { status: "skipped", recipients: 0 };
-      const { admins, delivered } = await this.deliverToAdmins(tenantId, build);
+      const { admins, delivered } = await this.deliverToAdmins(tenantId, build, progress);
       if (!admins) {
         // Nobody to notify right now - release so a later-added admin still gets it, same
         // "a claim is a promise it was DELIVERED" rule as a failed send below.
@@ -199,6 +288,8 @@ export class BillingNotificationService {
       return { status: "sent", recipients: delivered };
     } catch (e) {
       this.logger.error(`billing-notification failed for ${tenantId}/${milestone}`, e as Error);
+      // R-596 F2 (L-401): a throw after the claim with nothing delivered releases it, so the next run retries
+      if (won && progress.delivered === 0) await this.release(tenantId, milestone, key);
       return { status: "failed", recipients: 0 };
     }
   }

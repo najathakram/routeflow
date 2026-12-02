@@ -226,6 +226,14 @@ describe("#2187 manual rows with a 90/180-day period (SA-383)", () => {
     expect(makeService().proratedDiff(row(10, 365, "ANNUAL"), 30)).toBe(291.78);
   });
 
+  // B1400 LOW-1 pin: proratedDiff keys on the cycle alone. A year checkout now writes ANNUAL, so it quotes the annual
+  // price (291.78 above). A legacy year row still stamped MONTHLY (no backfill in B1400; the lead records those rows for
+  // a DB sitting) quotes twelve monthly deltas: 30 x 12 x 355 / 365 = 350.14. The sitting flips this pin to 291.78.
+  it("B1400 legacy pin: a year row stamped MONTHLY quotes twelve monthly deltas, not the annual price, until the backfill", () => {
+    const legacy = { ...row(10, 365, "MONTHLY"), billingInterval: "year" };
+    expect(makeService().proratedDiff(legacy, 30)).toBe(350.14);
+  });
+
   it("add-on preview on a 90-day row: monthly × 3 × remaining / period, charged at period end", async () => {
     const r = row(10, 90);
     const p = await makeService(r).prorationPreview("t1", "SEAT_EXTRA");

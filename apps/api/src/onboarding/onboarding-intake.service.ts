@@ -36,6 +36,7 @@ import {
 import { INTAKE_SCHEMA_VERSION, validateSectionAnswers } from "./dto/intake-sections.dto";
 import { onboardingTokenSecret } from "./onboarding-token-secret";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { cycleOfInterval } from "../billing/subscribe-cycle-guard";
 
 /** Every token failure — forged, unknown, expired, revoked, closed case — looks exactly alike (L-178). */
 export const LINK_NOT_FOUND = "Link not found or expired.";
@@ -549,7 +550,8 @@ export class OnboardingIntakeService {
     try {
       const q = await this.proration.quote({
         planKey: d.planKey,
-        cycle: d.interval === "year" ? "ANNUAL" : "MONTHLY",
+        // B1400: through the one mapping; a deal with no or an unknown interval is quoted monthly, as before.
+        cycle: cycleOfInterval(d.interval) ?? "MONTHLY",
         addons: (d.addonSkus ?? []).map((sku) => ({ sku })),
       });
       const version = await this.catalog.getPublishedVersion();
