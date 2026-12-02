@@ -141,3 +141,50 @@ export interface AcceptLineTotal {
   storedTax?: number;
   newTax?: number;
 }
+
+/**
+ * IF-2p (invoice-first PR 18): the read-only "What changes" answer for an edit body, before anything is written. Figures
+ * are the save's own (the same planner), so a save of the same body matches them to the cent; the save still recomputes
+ * under its locks (a payment between the two moves only the save). `route` is how the change is carried:
+ * `in_place` (the invoice itself), `through_order` (an order-linked invoice: the order's line edit), `credit_note` (the new
+ * total is below what was paid: `excess`), `dated_note` (a line's sale sits in a filed, locked period: `periodKey`).
+ * `stockEffect` lists each product's quantity change; a billing correction never moves stock by itself, so every row is
+ * `applied: false`. Figures are null on `through_order` (the order edit states its own).
+ */
+export const INVOICE_EDIT_ROUTE_VALUES = [
+  "in_place",
+  "through_order",
+  "credit_note",
+  "dated_note",
+] as const;
+export type InvoiceEditRoute = (typeof INVOICE_EDIT_ROUTE_VALUES)[number];
+
+export interface InvoiceEditPreview {
+  route: InvoiceEditRoute;
+  orderId: string | null;
+  periodKey: string | null;
+  /** Who owns stock for this document: the order behind it, or nobody (an order-less invoice). */
+  stockOwner: "order" | "none";
+  statusBefore: string;
+  statusAfter: string | null;
+  totalBefore: number;
+  totalAfter: number | null;
+  subtotalAfter: number | null;
+  taxBefore: number;
+  taxAfter: number | null;
+  /** taxAfter minus taxBefore, at the invoice's stored rates. */
+  taxDifference: number | null;
+  /** Confirmed payments (and applied credit) on the invoice now. */
+  paid: number;
+  balanceAfter: number | null;
+  /** How far the new total falls below what was paid (0 when it does not). */
+  excess: number;
+  stockEffect: Array<{
+    productId: string | null;
+    description: string;
+    qtyBefore: number;
+    qtyAfter: number;
+    change: number;
+    applied: false;
+  }>;
+}
