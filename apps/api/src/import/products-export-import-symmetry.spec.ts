@@ -238,5 +238,33 @@ describe("products export <-> products import symmetry (B1567 PR-3, Q5-O2)", () 
         expect.objectContaining({ pricePerUnit: 40 }),
       );
     });
+
+    it("C10: a SKU in another case updates that product, never creates a second; its SKU keeps its case", async () => {
+      catalog([{ ...stored, unitsPerBox: 24 }]);
+
+      const out = await service.importProducts(
+        Buffer.from("SKU,Item Name,Rate\ncola-24,Cola 24 New,38.00\n"),
+        "user-1",
+      );
+
+      expect(productsService.create).not.toHaveBeenCalled();
+      expect(out.updated).toBe(1);
+      expect(productsService.update.mock.calls[0][0]).toBe("prod-cola");
+      expect(productsService.update.mock.calls[0][1]).toEqual({
+        name: "Cola 24 New",
+        pricePerUnit: 38,
+      });
+    });
+
+    it("an ID-matched row never rewrites SKU or name", async () => {
+      catalog([{ ...stored, unitsPerBox: 24 }]);
+
+      await service.importProducts(
+        exportRow(colaCells({ Name: "Renamed", SKU: "NEW-SKU", "Price per unit": "40.00" })),
+        "user-1",
+      );
+
+      expect(productsService.update.mock.calls[0][1]).toEqual({ pricePerUnit: 40 });
+    });
   });
 });

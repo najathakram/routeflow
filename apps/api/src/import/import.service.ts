@@ -62,6 +62,7 @@ import {
   packChangedSinceExport,
   splitReadOnlyColumns,
 } from "./product-export-round-trip";
+import { matchByKeys, matchByName, productsImportCatalog } from "./products-import-match";
 import * as bcrypt from "bcrypt";
 import * as crypto from "crypto";
 import { addressStateFields } from "../customers/address-state";
@@ -2786,6 +2787,7 @@ export class ImportService {
     const claimedKeys = new Map<string, number>();
     const claimedNames = new Map<string, { row: number; sku: string | null }>();
     const claimedProductIds = new Map<string, number>();
+    const catalog = productsImportCatalog(this.prisma);
     // new families this file creates, by lower-cased name: the name is claimed once, for the family's own rows
     const claimedFamilies = new Set<string>();
     let anyWrite = false;
@@ -2888,12 +2890,10 @@ export class ImportService {
 
         for (const k of rowKeys) claimedKeys.set(k, rowNumber);
 
-        // Matching: exact trimmed SKU → exact barcode → normalized name.
-        // SKU and barcode are unique per tenant as stored (case-sensitive), so they match exactly.
+        // B1567 PR-3 (C10): Product ID, then SKU / barcode (case-insensitive), then name, on the one resolver
+        // (products-import-match.ts). SA-823: a Family row was matched in the planner (a name never regroups).
         let existing: any = null;
-        // SA-823: a Family row was matched by id / SKU / barcode in the planner (a name never regroups); a Product ID
-        // cell is the strongest key on any row. Either way the SKU / barcode / name fallbacks below are bypassed.
-        let keyMatched = false;
+        let keep = { keepName: false, keepSku: false };
         if (fam) {
           if (fam.skip !== undefined) {
             skipRow(fam.skip);
@@ -2911,58 +2911,28 @@ export class ImportService {
             claimedFamilies.add(familyKey);
           }
           existing = fam.existing;
-          keyMatched = true;
-        } else if (famCell.id) {
-          existing = await this.prisma.forTenant().product.findFirst({ where: { id: famCell.id } });
-          if (!existing) {
-            skipRow(
-              "That Product ID isn't in this business. Check the Product ID column, or use the SKU.",
-            );
-            continue;
-          }
-          keyMatched = true;
-        }
-        if (!keyMatched && sku) {
-          existing = await this.prisma.forTenant().product.findFirst({ where: { sku } });
-        }
-        if (!keyMatched && !existing && barcode) {
-          existing = await this.prisma.forTenant().product.findFirst({ where: { barcode } });
-          // W1 (mirrors I1): the row's SKU missed, and the product its barcode found carries a
-          // DIFFERENT SKU — rewriting it would be an identity change, never an import update.
-          if (existing && sku && existing.sku && existing.sku !== sku) {
-            skipRow(
-              "SKU differs from the product matched by barcode; change SKUs in the product editor",
-            );
-            continue;
-          }
-        }
-        if (!keyMatched && !existing && name) {
-          const claimedName = claimedNames.get(normalizeNameKey(name));
-          if (claimedName) {
-            if (sku && claimedName.sku && claimedName.sku !== sku) {
-              skipRow(`SKU ${sku} not found; name matches a product with SKU ${claimedName.sku}`);
-            } else {
-              skipRow(`duplicate of row ${claimedName.row}`);
+        } else {
+          let found = matchByKeys(await catalog(), { id: famCell.id, sku, barcode });
+          if (found.kind === "none" && name) {
+            const claimedName = claimedNames.get(normalizeNameKey(name));
+            if (claimedName) {
+              if (sku && claimedName.sku && claimedName.sku !== sku) {
+                skipRow(`SKU ${sku} not found; name matches a product with SKU ${claimedName.sku}`);
+              } else {
+                skipRow(`duplicate of row ${claimedName.row}`);
+              }
+              continue;
             }
+            found = matchByName(await catalog(), name, sku);
+          }
+          if (found.kind === "skip") {
+            skipRow(found.reason);
             continue;
           }
-          // A name is only a key when exactly one product carries it (variants can share one).
-          const byName = await this.prisma.forTenant().product.findMany({
-            where: { name: { equals: name, mode: "insensitive" } },
-            take: 2,
-          });
-          if (byName.length > 1) {
-            skipRow(`ambiguous name (${byName.length}+ products match)`);
-            continue;
+          if (found.kind === "match") {
+            existing = await this.prisma.forTenant().product.findFirst({ where: { id: found.id } });
+            keep = found;
           }
-          const nameMatch = byName[0] ?? null;
-          // I1: a row whose SKU is present but unmatched must NOT silently rewrite a DIFFERENT
-          // product's SKU via a name fallback — that is an identity change, not an update.
-          if (nameMatch && sku && nameMatch.sku && nameMatch.sku !== sku) {
-            skipRow(`SKU ${sku} not found; name matches a product with SKU ${nameMatch.sku}`);
-            continue;
-          }
-          existing = nameMatch;
         }
 
         if (existing) {
@@ -2978,7 +2948,7 @@ export class ImportService {
             const key = value ? `${kind}:${String(value).toLowerCase()}` : null;
             if (key && !claimedKeys.has(key)) claimedKeys.set(key, rowNumber);
           }
-          const nameAfter = fam ? fam.label : name || existing.name;
+          const nameAfter = fam ? fam.label : (!keep.keepName && name) || existing.name;
           if (nameAfter) {
             claimedNames.set(normalizeNameKey(nameAfter), {
               row: rowNumber,
@@ -3065,7 +3035,8 @@ export class ImportService {
             rowWarnings.push(PRICE_PACK_CHANGED_WARNING);
           }
           // SA-823: on a Family row the variant label (not the Item Name cell) is what the name becomes.
-          if (fam) delete changes.name;
+          if (fam || keep.keepName) delete changes.name;
+          if (keep.keepSku) delete changes.sku;
           const regroup =
             !!fam &&
             !(
