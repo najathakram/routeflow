@@ -14,6 +14,8 @@ export interface SaleRevisionInput {
   expectedUpdatedAt: string;
   /** Optional; kept on the `invoice.revised` row. */
   reason: string | null;
+  /** IF-1S PR 8: the other invoices of the sale's sibling group, each with the token the translator read. */
+  siblings?: ReadonlyArray<{ invoiceId: string; expectedUpdatedAt: string }>;
 }
 
 /**
@@ -80,13 +82,28 @@ export function saleRevisionOf(
 ): SaleRevision {
   return {
     async assertCurrent(db) {
-      const invoice = await db.invoice.findUnique({
-        where: { id: input.invoiceId },
-        select: { id: true, updatedAt: true },
-      });
-      assertInvoiceCurrent(invoice ?? {}, input.expectedUpdatedAt);
+      const tokens = [
+        { invoiceId: input.invoiceId, expectedUpdatedAt: input.expectedUpdatedAt },
+        ...(input.siblings ?? []),
+      ];
+      for (const t of tokens) {
+        // eslint-disable-next-line no-await-in-loop
+        const invoice = await db.invoice.findUnique({
+          where: { id: t.invoiceId },
+          select: { id: true, updatedAt: true },
+        });
+        assertInvoiceCurrent(invoice ?? {}, t.expectedUpdatedAt);
+      }
     },
     auditExtra(invoiceId, before, after) {
+      if (input.siblings?.some((s) => s.invoiceId === invoiceId))
+        return {
+          source: "sale-edit",
+          reason: input.reason,
+          editedInvoiceId: input.invoiceId, // IF-1S PR 8: restated by an edit made on its sibling
+          before: { lines: before.map(lineView) },
+          after: { lines: after.map(lineView) },
+        };
       if (invoiceId !== input.invoiceId) return {};
       return {
         source: "sale-edit",
