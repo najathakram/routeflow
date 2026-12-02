@@ -36,6 +36,10 @@ export { globMatch, isRegisterPath, listFiles, marksNeeded, matchesAny } from ".
 /** Never merged by the desk, whatever config.json says (owner: never merge these). */
 export const HARD_NEVER_MERGE = Object.freeze([4467, 4307, 4408]);
 
+/** The never-merge hold, one definition for every tool that acts on PRs (the desk, refresh-merge-refs). */
+export const onNeverMergeList = (n, config) =>
+  HARD_NEVER_MERGE.includes(n) || (config.neverMerge ?? []).includes(n);
+
 export const startsAnyCI = (f, prefixes = []) =>
   prefixes.some((p) => f.toLowerCase().startsWith(p.toLowerCase()));
 const LOG_KEEP = 2000;
@@ -154,11 +158,7 @@ export async function evaluate(
   add("open", pr.state === "OPEN", pr.state);
   add("base-is-master", pr.baseRefName === "master", pr.baseRefName);
   add("not-draft", !pr.isDraft, "draft");
-  add(
-    "not-never-merge",
-    !HARD_NEVER_MERGE.includes(n) && !(config.neverMerge ?? []).includes(n),
-    "on the never-merge list",
-  );
+  add("not-never-merge", !onNeverMergeList(n, config), "on the never-merge list");
   const nmp = paths.filter((f) => startsAnyCI(f, config.neverMergePaths));
   add("no-never-merge-paths", nmp.length === 0, `never-merge path: ${nmp[0] ?? ""}`);
   add(
