@@ -402,12 +402,17 @@ describe("B288 — a bill with cash payments", () => {
           entityType: "VendorBill",
           entityId: "bill-1",
           userId: "user-1",
+          // W-1504 PR-4: the row gains the v1 envelope; its old keys move to `extra`.
           meta: expect.objectContaining({
-            paymentId: "pay-cash",
-            supplierCreditId: "credit-new",
-            amount: 200,
-            statusBefore: "PARTIAL",
-            statusAfter: "RECEIVED",
+            v: 1,
+            before: expect.objectContaining({ status: "PARTIAL", totalPaid: 200 }),
+            extra: expect.objectContaining({
+              paymentId: "pay-cash",
+              supplierCreditId: "credit-new",
+              amount: 200,
+              statusBefore: "PARTIAL",
+              statusAfter: "RECEIVED",
+            }),
           }),
         }),
       });

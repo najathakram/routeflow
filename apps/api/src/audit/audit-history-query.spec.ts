@@ -20,25 +20,36 @@ const entity = { type: "invoice", id: "i1" } as const;
 describe("readAuditHistory scope guard (T26)", () => {
   it("an empty tenantId throws before any query", async () => {
     await expect(
-      readAuditHistory(neverDb(), { tenantId: "", tenantContext: null, entity }),
+      readAuditHistory(neverDb(), { costVisible: true, tenantId: "", tenantContext: null, entity }),
     ).rejects.toThrow(/tenant id/);
   });
 
   it("a missing tenantContext throws (null only on a system path)", async () => {
     await expect(
-      readAuditHistory(neverDb(), { tenantId: "t1", tenantContext: undefined as never, entity }),
+      readAuditHistory(neverDb(), {
+        costVisible: true,
+        tenantId: "t1",
+        tenantContext: undefined as never,
+        entity,
+      }),
     ).rejects.toThrow(/tenantContext/);
   });
 
   it("a request tenant that differs from the asked tenant throws", async () => {
     await expect(
-      readAuditHistory(neverDb(), { tenantId: "t1", tenantContext: ctx("t2"), entity }),
+      readAuditHistory(neverDb(), {
+        costVisible: true,
+        tenantId: "t1",
+        tenantContext: ctx("t2"),
+        entity,
+      }),
     ).rejects.toThrow(/differs/);
   });
 
   it("entity and feed filters together throw", async () => {
     await expect(
       readAuditHistory(neverDb(), {
+        costVisible: true,
         tenantId: "t1",
         tenantContext: ctx("t1"),
         entity,
@@ -49,7 +60,13 @@ describe("readAuditHistory scope guard (T26)", () => {
 
   it.each([0, 51, 1.5])("a limit of %p throws", async (limit) => {
     await expect(
-      readAuditHistory(neverDb(), { tenantId: "t1", tenantContext: ctx("t1"), entity, limit }),
+      readAuditHistory(neverDb(), {
+        costVisible: true,
+        tenantId: "t1",
+        tenantContext: ctx("t1"),
+        entity,
+        limit,
+      }),
     ).rejects.toThrow(/limit/);
   });
 });
@@ -94,6 +111,7 @@ describe("the Activity feed is always bounded (SA-Q7)", () => {
     return range as { gte: Date; lte: Date };
   };
   const feed = (extra: Record<string, unknown>) => ({
+    costVisible: true,
     tenantId: "t1",
     tenantContext: ctx("t1"),
     now,
@@ -147,5 +165,72 @@ describe("the Activity feed is always bounded (SA-Q7)", () => {
     const { gte } = windowOf(calls[0].where);
     expect(gte).toEqual(new Date(now.getTime() - 30 * DAY));
     expect(page).toEqual({ entries: [], nextCursor: null });
+  });
+});
+
+/**
+ * R13 (amended by plan-w1504, R-715): a caller `maySeeCost` refuses never receives a COST-area row. The reader takes
+ * `costVisible` from its caller and leaves those actions out of the QUERY, so a page is still a full page.
+ */
+describe("COST-area rows follow the caller's cost access", () => {
+  const db = () => {
+    const calls: { where: unknown }[] = [];
+    const d = {
+      auditLog: { findMany: jest.fn(async (a: { where: unknown }) => (calls.push(a), [])) },
+      stockMovement: { findMany: jest.fn(async () => []) },
+      invoicePayment: { findMany: jest.fn(async () => []) },
+      user: { findMany: jest.fn(async () => []) },
+    };
+    return { db: d as never, calls };
+  };
+  const hiddenOf = (where: unknown): string[] => {
+    const and = (where as { AND: Record<string, unknown>[] }).AND;
+    const a = and.map((w) => w.action as { notIn?: string[] } | undefined).find((x) => x?.notIn);
+    return a?.notIn ?? [];
+  };
+  const product = { type: "Product", id: "p1" } as const;
+
+  it("costVisible false: a product's history query leaves out every COST action", async () => {
+    const { db: d, calls } = db();
+    await readAuditHistory(d, {
+      tenantId: "t1",
+      tenantContext: ctx("t1"),
+      entity: product,
+      costVisible: false,
+    });
+    expect(hiddenOf(calls[0].where)).toContain("product.cost-changed");
+  });
+
+  it("costVisible false: a pre-v1 product.pack_introduced row (legacy adapter, COST) is left out too (T33a)", async () => {
+    const { db: d, calls } = db();
+    await readAuditHistory(d, {
+      tenantId: "t1",
+      tenantContext: ctx("t1"),
+      entity: product,
+      costVisible: false,
+    });
+    expect(hiddenOf(calls[0].where)).toContain("product.pack_introduced");
+  });
+
+  it("costVisible false: the feed leaves them out too, even when the COST area is asked for", async () => {
+    const { db: d, calls } = db();
+    await readAuditHistory(d, {
+      tenantId: "t1",
+      tenantContext: ctx("t1"),
+      area: "COST",
+      costVisible: false,
+    });
+    expect(hiddenOf(calls[0].where)).toContain("product.cost-changed");
+  });
+
+  it("costVisible true: nothing is left out", async () => {
+    const { db: d, calls } = db();
+    await readAuditHistory(d, {
+      tenantId: "t1",
+      tenantContext: ctx("t1"),
+      entity: product,
+      costVisible: true,
+    });
+    expect(hiddenOf(calls[0].where)).toEqual([]);
   });
 });
