@@ -129,6 +129,7 @@ import {
   useTenantTimeZone,
 } from "@/lib/tenant-timezone";
 import { LinkedOrderLine, OrderPreviewModal } from "../../_components/LinkedDocPreviewModal";
+import { VoidPaymentModal } from "./VoidPaymentModal";
 import { usePrintInvoice } from "@/lib/use-print-invoice";
 import { dayClosedCopy } from "@/lib/day-closed-copy";
 import { toastDuplicatePaymentRef } from "@/lib/duplicate-payment-ref";
@@ -369,6 +370,7 @@ function RecordPaymentModal({
   balanceDue,
   isPending,
   statusCheck,
+  prefill,
 }: {
   isOpen: boolean;
   onClose: () => void;
@@ -377,6 +379,8 @@ function RecordPaymentModal({
   isPending: boolean;
   /** SA-824: the unknown-outcome "Check payment status" state (Record is off while it is unknown). */
   statusCheck: PaymentStatusCheckState;
+  /** W-1503 H-3w: "Record again" on a voided row opens the form filled from that row. */
+  prefill?: Partial<PaymentFormState> | null;
 }) {
   const zone = useTenantTimeZone(); // SA-943: the business's today, not the UTC day
   const [form, setForm] = React.useState<PaymentFormState>({
@@ -403,12 +407,13 @@ function RecordPaymentModal({
         settledAt: "",
         reference: "",
         notes: "",
+        ...prefill,
       });
       setAmountError("");
       setFile(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- SA-943: the zone arriving mid-open must not wipe what was typed
-  }, [isOpen, balanceDue]);
+  }, [isOpen, balanceDue, prefill]);
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -1233,45 +1238,6 @@ function EditTermsModal({
   );
 }
 
-// ─── Delete payment confirm modal ─────────────────────────────────────────────
-
-function DeletePaymentModal({
-  isOpen,
-  onClose,
-  onConfirm,
-  amount,
-  isPending,
-}: {
-  isOpen: boolean;
-  onClose: () => void;
-  onConfirm: () => void;
-  amount: number;
-  isPending: boolean;
-}) {
-  return (
-    <Modal
-      open={isOpen}
-      onClose={onClose}
-      title="Delete payment?"
-      description={`Remove payment of ${fmt(amount)} from this invoice?`}
-      footer={
-        <>
-          <Button variant="secondary" onClick={onClose} disabled={isPending}>
-            Cancel
-          </Button>
-          <Button variant="danger" onClick={onConfirm} loading={isPending}>
-            Delete payment
-          </Button>
-        </>
-      }
-    >
-      <p className="text-sm text-navy/70">
-        The invoice balance will be updated automatically. This action cannot be undone.
-      </p>
-    </Modal>
-  );
-}
-
 // ─── Mark check bounced (NSF) modal ───────────────────────────────────────────
 
 function MarkBouncedModal({
@@ -1517,6 +1483,13 @@ export default function InvoiceDetailPage() {
   const mirrorCopy = pendingMirrorCopy(orderStoreOnly);
 
   const [isPaymentOpen, setIsPaymentOpen] = React.useState(false);
+  // W-1503 H-3w: "Record again" fills the form from a voided row; cleared whenever the form closes.
+  const [paymentPrefill, setPaymentPrefill] = React.useState<Partial<PaymentFormState> | null>(
+    null,
+  );
+  React.useEffect(() => {
+    if (!isPaymentOpen) setPaymentPrefill(null);
+  }, [isPaymentOpen]);
   // SA-824: one Idempotency-Key per open, kept across a Cancel -> reopen while the outcome is unknown
   const keyScope = paymentKeyScope.invoice(id);
   const paymentKey = usePaymentSubmitKey(isPaymentOpen, keyScope);
@@ -2046,11 +2019,11 @@ export default function InvoiceDetailPage() {
       {
         onSuccess: () => {
           setDeletingPayment(null);
-          toast({ title: "Payment deleted", variant: "info" });
+          toast({ title: "Payment voided", variant: "info" });
         },
         onError: (err: any) => {
           toast({
-            title: "Failed to delete payment",
+            title: "Couldn't void this payment",
             description: dayClosedCopy(err) ?? undefined,
             variant: "error",
           });
@@ -2822,6 +2795,14 @@ export default function InvoiceDetailPage() {
                   // P5-12: available on any CHECK payment that isn't voided yet — a
                   // paid invoice can still have its check advanced/bounced.
                   const canSetCheckStatus = pmt.method === "CHECK" && !isVoided;
+                  // W-1503 H-3w: a voided cash/check/card row can be taken again, pre-filled.
+                  const canRecordAgain =
+                    isStaff &&
+                    isVoided &&
+                    pmt.method !== "CREDIT_NOTE" &&
+                    pmt.method !== "ADVANCE" &&
+                    status !== "VOID" &&
+                    status !== "WRITTEN_OFF";
                   return (
                     <li key={pmt.id} className="group flex items-start gap-3 px-6 py-4">
                       <div
@@ -2856,7 +2837,7 @@ export default function InvoiceDetailPage() {
                                 </span>
                               )}
                             </span>
-                            {isStaff && pmt.noLongerFits && !isVoided && (
+                            {isStaff && pmt.noLongerFits && !isVoided && !isEditable && (
                               <button
                                 onClick={() => handleVoidPayment(pmt)}
                                 className={cn(
@@ -2886,9 +2867,9 @@ export default function InvoiceDetailPage() {
                                     TAP_TARGET,
                                     "touch-reveal rounded p-1 text-navy/30 opacity-0 transition-all group-hover:opacity-100 hover:text-danger",
                                   )}
-                                  title="Delete payment"
+                                  title="Void payment"
                                 >
-                                  <Trash2 className="h-3.5 w-3.5" />
+                                  <XCircle className="h-3.5 w-3.5" />
                                 </button>
                               </>
                             )}
@@ -2921,6 +2902,28 @@ export default function InvoiceDetailPage() {
                           <p className="mt-1 text-xs font-medium text-warning">
                             {PAYMENT_NO_LONGER_FITS_COPY}
                           </p>
+                        )}
+                        {isVoided && (pmt.voidedAt || canRecordAgain) && (
+                          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-navy/70">
+                            {pmt.voidedAt && <span>Voided {fmtDate(pmt.voidedAt)}</span>}
+                            {canRecordAgain && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPaymentPrefill({
+                                    method: pmt.method as SelectablePaymentMethod,
+                                    amount: Number(pmt.amount).toFixed(2),
+                                    reference: pmt.reference ?? "",
+                                    notes: pmt.notes ?? "",
+                                  });
+                                  setIsPaymentOpen(true);
+                                }}
+                                className="font-medium text-brand-600 hover:underline"
+                              >
+                                Record again
+                              </button>
+                            )}
+                          </div>
                         )}
                         {pmt.notes && <p className="mt-0.5 text-xs text-navy/70">{pmt.notes}</p>}
                         {pmt.imageKey && (
@@ -3069,6 +3072,7 @@ export default function InvoiceDetailPage() {
         balanceDue={balanceDue}
         isPending={recordPayment.isPending}
         statusCheck={paymentStatus}
+        prefill={paymentPrefill}
       />
 
       {isAdvanceOpen && invoice.customerId && (
@@ -3090,7 +3094,7 @@ export default function InvoiceDetailPage() {
         isPending={updatePayment.isPending}
       />
 
-      <DeletePaymentModal
+      <VoidPaymentModal
         isOpen={!!deletingPayment}
         onClose={() => setDeletingPayment(null)}
         onConfirm={handleDeletePayment}

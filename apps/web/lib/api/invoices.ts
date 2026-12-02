@@ -190,6 +190,8 @@ export interface InvoicePayment {
   imageMimeType?: string | null;
   /** W-769: an unconfirmed row that real money displaced (derived by the api, one predicate). */
   noLongerFits?: boolean;
+  /** W-1503 H-2/H-3: when a VOID row was voided (null on rows voided before H-2). */
+  voidedAt?: string | null;
 }
 
 export interface Invoice {
