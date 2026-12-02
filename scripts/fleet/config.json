@@ -26,6 +26,7 @@
   "reopenEveryMin": 60,
   "maxReopensPerRun": 2,
   "deskKillSec": 240,
+  "requireVerdictSession": false,
   "machine": { "default": "pc", "hosts": {} },
   "notes": [
     "Every path gate runs on the new AND the previous path of a renamed file.",
@@ -40,6 +41,7 @@
     "maxBehindBy: a PR ci.yml runs on is judged by the base its latest ci.yml pull_request run TESTED (Merge <head> into <base> in the Parity job log), as gated-merge.sh did; other PRs by the branch lag.",
     "maxMergesPerRun: merges per desk run; the next run re-reads every PR against the new master. deskBudgetSec: stop starting new PRs after this; a merge starts only when MERGE_RESERVE_MS (merge-desk.mjs: two gh timeouts + 10 s = 130 s) is left before deskKillSec (= jobs.json desk-apply timeoutSec, pinned by a test), and desk-state.json is saved right after a confirmed merge (the job is SIGKILLed at its timeout). maxReopensPerRun caps close+reopen per run.",
     "Kill switch and single desk: --apply runs only on a machine holding ~/.routeflow/fleet/desk-apply.on (the PC). Delete the file to stop the desk within one run; dry runs ignore it.",
+    "Builder != reader: the post-push hook runs record-builder.mjs, which posts fleet/builder (sess=<session id>) on every PR head it pushes. A VERDICT ending in sess=<id> equal to that session never counts. requireVerdictSession true also refuses a VERDICT without sess= and a head without a builder record; flip it once readers use verdict-line. Identity is the Claude session, not the seat: a builder posting from a second session is not caught.",
     "Known gap: no-overlap-since-test sees only desk merges; hand merges (gated-merge.sh, DB sittings) are covered by maxBehindBy alone.",
     "productPaused false since the owner resumed product (11-30). neverMerge is backed by HARD_NEVER_MERGE in merge-desk.mjs.",
     "reviewQueueIssue: the GitHub issue whose body review-queue.mjs rewrites every 5 min (only when the table changes). Readers self-claim with review-queue.mjs next/claim; claims are PR comments, CLAIM R-<n> · <seat> · #<pr> at <sha> · slot <k>.",
