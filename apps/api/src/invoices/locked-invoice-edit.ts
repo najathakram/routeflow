@@ -20,6 +20,7 @@ import {
 } from "./invoice-edit-policy";
 import { headerKeysChanged, invoiceHeaderData, type EditedLine } from "./invoice-edit-plan";
 import { issuedConsent } from "./issued-edit-consent";
+import { assertIssuedRaiseCredit } from "./invoice-credit-gate";
 import { sumConfirmed } from "./payment-predicates";
 import {
   assertTaxStateRecomputable,
@@ -285,6 +286,8 @@ export interface IssuedEditCtx {
   consented?: boolean;
   /** Read before the transaction by the items branch (A1-M1); absent on a header-only save, which changes no row. */
   display?: IssuedDisplayInputs;
+  /** C-2: `isCreditLimitCheckEnabled`, resolved before the transaction; false/absent = the raise is not judged. */
+  creditCheck?: boolean;
 }
 
 /** The 409 of a refused issued edit: `code` INVOICE_EDIT_REFUSED, `reason` for the client's own copy, plain `message`. */
@@ -433,6 +436,7 @@ export async function assertEditableUnderLock(
   if (!change.money) return;
   await assertSalesNotLockedForEdit(tx, { tenantId: edit.tenantId as string, invoiceId: inv.id });
   await unitAware.assertInvoiceRewriteAllowed(tx, inv);
+  await assertIssuedRaiseCredit(tx, inv, edit.creditCheck, change.newTotal); // C-2: a raise vs the limit
 }
 
 /**
