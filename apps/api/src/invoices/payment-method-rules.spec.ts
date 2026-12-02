@@ -11,7 +11,7 @@ jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
 
 import { readFileSync } from "fs";
 import { join } from "path";
-import { BadRequestException } from "@nestjs/common";
+import { BadRequestException, ForbiddenException } from "@nestjs/common";
 import { InvoiceStatus } from "@prisma/client";
 import { PolicyService } from "../policy/policy.service";
 import { InvoicesService } from "./invoices.service";
@@ -86,6 +86,11 @@ describe("W-1474 R3: the payment-method policy keys, read per business", () => {
       defaultMethod: "ZELLE",
     });
     expect(await ctl.methods({ tenantId: TENANT_B } as any)).toMatchObject({ defaultMethod: null });
+  });
+
+  it("a token with no business is refused (403), never read as some business's list", () => {
+    const ctl = new PaymentAllocationController({} as never, policiesWith([]));
+    expect(() => ctl.methods({ tenantId: null } as any)).toThrow(ForbiddenException);
   });
 });
 

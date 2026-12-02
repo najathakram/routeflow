@@ -63,5 +63,11 @@ export async function readPaymentMethods(
     policies.resolve(tenantId, "invoicing.paymentMethods"),
     policies.resolve(tenantId, "invoicing.defaultPaymentMethod"),
   ]);
-  return resolvePaymentMethods({ paymentMethods, defaultPaymentMethod });
+  // resolve() is typed `unknown` for these keys; narrow to the shapes the resolver reads (anything else = unset).
+  return resolvePaymentMethods({
+    paymentMethods: Array.isArray(paymentMethods)
+      ? (paymentMethods as unknown[]).map(String)
+      : null,
+    defaultPaymentMethod: typeof defaultPaymentMethod === "string" ? defaultPaymentMethod : null,
+  });
 }
