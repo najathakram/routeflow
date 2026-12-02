@@ -58,7 +58,18 @@ export function matchByKeys(
   if (out.kind === "ambiguous") {
     return { kind: "skip", reason: `ambiguous ${out.by} (${out.products.length} products match)` };
   }
-  if (out.by === "sku") return hit(out, { keepName: false, keepSku: true });
+  if (out.by === "sku") {
+    // R-914 (4): the SKU cell hit this product's BARCODE (not its SKU). A SKU match never rewrites the barcode it
+    // matched through: a row that carries another barcode is skipped, and says why.
+    const viaBarcode = lower(out.product.sku) !== lower(keys.sku);
+    if (viaBarcode && keys.barcode?.trim() && lower(keys.barcode) !== lower(out.product.barcode)) {
+      return {
+        kind: "skip",
+        reason: `SKU ${keys.sku?.trim()} is the barcode of a product with SKU ${out.product.sku ?? "(none)"}; a SKU match never changes a barcode. Change barcodes in the product editor`,
+      };
+    }
+    return hit(out, { keepName: false, keepSku: true });
+  }
   const storedSku = out.product.sku;
   if (keys.sku && storedSku && lower(storedSku) !== lower(keys.sku)) {
     return {

@@ -95,4 +95,26 @@ describe("products import matching (C10)", () => {
       id: "old",
     });
   });
+  it("R-914 (4): a SKU cell that hits a product barcode never rewrites that barcode: the row is skipped", () => {
+    expect(matchByKeys(index, { sku: "0001", barcode: "0002" })).toEqual({
+      kind: "skip",
+      reason:
+        "SKU 0001 is the barcode of a product with SKU QA-COLA24; a SKU match never changes a barcode. Change barcodes in the product editor",
+    });
+  });
+
+  it("R-914 (4): a SKU cell that hits a product barcode still matches when the row keeps that barcode (guard)", () => {
+    expect(matchByKeys(index, { sku: "0001" })).toEqual({
+      kind: "match",
+      id: "cola",
+      keepName: false,
+      keepSku: true,
+    });
+    expect(matchByKeys(index, { sku: "0001", barcode: "0001" })).toEqual({
+      kind: "match",
+      id: "cola",
+      keepName: false,
+      keepSku: true,
+    });
+  });
 });
