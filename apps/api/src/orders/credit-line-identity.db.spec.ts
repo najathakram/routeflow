@@ -485,6 +485,7 @@ describeDb("B1594: credits and returns follow a re-created invoice line, real Po
       cn: live.id,
       ret: live.id,
     });
+    expect(live.id).toBe(s.invLineA.id); // A is kept as the same row, not re-created and re-pointed
     const second = tenantCtx.run(s.tenantId, () =>
       creditNotes.create({
         customerId: s.customerId,
