@@ -3,8 +3,8 @@
  * on a line that carries a box/piece split. The audit read it as "a draft edit can store a boxed
  * line with no pack"; measured against a real Postgres, every write that carries a split stores
  * the pack, so A-10 closed on these pins and the write path is unchanged. The one shape that does
- * store no pack, a boxed product sold with NO split, is B1540 (create() does the same); the levy
- * basis of a product swap with no split is B1541. Returns never read the live pack (B1531b).
+ * store no pack, a boxed product sold with NO split, is B1547 (create() does the same); the levy
+ * basis of a product swap with no split is B1548. Returns never read the live pack (B1531b).
  *
  * Collected only by `jest.db.config.js` (`.db.spec.ts$`). Every tenant is a throwaway
  * `qa-a10-<run>-<n>-<label>` slug approved by `assertTestTenant`; `afterAll` deletes exactly the
