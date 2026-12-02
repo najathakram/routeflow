@@ -184,7 +184,11 @@ const fakeRun = (calls) => (cmd, args, opts) => {
 };
 const fakeAcl = {
   stripped: new Set(),
-  seal() {},
+  // Like `icacls <dir> /deny ... /T`: sealing a folder puts the ACE back on everything under it (the heal re-seals).
+  seal(dir) {
+    for (const p of [...fakeAcl.stripped])
+      if (p === dir || p.startsWith(dir + path.sep)) fakeAcl.stripped.delete(p);
+  },
   missing: (ps) => ps.filter((p) => fakeAcl.stripped.has(p)),
 };
 const testAcl = IS_WIN ? winAcl : fakeAcl;
