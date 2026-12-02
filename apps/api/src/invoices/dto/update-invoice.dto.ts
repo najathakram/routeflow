@@ -2,6 +2,7 @@ import { OmitType, PartialType } from "@nestjs/mapped-types";
 import {
   ArrayMinSize,
   IsArray,
+  IsIn,
   IsInt,
   IsISO8601,
   IsNumber,
@@ -18,6 +19,10 @@ import { IsOptionalNotNull } from "../../common/validators/optional-not-null";
 import { MAX_SHIPPING_CARRIER, MAX_SHIPPING_TRACKING } from "../../orders/shipment-text";
 import { CreateInvoiceDto, CreateInvoiceItemDto } from "./create-invoice.dto";
 
+/** IF-1S PR 3: what happened to a shipped line an invoice-led sale correction cuts or removes. */
+export const SHIPPED_LINE_ANSWERS = ["KEPT", "CAME_BACK"] as const;
+export type ShippedLineAnswer = (typeof SHIPPED_LINE_ANSWERS)[number];
+
 /**
  * SA-184/186: a line of the PATCH body. `id` is the stored InvoiceItem this line came from; the server
  * looks it up ONLY among this invoice's own rows (tenant-scoped) and refuses an unknown or foreign one
@@ -30,6 +35,12 @@ import { CreateInvoiceDto, CreateInvoiceItemDto } from "./create-invoice.dto";
 export class UpdateInvoiceItemDto extends CreateInvoiceItemDto {
   @IsOptional() @IsUUID() id?: string;
   @IsOptional() @IsInt() @Min(2) unitsPerBox?: number;
+}
+
+/** IF-1S PR 3: one shipped line's answer on an invoice-led sale correction (see `UpdateInvoiceDto.shippedLines`). */
+export class ShippedLineAnswerDto {
+  @IsUUID() orderItemId!: string;
+  @IsIn(SHIPPED_LINE_ANSWERS) answer!: ShippedLineAnswer;
 }
 
 /**
@@ -96,4 +107,18 @@ export class UpdateInvoiceDto extends PartialType(
   @ValidateNested()
   @Type(() => AcceptLineTotalDto)
   acceptLineTotal?: AcceptLineTotalDto;
+
+  /**
+   * IF-1S PR 3: on an invoice-led sale, the answer for each shipped line this save cuts or removes, keyed by the sale's
+   * line (`orderItemId`). KEPT bills less and moves no stock; CAME_BACK returns the pieces to stock. A shipped line cut
+   * with no answer is refused (409), so an old client can never restock or bill-only by accident.
+   */
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => ShippedLineAnswerDto)
+  shippedLines?: ShippedLineAnswerDto[];
+
+  /** IF-1S PR 3: why an invoice-led sale was corrected (optional); kept on its `invoice.revised` row. */
+  @IsOptional() @IsString() @MaxLength(500) @Trim() revisionReason?: string;
 }

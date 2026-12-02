@@ -63,9 +63,15 @@ describe("buyer edit allowlist reach (SA-1161 P3)", () => {
     expect(count(/buyerLineIds:\s*true/g)).toBe(2);
   });
 
-  it("updateOrderItems( is called from exactly 5 sites: 2 buyer-controller, 3 orders-controller", () => {
-    expect(count(/\.updateOrderItems\(/g)).toBe(5);
+  // IF-1S PR 3: the invoice-to-sale translator is the sixth caller. It runs only for an admin
+  // (invoiceEditDecision refuses anyone else first) and never passes buyerLineIds.
+  const TRANSLATOR = "invoices/correction/invoice-line-to-order-edit.ts";
+
+  it("updateOrderItems( is called from exactly 6 sites: 2 buyer-controller, 3 orders-controller, 1 translator", () => {
+    expect(count(/\.updateOrderItems\(/g)).toBe(6);
     expect(count(/\.updateOrderItems\(/g, ["buyer/buyer.controller.ts"])).toBe(2);
     expect(count(/\.updateOrderItems\(/g, ["orders/orders.controller.ts"])).toBe(3);
+    expect(count(/\.updateOrderItems\(/g, [TRANSLATOR])).toBe(1);
+    expect(count(/buyerLineIds/g, [TRANSLATOR])).toBe(0);
   });
 });
