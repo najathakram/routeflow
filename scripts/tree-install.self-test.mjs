@@ -36,6 +36,7 @@ import {
   winAcl,
   workspaceDirs,
 } from "./tree-install.mjs";
+import * as treeInstall from "./tree-install.mjs"; // darwin clone names, read per check so a missing one reads as red
 
 let failures = 0;
 let passed = 0;
@@ -174,6 +175,11 @@ const fakeRun = (calls) => (cmd, args, opts) => {
   );
   mkLink(path.join(d, "packages", "pricing"), path.join(d, "node_modules", "@acme", "pricing"));
   mkLink(path.join(d, "apps", "api"), path.join(d, "node_modules", "@acme", "api"));
+  if (!IS_WIN) {
+    // npm on macOS/Linux writes each .bin entry as a symlink into its package (Windows writes .cmd shims instead)
+    fs.mkdirSync(path.join(d, "node_modules", ".bin"), { recursive: true });
+    fs.symlinkSync("../left-pad/index.js", path.join(d, "node_modules", ".bin", "lp"));
+  }
   write(path.join(d, "node_modules", "writer", "index.js"), "original\n");
   const script = "node -e \"require('fs').writeFileSync('index.js','changed')\"";
   write(
@@ -732,10 +738,29 @@ check(
   ],
   ["refused", false],
 );
-const bin = { ...one, links: [{ rel: "node_modules/.bin/lp", raw: "../left-pad/index.js" }] };
+const bin = {
+  ...one,
+  files: [plan.files.find(([r]) => r === "node_modules/left-pad/index.js")],
+  links: [{ rel: "node_modules/.bin/lp", raw: "../left-pad/index.js" }],
+};
 check(
-  "a link into node_modules (not a workspace folder): refused",
-  await outcome(() => linkTargets(storeDir, treeG, bin, workspaceDirs(LOCK))),
+  "a package's own link (.bin -> a file in the plan): kept, pointing at the tree's copy of that file",
+  (() => {
+    try {
+      return linkTargets(storeDir, treeG, bin, workspaceDirs(LOCK)).map(({ at, target }) => [
+        path.relative(treeG, at).split(path.sep).join("/"),
+        path.relative(treeG, target).split(path.sep).join("/"),
+      ]);
+    } catch (e) {
+      return e instanceof Refusal ? "refused" : `threw ${e.message}`;
+    }
+  })(),
+  [["node_modules/.bin/lp", "node_modules/left-pad/index.js"]],
+);
+const binOut = { ...one, links: [{ rel: "node_modules/.bin/lp", raw: "../not-in-plan/x.js" }] };
+check(
+  "a link into node_modules to a path the plan does not hold: refused",
+  await outcome(() => linkTargets(storeDir, treeG, binOut, workspaceDirs(LOCK))),
   "refused",
 );
 
@@ -1090,6 +1115,123 @@ if (IS_WIN) {
       liveLog.some((l) => l.includes(`pid ${process.pid} is building store`)),
     ],
     ["refused", 0, true, true],
+  );
+}
+
+// ── darwin: APFS clones (owner 12-02: Macs use the shared store) ──
+// Each tree gets its OWN node_modules directories and a copy-on-write CLONE of every store file (clonefile, `cp -c`):
+// a tree's write lands on its own blocks, so the store needs no seal and no read-only flag. Never a symlink or a
+// hardlink to the store.
+check(
+  "sealFor: Windows = the ACE seal, darwin = APFS clones, any other host = none (plain npm ci)",
+  [
+    treeInstall.sealFor?.("win32") === winAcl,
+    !!treeInstall.cloneSeal && treeInstall.sealFor?.("darwin") === treeInstall.cloneSeal,
+    treeInstall.sealFor?.("linux") ?? null,
+  ],
+  [true, true, null],
+);
+if (process.platform === "darwin") {
+  const cloneEnv = { RF_INSTALL_STORE: path.join(tmp, "clone-store") };
+  const cloneDeps = (calls, extra = {}) =>
+    deps(calls, { env: cloneEnv, acl: treeInstall.cloneSeal, ...extra });
+  const treeC = mkTree("treeClone");
+  const cloneStore = path.join(cloneEnv.RF_INSTALL_STORE, `v${FORMAT}`, sha);
+  const callsC = [];
+  const exitC = await main(["--tree", treeC], cloneDeps(callsC));
+  const csf = path.join(cloneStore, "node_modules", "left-pad", "index.js");
+  const ctf = path.join(treeC, "node_modules", "left-pad", "index.js");
+  const st = (p) => fs.statSync(p, { throwIfNoEntry: false });
+  check(
+    "darwin: the tree installs from the store (no fallback npm ci)",
+    [exitC, callsC.some((c) => c.args[3] === "tree-install-fallback")],
+    [0, false],
+  );
+  check(
+    "darwin: a tree file is a clone, not a hardlink (own inode, store nlink 1, same bytes)",
+    [
+      st(ctf)?.ino !== st(csf)?.ino,
+      st(csf)?.nlink,
+      fs.existsSync(ctf) && fs.readFileSync(ctf, "utf8"),
+    ],
+    [true, 1, "module.exports = 1;\n"],
+  );
+  check(
+    "darwin: store and tree files carry no read-only flag (copy-on-write needs no seal; B1582)",
+    [Boolean(st(csf) && st(csf).mode & 0o200), Boolean(st(ctf) && st(ctf).mode & 0o200)],
+    [true, true],
+  );
+  const storeModules = path.join(cloneStore, "node_modules");
+  const hashStore = () => (fs.existsSync(storeModules) ? treeHash(storeModules) : "no store");
+  const storeHash = hashStore();
+  const wrote = fs.existsSync(ctf) ? tryWrite(ctf) : "no tree";
+  check(
+    "darwin: a write to a tree file lands in the tree only; the store is byte-for-byte unchanged",
+    [wrote, fs.existsSync(ctf) && fs.readFileSync(ctf, "utf8"), storeHash, hashStore() === storeHash],
+    ["wrote", "tampered", storeHash === "no store" ? "a store" : storeHash, true],
+  );
+  check(
+    "darwin: a .bin entry is a link to the tree's own copy of its package file",
+    [
+      fs.lstatSync(path.join(treeC, "node_modules", ".bin", "lp"), { throwIfNoEntry: false })?.isSymbolicLink(),
+      fs.existsSync(path.join(treeC, "node_modules", ".bin", "lp")) &&
+        fs.realpathSync(path.join(treeC, "node_modules", ".bin", "lp")) ===
+          fs.realpathSync(path.join(treeC, "node_modules", "left-pad", "index.js")),
+    ],
+    [true, true],
+  );
+  check(
+    "darwin: node_modules is a real directory; the workspace links point into the tree",
+    [
+      !!fs.lstatSync(path.join(treeC, "node_modules"), { throwIfNoEntry: false }) &&
+        !fs.lstatSync(path.join(treeC, "node_modules")).isSymbolicLink(),
+      fs.existsSync(path.join(treeC, "node_modules", "@acme", "api")) &&
+        fs.realpathSync(path.join(treeC, "node_modules", "@acme", "api")) ===
+          fs.realpathSync(path.join(treeC, "apps", "api")),
+    ],
+    [true, true],
+  );
+  check(
+    "darwin: the tree marker says the files are clones",
+    (() => {
+      try {
+        return JSON.parse(fs.readFileSync(path.join(treeC, "node_modules", TREE_MARKER), "utf8")).mode;
+      } catch {
+        return null;
+      }
+    })(),
+    "clone",
+  );
+  // A whole root is cloned, so a file planted in the store outside its plan must stop the install, never reach a tree.
+  const planted = path.join(cloneStore, "node_modules", "left-pad", "planted.js");
+  write(planted, "not in the plan\n");
+  const plantedTree = mkTree("treePlanted");
+  const plantedOut = await outcome(() => main(["--tree", plantedTree], cloneDeps([])));
+  check(
+    "darwin: a store file outside the plan stops the clone (an error naming it, no marker written)",
+    [
+      /differs from the store plan.*planted\.js/.test(plantedOut),
+      fs.existsSync(path.join(plantedTree, "node_modules", TREE_MARKER)),
+    ],
+    [true, false],
+  );
+  fs.chmodSync(path.dirname(planted), 0o755);
+  fs.unlinkSync(planted); // the fixture's own plant, so the store is as sealed again
+
+  // A volume that cannot clone: nothing is half-installed, and the tree gets a plain npm ci.
+  const treeNC = mkTree("treeNoClone");
+  const callsNC = [];
+  const noClone = () => {
+    throw Object.assign(new Error("clone not supported"), { code: "ENOTSUP" });
+  };
+  check(
+    "darwin: a volume that cannot clone falls back to a plain npm ci before writing any node_modules",
+    [
+      await main(["--tree", treeNC], cloneDeps(callsNC, { clone: noClone })),
+      callsNC.some((c) => c.args[3] === "tree-install-fallback"),
+      fs.existsSync(path.join(treeNC, "node_modules", TREE_MARKER)),
+    ],
+    [0, true, false],
   );
 }
 
