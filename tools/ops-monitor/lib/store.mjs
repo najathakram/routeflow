@@ -122,8 +122,10 @@ const HEARTBEAT_MS = 15000;
 // A hold's lease: the heartbeat proves the process lives, not that the hold makes progress (12-02:
 // a hung git kept the lock 365 s with a fresh heartbeat). Git inside the hold stops at the lease's
 // end, the heartbeat stops with it, and past the lease plus a grace a waiter takes over: by then no
-// git of the old holder can still be writing.
-export const LEASE_MS = 60000;
+// git of the old holder can still be writing. 180 s: a whole specs pass (pull, commits, push) in
+// one hold, above the 120 s single-git timeout; a 60 s lease killed a healthy test commit under the
+// PC's verify load (12-02 08:05Z).
+export const LEASE_MS = 180000;
 export const LEASE_GRACE_MS = 2000;
 const WAIT_MS = LEASE_MS + LEASE_GRACE_MS + 13000; // a writer outlasts the longest legal hold
 
@@ -192,11 +194,11 @@ async function acquireLock(
         }
         let refreshed = false;
         if (!expired)
-        try {
-          refreshed = Date.now() - statSync(join(trash, "owner.json")).mtimeMs <= staleMs;
-        } catch {
-          /* no owner.json: nothing proves it alive */
-        }
+          try {
+            refreshed = Date.now() - statSync(join(trash, "owner.json")).mtimeMs <= staleMs;
+          } catch {
+            /* no owner.json: nothing proves it alive */
+          }
         if (refreshed || (readOwner(trash)?.token ?? null) !== judged) {
           try {
             renameSync(trash, lock);

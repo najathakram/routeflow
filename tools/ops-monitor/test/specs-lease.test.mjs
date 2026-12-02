@@ -55,7 +55,11 @@ test("past its lease a holder loses the lock, even with its heartbeat running; t
   await sleep(450);
   const m1 = statSync(join(home, "specs.lock", "owner.json")).mtimeMs;
   await sleep(120);
-  assert.equal(statSync(join(home, "specs.lock", "owner.json")).mtimeMs, m1, "no beats past the lease");
+  assert.equal(
+    statSync(join(home, "specs.lock", "owner.json")).mtimeMs,
+    m1,
+    "no beats past the lease",
+  );
   let tokenB = null;
   const t0 = Date.now();
   await withSpecsLock(
@@ -87,7 +91,10 @@ test("a waiter still honours a live lease", async () => {
 test("git under the lock: runs to the lease's deadline, never auto gc; outside it, no deadline", async () => {
   const home = join(tmp, "h4");
   const seen = [];
-  const gitRun = (args, opts) => (seen.push({ args, opts }), Promise.resolve({ code: 0, stdout: "", stderr: "" }));
+  const gitRun = (args, opts) => (
+    seen.push({ args, opts }),
+    Promise.resolve({ code: 0, stdout: "", stderr: "" })
+  );
   await exec("git", ["status"], { gitRun });
   let until0;
   await withSpecsLock(
@@ -151,7 +158,9 @@ test("a git killed under the lock: the index.lock it left is removed; an older o
   const lock = join(store, ".git", "index.lock");
   const killedAfterWritingLock = () => {
     writeFileSync(lock, "x");
-    return Promise.reject(Object.assign(new Error("git timed out after 5ms"), { code: "GIT_TIMEOUT" }));
+    return Promise.reject(
+      Object.assign(new Error("git timed out after 5ms"), { code: "GIT_TIMEOUT" }),
+    );
   };
   // outside the lock: not ours to judge
   await exec("git", ["commit"], { cwd: store, gitRun: killedAfterWritingLock });
