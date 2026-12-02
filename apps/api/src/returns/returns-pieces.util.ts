@@ -49,6 +49,7 @@ export const PACK_LINE_SELECT = {
   id: true,
   productId: true,
   qty: true,
+  deliveredQty: true, // IF-1S PR 2 amendment: the return cap reads what left (`shippedQtyOf`)
   status: true,
   position: true,
   boxes: true,
@@ -63,6 +64,8 @@ export interface OrderLineForPieces {
   id?: string;
   productId: string | null;
   qty: unknown;
+  /** What was delivered, in the line's own unit (absent on a fixture line: read as 0). */
+  deliveredQty?: unknown;
   status?: string | null;
   position?: number | null;
   boxes?: number | null;
@@ -88,7 +91,17 @@ export interface OrderForPieces {
 export function soldQtyForProduct(order: OrderForPieces, productId: string): number {
   return (order.lineItems ?? [])
     .filter((li) => li.productId === productId && li.status !== "CANCELLED")
-    .reduce((sum, li) => sum + Number(li.qty), 0);
+    .reduce((sum, li) => sum + shippedQtyOf(li), 0);
+}
+
+/**
+ * IF-1S PR 2 amendment (lead 12-01): what left on a line, in its own unit: `max(qty, deliveredQty)`, the same figure the
+ * order's SALE rows book. A line billed down below what was delivered ("kept" on an invoice-led sale, billed 0) still has
+ * its delivered pieces out with the customer, so a return of them is taken (and `lineNeverBilled` says nobody paid for
+ * them). On every line whose qty is at least its delivered figure this is `qty`, master's cap.
+ */
+export function shippedQtyOf(li: { qty: unknown; deliveredQty?: unknown }): number {
+  return Math.max(Number(li.qty ?? 0), Number(li.deliveredQty ?? 0));
 }
 
 /**
@@ -251,8 +264,9 @@ export type ShelfGap = { pieces: number; factor: number } | { unresolved: true; 
  * pieces as billed and refunded them. Product level, because a SALE row names no line: it covers a product on several lines
  * of one pack. A product with no SALE row has no entry (no stock truth: today's line basis is the known residual), and nor
  * does one with no line at all. A product DROPPED from the draft (every line cancelled) bills nothing, so all it booked out is
- * the gap, in the pack its cancelled lines prove (`orderPackBasis`); none proven is `unresolved`. IF-1S PR 2 moves "what
- * left" onto the line itself; the rule stays and its source changes. Pure.
+ * the gap, in the pack its cancelled lines prove (`orderPackBasis`); none proven is `unresolved`. IF-1S PR 2 moved "what
+ * left" onto the line itself (`deliveredQty`, read through `shippedQtyOf`): the gap is now booked-out less what the live lines
+ * say LEFT, so it is 0 on a line that kept its delivered qty and the residual on one lowered before that existed. Pure.
  */
 export function shelfGapByProduct(
   lines: readonly OrderLineForPieces[],
@@ -269,7 +283,9 @@ export function shelfGapByProduct(
       out.set(productId, { unresolved: true, reason: pack.reason });
       continue;
     }
-    const onLines = live.reduce((n, l) => n + Number(l.qty ?? 0) * pack.factor, 0);
+    // IF-1S PR 2: what left on each line (`shippedQtyOf`), the figure the caps and `lineNeverBilled` add this gap to, so
+    // a line that keeps its delivered qty leaves no gap and nothing is counted twice.
+    const onLines = live.reduce((n, l) => n + shippedQtyOf(l) * pack.factor, 0);
     out.set(productId, {
       pieces: Math.round(Math.max(0, booked - onLines) * 1000) / 1000,
       factor: pack.factor,

@@ -2,6 +2,7 @@
 // The only path to master. Dry-run unless --apply. One line per gate per open PR; merges only when ALL hold.
 // usage: merge-desk.mjs [--apply] [--pr N]
 // Every path gate runs on BOTH the new and the previous path of a renamed file.
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,50 +11,39 @@ import {
   appendLog,
   builderFromStatuses,
   fleetDir,
+  GH_TIMEOUT_MS,
   ghJson,
   ghRun,
   loadConfig,
   parseMarkDescription,
   writeAtomic,
 } from "./lib.mjs";
-import { registrySource } from "../lib/registry-root.mjs";
+import { isDocsOnly, listFiles, marksNeeded, matchesAny, prPaths } from "./read-rule.mjs";
+import {
+  independentPasses,
+  malformedBlocks,
+  readVerdictComments,
+  readsAt,
+  testedBase,
+} from "./verdicts.mjs";
 
-const startsAny = (f, prefixes = []) => prefixes.some((p) => f.startsWith(p));
+/** Time a merge needs once started: gh pr merge + gh pr view (each up to GH_TIMEOUT_MS) plus 10 s margin. */
+export const MERGE_RESERVE_MS = 2 * GH_TIMEOUT_MS + 10_000;
+
+// The path and read-count rules live in read-rule.mjs (shared with review-queue.mjs); re-exported for callers.
+export { globMatch, isRegisterPath, listFiles, marksNeeded, matchesAny } from "./read-rule.mjs";
+
+/** Never merged by the desk, whatever config.json says (owner: never merge these). */
+export const HARD_NEVER_MERGE = Object.freeze([4467, 4307, 4408]);
+
+/** The never-merge hold, one definition for every tool that acts on PRs (the desk, refresh-merge-refs). */
+export const onNeverMergeList = (n, config) =>
+  HARD_NEVER_MERGE.includes(n) || (config.neverMerge ?? []).includes(n);
+
 export const startsAnyCI = (f, prefixes = []) =>
   prefixes.some((p) => f.toLowerCase().startsWith(p.toLowerCase()));
 const LOG_KEEP = 2000;
-
-/** The bug register feeds campaign-check, so a PR touching it is never docs-only, even a .md file. */
-export const isRegisterPath = (f, prefix = registrySource().prefix) =>
-  f === prefix || f.startsWith(`${prefix}/`);
-
-/** Tiny glob: "**.md" or "**" + "/*.md" (suffix), "dir/**" (prefix), or an exact path. */
-export const globMatch = (f, g) => {
-  if (g.startsWith("**/*")) return f.endsWith(g.slice(4));
-  if (g.startsWith("**")) return f.endsWith(g.slice(2));
-  if (g.endsWith("/**")) return f.startsWith(g.slice(0, -2));
-  return f === g;
-};
-export const matchesAny = (f, globs = []) => globs.some((g) => globMatch(f, g));
 export const ignoredByCi = (f, globs) => matchesAny(f, globs);
-
-/** All PR files from the REST files API (gives previous_filename for renames), paginated. */
-export function listFiles(gh, repo, n) {
-  const out = gh([
-    "api",
-    "--paginate",
-    `repos/${repo}/pulls/${n}/files?per_page=100`,
-    "--jq",
-    '.[] | [.filename, (.previous_filename // ""), .status, .additions, .deletions] | @json',
-  ]);
-  return String(out)
-    .split("\n")
-    .filter((l) => l.trim())
-    .map((l) => {
-      const [filename, previous, status, additions, deletions] = JSON.parse(l);
-      return { filename, previous: previous || null, status, additions, deletions };
-    });
-}
 
 /** Default tier source: scripts/review-tier.mjs in --pr mode, fed every path (old and new). Failure = tier 1. */
 export async function defaultTierOf(n, gh, files) {
@@ -133,16 +123,11 @@ export function checkGates({ runs, statuses, required, config, workflows = new M
   return { pending, failed, missing, greenRuns: greenRuns.length };
 }
 
-/** One mark only when every path (old and new) is green docs; otherwise the trustedClassifier rule. */
-export function marksNeeded({ tier, docsOnly, paths, config }) {
-  if (tier !== 2) return 2;
-  if (docsOnly) return 1;
-  const untrusted = paths.some((f) => startsAny(f, config.untrustedPrefixes));
-  return config.trustedClassifier && !untrusted ? 1 : 2;
-}
-
 /** Evaluate one PR into gates [{ name, ok, detail }]. Network gates are skipped once a static gate refuses. */
-export async function evaluate(n, { gh, config, tierOf, now = () => Date.now() }) {
+export async function evaluate(
+  n,
+  { gh, config, tierOf, now = () => Date.now(), recentMerges = [] },
+) {
   const gates = [];
   const add = (name, ok, detail = "") => gates.push({ name, ok, detail });
   const pr = ghJson(gh, [
@@ -156,10 +141,9 @@ export async function evaluate(n, { gh, config, tierOf, now = () => Date.now() }
   ]);
   const sha = pr.headRefOid;
   const files = listFiles(gh, config.repo, n);
-  const paths = [...new Set(files.flatMap((f) => [f.filename, f.previous].filter(Boolean)))];
+  const paths = prPaths(files);
   const renamed = files.filter((f) => f.previous).length;
-  const docsOnly =
-    paths.length > 0 && paths.every((f) => matchesAny(f, config.docsGlobs) && !isRegisterPath(f));
+  const docsOnly = isDocsOnly(paths, config);
   let behind = null;
   try {
     behind = ghJson(gh, ["api", `repos/${config.repo}/compare/master...${sha}`]).behind_by ?? null;
@@ -167,11 +151,14 @@ export async function evaluate(n, { gh, config, tierOf, now = () => Date.now() }
     // unknown: refused below for code PRs
   }
   const maxBehind = config.maxBehindBy ?? 20;
+  // ci.yml runs on any path outside ciIgnore; such a PR is judged by the base its CI TESTED (as gated-merge.sh
+  // does), not by how far its branch lags. A PR ci.yml skips falls back to the branch lag.
+  const ciRuns = paths.some((f) => !matchesAny(f, config.ciIgnore));
 
   add("open", pr.state === "OPEN", pr.state);
   add("base-is-master", pr.baseRefName === "master", pr.baseRefName);
   add("not-draft", !pr.isDraft, "draft");
-  add("not-never-merge", !config.neverMerge.includes(n), "on the never-merge list");
+  add("not-never-merge", !onNeverMergeList(n, config), "on the never-merge list");
   const nmp = paths.filter((f) => startsAnyCI(f, config.neverMergePaths));
   add("no-never-merge-paths", nmp.length === 0, `never-merge path: ${nmp[0] ?? ""}`);
   add(
@@ -195,11 +182,12 @@ export async function evaluate(n, { gh, config, tierOf, now = () => Date.now() }
       ? "UNKNOWN: GitHub is still computing; retry next run"
       : pr.mergeable,
   );
-  add(
-    "not-too-far-behind",
-    docsOnly || (behind !== null && behind <= maxBehind),
-    `behind master by ${behind ?? "unknown"} (max ${maxBehind}); update the branch`,
-  );
+  if (!ciRuns)
+    add(
+      "not-too-far-behind",
+      docsOnly || (behind !== null && behind <= maxBehind),
+      `behind master by ${behind ?? "unknown"} (max ${maxBehind}); update the branch`,
+    );
   const later = [
     "head-old-enough",
     "checks-complete",
@@ -210,9 +198,10 @@ export async function evaluate(n, { gh, config, tierOf, now = () => Date.now() }
     "marks-on-this-sha",
   ];
   if (!docsOnly) later.push("bookkeeping-trailer");
-  if (gates.some((g) => !g.ok)) {
+  if (ciRuns && !docsOnly) later.push("tested-base-fresh");
+  if (gates.some((g) => g.ok !== true)) {
     for (const name of later) add(name, false, "skipped: an earlier gate refused");
-    return { sha, gates, ok: false, behind };
+    return { sha, gates, ok: false, behind, paths };
   }
 
   const commit = ghJson(gh, ["api", `repos/${config.repo}/commits/${sha}`]).commit ?? {};
@@ -243,7 +232,6 @@ export async function evaluate(n, { gh, config, tierOf, now = () => Date.now() }
   const runs = cr.check_runs ?? [];
   const st = ghJson(gh, ["api", `repos/${config.repo}/commits/${sha}/status?per_page=100`]);
   const statuses = st.statuses ?? [];
-  const ciRuns = paths.some((f) => !matchesAny(f, config.ciIgnore));
   const required = [...(config.requiredAlways ?? []), ...(ciRuns ? config.requiredChecks : [])];
   const workflows = suiteWorkflows(gh, config.repo, sha);
   const c = checkGates({ runs, statuses, required, config, workflows });
@@ -256,14 +244,22 @@ export async function evaluate(n, { gh, config, tierOf, now = () => Date.now() }
   add("required-checks-present", c.missing.length === 0, `missing: ${c.missing.join(", ")}`);
   add("some-check-passed", c.greenRuns > 0, "no completed successful check run on this sha");
 
-  const badReview = statuses.filter(
-    (s) => s.context.startsWith("review/") && s.state !== "success",
-  );
+  // Reads come from two places: review/pass-N statuses (mark.mjs) and canonical VERDICT comments (verdicts.mjs).
+  const vc = readVerdictComments(gh, config.repo, n);
+  const reads = readsAt(vc.verdicts, sha);
+  // Fail closed: a VERDICT line for this PR the desk cannot read may be a FAIL; never merge past it. A line that
+  // names only other shas is about an older head and does not block this one; a line with no sha always does.
+  const malformed = vc.malformed.filter((m) => malformedBlocks(m, sha));
   add(
-    "no-failed-review",
-    badReview.length === 0,
-    `${badReview.map((s) => `${s.context}=${s.state}`).join(", ")} on this sha`,
+    "no-malformed-verdict",
+    malformed.length === 0,
+    `ALERT malformed VERDICT line(s) for this head; edit that comment, or delete it; a new comment does not clear it: ${malformed.map((m) => `"${m.line}"`).join("; ")}`,
   );
+  const badReview = statuses
+    .filter((s) => s.context.startsWith("review/") && s.state !== "success")
+    .map((s) => `${s.context}=${s.state}`)
+    .concat(reads.fails.map((v) => `${v.reviewer} (${v.seat}) FAIL`));
+  add("no-failed-review", badReview.length === 0, `${badReview.join(", ")} on this sha`);
 
   let t;
   try {
@@ -296,7 +292,28 @@ export async function evaluate(n, { gh, config, tierOf, now = () => Date.now() }
     markOk = false;
     markDetail = "a mark came from the builder session";
   }
-  add("marks-on-this-sha", markOk, markDetail);
+  // Comment verdicts: distinct reviewer AND seat per counted read, never from the session that pushed this head
+  // (fleet/builder, posted by the post-push hook through record-builder.mjs). With requireVerdictSession a read
+  // must name its session and the head must have a builder record, so builder ≠ reader is checked, not trusted.
+  const excluded = [];
+  const eligible = reads.passes.filter((v) => {
+    const who = `${v.reviewer}/${v.seat}`;
+    if (v.session && v.session === builder) excluded.push(`${who} is the builder session`);
+    else if (config.requireVerdictSession && !v.session) excluded.push(`${who} has no sess=`);
+    else return true;
+    return false;
+  });
+  if (config.requireVerdictSession && !builder && eligible.length)
+    excluded.push(`no fleet/builder status on ${sha.slice(0, 10)}`);
+  const counted = config.requireVerdictSession && !builder ? [] : independentPasses(eligible);
+  const commentOk = counted.length >= need;
+  add(
+    "marks-on-this-sha",
+    markOk || commentOk,
+    `${markDetail}; VERDICT comments: ${counted.length} independent PASS on ${sha.slice(0, 10)}` +
+      (counted.length ? ` (${counted.map((v) => `${v.reviewer}/${v.seat}`).join(", ")})` : "") +
+      (excluded.length ? `; not counted: ${excluded.join(", ")}` : ""),
+  );
 
   if (!docsOnly) {
     add(
@@ -305,7 +322,46 @@ export async function evaluate(n, { gh, config, tierOf, now = () => Date.now() }
       "head commit lacks the trailer",
     );
   }
-  return { sha, gates, ok: gates.every((g) => g.ok), behind };
+
+  // Last and dearest (one job log): the base the PR's CI tested must be master or at most maxBehind behind it.
+  let testedLag = null;
+  if (ciRuns && !docsOnly) {
+    if (gates.some((g) => g.ok !== true))
+      add("tested-base-fresh", false, "skipped: an earlier gate refused");
+    else {
+      const tb = testedBase(gh, config.repo, sha);
+      if (tb.error) add("tested-base-fresh", false, `tested base unknown: ${tb.error}`);
+      else {
+        const cmp = ghJson(gh, ["api", `repos/${config.repo}/compare/${tb.base}...master`]);
+        testedLag =
+          cmp.status === "identical" ? 0 : cmp.status === "ahead" ? (cmp.ahead_by ?? null) : null;
+        add(
+          "tested-base-fresh",
+          testedLag !== null && testedLag <= maxBehind,
+          `CI run ${tb.runId} tested on ${tb.base.slice(0, 10)}, ${testedLag ?? cmp.status} behind master (max ${maxBehind}); needs a fresh Verify (close+reopen)`,
+        );
+        // Train rule: a desk merge that landed AFTER this PR's tested base and touches one of its files makes
+        // that test stale, however few commits behind it is.
+        if (testedLag !== null && testedLag > 0) {
+          const mine = new Set(paths);
+          const stale = recentMerges.filter((m) => {
+            if (m.pr === n || !(m.files ?? []).some((f) => mine.has(f))) return false;
+            const c = ghJson(gh, [
+              "api",
+              `repos/${config.repo}/compare/${tb.base}...${m.mergeCommit}`,
+            ]);
+            return c.status === "ahead" || c.status === "diverged";
+          });
+          add(
+            "no-overlap-since-test",
+            stale.length === 0,
+            `#${stale.map((m) => m.pr).join(", #")} merged after the tested base and shares files; needs a fresh Verify (close+reopen)`,
+          );
+        }
+      }
+    }
+  }
+  return { sha, gates, ok: gatesPass(gates), behind, testedLag, paths };
 }
 
 /** Keep the last `keep` lines of a log file. */
@@ -318,6 +374,143 @@ export function trimLog(file, keep = LOG_KEEP) {
   }
 }
 
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+/** Ops board note (`rf event note --text`), run from this checkout (the scheduler's master tree). */
+export function defaultOpsNote(text) {
+  execFileSync(
+    process.execPath,
+    [
+      path.join(REPO_ROOT, "tools", "ops-monitor", "bin", "rf.mjs"),
+      "event",
+      "note",
+      "--text",
+      text,
+    ],
+    { cwd: REPO_ROOT, stdio: ["ignore", "pipe", "pipe"], timeout: 30_000, windowsHide: true },
+  );
+}
+
+const readState = (file) => {
+  let s = {};
+  try {
+    s = JSON.parse(fs.readFileSync(file, "utf8")) ?? {};
+  } catch {
+    // no state yet
+  }
+  // A corrupt file never aborts a run: every field of the wrong shape starts empty.
+  if (!isMap(s)) s = {};
+  return {
+    notes: isMap(s.notes) ? s.notes : {},
+    holds: isMap(s.holds) ? s.holds : {},
+    reopens: isMap(s.reopens) ? s.reopens : {},
+    recentMerges: Array.isArray(s.recentMerges)
+      ? s.recentMerges.filter(
+          (m) => isMap(m) && typeof m.mergeCommit === "string" && Array.isArray(m.files ?? []),
+        )
+      : [],
+    cursor: Number.isInteger(s.cursor) ? s.cursor : 0,
+    sticky: isMap(s.sticky) ? s.sticky : {},
+    runGateNote: typeof s.runGateNote === "string" ? s.runGateNote : "",
+  };
+};
+
+/** A plain JSON object (not null, not an array): the only shape a state map or entry may have. */
+const isMap = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+
+/** Only `ok === true` passes: a missing, truthy or string `ok` refuses, and so does an empty gate list. */
+export function gatesPass(gates) {
+  return Array.isArray(gates) && gates.length > 0 && gates.every((g) => isMap(g) && g.ok === true);
+}
+
+/**
+ * Gates that cannot change while the head sha stays the same: the PR's file list is fixed by its head (the
+ * diff is against the merge base, which moves only with the head). Cached per (PR, head sha, path config).
+ */
+export const STATIC_AT_SHA = Object.freeze(["no-database-paths", "no-never-merge-paths"]);
+const stickyPrint = (config) =>
+  JSON.stringify([config.dbPrefixes ?? [], config.neverMergePaths ?? []]);
+
+/**
+ * A refusal decided from the `pr list` row alone, with no per-PR gh call: never-merge, draft, or a static
+ * gate cached at this very head sha. null = evaluate in full. A row without a head sha is never cheap.
+ */
+export function cheapRefusal(row, config, sticky = {}) {
+  const n = row.number;
+  if (typeof row.headRefOid !== "string" || !row.headRefOid) return null;
+  const gates = [];
+  if (HARD_NEVER_MERGE.includes(n) || (config.neverMerge ?? []).includes(n))
+    gates.push({ name: "not-never-merge", ok: false, detail: "on the never-merge list" });
+  if (row.isDraft === true) gates.push({ name: "not-draft", ok: false, detail: "draft" });
+  // A cache entry of the wrong shape is ignored: the PR is read in full, which decides on live data.
+  const c = isMap(sticky) ? sticky[n] : null;
+  const cached =
+    isMap(c) &&
+    c.sha === row.headRefOid &&
+    c.print === stickyPrint(config) &&
+    Array.isArray(c.gates) &&
+    c.gates.length > 0 &&
+    c.gates.every((g) => isMap(g) && STATIC_AT_SHA.includes(g.name));
+  if (!gates.length && cached)
+    for (const g of c.gates)
+      gates.push({ name: g.name, ok: false, detail: `${g.detail ?? ""} (cached at this sha)` });
+  return gates.length ? { sha: row.headRefOid, gates, ok: false, behind: null, paths: [] } : null;
+}
+
+/** Oldest first, starting after the PR the previous run stopped at (round robin), so no PR starves. */
+export function rotate(nums, cursor = 0) {
+  const sorted = [...nums].sort((a, b) => a - b);
+  const i = sorted.findIndex((n) => n > cursor);
+  return i <= 0 ? sorted : [...sorted.slice(i), ...sorted.slice(0, i)];
+}
+
+/**
+ * Run-level gates, read live (never cached) at the start of a run and again right before every merge:
+ * - repo-public: Railway cannot snapshot a private repo, so a merge while PRIVATE lands but never deploys.
+ * - last-deploy-success: every Railway service status on master's tip is success (a deploy or "no deployment
+ *   needed"); a pending, failed or missing one means the previous merge has not finished deploying.
+ * Any gh error fails closed.
+ */
+export function runGates(gh, config) {
+  const err = (e) =>
+    String(e.stderr || e.message)
+      .trim()
+      .slice(0, 200);
+  const gates = [];
+  try {
+    const vis = ghJson(gh, ["api", `repos/${config.repo}`]).visibility ?? "unknown";
+    gates.push({
+      name: "repo-public",
+      ok: vis === "public",
+      detail: `repo is ${vis}; Railway cannot snapshot a private repo, so the desk merges only inside a public window`,
+    });
+  } catch (e) {
+    gates.push({ name: "repo-public", ok: false, detail: `visibility unknown: ${err(e)}` });
+  }
+  const want = config.deployStatusContexts ?? [];
+  try {
+    const st = ghJson(gh, ["api", `repos/${config.repo}/commits/master/status?per_page=100`]);
+    const byCtx = new Map((st.statuses ?? []).map((s) => [s.context, s.state]));
+    const bad = want
+      .filter((c) => byCtx.get(c) !== "success")
+      .map((c) => `${c}=${byCtx.get(c) ?? "missing"}`);
+    gates.push({
+      name: "last-deploy-success",
+      ok: want.length > 0 && bad.length === 0,
+      detail: want.length
+        ? `master ${String(st.sha ?? "?").slice(0, 10)} deploy not finished: ${bad.join(", ")}`
+        : "no deployStatusContexts in config",
+    });
+  } catch (e) {
+    gates.push({
+      name: "last-deploy-success",
+      ok: false,
+      detail: `master deploy status unknown: ${err(e)}`,
+    });
+  }
+  return gates;
+}
+
 export async function run(argv, deps = {}) {
   const {
     gh = ghRun,
@@ -326,8 +519,60 @@ export async function run(argv, deps = {}) {
     tierOf = defaultTierOf,
     log = console,
     now = () => new Date(),
+    opsNote = defaultOpsNote,
   } = deps;
   const apply = argv.includes("--apply");
+  // Kill switch and single desk: --apply runs only on the machine that holds the opt-in file. Deleting it stops
+  // the desk within one run; no other machine (the laptop's scheduler) ever runs a second desk. Dry runs ignore it.
+  const switchFile = path.join(dir, "desk-apply.on");
+  if (apply && !fs.existsSync(switchFile)) {
+    log.log(`desk: off on this machine (no ${switchFile}); nothing done`);
+    return 0;
+  }
+  const maxMerges = config.maxMergesPerRun ?? 1;
+  const maxReopens = config.maxReopensPerRun ?? 2;
+  const budgetMs = (config.deskBudgetSec ?? 200) * 1000;
+  const killMs = (config.deskKillSec ?? 240) * 1000; // jobs.json desk-apply timeoutSec: SIGKILL, no finally
+  const started = now().getTime();
+  // A dry run keeps its own cursor and cache (desk-dry-state.json), so it never moves the live desk's place
+  // in the queue, but it judges with the live desk's holds, reopens and recentMerges, read-only.
+  const liveFile = path.join(dir, "desk-state.json");
+  const dryFile = path.join(dir, "desk-dry-state.json");
+  const load = () => {
+    if (apply) return readState(liveFile);
+    const live = readState(liveFile);
+    const dry = readState(dryFile);
+    return { ...live, notes: {}, runGateNote: "", cursor: dry.cursor, sticky: dry.sticky };
+  };
+  let state = load();
+  const save = () => {
+    try {
+      if (apply) writeAtomic(liveFile, state);
+      else writeAtomic(dryFile, { cursor: state.cursor, sticky: state.sticky });
+    } catch (e) {
+      log.log(`desk: state not saved: ${e.message}`);
+    }
+  };
+  // Ops: every merge, every alert, and a skip whenever its reason (sha + refusing gates) changes. Apply only.
+  const ops = (text) => {
+    if (!apply) return;
+    try {
+      opsNote(text.slice(0, 900));
+    } catch (e) {
+      log.log(
+        `desk: ops note failed: ${String(e.stderr || e.message)
+          .trim()
+          .slice(0, 200)}`,
+      );
+    }
+  };
+  const alert = (n, sha, text) => {
+    summary.alerts.push(`#${n}: ${text}`);
+    ops(
+      `DESK ALERT #${n}${sha ? ` at ${sha.slice(0, 10)}` : ""}: ${text}. Skipped; the desk holds this PR at this sha until the lead clears holds["${n}"] in ~/.routeflow/fleet/desk-state.json.`,
+    );
+    if (sha) state.holds[n] = sha;
+  };
   const only = argv.includes("--pr") ? Number(argv[argv.indexOf("--pr") + 1]) : null;
   const logFile = path.join(dir, apply ? "desk.log" : "desk-dry.log");
   const lock = apply
@@ -337,10 +582,18 @@ export async function run(argv, deps = {}) {
     log.log("desk: another desk holds the lock; nothing done");
     return 0;
   }
+  if (apply) state = load(); // re-read under the lock: never start from state another run rewrites
   const record = (rec) => appendLog(logFile, { apply, ...rec }, now);
-  const summary = { mode: apply ? "apply" : "dry", open: 0, merged: 0, refused: 0, error: null };
+  const summary = {
+    mode: apply ? "apply" : "dry",
+    open: 0,
+    merged: 0,
+    refused: 0,
+    alerts: [],
+    error: null,
+  };
   try {
-    const open = ghJson(gh, [
+    const rows = ghJson(gh, [
       "pr",
       "list",
       "--repo",
@@ -352,22 +605,92 @@ export async function run(argv, deps = {}) {
       "--limit",
       "200",
       "--json",
-      "number",
-    ])
-      .map((p) => p.number)
-      .filter((n) => only === null || n === only);
+      "number,headRefOid,isDraft",
+    ]).filter((p) => only === null || p.number === only);
+    const rowOf = new Map(rows.map((p) => [p.number, p]));
+    for (const k of Object.keys(state.sticky)) if (!rowOf.has(Number(k))) delete state.sticky[k];
+    // Round robin: oldest first from where the previous run stopped. Cheap refusals make no per-PR gh call,
+    // but they still count against the budget (an Ops note is a subprocess).
+    const open = rotate([...rowOf.keys()], state.cursor);
     summary.open = open.length;
+
+    // Run gates: one live read per run. Applying while one fails would merge into a private repo or on top of
+    // an unfinished deploy, so an apply run stops here (one Ops note when the reason changes). A dry run
+    // still reads every PR and shows the run gates on each.
+    const rg = runGates(gh, config);
+    const rgBad = rg.filter((g) => !gatesPass([g]));
+    for (const g of rg) {
+      const ok = gatesPass([g]);
+      log.log(`desk: run gate ${ok ? "ok     " : "REFUSED"} ${g.name}${ok ? "" : ": " + g.detail}`);
+    }
+    if (apply) {
+      const key = rgBad.map((g) => `${g.name}: ${g.detail}`).join("; ");
+      if (key !== state.runGateNote) {
+        ops(key ? `desk PAUSED (no merges, no reopens): ${key}` : "desk run gates clear again");
+        state.runGateNote = key;
+      }
+      if (rgBad.length) {
+        summary.paused = rgBad.map((g) => g.name);
+        record({ decision: "paused", why: rgBad.map((g) => `${g.name}: ${g.detail}`) });
+        log.log(`desk: paused by run gates; ${open.length} open PRs wait`);
+        return 0;
+      }
+    }
+
     for (const n of open) {
+      if (summary.merged >= maxMerges) {
+        log.log(
+          `desk: ${maxMerges} merge(s) this run; the rest wait for the next run (fresh state)`,
+        );
+        break;
+      }
+      if (now().getTime() - started > budgetMs) {
+        log.log(`desk: time budget ${budgetMs / 1000}s used; the rest wait for the next run`);
+        break;
+      }
       lock.refresh();
       try {
-        const ev = await evaluate(n, { gh, config, tierOf, now: () => now().getTime() });
+        state.cursor = n;
+        const cheap = cheapRefusal(rowOf.get(n), config, state.sticky);
+        const ev =
+          cheap ??
+          (await evaluate(n, {
+            gh,
+            config,
+            tierOf,
+            now: () => now().getTime(),
+            recentMerges: state.recentMerges,
+          }));
+        if (!cheap) {
+          const fixed = ev.gates.filter((g) => !gatesPass([g]) && STATIC_AT_SHA.includes(g.name));
+          if (fixed.length)
+            state.sticky[n] = {
+              sha: ev.sha,
+              print: stickyPrint(config),
+              gates: fixed.map(({ name, detail }) => ({ name, detail })),
+            };
+          else delete state.sticky[n];
+        }
+        if (!apply) ev.gates.push(...rg);
         const b = `behind=${ev.behind ?? "?"}`;
-        for (const g of ev.gates)
+        if (state.holds[n] && state.holds[n] !== ev.sha) delete state.holds[n]; // new head: hold lapses
+        if (state.holds[n])
+          ev.gates.push({
+            name: "not-held",
+            ok: false,
+            detail: `held after a desk alert at ${ev.sha.slice(0, 10)}; the lead clears holds["${n}"] in desk-state.json`,
+          });
+        ev.ok = gatesPass(ev.gates);
+        for (const g of ev.gates) {
+          const ok = gatesPass([g]);
           log.log(
-            `#${n} ${b} ${g.ok ? "ok     " : "REFUSED"} ${g.name}${g.ok ? "" : ": " + g.detail}`,
+            `#${n} ${b} ${ok ? "ok     " : "REFUSED"} ${g?.name}${ok ? "" : ": " + g?.detail}`,
           );
+        }
         if (!ev.ok) {
-          const why = ev.gates.filter((g) => !g.ok && !g.detail.startsWith("skipped"));
+          const why = ev.gates.filter(
+            (g) => !gatesPass([g]) && !String(g?.detail ?? "").startsWith("skipped"),
+          );
           log.log(`#${n} ${b} => REFUSE`);
           summary.refused++;
           record({
@@ -377,6 +700,74 @@ export async function run(argv, deps = {}) {
             decision: "refused",
             why: why.map((g) => `${g.name}: ${g.detail}`),
           });
+          // B2: when the ONLY thing between a PR and the merge is a stale test, ask for a fresh Verify by
+          // close+reopen (never a rerun: a rerun re-tests the old merge ref). Once per sha per reopenEveryMin.
+          const STALE = new Set(["tested-base-fresh", "no-overlap-since-test"]);
+          if (
+            apply &&
+            why.length > 0 &&
+            why.every(
+              (g) => STALE.has(g.name) && !String(g.detail).startsWith("tested base unknown"),
+            )
+          ) {
+            const last = state.reopens[n];
+            const every = (config.reopenEveryMin ?? 60) * 60_000;
+            if (last && last.sha === ev.sha && now().getTime() - Date.parse(last.at) < every) {
+              log.log(`#${n} ${b} => fresh Verify already asked at ${last.at}; waiting`);
+            } else if ((summary.reopened ?? 0) >= maxReopens) {
+              log.log(`#${n} ${b} => reopen cap ${maxReopens} per run reached; next run`);
+            } else {
+              const reason = why.map((g) => g.detail).join("; ");
+              try {
+                gh([
+                  "pr",
+                  "close",
+                  String(n),
+                  "--repo",
+                  config.repo,
+                  "--comment",
+                  `Desk: close+reopen for a fresh Verify on current master. ${reason}`,
+                ]);
+              } catch (e) {
+                alert(
+                  n,
+                  ev.sha,
+                  `close for a fresh Verify failed: ${String(e.stderr || e.message)
+                    .trim()
+                    .slice(0, 200)}`,
+                );
+                continue;
+              }
+              try {
+                gh(["pr", "reopen", String(n), "--repo", config.repo]);
+              } catch (e) {
+                alert(
+                  n,
+                  ev.sha,
+                  `PR LEFT CLOSED: reopen after close failed: ${String(e.stderr || e.message)
+                    .trim()
+                    .slice(0, 200)}; reopen it by hand`,
+                );
+                continue;
+              }
+              state.reopens[n] = { sha: ev.sha, at: now().toISOString() };
+              summary.reopened = (summary.reopened ?? 0) + 1;
+              log.log(`#${n} ${b} => CLOSE+REOPEN for a fresh Verify`);
+              record({ pr: n, sha: ev.sha, decision: "reopened", why: [reason] });
+              ops(
+                `desk CLOSE+REOPEN #${n} at ${ev.sha.slice(0, 10)} for a fresh Verify: ${reason}`,
+              );
+              continue;
+            }
+          }
+          const key = `${ev.sha}|${why.map((g) => g.name).join(",")}`;
+          if (apply && state.notes[n] !== key) {
+            state.notes[n] = key;
+            const alarm = why.some((g) => g.name === "no-malformed-verdict") ? "DESK ALERT " : "";
+            ops(
+              `${alarm}desk SKIP #${n} at ${ev.sha.slice(0, 10)}: ${why.map((g) => `${g.name}: ${g.detail}`).join("; ")}`,
+            );
+          }
           continue;
         }
         const head = ghJson(gh, [
@@ -401,19 +792,93 @@ export async function run(argv, deps = {}) {
           record({ pr: n, sha: ev.sha, decision: "would-merge" });
           continue;
         }
-        gh([
+        // Live again right before the merge: a run lasts minutes, and the repo can go private or a hand merge
+        // can start a deploy in that time. Read BEFORE the reserve check below: these two reads can take up to
+        // two gh timeouts themselves, and the reserve must still be whole when the merge starts (R-748).
+        const late = runGates(gh, config).filter((g) => !gatesPass([g]));
+        if (late.length) {
+          const why = late.map((g) => `${g.name}: ${g.detail}`);
+          log.log(`#${n} ${b} => REFUSE run gate before merge: ${why.join("; ")}`);
+          summary.refused++;
+          record({ pr: n, sha: ev.sha, decision: "refused", why });
+          break;
+        }
+        // The job is SIGKILLed at its timeout (no finally): only start a merge with time left to confirm and save.
+        // Measured against the kill (deskKillSec), not deskBudgetSec: the reserve covers both gh timeouts. Nothing
+        // but this check stands between it and gh pr merge.
+        const left = killMs - (now().getTime() - started);
+        if (left < MERGE_RESERVE_MS) {
+          log.log(
+            `#${n} ${b} => REFUSE time budget: ${Math.round(left / 1000)}s before the job kill, a merge needs ${MERGE_RESERVE_MS / 1000}s; next run`,
+          );
+          summary.refused++;
+          record({ pr: n, sha: ev.sha, decision: "refused", why: ["time budget before merge"] });
+          break;
+        }
+        try {
+          gh([
+            "pr",
+            "merge",
+            String(n),
+            "--repo",
+            config.repo,
+            "--squash",
+            "--match-head-commit",
+            ev.sha,
+          ]);
+        } catch (e) {
+          const why = String(e.stderr || e.message)
+            .trim()
+            .slice(0, 300);
+          log.log(`#${n} ${b} => MERGE FAILED: ${why}`);
+          summary.refused++;
+          record({ pr: n, sha: ev.sha, decision: "alert", why: [`merge failed: ${why}`] });
+          alert(n, ev.sha, `gh pr merge failed: ${why}`);
+          continue;
+        }
+        const after = ghJson(gh, [
           "pr",
-          "merge",
+          "view",
           String(n),
           "--repo",
           config.repo,
-          "--squash",
-          "--match-head-commit",
-          ev.sha,
+          "--json",
+          "state,mergeCommit",
         ]);
+        if (after.state !== "MERGED") {
+          log.log(`#${n} ${b} => MERGE NOT CONFIRMED: state ${after.state}`);
+          summary.refused++;
+          record({ pr: n, sha: ev.sha, decision: "alert", why: [`state ${after.state}`] });
+          alert(n, ev.sha, `merge ran but the PR is ${after.state}`);
+          continue;
+        }
         summary.merged++;
-        log.log(`#${n} ${b} => MERGED ${ev.sha.slice(0, 10)}`);
-        record({ pr: n, sha: ev.sha, decision: "merged" });
+        delete state.notes[n];
+        delete state.reopens[n];
+        state.recentMerges = [
+          ...state.recentMerges,
+          {
+            pr: n,
+            files: ev.paths ?? [],
+            mergeCommit: after.mergeCommit?.oid ?? null,
+            at: now().toISOString(),
+          },
+        ]
+          .filter((m) => m.mergeCommit)
+          .slice(-30);
+        save(); // before anything else: a kill from here on must not lose the merge (overlap rule)
+        const mc = after.mergeCommit?.oid ?? "?";
+        log.log(`#${n} ${b} => MERGED ${ev.sha.slice(0, 10)} as ${String(mc).slice(0, 10)}`);
+        record({
+          pr: n,
+          sha: ev.sha,
+          decision: "merged",
+          mergeCommit: mc,
+          testedLag: ev.testedLag,
+        });
+        ops(
+          `desk MERGED #${n} (squash) head ${ev.sha.slice(0, 10)} -> master ${String(mc).slice(0, 10)}; tested base ${ev.testedLag ?? "n/a"} behind; every gate green`,
+        );
       } catch (e) {
         const why = String(e.stderr || e.message)
           .trim()
@@ -432,6 +897,7 @@ export async function run(argv, deps = {}) {
     log.log(`desk: error ${summary.error}`);
     return 1;
   } finally {
+    save(); // apply: desk-state.json; dry: desk-dry-state.json (cursor and cache only matter there)
     lock.release();
     trimLog(logFile);
     writeAtomic(path.join(dir, "merge-desk.json"), { at: now().toISOString(), ...summary });

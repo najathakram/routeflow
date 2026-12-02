@@ -7,18 +7,27 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
+import { pathToFileURL } from "node:url";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import {
   DEFAULT_CAP,
+  SEAT_FS,
+  SEAT_JUMP_DIR,
+  SEAT_QUEUE_DIR,
+  formatSeatStatus,
+  readSeatQueue,
+  readSeatJumps,
+  seatTicketName,
   SEAT_HELD_ENV,
   SEAT_TIMEOUT_EXIT_CODE,
   enterVerifySeat,
@@ -31,7 +40,7 @@ import {
   verifyFloor,
 } from "./lib/verify-seats.mjs";
 import { GB } from "./lib/machine-limits.mjs";
-import { bootStamp } from "./lib/mkdir-lock.mjs";
+import { bootStamp, pidAlive } from "./lib/mkdir-lock.mjs";
 import { REQUIRED_IDS } from "./verify-chain.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -437,7 +446,7 @@ const runCli = (f, locks, extraEnv = {}) =>
   spawnSync(process.execPath, [join(ROOT, "scripts", "verify-chain.mjs"), "--chain", f], {
     cwd: ROOT,
     encoding: "utf8",
-    timeout: 90_000, // a gate that waits instead of refusing fails here, never hangs the chain
+    timeout: 180_000, // a gate that waits instead of refusing fails here, never hangs the chain (90 s timed out under load, 12-01)
     env: {
       ...process.env,
       CI: "",
@@ -612,4 +621,634 @@ test("a verify inside a heavy-slot hold still takes a FREE seat (only the wait i
   assert.equal(r.ok, true);
   assert.equal(readSeats(dir).length, 1);
   r.release();
+});
+
+// ---- FIFO seat queue (lead 2026-12-01: bk-20's re-push waited 105 min while later waiters took seats) ----------
+/** A waiter's ticket as another (new-code) verify writes it: a live pid, queued `agoMs` ago, heartbeat now. */
+const ticketFor = (dir, pid, { agoMs = 5_000, priority, heartbeatAgoMs = 0, branch } = {}) => {
+  const q = join(dir, SEAT_QUEUE_DIR);
+  mkdirSync(q, { recursive: true });
+  const at = Date.now() - agoMs;
+  const name = seatTicketName(at, pid, "abc123");
+  writeFileSync(
+    join(q, name),
+    JSON.stringify({
+      pid,
+      branch: branch ?? `feat/waiter-${pid}`,
+      at,
+      heartbeatAt: Date.now() - heartbeatAgoMs,
+      bootAt: bootStamp(),
+      ...(priority ? { priority } : {}),
+    }),
+  );
+  return name;
+};
+const queueNames = (dir) => {
+  try {
+    return readdirSync(join(dir, SEAT_QUEUE_DIR)).sort();
+  } catch {
+    return [];
+  }
+};
+const fill = (dir, n) => {
+  for (let i = 0; i < n; i++) assert.equal(enter(dir, holderProcess().pid).r.ok, true);
+};
+
+test("FIFO: a new verify does NOT take the one free seat ahead of an older waiter; it waits at position 2 of 2", () => {
+  const dir = tmp("seats-fifo-");
+  fill(dir, 2); // cap 3: one seat free
+  const older = holderProcess();
+  const olderTicket = ticketFor(dir, older.pid);
+  const { r, lines } = enter(dir, holderProcess().pid);
+  assert.equal(r.ok, false, "the later verify must not jump the queue");
+  assert.equal(r.code, SEAT_TIMEOUT_EXIT_CODE);
+  assert.ok(
+    lines.some((l) => l.includes("waiting for a verify seat") && l.includes("position 2 of 2")),
+    lines.join("\n"),
+  );
+  assert.equal(readSeats(dir).length, 2, "the free seat was left for the older waiter");
+  assert.deepEqual(queueNames(dir), [olderTicket], "the refused waiter removed its own ticket");
+});
+
+test("FIFO: once the older waiter is gone (process exited), the next waiter takes the seat", () => {
+  const dir = tmp("seats-fifo-");
+  fill(dir, 2);
+  const older = holderProcess();
+  ticketFor(dir, older.pid);
+  older.kill();
+  for (let i = 0; i < 50 && pidAlive(older.pid); i++)
+    spawnSync(process.execPath, ["-e", "setTimeout(()=>{},100)"]);
+  const { r } = enter(dir, holderProcess().pid);
+  assert.equal(r.ok, true);
+  assert.equal(readSeats(dir).length, 3);
+  assert.deepEqual(
+    queueNames(dir),
+    [],
+    "the dead waiter's ticket is reaped and the new one removed",
+  );
+  r.release();
+});
+
+test("FIFO: two free seats admit the SECOND in line too (rank below the free count)", () => {
+  const dir = tmp("seats-fifo-");
+  fill(dir, 1); // cap 3: two free
+  ticketFor(dir, holderProcess().pid);
+  const { r } = enter(dir, holderProcess().pid);
+  assert.equal(r.ok, true);
+  r.release();
+});
+
+test("FIFO: a stale ticket (no heartbeat for over 2 min) does not block", () => {
+  const dir = tmp("seats-fifo-");
+  fill(dir, 2);
+  ticketFor(dir, holderProcess().pid, { heartbeatAgoMs: 3 * 60_000 });
+  const { r } = enter(dir, holderProcess().pid);
+  assert.equal(r.ok, true);
+  assert.deepEqual(queueNames(dir), []);
+  r.release();
+});
+
+test("priority: RF_HEAVY_SLOT_PRIORITY=high goes ahead of an older NORMAL waiter, FIFO behind an older HIGH one", () => {
+  const dir = tmp("seats-fifo-");
+  fill(dir, 2);
+  ticketFor(dir, holderProcess().pid); // older, normal
+  const high = enter(dir, holderProcess().pid, { env: { RF_HEAVY_SLOT_PRIORITY: "high" } });
+  assert.equal(high.r.ok, true, "high jumps a normal waiter");
+  high.r.release();
+
+  const dir2 = tmp("seats-fifo-");
+  fill(dir2, 2);
+  ticketFor(dir2, holderProcess().pid, { priority: "high" }); // older, high
+  const second = enter(dir2, holderProcess().pid, { env: { RF_HEAVY_SLOT_PRIORITY: "high" } });
+  assert.equal(second.r.ok, false, "FIFO within the high group");
+});
+
+test("priority: a normal ticket queued over 120 min ago counts as high, so a new high waiter queues behind it", () => {
+  const dir = tmp("seats-fifo-");
+  fill(dir, 2);
+  ticketFor(dir, holderProcess().pid, { agoMs: 121 * 60_000 });
+  const { r } = enter(dir, holderProcess().pid, { env: { RF_HEAVY_SLOT_PRIORITY: "high" } });
+  assert.equal(r.ok, false);
+});
+
+test("seat status: holders, then the queue in grant order with each waiter's position and wait", () => {
+  const dir = tmp("seats-fifo-");
+  fill(dir, 3);
+  const a = holderProcess();
+  const b = holderProcess();
+  ticketFor(dir, a.pid, { agoMs: 10 * 60_000, branch: "feat/first" });
+  ticketFor(dir, b.pid, { agoMs: 2 * 60_000, branch: "feat/second" });
+  const text = formatSeatStatus({ dir, cap: 3, capSource: "test cap" });
+  assert.match(text, /verify seats: 3 of 3 held \(test cap\)/);
+  assert.match(
+    text,
+    new RegExp(`seat queue 1 of 2: pid ${a.pid} on feat/first, waiting 10\.0 min`),
+  );
+  assert.match(
+    text,
+    new RegExp(`seat queue 2 of 2: pid ${b.pid} on feat/second, waiting 2\.0 min`),
+  );
+});
+
+test("heavy-slot status prints the seat section", () => {
+  const src = readFileSync(join(ROOT, "scripts", "heavy-slot.mjs"), "utf8");
+  assert.match(src, /formatSeatStatus\(/);
+});
+
+// ---- seat-lock race (lead 2026-12-01 ~10:05Z: five pushes refused at once with "EPERM ... verify-seat-2.lock") ----
+const raceError = (code) =>
+  Object.assign(new Error(`${code}: operation not permitted (forced)`), { code });
+/** SEAT_FS whose mkdir throws `code` for paths matching `re`, `times` times. */
+const racyFs = (re, code, times = Infinity) => {
+  let left = times;
+  return {
+    ...SEAT_FS,
+    mkdir: (p) => {
+      if (re.test(p) && left-- > 0) throw raceError(code);
+      return SEAT_FS.mkdir(p);
+    },
+  };
+};
+/** A seat dir whose holder has exited (as after "freed verify seat 1: its holder (pid 12412) has exited"). */
+const deadSeat = (dir, index) => {
+  const pid = spawnSync(process.execPath, ["-e", ""]).pid;
+  const p = join(dir, `verify-seat-${index}.lock`);
+  mkdirSync(p, { recursive: true });
+  writeFileSync(
+    join(p, "owner.json"),
+    JSON.stringify({ pid, token: `dead-${index}`, at: Date.now(), bootAt: bootStamp() }),
+  );
+  return pid;
+};
+
+for (const code of ["EPERM", "EBUSY"]) {
+  test(`race: ${code} on a seat mkdir means "taken": the next seat is tried, nothing throws`, () => {
+    const dir = tmp("seats-race-");
+    const got = trySeat({
+      dir,
+      cap: 3,
+      holder: { pid: holderProcess().pid },
+      fs: racyFs(/verify-seat-0\.lock$/, code),
+    });
+    assert.equal(got.index, 1, JSON.stringify(got));
+  });
+}
+
+test("race: a lost break (rename EPERM while another waiter breaks the dead seat) is not an error", () => {
+  const dir = tmp("seats-race-");
+  deadSeat(dir, 0);
+  const lines = [];
+  const got = trySeat({
+    dir,
+    cap: 2,
+    holder: { pid: holderProcess().pid },
+    log: (l) => lines.push(l),
+    fs: {
+      ...SEAT_FS,
+      rename: () => {
+        throw raceError("EPERM");
+      },
+    },
+  });
+  assert.equal(got.index, 1, "the dead seat is skipped, not counted live, and not thrown on");
+  assert.ok(
+    !lines.some((l) => l.includes("freed")),
+    "only the waiter that won the rename says freed",
+  );
+});
+
+// R-661 P1: trySeat judges a seat dead from a snapshot. Between that snapshot and its break rename, another waiter
+// can break the seat and a FRESH verify can take it. The tombstone's owner re-check is the only thing that keeps this
+// breaker from deleting the fresh holder's live seat (two verifies on one seat: over the cap).
+test("race: a break that finds a FRESH holder on the seat (re-taken after the dead snapshot) gives it back, never over the cap", () => {
+  const dir = tmp("seats-race-");
+  deadSeat(dir, 0);
+  const seat0 = join(dir, "verify-seat-0.lock");
+  const fresh = holderProcess();
+  let retaken = false;
+  const lines = [];
+  const got = trySeat({
+    dir,
+    cap: 1,
+    holder: { pid: holderProcess().pid },
+    log: (l) => lines.push(l),
+    fs: {
+      ...SEAT_FS,
+      rename: (from, to) => {
+        if (!retaken && from === seat0) {
+          retaken = true; // just before our break: the seat now belongs to a live verify with a new token
+          writeFileSync(
+            join(seat0, "owner.json"),
+            JSON.stringify({ pid: fresh.pid, token: "fresh", at: Date.now(), bootAt: bootStamp() }),
+          );
+        }
+        return SEAT_FS.rename(from, to);
+      },
+    },
+  });
+  assert.ok(retaken, "the injected re-take ran");
+  assert.equal(got.index, undefined, `the breaker must not get the seat: ${JSON.stringify(got)}`);
+  const seats = readSeats(dir);
+  assert.equal(seats.length, 1, "exactly one seat at cap 1");
+  assert.equal(seats[0].owner?.token, "fresh", "the fresh holder's seat survives with its token");
+  assert.ok(!lines.some((l) => l.includes("freed")), lines.join("\n"));
+  assert.deepEqual(
+    readdirSync(dir).filter((n) => n.includes(".broken-")),
+    [],
+    "no tombstone left behind",
+  );
+});
+
+// R-661 P2: every real wait outlasts TICKET_STALE_MS (2 min); the 10:05Z waits ran 30 to 105 min. A waiter keeps its
+// place only through the wait-line heartbeat; without it its ticket is reaped as stale and a newer waiter takes the
+// next free seat (the starvation the FIFO queue exists to stop).
+test("FIFO: a waiter queued past 2 min of wait lines keeps its place; a newer waiter cannot take the next free seat", () => {
+  const dir = tmp("seats-fifo-");
+  const held = enter(dir, holderProcess().pid, { cap: 1 }); // the one seat is busy
+  assert.equal(held.r.ok, true);
+  const clock = fakeClock();
+  const seat0 = join(dir, "verify-seat-0.lock");
+  const newer = holderProcess();
+  const qdir = join(dir, SEAT_QUEUE_DIR);
+  let newerName = null;
+  let newerAt = 0;
+  let released = false;
+  const lines = [];
+  // The newer waiter, as a second process would act between our polls: it beats its own ticket, and takes a free
+  // seat only when it ranks first (the same rule the gate applies).
+  const sleep = (ms) => {
+    clock.sleep(ms);
+    const t = clock.now();
+    if (!newerName && t - clock.start >= 30_000) {
+      newerAt = t;
+      newerName = seatTicketName(t, newer.pid, "newer1");
+    }
+    if (newerName)
+      writeFileSync(
+        join(qdir, newerName),
+        JSON.stringify({
+          pid: newer.pid,
+          branch: "feat/newer",
+          at: newerAt,
+          heartbeatAt: t,
+          bootAt: bootStamp(),
+        }),
+      );
+    if (!released && t - clock.start >= 3 * 60_000) {
+      released = true;
+      held.r.release(); // the running verify finishes after 3 min: one seat frees
+    }
+    if (newerName && !existsSync(seat0) && readSeatQueue(dir, { now: t })[0]?.name === newerName) {
+      mkdirSync(seat0);
+      writeFileSync(
+        join(seat0, "owner.json"),
+        JSON.stringify({ pid: newer.pid, token: "newer", at: Date.now(), bootAt: bootStamp() }),
+      );
+    }
+  };
+  const me = holderProcess();
+  const r = enterVerifySeat({
+    env: { ...VERIFY_ENV, RF_VERIFY_CAP_MAX_WAIT_MIN: "10" },
+    dir,
+    holder: { pid: me.pid, branch: "feat/older" },
+    now: clock.now,
+    sleep,
+    log: (l) => lines.push(l),
+    free: () => 64 * GB,
+    capInfo: () => ({ cap: 1, source: "test cap", notes: [] }),
+    floorInfo: () => ({ bytes: 0, source: "test floor", notes: [] }),
+    outerSlot: () => null,
+    jitter: () => 0,
+  });
+  assert.ok(released, "the seat was freed during the wait");
+  assert.equal(r.ok, true, `the older waiter must take the freed seat:\n${lines.join("\n")}`);
+  assert.equal(readSeats(dir)[0]?.owner?.pid, me.pid);
+  const late = lines.filter((l) => l.includes("waiting for a verify seat")).slice(-1)[0] ?? "";
+  assert.match(late, /queue position 1 of 2/, "still first in line after 2+ min of waiting");
+  r.release();
+});
+
+test("race: EPERM on the ONLY free seat waits and retries, then seats; the verify never fails on it", () => {
+  const dir = tmp("seats-race-");
+  const clock = fakeClock();
+  const lines = [];
+  const r = enterVerifySeat({
+    env: { ...VERIFY_ENV, RF_VERIFY_CAP_MAX_WAIT_MIN: "1" },
+    dir,
+    holder: { pid: holderProcess().pid, branch: "chore/race" },
+    now: clock.now,
+    sleep: clock.sleep,
+    log: (l) => lines.push(l),
+    free: () => 64 * GB,
+    capInfo: () => ({ cap: 1, source: "test cap", notes: [] }),
+    floorInfo: () => ({ bytes: 0, source: "test floor", notes: [] }),
+    fs: racyFs(/verify-seat-0\.lock$/, "EPERM", 3),
+  });
+  assert.equal(r.ok, true, lines.join("\n"));
+  assert.equal(r.index, 0);
+  r.release();
+});
+
+// R-661 nit 2: EACCES is a real permission fault on the locks folder (libuv maps Windows' sharing and delete-pending
+// races to EBUSY / EPERM, not EACCES). Read as "taken", it would make a push wait out the whole cap, then refuse.
+for (const code of ["ENOSPC", "EACCES"]) {
+  test(`race: a non-race fs error still fails loudly (${code} is not 'taken')`, () => {
+    const dir = tmp("seats-race-");
+    assert.throws(
+      () =>
+        trySeat({
+          dir,
+          cap: 1,
+          holder: { pid: holderProcess().pid },
+          fs: racyFs(/verify-seat-0\.lock$/, code),
+        }),
+      new RegExp(code),
+    );
+  });
+}
+
+test("race: 6 real waiters on one freed seat, each with a forced EPERM: all seat in turn, none fails, never two at once", () => {
+  const dir = tmp("seats-race-");
+  deadSeat(dir, 0); // cap 1: the one seat is held by an exited pid, so every waiter tries to break it at once
+  const lib = pathToFileURL(join(ROOT, "scripts", "lib", "verify-seats.mjs")).href;
+  const child = join(tmp("seats-race-child-"), "waiter.mjs");
+  writeFileSync(
+    child,
+    `import { SEAT_FS, enterVerifySeat } from ${JSON.stringify(lib)};
+let forced = 1;
+const fs = { ...SEAT_FS, mkdir: (p) => { if (forced-- > 0) throw Object.assign(new Error("EPERM forced"), { code: "EPERM" }); return SEAT_FS.mkdir(p); } };
+const r = enterVerifySeat({
+  env: { npm_lifecycle_event: "verify", RF_VERIFY_CAP_MAX_WAIT_MIN: "1" },
+  dir: process.argv[2],
+  holder: { pid: process.pid, branch: "chore/race-" + process.pid },
+  log: () => {},
+  free: () => 64 * 2 ** 30,
+  capInfo: () => ({ cap: 1, source: "race test", notes: [] }),
+  floorInfo: () => ({ bytes: 0, source: "race test", notes: [] }),
+  pollMs: 40,
+  outerSlot: () => null,
+  fs,
+});
+if (!r.ok) { console.log(JSON.stringify({ ok: false, code: r.code, reason: r.reason })); process.exit(3); }
+const start = Date.now();
+const until = start + 250; while (Date.now() < until) {}
+const end = Date.now();
+r.release();
+console.log(JSON.stringify({ ok: true, start, end }));
+`,
+  );
+  const N = 6;
+  const procs = Array.from({ length: N }, () =>
+    spawn(process.execPath, [child, dir], { stdio: ["ignore", "pipe", "pipe"] }),
+  );
+  return Promise.all(
+    procs.map(
+      (p) =>
+        new Promise((res) => {
+          let out = "";
+          let err = "";
+          p.stdout.on("data", (d) => (out += d));
+          p.stderr.on("data", (d) => (err += d));
+          p.on("close", (code) => res({ code, out, err }));
+        }),
+    ),
+  ).then((results) => {
+    for (const r of results)
+      assert.equal(r.code, 0, `a waiter failed (exit ${r.code}): ${r.out}${r.err}`);
+    const spans = results.map((r) => JSON.parse(r.out.trim())).sort((a, b) => a.start - b.start);
+    for (let i = 1; i < spans.length; i++)
+      assert.ok(
+        spans[i].start >= spans[i - 1].end,
+        `two waiters held the one seat at once: ${JSON.stringify(spans)}`,
+      );
+    assert.equal(readSeats(dir).length, 0, "every seat released");
+    assert.deepEqual(queueNames(dir), [], "every ticket removed");
+  });
+});
+
+// ---- seat-jump log (lead 2026-12-01, F-SEAT-3 (c)): trees without the FIFO queue (pre-#4734) took free seats ahead of
+// queued waiters. A waiter logs every seat taken, while it queued, by a holder that never had a queue ticket. --------
+const jumpFiles = (dir) => {
+  try {
+    return readdirSync(join(dir, SEAT_JUMP_DIR)).sort();
+  } catch {
+    return [];
+  }
+};
+const readJump = (dir, name) => JSON.parse(readFileSync(join(dir, SEAT_JUMP_DIR, name), "utf8"));
+
+/**
+ * One waiter (`me`, cap 1, a 2 min wait) whose only seat is held by `held` at the start. `during(t, ctx)` runs on every
+ * sleep, as other processes act between the waiter's polls. Returns the waiter's result and log lines.
+ */
+const waitWithOthers = (dir, during, { maxWaitMin = "2", me = holderProcess() } = {}) => {
+  const clock = fakeClock();
+  const lines = [];
+  const sleep = (ms) => {
+    clock.sleep(ms);
+    during(clock.now(), clock);
+  };
+  const r = enterVerifySeat({
+    env: { ...VERIFY_ENV, RF_VERIFY_CAP_MAX_WAIT_MIN: maxWaitMin },
+    dir,
+    holder: { pid: me.pid, branch: "feat/queued", cwd: "C:/wt/queued" },
+    now: clock.now,
+    sleep,
+    log: (l) => lines.push(l),
+    free: () => 64 * GB,
+    capInfo: () => ({ cap: 1, source: "test cap", notes: [] }),
+    floorInfo: () => ({ bytes: 0, source: "test floor", notes: [] }),
+    outerSlot: () => null,
+    jitter: () => 0,
+  });
+  return { r, lines, me, clock };
+};
+/** Seat 1 taken the way a tree WITHOUT the FIFO code takes it: an owner.json with no `ticket`. */
+const takeSeatRaw = (dir, owner) => {
+  const seat0 = join(dir, "verify-seat-0.lock");
+  mkdirSync(seat0);
+  writeFileSync(join(seat0, "owner.json"), JSON.stringify({ bootAt: bootStamp(), ...owner }));
+};
+
+test("seat jump: a no-ticket holder that takes the freed seat while a waiter queues is logged ONCE, with its tree, time and the queue head it jumped", () => {
+  const dir = tmp("seats-jump-");
+  const held = enter(dir, holderProcess().pid, { cap: 1 });
+  assert.equal(held.r.ok, true);
+  const jumper = holderProcess();
+  let jumpAt = 0;
+  const { r, lines, me } = waitWithOthers(dir, (t, clock) => {
+    if (!jumpAt && t - clock.start >= 30_000) {
+      held.r.release();
+      jumpAt = t;
+      takeSeatRaw(dir, {
+        pid: jumper.pid,
+        branch: "feat/old-tree",
+        cwd: "C:/wt/old-tree",
+        token: "jumper-token-1234",
+        at: t,
+      });
+    }
+  });
+  assert.equal(r.ok, false, "the jumper keeps the only seat, so the waiter is refused");
+  const files = jumpFiles(dir);
+  assert.equal(files.length, 1, `one jump, recorded once over many polls: ${files}`);
+  const j = readJump(dir, files[0]);
+  assert.equal(j.pid, jumper.pid);
+  assert.equal(j.branch, "feat/old-tree");
+  assert.equal(j.cwd, "C:/wt/old-tree");
+  assert.equal(j.at, jumpAt);
+  assert.equal(j.jumpedHead?.pid, me.pid, "the queue head it jumped is the waiter");
+  assert.equal(j.jumpedHead?.branch, "feat/queued");
+  assert.equal(j.observedBy, me.pid);
+  const said = lines.filter((l) => l.includes("seat jump"));
+  assert.equal(said.length, 1, lines.join("\n"));
+  assert.match(said[0], new RegExp(`pid ${jumper.pid} on feat/old-tree \\(C:/wt/old-tree\\)`));
+  assert.match(said[0], new RegExp(`ahead of pid ${me.pid} on feat/queued`));
+
+  // A second waiter that sees the same holder records nothing new and says nothing.
+  const again = waitWithOthers(dir, () => {}, { maxWaitMin: "1" });
+  assert.equal(again.r.ok, false);
+  assert.deepEqual(jumpFiles(dir), files, "the same jump is never recorded twice");
+  assert.equal(
+    again.lines.filter((l) => l.includes("seat jump")).length,
+    0,
+    again.lines.join("\n"),
+  );
+});
+
+test("seat jump: NOT logged for a holder with a queue ticket, a holder whose pid queued (a #4734 tree), or a seat held before the waiter queued", () => {
+  // (a) a seat taken through the FIFO gate carries its ticket in owner.json.
+  const a = tmp("seats-jump-");
+  const heldA = enter(a, holderProcess().pid, { cap: 1 });
+  const fifo = holderProcess();
+  let doneA = false;
+  const ra = waitWithOthers(a, (t, clock) => {
+    if (!doneA && t - clock.start >= 30_000) {
+      doneA = true;
+      heldA.r.release();
+      takeSeatRaw(a, {
+        pid: fifo.pid,
+        token: "fifo-tok",
+        at: t,
+        ticket: "000000000000001-1-x.json",
+      });
+    }
+  });
+  assert.equal(ra.r.ok, false);
+  assert.deepEqual(jumpFiles(a), [], "a holder with a ticket is not a jump");
+
+  // (b) a #4734-era tree: it queued (its ticket was seen) but its owner.json has no `ticket` field.
+  const b = tmp("seats-jump-");
+  const heldB = enter(b, holderProcess().pid, { cap: 1 });
+  const old = holderProcess();
+  let ticketB = null;
+  let seatedB = false;
+  const rb = waitWithOthers(b, (t, clock) => {
+    if (!ticketB && t - clock.start >= 10_000) {
+      ticketB = seatTicketName(t, old.pid, "old4734");
+      mkdirSync(join(b, SEAT_QUEUE_DIR), { recursive: true });
+      writeFileSync(
+        join(b, SEAT_QUEUE_DIR, ticketB),
+        JSON.stringify({
+          pid: old.pid,
+          at: t,
+          heartbeatAt: t,
+          bootAt: bootStamp(),
+          priority: "high",
+        }),
+      );
+    }
+    if (ticketB && !seatedB && t - clock.start >= 30_000) {
+      seatedB = true;
+      heldB.r.release();
+      rmSync(join(b, SEAT_QUEUE_DIR, ticketB), { force: true });
+      takeSeatRaw(b, { pid: old.pid, token: "old-tok", at: t });
+    }
+  });
+  assert.equal(rb.r.ok, false);
+  assert.deepEqual(jumpFiles(b), [], "a holder whose pid was in the queue is not a jump");
+
+  // (c) a no-ticket seat held since BEFORE the waiter queued jumped nobody.
+  const c = tmp("seats-jump-");
+  takeSeatRaw(c, { pid: holderProcess().pid, token: "early-tok", at: Date.now() - 60_000 });
+  const rc = waitWithOthers(c, () => {}, { maxWaitMin: "1" });
+  assert.equal(rc.r.ok, false);
+  assert.deepEqual(jumpFiles(c), [], "a seat older than the waiter's ticket is not a jump");
+});
+
+test("seat jump: a seat taken through the gate records its queue ticket in owner.json", () => {
+  const dir = tmp("seats-jump-");
+  const me = holderProcess();
+  const { r } = enter(dir, me.pid);
+  assert.equal(r.ok, true);
+  const owner = readSeats(dir)[0]?.owner;
+  assert.match(owner?.ticket ?? "", new RegExp(`^\\d{15}-${me.pid}-[0-9a-f]{8}\\.json$`));
+  r.release();
+});
+
+test("seat jump: `heavy-slot status` counts them (last 24 h and total) and names the newest; none says none", () => {
+  const dir = tmp("seats-jump-");
+  assert.match(
+    formatSeatStatus({ dir, cap: 3, capSource: "test cap" }),
+    /verify seat jumps \(holders with no queue ticket\): none/,
+  );
+  const jd = join(dir, SEAT_JUMP_DIR);
+  mkdirSync(jd, { recursive: true });
+  const now = Date.now();
+  const plant = (agoMs, pid, branch) => {
+    const at = now - agoMs;
+    writeFileSync(
+      join(jd, `${String(at).padStart(15, "0")}-tok${pid}.json`),
+      JSON.stringify({
+        at,
+        pid,
+        branch,
+        cwd: `C:/wt/${branch}`,
+        jumpedHead: { pid: 7, branch: "feat/head" },
+      }),
+    );
+  };
+  plant(2 * 86_400_000, 11, "old-a");
+  plant(3 * 3_600_000, 12, "old-b");
+  plant(60_000, 13, "old-c");
+  const text = formatSeatStatus({ dir, cap: 3, capSource: "test cap", now });
+  assert.match(
+    text,
+    /verify seat jumps \(holders with no queue ticket\): 2 in the last 24 h, 3 total/,
+  );
+  assert.match(
+    text,
+    /last: pid 13 on old-c \(C:\/wt\/old-c\) at \d\d:\d\d:\d\dZ, ahead of pid 7 on feat\/head/,
+  );
+  assert.deepEqual(
+    readSeatJumps(dir).map((j) => j.pid),
+    [11, 12, 13],
+    "oldest first",
+  );
+});
+
+test("seat jump: records older than 7 days are pruned when a new one is written", () => {
+  const dir = tmp("seats-jump-");
+  const jd = join(dir, SEAT_JUMP_DIR);
+  mkdirSync(jd, { recursive: true });
+  const oldAt = Date.now() - 8 * 86_400_000;
+  const oldName = `${String(oldAt).padStart(15, "0")}-tokold.json`;
+  writeFileSync(join(jd, oldName), JSON.stringify({ at: oldAt, pid: 1 }));
+  const held = enter(dir, holderProcess().pid, { cap: 1 });
+  const jumper = holderProcess();
+  let done = false;
+  waitWithOthers(
+    dir,
+    (t, clock) => {
+      if (!done && t - clock.start >= 30_000) {
+        done = true;
+        held.r.release();
+        takeSeatRaw(dir, { pid: jumper.pid, token: "jumper-token-9999", at: t });
+      }
+    },
+    { maxWaitMin: "1" },
+  );
+  const files = jumpFiles(dir);
+  assert.equal(files.length, 1, files.join(","));
+  assert.notEqual(files[0], oldName);
 });

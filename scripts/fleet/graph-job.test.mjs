@@ -6,8 +6,19 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { createRequire } from "node:module";
-import { alertFile, decide, machineOver, runChild, slotState, stateFile } from "./graph-job.mjs";
+import {
+  STALE_RUN_MIN,
+  alertFile,
+  decide,
+  machineOver,
+  recordLostRun,
+  runChild,
+  slotState,
+  staleReason,
+  stateFile,
+} from "./graph-job.mjs";
 import { alertLines, opsProbe } from "./probe.mjs";
+import { readGraphStamp, stampGraph } from "../lib/graph-stamp.mjs";
 
 const require = createRequire(import.meta.url);
 const core = require("../lib/graph-core.cjs");
@@ -119,6 +130,76 @@ test("decide: never overlaps a running refresh", () => {
   assert.match(d.line, /incremental running \(pid 7/);
 });
 
+test("staleReason: a dead pid with no result, or a live one past the age limit, is a lost run", () => {
+  const st = (mode, minAgo) => ({
+    pid: 41,
+    mode,
+    startedAt: new Date(NOW - minAgo * 60_000).toISOString(),
+  });
+  // a live, young run is really running
+  assert.equal(staleReason(st("incremental", 5), NOW, true), null);
+  // finished, or never started: nothing lost
+  assert.equal(staleReason({ ...st("full", 900), finishedAt: "x" }, NOW, false), null);
+  assert.equal(staleReason({}, NOW, false), null);
+  // killed without a result (reboot): the pid is gone and no finishedAt was written
+  assert.match(
+    staleReason(st("incremental", 5), NOW, false),
+    /pid 41 .*ended without recording a result/,
+  );
+  // a recycled Windows pid keeps "alive" true forever: the age limit per mode turns it stale
+  const inc = STALE_RUN_MIN.incremental;
+  assert.equal(staleReason(st("incremental", inc - 1), NOW, true), null);
+  assert.match(
+    staleReason(st("incremental", inc + 1), NOW, true),
+    /still marked running after \d+ min .*recycled pid/,
+  );
+  const full = STALE_RUN_MIN.full;
+  assert.equal(staleReason(st("full", full - 1), NOW, true), null);
+  assert.match(staleReason(st("full", full + 1), NOW, true), /stale/);
+  // an unreadable start time cannot prove a run young
+  assert.match(
+    staleReason({ pid: 41, mode: "incremental", startedAt: "junk" }, NOW, true),
+    /stale/,
+  );
+});
+
+test("recordLostRun: a lost run turns red (alert) and counts as a failed run, so a full rebuild follows", () => {
+  const dir = tmp();
+  const host = tmp();
+  fs.writeFileSync(
+    stateFile(dir),
+    JSON.stringify({ pid: 41, mode: "incremental", startedAt: "s" }),
+  );
+  recordLostRun({ host, dir, reason: "run pid 41 ended without recording a result", now: NOW });
+  assert.match(
+    fs.readFileSync(alertFile(host), "utf8"),
+    /graph-job: run pid 41 ended without recording a result/,
+  );
+  const st = JSON.parse(fs.readFileSync(stateFile(dir), "utf8"));
+  assert.equal(st.exitCode, -1);
+  assert.ok(st.finishedAt);
+  assert.equal(st.pid, 41);
+  // the next decide sees a failed run with an alert: red, and a full rebuild is due
+  const d = decide({
+    ...base,
+    behind: 3,
+    lastExitCode: st.exitCode,
+    alert: fs.readFileSync(alertFile(host), "utf8"),
+  });
+  assert.equal(d.ok, false);
+  assert.equal(d.mode, "full");
+  // graph-refresh's own, more specific alert is kept
+  fs.writeFileSync(alertFile(host), "update timed out\n");
+  recordLostRun({ host, dir, reason: "r", now: NOW });
+  assert.equal(fs.readFileSync(alertFile(host), "utf8"), "update timed out\n");
+});
+
+test("decide: a lost run seen on a dry run is red and named", () => {
+  const d = decide({ ...base, behind: 0, lost: "run pid 41 ended without recording a result" });
+  assert.equal(d.ok, false);
+  assert.match(d.line, /LOST RUN: run pid 41 ended/);
+});
+
 test("decide: an alert on file is not ok and is shown, but a retry still starts when due", () => {
   const d = decide({ ...base, behind: 78, alert: "2026-12-01 update exited 1\nmore" });
   assert.equal(d.ok, false);
@@ -195,7 +276,10 @@ test("graph-refresh: changedFiles lists the diff (deletions included); a git fai
 // ---- ops-health shows the alert -------------------------------------------------------------------
 
 test("ops probe: an alert file turns ops-health red and is quoted; a missing one is ignored", async () => {
-  const up = async () => ({ json: async () => ({ ok: true }) });
+  // a fresh snapshot, so only the alert file decides (ops-health also reds a stale board)
+  const up = async () => ({
+    json: async () => ({ ok: true, generatedAt: new Date().toISOString(), sources: {} }),
+  });
   const files = { "/h/graphify-out/REFRESH-ALERT.txt": "t update exited 1\n" };
   const read = (f) => {
     if (!(f in files)) throw new Error("ENOENT");
@@ -234,6 +318,35 @@ test("stripCommentsAndStrings drops comments and string text, keeps template exp
   assert.equal(core.mentionsInCode("@RequireAddon('x')", "RequireAddon"), true);
   assert.equal(core.mentionsInCode("RequireAddonX()", "RequireAddon"), false, "whole word");
   assert.equal(core.mentionsInCode("const s = 'it\\'s RequireAddon';", "RequireAddon"), false);
+});
+
+test("stripCommentsAndStrings: regex literals are neither comments nor strings, and their text is not code", () => {
+  const code = "getTierPrice(p)";
+  // master read each of these as an open template, string or comment and hid the code after it
+  for (const re of ["/[`]/", '/"/', "/'/", "/https?:\\/\\//", "/\\/*x/"]) {
+    const src = `const re = ${re}; const v = ${code};\nconst w = ${code};`;
+    const out = core.stripCommentsAndStrings(src);
+    assert.equal(out.split("\n").length, 2, `line count kept for ${re}`);
+    assert.equal(out.length, src.length, `length kept for ${re}`);
+    assert.equal((out.match(/getTierPrice/g) || []).length, 2, `code after ${re} stays code`);
+  }
+  // regex text is not a call site; flags and the call after it are code
+  assert.equal(core.mentionsInCode("if (/RequireAddon/i.test(s)) x();", "RequireAddon"), false);
+  assert.equal(core.mentionsInCode("return /RequireAddon/.test(s);", "RequireAddon"), false);
+  assert.equal(
+    core.mentionsInCode("xs.filter((l) => /[/]RequireAddon/.test(l));", "RequireAddon"),
+    false,
+  );
+  // division is not a regex
+  assert.equal(
+    core.mentionsInCode("const r = a / b; const s = c / getTierPrice(x);", "getTierPrice"),
+    true,
+  );
+  assert.equal(core.mentionsInCode("const r = (a) / 2 / getTierPrice(y);", "getTierPrice"), true);
+  assert.equal(core.mentionsInCode("const r = xs[0] / getTierPrice(y);", "getTierPrice"), true);
+  // JSX self-closing and closing tags are not regex literals
+  assert.equal(core.mentionsInCode("<br/> {getTierPrice(p)}", "getTierPrice"), true);
+  assert.equal(core.mentionsInCode("<b>x</b>{getTierPrice(p)}", "getTierPrice"), true);
 });
 
 test("canaryEligible: JS/TS source only, no specs, no test support", () => {
@@ -329,4 +442,78 @@ test("canary: an unreadable file is kept (a read error never flatters recall)", 
     () => null,
   );
   assert.deepEqual(view.grepOnly, ["apps/api/src/gone.ts"]);
+});
+
+// ---- the served graph's own stamp (12-02): graph.json ends with "built_at_commit"; the MCP server reports it.
+// An incremental refresh that rewrites no node left it at an old sha while BUILT_AT moved on, so every session
+// was told "graph built at <old sha>: graph may be stale". stampGraph keeps the two equal without a rewrite.
+const SHA_OLD = "9c0d484e8e2e908ef4fc8845b441206ed258d5db";
+const SHA_NEW = "62ee771a50d622541483106db253fb0675bdb659";
+function graphFile(tail) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "graph-stamp-"));
+  const file = path.join(dir, "graph.json");
+  const body = `{\n  "nodes": [${'{"id": "n"},'.repeat(200)}{"id": "z"}],\n  "hyperedges": []${tail}`;
+  fs.writeFileSync(file, body);
+  return file;
+}
+
+test("graph stamp: reads built_at_commit from the file's tail", () => {
+  const file = graphFile(`,\n  "built_at_commit": "${SHA_OLD}"\n}`);
+  assert.equal(readGraphStamp(file)?.sha, SHA_OLD);
+});
+
+test("graph stamp: no stamp (or not a 40-hex sha at the end) reads null", () => {
+  assert.equal(readGraphStamp(graphFile("\n}")), null);
+  assert.equal(readGraphStamp(graphFile(`,\n  "built_at_commit": "9c0d484"\n}`)), null);
+  assert.equal(readGraphStamp(path.join(os.tmpdir(), "no-such-graph-stamp.json")), null);
+});
+
+test("graph stamp: stampGraph rewrites only the 40 sha bytes, same size, rest byte-identical", () => {
+  const file = graphFile(`,\n  "built_at_commit": "${SHA_OLD}"\n}\n`);
+  const before = fs.readFileSync(file, "utf8");
+  assert.equal(stampGraph(file, SHA_NEW), "stamped");
+  const after = fs.readFileSync(file, "utf8");
+  assert.equal(after.length, before.length);
+  assert.equal(after, before.replace(SHA_OLD, SHA_NEW));
+  assert.equal(readGraphStamp(file).sha, SHA_NEW);
+  JSON.parse(after);
+});
+
+test("graph stamp: the same sha is left alone (no write, so no server reload)", () => {
+  const file = graphFile(`,\n  "built_at_commit": "${SHA_NEW}"\n}`);
+  const old = new Date("2026-01-01T00:00:00Z");
+  fs.utimesSync(file, old, old);
+  assert.equal(stampGraph(file, SHA_NEW), "same");
+  assert.equal(fs.statSync(file).mtimeMs, old.getTime());
+});
+
+test("graph stamp: a graph with no stamp is never edited, and a short sha is refused", () => {
+  const file = graphFile("\n}");
+  const before = fs.readFileSync(file, "utf8");
+  assert.equal(stampGraph(file, SHA_NEW), "absent");
+  assert.equal(fs.readFileSync(file, "utf8"), before);
+  assert.throws(() => stampGraph(file, "62ee771"), /40-hex/);
+});
+
+test("graph stamp: parseGraphStamp is pure and anchors on the closing brace", () => {
+  const tail = `"hyperedges": [],\n  "built_at_commit": "${SHA_OLD}"\n}\n`;
+  const m = core.parseGraphStamp(tail);
+  assert.equal(m.sha, SHA_OLD);
+  assert.equal(tail.slice(m.index, m.index + 40), SHA_OLD);
+  assert.equal(core.parseGraphStamp(`"built_at_commit": "${SHA_OLD}", "nodes": []}`), null);
+});
+
+test("graph stamp: status says STALE only when the served stamp differs from BUILT_AT", () => {
+  assert.equal(
+    core.servedStampLine({ stamp: SHA_NEW, builtSha: SHA_NEW }),
+    "served: @62ee771a5 (matches BUILT_AT)",
+  );
+  assert.match(
+    core.servedStampLine({ stamp: SHA_OLD, builtSha: SHA_NEW }),
+    /^graph STALE @9c0d484e8, use host: .*BUILT_AT 62ee771a5/,
+  );
+  assert.match(
+    core.servedStampLine({ stamp: null, builtSha: SHA_NEW }),
+    /no built_at_commit stamp/,
+  );
 });

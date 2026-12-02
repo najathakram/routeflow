@@ -30,7 +30,7 @@
 #
 # RULES that follow from the budget, and that a future edit must not quietly break:
 #   1. ubuntu-latest ONLY, except Verify dispatched with runner=self-hosted (one ephemeral `full`
-#      job; runbook: docs/runbooks/self-hosted-runner.md) or runner=self-hosted-lanes (the 8 PR
+#      job; runbook: docs/runbooks/self-hosted-runner.md) or runner=self-hosted-lanes (the 9 PR
 #      lanes on the routeflow-lane runner pool). Windows bills 2x and macOS 10x.
 #   2. Do not add a job that installs dependencies. Add a STEP to a lane of `lanes`.
 #      AMENDED 2026-11-30 (owner, OPPORTUNITIES row 1): `lanes` is a matrix over the 8 lanes of
@@ -145,7 +145,7 @@ on:
   # Manual trigger — runs BOTH jobs. This is the documented recovery path after a
   # Railway deploy is re-run (see the e2e job's readiness gate). runner=self-hosted
   # runs Verify alone, on a train head (docs/runbooks/self-hosted-runner.md); runner=self-hosted-lanes
-  # runs Verify alone too, as the 8 PR lanes on the routeflow-lane pool instead of ubuntu-latest.
+  # runs Verify alone too, as the 9 PR lanes on the routeflow-lane pool instead of ubuntu-latest.
   workflow_dispatch:
     inputs:
       runner:
@@ -174,12 +174,51 @@ env:
   NODE_VERSION: "24"
 
 jobs:
+  # ─── resolve: the ONE tree this run tests (2026-12-02, scripts/ci/resolve-merge.mjs) ─────────────
+  # On a pull_request event github.sha is the merge GitHub had WHEN THE EVENT FIRED. A `reopened` event
+  # can carry the merge built before the close (#4766, run 46760820529, tested a merge without #4779),
+  # and closing deletes refs/pull/N/merge until GitHub rebuilds it (#4776: steps that fetched it by name
+  # died with exit 128). This job polls pulls/N until the merge's parents are [base tip, head] and hands
+  # that sha to lanes and Parity (and, through the lanes' output, Verify). It fails loud on a conflict, a
+  # moved head or a 5-minute timeout, and never falls back to github.sha. Push and dispatch pass
+  # github.sha through. Plain node, no install (rule 2). Always ubuntu-latest: the self-hosted ephemeral
+  # runner takes one job, which must be `full`.
+  resolve:
+    name: Resolve merge
+    if: >
+      github.event_name == 'push' ||
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && github.event.pull_request.draft != true)) &&
+      (github.event_name != 'pull_request' || github.actor != 'dependabot[bot]')
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci/resolve-merge.mjs
+          sparse-checkout-cone-mode: false
+      - id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_REF: ${{ github.base_ref }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/resolve-merge.mjs
+
   # ─── lanes: Verify split into parallel jobs (SA-1250 PR-2; owner 2026-11-30, rules 2-3) ─────────
   # One matrix entry per row of LANES in scripts/ci-lanes.mjs; the lane lists below are pinned to it by
   # scripts/ci-lanes.self-test.mjs and checked again at run time by Parity (`--parity` reads this file).
   #   chain            `npm run verify` with RF_VERIFY_LANE=static: lockfile, chain steps, tsc + eslint,
   #                    ledger (report coverage deferred), plus prettier --check on changed files
-  #   api-* / web / mobile+packages   `node scripts/ci-lanes.mjs --run <id>`: the jest suites
+  #   api-* / web-k/2 / mobile+packages   `node scripts/ci-lanes.mjs --run <id>`: the jest suites
   #   full             (self-hosted dispatch only) the old single job, `npm run verify` unsplit. The
   #                    runner is one-job ephemeral (tools/ci-runner/launch-once.mjs), so 8 lane jobs
   #                    would leave 7 queued with nothing to take them.
@@ -191,6 +230,7 @@ jobs:
   # (tsc, next build) and the deploy-driven e2e job remain the backstops for the rest.
   lanes:
     name: Lane ${{ matrix.lane }}
+    needs: resolve
     # Drafts and dependabot[bot] PRs are skipped (rule 5); dispatch and the master push run. Stated
     # as an allow-list: `deployment_status` must never reach this job. control.yml carries the same
     # `if:` minus the leading push clause (apps/control/test/ci-workflow.spec.ts pins both).
@@ -203,7 +243,7 @@ jobs:
     permissions:
       contents: read
     # `inputs` is empty on every event but dispatch, so a PR always gets ubuntu-latest. self-hosted: the
-    # one-job ephemeral runner (tools/ci-runner/runner-lib.mjs LABELS). self-hosted-lanes: the same 8 PR
+    # one-job ephemeral runner (tools/ci-runner/runner-lib.mjs LABELS). self-hosted-lanes: the same 9 PR
     # lanes on the routeflow-lane pool; every runner there carries these four labels (pinned in MX12).
     # R-556: except the chain lane, which stays on ubuntu-latest. Its api type check peaks at about 12.3 GB
     # (W-1570) and the pool runners are 9 GB containers, so on the pool it is killed (exit 137, no log).
@@ -214,20 +254,24 @@ jobs:
     # control's ci-workflow.spec.ts pins budget + grace <= cap - 3 for every ci-budget.sh line.
     # Only `full` (self-hosted, about 38 min) comes near it; a split lane is est. 8-15 min.
     timeout-minutes: 60
+    # Verify checks out the same tree through this output (its `needs: lanes` is pinned).
+    outputs:
+      sha: ${{ needs.resolve.outputs.sha }}
     strategy:
       fail-fast: false
       matrix:
         # self-hosted dispatch: ["full"]. Master push: LANES rows with `masterPush`. Otherwise every
         # LANES row, in table order (a self-hosted-lanes dispatch included: `full` keys on the exact value).
-        lane: ${{ fromJSON(inputs.runner == 'self-hosted' && '["full"]' || github.event_name == 'push' && '["chain","api-repo-truth","mobile+packages"]' || '["chain","api-unit-1/3","api-unit-2/3","api-unit-3/3","api-scripts","api-repo-truth","web","mobile+packages"]') }}
+        lane: ${{ fromJSON(inputs.runner == 'self-hosted' && '["full"]' || github.event_name == 'push' && '["chain","api-repo-truth","mobile+packages"]' || '["chain","api-unit-1/3","api-unit-2/3","api-unit-3/3","api-scripts","api-repo-truth","web-1/2","web-2/2","mobile+packages"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.resolve.outputs.sha }}
           persist-credentials: ${{ !startsWith(inputs.runner, 'self-hosted') }}
 
       # DARK (R3): report the PR's own counted size (scripts/pr-size.mjs, one rule in
       # scripts/lib/pr-size.mjs) as a ::warning:: annotation. Never fails the job. The checkout is
-      # shallow, so deepen the PR's base and merge ref first: merge-base needs the history. Measuring
+      # shallow, so deepen the PR's base and the tested merge (by sha) first: merge-base needs the history. Measuring
       # against the PR's own base gives a stacked PR its own size, not the whole stack's. HEAD here is
       # GitHub's merge commit, so the PR-Size-Override trailer is read from the PR head (HEAD_SHA).
       - name: PR size (dark)
@@ -235,10 +279,10 @@ jobs:
         continue-on-error: true
         env:
           BASE_REF: ${{ github.base_ref }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          TESTED_SHA: ${{ needs.resolve.outputs.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          git fetch --no-tags --depth=200 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}" "refs/pull/${PR_NUMBER}/merge"
+          git fetch --no-tags --depth=200 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}" "${TESTED_SHA}"
           node scripts/pr-size.mjs --base "origin/${BASE_REF}" --message-ref "${HEAD_SHA}" --github
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -255,9 +299,9 @@ jobs:
         continue-on-error: true
         env:
           BASE_REF: ${{ github.base_ref }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          TESTED_SHA: ${{ needs.resolve.outputs.sha }}
         run: |
-          git fetch --no-tags --depth=200 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}" "refs/pull/${PR_NUMBER}/merge"
+          git fetch --no-tags --depth=200 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}" "${TESTED_SHA}"
           node scripts/test-tamper-check.mjs --base "origin/${BASE_REF}"
 
       # ── PRE-INSTALL lockfile gate (chain and full; the other lanes fail at `npm ci` anyway) ───────
@@ -314,10 +358,10 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          TESTED_SHA: ${{ needs.resolve.outputs.sha }}
         run: |
           if [ "$EVENT" = pull_request ]; then
-            git fetch --no-tags --depth=200 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}" "refs/pull/${PR_NUMBER}/merge"
+            git fetch --no-tags --depth=200 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}" "${TESTED_SHA}"
             range="origin/${BASE_REF}...HEAD"
           else
             git fetch --no-tags --depth=2 origin "$GITHUB_SHA"
@@ -327,11 +371,17 @@ jobs:
 
       # Test lanes need the base ref: specs such as train-precheck-script read origin/master. The single
       # Verify job got it from the PR-size step's fetch, which now runs in the chain lane only (#4628).
+      # A stacked PR's base_ref is another feature branch, so master is fetched too, always: the pre-check's
+      # merge-base fact reads origin/master whatever the PR targets (#4707, #4699, #4693, #4684 went red on it).
       - name: Fetch base ref (test lanes)
         if: matrix.lane != 'chain'
         env:
           BASE_REF: ${{ github.base_ref || 'master' }}
-        run: git fetch --no-tags --depth=200 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+        run: |
+          git fetch --no-tags --depth=200 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+          if [ "$BASE_REF" != master ]; then
+            git fetch --no-tags --depth=200 origin "+refs/heads/master:refs/remotes/origin/master"
+          fi
 
       # THE lane run, under the session-kill budget wrapper (W-1514, scripts/ci-budget.sh): verify runs
       # as the leader of a new session and, at the budget, the whole session is signalled (TERM, then
@@ -463,10 +513,11 @@ jobs:
       # writers uploaded) and run campaign-check with full enforcement (no RF_VERIFY_LANE here). Plain
       # node, no install: campaign-check imports nothing from node_modules. Not on a master push (three
       # lanes) and not on a self-hosted dispatch (its `full` lane ran campaign-check inside verify). A
-      # self-hosted-lanes dispatch runs the 8 PR lanes, so it merges here like a PR.
+      # self-hosted-lanes dispatch runs the 9 PR lanes, so it merges here like a PR.
       - if: github.event_name != 'push' && inputs.runner != 'self-hosted'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.lanes.outputs.sha }}
           persist-credentials: false
       - if: github.event_name != 'push' && inputs.runner != 'self-hosted'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -486,6 +537,7 @@ jobs:
   # The same `if:` as the lanes, so drafts and Dependabot are skipped alike and the master push runs it.
   parity:
     name: Parity
+    needs: resolve
     if: >
       github.event_name == 'push' ||
       (github.event_name == 'workflow_dispatch' ||
@@ -498,6 +550,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.resolve.outputs.sha }}
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:

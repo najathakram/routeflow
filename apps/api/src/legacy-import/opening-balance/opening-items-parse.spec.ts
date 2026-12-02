@@ -1,0 +1,199 @@
+/**
+ * IF-3a (PR 4): the "open items" profile. One row per open invoice or unapplied credit, read strictly, and the reconcile
+ * that compares what the file says with what would be staged, per customer and overall, per sign, to the cent. Pure: no
+ * database. Synthetic `acme` rows only.
+ */
+import { csvCell } from "../testing/synthetic-sales-file";
+import { readOpenItems } from "./open-items-profile";
+import { reconcileOpenItems } from "./open-items-reconcile";
+import { toOpenItemRow } from "./open-items-rows";
+
+const HEADERS = ["Customer", "Number", "Date", "Due Date", "Open Balance", "Original Amount"];
+const csv = (rows: string[][], headers = HEADERS) =>
+  Buffer.from([headers, ...rows].map((r) => r.map(csvCell).join(",")).join("\r\n") + "\r\n");
+const read = (rows: string[][], cutoverDate = "2026-11-30") =>
+  readOpenItems(csv(rows), { cutoverDate });
+const at = { tenantId: "t-1", batchId: "b-1", fileId: "f-1", source: "QUICKBOOKS" as const };
+const ABC = [
+  ["Acme Foods", "1001", "9/15/2026", "10/15/2026", "75.00", "100.00"],
+  ["Acme Foods", "1002", "2026-11-03", "2026-12-03", "50.00", ""],
+  ["Acme Market", "CM-7", "10/1/2026", "", "-40.00", "-40.00"],
+];
+
+describe("IF-3a open items: read", () => {
+  it("A has 1001 and 1002, B has credit CM-7: two INVOICE rows and one CREDIT_MEMO, each date as written", async () => {
+    const r = await read(ABC);
+    expect(r.items.map((i) => [i.customer, i.number, i.docDate, i.dueDate, i.balance])).toEqual([
+      ["Acme Foods", "1001", "2026-09-15", "2026-10-15", 75],
+      ["Acme Foods", "1002", "2026-11-03", "2026-12-03", 50],
+      ["Acme Market", "CM-7", "2026-10-01", null, -40],
+    ]);
+    const rows = r.items.map((i) => toOpenItemRow(i, at));
+    expect(rows.map((x) => [x.kind, x.sourceKey, x.sourceBalance, x.total, x.linesTotal])).toEqual([
+      ["INVOICE", "untyped+:1001", 75, 100, 0],
+      ["INVOICE", "untyped+:1002", 50, null, 0],
+      ["CREDIT_MEMO", "untyped-:CM-7", 40, 40, 0],
+    ]);
+    expect(rows[0]!.docDate.toISOString()).toBe("2026-09-15T00:00:00.000Z");
+    expect(rows[2]!.dueDate).toBeNull();
+  });
+
+  it("a blank due date is a WARNING and stays blank; nothing is invented", async () => {
+    const r = await read([ABC[2]!]);
+    expect(r.items[0]!.dueDate).toBeNull();
+    expect(r.issues.map((i) => [i.severity, i.code])).toEqual([["WARNING", "BLANK_DUE_DATE"]]);
+  });
+
+  it("an open balance of 10.005 is an ERROR and is not read as 10.01 or 10.00", async () => {
+    const r = await read([["Acme Foods", "1003", "9/1/2026", "10/1/2026", "10.005", ""]]);
+    expect(r.items).toEqual([]);
+    expect(r.issues.map((i) => [i.severity, i.code, i.physicalLine])).toEqual([
+      ["ERROR", "BAD_MONEY", 2],
+    ]);
+  });
+
+  it("the same document twice in one file is an ERROR on both rows and neither is read", async () => {
+    const r = await read([ABC[0]!, ["Acme Foods", " 1001 ", "9/16/2026", "", "5.00", ""]]);
+    expect(r.items).toEqual([]);
+    expect(r.issues.filter((i) => i.code === "OPEN_ITEM_DUPLICATE").map((i) => i.severity)).toEqual(
+      ["ERROR", "ERROR"],
+    );
+  });
+
+  it("a document dated after the cutover day is an ERROR and is not read", async () => {
+    const r = await read([["Acme Foods", "1004", "12/1/2026", "12/31/2026", "9.00", ""]]);
+    expect(r.items).toEqual([]);
+    expect(r.issues.map((i) => [i.severity, i.code])).toEqual([["ERROR", "AFTER_CUTOVER"]]);
+  });
+
+  it("an open balance of 0.00 is counted and skipped, never a 0.00 document", async () => {
+    const r = await read([["Acme Foods", "1005", "9/1/2026", "10/1/2026", "0.00", "20.00"]]);
+    expect(r.items).toEqual([]);
+    expect(r.zeroSkipped).toBe(1);
+    expect(r.issues).toEqual([]);
+  });
+
+  it("a file without the open-items columns is refused whole", async () => {
+    await expect(
+      readOpenItems(csv([["x"]], ["Invoice Number"]), { cutoverDate: "2026-11-30" }),
+    ).rejects.toMatchObject({
+      code: "UNKNOWN_SHAPE",
+    });
+  });
+});
+
+describe("IF-3a open items: reconcile", () => {
+  const signed = (row: ReturnType<typeof toOpenItemRow>) => ({
+    customer: row.sourceCustomerKey,
+    balance: row.kind === "CREDIT_MEMO" ? -row.sourceBalance : row.sourceBalance,
+  });
+
+  it("source totals per sign equal staged totals, per customer and overall", async () => {
+    const r = await read(ABC);
+    const staged = r.items.map((i) => signed(toOpenItemRow(i, at)));
+    const out = reconcileOpenItems(r.sourceRows, staged);
+    const side = { debit: 125, credit: 40, net: 85 };
+    expect(out.overall).toEqual({ source: side, staged: side, matches: true });
+    expect(out.customers).toEqual([
+      {
+        customer: "Acme Foods",
+        source: { debit: 125, credit: 0, net: 125 },
+        staged: { debit: 125, credit: 0, net: 125 },
+        matches: true,
+      },
+      {
+        customer: "Acme Market",
+        source: { debit: 0, credit: 40, net: -40 },
+        staged: { debit: 0, credit: 40, net: -40 },
+        matches: true,
+      },
+    ]);
+  });
+
+  it("a held row shows as a gap: the source side keeps it, the staged side does not", async () => {
+    const r = await read([...ABC, ["Acme Market", "CM-7", "10/2/2026", "", "-1.10", ""]]);
+    const staged = r.items.map((i) => signed(toOpenItemRow(i, at)));
+    const out = reconcileOpenItems(r.sourceRows, staged);
+    const market = out.customers.find((c) => c.customer === "Acme Market")!;
+    expect(market.source.credit).toBe(41.1);
+    expect(market.staged.credit).toBe(0);
+    expect(market.matches).toBe(false);
+    expect(out.overall.matches).toBe(false);
+  });
+
+  // R-793 F1: a held row whose balance reads non-zero is money the file states, so it stays on the source side.
+  const reconcileRead = async (rows: string[][]) => {
+    const r = await read(rows);
+    return reconcileOpenItems(
+      r.sourceRows,
+      r.items.map((i) => signed(toOpenItemRow(i, at))),
+    );
+  };
+
+  it("a row naming no customer is held, and its 50.00 still shows on the source side as a gap", async () => {
+    const out = await reconcileRead([
+      ["Acme Foods", "1001", "9/1/2026", "10/1/2026", "100.00", ""],
+      ["", "1002", "9/2/2026", "10/2/2026", "50.00", ""],
+    ]);
+    expect(out.overall.source.debit).toBe(150);
+    expect(out.overall.staged.debit).toBe(100);
+    expect(out.overall.matches).toBe(false);
+  });
+
+  it("an unreadable Original Amount holds the row, and its 100.00 open balance still shows as a gap", async () => {
+    const out = await reconcileRead([
+      ["Acme Foods", "1001", "9/1/2026", "10/1/2026", "100.00", "abc"],
+    ]);
+    expect(out.overall.source.debit).toBe(100);
+    expect(out.overall.staged.debit).toBe(0);
+    expect(out.overall.matches).toBe(false);
+  });
+
+  it("a row naming no document number is held, and its -25.00 credit still shows as a gap", async () => {
+    const out = await reconcileRead([["Acme Market", "", "9/1/2026", "", "-25.00", ""]]);
+    expect(out.overall.source.credit).toBe(25);
+    expect(out.overall.staged.credit).toBe(0);
+    expect(out.overall.matches).toBe(false);
+  });
+
+  it("matches per sign, never on the net: +10.00 and -10.00 in the file against nothing staged is a gap", () => {
+    const rows = [
+      { customer: "Acme Foods", balance: 10 },
+      { customer: "Acme Foods", balance: -10 },
+    ];
+    const out = reconcileOpenItems(rows, []);
+    expect(out.overall.source.net).toBe(0);
+    expect(out.overall.staged.net).toBe(0);
+    expect(out.overall.matches).toBe(false);
+    expect(out.customers[0]!.matches).toBe(false);
+  });
+
+  it("matches per sign: debits equal but credits differ is a gap, and so is the reverse", () => {
+    const debitsOnly = reconcileOpenItems(
+      [{ customer: "Acme Foods", balance: 10 }],
+      [
+        { customer: "Acme Foods", balance: 10 },
+        { customer: "Acme Foods", balance: -5 },
+      ],
+    );
+    expect(debitsOnly.overall.matches).toBe(false);
+    const creditsOnly = reconcileOpenItems(
+      [{ customer: "Acme Foods", balance: -5 }],
+      [
+        { customer: "Acme Foods", balance: 7 },
+        { customer: "Acme Foods", balance: -5 },
+      ],
+    );
+    expect(creditsOnly.overall.matches).toBe(false);
+  });
+
+  it("sums in cents: 0.01 + 0.06 is exactly 0.07 on both sides (a float sum reads 7 against 7.000000000000001)", () => {
+    const rows = [
+      { customer: "Acme Foods", balance: 0.01 },
+      { customer: "Acme Foods", balance: 0.06 },
+    ];
+    const out = reconcileOpenItems(rows, [{ customer: "Acme Foods", balance: 0.07 }]);
+    expect(out.overall.source.debit).toBe(0.07);
+    expect(out.overall.matches).toBe(true);
+  });
+});

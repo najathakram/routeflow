@@ -11,6 +11,7 @@ import {
   type StatementTenantInfo,
 } from "../buyer/statement-pdf-shared";
 import { buildAccountStatementPdfModel, type Tone } from "./account-statement-pdf-model";
+import { PdfHowToPay } from "../common/pdf-how-to-pay";
 
 /**
  * SA-1078 (W-1096) PR-3: the printable "Open balance" statement, layout only. Every word and figure comes from
@@ -174,6 +175,9 @@ export function AccountStatementPdfTemplate({
             ))}
           </>
         ) : null}
+
+        {/* W-1475 S4a: the remittance tab's rows; nothing prints when no field is set. */}
+        <PdfHowToPay rows={tenant?.howToPay} color={navy} />
 
         {/* The foot: the last block on the last page, kept whole. */}
         <View style={styles.totalsWrapper} wrap={false}>

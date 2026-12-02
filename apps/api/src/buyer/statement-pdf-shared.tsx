@@ -1,5 +1,6 @@
 import React from "react";
 import { Text, View, StyleSheet, Image } from "@react-pdf/renderer";
+import type { HowToPayRow } from "../system-config/how-to-pay";
 
 /**
  * P5-15: tenant branding shape for the monthly statement PDF header/footer.
@@ -21,6 +22,8 @@ export interface StatementTenantInfo {
   primaryColor: string | null;
   logoKey: string | null;
   logoDataUri?: string;
+  /** W-1475 S4a: the "How to pay" rows (`howToPayRows` over the remittance tab), read once with the letterhead. */
+  howToPay?: HowToPayRow[];
 }
 
 const fmtDateTime = (val: Date | string | null | undefined): string => {

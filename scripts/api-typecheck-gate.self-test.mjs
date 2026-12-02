@@ -5,7 +5,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -20,8 +28,12 @@ import {
   maxWaitMs,
   freeFloor,
   needsGate,
+  ramWaitMs,
+  waitForRamBeforeSlot,
 } from "./lib/api-typecheck-gate.mjs";
+import { withHeavySlot } from "./lib/heavy-slot.mjs";
 import { bootStamp, ownerPath } from "./lib/mkdir-lock.mjs";
+import { RATCHET_SLOT_LABEL, runInOwnSlot } from "../apps/api/scripts/lib/check-types-slot.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const GATE_URL = pathToFileURL(join(ROOT, "scripts", "lib", "api-typecheck-gate.mjs")).href;
@@ -294,7 +306,7 @@ test("past the max wait it FAILS with exit 75 and says the check did not run (ne
     floorInfo: FLOOR12,
   });
   assert.equal(low.ok, false);
-  assert.match(low.reason, /12\.0 GB of free RAM/);
+  assert.match(low.reason, /not enough free RAM for api check-types: 1\.0 GB < floor 12\.0 GB/);
   assert.equal(
     existsSync(join(dir, LOCK_NAME)),
     false,
@@ -387,4 +399,169 @@ test("the ratchet enters the gate before it spawns the worker, exits non-zero on
   );
   // The gate is on the plain path, so it applies inside a held heavy slot (RF_HEAVY_SLOT_TOKEN) too.
   assert.ok(enter > src.indexOf("if (needsHeavySlot(process.env))"));
+});
+
+// Mac 12-02: `heavy-slot run -- npm run check-types -w apps/api` held the heavy slot for 39 min while the ratchet inside
+// waited for free RAM (4.4 GB free, floor 6.4 GB) and 7 queued jobs, 2 pushes among them, starved.
+test("the free-RAM wait is bounded: RF_API_TYPECHECK_RAM_WAIT_MIN, default 10 min", () => {
+  assert.equal(ramWaitMs({}), 10 * 60_000);
+  assert.equal(ramWaitMs({ RF_API_TYPECHECK_RAM_WAIT_MIN: "0.5" }), 30_000);
+  for (const bad of ["", "0", "-3", "x"])
+    assert.equal(ramWaitMs({ RF_API_TYPECHECK_RAM_WAIT_MIN: bad }), 10 * 60_000, bad);
+});
+
+test("below the floor the gate gives up at the RAM bound (not the 180 min max wait), loud, and frees its lock", async () => {
+  const c = clock();
+  const t0 = c.now();
+  const dir = tmp();
+  const g = await enterApiTypecheckGate({
+    env: {},
+    dir,
+    ...c,
+    log: () => {},
+    free: () => 4.4 * GB,
+    floorInfo: FLOOR12,
+  });
+  assert.equal(g.ok, false);
+  assert.equal(g.code, GATE_TIMEOUT_EXIT_CODE);
+  assert.match(
+    g.reason,
+    /^api-typecheck: not enough free RAM for api check-types: 4\.4 GB < floor 12\.0 GB \(test floor\)/,
+  );
+  assert.match(g.reason, /the type check did NOT run \(exit 75\)/);
+  assert.match(g.reason, /RF_API_TYPECHECK_RAM_WAIT_MIN/);
+  const waited = c.now() - t0;
+  assert.ok(waited >= 10 * 60_000 && waited < 11 * 60_000, `gave up after ${waited} ms`);
+  assert.equal(existsSync(join(dir, LOCK_NAME)), false, "the lock must be released");
+});
+
+test("inside a held heavy slot, a below-floor type check times out and a queued slot job is not starved", async () => {
+  const slotDir = tmp();
+  const IDLE = async () => ({ cpuPct: 0, memPct: 0 });
+  const opts = (label) => ({
+    label,
+    branch: "t",
+    dir: slotDir,
+    env: {},
+    pollMs: 20,
+    heartbeatMs: 200,
+    maxCpuPct: 100,
+    maxMemPct: 100,
+    sampleLoad: IDLE,
+    log: () => {},
+  });
+  let stop = false;
+  const sleep = async (ms) => {
+    if (stop) throw new Error("test guard stopped the wait");
+    await new Promise((r) => setTimeout(r, ms));
+  };
+  const order = [];
+  let gate;
+  const outer = withHeavySlot(opts("types"), async () => {
+    gate = await enterApiTypecheckGate({
+      env: { RF_API_TYPECHECK_RAM_WAIT_MIN: "0.02" },
+      dir: tmp(),
+      sleep,
+      log: () => {},
+      free: () => 4.4 * GB,
+      floorInfo: FLOOR12,
+      pollMs: 20,
+    });
+    order.push("gate-returned");
+    return gate.ok ? 0 : gate.code;
+  });
+  const t0 = Date.now();
+  while (!readdirSync(slotDir).some((n) => n.endsWith(".lock")) && Date.now() - t0 < 5000)
+    await new Promise((r) => setTimeout(r, 10));
+  const second = withHeavySlot({ ...opts("push"), maxWaitMs: 30_000 }, async () => {
+    order.push("second-ran");
+    return 0;
+  });
+  let timer;
+  const guard = new Promise((r) => (timer = setTimeout(() => r("STARVED"), 15_000)));
+  const res = await Promise.race([Promise.all([outer, second]), guard]);
+  clearTimeout(timer);
+  stop = true;
+  await Promise.allSettled([outer, second]);
+  assert.notEqual(res, "STARVED", "the queued job starved behind the RAM wait for 15 s");
+  assert.deepEqual(res, [GATE_TIMEOUT_EXIT_CODE, 0]);
+  assert.match(gate.reason, /not enough free RAM for api check-types: 4\.4 GB < floor 12\.0 GB/);
+  assert.deepEqual(order, ["gate-returned", "second-ran"]);
+});
+
+test("waitForRamBeforeSlot: holds nothing, waits up to the max wait, then fails loud; skips in CI or with the gate off", async () => {
+  for (const env of [{ CI: "1" }, { RF_API_TYPECHECK_GATE: "off" }]) {
+    const r = await waitForRamBeforeSlot({
+      env,
+      ...clock(),
+      log: () => {},
+      free: () => GB,
+      floorInfo: FLOOR12,
+    });
+    assert.equal(r.ok, true, JSON.stringify(env));
+  }
+  const lines = [];
+  let n = 0;
+  const ok = await waitForRamBeforeSlot({
+    env: {},
+    ...clock(),
+    log: (l) => lines.push(l),
+    free: () => (++n < 40 ? 4 * GB : 13 * GB),
+    floorInfo: FLOOR12,
+  });
+  assert.equal(ok.ok, true);
+  assert.match(
+    lines[0],
+    /api-typecheck: waiting for free RAM before taking a heavy slot: 4\.0 GB free, the floor is 12\.0 GB/,
+  );
+  const c = clock();
+  const t0 = c.now();
+  const low = await waitForRamBeforeSlot({
+    env: {},
+    ...c,
+    log: () => {},
+    free: () => GB,
+    floorInfo: FLOOR12,
+  });
+  assert.equal(low.ok, false);
+  assert.equal(low.code, GATE_TIMEOUT_EXIT_CODE);
+  assert.match(low.reason, /not enough free RAM for api check-types: 1\.0 GB < floor 12\.0 GB/);
+  assert.ok(
+    c.now() - t0 >= 180 * 60_000,
+    "the pre-slot wait holds nothing, so it may use the whole max wait",
+  );
+});
+
+test("the ratchet waits for RAM BEFORE it takes its own slot, and takes none when RAM never comes", async () => {
+  const calls = [];
+  const code = await runInOwnSlot({
+    env: {},
+    log: () => {},
+    waitForRam: async () => (calls.push("ram"), { ok: true }),
+    withSlot: async (o, fn) => (calls.push(`slot:${o.label}`), fn()),
+    runChild: async () => (calls.push("child"), 0),
+  });
+  assert.equal(code, 0);
+  assert.deepEqual(calls, ["ram", `slot:${RATCHET_SLOT_LABEL}`, "child"]);
+  const calls2 = [];
+  const logged = [];
+  const code2 = await runInOwnSlot({
+    env: {},
+    log: (l) => logged.push(l),
+    waitForRam: async () => ({
+      ok: false,
+      code: 75,
+      reason: "api-typecheck: not enough free RAM ...",
+    }),
+    withSlot: async () => (calls2.push("slot"), 0),
+    runChild: async () => (calls2.push("child"), 0),
+  });
+  assert.equal(code2, 75);
+  assert.deepEqual(calls2, []);
+  assert.deepEqual(logged, ["api-typecheck: not enough free RAM ..."]);
+  const src = readFileSync(join(ROOT, "apps", "api", "scripts", "check-types-ratchet.mjs"), "utf8");
+  assert.match(
+    src,
+    /runInOwnSlot\(\{[\s\S]*waitForRam: waitForRamBeforeSlot,[\s\S]*withSlot: withHeavySlot,/,
+  );
 });

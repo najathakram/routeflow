@@ -160,3 +160,42 @@ describe("B1531 freezeNeverBilled offLine", () => {
     expect(got.get("i3")).toBe(0);
   });
 });
+
+/**
+ * Merge with IF-1S PR 2 (#4784): a line now keeps what LEFT in `deliveredQty`, and the caps and `lineNeverBilled` read
+ * `shippedQtyOf` (max(qty, deliveredQty)). The shelf gap is measured against that same figure, so the pieces a lowered line
+ * still records are never added again as a gap.
+ */
+describe("B1531 x IF-1S PR 2: the gap never double-counts a line's delivered qty", () => {
+  const lowered = { ...line("A", "p", 6), deliveredQty: 10 }; // billed down to 6, 10 left the shelf
+
+  it("PIN-B1531-shipped: a lowered line that kept deliveredQty leaves no gap (booked 10, shipped 10)", () => {
+    const gaps = shelfGapByProduct([lowered], new Map([["p", 10]]), bases([["p", { factor: 1 }]]));
+    expect(gaps.get("p")).toEqual({ pieces: 0, factor: 1 }); // qty-based it was 4: a cap of 10 + 4 = 14
+  });
+
+  it("PIN-B1531-legacy: a line lowered before deliveredQty existed still has its gap", () => {
+    const gaps = shelfGapByProduct(
+      [line("A", "p", 6)],
+      new Map([["p", 10]]),
+      bases([["p", { factor: 1 }]]),
+    );
+    expect(gaps.get("p")).toEqual({ pieces: 4, factor: 1 });
+  });
+
+  it("PIN-B1531-freeze: the never-billed freeze takes the 4 unbilled pieces once, not 8", () => {
+    const gaps = shelfGapByProduct([lowered], new Map([["p", 10]]), bases([["p", { factor: 1 }]]));
+    const offLine = new Map<string, number>();
+    for (const [productId, g] of gaps)
+      if ("pieces" in g && g.pieces > 0) offLine.set(productId, g.pieces);
+    const frozen = freezeNeverBilled(
+      [{ id: "i1", productId: "p", qty: 10 }],
+      [lowered],
+      { hasMutations: true, byLineId: new Map([["A", 6]]) },
+      [],
+      { byLine: new Map([["A", 6]]), unattributed: new Map() },
+      offLine,
+    );
+    expect(frozen.get("i1")).toBe(4);
+  });
+});

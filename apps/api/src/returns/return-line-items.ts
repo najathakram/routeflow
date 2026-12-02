@@ -11,6 +11,7 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
 import {
   capBasis,
   shelfPiecesOf,
+  shippedQtyOf,
   type OrderForPieces,
   type OrderLineForPieces,
   type ShelfGap,
@@ -175,7 +176,9 @@ export function assertLineCaps(
     const cap = capBasis(packBases, r.productId);
     const factor = cap.mode === "pieces" ? cap.factor : 1;
     const line = (order.lineItems ?? []).find((l) => l.id === r.orderItemId) ?? r.line;
-    const total = Number(line.qty) * factor + shelfPiecesOf(shelf, r.productId);
+    // IF-1S PR 2 amendment: what left on the line (`shippedQtyOf`), never only what is billed; B1531: plus the product's
+    // shelf gap, which is measured against that same figure, so a piece is never counted twice.
+    const total = shippedQtyOf(line) * factor + shelfPiecesOf(shelf, r.productId);
     const taken = (priorByLine.get(r.orderItemId) ?? 0) + (used.get(r.orderItemId) ?? 0);
     const left = Math.max(0, total - taken);
     if (r.pieces > left + 1e-9)

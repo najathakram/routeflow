@@ -452,9 +452,24 @@ export class SubscriptionMutationService {
    * that chunk ships.
    */
   private async enforceCardFirst(tenantId: string, op: PlanGateOp): Promise<void> {
-    if (!this.cardFirst || !(await this.cardFirst.isEnabled())) return;
+    // AUTOPAY-1 PR-G: an unreadable flag still runs the gate; only its Checkout op is refused (below).
+    const flag = this.cardFirst ? await this.cardFirst.read() : "off";
+    if (flag === "off") return;
     const outcome = await this.planGateOutcome(tenantId, op);
-    if (!outcome || outcome.kind === "PROCEED") return; // no tenant: the caller's own not-found handling owns this
+    if (!outcome) return; // no tenant: the caller's own not-found handling owns this
+    if (flag === "unknown") {
+      // Checkout is the op that would make a card-less business ACTIVE for free; the rest answer as the flag off.
+      if (outcome.kind !== "CHECKOUT") return;
+      this.logger.error(
+        `card-first flag unreadable: refused ${op} for tenant ${tenantId} (would activate with no card)`,
+      );
+      throw new ServiceUnavailableException({
+        code: API_ERROR_CODES.CARD_FIRST_UNAVAILABLE,
+        message:
+          "We couldn't check how this plan is paid for. Nothing was changed. Try again in a moment.",
+      });
+    }
+    if (outcome.kind === "PROCEED") return;
     if (outcome.kind === "REFUSE") throw planGateRefusal(outcome.code);
     throw planGateRefusal(API_ERROR_CODES.CHOOSE_PLAN_AT_CHECKOUT);
   }

@@ -18,6 +18,7 @@ import { EntitlementsModule } from "../billing/entitlements.module";
 import { AppConfig } from "../config/configuration";
 import { HandoffCodeService } from "./handoff/handoff-code.service";
 import { StaffHandoffService } from "./handoff/staff-handoff.service";
+import { StaffAccountMailProcessor } from "./staff-account-mail.processor";
 
 @Module({
   imports: [
@@ -49,6 +50,7 @@ import { StaffHandoffService } from "./handoff/staff-handoff.service";
     // #2653 in-app sign-in handoff (staff realm). HandoffCodeService is stateless and shared.
     HandoffCodeService,
     StaffHandoffService,
+    StaffAccountMailProcessor,
   ],
   exports: [AuthService, JwtAuthGuard, RolesGuard, GoogleOAuthService, AppleOAuthService],
 })

@@ -13,6 +13,7 @@
  * Pure: no DB, no Nest. The receive reads the rows under its Order lock and hands them in.
  */
 import { billableQtyFromBasis, type DeliveredBasis } from "../invoices/delivered-basis-by-line";
+import { shippedQtyOf } from "./returns-pieces.util";
 
 const EPS = 1e-6;
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -68,6 +69,7 @@ export interface FreezeLine {
   id: string;
   productId: string | null;
   qty: unknown;
+  deliveredQty?: unknown;
   status?: string | null;
 }
 export interface FreezeItem {
@@ -99,12 +101,13 @@ export interface InvoicedQty {
  * says (an invoice SENT before a short delivery charged all 12); a piece neither delivered nor invoiced was never billed.
  */
 export function lineNeverBilled(
-  li: { id: string; qty: unknown },
+  li: { id: string; qty: unknown; deliveredQty?: unknown },
   basis: DeliveredBasis,
   invoicedOnLine = 0,
 ): number {
-  const qty = Number(li.qty ?? 0);
-  return Math.max(0, qty - Math.max(billableQtyFromBasis(li, basis), invoicedOnLine));
+  // IF-1S PR 2 amendment: the gap is out of what LEFT (`shippedQtyOf`), never only the billed qty: a shipped line billed
+  // down to 0 has all its delivered pieces never billed. `billableQtyFromBasis` stays capped at the billed qty.
+  return Math.max(0, shippedQtyOf(li) - Math.max(billableQtyFromBasis(li, basis), invoicedOnLine));
 }
 
 /**
