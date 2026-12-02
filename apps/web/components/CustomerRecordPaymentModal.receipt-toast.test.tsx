@@ -1,6 +1,7 @@
 import * as React from "react";
 import { fireEvent, renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import { clearPaymentKeyRegistry } from "@routeflow/types/payment-submit-key";
+import { planReady, previewRoute } from "@/test-utils/payment-preview-fake";
 import { CustomerRecordPaymentModal } from "./CustomerRecordPaymentModal";
 
 /**
@@ -21,16 +22,19 @@ jest.mock("@/lib/auth-context", () => ({
   useAuth: () => ({ user: { id: "u1", role: "OPERATOR" } }),
 }));
 const mockPost = jest.fn();
+const mockPreview = jest.fn(previewRoute(() => [])); // W-1503 A5: the form's plan, kept apart from the save
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
     get: jest.fn(async () => ({ data: { data: [], meta: {} } })),
-    post: (url: string, ...a: unknown[]) => mockPost(url, ...a),
+    post: (url: string, ...a: unknown[]) =>
+      url === "/invoices/payments/preview" ? mockPreview(url, ...a) : mockPost(url, ...a),
   },
 }));
 
-function open() {
+async function open() {
   renderWithProviders(<CustomerRecordPaymentModal customerId="cust-1" onClose={jest.fn()} />);
   fireEvent.change(screen.getAllByPlaceholderText("0.00")[0], { target: { value: "150" } });
+  await planReady();
 }
 
 describe("CustomerRecordPaymentModal: the success toast links to the receipt", () => {
@@ -43,7 +47,7 @@ describe("CustomerRecordPaymentModal: the success toast links to the receipt", (
     mockPost.mockResolvedValueOnce({
       data: { payments: [{ id: "pay-new" }], paymentGroupId: "g1", excess: 0 },
     });
-    open();
+    await open();
     fireEvent.click(screen.getByRole("button", { name: "Save as paid" }));
 
     await waitFor(() =>
@@ -57,7 +61,7 @@ describe("CustomerRecordPaymentModal: the success toast links to the receipt", (
 
   it("a failed save has no View receipt link", async () => {
     mockPost.mockRejectedValueOnce({ response: { status: 500, data: {} } });
-    open();
+    await open();
     fireEvent.click(screen.getByRole("button", { name: "Save as paid" }));
     await waitFor(() => expect(mockToast).toHaveBeenCalled());
     expect(mockToast.mock.calls.some((c) => c[0].action?.label === "View receipt")).toBe(false);

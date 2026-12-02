@@ -22,7 +22,14 @@ import {
   RfInvoiceEmailKind,
   billingSettingsUrl,
 } from "./billing-notification.templates";
-import { type PaymentNotice, noticeClaim, paymentNoticeEmail } from "./payment-due-notice";
+import {
+  type PaymentNotice,
+  noticeClaim,
+  noticeDeadlineDay,
+  paymentNoticeEmail,
+} from "./payment-due-notice";
+import { feeChangeEmail } from "./fee-change-notice";
+import { toCents } from "@routeflow/pricing";
 import type { PaymentNoticeFacts } from "./payment-due.service";
 
 // N3 (2026-09-16): sends billing-lifecycle emails to the tenant admin(s), fail-closed and
@@ -46,6 +53,18 @@ export interface RfInvoiceDeliveryResult {
 interface AdminContact {
   email: string;
   name: string;
+}
+
+/** AUTOPAY-1 PR-A4: one super-admin fee change on a card payer, in Stripe's own figures (dollars). */
+export interface FeeChangeFacts {
+  /** The override row's `updatedAt` BEFORE the change (the push's version). */
+  version: Date | string | null;
+  oldAmount: number;
+  newAmount: number;
+  interval: "month" | "year" | null;
+  prorated: boolean;
+  /** The next-cycle day (the period end); null when unknown. */
+  onDay: Date | string | null;
 }
 
 @Injectable()
@@ -200,6 +219,30 @@ export class BillingNotificationService {
     };
     return this.sendIfClaimed(tenantId, milestone, key, (_admin, businessName) =>
       paymentNoticeEmail({ notice: wording, facts, businessName, zone, billingUrl }),
+    );
+  }
+
+  /**
+   * AUTOPAY-1 PR-A4: the fee-change email to every account admin of a card payer, once per change: the claim is keyed
+   * on the override row's `updatedAt` BEFORE the change and the new amount in cents, so a double submit sends once and a
+   * new amount is a new email. The next-cycle day prints in the business's zone. Never throws (`sendIfClaimed`).
+   */
+  async notifyFeeChanged(
+    tenantId: string,
+    facts: FeeChangeFacts,
+  ): Promise<RfInvoiceDeliveryResult> {
+    const key = `${facts.version ? new Date(facts.version).toISOString() : "none"}:${toCents(facts.newAmount)}`;
+    const { zone } = await resolveZone(this.prisma, { tenantId });
+    const onDay = facts.onDay ? noticeDeadlineDay(new Date(facts.onDay), zone) : null;
+    return this.sendIfClaimed(tenantId, "FEE_CHANGED", key, (_admin, businessName) =>
+      feeChangeEmail({
+        businessName,
+        oldAmount: facts.oldAmount,
+        newAmount: facts.newAmount,
+        interval: facts.interval,
+        prorated: facts.prorated,
+        onDay,
+      }),
     );
   }
 

@@ -458,6 +458,7 @@ describe("settings registry — structural source scan of every SystemConfig wri
       "messaging/staff-email-settings.service.ts",
       "restrictions-settings/restrictions-settings.service.ts",
       "route-optimization/route-optimization.service.ts",
+      "system-config/nav-layout-settings.ts",
       "system-config/quick-keys-settings.service.ts",
       "system-config/settings.controller.ts",
       "system-config/system-config.service.ts",
@@ -488,10 +489,10 @@ describe("settings registry — structural source scan of every SystemConfig wri
     "system-config/quick-keys-settings.service.ts": {
       QUICK_KEYS_CONFIG_KEY: [QUICK_KEYS_CONFIG_KEY],
     },
+    // SA-1209 / W-1499 S1: the sidebar layout, one JSON value, written only by writeNavLayout (PATCH /settings/nav-layout)
+    "system-config/nav-layout-settings.ts": { NAV_LAYOUT_CONFIG_KEY: [NAV_LAYOUT_CONFIG_KEY] },
     // the invoice display switches are written by PATCH /settings/invoice under the one layout key map
     "system-config/settings.controller.ts": {
-      // SA-1209: the sidebar layout, one JSON value written by PATCH /settings/nav-layout
-      NAV_LAYOUT_CONFIG_KEY: [NAV_LAYOUT_CONFIG_KEY],
       "INVOICE_LAYOUT_KEYS.hideBarcodes": [INVOICE_LAYOUT_KEYS.hideBarcodes],
       "INVOICE_LAYOUT_KEYS.hideOriginalPrice": [INVOICE_LAYOUT_KEYS.hideOriginalPrice],
       "INVOICE_LAYOUT_KEYS.hidePerPiece": [INVOICE_LAYOUT_KEYS.hidePerPiece],

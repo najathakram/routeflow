@@ -174,17 +174,34 @@ test("nextFor: own delta first; never a PR this seat already read or claimed", (
 });
 
 /** Fake gh: one PR with given comments; records posts. */
-function fakeGh({ comments = [], body = "", files = null, builder = "sess-builder-1" } = {}) {
+function fakeGh({
+  comments = [],
+  body = "",
+  files = null,
+  builder = "sess-builder-1",
+  others = 0,
+  remaining = 5000,
+  head = SHA,
+} = {}) {
   const calls = [];
   const gh = (args) => {
     const a = args.join(" ");
     calls.push(a);
+    if (a === "api rate_limit")
+      return JSON.stringify({ resources: { core: { remaining, reset: 1796185144 } } });
     if (args[0] === "pr" && args[1] === "list")
       return JSON.stringify([
-        { number: 9000, headRefOid: SHA, isDraft: false, files: [{ path: "scripts/x.mjs" }] },
+        { number: 9000, headRefOid: head, isDraft: false },
+        // Other open PRs: any call that names one of them throws below, so a scan of them shows up as a failure.
+        ...Array.from({ length: others }, (_, i) => ({
+          number: 9001 + i,
+          headRefOid: String(i % 10).repeat(40),
+          isDraft: false,
+        })),
       ]);
-    if (args[0] === "pr" && args[1] === "view") return JSON.stringify({ headRefOid: SHA });
-    if (a.includes(`commits/${SHA}/status`))
+    if (args[0] === "pr" && args[1] === "view")
+      return JSON.stringify({ number: 9000, headRefOid: head, isDraft: false, state: "OPEN" });
+    if (a.includes(`commits/${head}/status`))
       return JSON.stringify({
         statuses: builder
           ? [{ context: "fleet/builder", state: "success", description: `sess=${builder}` }]
@@ -429,4 +446,217 @@ test("PLANTED claim with CLAUDE_CODE_SESSION_ID unset warns that the builder che
     "sess-reader-9",
   );
   assert.doesNotMatch(withSess.err, /unset/);
+});
+
+// ── Rate-limit round (the queue drained the shared GitHub REST limit to 0/5000) ─────────────────────────────
+const callsFor = (f, re) => f.calls.filter((x) => re.test(x)).length;
+const ghCalls = (f) => f.calls.filter((x) => x !== "api rate_limit").length;
+const noGh = () => ({
+  gh: () => assert.fail("this command must not call gh"),
+  calls: [],
+});
+
+test("PLANTED claim touches only PR N: the same small call count with 1 open PR or 60", () => {
+  const few = fakeGh();
+  const many = fakeGh({ others: 60 });
+  for (const f of [few, many]) {
+    const r = run(["claim", "--pr", "9000", "--seat", "pc-7", "--reviewer", "R-700"], f);
+    assert.equal(r.code, 0, r.err);
+  }
+  assert.equal(ghCalls(many), ghCalls(few), "claim cost does not grow with the open PRs");
+  assert.ok(ghCalls(many) <= 8, `claim made ${ghCalls(many)} gh calls: ${many.calls.join(" | ")}`);
+  assert.equal(callsFor(many, /pr list/), 0, "claim never lists the open PRs");
+  assert.equal(callsFor(many, /pulls\/9\d\d\d\/files/) <= 1, true);
+});
+
+test("PLANTED a claim reads PR N's comments once (claims and verdicts share one fetch)", () => {
+  const f = fakeGh();
+  run(["claim", "--pr", "9000", "--seat", "pc-7", "--reviewer", "R-700"], f);
+  assert.equal(callsFor(f, /issues\/9000\/comments\?/), 1);
+  const v = fakeGh();
+  run(
+    [
+      "verdict-line",
+      "--pr",
+      "9000",
+      "--seat",
+      "pc-7",
+      "--reviewer",
+      "R-1",
+      "--verdict",
+      "PASS",
+      "--sha",
+      SHA,
+    ],
+    v,
+  );
+  assert.equal(callsFor(v, /issues\/9000\/comments\?/), 1);
+  assert.ok(ghCalls(v) <= 3, v.calls.join(" | "));
+});
+
+test("PLANTED claim on a closed PR is refused with no post", () => {
+  const f = fakeGh();
+  const closed = (args) =>
+    args[0] === "pr" && args[1] === "view"
+      ? JSON.stringify({ number: 9000, headRefOid: SHA, isDraft: false, state: "CLOSED" })
+      : f.gh(args);
+  const code = main(["claim", "--pr", "9000", "--seat", "pc-7"], {
+    gh: closed,
+    config,
+    dir: fs.mkdtempSync(path.join(os.tmpdir(), "rq-")),
+    now: () => T0,
+    tierOf: () => ({ tier: 1, cls: "red" }),
+    session: "sess-reader-9",
+    log: { log() {}, error() {} },
+  });
+  assert.equal(code, 2);
+  assert.ok(!f.calls.some((x) => x.includes("body=")));
+});
+
+test("PLANTED next reads the published queue file and makes no gh call at all", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rq-"));
+  assert.equal(run(["build"], fakeGh(), dir).code, 0);
+  const r = run(["next", "--seat", "pc-7"], noGh(), dir);
+  assert.equal(r.code, 0, r.err);
+  assert.equal(JSON.parse(r.out).pr, 9000);
+});
+
+test("PLANTED next without a published queue says so and does not rebuild", () => {
+  const r = run(["next", "--seat", "pc-7"], noGh());
+  assert.equal(r.code, 2);
+  assert.match(r.err, /no published queue/);
+});
+
+test("next warns when the published queue is older than the stale limit", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rq-"));
+  run(["build"], fakeGh(), dir);
+  const later = (min) => {
+    const err = [];
+    main(["next", "--seat", "pc-7"], {
+      gh: noGh().gh,
+      config,
+      dir,
+      now: () => T0 + min * 60_000,
+      log: { log() {}, error: (s) => err.push(s) },
+    });
+    return err.join("\n");
+  };
+  assert.equal(later(4), "");
+  assert.match(later(30), /published queue is 30 min old/);
+});
+
+test("PLANTED build keeps pulls/N/files per head sha: an unchanged head is not fetched again", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rq-"));
+  const first = fakeGh();
+  run(["build"], first, dir);
+  assert.equal(callsFor(first, /pulls\/9000\/files/), 1);
+  const again = fakeGh();
+  const r = run(["build"], again, dir);
+  assert.equal(r.code, 0, r.err);
+  assert.equal(callsFor(again, /pulls\/9000\/files/), 0, "same head: served from the cache");
+  const pushed = fakeGh({ head: OLD });
+  run(["build"], pushed, dir);
+  assert.equal(callsFor(pushed, /pulls\/9000\/files/), 1, "new head: fetched");
+  const md = fs.readFileSync(path.join(dir, "review-queue.md"), "utf8");
+  assert.match(md, /\| #9000 \| `bbbbbbbbbb` \|/);
+});
+
+test("PLANTED a cached file list gives the same need as a fresh one (renames keep both paths)", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rq-"));
+  const need = () =>
+    JSON.parse(fs.readFileSync(path.join(dir, "review-queue.json"), "utf8")).entries[0].need;
+  const build = () =>
+    main(["build"], {
+      gh: fakeGh({ files: [["docs/x.md", "apps/web/x.ts"]] }).gh,
+      config,
+      dir,
+      now: () => T0,
+      tierOf: () => ({ tier: 2, cls: "green" }),
+      log: { log() {}, error() {} },
+    });
+  build();
+  const cold = need();
+  build();
+  assert.equal(need(), cold);
+  assert.equal(cold, 2);
+});
+
+test("PLANTED build below the rate floor scans nothing, keeps the old queue, and says why", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rq-"));
+  run(["build"], fakeGh(), dir);
+  const before = fs.readFileSync(path.join(dir, "review-queue.json"), "utf8");
+  const low = fakeGh({ remaining: 400 });
+  const r = run(["build", "--publish"], low, dir);
+  assert.equal(r.code, 3);
+  assert.match(r.err, /400 left/);
+  assert.match(r.err, /floor 1000/);
+  assert.equal(ghCalls(low), 0, "no scan, no publish");
+  assert.equal(fs.readFileSync(path.join(dir, "review-queue.json"), "utf8"), before);
+  assert.equal(run(["build"], fakeGh({ remaining: 1000 }), dir).code, 0, "at the floor it runs");
+});
+
+test("PLANTED a failed rate-limit read refuses the scan (fail closed)", () => {
+  const f = fakeGh();
+  const err = [];
+  const code = main(["build"], {
+    gh: (args) => {
+      if (args.join(" ") === "api rate_limit") throw new Error("HTTP 403");
+      return f.gh(args);
+    },
+    config,
+    dir: fs.mkdtempSync(path.join(os.tmpdir(), "rq-")),
+    now: () => T0,
+    tierOf: () => ({ tier: 1, cls: "red" }),
+    log: { log() {}, error: (s) => err.push(s) },
+  });
+  assert.equal(code, 3);
+  assert.match(err.join("\n"), /rate limit unknown/);
+});
+
+test("PLANTED claim R ids come from the seat's own block, with no scan of other ids", () => {
+  const cfg = { ...config, reviewerIdBlocks: { "pc-6": [760, 762], "mac-*": [850, 869] } };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rq-"));
+  const claim = (seat, f = fakeGh({ others: 20 })) => {
+    const out = [];
+    const code = main(["claim", "--pr", "9000", "--seat", seat], {
+      gh: f.gh,
+      config: cfg,
+      dir,
+      now: () => T0,
+      tierOf: () => ({ tier: 1, cls: "red" }),
+      session: "sess-reader-9",
+      log: { log: (s) => out.push(s), error: (s) => out.push(s) },
+    });
+    return { code, out: out.join("\n"), f };
+  };
+  const a = claim("pc-6");
+  assert.equal(a.code, 0, a.out);
+  assert.match(a.out, /CLAIM R-760 · pc-6/);
+  assert.ok(ghCalls(a.f) <= 8);
+  assert.match(claim("pc-6").out, /CLAIM R-761 · pc-6/);
+  assert.match(claim("pc-6").out, /CLAIM R-762 · pc-6/);
+  // Block used up: it wraps (an R id is per PR for the desk) and never repeats an id already used on this PR.
+  const used = fakeGh({ comments: [`CLAIM R-760 · mac-2 · #9000 at ${SHA} · slot 1`] });
+  assert.match(claim("mac-9", used).out, /CLAIM R-850 · mac-9/);
+  const wrap = claim("pc-6", used);
+  assert.match(wrap.out, /CLAIM R-76[12] /);
+});
+
+test("a seat with no block keeps the epoch-ms id, and an explicit --reviewer wins", () => {
+  const r = run(["claim", "--pr", "9000", "--seat", "zz-1"], fakeGh(), undefined, "sess-reader-9");
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, new RegExp(`CLAIM R-${T0} · zz-1`));
+  const e = run(["claim", "--pr", "9000", "--seat", "zz-1", "--reviewer", "R-5"], fakeGh());
+  assert.match(e.out, /CLAIM R-5 · zz-1/);
+});
+
+test("config carries the seat blocks and the floor the lead set", () => {
+  const cfg = loadConfig();
+  assert.equal(cfg.reviewQueueRateFloor, 1000);
+  assert.deepEqual(cfg.reviewerIdBlocks["pc-6"], [760, 769]);
+  assert.deepEqual(cfg.reviewerIdBlocks["plan-autopay"], [840, 849]);
+  assert.deepEqual(cfg.reviewerIdBlocks["mac-*"], [850, 869]);
+  const ranges = Object.values(cfg.reviewerIdBlocks).sort((a, b) => a[0] - b[0]);
+  for (let i = 1; i < ranges.length; i++)
+    assert.ok(ranges[i][0] > ranges[i - 1][1], "blocks never overlap");
 });
