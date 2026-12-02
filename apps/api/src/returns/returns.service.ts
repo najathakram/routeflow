@@ -153,6 +153,7 @@ import {
   CHARGE_ITEM_SELECT,
   chargedByProductOf,
   droppedReturnable,
+  returnableProducts,
   type DroppedFigure,
 } from "./returns-returnable";
 import { openNeverInvoicedPool, takeFromPool } from "./never-invoiced-pool";
@@ -950,6 +951,11 @@ export class ReturnsService {
     if (ret.status !== "APPROVED")
       throw new BadRequestException("Only APPROVED returns can be marked in transit");
     return this.prisma.forTenant().return.update({ where: { id }, data: { status: "IN_TRANSIT" } });
+  }
+
+  /** B1531b: `GET /returns/returnable?orderId=`, the products with no live line and what may still come back of each. */
+  returnable(orderId: string) {
+    return this.prisma.tenantTransaction((tx) => returnableProducts(tx, orderId));
   }
 
   async receive(id: string, userId: string, opts?: { restock?: boolean }) {
