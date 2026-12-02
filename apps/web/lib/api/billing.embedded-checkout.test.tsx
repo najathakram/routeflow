@@ -77,7 +77,7 @@ describe("embedded checkout from the tenant mutations", () => {
     const { result } = renderHook(() => useCreateCheckout(), { wrapper });
     act(() => result.current.mutate());
     await waitFor(() => expect(getEmbeddedCheckoutSecret()).toBe("cs_secret_a"));
-    expect(mockPost).toHaveBeenCalledWith("/billing/subscription/checkout");
+    expect(mockPost).toHaveBeenCalledWith("/billing/subscription/checkout", undefined);
     // jsdom logs "Not implemented: navigation" when location.assign runs.
     expect(errSpy).not.toHaveBeenCalled();
   });
@@ -96,7 +96,7 @@ describe("embedded checkout from the tenant mutations", () => {
     const { result } = renderHook(() => useCreateCheckout(), { wrapper });
     act(() => result.current.mutate());
     await waitFor(() => expect(getEmbeddedCheckoutSecret()).toBe("cs_secret_p"));
-    expect(mockPost).toHaveBeenCalledWith("/billing/subscription/checkout");
+    expect(mockPost).toHaveBeenCalledWith("/billing/subscription/checkout", undefined);
     expect(getEmbeddedCheckoutReturnPath()).toBe("/settings/billing?checkout=success");
   });
 

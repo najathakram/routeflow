@@ -79,12 +79,9 @@ export function resolveStatementWindow(
   const from = day(opts.from, "from");
   const to = day(opts.to, "to");
   const today = tenantTodayDay(zone, now);
-  const afterToday = () =>
-    refuse(
-      API_ERROR_CODES.STATEMENT_DATE_AFTER_TODAY,
-      `Pick a date on or before today (${today} for this business).`,
-      { today },
-    );
+  // SA-C words: no raw date in the text; `today` stays in the payload.
+  const afterToday = (message: string) =>
+    refuse(API_ERROR_CODES.STATEMENT_DATE_AFTER_TODAY, message, { today });
 
   if (kind === "OPEN") {
     if (from !== undefined || to !== undefined)
@@ -93,7 +90,7 @@ export function resolveStatementWindow(
         "An open-invoices statement takes an as-of date, not a period.",
       );
     const asOfDay = asOf ?? today;
-    if (asOfDay > today) afterToday();
+    if (asOfDay > today) afterToday("The date can't be after today.");
     const end = startOfLocalDay(nextDay(asOfDay), zone);
     return { kind, today, asOf: asOfDay, end, current: end.getTime() >= now.getTime() };
   }
@@ -104,14 +101,17 @@ export function resolveStatementWindow(
       "An activity statement takes a period, not an as-of date.",
     );
   const last = to ?? today;
-  if (last > today) afterToday();
+  if (last > today) afterToday("The end date can't be after today.");
   const first = from ?? `${last.slice(0, 8)}01`;
   if (first > last)
-    refuse(API_ERROR_CODES.STATEMENT_RANGE_INVERTED, "The start date is after the end date.");
+    refuse(
+      API_ERROR_CODES.STATEMENT_RANGE_INVERTED,
+      "The start date must be on or before the end date.",
+    );
   if (first < earliestStatementFrom(last))
     refuse(
       API_ERROR_CODES.STATEMENT_RANGE_TOO_LONG,
-      `Pick a period of ${STATEMENT_RANGE_MAX_MONTHS} months or less.`,
+      `Choose a period of ${STATEMENT_RANGE_MAX_MONTHS} months or less.`,
       { maxMonths: STATEMENT_RANGE_MAX_MONTHS },
     );
   const start = startOfLocalDay(first, zone);

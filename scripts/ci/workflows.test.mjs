@@ -342,3 +342,94 @@ test("W-1547: the guard's own matchers (a mutation probe)", () => {
   assert.ok(globToRegExp(".claude/hooks/*.test.mjs").test(".claude/hooks/a.test.mjs"));
   assert.ok(!globToRegExp(".claude/hooks/*.test.mjs").test("xclaude/hooks/a.test.mjs"));
 });
+
+// A stacked PR's base_ref is a feature branch, so the test lanes' base fetch must ALSO bring origin/master: the
+// train pre-check's merge-base fact reads it, and train-precheck-script.spec.ts went red on #4707, #4699, #4693 and
+// #4684 without it. Text pins, no YAML package.
+export function stepBlock(text, name) {
+  const lines = text.split("\n");
+  const at = lines.findIndex((l) => l.includes(`- name: ${name}`));
+  if (at < 0) return "";
+  const indent = lines[at].search(/\S/);
+  let end = lines.length;
+  for (let i = at + 1; i < lines.length; i++) {
+    if (
+      lines[i].trim() !== "" &&
+      lines[i].search(/\S/) <= indent &&
+      !lines[i].trimStart().startsWith("#")
+    ) {
+      end = i;
+      break;
+    }
+  }
+  return lines.slice(at, end).join("\n");
+}
+
+test("ci.yml: the test lanes fetch origin/master whatever the PR's base_ref is (stacked PRs)", () => {
+  const ci = workflows.find((w) => w.file === "ci.yml").text;
+  const step = stepBlock(ci, "Fetch base ref (test lanes)");
+  assert.ok(step, "the 'Fetch base ref (test lanes)' step exists");
+  assert.match(
+    step,
+    /refs\/heads\/\$\{BASE_REF\}:refs\/remotes\/origin\/\$\{BASE_REF\}/,
+    "still fetches the PR's own base",
+  );
+  assert.match(
+    step,
+    /refs\/heads\/master:refs\/remotes\/origin\/master/,
+    "also fetches master by name",
+  );
+  // the master fetch must not be conditional on BASE_REF being master (that is the bug shape: skipped = missing)
+  assert.doesNotMatch(step, /if \[ "\$BASE_REF" = master \]/);
+});
+
+test("the stepBlock helper reads one step and stops at the next", () => {
+  const text =
+    "    steps:\n      - name: A\n        run: a\n      # note\n      - name: B\n        run: b\n";
+  assert.equal(stepBlock(text, "A").includes("run: b"), false);
+  assert.ok(stepBlock(text, "B").includes("run: b"));
+  assert.equal(stepBlock(text, "C"), "");
+});
+
+test("db-migrations.yml: the replay job's api build sets a 4096 MB heap (OOM at ~2.0 GB, exit 134)", () => {
+  const wf = workflows.find((w) => w.file === "db-migrations.yml").text;
+  const step = stepBlock(wf, "Build the api");
+  assert.ok(step, "the 'Build the api' step exists");
+  assert.match(step, /npm run build -w apps\/api/);
+  assert.match(step, /NODE_OPTIONS:\s*--max-old-space-size=4096\b/);
+});
+
+// D0 (hygiene panel 2026-12-02, step 1): GitHub's refs/pull/N/merge can be stale when a run starts (run
+// 46827444109 tested 62ee771a50, 47 commits behind master), so CI builds the PR tree itself: resolve merges
+// the head into the base branch as fetched at run start and every other job rebuilds that one commit.
+// scripts/ci/tested-merge.test.mjs pins the details and runs the merge script on a real repository.
+test("no job reads refs/pull/*/merge; the PR tree is head merged into master fetched at run start", () => {
+  const ci = workflows.find((w) => w.file === "ci.yml").text;
+  const code = ci
+    .split("\n")
+    .filter((l) => !/^\s*#/.test(l))
+    .join("\n");
+  assert.doesNotMatch(code, /refs\/pull\/[^\s"']*\/merge|merge_commit_sha/);
+  // resolve: the PR head with full history (every branch fetched now), merged into origin/<base>.
+  const resolve = stepBlock(ci, "Resolve the tested merge");
+  assert.match(
+    resolve,
+    /BASE=\$\(git rev-parse --verify "refs\/remotes\/origin\/\$\{BASE_REF\}\^\{commit\}"\)/,
+  );
+  assert.match(resolve, /bash -c "\$RF_TESTED_MERGE"/);
+  assert.match(ci, /ref: \$\{\{ github\.event\.pull_request\.head\.sha \|\| github\.sha \}\}/);
+  // every other checkout of a pull_request job takes the head and rebuilds resolve's merge on top.
+  const checkouts = [...code.matchAll(/^ {10}ref: (.+)$/gm)].map((m) => m[1].trim());
+  for (const ref of checkouts)
+    assert.ok(
+      /pull_request\.head\.sha \|\| github\.sha|outputs\.head \|\| needs\.\w+\.outputs\.sha|deployment\.sha|default_branch/.test(
+        ref,
+      ),
+      `a checkout of ${ref} is neither the PR head (plus the tested merge) nor an e2e ref`,
+    );
+  assert.equal(
+    (code.match(/run: bash -c "\$RF_TESTED_MERGE"/g) ?? []).length,
+    3,
+    "lanes, Parity, Verify",
+  );
+});

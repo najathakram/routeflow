@@ -358,6 +358,24 @@ export function useCustomerAdvancePayments(customerId: string) {
   });
 }
 
+/**
+ * B1397: the history route returns every advance; `available` is false unless its source payment (if any) is PAID.
+ * `unavailableReason` (SA-C 7316766137): `pending` can still clear, `void` never will; null when available.
+ */
+export interface AdvancePaymentHistoryRow extends AdvancePayment {
+  available: boolean;
+  unavailableReason: "pending" | "void" | null;
+}
+
+export function useCustomerAdvanceHistory(customerId: string) {
+  return useQuery<AdvancePaymentHistoryRow[]>({
+    queryKey: ["customers", customerId, "advance-payments", "history"],
+    queryFn: () =>
+      apiClient.get(`/customers/${customerId}/advance-payments/history`).then((r) => r.data),
+    enabled: !!customerId,
+  });
+}
+
 export function useCreateAdvancePayment() {
   const qc = useQueryClient();
   return useMutation<

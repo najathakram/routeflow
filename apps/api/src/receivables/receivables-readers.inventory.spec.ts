@@ -72,13 +72,12 @@ const ALLOWED: Record<string, string> = {
   "payment-requests/payment-requests.service.ts":
     "a payment request's oldest-first allocation list, per-invoice balances, never summed",
   "import/import.service.ts": "the importer maps a source status to InvoiceStatus and writes it",
-  "buyer/buyer-spend.ts": "what a buyer has SPENT (issued totals), not what is owed",
   "buyer/statement.service.ts":
     "the buyer's monthly statement: the month's payments split by method",
 };
 
 /** The size of `ALLOWED`. Lower it when a site moves to the reader; never raise it. */
-const PINNED = 30;
+const PINNED = 29;
 
 function membersOf(code: string): Array<{ name: string; body: string }> {
   const starts = [...code.matchAll(MEMBER)];

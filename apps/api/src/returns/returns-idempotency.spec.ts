@@ -107,6 +107,7 @@ describe("ReturnsService.create — Idempotency-Key replay guard (REG-RET-IDEM)"
         // returnItem for INLINE-kind rows sourced from this order — always empty here, no
         // INLINE return exists in this suite.
         returnItem: { findMany: jest.fn().mockResolvedValue([]) },
+        stockMovement: { findMany: jest.fn().mockResolvedValue([]) }, // B1531: no SALE rows, no shelf lift
         order: prisma.order,
         customer: prisma.customer,
         $executeRaw: jest.fn().mockResolvedValue(0),

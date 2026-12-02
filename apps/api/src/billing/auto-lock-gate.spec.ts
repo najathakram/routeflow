@@ -1,11 +1,14 @@
+import { Logger } from "@nestjs/common";
 import {
   AUTO_LOCK_KINDS,
   AUTO_LOCK_SKIP_AUDIT_ACTION,
   autoLockAllowed,
   autoLockKindOfMilestone,
+  lockAllowedSince,
   recordAutoLockSkip,
   type AutoLockKind,
 } from "./auto-lock-gate";
+import { AutoLockSwitchService } from "./auto-lock-switch.service";
 
 const sw = (paused: boolean) => ({ isPaused: jest.fn().mockResolvedValue(paused) });
 
@@ -132,5 +135,136 @@ describe("recordAutoLockSkip", () => {
     const warn = jest.fn();
     expect(await recordAutoLockSkip(client, skip, { warn })).toBe(false);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("skip_record_failed"));
+  });
+});
+
+/**
+ * AUTOPAY-1 PR-D (SA amendment 6): a per-kind release while the switch is paused. The releases live under ONE
+ * PlatformConfig key as `{"<kind>":"<ISO instant>"}` (missing = nothing released, so this ships dark); a kind released at
+ * or before `now` locks for every class, any other kind stays held.
+ */
+describe("autoLockAllowed / lockAllowedSince: a kind released while the switch is paused (AUTOPAY-1 PR-D)", () => {
+  const PROD = { id: "t", class: "PRODUCTION" };
+  const NOW = new Date("2026-12-10T12:00:00.000Z");
+  const R = new Date("2026-12-05T00:00:00.000Z");
+  const U = new Date("2026-12-07T00:00:00.000Z");
+  const sw = (o: { paused?: boolean; released?: Record<string, Date>; throws?: boolean }) => ({
+    isPaused: jest.fn().mockResolvedValue(o.paused !== false),
+    unpausedSince: jest.fn().mockResolvedValue(o.paused === false ? U : null),
+    releases: jest.fn(async () => {
+      if (o.throws) throw new Error("db down");
+      return new Map(Object.entries(o.released ?? {}));
+    }),
+  });
+  const service = (queryRaw: jest.Mock) =>
+    new AutoLockSwitchService({ $queryRaw: queryRaw } as any) as unknown as {
+      releases: () => Promise<ReadonlyMap<string, Date>>;
+    };
+
+  it("switch paused, payment_overdue released: a PRODUCTION dunning pause is allowed and trial_expired stays held", async () => {
+    const s = sw({ released: { payment_overdue: R } });
+    expect(await autoLockAllowed(s, PROD, "payment_overdue", NOW)).toBe(true);
+    expect(await autoLockAllowed(s, PROD, "trial_expired", NOW)).toBe(false);
+    expect(await lockAllowedSince(s, PROD, "payment_overdue", NOW)).toEqual(R);
+    expect(await lockAllowedSince(s, PROD, "trial_expired", NOW)).toBeNull();
+  });
+
+  it("D.15: a release instant after now is not released yet", async () => {
+    const s = sw({ released: { payment_overdue: new Date(NOW.getTime() + 1) } });
+    expect(await autoLockAllowed(s, PROD, "payment_overdue", NOW)).toBe(false);
+    expect(await lockAllowedSince(s, PROD, "payment_overdue", NOW)).toBeNull();
+  });
+
+  it("D.14: unpaused at U with R < U: the boundary is R; with R > U it is U", async () => {
+    expect(
+      await lockAllowedSince(
+        sw({ paused: false, released: { payment_overdue: R } }),
+        PROD,
+        "payment_overdue",
+        NOW,
+      ),
+    ).toEqual(R);
+    const late = new Date("2026-12-08T00:00:00.000Z");
+    expect(
+      await lockAllowedSince(
+        sw({ paused: false, released: { payment_overdue: late } }),
+        PROD,
+        "payment_overdue",
+        NOW,
+      ),
+    ).toEqual(U);
+  });
+
+  it("an unprotected class or no switch has no boundary", async () => {
+    expect(await lockAllowedSince(sw({}), { class: "TEST" }, "payment_overdue", NOW)).toBeNull();
+    expect(await lockAllowedSince(undefined, PROD, "payment_overdue", NOW)).toBeNull();
+  });
+
+  it("D.15: the invariant - for a protected tenant autoLockAllowed === (lockAllowedSince !== null), across paused x released", async () => {
+    const cases: Array<{ paused: boolean; released?: Record<string, Date>; throws?: boolean }> = [
+      { paused: true },
+      { paused: true, released: { payment_overdue: R } },
+      { paused: true, released: { payment_overdue: new Date(NOW.getTime() + 60_000) } },
+      { paused: true, released: { trial_expired: R } },
+      { paused: true, throws: true },
+      { paused: false },
+      { paused: false, released: { payment_overdue: R } },
+    ];
+    for (const c of cases) {
+      for (const cls of ["PRODUCTION", null, "SOMETHING_NEW"]) {
+        const t = { id: "t", class: cls };
+        expect([c, cls, await autoLockAllowed(sw(c), t, "payment_overdue", NOW)]).toEqual([
+          c,
+          cls,
+          (await lockAllowedSince(sw(c), t, "payment_overdue", NOW)) !== null,
+        ]);
+      }
+    }
+  });
+
+  it("release read error = nothing released", async () => {
+    expect(await autoLockAllowed(sw({ throws: true }), PROD, "payment_overdue", NOW)).toBe(false);
+    const logged = jest.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+    const svc = service(jest.fn().mockRejectedValue(new Error("db down")));
+    expect(await svc.releases()).toEqual(new Map());
+    logged.mockRestore();
+  });
+
+  it("D.15: releases() reads ONE PlatformConfig key as {kind: ISO}; each bad value releases nothing with ONE warning", async () => {
+    const warned = jest.spyOn(Logger.prototype, "warn").mockImplementation(() => undefined);
+    const read = (value: string | null) =>
+      service(jest.fn().mockResolvedValue(value == null ? [] : [{ value }])).releases();
+    expect(await read('{"payment_overdue":"2026-12-05T00:00:00.000Z"}')).toEqual(
+      new Map([["payment_overdue", R]]),
+    );
+    expect(warned).not.toHaveBeenCalled();
+    for (const v of [null, "", "  "]) expect(await read(v)).toEqual(new Map());
+    expect(warned).not.toHaveBeenCalled(); // missing / blank = nothing set, silently
+    for (const v of [
+      '{"payment_overdue":"not-a-date"}',
+      '["payment_overdue"]',
+      '{"bogus":"2026-12-05T00:00:00.000Z"}',
+      "payment_overdue",
+      '{"payment_overdue":5}',
+    ]) {
+      warned.mockClear();
+      expect(await read(v)).toEqual(new Map());
+      expect(warned).toHaveBeenCalledTimes(1);
+      expect(String(warned.mock.calls[0][0])).toContain("platform.autoLockReleasedKinds");
+    }
+    // a good entry beside a bad one still releases, and still warns once
+    warned.mockClear();
+    expect(await read('{"payment_overdue":"2026-12-05T00:00:00.000Z","bogus":"x"}')).toEqual(
+      new Map([["payment_overdue", R]]),
+    );
+    expect(warned).toHaveBeenCalledTimes(1);
+    // the echo is capped at 64 characters of the stored value
+    warned.mockClear();
+    await read(`{"${"x".repeat(200)}":1}`);
+    expect(String(warned.mock.calls[0][0])).not.toContain("x".repeat(65));
+    const q = jest.fn().mockResolvedValue([]);
+    await service(q).releases();
+    expect(q.mock.calls[0].slice(1)).toEqual(["platform.autoLockReleasedKinds"]);
+    warned.mockRestore();
   });
 });

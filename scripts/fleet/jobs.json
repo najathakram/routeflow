@@ -61,6 +61,13 @@
       "machine": "win32"
     },
     {
+      "id": "ops-writer",
+      "command": ["node", "tools/ops-monitor/bin/ops-writer.mjs", "--machine", "windows"],
+      "everyMinutes": 5,
+      "timeoutSec": 90,
+      "machine": "win32"
+    },
+    {
       "id": "ops-health",
       "command": [
         "node",
@@ -69,10 +76,19 @@
         "--url",
         "http://127.0.0.1:4317/api/health",
         "--alerts",
-        "C:/ClaudeCode/rf-mobile-release/graphify-out/REFRESH-ALERT.txt,C:/Users/admin/.routeflow/fleet/code-map-alert.txt"
+        "C:/ClaudeCode/rf-mobile-release/graphify-out/REFRESH-ALERT.txt,C:/Users/admin/.routeflow/fleet/code-map-alert.txt,C:/Users/admin/.routeflow/fleet/ops-run-alert.txt,C:/Users/admin/.routeflow/fleet/hooks-stale-alert.txt",
+        "--notes",
+        "C:/Users/admin/.routeflow/ops/store-lock.txt"
       ],
       "everyMinutes": 5,
       "timeoutSec": 30,
+      "machine": "win32"
+    },
+    {
+      "id": "ops-selfcheck",
+      "command": ["node", "tools/ops-monitor/bin/ops-selfcheck.mjs", "--machine", "windows"],
+      "everyMinutes": 15,
+      "timeoutSec": 240,
       "machine": "win32"
     },
     {
@@ -106,7 +122,8 @@
       "everyMinutes": 5,
       "timeoutSec": 60,
       "machine": "win32",
-      "redOnFail": true
+      "redOnFail": true,
+      "amberExitCodes": [3]
     },
     {
       "id": "master-advisories",
@@ -123,6 +140,13 @@
       "timeoutSec": 240,
       "machine": "win32",
       "redOnFail": true
+    },
+    {
+      "id": "hooks-fresh",
+      "command": ["node", "scripts/fleet/hooks-fresh.mjs"],
+      "everyMinutes": 15,
+      "timeoutSec": 60,
+      "machine": "win32"
     }
   ]
 }

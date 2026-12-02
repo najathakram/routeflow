@@ -8,18 +8,27 @@
 // 0 as ok and 1 as red. Pending = the head is still running and the last settled commit is green.
 // Red means: stop merging. The report names the master commit and the PR its squash title carries.
 // Pending with a red last-settled commit is red: a newer run that has not finished does not clear it.
-// A required check with no run at all on a commit (commits from before this probe's PR, or a run
-// superseded in ci.yml's master queue) is "missing", read as pending; such a commit never counts as
-// settled. Missing on MISSING_RED_AFTER (3) consecutive commits from the head is RED (R-442).
+//
+// The NEWEST commit with a finished result decides. ci.yml's master concurrency group (cancel-in-progress
+// false) keeps one pending run, so merges a few minutes apart supersede it: that push run ends
+// `cancelled`, before its jobs start (no check runs: "missing") or with them cancelled. Nothing failed,
+// and the next run that finishes tests a later master containing that commit: it COVERS it. So a
+// cancelled or missing check is no verdict (like a skipped one), never red and never settled.
+// RED stays for a real failure, and for a stall: nothing finished on master for more than
+// STALE_RED_AFTER_MIN since the later of the last finish and the first unsettled merge. That clock
+// replaces R-442's "missing on 3 commits" rule, which a busy queue tripped with nothing wrong (12-02).
 
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const REQUIRED = ["Verify", "Parity", "tool-tests", "light-check"];
-const LOOKBACK = 5;
-export const MISSING_RED_AFTER = 3;
+// Commits read at most (one check-runs call each, stopping at the first settled one).
+export const LOOKBACK = 10;
+export const STALE_RED_AFTER_MIN = 60;
 const OK = new Set(["success"]);
+// Conclusions that are not a verdict on the code: an `if:`-skipped job, or a superseded/cancelled run.
+const NO_VERDICT = new Set(["skipped", "cancelled"]);
 
 /** The PR number a squash-merge title ends with: "feat(x): y (#4618)" -> 4618. */
 export function prOf(message) {
@@ -34,15 +43,20 @@ export function commitState(runs, required = REQUIRED) {
   for (const name of required) {
     // GitHub keeps every attempt; the newest run of a name is the one that counts. A SKIPPED run is not
     // a verdict: ci.yml's deploy-driven run (deployment_status) lands on the same master sha with
-    // Verify and Parity skipped by their `if:`. Ignoring skips can only leave a check missing
-    // (pending), never make it green.
-    const latest = runs
-      .filter((r) => r.name === name && r.conclusion !== "skipped")
+    // Verify and Parity skipped by their `if:`. Nor is a CANCELLED one: a push run superseded in
+    // ci.yml's master queue. Ignoring them can only leave a check waiting (pending), never make it
+    // green; a later finished commit covers it, and the stall clock bounds the wait.
+    const attempts = runs.filter((r) => r.name === name);
+    const latest = attempts
+      .filter((r) => !NO_VERDICT.has(r.conclusion))
       .sort(
         (a, b) =>
           String(b.started_at || "").localeCompare(String(a.started_at || "")) || b.id - a.id,
       )[0];
-    if (!latest) waiting.push(`${name} (missing)`);
+    if (!latest)
+      waiting.push(
+        `${name} (${attempts.some((r) => r.conclusion === "cancelled") ? "cancelled" : "missing"})`,
+      );
     else if (latest.status !== "completed") waiting.push(`${name} (${latest.status})`);
     else if (!OK.has(latest.conclusion)) failing.push(`${name} (${latest.conclusion})`);
   }
@@ -50,47 +64,94 @@ export function commitState(runs, required = REQUIRED) {
   return { state, failing, waiting };
 }
 
-/** The probe. `gh(args)` returns parsed JSON for `gh api <path>`. */
-export function masterGreen({ repo, gh }) {
+/** When a commit's required checks last finished with a verdict (ms), or -Infinity. */
+function lastFinish(runs, required = REQUIRED) {
+  const t = runs
+    .filter(
+      (r) => required.includes(r.name) && r.status === "completed" && !NO_VERDICT.has(r.conclusion),
+    )
+    .map((r) => Date.parse(r.completed_at ?? ""))
+    .filter(Number.isFinite);
+  return t.length ? Math.max(...t) : -Infinity;
+}
+
+/** The probe. `gh(args)` returns parsed JSON for `gh api <path>`; `now` (ms) is for tests. */
+export function masterGreen({ repo, gh, now = Date.now() }) {
   const commits = gh(`repos/${repo}/commits?sha=master&per_page=${LOOKBACK}`);
   if (!Array.isArray(commits) || commits.length === 0) throw new Error("no master commits read");
   const rows = [];
   for (const c of commits) {
+    const mergedAt = Date.parse(c.commit?.committer?.date ?? "");
+    if (!Number.isFinite(mergedAt)) throw new Error(`no committer date on master commit ${c.sha}`);
     const runs = gh(`repos/${repo}/commits/${c.sha}/check-runs?per_page=100`).check_runs ?? [];
     const row = { sha: c.sha, pr: prOf(c.commit?.message), ...commitState(runs) };
     rows.push(row);
-    if (row.state !== "pending") break; // the newest settled commit is enough
+    if (row.state !== "pending") {
+      row.finishedAt = lastFinish(runs);
+      break; // the newest settled commit decides
+    }
+    row.mergedAt = mergedAt;
   }
   const head = rows[0];
   const settled = rows.find((r) => r.state !== "pending") ?? null;
-  // R-442: a check missing on MISSING_RED_AFTER consecutive commits from the head is not "still
-  // coming": its workflow never started (a trigger, filter or concurrency fault). That is red.
-  const neverRan = REQUIRED.filter(
-    (name) =>
-      rows.length >= MISSING_RED_AFTER &&
-      rows.slice(0, MISSING_RED_AFTER).every((r) => r.waiting.includes(`${name} (missing)`)),
+  const strip = ({ mergedAt: _m, finishedAt: _f, ...r }) => r; // the clock's inputs stay internal
+  const out = (state, h = head) => ({
+    state,
+    head: strip(h),
+    lastSettled: settled && strip(settled),
+  });
+  // A real failure on the newest finished commit is red; a newer run that has not finished does not
+  // clear it. A green head is green.
+  if (settled?.state === "red") return out("red");
+  if (head.state === "green") return out("green");
+  // The head is waiting (queued, running, cancelled or missing): covered by the newest finished commit,
+  // unless nothing has finished for too long. The clock starts at the later of the last finish and the
+  // first unsettled merge, so a quiet master that just took a merge is not stale, and a busy queue whose
+  // runs keep finishing is not either.
+  const firstUnsettled = Math.min(
+    ...rows.filter((r) => r.state === "pending").map((r) => r.mergedAt),
   );
-  if (neverRan.length) {
+  const since = Math.max(firstUnsettled, settled?.finishedAt ?? -Infinity);
+  const mins = Math.floor((now - since) / 60_000);
+  if (mins > STALE_RED_AFTER_MIN) {
     const failing = [
-      ...head.failing,
-      ...neverRan.map((n) => `${n} (missing on the last ${MISSING_RED_AFTER} master commits)`),
+      `no finished run on master for ${mins} min (over ${STALE_RED_AFTER_MIN}; waiting: ${head.waiting.join(", ")})`,
     ];
-    return { state: "red", head: { ...head, state: "red", failing }, lastSettled: settled };
+    return out("red", { ...head, state: "red", failing });
   }
-  const state = head.state === "pending" && settled?.state === "red" ? "red" : head.state;
-  return { state, head, lastSettled: settled };
+  return out("pending");
 }
 
 function describe(res) {
   const at = (r) => `${r.sha.slice(0, 10)}${r.pr ? ` (#${r.pr})` : ""}`;
   if (res.state === "green") return `master-green: GREEN at ${at(res.head)}`;
   if (res.state === "pending")
-    return `master-green: PENDING at ${at(res.head)}: ${res.head.waiting.join(", ")}${res.lastSettled ? `; last settled ${at(res.lastSettled)} green` : "; no settled commit in the last 5"}`;
+    return `master-green: PENDING at ${at(res.head)}: ${res.head.waiting.join(", ")}${res.lastSettled ? `; last settled ${at(res.lastSettled)} green` : `; no settled commit in the last ${LOOKBACK}`}`;
   const red = res.head.state === "red" ? res.head : res.lastSettled;
   return `master-green: RED at ${at(red)}: ${red.failing.join(", ")}. Stop merging; the last merged PR is ${res.head.pr ? `#${res.head.pr}` : "unknown"}.`;
 }
 
 export const EXIT = { green: 0, red: 1, pending: 0 };
+
+// The shared GitHub REST limit (5000/h for every session on the machine) was drained once; a drained probe
+// read as "failed", which the fleet shows red. It reads rate_limit first (that read is free) and, below the
+// floor, says master is unknown instead of spending the last calls. Exit 3: never 1 (red master) and never 2
+// (probe failed: still RED on the fleet light); scripts/fleet/jobs.json lists 3 in master-green's amberExitCodes,
+// so the fleet light shows AMBER, not RED. Exit 0 would hide a real red for an hour, so it is not used.
+export const RATE_FLOOR = 100;
+export const RATE_EXIT = 3;
+
+/** null = go ahead, else the line to print. A failed or odd rate read never blocks the probe. */
+export function rateRefusal(gh, floor = RATE_FLOOR) {
+  try {
+    const core = gh("rate_limit")?.resources?.core;
+    if (!core || !Number.isFinite(core.remaining) || core.remaining >= floor) return null;
+    const reset = Number.isFinite(core.reset) ? new Date(core.reset * 1000).toISOString() : "later";
+    return `master-green: GitHub REST core has ${core.remaining} left (floor ${floor}), resets ${reset}; master state unknown, not probing`;
+  } catch {
+    return null;
+  }
+}
 
 function main(argv) {
   const flag = (n) => {
@@ -106,6 +167,8 @@ function main(argv) {
       execFileSync("gh", ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"], {
         encoding: "utf8",
       }).trim();
+    const refused = rateRefusal(gh);
+    if (refused) return (console.error(refused), RATE_EXIT);
     const res = masterGreen({ repo, gh });
     console.log(argv.includes("--json") ? JSON.stringify(res) : describe(res));
     return EXIT[res.state];

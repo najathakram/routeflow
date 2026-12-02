@@ -685,6 +685,16 @@ describe("subscriptionBannerState - autoLockHeld drops the lock threat", () => {
     }
   });
 
+  it("D.7 (PR-D): the strip reads only the unpaid-invoice flag - autoLockHeld false + trialLockHeld true still threatens", () => {
+    const s = subscriptionBannerState(
+      owing({ autoLockHeld: false, trialLockHeld: true }),
+      "admin",
+      at(13, 2),
+    );
+    expect(s.kind).toBe("final-day");
+    expect(s.copy).toMatch(/read-only tomorrow/);
+  });
+
   it("an already read-only workspace is untouched by the flag (that lock really happened)", () => {
     const a = subscriptionBannerState(paused({ autoLockHeld: true }), "admin", at(9));
     const b = subscriptionBannerState(paused(), "admin", at(9));

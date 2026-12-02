@@ -29,7 +29,17 @@ function world(tenantId: string | null) {
       return data;
     }),
   };
-  const prisma = { getTenantId: () => tenantId, forTenant: () => ({ systemConfig }) } as any;
+  // W-1504 PR-5b: SystemConfig.set writes the value and its settings.changed row in one tenant transaction.
+  const tx = {
+    systemConfig,
+    $executeRaw: jest.fn().mockResolvedValue(0),
+    auditLog: { create: jest.fn() },
+  };
+  const prisma = {
+    getTenantId: () => tenantId,
+    forTenant: () => ({ systemConfig }),
+    tenantTransaction: (fn: (t: typeof tx) => unknown) => fn(tx),
+  } as any;
   const encryption = { encrypt: (v: string) => v, decrypt: (v: string) => v } as any;
   const host = { prisma, systemConfig: new SystemConfigService(prisma, encryption) };
   const write = (cfg: object | null) =>
