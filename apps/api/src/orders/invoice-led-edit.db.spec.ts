@@ -126,6 +126,8 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
             releaseInvoiceCreditsInTx: jest.fn().mockResolvedValue([]),
             previewOrderCreditRelease: jest.fn().mockResolvedValue([]),
             releaseOrderCreditsInTx: jest.fn().mockResolvedValue(undefined),
+            // R-738: the refund mint is not under test here; the claimed Return.refundAmount is
+            create: jest.fn().mockImplementation(async () => ({ id: randomUUID() })),
           },
         },
         {
@@ -239,6 +241,8 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
       partial?: boolean;
       withB?: { d: number };
       paid?: number;
+      /** R-738: no invoice rows at all (an invoiced order whose invoice was deleted): the never-invoiced refund branch */
+      noInvoice?: boolean;
     } = {},
   ) {
     tenantSeq += 1;
@@ -304,7 +308,7 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
           status: opts.partial && l.d < l.qty ? "PARTIAL" : "DELIVERED",
           qty: l.qty,
           deliveredQty: l.d,
-          invoicedQty: l.qty,
+          invoicedQty: opts.noInvoice ? 0 : l.qty,
           unitPrice: l.price,
           subtotal: l.qty * l.price,
         },
@@ -340,29 +344,31 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
         ),
       ),
     );
-    const invoice = await prisma.invoice.create({
-      data: {
-        tenantId,
-        customerId: customer.id,
-        orderId: order.id,
-        invoiceNumber: `INV-IF1S2-${RUN}-${tenantSeq}`,
-        status: "SENT",
-        subtotal: total,
-        total,
-        items: {
-          create: lines.map((l, k) => ({
+    const invoice = opts.noInvoice
+      ? null
+      : await prisma.invoice.create({
+          data: {
             tenantId,
-            orderItemId: items[k].id,
-            productId: l.product.id,
-            description: l.product.name,
-            qty: l.qty,
-            unitPrice: l.price,
-            subtotal: l.qty * l.price,
-          })),
-        } as any,
-      },
-    });
-    if (opts.paid)
+            customerId: customer.id,
+            orderId: order.id,
+            invoiceNumber: `INV-IF1S2-${RUN}-${tenantSeq}`,
+            status: "SENT",
+            subtotal: total,
+            total,
+            items: {
+              create: lines.map((l, k) => ({
+                tenantId,
+                orderItemId: items[k].id,
+                productId: l.product.id,
+                description: l.product.name,
+                qty: l.qty,
+                unitPrice: l.price,
+                subtotal: l.qty * l.price,
+              })),
+            } as any,
+          },
+        });
+    if (opts.paid && invoice)
       await prisma.invoicePayment.create({
         data: {
           tenantId,
@@ -415,7 +421,7 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     Number((await prisma.product.findUniqueOrThrow({ where: { id: productId } })).currentStock);
   const lineOf = (id: string) => prisma.orderItem.findUniqueOrThrow({ where: { id } });
   const invoiceQtyOf = async (s: Seeded, productId: string) =>
-    (await prisma.invoiceItem.findMany({ where: { invoiceId: s.invoice.id, productId } })).reduce(
+    (await prisma.invoiceItem.findMany({ where: { invoiceId: s.invoice!.id, productId } })).reduce(
       (sum, it) => sum + Number(it.qty),
       0,
     );
@@ -458,7 +464,7 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     expect({ qty: Number(a.qty), d: Number(a.deliveredQty) }).toEqual({ qty: 8, d: 10 });
     expect(await onHand(s.pA.id)).toBe(90);
     expect(await invoiceQtyOf(s, s.pA.id)).toBe(8);
-    const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: s.invoice.id } });
+    const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: s.invoice!.id } });
     expect({ status: inv.status, total: Number(inv.total) }).toEqual({ status: "SENT", total: 40 });
     await expectParity(s);
     await expectReplayMovesNothing(s, items);
@@ -526,7 +532,7 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     });
     expect(await invoiceQtyOf(s, s.pA.id)).toBe(0);
     expect(
-      await prisma.invoiceItem.count({ where: { invoiceId: s.invoice.id, productId: s.pA.id } }),
+      await prisma.invoiceItem.count({ where: { invoiceId: s.invoice!.id, productId: s.pA.id } }),
     ).toBe(0);
     await expectParity(s);
     await expectReplayMovesNothing(s, items);
@@ -731,6 +737,66 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     const s = await seed({ on: false, qA: 2, dA: 4 });
     await expect(truckReturn(s, 5)).rejects.toMatchObject({ status: 400 });
     expect(await returnedOf(s)).toBe(0);
+  }, 90_000);
+
+  // --- R-738 MINOR 1 (fix round): the never-invoiced refund branch counts what the order's other live returns already took --
+
+  /** A STANDARD return of `qty` x A created by `role`, approved, received with restock, then refunded; the claimed refundAmount. */
+  /** A STANDARD return of `qty` x A created by `role`, approved and received with restock (not refunded); its id. */
+  async function receivedReturn(s: Seeded, qty: number, role: "OPERATOR" | "DRIVER") {
+    const created: any = await tenantCtx.run(s.tenantId, () =>
+      returnsService.create(
+        { orderId: s.order.id, reason: "EXCESS_ORDER", items: [{ productId: s.pA.id, qty }] },
+        s.users[role],
+        role,
+      ),
+    );
+    await tenantCtx.run(s.tenantId, () => returnsService.approve(created.id));
+    await tenantCtx.run(s.tenantId, () =>
+      returnsService.receive(created.id, s.users.OPERATOR, { restock: true }),
+    );
+    return created.id as string;
+  }
+  /** Refunds a received return as store credit; the claimed Return.refundAmount. */
+  async function refundOf(s: Seeded, returnId: string) {
+    await tenantCtx.run(s.tenantId, () =>
+      returnsService.processRefund(
+        returnId,
+        { method: "CREDIT_NOTE" } as any,
+        s.principal("TENANT_ADMIN"),
+      ),
+    );
+    const row: any = await prisma.return.findUniqueOrThrow({ where: { id: returnId } });
+    return Number(row.refundAmount ?? 0);
+  }
+  const refundedReturn = async (s: Seeded, qty: number, role: "OPERATOR" | "DRIVER") =>
+    refundOf(s, await receivedReturn(s, qty, role));
+
+  it("R-738: never invoiced {qty 2, delivered 4} at 5.00: two office returns of 2, each refunded: 10.00 then 0.00", async () => {
+    const s = await seed({ on: false, qA: 2, dA: 4, noInvoice: true });
+    expect(await refundedReturn(s, 2, "OPERATOR")).toBe(10);
+    expect(await refundedReturn(s, 2, "OPERATOR")).toBe(0); // wrong value: 10.00 (20.00 against a 10.00 line)
+    expect(await returnedOf(s)).toBe(4);
+  }, 90_000);
+
+  it("R-738: never invoiced {qty 2, delivered 4}: a truck return of 2 (never billed, 0.00), then an office return of 2: 10.00", async () => {
+    const s = await seed({ on: false, qA: 2, dA: 4, noInvoice: true });
+    expect(await refundedReturn(s, 2, "DRIVER")).toBe(0);
+    expect(await refundedReturn(s, 2, "OPERATOR")).toBe(10);
+  }, 90_000);
+
+  it("R-738: never invoiced {qty 2, delivered 4}: an office return of 1, then 3: 5.00 then 5.00", async () => {
+    const s = await seed({ on: false, qA: 2, dA: 4, noInvoice: true });
+    expect(await refundedReturn(s, 1, "OPERATOR")).toBe(5);
+    expect(await refundedReturn(s, 3, "OPERATOR")).toBe(5); // wrong value: 10.00 (15.00 in all)
+  }, 90_000);
+
+  it("R-738: never invoiced {qty 2, delivered 4}: two office returns of 2 received, refunded LATER one first: 0.00, then the earlier 10.00", async () => {
+    const s = await seed({ on: false, qA: 2, dA: 4, noInvoice: true });
+    const first = await receivedReturn(s, 2, "OPERATOR");
+    const second = await receivedReturn(s, 2, "OPERATOR");
+    expect(await refundOf(s, second)).toBe(0); // the earlier return holds the 2 billed pieces, refunded or not
+    expect(await refundOf(s, first)).toBe(10); // wrong value ("every other return"): 0.00, so 0.00 in all
   }, 90_000);
 
   it("R-731 minor 1: PARTIALLY_DELIVERED 10 / delivered 6, kept cut to 8: one +2 row, delivered stays 6, replay moves nothing", async () => {
