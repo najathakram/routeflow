@@ -139,7 +139,8 @@ fi
 # push, ahead of the SKIP_VERIFY hatch and the verified-tree fast path, so skipping verify can no
 # longer carry an over-cap file into a public CI window. Only that one spec, a few seconds. There is
 # no override: a red here means extract the new code into its own module, never raise the baseline.
-node scripts/size-ratchet-gate.mjs || exit 1
+# It reads $refs on stdin: a push whose every ref is docs-only (the SKIP_VERIFY audit's own test) needs no jest.
+printf '%s\n' "$refs" | node scripts/size-ratchet-gate.mjs || exit 1
 
 # DARK: report-only risk class of this branch (green < amber < red < black; scripts/risk-class.mjs).
 # Never blocks: output only, any failure is ignored.
