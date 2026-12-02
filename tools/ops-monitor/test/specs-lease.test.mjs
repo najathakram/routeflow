@@ -19,7 +19,7 @@ import { EventEmitter } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runGit } from "../lib/git-exec.mjs";
-import { exec, GIT_NO_AUTO_GC, withSpecsLock } from "../lib/store.mjs";
+import { exec, fenceWrites, GIT_NO_AUTO_GC, WRITE_FENCE_MS, withSpecsLock } from "../lib/store.mjs";
 
 const tmp = mkdtempSync(join(tmpdir(), "specs-lease-"));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -190,4 +190,46 @@ test("a git killed under the lock: the index.lock it left is removed; an older o
     { home },
   );
   assert.equal(existsSync(lock), false);
+});
+
+// R-875 F1: the lease hands the lock over at its end whether or not the old holder's kill has
+// settled. A late-settling kill must not take the successor's index.lock for its own.
+test("a kill that settles after the lease: a successor's index.lock is left alone", async () => {
+  const home = join(tmp, "h7");
+  const store = join(tmp, "store7");
+  mkdirSync(join(store, ".git"), { recursive: true });
+  const lock = join(store, ".git", "index.lock");
+  let r;
+  await withSpecsLock(
+    async () => {
+      r = await exec("git", ["commit"], {
+        cwd: store,
+        // our git is killed, but the rejection arrives 1.5 s after the lease: by then a successor
+        // took the specs lock and its own git wrote index.lock
+        gitRun: () =>
+          new Promise((_, rej) =>
+            setTimeout(() => {
+              writeFileSync(lock, "the successor's index");
+              rej(Object.assign(new Error("git timed out"), { code: "GIT_TIMEOUT" }));
+            }, 1800),
+          ),
+      });
+    },
+    { home, leaseMs: 300 },
+  );
+  assert.equal(existsSync(lock), true, "the successor's lock survives");
+  assert.doesNotMatch(r.stderr, /removed the index\.lock/);
+});
+
+// R-875 MINOR: a hold whose lease is nearly spent must not start editing files it cannot commit.
+test("fenceWrites: refuses inside a hold with too little lease left; fine with time left or outside", async () => {
+  fenceWrites("outside any hold"); // no throw
+  await withSpecsLock(async () => fenceWrites("plenty of lease"), { home: join(tmp, "h8") });
+  await assert.rejects(
+    withSpecsLock(async () => fenceWrites("the events file"), {
+      home: join(tmp, "h9"),
+      leaseMs: WRITE_FENCE_MS - 1000,
+    }),
+    /lease.*the events file not written/,
+  );
 });

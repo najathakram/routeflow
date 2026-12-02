@@ -37,11 +37,32 @@ const held = new AsyncLocalStorage();
 /** No auto gc or maintenance inline: a repack under disk load hung a commit 120 s under the lock (12-02). */
 export const GIT_NO_AUTO_GC = ["-c", "gc.auto=0", "-c", "maintenance.auto=false"];
 
-/** Removes <cwd>/.git/index.lock when it was written during our own call (a git we killed left it). */
-function clearOwnIndexLock(cwd, startedMs) {
+/**
+ * File edits in the clone inside a hold need lease left to reach their commit: a write the lease cuts
+ * off before `git add` leaves a dirty tree the next holder cannot rebase over (R-875). Throws when
+ * inside a hold with under WRITE_FENCE_MS left; a no-op outside one.
+ */
+export const WRITE_FENCE_MS = 5000;
+export function fenceWrites(what) {
+  const lease = held.getStore();
+  if (lease && lease.until - Date.now() < WRITE_FENCE_MS)
+    throw new Error(`specs lock lease nearly spent; ${what} not written`);
+}
+
+/**
+ * Removes <cwd>/.git/index.lock when our own killed git left it: written during our call AND before
+ * our lease ended (plus half the takeover grace, for the kill's own latency). The lease hands the
+ * lock over at until + LEASE_GRACE_MS whether or not our kill has settled, so a lock written later
+ * is a successor's, live, and never ours to remove (R-875). Git's exclusive create means no other
+ * git can replace our lock while it exists, so a lock that passes both bounds is ours.
+ */
+function clearOwnIndexLock(cwd, startedMs, until) {
   const lock = join(cwd ?? ".", ".git", "index.lock");
   try {
-    if (statSync(lock).mtimeMs < startedMs - 1000) return ""; // older than our call: not ours
+    const m = statSync(lock).mtimeMs;
+    if (m < startedMs - 1000) return ""; // older than our call: not ours
+    if (m > until + LEASE_GRACE_MS / 2)
+      return "; left the index.lock (written after this lease ended: a successor's)";
     rmSync(lock);
     return `; removed the index.lock it left`;
   } catch {
@@ -76,7 +97,7 @@ export function exec(cmd, args = [], opts = {}) {
       stdout: "",
       stderr:
         String(e?.message ?? e) +
-        (lease && e?.code === "GIT_TIMEOUT" ? clearOwnIndexLock(cwd, startedMs) : ""),
+        (lease && e?.code === "GIT_TIMEOUT" ? clearOwnIndexLock(cwd, startedMs, lease.until) : ""),
     }));
   }
   return new Promise((resolve) => {
@@ -879,6 +900,8 @@ export async function reconcileUnpushed(dir, { bugIds = new Set() } = {}) {
 
   // W-880: refuse a NUL-bearing file BEFORE the rewind, so a refusal never leaves commits unstaged.
   refuseIfNul(dir, [...new Set(ours.map((o) => o.file))], "repair");
+  // Fence before the rewind too: a refusal here leaves the unpushed commits as they were.
+  fenceWrites("the reconcile rewrite");
   const reset = await git(dir, ["reset", "--soft", "@{u}"]);
   if (reset.code !== 0)
     throw new Error(`could not rewind to repair events: ${reset.stderr.trim()}`);
@@ -971,6 +994,7 @@ async function doAppend(events, { dir, push, retries, bugIds, _beforePush, after
     files.set(f, (files.get(f) ?? "") + JSON.stringify(ev) + "\n");
   }
   refuseIfNul(dir, [...files.keys()], "append");
+  fenceWrites("the events append");
   for (const [f, text] of files) {
     const abs = join(dir, f);
     mkdirSync(dirname(abs), { recursive: true });
