@@ -123,3 +123,11 @@ export function poLifecycleLine(po: {
     })
     .join(" · ");
 }
+
+// W-1477 S3b: Send to supplier / Mark as sent / Share PDF, in SA-C's words shared with web.
+export {
+  PO_SEND_WORDS,
+  poSendConfirm,
+  poSendFailure,
+  poSendTo,
+} from "@routeflow/types/po-send-copy";

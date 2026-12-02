@@ -45,6 +45,7 @@ const po = {
 };
 jest.mock("@/lib/api/inventory", () => ({
   usePurchaseOrder: () => ({ data: po, isLoading: false, isError: false, refetch: jest.fn() }),
+  usePurchaseOrderPdf: () => ({ mutateAsync: jest.fn(), isPending: false }),
   useSendPurchaseOrder: () => ({ mutate: jest.fn(), isPending: false }),
   useClosePurchaseOrder: () => ({ mutate: jest.fn(), isPending: false }),
   useCancelPurchaseOrder: () => ({ mutate: jest.fn(), isPending: false }),

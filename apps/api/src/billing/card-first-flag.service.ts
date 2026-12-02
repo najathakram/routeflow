@@ -8,9 +8,12 @@ export const CARD_FIRST_FLAG_KEY = "billing.cardFirstPlanPick";
  * plan pick through Stripe Checkout. It ships OFF and is flipped by the owner (no per-tenant flag: owner
  * ruling 2026-10-25). Same store, shape and fail-closed rules as `ConfigSnapshotFlagService` (a
  * `PlatformConfig` row read with raw SQL, a standalone service so `BillingModule` has no cycle): only the
- * literal "on" (trimmed, any case) turns it on; a missing row, any other value and any read error mean OFF.
- * Reads are cached ~5 s per replica; a read failure is not cached.
+ * literal "on" (trimmed, any case) turns it on; a missing row and any other value mean OFF. A read error is
+ * `unknown` from {@link read} (AUTOPAY-1 PR-G: the plan gate refuses only its Checkout op then) and OFF from
+ * {@link isEnabled}. Reads are cached ~5 s per replica; a read failure is not cached.
  */
+export type CardFirstState = "on" | "off" | "unknown";
+
 @Injectable()
 export class CardFirstFlagService {
   private readonly logger = new Logger(CardFirstFlagService.name);
@@ -19,9 +22,14 @@ export class CardFirstFlagService {
 
   constructor(private readonly prisma: PrismaService) {}
 
+  /** True only when the flag reads "on"; a read error is false (the checkout gate refuses on anything else). */
   async isEnabled(): Promise<boolean> {
+    return (await this.read()) === "on";
+  }
+
+  async read(): Promise<CardFirstState> {
     const now = Date.now();
-    if (this.cached && this.cached.expiresAt > now) return this.cached.value;
+    if (this.cached && this.cached.expiresAt > now) return this.cached.value ? "on" : "off";
     let value = false;
     try {
       const rows = await this.prisma.$queryRaw<{ value: string }[]>`
@@ -38,11 +46,11 @@ export class CardFirstFlagService {
         }
       }
     } catch (err) {
-      this.logger.error(`Failed to read ${CARD_FIRST_FLAG_KEY} - treating as OFF`, err as Error);
-      return false;
+      this.logger.error(`Failed to read ${CARD_FIRST_FLAG_KEY} - state unknown`, err as Error);
+      return "unknown";
     }
     this.cached = { value, expiresAt: now + CardFirstFlagService.CACHE_TTL_MS };
-    return value;
+    return value ? "on" : "off";
   }
 
   async setEnabled(enabled: boolean): Promise<void> {

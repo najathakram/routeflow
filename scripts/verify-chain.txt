@@ -85,6 +85,7 @@ lead-relay-self-test | selftest | scripts/lead-relay.self-test.mjs;scripts/lead-
 merged-prs-self-test | selftest | scripts/lib/merged-prs.self-test.mjs;scripts/lib/merged-prs.mjs;scripts/lib/ | node scripts/lib/merged-prs.self-test.mjs
 lane-idle-self-test | selftest | scripts/lane-idle.self-test.mjs;scripts/lane-idle.mjs;scripts/lib/ | node scripts/lane-idle.self-test.mjs
 link-node-modules-self-test | selftest | scripts/link-node-modules.self-test.mjs;scripts/link-node-modules.mjs | node scripts/link-node-modules.self-test.mjs
+tree-install-self-test | selftest | scripts/tree-install.self-test.mjs;scripts/tree-install.mjs | node scripts/tree-install.self-test.mjs
 verify-gate-self-test | selftest,required,env:RF_READ_TRACE_ROW=verify-gate-self-test | scripts/verify-gate.mjs;scripts/verify-gate.self-test.mjs;scripts/verify-turbo.mjs;package.json;.husky/pre-push;scripts/verify-chain.txt | node --import ./scripts/lib/read-trace.mjs scripts/verify-gate.self-test.mjs
 launch-once-self-test | selftest | tools/ci-runner/launch-once.self-test.mjs;tools/ci-runner/launch-once.mjs;tools/ci-runner/ | node tools/ci-runner/launch-once.self-test.mjs
 verify-chain-test | selftest,required | scripts/verify-chain.mjs;scripts/lib/verify-chain.mjs;scripts/lib/verify-chain.test.mjs;scripts/verify-chain.txt;package.json | node --test scripts/lib/verify-chain.test.mjs
@@ -92,4 +93,6 @@ verify-affected-replay-test | selftest | scripts/verify-affected-replay.mjs;scri
 hook-fallback-test | selftest | scripts/hook-fallback.mjs;scripts/hook-fallback.test.mjs;scripts/check-staged-file-size.mjs;.husky/;commitlint.config.js | node --test scripts/hook-fallback.test.mjs
 verify-scope-test | selftest | scripts/lib/verify-scope.mjs;scripts/lib/verify-scope.test.mjs | node --test scripts/lib/verify-scope.test.mjs
 api-typecheck-gate-self-test | selftest | scripts/lib/api-typecheck-gate.mjs;scripts/lib/machine-limits.mjs;scripts/api-typecheck-gate.self-test.mjs;scripts/lib/mkdir-lock.mjs;apps/api/scripts/check-types-ratchet.mjs | node scripts/api-typecheck-gate.self-test.mjs
-verify-seats-self-test | selftest | scripts/lib/verify-seats.mjs;scripts/campaign-check.mjs;scripts/verify-seats.self-test.mjs;scripts/lib/machine-limits.mjs;scripts/lib/mkdir-lock.mjs;scripts/verify-chain.mjs | node scripts/verify-seats.self-test.mjs
+verify-seats-self-test | selftest | scripts/lib/verify-seats.mjs;scripts/campaign-check.mjs;scripts/verify-seats.self-test.mjs;scripts/lib/machine-limits.mjs;scripts/lib/mkdir-lock.mjs;scripts/verify-chain.mjs;scripts/heavy-slot.mjs | node scripts/verify-seats.self-test.mjs
+e2e-quarantine-test | selftest | apps/web/scripts/e2e-quarantine.mjs;apps/web/scripts/e2e-quarantine.test.mjs | node --test apps/web/scripts/e2e-quarantine.test.mjs
+e2e-quarantine | selftest | apps/web/e2e/;apps/web/scripts/e2e-quarantine.mjs | node apps/web/scripts/e2e-quarantine.mjs

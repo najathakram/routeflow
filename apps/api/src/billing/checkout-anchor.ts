@@ -83,6 +83,20 @@ export function planCheckoutAnchor(now: Date): CheckoutAnchorPlan {
   };
 }
 
+/**
+ * The first full charge a checkout started at `now` would bill on: {@link planCheckoutAnchor}'s anchor, or, inside the
+ * 91 minutes before a 1st (where the slot refuses), the anchor it uses once it reopens. The Pay now terms and the
+ * quote's `firstChargeAt` (AUTOPAY-1 PR-1) both read this one rule.
+ */
+export function firstChargeAnchor(now: Date): Date {
+  try {
+    return planCheckoutAnchor(now).anchorAt;
+  } catch (err) {
+    if (!(err instanceof ConflictException)) throw err;
+    return nextCheckoutAnchor(new Date(now.getTime() + MIN_ANCHOR_LEAD_MS));
+  }
+}
+
 /** The `subscription_data` fragment (anchor + proration) merged into a new-subscription session. */
 export function checkoutAnchorParams(plan: CheckoutAnchorPlan): {
   billing_cycle_anchor: number;

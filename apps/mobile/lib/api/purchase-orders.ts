@@ -1,8 +1,10 @@
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
 import type {
+  PurchaseOrderPdfResponse,
   PurchaseOrderReceipt,
   PurchaseOrderStatus,
+  SendPurchaseOrderRequest,
   StockPositionItem,
   StockPositionResponse,
 } from "@routeflow/types";
@@ -39,7 +41,8 @@ export interface PurchaseOrder {
   id: string;
   poNumber: string;
   status: POStatus;
-  supplier?: { id: string; name: string };
+  /** W-1477 S3b: `email` fills Send to supplier (null when the supplier has none). */
+  supplier?: { id: string; name: string; email?: string | null };
   supplierId: string;
   items: POItem[];
   expectedDate?: string;
@@ -207,11 +210,20 @@ export function useCreatePO() {
   });
 }
 
+/**
+ * W-1477 S3b (web's `useSendPurchaseOrder`): `{ id }` only marks the PO sent; `{ id, email: true, to }` emails it to the
+ * supplier with the PDF attached and marks it sent only when the email is delivered (the reply carries `sentTo`).
+ */
+export type SendPOInput = { id: string } & SendPurchaseOrderRequest;
+
 export function useSendPO() {
   const qc = useQueryClient();
-  return useMutation<PurchaseOrder, Error, string>({
-    mutationFn: (id) => apiClient.post(`/inventory/purchase-orders/${id}/send`).then((r) => r.data),
-    onSuccess: (_, id) => {
+  return useMutation<PurchaseOrder & { sentTo?: string }, Error, SendPOInput>({
+    mutationFn: ({ id, ...body }) =>
+      apiClient
+        .post(`/inventory/purchase-orders/${id}/send`, body.email ? body : undefined)
+        .then((r) => r.data),
+    onSuccess: (_, { id }) => {
       qc.invalidateQueries({ queryKey: ["purchase-orders"] });
       qc.invalidateQueries({ queryKey: ["inventory", "stock-position"] });
       qc.invalidateQueries({ queryKey: ["purchase-orders", id] });
@@ -229,6 +241,16 @@ export function useCancelPO() {
       qc.invalidateQueries({ queryKey: ["purchase-orders"] });
       qc.invalidateQueries({ queryKey: ["purchase-orders", id] });
     },
+  });
+}
+
+/** W-1477 S3b: the PO's PDF (any status) as a signed URL that opens without a sign-in. */
+export function usePurchaseOrderPdf() {
+  return useMutation<string, Error, string>({
+    mutationFn: (id) =>
+      apiClient
+        .get<PurchaseOrderPdfResponse>(`/inventory/purchase-orders/${id}/pdf`)
+        .then((r) => r.data.url),
   });
 }
 

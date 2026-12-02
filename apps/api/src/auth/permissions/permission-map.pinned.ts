@@ -401,6 +401,7 @@ export const PERMISSION_MAP: Readonly<Record<string, string>> = {
   "InventoryController.recordPurchase": "CATALOG",
   "InventoryController.removeStockCountLine": "CATALOG",
   "InventoryController.sendPO": "CATALOG",
+  "InventoryController.getPOPdf": "CATALOG",
   "InventoryController.setCostBasis": "PRICING",
   "InventoryController.setReorderPoint": "CATALOG",
   "InventoryController.startStockCountSession": "CATALOG",

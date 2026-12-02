@@ -35,6 +35,9 @@ import { ListMovementsDto } from "./dto/list-movements.dto";
 import { ListPurchaseOrdersDto } from "./dto/list-purchase-orders.dto";
 import { StockPositionQueryDto } from "./dto/stock-position-query.dto";
 import { UpdatePurchaseOrderDto } from "./dto/update-purchase-order.dto";
+import { SendPurchaseOrderDto } from "./dto/send-purchase-order.dto";
+import { PurchaseOrderPdfService } from "./purchase-order-pdf.service";
+import { PurchaseOrderSendEmailService } from "./purchase-order-send-email";
 import { CreateSupplierDto } from "./dto/create-supplier.dto";
 import { UpdateSupplierDto } from "./dto/update-supplier.dto";
 import { SetCostBasisDto } from "./dto/set-cost-basis.dto";
@@ -57,6 +60,8 @@ export class InventoryController {
   constructor(
     private readonly inventoryService: InventoryService,
     private readonly movementsExporter: InventoryMovementsExportService,
+    private readonly poPdf: PurchaseOrderPdfService,
+    private readonly poSendEmail: PurchaseOrderSendEmailService,
   ) {}
 
   @PermissionBase("cross-cutting lookup other areas need (spec-operator-permissions §4.3)")
@@ -275,9 +280,20 @@ export class InventoryController {
     return this.inventoryService.updatePurchaseOrder(id, dto, user.id);
   }
 
+  // W-1477 S3a: no body marks the PO sent; `email: true` emails it to the supplier first (PDF attached) and marks it
+  // sent only when the email is delivered.
   @Post("purchase-orders/:id/send")
-  sendPO(@Param("id") id: string) {
-    return this.inventoryService.sendPurchaseOrder(id);
+  sendPO(@Param("id") id: string, @Body() dto: SendPurchaseOrderDto = {}) {
+    return dto?.email
+      ? this.poSendEmail.send(id, dto.to)
+      : this.inventoryService.sendPurchaseOrder(id);
+  }
+
+  // W-1477 S3a: the PO as a PDF (any status), a signed URL that downloads without a JWT.
+  @Get("purchase-orders/:id/pdf")
+  async getPOPdf(@Param("id") id: string) {
+    const url = await this.poPdf.generate(id);
+    return { url };
   }
 
   @Post("purchase-orders/:id/receive")

@@ -408,3 +408,22 @@ test("run mode has a whole-run hard stop", () => {
   assert.match(src, /setTimeout\(\(\) => process\.exit\(3\), RUN_HARD_STOP_MS\)\.unref\(\)/);
   assert.match(src, /RUN_HARD_STOP_MS = 270_000/);
 });
+
+// A5 (infra review 2026-12-01): a red master or a new critical advisory turned every open PR red before anyone
+// saw it (the advisory alone: 22 red chain lanes in 12 h). Both are checked on master on a schedule and page as RED.
+test("seed jobs: master-green and master-advisories run on a schedule and are redOnFail", () => {
+  const all = loadJobs();
+  const g = all.find((j) => j.id === "master-green");
+  const a = all.find((j) => j.id === "master-advisories");
+  assert.ok(g && a, "both jobs are seeded");
+  assert.deepEqual(g.command, ["node", "scripts/ci/master-green.mjs"]);
+  assert.deepEqual(a.command, ["node", "scripts/ci-audit-critical.mjs"]);
+  assert.equal(g.redOnFail, true);
+  assert.equal(a.redOnFail, true);
+  assert.ok(g.everyMinutes <= 5, "master-green every 5 min or more often");
+  assert.ok(a.everyMinutes <= 30, "advisories at least every 30 min");
+  for (const j of [g, a])
+    assert.ok(j.timeoutSec * 1000 < 270_000, `${j.id} fits the run's hard stop`);
+  for (const f of [g.command[1], a.command[1]])
+    assert.ok(fs.existsSync(new URL(`../../${f}`, import.meta.url)), `${f} exists`);
+});
