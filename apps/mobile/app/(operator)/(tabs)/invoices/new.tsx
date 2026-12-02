@@ -139,7 +139,7 @@ import {
   type UnknownSale,
 } from "@routeflow/types/sale-attempt";
 import { SaleUnknownPanel } from "../../../../components/SaleUnknownPanel";
-import { KEPT_DRAFT_COPY, keptDraftInvoiceId } from "../../../../lib/kept-draft-invoice";
+import { keptDraftCopy, keptDraftInvoiceId } from "../../../../lib/kept-draft-invoice";
 import { QtyStepper } from "../../../../components/QtyStepper";
 import { InlineCreateProductSheet } from "../../../../components/InlineCreateProductSheet";
 import { ProductPickerSheet } from "../../../../components/ProductPickerSheet";
@@ -312,9 +312,9 @@ export default function NewInvoiceScreen() {
           showToast(`Invoice ${invoiceNumber} created`);
           router.replace(`/(operator)/invoices/${invoiceId}` as any);
         }}
-        onKeptDraft={(invoiceId) => {
+        onKeptDraft={(invoiceId, err) => {
           // Row 466: the invoice was created and only the send failed. Open it, never retry the create.
-          showToast(KEPT_DRAFT_COPY);
+          showToast(keptDraftCopy(err)); // C-2: names a credit refusal
           router.replace(`/(operator)/invoices/${invoiceId}` as any);
         }}
         onOpenRecovery={(recovery) => {
@@ -424,7 +424,7 @@ function InvoiceComposer({
   onChangeCustomer: () => void;
   onSaved: (invoiceId: string, invoiceNumber: string) => void;
   /** The create committed but the send step failed: open the kept draft. */
-  onKeptDraft: (invoiceId: string) => void;
+  onKeptDraft: (invoiceId: string, err?: unknown) => void;
   /** Row 485: open the invoice, the order, or the recent orders for an unknown sale outcome. */
   onOpenRecovery: (recovery: SaleRecovery) => void;
 }) {
@@ -1631,7 +1631,7 @@ function InvoiceComposer({
         onError: (err: any) => {
           if (rw.handle(err, () => onSave(fromReview))) return; // row 510
           const keptId = keptDraftInvoiceId(err);
-          if (keptId) return void onKeptDraft(keptId);
+          if (keptId) return void onKeptDraft(keptId, err);
           if (unitNotOfferedCode(err)) return void onUnitNotOffered("Couldn't create invoice");
           alertInfo(
             "Couldn't create invoice",

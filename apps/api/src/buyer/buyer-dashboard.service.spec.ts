@@ -135,17 +135,30 @@ describe("BuyerDashboardService — W7 gate", () => {
         const hit = rows.filter(
           (r) =>
             r.customerId === where.customerId &&
-            where.status.in.includes(r.status) &&
+            (!where.status?.in || where.status.in.includes(r.status)) &&
+            (!where.status || !where.status.notIn || !where.status.notIn.includes(r.status)) &&
+            (!where.status?.not || r.status !== where.status.not) &&
+            (!where.refundMethod || r.refundMethod === where.refundMethod) &&
             (!where.issueDate || r.issueDate >= where.issueDate.gte) &&
-            (!where.createdAt || r.createdAt >= where.createdAt.gte),
+            (!where.issueDate?.lte || r.issueDate <= where.issueDate.lte) &&
+            (!where.createdAt || r.createdAt >= where.createdAt.gte) &&
+            (!where.refundedAt || r.refundedAt >= where.refundedAt.gte),
         );
         return { _sum: { [field]: hit.length ? hit.reduce((a, r) => a + r[field], 0) : null } };
       });
-    const spend = async (invoices: Row[], notes: Row[] = [], orders: Row[] = []) => {
+    const spend = async (
+      invoices: Row[],
+      notes: Row[] = [],
+      orders: Row[] = [],
+      returns: Row[] = [],
+      zone: string | null = null,
+    ) => {
       jest.useFakeTimers({ now: NOW, doNotFake: ["nextTick", "setImmediate", "queueMicrotask"] });
       visibility.computeGate.mockResolvedValue({ hiddenIds: new Set(), locked: [] });
       prisma.invoice.aggregate.mockImplementation(fakeAggregate(invoices, "total"));
       prisma.creditNote.aggregate.mockImplementation(fakeAggregate(notes, "amount"));
+      prisma.return.aggregate.mockImplementation(fakeAggregate(returns, "refundAmount"));
+      prisma.tenantConfig.findUnique.mockResolvedValue({ timezone: zone });
       // The old read: orders. It must not be what the figures come from.
       prisma.order.aggregate.mockResolvedValue({
         _sum: { total: orders.reduce((a, r) => a + r.total, 0) },
@@ -182,6 +195,47 @@ describe("BuyerDashboardService — W7 gate", () => {
         ],
       );
       expect(st.spendAllTime).toBe(60);
+    });
+
+    it("30 days is today and the 29 before it; 90 is today and the 89 before it (SA-1217 LOW-2)", async () => {
+      const st = await spend([
+        inv({ total: 1, issueDate: day("2026-10-17") }), // 29 days back: in
+        inv({ total: 10, issueDate: day("2026-10-16") }), // 30 days back: out of 30d
+        inv({ total: 100, issueDate: day("2026-08-18") }), // 89 days back: in 90d
+        inv({ total: 1000, issueDate: day("2026-08-17") }), // 90 days back: out of 90d
+      ]);
+      expect([st.spend30d, st.spend90d, st.spendAllTime]).toEqual([1, 111, 1111]);
+    });
+
+    it("the seller's zone reaches the windows: Auckland is already Nov 16 at 18:00Z (kills the null-zone mutant)", async () => {
+      const st = await spend(
+        [
+          inv({ total: 1, issueDate: day("2026-10-18") }), // 29 days before Nov 16: in
+          inv({ total: 10, issueDate: day("2026-10-17") }), // 30 days before: out
+        ],
+        [],
+        [],
+        [],
+        "Pacific/Auckland",
+      );
+      expect(st.spend30d).toBe(1);
+    });
+
+    it("sale 40 days ago, $40 cash return 10 days ago: 30d $0.00, 90d $60.00, all-time $60.00", async () => {
+      const st = await spend(
+        [inv({ total: 100, issueDate: day("2026-10-06") })],
+        [],
+        [],
+        [
+          {
+            customerId: "c1",
+            refundMethod: "EXTERNAL_REFUND",
+            refundAmount: 40,
+            refundedAt: new Date("2026-11-05T15:00:00Z"),
+          },
+        ],
+      );
+      expect([st.spend30d, st.spend90d, st.spendAllTime]).toEqual([0, 60, 60]);
     });
 
     it("30 and 90 days are the seller's days: 20, 60 and 200 days back", async () => {

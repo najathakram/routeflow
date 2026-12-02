@@ -18,8 +18,11 @@ import {
 } from "class-validator";
 import { Transform, Type } from "class-transformer";
 import { CheckStatus, PaymentMethod } from "@prisma/client";
+import { MAX_ALLOCATION_ROWS } from "@routeflow/pricing";
 import type { KeyedWriterOpts, PaymentKeyRefs } from "../payment-idempotency";
 import type { AllocationCheck } from "../allocation-guard";
+import type { HandSplitMode } from "../payment-allocation.service";
+import type { PermissionPrincipal } from "../../auth/permissions/operator-permissions.service";
 import { StripHtml } from "../../common/transforms/strip-html.transform";
 import { RestrictionAckDto } from "../../selling-restrictions/dto/restriction-ack.dto";
 import { Trim } from "../../common/transforms/trim.transform";
@@ -148,6 +151,12 @@ export interface StandalonePaymentOpts extends KeyedWriterOpts<StandalonePayment
   allocationCheck: AllocationCheck;
   /** The operator's user id, for the deliberate-overpayment audit row. */
   actor?: string | null;
+  /**
+   * W-1503 A3: set by the staff record route ONLY, never derived from `source` (the buyer cash approval is
+   * STAFF_ALLOCATION too). Runs the hand-split check after A2's, and a 409 carries the fresh plan. `mode` defaults to
+   * HAND_SPLIT_MODE (shadow).
+   */
+  handSplit?: { principal: PermissionPrincipal; mode?: HandSplitMode };
   /** W-769: told, inside the tx, of the unconfirmed rows a PAID allocation displaced (the captured settle alerts after commit). */
   onDisplaced?: (invoiceId: string, displaced: string[]) => void;
   /**
@@ -198,6 +207,8 @@ export class AllocationDto {
    * Idempotency-Key request hash, so a resend with fresher figures is the same request.
    */
   @IsOptionalNotNull() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) seenBalance?: number;
+  /** W-1503 A3: an amount the person typed (a preview pin, "Set by you"). Not in the request hash. */
+  @IsOptional() @IsBoolean() handSet?: boolean;
 }
 
 export class StandalonePaymentDto {
@@ -222,6 +233,12 @@ export class StandalonePaymentDto {
   @ValidateNested({ each: true })
   @Type(() => AllocationDto)
   allocations: AllocationDto[];
+  /** W-1503 A3: the invoices the person picked (absent = every open invoice). Not in the request hash. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_ALLOCATION_ROWS)
+  @IsString({ each: true })
+  scopeInvoiceIds?: string[];
 }
 
 export class WriteOffDto {

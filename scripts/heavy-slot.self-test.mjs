@@ -2570,6 +2570,35 @@ check(
     [true, true, true, true, true, true, true, false, false, false, false, false, false],
   );
 
+  // Mac 12-02: `run -- npm run check-types -w apps/api` held the slot 39 min while the API ratchet inside waited for
+  // free RAM, and 7 queued jobs starved. The API ratchet waits for RAM first and then takes its own slot, so the CLI runs
+  // an API-only check-types WITHOUT a slot; a root or mixed-workspace check-types still takes one.
+  check(
+    "U4 npm run check-types scoped to the API alone runs without a slot; root, web or mixed still take one",
+    [
+      U("npm", ["run", "check-types", "-w", "apps/api"]),
+      U("npm", ["run", "check-types", "--workspace=@routeflow/api"]),
+      U("npm.cmd", ["-w", "./apps/api/", "run", "check-types"]),
+      U("npm", ["--prefix", "apps\\api", "run", "check-types"]),
+      U("npm run check-types -w apps/api", []),
+      U("bash", ["-c", "cd x && npm run check-types -w apps/api"]),
+      U(process.execPath, ["apps/api/scripts/check-types-ratchet.mjs"]),
+      U("npm", ["run", "check-types"]),
+      U("npm", ["run", "check-types", "-w", "apps/web"]),
+      U("npm", ["run", "check-types", "-w", "apps/api", "-w", "apps/web"]),
+      U("npm", ["run", "check-types", "--workspaces"]),
+      U("npm", ["run", "build", "-w", "apps/api"]),
+    ],
+    [true, true, true, true, true, true, true, false, false, false, false, false],
+  );
+  check(
+    "U4b the API check-types line says why it runs without a slot",
+    /API ratchet waits for free RAM first and then takes its own slot/.test(
+      unslottedReason("npm", ["run", "check-types", "-w", "apps/api"]) ?? "",
+    ),
+    true,
+  );
+
   const dir = mkTmp();
   const saved = { ...process.env };
   delete process.env.CI;

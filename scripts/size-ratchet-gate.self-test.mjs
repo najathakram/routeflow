@@ -12,13 +12,16 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   rmdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { scrubbedGitEnv } from "./lib/check-git-hooks.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const GATE = "scripts/size-ratchet-gate.mjs";
@@ -34,9 +37,11 @@ const read = (rel) =>
 // ── S1: the hook runs the gate, unconditionally, before anything that can end the hook early ──
 const hook = (read(".husky/pre-push") ?? "").split(/\r?\n/);
 const at = (re) => hook.findIndex((l) => re.test(l));
-const gateLine = at(/^node scripts\/size-ratchet-gate\.mjs \|\| exit 1$/);
+const gateLine = at(
+  /^printf '%s\\n' "\$refs" \| node scripts\/size-ratchet-gate\.mjs \|\| exit 1$/,
+);
 ok(
-  "S1 .husky/pre-push runs `node scripts/size-ratchet-gate.mjs || exit 1` at top level",
+  "S1 .husky/pre-push runs the gate at top level, git's pre-push refs on stdin, `|| exit 1`",
   gateLine >= 0,
 );
 for (const [label, re] of [
@@ -99,6 +104,7 @@ function plant(name, { over = null, dropSpec = false } = {}) {
   };
   for (const rel of [
     GATE,
+    "scripts/lib/docs-only.mjs",
     "apps/api/package.json",
     "apps/api/jest.repo-truth.config.js",
     // package.json's jest.setupFiles (SA-1547 F1) must exist in the planted tree
@@ -114,7 +120,11 @@ function plant(name, { over = null, dropSpec = false } = {}) {
   return dir;
 }
 function gate(dir) {
-  const r = spawnSync(process.execPath, [path.join(dir, GATE)], { cwd: dir, encoding: "utf8" });
+  const r = spawnSync(process.execPath, [path.join(dir, GATE)], {
+    cwd: dir,
+    encoding: "utf8",
+    env: scrubbedGitEnv(),
+  });
   return { status: r.status, out: `${r.stdout ?? ""}${r.stderr ?? ""}`, error: r.error };
 }
 
@@ -153,6 +163,68 @@ try {
     rmdirSync(FIXTURES); // only when empty
   } catch {}
 }
+// ── S6-S9: the docs-only exemption (lead 2026-12-01: a fresh tree with no install could not push bookkeeping). A
+// throwaway git repo OUTSIDE the checkout, so jest cannot resolve from any node_modules: only the exemption passes.
+const fresh = mkdtempSync(path.join(tmpdir(), "rf-ratchet-docs-"));
+try {
+  const git = (...a) =>
+    spawnSync("git", a, { cwd: fresh, encoding: "utf8", env: scrubbedGitEnv() }).stdout.trim();
+  const put = (rel, text) => {
+    mkdirSync(path.dirname(path.join(fresh, rel)), { recursive: true });
+    writeFileSync(path.join(fresh, rel), text);
+  };
+  for (const rel of [GATE, "scripts/lib/docs-only.mjs", SPEC, "apps/api/package.json"])
+    put(rel, read(rel) ?? "");
+  git("init", "-q", "-b", "master");
+  const commit = (rel, msg) => {
+    put(rel, `${msg}\n`);
+    git("add", "-A");
+    git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", msg);
+    return git("rev-parse", "HEAD");
+  };
+  const base = commit("README.md", "base");
+  git("update-ref", "refs/remotes/origin/master", base);
+  const docs = commit(".claude/lessons/LESSONS.md", "docs");
+  const code = commit("apps/api/src/x.ts", "code");
+  const Z = "0".repeat(40);
+  const run = (stdin) =>
+    spawnSync(process.execPath, [path.join(fresh, GATE)], {
+      cwd: fresh,
+      input: stdin,
+      encoding: "utf8",
+      env: scrubbedGitEnv(),
+    });
+  const line = (sha, remote = Z) => `refs/heads/b ${sha} refs/heads/b ${remote}\n`;
+  const d = run(line(docs));
+  ok(
+    "S6 a docs-only push (new branch, vs origin/master) from a tree with NO node_modules passes, saying why",
+    d.status === 0 && /docs-only push/.test(d.stdout),
+    `(exit ${d.status}) ${d.stdout}${d.stderr}`,
+  );
+  const c = run(line(code, docs));
+  ok(
+    "S7 a code push from the same tree still runs jest (so it fails here, with no install)",
+    c.status !== 0 && /cannot resolve jest/.test(c.stderr),
+    `(exit ${c.status}) ${c.stdout}${c.stderr}`,
+  );
+  const mixed = run(line(docs) + line(code, docs));
+  ok(
+    "S8 one docs-only ref plus one code ref is NOT docs-only: jest runs",
+    mixed.status !== 0 && /cannot resolve jest/.test(mixed.stderr),
+    `(exit ${mixed.status})`,
+  );
+  git("update-ref", "-d", "refs/remotes/origin/master");
+  const unknown = run(line(docs, "f".repeat(40)));
+  const empty = run("");
+  ok(
+    "S9 fails closed: an uncomputable diff (unknown remote sha, no origin/master) or empty stdin runs jest",
+    [unknown, empty].every((r) => r.status !== 0 && /cannot resolve jest/.test(r.stderr)),
+    `(exit ${unknown.status} / ${empty.status})`,
+  );
+} finally {
+  rmSync(fresh, { recursive: true, force: true });
+}
+
 ok(
   "cleanup: this run's planted trees removed",
   planted.every((dir) => !existsSync(dir)),

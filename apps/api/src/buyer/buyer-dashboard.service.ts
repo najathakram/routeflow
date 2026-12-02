@@ -186,11 +186,11 @@ export class BuyerDashboardService {
     ]);
     const unpaid = summarizeOpenInvoices(openInvoices, overdueCutoff(now, sellerZone));
 
-    // SA-1211 A1.3: spend is the buyer's invoices less credit notes, in the seller's days (never orders).
+    // SA-1211 A1.3: spend is the buyer's invoices less credit notes and cash refunds (windows floor at $0), in the seller's days (never orders).
     const db = this.prisma.forTenant();
     const [spend30d, spend90d, spendAllTime] = await Promise.all([
-      buyerSpendTotal(db, customerId, sellerZone, tenantDayBefore(sellerZone, 30, now)),
-      buyerSpendTotal(db, customerId, sellerZone, tenantDayBefore(sellerZone, 90, now)),
+      buyerSpendTotal(db, customerId, sellerZone, tenantDayBefore(sellerZone, 29, now), now),
+      buyerSpendTotal(db, customerId, sellerZone, tenantDayBefore(sellerZone, 89, now), now),
       buyerSpendTotal(db, customerId, sellerZone),
     ]);
 
