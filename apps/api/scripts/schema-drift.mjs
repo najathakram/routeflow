@@ -34,8 +34,9 @@ DATABASE_URL resolution (Railway proxy vars win over DATABASE_URL):
 
 Test hook:
   SCHEMA_DRIFT_PRISMA_CLI — path to a stand-in prisma CLI, honoured ONLY inside a jest
-  worker (JEST_WORKER_ID set) that also sets this variable; a WARNING line is printed
-  whenever it is used. Anywhere else it is ignored and the real prisma CLI runs.
+  worker, outside a Railway environment, against a provably local target (lib/test-override.cjs);
+  a WARNING line is printed whenever it is used. Anywhere else it is ignored and the real
+  prisma CLI runs.
 
 Exit codes:
   0   no drift — database matches the prisma/schema folder
@@ -47,6 +48,7 @@ Exit codes:
 const apiRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(import.meta.url);
 const { localConnectionConfig } = require("./lib/local-db-target.cjs");
+const { testOverride } = require("./lib/test-override.cjs");
 
 // Argument parsing runs BEFORE prisma is resolved below: --help must work even when
 // prisma isn't installed (require.resolve would otherwise throw first), and it must
@@ -59,28 +61,6 @@ if (argvFlags.has("--help")) {
 }
 const dryRun = argvFlags.has("--dry-run");
 const localOnly = argvFlags.has("--local");
-
-// SCHEMA_DRIFT_PRISMA_CLI is a test-only override so the exit-code contract can be
-// exercised without a database. It is honoured ONLY inside a jest worker that also sets the
-// override; anywhere else it is ignored (loudly) so a stray export can never turn the gate into
-// a stub that reports NO DRIFT. NODE_ENV is deliberately NOT part of this guard: CI's
-// db-migrations job sets `NODE_ENV: test` at job level, which would arm the stub at the one
-// place the gate actually runs.
-const override = process.env.SCHEMA_DRIFT_PRISMA_CLI;
-const underTest = Boolean(process.env.JEST_WORKER_ID) && Boolean(override);
-const prismaCli = underTest
-  ? override
-  : require.resolve("prisma/build/index.js", { paths: [apiRoot] });
-if (underTest) {
-  console.error(
-    "schema-drift: WARNING — SCHEMA_DRIFT_PRISMA_CLI override in effect; this is NOT a real drift check",
-  );
-} else if (override) {
-  console.error(
-    "schema-drift: SCHEMA_DRIFT_PRISMA_CLI is ignored outside test (JEST_WORKER_ID unset); " +
-      "using the real prisma CLI",
-  );
-}
 
 // --local exists because a shell that has run `railway run` keeps POSTGRES_*/RAILWAY_TCP_PROXY_*
 // exported: the normal resolution order would then silently diff PRODUCTION from a local command.
@@ -116,6 +96,19 @@ if (localOnly) {
   }
 }
 console.log(`schema-drift: target ${redactUrl(url)}`);
+
+// SCHEMA_DRIFT_PRISMA_CLI is a test-only override so the exit-code contract can be exercised
+// without a database. It goes through lib/test-override.cjs with the URL resolved above (B1553):
+// honoured only inside a jest worker, outside a Railway environment, against a provably local
+// target; anywhere else it is ignored (loudly) so a stray export can never turn the gate into a
+// stub that reports NO DRIFT. NODE_ENV is deliberately NOT part of this guard: CI's db-migrations
+// job sets `NODE_ENV: test` at job level.
+const override = testOverride("SCHEMA_DRIFT_PRISMA_CLI", {
+  dbUrl: url,
+  tag: "schema-drift",
+  gate: "drift check",
+});
+const prismaCli = override ?? require.resolve("prisma/build/index.js", { paths: [apiRoot] });
 
 const STATUS = ["migrate", "status"];
 // `--to-schema` takes the multi-file schema FOLDER (item 10a). `prisma migrate diff --help`

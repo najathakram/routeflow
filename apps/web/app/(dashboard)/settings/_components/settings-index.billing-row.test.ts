@@ -14,7 +14,12 @@ const rowIds = (entries: ReturnType<typeof buildIndex>) =>
 
 describe("Settings index: the Billing row (F09)", () => {
   it("an admin sees one row labelled Billing in the Business group, second", () => {
-    expect(rowIds(admin)).toEqual(["business-profile", "plan-billing", "user-management"]);
+    expect(rowIds(admin)).toEqual([
+      "business-profile",
+      "plan-billing",
+      "user-management",
+      "sidebar",
+    ]);
     const row = listGroup(admin, "business", opts)[1];
     expect(row).toMatchObject({
       label: "Billing",

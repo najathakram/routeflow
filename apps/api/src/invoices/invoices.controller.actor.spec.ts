@@ -57,19 +57,36 @@ describe("InvoicesController.sendEmail - copyActorId (W-1443)", () => {
   beforeEach(() => jest.clearAllMocks());
 
   it("names the sender as copyActorId", async () => {
-    await controller.sendEmail("inv-1", {}, { sub: "u-ops" } as JwtPayload);
+    const user = { sub: "u-ops" } as JwtPayload;
+    await controller.sendEmail("inv-1", {}, user);
     expect(service.sendEmail).toHaveBeenCalledWith("inv-1", undefined, undefined, "u-ops", {
       copyActorId: "u-ops",
+      principal: user, // C-2: the credit gate's denial shows staff the figures
     });
   });
 
   it("a support session (impersonatedBy set) gets no copy, even though sub is a real admin", async () => {
-    await controller.sendEmail("inv-1", {}, {
-      sub: "u-admin",
-      impersonatedBy: "sa-1",
-    } as JwtPayload);
+    const user = { sub: "u-admin", impersonatedBy: "sa-1" } as JwtPayload;
+    await controller.sendEmail("inv-1", {}, user);
     expect(service.sendEmail).toHaveBeenCalledWith("inv-1", undefined, undefined, "u-admin", {
       copyActorId: null,
+      principal: user,
     });
+  });
+});
+
+/** W-1503 A3: the staff record route, and only it, asks for the hand-split check, naming the person. */
+describe("InvoicesController.recordStandalonePayment - handSplit (W-1503 A3)", () => {
+  const service = { recordStandalonePayment: jest.fn() };
+  const controller = new InvoicesController(service as never, {} as never);
+
+  it("passes the acting user as the hand-split principal, with SEEN_MATCHES", async () => {
+    const user = { sub: "op-1", role: "OPERATOR", tenantId: "t-1" } as JwtPayload;
+    const dto = { customerId: "c1", totalAmount: 10, method: "CASH", allocations: [] } as never;
+    await controller.recordStandalonePayment(dto, user);
+    expect(service.recordStandalonePayment).toHaveBeenCalledWith(
+      dto,
+      expect.objectContaining({ allocationCheck: "SEEN_MATCHES", handSplit: { principal: user } }),
+    );
   });
 });

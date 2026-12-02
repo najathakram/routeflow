@@ -42,7 +42,7 @@ import { requestAuditActor } from "../audit/request-actor";
 import {
   NAV_LAYOUT_CONFIG_KEY,
   parseNavLayoutSettings,
-  validateNavLayoutInput,
+  writeNavLayout,
 } from "./nav-layout-settings";
 
 import { RequirePermission, PermissionBase } from "../auth/permissions/permission.decorators";
@@ -806,16 +806,19 @@ export class SettingsController {
 
   @Patch("nav-layout")
   @Roles(UserRole.TENANT_ADMIN)
-  async updateNavLayout(@Body() dto: unknown) {
-    if (!this.prisma.getTenantId()) {
+  async updateNavLayout(@Body() dto: unknown, @CurrentUser() user?: JwtPayload) {
+    const tenantId = this.prisma.getTenantId();
+    if (!tenantId) {
       throw new ForbiddenException(
         "The sidebar layout is saved per business; no business is selected",
       );
     }
-    const layout = validateNavLayoutInput(dto);
-    const stored = JSON.stringify(layout);
-    await this.svc.set(NAV_LAYOUT_CONFIG_KEY, stored);
-    return parseNavLayoutSettings(stored);
+    // W-1499 S1: the one writer (shape check, store, one audit row with before and after; a reset is its own action).
+    return writeNavLayout({ svc: this.svc, auditLog: this.prisma.auditLog }, dto, {
+      tenantId,
+      userId: user?.sub ?? null,
+      impersonatedBy: user?.impersonatedBy ?? null,
+    });
   }
 
   // ─── Remittance / how-to-pay config (P5-14) ────────────────────────────────

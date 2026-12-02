@@ -29,6 +29,7 @@ const {
   tokenize,
   mergedFromView,
   confirmMerge,
+  builderRecordArgs,
 } = postMod;
 const { evaluateGate, nextBlockState, missingHash, pendingMergeOpen } = await import(
   pathToUrl(STOP)
@@ -1490,3 +1491,25 @@ test(
       );
   },
 );
+
+// ── builder record (scripts/fleet/record-builder.mjs) ───────────────────────
+test("builderRecordArgs: a verified push and gh pr create name the session; anything else none", () => {
+  const sess = "8696afc9-0322-4d7d-af76-5ecb11bb2d1a";
+  assert.deepEqual(
+    builderRecordArgs({ kind: "push" }, { branch: "infra/x", sha: "a".repeat(40) }, sess),
+    ["--branch", "infra/x", "--sha", "a".repeat(40), "--session", sess],
+  );
+  assert.deepEqual(builderRecordArgs({ kind: "pr", action: "create", number: 12 }, null, sess), [
+    "--pr",
+    "12",
+    "--session",
+    sess,
+  ]);
+  assert.equal(builderRecordArgs({ kind: "pr", action: "merge", number: 12 }, null, sess), null);
+  assert.equal(
+    builderRecordArgs({ kind: "push" }, { branch: "master", sha: "a".repeat(40) }, sess),
+    null,
+  );
+  assert.equal(builderRecordArgs({ kind: "push" }, { branch: "x", sha: "a".repeat(40) }, ""), null);
+  assert.equal(builderRecordArgs({ kind: "pr", action: "create", number: null }, null, sess), null);
+});
