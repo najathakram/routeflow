@@ -135,12 +135,13 @@ describe("IF-2b census 2: exactly two writers of invoice.revised, both through t
   };
   const AUDIT = path.join(REPO, "apps/api/src/invoices/invoice-audit.ts");
 
-  it("only the constant, the one writer file and the read filter name the action in code", () => {
+  it("only the constant, the one writer file and the read-side files name the action in code", () => {
     const naming = FILES.filter((f) => namesOf(parse(f)).length > 0)
       .map(rel)
       .sort();
     expect(naming).toEqual([
       "apps/api/src/audit/audit-actions.constant.ts", // the definition
+      "apps/api/src/audit/audit-legacy-adapters.ts", // legacy adapter: read-side mapping (W-1504 history display)
       "apps/api/src/invoices/invoice-audit.ts", // the one writer
       "apps/api/src/invoices/invoice-detail-read.ts", // revisedAt, revisionCount and the list's row filter (reads)
     ]);
