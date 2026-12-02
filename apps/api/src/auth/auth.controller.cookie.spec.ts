@@ -1,8 +1,9 @@
 /**
  * SEC-4 / F11-002 — httpOnly refresh-cookie behaviour on the staff auth
  * controller. The cookie is purely ADDITIVE: the body still carries the refresh
- * token (so mobile + the current web client are unaffected), and the refresh
- * endpoint reads the cookie FIRST but falls back to the body.
+ * token (so mobile + the current web client are unaffected). b355: the refresh
+ * endpoint uses the body token when one is sent and reads the cookie only when
+ * the body is empty (or as a same-account stand-in; refresh-credential.http.spec.ts).
  */
 import { UnauthorizedException } from "@nestjs/common";
 import { AuthController } from "./auth.controller";
@@ -69,7 +70,7 @@ describe("AuthController — refresh cookie (SEC-4 / F11-002)", () => {
     expect(res.cookie).toHaveBeenCalledWith("rf_refresh", "ROTATED", expect.any(Object));
   });
 
-  it("refresh falls back to the body token (mobile path — no cookie)", async () => {
+  it("refresh uses the body token when no cookie is sent (mobile path)", async () => {
     const authService = {
       refresh: jest.fn().mockResolvedValue({ accessToken: "a3", refreshToken: "r3", user: USER }),
     };
@@ -82,7 +83,7 @@ describe("AuthController — refresh cookie (SEC-4 / F11-002)", () => {
     expect(authService.refresh).toHaveBeenCalledWith("BODY_TOK", expect.anything());
   });
 
-  it("refresh prefers the cookie over a body token when both are present", async () => {
+  it("T1: refresh uses the body token when a cookie is also present", async () => {
     const authService = {
       refresh: jest.fn().mockResolvedValue({ accessToken: "a4", refreshToken: "r4", user: USER }),
     };
@@ -91,7 +92,31 @@ describe("AuthController — refresh cookie (SEC-4 / F11-002)", () => {
 
     await controller.refresh({ refreshToken: "BODY_TOK" }, req, makeRes());
 
-    expect(authService.refresh).toHaveBeenCalledWith("COOKIE_TOK", expect.anything());
+    expect(authService.refresh).toHaveBeenCalledTimes(1);
+    expect(authService.refresh).toHaveBeenCalledWith("BODY_TOK", expect.anything());
+  });
+
+  it("T7a: an unreadable cookie with no body token is refused", async () => {
+    const authService = { refresh: jest.fn() };
+    const controller = makeController(authService);
+    const req = { headers: { cookie: "rf_refresh=%E0" } };
+
+    await expect(controller.refresh({} as any, req, makeRes())).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
+    expect(authService.refresh).not.toHaveBeenCalled();
+  });
+
+  it("T7b: an unreadable cookie beside a body token is ignored", async () => {
+    const result = { accessToken: "a7", refreshToken: "r7", user: USER };
+    const authService = { refresh: jest.fn().mockResolvedValue(result) };
+    const controller = makeController(authService);
+    const req = { headers: { cookie: "rf_refresh=%E0" } };
+
+    await expect(controller.refresh({ refreshToken: "BODY_TOK" }, req, makeRes())).resolves.toBe(
+      result,
+    );
+    expect(authService.refresh).toHaveBeenCalledWith("BODY_TOK", expect.anything());
   });
 
   it("refresh throws Unauthorized when neither cookie nor body carries a token", async () => {
