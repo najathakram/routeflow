@@ -49,6 +49,15 @@ export type FlagKey = (typeof FLAG_KEYS)[number];
  * tenant must supply/update payment before continuing (e.g. converting off an invite-only trial).
  */
 /**
+ * The route the plan-change quote names (`change.action`): the API decides it and every client follows it, so it is
+ * declared once, here (AUTOPAY-1 PR-1). `CHECKOUT` (card-first on, a business with no card subscription): the pick is
+ * paid at Stripe Checkout and the plan changes only when the payment is confirmed; the quote then carries
+ * `firstChargeAt`, the anchor the session would use.
+ */
+export type PlanChangeAction =
+  "SUBSCRIBE" | "UPGRADE" | "DOWNGRADE" | "NOOP" | "KEEP_CURRENT" | "CONTACT_SALES" | "CHECKOUT";
+
+/**
  * SA-1547: why a business is, or is not, offered "Pay now" (`self-checkout-eligibility.ts` is the one place that
  * decides). Lower-case coded values, like `readOnlyReason`; a client branches on `eligible` and prints its own sentence.
  */
@@ -265,6 +274,24 @@ export interface PaymentDueShown {
 /** `POST /billing/payment-due/pay` body. `shown` is optional for one release (absent = no precondition). */
 export interface PaymentDuePayRequest {
   shown?: PaymentDueShown;
+}
+
+/**
+ * AUTOPAY-1 PR-1: the plan terms a checkout confirm showed, sent with the click. `monthly` is the PLAN's monthly as
+ * shown: `selfPay.monthly` for a bodyless Pay now, the quote's `change.monthly` for a plan pick. Add-on lines are not
+ * compared (they come from the business's own rows). `firstFullChargeAt` is `selfPay.firstFullChargeAt` or the
+ * quote's `change.firstChargeAt`. Both keys are required (null where the confirm showed none). The API only COMPARES
+ * them and refuses a mismatch with 409 `PAYMENT_TERMS_CHANGED` before any session is created or reused.
+ */
+export interface CheckoutShown {
+  monthly: number | null;
+  firstFullChargeAt: string | null;
+}
+
+/** `POST /billing/subscription/checkout` body. No body = Pay now on the plan the business is on; `shown` is optional for one release. */
+export interface CheckoutRequest {
+  planKey?: string;
+  shown?: CheckoutShown;
 }
 
 /** SA-1139: how a platform Checkout Session is shown. `hosted` = Stripe's page (a url); `embedded` = our page (a client secret). */

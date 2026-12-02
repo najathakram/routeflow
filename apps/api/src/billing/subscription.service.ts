@@ -24,7 +24,7 @@ import {
 import { AutoLockSwitchService } from "./auto-lock-switch.service";
 import { billingPauseMode } from "./dunning-config";
 import { isLinkPending } from "./link-pending";
-import { nextCheckoutAnchor, planCheckoutAnchor, MIN_ANCHOR_LEAD_MS } from "./checkout-anchor";
+import { firstChargeAnchor } from "./checkout-anchor";
 import { selfCheckoutEligibility } from "./self-checkout-eligibility";
 import { PlatformPricingService } from "./platform-pricing.service";
 import { roundMoney } from "@routeflow/pricing";
@@ -362,13 +362,7 @@ export class SubscriptionService {
         });
       }
       // Inside the 91 minutes before a 1st the slot refuses; the anchor it will use once it reopens is the next one.
-      const anchor = (() => {
-        try {
-          return planCheckoutAnchor(now).anchorAt;
-        } catch {
-          return nextCheckoutAnchor(new Date(now.getTime() + MIN_ANCHOR_LEAD_MS));
-        }
-      })();
+      const anchor = firstChargeAnchor(now);
       const held = new Set(i.alreadyHaveAddonSkus);
       return {
         ...verdict,

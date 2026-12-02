@@ -2535,6 +2535,7 @@ function RemittanceTab() {
         <h2 className="text-lg font-semibold text-navy">How buyers pay you</h2>
         <p className="mt-1 text-sm text-navy/70">
           Remit-to details and payment instructions shown on your buyers&apos; Payments page.
+          Printed on statements and in statement emails.
         </p>
       </div>
 

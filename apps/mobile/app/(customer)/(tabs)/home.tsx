@@ -13,6 +13,7 @@ import {
   Text,
   View,
 } from "react-native";
+import { fmtMoney } from "../../../lib/regulated-format";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
@@ -118,7 +119,7 @@ export default function BuyerHomeScreen() {
               </View>
               <View style={styles.statDivider} />
               <View style={styles.statCell}>
-                <Text style={styles.statValue}>${spend30d.toFixed(0)}</Text>
+                <Text style={styles.statValue}>{fmtMoney(spend30d)}</Text>
                 <Text style={styles.statLabel}>Spend (30 d)</Text>
               </View>
               <View style={styles.statDivider} />

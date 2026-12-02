@@ -43,6 +43,9 @@ import {
   type StockMovement,
 } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
+import { maySeeCost } from "../common/cost-fields";
+import { operatorDeniedGroups } from "../auth/permissions/operator-denied-groups";
+import type { PermissionPrincipal } from "../auth/permissions/operator-permissions.service";
 import { FeatureConfigService } from "../billing/feature-config.service";
 import {
   familyPricesForNewVariant,
@@ -245,7 +248,16 @@ export class InventoryService {
     return readStockPositions(this.prisma.forTenant(), tenantId, ids, opts);
   }
 
-  async getStockOverview() {
+  /**
+   * `viewer` is required: the cost figures (averageCost, standardCost, totalValue) are filled only when
+   * `maySeeCost` admits the caller (common/cost-fields.ts, the one cost-access rule); every other caller
+   * the route admits gets the same rows with those three null.
+   */
+  async getStockOverview(viewer: PermissionPrincipal) {
+    const costVisible = maySeeCost({
+      role: viewer.role,
+      deniedGroups: await operatorDeniedGroups(this.prisma, viewer),
+    });
     // W-1299: the Inventory page needs five family facts per row (kind, variant name, parent id, family
     // name, "has variants"). It used to read the WHOLE catalog a second time for them (every column,
     // barcodes, each variant twice, one signed image link per product); they ride on this read instead.
@@ -290,9 +302,10 @@ export class InventoryService {
         parent: tenantSafeParentView(parent, tenantId),
         hasVariants: (_count?.variants ?? 0) > 0,
         currentStock: stock,
-        averageCost: unitCost,
+        averageCost: costVisible ? unitCost : null,
+        standardCost: costVisible ? p.standardCost : null,
         costingMethod: p.costingMethod,
-        totalValue: value,
+        totalValue: costVisible ? value : null,
       };
     });
   }
@@ -1695,7 +1708,8 @@ export class InventoryService {
     const [data, total] = await Promise.all([
       this.prisma.forTenant().purchaseOrder.findMany({
         where,
-        include: { supplier: { select: { id: true, name: true } }, items: true },
+        // W-1477 S3b: the row's Send to supplier fills its address from the supplier's email.
+        include: { supplier: { select: { id: true, name: true, email: true } }, items: true },
         skip,
         take: limit,
         orderBy: { createdAt: "desc" },
@@ -1833,15 +1847,21 @@ export class InventoryService {
   async sendPurchaseOrder(id: string) {
     // W-1477 S3a: the status is read under the PO row lock (FIX 7209030264, slice 3), so a send racing a receive,
     // an edit or another send decides on the row as it is now. The supplier email calls this only after a delivered
-    // send, so the lock is never held across the email.
-    return this.stockTx(async (tx) => {
-      await this.lockPurchaseOrder(tx, id);
-      const po = await tx.purchaseOrder.findUnique({ where: { id }, select: { status: true } });
-      if (!po) throw new NotFoundException("PO not found");
-      if (po.status !== PurchaseOrderStatus.DRAFT)
-        throw new BadRequestException("Only DRAFT purchase orders can be sent");
-      return tx.purchaseOrder.update({ where: { id }, data: { status: PurchaseOrderStatus.SENT } });
-    });
+    // send, so the lock is never held across the email. R-545: a lock wait that times out re-runs the flip (as the other
+    // PO writers do), and exhausted retries are the coded 503, not a raw 500.
+    return retryStockTx("inventory.sendPurchaseOrder", () =>
+      this.stockTx(async (tx) => {
+        await this.lockPurchaseOrder(tx, id);
+        const po = await tx.purchaseOrder.findUnique({ where: { id }, select: { status: true } });
+        if (!po) throw new NotFoundException("PO not found");
+        if (po.status !== PurchaseOrderStatus.DRAFT)
+          throw new BadRequestException("Only DRAFT purchase orders can be sent");
+        return tx.purchaseOrder.update({
+          where: { id },
+          data: { status: PurchaseOrderStatus.SENT },
+        });
+      }),
+    );
   }
 
   async receivePurchaseOrder(id: string, dto: any, userId: string) {

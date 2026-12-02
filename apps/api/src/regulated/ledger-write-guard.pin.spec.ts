@@ -11,6 +11,11 @@ import * as path from "path";
 const SRC = path.join(__dirname, "..");
 const WRITE = /regulatedSalesLedger\??\.(createMany|create|deleteMany)\s*\(/g;
 const GUARD = "assertLedgerRowsNotLocked(";
+/** Test-only files (relative to src) -> why: DB-spec teardown of their own throwaway tenants, never production. */
+const TEST_ONLY: Record<string, string> = {
+  "invoices/testing/issued-edit-db-harness.ts":
+    "Test-only DB-spec harness of the IF-2a issued-invoice edit specs (invoices/testing, imported only by *.db.spec.ts): afterAll teardown deleteMany's the ledger rows of its own throwaway qa-* tenant before its invoices",
+};
 /** How many lines above a write the guard call must sit (same block, same statement run). */
 const WINDOW = 4;
 
@@ -67,7 +72,12 @@ function sites(): Site[] {
 }
 
 describe("SA-819 MUST 2: every regulated ledger writer calls the ledger guard first", () => {
-  const all = sites();
+  const found = sites();
+  const all = found.filter((s) => !(s.file in TEST_ONLY));
+
+  it("every test-only exemption still writes (a stale entry fails)", () => {
+    expect(Object.keys(TEST_ONLY).filter((f) => !found.some((s) => s.file === f))).toEqual([]);
+  });
 
   it("lists every write site in src (a new one must be added here, with its guard)", () => {
     expect(all.map((s) => `${s.file}#${s.method}.${s.call}`).sort()).toEqual(

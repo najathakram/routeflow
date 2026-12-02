@@ -559,12 +559,18 @@ export const API_ERROR_CODES = {
    * balance }] }` with each changed invoice's fresh balance. Nothing is written; refresh the figures and save again.
    */
   ALLOCATION_BALANCE_CHANGED: "ALLOCATION_BALANCE_CHANGED",
+  /** 409 from POST /invoices/payments/record (W-1503 A3): the open invoices changed since the preview. Body `{ plan }` is the fresh preview; redraw and save again. */
+  ALLOCATION_PLAN_CHANGED: "ALLOCATION_PLAN_CHANGED",
+  /** 403 from POST /invoices/payments/record (W-1503 A3): a split that is not oldest first, by a person without SPLIT_PAYMENT_BY_HAND. */
+  HAND_ALLOCATION_NOT_ALLOWED: "HAND_ALLOCATION_NOT_ALLOWED",
   INVOICE_CHANGED_DURING_EDIT: "INVOICE_CHANGED_DURING_EDIT",
   EMAIL_NOT_CONFIGURED: "EMAIL_NOT_CONFIGURED",
   /** W-1286 (SA-1202 C28): an invoice email has no routable recipient (none on file, or an import sentinel). Read the code, never the message. */
   INVOICE_RECIPIENT_MISSING: "INVOICE_RECIPIENT_MISSING",
   /** W-1477 S3a: a purchase order email has no routable recipient (none on the supplier, none entered). */
   PO_SUPPLIER_EMAIL_MISSING: "PO_SUPPLIER_EMAIL_MISSING",
+  /** W-1477 S3b (R-610): the PO email was delivered but its status did not move (503); a retry flips it without emailing again. */
+  PO_SENT_STATUS_PENDING: "PO_SENT_STATUS_PENDING",
   EMAIL_SEND_FAILED: "EMAIL_SEND_FAILED",
   /** #2088: the same invoice was emailed too many times in a short window (429). */
   EMAIL_SEND_THROTTLED: "EMAIL_SEND_THROTTLED",
@@ -643,6 +649,8 @@ export const API_ERROR_CODES = {
   SELF_SERVE_PLAN_NOT_ALLOWED: "SELF_SERVE_PLAN_NOT_ALLOWED",
   CUSTOM_FEE_PLAN_PICK_REFUSED: "CUSTOM_FEE_PLAN_PICK_REFUSED",
   PLAN_PICK_ASK_FOR_LINK: "PLAN_PICK_ASK_FOR_LINK",
+  /** 503 from subscribe / upgrade: the card-first switch could not be read and this pick would make a business with no card ACTIVE. Nothing was written; retry (AUTOPAY-1 PR-G). */
+  CARD_FIRST_UNAVAILABLE: "CARD_FIRST_UNAVAILABLE",
   PAYMENT_OVERDUE: "PAYMENT_OVERDUE",
   PAYMENT_STATE_UNKNOWN: "PAYMENT_STATE_UNKNOWN",
   SCHEDULED_PRICE_CHANGE_REFUSED: "SCHEDULED_PRICE_CHANGE_REFUSED",
@@ -693,6 +701,26 @@ export const API_ERROR_CODES = {
   STATEMENT_APPLY_NO_BACKING_LINE: "STATEMENT_APPLY_NO_BACKING_LINE",
   STATEMENT_APPLY_OVER_LINE: "STATEMENT_APPLY_OVER_LINE",
   STATEMENT_APPLY_OVER_BALANCE: "STATEMENT_APPLY_OVER_BALANCE",
+  /** 400 from the customer statement routes (W-1475): `asOf` or `to` is after the business's today in its own zone. Body carries `today`. Nothing was read. */
+  STATEMENT_DATE_AFTER_TODAY: "STATEMENT_DATE_AFTER_TODAY",
+  /** 400 from the customer statement routes (W-1475): `from` is after `to`. Nothing was read. */
+  STATEMENT_RANGE_INVERTED: "STATEMENT_RANGE_INVERTED",
+  /** 400 from the customer statement routes (W-1475): the period is longer than `maxMonths` (13) months. Body carries `maxMonths`. Nothing was read. */
+  STATEMENT_RANGE_TOO_LONG: "STATEMENT_RANGE_TOO_LONG",
+  /** 400 from the customer statement routes (W-1475): a period (`from`/`to`) on an OPEN statement, or `asOf` on an ACTIVITY one. Nothing was read. */
+  STATEMENT_OPTION_MISMATCH: "STATEMENT_OPTION_MISMATCH",
+  /** 500 from the customer statement routes (W-1475): an activity ledger whose restated opening plus its lines is not the closing balance read for the period end. A code bug, never a customer state; nothing is printed. */
+  STATEMENT_LEDGER_MISMATCH: "STATEMENT_LEDGER_MISMATCH",
+  /** 500 from the customer statement routes (W-1475): the events before an activity period net below zero, which the statement basis never does. A code bug; nothing is printed. */
+  STATEMENT_LEDGER_NEGATIVE_OPENING: "STATEMENT_LEDGER_NEGATIVE_OPENING",
+  /** 500 from the customer statement routes (W-1475): an activity ledger event with a bad amount or day (or an inverted period) reached the ledger. A code bug; nothing is printed. */
+  STATEMENT_LEDGER_BAD_INPUT: "STATEMENT_LEDGER_BAD_INPUT",
+  /** 500 from the receivables reader (W-1475 S1): a historical `at` that is not a local midnight in the tenant's zone (the end of a statement day). A code bug; nothing was read. */
+  RECEIVABLES_AT_NOT_DAY_END: "RECEIVABLES_AT_NOT_DAY_END",
+  /** 500 from the receivables reader (W-1475 S1): a historical `at` at or after `now` (today's figures come from the default body). A code bug; nothing was read. */
+  RECEIVABLES_AT_NOT_PAST: "RECEIVABLES_AT_NOT_PAST",
+  /** 500 from the receivables reader (W-1475 S1): a historical `at` with order `issuedNewestFirst`; the historical body reads in due order only. A code bug; nothing was read. */
+  RECEIVABLES_AT_ORDER_UNSUPPORTED: "RECEIVABLES_AT_ORDER_UNSUPPORTED",
   SUPPLIER_PAYMENT_NOT_POSITIVE: "SUPPLIER_PAYMENT_NOT_POSITIVE",
   SUPPLIER_PAYMENT_FULLY_PAID: "SUPPLIER_PAYMENT_FULLY_PAID",
   SUPPLIER_PAYMENT_OVER_BALANCE: "SUPPLIER_PAYMENT_OVER_BALANCE",
@@ -1215,6 +1243,8 @@ export const API_ERROR_CODES = {
   LEGACY_IMPORT_COMMITTED_REF: "LEGACY_IMPORT_COMMITTED_REF",
   /** 400 from any write whose audit row needs a reason (its AUDIT_EVENT_REGISTRY row says `reason: "required"`) when the reason is blank. Nothing was changed (W-1504). */
   AUDIT_REASON_REQUIRED: "AUDIT_REASON_REQUIRED",
+  /** 400 from the Activity feed when the asked range is wider than AUDIT_ACTIVITY_DEFAULT_DAYS (30). The feed reads at most 30 days until a (tenantId, createdAt) index lands (W-1504 SA-Q7). */
+  AUDIT_RANGE_TOO_WIDE: "AUDIT_RANGE_TOO_WIDE",
 } as const;
 
 /** The `flag` of a PLAN_GATE body that gates a count (a meter), not a feature flag. Not an error code. */
