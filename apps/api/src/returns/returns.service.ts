@@ -132,7 +132,11 @@ import {
   toRefundableInvoice,
   type RefundSplit,
 } from "./standard-refund-pricing";
-import { standardRestockResolver, type ProductPackBasis } from "./returns-restock-pieces";
+import {
+  noLiveLineProducts,
+  standardRestockResolver,
+  type ProductPackBasis,
+} from "./returns-restock-pieces";
 import { ledgerDocumentTargets, lockLedgerDocumentRows } from "../regulated/ledger-locks";
 import { lockReturnCustomer } from "./return-customer-lock";
 import { deliveredBasisByLine } from "../invoices/delivered-basis-by-line";
@@ -978,8 +982,11 @@ export class ReturnsService {
       // B1458 (W-1447, SA-1536 #4): freeze the never-billed split ONCE, here, under the claim and the Order lock (G4: the
       // remaining gap and the splits other returns froze are read under the same lock, so two receives on one line cannot both
       // take it; no lock is added, B958's order is unchanged). Only a truck return takes never-billed pieces first (SA-1328).
-      const items =
-        ret.orderId && isTruckReturn(ret) ? await this.freezeNeverBilledSplit(tx, ret) : ret.items;
+      // B1531b ruling 3: a product with NO live line was never billed, for every role: any other return freezes those items
+      // alone (products with a live line stay billed first), and one that cannot be frozen whole is refused.
+      const items = ret.orderId
+        ? await this.freezeNeverBilledSplit(tx, ret, { droppedOnly: !isTruckReturn(ret) })
+        : ret.items;
 
       if (opts?.restock === false) {
         // "We are not keeping these goods": skip restocking entirely, and persist
@@ -1034,12 +1041,20 @@ export class ReturnsService {
   private async freezeNeverBilledSplit(
     tx: any,
     ret: { id: string; orderId: string | null; items: any[] },
+    { droppedOnly = false }: { droppedOnly?: boolean } = {},
   ) {
     const orderId = ret.orderId as string;
     // PACK_LINE_SELECT carries `deliveredQty` (IF-1S PR 2): `lineNeverBilled` reads what left, and the shelf gap below is
     // measured against the same figure.
-    const [rawLines, basis, others, order, bookedOut] = await Promise.all([
-      tx.orderItem.findMany({ where: { orderId }, select: PACK_LINE_SELECT }),
+    const rawLines: any[] = await tx.orderItem.findMany({
+      where: { orderId },
+      select: PACK_LINE_SELECT,
+    });
+    // B1531b: the products with no live line (`noLiveLineProducts`, the one predicate); an office return freezes only those
+    const gone = noLiveLineProducts(rawLines ?? []);
+    const scope = droppedOnly ? ret.items.filter((it) => gone.has(it.productId)) : ret.items;
+    if (scope.length === 0) return ret.items;
+    const [basis, others, order, bookedOut] = await Promise.all([
       deliveredBasisByLine(tx, orderId),
       tx.returnItem.findMany({
         where: {
@@ -1062,7 +1077,7 @@ export class ReturnsService {
       bookedOut,
       await standardPackBases(tx, orderId, rawLines),
     ))
-      if ("pieces" in g && g.pieces > 0)
+      if ("pieces" in g && g.pieces > 0 && (!droppedOnly || gone.has(productId)))
         offLine.set(productId, Math.round((g.pieces / g.factor) * 1000) / 1000);
     const invoiced = await this.invoicedQtyOf(order, tx);
     // R-920 MINOR 1: what other live returns already named on each line, read only when this return names a line
@@ -1084,7 +1099,7 @@ export class ReturnsService {
           (priorOnLine.get(o.sourceOrderItemId) ?? 0) + Number(o.qty ?? 0),
         );
     const frozen = freezeNeverBilled(
-      ret.items,
+      scope,
       rawLines,
       basis,
       others,
@@ -1092,6 +1107,20 @@ export class ReturnsService {
       offLine,
       priorOnLine,
     );
+    // B1531b F3b: a product with no live line is wholly never billed or refused, so no billed piece of it reaches the
+    // LINE_UNIT reversal. The throw rolls the claim back: the return stays as it was, stock +0.
+    for (const it of scope) {
+      const short = Number(it.qty) - (frozen.get(it.id) ?? 0);
+      if (!gone.has(it.productId) || !(short > 1e-6)) continue;
+      const product = await tx.product.findUnique({
+        where: { id: it.productId },
+        select: { name: true },
+      });
+      throw new ConflictException({
+        code: API_ERROR_CODES.RETURN_BASIS_UNRESOLVED,
+        message: `${product?.name || "This product"}: ${Math.round(short * 1000) / 1000} of these were billed. Record them with a credit note.`,
+      });
+    }
     const out: any[] = [];
     for (const it of ret.items) {
       const take = frozen.get(it.id) ?? 0;
@@ -1115,12 +1144,14 @@ export class ReturnsService {
     const creditable: any[] = (order?.invoices ?? []).filter(
       (inv: any) => !CREDIT_SOURCE_EXCLUDED.includes(inv.status as any),
     );
-    if (creditable.length === 0) return { byLine, unattributed };
+    if (creditable.length === 0) return { byLine, unattributed, chargedByProduct: new Map() };
     const packBases = await this.packBasesOf(order, db);
     const factorOf = (productId: string | null | undefined) => {
       const b = productId ? packBases.get(productId) : undefined;
       return b && "factor" in b && b.factor > 0 ? b.factor : 1;
     };
+    // B1531b C1: the third map, from this same read: every creditable item of a product, whatever line it names
+    const chargedByProduct = chargedByProductOf(creditable, factorOf);
     for (const inv of creditable)
       for (const it of inv.items ?? []) {
         const units = (Number(it.qty ?? 0) * piecesPerQtyOf(it)) / factorOf(it.productId);
@@ -1129,7 +1160,7 @@ export class ReturnsService {
         else if (it.productId)
           unattributed.set(it.productId, (unattributed.get(it.productId) ?? 0) + units);
       }
-    return { byLine, unattributed };
+    return { byLine, unattributed, chargedByProduct };
   }
 
   /**

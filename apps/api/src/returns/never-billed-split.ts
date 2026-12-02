@@ -14,6 +14,7 @@
  */
 import { billableQtyFromBasis, type DeliveredBasis } from "../invoices/delivered-basis-by-line";
 import { shippedQtyOf } from "./returns-pieces.util";
+import { isLive } from "./returns-restock-pieces";
 
 const EPS = 1e-6;
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -93,6 +94,11 @@ export interface FrozenElsewhere {
 export interface InvoicedQty {
   byLine: ReadonlyMap<string, number>;
   unattributed: ReadonlyMap<string, number>;
+  /**
+   * B1531b C1: per product, what EVERY item of the creditable invoices charges, whatever line it names (`chargedByProductOf`).
+   * A product with no live line takes it off its pool in place of `unattributed`, which it holds, so nothing comes off twice.
+   */
+  chargedByProduct?: ReadonlyMap<string, number>;
 }
 
 /**
@@ -134,7 +140,7 @@ export function freezeNeverBilled(
   const productPool = new Map<string, number>();
   const linePool = new Map<string, number>();
   const room = new Map<string, number>(); // what is left of each line's own shipped figure
-  const live = lines.filter((li) => li.status !== "CANCELLED" && li.productId);
+  const live = lines.filter((li) => isLive(li) && li.productId);
   const liveLines = new Map<string, number>();
   for (const li of live) liveLines.set(li.productId!, (liveLines.get(li.productId!) ?? 0) + 1);
   const sole = (productId: string) => (liveLines.get(productId) ?? 0) <= 1;
@@ -148,10 +154,15 @@ export function freezeNeverBilled(
   // a product dropped from the draft (no live line) has a pool of its gap alone: all of it never billed
   for (const [productId, q] of offLine)
     if (q > EPS) productPool.set(productId, (productPool.get(productId) ?? 0) + q);
+  const charged = invoiced.chargedByProduct;
   for (const [productId, q] of invoiced.unattributed) {
+    if (charged && !liveLines.has(productId)) continue; // B1531b: in `charged` below, taken off once
     if (productPool.has(productId) && q > EPS)
       productPool.set(productId, productPool.get(productId)! - q);
   }
+  for (const [productId, q] of charged ?? [])
+    if (!liveLines.has(productId) && productPool.has(productId) && q > EPS)
+      productPool.set(productId, productPool.get(productId)! - q);
   for (const f of frozenElsewhere) {
     const nb = Number(f.neverBilledQty ?? 0);
     if (!(nb > EPS)) continue;

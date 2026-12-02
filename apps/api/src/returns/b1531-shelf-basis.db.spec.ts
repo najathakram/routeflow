@@ -495,16 +495,10 @@ describeDb(
               } as any,
             ),
           );
-        if (role === "DRIVER") {
-          expect(Number(item.neverBilledQty)).toBe(10); // never billed, all of it
-          await refund(); // credits 0.00
-        } else {
-          expect(item.neverBilledQty).toBeNull(); // an office return is billed first (SA-1328)
-          // R-690d LOW: nothing of the product is on the bill, so the office refund is refused, never paid
-          await expect(refund()).rejects.toMatchObject({
-            response: { code: "RETURN_NOTHING_BILLED" },
-          });
-        }
+        // B1531b ruling 3: a product with no live line is frozen never billed for every role (was: the office item stayed
+        // billed first and its refund was refused RETURN_NOTHING_BILLED, the stuck return)
+        expect(Number(item.neverBilledQty)).toBe(10); // never billed, all of it
+        await refund(); // credits 0.00
         const row = await prisma.return.findUniqueOrThrow({ where: { id: created.id } });
         expect(Number(row.refundAmount ?? 0)).toBe(0);
       },
@@ -580,6 +574,27 @@ describeDb(
       expect(got.message).not.toContain(s.productId);
     }, 60_000);
 
+    it("REG-B1531b T3 office mixed return: the dropped product is frozen never billed, the live product stays billed first", async () => {
+      const s = await seedOrder("t3-mixed", {
+        left: 10,
+        lines: [dropped()],
+        second: { left: 10, lines: [{ qty: 10, kept: 6, billed: 6, deliveredQty: 10 }] },
+      });
+      const created = await createAs(s, "OPERATOR", [
+        { productId: s.productId, qty: 10, unit: "PIECES" },
+        { productId: s.productId2, qty: 4 },
+      ]);
+      const refund = await receiveAndRefund(s, created.id);
+      const items = await itemsOf(created.id);
+      const p = items.find((i: any) => i.productId === s.productId)!;
+      const q = items.find((i: any) => i.productId === s.productId2)!;
+      expect(p.neverBilledQty == null ? null : Number(p.neverBilledQty)).toBe(10); // today: null
+      expect(q.neverBilledQty).toBeNull(); // a build that lifts the role gate for every product freezes Q's 4
+      const row = await prisma.return.findUniqueOrThrow({ where: { id: created.id } });
+      expect(Number(row.refundAmount)).toBe(20); // Q's 4 at 5.00; P refunds 0.00
+      expect((refund?.unbilledItems ?? []).map((u: any) => u.productId)).toContain(s.productId);
+    }, 60_000);
+
     it("REG-B1531b T4 a pooled item for a product with no live line must state its unit", async () => {
       const s = await seedOrder("t4-unit", {
         left: 10,
@@ -620,6 +635,30 @@ describeDb(
       expect(await stockOf(s)).toBe(before);
     }, 60_000);
 
+    it("REG-B1531b T8 pieces billed on an unlinked invoice line are not returnable here", async () => {
+      const s = await seedOrder("t8-unlinked", {
+        left: 10,
+        lines: [dropped({ billed: 4, linkInvoice: false })],
+      });
+      const over: any = await outcome(
+        createAs(s, "OPERATOR", [{ productId: s.productId, qty: 10, unit: "PIECES" }]),
+      ); // today: taken (201)
+      expect(over).toMatchObject({ status: 409, code: "RETURN_DROPPED_PART_BILLED" });
+      expect(over.message).toBe(
+        "B1531 product: 4 of these were billed. Record them with a credit note.",
+      );
+      // the unlinked 4 come off once: a build that takes both the unlinked figure and the charged figure allows 2, not 6
+      const created = await createAs(s, "OPERATOR", [
+        { productId: s.productId, qty: 6, unit: "PIECES" },
+      ]);
+      await receiveAndRefund(s, created.id);
+      const [item] = await itemsOf(created.id);
+      expect(Number(item.neverBilledQty)).toBe(6);
+      const row = await prisma.return.findUniqueOrThrow({ where: { id: created.id } });
+      expect(Number(row.refundAmount ?? 0)).toBe(0);
+      expect(await reversalsOf(created.id)).toBe(0);
+    }, 60_000);
+
     it("REG-B1531b T8b pieces billed on an invoice item that names the CANCELLED line are billed, not never billed", async () => {
       const s = await seedOrder("t8b-linked", {
         left: 10,
@@ -636,6 +675,40 @@ describeDb(
           createAs(s, "OPERATOR", [{ productId: s.productId, qty: 6, unit: "PIECES" }]),
         ),
       ).toBe("taken");
+    }, 60_000);
+
+    it("REG-B1531b T8b a product re-added on the draft before the order recompute ran: the receive is refused, nothing moves", async () => {
+      const s = await seedOrder("t8b-readd", {
+        left: 10,
+        invoiceStatus: "DRAFT",
+        lines: [dropped()],
+      });
+      const created = await createAs(s, "OPERATOR", [
+        { productId: s.productId, qty: 10, unit: "PIECES" },
+      ]);
+      await inTenant(s, () => returns.approve(created.id));
+      await prisma.invoiceItem.create({
+        data: {
+          tenantId: s.tenantId,
+          invoiceId: s.invoiceId,
+          productId: s.productId,
+          description: "B1531 product",
+          qty: 10,
+          unitPrice: 15,
+          subtotal: 150,
+        } as any,
+      });
+      const before = await stockOf(s);
+      const got: any = await outcome(
+        inTenant(s, () => returns.receive(created.id, s.users.OPERATOR)),
+      ); // today: RECEIVED, neverBilledQty 10 (a refund priced 0.00 for goods billed 150.00)
+      expect(got).toMatchObject({ status: 409, code: "RETURN_BASIS_UNRESOLVED" });
+      expect(got.message).toMatch(/^B1531 product: /);
+      const row = await prisma.return.findUniqueOrThrow({ where: { id: created.id } });
+      expect(row.status).toBe("APPROVED");
+      expect(await stockOf(s)).toBe(before);
+      const [item] = await itemsOf(created.id);
+      expect(item.neverBilledQty).toBeNull();
     }, 60_000);
 
     it("GUARD G3 two office creates of 10 against a returnable 10 give one 201 and one 400", async () => {
