@@ -593,10 +593,14 @@ describe("SA-1221 M1 / SA-1225: same-tenant gone source, ledger status, batch gr
       filterSpies.push(spy);
       return arr as T[];
     };
+    // B1589: a loaded machine (a verify holding the heavy slot) is slow everywhere. This read stalls 1.1 s, as
+    // one did under load (1765 ms on 12-02); the helper's shape is unchanged and still correct.
+    const loaded = () => new Promise<void>((r) => setTimeout(r, 1100));
     const db: any = {
       creditNote: {
-        findMany: async () =>
-          rowsOf(
+        findMany: async () => {
+          await loaded();
+          return rowsOf(
             ids.map((customerId) => ({
               customerId,
               amount: 10,
@@ -604,7 +608,8 @@ describe("SA-1221 M1 / SA-1225: same-tenant gone source, ledger status, batch gr
               status: "ISSUED",
               expiresAt: null,
             })),
-          ),
+          );
+        },
       },
       advancePayment: {
         findMany: async () => rowsOf(ids.map((customerId) => ({ customerId, balance: 5 }))),
