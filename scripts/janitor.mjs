@@ -72,6 +72,10 @@
 //                                               origin or in master. Removal is a PLAIN
 //                                               `git worktree remove` after the junction unlink +
 //                                               rescan-to-0: never --force, never a recursive delete.
+//   node scripts/janitor.mjs --from-queue <file> [--apply]   the merge desk's prune queue (one JSON line per
+//                                               confirmed squash). Each entry becomes a --paths entry only when the
+//                                               tree on that branch sits at the PR head or behind it, on this
+//                                               machine; then exactly the --paths run. Alone: not with --paths.
 //   node scripts/janitor.mjs --paths <file> --modules-only [--apply]   clear ONLY the real node_modules
 //                                               (root, apps/*, packages/*) of each listed tree, whatever its
 //                                               git state; never source, local-assets or the registration.
@@ -111,6 +115,7 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep, win32 } from "node:path";
 import { pathToFileURL } from "node:url";
+import { entryProblem, machineName } from "./fleet/prune-queue.mjs";
 
 export const PROTECTED_WORKTREE_NAMES = new Set(["rf-migrate", "rf-crm-cloud"]);
 export const PROTECTED_BRANCHES = new Set(["master", "main"]);
@@ -2420,6 +2425,114 @@ export function scopePlan(
   return { actions: out, reported };
 }
 
+// ---------------------------------------------------------------------------
+// --from-queue (hygiene program B2, owner boxes 3 and 4 of 2026-12-02). The merge desk queues each merged PR's
+// branch (scripts/fleet/prune-queue.mjs); this turns an entry into a --paths entry ONLY when the tree on disk is
+// what the queue says. It is the ENTRY check: every path it returns still goes through the --paths pipeline, whose
+// apply-time checks (merged PR covers the tip, clean, idle, pushed, no process, no junction) stay the authority.
+// ---------------------------------------------------------------------------
+
+/** One queue line per entry; a line that is not JSON is counted, never fatal. */
+export function parseQueue(text) {
+  const entries = [];
+  let garbled = 0;
+  for (const line of String(text).split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    try {
+      entries.push(JSON.parse(line));
+    } catch {
+      garbled++;
+    }
+  }
+  return { entries, garbled };
+}
+
+function treeHead(treePath) {
+  return trySh("git", ["-C", treePath, "rev-parse", "HEAD"]);
+}
+
+function inPrHead(head, prHead, treePath) {
+  try {
+    sh("git", ["-C", treePath, "merge-base", "--is-ancestor", head, prHead], {
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * @returns {{paths: string[], refused: {pr: *, reason: string}[], skipped: {pr: *, reason: string}[], gone: {pr: *, reason: string}[]}}
+ * refused = the queue and the disk disagree (a person should look); skipped = not this machine's or too old;
+ * gone = no tree is left on that branch, nothing to do.
+ */
+export function queuePaths({
+  entries,
+  worktrees,
+  machine,
+  nowMs = Date.now(),
+  maxAgeDays = 14,
+  headOf = treeHead,
+  isAncestor = inPrHead,
+}) {
+  const out = { paths: [], refused: [], skipped: [], gone: [] };
+  const ci = isWindows();
+  for (const e of entries) {
+    const pr = e?.pr ?? "?";
+    const refuse = (reason) => out.refused.push({ pr, reason });
+    const bad = entryProblem(e);
+    if (bad) {
+      refuse(`malformed entry: ${bad}`);
+      continue;
+    }
+    if (e.machine !== machine) {
+      out.skipped.push({ pr, reason: `queued for machine ${e.machine}, this is ${machine}` });
+      continue;
+    }
+    const atMs = Date.parse(e.at);
+    if (Number.isFinite(atMs) && nowMs - atMs > maxAgeDays * 86_400_000) {
+      out.skipped.push({ pr, reason: `older than ${maxAgeDays} days` });
+      continue;
+    }
+    if (isProtectedBranch(e.headRef)) {
+      refuse(`protected branch ${e.headRef}`);
+      continue;
+    }
+    let wt;
+    if (e.path) {
+      wt = worktrees.find((w) => samePath(w.path, e.path, ci));
+      if (!wt) {
+        refuse(`${e.path} is not a registered worktree`);
+        continue;
+      }
+      if (wt.branch !== e.headRef) {
+        refuse(`branch ${wt.branch ?? "(detached)"} differs from the queued headRef ${e.headRef}`);
+        continue;
+      }
+    } else {
+      wt = worktrees.find((w) => w.branch === e.headRef);
+      if (!wt) {
+        out.gone.push({ pr, reason: `no tree is on branch ${e.headRef}` });
+        continue;
+      }
+    }
+    const head = headOf(wt.path);
+    if (!head) {
+      refuse(`cannot read HEAD of ${wt.path}`);
+      continue;
+    }
+    if (head !== e.headSha && !isAncestor(head, e.headSha, wt.path)) {
+      refuse(
+        `${wt.path} HEAD ${head.slice(0, 10)} is ahead of the PR head ${e.headSha.slice(0, 10)}: it holds work the PR never had`,
+      );
+      continue;
+    }
+    if (!out.paths.some((p) => samePath(p, wt.path, ci))) out.paths.push(wt.path);
+  }
+  return out;
+}
+
 /** B817: unlink every symlink/junction inside `dir`, following none. Throws when unsure. */
 export function unlinkLinksWithin(dir) {
   if (isWindows()) {
@@ -2912,7 +3025,14 @@ const FLAGS_PLAIN = new Set([
   "--report-unlisted",
   "--stale-branches",
 ]);
-const FLAGS_WITH_VALUE = new Set(["--paths", "--target", "--allow-list", "--only", "--idle-hours"]);
+const FLAGS_WITH_VALUE = new Set([
+  "--paths",
+  "--target",
+  "--allow-list",
+  "--only",
+  "--idle-hours",
+  "--from-queue",
+]);
 const FLAGS_NUMERIC = new Set(["--target", "--preflight"]);
 
 /**
@@ -3020,14 +3140,47 @@ function main() {
 
   const apply = argv.includes("--apply");
   const worktreesOnly = argv.includes("--worktrees-only");
+  const queueFile = flagValue(argv, "--from-queue", null);
+  if (queueFile) {
+    const clash = ["--paths", "--allow-list", "--only", "--modules-only", "--worktrees-only"].find(
+      (f) => argv.includes(f),
+    );
+    if (clash) {
+      console.error(`janitor: --from-queue cannot be combined with ${clash}`);
+      process.exit(2);
+    }
+  }
   const pathsFile = flagValue(argv, "--paths", null);
   if (argv.includes("--paths") && !pathsFile) {
     console.error("janitor: --paths needs a file (one worktree path per line)");
     process.exit(2);
   }
-  const paths = pathsFile
+  let paths = pathsFile
     ? resolveListedPaths(parseAllowList(readFileSync(pathsFile, "utf8")), repoRoot)
     : null;
+  if (queueFile) {
+    // The desk's prune queue: entries become --paths entries only when the tree matches the queue.
+    if (!existsSync(queueFile)) {
+      console.log(`queue: ${queueFile} does not exist; nothing queued`);
+      return;
+    }
+    const { entries, garbled } = parseQueue(readFileSync(queueFile, "utf8"));
+    const q = queuePaths({
+      entries,
+      worktrees: listWorktrees(repoRoot),
+      machine: machineName(),
+    });
+    console.log(
+      `queue: ${entries.length} entr${entries.length === 1 ? "y" : "ies"} (${garbled} garbled line(s)); ${q.paths.length} tree(s) to check, ${q.gone.length} gone, ${q.skipped.length} skipped, ${q.refused.length} refused`,
+    );
+    for (const r of q.refused) console.log(`  REFUSED #${r.pr}: ${r.reason}`);
+    for (const r of q.skipped) console.log(`  skipped #${r.pr}: ${r.reason}`);
+    if (q.paths.length === 0) {
+      console.log("queue: no tree to act on");
+      return;
+    }
+    paths = q.paths;
+  }
   if (argv.includes("--modules-only")) {
     if (!paths) {
       console.error(
