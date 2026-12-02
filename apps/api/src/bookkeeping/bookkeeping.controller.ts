@@ -287,6 +287,15 @@ export class BookkeepingController {
     return this.bookkeepingService.getBadDebtsReport();
   }
 
+  /** W-1473 C7: credit customers hold (unapplied advances + open notes), a liability; read-only. */
+  @RequirePermission("REPORTS")
+  @Get("reports/customer-credit-held")
+  @UseGuards(PlanFlagGuard)
+  @RequirePlanFlag("flag.reports")
+  getCustomerCreditHeld() {
+    return this.bookkeepingService.getCustomerCreditHeld();
+  }
+
   @RequirePermission("REPORTS")
   @Get("reports/payments-received")
   @UseGuards(PlanFlagGuard)
