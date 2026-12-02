@@ -275,7 +275,10 @@ test("graph-refresh: changedFiles lists the diff (deletions included); a git fai
 // ---- ops-health shows the alert -------------------------------------------------------------------
 
 test("ops probe: an alert file turns ops-health red and is quoted; a missing one is ignored", async () => {
-  const up = async () => ({ json: async () => ({ ok: true }) });
+  // a fresh snapshot, so only the alert file decides (ops-health also reds a stale board)
+  const up = async () => ({
+    json: async () => ({ ok: true, generatedAt: new Date().toISOString(), sources: {} }),
+  });
   const files = { "/h/graphify-out/REFRESH-ALERT.txt": "t update exited 1\n" };
   const read = (f) => {
     if (!(f in files)) throw new Error("ENOENT");

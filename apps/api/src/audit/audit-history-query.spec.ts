@@ -1,0 +1,151 @@
+import { BadRequestException } from "@nestjs/common";
+import { decodeAuditCursor, encodeAuditCursor, readAuditHistory } from "./audit-history-query";
+
+/**
+ * W-1504 PR-7a (R12; T26): the reader is never an unscoped read. The SA-1551 guard pattern: an empty tenant throws, a
+ * missing tenant context throws, and a request tenant that differs from the asked tenant throws, before any query.
+ */
+const neverDb = () =>
+  new Proxy(
+    {},
+    {
+      get: () => {
+        throw new Error("no query may run");
+      },
+    },
+  ) as never;
+const ctx = (t: string | null) => ({ getOrNull: () => t });
+const entity = { type: "invoice", id: "i1" } as const;
+
+describe("readAuditHistory scope guard (T26)", () => {
+  it("an empty tenantId throws before any query", async () => {
+    await expect(
+      readAuditHistory(neverDb(), { tenantId: "", tenantContext: null, entity }),
+    ).rejects.toThrow(/tenant id/);
+  });
+
+  it("a missing tenantContext throws (null only on a system path)", async () => {
+    await expect(
+      readAuditHistory(neverDb(), { tenantId: "t1", tenantContext: undefined as never, entity }),
+    ).rejects.toThrow(/tenantContext/);
+  });
+
+  it("a request tenant that differs from the asked tenant throws", async () => {
+    await expect(
+      readAuditHistory(neverDb(), { tenantId: "t1", tenantContext: ctx("t2"), entity }),
+    ).rejects.toThrow(/differs/);
+  });
+
+  it("entity and feed filters together throw", async () => {
+    await expect(
+      readAuditHistory(neverDb(), {
+        tenantId: "t1",
+        tenantContext: ctx("t1"),
+        entity,
+        area: "CREDIT",
+      }),
+    ).rejects.toThrow(/either/);
+  });
+
+  it.each([0, 51, 1.5])("a limit of %p throws", async (limit) => {
+    await expect(
+      readAuditHistory(neverDb(), { tenantId: "t1", tenantContext: ctx("t1"), entity, limit }),
+    ).rejects.toThrow(/limit/);
+  });
+});
+
+describe("audit cursor", () => {
+  it("round-trips (at, id)", () => {
+    const at = new Date("2026-11-30T12:00:00.123Z");
+    expect(decodeAuditCursor(encodeAuditCursor(at, "abc"))).toEqual({ at, id: "abc" });
+  });
+
+  it.each([
+    "",
+    "not-base64!",
+    Buffer.from("x|y").toString("base64url"),
+    Buffer.from("[1]").toString("base64url"),
+  ])("a malformed cursor %p is a 400, never a 500", (c) => {
+    expect(() => decodeAuditCursor(c)).toThrow(BadRequestException);
+  });
+});
+
+/**
+ * SA-Q7 (prod, 2026-12-01): the 30-day feed's p95 is 8.26 ms; the unbounded feed walks the whole createdAt index
+ * (p95 980 ms). Until PR-S's (tenantId, createdAt) index lands, every feed query carries a createdAt window of at most
+ * AUDIT_ACTIVITY_DEFAULT_DAYS, and a wider ask is refused with AUDIT_RANGE_TOO_WIDE before any query.
+ */
+describe("the Activity feed is always bounded (SA-Q7)", () => {
+  const DAY = 86_400_000;
+  const now = new Date("2026-12-01T12:00:00.000Z");
+  const feedDb = () => {
+    const calls: { where: unknown }[] = [];
+    const db = {
+      auditLog: { findMany: jest.fn(async (a: { where: unknown }) => (calls.push(a), [])) },
+      user: { findMany: jest.fn(async () => []) },
+    };
+    return { db: db as never, calls };
+  };
+  const windowOf = (where: unknown): { gte: Date; lte: Date } => {
+    const and = (where as { AND: Record<string, unknown>[] }).AND;
+    const range = and.map((w) => w.createdAt).find(Boolean) as { gte?: Date; lte?: Date };
+    expect(range?.gte).toBeInstanceOf(Date);
+    expect(range?.lte).toBeInstanceOf(Date);
+    return range as { gte: Date; lte: Date };
+  };
+  const feed = (extra: Record<string, unknown>) => ({
+    tenantId: "t1",
+    tenantContext: ctx("t1"),
+    now,
+    ...extra,
+  });
+
+  it.each([
+    ["no range", {}],
+    ["only from", { from: new Date(now.getTime() - 10 * DAY) }],
+    ["only to", { to: new Date(now.getTime() - 40 * DAY) }],
+    ["a full 30 days", { from: new Date(now.getTime() - 30 * DAY), to: now }],
+  ])("%s: the feed query carries both bounds, at most 30 days apart", async (_n, extra) => {
+    const { db, calls } = feedDb();
+    await readAuditHistory(db, feed(extra));
+    expect(calls).toHaveLength(1);
+    const { gte, lte } = windowOf(calls[0].where);
+    expect(lte.getTime() - gte.getTime()).toBeLessThanOrEqual(30 * DAY);
+  });
+
+  it("no range reads the last 30 days up to now", async () => {
+    const { db, calls } = feedDb();
+    await readAuditHistory(db, feed({}));
+    expect(windowOf(calls[0].where)).toEqual({ gte: new Date(now.getTime() - 30 * DAY), lte: now });
+  });
+
+  it.each([
+    ["from 31 days ago", { from: new Date(now.getTime() - 31 * DAY) }],
+    ["a 2-year range", { from: new Date("2024-01-01T00:00:00Z"), to: now }],
+  ])("%s is refused with AUDIT_RANGE_TOO_WIDE before any query", async (_n, extra) => {
+    const err = await readAuditHistory(neverDb(), feed(extra)).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(BadRequestException);
+    expect((err as BadRequestException).getResponse()).toMatchObject({
+      code: "AUDIT_RANGE_TOO_WIDE",
+    });
+  });
+
+  it("a start after the end is a 400 before any query, never an empty page", async () => {
+    const err = await readAuditHistory(
+      neverDb(),
+      feed({ from: now, to: new Date(now.getTime() - DAY) }),
+    ).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(BadRequestException);
+  });
+
+  it("a cursor older than the window still reads inside it (the bound is ANDed with the cursor)", async () => {
+    const { db, calls } = feedDb();
+    const page = await readAuditHistory(
+      db,
+      feed({ cursor: encodeAuditCursor(new Date(now.getTime() - 400 * DAY), "z") }),
+    );
+    const { gte } = windowOf(calls[0].where);
+    expect(gte).toEqual(new Date(now.getTime() - 30 * DAY));
+    expect(page).toEqual({ entries: [], nextCursor: null });
+  });
+});

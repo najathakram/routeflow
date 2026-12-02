@@ -1,3 +1,5 @@
+import { parseCreditLimitError } from "./credit-limit-error";
+
 /**
  * Row 466 ("the record lies"): create-and-send commits the draft first, then sends. When the send
  * step fails the API still answers with an error, but its body carries the committed draft's
@@ -14,6 +16,13 @@ export function keptDraftInvoiceId(err: unknown): string | null {
 
 /** Fixed copy: the invoice exists, it just was not sent. */
 export const KEPT_DRAFT_COPY = "Saved as a draft, not sent. Open it to send.";
+
+/** C-2: a send refused for credit (409 CREDIT_LIMIT_EXCEEDED) says why; any other failure keeps the plain copy. */
+export function keptDraftCopy(err: unknown): string {
+  return parseCreditLimitError(err)
+    ? "Saved as a draft, not sent: it would put the customer over their credit limit."
+    : KEPT_DRAFT_COPY;
+}
 
 /**
  * createSale commits the ORDER, then builds its invoice. When the invoice step fails the body carries
