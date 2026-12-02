@@ -20,6 +20,9 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { findPython } from "./lib/graph-python.mjs";
+export { findPython, pythonProbe } from "./lib/graph-python.mjs";
+import { readGraphStamp } from "./lib/graph-stamp.mjs";
 
 const require = createRequire(import.meta.url);
 const core = require("./lib/graph-core.cjs");
@@ -60,28 +63,6 @@ function run(cmd, args, opts = {}) {
 }
 
 const git = (cwd, ...args) => run("git", ["-C", cwd, ...args]);
-
-/** graphify's own interpreter: GRAPHIFY_PY, the pipx / uv venv, or the `graphify` launcher's shebang. */
-export function findPython(env = process.env) {
-  const cands = core.pythonCandidates({ env, home: os.homedir(), platform: process.platform });
-  if (process.platform !== "win32") {
-    const which = run("which", ["graphify"]);
-    if (which.ok) {
-      try {
-        const first = fs.readFileSync(which.stdout.trim(), "utf8").split("\n", 1)[0];
-        const py = core.pythonFromShebang(first);
-        if (py) cands.push(py);
-      } catch {
-        /* binary launcher: fall through */
-      }
-    }
-  }
-  for (const py of cands) {
-    if (!fs.existsSync(py)) continue;
-    if (run(py, ["-I", "-c", "import graphify.affected"], { timeout: 30_000 }).ok) return py;
-  }
-  return null;
-}
 
 export function probePort(host, port, timeoutMs = 300) {
   return new Promise((resolve) => {
@@ -389,6 +370,10 @@ async function cmdStatus(_parsed, io) {
       : "built: no BUILT_AT (run graph-refresh.mjs)",
     `MCP: ${up ? "up" : "down"} (${core.DEFAULT_MCP_HOST}:${core.DEFAULT_MCP_PORT})`,
     `canary: ${b?.canary || "unknown"}${b?.canary === "blind" ? " (keep the @routeflow/* grep rule)" : ""}`,
+    core.servedStampLine({
+      stamp: readGraphStamp(ctx.graph)?.sha ?? null,
+      builtSha: b?.sha ?? null,
+    }),
   ];
   if (ctx.behind != null && ctx.behind > 200)
     lines.push("WARNING: graph is more than 200 commits behind");

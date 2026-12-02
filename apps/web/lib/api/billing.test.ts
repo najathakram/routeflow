@@ -46,6 +46,7 @@ function mutations(cycle: Cycle = "MONTHLY") {
     upgrade: jest.fn(),
     downgrade: jest.fn(),
     subscribe: jest.fn(),
+    checkout: jest.fn(),
   };
 }
 
@@ -140,5 +141,57 @@ describe("dispatchPlanChange — REG-B58 routing", () => {
     const options = { onSuccess: jest.fn(), onError: jest.fn() };
     dispatchPlanChange(quote(change("UPGRADE")), m, options);
     expect(m.upgrade).toHaveBeenCalledWith({ planKey: "BUSINESS" }, options);
+  });
+});
+
+// AUTOPAY-1 PR-W2: a CHECKOUT quote (card-first ON, a business the gate sends to Stripe) posts the server's own terms to
+// the checkout, never subscribe (which the gate refuses for this business on every cycle).
+describe("dispatchPlanChange — AUTOPAY-1 W2 CHECKOUT", () => {
+  const checkoutQuote = (): QuoteResult => ({
+    ...quote(change("CHECKOUT"), "BUSINESS", "MONTHLY"),
+    subtotalMonthly: 79,
+    change: {
+      ...change("CHECKOUT"),
+      monthly: 99,
+      firstChargeAt: "2027-01-01T06:00:00.000Z",
+      checkoutLines: [
+        { name: "Business", quantity: 1, monthly: 99 },
+        { name: "Forecasting", quantity: 2, monthly: 50 },
+      ],
+      checkoutTotal: 149,
+    } as PlanChange,
+  });
+
+  it("W2.1b: CHECKOUT posts {planKey, shown} to subscription/checkout and never calls subscribe", () => {
+    const m = mutations("ANNUAL");
+    const opts = { onSuccess: jest.fn(), onError: jest.fn() };
+    const out = dispatchPlanChange(checkoutQuote(), m, opts);
+    expect(m.checkout).toHaveBeenCalledWith(
+      {
+        planKey: "BUSINESS",
+        // W2 fix round: the lines the confirm listed ride verbatim, add-ons included
+        shown: {
+          monthly: 99,
+          firstFullChargeAt: "2027-01-01T06:00:00.000Z",
+          checkoutLines: [
+            { name: "Business", quantity: 1, monthly: 99 },
+            { name: "Forecasting", quantity: 2, monthly: 50 },
+          ],
+        },
+      },
+      opts,
+    );
+    expect(m.subscribe).not.toHaveBeenCalled();
+    expect(m.upgrade).not.toHaveBeenCalled();
+    expect(m.downgrade).not.toHaveBeenCalled();
+    expect(out).toEqual({ outcome: "dispatched", action: "CHECKOUT" });
+  });
+
+  it("the shown terms are the quote's own figures, copied verbatim (never subtotalMonthly)", () => {
+    const m = mutations();
+    dispatchPlanChange(checkoutQuote(), m);
+    const body = m.checkout.mock.calls[0][0];
+    expect(body.shown.monthly).toBe(99);
+    expect(body).not.toHaveProperty("cycle");
   });
 });

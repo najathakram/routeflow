@@ -149,6 +149,7 @@ export * from "./unvoid-amended-period";
 export * from "./order-line-backorder";
 export * from "./invoice-line-code";
 export * from "./invoice-status-tone"; // W-1470: the one invoice status table (tone, staff word, buyer word, legend)
+export * from "./invoice-status-two-fact"; // W-1470 PR-3: the two-fact invoice status (SA-1554), one reader for web and mobile
 export * from "./piece-synonyms";
 export * from "./api/enums";
 export * from "./api/invoice-account"; // SA-1197: the invoice account block rows + its one label map
@@ -241,6 +242,7 @@ export * from "./api/rf-invoices";
 export * from "./api/tenant-zone";
 export * from "./api/permissions";
 export * from "./api/staff-capabilities";
+export * from "./api/payment-preview";
 export * from "./payment-terms";
 export * from "./api/surface-access";
 

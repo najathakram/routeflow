@@ -1,3 +1,5 @@
+import { parseCreditLimitError } from "@/lib/api/credit-limit";
+
 /**
  * Row 466 ("the record lies"): create-and-send commits the draft first, then sends. When the send
  * step fails the API still answers with an error, but its body carries the committed draft's
@@ -21,6 +23,15 @@ export const KEPT_DRAFT_TOAST = {
   title: "Saved as a draft, not sent",
   description: "The invoice was saved but could not be sent. Open it to send it.",
 } as const;
+
+/**
+ * C-2: the kept-draft toast for a send that failed. A send refused for credit (409 CREDIT_LIMIT_EXCEEDED) says so with
+ * the fixed credit sentence (B986: built from the body's figures, never its text); any other failure keeps the plain copy.
+ */
+export function keptDraftToast(err: unknown): { title: string; description: string } {
+  const credit = parseCreditLimitError(err);
+  return credit ? { title: KEPT_DRAFT_TOAST.title, description: credit.message } : KEPT_DRAFT_TOAST;
+}
 
 /**
  * createSale commits the ORDER, then builds its invoice. When the invoice step fails the body carries

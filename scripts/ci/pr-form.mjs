@@ -1,8 +1,8 @@
 // pr-form.mjs: the `pr-form` check (infra-l2, 2026-11-29).
 //
 // Rules mirror .claude/hooks/stop.mjs, which this file must not drift from:
-//   Gate 2 / Gate 3: a PR that changes code (apps|packages|scripts, non-test, no code-map change in the
-//     same diff) or is a fix/* branch without a lessons change, needs the head commit trailer
+//   Gate 2 / Gate 3: a PR that changes code (apps|packages|scripts, non-test, no hand-written code-map
+//     change in the same diff; generated/** and _meta.json do not count) or is a fix/* branch without a lessons change, needs the head commit trailer
 //     `Bookkeeping-Follow-Up: pending`. Always an error.
 //   Gate 6: a code PR carries a Design Gate: a body heading whose text starts with "Design Gate", or
 //     "Design Gate" / "Design-Gate:" in the head commit body. stop.mjs Gate 6 is still warn-only, so
@@ -18,7 +18,12 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { TRAILER_RE, hasBookkeepingTrailer, lastOwnCommit } from "../lib/bookkeeping-trailer.mjs";
+import {
+  TRAILER_RE,
+  hasBookkeepingTrailer,
+  isHandMapPath,
+  lastOwnCommit,
+} from "../lib/bookkeeping-trailer.mjs";
 
 // "warn" | "error": what a code PR without a Design Gate gets. Flip to "error" only with stop.mjs Gate 6.
 export const DESIGN_GATE_MODE = "warn";
@@ -76,7 +81,8 @@ export function evaluatePrForm({
     return { errors, warnings, skipped: "revert" };
   const names = files.map((f) => f.filename);
   const codeChanged = names.some(isCodeFile);
-  const mapChanged = names.some((f) => f.startsWith(".claude/code-map/"));
+  // the hand-written map only: generated/** and _meta.json are the fleet job's (bookkeeping-trailer.mjs)
+  const mapChanged = names.some(isHandMapPath);
   const lessonsChanged = names.some((f) => f.startsWith(".claude/lessons/"));
   const isFix = /^fix\//.test(headRef || "");
   const hasTrailer = hasBookkeepingTrailer(headMessage, lastCommitMessage);

@@ -100,8 +100,9 @@
  * TEST-ONLY HOOK
  *   PUBLISH_REPIN_CONFIRM_TOKEN — supplies the typed confirmation as a value instead of reading a
  *   TTY, so apps/api/src/common/publish-and-repin.db.spec.ts can execute --apply --live against
- *   the compose database. Honoured ONLY inside a jest worker (JEST_WORKER_ID set), with a WARNING
- *   line; ignored — loudly — anywhere else. Does NOT relax --backup-attested.
+ *   the compose database. Honoured ONLY through lib/test-override.cjs (a jest worker, no Railway
+ *   env, a provably local target), with a WARNING line; ignored — loudly — anywhere else. Does
+ *   NOT relax --backup-attested.
  *
  * NO PII — the report and apply preview print tenants as `#<ordinal> (<8-hex id hash>)`, NEVER a
  * slug, name, or email. (The `--only-test-tenants` REFUSAL diagnostic is the one deliberate
@@ -135,6 +136,7 @@ import { createRequire } from "node:module";
 import { randomUUID, createHash } from "node:crypto";
 import readline from "node:readline";
 import { resolveDatabaseUrl, redactUrl } from "./lib/railway-db-url.mjs";
+import { testOverride } from "./lib/test-override.cjs";
 
 const require = createRequire(import.meta.url);
 const { Client } = require("pg");
@@ -474,20 +476,14 @@ function connect(connectionString) {
 }
 
 function confirmTokenOverride() {
-  const raw = process.env.PUBLISH_REPIN_CONFIRM_TOKEN;
-  if (!raw) return undefined;
-  if (!process.env.JEST_WORKER_ID) {
-    console.error(
-      "publish-and-repin: PUBLISH_REPIN_CONFIRM_TOKEN is ignored outside test " +
-        "(JEST_WORKER_ID unset); the confirmation must be typed on a TTY",
-    );
-    return undefined;
-  }
-  console.error(
-    "publish-and-repin: WARNING: test override PUBLISH_REPIN_CONFIRM_TOKEN active — this is NOT " +
+  return testOverride("PUBLISH_REPIN_CONFIRM_TOKEN", {
+    dbUrl: databaseUrl,
+    tag: "publish-and-repin",
+    gate: "typed confirmation",
+    warning:
+      "publish-and-repin: WARNING: test override PUBLISH_REPIN_CONFIRM_TOKEN active — this is NOT " +
       "an owner-typed confirmation",
-  );
-  return raw;
+  });
 }
 
 function ask(question) {

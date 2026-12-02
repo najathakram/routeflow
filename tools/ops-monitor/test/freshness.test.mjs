@@ -230,6 +230,33 @@ test("readFreshnessInputs reads the queue, the fleet folder, the code map and th
   assert.equal(rows["merge-desk"].state, "not-measured");
 });
 
+// The "Code map refresh" row measures the fleet job (code-map-refresh), not hand landings: since the
+// generator writes only its own `generated` block, the top-level generatedAt moves only on a hand
+// landing (validate-code-map --stamp). generated.generatedAt wins; the top-level one is the fallback
+// for a map that has never had an auto refresh.
+test("readFreshnessInputs: the code-map row reads generated.generatedAt before the hand landing's stamp", () => {
+  const read = (meta) => {
+    const repo = mkdtempSync(join(tmpdir(), "l5b-repo-"));
+    mkdirSync(join(repo, ".claude", "code-map"), { recursive: true });
+    writeFileSync(join(repo, ".claude", "code-map", "_meta.json"), JSON.stringify(meta));
+    const home = mkdtempSync(join(tmpdir(), "l5b-home-"));
+    return readFreshnessInputs({ env: {}, home, repoDir: repo, machine: "pc", now: NOW });
+  };
+  const both = read({
+    mappedSha: "770a8a2465",
+    generatedAt: ago(30 * HOUR),
+    generated: { sha: "1111111111", generatedAt: ago(HOUR) },
+  });
+  assert.equal(both.codeMap.at, ago(HOUR), "the job's own stamp, not the 30 h old hand landing");
+  const rows = byId(buildFreshness({ now: NOW, inputs: both }));
+  assert.equal(rows["code-map"].state, "ok");
+  assert.match(rows["code-map"].source, /generated\.generatedAt/);
+
+  const handOnly = read({ mappedSha: "770a8a2465", generatedAt: ago(2 * HOUR) });
+  assert.equal(handOnly.codeMap.at, ago(2 * HOUR), "no auto refresh yet: the hand stamp");
+  assert.match(byId(buildFreshness({ now: NOW, inputs: handOnly }))["code-map"].source, /hand/);
+});
+
 test("readFreshnessInputs on a machine with none of the folders: every row not measured, no throw", () => {
   const inputs = readFreshnessInputs({
     env: {},
@@ -539,4 +566,77 @@ test("R-432 LOW-3: a record that exists but does not parse reads stale and raise
   assert.ok(alarms.includes("freshness-stale:scheduler-heartbeat"), "heartbeat alarm");
   // An absent record is still not measured.
   assert.equal(rows["merge-desk"].state, "not-measured");
+});
+
+test("jobs: a paused job reads 'paused' (not measured, so no alarm), with since, reason and the flag file", () => {
+  const rows = buildFreshness({
+    now: NOW,
+    inputs: {
+      jobs: [
+        {
+          id: "desk-dry-run",
+          finishedAt: ago(5 * HOUR),
+          ok: false,
+          exitCode: 1,
+          everyMinutes: 10,
+          paused: { since: ago(2 * HOUR), reason: "owner: disk work" },
+        },
+        {
+          id: "never-run",
+          missing: true,
+          everyMinutes: 30,
+          paused: { since: ago(MIN), reason: null },
+        },
+      ],
+    },
+  });
+  const r = byId(rows);
+  assert.equal(r["job-desk-dry-run"].state, "not-measured");
+  assert.equal(r["job-desk-dry-run"].value, "paused");
+  assert.match(r["job-desk-dry-run"].detail, /paused 2 h ago/);
+  assert.match(r["job-desk-dry-run"].detail, /owner: disk work/);
+  assert.match(r["job-desk-dry-run"].detail, /desk-dry-run\.paused/);
+  assert.equal(r["job-never-run"].value, "paused");
+  assert.deepEqual(
+    freshnessAlarms(rows).filter((a) => /job-/.test(a.id)),
+    [],
+    "a deliberate pause raises no alarm",
+  );
+});
+
+test("readFreshnessInputs: a jobs/<id>.paused flag rides on that job, with or without a run record", () => {
+  const home = mkdtempSync(join(tmpdir(), "l5b-home-pause-"));
+  const fleet = join(home, ".routeflow", "fleet");
+  mkdirSync(join(fleet, "jobs"), { recursive: true });
+  writeFileSync(
+    join(fleet, "jobs", "runner-refresh.json"),
+    JSON.stringify({ id: "runner-refresh", finishedAt: ago(MIN), ok: true, tail: "ok" }),
+  );
+  writeFileSync(join(fleet, "jobs", "runner-refresh.paused"), "owner: disk work\n");
+  writeFileSync(join(fleet, "jobs", "desk-dry-run.paused"), "");
+  const repo = mkdtempSync(join(tmpdir(), "l5b-repo-pause-"));
+  mkdirSync(join(repo, "scripts", "fleet"), { recursive: true });
+  writeFileSync(
+    join(repo, "scripts", "fleet", "jobs.json"),
+    JSON.stringify({
+      jobs: [
+        { id: "runner-refresh", everyMinutes: 5, machine: "any" },
+        { id: "desk-dry-run", everyMinutes: 10, machine: "any" },
+      ],
+    }),
+  );
+  const inputs = readFreshnessInputs({
+    env: {},
+    home,
+    repoDir: repo,
+    machine: "m",
+    platform: "win32",
+    statfs: () => ({ bavail: 100n * 1024n * 1024n, bsize: 4096n }),
+    now: NOW,
+  });
+  const jobs = Object.fromEntries(inputs.jobs.map((j) => [j.id, j]));
+  assert.equal(jobs["runner-refresh"].paused.reason, "owner: disk work");
+  assert.ok(Number.isFinite(Date.parse(jobs["runner-refresh"].paused.since)));
+  assert.equal(jobs["desk-dry-run"].missing, true);
+  assert.equal(jobs["desk-dry-run"].paused.reason, null);
 });

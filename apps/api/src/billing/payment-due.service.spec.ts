@@ -1489,4 +1489,17 @@ describe("PR-N1 PaymentDueService.noticeFacts: Tier A reads only a VALID overrid
     expect((await facts(true))?.billingStartOverrideAt).toEqual(AT);
     expect((await facts(false))?.billingStartOverrideAt).toBeNull();
   });
+
+  it("PR-I: carries the ids settlement would void (plan.voidInvoiceIds) beside their count", async () => {
+    const r = report({
+      billingStartOverride: { billingStart: "2026-12-15T12:00:00.000Z", valid: true },
+      billingStartOverrideAt: AT,
+    });
+    r.plan.voidInvoiceIds = ["rf-inv-1", "rf-inv-2"];
+    const { svc } = make({ report: r });
+    expect(await svc.noticeFacts("t1", NOW)).toMatchObject({
+      supersededOpenCount: 2,
+      supersededOpenIds: ["rf-inv-1", "rf-inv-2"],
+    });
+  });
 });

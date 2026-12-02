@@ -50,6 +50,7 @@ async function createLocks(opts: { contextTenant: string | null; withService: bo
         create: jest.fn().mockResolvedValue({ id: "ret-1", items: [] }),
       },
       returnItem: { findMany: jest.fn().mockResolvedValue([]) },
+      stockMovement: { findMany: jest.fn().mockResolvedValue([]) }, // B1531: no SALE rows, no shelf lift
       order: prisma.order,
       customer: prisma.customer,
       $executeRaw: jest.fn(async (q: TemplateStringsArray, ...v: unknown[]) => {

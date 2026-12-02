@@ -83,6 +83,11 @@ export interface InvoiceEditInputs {
   status: string;
   orderId?: string | null;
   orderNumber?: string | null;
+  /**
+   * IF-1S PR 3: the invoice is an invoice-led sale's, and the save goes through the sale translator (one order edit,
+   * `invoices/correction/`). VOID, WRITTEN_OFF and NOT_ADMIN still refuse; ORDER_LINKED does not. Only the translator sets it.
+   */
+  saleEdit?: boolean;
   /** DRAFT only: the order's pending mirror (an order-linked DRAFT that edits on the order). */
   pendingMirror?: boolean;
   /** Order-linked issued invoice: does an order edit provably reach it? Set by `loadInvoiceEditInputs`. */
@@ -146,6 +151,7 @@ export function invoiceEditDecision(
   if (!i.admin) return refuse("NOT_ADMIN", i, true);
 
   if (i.orderId) {
+    if (i.saleEdit) return { action: "EDIT", blocked: null }; // IF-1S PR 3: the engine judges the rest under its locks
     if (i.orderReach === "PART") return refuse("PART_OF_ORDER", i, true);
     return {
       action: "EDIT_ORDER",
