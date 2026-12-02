@@ -7,6 +7,7 @@
  * Item ids: bk-12, bk-12-14, W-1437, B1520, SA-1332.
  */
 import { appendJsonl, isEntry, isLead, join, main, readJsonl, verdict } from "./lib/rf.mjs";
+import { recordFireOnExit } from "../../scripts/lib/hook-fired.mjs";
 
 export const ID = "assign-guard";
 export const WINDOW = 2 * 3600_000;
@@ -50,4 +51,7 @@ export function run(p, ctx) {
   return out;
 }
 
-if (isEntry(import.meta.url)) main("assign-guard", run);
+if (isEntry(import.meta.url)) {
+  recordFireOnExit("assign-guard");
+  main("assign-guard", run);
+}
