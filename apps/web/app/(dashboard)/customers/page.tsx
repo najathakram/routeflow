@@ -59,6 +59,7 @@ import { useUrlFilters } from "@/lib/hooks/useUrlFilters";
 import { useUrlSearch } from "@/lib/hooks/useUrlSearch";
 import { useUrlPage, useResetPageOnChange, useClampPage } from "@/lib/hooks/useUrlPage";
 import { fmt, displayEmail, NO_EMAIL_COPY } from "@/lib/formatting";
+import { STATEMENT_UNAVAILABLE } from "@/lib/customer-statement-display";
 import { ImportCsvPanel } from "@/components/import/ImportCsvPanel";
 import { ReadOnlyHint, WriteButton, useReadOnlyGate } from "@/lib/read-only-gate";
 import { CUSTOMER_IMPORT_COLUMNS, CUSTOMER_IMPORT_TEMPLATE_HEADERS } from "@routeflow/types";
@@ -76,16 +77,21 @@ import { SelectionBar, SelectionBarSpacer } from "@/components/SelectionBar";
 // component, so a closure rebuilt with `columns` is a new component type on every page render and
 // remounts the button, dropping the open statement sheet (it closed itself on reload and on an early tap).
 function OpenBalanceCell({ row }: { row: Row<Customer> }) {
-  const balance = row.original.openBalance ?? 0;
+  const balance = row.original.openBalance;
   return (
     <span
       data-testid="open-balance-cell"
       className={cn(
         "block text-right font-medium tabular-nums",
-        balance > 0 ? "text-danger" : "text-navy/70",
+        balance != null && balance > 0 ? "text-danger" : "text-navy/70",
       )}
     >
-      <OpenBalanceButton customerId={row.original.id}>{fmt(balance)}</OpenBalanceButton>
+      {/* IF-5a: no figure means the caller may not open the statement: a dash and no button, never $0.00. */}
+      {balance == null ? (
+        STATEMENT_UNAVAILABLE
+      ) : (
+        <OpenBalanceButton customerId={row.original.id}>{fmt(balance)}</OpenBalanceButton>
+      )}
     </span>
   );
 }
@@ -1215,7 +1221,7 @@ export default function CustomersPage() {
               {customers.map((c) => {
                 const name = c.contactName || c.businessName;
                 const status = c.user?.status ?? "ACTIVE";
-                const balance = c.openBalance ?? 0;
+                const balance = c.openBalance;
                 const tagList = c.tagAssignments ?? [];
                 const tap =
                   "grid min-h-[44px] min-w-[44px] place-items-center rounded p-1.5 transition-colors";
@@ -1226,15 +1232,20 @@ export default function CustomersPage() {
                     title={name}
                     titleKind="name"
                     amount={
-                      <OpenBalanceButton
-                        customerId={c.id}
-                        className="relative z-10 -my-2.5 min-w-[44px] justify-end sm:min-h-[44px]"
-                      >
-                        {fmt(balance)}
-                      </OpenBalanceButton>
+                      // IF-5a: a hidden balance is a dash with no statement button, as in the table cell.
+                      balance == null ? (
+                        STATEMENT_UNAVAILABLE
+                      ) : (
+                        <OpenBalanceButton
+                          customerId={c.id}
+                          className="relative z-10 -my-2.5 min-w-[44px] justify-end sm:min-h-[44px]"
+                        >
+                          {fmt(balance)}
+                        </OpenBalanceButton>
+                      )
                     }
                     amountLabel="Open balance"
-                    amountTone={balance > 0 ? "danger" : "default"}
+                    amountTone={balance != null && balance > 0 ? "danger" : "default"}
                     subtitle={
                       c.businessName && c.businessName !== name ? c.businessName : undefined
                     }

@@ -158,7 +158,9 @@ describe("CustomersPage — phone cards", () => {
     expect(tone(cell(0))).toBe("danger");
     expect(tone(figure(1))).toBe("default");
     expect(tone(cell(1))).toBe("default");
-    expect(tone(figure(2))).toBe("default");
+    // IF-5a: the walk-in row has no balance (hidden), so neither the card nor the cell has a button: a plain dash.
+    expect(within(list[2]).queryByTestId("open-balance-button")).toBeNull();
+    expect(within(list[2]).getByText("—")).toBeInTheDocument();
     expect(tone(cell(2))).toBe("default");
     // The table opens the statement from the figure, so the card's figure is a 44px button too.
     const button = within(list[0]).getByTestId("open-balance-button");
