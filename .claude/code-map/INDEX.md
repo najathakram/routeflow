@@ -98,11 +98,6 @@ Every row here is a pointer, not a description — open the linked file for the 
 | Billing catch-up: claim, plan, checkout | [`api`](api/codemap-refresh-2026-11-22.md#billing-catchup) → `billing/catchup-claim.ts`, `catchup-plan.ts`, `catchup-checkout.service.ts` |
 | Far-from-list price note | [`web`](web/landing-2026-11-26-w49.md) → `lib/far-from-list.ts` |
 | Brand seam (mail and layout name, origin, logo) | [`api`](api/landing-2026-11-26-w49.md) → `src/common/brand.ts` |
-| Payments wall (no Stripe session for a non-PRODUCTION business) | [`api`](api/landing-2026-11-27-w50.md) → `src/billing/live-payments-wall.ts` |
-| Mail wall (recipient list for test businesses) | [`api`](api/landing-2026-11-27-w50.md) → `src/email/recipient-wall.ts` |
-| Self-serve Pay now eligibility | [`api`](api/landing-2026-11-27-w50.md) → `src/billing/self-checkout-eligibility.ts` |
-| Landed-cost allocation and three-way split | [`packages`](packages/landing-2026-11-27-w50.md) → `pricing/src/landed-cost.ts` |
-| Payment refusal on an invoice not payable | [`api`](api/landing-2026-11-27-w50.md) → `src/invoices/invoice-send-guard.ts` |
 | Invoice status colour, word and legend (staff screens) | [`packages`](packages/landing-2026-11-27-w51.md) → `types/invoice-status-tone.ts` |
 | Admin correction of a delivered line, reopened-order routing | [`api`](api/landing-2026-11-27-w51.md) → `src/orders/delivered-line-correction.ts` |
 | Payment terms (Net 7 to Net 365) | [`packages`](packages/landing-2026-11-27-w51.md) → `types/payment-terms.ts` |
@@ -140,6 +135,10 @@ Every row here is a pointer, not a description — open the linked file for the 
 | Receivables owed at the end of a past day (`at`) | [`api`](api/landing-2026-12-01-w56.md) → `src/receivables/receivables-reader.ts` `receivablesAtSql` |
 | Collected-day rule, SQL and TS twins | [`api`](api/landing-2026-12-01-w56.md) → `src/invoices/invoice-balance-sql.ts` `collectedBeforeSql`, `src/common/calendar-date.ts` |
 | Grid keyboard nav for inline editing (Enter, arrows, Escape) | [`web`](web/landing-2026-12-01-w56.md) → `lib/use-grid-nav.ts` |
+| API type check in chunk programs (K=8, merge by file, line, column, code) | [`api`](api/landing-2026-12-02-infra-ci.md) → `apps/api/scripts/lib/check-types-chunks.mjs` |
+| Docs-only push definition (size ratchet, SKIP_VERIFY audit) | [`api`](api/landing-2026-12-02-infra-ci.md) → `scripts/lib/docs-only.mjs` |
+| Verify seat jumps (seat taken with no queue ticket) | [`api`](api/landing-2026-12-02-infra-ci.md) → `scripts/lib/verify-seats.mjs` `readSeatJumps` |
+| CI resolve job: the one merge a run tests, no by-name merge-ref fetch | [`api`](api/landing-2026-12-02-infra-ci.md) → `scripts/ci/resolve-merge.mjs`, `.github/workflows/ci.yml` |
 | Refresh token carrier order (body first, cookie stand-in) | [`api`](api/landing-2026-12-02-b355.md) → `src/auth/refresh-credential.ts` |
 
 - **Verification layers:** 4 — `npm run verify` (types+lint+test) → `post-deploy-check`
