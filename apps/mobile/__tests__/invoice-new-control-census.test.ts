@@ -107,7 +107,7 @@ const NEW_TSX_BASE: string[] = [
   "YYYY-MM-DD",
   "Yes",
   "a background refetch re-settled",
-  "a regulated item bills on its own invoice",
+  "a regulated item stays on this one invoice",
   "active",
   "already added",
   "an unlisted item needs a name and price",

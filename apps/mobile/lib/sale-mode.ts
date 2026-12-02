@@ -110,10 +110,11 @@ export function saleModeGate(input: SaleGateInput): SaleGateResult {
     reasons.push("sending now without delivery");
   }
 
-  // 6. SEPARATE_INVOICE regulated lines — the order path splits these into
-  //    a sibling -R1 invoice, a different artifact than the one previewed.
+  // 6. SEPARATE_INVOICE regulated lines — the order path would split these into
+  //    a sibling -R1 invoice, a different artifact than the one previewed; the
+  //    plain create keeps them on this one invoice (C-1), so the sale stays off the van path.
   if (input.hasSeparateInvoiceCategoryLine) {
-    reasons.push("a regulated item bills on its own invoice");
+    reasons.push("a regulated item stays on this one invoice");
   }
 
   // 7. The real contract. Zero tolerance: both sides are roundMoney outputs,
