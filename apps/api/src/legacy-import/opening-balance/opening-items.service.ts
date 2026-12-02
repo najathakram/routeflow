@@ -1,0 +1,348 @@
+import { createHash, randomUUID } from "crypto";
+import type { MigrationSource } from "@prisma/client";
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from "@nestjs/common";
+import { FeatureConfigService } from "../../billing/feature-config.service";
+import { tenantTodayDay } from "../../common/calendar-date";
+import { API_ERROR_CODES } from "../../common/api-error-codes";
+import { advisoryXactLock } from "../../common/db-locks";
+import { resolveZone } from "../../common/tenant-time-zone";
+import { PrismaService } from "../../prisma/prisma.service";
+import { normalizeCustomerName } from "../bind";
+import { LegacyParseError } from "../parse/legacy-issue";
+import { cleanFileName } from "../stage/legacy-batch.service";
+import { legacyImportEnabled } from "../stage/legacy-import-switch";
+import { DEAD_BATCH_STATUSES, LEGACY_SOURCE } from "../stage/stage-constants";
+import { dateOnly } from "../stage/stage-rows";
+import { STAGE_ISSUE_CODES, type StageIssueInput } from "../stage/stage-types";
+import {
+  OPEN_ITEM_ISSUE_CODES,
+  readOpenItems,
+  type OpenItemsRead,
+  type SourceAmount,
+} from "./open-items-profile";
+import { reconcileOpenItems, signedCents, type OpenItemsReconcile } from "./open-items-reconcile";
+import { toOpenItemRow } from "./open-items-rows";
+
+/** IF-3a: the tenant key that turns the opening-balances step on (a config row; unset = off). */
+export const OPENING_BALANCES_FEATURE = "import_opening_balances";
+export const OPENING_ITEMS_NOTICE = "Staged, not posted: customers do not see this yet";
+
+const dead = [...DEAD_BATCH_STATUSES];
+
+export interface OpeningItemsView {
+  batchId: string;
+  status: string;
+  source: string;
+  cutoverDate: string | null;
+  staged: number;
+  zeroSkipped: number;
+  errors: number;
+  warnings: number;
+  reconcile: OpeningItemsReconcileView;
+  notice: string;
+}
+type OpeningItemsReconcileView = OpenItemsReconcile;
+
+interface OpeningCounts {
+  kind: "OPEN_ITEMS";
+  zeroSkipped: number;
+  /** The file's own amounts, per customer and sign, so the reconcile reads back the same later. */
+  sourceAmounts: SourceAmount[];
+}
+
+/** Per customer, one debit and one credit amount: the stored source side, summed in cents. */
+function compactSource(rows: readonly SourceAmount[]): SourceAmount[] {
+  const per = new Map<string, { d: number; c: number }>();
+  for (const r of rows) {
+    const s = per.get(r.customer) ?? { d: 0, c: 0 };
+    const cents = signedCents(r.balance);
+    if (cents > 0) s.d += cents;
+    else s.c += cents;
+    per.set(r.customer, s);
+  }
+  return [...per.entries()].flatMap(([customer, s]) => [
+    ...(s.d ? [{ customer, balance: s.d / 100 }] : []),
+    ...(s.c ? [{ customer, balance: s.c / 100 }] : []),
+  ]);
+}
+
+/**
+ * IF-3a (PR 4): opening balances, staging only. An admin uploads the old system's open invoices and unapplied credits; each
+ * becomes one LegacySalesDocument in the tenant's ONE live opening batch (a re-upload replaces its file), with issue rows
+ * and a reconcile. Nothing posts, no customer is made, no money moves. Synchronous: one transaction behind a per-tenant
+ * advisory lock, so two uploads at once queue. Every read goes through the tenant-scoped client (another business's id is a
+ * 404). Off (404) unless LEGACY_IMPORT_ENABLED is "true" AND the tenant's `import_opening_balances` mode is "on".
+ */
+@Injectable()
+export class OpeningItemsService {
+  constructor(
+    private readonly prisma: PrismaService,
+    // FeatureConfigModule is @Global(); the tenant key is a config row, never an addon or plan-flag gate
+    private readonly features: FeatureConfigService,
+  ) {}
+
+  private async requireOn(): Promise<string> {
+    const tenantId = this.prisma.getTenantId();
+    if (!tenantId) throw new BadRequestException("A tenant context is required.");
+    if (!legacyImportEnabled()) throw new NotFoundException();
+    const mode = await this.features.getEffectiveMode(tenantId, OPENING_BALANCES_FEATURE);
+    if (mode !== "on") throw new NotFoundException();
+    return tenantId;
+  }
+
+  async upload(
+    userId: string,
+    input: { cutoverDate?: string; source?: MigrationSource },
+    file: { bytes: Buffer; fileName: string },
+  ): Promise<OpeningItemsView> {
+    const tenantId = await this.requireOn();
+    const source = input.source ?? LEGACY_SOURCE;
+    const cutoverDate =
+      input.cutoverDate ?? tenantTodayDay((await resolveZone(this.prisma, { tenantId })).zone);
+    let read: OpenItemsRead;
+    try {
+      read = await readOpenItems(file.bytes, { cutoverDate });
+    } catch (e) {
+      if (!(e instanceof LegacyParseError)) throw e;
+      throw new BadRequestException({
+        code: API_ERROR_CODES.LEGACY_IMPORT_FILE_INVALID,
+        message: e.message,
+      });
+    }
+    const byName = new Map<string, string[]>();
+    for (const c of await this.prisma.forTenant().customer.findMany({
+      select: { id: true, businessName: true },
+    })) {
+      const k = normalizeCustomerName(c.businessName ?? "");
+      if (k) byName.set(k, [...(byName.get(k) ?? []), c.id]);
+    }
+    const sha = createHash("sha256").update(file.bytes).digest("hex");
+
+    const batchId = await this.prisma.tenantTransaction<string>(async (tx: any) => {
+      await advisoryXactLock(tx, "legacy-import-file", `opening-items:${tenantId}`);
+      const live = await tx.legacyImportBatch.findFirst({
+        where: { tenantId, status: { notIn: dead }, files: { some: { kind: "OPEN_ITEMS" } } },
+        select: { id: true, status: true },
+      });
+      if (live?.status === "CONFIRMED") {
+        throw new ConflictException({
+          code: API_ERROR_CODES.LEGACY_IMPORT_BATCH_STATE,
+          message: "The opening balances were already confirmed; add a late item one at a time.",
+        });
+      }
+      const batch = live
+        ? await tx.legacyImportBatch.update({
+            where: { id: live.id },
+            data: { source, cutoverDate: dateOnly(cutoverDate), status: "STAGED" },
+          })
+        : await tx.legacyImportBatch.create({
+            data: {
+              source,
+              status: "STAGED",
+              createdById: userId,
+              cutoverDate: dateOnly(cutoverDate),
+            },
+          });
+      const prior = new Map<string, string>(
+        (
+          await tx.legacySalesDocument.findMany({
+            where: { tenantId, batchId: batch.id },
+            select: { sourceKey: true, contentHash: true },
+          })
+        ).map((r: any) => [r.sourceKey, r.contentHash]),
+      );
+      await tx.legacyImportFile.deleteMany({ where: { tenantId, batchId: batch.id } }); // rows and issues cascade
+      const fileId = randomUUID();
+      await tx.legacyImportFile.create({
+        data: {
+          id: fileId,
+          batchId: batch.id,
+          kind: "OPEN_ITEMS",
+          adapterKey: "open-items",
+          adapterVersion: 1,
+          fileName: cleanFileName(file.fileName),
+          fileSha256: sha,
+          fileBytes: file.bytes.length,
+          storageKey: null,
+          parseStatus: "STAGED",
+          rowCount: read.items.length,
+        },
+      });
+
+      const issues: StageIssueInput[] = [...read.issues];
+      const rows = read.items.map((i) => ({
+        item: i,
+        row: toOpenItemRow(i, { tenantId, batchId: batch.id, fileId, source }),
+      }));
+      const hold = new Set<string>();
+      const flag = (
+        r: (typeof rows)[number],
+        code: string,
+        message: string,
+        severity: "ERROR" | "WARNING" = "ERROR",
+      ) => {
+        if (severity === "ERROR") hold.add(r.row.id);
+        issues.push({
+          severity,
+          code,
+          message,
+          recordNo: r.item.recordNo,
+          physicalLine: r.item.physicalLine,
+          sourceDocKey: r.row.sourceKey,
+        });
+      };
+      if (rows.length > 0) {
+        const txnIds = rows.map((r) => r.row.sourceTxnId).filter((x): x is string => x !== null);
+        const taken = await tx.legacySalesDocument.findMany({
+          where: {
+            tenantId,
+            source,
+            batchId: { not: batch.id },
+            OR: [
+              { sourceKey: { in: rows.map((r) => r.row.sourceKey) } },
+              ...(txnIds.length ? [{ sourceTxnId: { in: txnIds } }] : []),
+            ],
+          },
+          select: { sourceKey: true, sourceTxnSpace: true, sourceTxnId: true },
+        });
+        const otherSource = await tx.legacySalesDocument.findMany({
+          where: {
+            tenantId,
+            source: { not: source },
+            batch: { status: { notIn: dead } },
+            OR: rows.map((r) => ({ sourceNumber: { equals: r.item.number, mode: "insensitive" } })),
+          },
+          select: { sourceNumber: true, sourceCustomerKey: true },
+        });
+        for (const r of rows) {
+          const keyTaken = taken.some(
+            (t: any) =>
+              t.sourceKey === r.row.sourceKey ||
+              (r.row.sourceTxnId !== null &&
+                t.sourceTxnSpace === r.row.sourceTxnSpace &&
+                t.sourceTxnId === r.row.sourceTxnId),
+          );
+          const crossSource = otherSource.some(
+            (o: any) =>
+              (o.sourceNumber ?? "").trim().toLowerCase() === r.item.number.toLowerCase() &&
+              normalizeCustomerName(o.sourceCustomerKey) === normalizeCustomerName(r.item.customer),
+          );
+          if (keyTaken) {
+            flag(
+              r,
+              OPEN_ITEM_ISSUE_CODES.OPEN_ITEM_KEY_TAKEN,
+              `Document ${r.item.number} is already staged by another import, so it was not staged.`,
+            );
+          } else if (crossSource) {
+            flag(
+              r,
+              STAGE_ISSUE_CODES.OPENING_ITEM_MATCH,
+              `Document ${r.item.number} of ${r.item.customer} is already staged from another source, so it was not staged.`,
+            );
+          }
+          if (hold.has(r.row.id)) continue;
+          const ids = byName.get(normalizeCustomerName(r.item.customer)) ?? [];
+          if (ids.length === 1) r.row.customerId = ids[0]!;
+          else
+            flag(
+              r,
+              OPEN_ITEM_ISSUE_CODES.UNKNOWN_CUSTOMER,
+              ids.length === 0
+                ? `No customer of this business is named ${r.item.customer}; the item is staged without one and no customer was made.`
+                : `${ids.length} customers of this business are named ${r.item.customer}; the item is staged without one.`,
+              "WARNING",
+            );
+          const before = prior.get(r.row.sourceKey);
+          if (before !== undefined && before !== r.row.contentHash) {
+            flag(
+              r,
+              OPEN_ITEM_ISSUE_CODES.OPEN_ITEM_CHANGED,
+              `Document ${r.item.number} changed since the last upload; the new figures replace it.`,
+              "WARNING",
+            );
+          }
+        }
+      }
+      const kept = rows.filter((r) => !hold.has(r.row.id)).map((r) => r.row);
+      if (kept.length > 0) await tx.legacySalesDocument.createMany({ data: kept });
+      if (issues.length > 0) {
+        await tx.legacyImportIssue.createMany({
+          data: issues.map((i) => ({
+            tenantId,
+            batchId: batch.id,
+            fileId,
+            recordNo: i.recordNo,
+            physicalLine: i.physicalLine ?? 0,
+            severity: i.severity,
+            code: i.code,
+            message: i.message,
+            sourceDocKey: i.sourceDocKey ?? null,
+          })),
+        });
+      }
+      const counts: OpeningCounts = {
+        kind: "OPEN_ITEMS",
+        zeroSkipped: read.zeroSkipped,
+        sourceAmounts: compactSource(read.sourceRows),
+      };
+      await tx.legacyImportBatch.update({ where: { id: batch.id }, data: { counts } });
+      return batch.id as string;
+    });
+    return this.summary(batchId);
+  }
+
+  /** The opening batch's reconcile and issue counts, read back through the tenant-scoped client. */
+  async summary(batchId: string): Promise<OpeningItemsView> {
+    await this.requireOn();
+    const t = this.prisma.forTenant();
+    const batch = await t.legacyImportBatch.findFirst({
+      where: { id: batchId, files: { some: { kind: "OPEN_ITEMS" } } },
+    });
+    if (!batch) {
+      throw new NotFoundException({
+        code: API_ERROR_CODES.LEGACY_IMPORT_BATCH_NOT_FOUND,
+        message: "Import not found.",
+      });
+    }
+    const counts = (batch.counts ?? {}) as Partial<OpeningCounts>;
+    const staged = await t.legacySalesDocument.findMany({
+      where: { batchId },
+      select: { sourceCustomerKey: true, kind: true, sourceBalance: true },
+    });
+    const severity = (s: "ERROR" | "WARNING") =>
+      t.legacyImportIssue.count({ where: { batchId, severity: s } });
+    return {
+      batchId,
+      status: batch.status,
+      source: batch.source,
+      cutoverDate: batch.cutoverDate ? batch.cutoverDate.toISOString().slice(0, 10) : null,
+      staged: staged.length,
+      zeroSkipped: counts.zeroSkipped ?? 0,
+      errors: await severity("ERROR"),
+      warnings: await severity("WARNING"),
+      reconcile: reconcileOpenItems(
+        counts.sourceAmounts ?? [],
+        staged.map((r) => ({
+          customer: r.sourceCustomerKey,
+          balance: (r.kind === "CREDIT_MEMO" ? -1 : 1) * Number(r.sourceBalance ?? 0),
+        })),
+      ),
+      notice: OPENING_ITEMS_NOTICE,
+    };
+  }
+
+  /** The tenant's live opening batch, or null when there is none yet. */
+  async current(): Promise<OpeningItemsView | null> {
+    await this.requireOn();
+    const live = await this.prisma.forTenant().legacyImportBatch.findFirst({
+      where: { status: { notIn: dead }, files: { some: { kind: "OPEN_ITEMS" } } },
+      select: { id: true },
+    });
+    return live ? this.summary(live.id) : null;
+  }
+}
