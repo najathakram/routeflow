@@ -45,7 +45,11 @@ import { sellingRestrictedCopy } from "./selling-restricted-copy";
 import { RULE_ERROR_COPY } from "./restriction-rule-errors";
 import { PRICE_RIGHTS_COPY } from "./price-rights-copy";
 import { paymentKeyRefusalCopy } from "@routeflow/types/payment-submit-key";
-import { ADJUSTMENT_KEY_REUSED_COPY, isAdjustmentKeyReused } from "@routeflow/types/sale-attempt";
+import {
+  ADJUSTMENT_KEY_REUSED_COPY,
+  invoiceCreateKeyCopy,
+  isAdjustmentKeyReused,
+} from "@routeflow/types/sale-attempt";
 import { paymentRefusalCopy } from "@routeflow/types/payment-refusal-copy";
 
 /**
@@ -623,6 +627,8 @@ export function genericToastCopy(err: unknown, surfaceRefusal?: string): string 
   // B1415 M1b: an adjustment key reused for a different adjustment means the first one landed. Fixed copy, by code
   // and reason (the stock adjustment hooks no longer touch the response body).
   if (isAdjustmentKeyReused(err)) return ADJUSTMENT_KEY_REUSED_COPY;
+  const invoiceKey = invoiceCreateKeyCopy(err); // IF-1a: POST /invoices' 409 reused key / 410 removed target
+  if (invoiceKey) return invoiceKey;
   const coded = codedToastCopy(err);
   if (coded) return coded;
   if (!err || typeof err !== "object") return GENERIC_COPY;

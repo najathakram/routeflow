@@ -737,6 +737,16 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
     });
   } else {
     const cfg = await import("./lib/config.mjs");
+    if (shouldRunRegisterSync(opts)) {
+      // one views writer per ops home: two on one specs clone fight for its lock (12-02 07:31Z)
+      const { claimViewsInstance } = await import("./lib/single-instance.mjs");
+      const seat = claimViewsInstance({
+        file: join(cfg.opsHome(env), "views-writer.json"),
+        now: Date.now() - process.uptime() * 1000, // the process's own start, as Get-Process reads it
+      });
+      if (!seat.claim) throw new StartupError(seat.line);
+      process.once("exit", seat.release);
+    }
     const { createCollector, mergeDeploys } = await import("./lib/collector.mjs");
     const { buildSnapshot } = await import("./lib/snapshot.mjs");
     const { exec } = await import("./lib/store.mjs");
