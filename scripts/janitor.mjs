@@ -111,6 +111,8 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep, win32 } from "node:path";
 import { pathToFileURL } from "node:url";
+import { censusLine, installCensus } from "./lib/wt-install-census.mjs";
+import { wtRootFor } from "./lib/wt-root.mjs";
 
 export const PROTECTED_WORKTREE_NAMES = new Set(["rf-migrate", "rf-crm-cloud"]);
 export const PROTECTED_BRANCHES = new Set(["master", "main"]);
@@ -3053,6 +3055,12 @@ function main() {
 
   const before = getFreeSpaceGb();
   console.log(`free space before: ${before.toFixed(1)} GB (target ${target} GB)`);
+  // 12-02: half the session trees were plain npm ci installs (~2 GB each) instead of store links. Say how many.
+  const census = installCensus(wtRootFor({ repoRoot }));
+  const named = census.plainTrees.slice(0, 10).join(", ");
+  console.log(
+    `${censusLine(census)}${named ? ` (plain: ${named}${census.plain > 10 ? ", ..." : ""})` : ""}`,
+  );
 
   // A probe name left by a run that died mid-rename: reported at the start in every mode, and an
   // --apply run changes nothing while one exists (never guess where the tree is).
