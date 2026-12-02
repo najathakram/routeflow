@@ -20,18 +20,14 @@ import {
 } from "../../../../lib/api/admin";
 import { useInvoicePdf } from "../../../../lib/api/invoices";
 import { fmtCalendarDate } from "../../../../lib/format-date";
-import {
-  INVOICE_LIST_COPY,
-  INVOICE_SORTS,
-  invoiceListParams,
-  sortChips,
-} from "../../../../lib/invoice-list-params";
+import { INVOICE_SORTS, invoiceListParams, sortChips } from "../../../../lib/invoice-list-params";
 import {
   calendarDayInZone,
   invoiceRowFigures,
   overdueLine,
 } from "../../../../lib/invoice-row-figures";
 import { printPdf } from "../../../../lib/print-pdf";
+import { printInvoiceRow } from "../../../../lib/invoice-row-print";
 import { showToast } from "../../../../lib/toast";
 
 const FILTERS = [
@@ -107,24 +103,8 @@ export default function InvoicesListScreen() {
         next.delete(inv.id);
         return next;
       });
-    pdf.mutate(inv.id, {
-      onSuccess: async (res) => {
-        if (!res?.url) {
-          done();
-          showToast("PDF is still generating, try again in a moment.");
-          return;
-        }
-        try {
-          await printPdf({ url: res.url, filename: `${inv.invoiceNumber || "invoice"}.pdf` });
-        } finally {
-          done();
-        }
-      },
-      onError: () => {
-        done();
-        showToast(INVOICE_LIST_COPY.printFailed);
-      },
-    });
+    // Each row awaits its own call's promise: a shared mutation's per-call callbacks would be dropped (R-787).
+    void printInvoiceRow(inv, { pdf, print: printPdf, toast: showToast, done });
   };
 
   return (

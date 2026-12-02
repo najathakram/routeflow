@@ -38,7 +38,11 @@ describe("mobile invoice list words (SA-C, #4713)", () => {
       path.join(__dirname, "../app/(operator)/(tabs)/invoices/index.tsx"),
       "utf8",
     );
-    expect(src).toContain("INVOICE_LIST_COPY.printFailed");
+    expect(src).toContain("printInvoiceRow(inv, {");
+    // The /pdf failure line is the row-print helper's (R-787 moved the print path there).
+    const printSrc = fs.readFileSync(path.join(__dirname, "../lib/invoice-row-print.ts"), "utf8");
+    expect(printSrc).toContain("INVOICE_LIST_COPY.printFailed");
+    expect(printSrc).not.toMatch(/Couldn't print the PDF.["']/);
     expect(src).toContain("overdueLine(daysOverdue)");
     expect(src).toContain("chips={sortChips()}");
     expect(src).not.toMatch(/days overdue|Couldn't print the PDF\.["']/);
