@@ -57,11 +57,17 @@ export class InvoicesController {
   ) {}
 
   @Post()
-  create(@Body() dto: CreateInvoiceDto, @CurrentUser() user: JwtPayload) {
+  create(
+    @Body() dto: CreateInvoiceDto,
+    @CurrentUser() user: JwtPayload,
+    // IF-1a: optional (an old client is unchanged); a retry with the same key and body returns the first invoice.
+    @Headers("idempotency-key") rawIdempotencyKey?: string,
+  ) {
     return this.invoicesService.create(dto, user, {
       source: "request",
-      warnSite: "invoices.manual",
-    }); // SA-982 PR-2: a client write
+      warnSite: "invoices.manual", // SA-982 PR-2: a client write
+      idempotencyKey: optionalIdempotencyKey(rawIdempotencyKey),
+    });
   }
 
   @RequirePermission("FINANCE", "ORDERS")
@@ -127,6 +133,7 @@ export class InvoicesController {
       actor: user?.sub ?? null,
       idempotencyKey: optionalIdempotencyKey(rawIdempotencyKey),
       refDedupe: refDedupeFromRequest(user, dto), // row 498: the staff "record anyway" flag
+      handSplit: { principal: user }, // W-1503 A3: this route only (shadow until the FINANCE switch-on)
     });
   }
 
@@ -227,8 +234,8 @@ export class InvoicesController {
     return this.invoicesService.updateTerms(id, dto);
   }
 
-  @Post(":id/send") send(@Param("id") id: string) {
-    return this.invoicesService.send(id);
+  @Post(":id/send") send(@Param("id") id: string, @CurrentUser() user: JwtPayload) {
+    return this.invoicesService.send(id, { principal: user }); // C-2: staff see the credit figures
   }
 
   /** Send the invoice as an actual email (marks as SENT). Optional `variant`
@@ -245,6 +252,7 @@ export class InvoicesController {
     const copyActorId = user?.impersonatedBy ? null : (user?.sub ?? null);
     return this.invoicesService.sendEmail(id, body?.email, variant, user?.sub ?? null, {
       copyActorId,
+      principal: user,
     });
   }
 

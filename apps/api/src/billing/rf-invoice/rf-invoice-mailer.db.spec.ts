@@ -61,7 +61,14 @@ describeDb("rf invoice mailer (DB)", () => {
       data: { name: "Acme Wholesale (test)", slug: SLUG, class: "TEST" },
     });
     tenantId = t.id;
-    svc = new RfInvoiceMailerService(prisma as any, notifier as any);
+    // PR-I: no card prompt here (runRemind's yield is proved in rf-invoice-mailer.service.spec.ts)
+    svc = new RfInvoiceMailerService(
+      prisma as any,
+      notifier as any,
+      {
+        noticeFacts: async () => null,
+      } as any,
+    );
   });
   afterAll(async () => {
     if (OLD.mode === undefined) delete process.env.RF_INVOICING_MODE;

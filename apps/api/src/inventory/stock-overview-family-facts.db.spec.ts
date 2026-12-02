@@ -210,9 +210,16 @@ describeDb("stock overview carries the catalog's family facts (W-1299) (db)", ()
     );
   };
 
+  /** A tenant admin of `tenantId`: the overview fills cost for this viewer, and these facts do not depend on it. */
+  const viewer = (tenantId: string) => ({
+    sub: "u-admin",
+    tenantId,
+    role: "TENANT_ADMIN" as const,
+  });
+
   /** What the Stock tab reads now. */
   const overviewFacts = async (tenantId: string): Promise<Map<string, Facts>> => {
-    const rows: any[] = await ctx.run(tenantId, () => inventory.getStockOverview());
+    const rows: any[] = await ctx.run(tenantId, () => inventory.getStockOverview(viewer(tenantId)));
     return new Map(
       rows.map((r) => [
         r.id,
@@ -282,7 +289,7 @@ describeDb("stock overview carries the catalog's family facts (W-1299) (db)", ()
   });
 
   it("the parent summary sent to the browser is the name only", async () => {
-    const rows: any[] = await ctx.run(tenantA, () => inventory.getStockOverview());
+    const rows: any[] = await ctx.run(tenantA, () => inventory.getStockOverview(viewer(tenantA)));
     const variant = rows.find((r) => r.id === ids["fam-blue"]);
 
     expect(variant.parent).toEqual({ name: `Acme Vape ${run}` });

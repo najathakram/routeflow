@@ -175,7 +175,7 @@ export interface PlanChangePreview {
   proratedNow: number | null;
   /** CHECKOUT only (AUTOPAY-1 PR-1): the first full charge, the anchor the checkout session would use; the quote sends null otherwise. */
   firstChargeAt?: Date | null;
-  /** CHECKOUT only (AUTOPAY-1 PR-1, C3): the plan's monthly the pick session bills (BillingService.checkoutPickMonthly); null otherwise. */
+  /** CHECKOUT only (AUTOPAY-1 PR-1, C3): the plan's monthly the pick session bills (BillingService.checkoutPickLines); null otherwise. */
   monthly?: number | null;
   /** When a scheduled DOWNGRADE takes effect (period end); null otherwise. */
   effectiveAt: Date | null;
@@ -373,6 +373,17 @@ export type AddonBilling = AddonBillingMode;
  * Payment rails (Stripe card capture) are orthogonal (BillingService/StripeService);
  * this service owns the internal entitlement state.
  */
+/**
+ * AUTOPAY-1 PR-G / W2: the ONE 503 for a card-first switch that cannot be read when the pick would go to Checkout. The plan
+ * gate and the quote both throw it; nothing copies its words (SA-C 7307573633).
+ */
+export function cardFirstUnavailable(): ServiceUnavailableException {
+  return new ServiceUnavailableException({
+    code: API_ERROR_CODES.CARD_FIRST_UNAVAILABLE,
+    message: "Couldn't change your plan right now. Nothing was changed. Try again in a moment.",
+  });
+}
+
 @Injectable()
 export class SubscriptionMutationService {
   constructor(
@@ -460,11 +471,10 @@ export class SubscriptionMutationService {
     if (flag === "unknown") {
       // Checkout is the op that would make a card-less business ACTIVE for free; the rest answer as the flag off.
       if (outcome.kind !== "CHECKOUT") return;
-      throw new ServiceUnavailableException({
-        code: API_ERROR_CODES.CARD_FIRST_UNAVAILABLE,
-        message:
-          "We couldn't check how this plan is paid for. Nothing was changed. Try again in a moment.",
-      });
+      this.logger.error(
+        `card-first flag unreadable: refused ${op} for tenant ${tenantId} (would activate with no card)`,
+      );
+      throw cardFirstUnavailable();
     }
     if (outcome.kind === "PROCEED") return;
     if (outcome.kind === "REFUSE") throw planGateRefusal(outcome.code);
@@ -2535,11 +2545,13 @@ export class SubscriptionMutationService {
   ): Promise<{
     lineItems: ReturnType<typeof checkoutAddonLineItem>[];
     skus: string[];
+    /** The catalog name of each line, `names[i]` for `lineItems[i]` (the pick confirm lists them). */
+    names: string[];
     /** Quiet reads only: add-ons dropped for an unparseable includedAtPlan (a user's checkout throws instead). */
     invalid: { sku: string; value: string }[];
   }> {
     const invalid: { sku: string; value: string }[] = [];
-    const none = { lineItems: [], skus: [], invalid };
+    const none = { lineItems: [], skus: [], names: [], invalid };
     // SA-693: a comp is a platform grant — never billed, so never a line and never a reason to refuse.
     const active = await this.prisma.tenantAddon.findMany({
       where: billableAddonWhere({ tenantId, active: true }),
@@ -2626,6 +2638,7 @@ export class SubscriptionMutationService {
         ),
       ),
       skus: billable.map((b) => b.def.sku),
+      names: billable.map((b) => b.def.name),
       invalid,
     };
   }

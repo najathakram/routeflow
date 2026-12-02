@@ -29,7 +29,7 @@ on:
       # Files these tests read outside the folders above, directly or through a module they import
       # (scripts/ci/path-filters.test.mjs follows imports transitively and fails when one is missing):
       # gitleaks-config, static-claims, launch-once -> heavy-slot -> janitor, and the merge desk's
-      # registry-root and review-tier chains (#4615), graph-job.test.mjs -> graph-core.cjs, and
+      # registry-root and review-tier chains (#4615), graph-job.test.mjs -> graph-core.cjs, graph-python.mjs and graph-stamp.mjs, and
       # code-map-job.test.mjs -> code-map-gen.mjs -> graph-core.cjs.
       - ".gitleaks.toml"
       - "**/.env.example"
@@ -42,6 +42,10 @@ on:
       # pr-form's trailer rule, shared with stop.mjs Gates 2/3 (#4727), and what the scan follows from
       # bookkeeping-trailer.test.mjs's stop.mjs source pin (the hook's registry and plane chains).
       - "scripts/lib/bookkeeping-trailer.mjs"
+      # The push gates' no-code rule, which the merge desk's trailer waiver (read-rule.mjs trailerExempt) imports:
+      # desk.test.mjs, queue.test.mjs and replay.test.mjs load it through read-rule.mjs.
+      - "scripts/lib/docs-only.mjs"
+      - "scripts/lib/hook-fired.mjs"
       - "scripts/campaign/**"
       - "scripts/lib/mkdir-lock.mjs"
       - "scripts/lib/register-freshness.mjs"
@@ -57,9 +61,13 @@ on:
       - "scripts/lib/check-git-hooks.mjs"
       - "scripts/lib/scrubbed-git-env.cjs"
       - "scripts/lib/graph-core.cjs"
+      - "scripts/lib/graph-python.mjs"
+      - "scripts/lib/graph-stamp.mjs"
       - "scripts/code-map-gen.mjs"
       # scripts/ci/workflows.test.mjs (W-1547 guard) reads the verify chain to see which tests CI runs.
       - "scripts/verify-chain.txt"
+      # scripts/fleet/record-builder.test.mjs pins where .husky/pre-push hands its refs to record-builder.
+      - ".husky/pre-push"
   # Every master push, unfiltered (ci.yml rule 3, 2026-11-30): this job's tests read files outside
   # its own paths, so a merge another check owned can still turn it red (#4625). master-green reads it.
   push:
