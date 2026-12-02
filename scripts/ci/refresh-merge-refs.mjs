@@ -16,7 +16,7 @@
 // --apply acts, at most --cap reopens per run (default 10), because every reopen queues a full CI run.
 //
 //   node scripts/ci/refresh-merge-refs.mjs --since-master <sha> [--apply] [--cap 10]
-//        [--poll-sec 10] [--timeout-sec 120] [--repo owner/name]
+//        [--only 12,34] [--poll-sec 10] [--timeout-sec 120] [--repo owner/name]
 //
 // Exit 0 when it ran (outcomes are printed one PR per line), 2 on a usage error.
 import { execFileSync } from "node:child_process";
@@ -26,7 +26,15 @@ import { fileURLToPath } from "node:url";
 const CI_PATH = ".github/workflows/ci.yml";
 
 export function parseArgs(argv) {
-  const o = { apply: false, cap: 10, pollSec: 10, timeoutSec: 120, sinceMaster: null, repo: null };
+  const o = {
+    apply: false,
+    cap: 10,
+    pollSec: 10,
+    timeoutSec: 120,
+    sinceMaster: null,
+    repo: null,
+    only: null,
+  };
   const num = (flag, v) => {
     const n = Number(v);
     if (!Number.isInteger(n) || n < 1)
@@ -39,7 +47,11 @@ export function parseArgs(argv) {
     else if (a === "--dry-run") o.apply = false;
     else if (a === "--since-master") o.sinceMaster = argv[++i];
     else if (a === "--repo") o.repo = argv[++i];
-    else if (a === "--cap") o.cap = num(a, argv[++i]);
+    else if (a === "--only") {
+      const v = String(argv[++i] ?? "");
+      if (!/^\d+(,\d+)*$/.test(v)) throw new Error(`--only needs PR numbers like 12,34, got ${v}`);
+      o.only = v.split(",").map(Number);
+    } else if (a === "--cap") o.cap = num(a, argv[++i]);
     else if (a === "--poll-sec") o.pollSec = num(a, argv[++i]);
     else if (a === "--timeout-sec") o.timeoutSec = num(a, argv[++i]);
     else throw new Error(`unknown argument ${a}`);
@@ -176,6 +188,7 @@ export function refreshAll(o, deps) {
   const out = [];
   let acted = 0;
   for (const pr of prs.sort((a, b) => a.number - b.number)) {
+    if (o.only && !o.only.includes(pr.number)) continue;
     const run = latestCiRun(gh, repo, pr.headSha);
     if (!isCandidate(pr, run, masterAt)) {
       // A red run created after master can still have tested an older merge: a `reopened` event

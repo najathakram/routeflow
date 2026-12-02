@@ -8,6 +8,29 @@ const OLD_BASE = "b".repeat(40);
 const NEW_BASE = "c".repeat(40);
 const MASTER_AT = "2026-12-01T22:31:23Z";
 
+test("--only limits the run to the named PRs; others are never polled or reopened", () => {
+  assert.deepEqual(parseArgs(["--since-master", T, "--only", "3,1"]).only, [3, 1]);
+  assert.throws(() => parseArgs(["--since-master", T, "--only", "3,x"]), /--only/);
+  const prs = [1, 2, 3].map((n) => ({ number: n, headSha: `h${n}` }));
+  const runs = Object.fromEntries(prs.map((p) => [p.headSha, red(p.headSha)]));
+  const refs = Object.fromEntries(
+    prs.map((p) => [p.number, { fresh: { sha: `f${p.number}`, parents: [NEW_BASE, p.headSha] } }]),
+  );
+  const { deps, calls } = fakeWorld({ prs, runs, refs });
+  const res = refreshAll(
+    { sinceMaster: T, apply: true, cap: 10, pollSec: 10, timeoutSec: 30, only: [1, 3] },
+    deps,
+  );
+  assert.deepEqual(
+    res.map((r) => [r.pr, r.outcome]),
+    [
+      [1, "reopened"],
+      [3, "reopened"],
+    ],
+  );
+  assert.ok(!calls.some((c) => c.join(" ").includes("pull/2/") || c.join(" ") === "gh pr close 2"));
+});
+
 test("parseArgs: dry run by default, cap 10, --since-master required", () => {
   const o = parseArgs(["--since-master", T]);
   assert.equal(o.apply, false);
