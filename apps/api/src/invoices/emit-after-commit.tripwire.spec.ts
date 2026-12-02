@@ -15,22 +15,28 @@ const SRC = path.resolve(__dirname, "..");
 const TX_OPENERS = /(^|\.)(tenantTransaction|\$transaction|withAfterCommit|withPaymentEditRef)$/;
 const DIRECT_EMIT = /(^|\.)gateway\.emit\w+$/;
 
-/** Every non-spec .ts file under invoices/, as "invoices/<rel>" with "/" separators. */
-function invoicesSources(dir = path.join(SRC, "invoices")): string[] {
+/** The folders a payments body may live in: invoices/ today, payments/ once C1b moves it (db-path-gate.spec GUARDED). */
+const GUARDED = ["invoices", "payments"];
+
+/** Every non-spec .ts file under the guarded folders, as "<folder>/<rel>" with "/" separators. */
+function invoicesSources(dirs = GUARDED.map((d) => path.join(SRC, d))): string[] {
   const out: string[] = [];
-  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-    const p = path.join(dir, e.name);
-    if (e.isDirectory()) out.push(...invoicesSources(p));
-    else if (/\.ts$/.test(e.name) && !/\.(spec|test)\.ts$/.test(e.name))
-      out.push(path.relative(SRC, p).replace(/\\/g, "/"));
+  for (const dir of dirs) {
+    if (!fs.existsSync(dir)) continue; // payments/ does not exist until C1b
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) out.push(...invoicesSources([p]));
+      else if (/\.ts$/.test(e.name) && !/\.(spec|test)\.ts$/.test(e.name))
+        out.push(path.relative(SRC, p).replace(/\\/g, "/"));
+    }
   }
   return out.sort();
 }
 
-// Hygiene C1a: every invoices source file, not a hand list, so a body moved to a new invoices file stays scanned.
+// Hygiene C1a: every invoices and payments source file, not a hand list, so a moved body stays scanned.
 const SCAN_LIST = [...invoicesSources(), "credit-notes/credit-notes.service.ts"];
 
-/** Matches of `re` summed over every invoices source file (a body may move between them; the total may not drop). */
+/** Matches of `re` summed over every guarded source file (a body may move between them; the total may not drop). */
 function invoicesTotal(re: RegExp): number {
   return invoicesSources().reduce(
     (n, rel) => n + (fs.readFileSync(path.join(SRC, rel), "utf8").match(re)?.length ?? 0),
