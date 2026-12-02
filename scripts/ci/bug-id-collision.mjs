@@ -32,6 +32,26 @@ export const bugIds = (paths, dir = BUGS_DIR) => {
   return [...new Set(paths.map((p) => re.exec(p)?.[1]).filter(Boolean))].sort();
 };
 
+// The open-PR block. `bugs.mjs file` (scripts/lib/bug-id-claims.mjs) reads the same ids before it mints
+// one (B1585), so the check here and the mint there can never disagree about what an open PR holds.
+const OPEN_PRS = `pullRequests(states: OPEN, first: 100, orderBy: { field: CREATED_AT, direction: ASC }) {
+      pageInfo {
+        hasNextPage
+      }
+      nodes {
+        number
+        files(first: 100) {
+          pageInfo {
+            hasNextPage
+          }
+          nodes {
+            path
+            changeType
+          }
+        }
+      }
+    }`;
+
 export const queryFor = (dir) => `query ($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     object(expression: "master:${dir}") {
@@ -52,28 +72,19 @@ export const queryFor = (dir) => `query ($owner: String!, $name: String!, $numbe
         }
       }
     }
-    pullRequests(states: OPEN, first: 100, orderBy: { field: CREATED_AT, direction: ASC }) {
-      pageInfo {
-        hasNextPage
-      }
-      nodes {
-        number
-        files(first: 100) {
-          pageInfo {
-            hasNextPage
-          }
-          nodes {
-            path
-            changeType
-          }
-        }
-      }
-    }
+    ${OPEN_PRS}
   }
 }`;
 export const QUERY = BUGS_DIR && queryFor(BUGS_DIR);
 
-const addedIds = (files, dir) =>
+/** Just the open PRs (no master, no PR number): what `bugs.mjs file` asks before it mints an id. */
+export const OPEN_PRS_QUERY = `query ($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    ${OPEN_PRS}
+  }
+}`;
+
+export const addedIds = (files, dir) =>
   bugIds(
     (files?.nodes ?? []).filter((f) => f.changeType === "ADDED").map((f) => f.path),
     dir,

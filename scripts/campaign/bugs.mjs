@@ -118,6 +118,13 @@ import {
   syncStatePath,
 } from "../lib/registry-root.mjs";
 import { checkRegisterFresh, freshnessRepoFor } from "../lib/register-freshness.mjs";
+import {
+  claimId as claimBugId,
+  claimNext,
+  claimsDirFor,
+  prMax,
+  readOpenPrClaims,
+} from "../lib/bug-id-claims.mjs";
 import { commitRecord, discardRegistry } from "../lib/registry-records.mjs";
 import { RegistryError, withRegistryWrite } from "../lib/registry-write.mjs";
 import { normalizeEvidence } from "./normalize-evidence.mjs";
@@ -458,6 +465,9 @@ cmds.file = (args) => {
   // already holds (B1291, B1292); refuse before any lock or write. Also applies to --id (a stale tree
   // can accept a reservation master already used). A fixture BUGS_ROOT skips it; a BUGS_ROOT that is
   // this repo's own register (plane-intake --apply) does not (freshnessRepoFor).
+  // B1585: `claims` (filled below) adds the ids other lanes hold; null for a fixture BUGS_ROOT and in
+  // clone mode.
+  let claims = null;
   if (registryMode() !== "clone") {
     const prefix = registrySource().prefix;
     const repoDir = freshnessRepoFor(process.env, REPO_ROOT, prefix);
@@ -474,6 +484,28 @@ cmds.file = (args) => {
             `Bring origin/master into that tree first (on master: git pull --ff-only; on a branch: ` +
             `git merge origin/master), or file from a fresh worktree off origin/master.`,
         );
+      // B1585: a tree level with master still cannot see ids other lanes hold. Count this machine's
+      // claim ledger and the ids open PRs add (bug-id-claims.mjs). Fail closed, like the fetch above.
+      const bugsDir = `${prefix}/bugs`;
+      let open;
+      try {
+        open = readOpenPrClaims({ env: process.env, repoDir, bugsDir });
+      } catch (e) {
+        fail(
+          `refusing to mint a bug id: could not read the ids open PRs hold (${e.message}). ` +
+            `Retry in a minute; the id would otherwise collide with a PR on another machine.`,
+        );
+      }
+      for (const w of open.warnings) console.error(`bugs: warning: ${w}`);
+      const branch = spawnSync("git", ["-C", repoDir, "rev-parse", "--abbrev-ref", "HEAD"], {
+        encoding: "utf8",
+        env: scrubbedGitEnv(),
+      }).stdout?.trim();
+      claims = {
+        dir: claimsDirFor(process.env),
+        prIds: open.ids,
+        who: { tree: repoDir, branch: branch || null, pid: process.pid },
+      };
     }
   }
 
@@ -524,8 +556,28 @@ cmds.file = (args) => {
       if (existsSync(recordPath(explicitId)))
         fail(`--id ${explicitId} already has a record at ${recordPath(explicitId)}`);
     }
+    // B1585: take the id in this machine's claim ledger before anything is written. An auto-mint
+    // starts past every id an open PR adds and every id claimed here, and skips a claim it loses.
+    // A claimed id that a later refusal leaves unfiled stays skipped: reserved is not abandoned.
+    let mintedId = explicitId ?? `B${maxId + 1}`;
+    if (claims) {
+      if (explicitId) {
+        const prs = claims.prIds.get(explicitId);
+        if (prs)
+          fail(
+            `--id ${explicitId} is already added by open PR ${prs.map((n) => `#${n}`).join(", ")}`,
+          );
+        const c = claimBugId(claims.dir, explicitId, claims.who);
+        if (!c.ok)
+          fail(
+            `--id ${explicitId} is already claimed on this machine` +
+              (c.holder?.tree ? ` by ${c.holder.tree} (${c.holder.branch ?? "no branch"})` : "") +
+              ` (${join(claims.dir, explicitId)})`,
+          );
+      } else mintedId = claimNext(claims.dir, Math.max(maxId, prMax(claims.prIds)), claims.who);
+    }
     const bug = {
-      id: explicitId ?? `B${maxId + 1}`,
+      id: mintedId,
       title,
       location,
       severity,
@@ -8283,13 +8335,38 @@ cmds["self-test"] = () => {
       cfg(b);
       return { origin, a, b };
     };
-    const fileIn = (tree, extra = []) =>
-      runCli(
-        ["file", "freshness fixture", "--location", "x.ts", "--severity", "low", ...extra],
+    // B1585: every fixture tree of one build shares that build's claim ledger and open-PR answer
+    // (BUGS_ID_CLAIMS_DIR, BUGS_OPEN_PRS_FILE), never the machine's real ledger or GitHub.
+    const prsData = (nodes, more = false) =>
+      JSON.stringify({
+        data: { repository: { pullRequests: { pageInfo: { hasNextPage: more }, nodes } } },
+      });
+    const prNode = (number, ...ids) => ({
+      number,
+      files: {
+        pageInfo: { hasNextPage: false },
+        nodes: ids.map((id) => ({ path: `${PFX}/bugs/${id}.md`, changeType: "ADDED" })),
+      },
+    });
+    const setPrs = (tree, body) => writeFileSync(join(tree, "..", "open-prs.json"), body);
+    const fileIn = (tree, extra = [], title = "freshness fixture") => {
+      const base = join(tree, "..");
+      if (!existsSync(join(base, "open-prs.json"))) setPrs(tree, prsData([]));
+      return runCli(
+        ["file", title, "--location", "x.ts", "--severity", "low", ...extra],
         join(tree, PFX),
         undefined,
-        { BUGS_FRESHNESS_REPO: tree },
+        {
+          BUGS_FRESHNESS_REPO: tree,
+          BUGS_ID_CLAIMS_DIR: join(base, "claims"),
+          BUGS_OPEN_PRS_FILE: join(base, "open-prs.json"),
+        },
       );
+    };
+    const claimsOf = (tree) => {
+      const d = join(tree, "..", "claims");
+      return existsSync(d) ? readdirSync(d).sort() : [];
+    };
     const catalogueOf = (tree) => readFileSync(join(tree, PFX, "bugs.jsonl"), "utf8");
     const recordsIn = (tree) =>
       readdirSync(join(tree, PFX), { recursive: true }).filter(
@@ -8394,6 +8471,90 @@ cmds["self-test"] = () => {
           "freshness: --id on a stale tree is refused",
           [r.code, /behind origin\/master/.test(r.out)],
           [1, true],
+        );
+      }
+      // 8. B1585: two trees level with origin/master used to mint the SAME id (B1580 three times on
+      // 12-02). The machine-local claim ledger hands the second tree the next id.
+      {
+        const { a, b } = build("two-trees");
+        const ra = fileIn(a, [], "tree a's bug");
+        const rb = fileIn(b, [], "tree b's bug");
+        check(
+          "REG-B1585 two trees current with master mint different ids (B3, then B4)",
+          [ra.code, /filed B3\b/.test(ra.out), rb.code, /filed B4\b/.test(rb.out)],
+          [0, true, 0, true],
+        );
+        check("REG-B1585 both mints are claimed on this machine", claimsOf(a), ["B3", "B4"]);
+        const holder = JSON.parse(readFileSync(join(a, "..", "claims", "B4"), "utf8"));
+        check("REG-B1585 a claim names the tree that took it", holder.tree, b);
+      }
+      // 9. an open PR (another machine) adds B3 and B5: the next id is B6, never a hole below it.
+      {
+        const { a } = build("open-pr");
+        setPrs(a, prsData([prNode(4700, "B3"), prNode(4701, "B5")]));
+        const r = fileIn(a);
+        check(
+          "REG-B1585 ids open PRs add are taken: a fresh tree mints B6 past #4701's B5",
+          [r.code, /filed B6\b/.test(r.out)],
+          [0, true],
+        );
+      }
+      // 10. --id that an open PR adds is refused, naming the PR; one no PR holds is still accepted.
+      {
+        const { a } = build("open-pr-id");
+        setPrs(a, prsData([prNode(4700, "B7")]));
+        const before = catalogueOf(a);
+        const r = fileIn(a, ["--id", "B7"]);
+        check(
+          "REG-B1585 --id an open PR adds is refused, naming the PR",
+          [r.code, /B7/.test(r.out), /#4700/.test(r.out), catalogueOf(a) === before],
+          [1, true, true, true],
+        );
+        const ok = fileIn(a, ["--id", "B8"]);
+        check(
+          "REG-B1585 --id no one holds is accepted",
+          [ok.code, /filed B8\b/.test(ok.out)],
+          [0, true],
+        );
+      }
+      // 11. --id another tree on this machine already claimed is refused.
+      {
+        const { a, b } = build("claimed-id");
+        const ra = fileIn(a, ["--id", "B9"], "tree a's bug");
+        const before = catalogueOf(b);
+        const rb = fileIn(b, ["--id", "B9"], "tree b's bug");
+        check(
+          "REG-B1585 --id claimed by another tree on this machine is refused",
+          [ra.code, rb.code, /B9 is already claimed/.test(rb.out), catalogueOf(b) === before],
+          [0, 1, true, true],
+        );
+      }
+      // 12. fail closed: the open-PR read fails, so nothing is minted or claimed.
+      {
+        const { a } = build("prs-down");
+        setPrs(a, JSON.stringify({ errors: [{ message: "rate limited" }] }));
+        const before = catalogueOf(a);
+        const r = fileIn(a);
+        check(
+          "REG-B1585 an open-PR read that fails refuses the mint (catalogue and ledger untouched)",
+          [
+            r.code,
+            /could not read the ids open PRs hold/.test(r.out),
+            catalogueOf(a) === before,
+            claimsOf(a),
+          ],
+          [1, true, true, []],
+        );
+      }
+      // 13. a partial read (over 100 open PRs) warns loudly and still mints.
+      {
+        const { a } = build("prs-more");
+        setPrs(a, prsData([prNode(4700, "B4")], true));
+        const r = fileIn(a);
+        check(
+          "REG-B1585 more than 100 open PRs warns and still mints past what it read",
+          [r.code, /more than 100 open PRs/.test(r.out), /filed B5\b/.test(r.out)],
+          [0, true, true],
         );
       }
       // 7. which repo is checked: a fixture BUGS_ROOT skips, but a BUGS_ROOT that is this repo's own
