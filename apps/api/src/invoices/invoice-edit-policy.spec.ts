@@ -3,6 +3,7 @@ import type { JwtPayload } from "../auth/jwt-payload.interface";
 import {
   EDITABLE_ISSUED_STATUSES,
   INVOICE_EDIT_REFUSAL_MESSAGES,
+  cutsOf,
   invoiceEditDecision,
   invoiceStaffDetailFields,
   loadInvoiceEditInputs,
@@ -374,5 +375,46 @@ describe("loadInvoiceEditInputs and invoiceStaffDetailFields", () => {
     expect(Object.keys(out)).toEqual(
       expect.arrayContaining(["sendState", "sendLocked", "editAction", "editBlocked"]),
     );
+  });
+});
+
+describe("REG-B1536: the DRAFT branch refuses a cut below credit, never an increase", () => {
+  const stored = [
+    { id: "l1", qty: 15, subtotal: 150 },
+    { id: "l2", qty: 5, subtotal: 50 },
+  ];
+  const credited = {
+    creditByLine: { l1: { qty: 15, amount: 150, items: 1 } },
+    uncitedCredit: false,
+  };
+
+  it("cutsOf keeps only lowered, dropped or re-producted lines", () => {
+    expect(
+      cutsOf(stored, {
+        l1: { qty: 0, subtotal: 0 },
+        l2: { qty: 6, subtotal: 60 },
+      }),
+    ).toEqual({ l1: { qty: 0, subtotal: 0 } });
+    expect(cutsOf(stored, { l2: { qty: 5, subtotal: 50, productChanged: true } })).toEqual({
+      l2: { qty: 5, subtotal: 50, productChanged: true },
+    });
+  });
+
+  it("removing the credited line of a DRAFT is CREDIT (today: EDIT, the total drops to 50.00)", () => {
+    const d = invoiceEditDecision(base({ status: InvoiceStatus.DRAFT, ...credited }), {
+      money: true,
+      lineChanges: cutsOf(stored, { l1: { qty: 0, subtotal: 0 } }),
+    });
+    expect(d.blocked).toMatchObject({ reason: "CREDIT" });
+  });
+
+  it("raising the credited line, or cutting an uncredited one, is still EDIT", () => {
+    for (const change of [{ l1: { qty: 20, subtotal: 200 } }, { l2: { qty: 1, subtotal: 10 } }])
+      expect(
+        invoiceEditDecision(base({ status: InvoiceStatus.DRAFT, ...credited }), {
+          money: true,
+          lineChanges: cutsOf(stored, change),
+        }),
+      ).toEqual({ action: "EDIT", blocked: null });
   });
 });

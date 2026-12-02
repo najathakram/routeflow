@@ -542,6 +542,7 @@ describe("SA-893: every transaction takes Return -> Order -> Invoice -> CreditNo
     "invoices/order-billing-lock.ts#withOrderBillingLock": "Order > Invoice",
     "orders/counter-sale/counter-sale-void.service.ts#voidInTx": "Order > Invoice",
     "orders/edit-overpay-judge.ts#assertEditCannotOverpay": "Order > Invoice",
+    "orders/edit-overpay-judge.ts#assertNoCutBelowCredit": "Order > Invoice", // B1595: the credit floor, withOrderBillingLock first
     "orders/order-cancel-impact.ts#lockOrderAndInvoicesInTx": "Order > Invoice",
     "orders/order-cancel-impact.ts#lockOrderForCancel": "Order > Invoice",
     "orders/order-cancel-tx.ts#cancelOrderInTx": "Order > Invoice",

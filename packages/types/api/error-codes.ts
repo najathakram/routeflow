@@ -420,6 +420,8 @@ export const API_ERROR_CODES = {
   /** B693 (SA-839): unvoid refused because the invoice's order is CANCELLED; nothing is written. 409. */
   UNVOID_ORDER_CANCELLED: "UNVOID_ORDER_CANCELLED",
   ORDER_EDIT_WOULD_OVERPAY: "ORDER_EDIT_WOULD_OVERPAY",
+  /** B1595: an order edit cut an invoice line below what a live credit note or return already took. 409. */
+  ORDER_EDIT_BELOW_CREDIT: "ORDER_EDIT_BELOW_CREDIT",
   ORDER_EDIT_EMPTIES_INVOICE: "ORDER_EDIT_EMPTIES_INVOICE",
   FULFIL_METHOD_NOT_OFFERED: "FULFIL_METHOD_NOT_OFFERED",
   ORDER_WITH_CARRIER_NO_CANCEL: "ORDER_WITH_CARRIER_NO_CANCEL",

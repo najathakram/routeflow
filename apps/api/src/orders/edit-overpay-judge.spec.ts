@@ -289,4 +289,72 @@ describe("assertEditCannotOverpay", () => {
     });
     expect(db.invoiceUpdateCalls).toHaveLength(0);
   });
+
+  describe("REG-B1595: the credit floor on every order-door edit (B1593 decision R2 + sequencing addendum)", () => {
+    /** A live credit note on inv-1: by default one item citing 70 of ii-1's 90 units ($70). */
+    const creditNote = (items: unknown[] = [{ invoiceItemId: "ii-1", qty: 70, amount: 70 }]) =>
+      (prisma as any).creditNote.findMany.mockResolvedValue([{ items }]);
+    /** The edit's LOCKED pre-edit lines, read before the edit writes. */
+    const heldBefore = () => db.orderItems.map((l) => ({ ...l }));
+    const edit = (held: unknown[], role: string, postDeliveryEdit: boolean) =>
+      judgeEditTail({ invoices: service, tenantId: "test-tenant" }, tx, "ord-1", {
+        heldItems: held as any,
+        postDeliveryEdit,
+        role,
+      });
+    const setLine = (qty: number) => {
+      Object.assign(db.line("oi-1"), { qty, subtotal: qty });
+      Object.assign(db.orders.get("ord-1")!, { subtotal: qty, total: qty + 10 });
+    };
+
+    it("REG-B1595 J2: the credit floor refuses a cut of a cited line below its credited qty and names the line, for an office, a driver and a buyer edit; an increase of the same line passes", async () => {
+      seedDelivered();
+      creditNote();
+      const held = heldBefore();
+      cutThirty(); // 90 -> 60, below the 70 already credited
+      // office and driver after delivery (the re-sync's planned rows), buyer before it (not projected: fails closed)
+      for (const [role, post] of [
+        ["TENANT_ADMIN", true],
+        ["DRIVER", true],
+        ["CUSTOMER", false],
+      ] as const) {
+        // wrong value (unfixed): the judge resolves `false` (200) for all three; nothing refuses the cut
+        const err: any = await edit(held, role, post).catch((e) => e);
+        expect([role, err]).toEqual([role, expect.any(ConflictException)]);
+        expect(err.getResponse()).toMatchObject({
+          code: "ORDER_EDIT_BELOW_CREDIT",
+          invoiceId: "inv-1",
+          invoiceItemId: "ii-1",
+          orderItemId: "oi-1",
+          credited: { qty: 70, amount: 70 },
+          next: { qty: 60, subtotal: 60 },
+        });
+        expect(err.getResponse().message).toContain("can't go below 70");
+      }
+      // the buyer's edit reaches the floor with no overpay scope: it takes the billing lock itself
+      expect(sql.slice(-2)).toEqual(["lock:Order", "lock:Invoices"]);
+      expect(db.invoiceUpdateCalls).toHaveLength(0);
+      setLine(120); // the same line raised 90 -> 120: an increase always passes
+      await expect(edit(held, "TENANT_ADMIN", true)).resolves.toBe(false);
+      setLine(70); // a cut that stays at the credited quantity passes
+      await expect(edit(held, "DRIVER", true)).resolves.toBe(false);
+      await expect(edit(held, "CUSTOMER", false)).resolves.toBe(false);
+    });
+
+    it("REG-B1595 J4: a credit note citing no line refuses a cut ({ uncited: true }), never an increase; no credit = no floor", async () => {
+      seedDelivered();
+      creditNote([{ invoiceItemId: null, qty: 0, amount: 25 }]);
+      const held = heldBefore();
+      cutThirty();
+      // wrong value (unfixed): resolves `false` (200)
+      await expect(edit(held, "TENANT_ADMIN", true)).rejects.toMatchObject({
+        response: expect.objectContaining({ code: "ORDER_EDIT_BELOW_CREDIT", uncited: true }),
+      });
+      setLine(120);
+      await expect(edit(held, "TENANT_ADMIN", true)).resolves.toBe(false);
+      (prisma as any).creditNote.findMany.mockResolvedValue([]);
+      cutThirty();
+      await expect(edit(held, "OPERATOR", true)).resolves.toBe(false);
+    });
+  });
 });
