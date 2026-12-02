@@ -49,6 +49,7 @@ function input(
   return {
     subscription: {
       status: "ACTIVE",
+      cancelAtPeriodEnd: false,
       trialEndsAt: null,
       readOnlyReason: null,
       pastDueInvoiceId: null,
@@ -475,6 +476,15 @@ describe("billingStatusOf: the role rule (staff see the sentence, never a button
       input({ nextCharge: { amount: 49.5, date: "2026-12-01T03:00:00.000Z" } }, {}, false),
     );
     expect(view).toEqual({ state: "paid_up", amount: null, dueOn: null, action: null });
+  });
+
+  it("a card on file with cancelAtPeriodEnd is not paid_up", () => {
+    // AUTOPAY-1 PR-S: a scheduled cancel means no automatic payment is coming; never "paid up" on it.
+    const cancelling = {
+      cancelAtPeriodEnd: true,
+      nextCharge: { amount: 49.5, date: "2026-12-01T03:00:00.000Z" },
+    };
+    expect(billingStatusOf(input(cancelling)).state).toBe("none");
   });
 
   it("S3: an OPERATOR on a catch-up due 49.99 keeps the amount (today's pinned line), no action", () => {

@@ -39,6 +39,8 @@ export class ProductFamiliesController {
     @Body() dto: UpdateFamilyVariantsDto,
     @CurrentUser() user: JwtPayload,
   ) {
-    return this.families.updateVariants(id, dto, user.sub ?? null);
+    return this.families.updateVariants(id, dto, user.sub ?? null, {
+      impersonatedBy: user.impersonatedBy ?? null,
+    });
   }
 }

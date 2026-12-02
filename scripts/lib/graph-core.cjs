@@ -249,6 +249,181 @@ function canaryVerdict(results, threshold = CANARY_THRESHOLD) {
 
 const canaryLabel = (v) => (v.pass ? "pass" : "blind");
 
+/*
+ * Canary denominator (12-01 fix): `git grep -w` also hits a name inside a comment ("// @RequireAddon(...)"),
+ * a string, a .prisma comment or a jest harness. The graph rightly has no edge for those, so counting them
+ * made a healthy graph read "blind" (RequireAddon 0.32, decrementStockForSale 0.33 on 8fdcb5727, where every
+ * missed file was such a mention). The canary now counts only files that reference the symbol in CODE.
+ */
+const CODE_FILE_RE = /\.[cm]?[jt]sx?$/;
+const TEST_SUPPORT_RE = /(?:^|\/)(?:testing|__fixtures__|__mocks__|fixtures|test-utils)\//;
+
+const isCodeFile = (p) => CODE_FILE_RE.test(toPosix(p));
+
+/** A file the canary may count: JS/TS source, not a spec, not test support. */
+function canaryEligible(p) {
+  const f = toPosix(p);
+  return isCodeFile(f) && !isSpecFile(f) && !TEST_SUPPORT_RE.test(f);
+}
+
+/**
+ * JS/TS text with comment and string / template-literal TEXT blanked to spaces, same length and same line
+ * breaks as the input, so an offset in the result is an offset in the source (template `${...}` expressions
+ * stay code). Regex literal TEXT is blanked too (it is not a call site), so a quote, backtick or `//` inside
+ * a regex no longer opens a string, template or comment that hid the real code after it (R-649, 12-01). A
+ * `/` starts a regex only where an operand is expected: at the start, after an operator or opening
+ * punctuation, or after a keyword such as `return`; after an identifier, a number, `)` or `]` it is
+ * division. `/>` and `</` are JSX, never a regex.
+ */
+// keywords after which a `/` starts a regex literal, not a division
+const REGEX_AFTER_WORD = new Set([
+  "return",
+  "typeof",
+  "instanceof",
+  "in",
+  "of",
+  "new",
+  "delete",
+  "void",
+  "throw",
+  "case",
+  "do",
+  "else",
+  "yield",
+  "await",
+]);
+const REGEX_AFTER_PUNCT = "(,=:[!&|?{};+-*%~^}>";
+function stripCommentsAndStrings(src) {
+  const s = String(src || "");
+  const out = [];
+  const tpl = []; // brace depth of each open template `${` expression
+  let mode = "code"; // code | line | block | sq | dq | tpl | re
+  let i = 0;
+  let last = ""; // the last non-space code character ("" at the start; a closed string or regex is "a")
+  let word = ""; // the identifier that ends at `last`, when `last` is an identifier character
+  let reClass = false; // inside a regex [...] class, where "/" does not end the literal
+  const regexStarts = () =>
+    last === "" ||
+    REGEX_AFTER_PUNCT.includes(last) ||
+    (/[\w$]/.test(last) && REGEX_AFTER_WORD.has(word));
+  while (i < s.length) {
+    const c = s[i];
+    const n = s[i + 1];
+    if (mode === "code") {
+      if (c === "/" && (n === "/" || n === "*")) {
+        mode = n === "/" ? "line" : "block";
+        out.push("  ");
+        i += 2;
+        continue;
+      }
+      if (c === "/" && n !== ">" && regexStarts()) {
+        mode = "re";
+        reClass = false;
+        out.push(" ");
+        i++;
+        continue;
+      }
+      if (c === "'" || c === '"' || c === "`") {
+        mode = c === "'" ? "sq" : c === '"' ? "dq" : "tpl";
+        last = "a"; // a string is an operand: a "/" after it divides
+        word = "";
+        out.push(" ");
+      } else if (tpl.length && c === "{") {
+        tpl[tpl.length - 1]++;
+        out.push(c);
+      } else if (tpl.length && c === "}" && tpl[tpl.length - 1] === 0) {
+        tpl.pop();
+        mode = "tpl";
+        out.push(" ");
+      } else {
+        if (tpl.length && c === "}") tpl[tpl.length - 1]--;
+        if (!/\s/.test(c)) {
+          const id = /[\w$]/.test(c);
+          word = id ? (/[\w$]/.test(s[i - 1] || "") ? word + c : c) : "";
+          last = c;
+        }
+        out.push(c);
+      }
+      i++;
+    } else if (mode === "line" || mode === "block") {
+      if (mode === "block" && c === "*" && n === "/") {
+        mode = "code";
+        out.push("  ");
+        i += 2;
+        continue;
+      }
+      if (c === "\n" && mode === "line") mode = "code";
+      out.push(c === "\n" ? "\n" : " ");
+      i++;
+    } else if (c === "\\") {
+      out.push(n === "\n" ? " \n" : n === undefined ? " " : "  "); // escape inside a string or template
+      i += 2;
+    } else if (mode === "re") {
+      // a newline ends a broken literal; "/" outside a [...] class ends it; the flags read as code
+      if (c === "\n") mode = "code";
+      else if (reClass) reClass = c !== "]";
+      else if (c === "[") reClass = true;
+      else if (c === "/") {
+        mode = "code";
+        last = "a";
+        word = "";
+      }
+      out.push(c === "\n" ? "\n" : " ");
+      i++;
+    } else if (mode === "tpl") {
+      if (c === "`") {
+        mode = "code";
+        last = "a"; // a template is an operand
+        word = "";
+      } else if (c === "$" && n === "{") {
+        tpl.push(0);
+        mode = "code";
+        out.push(" ");
+        i++;
+      }
+      out.push(c === "\n" ? "\n" : " ");
+      i++;
+    } else {
+      // single- or double-quoted string (a newline ends a broken one)
+      if ((mode === "sq" && c === "'") || (mode === "dq" && c === '"') || c === "\n") mode = "code";
+      out.push(c === "\n" ? "\n" : " ");
+      i++;
+    }
+  }
+  return out.join("");
+}
+
+const escapeRe = (t) => String(t).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** True when `name` appears as a whole word in the CODE of `src` (not in a comment or a string). */
+function mentionsInCode(src, name) {
+  return new RegExp(`(?<![\\w$])${escapeRe(name)}(?![\\w$])`).test(stripCommentsAndStrings(src));
+}
+
+/**
+ * Narrow one radius result to the canary's code-only view. readFile(relPath) -> text | null.
+ * Returns {symbol, both, grepOnly, mentionOnly}; mentionOnly = the grep hits dropped (comment or string
+ * only, non-code file, test support), reported so a drop is visible, never silent. An unreadable file is
+ * kept, so a read error can only lower recall, never flatter it.
+ */
+function canaryCodeView(result, name, readFile) {
+  const mentionOnly = [];
+  const keep = (f) => {
+    if (canaryEligible(f)) {
+      const text = readFile(f);
+      if (text == null || mentionsInCode(text, name)) return true;
+    }
+    mentionOnly.push(f);
+    return false;
+  };
+  return {
+    symbol: result.symbol,
+    both: (result.both || []).filter(keep),
+    grepOnly: (result.grepOnly || []).filter(keep),
+    mentionOnly: mentionOnly.sort(),
+  };
+}
+
 /** graphify-mcp argv + env for `graph.mjs serve` (the exact command of DESIGN §2 item 6). */
 function buildServeCommand({ graph, host = DEFAULT_MCP_HOST, port = DEFAULT_MCP_PORT }) {
   return {
@@ -344,7 +519,31 @@ function foreignChanges(porcelain) {
     });
 }
 
+// graphify's own incremental entry point (its post-commit hook makes the same call): re-extract the listed
+// files only; graphify intersects them with its detected code set, so docs and deleted paths are safe to pass.
+const INCREMENTAL_PY = [
+  "import json, sys",
+  "from pathlib import Path",
+  "from graphify.watch import _rebuild_code",
+  "host = Path(sys.argv[1])",
+  "files = json.load(open(sys.argv[2], encoding='utf-8'))",
+  "ok = _rebuild_code(host, changed_paths=[host / f for f in files], block_on_lock=True)",
+  "sys.exit(0 if ok else 1)",
+].join("\n");
+
+/** Files changed between two commits (deletions included: graphify drops their nodes). null = git failed. */
+function changedFiles(host, from, to, gitFn) {
+  const r = gitFn(host, "diff", "--name-only", "--no-renames", from, to);
+  if (!r.ok) return null;
+  return r.stdout
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
+}
+
 module.exports = {
+  INCREMENTAL_PY,
+  changedFiles,
   SCOPE_DIRS,
   DEFAULT_CAP,
   DEFAULT_DEPTH,
@@ -373,6 +572,11 @@ module.exports = {
   renderList,
   canaryVerdict,
   canaryLabel,
+  isCodeFile,
+  canaryEligible,
+  stripCommentsAndStrings,
+  mentionsInCode,
+  canaryCodeView,
   buildServeCommand,
   buildLogRecord,
   shouldRefresh,

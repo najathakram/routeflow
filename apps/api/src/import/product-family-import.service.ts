@@ -773,6 +773,8 @@ export class ProductFamilyImportService {
   /** One `import.products.applied` summary row per apply of a product import (SA-823 section 4); `summary` is absent without Family columns. */
   async recordApplied(input: {
     actorId: string;
+    /** W-1504 R9: the platform admin who ran the import under impersonation (AuditLog.impersonatedBy). */
+    impersonatedBy?: string | null;
     fileName?: string;
     counts: Record<string, number>;
     summary?: ImportFamilySummary;
@@ -782,6 +784,7 @@ export class ProductFamilyImportService {
     await this.audit.log({
       tenantId: this.tenant(),
       userId: input.actorId,
+      impersonatedBy: input.impersonatedBy ?? null,
       action: AUDIT_ACTIONS.IMPORT_PRODUCTS_APPLIED,
       entityType: "Product",
       meta: {

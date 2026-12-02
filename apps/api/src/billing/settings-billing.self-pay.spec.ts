@@ -196,6 +196,27 @@ describe("SA-1547 PR-5 R7: the checkout body takes a planKey and nothing else", 
     const e = await rejects(run(body));
     expect(e.getStatus()).toBe(400);
   });
+
+  // AUTOPAY-1 PR-1 (C5): the one other key is a confirm's `shown` terms, a nested DTO (compared, never priced from).
+  it("accepts the shown terms, nulls included", async () => {
+    const shown = { monthly: 99, firstFullChargeAt: "2027-01-01T12:00:00.000Z" };
+    await expect(run({ shown })).resolves.toMatchObject({ shown });
+    const empty = { monthly: null, firstFullChargeAt: null };
+    await expect(run({ shown: empty })).resolves.toMatchObject({ shown: empty });
+  });
+
+  it.each([
+    ["shown with an extra field", { shown: { monthly: 99, firstFullChargeAt: null, price: 1 } }],
+    ["a negative shown monthly", { shown: { monthly: -1, firstFullChargeAt: null } }],
+    ["a shown monthly past cents", { shown: { monthly: 99.001, firstFullChargeAt: null } }],
+    ["a shown date that is not ISO", { shown: { monthly: 99, firstFullChargeAt: "Jan 1" } }],
+    ["a shown monthly that is text", { shown: { monthly: "99", firstFullChargeAt: null } }],
+    ["shown missing a key", { shown: { monthly: 99 } }],
+    ["shown that is not an object", { shown: "99" }],
+  ])("%s is a 400", async (_n, body) => {
+    const e = await rejects(run(body));
+    expect(e.getStatus()).toBe(400);
+  });
 });
 
 describe("SA-1547 PR-5: a plan pick is forwarded with a gate that decides who may pick", () => {

@@ -51,3 +51,17 @@ export interface UnbilledReturnItem {
   qty: number;
   message: string;
 }
+
+/**
+ * SA-1553 r1 (W-1494, row 28): what a STANDARD return's store-credit refund applied to its own source invoice. `processRefund`
+ * returns it as `creditApplied`, null when nothing was applied (a paid, void, draft or missing source, or the apply refused).
+ * `applied` is the credit that lowered the invoice; `balanceDue` is what that invoice still owes after it. Money, rounded.
+ * W-1575 D: `kept` is the note's own credit left after the apply (amount less amountUsed, read on the server), the figure the
+ * toast says was "kept as credit"; clients never work it out from the refund amount.
+ */
+export interface RefundCreditApplied {
+  invoiceNumber: string;
+  applied: number;
+  balanceDue: number;
+  kept: number;
+}

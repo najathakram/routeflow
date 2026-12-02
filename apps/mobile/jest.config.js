@@ -67,11 +67,17 @@ module.exports = {
       "<rootDir>/../../packages/types/live-payments-off-copy.ts",
     // SA-1547 PR-5a: the plan-pick refusal sentences (pure), same subpath trick.
     "^@routeflow/types/plan-pick-copy$": "<rootDir>/../../packages/types/plan-pick-copy.ts",
+    // SA-1553 r1: the refund toast words shared with web, same subpath trick (the package root is stubbed).
+    "^@routeflow/types/refund-credit-copy$": "<rootDir>/../../packages/types/refund-credit-copy.ts",
+    // W-1477 S3b: the PO send words shared with web, same subpath trick (the package root is stubbed).
+    "^@routeflow/types/po-send-copy$": "<rootDir>/../../packages/types/po-send-copy.ts",
     // SA-776: the shared read-only copy composer, same subpath trick (the package root is stubbed).
     "^@routeflow/types/read-only-copy$": "<rootDir>/../../packages/types/read-only-copy.ts",
     // SA-1299 P4: the shared payment-refusal sentences (web + mobile), same subpath trick.
     "^@routeflow/types/payment-refusal-copy$":
       "<rootDir>/../../packages/types/payment-refusal-copy.ts",
+    // W-1568: the shared bill-scan refusal sentences (pure), same subpath trick.
+    "^@routeflow/types/scan-refusal-copy$": "<rootDir>/../../packages/types/scan-refusal-copy.ts",
     // CQ-06: the shared license-refusal sentence (it imports only the pure error-code constants), same subpath trick.
     "^@routeflow/types/regulated-auth-copy$":
       "<rootDir>/../../packages/types/regulated-auth-copy.ts",

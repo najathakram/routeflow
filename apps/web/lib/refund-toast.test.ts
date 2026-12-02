@@ -110,3 +110,59 @@ describe("refundSuccessToast (B959)", () => {
     });
   });
 });
+
+describe("refundSuccessToast: where the store credit went (SA-1553 r1, SA-C's words)", () => {
+  it("all applied: names the invoice and what it now owes", () => {
+    expect(
+      refundSuccessToast("CREDIT_NOTE", {
+        creditNoteId: "cn-1",
+        refundAmount: 40 as any,
+        creditApplied: { invoiceNumber: "INV-7", applied: 40, balanceDue: 60, kept: 0 },
+      }),
+    ).toEqual({
+      title: "Credit issued",
+      description: "Applied to invoice INV-7. It now owes $60.00.",
+    });
+  });
+
+  it("part applied: names what was applied and what was kept as credit", () => {
+    expect(
+      refundSuccessToast("CREDIT_NOTE", {
+        creditNoteId: "cn-1",
+        refundAmount: 40 as any,
+        creditApplied: { invoiceNumber: "INV-7", applied: 30, balanceDue: 0, kept: 10 },
+      }),
+    ).toEqual({
+      title: "Credit issued",
+      description: "$30.00 applied to invoice INV-7. $10.00 kept as credit.",
+    });
+  });
+
+  // W-1575 D (R-509): the kept figure is the server's (the note's remaining credit), never refund minus applied.
+  it("REG-W1575-D the kept figure comes from the response, not from refundAmount - applied", () => {
+    expect(
+      refundSuccessToast("CREDIT_NOTE", {
+        creditNoteId: "cn-1",
+        refundAmount: 60 as any,
+        creditApplied: { invoiceNumber: "INV-7", applied: 30, balanceDue: 0, kept: 10 },
+      }).description,
+    ).toBe("$30.00 applied to invoice INV-7. $10.00 kept as credit.");
+    expect(
+      refundSuccessToast("CREDIT_NOTE", {
+        creditNoteId: "cn-1",
+        refundAmount: 60 as any,
+        creditApplied: { invoiceNumber: "INV-7", applied: 30, balanceDue: 20, kept: 0 },
+      }).description,
+    ).toBe("Applied to invoice INV-7. It now owes $20.00.");
+  });
+
+  it("nothing applied (paid, void or draft source, or the apply refused): today's text", () => {
+    expect(
+      refundSuccessToast("CREDIT_NOTE", {
+        creditNoteId: "cn-1",
+        refundAmount: 40 as any,
+        creditApplied: null,
+      }),
+    ).toEqual({ title: "Credit issued", description: "A credit note was issued to the customer." });
+  });
+});

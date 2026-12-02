@@ -11,13 +11,16 @@ export const fleetDir = (home = os.homedir()) => path.join(home, ".routeflow", "
 export const loadConfig = (file = path.join(HERE, "config.json")) =>
   JSON.parse(fs.readFileSync(file, "utf8"));
 
+/** Every gh call times out after this (merge-desk.mjs sizes its merge reserve from it). */
+export const GH_TIMEOUT_MS = 60_000;
+
 /** Real gh runner: args array in, stdout string out. */
 export const ghRun = (args) =>
   execFileSync("gh", args, {
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
     stdio: ["ignore", "pipe", "pipe"],
-    timeout: 60_000,
+    timeout: GH_TIMEOUT_MS,
   });
 
 export const ghJson = (gh, args) => JSON.parse(gh(args));
