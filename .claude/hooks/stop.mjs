@@ -54,6 +54,10 @@ import {
   syncStatePath,
 } from "../../scripts/lib/registry-root.mjs";
 import { scrubbedGitEnv } from "../../scripts/lib/check-git-hooks.mjs";
+import {
+  branchCommitMessages,
+  hasBookkeepingTrailer,
+} from "../../scripts/lib/bookkeeping-trailer.mjs";
 
 // The register location comes from the one contract module. In clone mode the register is a
 // separate git repo: Gate 4 only reports its lag and Gate 5 reads it through CLONE_DIR.
@@ -112,9 +116,16 @@ function isMainCheckoutOnMaster() {
 // code-map/lessons update to a docs-only follow-up PR opened right after
 // merge, by carrying this trailer on its HEAD commit. Gates 2 and 3 both
 // treat the trailer as a satisfying condition instead of blocking.
-const bookkeepingDeferred = /^Bookkeeping-Follow-Up:\s*pending/im.test(
-  sh("git log -1 --format=%B").out,
-);
+// #4727 / R-677: HEAD, or the branch's newest non-merge commit, both among
+// the commits NOT on origin/master (a "merge master" HEAD carries no trailer
+// of its own, and master's squash commits must never lend theirs); a plain
+// line match, never git's own trailer parser. One rule with pr-form:
+// scripts/lib/bookkeeping-trailer.mjs.
+const branchMessages = branchCommitMessages((args) => {
+  const r = spawnSync("git", args, { encoding: "utf8" });
+  return r.status === 0 ? r.stdout || "" : "";
+});
+const bookkeepingDeferred = hasBookkeepingTrailer(...branchMessages);
 
 let changed = [];
 try {
@@ -514,7 +525,8 @@ try {
 // main checkout's — lane worktrees have none of their own) matched to the branch
 // by an sa-<nnn> / b<nnnn> id in the branch name or by the branch slug in the
 // file name, whose text carries a `## Design Gate` heading; or (b) the HEAD
-// commit body mentioning "Design Gate" (a Lite/Hotfix block, or a
+// commit body, or the branch's last real commit under a merge HEAD (the same
+// base-bounded read as Gates 2/3, `branchMessages`), mentioning "Design Gate" (a Lite/Hotfix block, or a
 // `Design-Gate: <spec path>` trailer). Flipping it to enforced is a separate,
 // owner-approved diff after RUN-LOG evidence (.claude/skills/future-proof/).
 try {
@@ -559,7 +571,7 @@ try {
       const specHasGate = matched.some((p) =>
         /^#{1,3}\s+.*\bDesign Gate\b/im.test(readFileSync(p, "utf8")),
       );
-      const commitHasGate = /Design[- ]Gate/i.test(sh("git log -1 --format=%B").out);
+      const commitHasGate = branchMessages.some((m) => /Design[- ]Gate/i.test(m));
       if (!specHasGate && !commitHasGate) {
         process.stderr.write(
           `Design Gate (R19, dark — warn only): no gate found for ${branch} — ` +

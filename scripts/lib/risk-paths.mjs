@@ -158,7 +158,7 @@ export const RULES = [
     why: "production and protected-tenant guards",
   },
   {
-    glob: "scripts/{heavy-slot*,lib/heavy-slot*,lib/check-git-hooks*,lib/scrubbed-git-env*}",
+    glob: "scripts/{heavy-slot*,lib/heavy-slot*,lib/check-git-hooks*,lib/scrubbed-git-env*,lib/bookkeeping-trailer*}",
     cls: "red",
     why: "code the gate or the judge imports or wraps",
   },
