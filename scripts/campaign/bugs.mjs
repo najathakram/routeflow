@@ -8485,8 +8485,12 @@ cmds["self-test"] = () => {
           [0, true, 0, true],
         );
         check("REG-B1585 both mints are claimed on this machine", claimsOf(a), ["B3", "B4"]);
-        const holder = JSON.parse(readFileSync(join(a, "..", "claims", "B4"), "utf8"));
-        check("REG-B1585 a claim names the tree that took it", holder.tree, b);
+        const claimB4 = join(a, "..", "claims", "B4");
+        check(
+          "REG-B1585 a claim names the tree that took it",
+          existsSync(claimB4) && JSON.parse(readFileSync(claimB4, "utf8")).tree,
+          b,
+        );
       }
       // 9. an open PR (another machine) adds B3 and B5: the next id is B6, never a hole below it.
       {
