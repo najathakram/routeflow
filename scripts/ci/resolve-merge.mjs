@@ -8,13 +8,16 @@
 // GitHub rebuilds it (#4776: still missing 2 h later), so steps that fetched it BY NAME died with
 // `couldn't find remote ref` (exit 128).
 //
-// So, for a pull_request event: read pulls/N (which also starts GitHub's mergeability rebuild) and
-// poll until merge_commit_sha's parents are exactly [the base branch tip, this run's head]. Print that
-// sha as the job output. On a conflict, a moved head, or a timeout, fail loud with `::error::` naming
+// So, for a pull_request event: find the base branch's tip AT THE TIME THE RUN WAS REQUESTED (the run's
+// created_at, then the newest base commit until then), read pulls/N (which also starts GitHub's
+// mergeability rebuild) and poll until merge_commit_sha's parents are [a base that contains that tip,
+// this run's head]. Print that sha as the job output. Not the CURRENT tip: runs queue for 40+ minutes,
+// master keeps moving, and GitHub leaves an idle PR's merge on the master it last saw (#4796's stayed
+// on 62ee771a50 for 6+ minutes after b69e631fee landed), so "current tip" would time out healthy runs. On a conflict, a moved head, or a timeout, fail loud with `::error::` naming
 // the shas. NEVER fall back to github.sha or the head: a stale tree reported green is the failure.
 // Any other event (push, workflow_dispatch) passes github.sha through.
 //
-// Env: EVENT_NAME GITHUB_SHA GITHUB_REPOSITORY PR_NUMBER HEAD_SHA BASE_REF GH_TOKEN GITHUB_OUTPUT
+// Env: EVENT_NAME GITHUB_SHA GITHUB_REPOSITORY GITHUB_RUN_ID PR_NUMBER HEAD_SHA BASE_REF GH_TOKEN GITHUB_OUTPUT
 //      RESOLVE_TIMEOUT_SEC (default 300) RESOLVE_POLL_SEC (default 10)
 // Plain node (fetch), no dependencies: the job installs nothing.
 import fs from "node:fs";
@@ -22,6 +25,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const short = (s) => (s ? String(s).slice(0, 10) : "none");
+
+/** Env the script needs on a pull_request event (ci.yml's resolve step sets the non-GITHUB_* ones). */
+export const PR_ENV = ["GITHUB_REPOSITORY", "GITHUB_RUN_ID", "PR_NUMBER", "HEAD_SHA", "BASE_REF"];
 
 /** Returns { ok: true, sha, message } or { ok: false, message }. `deps.api(path)` resolves JSON or throws. */
 export async function resolveMerge(env, deps) {
@@ -33,14 +39,25 @@ export async function resolveMerge(env, deps) {
       message: `${env.EVENT_NAME}: testing ${env.GITHUB_SHA}`,
     };
   }
-  for (const k of ["GITHUB_REPOSITORY", "PR_NUMBER", "HEAD_SHA", "BASE_REF"])
+  for (const k of PR_ENV)
     if (!env[k]) return { ok: false, message: `${k} is empty on a pull_request event` };
   const { api, sleep, now, pollSec, timeoutSec } = deps;
   const repo = env.GITHUB_REPOSITORY;
   const deadline = now() + timeoutSec * 1000;
   let last = "no answer yet";
+  let requestedAt = null;
+  let floor = null; // the base tip when this run was requested
+  const containsFloor = new Map();
   for (;;) {
     try {
+      if (!floor) {
+        requestedAt = (await api(`repos/${repo}/actions/runs/${env.GITHUB_RUN_ID}`)).created_at;
+        const [c] = await api(
+          `repos/${repo}/commits?sha=${encodeURIComponent(env.BASE_REF)}&until=${encodeURIComponent(requestedAt)}&per_page=1`,
+        );
+        if (!c?.sha) throw new Error(`no ${env.BASE_REF} commit before ${requestedAt}`);
+        floor = c.sha;
+      }
       const pr = await api(`repos/${repo}/pulls/${env.PR_NUMBER}`);
       if (pr.head?.sha && pr.head.sha !== env.HEAD_SHA)
         return {
@@ -58,15 +75,22 @@ export async function resolveMerge(env, deps) {
         const merge = pr.merge_commit_sha;
         const commit = await api(`repos/${repo}/git/commits/${merge}`);
         const parents = (commit.parents ?? []).map((p) => p.sha);
-        const ref = await api(`repos/${repo}/git/ref/heads/${env.BASE_REF}`);
-        const tip = ref.object?.sha;
-        if (parents.length === 2 && parents[0] === tip && parents[1] === env.HEAD_SHA)
+        const [base, head] = parents;
+        let fresh = false;
+        if (parents.length === 2 && head === env.HEAD_SHA) {
+          if (!containsFloor.has(base)) {
+            const cmp = await api(`repos/${repo}/compare/${floor}...${base}`);
+            containsFloor.set(base, cmp.status === "identical" || cmp.status === "ahead");
+          }
+          fresh = containsFloor.get(base);
+        }
+        if (fresh)
           return {
             ok: true,
             sha: merge,
-            message: `testing merge ${merge} = ${env.BASE_REF} ${tip} + head ${env.HEAD_SHA}${merge === env.GITHUB_SHA ? "" : ` (the event carried ${short(env.GITHUB_SHA)}, a stale merge)`}`,
+            message: `testing merge ${merge} = ${env.BASE_REF} ${base} + head ${env.HEAD_SHA} (contains ${short(floor)}, the ${env.BASE_REF} tip when the run was requested at ${requestedAt})${merge === env.GITHUB_SHA ? "" : `; the event carried ${short(env.GITHUB_SHA)}`}`,
           };
-        last = `merge ${short(merge)} has parents [${parents.map(short).join(", ")}], want [${short(tip)} (${env.BASE_REF} tip), ${short(env.HEAD_SHA)} (head)]`;
+        last = `merge ${short(merge)} has parents [${parents.map(short).join(", ")}]; want a base containing ${short(floor)} (${env.BASE_REF} at ${requestedAt}) and head ${short(env.HEAD_SHA)}`;
       }
     } catch (e) {
       last = `API error: ${e.message}`;
