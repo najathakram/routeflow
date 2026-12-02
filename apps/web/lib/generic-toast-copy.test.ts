@@ -174,7 +174,7 @@ describe("genericToastCopy: codes users rely on", () => {
     }
     expect(
       genericToastCopy(err(409, { code: API_ERROR_CODES.EXTERNAL_PAYMENT_USE_CATCHUP })),
-    ).toMatch(/invoiced directly/);
+    ).toMatch(/billed by invoice, so plan changes go through us/); // AUTOPAY-1 W2.7
     // CATCHUP_MANUAL_PERIOD_AHEAD now means only "a manual activation recorded without a paid period"
     expect(
       genericToastCopy(err(409, { code: API_ERROR_CODES.CATCHUP_MANUAL_PERIOD_AHEAD })),
@@ -223,6 +223,16 @@ describe("genericToastCopy: codes users rely on", () => {
     );
     expect(copy).toBe(
       "This invoice is already paid. Void this unconfirmed payment, or move it to the customer's credit.",
+    );
+    expect(copy).not.toMatch(/[–—]/);
+  });
+
+  it("PAYMENT_BOUNCED_FINAL (W-1473 C6: a bounced check is final) is one fixed plain sentence", () => {
+    const copy = genericToastCopy(
+      err(409, { code: API_ERROR_CODES.PAYMENT_BOUNCED_FINAL, message: "raw server text" }),
+    );
+    expect(copy).toBe(
+      "This check bounced, so it can't be reopened. Record the replacement as a new payment.",
     );
     expect(copy).not.toMatch(/[–—]/);
   });
@@ -1114,7 +1124,12 @@ describe("genericToastCopy: SA-1547 PR-5a plan-pick refusals (SA-C)", () => {
     [
       409,
       API_ERROR_CODES.PLAN_PICK_ASK_FOR_LINK,
-      "To pay for a new plan, ask us for a payment link.",
+      "Your plan can't be changed here yet. Contact us to change your plan.",
+    ],
+    [
+      409,
+      API_ERROR_CODES.SUBSCRIBE_YEARLY_PLAN,
+      "Your plan is billed yearly, so plan changes go through us. Contact us to change your plan.",
     ],
   ])("%i %s maps to its sentence, never the server message", (status, code, sentence) => {
     const copy = genericToastCopy(err(status, { code }));
@@ -1164,5 +1179,32 @@ describe("genericToastCopy: CHECKOUT_PAYMENT_IN_PROGRESS is unchanged (SA-1547 P
     expect(genericToastCopy(err(409, { code: API_ERROR_CODES.CHECKOUT_PAYMENT_IN_PROGRESS }))).toBe(
       NEUTRAL_409,
     );
+  });
+});
+
+describe("genericToastCopy: W-1477 S2b purchase-order cancel refusals", () => {
+  const refusal = (message: string) =>
+    Object.assign(new Error("Request failed"), { response: { status: 400, data: { message } } });
+  const FALLBACK = "Couldn't cancel the purchase order. Refresh and try again.";
+
+  it("keeps SA-C's two fixed cancel sentences word for word", () => {
+    for (const s of [
+      "This purchase order is already cancelled.",
+      "Only a draft or sent purchase order with nothing received can be cancelled. Close it instead.",
+    ])
+      expect(genericToastCopy(refusal(s), FALLBACK)).toBe(s);
+  });
+
+  it("names the linked bill that blocks the cancel", () => {
+    const s = "Supplier bill VB-0042 is linked to this purchase order. Void the bill first.";
+    expect(genericToastCopy(refusal(s), FALLBACK)).toBe(s);
+  });
+
+  it("an unknown or injected sentence never reaches the toast; the surface fallback does", () => {
+    for (const s of [
+      "Supplier bill <img src=x> is linked to this purchase order. Void the bill first.",
+      "some other server text",
+    ])
+      expect(genericToastCopy(refusal(s), FALLBACK)).toBe(FALLBACK);
   });
 });

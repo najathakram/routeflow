@@ -6,7 +6,11 @@ import {
   type EnableAddonResult,
   type BillingPortalResult,
   type CheckoutStart,
+  type CheckoutPickLine,
+  type CheckoutRequest,
+  type CheckoutShown,
   type MeterKey,
+  type PlanChangeAction,
   type SubscriptionView,
 } from "@routeflow/types";
 import { apiClient } from "../api-client";
@@ -77,8 +81,10 @@ export interface QuoteLine {
   included: boolean;
 }
 
-export type PlanChangeAction =
-  "SUBSCRIBE" | "UPGRADE" | "DOWNGRADE" | "KEEP_CURRENT" | "CONTACT_SALES" | "NOOP";
+// AUTOPAY-1 PR-1: the route the quote names has one home, @routeflow/types (it now includes CHECKOUT).
+export type { PlanChangeAction };
+// AUTOPAY-1 PR-1 (C6): the checkout body and its shown terms, one home in @routeflow/types (PR-W2 sends them).
+export type { CheckoutRequest, CheckoutShown };
 
 /** Mirrors apps/api/src/billing/subscription-mutation.service.ts's PlanChangePreview
  * (dates serialize to ISO strings over the wire). `null` on the quote when the caller
@@ -86,6 +92,14 @@ export type PlanChangeAction =
 export interface PlanChange {
   action: PlanChangeAction;
   proratedNow: number | null;
+  /** CHECKOUT only (AUTOPAY-1 PR-1): the first full charge, the anchor the checkout would use (ISO); null otherwise. */
+  firstChargeAt?: string | null;
+  /** CHECKOUT only (AUTOPAY-1 PR-1, C3): the plan's monthly the session bills; print this, never subtotalMonthly. null otherwise. */
+  monthly?: number | null;
+  /** CHECKOUT only (W2 fix round, R-664): every line the session bills, plan first; the confirm prints exactly these. */
+  checkoutLines?: CheckoutPickLine[] | null;
+  /** CHECKOUT only: the month's total of `checkoutLines`. */
+  checkoutTotal?: number | null;
   effectiveAt: string | null;
   keepsRenewalAt: string | null;
   warning?: string;
@@ -368,9 +382,11 @@ export function useBillingPortal() {
 }
 
 export function useCreateCheckout() {
-  return useMutation<CheckoutStart, Error, void>({
-    mutationFn: () =>
-      apiClient.post("/billing/subscription/checkout").then((r) => assertCheckoutStartable(r.data)),
+  return useMutation<CheckoutStart, Error, CheckoutRequest | void>({
+    mutationFn: (body) =>
+      apiClient
+        .post("/billing/subscription/checkout", body ?? undefined)
+        .then((r) => assertCheckoutStartable(r.data)),
     // The page words a refused checkout (ADDON_BILLING_PENDING_CHECKOUT) inline; no second toast.
     meta: { localErrorToast: isMappedCheckoutError },
     // SA-1139: embedded opens the panel in place; hosted keeps today's redirect.
@@ -429,6 +445,8 @@ export interface PlanChangeMutations {
     options?: PlanChangeMutateOptions,
   ) => void;
   subscribe: (body: QuoteInput, options?: PlanChangeMutateOptions) => void;
+  /** AUTOPAY-1 W2: a CHECKOUT quote opens the card checkout with the terms it showed (`useCreateCheckout`). */
+  checkout: (body: CheckoutRequest, options?: PlanChangeMutateOptions) => void;
 }
 
 /** What {@link dispatchPlanChange} did, so a caller can react without re-reading
@@ -437,7 +455,7 @@ export interface PlanChangeMutations {
 export type PlanChangeDispatch =
   | { outcome: "contact-sales" }
   | { outcome: "none"; action: "NOOP" | "KEEP_CURRENT" }
-  | { outcome: "dispatched"; action: "SUBSCRIBE" | "UPGRADE" | "DOWNGRADE" };
+  | { outcome: "dispatched"; action: "SUBSCRIBE" | "UPGRADE" | "DOWNGRADE" | "CHECKOUT" };
 
 /**
  * Single routing point for committing a quote (ruling §2/§9 B58 web): a quote's
@@ -463,7 +481,22 @@ export function dispatchPlanChange(
   const action = preview.change?.action ?? "SUBSCRIBE";
   if (action === "CONTACT_SALES") return { outcome: "contact-sales" };
   if (action === "NOOP" || action === "KEEP_CURRENT") return { outcome: "none", action };
-  if (action === "UPGRADE") {
+  if (action === "CHECKOUT") {
+    // AUTOPAY-1 W2: the server's own terms, copied verbatim (the web works out no figure); the checkout is monthly only,
+    // so the body carries no cycle. A mismatch under the server's lock is a 409 PAYMENT_TERMS_CHANGED.
+    mutations.checkout(
+      {
+        planKey: preview.planKey,
+        shown: {
+          monthly: preview.change?.monthly as number,
+          firstFullChargeAt: preview.change?.firstChargeAt as string,
+          // W2 fix round: every line the confirm listed, verbatim; the server compares them with what it would bill
+          checkoutLines: preview.change?.checkoutLines ?? [],
+        },
+      },
+      options,
+    );
+  } else if (action === "UPGRADE") {
     mutations.upgrade({ planKey: preview.planKey }, options);
   } else if (action === "DOWNGRADE") {
     mutations.downgrade({ targetPlanKey: preview.planKey, retainedUserIds: [] }, options);

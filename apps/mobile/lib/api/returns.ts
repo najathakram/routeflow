@@ -1,6 +1,10 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
-import type { CreateReturnItemDto, InlineRefundTender } from "@routeflow/types";
+import type {
+  CreateReturnItemDto,
+  InlineRefundTender,
+  RefundCreditApplied,
+} from "@routeflow/types";
 export type { CreateReturnItemDto } from "@routeflow/types";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -191,16 +195,26 @@ export interface RefundReturnDto {
   tender?: InlineRefundTender;
 }
 
+/** SA-1553 r1: what a store-credit refund applied to its own source invoice (null when nothing was). */
+export type RefundReturnResult = Return & { creditApplied?: RefundCreditApplied | null };
+
 export function useRefundReturn() {
   const qc = useQueryClient();
-  return useMutation<Return, Error, RefundReturnDto>({
+  return useMutation<RefundReturnResult, Error, RefundReturnDto>({
     mutationFn: ({ id, ...data }) =>
-      apiClient.post(`/returns/${id}/refund`, data).then((r) => r.data as Return),
-    onSuccess: (_, { id }) => {
+      apiClient.post(`/returns/${id}/refund`, data).then((r) => r.data as RefundReturnResult),
+    onSuccess: (res, { id }) => {
       qc.invalidateQueries({ queryKey: ["returns"] });
       qc.invalidateQueries({ queryKey: ["returns", id] });
       qc.invalidateQueries({ queryKey: ["admin", "returns"] });
       qc.invalidateQueries({ queryKey: ["credit-notes"] });
+      // W-1575 C: the credit was applied to the return's own invoice, so its balance changed. Same keys as
+      // useApplyCreditNote: the operator invoice and order screens read lib/api/admin.ts's own keys (#4700 R-563).
+      if (res?.creditApplied) {
+        for (const queryKey of [["invoices"], ["admin", "invoices"], ["admin", "orders"]]) {
+          qc.invalidateQueries({ queryKey });
+        }
+      }
     },
   });
 }

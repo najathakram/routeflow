@@ -11,22 +11,34 @@ import { assertOrderEditNotLocked } from "../regulated/filing-lock";
 import {
   deliveredLineModes,
   evidenceOfModes,
+  factsOfModes,
+  readInvoiceLed,
   type EvidenceRowRead,
   type DeliveredModeInput,
   type DeliveredModes,
 } from "./delivered-line-facts";
 import { CORRECTABLE_STATUSES, isAdminForCorrection } from "./delivered-line-edit-mode";
 import {
+  assertBillOnlyShape,
+  assertDeliveredFiguresKnown,
   assertDeliveredLinesUntouched,
   assertDeliveredToShape,
   entryChangesQuantity,
   entryTouchesLine,
   holdsLiveDeliveredLine,
   reduceDeliveredLineEntries,
+  touchesFigurelessLine,
   type DeliveredLockEntry,
   type DeliveredLockLine,
 } from "./delivered-line-lock";
 import { lockReturnCustomersOf } from "../returns/return-customer-lock";
+import { saleHasSiblings } from "../invoices/correction/sale-invoice-links";
+import {
+  saleRevisionOf,
+  saleRowsByProduct,
+  stockLinesOf,
+  type SaleRevisionInput,
+} from "../invoices/correction/sale-revision";
 import { lockInlineReturnCustomer } from "./order-inline-return";
 import { routedByHeldLines, routingUnderLock, type CarrierEditGuard } from "./order-carrier-guard";
 import {
@@ -84,6 +96,8 @@ export interface DeliveredLineEditInput {
   user: (DeliveredModeInput["user"] & { sub?: string; impersonatedBy?: string }) | undefined;
   isDiffPayload: boolean;
   prisma: { forTenant(): any; getTenantId(): string | null };
+  /** IF-1S PR 3: an invoice-led sale correction sent from PATCH /invoices/:id (the translator's token and reason). */
+  sale?: SaleRevisionInput;
 }
 
 export interface DeliveredLineEdit {
@@ -141,18 +155,58 @@ export type CorrectionHeldLine = DeliveredLockLine & {
   productId?: string | null;
 };
 
+/**
+ * The correction lock class (A2 M5), decided BEFORE the transaction: the edits that take the customer's returns lock as the
+ * first statement and get the correction budget, so only they may CORRECT under the Order lock. Master's class is a tenant
+ * admin on a CONFIRMED / PARTIALLY_DELIVERED order that holds a live delivered line. IF-1S PR 2 (R-681): the class follows the
+ * decider, so it also holds every edit whose pre-transaction decisions already answer CORRECT for a line (an invoice-led
+ * DELIVERED order, a non-admin corrector `mayRestock` allows). With the switch off the decider answers CORRECT only inside
+ * master's class, so the order-led answer is master's (delivered-line-correction.lock-class.parity.spec.ts).
+ */
+export function inCorrectionLockClass(
+  p: { role: string | undefined; hasTenant: boolean; status: string; preHolds: boolean },
+  preModes?: DeliveredModes,
+): boolean {
+  const master =
+    isAdminForCorrection(p.role, p.hasTenant) &&
+    CORRECTABLE_STATUSES.includes(p.status) &&
+    p.preHolds;
+  return master || [...(preModes?.values() ?? [])].some((d) => d.mode === "CORRECT");
+}
+
 export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit {
   const tenantId = i.prisma.getTenantId();
   const modesOn = (db: any, held: DeliveredModeInput["held"], status: string) =>
     deliveredLineModes({ deps: i.deps, db, order: i.order, held, status, user: i.user, tenantId });
   let lockedStatus = i.order.status;
-  // A2 M5: the lock class is decided BEFORE the transaction: a tenant admin on a CONFIRMED / PARTIALLY_DELIVERED order that
-  // holds a live delivered line. Only that class takes the returns lock for its own sake, so only it may CORRECT.
+  // A2 M5: the lock class is decided BEFORE the transaction (`inCorrectionLockClass`). Only that class takes the returns lock
+  // for its own sake, so only it may CORRECT.
   const preHolds = holdsLiveDeliveredLine(i.order.lineItems);
-  const inLockClass =
-    isAdminForCorrection(i.user?.role, !!tenantId) &&
-    CORRECTABLE_STATUSES.includes(i.order.status) &&
-    preHolds;
+  const classInput = {
+    role: i.user?.role,
+    hasTenant: !!tenantId,
+    status: i.order.status,
+    preHolds,
+  };
+  let inLockClass = inCorrectionLockClass(classInput); // widened by `assertPre` from the decider's answers
+  // IF-1S PR 2: the switch, from the facts the decisions were made from, else read once (an order with no live delivered line).
+  let invoiceLedRead: Promise<boolean> | undefined;
+  let lockedModes: DeliveredModes | undefined;
+  const invoiceLedOf = (modes: DeliveredModes | undefined): Promise<boolean> => {
+    const known = factsOfModes(modes)?.invoiceLed;
+    if (known != null) return Promise.resolve(known);
+    return (invoiceLedRead ??= readInvoiceLed(i.deps, tenantId));
+  };
+  const ledByFacts = (modes: DeliveredModes) => factsOfModes(modes)?.invoiceLed ?? false;
+  /** IF-1S PR 2 (R-680 N3): a DELIVERED line with no delivered figure is refused on an invoice-led sale. */
+  const assertFigures = async (
+    held: DeliveredModeInput["held"],
+    status: string,
+    modes: DeliveredModes,
+  ) => {
+    if (touchesFigurelessLine(status, held, i.dto.items) && (await invoiceLedOf(modes)))
+      assertDeliveredFiguresKnown(status, held, i.dto.items);
+  };
   let returnsLockTaken = false;
   const changedDuringEdit = () =>
     new ConflictException({
@@ -161,14 +215,26 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
     });
   let hasCorrectEntry = false;
   let restated = false;
+  let saleBefore: Map<string, number> | undefined; // IF-1S PR 3: the sale's SALE rows before this attempt's settle
   const after = new AfterCommit();
   const assertWith = (held: DeliveredModeInput["held"], status: string, modes: DeliveredModes) =>
-    assertDeliveredLinesUntouched({ status }, held, i.dto, i.user, i.isDiffPayload, modes);
+    assertDeliveredLinesUntouched(
+      { status },
+      held,
+      i.dto,
+      i.user,
+      i.isDiffPayload,
+      modes,
+      ledByFacts(modes),
+    );
   return {
     async assertPre() {
       assertDeliveredToShape(i.dto.items);
+      assertBillOnlyShape(i.dto.items);
       const held = i.order.lineItems ?? [];
       const modes = await modesOn(i.prisma.forTenant(), held, i.order.status);
+      inLockClass = inCorrectionLockClass(classInput, modes);
+      await assertFigures(held, i.order.status, modes);
       assertWith(held, i.order.status, modes);
       return modes;
     },
@@ -179,24 +245,32 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
     async restateInvoices(tx, corrected) {
       after.reset();
       restated = false; // one answer per attempt: a retried callback starts clean
-      if (!corrected || corrected.size === 0) return;
+      // IF-1S PR 2: an invoice-led edit always restates in this tx (the invoice is the sale); any other only for a correction.
+      const led = !!i.sale || (await invoiceLedOf(lockedModes)); // a sale correction always restates its invoice
+      if ((!corrected || corrected.size === 0) && !led) return;
       const live: Array<{ invoiceNumber: string | null }> = await tx.invoice.findMany({
         where: { orderId: i.order.id, status: { not: InvoiceStatus.VOID } },
         select: { invoiceNumber: true },
         orderBy: { id: "asc" },
-        take: 1,
+        take: 2,
       });
       if (live.length === 0) return; // nothing bills these pieces: nothing to restate
+      if (i.sale && live.length > 1) throw saleHasSiblings(i.order.id); // IF-1S PR 3: a sibling appeared since the read
+      if (led) await assertInvoiceKeepsALine(tx, i.order.id, "billed"); // a "kept" take-off of every line is the void
       const needReview = () =>
         new ConflictException({
           code: API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW,
           message: fill(UNPROJECTED_CUTTING_MESSAGE, { invoiceNumber: live[0].invoiceNumber }),
         });
+      const sale = i.sale // IF-1S PR 3: the stock lines are this attempt's SALE rows (every writer holds the Order lock)
+        ? saleRevisionOf(i.sale, stockLinesOf(saleBefore!, await saleRowsByProduct(tx, i.order.id)))
+        : undefined;
       const rebuilt = await i.deps.invoicesService!.resyncOrderInvoicesForEdit(
         i.order.id,
         tx,
         after,
         i.user?.sub ?? null,
+        sale,
       ); // no catch: a lock or timeout error is the retry loop's, never "needs review"
       if (rebuilt === null) throw needReview(); // an unclean partition: the invoice cannot be restated
       restated = true;
@@ -221,6 +295,8 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       // SA-1544 (ap): the routing input read before the transaction must still hold under the lock, for EVERY role.
       routingUnderLock(preHolds, held);
       const modes = await modesOn(tx, held, lockedStatus);
+      lockedModes = modes;
+      await assertFigures(held, lockedStatus, modes);
       if (!returnsLockTaken && [...modes.values()].some((d) => d.mode === "CORRECT"))
         throw changedDuringEdit(); // CORRECT under the lock, but the returns lock was not the first statement: nothing is written
       assertWith(held, lockedStatus, modes);
@@ -229,12 +305,15 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       return modes;
     },
     reduce: (modes, held, items) =>
-      reduceDeliveredLineEntries({ status: lockedStatus }, held, items, modes),
+      reduceDeliveredLineEntries({ status: lockedStatus }, held, items, modes, ledByFacts(modes)),
     judgeFlags: (held, status, carrier) => ({
       routedByHeldLines: routedByHeldLines(status, carrier, held),
       hasCorrectEntry,
     }),
-    applyCorrections: (tx, modes, held) => applyLineCorrections(tx, i, modes, held),
+    async applyCorrections(tx, modes, held) {
+      if (i.sale) saleBefore = await saleRowsByProduct(tx, i.order.id); // before the settle, under the Order lock
+      return applyLineCorrections(tx, i, modes, held);
+    },
   };
 }
 
@@ -422,6 +501,7 @@ async function applyLineCorrections(
     // SA-1546 M3: read from the ENTRY as sent against the held line, never from the row after the write (a legacy non-canonical
     // split is rewritten by the write loop, so the after row can differ although the entry named only a price).
     const entry = (i.dto.items ?? []).find((e) => (e.id ?? e.orderItemId) === h.id);
+    if (entry?.billOnly === true) continue; // IF-1S PR 2: "kept": billed less, the delivered figure and evidence stay
     const quantityChanged = struck || (entry != null && entryChangesQuantity(entry, h));
     if (!quantityChanged && money(a.unitPrice) === money(h.unitPrice)) continue;
     const heldD = Number(h.deliveredQty ?? 0);
@@ -494,8 +574,19 @@ async function applyLineCorrections(
 }
 
 /** AD-3: an edit that leaves an invoiced order with no live line is a 409 (the tx rolls back: 0 writes). The step is the void. */
-async function assertInvoiceKeepsALine(tx: any, orderId: string): Promise<void> {
-  const live = await tx.orderItem.count({ where: { orderId, status: { not: "CANCELLED" } } });
+async function assertInvoiceKeepsALine(
+  tx: any,
+  orderId: string,
+  /** IF-1S PR 2: "billed" counts only lines that still bill (a "kept" take-off leaves a live line at 0). */
+  basis: "live" | "billed" = "live",
+): Promise<void> {
+  const live = await tx.orderItem.count({
+    where: {
+      orderId,
+      status: { not: "CANCELLED" },
+      ...(basis === "billed" ? { qty: { gt: 0 } } : {}),
+    },
+  });
   if (live > 0) return;
   const inv: { invoiceNumber: string } | null = await tx.invoice.findFirst({
     where: { orderId, status: { notIn: ["VOID"] } },

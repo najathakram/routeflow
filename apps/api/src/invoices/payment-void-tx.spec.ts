@@ -5,6 +5,10 @@ import { AfterCommit } from "../common/after-commit";
 import { voidPaymentInTx, type PaymentVoidTxDeps } from "./payment-void-tx";
 
 // SA-762r: voidPaymentInTx is the ONE payment-void writer; voidPayment wraps it and the counter-sale void reuses it.
+const WHY = {
+  reason: "STAFF_VOID" as const,
+  actor: { userId: "u-1", impersonatedBy: null, via: "STAFF" as const },
+};
 function harness(payment: Record<string, unknown> | null, invoicePayments: unknown[] = []) {
   const tx: any = {
     $executeRaw: jest.fn().mockResolvedValue(0),
@@ -13,7 +17,10 @@ function harness(payment: Record<string, unknown> | null, invoicePayments: unkno
       update: jest.fn().mockResolvedValue({}),
       count: jest.fn().mockResolvedValue(0),
     },
-    advancePayment: { update: jest.fn().mockResolvedValue({}) },
+    advancePayment: {
+      update: jest.fn().mockResolvedValue({}),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }), // W-1556: the conditional credit matched
+    },
     invoice: {
       findUnique: jest.fn().mockResolvedValue({
         id: "inv-1",
@@ -28,6 +35,7 @@ function harness(payment: Record<string, unknown> | null, invoicePayments: unkno
       }),
       update: jest.fn().mockResolvedValue({}),
     },
+    auditLog: { create: jest.fn().mockResolvedValue({}) }, // W-1503 H-2: the payment.voided row
   };
   const gateway = { emitInvoiceUpdated: jest.fn() };
   const deps: PaymentVoidTxDeps = {
@@ -48,12 +56,14 @@ describe("voidPaymentInTx", () => {
       status: "PAID",
       amount: 50,
     });
-    await expect(voidPaymentInTx(h.deps, h.tx, h.after, "inv-1", "p-1", null)).resolves.toEqual({
+    await expect(
+      voidPaymentInTx(h.deps, h.tx, h.after, "inv-1", "p-1", null, WHY),
+    ).resolves.toEqual({
       success: true,
     });
     expect(h.tx.invoicePayment.update).toHaveBeenCalledWith({
       where: { id: "p-1" },
-      data: { status: "VOID" },
+      data: { status: "VOID", voidedAt: expect.any(Date) },
     });
     // the invoice row lock comes first, the status recompute (no confirmed payment left) after the VOID write
     expect(h.tx.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(
@@ -81,9 +91,13 @@ describe("voidPaymentInTx", () => {
       amount: 30,
       advancePaymentId: "adv-1",
     });
-    await voidPaymentInTx(h.deps, h.tx, h.after, "inv-1", "p-2", null);
-    expect(h.tx.advancePayment.update).toHaveBeenCalledWith({
-      where: { id: "adv-1" },
+    await voidPaymentInTx(h.deps, h.tx, h.after, "inv-1", "p-2", null, WHY);
+    // W-1556: the one conditional write, never onto a reversed advance.
+    expect(h.tx.advancePayment.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: "adv-1",
+        OR: [{ reference: null }, { NOT: { reference: { endsWith: ":REVERSED" } } }],
+      },
       data: { balance: { increment: 30 } },
     });
   });
@@ -91,15 +105,15 @@ describe("voidPaymentInTx", () => {
   it("refuses a missing payment (404), an already-void one and an applied credit note (400); writes nothing", async () => {
     const missing = harness(null);
     await expect(
-      voidPaymentInTx(missing.deps, missing.tx, missing.after, "inv-1", "p-x", null),
+      voidPaymentInTx(missing.deps, missing.tx, missing.after, "inv-1", "p-x", null, WHY),
     ).rejects.toBeInstanceOf(NotFoundException);
     const voided = harness({ id: "p", method: "CASH", status: "VOID", amount: 1 });
     await expect(
-      voidPaymentInTx(voided.deps, voided.tx, voided.after, "inv-1", "p", null),
+      voidPaymentInTx(voided.deps, voided.tx, voided.after, "inv-1", "p", null, WHY),
     ).rejects.toBeInstanceOf(BadRequestException);
     const note = harness({ id: "p", method: "CREDIT_NOTE", status: "PAID", amount: 1 });
     await expect(
-      voidPaymentInTx(note.deps, note.tx, note.after, "inv-1", "p", null),
+      voidPaymentInTx(note.deps, note.tx, note.after, "inv-1", "p", null, WHY),
     ).rejects.toBeInstanceOf(BadRequestException);
     for (const h of [missing, voided, note])
       expect(h.tx.invoicePayment.update).not.toHaveBeenCalled();
@@ -109,7 +123,9 @@ describe("voidPaymentInTx", () => {
     const svc = readFileSync(join(__dirname, "invoices.service.ts"), "utf8");
     const at = svc.indexOf("  async voidPayment(");
     const body = svc.slice(at, svc.indexOf("\n  }\n", at));
-    expect(body).toMatch(/this\.voidPaymentInTx\(tx, after, invoiceId, paymentId, tz\)/);
+    expect(body).toMatch(
+      /this\.voidPaymentInTx\(tx, after, invoiceId, paymentId, tz, payAudit\.staffVoid\(user\)\)/,
+    );
     expect(body).not.toMatch(/invoicePayment\.update/);
   });
 });

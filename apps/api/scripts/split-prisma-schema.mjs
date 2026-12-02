@@ -115,6 +115,7 @@ const MODEL_DOMAIN = {
   TenantConfig: "tenancy",
   TenantGoogleOAuth: "tenancy",
   User: "tenancy",
+  StaffRole: "tenancy",
   UserPreference: "tenancy",
   RefreshToken: "tenancy",
   PasswordResetToken: "tenancy",
@@ -294,6 +295,7 @@ const MODEL_DOMAIN = {
   LegacyImportBatch: "platform",
   LegacyImportFile: "platform",
   LegacyImportIssue: "platform",
+  SurfaceLayout: "platform",
 
   // ─── compliance ────────────────────────────────────────────────────────────
   TobaccoReport: "compliance",

@@ -60,11 +60,9 @@ describe("SA-1050 PR-0 migration folders", () => {
       ]);
     });
 
-    it("adds BAD_DEBT as the last permission group", () => {
+    it("adds BAD_DEBT as the tenth permission group (COUNTER was appended after it, W-1496 T3a)", () => {
       expect(squash(sql())).toContain(`ALTER TYPE "OperatorPermissionGroup" ADD VALUE 'BAD_DEBT'`);
-      expect(OPERATOR_PERMISSION_GROUP_VALUES[OPERATOR_PERMISSION_GROUP_VALUES.length - 1]).toBe(
-        "BAD_DEBT",
-      );
+      expect(OPERATOR_PERMISSION_GROUP_VALUES.indexOf("BAD_DEBT")).toBe(9);
     });
 
     it("adds one nullable column to Invoice, with no default", () => {

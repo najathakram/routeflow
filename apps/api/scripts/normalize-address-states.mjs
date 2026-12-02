@@ -126,9 +126,10 @@
  * TEST-ONLY HOOK
  *   NORMALIZE_CONFIRM_TOKEN — supplies the typed confirmation as a value instead of reading a TTY,
  *   so `apps/api/src/common/normalize-address-states.db.spec.ts` can execute the --live path
- *   against the compose database. Honoured ONLY inside a jest worker (JEST_WORKER_ID set) that
- *   also sets it, with a WARNING line; ignored — loudly — anywhere else. It does NOT relax
- *   `--backup-attested`, and a value that does not match `NORMALIZE <n> ADDRESSES` is still exit 3.
+ *   against the compose database. Honoured ONLY through lib/test-override.cjs (a jest worker, no
+ *   Railway env, a provably local target), with a WARNING line; ignored — loudly — anywhere
+ *   else. It does NOT relax `--backup-attested`, and a value that does not match
+ *   `NORMALIZE <n> ADDRESSES` is still exit 3.
  *
  * EXIT CODES
  *   0  report / dry-run printed, or `--live` applied every row
@@ -199,6 +200,7 @@
 import { createRequire } from "node:module";
 import readline from "node:readline";
 import { resolveDatabaseUrl } from "./lib/railway-db-url.mjs";
+import { testOverride } from "./lib/test-override.cjs";
 import guardLib from "./lib/live-target-guard.cjs";
 import protectedSlugsLib from "./lib/protected-slugs.cjs";
 import {
@@ -509,20 +511,14 @@ function connect(connectionString) {
 // same shape as BACKFILL_CONFIRM_TOKEN in backfill-legacy-tenant-ids.mjs. It never relaxes
 // --backup-attested: an unattended --live still has to name a backup.
 function confirmTokenOverride() {
-  const raw = process.env.NORMALIZE_CONFIRM_TOKEN;
-  if (!raw) return undefined;
-  if (!process.env.JEST_WORKER_ID) {
-    console.error(
-      "normalize-address-states: NORMALIZE_CONFIRM_TOKEN is ignored outside test " +
-        "(JEST_WORKER_ID unset); the confirmation must be typed on a TTY",
-    );
-    return undefined;
-  }
-  console.error(
-    "normalize-address-states: WARNING: test override NORMALIZE_CONFIRM_TOKEN active — " +
+  return testOverride("NORMALIZE_CONFIRM_TOKEN", {
+    dbUrl: databaseUrl,
+    tag: "normalize-address-states",
+    gate: "typed confirmation",
+    warning:
+      "normalize-address-states: WARNING: test override NORMALIZE_CONFIRM_TOKEN active — " +
       "this is NOT an owner-typed confirmation",
-  );
-  return raw;
+  });
 }
 
 function ask(question) {

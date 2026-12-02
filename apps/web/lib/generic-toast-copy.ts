@@ -17,6 +17,7 @@ import {
   PLAN_PICK_OFF_REASON,
   PLAN_PICK_OFF_SENTENCE,
   SELF_SERVE_PLAN_NOT_ALLOWED_SENTENCE,
+  YEARLY_PLAN_PICK_REFUSED_SENTENCE,
 } from "@routeflow/types/plan-pick-copy";
 import {
   routeStopsNotPlacedFromBody,
@@ -44,7 +45,11 @@ import { sellingRestrictedCopy } from "./selling-restricted-copy";
 import { RULE_ERROR_COPY } from "./restriction-rule-errors";
 import { PRICE_RIGHTS_COPY } from "./price-rights-copy";
 import { paymentKeyRefusalCopy } from "@routeflow/types/payment-submit-key";
-import { ADJUSTMENT_KEY_REUSED_COPY, isAdjustmentKeyReused } from "@routeflow/types/sale-attempt";
+import {
+  ADJUSTMENT_KEY_REUSED_COPY,
+  invoiceCreateKeyCopy,
+  isAdjustmentKeyReused,
+} from "@routeflow/types/sale-attempt";
 import { paymentRefusalCopy } from "@routeflow/types/payment-refusal-copy";
 
 /**
@@ -78,6 +83,8 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.SELF_SERVE_PLAN_NOT_ALLOWED]: SELF_SERVE_PLAN_NOT_ALLOWED_SENTENCE,
   [API_ERROR_CODES.CUSTOM_FEE_PLAN_PICK_REFUSED]: CUSTOM_FEE_PLAN_PICK_REFUSED_SENTENCE,
   [API_ERROR_CODES.PLAN_PICK_ASK_FOR_LINK]: PLAN_PICK_ASK_FOR_LINK_SENTENCE,
+  // SA-1347 (SA-C): a row billed by the year cannot change plan here
+  [API_ERROR_CODES.SUBSCRIBE_YEARLY_PLAN]: YEARLY_PLAN_PICK_REFUSED_SENTENCE,
   // Row 510: a staff sale of a restricted product. The warning dialog owns the flow (HANDLED_CODES); these are the
   // fixed sentences for a surface with no dialog, never the server's text.
   [API_ERROR_CODES.RESTRICTION_WARNING]:
@@ -306,12 +313,15 @@ const CODE_COPY: Record<string, string> = {
   // SA-733r5 (billing go-live): a manual-pay account completes card setup through its RouteFlow contact, and a card
   // checkout already in progress blocks a second one. Fixed sentences; no ids.
   [API_ERROR_CODES.EXTERNAL_PAYMENT_USE_CATCHUP]:
-    "Your account is invoiced directly. Your RouteFlow contact will send you a secure link to set up card payment.",
+    "Your account is billed by invoice, so plan changes go through us. Contact us to change your plan.",
   // SA-774 (card first, then active): a plan is picked at checkout; fixed sentences, no ids.
   [API_ERROR_CODES.USE_PLAN_CHANGE]:
     "Your plan is paid by card. Use Change plan to switch, and the new price is prorated.",
   [API_ERROR_CODES.CHECKOUT_PAYMENT_PROCESSING]:
     "Your card payment is still being confirmed. This change is available once it clears.",
+  // AUTOPAY-1 W2.12 (SA-C 7307573633): the card-first switch couldn't be read; a plan pick changed nothing.
+  [API_ERROR_CODES.CARD_FIRST_UNAVAILABLE]:
+    "Couldn't change your plan right now. Nothing was changed. Try again in a moment.",
   [API_ERROR_CODES.CHOOSE_PLAN_AT_CHECKOUT]:
     "Choose your plan at checkout. Your plan starts once your payment clears.",
   [API_ERROR_CODES.CATCHUP_SESSION_OPEN]:
@@ -341,6 +351,9 @@ const CODE_COPY: Record<string, string> = {
   // SA-862 (W-706): confirming an unconfirmed payment on an invoice a card payment already filled.
   [API_ERROR_CODES.UNCONFIRMED_PAYMENT_SUPERSEDED]:
     "This invoice is already paid. Void this unconfirmed payment, or move it to the customer's credit.",
+  // W-1473 C6: a bounced check stays bounced; the money that replaces it is a new payment.
+  [API_ERROR_CODES.PAYMENT_BOUNCED_FINAL]:
+    "This check bounced, so it can't be reopened. Record the replacement as a new payment.",
   // SA-832 / 453: a subscribe / checkout on a workspace a payment may not reinstate. Fixed sentence, no cause named.
   [API_ERROR_CODES.TENANT_ADMIN_LOCKED]:
     "This workspace is locked and can't take a payment right now. Please contact support.",
@@ -486,7 +499,14 @@ const ACTIONABLE_REFUSALS: Record<string, string> = {
     "No email address on file for this customer. Provide an email address.",
   "This order has returns recorded against it. Delete those returns first.":
     "This order has returns recorded against it. Delete those returns first.",
+  // W-1477 S2b: the purchase-order cancel refusals, SA-C's wording (inventory.service cancelPurchaseOrder).
+  "This purchase order is already cancelled.": "This purchase order is already cancelled.",
+  "Only a draft or sent purchase order with nothing received can be cancelled. Close it instead.":
+    "Only a draft or sent purchase order with nothing received can be cancelled. Close it instead.",
 };
+/** W-1477 S2b: cancel refuses a PO with a live supplier bill and names the bill (a bill number, never free text). */
+const PO_CANCEL_LIVE_BILL =
+  /^Supplier bill ([\p{L}\p{N}][\p{L}\p{N}._/-]{0,39}) is linked to this purchase order\. Void the bill first\.$/u;
 const DELETE_STATUS =
   /^Only DRAFT, PENDING, or CANCELLED orders can be deleted\. This order is (?:DRAFT|PENDING|CONFIRMED|PROCESSING|READY|OUT_FOR_DELIVERY|DELIVERED|PARTIALLY_DELIVERED|COMPLETED|FULFILLED|CANCELLED|[A-Z_]{3,24})\.$/;
 const DUPLICATE_FIELD: Record<string, string> = {
@@ -514,6 +534,9 @@ function sentenceForMessage(data: Record<string, unknown>): string | null {
     return `A 1-piece unit is always called ${onePiece[1]}. Rename it to ${onePiece[1]}, or give it more than one piece.`;
   const dup = DUPLICATE_NAME.exec(message);
   if (dup) return `A ${dup[1]} with that name already exists. Choose a different name.`;
+  const liveBill = PO_CANCEL_LIVE_BILL.exec(message);
+  if (liveBill)
+    return `Supplier bill ${liveBill[1]} is linked to this purchase order. Void the bill first.`;
   return null;
 }
 
@@ -617,6 +640,8 @@ export function genericToastCopy(err: unknown, surfaceRefusal?: string): string 
   // B1415 M1b: an adjustment key reused for a different adjustment means the first one landed. Fixed copy, by code
   // and reason (the stock adjustment hooks no longer touch the response body).
   if (isAdjustmentKeyReused(err)) return ADJUSTMENT_KEY_REUSED_COPY;
+  const invoiceKey = invoiceCreateKeyCopy(err); // IF-1a: POST /invoices' 409 reused key / 410 removed target
+  if (invoiceKey) return invoiceKey;
   const coded = codedToastCopy(err);
   if (coded) return coded;
   if (!err || typeof err !== "object") return GENERIC_COPY;
