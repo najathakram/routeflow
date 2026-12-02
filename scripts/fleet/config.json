@@ -6,7 +6,7 @@
   "ciIgnore": ["**.md", ".claude/**", "docs/**", ".vscode/**", "local-assets/**", "LICENSE"],
   "docsGlobs": ["**/*.md", "docs/**", ".claude/code-map/**", ".claude/lessons/**"],
   "skipOkChecks": ["E2E gate (freshness)", "E2E (Playwright)"],
-  "neverMerge": [4467, 4408, 4307],
+  "neverMerge": [4467, 4408, 4307, 4753],
   "neverMergePaths": [],
   "productPaused": false,
   "productPrefixes": ["apps/", "packages/"],

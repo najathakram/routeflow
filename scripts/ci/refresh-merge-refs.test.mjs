@@ -1,7 +1,8 @@
 // node --test scripts/ci/refresh-merge-refs.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseArgs, isCandidate, judgeRef, refreshAll } from "./refresh-merge-refs.mjs";
+import { parseArgs, isCandidate, judgeRef, refreshAll, report } from "./refresh-merge-refs.mjs";
+import { HARD_NEVER_MERGE } from "../fleet/merge-desk.mjs";
 
 const T = "a".repeat(40); // the target master sha
 const OLD_BASE = "b".repeat(40);
@@ -72,7 +73,7 @@ test("judgeRef: fresh only when parent 1 contains master and parent 2 is the hea
 });
 
 /** A fake GitHub: PRs, their latest runs, and a merge ref that turns fresh after `freshAfter` polls. */
-function fakeWorld({ prs, runs, refs }) {
+function fakeWorld({ prs, runs, refs, reopenFails, neverMerge = [] }) {
   const calls = [];
   let clock = 0;
   const polls = {};
@@ -107,6 +108,8 @@ function fakeWorld({ prs, runs, refs }) {
     if (m) return String(refs[m[1]]?.mergeable ?? true);
     m = /compare\/(\w+)\.\.\.(\w+)/.exec(a);
     if (m) return m[2] === NEW_BASE ? "ahead" : "behind";
+    if (a.startsWith("pr reopen") && reopenFails?.includes(Number(args[2])))
+      throw new Error("HTTP 502 on reopen");
     if (a.startsWith("pr close") || a.startsWith("pr reopen")) return "";
     throw new Error(`unexpected gh ${a}`);
   };
@@ -123,7 +126,8 @@ function fakeWorld({ prs, runs, refs }) {
     clock += ms;
   };
   const now = () => clock;
-  return { deps: { gh, git, sleep, now, repo: "acme/repo" }, calls };
+  const config = { neverMerge };
+  return { deps: { gh, git, sleep, now, repo: "acme/repo", config }, calls };
 }
 
 const red = (headSha) => [
@@ -313,5 +317,89 @@ test("refreshAll: the newest ci.yml pull_request run decides, other workflows ar
   assert.deepEqual(
     refreshAll({ sinceMaster: T, apply: true, cap: 10, pollSec: 10, timeoutSec: 30 }, deps),
     [],
+  );
+});
+
+// R-751 (pc-7): the desk's never-merge list (HARD_NEVER_MERGE + config.neverMerge) is a hold. A held PR
+// that is ready and red must never be closed and reopened by --apply.
+const freshRef = (n) => ({
+  stale: { sha: `s${n}`, parents: [OLD_BASE, `h${n}`] },
+  fresh: { sha: `f${n}`, parents: [NEW_BASE, `h${n}`] },
+});
+
+test("refreshAll --apply never touches a never-merge PR (desk hard list or config.neverMerge), even ready and red", () => {
+  const hard = HARD_NEVER_MERGE[0];
+  const prs = [hard, 8, 9].map((number) => ({ number, headSha: `h${number}` }));
+  const runs = Object.fromEntries(prs.map((p) => [p.headSha, red(p.headSha)]));
+  const refs = Object.fromEntries(prs.map((p) => [p.number, freshRef(p.number)]));
+  const { deps, calls } = fakeWorld({ prs, runs, refs, neverMerge: [8] });
+  const res = refreshAll(
+    { sinceMaster: T, apply: true, cap: 10, pollSec: 10, timeoutSec: 60 },
+    deps,
+  );
+  assert.deepEqual(
+    res.map((r) => [r.pr, r.outcome]),
+    [
+      [8, "held"],
+      [9, "reopened"],
+      [hard, "held"],
+    ],
+  );
+  for (const n of [hard, 8]) {
+    assert.match(res.find((r) => r.pr === n).detail, /never-merge/);
+    const touched = calls.some(
+      (c) => c.join(" ").includes(`refs/pull/${n}/`) || (c[1] === "pr" && c[3] === String(n)),
+    );
+    assert.ok(!touched, `#${n} was polled, closed or reopened`);
+  }
+});
+
+test("refreshAll with no injected config reads the desk's own config.json (which holds #4753)", () => {
+  const prs = [{ number: 4753, headSha: "h4753" }];
+  const { deps, calls } = fakeWorld({
+    prs,
+    runs: { h4753: red("h4753") },
+    refs: { 4753: freshRef(4753) },
+  });
+  delete deps.config;
+  const res = refreshAll(
+    { sinceMaster: T, apply: true, cap: 10, pollSec: 10, timeoutSec: 60 },
+    deps,
+  );
+  assert.deepEqual(
+    res.map((r) => [r.pr, r.outcome]),
+    [[4753, "held"]],
+  );
+  assert.ok(!calls.some((c) => c[1] === "pr" && (c[2] === "close" || c[2] === "reopen")));
+});
+
+test("a reopen that fails after a successful close fails closed: loud, named, no further PRs touched, exit 1", () => {
+  const prs = [7, 8].map((number) => ({ number, headSha: `h${number}` }));
+  const runs = Object.fromEntries(prs.map((p) => [p.headSha, red(p.headSha)]));
+  const refs = Object.fromEntries(prs.map((p) => [p.number, freshRef(p.number)]));
+  const { deps, calls } = fakeWorld({ prs, runs, refs, reopenFails: [7] });
+  const res = refreshAll(
+    { sinceMaster: T, apply: true, cap: 10, pollSec: 10, timeoutSec: 60 },
+    deps,
+  );
+  assert.equal(res[0].pr, 7);
+  assert.equal(res[0].outcome, "reopen-failed");
+  assert.match(res[0].detail, /CLOSED/);
+  assert.match(res[0].detail, /HTTP 502/);
+  assert.ok(!calls.some((c) => c[1] === "pr" && c[3] === "8"), "stops before touching #8");
+  const lines = [];
+  const code = report(res, { sinceMaster: T, apply: true }, (l) => lines.push(l));
+  assert.equal(code, 1);
+  assert.ok(
+    lines.some((l) => /^::error/.test(l) && /#7/.test(l) && /gh pr reopen 7/.test(l)),
+    lines.join("\n"),
+  );
+  assert.equal(
+    report(
+      [{ pr: 9, outcome: "reopened", detail: "ok" }],
+      { sinceMaster: T, apply: true },
+      () => {},
+    ),
+    0,
   );
 });

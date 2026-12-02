@@ -22,6 +22,8 @@
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { loadConfig } from "../fleet/lib.mjs";
+import { onNeverMergeList } from "../fleet/merge-desk.mjs";
 
 const CI_PATH = ".github/workflows/ci.yml";
 
@@ -164,6 +166,7 @@ function pollRef(pr, o, deps, contains) {
 /** Returns one result per candidate: { pr, outcome, mergeSha?, detail }. */
 export function refreshAll(o, deps) {
   const { gh, repo } = deps;
+  const config = deps.config ?? loadConfig();
   const target = o.sinceMaster;
   const masterAt = String(
     gh(["api", `repos/${repo}/commits/${target}`, "--jq", ".commit.committer.date"]),
@@ -189,6 +192,15 @@ export function refreshAll(o, deps) {
   let acted = 0;
   for (const pr of prs.sort((a, b) => a.number - b.number)) {
     if (o.only && !o.only.includes(pr.number)) continue;
+    // R-751: a held PR is never closed and reopened, however red or ready (the desk's own list).
+    if (onNeverMergeList(pr.number, config)) {
+      out.push({
+        pr: pr.number,
+        outcome: "held",
+        detail: "on the merge desk's never-merge list; not touched",
+      });
+      continue;
+    }
     const run = latestCiRun(gh, repo, pr.headSha);
     if (!isCandidate(pr, run, masterAt)) {
       // A red run created after master can still have tested an older merge: a `reopened` event
@@ -227,7 +239,17 @@ export function refreshAll(o, deps) {
       acted++;
       if (o.apply) {
         gh(["pr", "close", String(pr.number), "--repo", repo]);
-        gh(["pr", "reopen", String(pr.number), "--repo", repo]);
+        try {
+          gh(["pr", "reopen", String(pr.number), "--repo", repo]);
+        } catch (e) {
+          // Fail closed: the PR is now CLOSED. Stop here so no other PR ends up the same way.
+          out.push({
+            pr: pr.number,
+            outcome: "reopen-failed",
+            detail: `CLOSED and the reopen failed (${String(e.message).split("\n")[0]}): reopen it by hand: gh pr reopen ${pr.number} --repo ${repo}`,
+          });
+          return out;
+        }
       }
       out.push({
         pr: pr.number,
@@ -260,12 +282,18 @@ function main(argv) {
     now: () => Date.now(),
     sleep: (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
   };
-  const res = refreshAll(o, deps);
-  console.log(
+  return report(refreshAll(o, deps), o, (l) => console.log(l));
+}
+
+/** Prints the results; exit 1 when a PR was left closed (a failed reopen), else 0. */
+export function report(res, o, log) {
+  log(
     `${o.apply ? "APPLY" : "DRY RUN"} since master ${o.sinceMaster.slice(0, 10)}: ${res.length} candidate(s)`,
   );
-  for (const r of res) console.log(`#${r.pr} ${r.outcome}: ${r.detail}`);
-  return 0;
+  for (const r of res) log(`#${r.pr} ${r.outcome}: ${r.detail}`);
+  const closed = res.filter((r) => r.outcome === "reopen-failed");
+  for (const r of closed) log(`::error title=refresh-merge-refs::#${r.pr} is CLOSED: ${r.detail}`);
+  return closed.length ? 1 : 0;
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
