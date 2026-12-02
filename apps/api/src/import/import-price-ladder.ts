@@ -6,8 +6,15 @@
  * - S2: introducing a pack keeps stock and cost as they are; say so, and check both costs.
  * - C6/S8: a new product whose Cost x Units Per Box is above its Rate.
  */
-import { getTierPrice, round4, roundMoney } from "@routeflow/pricing";
+import {
+  buildLadderView,
+  ladderPrice,
+  round4,
+  roundMoney,
+  type PriceTier,
+} from "@routeflow/pricing";
 import { ownRetailTierMoves } from "../products/family-price";
+import { asLadderProduct } from "../products/line-units";
 import type { CatalogTx } from "../products/product-catalog-sync";
 import { costAbovePiecePrice } from "../products/pack-intro-cost-check";
 import { PACK_COST_ABOVE_PIECE_WARNING } from "./import-pack-reading";
@@ -24,18 +31,34 @@ const label = (col: string) => `Price Tier ${col.slice(-1)}`;
 export const tierAboveRateWarning = (col: string, tier: number, rate: number) =>
   `${label(col)} will be ${money(tier)}, above the Rate ${money(rate)}`;
 
-/** The tiers the row didn't type whose price (getTierPrice: blank or 0 reads the Rate) ends above the Rate. */
+/**
+ * S19b: the pack's tier N as the price grid and the units_prices_v2 resolver read it (buildLadderView, rules at their 0%
+ * default): a set price is itself; a blank, 0 or Auto-flagged cell (its `packAuto` bit set, even when it holds a number
+ * materialized at an older Rate, SA-795 P8) follows the Rate. Never `getTierPrice`, which reads that stale number. A
+ * product's own list price for an office preview: no customer is priced here.
+ */
+const packTierPrice = (row: Row, tier: PriceTier): number =>
+  ladderPrice(
+    buildLadderView(asLadderProduct(row), [], { packAuto: row.packAuto as number | null }),
+    "pack",
+    tier,
+  );
+
+/** The tiers the row didn't type whose price, read as the grid reads it, ends above the Rate. */
 export function tiersAboveRate(after: Row, typed: ReadonlySet<string>): string[] {
   const rate = roundMoney(Number(after.pricePerUnit));
   return TIER_COLUMNS.flatMap((col, i) => {
     if (typed.has(col)) return [];
-    const tier = roundMoney(getTierPrice(after, i + 2));
+    const tier = packTierPrice(after, (i + 2) as PriceTier);
     return tier > rate ? [tierAboveRateWarning(col, tier, rate)] : [];
   });
 }
 
+/** The five price columns a row carries, plus the Auto bits that say which tier cells are Auto. */
 const prices = (row: Row): Row =>
-  Object.fromEntries(PRICE_COLUMNS.filter((c) => row[c] !== undefined).map((c) => [c, row[c]]));
+  Object.fromEntries(
+    [...PRICE_COLUMNS, "packAuto"].filter((c) => row[c] !== undefined).map((c) => [c, row[c]]),
+  );
 
 /**
  * B1580, update row: the tiers update() moves with a variant's new Rate (SA-1082 ruling 7, through the same
@@ -67,9 +90,9 @@ export async function updatePriceLadder(
         })
       : {};
   const moved: Planned = {};
-  // `from` is the price the tier reads today (a blank or 0 tier reads the Rate), not the raw column
+  // `from` is the price the tier reads today (the grid's reading: blank, 0 or Auto follows the Rate), not the raw column
   for (const col of Object.keys(moves)) {
-    moved[col] = { from: roundMoney(getTierPrice(existing, Number(col.slice(-1)))), to: rate };
+    moved[col] = { from: packTierPrice(existing, Number(col.slice(-1)) as PriceTier), to: rate };
   }
   const after = {
     ...prices(existing),
