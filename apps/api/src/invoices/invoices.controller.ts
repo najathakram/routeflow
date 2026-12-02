@@ -57,11 +57,17 @@ export class InvoicesController {
   ) {}
 
   @Post()
-  create(@Body() dto: CreateInvoiceDto, @CurrentUser() user: JwtPayload) {
+  create(
+    @Body() dto: CreateInvoiceDto,
+    @CurrentUser() user: JwtPayload,
+    // IF-1a: optional (an old client is unchanged); a retry with the same key and body returns the first invoice.
+    @Headers("idempotency-key") rawIdempotencyKey?: string,
+  ) {
     return this.invoicesService.create(dto, user, {
       source: "request",
-      warnSite: "invoices.manual",
-    }); // SA-982 PR-2: a client write
+      warnSite: "invoices.manual", // SA-982 PR-2: a client write
+      idempotencyKey: optionalIdempotencyKey(rawIdempotencyKey),
+    });
   }
 
   @RequirePermission("FINANCE", "ORDERS")
