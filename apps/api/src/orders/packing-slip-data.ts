@@ -9,6 +9,8 @@ import { FulfillPath, OrderStatus } from "@prisma/client";
 import { carrierLabel } from "../common/shipping";
 import type { BatchShipOutcome } from "./order-batch-ship";
 import { LIVE_BACKORDER_ORDER_STATUSES } from "./backorder-marker";
+import { invoiceLinesInOrder } from "../invoices/invoice-line-position";
+import type { InvoiceLineOrderFacts } from "../invoices/invoice-line-order";
 
 export interface PackingSlipSeller {
   businessName?: string | null;
@@ -87,6 +89,12 @@ export interface PackingSlipInvoiceLike {
   /** The linked order's path decides SHIP-only; an order-less invoice has no path and always prints. */
   order: { fulfillPath: FulfillPath } | null;
   items: {
+    /** R-893: the order facts `invoiceLinesInOrder` reads, so the slip lists lines as the PDF does. */
+    id: string;
+    position?: number | null;
+    createdAt?: Date | string | null;
+    productId?: string | null;
+    unitsPerBox?: unknown;
     description: string | null;
     qty: unknown;
     boxes: number | null;
@@ -100,6 +108,11 @@ export interface PackingSlipInvoiceLike {
 
 /** The InvoiceItem columns a slip line reads. Quantities only: no money column is ever selected. */
 export const PACKING_SLIP_INVOICE_LINE_SELECT = {
+  id: true,
+  position: true,
+  createdAt: true,
+  productId: true,
+  unitsPerBox: true,
   description: true,
   qty: true,
   boxes: true,
@@ -170,7 +183,9 @@ export function packLinesFor(
   opts: { showBackorder?: boolean } = {},
 ): PackingSlipLine[] {
   if (doc.kind === "invoice") {
-    return doc.invoice.items
+    // R-893 (SA-1058): the invoice's ONE shown order, the PDF's (A-Z for a legacy invoice), never the read order.
+    type Line = PackingSlipInvoiceLike["items"][number] & InvoiceLineOrderFacts;
+    return invoiceLinesInOrder(doc.invoice.items as Line[])
       .filter((i) => !i.systemKind)
       .map((i) => ({
         name: i.description?.trim() || i.product?.name || "Item",
