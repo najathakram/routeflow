@@ -471,7 +471,10 @@ describe("AUTOPAY-1 PR-A1: the checkout gate for an ACTIVE business with no card
 
   it("A1.8 card-first on, switch on, ACTIVE no card, a planKey: refused PLAN_PICK_ASK_FOR_LINK (a coded 409)", async () => {
     const { controller, billing } = make({ selfPay: ACTIVE_NO_CARD(true), cardFirst: true });
-    await controller.createCheckout({ tenantId: "t1" } as any, { planKey: "CORE" } as any);
+    await controller.createCheckout(
+      { tenantId: "t1", sub: "u1", role: "TENANT_ADMIN" } as any,
+      { planKey: "CORE" } as any,
+    );
     const gate = billing.createCheckoutSession.mock.calls[0][1].pick.gate as () => Promise<void>;
     const e = await caught(gate());
     expect(e.getStatus()).toBe(409);
@@ -480,7 +483,7 @@ describe("AUTOPAY-1 PR-A1: the checkout gate for an ACTIVE business with no card
 
   it("A1.8 the same business with no planKey (bodyless Pay now) opens its session, marked Pay now (fix 1, A1.13)", async () => {
     const { controller, billing } = make({ selfPay: ACTIVE_NO_CARD(true), cardFirst: true });
-    await controller.createCheckout({ tenantId: "t1" } as any);
+    await controller.createCheckout({ tenantId: "t1", sub: "u1", role: "TENANT_ADMIN" } as any);
     expect(billing.createCheckoutSession).toHaveBeenCalledWith("t1", {
       surface: "TENANT_SELF",
       payNow: "active_no_card",
@@ -489,13 +492,15 @@ describe("AUTOPAY-1 PR-A1: the checkout gate for an ACTIVE business with no card
 
   it("A1.13 guard: a trial-ended bodyless Pay now carries no marker (the call is today's)", async () => {
     const { controller, billing } = make({ selfPay: { eligible: true, reason: "trial_expired" } });
-    await controller.createCheckout({ tenantId: "t1" } as any);
+    await controller.createCheckout({ tenantId: "t1", sub: "u1", role: "TENANT_ADMIN" } as any);
     expect(billing.createCheckoutSession).toHaveBeenCalledWith("t1", { surface: "TENANT_SELF" });
   });
 
   it("A1.5 guard: switch off, bodyless checkout for an ACTIVE business with no card stays 403 active_no_card", async () => {
     const { controller, billing } = make({ selfPay: ACTIVE_NO_CARD(false) });
-    const e = await caught(controller.createCheckout({ tenantId: "t1" } as any));
+    const e = await caught(
+      controller.createCheckout({ tenantId: "t1", sub: "u1", role: "TENANT_ADMIN" } as any),
+    );
     expect(e.getStatus()).toBe(403);
     expect(e.getResponse()).toMatchObject({ reason: "active_no_card" });
     expect(billing.createCheckoutSession).not.toHaveBeenCalled();
