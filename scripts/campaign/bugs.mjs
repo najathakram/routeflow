@@ -4698,10 +4698,9 @@ cmds["self-test"] = () => {
       join(REPO_ROOT, "scripts", "campaign", "fixtures", "b1599-master-subjects.tsv"),
       "utf8",
     );
-    const ids = readFileSync(join(REPO_ROOT, ".claude", "campaign", "bugs.jsonl"), "utf8")
-      .split("\n")
-      .filter(Boolean)
-      .map((l) => JSON.parse(l).id);
+    // The register through registry-root (readCatalogue), never a hard-coded path.
+    const ids = readCatalogue().map((r) => r.id);
+    check("B1599 rescan: the register's ids were read", ids.length > 1000, true);
     const state = new Map(ids.map((id) => [id, { id }]));
     const { mentions: m, commits } = parseMentions(log, state, new Set(ids));
     const low = ids.filter((id) => /^B(0[3-9]|1\d|2[0-2])$/.test(id) && m.has(id));
