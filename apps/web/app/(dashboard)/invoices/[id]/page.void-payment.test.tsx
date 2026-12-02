@@ -1,0 +1,161 @@
+import * as React from "react";
+import { fireEvent, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
+import { seedSession } from "@/test-utils/session";
+import InvoiceDetailPage from "./page";
+
+/**
+ * W-1503 H-3w: staff "Delete" on a payment is a void (H-3, api). The screen says so: the row action is "Void payment", the
+ * confirm says the row stays, struck through, and asks no reason. A voided row keeps its place, struck through, shows
+ * "Voided {date}" and offers "Record again", which opens Record payment pre-filled from the voided row.
+ * Master: the action is "Delete payment" and a voided row has no date and no "Record again" (the RED).
+ */
+const mockDelete = jest.fn();
+const mockToast = jest.fn();
+jest.mock("@routeflow/ui/web", () => ({
+  ...jest.requireActual("@routeflow/ui/web"),
+  useToast: () => ({ toast: mockToast }),
+}));
+jest.mock("next/navigation", () => ({
+  useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
+  useParams: () => ({ id: "inv-1" }),
+  usePathname: () => "/invoices/inv-1",
+  useSearchParams: () => new URLSearchParams(),
+}));
+jest.mock("@/lib/api-client", () => ({
+  apiClient: {
+    get: jest.fn().mockResolvedValue({ data: {} }),
+    post: jest.fn(),
+    patch: jest.fn(),
+    delete: (...a: unknown[]) => mockDelete(...a),
+  },
+}));
+jest.mock("@/lib/api/invoices", () => {
+  const actual = jest.requireActual("@/lib/api/invoices");
+  const idle = () => ({
+    data: undefined,
+    isLoading: false,
+    isError: false,
+    isPending: false,
+    mutate: jest.fn(),
+    mutateAsync: jest.fn(),
+  });
+  const hooks: Record<string, unknown> = {};
+  for (const key of Object.keys(actual)) {
+    if (/^use[A-Z]/.test(key)) hooks[key] = idle;
+  }
+  return {
+    ...actual,
+    ...hooks,
+    useDeleteInvoicePayment: actual.useDeleteInvoicePayment, // the REAL hook: the void goes through the DELETE route
+    useInvoice: () => ({
+      data: {
+        id: "inv-1",
+        invoiceNumber: "INV-0031",
+        status: "PARTIAL",
+        total: "100.00",
+        paidAmount: "40.00",
+        balanceDue: "60.00",
+        issueDate: "2026-11-01T00:00:00.000Z",
+        customer: { id: "c1", businessName: "Acme Foods" },
+        items: [],
+        payments: [
+          {
+            id: "pay-live",
+            method: "CASH",
+            amount: "40.00",
+            status: "PAID",
+            paidAt: "2026-11-02T15:00:00.000Z",
+            createdAt: "2026-11-02T15:00:00.000Z",
+          },
+          {
+            id: "pay-void",
+            method: "CHECK",
+            amount: "25.00",
+            status: "VOID",
+            reference: "4410",
+            notes: "front counter",
+            paidAt: "2026-11-03T15:00:00.000Z",
+            createdAt: "2026-11-03T15:00:00.000Z",
+            voidedAt: "2026-11-20T15:00:00.000Z",
+          },
+        ],
+        orderId: "o1",
+      },
+      isLoading: false,
+      isError: false,
+    }),
+  };
+});
+jest.mock("@/lib/api/tracked-categories", () => ({
+  useTrackedCategories: () => ({ data: [] }),
+}));
+jest.mock("@/lib/api/credit-notes", () => ({
+  ...jest.requireActual("@/lib/api/credit-notes"),
+  useUnapplyCreditNote: () => ({ mutate: jest.fn(), isPending: false }),
+}));
+jest.mock("@/lib/api/customers", () => ({
+  ...jest.requireActual("@/lib/api/customers"),
+  useCustomerAdvancePayments: () => ({ data: [], isLoading: false }),
+}));
+jest.mock("@/lib/use-duplicate-invoice-action", () => ({
+  useDuplicateInvoiceAction: () => ({ duplicate: jest.fn() }),
+}));
+
+describe("invoices/[id]: staff void a payment (W-1503 H-3w)", () => {
+  beforeEach(() => jest.clearAllMocks());
+  afterEach(() => seedSession(null));
+
+  it("positive control: the page renders the live payment row", async () => {
+    seedSession("OPERATOR");
+    renderWithProviders(<InvoiceDetailPage />);
+    expect(await screen.findByText("4410", { exact: false })).toBeInTheDocument();
+  });
+
+  it("the row action is Void payment (no Delete payment); one per row", async () => {
+    seedSession("OPERATOR");
+    renderWithProviders(<InvoiceDetailPage />);
+    await screen.findByText("4410", { exact: false });
+    expect(screen.queryByTitle("Delete payment")).toBeNull();
+    expect(screen.getAllByTitle("Void payment")).toHaveLength(1);
+  });
+
+  it("the confirm says the row stays struck through, asks no reason, and voids through the payment route", async () => {
+    seedSession("OPERATOR");
+    mockDelete.mockResolvedValue({ data: { id: "inv-1" } });
+    renderWithProviders(<InvoiceDetailPage />);
+    await screen.findByText("4410", { exact: false });
+    fireEvent.click(screen.getByTitle("Void payment"));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Void payment?")).toBeInTheDocument();
+    expect(dialog.textContent).toMatch(/stays on the invoice, struck through/i);
+    expect(within(dialog).queryByRole("textbox")).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Void payment" }));
+    await waitFor(() =>
+      expect(mockDelete).toHaveBeenCalledWith("/invoices/inv-1/payments/pay-live"),
+    );
+    await waitFor(() =>
+      expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ title: "Payment voided" })),
+    );
+  });
+
+  it("a voided row stays, struck through, with Voided {date}", async () => {
+    seedSession("OPERATOR");
+    renderWithProviders(<InvoiceDetailPage />);
+    const amount = await screen.findByText("$25.00");
+    expect(amount.className).toMatch(/line-through/);
+    expect(screen.getByText("Voided Nov 20, 2026")).toBeInTheDocument();
+  });
+
+  it("Record again opens Record payment pre-filled from the voided row", async () => {
+    seedSession("OPERATOR");
+    renderWithProviders(<InvoiceDetailPage />);
+    await screen.findByText("Voided Nov 20, 2026");
+    fireEvent.click(screen.getByRole("button", { name: "Record again" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toMatch(/Log a payment received/);
+    expect((within(dialog).getByRole("combobox") as HTMLSelectElement).value).toBe("CHECK");
+    expect(within(dialog).getByDisplayValue("25.00")).toBeInTheDocument();
+    expect(within(dialog).getByDisplayValue("4410")).toBeInTheDocument();
+    expect(within(dialog).getByDisplayValue("front counter")).toBeInTheDocument();
+  });
+});
