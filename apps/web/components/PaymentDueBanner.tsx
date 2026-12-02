@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { Info, X } from "lucide-react";
-import type { PaymentDueView } from "@routeflow/types";
+import type { PaymentDueView, SubscriptionView } from "@routeflow/types";
 import { Button, cn, useToast } from "@routeflow/ui/web";
 import { useBillingPortal } from "@/lib/api/billing";
 import { isCheckoutAlreadyOpen, usePayPaymentDue } from "@/lib/api/payment-due";
@@ -33,6 +33,7 @@ export function PaymentDueBanner({
   role,
   dismiss = null,
   hideBillingLink = false,
+  view = null,
 }: {
   mode: "payment-due" | "failed-renewal" | "card-reminder";
   /** The server's payment-due read (mode "payment-due"). */
@@ -42,6 +43,8 @@ export function PaymentDueBanner({
   dismiss?: BannerDismiss | null;
   /** The page is /settings/billing itself: "View billing" would point at the page already open. */
   hideBillingLink?: boolean;
+  /** The subscription view (failed-renewal only): its server pause date, behind the strip's gate. */
+  view?: SubscriptionView | null;
 }) {
   const pay = usePayPaymentDue();
   const { toast } = useToast();
@@ -70,7 +73,7 @@ export function PaymentDueBanner({
   const zone = tz.zone ?? (tz.isError ? "UTC" : null);
   const copy =
     mode === "failed-renewal"
-      ? failedRenewalCopy(role)
+      ? failedRenewalCopy(role, view)
       : mode === "card-reminder"
         ? zone
           ? cardReminderCopy(due, role, zone)

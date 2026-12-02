@@ -22,9 +22,11 @@ import assert from "node:assert/strict";
 import {
   DEFAULT_CAP,
   SEAT_FS,
+  SEAT_JUMP_DIR,
   SEAT_QUEUE_DIR,
   formatSeatStatus,
   readSeatQueue,
+  readSeatJumps,
   seatTicketName,
   SEAT_HELD_ENV,
   SEAT_TIMEOUT_EXIT_CODE,
@@ -444,7 +446,7 @@ const runCli = (f, locks, extraEnv = {}) =>
   spawnSync(process.execPath, [join(ROOT, "scripts", "verify-chain.mjs"), "--chain", f], {
     cwd: ROOT,
     encoding: "utf8",
-    timeout: 90_000, // a gate that waits instead of refusing fails here, never hangs the chain
+    timeout: 180_000, // a gate that waits instead of refusing fails here, never hangs the chain (90 s timed out under load, 12-01)
     env: {
       ...process.env,
       CI: "",
@@ -1022,4 +1024,231 @@ console.log(JSON.stringify({ ok: true, start, end }));
     assert.equal(readSeats(dir).length, 0, "every seat released");
     assert.deepEqual(queueNames(dir), [], "every ticket removed");
   });
+});
+
+// ---- seat-jump log (lead 2026-12-01, F-SEAT-3 (c)): trees without the FIFO queue (pre-#4734) took free seats ahead of
+// queued waiters. A waiter logs every seat taken, while it queued, by a holder that never had a queue ticket. --------
+const jumpFiles = (dir) => {
+  try {
+    return readdirSync(join(dir, SEAT_JUMP_DIR)).sort();
+  } catch {
+    return [];
+  }
+};
+const readJump = (dir, name) => JSON.parse(readFileSync(join(dir, SEAT_JUMP_DIR, name), "utf8"));
+
+/**
+ * One waiter (`me`, cap 1, a 2 min wait) whose only seat is held by `held` at the start. `during(t, ctx)` runs on every
+ * sleep, as other processes act between the waiter's polls. Returns the waiter's result and log lines.
+ */
+const waitWithOthers = (dir, during, { maxWaitMin = "2", me = holderProcess() } = {}) => {
+  const clock = fakeClock();
+  const lines = [];
+  const sleep = (ms) => {
+    clock.sleep(ms);
+    during(clock.now(), clock);
+  };
+  const r = enterVerifySeat({
+    env: { ...VERIFY_ENV, RF_VERIFY_CAP_MAX_WAIT_MIN: maxWaitMin },
+    dir,
+    holder: { pid: me.pid, branch: "feat/queued", cwd: "C:/wt/queued" },
+    now: clock.now,
+    sleep,
+    log: (l) => lines.push(l),
+    free: () => 64 * GB,
+    capInfo: () => ({ cap: 1, source: "test cap", notes: [] }),
+    floorInfo: () => ({ bytes: 0, source: "test floor", notes: [] }),
+    outerSlot: () => null,
+    jitter: () => 0,
+  });
+  return { r, lines, me, clock };
+};
+/** Seat 1 taken the way a tree WITHOUT the FIFO code takes it: an owner.json with no `ticket`. */
+const takeSeatRaw = (dir, owner) => {
+  const seat0 = join(dir, "verify-seat-0.lock");
+  mkdirSync(seat0);
+  writeFileSync(join(seat0, "owner.json"), JSON.stringify({ bootAt: bootStamp(), ...owner }));
+};
+
+test("seat jump: a no-ticket holder that takes the freed seat while a waiter queues is logged ONCE, with its tree, time and the queue head it jumped", () => {
+  const dir = tmp("seats-jump-");
+  const held = enter(dir, holderProcess().pid, { cap: 1 });
+  assert.equal(held.r.ok, true);
+  const jumper = holderProcess();
+  let jumpAt = 0;
+  const { r, lines, me } = waitWithOthers(dir, (t, clock) => {
+    if (!jumpAt && t - clock.start >= 30_000) {
+      held.r.release();
+      jumpAt = t;
+      takeSeatRaw(dir, {
+        pid: jumper.pid,
+        branch: "feat/old-tree",
+        cwd: "C:/wt/old-tree",
+        token: "jumper-token-1234",
+        at: t,
+      });
+    }
+  });
+  assert.equal(r.ok, false, "the jumper keeps the only seat, so the waiter is refused");
+  const files = jumpFiles(dir);
+  assert.equal(files.length, 1, `one jump, recorded once over many polls: ${files}`);
+  const j = readJump(dir, files[0]);
+  assert.equal(j.pid, jumper.pid);
+  assert.equal(j.branch, "feat/old-tree");
+  assert.equal(j.cwd, "C:/wt/old-tree");
+  assert.equal(j.at, jumpAt);
+  assert.equal(j.jumpedHead?.pid, me.pid, "the queue head it jumped is the waiter");
+  assert.equal(j.jumpedHead?.branch, "feat/queued");
+  assert.equal(j.observedBy, me.pid);
+  const said = lines.filter((l) => l.includes("seat jump"));
+  assert.equal(said.length, 1, lines.join("\n"));
+  assert.match(said[0], new RegExp(`pid ${jumper.pid} on feat/old-tree \\(C:/wt/old-tree\\)`));
+  assert.match(said[0], new RegExp(`ahead of pid ${me.pid} on feat/queued`));
+
+  // A second waiter that sees the same holder records nothing new and says nothing.
+  const again = waitWithOthers(dir, () => {}, { maxWaitMin: "1" });
+  assert.equal(again.r.ok, false);
+  assert.deepEqual(jumpFiles(dir), files, "the same jump is never recorded twice");
+  assert.equal(
+    again.lines.filter((l) => l.includes("seat jump")).length,
+    0,
+    again.lines.join("\n"),
+  );
+});
+
+test("seat jump: NOT logged for a holder with a queue ticket, a holder whose pid queued (a #4734 tree), or a seat held before the waiter queued", () => {
+  // (a) a seat taken through the FIFO gate carries its ticket in owner.json.
+  const a = tmp("seats-jump-");
+  const heldA = enter(a, holderProcess().pid, { cap: 1 });
+  const fifo = holderProcess();
+  let doneA = false;
+  const ra = waitWithOthers(a, (t, clock) => {
+    if (!doneA && t - clock.start >= 30_000) {
+      doneA = true;
+      heldA.r.release();
+      takeSeatRaw(a, {
+        pid: fifo.pid,
+        token: "fifo-tok",
+        at: t,
+        ticket: "000000000000001-1-x.json",
+      });
+    }
+  });
+  assert.equal(ra.r.ok, false);
+  assert.deepEqual(jumpFiles(a), [], "a holder with a ticket is not a jump");
+
+  // (b) a #4734-era tree: it queued (its ticket was seen) but its owner.json has no `ticket` field.
+  const b = tmp("seats-jump-");
+  const heldB = enter(b, holderProcess().pid, { cap: 1 });
+  const old = holderProcess();
+  let ticketB = null;
+  let seatedB = false;
+  const rb = waitWithOthers(b, (t, clock) => {
+    if (!ticketB && t - clock.start >= 10_000) {
+      ticketB = seatTicketName(t, old.pid, "old4734");
+      mkdirSync(join(b, SEAT_QUEUE_DIR), { recursive: true });
+      writeFileSync(
+        join(b, SEAT_QUEUE_DIR, ticketB),
+        JSON.stringify({
+          pid: old.pid,
+          at: t,
+          heartbeatAt: t,
+          bootAt: bootStamp(),
+          priority: "high",
+        }),
+      );
+    }
+    if (ticketB && !seatedB && t - clock.start >= 30_000) {
+      seatedB = true;
+      heldB.r.release();
+      rmSync(join(b, SEAT_QUEUE_DIR, ticketB), { force: true });
+      takeSeatRaw(b, { pid: old.pid, token: "old-tok", at: t });
+    }
+  });
+  assert.equal(rb.r.ok, false);
+  assert.deepEqual(jumpFiles(b), [], "a holder whose pid was in the queue is not a jump");
+
+  // (c) a no-ticket seat held since BEFORE the waiter queued jumped nobody.
+  const c = tmp("seats-jump-");
+  takeSeatRaw(c, { pid: holderProcess().pid, token: "early-tok", at: Date.now() - 60_000 });
+  const rc = waitWithOthers(c, () => {}, { maxWaitMin: "1" });
+  assert.equal(rc.r.ok, false);
+  assert.deepEqual(jumpFiles(c), [], "a seat older than the waiter's ticket is not a jump");
+});
+
+test("seat jump: a seat taken through the gate records its queue ticket in owner.json", () => {
+  const dir = tmp("seats-jump-");
+  const me = holderProcess();
+  const { r } = enter(dir, me.pid);
+  assert.equal(r.ok, true);
+  const owner = readSeats(dir)[0]?.owner;
+  assert.match(owner?.ticket ?? "", new RegExp(`^\\d{15}-${me.pid}-[0-9a-f]{8}\\.json$`));
+  r.release();
+});
+
+test("seat jump: `heavy-slot status` counts them (last 24 h and total) and names the newest; none says none", () => {
+  const dir = tmp("seats-jump-");
+  assert.match(
+    formatSeatStatus({ dir, cap: 3, capSource: "test cap" }),
+    /verify seat jumps \(holders with no queue ticket\): none/,
+  );
+  const jd = join(dir, SEAT_JUMP_DIR);
+  mkdirSync(jd, { recursive: true });
+  const now = Date.now();
+  const plant = (agoMs, pid, branch) => {
+    const at = now - agoMs;
+    writeFileSync(
+      join(jd, `${String(at).padStart(15, "0")}-tok${pid}.json`),
+      JSON.stringify({
+        at,
+        pid,
+        branch,
+        cwd: `C:/wt/${branch}`,
+        jumpedHead: { pid: 7, branch: "feat/head" },
+      }),
+    );
+  };
+  plant(2 * 86_400_000, 11, "old-a");
+  plant(3 * 3_600_000, 12, "old-b");
+  plant(60_000, 13, "old-c");
+  const text = formatSeatStatus({ dir, cap: 3, capSource: "test cap", now });
+  assert.match(
+    text,
+    /verify seat jumps \(holders with no queue ticket\): 2 in the last 24 h, 3 total/,
+  );
+  assert.match(
+    text,
+    /last: pid 13 on old-c \(C:\/wt\/old-c\) at \d\d:\d\d:\d\dZ, ahead of pid 7 on feat\/head/,
+  );
+  assert.deepEqual(
+    readSeatJumps(dir).map((j) => j.pid),
+    [11, 12, 13],
+    "oldest first",
+  );
+});
+
+test("seat jump: records older than 7 days are pruned when a new one is written", () => {
+  const dir = tmp("seats-jump-");
+  const jd = join(dir, SEAT_JUMP_DIR);
+  mkdirSync(jd, { recursive: true });
+  const oldAt = Date.now() - 8 * 86_400_000;
+  const oldName = `${String(oldAt).padStart(15, "0")}-tokold.json`;
+  writeFileSync(join(jd, oldName), JSON.stringify({ at: oldAt, pid: 1 }));
+  const held = enter(dir, holderProcess().pid, { cap: 1 });
+  const jumper = holderProcess();
+  let done = false;
+  waitWithOthers(
+    dir,
+    (t, clock) => {
+      if (!done && t - clock.start >= 30_000) {
+        done = true;
+        held.r.release();
+        takeSeatRaw(dir, { pid: jumper.pid, token: "jumper-token-9999", at: t });
+      }
+    },
+    { maxWaitMin: "1" },
+  );
+  const files = jumpFiles(dir);
+  assert.equal(files.length, 1, files.join(","));
+  assert.notEqual(files[0], oldName);
 });

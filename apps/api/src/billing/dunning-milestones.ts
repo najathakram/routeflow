@@ -66,8 +66,8 @@ export async function runMilestones(
     select: { milestone: true, sentAt: true },
   });
   const sent = new Map(logged.map((l) => [l.milestone, l.sentAt]));
-  // Row 412: a final sent before the switch's last unpause is stale for a protected tenant (null = nothing is stale).
-  const boundary = await staleFinalBoundary(deps.autoLocks, row.tenantClass);
+  // Row 412 + PR-D: a final sent before the lock was let through (unpause or release) is stale for a protected tenant.
+  const boundary = await staleFinalBoundary(deps.autoLocks, row.tenantClass, now);
   const reissued = boundary
     ? await deps.prisma.billingNotificationLog.findMany({
         where: { tenantId, milestone: M.FINAL, key: { startsWith: finalReissuePrefix(key) } },
@@ -158,6 +158,7 @@ export async function runMilestones(
           deps.autoLocks,
           { id: tenantId, class: row.tenantClass },
           "payment_overdue",
+          now,
         ))
       : false;
   const omitFor = (held: boolean) => (deps.autoLocks ? held : undefined);

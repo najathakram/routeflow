@@ -43,6 +43,9 @@ import {
   type StockMovement,
 } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
+import { maySeeCost } from "../common/cost-fields";
+import { operatorDeniedGroups } from "../auth/permissions/operator-denied-groups";
+import type { PermissionPrincipal } from "../auth/permissions/operator-permissions.service";
 import { FeatureConfigService } from "../billing/feature-config.service";
 import {
   familyPricesForNewVariant,
@@ -245,7 +248,16 @@ export class InventoryService {
     return readStockPositions(this.prisma.forTenant(), tenantId, ids, opts);
   }
 
-  async getStockOverview() {
+  /**
+   * `viewer` is required: the cost figures (averageCost, standardCost, totalValue) are filled only when
+   * `maySeeCost` admits the caller (common/cost-fields.ts, the one cost-access rule); every other caller
+   * the route admits gets the same rows with those three null.
+   */
+  async getStockOverview(viewer: PermissionPrincipal) {
+    const costVisible = maySeeCost({
+      role: viewer.role,
+      deniedGroups: await operatorDeniedGroups(this.prisma, viewer),
+    });
     // W-1299: the Inventory page needs five family facts per row (kind, variant name, parent id, family
     // name, "has variants"). It used to read the WHOLE catalog a second time for them (every column,
     // barcodes, each variant twice, one signed image link per product); they ride on this read instead.
@@ -290,9 +302,10 @@ export class InventoryService {
         parent: tenantSafeParentView(parent, tenantId),
         hasVariants: (_count?.variants ?? 0) > 0,
         currentStock: stock,
-        averageCost: unitCost,
+        averageCost: costVisible ? unitCost : null,
+        standardCost: costVisible ? p.standardCost : null,
         costingMethod: p.costingMethod,
-        totalValue: value,
+        totalValue: costVisible ? value : null,
       };
     });
   }

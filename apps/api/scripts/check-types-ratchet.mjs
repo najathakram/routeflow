@@ -10,7 +10,10 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { enterApiTypecheckGate } from "../../../scripts/lib/api-typecheck-gate.mjs";
+import {
+  enterApiTypecheckGate,
+  waitForRamBeforeSlot,
+} from "../../../scripts/lib/api-typecheck-gate.mjs";
 import { spawnAsync, withHeavySlot } from "../../../scripts/lib/heavy-slot.mjs";
 import {
   HEAP_MB,
@@ -20,7 +23,7 @@ import {
   evaluate,
   lowerBaseline,
 } from "./lib/check-types-ratchet-core.mjs";
-import { RATCHET_SLOT_LABEL, needsHeavySlot } from "./lib/check-types-slot.mjs";
+import { needsHeavySlot, runInOwnSlot } from "./lib/check-types-slot.mjs";
 
 const API_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CONFIG = path.join(API_DIR, "tsconfig.spec.json");
@@ -37,13 +40,18 @@ if (!["check", "--lower-baseline", "--init-baseline"].includes(mode)) {
 // Queue behind the machine-wide heavy slot (a 12 GB heap peaks outside it otherwise). Not in CI, not with RF_HEAVY_SLOT=off, and not
 // when a holder (the pre-push verify) already exports RF_HEAVY_SLOT_TOKEN: then this process just runs. Otherwise re-run this same
 // script inside the slot; the child inherits the token, so it takes the plain path below.
+// The RAM floor is waited for BEFORE the slot is taken, holding nothing (Mac 12-02: a RAM wait inside the slot starved 7 jobs).
 if (needsHeavySlot(process.env)) {
-  const code = await withHeavySlot({ label: RATCHET_SLOT_LABEL }, async () => {
-    const r = await spawnAsync(process.execPath, [
-      fileURLToPath(import.meta.url),
-      ...process.argv.slice(2),
-    ]);
-    return r.status ?? 1;
+  const code = await runInOwnSlot({
+    waitForRam: waitForRamBeforeSlot,
+    withSlot: withHeavySlot,
+    runChild: async () => {
+      const r = await spawnAsync(process.execPath, [
+        fileURLToPath(import.meta.url),
+        ...process.argv.slice(2),
+      ]);
+      return r.status ?? 1;
+    },
   });
   process.exit(code);
 }

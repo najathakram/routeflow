@@ -236,6 +236,60 @@ export function readSeatQueue(
 /** A ticket in the priority group: RF_HEAVY_SLOT_PRIORITY=high, or queued over PRIORITY_AGE_CAP_MS ago. */
 const grantsFirst = (t, now) => t.priority === "high" || now - t.at > PRIORITY_AGE_CAP_MS;
 
+// Seat-jump log (lead 2026-12-01, F-SEAT-3 (c)): a tree without this FIFO code (pre-#4734) takes a free seat without
+// queueing, ahead of every waiter. Seats taken through the gate carry their queue `ticket` in owner.json. A waiter that
+// sees a seat taken AFTER it queued, by a holder with no `ticket` whose pid it never saw in the queue (so a #4734-era
+// tree, which queues but records no ticket field, is not counted), writes one record per seat:
+// <dir>/verify-seat-jumps/<15-digit at>-<token8>.json = { at, pid, branch, cwd, jumpedHead, observedBy }. The name is
+// fixed by the seat, so an exclusive create records each jump once however many waiters see it. Records older than
+// JUMP_KEEP_MS are pruned when a new one is written. `heavy-slot status` prints the count.
+export const SEAT_JUMP_DIR = "verify-seat-jumps";
+export const JUMP_KEEP_MS = 7 * 86_400_000;
+const jumpDirOf = (dir) => path.join(dir, SEAT_JUMP_DIR);
+
+/** Every jump record, oldest first ([{ name, at, pid, branch, cwd, jumpedHead, observedBy }]). */
+export function readSeatJumps(dir) {
+  let names = [];
+  try {
+    names = readdirSync(jumpDirOf(dir));
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const name of names.filter((n) => n.endsWith(".json")).sort()) {
+    try {
+      const j = JSON.parse(readFileSync(path.join(jumpDirOf(dir), name), "utf8"));
+      if (j && typeof j.at === "number") out.push({ ...j, name });
+    } catch {
+      /* being written, or broken: not counted */
+    }
+  }
+  return out;
+}
+
+/** Record one jump; true only for the call that created the record. Never throws (a log must not fail a verify). */
+function recordSeatJump(dir, jump, now) {
+  const jd = jumpDirOf(dir);
+  const name = `${String(jump.at).padStart(15, "0")}-${String(jump.token ?? jump.pid).slice(0, 8)}.json`;
+  const { token: _token, ...record } = jump;
+  try {
+    mkdirSync(jd, { recursive: true });
+    writeFileSync(path.join(jd, name), JSON.stringify(record), { flag: "wx" });
+  } catch {
+    return false; // EEXIST: another waiter recorded it first
+  }
+  for (const old of readSeatJumps(dir))
+    if (now - old.at > JUMP_KEEP_MS) quietRm(path.join(jd, old.name));
+  return true;
+}
+
+const describeJump = (j) =>
+  `pid ${j.pid}${j.branch ? ` on ${j.branch}` : ""}${j.cwd ? ` (${j.cwd})` : ""} at ` +
+  `${new Date(j.at).toISOString().slice(11, 19)}Z` +
+  (j.jumpedHead
+    ? `, ahead of pid ${j.jumpedHead.pid}${j.jumpedHead.branch ? ` on ${j.jumpedHead.branch}` : ""}`
+    : "");
+
 /** `heavy-slot status` seat section: live holders, then the queue in grant order with each waiter's position. */
 export function formatSeatStatus({ dir, cap, capSource, now = Date.now(), alive = pidAlive }) {
   const boot = bootStamp();
@@ -258,6 +312,16 @@ export function formatSeatStatus({ dir, cap, capSource, now = Date.now(), alive 
         `waiting ${((now - t.at) / 60_000).toFixed(1)} min${grantsFirst(t, now) ? " (priority)" : ""}`,
     ),
   );
+  const jumps = readSeatJumps(dir);
+  const label = "verify seat jumps (holders with no queue ticket)";
+  if (!jumps.length) lines.push(`${label}: none`);
+  else {
+    const day = jumps.filter((j) => now - j.at <= 86_400_000).length;
+    lines.push(
+      `${label}: ${day} in the last 24 h, ${jumps.length} total; last: ${describeJump(jumps.at(-1))}; ` +
+        `records: ${jumpDirOf(dir)}`,
+    );
+  }
   return lines.join("\n");
 }
 
@@ -521,9 +585,37 @@ export function enterVerifySeat({
     process.off("exit", dropTicket);
   };
   process.on("exit", dropTicket);
-  const position = () => {
+  const queuedPids = new Set(); // every pid this waiter has seen in the queue (seat-jump log)
+  const readQueue = () => {
     const q = readSeatQueue(dir, { now: now(), alive, boot });
+    for (const t of q) queuedPids.add(t.pid);
+    return q;
+  };
+  const position = () => {
+    const q = readQueue();
     return { rank: q.findIndex((t) => t.name === ticketName), total: q.length };
+  };
+  // A seat taken after this waiter queued, by a holder with no ticket that never queued: a jump (SEAT_JUMP_DIR).
+  const noteJumps = (owners) => {
+    const q = readQueue();
+    for (const o of owners) {
+      if (o.ticket || typeof o.at !== "number" || o.at <= enqueuedAt || queuedPids.has(o.pid))
+        continue;
+      const head = q[0] ? { pid: q[0].pid, branch: q[0].branch, name: q[0].name } : null;
+      const jump = {
+        at: o.at,
+        pid: o.pid,
+        branch: o.branch,
+        cwd: o.cwd,
+        token: o.token,
+        jumpedHead: head,
+      };
+      if (recordSeatJump(dir, { ...jump, observedBy: holder.pid }, now()))
+        log(
+          `verify-cap: seat jump: ${describeJump(jump)}${head ? " (the queue head)" : ""}: it took a verify seat with no queue ticket. ` +
+            `Its tree predates the FIFO seat queue (#4734); merge master into it. Logged to ${jumpDirOf(dir)}.`,
+        );
+    }
   };
   // Admitted only when fewer live waiters are ahead than there are free seats.
   const admit = (freeSeats) => {
@@ -536,12 +628,23 @@ export function enterVerifySeat({
   let got;
   for (;;) {
     try {
-      got = trySeat({ dir, cap, holder, now, alive, log, admit, fs });
+      // The seat records its queue ticket, so a waiter can tell a FIFO holder from one that never queued.
+      got = trySeat({
+        dir,
+        cap,
+        holder: { ...holder, ticket: ticketName },
+        now,
+        alive,
+        log,
+        admit,
+        fs,
+      });
     } catch (e) {
       dropTicket(); // every seat race is handled inside trySeat; anything else is a real failure
       throw e;
     }
     if (!got.busy) break;
+    noteJumps(got.busy);
     const running = got.busy.map(describe).join("; ") || "none";
     const ahead = got.queued ? "; waiters ahead in the seat queue get the free seat(s) first" : "";
     // A6 lock order is seat, then heavy slot. A verify started inside a heavy-slot hold must not wait for a seat:

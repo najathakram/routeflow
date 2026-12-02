@@ -114,6 +114,8 @@ describe("T-B5: platform mail under a fixture brand", () => {
     expect(out["svc-welcome-nopay#subject"]).toContain(`Welcome to ${BRAND.name}`);
     expect(out["verify#subject"]).toBe(`Verify your email to activate ${BRAND.name}`);
     expect(out["buyer-0#subject"]).toBe(`Verify your email for ${BRAND.name}`);
+    // B1326: the buyer reset mail is sent by the job (`issuePasswordReset`); pinned so it cannot drop out of the scan.
+    expect(out["buyer-1#subject"]).toBe(`Reset your ${BRAND.name} password`);
     expect(out["bill-rfinv-d0#subject"]).toContain(`${BRAND.name} invoice`);
   });
 });
