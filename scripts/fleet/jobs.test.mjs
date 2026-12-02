@@ -496,6 +496,80 @@ test("seed jobs: ops-health turns RED on ops-run's alert (a stale heartbeat or a
   );
 });
 
+test("pause: jobs/<id>.paused skips the job, logs it with the reason, and writes no run record", async () => {
+  const dir = tmp();
+  fs.mkdirSync(path.join(dir, "jobs"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "jobs", "a.paused"), "owner: disk work\nsecond line ignored\n");
+  const seen = [];
+  const logs = [];
+  const exec = async (j) => (seen.push(j.id), { code: 0, out: "fine", timedOut: false });
+  const ran = await runDue({
+    jobs,
+    dir,
+    now: () => T0,
+    exec,
+    platform: "win32",
+    log: (l) => logs.push(l),
+  });
+  assert.deepEqual(ran, ["w"]);
+  assert.deepEqual(seen, ["w"]);
+  assert.match(logs.join("\n"), /^paused: a \(owner: disk work\)/m);
+  assert.equal(fs.existsSync(path.join(dir, "jobs", "a.json")), false);
+  assert.equal(fs.existsSync(path.join(dir, "jobs", "a.running")), false);
+});
+
+test("pause: status shows PAUSED (never LATE or RED), the heartbeat lists it, overall AMBER", () => {
+  const dir = tmp();
+  fs.mkdirSync(path.join(dir, "jobs"), { recursive: true });
+  const old = new Date(T0 - 300 * 60_000).toISOString();
+  // a's last run is long past twice its interval and failed: paused, that is not a page
+  writeAtomic(path.join(dir, "jobs", "a.json"), { id: "a", finishedAt: old, ok: false, tail: "x" });
+  writeAtomic(path.join(dir, "jobs", "w.json"), {
+    id: "w",
+    finishedAt: new Date(T0).toISOString(),
+    ok: true,
+    tail: "fine",
+  });
+  fs.writeFileSync(path.join(dir, "jobs", "a.paused"), "");
+  const hb = writeHeartbeat({
+    dir,
+    jobs: [{ ...jobs[0], redOnFail: true }, jobs[1]],
+    now: () => T0,
+    platform: "win32",
+    checkout: "/c",
+    head: "h",
+  });
+  assert.equal(hb.overall, "AMBER");
+  assert.equal(hb.ok, true);
+  assert.equal(hb.paused.length, 1);
+  assert.equal(hb.paused[0].id, "a");
+  assert.equal(hb.paused[0].reason, null);
+  assert.ok(Number.isFinite(Date.parse(hb.paused[0].since)));
+  const s = status({ jobs, dir, now: () => T0, platform: "win32" });
+  const line = s.lines.find((l) => l.startsWith("a "));
+  assert.match(line, /PAUSED/);
+  assert.doesNotMatch(line, /LATE|RED/);
+  assert.match(line, /a\.paused/, "says which file to remove to resume");
+  assert.equal(s.light, "AMBER");
+});
+
+test("pause: removing the flag resumes the job on the next run", async () => {
+  const dir = tmp();
+  fs.mkdirSync(path.join(dir, "jobs"), { recursive: true });
+  const flag = path.join(dir, "jobs", "a.paused");
+  fs.writeFileSync(flag, "x");
+  const quiet = () => {};
+  assert.deepEqual(
+    await runDue({ jobs, dir, now: () => T0, exec: okExec, platform: "darwin", log: quiet }),
+    [],
+  );
+  fs.rmSync(flag);
+  assert.deepEqual(
+    await runDue({ jobs, dir, now: () => T0, exec: okExec, platform: "darwin", log: quiet }),
+    ["a"],
+  );
+});
+
 test("ops probe: a dated note from the last 24 h is quoted without turning it red; an old one is not", async () => {
   const fresh = { ok: true, generatedAt: new Date(T0 - 30_000).toISOString(), sources: {} };
   const fetchFn = async () => ({ json: async () => fresh });

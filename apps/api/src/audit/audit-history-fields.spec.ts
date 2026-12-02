@@ -1,4 +1,5 @@
 import { auditReadableActions, isInterceptorAction, toHistoryFields } from "./audit-history-fields";
+import { LEGACY_AUDIT_ADAPTERS } from "./audit-legacy-adapters";
 import { AUDIT_EVENT_REGISTRY } from "./audit-event-registry";
 
 /**
@@ -62,12 +63,10 @@ describe("toHistoryFields (T31, v1 and unknown rows)", () => {
     });
   });
 
-  it("a registered action stored before v1 is a Changed line with its label and no values", () => {
-    const f = toHistoryFields(
-      row("invoice.written_off", "invoice", { amount: 12.5, reason: "bad debt" }),
-    );
+  it("a registered action stored before v1 with no legacy adapter is a Changed line with its label and no values", () => {
+    const f = toHistoryFields(row("invoice.voided", "invoice", { status: "VOID", reason: "dup" }));
     expect(f).toEqual({
-      label: "Invoice written off",
+      label: "Invoice voided",
       area: "INVOICES",
       via: null,
       before: null,
@@ -107,12 +106,20 @@ describe("interceptor rows and the feed's action list", () => {
     expect(isInterceptorAction(a)).toBe(false),
   );
 
-  it("the feed reads every registry action, and only an area's when one is asked", () => {
+  it("the feed reads every registry action and every legacy adapter's, and only an area's when one is asked", () => {
     const all = auditReadableActions();
     const rules = Object.values(AUDIT_EVENT_REGISTRY);
-    expect(all).toEqual([...new Set(rules.map((r) => r.action))].sort());
+    const legacy = Object.entries(LEGACY_AUDIT_ADAPTERS);
+    expect(all).toEqual(
+      [...new Set([...rules.map((r) => r.action), ...legacy.map(([a]) => a)])].sort(),
+    );
     expect(auditReadableActions("CREDIT")).toEqual(
-      [...new Set(rules.filter((r) => r.area === "CREDIT").map((r) => r.action))].sort(),
+      [
+        ...new Set([
+          ...rules.filter((r) => r.area === "CREDIT").map((r) => r.action),
+          ...legacy.filter(([, l]) => l.area === "CREDIT").map(([a]) => a),
+        ]),
+      ].sort(),
     );
     expect(auditReadableActions("CREDIT")).toContain("VOIDED");
     expect(auditReadableActions("CREDIT")).not.toContain("invoice.voided");

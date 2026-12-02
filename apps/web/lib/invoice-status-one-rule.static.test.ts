@@ -4,8 +4,8 @@ import { INVOICE_STATUS_VALUES } from "@routeflow/types";
 
 /**
  * W-1470 (S-7), shrink-only: an invoice status keyed to a colour class or a Badge variant lives in ONE web file,
- * `lib/invoice-status-display.tsx`. `invoices/[id]/page.tsx` is the one listed exception until the detail-page PR removes
- * it (do not add to this list; take from it). The invoices list no longer holds its own status renderer or the browser-day
+ * `lib/invoice-status-display.tsx`. `invoices/[id]/StatusRibbon.tsx` (moved out of the detail page, C-2) is the one
+ * listed exception until the detail-page PR removes it (do not add to this list; take from it). The invoices list no longer holds its own status renderer or the browser-day
  * `calendarDaysUntil`.
  */
 const WEB = path.resolve(__dirname, "..");
@@ -13,7 +13,7 @@ const ONE_FILE = "lib/invoice-status-display.tsx";
 /** R-356 F3: every web source folder a screen can live in. */
 const ROOTS = ["app", "lib", "components", "hooks"];
 /** Shrink-only: PR-2 deletes this entry. */
-const LISTED_EXCEPTIONS = new Set<string>(["app/(dashboard)/invoices/[id]/page.tsx"]);
+const LISTED_EXCEPTIONS = new Set<string>(["app/(dashboard)/invoices/[id]/StatusRibbon.tsx"]);
 /** An invoice status key whose value (a string, or an object's first string) holds a text, bg or border colour class. */
 const STATUS_WORDS = new RegExp(
   `\\b(${INVOICE_STATUS_VALUES.join("|")})\\b\\s*:\\s*\\{?[^"'\`\\n]{0,20}["'\`][^"'\`]*\\b(text|bg|border)-`,
