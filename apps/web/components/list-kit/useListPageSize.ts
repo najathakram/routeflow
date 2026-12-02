@@ -3,7 +3,7 @@
 import * as React from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
-  LIST_PAGE_SIZES,
+  LIST_PAGE_SIZE_RULES,
   listPageSizePrefKey,
   parseListPageSize,
   resolveListPageSize,
@@ -40,22 +40,24 @@ export function useListPageSize(screen: ListPageSizeScreen): ListPageSizeState {
   const key = listPageSizePrefKey(screen);
   const [picked, setPicked] = React.useState<ListPageSize | null>(null);
 
-  const limit = picked ?? resolveListPageSize(prefs.data?.[key], tenantDefault.data);
+  const { sizes } = LIST_PAGE_SIZE_RULES[screen];
+  const limit = picked ?? resolveListPageSize(prefs.data?.[key], tenantDefault.data, screen);
   const { mutate } = save;
   const setLimit = React.useCallback(
     (next: number) => {
-      const size = parseListPageSize(next);
+      // Only this screen's own sizes are kept; anything else (a screen-only "Show all" = 0) is ignored here.
+      const size = parseListPageSize(next, sizes);
       if (size === null) return;
       setPicked(size);
       mutate({ [key]: String(size) });
     },
-    [key, mutate],
+    [key, mutate, sizes],
   );
 
   return {
     limit,
     setLimit,
-    limits: LIST_PAGE_SIZES,
+    limits: sizes,
     ready: picked !== null || (!prefs.isPending && !tenantDefault.isPending),
   };
 }

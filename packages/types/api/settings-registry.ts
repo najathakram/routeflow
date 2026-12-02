@@ -85,6 +85,9 @@ export const OFF_HUB_SCREENS: Record<string, string> = {
     "Create Order header: the POS mode switch saves orders.posMode here; opened from the orders list, not the settings hub",
   "/customers": "Customers list pager: Rows per page saves the person's own page size (IF-9b)",
   "/invoices": "Invoices list pager: Rows per page saves the person's own page size (IF-9b)",
+  "/products": "Products list pager: Rows per page saves the person's own page size (IF-9b)",
+  "/customers/[id]":
+    "Customer page, Invoices tab pager: Rows per page saves the person's own page size (IF-9b)",
 };
 
 const cfg = (key: string, screen: string, extra: Partial<SettingRow> = {}): SettingRow => ({
@@ -366,6 +369,20 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
     kind: "preference",
     status: "live",
     screen: "/invoices",
+  },
+  {
+    key: PREF.productsPageSize,
+    home: "userPref",
+    kind: "preference",
+    status: "live",
+    screen: "/products",
+  },
+  {
+    key: PREF.customerInvoicesPageSize,
+    home: "userPref",
+    kind: "preference",
+    status: "live",
+    screen: "/customers/[id]",
   },
 ];
 

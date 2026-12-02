@@ -3,7 +3,6 @@ import {
   HISTORY_CSV_HEADERS,
   HISTORY_EXPORT_LIMIT,
   HISTORY_FILTERS,
-  HISTORY_PAGE_SIZE,
   SEARCH_DEBOUNCE_MS,
   historyCsvRows,
   historyExportParams,
@@ -20,11 +19,11 @@ const base = {
   sortBy: "issueDate" as const,
   sortOrder: "desc" as const,
   page: 1,
+  limit: 20,
 };
 
 describe("constants", () => {
-  it("pins the page size, debounce and window", () => {
-    expect(HISTORY_PAGE_SIZE).toBe(25);
+  it("pins the debounce and window", () => {
     expect(SEARCH_DEBOUNCE_MS).toBe(300);
     expect(DUE_SOON_DAYS).toBe(7);
     expect(HISTORY_FILTERS.map((f) => f.label)).toEqual([
@@ -43,7 +42,7 @@ describe("historyQueryParams (T10-T12)", () => {
     expect(historyQueryParams(base)).toEqual({
       customerId: "c1",
       page: 1,
-      limit: 25,
+      limit: 20,
       sortBy: "issueDate",
       sortOrder: "desc",
     });
@@ -59,7 +58,7 @@ describe("historyQueryParams (T10-T12)", () => {
     expect(historyQueryParams({ ...base, filter, page: 2 })).toEqual({
       customerId: "c1",
       page: 2,
-      limit: 25,
+      limit: 20,
       sortBy: "issueDate",
       sortOrder: "desc",
       ...extra,
