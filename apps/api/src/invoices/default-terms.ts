@@ -74,3 +74,11 @@ export async function resolveDefaultTermsFor(
         : null;
   return { terms, dueDays, customerDepositPercent, effectiveDepositPercent };
 }
+
+/**
+ * B1579 (W-663 on a new invoice): a client's notes or terms. ABSENT means the business default (`fallback`); a sent value
+ * is stored trimmed, and a blank one as null ("no note", never "" and never the default).
+ */
+export function newInvoiceText<T>(sent: string | null | undefined, fallback: T): string | null | T {
+  return sent === undefined ? fallback : (sent ?? "").trim() || null;
+}
