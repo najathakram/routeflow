@@ -25,16 +25,19 @@ import type { PrismaService } from "../prisma/prisma.service";
  * Callers compute it ONCE per request, before any transaction, and pass the boolean in.
  */
 export async function mayEditIssuedInvoice(
-  prisma: Pick<PrismaService, "forTenant" | "getTenantId">,
+  /** The request's PrismaService (typed by the two members callers already hold). */
+  prisma: { forTenant(): unknown; getTenantId(): string | null | undefined },
   actor: Pick<JwtPayload, "sub" | "role"> | null | undefined,
   requestTenantId: string | null | undefined,
 ): Promise<boolean> {
   if (isAdminInTenant(actor, requestTenantId)) return true;
   if (!actor || actor.role !== UserRole.OPERATOR || !requestTenantId) return false;
-  const policies = new PolicyService(prisma as PrismaService);
-  const setting: IssuedEditBy = await policies.resolve(requestTenantId, "invoicing.issuedEditBy");
+  const policies = new PolicyService(prisma as unknown as PrismaService);
+  const raw: unknown = await policies.resolve(requestTenantId, "invoicing.issuedEditBy");
+  // Fail closed: anything but the exact widening value reads as today's rule.
+  const setting: IssuedEditBy = raw === "admins-and-finance" ? "admins-and-finance" : "admins";
   if (setting !== "admins-and-finance") return false;
-  const denied = await operatorDeniedGroups(prisma as PrismaService, {
+  const denied = await operatorDeniedGroups(prisma as unknown as PrismaService, {
     sub: actor.sub,
     role: UserRole.OPERATOR,
     tenantId: requestTenantId,
