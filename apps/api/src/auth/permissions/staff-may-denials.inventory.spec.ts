@@ -193,6 +193,7 @@ describe("staffMay call inventory: every call passes deniedGroups (W-870)", () =
     }).toEqual({
       staffMay: {
         "auth/permissions/price-edit-answer.ts": 1, // mayEditPrice, the one price answer
+        "invoices/payment-allocation.service.ts": 1, // W-1503 A3: mayHandSplit, the SPLIT_PAYMENT_BY_HAND answer
         "orders/counter-sale/till-permission.guard.ts": 2,
         "orders/fulfil-path-resolver.ts": 1,
         "orders/order-date.ts": 1, // W-1188: SET_ORDER_DATE, the one order-date gate (deniedGroups required)

@@ -66,6 +66,7 @@ describe("the staff payment routes pass the staff flag to the service", () => {
       actor: "user-1",
       idempotencyKey: "key-2",
       refDedupe: { actor: "user-1", role: "OPERATOR", recordAnyway: true },
+      handSplit: { principal: user }, // W-1503 A3: this route only
     });
   });
 

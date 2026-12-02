@@ -76,10 +76,15 @@ export class PaymentDueNoticeCron {
       run.wouldSend[label] = (run.wouldSend[label] ?? 0) + 1;
       return;
     }
-    if (facts.openRfInvoiceCount > 0) {
+    // PR-I (SA amend 5): only an OPEN invoice settle would NOT void holds it; the superseded ones are no longer
+    // reminded (runRemind yields), so holding on them too would leave the business with neither message.
+    const kept = facts.openRfInvoiceCount - facts.supersededOpenCount;
+    if (kept > 0) {
       run.held++;
+      // R-607 LOW: name the kept invoices (settle won't void them) so a held business is findable in the logs
+      const ids = await this.keptOpenIds(tenantId, facts.supersededOpenIds).catch(() => null);
       this.logger.warn(
-        `payment notice held for ${tenantId}: ${facts.openRfInvoiceCount} OPEN RouteFlow invoice(s)`,
+        `payment notice held for ${tenantId}: ${kept} kept OPEN RouteFlow invoice(s)${ids?.length ? ` (${ids.join(", ")})` : ""}`,
       );
       return;
     }
@@ -104,5 +109,15 @@ export class PaymentDueNoticeCron {
       },
     });
     run.sent[label] = (run.sent[label] ?? 0) + 1;
+  }
+
+  /** The tenant's OPEN RouteFlow invoices settle would keep; read only on the rare held path, for the log line. */
+  private async keptOpenIds(tenantId: string, superseded: readonly string[]): Promise<string[]> {
+    const rows: { id: string }[] = await this.prisma.rfInvoice.findMany({
+      where: { tenantId, status: "OPEN" },
+      select: { id: true },
+      orderBy: { id: "asc" },
+    });
+    return rows.map((r) => r.id).filter((id) => !superseded.includes(id));
   }
 }
