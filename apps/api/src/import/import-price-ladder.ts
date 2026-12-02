@@ -1,0 +1,200 @@
+/**
+ * PR-4a of the import-stock decision (live ruling 2026-12-02): what a products-import row does to a
+ * product's prices and pack that its own cells don't say. Preview and warnings only; the write is unchanged.
+ *
+ * - B1580: a Rate write lists every tier it moves and warns on any tier it leaves above the Rate.
+ * - S2: introducing a pack keeps stock and cost as they are; say so, and check both costs.
+ * - C6/S8: a new product whose Cost x Units Per Box is above its Rate.
+ */
+import { getTierPrice, round4, roundMoney } from "@routeflow/pricing";
+import { ownRetailTierMoves } from "../products/family-price";
+import type { CatalogTx } from "../products/product-catalog-sync";
+import { costAbovePiecePrice } from "../products/pack-intro-cost-check";
+import { PACK_COST_ABOVE_PIECE_WARNING } from "./import-pack-reading";
+
+const TIER_COLUMNS = ["priceTier2", "priceTier3", "priceTier4", "priceTier5"] as const;
+const PRICE_COLUMNS = ["pricePerUnit", ...TIER_COLUMNS] as const;
+type Row = Record<string, unknown>;
+type Planned = Record<string, { from: unknown; to: unknown }>;
+
+const money = (v: unknown) => roundMoney(Number(v)).toFixed(2);
+const label = (col: string) => `Price Tier ${col.slice(-1)}`;
+
+/** B1580: the row warning on a tier left above the Rate; it names the tier and both figures. */
+export const tierAboveRateWarning = (col: string, tier: number, rate: number) =>
+  `${label(col)} will be ${money(tier)}, above the Rate ${money(rate)}`;
+
+/** The tiers the row didn't type whose price (getTierPrice: blank or 0 reads the Rate) ends above the Rate. */
+export function tiersAboveRate(after: Row, typed: ReadonlySet<string>): string[] {
+  const rate = roundMoney(Number(after.pricePerUnit));
+  return TIER_COLUMNS.flatMap((col, i) => {
+    if (typed.has(col)) return [];
+    const tier = roundMoney(getTierPrice(after, i + 2));
+    return tier > rate ? [tierAboveRateWarning(col, tier, rate)] : [];
+  });
+}
+
+const prices = (row: Row): Row =>
+  Object.fromEntries(PRICE_COLUMNS.filter((c) => row[c] !== undefined).map((c) => [c, row[c]]));
+
+/**
+ * B1580, update row: the tiers update() moves with a variant's new Rate (SA-1082 ruling 7, through the same
+ * `ownRetailTierMoves` update() runs) and the tiers left above it. A moved tier follows the new Rate.
+ */
+export async function updatePriceLadder(
+  db: Pick<CatalogTx, "product" | "productTierUnit">,
+  input: {
+    tenantId: string;
+    existing: Row;
+    changes: Row;
+    typed: ReadonlySet<string>;
+    regroup: boolean;
+  },
+): Promise<{ moved: Planned; warnings: string[] }> {
+  const { tenantId, existing, changes, typed, regroup } = input;
+  if (!("pricePerUnit" in changes)) return { moved: {}, warnings: [] };
+  const rate = roundMoney(Number(changes.pricePerUnit));
+  const familyId = existing.parentProductId as string | null | undefined;
+  // a regroup goes through assignToParent: a parent change, which takes no tiers along
+  const moves =
+    familyId && !regroup
+      ? await ownRetailTierMoves(db, {
+          tenantId,
+          id: existing.id as string,
+          familyId,
+          dto: prices(changes) as never,
+          flagged: false,
+        })
+      : {};
+  const moved: Planned = {};
+  // `from` is the price the tier reads today (a blank or 0 tier reads the Rate), not the raw column
+  for (const col of Object.keys(moves)) {
+    moved[col] = { from: roundMoney(getTierPrice(existing, Number(col.slice(-1)))), to: rate };
+  }
+  const after = {
+    ...prices(existing),
+    ...prices(changes),
+    ...Object.fromEntries(Object.keys(moves).map((c) => [c, rate])),
+  };
+  return { moved, warnings: tiersAboveRate(after, typed) };
+}
+
+/**
+ * B1580, new variant of an existing family (family pricing is off for a Family file): create() gives every tier the
+ * row leaves blank the family's stored value. Those are listed, and warned on when above the row's Rate.
+ */
+export async function newVariantPriceLadder(
+  db: Pick<CatalogTx, "product">,
+  input: { tenantId: string; familyId: string | null; dto: Row; families: Map<string, Row | null> },
+): Promise<{ inherited: Planned; warnings: string[] }> {
+  const { tenantId, familyId, dto, families } = input;
+  if (!familyId) return { inherited: {}, warnings: [] };
+  if (!families.has(familyId)) {
+    families.set(
+      familyId,
+      await db.product.findFirst({
+        where: { id: familyId, tenantId },
+        select: { priceTier2: true, priceTier3: true, priceTier4: true, priceTier5: true },
+      }),
+    );
+  }
+  const family = families.get(familyId);
+  if (!family) return { inherited: {}, warnings: [] };
+  const inherited: Planned = {};
+  for (const col of TIER_COLUMNS) {
+    // a family tier at 0 (Auto) leaves the variant's tier reading its own Rate: nothing to list
+    if (dto[col] === undefined && Number(family[col]) > 0) {
+      inherited[col] = { from: null, to: roundMoney(Number(family[col])) };
+    }
+  }
+  const after = {
+    ...prices(dto),
+    ...Object.fromEntries(Object.entries(inherited).map(([c, v]) => [c, v.to])),
+  };
+  const typed = new Set(Object.keys(dto).filter((k) => dto[k] !== undefined));
+  return { inherited, warnings: tiersAboveRate(after, typed) };
+}
+
+/** C6/S8: Cost is per piece and Rate per box, so a Cost x Units Per Box above the Rate means one of them is off. */
+export function packCostAboveRateWarning(row: Row): string | null {
+  const n = Number(row.unitsPerBox);
+  if (!(n > 1) || row.standardCost == null || row.pricePerUnit == null) return null;
+  const box = Number(row.standardCost) * n;
+  if (!(Number(row.standardCost) > round4(Number(row.pricePerUnit) / n))) return null;
+  return `Cost ${round4(Number(row.standardCost))} x Units Per Box ${n} = ${money(box)} is above the Rate ${money(row.pricePerUnit)}. Cost is per piece and Rate is per box: check which one the file meant.`;
+}
+
+/**
+ * S2: an import that introduces a pack keeps stock and cost as they are (SA-961 R1, `packReading: "piece"`). Says what
+ * the stock now reads as, and checks the cost after the row (average cost, else standard cost) against the price.
+ */
+export function packIntroWarnings(
+  existing: Row,
+  changes: Row,
+): { warnings: string[]; costAbove: boolean } {
+  const n = Number(changes.unitsPerBox);
+  const warnings: string[] = [];
+  const stock = Number(existing.currentStock ?? 0);
+  if (n > 1 && stock !== 0) {
+    warnings.push(
+      `Stock ${stock} is kept as ${stock} pieces (${round4(stock / n)} cases of ${n}). If it was counted in cases, set it again with the inventory import.`,
+    );
+  }
+  const cost = changes.standardCost ?? existing.averageCost ?? existing.standardCost;
+  const price = changes.pricePerUnit ?? existing.pricePerUnit;
+  return {
+    warnings,
+    costAbove: costAbovePiecePrice({ pricePerUnit: price, averageCost: cost }, n),
+  };
+}
+
+/** The PrismaService: reads go through its tenant client. */
+type Db = {
+  getTenantId(): string | undefined;
+  forTenant(): Pick<CatalogTx, "product" | "productTierUnit">;
+};
+
+/** Everything an UPDATE row says about its prices and pack beyond its own cells (S2, B1580). */
+export async function updateRowNotes(
+  db: Db,
+  input: { existing: Row; changes: Row; values: Row; regroup: boolean },
+): Promise<{ warnings: string[]; moved: Planned; costAbove: boolean }> {
+  const { existing, changes, values, regroup } = input;
+  const intro =
+    "unitsPerBox" in changes
+      ? packIntroWarnings(existing, changes)
+      : { warnings: [], costAbove: false };
+  const typed = new Set(Object.keys(values).filter((k) => values[k] !== undefined));
+  const tenantId = db.getTenantId() as string;
+  const tiers = await updatePriceLadder(db.forTenant(), {
+    tenantId,
+    existing,
+    changes,
+    typed,
+    regroup,
+  });
+  return {
+    warnings: [
+      ...intro.warnings,
+      ...(intro.costAbove ? [PACK_COST_ABOVE_PIECE_WARNING] : []),
+      ...tiers.warnings,
+    ],
+    moved: tiers.moved,
+    costAbove: intro.costAbove,
+  };
+}
+
+/** Everything a CREATE row says about its prices and pack beyond its own cells (C6/S8, B1580). */
+export async function createRowNotes(
+  db: Db,
+  input: { familyId: string | null; dto: Row; families: Map<string, Row | null> },
+): Promise<{ warnings: string[]; inherited: Planned; costAbove: boolean }> {
+  const packCost = packCostAboveRateWarning(input.dto);
+  const tenantId = db.getTenantId() as string;
+  const variant = await newVariantPriceLadder(db.forTenant(), { tenantId, ...input });
+  return {
+    warnings: [...(packCost ? [packCost] : []), ...variant.warnings],
+    inherited: variant.inherited,
+    costAbove: packCost !== null,
+  };
+}

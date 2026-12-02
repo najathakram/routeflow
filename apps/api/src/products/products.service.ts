@@ -130,7 +130,7 @@ import {
   loadLockedFamilyLadder,
   loadVariantLadders,
   moveFamilyVariants,
-  ownRetailTierBlanks,
+  ownRetailTierMoves,
   plannedFamilyMoves,
   hasPriceColumns,
   lockFamilyRow,
@@ -1676,28 +1676,16 @@ export class ProductsService {
         ownRetailWrite &&
         (dto.parentProductId ?? existing.parentProductId) === existing.parentProductId
       ) {
-        const parent = await tx.product.findFirst({
-          where: { id: existing.parentProductId, tenantId },
-          select: {
-            pricePerUnit: true,
-            priceTier2: true,
-            priceTier3: true,
-            priceTier4: true,
-            priceTier5: true,
-            unitsPerBox: true,
-          },
-        });
-        const [self] = await loadVariantLadders(tx, {
-          tenantId,
-          familyId: existing.parentProductId as string,
-          ids: [id],
-        });
-        if (parent && self) {
-          Object.assign(
-            data,
-            ownRetailTierBlanks({ family: parent, variant: self, dto, flagged: blankTiersFlagged }),
-          );
-        }
+        Object.assign(
+          data,
+          await ownRetailTierMoves(tx, {
+            tenantId,
+            id,
+            familyId: existing.parentProductId as string,
+            dto,
+            flagged: blankTiersFlagged,
+          }),
+        );
       }
       // Codes + row lock BEFORE the isActive write (Opus #2860 B1): the release takes this product's code locks, then
       // its row lock; the UPDATE below must never be the first thing to lock the row.

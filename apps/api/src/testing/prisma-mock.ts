@@ -144,6 +144,8 @@ export function createMockPrisma(): MockPrisma {
     driverLocation: modelProxy(),
     product: productProxy(),
     productUnit: modelProxy(),
+    // B1580: the tier-unit rows loadVariantLadders reads (default findMany -> [], no own tier unit).
+    productTierUnit: modelProxy(),
     // SA-797: the pack word's tenant unit (findOne's packTenantUnitId, the update's value precondition).
     tenantUnit: modelProxy(),
     // #2717 M1: additive barcode-by-level / photo rows (product-catalog-sync.ts). Default
