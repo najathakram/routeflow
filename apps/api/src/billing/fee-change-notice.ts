@@ -1,0 +1,49 @@
+import { toCents } from "@routeflow/pricing";
+import { BRAND } from "../common/brand";
+import { type NoticeLine, routeflowNotice } from "../email/routeflow-mail";
+import type { BillingEmailTemplate } from "./billing-notification.templates";
+import { usd } from "./payment-due-notice";
+
+/**
+ * AUTOPAY-1 PR-A4 (pure, no IO): the email a card payer's admins get when the super admin changes the business's fee.
+ * The words are the owner's (decision row 14); the figures are what Stripe bills (the push's old and new amount, in
+ * dollars). `onDay` is the next-cycle day already printed in the business's zone (`noticeDeadlineDay`), or null.
+ */
+export interface FeeChangeEmailInput {
+  businessName: string;
+  oldAmount: number;
+  newAmount: number;
+  interval: "month" | "year" | null;
+  /** Stripe sent `create_prorations`: the change applies today, with a part-month difference. */
+  prorated: boolean;
+  onDay: string | null;
+}
+
+export const FEE_CHANGE_SUBJECT = `Your ${BRAND.name} price is changing`;
+
+export function feeChangeEmail(p: FeeChangeEmailInput): BillingEmailTemplate {
+  const price = p.interval === "year" ? "yearly price" : "monthly price";
+  const from = usd(toCents(p.oldAmount));
+  const to = usd(toCents(p.newAmount));
+  const lines: NoticeLine[] = p.prorated
+    ? [
+        [`Your ${price} changes today from `, { b: from }, " to ", { b: to }, "."],
+        "Your next invoice includes a part-month difference.",
+      ]
+    : [
+        [
+          `Your ${price} changes from `,
+          { b: from },
+          " to ",
+          { b: to },
+          ...(p.onDay ? [" on ", { b: p.onDay }, "."] : [" from your next bill."]),
+          " Your card is charged the new price automatically.",
+        ],
+      ];
+  return routeflowNotice({
+    subject: FEE_CHANGE_SUBJECT,
+    heading: FEE_CHANGE_SUBJECT,
+    lines,
+    why: `You are getting this because ${BRAND.name} changed the fee for ${p.businessName} and you manage its billing.`,
+  });
+}

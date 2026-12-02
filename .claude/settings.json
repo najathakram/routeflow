@@ -38,11 +38,20 @@
         ]
       },
       {
-        "hooks": [{ "type": "command", "command": "node .claude/hooks/ops-brief.mjs" }]
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node .claude/hooks/ops-run.mjs .claude/hooks/ops-brief.mjs"
+          }
+        ]
       },
       {
         "hooks": [
-          { "type": "command", "command": "node .claude/hooks/ops-status.mjs", "timeout": 5 }
+          {
+            "type": "command",
+            "command": "node .claude/hooks/ops-run.mjs .claude/hooks/ops-status.mjs",
+            "timeout": 5
+          }
         ]
       },
       {
@@ -57,7 +66,12 @@
     ],
     "UserPromptSubmit": [
       {
-        "hooks": [{ "type": "command", "command": "node .claude/hooks/ops-brief.mjs" }]
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node .claude/hooks/ops-run.mjs .claude/hooks/ops-brief.mjs"
+          }
+        ]
       },
       {
         "hooks": [
@@ -92,11 +106,21 @@
       },
       {
         "matcher": "Bash",
-        "hooks": [{ "type": "command", "command": "node .claude/hooks/ops-post-push.mjs" }]
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node .claude/hooks/ops-run.mjs .claude/hooks/ops-post-push.mjs"
+          }
+        ]
       },
       {
         "matcher": "Write|Edit|MultiEdit|SendMessage",
-        "hooks": [{ "type": "command", "command": "node .claude/hooks/ops-post-plan.mjs" }]
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node .claude/hooks/ops-run.mjs .claude/hooks/ops-post-plan.mjs"
+          }
+        ]
       }
     ],
     "Stop": [
@@ -104,11 +128,20 @@
         "hooks": [{ "type": "command", "command": "node .claude/hooks/stop.mjs" }]
       },
       {
-        "hooks": [{ "type": "command", "command": "node .claude/hooks/ops-stop.mjs" }]
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node .claude/hooks/ops-run.mjs .claude/hooks/ops-stop.mjs"
+          }
+        ]
       },
       {
         "hooks": [
-          { "type": "command", "command": "node .claude/hooks/ops-status.mjs", "timeout": 5 }
+          {
+            "type": "command",
+            "command": "node .claude/hooks/ops-run.mjs .claude/hooks/ops-status.mjs",
+            "timeout": 5
+          }
         ]
       },
       {

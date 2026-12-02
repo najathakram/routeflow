@@ -10,9 +10,11 @@ import { invoiceLineQtyText } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import {
   capBasis,
+  shelfPiecesOf,
   shippedQtyOf,
   type OrderForPieces,
   type OrderLineForPieces,
+  type ShelfGap,
 } from "./returns-pieces.util";
 import type { ProductPackBasis } from "./returns-restock-pieces";
 
@@ -158,12 +160,15 @@ export function lineLeftText(line: OrderLineForPieces, pieces: number, factor: n
  * Rule 5, the per-LINE cap: the line's pieces, minus prior returns attributed to the line (`priorByLine`, pieces), minus
  * earlier items for the same line in this payload. Over the cap is a 400 naming what is left. The per-PRODUCT pool cap is
  * `create()`'s own and stays. A legacy single-unit item (SA-161) is not capped per line: its lineUnit cap stands.
+ * B1531: a line also holds its product's shelf gap (`shelfGapByProduct`, pieces that left the shelf beyond what the lines
+ * say). A SALE row names no line, so each of the product's lines may take it; the pool cap bounds the product's total.
  */
 export function assertLineCaps(
   resolved: ResolvedLineItem[],
   order: OrderForPieces,
   priorByLine: Map<string, number>,
   packBases: Map<string, ProductPackBasis>,
+  shelf: ReadonlyMap<string, ShelfGap> = new Map(),
 ): void {
   const used = new Map<string, number>();
   for (const r of resolved) {
@@ -171,7 +176,9 @@ export function assertLineCaps(
     const cap = capBasis(packBases, r.productId);
     const factor = cap.mode === "pieces" ? cap.factor : 1;
     const line = (order.lineItems ?? []).find((l) => l.id === r.orderItemId) ?? r.line;
-    const total = shippedQtyOf(line) * factor; // IF-1S PR 2 amendment: what left, never only what is billed
+    // IF-1S PR 2 amendment: what left on the line (`shippedQtyOf`), never only what is billed; B1531: plus the product's
+    // shelf gap, which is measured against that same figure, so a piece is never counted twice.
+    const total = shippedQtyOf(line) * factor + shelfPiecesOf(shelf, r.productId);
     const taken = (priorByLine.get(r.orderItemId) ?? 0) + (used.get(r.orderItemId) ?? 0);
     const left = Math.max(0, total - taken);
     if (r.pieces > left + 1e-9)
