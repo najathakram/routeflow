@@ -4,7 +4,7 @@
 // RouteFlow repo, a real worktree, Docker, or the npm cache; nothing here
 // deletes anything real.
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   existsSync,
   renameSync,
@@ -25,7 +25,7 @@ import {
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { scrubbedGitEnv } from "./lib/check-git-hooks.mjs";
-import { basename, dirname, join, resolve, sep } from "node:path";
+import { basename, delimiter, dirname, join, resolve, sep } from "node:path";
 import {
   isProtectedWorktreeName,
   isProtectedBranch,
@@ -93,6 +93,8 @@ import {
   processUseRefusal,
   EXECUTE_DEPS,
 } from "./janitor.mjs";
+// A namespace import too: a not-yet-exported name then fails its own case, not the whole file.
+import * as J from "./janitor.mjs";
 
 // Run inside a git hook, GIT_DIR / GIT_INDEX_FILE / GIT_WORK_TREE would point every `git -C <tmp>`
 // below at the REAL repo. Scrub them before any git call (the janitor inherits this env).
@@ -4040,6 +4042,588 @@ t("paths: a listed orphan dir or stray file is reported, never removed", () => {
     );
     assert.match(planModulesOnlyTree("C:/wt/held", "C:/wt/main", ops, true).refused, /locked/);
   });
+}
+
+// Pass speed (2026-12-01): a pass took ~2 h because every detached tree ran about 6,000 uncached
+// `git merge-base` calls. These count the real git processes through GIT_TRACE2_EVENT, no mocks.
+{
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "janitor-speed-")));
+  const main = join(root, "main");
+  const wtRoot = join(root, "wt");
+  const git = (cwd, ...args) =>
+    execFileSync("git", ["-C", cwd, ...args], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      env: fixtureGitEnv(),
+    }).trim();
+  const id = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+  const old = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000);
+  const idle = (wt) => {
+    const gd = git(wt, "rev-parse", "--absolute-git-dir");
+    utimesSync(join(gd, "logs", "HEAD"), old, old);
+  };
+  const commit = (cwd, parent, msg) =>
+    git(cwd, ...id, "commit-tree", `${parent}^{tree}`, "-p", parent, "-m", msg);
+  let traceNo = 0;
+  /** Run `fn` and return the argv of every git process it started, plus its result. */
+  const traced = (fn) => {
+    const file = join(root, `trace-${traceNo++}.jsonl`);
+    process.env.GIT_TRACE2_EVENT = file;
+    let result;
+    try {
+      result = fn();
+    } finally {
+      delete process.env.GIT_TRACE2_EVENT;
+    }
+    const argvs = !existsSync(file)
+      ? []
+      : readFileSync(file, "utf8")
+          .split("\n")
+          .filter(Boolean)
+          .map((l) => JSON.parse(l))
+          .filter((e) => e.event === "start")
+          .map((e) => e.argv);
+    return { result, argvs };
+  };
+  const mergeBases = (argvs) => argvs.filter((a) => a.includes("--is-ancestor")).length;
+  try {
+    execFileSync("git", ["init", "-q", "-b", "master", main], { env: fixtureGitEnv() });
+    writeFileSync(join(main, ".gitignore"), "node_modules/\n");
+    git(main, "add", ".gitignore");
+    git(main, ...id, "commit", "-q", "-m", "base");
+    const base = git(main, "rev-parse", "HEAD");
+    git(main, ...id, "commit", "-q", "--allow-empty", "-m", "second");
+    const second = git(main, "rev-parse", "HEAD");
+    git(main, "update-ref", "refs/remotes/origin/master", second);
+    const side = commit(main, base, "side work"); // not on master
+    const sideTop = commit(main, side, "side work 2"); // descends from side
+
+    t("memo: the same two shas ask git once, for a yes and for a no", () => {
+      for (const [a, d, want] of [
+        [base, second, true],
+        [side, second, false],
+      ]) {
+        const first = traced(() => J.isAncestorOrSelf(main, a, d));
+        const again = traced(() => J.isAncestorOrSelf(main, a, d));
+        assert.equal(first.result, want);
+        assert.equal(again.result, want);
+        assert.equal(mergeBases(first.argvs), 1);
+        assert.equal(again.argvs.length, 0, "the second ask must not start git");
+      }
+    });
+    t("memo: a ref name is never cached, so a moved ref is read again", () => {
+      git(main, "update-ref", "refs/heads/moving", base);
+      assert.equal(J.isAncestorOrSelf(main, second, "refs/heads/moving"), false);
+      git(main, "update-ref", "refs/heads/moving", second);
+      assert.equal(J.isAncestorOrSelf(main, second, "refs/heads/moving"), true);
+    });
+    t("memo: a failed ask (object missing) is not cached as a no", () => {
+      const other = join(root, "other");
+      execFileSync("git", ["clone", "-q", main, other], { env: fixtureGitEnv() });
+      const later = commit(other, second, "made elsewhere");
+      git(other, "update-ref", "refs/heads/later", later);
+      assert.equal(J.isAncestorOrSelf(main, second, later), false);
+      git(main, "fetch", "-q", other, "later");
+      assert.equal(J.isAncestorOrSelf(main, second, later), true);
+    });
+
+    // 40 merged PRs whose heads do not contain the tip: the old code asked git twice for each.
+    const noise = Array.from({ length: 40 }, (_, i) => ({
+      number: 100 + i,
+      headRefOid: commit(main, base, `noise ${i}`),
+      mergeCommit: { oid: second },
+    }));
+    noise.push({ number: 999, headRefOid: "0".repeat(40), mergeCommit: { oid: second } });
+    t("PR cover: a bounded number of git processes, whatever the number of PRs", () => {
+      const miss = traced(() => mergedPrCoversTip(main, side, noise));
+      assert.equal(miss.result, false);
+      assert.ok(
+        miss.argvs.length <= 4,
+        `${miss.argvs.length} git processes for ${noise.length} PRs`,
+      );
+      const covering = { number: 1, headRefOid: sideTop, mergeCommit: { oid: second } };
+      const hit = traced(() => mergedPrCoversTip(main, side, [...noise, covering]));
+      assert.equal(hit.result, true);
+      assert.ok(hit.argvs.length <= 5, `${hit.argvs.length} git processes with a covering PR`);
+    });
+    t("PR cover: same answers as before (head itself, behind, ahead, unmerged, missing)", () => {
+      const pr = (headRefOid, oid = second) => [{ headRefOid, mergeCommit: { oid } }];
+      assert.equal(mergedPrCoversTip(main, sideTop, pr(sideTop)), true);
+      assert.equal(mergedPrCoversTip(main, side, pr(sideTop)), true);
+      assert.equal(mergedPrCoversTip(main, sideTop, pr(side)), false, "tip ahead of the PR head");
+      assert.equal(mergedPrCoversTip(main, side, pr(sideTop, sideTop)), false, "not on master");
+      assert.equal(mergedPrCoversTip(main, side, pr("0".repeat(40))), false);
+      assert.equal(mergedPrCoversTip(main, "1".repeat(40), pr(sideTop)), false, "missing tip");
+      assert.equal(mergedPrCoversTip(main, side, pr(sideTop), "refs/heads/nope"), false);
+    });
+
+    // Owner rule 2026-12-01: cleanup removes only work that is already on origin/master.
+    t("PR heads: merged PRs of every base, past 3,000; a failed answer proves nothing", () => {
+      let asked = [];
+      const prs = J.ghMergedPrs(main, (cmd, args) => {
+        asked = [cmd, ...args];
+        return "[]";
+      });
+      assert.deepEqual(prs, []);
+      assert.deepEqual(asked.slice(0, 3), ["gh", "pr", "list"]);
+      assert.equal(asked[asked.indexOf("--state") + 1], "merged");
+      assert.ok(!asked.includes("--base"), "a base filter hides merged PRs that did reach master");
+      assert.ok(Number(asked[asked.indexOf("--limit") + 1]) >= 10000);
+      assert.equal(
+        J.ghMergedPrs(main, () => null),
+        null,
+      );
+      assert.equal(
+        J.ghMergedPrs(main, () => "not json"),
+        null,
+      );
+    });
+    t("PR heads: on GitHub is not enough; the PR's merge commit must be on master", () => {
+      const atHead = join(wtRoot, "at-pr-head");
+      git(main, "worktree", "add", "-q", "--detach", atHead, sideTop);
+      idle(atHead);
+      const removal = (prs) =>
+        buildPlan(main, main, wtRoot, { paths: [atHead], prs }).actions.some(
+          (a) => a.kind === "worktree",
+        );
+      try {
+        const pr = (mergeCommit) => [{ number: 5, headRefOid: sideTop, mergeCommit }];
+        assert.equal(removal(pr({ oid: second })), true, "merged and landed on master");
+        assert.equal(removal(pr({ oid: sideTop })), false, "merged into a base that never landed");
+        assert.equal(removal(pr(null)), false, "closed without merging");
+      } finally {
+        git(main, "worktree", "remove", "--force", atHead);
+      }
+    });
+
+    const listed = join(wtRoot, "listed");
+    git(main, "worktree", "add", "-q", "--detach", listed, base);
+    mkdirSync(join(listed, "node_modules", "p"), { recursive: true });
+    idle(listed);
+    const bystander = join(wtRoot, "bystander");
+    git(main, "worktree", "add", "-q", "-b", "feat/bystander", bystander, base);
+    idle(bystander);
+    const touches = (argvs, wt) => argvs.filter((a) => a.some((x) => samePath(x, wt, true))).length;
+    const planFor = (paths, extra = {}) =>
+      buildPlan(main, main, wtRoot, { paths, prs: [], ...extra });
+
+    t("paths: only the listed trees are evaluated; the rest are counted, not read", () => {
+      const { result, argvs } = traced(() => planFor([listed]));
+      assert.ok(
+        result.actions.some((a) => a.kind === "worktree" && samePath(a.target, listed, true)),
+      );
+      assert.equal(touches(argvs, bystander), 0, "git ran against an unlisted tree");
+      assert.ok(result.actions.every((a) => samePath(a.worktreePath ?? a.target, listed, true)));
+      assert.ok(!result.skipped.some((s) => s.worktree === "bystander"));
+      assert.ok(
+        result.skipped.some((s) => /2 tree\(s\) not in --paths: not evaluated/.test(s.reason)),
+      );
+    });
+    t("paths: --report-unlisted evaluates the other trees again", () => {
+      const { result, argvs } = traced(() => planFor([listed], { reportUnlisted: true }));
+      assert.ok(touches(argvs, bystander) > 0);
+      assert.ok(result.skipped.some((s) => s.worktree === "bystander"));
+    });
+    t("paths: without --paths every tree is still evaluated", () => {
+      const { argvs } = traced(() => buildPlan(main, main, wtRoot, { prs: [] }));
+      assert.ok(touches(argvs, bystander) > 0);
+    });
+    t("paths: a link FROM an unlisted tree still protects the listed tree", () => {
+      mkdirSync(join(bystander, "node_modules"), { recursive: true });
+      const link = join(bystander, "node_modules", "borrowed");
+      symlinkSync(join(listed, "node_modules", "p"), link, "junction");
+      try {
+        const r = planFor([listed]);
+        assert.ok(!r.actions.some((a) => a.kind === "worktree"));
+        assert.ok(r.skipped.some((s) => /link into it/.test(s.reason)));
+      } finally {
+        if (process.platform === "win32") rmdirSync(link);
+        else unlinkSync(link);
+      }
+    });
+
+    // --only <steps>: clear one kind of junk without a non-scoped run applying every other step.
+    t(
+      "only: the step list is read strictly; anything unsure is an error, never 'all steps'",
+      () => {
+        assert.equal(J.parseOnlySteps(["--apply"]), null);
+        assert.deepEqual([...J.parseOnlySteps(["--only", "7", "--apply"])], [7]);
+        assert.deepEqual([...J.parseOnlySteps(["--only", "1,7"])], [1, 7]);
+        for (const bad of [
+          ["--only"],
+          ["--only", "--apply"],
+          ["--only", ""],
+          ["--only", "0"],
+          ["--only", "8"],
+          ["--only", "7,"],
+          ["--only", "x"],
+          ["--only", "1.5"],
+          ["--only", "07"],
+          ["--only", "7 2"],
+          ["--only=7", "--apply"],
+          ["--only-7"],
+          ["--only", "7", "--only", "2"],
+        ]) {
+          assert.throws(() => J.parseOnlySteps(bad), /--only/, JSON.stringify(bad));
+        }
+      },
+    );
+    t("only: every other step is report-only, and a kept tree removal is plain", () => {
+      const seven = scopePlan(fullPlan(), { only: new Set([7]) });
+      assert.deepEqual(
+        seven.actions.map((a) => a.step),
+        [7],
+      );
+      assert.equal(seven.reported.length, fullPlan().length - 1);
+      assert.ok(seven.reported.every((r) => /^--only, report-only/.test(r.reason)));
+      const two = scopePlan(fullPlan(), { only: new Set([2]) }).actions;
+      assert.deepEqual(
+        two.map((a) => a.step),
+        [2, 2],
+      );
+      assert.ok(two.every((a) => a.plain === true));
+      const both = scopePlan(fullPlan(), { paths: ["/w/a"], only: new Set([7]) });
+      assert.deepEqual(both.actions, [], "--paths keeps steps 1-3, so --only 7 leaves nothing");
+    });
+    const cache = join(bystander, "apps", "api", ".jest-cache");
+    mkdirSync(cache, { recursive: true });
+    const stale = join(cache, "stale-entry");
+    writeFileSync(stale, "x");
+    const tenDays = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000);
+    utimesSync(stale, tenDays, tenDays);
+    t("only: --only 7 plans the stale Jest entries and reads no tree with git", () => {
+      const { result, argvs } = traced(() =>
+        buildPlan(main, main, wtRoot, { prs: [], only: new Set([7]) }),
+      );
+      assert.ok(result.actions.some((a) => a.step === 7 && samePath(a.target, stale, true)));
+      assert.ok(!result.actions.some((a) => a.step <= 3));
+      assert.equal(touches(argvs, bystander) + touches(argvs, listed), 0);
+      assert.ok(result.skipped.some((s) => /trees: not evaluated/.test(s.reason)));
+    });
+    t("only: a run without step 7 plans no Jest entry", () => {
+      const r = buildPlan(main, main, wtRoot, { prs: [], only: new Set([2]) });
+      assert.ok(!r.actions.some((a) => a.step === 7));
+    });
+    // Report-only on purpose: a CLI case must never pass --apply (it would reach this machine).
+    const cli = (...args) =>
+      spawnSync(process.execPath, [join(import.meta.dirname, "janitor.mjs"), ...args], {
+        cwd: main,
+        env: fixtureGitEnv(),
+        encoding: "utf8",
+        timeout: 240_000,
+      });
+    t("only: the CLI refuses a malformed step list before planning anything", () => {
+      for (const args of [["--only=7"], ["--only", "9"], ["--only", "7", "--modules-only"]]) {
+        const r = cli(...args);
+        assert.equal(r.status, 2, `${args.join(" ")} exited ${r.status}`);
+        assert.match(r.stderr, /--only/);
+        assert.ok(!/Plan \(/.test(r.stdout));
+      }
+    });
+    t(
+      "only: the CLI plan under --only 7 holds Jest entries only, with no free-space target",
+      () => {
+        const r = cli("--only", "7");
+        assert.equal(r.status, 0, r.stderr);
+        assert.match(r.stdout, /target Infinity GB/);
+        const plan = r.stdout.split(/\nProtected \//)[0].split(/\nPlan \(\d+ action\(s\)\):\n/)[1];
+        const lines = plan.split("\n").filter((l) => l.startsWith("  "));
+        assert.ok(lines.length >= 1);
+        assert.ok(
+          lines.every((l) => l.startsWith("  [7]")),
+          lines.find((l) => !l.startsWith("  [7]")),
+        );
+      },
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+// --idle-hours (owner 2026-12-01: node_modules of a PUSHED, clean tree with no session activity in
+// 2 hours). Below the 24 h default, modules-only also proves "clean and every commit on origin".
+{
+  const HOUR = 60 * 60 * 1000;
+  const NOW = 1_800_000_000_000;
+  const info = (ageMs, idleHours) => ({
+    name: "lane",
+    isMainCheckout: false,
+    isLocked: false,
+    linkedFrom: [],
+    inUseBy: [],
+    headMs: NOW - ageMs,
+    indexMs: NOW - ageMs,
+    nowMs: NOW,
+    idleHours,
+  });
+  t("idle hours: the boundary is exactly the number given; 24 h when none is", () => {
+    assert.equal(modulesOnlyRefusal(info(2 * HOUR, 2)), null);
+    assert.match(modulesOnlyRefusal(info(2 * HOUR - 1, 2)), /last 2h/);
+    assert.match(modulesOnlyRefusal({ ...info(3 * HOUR, 2), indexMs: NOW - HOUR }), /last 2h/);
+    assert.match(modulesOnlyRefusal(info(23 * HOUR, undefined)), /last 24h/);
+    assert.equal(modulesOnlyRefusal(info(24 * HOUR, undefined)), null);
+  });
+  t("idle hours: read strictly, never under 2, and only for --modules-only", () => {
+    const run = (...a) => J.parseIdleHours(["--modules-only", ...a]);
+    assert.equal(run(), 24);
+    assert.equal(run("--idle-hours", "2"), 2);
+    assert.equal(run("--idle-hours", "48"), 48);
+    for (const bad of [
+      ["--idle-hours"],
+      ["--idle-hours", "1"],
+      ["--idle-hours", "0"],
+      ["--idle-hours", "-2"],
+      ["--idle-hours", "2.5"],
+      ["--idle-hours", "2h"],
+      ["--idle-hours=2"],
+      ["--idle-hours", "2", "--idle-hours", "3"],
+    ]) {
+      assert.throws(() => run(...bad), /--idle-hours/, JSON.stringify(bad));
+    }
+    assert.throws(() => J.parseIdleHours(["--idle-hours", "2"]), /--modules-only/);
+  });
+  t(
+    "idle hours: under 24 h a tree is refused unless its git state is proven; at 24 h unasked",
+    () => {
+      let asked = 0;
+      const ops = (idleHours, workReason) => ({
+        worktrees: [{ path: "C:/wt/main" }, { path: "C:/wt/lane" }],
+        linkScan: { links: [], unknown: {} },
+        procPaths: [],
+        headMs: () => NOW - 30 * HOUR,
+        indexMs: () => NOW - 30 * HOUR,
+        findDirs: () => ({ dirs: ["x"], links: [], unknown: [] }),
+        nowMs: NOW,
+        idleHours,
+        workReason,
+      });
+      const plan = (o) => planModulesOnlyTree("C:/wt/lane", "C:/wt/main", o, true);
+      assert.match(plan(ops(2, undefined)).refused ?? "", /git state/);
+      assert.equal(plan(ops(2, () => "uncommitted changes")).refused, "uncommitted changes");
+      assert.ok(plan(ops(2, () => null)).tree);
+      assert.ok(plan(ops(24, () => (asked++, "uncommitted changes"))).tree);
+      assert.equal(asked, 0, "the 24 h default keeps ignoring git state");
+    },
+  );
+
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "janitor-idle-")));
+  const origin = join(root, "origin.git");
+  const main = join(root, "main");
+  const lane = join(root, "wt", "lane");
+  const git = (cwd, ...args) =>
+    execFileSync("git", ["-C", cwd, ...args], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      env: fixtureGitEnv(),
+    }).trim();
+  const id = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+  try {
+    execFileSync("git", ["init", "-q", "--bare", origin], { env: fixtureGitEnv() });
+    execFileSync("git", ["init", "-q", "-b", "master", main], { env: fixtureGitEnv() });
+    writeFileSync(join(main, ".gitignore"), "node_modules/\n");
+    writeFileSync(join(main, "a.txt"), "a");
+    git(main, "add", ".gitignore", "a.txt");
+    git(main, ...id, "commit", "-q", "-m", "base");
+    git(main, "remote", "add", "origin", origin);
+    git(main, "push", "-q", "origin", "master");
+    git(main, "worktree", "add", "-q", "-b", "feat/lane", lane, "master");
+    mkdirSync(join(lane, "node_modules", "p"), { recursive: true });
+    writeFileSync(join(lane, "node_modules", "p", "i.js"), "x");
+    const why = () => J.unpushedOrDirtyReason(lane, J.listOriginShas(main));
+
+    t("idle hours: clean and on origin passes, without rewriting the index", () => {
+      const index = join(git(lane, "rev-parse", "--absolute-git-dir"), "index");
+      const old = new Date(Date.now() - 3 * 24 * HOUR);
+      utimesSync(join(lane, "a.txt"), old, old); // stale stat data: a plain status would refresh it
+      utimesSync(index, old, old);
+      assert.equal(why(), null);
+      assert.ok(Math.abs(lstatSync(index).mtimeMs - old.getTime()) < 2000, "index was rewritten");
+    });
+    t("idle hours: an edit or an untracked file refuses, whatever the status config hides", () => {
+      git(main, "config", "status.showUntrackedFiles", "no");
+      writeFileSync(join(lane, "new.txt"), "n");
+      assert.match(why() ?? "", /uncommitted/);
+      rmSync(join(lane, "new.txt"));
+      writeFileSync(join(lane, "a.txt"), "changed");
+      assert.match(why() ?? "", /uncommitted/);
+      writeFileSync(join(lane, "a.txt"), "a");
+      assert.equal(why(), null);
+    });
+    t("idle hours: only the LIVE origin counts; a cached ref or a PR merge ref does not", () => {
+      git(lane, ...id, "commit", "-q", "--allow-empty", "-m", "local work");
+      assert.match(why() ?? "", /1 commit\(s\) not on origin/);
+      git(main, "update-ref", "refs/remotes/origin/feat/gone", git(lane, "rev-parse", "HEAD"));
+      assert.match(why() ?? "", /not on origin/, "a stale cached ref must not count");
+      git(lane, "push", "-q", "origin", "HEAD:refs/pull/9/merge");
+      assert.match(
+        why() ?? "",
+        /not on origin/,
+        "a PR's test-merge ref is not the work being kept",
+      );
+      git(lane, "push", "-q", "origin", "HEAD:refs/pull/9/head");
+      assert.equal(why(), null);
+    });
+    t("idle hours: an unlisted origin or an unreadable tree refuses", () => {
+      assert.match(J.unpushedOrDirtyReason(lane, null) ?? "", /origin could not be listed/);
+      assert.match(J.unpushedOrDirtyReason(join(root, "nowhere"), []) ?? "", /cannot be read/);
+      assert.equal(
+        J.listOriginShas(main, () => null),
+        null,
+      );
+    });
+    t("idle hours: a 2 h run takes the clean pushed tree and refuses it once dirty", () => {
+      const io = {
+        log: () => {},
+        listProcessPaths: () => [],
+        headMs: () => Date.now() - 3 * HOUR,
+        indexMs: () => Date.now() - 3 * HOUR,
+      };
+      const run = (idleHours) =>
+        runModulesOnly([lane], { repoRoot: main, mainCheckoutPath: main }, { idleHours, io });
+      assert.equal(run(2).trees, 1);
+      assert.match(run(24).refused[0]?.reason ?? "", /last 24h/);
+      writeFileSync(join(lane, "new.txt"), "n");
+      assert.match(run(2).refused[0]?.reason ?? "", /uncommitted/);
+      rmSync(join(lane, "new.txt"));
+      assert.throws(() => run(1), /--idle-hours/);
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+// Unknown flags (lead 2026-12-01). A destructive tool must refuse what it does not parse: `--paths=<file>
+// --apply` was ignored as an unknown token, the scope was dropped and the run applied to EVERY tree; a
+// mistyped flag next to --apply did the same. Each refusal below happens before anything is planned.
+{
+  const accepted = [
+    [],
+    ["--apply"],
+    ["--apply", "--target", "15"],
+    ["--preflight"],
+    ["--preflight", "12"],
+    ["--stale-branches"],
+    ["--allow-list", "f.txt"],
+    ["--worktrees-only", "--apply"],
+    ["--paths", "f.txt", "--apply"],
+    ["--paths", "f.txt", "--report-unlisted"],
+    ["--only", "7"],
+    ["--only", "1,7", "--apply"],
+    ["--paths", "f.txt", "--modules-only", "--sizes", "--idle-hours", "2", "--apply"],
+  ];
+  const refused = [
+    [["--bogus"], /--bogus/],
+    [["--apply", "--path", "f.txt"], /--path\b/],
+    [["--paths", "f.txt", "--aply"], /--aply/],
+    [["--paths=f.txt", "--apply"], /--paths=f\.txt/],
+    [["--target=15"], /--target=15/],
+    [["--apply=1"], /--apply=1/],
+    [["-a"], /"-a"/],
+    [["--apply", "stray"], /stray/],
+    [["--paths"], /--paths/],
+    [["--paths", "--apply"], /--paths/],
+    [["--paths", "a.txt", "--paths", "b.txt"], /--paths/],
+    [["--target", "abc"], /--target/],
+    [["--preflight", "x"], /--preflight/],
+  ];
+  t("flags: every documented form is accepted", () => {
+    for (const argv of accepted) assert.doesNotThrow(() => J.validateCliArgs(argv), argv.join(" "));
+  });
+  t("flags: an unknown, mistyped, `=`, stray or repeated option is refused and named", () => {
+    for (const [argv, named] of refused) {
+      assert.throws(() => J.validateCliArgs(argv), named, argv.join(" "));
+    }
+  });
+
+  // The CLI itself, in a throwaway repo whose temp dir, PATH and sentinels make even the old
+  // behaviour harmless: no docker/npm/gh on PATH, TEMP redirected, stale Jest + proof entries only
+  // inside the fixture. A refused run exits 2, prints no plan, and every sentinel survives.
+  const root = mkdtempSync(join(tmpdir(), "janitor-flags-"));
+  try {
+    const main = join(root, "main");
+    const scratch = join(root, "tmp");
+    mkdirSync(main);
+    mkdirSync(scratch);
+    const g = (...args) =>
+      execFileSync("git", ["-C", main, ...args], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+        env: fixtureGitEnv(),
+      }).trim();
+    g("init", "-q", "-b", "master");
+    writeFileSync(join(main, "a"), "1");
+    g("add", "a");
+    g("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c1");
+    const old = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000);
+    const sentinel = (...parts) => {
+      const p = join(main, ...parts);
+      mkdirSync(dirname(p), { recursive: true });
+      writeFileSync(p, "x");
+      utimesSync(p, old, old);
+      utimesSync(dirname(p), old, old);
+      return p;
+    };
+    const staleJest = sentinel("apps", "api", ".jest-cache", "stale-entry");
+    const staleProof = sentinel("local-assets", "proofs", "old-proof", "f.txt");
+    // Only the tools the janitor itself needs (git, df) stay on PATH: no docker, npm or gh.
+    const dirOf = (tool) =>
+      (process.env.PATH ?? "")
+        .split(delimiter)
+        .find((d) => d && (existsSync(join(d, `${tool}.exe`)) || existsSync(join(d, tool))));
+    const safeEnv = Object.fromEntries(
+      Object.entries(fixtureGitEnv()).filter(([k]) => !/^(path|temp|tmp|tmpdir)$/i.test(k)),
+    );
+    Object.assign(safeEnv, {
+      PATH: [
+        ...new Set([
+          dirOf("git"),
+          dirOf("df"),
+          process.platform === "win32" ? join(process.env.SystemRoot ?? "", "System32") : "",
+        ]),
+      ]
+        .filter(Boolean)
+        .join(delimiter),
+      TEMP: scratch,
+      TMP: scratch,
+      TMPDIR: scratch,
+    });
+    const cliSafe = (...args) =>
+      spawnSync(process.execPath, [join(import.meta.dirname, "janitor.mjs"), ...args], {
+        cwd: main,
+        env: safeEnv,
+        encoding: "utf8",
+        timeout: 120_000,
+      });
+    const survivors = () => existsSync(staleJest) && existsSync(staleProof);
+    const cliRefused = [
+      ["an unknown flag", ["--bogus"]],
+      ["--paths=file --apply", ["--paths=drop.txt", "--apply"]],
+      [
+        "--paths=file --apply that would reach every tree",
+        ["--paths=drop.txt", "--apply", "--target", "1000000"],
+      ],
+      ["--apply with a mistyped --paths", ["--apply", "--path", "drop.txt", "--target", "1000000"]],
+      ["--apply with a mistyped --apply", ["--paths", "drop.txt", "--aply"]],
+      ["--apply with --target=<n>", ["--apply", "--target=1000000"]],
+      ["--apply with a stray word", ["--apply", "stray", "--target", "1000000"]],
+    ];
+    for (const [what, args] of cliRefused) {
+      t(`flags: the CLI refuses ${what} and removes nothing`, () => {
+        const r = cliSafe(...args);
+        assert.equal(r.status, 2, `exit ${r.status}: ${r.stdout}${r.stderr}`);
+        assert.equal(r.stdout, "", "no plan, no free-space line, nothing applied");
+        assert.match(r.stderr, /^janitor: /);
+        assert.ok(survivors(), "a stale Jest entry or proof dir was removed");
+      });
+    }
+    t("flags: the CLI still runs a documented read-only form", () => {
+      const r = cliSafe("--preflight", "1");
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      assert.match(r.stdout, /free space:/);
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 }
 
 console.log(`\njanitor self-test: ${pass} passed, ${failures.length} failed`);
