@@ -11,18 +11,39 @@ const PRICE_PER_UNIT_KEY = normalizeHeader("Price per unit");
 export const PRICE_PACK_CHANGED_WARNING =
   "Price per unit not imported: pack changed since this export";
 
-/** Splits the file's unresolved headers: the export's read-only columns are named once, never as unknown. */
+/** B1566 / N3 (live-ruling 2026-12-02): where each read-only export column is changed instead. */
+export const READ_ONLY_COLUMN_HOME: Readonly<Record<string, string>> = {
+  "Unit SKU": "changed in the product editor",
+  "Avg cost": "kept by the cost ledger",
+  Stock: "set by the inventory import",
+  Active: "changed in the product editor",
+  "Units sold": "sales figures, never imported",
+  "Net sales": "sales figures, never imported",
+  "Last sold date": "sales figures, never imported",
+};
+const HOME_BY_KEY = new Map(
+  Object.entries(READ_ONLY_COLUMN_HOME).map(([h, home]) => [normalizeHeader(h), home]),
+);
+
+/**
+ * Splits the file's unresolved headers. The export's read-only columns are named once, in one
+ * warning that says where each is changed instead; they are never reported as unknown.
+ */
 export function splitReadOnlyColumns(unresolved: readonly string[]): {
   unknownColumns: string[];
   readOnlyWarning: string | null;
 } {
-  const readOnly = unresolved.filter((h) => READ_ONLY_KEYS.has(normalizeHeader(h)));
+  const byHome = new Map<string, string[]>();
+  for (const h of unresolved) {
+    if (!READ_ONLY_KEYS.has(normalizeHeader(h))) continue;
+    const home = HOME_BY_KEY.get(normalizeHeader(h)) ?? "not imported";
+    byHome.set(home, [...(byHome.get(home) ?? []), h]);
+  }
+  const parts = [...byHome].map(([home, cols]) => `${cols.join(", ")} (${home})`);
   return {
     unknownColumns: unresolved.filter((h) => !READ_ONLY_KEYS.has(normalizeHeader(h))),
     readOnlyWarning:
-      readOnly.length === 0
-        ? null
-        : `Columns not imported (read-only in the products export): ${readOnly.join(", ")}.`,
+      parts.length === 0 ? null : `Not imported from the products export: ${parts.join("; ")}.`,
   };
 }
 

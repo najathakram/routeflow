@@ -21,6 +21,7 @@ import {
   resolveColumns,
 } from "./import-columns";
 import { PRODUCTS_EXPORT_HEADER } from "../products/products-export.service";
+import { READ_ONLY_COLUMN_HOME } from "./product-export-round-trip";
 
 describe("products export <-> products import symmetry (B1567 PR-3, Q5-O2)", () => {
   describe("header = aliases ∪ read-only", () => {
@@ -44,6 +45,12 @@ describe("products export <-> products import symmetry (B1567 PR-3, Q5-O2)", () 
         ...readOnly,
       ]);
       expect([...union].sort()).toEqual([...header].sort());
+    });
+
+    it("every read-only column says where it is changed instead", () => {
+      expect(Object.keys(READ_ONLY_COLUMN_HOME).sort()).toEqual(
+        [...PRODUCT_EXPORT_READ_ONLY_HEADERS].sort(),
+      );
     });
 
     it("Avg cost never aliases Cost", () => {
@@ -184,7 +191,7 @@ describe("products export <-> products import symmetry (B1567 PR-3, Q5-O2)", () 
       expect(Object.keys(productsService.update.mock.calls[0][1])).toEqual(["pricePerUnit"]);
     });
 
-    it("the read-only columns are named once as not imported, never as unknown", async () => {
+    it("the read-only columns are named once with where each goes, never as unknown (N3)", async () => {
       catalog([{ ...stored, unitsPerBox: 24 }]);
 
       const out = await service.importProducts(exportRow(colaCells({})), "user-1", {
@@ -192,9 +199,13 @@ describe("products export <-> products import symmetry (B1567 PR-3, Q5-O2)", () 
       });
 
       expect(out.unknownColumns).toEqual([]);
-      const note = out.warnings.filter((w) => w.includes("not imported"));
+      const note = out.warnings.filter((w) =>
+        w.startsWith("Not imported from the products export"),
+      );
       expect(note).toHaveLength(1);
       for (const h of PRODUCT_EXPORT_READ_ONLY_HEADERS) expect(note[0]).toContain(h);
+      expect(note[0]).toContain("Stock (set by the inventory import)");
+      expect(note[0]).toContain("Unit SKU, Active (changed in the product editor)");
     });
 
     it("export taken before a pack was added: the price is skipped, the row says why", async () => {
