@@ -200,4 +200,23 @@ describe("selfPayForViewer (who may see Pay now)", () => {
   it("a TENANT_ADMIN keeps the view untouched", () => {
     expect(selfPayForViewer(view, { role: "TENANT_ADMIN", impersonated: false })).toEqual(view);
   });
+
+  it("F8: an operator keeps offerReason trial_expired; a support session too; an admin's view is unchanged", () => {
+    expect(selfPayForViewer(view, { role: "OPERATOR", impersonated: false })).toEqual({
+      ...view,
+      eligible: false,
+      reason: "not_admin",
+      offerReason: "trial_expired",
+    });
+    expect(selfPayForViewer(view, { role: "TENANT_ADMIN", impersonated: true })).toEqual({
+      ...view,
+      eligible: false,
+      reason: "support_session",
+      offerReason: "trial_expired",
+    });
+    expect(selfPayForViewer(view, { role: "TENANT_ADMIN", impersonated: false })).toEqual(view);
+    // A verdict that is not eligible is never masked, so it carries no offerReason.
+    const no = { ...view, eligible: false, reason: "no_price" as const };
+    expect(selfPayForViewer(no, { role: "OPERATOR", impersonated: false })).toEqual(no);
+  });
 });

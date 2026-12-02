@@ -303,12 +303,50 @@ describe("AUTOPAY-1 W1.9: Pay now on the billing page follows selfPay.eligible",
     });
   });
 
-  it("staff see the ask line and no pay control", async () => {
+  /** What the server sends a non-admin for an eligible business (S5): masked, with the business's reason. */
+  const STAFF_PAY = {
+    ...SELF_PAY,
+    eligible: false,
+    reason: "not_admin" as const,
+    offerReason: "trial_expired" as const,
+  };
+
+  it("staff (the server's not_admin view) see the ask line and no pay control", async () => {
     mockAuthUser = { role: "OPERATOR" };
-    mockSubscriptionView = pastEnd();
+    mockSubscriptionView = pastEnd({ selfPay: STAFF_PAY });
     renderWithProviders(<BillingSettingsPage />);
     expect(await screen.findByText("Ask your account admin to pay.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Pay now" })).toBeNull();
+  });
+
+  it("F10: an OPERATOR on a READ_ONLY business that must pay sees the plan/price line and the ask line, no button", async () => {
+    mockAuthUser = { role: "OPERATOR" };
+    mockSubscriptionView = subscriptionView({
+      status: "READ_ONLY",
+      readOnlyReason: "trial_expired",
+      paymentRequired: true,
+      monthlyPrice: 99,
+      selfPay: STAFF_PAY,
+    });
+    renderWithProviders(<BillingSettingsPage />);
+    expect(await screen.findByText("Starter · $99/mo")).toBeInTheDocument();
+    expect(screen.getAllByText("Ask your account admin to pay.").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Only a workspace admin can complete payment.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Pay now" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Complete payment" })).toBeNull();
+  });
+
+  it("F11: an admin, READ_ONLY trial_expired and offered Pay now, sees exactly one Pay now and no Choose a plan", async () => {
+    mockSubscriptionView = subscriptionView({
+      status: "READ_ONLY",
+      readOnlyReason: "trial_expired",
+      paymentRequired: true,
+      selfPay: SELF_PAY,
+    });
+    renderWithProviders(<BillingSettingsPage />);
+    await screen.findByText(/workspace is currently in read-only mode/i);
+    expect(screen.getAllByRole("button", { name: "Pay now" })).toHaveLength(1);
+    expect(screen.queryByRole("link", { name: /choose a plan/i })).toBeNull();
   });
 
   it("selfPay not eligible: no Pay now, even with paymentRequired (the server's verdict wins)", async () => {

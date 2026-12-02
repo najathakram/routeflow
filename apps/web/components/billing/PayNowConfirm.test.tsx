@@ -97,6 +97,14 @@ describe("W1.5 the click posts the terms it printed", () => {
     await userEvent.click(screen.getByRole("button", { name: PAY_NOW_COPY.cancel }));
     expect(mockMutate).not.toHaveBeenCalled();
   });
+
+  it("F5: success closes the confirm", async () => {
+    const onClose = jest.fn();
+    renderWithProviders(<PayNowConfirm open onClose={onClose} selfPay={selfPay()} isAdmin />);
+    await userEvent.click(screen.getByRole("button", { name: PAY_NOW_COPY.confirm }));
+    act(() => mockMutate.mock.calls[0][1].onSuccess?.({ url: "https://checkout.test/s" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("W1.4 a 409 PAYMENT_TERMS_CHANGED re-reads the terms", () => {

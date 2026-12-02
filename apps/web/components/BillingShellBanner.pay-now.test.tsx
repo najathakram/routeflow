@@ -41,6 +41,13 @@ const SELF_PAY: SelfPayView = {
   addons: [],
   firstFullChargeAt: "2027-01-01T12:00:00.000Z",
 };
+/** What the server sends a non-admin for an eligible business (S5): masked, with the business's reason. */
+const STAFF_PAY: SelfPayView = {
+  ...SELF_PAY,
+  eligible: false,
+  reason: "not_admin",
+  offerReason: "trial_expired",
+};
 const view = (over: Partial<SubscriptionView> = {}): SubscriptionView => ({
   planKey: "TEAM",
   planName: "Team",
@@ -73,7 +80,9 @@ describe("W1.2 the trial-ended strip in the shell", () => {
     renderWithProviders(<BillingShellBanner scope="acme" view={view()} userRole="TENANT_ADMIN" />);
     const strip = screen.getByTestId("subscription-strip");
     expect(strip).toHaveAttribute("data-state", "trial-ended");
-    expect(within(strip).getByText(/^Your free trial has ended\./)).toBeInTheDocument();
+    expect(
+      within(strip).getByText("Your trial has ended. Pay to keep using RouteFlow."),
+    ).toBeInTheDocument();
     await userEvent.click(within(strip).getByRole("button", { name: "Pay now" }));
     expect(await screen.findByTestId("pay-now-plan")).toHaveTextContent("Team$149.00/month");
     expect(mockCheckout).not.toHaveBeenCalled();
@@ -83,15 +92,32 @@ describe("W1.2 the trial-ended strip in the shell", () => {
     mockPath = "/settings/billing";
     renderWithProviders(<BillingShellBanner scope="acme" view={view()} userRole="TENANT_ADMIN" />);
     const strip = screen.getByTestId("subscription-strip");
-    expect(within(strip).getByText(/^Your free trial has ended\./)).toBeInTheDocument();
+    expect(within(strip).getByText(/^Your trial has ended\./)).toBeInTheDocument();
     expect(within(strip).queryByRole("button")).toBeNull();
   });
 
-  it("staff read the ask line, with no control", () => {
-    renderWithProviders(<BillingShellBanner scope="acme" view={view()} userRole="OPERATOR" />);
+  it("staff (the server's not_admin view) read the S6 ask line, with no control", () => {
+    renderWithProviders(
+      <BillingShellBanner scope="acme" view={view({ selfPay: STAFF_PAY })} userRole="OPERATOR" />,
+    );
     const strip = screen.getByTestId("subscription-strip");
-    expect(within(strip).getByText(/Ask your account admin to pay\./)).toBeInTheDocument();
+    expect(
+      within(strip).getByText("Your trial has ended. Ask your account admin to pay."),
+    ).toBeInTheDocument();
     expect(within(strip).queryByRole("button")).toBeNull();
+  });
+
+  it("S8: on the Billing page, a READ_ONLY admin offered Pay now gets no Pay now and no Choose a plan from the shell", () => {
+    mockPath = "/settings/billing";
+    renderWithProviders(
+      <BillingShellBanner
+        scope="acme"
+        view={view({ status: "READ_ONLY", readOnlyReason: "trial_expired" })}
+        userRole="TENANT_ADMIN"
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Pay now" })).toBeNull();
+    expect(screen.queryByRole("link", { name: /choose a plan/i })).toBeNull();
   });
 
   it("a TRIAL with no eligible selfPay shows nothing (never the browser's clock)", () => {
@@ -140,7 +166,7 @@ describe("W1.1 the read-only banner's action follows payNowOffer", () => {
       <ReadOnlyBanner
         status="READ_ONLY"
         readOnlyReason="trial_expired"
-        selfPay={SELF_PAY}
+        selfPay={STAFF_PAY}
         isAdmin={false}
       />,
     );

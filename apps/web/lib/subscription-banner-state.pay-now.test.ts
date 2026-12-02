@@ -22,6 +22,9 @@ const selfPay = (over: Partial<SelfPayView> = {}): SelfPayView => ({
   firstFullChargeAt: "2027-01-01T12:00:00.000Z",
   ...over,
 });
+/** What `selfPayForViewer` sends a non-admin for an eligible business (S5): masked, with the business's reason. */
+const staffPay = (offerReason: SelfPayView["reason"]): SelfPayView =>
+  selfPay({ eligible: false, reason: "not_admin", offerReason });
 
 const view = (over: Partial<SubscriptionView> = {}): SubscriptionView =>
   ({
@@ -45,13 +48,31 @@ const view = (over: Partial<SubscriptionView> = {}): SubscriptionView =>
 
 describe("W1.1 payNowOffer keys on selfPay.eligible, never on the reason", () => {
   it.each(["trial_expired", "lite_payment_due", "active_no_card"] as const)(
-    "eligible (%s): an admin gets pay-now, staff get ask-admin",
+    "eligible (%s): an admin gets pay-now; staff's server-shaped view gets ask-admin",
     (reason) => {
-      const v = view({ selfPay: selfPay({ reason }) });
-      expect(payNowOffer(v, true)).toBe("pay-now");
-      expect(payNowOffer(v, false)).toBe("ask-admin");
+      expect(payNowOffer(view({ selfPay: selfPay({ reason }) }), true)).toBe("pay-now");
+      expect(payNowOffer(view({ selfPay: staffPay(reason) }), false)).toBe("ask-admin");
     },
   );
+
+  it("F9: the server's staff view (not_admin, offerReason) asks the admin; a support session is offered nothing", () => {
+    const staff = view({ selfPay: staffPay("trial_expired") });
+    expect(payNowOffer(staff, false)).toBe("ask-admin");
+    expect(isTrialEndedView(staff)).toBe(true);
+    expect(subscriptionBannerState(staff, "staff").copy).toBe(
+      "Your trial has ended. Ask your account admin to pay.",
+    );
+    const support = view({
+      selfPay: selfPay({
+        eligible: false,
+        reason: "support_session",
+        offerReason: "trial_expired",
+      }),
+    });
+    expect(payNowOffer(support, true)).toBeNull();
+    expect(payNowOffer(support, false)).toBeNull();
+    expect(isTrialEndedView(support)).toBe(false);
+  });
 
   it("a cancelled trial the server offers Pay now is offered it (today's trial_expired-only check missed it)", () => {
     const v = view({
@@ -82,11 +103,11 @@ describe("W1.2 the trial-ended banner", () => {
     expect(s.kind).toBe("trial-ended");
     expect(s.inShell).toBe(true);
     expect(s.action).toEqual({ label: "Pay now", intent: "pay-now" });
-    expect(s.copy).toMatch(/^Your free trial has ended\./);
+    expect(s.copy).toBe("Your trial has ended. Pay to keep using RouteFlow."); // S6, the record's copy
   });
 
-  it("staff read the ask line and get no control", () => {
-    const s = subscriptionBannerState(view({ selfPay: selfPay() }), "staff");
+  it("staff (the server's not_admin view) read the ask line and get no control", () => {
+    const s = subscriptionBannerState(view({ selfPay: staffPay("trial_expired") }), "staff");
     expect(s.kind).toBe("trial-ended");
     expect(s.action).toBeNull();
     expect(s.copy).toContain(ASK_ADMIN_TO_PAY);
