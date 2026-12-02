@@ -109,6 +109,7 @@ Every row here is a pointer, not a description — open the linked file for the 
 | Invoice-led switch, BILL_ONLY line edit mode (dark) | [`api`](api/landing-2026-12-01-w56.md) → `src/invoices/invoice-led.ts`, `src/orders/delivered-line-edit-mode.ts` |
 | Settings reader needs a tenant (configReaderOf) | [`api`](api/landing-2026-12-01-w56.md) → `src/invoices/invoice-line-grouping.ts` |
 | Receivables owed at the end of a past day (`at`) | [`api`](api/landing-2026-12-01-w56.md) → `src/receivables/receivables-reader.ts` `receivablesAtSql` |
+| Payment preview plan, hand-split check (shadow) | [`api`](api/landing-2026-12-02-w1503-a3.md) → `src/invoices/payment-allocation.service.ts` |
 | Collected-day rule, SQL and TS twins | [`api`](api/landing-2026-12-01-w56.md) → `src/invoices/invoice-balance-sql.ts` `collectedBeforeSql`, `src/common/calendar-date.ts` |
 | Grid keyboard nav for inline editing (Enter, arrows, Escape) | [`web`](web/landing-2026-12-01-w56.md) → `lib/use-grid-nav.ts` |
 | API type check in chunk programs (K=8, merge by file, line, column, code) | [`api`](api/landing-2026-12-02-infra-ci.md) → `apps/api/scripts/lib/check-types-chunks.mjs` |
