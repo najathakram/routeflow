@@ -55,7 +55,7 @@ Every row here is a pointer, not a description — open the linked file for the 
 | Auth (mobile, SecureStore)                                     | [`mobile`](mobile.md) → `lib/api-client.ts`, `lib/auth.ts`                                                           |
 | A domain end-to-end (e.g. invoices)                            | api `src/invoices/` → web `app/(dashboard)/invoices/` → mobile `lib/api/invoices.ts`                                 |
 | Money / line totals (round, boxed)                             | [`packages`](packages.md) → `pricing` (`computeLineSubtotal`/`normalizeBoxesPieces`/`roundMoney`)                    |
-| Invoice↔Order sync (both directions)                           | api `invoices.service.ts` `reconcileOrderDraftInvoice` (fwd) + `recomputeOrderFromInvoices` (back)                   |
+| Invoice↔Order sync (both directions) | api `invoices.service.ts` `reconcileOrderDraftInvoice` (fwd), `recomputeOrderFromInvoices` (back; stock: `backsync-stock-settle.ts`) |
 | Delivered/billable basis for coverage (evidence, not status)    | `api/catchup-2026-09-21-src.md#invoices` — `invoices/delivered-basis-by-line.ts`                                     |
 | MSRP / suggested retail on invoices                            | in-flight branch, NOT on master — see `api/where-to-find.md`                                                         |
 | Duplicate purchase-invoice detection                           | [`api`](api/feature-modules-6.md) → `import/duplicate-match.service.ts`                                              |
@@ -96,11 +96,6 @@ Every row here is a pointer, not a description — open the linked file for the 
 | Order drafts: autosave, local mirror, resume | [`api`](api/codemap-refresh-2026-11-22.md#order-drafts) → `drafts/drafts.service.ts`; web `lib/order-draft/engine.ts` |
 | Payment receipts: idempotency key, ref dedupe, edit | [`api`](api/codemap-refresh-2026-11-22.md#payment-receipts) → `invoices/payment-idempotency.ts`, `payment-ref-dedupe.ts` |
 | Billing catch-up: claim, plan, checkout | [`api`](api/codemap-refresh-2026-11-22.md#billing-catchup) → `billing/catchup-claim.ts`, `catchup-plan.ts`, `catchup-checkout.service.ts` |
-| Payments wall (no Stripe session for a non-PRODUCTION business) | [`api`](api/landing-2026-11-27-w50.md) → `src/billing/live-payments-wall.ts` |
-| Mail wall (recipient list for test businesses) | [`api`](api/landing-2026-11-27-w50.md) → `src/email/recipient-wall.ts` |
-| Self-serve Pay now eligibility | [`api`](api/landing-2026-11-27-w50.md) → `src/billing/self-checkout-eligibility.ts` |
-| Landed-cost allocation and three-way split | [`packages`](packages/landing-2026-11-27-w50.md) → `pricing/src/landed-cost.ts` |
-| Payment refusal on an invoice not payable | [`api`](api/landing-2026-11-27-w50.md) → `src/invoices/invoice-send-guard.ts` |
 | Invoice status colour, word and legend (staff screens) | [`packages`](packages/landing-2026-11-27-w51.md) → `types/invoice-status-tone.ts` |
 | Admin correction of a delivered line, reopened-order routing | [`api`](api/landing-2026-11-27-w51.md) → `src/orders/delivered-line-correction.ts` |
 | Payment terms (Net 7 to Net 365) | [`packages`](packages/landing-2026-11-27-w51.md) → `types/payment-terms.ts` |
@@ -139,6 +134,10 @@ Every row here is a pointer, not a description — open the linked file for the 
 | Payment preview plan, hand-split check (shadow) | [`api`](api/landing-2026-12-02-w1503-a3.md) → `src/invoices/payment-allocation.service.ts` |
 | Collected-day rule, SQL and TS twins | [`api`](api/landing-2026-12-01-w56.md) → `src/invoices/invoice-balance-sql.ts` `collectedBeforeSql`, `src/common/calendar-date.ts` |
 | Grid keyboard nav for inline editing (Enter, arrows, Escape) | [`web`](web/landing-2026-12-01-w56.md) → `lib/use-grid-nav.ts` |
+| API type check in chunk programs (K=8, merge by file, line, column, code) | [`api`](api/landing-2026-12-02-infra-ci.md) → `apps/api/scripts/lib/check-types-chunks.mjs` |
+| Docs-only push definition (size ratchet, SKIP_VERIFY audit) | [`api`](api/landing-2026-12-02-infra-ci.md) → `scripts/lib/docs-only.mjs` |
+| Verify seat jumps (seat taken with no queue ticket) | [`api`](api/landing-2026-12-02-infra-ci.md) → `scripts/lib/verify-seats.mjs` `readSeatJumps` |
+| CI resolve job: the one merge a run tests, no by-name merge-ref fetch | [`api`](api/landing-2026-12-02-infra-ci.md) → `scripts/ci/resolve-merge.mjs`, `.github/workflows/ci.yml` |
 
 - **Verification layers:** 4 — `npm run verify` (types+lint+test) → `post-deploy-check`
   (read-only authenticated probe) → `feature-smoke` (write-path, approved test tenant only) →

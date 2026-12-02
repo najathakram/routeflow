@@ -22,6 +22,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { recordFireOnExit } from "../../scripts/lib/hook-fired.mjs";
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const WINDOW_MS = 5 * 60 * 1000;
@@ -350,6 +351,7 @@ async function main() {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  recordFireOnExit("ops-stop");
   let code = 0;
   try {
     code = await main();

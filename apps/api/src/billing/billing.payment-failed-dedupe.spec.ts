@@ -1,4 +1,4 @@
-import { BillingService } from "./billing.service";
+import { BillingService, PAYMENT_FAILED_SEND_CAP_MS } from "./billing.service";
 import { PAYMENT_FAILED_EMAIL_DEDUPE_DAYS } from "./dunning-config";
 
 /**
@@ -29,10 +29,19 @@ interface Row {
   entityId: string | null;
   status: string;
   createdAt: Date;
+  /** The recipient; the one default admin's address when a fixture leaves it out. */
+  toAddress?: string;
 }
 
-/** A BillingService whose e-mail send RECORDS an EmailDelivery row, and whose findFirst honours the where. */
-function make(opts: { rows?: Row[]; lookupError?: Error } = {}) {
+/** A BillingService whose e-mail send RECORDS an EmailDelivery row, and whose findMany honours the where. */
+function make(
+  opts: {
+    rows?: Row[];
+    lookupError?: Error;
+    admins?: { email: string; username: string | null }[];
+    sendStatus?: (to: string) => "SENT" | "FAILED";
+  } = {},
+) {
   const rows: Row[] = opts.rows ?? [];
   const prisma = {
     tenantSubscription: {
@@ -40,13 +49,15 @@ function make(opts: { rows?: Row[]; lookupError?: Error } = {}) {
       update: jest.fn().mockResolvedValue({}),
     },
     user: {
-      findFirst: jest.fn().mockResolvedValue({ email: "admin@example.test", username: "admin" }),
+      findMany: jest
+        .fn()
+        .mockResolvedValue(opts.admins ?? [{ email: "admin@example.test", username: "admin" }]),
     },
     emailDelivery: {
-      findFirst: jest.fn(async ({ where }: any) => {
+      findMany: jest.fn(async ({ where }: any) => {
         if (opts.lookupError) throw opts.lookupError;
-        return (
-          rows.find(
+        return rows
+          .filter(
             (r) =>
               r.tenantId === where.tenantId &&
               r.kind === where.kind &&
@@ -54,8 +65,8 @@ function make(opts: { rows?: Row[]; lookupError?: Error } = {}) {
               r.entityId === where.entityId &&
               r.createdAt >= where.createdAt.gte &&
               (where.status?.in ? where.status.in.includes(r.status) : true),
-          ) ?? null
-        );
+          )
+          .map((r) => ({ toAddress: r.toAddress ?? "admin@example.test" }));
       }),
     },
   } as any;
@@ -66,10 +77,11 @@ function make(opts: { rows?: Row[]; lookupError?: Error } = {}) {
         kind: p.delivery.kind,
         entityType: p.delivery.entityType ?? null,
         entityId: p.delivery.entityId ?? null,
-        status: "SENT",
+        status: opts.sendStatus?.(p.to) ?? "SENT",
         createdAt: new Date(),
+        toAddress: p.to,
       });
-      return { delivered: true };
+      return { delivered: (opts.sendStatus?.(p.to) ?? "SENT") === "SENT" };
     }),
   } as any;
   const svc = new BillingService(
@@ -84,7 +96,6 @@ function make(opts: { rows?: Row[]; lookupError?: Error } = {}) {
     {} as any,
   );
   jest.spyOn(svc as any, "syncCoupon").mockResolvedValue(undefined);
-  jest.spyOn(svc as any, "portalUrlOrEmpty").mockResolvedValue("https://billing.example.test/p/1");
   const warn = jest.spyOn((svc as any).logger, "warn").mockImplementation(() => undefined);
   return { svc, prisma, email, rows, warn };
 }
@@ -114,7 +125,7 @@ describe("row 346: the #2440 failed-payment e-mail is deduped per invoice", () =
       entityId: "in_1",
     });
     // The lookup is tenant + kind + entity scoped, windowed, and ignores rows that never left the building.
-    const where = prisma.emailDelivery.findFirst.mock.calls[0][0].where;
+    const where = prisma.emailDelivery.findMany.mock.calls[0][0].where;
     expect(where).toMatchObject({
       tenantId: "t1",
       kind: "PAYMENT_FAILED",
@@ -229,7 +240,7 @@ describe("row 346: the #2440 failed-payment e-mail is deduped per invoice", () =
     const { svc, email, prisma } = make();
     await (svc as any).onPaymentFailed(failed(null));
     expect(email.send).toHaveBeenCalledTimes(1);
-    expect(prisma.emailDelivery.findFirst).not.toHaveBeenCalled();
+    expect(prisma.emailDelivery.findMany).not.toHaveBeenCalled();
   });
 
   it("off behaves like dark", async () => {
@@ -245,6 +256,72 @@ describe("row 346: the #2440 failed-payment e-mail is deduped per invoice", () =
     const { svc, email, prisma } = make();
     await (svc as any).onPaymentFailed(failed());
     expect(email.send).not.toHaveBeenCalled();
-    expect(prisma.emailDelivery.findFirst).not.toHaveBeenCalled();
+    expect(prisma.emailDelivery.findMany).not.toHaveBeenCalled();
+  });
+
+  it("D.8 (PR-D): the dedupe is per recipient - A SENT, B FAILED: the next payment_failed mails B only", async () => {
+    const admins = [
+      { email: "a@example.test", username: "a" },
+      { email: "b@example.test", username: "b" },
+    ];
+    const { svc, email } = make({
+      admins,
+      sendStatus: (to) => (to === "b@example.test" ? "FAILED" : "SENT"),
+    });
+    await (svc as any).onPaymentFailed(failed());
+    expect(email.send.mock.calls.map((c: any[]) => c[0].to).sort()).toEqual([
+      "a@example.test",
+      "b@example.test",
+    ]);
+    email.send.mockClear();
+    await (svc as any).onPaymentFailed(failed());
+    expect(email.send.mock.calls.map((c: any[]) => c[0].to)).toEqual(["b@example.test"]);
+  });
+
+  it("D.8 (PR-D): a recorded address matches its admin however it is cased or padded", async () => {
+    const { svc, email } = make({
+      admins: [{ email: "Admin@Example.test", username: "a" }],
+      rows: [
+        {
+          tenantId: "t1",
+          kind: "PAYMENT_FAILED",
+          entityType: "StripeInvoice",
+          entityId: "in_1",
+          status: "SENT",
+          createdAt: new Date(),
+          toAddress: " admin@example.TEST ",
+        },
+      ],
+    });
+    await (svc as any).onPaymentFailed(failed());
+    expect(email.send).not.toHaveBeenCalled();
+  });
+
+  it("D.9 (PR-D): 8 admins with one hung send - the handler returns within one send cap and counts the failure once", async () => {
+    jest.useFakeTimers();
+    try {
+      const admins = Array.from({ length: 8 }, (_, i) => ({
+        email: `admin${i}@example.test`,
+        username: `admin${i}`,
+      }));
+      const { svc, email, prisma } = make({ admins });
+      const base = email.send.getMockImplementation()!;
+      email.send.mockImplementation((p: any) =>
+        p.to === "admin3@example.test" ? new Promise(() => undefined) : base(p),
+      );
+      let done = false;
+      const run = (svc as any).onPaymentFailed(failed()).then(() => {
+        done = true;
+      });
+      await jest.advanceTimersByTimeAsync(PAYMENT_FAILED_SEND_CAP_MS - 1);
+      expect(email.send).toHaveBeenCalledTimes(8); // concurrent: every send started before the cap
+      expect(done).toBe(false);
+      await jest.advanceTimersByTimeAsync(1);
+      await run;
+      expect(done).toBe(true);
+      expect(prisma.tenantSubscription.update).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

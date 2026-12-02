@@ -18,6 +18,7 @@ import {
   stateFile,
 } from "./graph-job.mjs";
 import { alertLines, opsProbe } from "./probe.mjs";
+import { readGraphStamp, stampGraph } from "../lib/graph-stamp.mjs";
 
 const require = createRequire(import.meta.url);
 const core = require("../lib/graph-core.cjs");
@@ -441,4 +442,78 @@ test("canary: an unreadable file is kept (a read error never flatters recall)", 
     () => null,
   );
   assert.deepEqual(view.grepOnly, ["apps/api/src/gone.ts"]);
+});
+
+// ---- the served graph's own stamp (12-02): graph.json ends with "built_at_commit"; the MCP server reports it.
+// An incremental refresh that rewrites no node left it at an old sha while BUILT_AT moved on, so every session
+// was told "graph built at <old sha>: graph may be stale". stampGraph keeps the two equal without a rewrite.
+const SHA_OLD = "9c0d484e8e2e908ef4fc8845b441206ed258d5db";
+const SHA_NEW = "62ee771a50d622541483106db253fb0675bdb659";
+function graphFile(tail) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "graph-stamp-"));
+  const file = path.join(dir, "graph.json");
+  const body = `{\n  "nodes": [${'{"id": "n"},'.repeat(200)}{"id": "z"}],\n  "hyperedges": []${tail}`;
+  fs.writeFileSync(file, body);
+  return file;
+}
+
+test("graph stamp: reads built_at_commit from the file's tail", () => {
+  const file = graphFile(`,\n  "built_at_commit": "${SHA_OLD}"\n}`);
+  assert.equal(readGraphStamp(file)?.sha, SHA_OLD);
+});
+
+test("graph stamp: no stamp (or not a 40-hex sha at the end) reads null", () => {
+  assert.equal(readGraphStamp(graphFile("\n}")), null);
+  assert.equal(readGraphStamp(graphFile(`,\n  "built_at_commit": "9c0d484"\n}`)), null);
+  assert.equal(readGraphStamp(path.join(os.tmpdir(), "no-such-graph-stamp.json")), null);
+});
+
+test("graph stamp: stampGraph rewrites only the 40 sha bytes, same size, rest byte-identical", () => {
+  const file = graphFile(`,\n  "built_at_commit": "${SHA_OLD}"\n}\n`);
+  const before = fs.readFileSync(file, "utf8");
+  assert.equal(stampGraph(file, SHA_NEW), "stamped");
+  const after = fs.readFileSync(file, "utf8");
+  assert.equal(after.length, before.length);
+  assert.equal(after, before.replace(SHA_OLD, SHA_NEW));
+  assert.equal(readGraphStamp(file).sha, SHA_NEW);
+  JSON.parse(after);
+});
+
+test("graph stamp: the same sha is left alone (no write, so no server reload)", () => {
+  const file = graphFile(`,\n  "built_at_commit": "${SHA_NEW}"\n}`);
+  const old = new Date("2026-01-01T00:00:00Z");
+  fs.utimesSync(file, old, old);
+  assert.equal(stampGraph(file, SHA_NEW), "same");
+  assert.equal(fs.statSync(file).mtimeMs, old.getTime());
+});
+
+test("graph stamp: a graph with no stamp is never edited, and a short sha is refused", () => {
+  const file = graphFile("\n}");
+  const before = fs.readFileSync(file, "utf8");
+  assert.equal(stampGraph(file, SHA_NEW), "absent");
+  assert.equal(fs.readFileSync(file, "utf8"), before);
+  assert.throws(() => stampGraph(file, "62ee771"), /40-hex/);
+});
+
+test("graph stamp: parseGraphStamp is pure and anchors on the closing brace", () => {
+  const tail = `"hyperedges": [],\n  "built_at_commit": "${SHA_OLD}"\n}\n`;
+  const m = core.parseGraphStamp(tail);
+  assert.equal(m.sha, SHA_OLD);
+  assert.equal(tail.slice(m.index, m.index + 40), SHA_OLD);
+  assert.equal(core.parseGraphStamp(`"built_at_commit": "${SHA_OLD}", "nodes": []}`), null);
+});
+
+test("graph stamp: status says STALE only when the served stamp differs from BUILT_AT", () => {
+  assert.equal(
+    core.servedStampLine({ stamp: SHA_NEW, builtSha: SHA_NEW }),
+    "served: @62ee771a5 (matches BUILT_AT)",
+  );
+  assert.match(
+    core.servedStampLine({ stamp: SHA_OLD, builtSha: SHA_NEW }),
+    /^graph STALE @9c0d484e8, use host: .*BUILT_AT 62ee771a5/,
+  );
+  assert.match(
+    core.servedStampLine({ stamp: null, builtSha: SHA_NEW }),
+    /no built_at_commit stamp/,
+  );
 });

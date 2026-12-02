@@ -5,7 +5,18 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { MERGE_RESERVE_MS, globMatch, isRegisterPath, marksNeeded, run } from "./merge-desk.mjs";
+import {
+  MERGE_RESERVE_MS,
+  STATIC_AT_SHA,
+  cheapRefusal,
+  gatesPass,
+  globMatch,
+  isRegisterPath,
+  isUiPath,
+  marksNeeded,
+  rotate,
+  run,
+} from "./merge-desk.mjs";
 import { registrySource } from "../lib/registry-root.mjs";
 import { mark } from "./mark.mjs";
 import { GH_TIMEOUT_MS, acquireLock, loadConfig } from "./lib.mjs";
@@ -65,7 +76,23 @@ function world(o = {}) {
   w.gh = (args) => {
     const a = args.join(" ");
     w.calls.push(a);
-    if (args[0] === "pr" && args[1] === "list") return JSON.stringify([{ number: w.n }]);
+    if (args[0] === "pr" && args[1] === "list")
+      return JSON.stringify(w.list ?? [{ number: w.n, ...(w.row ?? {}) }]);
+    // Run gates: repo visibility and the Railway statuses on master's tip.
+    if (args[0] === "api" && args[1] === `repos/${config.repo}`) {
+      if (w.visibilityError) throw Object.assign(new Error("x"), { stderr: w.visibilityError });
+      const v = typeof w.visibility === "function" ? w.visibility() : w.visibility;
+      return JSON.stringify({ visibility: v ?? "public" });
+    }
+    if (/commits\/master\/status/.test(a)) {
+      w.onDeployRead?.();
+      if (w.deployError) throw Object.assign(new Error("x"), { stderr: w.deployError });
+      return JSON.stringify({
+        sha: "e".repeat(40),
+        statuses:
+          w.deploy ?? config.deployStatusContexts.map((context) => ({ context, state: "success" })),
+      });
+    }
     if (args[0] === "pr" && args[1] === "view") {
       views++;
       return JSON.stringify({
@@ -694,12 +721,8 @@ test("PLANTED merge ran but the PR is not MERGED: alert and hold", async () => {
   assert.equal(JSON.parse(r.summary).merged, 0);
 });
 test("one merge per run by default: the second green PR waits for the next run", async () => {
-  const w = world();
-  const gh = w.gh;
-  w.gh = (args) =>
-    args[0] === "pr" && args[1] === "list"
-      ? JSON.stringify([{ number: 9000 }, { number: 9000 }])
-      : gh(args);
+  // Two PRs (the fake serves the same green PR for any number); duplicates in `pr list` collapse to one.
+  const w = world({ list: [{ number: 9000 }, { number: 9001 }] });
   const r = await desk(w);
   assert.equal(w.calls.filter((c) => c.startsWith("pr merge")).length, 1);
   assert.match(r.lines, /1 merge\(s\) this run/);
@@ -1151,4 +1174,414 @@ test("PINNED the merge reserve covers gh merge + gh view timeouts plus margin; d
   const jobs = JSON.parse(fs.readFileSync(new URL("./jobs.json", import.meta.url), "utf8"));
   const job = (jobs.jobs ?? jobs).find((j) => j.id === "desk-apply");
   assert.equal(config.deskKillSec, job.timeoutSec);
+});
+
+// ---- Starvation: round robin + per-sha cache; run gates: repo public + master deploy finished ----
+const prViews = (w) => w.calls.filter((c) => c.startsWith("pr view")).length;
+const firstPr = (lines) => /^#(\d+) /m.exec(lines)?.[1];
+
+test("rotate: oldest first after the cursor, wrapping; no cursor = oldest first", () => {
+  assert.deepEqual(rotate([9003, 9001, 9002], 0), [9001, 9002, 9003]);
+  assert.deepEqual(rotate([9003, 9001, 9002], 9001), [9002, 9003, 9001]);
+  assert.deepEqual(rotate([9003, 9001, 9002], 9003), [9001, 9002, 9003]);
+  assert.deepEqual(rotate([9003, 9001, 9002], 9999), [9001, 9002, 9003]);
+});
+
+test("PLANTED starvation: a run that runs out of budget resumes after the last PR it read, then wraps", async () => {
+  // Every PR is refused in full (CONFLICTING is not cached). The clock moves 100 s per read, the budget is 150 s:
+  // one PR per run. Oldest-first alone would read #9001 every run and never reach #9002 or #9003.
+  const dir = tmp();
+  const seen = [];
+  for (let i = 0; i < 4; i++) {
+    const w = world({
+      mergeable: "CONFLICTING",
+      list: [9001, 9002, 9003].map((number) => ({ number, headRefOid: SHA })),
+    });
+    let t = T0;
+    const r = await desk(w, { deskBudgetSec: 150 }, 1, [], dir, {
+      now: () => new Date((t += 100_000)),
+    });
+    assert.match(r.lines, /time budget 150s used/);
+    seen.push(firstPr(r.lines));
+  }
+  assert.deepEqual(seen, ["9001", "9002", "9003", "9001"]);
+  // A dry run keeps its own cursor; the live desk's state file is untouched.
+  assert.ok(fs.existsSync(path.join(dir, "desk-dry-state.json")));
+  assert.ok(!fs.existsSync(path.join(dir, "desk-state.json")));
+});
+
+test("PLANTED a database-path refusal is cached at its head sha: the next run makes no per-PR gh call", async () => {
+  const dir = tmp();
+  const files = [{ filename: "apps/api/prisma/migrations/1_x/migration.sql" }];
+  const w1 = world({ files, row: { headRefOid: SHA } });
+  const r1 = await desk(w1, {}, 1, ["--apply"], dir);
+  assert.ok(prViews(w1) > 0);
+  assert.match(r1.lines, /REFUSED no-database-paths: waits for a migration sitting/);
+  assert.match(r1.state, /"sticky"/);
+
+  const w2 = world({ files, row: { headRefOid: SHA } });
+  const r2 = await desk(w2, {}, 1, ["--apply"], dir);
+  assert.equal(prViews(w2), 0, w2.calls.join("\n"));
+  assert.ok(!w2.calls.some((c) => /pulls\/\d+\/files|check-runs|comments/.test(c)));
+  assert.match(r2.lines, /REFUSED no-database-paths: .*\(cached at this sha\)/);
+  assert.ok(!r2.merged);
+
+  // A new head sha, or a changed database-path config, reads the PR in full again.
+  const w3 = world({ head: OTHER, files, row: { headRefOid: OTHER } });
+  await desk(w3, {}, 1, ["--apply"], dir);
+  assert.ok(prViews(w3) > 0);
+  const w4 = world({
+    head: OTHER,
+    files: [{ filename: "scripts/x.mjs" }],
+    row: { headRefOid: OTHER },
+  });
+  const r4 = await desk(w4, { dbPrefixes: ["apps/api/prisma/seed/"] }, 1, ["--apply"], dir);
+  assert.ok(prViews(w4) > 0);
+  assert.ok(r4.merged, r4.lines);
+});
+
+test("PLANTED never-merge and draft rows are refused from the PR list alone, at no budget", async () => {
+  const w = world({
+    list: [
+      { number: 4467, headRefOid: SHA, isDraft: false },
+      { number: 9002, headRefOid: SHA, isDraft: true },
+    ],
+  });
+  const r = await desk(w);
+  assert.equal(prViews(w), 0);
+  assert.match(r.lines, /#4467 behind=\? REFUSED not-never-merge: on the never-merge list/);
+  assert.match(r.lines, /#9002 behind=\? REFUSED not-draft: draft/);
+  assert.ok(!r.merged);
+});
+
+test("cheapRefusal: no head sha in the row means a full read; a cache entry for another sha is ignored", () => {
+  const sticky = {
+    9000: {
+      sha: OTHER,
+      print: JSON.stringify([config.dbPrefixes, config.neverMergePaths]),
+      gates: [{ name: "no-database-paths", detail: "x" }],
+    },
+  };
+  assert.equal(cheapRefusal({ number: 9000 }, config, sticky), null);
+  assert.equal(cheapRefusal({ number: 9000, headRefOid: SHA }, config, sticky), null);
+  assert.equal(
+    cheapRefusal({ number: 9000, headRefOid: OTHER }, config, sticky).gates[0].name,
+    "no-database-paths",
+  );
+  assert.deepEqual(STATIC_AT_SHA, ["no-database-paths", "no-never-merge-paths"]);
+});
+
+test("PLANTED repo PRIVATE: an apply run merges nothing, reads no PR, and notes Ops once per reason", async () => {
+  const dir = tmp();
+  const w1 = world({ visibility: "private" });
+  const r1 = await desk(w1, {}, 1, ["--apply"], dir);
+  assert.ok(!r1.merged);
+  assert.equal(prViews(w1), 0);
+  assert.match(r1.lines, /run gate REFUSED repo-public: repo is private/);
+  assert.equal(r1.notes.length, 1);
+  assert.match(r1.notes[0], /desk PAUSED .*repo-public/);
+  assert.deepEqual(JSON.parse(r1.summary).paused, ["repo-public"]);
+
+  const w2 = world({ visibility: "private" });
+  const r2 = await desk(w2, {}, 1, ["--apply"], dir);
+  assert.equal(r2.notes.length, 0); // same reason: no second note
+
+  const w3 = world();
+  const r3 = await desk(w3, {}, 1, ["--apply"], dir);
+  assert.ok(r3.merged, r3.lines);
+  assert.match(r3.notes[0], /run gates clear again/);
+});
+
+test("PLANTED master deploy not finished (pending, failed, missing service) or unreadable: apply pauses", async () => {
+  const ctx = config.deployStatusContexts;
+  const cases = [
+    [
+      { deploy: ctx.map((context, i) => ({ context, state: i ? "success" : "pending" })) },
+      /=pending/,
+    ],
+    [
+      { deploy: ctx.map((context, i) => ({ context, state: i ? "success" : "failure" })) },
+      /=failure/,
+    ],
+    [{ deploy: ctx.slice(1).map((context) => ({ context, state: "success" })) }, /=missing/],
+  ];
+  for (const [o, re] of cases) {
+    const w = world(o);
+    const r = await desk(w);
+    assert.ok(!r.merged);
+    assert.match(
+      r.lines,
+      /run gate REFUSED last-deploy-success: master eeeeeeeeee deploy not finished/,
+    );
+    assert.match(r.lines, re);
+  }
+  const w = world({ visibilityError: "HTTP 502" });
+  const r = await desk(w);
+  assert.ok(!r.merged);
+  assert.match(r.lines, /run gate REFUSED repo-public: visibility unknown: HTTP 502/);
+  const none = await desk(world(), { deployStatusContexts: [] });
+  assert.ok(!none.merged);
+  assert.match(none.lines, /no deployStatusContexts in config/);
+});
+
+test("PLANTED a dry run with the repo PRIVATE still reads every PR and shows the run gate on each", async () => {
+  const w = world({ visibility: "private" });
+  const r = await desk(w, {}, 1, []);
+  assert.ok(prViews(w) > 0);
+  assert.match(r.lines, /#9000 behind=0 REFUSED repo-public: repo is private/);
+  assert.equal(r.notes.length, 0);
+});
+
+test("PLANTED the repo goes PRIVATE during the run: the live re-read right before the merge refuses it", async () => {
+  let reads = 0;
+  const w = world({ visibility: () => (++reads === 1 ? "public" : "private") });
+  const r = await desk(w);
+  assert.ok(!r.merged, r.lines);
+  assert.equal(reads, 2);
+  assert.match(r.lines, /=> REFUSE run gate before merge: repo-public: repo is private/);
+});
+
+test("PLANTED slow pre-merge run-gate reads eat the merge reserve: refused before gh pr merge (R-748)", async () => {
+  // Each pre-merge read succeeds but takes 59 s (under the 60 s gh timeout): 118 s of the 240 s kill gone,
+  // 122 s left, less than MERGE_RESERVE_MS (130 s). Read after the reserve check, the merge would start.
+  let t = T0;
+  let reads = 0;
+  const w = world({
+    visibility: () => {
+      if (++reads === 2) t += 59_000;
+      return "public";
+    },
+    onDeployRead: () => {
+      if (reads === 2) t += 59_000;
+    },
+  });
+  const r = await desk(w, {}, 1, ["--apply"], tmp(), { now: () => new Date(t) });
+  assert.equal(reads, 2);
+  assert.ok(!r.merged, r.lines);
+  assert.match(r.lines, /=> REFUSE time budget: \d+s before the job kill/);
+});
+
+test("PLANTED run gates fail closed: an unreadable deploy status or an unknown visibility refuses", async () => {
+  const r1 = await desk(world({ deployError: "HTTP 502" }));
+  assert.ok(!r1.merged, r1.lines);
+  assert.match(
+    r1.lines,
+    /run gate REFUSED last-deploy-success: master deploy status unknown: HTTP 502/,
+  );
+  // A visibility GitHub does not name (field missing, or an enterprise "internal") is not public.
+  for (const visibility of [() => undefined, "internal"]) {
+    const w = world({ visibility });
+    const gh = w.gh;
+    if (typeof visibility === "function")
+      w.gh = (args) =>
+        args[0] === "api" && args[1] === `repos/${config.repo}`
+          ? (w.calls.push("api repo"), "{}")
+          : gh(args);
+    const r = await desk(w);
+    assert.ok(!r.merged, r.lines);
+    assert.match(r.lines, /run gate REFUSED repo-public: repo is (unknown|internal)/);
+  }
+});
+
+// ---- Mac read on #4793 (with R-748) ----
+test("PLANTED a dry run sees the live desk's holds and recentMerges, and never writes desk-state.json", async () => {
+  const dir = tmp();
+  const live = {
+    holds: { 9000: SHA },
+    recentMerges: [
+      {
+        pr: 8999,
+        files: ["scripts/x.mjs"],
+        mergeCommit: "e".repeat(40),
+        at: "2026-11-30T00:00:00Z",
+      },
+    ],
+    cursor: 4242,
+  };
+  seedState(dir, live);
+  const before = fs.readFileSync(path.join(dir, "desk-state.json"), "utf8");
+  const r = await desk(world(), {}, 1, [], dir);
+  assert.match(r.lines, /REFUSED not-held: held after a desk alert/);
+  assert.doesNotMatch(r.lines, /would merge/);
+  const r2 = await desk(world({ testedLag: 3 }), {}, 1, [], dir);
+  assert.match(r2.lines, /REFUSED no-overlap-since-test: #8999 merged after the tested base/);
+  assert.equal(fs.readFileSync(path.join(dir, "desk-state.json"), "utf8"), before);
+  const dry = JSON.parse(fs.readFileSync(path.join(dir, "desk-dry-state.json"), "utf8"));
+  assert.deepEqual(Object.keys(dry).sort(), ["cursor", "sticky"]);
+});
+
+test("PLANTED corrupt desk state (wrong types, broken cache entries) never aborts a run: the PR is read in full", async () => {
+  const print = JSON.stringify([config.dbPrefixes ?? [], config.neverMergePaths ?? []]);
+  const bad = [
+    {
+      sticky: "garbage",
+      holds: [],
+      notes: 7,
+      reopens: null,
+      recentMerges: {},
+      runGateNote: 3,
+      cursor: "x",
+    },
+    { sticky: { 9000: { sha: SHA, print, gates: "x" } } },
+    { sticky: { 9000: { sha: SHA, print, gates: [null] } } },
+    { sticky: { 9000: { sha: SHA, print, gates: [{ name: 5 }] } } },
+    { sticky: { 9000: null } },
+    { recentMerges: [null, 7, { pr: 1 }] },
+  ];
+  for (const st of bad) {
+    const dir = tmp();
+    seedState(dir, st);
+    const w = world({
+      row: { headRefOid: SHA },
+      list: [
+        { number: 9000, headRefOid: SHA },
+        { number: 9001, headRefOid: SHA },
+      ],
+    });
+    // desk() asserts exit 0 (a run that throws returns 1). The first PR is read in full and merged (no cached
+    // refusal survives a broken entry); the run carries on to the second (the fake then reports it MERGED).
+    const r = await desk(w, { maxMergesPerRun: 2 }, 1, ["--apply"], dir);
+    const why = `${JSON.stringify(st)}\n${r.lines}`;
+    assert.ok(r.merged, why);
+    assert.match(r.lines, /#9000 behind=0 => MERGED/, why);
+    assert.match(r.lines, /#9001 behind=0 => REFUSE/, why);
+    assert.match(r.lines, /desk: 2 open PRs, 1 merged/, why);
+  }
+});
+
+test("PLANTED cheap refusals are budget-aware: slow Ops notes stop the run at the budget", async () => {
+  let t = T0;
+  const list = [9001, 9002, 9003, 9004, 9005].map((number) => ({
+    number,
+    headRefOid: SHA,
+    isDraft: true,
+  }));
+  const r = await desk(world({ list }), { deskBudgetSec: 150 }, 1, ["--apply"], tmp(), {
+    now: () => new Date(t),
+    onNote: () => (t += 100_000), // each Ops note takes 100 s
+  });
+  assert.match(r.lines, /time budget 150s used/);
+  assert.equal(r.notes.length, 2, r.lines);
+});
+
+test("PINNED only ok === true passes a gate: unexpected values (missing, truthy, strings) refuse", () => {
+  assert.equal(gatesPass([{ name: "a", ok: true }]), true);
+  for (const ok of [undefined, null, 1, "true", "yes", {}, [], false])
+    assert.equal(
+      gatesPass([
+        { name: "a", ok: true },
+        { name: "b", ok },
+      ]),
+      false,
+      String(ok),
+    );
+  assert.equal(gatesPass([]), false);
+  assert.equal(gatesPass(undefined), false);
+  assert.equal(gatesPass([null]), false);
+});
+
+// ---- ui-captures: Tier 2 UI needs captures at 1440/768/390 from one host, at the head, before a merge ----
+// #4684's shape (a list-kit change under apps/web/components with its tests, no captures comment) is the fixture:
+// the desk merged it at 06:40Z with no captures comment at all. The comment is machine-checkable on its first line:
+//   CAPTURES · #<pr> at <40-char sha> · 1440,768,390 · host=<machine> · os=<os> · chromium=<version>
+const UI_4684 = [
+  "apps/web/components/list-kit/ColumnPicker.tsx",
+  "apps/web/components/list-kit/ColumnPicker.test.tsx",
+  "apps/web/components/list-kit/ListShell.tsx",
+  "apps/web/components/list-kit/ListShell.test.tsx",
+  "apps/web/components/list-kit/useListKit.ts",
+  "apps/web/components/list-kit/useListKit.test.tsx",
+].map((filename) => ({ filename }));
+const capturesLine = (o = {}) =>
+  `CAPTURES · #${o.pr ?? 9000} at ${o.sha ?? SHA} · ${o.widths ?? "1440,768,390"} · host=${o.host ?? "pc-1"} · os=${o.os ?? "Windows 10 x64"} · chromium=${o.chromium ?? "156.0.8078.4"}`;
+const captures = (o = {}, extra = "\n\n- list-1440.png\n- list-768.png\n- list-390.png") =>
+  capturesLine(o) + extra;
+
+test("PLANTED #4684's shape (UI files, no captures comment) is refused by ui-captures", async () => {
+  const w = world({ files: UI_4684 });
+  const r = await refusedBy(w, "ui-captures");
+  assert.match(r.lines, /CAPTURES · #9000 at a{40} · 1440,768,390 · host=/);
+  assert.ok(!w.calls.some((c) => c.startsWith("pr merge")));
+});
+test("PLANTED a CAPTURES first line at the head (all widths, host, os, chromium) lets the UI PR merge", async () => {
+  const w = world({ files: UI_4684, comments: [{ body: captures() }] });
+  const r = await desk(w);
+  assert.ok(r.merged, r.lines);
+});
+test("PLANTED captures that must NOT count: wrong PR, older head, short sha, missing width, empty host, VERDICT, untrusted", async () => {
+  const bodies = [
+    [{ body: captures({ pr: 9001 }) }], // another PR
+    [{ body: captures({ sha: OTHER }) }], // an older head
+    [{ body: captures({ sha: SHA.slice(0, 10) }) }], // not the 40-char sha
+    [{ body: captures({ widths: "1440,768" }) }], // 390 missing
+    [{ body: captures({ widths: "1440,390" }) }], // 768 missing
+    [{ body: captures({ widths: "1440,768,3900" }) }], // 390 is not 3900
+    [{ body: captures({ host: "" }) }], // host not filled in
+    [{ body: captures({ os: " " }) }],
+    [{ body: captures({ chromium: "" }) }],
+    [{ body: `Captures for ${SHA}\n1440 768 390 host pc-1` }], // free text, not the first-line format
+    [{ body: `looks fine\n\n${captures()}` }], // the CAPTURES line is not the first line
+    [{ body: verdict("R-1", "pc-7") + "\n" + captures() }], // a VERDICT comment
+    [{ body: captures(), assoc: "NONE" }], // not a member
+  ];
+  for (const comments of bodies) {
+    const w = world({ files: UI_4684, comments });
+    await refusedBy(w, "ui-captures");
+  }
+});
+test("a CAPTURES line may use | for the dots and ** around it; a later body line never changes the verdict", async () => {
+  const bar = captures().replaceAll(" · ", " | ");
+  for (const body of [bar, `**${captures()}**`, captures({}, "\n\nnote: host=other 9999")]) {
+    const w = world({ files: UI_4684, comments: [{ body }] });
+    assert.ok((await desk(w)).merged, body);
+  }
+});
+test("ui-captures applies only to UI files: tests, e2e, lib, api and docs are not gated", async () => {
+  const notUi = [
+    [{ filename: "apps/web/components/list-kit/ListShell.test.tsx" }],
+    [{ filename: "apps/web/components/__tests__/x.tsx" }],
+    [{ filename: "apps/web/app/(dashboard)/orders/page.test.tsx" }],
+    [{ filename: "apps/web/e2e/orders.spec.ts" }],
+    [{ filename: "apps/web/lib/format.ts" }],
+    [{ filename: "apps/mobile/lib/totals.ts" }],
+    [{ filename: "apps/api/src/orders/orders.service.ts" }],
+  ];
+  for (const files of notUi) {
+    const w = world({ files });
+    const r = await desk(w);
+    assert.doesNotMatch(r.lines, /ui-captures/, JSON.stringify(files));
+  }
+});
+test("ui-captures gates web app pages and components and mobile app and components", async () => {
+  for (const filename of [
+    "apps/mobile/app/(tabs)/orders.tsx",
+    "apps/mobile/components/OrderRow.tsx",
+    "apps/web/app/(dashboard)/invoices/page.tsx",
+    "apps/web/app/globals.css",
+    "apps/web/components/list-kit/useListKit.ts",
+  ]) {
+    await refusedBy(world({ files: [{ filename }] }), "ui-captures");
+  }
+});
+test("isUiPath: UI source under the configured prefixes, never tests", () => {
+  const ui = (f) => isUiPath(f, config);
+  assert.ok(ui("apps/web/components/list-kit/ListShell.tsx"));
+  assert.ok(ui("apps/web/components/list-kit/useListKit.ts"));
+  assert.ok(ui("apps/web/app/(dashboard)/orders/page.tsx"));
+  assert.ok(ui("apps/mobile/app/(tabs)/index.tsx"));
+  assert.ok(ui("apps/mobile/components/OrderRow.tsx"));
+  assert.ok(!ui("apps/web/components/list-kit/ListShell.test.tsx"));
+  assert.ok(!ui("apps/web/components/__tests__/ListShell.tsx"));
+  assert.ok(!ui("apps/web/lib/x.ts"));
+  assert.ok(!ui("apps/api/src/x.ts"));
+  assert.ok(!ui("docs/apps/web/components/x.tsx"));
+});
+test("config pins the lead's UI prefixes and widths", () => {
+  assert.deepEqual(config.uiCapturePrefixes, [
+    "apps/web/app/",
+    "apps/web/components/",
+    "apps/mobile/app/",
+    "apps/mobile/components/",
+  ]);
+  assert.deepEqual(config.uiCaptureWidths, [1440, 768, 390]);
 });
