@@ -86,6 +86,14 @@ describe("customers/[id] header Record payment (W-1474 R1)", () => {
     expect(within(row).queryByRole("button", { name: /Record payment/ })).toBeNull();
   });
 
+  it("390 px: the header action row wraps below md instead of running off the screen", async () => {
+    // jsdom has no layout, so this pins the classes: a bare shrink-0 with no wrap is what cut Record return in half.
+    renderWithProviders(<CustomerDetailPage />);
+    const classes = (await headerRow()).className.split(/\s+/);
+    expect(classes).toEqual(expect.arrayContaining(["flex-wrap", "md:flex-nowrap", "md:shrink-0"]));
+    expect(classes).not.toContain("shrink-0");
+  });
+
   it("the Billing tab button opens the same single form", async () => {
     mockTab = "billing";
     renderWithProviders(<CustomerDetailPage />);

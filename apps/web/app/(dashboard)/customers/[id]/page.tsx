@@ -2333,7 +2333,8 @@ function CustomerDetailPageInner({ id }: { id: string }) {
             </p>
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-2.5">
+        {/* Below md the row wraps: with Record payment added it no longer fits 390 px in one line. */}
+        <div className="flex w-full flex-wrap items-center gap-2.5 md:w-auto md:shrink-0 md:flex-nowrap">
           {!isRemoved && (
             <Button
               variant="secondary"
