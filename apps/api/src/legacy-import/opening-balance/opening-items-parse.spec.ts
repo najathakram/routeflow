@@ -121,13 +121,79 @@ describe("IF-3a open items: reconcile", () => {
     expect(out.overall.matches).toBe(false);
   });
 
-  it("sums in cents: 0.10 + 0.20 is exactly 0.30 on both sides", () => {
+  // R-793 F1: a held row whose balance reads non-zero is money the file states, so it stays on the source side.
+  const reconcileRead = async (rows: string[][]) => {
+    const r = await read(rows);
+    return reconcileOpenItems(
+      r.sourceRows,
+      r.items.map((i) => signed(toOpenItemRow(i, at))),
+    );
+  };
+
+  it("a row naming no customer is held, and its 50.00 still shows on the source side as a gap", async () => {
+    const out = await reconcileRead([
+      ["Acme Foods", "1001", "9/1/2026", "10/1/2026", "100.00", ""],
+      ["", "1002", "9/2/2026", "10/2/2026", "50.00", ""],
+    ]);
+    expect(out.overall.source.debit).toBe(150);
+    expect(out.overall.staged.debit).toBe(100);
+    expect(out.overall.matches).toBe(false);
+  });
+
+  it("an unreadable Original Amount holds the row, and its 100.00 open balance still shows as a gap", async () => {
+    const out = await reconcileRead([
+      ["Acme Foods", "1001", "9/1/2026", "10/1/2026", "100.00", "abc"],
+    ]);
+    expect(out.overall.source.debit).toBe(100);
+    expect(out.overall.staged.debit).toBe(0);
+    expect(out.overall.matches).toBe(false);
+  });
+
+  it("a row naming no document number is held, and its -25.00 credit still shows as a gap", async () => {
+    const out = await reconcileRead([["Acme Market", "", "9/1/2026", "", "-25.00", ""]]);
+    expect(out.overall.source.credit).toBe(25);
+    expect(out.overall.staged.credit).toBe(0);
+    expect(out.overall.matches).toBe(false);
+  });
+
+  it("matches per sign, never on the net: +10.00 and -10.00 in the file against nothing staged is a gap", () => {
     const rows = [
-      { customer: "Acme Foods", balance: 0.1 },
-      { customer: "Acme Foods", balance: 0.2 },
+      { customer: "Acme Foods", balance: 10 },
+      { customer: "Acme Foods", balance: -10 },
     ];
-    const out = reconcileOpenItems(rows, [{ customer: "Acme Foods", balance: 0.3 }]);
-    expect(out.overall.source.debit).toBe(0.3);
+    const out = reconcileOpenItems(rows, []);
+    expect(out.overall.source.net).toBe(0);
+    expect(out.overall.staged.net).toBe(0);
+    expect(out.overall.matches).toBe(false);
+    expect(out.customers[0]!.matches).toBe(false);
+  });
+
+  it("matches per sign: debits equal but credits differ is a gap, and so is the reverse", () => {
+    const debitsOnly = reconcileOpenItems(
+      [{ customer: "Acme Foods", balance: 10 }],
+      [
+        { customer: "Acme Foods", balance: 10 },
+        { customer: "Acme Foods", balance: -5 },
+      ],
+    );
+    expect(debitsOnly.overall.matches).toBe(false);
+    const creditsOnly = reconcileOpenItems(
+      [{ customer: "Acme Foods", balance: -5 }],
+      [
+        { customer: "Acme Foods", balance: 7 },
+        { customer: "Acme Foods", balance: -5 },
+      ],
+    );
+    expect(creditsOnly.overall.matches).toBe(false);
+  });
+
+  it("sums in cents: 0.01 + 0.06 is exactly 0.07 on both sides (a float sum reads 7 against 7.000000000000001)", () => {
+    const rows = [
+      { customer: "Acme Foods", balance: 0.01 },
+      { customer: "Acme Foods", balance: 0.06 },
+    ];
+    const out = reconcileOpenItems(rows, [{ customer: "Acme Foods", balance: 0.07 }]);
+    expect(out.overall.source.debit).toBe(0.07);
     expect(out.overall.matches).toBe(true);
   });
 });

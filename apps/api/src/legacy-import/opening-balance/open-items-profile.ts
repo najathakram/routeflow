@@ -119,6 +119,9 @@ export async function readOpenItems(
         col![k] >= 0 ? (ev.cells[col![k]] ?? "").trim() : "";
       const customer = cell("customer");
       const number = cell("number");
+      const bal = parseMoney(cell("balance"));
+      // R-793 F1: a non-zero balance is money the file states, so the source side counts it before any hold below.
+      if (bal.ok && bal.value !== 0) out.sourceRows.push({ customer, balance: bal.value });
       if (!number) {
         err(
           "ERROR",
@@ -138,7 +141,6 @@ export async function readOpenItems(
         );
         continue;
       }
-      const bal = parseMoney(cell("balance"));
       if (!bal.ok) {
         err(
           "ERROR",
@@ -165,7 +167,6 @@ export async function readOpenItems(
         out.zeroSkipped += 1;
         continue;
       }
-      out.sourceRows.push({ customer, balance: bal.value });
       const docDate = readCalendarDay(cell("date"));
       if (!docDate) {
         err(
