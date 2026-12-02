@@ -1,6 +1,7 @@
 // Planted-PR tests for merge-desk.mjs and mark.mjs. gh, clock and the fleet dir are fakes; no network.
 // The fake gh keys check runs, statuses and commits by sha, so "green only on an older sha" is real.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -14,8 +15,10 @@ import {
   isRegisterPath,
   isUiPath,
   marksNeeded,
+  opsNoteReason,
   rotate,
   run,
+  trailerExempt,
 } from "./merge-desk.mjs";
 import { registrySource } from "../lib/registry-root.mjs";
 import { mark } from "./mark.mjs";
@@ -361,17 +364,43 @@ test("PLANTED .claude/hooks change is NOT docs: two marks and the trailer", asyn
   t.at(SHA).message = "chore: x";
   await refusedBy(t, "bookkeeping-trailer");
 });
-test("PLANTED a PR touching only the bug register is NOT docs-only: two marks and the trailer", async () => {
+test("PLANTED a PR touching only the bug register is NOT docs-only: two marks, but no trailer (no code)", async () => {
   const reg = registrySource().prefix;
-  for (const filename of [`${reg}/status/F01.jsonl`, `${reg}/bugs/B01.md`]) {
+  for (const filename of [`${reg}/status/F01.jsonl`, `${reg}/bugs/B01.md`, `${reg}/bugs.jsonl`]) {
     const w = world({ files: [{ filename }] });
     w.at(SHA).runs = [green(1, "pr-form")];
     w.at(SHA).statuses.pop();
     await refusedBy(w, "marks-on-this-sha", {}, 2);
+    // two marks, no trailer on the head: a bug filing owes no code follow-up, so the desk merges it
     const t = world({ files: [{ filename }] });
-    t.at(SHA).message = "docs: x";
-    await refusedBy(t, "bookkeeping-trailer");
+    t.at(SHA).message = "docs: file bug";
+    const r = await desk(t, {}, 2);
+    assert.ok(r.merged, r.lines);
+    assert.doesNotMatch(r.lines, /bookkeeping-trailer/);
   }
+});
+test("PLANTED register path with CODE (an executable file, or any code beside it) still needs the trailer", async () => {
+  const reg = registrySource().prefix;
+  for (const files of [
+    [{ filename: `${reg}/tools/check.mjs` }],
+    [{ filename: `${reg}/bugs/B01.md` }, { filename: "tools/x.mjs" }],
+  ]) {
+    const t = world({ files });
+    t.at(SHA).message = "docs: x";
+    await refusedBy(t, "bookkeeping-trailer", {}, 2);
+  }
+});
+test("trailerExempt: docs-only, or no code by docs-only.mjs; code, mixed and empty lists need the trailer", () => {
+  const reg = registrySource().prefix;
+  assert.ok(trailerExempt([`${reg}/bugs/B01.md`, `${reg}/status/F01.jsonl`], config));
+  assert.ok(trailerExempt([".claude/lessons/LESSONS.md"], config));
+  assert.ok(
+    trailerExempt([".claude/lessons/tool.mjs"], config),
+    "docs glob keeps its old exemption",
+  );
+  assert.ok(!trailerExempt([`${reg}/bugs/B01.md`, "apps/api/src/a.ts"], config));
+  assert.ok(!trailerExempt([`${reg}/x.mjs`], config));
+  assert.ok(!trailerExempt([], config));
 });
 test("isRegisterPath: the register prefix and paths under it, nothing that only shares a stem", () => {
   const reg = registrySource().prefix;
@@ -1672,6 +1701,58 @@ test("PINNED only ok === true passes a gate: unexpected values (missing, truthy,
   assert.equal(gatesPass([]), false);
   assert.equal(gatesPass(undefined), false);
   assert.equal(gatesPass([null]), false);
+});
+
+// A stub `rf` is a real child process, so the failure shapes are execFileSync's own, not hand-built objects.
+const stubRf =
+  (code, { stderr = "", sleepMs = 0, timeout } = {}) =>
+  () =>
+    execFileSync(
+      process.execPath,
+      [
+        "-e",
+        `process.stderr.write(${JSON.stringify(stderr)}); setTimeout(() => process.exit(${code}), ${sleepMs});`,
+      ],
+      { stdio: ["ignore", "pipe", "pipe"], timeout, windowsHide: true },
+    );
+const failure = (stub) => {
+  try {
+    stub();
+  } catch (e) {
+    return e;
+  }
+  assert.fail("the stub rf was meant to fail");
+};
+
+test("opsNoteReason: exit code plus the FIRST stderr line", () => {
+  const e = failure(stubRf(3, { stderr: "board locked by pid 41\nstack line 2\n" }));
+  assert.equal(opsNoteReason(e), "exit 3: board locked by pid 41");
+});
+test("PLANTED opsNoteReason: a failing rf with EMPTY stderr still prints a reason (the empty Buffer is truthy)", () => {
+  const e = failure(stubRf(1));
+  assert.equal(String(e.stderr), "", "the stub printed nothing");
+  assert.ok(e.stderr, "an empty Buffer is truthy, which is what hid the reason");
+  const reason = opsNoteReason(e);
+  assert.match(reason, /^exit 1: \S/, reason);
+  assert.notEqual(reason.trim(), "exit 1:");
+});
+test("opsNoteReason: a rf killed for running long reads 'timeout 30s' (the writer is busy)", () => {
+  const e = failure(stubRf(0, { sleepMs: 5000, timeout: 200 }));
+  assert.equal(opsNoteReason(e, 30_000), "timeout 30s");
+  assert.equal(opsNoteReason(e), "timeout 30s");
+});
+test("opsNoteReason: no error detail at all still says something", () => {
+  assert.match(opsNoteReason({}), /^exit \?: no output$/);
+  assert.match(opsNoteReason(undefined), /^exit \?: no output$/);
+});
+test("PLANTED a failing Ops note prints its reason in the desk log and never stops the merge", async () => {
+  const w = world();
+  const r = await desk(w, {}, 1, ["--apply"], tmp(), {
+    onNote: () => stubRf(7, { stderr: "ECONNREFUSED 127.0.0.1:4417\nmore\n" })(),
+  });
+  assert.ok(r.merged, r.lines);
+  assert.match(r.lines, /desk: ops note failed: exit 7: ECONNREFUSED 127\.0\.0\.1:4417/);
+  assert.doesNotMatch(r.lines, /ops note failed: *(\n|$)/);
 });
 
 // ---- ui-captures: Tier 2 UI needs captures at 1440/768/390 from one host, at the head, before a merge ----

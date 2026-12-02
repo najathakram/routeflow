@@ -304,6 +304,8 @@ export function TenantPricingCard({ tenantId }: { tenantId: string }) {
   const [monthlyInput, setMonthlyInput] = React.useState("");
   const [annualInput, setAnnualInput] = React.useState("");
   const [effective, setEffective] = React.useState<PriceOverrideEffective>("next_cycle");
+  // AUTOPAY-1 PR-A4: email the business's admins about a fee change (on by default; sent only when unticked).
+  const [notify, setNotify] = React.useState(true);
   const [saving, setSaving] = React.useState(false);
   const [confirmAction, setConfirmAction] = React.useState<"set" | "clear" | null>(null);
   const [msg, setMsg] = React.useState<{ type: "success" | "error"; text: string } | null>(null);
@@ -407,12 +409,15 @@ export function TenantPricingCard({ tenantId }: { tenantId: string }) {
     try {
       // Without a live subscription there is nothing to prorate: always the default.
       const asked: PriceOverrideEffective = hasLiveSubscription ? effective : "next_cycle";
+      // A missing notify means yes on the API: send it only to opt out.
+      const optOut = hasLiveSubscription && !notify ? { notify: false } : {};
       const body = clear
-        ? { monthly: null, annual: null, effective: asked }
+        ? { monthly: null, annual: null, effective: asked, ...optOut }
         : {
             monthly: monthlyInput.trim() === "" ? null : Number(monthlyInput),
             annual: annualInput.trim() === "" ? null : Number(annualInput),
             effective: asked,
+            ...optOut,
           };
       const result = await updateTenantPriceOverride(tenantId, body);
       setMsg({ type: "success", text: savedMessage(result.sync, asked) });
@@ -622,6 +627,14 @@ export function TenantPricingCard({ tenantId }: { tenantId: string }) {
                     Now, prorated
                   </label>
                 </div>
+                <label className="mt-2 flex items-center gap-2 text-sm text-slate-200">
+                  <input
+                    type="checkbox"
+                    checked={notify}
+                    onChange={(e) => setNotify(e.target.checked)}
+                  />
+                  Email the business&apos;s admins about this change
+                </label>
               </fieldset>
             )}
             <div className="mt-3 flex items-center gap-3">
