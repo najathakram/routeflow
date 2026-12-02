@@ -165,6 +165,7 @@ describe("operator access group (SA-976 §8, spec T3.6)", () => {
       "orders.buyerOversell": "ORDERS",
       "orders.buyerBackorderVisibility": "ORDERS",
       "notifications.staffOrderEmail": "ADMIN",
+      "invoicing.issuedEditBy": "ADMIN",
     });
   });
 });

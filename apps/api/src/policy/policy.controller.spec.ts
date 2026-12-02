@@ -58,6 +58,7 @@ describe("PolicyController behaviour", () => {
       "orders.buyerOversell",
       "orders.buyerBackorderVisibility",
       "notifications.staffOrderEmail",
+      "invoicing.issuedEditBy",
     ]);
     const credit = res.policies.find((p) => p.key === "credit.approvalThreshold")!;
     expect(credit.default).toBeNull();
