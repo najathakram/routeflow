@@ -151,7 +151,10 @@ export function invoiceEditDecision(
   if (!i.admin) return refuse("NOT_ADMIN", i, true);
 
   if (i.orderId) {
-    if (i.saleEdit) return { action: "EDIT", blocked: null }; // IF-1S PR 3: the engine judges the rest under its locks
+    // IF-1S PR 3: the sale edit goes to the order engine, which judges stock, delivered lines and FILED under its locks.
+    // It does NOT make the money refusals below (PAYING_CASH, PAYING_ONLINE, PENDING_PAYMENT, CREDIT): that gap is B1593,
+    // pre-existing on the order door, and it gates invoices.editMovesStock.
+    if (i.saleEdit) return { action: "EDIT", blocked: null };
     if (i.orderReach === "PART") return refuse("PART_OF_ORDER", i, true);
     return {
       action: "EDIT_ORDER",
