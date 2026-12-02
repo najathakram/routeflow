@@ -3,6 +3,7 @@
  * through `refs`, and the stock ledger merged into a product's history. Throwaway `qa-audit-*` tenants
  * (`assertTestTenant` via the payment seeder); afterAll deletes exactly what this run created. DB lane.
  */
+import { BRAND } from "../common/brand";
 import { createPaymentSeeder } from "../common/testing/payment-db-harness";
 import { describeDb } from "../common/testing/db-spec";
 import { PrismaService } from "../prisma/prisma.service";
@@ -240,10 +241,10 @@ describeDb("readAuditHistory (real Postgres)", () => {
       actor: { id: staff.id, name: staff.username },
       source: "STOCK_LEDGER",
     });
-    // SA-Q9: a support write shows "RouteFlow support", never the platform user.
+    // SA-Q9: a support write shows "{product} support" (from BRAND), never the platform user.
     expect(entries[0]).toMatchObject({
       action: "product.cost-changed",
-      actor: { id: null, name: "RouteFlow support" },
+      actor: { id: null, name: `${BRAND.name} support` },
       bySupport: true,
     });
   });

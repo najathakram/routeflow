@@ -249,8 +249,17 @@ export const AUDIT_HISTORY_PAGE_MAX = 50;
 export const AUDIT_HISTORY_CHILD_MAX = 200;
 /** The Activity feed reads the last this-many days when no `from` is sent (SA-Q7: a bounded range until PR-S). */
 export const AUDIT_ACTIVITY_DEFAULT_DAYS = 30;
-/** A row written under impersonation shows this actor to the business (SA-Q9), never the platform user's name. */
-export const AUDIT_SUPPORT_ACTOR_NAME = "RouteFlow support";
+/**
+ * A row written under impersonation shows this actor to the business (SA-Q9), never the platform user's name. `{brand}`
+ * is the product name from the one brand constant (`@routeflow/types/brand`, kept off this package's root so the API
+ * never loads it); SA-C 7324815241.
+ */
+export const AUDIT_SUPPORT_ACTOR_TEMPLATE = "{brand} support";
+
+/** The support actor's name for a brand name: "{product} support". Pure. */
+export function auditSupportActorName(brandName: string): string {
+  return AUDIT_SUPPORT_ACTOR_TEMPLATE.split("{brand}").join(brandName);
+}
 
 /** One line of History or Activity. `actor: null` reads "Not recorded" (L-125). */
 export type AuditHistoryEntry = {
