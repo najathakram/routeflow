@@ -661,9 +661,9 @@ export default function DispatchPage() {
         )}
 
         {/* ── Split layout: stops left, packing list right ── */}
-        <div className="flex h-[calc(100vh-64px-73px)] overflow-hidden">
+        <div className="flex flex-col md:h-[calc(100vh-64px-73px)] md:flex-row md:overflow-hidden">
           {/* ── Left: Stops ── */}
-          <div className="w-[45%] shrink-0 overflow-y-auto border-r border-surface-border bg-white p-6">
+          <div className="w-full shrink-0 border-b border-surface-border bg-white p-6 md:w-[45%] md:overflow-y-auto md:border-b-0 md:border-r">
             {/* Required stops */}
             <div className="print-section mb-6 rounded-card border border-surface-border bg-white shadow-card">
               <div className="flex items-center justify-between gap-3 border-b border-surface-border px-4 py-3.5">
@@ -733,7 +733,7 @@ export default function DispatchPage() {
           </div>
 
           {/* ── Right: Loading Manifest ── */}
-          <div className="flex-1 overflow-y-auto bg-surface-raised p-6">
+          <div className="flex-1 bg-surface-raised p-6 md:overflow-y-auto">
             <div className="print-section rounded-card border border-surface-border bg-white shadow-card">
               <div className="flex items-center justify-between gap-3 border-b border-surface-border px-4 py-3.5">
                 <div className="flex items-center gap-2">
