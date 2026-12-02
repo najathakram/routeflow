@@ -186,7 +186,9 @@ function fakeGh({ comments = [], body = "", files = null, builder = "sess-builde
     if (args[0] === "pr" && args[1] === "view") return JSON.stringify({ headRefOid: SHA });
     if (a.includes(`commits/${SHA}/status`))
       return JSON.stringify({
-        statuses: [{ context: "fleet/builder", state: "success", description: `sess=${builder}` }],
+        statuses: builder
+          ? [{ context: "fleet/builder", state: "success", description: `sess=${builder}` }]
+          : [],
       });
     if (/pulls\/9000\/files/.test(a))
       return (files ?? [["scripts/x.mjs", ""]])
@@ -401,4 +403,30 @@ test("delta R ids (R-646d, R-597d2) parse in CLAIM lines and are accepted by cla
   const line = run([...argv, "--verdict", "PASS", "--sha", SHA], f).out;
   assert.equal(parseVerdict(line).reviewer, "R-597d2");
   assert.equal(run(["claim", "--pr", "9000", "--seat", "pc-7", "--reviewer", "R-6x-1"], f).code, 2);
+});
+
+// ── Gaps (plan-w1504 on #4754): a missing builder record is visible; claim says when it skipped the check ──
+test("PLANTED the queue table shows builder recorded / unknown per head", () => {
+  const known = run(["build"], fakeGh());
+  const md = fs.readFileSync(path.join(known.dir, "review-queue.md"), "utf8");
+  assert.ok(md.includes("| PR | head | class | reads | done at head | open items | builder |"), md);
+  assert.match(md, /^\| #9000 \| .*\| recorded \|$/m);
+  const none = run(["build"], fakeGh({ builder: null }));
+  const md2 = fs.readFileSync(path.join(none.dir, "review-queue.md"), "utf8");
+  assert.match(md2, /^\| #9000 \| .*\| \*\*unknown\*\* \|$/m);
+  const j = JSON.parse(fs.readFileSync(path.join(none.dir, "review-queue.json"), "utf8"));
+  assert.equal(j.entries[0].builderKnown, false);
+});
+
+test("PLANTED claim with CLAUDE_CODE_SESSION_ID unset warns that the builder check was skipped", () => {
+  const r = run(["claim", "--pr", "9000", "--seat", "pc-7", "--reviewer", "R-5"], fakeGh());
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.err, /CLAUDE_CODE_SESSION_ID is unset: the builder check was skipped/);
+  const withSess = run(
+    ["claim", "--pr", "9000", "--seat", "pc-7", "--reviewer", "R-5"],
+    fakeGh(),
+    undefined,
+    "sess-reader-9",
+  );
+  assert.doesNotMatch(withSess.err, /unset/);
 });
