@@ -189,6 +189,12 @@ describeDb("W-1473 C1: a group's excess is credit only while the whole group is 
     expect(Number(ap.balance)).toBe(100);
   });
 
+  it("a plain void of row 2 (no bounce) also makes the excess not spendable on every reader", async () => {
+    const w = await checkGroup("void2");
+    await prisma.invoicePayment.update({ where: { id: w.row2 }, data: { status: "VOID" } });
+    expect(await readers(w)).toEqual(notSpendable);
+  });
+
   it("a row of the group still PENDING makes the excess not spendable", async () => {
     const w = await checkGroup("pending2");
     await prisma.invoicePayment.update({ where: { id: w.row2 }, data: { status: "PENDING" } });

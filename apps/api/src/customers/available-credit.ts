@@ -1,3 +1,4 @@
+import type { PaymentStatus } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 
 /**
@@ -125,8 +126,8 @@ export interface AvailableCreditDb {
  * W-1473 C1: which status speaks for a payment group that is not all PAID. VOID first (a bounced check becomes VOID and
  * never clears), then PENDING, then DRAFT (both can still clear). PAID only when every row is PAID.
  */
-const GROUP_STATUS_RANK: Record<string, number> = { VOID: 0, PENDING: 1, DRAFT: 2, PAID: 3 };
-const rankOf = (status: string) => GROUP_STATUS_RANK[status] ?? -1; // an unknown status is never PAID
+const GROUP_STATUS_RANK: Record<PaymentStatus, number> = { VOID: 0, PENDING: 1, DRAFT: 2, PAID: 3 };
+const rankOf = (status: string) => GROUP_STATUS_RANK[status as PaymentStatus] ?? -1; // an unknown status is never PAID
 
 /**
  * B839 + W-1473 C1: the status that decides whether each source payment's excess is credit, keyed by source payment id.
