@@ -9,6 +9,7 @@ import {
   MERGE_RESERVE_MS,
   STATIC_AT_SHA,
   cheapRefusal,
+  gatesPass,
   globMatch,
   isRegisterPath,
   marksNeeded,
@@ -1379,4 +1380,101 @@ test("PLANTED run gates fail closed: an unreadable deploy status or an unknown v
     assert.ok(!r.merged, r.lines);
     assert.match(r.lines, /run gate REFUSED repo-public: repo is (unknown|internal)/);
   }
+});
+
+// ---- Mac read on #4793 (with R-748) ----
+test("PLANTED a dry run sees the live desk's holds and recentMerges, and never writes desk-state.json", async () => {
+  const dir = tmp();
+  const live = {
+    holds: { 9000: SHA },
+    recentMerges: [
+      {
+        pr: 8999,
+        files: ["scripts/x.mjs"],
+        mergeCommit: "e".repeat(40),
+        at: "2026-11-30T00:00:00Z",
+      },
+    ],
+    cursor: 4242,
+  };
+  seedState(dir, live);
+  const before = fs.readFileSync(path.join(dir, "desk-state.json"), "utf8");
+  const r = await desk(world(), {}, 1, [], dir);
+  assert.match(r.lines, /REFUSED not-held: held after a desk alert/);
+  assert.doesNotMatch(r.lines, /would merge/);
+  const r2 = await desk(world({ testedLag: 3 }), {}, 1, [], dir);
+  assert.match(r2.lines, /REFUSED no-overlap-since-test: #8999 merged after the tested base/);
+  assert.equal(fs.readFileSync(path.join(dir, "desk-state.json"), "utf8"), before);
+  const dry = JSON.parse(fs.readFileSync(path.join(dir, "desk-dry-state.json"), "utf8"));
+  assert.deepEqual(Object.keys(dry).sort(), ["cursor", "sticky"]);
+});
+
+test("PLANTED corrupt desk state (wrong types, broken cache entries) never aborts a run: the PR is read in full", async () => {
+  const print = JSON.stringify([config.dbPrefixes ?? [], config.neverMergePaths ?? []]);
+  const bad = [
+    {
+      sticky: "garbage",
+      holds: [],
+      notes: 7,
+      reopens: null,
+      recentMerges: {},
+      runGateNote: 3,
+      cursor: "x",
+    },
+    { sticky: { 9000: { sha: SHA, print, gates: "x" } } },
+    { sticky: { 9000: { sha: SHA, print, gates: [null] } } },
+    { sticky: { 9000: { sha: SHA, print, gates: [{ name: 5 }] } } },
+    { sticky: { 9000: null } },
+    { recentMerges: [null, 7, { pr: 1 }] },
+  ];
+  for (const st of bad) {
+    const dir = tmp();
+    seedState(dir, st);
+    const w = world({
+      row: { headRefOid: SHA },
+      list: [
+        { number: 9000, headRefOid: SHA },
+        { number: 9001, headRefOid: SHA },
+      ],
+    });
+    // desk() asserts exit 0 (a run that throws returns 1). The first PR is read in full and merged (no cached
+    // refusal survives a broken entry); the run carries on to the second (the fake then reports it MERGED).
+    const r = await desk(w, { maxMergesPerRun: 2 }, 1, ["--apply"], dir);
+    const why = `${JSON.stringify(st)}\n${r.lines}`;
+    assert.ok(r.merged, why);
+    assert.match(r.lines, /#9000 behind=0 => MERGED/, why);
+    assert.match(r.lines, /#9001 behind=0 => REFUSE/, why);
+    assert.match(r.lines, /desk: 2 open PRs, 1 merged/, why);
+  }
+});
+
+test("PLANTED cheap refusals are budget-aware: slow Ops notes stop the run at the budget", async () => {
+  let t = T0;
+  const list = [9001, 9002, 9003, 9004, 9005].map((number) => ({
+    number,
+    headRefOid: SHA,
+    isDraft: true,
+  }));
+  const r = await desk(world({ list }), { deskBudgetSec: 150 }, 1, ["--apply"], tmp(), {
+    now: () => new Date(t),
+    onNote: () => (t += 100_000), // each Ops note takes 100 s
+  });
+  assert.match(r.lines, /time budget 150s used/);
+  assert.equal(r.notes.length, 2, r.lines);
+});
+
+test("PINNED only ok === true passes a gate: unexpected values (missing, truthy, strings) refuse", () => {
+  assert.equal(gatesPass([{ name: "a", ok: true }]), true);
+  for (const ok of [undefined, null, 1, "true", "yes", {}, [], false])
+    assert.equal(
+      gatesPass([
+        { name: "a", ok: true },
+        { name: "b", ok },
+      ]),
+      false,
+      String(ok),
+    );
+  assert.equal(gatesPass([]), false);
+  assert.equal(gatesPass(undefined), false);
+  assert.equal(gatesPass([null]), false);
 });

@@ -199,7 +199,7 @@ export async function evaluate(
   ];
   if (!docsOnly) later.push("bookkeeping-trailer");
   if (ciRuns && !docsOnly) later.push("tested-base-fresh");
-  if (gates.some((g) => !g.ok)) {
+  if (gates.some((g) => g.ok !== true)) {
     for (const name of later) add(name, false, "skipped: an earlier gate refused");
     return { sha, gates, ok: false, behind, paths };
   }
@@ -326,7 +326,7 @@ export async function evaluate(
   // Last and dearest (one job log): the base the PR's CI tested must be master or at most maxBehind behind it.
   let testedLag = null;
   if (ciRuns && !docsOnly) {
-    if (gates.some((g) => !g.ok))
+    if (gates.some((g) => g.ok !== true))
       add("tested-base-fresh", false, "skipped: an earlier gate refused");
     else {
       const tb = testedBase(gh, config.repo, sha);
@@ -361,7 +361,7 @@ export async function evaluate(
       }
     }
   }
-  return { sha, gates, ok: gates.every((g) => g.ok), behind, testedLag, paths };
+  return { sha, gates, ok: gatesPass(gates), behind, testedLag, paths };
 }
 
 /** Keep the last `keep` lines of a log file. */
@@ -398,16 +398,30 @@ const readState = (file) => {
   } catch {
     // no state yet
   }
+  // A corrupt file never aborts a run: every field of the wrong shape starts empty.
+  if (!isMap(s)) s = {};
   return {
-    notes: s.notes ?? {},
-    holds: s.holds ?? {},
-    reopens: s.reopens ?? {},
-    recentMerges: s.recentMerges ?? [],
+    notes: isMap(s.notes) ? s.notes : {},
+    holds: isMap(s.holds) ? s.holds : {},
+    reopens: isMap(s.reopens) ? s.reopens : {},
+    recentMerges: Array.isArray(s.recentMerges)
+      ? s.recentMerges.filter(
+          (m) => isMap(m) && typeof m.mergeCommit === "string" && Array.isArray(m.files ?? []),
+        )
+      : [],
     cursor: Number.isInteger(s.cursor) ? s.cursor : 0,
-    sticky: s.sticky ?? {},
-    runGateNote: s.runGateNote ?? "",
+    sticky: isMap(s.sticky) ? s.sticky : {},
+    runGateNote: typeof s.runGateNote === "string" ? s.runGateNote : "",
   };
 };
+
+/** A plain JSON object (not null, not an array): the only shape a state map or entry may have. */
+const isMap = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+
+/** Only `ok === true` passes: a missing, truthy or string `ok` refuses, and so does an empty gate list. */
+export function gatesPass(gates) {
+  return Array.isArray(gates) && gates.length > 0 && gates.every((g) => isMap(g) && g.ok === true);
+}
 
 /**
  * Gates that cannot change while the head sha stays the same: the PR's file list is fixed by its head (the
@@ -428,10 +442,18 @@ export function cheapRefusal(row, config, sticky = {}) {
   if (HARD_NEVER_MERGE.includes(n) || (config.neverMerge ?? []).includes(n))
     gates.push({ name: "not-never-merge", ok: false, detail: "on the never-merge list" });
   if (row.isDraft === true) gates.push({ name: "not-draft", ok: false, detail: "draft" });
-  const c = sticky[n];
-  if (!gates.length && c && c.sha === row.headRefOid && c.print === stickyPrint(config))
+  // A cache entry of the wrong shape is ignored: the PR is read in full, which decides on live data.
+  const c = isMap(sticky) ? sticky[n] : null;
+  const cached =
+    isMap(c) &&
+    c.sha === row.headRefOid &&
+    c.print === stickyPrint(config) &&
+    Array.isArray(c.gates) &&
+    c.gates.length > 0 &&
+    c.gates.every((g) => isMap(g) && STATIC_AT_SHA.includes(g.name));
+  if (!gates.length && cached)
     for (const g of c.gates)
-      gates.push({ name: g.name, ok: false, detail: `${g.detail} (cached at this sha)` });
+      gates.push({ name: g.name, ok: false, detail: `${g.detail ?? ""} (cached at this sha)` });
   return gates.length ? { sha: row.headRefOid, gates, ok: false, behind: null, paths: [] } : null;
 }
 
@@ -512,12 +534,21 @@ export async function run(argv, deps = {}) {
   const budgetMs = (config.deskBudgetSec ?? 200) * 1000;
   const killMs = (config.deskKillSec ?? 240) * 1000; // jobs.json desk-apply timeoutSec: SIGKILL, no finally
   const started = now().getTime();
-  // A dry run keeps its own cursor and cache, so it never moves the live desk's place in the queue.
-  const stateFile = path.join(dir, apply ? "desk-state.json" : "desk-dry-state.json");
-  let state = readState(stateFile);
+  // A dry run keeps its own cursor and cache (desk-dry-state.json), so it never moves the live desk's place
+  // in the queue, but it judges with the live desk's holds, reopens and recentMerges, read-only.
+  const liveFile = path.join(dir, "desk-state.json");
+  const dryFile = path.join(dir, "desk-dry-state.json");
+  const load = () => {
+    if (apply) return readState(liveFile);
+    const live = readState(liveFile);
+    const dry = readState(dryFile);
+    return { ...live, notes: {}, runGateNote: "", cursor: dry.cursor, sticky: dry.sticky };
+  };
+  let state = load();
   const save = () => {
     try {
-      writeAtomic(stateFile, state);
+      if (apply) writeAtomic(liveFile, state);
+      else writeAtomic(dryFile, { cursor: state.cursor, sticky: state.sticky });
     } catch (e) {
       log.log(`desk: state not saved: ${e.message}`);
     }
@@ -551,7 +582,7 @@ export async function run(argv, deps = {}) {
     log.log("desk: another desk holds the lock; nothing done");
     return 0;
   }
-  if (apply) state = readState(stateFile); // re-read under the lock: never start from state another run rewrites
+  if (apply) state = load(); // re-read under the lock: never start from state another run rewrites
   const record = (rec) => appendLog(logFile, { apply, ...rec }, now);
   const summary = {
     mode: apply ? "apply" : "dry",
@@ -578,7 +609,8 @@ export async function run(argv, deps = {}) {
     ]).filter((p) => only === null || p.number === only);
     const rowOf = new Map(rows.map((p) => [p.number, p]));
     for (const k of Object.keys(state.sticky)) if (!rowOf.has(Number(k))) delete state.sticky[k];
-    // Round robin: oldest first from where the previous run stopped; cheap refusals cost no budget.
+    // Round robin: oldest first from where the previous run stopped. Cheap refusals make no per-PR gh call,
+    // but they still count against the budget (an Ops note is a subprocess).
     const open = rotate([...rowOf.keys()], state.cursor);
     summary.open = open.length;
 
@@ -586,11 +618,11 @@ export async function run(argv, deps = {}) {
     // an unfinished deploy, so an apply run stops here (one Ops note when the reason changes). A dry run
     // still reads every PR and shows the run gates on each.
     const rg = runGates(gh, config);
-    const rgBad = rg.filter((g) => !g.ok);
-    for (const g of rg)
-      log.log(
-        `desk: run gate ${g.ok ? "ok     " : "REFUSED"} ${g.name}${g.ok ? "" : ": " + g.detail}`,
-      );
+    const rgBad = rg.filter((g) => !gatesPass([g]));
+    for (const g of rg) {
+      const ok = gatesPass([g]);
+      log.log(`desk: run gate ${ok ? "ok     " : "REFUSED"} ${g.name}${ok ? "" : ": " + g.detail}`);
+    }
     if (apply) {
       const key = rgBad.map((g) => `${g.name}: ${g.detail}`).join("; ");
       if (key !== state.runGateNote) {
@@ -612,13 +644,14 @@ export async function run(argv, deps = {}) {
         );
         break;
       }
-      const cheap = cheapRefusal(rowOf.get(n), config, state.sticky);
-      if (!cheap && now().getTime() - started > budgetMs) {
+      if (now().getTime() - started > budgetMs) {
         log.log(`desk: time budget ${budgetMs / 1000}s used; the rest wait for the next run`);
         break;
       }
       lock.refresh();
       try {
+        state.cursor = n;
+        const cheap = cheapRefusal(rowOf.get(n), config, state.sticky);
         const ev =
           cheap ??
           (await evaluate(n, {
@@ -629,8 +662,7 @@ export async function run(argv, deps = {}) {
             recentMerges: state.recentMerges,
           }));
         if (!cheap) {
-          state.cursor = n;
-          const fixed = ev.gates.filter((g) => !g.ok && STATIC_AT_SHA.includes(g.name));
+          const fixed = ev.gates.filter((g) => !gatesPass([g]) && STATIC_AT_SHA.includes(g.name));
           if (fixed.length)
             state.sticky[n] = {
               sha: ev.sha,
@@ -648,13 +680,17 @@ export async function run(argv, deps = {}) {
             ok: false,
             detail: `held after a desk alert at ${ev.sha.slice(0, 10)}; the lead clears holds["${n}"] in desk-state.json`,
           });
-        ev.ok = ev.gates.every((g) => g.ok);
-        for (const g of ev.gates)
+        ev.ok = gatesPass(ev.gates);
+        for (const g of ev.gates) {
+          const ok = gatesPass([g]);
           log.log(
-            `#${n} ${b} ${g.ok ? "ok     " : "REFUSED"} ${g.name}${g.ok ? "" : ": " + g.detail}`,
+            `#${n} ${b} ${ok ? "ok     " : "REFUSED"} ${g?.name}${ok ? "" : ": " + g?.detail}`,
           );
+        }
         if (!ev.ok) {
-          const why = ev.gates.filter((g) => !g.ok && !g.detail.startsWith("skipped"));
+          const why = ev.gates.filter(
+            (g) => !gatesPass([g]) && !String(g?.detail ?? "").startsWith("skipped"),
+          );
           log.log(`#${n} ${b} => REFUSE`);
           summary.refused++;
           record({
@@ -670,7 +706,9 @@ export async function run(argv, deps = {}) {
           if (
             apply &&
             why.length > 0 &&
-            why.every((g) => STALE.has(g.name) && !g.detail.startsWith("tested base unknown"))
+            why.every(
+              (g) => STALE.has(g.name) && !String(g.detail).startsWith("tested base unknown"),
+            )
           ) {
             const last = state.reopens[n];
             const every = (config.reopenEveryMin ?? 60) * 60_000;
@@ -757,7 +795,7 @@ export async function run(argv, deps = {}) {
         // Live again right before the merge: a run lasts minutes, and the repo can go private or a hand merge
         // can start a deploy in that time. Read BEFORE the reserve check below: these two reads can take up to
         // two gh timeouts themselves, and the reserve must still be whole when the merge starts (R-748).
-        const late = runGates(gh, config).filter((g) => !g.ok);
+        const late = runGates(gh, config).filter((g) => !gatesPass([g]));
         if (late.length) {
           const why = late.map((g) => `${g.name}: ${g.detail}`);
           log.log(`#${n} ${b} => REFUSE run gate before merge: ${why.join("; ")}`);
