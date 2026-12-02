@@ -135,10 +135,11 @@ export const EXIT = { green: 0, red: 1, pending: 0 };
 
 // The shared GitHub REST limit (5000/h for every session on the machine) was drained once; a drained probe
 // read as "failed", which the fleet shows red. It reads rate_limit first (that read is free) and, below the
-// floor, says master is unknown instead of spending the last calls. Exit 2 (probe failed): never 1, a
-// drained limit is not a red master.
+// floor, says master is unknown instead of spending the last calls. Exit 3: never 1 (red master) and never 2
+// (probe failed: still RED on the fleet light); scripts/fleet/jobs.json lists 3 in master-green's amberExitCodes,
+// so the fleet light shows AMBER, not RED. Exit 0 would hide a real red for an hour, so it is not used.
 export const RATE_FLOOR = 100;
-export const RATE_EXIT = 2;
+export const RATE_EXIT = 3;
 
 /** null = go ahead, else the line to print. A failed or odd rate read never blocks the probe. */
 export function rateRefusal(gh, floor = RATE_FLOOR) {
