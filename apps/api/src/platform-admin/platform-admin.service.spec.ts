@@ -3827,6 +3827,29 @@ describe("PlatformAdminService — audit provenance", () => {
         expect(notifyFeeChanged.mock.calls[0][1]).toMatchObject({ interval });
       });
 
+      // #4828 MINOR 2: the email goes AFTER the tenant price lock is released (a business's own checkout click waits on it)
+      it("A4.11 the lock is released before the fee-change email is sent", async () => {
+        const withLock = (require("../common/db-locks") as any).withAdvisoryLock as jest.Mock;
+        const order: string[] = [];
+        withLock.mockImplementationOnce(async (_opts: unknown, fn: () => Promise<unknown>) => {
+          order.push("lock:held");
+          const value = await fn();
+          order.push("lock:released");
+          return { acquired: true, value };
+        });
+        notifyFeeChanged.mockImplementation(async () => {
+          order.push("notify");
+          return { status: "sent", recipients: 2 };
+        });
+        const res = await service.updateTenantPriceOverride(
+          TENANT_ID,
+          { monthly: 129 } as any,
+          ADMIN_ID,
+        );
+        expect(order).toEqual(["lock:held", "lock:released", "notify"]);
+        expect((res as any).notice).toBe("sent");
+      });
+
       it("A4.3 no card subscription: no email, notice none", async () => {
         (prisma as any).tenantSubscription.findUnique.mockResolvedValue({
           ...cardPayer,
