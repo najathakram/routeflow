@@ -1275,7 +1275,7 @@ const headTicket = (dir, pid, at, beatAt) => {
   return name;
 };
 
-test("REG-B1580 race: the waiter that frees a dead seat leaves it to the queue head, keeps its ticket, and is seated next even past the old deadline", () => {
+test("REG-B1582 race: the waiter that frees a dead seat leaves it to the queue head, keeps its ticket, and is seated next even past the old deadline", () => {
   const dir = tmp("seats-progress-");
   const held = enter(dir, holderProcess().pid, { cap: 1 });
   assert.equal(held.r.ok, true);
@@ -1342,7 +1342,7 @@ test("REG-B1580 race: the waiter that frees a dead seat leaves it to the queue h
   r.release();
 });
 
-test("REG-B1580 the no-progress timeout still refuses a waiter whose place never improves, after the full wait", () => {
+test("REG-B1582 the no-progress timeout still refuses a waiter whose place never improves, after the full wait", () => {
   const dir = tmp("seats-progress-");
   assert.equal(enter(dir, holderProcess().pid, { cap: 1 }).r.ok, true);
   const head = holderProcess();
