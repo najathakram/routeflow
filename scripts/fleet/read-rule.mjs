@@ -49,7 +49,7 @@ export const isDocsOnly = (paths, config) =>
 /**
  * The trailer ("Bookkeeping-Follow-Up: pending") says a code follow-up bookkeeping PR is owed. A PR with no code owes
  * none, so it needs no trailer: docs-only (above), or no code at all by the push gates' own definition
- * (scripts/lib/docs-only.mjs), which counts the bug register's data files (.claude/campaign, non-executable) as docs.
+ * (scripts/lib/docs-only.mjs), which counts the bug register's data files (non-executable files under the register prefix) as docs.
  * Reads and tested-base freshness do NOT follow this: a register PR stays off the docs-only shortcuts (campaign-check
  * in CI reads the register), only the trailer is waived. Fails closed: an empty path list needs the trailer.
  */
