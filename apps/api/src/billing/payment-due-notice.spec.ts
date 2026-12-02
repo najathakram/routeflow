@@ -110,6 +110,7 @@ describe("PR-N1 the payment notice", () => {
       termsHoldUntil: new Date("2026-12-29T12:00:00Z"),
       openRfInvoiceCount: 0,
       supersededOpenCount: 0,
+      supersededOpenIds: [],
       claimHeld: false,
       billingStartOverrideAt: new Date("2026-11-30T01:00:00Z"),
     });
@@ -127,7 +128,11 @@ describe("PR-N1 the payment notice", () => {
     // an OPEN invoice for a period before the billing start (Dec 1) is not one settlement supersedes
     const svc = await realPaymentDue({ invoices: [month(9, "oct", "OPEN"), month(10, "nov")] });
     const facts = await svc.noticeFacts("t1", DEC_9);
-    expect(facts).toMatchObject({ openRfInvoiceCount: 1, supersededOpenCount: 0 });
+    expect(facts).toMatchObject({
+      openRfInvoiceCount: 1,
+      supersededOpenCount: 0,
+      supersededOpenIds: [],
+    });
   });
 
   it("an INVALID latest override written since 11-30 is not Tier A: no notice facts, 0 sends, nothing counted", async () => {
