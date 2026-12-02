@@ -75,6 +75,7 @@ import { fmt, fmtCalendarDate, fmtDate } from "@/lib/formatting";
 import { useUrlPage, useClampPage } from "@/lib/hooks/useUrlPage";
 import { useFleetAccess } from "@/lib/api/addons";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
+import { ReportPicker } from "./_components/ReportPicker";
 
 const CHART_COLORS = [
   "#3b82f6",
@@ -2465,9 +2466,18 @@ function FinanceReportsContent() {
 
   return (
     <ToastContext.Provider value={{ toast }}>
-      <div className="flex h-full">
-        {/* Left: Report catalog */}
-        <div className="w-72 shrink-0 overflow-y-auto border-r border-surface-border bg-white">
+      <div data-testid="reports-layout" className="flex h-full flex-col md:flex-row">
+        {/* Below md: a native picker replaces the rail (same selectReport as the rail buttons) */}
+        <ReportPicker
+          groups={reportGroups}
+          value={activeReport}
+          onSelect={(id) => selectReport(id)}
+        />
+        {/* Left: Report catalog (md and up) */}
+        <div
+          data-testid="reports-rail"
+          className="hidden w-72 shrink-0 overflow-y-auto border-r border-surface-border bg-white md:block"
+        >
           <div className="border-b border-surface-border px-4 py-4">
             <h2 className="text-sm font-semibold text-navy">All reports</h2>
           </div>
@@ -2512,7 +2522,7 @@ function FinanceReportsContent() {
         {/* Right: Report viewer */}
         <div className="flex-1 overflow-y-auto">
           {false ? null : (
-            <div className="p-6 space-y-5">
+            <div className="space-y-5 p-4 md:p-6">
               {/* Report header */}
               <div className="flex items-start justify-between gap-4">
                 <div>

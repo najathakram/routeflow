@@ -19,6 +19,10 @@ import { EmailService } from "../email/email.service";
 import { routeflowNotice } from "../email/routeflow-mail";
 import { BillingService } from "../billing/billing.service";
 import {
+  BillingNotificationService,
+  type FeeChangeFacts,
+} from "../billing/billing-notification.service";
+import {
   assertActivationWindowNotEnded,
   assertWindowClearOfPaidInvoices,
   findRecentIdenticalActivation,
@@ -109,6 +113,7 @@ import { formatInZone, SubscriptionBillingExtras } from "../billing/subscription
 import { SubscriptionMutationService } from "../billing/subscription-mutation.service";
 import { TenantStatusGuard } from "../tenant/tenant-status.guard";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { billingIntervalOf, intervalOfCycle } from "../billing/subscribe-cycle-guard";
 import { AppConfig } from "../config/configuration";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { UpdateTenantStatusDto } from "./dto/update-tenant-status.dto";
@@ -226,6 +231,8 @@ export class PlatformAdminService {
     @Optional() private readonly mutations?: SubscriptionMutationService,
     // AUTOPAY-1 PR-S: a price override drops the cached next-charge preview (else stale up to 5 min).
     @Optional() private readonly billingExtras?: SubscriptionBillingExtras,
+    // AUTOPAY-1 PR-A4: the fee-change email to a card payer's admins, after the audit row.
+    @Optional() private readonly billingNotifications?: BillingNotificationService,
   ) {}
 
   /**
@@ -1457,6 +1464,9 @@ export class PlatformAdminService {
     let periodEnd = new Date(now.getTime() + dto.billingPeriodDays * 24 * 60 * 60 * 1000);
     // B863 / SA-277: 365-day prepaid = ANNUAL, shorter = MONTHLY; external rows roll length-preserving (rollCycles).
     const cycle: "MONTHLY" | "ANNUAL" = dto.billingPeriodDays >= 365 ? "ANNUAL" : "MONTHLY";
+    // B1400 (R-528): the interval is written beside the cycle, through the one mapping. The yearly-row refusal reads
+    // the interval first, so a cycle written alone would leave a past checkout's interval in charge of the row.
+    const billingInterval = intervalOfCycle(cycle);
 
     // Lane B A2b: the plan being LEFT, read before the transaction so the catalog read in
     // `prepare()` also happens outside it. A tenant with no subscription row falls back to
@@ -1620,6 +1630,7 @@ export class PlatformAdminService {
               periodStart,
               periodEnd,
               cycle,
+              billingInterval,
               externalPayment: true,
               externalPaymentMethod: dto.paymentMethod,
               externalPaymentRef: dto.paymentRef ?? null,
@@ -1632,6 +1643,7 @@ export class PlatformAdminService {
               periodStart,
               periodEnd,
               cycle,
+              billingInterval,
               // Rolling the period forward disarms every pending transition. A downgrade left
               // armed now points at the OLD (already past) period end, so the very next 02:00
               // sweep would fire it against the subscription this admin just activated.
@@ -2449,7 +2461,22 @@ export class PlatformAdminService {
   async updateTenantPriceOverride(id: string, dto: UpdateTenantPriceDto, adminId: string | null) {
     // One writer per tenant price (Postgres advisory lock, held across the Stripe calls): two overlapping
     // changes, a double submit and the plan-price fan-out can no longer interleave their Stripe updates.
-    return underTenantPriceLock(id, () => this.updateTenantPriceOverrideLocked(id, dto, adminId));
+    const { saved, feeChange } = await underTenantPriceLock(id, () =>
+      this.updateTenantPriceOverrideLocked(id, dto, adminId),
+    );
+    // AUTOPAY-1 PR-A4 (#4828 MINOR 2): the email goes AFTER the lock is released: a business's own checkout click waits
+    // on the same lock only briefly, and a send must never hold it or a pool connection. A failed email never fails the
+    // save: the fee has changed either way, and the result says what happened.
+    let notice: "sent" | "skipped" | "no_recipients" | "failed" | "none" = "none";
+    if (feeChange && this.billingNotifications) {
+      try {
+        notice = (await this.billingNotifications.notifyFeeChanged(id, feeChange)).status;
+      } catch (e) {
+        this.logger.warn(`Fee-change email failed for tenant ${id}: ${(e as Error).message}`);
+        notice = "failed";
+      }
+    }
+    return { ...saved, notice };
   }
 
   private async updateTenantPriceOverrideLocked(
@@ -2474,6 +2501,9 @@ export class PlatformAdminService {
         downgradeToPlanKey: true, // R1 Option B: an early pre-renewal push may have lowered Stripe's price
         stripeSubId: true,
         stripeCustomerId: true,
+        periodEnd: true, // AUTOPAY-1 PR-A4: the next-cycle day in the fee-change email
+        billingInterval: true,
+        cycle: true, // #4828 MINOR 1: billingIntervalOf falls back to the cycle
       },
     });
     const nextMonthly =
@@ -2623,7 +2653,31 @@ export class PlatformAdminService {
       );
     }
 
-    return { ...pricing, sync: pushed };
+    // AUTOPAY-1 PR-A4: decided here, under the lock, from the pre-change read and Stripe's own figures; SENT by the
+    // caller after the lock is released (#4828 MINOR 2).
+    let feeChange: FeeChangeFacts | null = null;
+    if (
+      dto.notify !== false &&
+      existing?.stripeSubId &&
+      pushed.synced &&
+      !pushed.unchanged &&
+      pushed.oldAmount != null &&
+      pushed.newAmount != null &&
+      pushed.oldAmount !== pushed.newAmount
+    ) {
+      const prorated = pushed.proration === "create_prorations";
+      feeChange = {
+        version: existing.updatedAt,
+        oldAmount: pushed.oldAmount,
+        newAmount: pushed.newAmount,
+        // #4828 MINOR 1: the stamped interval, else the cycle (a yearly row with no stamp is still yearly)
+        interval: billingIntervalOf(existing) === "year" ? "year" : "month",
+        prorated,
+        onDay: prorated ? null : (existing.periodEnd ?? null),
+      };
+    }
+
+    return { saved: { ...pricing, sync: pushed }, feeChange };
   }
 
   /**
@@ -2989,7 +3043,9 @@ export class PlatformAdminService {
     if (filters.tenantId) where.tenantId = filters.tenantId;
     if (filters.action) where.action = filters.action;
     if (filters.entityType) where.entityType = filters.entityType;
-    if (filters.userId) where.userId = filters.userId;
+    // R-636 follow-up: the actor is userId, or impersonatedBy on a row with no userId.
+    if (filters.userId)
+      where.OR = [{ userId: filters.userId }, { userId: null, impersonatedBy: filters.userId }];
     if (filters.from || filters.to) {
       where.createdAt = {
         ...(filters.from ? { gte: new Date(filters.from) } : {}),
@@ -3008,7 +3064,9 @@ export class PlatformAdminService {
 
     // Resolve actor + tenant display names for this page so the UI shows
     // "maria@goldenstate.co" / "Golden State Distribution" instead of raw UUIDs.
-    const userIds = [...new Set(logs.map((l) => l.userId).filter((x): x is string => !!x))];
+    const actorId = (l: { userId: string | null; impersonatedBy: string | null }) =>
+      l.userId ?? l.impersonatedBy;
+    const userIds = [...new Set(logs.map(actorId).filter((x): x is string => !!x))];
     const tenantIds = [...new Set(logs.map((l) => l.tenantId).filter((x): x is string => !!x))];
     // Prisma returns [] for an empty `in`, so these are safe (and cheap) even with no ids.
     const [users, tenants] = await Promise.all([
@@ -3025,7 +3083,8 @@ export class PlatformAdminService {
     const tenantMap = new Map(tenants.map((t) => [t.id, t] as const));
 
     const data = logs.map((log) => {
-      const u = log.userId ? userMap.get(log.userId) : undefined;
+      const id = actorId(log);
+      const u = id ? userMap.get(id) : undefined;
       const t = log.tenantId ? tenantMap.get(log.tenantId) : undefined;
       return {
         ...log,

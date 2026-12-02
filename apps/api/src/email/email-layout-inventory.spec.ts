@@ -26,6 +26,8 @@ const FILES: Record<string, Role> = {
   "billing/addon-invariant.job.ts": "layout",
   "billing/billing-notification.templates.ts": "layout",
   "billing/billing.service.ts": "layout",
+  "billing/fee-change-notice.ts": "layout",
+  "billing/payment-due-notice.ts": "layout",
   "buyer/buyer-auth.service.ts": "layout",
   "crm/gohighlevel/gohighlevel-poll.service.ts": "layout",
   "demo-booking/demo-booking.service.ts": "layout",

@@ -12,6 +12,8 @@ import {
   snapToBoundary,
   windowParts,
 } from "./calendar-windows";
+import { PaymentDueService } from "../payment-due.service";
+import { cardPromptYield } from "./card-prompt-yield";
 import { RfInvoiceBuilder } from "./rf-invoice-builder";
 import { RfInvoiceMailerService } from "./rf-invoice-mailer.service";
 import {
@@ -86,6 +88,8 @@ export interface IssueDueSummary {
   needsRuling: string[];
   /** Tenants skipped because their period ended long ago (rollCycles lagging); no invoice was issued. */
   stale: string[];
+  /** Tenants RouteFlow is prompting for a card (PR-I): no invoice issued while the prompt stands. */
+  yielded: string[];
 }
 
 /**
@@ -106,6 +110,7 @@ export class RfInvoiceIssuerService {
     private readonly prisma: PrismaService,
     private readonly builder: RfInvoiceBuilder,
     private readonly mailer: RfInvoiceMailerService,
+    private readonly paymentDue: PaymentDueService,
   ) {}
 
   @LeaderCron("20 0 * * *", "billing-invoice.issueDue")
@@ -124,8 +129,10 @@ export class RfInvoiceIssuerService {
       unpriced: [],
       needsRuling: [],
       stale: [],
+      yielded: [],
     };
     if (mode === "off") return summary;
+    const yields = await cardPromptYield(this.prisma, this.paymentDue);
 
     const subs = (await this.prisma.tenantSubscription.findMany({
       where: RF_INVOICE_CANDIDATE_WHERE,
@@ -157,6 +164,11 @@ export class RfInvoiceIssuerService {
         continue;
       }
       try {
+        // a read error throws to the catch below: counted failed, nothing issued, retried next run (SA amend 3)
+        if ((await yields(sub.tenantId, now)).prompted) {
+          summary.yielded.push(sub.tenantId);
+          continue;
+        }
         for (const window of await this.windowsFor(sub, now)) {
           const r = await this.issuePeriod(sub, window, now);
           if (r.status === "issued") summary.issued++;
@@ -172,10 +184,17 @@ export class RfInvoiceIssuerService {
         );
       }
     }
-    if (summary.issued || summary.failed || summary.unpriced.length || summary.stale.length) {
+    if (
+      summary.issued ||
+      summary.failed ||
+      summary.unpriced.length ||
+      summary.stale.length ||
+      summary.yielded.length
+    ) {
       this.logger.log(
         `rf invoices (${mode}): issued ${summary.issued}, existing ${summary.existing}, ` +
-          `unpriced ${summary.unpriced.length}, stale ${summary.stale.length}, failed ${summary.failed}`,
+          `unpriced ${summary.unpriced.length}, stale ${summary.stale.length}, ` +
+          `yielded ${summary.yielded.length}, failed ${summary.failed}`,
       );
     }
     return summary;

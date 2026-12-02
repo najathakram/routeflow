@@ -196,6 +196,10 @@ export const AUDIT_EVENT_REGISTRY = {
   ...area("SETTINGS", "SystemConfig", TENANT_ADMIN, [
     ["settings.changed", "none", "Setting changed"],
     ["tenant.financial-data-cleared", "none", "Financial data cleared", { entityType: "tenant" }],
+    // W-1504 PR-5b: W-1499 S1 (#4660) writes these two itself, never-throw as built (SA-Q2); registered so the reader
+    // renders them. Same stored strings, same entity type.
+    ["settings.navLayout.update", "none", "Sidebar layout changed"],
+    ["settings.navLayout.reset", "none", "Sidebar layout reset"],
   ]),
   // Reserved: SA-1549 H-2 owns the payment rows, SA-1552 the refund rows, W-1496 T3c/T4 the role rows.
   ...area("PAYMENTS", "payment", FINANCE, [
@@ -241,3 +245,48 @@ export type AuditEnvelopeV1 = {
   refs: AuditRef[];
   extra?: Record<string, unknown>;
 };
+
+/** History and Activity page sizes (SA-1549's `PAYMENT_HISTORY_PAGE_MAX` is the same 50). */
+export const AUDIT_HISTORY_PAGE = 25;
+export const AUDIT_HISTORY_PAGE_MAX = 50;
+/** An invoice's history reads at most this many of its payments and applied credit notes (= `MAX_ALLOCATION_ROWS`). */
+export const AUDIT_HISTORY_CHILD_MAX = 200;
+/** The Activity feed reads the last this-many days when no `from` is sent (SA-Q7: a bounded range until PR-S). */
+export const AUDIT_ACTIVITY_DEFAULT_DAYS = 30;
+/**
+ * A row written under impersonation shows this actor to the business (SA-Q9), never the platform user's name. `{brand}`
+ * is the product name from the one brand constant (`@routeflow/types/brand`, kept off this package's root so the API
+ * never loads it); SA-C 7324815241.
+ */
+export const AUDIT_SUPPORT_ACTOR_TEMPLATE = "{brand} support";
+
+/** The support actor's name for a brand name: "{product} support". Pure. */
+export function auditSupportActorName(brandName: string): string {
+  return AUDIT_SUPPORT_ACTOR_TEMPLATE.split("{brand}").join(brandName);
+}
+
+/** One line of History or Activity. `actor: null` reads "Not recorded" (L-125). */
+export type AuditHistoryEntry = {
+  id: string;
+  /** ISO instant. */
+  at: string;
+  /** The stored action (`invoice.voided`, `VOIDED`, `stock.adjustment`). */
+  action: string;
+  /** What a person reads; web and mobile never show `action`. */
+  label: string;
+  area: AuditArea | null;
+  actor: { id: string | null; name: string } | null;
+  /** Written by RouteFlow support under impersonation. */
+  bySupport: boolean;
+  /** `null` on rows written before v1. */
+  via: AuditVia | null;
+  before: AuditSnapshot | null;
+  after: AuditSnapshot | null;
+  reason: string | null;
+  refs: AuditRef[];
+  source: "AUDIT" | "STOCK_LEDGER";
+  /** A row written before the v1 envelope: its values come from an adapter and may be partial or absent. */
+  legacy: boolean;
+};
+
+export type AuditHistoryPage = { entries: AuditHistoryEntry[]; nextCursor: string | null };

@@ -198,11 +198,6 @@ const BLOCKS: Record<string, BlockPin> = {
     blocks: { "releaseLive:update": 1, "restoreProductCodes:update": 1 },
     why: "nulls / restores sku, barcode and unitSku (data is a built code patch); writes no name",
   },
-  "src/import/import.service.ts": {
-    blocks: { "importInventory:create": 1 },
-    why: "the Zoho inventory import creates a STANDALONE product (no parentProductId); a later reparent goes through update()",
-    standalone: true,
-  },
   "src/inventory/testing/count-db-harness.ts": {
     blocks: { "afterAll:createMany": 1 },
     why: "test harness: seeds standalone 'Widget' products for the inventory count db specs",
@@ -216,6 +211,11 @@ const BLOCKS: Record<string, BlockPin> = {
   "src/inventory/testing/sa802-world.ts": {
     blocks: { "afterAll:create": 1 },
     why: "test fixture: seeds a standalone product for the SA-802 / SA-828 db specs (qa-sa802-*), never production",
+    standalone: true,
+  },
+  "src/invoices/testing/issued-edit-db-harness.ts": {
+    blocks: { "afterAll:create": 1 },
+    why: "test harness: seeds a standalone product for the IF-2a issued-edit db specs (its own qa-* tenants only), never production",
     standalone: true,
   },
   "src/orders/testing/units-fold-db-harness.ts": {

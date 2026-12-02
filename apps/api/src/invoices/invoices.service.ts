@@ -141,6 +141,8 @@ import type { InvoiceKpiSummary } from "@routeflow/types";
 import { computeInvoiceKpiSummary } from "./invoice-kpi-summary";
 import { CHECK_TRANSITIONS } from "../common/check-transitions";
 import { invoicePaymentKey, keyedPayment, standalonePaymentKey } from "./payment-idempotency";
+import { IdempotencyService } from "../common/idempotency.service";
+import { invoiceCreateReplay } from "./invoice-create-replay";
 import { completionEmailParts } from "./invoice-completion-email";
 import { withPaymentEditRef, type RefCtx } from "./payment-edit-ref";
 import {
@@ -212,6 +214,8 @@ import {
   withOrderBillingLock,
 } from "./order-billing-lock";
 import { reconcileSplitOrderDrafts, type SplitReconcileDeps } from "./split-draft-reconcile";
+import { groupOrderLinesForInvoicing } from "./invoice-line-groups";
+import type { SaleEditPort, SaleRevision } from "./correction/sale-revision";
 import { auditRestatement, countLinesChanged } from "./invoice-audit";
 import { rebuildKeptItems } from "./kept-invoice-lines";
 import { assertSalesNotLockedForEdit } from "../regulated/filing-lock";
@@ -243,6 +247,8 @@ import {
 import { loadResyncInputs } from "./resync-plan";
 import { issueDateStamp, addCalendarDays, startOfCalendarDay } from "../common/calendar-date";
 import { termDays } from "./payment-terms"; // W-1487: one table (Net 7/90/custom Net N)
+import { resolveDefaultTermsFor, type DefaultTerms } from "./default-terms"; // C-2 commit 1 (ratchet)
+import * as credit from "./invoice-credit-gate"; // C-2: the credit limit on plain invoices
 import { calendarFieldStamp, dueDateStamps, dueStamp, numberYear } from "./invoice-due-dates";
 import { counterPay, type CounterPayOpts, type TillUser } from "./counter-payment-guard";
 import { API_ERROR_CODES } from "../common/api-error-codes";
@@ -297,7 +303,7 @@ import {
 } from "./invoice-send-guard";
 import { writeOffInvoice } from "./invoice-write-off";
 import { updateInvoiceTerms } from "./invoice-terms-edit";
-import { invoiceStaffDetailFields } from "./invoice-edit-policy";
+import { invoiceStaffDetailFields, readCorrectIssued } from "./invoice-edit-policy";
 import {
   reopenInvoiceFlow,
   revertInvoiceToDraftFlow,
@@ -329,6 +335,11 @@ export type { StandalonePaymentResult } from "./dto/create-invoice.dto";
 @Injectable()
 export class InvoicesService {
   private readonly logger = new Logger(InvoicesService.name);
+  private creditDeps() {
+    return { prisma: this.prisma, entitlements: this.entitlements, logger: this.logger };
+  }
+  private saleEditor?: SaleEditPort; // IF-1S PR 3: OrdersModule's InvoiceSaleEditor attaches itself (no module cycle)
+  attachSaleEditor = (editor: SaleEditPort) => void (this.saleEditor = editor);
 
   constructor(
     private readonly prisma: PrismaService,
@@ -348,6 +359,7 @@ export class InvoicesService {
     // #2198/SA-397: flag.msrp asks the same evaluation point as the route guard.
     private readonly authority: EntitlementAuthority,
     @Optional() private readonly featureConfig?: FeatureConfigService,
+    @Optional() private readonly idempotency?: IdempotencyService, // IF-1a: POST /invoices replay
   ) {}
 
   /** Extracted to msrp-snapshots.ts (size ratchet); stamps each line's MSRP at creation time. */
@@ -355,69 +367,9 @@ export class InvoicesService {
     return stampMsrpSnapshots(this.prisma, this.authority, db, customerId, itemsData);
   }
 
-  /**
-   * Resolve the effective default invoice terms and corresponding due-days offset.
-   *
-   * A per-customer `defaultPaymentTerms` override ("this customer is always Net
-   * 60") wins over the tenant SystemConfig default when one is set; otherwise
-   * falls back to the existing tenant-only behavior. Callers that generate an
-   * invoice FROM an order should pass the order's customerId so the customer's
-   * override is honored.
-   *
-   * Also carries back the customer's `defaultDepositPercent` (or null) from the
-   * SAME customer row — order-generation callers use it to auto-apply the
-   * customer's "50% upfront" deposit default without a second query.
-   *
-   * Also resolves `effectiveDepositPercent`: the tenant-wide deposit default
-   * (`invoice.depositDefaultPercent`, WP-D1) folded against the customer's own
-   * override. The customer ALWAYS wins when it's explicitly set — a positive
-   * value is their percent, an explicit 0 is an opt-out — and only a customer
-   * with NO override (null/undefined) inherits the tenant default. Callers that
-   * generate an invoice FROM an order use this (not customerDepositPercent) to
-   * decide the deposit that actually applies.
-   */
-  async resolveDefaultTerms(customerId?: string): Promise<{
-    terms: string;
-    dueDays: number;
-    customerDepositPercent: number | null;
-    effectiveDepositPercent: number | null;
-  }> {
-    let customerDepositPercent: number | null = null;
-    let terms: string;
-    let dueDays: number;
-    if (customerId) {
-      const customer = await this.prisma.forTenant().customer.findFirst({
-        where: { id: customerId },
-        select: { defaultPaymentTerms: true, defaultDepositPercent: true },
-      });
-      customerDepositPercent =
-        customer?.defaultDepositPercent != null ? Number(customer.defaultDepositPercent) : null;
-      if (customer?.defaultPaymentTerms) {
-        terms = customer.defaultPaymentTerms;
-        dueDays = termDays(terms) ?? 30;
-      } else {
-        const stored = await this.systemConfig.get("invoice.defaultTerms");
-        terms = stored || "Net 30";
-        dueDays = termDays(terms) ?? 30;
-      }
-    } else {
-      const stored = await this.systemConfig.get("invoice.defaultTerms");
-      terms = stored || "Net 30";
-      dueDays = termDays(terms) ?? 30;
-    }
-    // Customer wins when SET: >0 = their percent, 0 = explicit opt-out.
-    // null/undefined = inherit the tenant default (if any).
-    const tenantDepositRaw = await this.systemConfig.get("invoice.depositDefaultPercent");
-    const tenantDepositPercent = tenantDepositRaw ? Number(tenantDepositRaw) : null;
-    const effectiveDepositPercent =
-      customerDepositPercent != null
-        ? customerDepositPercent > 0
-          ? customerDepositPercent
-          : null
-        : tenantDepositPercent && tenantDepositPercent > 0
-          ? tenantDepositPercent
-          : null;
-    return { terms, dueDays, customerDepositPercent, effectiveDepositPercent };
+  /** The effective default terms + deposit for a customer (body: default-terms.ts, size ratchet). */
+  resolveDefaultTerms(customerId?: string): Promise<DefaultTerms> {
+    return resolveDefaultTermsFor(this.prisma, this.systemConfig, customerId);
   }
 
   /**
@@ -465,8 +417,11 @@ export class InvoicesService {
     dto: ManualInvoiceDto,
     actor?: JwtPayload,
     /** SA-1034 rule 6: a call with no options is a "request" (both price-edit checks apply); only the recurring run says otherwise. */
-    opts?: { source: InvoiceSource; warnSite?: LineGuardSite },
+    opts?: { source: InvoiceSource; warnSite?: LineGuardSite; idempotencyKey?: string },
   ) {
+    const replay = invoiceCreateReplay(this.idempotency, this.prisma, opts?.idempotencyKey, dto);
+    const prior = await replay.before(); // IF-1a: a committed replay, before any number is reserved
+    if (prior) return replay.deliver(prior, dto.send, (id) => this.send(id, { principal: actor }));
     const issueDateInput = dto.issueDate ? issueDateStamp(dto.issueDate) : null; // #2197: 400 first
     const due = dueDateStamps(dto); // #2256: the due dates too, refused before any read or write
     assertFiniteInvoiceInput(dto); // N4: NaN is a 400, not a silent $0
@@ -571,7 +526,7 @@ export class InvoicesService {
     const seededGrouping = await grouping.seedLineGrouping(this.systemConfig); // W-1485: frozen at create, read before the tx
     let invoice: any;
     try {
-      invoice = await this.prisma.tenantTransaction(async (tx: any) => {
+      invoice = await replay.run(async (tx: any) => {
         const created = await tx.invoice.create({
           data: {
             invoiceNumber,
@@ -615,13 +570,7 @@ export class InvoicesService {
       throw err;
     }
 
-    // If the caller wants to immediately send the invoice, transition DRAFT → SENT
-    // Row 466: the draft is committed; a send failure must still hand the client its id.
-    if (dto.send) {
-      return sendAfterCommit({ invoiceId: invoice.id }, () => this.send(invoice.id));
-    }
-
-    return invoice;
+    return replay.deliver(invoice, dto.send, (id) => this.send(id, { principal: actor })); // dto.send, row 466: invoice-create-replay.ts
   }
 
   /**
@@ -1039,68 +988,12 @@ export class InvoicesService {
     };
   }
 
-  /**
-   * Phase 4 (W4): partition an order's billable lines into invoice groups by
-   * regulated category. The "standard" group (uncategorised lines + any category
-   * whose invoiceTreatment is NOT SEPARATE_INVOICE — those fold into the main
-   * invoice for now) comes first, then one group per SEPARATE_INVOICE category,
-   * sorted by name for deterministic `-R1/-R2` numbering.
-   *
-   * When no SEPARATE_INVOICE-category lines are present the result is a SINGLE
-   * group, so callers produce exactly one invoice — byte-identical to pre-split
-   * behaviour. Category resolution is the OrderItem sale-time snapshot, verbatim (row 373:
-   * no live-product fallback, so the group always matches the category the copy carries).
-   */
-  private async groupOrderLinesForInvoicing(
-    remainingItems: Array<{ li: any; remainingQty: number }>,
+  /** Phase 4 (W4): the invoice groups of an order's billable lines (body: invoice-line-groups.ts). */
+  private groupOrderLinesForInvoicing<T extends { li: any; remainingQty: number }>(
+    items: T[],
     db: any,
-  ): Promise<
-    Array<{ trackedCategoryId: string | null; category: any; items: typeof remainingItems }>
-  > {
-    // The SAME category the copy carries (row 373): the line's own snapshot, never the live product.
-    const resolveCat = (li: any): string | null => li.trackedCategoryId ?? null;
-
-    const catIds = [
-      ...new Set(remainingItems.map(({ li }) => resolveCat(li)).filter(Boolean)),
-    ] as string[];
-    const categories: any[] =
-      catIds.length > 0 ? await db.trackedCategory.findMany({ where: { id: { in: catIds } } }) : [];
-    const catMap = new Map<string, any>(categories.map((c: any) => [c.id, c]));
-    const isSeparate = (id: string | null): boolean =>
-      !!id && catMap.get(id)?.invoiceTreatment === "SEPARATE_INVOICE";
-
-    const standard: typeof remainingItems = [];
-    const byCat = new Map<string, typeof remainingItems>();
-    let sawFolded = false;
-    for (const entry of remainingItems) {
-      const id = resolveCat(entry.li);
-      if (isSeparate(id)) {
-        const arr = byCat.get(id!) ?? [];
-        arr.push(entry);
-        byCat.set(id!, arr);
-      } else {
-        if (id) sawFolded = true; // a regulated category that isn't SEPARATE_INVOICE
-        standard.push(entry);
-      }
-    }
-    if (sawFolded) {
-      this.logger.warn(
-        "Regulated lines with a non-SEPARATE_INVOICE treatment were folded into the standard invoice (SEPARATE_SECTION / LINE_TAX presentation is a deferred follow-up).",
-      );
-    }
-
-    const groups: Array<{ trackedCategoryId: string | null; category: any; items: any[] }> = [];
-    if (standard.length > 0)
-      groups.push({ trackedCategoryId: null, category: null, items: standard });
-    for (const { trackedCategoryId, category, items } of [...byCat.entries()]
-      .map(([id, items]) => ({ trackedCategoryId: id, category: catMap.get(id), items }))
-      .sort((a, b) => String(a.category?.name ?? "").localeCompare(String(b.category?.name ?? ""))))
-      groups.push({ trackedCategoryId, category, items });
-
-    // remainingItems is always non-empty here, so groups is non-empty; guard anyway.
-    if (groups.length === 0)
-      groups.push({ trackedCategoryId: null, category: null, items: remainingItems });
-    return groups;
+  ) {
+    return groupOrderLinesForInvoicing(items, db, (m) => this.logger.warn(m));
   }
 
   /**
@@ -1296,9 +1189,9 @@ export class InvoicesService {
     //    because the office paths above hold no other lock while holding the counter.
     // tenantId is passed explicitly: the fire-and-forget path
     // (createInvoiceFromOrderWithTenant) has no request-context tenant.
-    // W-1485: once, for every sibling. With an explicit tenantId (no request context) the read is where { tenantId, key }.
+    // W-1485: once, for every sibling, always where { tenantId, key }. No tenant at all refuses (coded), never a fallback.
     const seededGrouping = await grouping.seedLineGrouping(
-      tenantId ? grouping.configReaderOf(this.prisma, tenantId) : this.systemConfig,
+      grouping.configReaderOf(this.prisma, tenantId),
     );
     const callerTx = db === this.prisma ? null : db;
     const hoistedBaseNumber = callerTx
@@ -2005,7 +1898,12 @@ export class InvoicesService {
     pairs: Array<{ draft: any; lines: any[] }>,
     basis: "order" | "delivered",
     db: any,
-    opts?: { preserveStatus?: boolean; actor?: string | null; planOnly?: boolean },
+    opts?: {
+      preserveStatus?: boolean;
+      actor?: string | null;
+      planOnly?: boolean;
+      sale?: SaleRevision;
+    },
   ): Promise<any[]> {
     const tz = await tenantTimeZone(this.prisma); // SA-495a: the tenant's due day, once per call
     const tenantId = this.prisma.getTenantId();
@@ -2147,6 +2045,7 @@ export class InvoicesService {
           totalAfter: pd.total,
           linesChanged: countLinesChanged(pd.draft.items ?? [], pd.itemsData),
           paid: splitConfirmed(pd.draft.payments).cash, // external money only
+          extra: opts?.sale?.auditExtra(pd.draft.id, pd.draft.items ?? [], inv.items ?? []),
         });
       // Re-sync the regulated-sales ledger to the rebuilt qty (no-op for non-regulated).
       await this.resyncInvoiceLedger(pd.draft.id, order.id, inv.items ?? [], db);
@@ -2206,8 +2105,10 @@ export class InvoicesService {
     tx?: any,
     after?: AfterCommit,
     actor?: string | null,
+    sale?: SaleRevision, // IF-1S PR 3: a sale correction's token (checked under the invoice lock) and its audit lines
   ): Promise<any[] | null> {
     const run = async (db: any): Promise<any[] | null> => {
+      await sale?.assertCurrent(db); // before any invoice write; the billing lock (Order, then invoices) is held here
       const loaded = await loadResyncInputs(db, orderId);
       if (!loaded) return null;
       const { order, pairs } = loaded;
@@ -2215,6 +2116,7 @@ export class InvoicesService {
       const updated = await this.rebuildSiblingDrafts(order, pairs, "order", db, {
         preserveStatus: true,
         actor,
+        sale,
       });
 
       // Clear invoicedQty on any order line NO LONGER billed (removed / soft-cancelled
@@ -3011,7 +2913,16 @@ export class InvoicesService {
     if (dto.items?.some(requestsUnit) && (inv.status !== InvoiceStatus.DRAFT || inv.orderId)) {
       throw new BadRequestException("Selling by a unit can't be set on an invoice edit yet.");
     }
-    const mode = editModeOf(inv, actor, this.prisma.getTenantId()); // SA-1508: DRAFT, or an admin's issued edit
+    const viaSale = await this.saleEditor?.edit(inv, dto, actor); // IF-1S PR 3: an invoice-led sale edits as one order edit
+    if (viaSale) return viaSale as Awaited<ReturnType<InvoicesService["findOne"]>>;
+    const mode = editModeOf(
+      inv,
+      actor,
+      this.prisma.getTenantId(),
+      // IF-2a: only a PARTIAL or PAID invoice's mode depends on the switch; the lock re-reads it and decides
+      (inv.status === InvoiceStatus.PAID || inv.status === InvoiceStatus.PARTIAL) &&
+        (await readCorrectIssued(this.prisma.forTenant(), this.prisma.getTenantId())),
+    ); // SA-1508: DRAFT, or an admin's issued edit
     await this.assertOrderInvoiceUnlocked(inv);
     resolveShipmentText(dto, inv); // row 507: a CHANGED formula-led carrier / tracking is a coded 400
     // B297 PR5 (D4a): a DRAFT can carry regulated SALE rows (split drafts book them at creation): a line,
@@ -3028,7 +2939,16 @@ export class InvoicesService {
     // #2197: the same literal calendar-day stamp create() writes.
     const issueDate = dto.issueDate ? issueDateStamp(dto.issueDate) : undefined;
     const due = dueDateStamps(dto); // #2256: and the due dates, before either rewrite path runs
-    const edit = { mode, actor, tenantId: this.prisma.getTenantId(), dto, issueDate, due }; // SA-1508 gate context
+    const creditCheck = await credit.issuedEditCreditCheck(() => this.creditDeps(), mode); // C-2: off-tx
+    const edit = {
+      mode,
+      actor,
+      tenantId: this.prisma.getTenantId(),
+      dto,
+      issueDate,
+      due,
+      creditCheck,
+    }; // SA-1508
 
     // units_v1: BOTH rewrite paths — the item replace (re-split at the LIVE pack) and the
     // discount/shipping recompute, whose order back-sync writes onto the linked order's lines.
@@ -3327,12 +3247,16 @@ export class InvoicesService {
     return assertOrderInvoiceUnlockedFor(this.prisma, this.featureConfig, inv, opts);
   }
 
-  async send(id: string, opts?: { allowPreDelivery?: boolean; suppressNotify?: boolean }) {
+  async send(
+    id: string,
+    opts?: { allowPreDelivery?: boolean; suppressNotify?: boolean; principal?: JwtPayload | null },
+  ) {
     const inv = await this.findOneOrThrow(id);
     const refusal = sendRefusal(inv.status); // #2255: fast pre-tx; markSent re-checks under the lock
     if (refusal) throw new BadRequestException(refusal);
     await this.assertOrderInvoiceUnlocked(inv, opts);
     if (inv.orderId) await assertOrderReviewed(this.prisma.forTenant(), inv.orderId); // SA-1124 PR-1b
+    await credit.assertPlainInvoiceSendCredit(this.creditDeps(), inv, opts?.principal); // C-2
     // P5-13: SENT flip + oldest-first credit auto-apply are ONE atomic operation.
     // Idempotent on re-send. If the tx throws, the send fails — money first.
     const { updated, auto } = await this.markSent(id, inv.orderId);
@@ -3473,7 +3397,7 @@ export class InvoicesService {
     if (refusal) throw new BadRequestException(refusal);
     await this.assertOrderInvoiceUnlocked(inv);
     if (inv.orderId) await assertOrderReviewed(this.prisma.forTenant(), inv.orderId); // SA-1124 PR-1b
-
+    await credit.assertPlainInvoiceSendCredit(this.creditDeps(), inv, opts?.principal); // C-2: before the email
     const recipientEmail = resolveRecipientEmail(overrideEmail, inv.customer?.email);
 
     // R5: fail FAST when no email transport is configured — don't generate a PDF, don't
@@ -5091,6 +5015,7 @@ export class InvoicesService {
       .forTenant()
       .customer.findFirst({ where: { id: invoice.customerId }, select: { isTaxExempt: true } });
     const isTaxExempt = !!(adjustmentCustomer as any)?.isTaxExempt;
+    const creditOn = await credit.issuedEditCreditCheck(() => this.creditDeps(), "ISSUED"); // C-2b
 
     // Build a map of itemId → newUnitPrice for quick lookup
     const priceMap = new Map(dto.items.map((i) => [i.itemId, i.newUnitPrice]));
@@ -5157,6 +5082,7 @@ export class InvoicesService {
           resync: async (...a) => {
             await this.resyncInvoiceLedger(...a);
           },
+          creditCheck: creditOn,
         });
       });
       onCommitted?.();
@@ -5219,6 +5145,7 @@ export class InvoicesService {
         this.prisma.forTenant(),
         iGate.tenantId(this.prisma),
         orderCounts,
+        creditOn,
       );
       // SA-651 MED-1: each tx re-judges under its own lock; a race refusal is named, and a partial batch is reported.
       await applyBulkPriceAdjustment(plans, applyToInvoice);

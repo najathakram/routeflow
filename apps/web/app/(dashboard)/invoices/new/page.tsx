@@ -62,9 +62,13 @@ import { reasonRequiredMessage } from "@/lib/staff-price-override";
 import { INVOICE_STALE_COPY, isInvoiceStale } from "@/lib/invoice-stale";
 import { apiClient } from "@/lib/api-client";
 import { useSaleAttemptKey } from "@/lib/use-sale-attempt-key";
-import type { UnknownSale } from "@routeflow/types/sale-attempt";
+import {
+  invoiceCreateKeyCopy,
+  isInvoiceCreateKeyReused,
+  type UnknownSale,
+} from "@routeflow/types/sale-attempt";
 import { SaleUnknownPanel } from "./_components/SaleUnknownPanel";
-import { KEPT_DRAFT_TOAST, keptDraftInvoiceId } from "@/lib/kept-draft-invoice";
+import { keptDraftInvoiceId, keptDraftToast } from "@/lib/kept-draft-invoice";
 import { fetchPdfBlob } from "@/lib/fetch-pdf-blob";
 import { displayProductName } from "@/lib/product-display";
 import {
@@ -1858,7 +1862,10 @@ export default function NewInvoicePage() {
       toast({
         title: "Couldn't build preview",
         description:
-          staleCopy(err) ?? unitRefusal(err, lines) ?? "Check your inputs and try again.",
+          invoiceCreateKeyCopy(err) ??
+          staleCopy(err) ??
+          unitRefusal(err, lines) ??
+          "Check your inputs and try again.",
         variant: "error",
       });
     } finally {
@@ -1901,7 +1908,11 @@ export default function NewInvoicePage() {
       if (rw.handle(err, () => handleDownload(lines))) return; // row 510
       toast({
         title: "Couldn't generate PDF",
-        description: staleCopy(err) ?? unitRefusal(err, lines) ?? "Please try again.",
+        description:
+          invoiceCreateKeyCopy(err) ??
+          staleCopy(err) ??
+          unitRefusal(err, lines) ??
+          "Please try again.",
         variant: "error",
       });
     } finally {
@@ -2067,16 +2078,16 @@ export default function NewInvoicePage() {
         {
           onSuccess: async () => {
             draft.clear(); // saved to the server draft (ROW 447)
-            let sendFailed = false;
+            let sendFailed: false | { err: unknown } = false;
             if (sendNow) {
               try {
                 await apiClient.post(`/invoices/${currentDraftId}/send`);
-              } catch {
+              } catch (err) {
                 // Row 466: never say "sent" when it was not. The draft is kept; open it.
-                sendFailed = true;
+                sendFailed = { err };
               }
             }
-            if (sendFailed) toast({ ...KEPT_DRAFT_TOAST, variant: "warning" });
+            if (sendFailed) toast({ ...keptDraftToast(sendFailed.err), variant: "warning" });
             else
               toast({
                 title: sendNow ? "Invoice sent" : "Draft saved",
@@ -2122,8 +2133,20 @@ export default function NewInvoicePage() {
         if (keptId) {
           // Train S2 (SA): the server holds this invoice now; a restore + submit would create a SECOND one.
           draft.clear();
-          toast({ ...KEPT_DRAFT_TOAST, variant: "warning" });
+          toast({ ...keptDraftToast(err), variant: "warning" }); // C-2: names a credit refusal
           router.push(`/invoices/${keptId}`);
+          return;
+        }
+        // IF-1a R-633d2: the create key's outcome is fixed copy. The 409 means the key's first invoice WAS saved, so
+        // never "try again" (that creates a second one); the 410 means that invoice was voided or deleted.
+        const keyCopy = invoiceCreateKeyCopy(err);
+        if (keyCopy) {
+          const saved = isInvoiceCreateKeyReused(err);
+          toast({
+            title: saved ? "Invoice already saved" : "Failed to create invoice",
+            description: keyCopy,
+            variant: saved ? "warning" : "error",
+          });
           return;
         }
         toast({
