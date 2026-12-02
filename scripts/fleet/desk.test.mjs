@@ -1482,7 +1482,8 @@ test("PINNED only ok === true passes a gate: unexpected values (missing, truthy,
 
 // ---- ui-captures: Tier 2 UI needs captures at 1440/768/390 from one host, at the head, before a merge ----
 // #4684's shape (a list-kit change under apps/web/components with its tests, no captures comment) is the fixture:
-// the desk merged it at 06:40Z with no captures comment at all.
+// the desk merged it at 06:40Z with no captures comment at all. The comment is machine-checkable on its first line:
+//   CAPTURES · #<pr> at <40-char sha> · 1440,768,390 · host=<machine> · os=<os> · chromium=<version>
 const UI_4684 = [
   "apps/web/components/list-kit/ColumnPicker.tsx",
   "apps/web/components/list-kit/ColumnPicker.test.tsx",
@@ -1491,58 +1492,57 @@ const UI_4684 = [
   "apps/web/components/list-kit/useListKit.ts",
   "apps/web/components/list-kit/useListKit.test.tsx",
 ].map((filename) => ({ filename }));
-const captures = (sha = SHA, extra = "") =>
-  `Tier 2 captures at ${sha.slice(0, 10)}\n\n- Host: Windows PC lane, one host for all. OS: Windows 10 x64. Browser: Chromium 156 headless\n` +
-  `- Viewports: 1440x900, 768x900, 390x844\n- Where: local-assets/captures/ (gitignored)${extra}`;
+const capturesLine = (o = {}) =>
+  `CAPTURES · #${o.pr ?? 9000} at ${o.sha ?? SHA} · ${o.widths ?? "1440,768,390"} · host=${o.host ?? "pc-1"} · os=${o.os ?? "Windows 10 x64"} · chromium=${o.chromium ?? "156.0.8078.4"}`;
+const captures = (o = {}, extra = "\n\n- list-1440.png\n- list-768.png\n- list-390.png") =>
+  capturesLine(o) + extra;
 
 test("PLANTED #4684's shape (UI files, no captures comment) is refused by ui-captures", async () => {
   const w = world({ files: UI_4684 });
   const r = await refusedBy(w, "ui-captures");
-  assert.match(r.lines, /1440/);
-  assert.match(r.lines, /768/);
-  assert.match(r.lines, /390/);
+  assert.match(r.lines, /CAPTURES · #9000 at a{40} · 1440,768,390 · host=/);
   assert.ok(!w.calls.some((c) => c.startsWith("pr merge")));
 });
-test("PLANTED captures at the head (1440, 768, 390 and a host) let the UI PR merge", async () => {
+test("PLANTED a CAPTURES first line at the head (all widths, host, os, chromium) lets the UI PR merge", async () => {
   const w = world({ files: UI_4684, comments: [{ body: captures() }] });
   const r = await desk(w);
   assert.ok(r.merged, r.lines);
 });
-test("PLANTED captures that must NOT count: wrong sha, missing width, no host, a VERDICT comment, untrusted author", async () => {
-  const noHost = captures().replace(
-    /- Host:[^\n]*\n/,
-    "- OS: Windows 10 x64. Browser: Chromium 156\n",
-  );
+test("PLANTED captures that must NOT count: wrong PR, older head, short sha, missing width, empty host, VERDICT, untrusted", async () => {
   const bodies = [
-    [{ body: captures(OTHER) }], // an older head
-    [{ body: captures().replace("390x844", "375x812") }], // 390 missing
-    [{ body: captures().replace("768x900", "1024x900") }], // 768 missing
-    [{ body: noHost }], // no host recorded
-    [{ body: verdict("R-1", "pc-7") + "\nI saw no captures at 1440, 768 or 390 on this host." }],
+    [{ body: captures({ pr: 9001 }) }], // another PR
+    [{ body: captures({ sha: OTHER }) }], // an older head
+    [{ body: captures({ sha: SHA.slice(0, 10) }) }], // not the 40-char sha
+    [{ body: captures({ widths: "1440,768" }) }], // 390 missing
+    [{ body: captures({ widths: "1440,390" }) }], // 768 missing
+    [{ body: captures({ widths: "1440,768,3900" }) }], // 390 is not 3900
+    [{ body: captures({ host: "" }) }], // host not filled in
+    [{ body: captures({ os: " " }) }],
+    [{ body: captures({ chromium: "" }) }],
+    [{ body: `Captures for ${SHA}\n1440 768 390 host pc-1` }], // free text, not the first-line format
+    [{ body: `looks fine\n\n${captures()}` }], // the CAPTURES line is not the first line
+    [{ body: verdict("R-1", "pc-7") + "\n" + captures() }], // a VERDICT comment
     [{ body: captures(), assoc: "NONE" }], // not a member
-    [{ body: "looks good, screenshots at 1440 768 390 on my host" }], // no sha, no "captures"
   ];
   for (const comments of bodies) {
     const w = world({ files: UI_4684, comments });
     await refusedBy(w, "ui-captures");
   }
 });
-test("PLANTED a full 40-hex sha or the first 10 both identify the head in a captures comment", async () => {
-  for (const sha of [SHA, SHA.slice(0, 10)]) {
-    const w = world({
-      files: UI_4684,
-      comments: [{ body: captures().replace(SHA.slice(0, 10), sha) }],
-    });
-    assert.ok((await desk(w)).merged);
+test("a CAPTURES line may use | for the dots and ** around it; a later body line never changes the verdict", async () => {
+  const bar = captures().replaceAll(" · ", " | ");
+  for (const body of [bar, `**${captures()}**`, captures({}, "\n\nnote: host=other 9999")]) {
+    const w = world({ files: UI_4684, comments: [{ body }] });
+    assert.ok((await desk(w)).merged, body);
   }
 });
-test("ui-captures applies only to UI files: tests, lib, api, route handlers and docs are not gated", async () => {
+test("ui-captures applies only to UI files: tests, e2e, lib, api and docs are not gated", async () => {
   const notUi = [
     [{ filename: "apps/web/components/list-kit/ListShell.test.tsx" }],
     [{ filename: "apps/web/components/__tests__/x.tsx" }],
+    [{ filename: "apps/web/app/(dashboard)/orders/page.test.tsx" }],
     [{ filename: "apps/web/e2e/orders.spec.ts" }],
     [{ filename: "apps/web/lib/format.ts" }],
-    [{ filename: "apps/web/app/api/health/route.ts" }],
     [{ filename: "apps/mobile/lib/totals.ts" }],
     [{ filename: "apps/api/src/orders/orders.service.ts" }],
   ];
@@ -1552,27 +1552,36 @@ test("ui-captures applies only to UI files: tests, lib, api, route handlers and 
     assert.doesNotMatch(r.lines, /ui-captures/, JSON.stringify(files));
   }
 });
-test("ui-captures gates mobile screens and components and web app pages too", async () => {
+test("ui-captures gates web app pages and components and mobile app and components", async () => {
   for (const filename of [
     "apps/mobile/app/(tabs)/orders.tsx",
     "apps/mobile/components/OrderRow.tsx",
-    "apps/mobile/screens/Home.tsx",
     "apps/web/app/(dashboard)/invoices/page.tsx",
     "apps/web/app/globals.css",
+    "apps/web/components/list-kit/useListKit.ts",
   ]) {
     await refusedBy(world({ files: [{ filename }] }), "ui-captures");
   }
 });
-test("isUiPath: UI source under the configured prefixes, never tests or route handlers", () => {
+test("isUiPath: UI source under the configured prefixes, never tests", () => {
   const ui = (f) => isUiPath(f, config);
   assert.ok(ui("apps/web/components/list-kit/ListShell.tsx"));
   assert.ok(ui("apps/web/components/list-kit/useListKit.ts"));
   assert.ok(ui("apps/web/app/(dashboard)/orders/page.tsx"));
-  assert.ok(ui("apps/mobile/screens/Home.tsx"));
+  assert.ok(ui("apps/mobile/app/(tabs)/index.tsx"));
+  assert.ok(ui("apps/mobile/components/OrderRow.tsx"));
   assert.ok(!ui("apps/web/components/list-kit/ListShell.test.tsx"));
   assert.ok(!ui("apps/web/components/__tests__/ListShell.tsx"));
-  assert.ok(!ui("apps/web/app/api/x/route.ts"));
   assert.ok(!ui("apps/web/lib/x.ts"));
   assert.ok(!ui("apps/api/src/x.ts"));
   assert.ok(!ui("docs/apps/web/components/x.tsx"));
+});
+test("config pins the lead's UI prefixes and widths", () => {
+  assert.deepEqual(config.uiCapturePrefixes, [
+    "apps/web/app/",
+    "apps/web/components/",
+    "apps/mobile/app/",
+    "apps/mobile/components/",
+  ]);
+  assert.deepEqual(config.uiCaptureWidths, [1440, 768, 390]);
 });

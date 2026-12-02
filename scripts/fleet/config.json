@@ -9,8 +9,7 @@
     "apps/web/app/",
     "apps/web/components/",
     "apps/mobile/app/",
-    "apps/mobile/components/",
-    "apps/mobile/screens/"
+    "apps/mobile/components/"
   ],
   "uiCaptureWidths": [1440, 768, 390],
   "skipOkChecks": ["E2E gate (freshness)", "E2E (Playwright)"],
@@ -61,7 +60,7 @@
     "requiredChecks: needed on every PR ci.yml runs on (any path outside ciIgnore, which mirrors ci.yml paths-ignore).",
     "requiredAlways: needed on every PR; protect-master.mjs requires only these.",
     "requiredWhenPresent: absent = fine, present = must be completed and success (pending, failed or skipped refuses). pr-form and secrets-scan run on every PR: move them to requiredAlways once lane 2 is on master.",
-    "uiCapturePrefixes / uiCaptureWidths: house rule, a PR touching a UI file (source under these prefixes, not a test, e2e or route handler) is refused by ui-captures unless a trusted member posted a comment that says captures, names the head sha (full or first 10), carries every width as its own number and records a host. Free-form on purpose (the house writes several shapes); the gate reads content, not a template.",
+    "uiCapturePrefixes / uiCaptureWidths: house rule, a PR touching a UI file (source under these prefixes that is not a test) is refused by ui-captures unless a trusted member posted a comment at the exact head whose FIRST LINE is: CAPTURES · #<pr> at <40-char sha> · 1440,768,390 · host=<machine> · os=<os> · chromium=<version>. The gate reads only that line; a PR touching only tests or non-UI files is exempt.",
     "docsGlobs: a PR whose every path matches is docs-only: one mark on tier 2, no trailer needed. A path under the bug register (registrySource().prefix) is never docs-only, whatever its type: campaign-check gates on it. Everything else follows trustedClassifier (false = two marks) and needs the trailer.",
     "trustedClassifier: true lets a tier-2 code PR merge on one mark, except paths under untrustedPrefixes (from replay-tier.mjs).",
     "productExempt: exact paths (no globs) ignored by the product pause, old and new path both.",

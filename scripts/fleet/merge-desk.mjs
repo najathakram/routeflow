@@ -274,14 +274,14 @@ export async function evaluate(
   // House rule: Tier 2 UI needs captures at 1440/768/390 from one host at this head before it merges.
   if (uiPaths.length) {
     const widths = config.uiCaptureWidths ?? [1440, 768, 390];
-    const tried = vc.captures.map((c) => capturesOk(c.body, sha, widths));
+    const tried = vc.captures.map((c) => capturesOk(c.body, n, sha, widths));
     add(
       "ui-captures",
       tried.some((r) => r.ok),
-      `UI file(s) (${uiPaths[0]}${uiPaths.length > 1 ? ` +${uiPaths.length - 1}` : ""}) need a captures comment at ${sha.slice(0, 10)}: ` +
-        `widths ${widths.join("/")} and a host line, from a trusted member` +
+      `UI file(s) (${uiPaths[0]}${uiPaths.length > 1 ? ` +${uiPaths.length - 1}` : ""}) need a comment whose first line is ` +
+        `"CAPTURES · #${n} at ${sha} · ${widths.join(",")} · host=<machine> · os=<os> · chromium=<version>"` +
         (tried.length
-          ? ` (${tried.length} captures comment(s) did not qualify: ${tried[tried.length - 1].why})`
+          ? ` (${tried.length} CAPTURES comment(s) did not qualify; latest: ${tried[tried.length - 1].why})`
           : " (none found)"),
     );
   }

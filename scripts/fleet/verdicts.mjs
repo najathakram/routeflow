@@ -77,23 +77,38 @@ export function malformedBlocks(m, sha) {
 }
 
 /**
- * A captures comment for a UI PR. Free-form (the house writes several shapes), so the test is by content: the comment
- * is trusted (checked by the caller), is not a VERDICT line, says "captures", names the head sha (full, or the first
- * 10 hex), carries every width as its own number, and records a host. Returns { ok, why }.
+ * The captures comment for a UI PR, machine-checkable on its FIRST LINE only (lead, 2026-12-02):
+ *   CAPTURES · #<pr> at <40-char sha> · 1440,768,390 · host=<machine> · os=<os> · chromium=<version>
+ * ("|" may stand in for "·", the line may be wrapped in **). The body below it is for people. It counts only at the
+ * exact head, for this PR, with every width listed and host, os and chromium filled in. Returns { ok, why }.
  */
-export function capturesOk(body, sha, widths = [1440, 768, 390]) {
-  const text = String(body ?? "");
-  if (/^\**\s*VERDICT\b/i.test(text.split(/\r?\n/, 1)[0].trim()))
-    return { ok: false, why: "a VERDICT comment" };
-  if (!/\bcaptures?\b/i.test(text)) return { ok: false, why: 'does not say "captures"' };
-  const head = String(sha).toLowerCase();
-  const named = (text.toLowerCase().match(/\b[0-9a-f]{10,40}\b/g) ?? []).some(
-    (t) => head.startsWith(t) && t.length >= 10,
-  );
-  if (!named) return { ok: false, why: `does not name the head ${head.slice(0, 10)}` };
-  const missing = widths.filter((w) => !new RegExp(`(?<![0-9])${w}(?![0-9])`).test(text));
+const CAPTURES_LINE = new RegExp(
+  String.raw`^\**\s*CAPTURES${SEP}#(\d+)\s+at\s+([0-9a-f]{40})${SEP}([0-9,\s]+?)${SEP}host=([^·|]*?)${SEP}os=([^·|]*?)${SEP}chromium=([^·|*]*?)\**\s*$`,
+  "i",
+);
+export const isCapturesLine = (line) => /^\**\s*CAPTURES\b/i.test(String(line ?? "").trim());
+export function capturesOk(body, n, sha, widths = [1440, 768, 390]) {
+  const first = String(body ?? "")
+    .split(/\r?\n/, 1)[0]
+    .trim();
+  if (!isCapturesLine(first)) return { ok: false, why: "first line is not a CAPTURES line" };
+  const m = CAPTURES_LINE.exec(first);
+  if (!m)
+    return {
+      ok: false,
+      why: "first line does not match: CAPTURES · #<pr> at <40-char sha> · 1440,768,390 · host=… · os=… · chromium=…",
+    };
+  const [, pr, at, listed, host, os, chromium] = m;
+  if (Number(pr) !== Number(n)) return { ok: false, why: `names #${pr}, not #${n}` };
+  if (at.toLowerCase() !== String(sha).toLowerCase())
+    return { ok: false, why: `at ${at.slice(0, 10)}, not the head ${String(sha).slice(0, 10)}` };
+  const have = new Set(listed.split(",").map((w) => Number(w.trim())));
+  const missing = widths.filter((w) => !have.has(w));
   if (missing.length) return { ok: false, why: `missing width ${missing.join(", ")}` };
-  if (!/\bhost\b/i.test(text)) return { ok: false, why: "no host recorded" };
+  const empty = Object.entries({ host, os, chromium })
+    .filter(([, v]) => !v.trim())
+    .map(([k]) => k);
+  if (empty.length) return { ok: false, why: `${empty.join(", ")} not filled in` };
   return { ok: true, why: "" };
 }
 
@@ -117,7 +132,7 @@ export function readVerdictComments(gh, repo, n) {
     if (v && v.pr === Number(n)) verdicts.push({ ...v, at, id });
     const bad = malformedVerdict(body, n);
     if (bad) malformed.push({ line: bad.slice(0, 160), at, id });
-    if (/\bcaptures?\b/i.test(body)) captures.push({ body, at, id });
+    if (isCapturesLine(String(body).split(/\r?\n/, 1)[0])) captures.push({ body, at, id });
   }
   return { verdicts, malformed, captures };
 }
