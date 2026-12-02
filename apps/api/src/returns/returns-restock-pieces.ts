@@ -67,6 +67,38 @@ export function productPackBasis(
   return { factor: [...factors][0] };
 }
 
+type StatusLine = { id?: string; productId: string | null; status?: string | null };
+const isLive = (l: StatusLine) => l.status !== "CANCELLED";
+
+/**
+ * B1531: the lines a product's pack is read from: its live lines, or, for a product with NO live line, its cancelled ones
+ * (refused at the door and dropped from the draft: the recompute cancels the line, yet the goods that left can still come
+ * back). Feed these to `resolvePackFactors`, then read each product with `orderPackBasis`.
+ */
+export function packLinesOf<T extends StatusLine>(lines: readonly T[]): T[] {
+  const liveProducts = new Set(lines.filter(isLive).map((l) => l.productId));
+  return lines.filter((l) => l.productId && (isLive(l) || !liveProducts.has(l.productId)));
+}
+
+/**
+ * B1531: `productPackBasis` over a product's live lines; a product with none takes its cancelled lines' pack, and only a
+ * PROVEN one (a cancel clears the split, so a boxed line has no proof left and stays `noLines`, as before).
+ */
+export function orderPackBasis(
+  lines: readonly StatusLine[],
+  packs: Awaited<ReturnType<typeof resolvePackFactors>>,
+  productId: string,
+): ProductPackBasis {
+  const basis = productPackBasis(lines.filter(isLive), packs, productId);
+  if (!("noLines" in basis)) return basis;
+  const dropped = productPackBasis(
+    lines.filter((l) => !isLive(l)),
+    packs,
+    productId,
+  );
+  return "factor" in dropped ? dropped : basis;
+}
+
 const DIFFERENT_PACKS = "the product is on order lines with different packs";
 
 /**
@@ -97,11 +129,12 @@ export function standardRestockResolver(
   }> | null = null;
   const load = () =>
     (loaded ??= (async () => {
-      const lines: any[] = await tx.orderItem.findMany({
-        where: { orderId, status: { not: "CANCELLED" } },
+      const all: any[] = await tx.orderItem.findMany({
+        where: { orderId },
         select: {
           id: true,
           productId: true,
+          status: true, // B1531: a product with no live line reads its pack from its cancelled lines
           createdAt: true,
           qty: true,
           boxes: true,
@@ -111,6 +144,7 @@ export function standardRestockResolver(
           product: { select: { unitsPerBox: true } },
         },
       });
+      const lines = packLinesOf(all);
       const packs = await resolvePackFactors({
         orderId,
         lines,
@@ -122,7 +156,7 @@ export function standardRestockResolver(
   return async (item: RestockableReturnItem): Promise<RestockPieces> => {
     const { lines, packs } = await load();
     const qty = Number(item.qty);
-    const basis = productPackBasis(lines, packs, item.productId);
+    const basis = orderPackBasis(lines, packs, item.productId);
     if ("noLines" in basis) {
       // No live order line for this product on the order, so there is nothing to read a pack from: the
       // line was cancelled or replaced after the return was created (updateOrderItems replaces lines under

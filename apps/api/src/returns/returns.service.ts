@@ -106,6 +106,9 @@ import {
   standardPackBases,
   standardPackBasesForOrders,
   standardReturnPieces,
+  bookedOutByProduct,
+  shelfGapByProduct,
+  shelfPiecesOf,
 } from "./returns-pieces.util";
 import {
   assertLineCaps,
@@ -143,6 +146,18 @@ import {
 } from "./never-billed-split";
 import { NO_PRIOR_BILLED, priorBilledOnOrder, type PriorBilled } from "./prior-billed";
 import { openNeverInvoicedPool, takeFromPool } from "./never-invoiced-pool";
+
+/** The order-line columns `create()` reads: the pack evidence the piece-axis cap reads (SA-158), price, and the line's name. */
+const RETURN_CREATE_LINE_SELECT = {
+  ...PACK_LINE_SELECT,
+  unitPrice: true,
+  subtotal: true,
+  name: true,
+} as const;
+
+/** B1531: a product's name as its order line carries it (already read, no query), for a message the office reads. */
+const lineNameOf = (lines: any[] | undefined, productId: string): string | undefined =>
+  (lines ?? []).find((l) => l.productId === productId && l.name)?.name;
 
 /** B1458: the billed part of each item, an item with none left out (`splitReturnItems(...).billed`). */
 const billedItemsOf = (items: any[]): any[] => splitReturnItems(items ?? []).billed;
@@ -416,13 +431,7 @@ export class ReturnsService {
           // silently no-ops against a real query — see returns-overreturn.spec.ts's
           // CANCELLED-line probe, which only caught this because it mocked fields the
           // real query never selected).
-          lineItems: {
-            select: {
-              ...PACK_LINE_SELECT, // id + the pack evidence the piece-axis cap reads (SA-158)
-              unitPrice: true,
-              subtotal: true,
-            },
-          },
+          lineItems: { select: RETURN_CREATE_LINE_SELECT },
           invoices: { select: { id: true } },
         },
       });
@@ -462,12 +471,14 @@ export class ReturnsService {
       await tx.$executeRaw`SELECT id FROM "Order" WHERE id = ${dto.orderId} FOR UPDATE`;
       // SA-1101 A-3 N1: the status read above was taken BEFORE this lock. A Deliver again that committed in between
       // moved the order out of REFUSED, and a return recorded on it now would be restocked on goods that went out again.
+      // B1531: the lines too, so every cap below (and the shelf gap) reads them under the lock, not the unlocked read above.
       const lockedStatus = await tx.order.findUnique({
         where: { id: dto.orderId },
-        select: { status: true },
+        select: { status: true, lineItems: { select: RETURN_CREATE_LINE_SELECT } },
       });
       if (!lockedStatus || !isReturnable(lockedStatus.status, userRole))
         throw new BadRequestException("Returns can only be submitted for delivered orders");
+      if (lockedStatus.lineItems) order.lineItems = lockedStatus.lineItems;
 
       // B4/m-6: prior-returned pieces per product, shared with the (PR-1c/1d) INLINE
       // capture flow — sums STANDARD Return rows AND (once they exist) INLINE
@@ -477,6 +488,14 @@ export class ReturnsService {
       // before anything is written.
       const packBases = await standardPackBases(tx, dto.orderId, order.lineItems as any);
       const alreadyReturned = await returnedPiecesByProduct(tx, dto.orderId, packBases);
+      // B1531: both caps also hold each product's shelf gap (pieces its SALE rows booked out beyond what its lines say), so a
+      // draft saved after delivery (which lowers lines to what was billed) never shrinks what may come back below what left
+      // the shelf. Read under the Order lock above.
+      const shelf = shelfGapByProduct(
+        order.lineItems as any[],
+        await bookedOutByProduct(tx, dto.orderId),
+        packBases,
+      );
 
       // SA-1042 B9b: an item may name its order line. Resolve the line and the count (the stored qty is in the line's own
       // unit, so the pool cap below runs unchanged), then cap each line on its own pieces. Pooled items pass through.
@@ -492,6 +511,7 @@ export class ReturnsService {
             packBases,
           ),
           packBases,
+          shelf,
         );
       // SA-1042 A-2: the row's line key is the resolver's, never the DTO's (a legacy single-unit item is pooled: null).
       const items: any[] = dto.items.map((it: any, i: number) => {
@@ -519,11 +539,24 @@ export class ReturnsService {
         // returns-pieces.util.ts. A product absent from every live line still 400s,
         // matching the pre-fix "not in the original order" behaviour.
         const soldLineUnits = soldQtyForProduct(order as any, item.productId);
-        if (soldLineUnits <= 0)
+        if (soldLineUnits <= 0 && !(shelfPiecesOf(shelf, item.productId) > 0))
           throw new BadRequestException(`Product ${item.productId} was not in the original order`);
         const cap = capBasis(packBases, item.productId); // 409: mixed / no line / half-resolvable
         const prior = alreadyReturned[item.productId];
         if (cap.mode === "lineUnit") {
+          // B1531: an order that booked this product out, on lines no pack converts, hides any gap a saved draft left. A
+          // truck return freezes never-billed pieces from that gap (and would price them as billed), so it is refused, never
+          // paid; an office return is billed first and keeps the line-unit cap below.
+          const gap = shelf.get(item.productId);
+          if (
+            gap &&
+            "unresolved" in gap &&
+            isTruckReturn({ kind: "STANDARD", capturedRole: userRole })
+          )
+            throw new ConflictException({
+              code: API_ERROR_CODES.RETURN_BASIS_UNRESOLVED,
+              message: `${lineNameOf(order.lineItems, item.productId) ?? `Product ${item.productId}`}: this order's pack for it is not known, so a driver cannot record this return. Ask the office to record it.`,
+            });
           // SA-161: a legacy line whose pack cannot be resolved. Typed and sold share the line's own unit,
           // so the cap is exact with no pack (master's arithmetic); nothing is guessed or written. The one
           // honest refusal: a prior INLINE return (pieces) cannot be netted against line units.
@@ -552,7 +585,7 @@ export class ReturnsService {
           item.productId,
           Number(item.qty),
         );
-        const orderedQty = soldLineUnits * cap.factor;
+        const orderedQty = soldLineUnits * cap.factor + shelfPiecesOf(shelf, item.productId);
         const previouslyReturned = prior?.pieces ?? 0;
         const remaining = orderedQty - previouslyReturned;
         if (returnPieces > remaining)
@@ -926,11 +959,10 @@ export class ReturnsService {
     ret: { id: string; orderId: string | null; items: any[] },
   ) {
     const orderId = ret.orderId as string;
-    const [lines, basis, others, order] = await Promise.all([
-      tx.orderItem.findMany({
-        where: { orderId },
-        select: { id: true, productId: true, qty: true, deliveredQty: true, status: true },
-      }),
+    // PACK_LINE_SELECT carries `deliveredQty` (IF-1S PR 2): `lineNeverBilled` reads what left, and the shelf gap below is
+    // measured against the same figure.
+    const [rawLines, basis, others, order, bookedOut] = await Promise.all([
+      tx.orderItem.findMany({ where: { orderId }, select: PACK_LINE_SELECT }),
       deliveredBasisByLine(tx, orderId),
       tx.returnItem.findMany({
         where: {
@@ -942,9 +974,21 @@ export class ReturnsService {
       }),
       // SA-1420: the SAME order read the refund prices from (REFUND_RETURN_INCLUDE's invoices and lines), never its own filter
       tx.order.findUnique({ where: { id: orderId }, select: REFUND_RETURN_INCLUDE.order.select }),
+      bookedOutByProduct(tx, orderId),
     ]);
+    // B1531: the gap also holds each product's shelf gap (the one create()'s caps read), in the line's unit, so a line
+    // lowered to the bill after delivery cannot hide never-delivered pieces. An unresolved product adds nothing (create
+    // refuses a truck return of it).
+    const offLine = new Map<string, number>();
+    for (const [productId, g] of shelfGapByProduct(
+      rawLines,
+      bookedOut,
+      await standardPackBases(tx, orderId, rawLines),
+    ))
+      if ("pieces" in g && g.pieces > 0)
+        offLine.set(productId, Math.round((g.pieces / g.factor) * 1000) / 1000);
     const invoiced = await this.invoicedQtyOf(order, tx);
-    const frozen = freezeNeverBilled(ret.items, lines, basis, others, invoiced);
+    const frozen = freezeNeverBilled(ret.items, rawLines, basis, others, invoiced, offLine);
     const out: any[] = [];
     for (const it of ret.items) {
       const take = frozen.get(it.id) ?? 0;

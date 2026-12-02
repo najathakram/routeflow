@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1489,6 +1490,33 @@ test(
         false,
         sid,
       );
+  },
+);
+
+test(
+  "post-push hook: the push recorder starts in the session's tree, so the event keeps its lane",
+  rfOnly,
+  async () => {
+    // Run through ops-run, the hook lives in the ops tree; a recorder started there loses the lane.
+    const env = mkEnv();
+    const repo = tempRepo(RF_URL);
+    trackHead(repo);
+    const seen = join(env.root, "recorder.json");
+    const fakeRf = join(env.root, "fake-rf.mjs");
+    writeFileSync(
+      fakeRf,
+      "import { writeFileSync } from 'node:fs';\n" +
+        `writeFileSync(${JSON.stringify(seen)}, JSON.stringify({ cwd: process.cwd(), args: process.argv.slice(2) }));\n`,
+    );
+    const r = run(POST, env, postIn("sess-lane", repo, "git push -u origin feat/hook-test"), {
+      RF_ACTOR: "",
+      RF_OPS_RF: fakeRf,
+    });
+    assert.equal(r.status, 0);
+    assert.ok(await waitFor(() => existsSync(seen)), "the recorder ran");
+    const got = JSON.parse(readFileSync(seen, "utf8"));
+    assert.equal(realpathSync(got.cwd), realpathSync(repo));
+    assert.deepEqual(got.args.slice(0, 2), ["event", "push"]);
   },
 );
 

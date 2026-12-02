@@ -11,6 +11,7 @@ import {
   DAY_CLOSED_FOR_PAYMENT_DATE_COPY,
 } from "@/lib/day-closed-copy";
 import { clearPaymentKeyRegistry } from "@routeflow/types/payment-submit-key";
+import { planReady, previewRoute } from "@/test-utils/payment-preview-fake";
 import { CustomerRecordPaymentModal } from "./CustomerRecordPaymentModal";
 
 /**
@@ -27,10 +28,12 @@ jest.mock("@routeflow/ui/web", () => ({
   useToast: () => ({ toast: mockToast }),
 }));
 const mockPost = jest.fn();
+const mockPreview = jest.fn(previewRoute(() => [])); // W-1503 A5: the form's plan, kept apart from the save
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
     get: jest.fn().mockResolvedValue({ data: { data: [], meta: {} } }),
-    post: (...a: unknown[]) => mockPost(...a),
+    post: (url: string, ...a: unknown[]) =>
+      url === "/invoices/payments/preview" ? mockPreview(url, ...a) : mockPost(url, ...a),
   },
 }));
 
@@ -59,6 +62,7 @@ describe("CustomerRecordPaymentModal: a closed-day refusal raises exactly one to
       queryClient: queryClientWithGlobalErrorToast(mockGlobalToast),
     });
     fireEvent.change(screen.getAllByPlaceholderText("0.00")[0], { target: { value: "50" } });
+    await planReady();
     fireEvent.click(screen.getByRole("button", { name: "Save as paid" }));
 
     await expectOnlyThePageToasted(mockToast, mockGlobalToast, {

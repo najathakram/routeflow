@@ -139,6 +139,7 @@ Every row here is a pointer, not a description — open the linked file for the 
 | Docs-only push definition (size ratchet, SKIP_VERIFY audit) | [`api`](api/landing-2026-12-02-infra-ci.md) → `scripts/lib/docs-only.mjs` |
 | Verify seat jumps (seat taken with no queue ticket) | [`api`](api/landing-2026-12-02-infra-ci.md) → `scripts/lib/verify-seats.mjs` `readSeatJumps` |
 | CI resolve job: the one merge a run tests, no by-name merge-ref fetch | [`api`](api/landing-2026-12-02-infra-ci.md) → `scripts/ci/resolve-merge.mjs`, `.github/workflows/ci.yml` |
+| Master-green probe, rate-limit floor (exit 3), fleet job runner `amberExitCodes` | [`api`](api/landing-2026-12-02-infra-ci.md) → `scripts/ci/master-green.mjs`, `scripts/fleet/jobs.mjs` |
 
 - **Verification layers:** 4 — `npm run verify` (types+lint+test) → `post-deploy-check`
   (read-only authenticated probe) → `feature-smoke` (write-path, approved test tenant only) →
