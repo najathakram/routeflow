@@ -290,4 +290,75 @@ describe("check-types chunks (W-1609)", () => {
     expect(augment).toEqual([]);
     expect(scripts.filter((f) => !SCRIPT_SPECS.includes(f))).toEqual([]);
   });
+
+  // ─── W-1609 B2: the pin (check-types-pin.mjs, CI job type-check-chunk-pin) ──────────────────────────
+  type Pin = { ok: boolean; lines: string[] };
+  const pin = (one: unknown, chunked: unknown): Pin =>
+    chunks(
+      `console.log(JSON.stringify(m.pinDiff(${JSON.stringify(one)}, ${JSON.stringify(chunked)})));`,
+    ) as Pin;
+  const d = (file: string, line: number, code: number, message = "m"): Diag => ({
+    file,
+    line,
+    column: 1,
+    code,
+    message,
+  });
+  const ONE = {
+    files: 3,
+    nocheck: ["src/x.ts"],
+    diagnostics: [
+      d("src/a.spec.ts", 1, 2339),
+      d("src/a.spec.ts", 1, 2339),
+      d("src/b.ts", 2, 2322, "A | B"),
+    ],
+  };
+
+  it("pin: equal by position and code passes, even when a union prints in another order", () => {
+    const chunked = {
+      ...ONE,
+      diagnostics: [...ONE.diagnostics.slice(0, 2), d("src/b.ts", 2, 2322, "B | A")],
+    };
+    expect(pin(ONE, chunked)).toEqual({ ok: true, lines: [] });
+  });
+
+  it("RED pin: a count that differs at one position (2 vs 1) is a difference, not a dedup", () => {
+    expect(pin(ONE, { ...ONE, diagnostics: ONE.diagnostics.slice(1) })).toEqual({
+      ok: false,
+      lines: [`${JSON.stringify(["src/a.spec.ts", 1, 1, 2339])}: one program 2, chunks 1`],
+    });
+  });
+
+  it("RED pin: a diagnostic only the chunks report, a file count and a @ts-nocheck list each differ", () => {
+    const r = pin(ONE, {
+      files: 4,
+      nocheck: [],
+      diagnostics: [...ONE.diagnostics, d("src/c.spec.ts", 9, 2345)],
+    });
+    expect(r.ok).toBe(false);
+    expect(r.lines).toEqual([
+      "files: one program 3, chunks 4",
+      "@ts-nocheck: one program [src/x.ts], chunks []",
+      `${JSON.stringify(["src/c.spec.ts", 9, 1, 2345])}: one program 0, chunks 1`,
+    ]);
+  });
+
+  it("the ratchet runs the chunks; ci.yml pins them to one program on a master push, report-only", () => {
+    const pinScript = readFileSync(path.join(API_DIR, "scripts/check-types-pin.mjs"), "utf8");
+    expect(pinScript).toMatch(/process\.env\.CI !== "true"/);
+    expect(pinScript).toMatch(/::error title=\$\{TITLE\}::\$\{sha\}/);
+    const ci = readFileSync(path.join(API_DIR, "../../.github/workflows/ci.yml"), "utf8").replace(
+      /\r\n/g,
+      "\n",
+    );
+    const job = ci.slice(
+      ci.indexOf("\n  type-check-chunk-pin:\n"),
+      ci.indexOf("\n  # ─── Playwright E2E"),
+    );
+    expect(job).toMatch(/^ {4}name: type-check-chunk-pin$/m);
+    expect(job).toMatch(/^ {4}if: github\.event_name == 'push'$/m);
+    expect(job).toMatch(/^ {8}run: node apps\/api\/scripts\/check-types-pin\.mjs$/m);
+    const green = readFileSync(path.join(API_DIR, "../../scripts/ci/master-green.mjs"), "utf8");
+    expect(green).not.toMatch(/type-check-chunk-pin/); // report-only until the 7-day follow-up
+  });
 });

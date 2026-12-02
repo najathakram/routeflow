@@ -561,6 +561,36 @@ jobs:
       - name: Lane parity
         run: node scripts/ci-lanes.mjs --parity
 
+  # ─── type-check-chunk-pin: the chunked api type check equals one program (W-1609 B2) ──────────
+  # check-types runs the api program as 8 chunks, 2 at a time (apps/api/scripts/lib/check-types-chunks.mjs);
+  # this job runs it as ONE program as well and fails, with one ::error naming the commit, unless both
+  # report the same diagnostics (apps/api/scripts/check-types-pin.mjs). Master push only, one run per merge.
+  # REPORT-ONLY: master-green.mjs does not list it; a one-line follow-up adds it after 7 days with no false
+  # red. A second exception to rule 2 (its own install), measured: the one program peaks near 12.7 GB and
+  # takes 272-444 s, so it cannot share a lane's runner with the chunked check (12-01, W-1609 A).
+  type-check-chunk-pin:
+    name: type-check-chunk-pin
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - name: Install dependencies
+        run: npm ci --engine-strict=false
+      - name: Generate Prisma client
+        working-directory: apps/api
+        run: npx prisma generate
+      - name: Chunks against one program
+        run: node apps/api/scripts/check-types-pin.mjs
+
   # ─── Playwright E2E ────────────────────────────────────────────────────────
   # Runs when RAILWAY REPORTS A SUCCESSFUL DEPLOY — plus repository_dispatch and
   # manual dispatch. NOT on the master push; see the `on:` block for the revert.
