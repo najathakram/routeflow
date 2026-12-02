@@ -93,6 +93,7 @@ export const PERMISSION_MAP: Readonly<Record<string, string>> = {
   "BookkeepingController.getBadDebtsReport": "REPORTS",
   "BookkeepingController.getCashFlow": "REPORTS",
   "BookkeepingController.getCustomerBalanceSummary": "REPORTS",
+  "BookkeepingController.getCustomerCreditHeld": "REPORTS",
   "BookkeepingController.getDashboard": "REPORTS|FINANCE",
   "BookkeepingController.getEstimateDetails": "REPORTS",
   "BookkeepingController.getExpense": "FINANCE",
