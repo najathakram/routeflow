@@ -98,7 +98,6 @@ import {
   plural,
   taxRowLabel,
   unitWords,
-  effectiveDepositPercent,
   type CustomerLayerUnit,
   type SellLevel,
 } from "@routeflow/pricing";
@@ -145,6 +144,7 @@ import { getTenantCookie } from "@/lib/tenant-cookie";
 import { invoiceDraftKey, isPristineForm } from "@/lib/invoice-draft-storage";
 import { catalogPricing } from "./invoice-catalog-price";
 import { useInvoiceDraft } from "./use-invoice-draft";
+import { useDefaultDeposit } from "./use-default-deposit";
 import { checkDraftReferences } from "./invoice-draft-restore";
 import {
   DRAFT_CANCELLED_COPY,
@@ -915,11 +915,6 @@ export default function NewInvoicePage() {
   }, [scrollToKey, items]);
   const [notes, setNotes] = React.useState("");
   const [termsText, setTermsText] = React.useState("");
-  // Deposit schedule — deliberately minimal (Tier 1), standalone invoices only:
-  // CreateSaleDto has no deposit fields, so this never applies to a "new sale".
-  const [depositOpen, setDepositOpen] = React.useState(false);
-  const [depositPercent, setDepositPercent] = React.useState<number | null>(null);
-  const [depositDueDate, setDepositDueDate] = React.useState("");
   const [adjustment, setAdjustment] = React.useState(0);
   const [errors, setErrors] = React.useState<Record<string, string>>({});
   const [showAvgCost, setShowAvgCost] = React.useState(false);
@@ -1005,29 +1000,18 @@ export default function NewInvoicePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [customer]);
 
-  // C-3 (owner box 2 = A): prefill the deposit from the customer's deposit, else the business default — the same fold
-  // the server applies when the field is left empty — due on the issue date. Once per customer pick (and default),
-  // never over a deposit staff touched; a touched-then-empty deposit posts null so the server leaves it off.
-  const depositHandRef = React.useRef(false);
-  const depositSeedKeyRef = React.useRef<string | null>(null);
-  const tenantDepositDefault = invoiceSettings?.depositDefaultPercent ?? null;
-  React.useEffect(() => {
-    if (!customer || depositHandRef.current) return;
-    const pct = effectiveDepositPercent(customer.defaultDepositPercent, tenantDepositDefault);
-    const key = `${customer.id}|${pct}`;
-    if (depositSeedKeyRef.current === key) return;
-    depositSeedKeyRef.current = key;
-    setDepositOpen(pct != null);
-    setDepositPercent(pct);
-    setDepositDueDate(pct != null ? issueDate : "");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [customer, tenantDepositDefault]);
-  // A prefilled (untouched) deposit stays due on the issue date, also when the tenant's day resolves after the pick.
-  React.useEffect(() => {
-    if (!depositHandRef.current && depositPercent != null && issueDate)
-      setDepositDueDate(issueDate);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [issueDate]);
+  // Deposit schedule (Tier 1) with the C-3 default prefill: use-default-deposit.ts.
+  const {
+    depositOpen,
+    depositPercent,
+    depositDueDate,
+    setDepositOpen,
+    setDepositPercent,
+    setDepositDueDate,
+    removeDeposit,
+    restoreDeposit,
+    depositPayload,
+  } = useDefaultDeposit(customer, invoiceSettings?.depositDefaultPercent, issueDate);
 
   const customerPricesQuery = useCustomerPrices(customer?.id);
   const { data: customerPricesData } = customerPricesQuery;
@@ -1338,10 +1322,7 @@ export default function NewInvoicePage() {
       setDeliveredNow(s.deliveredNow);
       if (s.deliveredOn) deliveredOnPicked.current = true; // a restored draft keeps its own date
       setDeliveredOn(s.deliveredOn || saleToday || "");
-      depositHandRef.current = !!s.customer; // C-3: a restored draft keeps its own deposit, cleared or not
-      setDepositOpen(s.depositOpen);
-      setDepositPercent(s.depositPercent);
-      setDepositDueDate(s.depositDueDate);
+      restoreDeposit(s, !!s.customer);
       setAdjustment(s.adjustment);
       setItems(
         s.lines.length
@@ -1824,12 +1805,7 @@ export default function NewInvoicePage() {
       // (or vice versa) isn't a usable schedule, so validate() already blocks
       // submit on that combination — this mirrors the same completeness check
       // rather than silently sending a half-set deposit.
-      // C-3: a deposit staff touched and left empty posts null, so the server does not apply the default.
-      ...(depositOpen && depositPercent != null && depositPercent > 0 && depositDueDate
-        ? { depositPercent, depositDueDate }
-        : depositHandRef.current
-          ? { depositPercent: null }
-          : {}),
+      ...depositPayload(),
       ...(sendNow ? { send: true } : {}),
     };
   }
@@ -2440,10 +2416,7 @@ export default function NewInvoicePage() {
                             min={0.01}
                             max={99.99}
                             value={depositPercent}
-                            onChange={(v) => {
-                              depositHandRef.current = true;
-                              setDepositPercent(v);
-                            }}
+                            onChange={setDepositPercent}
                             className={cn(
                               "h-10 w-full rounded-lg border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500",
                               errors.depositPercent ? "border-danger" : "border-surface-border",
@@ -2460,10 +2433,7 @@ export default function NewInvoicePage() {
                           <input
                             type="date"
                             value={depositDueDate}
-                            onChange={(e) => {
-                              depositHandRef.current = true;
-                              setDepositDueDate(e.target.value);
-                            }}
+                            onChange={(e) => setDepositDueDate(e.target.value)}
                             className={cn(
                               "h-10 w-full rounded-lg border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500",
                               errors.depositDueDate ? "border-danger" : "border-surface-border",
@@ -2476,12 +2446,7 @@ export default function NewInvoicePage() {
                       </div>
                       <button
                         type="button"
-                        onClick={() => {
-                          depositHandRef.current = true;
-                          setDepositOpen(false);
-                          setDepositPercent(null);
-                          setDepositDueDate("");
-                        }}
+                        onClick={removeDeposit}
                         className="text-xs font-medium text-navy/50 hover:text-danger transition-colors"
                       >
                         Remove deposit
@@ -2490,10 +2455,7 @@ export default function NewInvoicePage() {
                   ) : (
                     <button
                       type="button"
-                      onClick={() => {
-                        depositHandRef.current = true;
-                        setDepositOpen(true);
-                      }}
+                      onClick={() => setDepositOpen(true)}
                       className="flex items-center gap-1.5 text-sm font-medium text-brand-500 hover:text-brand-600 transition-colors"
                     >
                       <Plus className="h-4 w-4" />
