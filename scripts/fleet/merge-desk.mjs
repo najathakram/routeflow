@@ -18,8 +18,9 @@ import {
   parseMarkDescription,
   writeAtomic,
 } from "./lib.mjs";
-import { isDocsOnly, listFiles, marksNeeded, matchesAny, prPaths } from "./read-rule.mjs";
+import { isDocsOnly, isUiPath, listFiles, marksNeeded, matchesAny, prPaths } from "./read-rule.mjs";
 import {
+  capturesOk,
   independentPasses,
   malformedBlocks,
   readVerdictComments,
@@ -31,7 +32,14 @@ import {
 export const MERGE_RESERVE_MS = 2 * GH_TIMEOUT_MS + 10_000;
 
 // The path and read-count rules live in read-rule.mjs (shared with review-queue.mjs); re-exported for callers.
-export { globMatch, isRegisterPath, listFiles, marksNeeded, matchesAny } from "./read-rule.mjs";
+export {
+  globMatch,
+  isRegisterPath,
+  isUiPath,
+  listFiles,
+  marksNeeded,
+  matchesAny,
+} from "./read-rule.mjs";
 
 /** Never merged by the desk, whatever config.json says (owner: never merge these). */
 export const HARD_NEVER_MERGE = Object.freeze([4467, 4307, 4408]);
@@ -144,6 +152,7 @@ export async function evaluate(
   const paths = prPaths(files);
   const renamed = files.filter((f) => f.previous).length;
   const docsOnly = isDocsOnly(paths, config);
+  const uiPaths = paths.filter((f) => isUiPath(f, config));
   let behind = null;
   try {
     behind = ghJson(gh, ["api", `repos/${config.repo}/compare/master...${sha}`]).behind_by ?? null;
@@ -197,6 +206,7 @@ export async function evaluate(
     "no-failed-review",
     "marks-on-this-sha",
   ];
+  if (uiPaths.length) later.splice(later.indexOf("marks-on-this-sha"), 0, "ui-captures");
   if (!docsOnly) later.push("bookkeeping-trailer");
   if (ciRuns && !docsOnly) later.push("tested-base-fresh");
   if (gates.some((g) => g.ok !== true)) {
@@ -260,6 +270,21 @@ export async function evaluate(
     .map((s) => `${s.context}=${s.state}`)
     .concat(reads.fails.map((v) => `${v.reviewer} (${v.seat}) FAIL`));
   add("no-failed-review", badReview.length === 0, `${badReview.join(", ")} on this sha`);
+
+  // House rule: Tier 2 UI needs captures at 1440/768/390 from one host at this head before it merges.
+  if (uiPaths.length) {
+    const widths = config.uiCaptureWidths ?? [1440, 768, 390];
+    const tried = vc.captures.map((c) => capturesOk(c.body, n, sha, widths));
+    add(
+      "ui-captures",
+      tried.some((r) => r.ok),
+      `UI file(s) (${uiPaths[0]}${uiPaths.length > 1 ? ` +${uiPaths.length - 1}` : ""}) need a comment whose first line is ` +
+        `"CAPTURES · #${n} at ${sha} · ${widths.join(",")} · host=<machine> · os=<os> · chromium=<version>"` +
+        (tried.length
+          ? ` (${tried.length} CAPTURES comment(s) did not qualify; latest: ${tried[tried.length - 1].why})`
+          : " (none found)"),
+    );
+  }
 
   let t;
   try {
