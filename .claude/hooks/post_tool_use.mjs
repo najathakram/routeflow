@@ -6,6 +6,9 @@
  * Skips tests, e2e, generated, config, and declaration files.
  */
 import { readFileSync } from "node:fs";
+import { recordFireOnExit } from "../../scripts/lib/hook-fired.mjs";
+
+recordFireOnExit("post_tool_use");
 
 function readStdin() {
   try {
