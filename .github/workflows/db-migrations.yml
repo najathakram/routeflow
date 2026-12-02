@@ -41,6 +41,9 @@ on:
       - "apps/api/scripts/lib/**"
       - "apps/api/jest.db.config.js"
       - "apps/api/package.json"
+      # A dependency-only bump (the lockfile alone) can change what these specs prove; pinned by
+      # scripts/ci-lanes.self-test.mjs ND3i (lockfilePathProblems).
+      - "package-lock.json"
       - "apps/api/src/**/*.db.spec.ts"
       - "apps/api/src/common/testing/**"
       # B100/F16b (2026-09-08): invoice/estimate number reservation now runs in
@@ -56,6 +59,10 @@ on:
       - "apps/api/src/platform-admin/tenant-bucket-list.ts"
       - "apps/api/src/import/numbering.service.ts"
       - "apps/api/src/invoices/invoices.service.ts"
+      # W-1471 A0: the standalone payment writer, moved out of invoices.service.ts.
+      - "apps/api/src/invoices/standalone-payment-writer.ts"
+      # W-1471 A2: the allocation guard the standalone writer runs before any row is written.
+      - "apps/api/src/invoices/allocation-guard.ts"
       # #4569 broke trial-addon-checkout.db.spec.ts on master unseen (billing code only, so no Replay ran).
       - "apps/api/src/billing/**"
       # B667 (#1185 review round 4): recomputeOrderFromInvoices' coverage/orphan-cancel logic
@@ -173,8 +180,13 @@ jobs:
 
       # A DB spec may run a report script that imports the compiled predicates from
       # apps/api/dist. The install's postinstalls already ran prisma generate and built packages.
+      #
+      # The nest build ran out of heap at about 2.0 GB (exit 134, a V8 OOM) on the replay job's runner, so the
+      # step sets the heap itself: 4096 MB fits the runner's memory and is twice the default old-space cap.
       - name: Build the api
         run: npm run build -w apps/api
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
 
       - name: DB-backed specs
         run: npm run test:db -w apps/api

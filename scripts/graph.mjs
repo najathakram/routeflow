@@ -20,6 +20,7 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { readGraphStamp } from "./lib/graph-stamp.mjs";
 
 const require = createRequire(import.meta.url);
 const core = require("./lib/graph-core.cjs");
@@ -178,6 +179,17 @@ export function computeRadius({ graph, symbols, depth, cwd, py }) {
       ...lists,
     };
   });
+  // tag grep-only JS/TS files whose only hits are comments or strings, so nobody reads them for a call site
+  for (const [i, r] of results.entries()) {
+    r.mentionOnly = r.grepOnly.filter((f) => {
+      if (!core.isCodeFile(f)) return false;
+      try {
+        return !core.mentionsInCode(fs.readFileSync(path.join(cwd, f), "utf8"), symbols[i].name);
+      } catch {
+        return false;
+      }
+    });
+  }
   return { note, nodes: py_out?.nodes ?? null, results };
 }
 
@@ -205,7 +217,14 @@ function renderRadius(radius, cap) {
         out.push(`  +${r.candidateCount - r.candidates.length} more`);
     }
     out.push(...core.renderList("both", r.both, { cap }));
-    out.push(...core.renderList("grep-only", r.grepOnly, { cap, note: "READ FIRST" }));
+    const mention = new Set(r.mentionOnly || []);
+    out.push(
+      ...core.renderList("grep-only", r.grepOnly, {
+        cap,
+        note: "READ FIRST",
+        fmt: (f) => (mention.has(f) ? `${f} (comment/string only)` : f),
+      }),
+    );
     if (r.status === "ok") {
       out.push(
         ...core.renderList("graph-only", r.graphOnly, {
@@ -272,13 +291,23 @@ async function cmdCanary(parsed, io) {
     cwd: io.cwd,
     py,
   });
-  const verdict = core.canaryVerdict(
-    radius.results.map((r) => ({ symbol: r.symbol, both: r.both, grepOnly: r.grepOnly })),
-    core.CANARY_THRESHOLD,
-  );
+  // code-only denominator: a grep hit in a comment, a string or test support is not a reference
+  const readFile = (f) => {
+    try {
+      return fs.readFileSync(path.join(io.cwd, f), "utf8");
+    } catch {
+      return null;
+    }
+  };
+  const views = radius.results.map((r, i) => core.canaryCodeView(r, symbols[i].name, readFile));
+  const verdict = core.canaryVerdict(views, core.CANARY_THRESHOLD);
+  verdict.per.forEach((p, i) => {
+    p.missed = views[i].grepOnly;
+    p.mentionOnly = views[i].mentionOnly.length;
+  });
   const lines = verdict.per.map(
     (p) =>
-      `${p.symbol}: graph found ${p.found}/${p.total} of grep's non-test files${p.recall === null ? "" : ` (${Math.round(p.recall * 100)}%)`}`,
+      `${p.symbol}: graph found ${p.found}/${p.total} of grep's non-test code files${p.recall === null ? "" : ` (${Math.round(p.recall * 100)}%)`}; ${p.mentionOnly} comment/string-only hits not counted${p.missed.length ? `; missed: ${p.missed.join(", ")}` : ""}`,
   );
   io.out(
     parsed.flags.json
@@ -361,6 +390,10 @@ async function cmdStatus(_parsed, io) {
       : "built: no BUILT_AT (run graph-refresh.mjs)",
     `MCP: ${up ? "up" : "down"} (${core.DEFAULT_MCP_HOST}:${core.DEFAULT_MCP_PORT})`,
     `canary: ${b?.canary || "unknown"}${b?.canary === "blind" ? " (keep the @routeflow/* grep rule)" : ""}`,
+    core.servedStampLine({
+      stamp: readGraphStamp(ctx.graph)?.sha ?? null,
+      builtSha: b?.sha ?? null,
+    }),
   ];
   if (ctx.behind != null && ctx.behind > 200)
     lines.push("WARNING: graph is more than 200 commits behind");

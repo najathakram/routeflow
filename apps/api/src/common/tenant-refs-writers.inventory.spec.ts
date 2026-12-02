@@ -96,7 +96,9 @@ const TABLE: Record<string, Row> = {
   [f("vendor-bills/vendor-bills.service.ts", "VendorBillsService.saveProductMapping")]: G([
     "productIds",
   ]),
-  [f("invoices/invoices.service.ts", "InvoicesService.writeStandalonePayment")]: G(["customerIds"]),
+  [f("invoices/standalone-payment-writer.ts", "StandalonePaymentWriter.writeStandalonePayment")]: G(
+    ["customerIds"],
+  ),
   [f("drafts/drafts.service.ts", "DraftsService.create")]: G(["customerIds"]),
   [f("drafts/drafts.service.ts", "DraftsService.update")]: G(["customerIds"], { seen: false }),
   [f("products/products.service.ts", "ProductsService.create")]: G(["trackedCategoryIds"]),
@@ -125,6 +127,9 @@ const TABLE: Record<string, Row> = {
     "TrackedCategoriesService.unassignProducts",
   )]: X("only clears the column (null) on tenant-scoped products"),
   [f("orders/deliver-again.ts", "deliverAgainInTx")]: X("only clears the run link (null)"),
+  [f("invoices/testing/issued-edit-db-harness.ts", "issuedEditDbHarness")]: X(
+    "test-only DB-spec harness of the IF-2a issued-invoice edit specs (invoices/testing, imported only by *.db.spec.ts): every customer, product, order and invoice id it stores comes from rows it just created in its own throwaway qa-* tenant",
+  ),
   [f("orders/testing/units-fold-db-harness.ts", "seedFoldTenant")]: X(
     "test-only seeding fixture of the D3 units-fold DB specs (orders/testing, imported only by *.db.spec.ts): every customer, product and category id it stores comes from rows it just created in its own throwaway qa-ufold-* tenant",
   ),

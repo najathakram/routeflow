@@ -14,11 +14,17 @@ import { addonOfferState } from "./addon-adds-something";
 import { EntitlementAuthority } from "./entitlement-authority.service";
 import { computeServedFlags } from "./plan-flag-policy";
 import { resolvePlanPrice } from "./plan-price";
-import { autoLockAllowed } from "./auto-lock-gate";
+import {
+  AUTO_LOCK_KINDS,
+  autoLockAllowed,
+  autoLockClassProtected,
+  type AutoLockKind,
+  type AutoLockSwitch,
+} from "./auto-lock-gate";
 import { AutoLockSwitchService } from "./auto-lock-switch.service";
 import { billingPauseMode } from "./dunning-config";
 import { isLinkPending } from "./link-pending";
-import { nextCheckoutAnchor, planCheckoutAnchor, MIN_ANCHOR_LEAD_MS } from "./checkout-anchor";
+import { firstChargeAnchor } from "./checkout-anchor";
 import { selfCheckoutEligibility } from "./self-checkout-eligibility";
 import { PlatformPricingService } from "./platform-pricing.service";
 import { roundMoney } from "@routeflow/pricing";
@@ -64,7 +70,7 @@ export class SubscriptionService {
     // SA-733r6 (B4): billing-contact name, open-invoice amount and the autopay card (Stripe-backed, cached).
     // Optional for the same reason as above; absent = the four fields read null.
     private readonly billingExtras?: SubscriptionBillingExtras,
-    // SA-775 rollout: the switch behind `autoLockHeld`. Optional like the two above; absent = never held.
+    // SA-775 rollout: the switch behind `autoLockHeld` / `trialLockHeld`. Optional like the two above; absent = never held.
     @Optional() private readonly autoLocks?: AutoLockSwitchService,
     // SA-1099 A-4: the cached resolver the add-on list's "already have" state reads. Optional like the three above;
     // absent = the list offers everything, as before.
@@ -112,24 +118,40 @@ export class SubscriptionService {
   }
 
   /**
-   * SA-775 rollout: does the pause hold EVERY automatic lock a banner threatens (the unpaid-invoice pause and the trial
-   * expiry)? Asked of the same gate the writers use, so the banners never promise a lock that will not happen. The web
-   * cannot call the gate; it reads this one boolean. False without a switch (a bare unit spec) and for a TEST / DEMO /
-   * INTERNAL tenant, which still lock.
+   * SA-775 rollout + AUTOPAY-1 PR-D (SA 16:32Z): which automatic lock kinds (every `AUTO_LOCK_KINDS` entry) does the pause
+   * hold for this tenant? Asked of the same gate the writers use (`autoLockAllowed` false = held), so a banner never promises a lock
+   * that will not happen. Kinds release one at a time, so the view carries one flag per kind. Reads per view: ONE
+   * switch read (not paused = nothing held, no tenant read), then one tenant-class read and one release read, shared
+   * by both kinds. Empty without a switch (a bare unit spec) and for a TEST / DEMO / INTERNAL tenant, which still lock.
    */
-  private async autoLockHeld(tenantId: string): Promise<boolean> {
-    if (!this.autoLocks) return false;
-    // This runs on every billing read: ONE cached switch read answers the common case (not paused = nothing is held)
-    // without touching the tenant row; only a paused switch needs the class.
-    if (!(await this.autoLocks.isPaused())) return false;
+  private async heldLockKinds(tenantId: string): Promise<ReadonlySet<AutoLockKind>> {
+    const held = new Set<AutoLockKind>();
+    if (!this.autoLocks || !(await this.autoLocks.isPaused())) return held;
     const tenant = await this.prisma.tenant.findUnique({
       where: { id: tenantId },
       select: { class: true },
     });
+    if (!autoLockClassProtected(tenant?.class)) return held;
+    const releases = await this.autoLocks.releases();
+    // The gate again, over the two reads already made: paused (known) and the release map (read once).
+    const once: AutoLockSwitch = { isPaused: async () => true, releases: async () => releases };
     const t = { id: tenantId, class: tenant?.class };
-    // Held only when EVERY kind a banner threatens is held; the first allowed kind settles it.
-    if (await autoLockAllowed(this.autoLocks, t, "payment_overdue")) return false;
-    return !(await autoLockAllowed(this.autoLocks, t, "trial_expired"));
+    const now = new Date();
+    for (const kind of AUTO_LOCK_KINDS) {
+      if (!(await autoLockAllowed(once, t, kind, now))) held.add(kind);
+    }
+    return held;
+  }
+
+  /** The view's two lock flags: the unpaid-invoice (`payment_overdue`) lock and the trial-expiry lock. */
+  private async heldLockFlags(
+    tenantId: string,
+  ): Promise<{ autoLockHeld: boolean; trialLockHeld: boolean }> {
+    const held = await this.heldLockKinds(tenantId);
+    return {
+      autoLockHeld: held.has("payment_overdue"),
+      trialLockHeld: held.has("trial_expired"),
+    };
   }
 
   /** The tenant's current plan + add-ons + renewal state (settings-billing header). */
@@ -257,7 +279,7 @@ export class SubscriptionService {
       // banner never threatens a read-only date.
       pauseEnforced: billingPauseMode() === "enforced",
       // SA-775 rollout: true when the pause holds the lock a banner would threaten, so it drops that line.
-      autoLockHeld: await this.autoLockHeld(tenantId),
+      ...(await this.heldLockFlags(tenantId)),
     };
   }
 
@@ -269,7 +291,12 @@ export class SubscriptionService {
   private async selfPayOf(
     tenantId: string,
     i: {
-      ent: { status: string; readOnlyReason?: string | null; planKey: string };
+      ent: {
+        status: string;
+        readOnlyReason?: string | null;
+        planKey: string;
+        trialEndsAt?: Date | null;
+      };
       sub: {
         stripeSubId?: string | null;
         externalPayment?: boolean | null;
@@ -288,6 +315,9 @@ export class SubscriptionService {
       addons: [] as Array<{ name: string; monthly: number | null }>,
       firstFullChargeAt: null as Date | null,
     };
+    // AUTOPAY-1 PR-E: ONE clock for this read; the trial-ended fact and the anchor below see the same instant.
+    const now = new Date();
+    const trialEnd = i.ent.trialEndsAt;
     try {
       // This runs on every billing read: the audit trail and the tenant row are read only when the cheap facts could
       // still say yes (an ACTIVE or locked-by-admin business is settled by the facts already in hand).
@@ -303,6 +333,8 @@ export class SubscriptionService {
         couponCoversAll: i.sub?.couponFull === true,
         linkPending: stripeSubId ? await isLinkPending(this.prisma, tenantId, stripeSubId) : false,
         monthly: i.monthly,
+        // the end instant reached, billing-status.ts's own rule (`<=`); judged here, the helper stays clock-free
+        trialEnded: trialEnd != null && new Date(trialEnd).getTime() <= now.getTime(),
       };
       let verdict = selfCheckoutEligibility(facts);
       if (verdict.eligible) {
@@ -329,15 +361,8 @@ export class SubscriptionService {
           monthly,
         });
       }
-      const now = new Date();
       // Inside the 91 minutes before a 1st the slot refuses; the anchor it will use once it reopens is the next one.
-      const anchor = (() => {
-        try {
-          return planCheckoutAnchor(now).anchorAt;
-        } catch {
-          return nextCheckoutAnchor(new Date(now.getTime() + MIN_ANCHOR_LEAD_MS));
-        }
-      })();
+      const anchor = firstChargeAnchor(now);
       const held = new Set(i.alreadyHaveAddonSkus);
       return {
         ...verdict,

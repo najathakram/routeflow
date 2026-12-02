@@ -1,10 +1,12 @@
 #!/usr/bin/env node
-// Replay (infra-l1 item 8, NOT switched on): over the last N merged PRs on origin/master, compare the affected
+// Replay (infra-l1 item 8; the push check was switched to Turbo's filter by R2-B on 2026-11-30, see --switched): over the last N merged PRs on origin/master, compare the affected
 // scope scripts/lib/verify-scope.mjs computes with Turbo's own affected filter (`--filter=...[C~1...C]`) and print
 // every case where ours would have left out a package whose tests Turbo says the change reaches. The owner
 // decides from this output whether verify-scope's hand-kept graph can be replaced by Turbo's filter.
 //
 //   node scripts/verify-affected-replay.mjs [--n 100] [--turbo <turbo entry>] [--verbose]
+//   node scripts/verify-affected-replay.mjs --switched [--n 100]   the switched-on push scope per merged commit
+//     (verify-scope's scopeFromAffected over `turbo ls --affected` between C~1 and C) next to the old hand-kept graph
 //
 // Turbo is spawned WITHOUT a shell (R-422): under cmd.exe the `^` in `C^...C` is an escape character and was
 // stripped, so Turbo compared a commit with itself, selected nothing, and every scoped row "passed". The parent
@@ -16,7 +18,12 @@
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { computeScope, loadWorkspaces } from "./lib/verify-scope.mjs";
+import {
+  computeScope,
+  loadWorkspaces,
+  scopeFromAffected,
+  turboAffected,
+} from "./lib/verify-scope.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -147,12 +154,92 @@ export function replay({
   return { rows, summary: s };
 }
 
+/** Pure. "root-config" | "packages" | "app:<dir>" | "apps" | "other" for one commit's changed files. */
+export function changeKind(files, fullScope) {
+  if (fullScope) return "root-config";
+  const ws = [...new Set(files.map((f) => /^(apps|packages)\/[^/]+/.exec(f)?.[0]).filter(Boolean))];
+  if (ws.some((w) => w.startsWith("packages/"))) return "packages";
+  if (ws.length === 1) return `app:${ws[0]}`;
+  return ws.length ? "apps" : "other";
+}
+
+/**
+ * The push scope as switched on, replayed: per merged commit, `scopeFromAffected` over Turbo's `ls --affected`
+ * between C~1 and C, next to the old hand-kept graph. `affected(sha)` and `diff(sha)` are seams.
+ */
+export function switchedReplay({ shas, workspaces, diff, affected, log = console.log }) {
+  const rows = [];
+  for (const sha of shas) {
+    const files = diff(sha);
+    if (!files) {
+      rows.push({ sha, error: "git diff failed" });
+      continue;
+    }
+    const old = computeScope(files, workspaces);
+    const now = scopeFromAffected(files, workspaces, affected(sha));
+    const kind = changeKind(files, now.mode === "full");
+    const row = {
+      sha,
+      kind,
+      mode: now.mode,
+      source: now.source ?? "",
+      old: old.workspaces ?? ["ALL"],
+      now: now.workspaces ?? ["ALL"],
+    };
+    rows.push(row);
+    const what = now.mode === "full" ? `FULL (${now.reason})` : row.now.join(",");
+    const note =
+      now.source && !now.source.startsWith("turbo --affected") ? `  [${now.source}]` : "";
+    const was = row.now.join() !== row.old.join() ? `  (old: ${row.old.join(",")})` : "";
+    log(`SWITCH ${sha.slice(0, 10)}  ${kind.padEnd(20)} ${what}${note}${was}`);
+  }
+  const ok = rows.filter((r) => !r.error);
+  const s = {
+    checked: ok.length,
+    errors: rows.length - ok.length,
+    full: ok.filter((r) => r.mode === "full").length,
+    turbo: ok.filter((r) => r.source.startsWith("turbo --affected")).length,
+    fellBack: ok.filter((r) => r.mode === "scoped" && !r.source.startsWith("turbo --affected"))
+      .length,
+    turboAdded: ok.filter((r) => r.source.includes("turbo added")).length,
+  };
+  log(
+    `switched replay: ${s.checked} commits (${s.full} full, ${s.turbo} scoped by turbo, ${s.fellBack} fell back to ` +
+      `the walk alone, ${s.turboAdded} where turbo added a workspace the walk missed), ${s.errors} in error.`,
+  );
+  return { rows, summary: s };
+}
+
 /** Pure. 2 = a miss, 1 = the replay proves nothing (any error row, or no scoped decision to test), 0 = clean. */
 export const replayExitCode = (s) => (s.misses > 0 ? 2 : s.errors > 0 || s.scoped === 0 ? 1 : 0);
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const a = process.argv.slice(2);
   const val = (k, d) => (a.includes(k) ? a[a.indexOf(k) + 1] : d);
+  if (a.includes("--switched")) {
+    const shas = (
+      sh("git", [
+        "log",
+        "--first-parent",
+        "--format=%H",
+        "-n",
+        val("--n", "100"),
+        "origin/master",
+      ]) ?? ""
+    )
+      .split("\n")
+      .filter(Boolean);
+    const { summary } = switchedReplay({
+      shas,
+      workspaces: loadWorkspaces(ROOT),
+      diff: (sha) =>
+        sh("git", ["diff", "--name-only", "--no-renames", `${sha}~1`, sha])
+          ?.split("\n")
+          .filter(Boolean) ?? null,
+      affected: (sha) => turboAffected(ROOT, { base: `${sha}~1`, head: sha }),
+    });
+    process.exit(summary.errors || summary.checked === 0 ? 1 : 0);
+  }
   const { summary } = replay({
     n: Number(val("--n", "100")),
     turbo: turboCommand(ROOT, val("--turbo", "")),

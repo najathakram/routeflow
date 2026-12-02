@@ -806,6 +806,37 @@ export async function fetchCostIndex(
   return buildCostIndex(rows);
 }
 
+/**
+ * W-1498: the cost index for ONE product, bounded to the days it will be asked about: the last
+ * snapshot strictly before `from` (the one still in force on `from`) plus every snapshot from
+ * `from` to `until`. `costAt` on any day in [from, until] answers exactly as
+ * `fetchCostIndex(…, until)` would (same order, same ties), without reading the whole history,
+ * which grows by one row per sale.
+ */
+export async function fetchCostIndexBetween(
+  db: {
+    stockMovement: { findMany(args: any): Promise<any[]>; findFirst(args: any): Promise<any> };
+  },
+  productId: string,
+  from: Date,
+  until: Date,
+): Promise<CostIndex> {
+  const select = { productId: true, effectiveAt: true, avgCostAfter: true } as const;
+  const [opening, span] = await Promise.all([
+    db.stockMovement.findFirst({
+      where: { productId, avgCostAfter: { not: null }, effectiveAt: { lt: from } },
+      select,
+      orderBy: [{ effectiveAt: "desc" }, { createdAt: "desc" }, { id: "desc" }],
+    }),
+    db.stockMovement.findMany({
+      where: { productId, avgCostAfter: { not: null }, effectiveAt: { gte: from, lte: until } },
+      select,
+      orderBy: [{ effectiveAt: "asc" }, { createdAt: "asc" }, { id: "asc" }],
+    }),
+  ]);
+  return buildCostIndex([...(opening ? [opening] : []), ...span]);
+}
+
 /** Cost-fallback facts for the sold products, keyed by product id. */
 export async function fetchProductCostFacts(
   db: InvoicedSalesDb,
@@ -822,4 +853,26 @@ export async function fetchProductCostFacts(
       { costingMethod: p.costingMethod, standardCost: p.standardCost, averageCost: p.averageCost },
     ]),
   );
+}
+
+/**
+ * W-1498: the piece cost KNOWN at `at`: the point-in-time snapshot, else STANDARD `standardCost`,
+ * else null. Unlike `resolveUnitCost` there is no current-average fallback and no 0: a margin
+ * built on today's average, or on a free product, would be a guess. A value <= 0 or non-finite is
+ * unknown.
+ */
+export function knownPieceCostAt(
+  index: CostIndex,
+  productId: string,
+  at: Date,
+  facts: ProductCostFacts | undefined,
+): number | null {
+  const snapshot = costAt(index, productId, at);
+  const value =
+    snapshot != null
+      ? snapshot
+      : facts?.costingMethod === CostingMethod.STANDARD && facts.standardCost != null
+        ? Number(facts.standardCost)
+        : null;
+  return value != null && Number.isFinite(value) && value > 0 ? value : null;
 }

@@ -42,7 +42,9 @@ import { assertOrdersUnchanged, releaseLiveOrderStockInTx } from "./customer-del
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 import { roundMoney, remainingCapacity } from "@routeflow/pricing";
+import { debitAdvanceBalanceInTx } from "./advance-balance-write";
 import { filterAvailableAdvances, loadAvailableCreditByCustomer } from "./available-credit";
+import { loadAdvanceHistory } from "./advance-history";
 import {
   advancePaymentKey,
   keyedPayment,
@@ -984,6 +986,12 @@ export class CustomersService {
     return filterAvailableAdvances(db, advances); // B1385: an unconfirmed (DRAFT/PENDING) excess is not offered
   }
 
+  /** B1397: the staff history card: every advance with an `available` flag (the apply list above stays filtered). */
+  async getAdvancePaymentHistory(customerId: string) {
+    await this.findCustomerOrThrow(customerId);
+    return loadAdvanceHistory(this.prisma.forTenant(), customerId);
+  }
+
   // ─── Customer Prices ───────────────────────────────────────────────────────
 
   async getCustomerPrices(customerId: string) {
@@ -1241,10 +1249,10 @@ export class CustomersService {
         },
       });
 
-      await tx.advancePayment.update({
-        where: { id: ap.id },
-        data: { balance: { decrement: roundMoney(applyAmount) } },
-      });
+      // W-1556: ONE conditional write (not reversed, balance >= amount). A reversal or another draw that committed
+      // after the unlocked read above makes it match nothing: it throws a coded 409 and this whole tx rolls back,
+      // the InvoicePayment row with it. Never catch it here.
+      await debitAdvanceBalanceInTx(tx, ap.id, applyAmount);
 
       // PR-2 review (routeflow-Lead, 2026-09-16): the status recompute must stay
       // CONFIRMED-basis (sumConfirmed), never `total - invoiceBalance` — that

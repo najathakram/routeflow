@@ -473,6 +473,12 @@ function pushFixture(hookText: string, auditSource?: string, withChecker = true)
   const audit = path.join(fx.dir, "scripts", "skip-verify-audit.mjs");
   if (auditSource === undefined) fs.copyFileSync(SCRIPT, audit);
   else fs.writeFileSync(audit, auditSource);
+  // The audit's docs-only rules live in scripts/lib/docs-only.mjs (shared with the size-ratchet gate).
+  fs.mkdirSync(path.join(fx.dir, "scripts", "lib"), { recursive: true });
+  fs.copyFileSync(
+    path.join(REPO_ROOT, "scripts", "lib", "docs-only.mjs"),
+    path.join(fx.dir, "scripts", "lib", "docs-only.mjs"),
+  );
   const hooksDir = path.join(fx.dir, ".git", "hooks");
   fs.mkdirSync(hooksDir, { recursive: true });
   fs.writeFileSync(path.join(hooksDir, "pre-push"), `#!/bin/sh\n${hookText}`, { mode: 0o755 });

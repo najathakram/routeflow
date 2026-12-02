@@ -57,6 +57,7 @@ describe("registry `grant` declaration (WP7 T12)", () => {
         "fulfilment_model",
         "counter_sales",
         "promotions",
+        "import_opening_balances",
       ].sort(),
     );
   });

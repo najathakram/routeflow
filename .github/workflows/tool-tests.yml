@@ -2,7 +2,10 @@
 # The tools' own tests, run only when a tool changes, so an app PR never pays for them:
 #   - tools/ops-monitor tests (`npm run ops:test` ran nowhere in CI before this job)
 #   - every *.self-test.mjs under tools/ and scripts/fleet
-#   - plain node:test files of the fleet and CI scripts
+#   - plain node:test files of the fleet and CI scripts, the brief generator (scripts/brief) and the
+#     model-routing cost reader (.claude/skills/model-routing/scripts)
+# Every tracked *.test.mjs outside apps/, packages/ and tools/ must be run by some CI glob or verify-chain
+# row; scripts/ci/workflows.test.mjs fails the build when one is not (W-1547).
 # No `npm ci` (a tool that needs a package to test itself is a defect, and this job finds it).
 # Check name `tool-tests` is stable on purpose.
 
@@ -15,13 +18,19 @@ on:
       - "tools/**"
       - "scripts/fleet/**"
       - "scripts/ci/**"
+      - "scripts/brief/**"
+      - ".claude/skills/model-routing/**"
       - ".github/workflows/**"
       - ".claude/settings.json"
       - ".claude/hooks/**"
+      # Any test file, at any depth (W-1547 N1): a PR that adds a *.test.mjs with no CI home runs this job,
+      # so scripts/ci/workflows.test.mjs fails that PR itself instead of the next PR that happens to trigger.
+      - "**.test.mjs"
       # Files these tests read outside the folders above, directly or through a module they import
       # (scripts/ci/path-filters.test.mjs follows imports transitively and fails when one is missing):
       # gitleaks-config, static-claims, launch-once -> heavy-slot -> janitor, and the merge desk's
-      # registry-root and review-tier chains (#4615).
+      # registry-root and review-tier chains (#4615), graph-job.test.mjs -> graph-core.cjs and graph-stamp.mjs, and
+      # code-map-job.test.mjs -> code-map-gen.mjs -> graph-core.cjs.
       - ".gitleaks.toml"
       - "**/.env.example"
       - "scripts/campaign/static-claims.mjs"
@@ -30,6 +39,16 @@ on:
       - "scripts/janitor.mjs"
       - "scripts/lib/registry-root.mjs"
       - "scripts/lib/registry-source.json"
+      # pr-form's trailer rule, shared with stop.mjs Gates 2/3 (#4727), and what the scan follows from
+      # bookkeeping-trailer.test.mjs's stop.mjs source pin (the hook's registry and plane chains).
+      - "scripts/lib/bookkeeping-trailer.mjs"
+      - "scripts/campaign/**"
+      - "scripts/lib/mkdir-lock.mjs"
+      - "scripts/lib/register-freshness.mjs"
+      - "scripts/lib/registry-records.mjs"
+      - "scripts/lib/registry-write.mjs"
+      - "scripts/lib/registry-clone.mjs"
+      - "package.json"
       - "scripts/review-tier.mjs"
       - "scripts/risk-class.mjs"
       - "scripts/lib/risk-paths.mjs"
@@ -37,6 +56,13 @@ on:
       - "scripts/lib/pr-size.mjs"
       - "scripts/lib/check-git-hooks.mjs"
       - "scripts/lib/scrubbed-git-env.cjs"
+      - "scripts/lib/graph-core.cjs"
+      - "scripts/lib/graph-stamp.mjs"
+      - "scripts/code-map-gen.mjs"
+      # scripts/ci/workflows.test.mjs (W-1547 guard) reads the verify chain to see which tests CI runs.
+      - "scripts/verify-chain.txt"
+      # scripts/fleet/record-builder.test.mjs pins where .husky/pre-push hands its refs to record-builder.
+      - ".husky/pre-push"
   # Every master push, unfiltered (ci.yml rule 3, 2026-11-30): this job's tests read files outside
   # its own paths, so a merge another check owned can still turn it red (#4625). master-green reads it.
   push:
@@ -71,8 +97,8 @@ jobs:
       - name: Tool self-tests
         run: node scripts/ci/run-self-tests.mjs tools scripts/fleet
 
-      - name: Fleet and CI script tests (node --test)
+      - name: Fleet, CI, brief and cost-reader script tests (node --test)
         run: |
-          files=$(git ls-files 'scripts/fleet/*.test.mjs' 'scripts/ci/*.test.mjs')
+          files=$(git ls-files 'scripts/fleet/*.test.mjs' 'scripts/ci/*.test.mjs' 'scripts/brief/*.test.mjs' '.claude/skills/model-routing/scripts/*.test.mjs')
           if [ -z "$files" ]; then echo "no test files"; exit 0; fi
           node --test $files

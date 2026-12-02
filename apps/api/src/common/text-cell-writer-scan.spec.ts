@@ -84,6 +84,8 @@ const GUARD_CALLS = [
 
 /** file (relative to src/) -> why an unguarded write of the fields there is safe. */
 const EXEMPT: Record<string, string> = {
+  "common/testing/payment-db-harness.ts":
+    "Test-only seeding fixture of the P5 payment DB specs (common/testing, imported only by *.db.spec.ts): it creates throwaway Tenant, User, Customer, Order and Invoice rows (fixed ASCII names built from the run slug) in `qa-p5*` tenants (assertTestTenant), never a governed variant or recipe row and never a live tenant.",
   "inventory/testing/order-stock-world.ts":
     "Test-only seeding fixture of the B284 order-stock DB specs (inventory/testing, imported only by *.db.spec.ts): it creates throwaway Product, Customer and User rows in `qa-*` tenants, never a governed variant or recipe row and never a live tenant.",
   "inventory/testing/count-db-harness.ts":
@@ -92,6 +94,8 @@ const EXEMPT: Record<string, string> = {
     "Test-only seeding fixture of the SA-802 / SA-828 DB specs (inventory/testing, imported only by *.db.spec.ts): it creates throwaway Tenant, User and Product rows in `qa-sa802-*` tenants (assertTestTenant), never a governed variant or recipe row and never a live tenant.",
   "orders/testing/units-fold-db-harness.ts":
     "Test-only seeding fixture of the D3 units-fold DB specs (orders/testing, imported only by *.db.spec.ts): seedFoldTenant creates a throwaway Tenant, TrackedCategory, Product and Customer rows (fixed ASCII names built from the shape ids and the run slug) in `qa-ufold-*` tenants, never a governed variant or recipe row and never a live tenant.",
+  "invoices/testing/issued-edit-db-harness.ts":
+    "Test-only DB-spec harness of the IF-2a issued-invoice edit specs (invoices/testing, imported only by *.db.spec.ts): it creates throwaway Tenant, User, Customer, Product and Invoice rows (fixed ASCII names built from the run slug) in its own `qa-*` tenants (assertTestTenant), never a governed variant or recipe row and never a live tenant.",
   "legacy-import/testing/stage-db-harness.ts":
     "Test-only seeding harness of the W-1437 A3 staging DB specs (legacy-import/testing, imported only by *.db.spec.ts): it creates throwaway Tenant rows (a fixed ASCII name built from the label and the run slug) in `qa-a3-*` tenants after assertTestTenant, never a governed variant or recipe row and never a live tenant.",
   // (B964-1 closed the tenant-mirror's admin-username path: it falls back to the guarded tenant name, so it calls the guard.)

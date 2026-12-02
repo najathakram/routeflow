@@ -10,6 +10,10 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  enterApiTypecheckGate,
+  waitForRamBeforeSlot,
+} from "../../../scripts/lib/api-typecheck-gate.mjs";
 import { spawnAsync, withHeavySlot } from "../../../scripts/lib/heavy-slot.mjs";
 import {
   HEAP_MB,
@@ -19,7 +23,7 @@ import {
   evaluate,
   lowerBaseline,
 } from "./lib/check-types-ratchet-core.mjs";
-import { RATCHET_SLOT_LABEL, needsHeavySlot } from "./lib/check-types-slot.mjs";
+import { needsHeavySlot, runInOwnSlot } from "./lib/check-types-slot.mjs";
 
 const API_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CONFIG = path.join(API_DIR, "tsconfig.spec.json");
@@ -36,15 +40,28 @@ if (!["check", "--lower-baseline", "--init-baseline"].includes(mode)) {
 // Queue behind the machine-wide heavy slot (a 12 GB heap peaks outside it otherwise). Not in CI, not with RF_HEAVY_SLOT=off, and not
 // when a holder (the pre-push verify) already exports RF_HEAVY_SLOT_TOKEN: then this process just runs. Otherwise re-run this same
 // script inside the slot; the child inherits the token, so it takes the plain path below.
+// The RAM floor is waited for BEFORE the slot is taken, holding nothing (Mac 12-02: a RAM wait inside the slot starved 7 jobs).
 if (needsHeavySlot(process.env)) {
-  const code = await withHeavySlot({ label: RATCHET_SLOT_LABEL }, async () => {
-    const r = await spawnAsync(process.execPath, [
-      fileURLToPath(import.meta.url),
-      ...process.argv.slice(2),
-    ]);
-    return r.status ?? 1;
+  const code = await runInOwnSlot({
+    waitForRam: waitForRamBeforeSlot,
+    withSlot: withHeavySlot,
+    runChild: async () => {
+      const r = await spawnAsync(process.execPath, [
+        fileURLToPath(import.meta.url),
+        ...process.argv.slice(2),
+      ]);
+      return r.status ?? 1;
+    },
   });
   process.exit(code);
+}
+
+// One API type check per machine and a free-RAM floor, inside a heavy slot or not (a verify holding a slot skips the
+// slot above, so two verifies ran two ~12 GB workers at once on 2026-11-30). Waits; past its max wait it fails, never skips.
+const gate = await enterApiTypecheckGate();
+if (!gate.ok) {
+  console.error(gate.reason);
+  process.exit(gate.code);
 }
 
 const heapFlag = `--max-old-space-size=${HEAP_MB}`;
@@ -55,6 +72,7 @@ const res = spawnSync(process.execPath, [heapFlag, WORKER, CONFIG], {
   maxBuffer: 512 * 1024 * 1024,
   env: { ...process.env, NODE_OPTIONS: nodeOptions },
 });
+gate.release();
 
 const oom = classifyWorkerExit(res);
 if (oom) {

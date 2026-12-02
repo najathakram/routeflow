@@ -1458,6 +1458,41 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
       },
     },
   },
+  {
+    key: "import_opening_balances",
+    grant: { override: false, plan: false, mode: true },
+    nature: { purpose: "commercial", category: "office_tools" },
+    keywords: ["opening balance", "open invoices", "unapplied credit", "cutover", "migration"],
+    kind: "boolean",
+    area: "finance",
+    label: "Opening balances import",
+    description:
+      "Lets this business stage its old system's open invoices and credits for review. Nothing posts.",
+    gate: {
+      via: "none",
+      state: "none",
+      added: "2026-12-01",
+      routes: [],
+      grantPath: NEW_ROW_GRANT_PATH,
+      backfill: NEW_ROW_BACKFILL,
+    },
+    billing: { skus: [], selfService: false },
+    defaultGranted: true,
+    // IF-3a: a config row, not an addon or plan-flag gate. Unset (no row) is off: the opening-items routes are a 404
+    // until the tenant's mode is "on" AND LEGACY_IMPORT_ENABLED is "true" (OpeningItemsService.requireOn).
+    config: {
+      fallbackMode: "unset",
+      modes: {
+        unset: {
+          label: "Not configured (off)",
+          available: true,
+          lifecycle: "ga",
+          settings: [],
+        },
+        on: { label: "On", available: true, lifecycle: "ga", settings: [] },
+      },
+    },
+  },
 ];
 
 // ── Derived: byte-identical projection of today's ADDON_GATE_REGISTRY. ─────────────────────────

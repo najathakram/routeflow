@@ -1030,7 +1030,7 @@ describeDb(
                 status: "DRAFT",
                 allocations: [{ invoiceId: s.invoiceId, amount: 20 }],
               } as any,
-              { source: "STAFF_ALLOCATION" },
+              { source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
             ),
           ),
         );
@@ -1124,7 +1124,7 @@ describeDb(
             status: "PAID",
             allocations: [{ invoiceId: s.invoiceId, amount: 20 }],
           } as any,
-          { source: "STAFF_ALLOCATION" },
+          { source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
         ),
       );
     const customerOf = async (invoiceId: string) =>

@@ -45,7 +45,6 @@ import {
   Select,
   Modal,
   Input,
-  StatCard,
   cn,
   TAP_TARGET,
   useToast,
@@ -97,7 +96,7 @@ import {
   useUpdateCustomerAddress,
   useDeleteCustomerAddress,
   useCustomerStatement,
-  useCustomerAdvancePayments,
+  useCustomerAdvanceHistory,
   useCreateAdvancePayment,
   useCustomerPrices,
   useUpsertCustomerPrice,
@@ -126,7 +125,7 @@ import {
   useUploadCustomerDocuments,
   useDeleteCustomerDocument,
   type CustomerDocument,
-  type AdvancePayment,
+  type AdvancePaymentHistoryRow,
   type CustomerPrice,
   type ContactPerson,
   type CustomerTag,
@@ -1883,6 +1882,18 @@ function DocumentsTab({ customerId }: { customerId: string }) {
 
 // ── Page ──────────────────────────────────────────────────────────────────────
 
+/**
+ * B1397: shown on a history row the server flags `available: false`, by the reason it sends (SA-C 7316766137). A
+ * pending payment waits to clear (the statement's own word); a voided one never will, so it never says so.
+ */
+const ADVANCE_UNAVAILABLE: Record<
+  NonNullable<AdvancePaymentHistoryRow["unavailableReason"]>,
+  string
+> = {
+  pending: `${STATEMENT_COPY.waitingToClear}. It can be applied once the payment clears.`,
+  void: "Its payment was voided, so it can't be applied.",
+};
+
 function CustomerDetailPageInner({ id }: { id: string }) {
   const tenantDay = useTenantToday(); // row 325: the business's own day (undefined until the zone is known)
   const { setTitle } = usePageTitle();
@@ -1935,7 +1946,7 @@ function CustomerDetailPageInner({ id }: { id: string }) {
   const generateOrder = useGenerateTemplateOrderAction(); // row 510 Q2: a manual Generate is judged for the clicker
 
   const { data: statement, isError: statementFailed } = useCustomerStatement(id);
-  const { data: advancePayments } = useCustomerAdvancePayments(id);
+  const { data: advancePayments } = useCustomerAdvanceHistory(id);
   const createAdvance = useCreateAdvancePayment();
   const queryClient = useQueryClient();
 
@@ -2399,19 +2410,12 @@ function CustomerDetailPageInner({ id }: { id: string }) {
         {/* ── Profile tab ────────────────────────────────────────── */}
         <Tabs.Content value="profile" className="mt-5 focus:outline-none">
           <div className="space-y-5">
-            {/* Stat cards — key numbers foregrounded, all from already-loaded data */}
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <StatCard
-                label="Orders"
-                value={ordersError ? "—" : orderCount}
-                icon={<FileText className="h-5 w-5" />}
-              />
-            </div>
             <CustomerMoneyOverview
               customerId={id}
               statement={statement}
               statementFailed={statementFailed}
               onViewInvoices={() => setActiveTab("invoices")}
+              onViewBilling={() => setActiveTab("billing")}
             />
 
             {/* New fields & tags row */}
@@ -2429,6 +2433,12 @@ function CustomerDetailPageInner({ id }: { id: string }) {
                       <InfoRow icon={Phone} label="Mobile" value={customer.mobile} />
                     )}
                     <InfoRow icon={Phone} label="Phone" value={customer.phone ?? "\u2014"} />
+                    {/* R-454: the order count sits with the other facts, not as a lone stat card in a 3-column grid. */}
+                    <InfoRow
+                      icon={FileText}
+                      label="Orders"
+                      value={ordersError ? "—" : String(orderCount)}
+                    />
                     <InfoRow
                       icon={FileText}
                       label="Customer Since"
@@ -3578,14 +3588,14 @@ function CustomerDetailPageInner({ id }: { id: string }) {
               {(advancePayments ?? []).length > 0 && (
                 <Card title="Advance payments">
                   <ul className="-mx-6 -mb-6 divide-y divide-surface-border">
-                    {(advancePayments ?? []).map((ap: AdvancePayment) => (
+                    {(advancePayments ?? []).map((ap: AdvancePaymentHistoryRow) => (
                       <li key={ap.id} className="px-6 py-3">
                         <div className="flex items-center justify-between">
                           <span className="text-sm font-semibold text-navy">
                             {fmt(Number(ap.amount))}
                           </span>
                           <span
-                            className={`text-xs font-medium ${Number(ap.balance) > 0 ? "text-success" : "text-navy/70"}`}
+                            className={`text-xs font-medium ${Number(ap.balance) > 0 && ap.available !== false ? "text-success" : "text-navy/70"}`}
                           >
                             {fmt(Number(ap.balance))} left
                           </span>
@@ -3595,6 +3605,11 @@ function CustomerDetailPageInner({ id }: { id: string }) {
                           {ap.reference ? ` \u00b7 ${ap.reference}` : ""} {"\u00b7"}{" "}
                           {fmtDate(ap.createdAt)}
                         </p>
+                        {ap.available === false && (
+                          <p className="mt-0.5 text-xs text-amber-700">
+                            {ADVANCE_UNAVAILABLE[ap.unavailableReason ?? "void"]}
+                          </p>
+                        )}
                         <ReviewFlagNotice notes={ap.notes} role={user?.role} compact />
                       </li>
                     ))}

@@ -372,8 +372,11 @@ describe("order-lock callers: every order<->invoice billing-state writer takes t
       (c) => c.site !== `${IS}#recomputeOrderFromInvoices`,
     );
     expect(calls.length).toBeGreaterThan(0);
+    // B1530 R-612: an explicit `undefined` tx with the acting user's id third still passes no tx
     for (const c of calls)
-      expect(c.args).toMatch(/recomputeOrderFromInvoices\([^,()]*(\([^)]*\))?[^,()]*\)$/);
+      expect(c.args).toMatch(
+        /recomputeOrderFromInvoices\([^,()]*(\([^)]*\))?[^,()]*(, undefined, [\w?.]+)?\)$/,
+      );
     // and the advisory wraps the transaction, not the other way round
     const fo = read("invoices/finalize-order-recompute.ts");
     const fn = fo.slice(fo.indexOf("export async function withOrderRecomputeLock"));
@@ -533,7 +536,7 @@ describe("SA-893: every transaction takes Return -> Order -> Invoice -> CreditNo
     "invoices/invoices.service.ts#unvoidInvoice": "Order > Invoice",
     "invoices/invoices.service.ts#voidInvoice": "Order > Invoice",
     "invoices/invoices.service.ts#voidInvoiceInTx": "Invoice > CreditNote",
-    "invoices/invoices.service.ts#writeStandalonePayment": "Order > Invoice",
+    "invoices/standalone-payment-writer.ts#writeStandalonePayment": "Order > Invoice",
     "invoices/locked-invoice-edit.ts#loadLockedInvoiceForEdit": "Order > Invoice",
     "invoices/order-billing-lock.ts#inOrderBillingTx": "Order > Invoice",
     "invoices/order-billing-lock.ts#withOrderBillingLock": "Order > Invoice",

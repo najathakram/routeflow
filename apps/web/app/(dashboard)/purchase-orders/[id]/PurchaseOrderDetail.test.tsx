@@ -1,5 +1,5 @@
 import * as React from "react";
-import { render, screen, fireEvent, within } from "@testing-library/react";
+import { act, render, screen, fireEvent, within, waitFor } from "@testing-library/react";
 import { PurchaseOrderDetail } from "./PurchaseOrderDetail";
 import { poActions } from "./po-detail-logic";
 import { fmtDate } from "@/lib/formatting";
@@ -8,12 +8,14 @@ const setTitle = jest.fn();
 jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle }) }));
 jest.mock("@routeflow/ui/web", () => {
   const actual = jest.requireActual("@routeflow/ui/web");
-  return { ...actual, useToast: () => ({ toast: jest.fn() }) };
+  return { ...actual, useToast: () => ({ toast }) };
 });
 
 const refetch = jest.fn();
 const sendMutate = jest.fn();
 const closeMutate = jest.fn();
+const pdfMutateAsync = jest.fn();
+const toast = jest.fn();
 let poState: { data?: unknown; isLoading: boolean; isError: boolean; error?: unknown } = {
   isLoading: false,
   isError: false,
@@ -25,6 +27,7 @@ jest.mock("@/lib/api/inventory", () => ({
   usePurchaseOrder: () => ({ ...poState, refetch }),
   useSendPurchaseOrder: () => ({ mutate: sendMutate, isPending: false }),
   useClosePurchaseOrder: () => ({ mutate: closeMutate, isPending: false }),
+  usePurchaseOrderPdf: () => ({ mutateAsync: pdfMutateAsync, isPending: false }),
   useReceivePurchaseOrder: () => ({ mutate: jest.fn(), isPending: false }),
   useUpdatePurchaseOrder: () => ({ mutate: jest.fn(), isPending: false }),
   useSuppliers: () => ({ data: [{ id: "s1", name: "Acme Supply", isActive: true }] }),
@@ -113,18 +116,169 @@ describe("PurchaseOrderDetail", () => {
     expect(setTitle).toHaveBeenCalledWith("PO-0007");
   });
 
-  it("DRAFT offers Edit and Send only; Send mutates", () => {
+  it("DRAFT offers Edit, Send to supplier and Mark as sent, and no Receive or Close", () => {
     show(po());
     expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Send to supplier" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Mark as sent" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Receive" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    expect(sendMutate).toHaveBeenCalledWith("po1", expect.anything());
+  });
+
+  describe("W-1477 S3b: sending the PO to the supplier", () => {
+    const withEmail = (over: Record<string, unknown> = {}) =>
+      po({
+        supplier: { id: "s1", name: "Acme Supply", isActive: true, email: "orders@acme.test" },
+        ...over,
+      });
+
+    it("Send to supplier opens a dialog with the supplier address and says the notes print on the PDF", () => {
+      show(withEmail());
+      fireEvent.click(screen.getByRole("button", { name: "Send to supplier" }));
+      const dialog = screen.getByRole("dialog");
+      expect(within(dialog).getByLabelText("Email to")).toHaveValue("orders@acme.test");
+      expect(within(dialog).getByText("Notes print on the PDF.")).toBeInTheDocument();
+      expect(sendMutate).not.toHaveBeenCalled();
+    });
+
+    it("sends with email to the address in the field, which may be edited for this one send", () => {
+      show(withEmail());
+      fireEvent.click(screen.getByRole("button", { name: "Send to supplier" }));
+      const dialog = screen.getByRole("dialog");
+      fireEvent.change(within(dialog).getByLabelText("Email to"), {
+        target: { value: "  buyer@acme.test " },
+      });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Send" }));
+      expect(sendMutate).toHaveBeenCalledWith(
+        { id: "po1", email: true, to: "buyer@acme.test" },
+        expect.anything(),
+      );
+    });
+
+    it("toasts SA-C's words: who it went to, or that it did not go", () => {
+      show(withEmail());
+      fireEvent.click(screen.getByRole("button", { name: "Send to supplier" }));
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Send" }));
+      const opts = sendMutate.mock.calls[0]?.[1] as {
+        onSuccess: (r: { sentTo?: string }) => void;
+        onError: (e: unknown) => void;
+      };
+      opts.onSuccess({ sentTo: "orders@acme.test" });
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "Sent PO-0007 to orders@acme.test.", variant: "success" }),
+      );
+      opts.onError({ response: { data: { message: "Email is not set up for this business." } } });
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "Couldn't send PO-0007. Try again.",
+          description: "Email is not set up for this business.",
+          variant: "error",
+        }),
+      );
+    });
+
+    it("R-610: an email that went out but whose status did not move says it was sent, never 'Couldn't send'", () => {
+      show(withEmail());
+      fireEvent.click(screen.getByRole("button", { name: "Send to supplier" }));
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Send" }));
+      const opts = sendMutate.mock.calls[0]?.[1] as { onError: (e: unknown) => void };
+      act(() =>
+        opts.onError({
+          response: {
+            data: { code: "PO_SENT_STATUS_PENDING", message: "Sent PO-0007 to x, but …" },
+          },
+        }),
+      );
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "Sent PO-0007, but its status didn't update. Refresh to see it.",
+          variant: "warning",
+        }),
+      );
+      expect(toast).not.toHaveBeenCalledWith(
+        expect.objectContaining({ title: "Couldn't send PO-0007. Try again." }),
+      );
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("with no supplier email, Send to supplier is disabled and says why", () => {
+      show(po());
+      expect(screen.getByRole("button", { name: "Send to supplier" })).toBeDisabled();
+      expect(
+        screen.getByText("Add an email for this supplier to send the PO."),
+      ).toBeInTheDocument();
+    });
+
+    it("Mark as sent marks it without an email and says so", () => {
+      show(po());
+      fireEvent.click(screen.getByRole("button", { name: "Mark as sent" }));
+      expect(sendMutate).toHaveBeenCalledWith({ id: "po1" }, expect.anything());
+      const opts = sendMutate.mock.calls[0]?.[1] as { onSuccess: () => void };
+      opts.onSuccess();
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "PO-0007 marked as sent.", variant: "success" }),
+      );
+    });
+
+    // R-610 LOW: a tab opened after the request answers is stopped by popup blockers, so the tab is claimed on the
+    // click, before the request, and pointed at the signed URL when it arrives.
+    it.each(["DRAFT", "SENT", "CLOSED"])(
+      "%s: Download PDF claims the tab on the click, then opens the signed URL in it",
+      async (status) => {
+        const tab = { location: { href: "" }, opener: {} as unknown, close: jest.fn() };
+        const open = jest.spyOn(window, "open").mockImplementation(() => tab as unknown as Window);
+        let answer!: (url: string) => void;
+        pdfMutateAsync.mockReturnValue(new Promise<string>((r) => (answer = r)));
+        show(po({ status }));
+        fireEvent.click(screen.getByRole("button", { name: "Download PDF" }));
+        expect(open).toHaveBeenCalledWith("", "_blank");
+        expect(tab.opener).toBeNull();
+        expect(pdfMutateAsync).toHaveBeenCalledWith("po1");
+        answer("https://files.example/po.pdf");
+        await waitFor(() => expect(tab.location.href).toBe("https://files.example/po.pdf"));
+        expect(tab.close).not.toHaveBeenCalled();
+        open.mockRestore();
+      },
+    );
+
+    it("Download PDF with the tab refused falls back to a download link", async () => {
+      const open = jest.spyOn(window, "open").mockImplementation(() => null);
+      const clicked: Array<{ href: string; download: string }> = [];
+      const click = jest.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+        this: HTMLAnchorElement,
+      ) {
+        clicked.push({ href: this.href, download: this.download });
+      });
+      pdfMutateAsync.mockResolvedValue("https://files.example/po.pdf");
+      show(po());
+      fireEvent.click(screen.getByRole("button", { name: "Download PDF" }));
+      await waitFor(() =>
+        expect(clicked).toEqual([
+          { href: "https://files.example/po.pdf", download: "PO-0007.pdf" },
+        ]),
+      );
+      click.mockRestore();
+      open.mockRestore();
+    });
+
+    it("Download PDF that fails closes the claimed tab and says so", async () => {
+      const tab = { location: { href: "" }, opener: null, close: jest.fn() };
+      const open = jest.spyOn(window, "open").mockImplementation(() => tab as unknown as Window);
+      pdfMutateAsync.mockRejectedValue(new Error("boom"));
+      show(po());
+      fireEvent.click(screen.getByRole("button", { name: "Download PDF" }));
+      await waitFor(() => expect(tab.close).toHaveBeenCalled());
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "Couldn't open the PDF for PO-0007. Try again." }),
+      );
+      open.mockRestore();
+    });
   });
 
   it("SENT offers Receive and Close, and Receive opens the existing modal for this PO", () => {
     show(po({ status: "SENT" }));
-    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Send to supplier" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Mark as sent" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Receive" }));
     expect(screen.getByTestId("receive-modal")).toHaveTextContent("PO-0007");
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
@@ -137,11 +291,12 @@ describe("PurchaseOrderDetail", () => {
     expect(screen.getByTestId("edit-modal")).toHaveTextContent("PO-0007");
   });
 
-  it("CLOSED has no actions at all", () => {
+  it("CLOSED has no actions but the PDF download", () => {
     show(po({ status: "CLOSED" }));
-    for (const name of ["Edit", "Send", "Receive", "Close"]) {
+    for (const name of ["Edit", "Send to supplier", "Mark as sent", "Receive", "Close"]) {
       expect(screen.queryByRole("button", { name })).toBeNull();
     }
+    expect(screen.getByRole("button", { name: "Download PDF" })).toBeInTheDocument();
   });
 
   it("receipts: empty copy, then a populated list that flags a reversal", () => {
@@ -189,6 +344,41 @@ describe("PurchaseOrderDetail", () => {
     expect(within(rows[0]).getByText("Received")).toBeInTheDocument();
     expect(within(rows[1]).getByText("Correction")).toBeInTheDocument();
     expect(within(rows[2]).getByText("Received")).toBeInTheDocument();
+  });
+
+  it("receipts say who received each entry, and a dash when no user was recorded (W-1477 S2a)", () => {
+    show(
+      po({
+        status: "PARTIAL",
+        receipts: [
+          {
+            id: "m2",
+            kind: "RECEIPT",
+            productId: "p1",
+            productName: "Widget",
+            quantity: 20,
+            unitCost: 6,
+            at: "2026-10-03T10:00:00.000Z",
+            receivedBy: { id: "u1", username: "acme-receiver" },
+          },
+          {
+            id: "m1",
+            kind: "RECEIPT",
+            productId: "p1",
+            productName: "Widget",
+            quantity: 5,
+            unitCost: 6,
+            at: "2026-10-02T10:00:00.000Z",
+            receivedBy: null,
+          },
+        ],
+      }),
+    );
+    const section = screen.getByRole("region", { name: "Receipts" });
+    expect(within(section).getByRole("columnheader", { name: "By" })).toBeInTheDocument();
+    const rows = within(section).getAllByRole("row").slice(1);
+    expect(within(rows[0]).getByText("acme-receiver")).toBeInTheDocument();
+    expect(within(rows[1]).getByText("—")).toBeInTheDocument();
   });
 
   it("links the bill (Open bill) when the plan has bills, and not otherwise", () => {

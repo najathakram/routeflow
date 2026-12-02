@@ -16,7 +16,6 @@ import { afterIssuedEditInTx, primeIssuedDisplay, writeIfFigureFree } from "./is
 import {
   assertEditFits,
   assertPaymentFits,
-  assertUnconfirmedAllocationFits,
   flagUnconfirmedOverReserved,
   withNoLongerFits,
 } from "./confirmed-basis";
@@ -37,8 +36,12 @@ import { statusFromPayments } from "./invoice-status";
 import { readInvoiceLayout } from "./invoice-layout";
 import * as acct from "../customers/invoice-account-balance"; // SA-1197: the invoice account block
 import { voidPaymentInTx } from "./payment-void-tx";
+import {
+  creditAdvanceBalanceInTx,
+  reverseAdvanceBalanceInTx,
+} from "../customers/advance-balance-write";
 import { TENANT_ZONE_SELECT, configuredZone, tenantTimeZone } from "../common/tenant-time-zone";
-import { givenPaidInstant, paidInstantOf, settledInstantOf } from "../common/paid-instant";
+import { givenPaidInstant, settledInstantOf } from "../common/paid-instant";
 import { resolveEditedPaymentDates } from "./payment-edit-dates";
 import { assertNoDuplicateLineIds } from "../common/duplicate-line-ids";
 import { StorageService } from "../storage/storage.service";
@@ -53,7 +56,6 @@ import {
   copyCategoryTaxSnapshot,
   roundMoney,
   normalizeBoxesPieces,
-  OVERPAID_EPSILON,
 } from "@routeflow/pricing";
 import {
   DISCOUNT_SOURCE_SELECT,
@@ -100,6 +102,7 @@ import {
   finalizeOrderRecompute,
   withOrderRecomputeLock,
 } from "./finalize-order-recompute";
+import { settleBackSyncStock } from "./backsync-stock-settle";
 import {
   billableQtyFromBasis,
   deliveredBasisByLine,
@@ -146,7 +149,6 @@ import {
   SetCheckStatusDto,
   StandalonePaymentDto,
   type StandalonePaymentOpts,
-  type StandalonePaymentResult,
   UpdatePaymentDto,
   WriteOffDto,
 } from "./dto/create-invoice.dto";
@@ -210,7 +212,7 @@ import {
   withOrderBillingLock,
 } from "./order-billing-lock";
 import { reconcileSplitOrderDrafts, type SplitReconcileDeps } from "./split-draft-reconcile";
-import { auditDeliberateOverpayment, auditRestatement, countLinesChanged } from "./invoice-audit";
+import { auditRestatement, countLinesChanged } from "./invoice-audit";
 import { rebuildKeptItems } from "./kept-invoice-lines";
 import { assertSalesNotLockedForEdit } from "../regulated/filing-lock";
 import {
@@ -241,6 +243,8 @@ import {
 import { loadResyncInputs } from "./resync-plan";
 import { issueDateStamp, addCalendarDays, startOfCalendarDay } from "../common/calendar-date";
 import { termDays } from "./payment-terms"; // W-1487: one table (Net 7/90/custom Net N)
+import { resolveDefaultTermsFor, type DefaultTerms } from "./default-terms"; // C-2 commit 1 (ratchet)
+import * as credit from "./invoice-credit-gate"; // C-2: the credit limit on plain invoices
 import { calendarFieldStamp, dueDateStamps, dueStamp, numberYear } from "./invoice-due-dates";
 import { counterPay, type CounterPayOpts, type TillUser } from "./counter-payment-guard";
 import { API_ERROR_CODES } from "../common/api-error-codes";
@@ -282,22 +286,20 @@ import type { InvoiceEditHeaders } from "./locked-invoice-edit";
 import { resolveLineUnits } from "../products/line-units";
 import { assertUnitLineSplit } from "../orders/unit-line-split";
 import { prepareUnitLadders, requestsUnit } from "../orders/unit-line-build";
-import { assertDraftHasNoExcess, standaloneAllocationTotals } from "./standalone-payment-totals";
+import { roundMoneyOrNull, StandalonePaymentWriter } from "./standalone-payment-writer";
 import { retryCreditTx, retryOnTxConflict } from "../common/tx-retry";
 import { AfterCommit, gatewayFor, withAfterCommit } from "../common/after-commit";
 import {
   lockInvoiceRow,
-  lockInvoicesForPayment,
   nextSentStatus,
   assertPayable,
-  assertStandalonePayable,
   sendRefusal,
   voidRefusal,
   externalPaidOn,
 } from "./invoice-send-guard";
 import { writeOffInvoice } from "./invoice-write-off";
 import { updateInvoiceTerms } from "./invoice-terms-edit";
-import { invoiceStaffDetailFields } from "./invoice-edit-policy";
+import { invoiceStaffDetailFields, readCorrectIssued } from "./invoice-edit-policy";
 import {
   reopenInvoiceFlow,
   revertInvoiceToDraftFlow,
@@ -312,8 +314,6 @@ import {
   isTerminalOrderStatus,
 } from "../common/terminal-order-statuses";
 
-/** #2293: round a nullable money field; `null` (clear) and `undefined` (leave as is) pass through. */
-const roundMoneyOrNull = (v: number | null | undefined) => (v == null ? v : roundMoney(v));
 export { addCalendarDays } from "../common/calendar-date";
 
 // P5-12 / post-dated check payments PR-1: `CHECK_TRANSITIONS` (legal FORWARD transitions for
@@ -331,6 +331,9 @@ export type { StandalonePaymentResult } from "./dto/create-invoice.dto";
 @Injectable()
 export class InvoicesService {
   private readonly logger = new Logger(InvoicesService.name);
+  private creditDeps() {
+    return { prisma: this.prisma, entitlements: this.entitlements, logger: this.logger };
+  }
 
   constructor(
     private readonly prisma: PrismaService,
@@ -357,69 +360,9 @@ export class InvoicesService {
     return stampMsrpSnapshots(this.prisma, this.authority, db, customerId, itemsData);
   }
 
-  /**
-   * Resolve the effective default invoice terms and corresponding due-days offset.
-   *
-   * A per-customer `defaultPaymentTerms` override ("this customer is always Net
-   * 60") wins over the tenant SystemConfig default when one is set; otherwise
-   * falls back to the existing tenant-only behavior. Callers that generate an
-   * invoice FROM an order should pass the order's customerId so the customer's
-   * override is honored.
-   *
-   * Also carries back the customer's `defaultDepositPercent` (or null) from the
-   * SAME customer row — order-generation callers use it to auto-apply the
-   * customer's "50% upfront" deposit default without a second query.
-   *
-   * Also resolves `effectiveDepositPercent`: the tenant-wide deposit default
-   * (`invoice.depositDefaultPercent`, WP-D1) folded against the customer's own
-   * override. The customer ALWAYS wins when it's explicitly set — a positive
-   * value is their percent, an explicit 0 is an opt-out — and only a customer
-   * with NO override (null/undefined) inherits the tenant default. Callers that
-   * generate an invoice FROM an order use this (not customerDepositPercent) to
-   * decide the deposit that actually applies.
-   */
-  async resolveDefaultTerms(customerId?: string): Promise<{
-    terms: string;
-    dueDays: number;
-    customerDepositPercent: number | null;
-    effectiveDepositPercent: number | null;
-  }> {
-    let customerDepositPercent: number | null = null;
-    let terms: string;
-    let dueDays: number;
-    if (customerId) {
-      const customer = await this.prisma.forTenant().customer.findFirst({
-        where: { id: customerId },
-        select: { defaultPaymentTerms: true, defaultDepositPercent: true },
-      });
-      customerDepositPercent =
-        customer?.defaultDepositPercent != null ? Number(customer.defaultDepositPercent) : null;
-      if (customer?.defaultPaymentTerms) {
-        terms = customer.defaultPaymentTerms;
-        dueDays = termDays(terms) ?? 30;
-      } else {
-        const stored = await this.systemConfig.get("invoice.defaultTerms");
-        terms = stored || "Net 30";
-        dueDays = termDays(terms) ?? 30;
-      }
-    } else {
-      const stored = await this.systemConfig.get("invoice.defaultTerms");
-      terms = stored || "Net 30";
-      dueDays = termDays(terms) ?? 30;
-    }
-    // Customer wins when SET: >0 = their percent, 0 = explicit opt-out.
-    // null/undefined = inherit the tenant default (if any).
-    const tenantDepositRaw = await this.systemConfig.get("invoice.depositDefaultPercent");
-    const tenantDepositPercent = tenantDepositRaw ? Number(tenantDepositRaw) : null;
-    const effectiveDepositPercent =
-      customerDepositPercent != null
-        ? customerDepositPercent > 0
-          ? customerDepositPercent
-          : null
-        : tenantDepositPercent && tenantDepositPercent > 0
-          ? tenantDepositPercent
-          : null;
-    return { terms, dueDays, customerDepositPercent, effectiveDepositPercent };
+  /** The effective default terms + deposit for a customer (body: default-terms.ts, size ratchet). */
+  resolveDefaultTerms(customerId?: string): Promise<DefaultTerms> {
+    return resolveDefaultTermsFor(this.prisma, this.systemConfig, customerId);
   }
 
   /**
@@ -620,7 +563,9 @@ export class InvoicesService {
     // If the caller wants to immediately send the invoice, transition DRAFT → SENT
     // Row 466: the draft is committed; a send failure must still hand the client its id.
     if (dto.send) {
-      return sendAfterCommit({ invoiceId: invoice.id }, () => this.send(invoice.id));
+      return sendAfterCommit({ invoiceId: invoice.id }, () =>
+        this.send(invoice.id, { principal: actor }),
+      );
     }
 
     return invoice;
@@ -1298,9 +1243,9 @@ export class InvoicesService {
     //    because the office paths above hold no other lock while holding the counter.
     // tenantId is passed explicitly: the fire-and-forget path
     // (createInvoiceFromOrderWithTenant) has no request-context tenant.
-    // W-1485: once, for every sibling. With an explicit tenantId (no request context) the read is where { tenantId, key }.
+    // W-1485: once, for every sibling, always where { tenantId, key }. No tenant at all refuses (coded), never a fallback.
     const seededGrouping = await grouping.seedLineGrouping(
-      tenantId ? grouping.configReaderOf(this.prisma, tenantId) : this.systemConfig,
+      grouping.configReaderOf(this.prisma, tenantId),
     );
     const callerTx = db === this.prisma ? null : db;
     const hoistedBaseNumber = callerTx
@@ -1389,7 +1334,8 @@ export class InvoicesService {
    * voidPayment (which reverses only when a confirmed InvoicePayment is
    * voided) never runs for it. Throws BadRequestException (message matches
    * /advance.*applied/i) if any matching advance was already applied
-   * elsewhere (balance != amount) — same guard voidPayment always had.
+   * elsewhere (balance != amount) — same guard voidPayment always had — or
+   * changed between the read and the write (W-1554: a conditional write).
    * Returns the number of advances reversed.
    */
   async reverseRunAdvancesInTx(
@@ -1404,19 +1350,29 @@ export class InvoicesService {
     const advances = await tx.advancePayment.findMany({
       where: { reference: `RUN:${runId}:STOP:${stopId}` },
     });
+    const applied = (id: string) =>
+      new BadRequestException(
+        `The at-door over-collection advance ${id} has already been applied — release its applications before voiding this payment`,
+      );
     for (const a of advances) {
-      if (Number(a.balance) !== Number(a.amount)) {
-        throw new BadRequestException(
-          `The at-door over-collection advance ${a.id} has already been applied — release its applications before voiding this payment`,
-        );
-      }
+      if (Number(a.balance) !== Number(a.amount)) throw applied(a.id);
+      // W-1554 (SA-1552): the read above takes no lock, so an advance apply (a relative decrement,
+      // customers.service) can commit between it and this write. The write is conditional on the
+      // balance and reference just read: the UPDATE takes the row lock and, at READ COMMITTED,
+      // re-checks its WHERE on the row an in-flight writer committed, so a changed advance matches
+      // nothing and the reversal is refused instead of zeroing money that was just applied.
+      const count = await reverseAdvanceBalanceInTx(tx, a);
+      if (count !== 1) throw applied(a.id);
+      // The note is appended to the row as it is NOW, never rebuilt from the unlocked read above: this tx
+      // holds the row lock since the write, so a note committed meanwhile is kept.
+      const current = await tx.advancePayment.findUnique({
+        where: { id: a.id },
+        select: { notes: true },
+      });
+      const line = `REVERSED ${new Date().toISOString()}: ${reason}`;
       await tx.advancePayment.update({
         where: { id: a.id },
-        data: {
-          balance: 0,
-          reference: `${a.reference}:REVERSED`,
-          notes: `${a.notes ?? ""}\nREVERSED ${new Date().toISOString()}: ${reason}`,
-        },
+        data: { notes: current?.notes ? `${current.notes}\n${line}` : line },
       });
     }
     return advances.length;
@@ -2260,11 +2216,11 @@ export class InvoicesService {
    * lines into phantom box splits). Cancels order lines no invoice bills; preserves the order's
    * effective tax rate. No-op when the order has no surviving (non-void) invoices.
    */
-  async recomputeOrderFromInvoices(orderId: string, tx?: any) {
+  async recomputeOrderFromInvoices(orderId: string, tx?: any, actorId?: string | null) {
     // SA-093 (#1185 round 5, item B) -- see withOrderRecomputeLock's own doc for the deadlock analysis.
     if (!tx) {
       return withOrderRecomputeLock(this.prisma, orderId, (innerTx) =>
-        this.recomputeOrderFromInvoices(orderId, innerTx),
+        this.recomputeOrderFromInvoices(orderId, innerTx, actorId),
       );
     }
     const db = tx;
@@ -2394,6 +2350,9 @@ export class InvoicesService {
       invoices,
       touched,
     });
+    const deps = { logger: this.logger, tenantId }; // B1530: the rewrite settles stock like an order edit
+    if (touched.lines)
+      await settleBackSyncStock(db, deps, order, order.lineItems as any[], actorId);
     // Row 372 MF2: an invoice edit that rewrote the order's lines moves its revision (an open editor is stale).
     await bumpRevisionIfSaleMoved(db, tenantId, order, totals, touched);
     return totals;
@@ -2999,7 +2958,14 @@ export class InvoicesService {
     if (dto.items?.some(requestsUnit) && (inv.status !== InvoiceStatus.DRAFT || inv.orderId)) {
       throw new BadRequestException("Selling by a unit can't be set on an invoice edit yet.");
     }
-    const mode = editModeOf(inv, actor, this.prisma.getTenantId()); // SA-1508: DRAFT, or an admin's issued edit
+    const mode = editModeOf(
+      inv,
+      actor,
+      this.prisma.getTenantId(),
+      // IF-2a: only a PARTIAL or PAID invoice's mode depends on the switch; the lock re-reads it and decides
+      (inv.status === InvoiceStatus.PAID || inv.status === InvoiceStatus.PARTIAL) &&
+        (await readCorrectIssued(this.prisma.forTenant(), this.prisma.getTenantId())),
+    ); // SA-1508: DRAFT, or an admin's issued edit
     await this.assertOrderInvoiceUnlocked(inv);
     resolveShipmentText(dto, inv); // row 507: a CHANGED formula-led carrier / tracking is a coded 400
     // B297 PR5 (D4a): a DRAFT can carry regulated SALE rows (split drafts book them at creation): a line,
@@ -3016,7 +2982,16 @@ export class InvoicesService {
     // #2197: the same literal calendar-day stamp create() writes.
     const issueDate = dto.issueDate ? issueDateStamp(dto.issueDate) : undefined;
     const due = dueDateStamps(dto); // #2256: and the due dates, before either rewrite path runs
-    const edit = { mode, actor, tenantId: this.prisma.getTenantId(), dto, issueDate, due }; // SA-1508 gate context
+    const creditCheck = await credit.issuedEditCreditCheck(() => this.creditDeps(), mode); // C-2: off-tx
+    const edit = {
+      mode,
+      actor,
+      tenantId: this.prisma.getTenantId(),
+      dto,
+      issueDate,
+      due,
+      creditCheck,
+    }; // SA-1508
 
     // units_v1: BOTH rewrite paths — the item replace (re-split at the LIVE pack) and the
     // discount/shipping recompute, whose order back-sync writes onto the linked order's lines.
@@ -3209,7 +3184,7 @@ export class InvoicesService {
       });
       // Backward sync: keep the linked order in step with the edited invoice.
       // SA-233/235: ALWAYS the full coverage recompute (no payload-shape gate); identical rows are skipped inside it.
-      if (inv.orderId) await this.recomputeOrderFromInvoices(inv.orderId);
+      if (inv.orderId) await this.recomputeOrderFromInvoices(inv.orderId, undefined, actor?.sub);
       return updated;
     }
 
@@ -3315,12 +3290,16 @@ export class InvoicesService {
     return assertOrderInvoiceUnlockedFor(this.prisma, this.featureConfig, inv, opts);
   }
 
-  async send(id: string, opts?: { allowPreDelivery?: boolean; suppressNotify?: boolean }) {
+  async send(
+    id: string,
+    opts?: { allowPreDelivery?: boolean; suppressNotify?: boolean; principal?: JwtPayload | null },
+  ) {
     const inv = await this.findOneOrThrow(id);
     const refusal = sendRefusal(inv.status); // #2255: fast pre-tx; markSent re-checks under the lock
     if (refusal) throw new BadRequestException(refusal);
     await this.assertOrderInvoiceUnlocked(inv, opts);
     if (inv.orderId) await assertOrderReviewed(this.prisma.forTenant(), inv.orderId); // SA-1124 PR-1b
+    await credit.assertPlainInvoiceSendCredit(this.creditDeps(), inv, opts?.principal); // C-2
     // P5-13: SENT flip + oldest-first credit auto-apply are ONE atomic operation.
     // Idempotent on re-send. If the tx throws, the send fails — money first.
     const { updated, auto } = await this.markSent(id, inv.orderId);
@@ -3461,7 +3440,7 @@ export class InvoicesService {
     if (refusal) throw new BadRequestException(refusal);
     await this.assertOrderInvoiceUnlocked(inv);
     if (inv.orderId) await assertOrderReviewed(this.prisma.forTenant(), inv.orderId); // SA-1124 PR-1b
-
+    await credit.assertPlainInvoiceSendCredit(this.creditDeps(), inv, opts?.principal); // C-2: before the email
     const recipientEmail = resolveRecipientEmail(overrideEmail, inv.customer?.email);
 
     // R5: fail FAST when no email transport is configured — don't generate a PDF, don't
@@ -3619,11 +3598,8 @@ export class InvoicesService {
     });
     let advances = 0;
     for (const p of advancePays) {
-      const amt = roundMoney(Number(p.amount));
-      await tx.advancePayment.update({
-        where: { id: p.advancePaymentId },
-        data: { balance: { increment: amt } },
-      });
+      // W-1556: the one conditional write; a reversed advance takes nothing back (coded 409, tx rolls back).
+      const amt = await creditAdvanceBalanceInTx(tx, p.advancePaymentId, Number(p.amount));
       await tx.invoicePayment.delete({ where: { id: p.id } });
       advances = roundMoney(advances + amt);
     }
@@ -4663,10 +4639,12 @@ export class InvoicesService {
         (payment as any).advancePaymentId &&
         payment.status !== "VOID"
       ) {
-        await tx.advancePayment.update({
-          where: { id: (payment as any).advancePaymentId },
-          data: { balance: { increment: roundMoney(Number(payment.amount)) } },
-        });
+        // W-1556: the one conditional write; a reversed advance takes nothing back (coded 409, tx rolls back).
+        await creditAdvanceBalanceInTx(
+          tx,
+          (payment as any).advancePaymentId,
+          Number(payment.amount),
+        );
       }
 
       await tx.invoicePayment.delete({ where: { id: paymentId } });
@@ -4812,187 +4790,12 @@ export class InvoicesService {
 
   async recordStandalonePayment(dto: StandalonePaymentDto, opts: StandalonePaymentOpts) {
     // SA-824: a keyed call claims in the money tx below (its first statement) or replays the stored result.
+    const writer = new StandalonePaymentWriter(this.prisma, this.commissionEngine, (count) =>
+      this.nextPaymentNumber(count),
+    );
     return keyedPayment(this.prisma, standalonePaymentKey(dto), opts, (o) =>
-      this.writeStandalonePayment(dto, o ?? opts),
+      writer.writeStandalonePayment(dto, o ?? opts),
     );
-  }
-
-  private async writeStandalonePayment(dto: StandalonePaymentDto, opts: StandalonePaymentOpts) {
-    const tz = await tenantTimeZone(this.prisma); // SA-495a: the tenant's due day, once per call
-    const paymentGroupId = randomUUID();
-    const paidAt = paidInstantOf(dto.paidAt, tz); // SA-943: tenant-local day, today = now
-    // One bank date for the whole allocation group — the money landed once.
-    const settledAt = settledInstantOf(dto.settledAt, tz);
-    const status = dto.status ?? "PAID";
-    // B769 / SA-112: rounded totals, and Σ allocations ≤ payment — refused before any write.
-    const { excess } = standaloneAllocationTotals(dto);
-    assertDraftHasNoExcess(status, excess); // B1385: a draft's leftover must never become an advance
-    // 681 (R5-5): the AdvancePayment below stores dto.customerId, and `allocations: []` (an advance-only receipt)
-    // skips the per-allocation customer match, so the customer is proven here at the writer, before the payment
-    // number is reserved and before the tx opens. Covers the payment-request callers too. No ArrayMinSize.
-    await assertRefsInTenant(this.prisma, { customerIds: [dto.customerId] });
-
-    // Standalone reservation, committed BEFORE the payment tx opens (B269): a
-    // rolled-back booking burns the reserved block instead of re-minting the
-    // same number on retry, and a null tenant is refused instead of falling
-    // back to the shared "singleton" counter (which is how two tenants' first
-    // settlements used to collide on the GLOBAL paymentNumber unique).
-    const { tenantShort, start } = await this.nextPaymentNumber(dto.allocations.length);
-
-    // #2472 (1): a multi-invoice payment can deadlock (40P01) with completeWithPayment — re-run it.
-    // W-769: displaced rows are collected per attempt (a retried tx starts empty) and handed out once, after commit
-    let displacedRun: Array<[string, string[]]> = [];
-    const committed = await retryOnTxConflict(`standalone payment group=${paymentGroupId}`, () =>
-      this.prisma.tenantTransaction(async (tx) => {
-        displacedRun = [];
-        await opts?.claim?.(tx); // SA-824: the key claim is the FIRST statement (throws, unwritten, when held)
-        // B311: the buyer/online path's anti-overpay guard reads the invoice's balance and
-        // THEN checks it — with no row lock between the two, a concurrent office payment on the
-        // same invoice could commit in between, and this check would still pass against the
-        // STALE balance it already read, overpaying the invoice exactly like B310's wallet race.
-        // Lock every allocation's invoice FIRST, all in ONE statement in id-sorted order —
-        // Opus review (F39): taking them one at a time inside the loop below (in whatever order
-        // the caller's `allocations` array happens to list them) would let two concurrent
-        // multi-allocation calls acquire the same two rows in opposite orders and deadlock
-        // (db-locks.ts's "take rows in a consistent order" rule). Plain blocking `FOR UPDATE`,
-        // not the house `lockRowsNoWait` NOWAIT primitive: the competing office payment takes NO
-        // explicit lock of its own — it just INSERTs an InvoicePayment, which only holds `FOR KEY
-        // SHARE` on the parent Invoice row — and `FOR NO KEY UPDATE` does NOT conflict with `FOR
-        // KEY SHARE`, so NOWAIT here would not actually exclude that writer; `FOR UPDATE` does.
-        // SA-404f F1: now UNCONDITIONAL, and Order → Invoice (SA-214) — every standalone payment,
-        // not only the buyer path, reads its invoices' status under the lock a void also takes.
-        await lockInvoicesForPayment(
-          tx,
-          dto.allocations.map((a) => a.invoiceId),
-        );
-
-        const payments: any[] = [];
-        for (let i = 0; i < dto.allocations.length; i++) {
-          const alloc = dto.allocations[i];
-          const paymentNumber = `PAY-${tenantShort}-${String(start + i).padStart(4, "0")}`;
-
-          // Validate invoice belongs to customer and is not voided. F03/R1:
-          // CONFIRMED (PAID) rows only feed the balance check below.
-          const invoice = await tx.invoice.findFirst({
-            where: { id: alloc.invoiceId, customerId: dto.customerId },
-            include: { payments: { where: CONFIRMED_PAYMENT } },
-          });
-          if (!invoice)
-            throw new NotFoundException(`Invoice ${alloc.invoiceId} not found for customer`);
-          assertStandalonePayable(invoice.status, alloc.invoiceId, opts?.source); // B1396: LOCKED row
-          // SA-1124 PR-1b: staff money waits for the price review; money that already moved at the processor never does
-          if (opts?.source !== "STRIPE_SETTLE" && invoice.orderId)
-            await assertOrderReviewed(tx, invoice.orderId);
-          if (opts?.assertAllocationsWithinBalance) {
-            const alreadyPaid = sumConfirmed(invoice.payments);
-            const balance = roundMoney(Number(invoice.total) - alreadyPaid);
-            if (alloc.amount > balance + 0.001) {
-              // Rolls back the whole group; the caller recomputes and retries.
-              throw new ConflictException(
-                `Payments on invoice ${invoice.invoiceNumber} changed while this payment was being prepared — please retry.`,
-              );
-            }
-          }
-
-          // W-769 (SA-922 answer 1): an unconfirmed (DRAFT) allocation must fit CAPACITY (#3645); a PAID one is [L-O2]'s
-          // CONFIRMED_BASIS_ALLOW_OVERPAY (never refused by an unconfirmed row; the rows it displaces are flagged below)
-          await assertUnconfirmedAllocationFits(
-            tx,
-            { id: alloc.invoiceId, total: invoice.total },
-            roundMoney(alloc.amount),
-            status,
-          );
-          const payment = await tx.invoicePayment.create({
-            data: {
-              invoiceId: alloc.invoiceId,
-              amount: roundMoney(alloc.amount),
-              method: dto.method as any,
-              paidAt,
-              settledAt,
-              bankCharges: roundMoneyOrNull(dto.bankCharges),
-              reference: dto.reference,
-              notes: dto.notes,
-              status: status as any,
-              paymentNumber,
-              paymentGroupId,
-              checkStatus: dto.method === "CHECK" ? CheckStatus.RECORDED : null,
-            },
-          });
-          payments.push(payment);
-
-          // #2255 / SA-404d R2: EVERY payment updates its Invoice row in this tx, unconditionally — a
-          // PENDING/DRAFT payment is blocking money too, and the real UPDATE takes the row lock, so a
-          // concurrent void conflicts (40001) and its retry re-reads it (the #2258 writer invariant).
-          let invoiceData: Prisma.InvoiceUpdateInput = { updatedAt: new Date() };
-          if (status === "PAID") {
-            const at = { id: alloc.invoiceId, tenantId: invoice.tenantId, total: invoice.total };
-            const displaced = await flagUnconfirmedOverReserved(tx, at, payment.id);
-            if (displaced.length > 0) displacedRun.push([alloc.invoiceId, displaced]);
-            // F03/R1: CONFIRMED (PAID) rows only feed recomputeStatus.
-            const allPayments = await tx.invoicePayment.findMany({
-              where: { invoiceId: alloc.invoiceId, ...CONFIRMED_PAYMENT },
-            });
-            const totalPaid = sumConfirmed(allPayments);
-            // [L-O2] the ONE "PAID" caller: the operator's deliberate overpayment stays PAID, audited.
-            const newStatus = statusFromPayments(
-              totalPaid,
-              Number(invoice.total),
-              invoice.dueDate,
-              invoice.status,
-              tz,
-              "PAID",
-            );
-            const overpaidBy = roundMoney(totalPaid - Number(invoice.total));
-            if (overpaidBy > OVERPAID_EPSILON)
-              await auditDeliberateOverpayment(tx, {
-                invoiceId: alloc.invoiceId,
-                paymentGroupId,
-                overpaidBy,
-                actor: opts?.actor ?? null,
-              });
-            invoiceData = {
-              status: newStatus,
-              paidAt: newStatus === InvoiceStatus.PAID ? new Date() : null,
-            };
-          }
-          await tx.invoice.update({ where: { id: alloc.invoiceId }, data: invoiceData });
-        }
-
-        // Commission hook: the payments-modal / buyer-allocation path creates PAID
-        // payments across many invoices — each one's payable must move with the
-        // cash in the SAME tx (otherwise it lags until the reconciliation cron).
-        for (const alloc of dto.allocations) {
-          await this.commissionEngine.syncInvoiceCommissionSafe(alloc.invoiceId, tx);
-        }
-
-        // Handle excess amount → create AdvancePayment (rounded up front, SA-112)
-        const advance =
-          excess > 0.001 &&
-          (await tx.advancePayment.create({
-            data: {
-              customerId: dto.customerId,
-              amount: excess,
-              balance: excess,
-              method: dto.method as any,
-              reference: dto.reference,
-              notes: dto.notes,
-              receivedAt: paidAt,
-              sourcePaymentId: payments[0]?.id ?? null, // SA-879: the group's own excess, linked to its first row
-            },
-          }));
-
-        const result: StandalonePaymentResult = {
-          payments,
-          paymentGroupId,
-          excess: Math.max(0, excess),
-        };
-        // SA-824: the excess advance's id rides beside the result (the response shape is unchanged).
-        await opts?.inTx?.(tx, result, { advancePaymentId: advance ? advance.id : null });
-        return result;
-      }),
-    );
-    for (const [invoiceId, ids] of displacedRun) opts?.onDisplaced?.(invoiceId, ids);
-    return committed;
   }
 
   // ─── Void a single payment ────────────────────────────────────────────────

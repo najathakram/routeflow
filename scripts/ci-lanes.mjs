@@ -34,7 +34,8 @@ export const TURBO_TEST = [
   "--continue=dependencies-successful",
 ];
 
-/** `jest` = a jest config of apps/api (null = package.json's), `shard` = k/n; `turbo` = filters of a turbo `test`.
+/** `jest` = a jest config of apps/api (null = package.json's), `shard` = k/n; `turbo` = filters of a turbo `test`
+ *  (with an optional lane-level `shard` = k/n passed to every jest it runs).
  *  `campaign` = the .campaign/runs/<name>.json reports the lane's jest runs write (scripts/jest-campaign-reporter.cjs);
  *  the final Verify merges them, and a report several lanes write is whole only when every one of them uploaded it. */
 export const LANES = [
@@ -57,7 +58,14 @@ export const LANES = [
     jest: { config: "jest.repo-truth.config.js" },
     masterPush: true,
   },
-  { id: "web", workspaces: ["@routeflow/web"], turbo: ["@routeflow/web"], campaign: ["web"] },
+  // B4 (infra review 2026-12-01): web was the longest lane (14-19 min), so it runs as two jest shards.
+  ...[1, 2].map((k) => ({
+    id: `web-${k}/2`,
+    workspaces: ["@routeflow/web"],
+    turbo: ["@routeflow/web"],
+    shard: `${k}/2`,
+    campaign: ["web"],
+  })),
   {
     id: "mobile+packages",
     workspaces: [
@@ -228,6 +236,122 @@ export const NOT_IN_VERIFY = [
   requireCfg("../apps/api/jest.smtp.config.js"),
 ].map((cfg) => new RegExp(cfg.testRegex));
 
+/**
+ * The lanes that run the NOT_IN_VERIFY specs (C1). Each runs the files under `root` (the api jest rootDir) that
+ * its config's testRegex matches; `ci` names the workflow step that runs it in CI. `ci: null` is allowed only with a
+ * `noCi` reason (outOfVerifyCiProblems, pinned by ci-lanes.self-test ND3g); today no lane uses it.
+ */
+export const OUT_OF_VERIFY_LANES = [
+  {
+    id: "db",
+    root: "apps/api/src/",
+    regex: NOT_IN_VERIFY[0],
+    ci: { workflow: ".github/workflows/db-migrations.yml", run: "npm run test:db -w apps/api" },
+  },
+  {
+    id: "smtp",
+    root: "apps/api/src/",
+    regex: NOT_IN_VERIFY[1],
+    ci: { workflow: ".github/workflows/smtp-specs.yml", run: "npm run test:smtp -w apps/api" },
+  },
+];
+
+/**
+ * W-1561: covered is not run. outOfVerifyCoverage proves each db/smtp spec has a lane; this proves each lane runs in
+ * CI. A lane with `ci` needs that workflow to run `ci.run` on a code line (comments do not count). A lane with
+ * `ci: null` needs a non-blank `noCi`: why it cannot run in CI and where it runs instead. Returns named problems.
+ */
+export function outOfVerifyCiProblems(
+  lanes = OUT_OF_VERIFY_LANES,
+  readWorkflow = (f) => readFileSync(path.join(ROOT, f), "utf8"),
+) {
+  const problems = [];
+  for (const l of lanes) {
+    if (l.ci == null) {
+      if (!(typeof l.noCi === "string" && l.noCi.trim()))
+        problems.push(`lane ${l.id} has ci: null and no noCi reason`);
+      continue;
+    }
+    let text;
+    try {
+      text = readWorkflow(l.ci.workflow);
+    } catch {
+      problems.push(`lane ${l.id}: workflow ${l.ci.workflow} not found`);
+      continue;
+    }
+    const code = text.split(/\r?\n/).filter((x) => !/^\s*#/.test(x));
+    if (!code.some((x) => x.trim().replace(/^- /, "") === `run: ${l.ci.run}`))
+      problems.push(`lane ${l.id}: ${l.ci.workflow} does not run "${l.ci.run}"`);
+  }
+  return problems;
+}
+
+/** Every workflow that is a lane's CI home: each out-of-Verify lane's, plus control.yml (OWN_WORKFLOW). */
+export const LANE_WORKFLOWS = [
+  ...new Set([
+    ...OUT_OF_VERIFY_LANES.filter((l) => l.ci).map((l) => l.ci.workflow),
+    ".github/workflows/control.yml",
+  ]),
+];
+
+/**
+ * W-1561 follow-up (R-538): a lane workflow with a `paths:` filter must list `package-lock.json` in EVERY such block,
+ * or a dependency-only bump that changes behaviour (a mail, ORM or driver package) runs none of its specs. A workflow
+ * with no filter runs on every PR and passes. Comment lines do not count. Returns named problems.
+ */
+export function lockfilePathProblems(
+  workflows = LANE_WORKFLOWS,
+  readWorkflow = (f) => readFileSync(path.join(ROOT, f), "utf8"),
+) {
+  const problems = [];
+  for (const f of workflows) {
+    let text;
+    try {
+      text = readWorkflow(f);
+    } catch {
+      problems.push(`workflow ${f} not found`);
+      continue;
+    }
+    const code = text.split(/\r?\n/).filter((x) => !/^\s*#/.test(x));
+    const blocks = [];
+    code.forEach((x, i) => {
+      const m = /^( *)paths:\s*$/.exec(x);
+      if (!m) return;
+      const entries = [];
+      for (let j = i + 1; j < code.length; j++) {
+        const e = /^( *)- *(.+?)\s*$/.exec(code[j]);
+        if (!e || e[1].length <= m[1].length) break;
+        entries.push(e[2].replace(/^(["'])(.*)\1$/, "$2"));
+      }
+      blocks.push(entries);
+    });
+    if (blocks.some((b) => !b.includes("package-lock.json")))
+      problems.push(
+        `${f}: its paths filter does not list package-lock.json (a dependency-only bump would skip it)`,
+      );
+  }
+  return problems;
+}
+
+/**
+ * Coverage, not a count (C1): every tracked `*.db.spec.ts` / `*.smtp.spec.ts` under apps/api is run by exactly
+ * one out-of-Verify lane, and every lane matches at least one file. A dropped or stranded spec is red; adding
+ * a spec needs no edit anywhere. `files` are repo-relative paths (git ls-files apps/api).
+ */
+export function outOfVerifyCoverage(files, lanes = OUT_OF_VERIFY_LANES) {
+  const runs = (lane, f) => f.startsWith(lane.root) && lane.regex.test(f);
+  const problems = [];
+  for (const f of files.filter((x) => /\.(db|smtp)\.spec\.ts$/.test(x))) {
+    const ids = lanes.filter((l) => runs(l, f)).map((l) => l.id);
+    if (ids.length === 0) problems.push(`in NO out-of-Verify lane: ${f}`);
+    else if (ids.length > 1)
+      problems.push(`in ${ids.length} out-of-Verify lanes (${ids.join(", ")}): ${f}`);
+  }
+  for (const l of lanes)
+    if (!files.some((f) => runs(l, f))) problems.push(`lane ${l.id} matches no file`);
+  return { ok: problems.length === 0, problems };
+}
+
 // -- parity ----------------------------------------------------------------------------------------
 /** expected: [file]; lanes: { id: [file] }. Red when a file is in zero lanes, two lanes, or a lane lists an unexpected one. */
 export function parityCheck({ expected, lanes, excluded = [] }) {
@@ -334,6 +458,13 @@ function runParity() {
   return ok ? 0 : 1;
 }
 
+/** The argv after `npx` for a turbo lane: test + test:repo-truth on its filters, jest's worker cap and its shard. */
+export function turboLaneArgs(lane) {
+  const filters = lane.turbo.map((w) => `--filter=${w}`);
+  const shard = lane.shard ? [`--shard=${lane.shard}`] : [];
+  return [...TURBO_TEST, ...filters, "--", "--maxWorkers=2", ...shard];
+}
+
 function spawnLane(cmd, args, cwd, env = {}) {
   console.log(`ci-lanes: ${cmd} ${args.join(" ")} (cwd ${rel(cwd) || "."})`);
   const shell = process.platform === "win32";
@@ -348,10 +479,7 @@ function runLane(id) {
   if (!lane) throw new Error(`unknown lane ${id}; known: ${LANES.map((l) => l.id).join(", ")}`);
   if (id === "chain" || SELF_HOSTED_LANES.includes(id))
     throw new Error(`${id} runs \`npm run verify\` in ci.yml's lane step, not ci-lanes --run`);
-  if (lane.turbo) {
-    const filters = lane.turbo.map((w) => `--filter=${w}`);
-    return spawnLane("npx", [...TURBO_TEST, ...filters, "--", "--maxWorkers=2"], ROOT);
-  }
+  if (lane.turbo) return spawnLane("npx", turboLaneArgs(lane), ROOT);
   // api lanes call jest directly: turbo's `test` would also run the other api lane. Build its deps first, as turbo does.
   const built = spawnLane("npx", ["turbo", "run", "build", `--filter=${API}^...`], ROOT);
   if (built !== 0) return built;

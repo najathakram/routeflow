@@ -231,8 +231,8 @@ interface BalancedInvoice {
   payments: { amount: unknown; status: string }[];
 }
 
-/** total − Σ non-VOID payments (the pre-D6 block/list/CSV payment basis, kept as-is). */
-function invoiceBalance(inv: BalancedInvoice): number {
+/** total − Σ non-VOID payments (the pre-D6 block/list/CSV payment basis, kept as-is). C-2: also projects a plain draft at its send. */
+export function invoiceBalance(inv: BalancedInvoice): number {
   // Exclude VOID payments: a bounced check (P5-12) flips its InvoicePayment to VOID and
   // reverts the invoice to OPEN/PARTIAL, so a reversed payment must NOT reduce the
   // customer's credit exposure — otherwise a bounce lets them slip under the limit.

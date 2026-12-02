@@ -1,6 +1,7 @@
 import { Test, TestingModule } from "@nestjs/testing";
 import { JwtService } from "@nestjs/jwt";
 import { ConfigService } from "@nestjs/config";
+import { getQueueToken } from "@nestjs/bull";
 import { BadRequestException } from "@nestjs/common";
 import * as bcrypt from "bcrypt";
 import * as crypto from "crypto";
@@ -48,10 +49,12 @@ describe("BuyerAuthService — password reset", () => {
   let service: BuyerAuthService;
   let prisma: ReturnType<typeof createMockPrisma>;
   let emailService: { send: jest.Mock };
+  let queue: { add: jest.Mock };
 
   beforeEach(async () => {
     prisma = createMockPrisma();
     emailService = { send: jest.fn().mockResolvedValue({ delivered: true, transport: "resend" }) };
+    queue = { add: jest.fn().mockResolvedValue({}) };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -72,6 +75,7 @@ describe("BuyerAuthService — password reset", () => {
           },
         },
         { provide: EmailService, useValue: emailService },
+        { provide: getQueueToken("buyer-account-mail"), useValue: queue },
         {
           provide: AppleOAuthService,
           useValue: { revokeForBuyer: jest.fn().mockResolvedValue(undefined) },
@@ -82,15 +86,64 @@ describe("BuyerAuthService — password reset", () => {
     service = module.get(BuyerAuthService);
   });
 
-  // ── requestPasswordReset ───────────────────────────────────────────────────
+  // ── the request path: queued, no database call ─────────────────────────────
 
-  describe("requestPasswordReset", () => {
+  describe("requestPasswordReset (queued so the reply is the same for every request)", () => {
+    const FIXED = "If that address is registered you will receive a reset link shortly.";
+    const prismaCalls = () =>
+      [prisma.buyerAccount, prisma.buyerPasswordResetToken].flatMap((model) =>
+        Object.values(model as unknown as Record<string, jest.Mock>).flatMap(
+          (fn) => fn.mock?.calls ?? [],
+        ),
+      );
+
+    it.each([
+      ["an unknown address", null],
+      ["a known address", ACTIVE_BUYER],
+    ])("R9-2 %s: one password-reset job and no database call", async (_label, account) => {
+      prisma.buyerAccount.findUnique.mockResolvedValue(account as any);
+
+      const result = await service.requestPasswordReset("buyer@example.com");
+
+      expect(result).toEqual({ message: FIXED });
+      expect(queue.add).toHaveBeenCalledTimes(1);
+      expect(queue.add.mock.calls[0]![0]).toBe("password-reset");
+      expect(queue.add.mock.calls[0]![2]).toEqual({
+        attempts: 1,
+        removeOnComplete: true,
+        removeOnFail: true,
+      });
+      expect(prismaCalls()).toHaveLength(0);
+      expect(emailService.send).not.toHaveBeenCalled();
+    });
+
+    it("R9-5 the job data holds exactly the request's email and no token-shaped field", async () => {
+      await service.requestPasswordReset("Buyer@Example.com");
+
+      expect(queue.add.mock.calls[0]![1]).toEqual({ email: "Buyer@Example.com" });
+    });
+
+    it("R9-4 a queue error still returns the fixed reply, with one log line and no address", async () => {
+      queue.add.mockRejectedValue(new Error("redis down for buyer@example.com"));
+      const errorSpy = jest.spyOn((service as any).logger, "error");
+
+      const result = await service.requestPasswordReset("buyer@example.com");
+
+      expect(result).toEqual({ message: FIXED });
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+      expect(String(errorSpy.mock.calls[0]![0])).not.toContain("buyer@example.com");
+    });
+  });
+
+  // ── the worker: today's behaviour, called directly ─────────────────────────
+
+  describe("issuePasswordReset", () => {
     it("creates a token row and emails a /buyer/reset-password link", async () => {
       prisma.buyerAccount.findUnique.mockResolvedValue(ACTIVE_BUYER as any);
       prisma.buyerPasswordResetToken.deleteMany.mockResolvedValue({ count: 0 } as any);
       prisma.buyerPasswordResetToken.create.mockResolvedValue({} as any);
 
-      const result = await service.requestPasswordReset("buyer@example.com");
+      const result = await service.issuePasswordReset("buyer@example.com");
 
       expect(result.message).toContain("If that address is registered");
       expect(prisma.buyerPasswordResetToken.create).toHaveBeenCalledTimes(1);
@@ -110,7 +163,7 @@ describe("BuyerAuthService — password reset", () => {
     it("cleans up previous unexpired unused tokens", async () => {
       prisma.buyerAccount.findUnique.mockResolvedValue(ACTIVE_BUYER as any);
 
-      await service.requestPasswordReset("buyer@example.com");
+      await service.issuePasswordReset("buyer@example.com");
 
       expect(prisma.buyerPasswordResetToken.deleteMany).toHaveBeenCalledWith({
         where: {
@@ -128,7 +181,7 @@ describe("BuyerAuthService — password reset", () => {
     ])("returns the same message for %s (no enumeration)", async (_label, account) => {
       prisma.buyerAccount.findUnique.mockResolvedValue(account as any);
 
-      const result = await service.requestPasswordReset("buyer@example.com");
+      const result = await service.issuePasswordReset("buyer@example.com");
 
       expect(result.message).toContain("If that address is registered");
       expect(prisma.buyerPasswordResetToken.create).not.toHaveBeenCalled();

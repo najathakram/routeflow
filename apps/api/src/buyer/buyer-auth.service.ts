@@ -6,9 +6,17 @@ import {
   ForbiddenException,
   Injectable,
   Logger,
+  Optional,
   UnauthorizedException,
 } from "@nestjs/common";
 import { JwtService } from "@nestjs/jwt";
+import { InjectQueue } from "@nestjs/bull";
+import type { Queue } from "bull";
+import {
+  BUYER_ACCOUNT_MAIL_QUEUE,
+  enqueueAddressRequest,
+  PASSWORD_RESET_JOB,
+} from "../common/address-request-queue";
 import { ConfigService } from "@nestjs/config";
 import * as bcrypt from "bcrypt";
 import * as crypto from "crypto";
@@ -44,6 +52,8 @@ export class BuyerAuthService {
     private readonly configService: ConfigService<AppConfig>,
     private readonly emailService: EmailService,
     private readonly appleOAuth: AppleOAuthService,
+    // Optional so a positional construction in a script or spec still compiles; the module always registers it.
+    @Optional() @InjectQueue(BUYER_ACCOUNT_MAIL_QUEUE) private readonly accountMailQueue?: Queue,
   ) {}
 
   // ─── Register ─────────────────────────────────────────────────────────────────
@@ -567,10 +577,16 @@ export class BuyerAuthService {
   // ─── Password reset (mirrors auth.service.ts RF-018) ──────────────────────────
 
   /**
-   * Generates a single-use password reset token and emails a link to the buyer.
-   * Always returns the same shape to prevent email enumeration.
+   * Queued so the reply is the same for every request: this only queues the job and returns the fixed message. The lookup,
+   * the token write and the send run in `issuePasswordReset`, called by the buyer account-mail processor.
    */
   async requestPasswordReset(email: string): Promise<{ message: string }> {
+    await enqueueAddressRequest(this.accountMailQueue, PASSWORD_RESET_JOB, { email }, this.logger);
+    return { message: "If that address is registered you will receive a reset link shortly." };
+  }
+
+  /** Generates a single-use password reset token and emails a link to the buyer. Runs in the background job. */
+  async issuePasswordReset(email: string): Promise<{ message: string }> {
     const MSG = { message: "If that address is registered you will receive a reset link shortly." };
 
     const account = await this.prisma.buyerAccount.findUnique({
@@ -597,14 +613,7 @@ export class BuyerAuthService {
     const urls = this.configService.get<AppConfig["urls"]>("urls")!;
     const resetUrl = `${urls.web}/buyer/reset-password?token=${rawToken}`;
 
-    // B212-class fix: a real delivery failure for a real buyer used to leave
-    // zero trace anywhere. Still fire-and-forget (NOT awaited): the response
-    // text is the SAME fixed, enumeration-safe message regardless of delivery
-    // outcome, and awaiting the send here would make a registered address
-    // cost an extra SMTP/Resend round-trip that an unknown address never pays
-    // for — a timing oracle on the one endpoint whose whole contract is
-    // enumeration safety (review finding on PR #778). The attempt is logged,
-    // just never blocks the response.
+    // The send is not awaited; a failed send is logged below.
     this.emailService
       .send({
         // a buyer account is global: it belongs to no business.
@@ -626,7 +635,7 @@ export class BuyerAuthService {
       .then((sendResult) => {
         if (!sendResult.delivered) {
           this.logger.error(
-            `Password reset email NOT delivered for buyer ${account.id} (${account.email}) — ` +
+            `Password reset email NOT delivered for buyer ${account.id} — ` +
               `transport=${sendResult.transport} ` +
               `error=${sendResult.error ?? sendResult.smtpFallbackReason ?? "unknown"}.`,
           );
@@ -634,7 +643,7 @@ export class BuyerAuthService {
       })
       .catch((err: Error) => {
         this.logger.error(
-          `Failed to send password reset email for buyer ${account.id} (${account.email}): ${err.message}`,
+          `Failed to send password reset email for buyer ${account.id}: ${err.message}`,
         );
       });
 
