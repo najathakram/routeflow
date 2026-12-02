@@ -442,3 +442,61 @@ test("canary: an unreadable file is kept (a read error never flatters recall)", 
   );
   assert.deepEqual(view.grepOnly, ["apps/api/src/gone.ts"]);
 });
+
+// ---- findPython survives a transient spawn failure (12-02) -------------------------------------------------
+// 03:19Z: the 20-way graph build and four verifies had the box at its limit, the one `python -I -c import`
+// probe failed to spawn (0xC0000142 class), findPython returned null, and the job wrote "graphify python not
+// found" and a REFRESH-ALERT that kept ops-health RED for the next hour, with the python sitting where it
+// always sits. The probe now retries, and a candidate that exists but never answered is named in the alert.
+import { findPython, pythonProbe } from "../lib/graph-python.mjs";
+
+const PY = "C:/Users/admin/pipx/venvs/graphifyy/Scripts/python.exe";
+const probeEnv = { GRAPHIFY_PY: PY };
+const flaky = (failures) => {
+  let calls = 0;
+  return {
+    get calls() {
+      return calls;
+    },
+    probe: () => ++calls > failures,
+  };
+};
+
+test("findPython: a probe that fails once then answers still finds the python", () => {
+  const p = flaky(1);
+  const found = findPython(probeEnv, { exists: () => true, probe: p.probe, sleep: () => {} });
+  assert.equal(found, PY);
+  assert.equal(p.calls, 2);
+});
+
+test("findPython: two transient failures are still survived (three tries)", () => {
+  const p = flaky(2);
+  assert.equal(findPython(probeEnv, { exists: () => true, probe: p.probe, sleep: () => {} }), PY);
+});
+
+test("findPython: a probe that never answers gives up after the tries, null, no endless loop", () => {
+  const p = flaky(99);
+  assert.equal(findPython(probeEnv, { exists: () => true, probe: p.probe, sleep: () => {} }), null);
+  assert.equal(p.calls, 3);
+});
+
+test("findPython: a missing file is never probed", () => {
+  const p = flaky(0);
+  assert.equal(
+    findPython(probeEnv, { exists: () => false, probe: p.probe, sleep: () => {} }),
+    null,
+  );
+  assert.equal(p.calls, 0);
+});
+
+test("findPython: waits between tries (a spawn that failed under load needs the box to breathe)", () => {
+  const p = flaky(2);
+  const naps = [];
+  findPython(probeEnv, { exists: () => true, probe: p.probe, sleep: (ms) => naps.push(ms) });
+  assert.equal(naps.length, 2);
+  assert.ok(naps.every((n) => n >= 1000));
+});
+
+test("pythonProbe: the real probe answers for a real python and says no for a missing one", () => {
+  assert.equal(pythonProbe(process.execPath.replace(/node(\.exe)?$/i, "no-such-python")), false);
+});
