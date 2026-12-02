@@ -18,7 +18,14 @@ import {
   parseMarkDescription,
   writeAtomic,
 } from "./lib.mjs";
-import { isDocsOnly, listFiles, marksNeeded, matchesAny, prPaths } from "./read-rule.mjs";
+import {
+  isDocsOnly,
+  listFiles,
+  marksNeeded,
+  matchesAny,
+  prPaths,
+  trailerExempt,
+} from "./read-rule.mjs";
 import {
   independentPasses,
   malformedBlocks,
@@ -31,7 +38,14 @@ import {
 export const MERGE_RESERVE_MS = 2 * GH_TIMEOUT_MS + 10_000;
 
 // The path and read-count rules live in read-rule.mjs (shared with review-queue.mjs); re-exported for callers.
-export { globMatch, isRegisterPath, listFiles, marksNeeded, matchesAny } from "./read-rule.mjs";
+export {
+  globMatch,
+  isRegisterPath,
+  listFiles,
+  marksNeeded,
+  matchesAny,
+  trailerExempt,
+} from "./read-rule.mjs";
 
 /** Never merged by the desk, whatever config.json says (owner: never merge these). */
 export const HARD_NEVER_MERGE = Object.freeze([4467, 4307, 4408]);
@@ -140,6 +154,7 @@ export async function evaluate(
   const paths = prPaths(files);
   const renamed = files.filter((f) => f.previous).length;
   const docsOnly = isDocsOnly(paths, config);
+  const noTrailer = trailerExempt(paths, config);
   let behind = null;
   try {
     behind = ghJson(gh, ["api", `repos/${config.repo}/compare/master...${sha}`]).behind_by ?? null;
@@ -197,7 +212,7 @@ export async function evaluate(
     "no-failed-review",
     "marks-on-this-sha",
   ];
-  if (!docsOnly) later.push("bookkeeping-trailer");
+  if (!noTrailer) later.push("bookkeeping-trailer");
   if (ciRuns && !docsOnly) later.push("tested-base-fresh");
   if (gates.some((g) => g.ok !== true)) {
     for (const name of later) add(name, false, "skipped: an earlier gate refused");
@@ -315,7 +330,7 @@ export async function evaluate(
       (excluded.length ? `; not counted: ${excluded.join(", ")}` : ""),
   );
 
-  if (!docsOnly) {
+  if (!noTrailer) {
     add(
       "bookkeeping-trailer",
       (commit.message ?? "").split("\n").some((l) => l.trim() === config.trailer),

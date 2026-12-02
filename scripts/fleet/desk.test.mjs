@@ -15,6 +15,7 @@ import {
   marksNeeded,
   rotate,
   run,
+  trailerExempt,
 } from "./merge-desk.mjs";
 import { registrySource } from "../lib/registry-root.mjs";
 import { mark } from "./mark.mjs";
@@ -354,17 +355,43 @@ test("PLANTED .claude/hooks change is NOT docs: two marks and the trailer", asyn
   t.at(SHA).message = "chore: x";
   await refusedBy(t, "bookkeeping-trailer");
 });
-test("PLANTED a PR touching only the bug register is NOT docs-only: two marks and the trailer", async () => {
+test("PLANTED a PR touching only the bug register is NOT docs-only: two marks, but no trailer (no code)", async () => {
   const reg = registrySource().prefix;
-  for (const filename of [`${reg}/status/F01.jsonl`, `${reg}/bugs/B01.md`]) {
+  for (const filename of [`${reg}/status/F01.jsonl`, `${reg}/bugs/B01.md`, `${reg}/bugs.jsonl`]) {
     const w = world({ files: [{ filename }] });
     w.at(SHA).runs = [green(1, "pr-form")];
     w.at(SHA).statuses.pop();
     await refusedBy(w, "marks-on-this-sha", {}, 2);
+    // two marks, no trailer on the head: a bug filing owes no code follow-up, so the desk merges it
     const t = world({ files: [{ filename }] });
-    t.at(SHA).message = "docs: x";
-    await refusedBy(t, "bookkeeping-trailer");
+    t.at(SHA).message = "docs: file bug";
+    const r = await desk(t, {}, 2);
+    assert.ok(r.merged, r.lines);
+    assert.doesNotMatch(r.lines, /bookkeeping-trailer/);
   }
+});
+test("PLANTED register path with CODE (an executable file, or any code beside it) still needs the trailer", async () => {
+  const reg = registrySource().prefix;
+  for (const files of [
+    [{ filename: `${reg}/tools/check.mjs` }],
+    [{ filename: `${reg}/bugs/B01.md` }, { filename: "tools/x.mjs" }],
+  ]) {
+    const t = world({ files });
+    t.at(SHA).message = "docs: x";
+    await refusedBy(t, "bookkeeping-trailer", {}, 2);
+  }
+});
+test("trailerExempt: docs-only, or no code by docs-only.mjs; code, mixed and empty lists need the trailer", () => {
+  const reg = registrySource().prefix;
+  assert.ok(trailerExempt([`${reg}/bugs/B01.md`, `${reg}/status/F01.jsonl`], config));
+  assert.ok(trailerExempt([".claude/lessons/LESSONS.md"], config));
+  assert.ok(
+    trailerExempt([".claude/lessons/tool.mjs"], config),
+    "docs glob keeps its old exemption",
+  );
+  assert.ok(!trailerExempt([`${reg}/bugs/B01.md`, "apps/api/src/a.ts"], config));
+  assert.ok(!trailerExempt([`${reg}/x.mjs`], config));
+  assert.ok(!trailerExempt([], config));
 });
 test("isRegisterPath: the register prefix and paths under it, nothing that only shares a stem", () => {
   const reg = registrySource().prefix;

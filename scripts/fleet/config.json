@@ -40,7 +40,7 @@
     "requiredChecks: needed on every PR ci.yml runs on (any path outside ciIgnore, which mirrors ci.yml paths-ignore).",
     "requiredAlways: needed on every PR; protect-master.mjs requires only these.",
     "requiredWhenPresent: absent = fine, present = must be completed and success (pending, failed or skipped refuses). pr-form and secrets-scan run on every PR: move them to requiredAlways once lane 2 is on master.",
-    "docsGlobs: a PR whose every path matches is docs-only: one mark on tier 2, no trailer needed. A path under the bug register (registrySource().prefix) is never docs-only, whatever its type: campaign-check gates on it. Everything else follows trustedClassifier (false = two marks) and needs the trailer.",
+    "docsGlobs: a PR whose every path matches is docs-only: one mark on tier 2, no trailer needed. A path under the bug register (registrySource().prefix) is never docs-only, whatever its type: campaign-check gates on it, so reads and tested-base follow the code rules; only the trailer is waived for a PR with no code (trailerExempt: docs-only, or scripts/lib/docs-only.mjs says no code, so register data files need no trailer). Everything else follows trustedClassifier (false = two marks) and needs the trailer.",
     "trustedClassifier: true lets a tier-2 code PR merge on one mark, except paths under untrustedPrefixes (from replay-tier.mjs).",
     "productExempt: exact paths (no globs) ignored by the product pause, old and new path both.",
     "dbPrefixes, neverMergePaths and productPrefixes compare case-insensitively (productExempt stays exact).",
