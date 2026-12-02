@@ -390,7 +390,7 @@ test("identify: a failed or empty CIM answer is settled by the pid's start time,
       "unverified",
     );
     assert.equal(
-      win(cim, same, () => true, undefined),
+      win(cim, same, () => true, null),
       "unverified",
       "a lock with no startedAt",
     );
