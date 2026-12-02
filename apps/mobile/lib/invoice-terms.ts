@@ -108,6 +108,24 @@ export function dueDateFor(issueDate: string, terms: string): string {
 }
 
 /**
+ * R-855 (as web's Due Date input, `setTerms("")`): a hand-typed due date supersedes the term that derived it, so the
+ * term is dropped. Posting `paymentTermsLabel: "Net 15"` beside a date that is not issue + 15 is the label/due-date
+ * disagreement the label exists to prevent.
+ */
+export function afterDueDateTyped(dueDate: string): { terms: ""; dueDate: string } {
+  return { terms: "", dueDate };
+}
+
+/**
+ * R-855 (as web's `handleIssueDateChange`): an issue-date change re-anchors a due date a term derived, and keeps a
+ * hand-typed one (no term), which is the operator's explicit choice. A partial issue date changes nothing yet.
+ */
+export function dueDateAfterIssueChange(issueDate: string, terms: string, dueDate: string): string {
+  if (!ISO_DATE.test(issueDate) || terms === "") return dueDate;
+  return dueDateFor(issueDate, terms);
+}
+
+/**
  * C-9 (B1551): the term a new standalone invoice opens on, by the server's own rule (`resolveDefaultTerms`): the
  * customer's default term, else the business default, else Net 30. As on web, a term nothing can date (`termDays` is
  * null) is skipped for the next one, so the due date the screen shows is always a real date.

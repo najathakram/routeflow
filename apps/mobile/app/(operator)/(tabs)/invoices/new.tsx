@@ -126,7 +126,9 @@ import {
   DEFAULT_TERMS,
   ISO_DATE,
   TERM_CHIPS,
+  afterDueDateTyped,
   defaultTermsFor,
+  dueDateAfterIssueChange,
   dueDateFor,
   plainInvoiceTermsFields,
   todayPlusDays,
@@ -1325,11 +1327,13 @@ function InvoiceComposer({
 
   const onIssueDateChange = (v: string) => {
     setIssueDate(v);
-    if (ISO_DATE.test(v)) setDueDate(dueDateFor(v, terms));
+    setDueDate(dueDateAfterIssueChange(v, terms, dueDate));
   };
 
   const onDueDateChange = (v: string) => {
-    setDueDate(v);
+    const next = afterDueDateTyped(v);
+    setTerms(next.terms);
+    setDueDate(next.dueDate);
     setTouchedDueDate(true);
   };
 
