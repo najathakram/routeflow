@@ -42,6 +42,7 @@ on:
       # pr-form's trailer rule, shared with stop.mjs Gates 2/3 (#4727), and what the scan follows from
       # bookkeeping-trailer.test.mjs's stop.mjs source pin (the hook's registry and plane chains).
       - "scripts/lib/bookkeeping-trailer.mjs"
+      - "scripts/lib/hook-fired.mjs"
       - "scripts/campaign/**"
       - "scripts/lib/mkdir-lock.mjs"
       - "scripts/lib/register-freshness.mjs"
