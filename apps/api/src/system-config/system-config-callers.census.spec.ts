@@ -56,8 +56,8 @@ const TABLE: Record<string, Row> = {
     "REQUEST",
   ),
   "invoices/default-terms.ts": R(
-    3,
-    "free function; InvoicesService.resolveDefaultTerms (moved out, C-2), so the service's callers: InvoicesController and the recurring-invoice cron inside tenantCtx.run",
+    4,
+    "free functions; InvoicesService.resolveDefaultTerms (moved out, C-2) and create's plainCreateDeposit (C-3), so the service's callers: InvoicesController and the recurring-invoice cron inside tenantCtx.run",
     "REQUEST",
     "CTX",
   ),
@@ -73,8 +73,8 @@ const TABLE: Record<string, Row> = {
     "REQUEST",
   ),
   "invoices/invoices.service.ts": R(
-    4,
-    "InvoicesController (C-3: create reads invoice.depositDefaultPercent when the deposit is left empty); the recurring-invoice cron runs generateInvoiceFromTemplate inside tenantCtx.run",
+    3,
+    "InvoicesController; the recurring-invoice cron runs generateInvoiceFromTemplate inside tenantCtx.run",
     "REQUEST",
     "CTX",
   ),

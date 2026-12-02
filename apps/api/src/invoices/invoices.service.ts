@@ -244,7 +244,7 @@ import {
 import { loadResyncInputs } from "./resync-plan";
 import { issueDateStamp, addCalendarDays, startOfCalendarDay } from "../common/calendar-date";
 import { termDays } from "./payment-terms"; // W-1487: one table (Net 7/90/custom Net N)
-import { resolveDefaultTermsFor, type DefaultTerms } from "./default-terms"; // C-2 commit 1 (ratchet)
+import { plainCreateDeposit, resolveDefaultTermsFor, type DefaultTerms } from "./default-terms"; // C-2 commit 1 (ratchet)
 import * as credit from "./invoice-credit-gate"; // C-2: the credit limit on plain invoices
 import { calendarFieldStamp, dueDateStamps, dueStamp, numberYear } from "./invoice-due-dates";
 import { counterPay, type CounterPayOpts, type TillUser } from "./counter-payment-guard";
@@ -507,19 +507,14 @@ export class InvoicesService {
     const tenantDefaults = await this.resolveTenantInvoiceDefaults();
     // #2197: the literal calendar day the client named, never a raw instant.
     const issueDate = issueDateInput ?? startOfCalendarDay(new Date(), tenantDefaults.timezone);
-    // C-3 (owner box 2 = A): a deposit left EMPTY (absent) takes the customer's, else the business default, due on the
-    // issue date as an order-built invoice's is; null = staff cleared it. A template run (recurring) keeps what it sends.
-    const defaultDeposit =
-      dto.depositPercent === undefined && opts?.source !== "template-run"
-        ? effectiveDepositPercent(
-            customer.defaultDepositPercent?.toString() ?? null,
-            await this.systemConfig.get("invoice.depositDefaultPercent"),
-          )
-        : null;
-    const deposit =
-      defaultDeposit != null
-        ? { depositPercent: defaultDeposit, depositDueDate: due.depositDueDate ?? issueDate }
-        : { depositPercent: dto.depositPercent ?? null, depositDueDate: due.depositDueDate };
+    const deposit = await plainCreateDeposit(
+      this.systemConfig,
+      dto,
+      due,
+      customer,
+      issueDate,
+      opts?.source,
+    ); // C-3
     // B100/F16b: reserved BEFORE the transaction below opens (fix-round-2.md D1).
     // reserveNext runs its own short transaction and commits it, so this one never
     // holds the NumberingSequence row lock — the lock that inverted lock order against
