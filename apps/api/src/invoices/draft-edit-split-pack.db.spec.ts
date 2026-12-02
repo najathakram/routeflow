@@ -214,7 +214,10 @@ describeDb("a DRAFT edit stores the pack of every line it splits (A-10), real Po
         subtotal: n(r.subtotal),
       };
     };
-    return { t, inv, boxed, plain, product, lines, save, stored };
+    /** The product is re-packed after the sale; a stored line's own pack must not follow it. */
+    const repackLive = (unitsPerBox: number) =>
+      prisma.product.update({ where: { id: product.id }, data: { unitsPerBox } });
+    return { t, inv, boxed, plain, product, lines, save, stored, repackLive };
   }
 
   it("a new line sent as whole boxes stores the pack its split names", async () => {
@@ -249,6 +252,7 @@ describeDb("a DRAFT edit stores the pack of every line it splits (A-10), real Po
 
   it("an edited boxed line keeps its own pack", async () => {
     const s = await seed("edit-split");
+    await s.repackLive(24); // the live pack differs, so a switch to it (SA-180) turns this red
     await s.save(s.lines({ boxed: { qty: 36, boxes: 3, pieces: 0 } }));
     expect(await s.stored("boxed")).toEqual({
       qty: 36,
@@ -261,6 +265,7 @@ describeDb("a DRAFT edit stores the pack of every line it splits (A-10), real Po
 
   it("a quantity-only edit re-splits the line at its own pack", async () => {
     const s = await seed("edit-qty");
+    await s.repackLive(24);
     await s.save(s.lines({ boxed: { qty: 30, boxes: undefined, pieces: undefined } }));
     expect(await s.stored("boxed")).toEqual({
       qty: 30,
@@ -274,6 +279,7 @@ describeDb("a DRAFT edit stores the pack of every line it splits (A-10), real Po
   it("a line stored with no pack takes the pack its own split names when edited", async () => {
     const s = await seed("legacy-edit");
     await prisma.invoiceItem.update({ where: { id: s.boxed.id }, data: { unitsPerBox: null } });
+    await s.repackLive(24);
     await s.save(s.lines({ boxed: { qty: 36, boxes: 3, pieces: 0 } }));
     expect(await s.stored("boxed")).toMatchObject({ qty: 36, boxes: 3, unitsPerBox: 12 });
   });
