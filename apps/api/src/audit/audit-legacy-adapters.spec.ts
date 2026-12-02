@@ -1,3 +1,4 @@
+import { CREDIT_WORDS_API } from "../common/credit-words";
 import {
   AUDIT_AREA_VALUES,
   AUDIT_EVENT_REGISTRY,
@@ -119,7 +120,7 @@ describe("legacy audit rows map through one adapter per stored action (T31)", ()
       "SOURCE_DELETED",
       "CreditNote",
       { invoiceId: "i9", invoiceNumber: null },
-      { label: "Source invoice deleted", refs: [{ type: "Invoice", id: "i9" }] },
+      { label: "Its invoice was deleted", refs: [{ type: "Invoice", id: "i9" }] },
     ],
     [
       "counter-sale.voided",
@@ -176,6 +177,7 @@ describe("legacy audit rows map through one adapter per stored action (T31)", ()
       "Return",
       { from: "REFUND", to: "STORE_CREDIT", amount: 4, creditNoteId: "c5" },
       {
+        label: "Refund kept as credit",
         before: { state: "REFUND" },
         after: { state: "STORE_CREDIT", amount: 4 },
         refs: [{ type: "CreditNote", id: "c5" }],
@@ -281,6 +283,15 @@ describe("legacy audit rows map through one adapter per stored action (T31)", ()
     );
     expect(JSON.stringify(reopened)).not.toMatch(/acme-closer|short by 5/);
     expect(reopened).toMatchObject({ label: "Day close reopened", after: { reopened: true } });
+  });
+
+  it("no legacy label uses the retired credit word; the kept-as-credit label reads CREDIT_WORDS.kept (SA-C)", () => {
+    for (const a of Object.values(LEGACY_AUDIT_ADAPTERS)) {
+      expect(a.label).not.toMatch(/store credit/i);
+    }
+    expect(LEGACY_AUDIT_ADAPTERS["inline_return.store_credit_instead"].label).toBe(
+      `Refund ${CREDIT_WORDS_API.kept.toLowerCase()}`,
+    );
   });
 
   it("an adapter applies only on its own entity type", () => {

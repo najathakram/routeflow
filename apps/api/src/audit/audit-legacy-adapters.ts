@@ -1,4 +1,5 @@
 import type { AuditArea, AuditRef, AuditSnapshot } from "@routeflow/types";
+import { CREDIT_WORDS_API } from "../common/credit-words";
 import type { HistoryFields } from "./audit-history-fields";
 
 /**
@@ -135,7 +136,8 @@ export const LEGACY_AUDIT_ADAPTERS: Readonly<Record<string, LegacyAdapter>> = {
   SOURCE_DELETED: {
     entityType: "CreditNote",
     area: "CREDIT",
-    label: "Source invoice deleted",
+    // The ref names the invoice number (SA-C 7330285417).
+    label: "Its invoice was deleted",
     map: (m) => ({ refs: ref("Invoice", m.invoiceId, m.invoiceNumber) }),
   },
   // The cash handed back is a nested tender breakdown: not read.
@@ -177,7 +179,8 @@ export const LEGACY_AUDIT_ADAPTERS: Readonly<Record<string, LegacyAdapter>> = {
   "inline_return.store_credit_instead": {
     entityType: "Return",
     area: "REFUNDS",
-    label: "Refund changed to store credit",
+    // The house credit word, never the retired one (SA-C 7330285417): "Refund kept as credit".
+    label: `Refund ${CREDIT_WORDS_API.kept.toLowerCase()}`,
     map: (m) => ({
       before: snap(m, { state: "from" }),
       after: snap(m, { state: "to", amount: "amount" }),
