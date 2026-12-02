@@ -18,6 +18,7 @@ import {
   parseMarkDescription,
   writeAtomic,
 } from "./lib.mjs";
+import { gitSources, staleVerdict } from "./overlap.mjs";
 import { isDocsOnly, listFiles, marksNeeded, matchesAny, prPaths } from "./read-rule.mjs";
 import {
   independentPasses,
@@ -26,6 +27,9 @@ import {
   readsAt,
   testedBase,
 } from "./verdicts.mjs";
+
+/** The checkout this script runs from: its git objects answer the overlap scan (no REST budget). */
+const REPO_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 /** Time a merge needs once started: gh pr merge + gh pr view (each up to GH_TIMEOUT_MS) plus 10 s margin. */
 export const MERGE_RESERVE_MS = 2 * GH_TIMEOUT_MS + 10_000;
@@ -126,7 +130,7 @@ export function checkGates({ runs, statuses, required, config, workflows = new M
 /** Evaluate one PR into gates [{ name, ok, detail }]. Network gates are skipped once a static gate refuses. */
 export async function evaluate(
   n,
-  { gh, config, tierOf, now = () => Date.now(), recentMerges = [] },
+  { gh, config, tierOf, now = () => Date.now(), recentMerges = [], overlapSources = null },
 ) {
   const gates = [];
   const add = (name, ok, detail = "") => gates.push({ name, ok, detail });
@@ -335,10 +339,21 @@ export async function evaluate(
         const cmp = ghJson(gh, ["api", `repos/${config.repo}/compare/${tb.base}...master`]);
         testedLag =
           cmp.status === "identical" ? 0 : cmp.status === "ahead" ? (cmp.ahead_by ?? null) : null;
+        // Overlap-aware (overlap.mjs): up to config.maxBehindNoOverlap behind is fresh when nothing that landed since
+        // the tested base touches this PR's files or their imports; migrations, schema and pricing stay at maxBehind.
+        const v = staleVerdict({
+          lag: testedLag,
+          paths,
+          delta: testedLag !== null && testedLag > maxBehind ? (cmp.files ?? null) : [],
+          config,
+          ...(testedLag !== null && testedLag > maxBehind
+            ? (overlapSources ?? gitSources({ repoDir: REPO_DIR, pr: n, sha }))
+            : { readPr: () => "", readMaster: () => "" }),
+        });
         add(
           "tested-base-fresh",
-          testedLag !== null && testedLag <= maxBehind,
-          `CI run ${tb.runId} tested on ${tb.base.slice(0, 10)}, ${testedLag ?? cmp.status} behind master (max ${maxBehind}); needs a fresh Verify (close+reopen)`,
+          v.ok,
+          `CI run ${tb.runId} tested on ${tb.base.slice(0, 10)}, ${testedLag ?? cmp.status} behind master: ${v.detail}`,
         );
         // Train rule: a desk merge that landed AFTER this PR's tested base and touches one of its files makes
         // that test stale, however few commits behind it is.
@@ -660,6 +675,7 @@ export async function run(argv, deps = {}) {
             tierOf,
             now: () => now().getTime(),
             recentMerges: state.recentMerges,
+            overlapSources: deps.overlapSources ?? null,
           }));
         if (!cheap) {
           const fixed = ev.gates.filter((g) => !gatesPass([g]) && STATIC_AT_SHA.includes(g.name));

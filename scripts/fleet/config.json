@@ -20,6 +20,8 @@
   "untrustedPrefixes": ["apps/mobile/", "apps/web/"],
   "minHeadAgeMinutes": 10,
   "maxBehindBy": 20,
+  "maxBehindNoOverlap": 60,
+  "strictFreshPrefixes": ["apps/api/prisma/", "packages/pricing/"],
   "maxMergesPerRun": 1,
   "reviewQueueIssue": 4716,
   "reviewQueueRateFloor": 1000,
@@ -68,6 +70,7 @@
     "Queue GitHub budget: only the scheduler build scans the open PRs (files cached per head sha, one comments read per PR) and it refuses below reviewQueueRateFloor REST calls left (exit 3). next reads the published review-queue.json and calls nothing; claim and verdict-line read PR N only. reviewerIdBlocks: a seat claims R ids from its own [first, last] block (exact seat key, else the longest prefix* key), counter in review-ids.json, wrapping and skipping ids used on that PR; a seat with no block keeps epoch-ms ids.",
     "B2 train: no-overlap-since-test refuses a PR whose files overlap a desk merge (recentMerges in desk-state.json) that landed after its tested base. When tested-base-fresh / no-overlap-since-test are the ONLY refusals, the desk closes and reopens the PR for a fresh Verify (never a rerun), once per sha per reopenEveryMin.",
     "maxBehindBy is a STOP-GAP for base drift (no strict branch protection): a code PR further behind master is refused until updated.",
+    "maxBehindNoOverlap (overlap.mjs, shared with gated-merge.sh): a tested base up to this many commits behind master is still fresh when no file changed since it is in the PR's files, their module (same service, route or package) or one import hop either way; the overlap list is printed on refusal. strictFreshPrefixes plus dbPrefixes (migrations, prisma schema, packages/pricing) never take the wider limit. An unknown lag, a delta cut at 300 files or an unreadable source fails closed.",
     "minHeadAgeMinutes: refuse while the head commit is younger, so late-starting workflows register.",
     "machine: name for disk-<machine>.json (pc | laptop | mac); hosts maps a hostname to a name, default otherwise."
   ]
