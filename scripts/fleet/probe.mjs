@@ -68,9 +68,28 @@ export function refreshProbe({ cwd = ".", maxBehind = 20, git = gitRun }) {
   );
 }
 
-/** Is `pid` really the visibility watchdog? Same approach as scripts/visibility-watchdog.mjs identify(). */
-export function identify(pid, { platform = process.platform, spawn = spawnSync } = {}) {
-  const opts = { encoding: "utf8", timeout: 20_000, killSignal: "SIGKILL" };
+/** Does `pid` exist? Signal 0 checks without touching it; EPERM means it exists but is not ours. */
+export function pidAlive(pid) {
+  try {
+    process.kill(Number(pid), 0);
+    return true;
+  } catch (e) {
+    return e?.code === "EPERM";
+  }
+}
+
+/**
+ * Is `pid` really the visibility watchdog? "watchdog" | "other" | "gone" | "alive" (exists, image
+ * unreadable); never "unknown" (12-02). Same approach as scripts/visibility-watchdog.mjs identify().
+ * On Windows the command line comes from CIM. From the hidden scheduler that query can fail or come
+ * back empty, so then the pid itself settles gone or alive, and tasklist's image name settles which:
+ * node.exe at the lock's pid is the watchdog, anything else is a reused pid.
+ */
+export function identify(
+  pid,
+  { platform = process.platform, spawn = spawnSync, alive = pidAlive } = {},
+) {
+  const opts = { encoding: "utf8", timeout: 20_000, killSignal: "SIGKILL", windowsHide: true };
   if (platform === "win32") {
     const r = spawn(
       "powershell",
@@ -82,13 +101,16 @@ export function identify(pid, { platform = process.platform, spawn = spawnSync }
       ],
       opts,
     );
-    if (r.error || r.status !== 0) return "unknown";
-    const cmd = (r.stdout || "").trim();
-    if (!cmd) return "gone";
-    return /visibility-watchdog/.test(cmd) ? "watchdog" : "other";
+    const cmd = !r.error && r.status === 0 ? (r.stdout || "").trim() : "";
+    if (cmd) return /visibility-watchdog/.test(cmd) ? "watchdog" : "other";
+    if (!alive(pid)) return "gone";
+    const t = spawn("tasklist", ["/FI", `PID eq ${Number(pid)}`, "/FO", "CSV", "/NH"], opts);
+    const row = !t.error && t.status === 0 ? /^"([^"]+)","(\d+)"/m.exec(t.stdout || "") : null;
+    if (!row || Number(row[2]) !== Number(pid)) return "alive";
+    return row[1].toLowerCase() === "node.exe" ? "watchdog" : "other";
   }
   const r = spawn("ps", ["-o", "command=", "-p", String(pid)], opts);
-  if (r.error) return "unknown";
+  if (r.error) return alive(pid) ? "alive" : "gone";
   if (r.status !== 0) return "gone";
   return /visibility-watchdog/.test(r.stdout || "") ? "watchdog" : "other";
 }
@@ -121,6 +143,11 @@ export function watchdogProbe({
   const left = (Date.parse(l.deadline) - now()) / 3_600_000;
   if (left > 0) {
     const id = who(l.pid);
+    if (id === "alive")
+      return res(
+        true,
+        `watchdog pid ${l.pid} alive (command line not readable here), ${left.toFixed(1)} h to deadline (repo ${vis})`,
+      );
     return id === "watchdog"
       ? res(true, `watchdog pid ${l.pid} alive, ${left.toFixed(1)} h to deadline (repo ${vis})`)
       : res(

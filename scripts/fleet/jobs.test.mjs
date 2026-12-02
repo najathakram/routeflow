@@ -366,13 +366,33 @@ test("identify: a failed or empty CIM answer falls back to the pid and its image
   const node = { status: 0, stdout: '"node.exe","27320","Console","1","48,120 K"\r\n' };
   const notNode = { status: 0, stdout: '"notepad.exe","27320","Console","1","9,120 K"\r\n' };
   const none = { status: 0, stdout: "INFO: No tasks are running which match the criteria.\r\n" };
-  const win = (cim, list, alive) => identify(27320, { platform: "win32", ...fake({ cim, list }), alive });
+  const win = (cim, list, alive) =>
+    identify(27320, { platform: "win32", ...fake({ cim, list }), alive });
   for (const cim of [failed, timedOut, empty]) {
-    assert.equal(win(cim, node, () => true), "watchdog", "alive node.exe at the lock's pid");
-    assert.equal(win(cim, notNode, () => true), "other", "alive, but not node: the pid was reused");
-    assert.equal(win(cim, none, () => false), "gone");
-    assert.equal(win(cim, failed, () => true), "alive", "alive, image unreadable: still not unknown");
-    assert.equal(win(cim, node, () => false), "gone", "the pid itself is the last word on dead");
+    assert.equal(
+      win(cim, node, () => true),
+      "watchdog",
+      "alive node.exe at the lock's pid",
+    );
+    assert.equal(
+      win(cim, notNode, () => true),
+      "other",
+      "alive, but not node: the pid was reused",
+    );
+    assert.equal(
+      win(cim, none, () => false),
+      "gone",
+    );
+    assert.equal(
+      win(cim, failed, () => true),
+      "alive",
+      "alive, image unreadable: still not unknown",
+    );
+    assert.equal(
+      win(cim, node, () => false),
+      "gone",
+      "the pid itself is the last word on dead",
+    );
   }
   const { spawn, calls } = fake({ cim: failed, list: node });
   identify(27320, { platform: "win32", spawn, alive: () => false });
@@ -381,7 +401,13 @@ test("identify: a failed or empty CIM answer falls back to the pid and its image
 test("watchdog probe: an alive pid whose image cannot be read is ok, and says so", () => {
   const lock = JSON.stringify({ pid: 27320, deadline: "2026-12-01T03:00:00Z" });
   const gh = () => JSON.stringify({ visibility: "PUBLIC" });
-  const r = watchdogProbe({ lock: "l", now: () => T0, readFile: () => lock, gh, who: () => "alive" });
+  const r = watchdogProbe({
+    lock: "l",
+    now: () => T0,
+    readFile: () => lock,
+    gh,
+    who: () => "alive",
+  });
   assert.equal(r.ok, true);
   assert.match(r.line, /watchdog pid 27320 alive/);
   assert.match(r.line, /command line not readable/);
