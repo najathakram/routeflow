@@ -27,11 +27,16 @@ function invoicesSources(dir = path.join(SRC, "invoices")): string[] {
   return out.sort();
 }
 
-const SCAN_LIST = [
-  "invoices/invoices.service.ts",
-  "invoices/payment-void-tx.ts",
-  "credit-notes/credit-notes.service.ts",
-];
+// Hygiene C1a: every invoices source file, not a hand list, so a body moved to a new invoices file stays scanned.
+const SCAN_LIST = [...invoicesSources(), "credit-notes/credit-notes.service.ts"];
+
+/** Matches of `re` summed over every invoices source file (a body may move between them; the total may not drop). */
+function invoicesTotal(re: RegExp): number {
+  return invoicesSources().reduce(
+    (n, rel) => n + (fs.readFileSync(path.join(SRC, rel), "utf8").match(re)?.length ?? 0),
+    0,
+  );
+}
 
 /** Every direct `gateway.emit*` call that sits inside a tx-opener's function argument. */
 function emitsInsideTx(fileName: string, text: string): string[] {
@@ -87,19 +92,25 @@ describe("#2175 tripwire: no gateway.emit* inside a transaction callback", () =>
   });
 
   it("never passes vacuously: the queued sites exist, and credit notes still emit (after the tx)", () => {
-    const inv = fs.readFileSync(path.join(SRC, "invoices/invoices.service.ts"), "utf8");
     const cn = fs.readFileSync(path.join(SRC, "credit-notes/credit-notes.service.ts"), "utf8");
-    // recordPayment, updatePayment, deletePayment, deleteInvoice, setCheckStatus x2, recordDeliveryPaymentInTx
-    // (voidPayment's emit moved verbatim to payment-void-tx.ts, SA-762r: voidPaymentInTx, queued on the caller's after)
-    const voidTx = fs.readFileSync(path.join(SRC, "invoices/payment-void-tx.ts"), "utf8");
-    expect(inv.match(/after\.defer\(this\.gateway\)\.emitInvoiceUpdated\(/g)).toHaveLength(7);
-    expect(voidTx.match(/after\.defer\(deps\.gateway\)\.emitInvoiceUpdated\(/g)).toHaveLength(1);
+    // Totals over every invoices file, `this.` and `deps.` receivers alike (hygiene C1a): a body moved out of
+    // invoices.service.ts by the SA-065 recipe keeps its count. A total may never drop.
+    // recordPayment, updatePayment, deletePayment, deleteInvoice, setCheckStatus x2, recordDeliveryPaymentInTx (7, in
+    // invoices.service.ts today) + voidPaymentInTx (1, payment-void-tx.ts, SA-762r, queued on the caller's after)
+    const deferRe = /after\.defer\((?:this|deps)\.gateway\)\.emitInvoiceUpdated\(/g;
+    expect(invoicesTotal(deferRe)).toBe(8);
     // + voidPayment's wrapper (lock, window check, then voidPaymentInTx on the same `after`)
-    expect(inv.match(/withAfterCommit\(this\.prisma, async \(tx, after\) =>/g)).toHaveLength(5);
+    expect(invoicesTotal(/withAfterCommit\((?:this|deps)\.prisma, async \(tx, after\) =>/g)).toBe(
+      5,
+    );
     // + updatePayment (row 752): its transaction is opened by withPaymentEditRef, a TX_OPENER above
     expect(
-      inv.match(/withPaymentEditRef\(this\.prisma, ids, dto, opts, async \(tx, after, edit\) =>/g),
-    ).toHaveLength(1);
+      invoicesTotal(
+        /withPaymentEditRef\((?:this|deps)\.prisma, ids, dto, opts, async \(tx, after, edit\) =>/g,
+      ),
+    ).toBe(1);
+    // the receiver-agnostic patterns count the moved form (`deps.`) too
+    expect("after.defer(deps.gateway).emitInvoiceUpdated(".match(deferRe)).toHaveLength(1);
     const editOpener =
       "withPaymentEditRef(p, i, d, o, async (tx, after, edit) => { this.gateway.emitInvoiceUpdated(t, p); });";
     expect(emitsInsideTx("control.ts", editOpener)).toHaveLength(1);
