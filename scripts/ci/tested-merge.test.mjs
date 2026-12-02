@@ -16,6 +16,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { scrubbedGitEnv } from "../lib/check-git-hooks.mjs";
 
 const CI = fs
   .readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8")
@@ -177,8 +178,9 @@ const EMPTY_CONFIG = path.join(
   "gitconfig",
 );
 fs.writeFileSync(EMPTY_CONFIG, "");
+// The shared scrub first: a hook-exported GIT_DIR / GIT_WORK_TREE would point these fixture repos at the real one.
 const ISOLATED = {
-  ...process.env,
+  ...scrubbedGitEnv(),
   GIT_CONFIG_GLOBAL: EMPTY_CONFIG,
   GIT_CONFIG_NOSYSTEM: "1",
   GIT_AUTHOR_NAME: "t",
