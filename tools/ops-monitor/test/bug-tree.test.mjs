@@ -34,7 +34,7 @@ const commonDir = { "--git-common-dir": { status: 0, stdout: `${REPO}/.git\n`, s
 
 test("a dirty ops tree refuses, naming the tree and its paths, and touches nothing else", () => {
   const { git, calls } = fakeGit({
-    "status --porcelain": { status: 0, stdout: " M .claude/campaign/bugs.jsonl\n?? x/B1.md\n" },
+    "status --porcelain": { status: 0, stdout: " M notes/dirty.txt\n?? x/B1.md\n" },
   });
   const got = bugFilingTree({
     env: {},
@@ -46,7 +46,7 @@ test("a dirty ops tree refuses, naming the tree and its paths, and touches nothi
   assert.equal(got.tree, undefined);
   assert.match(got.refused, /ops tree/);
   assert.ok(got.refused.includes(OPS), got.refused);
-  assert.match(got.refused, /bugs\.jsonl/);
+  assert.match(got.refused, /dirty\.txt/);
   assert.ok(!calls.some((c) => /worktree|merge|fetch/.test(c)), calls.join("\n"));
 });
 
