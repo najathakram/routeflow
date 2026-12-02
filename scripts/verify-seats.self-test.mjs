@@ -1471,6 +1471,36 @@ test("REG-B1583 the RAM-floor wait gets its own full span once seated, after a l
   assert.equal(readSeats(dir).length, 0, "a refused floor wait releases the seat");
 });
 
+test("REG-B1583 queued-earlier filter: a later priority ticket ahead from the first poll leaving is not a move", () => {
+  const dir = tmp("seats-earlier-");
+  const held = enter(dir, holderProcess().pid, { cap: 1 });
+  assert.equal(held.r.ok, true);
+  const head = holderProcess();
+  const prio = holderProcess();
+  const headAt = Date.now() - 5_000; // queued before the waiter: stays ahead throughout
+  const prioAt = Date.now() + 10_000; // named AFTER the waiter's ticket, but ahead (priority) from the first poll
+  headTicket(dir, head.pid, headAt, Date.now());
+  let prioTicket = priorityTicket(dir, prio.pid, prioAt, Date.now());
+  const { r, clock } = waitWithOthers(
+    dir,
+    (t, c) => {
+      headTicket(dir, head.pid, headAt, t);
+      if (prioTicket && t - c.start >= 30_000) {
+        rmSync(join(dir, SEAT_QUEUE_DIR, prioTicket), { force: true }); // leaves: the rank drops, no one earlier moved
+        prioTicket = null;
+      } else if (prioTicket) priorityTicket(dir, prio.pid, prioAt, t);
+    },
+    { maxWaitMin: "1" },
+  );
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /no move in the seat queue/);
+  const waited = clock.now() - clock.start;
+  assert.ok(
+    waited >= 60_000 && waited < 70_000,
+    `refused at the full minute (the later ticket's exit restarted nothing), not ${waited} ms`,
+  );
+});
+
 // Orphaned waiters (lead 12-02): stopping a backgrounded `git push` left its pre-push verify queued, holding a
 // ticket. The ticket's own pid (the npm script shell) stays alive in an orphan, so only the push itself tells.
 const { pushWatchFor, pushGone, parseCimProcesses, parsePsProcesses, listProcesses, WINDOW_MS } =
