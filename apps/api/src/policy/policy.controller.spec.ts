@@ -57,6 +57,8 @@ describe("PolicyController behaviour", () => {
       "invoicing.priceDisclosure",
       "orders.buyerOversell",
       "orders.buyerBackorderVisibility",
+      "invoicing.paymentMethods",
+      "invoicing.defaultPaymentMethod",
       "notifications.staffOrderEmail",
     ]);
     const credit = res.policies.find((p) => p.key === "credit.approvalThreshold")!;

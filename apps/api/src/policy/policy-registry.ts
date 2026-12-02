@@ -73,6 +73,26 @@ export type PriceDisclosureFact = (typeof PRICE_DISCLOSURE_FACTS)[number];
 export const STAFF_ORDER_EMAIL_POLICY_MODES = ["off", "dark", "on"] as const;
 export type StaffOrderEmailPolicyMode = (typeof STAFF_ORDER_EMAIL_POLICY_MODES)[number];
 
+/**
+ * W-1474 R3: the staff-selectable payment methods, in display order. A literal copy of packages/types
+ * payment-method-copy.ts `SELECTABLE_PAYMENT_METHODS` (the API cannot import it at runtime), pinned equal by
+ * invoices/payment-method-rules.parity.spec.ts.
+ */
+export const STAFF_PAYMENT_METHODS = [
+  "CASH",
+  "CHECK",
+  "ZELLE",
+  "ACH",
+  "CREDIT_CARD",
+  "OTHER",
+] as const;
+export type StaffPaymentMethod = (typeof STAFF_PAYMENT_METHODS)[number];
+/** The method a business can never switch off. */
+export const ALWAYS_ON_PAYMENT_METHOD = "OTHER" satisfies StaffPaymentMethod;
+/** `invoicing.defaultPaymentMethod` values: a method, or "none" (each form opens as it does today). */
+export const DEFAULT_PAYMENT_METHOD_VALUES = [...STAFF_PAYMENT_METHODS, "none"] as const;
+export type DefaultPaymentMethod = (typeof DEFAULT_PAYMENT_METHOD_VALUES)[number];
+
 export const BUYER_OVERSELL_MODES = ["off", "backorder"] as const;
 export type BuyerOversellMode = (typeof BUYER_OVERSELL_MODES)[number];
 
@@ -171,6 +191,36 @@ export const POLICY_REGISTRY = [
       "'hide' = the item looks in stock and nothing about backorders reaches a buyer. Staff always " +
       "see the real stock and the tag.",
     added: "2026-10-07",
+  }),
+  entry<StaffPaymentMethod[]>({
+    key: "invoicing.paymentMethods",
+    group: "FINANCE",
+    area: "invoicing",
+    kind: "set",
+    schema: z
+      .array(z.enum(STAFF_PAYMENT_METHODS))
+      .min(1, { message: "at least one method" })
+      .refine((a) => new Set(a).size === a.length, { message: "duplicate entries" })
+      .refine((a) => a.includes(ALWAYS_ON_PAYMENT_METHOD), { message: "Other is always on" }),
+    default: [...STAFF_PAYMENT_METHODS],
+    scopes: ["TENANT"],
+    description:
+      "Which payment methods staff payment forms offer. A switched-off method is hidden on forms; " +
+      "the server still accepts it. Other is always on. All six are offered today.",
+    added: "2026-12-02",
+  }),
+  entry<DefaultPaymentMethod>({
+    key: "invoicing.defaultPaymentMethod",
+    group: "FINANCE",
+    area: "invoicing",
+    kind: "enum",
+    schema: z.enum(DEFAULT_PAYMENT_METHOD_VALUES),
+    default: "none",
+    scopes: ["TENANT"],
+    description:
+      "The method staff payment forms open with. 'none' = each form opens as it does today. A " +
+      "default that is switched off in invoicing.paymentMethods is ignored.",
+    added: "2026-12-02",
   }),
   entry<StaffOrderEmailPolicyMode>({
     key: "notifications.staffOrderEmail",
