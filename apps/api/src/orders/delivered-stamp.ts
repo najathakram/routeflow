@@ -76,7 +76,8 @@ const keyOf = (productId: string | null | undefined) => productId ?? UNLISTED;
  *  - "edit" = a stable-id (diff / merge) edit of a DELIVERED order: on every no-evidence line
  *    `deliveredQty := max(deliveredQty, oldQty, newQty)`, `held` being the pre-edit lines. A cut never lowers it;
  *    a raise lifts it to the new qty (items added after hand-over count as handed over); the first edit of a
- *    legacy line (d 0, never stamped) normalises it to its old qty first.
+ *    legacy line (d 0, never stamped) normalises it to its old qty first. B1591: a line the edit's own
+ *    correction restated (`corrected`, SA-1506) is skipped; its column is already the corrected figure.
  *  - "recreated" = a replace-all edit of a DELIVERED order WITHOUT evidence rows (new row ids): each recreated
  *    row first carries the delivered quantity its product had before the edit (the per-product sum of the
  *    deleted rows' deliveredQty, captured by `captureRecreatedCarry` BEFORE the delete), then the entry rule.
@@ -94,6 +95,7 @@ export async function stampDeliveredInFull(
   orderId: string,
   mode: "edit",
   held: HeldLine[],
+  corrected?: ReadonlyMap<string, number>,
 ): Promise<number>;
 export async function stampDeliveredInFull(
   tx: Prisma.TransactionClient,
@@ -106,6 +108,7 @@ export async function stampDeliveredInFull(
   orderId: string,
   mode: "entry" | "edit" | "recreated",
   arg?: HeldLine[] | RecreatedCarry,
+  corrected?: ReadonlyMap<string, number>,
 ): Promise<number> {
   const head = await tx.order.findFirst({
     where: { id: orderId },
@@ -128,6 +131,7 @@ export async function stampDeliveredInFull(
   } else if (mode === "edit") {
     const heldQty = new Map((arg as HeldLine[]).map((h) => [h.id, Number(h.qty)]));
     for (const li of active) {
+      if (corrected?.has(li.id)) continue; // B1591: the correction already set it
       targets.set(
         li.id,
         Math.max(Number(li.deliveredQty), heldQty.get(li.id) ?? 0, Number(li.qty)),
@@ -302,8 +306,9 @@ export async function stampDeliveredAfterEdit(
   orderId: string,
   held: HeldLine[],
   lineIdentity: "stable" | "recreated",
+  corrected?: ReadonlyMap<string, number>,
 ): Promise<number> {
-  if (lineIdentity === "stable") return stampDeliveredInFull(tx, orderId, "edit", held);
+  if (lineIdentity === "stable") return stampDeliveredInFull(tx, orderId, "edit", held, corrected);
   const carry = carries.get(tx);
   return carry ? stampDeliveredInFull(tx, orderId, "recreated", carry) : 0;
 }

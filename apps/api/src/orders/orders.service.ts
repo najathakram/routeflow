@@ -3309,7 +3309,7 @@ export class OrdersService implements OnApplicationBootstrap {
         }
 
         await restrictionPlan?.stamp(tx, orderId); // row 510: stamps after every line write
-        await stampDeliveredAfterEdit(tx, orderId, heldItems, lineIdentity); // SA-763r: DELIVERED only
+        await stampDeliveredAfterEdit(tx, orderId, heldItems, lineIdentity, corrected); // SA-763r: DELIVERED only; B1591
         // Revert a CONFIRMED order back to PENDING when items are edited so the office
         // must re-confirm the updated pick list before dispatch. R1: scope this to a
         // CONFIRMED order whose run has NOT dispatched — once the run is out (dispatched

@@ -226,6 +226,16 @@ describeDb("SA-763r — the delivered stamp on real Postgres", () => {
     expect(await dq(lineIds[1])).toBe(6);
   });
 
+  it("REG-B1591 S3 guard: an ordinary cut on a DELIVERED order still stamps the held quantity ({q12, d0} cut to 10 is delivered 12)", async () => {
+    const { orderId, lineIds } = await seed({ status: "DELIVERED", lines: [{ qty: 10, d: 0 }] });
+    await tenantCtx.run(tenantId, () =>
+      prisma.tenantTransaction((tx: any) =>
+        stampDeliveredAfterEdit(tx, orderId, [{ id: lineIds[0], productId, qty: 12 }], "stable"),
+      ),
+    );
+    expect(await dq(lineIds[0])).toBe(12);
+  });
+
   it("(7) manual DELIVERED -> reopen -> cancel-impact: canCancel is false (the stamp stays)", async () => {
     const { orderId, lineIds } = await seed({ lines: [{ qty: 10 }] });
     await manualDelivered(orderId, "CONFIRMED");

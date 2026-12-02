@@ -245,6 +245,8 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
       noInvoice?: boolean;
       /** R-812: a second line of product A (its own qty, delivered and unit price), after line A */
       secondLineA?: { q: number; d: number; price: number };
+      /** B1591: no DeliveryMutation row on any line (the counter-sale shape: DELIVERED, the column only) */
+      rowless?: boolean;
     } = {},
   ) {
     tenantSeq += 1;
@@ -326,7 +328,7 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
         },
       });
       items.push(li);
-      if (l.d > 0)
+      if (l.d > 0 && !opts.rowless)
         await prisma.deliveryMutation.create({
           data: {
             tenantId,
@@ -980,6 +982,49 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     const a = await lineOf(s.lineA.id);
     expect({ status: a.status, qty: Number(a.qty) }).toEqual({ status: "DELIVERED", qty: 10 });
     expect(await invoiceQtyOf(s, s.pA.id)).toBe(10);
+    await expectParity(s);
+  }, 90_000);
+
+  // --- B1591 STAMP: the delivered stamp leaves a line the correction restated alone ------------------------------------
+
+  const saleRows = async (s: Seeded) =>
+    (await newRows(s)).map((r) => ({ p: r.productId, type: r.type, q: Number(r.quantity) }));
+
+  it("REG-B1591 S1: row-less shipped sale: came back 10 to 8, then came back 8 to 6: two SALE rows of +2, delivered 6, on-hand 94", async () => {
+    const s = await seed({ rowless: true });
+    await edit(s, [{ id: s.lineA.id, qty: 8, correctDelivered: true }]);
+    await edit(s, [{ id: s.lineA.id, qty: 6, correctDelivered: true }]);
+    expect(await saleRows(s)).toEqual([
+      { p: s.pA.id, type: "SALE", q: 2 },
+      { p: s.pA.id, type: "SALE", q: 2 },
+    ]); // wrong value: +2 then +4 (the stamp lifted delivered back to 10 after the first cut)
+    const a = await lineOf(s.lineA.id);
+    expect({ qty: Number(a.qty), d: Number(a.deliveredQty) }).toEqual({ qty: 6, d: 6 });
+    expect(await onHand(s.pA.id)).toBe(94);
+    await expectParity(s);
+  }, 90_000);
+
+  it("REG-B1591 S2: row-less shipped sale: after one came-back cut 10 to 8 the line reads delivered 8, and a take-off with deliveredTo 0 then returns 8", async () => {
+    const s = await seed({ rowless: true, withB: { d: 5 } });
+    await edit(s, [{ id: s.lineA.id, qty: 8, correctDelivered: true }]);
+    expect(Number((await lineOf(s.lineA.id)).deliveredQty)).toBe(8); // wrong value: 10
+    await edit(s, [{ id: s.lineA.id, action: "CANCEL", deliveredTo: 0 }]);
+    expect(await saleRows(s)).toEqual([
+      { p: s.pA.id, type: "SALE", q: 2 },
+      { p: s.pA.id, type: "SALE", q: 8 },
+    ]); // wrong value: +2 then +10 (12 back for 10 shipped)
+    expect(Number((await lineOf(s.lineA.id)).deliveredQty)).toBe(0);
+    expect(await onHand(s.pA.id)).toBe(100);
+    await expectParity(s);
+  }, 90_000);
+
+  it("REG-B1591 S4 guard: a kept cut 10 to 8 on a row-less sale keeps delivered 10", async () => {
+    const s = await seed({ rowless: true });
+    await edit(s, [{ id: s.lineA.id, qty: 8, billOnly: true }]);
+    expect(await newRows(s)).toEqual([]);
+    const a = await lineOf(s.lineA.id);
+    expect({ qty: Number(a.qty), d: Number(a.deliveredQty) }).toEqual({ qty: 8, d: 10 });
+    expect(await onHand(s.pA.id)).toBe(90);
     await expectParity(s);
   }, 90_000);
 });
