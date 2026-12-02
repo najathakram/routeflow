@@ -166,7 +166,7 @@ describeDb("B1580: a products-import Rate write and the tiers it leaves (real Po
     const file = `Family,Variant Name,SKU,Rate\n${fam},Mango,${RUN}-MANGO,20.00\n`;
 
     const preview = await run(file, true);
-    expect(preview.rows[0].changes.priceTier2).toEqual({ from: null, to: 25 });
+    expect(preview.rows[0].changes?.priceTier2).toEqual({ from: null, to: 25 });
     expect(preview.rows[0].warnings).toEqual([
       expect.stringContaining("Price Tier 2 will be 25.00, above the Rate 20.00"),
     ]);

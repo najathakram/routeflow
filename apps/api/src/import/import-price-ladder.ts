@@ -150,9 +150,11 @@ export function packIntroWarnings(
 
 /** The PrismaService: reads go through its tenant client. */
 type Db = {
-  getTenantId(): string | undefined;
-  forTenant(): Pick<CatalogTx, "product" | "productTierUnit">;
+  getTenantId(): string | null | undefined;
+  forTenant(): unknown;
 };
+/** The tenant client, as the catalog reads see it. */
+const catalogOf = (db: Db) => db.forTenant() as Pick<CatalogTx, "product" | "productTierUnit">;
 
 /** Everything an UPDATE row says about its prices and pack beyond its own cells (S2, B1580). */
 export async function updateRowNotes(
@@ -166,7 +168,7 @@ export async function updateRowNotes(
       : { warnings: [], costAbove: false };
   const typed = new Set(Object.keys(values).filter((k) => values[k] !== undefined));
   const tenantId = db.getTenantId() as string;
-  const tiers = await updatePriceLadder(db.forTenant(), {
+  const tiers = await updatePriceLadder(catalogOf(db), {
     tenantId,
     existing,
     changes,
@@ -191,7 +193,7 @@ export async function createRowNotes(
 ): Promise<{ warnings: string[]; inherited: Planned; costAbove: boolean }> {
   const packCost = packCostAboveRateWarning(input.dto);
   const tenantId = db.getTenantId() as string;
-  const variant = await newVariantPriceLadder(db.forTenant(), { tenantId, ...input });
+  const variant = await newVariantPriceLadder(catalogOf(db), { tenantId, ...input });
   return {
     warnings: [...(packCost ? [packCost] : []), ...variant.warnings],
     inherited: variant.inherited,
