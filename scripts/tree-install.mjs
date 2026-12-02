@@ -38,6 +38,17 @@ export const ACE_SAMPLE = 64;
 const RECOVER =
   "delete only the tree's node_modules (janitor --paths, logged, or a plain rm of that one folder; " +
   "never a recursive delete aimed at the store), then re-run";
+// A module root <dir>/node_modules is linked as <dir>/.tree-install-partial/node_modules and renamed into place only
+// once every file is linked (12-02: a run stopped mid-link left node_modules with 39% of its files, an empty .bin and
+// no marker, and a sitting's `npx prisma` failed in it). A stopped run leaves no node_modules at all, and its leftover
+// refuses the next run. The staged folder is still named node_modules, so .gitignore already hides it.
+export const STAGE_DIR = ".tree-install-partial";
+export const stagedRoot = (root) => root.replace(/node_modules$/, `${STAGE_DIR}/node_modules`);
+const RECOVER_STAGED =
+  `delete only those ${STAGE_DIR}/node_modules folders (janitor --paths, logged, or a plain rm of each one; ` +
+  "never a recursive delete aimed at the store), then re-run";
+// After postinstall the tree must run these (when the lockfile installs them): `npm exec --no -- <bin> --version`.
+export const SMOKE_BINS = ["prisma", "jest"];
 const IS_WIN = process.platform === "win32";
 const SELF = fileURLToPath(import.meta.url);
 // More libuv threads for the parallel link step (read when the pool first starts).
@@ -427,6 +438,26 @@ const alive = (pid) => {
   }
 };
 
+/** Where `rel` is written while a run is in progress: under its module root's staged folder. */
+export function stagedRel(rel, roots) {
+  const root = roots
+    .filter((r) => rel === r || rel.startsWith(`${r}/`))
+    .sort((a, b) => b.length - a.length)[0];
+  return root ? `${stagedRoot(root)}${rel.slice(root.length)}` : rel;
+}
+
+/** A folder rename, retried on the transient Windows locks (antivirus, indexer) that a fresh tree attracts. */
+function renameDir(from, to, tries = 10) {
+  for (let i = 1; ; i++) {
+    try {
+      return fs.renameSync(from, to);
+    } catch (e) {
+      if (i >= tries || !["EPERM", "EBUSY", "EACCES"].includes(e.code)) throw e;
+      sleepSync(200 * i);
+    }
+  }
+}
+
 /** Run `fn` over `items`, 64 at a time. */
 async function pool(items, fn, n = 64) {
   let i = 0;
@@ -445,33 +476,75 @@ export function linkTargets(storeDir, tree, plan, workspaces, builtIn = null) {
     if (!workspaces.includes(to)) throw new Refusal(`link ${rel} -> ${to}: not a workspace folder`);
     if (!fs.statSync(target, { throwIfNoEntry: false })?.isDirectory())
       throw new Refusal(`link ${rel} needs the workspace folder ${to} in the tree`);
-    return { at: path.join(tree, rel), target };
+    return { rel, at: path.join(tree, rel), target };
   });
 }
 
-/** Hardlink / copy / re-link the plan into the tree. Every link target is judged before the first write. */
-export async function materialize(storeDir, tree, plan, { builtIn = null, workspaces = [] } = {}) {
+/** Hardlink / copy / re-link the plan into the tree. Every link target is judged before the first write. Each module
+ *  root is built as <dir>/.tree-install-partial/node_modules and renamed into place only when complete, the root
+ *  node_modules (with `marker`) last, so a run that stops part-way never leaves a node_modules that looks installed. */
+export async function materialize(
+  storeDir,
+  tree,
+  plan,
+  { builtIn = null, workspaces = [], marker = null, link = (a, b) => fs.promises.link(a, b) } = {},
+) {
   const targets = linkTargets(storeDir, tree, plan, workspaces, builtIn);
+  const roots = moduleRoots(workspaces).filter((r) => plan.dirs.includes(r));
+  const at = (rel) => path.join(tree, stagedRel(rel, roots));
   const levels = new Map(); // parents before children; each level in parallel
   for (const d of plan.dirs) {
     const depth = d.split("/").length;
     levels.set(depth, [...(levels.get(depth) ?? []), d]);
   }
   for (const depth of [...levels.keys()].sort((a, b) => a - b))
-    await pool(levels.get(depth), (d) =>
-      fs.promises.mkdir(path.join(tree, d), { recursive: true }),
-    );
-  await pool(plan.files, ([rel]) =>
-    fs.promises.link(path.join(storeDir, rel), path.join(tree, rel)),
-  );
+    await pool(levels.get(depth), (d) => fs.promises.mkdir(at(d), { recursive: true }));
+  await pool(plan.files, ([rel]) => link(path.join(storeDir, rel), at(rel)));
   for (const rel of plan.copies) {
-    fs.copyFileSync(path.join(storeDir, rel), path.join(tree, rel));
-    fs.chmodSync(path.join(tree, rel), 0o644);
+    fs.copyFileSync(path.join(storeDir, rel), at(rel));
+    fs.chmodSync(at(rel), 0o644);
   }
-  for (const { at, target } of targets) {
-    if (IS_WIN) fs.symlinkSync(target, at, "junction");
-    else fs.symlinkSync(path.relative(path.dirname(at), target), at, "dir");
+  for (const { rel, at: final, target } of targets) {
+    // A staged root sits at the same depth as the final one, so a relative link reads the same from either.
+    if (IS_WIN) fs.symlinkSync(target, at(rel), "junction");
+    else fs.symlinkSync(path.relative(path.dirname(final), target), at(rel), "dir");
   }
+  if (marker && roots.includes("node_modules"))
+    fs.writeFileSync(path.join(at("node_modules"), TREE_MARKER), JSON.stringify(marker));
+  // The emptied .tree-install-partial folders stay (git shows no empty folder; tree-install deletes nothing but
+  // through storeRemove).
+  for (const r of [...roots].reverse()) renameDir(at(r), path.join(tree, r));
+}
+
+/** The installed tree must run its own tools: `npm exec --no -- <bin> --version` for each SMOKE_BINS entry the
+ *  lockfile installs. On a failure every module root goes back to its .tree-install-partial folder (the next run
+ *  refuses with the recovery steps) and the install fails: never a tree that looks installed and is not. */
+export function smokeTree(tree, plan, workspaces, { run, log, bins = SMOKE_BINS }) {
+  const have = new Set(plan.files.map(([rel]) => rel));
+  const ran = [];
+  for (const bin of bins) {
+    if (!have.has(`node_modules/.bin/${bin}`)) continue; // this lockfile does not install it
+    const args = ["exec", "--no", "--", bin, "--version"];
+    const code = run("npm", args, { cwd: tree });
+    if (code === 0) {
+      ran.push(bin);
+      continue;
+    }
+    const moved = [];
+    for (const r of moduleRoots(workspaces))
+      if (fs.lstatSync(path.join(tree, r), { throwIfNoEntry: false })) {
+        fs.mkdirSync(path.join(tree, path.dirname(stagedRoot(r))), { recursive: true });
+        renameDir(path.join(tree, r), path.join(tree, stagedRoot(r)));
+        moved.push(r);
+      }
+    log(
+      `tree-install: SMOKE FAILED: npm ${args.join(" ")} exited ${code} in ${tree}. The tree is NOT installed: ` +
+        `${moved.join(", ")} moved under ${STAGE_DIR}; ${RECOVER_STAGED}.`,
+    );
+    return 1;
+  }
+  if (ran.length) log(`tree-install: smoke ok: ${ran.join(", ")} --version`);
+  return 0;
 }
 
 /** What `npm ci` would run after install, minus husky: root and workspace postinstall, then the git hooks. */
@@ -511,6 +584,12 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   const workspaces = workspaceDirs(JSON.parse(fs.readFileSync(lockPath, "utf8")));
   const refuseIfModules = (when) => {
     const has = (r) => fs.lstatSync(path.join(tree, r), { throwIfNoEntry: false });
+    const staged = moduleRoots(workspaces).map(stagedRoot).filter(has);
+    if (staged.length)
+      throw new Refusal(
+        `${tree} ${when} has ${staged.join(", ")}: a tree-install run stopped part-way or failed its smoke ` +
+          `check; not linked; ${RECOVER_STAGED}`,
+      );
     const present = moduleRoots(workspaces).filter(has);
     if (!present.length) return;
     const done = when === "now" || fs.existsSync(path.join(tree, "node_modules", TREE_MARKER));
@@ -584,18 +663,25 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   refuseIfModules("now"); // something may have installed while the store was built
   const t1 = now();
   try {
-    await materialize(storeDir, tree, plan, { builtIn: manifest.builtIn, workspaces });
+    await materialize(storeDir, tree, plan, {
+      builtIn: manifest.builtIn,
+      workspaces,
+      marker: { lockSha: sha, store: storeDir },
+      ...(deps.link ? { link: deps.link } : {}),
+    });
   } catch (e) {
-    e.message += `. Linking stopped part-way: ${RECOVER}.`;
+    e.message +=
+      `. Linking stopped part-way; nothing was put in place as node_modules (the partial links are under ` +
+      `${STAGE_DIR}): ${RECOVER_STAGED}.`;
     throw e;
   }
-  const marker = { lockSha: sha, store: storeDir };
-  fs.writeFileSync(path.join(tree, "node_modules", TREE_MARKER), JSON.stringify(marker));
   const secs = (ms) => `${(ms / 1000).toFixed(1)} s`;
   log(
     `tree-install: store check ${secs(t1 - t0)}; ${plan.files.length} files linked in ${secs(now() - t1)}`,
   );
-  return afterInstall(tree, workspaces, { run, log, ensureHooks });
+  const after = await afterInstall(tree, workspaces, { run, log, ensureHooks });
+  if (after !== 0) return after;
+  return smokeTree(tree, plan, workspaces, { run, log, bins: deps.smokeBins ?? SMOKE_BINS });
 }
 
 async function defaultEnsureHooks(tree, log) {
