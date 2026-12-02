@@ -432,8 +432,17 @@ describe("AUTOPAY-1 PR-A1: the checkout gate for an ACTIVE business with no card
     expect(e.getResponse()).toMatchObject({ code: "PLAN_PICK_ASK_FOR_LINK" });
   });
 
-  it("A1.8 the same business with no planKey (bodyless Pay now) opens its session", async () => {
+  it("A1.8 the same business with no planKey (bodyless Pay now) opens its session, marked Pay now (fix 1, A1.13)", async () => {
     const { controller, billing } = make({ selfPay: ACTIVE_NO_CARD(true), cardFirst: true });
+    await controller.createCheckout({ tenantId: "t1" } as any);
+    expect(billing.createCheckoutSession).toHaveBeenCalledWith("t1", {
+      surface: "TENANT_SELF",
+      payNow: "active_no_card",
+    });
+  });
+
+  it("A1.13 guard: a trial-ended bodyless Pay now carries no marker (the call is today's)", async () => {
+    const { controller, billing } = make({ selfPay: { eligible: true, reason: "trial_expired" } });
     await controller.createCheckout({ tenantId: "t1" } as any);
     expect(billing.createCheckoutSession).toHaveBeenCalledWith("t1", { surface: "TENANT_SELF" });
   });

@@ -477,3 +477,37 @@ describe("SA-1139 PR-1: the tenant's own subscription checkout x BILLING_CHECKOU
     expect(emb.line_items).toHaveLength(2);
   });
 });
+
+// AUTOPAY-1 PR-A1 fix 1 (A1.13): a Pay now opened under the active_no_card verdict is marked in its metadata AND its
+// terms (so the slot never reuses an unmarked session for it, or the other way round). Any other session is unchanged.
+describe("AUTOPAY-1 PR-A1 fix 1: the Pay now marker on the session (A1.13)", () => {
+  // the hash both surfaces produce at fb0e11c40b on the pinned clock (hosted mode): an unmarked session is byte-for-byte today's
+  const UNMARKED_HASH = "e5d57ca3481ad5b93c008b2fcd6cc7a9";
+
+  it("a marked TENANT_SELF session carries rfPayNow and terms that differ from the unmarked ones", async () => {
+    const marked = make();
+    await marked.billing.createCheckoutSession("t1", {
+      surface: "TENANT_SELF",
+      payNow: "active_no_card",
+    } as any);
+    const plain = make();
+    await plain.billing.createCheckoutSession("t1", { surface: "TENANT_SELF" });
+    expect(sent(marked).metadata.rfPayNow).toBe("active_no_card");
+    expect(sent(marked).metadata.termsHash).not.toBe(sent(plain).metadata.termsHash);
+  });
+
+  it.each(["TENANT_SELF", "ADMIN_LINK"] as const)(
+    "an unmarked %s session carries no marker and today's metadata and terms",
+    async (surface) => {
+      const h = make();
+      await h.billing.createCheckoutSession("t1", { surface });
+      expect(sent(h).metadata).toEqual({
+        tenantId: "t1",
+        slug: "acme",
+        planKey: "STARTER",
+        interval: "month",
+        termsHash: UNMARKED_HASH,
+      });
+    },
+  );
+});

@@ -22,7 +22,15 @@ import { BILLING_EVENTS } from "./plan-catalog.constants";
 const OLD_BASE = 99;
 const NEW_CATALOG = 129;
 
-function harness(o: { hook: boolean }) {
+/** AUTOPAY-1 PR-A1 fix 1: the marker a Pay now session opened under the active_no_card verdict carries (a literal here). */
+const PAY_NOW_MARK = { rfPayNow: "active_no_card" };
+
+function harness(o: {
+  hook: boolean;
+  /** The completed session's metadata (default: a marked bodyless Pay now). */
+  meta?: Record<string, string>;
+  sub?: Record<string, unknown>;
+}) {
   const marks: any[] = [];
   const state = {
     sub: {
@@ -35,6 +43,7 @@ function harness(o: { hook: boolean }) {
       stripeCustomerId: "cus_1",
       externalPayment: false,
       trialConvertedAt: null,
+      ...o.sub,
     } as Record<string, unknown>,
     tenant: { status: "ACTIVE", readOnlyReason: null, class: "PRODUCTION", deletedAt: null },
   };
@@ -164,7 +173,7 @@ function harness(o: { hook: boolean }) {
   jest.spyOn(svc as any, "syncCoupon").mockResolvedValue(undefined);
   const session = {
     id: "cs_paynow",
-    metadata: { tenantId: "t1", planKey: "STARTER" },
+    metadata: o.meta ?? { tenantId: "t1", planKey: "STARTER", ...PAY_NOW_MARK },
     subscription: "sub_1",
     customer: "cus_1",
     payment_status: "paid",
@@ -174,7 +183,12 @@ function harness(o: { hook: boolean }) {
     events.emit.mock.calls
       .filter((c: any[]) => typeof c[3]?.amountDelta === "number")
       .map((c: any[]) => [c[1], c[3].amountDelta]);
-  return { svc, state, events, complete, deltas };
+  const activeNoCardBooked = () =>
+    events.emit.mock.calls.filter(
+      (c: any[]) =>
+        c[1] === BILLING_EVENTS.PLAN_CHANGED && c[2]?.source === "checkout_active_no_card",
+    ).length;
+  return { svc, state, events, complete, deltas, activeNoCardBooked };
 }
 
 describe("onCheckoutCompleted: Pay now on an ACTIVE business with no card (AUTOPAY-1 PR-A1, A1.7)", () => {
@@ -206,5 +220,38 @@ describe("onCheckoutCompleted: Pay now on an ACTIVE business with no card (AUTOP
     h.state.sub.basePriceSnapshot = NEW_CATALOG;
     await h.complete();
     expect(h.deltas()).toEqual([]);
+  });
+});
+
+// AUTOPAY-1 PR-A1 fix 1: only a session the business opened as Pay now under the active_no_card verdict books the move,
+// and the session says so (the marker). Row state alone also matches a catch-up checkout and the admin's hosted link.
+describe("onCheckoutCompleted: the Pay now marker decides (AUTOPAY-1 PR-A1 fix 1)", () => {
+  it("A1.10 a catch-up completion on an ACTIVE no-card row whose price moved books no checkout_active_no_card", async () => {
+    const h = harness({
+      hook: true,
+      meta: { tenantId: "t1", planKey: "STARTER", catchup: "period" },
+      sub: { externalPayment: true },
+    });
+    await h.complete();
+    expect(h.activeNoCardBooked()).toBe(0);
+  });
+
+  it("A1.11 an unmarked bodyless completion (the admin's hosted link) on the same row books nothing", async () => {
+    const h = harness({ hook: true, meta: { tenantId: "t1", planKey: "STARTER" } });
+    await h.complete();
+    expect(h.activeNoCardBooked()).toBe(0);
+    expect(h.deltas()).toEqual([]);
+  });
+
+  it("A1.12 a marked session books once even after the switch went off (the completion never reads it); unmarked books 0", async () => {
+    // The completion has no switch read: a session opened while the switch was on has taken the money.
+    const marked = harness({ hook: false });
+    await marked.complete();
+    expect(marked.activeNoCardBooked()).toBe(1);
+    expect(marked.deltas()).toEqual([[BILLING_EVENTS.PLAN_CHANGED, NEW_CATALOG - OLD_BASE]]);
+
+    const unmarked = harness({ hook: false, meta: { tenantId: "t1", planKey: "STARTER" } });
+    await unmarked.complete();
+    expect(unmarked.activeNoCardBooked()).toBe(0);
   });
 });
