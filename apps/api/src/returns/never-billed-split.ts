@@ -4,11 +4,14 @@
  * A line ordered 12 and delivered (billed) 10 has 2 pieces that were never billed. When those 2 come back on the truck, the stock
  * really moves (+2) but nothing was billed for them, so nothing may be refunded and nothing reversed in the tax ledger. The
  * split is FROZEN once, at receive, on `ReturnItem.neverBilledQty` (SA-1536 #4): a later invoice edit or delivered correction
- * never moves it. Null on a row means "all billed" (every row from before the column, and every INLINE row, SA-1544 L-3).
+ * never moves it. Null on a row means "all billed" (every row from before the column, and every INLINE row created before F8).
+ * F8 (SA plan-w1475 Lens ruling 12-02, owner R3 = A): an INLINE capture is its own receive, so it freezes its never-billed
+ * pieces at capture, in PIECES (an INLINE row's qty axis), on a chunk sourced to the order whose gap it took. SA-1544 L-3
+ * ("INLINE is all billed") holds for older rows only; there is no backfill.
  *
- * Who decides the order (SA-1328 / SA-1531 / SA-1533): a STANDARD return whose CREATING role was DRIVER (stored on
- * `Return.capturedRole` at create) takes the never-billed pieces first. Every other return is billed first, which is master:
- * office, buyer and null-role rows freeze nothing here (PR-B adds the office "never delivered" mark).
+ * Who decides the order (SA-1328 / SA-1531 / SA-1533, widened to INLINE by F8): a STANDARD or INLINE return whose CREATING
+ * role was DRIVER (stored on `Return.capturedRole` at create) takes the never-billed pieces first. Every other return is
+ * billed first, which is master: office, buyer and null-role rows take never-billed pieces only past the billed ones.
  *
  * Pure: no DB, no Nest. The receive reads the rows under its Order lock and hands them in.
  */
@@ -18,12 +21,16 @@ import { shippedQtyOf } from "./returns-pieces.util";
 const EPS = 1e-6;
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
-/** The one origin rule (SA-1328): the STORED creating role, never the receiver's and never the creator's current role. */
-export function isTruckReturn(ret: {
+/**
+ * The one origin rule (SA-1328, widened to INLINE by F8): the STORED creating role, never the receiver's and never the
+ * creator's current role. A driver's return, through either door, takes never-billed pieces first (owner 12-02 "Never-billed
+ * first"); every other role is billed first.
+ */
+export function takesNeverBilledFirst(ret: {
   kind?: string | null;
   capturedRole?: string | null;
 }): boolean {
-  return ret.kind === "STANDARD" && ret.capturedRole === "DRIVER";
+  return (ret.kind === "STANDARD" || ret.kind === "INLINE") && ret.capturedRole === "DRIVER";
 }
 
 /** An item's frozen never-billed count, 0 for a null (all billed) or a non-number, never above its qty. */

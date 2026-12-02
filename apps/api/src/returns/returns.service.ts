@@ -135,16 +135,15 @@ import {
 import { standardRestockResolver, type ProductPackBasis } from "./returns-restock-pieces";
 import { ledgerDocumentTargets, lockLedgerDocumentRows } from "../regulated/ledger-locks";
 import { lockReturnCustomer } from "./return-customer-lock";
-import { deliveredBasisByLine } from "../invoices/delivered-basis-by-line";
 import {
   billedPart,
   freezeNeverBilled,
-  isTruckReturn,
-  type InvoicedQty,
+  takesNeverBilledFirst,
   neverDeliveredMessage,
   splitReturnItems,
 } from "./never-billed-split";
 import { NO_PRIOR_BILLED, priorBilledOnOrder, type PriorBilled } from "./prior-billed";
+import { readNeverBilledGap } from "./never-billed-gap";
 import { openNeverInvoicedPool, takeFromPool } from "./never-invoiced-pool";
 
 /** The order-line columns `create()` reads: the pack evidence the piece-axis cap reads (SA-158), price, and the line's name. */
@@ -551,7 +550,7 @@ export class ReturnsService {
           if (
             gap &&
             "unresolved" in gap &&
-            isTruckReturn({ kind: "STANDARD", capturedRole: userRole })
+            takesNeverBilledFirst({ kind: "STANDARD", capturedRole: userRole })
           )
             throw new ConflictException({
               code: API_ERROR_CODES.RETURN_BASIS_UNRESOLVED,
@@ -611,7 +610,7 @@ export class ReturnsService {
           status: "PENDING",
           kind: "STANDARD",
           // B1458 (SA-1328): the ONE stored origin. A return created in the DRIVER role came back on the truck, so its receive
-          // takes never-billed pieces first (`isTruckReturn`); every other role is billed first. From the JWT, never the body.
+          // takes never-billed pieces first (`takesNeverBilledFirst`); every other role is billed first. From the JWT, never the body.
           capturedById: userId,
           capturedRole: userRole ?? null,
           items: {
@@ -902,7 +901,9 @@ export class ReturnsService {
       // remaining gap and the splits other returns froze are read under the same lock, so two receives on one line cannot both
       // take it; no lock is added, B958's order is unchanged). Only a truck return takes never-billed pieces first (SA-1328).
       const items =
-        ret.orderId && isTruckReturn(ret) ? await this.freezeNeverBilledSplit(tx, ret) : ret.items;
+        ret.orderId && takesNeverBilledFirst(ret)
+          ? await this.freezeNeverBilledSplit(tx, ret)
+          : ret.items;
 
       if (opts?.restock === false) {
         // "We are not keeping these goods": skip restocking entirely, and persist
@@ -951,44 +952,23 @@ export class ReturnsService {
   /**
    * B1458: writes each item's `neverBilledQty` for a truck return and returns the items carrying it. The gap is the order's
    * live lines' never-CHARGED pieces (SA-1420: `lineNeverBilled`, the delivered basis and the creditable invoices) less the
-   * splits other live STANDARD returns on the order already froze. Read through the receive's transaction, after its Order
-   * lock (every invoice insert and billing writer takes that row first, SA-760 R-1). Writes only items that take a piece.
+   * splits other live returns already froze on it: STANDARD returns on the order and, since F8, INLINE captures sourced to it
+   * (`readNeverBilledGap`, the one read both doors use). Read through the receive's transaction, after its Order lock (every
+   * invoice insert and billing writer takes that row first, SA-760 R-1). Writes only items that take a piece.
    */
   private async freezeNeverBilledSplit(
     tx: any,
     ret: { id: string; orderId: string | null; items: any[] },
   ) {
-    const orderId = ret.orderId as string;
-    // PACK_LINE_SELECT carries `deliveredQty` (IF-1S PR 2): `lineNeverBilled` reads what left, and the shelf gap below is
-    // measured against the same figure.
-    const [rawLines, basis, others, order, bookedOut] = await Promise.all([
-      tx.orderItem.findMany({ where: { orderId }, select: PACK_LINE_SELECT }),
-      deliveredBasisByLine(tx, orderId),
-      tx.returnItem.findMany({
-        where: {
-          returnId: { not: ret.id },
-          neverBilledQty: { not: null },
-          return: { orderId, kind: "STANDARD", status: { notIn: ["CANCELLED", "REJECTED"] } },
-        },
-        select: { productId: true, neverBilledQty: true, sourceOrderItemId: true },
-      }),
-      // SA-1420: the SAME order read the refund prices from (REFUND_RETURN_INCLUDE's invoices and lines), never its own filter
-      tx.order.findUnique({ where: { id: orderId }, select: REFUND_RETURN_INCLUDE.order.select }),
-      bookedOutByProduct(tx, orderId),
-    ]);
-    // B1531: the gap also holds each product's shelf gap (the one create()'s caps read), in the line's unit, so a line
-    // lowered to the bill after delivery cannot hide never-delivered pieces. An unresolved product adds nothing (create
-    // refuses a truck return of it).
-    const offLine = new Map<string, number>();
-    for (const [productId, g] of shelfGapByProduct(
-      rawLines,
-      bookedOut,
-      await standardPackBases(tx, orderId, rawLines),
-    ))
-      if ("pieces" in g && g.pieces > 0)
-        offLine.set(productId, Math.round((g.pieces / g.factor) * 1000) / 1000);
-    const invoiced = await this.invoicedQtyOf(order, tx);
-    const frozen = freezeNeverBilled(ret.items, rawLines, basis, others, invoiced, offLine);
+    const gap = await readNeverBilledGap(tx, ret.orderId as string, { excludeReturnId: ret.id });
+    const frozen = freezeNeverBilled(
+      ret.items,
+      gap.lines,
+      gap.basis,
+      gap.others,
+      gap.invoiced,
+      gap.offLine,
+    );
     const out: any[] = [];
     for (const it of ret.items) {
       const take = frozen.get(it.id) ?? 0;
@@ -998,35 +978,6 @@ export class ReturnsService {
       } else out.push(it);
     }
     return out;
-  }
-
-  /**
-   * SA-1420: what the order's CREDITABLE invoices charged, in each order line's own unit: the same invoice set `priceReturn`
-   * prices from (`CREDIT_SOURCE_EXCLUDED` left out), each item counted in pieces (`piecesPerQtyOf`) and back into its line's
-   * unit through the order's pack bases (`packBasesOf`, the factor the refund uses). An item that names no line counts against
-   * its product.
-   */
-  private async invoicedQtyOf(order: any, db: any): Promise<InvoicedQty> {
-    const byLine = new Map<string, number>();
-    const unattributed = new Map<string, number>();
-    const creditable: any[] = (order?.invoices ?? []).filter(
-      (inv: any) => !CREDIT_SOURCE_EXCLUDED.includes(inv.status as any),
-    );
-    if (creditable.length === 0) return { byLine, unattributed };
-    const packBases = await this.packBasesOf(order, db);
-    const factorOf = (productId: string | null | undefined) => {
-      const b = productId ? packBases.get(productId) : undefined;
-      return b && "factor" in b && b.factor > 0 ? b.factor : 1;
-    };
-    for (const inv of creditable)
-      for (const it of inv.items ?? []) {
-        const units = (Number(it.qty ?? 0) * piecesPerQtyOf(it)) / factorOf(it.productId);
-        if (!(units > 0)) continue;
-        if (it.orderItemId) byLine.set(it.orderItemId, (byLine.get(it.orderItemId) ?? 0) + units);
-        else if (it.productId)
-          unattributed.set(it.productId, (unattributed.get(it.productId) ?? 0) + units);
-      }
-    return { byLine, unattributed };
   }
 
   /**

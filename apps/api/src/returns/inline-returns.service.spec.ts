@@ -107,7 +107,7 @@ const codeOf = async (p: Promise<unknown>) =>
 describe("InlineReturnsService", () => {
   let service: InlineReturnsService;
   let prisma: ReturnType<typeof createMockPrisma>;
-  let quoteService: { priceInlineReturn: jest.Mock };
+  let quoteService: { priceInlineReturn: jest.Mock; gapOrderIdsForCapture: jest.Mock };
   let creditNotes: {
     mintStandaloneInTx: jest.Mock;
     settleOrderCreditsInTx: jest.Mock;
@@ -128,7 +128,10 @@ describe("InlineReturnsService", () => {
     // SA-1101 A-7: the inline customer lock keys on the customer ROW's tenant, so the customer is read
     prisma.customer.findUnique.mockResolvedValue({ id: "cust-1", tenantId: "test-tenant" });
     stock = wireStockHelper(prisma, { ample: true });
-    quoteService = { priceInlineReturn: jest.fn().mockResolvedValue(priced()) };
+    quoteService = {
+      gapOrderIdsForCapture: jest.fn().mockResolvedValue([]),
+      priceInlineReturn: jest.fn().mockResolvedValue(priced()),
+    };
     creditNotes = {
       // Echoes back the requested amount/customer so a test that mints a DIFFERENT amount
       // (a reduced approval) sees the matching figure on the returned `minted` row too —

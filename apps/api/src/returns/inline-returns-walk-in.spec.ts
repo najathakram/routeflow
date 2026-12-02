@@ -72,7 +72,7 @@ describe("InlineReturnsService.capture: a walk-in return is never store credit (
   let service: InlineReturnsService;
   let prisma: ReturnType<typeof createMockPrisma>;
   let creditNotes: { mintStandaloneInTx: jest.Mock; settleOrderCreditsInTx: jest.Mock };
-  let quoteService: { priceInlineReturn: jest.Mock };
+  let quoteService: { priceInlineReturn: jest.Mock; gapOrderIdsForCapture: jest.Mock };
 
   const DTO = {
     customerId: "cust-walkin",
@@ -147,7 +147,10 @@ describe("InlineReturnsService.capture: a walk-in return is never store credit (
       mintStandaloneInTx: jest.fn().mockResolvedValue({ id: "cn-1", amount: 30 }),
       settleOrderCreditsInTx: jest.fn().mockResolvedValue({}),
     };
-    quoteService = { priceInlineReturn: jest.fn().mockResolvedValue(priced()) };
+    quoteService = {
+      gapOrderIdsForCapture: jest.fn().mockResolvedValue([]),
+      priceInlineReturn: jest.fn().mockResolvedValue(priced()),
+    };
 
     const mod: TestingModule = await Test.createTestingModule({
       providers: [

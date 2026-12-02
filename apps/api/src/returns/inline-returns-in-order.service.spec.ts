@@ -59,7 +59,7 @@ const INPUT = {
 describe("InlineReturnsService in-transaction core (#2094)", () => {
   let service: InlineReturnsService;
   let prisma: ReturnType<typeof createMockPrisma>;
-  let quote: { priceInlineReturn: jest.Mock };
+  let quote: { priceInlineReturn: jest.Mock; gapOrderIdsForCapture: jest.Mock };
   let creditNotes: { mintStandaloneInTx: jest.Mock; settleOrderCreditsInTx: jest.Mock };
   let numbering: { reserveNext: jest.Mock };
   let addon: { hasAddon: jest.Mock };
@@ -72,7 +72,10 @@ describe("InlineReturnsService in-transaction core (#2094)", () => {
     prisma.customer.findUnique.mockResolvedValue({ id: "cust-1", tenantId: "test-tenant" });
     wireStockHelper(prisma);
     tx = prisma; // the mock client doubles as the tx client
-    quote = { priceInlineReturn: jest.fn().mockResolvedValue(priced()) };
+    quote = {
+      gapOrderIdsForCapture: jest.fn().mockResolvedValue([]),
+      priceInlineReturn: jest.fn().mockResolvedValue(priced()),
+    };
     creditNotes = {
       mintStandaloneInTx: jest.fn((_tx: any, dto: any) =>
         Promise.resolve({
