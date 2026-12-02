@@ -73,14 +73,10 @@ import { aggregateInvoiceLines } from "./order-backsync-aggregate";
 import { preflightOrderSiblings } from "./order-backsync-preflight";
 import { orderLineShape, orderLineUnchanged, SALE_NEUTRAL_COLUMNS } from "./order-backsync-lines";
 import {
-  buildEditedLines,
   loadEditCatalog,
-  withRowCategories,
   orderSyncLines,
   auditAttestedPacks,
-  inheritHeldUnit,
   inPlacePatch,
-  matchEditLines,
   assertEditAuthoredPrices,
   invoiceHeaderData,
 } from "./invoice-edit-plan";
@@ -288,6 +284,8 @@ import {
 } from "./locked-invoice-edit";
 import type { InvoiceEditHeaders } from "./locked-invoice-edit";
 import { resolveLineUnits } from "../products/line-units";
+import { clampLineFreeUnits, editedItemsTotals, planEditedLines } from "./invoice-edit-figures";
+import { previewInvoiceEdit } from "./invoice-edit-preview";
 import { assertUnitLineSplit } from "../orders/unit-line-split";
 import { prepareUnitLadders, requestsUnit } from "../orders/unit-line-build";
 import { roundMoneyOrNull, StandalonePaymentWriter } from "./standalone-payment-writer";
@@ -475,7 +473,7 @@ export class InvoicesService {
       productMap,
       categoryMap,
       ...lineGuardCtx(this.prisma, actor, opts?.warnSite), // tenant, role, and POST /invoices' census site (SA-982 PR-2)
-      clampFreeUnits: (free, boxes, qty) => this.clampLineFreeUnits(free, boxes, qty),
+      clampFreeUnits: clampLineFreeUnits,
       resolved,
       override,
     });
@@ -778,28 +776,6 @@ export class InvoicesService {
     }
 
     return created;
-  }
-
-  /**
-   * BUY_N_GET_M free units for a CLIENT-SUBMITTED invoice line (create + the
-   * DRAFT edit, which delete-and-recreates every line). The snapshot travels on
-   * the payload like `boxes`/`pieces`/`notes` do — without it an order-derived
-   * BOGO line silently re-prices to full on save.
-   *
-   * Only WHOLE selling units count (boxes on a box-split line; qty otherwise) and
-   * the result is capped at `units - 1`: the buyer always pays the N in every
-   * (N + M), so no edit can hand over an entirely free line — the same ceiling the
-   * order engine applies in `rescaleBogoFreeUnits`.
-   */
-  private clampLineFreeUnits(
-    freeUnits: number | undefined,
-    boxes: number | null,
-    qty: number,
-  ): number {
-    const free = Math.max(0, Math.trunc(Number(freeUnits ?? 0) || 0));
-    if (free <= 0) return 0;
-    const wholeUnits = Math.trunc(Number(boxes != null ? boxes : qty) || 0);
-    return Math.min(free, Math.max(0, wholeUnits - 1));
   }
 
   /**
@@ -2903,6 +2879,16 @@ export class InvoicesService {
     });
   }
 
+  /** IF-2p: the read-only "What changes" step of `update()` (no lock, no write; invoice-edit-preview.ts). */
+  previewEdit(id: string, dto: UpdateInvoiceDto, actor?: JwtPayload) {
+    return previewInvoiceEdit(
+      { prisma: this.prisma, entitlements: this.entitlements },
+      id,
+      dto,
+      actor,
+    );
+  }
+
   async update(id: string, dto: UpdateInvoiceDto, actor?: JwtPayload, hdrs?: InvoiceEditHeaders) {
     assertFiniteInvoiceInput(dto); // N4: NaN is a 400, not a silent $0
     const warnNoToken = noTokenWarner(id, this.prisma.getTenantId(), hdrs); // H4 + SA-837 row 500 step 1
@@ -3007,37 +2993,26 @@ export class InvoicesService {
         // productId), keep untouched rows verbatim and in place, re-price only changed lines. Rules
         // and reasoning: invoice-edit-plan.ts.
         const { storedRows, isTaxExempt, invoice: cur } = locked;
-        const matches = matchEditLines(items, storedRows, locked.recompute?.restampRate);
-        if (carrierLocked) assertCarrierLinesUnchanged(items, matches, storedRows); // before any write
-        assertEditAuthoredPrices(items, matches, override); // SA-1034 rule 4: before any write
-        assertNsfLinesUntaxed(
+        // IF-2p: the line build is ONE body with the "What changes" preview (invoice-edit-figures.ts); the refusals that
+        // judge the matches run first, before any line is built and before any write.
+        const { matches, editLines } = await planEditedLines({
+          readDb: tx,
           items,
-          matches.map((m) => m.row),
-        ); // #2656: 400 before any write
-        // units_v1 (VU-4a): the factor of a unit line is decided HERE, by the server ladder, as create() does;
-        // a row already sold by that unit keeps its own snapshot factor (resolveLineUnits rule 2).
-        const sent = inheritHeldUnit(items, matches); // SA-070: an absent label keeps a row's unit
-        const resolved = sent.map((it, i) => {
-          const held = matches[i].productChanged ? null : matches[i].row;
-          return requestsUnit(it)
-            ? resolveLineUnits(
-                productMap.get(it.productId ?? "") ?? {},
-                unitsByProduct.get(it.productId ?? "") ?? [],
-                it,
-                held as any,
-              )
-            : undefined;
-        });
-        const editLines = buildEditedLines({
-          resolved,
-          items: sent,
-          stored: storedRows,
-          matches,
+          storedRows,
+          restampRate: locked.recompute?.restampRate,
           productMap,
-          categoryMap: await withRowCategories(tx, storedRows, categoryMap),
-          clampFreeUnits: (f, b, q) => this.clampLineFreeUnits(f, b, q),
-          warn: (m) => this.logger.warn(`update(): invoiceId ${id} ${m}`),
+          categoryMap,
+          unitsByProduct,
           override,
+          warn: (m) => this.logger.warn(`update(): invoiceId ${id} ${m}`),
+          beforeBuild: (m) => {
+            if (carrierLocked) assertCarrierLinesUnchanged(items, m, storedRows);
+            assertEditAuthoredPrices(items, m, override); // SA-1034 rule 4
+            assertNsfLinesUntaxed(
+              items,
+              m.map((x) => x.row),
+            ); // #2656: 400
+          },
         });
         const free = await writeIfFigureFree(tx, locked, editLines, edit); // SA-1508 A2-N1: a save that moves no money
         if (free) return { updated: free };
@@ -3054,19 +3029,13 @@ export class InvoicesService {
           inv.customerId,
           editLines.filter((l) => !l.untouched).map((l) => l.data as any),
         );
-        const invDiscount = intakeMoney(dto.discount, cur.discount); // B1047: cents at intake
-        const shipping = intakeMoney(dto.shippingFee, cur.shippingFee);
-        zeroExemptCategoryTax(itemsData, isTaxExempt); // exempt: $0 levy on the stored snapshots too
         const {
+          discount: invDiscount,
+          shipping,
           subtotal,
           tax: taxTotal,
           total,
-        } = sumInvoiceTotalsStrict(itemsData as any[], {
-          discount: invDiscount,
-          shipping,
-          isTaxExempt,
-          discountBase: discountModeOf(locked.invoice), // SA-1141 R6: the row's own mode (its source's createdAt)
-        });
+        } = editedItemsTotals(itemsData as any[], cur, dto, isTaxExempt); // IF-2p: one body with the preview
         assertInvoiceTotalsSane(
           { discount: invDiscount, subtotal, total },
           storedInvoiceTotals(cur),

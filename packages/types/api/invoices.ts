@@ -179,6 +179,9 @@ export interface InvoiceEditPreview {
   balanceAfter: number | null;
   /** How far the new total falls below what was paid (0 when it does not). */
   excess: number;
+  /** Whether the save would re-sync commission (the total moves) and the regulated ledger (a regulated line moves). */
+  resyncs: { commission: boolean; ledger: boolean };
+  /** Per line whose quantity changes; never applied by the edit (`stockOwner` applies stock, if anyone does). */
   stockEffect: Array<{
     productId: string | null;
     description: string;

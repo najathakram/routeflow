@@ -22,6 +22,7 @@ import { headerKeysChanged, invoiceHeaderData, type EditedLine } from "./invoice
 import { issuedConsent } from "./issued-edit-consent";
 import { assertIssuedRaiseCredit } from "./invoice-credit-gate";
 import { sumConfirmed } from "./payment-predicates";
+import { intakeMoney } from "./invoice-edit-figures";
 import {
   assertTaxStateRecomputable,
   countOrderInvoices,
@@ -467,9 +468,8 @@ export function lineChangesOf(
   return out;
 }
 
-/** The two header money fields rounded to cents at intake (B1047): 10.005 must not store as 10.00 while the total counts 10.01. */
-export const intakeMoney = (v: number | null | undefined, stored: unknown): number =>
-  v != null ? roundMoney(v) : Number(stored ?? 0);
+// B1047's intake rounding lives with the other writer-free figure steps (IF-2p); re-exported for this module's callers.
+export { intakeMoney };
 
 /** True when two money figures differ by at least a cent (both sides rounded first, L-170). */
 const differs = (a: unknown, b: unknown): boolean => roundMoney(Number(a) - Number(b)) !== 0;

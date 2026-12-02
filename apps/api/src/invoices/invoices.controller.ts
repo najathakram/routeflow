@@ -5,6 +5,8 @@ import {
   Delete,
   Get,
   Headers,
+  HttpCode,
+  HttpStatus,
   Param,
   Patch,
   Post,
@@ -213,6 +215,17 @@ export class InvoicesController {
   ) {
     // SA-837 row 500 step 1: the client identity only feeds the missing-token warn log.
     return this.invoicesService.update(id, dto, user, { userAgent, appVersion, xClient });
+  }
+
+  /** IF-2p: the read-only "What changes" step for the same body as `PATCH :id` (writes nothing). */
+  @Post(":id/edit-preview")
+  @HttpCode(HttpStatus.OK)
+  editPreview(
+    @Param("id") id: string,
+    @Body() dto: UpdateInvoiceDto,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return this.invoicesService.previewEdit(id, dto, user);
   }
 
   /**
