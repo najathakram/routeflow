@@ -96,8 +96,6 @@ Every row here is a pointer, not a description — open the linked file for the 
 | Order drafts: autosave, local mirror, resume | [`api`](api/codemap-refresh-2026-11-22.md#order-drafts) → `drafts/drafts.service.ts`; web `lib/order-draft/engine.ts` |
 | Payment receipts: idempotency key, ref dedupe, edit | [`api`](api/codemap-refresh-2026-11-22.md#payment-receipts) → `invoices/payment-idempotency.ts`, `payment-ref-dedupe.ts` |
 | Billing catch-up: claim, plan, checkout | [`api`](api/codemap-refresh-2026-11-22.md#billing-catchup) → `billing/catchup-claim.ts`, `catchup-plan.ts`, `catchup-checkout.service.ts` |
-| Far-from-list price note | [`web`](web/landing-2026-11-26-w49.md) → `lib/far-from-list.ts` |
-| Brand seam (mail and layout name, origin, logo) | [`api`](api/landing-2026-11-26-w49.md) → `src/common/brand.ts` |
 | Payments wall (no Stripe session for a non-PRODUCTION business) | [`api`](api/landing-2026-11-27-w50.md) → `src/billing/live-payments-wall.ts` |
 | Mail wall (recipient list for test businesses) | [`api`](api/landing-2026-11-27-w50.md) → `src/email/recipient-wall.ts` |
 | Self-serve Pay now eligibility | [`api`](api/landing-2026-11-27-w50.md) → `src/billing/self-checkout-eligibility.ts` |
@@ -138,6 +136,7 @@ Every row here is a pointer, not a description — open the linked file for the 
 | Invoice-led switch, BILL_ONLY line edit mode (dark) | [`api`](api/landing-2026-12-01-w56.md) → `src/invoices/invoice-led.ts`, `src/orders/delivered-line-edit-mode.ts` |
 | Settings reader needs a tenant (configReaderOf) | [`api`](api/landing-2026-12-01-w56.md) → `src/invoices/invoice-line-grouping.ts` |
 | Receivables owed at the end of a past day (`at`) | [`api`](api/landing-2026-12-01-w56.md) → `src/receivables/receivables-reader.ts` `receivablesAtSql` |
+| Payment preview plan, hand-split check (shadow) | [`api`](api/landing-2026-12-02-w1503-a3.md) → `src/invoices/payment-allocation.service.ts` |
 | Collected-day rule, SQL and TS twins | [`api`](api/landing-2026-12-01-w56.md) → `src/invoices/invoice-balance-sql.ts` `collectedBeforeSql`, `src/common/calendar-date.ts` |
 | Grid keyboard nav for inline editing (Enter, arrows, Escape) | [`web`](web/landing-2026-12-01-w56.md) → `lib/use-grid-nav.ts` |
 
