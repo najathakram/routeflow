@@ -13,6 +13,7 @@ import {
   packLinesFor,
   type PackingSlipInvoiceLike,
 } from "./packing-slip-data";
+import { invoiceLinesInOrder } from "../invoices/invoice-line-position";
 
 const seller = { businessName: "Acme Wholesale", addressLine1: "1 Main St", city: "Town" } as any;
 const order = (over: any = {}) => ({
@@ -307,5 +308,42 @@ describe("IF-6a packLinesFor / invoice slips", () => {
     walk(pages);
     for (const k of keys) expect(k).not.toMatch(/price|tax|discount|total|balance|amount/i);
     expect(JSON.stringify(pages)).not.toMatch(/"(5|30|20)"|\$/);
+  });
+});
+
+// R-893 (SA-1058 MUST 2): a slip from an invoice lists its lines in the ONE shown order, the PDF's
+// (`invoiceLinesInOrder`): a legacy position-less invoice A-Z, a positioned one by position. The DB read
+// order (createdAt) never decides it.
+describe("IF-6a invoice slip line order = the invoice PDF's", () => {
+  const line = (id: string, description: string, over: any = {}) =>
+    invItem({
+      id,
+      description,
+      productId: `p-${id}`,
+      createdAt: new Date(`2026-11-0${id}`),
+      ...over,
+    });
+
+  it("a legacy invoice with no line positions prints A-Z, as its PDF does", () => {
+    const items = [
+      line("1", "Zebra crackers"),
+      line("2", "Apple juice"),
+      line("3", "Mango slices"),
+    ];
+    const inv = invoice({ items });
+    const pdf = invoiceLinesInOrder(items as any).map((l: any) => l.description);
+    const slip = packLinesFor({ kind: "invoice", invoice: inv }).map((l) => l.name);
+    expect(pdf).toEqual(["Apple juice", "Mango slices", "Zebra crackers"]);
+    expect(slip).toEqual(pdf);
+  });
+
+  it("a positioned invoice prints by position, as its PDF does", () => {
+    const items = [
+      line("1", "Apple juice", { position: 2 }),
+      line("2", "Mango slices", { position: 0 }),
+      line("3", "Zebra crackers", { position: 1 }),
+    ];
+    const slip = packLinesFor({ kind: "invoice", invoice: invoice({ items }) }).map((l) => l.name);
+    expect(slip).toEqual(["Mango slices", "Zebra crackers", "Apple juice"]);
   });
 });
