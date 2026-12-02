@@ -754,8 +754,20 @@ export async function run(argv, deps = {}) {
           record({ pr: n, sha: ev.sha, decision: "would-merge" });
           continue;
         }
+        // Live again right before the merge: a run lasts minutes, and the repo can go private or a hand merge
+        // can start a deploy in that time. Read BEFORE the reserve check below: these two reads can take up to
+        // two gh timeouts themselves, and the reserve must still be whole when the merge starts (R-748).
+        const late = runGates(gh, config).filter((g) => !g.ok);
+        if (late.length) {
+          const why = late.map((g) => `${g.name}: ${g.detail}`);
+          log.log(`#${n} ${b} => REFUSE run gate before merge: ${why.join("; ")}`);
+          summary.refused++;
+          record({ pr: n, sha: ev.sha, decision: "refused", why });
+          break;
+        }
         // The job is SIGKILLed at its timeout (no finally): only start a merge with time left to confirm and save.
-        // Measured against the kill (deskKillSec), not deskBudgetSec: the reserve covers both gh timeouts.
+        // Measured against the kill (deskKillSec), not deskBudgetSec: the reserve covers both gh timeouts. Nothing
+        // but this check stands between it and gh pr merge.
         const left = killMs - (now().getTime() - started);
         if (left < MERGE_RESERVE_MS) {
           log.log(
@@ -763,16 +775,6 @@ export async function run(argv, deps = {}) {
           );
           summary.refused++;
           record({ pr: n, sha: ev.sha, decision: "refused", why: ["time budget before merge"] });
-          break;
-        }
-        // Live again right before the merge: a run lasts minutes, and the repo can go private or a hand merge
-        // can start a deploy in that time.
-        const late = runGates(gh, config).filter((g) => !g.ok);
-        if (late.length) {
-          const why = late.map((g) => `${g.name}: ${g.detail}`);
-          log.log(`#${n} ${b} => REFUSE run gate before merge: ${why.join("; ")}`);
-          summary.refused++;
-          record({ pr: n, sha: ev.sha, decision: "refused", why });
           break;
         }
         try {

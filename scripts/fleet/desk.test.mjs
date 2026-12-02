@@ -82,12 +82,15 @@ function world(o = {}) {
       const v = typeof w.visibility === "function" ? w.visibility() : w.visibility;
       return JSON.stringify({ visibility: v ?? "public" });
     }
-    if (/commits\/master\/status/.test(a))
+    if (/commits\/master\/status/.test(a)) {
+      w.onDeployRead?.();
+      if (w.deployError) throw Object.assign(new Error("x"), { stderr: w.deployError });
       return JSON.stringify({
         sha: "e".repeat(40),
         statuses:
           w.deploy ?? config.deployStatusContexts.map((context) => ({ context, state: "success" })),
       });
+    }
     if (args[0] === "pr" && args[1] === "view") {
       views++;
       return JSON.stringify({
@@ -1334,4 +1337,46 @@ test("PLANTED the repo goes PRIVATE during the run: the live re-read right befor
   assert.ok(!r.merged, r.lines);
   assert.equal(reads, 2);
   assert.match(r.lines, /=> REFUSE run gate before merge: repo-public: repo is private/);
+});
+
+test("PLANTED slow pre-merge run-gate reads eat the merge reserve: refused before gh pr merge (R-748)", async () => {
+  // Each pre-merge read succeeds but takes 59 s (under the 60 s gh timeout): 118 s of the 240 s kill gone,
+  // 122 s left, less than MERGE_RESERVE_MS (130 s). Read after the reserve check, the merge would start.
+  let t = T0;
+  let reads = 0;
+  const w = world({
+    visibility: () => {
+      if (++reads === 2) t += 59_000;
+      return "public";
+    },
+    onDeployRead: () => {
+      if (reads === 2) t += 59_000;
+    },
+  });
+  const r = await desk(w, {}, 1, ["--apply"], tmp(), { now: () => new Date(t) });
+  assert.equal(reads, 2);
+  assert.ok(!r.merged, r.lines);
+  assert.match(r.lines, /=> REFUSE time budget: \d+s before the job kill/);
+});
+
+test("PLANTED run gates fail closed: an unreadable deploy status or an unknown visibility refuses", async () => {
+  const r1 = await desk(world({ deployError: "HTTP 502" }));
+  assert.ok(!r1.merged, r1.lines);
+  assert.match(
+    r1.lines,
+    /run gate REFUSED last-deploy-success: master deploy status unknown: HTTP 502/,
+  );
+  // A visibility GitHub does not name (field missing, or an enterprise "internal") is not public.
+  for (const visibility of [() => undefined, "internal"]) {
+    const w = world({ visibility });
+    const gh = w.gh;
+    if (typeof visibility === "function")
+      w.gh = (args) =>
+        args[0] === "api" && args[1] === `repos/${config.repo}`
+          ? (w.calls.push("api repo"), "{}")
+          : gh(args);
+    const r = await desk(w);
+    assert.ok(!r.merged, r.lines);
+    assert.match(r.lines, /run gate REFUSED repo-public: repo is (unknown|internal)/);
+  }
 });
