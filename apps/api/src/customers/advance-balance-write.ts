@@ -93,7 +93,7 @@ export async function reverseAdvanceBalanceInTx(
 ): Promise<number> {
   const { count } = await tx.advancePayment.updateMany({
     where: { id: read.id, balance: read.balance, reference: read.reference },
-    data: { balance: 0, reference: `${read.reference}${REVERSED_SUFFIX}` },
+    data: { balance: 0, reference: `${read.reference ?? ""}${REVERSED_SUFFIX}` }, // C3: a null reference stamps ":REVERSED"
   });
   return count;
 }

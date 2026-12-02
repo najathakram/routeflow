@@ -53,6 +53,20 @@ import { AfterCommit } from "../common/after-commit";
 import { entitlementAuthorityFromEntitlements } from "../testing/entitlement-authority-provider";
 import { TILL_ADMIN } from "../testing/till-user";
 
+import * as checkBounce from "./check-bounce";
+import { withAfterCommit as openTx } from "../common/after-commit";
+
+// W-1473 C3: these pins drive setCheckStatus's own clicked-row path on a mocked client (rows without relations), so the
+// whole-check plan is off here (the same transaction, no customer lock, a null plan); check-bounce.db.spec.ts and
+// check-bounce.spec.ts pin the plan, its locks and its writes.
+beforeEach(() => {
+  jest
+    .spyOn(checkBounce, "runCheckStatusTx")
+    .mockImplementation((prisma: any, _args, fn) =>
+      openTx(prisma, (tx, after) => fn(tx, after, null)),
+    );
+});
+
 describe("InvoicesService — #2175 realtime emits leave the transaction only after it commits", () => {
   let service: InvoicesService;
   let prisma: ReturnType<typeof createMockPrisma>;

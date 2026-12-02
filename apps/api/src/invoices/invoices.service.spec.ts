@@ -48,6 +48,20 @@ import { SellingRestrictionsService } from "../selling-restrictions/selling-rest
 import { fillSparseCasBasis } from "./testing/sparse-line-fixtures";
 import { tillCalls, TILL_ADMIN } from "../testing/till-user";
 
+import * as checkBounce from "./check-bounce";
+import { withAfterCommit as openTx } from "../common/after-commit";
+
+// W-1473 C3: these pins drive setCheckStatus's own clicked-row path on a mocked client (rows without relations), so the
+// whole-check plan is off here (the same transaction, no customer lock, a null plan); check-bounce.db.spec.ts and
+// check-bounce.spec.ts pin the plan, its locks and its writes.
+beforeEach(() => {
+  jest
+    .spyOn(checkBounce, "runCheckStatusTx")
+    .mockImplementation((prisma: any, _args, fn) =>
+      openTx(prisma, (tx, after) => fn(tx, after, null)),
+    );
+});
+
 const mockCompressDocument = compressDocument as jest.Mock;
 
 /** #2175: a caller-owned AfterCommit queue for InTx calls whose emits these tests don't assert. */
