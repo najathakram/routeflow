@@ -5,6 +5,7 @@ import type {
   AuditReadAccess,
   AuditVia,
 } from "@routeflow/types";
+import { BRAND } from "../common/brand";
 
 /**
  * W-1504 PR-1: the API's literal copy of `packages/types/api/audit-events.ts` (the audited-action registry). The API
@@ -61,8 +62,14 @@ export const AUDIT_HISTORY_PAGE_MAX = 50;
 export const AUDIT_HISTORY_CHILD_MAX = 200;
 /** The Activity feed reads the last this-many days when no `from` is sent (SA-Q7). */
 export const AUDIT_ACTIVITY_DEFAULT_DAYS = 30;
-/** A row written under impersonation shows this actor (SA-Q9), never the platform user's name. */
-export const AUDIT_SUPPORT_ACTOR_NAME = "RouteFlow support";
+/**
+ * A row written under impersonation shows this actor (SA-Q9), never the platform user's name. `{brand}` is the product
+ * name from the one brand constant (SA-C 7324815241), so the name lives in one place.
+ */
+export const AUDIT_SUPPORT_ACTOR_TEMPLATE = "{brand} support";
+export const AUDIT_SUPPORT_ACTOR_NAME = AUDIT_SUPPORT_ACTOR_TEMPLATE.split("{brand}").join(
+  BRAND.name,
+);
 
 /**
  * Credential words. A stored meta key (anywhere: before, after, extra, refs, any depth) is refused when, lowercased
