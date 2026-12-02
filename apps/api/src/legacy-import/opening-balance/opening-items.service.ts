@@ -25,7 +25,7 @@ import {
   type OpenItemsRead,
   type SourceAmount,
 } from "./open-items-profile";
-import { reconcileOpenItems, type OpenItemsReconcile } from "./open-items-reconcile";
+import { reconcileOpenItems, signedCents, type OpenItemsReconcile } from "./open-items-reconcile";
 import { toOpenItemRow } from "./open-items-rows";
 
 /** IF-3a: the tenant key that turns the opening-balances step on (a config row; unset = off). */
@@ -60,7 +60,7 @@ function compactSource(rows: readonly SourceAmount[]): SourceAmount[] {
   const per = new Map<string, { d: number; c: number }>();
   for (const r of rows) {
     const s = per.get(r.customer) ?? { d: 0, c: 0 };
-    const cents = Math.round(r.balance * 100);
+    const cents = signedCents(r.balance);
     if (cents > 0) s.d += cents;
     else s.c += cents;
     per.set(r.customer, s);
