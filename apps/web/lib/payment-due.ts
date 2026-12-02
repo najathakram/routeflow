@@ -38,12 +38,18 @@ export function shownTermsOf(view: PaymentDueView): PaymentDueShown {
 
 /**
  * AUTOPAY-1 W1 (item 5): the Pay now confirm's terms, sent with the click so the server can refuse a stale read (409
- * PAYMENT_TERMS_CHANGED). A straight copy of the two `selfPay` fields the confirm printed; compared, never charged.
+ * PAYMENT_TERMS_CHANGED). A straight copy of the `selfPay` fields the confirm printed (fix 1 S3: the lines too); compared,
+ * never charged.
  */
 export function checkoutShownOf(
-  selfPay: Pick<SelfPayView, "monthly" | "firstFullChargeAt">,
+  selfPay: Pick<SelfPayView, "monthly" | "firstFullChargeAt" | "checkoutLines">,
 ): CheckoutShown {
-  return { monthly: selfPay.monthly, firstFullChargeAt: selfPay.firstFullChargeAt };
+  // fix 1 S3: the lines the confirm printed, copied verbatim (never rebuilt), so the server compares them too
+  return {
+    monthly: selfPay.monthly,
+    firstFullChargeAt: selfPay.firstFullChargeAt,
+    checkoutLines: (selfPay.checkoutLines ?? []).map((l) => ({ ...l })),
+  };
 }
 
 export type PaymentDueKind = "past-due" | "due" | "failed-renewal" | "card-reminder";

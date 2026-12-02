@@ -767,14 +767,6 @@ export class BillingService {
   }
 
   /**
-   * AUTOPAY-1 W1 (item 9): the plan's monthly a bodyless Pay now session bills, the same read `selfPay.monthly` is built
-   * from (`resolveTenantPricing`, subscription.service). The controller compares it again under the hold.
-   */
-  async checkoutPinnedMonthly(tenantId: string): Promise<number> {
-    return roundMoney((await this.pricing.resolveTenantPricing(tenantId)).monthly);
-  }
-
-  /**
    * The plan line an offer bills: a DIFFERENT picked plan at its published price, else the plan the business is on, from
    * `pinned` (its pin and own fee). The read is passed in so the slot's reader (`checkoutOffer`) names it under the lock.
    */

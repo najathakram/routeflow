@@ -32,14 +32,23 @@ const selfPay = (over: Partial<SelfPayView> = {}): SelfPayView => ({
   planKey: "CORE",
   planName: "Core",
   monthly: 199,
+  // an admin-only add-on ($49) the bodyless session does not bill: never printed (R-666 MAJOR 1)
   addons: [
-    { name: "Forecasting", monthly: 25 },
-    { name: "Extra seats", monthly: 12.5 },
+    { name: "Admin tools", monthly: 49 },
+    { name: "Forecasting", monthly: 50 },
   ],
+  // what the session bills, from the checkout's own line builder: the plan, then the self-serve add-on
+  checkoutLines: [
+    { name: "Core", quantity: 1, monthly: 199 },
+    { name: "Forecasting", quantity: 1, monthly: 50 },
+  ],
+  checkoutTotal: 249,
   // 2027-01-01T05:00Z is still December 31 in Los Angeles: the business's day, not the browser's or UTC's
   firstFullChargeAt: "2027-01-01T05:00:00.000Z",
   ...over,
 });
+
+const continueButton = () => screen.getByRole("button", { name: PAY_NOW_COPY.confirm });
 
 function open(over: Partial<SelfPayView> = {}, isAdmin = true, client?: QueryClient) {
   return renderWithProviders(
@@ -54,41 +63,76 @@ beforeEach(() => {
   mockGuard = () => false;
 });
 
-describe("W1.3 the confirm prints only the server's terms", () => {
-  it("the plan and each add-on line print verbatim, with no total line", () => {
+describe("W1 fix 1 S1: the confirm prints the session's own lines (W2's copy)", () => {
+  it("F1: prints every checkoutLines line and the total, never selfPay.addons", () => {
     open();
     const sheet = screen.getByTestId("pay-now-confirm");
-    expect(within(sheet).getByTestId("pay-now-plan")).toHaveTextContent("Core$199.00/month");
-    const addons = within(sheet).getAllByTestId("pay-now-addon");
-    expect(addons.map((a) => a.textContent)).toEqual([
-      "Forecasting$25.00/month",
-      "Extra seats$12.50/month",
-    ]);
-    // no sum the web works out ($236.50) and no total wording
-    expect(within(sheet).queryByText(/236\.50/)).toBeNull();
-    expect(within(sheet).queryByText(/total/i)).toBeNull();
-    expect(within(sheet).getByText(PAY_NOW_COPY.stripe)).toBeInTheDocument();
+    expect(within(sheet).getByText("Core is $199.00 a month.")).toBeInTheDocument();
+    expect(within(sheet).getByText("Forecasting is $50.00 a month.")).toBeInTheDocument();
+    expect(within(sheet).getByText("In all, $249.00 a month.")).toBeInTheDocument();
+    // the admin-only add-on the session does not bill is never shown
+    expect(within(sheet).queryByText(/\$49\.00/)).toBeNull();
+    expect(within(sheet).queryByText(/Admin tools/)).toBeNull();
   });
 
-  it("the first full charge day is in the business's zone (December 31 in Los Angeles)", () => {
+  it("F2: the part-month sentence names the first full month's day (the business's zone)", () => {
     open();
-    expect(screen.getByText(PAY_NOW_COPY.firstCharge("December 31, 2026"))).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Today you pay only for the days until December 31, 2026. Your first full month is charged on December 31, 2026.",
+      ),
+    ).toBeInTheDocument();
   });
 
-  it("a comp add-on (no monthly) reads Included, never $0.00", () => {
-    open({ addons: [{ name: "Route planner", monthly: null }] });
-    expect(screen.getByTestId("pay-now-addon")).toHaveTextContent("Route planner" + "Included");
-    expect(screen.queryByText(/\$0\.00/)).toBeNull();
+  it("one line: no In all sentence", () => {
+    open({ checkoutLines: [{ name: "Core", quantity: 1, monthly: 199 }], checkoutTotal: 199 });
+    expect(screen.getByText("Core is $199.00 a month.")).toBeInTheDocument();
+    expect(screen.queryByText(/In all/)).toBeNull();
+  });
+});
+
+describe("W1 fix 1 S2: Continue only with the server's full terms", () => {
+  it("F3: Continue is disabled while the zone loads, or when checkoutLines is null or empty or checkoutTotal is null", () => {
+    mockZone = { zone: undefined, isError: false };
+    const loading = open();
+    expect(continueButton()).toBeDisabled();
+    loading.unmount();
+    mockZone = { zone: "America/Los_Angeles", isError: false };
+    for (const over of [
+      { checkoutLines: null },
+      { checkoutLines: [] },
+      { checkoutTotal: null },
+    ] as Partial<SelfPayView>[]) {
+      const r = open(over);
+      expect(continueButton()).toBeDisabled();
+      r.unmount();
+    }
+  });
+
+  it("with no lines the placeholder line shows, never the plan line alone", () => {
+    open({ checkoutLines: null, checkoutTotal: null });
+    expect(screen.getByText("Core is … a month.")).toBeInTheDocument();
+    expect(screen.queryByText(/\$199\.00/)).toBeNull();
+  });
+
+  it("all terms present: Continue is enabled", () => {
+    open();
+    expect(continueButton()).toBeEnabled();
   });
 });
 
 describe("W1.5 the click posts the terms it printed", () => {
-  it("Continue to payment posts {shown: {monthly, firstFullChargeAt}} verbatim, and no plan key", async () => {
-    open();
-    await userEvent.click(screen.getByRole("button", { name: PAY_NOW_COPY.confirm }));
+  it("F4: the click posts shown.checkoutLines deep-equal to selfPay.checkoutLines, and no plan key", async () => {
+    const sp = selfPay();
+    renderWithProviders(<PayNowConfirm open onClose={jest.fn()} selfPay={sp} isAdmin />);
+    await userEvent.click(continueButton());
     expect(mockMutate).toHaveBeenCalledTimes(1);
     expect(mockMutate.mock.calls[0][0]).toEqual({
-      shown: { monthly: 199, firstFullChargeAt: "2027-01-01T05:00:00.000Z" },
+      shown: {
+        monthly: 199,
+        firstFullChargeAt: "2027-01-01T05:00:00.000Z",
+        checkoutLines: sp.checkoutLines,
+      },
     });
   });
 
@@ -187,7 +231,7 @@ describe("W1.5 staff", () => {
     open({}, false);
     expect(screen.getByText("Ask your account admin to pay.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: PAY_NOW_COPY.confirm })).toBeNull();
-    expect(screen.queryByText(PAY_NOW_COPY.stripe)).toBeNull();
+    expect(screen.queryByText(PAY_NOW_COPY.note)).toBeNull();
   });
 });
 

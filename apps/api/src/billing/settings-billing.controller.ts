@@ -454,13 +454,14 @@ export class SettingsBillingController {
     });
   }
 
-  /** AUTOPAY-1 W1 (item 9): a bodyless Pay now's shown terms against the pin, read under the checkout's hold. */
+  /**
+   * AUTOPAY-1 W1 (item 9), fix 1 S4: a bodyless Pay now's shown terms against ONE fresh read under the checkout's hold:
+   * the monthly and the lines the session bills (`checkoutPayNowLines`, read-only, no lock of its own, no Stripe call) and
+   * the anchor now. An add-on line added or a clock across the 1st since the gate is a 409, before any session.
+   */
   private async assertPinnedTermsHold(tenantId: string, shown: CheckoutShownTermsDto) {
-    const fresh = {
-      monthly: await this.billing.checkoutPinnedMonthly(tenantId),
-      firstFullChargeAt: firstChargeAnchor(new Date()),
-      lines: Array.isArray(shown.checkoutLines) ? shown.checkoutLines : [],
-    };
+    const { monthly, lines } = await this.billing.checkoutPayNowLines(tenantId);
+    const fresh = { monthly, firstFullChargeAt: firstChargeAnchor(new Date()), lines };
     if (!shownTermsHold(shown, fresh)) throw termsChanged();
   }
 

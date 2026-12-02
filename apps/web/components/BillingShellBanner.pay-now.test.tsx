@@ -39,6 +39,8 @@ const SELF_PAY: SelfPayView = {
   planName: "Team",
   monthly: 149,
   addons: [],
+  checkoutLines: [{ name: "Team", quantity: 1, monthly: 149 }],
+  checkoutTotal: 149,
   firstFullChargeAt: "2027-01-01T12:00:00.000Z",
 };
 /** What the server sends a non-admin for an eligible business (S5): masked, with the business's reason. */
@@ -84,7 +86,7 @@ describe("W1.2 the trial-ended strip in the shell", () => {
       within(strip).getByText("Your trial has ended. Pay to keep using RouteFlow."),
     ).toBeInTheDocument();
     await userEvent.click(within(strip).getByRole("button", { name: "Pay now" }));
-    expect(await screen.findByTestId("pay-now-plan")).toHaveTextContent("Team$149.00/month");
+    expect(await screen.findByText("Team is $149.00 a month.")).toBeInTheDocument();
     expect(mockCheckout).not.toHaveBeenCalled();
   });
 

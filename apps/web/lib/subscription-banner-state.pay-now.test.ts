@@ -134,16 +134,28 @@ describe("W1.2 the trial-ended banner", () => {
   });
 });
 
-describe("W1.5 checkoutShownOf copies the two shown fields verbatim", () => {
-  it("monthly and firstFullChargeAt, nothing else, no rounding", () => {
-    const shown = checkoutShownOf(selfPay({ monthly: 98.5 }));
-    expect(shown).toEqual({ monthly: 98.5, firstFullChargeAt: "2027-01-01T12:00:00.000Z" });
+describe("W1.5 checkoutShownOf copies the shown fields verbatim (fix 1 S3: the lines too)", () => {
+  const LINES = [
+    { name: "Core", quantity: 1, monthly: 98.5 },
+    { name: "Forecasting", quantity: 2, monthly: 25 },
+  ];
+
+  it("monthly, firstFullChargeAt and the lines as sent, no rounding, never rebuilt", () => {
+    const shown = checkoutShownOf(selfPay({ monthly: 98.5, checkoutLines: LINES }));
+    expect(shown).toEqual({
+      monthly: 98.5,
+      firstFullChargeAt: "2027-01-01T12:00:00.000Z",
+      checkoutLines: LINES,
+    });
   });
 
-  it("nulls stay null (the confirm showed none)", () => {
-    expect(checkoutShownOf(selfPay({ monthly: null, firstFullChargeAt: null }))).toEqual({
+  it("nulls stay null; no lines post an empty list (the confirm showed none)", () => {
+    expect(
+      checkoutShownOf(selfPay({ monthly: null, firstFullChargeAt: null, checkoutLines: null })),
+    ).toEqual({
       monthly: null,
       firstFullChargeAt: null,
+      checkoutLines: [],
     });
   });
 });

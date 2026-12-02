@@ -3,6 +3,7 @@
 import * as React from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { API_ERROR_CODES, type SelfPayView } from "@routeflow/types";
+import { checkoutPickConfirmCopy } from "@routeflow/types/plan-pick-copy";
 import { Modal, Button } from "@routeflow/ui/web";
 import { DIALOG_FIT, DIALOG_FOOTER_BUTTON } from "@/components/dialog-mobile-fit";
 import { apiErrorCodeOf, isMappedCheckoutError, useCreateCheckout } from "@/lib/api/billing";
@@ -12,24 +13,29 @@ import { checkoutShownOf, formatChargeDate } from "@/lib/payment-due";
 import { ASK_ADMIN_TO_PAY, billingMoney } from "@/lib/subscription-banner-state";
 import { useTenantTimeZoneQuery } from "@/lib/tenant-timezone";
 
+/** The labels W2's confirm uses (fix 1 S1: one confirm copy for both checkout entries). */
+const SHARED = checkoutPickConfirmCopy({
+  planName: "",
+  checkoutLines: [],
+  total: "",
+  firstChargeDay: "",
+});
+
 /** AUTOPAY-1 W1 (owner-revisable copy). Every figure on this sheet is a server field, printed as sent. */
 export const PAY_NOW_COPY = {
   title: "Pay now",
-  confirm: "Continue to payment",
-  cancel: "Not now",
-  stripe: "You'll enter your card on Stripe's secure page.",
-  included: "Included",
-  firstCharge: (day: string) => `Your first full charge is on ${day}.`,
+  confirm: SHARED.confirm,
+  cancel: SHARED.dismiss,
+  note: SHARED.note,
 } as const;
 
-const perMonth = (monthly: number) => `${billingMoney(monthly)}/month`;
-
 /**
- * AUTOPAY-1 W1 (items 4-6): the confirm behind every Pay now. It prints only the server's terms (`selfPay`): the plan and
- * its monthly, each add-on line with its own monthly, and the first full charge day in the business's zone. No sum, no
- * proration, no figure the web works out. The click posts those same terms (`checkoutShownOf`), so a price that moved
- * since the read is a 409 the server refuses; the sheet then re-reads and shows the new figure. Staff get the ask line
- * and no button.
+ * AUTOPAY-1 W1 (items 4-6), fix 1 S1-S3: the confirm behind every Pay now, in W2's words (`checkoutPickConfirmCopy`). It
+ * prints only the lines the session bills (`selfPay.checkoutLines`, never `addons`), the month's total when there is more
+ * than one, and the part-month sentence with the first full month's day in the business's zone. Continue stays off until
+ * the lines, the total and the day are all there. The click posts those same terms (`checkoutShownOf`, the lines copied),
+ * so terms that moved since the read are a 409 the server refuses; the sheet then re-reads. Staff get the ask line and no
+ * button.
  */
 export function PayNowConfirm({
   open,
@@ -49,6 +55,22 @@ export function PayNowConfirm({
   const zone = tz.zone ?? (tz.isError ? "UTC" : null);
   const firstDay =
     selfPay.firstFullChargeAt && zone ? formatChargeDate(selfPay.firstFullChargeAt, zone) : null;
+
+  // S2: W2's ready rule; until the server's lines arrive a placeholder shows and Continue stays off
+  const lines = selfPay.checkoutLines?.length ? selfPay.checkoutLines : null;
+  const ready = lines != null && selfPay.checkoutTotal != null && firstDay != null;
+  const copy = checkoutPickConfirmCopy({
+    planName: selfPay.planName ?? "",
+    checkoutLines: (lines ?? [{ name: selfPay.planName ?? "", quantity: 1, monthly: null }]).map(
+      (l: { name: string; quantity: number; monthly: number | null }) => ({
+        name: l.name,
+        quantity: l.quantity,
+        monthly: l.monthly != null ? billingMoney(l.monthly) : "…",
+      }),
+    ),
+    total: selfPay.checkoutTotal != null ? billingMoney(selfPay.checkoutTotal) : "…",
+    firstChargeDay: firstDay ?? "…",
+  });
 
   // A refusal the hook keeps out of the global toast (isMappedCheckoutError) is said here, or the click fails in silence.
   const [refusal, setRefusal] = React.useState<string | null>(null);
@@ -91,7 +113,12 @@ export function PayNowConfirm({
             >
               {PAY_NOW_COPY.cancel}
             </Button>
-            <Button className={DIALOG_FOOTER_BUTTON} onClick={pay} loading={checkout.isPending}>
+            <Button
+              className={DIALOG_FOOTER_BUTTON}
+              onClick={pay}
+              loading={checkout.isPending}
+              disabled={!ready}
+            >
               {PAY_NOW_COPY.confirm}
             </Button>
           </>
@@ -99,20 +126,10 @@ export function PayNowConfirm({
       }
     >
       <div className="space-y-3 text-sm text-navy/80" data-testid="pay-now-confirm">
-        <ul className="space-y-1">
-          <li data-testid="pay-now-plan" className="flex justify-between gap-3">
-            <span className="font-medium text-navy">{selfPay.planName}</span>
-            {selfPay.monthly != null && <span>{perMonth(selfPay.monthly)}</span>}
-          </li>
-          {selfPay.addons.map((a, i) => (
-            <li key={i} data-testid="pay-now-addon" className="flex justify-between gap-3">
-              <span>{a.name}</span>
-              <span>{a.monthly != null ? perMonth(a.monthly) : PAY_NOW_COPY.included}</span>
-            </li>
-          ))}
-        </ul>
-        {firstDay && <p>{PAY_NOW_COPY.firstCharge(firstDay)}</p>}
-        {isAdmin ? <p>{PAY_NOW_COPY.stripe}</p> : <p>{ASK_ADMIN_TO_PAY}</p>}
+        {copy.lines.map((line) => (
+          <p key={line}>{line}</p>
+        ))}
+        {isAdmin ? <p>{PAY_NOW_COPY.note}</p> : <p>{ASK_ADMIN_TO_PAY}</p>}
         {refusal && (
           <p role="alert" className="text-red-700">
             {refusal}

@@ -671,14 +671,14 @@ describe("AUTOPAY-1 W1.10: a bodyless Pay now re-checks its shown terms under th
     expect(h.create).toHaveBeenCalledTimes(1);
   });
 
-  it("checkoutPinnedMonthly is the pin's monthly through roundMoney (the read selfPay.monthly is built from)", async () => {
+  it("checkoutPayNowLines' monthly is the pin's through roundMoney (the read selfPay.monthly is built from)", async () => {
     const h = make();
     h.pricing.resolveTenantPricing.mockResolvedValue({
       planKey: "STARTER",
       planName: "STARTER",
       monthly: 98.996,
     });
-    await expect(h.billing.checkoutPinnedMonthly("t1")).resolves.toBe(99);
+    await expect(h.billing.checkoutPayNowLines("t1")).resolves.toMatchObject({ monthly: 99 });
   });
 });
 

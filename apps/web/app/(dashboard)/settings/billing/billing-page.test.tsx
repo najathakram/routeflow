@@ -288,6 +288,8 @@ describe("AUTOPAY-1 W1.9: Pay now on the billing page follows selfPay.eligible",
     planName: "Starter",
     monthly: 99,
     addons: [],
+    checkoutLines: [{ name: "Starter", quantity: 1, monthly: 99 }],
+    checkoutTotal: 99,
     firstFullChargeAt: "2027-01-01T12:00:00.000Z",
   };
   const pastEnd = (over: Partial<SubscriptionView> = {}) =>
@@ -308,6 +310,10 @@ describe("AUTOPAY-1 W1.9: Pay now on the billing page follows selfPay.eligible",
 
   it("Pay now opens the confirm first; only Continue to payment posts the shown terms", async () => {
     mockSubscriptionView = pastEnd();
+    // fix 1 S2: Continue waits for the business's zone (the first full month's day)
+    jest.requireMock("@/lib/api-client").apiClient.get.mockImplementation(async (url: string) => ({
+      data: url === "/settings" ? { timezone: "America/New_York" } : {},
+    }));
     renderWithProviders(<BillingSettingsPage />);
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Pay now" }));
@@ -315,7 +321,11 @@ describe("AUTOPAY-1 W1.9: Pay now on the billing page follows selfPay.eligible",
     await user.click(await screen.findByRole("button", { name: "Continue to payment" }));
     expect(mockCheckoutMutate).toHaveBeenCalledTimes(1);
     expect(mockCheckoutMutate.mock.calls[0][0]).toEqual({
-      shown: { monthly: 99, firstFullChargeAt: "2027-01-01T12:00:00.000Z" },
+      shown: {
+        monthly: 99,
+        firstFullChargeAt: "2027-01-01T12:00:00.000Z",
+        checkoutLines: [{ name: "Starter", quantity: 1, monthly: 99 }],
+      },
     });
   });
 
