@@ -475,8 +475,11 @@ test("findPython: two transient failures are still survived (three tries)", () =
 });
 
 test("findPython: a probe that never answers gives up after the tries, null, no endless loop", () => {
+  // only GRAPHIFY_PY exists: on Linux and macOS findPython also lists the pipx and uv venvs under $HOME,
+  // and with exists() always true each of those would be probed three times as well (15 calls in CI)
   const p = flaky(99);
-  assert.equal(findPython(probeEnv, { exists: () => true, probe: p.probe, sleep: () => {} }), null);
+  const only = (x) => x === PY;
+  assert.equal(findPython(probeEnv, { exists: only, probe: p.probe, sleep: () => {} }), null);
   assert.equal(p.calls, 3);
 });
 
