@@ -1,5 +1,6 @@
 import { Logger } from "@nestjs/common";
 import { InvoiceStatus, UserRole } from "@prisma/client";
+import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { evidenceOrigin, isEvidenceRow, writtenOnRoute } from "../invoices/delivered-basis-by-line";
 import { isInvoiceLed } from "../invoices/invoice-led";
 import { mayEditIssuedInvoice } from "../invoices/issued-edit-permission";
@@ -53,15 +54,22 @@ export interface DeliveredModeInput {
   mayEditIssued: () => Promise<boolean>;
 }
 
-/** The request's one `mayEditIssuedInvoice` answer, asked on first use (before any transaction) and then reused. */
+const USER_ROLES: readonly string[] = Object.values(UserRole);
+const isUserRole = (r: string | undefined): r is UserRole => r != null && USER_ROLES.includes(r);
+
+/**
+ * The request's one `mayEditIssuedInvoice` answer, asked on first use (before any transaction) and then reused. The
+ * actor is built typed, never cast: a caller with no user id or an unknown role asks as no one (fail closed, no read).
+ */
 export function issuedEditAsker(
   prisma: { forTenant(): unknown; getTenantId(): string | null | undefined },
   user: { role?: string; sub?: string } | undefined,
   tenantId: string | null | undefined,
 ): () => Promise<boolean> {
+  const actor: Pick<JwtPayload, "sub" | "role"> | undefined =
+    user?.sub && isUserRole(user.role) ? { sub: user.sub, role: user.role } : undefined;
   let answer: Promise<boolean> | undefined;
-  return () =>
-    (answer ??= mayEditIssuedInvoice(prisma, user as { sub: string; role: string }, tenantId));
+  return () => (answer ??= mayEditIssuedInvoice(prisma, actor, tenantId));
 }
 
 export type DeliveredModes = Map<string, LineEditDecision>;
