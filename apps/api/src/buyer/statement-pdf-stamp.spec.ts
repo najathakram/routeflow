@@ -51,7 +51,15 @@ function serviceWithConfig() {
   );
   const prisma = { getTenantId: () => "tenant-1", tenantConfig: { findUnique } };
   return {
-    service: new StatementPdfService(prisma as never, {} as never, {} as never),
+    // W-1475 S4a: loadTenant also reads the remittance tab for the "How to pay" rows; none set here.
+    service: new StatementPdfService(
+      prisma as never,
+      {} as never,
+      {} as never,
+      {
+        getRemittanceConfig: jest.fn().mockResolvedValue({}),
+      } as never,
+    ),
     findUnique,
   };
 }
