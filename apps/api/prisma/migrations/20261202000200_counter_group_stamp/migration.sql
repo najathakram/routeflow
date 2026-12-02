@@ -1,6 +1,8 @@
 -- W-1496 T3a-2 (SA-1550 point 6, SA-1548 D2; counter = SA-930 Q3; folder 2 of 2, DATA): COUNTER is denied wherever ORDERS is denied.
 -- Folder 1 (20261201000100_staff_roles_surface_layouts) added the OperatorPermissionGroup value COUNTER; this file is the first USE of
 -- it, so it must be a later transaction ("unsafe use of new value" otherwise).
+-- FOLDER NAME: was 20261201000900 until 12-02 (renamed so it sorts after the applied 20261202000000/000100 PO folders); folder 1's
+-- applied header still names it 20261201000900, and that file stays as applied.
 --   One UPDATE of "User": every row whose deny list holds ORDERS and does not yet hold COUNTER gets COUNTER appended, and its
 --   "permissionsVersion" is bumped, as every write to the deny list does (the compare-and-set token), so a stale permissions editor is
 --   refused rather than silently overwriting the new list.
@@ -10,7 +12,7 @@
 --
 -- LOCK PROFILE: ONE transaction. Row locks only, on the "User" rows that deny ORDERS (a business's operators: tens, not millions); no DDL,
 -- no table lock. `SET LOCAL lock_timeout = '5s'` bounds the waits; a timeout rolls the whole file back (recorded FAILED; recover with
--- `prisma migrate resolve --rolled-back 20261201000900_counter_group_stamp` from apps/api, then re-run; NEVER `--applied`).
+-- `prisma migrate resolve --rolled-back 20261202000200_counter_group_stamp` from apps/api, then re-run; NEVER `--applied`).
 -- DEPLOY ORDER (sitting):
 --   1. backup;
 --   2. prod-migrate folder 1 (20261201000100_staff_roles_surface_layouts) from the T3a-1 head;
