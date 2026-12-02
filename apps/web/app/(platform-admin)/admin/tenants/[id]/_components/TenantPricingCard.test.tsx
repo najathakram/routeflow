@@ -171,3 +171,40 @@ describe("the derived yearly figure in the confirm text", () => {
     );
   });
 });
+
+// AUTOPAY-1 PR-A4: the super admin can untick the fee-change email for this one change (on by default).
+describe("TenantPricingCard — the fee-change email (AUTOPAY-1 PR-A4, A4.9)", () => {
+  const BOX = /Email the business's admins about this change/;
+
+  it("with a live subscription the box shows, checked; saving as is sends no notify field (missing means yes)", async () => {
+    await renderCard();
+    expect(screen.getByRole("checkbox", { name: BOX })).toBeChecked();
+    await saveWith("80");
+    await waitFor(() =>
+      expect(mockUpdate).toHaveBeenCalledWith(TENANT_ID, {
+        monthly: 80,
+        annual: null,
+        effective: "next_cycle",
+      }),
+    );
+  });
+
+  it("unticking it sends notify: false", async () => {
+    await renderCard();
+    fireEvent.click(screen.getByRole("checkbox", { name: BOX }));
+    await saveWith("80");
+    await waitFor(() =>
+      expect(mockUpdate).toHaveBeenCalledWith(TENANT_ID, {
+        monthly: 80,
+        annual: null,
+        effective: "next_cycle",
+        notify: false,
+      }),
+    );
+  });
+
+  it("with no live subscription the box is not shown", async () => {
+    await renderCard(null);
+    expect(screen.queryByRole("checkbox", { name: BOX })).not.toBeInTheDocument();
+  });
+});

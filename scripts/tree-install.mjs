@@ -15,13 +15,16 @@
 // only, ACE) and link; different = rename the store to <sha>.quarantine-<ts> (never deleted) and rebuild it. Another
 // volume, a non-Windows host (no seal yet) or the kill switch runs a plain npm ci in the tree. NEVER links node_modules
 // itself to another tree or the store (lesson 10-23); refuses a tree with any node_modules. Deletes only its own
-// unfinished .building-* folders. Exit 0 ok, 1 failed, 2 refused.
+// unfinished .building-* folders. One store build per lockfile at a time: <sha>.build-lock (atomic mkdir, owner pid; a
+// dead owner's lock is broken) makes a second builder wait, then use the sealed store (12-02: two lanes both built one
+// and the loser left ~2 GB behind). Exit 0 ok, 1 failed, 2 refused.
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { acquireLock, releaseLock, sleepSync } from "./lib/mkdir-lock.mjs";
 
 export const MIN_FREE_GB = 20; // the house floor: linking a tree (~0.1 GB) needs this much
 export const FULL_INSTALL_GB = MIN_FREE_GB + 5; // a store build or plain npm ci writes ~2 GB more
@@ -40,6 +43,9 @@ const SELF = fileURLToPath(import.meta.url);
 if (!process.env.UV_THREADPOOL_SIZE) process.env.UV_THREADPOOL_SIZE = "32";
 
 export class Refusal extends Error {}
+
+export const BUILD_WAIT_MIN = 120; // RF_TREE_INSTALL_BUILD_WAIT_MIN: the longest a second builder waits on the build lock
+const BUILD_LOCK_LABEL = { prefix: "tree-install", holder: "another tree-install store build" };
 
 const HOME_STORE = path.join(os.homedir(), ".routeflow", "install-store");
 export const storeRootFor = (env = process.env) =>
@@ -277,7 +283,69 @@ function floorOrRefuse(where, freeGb, what, need = FULL_INSTALL_GB) {
 }
 
 /** Build, check and seal the store for `tree`'s lockfile (temp folder, then rename). Returns the manifest. */
+/**
+ * Take `<storeRoot>/<sha>.build-lock`. Returns the lock path, or null when the holder sealed the store while this run
+ * waited (use it). Past the wait bound: Refusal (exit 2).
+ */
+function takeBuildLock(storeRoot, sha, { log, pollMs, waitMs }) {
+  const p = path.join(storeRoot, `${sha}.build-lock`);
+  const sealed = path.join(storeRoot, sha, MANIFEST);
+  const busy = new Error("busy");
+  const once = () => {
+    try {
+      acquireLock(p, `store ${sha.slice(0, 12)}`, p, () => { throw busy; }, 0, BUILD_LOCK_LABEL); // prettier-ignore
+      return true;
+    } catch (e) {
+      if (e === busy) return false;
+      throw e;
+    }
+  };
+  const start = Date.now();
+  let said = false;
+  while (!once()) {
+    if (fs.existsSync(sealed)) return null;
+    if (!said) {
+      const pid = readJson(path.join(p, "owner.json"))?.pid ?? "?";
+      log(
+        `tree-install: pid ${pid} is building store ${sha.slice(0, 12)}; waiting for it (up to ${Math.round(waitMs / 60_000)} min), then using it`,
+      );
+      said = true;
+    }
+    if (Date.now() - start >= waitMs)
+      throw new Refusal(
+        `waited ${Math.round((Date.now() - start) / 60_000)} min on ${p} (another run's store build); nothing was installed`,
+      );
+    sleepSync(pollMs);
+  }
+  return p;
+}
+
+/** One build per lockfile at a time: wait on the build lock, then build (or use what the holder sealed). */
 export function buildStore(tree, storeRoot, sha, deps = {}) {
+  const { env = process.env, log = console.log, lockPollMs = 2000, freeGb = freeGbOf } = deps;
+  floorOrRefuse(storeRoot, freeGb, "store build"); // before any write; re-checked once the lock is held
+  const n = Number(env.RF_TREE_INSTALL_BUILD_WAIT_MIN);
+  const waitMs = (Number.isFinite(n) && n > 0 ? n : BUILD_WAIT_MIN) * 60_000;
+  fs.mkdirSync(storeRoot, { recursive: true });
+  const held = takeBuildLock(storeRoot, sha, { log, pollMs: lockPollMs, waitMs });
+  const sealed = () => readJson(path.join(storeRoot, sha, MANIFEST));
+  if (!held) {
+    log(`tree-install: another run sealed ${sha.slice(0, 12)} while this one waited; using it`);
+    return sealed();
+  }
+  try {
+    const other = sealed(); // sealed between the caller's look and this lock
+    if (other) {
+      log(`tree-install: another run sealed ${sha.slice(0, 12)} first; using it`);
+      return other;
+    }
+    return buildStoreHeld(tree, storeRoot, sha, deps);
+  } finally {
+    releaseLock(held, undefined, BUILD_LOCK_LABEL);
+  }
+}
+
+function buildStoreHeld(tree, storeRoot, sha, deps) {
   const { run = runCmd, freeGb = freeGbOf, log = console.log, now = Date.now, acl = winAcl } = deps;
   floorOrRefuse(storeRoot, freeGb, "store build");
   fs.mkdirSync(storeRoot, { recursive: true });
@@ -450,7 +518,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   if (fs.statSync(nearestExisting(storeRoot)).dev !== fs.statSync(tree).dev)
     return fallback(`store ${storeRoot} is on another volume (no hardlinks)`);
   const t0 = now();
-  if (!manifest) manifest = buildStore(tree, storeRoot, sha, { run, freeGb, log, now, acl });
+  if (!manifest) manifest = buildStore(tree, storeRoot, sha, { env, run, freeGb, log, now, acl });
   const readPlan = () => {
     let buf = null;
     try {
@@ -473,7 +541,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
       const q = `${storeDir}.quarantine-${now()}`;
       fs.renameSync(storeDir, q);
       log(`tree-install: content differs from the seal; store moved to ${q}, rebuilding`);
-      manifest = buildStore(tree, storeRoot, sha, { run, freeGb, log, now, acl });
+      manifest = buildStore(tree, storeRoot, sha, { env, run, freeGb, log, now, acl });
       plan = readPlan();
     }
     bad = check({});

@@ -162,6 +162,21 @@ Every stale row also adds a `freshness-stale` warn alarm to the snapshot. This m
 
 ## Hooks (`.claude/settings.json`)
 
+Every ops hook is registered as `node .claude/hooks/ops-run.mjs .claude/hooks/ops-<name>.mjs`. The
+trampoline runs the hook from the ops tree, the scheduler checkout named in
+`~/.routeflow/fleet/scheduler-heartbeat.json` (`checkout`), which the fleet's runner-refresh job
+fast-forwards to origin/master every 5 minutes. A session in a stale tree still feeds the board
+with current code. `RF_OPS_TREE=local` runs the session tree's own copy, for testing a hook change
+live. A copy that will not import falls back to the local one. The same tree serves the CLI:
+`node <checkout>/tools/ops-monitor/bin/rf.mjs`.
+
+The ops tree must be clean master. Its `git status --porcelain` must be empty, and its HEAD must be on
+origin/master. The scheduler does not publish a checkout that fails this check
+(`checkoutRefused` says why). ops-run refuses a tree that fails it, and also a heartbeat older than
+30 minutes. A refused run uses the session's own copy, prints one `ops-run:` line on stderr, and
+writes `~/.routeflow/fleet/ops-run-alert.txt`, which turns ops-health RED. The next good run
+removes the file.
+
 - `.claude/hooks/ops-post-push.mjs` (PostToolUse, Bash): a successful `git push` to
   najathakram/routeflow or a `gh pr create|ready|merge|close` records its own event (detached; never
   slows or fails the tool call).

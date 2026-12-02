@@ -77,6 +77,9 @@ describe("ReturnsService.processRefund: B959 nothing billed", () => {
     expect(err).toBeInstanceOf(BadRequestException);
     expect(err.getResponse()).toMatchObject({ code: "RETURN_NOTHING_BILLED" });
     expect(String(err.getResponse().message)).toMatch(/nothing to refund|not billed/i);
+    // R-738 MINOR 2: the goods are received and restocked; the copy never sends the operator to cancel (that undoes the restock)
+    expect(String(err.getResponse().message)).not.toMatch(/cancel/i);
+    expect(String(err.getResponse().message)).toMatch(/Leave the return as received/);
     expect(prisma.return.updateMany).not.toHaveBeenCalled(); // before the RECEIVED->REFUNDED claim
     expect(create).not.toHaveBeenCalled();
   });
