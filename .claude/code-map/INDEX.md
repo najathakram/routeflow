@@ -50,7 +50,7 @@ Every row here is a pointer, not a description — open the linked file for the 
 | Global guard wiring (Throttler/Tenant)                         | [`api`](api.md) → `src/app.module.ts`                                                                                |
 | Startup, CORS, helmet, secrets                                 | [`api`](api.md) → `src/main.ts` `assertSecrets()`                                                                    |
 | Env config & secret derivation                                 | [`api`](api.md) → `src/config/configuration.ts`                                                                      |
-| Auth (server)                                                  | [`api`](api.md) → `src/auth/`                                                                                        |
+| Auth (server) | [`api`](api.md) → `src/auth/` |
 | Auth (web client, tokens, tenant cookie)                       | [`web`](web.md) → `lib/api-client.ts`, `lib/auth.ts`, `lib/tenant-cookie.ts`                                         |
 | Auth (mobile, SecureStore)                                     | [`mobile`](mobile.md) → `lib/api-client.ts`, `lib/auth.ts`                                                           |
 | A domain end-to-end (e.g. invoices)                            | api `src/invoices/` → web `app/(dashboard)/invoices/` → mobile `lib/api/invoices.ts`                                 |
@@ -140,6 +140,7 @@ Every row here is a pointer, not a description — open the linked file for the 
 | Receivables owed at the end of a past day (`at`) | [`api`](api/landing-2026-12-01-w56.md) → `src/receivables/receivables-reader.ts` `receivablesAtSql` |
 | Collected-day rule, SQL and TS twins | [`api`](api/landing-2026-12-01-w56.md) → `src/invoices/invoice-balance-sql.ts` `collectedBeforeSql`, `src/common/calendar-date.ts` |
 | Grid keyboard nav for inline editing (Enter, arrows, Escape) | [`web`](web/landing-2026-12-01-w56.md) → `lib/use-grid-nav.ts` |
+| Refresh token carrier order (body first, cookie stand-in) | [`api`](api/landing-2026-12-02-b355.md) → `src/auth/refresh-credential.ts` |
 
 - **Verification layers:** 4 — `npm run verify` (types+lint+test) → `post-deploy-check`
   (read-only authenticated probe) → `feature-smoke` (write-path, approved test tenant only) →
