@@ -11,9 +11,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { MARKER, main } from "./session-tree.mjs";
+import { scrubbedGitEnv } from "../lib/check-git-hooks.mjs";
 
+// Fixture repos never inherit a hook's GIT_DIR / GIT_INDEX_FILE (fixture-git-env-scrub.spec.ts).
 const git = (cwd, ...args) =>
-  execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  execFileSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    env: scrubbedGitEnv(),
+  }).trim();
 
 // A fake tree-install for the fixture repo. FAKE_TI=junction makes node_modules a junction (the thing A2 must refuse),
 // FAKE_TI=fail exits 1. It stamps which copy ran, so a test can prove the NEW tree's script was the one used.
