@@ -37,7 +37,7 @@ const OUTSIDE_WRITERS: readonly string[] = [
   "apps/api/scripts/seed-marketing-screenshot-products.js",
   "apps/api/scripts/seed-test-catalog.js",
   "apps/api/scripts/ux-audit-seed.js",
-  "apps/api/src/import/import.service.ts",
+  "apps/api/src/import/inventory-import.ts",
   "apps/api/src/import/migration.service.ts",
   "apps/api/src/import/variant-resolution.service.ts",
   "apps/api/src/inventory/inventory.service.ts",

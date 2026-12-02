@@ -48,7 +48,7 @@ const EXEMPT: Record<string, string> = {
   "products/family-price.ts":
     "moveFamilyVariants is the one writer of a variant's prices from its family: named by the person saving, re-checked " +
     "under the locks (SA-1082 A-1). propagateFamilyPrice writes recipes only; family-price-writer-tripwire VM-11 pins both.",
-  "import/import.service.ts":
+  "import/inventory-import.ts":
     "Zoho import creates a brand-new STANDALONE product (no parentProductId): nothing to inherit.",
   "import/variant-resolution.service.ts":
     "completeSetup updates a detailsIncomplete row; only createBrandNew sets that flag, and it " +
@@ -140,7 +140,7 @@ describe("family price writer tripwire: apps/api/src (Q2 i, L-223)", () => {
   it("finds the known direct writers (the scan is not vacuous)", () => {
     for (const known of [
       "products/products.service.ts",
-      "import/import.service.ts",
+      "import/inventory-import.ts",
       "import/variant-resolution.service.ts",
     ]) {
       expect(flagged.has(known)).toBe(true);

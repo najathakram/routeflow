@@ -15,7 +15,7 @@ import { join, relative } from "path";
  */
 const SRC_ROOT = join(__dirname, "..", "..", "src");
 
-const ALLOW_LIST = new Set(["products/products.service.ts", "import/import.service.ts"]);
+const ALLOW_LIST = new Set(["products/products.service.ts", "import/inventory-import.ts"]);
 
 const WRITE_METHODS = ["create", "update", "upsert", "createMany", "updateMany"];
 

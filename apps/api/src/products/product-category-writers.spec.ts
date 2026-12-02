@@ -80,7 +80,7 @@ const EXEMPT: Record<string, { writes: number; reason: string }> = {
     reason:
       "SA-927: the one stock writer. Sets currentStock (and the average it moves) with one absolute write per product; never category",
   },
-  "import/import.service.ts": {
+  "import/inventory-import.ts": {
     writes: 1,
     reason:
       "Zoho import: creates a bare product with no category column and currentStock 0 (the opening stock goes through the SA-927 stock writer)",

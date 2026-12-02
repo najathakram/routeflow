@@ -573,7 +573,7 @@ describe("syncProductImagesFromLegacy (T8)", () => {
  * id (the exact failure the DB-lane race pin's productId assertion is there to catch).
  */
 describe("source pin: lockBarcodeCodes precedes assertBarcodeAvailable in every caller tx body", () => {
-  const FILES = ["products.service.ts", path.join("..", "import", "import.service.ts")];
+  const FILES = ["products.service.ts", path.join("..", "import", "inventory-import.ts")];
 
   it("lockBarcodeCodes( appears before its paired assertBarcodeAvailable( in each file", () => {
     let totalPairs = 0;
