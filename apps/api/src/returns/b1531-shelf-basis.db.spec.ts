@@ -151,11 +151,22 @@ describeDb(
       linkInvoice?: boolean;
       /** dropped from the draft: the recompute CANCELS the line (qty 0, split cleared) and bills no invoice line for it */
       dropped?: boolean;
+      /** B1531b: what left on the line (`OrderItem.deliveredQty`) */
+      deliveredQty?: number;
+      /** R-920 MINOR 2: a catalog line stores no name of its own */
+      noName?: boolean;
     }
-    async function seedOrder(
-      label: string,
-      o: { left: number; lines: LineSpec[]; orderStatus?: string; productPack?: number },
-    ) {
+    interface OrderSpec {
+      left: number;
+      lines: LineSpec[];
+      orderStatus?: string;
+      productPack?: number;
+      /** B1531b: the order's one invoice (default PAID when it bills money, else SENT) */
+      invoiceStatus?: "DRAFT" | "SENT" | "PAID";
+      /** B1531b: a second product on the same order and invoice */
+      second?: { left: number; lines: LineSpec[] };
+    }
+    async function seedOrder(label: string, o: OrderSpec) {
       seq += 1;
       const slug = assertTestTenant(
         `qa-b1531-${run}-${seq}-${label}`,
@@ -179,17 +190,26 @@ describeDb(
       const customer = await prisma.customer.create({
         data: { userId: buyer.id, businessName: `c ${label}`, contactName: `c ${label}`, tenantId },
       });
-      const product = await prisma.product.create({
-        data: {
-          tenantId,
-          name: "B1531 product",
-          unit: "each",
-          pricePerUnit: 5,
-          currentStock: 90,
-          ...(o.productPack ? { unitsPerBox: o.productPack } : {}),
-        } as any,
-      });
-      const billedTotal = o.lines.reduce((n, l) => n + l.billed, 0);
+      const mkProduct = (name: string, pack?: number) =>
+        prisma.product.create({
+          data: {
+            tenantId,
+            name,
+            unit: "each",
+            pricePerUnit: 5,
+            currentStock: 90,
+            ...(pack ? { unitsPerBox: pack } : {}),
+          } as any,
+        });
+      const product = await mkProduct("B1531 product", o.productPack);
+      const product2 = o.second ? await mkProduct("B1531 acme second") : null;
+      const groups = [
+        { product, left: o.left, lines: o.lines },
+        ...(o.second && product2
+          ? [{ product: product2, left: o.second.left, lines: o.second.lines }]
+          : []),
+      ];
+      const billedTotal = groups.flatMap((g) => g.lines).reduce((n, l) => n + l.billed, 0);
       const order = await prisma.order.create({
         data: {
           tenantId,
@@ -200,36 +220,43 @@ describeDb(
           status: o.orderStatus ?? "DELIVERED",
         } as any,
       });
-      const lineIds: string[] = [];
-      for (const [i, l] of o.lines.entries()) {
-        const line = await prisma.orderItem.create({
-          data: {
-            tenantId,
-            orderId: order.id,
-            productId: product.id,
-            name: product.name,
-            position: i,
-            status: l.dropped ? "CANCELLED" : l.qty > 0 ? "DELIVERED" : "PENDING",
-            qty: l.qty,
-            unitPrice: 5,
-            subtotal: l.qty * 5,
-            ...(l.boxes != null ? { boxes: l.boxes } : {}),
-            ...(l.pieces != null ? { pieces: l.pieces } : {}),
-            ...(l.unitsPerBox != null ? { unitsPerBox: l.unitsPerBox } : {}),
-          } as any,
-        });
-        lineIds.push(line.id);
-        await prisma.deliveryMutation.create({
-          data: {
-            orderId: order.id,
-            orderItemId: line.id,
-            productId: product.id,
-            type: "DELIVERED",
-            quantityDelivered: l.kept,
-            tenantId,
-          },
-        });
+      const lineIdsOf: string[][] = [];
+      let position = 0;
+      for (const g of groups) {
+        const ids: string[] = [];
+        for (const l of g.lines) {
+          const line = await prisma.orderItem.create({
+            data: {
+              tenantId,
+              orderId: order.id,
+              productId: g.product.id,
+              ...(l.noName ? {} : { name: g.product.name }),
+              position: position++,
+              status: l.dropped ? "CANCELLED" : l.qty > 0 ? "DELIVERED" : "PENDING",
+              qty: l.qty,
+              unitPrice: 5,
+              subtotal: l.qty * 5,
+              ...(l.boxes != null ? { boxes: l.boxes } : {}),
+              ...(l.pieces != null ? { pieces: l.pieces } : {}),
+              ...(l.unitsPerBox != null ? { unitsPerBox: l.unitsPerBox } : {}),
+              ...(l.deliveredQty != null ? { deliveredQty: l.deliveredQty } : {}),
+            } as any,
+          });
+          ids.push(line.id);
+          await prisma.deliveryMutation.create({
+            data: {
+              orderId: order.id,
+              orderItemId: line.id,
+              productId: g.product.id,
+              type: "DELIVERED",
+              quantityDelivered: l.kept,
+              tenantId,
+            },
+          });
+        }
+        lineIdsOf.push(ids);
       }
+      const lineIds = lineIdsOf[0];
       const amount = billedTotal * 5;
       const invoice = await prisma.invoice.create({
         data: {
@@ -237,46 +264,51 @@ describeDb(
           customerId: customer.id,
           orderId: order.id,
           invoiceNumber: `INV-1531-${run}-${seq}`,
-          status: amount > 0 ? "PAID" : "SENT",
+          status: o.invoiceStatus ?? (amount > 0 ? "PAID" : "SENT"),
           subtotal: amount,
           taxAmount: 0,
           discount: 0,
           total: amount,
         },
       });
-      if (amount > 0)
+      if (amount > 0 && (o.invoiceStatus ?? "PAID") === "PAID")
         await prisma.invoicePayment.create({
           data: { tenantId, invoiceId: invoice.id, amount, method: "CASH", status: "PAID" },
         });
-      for (const [i, l] of o.lines.entries())
-        if (!l.dropped)
-          await prisma.invoiceItem.create({
+      for (const [gi, g] of groups.entries()) {
+        // a dropped line bills nothing, unless the fixture bills it (linked to the cancelled line, or on no line)
+        for (const [i, l] of g.lines.entries())
+          if (!l.dropped || l.billed > 0)
+            await prisma.invoiceItem.create({
+              data: {
+                tenantId,
+                invoiceId: invoice.id,
+                ...(l.linkInvoice === false ? {} : { orderItemId: lineIdsOf[gi][i] }),
+                productId: g.product.id,
+                description: g.product.name,
+                qty: l.billed,
+                unitPrice: 5,
+                subtotal: l.billed * 5,
+              } as any,
+            });
+        if (g.left > 0)
+          await prisma.stockMovement.create({
             data: {
               tenantId,
-              invoiceId: invoice.id,
-              ...(l.linkInvoice === false ? {} : { orderItemId: lineIds[i] }),
-              productId: product.id,
-              description: "B1531 product",
-              qty: l.billed,
-              unitPrice: 5,
-              subtotal: l.billed * 5,
+              productId: g.product.id,
+              type: "SALE",
+              quantity: -g.left,
+              reference: orderStockReference(order.id),
+              notes: "CREATE",
             } as any,
           });
-      if (o.left > 0)
-        await prisma.stockMovement.create({
-          data: {
-            tenantId,
-            productId: product.id,
-            type: "SALE",
-            quantity: -o.left,
-            reference: orderStockReference(order.id),
-            notes: "CREATE",
-          } as any,
-        });
+      }
       return {
         tenantId,
         orderId: order.id,
+        invoiceId: invoice.id,
         productId: product.id,
+        productId2: product2?.id ?? "",
         lineId: lineIds[0],
         lineIds,
         users: { CUSTOMER: buyer.id, DRIVER: driver.id, OPERATOR: operator.id } as Record<
@@ -492,6 +524,60 @@ describeDb(
       const r = await returnOf(s, "OPERATOR", 1);
       expect(r.neverBilled).toBeNull();
       expect(r.refund).toBeLessThanOrEqual(5);
+    }, 60_000);
+
+    // ── B1531b PR 1a: returns of products dropped from the draft (decision 2026-12-01, box-2 option A words) ──────────
+
+    /** The refusal a call ends in (its status, code and message), or "taken". */
+    const outcome = async (p: Promise<unknown>) =>
+      p.then(
+        () => "taken" as const,
+        (e: any) => ({
+          status: e?.status,
+          code: e?.response?.code,
+          message: String(e?.response?.message ?? e?.message ?? ""),
+        }),
+      );
+    const createAs = (s: Seed, role: string, items: any[]) =>
+      inTenant(s, () =>
+        returns.create({ orderId: s.orderId, reason: "EXCESS_ORDER", items }, s.users[role], role),
+      ) as Promise<any>;
+    const dropped = (o: Partial<LineSpec> = {}): LineSpec => ({
+      qty: 0,
+      kept: 0,
+      billed: 0,
+      dropped: true,
+      ...o,
+    });
+    const receiveAndRefund = async (s: Seed, id: string) => {
+      await inTenant(s, () => returns.approve(id));
+      await inTenant(s, () => returns.receive(id, s.users.OPERATOR));
+      return inTenant(s, () =>
+        returns.processRefund(
+          id,
+          { method: "CREDIT_NOTE" } as any,
+          {
+            sub: s.users.OPERATOR,
+            role: "OPERATOR",
+          } as any,
+        ),
+      ) as Promise<any>;
+    };
+    const itemsOf = (id: string) =>
+      prisma.returnItem.findMany({ where: { returnId: id }, orderBy: { productId: "asc" } });
+    const reversalsOf = (id: string) =>
+      prisma.regulatedSalesLedger.count({ where: { returnId: id, entryType: "REVERSAL" } as any });
+
+    it("R-920 MINOR 2: the basis refusal names a catalog line (no name of its own) by its product, never its id", async () => {
+      const s = await seedOrder("minor2", {
+        left: 12,
+        productPack: 6,
+        lines: [{ qty: 1, kept: 1, billed: 1, unitsPerBox: 6, linkInvoice: false, noName: true }],
+      });
+      const got: any = await outcome(createAs(s, "DRIVER", [{ productId: s.productId, qty: 1 }]));
+      expect(got.code).toBe("RETURN_BASIS_UNRESOLVED");
+      expect(got.message).toMatch(/^B1531 product: /);
+      expect(got.message).not.toContain(s.productId);
     }, 60_000);
   },
 );

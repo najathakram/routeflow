@@ -153,11 +153,21 @@ const RETURN_CREATE_LINE_SELECT = {
   unitPrice: true,
   subtotal: true,
   name: true,
+  product: { select: { unitsPerBox: true, name: true } }, // R-920 MINOR 2: a catalog line stores no name of its own
 } as const;
 
-/** B1531: a product's name as its order line carries it (already read, no query), for a message the office reads. */
-const lineNameOf = (lines: any[] | undefined, productId: string): string | undefined =>
-  (lines ?? []).find((l) => l.productId === productId && l.name)?.name;
+/**
+ * B1531: a product's name for a message the office reads, from the order lines already read (no query): the catalog name,
+ * else the line's own (R-920 MINOR 2: `OrderItem.name` is null on a catalog line). Never a product id.
+ */
+const lineNameOf = (lines: any[] | undefined, productId: string): string => {
+  const mine = (lines ?? []).filter((l) => l.productId === productId);
+  return (
+    mine.find((l) => l.product?.name)?.product.name ??
+    mine.find((l) => l.name)?.name ??
+    "This product"
+  );
+};
 
 /** B1458: the billed part of each item, an item with none left out (`splitReturnItems(...).billed`). */
 const billedItemsOf = (items: any[]): any[] => splitReturnItems(items ?? []).billed;
@@ -555,7 +565,7 @@ export class ReturnsService {
           )
             throw new ConflictException({
               code: API_ERROR_CODES.RETURN_BASIS_UNRESOLVED,
-              message: `${lineNameOf(order.lineItems, item.productId) ?? `Product ${item.productId}`}: this order's pack for it is not known, so a driver cannot record this return. Ask the office to record it.`,
+              message: `${lineNameOf(order.lineItems, item.productId)}: this order's pack for it is not known, so a driver cannot record this return. Ask the office to record it.`,
             });
           // SA-161: a legacy line whose pack cannot be resolved. Typed and sold share the line's own unit,
           // so the cap is exact with no pack (master's arithmetic); nothing is guessed or written. The one
