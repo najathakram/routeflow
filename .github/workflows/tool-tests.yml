@@ -29,7 +29,7 @@ on:
       # Files these tests read outside the folders above, directly or through a module they import
       # (scripts/ci/path-filters.test.mjs follows imports transitively and fails when one is missing):
       # gitleaks-config, static-claims, launch-once -> heavy-slot -> janitor, and the merge desk's
-      # registry-root and review-tier chains (#4615), graph-job.test.mjs -> graph-core.cjs and graph-stamp.mjs, and
+      # registry-root and review-tier chains (#4615), graph-job.test.mjs -> graph-core.cjs, graph-python.mjs and graph-stamp.mjs, and
       # code-map-job.test.mjs -> code-map-gen.mjs -> graph-core.cjs.
       - ".gitleaks.toml"
       - "**/.env.example"
@@ -42,6 +42,9 @@ on:
       # pr-form's trailer rule, shared with stop.mjs Gates 2/3 (#4727), and what the scan follows from
       # bookkeeping-trailer.test.mjs's stop.mjs source pin (the hook's registry and plane chains).
       - "scripts/lib/bookkeeping-trailer.mjs"
+      # The push gates' no-code rule, which the merge desk's trailer waiver (read-rule.mjs trailerExempt) imports:
+      # desk.test.mjs, queue.test.mjs and replay.test.mjs load it through read-rule.mjs.
+      - "scripts/lib/docs-only.mjs"
       - "scripts/lib/hook-fired.mjs"
       - "scripts/campaign/**"
       - "scripts/lib/mkdir-lock.mjs"
@@ -58,6 +61,7 @@ on:
       - "scripts/lib/check-git-hooks.mjs"
       - "scripts/lib/scrubbed-git-env.cjs"
       - "scripts/lib/graph-core.cjs"
+      - "scripts/lib/graph-python.mjs"
       - "scripts/lib/graph-stamp.mjs"
       - "scripts/code-map-gen.mjs"
       # scripts/ci/workflows.test.mjs (W-1547 guard) reads the verify chain to see which tests CI runs.

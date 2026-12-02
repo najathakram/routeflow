@@ -33,10 +33,17 @@ export function auditInvoiceRevised(
     totalBefore: number;
     totalAfter: number;
     linesChanged: number;
+    /** IF-1S PR 3: a sale correction's source, reason, before / after lines and stock lines (`SaleRevision.auditExtra`). */
+    extra?: Record<string, unknown>;
   },
 ) {
-  const { invoiceId, actor, ...meta } = p;
-  return write(tx, AUDIT_ACTIONS.INVOICE_REVISED, invoiceId, actor, { invoiceId, actor, ...meta });
+  const { invoiceId, actor, extra, ...meta } = p;
+  return write(tx, AUDIT_ACTIONS.INVOICE_REVISED, invoiceId, actor, {
+    invoiceId,
+    actor,
+    ...meta,
+    ...extra,
+  });
 }
 
 type EditView = {
@@ -179,6 +186,7 @@ export async function auditRestatement(
     totalAfter: number;
     linesChanged: number;
     paid: number;
+    extra?: Record<string, unknown>;
   },
 ) {
   await auditInvoiceRevised(tx, {
@@ -188,6 +196,7 @@ export async function auditRestatement(
     totalBefore: p.totalBefore,
     totalAfter: p.totalAfter,
     linesChanged: p.linesChanged,
+    extra: p.extra,
   });
   const overpaidBy = roundMoney(p.paid - p.totalAfter);
   if (overpaidBy > OVERPAID_EPSILON)

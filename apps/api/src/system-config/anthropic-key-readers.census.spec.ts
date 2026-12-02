@@ -18,6 +18,9 @@ const ALLOWED: Record<string, number> = {
   "system-config/settings.controller.ts": 2,
   // VendorBillsService.scanInvoice: the one scan that may use a business key
   "vendor-bills/vendor-bills.service.ts": 1,
+  // W-1504 PR-5b: the settings-registry key copy, and the skip list (its own writer records the change); neither reads
+  // the key or its value
+  "system-config/settings-audit.ts": 2,
 };
 
 function walk(dir: string, out: string[] = []): string[] {

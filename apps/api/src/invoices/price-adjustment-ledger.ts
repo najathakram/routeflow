@@ -36,6 +36,8 @@ import {
   type TaxStateVerdict,
 } from "./stored-tax-state";
 import { sumConfirmed, type ConfirmablePaymentRow } from "./payment-predicates";
+import { assertWithinCreditLimit } from "../orders/credit-limit-guard";
+import { assertIssuedRaiseCredit } from "./invoice-credit-gate";
 
 const logger = new Logger("PriceAdjustment");
 
@@ -417,6 +419,7 @@ const KNOWN_REFUSAL_CODES: ReadonlySet<string> = new Set([
   API_ERROR_CODES.INVOICE_CHANGED_CONCURRENTLY,
   API_ERROR_CODES.FILED_PERIOD_LOCKED, // B297 PR5: the lock's own refusal, echoed as such
   API_ERROR_CODES.LEDGER_PERIOD_LOCKED,
+  API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED, // C-2b: the in-tx credit backstop (a race past the pre-flight sum)
 ]);
 const reportedCode = (e: BulkRefusal): string => {
   const code = codeOf(e);
@@ -497,6 +500,8 @@ export async function preflightBulkPriceAdjustment(
   tenantId: string,
   /** SA-814e: non-VOID invoices per order (`countOrdersInvoices`), the guard's allocation tolerance. */
   orderInvoiceCounts?: ReadonlyMap<string, number>,
+  /** C-2b: the credit check, resolved once off-tx by the caller (`assertBulkRaiseCredit`). */
+  creditCheck?: boolean,
 ): Promise<ReadonlyMap<string, number>> {
   // SA-816d: each target commits in its own transaction, so a stored non-finite amount on a LATER target's order
   // would refuse after the earlier ones had committed. Judge every target's order (each target invoice as stored,
@@ -541,7 +546,44 @@ export async function preflightBulkPriceAdjustment(
     }
   }
   if (overpaid.length > 0) throw collectedOverpayRefusal(overpaid);
+  await assertBulkRaiseCredit(db, plans, projected, creditCheck);
   return projected;
+}
+
+/**
+ * C-2b (Lens ruling 12-02, owner box 1 = A): the bulk re-price judges the SUM of its plain issued targets' raises
+ * against the customer's credit limit ONCE, at pre-flight, before any write, so a credit refusal is never a partial
+ * batch. Each issued invoice is already counted at its stored balance, so the raise alone is what it adds; a DRAFT
+ * adds nothing until its send (C-2 judges that), an order-linked target is judged by its order (#4789 Lens fix 2), and
+ * a lowered price adds nothing. A bulk run is one customer's, so one guard call covers it. Each target's tx re-judges
+ * its own raise under its lock (`commitPriceAdjustment`'s `creditCheck`), the race backstop.
+ */
+export async function assertBulkRaiseCredit(
+  db: unknown,
+  plans: ReadonlyArray<{
+    inv: {
+      id: string;
+      customerId?: string;
+      orderId?: string | null;
+      status?: string | null;
+      total?: unknown;
+    };
+  }>,
+  projected: ReadonlyMap<string, number>,
+  creditCheck: boolean | undefined,
+): Promise<void> {
+  if (!creditCheck) return;
+  let raise = 0;
+  let customerId: string | undefined;
+  for (const { inv } of plans) {
+    const newTotal = projected.get(inv.id);
+    if (inv.orderId || inv.status === InvoiceStatus.DRAFT || newTotal === undefined) continue;
+    raise += Math.max(0, roundMoney(newTotal - Number(inv.total)));
+    customerId ??= inv.customerId;
+  }
+  raise = roundMoney(raise);
+  if (raise > 0 && customerId)
+    await assertWithinCreditLimit(db, customerId, null, raise, true, { action: "edit" });
 }
 
 /** SA-683: what a bulk run that stopped after >= 1 commit leaves in the log (ids only, no money, no names). */
@@ -796,6 +838,8 @@ export async function commitPriceAdjustment(args: {
   recomputeStatus: (paid: number, total: number, dueDate: Date | null, status: any) => any;
   ledger: Pick<RegulatedLedgerService, "correctSaleForPriceChange">;
   resync: (invoiceId: string, orderId: string | null, items: any[], db: any) => Promise<void>;
+  /** C-2b: the credit check, resolved once off-tx; judges this invoice's raise under its lock (not a DRAFT's). */
+  creditCheck?: boolean;
 }): Promise<void> {
   const { inv, itemUpdates, auditLine, tx, recomputeStatus, isTaxExempt } = args;
   const updatedItems: any[] = await tx.invoiceItem.findMany({ where: { invoiceId: inv.id } });
@@ -808,6 +852,9 @@ export async function commitPriceAdjustment(args: {
   const existingInternal = inv.internalNotes ?? "";
   const confirmedPaid = sumConfirmed(inv.payments);
   assertNotOverpaidByPriceChange(confirmedPaid, total, inv); // B1051: before ANY invoice or ledger write
+  // C-2b: the raise of an issued plain invoice, before any invoice or ledger write (the line writes roll back with it).
+  if (inv.status !== InvoiceStatus.DRAFT)
+    await assertIssuedRaiseCredit(tx, inv, args.creditCheck, total);
   const newStatus = recomputeStatus(confirmedPaid, total, inv.dueDate ?? null, inv.status);
   await tx.invoice.update({
     where: { id: inv.id },

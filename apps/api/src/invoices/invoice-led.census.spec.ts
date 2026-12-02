@@ -11,7 +11,11 @@ import { INVOICE_EDIT_MOVES_STOCK_KEY, isInvoiceLed } from "./invoice-led";
  */
 const SRC = path.resolve(__dirname, "..");
 const KEY_FILES = ["invoices/invoice-led.ts", "billing/feature-registry.ts"];
-const CALLERS = ["orders/delivered-line-facts.ts"];
+const CALLERS = [
+  "orders/delivered-line-facts.ts",
+  "invoices/correction/invoice-line-to-order-edit.ts", // IF-1S PR 3: the sale translator answers null with the switch off
+  "invoices/correction/testing/invoice-led-db-harness.ts", // IF-1S PR 3: test harness, its fake config answers the key
+];
 const NO_STOCK_WRITER = (rel: string) =>
   rel.startsWith("inventory/") || rel.startsWith("returns/") || rel === "orders/order-stock.ts";
 

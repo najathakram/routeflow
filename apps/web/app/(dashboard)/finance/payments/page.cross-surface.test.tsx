@@ -6,6 +6,7 @@ import {
   PAYMENT_STATUS_COPY,
 } from "@routeflow/types/payment-submit-key";
 import { CustomerRecordPaymentModal } from "@/components/CustomerRecordPaymentModal";
+import { planReady, previewRoute } from "@/test-utils/payment-preview-fake";
 import FinancePaymentsPage from "./page";
 
 /**
@@ -27,11 +28,16 @@ jest.mock("next/navigation", () => ({
 const mockPost = jest.fn();
 const mockGet = jest.fn();
 const mockResolve = jest.fn();
+const mockPreview = jest.fn(previewRoute(() => [])); // W-1503 A5: the customer dialog's plan
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
     get: (...a: unknown[]) => mockGet(...a),
     post: (url: string, ...a: unknown[]) =>
-      url.includes("/payments/by-key/") ? mockResolve(url, ...a) : mockPost(url, ...a),
+      url.includes("/payments/by-key/")
+        ? mockResolve(url, ...a)
+        : url === "/invoices/payments/preview"
+          ? mockPreview(url, ...a)
+          : mockPost(url, ...a),
   },
 }));
 
@@ -95,6 +101,7 @@ describe("one payment target, one holder, whichever dialog is open (SA-824)", ()
       <CustomerRecordPaymentModal customerId="cust-1" onClose={jest.fn()} />,
     );
     fireEvent.change(amountField(), { target: { value: "50" } });
+    await planReady();
     save();
     await screen.findByRole("button", { name: "Check payment status" });
     modal.unmount();

@@ -156,6 +156,7 @@ import { CartModal } from "./new-order/CartModal";
 import { useCustomerPickGate } from "./new-order/use-customer-pick-gate";
 import { CreateCreditNoteSheet } from "./new-order/CreateCreditNoteSheet";
 import { CustomerPickerView } from "./new-order/CustomerPickerView";
+import { OrderAccountStrip } from "./new-order/OrderAccountStrip";
 import { LinePriceModal } from "./new-order/LinePriceModal";
 import { useScanPriceEdit } from "../lib/use-scan-price-edit";
 import { UnlistedItemModal } from "./new-order/UnlistedItemModal";
@@ -2137,6 +2138,7 @@ function ProductPickView({
         </Pressable>
         {showPosSwitch ? <PosModeSwitch pos={pos} /> : null}
       </View>
+      {isStaff ? <OrderAccountStrip customerId={customerId} customerName={customerName} /> : null}
 
       {/* Find: search + categories, pinned so they never scroll away.
           autoFocus is scoped to THIS product/search picker only — the

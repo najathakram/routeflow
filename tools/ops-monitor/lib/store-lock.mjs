@@ -4,7 +4,8 @@
 //
 // The writer supervisor clears it, but only when BOTH hold:
 //   - the lock is older than STALE_LOCK_MS (a live commit holds it for seconds, not minutes), and
-//   - no git process alive now started before the lock was written (so none can be its owner).
+//   - no git process the ops monitor started, alive now, started before the lock was written (so
+//     none can be its owner). Other git on the machine works in other repos (storeGitStarts).
 // Every decision is written, dated, to a note file that ops-health quotes.
 import { spawnSync } from "node:child_process";
 import { mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -28,32 +29,63 @@ export function staleLockVerdict({ lockMtimeMs, now, gitStarts, maxAgeMs = STALE
   return { clear: true, line: `cleared a stale store index.lock (${ageMin} min old)` };
 }
 
-/** Start times (ms) of every running git process; null when they cannot be listed. */
+/**
+ * Pure: start times of the git processes that could own the store's index.lock: those started by an
+ * ops-monitor process (server, rf, ops-writer: every specs git runs from tools/ops-monitor). Any other
+ * git on the machine (12-02: pushes queued for an hour in pre-push hooks) works in another repo and
+ * must not hold a clear back. null (could not list) stays null.
+ */
+export function storeGitStarts(rows) {
+  if (!Array.isArray(rows)) return null;
+  return rows
+    .filter((r) => /tools[\\/]ops-monitor[\\/]/.test(r?.parentCmd ?? ""))
+    .map((r) => r.startMs)
+    .filter(Number.isFinite);
+}
+
+/** Start times (ms) of the running git processes the ops monitor started; null when unlistable. */
 export function gitProcessStarts() {
   const opts = { encoding: "utf8", timeout: 20_000, windowsHide: true };
   if (process.platform === "win32") {
+    // One line per git.exe: start time (UTC, ISO), a tab, the parent's command line.
     const r = spawnSync(
       "powershell",
       [
         "-NoProfile",
         "-NonInteractive",
         "-Command",
-        "Get-CimInstance Win32_Process -Filter \"Name='git.exe'\" | " +
-          "ForEach-Object { $_.CreationDate.ToUniversalTime().ToString('o') }",
+        "$all = @{}; Get-CimInstance Win32_Process | ForEach-Object { $all[$_.ProcessId] = $_ }; " +
+          "$all.Values | Where-Object { $_.Name -eq 'git.exe' } | ForEach-Object { " +
+          "$p = $all[$_.ParentProcessId]; " +
+          "$_.CreationDate.ToUniversalTime().ToString('o') + [char]9 + $(if ($p) { $p.CommandLine } else { '' }) }",
       ],
       opts,
     );
     if (r.status !== 0) return null;
-    return r.stdout.split(/\r?\n/).filter(Boolean).map(Date.parse).filter(Number.isFinite);
+    return storeGitStarts(
+      r.stdout
+        .split(/\r?\n/)
+        .filter(Boolean)
+        .map((l) => {
+          const [t, ...rest] = l.split("\t");
+          return { startMs: Date.parse(t), parentCmd: rest.join("\t") };
+        }),
+    );
   }
-  const r = spawnSync("ps", ["-A", "-o", "etimes=,comm="], opts);
+  const r = spawnSync("ps", ["-A", "-o", "pid=,ppid=,etimes=,comm=,args="], opts);
   if (r.status !== 0) return null;
   const now = Date.now();
-  return r.stdout
+  const procs = r.stdout
     .split("\n")
-    .map((l) => l.trim().split(/\s+/))
-    .filter(([, comm]) => comm === "git" || comm?.endsWith("/git"))
-    .map(([secs]) => now - Number(secs) * 1000);
+    .map((l) => /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(l))
+    .filter(Boolean)
+    .map(([, pid, ppid, secs, comm, args]) => ({ pid, ppid, secs: Number(secs), comm, args }));
+  const byPid = new Map(procs.map((p) => [p.pid, p]));
+  return storeGitStarts(
+    procs
+      .filter((p) => p.comm === "git" || p.comm.endsWith("/git"))
+      .map((p) => ({ startMs: now - p.secs * 1000, parentCmd: byPid.get(p.ppid)?.args ?? "" })),
+  );
 }
 
 /** One check of <dir>/.git/index.lock; returns the line to report, or null when there is no lock. */
