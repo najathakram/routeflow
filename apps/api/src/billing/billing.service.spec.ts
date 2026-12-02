@@ -162,7 +162,7 @@ function make(
     },
     // Row 346: the failed-payment e-mail dedupe lookup finds no earlier delivery by default (without this mock every
     // case would run the fail-open path and its warn).
-    emailDelivery: { findFirst: jest.fn().mockResolvedValue(null) },
+    emailDelivery: { findMany: jest.fn().mockResolvedValue([]) },
     tenantSubscription: {
       findFirst: jest.fn().mockResolvedValue(sub),
       findMany: jest.fn().mockResolvedValue([

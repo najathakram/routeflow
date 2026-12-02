@@ -21,8 +21,8 @@ const failed = () => ({
   parent: { subscription_details: { subscription: "sub_1" } },
 });
 
-const admin = (email: string, status = "ACTIVE") => ({
-  tenantId: "t1",
+const admin = (email: string, status = "ACTIVE", tenantId = "t1") => ({
+  tenantId,
   role: "TENANT_ADMIN",
   status,
   deletedAt: null,
@@ -43,7 +43,7 @@ function make(users: ReturnType<typeof admin>[]) {
       findFirst: jest.fn(async (a: any) => pick(a)[0] ?? null),
       findMany: jest.fn(async (a: any) => pick(a)),
     },
-    emailDelivery: { findFirst: jest.fn().mockResolvedValue(null) },
+    emailDelivery: { findMany: jest.fn().mockResolvedValue([]) },
   } as any;
   const email = { send: jest.fn().mockResolvedValue({ delivered: true }) } as any;
   const none = {} as any;
@@ -88,5 +88,18 @@ describe("B881: the payment-failed email (off / dark)", () => {
     const both = make([admin("gone@example.test", "SUSPENDED"), admin("owner@example.test")]);
     await (both.svc as any).onPaymentFailed(failed());
     expect(both.email.send.mock.calls.map((c: any[]) => c[0].to)).toEqual(["owner@example.test"]);
+  });
+
+  it("PR-D (R-669 LOW): every ACTIVE admin of THIS tenant is mailed, never another tenant's admin", async () => {
+    const { svc, email } = make([
+      admin("owner@example.test"),
+      admin("second@example.test"),
+      admin("elsewhere@example.test", "ACTIVE", "t_other"),
+    ]);
+    await (svc as any).onPaymentFailed(failed());
+    expect(email.send.mock.calls.map((c: any[]) => c[0].to).sort()).toEqual([
+      "owner@example.test",
+      "second@example.test",
+    ]);
   });
 });
