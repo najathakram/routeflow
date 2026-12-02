@@ -398,3 +398,38 @@ test("db-migrations.yml: the replay job's api build sets a 4096 MB heap (OOM at 
   assert.match(step, /npm run build -w apps\/api/);
   assert.match(step, /NODE_OPTIONS:\s*--max-old-space-size=4096\b/);
 });
+
+// D0 (hygiene panel 2026-12-02, step 1): GitHub's refs/pull/N/merge can be stale when a run starts (run
+// 46827444109 tested 62ee771a50, 47 commits behind master), so CI builds the PR tree itself: resolve merges
+// the head into the base branch as fetched at run start and every other job rebuilds that one commit.
+// scripts/ci/tested-merge.test.mjs pins the details and runs the merge script on a real repository.
+test("no job reads refs/pull/*/merge; the PR tree is head merged into master fetched at run start", () => {
+  const ci = workflows.find((w) => w.file === "ci.yml").text;
+  const code = ci
+    .split("\n")
+    .filter((l) => !/^\s*#/.test(l))
+    .join("\n");
+  assert.doesNotMatch(code, /refs\/pull\/[^\s"']*\/merge|merge_commit_sha/);
+  // resolve: the PR head with full history (every branch fetched now), merged into origin/<base>.
+  const resolve = stepBlock(ci, "Resolve the tested merge");
+  assert.match(
+    resolve,
+    /BASE=\$\(git rev-parse --verify "refs\/remotes\/origin\/\$\{BASE_REF\}\^\{commit\}"\)/,
+  );
+  assert.match(resolve, /bash -c "\$RF_TESTED_MERGE"/);
+  assert.match(ci, /ref: \$\{\{ github\.event\.pull_request\.head\.sha \|\| github\.sha \}\}/);
+  // every other checkout of a pull_request job takes the head and rebuilds resolve's merge on top.
+  const checkouts = [...code.matchAll(/^ {10}ref: (.+)$/gm)].map((m) => m[1].trim());
+  for (const ref of checkouts)
+    assert.ok(
+      /pull_request\.head\.sha \|\| github\.sha|outputs\.head \|\| needs\.\w+\.outputs\.sha|deployment\.sha|default_branch/.test(
+        ref,
+      ),
+      `a checkout of ${ref} is neither the PR head (plus the tested merge) nor an e2e ref`,
+    );
+  assert.equal(
+    (code.match(/run: bash -c "\$RF_TESTED_MERGE"/g) ?? []).length,
+    3,
+    "lanes, Parity, Verify",
+  );
+});
