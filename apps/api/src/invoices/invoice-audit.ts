@@ -121,9 +121,11 @@ function writeRevised(
     totalBefore: num(p.before.total),
     totalAfter: num(p.after.total),
     linesChanged: p.linesChanged,
+    // A writer's extra (IF-1S PR 3: the sale edit's source, reason and stock lines) rides along, but before and after
+    // are always the full revision figures, never an extra's narrower copy (the revisions read shows them as they are).
+    ...p.extra,
     before: revisionFigures(p.before, p.paid),
     after: revisionFigures(p.after, p.paid),
-    ...p.extra,
   };
   // IF-2b: the support user rides on every writer, passed or read from the request's support session.
   const impersonatedBy = p.impersonatedBy ?? currentImpersonatedBy();
@@ -239,6 +241,7 @@ export async function auditRestatement(
     linesChanged: number;
     /** External money only: the overpaid judge's basis. */
     paid: number;
+    extra?: Record<string, unknown>;
   },
 ) {
   const invoiceId = p.before.id;
@@ -253,6 +256,7 @@ export async function auditRestatement(
     after: p.after,
     paid: paidOf(p.before),
     linesChanged: p.linesChanged,
+    extra: p.extra,
   });
   const totalAfter = num(p.after.total);
   const overpaidBy = roundMoney(p.paid - totalAfter);

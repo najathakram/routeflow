@@ -1933,16 +1933,16 @@ export class OrdersService implements OnApplicationBootstrap {
     orderId: string,
     dto: UpdateOrderItemsDto,
     user?: JwtPayload,
-    // B215/B465: `isCreateMerge` is set ONLY by the staff create-merge branch (OrdersController.create),
-    // never reachable from a request body (the PATCH routes call with three arguments). B1094: the
-    // buyer merge adds a fourth argument carrying ONLY `idempotency`. isCreateMerge: this replace-all IS the create path's own auto-merge, so a
-    // line NEW to the order (no existing counterpart) skips the reason-required guard below,
-    // matching separate create's own unchecked behavior — never inferred from the DTO/order
-    // state, only ever set here by the one call site that means it.
+    // B215/B465: `isCreateMerge` is set ONLY by the staff create-merge branch (OrdersController.create), never reachable from a
+    // request body (the PATCH routes call with three arguments). B1094: the buyer merge adds a fourth argument carrying ONLY
+    // `idempotency`. isCreateMerge: this replace-all IS the create path's own auto-merge, so a line NEW to the order (no existing
+    // counterpart) skips the reason-required guard below, matching separate create's own unchecked behavior — never inferred
+    // from the DTO/order state, only ever set here by the one call site that means it.
     opts?: {
       idempotency?: { key: string; responseHash: string };
       isCreateMerge?: boolean;
       buyerLineIds?: boolean; // B297 row 352: ONLY the buyer's PATCH items route (entries name lines)
+      sale?: Parameters<typeof deliveredLineEdit>[0]["sale"]; // IF-1S PR 3: ONLY the invoice translator (invoices/correction/): a sale correction
     },
   ) {
     assertNoDuplicateLineIds(dto.items); // F3: one line named twice, before any read or write
@@ -1964,10 +1964,9 @@ export class OrdersService implements OnApplicationBootstrap {
       user,
       "OrdersService.updateOrderItems",
     );
-    // #2565: a buyer's ownership is settled FIRST, unconditionally — before any status or shape
-    // answer and before any side effect (the linked-invoice revert below commits on its own
-    // connection). The later buyer checks were each conditional, so a non-owner's diff could revert
-    // another customer's invoice and only then meet the 403. A non-owner gets the bare 403 here.
+    // #2565: a buyer's ownership is settled FIRST, unconditionally — before any status or shape answer and before any side
+    // effect (the linked-invoice revert below commits on its own connection). The later buyer checks were each conditional,
+    // so a non-owner's diff could revert another customer's invoice and only then meet the 403. A non-owner gets the bare 403.
     if (user?.role === UserRole.CUSTOMER) {
       const owner = await this.prisma
         .forTenant()
@@ -1977,13 +1976,10 @@ export class OrdersService implements OnApplicationBootstrap {
       if (opts?.buyerLineIds === true) assertBuyerEditInput(dto);
     }
     keep.assertSafeOverrideReasons(dto.items ?? [], order.lineItems); // row 496: after the owner check, before any write
-    // R1: items are editable at ANY live stage — DRAFT/PENDING/CONFIRMED and now
-    // OUT_FOR_DELIVERY / PARTIALLY_DELIVERED / DELIVERED too (operator + driver). Only
-    // a CANCELLED order is off-limits (nothing to edit). Post-delivery edits re-sync
-    // the linked invoice(s) + regulated ledger and surface the new balance (see the
-    // reconcile routing after the mutation). The former dispatch gate (EDIT_WINDOW_CLOSED
-    // once the RouteRun left SCHEDULED) is removed: dispatched/out-for-delivery orders
-    // now edit directly instead of forcing the post-dispatch change-request flow.
+    // R1: items are editable at ANY live stage — DRAFT/PENDING/CONFIRMED and now OUT_FOR_DELIVERY / PARTIALLY_DELIVERED /
+    // DELIVERED too (operator + driver). Only a CANCELLED order is off-limits (nothing to edit). Post-delivery edits re-sync
+    // the linked invoice(s) + regulated ledger and surface the new balance (see the reconcile routing after the mutation).
+    // The former dispatch gate (EDIT_WINDOW_CLOSED once the RouteRun left SCHEDULED) is removed: dispatched orders edit directly.
     if (order.status === "CANCELLED") {
       throw new BadRequestException("Items can't be edited on a cancelled order");
     }
@@ -2056,6 +2052,7 @@ export class OrdersService implements OnApplicationBootstrap {
       user,
       isDiffPayload,
       prisma: this.prisma,
+      sale: opts?.sale, // IF-1S PR 3: the invoice translator's token and reason (no transaction is ever passed)
     });
     await dl.assertPre(); // B1234: before any side effect (SA-1506: the decider's CORRECT / LOCKED)
     const { carrier, postDeliveryEdit } = await editGuards(this, order, user, dto, isDiffPayload); // B1083 D2, B215, W-861, W-871
@@ -2090,7 +2087,7 @@ export class OrdersService implements OnApplicationBootstrap {
     // a paid one throws cleanly before any mutation so money never detaches from a sent
     // document. No-op when there's no such invoice.
     await inlineReturn.preflightInlineReturn(inlineRet, order, user, !postDeliveryEdit); // #2178
-    if (!postDeliveryEdit && !carrier.billsShip) {
+    if (!postDeliveryEdit && !carrier.billsShip && !opts?.sale) {
       // Row 586: read-only here (a paid mirror still refuses cleanly before any mutation); the revert itself runs in the
       // edit tx under the Order lock (carrierRevertUnderLock), so a binding 409 rolls it back instead of stranding DRAFT.
       await this.invoicesService.revertLinkedInvoicesForOrderEdit(orderId, undefined, {
@@ -2235,7 +2232,10 @@ export class OrdersService implements OnApplicationBootstrap {
           orderId,
           carrier,
           postDeliveryEdit,
-          () => this.invoicesService.revertLinkedInvoicesForOrderEdit(orderId, tx, revertOpts),
+          () =>
+            opts?.sale // IF-1S PR 3: a sale correction restates its invoice in place in this tx, never the draft revert
+              ? Promise.resolve()
+              : this.invoicesService.revertLinkedInvoicesForOrderEdit(orderId, tx, revertOpts),
         );
 
         // Customer/Driver path: replace items by productId. A4: a DRIVER diff payload skips this branch

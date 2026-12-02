@@ -38,15 +38,22 @@ export interface DriverRowProfile {
  * An existing row (a rehire, a double toggle) is reactivated, never duplicated, and its profile is left as it was.
  * Callers: DriversService.create, UsersService.toggleDriverPermit (enable) and UsersService.updateUser (-> DRIVER).
  * A spec pins that no other file calls driver.create / driver.upsert.
+ *
+ * B1557: the upsert is Prisma's find-then-create (its `where` carries the tenant and it reads the user back), so two
+ * writers for one user both found no row and the second insert failed on the unique userId (P2002); a permit enable
+ * racing a change to DRIVER took the rows in opposite orders and deadlocked (P2034). The User row is locked first, for
+ * every caller, so writers for one user queue in one order (User, then Driver) and the second one sees the first row.
  */
 export async function ensureDriverRow(
   tx: {
     driver: { upsert: (args: any) => Promise<any> };
     customer: { findFirst: (args: any) => Promise<any> };
+    $executeRaw: (query: TemplateStringsArray, ...values: unknown[]) => Promise<number>;
   },
   user: { id: string; username: string; tenantId?: string | null },
   profile: DriverRowProfile = {},
 ) {
+  await tx.$executeRaw`SELECT 1 FROM "User" WHERE id = ${user.id} FOR UPDATE`;
   // A buyer's login (a Customer row points at it) never drives: a Driver row would block that customer's delete or merge on
   // Driver_userId_fkey. Judged on the link, not the role, so CUSTOMER -> OPERATOR -> DRIVER and the driver permit cannot get round it.
   // It throws inside the caller's transaction, so the user write rolls back with it.

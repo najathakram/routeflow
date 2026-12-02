@@ -73,6 +73,7 @@ async function harness(
       return: txReturn,
       returnItem,
       orderItem: { findMany: jest.fn().mockResolvedValue([lineA, lineB]) },
+      stockMovement: { findMany: jest.fn().mockResolvedValue([]) }, // B1531: no SALE rows, no shelf lift
       invoiceItem: { findMany: jest.fn().mockResolvedValue([]) },
       order: prisma.order,
       customer: prisma.customer,

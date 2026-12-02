@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Self-test for scripts/tree-install.mjs (part A): temp dirs only; the heavy-slot `npm ci` is a fake runner that
 // writes a node_modules. Proves: hardlinks share data; generated folders are left out; npm's hidden lockfile is a
-// per-tree copy; workspace links point into the TREE and nothing else is linked; the store is sealed (read-only plus,
-// on Windows, the real deny ACE; a stand-in elsewhere) and checked before linking (size, mtime, ACE sample); a failed
+// per-tree copy; workspace links point into the TREE and nothing else is linked; the store is sealed (on Windows the
+// real deny ACE and no read-only flag, B1582; read-only plus a stand-in elsewhere) and checked before linking (size, mtime, ACE sample); a failed
 // check, a non-Windows host or the kill switch falls back to a plain npm ci; the disk floors refuse; a node_modules
 // present at start or made during the store build is refused; tree B is byte-for-byte unchanged after tree A runs its
 // tools; on Windows, npm rebuild running a package's in-place-writing install script cannot change the store, and 7
@@ -279,7 +279,41 @@ check(
 );
 const sf = path.join(storeDir, "node_modules", "left-pad", "index.js");
 const tf = path.join(treeA, "node_modules", "left-pad", "index.js");
-check("store files are read-only", Boolean(fs.statSync(sf).mode & 0o222), false);
+// B1582: a copy of a read-only file is read-only (Windows CopyFile keeps the attribute; the ACE is not copied), so a
+// tool that copies a linked store file and later copies it again hit EPERM on the second run (prisma generate:
+// @prisma/client/runtime -> .prisma/client). Where the ACE seals the store it carries no read-only flag; elsewhere
+// (a stand-in seal, no store in production) the flag is still the only guard.
+check(
+  "store files carry the read-only flag only where no ACE seals them",
+  Boolean(fs.statSync(sf).mode & 0o222),
+  IS_WIN,
+);
+if (IS_WIN) {
+  const gen = path.join(treeA, "copied-runtime.js");
+  const copyTwice = () => {
+    try {
+      fs.copyFileSync(tf, gen);
+      fs.copyFileSync(tf, gen);
+      return "ok";
+    } catch (e) {
+      return e.code;
+    }
+  };
+  check("B1582: a tool's copy of a linked store file can be copied over again", copyTwice(), "ok");
+  fs.rmSync(gen, { force: true });
+  fs.chmodSync(sf, 0o444); // a store sealed before B1582
+  const logRO = [];
+  check(
+    "B1582: an older store's read-only flags are cleared before the next link; the ACE still refuses a write",
+    [
+      await main(["--tree", mkTree("treeRO")], deps([], { log: (m) => logRO.push(m) })),
+      Boolean(fs.statSync(sf).mode & 0o222),
+      logRO.some((m) => /cleared the read-only flag on 1 store file\b/.test(m)),
+      tryWrite(sf),
+    ],
+    [0, true, true, "refused"],
+  );
+}
 check(
   "tree file is a hardlink of the store file",
   fs.statSync(tf).ino === fs.statSync(sf).ino && fs.statSync(tf).nlink >= 2,
@@ -435,11 +469,11 @@ check(
     callsC.length,
     logC.some((m) => m.includes("re-sealed")),
     testAcl.missing([sf]),
-    Boolean(fs.statSync(sf).mode & 0o222),
+    Boolean(fs.statSync(sf).mode & 0o222) === IS_WIN, // B1582: read-only only without the ACE
     fs.existsSync(path.join(treeC, "node_modules", TREE_MARKER)),
     Boolean(fs.lstatSync(lk, { throwIfNoEntry: false })),
   ],
-  [0, 2, true, [], false, true, false],
+  [0, 2, true, [], true, true, false],
 );
 if (IS_WIN) {
   // pinned, not fixed: icacls /deny appends, so each heal adds one deny ACE to every path. Skipping paths that
@@ -937,6 +971,125 @@ if (IS_WIN) {
     "the next tree after all deleters links with no fallback",
     [await main(["--tree", last], deps(callsL)), callsL.length, fs.readFileSync(sf, "utf8")],
     [0, 2, "module.exports = 1;\n"],
+  );
+}
+
+// Build lock (12-02 02:3xZ): two lanes found no store for a new lockfile at once and BOTH ran a full store build; the
+// loser left a ~2 GB .building folder. Two real processes race here: exactly one builds, the other waits on the
+// per-lockfile build lock and then uses the sealed store; nothing is left behind.
+{
+  const raceRoot = path.join(tmp, "race-store", `v${FORMAT}`);
+  const raceTree = mkTree("raceTree");
+  const raceSha = lockSha(fs.readFileSync(path.join(raceTree, "package-lock.json")));
+  const child = path.join(tmp, "race-child.mjs");
+  const tiUrl = new URL("./tree-install.mjs", import.meta.url).href;
+  fs.writeFileSync(
+    child,
+    [
+      `import fs from "node:fs";`,
+      `import path from "node:path";`,
+      `import { buildStore, winAcl } from ${JSON.stringify(tiUrl)};`,
+      `const IS_WIN = ${IS_WIN};`,
+      `const write = ${write.toString()};`,
+      `const mkLink = ${mkLink.toString()};`,
+      `const fakeRun = ${fakeRun.toString()};`,
+      `const [tree, root, sha, logFile] = process.argv.slice(2);`,
+      `const log = (l) => fs.appendFileSync(logFile, l + "\\n");`,
+      `const inner = fakeRun([]);`,
+      `const run = (cmd, args, opts) => {`,
+      `  if (args.at(-2) === "--store-step") {`,
+      `    log("BUILD " + process.pid);`,
+      `    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500);`,
+      `  }`,
+      `  return inner(cmd, args, opts);`,
+      `};`,
+      `const acl = IS_WIN ? winAcl : { seal() {}, missing: () => [] };`,
+      `const m = buildStore(tree, root, sha, { run, freeGb: () => 50, log, acl, lockPollMs: 50 });`,
+      `log("SHA " + m.contentSha);`,
+    ].join("\n"),
+  );
+  const { spawn } = await import("node:child_process");
+  const go = (i) =>
+    new Promise((resolve) => {
+      const logFile = path.join(tmp, `race-${i}.log`);
+      fs.writeFileSync(logFile, "");
+      const c = spawn(process.execPath, [child, raceTree, raceRoot, raceSha, logFile], {
+        stdio: ["ignore", "ignore", "pipe"],
+        windowsHide: true,
+      });
+      let err = "";
+      c.stderr.on("data", (d) => (err += d));
+      const timer = setTimeout(() => c.kill(), 60_000);
+      c.on("close", (code) => {
+        clearTimeout(timer);
+        resolve({ code, err, lines: fs.readFileSync(logFile, "utf8").split("\n").filter(Boolean) });
+      });
+    });
+  const [r1, r2] = await Promise.all([go(1), go(2)]);
+  const lines = [...r1.lines, ...r2.lines];
+  const shas = new Set(lines.filter((l) => l.startsWith("SHA ")));
+  const left = fs.existsSync(raceRoot)
+    ? fs.readdirSync(raceRoot).filter((d) => d !== raceSha)
+    : ["(no store root)"];
+  check(
+    "build lock: two concurrent builders, ONE npm ci, both get the same sealed store, no .building or lock left",
+    {
+      exits: [r1.code, r2.code],
+      builds: lines.filter((l) => l.startsWith("BUILD ")).length,
+      sameStore: shas.size === 1,
+      leftovers: left,
+      waited: lines.some((l) => /is building store .* waiting/.test(l)),
+    },
+    { exits: [0, 0], builds: 1, sameStore: true, leftovers: [], waited: true },
+  );
+  if (r1.code || r2.code) console.log(r1.err.slice(-800), r2.err.slice(-800));
+}
+{
+  // A dead holder's lock is broken and the build goes ahead; a live holder past the wait bound is a refusal.
+  const lockTree = mkTree("lockTree");
+  const lockShaHex = lockSha(fs.readFileSync(path.join(lockTree, "package-lock.json")));
+  const deadRoot = path.join(tmp, "dead-store", `v${FORMAT}`);
+  const deadLock = path.join(deadRoot, `${lockShaHex}.build-lock`);
+  write(path.join(deadLock, "owner.json"), JSON.stringify({ pid: 2 ** 22 + 7, token: "t", at: 1 }));
+  const deadCalls = [];
+  const built = buildStore(lockTree, deadRoot, lockShaHex, {
+    ...deps(deadCalls),
+    log: () => {},
+    lockPollMs: 10,
+  });
+  check(
+    "build lock: a dead holder's lock is broken, the store builds once, the lock is gone",
+    [
+      Boolean(built?.contentSha),
+      deadCalls.filter((c) => c.args.at(-2) === "--store-step").length,
+      fs.existsSync(deadLock),
+    ],
+    [true, 1, false],
+  );
+  const liveRoot = path.join(tmp, "live-store", `v${FORMAT}`);
+  const liveLock = path.join(liveRoot, `${lockShaHex}.build-lock`);
+  write(
+    path.join(liveLock, "owner.json"),
+    JSON.stringify({ pid: process.pid, token: "other", at: Date.now() }),
+  );
+  const liveCalls = [];
+  const liveLog = [];
+  check(
+    "build lock: a live holder past RF_TREE_INSTALL_BUILD_WAIT_MIN is a refusal; nothing built, its lock kept",
+    [
+      await outcome(() =>
+        buildStore(lockTree, liveRoot, lockShaHex, {
+          ...deps(liveCalls),
+          env: { RF_TREE_INSTALL_BUILD_WAIT_MIN: "0.002" },
+          log: (l) => liveLog.push(l),
+          lockPollMs: 10,
+        }),
+      ),
+      liveCalls.length,
+      fs.existsSync(path.join(liveLock, "owner.json")),
+      liveLog.some((l) => l.includes(`pid ${process.pid} is building store`)),
+    ],
+    ["refused", 0, true, true],
   );
 }
 
