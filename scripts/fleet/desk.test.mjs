@@ -5,7 +5,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { MERGE_RESERVE_MS, globMatch, isRegisterPath, marksNeeded, run } from "./merge-desk.mjs";
+import {
+  MERGE_RESERVE_MS,
+  STATIC_AT_SHA,
+  cheapRefusal,
+  globMatch,
+  isRegisterPath,
+  marksNeeded,
+  rotate,
+  run,
+} from "./merge-desk.mjs";
 import { registrySource } from "../lib/registry-root.mjs";
 import { mark } from "./mark.mjs";
 import { GH_TIMEOUT_MS, acquireLock, loadConfig } from "./lib.mjs";
@@ -65,7 +74,20 @@ function world(o = {}) {
   w.gh = (args) => {
     const a = args.join(" ");
     w.calls.push(a);
-    if (args[0] === "pr" && args[1] === "list") return JSON.stringify([{ number: w.n }]);
+    if (args[0] === "pr" && args[1] === "list")
+      return JSON.stringify(w.list ?? [{ number: w.n, ...(w.row ?? {}) }]);
+    // Run gates: repo visibility and the Railway statuses on master's tip.
+    if (args[0] === "api" && args[1] === `repos/${config.repo}`) {
+      if (w.visibilityError) throw Object.assign(new Error("x"), { stderr: w.visibilityError });
+      const v = typeof w.visibility === "function" ? w.visibility() : w.visibility;
+      return JSON.stringify({ visibility: v ?? "public" });
+    }
+    if (/commits\/master\/status/.test(a))
+      return JSON.stringify({
+        sha: "e".repeat(40),
+        statuses:
+          w.deploy ?? config.deployStatusContexts.map((context) => ({ context, state: "success" })),
+      });
     if (args[0] === "pr" && args[1] === "view") {
       views++;
       return JSON.stringify({
@@ -694,12 +716,8 @@ test("PLANTED merge ran but the PR is not MERGED: alert and hold", async () => {
   assert.equal(JSON.parse(r.summary).merged, 0);
 });
 test("one merge per run by default: the second green PR waits for the next run", async () => {
-  const w = world();
-  const gh = w.gh;
-  w.gh = (args) =>
-    args[0] === "pr" && args[1] === "list"
-      ? JSON.stringify([{ number: 9000 }, { number: 9000 }])
-      : gh(args);
+  // Two PRs (the fake serves the same green PR for any number); duplicates in `pr list` collapse to one.
+  const w = world({ list: [{ number: 9000 }, { number: 9001 }] });
   const r = await desk(w);
   assert.equal(w.calls.filter((c) => c.startsWith("pr merge")).length, 1);
   assert.match(r.lines, /1 merge\(s\) this run/);
@@ -1151,4 +1169,169 @@ test("PINNED the merge reserve covers gh merge + gh view timeouts plus margin; d
   const jobs = JSON.parse(fs.readFileSync(new URL("./jobs.json", import.meta.url), "utf8"));
   const job = (jobs.jobs ?? jobs).find((j) => j.id === "desk-apply");
   assert.equal(config.deskKillSec, job.timeoutSec);
+});
+
+// ---- Starvation: round robin + per-sha cache; run gates: repo public + master deploy finished ----
+const prViews = (w) => w.calls.filter((c) => c.startsWith("pr view")).length;
+const firstPr = (lines) => /^#(\d+) /m.exec(lines)?.[1];
+
+test("rotate: oldest first after the cursor, wrapping; no cursor = oldest first", () => {
+  assert.deepEqual(rotate([9003, 9001, 9002], 0), [9001, 9002, 9003]);
+  assert.deepEqual(rotate([9003, 9001, 9002], 9001), [9002, 9003, 9001]);
+  assert.deepEqual(rotate([9003, 9001, 9002], 9003), [9001, 9002, 9003]);
+  assert.deepEqual(rotate([9003, 9001, 9002], 9999), [9001, 9002, 9003]);
+});
+
+test("PLANTED starvation: a run that runs out of budget resumes after the last PR it read, then wraps", async () => {
+  // Every PR is refused in full (CONFLICTING is not cached). The clock moves 100 s per read, the budget is 150 s:
+  // one PR per run. Oldest-first alone would read #9001 every run and never reach #9002 or #9003.
+  const dir = tmp();
+  const seen = [];
+  for (let i = 0; i < 4; i++) {
+    const w = world({
+      mergeable: "CONFLICTING",
+      list: [9001, 9002, 9003].map((number) => ({ number, headRefOid: SHA })),
+    });
+    let t = T0;
+    const r = await desk(w, { deskBudgetSec: 150 }, 1, [], dir, {
+      now: () => new Date((t += 100_000)),
+    });
+    assert.match(r.lines, /time budget 150s used/);
+    seen.push(firstPr(r.lines));
+  }
+  assert.deepEqual(seen, ["9001", "9002", "9003", "9001"]);
+  // A dry run keeps its own cursor; the live desk's state file is untouched.
+  assert.ok(fs.existsSync(path.join(dir, "desk-dry-state.json")));
+  assert.ok(!fs.existsSync(path.join(dir, "desk-state.json")));
+});
+
+test("PLANTED a database-path refusal is cached at its head sha: the next run makes no per-PR gh call", async () => {
+  const dir = tmp();
+  const files = [{ filename: "apps/api/prisma/migrations/1_x/migration.sql" }];
+  const w1 = world({ files, row: { headRefOid: SHA } });
+  const r1 = await desk(w1, {}, 1, ["--apply"], dir);
+  assert.ok(prViews(w1) > 0);
+  assert.match(r1.lines, /REFUSED no-database-paths: waits for a migration sitting/);
+  assert.match(r1.state, /"sticky"/);
+
+  const w2 = world({ files, row: { headRefOid: SHA } });
+  const r2 = await desk(w2, {}, 1, ["--apply"], dir);
+  assert.equal(prViews(w2), 0, w2.calls.join("\n"));
+  assert.ok(!w2.calls.some((c) => /pulls\/\d+\/files|check-runs|comments/.test(c)));
+  assert.match(r2.lines, /REFUSED no-database-paths: .*\(cached at this sha\)/);
+  assert.ok(!r2.merged);
+
+  // A new head sha, or a changed database-path config, reads the PR in full again.
+  const w3 = world({ head: OTHER, files, row: { headRefOid: OTHER } });
+  await desk(w3, {}, 1, ["--apply"], dir);
+  assert.ok(prViews(w3) > 0);
+  const w4 = world({
+    head: OTHER,
+    files: [{ filename: "scripts/x.mjs" }],
+    row: { headRefOid: OTHER },
+  });
+  const r4 = await desk(w4, { dbPrefixes: ["apps/api/prisma/seed/"] }, 1, ["--apply"], dir);
+  assert.ok(prViews(w4) > 0);
+  assert.ok(r4.merged, r4.lines);
+});
+
+test("PLANTED never-merge and draft rows are refused from the PR list alone, at no budget", async () => {
+  const w = world({
+    list: [
+      { number: 4467, headRefOid: SHA, isDraft: false },
+      { number: 9002, headRefOid: SHA, isDraft: true },
+    ],
+  });
+  const r = await desk(w);
+  assert.equal(prViews(w), 0);
+  assert.match(r.lines, /#4467 behind=\? REFUSED not-never-merge: on the never-merge list/);
+  assert.match(r.lines, /#9002 behind=\? REFUSED not-draft: draft/);
+  assert.ok(!r.merged);
+});
+
+test("cheapRefusal: no head sha in the row means a full read; a cache entry for another sha is ignored", () => {
+  const sticky = {
+    9000: {
+      sha: OTHER,
+      print: JSON.stringify([config.dbPrefixes, config.neverMergePaths]),
+      gates: [{ name: "no-database-paths", detail: "x" }],
+    },
+  };
+  assert.equal(cheapRefusal({ number: 9000 }, config, sticky), null);
+  assert.equal(cheapRefusal({ number: 9000, headRefOid: SHA }, config, sticky), null);
+  assert.equal(
+    cheapRefusal({ number: 9000, headRefOid: OTHER }, config, sticky).gates[0].name,
+    "no-database-paths",
+  );
+  assert.deepEqual(STATIC_AT_SHA, ["no-database-paths", "no-never-merge-paths"]);
+});
+
+test("PLANTED repo PRIVATE: an apply run merges nothing, reads no PR, and notes Ops once per reason", async () => {
+  const dir = tmp();
+  const w1 = world({ visibility: "private" });
+  const r1 = await desk(w1, {}, 1, ["--apply"], dir);
+  assert.ok(!r1.merged);
+  assert.equal(prViews(w1), 0);
+  assert.match(r1.lines, /run gate REFUSED repo-public: repo is private/);
+  assert.equal(r1.notes.length, 1);
+  assert.match(r1.notes[0], /desk PAUSED .*repo-public/);
+  assert.deepEqual(JSON.parse(r1.summary).paused, ["repo-public"]);
+
+  const w2 = world({ visibility: "private" });
+  const r2 = await desk(w2, {}, 1, ["--apply"], dir);
+  assert.equal(r2.notes.length, 0); // same reason: no second note
+
+  const w3 = world();
+  const r3 = await desk(w3, {}, 1, ["--apply"], dir);
+  assert.ok(r3.merged, r3.lines);
+  assert.match(r3.notes[0], /run gates clear again/);
+});
+
+test("PLANTED master deploy not finished (pending, failed, missing service) or unreadable: apply pauses", async () => {
+  const ctx = config.deployStatusContexts;
+  const cases = [
+    [
+      { deploy: ctx.map((context, i) => ({ context, state: i ? "success" : "pending" })) },
+      /=pending/,
+    ],
+    [
+      { deploy: ctx.map((context, i) => ({ context, state: i ? "success" : "failure" })) },
+      /=failure/,
+    ],
+    [{ deploy: ctx.slice(1).map((context) => ({ context, state: "success" })) }, /=missing/],
+  ];
+  for (const [o, re] of cases) {
+    const w = world(o);
+    const r = await desk(w);
+    assert.ok(!r.merged);
+    assert.match(
+      r.lines,
+      /run gate REFUSED last-deploy-success: master eeeeeeeeee deploy not finished/,
+    );
+    assert.match(r.lines, re);
+  }
+  const w = world({ visibilityError: "HTTP 502" });
+  const r = await desk(w);
+  assert.ok(!r.merged);
+  assert.match(r.lines, /run gate REFUSED repo-public: visibility unknown: HTTP 502/);
+  const none = await desk(world(), { deployStatusContexts: [] });
+  assert.ok(!none.merged);
+  assert.match(none.lines, /no deployStatusContexts in config/);
+});
+
+test("PLANTED a dry run with the repo PRIVATE still reads every PR and shows the run gate on each", async () => {
+  const w = world({ visibility: "private" });
+  const r = await desk(w, {}, 1, []);
+  assert.ok(prViews(w) > 0);
+  assert.match(r.lines, /#9000 behind=0 REFUSED repo-public: repo is private/);
+  assert.equal(r.notes.length, 0);
+});
+
+test("PLANTED the repo goes PRIVATE during the run: the live re-read right before the merge refuses it", async () => {
+  let reads = 0;
+  const w = world({ visibility: () => (++reads === 1 ? "public" : "private") });
+  const r = await desk(w);
+  assert.ok(!r.merged, r.lines);
+  assert.equal(reads, 2);
+  assert.match(r.lines, /=> REFUSE run gate before merge: repo-public: repo is private/);
 });
