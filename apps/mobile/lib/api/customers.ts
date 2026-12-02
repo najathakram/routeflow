@@ -95,6 +95,11 @@ export interface CustomerStatement {
   creditTotal?: number;
   /** W-1467, operator statement only: invoices falling due soon; absent on the buyer portal and on an older API. */
   dueSoon?: StatementDueSoon;
+  /** W-1467: lifetime billed total, summed by the DATABASE over the whole history; never a reduce over the capped
+   *  `transactions` ledger below (same field web reads). */
+  lifetimeInvoiced: number;
+  /** W-1467: lifetime money received (CONFIRMED payments only), summed by the DATABASE over the whole history. */
+  lifetimeReceived: number;
   /** True when the transactions ledger below is a capped partial view of the full history. */
   transactionsTruncated: boolean;
   transactions: Array<{

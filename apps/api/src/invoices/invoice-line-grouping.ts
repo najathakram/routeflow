@@ -34,7 +34,7 @@ export async function seedLineGrouping(systemConfig: {
  * `seedLineGrouping`'s reader over a Prisma client or transaction, for a caller that holds no SystemConfigService (the
  * estimate convert, as `configuredTaxRateFraction` does). Every read is `where { tenantId, key }`. The `tenantId` is
  * REQUIRED: a missing one (null, undefined or "") throws the coded 500 `SYSTEM_CONFIG_TENANT_REQUIRED` before any
- * query, the same refusal SystemConfigService gives; there is no key-only fallback. Every caller is pinned by the spec.
+ * query. Every caller passes its tenant and none picks another reader without one (pinned by the spec).
  */
 export function configReaderOf(
   db: { systemConfig: { findFirst(args: any): Promise<{ value: string } | null> } },

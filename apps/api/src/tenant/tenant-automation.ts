@@ -175,6 +175,9 @@ export const TENANT_JOBS: Readonly<Record<string, TenantJobSpec>> = {
   "billing.dunningDiscovery": PLATFORM("dunning"),
   "billing.pauseReconcile": PLATFORM("dunning pause"),
   "billing.pauseReconcileFirst": PLATFORM("dunning pause"),
+  "billing.paymentDueNotice": PLATFORM(
+    "RouteFlow billing notice to tenant admins (AUTOPAY-1 PR-N1): reads ACTIVE PRODUCTION only; writes a claim + audit row per send",
+  ),
   "billing.reviewExpiredOverrides": PLATFORM("feature-grant lifecycle"),
   "billing.warnBillablePilotsEnding": PLATFORM(
     "feature-grant lifecycle: owner warning, writes one audit row",
