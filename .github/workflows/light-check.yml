@@ -27,6 +27,8 @@ on:
 
 permissions:
   contents: read
+  # The bug-id step reads open PRs' changed files (one GraphQL query).
+  pull-requests: read
 
 # A PR run is keyed on its number; a master push on its commit, so one merge never cancels another's run.
 concurrency:
@@ -43,6 +45,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The bug-id step diffs the merge against its first parent (the base).
+          fetch-depth: 2
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -56,6 +60,15 @@ jobs:
       # The #4609 failure: a T1 "proven"/"done" row whose REG-B### title is only in a *.db.spec.ts.
       - name: Ledger claims have plain-test proof
         run: node scripts/campaign-check.mjs --static-claims
+
+      # 12-02: bug ids collided twice in one night. A bugs/B<n>.md this PR adds must not already be on master
+      # or in an older open PR. One GraphQL query per run, none when the PR touches no bug file.
+      - name: Bug ids are unique (master and older open PRs)
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: node scripts/ci/bug-id-collision.mjs
 
       - name: Harness tests (node --test)
         run: |

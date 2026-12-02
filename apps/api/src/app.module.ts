@@ -10,6 +10,7 @@ import { buildThrottlers } from "./common/throttlers";
 import { configuration } from "./config/configuration";
 import { PrismaModule } from "./prisma/prisma.module";
 import { CommonModule } from "./common/common.module";
+import { AccountMailQueuesModule } from "./common/account-mail-queues.module";
 import { TenantModule } from "./tenant/tenant.module";
 import { TenantResolutionMiddleware } from "./tenant/tenant-resolution.middleware";
 import { TenantsModule } from "./tenants/tenants.module";
@@ -132,6 +133,8 @@ import { AppService } from "./app.service";
         };
       },
     }),
+    // B1326: the account-mail queues, global, registered only here (never in a script-only graph)
+    AccountMailQueuesModule,
 
     // ─── Cron scheduler ───────────────────────────────────────────────────────
     ScheduleModule.forRoot(),

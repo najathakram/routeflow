@@ -57,6 +57,19 @@ runner-refresh fast-forwards to origin/master) keeps the one `--views` writer up
 `ops-health` is RED when the snapshot is older than 3 min or any source is down, not only when the
 monitor does not answer.
 
+The `ops-selfcheck` job (`bin/ops-selfcheck.mjs`, every 15 min, PC only) compares what the board
+shows with ground truth:
+
+- master sha from `git ls-remote`;
+- open PRs and their head shas, and repo visibility, from `gh`;
+- the live push queue from `heavy-slot status`;
+- free disk from statfs;
+- this machine's session status files.
+
+A difference must still be there in a second pass 90 s later before it counts. Drift makes the job
+RED, which turns its Freshness row stale and raises the `freshness-stale` alarm on the board. The
+list goes to `<opsHome>/selfcheck.json`.
+
 ## The CLI
 
 `node tools/ops-monitor/bin/rf.mjs <command>` (alias it as `rf`). See [LANE-HOWTO.md](LANE-HOWTO.md)
