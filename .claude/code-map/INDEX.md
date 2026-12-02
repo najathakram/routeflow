@@ -118,6 +118,13 @@ Every row here is a pointer, not a description — open the linked file for the 
 | CI resolve job: the one merge a run tests, no by-name merge-ref fetch | [`api`](api/landing-2026-12-02-infra-ci.md) → `scripts/ci/resolve-merge.mjs`, `.github/workflows/ci.yml` |
 | Master-green probe, rate-limit floor (exit 3), fleet job runner `amberExitCodes` | [`api`](api/landing-2026-12-02-infra-ci.md) → `scripts/ci/master-green.mjs`, `scripts/fleet/jobs.mjs` |
 | Ops specs-lock lease, one views writer per ops home | [`api`](api/landing-2026-12-02-ops-4835.md) → `tools/ops-monitor/lib/store.mjs`, `lib/single-instance.mjs` |
+| Audit history and activity routes (W-1504) | [`api`](api/landing-2026-12-02-w57a.md) → `src/audit/`, `users/people-audit.ts`, `system-config/settings-audit.ts` |
+| Plan checkout, dunning prep, card-payer fee email (AUTOPAY-1) | [`api`](api/landing-2026-12-02-w57b.md) → `src/billing/` |
+| Credit limit on plain invoice send and raise (C-2) | [`api`](api/landing-2026-12-02-w57b.md) → `src/invoices/`; web `CreditLimitGuardDialog.tsx` |
+| Invoice-led edits of shipped lines (IF-1S PR 2 engine) | [`api`](api/landing-2026-12-02-w57b.md) → `src/invoices/`, `src/orders/` |
+| Two-fact invoice status helper (web and mobile) | [`packages`](packages/landing-2026-12-02-w57.md) → `packages/types/invoice-status-two-fact.ts` |
+| Sidebar editor, menu layout save (W-1499) | [`web`](web/landing-2026-12-02-w57.md) → Settings > Sidebar; [`api`](api/landing-2026-12-02-w57a.md) layout audit |
+| Customer payment form drawn from the preview plan (W-1503 A5) | [`web`](web/landing-2026-12-02-w57.md) → `components/CustomerRecordPaymentModal.tsx` |
 
 - **Verification layers:** 4 — `npm run verify` (types+lint+test) → `post-deploy-check`
   (read-only authenticated probe) → `feature-smoke` (write-path, approved test tenant only) →
