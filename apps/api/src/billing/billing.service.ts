@@ -24,7 +24,10 @@ import {
   type SlotOffer,
 } from "./open-checkout-session";
 import {
+  PAY_NOW_META,
   PICK_META,
+  type PayNowReason,
+  isActiveNoCardPayNowSession,
   readPickSession,
   readPickTerms,
   type PickTerms,
@@ -596,7 +599,13 @@ export class BillingService {
     tenantId: string,
     // SA-1139: `surface` is REQUIRED and never defaulted (the admin link is hosted, a tenant's own checkout follows the switch).
     // SA-1547 card-first: `pick` is a plan the business chose (nothing is written for it: the session carries the terms).
-    opts: { interval?: "month" | "year"; surface: CheckoutSurface; pick?: CheckoutPick },
+    // AUTOPAY-1 PR-A1 fix 1: `payNow` marks a bodyless Pay now opened under the active_no_card verdict (metadata + terms).
+    opts: {
+      interval?: "month" | "year";
+      surface: CheckoutSurface;
+      pick?: CheckoutPick;
+      payNow?: PayNowReason;
+    },
   ): Promise<CheckoutStart> {
     assertCheckoutSurface(opts?.surface); // before anything is read, claimed or created
 
@@ -666,7 +675,8 @@ export class BillingService {
         tenantId,
         customerId: pick ? resolveCustomer : customerId,
         surface: opts.surface,
-        readOffer: () => this.checkoutOffer(tenantId, tenant.slug, customerId, interval, picked),
+        readOffer: () =>
+          this.checkoutOffer(tenantId, tenant.slug, customerId, interval, picked, opts.payNow),
         // SA-1547: a plan pick's eligibility gate (ONCE per click), the subscription checks and the offer check (whitelist, LITE,
         // quoted fee, the one price rule) run UNDER the hold, after the wall and before any customer, list or session
         beforeOffer: pick
@@ -800,6 +810,8 @@ export class BillingService {
     interval: "month",
     /** SA-1547 PR-5: the plan the business picked (read under the hold). Absent = today's offer, from the pinned plan, unchanged. */
     pick?: PickTerms,
+    /** AUTOPAY-1 PR-A1 fix 1: the Pay now marker; absent = today's session, byte for byte. */
+    payNow?: PayNowReason,
   ): Promise<SlotOffer> {
     // A DIFFERENT plan is billed from its PUBLISHED version (price and included add-ons); the plan it is on, from its pin.
     const moved = pick && !pick.sameAsPinned ? pick : undefined;
@@ -835,6 +847,7 @@ export class BillingService {
         })),
         anchorAt: anchor.anchorAt,
         ...(pick ? { planVersionId: pick.planVersionId } : {}),
+        ...(payNow ? { payNow } : {}),
       },
       params: {
         customer: customerId,
@@ -848,6 +861,7 @@ export class BillingService {
           planKey: pricing.planKey,
           interval,
           ...pickMeta,
+          ...(payNow ? { [PAY_NOW_META.reason]: payNow } : {}),
           ...(addons.skus.length ? { [CHECKOUT_ADDON_SKUS_KEY]: addons.skus.join(",") } : {}),
         },
         expires_at: anchor.expiresAt,
@@ -2574,11 +2588,15 @@ export class BillingService {
     if (alreadyLinked && !applyPick) planKeyForCheckout = null;
     // AUTOPAY-1 PR-A1: a bodyless Pay now on a row that was ACTIVE with no Stripe subscription writes the plan's current
     // price into the snapshot below; the ledger books that move once (PLAN_CHANGED), read under the lock like a pick's.
+    // Fix 1: the session's Pay now marker decides, never the row alone (a catch-up checkout and the admin's hosted link
+    // match the same row). The switch is not read: a session opened while it was on has taken the money.
     const activeNoCardPayNow =
       !pick &&
       !!planKeyForCheckout &&
       existingOverride?.tenant?.status === "ACTIVE" &&
-      !existingOverride?.stripeSubId;
+      !existingOverride?.stripeSubId &&
+      isActiveNoCardPayNowSession(session) &&
+      !isCatchupSession(session);
 
     const transition =
       planKeyForCheckout && tenantRow

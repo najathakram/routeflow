@@ -356,9 +356,13 @@ export class SettingsBillingController {
     const planKey = dto?.planKey;
     // AUTOPAY-1 PR-1 (C5): the shown terms are compared inside the gate, so on BOTH paths before any session is created
     // or reused (a pick's gate runs under the hold, before the slot lists or opens a session)
-    const gate = async () => {
+    const judge = async () => {
       const selfPay = await this.checkoutGate(tenantId, planKey);
       if (dto?.shown) await this.assertShownTermsHold(tenantId, planKey, selfPay, dto.shown);
+      return selfPay;
+    };
+    const gate = async () => {
+      await judge();
     };
     // a plan pick runs the gate itself, under the checkout's hold (and early), after the wall; no pick: as before
     if (planKey)
@@ -366,8 +370,14 @@ export class SettingsBillingController {
         surface: "TENANT_SELF",
         pick: { planKey, gate },
       });
-    await gate();
-    return this.billing.createCheckoutSession(tenantId, { surface: "TENANT_SELF" });
+    const selfPay = await judge();
+    // AUTOPAY-1 PR-A1 fix 1: only a Pay now opened under the active_no_card verdict is marked (it books the ledger move)
+    return this.billing.createCheckoutSession(tenantId, {
+      surface: "TENANT_SELF",
+      ...(selfPay?.eligible && selfPay.reason === "active_no_card"
+        ? { payNow: "active_no_card" as const }
+        : {}),
+    });
   }
 
   /**
