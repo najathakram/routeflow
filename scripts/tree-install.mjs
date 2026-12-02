@@ -4,9 +4,10 @@
 // Store <RF_INSTALL_STORE or ~/.routeflow/install-store>/v2/<sha256 of package-lock.json>: one `npm ci --ignore-scripts`
 // per lockfile under the heavy slot (25 GB free needed when queueing AND at slot grant). Sealed only if every lockfile
 // package is at its locked version (`npm ls` reports ~1,800 "extraneous" on a clean install, so it cannot gate): plan
-// hash, content sha256, sizes and seal time recorded, files read-only, then the Windows seal: a deny ACE for Everyone
-// on write-data and append (icacls (WD,AD) /T). The ACE belongs to the file, so every hardlink shares it, and no tree
-// deleter clears it (del /f, rmdir /s /q and git worktree remove do clear the read-only flag, so that is never gated on).
+// hash, content sha256, sizes and seal time recorded, then the Windows seal: a deny ACE for Everyone on write-data
+// and append (icacls (WD,AD) /T). The ACE belongs to the file, so every hardlink shares it, and no tree deleter clears
+// it. No read-only flag (B1582): a copy of a read-only file stays read-only, so a tool that re-copies a linked file
+// (prisma generate) failed; the flag is cleared on an older store before linking, and kept only under a stand-in seal.
 // Tree: its OWN node_modules directories with HARDLINKED files; per tree: every directory, the workspace links (into
 // this tree's apps/* and packages/*), npm's .package-lock.json (a copy), .prisma/.cache (left out, written fresh). Then
 // root + workspace postinstall (package dist, prisma generate) and git hooks. Before linking: every file's size and
@@ -131,7 +132,8 @@ export function contentHash(storeDir, plan) {
 }
 
 /** Pre-link check: format and lockfile match, every file's size and mtime, the ACE on the root and a fixed sample.
- *  A cleared read-only flag alone is not a fault (tree deleters clear it; the ACE still holds). */
+ *  A cleared read-only flag alone is not a fault (tree deleters clear it; the ACE still holds). opts.readOnly, an
+ *  array, collects the files that still carry the flag (B1582: the caller clears it where the ACE seals). */
 export function checkStore(storeDir, manifest, plan, sha, opts = {}) {
   const { acl = winAcl, deep = false, offset = Date.now(), sample: size = ACE_SAMPLE } = opts;
   if (manifest?.format !== FORMAT || manifest.lockSha !== sha)
@@ -142,6 +144,7 @@ export function checkStore(storeDir, manifest, plan, sha, opts = {}) {
     if (!st) bad.push(`${rel}: missing`);
     else if (st.size !== size) bad.push(`${rel}: size ${st.size}, sealed ${size}`);
     else if (st.mtimeMs > manifest.sealedAtMs + 1000) bad.push(`${rel}: changed after the seal`);
+    else if (opts.readOnly && !(st.mode & 0o200)) opts.readOnly.push(rel);
   }
   const step = Math.max(1, Math.ceil(plan.files.length / size)); // the start rotates run to run
   const sample = plan.files
@@ -196,14 +199,26 @@ function dropLinks(storeDir, plan) {
   }
 }
 
-/** After a full re-hash matched the seal: put back what a check can see (mtime, read-only, the ACE). */
+/**
+ * B1582: whether store files carry the read-only flag. A copy of a read-only file is read-only (Windows CopyFile keeps
+ * the attribute but not the ACE), so a tool that copies a linked file and later copies it again fails with EPERM
+ * (prisma generate: @prisma/client/runtime -> .prisma/client). Where the deny ACE refuses writes (acl.denyWrite) the
+ * flag guards nothing more, so the store carries none; it stays only under a stand-in seal, its only guard.
+ */
+const wantReadOnly = (acl) => !acl?.denyWrite;
+function setReadOnly(p, mode, readOnly) {
+  if (readOnly && mode & 0o222) fs.chmodSync(p, mode & 0o555);
+  else if (!readOnly && !(mode & 0o200)) fs.chmodSync(p, mode | 0o200);
+}
+
+/** After a full re-hash matched the seal: put back what a check can see (mtime, the read-only flag, the ACE). */
 export function reseal(storeDir, plan, manifest, acl = winAcl) {
   const back = new Date(manifest.sealedAtMs - 1000);
   for (const [rel] of plan.files) {
     const p = path.join(storeDir, rel);
     const st = fs.statSync(p);
     if (st.mtimeMs > manifest.sealedAtMs + 1000) fs.utimesSync(p, back, back);
-    if (st.mode & 0o222) fs.chmodSync(p, st.mode & 0o555);
+    setReadOnly(p, st.mode, wantReadOnly(acl));
   }
   dropLinks(storeDir, plan); // a store built by part A still has them, dangling
   acl.seal(storeDir);
@@ -229,8 +244,10 @@ const PS_MISSING =
 // \\?\ lifts the 260-char MAX_PATH limit for icacls and Get-Acl; store paths pass it (a 64-hex sha dir, deep packages)
 const LONG = "\\\\?\\";
 const long = (p) => (p.startsWith(LONG) ? p : LONG + path.resolve(p));
-/** The Windows seal. seal(dir): the deny ACE on dir and everything in it. missing(paths): the paths without it. */
+/** The Windows seal. seal(dir): the deny ACE on dir and everything in it. missing(paths): the paths without it.
+ *  denyWrite: the ACE itself refuses writes, so store files need no read-only flag (B1582). */
 export const winAcl = {
+  denyWrite: true,
   seal(dir) {
     const opts = { encoding: "utf8", windowsHide: true };
     const r = spawnSync("icacls", [long(dir), "/deny", ACE, "/T", "/C", "/Q"], opts);
@@ -381,7 +398,7 @@ function buildStoreHeld(tree, storeRoot, sha, deps) {
   fs.writeFileSync(path.join(tmp, PLAN_FILE), planJson);
   dropLinks(tmp, plan);
   for (const [rel] of plan.files)
-    fs.chmodSync(path.join(tmp, rel), fs.statSync(path.join(tmp, rel)).mode & 0o555);
+    setReadOnly(path.join(tmp, rel), fs.statSync(path.join(tmp, rel)).mode, wantReadOnly(acl));
   manifest.sealedAtMs = now();
   fs.writeFileSync(path.join(tmp, MANIFEST), JSON.stringify(manifest, null, 2));
   for (const f of [PLAN_FILE, MANIFEST]) fs.chmodSync(path.join(tmp, f), 0o444);
@@ -526,7 +543,11 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     } catch {} // a missing plan fails the seal check
     return buf && lockSha(buf) === manifest.planSha ? JSON.parse(String(buf)) : null;
   };
-  const check = (o) => (plan ? checkStore(storeDir, manifest, plan, sha, { acl, ...o }) : ["plan"]);
+  const readOnly = []; // store files still carrying the read-only flag, from the last check
+  const check = (o) => {
+    readOnly.length = 0;
+    return plan ? checkStore(storeDir, manifest, plan, sha, { acl, readOnly, ...o }) : ["plan"];
+  };
   let plan = readPlan();
   const deep = env.RF_TREE_INSTALL_DEEP === "1";
   let bad = check({ deep });
@@ -547,6 +568,17 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     bad = check({});
     if (bad.length)
       return fallback(`store still fails its check: ${bad.slice(0, 3).join("; ")}`, true);
+  }
+  // B1582: a store sealed before this change carries the read-only flag, and every copy a tool makes of a linked file
+  // inherits it. Clearing it changes attributes only (the ACE refuses write-data, not write-attributes): content,
+  // size and mtime stay as sealed.
+  if (!wantReadOnly(acl) && readOnly.length) {
+    for (const rel of readOnly) {
+      const p = path.join(storeDir, rel);
+      setReadOnly(p, fs.statSync(p).mode, false);
+    }
+    const n = readOnly.length;
+    log(`tree-install: cleared the read-only flag on ${n} store file${n === 1 ? "" : "s"} (B1582)`);
   }
   floorOrRefuse(tree, freeGb, "tree link", MIN_FREE_GB);
   refuseIfModules("now"); // something may have installed while the store was built

@@ -18,6 +18,7 @@ import {
   parseMarkDescription,
   writeAtomic,
 } from "./lib.mjs";
+import { gitSources, staleVerdict } from "./overlap.mjs";
 import {
   isDocsOnly,
   isUiPath,
@@ -35,6 +36,12 @@ import {
   readsAt,
   testedBase,
 } from "./verdicts.mjs";
+
+/** Desk merges remembered: the overlap rule needs every one since a tested base up to maxBehindNoOverlap (60) behind. */
+const RECENT_MERGES_KEPT = 120;
+
+/** The checkout this script runs from: its git objects answer the overlap scan (no REST budget). */
+const REPO_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 /** Time a merge needs once started: gh pr merge + gh pr view (each up to GH_TIMEOUT_MS) plus 10 s margin. */
 export const MERGE_RESERVE_MS = 2 * GH_TIMEOUT_MS + 10_000;
@@ -143,7 +150,7 @@ export function checkGates({ runs, statuses, required, config, workflows = new M
 /** Evaluate one PR into gates [{ name, ok, detail }]. Network gates are skipped once a static gate refuses. */
 export async function evaluate(
   n,
-  { gh, config, tierOf, now = () => Date.now(), recentMerges = [] },
+  { gh, config, tierOf, now = () => Date.now(), recentMerges = [], overlapSources = null },
 ) {
   const gates = [];
   const add = (name, ok, detail = "") => gates.push({ name, ok, detail });
@@ -370,10 +377,40 @@ export async function evaluate(
         const cmp = ghJson(gh, ["api", `repos/${config.repo}/compare/${tb.base}...master`]);
         testedLag =
           cmp.status === "identical" ? 0 : cmp.status === "ahead" ? (cmp.ahead_by ?? null) : null;
+        // Overlap-aware (overlap.mjs): up to config.maxBehindNoOverlap behind is fresh when nothing that landed since
+        // the tested base touches this PR's files or their imports; migrations, schema and pricing stay at maxBehind.
+        const wide = config.overlapRuleOn === true && testedLag !== null && testedLag > maxBehind;
+        const src = wide
+          ? (overlapSources ??
+            gitSources({
+              repoDir: REPO_DIR,
+              pr: n,
+              sha,
+              // the master tip the lag above was measured against: a failed fetch may use local origin/master only
+              // if it already contains this commit
+              masterTip: () =>
+                ghJson(gh, ["api", `repos/${config.repo}/commits/master`])?.sha ?? null,
+            }))
+          : { readPr: () => "", readMaster: () => "" };
+        // delta: local git first (no file cap); the compare API's list (cut at 300) is the fallback
+        const gitDelta = wide ? (src.delta?.(tb.base) ?? null) : null;
+        // F3 (b): every commit since the tested base that the desk did not merge itself (desk-state recentMerges)
+        const deskShas = new Set(recentMerges.map((m) => m.mergeCommit));
+        const since = wide ? (src.commits?.(tb.base) ?? null) : [];
+        const v = staleVerdict({
+          lag: testedLag,
+          nonDeskCommits: since === null ? null : since.filter((c) => !deskShas.has(c.sha)),
+          paths,
+          delta: wide ? (gitDelta ?? cmp.files ?? null) : [],
+          capped: gitDelta === null,
+          config,
+          readPr: src.readPr,
+          readMaster: src.readMaster,
+        });
         add(
           "tested-base-fresh",
-          testedLag !== null && testedLag <= maxBehind,
-          `CI run ${tb.runId} tested on ${tb.base.slice(0, 10)}, ${testedLag ?? cmp.status} behind master (max ${maxBehind}); needs a fresh Verify (close+reopen)`,
+          v.ok,
+          `CI run ${tb.runId} tested on ${tb.base.slice(0, 10)}, ${testedLag ?? cmp.status} behind master: ${v.detail}`,
         );
         // Train rule: a desk merge that landed AFTER this PR's tested base and touches one of its files makes
         // that test stale, however few commits behind it is.
@@ -717,6 +754,7 @@ export async function run(argv, deps = {}) {
             tierOf,
             now: () => now().getTime(),
             recentMerges: state.recentMerges,
+            overlapSources: deps.overlapSources ?? null,
           }));
         if (!cheap) {
           const fixed = ev.gates.filter((g) => !gatesPass([g]) && STATIC_AT_SHA.includes(g.name));
@@ -922,7 +960,7 @@ export async function run(argv, deps = {}) {
           },
         ]
           .filter((m) => m.mergeCommit)
-          .slice(-30);
+          .slice(-RECENT_MERGES_KEPT);
         save(); // before anything else: a kill from here on must not lose the merge (overlap rule)
         const mc = after.mergeCommit?.oid ?? "?";
         log.log(`#${n} ${b} => MERGED ${ev.sha.slice(0, 10)} as ${String(mc).slice(0, 10)}`);

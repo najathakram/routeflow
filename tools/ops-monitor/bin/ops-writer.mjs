@@ -86,7 +86,7 @@ export async function superviseOnce({ writerMachine, maxAgeMs, retryMs = 15_000 
     );
   if (d.action === "restart") {
     deps.kill(record.pid);
-    if (!(await deps.waitDown()))
+    if (!(await deps.waitDown(record.pid)))
       return tell({ ok: false, line: `${d.line}; old pid ${record.pid} did not stop` });
   }
   const pid = deps.start();
@@ -121,6 +121,15 @@ export function startServer({ server, cwd, log }) {
     return 0;
   } finally {
     closeSync(fd);
+  }
+}
+
+function pidAlive(pid) {
+  try {
+    process.kill(Number(pid), 0);
+    return true;
+  } catch (e) {
+    return e?.code === "EPERM";
   }
 }
 
@@ -205,9 +214,11 @@ export async function main(argv = process.argv.slice(2)) {
         // already gone
       }
     },
-    waitDown: async () => {
+    // down = health gone AND the old pid exited: a hung writer stops answering long before it
+    // exits, and starting beside it put two writers on one specs clone (12-02 07:31Z)
+    waitDown: async (pid) => {
       for (let i = 0; i < 20; i++) {
-        if (!(await fetchHealth(url))) return true;
+        if (!(await fetchHealth(url)) && !pidAlive(pid)) return true;
         await new Promise((r) => setTimeout(r, 500));
       }
       return false;

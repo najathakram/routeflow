@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Self-test for scripts/tree-install.mjs (part A): temp dirs only; the heavy-slot `npm ci` is a fake runner that
 // writes a node_modules. Proves: hardlinks share data; generated folders are left out; npm's hidden lockfile is a
-// per-tree copy; workspace links point into the TREE and nothing else is linked; the store is sealed (read-only plus,
-// on Windows, the real deny ACE; a stand-in elsewhere) and checked before linking (size, mtime, ACE sample); a failed
+// per-tree copy; workspace links point into the TREE and nothing else is linked; the store is sealed (on Windows the
+// real deny ACE and no read-only flag, B1582; read-only plus a stand-in elsewhere) and checked before linking (size, mtime, ACE sample); a failed
 // check, a non-Windows host or the kill switch falls back to a plain npm ci; the disk floors refuse; a node_modules
 // present at start or made during the store build is refused; tree B is byte-for-byte unchanged after tree A runs its
 // tools; on Windows, npm rebuild running a package's in-place-writing install script cannot change the store, and 7
@@ -279,7 +279,41 @@ check(
 );
 const sf = path.join(storeDir, "node_modules", "left-pad", "index.js");
 const tf = path.join(treeA, "node_modules", "left-pad", "index.js");
-check("store files are read-only", Boolean(fs.statSync(sf).mode & 0o222), false);
+// B1582: a copy of a read-only file is read-only (Windows CopyFile keeps the attribute; the ACE is not copied), so a
+// tool that copies a linked store file and later copies it again hit EPERM on the second run (prisma generate:
+// @prisma/client/runtime -> .prisma/client). Where the ACE seals the store it carries no read-only flag; elsewhere
+// (a stand-in seal, no store in production) the flag is still the only guard.
+check(
+  "store files carry the read-only flag only where no ACE seals them",
+  Boolean(fs.statSync(sf).mode & 0o222),
+  IS_WIN,
+);
+if (IS_WIN) {
+  const gen = path.join(treeA, "copied-runtime.js");
+  const copyTwice = () => {
+    try {
+      fs.copyFileSync(tf, gen);
+      fs.copyFileSync(tf, gen);
+      return "ok";
+    } catch (e) {
+      return e.code;
+    }
+  };
+  check("B1582: a tool's copy of a linked store file can be copied over again", copyTwice(), "ok");
+  fs.rmSync(gen, { force: true });
+  fs.chmodSync(sf, 0o444); // a store sealed before B1582
+  const logRO = [];
+  check(
+    "B1582: an older store's read-only flags are cleared before the next link; the ACE still refuses a write",
+    [
+      await main(["--tree", mkTree("treeRO")], deps([], { log: (m) => logRO.push(m) })),
+      Boolean(fs.statSync(sf).mode & 0o222),
+      logRO.some((m) => /cleared the read-only flag on 1 store file\b/.test(m)),
+      tryWrite(sf),
+    ],
+    [0, true, true, "refused"],
+  );
+}
 check(
   "tree file is a hardlink of the store file",
   fs.statSync(tf).ino === fs.statSync(sf).ino && fs.statSync(tf).nlink >= 2,
@@ -435,11 +469,11 @@ check(
     callsC.length,
     logC.some((m) => m.includes("re-sealed")),
     testAcl.missing([sf]),
-    Boolean(fs.statSync(sf).mode & 0o222),
+    Boolean(fs.statSync(sf).mode & 0o222) === IS_WIN, // B1582: read-only only without the ACE
     fs.existsSync(path.join(treeC, "node_modules", TREE_MARKER)),
     Boolean(fs.lstatSync(lk, { throwIfNoEntry: false })),
   ],
-  [0, 2, true, [], false, true, false],
+  [0, 2, true, [], true, true, false],
 );
 if (IS_WIN) {
   // pinned, not fixed: icacls /deny appends, so each heal adds one deny ACE to every path. Skipping paths that
