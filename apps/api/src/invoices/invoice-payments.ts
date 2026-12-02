@@ -31,6 +31,7 @@ import { InvoiceItemSystemKind } from "./nsf-line";
 import { counterPay, type CounterPayOpts, type TillUser } from "./counter-payment-guard";
 import { roundMoneyOrNull } from "./standalone-payment-writer";
 import { AfterCommit, withAfterCommit } from "../common/after-commit";
+import * as payAudit from "./payment-audit"; // W-1503 H-2: payment.* audit rows and the void date
 import { assertPayable } from "./invoice-send-guard";
 import type { PrismaService } from "../prisma/prisma.service";
 import type { StorageService } from "../storage/storage.service";
@@ -454,22 +455,22 @@ export async function updatePayment(
       amount,
       status: newPaymentStatus,
       confirming,
+      checkStatus: payment.checkStatus, // W-1473 C6: a bounced check is final (409 PAYMENT_BOUNCED_FINAL)
     });
 
     const guard = await edit.check(tx, payment, inv.customerId); // a NEW dedupe identity only
-    await tx.invoicePayment.update({
-      where: { id: paymentId },
-      data: {
-        amount,
-        method: dto.method,
-        reference: dto.reference,
-        notes: dto.notes,
-        ...(dated.movedPaidAt && { paidAt: dated.movedPaidAt }),
-        ...(dated.keptSettledAt !== undefined && { settledAt: dated.keptSettledAt }),
-        ...(dto.bankCharges !== undefined && { bankCharges: roundMoneyOrNull(dto.bankCharges) }),
-        status: newPaymentStatus,
-      },
+    const written = payAudit.withVoidStamp(payment.status, {
+      amount,
+      method: dto.method,
+      reference: dto.reference,
+      notes: dto.notes,
+      ...(dated.movedPaidAt && { paidAt: dated.movedPaidAt }),
+      ...(dated.keptSettledAt !== undefined && { settledAt: dated.keptSettledAt }),
+      ...(dto.bankCharges !== undefined && { bankCharges: roundMoneyOrNull(dto.bankCharges) }),
+      status: newPaymentStatus,
     });
+    await tx.invoicePayment.update({ where: { id: paymentId }, data: written });
+    await payAudit.auditPaymentEdit(tx, deps.prisma.getTenantId(), opts.user, payment, written);
     await guard?.recorded(tx, [paymentId], invoiceId);
     if (newPaymentStatus === "PAID") await flagUnconfirmedOverReserved(tx, inv, paymentId); // W-769: what this confirm displaced
 
@@ -696,6 +697,7 @@ export async function setCheckStatus(
     if (bounced.count === 0) {
       throw new BadRequestException("Payment is voided — its check status can no longer change");
     }
+    await payAudit.auditPaymentBounce(tx, deps.prisma.getTenantId(), by, payment, now, fee);
 
     // F03/R1: CONFIRMED (PAID) payments only.
     const invoice = await tx.invoice.findUnique({

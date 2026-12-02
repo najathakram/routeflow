@@ -30,7 +30,8 @@ import { PrismaService } from "../prisma/prisma.service";
 import { statusFromPayments } from "./invoice-status";
 import { readInvoiceLayout } from "./invoice-layout";
 import * as acct from "../customers/invoice-account-balance"; // SA-1197: the invoice account block
-import { voidPaymentInTx } from "./payment-void-tx";
+import { voidPaymentInTx, type PaymentVoidTxDeps } from "./payment-void-tx";
+import * as payAudit from "./payment-audit"; // W-1503 H-2: payment.* audit rows and the void date
 import {
   creditAdvanceBalanceInTx,
   reverseAdvanceBalanceInTx,
@@ -4272,7 +4273,7 @@ export class InvoicesService {
       // SA-750r3: the shared close lock FIRST, then the window check on the payment's date, then the void (payment-void-tx.ts).
       await counterPay.lock(tx, till);
       await counterPay.assertPaymentOpen(tx, till, invoiceId, paymentId);
-      return this.voidPaymentInTx(tx, after, invoiceId, paymentId, tz);
+      return this.voidPaymentInTx(tx, after, invoiceId, paymentId, tz, payAudit.staffVoid(user));
     });
   }
 
@@ -4283,20 +4284,15 @@ export class InvoicesService {
     invoiceId: string,
     paymentId: string,
     tz: string | null,
+    why: payAudit.PaymentVoidWhy,
   ) {
-    return voidPaymentInTx(
-      {
-        reverseRunAdvancesInTx: (...args) => this.reverseRunAdvancesInTx(...args),
-        gateway: this.gateway,
-        commissionEngine: this.commissionEngine,
-        tenantId: this.prisma.getTenantId(),
-      },
-      tx,
-      after,
-      invoiceId,
-      paymentId,
-      tz,
-    );
+    const deps: PaymentVoidTxDeps = {
+      reverseRunAdvancesInTx: (...args) => this.reverseRunAdvancesInTx(...args),
+      gateway: this.gateway,
+      commissionEngine: this.commissionEngine,
+      tenantId: this.prisma.getTenantId(),
+    };
+    return voidPaymentInTx(deps, tx, after, invoiceId, paymentId, tz, why);
   }
 
   // ─── P5-12: check lifecycle (Recorded→Deposited→Cleared→Bounced) ──────────

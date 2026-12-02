@@ -515,6 +515,43 @@ describe("DriversService", () => {
       expect(prisma.user.update).not.toHaveBeenCalled();
     });
 
+    // B1578: every Driver writer locks the User row first (B1557's order), so remove cannot deadlock against a
+    // change off DRIVER or a permit enable on the same user. The lock is the transaction's first statement.
+    it.each([
+      ["a pure DRIVER login (deleted)", "DRIVER", UserRole.OPERATOR],
+      ["a dual-role login (kept, flag cleared)", "TENANT_ADMIN", UserRole.TENANT_ADMIN],
+    ])("REG-B1578 locks the User row before any write, for %s", async (_label, role, caller) => {
+      prisma.driver.findUnique.mockResolvedValue(MOCK_DRIVER);
+      prisma.routeRun.count.mockResolvedValue(0);
+      prisma.user.findUnique.mockResolvedValue({ role } as any);
+
+      await service.remove("drv-1", caller);
+
+      const lock = prisma.txExecuteRaw.mock.calls.findIndex(
+        ([sql]: [TemplateStringsArray]) =>
+          sql.join("?") === 'SELECT 1 FROM "User" WHERE id = ? FOR UPDATE',
+      );
+      expect(lock).toBeGreaterThanOrEqual(0);
+      expect(prisma.txExecuteRaw.mock.calls[lock].slice(1)).toEqual(["user-drv"]);
+      const lockAt = prisma.txExecuteRaw.mock.invocationCallOrder[lock];
+      const lastCall = (fn: jest.Mock) => {
+        const order = fn.mock.invocationCallOrder;
+        return order.length > 0 ? order[order.length - 1] : Infinity;
+      };
+      // the in-transaction re-read of the user, every write, and the user write all come after the lock
+      for (const fn of [
+        prisma.user.findUnique,
+        prisma.route.updateMany,
+        prisma.routeRun.updateMany,
+        prisma.deliveryMutation.updateMany,
+        prisma.driver.delete,
+      ]) {
+        expect(lockAt).toBeLessThan(lastCall(fn));
+      }
+      const userWrite = role === "DRIVER" ? prisma.user.delete : prisma.user.update;
+      expect(lockAt).toBeLessThan(lastCall(userWrite));
+    });
+
     // B1061 (the DELETE /drivers/:id residual of B1056): the users module's admin-account rule applies here too.
     describe("admin-target check (same rule as the users module)", () => {
       const noWrites = () => {
