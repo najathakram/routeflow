@@ -351,6 +351,38 @@ describe("W-1503 A3: payment preview and hand-split check", () => {
       expect(created()).toBe(0);
     });
 
+    it("R-701: a grant holder's list that differs from the plan, in shadow, logs one would-refuse line and is written", async () => {
+      denied.mockResolvedValue([]); // holds SPLIT_PAYMENT_BY_HAND
+      const warn = jest.spyOn(Logger.prototype, "warn").mockImplementation(() => undefined);
+      try {
+        const res: any = await record(
+          [{ invoiceId: "inv-new", amount: 50, seenBalance: 50, handSet: true }],
+          { mode: "shadow" },
+        );
+        expect(res.payments).toHaveLength(1);
+        const lines = warn.mock.calls
+          .map((c) => String(c[0]))
+          .filter((l) => /would refuse/.test(l));
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toMatch(/HAND_ALLOCATION_NOT_ALLOWED.*grant held/);
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it("R-701: a deliberate overpay on a PAID invoice (outside the open set), scope of one, live: capped at 0, not drift", async () => {
+      invoices["inv-paid"] = {
+        ...inv("inv-paid", "INV-0", "2026-09-01T12:00:00Z", 80, [{ amount: 80, status: "PAID" }]),
+        status: "PAID",
+      };
+      const e = await record([{ invoiceId: "inv-paid", amount: 20, seenBalance: 0 }], {
+        scopeInvoiceIds: ["inv-paid"],
+      }).catch((x) => x);
+      const code = (e as any)?.getResponse?.()?.code;
+      expect(code).not.toBe(API_ERROR_CODES.ALLOCATION_PLAN_CHANGED);
+      expect(code).not.toBe(API_ERROR_CODES.HAND_ALLOCATION_NOT_ALLOWED);
+    });
+
     it("[L-O2] a deliberate overpay on a scope of one is not a hand split: written", async () => {
       const res: any = await record([{ invoiceId: "inv-old", amount: 130, seenBalance: 100 }], {
         scopeInvoiceIds: ["inv-old"],

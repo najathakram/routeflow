@@ -570,6 +570,8 @@ export const API_ERROR_CODES = {
   ALLOCATION_PLAN_CHANGED: "ALLOCATION_PLAN_CHANGED",
   /** 403 from POST /invoices/payments/record (W-1503 A3): a split that is not oldest first, by a person without SPLIT_PAYMENT_BY_HAND. */
   HAND_ALLOCATION_NOT_ALLOWED: "HAND_ALLOCATION_NOT_ALLOWED",
+  /** 400 from the staff payment writers (W-1474 R2): for a CHECK the check number is the reference; a different reference in the same body is refused. */
+  CHECK_REFERENCE_MISMATCH: "CHECK_REFERENCE_MISMATCH",
   INVOICE_CHANGED_DURING_EDIT: "INVOICE_CHANGED_DURING_EDIT",
   EMAIL_NOT_CONFIGURED: "EMAIL_NOT_CONFIGURED",
   /** W-1286 (SA-1202 C28): an invoice email has no routable recipient (none on file, or an import sentinel). Read the code, never the message. */

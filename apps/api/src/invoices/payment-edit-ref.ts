@@ -3,6 +3,7 @@ import { DEDUPE_STATUSES, roundMoney, toCents } from "@routeflow/pricing";
 import { withAfterCommit, type AfterCommit } from "../common/after-commit";
 import type { PrismaService } from "../prisma/prisma.service";
 import type { PermissionPrincipal } from "../auth/permissions/operator-permissions.service";
+import { resolveCheckFields } from "./payment-check-fields";
 import {
   createPaymentRefGuard,
   groupTotalForEdit,
@@ -40,6 +41,8 @@ export interface PaymentEditBody {
   method: PaymentMethod;
   amount: number;
   reference?: string | null;
+  /** W-1474 R2: a CHECK's number is its reference (payment-check-fields.ts). */
+  checkNumber?: string | null;
   status?: string;
 }
 
@@ -61,7 +64,8 @@ const inSet = (status: string | null | undefined) =>
 export function editDedupeKey(stored: StoredPaymentKey, dto: PaymentEditBody): EditKey | null {
   const status = dto.status ?? stored.status ?? "PAID";
   if (!inSet(status)) return null;
-  const reference = dto.reference !== undefined ? dto.reference : stored.reference;
+  const sent = resolveCheckFields(dto).reference; // W-1474 R2: a check number is the reference
+  const reference = sent !== undefined ? sent : stored.reference;
   const norm = normalizePaymentRef(reference);
   if (!norm || !reference) return null;
   const amount = roundMoney(dto.amount);

@@ -166,7 +166,8 @@ const centsMap = (
 ) => {
   const m = new Map<string, number>();
   for (const r of rows) {
-    const cents = toCents(Math.min(r.amount, cap?.get(r.invoiceId) ?? Infinity));
+    // A row outside the fresh open set (a PAID invoice in scope) is capped at 0: an overpay, not drift (A2's call).
+    const cents = toCents(Math.min(r.amount, cap ? (cap.get(r.invoiceId) ?? 0) : Infinity));
     if (cents > 0) m.set(r.invoiceId, (m.get(r.invoiceId) ?? 0) + cents);
   }
   return m;
@@ -195,7 +196,6 @@ export async function checkHandSplit(
     const got = centsMap(req.allocations, cap);
     if (want.size === got.size && [...want].every(([id, c]) => got.get(id) === c)) return;
   }
-  if (ctx.mayHand) return;
   const picked = new Set(req.scopeInvoiceIds ?? []).size >= 2;
   const refusal =
     picked || req.allocations.some((a) => a.handSet)
@@ -209,10 +209,15 @@ export async function checkHandSplit(
             "The customer's open invoices changed since this payment was prepared. Nothing was recorded; check the new amounts and try again.",
           plan: fresh,
         });
-  if (ctx.mode === "live") throw refusal;
-  logger.warn(
-    `${ctx.label}: hand-split check would refuse ${(refusal.getResponse() as { code: string }).code} (shadow)`,
-  );
+  // R-701: the shadow decision is logged before the grant's return, so a grant holder's differing list is seen too.
+  if (ctx.mode !== "live") {
+    const code = (refusal.getResponse() as { code: string }).code;
+    const grant = ctx.mayHand ? ", grant held" : "";
+    logger.warn(`${ctx.label}: hand-split check would refuse ${code} (shadow${grant})`);
+    return;
+  }
+  if (ctx.mayHand) return;
+  throw refusal;
 }
 
 /** The fresh plan a staff 409 carries: the same hand-set pins and scope, read inside the refused transaction. */

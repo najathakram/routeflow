@@ -141,6 +141,7 @@ import type { InvoiceKpiSummary } from "@routeflow/types";
 import { computeInvoiceKpiSummary } from "./invoice-kpi-summary";
 import { CHECK_TRANSITIONS } from "../common/check-transitions";
 import { invoicePaymentKey, keyedPayment, standalonePaymentKey } from "./payment-idempotency";
+import { resolveCheckEdit, resolveCheckFields } from "./payment-check-fields";
 import { IdempotencyService } from "../common/idempotency.service";
 import { invoiceCreateReplay } from "./invoice-create-replay";
 import { completionEmailParts } from "./invoice-completion-email";
@@ -4068,7 +4069,7 @@ export class InvoicesService {
           invoiceId: id,
           amount,
           method: dto.method,
-          reference: dto.reference,
+          ...resolveCheckFields(dto), // W-1474 R2: reference + check columns
           notes: dto.notes,
           paidAt,
           // Never clamped: a post-dated check settles in the future.
@@ -4513,7 +4514,7 @@ export class InvoicesService {
         data: {
           amount,
           method: dto.method,
-          reference: dto.reference,
+          ...resolveCheckEdit(dto, payment), // W-1474 R2: a check number moves with the reference
           notes: dto.notes,
           ...(dated.movedPaidAt && { paidAt: dated.movedPaidAt }),
           ...(dated.keptSettledAt !== undefined && { settledAt: dated.keptSettledAt }),
