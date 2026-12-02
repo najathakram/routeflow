@@ -20,6 +20,7 @@
 import { statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { isEntry, isLead, join, main, readJson, seatsAgeLine, verdict } from "./lib/rf.mjs";
+import { recordFireOnExit } from "../../scripts/lib/hook-fired.mjs";
 
 export const ID = "start-gate";
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -202,4 +203,7 @@ export function run(p, ctx) {
   return notes.length ? note(notes.join("; ")) : "";
 }
 
-if (isEntry(import.meta.url)) main("start-gate", run);
+if (isEntry(import.meta.url)) {
+  recordFireOnExit("start-gate");
+  main("start-gate", run);
+}

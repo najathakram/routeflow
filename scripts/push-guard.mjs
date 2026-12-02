@@ -14,6 +14,12 @@
 //      history). Only ADDS count: touching a file already tracked under such a directory is fine.
 //   2. adds more than SIZE_CAP_BYTES (5 MiB) of new blobs in total, outside the heavy-files
 //      policy's allow-listed asset directories (CLAUDE.md "Heavy files policy").
+//   3. (hook mode) pushes a commit that is NOT this tree's HEAD and changes code against its base.
+//      The rest of pre-push (size ratchet, verify) checks the pushing tree's HEAD, so
+//      `git push origin <sha>:refs/heads/b` from a tree on another commit sent <sha> out unverified
+//      (2026-12-02, #4795/#4796). A docs-only range passes (nothing to verify: the code-map job pushes
+//      a commit-tree build by sha), and so does a range with no change. Push from the tree whose
+//      HEAD is the commit.
 //
 // Range: for an update, the remote sha; for a new branch, the merge-base with origin/master. Commits
 // already reachable from ANY origin/* ref are excluded (`--remotes=origin`), so a merge of master, a
@@ -33,6 +39,8 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+// Rule 3's docs-only test: the ONE definition skip-verify-audit and the size-ratchet gate share (#4766).
+import { isDocsOnly, isDocsPath } from "./lib/docs-only.mjs";
 
 export const FORBIDDEN_SEGMENTS = [
   ".jest-cache",
@@ -166,9 +174,30 @@ function refsToCheck(opts) {
   for (const line of input.split("\n")) {
     const [localRef, localSha, , remoteSha] = line.trim().split(/\s+/);
     if (!localSha || ZERO.test(localSha)) continue; // a deletion pushes no commits
-    out.push({ base: null, head: localSha, remoteSha, label: localRef });
+    out.push({ base: null, head: localSha, remoteSha, label: localRef, hook: true });
   }
   return out;
+}
+
+/** Rule 3: a pushed commit other than HEAD that changes code goes out unverified. null = fine. */
+function notHeadProblem(ref, base, treeHead) {
+  // A pushed annotated tag arrives as the TAG object's sha: judge the commit it points at (R-781).
+  const peeled = git(["rev-parse", "--verify", "--quiet", `${ref.head}^{commit}`]);
+  const commit = peeled.status === 0 ? peeled.stdout.trim() : ref.head;
+  if (commit === treeHead) return null;
+  const diff = git(["diff", "--name-only", "-z", base, commit]);
+  if (diff.status !== 0)
+    throw new Error(
+      `could not diff ${base.slice(0, 10)}..${commit.slice(0, 10)}: ${diff.stderr.trim()}`,
+    );
+  const files = diff.stdout.split("\0").filter(Boolean);
+  if (files.length === 0 || isDocsOnly(files)) return null;
+  const code = files.filter((f) => !isDocsPath(f));
+  return (
+    `pushes ${commit.slice(0, 10)}, which is not this tree's HEAD (${treeHead.slice(0, 10)}): the pre-push gate ` +
+    `verifies HEAD, so this commit would go out unverified (${code.length} code file(s), e.g. ${code.slice(0, 3).join(", ")}). ` +
+    `Push it from the tree whose HEAD is ${commit}.`
+  );
 }
 
 function audit(reason, summary) {
@@ -184,11 +213,19 @@ function main() {
   const override = (process.env.PUSH_GUARD_OVERRIDE_REASON ?? "").trim();
   const problems = [];
   let failedResolve = null;
+  let treeHead = null;
   for (const ref of refsToCheck(opts)) {
     try {
       const base = ref.base ?? resolveBase(ref.head, ref.remoteSha);
       const result = evaluateAdditions(collectAdditions(base, ref.head));
       for (const p of result.problems) problems.push(`${ref.label}: ${p}`);
+      // SKIP_VERIFY=1 skips verify for every pushed sha, HEAD included; skip-verify-audit gates and logs
+      // the pushed refs (B892), so this rule only bites when verify will actually run.
+      if (ref.hook && process.env.SKIP_VERIFY !== "1") {
+        treeHead ??= git(["rev-parse", "HEAD"]).stdout.trim();
+        const p = notHeadProblem(ref, base, treeHead);
+        if (p) problems.push(`${ref.label}: ${p}`);
+      }
     } catch (e) {
       failedResolve = e.message;
     }
@@ -218,7 +255,7 @@ function main() {
   }
   console.error(
     `push-guard: refusing this push.\n${detail}\n\n` +
-      "  Fix: remove the files (`git rm -r --cached <dir>`), make sure the directory is in .gitignore, and\n" +
+      "  Build/cache or size refusals: remove the files (`git rm -r --cached <dir>`), make sure the directory is in .gitignore, and\n" +
       "  rebuild the commit so the files never enter history; do not just delete them in a later commit.\n" +
       '  Deliberate exception: PUSH_GUARD_OVERRIDE_REASON="why" git push (audited to <git-dir>/push-guard.log).',
   );

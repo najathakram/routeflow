@@ -14,6 +14,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { memoryIndexPath, startLoad } from "../../scripts/brief/lib.mjs";
+import { recordFireOnExit } from "../../scripts/lib/hook-fired.mjs";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -41,5 +42,6 @@ function main() {
   }
 }
 
+recordFireOnExit("start-load");
 main();
 process.exit(0);
