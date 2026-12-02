@@ -219,3 +219,111 @@ test("importCandidates: relative, index, alias and package forms; comments and s
   assert.ok(c.some((s) => s.startsWith("packages/types/")));
   assert.ok(!c.some((s) => s.includes("react")));
 });
+
+// ---- the git-backed sources, against a real throwaway repo (an origin and a clone of it) ----------------------------
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { batchRead, gitSources } from "./overlap.mjs";
+
+const sh = (cwd, ...a) =>
+  execFileSync(
+    "git",
+    ["-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false", ...a],
+    { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+  ).trim();
+function twoRepos() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "ov-git-"));
+  const origin = path.join(root, "origin.git");
+  const work = path.join(root, "work");
+  const clone = path.join(root, "clone");
+  sh(root, "init", "-q", "--bare", "-b", "master", origin);
+  sh(root, "clone", "-q", origin, work);
+  const put = (rel, text) => {
+    fs.mkdirSync(path.dirname(path.join(work, rel)), { recursive: true });
+    fs.writeFileSync(path.join(work, rel), text);
+  };
+  return { root, origin, work, clone, put };
+}
+
+test("gitSources: delta is the uncapped git diff of base..origin/master; reads are batched; absent is ''", () => {
+  const r = twoRepos();
+  r.put("apps/api/src/a/a.ts", "export const a = 1;\n");
+  r.put("apps/api/src/b/b.ts", `import { a } from "../a/a";\n`);
+  sh(r.work, "add", ".");
+  sh(r.work, "commit", "-q", "-m", "one");
+  const base = sh(r.work, "rev-parse", "HEAD");
+  for (let i = 0; i < 350; i++) r.put(`docs/f${i}.md`, `x${i}\n`);
+  r.put("apps/api/src/b/b.ts", `import { a } from "../a/a";\nexport const b = 2;\n`);
+  fs.rmSync(path.join(r.work, "apps/api/src/a/a.ts"));
+  sh(r.work, "add", "-A");
+  sh(r.work, "commit", "-q", "-m", "two");
+  sh(r.work, "push", "-q", "origin", "master");
+  sh(r.root, "clone", "-q", r.origin, r.clone);
+  sh(r.clone, "reset", "-q", "--hard", base); // the clone has not seen "two" on its master tracking ref
+  const src = gitSources({ repoDir: r.clone, pr: 1, sha: base });
+  const delta = src.delta(base);
+  assert.equal(delta.length, 352, "350 docs + b.ts modified + a.ts removed: no 300 cap");
+  assert.deepEqual(
+    delta
+      .filter((f) => f.filename.startsWith("apps/"))
+      .sort((x, y) => x.filename.localeCompare(y.filename)),
+    [
+      { filename: "apps/api/src/a/a.ts", status: "removed" },
+      { filename: "apps/api/src/b/b.ts", status: "modified" },
+    ],
+  );
+  assert.match(src.readMaster("apps/api/src/b/b.ts"), /export const b = 2/);
+  assert.equal(src.readMaster("apps/api/src/a/a.ts"), "", "removed on master reads as ''");
+  assert.match(src.readPr("apps/api/src/a/a.ts"), /export const a = 1/);
+  assert.equal(src.delta("not-a-sha"), null);
+  // a full verdict on those sources: 43 behind, the PR changed b.ts, which master also changed: refused
+  const v = staleVerdict({
+    lag: 43,
+    paths: ["apps/api/src/b/b.ts"],
+    delta,
+    capped: false,
+    config,
+    readPr: src.readPr,
+    readMaster: src.readMaster,
+  });
+  assert.equal(v.ok, false);
+  assert.match(v.detail, /same file/);
+});
+
+test("gitSources fails closed: an unfetchable master, an unknown PR head and a failing git read null, never ''", () => {
+  const dead = (repoDir, args) => {
+    throw new Error(`git ${args[0]} failed`);
+  };
+  const s = gitSources({
+    repoDir: "/nowhere",
+    pr: 1,
+    sha: "a".repeat(40),
+    git: dead,
+    okFn: () => false,
+  });
+  assert.equal(s.readMaster("x.ts"), null);
+  assert.equal(s.readPr("x.ts"), null);
+  assert.equal(s.delta("b".repeat(40)), null);
+  const flaky = gitSources({
+    repoDir: "/x",
+    pr: 1,
+    sha: "a".repeat(40),
+    git: (repoDir, args) => {
+      if (args[0] === "cat-file" && args[1] === "--batch") throw new Error("timeout");
+      return "";
+    },
+    okFn: () => true,
+  });
+  assert.equal(
+    flaky.readMaster("x.ts"),
+    null,
+    "a git failure mid-read is unknown, not an empty file",
+  );
+  assert.throws(
+    () => batchRead("/x", "ref", ["a"], () => Buffer.from("ref:a garbage\n")),
+    /unexpected header/,
+  );
+  assert.throws(() => batchRead("/x", "ref", ["a"], () => Buffer.from("")), /ended early/);
+});

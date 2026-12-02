@@ -341,14 +341,20 @@ export async function evaluate(
           cmp.status === "identical" ? 0 : cmp.status === "ahead" ? (cmp.ahead_by ?? null) : null;
         // Overlap-aware (overlap.mjs): up to config.maxBehindNoOverlap behind is fresh when nothing that landed since
         // the tested base touches this PR's files or their imports; migrations, schema and pricing stay at maxBehind.
+        const wide = testedLag !== null && testedLag > maxBehind;
+        const src = wide
+          ? (overlapSources ?? gitSources({ repoDir: REPO_DIR, pr: n, sha }))
+          : { readPr: () => "", readMaster: () => "" };
+        // delta: local git first (no file cap); the compare API's list (cut at 300) is the fallback
+        const gitDelta = wide ? (src.delta?.(tb.base) ?? null) : null;
         const v = staleVerdict({
           lag: testedLag,
           paths,
-          delta: testedLag !== null && testedLag > maxBehind ? (cmp.files ?? null) : [],
+          delta: wide ? (gitDelta ?? cmp.files ?? null) : [],
+          capped: gitDelta === null,
           config,
-          ...(testedLag !== null && testedLag > maxBehind
-            ? (overlapSources ?? gitSources({ repoDir: REPO_DIR, pr: n, sha }))
-            : { readPr: () => "", readMaster: () => "" }),
+          readPr: src.readPr,
+          readMaster: src.readMaster,
         });
         add(
           "tested-base-fresh",

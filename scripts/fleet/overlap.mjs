@@ -90,6 +90,7 @@ const hitsAny = (candidates, target) =>
  * Returns { overlaps: [{ delta, pr, why }], unknown: string | null }.
  */
 export function overlapList({ paths, delta, readPr, readMaster }) {
+  readPr.warm?.(paths.filter((f) => CODE_EXT.test(f)));
   const prSet = new Set(paths);
   const names = [
     ...new Set(delta.flatMap((f) => [f.filename, f.previous_filename].filter(Boolean))),
@@ -123,7 +124,9 @@ export function overlapList({ paths, delta, readPr, readMaster }) {
   }
   // changed file imports a PR file
   const removed = new Set(delta.filter((f) => f.status === "removed").map((f) => f.filename));
-  for (const d of names.filter((f) => CODE_EXT.test(f) && !removed.has(f))) {
+  const live = names.filter((f) => CODE_EXT.test(f) && !removed.has(f));
+  readMaster.warm?.(live);
+  for (const d of live) {
     const text = readMaster(d);
     if (text === null) {
       unknown ??= `source of ${d} on master is unreadable`;
@@ -142,7 +145,7 @@ const startsAny = (f, prefixes = []) => prefixes.some((p) => f.startsWith(p));
  * path the PR touches (new and previous); delta: files changed in tested-base..master (null = unknown).
  * Returns { ok, detail, overlaps }.
  */
-export function staleVerdict({ lag, paths, delta, config, readPr, readMaster }) {
+export function staleVerdict({ lag, paths, delta, config, readPr, readMaster, capped = true }) {
   const max = config.maxBehindBy ?? 20;
   const wide = config.maxBehindNoOverlap ?? max;
   if (lag === null || lag === undefined)
@@ -162,7 +165,7 @@ export function staleVerdict({ lag, paths, delta, config, readPr, readMaster }) 
       detail: `${lag} behind master (max ${max}, or ${wide} with no overlap); needs a fresh Verify (close+reopen)`,
       overlaps: [],
     };
-  if (!Array.isArray(delta) || delta.length >= COMPARE_FILE_CAP)
+  if (!Array.isArray(delta) || (capped && delta.length >= COMPARE_FILE_CAP))
     return {
       ok: false,
       detail: `${lag} behind master (max ${max}); the delta (files changed since the tested base) is ${Array.isArray(delta) ? `cut at ${COMPARE_FILE_CAP}` : "unknown"}, so overlap cannot be ruled out; needs a fresh Verify (close+reopen)`,
@@ -196,13 +199,16 @@ export function staleVerdict({ lag, paths, delta, config, readPr, readMaster }) 
 }
 
 // ---- default sources: the local checkout's git objects, never the REST budget ---------------------------------
+// The compare API lists at most 300 files and 21..60 master commits routinely change 300-550, so the delta comes from
+// `git diff` (no cap); the REST list is only the fallback (and then COMPARE_FILE_CAP applies).
 
-const git = (repoDir, args) =>
+const git = (repoDir, args, input) =>
   execFileSync("git", ["-C", repoDir, ...args], {
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-    stdio: ["ignore", "pipe", "pipe"],
-    timeout: 60_000,
+    encoding: input === undefined ? "utf8" : null,
+    input,
+    maxBuffer: 256 * 1024 * 1024,
+    stdio: ["pipe", "pipe", "pipe"],
+    timeout: 120_000,
     windowsHide: true,
   });
 const ok = (repoDir, args) => {
@@ -214,9 +220,34 @@ const ok = (repoDir, args) => {
   }
 };
 
+/** One `git cat-file --batch` for many paths of one ref: Map(path -> text, "" when absent). Throws when git fails. */
+export function batchRead(repoDir, ref, paths, gitFn = git) {
+  const out = new Map();
+  if (!paths.length) return out;
+  const buf = gitFn(repoDir, ["cat-file", "--batch"], paths.map((p) => `${ref}:${p}\n`).join(""));
+  let pos = 0;
+  for (const p of paths) {
+    const nl = buf.indexOf(10, pos);
+    if (nl < 0) throw new Error("cat-file --batch: output ended early");
+    const header = buf.toString("utf8", pos, nl);
+    pos = nl + 1;
+    if (/ missing$/.test(header)) {
+      out.set(p, "");
+      continue;
+    }
+    const m = /^[0-9a-f]+ (\w+) (\d+)$/.exec(header);
+    if (!m) throw new Error(`cat-file --batch: unexpected header "${header.slice(0, 60)}"`);
+    const size = Number(m[2]);
+    out.set(p, m[1] === "blob" ? buf.toString("utf8", pos, pos + size) : "");
+    pos += size + 1;
+  }
+  return out;
+}
+
 /**
- * Readers over a local clone. master = origin/master after one fetch; the PR head is fetched from refs/pull/<n>/head
- * when its commit is not there yet. A path missing from a ref reads as ""; an unavailable ref reads as null.
+ * Sources over a local clone. master = origin/master after one fetch; the PR head is fetched from refs/pull/<n>/head
+ * when its commit is not there yet. A path missing from a ref reads as ""; an unavailable ref or a git failure reads as
+ * null (never as ""), so the verdict fails closed. delta(base): files changed base..origin/master, or null.
  */
 export function gitSources({ repoDir, pr, sha, git: gitFn = git, okFn = ok }) {
   let masterReady = null;
@@ -229,24 +260,53 @@ export function gitSources({ repoDir, pr, sha, git: gitFn = git, okFn = ok }) {
       return false;
     }
   };
-  const read = (ref, p) => {
-    try {
-      return gitFn(repoDir, ["show", `${ref}:${p}`]);
-    } catch {
-      return "";
-    }
+  const master = () =>
+    (masterReady ??=
+      fetchOk("master") || okFn(repoDir, ["rev-parse", "--verify", "origin/master^{commit}"]));
+  const head = () =>
+    (headReady ??=
+      okFn(repoDir, ["cat-file", "-e", `${sha}^{commit}`]) ||
+      (fetchOk(`refs/pull/${pr}/head`) && okFn(repoDir, ["cat-file", "-e", `${sha}^{commit}`])));
+  const reader = (ref, ready) => {
+    const cache = new Map();
+    const fill = (paths) => {
+      const need = paths.filter((p) => !cache.has(p));
+      if (!need.length) return;
+      try {
+        for (const [p, t] of batchRead(repoDir, ref, need, gitFn)) cache.set(p, t);
+      } catch {
+        for (const p of need) cache.set(p, null);
+      }
+    };
+    const read = (p) => {
+      if (!ready()) return null;
+      fill([p]);
+      return cache.get(p);
+    };
+    read.warm = (paths) => {
+      if (ready()) fill(paths);
+    };
+    return read;
   };
   return {
-    readMaster(p) {
-      masterReady ??=
-        fetchOk("master") || okFn(repoDir, ["rev-parse", "--verify", "origin/master^{commit}"]);
-      return masterReady ? read("origin/master", p) : null;
-    },
-    readPr(p) {
-      headReady ??=
-        okFn(repoDir, ["cat-file", "-e", `${sha}^{commit}`]) ||
-        (fetchOk(`refs/pull/${pr}/head`) && okFn(repoDir, ["cat-file", "-e", `${sha}^{commit}`]));
-      return headReady ? read(sha, p) : null;
+    readMaster: reader("origin/master", master),
+    readPr: reader(sha, head),
+    delta(base) {
+      if (!master() || !/^[0-9a-f]{40}$/.test(String(base))) return null;
+      try {
+        const parts = String(
+          gitFn(repoDir, ["diff", "--name-status", "--no-renames", "-z", base, "origin/master"]),
+        ).split("\0");
+        const files = [];
+        for (let i = 0; i + 1 < parts.length; i += 2) {
+          const status = parts[i];
+          if (!/^[AMDTU]$/.test(status)) return null;
+          files.push({ filename: parts[i + 1], status: status === "D" ? "removed" : "modified" });
+        }
+        return files;
+      } catch {
+        return null;
+      }
     },
   };
 }
