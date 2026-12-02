@@ -224,7 +224,7 @@ export class StandalonePaymentDto {
 }
 
 export class WriteOffDto {
-  @IsString() @IsNotEmpty() reason: string;
+  @IsString() @IsNotEmpty() @MaxLength(500) reason: string;
 }
 
 /** P5-12: advance a CHECK payment through its lifecycle. */

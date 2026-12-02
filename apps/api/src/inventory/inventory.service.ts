@@ -1695,7 +1695,8 @@ export class InventoryService {
     const [data, total] = await Promise.all([
       this.prisma.forTenant().purchaseOrder.findMany({
         where,
-        include: { supplier: { select: { id: true, name: true } }, items: true },
+        // W-1477 S3b: the row's Send to supplier fills its address from the supplier's email.
+        include: { supplier: { select: { id: true, name: true, email: true } }, items: true },
         skip,
         take: limit,
         orderBy: { createdAt: "desc" },
@@ -1747,7 +1748,11 @@ export class InventoryService {
         createdAt: { gte: po.createdAt },
       },
       orderBy: [{ effectiveAt: "desc" }, { createdAt: "desc" }, { id: "desc" }],
+      // W-1477 S2a: who received it (the user the receive stamped on each movement).
+      include: { performedBy: { select: { id: true, username: true } } },
     });
+    const receivedBy = (m: (typeof movements)[number]) =>
+      m.performedBy ? { id: m.performedBy.id, username: m.performedBy.username } : null;
     // A receipt is this PO's when it carries the PO's supplier. A supplier-only edit of a received
     // PO changes the header but leaves the receipts on the OLD supplier, so for a product whose net
     // posted quantity (own-supplier receipts + corrections) does not match what the line says was
@@ -1793,6 +1798,7 @@ export class InventoryService {
           quantity: Number(m.quantity),
           unitCost: m.unitCost == null ? null : Number(m.unitCost),
           at: m.createdAt.toISOString(),
+          receivedBy: receivedBy(m),
         });
       } else if (poReversalOf(m) != null) {
         // Free text is not trusted on its own (B608): a correction shows only when it points at one
@@ -1807,6 +1813,7 @@ export class InventoryService {
           quantity: Number(m.quantity),
           unitCost: m.unitCost == null ? null : Number(m.unitCost),
           at: m.createdAt.toISOString(),
+          receivedBy: receivedBy(m),
           reversesId,
         });
       }
@@ -1825,13 +1832,23 @@ export class InventoryService {
   }
 
   async sendPurchaseOrder(id: string) {
-    const po = await this.prisma.forTenant().purchaseOrder.findUnique({ where: { id } });
-    if (!po) throw new NotFoundException("PO not found");
-    if (po.status !== "DRAFT")
-      throw new BadRequestException("Only DRAFT purchase orders can be sent");
-    return this.prisma
-      .forTenant()
-      .purchaseOrder.update({ where: { id }, data: { status: "SENT" } });
+    // W-1477 S3a: the status is read under the PO row lock (FIX 7209030264, slice 3), so a send racing a receive,
+    // an edit or another send decides on the row as it is now. The supplier email calls this only after a delivered
+    // send, so the lock is never held across the email. R-545: a lock wait that times out re-runs the flip (as the other
+    // PO writers do), and exhausted retries are the coded 503, not a raw 500.
+    return retryStockTx("inventory.sendPurchaseOrder", () =>
+      this.stockTx(async (tx) => {
+        await this.lockPurchaseOrder(tx, id);
+        const po = await tx.purchaseOrder.findUnique({ where: { id }, select: { status: true } });
+        if (!po) throw new NotFoundException("PO not found");
+        if (po.status !== PurchaseOrderStatus.DRAFT)
+          throw new BadRequestException("Only DRAFT purchase orders can be sent");
+        return tx.purchaseOrder.update({
+          where: { id },
+          data: { status: PurchaseOrderStatus.SENT },
+        });
+      }),
+    );
   }
 
   async receivePurchaseOrder(id: string, dto: any, userId: string) {

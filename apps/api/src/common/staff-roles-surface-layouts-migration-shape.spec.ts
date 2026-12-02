@@ -3,7 +3,7 @@ import { join } from "path";
 import { OPERATOR_PERMISSION_GROUP_VALUES } from "@routeflow/types";
 
 /**
- * W-1496 T3a-1 (SA-1548 D2 + D4), T1: folder 1 is schema only. Two new tables (StaffRole, SurfaceLayout), three columns on
+ * W-1496 T3a-1 (SA-1548 D2 + D4), T1: folder 1 is schema only. Two new tables (StaffRole, SurfaceLayout), four columns on
  * User, two enums, four CHECKs, one trigger on User and one new OperatorPermissionGroup value (COUNTER). No data step: the COUNTER stamp is folder 2
  * (20261201000900_counter_group_stamp, another PR), which runs after this deploy is serving (a value added in a transaction
  * cannot be used until it commits, and a client generated without it throws P2023).
@@ -109,7 +109,7 @@ describe("W-1496 T3a-1 migration folder (staff roles, surface layouts, COUNTER)"
     );
   });
 
-  it("locks a user's tenantId while a role link is set before or after the write (trigger, after the validations)", () => {
+  it("creates users unlinked and locks a user's tenantId while a role link is set before or after the write (trigger, after the validations)", () => {
     const sql = squash(executable());
     const fn = squash((executable().match(FUNCTION_BLOCK) ?? [""])[0]);
     expect(fn).toContain(
@@ -118,8 +118,16 @@ describe("W-1496 T3a-1 migration folder (staff roles, surface layouts, COUNTER)"
     expect(fn).toContain(
       `IF NEW."tenantId" IS DISTINCT FROM OLD."tenantId" AND (OLD."staffRoleId" IS NOT NULL OR NEW."staffRoleId" IS NOT NULL) THEN RAISE EXCEPTION 'user_staff_role_tenant_lock' USING ERRCODE = '23514'`,
     );
+    // a user is created unlinked: an INSERT carrying a link is refused before any UPDATE rule is read
+    expect(fn).toContain(
+      `IF TG_OP = 'INSERT' THEN IF NEW."staffRoleId" IS NOT NULL THEN RAISE EXCEPTION 'user_staff_role_tenant_lock' USING ERRCODE = '23514'; END IF; RETURN NEW; END IF;`,
+    );
+    // and no direct write (trigger depth 1) sets it to NULL; the Tenant ON DELETE SET NULL cascade (depth 2) still may
+    expect(fn).toContain(
+      `IF OLD."tenantId" IS NOT NULL AND NEW."tenantId" IS NULL AND pg_trigger_depth() = 1 THEN RAISE EXCEPTION 'user_staff_role_tenant_lock' USING ERRCODE = '23514'`,
+    );
     expect(fn).toContain("RETURN NEW;");
-    const trigger = `CREATE TRIGGER "User_staffRole_tenant_lock" BEFORE UPDATE OF "tenantId", "staffRoleId" ON "User" FOR EACH ROW EXECUTE FUNCTION "user_staff_role_tenant_lock"()`;
+    const trigger = `CREATE TRIGGER "User_staffRole_tenant_lock" BEFORE INSERT OR UPDATE OF "tenantId", "staffRoleId" ON "User" FOR EACH ROW EXECUTE FUNCTION "user_staff_role_tenant_lock"()`;
     expect(sql).toContain(trigger);
     expect(sql.indexOf(trigger)).toBeGreaterThan(
       sql.indexOf(`VALIDATE CONSTRAINT "SurfaceLayout_tenant_scope_chk"`),

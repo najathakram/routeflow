@@ -7,23 +7,47 @@
 //   Gate 6: a code PR carries a Design Gate: a body heading whose text starts with "Design Gate", or
 //     "Design Gate" / "Design-Gate:" in the head commit body. stop.mjs Gate 6 is still warn-only, so
 //     this is a WARNING until DESIGN_GATE_MODE below flips to "error" (one const, one diff).
+//     C4: a body gate is also run through the future-proof checker (check-gate.mjs, the check
+//     reviewers run on the PR body); its problems are a finding at the same mode. A checker that
+//     cannot run is always an error.
 //   Reverts (head subject `Revert "...` AND a `revert-*` head branch, as GitHub's Revert button makes)
 //   pass with a notice; a `Revert "` subject on any other branch is checked as normal. Dependabot is skipped.
 //   Size: warn above 400 changed lines (lockfiles and generated files excluded).
 // gh and the environment are injected so the self-test needs neither the network nor a token.
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { TRAILER_RE, hasBookkeepingTrailer, lastOwnCommit } from "../lib/bookkeeping-trailer.mjs";
 
 // "warn" | "error": what a code PR without a Design Gate gets. Flip to "error" only with stop.mjs Gate 6.
 export const DESIGN_GATE_MODE = "warn";
 
-export const TRAILER_RE = /^Bookkeeping-Follow-Up:\s*pending/im;
+// The trailer rule (which commits, and a plain line match, never git's %(trailers) parser) lives in one place,
+// shared with stop.mjs Gates 2/3: scripts/lib/bookkeeping-trailer.mjs.
+export { TRAILER_RE };
 export const DESIGN_GATE_RE = /^#{1,3}\s+Design Gate\b/im;
 const COMMIT_GATE_RE = /\bDesign Gate\b|^Design-Gate:/im;
 const REVERT_RE = /^Revert "/;
 export const SIZE_WARN_LINES = 400;
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+export const CHECK_GATE = path.join(repoRoot, ".claude/skills/future-proof/scripts/check-gate.mjs");
+
+/** The problems check-gate.mjs reports for a PR body ([] = PASS). Throws if the checker cannot run. */
+export function checkGateBody(body) {
+  const r = spawnSync(process.execPath, [CHECK_GATE, "-"], { input: body, encoding: "utf8" });
+  if (r.error) throw r.error;
+  if (r.status === 0) return [];
+  const problems = r.stdout
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => /^\[(missing|invalid)\]/.test(l));
+  if (r.status !== 1 || !problems.length) {
+    throw new Error(`exit ${r.status}: ${(r.stderr || r.stdout).trim().slice(0, 200)}`);
+  }
+  return problems;
+}
 
 const SKIP = /(node_modules|\.next|\/dist\/|\/build\/|\/coverage\/|\.turbo)/;
 const TEST_FILE = /(\.(spec|test)\.[tj]sx?$|(^|\/)__tests__\/)/;
@@ -37,10 +61,13 @@ export const isCodeFile = (f) =>
 export function evaluatePrForm({
   files,
   headMessage,
+  // #4727 / R-677: the newest non-merge commit among the branch's own commits (not on the base).
+  lastCommitMessage = headMessage,
   body,
   headRef,
   actor,
   designGateMode = DESIGN_GATE_MODE,
+  checkGate = checkGateBody,
 }) {
   const errors = [];
   const warnings = [];
@@ -52,7 +79,7 @@ export function evaluatePrForm({
   const mapChanged = names.some((f) => f.startsWith(".claude/code-map/"));
   const lessonsChanged = names.some((f) => f.startsWith(".claude/lessons/"));
   const isFix = /^fix\//.test(headRef || "");
-  const hasTrailer = TRAILER_RE.test(headMessage || "");
+  const hasTrailer = hasBookkeepingTrailer(headMessage, lastCommitMessage);
 
   const needsTrailer = (codeChanged && !mapChanged) || (isFix && !lessonsChanged);
   if (needsTrailer && !hasTrailer) {
@@ -60,11 +87,24 @@ export function evaluatePrForm({
       "head commit lacks the trailer `Bookkeeping-Follow-Up: pending` (code-map/lessons are updated in the docs-only follow-up PR; same rule as stop.mjs Gate 2 and Gate 3).",
     );
   }
-  const commitBody = (headMessage || "").split("\n").slice(1).join("\n");
-  if (codeChanged && !DESIGN_GATE_RE.test(body || "") && !COMMIT_GATE_RE.test(commitBody)) {
-    const msg =
-      "no Design Gate: add a `## Design Gate` heading to the PR body, or `Design Gate` / `Design-Gate:` to the head commit body.";
-    (designGateMode === "error" ? errors : warnings).push(msg);
+  const bodyOf = (m) => (m || "").split("\n").slice(1).join("\n");
+  const commitBody = `${bodyOf(headMessage)}\n${bodyOf(lastCommitMessage)}`;
+  const gateFindings = designGateMode === "error" ? errors : warnings;
+  if (codeChanged && DESIGN_GATE_RE.test(body || "")) {
+    try {
+      const problems = checkGate(body);
+      if (problems.length) {
+        gateFindings.push(
+          `the PR body's Design Gate fails check-gate.mjs: ${problems.join("; ")} (template: .claude/skills/future-proof/references/GATE-TEMPLATE.md).`,
+        );
+      }
+    } catch (e) {
+      errors.push(`could not run check-gate.mjs: ${e.message}`);
+    }
+  } else if (codeChanged && !COMMIT_GATE_RE.test(commitBody)) {
+    gateFindings.push(
+      "no Design Gate: add a `## Design Gate` heading to the PR body, or `Design Gate` / `Design-Gate:` to the head commit body.",
+    );
   }
   const lines = files
     .filter((f) => !GENERATED.test(f.filename))
@@ -98,9 +138,26 @@ export function run({ env = process.env, gh = defaultGh, log = console } = {}) {
     return 2;
   }
   const head = JSON.parse(gh(["api", `repos/${repo}/commits/${headSha}`]));
+  // #4727 / R-677: a merge head ("merge master") carries no trailer of its own. Read the newest non-merge commit among
+  // the branch's OWN commits: the compare API lists the commits on the head that are not on the base (from their
+  // merge-base), so master's squash commits, which carry the trailer too, are never read whatever the merge order.
+  // No checkout history is needed (CI clones at depth 1). No base sha: the head's message alone.
+  const baseSha = pr.base?.sha;
+  const own = baseSha
+    ? JSON.parse(
+        gh([
+          "api",
+          "--paginate",
+          "--slurp",
+          `repos/${repo}/compare/${baseSha}...${headSha}?per_page=100`,
+        ]),
+      ).flatMap((page) => page?.commits ?? [])
+    : [];
+  const last = lastOwnCommit(own);
   const { errors, warnings, skipped } = evaluatePrForm({
     files,
     headMessage: head?.commit?.message ?? "",
+    lastCommitMessage: last?.commit?.message ?? "",
     body: pr.body ?? "",
     headRef: pr.head?.ref ?? "",
     actor: pr.user?.login ?? "",

@@ -21,6 +21,7 @@ const BASE: SelfCheckoutFacts = {
   couponCoversAll: false,
   linkPending: false,
   monthly: 99,
+  trialEnded: false,
 };
 const facts = (over: Partial<SelfCheckoutFacts> = {}): SelfCheckoutFacts => ({ ...BASE, ...over });
 
@@ -40,6 +41,13 @@ describe("selfCheckoutEligibility (live branches)", () => {
     expect(
       selfCheckoutEligibility(facts({ planKey: "LITE", status: "TRIAL", readOnlyReason: null })),
     ).toEqual({ eligible: true, reason: "lite_payment_due" });
+  });
+
+  // AUTOPAY-1 PR-E: the caller passes `trialEnded` (its own `now` against `trialEndsAt`); the helper reads no clock.
+  it("E.1: a TRIAL past trialEndsAt (expiry held by the rollout pause) is eligible as trial_expired", () => {
+    expect(
+      selfCheckoutEligibility(facts({ status: "TRIAL", readOnlyReason: null, trialEnded: true })),
+    ).toEqual({ eligible: true, reason: "trial_expired" });
   });
 });
 
@@ -73,6 +81,12 @@ describe("selfCheckoutEligibility (not live)", () => {
       eligible: false,
       reason: "trial_active",
     });
+  });
+
+  it("E.3: a TRIAL with days left is not eligible (B1)", () => {
+    expect(
+      selfCheckoutEligibility(facts({ status: "TRIAL", readOnlyReason: null, trialEnded: false })),
+    ).toEqual({ eligible: false, reason: "trial_active" });
   });
 
   it("ACTIVE with no card subscription is excluded until owner box Q4", () => {

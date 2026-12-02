@@ -362,7 +362,8 @@ try {
   );
   ok(
     "the verify chain runs this self-test",
-    readEffectiveVerify(ROOT).includes("node scripts/verify-gate.self-test.mjs"),
+    // The row may run under the read tracer (`node --import ... scripts/verify-gate.self-test.mjs`, C2).
+    readEffectiveVerify(ROOT).includes(" scripts/verify-gate.self-test.mjs"),
   );
   const vt = readFileSync(path.join(ROOT, "scripts", "verify-turbo.mjs"), "utf8");
   ok(

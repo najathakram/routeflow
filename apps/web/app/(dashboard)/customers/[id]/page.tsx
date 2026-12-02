@@ -45,7 +45,6 @@ import {
   Select,
   Modal,
   Input,
-  StatCard,
   cn,
   TAP_TARGET,
   useToast,
@@ -2399,19 +2398,12 @@ function CustomerDetailPageInner({ id }: { id: string }) {
         {/* ── Profile tab ────────────────────────────────────────── */}
         <Tabs.Content value="profile" className="mt-5 focus:outline-none">
           <div className="space-y-5">
-            {/* Stat cards — key numbers foregrounded, all from already-loaded data */}
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <StatCard
-                label="Orders"
-                value={ordersError ? "—" : orderCount}
-                icon={<FileText className="h-5 w-5" />}
-              />
-            </div>
             <CustomerMoneyOverview
               customerId={id}
               statement={statement}
               statementFailed={statementFailed}
               onViewInvoices={() => setActiveTab("invoices")}
+              onViewBilling={() => setActiveTab("billing")}
             />
 
             {/* New fields & tags row */}
@@ -2429,6 +2421,12 @@ function CustomerDetailPageInner({ id }: { id: string }) {
                       <InfoRow icon={Phone} label="Mobile" value={customer.mobile} />
                     )}
                     <InfoRow icon={Phone} label="Phone" value={customer.phone ?? "\u2014"} />
+                    {/* R-454: the order count sits with the other facts, not as a lone stat card in a 3-column grid. */}
+                    <InfoRow
+                      icon={FileText}
+                      label="Orders"
+                      value={ordersError ? "—" : String(orderCount)}
+                    />
                     <InfoRow
                       icon={FileText}
                       label="Customer Since"

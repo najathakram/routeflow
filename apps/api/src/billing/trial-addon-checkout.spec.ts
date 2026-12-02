@@ -408,6 +408,11 @@ function make(opts: Opts = {}) {
         deletedAt: tenant.deletedAt,
         subscription: { planKey: sub.planKey },
       })),
+      // the LINKED marker of an unsettled (bank debit) completion reads the tenant's state
+      findUnique: jest.fn(async () => ({
+        status: tenant.status,
+        readOnlyReason: tenant.readOnlyReason ?? null,
+      })),
     },
     tenantAddon,
     tenantSubscription: {
@@ -4699,13 +4704,109 @@ describe("SA-733r5 catch-up completion (trialing sub, ACTIVE manual-pay tenant)"
     expect(seen.length).toBeGreaterThan(0);
     expect(seen.every((v) => v === false)).toBe(true);
     expect(h.tenant.status).toBe("ACTIVE");
+    expect(h.audits.filter((a: any) => a.action === "STRIPE_CARD_REPLACED_MANUAL_PAY")).toEqual([]); // by design, no notice
   });
 
-  it("an ordinary (non catch-up) checkout leaves externalPayment alone", async () => {
-    const h = make({ status: "ACTIVE", baseSub: { externalPayment: true } });
+  // B1153 (AUTOPAY-1 PR-B, SA ruling (b) settled-only): an ORDINARY checkout clears externalPayment only once its
+  // payment is settled. A card is settled at completion; an unsettled bank debit stays manual-pay (a failed debit
+  // leaves the subscription linked, and dunning would then pause a business paying us by transfer) and clears on
+  // the settled async redelivery. A clear over a manual-pay row writes one admin notice.
+  const notices = (h: ReturnType<typeof make>) =>
+    h.audits.filter((a: any) => a.action === "STRIPE_CARD_REPLACED_MANUAL_PAY");
+  const manualMarker = (h: ReturnType<typeof make>, offsetS: number) =>
+    h.audits.push({
+      tenantId: "t1",
+      action: "TENANT_MANUAL_ACTIVATION_MARKER",
+      entityType: "tenant",
+      entityId: "t1",
+      meta: { platformAdmin: true },
+      createdAt: new Date((h.session().created + offsetS) * 1000),
+    });
+  const settle = (h: ReturnType<typeof make>) =>
+    h.billing.handleWebhookEvent({
+      id: "evt_2",
+      type: "checkout.session.async_payment_succeeded",
+      data: { object: h.session() },
+    });
+  const manualPayer = (flagOn = false) => {
+    const h = make({
+      status: "ACTIVE",
+      items: [baseItem()],
+      baseSub: { externalPayment: true },
+      flagOn,
+    });
+    manualMarker(h, -86_400); // activated a day before the session: paying by card on purpose
+    return h;
+  };
+
+  it.each([false, true])(
+    "B.1 (flag on=%s) a settled card checkout on an externalPayment row clears the flag, BEFORE the coupon sync",
+    async (flagOn) => {
+      const h = manualPayer(flagOn);
+      const seen: unknown[] = [];
+      jest.spyOn(h.billing as any, "syncCoupon").mockImplementation(async () => {
+        seen.push(h.sub.externalPayment);
+      });
+      await h.completed(h.session());
+      expect(h.sub.stripeSubId).toBe("sub_1");
+      expect(h.sub.externalPayment).toBe(false);
+      expect(seen.length).toBeGreaterThan(0);
+      expect(seen.every((v) => v === false)).toBe(true);
+      expect(h.tenant.status).toBe("ACTIVE");
+      expect(notices(h)).toHaveLength(1);
+    },
+  );
+
+  it("a settled card checkout on a row that was not manual-pay writes no notice", async () => {
+    const h = make({ items: [baseItem()] });
     jest.spyOn(h.billing as any, "syncCoupon").mockResolvedValue(undefined);
-    await h.completed(h.session());
+    await h.completed();
+    expect(h.sub.stripeSubId).toBe("sub_1");
+    expect(notices(h)).toEqual([]);
+  });
+
+  it("B.2 an unsettled (bank debit) completion leaves externalPayment true", async () => {
+    const h = manualPayer();
+    jest.spyOn(h.billing as any, "syncCoupon").mockResolvedValue(undefined);
+    await h.completed(h.session({ payment_status: "unpaid" }));
+    expect(h.sub.stripeSubId).toBe("sub_1"); // linked
     expect(h.sub.externalPayment).toBe(true);
+    expect(notices(h)).toEqual([]);
+  });
+
+  it("B.3 the settled async redelivery clears it", async () => {
+    const h = manualPayer();
+    jest.spyOn(h.billing as any, "syncCoupon").mockResolvedValue(undefined);
+    await h.completed(h.session({ payment_status: "unpaid" }));
+    expect(h.sub.externalPayment).toBe(true);
+    await settle(h);
+    expect(h.sub.externalPayment).toBe(false);
+  });
+
+  it("B.4 a clear over a manual activation committed between link and settle writes ONE admin notice", async () => {
+    const h = make({ items: [baseItem()] }); // a trial, paying by bank debit
+    jest.spyOn(h.billing as any, "syncCoupon").mockResolvedValue(undefined);
+    await h.completed(h.session({ payment_status: "unpaid" }));
+    expect(h.sub.stripeSubId).toBe("sub_1");
+    // the owner activates it by hand while the debit is in flight
+    h.sub.externalPayment = true;
+    h.tenant.status = "ACTIVE";
+    manualMarker(h, 600);
+    await settle(h);
+    expect(h.sub.externalPayment).toBe(false);
+    expect(notices(h)).toHaveLength(1);
+    expect(notices(h)[0].meta).toMatchObject({ checkoutSessionId: "cs_1", stripeSubId: "sub_1" });
+    await settle(h); // a redelivery
+    expect(notices(h)).toHaveLength(1);
+  });
+
+  it("no second MRR event: a manual payer's settled card checkout and its redelivery book nothing (record B.2)", async () => {
+    const h = manualPayer();
+    jest.spyOn(h.billing as any, "syncCoupon").mockResolvedValue(undefined);
+    await h.completed();
+    await h.completed(); // a redelivery
+    expect(h.ledger()).toEqual([]);
+    expect(notices(h)).toHaveLength(1);
   });
 
   it("MRR is booked ONCE: completion of a trialing catch-up on an ACTIVE tenant books no activation/resume delta", async () => {

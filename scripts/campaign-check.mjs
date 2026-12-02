@@ -119,7 +119,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { scrubbedGitEnv } from "./lib/check-git-hooks.mjs";
 import { registryRoot } from "./lib/registry-root.mjs";
-import { currentBranch, isFastMode } from "./lib/verify-scope.mjs";
+import { currentBranch, isFastMode, isStaticMode } from "./lib/verify-scope.mjs";
 import { enterVerifySeat } from "./lib/verify-seats.mjs";
 import { runStaticClaims } from "./campaign/static-claims.mjs";
 import forceRun from "./lib/campaign-force-run.cjs";
@@ -177,12 +177,15 @@ function main() {
   // SA-1250: the `chain` CI lane (RF_VERIFY_LANE=static) runs no jest, so it has no reports to check; the jest lanes
   // run in their own jobs. Report-dependent enforcement is deferred exactly as in a fast verify.
   const staticLane = process.env.RF_VERIFY_LANE === "static" && Boolean(process.env.CI);
-  const fastVerify = !landing && (isFastMode(process.env) || staticLane);
-  if (process.env.RF_VERIFY_MODE === "fast" && !fastVerify) {
+  // B1 STATIC VERIFY (owner 2026-12-01): a feature-branch push runs no jest locally, so it has no reports either.
+  const staticLocal = !landing && isStaticMode(process.env);
+  const fastVerify = !landing && (isFastMode(process.env) || staticLane || staticLocal);
+  const mode = process.env.RF_VERIFY_MODE;
+  if ((mode === "fast" || mode === "static") && !fastVerify) {
     console.error(
       landing
-        ? "campaign-check: RF_VERIFY_MODE=fast ignored (landing mode) — report coverage is enforced"
-        : "campaign-check: RF_VERIFY_MODE=fast ignored (CI or FULL_VERIFY=1) — report coverage is enforced",
+        ? `campaign-check: RF_VERIFY_MODE=${mode} ignored (landing mode) — report coverage is enforced`
+        : `campaign-check: RF_VERIFY_MODE=${mode} ignored (CI or FULL_VERIFY=1) — report coverage is enforced`,
     );
   }
   if (landing) {
@@ -193,7 +196,9 @@ function main() {
   }
   const REPORT_COVERAGE_DEFERRED = staticLane
     ? "campaign-check: report coverage deferred (static lane: jest runs in the lanes job)"
-    : "campaign-check: report coverage deferred to CI (fast verify)";
+    : staticLocal
+      ? "campaign-check: report coverage deferred to CI (static verify)"
+      : "campaign-check: report coverage deferred to CI (fast verify)";
   // Overridable via CAMPAIGN_CHECK_STATUS_DIR (mirrors bugs.mjs's BUGS_ROOT
   // seam) so a self-test can drive this REAL command against a throwaway
   // fixture ledger instead of the register's own status/ directory. The default comes from

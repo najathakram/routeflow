@@ -1,4 +1,5 @@
-// AI limits PR-2: the core of `encrypt-legacy-secrets.mjs`. Plaintext secret config rows are rewritten through the REAL
+// AI limits PR-2: the core of `encrypt-legacy-secrets.mjs`. Plaintext secret config rows (and, W-1181, the legacy
+// TenantConfig.smtpPassword column, see SECRET_COLUMN) are rewritten through the REAL
 // EncryptionService (owner 2026-11-05: keys never stored unencrypted). plaintextRefs finds rows BY REFERENCE (no value
 // read); encryptAll is the ONE writer (row per transaction, row-locked, decrypt-verified, compare-and-swap on the old
 // value, idempotent); applyGate decides whether `--apply` may run; keyGate proves the key first. Never logs a value, slug or name.
@@ -16,6 +17,15 @@ const { isTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
 const SHAPE = new RegExp(CIPHER_SHAPE);
 const AUDIT_ACTION = "secrets.legacy_encrypted";
 
+// The column that holds the secret, per table. The two config stores keep it in `value`; the legacy per-business SMTP
+// columns keep the password in `TenantConfig.smtpPassword` (W-1181: written encrypted by tenants.service, read through
+// the dual read in email.service; rows from before that are still plaintext). The writer only touches these tables.
+const SECRET_COLUMN = Object.freeze({
+  SystemConfig: "value",
+  PlatformConfig: "value",
+  TenantConfig: "smtpPassword",
+});
+
 /** The rows still plaintext: non-empty, a secret key, not the cipher shape. Selected WITHOUT their value. */
 async function plaintextRefs(client) {
   const sys = await client.query(
@@ -28,9 +38,20 @@ async function plaintextRefs(client) {
      WHERE key = ANY($1::text[]) AND value <> '' AND value !~ $2 ORDER BY id`,
     [PLATFORM_CONFIG_SECRET_KEYS, CIPHER_SHAPE],
   );
+  const smtp = await client.query(
+    `SELECT id, "tenantId" FROM "TenantConfig"
+     WHERE "smtpPassword" <> '' AND "smtpPassword" !~ $1 ORDER BY id`,
+    [CIPHER_SHAPE],
+  );
   return [
     ...sys.rows.map((r) => ({ table: "SystemConfig", id: r.id, tenantId: r.tenantId, key: r.key })),
     ...plat.rows.map((r) => ({ table: "PlatformConfig", id: r.id, tenantId: null, key: r.key })),
+    ...smtp.rows.map((r) => ({
+      table: "TenantConfig",
+      id: r.id,
+      tenantId: r.tenantId,
+      key: "smtpPassword",
+    })),
   ];
 }
 
@@ -50,7 +71,11 @@ async function keyCanary(client, cipher) {
     `SELECT value FROM "PlatformConfig" WHERE key = ANY($1::text[]) AND value ~ $2 LIMIT 5`,
     [PLATFORM_CONFIG_SECRET_KEYS, CIPHER_SHAPE],
   );
-  const rows = [...sys.rows, ...plat.rows];
+  const smtp = await client.query(
+    `SELECT "smtpPassword" AS value FROM "TenantConfig" WHERE "smtpPassword" ~ $1 LIMIT 5`,
+    [CIPHER_SHAPE],
+  );
+  const rows = [...sys.rows, ...plat.rows, ...smtp.rows];
   if (rows.length === 0) return "none";
   for (const { value } of rows) {
     try {
@@ -65,12 +90,15 @@ async function keyCanary(client, cipher) {
 
 // One row, one transaction (the AuditLog row, key name only, is in the same transaction): 'encrypted' | 'already' (not plaintext when we got the lock) | 'failed' (no round-trip, or CAS lost).
 async function encryptRow(client, cipher, ref) {
+  const col = Object.hasOwn(SECRET_COLUMN, ref.table) ? SECRET_COLUMN[ref.table] : null;
+  if (!col) throw new Error(`encryptRow: ${ref.table} is not a secret table`);
   const tx = await client.connect();
   try {
     await tx.query("BEGIN");
-    const cur = await tx.query(`SELECT value FROM "${ref.table}" WHERE id = $1 FOR UPDATE`, [
-      ref.id,
-    ]);
+    const cur = await tx.query(
+      `SELECT "${col}" AS value FROM "${ref.table}" WHERE id = $1 FOR UPDATE`,
+      [ref.id],
+    );
     const old = cur.rows[0]?.value;
     if (!old || SHAPE.test(old)) {
       await tx.query("ROLLBACK");
@@ -82,7 +110,7 @@ async function encryptRow(client, cipher, ref) {
       return "failed";
     }
     const upd = await tx.query(
-      `UPDATE "${ref.table}" SET value = $1, "updatedAt" = now() WHERE id = $2 AND value = $3`,
+      `UPDATE "${ref.table}" SET "${col}" = $1, "updatedAt" = now() WHERE id = $2 AND "${col}" = $3`,
       [enc, ref.id, old],
     );
     if (upd.rowCount !== 1) {
@@ -194,6 +222,7 @@ function parseAllowProtected(argv) {
 
 module.exports = {
   AUDIT_ACTION,
+  SECRET_COLUMN,
   plaintextRefs,
   liveTenantCount,
   keyCanary,

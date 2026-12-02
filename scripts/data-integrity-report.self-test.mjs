@@ -52,6 +52,11 @@ fs.writeFileSync(
   `const STUB = ${JSON.stringify(pathToFileURL(path.join(TMP, "pg-stub.mjs")).href)};
 export async function resolve(specifier, context, next) {
   if (specifier === "pg") return { url: STUB, shortCircuit: true };
+  if (specifier === "@routeflow/pricing" && process.env.STUB_PRICING === "missing") {
+    const e = new Error("Cannot find package '@routeflow/pricing' (stub: dist not built)");
+    e.code = "ERR_MODULE_NOT_FOUND";
+    throw e;
+  }
   return next(specifier, context);
 }
 `,
@@ -76,6 +81,7 @@ function runReport(mode, extraArgs = []) {
         ...process.env,
         DATABASE_URL: "postgresql://stub:stub@127.0.0.1:1/stub",
         STUB_MODE: mode,
+        STUB_PRICING: mode === "pricing-missing" ? "missing" : "",
         STUB_LOG: log,
       },
       timeout: 60_000,
@@ -115,6 +121,17 @@ check(
 );
 const rows = runReport("rows");
 check("critical rows, no errors -> exit 1", rows.status === 1, `exit ${rows.status}`);
+
+// A run that cannot load @routeflow/pricing (dist not built) is a failed run: exit 2 before any
+// database statement, never 1 ("critical rows found") [R-487 LOW].
+const noPricing = runReport("pricing-missing");
+check(
+  "@routeflow/pricing cannot load -> exit 2 with a build hint, no DB statement",
+  noPricing.status === 2 &&
+    noPricing.calls.length === 0 &&
+    noPricing.stderr.includes("@routeflow/pricing"),
+  `exit ${noPricing.status}; ${noPricing.calls.length} statements; ${noPricing.stderr.trim().slice(0, 200)}`,
+);
 
 // Read-only first
 const firstTwo = clean.calls.slice(0, 2).map((c) => c.sql.trim());
