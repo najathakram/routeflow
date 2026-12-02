@@ -3,3 +3,5 @@
 8f4a694d92212db6e2eeb90b9c3371b2f00f46b0:scripts/ci/gitleaks-config.test.mjs:github-pat:65
 8f4a694d92212db6e2eeb90b9c3371b2f00f46b0:scripts/ci/gitleaks-config.test.mjs:stripe-access-token:65
 8f4a694d92212db6e2eeb90b9c3371b2f00f46b0:scripts/ci/gitleaks-config.test.mjs:generic-api-key:83
+# throwaway test JWT secret, removed from the tree in 66f3b9bc13
+d4db7d40acc8784831ca32219dcd50193ab2c95e:apps/api/src/auth/refresh-credential.http.spec.ts:generic-api-key:26
