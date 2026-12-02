@@ -7,8 +7,10 @@ import { importCandidates, overlapList, staleVerdict, unitOf } from "./overlap.m
 
 const config = {
   maxBehindBy: 20,
+  overlapRuleOn: true,
   maxBehindNoOverlap: 60,
   strictFreshPrefixes: ["apps/api/prisma/", "packages/pricing/"],
+  strictFreshFiles: ["packages/types/api/enums.ts"],
   dbPrefixes: ["apps/api/prisma/", "apps/api/prisma.config.ts", "apps/api/src/prisma/"],
 };
 const delta = (...names) => names.map((filename) => ({ filename, status: "modified" }));
@@ -18,6 +20,7 @@ const verdict = (o) =>
     config,
     readPr: src({}),
     readMaster: src({}),
+    nonDeskCommits: [],
     ...o,
   });
 
@@ -286,6 +289,7 @@ test("gitSources: delta is the uncapped git diff of base..origin/master; reads a
     paths: ["apps/api/src/b/b.ts"],
     delta,
     capped: false,
+    nonDeskCommits: [],
     config,
     readPr: src.readPr,
     readMaster: src.readMaster,
@@ -328,4 +332,123 @@ test("gitSources fails closed: an unfetchable master, an unknown PR head and a f
     /unexpected header/,
   );
   assert.throws(() => batchRead("/x", "ref", ["a"], () => Buffer.from("")), /ended early/);
+});
+
+// ---- F3 conditions of the hygiene panel (D1): the 60 rule is only as safe as these ------------------------------------
+test("PLANTED (a) delta sales.prisma, PR at orders/x.ts 45 behind: refused (strictness is symmetric)", () => {
+  const v = verdict({
+    lag: 45,
+    paths: ["apps/api/src/orders/x.ts"],
+    delta: delta("apps/api/prisma/schema/sales.prisma"),
+  });
+  assert.equal(v.ok, false);
+  assert.match(v.detail, /sales.prisma/);
+  assert.match(v.detail, /strict/i);
+});
+
+test("(a) a delta file under strictFreshPrefixes or dbPrefixes, or packages/types/api/enums.ts, forces 20", () => {
+  for (const d of [
+    "packages/pricing/src/line.ts",
+    "apps/api/prisma/migrations/20261202_x/migration.sql",
+    "apps/api/prisma.config.ts",
+    "apps/api/src/prisma/prisma.service.ts",
+    "packages/types/api/enums.ts",
+  ]) {
+    const v = verdict({ lag: 45, paths: ["apps/web/lib/a.ts"], delta: delta(d) });
+    assert.equal(v.ok, false, d);
+    assert.match(v.detail, new RegExp(d.replace(/[.*+?^${}()|[]\]/g, "\$&")), d);
+    assert.equal(
+      verdict({ lag: 20, paths: ["apps/web/lib/a.ts"], delta: delta(d) }).ok,
+      true,
+      `${d} at 20`,
+    );
+  }
+});
+
+test("(a) a delta spec that reads source by readFileSync forces 20; other specs and sources do not", () => {
+  const scan = "apps/api/src/common/no-bare-cron.spec.ts";
+  const readsSource = { [scan]: 'const t = readFileSync(path.join(root, "x.ts"), "utf8");' };
+  const refused = verdict({
+    lag: 45,
+    paths: ["apps/web/lib/a.ts"],
+    delta: delta(scan),
+    readMaster: src(readsSource),
+  });
+  assert.equal(refused.ok, false);
+  assert.match(refused.detail, /readFileSync/);
+  const plain = verdict({
+    lag: 45,
+    paths: ["apps/web/lib/a.ts"],
+    delta: delta("apps/mobile/__tests__/other.test.ts"),
+    readMaster: src({
+      "apps/mobile/__tests__/other.test.ts": 'it("adds", () => expect(1 + 1).toBe(2));',
+    }),
+  });
+  assert.equal(plain.ok, true, plain.detail);
+  const notASpec = verdict({
+    lag: 45,
+    paths: ["apps/web/lib/a.ts"],
+    delta: delta("apps/api/src/common/loader.ts"),
+    readMaster: src({ "apps/api/src/common/loader.ts": "const t = readFileSync(p);" }),
+  });
+  assert.equal(notASpec.ok, true, notASpec.detail);
+  const unreadable = verdict({
+    lag: 45,
+    paths: ["apps/web/lib/a.ts"],
+    delta: delta(scan),
+    readMaster: () => null,
+  });
+  assert.equal(unreadable.ok, false, "an unreadable spec is unknown, never 'does not scan'");
+});
+
+test("PLANTED (b) a non-desk commit since the tested base: the 20 rule", () => {
+  const v = verdict({
+    lag: 45,
+    paths: ["apps/web/components/list-kit/ListShell.tsx"],
+    delta: delta("docs/x.md"),
+    nonDeskCommits: [{ sha: "e".repeat(40), subject: "docs: hand merge (#4999)" }],
+  });
+  assert.equal(v.ok, false);
+  assert.match(v.detail, /not a desk merge/);
+  assert.match(v.detail, /eeeeeee/);
+  assert.equal(
+    verdict({
+      lag: 20,
+      paths: ["a.ts"],
+      delta: delta("docs/x.md"),
+      nonDeskCommits: [{ sha: "e".repeat(40) }],
+    }).ok,
+    true,
+    "at 20 or fewer the rule is unchanged",
+  );
+  assert.equal(
+    verdict({ lag: 45, paths: ["a.ts"], delta: delta("docs/x.md"), nonDeskCommits: null }).ok,
+    false,
+    "unknown fails closed",
+  );
+});
+
+test("the 60 rule is a switch: overlapRuleOn false (or absent) keeps the plain 20", () => {
+  const args = { lag: 45, paths: ["apps/web/lib/a.ts"], delta: delta("docs/x.md") };
+  assert.equal(
+    staleVerdict({
+      ...args,
+      config: { ...config, overlapRuleOn: false },
+      readPr: src({}),
+      readMaster: src({}),
+      nonDeskCommits: [],
+    }).ok,
+    false,
+  );
+  const { overlapRuleOn, ...absent } = config;
+  const off = staleVerdict({
+    ...args,
+    config: absent,
+    readPr: src({}),
+    readMaster: src({}),
+    nonDeskCommits: [],
+  });
+  assert.equal(off.ok, false);
+  assert.match(off.detail, /45 behind master \(max 20\); needs a fresh Verify/);
+  assert.equal(verdict({ ...args, lag: 20 }).ok, true);
 });

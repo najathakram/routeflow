@@ -196,7 +196,7 @@ async function desk(w, extra = {}, tier = 1, argv = ["--apply"], dir = tmp(), op
     log: { log: (s) => lines.push(s) },
     now: opts.now ?? (() => new Date(T0)),
     // file text at the PR head / on master for the overlap import scan; none = every file reads empty
-    overlapSources: opts.sources ?? { readPr: () => "", readMaster: () => "" },
+    overlapSources: opts.sources ?? { readPr: () => "", readMaster: () => "", commits: () => [] },
   });
   assert.equal(code, 0);
   const read = (f) =>
@@ -597,6 +597,7 @@ test("PLANTED code PR: a lagging BRANCH is fine when the base its CI tested is f
   assert.ok(r.merged, r.lines);
   assert.doesNotMatch(r.lines, /not-too-far-behind/);
 });
+const ON = { overlapRuleOn: true }; // the wider window is off in the shipped config until D0 and the F3 replay
 // Overlap-aware staleness (lead, 2026-12-02): 21..60 behind is fresh when nothing changed since the tested base is in
 // the PR's files or their radius; migrations, prisma schema and packages/pricing stay at 20.
 test("PLANTED 43 behind with no overlap: merged (tested-base-fresh passes)", async () => {
@@ -605,7 +606,7 @@ test("PLANTED 43 behind with no overlap: merged (tested-base-fresh passes)", asy
     files: [{ filename: "apps/web/components/list-kit/ListShell.tsx" }],
     delta: ["apps/api/src/orders/orders.service.ts", "docs/runbooks/x.md"],
   });
-  const r = await desk(w);
+  const r = await desk(w, ON);
   assert.ok(r.merged, r.lines);
   assert.match(r.log, /"testedLag":43/);
 });
@@ -615,7 +616,7 @@ test("PLANTED 43 behind touching the same service: refused, the overlap list is 
     files: [{ filename: "apps/api/src/orders/orders.service.ts" }],
     delta: ["apps/api/src/orders/order-items.service.ts"],
   });
-  const r = await refusedBy(w, "tested-base-fresh");
+  const r = await refusedBy(w, "tested-base-fresh", ON);
   assert.match(
     r.lines,
     /overlap since the tested base: apps\/api\/src\/orders\/order-items\.service\.ts/,
@@ -632,8 +633,9 @@ test("PLANTED 43 behind, the PR imports a file master changed: refused by the im
     readPr: (p) =>
       p.endsWith("orders.service.ts") ? `import { l } from "../common/db-locks";` : "",
     readMaster: () => "",
+    commits: () => [],
   };
-  const r = await desk(w, {}, 1, ["--apply"], tmp(), { sources });
+  const r = await desk(w, ON, 1, ["--apply"], tmp(), { sources });
   assert.ok(!r.merged);
   assert.match(
     r.lines,
@@ -647,7 +649,7 @@ test("PLANTED a migration PR 25 behind: refused (migrations never take the wider
     files: [{ filename: "apps/api/prisma/migrations/20261202_x/migration.sql" }],
     delta: ["apps/web/components/a.tsx"],
   });
-  const r = await desk(w, { dbPrefixes: [] });
+  const r = await desk(w, { ...ON, dbPrefixes: [] });
   assert.ok(!r.merged);
   assert.match(
     r.lines,
@@ -656,9 +658,9 @@ test("PLANTED a migration PR 25 behind: refused (migrations never take the wider
 });
 test("PLANTED 61 behind with no overlap, and 43 behind with the delta cut at 300 files: refused", async () => {
   const files = [{ filename: "apps/web/components/list-kit/ListShell.tsx" }];
-  await refusedBy(world({ testedLag: 61, files, delta: ["docs/x.md"] }), "tested-base-fresh");
+  await refusedBy(world({ testedLag: 61, files, delta: ["docs/x.md"] }), "tested-base-fresh", ON);
   const big = Array.from({ length: 300 }, (_, i) => `docs/f${i}.md`);
-  const r = await refusedBy(world({ testedLag: 43, files, delta: big }), "tested-base-fresh");
+  const r = await refusedBy(world({ testedLag: 43, files, delta: big }), "tested-base-fresh", ON);
   assert.match(r.lines, /cut at 300/);
 });
 test("PLANTED a train merge that shares a file still refuses a 43-behind PR with no static overlap", async () => {
@@ -681,14 +683,79 @@ test("PLANTED a train merge that shares a file still refuses a 43-behind PR with
       ],
     }),
   );
-  const r = await desk(w, {}, 1, ["--apply"], d);
+  const r = await desk(w, ON, 1, ["--apply"], d);
   assert.ok(!r.merged);
   assert.match(r.lines, /REFUSED no-overlap-since-test/);
+});
+
+// Hygiene panel F3 (a) and (b): the 60 rule needs symmetric strictness and a desk-only history since the tested base.
+test("PLANTED F3a: delta sales.prisma, PR at orders/x.ts 45 behind: refused", async () => {
+  const w = world({
+    testedLag: 45,
+    files: [{ filename: "apps/api/src/orders/x.ts" }],
+    delta: ["apps/api/prisma/schema/sales.prisma"],
+  });
+  const r = await refusedBy(w, "tested-base-fresh", ON);
+  assert.match(
+    r.lines,
+    /strict: apps\/api\/prisma\/schema\/sales\.prisma changed since the tested base/,
+  );
+});
+test("PLANTED F3b: a non-desk merge since the tested base: the 20 rule", async () => {
+  const w = world({
+    testedLag: 45,
+    files: [{ filename: "apps/web/components/list-kit/ListShell.tsx" }],
+    delta: ["docs/x.md"],
+  });
+  const hand = { sha: "9".repeat(40), subject: "docs(code-map): auto-refresh (#4818)" };
+  const r = await desk(w, ON, 1, ["--apply"], tmp(), {
+    sources: { readPr: () => "", readMaster: () => "", commits: () => [hand] },
+  });
+  assert.ok(!r.merged);
+  assert.match(
+    r.lines,
+    /REFUSED tested-base-fresh: .*1 commit\(s\) since the tested base are not a desk merge \(9999999 docs\(code-map\)/,
+  );
+});
+test("F3b: commits the desk merged itself (desk-state recentMerges) do not count as non-desk", async () => {
+  const w = world({
+    testedLag: 45,
+    files: [{ filename: "apps/web/components/list-kit/ListShell.tsx" }],
+    delta: ["docs/x.md"],
+  });
+  const d = tmp();
+  const mine = "9".repeat(40);
+  fs.writeFileSync(
+    path.join(d, "desk-state.json"),
+    JSON.stringify({
+      recentMerges: [
+        { pr: 7, mergeCommit: mine, files: ["docs/x.md"], at: new Date(T0).toISOString() },
+      ],
+    }),
+  );
+  const r = await desk(w, ON, 1, ["--apply"], d, {
+    sources: {
+      readPr: () => "",
+      readMaster: () => "",
+      commits: () => [{ sha: mine, subject: "x (#7)" }],
+    },
+  });
+  assert.ok(r.merged, r.lines);
+});
+test("the shipped config keeps the wider window OFF: 43 behind with no overlap is refused at 20", async () => {
+  const w = world({
+    testedLag: 43,
+    files: [{ filename: "apps/web/components/list-kit/ListShell.tsx" }],
+    delta: ["docs/x.md"],
+  });
+  assert.equal(config.overlapRuleOn, false, "flip it in its own diff, after D0 is on master");
+  const r = await refusedBy(w, "tested-base-fresh");
+  assert.match(r.lines, /43 behind master \(max 20\); needs a fresh Verify \(close\+reopen\)/);
 });
 test("PLANTED code PR whose CI tested a base > maxBehindBy, diverged, or unknown: refused by tested-base-fresh", async () => {
   assert.match(
     (await refusedBy(world({ testedLag: 21 }), "tested-base-fresh")).lines,
-    /21 behind master \(max 20\); the delta .* is unknown, so overlap cannot be ruled out; needs a fresh Verify \(close\+reopen\)/,
+    /21 behind master \(max 20\); needs a fresh Verify \(close\+reopen\)/,
   );
   await refusedBy(world({ testedLag: "diverged" }), "tested-base-fresh");
   assert.match(

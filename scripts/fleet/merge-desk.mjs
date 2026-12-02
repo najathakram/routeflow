@@ -28,6 +28,9 @@ import {
   testedBase,
 } from "./verdicts.mjs";
 
+/** Desk merges remembered: the overlap rule needs every one since a tested base up to maxBehindNoOverlap (60) behind. */
+const RECENT_MERGES_KEPT = 120;
+
 /** The checkout this script runs from: its git objects answer the overlap scan (no REST budget). */
 const REPO_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -347,8 +350,12 @@ export async function evaluate(
           : { readPr: () => "", readMaster: () => "" };
         // delta: local git first (no file cap); the compare API's list (cut at 300) is the fallback
         const gitDelta = wide ? (src.delta?.(tb.base) ?? null) : null;
+        // F3 (b): every commit since the tested base that the desk did not merge itself (desk-state recentMerges)
+        const deskShas = new Set(recentMerges.map((m) => m.mergeCommit));
+        const since = wide ? (src.commits?.(tb.base) ?? null) : [];
         const v = staleVerdict({
           lag: testedLag,
+          nonDeskCommits: since === null ? null : since.filter((c) => !deskShas.has(c.sha)),
           paths,
           delta: wide ? (gitDelta ?? cmp.files ?? null) : [],
           capped: gitDelta === null,
@@ -887,7 +894,7 @@ export async function run(argv, deps = {}) {
           },
         ]
           .filter((m) => m.mergeCommit)
-          .slice(-30);
+          .slice(-RECENT_MERGES_KEPT);
         save(); // before anything else: a kill from here on must not lose the merge (overlap rule)
         const mc = after.mergeCommit?.oid ?? "?";
         log.log(`#${n} ${b} => MERGED ${ev.sha.slice(0, 10)} as ${String(mc).slice(0, 10)}`);

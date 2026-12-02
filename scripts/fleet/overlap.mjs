@@ -17,6 +17,8 @@ import { execFileSync } from "node:child_process";
 
 export const COMPARE_FILE_CAP = 300; // GitHub's compare API lists at most 300 files; at the cap the list may be cut
 export const SHOWN_OVERLAPS = 8;
+const NEWLINE = String.fromCharCode(10);
+const UNIT_SEP = String.fromCharCode(31); // git log --format=%x1f
 
 const CODE_EXT = /\.(?:[cm]?[jt]sx?)$/i;
 const RESOLVE_EXT = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".json"];
@@ -140,37 +142,99 @@ export function overlapList({ paths, delta, readPr, readMaster }) {
 
 const startsAny = (f, prefixes = []) => prefixes.some((p) => f.startsWith(p));
 
+const SPEC_FILE = /\.(?:spec|test)\.[cm]?[jt]sx?$/i;
+
+/**
+ * A changed file (new or previous path) that makes the PR's own paths prove nothing: under a strict prefix, one of
+ * config.strictFreshFiles, or a spec that reads source by readFileSync (a repo-scan tripwire). Returns
+ * { hit, why, unknown }: unknown when a candidate spec could not be read (never "does not scan").
+ */
+export function strictDeltaHit({ delta, config, strict, readMaster }) {
+  const names = [
+    ...new Set(delta.flatMap((f) => [f.filename, f.previous_filename].filter(Boolean))),
+  ];
+  const files = config.strictFreshFiles ?? [];
+  for (const d of names) {
+    if (startsAny(d, strict))
+      return { hit: d, why: "migrations, prisma schema or packages/pricing" };
+    if (files.includes(d)) return { hit: d, why: "shared enums" };
+  }
+  const removed = new Set(delta.filter((f) => f.status === "removed").map((f) => f.filename));
+  const specs = names.filter((f) => SPEC_FILE.test(f) && !removed.has(f));
+  readMaster.warm?.(specs);
+  let unknown = null;
+  for (const d of specs) {
+    const text = readMaster(d);
+    if (text === null) unknown ??= `source of ${d} on master is unreadable`;
+    else if (/\breadFileSync\b/.test(text))
+      return { hit: d, why: "a spec that reads source by readFileSync" };
+  }
+  return { hit: null, why: "", unknown };
+}
+
 /**
  * The tested-base freshness verdict. lag: commits the tested base is behind master (null = unknown); paths: every
  * path the PR touches (new and previous); delta: files changed in tested-base..master (null = unknown).
  * Returns { ok, detail, overlaps }.
  */
-export function staleVerdict({ lag, paths, delta, config, readPr, readMaster, capped = true }) {
+export function staleVerdict({
+  lag,
+  paths,
+  delta,
+  config,
+  readPr,
+  readMaster,
+  capped = true,
+  nonDeskCommits = null,
+}) {
   const max = config.maxBehindBy ?? 20;
-  const wide = config.maxBehindNoOverlap ?? max;
+  // The wider window is a SWITCH (config.overlapRuleOn): off, absent or any other value keeps the plain `max`.
+  const wide = config.overlapRuleOn === true ? (config.maxBehindNoOverlap ?? max) : max;
+  const refuse = (why, overlaps = []) => ({
+    ok: false,
+    detail: `${lag} behind master (max ${max}${wide > max ? `, or ${wide} with no overlap` : ""})${why ? `; ${why}` : ""}; needs a fresh Verify (close+reopen)`,
+    overlaps,
+  });
   if (lag === null || lag === undefined)
     return { ok: false, detail: "tested base unknown: no usable lag", overlaps: [] };
   if (lag <= max) return { ok: true, detail: `${lag} behind (max ${max})`, overlaps: [] };
   const strict = [...(config.strictFreshPrefixes ?? []), ...(config.dbPrefixes ?? [])];
-  const hard = paths.find((p) => startsAny(p, strict));
+  const hard = paths.find(
+    (p) => startsAny(p, strict) || (config.strictFreshFiles ?? []).includes(p),
+  );
   if (hard)
-    return {
-      ok: false,
-      detail: `${lag} behind master (max ${max}: migrations, prisma schema or packages/pricing never take the wider ${wide}; ${hard}); needs a fresh Verify (close+reopen)`,
-      overlaps: [],
-    };
-  if (lag > wide)
-    return {
-      ok: false,
-      detail: `${lag} behind master (max ${max}, or ${wide} with no overlap); needs a fresh Verify (close+reopen)`,
-      overlaps: [],
-    };
+    return refuse(
+      `strict: migrations, prisma schema or packages/pricing (and the shared enums) never take the wider window (${hard})`,
+    );
+  if (lag > wide) return refuse("");
   if (!Array.isArray(delta) || (capped && delta.length >= COMPARE_FILE_CAP))
-    return {
-      ok: false,
-      detail: `${lag} behind master (max ${max}); the delta (files changed since the tested base) is ${Array.isArray(delta) ? `cut at ${COMPARE_FILE_CAP}` : "unknown"}, so overlap cannot be ruled out; needs a fresh Verify (close+reopen)`,
-      overlaps: [],
-    };
+    return refuse(
+      `the delta (files changed since the tested base) is ${Array.isArray(delta) ? `cut at ${COMPARE_FILE_CAP}` : "unknown"}, so overlap cannot be ruled out`,
+    );
+  // Hygiene panel F3 (a): strictness is symmetric. A changed file in a strict area can break a PR that never touches
+  // it (a new column, a pricing change, an enum value), and a repo-scan spec reads whole source trees, so any new
+  // code can trip it: either way the PR's own paths prove nothing and the plain window applies.
+  const strictDelta = strictDeltaHit({ delta, config, strict, readMaster });
+  if (strictDelta.unknown) return refuse(`overlap unknown: ${strictDelta.unknown}`);
+  if (strictDelta.hit)
+    return refuse(`strict: ${strictDelta.hit} changed since the tested base (${strictDelta.why})`);
+  // F3 (b): a commit that is not a desk merge (a hand merge, a bot PR) is invisible to the desk's own record, so
+  // nothing says what it touched alongside this PR's tests: the plain window applies.
+  if (!Array.isArray(nonDeskCommits))
+    return refuse("overlap unknown: the commits since the tested base are unknown");
+  if (nonDeskCommits.length) {
+    const shown = nonDeskCommits
+      .slice(0, 3)
+      .map(
+        (c) =>
+          `${String(c.sha).slice(0, 7)}${c.subject ? ` ${String(c.subject).slice(0, 50)}` : ""}`,
+      )
+      .join("; ");
+    const more = nonDeskCommits.length > 3 ? `; +${nonDeskCommits.length - 3} more` : "";
+    return refuse(
+      `${nonDeskCommits.length} commit(s) since the tested base are not a desk merge (${shown}${more}), so the plain window applies`,
+    );
+  }
   const { overlaps, unknown } = overlapList({ paths, delta, readPr, readMaster });
   if (unknown)
     return {
@@ -244,6 +308,67 @@ export function batchRead(repoDir, ref, paths, gitFn = git) {
   return out;
 }
 
+/** Commits in from..to, newest first: [{ sha, subject }], or null when git cannot say. */
+export function commitsBetween(repoDir, from, to, gitFn = git) {
+  if (!/^[0-9a-f]{40}$/.test(String(from))) return null;
+  try {
+    return String(gitFn(repoDir, ["log", "--format=%H%x1f%s", `${from}..${to}`]))
+      .split(NEWLINE)
+      .filter((l) => l.trim())
+      .map((l) => {
+        const [sha, subject = ""] = l.split(UNIT_SEP);
+        return { sha, subject };
+      });
+  } catch {
+    return null;
+  }
+}
+
+/** Files changed from..to, uncapped, no rename detection (old and new path both listed), or null. */
+export function deltaBetween(repoDir, from, to, gitFn = git) {
+  if (!/^[0-9a-f]{40}$/.test(String(from))) return null;
+  try {
+    const parts = String(
+      gitFn(repoDir, ["diff", "--name-status", "--no-renames", "-z", from, to]),
+    ).split("\0");
+    const files = [];
+    for (let i = 0; i + 1 < parts.length; i += 2) {
+      const status = parts[i];
+      if (!/^[AMDTU]$/.test(status)) return null;
+      files.push({ filename: parts[i + 1], status: status === "D" ? "removed" : "modified" });
+    }
+    return files;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A cached reader of files at one ref of a local clone: read(path) is the text ("" when absent, null when git failed or
+ * `ready()` is false), read.warm(paths) fills the cache with one batch.
+ */
+export function refReader({ repoDir, ref, gitFn = git, ready = () => true }) {
+  const cache = new Map();
+  const fill = (paths) => {
+    const need = paths.filter((p) => !cache.has(p));
+    if (!need.length) return;
+    try {
+      for (const [p, t] of batchRead(repoDir, ref, need, gitFn)) cache.set(p, t);
+    } catch {
+      for (const p of need) cache.set(p, null);
+    }
+  };
+  const read = (p) => {
+    if (!ready()) return null;
+    fill([p]);
+    return cache.get(p);
+  };
+  read.warm = (paths) => {
+    if (ready()) fill(paths);
+  };
+  return read;
+}
+
 /**
  * Sources over a local clone. master = origin/master after one fetch; the PR head is fetched from refs/pull/<n>/head
  * when its commit is not there yet. A path missing from a ref reads as ""; an unavailable ref or a git failure reads as
@@ -267,46 +392,13 @@ export function gitSources({ repoDir, pr, sha, git: gitFn = git, okFn = ok }) {
     (headReady ??=
       okFn(repoDir, ["cat-file", "-e", `${sha}^{commit}`]) ||
       (fetchOk(`refs/pull/${pr}/head`) && okFn(repoDir, ["cat-file", "-e", `${sha}^{commit}`])));
-  const reader = (ref, ready) => {
-    const cache = new Map();
-    const fill = (paths) => {
-      const need = paths.filter((p) => !cache.has(p));
-      if (!need.length) return;
-      try {
-        for (const [p, t] of batchRead(repoDir, ref, need, gitFn)) cache.set(p, t);
-      } catch {
-        for (const p of need) cache.set(p, null);
-      }
-    };
-    const read = (p) => {
-      if (!ready()) return null;
-      fill([p]);
-      return cache.get(p);
-    };
-    read.warm = (paths) => {
-      if (ready()) fill(paths);
-    };
-    return read;
-  };
+  const reader = (ref, ready) => refReader({ repoDir, ref, gitFn, ready });
   return {
     readMaster: reader("origin/master", master),
     readPr: reader(sha, head),
-    delta(base) {
-      if (!master() || !/^[0-9a-f]{40}$/.test(String(base))) return null;
-      try {
-        const parts = String(
-          gitFn(repoDir, ["diff", "--name-status", "--no-renames", "-z", base, "origin/master"]),
-        ).split("\0");
-        const files = [];
-        for (let i = 0; i + 1 < parts.length; i += 2) {
-          const status = parts[i];
-          if (!/^[AMDTU]$/.test(status)) return null;
-          files.push({ filename: parts[i + 1], status: status === "D" ? "removed" : "modified" });
-        }
-        return files;
-      } catch {
-        return null;
-      }
-    },
+    /** Commits in base..origin/master, newest first: [{ sha, subject }], or null when unknown. */
+    commits: (base) => (master() ? commitsBetween(repoDir, base, "origin/master", gitFn) : null),
+    /** Files changed base..origin/master (no cap): [{ filename, status }], or null when unknown. */
+    delta: (base) => (master() ? deltaBetween(repoDir, base, "origin/master", gitFn) : null),
   };
 }
