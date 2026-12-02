@@ -346,71 +346,83 @@ test("identify: reads the command line (Windows CIM / macOS ps)", () => {
     "gone",
   );
 });
-// 12-02: from the hidden scheduler the CIM query failed or came back empty, so a live watchdog
-// (tasklist showed it) read UNKNOWN, RED for hours. A failed or empty CIM answer is now settled by
-// the pid itself (process.kill(pid, 0): alive or gone) and tasklist's image name: never "unknown".
-test("identify: a failed or empty CIM answer falls back to the pid and its image, never unknown", () => {
-  const fake = ({ cim, list }) => {
+// 12-02: from the hidden scheduler the CIM query failed or came back empty, so a live watchdog read
+// UNKNOWN (RED for hours). The fallback settles it by the pid itself (process.kill(pid, 0)) and the
+// process's start time against the lock's startedAt: a pid is reused by another process soon after
+// the watchdog dies (77 node processes on the PC), so a live pid alone proves nothing (R-768).
+test("identify: a failed or empty CIM answer is settled by the pid's start time, never unknown", () => {
+  const startedAt = "2026-12-02T00:31:26.259Z";
+  const fake = ({ cim, start }) => {
     const calls = [];
     const spawn = (cmd, args) => {
-      calls.push(cmd);
-      if (cmd === "powershell") return cim;
-      if (cmd === "tasklist") return list;
-      throw new Error(`unexpected ${cmd} ${args}`);
+      const script = String(args.at(-1));
+      calls.push(/StartTime/.test(script) ? "start" : "cim");
+      return /StartTime/.test(script) ? start : cim;
     };
     return { spawn, calls };
   };
   const failed = { status: 1, stdout: "", stderr: "Access denied" };
   const timedOut = { status: null, error: new Error("ETIMEDOUT"), stdout: "" };
   const empty = { status: 0, stdout: "\r\n" };
-  const node = { status: 0, stdout: '"node.exe","27320","Console","1","48,120 K"\r\n' };
-  const notNode = { status: 0, stdout: '"notepad.exe","27320","Console","1","9,120 K"\r\n' };
-  const none = { status: 0, stdout: "INFO: No tasks are running which match the criteria.\r\n" };
-  const win = (cim, list, alive) =>
-    identify(27320, { platform: "win32", ...fake({ cim, list }), alive });
+  const at = (iso) => ({ status: 0, stdout: `${iso}\r\n` });
+  const win = (cim, start, alive, lockStart = startedAt) =>
+    identify(27320, { platform: "win32", ...fake({ cim, start }), alive, startedAt: lockStart });
   for (const cim of [failed, timedOut, empty]) {
+    const same = at("2026-12-02T00:31:26.1500000Z");
     assert.equal(
-      win(cim, node, () => true),
+      win(cim, same, () => true),
       "watchdog",
-      "alive node.exe at the lock's pid",
+      "alive, started with the lock",
     );
+    const reused = at("2026-12-02T01:31:26.1500000Z");
     assert.equal(
-      win(cim, notNode, () => true),
+      win(cim, reused, () => true),
       "other",
-      "alive, but not node: the pid was reused",
-    );
-    assert.equal(
-      win(cim, none, () => false),
-      "gone",
+      "alive, started 1 h later: a reused pid",
     );
     assert.equal(
       win(cim, failed, () => true),
-      "alive",
-      "alive, image unreadable: still not unknown",
+      "unverified",
+      "start time unreadable: not green",
     );
     assert.equal(
-      win(cim, node, () => false),
+      win(cim, at("garbage"), () => true),
+      "unverified",
+    );
+    assert.equal(
+      win(cim, same, () => true, undefined),
+      "unverified",
+      "a lock with no startedAt",
+    );
+    assert.equal(
+      win(cim, same, () => false),
       "gone",
       "the pid itself is the last word on dead",
     );
   }
-  const { spawn, calls } = fake({ cim: failed, list: node });
-  identify(27320, { platform: "win32", spawn, alive: () => false });
-  assert.deepEqual(calls, ["powershell"], "a dead pid needs no tasklist");
+  const { spawn, calls } = fake({ cim: failed, start: at(startedAt) });
+  identify(27320, { platform: "win32", spawn, alive: () => false, startedAt });
+  assert.deepEqual(calls, ["cim"], "a dead pid needs no start-time query");
 });
-test("watchdog probe: an alive pid whose image cannot be read is ok, and says so", () => {
-  const lock = JSON.stringify({ pid: 27320, deadline: "2026-12-01T03:00:00Z" });
+test("watchdog probe: passes the lock's startedAt; UNVERIFIED and OTHER are RED, never green", () => {
+  const lock = JSON.stringify({ pid: 27320, deadline: "2026-12-01T03:00:00Z", startedAt: "S" });
   const gh = () => JSON.stringify({ visibility: "PUBLIC" });
-  const r = watchdogProbe({
-    lock: "l",
-    now: () => T0,
-    readFile: () => lock,
-    gh,
-    who: () => "alive",
-  });
-  assert.equal(r.ok, true);
-  assert.match(r.line, /watchdog pid 27320 alive/);
-  assert.match(r.line, /command line not readable/);
+  const seen = [];
+  const probe = (id) =>
+    watchdogProbe({
+      lock: "l",
+      now: () => T0,
+      readFile: () => lock,
+      gh,
+      who: (pid, o) => (seen.push([pid, o?.startedAt]), id),
+    });
+  const u = probe("unverified");
+  assert.equal(u.ok, false);
+  assert.match(u.line, /watchdog pid 27320 is UNVERIFIED/);
+  assert.match(u.line, /start time/);
+  assert.equal(probe("other").ok, false);
+  assert.equal(probe("watchdog").ok, true);
+  assert.deepEqual(seen[0], [27320, "S"]);
 });
 test("disk probe writes disk-<machine>.json {machine, freeGb, at}", () => {
   const dir = tmp();
