@@ -49,6 +49,12 @@ const TABLE: Record<string, Row> = {
     "SettingsController add / refresh / from-address / remove sending domain (tenant JWT), via writeSendingDomainConfig (SA-1105 Q6)",
     "REQUEST",
   ),
+  "invoices/default-terms.ts": R(
+    3,
+    "free function; InvoicesService.resolveDefaultTerms (moved out, C-2), so the service's callers: InvoicesController and the recurring-invoice cron inside tenantCtx.run",
+    "REQUEST",
+    "CTX",
+  ),
   "invoices/invoice-pdf.service.ts": R(
     1,
     "InvoicesController / BuyerController (CTX) and the recurring-invoice cron's send (CTX)",
@@ -61,7 +67,7 @@ const TABLE: Record<string, Row> = {
     "REQUEST",
   ),
   "invoices/invoices.service.ts": R(
-    6,
+    3,
     "InvoicesController; the recurring-invoice cron runs generateInvoiceFromTemplate inside tenantCtx.run",
     "REQUEST",
     "CTX",
