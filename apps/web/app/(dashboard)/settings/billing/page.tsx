@@ -19,7 +19,7 @@ import { BillingStatusCard } from "./BillingStatusCard";
 import { PaidReturnNotice } from "./PaidReturnNotice";
 import { ADDON_QTY_MAX, AddonQuantityStepper } from "./AddonQuantityStepper";
 import { meterLabel } from "@/lib/billing-meter-label";
-import { ASK_ADMIN_TO_PAY, ownsBillingBanner } from "@/lib/subscription-banner-state";
+import { ASK_ADMIN_TO_PAY, ownsBillingBanner, payNowOffer } from "@/lib/subscription-banner-state";
 import { PayNowConfirm } from "@/components/billing/PayNowConfirm";
 import { checkoutErrorCopy } from "@/lib/checkout-error-copy";
 import {
@@ -518,6 +518,12 @@ export default function BillingSettingsPage() {
 
   const s = sub.data;
   const priceForCycle = s.cycle === "ANNUAL" ? s.annualPrice : s.monthlyPrice;
+  const payNow = payNowOffer(s, isAdmin); // fix 1 S7/S8: one offer rule for the block and the page's banner
+  const priceLine = (
+    <span className="text-sm font-medium text-slate-700">
+      {s.planName} · {money(s.monthlyPrice)}/mo
+    </span>
+  );
   // B1371 K5: the scheduled plan's name, and the customer sentence only when the page can prove the
   // workspace is over that plan's allowance (a null allowance is unlimited, so never over).
   const downgradeTarget = plans.data?.plans?.find((p) => p.planKey === s.downgradeToPlanKey);
@@ -571,10 +577,11 @@ export default function BillingSettingsPage() {
         <ReadOnlyBanner
           status={s.status}
           readOnlyReason={s.readOnlyReason}
-          hideAction={s.readOnlyReason !== "trial_expired"}
+          hideAction={s.readOnlyReason !== "trial_expired" || payNow === "pay-now"}
           overdueAmount={s.openInvoiceAmount}
           billingContactEmail={s.billingContactEmail}
           isAdmin={isAdmin}
+          selfPay={s.selfPay}
         />
       )}
 
@@ -644,42 +651,43 @@ export default function BillingSettingsPage() {
               </p>
             </div>
           </div>
-          {/* AUTOPAY-1 W1.9: the server's verdict (`selfPay.eligible`) shows Pay now, a trial past its end included; it
-              opens the confirm (the server's terms) first. An older server with no `selfPay`: today's control. */}
-          {s.selfPay
-            ? s.selfPay.eligible && (
-                <div className="flex items-center gap-3">
-                  {isAdmin ? (
-                    <Button onClick={() => setPayNowOpen(true)}>Pay now</Button>
-                  ) : (
-                    <span className="text-xs text-slate-500">{ASK_ADMIN_TO_PAY}</span>
-                  )}
-                  {isAdmin && (
-                    <PayNowConfirm
-                      open={payNowOpen}
-                      onClose={() => setPayNowOpen(false)}
-                      selfPay={s.selfPay}
-                      isAdmin
-                    />
-                  )}
-                </div>
-              )
-            : s.paymentRequired && (
-                <div className="flex items-center gap-3">
-                  <span className="text-sm font-medium text-slate-700">
-                    {s.planName} · {money(s.monthlyPrice)}/mo
+          {/* AUTOPAY-1 W1.9 + fix 1 S7, one rule (`payNowOffer`): an admin offered Pay now gets the plan/price line and Pay
+              now (the confirm, with the server's terms, first); staff get the line and who can pay. Not offered: an older
+              server (no `selfPay`) keeps today's control; otherwise the line alone while payment is required. */}
+          {payNow === "pay-now" && s.selfPay ? (
+            <div className="flex items-center gap-3">
+              {priceLine}
+              <Button onClick={() => setPayNowOpen(true)}>Pay now</Button>
+              <PayNowConfirm
+                open={payNowOpen}
+                onClose={() => setPayNowOpen(false)}
+                selfPay={s.selfPay}
+                isAdmin
+              />
+            </div>
+          ) : payNow === "ask-admin" ? (
+            <div className="flex items-center gap-3">
+              {priceLine}
+              <span className="text-xs text-slate-500">{ASK_ADMIN_TO_PAY}</span>
+            </div>
+          ) : s.selfPay ? (
+            s.paymentRequired && <div className="flex items-center gap-3">{priceLine}</div>
+          ) : (
+            s.paymentRequired && (
+              <div className="flex items-center gap-3">
+                {priceLine}
+                {isAdmin ? (
+                  <Button loading={checkout.isPending} onClick={startCheckout}>
+                    Complete payment
+                  </Button>
+                ) : (
+                  <span className="text-xs text-slate-500">
+                    Only a workspace admin can complete payment.
                   </span>
-                  {isAdmin ? (
-                    <Button loading={checkout.isPending} onClick={startCheckout}>
-                      Complete payment
-                    </Button>
-                  ) : (
-                    <span className="text-xs text-slate-500">
-                      Only a workspace admin can complete payment.
-                    </span>
-                  )}
-                </div>
-              )}
+                )}
+              </div>
+            )
+          )}
           <div className="flex items-center gap-2">
             {/* Never a plan purchase path while an invoice is owed (the server answers 409 PAYMENT_OVERDUE). */}
             {!ownsBillingBanner(s) && (

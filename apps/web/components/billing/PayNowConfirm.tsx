@@ -59,6 +59,7 @@ export function PayNowConfirm({
       checkout.mutate(
         { shown: checkoutShownOf(selfPay) },
         {
+          onSuccess: () => onClose(), // fix 1 S9: never left open behind Stripe's page
           onError: (err) => {
             // W1.4: the terms moved; re-read so this sheet shows the new figure (the toast says why)
             if (apiErrorCodeOf(err) === API_ERROR_CODES.PAYMENT_TERMS_CHANGED) {

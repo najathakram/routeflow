@@ -92,6 +92,8 @@ export interface SelfPayView<TDate = string> {
   monthly: number | null;
   addons: Array<{ name: string; monthly: number | null }>;
   firstFullChargeAt: TDate | null;
+  /** The reason an admin is offered Pay now; set only when this viewer is not (W1 fix 1, S5). */
+  offerReason?: SelfPayReason;
 }
 
 export interface SubscriptionView<TDate = string> {

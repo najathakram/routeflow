@@ -16,6 +16,7 @@ import {
   bannerRoleOf,
   isTrialEndedView,
   ownsBillingBanner,
+  payNowOffer,
   paymentDueSlot,
   subscriptionBannerState,
   type BannerState,
@@ -186,7 +187,12 @@ export function BillingShellBanner({
       overdueAmount={view.openInvoiceAmount}
       billingContactEmail={view.billingContactEmail}
       isAdmin={userRole === "TENANT_ADMIN"}
-      hideAction={onBillingPage && view.readOnlyReason !== "trial_expired"}
+      // fix 1 S8: the Billing page's own Pay now is the one on screen
+      hideAction={
+        onBillingPage &&
+        (view.readOnlyReason !== "trial_expired" ||
+          payNowOffer(view, userRole === "TENANT_ADMIN") === "pay-now")
+      }
       selfPay={view.selfPay}
       compact
     />

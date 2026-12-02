@@ -89,21 +89,24 @@ export function ReadOnlyBanner({
         ))}
         {offer === "ask-admin" && <p data-testid="read-only-ask-admin">{ASK_ADMIN_TO_PAY}</p>}
         {offer === "pay-now" && selfPay ? (
-          <>
-            <button
-              type="button"
-              onClick={() => setPayOpen(true)}
-              className="mt-1 inline-flex min-h-[44px] w-full items-center justify-center rounded-ctl border border-amber-300 bg-paper px-3 font-medium text-amber-900 sm:w-auto"
-            >
-              Pay now
-            </button>
-            <PayNowConfirm
-              open={payOpen}
-              onClose={() => setPayOpen(false)}
-              selfPay={selfPay}
-              isAdmin
-            />
-          </>
+          // fix 1 S8: the page that IS the destination has its own Pay now (one per page), and no Choose a plan either
+          !hideAction && (
+            <>
+              <button
+                type="button"
+                onClick={() => setPayOpen(true)}
+                className="mt-1 inline-flex min-h-[44px] w-full items-center justify-center rounded-ctl border border-amber-300 bg-paper px-3 font-medium text-amber-900 sm:w-auto"
+              >
+                Pay now
+              </button>
+              <PayNowConfirm
+                open={payOpen}
+                onClose={() => setPayOpen(false)}
+                selfPay={selfPay}
+                isAdmin
+              />
+            </>
+          )
         ) : isAdmin && !hideAction ? (
           <a
             href={action.href}

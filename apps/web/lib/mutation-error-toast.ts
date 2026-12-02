@@ -7,6 +7,9 @@ import type { SubscriptionView } from "@routeflow/types";
 import { readOnlyCopyForView } from "./read-only-copy";
 import { ownsBillingBanner, payNowOffer } from "./subscription-banner-state";
 
+const onBillingPage = (): boolean =>
+  typeof window !== "undefined" && window.location.pathname.startsWith("/settings/billing");
+
 /**
  * The app-wide MutationCache error handler (extracted from `app/providers.tsx`, #1965 so it is
  * testable). A mutation that renders its own error UI opts out with
@@ -98,13 +101,15 @@ export function handleMutationError(
       // billing-ux section 4: choosing a plan is the way out of an expired trial only; every other reason (cancelled,
       // set by an administrator) gets the Billing page. The reason is the cached view's, else the 403 body's.
       // AUTOPAY-1 W1: the server offers Pay now (selfPay.eligible): the Billing page's Pay now, whatever the reason.
+      // fix 1 S9: on the Billing page itself, no action (its own Pay now is on screen; never "Choose a plan" beside it).
       ...(isAdmin
         ? payNowOffer(view, true) === "pay-now"
-          ? { action: { label: "Pay now", onClick: () => router.push("/settings/billing") } }
+          ? onBillingPage()
+            ? {}
+            : { action: { label: "Pay now", onClick: () => router.push("/settings/billing") } }
           : (view?.readOnlyReason ?? data?.reason) === "trial_expired"
             ? { action: { label: "Choose a plan", onClick: () => router.push("/choose-plan") } }
-            : typeof window !== "undefined" &&
-                window.location.pathname.startsWith("/settings/billing")
+            : onBillingPage()
               ? {} // already on the Billing page: an action to it would do nothing
               : { action: { label: "Billing", onClick: () => router.push("/settings/billing") } }
         : {}),

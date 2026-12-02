@@ -206,15 +206,18 @@ export type PayNowOffer = "pay-now" | "ask-admin" | null;
 
 /**
  * AUTOPAY-1 W1 (item 1): the ONE rule for Pay now. It keys on the server's verdict (`selfPay.eligible`), never on a reason
- * string, so a cancelled trial and an invited LITE business are offered it too. No `selfPay` (an older server) or not
- * eligible: null, and every caller keeps today's action.
+ * string, so a cancelled trial and an invited LITE business are offered it too. Staff get the server's masked verdict
+ * (`reason: "not_admin"`, fix 1 S5) and are asked to tell the admin; a support session, an older server (no `selfPay`)
+ * or a verdict that is not eligible: null, and every caller keeps today's action.
  */
 export function payNowOffer(
   view: Pick<SubscriptionView, "selfPay"> | null | undefined,
   isAdmin: boolean,
 ): PayNowOffer {
-  if (view?.selfPay?.eligible !== true) return null;
-  return isAdmin ? "pay-now" : "ask-admin";
+  const selfPay = view?.selfPay;
+  if (selfPay?.eligible === true && isAdmin) return "pay-now";
+  if (selfPay?.reason === "not_admin") return "ask-admin";
+  return null;
 }
 
 /**
@@ -223,17 +226,21 @@ export function payNowOffer(
  * browser's clock never decides it.
  */
 export function isTrialEndedView(view: SubscriptionView | null | undefined): boolean {
-  return (
-    !!view &&
-    view.status === "TRIAL" &&
-    view.selfPay?.eligible === true &&
-    view.selfPay.reason === "trial_expired"
-  );
+  const selfPay = view?.selfPay;
+  if (!view || view.status !== "TRIAL" || !selfPay) return false;
+  // fix 1 S5: staff read the business's reason (`offerReason`) behind their masked verdict; a support session never
+  const reason = selfPay.eligible
+    ? selfPay.reason
+    : selfPay.reason === "not_admin"
+      ? selfPay.offerReason
+      : undefined;
+  return reason === "trial_expired";
 }
 
 /** Staff can't pay; they're told who can. */
 export const ASK_ADMIN_TO_PAY = "Ask your account admin to pay.";
-const TRIAL_ENDED_SENTENCE = "Your free trial has ended.";
+/** fix 1 S6: the record's strip copy. */
+const TRIAL_ENDED_SENTENCE = "Your trial has ended.";
 
 /** True when this view's read-only / grace state is the billing strip's, not the trial banner's. */
 export function ownsBillingBanner(view: SubscriptionView | null | undefined): boolean {
@@ -421,7 +428,7 @@ export function subscriptionBannerState(
       kind: "trial-ended",
       tone: "amber",
       copy: admin
-        ? `${TRIAL_ENDED_SENTENCE} Pay now to keep using your workspace.`
+        ? `${TRIAL_ENDED_SENTENCE} Pay to keep using RouteFlow.`
         : `${TRIAL_ENDED_SENTENCE} ${ASK_ADMIN_TO_PAY}`,
       action: admin ? { label: "Pay now", intent: "pay-now" } : null,
       dismiss: null,
