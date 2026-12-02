@@ -7,6 +7,7 @@
 - `apps/mobile/components/new-order/CreateCreditNoteSheet.tsx`: `CreateCreditNoteSheet({…})`
 - `apps/mobile/components/new-order/CustomerPickerView.tsx`: `CustomerPickerView({…})`
 - `apps/mobile/components/new-order/LinePriceModal.tsx`: `LinePriceModal({…})`
+- `apps/mobile/components/new-order/OrderAccountStrip.tsx`: `OrderAccountStrip({…})`
 - `apps/mobile/components/new-order/UnlistedItemModal.tsx`: `UnlistedItemModal({…})`
 - `apps/mobile/components/new-order/styles.ts`: `styles`
 - `apps/mobile/components/new-order/types.ts`: `type UnlistedLine`, `interface OrderOptions`, `interface CreditPicker`
