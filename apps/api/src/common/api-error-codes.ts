@@ -106,6 +106,8 @@ export const API_ERROR_CODES = {
   BILL_STATE_CHANGED: "BILL_STATE_CHANGED",
   BILL_VOID: "BILL_VOID",
   RETURN_NOTHING_BILLED: "RETURN_NOTHING_BILLED",
+  /** Amendment 2 (IF-1S), POST /returns/:id/refund 400: never invoiced, and earlier refunds already cover these items. */
+  RETURN_ALREADY_REFUNDED: "RETURN_ALREADY_REFUNDED",
   /** SA-1042 B9b, POST /returns 400: the item names an order line that is not on this order, is CANCELLED, or is another product. */
   RETURN_LINE_NOT_ON_ORDER: "RETURN_LINE_NOT_ON_ORDER",
   /** SA-1042 B9b, POST /returns 400: a line item mixes `qty` with `boxes`/`pieces`, or splits a line that is not split. */
