@@ -12,6 +12,7 @@ import {
   gatesPass,
   globMatch,
   isRegisterPath,
+  isUiPath,
   marksNeeded,
   rotate,
   run,
@@ -603,7 +604,7 @@ const ON = { overlapRuleOn: true }; // the wider window is off in the shipped co
 test("PLANTED 43 behind with no overlap: merged (tested-base-fresh passes)", async () => {
   const w = world({
     testedLag: 43,
-    files: [{ filename: "apps/web/components/list-kit/ListShell.tsx" }],
+    files: [{ filename: "apps/web/lib/list-shell.ts" }],
     delta: ["apps/api/src/orders/orders.service.ts", "docs/runbooks/x.md"],
   });
   const r = await desk(w, ON);
@@ -657,7 +658,7 @@ test("PLANTED a migration PR 25 behind: refused (migrations never take the wider
   );
 });
 test("PLANTED 61 behind with no overlap, and 43 behind with the delta cut at 300 files: refused", async () => {
-  const files = [{ filename: "apps/web/components/list-kit/ListShell.tsx" }];
+  const files = [{ filename: "apps/web/lib/list-shell.ts" }];
   await refusedBy(world({ testedLag: 61, files, delta: ["docs/x.md"] }), "tested-base-fresh", ON);
   const big = Array.from({ length: 300 }, (_, i) => `docs/f${i}.md`);
   const r = await refusedBy(world({ testedLag: 43, files, delta: big }), "tested-base-fresh", ON);
@@ -704,7 +705,7 @@ test("PLANTED F3a: delta sales.prisma, PR at orders/x.ts 45 behind: refused", as
 test("PLANTED F3b: a non-desk merge since the tested base: the 20 rule", async () => {
   const w = world({
     testedLag: 45,
-    files: [{ filename: "apps/web/components/list-kit/ListShell.tsx" }],
+    files: [{ filename: "apps/web/lib/list-shell.ts" }],
     delta: ["docs/x.md"],
   });
   const hand = { sha: "9".repeat(40), subject: "docs(code-map): auto-refresh (#4818)" };
@@ -720,7 +721,7 @@ test("PLANTED F3b: a non-desk merge since the tested base: the 20 rule", async (
 test("PLANTED R-903: master fetch fails (no delta, no commit list), 45 behind, a tiny API delta: refused", async () => {
   const w = world({
     testedLag: 45,
-    files: [{ filename: "apps/web/components/list-kit/ListShell.tsx" }],
+    files: [{ filename: "apps/web/lib/list-shell.ts" }],
     delta: ["docs/readme.md"],
   });
   const r = await desk(w, ON, 1, ["--apply"], tmp(), {
@@ -732,7 +733,7 @@ test("PLANTED R-903: master fetch fails (no delta, no commit list), 45 behind, a
 test("F3b: commits the desk merged itself (desk-state recentMerges) do not count as non-desk", async () => {
   const w = world({
     testedLag: 45,
-    files: [{ filename: "apps/web/components/list-kit/ListShell.tsx" }],
+    files: [{ filename: "apps/web/lib/list-shell.ts" }],
     delta: ["docs/x.md"],
   });
   const d = tmp();
@@ -757,12 +758,33 @@ test("F3b: commits the desk merged itself (desk-state recentMerges) do not count
 test("the shipped config keeps the wider window OFF: 43 behind with no overlap is refused at 20", async () => {
   const w = world({
     testedLag: 43,
-    files: [{ filename: "apps/web/components/list-kit/ListShell.tsx" }],
+    files: [{ filename: "apps/web/lib/list-shell.ts" }],
     delta: ["docs/x.md"],
   });
   assert.equal(config.overlapRuleOn, false, "flip it in its own diff, after D0 is on master");
   const r = await refusedBy(w, "tested-base-fresh");
   assert.match(r.lines, /43 behind master \(max 20\); needs a fresh Verify \(close\+reopen\)/);
+});
+test("with the switch off the desk never builds git sources for a PR more than 20 behind; with it on it does", async () => {
+  const calls = [];
+  const sources = {
+    readPr: () => "",
+    readMaster: () => "",
+    commits: () => (calls.push("commits"), []),
+    delta: () => (calls.push("delta"), []),
+  };
+  const mk = () =>
+    world({
+      testedLag: 43,
+      files: [{ filename: "apps/web/lib/list-shell.ts" }],
+      delta: ["docs/x.md"],
+    });
+  const off = await desk(mk(), {}, 1, ["--apply"], tmp(), { sources });
+  assert.ok(!off.merged);
+  assert.deepEqual(calls, [], "the switch is off: no git read, no REST read");
+  const on = await desk(mk(), ON, 1, ["--apply"], tmp(), { sources });
+  assert.ok(on.merged, on.lines);
+  assert.deepEqual(calls.sort(), ["commits", "delta"]);
 });
 test("PLANTED code PR whose CI tested a base > maxBehindBy, diverged, or unknown: refused by tested-base-fresh", async () => {
   assert.match(
@@ -1650,4 +1672,110 @@ test("PINNED only ok === true passes a gate: unexpected values (missing, truthy,
   assert.equal(gatesPass([]), false);
   assert.equal(gatesPass(undefined), false);
   assert.equal(gatesPass([null]), false);
+});
+
+// ---- ui-captures: Tier 2 UI needs captures at 1440/768/390 from one host, at the head, before a merge ----
+// #4684's shape (a list-kit change under apps/web/components with its tests, no captures comment) is the fixture:
+// the desk merged it at 06:40Z with no captures comment at all. The comment is machine-checkable on its first line:
+//   CAPTURES · #<pr> at <40-char sha> · 1440,768,390 · host=<machine> · os=<os> · chromium=<version>
+const UI_4684 = [
+  "apps/web/components/list-kit/ColumnPicker.tsx",
+  "apps/web/components/list-kit/ColumnPicker.test.tsx",
+  "apps/web/components/list-kit/ListShell.tsx",
+  "apps/web/components/list-kit/ListShell.test.tsx",
+  "apps/web/components/list-kit/useListKit.ts",
+  "apps/web/components/list-kit/useListKit.test.tsx",
+].map((filename) => ({ filename }));
+const capturesLine = (o = {}) =>
+  `CAPTURES · #${o.pr ?? 9000} at ${o.sha ?? SHA} · ${o.widths ?? "1440,768,390"} · host=${o.host ?? "pc-1"} · os=${o.os ?? "Windows 10 x64"} · chromium=${o.chromium ?? "156.0.8078.4"}`;
+const captures = (o = {}, extra = "\n\n- list-1440.png\n- list-768.png\n- list-390.png") =>
+  capturesLine(o) + extra;
+
+test("PLANTED #4684's shape (UI files, no captures comment) is refused by ui-captures", async () => {
+  const w = world({ files: UI_4684 });
+  const r = await refusedBy(w, "ui-captures");
+  assert.match(r.lines, /CAPTURES · #9000 at a{40} · 1440,768,390 · host=/);
+  assert.ok(!w.calls.some((c) => c.startsWith("pr merge")));
+});
+test("PLANTED a CAPTURES first line at the head (all widths, host, os, chromium) lets the UI PR merge", async () => {
+  const w = world({ files: UI_4684, comments: [{ body: captures() }] });
+  const r = await desk(w);
+  assert.ok(r.merged, r.lines);
+});
+test("PLANTED captures that must NOT count: wrong PR, older head, short sha, missing width, empty host, VERDICT, untrusted", async () => {
+  const bodies = [
+    [{ body: captures({ pr: 9001 }) }], // another PR
+    [{ body: captures({ sha: OTHER }) }], // an older head
+    [{ body: captures({ sha: SHA.slice(0, 10) }) }], // not the 40-char sha
+    [{ body: captures({ widths: "1440,768" }) }], // 390 missing
+    [{ body: captures({ widths: "1440,390" }) }], // 768 missing
+    [{ body: captures({ widths: "1440,768,3900" }) }], // 390 is not 3900
+    [{ body: captures({ host: "" }) }], // host not filled in
+    [{ body: captures({ os: " " }) }],
+    [{ body: captures({ chromium: "" }) }],
+    [{ body: `Captures for ${SHA}\n1440 768 390 host pc-1` }], // free text, not the first-line format
+    [{ body: `looks fine\n\n${captures()}` }], // the CAPTURES line is not the first line
+    [{ body: verdict("R-1", "pc-7") + "\n" + captures() }], // a VERDICT comment
+    [{ body: captures(), assoc: "NONE" }], // not a member
+  ];
+  for (const comments of bodies) {
+    const w = world({ files: UI_4684, comments });
+    await refusedBy(w, "ui-captures");
+  }
+});
+test("a CAPTURES line may use | for the dots and ** around it; a later body line never changes the verdict", async () => {
+  const bar = captures().replaceAll(" · ", " | ");
+  for (const body of [bar, `**${captures()}**`, captures({}, "\n\nnote: host=other 9999")]) {
+    const w = world({ files: UI_4684, comments: [{ body }] });
+    assert.ok((await desk(w)).merged, body);
+  }
+});
+test("ui-captures applies only to UI files: tests, e2e, lib, api and docs are not gated", async () => {
+  const notUi = [
+    [{ filename: "apps/web/components/list-kit/ListShell.test.tsx" }],
+    [{ filename: "apps/web/components/__tests__/x.tsx" }],
+    [{ filename: "apps/web/app/(dashboard)/orders/page.test.tsx" }],
+    [{ filename: "apps/web/e2e/orders.spec.ts" }],
+    [{ filename: "apps/web/lib/format.ts" }],
+    [{ filename: "apps/mobile/lib/totals.ts" }],
+    [{ filename: "apps/api/src/orders/orders.service.ts" }],
+  ];
+  for (const files of notUi) {
+    const w = world({ files });
+    const r = await desk(w);
+    assert.doesNotMatch(r.lines, /ui-captures/, JSON.stringify(files));
+  }
+});
+test("ui-captures gates web app pages and components and mobile app and components", async () => {
+  for (const filename of [
+    "apps/mobile/app/(tabs)/orders.tsx",
+    "apps/mobile/components/OrderRow.tsx",
+    "apps/web/app/(dashboard)/invoices/page.tsx",
+    "apps/web/app/globals.css",
+    "apps/web/components/list-kit/useListKit.ts",
+  ]) {
+    await refusedBy(world({ files: [{ filename }] }), "ui-captures");
+  }
+});
+test("isUiPath: UI source under the configured prefixes, never tests", () => {
+  const ui = (f) => isUiPath(f, config);
+  assert.ok(ui("apps/web/components/list-kit/ListShell.tsx"));
+  assert.ok(ui("apps/web/components/list-kit/useListKit.ts"));
+  assert.ok(ui("apps/web/app/(dashboard)/orders/page.tsx"));
+  assert.ok(ui("apps/mobile/app/(tabs)/index.tsx"));
+  assert.ok(ui("apps/mobile/components/OrderRow.tsx"));
+  assert.ok(!ui("apps/web/components/list-kit/ListShell.test.tsx"));
+  assert.ok(!ui("apps/web/components/__tests__/ListShell.tsx"));
+  assert.ok(!ui("apps/web/lib/x.ts"));
+  assert.ok(!ui("apps/api/src/x.ts"));
+  assert.ok(!ui("docs/apps/web/components/x.tsx"));
+});
+test("config pins the lead's UI prefixes and widths", () => {
+  assert.deepEqual(config.uiCapturePrefixes, [
+    "apps/web/app/",
+    "apps/web/components/",
+    "apps/mobile/app/",
+    "apps/mobile/components/",
+  ]);
+  assert.deepEqual(config.uiCaptureWidths, [1440, 768, 390]);
 });

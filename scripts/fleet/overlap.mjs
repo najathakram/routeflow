@@ -173,6 +173,22 @@ export function strictDeltaHit({ delta, config, strict, readMaster }) {
 }
 
 /**
+ * The PR side of the same rule (R-907): a spec the PR touches that reads source by readFileSync scans trees, so any
+ * file changed on master since the tested base can trip it, imported or not. Returns { hit, unknown }.
+ */
+export function prScanSpecHit({ paths, readPr }) {
+  const specs = paths.filter((p) => SPEC_FILE.test(p));
+  readPr.warm?.(specs);
+  let unknown = null;
+  for (const p of specs) {
+    const text = readPr(p);
+    if (text === null) unknown ??= `source of ${p} in the PR is unreadable`;
+    else if (/\breadFileSync\b/.test(text)) return { hit: p, unknown: null };
+  }
+  return { hit: null, unknown };
+}
+
+/**
  * The tested-base freshness verdict. lag: commits the tested base is behind master (null = unknown); paths: every
  * path the PR touches (new and previous); delta: files changed in tested-base..master (null = unknown).
  * Returns { ok, detail, overlaps }.
@@ -218,6 +234,12 @@ export function staleVerdict({
   if (strictDelta.unknown) return refuse(`overlap unknown: ${strictDelta.unknown}`);
   if (strictDelta.hit)
     return refuse(`strict: ${strictDelta.hit} changed since the tested base (${strictDelta.why})`);
+  const prScan = prScanSpecHit({ paths, readPr });
+  if (prScan.unknown) return refuse(`overlap unknown: ${prScan.unknown}`);
+  if (prScan.hit)
+    return refuse(
+      `strict: ${prScan.hit} is a spec that reads source by readFileSync, so any file changed since the tested base can trip it`,
+    );
   // F3 (b): a commit that is not a desk merge (a hand merge, a bot PR) is invisible to the desk's own record, so
   // nothing says what it touched alongside this PR's tests: the plain window applies.
   if (!Array.isArray(nonDeskCommits))

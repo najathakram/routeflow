@@ -93,6 +93,17 @@ class UpdateOrderItemDto {
   correctDelivered?: true;
 
   /**
+   * IF-1S PR 2: the "kept" answer for a shipped line on an invoice-led sale. The customer keeps the goods and is billed
+   * less: `qty` may go below what was delivered (a take-off bills 0 and keeps the line live), `deliveredQty` never moves,
+   * so booked stays `max(qty, deliveredQty)` and no stock row is written. Honoured only where the line's decision is
+   * CORRECT or BILL_ONLY on an invoice-led sale; anywhere else the entry gets master's answer. Never with `correctDelivered`
+   * or `deliveredTo` (the "came back" answer), never with a substitution (`assertBillOnlyShape`, a 400).
+   */
+  @IsOptional()
+  @IsIn([true])
+  billOnly?: true;
+
+  /**
    * Box/piece split for products with `unitsPerBox > 1`. When EITHER is
    * present the server recomputes `qty` from them (boxes × unitsPerBox +
    * pieces) and uses BOX-price proration for the line subtotal — matching

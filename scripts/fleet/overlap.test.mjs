@@ -521,3 +521,54 @@ test("a failed fetch is fine when local origin/master already contains the tip t
   });
   assert.equal(unrelated.delta(r.base), null);
 });
+
+// R-907 MAJOR: strictness is symmetric on the PR side too. A PR that changes a spec reading source by readFileSync
+// (a repo-scan tripwire) can be tripped by ANY file on master it never imports, so it takes the plain window.
+test("PLANTED R-907: the PR is a spec that reads ci.yml, the delta is ci.yml, 45 behind: refused", () => {
+  const spec = "scripts/ci/workflows.test.mjs";
+  const v = verdict({
+    lag: 45,
+    paths: [spec],
+    delta: delta(".github/workflows/ci.yml"),
+    readPr: src({ [spec]: 'const ci = readFileSync(".github/workflows/ci.yml", "utf8");' }),
+  });
+  assert.equal(v.ok, false, v.detail);
+  assert.match(v.detail, /readFileSync/);
+  assert.match(v.detail, /workflows\.test\.mjs/);
+});
+
+test("R-907: a widened scan plus a new file in a package the PR never imports is refused the same way", () => {
+  const spec = "apps/api/src/common/no-bare-cron.spec.ts";
+  const v = verdict({
+    lag: 45,
+    paths: [spec],
+    delta: delta("packages/types/api/new-thing.ts"),
+    readPr: src({ [spec]: "for (const f of walk(root)) readFileSync(f, 'utf8');" }),
+  });
+  assert.equal(v.ok, false, v.detail);
+});
+
+test("R-907: a PR spec that does not read source, a PR source file that does, and a removed spec stay on the wide rule; an unreadable PR spec is unknown", () => {
+  const other = verdict({
+    lag: 45,
+    paths: ["apps/mobile/__tests__/other.test.ts"],
+    delta: delta("docs/x.md"),
+    readPr: src({ "apps/mobile/__tests__/other.test.ts": "it('adds', () => {});" }),
+  });
+  assert.equal(other.ok, true, other.detail);
+  const loader = verdict({
+    lag: 45,
+    paths: ["apps/api/src/common/loader.ts"],
+    delta: delta("docs/x.md"),
+    readPr: src({ "apps/api/src/common/loader.ts": "const t = readFileSync(p);" }),
+  });
+  assert.equal(loader.ok, true, loader.detail);
+  const unreadable = verdict({
+    lag: 45,
+    paths: ["apps/api/src/common/no-bare-cron.spec.ts"],
+    delta: delta("docs/x.md"),
+    readPr: () => null,
+  });
+  assert.equal(unreadable.ok, false);
+  assert.match(unreadable.detail, /unknown|unreadable/);
+});
