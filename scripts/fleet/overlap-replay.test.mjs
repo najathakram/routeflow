@@ -10,6 +10,7 @@ const config = {
   maxBehindNoOverlap: 60,
   strictFreshPrefixes: ["apps/api/prisma/", "packages/pricing/"],
   strictFreshFiles: ["packages/types/api/enums.ts"],
+  strictFreshNames: ["package.json", "package-lock.json"],
   dbPrefixes: ["apps/api/prisma/"],
 };
 const sha = (c) => c.repeat(40);
@@ -127,4 +128,35 @@ test("the summary counts red pairs, refusals and how many green merges the 60 ru
   assert.match(out.text, /by clause \(all merges\): .*non-desk commit 1/);
   assert.match(out.text, /1 merge\(s\) more than 20 behind are refused ONLY by the non-desk rule/);
   assert.equal(out.exitCode, 0);
+});
+
+test("recall mode: forceLag judges a 2-behind red merge as 45 behind, assumeDesk drops the non-desk clause, failed checks are shown", () => {
+  const list = [
+    [
+      merge(11, "d"),
+      facts({
+        red: true,
+        lag: 2,
+        failed: ["Lane api-unit-1/3 (failure)"],
+        paths: ["apps/api/src/orders/orders-x.service.ts"],
+        delta: [{ filename: "apps/api/package.json", status: "modified" }],
+        commits: [{ sha: sha("9"), subject: "hand merge (#5)" }],
+      }),
+    ],
+  ];
+  const real = run(list)[0];
+  assert.equal(real.covered, false, "2 behind: outside the rule as recorded");
+  const rows = replayRows({
+    merges: list.map(([m]) => m),
+    config,
+    factsOf: (m) => list.find(([x]) => x.pr === m.pr)[1],
+    forceLag: 45,
+    assumeDesk: true,
+  });
+  assert.equal(rows[0].covered, true);
+  assert.equal(rows[0].lag, 45);
+  assert.equal(rows[0].ok, false, "a toolchain file in the delta is refused on content alone");
+  assert.match(rows[0].detail, /apps\/api\/package\.json/);
+  assert.deepEqual(rows[0].failed, ["Lane api-unit-1/3 (failure)"]);
+  assert.match(renderReplay(rows).text, /\[failed: Lane api-unit-1\/3 \(failure\)\]/);
 });
