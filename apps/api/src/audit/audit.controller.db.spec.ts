@@ -198,6 +198,36 @@ describeDb("audit routes (real Postgres, real RolesGuard)", () => {
     expect(JSON.stringify(opNoCost.body)).not.toMatch(/standardCost/);
   });
 
+  it("T33a: a pre-v1 pack-size row shows cost figures, so it reaches only a caller who may see cost", async () => {
+    // Written as the pre-v1 writer stored it (no envelope `v`); the legacy adapter maps its cost keys (COST area).
+    await prisma.auditLog.create({
+      data: {
+        tenantId,
+        userId: staff.admin,
+        action: "product.pack_introduced",
+        entityType: "Product",
+        entityId: productId,
+        meta: { from: null, to: 12, stockBefore: 24, stockAfter: 2, costBefore: 1, costAfter: 12 },
+      },
+    });
+    const path = `/audit/history?entityType=Product&entityId=${productId}`;
+    const packRow = (r: { body: { entries: { action: string }[] } }) =>
+      r.body.entries.find((e) => e.action === "product.pack_introduced");
+
+    const opNoCost = await get(path, "opNoCost", "OPERATOR");
+    expect(opNoCost.status).toBe(200);
+    expect(packRow(opNoCost)).toBeUndefined();
+
+    const admin = await get(path, "admin", "TENANT_ADMIN");
+    expect(admin.status).toBe(200);
+    expect(packRow(admin)).toMatchObject({
+      label: "Pack size introduced",
+      area: "COST",
+      before: { packSize: null, stock: 24, cost: 1 },
+      after: { packSize: 12, stock: 2, cost: 12 },
+    });
+  });
+
   it("T32: a buyer token is refused on both routes; no token is refused", async () => {
     expect((await get(history(), "buyer", "CUSTOMER")).status).toBe(403);
     expect((await get("/audit/activity", "buyer", "CUSTOMER")).status).toBe(403);

@@ -201,6 +201,17 @@ describe("COST-area rows follow the caller's cost access", () => {
     expect(hiddenOf(calls[0].where)).toContain("product.cost-changed");
   });
 
+  it("costVisible false: a pre-v1 product.pack_introduced row (legacy adapter, COST) is left out too (T33a)", async () => {
+    const { db: d, calls } = db();
+    await readAuditHistory(d, {
+      tenantId: "t1",
+      tenantContext: ctx("t1"),
+      entity: product,
+      costVisible: false,
+    });
+    expect(hiddenOf(calls[0].where)).toContain("product.pack_introduced");
+  });
+
   it("costVisible false: the feed leaves them out too, even when the COST area is asked for", async () => {
     const { db: d, calls } = db();
     await readAuditHistory(d, {
