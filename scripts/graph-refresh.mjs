@@ -26,6 +26,8 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { findPython, probePort } from "./graph.mjs";
+import { PATIENT } from "./lib/graph-python.mjs";
+import { buildTimeoutMs } from "./lib/graph-limits.mjs";
 import { stampGraph } from "./lib/graph-stamp.mjs";
 
 const require = createRequire(import.meta.url);
@@ -33,7 +35,6 @@ const core = require("./lib/graph-core.cjs");
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, "..");
-const BUILD_TIMEOUT_MS = 3600 * 1000;
 const SIDECARS = [".graphify_labels.json", ".graphify_labels.json.sig", ".graphify_root"];
 
 export const USAGE = `graph-refresh.mjs: refresh the machine's graph host
@@ -443,7 +444,7 @@ function runUpdate(py, host, files) {
     return spawnSync(py, ["-I", "-X", "utf8", "-m", "graphify", "update", host], {
       cwd: host,
       stdio: "inherit",
-      timeout: BUILD_TIMEOUT_MS,
+      timeout: buildTimeoutMs(false),
       env,
     });
   }
@@ -453,7 +454,7 @@ function runUpdate(py, host, files) {
     return spawnSync(py, ["-I", "-X", "utf8", "-c", core.INCREMENTAL_PY, host, list], {
       cwd: host,
       stdio: "inherit",
-      timeout: BUILD_TIMEOUT_MS,
+      timeout: buildTimeoutMs(true),
       env,
     });
   } finally {
@@ -467,13 +468,13 @@ async function refreshBuild(o) {
   if (a.code !== undefined) return a.code;
   const { host, graph, target, built } = a;
   const incremental = o.incremental && !!built?.sha;
-  const py = findPython();
+  const py = findPython(process.env, PATIENT);
   const steps = [
     `git -C ${host} checkout -f --detach ${target.slice(0, 9)}`,
     "re-apply the overlay (.graphifyignore code-only list + source export condition)",
     incremental
       ? `${py || "<graphify python NOT FOUND>"} graphify.watch._rebuild_code(changed_paths = git diff ${built.sha.slice(0, 9)}..${target.slice(0, 9)})   (no slot, no --force)`
-      : `${py || "<graphify python NOT FOUND>"} -m graphify update ${host}   (timeout ${BUILD_TIMEOUT_MS / 1000} s, no --force)`,
+      : `${py || "<graphify python NOT FOUND>"} -m graphify update ${host}   (timeout ${buildTimeoutMs(false) / 1000} s, no --force)`,
     "canary: graph.mjs canary (getTierPrice RequireAddon decrementStockForSale >= 80% of grep's non-test code files)",
     "write graphify-out/BUILT_AT (sha, time, nodes, canary); a failed canary also writes cross-package: blind",
     "prune every dated backup folder except the newest",

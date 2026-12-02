@@ -449,7 +449,8 @@ test("canary: an unreadable file is kept (a read error never flatters recall)", 
 // probe failed to spawn (0xC0000142 class), findPython returned null, and the job wrote "graphify python not
 // found" and a REFRESH-ALERT that kept ops-health RED for the next hour, with the python sitting where it
 // always sits. The probe now retries, and a candidate that exists but never answered is named in the alert.
-import { findPython, pythonProbe } from "../lib/graph-python.mjs";
+import { findPython, pythonProbe, PATIENT } from "../lib/graph-python.mjs";
+import { buildTimeoutMs } from "../lib/graph-limits.mjs";
 
 const PY = "C:/Users/admin/pipx/venvs/graphifyy/Scripts/python.exe";
 const probeEnv = { GRAPHIFY_PY: PY };
@@ -499,6 +500,59 @@ test("findPython: waits between tries (a spawn that failed under load needs the 
   findPython(probeEnv, { exists: () => true, probe: p.probe, sleep: (ms) => naps.push(ms) });
   assert.equal(naps.length, 2);
   assert.ok(naps.every((n) => n >= 1000));
+});
+
+// ---- 12-02 12:11Z: the refresh waited for the box to cool, the box stayed at 98% CPU, three 30 s probes all
+// timed out, "graphify python not found" went on the alert file, and the next try was two hours away. The
+// unattended refresh job probes patiently (more tries, a longer probe, a longer nap); the interactive graph.mjs
+// keeps the quick default.
+test("findPython: the patient refresh settings survive four slow probes in a row", () => {
+  const p = flaky(4);
+  assert.equal(
+    findPython(probeEnv, { exists: () => true, probe: p.probe, sleep: () => {}, ...PATIENT }),
+    PY,
+  );
+  assert.equal(p.calls, 5);
+});
+
+test("findPython: the default stays three quick tries (interactive graph.mjs must not hang)", () => {
+  const p = flaky(4);
+  const only = (x) => x === PY; // Linux also lists pipx/uv venvs under $HOME: count the one candidate only
+  assert.equal(findPython(probeEnv, { exists: only, probe: p.probe, sleep: () => {} }), null);
+  assert.equal(p.calls, 3);
+});
+
+test("findPython: the probe gets the per-try timeout, patient 90 s and default 30 s", () => {
+  const seen = [];
+  const only = (x) => x === PY;
+  findPython(probeEnv, { exists: only, probe: (py, ms) => (seen.push(ms), true), sleep: () => {} });
+  findPython(probeEnv, {
+    exists: only,
+    probe: (py, ms) => (seen.push(ms), true),
+    sleep: () => {},
+    ...PATIENT,
+  });
+  assert.deepEqual(seen, [30_000, 90_000]);
+});
+
+test("findPython: patient naps are long enough for a loaded box to breathe", () => {
+  const naps = [];
+  findPython(probeEnv, {
+    exists: () => true,
+    probe: flaky(2).probe,
+    sleep: (ms) => naps.push(ms),
+    ...PATIENT,
+  });
+  assert.equal(naps.length, 2);
+  assert.ok(naps.every((n) => n >= 10_000));
+});
+
+// ---- 12-02: a full rebuild of 10,740 files under load ran the whole 3600 s and was killed at the last step, so
+// an hour of extraction bought nothing and the alert said "timed out". A full gets three hours; an incremental
+// keeps one hour (it is 32 files, and an hour for that already means something is wrong).
+test("buildTimeoutMs: full 3 h, incremental 1 h", () => {
+  assert.equal(buildTimeoutMs(false), 3 * 3600 * 1000);
+  assert.equal(buildTimeoutMs(true), 3600 * 1000);
 });
 
 test("pythonProbe: the real probe answers for a real python and says no for a missing one", () => {

@@ -29,7 +29,7 @@ on:
       # Files these tests read outside the folders above, directly or through a module they import
       # (scripts/ci/path-filters.test.mjs follows imports transitively and fails when one is missing):
       # gitleaks-config, static-claims, launch-once -> heavy-slot -> janitor, and the merge desk's
-      # registry-root and review-tier chains (#4615), graph-job.test.mjs -> graph-core.cjs, graph-python.mjs and graph-stamp.mjs, and
+      # registry-root and review-tier chains (#4615), graph-job.test.mjs -> graph-core.cjs, graph-python.mjs, graph-limits.mjs and graph-stamp.mjs, and
       # code-map-job.test.mjs -> code-map-gen.mjs -> graph-core.cjs.
       - ".gitleaks.toml"
       - "**/.env.example"
@@ -62,6 +62,7 @@ on:
       - "scripts/lib/scrubbed-git-env.cjs"
       - "scripts/lib/graph-core.cjs"
       - "scripts/lib/graph-python.mjs"
+      - "scripts/lib/graph-limits.mjs"
       - "scripts/lib/graph-stamp.mjs"
       - "scripts/code-map-gen.mjs"
       # scripts/ci/workflows.test.mjs (W-1547 guard) reads the verify chain to see which tests CI runs.
