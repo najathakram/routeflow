@@ -58,7 +58,7 @@ const lineRefused = (message: string) => new BadRequestException(message);
 
 /** A figure the order line cannot carry (line discount, tax rate, free units, unit, wording) must be unchanged. */
 function assertCarriable(it: EditItem, row: StoredRow | null): void {
-  const text = (v: unknown) => String(v ?? "").trim();
+  const text = (v: string | null | undefined) => (v ?? "").trim();
   const changed: string[] = [];
   if (it.discount != null && money(it.discount) !== money(row?.discount)) changed.push("discount");
   if (it.taxRate != null && row && num(it.taxRate) !== num(row.taxRate)) changed.push("tax rate");
@@ -185,7 +185,7 @@ export function headerChanges(inv: Record<string, any>, dto: UpdateInvoiceDto): 
   const day = (v: unknown) => (v ? new Date(v as string).toISOString().slice(0, 10) : null);
   for (const k of ["issueDate", "dueDate", "depositDueDate"])
     if (d[k] !== undefined && day(d[k]) !== day(inv[k])) out.push(k);
-  const text = (v: unknown) => String(v ?? "").trim();
+  const text = (v: string | null | undefined) => (v ?? "").trim();
   for (const k of ["notes", "terms", "paymentTermsLabel", "referenceNumber", "subject"])
     if (d[k] !== undefined && text(d[k]) !== text(inv[k])) out.push(k);
   if (d.customerId !== undefined && d.customerId !== inv.customerId) out.push("customerId");
@@ -205,7 +205,7 @@ export async function translateInvoiceEdit(
   inv: Record<string, any>,
   dto: UpdateInvoiceDto,
   actor: JwtPayload | undefined,
-): Promise<unknown | null> {
+): Promise<unknown> {
   if (!inv.orderId || !dto.items || inv.status === InvoiceStatus.DRAFT) return null; // order-less, header-only, a draft
   const tenantId = deps.prisma.getTenantId();
   if (!(await isInvoiceLed(deps.featureConfig, tenantId))) return null; // switch off: today's 409 ORDER_LINKED
@@ -275,11 +275,7 @@ export class InvoiceSaleEditor implements OnModuleInit, SaleEditPort {
     this.invoices.attachSaleEditor(this);
   }
 
-  edit(
-    inv: Record<string, any>,
-    dto: UpdateInvoiceDto,
-    actor?: JwtPayload,
-  ): Promise<unknown | null> {
+  edit(inv: Record<string, any>, dto: UpdateInvoiceDto, actor?: JwtPayload): Promise<unknown> {
     const { prisma, featureConfig, orders, invoices } = this;
     return translateInvoiceEdit({ prisma, featureConfig, orders, invoices }, inv, dto, actor);
   }

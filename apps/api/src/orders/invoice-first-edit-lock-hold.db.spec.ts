@@ -209,9 +209,10 @@ describeDb("IF-1S PR 3: an invoice-led edit's product lock hold, real Postgres",
     await poller;
     const total = Date.now() - started;
     const hold = held.length ? held[held.length - 1] - held[0] + POLL_MS : 0;
-    // eslint-disable-next-line no-console
-    console.log(
-      `IF-1S PR 3 lock hold: ${hold} ms over ${held.length} refused tries; whole edit ${total} ms`,
+    // One greppable line in the CI log (stderr: shown whatever the reporter or --silent does), pass or fail.
+    process.stderr.write(
+      `[IF1S-PR3-LOCK-HOLD] hold=${hold}ms tries=${held.length} edit=${total}ms (limit 1000ms)
+`,
     );
     expect(await h.prisma.stockMovement.count({ where: { tenantId: s.tenantId } })).toBe(
       s.baseline + LINES,

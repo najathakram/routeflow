@@ -101,5 +101,5 @@ export function saleRevisionOf(
 
 /** IF-1S PR 3: the sale editor InvoicesService calls for an admin's issued line edit (`null`: not a sale correction). */
 export interface SaleEditPort {
-  edit(inv: Record<string, any>, dto: object, actor?: object): Promise<unknown | null>;
+  edit(inv: Record<string, any>, dto: object, actor?: object): Promise<unknown>; // null: not a sale correction
 }
