@@ -56,6 +56,12 @@ import { parseImportMoney, parseImportNumber } from "./parse-import-number";
 import { parse } from "csv-parse/sync";
 import { ImportEntityType, InvoiceStatus, UserRole } from "@prisma/client";
 import { importInventory, type InventoryImportOptions } from "./inventory-import";
+import {
+  PRICE_PACK_CHANGED_WARNING,
+  isPackAnchoredPrice,
+  packChangedSinceExport,
+  splitReadOnlyColumns,
+} from "./product-export-round-trip";
 import * as bcrypt from "bcrypt";
 import * as crypto from "crypto";
 import { addressStateFields } from "../customers/address-state";
@@ -2652,7 +2658,10 @@ export class ImportService {
     const errors: string[] = [];
     const rowPlans: ImportRowPlan[] = [];
     const skippedRows: { row: number; label: string; reason: string }[] = [];
-    const warnings: string[] = [];
+    // B1567 PR-3 (Q5-O2): the export's read-only columns are named once, never as unknown.
+    const { unknownColumns, readOnlyWarning } = splitReadOnlyColumns(resolved.unknownColumns);
+    const warnings: string[] = readOnlyWarning ? [readOnlyWarning] : [];
+    const priceAnchored = isPackAnchoredPrice(resolved.byField.pricePerUnit);
     let packCostAbovePiece = 0;
 
     // Parse every row up front so an in-file name-ambiguity pre-scan can run before matching.
@@ -2699,7 +2708,7 @@ export class ImportService {
         rows: [],
         skippedRows: [],
         warnings: [],
-        unknownColumns: resolved.unknownColumns,
+        unknownColumns,
         skippedColumns,
         dryRun: false,
         queued: { jobId, rows: famCellCount },
@@ -3047,6 +3056,14 @@ export class ImportService {
             skipRow(packSkipReason);
             continue;
           }
+          if (
+            priceAnchored &&
+            "pricePerUnit" in changes &&
+            packChangedSinceExport(parsed.values.unitsPerBox, existing.unitsPerBox)
+          ) {
+            delete changes.pricePerUnit; // the price only; the row's other cells still apply
+            rowWarnings.push(PRICE_PACK_CHANGED_WARNING);
+          }
           // SA-823: on a Family row the variant label (not the Item Name cell) is what the name becomes.
           if (fam) delete changes.name;
           const regroup =
@@ -3286,7 +3303,7 @@ export class ImportService {
       rows: rowPlans,
       skippedRows,
       warnings,
-      unknownColumns: resolved.unknownColumns,
+      unknownColumns,
       skippedColumns,
       dryRun,
       ...(families ? { families } : {}),
