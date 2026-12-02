@@ -263,6 +263,92 @@ describe("push-guard.mjs contract (B897)", () => {
     it("no stdin refs and no --base: nothing to check, exit 0", () => {
       expect(guard([], {}, "").status).toBe(0);
     });
+
+    // 2026-12-02: `git push origin <sha>:refs/heads/b` from a tree whose HEAD was another commit ran the
+    // pre-push gate (verify, size ratchet) on THAT tree's HEAD, so the pushed commit went out unverified.
+    describe("the pushed sha must be this tree's HEAD (the gate verifies HEAD, not the pushed commit)", () => {
+      beforeEach(() => git(repo, "update-ref", "refs/remotes/origin/master", base));
+
+      it("refuses a code commit that is not HEAD, naming both shas and a code file", () => {
+        write("src/a.ts", "export const a = 1;\n");
+        const other = commit("code commit, pushed by sha");
+        write("src/b.ts", "export const b = 2;\n");
+        const head = commit("this tree's HEAD");
+        const res = guard([], {}, `refs/heads/x ${other} refs/heads/x ${ZERO}\n`);
+        expect(res.status).toBe(1);
+        expect(res.stderr).toContain(other.slice(0, 10));
+        expect(res.stderr).toContain(head.slice(0, 10));
+        expect(res.stderr).toMatch(/not this tree's HEAD/);
+        expect(res.stderr).toContain("src/a.ts");
+      });
+
+      it("passes the same commit when it IS HEAD", () => {
+        write("src/a.ts", "export const a = 1;\n");
+        const head = commit("code");
+        expect(guard([], {}, `refs/heads/x ${head} refs/heads/x ${ZERO}\n`).status).toBe(0);
+      });
+
+      it("passes a docs-only commit that is not HEAD (the code-map job pushes a commit-tree build by sha)", () => {
+        write(".claude/code-map/INDEX.md", "# map\n");
+        write("docs/a.md", "a\n");
+        const docs = commit("docs only");
+        write("src/b.ts", "export const b = 2;\n");
+        commit("HEAD moves on");
+        expect(guard([], {}, `refs/heads/map ${docs} refs/heads/map ${ZERO}\n`).status).toBe(0);
+      });
+
+      it("refuses when ANY pushed ref is a code commit other than HEAD, even next to a HEAD push", () => {
+        write("src/a.ts", "export const a = 1;\n");
+        const other = commit("code");
+        write("src/b.ts", "export const b = 2;\n");
+        const head = commit("HEAD");
+        const stdin = `refs/heads/h ${head} refs/heads/h ${ZERO}\nrefs/heads/o ${other} refs/heads/o ${ZERO}\n`;
+        expect(guard([], {}, stdin).status).toBe(1);
+      });
+
+      it("a non-HEAD push with no change against its base passes (nothing to verify)", () => {
+        write("src/b.ts", "export const b = 2;\n");
+        commit("HEAD");
+        expect(guard([], {}, `refs/heads/m ${base} refs/heads/m ${ZERO}\n`).status).toBe(0);
+      });
+
+      it("the audited override lets a non-HEAD code push through and logs why", () => {
+        write("src/a.ts", "export const a = 1;\n");
+        const other = commit("code");
+        write("src/b.ts", "export const b = 2;\n");
+        commit("HEAD");
+        const res = guard(
+          [],
+          { PUSH_GUARD_OVERRIDE_REASON: "verified in its own tree first" },
+          `refs/heads/x ${other} refs/heads/x ${ZERO}\n`,
+        );
+        expect(res.status).toBe(0);
+        const log = fs.readFileSync(path.join(repo, ".git", "push-guard.log"), "utf8");
+        expect(log).toContain("verified in its own tree first");
+        expect(log).toMatch(/not this tree's HEAD/);
+      });
+
+      it("--base/--head mode (no hook stdin) is unaffected", () => {
+        write("src/a.ts", "export const a = 1;\n");
+        const other = commit("code");
+        write("src/b.ts", "export const b = 2;\n");
+        commit("HEAD");
+        expect(guard(["--base", base, "--head", other]).status).toBe(0);
+      });
+    });
+  });
+
+  it("push-guard's docs-only rule is the same text as skip-verify-audit's (hook fixtures copy each file alone, so neither can import the other)", () => {
+    const read = (f: string) =>
+      fs.readFileSync(path.resolve(__dirname, "../../../../scripts", f), "utf8");
+    const rule = (src: string) => {
+      const start = src.indexOf("const CLAUDE_DOCS_SUBTREE_RE");
+      const end = src.indexOf("\n}\n", src.indexOf("function isDocsPath"));
+      expect(start).toBeGreaterThan(-1);
+      expect(end).toBeGreaterThan(start);
+      return src.slice(start, end);
+    };
+    expect(rule(read("push-guard.mjs"))).toBe(rule(read("skip-verify-audit.mjs")));
   });
 
   it("the fixture env comes from the shared scrub and carries no GIT_* variable", () => {

@@ -14,6 +14,12 @@
 //      history). Only ADDS count: touching a file already tracked under such a directory is fine.
 //   2. adds more than SIZE_CAP_BYTES (5 MiB) of new blobs in total, outside the heavy-files
 //      policy's allow-listed asset directories (CLAUDE.md "Heavy files policy").
+//   3. (hook mode) pushes a commit that is NOT this tree's HEAD and changes code against its base.
+//      The rest of pre-push (size ratchet, verify) checks the pushing tree's HEAD, so
+//      `git push origin <sha>:refs/heads/b` from a tree on another commit sent <sha> out unverified
+//      (2026-12-02, #4795/#4796). A docs-only range passes (nothing to verify: the code-map job pushes
+//      a commit-tree build by sha), and so does a range with no change. Push from the tree whose
+//      HEAD is the commit.
 //
 // Range: for an update, the remote sha; for a new branch, the merge-base with origin/master. Commits
 // already reachable from ANY origin/* ref are excluded (`--remotes=origin`), so a merge of master, a
@@ -51,6 +57,26 @@ export const SIZE_ALLOWLIST_PREFIXES = [
   "apps/web/fonts/",
 ];
 const ZERO = /^0+$/;
+
+// Rule 3's docs-only test. A copy of scripts/skip-verify-audit.mjs's rule, kept identical by
+// push-guard-script.spec.ts: the hook fixtures copy each script alone, so neither can import a lib.
+// Inert paths only. `.claude/` is NOT documentation wholesale: `npm run verify` itself executes
+// `.claude/skills/bug-hunt/scripts/scan-signatures.mjs` and `.claude/hooks/stop.mjs` gates turns,
+// so those subtrees are code. Only the registry/notes subtrees count as docs, and only for
+// non-executable files inside them.
+const CLAUDE_DOCS_SUBTREE_RE = /^\.claude\/(code-map|lessons|campaign|pipeline)\//i;
+const EXECUTABLE_EXT_RE = /\.(mjs|js|cjs|ts|sh)$/i;
+
+function isDocsPath(file) {
+  if (/^docs\//i.test(file)) return true;
+  if (/\.md$/i.test(file)) return true;
+  const base = file.split("/").pop() ?? "";
+  if (/^(CHANGELOG|README)/i.test(base)) return true;
+  if (CLAUDE_DOCS_SUBTREE_RE.test(file) && !EXECUTABLE_EXT_RE.test(file)) return true;
+  return false;
+}
+
+export const isDocsOnly = (files) => files.length > 0 && files.every(isDocsPath);
 
 function git(args, opts = {}) {
   return spawnSync("git", args, { encoding: "utf8", maxBuffer: 256 * 1024 * 1024, ...opts });
@@ -166,9 +192,27 @@ function refsToCheck(opts) {
   for (const line of input.split("\n")) {
     const [localRef, localSha, , remoteSha] = line.trim().split(/\s+/);
     if (!localSha || ZERO.test(localSha)) continue; // a deletion pushes no commits
-    out.push({ base: null, head: localSha, remoteSha, label: localRef });
+    out.push({ base: null, head: localSha, remoteSha, label: localRef, hook: true });
   }
   return out;
+}
+
+/** Rule 3: a pushed commit other than HEAD that changes code goes out unverified. null = fine. */
+function notHeadProblem(ref, base, treeHead) {
+  if (ref.head === treeHead) return null;
+  const diff = git(["diff", "--name-only", "-z", base, ref.head]);
+  if (diff.status !== 0)
+    throw new Error(
+      `could not diff ${base.slice(0, 10)}..${ref.head.slice(0, 10)}: ${diff.stderr.trim()}`,
+    );
+  const files = diff.stdout.split(" ").filter(Boolean);
+  if (files.length === 0 || isDocsOnly(files)) return null;
+  const code = files.filter((f) => !isDocsPath(f));
+  return (
+    `pushes ${ref.head.slice(0, 10)}, which is not this tree's HEAD (${treeHead.slice(0, 10)}): the pre-push gate ` +
+    `verifies HEAD, so this commit would go out unverified (${code.length} code file(s), e.g. ${code.slice(0, 3).join(", ")}). ` +
+    `Push it from the tree whose HEAD is ${ref.head}.`
+  );
 }
 
 function audit(reason, summary) {
@@ -184,11 +228,17 @@ function main() {
   const override = (process.env.PUSH_GUARD_OVERRIDE_REASON ?? "").trim();
   const problems = [];
   let failedResolve = null;
+  let treeHead = null;
   for (const ref of refsToCheck(opts)) {
     try {
       const base = ref.base ?? resolveBase(ref.head, ref.remoteSha);
       const result = evaluateAdditions(collectAdditions(base, ref.head));
       for (const p of result.problems) problems.push(`${ref.label}: ${p}`);
+      if (ref.hook) {
+        treeHead ??= git(["rev-parse", "HEAD"]).stdout.trim();
+        const p = notHeadProblem(ref, base, treeHead);
+        if (p) problems.push(`${ref.label}: ${p}`);
+      }
     } catch (e) {
       failedResolve = e.message;
     }
@@ -218,7 +268,7 @@ function main() {
   }
   console.error(
     `push-guard: refusing this push.\n${detail}\n\n` +
-      "  Fix: remove the files (`git rm -r --cached <dir>`), make sure the directory is in .gitignore, and\n" +
+      "  Build/cache or size refusals: remove the files (`git rm -r --cached <dir>`), make sure the directory is in .gitignore, and\n" +
       "  rebuild the commit so the files never enter history; do not just delete them in a later commit.\n" +
       '  Deliberate exception: PUSH_GUARD_OVERRIDE_REASON="why" git push (audited to <git-dir>/push-guard.log).',
   );
