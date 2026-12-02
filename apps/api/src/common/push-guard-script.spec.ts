@@ -70,7 +70,7 @@ describe("push-guard.mjs contract (B897)", () => {
       cwd: repo,
       encoding: "utf8",
       input,
-      env: { ...CLEAN_GIT_ENV, PUSH_GUARD_OVERRIDE_REASON: "", ...env },
+      env: { ...CLEAN_GIT_ENV, PUSH_GUARD_OVERRIDE_REASON: "", SKIP_VERIFY: "", ...env },
     });
   }
 
@@ -326,6 +326,16 @@ describe("push-guard.mjs contract (B897)", () => {
         const log = fs.readFileSync(path.join(repo, ".git", "push-guard.log"), "utf8");
         expect(log).toContain("verified in its own tree first");
         expect(log).toMatch(/not this tree's HEAD/);
+      });
+
+      it("SKIP_VERIFY=1 is exempt: verify is skipped for every pushed sha anyway, and skip-verify-audit gates it (B892)", () => {
+        write("src/a.ts", "export const a = 1;\n");
+        const other = commit("code");
+        write("src/b.ts", "export const b = 2;\n");
+        commit("HEAD");
+        const stdin = `refs/heads/x ${other} refs/heads/x ${ZERO}\n`;
+        expect(guard([], { SKIP_VERIFY: "1" }, stdin).status).toBe(0);
+        expect(guard([], { SKIP_VERIFY: "0" }, stdin).status).toBe(1);
       });
 
       it("--base/--head mode (no hook stdin) is unaffected", () => {

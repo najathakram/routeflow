@@ -234,7 +234,9 @@ function main() {
       const base = ref.base ?? resolveBase(ref.head, ref.remoteSha);
       const result = evaluateAdditions(collectAdditions(base, ref.head));
       for (const p of result.problems) problems.push(`${ref.label}: ${p}`);
-      if (ref.hook) {
+      // SKIP_VERIFY=1 skips verify for every pushed sha, HEAD included; skip-verify-audit gates and logs
+      // the pushed refs (B892), so this rule only bites when verify will actually run.
+      if (ref.hook && process.env.SKIP_VERIFY !== "1") {
         treeHead ??= git(["rev-parse", "HEAD"]).stdout.trim();
         const p = notHeadProblem(ref, base, treeHead);
         if (p) problems.push(`${ref.label}: ${p}`);
