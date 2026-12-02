@@ -53,6 +53,7 @@
 - `apps/api/src/common/pagination.ts`: `MAX_LIST_LIMIT`, `clampLimit(limit, fallback, max)`
 - `apps/api/src/common/paid-instant.ts`: `isDateOnly(input)`, `givenPaidInstant(input, zone, now, field)`, `paidInstantOf(input, zone, now, field)`, `keptPaidInstantOf(input, stored, zone, now, field)`, `keptGivenPaidInstant(input, stored, zone, now, field)`, `settledInstantOf(input, zone, now)`
 - `apps/api/src/common/pdf-date.ts`: `fmtPdfDate(val)`
+- `apps/api/src/common/pdf-how-to-pay.tsx`: `PdfHowToPay({…})`
 - `apps/api/src/common/pdf-letterhead.ts`: `loadPdfLetterhead(prisma, storage, logger)`
 - `apps/api/src/common/pg-session.ts`: `APP_SESSION_TIME_ZONE_SQL`, `utcPoolConfig(config)`
 - `apps/api/src/common/pricing-rules-ready.ts`: `pricingRulesNotReady()`, `assertOrderUnitSwitchAllowed()`, `assertTierRulesAllowed(rules)`

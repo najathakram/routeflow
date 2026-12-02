@@ -17,6 +17,7 @@
 - `apps/api/src/invoices/dto/duplicate-invoice.dto.ts`: `DuplicateInvoiceDto`
 - `apps/api/src/invoices/dto/kpi-summary.dto.ts`: `KpiSummaryDto`
 - `apps/api/src/invoices/dto/list-invoices.dto.ts`: `ListInvoicesDto`
+- `apps/api/src/invoices/dto/payment-preview.dto.ts`: `PaymentPinDto`, `PaymentPreviewDto`
 - `apps/api/src/invoices/dto/price-adjustment.dto.ts`: `PriceAdjustmentItemDto`, `PriceAdjustmentDto`
 - `apps/api/src/invoices/dto/unvoid-invoice.dto.ts`: `UnvoidInvoiceDto`
 - `apps/api/src/invoices/dto/update-invoice-terms.dto.ts`: `UpdateInvoiceTermsDto`
@@ -107,6 +108,9 @@
 - `apps/api/src/invoices/paid-window-bounds.ts`: `tenantCalendarDayStart(dateStr, timeZone)`, `tenantCalendarDayEnd(dateStr, timeZone)`
 - `apps/api/src/invoices/partial-invoice-cas.ts`: `assertPartialRequestShape(items)`, `INVOICE_LINE_CAS_FIELDS`, `bumpInvoicedQtyCas(tx, items, itemById)`
 - `apps/api/src/invoices/partial-price-follow.ts`: `interface FollowDeps`, `type FollowLedgerResync`, `noFollow()`, `hasLiveOrderInvoice(db, orderId)`, `interface FollowDraftPlan`, `interface FollowPlan`, `planPartialPriceFollow(deps, db, orderId)`, `applyPartialPriceFollow(deps, db, orderId, resyncLedger)`
+- `apps/api/src/invoices/payment-allocation.controller.ts`: `PaymentAllocationController{preview(dto)}`
+  - routes: `POST /invoices/payments/preview preview`
+- `apps/api/src/invoices/payment-allocation.service.ts`: `type HandSplitMode`, `HAND_SPLIT_MODE`, `interface PaymentPlanRequest`, `interface PlanScope`, `planScopeOf(prisma)`, `planPayment(db, at, req)`, `mayHandSplit(prisma, principal)`, `checkHandSplit(db, req, ctx)`, `withFreshPlan(db, at, e, req)`, `PaymentAllocationService{preview(req)}`
 - `apps/api/src/invoices/payment-edit-dates.ts`: `resolveEditedPaymentDates(tx, dto, payment, tz)`
 - `apps/api/src/invoices/payment-edit-ref.ts`: `interface StoredPaymentKey`, `interface PaymentEditBody`, `interface EditKey`, `editDedupeKey(stored, dto)`, `editLockKey(key)`, `interface RefOpts`, `type RefCtx`, `interface PaymentEditRef`, `withPaymentEditRef(prisma, ids, dto, opts, fn)`
 - `apps/api/src/invoices/payment-idempotency.ts`: `type PaymentKeyState`, `PAYMENT_KEY_RESOLVED_MESSAGE`, `paymentKeyResolvedConflict()`, `paymentKeyInFlightConflict()`, `{PaymentKeyScope}`, `interface PaymentKeyRequest`, `interface PaymentKeyHooks`, `interface PaymentKeyRefs`, `interface KeyedWriterOpts`, `PaymentKeyTaken`, `PaymentKeySettleMismatch`, `interface PaymentKeyDeps`, `paymentRequestHash(req)`, `withKeyHooks(opts, hooks)`, `withCurrentState(deps, scope, stored)`, `withPaymentKey(deps, key, scope, req, write)`, `interface KeyedPayment`, `keyedPayment(deps, keyed, opts, write)`, `standalonePaymentKey(dto)`, `invoicePaymentKey(invoiceId, dto)`, `advancePaymentKey(customerId, dto)`

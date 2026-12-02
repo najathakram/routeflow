@@ -4,7 +4,7 @@
 > One file per module: every source file with its exports, public methods and routes. Use it to find
 > the file before opening anything; the hand-written area files explain WHY. Source sha: `_meta.json` `generated.sha`.
 
-3789 files in 129 modules.
+3796 files in 129 modules.
 
 - api `apps/api/src/`: 6 files, [_root](api/_root.md)
 - api `apps/api/src/analytics/`: 4 files, [analytics](api/analytics.md)
@@ -12,11 +12,11 @@
 - api `apps/api/src/audit/`: 8 files, [audit](api/audit.md)
 - api `apps/api/src/auth/`: 53 files, [auth](api/auth.md)
 - api `apps/api/src/authorizations/`: 13 files, [authorizations](api/authorizations.md)
-- api `apps/api/src/billing/`: 167 files, [billing](api/billing.md)
+- api `apps/api/src/billing/`: 168 files, [billing](api/billing.md)
 - api `apps/api/src/bookkeeping/`: 7 files, [bookkeeping](api/bookkeeping.md)
 - api `apps/api/src/buyer/`: 50 files, [buyer](api/buyer.md)
 - api `apps/api/src/catalog-copy/`: 5 files, [catalog-copy](api/catalog-copy.md)
-- api `apps/api/src/common/`: 98 files, [common](api/common.md)
+- api `apps/api/src/common/`: 99 files, [common](api/common.md)
 - api `apps/api/src/config/`: 2 files, [config](api/config.md)
 - api `apps/api/src/credit-notes/`: 19 files, [credit-notes](api/credit-notes.md)
 - api `apps/api/src/crm/`: 12 files, [crm](api/crm.md)
@@ -30,7 +30,7 @@
 - api `apps/api/src/gateways/`: 3 files, [gateways](api/gateways.md)
 - api `apps/api/src/import/`: 38 files, [import](api/import.md)
 - api `apps/api/src/inventory/`: 53 files, [inventory](api/inventory.md)
-- api `apps/api/src/invoices/`: 135 files, [invoices](api/invoices.md)
+- api `apps/api/src/invoices/`: 138 files, [invoices](api/invoices.md)
 - api `apps/api/src/legacy-import/`: 39 files, [legacy-import](api/legacy-import.md)
 - api `apps/api/src/messages/`: 5 files, [messages](api/messages.md)
 - api `apps/api/src/messaging/`: 21 files, [messaging](api/messaging.md)
@@ -65,7 +65,7 @@
 - api `apps/api/src/stripe-connect/`: 5 files, [stripe-connect](api/stripe-connect.md)
 - api `apps/api/src/supplier-statements/`: 7 files, [supplier-statements](api/supplier-statements.md)
 - api `apps/api/src/suppliers/`: 6 files, [suppliers](api/suppliers.md)
-- api `apps/api/src/system-config/`: 18 files, [system-config](api/system-config.md)
+- api `apps/api/src/system-config/`: 19 files, [system-config](api/system-config.md)
 - api `apps/api/src/tenant/`: 12 files, [tenant](api/tenant.md)
 - api `apps/api/src/tenants/`: 9 files, [tenants](api/tenants.md)
 - api `apps/api/src/tobacco/`: 9 files, [tobacco](api/tobacco.md)
@@ -133,5 +133,5 @@
 - packages `packages/pricing/`: 94 files, [pricing](packages/pricing.md)
 - packages `packages/returns/`: 4 files, [returns](packages/returns.md)
 - packages `packages/scanning/`: 13 files, [scanning](packages/scanning.md)
-- packages `packages/types/`: 132 files, [types](packages/types.md)
+- packages `packages/types/`: 133 files, [types](packages/types.md)
 - packages `packages/ui/`: 42 files, [ui](packages/ui.md)

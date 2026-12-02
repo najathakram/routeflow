@@ -27,7 +27,7 @@
 - api `apps/api/src/storage/` (3 files)
 - api `apps/api/src/stripe-connect/` (5 files)
 - api `apps/api/src/suppliers/` (6 files)
-- api `apps/api/src/system-config/` (18 files)
+- api `apps/api/src/system-config/` (19 files)
 - api `apps/api/src/tenant/` (12 files)
 - api `apps/api/src/tobacco/` (9 files)
 - api `apps/api/src/tracked-categories/` (11 files)

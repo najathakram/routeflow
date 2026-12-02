@@ -10,6 +10,7 @@
 - `apps/api/src/system-config/dto/update-invoice-settings.dto.ts`: `VALID_TERMS`, `UpdateInvoiceSettingsDto`
 - `apps/api/src/system-config/dto/update-route-settings.dto.ts`: `UpdateRouteSettingsDto`
 - `apps/api/src/system-config/financial-wipe-guard.ts`: `interface RegulatedRecordsDb`, `FINANCIAL_WIPE_BLOCKED_REGULATED_MESSAGE`, `assertNoRegulatedRecords(db, tenantId)`
+- `apps/api/src/system-config/how-to-pay.ts`: `interface HowToPayRow`, `HOW_TO_PAY_LABELS`, `howToPayRows(cfg)`, `howToPayApplies(inv)`
 - `apps/api/src/system-config/nav-layout-settings.ts`: `NAV_LAYOUT_CONFIG_KEY`, `NAV_LAYOUT_MAX_PINNED`, `defaultNavLayout()`, `parseNavLayoutSettings(raw)`, `validateNavLayoutInput(raw)`
 - `apps/api/src/system-config/plaintext-secrets-report.service.ts`: `interface PlaintextSecretCounts`, `PlaintextSecretsReport{onApplicationBootstrap(), counts(), run()}`
 - `apps/api/src/system-config/quick-keys-rank.cache.ts`: `QuickKeysRankCache{get(tenantId, register, windowDays), set(tenantId, register, windowDays, ids), invalidateTenant(tenantId), size()}`

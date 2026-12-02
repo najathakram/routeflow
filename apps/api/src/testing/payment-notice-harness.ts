@@ -34,6 +34,7 @@ export const noticeFacts = (
   termsHoldUntil: new Date("2026-12-29T12:00:00Z"),
   openRfInvoiceCount: 0,
   supersededOpenCount: 0,
+  supersededOpenIds: [],
   claimHeld: false,
   // Tier A: an owner-approved billing start written after the date
   billingStartOverrideAt: new Date("2026-11-30T01:00:00Z"),
