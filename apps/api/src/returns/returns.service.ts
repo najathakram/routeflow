@@ -988,7 +988,33 @@ export class ReturnsService {
       if ("pieces" in g && g.pieces > 0)
         offLine.set(productId, Math.round((g.pieces / g.factor) * 1000) / 1000);
     const invoiced = await this.invoicedQtyOf(order, tx);
-    const frozen = freezeNeverBilled(ret.items, rawLines, basis, others, invoiced, offLine);
+    // R-920 MINOR 1: what other live returns already named on each line, read only when this return names a line
+    const named: any[] = ret.items.some((it) => it.sourceOrderItemId)
+      ? await tx.returnItem.findMany({
+          where: {
+            returnId: { not: ret.id },
+            sourceOrderItemId: { not: null },
+            return: { orderId, kind: "STANDARD", status: { notIn: ["CANCELLED", "REJECTED"] } },
+          },
+          select: { sourceOrderItemId: true, qty: true },
+        })
+      : [];
+    const priorOnLine = new Map<string, number>();
+    for (const o of named ?? [])
+      if (o.sourceOrderItemId)
+        priorOnLine.set(
+          o.sourceOrderItemId,
+          (priorOnLine.get(o.sourceOrderItemId) ?? 0) + Number(o.qty ?? 0),
+        );
+    const frozen = freezeNeverBilled(
+      ret.items,
+      rawLines,
+      basis,
+      others,
+      invoiced,
+      offLine,
+      priorOnLine,
+    );
     const out: any[] = [];
     for (const it of ret.items) {
       const take = frozen.get(it.id) ?? 0;
