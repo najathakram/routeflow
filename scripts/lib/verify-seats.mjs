@@ -563,7 +563,10 @@ export function enterVerifySeat({
   // of a 15-deep queue (4 seats held 20-60 min each), and the retry started again at the back.
   const maxWait = maxWaitMs(env);
   let movedAt = start;
-  let lastRank = -1; // the place seen on the previous poll (-1: none yet)
+  // Progress is ONLY a move past a waiter that queued BEFORE this one (R-879): the fewest FIFO-earlier tickets ahead
+  // seen so far. A ticket that joins ahead later (priority) and leaves again restores the place without a move, so
+  // it never restarts the wait, and a steady priority stream cannot keep a waiter queued without bound.
+  let fewestEarlier = Infinity;
   const waited = () => Math.round((now() - start) / 1000);
   let lastLine = -Infinity;
   const due = () => now() - lastLine >= waitLineMs;
@@ -602,7 +605,11 @@ export function enterVerifySeat({
   };
   const position = () => {
     const q = readQueue();
-    return { rank: q.findIndex((t) => t.name === ticketName), total: q.length };
+    const rank = q.findIndex((t) => t.name === ticketName);
+    // Ticket names sort by enqueue time, so `name < ticketName` is "queued before this waiter".
+    const earlierAhead =
+      rank === -1 ? -1 : q.slice(0, rank).filter((t) => t.name < ticketName).length;
+    return { rank, total: q.length, earlierAhead };
   };
   // A seat taken after this waiter queued, by a holder with no ticket that never queued: a jump (SEAT_JUMP_DIR).
   const noteJumps = (owners) => {
@@ -671,11 +678,11 @@ export function enterVerifySeat({
           `verify takes its own seat, then its own slot). Exit ${SEAT_TIMEOUT_EXIT_CODE}.`,
       };
     }
-    const { rank, total } = position();
-    // Moved up since the last poll (a seat was granted ahead, or a waiter ahead left): the wait starts again. A ticket
-    // that joins ahead (priority) only lowers the place, so it never counts as progress.
-    if (rank !== -1 && lastRank !== -1 && rank < lastRank) movedAt = now();
-    if (rank !== -1) lastRank = rank;
+    const { rank, total, earlierAhead } = position();
+    if (earlierAhead !== -1 && earlierAhead < fewestEarlier) {
+      if (fewestEarlier !== Infinity) movedAt = now(); // moved past an earlier waiter: the wait starts again
+      fewestEarlier = earlierAhead;
+    }
     if (now() - movedAt >= maxWait) {
       dropTicket();
       return {
