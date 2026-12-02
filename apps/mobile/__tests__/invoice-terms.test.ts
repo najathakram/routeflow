@@ -11,6 +11,8 @@ import {
   customDaysBlocksCreate,
   customTermsFromInput,
   daysForTerms,
+  defaultTermsFor,
+  plainInvoiceTermsFields,
   TERM_OPTIONS,
   dueDateFor,
   clearCustomFor,
@@ -258,5 +260,37 @@ describe("R-345d N1/N3: Create sends the settled drafts, and a typed due date dr
     expect(submit).toContain(
       "for (const d of settled.changed) updateDraft(d.id, { terms: d.terms, dueDate: d.dueDate });",
     );
+  });
+});
+
+// C-9 (invoice parity audit 11b): the standalone composer opened on a hard-coded Net 30 and sent the label as `terms`
+// (the long-form Terms & Conditions), so a Net 15 customer was billed Net 30 and the tenant's T&C text was replaced.
+describe("C-9: a new standalone invoice's payment terms (B1545, B1546)", () => {
+  const issue = "2026-12-01";
+
+  it("REG-B1545: a Net 15 customer's invoice is due 15 days after issue, labelled Net 15", () => {
+    const terms = defaultTermsFor("Net 15", "Net 30");
+    const fields = plainInvoiceTermsFields(terms, dueDateFor(issue, terms));
+    expect(fields.dueDate).toBe("2026-12-16"); // today: 2026-12-31 (Net 30)
+    expect(fields).toEqual({ dueDate: "2026-12-16", paymentTermsLabel: "Net 15" });
+  });
+
+  it("REG-B1546: the label is sent as paymentTermsLabel, never as `terms` (the business T&C stays)", () => {
+    expect(plainInvoiceTermsFields("Net 30", "2026-12-31")).not.toHaveProperty("terms");
+  });
+
+  it("the server's own default rule: the customer's term, else the business default, else Net 30", () => {
+    expect(defaultTermsFor(null, "Net 15")).toBe("Net 15");
+    expect(defaultTermsFor(undefined, undefined)).toBe("Net 30");
+    expect(defaultTermsFor("Due on Receipt", "Net 30")).toBe("Due on Receipt");
+  });
+
+  it("a term nothing can date is skipped, as on web (the next default applies)", () => {
+    expect(defaultTermsFor("whenever", "Net 15")).toBe("Net 15");
+    expect(defaultTermsFor("whenever", "someday")).toBe("Net 30");
+  });
+
+  it("a hand-typed due date with no term sends no label", () => {
+    expect(plainInvoiceTermsFields("", "2026-12-20")).toEqual({ dueDate: "2026-12-20" });
   });
 });

@@ -106,3 +106,32 @@ export function dueDateFor(issueDate: string, terms: string): string {
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
 }
+
+/**
+ * C-9 (B1545): the term a new standalone invoice opens on, by the server's own rule (`resolveDefaultTerms`): the
+ * customer's default term, else the business default, else Net 30. As on web, a term nothing can date (`termDays` is
+ * null) is skipped for the next one, so the due date the screen shows is always a real date.
+ */
+export function defaultTermsFor(
+  customerDefault: string | null | undefined,
+  tenantDefault: string | null | undefined,
+): string {
+  for (const t of [customerDefault, tenantDefault]) {
+    const term = t?.trim();
+    if (term && termDays(term) != null) return term;
+  }
+  return DEFAULT_TERMS;
+}
+
+/**
+ * C-9 (B1546): the term fields the standalone invoice create sends. The label travels as `paymentTermsLabel` (the
+ * structured "Net 15" the PDF prints), never as `terms`: that field is the invoice's long-form Terms & Conditions, and
+ * sending a label there replaced the business's own T&C. A hand-typed due date with no term sends no label.
+ */
+export function plainInvoiceTermsFields(
+  terms: string,
+  dueDate: string,
+): { dueDate: string; paymentTermsLabel?: string } {
+  const label = terms.trim();
+  return label ? { dueDate, paymentTermsLabel: label } : { dueDate };
+}

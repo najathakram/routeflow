@@ -168,7 +168,10 @@ export interface CreateInvoiceDto extends RestrictionAck {
   /** Business date of the invoice (YYYY-MM-DD); defaults to today server-side. */
   issueDate?: string;
   dueDate?: string;
+  /** The long-form Terms & Conditions. Omit it to keep the business default (never a "Net 30" label). */
   terms?: string;
+  /** C-9: the structured payment-term label ("Net 15"), as web sends it. */
+  paymentTermsLabel?: string;
   notes?: string;
   /** Invoice-level $ discount — applied AFTER tax (never shrinks the tax base). */
   discount?: number;
