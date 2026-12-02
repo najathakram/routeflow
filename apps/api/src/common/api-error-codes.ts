@@ -1011,6 +1011,8 @@ export const API_ERROR_CODES = {
   AUDIT_REASON_REQUIRED: "AUDIT_REASON_REQUIRED",
   /** 400 from the Activity feed when the asked range is wider than AUDIT_ACTIVITY_DEFAULT_DAYS (30). The feed reads at most 30 days until a (tenantId, createdAt) index lands (W-1504 SA-Q7). */
   AUDIT_RANGE_TOO_WIDE: "AUDIT_RANGE_TOO_WIDE",
+  /** 400 from bulk Set cost when one product appears twice in `items`: which cost wins is ambiguous, so nothing is written (W-1504 R-660). Send each product once. */
+  SET_COST_DUPLICATE_PRODUCT: "SET_COST_DUPLICATE_PRODUCT",
 } as const satisfies Record<string, ApiErrorCode>;
 
 /** The `flag` of a PLAN_GATE body that gates a count (a meter), not a feature flag. Not an error code. */
