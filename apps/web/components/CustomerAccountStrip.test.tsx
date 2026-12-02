@@ -3,7 +3,6 @@ import userEvent from "@testing-library/user-event";
 import { renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
 import { CustomerAccountStrip } from "./CustomerAccountStrip";
 import { calendarDayInZone } from "@/lib/calendar-date";
-import { OPEN_INVOICE_STATUS_LIST } from "@/lib/open-invoice-status";
 
 /**
  * Row 661 (Ask 1): the Account strip under the picked customer on New order. Mocked at the api-client
@@ -82,15 +81,14 @@ let statement: Record<string, unknown>;
 let customer: Record<string, unknown>;
 let invoices: Inv[];
 let failStatement = false;
-let listTotal: number | null = null;
-let overdueTotal: number | null = null;
-let failZone = false;
 // B1587: the account statement (`GET /customers/:id/account-statement`) is the strip's one read for the figure, the
 // rows, the count and the overdue part. Its rows are the open `invoices` above plus these delivered unsent drafts.
 let drafts: { id: string; invoiceNumber: string; unpaid: number }[] = [];
 // the server's own days-late per invoice id; absent = the whole days past the due date, as the server derives it
 let serverDaysLate: Record<string, number> = {};
 let failAccountStatement = false;
+// an opening balance the rows do not explain (the guard case): the statement's figure when set
+let openBalanceOverride: number | null = null;
 
 const lateOf = (i: Inv): number =>
   serverDaysLate[i.id] ??
@@ -125,7 +123,7 @@ const accountStatement = () => {
       notSentYet: true,
     })),
   ];
-  const openBalance = rows.reduce((s, r) => s + r.unpaid, 0);
+  const openBalance = openBalanceOverride ?? rows.reduce((s, r) => s + r.unpaid, 0);
   const overdue = rows.filter((r) => r.daysLate > 0).reduce((s, r) => s + r.unpaid, 0);
   return {
     asOf: TODAY,
@@ -147,12 +145,10 @@ beforeEach(() => {
   mockUser = { role: "OPERATOR" };
   modalProps = null;
   failStatement = false;
-  listTotal = null;
-  overdueTotal = null;
-  failZone = false;
   drafts = [];
   serverDaysLate = {};
   failAccountStatement = false;
+  openBalanceOverride = null;
   statement = { outstandingAmount: 1240, overdueAmount: 420 };
   customer = { id: "c1", businessName: "Acme Foods", creditLimit: 930 };
   invoices = [
@@ -174,30 +170,6 @@ beforeEach(() => {
         : Promise.resolve({ data: accountStatement() });
     }
     if (url === "/settings/invoice") return Promise.resolve({ data: { defaultTerms: "Net 30" } });
-    if (url === "/settings")
-      return failZone
-        ? Promise.reject(new Error("zone"))
-        : Promise.resolve({ data: { timezone: ZONE } });
-    if (url === "/invoices" && opts?.params?.isOverdue) {
-      // the server's overdue set: past due, a balance left, oldest due date first (sortBy dueDate asc)
-      const overdue = invoices
-        .filter((i) => i.dueDate < dayOffset(0) && i.balanceDue > 0)
-        .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
-      return Promise.resolve({
-        data: {
-          data: overdue.slice(0, opts.params.limit ?? 20),
-          meta: { total: overdueTotal ?? overdue.length, page: 1, limit: 1, totalPages: 1 },
-        },
-      });
-    }
-    if (url === "/invoices") {
-      return Promise.resolve({
-        data: {
-          data: invoices,
-          meta: { total: listTotal ?? invoices.length, page: 1, limit: 100, totalPages: 1 },
-        },
-      });
-    }
     return Promise.reject(new Error(`unmocked ${url}`));
   });
 });
@@ -299,62 +271,13 @@ describe("CustomerAccountStrip", () => {
     expect(screen.queryByTestId("open-balance-button")).toBeNull();
   });
 
-  // Opus review: the list is one page (limit 100). The open count is the server's total, never the page's length, and
-  // past one page the full list is on the customer page, not a "Show all" that would show only the first 100.
-  // #3724 review (a): past one page, the overdue figures are the server's too (an isOverdue read), never the page's.
-  it("more than one page: the overdue count is the server's total and the oldest is the server's oldest", async () => {
-    listTotal = 140;
-    overdueTotal = 61;
-    renderWithProviders(<CustomerAccountStrip customerId="c1" />);
-    expect(await line()).toHaveTextContent("140 open · 61 overdue, oldest 34 days");
-    const call = mockGet.mock.calls.find((c) => c[0] === "/invoices" && c[1]?.params?.isOverdue);
-    expect(call?.[1]?.params).toEqual(
-      expect.objectContaining({
-        customerId: "c1",
-        isOverdue: true,
-        sortBy: "dueDate",
-        sortOrder: "asc",
-        limit: 1,
-      }),
-    );
-  });
-
-  // (b) like with like: a zero-balance open invoice on the page is not a "more than one page" signal.
-  it("a zero-balance open invoice never produces a false 'See all'", async () => {
-    invoices = [...invoices, inv(9, 2, 30, 0)];
-    renderWithProviders(<CustomerAccountStrip customerId="c1" />);
-    await line();
-    await userEvent.click(screen.getByRole("button", { name: /view/i }));
-    expect(screen.queryByRole("link", { name: /see all/i })).toBeNull();
-  });
-
   // (c) an opening balance with no open invoices: the amount, never "0 open" and a View of an empty list.
   it("owes with no open invoices: shows the amount alone, with nothing to expand", async () => {
     invoices = [];
+    openBalanceOverride = 1240;
     renderWithProviders(<CustomerAccountStrip customerId="c1" />);
     expect(await line()).toHaveTextContent(/^Owes \$1,240\.00( · \$310\.00 over limit)?$/);
     expect(screen.queryByRole("button", { name: /view/i })).toBeNull();
-  });
-
-  // (d) a failed time-zone read drops only the day counts; the money and the list still show.
-  it("a failed time-zone read keeps the strip, without day counts", async () => {
-    failZone = true;
-    renderWithProviders(<CustomerAccountStrip customerId="c1" />);
-    expect(await line()).toHaveTextContent("Owes $1,240.00 · 3 open · 2 overdue");
-    expect(screen.getByTestId("account-strip-line")).not.toHaveTextContent(/oldest/);
-    expect(screen.queryByText("Couldn't load account info")).toBeNull();
-  });
-
-  it("more open invoices than one page: the count is the server's total, and the list points to the customer", async () => {
-    listTotal = 140;
-    renderWithProviders(<CustomerAccountStrip customerId="c1" />);
-    expect(await line()).toHaveTextContent("Owes $1,240.00 · 140 open");
-    await userEvent.click(screen.getByRole("button", { name: /view/i }));
-    expect(screen.getByRole("link", { name: "See all 140 on the customer page" })).toHaveAttribute(
-      "href",
-      "/customers/c1",
-    );
-    expect(screen.queryByRole("button", { name: /show all/i })).toBeNull();
   });
 
   it("shows the statement's figures exactly, with the over-limit note (L-119: no figure of its own)", async () => {
@@ -364,16 +287,11 @@ describe("CustomerAccountStrip", () => {
     );
   });
 
-  it("reads the open list through the shared open-status list, for this customer", async () => {
+  it("reads the account statement for this customer, and no /invoices list", async () => {
     renderWithProviders(<CustomerAccountStrip customerId="c1" />);
     await line();
-    const call = mockGet.mock.calls.find((c) => c[0] === "/invoices");
-    expect(call?.[1]?.params).toEqual(
-      expect.objectContaining({
-        customerId: "c1",
-        statuses: [...OPEN_INVOICE_STATUS_LIST],
-      }),
-    );
+    expect(mockGet).toHaveBeenCalledWith("/customers/c1/account-statement");
+    expect(mockGet.mock.calls.some((c) => c[0] === "/invoices")).toBe(false);
   });
 
   it("is amber when something is overdue and neutral (never red) when nothing is", async () => {
