@@ -41,7 +41,7 @@ Every row here is a pointer, not a description — open the linked file for the 
 | Global guard wiring (Throttler/Tenant)                         | [`api`](api.md) → `src/app.module.ts`                                                                                |
 | Startup, CORS, helmet, secrets                                 | [`api`](api.md) → `src/main.ts` `assertSecrets()`                                                                    |
 | Env config & secret derivation                                 | [`api`](api.md) → `src/config/configuration.ts`                                                                      |
-| Auth (server)                                                  | [`api`](api.md) → `src/auth/`                                                                                        |
+| Auth (server) | [`api`](api.md) → `src/auth/` |
 | Auth (web client, tokens, tenant cookie)                       | [`web`](web.md) → `lib/api-client.ts`, `lib/auth.ts`, `lib/tenant-cookie.ts`                                         |
 | Auth (mobile, SecureStore)                                     | [`mobile`](mobile.md) → `lib/api-client.ts`, `lib/auth.ts`                                                           |
 | A domain end-to-end (e.g. invoices)                            | api `src/invoices/` → web `app/(dashboard)/invoices/` → mobile `lib/api/invoices.ts`                                 |
@@ -117,6 +117,7 @@ Every row here is a pointer, not a description — open the linked file for the 
 | Verify seat jumps (seat taken with no queue ticket) | [`api`](api/landing-2026-12-02-infra-ci.md) → `scripts/lib/verify-seats.mjs` `readSeatJumps` |
 | CI resolve job: the one merge a run tests, no by-name merge-ref fetch | [`api`](api/landing-2026-12-02-infra-ci.md) → `scripts/ci/resolve-merge.mjs`, `.github/workflows/ci.yml` |
 | Master-green probe, rate-limit floor (exit 3), fleet job runner `amberExitCodes` | [`api`](api/landing-2026-12-02-infra-ci.md) → `scripts/ci/master-green.mjs`, `scripts/fleet/jobs.mjs` |
+| Refresh token carrier order (body first, cookie stand-in) | [`api`](api/landing-2026-12-02-b355.md) → `src/auth/refresh-credential.ts` |
 | Ops specs-lock lease, one views writer per ops home | [`api`](api/landing-2026-12-02-ops-4835.md) → `tools/ops-monitor/lib/store.mjs`, `lib/single-instance.mjs` |
 | Audit history and activity routes (W-1504) | [`api`](api/landing-2026-12-02-w57a.md) → `src/audit/`, `users/people-audit.ts`, `system-config/settings-audit.ts` |
 | Plan checkout, dunning prep, card-payer fee email (AUTOPAY-1) | [`api`](api/landing-2026-12-02-w57b.md) → `src/billing/` |
