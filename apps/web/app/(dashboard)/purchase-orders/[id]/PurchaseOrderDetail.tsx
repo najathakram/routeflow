@@ -7,6 +7,7 @@ import { Button, EmptyState, PageHeader, Skeleton, useToast } from "@routeflow/u
 import { poDisplayTotal } from "@routeflow/pricing";
 import { PO_SEND_WORDS, poSendTo } from "@routeflow/types";
 import { formatMoney } from "@/lib/format";
+import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { fmtCalendarDate, fmtDate } from "@/lib/formatting";
 import { usePageTitle } from "@/lib/page-title-context";
 import { usePlanFlag } from "@/lib/api/plan-flags";
@@ -419,10 +420,13 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
               setConfirmingCancel(false);
               toast({ title: "PO cancelled.", variant: "success" });
             },
-            onError: (e: any) =>
+            // B986: the server's refusal sentences reach the toast only through the closed copy map.
+            onError: (e: unknown) =>
               toast({
-                title:
-                  e?.response?.data?.message ?? "Couldn't cancel the purchase order. Try again.",
+                title: genericToastCopy(
+                  e,
+                  "Couldn't cancel the purchase order. Refresh and try again.",
+                ),
                 variant: "error",
               }),
           })

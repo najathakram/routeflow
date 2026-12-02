@@ -489,7 +489,14 @@ const ACTIONABLE_REFUSALS: Record<string, string> = {
     "No email address on file for this customer. Provide an email address.",
   "This order has returns recorded against it. Delete those returns first.":
     "This order has returns recorded against it. Delete those returns first.",
+  // W-1477 S2b: the purchase-order cancel refusals, SA-C's wording (inventory.service cancelPurchaseOrder).
+  "This purchase order is already cancelled.": "This purchase order is already cancelled.",
+  "Only a draft or sent purchase order with nothing received can be cancelled. Close it instead.":
+    "Only a draft or sent purchase order with nothing received can be cancelled. Close it instead.",
 };
+/** W-1477 S2b: cancel refuses a PO with a live supplier bill and names the bill (a bill number, never free text). */
+const PO_CANCEL_LIVE_BILL =
+  /^Supplier bill ([\p{L}\p{N}][\p{L}\p{N}._/-]{0,39}) is linked to this purchase order\. Void the bill first\.$/u;
 const DELETE_STATUS =
   /^Only DRAFT, PENDING, or CANCELLED orders can be deleted\. This order is (?:DRAFT|PENDING|CONFIRMED|PROCESSING|READY|OUT_FOR_DELIVERY|DELIVERED|PARTIALLY_DELIVERED|COMPLETED|FULFILLED|CANCELLED|[A-Z_]{3,24})\.$/;
 const DUPLICATE_FIELD: Record<string, string> = {
@@ -517,6 +524,9 @@ function sentenceForMessage(data: Record<string, unknown>): string | null {
     return `A 1-piece unit is always called ${onePiece[1]}. Rename it to ${onePiece[1]}, or give it more than one piece.`;
   const dup = DUPLICATE_NAME.exec(message);
   if (dup) return `A ${dup[1]} with that name already exists. Choose a different name.`;
+  const liveBill = PO_CANCEL_LIVE_BILL.exec(message);
+  if (liveBill)
+    return `Supplier bill ${liveBill[1]} is linked to this purchase order. Void the bill first.`;
   return null;
 }
 

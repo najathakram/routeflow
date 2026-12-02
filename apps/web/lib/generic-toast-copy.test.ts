@@ -1171,3 +1171,30 @@ describe("genericToastCopy: CHECKOUT_PAYMENT_IN_PROGRESS is unchanged (SA-1547 P
     );
   });
 });
+
+describe("genericToastCopy: W-1477 S2b purchase-order cancel refusals", () => {
+  const refusal = (message: string) =>
+    Object.assign(new Error("Request failed"), { response: { status: 400, data: { message } } });
+  const FALLBACK = "Couldn't cancel the purchase order. Refresh and try again.";
+
+  it("keeps SA-C's two fixed cancel sentences word for word", () => {
+    for (const s of [
+      "This purchase order is already cancelled.",
+      "Only a draft or sent purchase order with nothing received can be cancelled. Close it instead.",
+    ])
+      expect(genericToastCopy(refusal(s), FALLBACK)).toBe(s);
+  });
+
+  it("names the linked bill that blocks the cancel", () => {
+    const s = "Supplier bill VB-0042 is linked to this purchase order. Void the bill first.";
+    expect(genericToastCopy(refusal(s), FALLBACK)).toBe(s);
+  });
+
+  it("an unknown or injected sentence never reaches the toast; the surface fallback does", () => {
+    for (const s of [
+      "Supplier bill <img src=x> is linked to this purchase order. Void the bill first.",
+      "some other server text",
+    ])
+      expect(genericToastCopy(refusal(s), FALLBACK)).toBe(FALLBACK);
+  });
+});
