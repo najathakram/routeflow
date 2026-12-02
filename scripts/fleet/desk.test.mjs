@@ -17,6 +17,7 @@ import {
   run,
 } from "./merge-desk.mjs";
 import { registrySource } from "../lib/registry-root.mjs";
+import { testedBase } from "./verdicts.mjs";
 import { mark } from "./mark.mjs";
 import { GH_TIMEOUT_MS, acquireLock, loadConfig } from "./lib.mjs";
 
@@ -1477,4 +1478,40 @@ test("PINNED only ok === true passes a gate: unexpected values (missing, truthy,
   assert.equal(gatesPass([]), false);
   assert.equal(gatesPass(undefined), false);
   assert.equal(gatesPass([null]), false);
+});
+
+test("testedBase reads the base from a D0 run's log", () => {
+  // D0 (2026-12-02): CI builds the PR tree itself (ci.yml RF_TESTED_MERGE). The Parity log first shows the
+  // checkout of the PR HEAD (its own subject, no "Merge" line), then the tested-merge step's echo, which
+  // keeps GitHub's old format so this reader and gated-merge.sh need no change.
+  const head = "a".repeat(40);
+  const base = "b".repeat(40);
+  const repo = "acme/repo";
+  const calls = [];
+  const gh = (args) => {
+    calls.push(args);
+    const a = args.join(" ");
+    if (a.includes(`actions/runs?head_sha=${head}`))
+      return [
+        JSON.stringify([700, ".github/workflows/ci.yml", "pull_request"]),
+        JSON.stringify([701, ".github/workflows/ci.yml", "pull_request"]),
+        JSON.stringify([702, ".github/workflows/light-check.yml", "pull_request"]),
+      ].join("\n");
+    if (a.includes("actions/runs/701/jobs"))
+      return JSON.stringify({
+        jobs: [
+          { id: 9001, name: "Resolve merge", conclusion: "success" },
+          { id: 9002, name: "Parity", conclusion: "success" },
+        ],
+      });
+    if (a.includes("actions/jobs/9002/logs"))
+      return [
+        "2026-12-02T08:30:01.1234567Z HEAD is now at aaaaaaa fix(acme): the PR's own commit",
+        '2026-12-02T08:30:03.1234567Z ##[group]Run bash -c "$RF_TESTED_MERGE"',
+        `2026-12-02T08:30:04.1234567Z HEAD is now at 1234567 Merge ${head} into ${base}`,
+      ].join("\n");
+    throw new Error(`unexpected gh call: ${a}`);
+  };
+  assert.deepEqual(testedBase(gh, repo, head), { base, runId: 701 });
+  assert.ok(calls.at(-1).includes("--allow-escape-sequences"));
 });

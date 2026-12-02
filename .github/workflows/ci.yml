@@ -234,7 +234,8 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: ${{ fromJSON(github.event_name == 'pull_request' && '0' || '1') }}
           persist-credentials: false
-      - id: resolve
+      - name: Resolve the tested merge
+        id: resolve
         env:
           EVENT_NAME: ${{ github.event_name }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
