@@ -66,6 +66,7 @@ interface Inv {
   invoiceNumber: string;
   status: string;
   issueDate: string;
+  createdAt: string;
   dueDate: string;
   balanceDue: number;
 }
@@ -74,6 +75,7 @@ const inv = (n: number, issuedAgo: number, dueIn: number, balanceDue: number): I
   invoiceNumber: `INV-${1000 + n}`,
   status: dueIn < 0 ? "OVERDUE" : "SENT",
   issueDate: dayOffset(-issuedAgo),
+  createdAt: dayOffset(-issuedAgo),
   dueDate: dayOffset(dueIn),
   balanceDue,
 });
@@ -308,6 +310,22 @@ describe("CustomerAccountStrip", () => {
       expect(rows[0]).toHaveTextContent("$420.00 due");
       expect(rows[1]).toHaveTextContent("10 days overdue");
       expect(rows[2]).not.toHaveTextContent(/overdue/);
+    });
+
+    it("W-1503 A5-tail: a tie on issue date and created time lists by invoice number (the one allocation order)", async () => {
+      // Same day, same createdAt, fetched newest-number first: the old local comparator kept fetch order.
+      invoices = [inv(7, 20, 10, 100), inv(5, 20, 10, 100), inv(6, 20, 10, 100)];
+      statement = { outstandingAmount: 300, overdueAmount: 0 };
+      const user = userEvent.setup();
+      renderWithProviders(<CustomerAccountStrip customerId="c1" />);
+      await line();
+      await user.click(screen.getByRole("button", { name: /view/i }));
+      const rows = await screen.findAllByTestId("account-strip-row");
+      expect(rows.map((r) => within(r).getByTestId("account-strip-number").textContent)).toEqual([
+        "INV-1005",
+        "INV-1006",
+        "INV-1007",
+      ]);
     });
 
     it("shows at most 5 rows, then 'Show all N'", async () => {

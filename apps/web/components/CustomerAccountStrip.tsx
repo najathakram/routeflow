@@ -4,6 +4,7 @@ import * as React from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronUp, ExternalLink } from "lucide-react";
 import { Button, cn } from "@routeflow/ui/web";
+import { invoiceAllocationTarget, sortForAllocation } from "@routeflow/pricing";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
 import { useAuth } from "@/lib/auth-context";
 import { useInvoices } from "@/lib/api/invoices";
@@ -128,16 +129,26 @@ export function CustomerAccountStrip({
 
   const tenantDay = zoneQ.zone ? calendarDayInZone(zoneQ.zone) : null;
   const page = list.data?.data ?? [];
-  const rows = [...page]
-    .filter((r) => (r.balanceDue ?? 0) > 0.001)
-    .sort((a, b) => {
-      const ad = a.issueDate ?? "";
-      const bd = b.issueDate ?? "";
-      return ad !== bd
-        ? ad.localeCompare(bd)
-        : (a.createdAt ?? "").localeCompare(b.createdAt ?? "");
-    })
-    .map((r) => ({ inv: r, late: tenantDay ? daysPastDue(tenantDay, r.dueDate) : 0 }));
+  // W-1503 A5-tail: oldest first in the ONE allocation order (issue date, created, number, id), the order a payment
+  // fills in, so a tie never lists in fetch order. issueDate is NOT NULL on Invoice; the type's optional falls back
+  // to createdAt, the planner's own fallback.
+  const byId = new Map(page.map((r) => [r.id, r]));
+  const rows = sortForAllocation(
+    page
+      .filter((r) => (r.balanceDue ?? 0) > 0.001)
+      .map((r) =>
+        invoiceAllocationTarget({
+          id: r.id,
+          invoiceNumber: r.invoiceNumber,
+          issueDate: r.issueDate ?? r.createdAt,
+          createdAt: r.createdAt,
+          balanceDue: r.balanceDue ?? 0,
+        }),
+      ),
+  ).map((t) => {
+    const r = byId.get(t.id)!;
+    return { inv: r, late: tenantDay ? daysPastDue(tenantDay, r.dueDate) : 0 };
+  });
   const overdueCount = overdueQ.data?.meta?.total ?? 0;
   const oldestOverdue = overdueQ.data?.data?.[0];
   const oldestLate = tenantDay && oldestOverdue ? daysPastDue(tenantDay, oldestOverdue.dueDate) : 0;

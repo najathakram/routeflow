@@ -50,10 +50,6 @@ export const ALLOWLIST: Record<string, { count: number; removedBy: string }> = {
   "apps/web/app/(dashboard)/finance/payments/page.tsx": { count: 1, removedBy: "P0b" },
   // Found by the AST rule at the A1 head (the pack's grep measured these as 0):
   "apps/web/components/RecordSupplierPaymentModal.tsx": { count: 1, removedBy: "A5b" },
-  "apps/web/components/CustomerAccountStrip.tsx": {
-    count: 1,
-    removedBy: "A5 (the oldest-open display list moves onto sortForAllocation)",
-  },
   // Display orders, not allocators: they match the rule's shape and stay until a display slice touches them.
   "apps/api/src/regulated/tx-report.ts": {
     count: 1,
