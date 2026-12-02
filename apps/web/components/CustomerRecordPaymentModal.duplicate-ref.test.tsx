@@ -1,6 +1,7 @@
 import * as React from "react";
 import { fireEvent, renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import { clearPaymentKeyRegistry } from "@routeflow/types/payment-submit-key";
+import { planReady, previewRoute } from "@/test-utils/payment-preview-fake";
 import { CustomerRecordPaymentModal } from "./CustomerRecordPaymentModal";
 
 /**
@@ -22,10 +23,12 @@ jest.mock("@/lib/auth-context", () => ({
   useAuth: () => ({ user: { id: "u1", role: mockRole } }),
 }));
 const mockPost = jest.fn();
+const mockPreview = jest.fn(previewRoute(() => [])); // W-1503 A5: the form's plan, kept apart from the save
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
     get: jest.fn(async () => ({ data: { data: [], meta: {} } })),
-    post: (url: string, ...a: unknown[]) => mockPost(url, ...a),
+    post: (url: string, ...a: unknown[]) =>
+      url === "/invoices/payments/preview" ? mockPreview(url, ...a) : mockPost(url, ...a),
   },
 }));
 
@@ -50,9 +53,10 @@ const dupError = () =>
     },
   });
 
-function open() {
+async function open() {
   renderWithProviders(<CustomerRecordPaymentModal customerId="cust-1" onClose={jest.fn()} />);
   fireEvent.change(screen.getAllByPlaceholderText("0.00")[0], { target: { value: "150" } });
+  await planReady();
 }
 const save = () => fireEvent.click(screen.getByRole("button", { name: "Save as paid" }));
 const bodyOf = (i: number) => mockPost.mock.calls[i][1] as Record<string, unknown>;
@@ -69,7 +73,7 @@ describe("CustomerRecordPaymentModal: duplicate payment reference (row 498)", ()
     mockPost.mockResolvedValueOnce({
       data: { payments: [{ id: "p2" }], paymentGroupId: "g2", excess: 0 },
     });
-    open();
+    await open();
     save();
 
     await waitFor(() => expect(mockToast).toHaveBeenCalled());
@@ -90,7 +94,7 @@ describe("CustomerRecordPaymentModal: duplicate payment reference (row 498)", ()
   it("a non-staff role is shown the sentence and NO Record anyway action", async () => {
     mockRole = "CUSTOMER";
     mockPost.mockRejectedValueOnce(dupError());
-    open();
+    await open();
     save();
     await waitFor(() => expect(mockToast).toHaveBeenCalled());
     const t = mockToast.mock.calls[0][0];
@@ -102,7 +106,7 @@ describe("CustomerRecordPaymentModal: duplicate payment reference (row 498)", ()
     mockPost.mockRejectedValueOnce(
       Object.assign(new Error("x"), { response: { status: 400, data: { message: "Bad" } } }),
     );
-    open();
+    await open();
     save();
     await waitFor(() => expect(mockToast).toHaveBeenCalled());
     const t = mockToast.mock.calls[0][0];

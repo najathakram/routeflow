@@ -25,10 +25,11 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 
 /**
  * The lease must outlast one delivery's whole handler, or a slow-but-alive worker is re-claimed and the
- * event runs twice. The slowest handler path is onPaymentFailed's admin email: its billing-portal call is
- * capped at 10 s with no network retries (billing.service.ts PAYMENT_FAILED_PORTAL_REQUEST; stripe-node's
- * defaults would allow minutes), then at most ~35 s of SMTP timeouts (email.service.ts: connection 10 s +
- * greeting 10 s + socket 15 s), plus a few DB round trips — well under a minute in all.
+ * event runs twice. The slowest handler path is onPaymentFailed's admin email (no Stripe call since B881;
+ * its coupon sync is capped at 10 s, coupon-unbilled.ts COUPON_SYNC_REQUEST), then the admin sends, which run
+ * CONCURRENTLY with each capped at 40 s (billing.service.ts PAYMENT_FAILED_SEND_CAP_MS, above the ~35 s of SMTP
+ * timeouts in email.service.ts: connection 10 s + greeting 10 s + socket 15 s), so ~50 s for ANY number of admins,
+ * plus a few DB round trips — well inside the lease.
  * Stripe abandons an unanswered delivery long before five minutes, so an expired lease only ever
  * belongs to a worker that crashed or hung — never to one Stripe is still waiting on.
  */

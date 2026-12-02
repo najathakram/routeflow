@@ -5,6 +5,8 @@ import { PaymentMethod } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { roundMoney } from "@routeflow/pricing";
+import type { AuditRef } from "@routeflow/types";
+import { auditSupplierPayment, staffActor } from "../vendor-bills/supplier-audit";
 import { matchStatementLines, type StatementLineMatch } from "./statement-matcher";
 import { fetchMatchableBills } from "./matchable-bills";
 import type { ParsedStatementLine } from "./dto/statement.dto";
@@ -220,6 +222,7 @@ export class StatementApplyService {
       ]);
       const payments: AppliedStatementPayment[] = [];
       const bills: { id: string; status: string; totalPaid: number }[] = [];
+      const refs: AuditRef[] = [];
 
       for (const line of confirmed) {
         const amount = roundMoney(Number(line.amount));
@@ -320,6 +323,10 @@ export class StatementApplyService {
           },
         });
         payments.push({ id: payment.id, vendorBillId: bill.id, amount });
+        refs.push(
+          { type: "VendorBill", id: bill.id, label: bill.billNumber },
+          { type: "BillPayment", id: payment.id },
+        );
 
         const newPaid = roundMoney(alreadyPaid + amount);
         const newStatus = newPaid >= Number(bill.totalOwed) - BALANCE_EPSILON ? "PAID" : "PARTIAL";
@@ -393,6 +400,10 @@ export class StatementApplyService {
           },
         });
         payments.push({ id: payment.id, vendorBillId: bill.id, amount: remaining });
+        refs.push(
+          { type: "VendorBill", id: bill.id, label: bill.billNumber },
+          { type: "BillPayment", id: payment.id },
+        );
 
         const totalPaid = roundMoney(alreadyPaid + remaining);
         await tx.vendorBill.update({
@@ -400,6 +411,21 @@ export class StatementApplyService {
           data: { totalPaid, status: "PAID" as any },
         });
         bills.push({ id: bill.id, status: "PAID", totalPaid });
+      }
+
+      // W-1504 R8: the apply is one supplier payment: one row on the supplier, each bill and payment a ref (none when
+      // every implied bill was already settled and nothing was written).
+      if (payments.length > 0) {
+        const paid = roundMoney(payments.reduce((sum, p) => sum + p.amount, 0));
+        await auditSupplierPayment(tx, {
+          tenantId: this.prisma.getTenantId(),
+          supplierId,
+          actor: staffActor(user.sub),
+          amount: paid,
+          allocated: paid,
+          refs: [...refs, { type: "SupplierStatementScan", id: scanId }],
+          extra: { paymentGroupId },
+        });
       }
 
       await tx.supplierStatementScan.update({

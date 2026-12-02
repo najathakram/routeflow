@@ -129,6 +129,84 @@ test("status: a failed redOnFail job is RED overall", async () => {
     /a\s+RED/,
   );
 });
+// A job may name exit codes that mean "could not check right now" (amberExitCodes): the light is AMBER, never RED,
+// even on a redOnFail job. Any other failure, and a timeout, stays RED. master-green's rate floor uses this
+// (lead ruling, 2026-12-02): a drained GitHub limit is not a red master, and exit 0 would hide a real red.
+test("PLANTED status: a redOnFail job exiting an amberExitCodes code is AMBER, not RED", async () => {
+  const dir = tmp();
+  const aj = [{ ...jobs[0], redOnFail: true, amberExitCodes: [3] }];
+  await runDue({
+    jobs: aj,
+    dir,
+    now: () => T0,
+    exec: async () => ({ code: 3, out: "rate floor", timedOut: false }),
+    platform: "darwin",
+  });
+  const hb = writeHeartbeat({ dir, jobs: aj, now: () => T0, platform: "darwin" });
+  assert.equal(hb.overall, "AMBER");
+  assert.equal(hb.ok, true, "AMBER keeps the heartbeat ok: the scheduler itself is fine");
+  const s = status({ jobs: aj, dir, now: () => T0, platform: "darwin" });
+  assert.equal(s.light, "AMBER");
+  assert.match(s.lines.join("\n"), /a\s+AMBER/);
+  assert.equal(
+    readJ(path.join(dir, "jobs", "a.json")).ok,
+    false,
+    "the run record stays honest: not ok",
+  );
+});
+test("status: any other failure of that job, or a timeout on an amber code, is still RED", async () => {
+  for (const r of [
+    { code: 2, out: "probe failed", timedOut: false },
+    { code: 1, out: "master red", timedOut: false },
+    { code: 3, out: "killed", timedOut: true },
+  ]) {
+    const dir = tmp();
+    const aj = [{ ...jobs[0], redOnFail: true, amberExitCodes: [3] }];
+    await runDue({ jobs: aj, dir, now: () => T0, exec: async () => r, platform: "darwin" });
+    assert.equal(
+      status({ jobs: aj, dir, now: () => T0, platform: "darwin" }).light,
+      "RED",
+      JSON.stringify(r),
+    );
+  }
+});
+test("seed jobs: master-green's rate-floor exit is an amber code and no other exit of it is (AMBER must not become RED)", async () => {
+  const { RATE_EXIT, EXIT } = await import("../ci/master-green.mjs");
+  const g = loadJobs().find((j) => j.id === "master-green");
+  assert.ok(
+    g.amberExitCodes.includes(RATE_EXIT),
+    "jobs.json must map the rate-floor exit to AMBER",
+  );
+  assert.deepEqual(g.amberExitCodes, [RATE_EXIT], "only the rate floor is amber");
+  assert.ok(
+    ![1, 2, ...Object.values(EXIT)].includes(RATE_EXIT),
+    "distinct from red (1), probe failed (2) and ok",
+  );
+  const dir = tmp();
+  await runDue({
+    jobs: [g],
+    dir,
+    now: () => T0,
+    exec: async () => ({ code: RATE_EXIT, out: "floor", timedOut: false }),
+    platform: "win32",
+  });
+  writeHeartbeat({ dir, jobs: [g], now: () => T0, platform: "win32" });
+  const amber = status({ jobs: [g], dir, now: () => T0, platform: "win32" });
+  assert.equal(amber.light, "AMBER");
+  assert.match(amber.lines.join("\n"), /master-green\s+AMBER/);
+  const red = tmp();
+  await runDue({
+    jobs: [g],
+    dir: red,
+    now: () => T0,
+    exec: async () => ({ code: 2, out: "probe failed", timedOut: false }),
+    platform: "win32",
+  });
+  assert.match(
+    status({ jobs: [g], dir: red, now: () => T0, platform: "win32" }).lines.join("\n"),
+    /master-green\s+RED/,
+  );
+});
 test("status: a never-run scheduler is RED; a not-ok heartbeat (launcher: jobs.mjs missing) is RED", () => {
   assert.equal(status({ jobs, dir: tmp(), now: () => T0, platform: "darwin" }).light, "RED");
   const dir = tmp();
@@ -340,11 +418,89 @@ test("identify: reads the command line (Windows CIM / macOS ps)", () => {
     "watchdog",
   );
   assert.equal(identify(1, { platform: "win32", spawn: win("node other.js") }), "other");
-  assert.equal(identify(1, { platform: "win32", spawn: win("") }), "gone");
+  assert.equal(identify(1, { platform: "win32", spawn: win(""), alive: () => false }), "gone");
   assert.equal(
     identify(1, { platform: "darwin", spawn: () => ({ status: 1, stdout: "" }) }),
     "gone",
   );
+});
+// 12-02: from the hidden scheduler the CIM query failed or came back empty, so a live watchdog read
+// UNKNOWN (RED for hours). The fallback settles it by the pid itself (process.kill(pid, 0)) and the
+// process's start time against the lock's startedAt: a pid is reused by another process soon after
+// the watchdog dies (77 node processes on the PC), so a live pid alone proves nothing (R-768).
+test("identify: a failed or empty CIM answer is settled by the pid's start time, never unknown", () => {
+  const startedAt = "2026-12-02T00:31:26.259Z";
+  const fake = ({ cim, start }) => {
+    const calls = [];
+    const spawn = (cmd, args) => {
+      const script = String(args.at(-1));
+      calls.push(/StartTime/.test(script) ? "start" : "cim");
+      return /StartTime/.test(script) ? start : cim;
+    };
+    return { spawn, calls };
+  };
+  const failed = { status: 1, stdout: "", stderr: "Access denied" };
+  const timedOut = { status: null, error: new Error("ETIMEDOUT"), stdout: "" };
+  const empty = { status: 0, stdout: "\r\n" };
+  const at = (iso) => ({ status: 0, stdout: `${iso}\r\n` });
+  const win = (cim, start, alive, lockStart = startedAt) =>
+    identify(27320, { platform: "win32", ...fake({ cim, start }), alive, startedAt: lockStart });
+  for (const cim of [failed, timedOut, empty]) {
+    const same = at("2026-12-02T00:31:26.1500000Z");
+    assert.equal(
+      win(cim, same, () => true),
+      "watchdog",
+      "alive, started with the lock",
+    );
+    const reused = at("2026-12-02T01:31:26.1500000Z");
+    assert.equal(
+      win(cim, reused, () => true),
+      "other",
+      "alive, started 1 h later: a reused pid",
+    );
+    assert.equal(
+      win(cim, failed, () => true),
+      "unverified",
+      "start time unreadable: not green",
+    );
+    assert.equal(
+      win(cim, at("garbage"), () => true),
+      "unverified",
+    );
+    assert.equal(
+      win(cim, same, () => true, null),
+      "unverified",
+      "a lock with no startedAt",
+    );
+    assert.equal(
+      win(cim, same, () => false),
+      "gone",
+      "the pid itself is the last word on dead",
+    );
+  }
+  const { spawn, calls } = fake({ cim: failed, start: at(startedAt) });
+  identify(27320, { platform: "win32", spawn, alive: () => false, startedAt });
+  assert.deepEqual(calls, ["cim"], "a dead pid needs no start-time query");
+});
+test("watchdog probe: passes the lock's startedAt; UNVERIFIED and OTHER are RED, never green", () => {
+  const lock = JSON.stringify({ pid: 27320, deadline: "2026-12-01T03:00:00Z", startedAt: "S" });
+  const gh = () => JSON.stringify({ visibility: "PUBLIC" });
+  const seen = [];
+  const probe = (id) =>
+    watchdogProbe({
+      lock: "l",
+      now: () => T0,
+      readFile: () => lock,
+      gh,
+      who: (pid, o) => (seen.push([pid, o?.startedAt]), id),
+    });
+  const u = probe("unverified");
+  assert.equal(u.ok, false);
+  assert.match(u.line, /watchdog pid 27320 is UNVERIFIED/);
+  assert.match(u.line, /start time/);
+  assert.equal(probe("other").ok, false);
+  assert.equal(probe("watchdog").ok, true);
+  assert.deepEqual(seen[0], [27320, "S"]);
 });
 test("disk probe writes disk-<machine>.json {machine, freeGb, at}", () => {
   const dir = tmp();
@@ -455,6 +611,80 @@ test("seed jobs: master-green and master-advisories run on a schedule and are re
     assert.ok(j.timeoutSec * 1000 < 270_000, `${j.id} fits the run's hard stop`);
   for (const f of [g.command[1], a.command[1]])
     assert.ok(fs.existsSync(new URL(`../../${f}`, import.meta.url)), `${f} exists`);
+});
+
+test("pause: jobs/<id>.paused skips the job, logs it with the reason, and writes no run record", async () => {
+  const dir = tmp();
+  fs.mkdirSync(path.join(dir, "jobs"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "jobs", "a.paused"), "owner: disk work\nsecond line ignored\n");
+  const seen = [];
+  const logs = [];
+  const exec = async (j) => (seen.push(j.id), { code: 0, out: "fine", timedOut: false });
+  const ran = await runDue({
+    jobs,
+    dir,
+    now: () => T0,
+    exec,
+    platform: "win32",
+    log: (l) => logs.push(l),
+  });
+  assert.deepEqual(ran, ["w"]);
+  assert.deepEqual(seen, ["w"]);
+  assert.match(logs.join("\n"), /^paused: a \(owner: disk work\)/m);
+  assert.equal(fs.existsSync(path.join(dir, "jobs", "a.json")), false);
+  assert.equal(fs.existsSync(path.join(dir, "jobs", "a.running")), false);
+});
+
+test("pause: status shows PAUSED (never LATE or RED), the heartbeat lists it, overall AMBER", () => {
+  const dir = tmp();
+  fs.mkdirSync(path.join(dir, "jobs"), { recursive: true });
+  const old = new Date(T0 - 300 * 60_000).toISOString();
+  // a's last run is long past twice its interval and failed: paused, that is not a page
+  writeAtomic(path.join(dir, "jobs", "a.json"), { id: "a", finishedAt: old, ok: false, tail: "x" });
+  writeAtomic(path.join(dir, "jobs", "w.json"), {
+    id: "w",
+    finishedAt: new Date(T0).toISOString(),
+    ok: true,
+    tail: "fine",
+  });
+  fs.writeFileSync(path.join(dir, "jobs", "a.paused"), "");
+  const hb = writeHeartbeat({
+    dir,
+    jobs: [{ ...jobs[0], redOnFail: true }, jobs[1]],
+    now: () => T0,
+    platform: "win32",
+    checkout: "/c",
+    head: "h",
+  });
+  assert.equal(hb.overall, "AMBER");
+  assert.equal(hb.ok, true);
+  assert.equal(hb.paused.length, 1);
+  assert.equal(hb.paused[0].id, "a");
+  assert.equal(hb.paused[0].reason, null);
+  assert.ok(Number.isFinite(Date.parse(hb.paused[0].since)));
+  const s = status({ jobs, dir, now: () => T0, platform: "win32" });
+  const line = s.lines.find((l) => l.startsWith("a "));
+  assert.match(line, /PAUSED/);
+  assert.doesNotMatch(line, /LATE|RED/);
+  assert.match(line, /a\.paused/, "says which file to remove to resume");
+  assert.equal(s.light, "AMBER");
+});
+
+test("pause: removing the flag resumes the job on the next run", async () => {
+  const dir = tmp();
+  fs.mkdirSync(path.join(dir, "jobs"), { recursive: true });
+  const flag = path.join(dir, "jobs", "a.paused");
+  fs.writeFileSync(flag, "x");
+  const quiet = () => {};
+  assert.deepEqual(
+    await runDue({ jobs, dir, now: () => T0, exec: okExec, platform: "darwin", log: quiet }),
+    [],
+  );
+  fs.rmSync(flag);
+  assert.deepEqual(
+    await runDue({ jobs, dir, now: () => T0, exec: okExec, platform: "darwin", log: quiet }),
+    ["a"],
+  );
 });
 
 test("ops probe: a dated note from the last 24 h is quoted without turning it red; an old one is not", async () => {

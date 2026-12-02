@@ -128,6 +128,26 @@ describe("failedRenewalCopy", () => {
     expect(c.primary).toBeNull();
     expect(c.note).toBe("Ask your account admin to update the card.");
   });
+
+  // AUTOPAY-1 PR-D: the date is the SERVER's (`graceEndsLabel`), behind the strip's own gate (enforced, not held).
+  it("enforced: the failure banner adds 'Your account becomes read-only on {pauseDate}'", () => {
+    const enforced = { pauseEnforced: true, autoLockHeld: false, graceEndsLabel: "Dec 8" };
+    const base = "Update your card to keep using RouteFlow.";
+    expect(failedRenewalCopy("admin", enforced).body).toBe(
+      `${base} Your account becomes read-only on Dec 8.`,
+    );
+    expect(failedRenewalCopy("staff", enforced).body).toBe(
+      `${base} Your account becomes read-only on Dec 8.`,
+    );
+    for (const v of [
+      { ...enforced, pauseEnforced: false },
+      { ...enforced, autoLockHeld: true },
+      { ...enforced, graceEndsLabel: null },
+      null,
+    ]) {
+      expect(failedRenewalCopy("admin", v).body).toBe(base);
+    }
+  });
 });
 
 describe("paymentDueSlot", () => {

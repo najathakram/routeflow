@@ -55,6 +55,12 @@ const TABLE: Record<string, Row> = {
     "SettingsController add / refresh / from-address / remove sending domain (tenant JWT), via writeSendingDomainConfig (SA-1105 Q6)",
     "REQUEST",
   ),
+  "invoices/default-terms.ts": R(
+    3,
+    "free function; InvoicesService.resolveDefaultTerms (moved out, C-2), so the service's callers: InvoicesController and the recurring-invoice cron inside tenantCtx.run",
+    "REQUEST",
+    "CTX",
+  ),
   "invoices/invoice-pdf.service.ts": R(
     1,
     "InvoicesController / BuyerController (CTX) and the recurring-invoice cron's send (CTX)",
@@ -67,7 +73,7 @@ const TABLE: Record<string, Row> = {
     "REQUEST",
   ),
   "invoices/invoices.service.ts": R(
-    6,
+    3,
     "InvoicesController; the recurring-invoice cron runs generateInvoiceFromTemplate inside tenantCtx.run",
     "REQUEST",
     "CTX",
@@ -111,8 +117,13 @@ const TABLE: Record<string, Row> = {
     "REQUEST",
   ),
   "system-config/settings.controller.ts": R(
-    45, // SA-1197: +1, the invoice layout's showAccountBalance set; SA-1209: +1, the sidebar layout set
+    44, // SA-1197: +1, the invoice layout's showAccountBalance set; W-1499 S1 (R-567): the SA-1209 sidebar layout set moved to nav-layout-settings.ts
     "SettingsController (@Roles, tenant JWT); receiptFooter already refuses without a tenant",
+    "REQUEST",
+  ),
+  "system-config/nav-layout-settings.ts": R(
+    2,
+    "SettingsController PATCH /settings/nav-layout via writeNavLayout (tenant JWT; refuses with no tenant)",
     "REQUEST",
   ),
   "tobacco/tobacco.service.ts": R(

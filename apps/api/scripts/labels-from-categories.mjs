@@ -48,6 +48,7 @@ import pg from "pg";
 import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { isLocalDbTarget } from "./lib/local-db-target.cjs";
+import { testOverride } from "./lib/test-override.cjs";
 import { requireLocalPgConfig } from "./lib/local-pg-config.mjs";
 import { redactUrl, resolveDatabaseUrl } from "./lib/railway-db-url.mjs";
 
@@ -80,22 +81,23 @@ const refuse = (msg) => Object.assign(new Error(msg), { refuse: true });
 // ─── the single writer (compiled) ─────────────────────────────────────────────
 
 /**
- * The compiled `label-writer.js`. `LABELS_WRITER_MODULE` is a TEST-ONLY override (the DB spec compiles the
- * one file into a temp dir): honoured only inside a Jest worker, loudly; ignored anywhere else.
+ * The compiled `label-writer.js`. `LABELS_WRITER_MODULE` is a TEST-ONLY override (the DB spec
+ * compiles the one file into a temp dir), honoured only through lib/test-override.cjs against the
+ * URL this run dials (a jest worker, no Railway env, a provably local target), loudly; ignored
+ * anywhere else.
  */
-export function writerPath(env = process.env) {
-  if (env.LABELS_WRITER_MODULE) {
-    if (env.JEST_WORKER_ID) {
-      console.error(`${TAG}: WARNING test-only LABELS_WRITER_MODULE in use`);
-      return env.LABELS_WRITER_MODULE;
-    }
-    console.error(`${TAG}: ignoring LABELS_WRITER_MODULE outside a Jest worker`);
-  }
-  return join(HERE, "..", "dist", "product-categories", "label-writer.js");
+export function writerPath(env = process.env, url) {
+  const override = testOverride("LABELS_WRITER_MODULE", {
+    env,
+    dbUrl: url,
+    tag: TAG,
+    gate: "label writer",
+  });
+  return override ?? join(HERE, "..", "dist", "product-categories", "label-writer.js");
 }
 
-function loadWriter() {
-  const p = writerPath();
+function loadWriter(url) {
+  const p = writerPath(process.env, url);
   try {
     const writer = require(p);
     // The read side's "variants follow the parent" rule, compiled next to the writer (dist/product-labels/).
@@ -450,7 +452,7 @@ async function main() {
   }
   let writer;
   try {
-    writer = loadWriter();
+    writer = loadWriter(url);
   } catch (e) {
     console.error(`${TAG}: ${e.message}`);
     return 2;
