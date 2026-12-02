@@ -394,7 +394,7 @@ describeDb("row 412: a pre-pause final is stale after an unpause (real Postgres)
         where: { tenantId: t, milestone: "AUTO_LOCK_PAUSED:payment_overdue" },
       });
 
-    it("D.11: through the sweep - the d6 sweep sends the dated final, and the sweep 24 h later pauses", async () => {
+    it("D.11: through the sweep - the d6 sweep sends the dated final, and the first pause-hour sweep 24 h later pauses", async () => {
       await setSwitch("paused", at(100));
       await setRelease({ payment_overdue: at(300) });
       const warned = jest.spyOn((dunning as any).logger, "warn");
@@ -405,7 +405,8 @@ describeDb("row 412: a pre-pause final is stale after an unpause (real Postgres)
       expect(f[0].sentAt.getTime()).toBe(at(312).getTime());
       expect(mail.length).toBeGreaterThanOrEqual(1);
       expect((await tenantRow(d.t)).status).toBe("ACTIVE");
-      await sweepAt(336);
+      // at(336) is 00:00 UTC, before PAUSE_LOCAL_HOUR (03:00): the first sweep that may pause is at(339).
+      await sweepAt(339);
       const locked = await tenantRow(d.t);
       expect(locked.status).toBe("READ_ONLY");
       expect(locked.readOnlyReason).toBe("payment_overdue");
