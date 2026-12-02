@@ -4,17 +4,33 @@
 // usage: jobs.mjs [run] | status | list      (run is what the scheduler's launcher calls)
 // Jobs marked "first": true (runner-refresh) run one by one before the rest start, so a config change the
 // refresh fast-forwards in reaches this cycle's other jobs.
+// Pause one job: create ~/.routeflow/fleet/jobs/<id>.paused (its first line, if any, is the reason); delete
+// it to resume. A paused job is skipped and logged, status shows it PAUSED (AMBER, never late or RED), the
+// heartbeat lists it, and the Ops board shows it "paused".
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { treeProblem } from "../../.claude/hooks/ops-run.mjs";
+import { SCHEDULER_GIT_TIMEOUT_MS, treeProblem } from "../../.claude/hooks/ops-run.mjs";
 import { HERE, fleetDir, writeAtomic } from "./lib.mjs";
 
 export const REPO_ROOT = path.resolve(HERE, "..", "..");
 export const RUN_HARD_STOP_MS = 270_000;
 const jobFile = (dir, id) => path.join(dir, "jobs", `${id}.json`);
 const runFile = (dir, id) => path.join(dir, "jobs", `${id}.running`);
+export const pauseFile = (dir, id) => path.join(dir, "jobs", `${id}.paused`);
+
+/** { since, reason } when jobs/<id>.paused exists (reason: its first line, or null), else null. */
+export function readPause(dir, id) {
+  try {
+    const f = pauseFile(dir, id);
+    const since = fs.statSync(f).mtime.toISOString();
+    const first = fs.readFileSync(f, "utf8").split(/\r?\n/)[0].trim().slice(0, 200);
+    return { since, reason: first || null };
+  } catch {
+    return null;
+  }
+}
 export const heartbeatFile = (dir) => path.join(dir, "scheduler-heartbeat.json");
 const readJson = (f) => {
   try {
@@ -56,10 +72,18 @@ export async function runDue({
   now = () => Date.now(),
   exec = execJob,
   platform = process.platform,
+  log = (line) => console.log(line),
 }) {
   fs.mkdirSync(path.join(dir, "jobs"), { recursive: true });
   const ran = [];
   const one = async (job) => {
+    const paused = readPause(dir, job.id);
+    if (paused) {
+      log(
+        `paused: ${job.id}${paused.reason ? ` (${paused.reason})` : ""} since ${paused.since}; skipped`,
+      );
+      return;
+    }
     const last = readJson(jobFile(dir, job.id));
     if (last && now() - Date.parse(last.startedAt) < job.everyMinutes * 60_000 - 30_000) return;
     const running = readJson(runFile(dir, job.id));
@@ -115,6 +139,15 @@ export function status({
     `scheduler heartbeat: ${hbAge === null ? "NEVER" : hbAge.toFixed(0) + " min ago"}${hbAge > 10 ? " LATE" : ""}${hb && hb.ok === false ? ` NOT OK (${hb.reason ?? hb.overall}${hb.failedAt ? ` at ${hb.failedAt}` : ""})` : ""}${hb?.checkout ? ` checkout ${hb.checkout} @ ${String(hb.head).slice(0, 10)}` : ""}`,
   );
   for (const job of forMachine(jobs, platform)) {
+    const paused = readPause(dir, job.id);
+    if (paused) {
+      // deliberate, so never a page; AMBER so a forgotten pause cannot hide behind GREEN
+      amber = true;
+      lines.push(
+        `${job.id.padEnd(18)} PAUSED since ${paused.since}${paused.reason ? ` (${paused.reason})` : ""}; delete jobs/${job.id}.paused to resume`,
+      );
+      continue;
+    }
     const last = readJson(jobFile(dir, job.id));
     if (!last) {
       lines.push(`${job.id.padEnd(18)} never run`);
@@ -146,7 +179,7 @@ export function writeHeartbeat({
   platform,
   checkout,
   head,
-  check = treeProblem,
+  check = (tree) => treeProblem(tree, { timeoutMs: SCHEDULER_GIT_TIMEOUT_MS }),
 }) {
   const hb = { at: new Date(now()).toISOString(), ok: true, overall: "?", checkout, head };
   // Only a clean tree on origin/master is published as the ops tree (R-708); ops-run.mjs runs the
@@ -159,6 +192,10 @@ export function writeHeartbeat({
   // Write a fresh heartbeat first so status() judges the jobs, not this run's own previous heartbeat.
   writeAtomic(heartbeatFile(dir), hb);
   const s = status({ jobs, dir, now, platform });
+  const paused = forMachine(jobs, platform)
+    .map((j) => ({ id: j.id, ...readPause(dir, j.id) }))
+    .filter((p) => p.since);
+  if (paused.length) hb.paused = paused;
   hb.overall = s.light;
   hb.ok = s.light !== "RED";
   writeAtomic(heartbeatFile(dir), hb);

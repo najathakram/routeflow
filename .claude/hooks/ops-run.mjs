@@ -32,6 +32,14 @@ const OWN_ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const HOOK_RE = /^\.claude\/hooks\/ops-(?!run\.mjs$)[a-z][a-z-]*\.mjs$/;
 export const HEARTBEAT_MAX_MS = 30 * 60_000;
 const CHECK_TTL_MS = 60_000;
+/**
+ * Each git call in a hook gets GIT_TIMEOUT_MS; both fit inside the 5 s ops hook timeout in
+ * settings.json with room for node itself. The scheduler has no such budget and waits longer.
+ */
+export const GIT_TIMEOUT_MS = 1_500;
+export const SCHEDULER_GIT_TIMEOUT_MS = 15_000;
+/** treeProblem's answer when git did not finish in time: not a verdict on the tree. */
+export const UNKNOWN = "git did not answer in time";
 
 /** Absolute, forward slashes, no trailing slash, lower-cased on case-insensitive platforms. */
 function sameTreeKey(p, platform) {
@@ -46,17 +54,21 @@ function sameTreeKey(p, platform) {
  * or untracked files) whose HEAD is a commit on origin/master. The scheduler's heartbeat writer runs
  * the same check before it publishes a tree.
  */
-export function treeProblem(tree) {
-  const git = (args) =>
-    spawnSync("git", ["-C", tree, ...args], {
-      encoding: "utf8",
-      timeout: 15_000,
-      windowsHide: true,
-    });
+export function treeProblem(tree, { timeoutMs = GIT_TIMEOUT_MS, run } = {}) {
+  const git =
+    run ??
+    ((args) =>
+      spawnSync("git", ["-C", tree, ...args], {
+        encoding: "utf8",
+        timeout: timeoutMs,
+        windowsHide: true,
+      }));
   const st = git(["status", "--porcelain"]);
+  if (st.error || st.status === null) return UNKNOWN;
   if (st.status !== 0) return "not a git checkout";
   if (st.stdout.trim()) return "has uncommitted changes";
   const on = git(["merge-base", "--is-ancestor", "HEAD", "origin/master"]);
+  if (on.error || on.status === null) return UNKNOWN;
   if (on.status === 1) return "HEAD is not on origin/master";
   if (on.status !== 0) return "cannot tell whether HEAD is on origin/master";
   return null;
@@ -73,6 +85,7 @@ function cachedCheck(fleet, now) {
       // no cache yet
     }
     const problem = treeProblem(tree);
+    if (problem === UNKNOWN) return problem; // not cached: the next hook asks git again
     try {
       writeFileSync(file, JSON.stringify({ tree, at: now(), problem }));
     } catch {
@@ -99,6 +112,8 @@ export function chooseTree({
   const test = check ?? cachedCheck(join(home, ".routeflow", "fleet"), now);
   const vet = (tree) => {
     const why = test(tree);
+    // a slow git (load) says nothing about the tree: this tree's copy, no alert either way
+    if (why === UNKNOWN) return { tree: null, problem: null, unknown: true };
     return why ? { tree: null, problem: `ops tree ${tree}: ${why}` } : { tree, problem: null };
   };
   if (forced) return vet(resolve(forced));
@@ -174,7 +189,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   }
   const plan = resolveHook(rel, { tree: chosen.tree });
   if (plan) {
-    if (process.env.RF_OPS_TREE?.trim() !== "local") report(chosen.problem, rel);
+    if (process.env.RF_OPS_TREE?.trim() !== "local" && !chosen.unknown) report(chosen.problem, rel);
     try {
       await runModule(plan.target);
     } catch {

@@ -22,8 +22,9 @@ import { BillingEventService } from "./billing-event.service";
 import { BillingNotificationService } from "./billing-notification.service";
 import { BillingService } from "./billing.service";
 import { DunningService } from "./dunning.service";
+import { pauseTenantTx } from "./dunning-pause";
 import { AutoLockSwitchService } from "./auto-lock-switch.service";
-import { AUTO_LOCKS_PAUSED_KEY } from "./auto-lock-gate";
+import { AUTO_LOCK_RELEASED_KINDS_KEY, AUTO_LOCKS_PAUSED_KEY } from "./auto-lock-gate";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
@@ -41,6 +42,7 @@ describeDb("row 412: a pre-pause final is stale after an unpause (real Postgres)
   let dunning: DunningService;
   let notifications: BillingNotificationService;
   let originalSwitch: { value: string } | null = null;
+  let originalRelease: { value: string } | null = null;
   const run = randomUUID().slice(0, 8);
   const tenantIds: string[] = [];
   const mine = new Set<string>(); // invoice ids of this run
@@ -55,6 +57,10 @@ describeDb("row 412: a pre-pause final is stale after an unpause (real Postgres)
     prisma = new PrismaClient({ adapter: new PrismaPg(pool) } as any);
     originalSwitch = await prisma.platformConfig.findUnique({
       where: { key: AUTO_LOCKS_PAUSED_KEY },
+      select: { value: true },
+    });
+    originalRelease = await prisma.platformConfig.findUnique({
+      where: { key: AUTO_LOCK_RELEASED_KINDS_KEY },
       select: { value: true },
     });
     sw = new AutoLockSwitchService(prisma as any);
@@ -129,6 +135,15 @@ describeDb("row 412: a pre-pause final is stale after an unpause (real Postgres)
     } else {
       await prisma.platformConfig.deleteMany({ where: { key: AUTO_LOCKS_PAUSED_KEY } });
     }
+    if (originalRelease) {
+      await prisma.platformConfig.upsert({
+        where: { key: AUTO_LOCK_RELEASED_KINDS_KEY },
+        create: { key: AUTO_LOCK_RELEASED_KINDS_KEY, value: originalRelease.value },
+        update: { value: originalRelease.value },
+      });
+    } else {
+      await prisma.platformConfig.deleteMany({ where: { key: AUTO_LOCK_RELEASED_KINDS_KEY } });
+    }
     if (tenantIds.length) {
       await prisma.auditLog.deleteMany({ where: { tenantId: { in: tenantIds } } });
       await prisma.billingEvent.deleteMany({ where: { tenantId: { in: tenantIds } } });
@@ -142,11 +157,28 @@ describeDb("row 412: a pre-pause final is stale after an unpause (real Postgres)
     await pool?.end();
   });
 
-  beforeEach(() => {
+  beforeEach(async () => {
     jest.clearAllMocks();
     mail.length = 0;
     process.env.BILLING_PAUSE_MODE = "enforced";
+    await setRelease(null); // the row-412 cases run with nothing released
   });
+
+  /** AUTOPAY-1 PR-D: writes the release key (`{kind: ISO}`), or removes it. */
+  async function setRelease(kinds: Record<string, Date> | null) {
+    if (!kinds) {
+      await prisma.platformConfig.deleteMany({ where: { key: AUTO_LOCK_RELEASED_KINDS_KEY } });
+      return;
+    }
+    const value = JSON.stringify(
+      Object.fromEntries(Object.entries(kinds).map(([k, d]) => [k, d.toISOString()])),
+    );
+    await prisma.platformConfig.upsert({
+      where: { key: AUTO_LOCK_RELEASED_KINDS_KEY },
+      create: { key: AUTO_LOCK_RELEASED_KINDS_KEY, value },
+      update: { value },
+    });
+  }
 
   async function stamp(tenantId: string, milestone: string, key: string) {
     await prisma.billingNotificationLog.updateMany({
@@ -178,8 +210,12 @@ describeDb("row 412: a pre-pause final is stale after an unpause (real Postgres)
     await dunning.sweep(clock);
   };
 
-  /** An overdue PRODUCTION (or other class) tenant whose real final went out at +318 h. */
-  async function tenantWithRealFinal(label: string, cls: TenantClass, finalAtH = 318) {
+  /** An overdue PRODUCTION (or other class) tenant whose real final went out at +318 h (null: d0-d7 only, no d6/final). */
+  async function tenantWithRealFinal(
+    label: string,
+    cls: TenantClass,
+    finalAtH: number | null = 318,
+  ) {
     seq += 1;
     const slug = assertTestTenant(`qa-sa775r412-${run}-${seq}-${label}`, SPEC);
     const t = await prisma.tenant.create({
@@ -216,8 +252,12 @@ describeDb("row 412: a pre-pause final is stale after an unpause (real Postgres)
         { tenantId: t.id, milestone: "DUNNING_D0", key: ep, sentAt: at(0) },
         { tenantId: t.id, milestone: "DUNNING_D3", key: ep, sentAt: at(72) },
         { tenantId: t.id, milestone: "DUNNING_D7", key: ep, sentAt: at(168) },
-        { tenantId: t.id, milestone: "DUNNING_D6", key: ep, sentAt: at(312) },
-        { tenantId: t.id, milestone: "DUNNING_FINAL", key: ep, sentAt: at(finalAtH) },
+        ...(finalAtH === null
+          ? []
+          : [
+              { tenantId: t.id, milestone: "DUNNING_D6", key: ep, sentAt: at(312) },
+              { tenantId: t.id, milestone: "DUNNING_FINAL", key: ep, sentAt: at(finalAtH) },
+            ]),
       ],
     });
     return { t: t.id, ep };
@@ -342,5 +382,80 @@ describeDb("row 412: a pre-pause final is stale after an unpause (real Postgres)
     await sweepAt(440);
     expect(await finals(d.t)).toHaveLength(1);
     expect((await tenantRow(d.t)).status).toBe("READ_ONLY");
+  });
+
+  /**
+   * AUTOPAY-1 PR-D (SA amendment 6): releasing `payment_overdue` while the switch stays PAUSED. The release carries its
+   * instant R, and a final notice counts only if sent at or after R (the earlier of R and the last unpause).
+   */
+  describe("PR-D: payment_overdue released while the switch is paused", () => {
+    const skips = (t: string) =>
+      prisma.billingNotificationLog.count({
+        where: { tenantId: t, milestone: "AUTO_LOCK_PAUSED:payment_overdue" },
+      });
+
+    it("D.11: through the sweep - the d6 sweep sends the dated final, and the first pause-hour sweep 24 h later pauses", async () => {
+      await setSwitch("paused", at(100));
+      await setRelease({ payment_overdue: at(300) });
+      const warned = jest.spyOn((dunning as any).logger, "warn");
+      const d = await tenantWithRealFinal("rel", TenantClass.PRODUCTION, null);
+      await sweepAt(312);
+      const f = await finals(d.t);
+      expect(f.map((x) => x.key)).toEqual([d.ep]);
+      expect(f[0].sentAt.getTime()).toBe(at(312).getTime());
+      expect(mail.length).toBeGreaterThanOrEqual(1);
+      expect((await tenantRow(d.t)).status).toBe("ACTIVE");
+      // at(336) is 00:00 UTC, before PAUSE_LOCAL_HOUR (03:00): the first sweep that may pause is at(339).
+      await sweepAt(339);
+      const locked = await tenantRow(d.t);
+      expect(locked.status).toBe("READ_ONLY");
+      expect(locked.readOnlyReason).toBe("payment_overdue");
+      expect(
+        (await prisma.tenantSubscription.findUniqueOrThrow({ where: { tenantId: d.t } })).pausedAt,
+      ).not.toBeNull();
+      expect(warned.mock.calls.some((c) => /pause_held_stale_final/.test(String(c[0])))).toBe(
+        false,
+      );
+      warned.mockRestore();
+    });
+
+    it("D.12: a final claimed before R is re-issued under the R key; the old final holds, 24 h after the re-issue it pauses", async () => {
+      await setSwitch("paused", at(100));
+      const R = at(400);
+      await setRelease({ payment_overdue: R });
+      const d = await tenantWithRealFinal("relold", TenantClass.PRODUCTION, 318);
+      await sweepAt(399); // before R: still held, nothing re-issued
+      expect(await finals(d.t)).toHaveLength(1);
+      // the pause itself, given the OLD final after R: holds (the final was sent while the lock was held)
+      const inv = `in_relold_${run}`;
+      expect(
+        await pauseTenantTx(
+          (dunning as any).deps(),
+          { tenantId: d.t },
+          inv,
+          SINCE,
+          at(401),
+          at(318),
+        ),
+      ).toBe(false);
+      expect((await tenantRow(d.t)).status).toBe("ACTIVE");
+      await sweepAt(400);
+      const f = await finals(d.t);
+      expect(f.map((x) => x.key)).toEqual([d.ep, `${d.ep}:u${R.toISOString()}`]);
+      expect((await tenantRow(d.t)).status).toBe("ACTIVE"); // the old final (318 < R) does not count
+      await sweepAt(423);
+      expect((await tenantRow(d.t)).status).toBe("ACTIVE");
+      await sweepAt(424);
+      expect((await tenantRow(d.t)).status).toBe("READ_ONLY");
+    });
+
+    it("D.13: paused, nothing released - held, the skip record is written, no pause", async () => {
+      await setSwitch("paused", at(100));
+      const d = await tenantWithRealFinal("held", TenantClass.PRODUCTION, 318);
+      await sweepAt(400);
+      expect((await tenantRow(d.t)).status).toBe("ACTIVE");
+      expect(await finals(d.t)).toHaveLength(1);
+      expect(await skips(d.t)).toBe(1);
+    });
   });
 });

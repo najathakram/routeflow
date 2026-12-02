@@ -19,6 +19,8 @@ import { StockAlertService } from "../stock-alerts/stock-alert.service";
 import { wireStockHelper, type StockHelperMock } from "./testing/stock-helper-mock";
 
 const D = (n: number | string) => new Prisma.Decimal(n);
+// A caller who may see cost (`maySeeCost`), for the overview tests that read cost figures.
+const COST_VIEWER = { sub: "u-admin", tenantId: "t-1", role: "TENANT_ADMIN" } as const;
 
 const product = (overrides: Record<string, unknown> = {}) => ({
   id: "prod-1",
@@ -1254,7 +1256,7 @@ describe("InventoryService", () => {
         { productId: "prod-1", remainingQty: D(40), unitCost: D(3) },
       ]);
 
-      const [row] = await service.getStockOverview();
+      const [row] = await service.getStockOverview(COST_VIEWER);
 
       expect(row.totalValue).toBe(20);
       expect(row.averageCost).toBe(2);
@@ -1264,7 +1266,7 @@ describe("InventoryService", () => {
     it("selects trackedCategoryId and passes it through to the row (regulated-section filtering)", async () => {
       prisma.product.findMany.mockResolvedValue([product({ trackedCategoryId: "sec-1" })]);
 
-      const [row] = await service.getStockOverview();
+      const [row] = await service.getStockOverview(COST_VIEWER);
 
       expect(prisma.product.findMany.mock.calls[0][0].select).toMatchObject({
         trackedCategoryId: true,
@@ -1272,12 +1274,61 @@ describe("InventoryService", () => {
       expect(row.trackedCategoryId).toBe("sec-1");
     });
 
+    // The overview carries cost only to a viewer `maySeeCost` admits (common/cost-fields.ts): stock
+    // facts for everyone the route admits, cost figures only for cost viewers.
+    describe("cost figures follow the viewer's cost access", () => {
+      const ADMIN = { sub: "u-admin", tenantId: "t-1", role: "TENANT_ADMIN" } as const;
+      const DRIVER = { sub: "u-driver", tenantId: "t-1", role: "DRIVER" } as const;
+      const OPERATOR = { sub: "u-op", tenantId: "t-1", role: "OPERATOR" } as const;
+      const costed = () =>
+        prisma.product.findMany.mockResolvedValue([
+          product({ costingMethod: "STANDARD", standardCost: D(4), currentStock: D(10) }),
+        ]);
+
+      it("a driver gets the stock row with averageCost, standardCost and totalValue null", async () => {
+        costed();
+        const [row] = await service.getStockOverview(DRIVER as any);
+        expect(row).toMatchObject({ id: "prod-1", currentStock: 10 });
+        expect({
+          averageCost: row.averageCost,
+          standardCost: row.standardCost,
+          totalValue: row.totalValue,
+        }).toEqual({ averageCost: null, standardCost: null, totalValue: null });
+      });
+
+      it("an operator without the PRICING group gets no cost figures", async () => {
+        costed();
+        prisma.user.findFirst.mockResolvedValue({
+          deniedPermissionGroups: ["PRICING"],
+          permissionsVersion: 1,
+        });
+        const [row] = await service.getStockOverview(OPERATOR as any);
+        expect([row.averageCost, row.standardCost, row.totalValue]).toEqual([null, null, null]);
+      });
+
+      it("a tenant admin and an operator holding PRICING still get the cost figures", async () => {
+        costed();
+        const [adminRow] = await service.getStockOverview(ADMIN as any);
+        expect(adminRow.averageCost).toBe(4);
+        expect(Number(adminRow.standardCost)).toBe(4);
+        expect(adminRow.totalValue).toBe(40);
+
+        prisma.user.findFirst.mockResolvedValue({
+          deniedPermissionGroups: [],
+          permissionsVersion: 1,
+        });
+        const [opRow] = await service.getStockOverview(OPERATOR as any);
+        expect(opRow.averageCost).toBe(4);
+        expect(opRow.totalValue).toBe(40);
+      });
+    });
+
     // W-1299: the Stock tab read the whole catalog a second time only for these four facts.
     describe("family and variant facts (W-1299)", () => {
       it("asks for the kind, the variant name, the parent and a count of ACTIVE same-tenant variants", async () => {
         prisma.product.findMany.mockResolvedValue([product()]);
 
-        await service.getStockOverview();
+        await service.getStockOverview(COST_VIEWER);
 
         expect(prisma.product.findMany.mock.calls[0][0].select).toMatchObject({
           kind: true,
@@ -1302,7 +1353,7 @@ describe("InventoryService", () => {
           }),
         ]);
 
-        const [row] = await service.getStockOverview();
+        const [row] = await service.getStockOverview(COST_VIEWER);
 
         expect(row.variantName).toBe("Blueberry");
         expect(row.parentProductId).toBe("fam-1");
@@ -1322,7 +1373,7 @@ describe("InventoryService", () => {
           }),
         ]);
 
-        const [row] = await service.getStockOverview();
+        const [row] = await service.getStockOverview(COST_VIEWER);
 
         expect(row.parent).toBeNull();
         expect(row.parentProductId).toBe("fam-x");
@@ -1334,7 +1385,7 @@ describe("InventoryService", () => {
           product({ id: "solo", name: "Acme Lighter", parent: null, _count: { variants: 0 } }),
         ]);
 
-        const [family, solo] = await service.getStockOverview();
+        const [family, solo] = await service.getStockOverview(COST_VIEWER);
 
         expect(family.hasVariants).toBe(true);
         expect(solo.hasVariants).toBe(false);
@@ -1348,7 +1399,7 @@ describe("InventoryService", () => {
           product({ id: "solo", kind: "STANDARD", parent: null }),
         ]);
 
-        const rows = await service.getStockOverview();
+        const rows = await service.getStockOverview(COST_VIEWER);
 
         expect(rows.map((r) => r.kind)).toEqual(["FAMILY", "VARIANT", "STANDARD"]);
       });
@@ -1363,7 +1414,7 @@ describe("InventoryService", () => {
           }),
         ]);
 
-        const [row] = await service.getStockOverview();
+        const [row] = await service.getStockOverview(COST_VIEWER);
 
         expect(row.parent).toBeNull();
         expect(row.parentProductId).toBeNull();
@@ -1386,7 +1437,7 @@ describe("InventoryService", () => {
           }),
         ]);
 
-        const [row] = await service.getStockOverview();
+        const [row] = await service.getStockOverview(COST_VIEWER);
 
         expect(row).toMatchObject({
           id: "prod-1",

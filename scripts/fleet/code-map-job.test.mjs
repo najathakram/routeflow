@@ -164,6 +164,53 @@ test("generate: deterministic, one part per module, README, and NEEDS-PROSE flag
   assert.equal(a.stats.needsProse, 2, "brand-new and pricing have no sentence");
 });
 
+// gitleaks' default generic-api-key rule (8.x): a keyword, a short gap, an assignment operator, then a value
+// whose Shannon entropy is over 3.5. This copy is STRICTER than gitleaks (its stopword allowlist is left
+// out), so output that passes here passes the required secrets-scan. Checked against auto PR #4765's 131
+// files: it flags the 2 lines CI flagged, plus 3 that gitleaks' stopwords spare.
+const GENERIC_API_KEY = new RegExp(
+  String.raw`[\w.-]{0,50}?(?:access|auth|(?-i:[Aa]pi|API)|credential|creds|key|passw(?:or)?d|secret|token)` +
+    String.raw`(?:[ \t\w.-]{0,20})[\s'"]{0,3}(?:=|>|:{1,3}=|\|\||:|=>|\?=|,)[\x60'"\s=]{0,5}` +
+    String.raw`([\w.=-]{10,150}|[a-z0-9][a-z0-9+/]{11,}={0,3})(?:[\x60'"\s;]|\\[nr]|$)`,
+  "gi",
+);
+const entropy = (s) => {
+  const f = new Map();
+  for (const c of s) f.set(c, (f.get(c) || 0) + 1);
+  return [...f.values()].reduce((h, n) => h - (n / s.length) * Math.log2(n / s.length), 0);
+};
+const genericKeyHits = (text) =>
+  text
+    .split("\n")
+    .flatMap((line, i) =>
+      [...line.matchAll(GENERIC_API_KEY)]
+        .filter((m) => entropy(m[1]) > 3.5)
+        .map((m) => `${i + 1}: ${m[1]}`),
+    );
+
+test("generate: no generated text trips gitleaks generic-api-key (the secrets-scan false positive on #4765)", () => {
+  // the rule copy is live: the old header shape is caught. It is assembled at runtime, because the
+  // secrets-scan job scans this file's added lines too and a literal copy would trip the real rule.
+  const dir = ["apps", "api", "src", "inventory"].join("/");
+  const oldHeader = `# ${"a" + "pi"}: \`${dir}/\``;
+  assert.deepEqual(genericKeyHits(oldHeader), [`1: ${dir}/`]);
+  // module names whose header the old wording made high-entropy (inventory, regulated were flagged by CI)
+  const files = new Map(
+    ["inventory", "regulated", "authorizations", "bookkeeping", "documents"].map((m) => [
+      `apps/api/src/${m}/${m}.service.ts`,
+      `export function list${m.length}(tenantId, query) {}`,
+    ]),
+  );
+  files.set("apps/web/lib/api/returns.ts", "export const refund = (id) => id;");
+  files.set(
+    "packages/pricing/src/tier-pricing.ts",
+    "export function getTierPrice(product, tier) {}",
+  );
+  const { outputs } = generate({ files, handDocs: new Map(), sha: "a".repeat(40) });
+  const hits = [...outputs].flatMap(([p, text]) => genericKeyHits(text).map((h) => `${p}:${h}`));
+  assert.deepEqual(hits, []);
+});
+
 test("generate: a module bigger than the part cap splits, every part under 100,000 bytes", () => {
   const big = new Map();
   for (let i = 0; i < 2500; i++)
@@ -177,23 +224,42 @@ test("generate: a module bigger than the part cap splits, every part under 100,0
   for (const p of parts) assert.ok(Buffer.byteLength(outputs.get(p)) < 100_000, p);
 });
 
-test("stampMeta sets the generator's fields and keeps hand-written ones", () => {
-  const out = JSON.parse(
-    stampMeta(JSON.stringify({ mappedSha: "old", notes: "hand", areas: ["api"] }), {
-      sha: "c".repeat(40),
-      stats: { files: 3, modules: 2, parts: 2, needsProse: 1 },
-      now: "2026-12-01T00:00:00.000Z",
-    }),
-  );
-  assert.equal(out.mappedSha, "cccccccccc");
-  assert.equal(out.notes, "hand");
+const STAMP_ARGS = {
+  sha: "c".repeat(40),
+  stats: { files: 3, modules: 2, parts: 2, needsProse: 1 },
+  now: "2026-12-01T00:00:00.000Z",
+};
+
+test("stampMeta writes only its generated block and keeps hand-written fields", () => {
+  const hand = {
+    mappedSha: "770a8a2465",
+    generatedAt: "2026-11-30T00:00:00Z",
+    notes: "hand",
+    areas: ["api"],
+  };
+  const out = JSON.parse(stampMeta(JSON.stringify(hand), STAMP_ARGS));
   assert.deepEqual(out.generated, {
     sha: "cccccccccc",
+    generatedAt: "2026-12-01T00:00:00.000Z",
     files: 3,
     modules: 2,
     parts: 2,
     needsProse: 1,
   });
+  const { generated, ...rest } = out;
+  assert.deepEqual(rest, hand);
+});
+
+// mappedSha means "hand notes reviewed to here": only a hand landing (validate-code-map --stamp)
+// moves it. A generator write would satisfy the STALE gate for notes nobody reviewed.
+test("stampMeta never touches mappedSha (present, absent, broken _meta.json)", () => {
+  const present = JSON.parse(stampMeta('{ "mappedSha": "770a8a2465" }', STAMP_ARGS));
+  assert.equal(present.mappedSha, "770a8a2465");
+  for (const text of ["{}", "not json"]) {
+    const out = JSON.parse(stampMeta(text, STAMP_ARGS));
+    assert.equal(Object.hasOwn(out, "mappedSha"), false, text);
+    assert.equal(out.generated.sha, "cccccccccc", text);
+  }
 });
 
 // ---- the job ------------------------------------------------------------------------------------
@@ -310,7 +376,8 @@ test("runJob end to end: opens ONE PR, then updates it with a fast-forward merge
     sh(work, "show", `${head1}:.claude/code-map/generated/api/orders.md`),
   );
   const meta = JSON.parse(sh(work, "show", `${head1}:.claude/code-map/_meta.json`));
-  assert.equal(meta.mappedSha, master1.slice(0, 10));
+  assert.equal(meta.generated.sha, master1.slice(0, 10));
+  assert.equal(meta.mappedSha, "0000000000", "the auto PR never moves the hand-notes sha");
   assert.equal(meta.notes, "hand");
 
   // same master again: nothing to do

@@ -12,7 +12,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, "..", "..", "..");
 const RUN = join(REPO, ".claude", "hooks", "ops-run.mjs");
-const { resolveHook, chooseTree, treeProblem } = await import(pathToFileURL(RUN).href);
+const { resolveHook, chooseTree, treeProblem, GIT_TIMEOUT_MS, SCHEDULER_GIT_TIMEOUT_MS, UNKNOWN } =
+  await import(pathToFileURL(RUN).href);
 
 const has = (paths) => (p) => paths.some((x) => resolve(x) === resolve(p));
 const OWN = resolve("/own");
@@ -348,4 +349,27 @@ test("ops-run: a stale heartbeat runs this tree's copy, says so once on stderr a
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("treeProblem: both git calls fit inside the 5 s hook budget; a timeout is unknown, never a red", () => {
+  assert.ok(2 * GIT_TIMEOUT_MS < 5000, `2 x ${GIT_TIMEOUT_MS} ms must fit the 5 s hook timeout`);
+  const timedOut = () => ({
+    status: null,
+    error: Object.assign(new Error("t"), { code: "ETIMEDOUT" }),
+  });
+  assert.equal(treeProblem("/ops", { run: timedOut }), UNKNOWN);
+  const slowSecond = (args) => (args.includes("status") ? { status: 0, stdout: "" } : timedOut());
+  assert.equal(treeProblem("/ops", { run: slowSecond }), UNKNOWN);
+  // unknown: this tree's copy, quietly (no problem line, so no stderr; an alert already on file stays)
+  const got = chooseTree({
+    env: {},
+    home: "/h",
+    now: () => T,
+    read: hbRead({ at: new Date(T - MIN).toISOString(), checkout: "/ops" }),
+    check: () => UNKNOWN,
+  });
+  assert.deepEqual(got, { tree: null, problem: null, unknown: true });
+  // the scheduler side has no 5 s budget: it waits longer, and still refuses a tree it cannot vet
+  assert.ok(SCHEDULER_GIT_TIMEOUT_MS >= 10_000);
+  assert.ok(UNKNOWN, "a truthy reason, so writeHeartbeat refuses the tree");
 });

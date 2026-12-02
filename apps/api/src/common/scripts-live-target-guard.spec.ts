@@ -65,6 +65,7 @@ const EXEMPT: Record<string, Reason> = {
   "apps/api/prisma/seed.ts": "test-slug-only",
   "apps/api/scripts/apply-rls.js": "schema-only",
   "apps/api/scripts/audit-buyer-verification-grandfather.mjs": "read-only",
+  "apps/api/scripts/audit-release-check.ts": "read-only",
   "apps/api/scripts/audit-tenant-entitlements.mjs": "read-only",
   "apps/api/scripts/backfill-invoices.js": "localhost-url",
   "apps/api/scripts/backup-production.mjs": "read-only",
