@@ -141,7 +141,7 @@ import { useHasAddon } from "@/lib/api/tobacco";
 import { MSRP_ADDON, SALES_AGENTS_ADDON, useFleetAccess, useRoutesAccess } from "@/lib/api/addons";
 import { OrderStatusBadge, useOrderStatusLabel } from "@/components/OrderStatusBadge";
 import { AssignedRoutesCard } from "./_components/AssignedRoutesCard";
-import { RecordReturnAction } from "../../returns/_components/RecordReturnAction";
+import { CustomerHeaderActions } from "./customer-header-actions";
 import {
   useCustomerCurrentAgent,
   useSalesAgents,
@@ -177,7 +177,6 @@ import { CustomerRecordPaymentModal } from "@/components/CustomerRecordPaymentMo
 import { AddressAutocomplete } from "@/components/AddressAutocomplete";
 import { focusRefusedContactField } from "@/lib/refused-text-field";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
-import { useDeniedGroups } from "@/lib/api/my-permissions";
 import { paymentKeyScope, usePaymentSubmitKey } from "@/lib/payment-submit-key";
 import { usePaymentStatusCheck } from "@/lib/use-payment-status-check";
 import { PaymentStatusCheck } from "@/components/PaymentStatusCheck";
@@ -2090,7 +2089,6 @@ function CustomerDetailPageInner({ id }: { id: string }) {
 
   // Customer-level payment allocation (lump sum across open invoices)
   const [isRecordPaymentOpen, setIsRecordPaymentOpen] = React.useState(false);
-  const deniedGroups = useDeniedGroups();
 
   // Advance payment
   const [isAdvanceOpen, setIsAdvanceOpen] = React.useState(false);
@@ -2333,38 +2331,13 @@ function CustomerDetailPageInner({ id }: { id: string }) {
             </p>
           </div>
         </div>
-        {/* Below md the row wraps: with Record payment added it no longer fits 390 px in one line. */}
-        <div className="flex w-full flex-wrap items-center gap-2.5 md:w-auto md:shrink-0 md:flex-nowrap">
-          {!isRemoved && (
-            <Button
-              variant="secondary"
-              size="sm"
-              leftIcon={<Pencil className="h-3.5 w-3.5" />}
-              onClick={() => setIsEditOpen(true)}
-            >
-              Edit
-            </Button>
-          )}
-          <WriteButton
-            variant="secondary"
-            size="sm"
-            leftIcon={<FileText className="h-3.5 w-3.5" />}
-            href={`/invoices/new?customerId=${id}`}
-          >
-            New Invoice
-          </WriteButton>
-          {!deniedGroups.includes("FINANCE") && (
-            <WriteButton
-              size="sm"
-              leftIcon={<Wallet className="h-3.5 w-3.5" />}
-              onClick={() => setIsRecordPaymentOpen(true)}
-            >
-              Record payment
-            </WriteButton>
-          )}
-          <ReadOnlyHint className="basis-full text-xs text-slate-600" />
-          <RecordReturnAction customerId={id} customerName={customer.businessName} />
-        </div>
+        <CustomerHeaderActions
+          customerId={id}
+          customerName={customer.businessName}
+          isRemoved={isRemoved}
+          onEdit={() => setIsEditOpen(true)}
+          onRecordPayment={() => setIsRecordPaymentOpen(true)}
+        />
       </div>
 
       {/* Tabs */}
