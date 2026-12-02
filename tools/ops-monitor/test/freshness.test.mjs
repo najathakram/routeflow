@@ -230,6 +230,33 @@ test("readFreshnessInputs reads the queue, the fleet folder, the code map and th
   assert.equal(rows["merge-desk"].state, "not-measured");
 });
 
+// The "Code map refresh" row measures the fleet job (code-map-refresh), not hand landings: since the
+// generator writes only its own `generated` block, the top-level generatedAt moves only on a hand
+// landing (validate-code-map --stamp). generated.generatedAt wins; the top-level one is the fallback
+// for a map that has never had an auto refresh.
+test("readFreshnessInputs: the code-map row reads generated.generatedAt before the hand landing's stamp", () => {
+  const read = (meta) => {
+    const repo = mkdtempSync(join(tmpdir(), "l5b-repo-"));
+    mkdirSync(join(repo, ".claude", "code-map"), { recursive: true });
+    writeFileSync(join(repo, ".claude", "code-map", "_meta.json"), JSON.stringify(meta));
+    const home = mkdtempSync(join(tmpdir(), "l5b-home-"));
+    return readFreshnessInputs({ env: {}, home, repoDir: repo, machine: "pc", now: NOW });
+  };
+  const both = read({
+    mappedSha: "770a8a2465",
+    generatedAt: ago(30 * HOUR),
+    generated: { sha: "1111111111", generatedAt: ago(HOUR) },
+  });
+  assert.equal(both.codeMap.at, ago(HOUR), "the job's own stamp, not the 30 h old hand landing");
+  const rows = byId(buildFreshness({ now: NOW, inputs: both }));
+  assert.equal(rows["code-map"].state, "ok");
+  assert.match(rows["code-map"].source, /generated\.generatedAt/);
+
+  const handOnly = read({ mappedSha: "770a8a2465", generatedAt: ago(2 * HOUR) });
+  assert.equal(handOnly.codeMap.at, ago(2 * HOUR), "no auto refresh yet: the hand stamp");
+  assert.match(byId(buildFreshness({ now: NOW, inputs: handOnly }))["code-map"].source, /hand/);
+});
+
 test("readFreshnessInputs on a machine with none of the folders: every row not measured, no throw", () => {
   const inputs = readFreshnessInputs({
     env: {},

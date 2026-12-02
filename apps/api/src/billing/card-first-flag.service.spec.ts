@@ -35,6 +35,20 @@ describe("CardFirstFlagService (SA-774: platform-level dark flag, fail-closed)",
     expect(await svc.isEnabled()).toBe(true);
   });
 
+  it("read() is tri-state: a read error is `unknown` (never `off`) and is read again next time (AUTOPAY-1 PR-G)", async () => {
+    const read = jest
+      .fn()
+      .mockRejectedValueOnce(new Error("db down"))
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ value: "on" }]);
+    const { svc } = build(read);
+    expect(await svc.read()).toBe("unknown");
+    expect(await svc.read()).toBe("off");
+    svc.invalidate();
+    expect(await svc.read()).toBe("on");
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+
   it("caches a good read briefly, and setEnabled() updates the cache at once", async () => {
     const read = jest.fn().mockResolvedValue([{ value: "on" }]);
     const { svc, prisma } = build(read);

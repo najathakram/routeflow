@@ -39,4 +39,14 @@ describe("SettingsPage: the remittance screen title (F03)", () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "How to pay" })).not.toBeInTheDocument();
   });
+
+  // W-1475 S4a (R-671 fold, SA-C 7318296959): these details now print under "How to pay" on statement PDFs, the
+  // emailed one too, so the tab says so. The invoice sentence joins when W-1486 PR-5 ships its switch.
+  it("says the details also print on statements and in statement emails", async () => {
+    renderWithProviders(<SettingsPage />);
+    expect(
+      await screen.findByText(/Printed on statements and in statement emails\.$/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/invoice template/)).not.toBeInTheDocument();
+  });
 });

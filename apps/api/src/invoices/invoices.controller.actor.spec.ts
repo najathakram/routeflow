@@ -73,3 +73,19 @@ describe("InvoicesController.sendEmail - copyActorId (W-1443)", () => {
     });
   });
 });
+
+/** W-1503 A3: the staff record route, and only it, asks for the hand-split check, naming the person. */
+describe("InvoicesController.recordStandalonePayment - handSplit (W-1503 A3)", () => {
+  const service = { recordStandalonePayment: jest.fn() };
+  const controller = new InvoicesController(service as never, {} as never);
+
+  it("passes the acting user as the hand-split principal, with SEEN_MATCHES", async () => {
+    const user = { sub: "op-1", role: "OPERATOR", tenantId: "t-1" } as JwtPayload;
+    const dto = { customerId: "c1", totalAmount: 10, method: "CASH", allocations: [] } as never;
+    await controller.recordStandalonePayment(dto, user);
+    expect(service.recordStandalonePayment).toHaveBeenCalledWith(
+      dto,
+      expect.objectContaining({ allocationCheck: "SEEN_MATCHES", handSplit: { principal: user } }),
+    );
+  });
+});
