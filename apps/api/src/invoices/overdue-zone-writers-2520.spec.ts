@@ -155,6 +155,8 @@ describe("#2520 — persisted OVERDUE in the tenant zone", () => {
       doNotFake: ["nextTick", "setImmediate", "queueMicrotask"],
     });
   const CHICAGO = "America/Chicago"; // CDT (UTC-5) on 2026-10-01
+  // W-1487: a post-issue due-date change is admin-only (isAdminInTenant), so the F1 PATCH runs as one.
+  const ADMIN = { sub: "u-admin", role: "TENANT_ADMIN" };
   const tenantZone = (tz: string | null) => {
     jest.spyOn(prisma, "getTenantId").mockReturnValue("test-tenant");
     prisma.tenantConfig.findUnique.mockResolvedValue(
@@ -176,7 +178,7 @@ describe("#2520 — persisted OVERDUE in the tenant zone", () => {
       tenantZone(CHICAGO);
       prisma.invoice.findUnique.mockResolvedValue(sent);
       prisma.invoice.update.mockResolvedValue({ id: sent.id });
-      await service.updateTerms(sent.id, { dueDate: "2026-10-01" });
+      await service.updateTerms(sent.id, { dueDate: "2026-10-01" }, ADMIN);
       return prisma.invoice.update.mock.calls[0][0].data.status;
     };
 
@@ -193,7 +195,7 @@ describe("#2520 — persisted OVERDUE in the tenant zone", () => {
       tenantZone(null);
       prisma.invoice.findUnique.mockResolvedValue(sent);
       prisma.invoice.update.mockResolvedValue({ id: sent.id });
-      await service.updateTerms(sent.id, { dueDate: "2026-10-01" });
+      await service.updateTerms(sent.id, { dueDate: "2026-10-01" }, ADMIN);
       expect(prisma.invoice.update.mock.calls[0][0].data.status).toBe(InvoiceStatus.OVERDUE);
     });
   });

@@ -108,8 +108,9 @@ export async function updateInvoiceTerms(
 
     const oldDueDate = asDate(inv.dueDate);
     // F03/R1: CONFIRMED (PAID) payments only — same predicate every other status computation uses.
+    const totalPaid = sumConfirmed(inv.payments);
     const newStatus = statusFromPayments(
-      sumConfirmed(inv.payments),
+      totalPaid,
       Number(inv.total),
       next.dueDate,
       inv.status,

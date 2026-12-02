@@ -90,3 +90,10 @@ it("the 403 for a non-admin reads as fixed copy, never the server's sentence", (
     "Only an admin can change the payment terms of an issued invoice.",
   );
 });
+
+it("B986: any other failed save never shows the server's raw sentence", () => {
+  const err = { response: { status: 400, data: { message: "raw server text" } } };
+  const copy = editTermsErrorCopy(err);
+  expect(copy).not.toContain("raw server text");
+  expect(copy).toBe("Couldn't save the terms. Refresh and try again.");
+});

@@ -227,9 +227,14 @@ describeDb(
         where: { tenantId: s.tenantId },
       });
       await save(s, { items: screen(s), discount: 0, shippingFee: 0, notes: "gate code 42" });
-      // Payment terms are not on the update DTO: they go through their own door, PATCH /invoices/:id/terms
+      // Payment terms are not on the update DTO: they go through their own door, PATCH /invoices/:id/terms (W-1487:
+      // admin-only after issue, so the admin edits them)
       await run(s.tenantId, () =>
-        invoicesService.updateTerms(s.inv.id, { paymentTermsLabel: "Net 30" }),
+        invoicesService.updateTerms(
+          s.inv.id,
+          { paymentTermsLabel: "Net 30" },
+          s.actor("TENANT_ADMIN"),
+        ),
       );
       const after = (await read(s))!;
       expect(after.notes).toBe("gate code 42");

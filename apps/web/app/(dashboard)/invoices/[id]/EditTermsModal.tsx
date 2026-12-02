@@ -5,6 +5,7 @@ import { Button, Modal } from "@routeflow/ui/web";
 import { API_ERROR_CODES } from "@routeflow/types";
 import type { Invoice } from "@/lib/api/invoices";
 import { fmtCalendarDate } from "@/lib/formatting";
+import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { getDaysForTerms, addDaysIso } from "@/lib/invoice-terms";
 import { PaymentTermsSelect } from "@/components/PaymentTermsSelect";
 
@@ -164,11 +165,13 @@ export function EditTermsModal({
   );
 }
 
-/** W-1487 item 22: the description of a failed terms save (the 403 for a non-admin is fixed copy). */
+/**
+ * W-1487 item 22: the description of a failed terms save. The 403 for a non-admin is fixed copy; anything else goes
+ * through `genericToastCopy` (B986: never the server's raw sentence), with this action's own refusal as the fallback.
+ */
 export function editTermsErrorCopy(err: unknown): string {
-  const data = (err as { response?: { data?: { code?: unknown; message?: unknown } } })?.response
-    ?.data;
-  if (data?.code === API_ERROR_CODES.INVOICE_TERMS_ADMIN_ONLY)
+  const code = (err as { response?: { data?: { code?: unknown } } })?.response?.data?.code;
+  if (code === API_ERROR_CODES.INVOICE_TERMS_ADMIN_ONLY)
     return "Only an admin can change the payment terms of an issued invoice.";
-  return typeof data?.message === "string" ? data.message : "Please try again.";
+  return genericToastCopy(err, "Couldn't save the terms. Refresh and try again.");
 }
