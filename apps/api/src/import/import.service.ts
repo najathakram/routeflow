@@ -12,6 +12,7 @@ import type {
   ImportFamilyRowInfo,
   ImportFamilySummary,
   ImportSkippedColumn,
+  InventoryImportResult,
 } from "@routeflow/types";
 import { PrismaService } from "../prisma/prisma.service";
 import { tenantTimeZone } from "../common/tenant-time-zone";
@@ -54,7 +55,7 @@ import {
 import { parseImportMoney, parseImportNumber } from "./parse-import-number";
 import { parse } from "csv-parse/sync";
 import { ImportEntityType, InvoiceStatus, UserRole } from "@prisma/client";
-import { importInventory } from "./inventory-import";
+import { importInventory, type InventoryImportOptions } from "./inventory-import";
 import * as bcrypt from "bcrypt";
 import * as crypto from "crypto";
 import { addressStateFields } from "../customers/address-state";
@@ -3292,11 +3293,12 @@ export class ImportService {
     };
   }
 
-  /** Stock levels import (Zoho Stock Summary CSV); the logic lives in inventory-import.ts. */
+  /** Stock levels import (preview with `dryRun`, then commit); the logic lives in inventory-import.ts. */
   importInventory(
     buffer: Buffer,
     userId: string,
-  ): Promise<{ updated: number; created: number; skipped: number; errors: string[] }> {
+    opts: InventoryImportOptions = {},
+  ): Promise<InventoryImportResult> {
     return importInventory(
       {
         prisma: this.prisma,
@@ -3305,6 +3307,7 @@ export class ImportService {
       },
       buffer,
       userId,
+      opts,
     );
   }
 

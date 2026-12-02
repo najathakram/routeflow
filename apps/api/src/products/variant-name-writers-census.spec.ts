@@ -198,11 +198,6 @@ const BLOCKS: Record<string, BlockPin> = {
     blocks: { "releaseLive:update": 1, "restoreProductCodes:update": 1 },
     why: "nulls / restores sku, barcode and unitSku (data is a built code patch); writes no name",
   },
-  "src/import/inventory-import.ts": {
-    blocks: { "importInventory:create": 1 },
-    why: "the Zoho inventory import creates a STANDALONE product (no parentProductId); a later reparent goes through update()",
-    standalone: true,
-  },
   "src/inventory/testing/count-db-harness.ts": {
     blocks: { "afterAll:createMany": 1 },
     why: "test harness: seeds standalone 'Widget' products for the inventory count db specs",

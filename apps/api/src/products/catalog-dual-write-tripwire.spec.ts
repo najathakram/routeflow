@@ -15,7 +15,9 @@ import { join, relative } from "path";
  */
 const SRC_ROOT = join(__dirname, "..", "..", "src");
 
-const ALLOW_LIST = new Set(["products/products.service.ts", "import/inventory-import.ts"]);
+// B1562 PR-1: the stock levels import no longer creates products (an unknown row is skipped and listed), so
+// import/inventory-import.ts left this list.
+const ALLOW_LIST = new Set(["products/products.service.ts"]);
 
 const WRITE_METHODS = ["create", "update", "upsert", "createMany", "updateMany"];
 

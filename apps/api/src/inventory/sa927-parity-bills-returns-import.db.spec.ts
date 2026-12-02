@@ -656,14 +656,16 @@ describeDb("SA-927 parity - bills, returns, import and bulk create write the sam
       importService.importInventory(csv(p.name, p.sku as string, 7), userId),
     );
     expect(out).toMatchObject({ updated: 1, created: 0, skipped: 0 });
-    expect(await state(p.id, window, "import.sync.down")).toEqual({
+    // B1562 PR-1: the row carries the import's reference (the commit groups its rows by it)
+    const ref = { [`stock-import:${out.importId}`]: "stock-import:<id>" };
+    expect(await state(p.id, window, "import.sync.down", ref)).toEqual({
       currentStock: 7,
       averageCost: 2,
       rows: [
         {
           type: "ADJUSTMENT",
           quantity: -3,
-          reference: null,
+          reference: "stock-import:<id>",
           effectiveAt: "now",
           stockAfter: 7,
           avgCostAfter: 2,
@@ -676,15 +678,18 @@ describeDb("SA-927 parity - bills, returns, import and bulk create write the sam
   it("importInventory existing product, closing 15 on 10 @ 2.00: one ADJUSTMENT +5, average unchanged", async () => {
     const p = await product({ label: "Zoho sync up", stock: 10, avg: 2 });
     const window = parityWindow();
-    await inTenant(() => importService.importInventory(csv(p.name, p.sku as string, 15), userId));
-    expect(await state(p.id, window, "import.sync.up")).toEqual({
+    const out = await inTenant(() =>
+      importService.importInventory(csv(p.name, p.sku as string, 15), userId),
+    );
+    const ref = { [`stock-import:${out.importId}`]: "stock-import:<id>" };
+    expect(await state(p.id, window, "import.sync.up", ref)).toEqual({
       currentStock: 15,
       averageCost: 2,
       rows: [
         {
           type: "ADJUSTMENT",
           quantity: 5,
-          reference: null,
+          reference: "stock-import:<id>",
           effectiveAt: "now",
           stockAfter: 15,
           avgCostAfter: 2,
@@ -694,56 +699,19 @@ describeDb("SA-927 parity - bills, returns, import and bulk create write the sam
     await expectLedgerConsistent(tenantId, [p.id], pool);
   });
 
-  async function zohoCreate(label: string, closing: number) {
+  it("B1562 PR-1: an unknown item is skipped and listed; no product, no movement (was: created with an opening PURCHASE)", async () => {
     seq += 1;
-    const name = `Zoho New ${label} ${RUN}-${seq}`;
+    const name = `Zoho New ${RUN}-${seq}`;
     const sku = `ZNEW-${RUN}-${seq}`;
-    const window = parityWindow();
-    const out = await inTenant(() =>
-      importService.importInventory(csv(name, sku, closing), userId),
-    );
-    expect(out).toMatchObject({ created: 1, updated: 0, skipped: 0 });
-    const created = await prisma.product.findFirstOrThrow({ where: { tenantId, sku } });
-    return { id: created.id, window };
-  }
-
-  it("importInventory Zoho create 12: PURCHASE 12 'Opening stock (Zoho import)', NULL cost fields (all but stockAfter)", async () => {
-    const z = await zohoCreate("fields", 12);
-    const got = await state(z.id, z.window, "import.zoho.create");
-    // SA-927a named diff: the opening row's stockAfter is asserted in the next test (master writes NULL).
-    // Everything else is the master value and must not change: unit cost, avgCostAfter and
-    // Product.averageCost are NULL (not 0).
-    expect({
-      ...got,
-      rows: got.rows.map(({ stockAfter: _stockAfter, ...rest }) => rest),
-    }).toEqual({
-      currentStock: 12,
-      averageCost: null, // SA-927: master value
-      rows: [
-        {
-          type: "PURCHASE",
-          quantity: 12,
-          reference: null,
-          effectiveAt: "now",
-          avgCostAfter: null, // SA-927: master value
-        },
-      ],
-    });
+    const out = await inTenant(() => importService.importInventory(csv(name, sku, 12), userId));
+    expect(out).toMatchObject({ created: 0, updated: 0, skipped: 1 });
+    expect(out.unmatched).toEqual([expect.objectContaining({ row: 2, label: name })]);
+    expect(await prisma.product.findFirst({ where: { tenantId, sku } })).toBeNull();
     const { rows } = await pool.query(
-      `SELECT "unitCost", notes, type FROM "StockMovement" WHERE "productId" = $1`,
-      [z.id],
+      `SELECT count(*)::int AS n FROM "StockMovement" WHERE "tenantId" = $1 AND notes = 'Opening stock (Zoho import)'`,
+      [tenantId],
     );
-    expect(rows).toEqual([
-      { unitCost: null, notes: "Opening stock (Zoho import)", type: "PURCHASE" },
-    ]);
-  });
-
-  it("importInventory Zoho create 12 (SA-927a named diff): the opening row's stockAfter = closingStock, red on NULL", async () => {
-    const z = await zohoCreate("stockafter", 12);
-    const got = await state(z.id, z.window, "import.zoho.create.stockAfter");
-    // SA-927a named diff: the ONE allowed parity diff vs master. Master writes NULL here (RED on master).
-    expect(got.rows.map((r) => r.stockAfter)).toEqual([12]);
-    await expectLedgerConsistent(tenantId, [z.id], pool);
+    expect(rows[0].n).toBe(0);
   });
 
   // ── products bulk create (importFromZoho) ───────────────────────────────────
