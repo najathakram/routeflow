@@ -1314,14 +1314,28 @@ export class ReturnsService {
     for (const it of returned)
       if (!isBilled(it))
         unbilledQty.set(it.productId, (unbilledQty.get(it.productId) ?? 0) + Number(it.qty));
-    if (returned.length > 0 && returned.every((it: any) => !isBilled(it)))
+    if (returned.length > 0 && returned.every((it: any) => !isBilled(it))) {
+      // R-738 MINOR 2: never advise "cancel the return". B1531b T10 (box-2 words): once any item was restocked and not
+      // parked, say a cancel would take the goods out of stock again; with nothing restocked the sentence is as it was.
+      const ids = returned.map((it: any) => it.id).filter((v: unknown) => typeof v === "string");
+      const parked: Array<{ returnItemId: string }> =
+        ids.length > 0 && db.returnParkedRestock
+          ? await db.returnParkedRestock.findMany({
+              where: { returnItemId: { in: ids }, resolvedAt: null },
+              select: { returnItemId: true },
+            })
+          : [];
+      const parkedIds = new Set((parked ?? []).map((p) => p.returnItemId));
+      const restocked = returned.some((it: any) => it.restock !== false && !parkedIds.has(it.id));
       throw new BadRequestException({
         code: API_ERROR_CODES.RETURN_NOTHING_BILLED,
         message:
-          // R-738 MINOR 2: never "cancel the return": cancelling a received return takes back a restock of goods that are back
           "None of the returned items were billed on this order, so there is nothing to refund. " +
-          "Leave the return as received: the goods stay in stock and nothing more is owed.",
+          (restocked
+            ? "The goods are back in stock. Cancelling this return would take them out again."
+            : "Leave the return as received: the goods stay in stock and nothing more is owed."),
       });
+    }
     let unbilledItems: UnbilledReturnItem[] | undefined;
     if (unbilledQty.size > 0) {
       const names: Array<{ id: string; name: string | null }> =

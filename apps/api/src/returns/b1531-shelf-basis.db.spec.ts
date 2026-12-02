@@ -711,6 +711,45 @@ describeDb(
       expect(item.neverBilledQty).toBeNull();
     }, 60_000);
 
+    it.each([
+      ["restocked", true],
+      ["not restocked", false],
+    ])(
+      "REG-B1531b T10 the nothing-billed refusal of a STANDARD return never advises a cancel once goods were restocked (%s)",
+      async (_label, restock) => {
+        const s = await seed(`t10-${restock ? "in" : "out"}`, {
+          left: 10,
+          kept: 10,
+          billed: 0,
+          lineQty: 10,
+        });
+        const created = await createAs(s, "OPERATOR", [{ productId: s.productId, qty: 4 }]);
+        await inTenant(s, () => returns.approve(created.id));
+        await inTenant(s, () =>
+          returns.receive(created.id, s.users.OPERATOR, restock ? undefined : { restock: false }),
+        );
+        const got: any = await outcome(
+          inTenant(s, () =>
+            returns.processRefund(
+              created.id,
+              { method: "CREDIT_NOTE" } as any,
+              {
+                sub: s.users.OPERATOR,
+                role: "OPERATOR",
+              } as any,
+            ),
+          ),
+        );
+        expect(got.code).toBe("RETURN_NOTHING_BILLED");
+        expect(got.message).toBe(
+          restock
+            ? "None of the returned items were billed on this order, so there is nothing to refund. The goods are back in stock. Cancelling this return would take them out again."
+            : "None of the returned items were billed on this order, so there is nothing to refund. Leave the return as received: the goods stay in stock and nothing more is owed.",
+        );
+      },
+      60_000,
+    );
+
     it("GUARD G3 two office creates of 10 against a returnable 10 give one 201 and one 400", async () => {
       const s = await seedOrder("g3-race", { left: 10, lines: [dropped()] });
       const item = [{ productId: s.productId, qty: 10, unit: "PIECES" }];
