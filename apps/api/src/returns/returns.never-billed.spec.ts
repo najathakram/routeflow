@@ -22,6 +22,7 @@ function harness(ret: any) {
       findMany: jest.fn().mockResolvedValue([]),
     },
     orderItem: { findMany: jest.fn().mockResolvedValue([LINE]) },
+    stockMovement: { findMany: jest.fn().mockResolvedValue([]) }, // B1531: no SALE rows, no shelf lift
     // SA-1420: the receive reads the refund's own order view; no invoice = the evidence gap alone
     order: { findUnique: jest.fn().mockResolvedValue({ id: ORDER, invoices: [], lineItems: [] }) },
     deliveryMutation: {

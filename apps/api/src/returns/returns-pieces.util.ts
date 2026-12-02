@@ -36,9 +36,11 @@ import {
 } from "../common/line-pack-factors";
 import { piecesPerQtyOf } from "../credit-notes/line-credit-headroom";
 import { DEAD_RETURN_STATUSES } from "./return-statuses";
+import { orderStockReference } from "../orders/order-stock";
 import {
   liveInvoiceItemsByLine,
-  productPackBasis,
+  orderPackBasis,
+  packLinesOf,
   type ProductPackBasis,
 } from "./returns-restock-pieces";
 
@@ -126,7 +128,8 @@ export function firstNonCancelledLine(
  * The pack basis of every product on the order's non-cancelled lines: a line's factor comes from
  * `resolvePackFactors` (own split, unit-aware label, else its one linked live InvoiceItem), and a
  * product's factor from `productPackBasis` (all lines must agree). Only the ambiguous lines touch the
- * DB (`tx.invoiceItem`), so a split or unit-aware order costs no extra query.
+ * DB (`tx.invoiceItem`), so a split or unit-aware order costs no extra query. B1531: a product with no live line reads a proven
+ * pack from its cancelled lines (`orderPackBasis`).
  */
 export async function standardPackBases(
   tx: any,
@@ -134,16 +137,16 @@ export async function standardPackBases(
   lines: OrderLineForPieces[],
   loadInvoiceItems: (lineIds: string[]) => Promise<Map<string, any[]>> = liveInvoiceItemsByLine(tx),
 ): Promise<Map<string, ProductPackBasis>> {
-  const live = (lines ?? []).filter((li) => li.productId && li.status !== "CANCELLED");
+  const scoped = packLinesOf(lines ?? []);
   const packs = await resolvePackFactors({
     orderId,
-    lines: live as PackLine[],
+    lines: scoped as PackLine[],
     loadInvoiceItems,
   });
   const out = new Map<string, ProductPackBasis>();
-  for (const li of live) {
+  for (const li of scoped) {
     if (!out.has(li.productId as string))
-      out.set(li.productId as string, productPackBasis(live, packs, li.productId as string));
+      out.set(li.productId as string, orderPackBasis(scoped, packs, li.productId as string));
   }
   return out;
 }
@@ -161,9 +164,8 @@ export async function standardPackBasesForOrders(
   const withLines = orders.filter((o) => o?.id && (o.lineItems?.length ?? 0) > 0);
   const ambiguousIds = new Set<string>();
   for (const o of withLines)
-    for (const li of o.lineItems as OrderLineForPieces[])
-      if (li.id && li.productId && li.status !== "CANCELLED" && needsPackResolution(li as PackLine))
-        ambiguousIds.add(li.id);
+    for (const li of packLinesOf(o.lineItems as OrderLineForPieces[]))
+      if (li.id && needsPackResolution(li as PackLine)) ambiguousIds.add(li.id);
   const evidence =
     ambiguousIds.size > 0
       ? await liveInvoiceItemsByLine(tx)([...ambiguousIds])
@@ -228,6 +230,75 @@ export function capBasis(
   if (basis && "unknown" in basis && basis.singleUnit) return { mode: "lineUnit" };
   return { mode: "pieces", factor: requirePackFactor(bases, productId) };
 }
+
+/**
+ * B1531: the pieces each product's order SALE rows booked OUT of stock for this order (`orderStockReference`, CREATE and
+ * EDIT alike: a rise is negative, a credit positive), never below 0. Pooled per product, because a SALE row names no line.
+ * A product with no SALE row on the order has no key (an untracked product, an old reference): there is no stock truth.
+ */
+export async function bookedOutByProduct(
+  tx: { stockMovement: { findMany: (args: any) => Promise<any[]> } },
+  orderId: string,
+): Promise<Map<string, number>> {
+  const rows = await tx.stockMovement.findMany({
+    where: { reference: orderStockReference(orderId), type: "SALE" },
+    select: { productId: true, quantity: true },
+  });
+  const net = new Map<string, number>();
+  for (const r of rows) net.set(r.productId, (net.get(r.productId) ?? 0) - Number(r.quantity));
+  return new Map([...net].map(([productId, out]) => [productId, Math.max(0, out)]));
+}
+
+/**
+ * B1531: what left the shelf for a product beyond what its order lines still say, in PIECES. `pieces` = booked out (the
+ * order's SALE rows) minus the product's live lines in pieces (each line's qty times the product's pack factor), never below
+ * 0; `factor` turns it back into the line unit. `unresolved` = the order booked the product out but no single pack converts
+ * its lines (an unknown or mixed basis), so the gap cannot be known.
+ */
+export type ShelfGap = { pieces: number; factor: number } | { unresolved: true; reason: string };
+
+/**
+ * B1531: the ONE shelf gap the return cap (pooled and per line) and the never-billed freeze all read. A post-delivery draft
+ * save lowers order lines to what was billed (`recomputeOrderFromInvoices`) while the order's SALE rows still show every piece
+ * that left the shelf, so a reader of the lines alone refused goods that came back on the truck, or priced never-delivered
+ * pieces as billed and refunded them. Product level, because a SALE row names no line: it covers a product on several lines
+ * of one pack. A product with no SALE row has no entry (no stock truth: today's line basis is the known residual), and nor
+ * does one with no line at all. A product DROPPED from the draft (every line cancelled) bills nothing, so all it booked out is
+ * the gap, in the pack its cancelled lines prove (`orderPackBasis`); none proven is `unresolved`. IF-1S PR 2 moved "what
+ * left" onto the line itself (`deliveredQty`, read through `shippedQtyOf`): the gap is now booked-out less what the live lines
+ * say LEFT, so it is 0 on a line that kept its delivered qty and the residual on one lowered before that existed. Pure.
+ */
+export function shelfGapByProduct(
+  lines: readonly OrderLineForPieces[],
+  bookedOut: ReadonlyMap<string, number>,
+  bases: Map<string, ProductPackBasis>,
+): Map<string, ShelfGap> {
+  const out = new Map<string, ShelfGap>();
+  for (const [productId, booked] of bookedOut) {
+    const mine = lines.filter((l) => l.productId === productId);
+    if (mine.length === 0) continue;
+    const live = mine.filter((l) => l.status !== "CANCELLED");
+    const pack = packFactorOrReason(bases, productId);
+    if ("unknown" in pack) {
+      out.set(productId, { unresolved: true, reason: pack.reason });
+      continue;
+    }
+    // IF-1S PR 2: what left on each line (`shippedQtyOf`), the figure the caps and `lineNeverBilled` add this gap to, so
+    // a line that keeps its delivered qty leaves no gap and nothing is counted twice.
+    const onLines = live.reduce((n, l) => n + shippedQtyOf(l) * pack.factor, 0);
+    out.set(productId, {
+      pieces: Math.round(Math.max(0, booked - onLines) * 1000) / 1000,
+      factor: pack.factor,
+    });
+  }
+  return out;
+}
+
+/** A product's shelf gap in pieces, 0 for none or an unresolved one (the create refuses an unresolved truck return first). */
+export const shelfPiecesOf = (gaps: ReadonlyMap<string, ShelfGap>, productId: string): number => {
+  const g = gaps.get(productId);
+  return g && "pieces" in g ? g.pieces : 0;
+};
 
 /**
  * Converts a STANDARD return DTO's typed `qty` (the LINE's own unit) to PIECES with the product's pack

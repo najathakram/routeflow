@@ -83,6 +83,7 @@ test("heartbeat: every run writes scheduler-heartbeat.json {at, ok, overall, che
     platform: "darwin",
     checkout: "C:/x",
     head: "abc",
+    check: () => null,
   });
   assert.deepEqual(readJ(path.join(dir, "scheduler-heartbeat.json")), hb);
   assert.deepEqual(hb, {
@@ -92,6 +93,34 @@ test("heartbeat: every run writes scheduler-heartbeat.json {at, ok, overall, che
     checkout: "C:/x",
     head: "abc",
   });
+});
+test("heartbeat: an ops tree that is not clean master is never published; the reason is", async () => {
+  const dir = tmp();
+  const hb = writeHeartbeat({
+    dir,
+    jobs,
+    now: () => T0,
+    platform: "darwin",
+    checkout: "C:/x",
+    head: "abc",
+    check: (tree) => (tree === "C:/x" ? "has uncommitted changes" : null),
+  });
+  assert.equal(hb.checkout, null);
+  assert.equal(hb.checkoutRefused, "C:/x: has uncommitted changes");
+  assert.equal(readJ(path.join(dir, "scheduler-heartbeat.json")).checkout, null);
+});
+test("heartbeat: the default check is ops-run's own treeProblem (one check, both sides)", async () => {
+  const dir = tmp();
+  const hb = writeHeartbeat({
+    dir,
+    jobs,
+    now: () => T0,
+    platform: "darwin",
+    checkout: path.join(dir, "no-repo"),
+    head: "abc",
+  });
+  assert.equal(hb.checkout, null);
+  assert.match(hb.checkoutRefused, /not a git checkout/);
 });
 test("status: green, red when late over twice the interval, amber on a failing job", async () => {
   const dir = tmp();
@@ -418,11 +447,89 @@ test("identify: reads the command line (Windows CIM / macOS ps)", () => {
     "watchdog",
   );
   assert.equal(identify(1, { platform: "win32", spawn: win("node other.js") }), "other");
-  assert.equal(identify(1, { platform: "win32", spawn: win("") }), "gone");
+  assert.equal(identify(1, { platform: "win32", spawn: win(""), alive: () => false }), "gone");
   assert.equal(
     identify(1, { platform: "darwin", spawn: () => ({ status: 1, stdout: "" }) }),
     "gone",
   );
+});
+// 12-02: from the hidden scheduler the CIM query failed or came back empty, so a live watchdog read
+// UNKNOWN (RED for hours). The fallback settles it by the pid itself (process.kill(pid, 0)) and the
+// process's start time against the lock's startedAt: a pid is reused by another process soon after
+// the watchdog dies (77 node processes on the PC), so a live pid alone proves nothing (R-768).
+test("identify: a failed or empty CIM answer is settled by the pid's start time, never unknown", () => {
+  const startedAt = "2026-12-02T00:31:26.259Z";
+  const fake = ({ cim, start }) => {
+    const calls = [];
+    const spawn = (cmd, args) => {
+      const script = String(args.at(-1));
+      calls.push(/StartTime/.test(script) ? "start" : "cim");
+      return /StartTime/.test(script) ? start : cim;
+    };
+    return { spawn, calls };
+  };
+  const failed = { status: 1, stdout: "", stderr: "Access denied" };
+  const timedOut = { status: null, error: new Error("ETIMEDOUT"), stdout: "" };
+  const empty = { status: 0, stdout: "\r\n" };
+  const at = (iso) => ({ status: 0, stdout: `${iso}\r\n` });
+  const win = (cim, start, alive, lockStart = startedAt) =>
+    identify(27320, { platform: "win32", ...fake({ cim, start }), alive, startedAt: lockStart });
+  for (const cim of [failed, timedOut, empty]) {
+    const same = at("2026-12-02T00:31:26.1500000Z");
+    assert.equal(
+      win(cim, same, () => true),
+      "watchdog",
+      "alive, started with the lock",
+    );
+    const reused = at("2026-12-02T01:31:26.1500000Z");
+    assert.equal(
+      win(cim, reused, () => true),
+      "other",
+      "alive, started 1 h later: a reused pid",
+    );
+    assert.equal(
+      win(cim, failed, () => true),
+      "unverified",
+      "start time unreadable: not green",
+    );
+    assert.equal(
+      win(cim, at("garbage"), () => true),
+      "unverified",
+    );
+    assert.equal(
+      win(cim, same, () => true, null),
+      "unverified",
+      "a lock with no startedAt",
+    );
+    assert.equal(
+      win(cim, same, () => false),
+      "gone",
+      "the pid itself is the last word on dead",
+    );
+  }
+  const { spawn, calls } = fake({ cim: failed, start: at(startedAt) });
+  identify(27320, { platform: "win32", spawn, alive: () => false, startedAt });
+  assert.deepEqual(calls, ["cim"], "a dead pid needs no start-time query");
+});
+test("watchdog probe: passes the lock's startedAt; UNVERIFIED and OTHER are RED, never green", () => {
+  const lock = JSON.stringify({ pid: 27320, deadline: "2026-12-01T03:00:00Z", startedAt: "S" });
+  const gh = () => JSON.stringify({ visibility: "PUBLIC" });
+  const seen = [];
+  const probe = (id) =>
+    watchdogProbe({
+      lock: "l",
+      now: () => T0,
+      readFile: () => lock,
+      gh,
+      who: (pid, o) => (seen.push([pid, o?.startedAt]), id),
+    });
+  const u = probe("unverified");
+  assert.equal(u.ok, false);
+  assert.match(u.line, /watchdog pid 27320 is UNVERIFIED/);
+  assert.match(u.line, /start time/);
+  assert.equal(probe("other").ok, false);
+  assert.equal(probe("watchdog").ok, true);
+  assert.deepEqual(seen[0], [27320, "S"]);
 });
 test("disk probe writes disk-<machine>.json {machine, freeGb, at}", () => {
   const dir = tmp();
@@ -533,6 +640,16 @@ test("seed jobs: master-green and master-advisories run on a schedule and are re
     assert.ok(j.timeoutSec * 1000 < 270_000, `${j.id} fits the run's hard stop`);
   for (const f of [g.command[1], a.command[1]])
     assert.ok(fs.existsSync(new URL(`../../${f}`, import.meta.url)), `${f} exists`);
+});
+
+test("seed jobs: ops-health turns RED on ops-run's alert (a stale heartbeat or a refused ops tree)", () => {
+  const job = loadJobs().find((j) => j.id === "ops-health");
+  const i = job.command.indexOf("--alerts");
+  assert.ok(i > 0, "ops-health has --alerts");
+  assert.ok(
+    job.command[i + 1].split(",").some((f) => f.endsWith("/.routeflow/fleet/ops-run-alert.txt")),
+    job.command[i + 1],
+  );
 });
 
 test("pause: jobs/<id>.paused skips the job, logs it with the reason, and writes no run record", async () => {

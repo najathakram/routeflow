@@ -42,6 +42,9 @@ on:
       # pr-form's trailer rule, shared with stop.mjs Gates 2/3 (#4727), and what the scan follows from
       # bookkeeping-trailer.test.mjs's stop.mjs source pin (the hook's registry and plane chains).
       - "scripts/lib/bookkeeping-trailer.mjs"
+      # The push gates' no-code rule, which the merge desk's trailer waiver (read-rule.mjs trailerExempt) imports:
+      # desk.test.mjs, queue.test.mjs and replay.test.mjs load it through read-rule.mjs.
+      - "scripts/lib/docs-only.mjs"
       - "scripts/lib/hook-fired.mjs"
       - "scripts/campaign/**"
       - "scripts/lib/mkdir-lock.mjs"
