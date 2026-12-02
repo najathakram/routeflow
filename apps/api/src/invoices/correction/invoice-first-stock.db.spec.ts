@@ -205,7 +205,7 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
       });
     };
     let invoice;
-    let sibling = null;
+    let sibling: Awaited<ReturnType<typeof invoiceOf>> | null = null;
     if (opts.siblings) {
       invoice = await invoiceOf(1, [lines[0]], [items[0].id]);
       sibling = await invoiceOf(2, [lines[1]], [items[1].id]);
