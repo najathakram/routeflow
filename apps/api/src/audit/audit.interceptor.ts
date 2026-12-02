@@ -2,6 +2,7 @@ import { Injectable, NestInterceptor, ExecutionContext, CallHandler } from "@nes
 import type { Request } from "express";
 import { AuditService } from "./audit.service";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
+import { auditIdentity } from "./request-actor";
 import { GLOBAL_PREFIX, matchedTemplateParts, rawPath } from "../common/redacted-route";
 
 /** HTTP methods that constitute a mutation */
@@ -90,10 +91,13 @@ export class AuditInterceptor implements NestInterceptor {
         this.auditService
           .log({
             tenantId: user?.tenantId ?? null,
-            userId: user?.sub ?? null,
             // B165: the interceptor runs AFTER route guards, so this is the VERIFIED
             // req.user (JwtStrategy output) — the durable trail names who really wrote.
-            impersonatedBy: user?.impersonatedBy ?? null,
+            // R-597: on a tenant row, a platform admin acting directly reads as support (no tenant user).
+            // R-636 follow-up: a row with no tenant keeps userId = sub, as before.
+            ...(user?.tenantId
+              ? auditIdentity(user.sub ?? null, user.role ?? null, user.impersonatedBy ?? null)
+              : { userId: user?.sub ?? null, impersonatedBy: user?.impersonatedBy ?? null }),
             action,
             entityType,
             entityId,
