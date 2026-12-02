@@ -52,7 +52,7 @@ type AppliedNote = {
 };
 
 /** Signed cents (toCents refuses a negative amount), so one odd row can never break the whole report. */
-const cents = (n: number) => Math.sign(n) * toCents(Math.abs(n));
+const cents = (n: number) => (n < 0 ? -toCents(-n) : toCents(n));
 const total = (rows: RefundHistoryRow[]) =>
   fromCents(rows.reduce((t, r) => t + cents(r.amount), 0));
 const newestFirst = (a: RefundHistoryRow, b: RefundHistoryRow) =>
