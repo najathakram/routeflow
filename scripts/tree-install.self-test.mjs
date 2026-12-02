@@ -1167,13 +1167,20 @@ if (process.platform === "darwin") {
   const wrote = fs.existsSync(ctf) ? tryWrite(ctf) : "no tree";
   check(
     "darwin: a write to a tree file lands in the tree only; the store is byte-for-byte unchanged",
-    [wrote, fs.existsSync(ctf) && fs.readFileSync(ctf, "utf8"), storeHash, hashStore() === storeHash],
+    [
+      wrote,
+      fs.existsSync(ctf) && fs.readFileSync(ctf, "utf8"),
+      storeHash,
+      hashStore() === storeHash,
+    ],
     ["wrote", "tampered", storeHash === "no store" ? "a store" : storeHash, true],
   );
   check(
     "darwin: a .bin entry is a link to the tree's own copy of its package file",
     [
-      fs.lstatSync(path.join(treeC, "node_modules", ".bin", "lp"), { throwIfNoEntry: false })?.isSymbolicLink(),
+      fs
+        .lstatSync(path.join(treeC, "node_modules", ".bin", "lp"), { throwIfNoEntry: false })
+        ?.isSymbolicLink(),
       fs.existsSync(path.join(treeC, "node_modules", ".bin", "lp")) &&
         fs.realpathSync(path.join(treeC, "node_modules", ".bin", "lp")) ===
           fs.realpathSync(path.join(treeC, "node_modules", "left-pad", "index.js")),
@@ -1195,7 +1202,8 @@ if (process.platform === "darwin") {
     "darwin: the tree marker says the files are clones",
     (() => {
       try {
-        return JSON.parse(fs.readFileSync(path.join(treeC, "node_modules", TREE_MARKER), "utf8")).mode;
+        return JSON.parse(fs.readFileSync(path.join(treeC, "node_modules", TREE_MARKER), "utf8"))
+          .mode;
       } catch {
         return null;
       }

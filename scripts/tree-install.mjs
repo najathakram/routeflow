@@ -618,7 +618,9 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   if (env.RF_TREE_INSTALL === "off") return fallback("RF_TREE_INSTALL=off (kill switch)");
   if (!acl) return fallback("no store on this OS (Windows hardlinks, darwin clones)");
   if (fs.statSync(nearestExisting(storeRoot)).dev !== fs.statSync(tree).dev)
-    return fallback(`store ${storeRoot} is on another volume (no ${clone ? "clones" : "hardlinks"})`);
+    return fallback(
+      `store ${storeRoot} is on another volume (no ${clone ? "clones" : "hardlinks"})`,
+    );
   if (clone) {
     // One small clone (overwritten each run, never deleted) proves this volume clones before any store or tree write.
     fs.mkdirSync(storeRoot, { recursive: true });
