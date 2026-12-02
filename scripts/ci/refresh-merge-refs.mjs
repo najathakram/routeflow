@@ -11,9 +11,9 @@
 // first parent contains the target master and its second parent is the PR head, and only then close and
 // reopen. A ref still stale at the timeout, or a conflict, is reported as "lane must merge master".
 //
-// Candidates: open, non-draft PRs whose newest ci.yml pull_request run predates the target master
-// commit AND is red. Dry run by default. --apply acts, at most --cap reopens per run (default 10),
-// because every reopen queues a full CI run.
+// Candidates: open, non-draft PRs whose newest ci.yml pull_request run is red and either predates the
+// target master or tested a merge whose base lacks it (read from a job log). Dry run by default.
+// --apply acts, at most --cap reopens per run (default 10), because every reopen queues a full CI run.
 //
 //   node scripts/ci/refresh-merge-refs.mjs --since-master <sha> [--apply] [--cap 10]
 //        [--poll-sec 10] [--timeout-sec 120] [--repo owner/name]
@@ -69,7 +69,7 @@ function latestCiRun(gh, repo, headSha) {
       "api",
       `repos/${repo}/actions/runs?head_sha=${headSha}&event=pull_request&per_page=50`,
       "--jq",
-      ".workflow_runs[] | {path, created_at, status, conclusion} | @json",
+      ".workflow_runs[] | {id, path, created_at, status, conclusion} | @json",
     ]),
   )
     .split("\n")
@@ -78,23 +78,53 @@ function latestCiRun(gh, repo, headSha) {
     .filter((r) => r.path === CI_PATH);
   if (!lines.length) return null;
   const r = lines.reduce((a, b) => (Date.parse(b.created_at) > Date.parse(a.created_at) ? b : a));
-  return { createdAt: r.created_at, status: r.status, conclusion: r.conclusion };
+  return { id: r.id, createdAt: r.created_at, status: r.status, conclusion: r.conclusion };
 }
 
-function pollRef(pr, o, deps, target) {
-  const { gh, git, sleep, now, repo } = deps;
-  const ref = `refs/pull/${pr.number}/merge`;
-  const deadline = now() + o.timeoutSec * 1000;
-  const containsCache = new Map();
-  const contains = (base) => {
-    if (!containsCache.has(base)) {
+/**
+ * The base a run tested, from a finished job's checkout line "Merge <head> into <base>" (as
+ * scripts/fleet/verdicts.mjs testedBase reads it). null when no job log carries the line.
+ */
+function testedBase(gh, repo, runId, headSha) {
+  const jobs = String(
+    gh([
+      "api",
+      `repos/${repo}/actions/runs/${runId}/jobs?per_page=100`,
+      "--jq",
+      '.jobs[] | select(.conclusion == "success" or .conclusion == "failure") | .id',
+    ]),
+  )
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .slice(0, 2);
+  for (const id of jobs) {
+    const log = String(
+      gh(["api", "--allow-escape-sequences", `repos/${repo}/actions/jobs/${id}/logs`]),
+    );
+    const m = new RegExp(String.raw`Merge ${headSha} into ([0-9a-f]{40})`).exec(log);
+    if (m) return m[1];
+  }
+  return null;
+}
+
+function containsTarget(gh, repo, target) {
+  const cache = new Map();
+  return (base) => {
+    if (!cache.has(base)) {
       const s = String(
         gh(["api", `repos/${repo}/compare/${target}...${base}`, "--jq", ".status"]),
       ).trim();
-      containsCache.set(base, s === "ahead" || s === "identical");
+      cache.set(base, s === "ahead" || s === "identical");
     }
-    return containsCache.get(base);
+    return cache.get(base);
   };
+}
+
+function pollRef(pr, o, deps, contains) {
+  const { gh, git, sleep, now, repo } = deps;
+  const ref = `refs/pull/${pr.number}/merge`;
+  const deadline = now() + o.timeoutSec * 1000;
   let last = { state: "missing", mergeSha: null };
   for (;;) {
     // Reading the PR is what makes GitHub (re)compute mergeability and the merge ref.
@@ -142,15 +172,31 @@ export function refreshAll(o, deps) {
       ]),
     ),
   ).map((p) => ({ number: p.number, headSha: p.headRefOid, isDraft: p.isDraft }));
+  const contains = containsTarget(gh, repo, target);
   const out = [];
   let acted = 0;
   for (const pr of prs.sort((a, b) => a.number - b.number)) {
-    if (!isCandidate(pr, latestCiRun(gh, repo, pr.headSha), masterAt)) continue;
+    const run = latestCiRun(gh, repo, pr.headSha);
+    if (!isCandidate(pr, run, masterAt)) {
+      // A red run created after master can still have tested an older merge: a `reopened` event
+      // carries the merge commit GitHub had before it rebuilt the ref (#4766, run 46760820529).
+      if (!isCandidate(pr, run, "9999-12-31T00:00:00Z")) continue;
+      const base = testedBase(gh, repo, run.id, pr.headSha);
+      if (!base) {
+        out.push({
+          pr: pr.number,
+          outcome: "unknown",
+          detail: `red run ${run.id} after master; tested base unreadable, left alone`,
+        });
+        continue;
+      }
+      if (contains(base)) continue;
+    }
     if (acted >= o.cap) {
       out.push({ pr: pr.number, outcome: "over-cap", detail: `cap ${o.cap} reached; next run` });
       continue;
     }
-    const r = pollRef(pr, o, deps, target);
+    const r = pollRef(pr, o, deps, contains);
     if (r.state === "conflict") {
       out.push({
         pr: pr.number,

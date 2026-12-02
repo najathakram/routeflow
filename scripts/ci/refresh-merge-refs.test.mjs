@@ -62,6 +62,17 @@ function fakeWorld({ prs, runs, refs }) {
       );
     let m = /actions\/runs\?head_sha=(\w+)/.exec(a);
     if (m) return (runs[m[1]] ?? []).map((r) => JSON.stringify(r)).join("\n");
+    m = /actions\/runs\/(\d+)\/jobs/.exec(a);
+    if (m) return `${m[1]}0\n`;
+    m = /actions\/jobs\/(\d+)0\/logs/.exec(a);
+    if (m) {
+      const r = Object.values(runs)
+        .flat()
+        .find((x) => String(x.id) === m[1]);
+      return r.testedBase
+        ? `HEAD is now at 1234567 Merge ${r.head_sha} into ${r.testedBase}\n`
+        : "";
+    }
     m = /commits\/(\w+) /.exec(a + " ");
     if (m && a.includes("committer")) return MASTER_AT;
     if (m) {
@@ -205,14 +216,49 @@ test("refreshAll: the cap counts reopens; the rest wait for the next run without
   assert.ok(!calls.some((c) => c[0] === "git" && c.join(" ").includes("refs/pull/3/merge")));
 });
 
-test("refreshAll: a PR whose latest run is newer than master or green is left alone", () => {
+test("refreshAll: a red run created AFTER master that tested a merge without master is a candidate (#4766)", () => {
+  const { deps } = fakeWorld({
+    prs: [{ number: 3, headSha: "h3" }],
+    runs: {
+      h3: [{ ...red("h3")[0], id: 31, created_at: "2026-12-01T22:32:33Z", testedBase: OLD_BASE }],
+    },
+    refs: { 3: { fresh: { sha: "f3", parents: [NEW_BASE, "h3"] } } },
+  });
+  const res = refreshAll(
+    { sinceMaster: T, apply: false, cap: 10, pollSec: 10, timeoutSec: 30 },
+    deps,
+  );
+  assert.deepEqual(
+    res.map((r) => [r.pr, r.outcome]),
+    [[3, "would-reopen"]],
+  );
+});
+
+test("refreshAll: a red run after master whose tested base is unreadable is reported, never acted on", () => {
+  const { deps, calls } = fakeWorld({
+    prs: [{ number: 2, headSha: "h2" }],
+    runs: { h2: [{ ...red("h2")[0], id: 21, created_at: "2026-12-01T23:00:00Z" }] },
+    refs: { 2: { fresh: { sha: "f2", parents: [NEW_BASE, "h2"] } } },
+  });
+  const res = refreshAll(
+    { sinceMaster: T, apply: true, cap: 10, pollSec: 10, timeoutSec: 30 },
+    deps,
+  );
+  assert.deepEqual(
+    res.map((r) => [r.pr, r.outcome]),
+    [[2, "unknown"]],
+  );
+  assert.ok(!calls.some((c) => c[0] === "git" || c[2] === "close"));
+});
+
+test("refreshAll: a PR whose latest run tested master, or is green, is left alone", () => {
   const { deps, calls } = fakeWorld({
     prs: [
       { number: 4, headSha: "h4" },
       { number: 5, headSha: "h5" },
     ],
     runs: {
-      h4: [{ ...red("h4")[0], created_at: "2026-12-01T23:00:00Z" }],
+      h4: [{ ...red("h4")[0], created_at: "2026-12-01T23:00:00Z", testedBase: NEW_BASE }],
       h5: [{ ...red("h5")[0], conclusion: "success" }],
     },
     refs: {},
