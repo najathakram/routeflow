@@ -10,7 +10,9 @@ export const CUSTOM_FEE_PLAN_PICK_REFUSED_SENTENCE =
 /** SA-1347 / SA-C: a row billed by the year (SUBSCRIBE_YEARLY_PLAN), in the custom-price sentence's shape. */
 export const YEARLY_PLAN_PICK_REFUSED_SENTENCE =
   "Your plan is billed yearly, so plan changes go through us. Contact us to change your plan.";
-export const PLAN_PICK_ASK_FOR_LINK_SENTENCE = "To pay for a new plan, ask us for a payment link.";
+/** AUTOPAY-1 W2.7 (ruling 11/12, owner-revisable): no refusal sends the business to ask for a link. */
+export const PLAN_PICK_ASK_FOR_LINK_SENTENCE =
+  "Your plan can't be changed here yet. Contact us to change your plan.";
 /**
  * SA-1325 Q1 (SA-C): a `{ planKey }` pick while card-first is OFF is a 403 with this `reason` (not a code); the clients
  * map it by the reason. Goes when the owner turns card-first on.
@@ -24,3 +26,33 @@ export const PLAN_PICK_OFF_SENTENCE =
  */
 export const CHECKOUT_PAYMENT_IN_PROGRESS_SENTENCE =
   "A payment for your plan is still going through. Try again in a few minutes.";
+
+/**
+ * AUTOPAY-1 W2 (SA-C 7307199290): the confirm a plan pick shows before it goes to Stripe (CHECKOUT quote). It states every
+ * charge the click causes: each line the session bills (the plan's, then each add-on's, a trial's add-on too: R-664), the
+ * month's total when there is more than one line, today's part-month (prorated to the anchor) and the first full month on
+ * the anchor. Every figure is the server's, formatted by the caller (`change.checkoutLines`, `change.checkoutTotal`;
+ * `change.firstChargeAt` as a long day in the business's zone).
+ */
+export function checkoutPickConfirmCopy(p: {
+  planName: string;
+  checkoutLines: { name: string; quantity: number; monthly: string }[];
+  total: string;
+  firstChargeDay: string;
+}) {
+  return {
+    title: `Start the ${p.planName} plan`,
+    lines: [
+      ...p.checkoutLines.map((l) =>
+        l.quantity > 1
+          ? `${l.name} (${l.quantity}) is ${l.monthly} a month.`
+          : `${l.name} is ${l.monthly} a month.`,
+      ),
+      ...(p.checkoutLines.length > 1 ? [`In all, ${p.total} a month.`] : []),
+      `Today you pay only for the days until ${p.firstChargeDay}. Your first full month is charged on ${p.firstChargeDay}.`,
+    ],
+    note: "You'll add your card on the next screen, in Stripe's secure checkout.",
+    confirm: "Continue to payment",
+    dismiss: "Not now",
+  };
+}
