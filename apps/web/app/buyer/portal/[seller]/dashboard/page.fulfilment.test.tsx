@@ -122,3 +122,12 @@ describe("BuyerDashboardPage — Recent Orders badge = the detail page's label",
     expect(within(row("ORD-00003")).getByText("Confirmed")).toBeInTheDocument();
   });
 });
+
+describe("BuyerDashboardPage: the spend tile reads the 30-day figure (SA-1217 LOW-6)", () => {
+  it("is labelled Last 30 days, never This month", () => {
+    mockCaps = caps(null, true);
+    renderWithProviders(<BuyerDashboardPage />);
+    expect(screen.queryByText("This month")).toBeNull();
+    expect(screen.getAllByText("Last 30 days")).toHaveLength(2); // the tile and the summary row
+  });
+});

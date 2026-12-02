@@ -762,8 +762,13 @@ export class CatchupClaimService {
         periodEnd: true,
         periodKey: true,
         number: true,
+        lastSentAt: true,
       },
-    })) as (CatchupInvoice & { periodKey: string | null; number: string })[];
+    })) as (CatchupInvoice & {
+      periodKey: string | null;
+      number: string;
+      lastSentAt: Date | null;
+    })[];
     const targets = new Set(supersededOpenInvoiceIds(invoices, snapToBoundary(from)).void);
     let voided = 0;
     for (const inv of invoices) {
@@ -779,11 +784,16 @@ export class CatchupClaimService {
       });
       if (count === 1) {
         voided++;
+        // ruling 9 / SA amend 6: an emailed invoice may already have a bank transfer on its way; say so for review
+        const emailedAt = inv.lastSentAt ? inv.lastSentAt.toISOString() : null;
+        const voidedWords = `RouteFlow invoice ${inv.number} voided: superseded by the card subscription.`;
         await writeAdminNotice(tx, {
           tenantId,
           action: AdminAuditAction.RF_INVOICE_VOIDED,
-          message: `RouteFlow invoice ${inv.number} voided: superseded by the card subscription.`,
-          meta: { invoiceId: inv.id, number: inv.number, reason },
+          message: emailedAt
+            ? `${voidedWords} It was emailed on ${emailedAt.slice(0, 10)}, so a bank transfer for it may still arrive; check before treating one as unexpected.`
+            : voidedWords,
+          meta: { invoiceId: inv.id, number: inv.number, reason, emailedAt },
         });
       }
     }

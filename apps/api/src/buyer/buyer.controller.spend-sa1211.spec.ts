@@ -26,6 +26,7 @@ const matches = (row: Row, where: Row): boolean =>
       if (op === "notIn") return !(arg as any[]).includes(v);
       if (op === "not") return v !== arg;
       if (op === "gte") return v >= arg;
+      if (op === "lte") return v <= arg;
       throw new Error(`fake db: unsupported filter ${key}.${op}`);
     });
   });
@@ -75,6 +76,7 @@ function build(data: Data, zone = "America/Chicago") {
   const scoped = {
     invoice: fakeModel(data.invoices ?? [], "total"),
     creditNote: fakeModel(data.creditNotes ?? [], "amount"),
+    return: fakeModel([], "refundAmount"),
     order: fakeModel(data.orders ?? [], "total"),
     invoicePayment: { findMany: jest.fn(async () => []) },
   };
@@ -182,11 +184,12 @@ describe("BuyerController.getAnalytics: spend is invoices less credit notes (SA-
   });
 
   it("the same instants fall in November for a tenant east of Chicago", async () => {
+    // a credit-only month floors at $0 (SA-1217 M2); the month key proves the zone
     const { res } = await run(
       { creditNotes: [note({ amount: 10, createdAt: OCT_31_2330_CHICAGO })] },
       "UTC",
     );
-    expect(res.monthlySpend).toEqual([{ month: "2026-11", spend: -10, orderCount: 0 }]);
+    expect(res.monthlySpend).toEqual([{ month: "2026-11", spend: 0, orderCount: 0 }]);
   });
 
   it("another customer's invoices, credit notes and orders are never counted", async () => {
