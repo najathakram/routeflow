@@ -602,7 +602,7 @@ const SCAN_SHAPES = {
   promisesReadFile:
     "const files = await fs.promises.readdir(dir); await fs.promises.readFile(files[0]);",
   readFileSync: 'const t = fs.readFileSync(path.join(root, "x.ts"), "utf8");',
-  gitLsFiles: 'execSync("git ls-files apps/api/src")',
+  gitLsFiles: 'listTracked(["ls-files", "apps/api/src"])',
 };
 test("PLANTED R-1004: a scan spec of any shape in the delta forces 20 (readdirSync+require, promises, git ls-files)", () => {
   for (const [shape, text] of Object.entries(SCAN_SHAPES)) {
