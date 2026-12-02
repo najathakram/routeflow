@@ -310,6 +310,10 @@ export const API_ERROR_CODES = {
   ALLOCATIONS_EXCEED_PAYMENT: "ALLOCATIONS_EXCEED_PAYMENT",
   // W-1471 A2 (SA-1549): a standalone payment allocated against a balance that moved; body { changed: [...] }.
   ALLOCATION_BALANCE_CHANGED: "ALLOCATION_BALANCE_CHANGED",
+  // W-1503 A3: the open invoices moved since the preview; body { plan } (the fresh plan).
+  ALLOCATION_PLAN_CHANGED: "ALLOCATION_PLAN_CHANGED",
+  // W-1503 A3: a hand split by a person without SPLIT_PAYMENT_BY_HAND.
+  HAND_ALLOCATION_NOT_ALLOWED: "HAND_ALLOCATION_NOT_ALLOWED",
   INVOICE_CHANGED_DURING_EDIT: "INVOICE_CHANGED_DURING_EDIT",
   EMAIL_NOT_CONFIGURED: "EMAIL_NOT_CONFIGURED",
   INVOICE_RECIPIENT_MISSING: "INVOICE_RECIPIENT_MISSING",
@@ -393,6 +397,7 @@ export const API_ERROR_CODES = {
   SELF_SERVE_PLAN_NOT_ALLOWED: "SELF_SERVE_PLAN_NOT_ALLOWED",
   CUSTOM_FEE_PLAN_PICK_REFUSED: "CUSTOM_FEE_PLAN_PICK_REFUSED",
   PLAN_PICK_ASK_FOR_LINK: "PLAN_PICK_ASK_FOR_LINK",
+  /** 503 from subscribe / upgrade: the card-first switch could not be read and this pick would make a business with no card ACTIVE. Nothing was written; retry (AUTOPAY-1 PR-G). */
   CARD_FIRST_UNAVAILABLE: "CARD_FIRST_UNAVAILABLE",
   PAYMENT_OVERDUE: "PAYMENT_OVERDUE",
   PAYMENT_STATE_UNKNOWN: "PAYMENT_STATE_UNKNOWN",
@@ -458,6 +463,12 @@ export const API_ERROR_CODES = {
   STATEMENT_LEDGER_NEGATIVE_OPENING: "STATEMENT_LEDGER_NEGATIVE_OPENING",
   /** 500 from the customer statement routes (W-1475): an activity ledger event with a bad amount or day (or an inverted period) reached the ledger. A code bug; nothing is printed. */
   STATEMENT_LEDGER_BAD_INPUT: "STATEMENT_LEDGER_BAD_INPUT",
+  /** 500 from the receivables reader (W-1475 S1): a historical `at` that is not a local midnight in the tenant's zone (the end of a statement day). A code bug; nothing was read. */
+  RECEIVABLES_AT_NOT_DAY_END: "RECEIVABLES_AT_NOT_DAY_END",
+  /** 500 from the receivables reader (W-1475 S1): a historical `at` at or after `now` (today's figures come from the default body). A code bug; nothing was read. */
+  RECEIVABLES_AT_NOT_PAST: "RECEIVABLES_AT_NOT_PAST",
+  /** 500 from the receivables reader (W-1475 S1): a historical `at` with order `issuedNewestFirst`; the historical body reads in due order only. A code bug; nothing was read. */
+  RECEIVABLES_AT_ORDER_UNSUPPORTED: "RECEIVABLES_AT_ORDER_UNSUPPORTED",
   SUPPLIER_PAYMENT_NOT_POSITIVE: "SUPPLIER_PAYMENT_NOT_POSITIVE",
   SUPPLIER_PAYMENT_FULLY_PAID: "SUPPLIER_PAYMENT_FULLY_PAID",
   SUPPLIER_PAYMENT_OVER_BALANCE: "SUPPLIER_PAYMENT_OVER_BALANCE",
@@ -1000,6 +1011,8 @@ export const API_ERROR_CODES = {
   INVOICE_CREATE_KEY_CONFLICT: "INVOICE_CREATE_KEY_CONFLICT",
   /** 410 from POST /invoices (IF-1a, R-635 M1): this Idempotency-Key created an invoice that has since been deleted, so there is nothing to replay. Nothing was written and no number was reserved; retry with a new key. */
   INVOICE_REPLAY_TARGET_REMOVED: "INVOICE_REPLAY_TARGET_REMOVED",
+  /** 400 from the Activity feed when the asked range is wider than AUDIT_ACTIVITY_DEFAULT_DAYS (30). The feed reads at most 30 days until a (tenantId, createdAt) index lands (W-1504 SA-Q7). */
+  AUDIT_RANGE_TOO_WIDE: "AUDIT_RANGE_TOO_WIDE",
 } as const satisfies Record<string, ApiErrorCode>;
 
 /** The `flag` of a PLAN_GATE body that gates a count (a meter), not a feature flag. Not an error code. */

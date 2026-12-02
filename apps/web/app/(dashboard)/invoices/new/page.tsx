@@ -68,7 +68,7 @@ import {
   type UnknownSale,
 } from "@routeflow/types/sale-attempt";
 import { SaleUnknownPanel } from "./_components/SaleUnknownPanel";
-import { KEPT_DRAFT_TOAST, keptDraftInvoiceId } from "@/lib/kept-draft-invoice";
+import { keptDraftInvoiceId, keptDraftToast } from "@/lib/kept-draft-invoice";
 import { fetchPdfBlob } from "@/lib/fetch-pdf-blob";
 import { displayProductName } from "@/lib/product-display";
 import {
@@ -2078,16 +2078,16 @@ export default function NewInvoicePage() {
         {
           onSuccess: async () => {
             draft.clear(); // saved to the server draft (ROW 447)
-            let sendFailed = false;
+            let sendFailed: false | { err: unknown } = false;
             if (sendNow) {
               try {
                 await apiClient.post(`/invoices/${currentDraftId}/send`);
-              } catch {
+              } catch (err) {
                 // Row 466: never say "sent" when it was not. The draft is kept; open it.
-                sendFailed = true;
+                sendFailed = { err };
               }
             }
-            if (sendFailed) toast({ ...KEPT_DRAFT_TOAST, variant: "warning" });
+            if (sendFailed) toast({ ...keptDraftToast(sendFailed.err), variant: "warning" });
             else
               toast({
                 title: sendNow ? "Invoice sent" : "Draft saved",
@@ -2133,7 +2133,7 @@ export default function NewInvoicePage() {
         if (keptId) {
           // Train S2 (SA): the server holds this invoice now; a restore + submit would create a SECOND one.
           draft.clear();
-          toast({ ...KEPT_DRAFT_TOAST, variant: "warning" });
+          toast({ ...keptDraftToast(err), variant: "warning" }); // C-2: names a credit refusal
           router.push(`/invoices/${keptId}`);
           return;
         }

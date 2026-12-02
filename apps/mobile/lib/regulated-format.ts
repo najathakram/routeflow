@@ -1,3 +1,4 @@
+import { formatReceiptMoney } from "@routeflow/pricing";
 import type {
   InvoiceTreatment,
   ReportCadence,
@@ -112,6 +113,6 @@ export function lastCompletedPeriod(cadence: ReportCadence): { year: number; ind
  * Decimal-string filing totals.
  */
 export function fmtMoney(n: number | string | undefined): string {
-  const v = typeof n === "string" ? Number(n) : (n ?? 0);
-  return `$${(Number.isFinite(v) ? v : 0).toFixed(2)}`;
+  // The house money format: "-$40.00", never "$-40.00".
+  return formatReceiptMoney(n);
 }
