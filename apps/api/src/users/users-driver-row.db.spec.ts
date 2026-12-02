@@ -3,6 +3,7 @@
  * Driver row follows the role. (b) operator -> DRIVER writes one ACTIVE row; (c) DRIVER -> operator sets it INACTIVE,
  * or is a coded 409 with a SCHEDULED run; (d) two concurrent driver-permit enables leave one row and no error.
  * B1557: (d2) a permit enable racing a change to DRIVER, and (d3) two concurrent changes to DRIVER, do the same.
+ * B1578: (d4) retiring the row (off DRIVER) interleaved with an enable for the same user does not deadlock.
  *
  * Run via `npm run local:test:db`. The tenant is a throwaway `qa-drvrow-<run>` slug approved by `assertTestTenant`;
  * afterAll deletes exactly what it made.
@@ -10,6 +11,7 @@
 import { randomUUID } from "crypto";
 import { UserRole, UserStatus } from "@prisma/client";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
+import { ensureDriverRow, retireDriverRow } from "../drivers/drivers.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { UsersService } from "./users.service";
@@ -182,4 +184,33 @@ describeDb("users: the Driver row follows the role (B862, SA-1171)", () => {
     expect(outcomes(out)).toEqual(["fulfilled", "fulfilled"]);
     expect(await rows(u.id)).toHaveLength(1);
   });
+
+  /**
+   * B1578: retireDriverRow is the other Driver writer. updateUser (off DRIVER) runs it and then writes the User row,
+   * so it took Driver then User while ensureDriverRow takes User then Driver (B1557): a deadlock (P2034). It is
+   * reachable when an enable read the user before a change to DRIVER committed. The writers run here in the order
+   * their callers run them, with a pause between the two locks so the interleaving is certain.
+   */
+  it("(d4) REG-B1578 retiring a driver row and an enable for the same user, interleaved: no deadlock", async () => {
+    const u = await mkUser(UserRole.OPERATOR);
+    await update(u.id, { role: UserRole.DRIVER }); // the Driver row exists, ACTIVE
+    const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const offDriver = ctx.run(tenantId, () =>
+      prisma.tenantTransaction(async (tx) => {
+        await retireDriverRow(tx as never, u.id);
+        await pause(400); // the enable takes its locks here
+        await tx.user.update({ where: { id: u.id }, data: { role: UserRole.OPERATOR } });
+      }),
+    );
+    await pause(100);
+    const enable = ctx.run(tenantId, () =>
+      prisma.tenantTransaction(async (tx) => {
+        await ensureDriverRow(tx as never, { ...u, tenantId });
+        await tx.user.update({ where: { id: u.id }, data: { canActAsDriver: true } });
+      }),
+    );
+    const out = await Promise.allSettled([offDriver, enable]);
+    expect(outcomes(out)).toEqual(["fulfilled", "fulfilled"]);
+    expect(await rows(u.id)).toHaveLength(1);
+  }, 30_000);
 });

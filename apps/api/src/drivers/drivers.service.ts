@@ -80,14 +80,19 @@ export async function ensureDriverRow(
 /**
  * B862 / SA-1171 K4: a user stops driving. A driver with an open run is refused (no silent unassign: the Drivers
  * page moves the run first); otherwise the row goes INACTIVE so the picker stops listing someone who no longer drives.
+ *
+ * B1578: it is a Driver writer too, so it locks the User row first, in the same order as ensureDriverRow (B1557: User,
+ * then Driver). updateUser runs it before its User write, which took Driver then User and could deadlock (P2034).
  */
 export async function retireDriverRow(
   tx: {
     routeRun: { findFirst: (args: any) => Promise<any> };
     driver: { updateMany: (args: any) => Promise<any> };
+    $executeRaw: (query: TemplateStringsArray, ...values: unknown[]) => Promise<number>;
   },
   userId: string,
 ) {
+  await tx.$executeRaw`SELECT 1 FROM "User" WHERE id = ${userId} FOR UPDATE`;
   const open = await tx.routeRun.findFirst({
     where: { driver: { userId }, status: { in: ["SCHEDULED", "IN_PROGRESS"] } },
     select: { id: true },
