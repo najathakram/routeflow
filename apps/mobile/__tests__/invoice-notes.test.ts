@@ -1,6 +1,11 @@
 import { readFileSync } from "fs";
 import { join } from "path";
-import { INVOICE_NOTES_MAX, invoiceNotesField, seededInvoiceNotes } from "../lib/invoice-notes";
+import {
+  invoiceNotesField,
+  invoiceNotesSeedStep,
+  runInvoiceNotesSeed,
+  seededInvoiceNotes,
+} from "../lib/invoice-notes";
 
 /**
  * C-5 (invoice parity gap audit): the mobile New-invoice screen had no customer notes at all. Web
@@ -33,16 +38,96 @@ describe("C-5: customer notes on a new mobile invoice", () => {
     expect(invoiceNotesField("")).toEqual({});
   });
 
-  it("PIN-C5-cap: the field caps at the standalone create's limit (CreateInvoiceDto notes, 2000)", () => {
-    expect(INVOICE_NOTES_MAX).toBe(2000);
+  it("PIN-C5-latch: only a real settings response uses up the one seed, never a failed fetch", () => {
+    // useBusinessSettings turns a failed GET /settings into {}: no invoiceNotes key, no latch.
+    expect(invoiceNotesSeedStep("", {})).toEqual({ latch: false, seed: null });
+    expect(invoiceNotesSeedStep("", undefined)).toEqual({ latch: false, seed: null });
+    // The server always sends the key (an empty string when the business has none).
+    expect(invoiceNotesSeedStep("", { invoiceNotes: "" })).toEqual({ latch: true, seed: null });
+    expect(invoiceNotesSeedStep("", { invoiceNotes: "Thanks" })).toEqual({
+      latch: true,
+      seed: "Thanks",
+    });
+    expect(invoiceNotesSeedStep("typed", { invoiceNotes: "Thanks" })).toEqual({
+      latch: true,
+      seed: null,
+    });
   });
 
-  it("PIN-C5-paths: both the sale and the standalone create carry the notes field", () => {
+  describe("PIN-C5-effect: the screen's seed effect over a run of settings values", () => {
+    function run(settingsSeq: ({ invoiceNotes?: string | null } | undefined)[], typed = "") {
+      const ref = { current: false };
+      let notes = typed;
+      const sets: string[] = [];
+      for (const s of settingsSeq) {
+        runInvoiceNotesSeed(ref, notes, s, (v) => {
+          notes = v;
+          sets.push(v);
+        });
+      }
+      return { notes, sets, latched: ref.current };
+    }
+
+    it("loading, then the settings: seeds the business default once", () => {
+      expect(run([undefined, { invoiceNotes: "Thanks" }])).toEqual({
+        notes: "Thanks",
+        sets: ["Thanks"],
+        latched: true,
+      });
+    });
+
+    it("a failed fetch, then a refetch that works: still seeds (the failure did not latch)", () => {
+      expect(run([undefined, {}, { invoiceNotes: "Thanks" }])).toEqual({
+        notes: "Thanks",
+        sets: ["Thanks"],
+        latched: true,
+      });
+    });
+
+    it("seeds only once: a later settings change never re-seeds or overwrites", () => {
+      expect(run([{ invoiceNotes: "Thanks" }, { invoiceNotes: "New default" }])).toEqual({
+        notes: "Thanks",
+        sets: ["Thanks"],
+        latched: true,
+      });
+    });
+
+    it("a business with no default latches without touching the field", () => {
+      expect(run([{ invoiceNotes: "" }, { invoiceNotes: "Later default" }])).toEqual({
+        notes: "",
+        sets: [],
+        latched: true,
+      });
+    });
+
+    it("what the operator typed before the settings arrived is kept", () => {
+      expect(run([undefined, { invoiceNotes: "Thanks" }], "Leave at the back door")).toEqual({
+        notes: "Leave at the back door",
+        sets: [],
+        latched: true,
+      });
+    });
+
+    it("a default longer than 2000 characters seeds whole (no cap, as on web)", () => {
+      const long = "x".repeat(2500);
+      expect(run([{ invoiceNotes: long }]).notes).toHaveLength(2500);
+    });
+  });
+
+  it("PIN-C5-paths: both creates carry the notes, the effect runs the helper, the field has no cap", () => {
     const src = readFileSync(
       join(__dirname, "..", "app", "(operator)", "(tabs)", "invoices", "new.tsx"),
       "utf8",
     );
     expect(src.match(/\.\.\.invoiceNotesField\(notes\)/g) ?? []).toHaveLength(2);
-    expect(src).toMatch(/maxLength=\{INVOICE_NOTES_MAX\}/);
+    // The seed effect runs the tested helper with the screen's own ref and setter.
+    expect(src).toMatch(/runInvoiceNotesSeed\(didSeedNotesRef, notes, settings, setNotes\)/);
+    // PIN-C5-no-cap: no maxLength on the notes field, as on web (the invoice notes have no cap).
+    const field = src.slice(
+      src.indexOf('testID="invoice-notes"') - 400,
+      src.indexOf('testID="invoice-notes"'),
+    );
+    expect(field).toContain("onChangeText={d.onChangeNotes}");
+    expect(field).not.toMatch(/maxLength/);
   });
 });

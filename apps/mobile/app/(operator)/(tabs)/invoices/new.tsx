@@ -121,11 +121,7 @@ import {
   type InvoiceTotalsLine,
 } from "../../../../lib/invoice-totals";
 import { invoiceLineCount, lineCountLabel } from "../../../../lib/invoice-line-count";
-import {
-  INVOICE_NOTES_MAX,
-  invoiceNotesField,
-  seededInvoiceNotes,
-} from "../../../../lib/invoice-notes";
+import { invoiceNotesField, runInvoiceNotesSeed } from "../../../../lib/invoice-notes";
 import {
   DEFAULT_TERMS,
   ISO_DATE,
@@ -519,11 +515,8 @@ function InvoiceComposer({
   const { data: settings } = useBusinessSettings();
   const didSeedNotesRef = useRef(false);
   useEffect(() => {
-    if (didSeedNotesRef.current || !settings) return;
-    didSeedNotesRef.current = true;
-    const seed = seededInvoiceNotes(notes, settings.invoiceNotes);
-    if (seed != null) setNotes(seed);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- seed once, when the settings first arrive (web's rule)
+    runInvoiceNotesSeed(didSeedNotesRef, notes, settings, setNotes);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- seed once, when the settings really arrive (web's rule)
   }, [settings]);
   const customerQuery = useAdminCustomer(customerId);
   const { data: pickedCustomer } = customerQuery;
@@ -2875,7 +2868,6 @@ function InvoiceDetailsCard({ details: d }: { details: InvoiceDetails }) {
           placeholder="Visible to the customer (optional)"
           placeholderTextColor={ios.label3}
           multiline
-          maxLength={INVOICE_NOTES_MAX}
           style={[styles.detailInput, styles.detailNotes]}
           testID="invoice-notes"
         />
