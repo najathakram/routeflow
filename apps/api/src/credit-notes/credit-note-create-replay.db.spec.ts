@@ -122,7 +122,9 @@ describeDb("IF-2c0: keyed, retry-safe credit-note create and apply: real Postgre
         total: 100,
       },
     });
-    const as = <T>(fn: () => Promise<T>) => tenantCtx.run(tenantId, fn);
+    // any: the service is called untyped (svc() below), so its results are read as any
+    const as = (fn: () => Promise<any>): Promise<any> =>
+      tenantCtx.run(tenantId, fn) as Promise<any>;
     const notes = () => prisma.creditNote.findMany({ where: { tenantId } });
     const creditPayments = () =>
       prisma.invoicePayment.findMany({ where: { tenantId, method: "CREDIT_NOTE" } });
