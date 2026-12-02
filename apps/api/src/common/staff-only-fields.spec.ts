@@ -150,12 +150,12 @@ describe("pickCustomerInvoiceFields", () => {
     expect(out.payments[0]).not.toHaveProperty("bounceReason");
   });
 
-  it("keeps what the buyer screens read; without the option every row but a staff void stays (H-3p)", () => {
+  it("keeps what the buyer screens read; payment rows are the received ones only here (H-3p)", () => {
     const out = pickCustomerInvoiceFields(leakyInvoice()) as Row;
     expect(out).toMatchObject({ id: "inv-1", invoiceNumber: "INV-1", total: 20 });
     expect(out.notes).toBe("printed on the invoice");
     expect(out.items[0]).toMatchObject({ id: "li-1", description: "Widget", unitPrice: 5 });
-    expect(out.payments.map((p: Row) => p.id)).toEqual(["p-paid", "p-draft"]);
+    expect(out.payments.map((p: Row) => p.id)).toEqual(["p-paid"]);
     expect(out.payments[0]).toMatchObject({ amount: 3, method: "CASH", status: "PAID" });
   });
 

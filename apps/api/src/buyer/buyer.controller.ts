@@ -389,7 +389,7 @@ export class BuyerController {
         : 20;
 
     const db = this.prisma.forTenant();
-    // W-1469 H-3p (owner, Q4b): a staff-voided row is staff-only; a bounced check stays. Page and count alike.
+    // W-1469 H-3p (owner, Q4b): received payments and bounced checks only. Page and count alike.
     const where = { invoice: { customerId: ctx.customerId }, ...CUSTOMER_VISIBLE_PAYMENT_WHERE };
     const [rows, total] = await Promise.all([
       db.invoicePayment.findMany({

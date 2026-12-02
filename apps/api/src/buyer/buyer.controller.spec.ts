@@ -395,7 +395,8 @@ describe("BuyerController — buyer portal 500 fixes (F1-INFRA-500S)", () => {
       expect.objectContaining({
         where: {
           invoice: { customerId: "cust-abc" },
-          OR: [{ status: { not: "VOID" } }, { checkStatus: "BOUNCED" }], // H-3p: a staff void is staff-only
+          // H-3p: received payments and bounced checks only
+          OR: [{ status: "PAID" }, { status: "VOID", checkStatus: "BOUNCED" }],
         },
       }),
     );

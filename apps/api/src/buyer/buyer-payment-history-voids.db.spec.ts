@@ -1,8 +1,8 @@
 /**
  * W-1469 H-3p (owner, Q4b: "Hide voids from customers"): the buyer portal's payment history
- * (`GET /buyer/payments`, `BuyerController.getPayments`) shows received payments and bounced checks. A row a staff member
- * voided is staff-only: it is not in the page and not in the count. A bounced check (stored VOID with checkStatus
- * BOUNCED) stays, since the buyer owes that money again.
+ * (`GET /buyer/payments`, `BuyerController.getPayments`) shows received payments and bounced checks only. A staff void,
+ * an unconfirmed (DRAFT) and a pending (PENDING) row are staff-only: not in the page and not in the count. A bounced
+ * check (stored VOID with checkStatus BOUNCED) stays, since the buyer owes that money again.
  *
  * Runs only in the DB lane (RUN_DB_SPECS and a local DATABASE_URL; `requireLocalDatabaseUrl()` refuses anything else).
  * Every tenant is a throwaway `qa-h3p-*` slug approved by `assertTestTenant`, deleted in `afterAll`. Dummy data only.
@@ -55,7 +55,7 @@ describeDb("H-3p buyer payment history hides staff-voided rows on a real databas
     return new (BuyerController as any)(...deps);
   }
 
-  it("the page and the count hold the received rows and the bounced check, never the staff void", async () => {
+  it("the page and the count hold the received rows and the bounced check only", async () => {
     const tenantId = await seed.tenant("hist");
     const customerId = await seed.customer(tenantId);
     const invoiceId = await seed.invoice(tenantId, customerId, 500, { status: "PARTIAL" });
@@ -77,6 +77,8 @@ describeDb("H-3p buyer payment history hides staff-voided rows on a real databas
     await row("bounced-check", { method: "CHECK", status: "VOID", checkStatus: "BOUNCED" }, 3);
     await row("voided-check", { method: "CHECK", status: "VOID", checkStatus: "RECORDED" }, 4);
     await row("cleared-check", { method: "CHECK", checkStatus: "CLEARED" }, 5);
+    await row("unconfirmed-cash", { status: "DRAFT" }, 6);
+    await row("pending-check", { method: "CHECK", status: "PENDING", checkStatus: "RECORDED" }, 7);
 
     const res: any = await tenantCtx.run(tenantId, () =>
       controller().getPayments({ customerId } as any),
