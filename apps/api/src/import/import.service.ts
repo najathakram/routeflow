@@ -3029,7 +3029,10 @@ export class ImportService {
           if (
             priceAnchored &&
             "pricePerUnit" in changes &&
-            packChangedSinceExport(parsed.values.unitsPerBox, existing.unitsPerBox)
+            packChangedSinceExport(
+              parsed.values.unitsPerBox,
+              changes.unitsPerBox ?? existing.unitsPerBox,
+            ) // R-1128: pack after this row
           ) {
             delete changes.pricePerUnit; // the price only; the row's other cells still apply
             rowWarnings.push(PRICE_PACK_CHANGED_WARNING);
