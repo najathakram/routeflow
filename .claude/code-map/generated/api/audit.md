@@ -7,6 +7,8 @@
 - `apps/api/src/audit/audit-event.ts`: `type AuditTx`, `type AuditEvent`, `AUDIT_META_MAX_DEPTH`, `AUDIT_META_MAX_NODES`, `writeAuditEvent(tx, ev)`
 - `apps/api/src/audit/audit-history-fields.ts`: `type StoredAuditRow`, `type HistoryFields`, `INTERCEPTOR_VERBS`, `isInterceptorAction(action)`, `toHistoryFields(row)`, `auditReadableActions(area?)`
 - `apps/api/src/audit/audit-history-query.ts`: `type AuditReadDb`, `type AuditHistoryScope`, `encodeAuditCursor(at, id)`, `decodeAuditCursor(raw)`, `readAuditHistory(db, scope)`
+- `apps/api/src/audit/audit-legacy-adapters.ts`: `type LegacyMapped`, `type LegacyAdapter`, `LEGACY_AUDIT_ADAPTERS`, `legacyAdapterFor(action, entityType)`
+- `apps/api/src/audit/audit-release-check.ts`: `AUDIT_RELEASE_COUNT_SQL`, `type ReleaseCountRow`, `type ReleaseLine`, `auditReleaseReport(rows)`
 - `apps/api/src/audit/audit.interceptor.ts`: `AUDIT_UNMATCHED_PATH`, `AUDIT_REDACTED`, `deriveAuditTarget(req)`, `AuditInterceptor{intercept(context, next)}`
 - `apps/api/src/audit/audit.module.ts`: `AuditModule`
 - `apps/api/src/audit/audit.service.ts`: `interface CreateAuditLogDto`, `AuditService{log(dto)}`

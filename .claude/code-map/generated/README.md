@@ -4,23 +4,23 @@
 > One file per module: every source file with its exports, public methods and routes. Use it to find
 > the file before opening anything; the hand-written area files explain WHY. Source sha: `_meta.json` `generated.sha`.
 
-3799 files in 129 modules.
+3807 files in 129 modules.
 
 - api `apps/api/src/`: 6 files, [_root](api/_root.md)
 - api `apps/api/src/analytics/`: 4 files, [analytics](api/analytics.md)
 - api `apps/api/src/app-links/`: 2 files, [app-links](api/app-links.md)
-- api `apps/api/src/audit/`: 8 files, [audit](api/audit.md)
-- api `apps/api/src/auth/`: 53 files, [auth](api/auth.md)
+- api `apps/api/src/audit/`: 10 files, [audit](api/audit.md)
+- api `apps/api/src/auth/`: 54 files, [auth](api/auth.md)
 - api `apps/api/src/authorizations/`: 13 files, [authorizations](api/authorizations.md)
 - api `apps/api/src/billing/`: 168 files, [billing](api/billing.md)
 - api `apps/api/src/bookkeeping/`: 7 files, [bookkeeping](api/bookkeeping.md)
-- api `apps/api/src/buyer/`: 50 files, [buyer](api/buyer.md)
+- api `apps/api/src/buyer/`: 51 files, [buyer](api/buyer.md)
 - api `apps/api/src/catalog-copy/`: 5 files, [catalog-copy](api/catalog-copy.md)
-- api `apps/api/src/common/`: 99 files, [common](api/common.md)
+- api `apps/api/src/common/`: 101 files, [common](api/common.md)
 - api `apps/api/src/config/`: 2 files, [config](api/config.md)
 - api `apps/api/src/credit-notes/`: 19 files, [credit-notes](api/credit-notes.md)
 - api `apps/api/src/crm/`: 12 files, [crm](api/crm.md)
-- api `apps/api/src/customers/`: 58 files, [customers](api/customers.md)
+- api `apps/api/src/customers/`: 59 files, [customers](api/customers.md)
 - api `apps/api/src/demo-booking/`: 7 files, [demo-booking](api/demo-booking.md)
 - api `apps/api/src/documents/`: 9 files, [documents](api/documents.md)
 - api `apps/api/src/drafts/`: 4 files, [drafts](api/drafts.md)
@@ -67,7 +67,7 @@
 - api `apps/api/src/suppliers/`: 6 files, [suppliers](api/suppliers.md)
 - api `apps/api/src/system-config/`: 19 files, [system-config](api/system-config.md)
 - api `apps/api/src/tenant/`: 12 files, [tenant](api/tenant.md)
-- api `apps/api/src/tenants/`: 9 files, [tenants](api/tenants.md)
+- api `apps/api/src/tenants/`: 10 files, [tenants](api/tenants.md)
 - api `apps/api/src/tobacco/`: 9 files, [tobacco](api/tobacco.md)
 - api `apps/api/src/tracked-categories/`: 11 files, [tracked-categories](api/tracked-categories.md)
 - api `apps/api/src/trips/`: 7 files, [trips](api/trips.md)
