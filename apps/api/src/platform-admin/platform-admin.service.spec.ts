@@ -3747,6 +3747,175 @@ describe("PlatformAdminService — audit provenance", () => {
       });
       expect(billingServiceMock.pushResolvedPriceToStripe).toHaveBeenCalledTimes(1);
     });
+
+    // AUTOPAY-1 PR-A4: a card payer's admins get one email per fee change, AFTER the audit row; the figures are Stripe's.
+    describe("AUTOPAY-1 PR-A4: the fee-change email to a card payer's admins", () => {
+      const PERIOD_END = new Date("2026-12-15T06:00:00.000Z");
+      const cardPayer = {
+        ...preRow,
+        stripeSubId: "sub_1",
+        periodEnd: PERIOD_END,
+        billingInterval: "month",
+      };
+      const nextCycle = { synced: true, oldAmount: 99, newAmount: 129, proration: "none" as const };
+      let notifyFeeChanged: jest.Mock;
+      beforeEach(() => {
+        notifyFeeChanged = jest.fn().mockResolvedValue({ status: "sent", recipients: 2 });
+        (service as any).billingNotifications = { notifyFeeChanged };
+        (prisma as any).tenantSubscription.findUnique.mockResolvedValue(cardPayer);
+        billingServiceMock.pushResolvedPriceToStripe.mockResolvedValue(nextCycle);
+      });
+
+      it("A4.1 a next-cycle change on a card payer, 99 -> 129: one notice with Stripe's figures and the period end", async () => {
+        const res = await service.updateTenantPriceOverride(
+          TENANT_ID,
+          { monthly: 129 } as any,
+          ADMIN_ID,
+        );
+        expect(notifyFeeChanged).toHaveBeenCalledTimes(1);
+        expect(notifyFeeChanged).toHaveBeenCalledWith(TENANT_ID, {
+          version: VERSION,
+          oldAmount: 99,
+          newAmount: 129,
+          interval: "month",
+          prorated: false,
+          onDay: PERIOD_END,
+        });
+        expect((res as any).notice).toBe("sent");
+        // the email goes after the audit row
+        expect(auditLog.mock.invocationCallOrder[0]).toBeLessThan(
+          notifyFeeChanged.mock.invocationCallOrder[0],
+        );
+      });
+
+      it("A4.2 now_prorated that Stripe sent as create_prorations is prorated; asked but sent none is next cycle", async () => {
+        billingServiceMock.pushResolvedPriceToStripe.mockResolvedValue({
+          ...nextCycle,
+          proration: "create_prorations",
+        });
+        await service.updateTenantPriceOverride(
+          TENANT_ID,
+          { monthly: 129, effective: "now_prorated" } as any,
+          ADMIN_ID,
+        );
+        expect(notifyFeeChanged.mock.calls[0][1]).toMatchObject({ prorated: true });
+
+        notifyFeeChanged.mockClear();
+        billingServiceMock.pushResolvedPriceToStripe.mockResolvedValue(nextCycle);
+        await service.updateTenantPriceOverride(
+          TENANT_ID,
+          { monthly: 129, effective: "now_prorated" } as any,
+          ADMIN_ID,
+        );
+        expect(notifyFeeChanged.mock.calls[0][1]).toMatchObject({
+          prorated: false,
+          onDay: PERIOD_END,
+        });
+      });
+
+      // #4828 MINOR 1: the interval is the row's billing interval, else its cycle (billingIntervalOf), never the raw column
+      it.each([
+        ["a yearly row with no stamped interval says year", "ANNUAL", "year"],
+        ["a monthly row with no stamped interval says month", "MONTHLY", "month"],
+      ])("A4.10 %s", async (_n, cycle, interval) => {
+        (prisma as any).tenantSubscription.findUnique.mockResolvedValue({
+          ...cardPayer,
+          billingInterval: null,
+          cycle,
+        });
+        await service.updateTenantPriceOverride(TENANT_ID, { monthly: 129 } as any, ADMIN_ID);
+        expect(notifyFeeChanged.mock.calls[0][1]).toMatchObject({ interval });
+      });
+
+      // #4828 MINOR 2: the email goes AFTER the tenant price lock is released (a business's own checkout click waits on it)
+      it("A4.11 the lock is released before the fee-change email is sent", async () => {
+        const withLock = (require("../common/db-locks") as any).withAdvisoryLock as jest.Mock;
+        const order: string[] = [];
+        withLock.mockImplementationOnce(async (_opts: unknown, fn: () => Promise<unknown>) => {
+          order.push("lock:held");
+          const value = await fn();
+          order.push("lock:released");
+          return { acquired: true, value };
+        });
+        notifyFeeChanged.mockImplementation(async () => {
+          order.push("notify");
+          return { status: "sent", recipients: 2 };
+        });
+        const res = await service.updateTenantPriceOverride(
+          TENANT_ID,
+          { monthly: 129 } as any,
+          ADMIN_ID,
+        );
+        expect(order).toEqual(["lock:held", "lock:released", "notify"]);
+        expect((res as any).notice).toBe("sent");
+      });
+
+      it("A4.3 no card subscription: no email, notice none", async () => {
+        (prisma as any).tenantSubscription.findUnique.mockResolvedValue({
+          ...cardPayer,
+          stripeSubId: null,
+        });
+        const res = await service.updateTenantPriceOverride(
+          TENANT_ID,
+          { monthly: 129 } as any,
+          ADMIN_ID,
+        );
+        expect(notifyFeeChanged).not.toHaveBeenCalled();
+        expect((res as any).notice).toBe("none");
+      });
+
+      it("A4.4 notify false: no email, notice none", async () => {
+        const res = await service.updateTenantPriceOverride(
+          TENANT_ID,
+          { monthly: 129, notify: false } as any,
+          ADMIN_ID,
+        );
+        expect(notifyFeeChanged).not.toHaveBeenCalled();
+        expect((res as any).notice).toBe("none");
+      });
+
+      it("A4.5 the email's figures equal the audit row's sync.oldAmount / sync.newAmount", async () => {
+        await service.updateTenantPriceOverride(TENANT_ID, { monthly: 129 } as any, ADMIN_ID);
+        const sync = auditLog.mock.calls[0][0].meta.sync;
+        const sent = notifyFeeChanged.mock.calls[0][1];
+        expect([sent.oldAmount, sent.newAmount]).toEqual([sync.oldAmount, sync.newAmount]);
+      });
+
+      it.each([
+        ["throws", () => Promise.reject(new Error("smtp down"))],
+        ["returns failed", () => Promise.resolve({ status: "failed", recipients: 0 })],
+      ])(
+        "A4.7 the notice %s: the override still returns its pricing, notice failed, audit written",
+        async (_label, impl) => {
+          notifyFeeChanged.mockImplementation(impl);
+          const res = await service.updateTenantPriceOverride(
+            TENANT_ID,
+            { monthly: 129 } as any,
+            ADMIN_ID,
+          );
+          expect(res).toMatchObject({ monthly: 80, sync: nextCycle, notice: "failed" });
+          expect(auditLog).toHaveBeenCalledTimes(1);
+        },
+      );
+
+      it.each([
+        ["unchanged", { ...nextCycle, unchanged: true }],
+        ["the same amount", { ...nextCycle, newAmount: 99 }],
+        [
+          "not synced (no active Stripe subscription)",
+          { synced: false, reason: "no_active_stripe_subscription" },
+        ],
+      ])("A4.8 a push that is %s: no email, notice none", async (_label, push) => {
+        billingServiceMock.pushResolvedPriceToStripe.mockResolvedValue(push);
+        const res = await service.updateTenantPriceOverride(
+          TENANT_ID,
+          { monthly: 129 } as any,
+          ADMIN_ID,
+        );
+        expect(notifyFeeChanged).not.toHaveBeenCalled();
+        expect((res as any).notice).toBe("none");
+      });
+    });
   });
 
   describe("updatePlanPrices — SA-733 D8 takes the same per-tenant price lock", () => {

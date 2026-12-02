@@ -28,17 +28,8 @@ Multi-tenant delivery / route-management SaaS. **npm workspaces + Turbo** monore
 
 ## Build / test / run (from repo root)
 
-| Action      | Command                                        |
-| ----------- | ---------------------------------------------- |
-| dev (all)   | `npm run dev`                                  |
-| build       | `npm run build`                                |
-| typecheck   | `npm run check-types`                          |
-| lint        | `npm run lint` (per-workspace; no root config) |
-| test        | `npm run test` (Jest: api, mobile, web)        |
-| e2e         | `npm run test:e2e` (Playwright: web)           |
-| format      | `npm run format`                               |
-| db up/down  | `npm run db:up` / `npm run db:down`            |
-| api rebuild | `cd apps/api && npx nest build`                |
+Commands (dev, build, check-types, lint, test, test:e2e, format, db:up/down, `npx nest build` in `apps/api`):
+see the Run Commands table in the root `CLAUDE.md`.
 
 ## Where to find (global — cross-area greatest hits)
 
@@ -96,28 +87,13 @@ Every row here is a pointer, not a description — open the linked file for the 
 | Order drafts: autosave, local mirror, resume | [`api`](api/codemap-refresh-2026-11-22.md#order-drafts) → `drafts/drafts.service.ts`; web `lib/order-draft/engine.ts` |
 | Payment receipts: idempotency key, ref dedupe, edit | [`api`](api/codemap-refresh-2026-11-22.md#payment-receipts) → `invoices/payment-idempotency.ts`, `payment-ref-dedupe.ts` |
 | Billing catch-up: claim, plan, checkout | [`api`](api/codemap-refresh-2026-11-22.md#billing-catchup) → `billing/catchup-claim.ts`, `catchup-plan.ts`, `catchup-checkout.service.ts` |
-| Far-from-list price note | [`web`](web/landing-2026-11-26-w49.md) → `lib/far-from-list.ts` |
-| Brand seam (mail and layout name, origin, logo) | [`api`](api/landing-2026-11-26-w49.md) → `src/common/brand.ts` |
-| Invoice status colour, word and legend (staff screens) | [`packages`](packages/landing-2026-11-27-w51.md) → `types/invoice-status-tone.ts` |
-| Admin correction of a delivered line, reopened-order routing | [`api`](api/landing-2026-11-27-w51.md) → `src/orders/delivered-line-correction.ts` |
-| Payment terms (Net 7 to Net 365) | [`packages`](packages/landing-2026-11-27-w51.md) → `types/payment-terms.ts` |
-| Business buckets on the platform tenant list | [`api`](api/landing-2026-11-27-w51.md) → `src/billing/tenant-bucket.ts` |
-| Staff copy of invoice emails | [`api`](api/landing-2026-11-27-w51.md) → `src/invoices/invoice-staff-copy.ts` |
-| QuickBooks history storage tables | [`api`](api/landing-2026-11-27-w51.md) → `src/legacy-import/import-history-models.ts` |
-| Card-first gate: active business with no card asks for a payment link | [`api`](api/landing-2026-11-28-w52.md) → `src/billing/self-serve-plan-gate.ts` |
-| Self-serve plan pick at checkout, applied when paid | [`api`](api/landing-2026-11-28-w52.md) → `src/billing/self-checkout-plan-pick.ts` |
-| Admin edits a SENT invoice in place (policy, consent, epilogue) | [`api`](api/landing-2026-11-28-w52.md) → `src/invoices/issued-invoice-edit.ts` |
-| Verify job cap and step budget, E2E report on a timeout | [`api`](api/landing-2026-11-28-w52.md) → `.github/workflows/ci.yml` |
-| Orders kept out of a merge (money on it, kept-separate reasons) | [`api`](api/landing-2026-11-28-w53.md) → `src/orders/merge-lock-recheck.ts` `readKeptSeparate` |
-| Ledger Record payment refuses a DRAFT (one payable rule) | [`api`](api/landing-2026-11-28-w53.md) → `src/bookkeeping/bookkeeping.service.ts` `writeLedgerPayment` |
-| Verify session kill at its budget (setsid + pkill -s, exit 125) | [`api`](api/landing-2026-11-28-w53.md) → `scripts/ci-budget.sh` |
-| Corrected-units sheet figures for test assertions | [`api`](api/landing-2026-11-28-w53.md) → `src/common/testing/corrected-units-sheet-figures.ts` |
-| Subscription link-pending marker and holds | [`api`](api/landing-2026-11-29-w54.md) → `src/billing/link-pending.ts` |
-| PO receive refuses a line named twice (DUPLICATE_LINE_ID) | [`api`](api/landing-2026-11-29-w54.md) → `src/inventory/po-receive-resolve.ts` |
-| History import staging writer, batch routes, off switch | [`api`](api/landing-2026-11-29-w54.md) → `src/legacy-import/stage/stage-writer.ts` |
-| Subscription term helpers (prorate, run-rate, yearSaving) | [`packages`](packages/landing-2026-11-29-w54.md) → `pricing/src/subscription-term.ts` |
-| Stop age/ID requirement derived live | [`api`](api/landing-2026-11-29-w54.md) → `src/common/regulated-delivery.ts` `stopRegulatedRequirements` |
-| Tester report intake | [`api`](api/landing-2026-11-29-w54.md) → `tools/ops-monitor/lib/intake.mjs` |
+| Landed w49 (11-26): far-from-list price note (web), brand seam for mail and layout (api) | [`web`](web/landing-2026-11-26-w49.md), [`api`](api/landing-2026-11-26-w49.md) |
+| Landed w51 (11-27), packages: invoice status colour, word and legend; payment terms (Net 7 to Net 365) | [`packages`](packages/landing-2026-11-27-w51.md) |
+| Landed w51 (11-27), api: delivered-line correction, tenant buckets, staff invoice copy, QuickBooks history tables | [`api`](api/landing-2026-11-27-w51.md) |
+| Landed w52 (11-28): card-first gate, self-serve plan pick, admin edit of a SENT invoice, verify job cap | [`api`](api/landing-2026-11-28-w52.md) |
+| Landed w53 (11-28): merge-lock recheck, ledger payment refuses a DRAFT, verify session kill, corrected-units figures | [`api`](api/landing-2026-11-28-w53.md) |
+| Landed w54 (11-29), api: link-pending holds, PO receive duplicate line, history import staging, stop age/ID rule, tester intake | [`api`](api/landing-2026-11-29-w54.md) |
+| Landed w54 (11-29), packages: subscription term helpers (prorate, run-rate, yearSaving) | [`packages`](packages/landing-2026-11-29-w54.md) |
 | Never-billed return split (truck returns, billed part only) | [`api`](api/landing-2026-11-30-w55.md) → `src/returns/never-billed-split.ts` |
 | Invoice line grouping seed, frozen category label | [`api`](api/landing-2026-11-30-w55.md) → `src/invoices/invoice-line-grouping.ts` |
 | Invoice lines grouped into category sections | [`packages`](packages/landing-2026-11-30-w55.md) → `pricing/src/invoice-line-groups.ts` |
@@ -139,6 +115,7 @@ Every row here is a pointer, not a description — open the linked file for the 
 | Docs-only push definition (size ratchet, SKIP_VERIFY audit) | [`api`](api/landing-2026-12-02-infra-ci.md) → `scripts/lib/docs-only.mjs` |
 | Verify seat jumps (seat taken with no queue ticket) | [`api`](api/landing-2026-12-02-infra-ci.md) → `scripts/lib/verify-seats.mjs` `readSeatJumps` |
 | CI resolve job: the one merge a run tests, no by-name merge-ref fetch | [`api`](api/landing-2026-12-02-infra-ci.md) → `scripts/ci/resolve-merge.mjs`, `.github/workflows/ci.yml` |
+| Master-green probe, rate-limit floor (exit 3), fleet job runner `amberExitCodes` | [`api`](api/landing-2026-12-02-infra-ci.md) → `scripts/ci/master-green.mjs`, `scripts/fleet/jobs.mjs` |
 | Refresh token carrier order (body first, cookie stand-in) | [`api`](api/landing-2026-12-02-b355.md) → `src/auth/refresh-credential.ts` |
 
 - **Verification layers:** 4 — `npm run verify` (types+lint+test) → `post-deploy-check`

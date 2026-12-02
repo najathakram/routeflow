@@ -80,6 +80,7 @@ import {
   type OperatorNavContext,
 } from "./_components/build-operator-nav";
 import { PINNED_GROUP_LABEL } from "./_components/nav-layout";
+import { OperatorNavContextProvider } from "./_components/operator-nav-context";
 import { useNavLayout } from "@/lib/api/nav-layout";
 import { useOpenNavGroups, type NavGroupMode } from "./_components/use-open-nav-groups";
 
@@ -1233,7 +1234,8 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
             readAt={subscriptionReadAt}
             isAdmin={user?.role === "TENANT_ADMIN"}
           >
-            {children}
+            {/* W-1499 S2: Settings > Sidebar lists and previews this same menu context. */}
+            <OperatorNavContextProvider value={navCtx}>{children}</OperatorNavContextProvider>
           </ReadOnlyGateProvider>
         </main>
         {/* Persistent parked-draft dock (pos-cost-roles-spec §2) — bottom-left of

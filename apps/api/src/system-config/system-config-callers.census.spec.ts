@@ -117,8 +117,13 @@ const TABLE: Record<string, Row> = {
     "REQUEST",
   ),
   "system-config/settings.controller.ts": R(
-    45, // SA-1197: +1, the invoice layout's showAccountBalance set; SA-1209: +1, the sidebar layout set
+    44, // SA-1197: +1, the invoice layout's showAccountBalance set; W-1499 S1 (R-567): the SA-1209 sidebar layout set moved to nav-layout-settings.ts
     "SettingsController (@Roles, tenant JWT); receiptFooter already refuses without a tenant",
+    "REQUEST",
+  ),
+  "system-config/nav-layout-settings.ts": R(
+    2,
+    "SettingsController PATCH /settings/nav-layout via writeNavLayout (tenant JWT; refuses with no tenant)",
     "REQUEST",
   ),
   "tobacco/tobacco.service.ts": R(
