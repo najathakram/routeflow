@@ -189,6 +189,18 @@ describe("fact 2: the time (SA-1554 rule 3, SA-C words)", () => {
     expect(view({ isOverdue: true, dueDate: TODAY }).label).toBe("Sent · Overdue");
   });
 
+  it("R-854: nothing owed on an open invoice due later shows no time fact, never 'Due in 3 days'", () => {
+    expect(pick({ balanceDue: 0, dueDate: "2026-12-03" })).toEqual({ label: "Sent", tone: "info" });
+  });
+
+  it("R-854: the server says overdue while the tenant day is before the due date → the bare word, never a negative count", () => {
+    const v = view({ isOverdue: true, dueDate: "2026-12-03" });
+    expect({ label: v.label, time: v.time }).toEqual({
+      label: "Sent · Overdue",
+      time: { kind: "overdue", days: null },
+    });
+  });
+
   it("no due date: the state alone", () => {
     expect(pick({ dueDate: null, isOverdue: false })).toEqual({ label: "Sent", tone: "info" });
   });

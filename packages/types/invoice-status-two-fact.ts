@@ -3,7 +3,7 @@ import {
   INVOICE_STATUS_TONE,
   type InvoiceStatusTone,
 } from "./invoice-status-tone";
-import type { InvoiceStatus } from "./api/enums";
+import { INVOICE_STATUS_VALUES, OPEN_INVOICE_STATUS_VALUES, type InvoiceStatus } from "./api/enums";
 
 /**
  * W-1470 PR-3: the two-fact invoice status, ONE pure reader for web and mobile (SA-1554 by SA-B; words and tone by
@@ -53,17 +53,12 @@ export interface InvoiceTwoFactView {
   tone: InvoiceStatusTone;
 }
 
-/** The open statuses: issued and owed. A stored OVERDUE is one of them (it reads as Sent). */
-const OPEN: Record<InvoiceStatus, boolean> = {
-  DRAFT: false,
-  SENT: true,
-  VIEWED: true,
-  PARTIAL: true,
-  PAID: false,
-  OVERDUE: true,
-  VOID: false,
-  WRITTEN_OFF: false,
-};
+/** A status this build knows, and the open ones (issued and owed; a stored OVERDUE reads as Sent): both read from
+ * the shared enums, never re-typed here (L-072, R-854). */
+const isKnownStatus = (s: string): s is InvoiceStatus =>
+  (INVOICE_STATUS_VALUES as readonly string[]).includes(s);
+const isOpenStatus = (s: string): boolean =>
+  (OPEN_INVOICE_STATUS_VALUES as readonly string[]).includes(s);
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const days = (n: number) => `${n} day${n === 1 ? "" : "s"}`;
@@ -90,8 +85,8 @@ function timeWord(t: InvoiceTimeFact): string {
 
 export function invoiceTwoFactView(input: InvoiceTwoFactInput): InvoiceTwoFactView {
   const { status, isOverdue, tenantDay } = input;
-  const open = (OPEN as Record<string, boolean | undefined>)[status];
-  const known = open !== undefined;
+  const known = isKnownStatus(status);
+  const open = known && isOpenStatus(status);
 
   // Fact 1.
   const balance = Number(input.balanceDue);
