@@ -563,7 +563,7 @@ describe("AUTOPAY-1 PR-A1: ACTIVE, no card, Pay now", () => {
 
   it("A1.6 a staff viewer sees the state with no action and no figure", () => {
     expect(
-      billingStatusOf(input({ ...noCard, selfPay: selfPay(true, "active_no_card") }), {}, false),
+      billingStatusOf(input({ ...noCard, selfPay: selfPay(true, "active_no_card") }, {}, false)),
     ).toEqual({ state: "due", amount: null, dueOn: null, action: null });
   });
 

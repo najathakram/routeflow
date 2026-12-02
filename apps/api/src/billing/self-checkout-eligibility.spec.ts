@@ -22,6 +22,8 @@ const BASE: SelfCheckoutFacts = {
   linkPending: false,
   monthly: 99,
   trialEnded: false,
+  activeNoCardPayNow: false,
+  openRfInvoice: false,
 };
 const facts = (over: Partial<SelfCheckoutFacts> = {}): SelfCheckoutFacts => ({ ...BASE, ...over });
 
@@ -196,7 +198,7 @@ describe("selfCheckoutEligibility (AUTOPAY-1 PR-A1: ACTIVE with no card)", () =>
       eligible: false,
       reason: "active_no_card",
     });
-    // a caller that read nothing (the switch missing from the facts) is off too
+    // the default facts: the switch read false (a read error is passed as false too)
     expect(active()).toEqual({ eligible: false, reason: "active_no_card" });
   });
 

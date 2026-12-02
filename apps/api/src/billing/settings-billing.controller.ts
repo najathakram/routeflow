@@ -408,6 +408,11 @@ export class SettingsBillingController {
       throw new ForbiddenException({ message: PLAN_PICK_OFF_MESSAGE, reason: "plan_pick_off" });
     }
     const { selfPay } = await this.subscription.getSubscription(tenantId);
+    // AUTOPAY-1 PR-A1: an ACTIVE business with no card pays the plan it holds (bodyless) once its switch is on; a plan
+    // PICK stays refused whatever the verdict, before the eligible early return below would let it through.
+    if (planKey && selfPay?.reason === "active_no_card") {
+      throw planGateRefusal(API_ERROR_CODES.PLAN_PICK_ASK_FOR_LINK);
+    }
     if (selfPay?.eligible) return selfPay;
     if (await this.cardFirst?.isEnabled()) {
       // card-first: a TRIAL business that picks a plan pays now (a bodyless TRIAL request is still refused)

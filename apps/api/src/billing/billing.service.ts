@@ -2572,6 +2572,13 @@ export class BillingService {
     // linked (plan, base price) at the first delivery: never re-written. A PICK is applied by its SETTLED delivery whatever
     // the link: only the APPLIED row means "applied".
     if (alreadyLinked && !applyPick) planKeyForCheckout = null;
+    // AUTOPAY-1 PR-A1: a bodyless Pay now on a row that was ACTIVE with no Stripe subscription writes the plan's current
+    // price into the snapshot below; the ledger books that move once (PLAN_CHANGED), read under the lock like a pick's.
+    const activeNoCardPayNow =
+      !pick &&
+      !!planKeyForCheckout &&
+      existingOverride?.tenant?.status === "ACTIVE" &&
+      !existingOverride?.stripeSubId;
 
     const transition =
       planKeyForCheckout && tenantRow
@@ -2690,7 +2697,9 @@ export class BillingService {
                 // X1: judged again under the lock; a duplicate throws, so the hook's writes above roll back.
                 const wasManual = await recheckUnderLock(tx);
                 const payingBefore =
-                  applyPick && planKeyForCheckout ? await this.payingBaseTx(tx, tenantId) : null;
+                  (applyPick && planKeyForCheckout) || activeNoCardPayNow
+                    ? await this.payingBaseTx(tx, tenantId)
+                    : null;
                 const previousSubId = await this.storedStripeSubIdTx(tx, tenantId);
                 // Compare-and-swap on the plan we judged the transition from (the same shape as
                 // upgrade()'s guard): if an in-app change moved it since we read it, this checkout is
@@ -2724,6 +2733,15 @@ export class BillingService {
                 if (applyPick && planKeyForCheckout) {
                   await this.applyPickedTermsTx(tx, tenantId, pick);
                   await this.emitPickPlanChangedTx(tx, tenantId, payingBefore, row, session.id);
+                } else if (activeNoCardPayNow) {
+                  await this.emitPickPlanChangedTx(
+                    tx,
+                    tenantId,
+                    payingBefore,
+                    row,
+                    session.id,
+                    "checkout_active_no_card",
+                  );
                 }
                 await this.emitTrialConvertedTx(tx, tenantId, convertedAt, conversionPlanKey);
                 await this.resetCouponIfSubReplacedTx(tx, tenantId, previousSubId, subscriptionId);
@@ -2797,7 +2815,9 @@ export class BillingService {
             await lockTenantForLedger(tx, tenantId);
             const wasManual = await recheckUnderLock(tx);
             const payingBefore =
-              applyPick && planKeyForCheckout ? await this.payingBaseTx(tx, tenantId) : null;
+              (applyPick && planKeyForCheckout) || activeNoCardPayNow
+                ? await this.payingBaseTx(tx, tenantId)
+                : null;
             const previousSubId = await this.storedStripeSubIdTx(tx, tenantId);
             await this.stopBillingIncludedAddonsOnCheckoutTx(
               tx,
@@ -2811,6 +2831,15 @@ export class BillingService {
             if (applyPick && planKeyForCheckout) {
               await this.applyPickedTermsTx(tx, tenantId, pick);
               await this.emitPickPlanChangedTx(tx, tenantId, payingBefore, row, session.id);
+            } else if (activeNoCardPayNow) {
+              await this.emitPickPlanChangedTx(
+                tx,
+                tenantId,
+                payingBefore,
+                row,
+                session.id,
+                "checkout_active_no_card",
+              );
             }
             await this.emitTrialConvertedTx(tx, tenantId, convertedAt, conversionPlanKey);
             await this.resetCouponIfSubReplacedTx(tx, tenantId, previousSubId, subscriptionId);
@@ -2991,19 +3020,23 @@ export class BillingService {
     before: { planKey: string | null; base: number } | null,
     row: { planKey: string | null; basePriceSnapshot: Prisma.Decimal | number | null },
     checkoutSessionId: string | null | undefined,
+    // AUTOPAY-1 PR-A1: "checkout_active_no_card" books a bodyless Pay now's snapshot move, and only a move (never a 0).
+    source: "checkout_pick" | "checkout_active_no_card" = "checkout_pick",
   ): Promise<void> {
     if (!before) return;
     const after = row.basePriceSnapshot != null ? Number(row.basePriceSnapshot) : 0;
+    const amountDelta = roundMoney(after - before.base);
+    if (source === "checkout_active_no_card" && amountDelta === 0) return;
     await this.events.emit(
       tenantId,
       BILLING_EVENTS.PLAN_CHANGED,
       {
-        source: "checkout_pick",
+        source,
         fromPlan: before.planKey,
         toPlan: row.planKey,
         checkoutSessionId: checkoutSessionId ?? null,
       },
-      { amountDelta: roundMoney(after - before.base), tx },
+      { amountDelta, tx },
     );
   }
 
