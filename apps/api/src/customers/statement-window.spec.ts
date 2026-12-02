@@ -140,6 +140,42 @@ describe("R1: what a statement can never be is a 400 with a code", () => {
     );
   });
 
+  // SA-C words (7291705132, 7301868614; folded into S4a per 7309526455): each refusal says what to fix, with no raw
+  // date in the text; `today` and `maxMonths` stay in the payload.
+  it("SA-C words: an as-of after today, a period ending after today, an inverted period, a period too long", () => {
+    const asOf = refusal(() => resolveStatementWindow(CHICAGO, { asOf: "2026-12-01" }, NOW));
+    expect(asOf).toMatchObject({ message: "The date can't be after today.", today: "2026-11-30" });
+    const periodEnd = refusal(() =>
+      resolveStatementWindow(
+        CHICAGO,
+        { kind: "ACTIVITY", from: "2026-11-01", to: "2026-12-01" },
+        NOW,
+      ),
+    );
+    expect(periodEnd).toMatchObject({
+      message: "The end date can't be after today.",
+      today: "2026-11-30",
+    });
+    expect(
+      refusal(() =>
+        resolveStatementWindow(
+          CHICAGO,
+          { kind: "ACTIVITY", from: "2026-10-02", to: "2026-10-01" },
+          NOW,
+        ),
+      ).message,
+    ).toBe("The start date must be on or before the end date.");
+    expect(
+      refusal(() =>
+        resolveStatementWindow(
+          CHICAGO,
+          { kind: "ACTIVITY", from: "2025-10-01", to: "2026-11-30" },
+          NOW,
+        ),
+      ),
+    ).toMatchObject({ message: "Choose a period of 13 months or less.", maxMonths: 13 });
+  });
+
   it("STATEMENT_OPTION_MISMATCH: a period on an open statement, an as-of on an activity statement", () => {
     expect(refusal(() => resolveStatementWindow(CHICAGO, { from: "2026-10-01" }, NOW)).code).toBe(
       API_ERROR_CODES.STATEMENT_OPTION_MISMATCH,

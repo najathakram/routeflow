@@ -138,3 +138,16 @@ describe("voidWindowAllows: SAME_TENANT_DAY_BEFORE_CLOSE", () => {
     expect(allow("2026-10-08T15:00:00.000Z", true)).toBe(false);
   });
 });
+
+describe("W-1503 A3: SPLIT_PAYMENT_BY_HAND (one row, group FINANCE, OPERATOR and TENANT_ADMIN)", () => {
+  it("an OPERATOR holds it unless FINANCE is denied; a TENANT_ADMIN always holds it", () => {
+    expect(STAFF_CAPABILITY_RULES.SPLIT_PAYMENT_BY_HAND).toEqual({
+      roles: ["OPERATOR", "TENANT_ADMIN"],
+      group: "FINANCE",
+    });
+    expect(staffMay("OPERATOR", "SPLIT_PAYMENT_BY_HAND", [])).toBe(true);
+    expect(staffMay("OPERATOR", "SPLIT_PAYMENT_BY_HAND", ["FINANCE"])).toBe(false);
+    expect(staffMay("TENANT_ADMIN", "SPLIT_PAYMENT_BY_HAND", ["FINANCE"])).toBe(true);
+    expect(staffMay("SUPER_ADMIN", "SPLIT_PAYMENT_BY_HAND", [])).toBe(false);
+  });
+});
