@@ -20,7 +20,10 @@
 //                        ok:false or when older than twice the interval. With no interval there is no
 //                        limit, so a good run of any age is not measured, never ok. A time in the
 //                        future (job or remote disk) is not measured.
-//   code map             <repo>/.claude/code-map/_meta.json generatedAt (a fleet code-map record wins)
+//   code map             <repo>/.claude/code-map/_meta.json generated.generatedAt (the fleet job
+//                        code-map-refresh's own stamp), else the top-level generatedAt (a hand landing,
+//                        validate-code-map --stamp; the only source before the first auto refresh).
+//                        A fleet code-map record wins over both.
 //   graph                <repo>/graphify-out/BUILT_AT mtime (a fleet graph record wins)
 //   this machine's disk  fs.statfsSync(home), named as L4's probe names it (scripts/fleet/config.json
 //                        machine.hosts[hostname] ?? machine.default ?? "pc"), so its own disk file is skipped
@@ -324,7 +327,9 @@ export function buildFreshness({ now, inputs = {} }) {
       const own = fleet[def.id];
       if (own) rows.push(ageRow(base, own, `fleet/${def.id}.json`, now));
       else if (def.fallback && inputs[def.fallback]) {
-        const src = def.fallback === "codeMap" ? "code-map _meta.json" : "graphify-out/BUILT_AT";
+        const src =
+          inputs[def.fallback].src ??
+          (def.fallback === "codeMap" ? "code-map _meta.json" : "graphify-out/BUILT_AT");
         rows.push(ageRow(base, inputs[def.fallback], src, now));
       } else rows.push(notMeasured(base, `no source yet (fleet/${def.id}.json)`));
     }
@@ -505,8 +510,13 @@ export function readFreshnessInputs({
   if (repoDir) {
     const meta = readJsonOrNull(join(repoDir, ".claude", "code-map", "_meta.json"));
     if (meta) {
-      const at = stampOf(meta);
-      inputs.codeMap = at ? { at } : { readError: "no generatedAt" };
+      // the job's own stamp first: since #4778 the top-level generatedAt moves only on a hand landing
+      const job = stampOf(meta.generated);
+      const hand = stampOf(meta);
+      if (job) inputs.codeMap = { at: job, src: "code-map _meta.json generated.generatedAt" };
+      else if (hand)
+        inputs.codeMap = { at: hand, src: "code-map _meta.json generatedAt (hand landing)" };
+      else inputs.codeMap = { readError: "no generatedAt" };
     } else inputs.codeMap = null;
     try {
       inputs.graph = {

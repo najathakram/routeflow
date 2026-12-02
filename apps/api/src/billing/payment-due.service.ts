@@ -81,6 +81,8 @@ export interface PaymentNoticeFacts {
   openRfInvoiceCount: number;
   /** The OPEN invoices settlement would void (`plan.voidInvoiceIds`); PR-I reads it. */
   supersededOpenCount: number;
+  /** Their ids: PR-I yields a reminder only for these (SA "PR-I yield scope" (a)); a kept invoice is still reminded. */
+  supersededOpenIds: string[];
   /** A catch-up claim is held (a session is open or settling): no email. */
   claimHeld: boolean;
   /** When the latest VALID billing-start override was written (Tier A), else null. */
@@ -220,6 +222,7 @@ export class PaymentDueService {
       termsHoldUntil: plan.termsHoldUntil,
       openRfInvoiceCount: report.rfInvoices.open,
       supersededOpenCount: plan.voidInvoiceIds.length,
+      supersededOpenIds: [...plan.voidInvoiceIds],
       claimHeld: report.claimState != null,
       billingStartOverrideAt: report.billingStartOverride?.valid
         ? (report.billingStartOverrideAt ?? null)

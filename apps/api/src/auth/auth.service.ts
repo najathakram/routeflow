@@ -35,6 +35,7 @@ import { hasForeignAudience, STAFF_ACCESS_AUDIENCE, STAFF_REFRESH_AUDIENCE } fro
 import { revokeUserEmailChanges, revokeUserLinkTokens } from "./link-token-revocation";
 import { hashEmailChangeToken } from "../users/email-change";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { RefreshRowMissingError } from "./refresh-credential";
 
 export interface DeviceInfo {
   userAgent?: string;
@@ -307,9 +308,18 @@ export class AuthService {
     };
   }
 
-  async refresh(incomingToken: string, deviceInfo?: DeviceInfo) {
-    const jwtConfig = this.configService.get<AppConfig["jwt"]>("jwt")!;
+  /** b355: the account a staff refresh token names when it passes `refresh`'s checks; reads and writes nothing. */
+  refreshSubjectOf(token: string): string | null {
+    try {
+      return this.verifyRefreshToken(token).sub;
+    } catch {
+      return null;
+    }
+  }
 
+  /** The signature, realm and audience checks every staff refresh runs before it reads a row. */
+  private verifyRefreshToken(incomingToken: string): { sub: string } {
+    const jwtConfig = this.configService.get<AppConfig["jwt"]>("jwt")!;
     let payload: { sub: string; type?: string; aud?: unknown };
     try {
       payload = this.jwtService.verify(incomingToken, {
@@ -335,11 +345,19 @@ export class AuthService {
     if (hasForeignAudience(payload, STAFF_REFRESH_AUDIENCE)) {
       throw new UnauthorizedException("Invalid or expired refresh token");
     }
+    return payload;
+  }
+
+  async refresh(incomingToken: string, deviceInfo?: DeviceInfo) {
+    const jwtConfig = this.configService.get<AppConfig["jwt"]>("jwt")!;
+    const payload = this.verifyRefreshToken(incomingToken);
 
     const tokenHash = this.hashToken(incomingToken);
     const stored = await this.prisma.refreshToken.findUnique({ where: { tokenHash } });
 
-    if (!stored || stored.userId !== payload.sub || stored.expiresAt < new Date()) {
+    // b355: a verified token with no row is typed, so the controller may try a same-account cookie.
+    if (!stored) throw new RefreshRowMissingError();
+    if (stored.userId !== payload.sub || stored.expiresAt < new Date()) {
       throw new UnauthorizedException("Refresh token revoked or expired");
     }
 

@@ -121,6 +121,12 @@ function makeRepo(branch) {
   writeMeta({ mappedSha: "0".repeat(40), generatedAt: "2026-01-01T00:00:00.000Z" });
   const scriptCopy = join(scriptsDir, "validate-code-map.mjs");
   cpSync(SCRIPT, scriptCopy);
+  // the script's one import (the hand-map path rule), beside the copy as in the repo
+  mkdirSync(join(scriptsDir, "lib"), { recursive: true });
+  cpSync(
+    join(__dirname, "lib", "bookkeeping-trailer.mjs"),
+    join(scriptsDir, "lib", "bookkeeping-trailer.mjs"),
+  );
 
   git(["init"], scratch);
   // Guard, not a formality: proves the scrubbing above actually took effect for
@@ -204,6 +210,27 @@ const main = () => {
       (res.stdout + res.stderr).includes("STALE:"),
       false,
     );
+  });
+
+  // ── B2: drift where the only map change is the fleet job's auto-refresh ──
+  // (generated/** + _meta.json's generated block) is still drift: those paths are machine-owned
+  // and never a hand-notes update (isHandMapPath, scripts/lib/bookkeeping-trailer.mjs). On master
+  // that stays the hard failure of case C.
+  withRepo("master", (repo) => {
+    repo.commitFile("apps/api/src/thing.ts", "export const x = 1;\n", "touch apps");
+    mkdirSync(join(repo.scratch, ".claude", "code-map", "generated", "api"), { recursive: true });
+    writeFileSync(
+      join(repo.scratch, ".claude", "code-map", "generated", "api", "thing.md"),
+      "# generated\n",
+    );
+    git(
+      ["add", ".claude/code-map/generated/api/thing.md", ".claude/code-map/_meta.json"],
+      repo.scratch,
+    );
+    git(["commit", "-m", "docs(code-map): auto-refresh"], repo.scratch);
+    const res = runScript(repo.scriptCopy, [], repo.scratch);
+    check("B2: drift + auto-refresh only, on master, exits 1", res.status, 1);
+    check("B2: ...and names it STALE", (res.stdout + res.stderr).includes("STALE"), true);
   });
 
   // ── C: the SAME drift-with-no-map-update IS a hard failure on master ────
