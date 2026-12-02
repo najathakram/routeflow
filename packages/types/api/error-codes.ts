@@ -266,6 +266,9 @@ export const API_ERROR_CODES = {
   ORDER_LINE_CHANGED: "ORDER_LINE_CHANGED",
   ORDER_REVISION_STALE: "ORDER_REVISION_STALE",
   INVOICE_STALE: "INVOICE_STALE",
+  // IF-1S PR 3: a PATCH /invoices/:id line edit on a sale billed by more than one live invoice (409; `orderId` and the
+  // sale editor `path` ride the body). The sibling-group edit lands with IF-1S PR 8.
+  INVOICE_SALE_HAS_SIBLINGS: "INVOICE_SALE_HAS_SIBLINGS",
   INVOICE_EDIT_REFUSED: "INVOICE_EDIT_REFUSED",
   ORDER_INVOICES_NEED_REVIEW: "ORDER_INVOICES_NEED_REVIEW",
   ORDER_INVOICE_SETTLE_FAILED: "ORDER_INVOICE_SETTLE_FAILED",
