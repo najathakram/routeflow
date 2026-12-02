@@ -245,9 +245,21 @@ function customerPayment(payment: Row): Row {
 }
 
 /**
+ * W-1469 H-3p (owner, Q4b: "Hide voids from customers"): a payment row a customer may see. A row a staff member voided is
+ * staff-only; a bounced check (stored VOID with checkStatus BOUNCED) stays, since the customer owes that money again.
+ * Rows that are not VOID are unchanged. `CUSTOMER_VISIBLE_PAYMENT_WHERE` is the same rule for a Prisma read.
+ */
+export function isCustomerVisiblePayment(p: { status?: unknown; checkStatus?: unknown }): boolean {
+  return p.status !== "VOID" || p.checkStatus === "BOUNCED";
+}
+export const CUSTOMER_VISIBLE_PAYMENT_WHERE = {
+  OR: [{ status: { not: "VOID" as const } }, { checkStatus: "BOUNCED" as const }],
+};
+
+/**
  * A customer-facing copy of an invoice: the allowlisted scalars, its lines and its payments, each
- * projected the same way. `confirmedPaymentsOnly` also keeps only PAID payment rows (the customer's
- * invoice LIST shows money received, never an unconfirmed or VOID row).
+ * projected the same way. A staff-voided payment row is dropped (H-3p). `confirmedPaymentsOnly` keeps
+ * only PAID payment rows (the customer's invoice LIST shows money received, never an unconfirmed or VOID row).
  */
 export function pickCustomerInvoiceFields<T>(
   invoice: T,
@@ -274,10 +286,11 @@ export function pickCustomerInvoiceFields<T>(
     out.chargeLines = split.charges.map((c, i) => ({ ...c, key: String(i) }));
   }
   if ("payments" in invoice) {
-    const payments =
-      opts.confirmedPaymentsOnly && Array.isArray(invoice.payments)
+    const payments = !Array.isArray(invoice.payments)
+      ? invoice.payments
+      : opts.confirmedPaymentsOnly
         ? invoice.payments.filter((p) => isRow(p) && p.status === CONFIRMED_PAYMENT_STATUS)
-        : invoice.payments;
+        : invoice.payments.filter((p) => !isRow(p) || isCustomerVisiblePayment(p));
     out.payments = shape(payments, customerPayment);
   }
   return out as T;

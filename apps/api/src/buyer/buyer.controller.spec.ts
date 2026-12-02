@@ -392,7 +392,12 @@ describe("BuyerController — buyer portal 500 fixes (F1-INFRA-500S)", () => {
     const result = await controller.getPayments(MOCK_CTX as any);
 
     expect(prisma.invoicePayment.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { invoice: { customerId: "cust-abc" } } }),
+      expect.objectContaining({
+        where: {
+          invoice: { customerId: "cust-abc" },
+          OR: [{ status: { not: "VOID" } }, { checkStatus: "BOUNCED" }], // H-3p: a staff void is staff-only
+        },
+      }),
     );
     expect(result.data[0]).toEqual({
       id: "pay-1",
