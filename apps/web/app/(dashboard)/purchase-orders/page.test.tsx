@@ -37,6 +37,12 @@ jest.mock("@/lib/api/inventory", () => ({
     return { ...poState, refetch };
   },
   usePurchaseOrder: () => ({ data: undefined, isLoading: false }),
+  useStockPositions: () => ({
+    data: new Map(),
+    isLoading: false,
+    isError: false,
+    refetch: jest.fn(),
+  }),
   useSendPurchaseOrder: () => ({ mutate: jest.fn(), isPending: false }),
   useClosePurchaseOrder: () => ({ mutate: jest.fn(), isPending: false }),
   useCreatePurchaseOrder: () => ({ mutate: jest.fn(), isPending: false }),

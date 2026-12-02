@@ -145,7 +145,8 @@ const READS = [
     build: (prisma: unknown) => {
       const svc = Object.create(InventoryService.prototype) as InventoryService;
       Object.assign(svc, { prisma });
-      return () => svc.getStockOverview();
+      // A tenant admin: the cost-access read makes no query for this role, so the pin stays 1.
+      return () => svc.getStockOverview({ sub: "u-admin", tenantId: "t-1", role: "TENANT_ADMIN" });
     },
   },
   {

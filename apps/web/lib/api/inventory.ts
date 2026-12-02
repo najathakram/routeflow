@@ -4,11 +4,16 @@ import { apiClient } from "../api-client";
 import { singleFlight } from "./single-flight";
 import { createAttemptKeyHolder } from "@routeflow/types/sale-attempt";
 import { invalidateSupplierLists } from "./suppliers";
+import { useDebounce } from "@/lib/hooks/useDebounce";
 import type {
   InventoryValuation,
   ProductCountRequest,
   ProductCountResult,
+  PurchaseOrderPdfResponse,
   RecomputeCostsResult,
+  SendPurchaseOrderRequest,
+  StockPositionItem,
+  StockPositionResponse,
 } from "@routeflow/types";
 export type { InventoryValuation, RecomputeCostsResult } from "@routeflow/types";
 
@@ -265,21 +270,88 @@ export interface CreatePurchaseOrderInput {
   notes?: string;
 }
 
+/**
+ * W-1478: where each product stands (on hand, reserved, available, incoming, in drafts) for the purchase-order
+ * screens. ONE request for all lines: sorted unique ids, debounced 400 ms so picking three products fast reads
+ * once. `excludePoId` leaves out the order being edited.
+ */
+export function useStockPositions(productIds: string[], opts?: { excludePoId?: string }) {
+  const wanted = React.useMemo(
+    () => Array.from(new Set(productIds.filter(Boolean))).sort(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [productIds.join(",")],
+  );
+  const ids = useDebounce(wanted, 400);
+  const excludePoId = opts?.excludePoId;
+  const query = useQuery({
+    queryKey: ["inventory", "stock-position", ids.join(","), excludePoId ?? ""],
+    queryFn: () =>
+      apiClient
+        .get<StockPositionResponse>("/inventory/stock-position", {
+          params: { productIds: ids.join(","), excludePoId },
+        })
+        .then((r) => r.data),
+    enabled: ids.length > 0,
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+  });
+  const byId = React.useMemo(
+    () =>
+      new Map<string, StockPositionItem>((query.data?.items ?? []).map((i) => [i.productId, i])),
+    [query.data],
+  );
+  // A line picked inside the debounce window has no read yet: it counts as loading, not as idle.
+  const settling = wanted.join(",") !== ids.join(",");
+  return {
+    /** productId -> where it stands; empty until the first read lands. */
+    data: byId,
+    /** false when the open-order window was full: reserved and on hand are floors. */
+    reservedComplete: query.data?.reservedComplete ?? true,
+    isLoading: settling || query.isFetching,
+    isError: query.isError,
+    refetch: query.refetch,
+  };
+}
+
 export function useCreatePurchaseOrder() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (data: CreatePurchaseOrderInput) =>
       apiClient.post("/inventory/purchase-orders", data).then((r) => r.data),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["inventory", "purchase-orders"] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["inventory", "purchase-orders"] });
+      qc.invalidateQueries({ queryKey: ["inventory", "stock-position"] });
+    },
   });
 }
+
+/**
+ * W-1477 S3b: `{ id }` only marks the PO sent (the API's bodyless path, unchanged); `{ id, email: true, to }` emails it
+ * to the supplier with the PDF attached and marks it sent only when the email is delivered (the reply carries `sentTo`).
+ */
+export type SendPurchaseOrderInput = { id: string } & SendPurchaseOrderRequest;
 
 export function useSendPurchaseOrder() {
   const qc = useQueryClient();
   return useMutation({
+    mutationFn: ({ id, ...body }: SendPurchaseOrderInput) =>
+      apiClient
+        .post(`/inventory/purchase-orders/${id}/send`, body.email ? body : undefined)
+        .then((r) => r.data as { id: string; status: string; sentTo?: string }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["inventory", "purchase-orders"] });
+      qc.invalidateQueries({ queryKey: ["inventory", "stock-position"] });
+    },
+  });
+}
+
+/** W-1477 S3b: the PO's PDF (any status) as a signed URL that opens without a sign-in. */
+export function usePurchaseOrderPdf() {
+  return useMutation({
     mutationFn: (id: string) =>
-      apiClient.post(`/inventory/purchase-orders/${id}/send`).then((r) => r.data),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["inventory", "purchase-orders"] }),
+      apiClient
+        .get<PurchaseOrderPdfResponse>(`/inventory/purchase-orders/${id}/pdf`)
+        .then((r) => r.data.url),
   });
 }
 
@@ -308,6 +380,7 @@ export function useReceivePurchaseOrder() {
       apiClient.post(`/inventory/purchase-orders/${id}/receive`, { items }).then((r) => r.data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["inventory", "purchase-orders"] });
+      qc.invalidateQueries({ queryKey: ["inventory", "stock-position"] });
       qc.invalidateQueries({ queryKey: ["inventory"] });
       // The PO page's On hand reads the products cache (useProductsByIds), which a receipt just changed.
       qc.invalidateQueries({ queryKey: ["products"] });
@@ -354,6 +427,7 @@ export function useUpdatePurchaseOrder() {
       apiClient.patch(`/inventory/purchase-orders/${id}`, data).then((r) => r.data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["inventory", "purchase-orders"] });
+      qc.invalidateQueries({ queryKey: ["inventory", "stock-position"] });
       // a re-apply moves stock + average cost, so the stock overview goes stale too
       qc.invalidateQueries({ queryKey: ["inventory"] });
     },
@@ -365,7 +439,10 @@ export function useClosePurchaseOrder() {
   return useMutation({
     mutationFn: (id: string) =>
       apiClient.post(`/inventory/purchase-orders/${id}/close`).then((r) => r.data),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["inventory", "purchase-orders"] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["inventory", "purchase-orders"] });
+      qc.invalidateQueries({ queryKey: ["inventory", "stock-position"] });
+    },
   });
 }
 

@@ -18,7 +18,11 @@ import {
 } from "class-validator";
 import { Transform, Type } from "class-transformer";
 import { CheckStatus, PaymentMethod } from "@prisma/client";
+import { MAX_ALLOCATION_ROWS } from "@routeflow/pricing";
 import type { KeyedWriterOpts, PaymentKeyRefs } from "../payment-idempotency";
+import type { AllocationCheck } from "../allocation-guard";
+import type { HandSplitMode } from "../payment-allocation.service";
+import type { PermissionPrincipal } from "../../auth/permissions/operator-permissions.service";
 import { StripHtml } from "../../common/transforms/strip-html.transform";
 import { RestrictionAckDto } from "../../selling-restrictions/dto/restriction-ack.dto";
 import { Trim } from "../../common/transforms/trim.transform";
@@ -136,16 +140,22 @@ export type StandalonePaymentSource = "STAFF_ALLOCATION" | "STRIPE_SETTLE";
 export interface StandalonePaymentOpts extends KeyedWriterOpts<StandalonePaymentResult> {
   source: StandalonePaymentSource;
   /**
-   * Reject any allocation exceeding the invoice's live balance, computed
-   * inside the transaction. Buyer-initiated payments compute their
-   * oldest-first allocation BEFORE this call, outside the row locks, so a
-   * concurrent operator payment can stale the preview — without this check
-   * the stale allocation would overpay an invoice. Operator flows keep the
-   * historical behavior (deliberate overpayment is allowed there).
+   * W-1471 A2 (SA-1549): how the allocation list is checked against the fresh balances read under the lock. Required,
+   * no default, never derived from `source`. SEEN_MATCHES (the staff route): each row's `seenBalance` must equal
+   * the fresh balance, or 409 ALLOCATION_BALANCE_CHANGED; a deliberate overpay against a matching figure stays [L-O2].
+   * WITHIN_BALANCE (buyer card settle, buyer cash approval, whose oldest-first allocation is computed BEFORE this call,
+   * outside the row locks): an amount above the fresh balance is refused with the same code (was the optional
+   * `assertAllocationsWithinBalance`).
    */
-  assertAllocationsWithinBalance?: boolean;
+  allocationCheck: AllocationCheck;
   /** The operator's user id, for the deliberate-overpayment audit row. */
   actor?: string | null;
+  /**
+   * W-1503 A3: set by the staff record route ONLY, never derived from `source` (the buyer cash approval is
+   * STAFF_ALLOCATION too). Runs the hand-split check after A2's, and a 409 carries the fresh plan. `mode` defaults to
+   * HAND_SPLIT_MODE (shadow).
+   */
+  handSplit?: { principal: PermissionPrincipal; mode?: HandSplitMode };
   /** W-769: told, inside the tx, of the unconfirmed rows a PAID allocation displaced (the captured settle alerts after commit). */
   onDisplaced?: (invoiceId: string, displaced: string[]) => void;
   /**
@@ -190,6 +200,14 @@ export class UpdatePaymentDto {
 export class AllocationDto {
   @IsString() @IsNotEmpty() invoiceId: string;
   @IsNumber({ maxDecimalPlaces: 2 }) @Min(0.01) amount: number;
+  /**
+   * W-1471 A2: the server-issued balance the screen showed for this invoice (the list's `balanceDue`, later the
+   * preview's `balanceBefore`); never computed by a client. Optional until A7's app-version floor. Not part of the
+   * Idempotency-Key request hash, so a resend with fresher figures is the same request.
+   */
+  @IsOptionalNotNull() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) seenBalance?: number;
+  /** W-1503 A3: an amount the person typed (a preview pin, "Set by you"). Not in the request hash. */
+  @IsOptional() @IsBoolean() handSet?: boolean;
 }
 
 export class StandalonePaymentDto {
@@ -214,10 +232,16 @@ export class StandalonePaymentDto {
   @ValidateNested({ each: true })
   @Type(() => AllocationDto)
   allocations: AllocationDto[];
+  /** W-1503 A3: the invoices the person picked (absent = every open invoice). Not in the request hash. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_ALLOCATION_ROWS)
+  @IsString({ each: true })
+  scopeInvoiceIds?: string[];
 }
 
 export class WriteOffDto {
-  @IsString() @IsNotEmpty() reason: string;
+  @IsString() @IsNotEmpty() @MaxLength(500) reason: string;
 }
 
 /** P5-12: advance a CHECK payment through its lifecycle. */

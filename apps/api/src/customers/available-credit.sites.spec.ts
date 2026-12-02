@@ -121,6 +121,7 @@ describe("SA-1214 A1 sites pin: advance balances are summed in available-credit.
  */
 const ADVANCE_READERS: Record<string, string> = {
   "customers/account-statement.ts": "OFFERS: the portal credit list, via isAdvanceAvailable",
+  "customers/advance-history.ts": "the unfiltered staff history, flagged by isAdvanceAvailable",
   "customers/available-credit.ts": "the one reader (and filterAvailableAdvances)",
   "customers/customer-delete-preflight.ts": "liability check, any status by design",
   "customers/customer-statement.ts": "OFFERS: the ledger rows and tiles, via the helper",
@@ -133,8 +134,12 @@ const ADVANCE_READERS: Record<string, string> = {
   "payment-requests/connect-charge-review.service.ts": "charge review, not an offer of credit",
   "routes/routes.service.ts": "run-cash settle writer",
 };
-/** Each offering file and how many predicate CALLS it must keep (one per site: customers.service has the list and the apply). */
+/**
+ * Each file that decides availability and how many predicate CALLS it must keep (one per site: customers.service has
+ * the list and the apply; the B1397 history FLAGS each row with the same predicate, never a second rule).
+ */
 const MUST_FILTER: Array<[string, number]> = [
+  ["customers/advance-history.ts", 1],
   ["customers/customers.service.ts", 2],
   ["invoices/payment-list-query.ts", 1],
   ["customers/account-statement.ts", 1],

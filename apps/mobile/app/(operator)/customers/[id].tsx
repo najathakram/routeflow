@@ -48,7 +48,16 @@ import {
 import { usePaymentStatusCheck } from "../../../lib/use-payment-status-check";
 import { PaymentStatusNotice } from "../../../components/PaymentStatusNotice";
 import { useRecordReturn } from "../../../hooks/useRecordReturn";
-import { dueSoonCaption, termsText } from "../../../lib/customer-money";
+import {
+  dueSoonAmount,
+  dueSoonCaption,
+  recentTransactions,
+  statementFigure,
+  statementHref,
+  termsText,
+  transactionHref,
+} from "../../../lib/customer-money";
+import { useInvoiceSettings } from "../../../lib/api/admin";
 
 function fmt(n: number | string | null | undefined): string {
   const v = n == null ? 0 : typeof n === "string" ? Number(n) : n;
@@ -79,6 +88,12 @@ export default function CustomerDetailScreen() {
     hasSalesAgents,
   );
   const { data: statement } = useCustomerStatement(isCreateAlias ? "" : (id ?? ""));
+  const recent = recentTransactions(statement);
+  // R-454: the business default terms, for a customer with none of its own (undefined while pending or failed).
+  const { data: invoiceSettings, isSuccess: invoiceSettingsReady } = useInvoiceSettings();
+  const businessDefaultTerms = invoiceSettingsReady
+    ? (invoiceSettings?.defaultTerms ?? null)
+    : undefined;
   const deleteMut = useDeleteCustomer();
   const { data: tierLabels } = useTierLabels();
   const [advanceOpen, setAdvanceOpen] = useState(false);
@@ -256,7 +271,7 @@ export default function CustomerDetailScreen() {
                 <Text
                   style={[styles.statValue, (statement?.dueSoon?.balance ?? 0) > 0 && styles.amber]}
                 >
-                  {fmt(statement?.dueSoon?.balance)}
+                  {dueSoonAmount(statement?.dueSoon, fmt)}
                 </Text>
                 <Text style={styles.statLabel}>Due soon</Text>
                 {dueSoonCaption(statement?.dueSoon) ? (
@@ -284,6 +299,18 @@ export default function CustomerDetailScreen() {
                 <Text style={styles.statValue}>{fmt(statement?.advanceBalance)}</Text>
                 <Text style={styles.statLabel}>Advance paid</Text>
               </View>
+              <View style={styles.statBox}>
+                <Text style={styles.statValue}>
+                  {statementFigure(statement?.lifetimeInvoiced, fmt)}
+                </Text>
+                <Text style={styles.statLabel}>Total invoiced</Text>
+              </View>
+              <View style={styles.statBox}>
+                <Text style={styles.statValue}>
+                  {statementFigure(statement?.lifetimeReceived, fmt)}
+                </Text>
+                <Text style={styles.statLabel}>Payments received</Text>
+              </View>
             </View>
             {creditLimit != null ? (
               <Row
@@ -291,7 +318,12 @@ export default function CustomerDetailScreen() {
                 value={<Text style={styles.rowValue}>{fmt(creditLimit)}</Text>}
               />
             ) : null}
-            <Row label="Terms" value={<Text style={styles.rowValue}>{termsText(customer)}</Text>} />
+            <Row
+              label="Terms"
+              value={
+                <Text style={styles.rowValue}>{termsText(customer, businessDefaultTerms)}</Text>
+              }
+            />
             <Row
               label="Pricing tier"
               value={
@@ -334,6 +366,45 @@ export default function CustomerDetailScreen() {
               onPress={() => router.push(`/(operator)/customers/${id}/statement`)}
             >
               <Text style={styles.linkText}>View full statement</Text>
+              <Ionicons name="chevron-forward" size={14} color={ios.brand} />
+            </Pressable>
+          </View>
+
+          {/* W-1467: the server's 5 newest ledger rows (web: CustomerMoneyOverview "Recent transactions") */}
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>Recent transactions</Text>
+            {recent === null ? (
+              <Text style={styles.statLabel}>—</Text>
+            ) : recent.length === 0 ? (
+              <Text style={styles.statLabel}>No transactions yet</Text>
+            ) : (
+              recent.map((tx) => {
+                const href = transactionHref(tx);
+                return (
+                  <Pressable
+                    key={`${tx.type}-${tx.id}`}
+                    style={styles.detailRow}
+                    disabled={!href}
+                    accessibilityRole={href ? "link" : undefined}
+                    onPress={href ? () => router.push(href as any) : undefined}
+                  >
+                    <Text style={styles.detailLabel}>{new Date(tx.date).toLocaleDateString()}</Text>
+                    <Text
+                      style={[styles.rowValue, styles.txDesc, href ? styles.txLink : null]}
+                      numberOfLines={1}
+                    >
+                      {tx.description}
+                    </Text>
+                    <Text style={styles.rowValue}>{fmt(Math.abs(tx.amount))}</Text>
+                  </Pressable>
+                );
+              })
+            )}
+            <Pressable
+              style={styles.linkRow}
+              onPress={() => router.push(statementHref(id ?? "") as any)}
+            >
+              <Text style={styles.linkText}>View all</Text>
               <Ionicons name="chevron-forward" size={14} color={ios.brand} />
             </Pressable>
           </View>
@@ -785,6 +856,8 @@ const styles = StyleSheet.create({
   },
   detailLabel: { fontSize: 13, fontFamily: "Inter_400Regular", color: ios.label2 },
   rowValue: { fontSize: 13, fontFamily: "Inter_500Medium", color: ios.label },
+  txDesc: { flex: 1, marginHorizontal: 10 },
+  txLink: { color: ios.brand },
   linkRow: {
     flexDirection: "row",
     alignItems: "center",

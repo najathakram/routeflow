@@ -42,7 +42,7 @@ import {
   ImportRequirementLabelService,
   type ImportRequirementLabels,
 } from "./import-requirement-labels";
-import { roundMoney, roundUnitCost } from "@routeflow/pricing";
+import { DEDUPE_STATUSES, roundMoney, roundUnitCost } from "@routeflow/pricing";
 import { stripParentPrefix } from "../products/product-variant-name";
 import { ProductImportJobService } from "./product-import-job.service";
 import { IMPORT_FAMILY_SYNC_MAX_ROWS } from "./product-import-job";
@@ -1722,8 +1722,9 @@ export class ImportService {
               // on "no payment already exists" so a SECOND re-import of an
               // already-synthesized-payment row doesn't duplicate it.
               if (status === InvoiceStatus.PAID || status === InvoiceStatus.PARTIAL) {
+                // W-1469 H-1: a VOID prior is not "a payment already exists" (row 498 dedupe set).
                 const existingPayment = await tx.invoicePayment.findFirst({
-                  where: { invoiceId: prior.id },
+                  where: { invoiceId: prior.id, status: { in: [...DEDUPE_STATUSES] } },
                 });
                 if (!existingPayment) {
                   // B779: total/balanceDue are individually rounded (parseImportMoney), but
@@ -1942,10 +1943,16 @@ export class ImportService {
             // real row away — dropping its method/reference/notes and leaving the
             // placeholder standing. VOID rows (e.g. a bounced check) are likewise
             // not something a legitimately re-recorded payment collides with.
+            // W-1573: the same DEDUPE_STATUSES set the reference check reads, so
+            // a status added later is excluded here too.
             // scan-ok: draft-payment-not-void — a dedup candidate list (does this
             // new row collide with an existing one), never summed into a paid/
             // status figure.
-            .filter((p) => p.reference !== "zoho-import" && p.status !== "VOID")
+            .filter(
+              (p) =>
+                p.reference !== "zoho-import" &&
+                (DEDUPE_STATUSES as readonly string[]).includes(p.status),
+            )
             .map((p) => ({
               amount: Number(p.amount),
               method: p.method,
@@ -1976,7 +1983,12 @@ export class ImportService {
         // Skip if already imported (check by zohoId reference, or amount+date combo)
         if (zohoPaymentId) {
           const dup = await this.prisma.forTenant().invoicePayment.findFirst({
-            where: { invoiceId: invoice.id, reference: zohoPaymentId },
+            // W-1469 H-1: a VOID row with the same reference is never a duplicate (row 498).
+            where: {
+              invoiceId: invoice.id,
+              reference: zohoPaymentId,
+              status: { in: [...DEDUPE_STATUSES] },
+            },
           });
           if (dup) {
             skipped++;
@@ -2556,6 +2568,8 @@ export class ImportService {
       fileName?: string;
       /** The HTTP apply sets this: a regrouping apply over IMPORT_FAMILY_SYNC_MAX_ROWS is queued instead of run inline. */
       allowBackground?: boolean;
+      /** W-1504 R9: the platform admin running the import under impersonation; carried onto its audit rows. */
+      impersonatedBy?: string | null;
       /** Rows walked so far / total (the background job reports it as progress). */
       onProgress?: (
         done: number,
@@ -2583,6 +2597,7 @@ export class ImportService {
     queued?: { jobId: string; rows: number };
   }> {
     const dryRun = !!opts?.dryRun;
+    const impersonatedBy = opts?.impersonatedBy ?? null;
     const rawRows = this.parseCsv(buffer);
     const headers = rawRows.length > 0 ? Object.keys(rawRows[0]) : [];
     // ── SA-1193 K1: file-level entitlement gates — BEFORE any write-capable query, identical in dryRun and real. Every
@@ -2678,6 +2693,7 @@ export class ImportService {
     ) {
       const { jobId } = await this.productImportJobs.enqueue({
         userId,
+        impersonatedBy,
         fileName: opts.fileName,
         buffer,
       });
@@ -2798,6 +2814,7 @@ export class ImportService {
       if (!dryRun && this.familyImport) {
         await this.familyImport.recordApplied({
           actorId: userId,
+          impersonatedBy,
           fileName: opts?.fileName,
           counts: { created, updated, unchanged, skipped },
           summary,
@@ -3133,6 +3150,7 @@ export class ImportService {
               await this.productsService.assignToParent(existing.id, familyId, fam.label, {
                 via: "import",
                 actorId: userId,
+                impersonatedBy,
                 suppressEmit: true,
                 extraChanges: withImportPackReading(changes),
               });
@@ -3146,6 +3164,11 @@ export class ImportService {
                   packPrecondition: "internal",
                   reparentVia: "import",
                   suppressEmit: true,
+                  // W-1504 R9: a cost cell that changes the product writes its product.cost-changed row (via IMPORT)
+                  // in this product's update transaction, naming the importing user.
+                  actorId: userId,
+                  impersonatedBy,
+                  costVia: "IMPORT",
                 },
               );
               anyWrite = true;

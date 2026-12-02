@@ -39,9 +39,13 @@ import {
   CostingMethod,
   MovementType,
   Prisma,
+  PurchaseOrderStatus,
   type StockMovement,
 } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
+import { maySeeCost } from "../common/cost-fields";
+import { operatorDeniedGroups } from "../auth/permissions/operator-denied-groups";
+import type { PermissionPrincipal } from "../auth/permissions/operator-permissions.service";
 import { FeatureConfigService } from "../billing/feature-config.service";
 import {
   familyPricesForNewVariant,
@@ -55,9 +59,12 @@ import { poLineFromInput } from "./po-line-input";
 import { resolveReceiveLines, type ReceiveResolveFault } from "./po-receive-resolve";
 import { bareVariantLabel } from "../products/product-variant-name";
 import { effectiveCostingMethod } from "./costing-method-policy";
+import { writeCostChanged } from "../products/cost-audit";
+import { assertUniqueCostBasisProducts } from "./cost-basis-duplicates";
 import { costDecimal, planLotConsumption } from "./costing";
 import { REPLAY_CORRECTION_PREFIX, foldLedger, isReplayCorrection } from "./fold-ledger";
 import { resolveSaleCost, saleMovementRow } from "./sale-movement";
+import { readStockPositions } from "./stock-position";
 import { applyStockMovements, type LockedStock, type StockMovementRow } from "./stock-movements";
 import { poReversalNote, poReversalOf } from "./bill-revert";
 import { poGoodsUsedConflict, productsUsedSinceReceipt } from "./po-use-since-receipt";
@@ -237,7 +244,22 @@ export class InventoryService {
       : { unitCost: null, value: null };
   }
 
-  async getStockOverview() {
+  getStockPositions(ids: string[], opts: { excludePoId?: string }) {
+    const tenantId = this.prisma.getTenantId();
+    if (!tenantId) throw new BadRequestException("A tenant context is required.");
+    return readStockPositions(this.prisma.forTenant(), tenantId, ids, opts);
+  }
+
+  /**
+   * `viewer` is required: the cost figures (averageCost, standardCost, totalValue) are filled only when
+   * `maySeeCost` admits the caller (common/cost-fields.ts, the one cost-access rule); every other caller
+   * the route admits gets the same rows with those three null.
+   */
+  async getStockOverview(viewer: PermissionPrincipal) {
+    const costVisible = maySeeCost({
+      role: viewer.role,
+      deniedGroups: await operatorDeniedGroups(this.prisma, viewer),
+    });
     // W-1299: the Inventory page needs five family facts per row (kind, variant name, parent id, family
     // name, "has variants"). It used to read the WHOLE catalog a second time for them (every column,
     // barcodes, each variant twice, one signed image link per product); they ride on this read instead.
@@ -282,9 +304,10 @@ export class InventoryService {
         parent: tenantSafeParentView(parent, tenantId),
         hasVariants: (_count?.variants ?? 0) > 0,
         currentStock: stock,
-        averageCost: unitCost,
+        averageCost: costVisible ? unitCost : null,
+        standardCost: costVisible ? p.standardCost : null,
         costingMethod: p.costingMethod,
-        totalValue: value,
+        totalValue: costVisible ? value : null,
       };
     });
   }
@@ -1687,7 +1710,8 @@ export class InventoryService {
     const [data, total] = await Promise.all([
       this.prisma.forTenant().purchaseOrder.findMany({
         where,
-        include: { supplier: { select: { id: true, name: true } }, items: true },
+        // W-1477 S3b: the row's Send to supplier fills its address from the supplier's email.
+        include: { supplier: { select: { id: true, name: true, email: true } }, items: true },
         skip,
         take: limit,
         orderBy: { createdAt: "desc" },
@@ -1739,7 +1763,11 @@ export class InventoryService {
         createdAt: { gte: po.createdAt },
       },
       orderBy: [{ effectiveAt: "desc" }, { createdAt: "desc" }, { id: "desc" }],
+      // W-1477 S2a: who received it (the user the receive stamped on each movement).
+      include: { performedBy: { select: { id: true, username: true } } },
     });
+    const receivedBy = (m: (typeof movements)[number]) =>
+      m.performedBy ? { id: m.performedBy.id, username: m.performedBy.username } : null;
     // A receipt is this PO's when it carries the PO's supplier. A supplier-only edit of a received
     // PO changes the header but leaves the receipts on the OLD supplier, so for a product whose net
     // posted quantity (own-supplier receipts + corrections) does not match what the line says was
@@ -1785,6 +1813,7 @@ export class InventoryService {
           quantity: Number(m.quantity),
           unitCost: m.unitCost == null ? null : Number(m.unitCost),
           at: m.createdAt.toISOString(),
+          receivedBy: receivedBy(m),
         });
       } else if (poReversalOf(m) != null) {
         // Free text is not trusted on its own (B608): a correction shows only when it points at one
@@ -1799,6 +1828,7 @@ export class InventoryService {
           quantity: Number(m.quantity),
           unitCost: m.unitCost == null ? null : Number(m.unitCost),
           at: m.createdAt.toISOString(),
+          receivedBy: receivedBy(m),
           reversesId,
         });
       }
@@ -1817,13 +1847,23 @@ export class InventoryService {
   }
 
   async sendPurchaseOrder(id: string) {
-    const po = await this.prisma.forTenant().purchaseOrder.findUnique({ where: { id } });
-    if (!po) throw new NotFoundException("PO not found");
-    if (po.status !== "DRAFT")
-      throw new BadRequestException("Only DRAFT purchase orders can be sent");
-    return this.prisma
-      .forTenant()
-      .purchaseOrder.update({ where: { id }, data: { status: "SENT" } });
+    // W-1477 S3a: the status is read under the PO row lock (FIX 7209030264, slice 3), so a send racing a receive,
+    // an edit or another send decides on the row as it is now. The supplier email calls this only after a delivered
+    // send, so the lock is never held across the email. R-545: a lock wait that times out re-runs the flip (as the other
+    // PO writers do), and exhausted retries are the coded 503, not a raw 500.
+    return retryStockTx("inventory.sendPurchaseOrder", () =>
+      this.stockTx(async (tx) => {
+        await this.lockPurchaseOrder(tx, id);
+        const po = await tx.purchaseOrder.findUnique({ where: { id }, select: { status: true } });
+        if (!po) throw new NotFoundException("PO not found");
+        if (po.status !== PurchaseOrderStatus.DRAFT)
+          throw new BadRequestException("Only DRAFT purchase orders can be sent");
+        return tx.purchaseOrder.update({
+          where: { id },
+          data: { status: PurchaseOrderStatus.SENT },
+        });
+      }),
+    );
   }
 
   async receivePurchaseOrder(id: string, dto: any, userId: string) {
@@ -1842,6 +1882,9 @@ export class InventoryService {
       if (po.status === "CLOSED")
         throw new BadRequestException("Cannot receive against a closed PO");
       if (po.status === "RECEIVED") throw new BadRequestException("PO is already fully received");
+      // W-1477 S1: a DRAFT was never sent to the supplier; receiving it would book stock nobody ordered.
+      if (po.status === PurchaseOrderStatus.DRAFT)
+        throw new BadRequestException("Send the purchase order before receiving against it.");
       // B1520 (SA-1324 A): every entry names exactly one line and no line twice, checked before any write.
       // `tx` and `dto` are untyped here, so the line and entry keep the `any` the loop always had.
       const resolution = resolveReceiveLines<any, any>(po.items, dto.items);
@@ -2034,6 +2077,8 @@ export class InventoryService {
         currentStock: true,
         averageCost: true,
         costingMethod: true,
+        // W-1504 R9 (PR-5c): the before of a STANDARD product's Set cost, read under the lock.
+        standardCost: true,
       },
     });
     return new Map(rows.map((r) => [r.id, r]));
@@ -2754,10 +2799,28 @@ export class InventoryService {
     });
   }
 
+  /**
+   * W-1477 S1: close only a PO that was sent (SENT, PARTIAL or RECEIVED), the rule web and mobile show.
+   * A DRAFT close and a repeat close are a 400 and write nothing. The status is read under the PO row
+   * lock, so a close cannot interleave with a receive that is moving the same PO.
+   */
   async closePurchaseOrder(id: string) {
-    return this.prisma
-      .forTenant()
-      .purchaseOrder.update({ where: { id }, data: { status: "CLOSED" } });
+    return this.stockTx(async (tx) => {
+      await this.lockPurchaseOrder(tx, id);
+      const po = await tx.purchaseOrder.findUnique({
+        where: { id },
+        select: { id: true, status: true },
+      });
+      if (!po) throw new NotFoundException("PO not found");
+      if (po.status === PurchaseOrderStatus.DRAFT)
+        throw new BadRequestException("Send the purchase order before closing it.");
+      if (po.status === PurchaseOrderStatus.CLOSED)
+        throw new BadRequestException("This purchase order is already closed.");
+      return tx.purchaseOrder.update({
+        where: { id },
+        data: { status: PurchaseOrderStatus.CLOSED },
+      });
+    });
   }
 
   // ── Forecasting ──
@@ -2856,7 +2919,12 @@ export class InventoryService {
   }
 
   /** Manually set a product's average cost. Audited via a COST_BASIS movement (qty 0). */
-  async setCostBasis(productId: string, dto: SetCostBasisDto, performedById: string) {
+  async setCostBasis(
+    productId: string,
+    dto: SetCostBasisDto,
+    performedById: string,
+    impersonatedBy: string | null = null,
+  ) {
     const product = await this.prisma.forTenant().product.findUnique({ where: { id: productId } });
     if (!product) throw new NotFoundException("Product not found");
     assertSellableLines([product]); // WS8: a FAMILY has no cost basis (no stock)
@@ -2868,12 +2936,18 @@ export class InventoryService {
         await this.lockProducts(tx, [productId]);
         const locked = (await this.readLockedStockRows(tx, [productId])).get(productId);
         if (!locked) throw new NotFoundException("Product not found");
-        return this.setCostBasisInTx(tx, locked, dto, performedById);
+        return this.setCostBasisInTx(tx, locked, dto, { userId: performedById, impersonatedBy });
       }),
     );
   }
 
-  async bulkSetCostBasis(dto: BulkSetCostBasisDto, performedById: string) {
+  async bulkSetCostBasis(
+    dto: BulkSetCostBasisDto,
+    performedById: string,
+    impersonatedBy: string | null = null,
+  ) {
+    // R-660: one entry per product, checked on the payload before any read (the HTTP pipe refuses it first).
+    assertUniqueCostBasisProducts(dto.items);
     const productIds = Array.from(new Set(dto.items.map((i) => i.productId)));
     const products = await this.prisma
       .forTenant()
@@ -2901,7 +2975,7 @@ export class InventoryService {
             tx,
             locked,
             { unitCost: item.unitCost, notes: dto.notes, applyToLots: dto.applyToLots },
-            performedById,
+            { userId: performedById, impersonatedBy },
           );
           movementIds.push(movement.id);
         }
@@ -2913,11 +2987,12 @@ export class InventoryService {
   /** `product` is the row the caller read INSIDE its tx, after `lockProducts` (SA-767 L-2). */
   private async setCostBasisInTx(
     tx: Prisma.TransactionClient,
-    product: { id: string; costingMethod: CostingMethod },
+    product: { id: string; costingMethod: CostingMethod; standardCost: Prisma.Decimal | null },
     dto: SetCostBasisDto,
-    performedById: string,
+    actor: { userId: string; impersonatedBy: string | null },
     reference?: string,
   ) {
+    const performedById = actor.userId;
     const unitCost = costDecimal(dto.unitCost);
 
     // A STANDARD product is valued from standardCost, so also set it — otherwise
@@ -2940,6 +3015,19 @@ export class InventoryService {
       },
     ]);
     const movement = await tx.stockMovement.findUniqueOrThrow({ where: { id: applied.id } });
+
+    // W-1504 R9 (PR-5c): the helper wrote standardCost only for a STANDARD product (it read the method under the
+    // lock, as `product` was). That is a cost change like a product edit's: the same row, via STAFF, in this tx. The
+    // same cost at 4 dp writes none.
+    if (product.costingMethod === CostingMethod.STANDARD) {
+      await writeCostChanged(tx, {
+        tenantId: this.stockTenantId(),
+        productId: product.id,
+        before: product.standardCost,
+        after: unitCost,
+        actor: { userId: actor.userId, impersonatedBy: actor.impersonatedBy, via: "STAFF" },
+      });
+    }
 
     if (dto.applyToLots) {
       await tx.stockLot.updateMany({
@@ -3351,7 +3439,7 @@ export class InventoryService {
   async commitStockCountSession(
     id: string,
     dto: CommitStockCountSessionDto,
-    user: { sub: string },
+    user: { sub: string; impersonatedBy?: string | null },
   ): Promise<StockCountCommitOutcome> {
     const session = await this.prisma.forTenant().stockCountSession.findUnique({
       where: { id },
@@ -3481,7 +3569,7 @@ export class InventoryService {
     rawEffectiveDate?: string;
     notes?: string;
     finishWithSkips: boolean;
-    user: { sub: string };
+    user: { sub: string; impersonatedBy?: string | null };
   }): Promise<StockCountCommitOutcome> {
     const { id, reference, rawEffectiveDate, notes, finishWithSkips, user } = args;
 
@@ -3576,6 +3664,7 @@ export class InventoryService {
         effectiveDate,
         notes,
         userId: user.sub,
+        impersonatedBy: user.impersonatedBy ?? null,
         finishWithSkips,
       });
       // A product that became a FAMILY after the pre-checks, found under the batch lock (SA-767 n2).
@@ -3696,6 +3785,7 @@ export class InventoryService {
       effectiveDate: Date;
       notes?: string;
       userId: string;
+      impersonatedBy: string | null;
       finishWithSkips: boolean;
     },
   ) {
@@ -3756,7 +3846,7 @@ export class InventoryService {
                 unitCost: Number(line.unitCostOverride),
                 notes: `Stock count ${reference}`,
               } as SetCostBasisDto,
-              ctx.userId,
+              { userId: ctx.userId, impersonatedBy: ctx.impersonatedBy },
               reference,
             );
             costMovementIds.push(movement.id);

@@ -84,40 +84,156 @@ export function loadWorkspaces(root) {
  * `workspaces` = changed ∪ transitive dependents ∪ the always-run pricing tripwire.
  */
 export function computeScope(changedFiles, workspaces) {
+  const direct = directSelection(changedFiles, workspaces);
+  if (direct.mode === "full") return direct;
+  const selected = withDependents(new Set([...direct.changed, ...direct.pulled]), workspaces);
+  return finishScope(direct.changed, selected, workspaces);
+}
+
+/**
+ * Pure. The part of the scope no package graph can know: a FULL pattern (root config, manifests, lockfile, CI,
+ * hooks, the ledger) means { mode: "full", reason }; otherwise the workspaces the diff changes directly
+ * (`changed`) and the ones a root script / hook change pulls in (`pulled`, PULLS_IN).
+ */
+export function directSelection(changedFiles, workspaces) {
   const files = changedFiles.map((f) => f.replace(/\\/g, "/")).filter(Boolean);
   const fullHit = files.find((f) => FULL_PATTERNS.some((re) => re.test(f)));
   if (fullHit) return { mode: "full", reason: `${fullHit} feeds every workspace` };
-
   const changed = new Set();
   for (const f of files) {
     const ws = workspaces.find((w) => f === w.dir || f.startsWith(`${w.dir}/`));
     if (ws) changed.add(ws.name);
   }
-
-  const selected = new Set(changed);
+  const pulled = new Set();
   for (const f of files) {
     for (const { re, workspace } of PULLS_IN) {
-      if (re.test(f) && workspaces.some((w) => w.name === workspace)) selected.add(workspace);
+      if (re.test(f) && workspaces.some((w) => w.name === workspace)) pulled.add(workspace);
     }
   }
+  return { mode: "scoped", changed: [...changed].sort(), pulled: [...pulled].sort() };
+}
+
+/** Pure. `selected` plus every workspace that depends on one of them, transitively (the hand-kept graph walk). */
+export function withDependents(selected, workspaces) {
+  const out = new Set(selected);
   let grew = true;
   while (grew) {
     grew = false;
     for (const w of workspaces) {
-      if (!selected.has(w.name) && w.deps.some((d) => selected.has(d))) {
-        selected.add(w.name);
+      if (!out.has(w.name) && w.deps.some((d) => out.has(d))) {
+        out.add(w.name);
         grew = true;
       }
     }
   }
-  const pricing = workspaces.find((w) => w.name === "@routeflow/pricing");
-  if (pricing) selected.add(pricing.name);
+  return out;
+}
 
+function finishScope(changed, selected, workspaces, extra = {}) {
+  const pricing = workspaces.find((w) => w.name === "@routeflow/pricing");
+  if (pricing) selected.add(pricing.name); // the always-run tripwire
   return {
     mode: "scoped",
     changed: [...changed].sort(),
     workspaces: [...selected].sort(),
+    ...extra,
   };
+}
+
+// ---- Affected-only push check: Turbo's own affected filter is the scope (R2-B, owner box 2026-11-29) ----------
+//
+// The replay (scripts/verify-affected-replay.mjs) over the last 100 merged PRs found 0 packages that our hand-kept
+// graph left out against Turbo's filter, so the push check now also asks Turbo: `turbo ls --affected` with
+// TURBO_SCM_BASE = the merge-base with origin/master. The scope is the UNION of Turbo's list and the package.json
+// dependent walk (R-439): a dependent either one leaves out is still checked. Kept from our side, because no package graph knows them:
+// the FULL patterns (root config, manifests, lockfile, CI, hooks, the ledger run everything), PULLS_IN (a root script
+// or hook change runs api), the pricing tripwire and the stale-report widening. CI and FULL_VERIFY=1 stay full.
+// RF_OLD_SCOPE=1 skips Turbo for two weeks (to 2026-12-14). Fails wide: a Turbo error keeps the walk alone, and a
+// Turbo run that passes TURBO_TIMEOUT_MS runs EVERYTHING (never a skip).
+
+export const OLD_SCOPE_ENV = "RF_OLD_SCOPE";
+export const usesOldScope = (env = process.env) => env[OLD_SCOPE_ENV] === "1";
+/** `turbo ls --affected` gets this long; past it the push check runs every workspace. */
+export const TURBO_TIMEOUT_MS = 60_000;
+/** What turboAffected (and its `run` seam) return when Turbo passed the timeout. */
+export const TURBO_TIMED_OUT = "turbo-timed-out";
+
+/** Pure. Turbo's argv for the affected package list (base/head travel in TURBO_SCM_BASE / TURBO_SCM_HEAD). */
+export const turboLsArgs = () => ["ls", "--affected", "--output=json"];
+
+/** Pure. Package names from `turbo ls --output=json` text; null when the text is not that document. */
+export function parseTurboLs(text) {
+  const s = String(text ?? "");
+  const i = s.indexOf("{");
+  if (i === -1) return null;
+  let doc;
+  try {
+    doc = JSON.parse(s.slice(i));
+  } catch {
+    return null;
+  }
+  const items = doc?.packages?.items;
+  if (!Array.isArray(items)) return null;
+  return [
+    ...new Set(items.map((p) => p?.name).filter((n) => typeof n === "string" && n !== "//")),
+  ].sort();
+}
+
+/**
+ * Turbo's affected packages between `base` and `head` (default: HEAD and the working tree), null on any error, or
+ * TURBO_TIMED_OUT after TURBO_TIMEOUT_MS. No shell (R-422: cmd.exe ate `^`); node runs node_modules/turbo/bin/turbo;
+ * every GIT_* variable is dropped (B420). `run(cmd, args, env, cwd, timeoutMs)` returns stdout, null or
+ * TURBO_TIMED_OUT: the test seam.
+ */
+export function turboAffected(root, { base, head, run = runQuiet } = {}) {
+  if (!base) return null;
+  const entry = join(root, "node_modules", "turbo", "bin", "turbo");
+  if (run === runQuiet && !existsSync(entry)) return null;
+  const env = { ...cleanGitEnv(), TURBO_SCM_BASE: base, TURBO_TELEMETRY_DISABLED: "1" };
+  if (head) env.TURBO_SCM_HEAD = head;
+  else delete env.TURBO_SCM_HEAD;
+  const out = run(process.execPath, [entry, ...turboLsArgs()], env, root, TURBO_TIMEOUT_MS);
+  return out === TURBO_TIMED_OUT ? TURBO_TIMED_OUT : parseTurboLs(out);
+}
+
+/** Exported for the timeout test only. */
+export function runQuiet(cmd, args, env, cwd, timeoutMs = TURBO_TIMEOUT_MS) {
+  const r = spawnSync(cmd, args, {
+    cwd,
+    env,
+    encoding: "utf8",
+    maxBuffer: 16 * 1024 * 1024,
+    timeout: timeoutMs,
+    killSignal: "SIGKILL",
+  });
+  if (r.error?.code === "ETIMEDOUT") return TURBO_TIMED_OUT;
+  return r.error || r.status !== 0 ? null : r.stdout;
+}
+
+/**
+ * Pure. The switched-on scope: FULL patterns and PULLS_IN as before, then the UNION of Turbo's `affected` list and
+ * the package.json dependent walk, so neither graph can drop a dependent the other finds. `affected` TURBO_TIMED_OUT:
+ * run everything. `affected` null (Turbo error): the walk alone, marked with why.
+ */
+export function scopeFromAffected(changedFiles, workspaces, affected) {
+  const direct = directSelection(changedFiles, workspaces);
+  if (direct.mode === "full") return direct;
+  if (affected === TURBO_TIMED_OUT)
+    return {
+      mode: "full",
+      reason: `turbo ls --affected took over ${TURBO_TIMEOUT_MS / 1000} s, so every workspace runs`,
+    };
+  const old = computeScope(changedFiles, workspaces);
+  if (!Array.isArray(affected)) return { ...old, source: "old graph (turbo gave no answer)" };
+  const known = new Set(workspaces.map((w) => w.name));
+  const turbo = affected.filter((n) => known.has(n));
+  const extra = turbo.filter((n) => !old.workspaces.includes(n));
+  const selected = new Set([...old.workspaces, ...turbo]);
+  return finishScope(direct.changed, selected, workspaces, {
+    source: extra.length
+      ? `turbo --affected + package.json walk (turbo added ${extra.join(", ")})`
+      : "turbo --affected + package.json walk",
+  });
 }
 
 /** Short campaign-check workspace key ("api" | "web" | "mobile" | "pricing") for a package name. */
@@ -165,6 +281,23 @@ export function wantsFastVerify({ env = process.env, branch } = {}) {
 export function isFastMode(env = process.env) {
   return env.RF_VERIFY_MODE === "fast" && !env.CI && env.FULL_VERIFY !== "1";
 }
+
+/**
+ * STATIC VERIFY (B1, owner box 2026-12-01 "Should Jest move to CI ... keeping type checks and lint in the local check?"
+ * -> "Yes, move to CI"). The switch the hook exports from scripts/verify-mode.mjs on a feature branch: check-types
+ * (api's IS the spec type ratchet) and lint for the affected scope, no Jest at all; CI runs every suite and a merge
+ * still needs every CI check green. Exactly RF_VERIFY_MODE=static, never under CI or FULL_VERIFY=1, like isFastMode.
+ */
+export function isStaticMode(env = process.env) {
+  return env.RF_VERIFY_MODE === "static" && !env.CI && env.FULL_VERIFY !== "1";
+}
+
+export const STATIC_VERIFY_BANNER =
+  "STATIC VERIFY (owner 2026-12-01): type checks + lint for affected workspaces, plus every *.pin.spec and the named walkers (no-bare-cron, REPO_WIDE_PINS); every other Jest suite, other repo-scan tripwires included, runs in CI only. FULL_VERIFY=1 runs everything; RF_VERIFY_JEST=1 adds the related tests.";
+
+/** The last line of a static run (and of the hook's skip line): a types+lint pass is not a merge-ready claim. */
+export const STATIC_NOT_PROOF_LINE =
+  "static: not proof (type checks, lint, *.pin.spec and the named walkers only; every other Jest suite, other repo-scan tripwires included, runs in CI, which must be green before a merge)";
 
 /**
  * "A fast push is not proof" (lead ruling 2026-10-28). Three PRs passed a fast push while red on a
@@ -443,7 +576,7 @@ export function decideScope(root, env = process.env, probe = {}) {
   const files = "files" in probe ? probe.files : changedFilesSince(root);
   if (files === null) return { mode: "full", reason: "cannot diff against origin/master" };
   const workspaces = loadWorkspaces(root);
-  const scope = computeScope(files, workspaces);
+  const scope = chooseScope(root, env, probe, files, workspaces);
   // Only a scoped decision can use the answer (a full run already covers every workspace), so a
   // diff that tripped a FULL pattern never pays the spawn. `probe.stale` is the same kind of test
   // seam as branch/files: the workspaces whose campaign report is refused (see staleWorkspaces).
@@ -451,10 +584,34 @@ export function decideScope(root, env = process.env, probe = {}) {
   // FAST VERIFY (isFastMode): local runs execute related tests only, and campaign-check defers report
   // coverage to CI, so a stale report is no reason to widen the run — and the --print-stale spawn is
   // skipped outright. Outside fast mode this is exactly the previous behaviour.
-  if (isFastMode(env)) return withStale(scope, []);
+  // STATIC VERIFY runs no scoped jest at all (only the repo-wide scan pins), so the same holds.
+  if (isFastMode(env) || isStaticMode(env)) return withStale(scope, []);
   const stale = "stale" in probe ? probe.stale : staleWorkspaces(root, workspaces);
   return withStale(scope, stale);
 }
+
+/**
+ * Which graph supplies the dependents. RF_OLD_SCOPE=1: the hand-kept walk. `probe.affected` (test seam): that list
+ * as Turbo's answer. A probed file list without `affected`: the hand-kept walk, unchanged (Turbo reads git, not a
+ * list, so it cannot answer for invented files). Otherwise Turbo's affected filter against the merge-base, with one
+ * printed line naming the source.
+ */
+function chooseScope(root, env, probe, files, workspaces) {
+  if (usesOldScope(env))
+    return withSource(computeScope(files, workspaces), `old graph (${OLD_SCOPE_ENV}=1)`);
+  if ("affected" in probe) return scopeFromAffected(files, workspaces, probe.affected);
+  if ("files" in probe) return computeScope(files, workspaces);
+  const base = mergeBaseSha(root);
+  const scope = scopeFromAffected(files, workspaces, turboAffected(root, { base }));
+  if (scope.mode === "scoped")
+    console.log(
+      `SCOPE SOURCE: ${scope.source} (base ${base ? base.slice(0, 10) : "unknown"}); ` +
+        `${OLD_SCOPE_ENV}=1 uses the old graph until 2026-12-14.`,
+    );
+  return scope;
+}
+
+const withSource = (scope, source) => (scope.mode === "scoped" ? { ...scope, source } : scope);
 
 /**
  * Workspaces whose campaign report (.campaign/runs/<ws>.json) `campaign-check` would refuse —

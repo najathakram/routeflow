@@ -566,7 +566,11 @@ describeDb("B846 bill revert appends — real Postgres", () => {
     expect(await counter(w)).toBe(0);
     expect(await prisma.stockLot.count({ where: { productId: w.productId } })).toBe(0);
     const audit = await prisma.auditLog.findMany({ where: { tenantId: w.tenantId, entityId: id } });
-    expect(audit.map((a) => a.action)).toEqual(["vendor-bill.void-without-receipt"]);
+    // W-1504 PR-4: the void writes its own row beside the degraded one.
+    expect(audit.map((a) => a.action).sort()).toEqual([
+      "supplier-bill.voided",
+      "vendor-bill.void-without-receipt",
+    ]);
   });
 
   it("808b-V2: a PAID bill with half its rows missing — half -PURCHASE at the original date, half ADJUSTMENT now", async () => {
@@ -718,7 +722,11 @@ describeDb("B846 bill revert appends — real Postgres", () => {
       expect(
         await prisma.stockMovement.count({ where: { productId: w.productId, type: "ADJUSTMENT" } }),
       ).toBe(0);
-      expect(await prisma.auditLog.count({ where: { tenantId: w.tenantId } })).toBe(0);
+      expect(
+        await prisma.auditLog.count({
+          where: { tenantId: w.tenantId, action: "vendor-bill.void-without-receipt" },
+        }),
+      ).toBe(0);
     },
   );
 });

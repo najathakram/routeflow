@@ -22,6 +22,7 @@ const SELF_PAY_OK = {
   addons: [],
   firstFullChargeAt: new Date("2026-12-01T12:00:00.000Z"),
 };
+const PAY_NOW_LINES = [{ name: "Starter", quantity: 1, monthly: 99 }];
 const SELF_PAY_TRIAL = { ...SELF_PAY_OK, eligible: false, reason: "trial_active" };
 
 function make(selfPay: unknown, planKey = "STARTER", cardFirst?: boolean) {
@@ -32,6 +33,9 @@ function make(selfPay: unknown, planKey = "STARTER", cardFirst?: boolean) {
     createCheckoutSession: jest
       .fn()
       .mockResolvedValue({ uiMode: "hosted", checkoutUrl: "https://checkout.stripe.test/x" }),
+    checkoutPayNowLines: jest
+      .fn()
+      .mockResolvedValue({ monthly: 99, lines: PAY_NOW_LINES, total: 99 }),
   } as any;
   const controller = new SettingsBillingController(
     subscription,
@@ -47,33 +51,46 @@ function make(selfPay: unknown, planKey = "STARTER", cardFirst?: boolean) {
 describe("SettingsBillingController.createCheckout: Pay now follows selfPay (R1, R2)", () => {
   it("R1: a TRIAL business with days left calls the route and is refused; no session is opened", async () => {
     const { controller, billing } = make(SELF_PAY_TRIAL);
-    await expect(controller.createCheckout({ tenantId: "t1", sub: "u1" } as any)).rejects.toThrow();
+    await expect(
+      controller.createCheckout({ tenantId: "t1", sub: "u1", role: "TENANT_ADMIN" } as any),
+    ).rejects.toThrow();
     expect(billing.createCheckoutSession).not.toHaveBeenCalled();
   });
 
   it("R2: a trial-expired business opens a TENANT_SELF session for its own pinned plan", async () => {
     const { controller, billing } = make(SELF_PAY_OK);
-    const out = await controller.createCheckout({ tenantId: "t1", sub: "u1" } as any);
+    const out = await controller.createCheckout({
+      tenantId: "t1",
+      sub: "u1",
+      role: "TENANT_ADMIN",
+    } as any);
     expect(billing.createCheckoutSession).toHaveBeenCalledWith("t1", { surface: "TENANT_SELF" });
     expect(out).toEqual({ uiMode: "hosted", checkoutUrl: "https://checkout.stripe.test/x" });
   });
 
   it("a view with no selfPay (an unreadable state) is refused, never allowed by default", async () => {
     const { controller, billing } = make(undefined);
-    await expect(controller.createCheckout({ tenantId: "t1" } as any)).rejects.toThrow();
+    await expect(
+      controller.createCheckout({ tenantId: "t1", role: "TENANT_ADMIN" } as any),
+    ).rejects.toThrow();
     expect(billing.createCheckoutSession).not.toHaveBeenCalled();
   });
 
   it("the refusal names the coded reason so a client can print the right sentence", async () => {
     const { controller } = make(SELF_PAY_TRIAL);
-    await expect(controller.createCheckout({ tenantId: "t1" } as any)).rejects.toMatchObject({
+    await expect(
+      controller.createCheckout({ tenantId: "t1", role: "TENANT_ADMIN" } as any),
+    ).rejects.toMatchObject({
       response: expect.objectContaining({ reason: "trial_active" }),
     });
   });
 
   it("a bodyless request is passed through exactly as before (no pick)", async () => {
     const { controller, billing } = make(SELF_PAY_OK);
-    await controller.createCheckout({ tenantId: "t1", sub: "u1" } as any, {} as any);
+    await controller.createCheckout(
+      { tenantId: "t1", sub: "u1", role: "TENANT_ADMIN" } as any,
+      {} as any,
+    );
     expect(billing.createCheckoutSession).toHaveBeenCalledWith("t1", { surface: "TENANT_SELF" });
   });
 });
@@ -85,7 +102,12 @@ describe("SettingsBillingController.getSubscription: selfPay on the wire (R4, R5
       tenantId: "t1",
       role: "TENANT_ADMIN",
     } as any);
-    expect(view.selfPay).toEqual(SELF_PAY_OK);
+    // AUTOPAY-1 W2: an eligible view also carries the Pay now confirm's lines, from the checkout's own builder.
+    expect(view.selfPay).toEqual({
+      ...SELF_PAY_OK,
+      checkoutLines: PAY_NOW_LINES,
+      checkoutTotal: 99,
+    });
   });
 
   it("R5: an OPERATOR never sees eligible true", async () => {
@@ -127,7 +149,10 @@ describe("SA-1547 PR-5a: the checkout route says ask-for-a-link for an ACTIVE bu
   const ACTIVE_NO_CARD = { ...SELF_PAY_OK, eligible: false, reason: "active_no_card" };
   const call = (selfPay: unknown, flag?: boolean) => {
     const { controller, billing } = make(selfPay, "STARTER", flag);
-    return { billing, run: () => controller.createCheckout({ tenantId: "t1" } as any) };
+    return {
+      billing,
+      run: () => controller.createCheckout({ tenantId: "t1", role: "TENANT_ADMIN" } as any),
+    };
   };
 
   it("flag ON: a coded 409 PLAN_PICK_ASK_FOR_LINK, not a bare 403; no session is opened", async () => {
@@ -196,12 +221,39 @@ describe("SA-1547 PR-5 R7: the checkout body takes a planKey and nothing else", 
     const e = await rejects(run(body));
     expect(e.getStatus()).toBe(400);
   });
+
+  // AUTOPAY-1 PR-1 (C5): the one other key is a confirm's `shown` terms, a nested DTO (compared, never priced from).
+  it("accepts the shown terms, nulls included", async () => {
+    const shown = {
+      monthly: 99,
+      firstFullChargeAt: "2027-01-01T12:00:00.000Z",
+      checkoutLines: [{ name: "Starter", quantity: 1, monthly: 99 }],
+    };
+    await expect(run({ shown })).resolves.toMatchObject({ shown });
+    const empty = { monthly: null, firstFullChargeAt: null, checkoutLines: [] };
+    await expect(run({ shown: empty })).resolves.toMatchObject({ shown: empty });
+  });
+
+  it.each([
+    ["shown with an extra field", { shown: { monthly: 99, firstFullChargeAt: null, price: 1 } }],
+    ["a negative shown monthly", { shown: { monthly: -1, firstFullChargeAt: null } }],
+    ["a shown monthly past cents", { shown: { monthly: 99.001, firstFullChargeAt: null } }],
+    ["a shown date that is not ISO", { shown: { monthly: 99, firstFullChargeAt: "Jan 1" } }],
+    ["a shown monthly that is text", { shown: { monthly: "99", firstFullChargeAt: null } }],
+    ["shown missing a key", { shown: { monthly: 99 } }],
+    ["shown that is not an object", { shown: "99" }],
+  ])("%s is a 400", async (_n, body) => {
+    const e = await rejects(run(body));
+    expect(e.getStatus()).toBe(400);
+  });
 });
 
 describe("SA-1547 PR-5: a plan pick is forwarded with a gate that decides who may pick", () => {
   const gateOf = async (selfPay: unknown, flag?: boolean) => {
     const { controller, billing } = make(selfPay, "STARTER", flag);
-    await controller.createCheckout({ tenantId: "t1" } as any, { planKey: "CORE" });
+    await controller.createCheckout({ tenantId: "t1", role: "TENANT_ADMIN" } as any, {
+      planKey: "CORE",
+    });
     const [tenantId, opts] = billing.createCheckoutSession.mock.calls[0];
     expect(tenantId).toBe("t1");
     expect(opts).toMatchObject({ surface: "TENANT_SELF", pick: { planKey: "CORE" } });
@@ -222,7 +274,7 @@ describe("SA-1547 PR-5: a plan pick is forwarded with a gate that decides who ma
 
   it("SA-1325 Q1: card-first OFF, a bodyless trial-expired request still opens its own plan's session", async () => {
     const { controller, billing } = make(SELF_PAY_OK, "STARTER", false);
-    await controller.createCheckout({ tenantId: "t1" } as any);
+    await controller.createCheckout({ tenantId: "t1", role: "TENANT_ADMIN" } as any);
     expect(billing.createCheckoutSession).toHaveBeenCalledWith("t1", { surface: "TENANT_SELF" });
   });
 
@@ -246,7 +298,9 @@ describe("SA-1547 PR-5: a plan pick is forwarded with a gate that decides who ma
 
   it("a TRIAL business with no plan pick is still refused with flag ON (no session during a trial)", async () => {
     const { controller, billing } = make(SELF_PAY_TRIAL, "STARTER", true);
-    const e = await rejects(controller.createCheckout({ tenantId: "t1" } as any, {} as any));
+    const e = await rejects(
+      controller.createCheckout({ tenantId: "t1", role: "TENANT_ADMIN" } as any, {} as any),
+    );
     expect(e).toBeInstanceOf(ForbiddenException);
     expect(billing.createCheckoutSession).not.toHaveBeenCalled();
   });

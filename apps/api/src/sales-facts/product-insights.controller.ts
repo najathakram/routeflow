@@ -11,6 +11,11 @@ import {
 import { UserRole } from "@prisma/client";
 import type { Response } from "express";
 import type { ProductInsightsResponse, ProductSalesPage } from "@routeflow/types";
+import { CurrentUser } from "../auth/decorators/current-user.decorator";
+import type { JwtPayload } from "../auth/jwt-payload.interface";
+import { operatorDeniedGroups } from "../auth/permissions/operator-denied-groups";
+import { PrismaService } from "../prisma/prisma.service";
+import { maySeeCost } from "../common/cost-fields";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../auth/guards/roles.guard";
 import { Roles } from "../auth/decorators/roles.decorator";
@@ -18,7 +23,7 @@ import { PlanFlagGuard } from "../billing/plan-flag.guard";
 import { RequirePlanFlag } from "../billing/require-plan-flag.decorator";
 import { InsightWindowError } from "../analytics/demand-range";
 import { InvalidLineCursorError } from "./sales-facts.rules";
-import { ProductInsightsService } from "./product-insights.service";
+import { type CostViewer, ProductInsightsService } from "./product-insights.service";
 import {
   ProductInsightsCsvQueryDto,
   ProductInsightsQueryDto,
@@ -60,16 +65,30 @@ function drainedOrClosed(res: Response): Promise<void> {
 export class ProductInsightsController {
   private readonly logger = new Logger(ProductInsightsController.name);
 
-  constructor(private readonly insights: ProductInsightsService) {}
+  constructor(
+    private readonly insights: ProductInsightsService,
+    private readonly prisma: PrismaService,
+  ) {}
+
+  /** W-1498: cost-derived figures (margin) reach only a viewer who may see cost (SA-1548 s8). */
+  private async viewerOf(user: JwtPayload): Promise<CostViewer> {
+    return {
+      costVisible: maySeeCost({
+        role: user.role,
+        deniedGroups: await operatorDeniedGroups(this.prisma, user),
+      }),
+    };
+  }
 
   /** Totals, price facts, a zero-filled series and the buyers for one window. */
   @Get(":id/insights")
   async getInsights(
     @Param("id") id: string,
     @Query() query: ProductInsightsQueryDto,
+    @CurrentUser() user: JwtPayload,
   ): Promise<ProductInsightsResponse> {
     try {
-      return await this.insights.getProductInsights(id, query);
+      return await this.insights.getProductInsights(id, query, await this.viewerOf(user));
     } catch (err) {
       throw asHttp(err);
     }
@@ -80,9 +99,10 @@ export class ProductInsightsController {
   async getSales(
     @Param("id") id: string,
     @Query() query: ProductSalesQueryDto,
+    @CurrentUser() user: JwtPayload,
   ): Promise<ProductSalesPage> {
     try {
-      return await this.insights.getProductSalesPage(id, query);
+      return await this.insights.getProductSalesPage(id, query, await this.viewerOf(user));
     } catch (err) {
       throw asHttp(err);
     }

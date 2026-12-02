@@ -12,9 +12,12 @@
  * never blocked). Blocks when
  * (a) this session has uncommitted code changes but no code-map change, or
  * (b) commits since the last commit that touched `.claude/code-map/` (found
- *     via `git log -1 -- .claude/code-map`, NOT by reading `_meta.json`'s
+ *     via `git log -1 -- <HAND_MAP_PATHSPECS>`, NOT by reading `_meta.json`'s
  *     content) touched code without any of them touching the map (drift left
  *     behind by an earlier session).
+ * "The map" is the HAND-written map only (isHandMapPath,
+ * scripts/lib/bookkeeping-trailer.mjs): the fleet job's generated/** and
+ * _meta.json never satisfy (a) or re-anchor (b).
  * Test/spec files (`*.spec.ts`, `*.test.ts`, `__tests__/`) don't count as
  * "code" for either gate — they don't need a map entry of their own.
  *
@@ -54,6 +57,15 @@ import {
   syncStatePath,
 } from "../../scripts/lib/registry-root.mjs";
 import { scrubbedGitEnv } from "../../scripts/lib/check-git-hooks.mjs";
+import {
+  HAND_MAP_PATHSPECS,
+  branchCommitMessages,
+  hasBookkeepingTrailer,
+  isHandMapPath,
+} from "../../scripts/lib/bookkeeping-trailer.mjs";
+import { recordFireOnExit } from "../../scripts/lib/hook-fired.mjs";
+
+recordFireOnExit("stop");
 
 // The register location comes from the one contract module. In clone mode the register is a
 // separate git repo: Gate 4 only reports its lag and Gate 5 reads it through CLONE_DIR.
@@ -112,9 +124,16 @@ function isMainCheckoutOnMaster() {
 // code-map/lessons update to a docs-only follow-up PR opened right after
 // merge, by carrying this trailer on its HEAD commit. Gates 2 and 3 both
 // treat the trailer as a satisfying condition instead of blocking.
-const bookkeepingDeferred = /^Bookkeeping-Follow-Up:\s*pending/im.test(
-  sh("git log -1 --format=%B").out,
-);
+// #4727 / R-677: HEAD, or the branch's newest non-merge commit, both among
+// the commits NOT on origin/master (a "merge master" HEAD carries no trailer
+// of its own, and master's squash commits must never lend theirs); a plain
+// line match, never git's own trailer parser. One rule with pr-form:
+// scripts/lib/bookkeeping-trailer.mjs.
+const branchMessages = branchCommitMessages((args) => {
+  const r = spawnSync("git", args, { encoding: "utf8" });
+  return r.status === 0 ? r.stdout || "" : "";
+});
+const bookkeepingDeferred = hasBookkeepingTrailer(...branchMessages);
 
 let changed = [];
 try {
@@ -155,7 +174,7 @@ const isCode = (f) =>
   /^(apps|packages|scripts)\/.*\.(ts|tsx|js|jsx|cjs|mjs|prisma)$/.test(norm(f)) &&
   !SKIP.test(f) &&
   !TEST_FILE.test(norm(f));
-const isMap = (f) => norm(f).startsWith(".claude/code-map/");
+const isMap = isHandMapPath; // generated/** and _meta.json are the fleet job's, never a map update
 const hasMap = existsSync(".claude/code-map/_meta.json");
 
 const HOW_TO_FIX =
@@ -174,7 +193,8 @@ const uncommittedCode = changed.filter(isCode);
 if (hasMap && uncommittedCode.length > 0 && !changed.some(isMap) && !bookkeepingDeferred) {
   const list = uncommittedCode.slice(0, 10).join("\n  ");
   process.stderr.write(
-    `Stop gate: code changed but .claude/code-map/ was not updated (CLAUDE.md code-map routine).\n` +
+    `Stop gate: code changed but .claude/code-map/ was not updated (CLAUDE.md code-map routine; ` +
+      `the hand-written map only: generated/** and _meta.json do not count).\n` +
       `${HOW_TO_FIX}\n\nChanged code files:\n  ${list}\n`,
   );
   process.exit(2);
@@ -182,11 +202,16 @@ if (hasMap && uncommittedCode.length > 0 && !changed.some(isMap) && !bookkeeping
 
 // (b) committed drift: code committed AFTER the last commit that touched the
 // map (any session's leftovers, not just this one's). Self-anchoring: the
-// fixing commit touches .claude/code-map/ and becomes the new anchor, and a
+// fixing commit touches the hand-written map and becomes the new anchor, and a
 // commit carrying code + map together is always clean. An uncommitted
 // code-map change counts as the fix in progress — don't re-block.
 if (hasMap && !changed.some(isMap) && !bookkeepingDeferred) {
-  const lastMap = sh("git log -1 --format=%H -- .claude/code-map").out.trim();
+  // argv, not a shell string: the `:(exclude)` pathspecs carry parentheses
+  const lastMap = (
+    spawnSync("git", ["log", "-1", "--format=%H", "--", ...HAND_MAP_PATHSPECS], {
+      encoding: "utf8",
+    }).stdout || ""
+  ).trim();
   if (/^[0-9a-f]{40}$/i.test(lastMap)) {
     const codeDrift = sh(`git diff --name-only ${lastMap} HEAD -- apps packages scripts`)
       .out.split(/\r?\n/)
@@ -196,7 +221,8 @@ if (hasMap && !changed.some(isMap) && !bookkeepingDeferred) {
       const list = codeDrift.slice(0, 10).join("\n  ");
       process.stderr.write(
         `Stop gate: the code map is STALE — code was committed after the last ` +
-          `.claude/code-map/ update (${lastMap.slice(0, 7)}) without refreshing the map ` +
+          `hand-written .claude/code-map/ update (${lastMap.slice(0, 7)}; generated/** and ` +
+          `_meta.json do not count) without refreshing the map ` +
           `(CLAUDE.md code-map routine).\n${HOW_TO_FIX}\n\n` +
           `Unmapped code files (first 10 of ${codeDrift.length}):\n  ${list}\n`,
       );
@@ -514,7 +540,8 @@ try {
 // main checkout's — lane worktrees have none of their own) matched to the branch
 // by an sa-<nnn> / b<nnnn> id in the branch name or by the branch slug in the
 // file name, whose text carries a `## Design Gate` heading; or (b) the HEAD
-// commit body mentioning "Design Gate" (a Lite/Hotfix block, or a
+// commit body, or the branch's last real commit under a merge HEAD (the same
+// base-bounded read as Gates 2/3, `branchMessages`), mentioning "Design Gate" (a Lite/Hotfix block, or a
 // `Design-Gate: <spec path>` trailer). Flipping it to enforced is a separate,
 // owner-approved diff after RUN-LOG evidence (.claude/skills/future-proof/).
 try {
@@ -559,7 +586,7 @@ try {
       const specHasGate = matched.some((p) =>
         /^#{1,3}\s+.*\bDesign Gate\b/im.test(readFileSync(p, "utf8")),
       );
-      const commitHasGate = /Design[- ]Gate/i.test(sh("git log -1 --format=%B").out);
+      const commitHasGate = branchMessages.some((m) => /Design[- ]Gate/i.test(m));
       if (!specHasGate && !commitHasGate) {
         process.stderr.write(
           `Design Gate (R19, dark — warn only): no gate found for ${branch} — ` +

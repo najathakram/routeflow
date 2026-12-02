@@ -1,6 +1,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { SUBSCRIBE_YEARLY_PLAN_MESSAGE } from "./subscribe-cycle-guard";
 import {
   isNeverActivated,
   PLAN_PICK_ASK_FOR_LINK_MESSAGE,
@@ -160,8 +161,31 @@ describe("the api's ask-for-a-link sentence is byte-equal to the shared web/mobi
     );
     const m = /PLAN_PICK_ASK_FOR_LINK_SENTENCE\s*=\s*"([^"]*)"/.exec(shared);
     expect(m?.[1]).toBe(PLAN_PICK_ASK_FOR_LINK_MESSAGE);
+    // AUTOPAY-1 W2.7 (ruling 11/12, owner-revisable): no refusal tells a business to ask for a link
     expect(PLAN_PICK_ASK_FOR_LINK_MESSAGE).toBe(
-      "To pay for a new plan, ask us for a payment link.",
+      "Your plan can't be changed here yet. Contact us to change your plan.",
+    );
+  });
+
+  it("AUTOPAY-1 W2.7: the invoiced-account refusal sends the business to us, not for a link", () => {
+    const body = planGateRefusal(API_ERROR_CODES.EXTERNAL_PAYMENT_USE_CATCHUP).getResponse() as {
+      message: string;
+    };
+    expect(body.message).toBe(
+      "Your account is billed by invoice, so plan changes go through us. Contact us to change your plan.",
+    );
+  });
+
+  it("SA-1347 / SA-C: the yearly-row refusal is byte-equal to the shared copy", () => {
+    const shared = fs.readFileSync(
+      path.resolve(__dirname, "../../../../packages/types/plan-pick-copy.ts"),
+      "utf8",
+    );
+    expect(/YEARLY_PLAN_PICK_REFUSED_SENTENCE\s*=\s*"([^"]*)"/.exec(shared)?.[1]).toBe(
+      SUBSCRIBE_YEARLY_PLAN_MESSAGE,
+    );
+    expect(SUBSCRIBE_YEARLY_PLAN_MESSAGE).toBe(
+      "Your plan is billed yearly, so plan changes go through us. Contact us to change your plan.",
     );
   });
 

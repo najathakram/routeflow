@@ -113,3 +113,8 @@ export function addEntryUnit<L extends POLineItem = POLineItem>(
     created: true,
   };
 }
+
+/** The sound for one scan outcome: only an added scan is `accepted` (T15); everything else needs a look. */
+export function poScanCue(r: { kind: string }): "accepted" | "rejected" {
+  return r.kind === "added" ? "accepted" : "rejected";
+}

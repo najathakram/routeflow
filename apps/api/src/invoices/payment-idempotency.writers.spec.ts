@@ -266,10 +266,12 @@ describe("SA-824 customer money-in writers replay on the Idempotency-Key", () =>
     it("(a) two identical submits with the same key record ONE payment set; the second is replayed with the same paymentGroupId", async () => {
       const first: any = await invoices.recordStandalonePayment(standalone(), {
         source: "STAFF_ALLOCATION",
+        allocationCheck: "SEEN_MATCHES",
         ...keyed("key-a"),
       });
       const second: any = await invoices.recordStandalonePayment(standalone(), {
         source: "STAFF_ALLOCATION",
+        allocationCheck: "SEEN_MATCHES",
         ...keyed("key-a"),
       });
 
@@ -295,6 +297,7 @@ describe("SA-824 customer money-in writers replay on the Idempotency-Key", () =>
     it("(c) the same key with a different amount is 409 IDEMPOTENCY_KEY_CONFLICT and writes nothing", async () => {
       await invoices.recordStandalonePayment(standalone(), {
         source: "STAFF_ALLOCATION",
+        allocationCheck: "SEEN_MATCHES",
         ...keyed("key-c"),
       });
       const before = committed();
@@ -302,6 +305,7 @@ describe("SA-824 customer money-in writers replay on the Idempotency-Key", () =>
       const err: any = await invoices
         .recordStandalonePayment(standalone({ totalAmount: 160 }), {
           source: "STAFF_ALLOCATION",
+          allocationCheck: "SEEN_MATCHES",
           ...keyed("key-c"),
         })
         .catch((e) => e);
@@ -315,6 +319,7 @@ describe("SA-824 customer money-in writers replay on the Idempotency-Key", () =>
     it("(c) the same key saved as DRAFT then recorded as PAID is 409 IDEMPOTENCY_KEY_CONFLICT and writes nothing", async () => {
       await invoices.recordStandalonePayment(standalone({ status: "DRAFT", totalAmount: 100 }), {
         source: "STAFF_ALLOCATION",
+        allocationCheck: "SEEN_MATCHES",
         ...keyed("key-status"),
       });
       const before = committed();
@@ -322,6 +327,7 @@ describe("SA-824 customer money-in writers replay on the Idempotency-Key", () =>
       const err: any = await invoices
         .recordStandalonePayment(standalone({ status: "PAID", totalAmount: 100 }), {
           source: "STAFF_ALLOCATION",
+          allocationCheck: "SEEN_MATCHES",
           ...keyed("key-status"),
         })
         .catch((e) => e);
@@ -334,6 +340,7 @@ describe("SA-824 customer money-in writers replay on the Idempotency-Key", () =>
         standalone({ status: "DRAFT", totalAmount: 100 }),
         {
           source: "STAFF_ALLOCATION",
+          allocationCheck: "SEEN_MATCHES",
           ...keyed("key-status"),
         },
       );
@@ -343,12 +350,14 @@ describe("SA-824 customer money-in writers replay on the Idempotency-Key", () =>
     it("(c) the same key with a different bank date or bank charges is 409 and writes nothing", async () => {
       await invoices.recordStandalonePayment(standalone(), {
         source: "STAFF_ALLOCATION",
+        allocationCheck: "SEEN_MATCHES",
         ...keyed("key-bank"),
       });
       for (const over of [{ settledAt: "2026-10-25" }, { bankCharges: 2.5 }]) {
         const err: any = await invoices
           .recordStandalonePayment(standalone(over), {
             source: "STAFF_ALLOCATION",
+            allocationCheck: "SEEN_MATCHES",
             ...keyed("key-bank"),
           })
           .catch((e) => e);
@@ -360,6 +369,7 @@ describe("SA-824 customer money-in writers replay on the Idempotency-Key", () =>
     it("(c) the same key on a different writer (scope) is 409 IDEMPOTENCY_KEY_CONFLICT and writes nothing", async () => {
       await invoices.recordStandalonePayment(standalone(), {
         source: "STAFF_ALLOCATION",
+        allocationCheck: "SEEN_MATCHES",
         ...keyed("key-scope"),
       });
       const before = committed();
@@ -392,11 +402,11 @@ describe("SA-824 customer money-in writers replay on the Idempotency-Key", () =>
       ];
       await invoices.recordStandalonePayment(
         standalone({ totalAmount: 100, allocations: allocs }),
-        { source: "STAFF_ALLOCATION", ...keyed("key-order") },
+        { source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES", ...keyed("key-order") },
       );
       const again: any = await invoices.recordStandalonePayment(
         standalone({ totalAmount: 100.001, allocations: [...allocs].reverse() }),
-        { source: "STAFF_ALLOCATION", ...keyed("key-order") },
+        { source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES", ...keyed("key-order") },
       );
       expect(again.replayed).toBe(true);
       expect(committed().pays).toHaveLength(2);
@@ -407,6 +417,7 @@ describe("SA-824 customer money-in writers replay on the Idempotency-Key", () =>
       await expect(
         invoices.recordStandalonePayment(standalone(), {
           source: "STAFF_ALLOCATION",
+          allocationCheck: "SEEN_MATCHES",
           ...keyed("key-d"),
         }),
       ).rejects.toThrow("injected failure after the claim");
@@ -418,6 +429,7 @@ describe("SA-824 customer money-in writers replay on the Idempotency-Key", () =>
 
       const retry: any = await invoices.recordStandalonePayment(standalone(), {
         source: "STAFF_ALLOCATION",
+        allocationCheck: "SEEN_MATCHES",
         ...keyed("key-d"),
       });
       expect(retry.replayed).toBeUndefined();
@@ -428,6 +440,7 @@ describe("SA-824 customer money-in writers replay on the Idempotency-Key", () =>
     it("(e) a replay after the payment was voided returns the stored result with the CURRENT status and writes nothing", async () => {
       const first: any = await invoices.recordStandalonePayment(standalone(), {
         source: "STAFF_ALLOCATION",
+        allocationCheck: "SEEN_MATCHES",
         ...keyed("key-e"),
       });
       ledger.pays[0].status = "VOID"; // the office voided it after the first response
@@ -438,6 +451,7 @@ describe("SA-824 customer money-in writers replay on the Idempotency-Key", () =>
 
       const replay: any = await invoices.recordStandalonePayment(standalone(), {
         source: "STAFF_ALLOCATION",
+        allocationCheck: "SEEN_MATCHES",
         ...keyed("key-e"),
       });
 
@@ -453,6 +467,7 @@ describe("SA-824 customer money-in writers replay on the Idempotency-Key", () =>
     it("(b, unit) a claim lost to a duplicate that committed after the pre-read replays the winner and writes no money", async () => {
       const winner: any = await invoices.recordStandalonePayment(standalone(), {
         source: "STAFF_ALLOCATION",
+        allocationCheck: "SEEN_MATCHES",
         ...keyed("key-race"),
       });
       const keyStore = prisma.forTenant().paymentIdempotencyKey;
@@ -461,6 +476,7 @@ describe("SA-824 customer money-in writers replay on the Idempotency-Key", () =>
 
       const loser: any = await invoices.recordStandalonePayment(standalone(), {
         source: "STAFF_ALLOCATION",
+        allocationCheck: "SEEN_MATCHES",
         ...keyed("key-race"),
       });
 
@@ -473,10 +489,12 @@ describe("SA-824 customer money-in writers replay on the Idempotency-Key", () =>
     it("(f) no key: behaviour is identical to today (no claim, no key row, the same response shape)", async () => {
       const a: any = await invoices.recordStandalonePayment(standalone(), {
         source: "STAFF_ALLOCATION",
+        allocationCheck: "SEEN_MATCHES",
         actor: null,
       });
       const b: any = await invoices.recordStandalonePayment(standalone(), {
         source: "STAFF_ALLOCATION",
+        allocationCheck: "SEEN_MATCHES",
         actor: null,
       });
 
@@ -495,11 +513,13 @@ describe("SA-824 customer money-in writers replay on the Idempotency-Key", () =>
       tenant = "tenant-a";
       const a: any = await invoices.recordStandalonePayment(standalone(), {
         source: "STAFF_ALLOCATION",
+        allocationCheck: "SEEN_MATCHES",
         ...keyed("shared-key"),
       });
       tenant = "tenant-b";
       const b: any = await invoices.recordStandalonePayment(standalone(), {
         source: "STAFF_ALLOCATION",
+        allocationCheck: "SEEN_MATCHES",
         ...keyed("shared-key"),
       });
 
@@ -613,6 +633,7 @@ describe("SA-824 customer money-in writers replay on the Idempotency-Key", () =>
       });
       await invoices.recordStandalonePayment(standalone(), {
         source: "STAFF_ALLOCATION",
+        allocationCheck: "SEEN_MATCHES",
         ...keyed("key-state"),
       });
       expect(claimedState).toBe("CLAIMED");
@@ -625,6 +646,7 @@ describe("SA-824 customer money-in writers replay on the Idempotency-Key", () =>
         () =>
           invoices.recordStandalonePayment(standalone(), {
             source: "STAFF_ALLOCATION",
+            allocationCheck: "SEEN_MATCHES",
             ...keyed("k-t"),
           }),
       ],
@@ -665,7 +687,11 @@ describe("SA-824 customer money-in writers replay on the Idempotency-Key", () =>
       const keyStore = prisma.forTenant().paymentIdempotencyKey;
       keyStore.findFirst.mockResolvedValueOnce(null); // the pre-read ran before the resolve committed
       const err: any = await invoices
-        .recordStandalonePayment(standalone(), { source: "STAFF_ALLOCATION", ...keyed("k-late") })
+        .recordStandalonePayment(standalone(), {
+          source: "STAFF_ALLOCATION",
+          allocationCheck: "SEEN_MATCHES",
+          ...keyed("k-late"),
+        })
         .catch((e) => e);
       expect(err.getResponse()).toMatchObject({ code: RESOLVED });
       expect(committed()).toEqual({ pays: [], advs: [] });
@@ -675,6 +701,7 @@ describe("SA-824 customer money-in writers replay on the Idempotency-Key", () =>
       ledger.keys.push(tombstone("k-x", "tenant-b"));
       const out: any = await invoices.recordStandalonePayment(standalone(), {
         source: "STAFF_ALLOCATION",
+        allocationCheck: "SEEN_MATCHES",
         ...keyed("k-x"),
       });
       expect(out.replayed).toBeUndefined();
@@ -684,16 +711,22 @@ describe("SA-824 customer money-in writers replay on the Idempotency-Key", () =>
     it("a committed CLAIMED row: the same request is 409 PAYMENT_KEY_IN_FLIGHT, a different one keeps 409 IDEMPOTENCY_KEY_CONFLICT", async () => {
       await invoices.recordStandalonePayment(standalone(), {
         source: "STAFF_ALLOCATION",
+        allocationCheck: "SEEN_MATCHES",
         ...keyed("k-c"),
       });
       ledger.keys[0].state = "CLAIMED"; // never settled (defence in depth: no writer commits this)
       const same: any = await invoices
-        .recordStandalonePayment(standalone(), { source: "STAFF_ALLOCATION", ...keyed("k-c") })
+        .recordStandalonePayment(standalone(), {
+          source: "STAFF_ALLOCATION",
+          allocationCheck: "SEEN_MATCHES",
+          ...keyed("k-c"),
+        })
         .catch((e) => e);
       expect(same.getResponse()).toMatchObject({ code: IN_FLIGHT });
       const other: any = await invoices
         .recordStandalonePayment(standalone({ totalAmount: 160 }), {
           source: "STAFF_ALLOCATION",
+          allocationCheck: "SEEN_MATCHES",
           ...keyed("k-c"),
         })
         .catch((e) => e);

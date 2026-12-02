@@ -308,6 +308,8 @@ describeDb(
         await raw.creditNoteItem.deleteMany({ where: { tenantId } });
         await raw.creditNote.deleteMany({ where: { tenantId } });
         await raw.stockMovement.deleteMany({ where: { tenantId } });
+        // SA-1553: processRefund now applies the credit to its source invoice (a CREDIT_NOTE payment row).
+        await raw.invoicePayment.deleteMany({ where: { tenantId } });
         await raw.invoiceItem.deleteMany({ where: { tenantId } });
         await raw.invoice.deleteMany({ where: { tenantId } });
         await raw.orderItem.deleteMany({ where: { tenantId } });

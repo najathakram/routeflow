@@ -1,6 +1,6 @@
 # ─── Continuous Integration ─────────────────────────────────────────────────────
 # Lint, type-check, tests, lockfile integrity, bug-signature scan and the audit —
-# ONE job, one install — plus a post-deploy Playwright job on master.
+# eight parallel lanes plus one final `Verify` gate (rule 2) — plus a post-deploy Playwright job on master.
 #
 # ═══ THE MINUTES BUDGET — read this before adding a job or a step ═══════════════
 # Actions minutes are UNLIMITED and free on PUBLIC repos, and metered on PRIVATE
@@ -29,12 +29,20 @@
 # each rounding up to a full billed minute. Hence: one job, one install.
 #
 # RULES that follow from the budget, and that a future edit must not quietly break:
-#   1. ubuntu-latest ONLY, except Verify dispatched with runner=self-hosted (runbook:
-#      docs/runbooks/self-hosted-runner.md). Windows bills 2x and macOS 10x.
-#   2. Do not add a job that installs dependencies. Add a STEP to `verify`.
-#      The one exception is the `parity` job (SA-1250): it proves scripts/ci-lanes.mjs covers every spec file `verify` runs.
-#   3. Correctness runs on the PR, ONCE. It does not re-run on the master push —
-#      see the `verify` job's `if:` for why that is sound here.
+#   1. ubuntu-latest ONLY, except Verify dispatched with runner=self-hosted (one ephemeral `full`
+#      job; runbook: docs/runbooks/self-hosted-runner.md) or runner=self-hosted-lanes (the 9 PR
+#      lanes on the routeflow-lane runner pool). Windows bills 2x and macOS 10x.
+#   2. Do not add a job that installs dependencies. Add a STEP to a lane of `lanes`.
+#      AMENDED 2026-11-30 (owner, OPPORTUNITIES row 1): `lanes` is a matrix over the 8 lanes of
+#      scripts/ci-lanes.mjs (LANES), one install each, `fail-fast: false`, so a run takes the longest
+#      lane (est. 12-15 min) instead of the sum (35-41 min) and one round shows every failing lane.
+#      `Verify` is now a tiny final job that is green only when every lane is; its check name is the
+#      merge desk's contract and must not change. `parity` (SA-1250) proves the lanes cover every spec.
+#   3. Correctness runs on the PR, ONCE. AMENDED 2026-11-30 (owner, OPPORTUNITIES row 5): the
+#      CROSS-CUTTING lanes only (LANES rows with `masterPush`: chain, api-repo-truth, mobile+packages)
+#      plus Parity also run on every master push. They read files outside their own area, so a
+#      path-filtered PR check can miss what breaks them (#4625: master red with no check running).
+#      scripts/ci/master-green.mjs reads the result for the merge desk.
 #   4. A runner that is sleeping still bills. Before adding a wait/poll loop, ask
 #      whether the thing being waited for can signal instead. APPLIED 2026-08-30:
 #      E2E no longer starts on the master push and then polls for ~320s while
@@ -45,7 +53,7 @@
 #      runs), so every one of their `verify` runs bills against the private
 #      allowance same as a human PR — measured 16 runs/14 days, ~19 min each,
 #      pure waste since nobody reviews a Dependabot PR off a red run they never
-#      look at until merge time anyway. APPLIED 2026-09-05: the `verify` job's
+#      look at until merge time anyway. APPLIED 2026-09-05: the `lanes` and `verify` jobs'
 #      `if:` skips `pull_request` events actored by `dependabot[bot]`. It still
 #      gets a real verify — via manual `workflow_dispatch` on the PR's branch
 #      inside a brief public window right before merge, the same rebuild
@@ -70,16 +78,11 @@
 # Triggers stay narrow: PRs into ANY base branch (minus paths-ignore) drive correctness, and
 # a SUCCESSFUL Railway deploy — not the master push — drives E2E.
 #
-# ⚠️ THERE IS NO `push:` TRIGGER, AND ITS ABSENCE IS DELIBERATE (2026-08-30).
-# `verify` already skipped the master push, and `e2e` now starts from the deploy
-# instead. Re-adding `push:` does not "make CI safer" — it re-adds a second, full
-# -price E2E run per merge that duplicates the deploy-triggered one. If the
-# deployment_status path ever has to be abandoned, restore it as:
-#     push:
-#       branches: [master]
-#       paths-ignore: [ …the same list as pull_request below… ]
-# and add `(github.event_name == 'push' && github.ref == 'refs/heads/master')`
-# back to the e2e job's `if:` — those two edits are the whole revert.
+# ⚠️ THE `push:` TRIGGER RUNS ONLY THE CROSS-CUTTING LANES (rule 3, 2026-11-30).
+# It was absent from 2026-08-30 to stop a second, full-price E2E run per merge. E2E still does not
+# start on a push: e2e-gate's `if:` takes only deployment_status, repository_dispatch and dispatch.
+# If the deployment_status path ever has to be abandoned, add
+# `(github.event_name == 'push' && github.ref == 'refs/heads/master')` to e2e-gate's `if:`.
 # ────────────────────────────────────────────────────────────────────────────────
 
 name: CI
@@ -108,6 +111,12 @@ on:
       - "local-assets/**"
       - "LICENSE"
 
+  # Rule 3 (2026-11-30): every master push runs the cross-cutting lanes, Parity and Verify. No
+  # paths-ignore on purpose: a docs/ledger-only merge broke the chain lane's checks on 2026-11-29
+  # (#4609), and that is exactly the merge a path filter would let through unseen.
+  push:
+    branches: [master]
+
   # ── The E2E trigger ────────────────────────────────────────────────────────
   # Railway's GitHub App already tells GitHub when a deploy finishes: it creates
   # a GitHub Deployment per master commit (creator `railway-app[bot]`, environment
@@ -135,13 +144,14 @@ on:
 
   # Manual trigger — runs BOTH jobs. This is the documented recovery path after a
   # Railway deploy is re-run (see the e2e job's readiness gate). runner=self-hosted
-  # runs Verify alone, on a train head (docs/runbooks/self-hosted-runner.md).
+  # runs Verify alone, on a train head (docs/runbooks/self-hosted-runner.md); runner=self-hosted-lanes
+  # runs Verify alone too, as the 9 PR lanes on the routeflow-lane pool instead of ubuntu-latest.
   workflow_dispatch:
     inputs:
       runner:
-        description: "Where Verify runs. self-hosted needs tools/ci-runner/launch-once.mjs on the PC."
+        description: "Where Verify runs. self-hosted needs tools/ci-runner/launch-once.mjs on the PC; self-hosted-lanes needs the routeflow-lane pool up."
         type: choice
-        options: [hosted, self-hosted]
+        options: [hosted, self-hosted, self-hosted-lanes]
         default: hosted
 
 # PR runs group per-ref (a new push cancels the stale run). Deploy-driven runs
@@ -154,280 +164,445 @@ on:
 # run then skips itself in the freshness guard: zero E2E, reported green, on
 # essentially every deploy. With cancellation limited to pull_request, an echo
 # run merely queues and bails out in its freshness guard's first minute.
+# Master pushes share the group ci-refs/heads/master without cancellation: a merge never cancels the
+# run of the merge before it (GitHub keeps one pending run, so a burst tests the newest master).
 concurrency:
   group: ci-${{ github.event.deployment.sha || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   NODE_VERSION: "24"
+  # The tested merge (2026-12-02; scripts/ci/tested-merge.test.mjs runs this text on a real repo). On a
+  # pull_request event CI never tests GitHub's refs/pull/N/merge: a reopened event carried the merge built
+  # before the close, and an idle PR's merge sat on an old master (#4742, #4660, #4712 tested a master,
+  # and a ci.yml, without the fixes they needed). Resolve merges the PR head into the base branch AS
+  # FETCHED AT RUN START; every other job rebuilds the same commit from the same two shas (fixed identity,
+  # dates from the base commit) and fails if its sha differs. The merge exists only on runners, so no
+  # step may `git fetch` it by sha. Inputs: BASE, HEAD_SHA, BASE_REF; WANT (rebuild) or GITHUB_OUTPUT.
+  RF_TESTED_MERGE: |
+    set -euo pipefail
+    for c in "$BASE" "$HEAD_SHA"; do
+      git cat-file -e "$c^{commit}" 2>/dev/null || git fetch -q --no-tags origin "$c"
+    done
+    git checkout -q --detach "$BASE"
+    at="@$(git log -1 --format=%ct "$BASE") +0000"
+    export GIT_AUTHOR_NAME=routeflow-ci GIT_AUTHOR_EMAIL=ci@routeflow.invalid GIT_AUTHOR_DATE="$at"
+    export GIT_COMMITTER_NAME=routeflow-ci GIT_COMMITTER_EMAIL=ci@routeflow.invalid GIT_COMMITTER_DATE="$at"
+    # Pin every setting that changes the merge commit, so a runner's own git config cannot move the sha
+    # (R-904): message (merge.log, i18n), signing, refusal (verifySignatures), tree (renames, renormalize,
+    # rerere), and hooks that could edit the message.
+    pin=(-c commit.gpgsign=false -c merge.log=false -c merge.verifySignatures=false
+      -c merge.renames=true -c merge.directoryRenames=conflict -c merge.renameLimit=7000
+      -c merge.renormalize=false -c rerere.enabled=false -c i18n.commitEncoding=UTF-8
+      -c core.hooksPath=/dev/null)
+    if ! git "${pin[@]}" merge -s ort --no-ff --no-edit -q -m "Merge $HEAD_SHA into $BASE" "$HEAD_SHA"; then
+      git merge --abort 2>/dev/null || true
+      echo "::error title=Tested merge::head $HEAD_SHA does not merge cleanly into ${BASE_REF:-the base} $BASE (fetched at run start): merge ${BASE_REF:-the base} into the branch and push"
+      exit 1
+    fi
+    sha=$(git rev-parse HEAD)
+    echo "HEAD is now at ${sha:0:7} Merge $HEAD_SHA into $BASE"
+    if [ -n "${WANT:-}" ]; then
+      if [ "$sha" != "$WANT" ]; then
+        echo "::error title=Tested merge::rebuilt $sha but resolve made $WANT from the same base and head"
+        exit 1
+      fi
+    elif [ -n "${GITHUB_OUTPUT:-}" ]; then
+      printf 'sha=%s\nbase=%s\nhead=%s\n' "$sha" "$BASE" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
+    fi
 
 jobs:
-  # ─── Verify (everything except E2E, in one runner) ─────────────────────────────
-  # Replaces the former lock-integrity + bug-scan + lint + type-check + test +
-  # security-audit jobs. Those were six checkouts, six `setup-node`s and five
-  # `npm ci`s to run about 210 seconds of actual checking.
-  #
-  # WHY THIS DOES NOT RUN ON THE MASTER PUSH.
-  # Every master commit arrives as a squash-merge of a PR that this job already
-  # verified, and the house merge routine rebases each branch onto master
-  # immediately before merging — so the merged tree is the tree that was tested.
-  # Re-running it on the push is a second full-price copy of a result already in
-  # hand. Two independent backstops cover the residual case where the merged tree
-  # somehow differs:
-  #   • Railway's Docker builds compile both apps for real — apps/api/Dockerfile
-  #     runs `nest build` (tsc) and apps/web/Dockerfile runs `next build`. A type
-  #     error does not reach production; it fails the deploy.
-  #   • The e2e job below then exercises that deployment end to end.
-  # If a bare master push ever needs the full gate, use "Run workflow" — dispatch
-  # reaches this job.
-  verify:
-    name: Verify
-    # PRs and manual dispatch ONLY. Draft PRs are skipped: the pre-push hook
-    # already gated them locally, and a draft is by definition not asking for a
-    # merge decision yet. Marking a PR ready-for-review triggers a run.
-    #
-    # Stated as an allow-list, not as `!= 'push'`. The old exclusion form was a
-    # trap the moment this workflow gained a third trigger: `deployment_status`
-    # is not `push`, so the negative form would have run the entire correctness
-    # suite on every production deploy — the exact opposite of this file's point.
-    # Add an event here deliberately or it does not reach this job.
-    #
-    # ALSO excludes dependabot[bot] pull_request actors (2026-09-05, private-
-    # minutes cut). Dependabot PRs open while the repo is PRIVATE, so their
-    # verify runs bill against the 2,000 min/mo allowance same as any other —
-    # 16 runs/14 days measured, ~19 min each. They get their real verify by a
-    # manual `workflow_dispatch` off the PR branch inside a brief public window
-    # before merge (the same rebuild routine used for schema-migration pushes —
-    # see docs/runbooks/deploy-visibility-flip.md), not by running twice for
-    # free here.
+  # ─── resolve: the ONE tree this run tests (2026-12-02, RF_TESTED_MERGE above) ───────────────────
+  # On a pull_request event github.sha is the merge GitHub had WHEN THE EVENT FIRED, and GitHub keeps an
+  # idle PR's merge on the master it last saw (#4766, #4776, then #4742/#4660/#4712 after #4796). So this
+  # job never reads it: the full-history checkout of the PR head fetches every branch NOW, and the head is
+  # merged into the base branch as fetched (a conflict fails clean). It hands sha, base and head to lanes
+  # and Parity (and, through the lanes' outputs, Verify), which rebuild the same commit. Push and dispatch
+  # pass github.sha through with an empty base. No install (rule 2). Always ubuntu-latest: the self-hosted
+  # ephemeral runner takes one job, which must be `full`.
+  resolve:
+    name: Resolve merge
     if: >
+      github.event_name == 'push' ||
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && github.event.pull_request.draft != true)) &&
+      (github.event_name != 'pull_request' || github.actor != 'dependabot[bot]')
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+      base: ${{ steps.resolve.outputs.base }}
+      head: ${{ steps.resolve.outputs.head }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: ${{ fromJSON(github.event_name == 'pull_request' && '0' || '1') }}
+          persist-credentials: false
+      - name: Resolve the tested merge
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ "$EVENT_NAME" != pull_request ]; then
+            echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Resolve merge::${EVENT_NAME}: testing ${GITHUB_SHA}"
+            exit 0
+          fi
+          BASE=$(git rev-parse --verify "refs/remotes/origin/${BASE_REF}^{commit}")
+          export BASE
+          echo "::notice title=Resolve merge::testing head ${HEAD_SHA} merged into ${BASE_REF} ${BASE} (fetched at run start)"
+          bash -c "$RF_TESTED_MERGE"
+
+  # ─── lanes: Verify split into parallel jobs (SA-1250 PR-2; owner 2026-11-30, rules 2-3) ─────────
+  # One matrix entry per row of LANES in scripts/ci-lanes.mjs; the lane lists below are pinned to it by
+  # scripts/ci-lanes.self-test.mjs and checked again at run time by Parity (`--parity` reads this file).
+  #   chain            `npm run verify` with RF_VERIFY_LANE=static: lockfile, chain steps, tsc + eslint,
+  #                    ledger (report coverage deferred), plus prettier --check on changed files
+  #   api-* / web-k/2 / mobile+packages   `node scripts/ci-lanes.mjs --run <id>`: the jest suites
+  #   full             (self-hosted dispatch only) the old single job, `npm run verify` unsplit. The
+  #                    runner is one-job ephemeral (tools/ci-runner/launch-once.mjs), so 8 lane jobs
+  #                    would leave 7 queued with nothing to take them.
+  # fail-fast: false, so one round names every failing lane. The final `Verify` job is the gate.
+  #
+  # WHY CORRECTNESS STILL RUNS ONCE PER PR. Every master commit arrives as a squash-merge of a PR
+  # these lanes verified. The master push re-runs only the cross-cutting lanes (rule 3): they read
+  # files outside their own area, so another PR's change can break them. Railway's Docker builds
+  # (tsc, next build) and the deploy-driven e2e job remain the backstops for the rest.
+  lanes:
+    name: Lane ${{ matrix.lane }}
+    needs: resolve
+    # Drafts and dependabot[bot] PRs are skipped (rule 5); dispatch and the master push run. Stated
+    # as an allow-list: `deployment_status` must never reach this job. control.yml carries the same
+    # `if:` minus the leading push clause (apps/control/test/ci-workflow.spec.ts pins both).
+    if: >
+      github.event_name == 'push' ||
       (github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'pull_request' && github.event.pull_request.draft != true)) &&
       (github.event_name != 'pull_request' || github.actor != 'dependabot[bot]')
     # No step here uses the token, so hold it to the least, in case the repo default ever widens.
     permissions:
       contents: read
-    # `inputs` is empty on every event but dispatch, so a PR always gets ubuntu-latest. The runner
-    # job takes about 38 minutes and keeps no token on disk.
-    runs-on: ${{ inputs.runner == 'self-hosted' && fromJSON('["self-hosted","routeflow-ephemeral"]') || 'ubuntu-latest' }}
-    # Turbo alone took 25m23s on 2026-10-31; 30 cut the script self-tests off.
-    # The cap is 60 and the Verify step's budget 56 (SA-1195 A1). The cap counts from job start,
-    # and Verify starts 1.4-2.5 min in (checkout, setup-node, install, prisma; 8 runs, 2026-11-20),
-    # so 2.5 + 56 + 1 min kill grace = 59.5 lands the step's group kill before the cap. control's
-    # ci-workflow.spec.ts pins budget + grace <= cap - 3, so changing either number alone fails.
-    # 2026-11-28: raised from 45/41. The suite had reached the old cap: #4579's Verify took 39
-    # minutes, and #4556's was cancelled at the 45-minute cap twice (runs 46009439210 and
-    # 46082824251, each 55:00 with no log kept). Raising only the cap would still have killed the
-    # step at 41.
+    # `inputs` is empty on every event but dispatch, so a PR always gets ubuntu-latest. self-hosted: the
+    # one-job ephemeral runner (tools/ci-runner/runner-lib.mjs LABELS). self-hosted-lanes: the same 9 PR
+    # lanes on the routeflow-lane pool; every runner there carries these four labels (pinned in MX12).
+    # R-556: except the chain lane, which stays on ubuntu-latest. Its api type check peaks at about 12.3 GB
+    # (W-1570) and the pool runners are 9 GB containers, so on the pool it is killed (exit 137, no log).
+    # Pinned in MX12e.
+    runs-on: ${{ inputs.runner == 'self-hosted' && fromJSON('["self-hosted","routeflow-ephemeral"]') || inputs.runner == 'self-hosted-lanes' && matrix.lane != 'chain' && fromJSON('["self-hosted","Linux","X64","routeflow-lane"]') || 'ubuntu-latest' }}
+    # The cap is 60 and each lane's budget 56 (SA-1195 A1): the cap counts from job start, setup takes
+    # 1.4-2.5 min, so 2.5 + 56 + 1 min kill grace lands the step's session kill before the cap.
+    # control's ci-workflow.spec.ts pins budget + grace <= cap - 3 for every ci-budget.sh line.
+    # Only `full` (self-hosted, about 38 min) comes near it; a split lane is est. 8-15 min.
     timeout-minutes: 60
+    # Verify rebuilds the same tree through these outputs (its `needs: lanes` is pinned).
+    outputs:
+      sha: ${{ needs.resolve.outputs.sha }}
+      base: ${{ needs.resolve.outputs.base }}
+      head: ${{ needs.resolve.outputs.head }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # self-hosted dispatch: ["full"]. Master push: LANES rows with `masterPush`. Otherwise every
+        # LANES row, in table order (a self-hosted-lanes dispatch included: `full` keys on the exact value).
+        lane: ${{ fromJSON(inputs.runner == 'self-hosted' && '["full"]' || github.event_name == 'push' && '["chain","api-repo-truth","mobile+packages"]' || '["chain","api-unit-1/3","api-unit-2/3","api-unit-3/3","api-scripts","api-repo-truth","web-1/2","web-2/2","mobile+packages"]') }}
     steps:
+      # A PR: the head with full history, then the tested merge rebuilt on top (RF_TESTED_MERGE).
+      # A push or dispatch: github.sha through resolve, shallow, no merge.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: ${{ inputs.runner != 'self-hosted' }}
+          ref: ${{ needs.resolve.outputs.head || needs.resolve.outputs.sha }}
+          fetch-depth: ${{ fromJSON(needs.resolve.outputs.base != '' && '0' || '1') }}
+          persist-credentials: ${{ !startsWith(inputs.runner, 'self-hosted') }}
+      - name: Tested merge
+        if: needs.resolve.outputs.base != ''
+        env:
+          BASE: ${{ needs.resolve.outputs.base }}
+          HEAD_SHA: ${{ needs.resolve.outputs.head }}
+          WANT: ${{ needs.resolve.outputs.sha }}
+          BASE_REF: ${{ github.base_ref }}
+        run: bash -c "$RF_TESTED_MERGE"
 
       # DARK (R3): report the PR's own counted size (scripts/pr-size.mjs, one rule in
-      # scripts/lib/pr-size.mjs) as a ::warning:: annotation. Never fails the job. The checkout is
-      # shallow, so deepen the PR's base and merge ref first: merge-base needs the history. Measuring
-      # against the PR's own base gives a stacked PR its own size, not the whole stack's. HEAD here is
-      # GitHub's merge commit, so the PR-Size-Override trailer is read from the PR head (HEAD_SHA).
+      # scripts/lib/pr-size.mjs) as a ::warning:: annotation. Never fails the job. A PR's checkout has full
+      # history and every branch, so origin/<base> is already here for merge-base. Measuring against the
+      # PR's own base gives a stacked PR its own size, not the whole stack's. HEAD here is the tested
+      # merge, so the PR-Size-Override trailer is read from the PR head (HEAD_SHA).
       - name: PR size (dark)
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && matrix.lane == 'chain'
         continue-on-error: true
         env:
           BASE_REF: ${{ github.base_ref }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          git fetch --no-tags --depth=200 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}" "refs/pull/${PR_NUMBER}/merge"
           node scripts/pr-size.mjs --base "origin/${BASE_REF}" --message-ref "${HEAD_SHA}" --github
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ env.NODE_VERSION }}
-          # Default key: actions/setup-node hashes **/package-lock.json itself
-          # (no explicit cache-dependency-path needed for a single root lock).
-          # This caches only npm's download cache, not node_modules or .turbo —
-          # `npm ci` still runs for real every time, so this is NOT a turbo/build
-          # cache and does not reintroduce the false-green risk noted below (the
-          # Actions cache store measured 11.27 GB / 20 caches on 2026-09-05,
-          # already over the 10 GB per-repo cap, so evictions are cold-install
-          # noise, not a correctness risk — left as-is, just documented).
+          # npm's download cache only (setup-node hashes package-lock.json), not node_modules or .turbo:
+          # `npm ci` still runs for real in every lane, so this is not a build cache.
           cache: npm
 
       # DARK (R4): report-only. Warns when the PR weakens a test (scripts/test-tamper-check.mjs);
-      # never fails the job. Refs come through env, not inline expressions. The checkout is shallow, so
-      # deepen the PR's base and merge ref first: merge-base needs the history.
+      # never fails the job. Refs come through env, not inline expressions.
       - name: test-tamper (dark)
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && matrix.lane == 'chain'
         continue-on-error: true
         env:
           BASE_REF: ${{ github.base_ref }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          git fetch --no-tags --depth=200 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}" "refs/pull/${PR_NUMBER}/merge"
           node scripts/test-tamper-check.mjs --base "origin/${BASE_REF}"
 
-      # ── PRE-INSTALL lockfile gate ────────────────────────────────────────────
-      # This runs before `npm ci` and that placement is load-bearing, not tidiness.
-      #
-      # npm's arborist ACCEPTS package-lock trees with unresolvable dependency
-      # edges: `npm ci` installs them without complaint and the breakage surfaces
-      # only when something lazily requires the absent module (#488 — @jest/
-      # reporters' istanbul deps and jest-changed-files' execa were missing from
-      # the tree; jest ran fine and `--coverage` crashed).
-      #
-      # And an INCOHERENT override makes `npm ci` itself fail — verified: mobile
-      # declaring jest ^30.3.0 against the 30.2.0 pin produces "Missing:
-      # jest@30.5.0 / @jest/core@30.5.0 / camelcase@6.3.0 …", the phantom subtree,
-      # naming everything except the cause. A post-install gate would never run on
-      # precisely the case it exists to explain. `npm run verify` below re-runs
-      # this validator against the installed tree, which is cheap (~3s) and keeps
-      # CI running the literal same command the local hook runs; this early copy
-      # is the one that survives an install failure.
-      #
-      # semver is pinned to the version the repo's own tree hoists, so this step
-      # and `npm run verify` cannot reach different verdicts on the same lockfile.
-      # Bump the two together — the validator prints the version it used.
-      #
-      # Into a SCRATCH dir, never the repo root: `npm install <pkg>` at a
-      # workspaces root re-resolves the whole workspace tree from the registry
-      # (measured: over 10 minutes without finishing) — the exact behaviour #488
-      # removed. An empty directory adds one package, and NODE_PATH makes it
-      # resolvable, the same mechanism apps/mobile/Dockerfile uses.
+      # ── PRE-INSTALL lockfile gate (chain and full; the other lanes fail at `npm ci` anyway) ───────
+      # Before `npm ci`, and that placement is load-bearing: npm's arborist ACCEPTS lock trees with
+      # unresolvable edges (#488), and an INCOHERENT override makes `npm ci` itself fail with a
+      # phantom-subtree message that names everything except the cause. `npm run verify` re-runs the
+      # validator against the installed tree; this early copy is the one that survives an install
+      # failure. semver is pinned to the version the repo's own tree hoists (bump the two together),
+      # installed into a SCRATCH dir: `npm install <pkg>` at a workspaces root re-resolves the whole
+      # tree from the registry (over 10 minutes measured).
       - name: Fetch semver (isolated — deliberately not a workspace install)
+        if: matrix.lane == 'chain' || matrix.lane == 'full'
         run: |
           mkdir -p "$RUNNER_TEMP/lockdeps"
           cd "$RUNNER_TEMP/lockdeps"
           npm install --no-save --no-audit --no-fund --ignore-scripts semver@6.3.1
 
       - name: Validate lockfile dependency edges (pre-install)
+        if: matrix.lane == 'chain' || matrix.lane == 'full'
         run: node scripts/validate-lock-edges.mjs
         env:
           NODE_PATH: ${{ runner.temp }}/lockdeps/node_modules
 
-      # `npm ci` installs exactly the committed lockfile — no registry
-      # re-resolution. (The old `rm lockfile + npm install --force` recipe made
-      # every CI run re-resolve the world; standardwebhooks@1.1.0 shipping a
-      # broken dist-less tarball broke CI within hours despite a pinned lock.)
-      #
-      # --engine-strict=false: the root .npmrc sets engine-strict=true, but that
-      # gate was dead everywhere before the npm-ci migration (--force overrode it
-      # in CI; the Dockerfiles never COPY .npmrc). Runtime and prod images are Node 24
-      # now (B570), which satisfies prisma 7.10's dev-only @prisma/streams-local
-      # (engines node>=22) and @zxing/library (>=24), so the flag no longer masks either;
-      # kept as the old warn-don't-block behaviour so a future engines drift in a
-      # transitive dep cannot block an install.
+      # `npm ci` installs exactly the committed lockfile, no registry re-resolution. --engine-strict=false
+      # keeps the old warn-don't-block behaviour so an engines drift in a transitive dep cannot block it.
       - name: Install dependencies
         run: npm ci --engine-strict=false
 
-      # apps/api's `postinstall` already runs this, so it is normally a ~5s no-op.
-      # Kept explicit so the job still type-checks if an install ever gains
-      # --ignore-scripts: tsc cannot resolve @prisma/client without it.
+      # apps/api's `postinstall` already runs this (a ~5s no-op). Kept explicit so tsc and the api
+      # specs still resolve @prisma/client if an install ever gains --ignore-scripts.
       - name: Generate Prisma client
         working-directory: apps/api
         run: npx prisma generate
 
-      # THE gate: byte-for-byte the command `.husky/pre-push` runs.
-      #   node scripts/validate-lock-edges.mjs
-      #   && node .claude/skills/bug-hunt/scripts/scan-signatures.mjs
-      #   && turbo run check-types lint test --continue=dependencies-successful
-      #
-      # `--continue=dependencies-successful` (added with item 9) is why one red
-      # task no longer hides the other two: turbo still fails the run, but it
-      # keeps running every task whose own dependencies succeeded, so a single CI
-      # log shows the type, lint AND test verdicts together. It lives in the root
-      # `verify` script, not here, so the hook and this step stay byte-identical.
-      #
-      # No turbo cache here, deliberately — no TURBO_TOKEN/TURBO_TEAM and no
-      # actions/cache of .turbo, so every task genuinely executes on a fresh
-      # runner. That is the point of this job. Three separate false GREENS have
-      # come out of cached turbo replays in this repo (#495: 18/18 CACHED in 4.6s
-      # on a lockfile-only change; a replayed log reporting 3,130 api tests
-      # "passing" that never ran). CI is the run that is always cold. Do not add
-      # a turbo cache here to save minutes — cut work or runs instead.
-      #
-      # `--coverage` was dropped on 2026-08-30: no coverageThreshold is configured
-      # in any workspace, so it gated nothing, and the coverage artifact it fed
-      # was never consumed by anything downstream.
-      #
-      # VERIFY_EXCLUDE (scripts/verify-turbo.mjs): apps/control is verified by its own job in
-      # .github/workflows/control.yml (path-filtered, installs only its tree), so it is taken out
-      # of THIS turbo scope — product PRs neither run nor wait on its Jest suite. It is still gated
-      # on every PR that touches it by that workflow, and locally by the pre-push scope (developers
-      # do not set this variable, so a local FULL_VERIFY still runs control).
-      # The script ACCEPTS ONLY that one name and exits 1 on any other (an allow-list, so a later edit
-      # here cannot silently exclude api/web); widening it means editing scripts/verify-turbo.mjs.
-      #
-      # SA-1195 K2 (2026-11-20): the step has its own budget under the job cap (56 and 60 minutes
-      # since 2026-11-28; they were 41 and 45).
-      # - W-1514 (2026-11-28): `bash scripts/ci-budget.sh 56m 60` runs verify as the leader of a new
-      #   session and, at the budget, signals the whole session: TERM, then KILL once verify has
-      #   exited or the 60s grace has run out. When verify ends by itself it also KILLs whatever is
-      #   left in the session, so a leftover cannot hold the step open.
-      # - It replaced `timeout -k 60 41m`, which signals only its own process group. turbo starts
-      #   each task in a new process group, so a task that outlived turbo was out of reach and held
-      #   the step's output open: runs 46009439210, 46082824251 and 46087941710 ran 1.1-1.6 minutes
-      #   past that budget plus grace to the cap and took 55:00 with no log. A process group change
-      #   keeps the session, so the session kill reaches every turbo task.
-      # - `verify` is an `sh -c` chain, and sh does not pass a cancel on to its children; the
-      #   wrapper's TERM/INT trap kills the session on a cancel too.
-      # - scripts/ci-budget.self-test.mjs (in `npm run verify`) proves it: a group-escaped task
-      #   survives `timeout -k` and the group-kill revert, and dies under the wrapper.
-      # - A run past the budget exits 124 ("timed out") and the job ends on its own instead of being
-      #   cancelled, so its log should be kept (the two cancelled runs kept none).
-      # - The command inside is still exactly `npm run verify`, byte-identical to the pre-push hook.
-      # - The notice records the runner's size (nproc, memory). TURBO_RUN_SUMMARY makes turbo write
-      #   each task's duration to .turbo/runs/*.json, uploaded below. That is a record, not a cache:
-      #   nothing restores it.
-      - name: Verify (lockfile, bug-signature scan, types, lint, tests)
-        run: |
-          echo "::notice title=Verify runner::nproc $(nproc), $(free -m | awk '/^Mem:/ {print "memory " $2 " MB total, " $7 " MB available"}')"
-          bash scripts/ci-budget.sh 56m 60 npm run verify
+      # Row 15 (2026-11-30): jest's TRANSFORM cache for the api lanes (apps/api's jest block sets
+      # cacheDirectory <rootDir>/../.jest-cache). It holds compiled source keyed by file content, config
+      # and transformer version, never a test result, so it cannot replay a pass the way a turbo cache
+      # did (#495; see the next comment). Saved only on a key miss; restore falls back to any api lane.
+      - name: Jest transform cache (api lanes)
+        if: startsWith(matrix.lane, 'api-')
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/api/.jest-cache
+          key: jest-api-${{ runner.os }}-${{ matrix.lane }}-${{ hashFiles('package-lock.json', 'apps/api/package.json', 'apps/api/jest*.config.js', 'apps/api/tsconfig*.json') }}
+          restore-keys: |
+            jest-api-${{ runner.os }}-${{ matrix.lane }}-
+            jest-api-${{ runner.os }}-
+
+      # Row 3, CI half (2026-11-30): the format check moves here, so a builder tree whose hooks run
+      # without packages loses nothing. Only the files this change touches (a PR against its base, a
+      # master push against its parent), as lint-staged did on commit; .prettierignore applies.
+      - name: Prettier check (changed files)
+        if: matrix.lane == 'chain' && github.event_name != 'workflow_dispatch'
         env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            range="origin/${BASE_REF}...HEAD"
+          else
+            git fetch --no-tags --depth=2 origin "$GITHUB_SHA"
+            range="HEAD~1..HEAD"
+          fi
+          git diff --name-only -z --diff-filter=ACMR "$range" | xargs -0 -r npx prettier --check --ignore-unknown
+
+      # Test lanes need the base ref: specs such as train-precheck-script read origin/master. The single
+      # Verify job got it from the PR-size step's fetch, which now runs in the chain lane only (#4628).
+      # A stacked PR's base_ref is another feature branch, so master is fetched too, always: the pre-check's
+      # merge-base fact reads origin/master whatever the PR targets (#4707, #4699, #4693, #4684 went red on it).
+      # A PR checkout has full history (the tested merge needs it): deepen only a shallow clone, never cut
+      # a complete one back to 200 commits.
+      - name: Fetch base ref (test lanes)
+        if: matrix.lane != 'chain'
+        env:
+          BASE_REF: ${{ github.base_ref || 'master' }}
+        run: |
+          git fetch --no-tags $([ "$(git rev-parse --is-shallow-repository)" = true ] && echo --depth=200) origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+          if [ "$BASE_REF" != master ]; then
+            git fetch --no-tags $([ "$(git rev-parse --is-shallow-repository)" = true ] && echo --depth=200) origin "+refs/heads/master:refs/remotes/origin/master"
+          fi
+
+      # THE lane run, under the session-kill budget wrapper (W-1514, scripts/ci-budget.sh): verify runs
+      # as the leader of a new session and, at the budget, the whole session is signalled (TERM, then
+      # KILL after the 60s grace), so a turbo task that left its process group cannot hold the step open
+      # (runs 46009439210, 46082824251, 46087941710 took 55:00 with no log under `timeout -k`). A run
+      # past the budget exits 124 and keeps its log. scripts/ci-budget.self-test.mjs proves it.
+      #
+      # No turbo cache, deliberately: no TURBO_TOKEN/TURBO_TEAM and no actions/cache of .turbo. Three
+      # false GREENS came out of cached turbo replays in this repo (#495: 18/18 CACHED in 4.6s on a
+      # lockfile-only change). CI is the run that is always cold.
+      #
+      # VERIFY_EXCLUDE (scripts/verify-turbo.mjs, an allow-list of exactly this name): apps/control has
+      # its own workflow, control.yml, so the chain lane's tsc/eslint skip it (rule 2's exception).
+      # JEST_MAX_WORKERS splits check-types + lint from jest in a `full` run (memory); ci-lanes.mjs
+      # passes --maxWorkers=2 itself. TURBO_RUN_SUMMARY writes each task's duration (a record, never
+      # restored). The notice records the runner's size.
+      #
+      # W-1570: the chain lane runs its turbo tasks ONE AT A TIME (VERIFY_CONCURRENCY=1). The api type check
+      # (apps/api check-types: src + specs, 12288 MB heap) peaked at 12343 MB RSS on a runner with 14648 MB
+      # available (run 46421279942). At concurrency 2 it shared the runner with api lint, which is
+      # type-aware (a second api program), and with web tsc/lint. Five chain runs on 2026-11-30 swapped
+      # until the runner stopped answering and were lost at about 53 min, with no log. Serial costs
+      # about +5 min (turbo 354 s in parallel vs 640 s summed); the web lane is still the longest lane.
+      # The step timeout names the hang on the chain (normal: about 11 min, serial: about 16) before
+      # the budget at 56; other lanes keep the 56-minute budget.
+      - name: Verify lane
+        timeout-minutes: ${{ matrix.lane == 'chain' && 30 || 58 }}
+        run: |
+          echo "::notice title=Lane ${LANE}::nproc $(nproc), $(free -m | awk '/^Mem:/ {print "memory " $2 " MB total, " $7 " MB available"}')"
+          # W-1570 follow-up: the api type check's heap = this runner's free memory - 2048, at most 12288
+          # (scripts/ci/type-check-heap.mjs). Unchanged on the 16 GB runner; on a smaller one it fails as a
+          # named out-of-memory instead of swapping until the runner is lost. NODE_OPTIONS cannot do this:
+          # check-types-ratchet.mjs adds its own --max-old-space-size after it. Pinned by ci-lanes MX14.
+          if [ "$LANE" = chain ]; then
+            CHECK_TYPES_HEAP_MB=$(node scripts/ci/type-check-heap.mjs)
+            export CHECK_TYPES_HEAP_MB
+            echo "::notice title=Lane chain::api type-check heap ${CHECK_TYPES_HEAP_MB} MB"
+            # A5: web's `tsc --noEmit` has no heap flag and died at node's ~2 GB default (exit 134; master red
+            # twice on 12-01). Every other node in this serial verify gets min(api heap, 4096) MB; the api
+            # type check passes its own flag after NODE_OPTIONS, so its heap is unchanged. Pinned by MX14c.
+            export NODE_OPTIONS="--max-old-space-size=$(( CHECK_TYPES_HEAP_MB < 4096 ? CHECK_TYPES_HEAP_MB : 4096 ))"
+          fi
+          if [ "$LANE" = chain ] || [ "$LANE" = full ]; then
+            bash scripts/ci-budget.sh 56m 60 npm run verify
+          else
+            bash scripts/ci-budget.sh 56m 60 node scripts/ci-lanes.mjs --run "$LANE"
+          fi
+        env:
+          LANE: ${{ matrix.lane }}
+          RF_VERIFY_LANE: ${{ matrix.lane == 'chain' && 'static' || '' }}
+          # Empty on the other lanes = unset in CI (scripts/verify-turbo.mjs chooseVerifyDefaults: concurrency 2).
+          VERIFY_CONCURRENCY: ${{ matrix.lane == 'chain' && '1' || '' }}
           VERIFY_EXCLUDE: "@routeflow/control"
-          # Setting this splits verify into check-types + lint first, then jest (scripts/verify-turbo.mjs), so
-          # the api spec type check (about 11 GB) and the jest workers no longer share the runner's memory.
           JEST_MAX_WORKERS: "2"
           TURBO_RUN_SUMMARY: "true"
 
       - name: Upload turbo run summary
-        # SA-1195 K2: each turbo task's duration, kept even when Verify fails or hits its budget.
+        # SA-1195 K2: each turbo task's duration, kept even when the lane fails or hits its budget.
+        # Named by job index: a lane id holds "/", which an artifact name may not.
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: turbo-run-summary-${{ github.run_id }}-${{ github.run_attempt }}
+          name: turbo-run-summary-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}
           path: .turbo/runs/
           if-no-files-found: warn
           retention-days: 7
 
-      # Registry state, not tree state — so this belongs in CI and not in the
-      # local pre-push gate, where it would add network latency to every push.
-      #
-      # F12-001: fail on any CRITICAL production advisory, and surface (without
-      # blocking on) highs. Kept non-blocking at the high level for now so every
-      # PR isn't wedged on the two known SemVer-MAJOR fixes (next 14→16,
-      # nodemailer 9); tighten to `--audit-level=high` once those are migrated.
-      #
-      # 2026-09-04: `npm audit` calls the registry's `/-/npm/v1/security/audits/quick`
-      # endpoint, which has started returning 500 ("This endpoint is being retired.
-      # Use the bulk advisory endpoint instead.") — npm retries internally for ~12
-      # minutes, blowing this job's timeout-minutes twice in one day. Both steps now
-      # run through scripts/ci-audit-critical.mjs (bounded retries, node, no deps):
-      # the advisory gate fails on critical findings, never on registry
-      # unavailability (warning + skip; Dependabot is the standing net).
+      # Campaign reports (R-442): each jest lane's .campaign/runs/*.json, tagged with its lane id, for the
+      # final Verify to merge and run campaign-check's report coverage on (the chain lane defers it).
+      # Only from a passing lane (a red lane already turns Verify red); overwrite keeps one per lane on
+      # a re-run. Not on a master push, which runs three lanes only (no whole suite to merge).
+      - name: Upload campaign reports (jest lanes)
+        if: matrix.lane != 'chain' && matrix.lane != 'full' && github.event_name != 'push'
+        env:
+          LANE: ${{ matrix.lane }}
+        run: mkdir -p .campaign/runs && printf '%s\n' "$LANE" > .campaign/runs/lane.txt
+      - if: matrix.lane != 'chain' && matrix.lane != 'full' && github.event_name != 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: campaign-${{ strategy.job-index }}
+          path: .campaign/runs/
+          include-hidden-files: true
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 3
+
+      # Registry state, not tree state, so CI and not the local gate. F12-001: fail on a CRITICAL
+      # production advisory, report highs without blocking. scripts/ci-audit-critical.mjs bounds the
+      # retries: it fails on critical findings, never on registry unavailability (2026-09-04, the
+      # retired quick-audit endpoint). Once per run, in the chain lane.
       - name: Fail on critical production advisories
+        if: matrix.lane == 'chain' || matrix.lane == 'full'
         run: node scripts/ci-audit-critical.mjs
 
       - name: Report high-severity advisories (non-blocking)
-        if: always()
+        if: always() && (matrix.lane == 'chain' || matrix.lane == 'full')
         run: node scripts/ci-audit-critical.mjs --level high --report-only
 
-  # ─── parity: every spec file `verify` runs is in exactly one lane (SA-1250, PR-1) ──────────
-  # Beside the single Verify, not instead of it: it removes nothing and adds a check. The lane table is
-  # scripts/ci-lanes.mjs (LANES). The same `if:` as Verify, so drafts and Dependabot are skipped alike.
+  # ─── Verify: the ONE gate the merge desk reads (requiredChecks "Verify", "Parity") ───────────────
+  # Green only when EVERY lane of the matrix succeeded. A failed, cancelled or timed-out lane, or a
+  # lanes job that never ran, turns it red. `always()` so a red lane still produces a red Verify, never
+  # a skipped one (a skipped check can read as passing); the event clause keeps drafts and Dependabot
+  # skipped exactly as the lanes are. Check name `Verify` is the contract: do not rename this job.
+  verify:
+    name: Verify
+    needs: lanes
+    if: >
+      always() && (github.event_name == 'push' ||
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && github.event.pull_request.draft != true)) &&
+      (github.event_name != 'pull_request' || github.actor != 'dependabot[bot]'))
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Every lane passed
+        env:
+          LANES_RESULT: ${{ needs.lanes.result }}
+        run: |
+          echo "lanes: ${LANES_RESULT}"
+          if [ "$LANES_RESULT" != "success" ]; then
+            echo "::error title=Verify::the lanes ended '${LANES_RESULT}' (a lane failed, was cancelled or did not run); open the Lane jobs of this run"
+            exit 1
+          fi
+
+      # Campaign report coverage (R-442), the check the single Verify ran after its jest pass: merge the
+      # jest lanes' reports (scripts/ci-lanes.mjs --merge-campaign; api is whole only when all four api
+      # writers uploaded) and run campaign-check with full enforcement (no RF_VERIFY_LANE here). Plain
+      # node, no install: campaign-check imports nothing from node_modules. Not on a master push (three
+      # lanes) and not on a self-hosted dispatch (its `full` lane ran campaign-check inside verify). A
+      # self-hosted-lanes dispatch runs the 9 PR lanes, so it merges here like a PR.
+      - if: github.event_name != 'push' && inputs.runner != 'self-hosted'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.lanes.outputs.head || needs.lanes.outputs.sha }}
+          fetch-depth: ${{ fromJSON(needs.lanes.outputs.base != '' && '0' || '1') }}
+          persist-credentials: false
+      - name: Tested merge
+        if: needs.lanes.outputs.base != ''
+        env:
+          BASE: ${{ needs.lanes.outputs.base }}
+          HEAD_SHA: ${{ needs.lanes.outputs.head }}
+          WANT: ${{ needs.lanes.outputs.sha }}
+          BASE_REF: ${{ github.base_ref }}
+        run: bash -c "$RF_TESTED_MERGE"
+      - if: github.event_name != 'push' && inputs.runner != 'self-hosted'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - if: github.event_name != 'push' && inputs.runner != 'self-hosted'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: campaign-*
+          path: ${{ runner.temp }}/campaign
+      - name: Campaign report coverage (merged lane reports)
+        if: github.event_name != 'push' && inputs.runner != 'self-hosted'
+        run: node scripts/ci-lanes.mjs --merge-campaign "$RUNNER_TEMP/campaign" && node scripts/campaign-check.mjs
+
+  # ─── parity: every spec file the lanes must run is in exactly one lane (SA-1250) ────────────────
+  # Also checks that the matrix above lists exactly the lanes of LANES (`--parity` reads this file).
+  # The same `if:` as the lanes, so drafts and Dependabot are skipped alike and the master push runs it.
   parity:
     name: Parity
+    needs: resolve
     if: >
+      github.event_name == 'push' ||
       (github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'pull_request' && github.event.pull_request.draft != true)) &&
       (github.event_name != 'pull_request' || github.actor != 'dependabot[bot]')
@@ -438,7 +613,19 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.resolve.outputs.head || needs.resolve.outputs.sha }}
+          fetch-depth: ${{ fromJSON(needs.resolve.outputs.base != '' && '0' || '1') }}
           persist-credentials: false
+      # Its "HEAD is now at <sha> Merge <head> into <base>" line is what scripts/fleet/verdicts.mjs
+      # testedBase reads from this job's log.
+      - name: Tested merge
+        if: needs.resolve.outputs.base != ''
+        env:
+          BASE: ${{ needs.resolve.outputs.base }}
+          HEAD_SHA: ${{ needs.resolve.outputs.head }}
+          WANT: ${{ needs.resolve.outputs.sha }}
+          BASE_REF: ${{ github.base_ref }}
+        run: bash -c "$RF_TESTED_MERGE"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ env.NODE_VERSION }}
@@ -501,7 +688,7 @@ jobs:
   # already reported success, so it exits on its first attempt instead of ~32.
   #
   # It no longer `needs:` the correctness jobs, because they no longer run on the
-  # master push at all (see the verify job). Nothing is lost: `needs` only ever
+  # master push at all except the cross-cutting lanes (rule 3). Nothing is lost: `needs` only ever
   # deferred this job, and the deploy-readiness gate below already refuses to run
   # against a deployment that is not this commit.
   #
@@ -532,7 +719,7 @@ jobs:
     if: >
       (github.event_name == 'deployment_status' && github.event.deployment_status.state == 'success') ||
       github.event_name == 'repository_dispatch' ||
-      (github.event_name == 'workflow_dispatch' && inputs.runner != 'self-hosted')
+      (github.event_name == 'workflow_dispatch' && !startsWith(inputs.runner, 'self-hosted'))
     outputs:
       run: ${{ steps.freshness.outputs.run }}
       reason: ${{ steps.freshness.outputs.reason }}
@@ -932,6 +1119,14 @@ jobs:
         timeout-minutes: 40
         run: npx playwright test --global-timeout=2280000
         env:
+          # P6: app health only. The marketing-site projects run nightly in e2e-marketing-nightly.yml
+          # (apps/web/lib/e2e-suites.ts; scripts/ci/e2e-suites.test.mjs pins both sides).
+          E2E_SUITE: app
+          # C5: one retry, not the config default of 2 (lib/e2e-run-options.ts). Over 19 after-deploy runs
+          # (2026-11-29/30) a retry rescued 1 test, while 48-66 retries a run spent the 38-minute budget on
+          # tests that failed all 3 attempts. A flaky test goes in e2e/quarantine.json (@quarantine), not
+          # into more retries. Pinned by scripts/ci/e2e-quarantine-wiring.test.mjs.
+          E2E_RETRIES: "1"
           PLAYWRIGHT_BASE_URL: ${{ secrets.PLAYWRIGHT_BASE_URL || 'https://routeflowweb-production.up.railway.app' }}
           PLAYWRIGHT_TENANT_SLUG: ${{ secrets.PLAYWRIGHT_TENANT_SLUG || 'e2e-routeflow' }}
           # Optional — see the job comment. Empty (secret absent) = seed skipped.

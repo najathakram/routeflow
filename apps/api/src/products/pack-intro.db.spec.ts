@@ -130,6 +130,8 @@ describeDb("SA-946 / SA-961: a product's first units per box", () => {
         {
           packPrecondition: "client",
           actorId: null,
+          // W-1504 R9: the editor is the STAFF cost door, as products.controller.ts passes it
+          costVia: "STAFF",
         } as any,
       ),
     );
@@ -212,6 +214,18 @@ describeDb("SA-946 / SA-961: a product's first units per box", () => {
     expect([Number(spent.qty), Number(spent.remainingQty), Number(spent.unitCost)]).toEqual([
       40, 0, 1.5,
     ]);
+
+    // W-1504 R9 (#4702 R-588): the box answer's scaled standard cost writes ONE cost row, in the save's transaction.
+    const costRows = await prisma.auditLog.findMany({
+      where: { entityId: p.id, action: "product.cost-changed" },
+    });
+    expect(costRows).toHaveLength(1);
+    expect(costRows[0]).toMatchObject({ userId: null, impersonatedBy: null });
+    expect(costRows[0].meta).toMatchObject({
+      via: "STAFF",
+      before: { standardCost: 3 },
+      after: { standardCost: 0.3 },
+    });
   });
 
   it("PI-3: the box answer appends one adjustment and one cost row, and one audit row", async () => {

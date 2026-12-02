@@ -42,6 +42,12 @@ jest.mock("@/lib/api/inventory", () => ({
   useCreatePurchaseOrder: () => ({ mutate: createMutate, isPending: false }),
   useReceivePurchaseOrder: () => ({ mutate: receiveMutate, isPending: false }),
   useUpdatePurchaseOrder: () => ({ mutate: jest.fn(), isPending: false }),
+  useStockPositions: () => ({
+    data: new Map(),
+    isLoading: false,
+    isError: false,
+    refetch: jest.fn(),
+  }),
 }));
 
 // Create PO's scan bar and full-name sort read the product catalog; nothing matches here.
@@ -233,11 +239,11 @@ describe("PurchaseOrdersTab", () => {
     };
     render(<PurchaseOrdersTab suppliers={[supplier]} products={products} />);
     const row = (n: string) => screen.getByText(n).closest("tr") as HTMLElement;
-    expect(within(row("PO-A")).getByTitle("Send")).toBeInTheDocument();
+    expect(within(row("PO-A")).getByTitle("Send to supplier")).toBeInTheDocument();
     expect(within(row("PO-A")).queryByTitle("Receive")).toBeNull();
     expect(within(row("PO-B")).getByTitle("Receive")).toBeInTheDocument();
     expect(within(row("PO-C")).getByTitle("Receive")).toBeInTheDocument();
-    expect(within(row("PO-D")).queryByTitle("Send")).toBeNull();
+    expect(within(row("PO-D")).queryByTitle("Send to supplier")).toBeNull();
     expect(within(row("PO-D")).queryByTitle("Receive")).toBeNull();
     expect(within(row("PO-D")).getByText("Closed")).toBeInTheDocument();
   });
@@ -316,12 +322,36 @@ describe("PurchaseOrdersTab", () => {
     expect(within(row).getByText(formatMoney(42.5))).toBeInTheDocument();
   });
 
-  it("send button fires the send mutation for that PO", () => {
+  it("W-1477 S3b: the row's Send to supplier opens the send dialog and emails that PO", () => {
+    listData = {
+      data: [
+        po({
+          id: "a",
+          poNumber: "PO-A",
+          status: "DRAFT",
+          supplier: { ...supplier, email: "orders@acme.test" },
+        }),
+      ],
+    };
+    render(<PurchaseOrdersTab suppliers={[supplier]} products={products} />);
+    fireEvent.click(screen.getByTitle("Send to supplier"));
+    expect(sendMutate).not.toHaveBeenCalled();
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByLabelText("Email to")).toHaveValue("orders@acme.test");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Send" }));
+    expect(sendMutate).toHaveBeenCalledWith(
+      { id: "a", email: true, to: "orders@acme.test" },
+      expect.any(Object),
+    );
+    expect(closeMutate).not.toHaveBeenCalled();
+  });
+
+  it("W-1477 S3b: a row whose supplier has no email cannot be sent from the list, and says why", () => {
     listData = { data: [po({ id: "a", poNumber: "PO-A", status: "DRAFT" })] };
     render(<PurchaseOrdersTab suppliers={[supplier]} products={products} />);
-    fireEvent.click(screen.getByTitle("Send"));
-    expect(sendMutate).toHaveBeenCalledWith("a", expect.any(Object));
-    expect(closeMutate).not.toHaveBeenCalled();
+    const button = screen.getByTitle("Send to supplier");
+    expect(button).toBeDisabled();
+    expect(button).toHaveAccessibleDescription("Add an email for this supplier to send the PO.");
   });
 
   it("expands a row into the detail with boxed quantities and Close on SENT", () => {

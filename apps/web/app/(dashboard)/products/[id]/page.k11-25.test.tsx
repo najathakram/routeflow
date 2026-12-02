@@ -59,6 +59,34 @@ let sales: {
 };
 
 jest.mock("@/lib/api/product-sales", () => ({ useProductSales: () => sales }));
+// W-1498: the Sales card reads the insights window; derive it from the same `sales` state (count 0 = never sold).
+jest.mock("@/lib/api/product-insights", () => ({
+  useProductInsights: () => ({
+    data: sales.data && {
+      window: { from: "2025-12-01", to: "2026-11-29", grain: "month", timezone: "UTC" },
+      totals: {
+        buyers: 1,
+        invoicedQtyPieces: 1,
+        returnedQtyPieces: 0,
+        netQtyPieces: 1,
+        lineNet: 1,
+        firstSaleAt: sales.data.summary.count === 0 ? null : "2026-01-05",
+        lastSaleAt: null,
+      },
+      price: { avgPerPiece: null },
+    },
+    isLoading: sales.isLoading,
+    isError: sales.isError,
+    refetch: sales.refetch,
+  }),
+  useProductSalesLines: () => ({
+    data: sales.data && { pages: [{ lines: sales.data.lines }] },
+    isLoading: sales.isLoading,
+    isError: sales.isError,
+    hasNextPage: false,
+    refetch: sales.refetch,
+  }),
+}));
 jest.mock("next/navigation", () => ({
   useParams: () => ({ id: "p1" }),
   useRouter: () => ({ push: jest.fn() }),

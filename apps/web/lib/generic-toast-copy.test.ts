@@ -174,7 +174,7 @@ describe("genericToastCopy: codes users rely on", () => {
     }
     expect(
       genericToastCopy(err(409, { code: API_ERROR_CODES.EXTERNAL_PAYMENT_USE_CATCHUP })),
-    ).toMatch(/invoiced directly/);
+    ).toMatch(/billed by invoice, so plan changes go through us/); // AUTOPAY-1 W2.7
     // CATCHUP_MANUAL_PERIOD_AHEAD now means only "a manual activation recorded without a paid period"
     expect(
       genericToastCopy(err(409, { code: API_ERROR_CODES.CATCHUP_MANUAL_PERIOD_AHEAD })),
@@ -1114,7 +1114,12 @@ describe("genericToastCopy: SA-1547 PR-5a plan-pick refusals (SA-C)", () => {
     [
       409,
       API_ERROR_CODES.PLAN_PICK_ASK_FOR_LINK,
-      "To pay for a new plan, ask us for a payment link.",
+      "Your plan can't be changed here yet. Contact us to change your plan.",
+    ],
+    [
+      409,
+      API_ERROR_CODES.SUBSCRIBE_YEARLY_PLAN,
+      "Your plan is billed yearly, so plan changes go through us. Contact us to change your plan.",
     ],
   ])("%i %s maps to its sentence, never the server message", (status, code, sentence) => {
     const copy = genericToastCopy(err(status, { code }));

@@ -3,9 +3,11 @@
  * `Verify` job in ci.yml.
  *
  *  - `.github/workflows/control.yml` has the triggers, the runner, the timeout, the control-only
- *    install and the three scripts the ruling asks for, and the same `if:` as ci.yml's Verify job;
- *  - ci.yml's Verify step sets `VERIFY_EXCLUDE` to include `@routeflow/control`, so product PRs
+ *    install and the three scripts the ruling asks for, and ci.yml's lanes `if:` minus the push clause;
+ *  - ci.yml's lane step sets `VERIFY_EXCLUDE` to include `@routeflow/control`, so product PRs
  *    neither run nor wait on control (scripts/verify-turbo.mjs honours it);
+ *  - LANES (2026-11-30): ci.yml's `lanes` matrix lists the 9 lanes (fail-fast: false) and exactly one
+ *    job is named `Verify`: it needs the lanes and is red unless every lane succeeded;
  *  - COVERAGE: every repo path control's specs (or its running server) read outside apps/control is
  *    matched by a `paths:` glob in control.yml. Otherwise a PR that edits such a file would break a
  *    control spec while the workflow that runs it never starts, and Verify no longer runs control.
@@ -260,29 +262,77 @@ describe("control.yml — its own CI job (lead ruling 2026-10-01)", () => {
     expect(runs[0]).toMatch(/^npm ci /);
   });
 
-  it("carries the SAME `if:` as ci.yml's Verify job (drafts and dependabot[bot] skipped, dispatch allowed)", () => {
+  it("carries ci.yml's lanes `if:` minus its master-push clause (drafts and dependabot[bot] skipped, dispatch allowed)", () => {
+    // ci.yml's lanes also run on the master push (rule 3, 2026-11-30); control does not (no push trigger).
     const mine = jobIf(CONTROL_YML, "control");
-    const theirs = jobIf(CI_YML, "verify");
-    expect(mine).toBe(theirs);
+    const theirs = jobIf(CI_YML, "lanes");
+    expect(theirs).toBe(`github.event_name == 'push' || ${mine}`);
+    expect(jobIf(CI_YML, "parity")).toBe(theirs);
     expect(mine).toContain("github.event_name == 'workflow_dispatch'");
     expect(mine).toContain("github.event.pull_request.draft != true");
     expect(mine).toContain("github.actor != 'dependabot[bot]'");
   });
 });
 
+/** The lane ids the PR matrix must list, in LANES order (scripts/ci-lanes.self-test.mjs pins them to LANES). */
+const PR_LANES = [
+  "chain",
+  "api-unit-1/3",
+  "api-unit-2/3",
+  "api-unit-3/3",
+  "api-scripts",
+  "api-repo-truth",
+  "web-1/2",
+  "web-2/2",
+  "mobile+packages",
+];
+
+/** The three JSON lists of the lanes job's `lane: ${{ fromJSON(...) }}` line: [self-hosted, push, PR]. */
+function matrixLists(text: string): string[][] {
+  const job = block(text, /^ {2}lanes:\s*$/, 2);
+  const line = job.find((l) => /^ {8}lane: \$\{\{ fromJSON\(.*\) \}\}\s*$/.test(l));
+  expect(line).toBeDefined();
+  return [...(line as string).matchAll(/'(\[[^']*\])'/g)].map((m) => JSON.parse(m[1]) as string[]);
+}
+
+describe("ci.yml — the lanes matrix and its one final Verify gate (owner 2026-11-30)", () => {
+  it("lanes is a fail-fast: false matrix: PR = the 9 lanes, master push = the cross-cutting 3, self-hosted = full", () => {
+    const job = block(CI_YML, /^ {2}lanes:\s*$/, 2).join("\n");
+    expect(job).toMatch(/^ {6}fail-fast: false\s*$/m);
+    expect(job).toMatch(/^ {4}name: Lane \$\{\{ matrix\.lane \}\}\s*$/m);
+    expect(matrixLists(CI_YML)).toEqual([
+      ["full"],
+      ["chain", "api-repo-truth", "mobile+packages"],
+      PR_LANES,
+    ]);
+  });
+
+  it("exactly one job is named Verify: it needs lanes, runs always(), and is red unless lanes succeeded", () => {
+    const named = code(CI_YML).filter((l) => /^ {4}name: Verify\s*$/.test(l));
+    expect(named).toHaveLength(1);
+    const job = block(CI_YML, /^ {2}verify:\s*$/, 2).join("\n");
+    expect(job).toMatch(/^ {4}name: Verify\s*$/m);
+    expect(job).toMatch(/^ {4}needs: lanes\s*$/m);
+    expect(jobIf(CI_YML, "verify")).toBe(`always() && (${jobIf(CI_YML, "lanes")})`);
+    expect(job).toMatch(/LANES_RESULT: \$\{\{ needs\.lanes\.result \}\}/);
+    expect(job).toMatch(/if \[ "\$LANES_RESULT" != "success" \]; then/);
+    expect(job).toMatch(/exit 1/);
+  });
+});
+
 describe("ci.yml — Verify no longer runs control", () => {
-  it("the Verify step sets VERIFY_EXCLUDE to include @routeflow/control", () => {
-    const step = block(
-      CI_YML,
-      /^ {6}- name: Verify \(lockfile, bug-signature scan, types, lint, tests\)\s*$/,
-      6,
-    );
-    // SA-1195 K2 / W-1514: the step runs `npm run verify` under the session-kill budget wrapper, after
-    // one runner-size notice. The command inside stays exactly `npm run verify`, byte-identical to the
-    // pre-push hook. A group-kill `timeout` is not enough: turbo's tasks leave its process group.
+  it("the lane step sets VERIFY_EXCLUDE to include @routeflow/control", () => {
+    const step = block(CI_YML, /^ {6}- name: Verify lane\s*$/, 6);
+    // SA-1195 K2 / W-1514: chain/full run `npm run verify` under the session-kill budget wrapper, after
+    // one runner-size notice; the jest lanes run ci-lanes --run under the same wrapper. The command
+    // stays exactly `npm run verify`, byte-identical to the pre-push hook. A group-kill `timeout` is not
+    // enough: turbo's tasks leave its process group.
     expect(step.join("\n")).toMatch(/^ {8}run: \|\s*$/m);
     expect(step.join("\n")).toMatch(
-      /^ {10}bash scripts\/ci-budget\.sh \d+m 60 npm run verify\s*$/m,
+      /^ {12}bash scripts\/ci-budget\.sh \d+m 60 npm run verify\s*$/m,
+    );
+    expect(step.join("\n")).toMatch(
+      /^ {12}bash scripts\/ci-budget\.sh \d+m 60 node scripts\/ci-lanes\.mjs --run "\$LANE"\s*$/m,
     );
     expect(step.filter((l) => /^\s*timeout\s/.test(l))).toHaveLength(0);
     expect(step.filter((l) => /npm run verify/.test(l))).toHaveLength(1);
@@ -302,20 +352,22 @@ describe("ci.yml — Verify no longer runs control", () => {
     expect(code(CI_YML).filter((l) => /VERIFY_EXCLUDE:/.test(l)).length).toBe(1);
   });
 
-  it("the Verify step's session kill lands before the job cap: budget + kill grace <= cap - 3 (SA-1195 A1)", () => {
-    // The cap counts from job start, and Verify starts up to about 2.5 min in (setup steps), so the
+  it("every lane's session kill lands before the job cap: budget + kill grace <= cap - 3 (SA-1195 A1)", () => {
+    // The cap counts from job start, and a lane starts up to about 2.5 min in (setup steps), so the
     // step's own timeout has to fire, kill grace included, at least 3 min before the cap. Otherwise
     // GitHub's cancel wins and leaves no log. Changing either number alone fails here.
-    const job = block(CI_YML, /^ {2}verify:\s*$/, 2).join("\n");
+    const job = block(CI_YML, /^ {2}lanes:\s*$/, 2).join("\n");
     const cap = /^ {4}timeout-minutes:\s*(\d+)\s*$/m.exec(job);
     expect(cap).not.toBeNull();
-    const wrap = /^ {10}bash scripts\/ci-budget\.sh (\d+)m (\d+) npm run verify\s*$/m.exec(job);
-    expect(wrap).not.toBeNull();
-    const budgetMinutes = Number((wrap as RegExpExecArray)[1]);
-    const graceMinutes = Math.ceil(Number((wrap as RegExpExecArray)[2]) / 60);
-    expect(budgetMinutes + graceMinutes).toBeLessThanOrEqual(
-      Number((cap as RegExpExecArray)[1]) - 3,
-    );
+    const wraps = [...job.matchAll(/^ {12}bash scripts\/ci-budget\.sh (\d+)m (\d+) \S/gm)];
+    expect(wraps).toHaveLength(2);
+    for (const wrap of wraps) {
+      const budgetMinutes = Number(wrap[1]);
+      const graceMinutes = Math.ceil(Number(wrap[2]) / 60);
+      expect(budgetMinutes + graceMinutes).toBeLessThanOrEqual(
+        Number((cap as RegExpExecArray)[1]) - 3,
+      );
+    }
   });
 });
 

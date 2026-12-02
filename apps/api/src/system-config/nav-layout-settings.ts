@@ -1,5 +1,6 @@
-import { BadRequestException } from "@nestjs/common";
+import { BadRequestException, Logger } from "@nestjs/common";
 import type { NavLayout, NavPreset } from "@routeflow/types";
+import type { SystemConfigService } from "./system-config.service";
 
 /**
  * The per-tenant sidebar layout (SA-1209): the key, the limit, the tolerant reader and the shape check.
@@ -86,4 +87,67 @@ export function validateNavLayoutInput(raw: unknown): NavLayout {
   return "preset" in v
     ? { pinned, order, hidden, preset: v.preset as NavPreset }
     : { pinned, order, hidden };
+}
+
+// ── W-1499 S1 (item 34 S1): the ONE writer of the layout, audited ─────────────────────────────────────────
+// The PATCH and (later) the W-1501 presets both call this, so the shape check and the audit row never fork.
+
+export interface NavLayoutWriteDeps {
+  /**
+   * The tenant-scoped config store: it refuses a write with no tenant. Typed by the service's name so the SA-1102
+   * caller census sees and classifies this writer's read and write (R-567).
+   */
+  svc: Pick<SystemConfigService, "get" | "set">;
+  auditLog: { create(args: { data: Record<string, unknown> }): Promise<unknown> };
+}
+
+export interface NavLayoutActor {
+  tenantId: string;
+  userId: string | null;
+  /** The platform admin who really acted, under impersonation. */
+  impersonatedBy?: string | null;
+}
+
+/**
+ * Validate (a 400 before anything is read or written), store, then write one audit row with the layout before and
+ * after. The audit write never fails the save (the AuditService rule): a failure is logged and the save stands.
+ */
+export async function writeNavLayout(
+  deps: NavLayoutWriteDeps,
+  raw: unknown,
+  actor: NavLayoutActor,
+): Promise<NavLayout> {
+  const layout = validateNavLayoutInput(raw);
+  const before = parseNavLayoutSettings(await deps.svc.get(NAV_LAYOUT_CONFIG_KEY));
+  const stored = JSON.stringify(layout);
+  await deps.svc.set(NAV_LAYOUT_CONFIG_KEY, stored);
+  const after = parseNavLayoutSettings(stored);
+  const reset = after.pinned.length === 0 && after.order.length === 0 && after.hidden.length === 0;
+  try {
+    await deps.auditLog.create({
+      data: {
+        tenantId: actor.tenantId,
+        userId: actor.userId,
+        // Audit action names, not config keys (so no `const`: the settings-registry scan reads those as keys).
+        action: reset ? "settings.navLayout.reset" : "settings.navLayout.update",
+        entityType: "SystemConfig",
+        entityId: NAV_LAYOUT_CONFIG_KEY,
+        impersonatedBy: actor.impersonatedBy ?? null,
+        meta: { before, after },
+      },
+    });
+  } catch (err: unknown) {
+    // R-567 LOW: name the tenant and the failure (the code when there is one, else the message), so it can be found
+    const e = err as { code?: unknown; message?: unknown } | null;
+    const why =
+      typeof e?.code === "string" || typeof e?.code === "number"
+        ? String(e.code)
+        : typeof e?.message === "string"
+          ? e.message
+          : "unknown error";
+    new Logger("writeNavLayout").error(
+      `Failed to write the sidebar layout audit row for tenant ${actor.tenantId}: ${why}`,
+    );
+  }
+  return after;
 }

@@ -52,7 +52,12 @@ import { applyCouponStateTx, readCouponStateFromStripe } from "./coupon-state";
 import { markNeedsReconcile } from "./needs-reconcile";
 import { NO_COUPON } from "./coupon-unbilled";
 import { b58GuardRefusal } from "./b58-guard";
-import { assertSubscribeNotAnnual } from "./subscribe-cycle-guard";
+import {
+  assertSubscribeNotAnnual,
+  assertSubscribeNotYearlyRow,
+  billingIntervalOf,
+  SUBSCRIBE_YEARLY_PLAN_MESSAGE,
+} from "./subscribe-cycle-guard";
 import { withAdvisoryLock, LockTimeoutError, LockUnavailableError } from "../common/db-locks";
 import {
   BILLING_EVENTS,
@@ -78,7 +83,7 @@ import { billingPauseMode, paymentReinstatable } from "./dunning-config";
 import { adminLockedRefusal } from "./admin-lock-refusal";
 import { transitionToActiveTx, type PauseExit } from "./transition-to-active";
 import { CUSTOM_FEE_UNCHANGED, priceOverrideOf, prorationAllowedFor } from "./price-override";
-import type { AddonBillingMode } from "@routeflow/types";
+import type { AddonBillingMode, PlanChangeAction } from "@routeflow/types";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { ADMIN_AUDIT_ENTITY, AdminAuditAction } from "../platform-admin/audit-actions.constant";
 import { randomUUID } from "crypto";
@@ -131,7 +136,12 @@ import { TENANT_PRICE_LOCK_SELF_SERVE_WAIT_MS, underTenantPriceLock } from "./pr
 import { CardFirstFlagService } from "./card-first-flag.service";
 import { isLinkPending } from "./link-pending";
 import { expireOpenCheckoutSessions } from "./open-checkout-session";
-import { planGateRefusal, selfServePlanGate, type PlanGateOp } from "./self-serve-plan-gate";
+import {
+  planGateRefusal,
+  selfServePlanGate,
+  type PlanGateOp,
+  type PlanGateOutcome,
+} from "./self-serve-plan-gate";
 import { beginStripeFirstPlanChange, planChangeArgs } from "./plan-change-flow";
 import {
   assertTenantLivePaymentsAllowed,
@@ -144,9 +154,6 @@ export interface SubscribeInput {
   cycle: Cycle;
   addons?: Array<{ sku: string; quantity?: number }>;
 }
-
-export type PlanChangeAction =
-  "SUBSCRIBE" | "UPGRADE" | "DOWNGRADE" | "NOOP" | "KEEP_CURRENT" | "CONTACT_SALES";
 
 // The refusal texts (custom, invite-only, off-ladder) and the published-catalog check live in
 // self-checkout-plan-pick.ts: subscribe and the card-first checkout pick share one copy of the rule.
@@ -166,6 +173,10 @@ export interface PlanChangePreview {
   action: PlanChangeAction;
   /** Prorated charge due now — set only for UPGRADE; null otherwise. */
   proratedNow: number | null;
+  /** CHECKOUT only (AUTOPAY-1 PR-1): the first full charge, the anchor the checkout session would use; the quote sends null otherwise. */
+  firstChargeAt?: Date | null;
+  /** CHECKOUT only (AUTOPAY-1 PR-1, C3): the plan's monthly the pick session bills (BillingService.checkoutPickLines); null otherwise. */
+  monthly?: number | null;
   /** When a scheduled DOWNGRADE takes effect (period end); null otherwise. */
   effectiveAt: Date | null;
   /** For UPGRADE: the renewal date is unchanged (instant, same-period application). */
@@ -331,11 +342,6 @@ function isAnnualStripeBilled(
   return billingIntervalOf(sub) !== "month";
 }
 
-/** The billing interval: `billingInterval` (a Stripe checkout stamps it; `cycle` stays MONTHLY), else the cycle. */
-function billingIntervalOf(sub: { billingInterval?: string | null; cycle?: unknown }): string {
-  return sub.billingInterval ?? (sub.cycle === "ANNUAL" ? "year" : "month");
-}
-
 /**
  * How a tenant's self-serve add-on is billed (owner rulings 2026-10-03):
  *  - STRIPE:   a Stripe subscription item (Stripe configured AND a `stripeSubId`).
@@ -367,6 +373,17 @@ export type AddonBilling = AddonBillingMode;
  * Payment rails (Stripe card capture) are orthogonal (BillingService/StripeService);
  * this service owns the internal entitlement state.
  */
+/**
+ * AUTOPAY-1 PR-G / W2: the ONE 503 for a card-first switch that cannot be read when the pick would go to Checkout. The plan
+ * gate and the quote both throw it; nothing copies its words (SA-C 7307573633).
+ */
+export function cardFirstUnavailable(): ServiceUnavailableException {
+  return new ServiceUnavailableException({
+    code: API_ERROR_CODES.CARD_FIRST_UNAVAILABLE,
+    message: "Couldn't change your plan right now. Nothing was changed. Try again in a moment.",
+  });
+}
+
 @Injectable()
 export class SubscriptionMutationService {
   constructor(
@@ -446,7 +463,30 @@ export class SubscriptionMutationService {
    * that chunk ships.
    */
   private async enforceCardFirst(tenantId: string, op: PlanGateOp): Promise<void> {
-    if (!this.cardFirst || !(await this.cardFirst.isEnabled())) return;
+    // AUTOPAY-1 PR-G: an unreadable flag still runs the gate; only its Checkout op is refused (below).
+    const flag = this.cardFirst ? await this.cardFirst.read() : "off";
+    if (flag === "off") return;
+    const outcome = await this.planGateOutcome(tenantId, op);
+    if (!outcome) return; // no tenant: the caller's own not-found handling owns this
+    if (flag === "unknown") {
+      // Checkout is the op that would make a card-less business ACTIVE for free; the rest answer as the flag off.
+      if (outcome.kind !== "CHECKOUT") return;
+      this.logger.error(
+        `card-first flag unreadable: refused ${op} for tenant ${tenantId} (would activate with no card)`,
+      );
+      throw cardFirstUnavailable();
+    }
+    if (outcome.kind === "PROCEED") return;
+    if (outcome.kind === "REFUSE") throw planGateRefusal(outcome.code);
+    throw planGateRefusal(API_ERROR_CODES.CHOOSE_PLAN_AT_CHECKOUT);
+  }
+
+  /**
+   * `selfServePlanGate`'s outcome for this tenant's `op`, from the facts it reads (status, card subscription, manual pay,
+   * a payment in flight); null when there is no tenant. It reads no switch: `enforceCardFirst` and the quote's route
+   * (AUTOPAY-1 PR-1, settings-billing.controller.ts) each check card-first first.
+   */
+  async planGateOutcome(tenantId: string, op: PlanGateOp): Promise<PlanGateOutcome | null> {
     const [tenant, sub] = await Promise.all([
       this.prisma.tenant.findUnique({
         where: { id: tenantId },
@@ -457,16 +497,13 @@ export class SubscriptionMutationService {
         select: { stripeSubId: true, externalPayment: true },
       }),
     ]);
-    if (!tenant) return; // the caller's own not-found handling owns this
+    if (!tenant) return null;
     const facts = {
       stripeSubId: sub?.stripeSubId ?? null,
       externalPayment: sub?.externalPayment ?? false,
     };
     const linkPending = await isLinkPending(this.prisma, tenantId, facts.stripeSubId);
-    const outcome = selfServePlanGate(tenant, facts, linkPending, op);
-    if (outcome.kind === "PROCEED") return;
-    if (outcome.kind === "REFUSE") throw planGateRefusal(outcome.code);
-    throw planGateRefusal(API_ERROR_CODES.CHOOSE_PLAN_AT_CHECKOUT);
+    return selfServePlanGate(tenant, facts, linkPending, op);
   }
 
   /** SA-733r M1: a tenant that owes an overdue invoice gets 409 PAYMENT_OVERDUE on every plan-mutation entry point. */
@@ -560,7 +597,7 @@ export class SubscriptionMutationService {
       }),
       this.prisma.tenantSubscription.findUnique({
         where: { tenantId },
-        select: { planKey: true, cycle: true, periodEnd: true },
+        select: { planKey: true, cycle: true, periodEnd: true, billingInterval: true },
       }),
     ]);
     // #2583 / SA-513: a deleted tenant is refused before the transaction.
@@ -573,6 +610,9 @@ export class SubscriptionMutationService {
       );
       throw adminLockedRefusal();
     }
+    // SA-1347: a yearly row is never changed by subscribe() (A5), refused before any Stripe side effect
+    // below, and again under the lock.
+    assertSubscribeNotYearlyRow(priorSub);
 
     // The plan we are changing FROM — resolved through the legacy enum, so a subscription
     // predating plans-as-data (planKey NULL) is ranked instead of read as "no plan".
@@ -698,6 +738,7 @@ export class SubscriptionMutationService {
             planVersionId: true,
             cycle: true,
             periodEnd: true,
+            billingInterval: true, // SA-1347: the yearly-row re-check under the lock
             priceOverrideMonthly: true,
             basePriceSnapshot: true,
             stripeSubId: true,
@@ -726,6 +767,8 @@ export class SubscriptionMutationService {
           message: "Your plan changed while this was being processed — please try again.",
         });
       }
+      // SA-1347: the yearly-row refusal again, on the row re-read under the lock, before any write.
+      assertSubscribeNotYearlyRow(lockedSub);
       // #2189 / SA-389 (1): the B58 guard again, on the LOCKED rows, before any write.
       const lockedRefusal = b58GuardRefusal({
         status: lockedTenant.status,
@@ -1133,7 +1176,20 @@ export class SubscriptionMutationService {
     // against — the cron only ever picks up a non-null downgradeEffectiveAt — so it routes to
     // SUBSCRIBE, which is what sets the period.
     const fromKey = this.resolveFromPlanKey(priorSub?.planKey, tenant?.plan);
+    // SA-1347: subscribe() refuses a yearly row (assertSubscribeNotYearlyRow), so the preview never routes
+    // one to SUBSCRIBE: every pick that is not NOOP / KEEP_CURRENT is a contact-us.
+    const yearlyRow = priorSub != null && billingIntervalOf(priorSub) !== "month";
+    const yearlyContact = (): PlanChangePreview => ({
+      action: "CONTACT_SALES",
+      proratedNow: null,
+      effectiveAt: null,
+      keepsRenewalAt: null,
+      fromPlanKey: fromKey,
+      seatAckRequired: false,
+      warning: SUBSCRIBE_YEARLY_PLAN_MESSAGE,
+    });
     if (tenant?.status !== "ACTIVE" || !priorSub || !fromKey || priorSub.periodEnd == null) {
+      if (yearlyRow) return yearlyContact();
       return {
         action: "SUBSCRIBE",
         proratedNow: null,
@@ -1186,6 +1242,7 @@ export class SubscriptionMutationService {
         seatAckRequired: false,
       };
     }
+    if (yearlyRow) return yearlyContact();
 
     // Fetched HERE, not at the top: `getPublishedCatalog()` is uncached and `proration.quote`
     // already runs it on every /billing/quote — the SUBSCRIBE/NOOP/KEEP_CURRENT returns above
@@ -2488,11 +2545,13 @@ export class SubscriptionMutationService {
   ): Promise<{
     lineItems: ReturnType<typeof checkoutAddonLineItem>[];
     skus: string[];
+    /** The catalog name of each line, `names[i]` for `lineItems[i]` (the pick confirm lists them). */
+    names: string[];
     /** Quiet reads only: add-ons dropped for an unparseable includedAtPlan (a user's checkout throws instead). */
     invalid: { sku: string; value: string }[];
   }> {
     const invalid: { sku: string; value: string }[] = [];
-    const none = { lineItems: [], skus: [], invalid };
+    const none = { lineItems: [], skus: [], names: [], invalid };
     // SA-693: a comp is a platform grant — never billed, so never a line and never a reason to refuse.
     const active = await this.prisma.tenantAddon.findMany({
       where: billableAddonWhere({ tenantId, active: true }),
@@ -2579,6 +2638,7 @@ export class SubscriptionMutationService {
         ),
       ),
       skus: billable.map((b) => b.def.sku),
+      names: billable.map((b) => b.def.name),
       invalid,
     };
   }

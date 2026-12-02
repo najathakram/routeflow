@@ -40,6 +40,7 @@ const VALUE: Record<string, unknown> = {
   qty: 1,
   deliveredTo: 0, // SA-1533 (s): staff take-off only; a buyer entry carrying it is refused
   correctDelivered: true, // SA-1546 M2: the staff opt-in of a delivered-line correction; a buyer entry carrying it is refused
+  billOnly: true, // IF-1S PR 2: the staff "kept" answer on a shipped line; a buyer entry carrying it is refused
   action: "CANCEL",
   substituteProductId: "x",
   unitLabel: "x",

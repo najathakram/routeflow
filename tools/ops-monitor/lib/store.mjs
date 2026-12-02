@@ -1,5 +1,6 @@
 // IO for the ops monitor: child processes, the tool-owned routeflow-specs clone, the lock, and
 // appending events (one commit per call, push with rebase retry, item-id collision repair).
+import { AsyncLocalStorage } from "node:async_hooks";
 import { execFile } from "node:child_process";
 import { limitedGit } from "./git-exec.mjs";
 import { randomUUID } from "node:crypto";
@@ -30,17 +31,73 @@ export { RegistryUnavailable };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// The specs-lock hold this async call chain runs in ({ until }), or undefined outside one.
+const held = new AsyncLocalStorage();
+
+/** No auto gc or maintenance inline: a repack under disk load hung a commit 120 s under the lock (12-02). */
+export const GIT_NO_AUTO_GC = ["-c", "gc.auto=0", "-c", "maintenance.auto=false"];
+
+/**
+ * File edits in the clone inside a hold need lease left to reach their commit: a write the lease cuts
+ * off before `git add` leaves a dirty tree the next holder cannot rebase over (R-875). Throws when
+ * inside a hold with under WRITE_FENCE_MS left; a no-op outside one.
+ */
+export const WRITE_FENCE_MS = 5000;
+export function fenceWrites(what) {
+  const lease = held.getStore();
+  if (lease && lease.until - Date.now() < WRITE_FENCE_MS)
+    throw new Error(`specs lock lease nearly spent; ${what} not written`);
+}
+
+/**
+ * Removes <cwd>/.git/index.lock when our own killed git left it: written during our call AND before
+ * our lease ended (plus half the takeover grace, for the kill's own latency). The lease hands the
+ * lock over at until + LEASE_GRACE_MS whether or not our kill has settled, so a lock written later
+ * is a successor's, live, and never ours to remove (R-875). Git's exclusive create means no other
+ * git can replace our lock while it exists, so a lock that passes both bounds is ours.
+ */
+function clearOwnIndexLock(cwd, startedMs, until) {
+  const lock = join(cwd ?? ".", ".git", "index.lock");
+  try {
+    const m = statSync(lock).mtimeMs;
+    if (m < startedMs - 1000) return ""; // older than our call: not ours
+    if (m > until + LEASE_GRACE_MS / 2)
+      return "; left the index.lock (written after this lease ended: a successor's)";
+    rmSync(lock);
+    return `; removed the index.lock it left`;
+  } catch {
+    return "";
+  }
+}
+
 /** Runs a command without a shell. Never rejects; a missing binary resolves to code 127. */
 export function exec(cmd, args = [], opts = {}) {
   const { cwd, timeoutMs = 60000, env, input, gitRun = limitedGit } = opts;
-  // Every git call: process-group timeout, global concurrency cap, non-interactive env. The 60 s
-  // default below is for non-git commands only; git uses the caller's timeoutMs, else
-  // OPS_GIT_TIMEOUT_MS (default 120 s) from git-exec.
+  // Every git call: process-group timeout, global concurrency cap, non-interactive env, no auto gc.
+  // The 60 s default below is for non-git commands only; git uses the caller's timeoutMs, else
+  // OPS_GIT_TIMEOUT_MS (default 120 s) from git-exec. Inside a specs-lock hold, git also stops at the
+  // lease's end (git-exec counts that deadline from the moment it actually spawns).
   if (cmd === "git") {
-    return gitRun(args, { cwd, env, input, timeoutMs: opts.timeoutMs }).catch((e) => ({
+    const lease = held.getStore();
+    if (lease && Date.now() >= lease.until)
+      return Promise.resolve({
+        code: 124,
+        stdout: "",
+        stderr: "specs lock lease spent; git not started",
+      });
+    const startedMs = Date.now();
+    return gitRun([...GIT_NO_AUTO_GC, ...args], {
+      cwd,
+      env,
+      input,
+      timeoutMs: opts.timeoutMs,
+      deadline: lease?.until,
+    }).catch((e) => ({
       code: 1,
       stdout: "",
-      stderr: String(e?.message ?? e),
+      stderr:
+        String(e?.message ?? e) +
+        (lease && e?.code === "GIT_TIMEOUT" ? clearOwnIndexLock(cwd, startedMs, lease.until) : ""),
     }));
   }
   return new Promise((resolve) => {
@@ -83,6 +140,21 @@ const git = (dir, args, opts = {}) =>
   exec("git", args, { ...opts, cwd: dir, env: { GIT_TERMINAL_PROMPT: "0", ...(opts.env ?? {}) } });
 
 const HEARTBEAT_MS = 15000;
+// A hold's lease: the heartbeat proves the process lives, not that the hold makes progress (12-02:
+// a hung git kept the lock 365 s with a fresh heartbeat). Git inside the hold stops at the lease's
+// end, the heartbeat stops with it, and past the lease plus a grace a waiter takes over: by then no
+// git of the old holder can still be writing. 180 s: a whole specs pass (pull, commits, push) in
+// one hold, above the 120 s single-git timeout; a 60 s lease killed a healthy test commit under the
+// PC's verify load (12-02 08:05Z).
+export const LEASE_MS = 180000;
+export const LEASE_GRACE_MS = 2000;
+const WAIT_MS = LEASE_MS + LEASE_GRACE_MS + 13000; // a writer outlasts the longest legal hold
+
+/** True when the owner's lease (plus grace) has run out. Owners without a lease never expire here. */
+function leaseOver(owner, graceMs) {
+  const until = Date.parse(owner?.leaseUntil ?? "");
+  return Number.isFinite(until) && Date.now() > until + graceMs;
+}
 
 function readOwner(lock) {
   try {
@@ -105,13 +177,14 @@ function lockAgeMs(lock) {
 }
 
 /**
- * Takes <home>/specs.lock (a mkdir lock owned via owner.json {token,pid,host,at}, kept alive by a
- * heartbeat, stale after staleMs without one). Returns a release function that deletes the lock
- * only while owner.json still carries our token; null when `tryOnly` and the lock is busy.
+ * Takes <home>/specs.lock (a mkdir lock owned via owner.json {token,pid,host,at,leaseUntil}, kept
+ * alive by a heartbeat until the lease ends; stale after staleMs without a beat, or once the lease
+ * plus leaseGraceMs has passed). Returns a release function (with `.until`, the lease's end) that
+ * deletes the lock only while owner.json still carries our token; null when `tryOnly` and busy.
  */
 async function acquireLock(
   home,
-  { staleMs, waitMs, pollMs, heartbeatMs, tryOnly, _beforeReclaim },
+  { staleMs, waitMs, pollMs, heartbeatMs, leaseMs, leaseGraceMs, tryOnly, _beforeReclaim },
 ) {
   mkdirSync(home, { recursive: true });
   const lock = join(home, "specs.lock");
@@ -124,12 +197,14 @@ async function acquireLock(
       if (!["EEXIST", "EPERM", "EACCES"].includes(e.code)) throw e;
       const age = lockAgeMs(lock);
       if (age === null) continue; // vanished between mkdir and stat: retry now
-      if (age > staleMs) {
+      const expired = leaseOver(readOwner(lock), leaseGraceMs);
+      if (age > staleMs || expired) {
         // Atomic rename so only one waiter reclaims a stale lock. The judgment and the rename are
         // not one step: if the holder refreshed it, or another waiter reclaimed it and a new
         // holder took it, in between, the lock we renamed is a live one. Two tells: its token
         // differs from the one judged stale (a new holder), or its owner.json is fresher than
-        // the stale threshold (the same holder heartbeated). Either way give it back and wait.
+        // the stale threshold (the same holder heartbeated; a spent lease is not revived by a beat).
+        // Either way give it back and wait.
         const judged = readOwner(lock)?.token ?? null;
         _beforeReclaim?.();
         const trash = `${lock}.stale-${process.pid}-${Date.now()}`;
@@ -139,11 +214,12 @@ async function acquireLock(
           continue; // someone else reclaimed it
         }
         let refreshed = false;
-        try {
-          refreshed = Date.now() - statSync(join(trash, "owner.json")).mtimeMs <= staleMs;
-        } catch {
-          /* no owner.json: nothing proves it alive */
-        }
+        if (!expired)
+          try {
+            refreshed = Date.now() - statSync(join(trash, "owner.json")).mtimeMs <= staleMs;
+          } catch {
+            /* no owner.json: nothing proves it alive */
+          }
         if (refreshed || (readOwner(trash)?.token ?? null) !== judged) {
           try {
             renameSync(trash, lock);
@@ -162,11 +238,19 @@ async function acquireLock(
     }
   }
   const token = randomUUID();
+  const acquired = Date.now();
+  const until = acquired + leaseMs;
   const ownerPath = join(lock, "owner.json");
   try {
     writeFileSync(
       ownerPath,
-      JSON.stringify({ token, pid: process.pid, host: hostname(), at: new Date().toISOString() }),
+      JSON.stringify({
+        token,
+        pid: process.pid,
+        host: hostname(),
+        at: new Date(acquired).toISOString(),
+        leaseUntil: new Date(until).toISOString(),
+      }),
     );
   } catch (e) {
     rmSync(lock, { recursive: true, force: true });
@@ -175,6 +259,7 @@ async function acquireLock(
   const beat = setInterval(() => {
     try {
       if (readOwner(lock)?.token !== token) return clearInterval(beat); // no longer ours
+      if (Date.now() >= until) return clearInterval(beat); // lease spent: let it go stale
       const now = new Date();
       utimesSync(ownerPath, now, now);
     } catch {
@@ -182,10 +267,12 @@ async function acquireLock(
     }
   }, heartbeatMs);
   beat.unref?.();
-  return () => {
+  const release = () => {
     clearInterval(beat);
     if (readOwner(lock)?.token === token) rmSync(lock, { recursive: true, force: true });
   };
+  release.until = until;
+  return release;
 }
 
 /**
@@ -197,9 +284,11 @@ export async function withSpecsLock(
   {
     home,
     staleMs = 120000,
-    waitMs = 30000,
+    waitMs = WAIT_MS,
     pollMs = 100,
     heartbeatMs = HEARTBEAT_MS,
+    leaseMs = LEASE_MS,
+    leaseGraceMs = LEASE_GRACE_MS,
     _beforeReclaim,
   } = {},
 ) {
@@ -208,11 +297,13 @@ export async function withSpecsLock(
     waitMs,
     pollMs,
     heartbeatMs,
+    leaseMs,
+    leaseGraceMs,
     tryOnly: false,
     _beforeReclaim,
   });
   try {
-    return await fn();
+    return await held.run({ until: release.until }, fn);
   } finally {
     release();
   }
@@ -221,18 +312,26 @@ export async function withSpecsLock(
 /** Like withSpecsLock but never waits: `{ ran: false }` at once when busy, else `{ ran: true, value }`. */
 export async function tryWithSpecsLock(
   fn,
-  { home, staleMs = 120000, heartbeatMs = HEARTBEAT_MS } = {},
+  {
+    home,
+    staleMs = 120000,
+    heartbeatMs = HEARTBEAT_MS,
+    leaseMs = LEASE_MS,
+    leaseGraceMs = LEASE_GRACE_MS,
+  } = {},
 ) {
   const release = await acquireLock(home ?? opsHome(), {
     staleMs,
     waitMs: 0,
     pollMs: 0,
     heartbeatMs,
+    leaseMs,
+    leaseGraceMs,
     tryOnly: true,
   });
   if (!release) return { ran: false };
   try {
-    return { ran: true, value: await fn() };
+    return { ran: true, value: await held.run({ until: release.until }, fn) };
   } finally {
     release();
   }
@@ -801,6 +900,8 @@ export async function reconcileUnpushed(dir, { bugIds = new Set() } = {}) {
 
   // W-880: refuse a NUL-bearing file BEFORE the rewind, so a refusal never leaves commits unstaged.
   refuseIfNul(dir, [...new Set(ours.map((o) => o.file))], "repair");
+  // Fence before the rewind too: a refusal here leaves the unpushed commits as they were.
+  fenceWrites("the reconcile rewrite");
   const reset = await git(dir, ["reset", "--soft", "@{u}"]);
   if (reset.code !== 0)
     throw new Error(`could not rewind to repair events: ${reset.stderr.trim()}`);
@@ -893,6 +994,7 @@ async function doAppend(events, { dir, push, retries, bugIds, _beforePush, after
     files.set(f, (files.get(f) ?? "") + JSON.stringify(ev) + "\n");
   }
   refuseIfNul(dir, [...files.keys()], "append");
+  fenceWrites("the events append");
   for (const [f, text] of files) {
     const abs = join(dir, f);
     mkdirSync(dirname(abs), { recursive: true });

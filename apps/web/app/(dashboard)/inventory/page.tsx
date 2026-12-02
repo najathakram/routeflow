@@ -448,6 +448,12 @@ function StockTable({
                       Movements
                     </Link>
                     <Link
+                      href={`/products/${item.id}#h-sales`}
+                      className="text-xs text-brand-500 hover:underline"
+                    >
+                      Sales history
+                    </Link>
+                    <Link
                       href={`/products/${item.id}`}
                       className="text-xs text-brand-500 hover:underline"
                     >
@@ -1463,6 +1469,10 @@ export default function InventoryPage() {
 
   const { data: valuation } = useInventoryValuation();
 
+  // A viewer without cost access gets no valuation and every row's totalValue null: there is no figure to show,
+  // so the tile reads "—" (never $0.00) and gives no "record purchases" hint.
+  const stockValueKnown =
+    valuation != null || (stockItems as StockItem[]).some((item) => item.totalValue != null);
   const totalInventoryValue =
     valuation?.totalValue ??
     (stockItems as StockItem[]).reduce((sum, item) => sum + (item.totalValue ?? 0), 0);
@@ -1604,7 +1614,7 @@ export default function InventoryPage() {
             <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-navy/70">
               Stock Value (cost)
             </p>
-            {totalInventoryValue === 0 && (
+            {stockValueKnown && totalInventoryValue === 0 && (
               <span
                 title="Value is calculated from average cost per unit. Record purchase receipts in the Supplier Bills tab to populate costs."
                 className="cursor-help"
@@ -1614,7 +1624,7 @@ export default function InventoryPage() {
             )}
           </div>
           <p className="mt-1.5 font-mono text-lg font-semibold tabular-nums tracking-[-0.01em] text-navy md:text-2xl">
-            {formatMoney(totalInventoryValue)}
+            {stockValueKnown ? formatMoney(totalInventoryValue) : "—"}
           </p>
           {missingCostCount > 0 ? (
             <button
@@ -1631,6 +1641,7 @@ export default function InventoryPage() {
               {missingCostCount} missing cost{missingCostOnly ? " ✕" : ""}
             </button>
           ) : (
+            stockValueKnown &&
             totalInventoryValue === 0 && (
               <p className="mt-0.5 text-[10px] text-navy/70">
                 Based on average cost — record purchases to update

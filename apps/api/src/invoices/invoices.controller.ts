@@ -122,9 +122,12 @@ export class InvoicesController {
   ) {
     return this.invoicesService.recordStandalonePayment(dto, {
       source: "STAFF_ALLOCATION",
+      // W-1471 A2: the staff route compares each row's seenBalance with the fresh balance (rows without one: logged).
+      allocationCheck: "SEEN_MATCHES",
       actor: user?.sub ?? null,
       idempotencyKey: optionalIdempotencyKey(rawIdempotencyKey),
       refDedupe: refDedupeFromRequest(user, dto), // row 498: the staff "record anyway" flag
+      handSplit: { principal: user }, // W-1503 A3: this route only (shadow until the FINANCE switch-on)
     });
   }
 
@@ -225,8 +228,8 @@ export class InvoicesController {
     return this.invoicesService.updateTerms(id, dto);
   }
 
-  @Post(":id/send") send(@Param("id") id: string) {
-    return this.invoicesService.send(id);
+  @Post(":id/send") send(@Param("id") id: string, @CurrentUser() user: JwtPayload) {
+    return this.invoicesService.send(id, { principal: user }); // C-2: staff see the credit figures
   }
 
   /** Send the invoice as an actual email (marks as SENT). Optional `variant`
@@ -243,6 +246,7 @@ export class InvoicesController {
     const copyActorId = user?.impersonatedBy ? null : (user?.sub ?? null);
     return this.invoicesService.sendEmail(id, body?.email, variant, user?.sub ?? null, {
       copyActorId,
+      principal: user,
     });
   }
 

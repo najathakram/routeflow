@@ -3,6 +3,7 @@ import { buildOperatorNavIndex, type OperatorNavContext } from "./build-operator
 import {
   DEFAULT_NAV_LAYOUT,
   applyNavPreset,
+  PIN_CAP_LINE,
   editorRows,
   moveRow,
   navPresetOf,
@@ -127,7 +128,11 @@ describe("pin and hide", () => {
 
   it("pins up to 5; a sixth is refused with the reason and the layout is unchanged", () => {
     expect(togglePin(layout({ pinned: five.slice(0, 4) }), "/products").pinned).toEqual(five);
-    expect(pinBlock(layout({ pinned: five }), "/estimates")).toBe("You can pin up to 5 pages.");
+    // R-529 item 3 (mac-3 7303653921): the reason is the same full line the editor shows
+    expect(pinBlock(layout({ pinned: five }), "/estimates")).toBe(
+      "You can pin up to 5 pages. Unpin one to pin another.",
+    );
+    expect(PIN_CAP_LINE).toBe("You can pin up to 5 pages. Unpin one to pin another.");
     const full = layout({ pinned: five });
     expect(togglePin(full, "/estimates")).toBe(full);
   });

@@ -1,7 +1,9 @@
 // workflows.test.mjs: pins on .github/workflows (infra-l2, 2026-11-29).
 //   1. every third-party action is pinned to a full commit sha with its version in a comment;
 //   2. light-check covers every path ci.yml's paths-ignore hides from Verify;
-//   3. the new check names stay exactly as the merge script requires them.
+//   3. the new check names stay exactly as the merge script requires them;
+//   4. (W-1547) every tracked *.test.mjs outside apps/, packages/ and tools/ is run by CI: a workflow's
+//      `git ls-files '<glob>'` list or a verify-chain.txt row names it, or it is a known gap in KNOWN_UNRUN.
 // Pure text checks, no YAML package, so this runs with plain `node --test` and no install.
 
 import test from "node:test";
@@ -9,6 +11,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { execFileSync } from "node:child_process";
+import { prFilter, triggers } from "./path-filters.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const wfDir = path.join(repoRoot, ".github", "workflows");
@@ -132,12 +136,37 @@ test("light-check and tool-tests never install packages", () => {
 });
 
 test("the four PR checks cancel superseded runs, keyed on the PR number (minutes once private)", () => {
-  for (const f of ["light-check.yml", "pr-form.yml", "secrets-scan.yml", "tool-tests.yml"]) {
+  // light-check and tool-tests also run on the master push, keyed on the commit there so one merge
+  // never cancels another merge's run (ci.yml rule 3, 2026-11-30).
+  const key = {
+    "light-check.yml": "github\\.event\\.pull_request\\.number \\|\\| github\\.sha",
+    "pr-form.yml": "github\\.event\\.pull_request\\.number",
+    "secrets-scan.yml": "github\\.event\\.pull_request\\.number",
+    "tool-tests.yml": "github\\.event\\.pull_request\\.number \\|\\| github\\.sha",
+  };
+  for (const [f, k] of Object.entries(key)) {
     const text = workflows.find((w) => w.file === f).text;
     assert.match(
       text,
-      /^concurrency:\n {2}group: [\w-]+-\$\{\{ github\.event\.pull_request\.number \}\}\n {2}cancel-in-progress: true$/m,
+      new RegExp(
+        `^concurrency:\\n {2}group: [\\w-]+-\\$\\{\\{ ${k} \\}\\}\\n {2}cancel-in-progress: true$`,
+        "m",
+      ),
       `${f}: concurrency`,
+    );
+  }
+});
+
+test("light-check, tool-tests and ci.yml run on every master push, unfiltered (rule 3, master-green)", () => {
+  for (const f of ["light-check.yml", "tool-tests.yml", "ci.yml"]) {
+    const text = workflows.find((w) => w.file === f).text;
+    const push = /^ {2}push:\n((?: {4}.*\n|\s*#.*\n)*)/m.exec(text);
+    assert.ok(push, `${f}: no push trigger`);
+    assert.match(push[1], /^ {4}branches: \[master\]$/m, `${f}: push to master`);
+    assert.doesNotMatch(
+      push[1],
+      /paths(-ignore)?:/,
+      `${f}: the master push must not be path-filtered`,
     );
   }
 });
@@ -151,4 +180,256 @@ test("light-check and tool-tests set up Node 24 with the same setup-node pin as 
     assert.equal(pin.exec(text)?.[1], ciPin, `${f}: setup-node pin`);
     assert.match(text, /node-version: "24"/, `${f}: Node 24`);
   }
+});
+
+// ─── W-1547: every harness test file is run by CI ────────────────────────────────────────────────
+// The brief generator's and the cost reader's tests landed green while no CI job ran them (R-458/R-459).
+// A harness test is a tracked *.test.mjs outside apps/ and packages/ (their own runners) and tools/
+// (tool-tests runs tools through run-all and run-self-tests). It counts as run when a workflow's
+// `git ls-files '<glob>' ...` list matches it, or a verify-chain.txt row that is not local-only names it.
+
+// Known gaps that predate this guard. Each entry is a follow-up; the guard fails when one is fixed (stale entry).
+export const KNOWN_UNRUN = {
+  ".claude/skills/bug-swarm/scripts/cluster.test.mjs": "bug-swarm skill tests: no CI home yet",
+  ".claude/skills/bug-swarm/scripts/gate.test.mjs": "bug-swarm skill tests: no CI home yet",
+  ".claude/skills/bug-swarm/scripts/workflow.dry-run.test.mjs":
+    "bug-swarm skill tests: no CI home yet",
+  ".claude/skills/bug-swarm/scripts/worktree.test.mjs": "bug-swarm skill tests: no CI home yet",
+  "scripts/local-ci.test.mjs": "local-ci runner test: no CI home yet",
+};
+
+const HARNESS_EXCLUDED = /^(apps|packages|tools)\//;
+
+// git pathspec globs (no :(glob) magic): `*` and `?` match across "/" too.
+export function globToRegExp(glob) {
+  let re = "";
+  for (const ch of glob) {
+    if (ch === "*") re += ".*";
+    else if (ch === "?") re += ".";
+    else re += ch.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  }
+  return new RegExp(`^${re}$`);
+}
+
+// -> [{ file, glob }] for every quoted glob after `git ls-files` on a non-comment workflow line
+export function lsFilesGlobs(files) {
+  const out = [];
+  for (const { file, text } of files) {
+    for (const l of text.split("\n")) {
+      if (/^\s*#/.test(l)) continue;
+      const m = /git ls-files((?:\s+'[^']+')+)/.exec(l);
+      if (!m) continue;
+      for (const g of m[1].matchAll(/'([^']+)'/g)) out.push({ file, glob: g[1] });
+    }
+  }
+  return out;
+}
+
+// -> the commands of verify-chain.txt rows that also run in CI (local-only rows do not)
+export function ciChainCommands(chainText) {
+  const out = [];
+  for (const l of chainText.replace(/\r\n/g, "\n").split("\n")) {
+    if (!l.trim() || /^\s*#/.test(l)) continue;
+    const cols = l.split(" | ");
+    if (cols.length < 4) continue;
+    if (cols[1].split(",").includes("local-only")) continue;
+    out.push(cols.slice(3).join(" | "));
+  }
+  return out;
+}
+
+// -> the harness test files no CI step runs
+export function unrunHarnessTests(testFiles, globs, chainCommands) {
+  const res = globs.map((g) => globToRegExp(g.glob));
+  return testFiles
+    .filter((f) => /\.test\.mjs$/.test(f) && !HARNESS_EXCLUDED.test(f))
+    .filter((f) => !res.some((re) => re.test(f)))
+    .filter((f) => !chainCommands.some((c) => c.split(/\s+/).includes(f)));
+}
+
+const trackedTests = () =>
+  execFileSync("git", ["ls-files", "*.test.mjs"], { cwd: repoRoot, encoding: "utf8" })
+    .split("\n")
+    .filter(Boolean);
+const chainText = () => fs.readFileSync(path.join(repoRoot, "scripts", "verify-chain.txt"), "utf8");
+
+test("W-1547: every harness *.test.mjs is run by a CI glob or a CI verify-chain row", () => {
+  const files = trackedTests();
+  assert.ok(files.includes("scripts/ci/workflows.test.mjs"), "git ls-files found no tests; broken");
+  const unrun = unrunHarnessTests(files, lsFilesGlobs(workflows), ciChainCommands(chainText()));
+  const fresh = unrun.filter((f) => !(f in KNOWN_UNRUN));
+  assert.deepEqual(
+    fresh,
+    [],
+    `test files no CI step runs (add a glob or a verify-chain row):\n${fresh.join("\n")}`,
+  );
+  const stale = Object.keys(KNOWN_UNRUN).filter((f) => !unrun.includes(f));
+  assert.deepEqual(
+    stale,
+    [],
+    `KNOWN_UNRUN entries now run or gone; delete them:\n${stale.join("\n")}`,
+  );
+});
+
+test("W-1547: the brief and cost-reader tests run in tool-tests, which triggers on their folders", () => {
+  const tool = workflows.find((w) => w.file === "tool-tests.yml");
+  const globs = lsFilesGlobs([tool]).map((g) => g.glob);
+  for (const f of [
+    "scripts/brief/brief.test.mjs",
+    "scripts/brief/cli.test.mjs",
+    ".claude/skills/model-routing/scripts/agent-cost.test.mjs",
+  ]) {
+    assert.ok(
+      globs.some((g) => globToRegExp(g).test(f)),
+      `tool-tests runs no glob that matches ${f}`,
+    );
+    const paths = pullRequestList(tool.text, "paths");
+    assert.ok(
+      paths.some((p) => globToRegExp(p).test(f)),
+      `tool-tests does not trigger on a change to ${f}`,
+    );
+  }
+});
+
+test("W-1547 N1: tool-tests starts on a new test file at any depth, so its own PR meets the guard", () => {
+  const filter = prFilter(workflows.find((w) => w.file === "tool-tests.yml").text);
+  assert.ok(filter?.paths?.length, "could not read tool-tests pull_request.paths");
+  for (const f of [
+    "new.test.mjs",
+    "scripts/new.test.mjs",
+    "scripts/some/deep/folder/new.test.mjs",
+    ".claude/skills/any-skill/scripts/new.test.mjs",
+  ]) {
+    assert.ok(triggers(filter, f), `a PR adding ${f} does not start tool-tests`);
+  }
+  // Controls: the filter is still a filter, not open to every change.
+  for (const f of ["scripts/new.mjs", "docs/notes.md", "scripts/new.test.mjs.bak"]) {
+    assert.ok(!triggers(filter, f), `tool-tests should not start on ${f}`);
+  }
+});
+
+test("W-1547: the guard's own matchers (a mutation probe)", () => {
+  const globs = lsFilesGlobs([
+    {
+      file: "x.yml",
+      text: "  # git ls-files 'commented/*.test.mjs'\n  files=$(git ls-files 'a/*.test.mjs' 'b/c/*.test.mjs')",
+    },
+  ]);
+  assert.deepEqual(
+    globs.map((g) => g.glob),
+    ["a/*.test.mjs", "b/c/*.test.mjs"],
+  );
+  const chain = ciChainCommands(
+    "# c | x | | node --test z.test.mjs\nr1 | selftest | p | node --test s/one.test.mjs\nr2 | static,local-only | | node --test s/two.test.mjs\n",
+  );
+  assert.deepEqual(chain, ["node --test s/one.test.mjs"]);
+  const unrun = unrunHarnessTests(
+    [
+      "a/x.test.mjs",
+      "b/c/y.test.mjs",
+      "s/one.test.mjs",
+      "s/two.test.mjs",
+      "commented/q.test.mjs",
+      "apps/api/k.test.mjs",
+      "tools/t/k.test.mjs",
+      "d/new.test.mjs",
+    ],
+    globs,
+    chain,
+  );
+  // a local-only row, a commented-out glob and a file no glob matches are unrun; apps/ and tools/ are out of scope
+  assert.deepEqual(unrun, ["s/two.test.mjs", "commented/q.test.mjs", "d/new.test.mjs"]);
+  assert.ok(globToRegExp(".claude/hooks/*.test.mjs").test(".claude/hooks/a.test.mjs"));
+  assert.ok(!globToRegExp(".claude/hooks/*.test.mjs").test("xclaude/hooks/a.test.mjs"));
+});
+
+// A stacked PR's base_ref is a feature branch, so the test lanes' base fetch must ALSO bring origin/master: the
+// train pre-check's merge-base fact reads it, and train-precheck-script.spec.ts went red on #4707, #4699, #4693 and
+// #4684 without it. Text pins, no YAML package.
+export function stepBlock(text, name) {
+  const lines = text.split("\n");
+  const at = lines.findIndex((l) => l.includes(`- name: ${name}`));
+  if (at < 0) return "";
+  const indent = lines[at].search(/\S/);
+  let end = lines.length;
+  for (let i = at + 1; i < lines.length; i++) {
+    if (
+      lines[i].trim() !== "" &&
+      lines[i].search(/\S/) <= indent &&
+      !lines[i].trimStart().startsWith("#")
+    ) {
+      end = i;
+      break;
+    }
+  }
+  return lines.slice(at, end).join("\n");
+}
+
+test("ci.yml: the test lanes fetch origin/master whatever the PR's base_ref is (stacked PRs)", () => {
+  const ci = workflows.find((w) => w.file === "ci.yml").text;
+  const step = stepBlock(ci, "Fetch base ref (test lanes)");
+  assert.ok(step, "the 'Fetch base ref (test lanes)' step exists");
+  assert.match(
+    step,
+    /refs\/heads\/\$\{BASE_REF\}:refs\/remotes\/origin\/\$\{BASE_REF\}/,
+    "still fetches the PR's own base",
+  );
+  assert.match(
+    step,
+    /refs\/heads\/master:refs\/remotes\/origin\/master/,
+    "also fetches master by name",
+  );
+  // the master fetch must not be conditional on BASE_REF being master (that is the bug shape: skipped = missing)
+  assert.doesNotMatch(step, /if \[ "\$BASE_REF" = master \]/);
+});
+
+test("the stepBlock helper reads one step and stops at the next", () => {
+  const text =
+    "    steps:\n      - name: A\n        run: a\n      # note\n      - name: B\n        run: b\n";
+  assert.equal(stepBlock(text, "A").includes("run: b"), false);
+  assert.ok(stepBlock(text, "B").includes("run: b"));
+  assert.equal(stepBlock(text, "C"), "");
+});
+
+test("db-migrations.yml: the replay job's api build sets a 4096 MB heap (OOM at ~2.0 GB, exit 134)", () => {
+  const wf = workflows.find((w) => w.file === "db-migrations.yml").text;
+  const step = stepBlock(wf, "Build the api");
+  assert.ok(step, "the 'Build the api' step exists");
+  assert.match(step, /npm run build -w apps\/api/);
+  assert.match(step, /NODE_OPTIONS:\s*--max-old-space-size=4096\b/);
+});
+
+// D0 (hygiene panel 2026-12-02, step 1): GitHub's refs/pull/N/merge can be stale when a run starts (run
+// 46827444109 tested 62ee771a50, 47 commits behind master), so CI builds the PR tree itself: resolve merges
+// the head into the base branch as fetched at run start and every other job rebuilds that one commit.
+// scripts/ci/tested-merge.test.mjs pins the details and runs the merge script on a real repository.
+test("no job reads refs/pull/*/merge; the PR tree is head merged into master fetched at run start", () => {
+  const ci = workflows.find((w) => w.file === "ci.yml").text;
+  const code = ci
+    .split("\n")
+    .filter((l) => !/^\s*#/.test(l))
+    .join("\n");
+  assert.doesNotMatch(code, /refs\/pull\/[^\s"']*\/merge|merge_commit_sha/);
+  // resolve: the PR head with full history (every branch fetched now), merged into origin/<base>.
+  const resolve = stepBlock(ci, "Resolve the tested merge");
+  assert.match(
+    resolve,
+    /BASE=\$\(git rev-parse --verify "refs\/remotes\/origin\/\$\{BASE_REF\}\^\{commit\}"\)/,
+  );
+  assert.match(resolve, /bash -c "\$RF_TESTED_MERGE"/);
+  assert.match(ci, /ref: \$\{\{ github\.event\.pull_request\.head\.sha \|\| github\.sha \}\}/);
+  // every other checkout of a pull_request job takes the head and rebuilds resolve's merge on top.
+  const checkouts = [...code.matchAll(/^ {10}ref: (.+)$/gm)].map((m) => m[1].trim());
+  for (const ref of checkouts)
+    assert.ok(
+      /pull_request\.head\.sha \|\| github\.sha|outputs\.head \|\| needs\.\w+\.outputs\.sha|deployment\.sha|default_branch/.test(
+        ref,
+      ),
+      `a checkout of ${ref} is neither the PR head (plus the tested merge) nor an e2e ref`,
+    );
+  assert.equal(
+    (code.match(/run: bash -c "\$RF_TESTED_MERGE"/g) ?? []).length,
+    3,
+    "lanes, Parity, Verify",
+  );
 });

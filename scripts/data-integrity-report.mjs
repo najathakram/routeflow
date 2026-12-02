@@ -24,7 +24,8 @@
  * TCP proxy URL is assembled from the injected POSTGRES_* / RAILWAY_TCP_PROXY_*
  * variables instead. Nothing is ever hardcoded and credentials are never printed.
  *
- * Exit code: non-zero ONLY when a CRITICAL check returns rows (or the run fails).
+ * Exit code: 2 when the run fails or ANY check errors (ERR), 1 when a CRITICAL check returns
+ * rows, 0 otherwise.
  *
  * VALIDATION STATUS (Fable adversarial review, Aug 29 2026) — these checks were
  * independently verified against the schema and the services they mirror:
@@ -43,6 +44,26 @@
  *
  */
 import pg from "pg";
+
+// W-1505: invoice payment sums count CONFIRMED payments only (F03: status PAID). A PENDING cheque
+// or a DRAFT row is not collected money, so counting it hid short-paid PAID invoices and faked
+// overpayments. Wallet / existence checks below keep "not VOID" on purpose (each says why).
+// Loaded dynamically so a missing build is a failed run (exit 2), never exit 1, which means
+// "critical rows found" (R-487).
+let CONFIRMED_STATUS;
+try {
+  ({ CONFIRMED_STATUS } = await import("@routeflow/pricing"));
+} catch (err) {
+  console.error(
+    "Cannot load @routeflow/pricing (build it: npm run build -w @routeflow/pricing): " +
+      String(err?.message ?? err).split("\n")[0],
+  );
+  process.exit(2);
+}
+if (CONFIRMED_STATUS !== "PAID") {
+  console.error(`Unexpected CONFIRMED_STATUS from @routeflow/pricing: ${CONFIRMED_STATUS}`);
+  process.exit(2);
+}
 
 // ─── CLI ─────────────────────────────────────────────────────────────────────
 const argv = process.argv.slice(2);
@@ -102,13 +123,13 @@ const CHECKS = [
   {
     name: "invoice-overpaid",
     severity: "critical",
-    explain: "non-VOID payments exceed the invoice total (money double-counted)",
+    explain: "confirmed (PAID) payments exceed the invoice total (money double-counted)",
     sql: (t) => `
       SELECT i.id, i.total::float8 AS total, p.paid::float8 AS paid
       FROM "Invoice" i
       JOIN (
         SELECT "invoiceId", SUM(amount) AS paid
-        FROM "InvoicePayment" WHERE status <> 'VOID' GROUP BY 1
+        FROM "InvoicePayment" WHERE status = '${CONFIRMED_STATUS}' GROUP BY 1
       ) p ON p."invoiceId" = i.id
       WHERE i.status <> 'VOID' ${t.replace(/x\./g, "i.")}
         AND p.paid > i.total + 0.01`,
@@ -116,13 +137,14 @@ const CHECKS = [
   {
     name: "invoice-paid-with-balance",
     severity: "critical",
-    explain: "status PAID but non-VOID payments < total (invoice lies as settled — B74/B84 family)",
+    explain:
+      "status PAID but confirmed payments < total (invoice lies as settled — B74/B84 family)",
     sql: (t) => `
       SELECT i.id, i.total::float8 AS total, COALESCE(p.paid, 0)::float8 AS paid
       FROM "Invoice" i
       LEFT JOIN (
         SELECT "invoiceId", SUM(amount) AS paid
-        FROM "InvoicePayment" WHERE status <> 'VOID' GROUP BY 1
+        FROM "InvoicePayment" WHERE status = '${CONFIRMED_STATUS}' GROUP BY 1
       ) p ON p."invoiceId" = i.id
       WHERE i.status = 'PAID' ${t.replace(/x\./g, "i.")}
         AND COALESCE(p.paid, 0) < i.total - 0.01`,
@@ -131,13 +153,13 @@ const CHECKS = [
     name: "invoice-unpaid-with-payments",
     severity: "high",
     explain:
-      "status SENT/VIEWED/OVERDUE yet carries non-VOID payments (status never recomputed — B74/B76)",
+      "status SENT/VIEWED/OVERDUE yet carries confirmed payments (status never recomputed — B74/B76)",
     sql: (t) => `
       SELECT i.id, i.status::text, p.paid::float8 AS paid
       FROM "Invoice" i
       JOIN (
         SELECT "invoiceId", SUM(amount) AS paid
-        FROM "InvoicePayment" WHERE status <> 'VOID' GROUP BY 1
+        FROM "InvoicePayment" WHERE status = '${CONFIRMED_STATUS}' GROUP BY 1
       ) p ON p."invoiceId" = i.id
       WHERE i.status IN ('SENT','VIEWED','OVERDUE') ${t.replace(/x\./g, "i.")}
         AND p.paid > 0.01`,
@@ -162,6 +184,9 @@ const CHECKS = [
       SELECT x.id, x.amount::float8 AS amount, i.status::text AS invoice_status
       FROM "InvoicePayment" x
       JOIN "Invoice" i ON i.id = x."invoiceId"
+      -- not VOID on purpose (W-1505): a CREDIT_NOTE/ADVANCE row is written PAID by default and
+      -- any live row has already drawn the wallet, so a DRAFT/PENDING one on a dead invoice is
+      -- still money parked on it.
       WHERE x.status <> 'VOID' ${t}
         AND x.method IN ('CREDIT_NOTE','ADVANCE')
         AND i.status IN ('VOID','WRITTEN_OFF')`,
@@ -336,6 +361,8 @@ const CHECKS = [
       LEFT JOIN (
         SELECT "creditNoteId", SUM(amount) AS applied
         FROM "InvoicePayment"
+        -- not VOID on purpose (W-1505): the wallet is drawn when the application row is written
+        -- and a DRAFT application has already drawn it, so every live row counts against it.
         WHERE status <> 'VOID' AND "creditNoteId" IS NOT NULL
         GROUP BY 1
       ) p ON p."creditNoteId" = x.id
@@ -353,6 +380,8 @@ const CHECKS = [
       LEFT JOIN (
         SELECT "advancePaymentId", SUM(amount) AS applied
         FROM "InvoicePayment"
+        -- not VOID on purpose (W-1505): the wallet is drawn when the application row is written
+        -- and a DRAFT application has already drawn it, so every live row counts against it.
         WHERE status <> 'VOID' AND "advancePaymentId" IS NOT NULL
         GROUP BY 1
       ) p ON p."advancePaymentId" = x.id
@@ -645,7 +674,20 @@ async function main() {
       `${criticalHits} CRITICAL rows${errored ? `, ${errored} checks errored` : ""} ===\n`,
   );
 
-  process.exitCode = criticalHits > 0 ? 1 : 0;
+  process.exitCode = exitCodeFor(results);
+}
+
+/**
+ * 2 when any check errored (a check that could not run is not a clean check), else 1 when a
+ * critical check returned rows, else 0. Before W-1505 an ERR row exited 0.
+ */
+function exitCodeFor(results) {
+  if (results.some((r) => r.count === "ERR")) return 2;
+  return results.some(
+    (r) => r.severity === "critical" && typeof r.count === "number" && r.count > 0,
+  )
+    ? 1
+    : 0;
 }
 
 main()
