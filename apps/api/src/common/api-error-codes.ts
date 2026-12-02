@@ -393,6 +393,7 @@ export const API_ERROR_CODES = {
   SELF_SERVE_PLAN_NOT_ALLOWED: "SELF_SERVE_PLAN_NOT_ALLOWED",
   CUSTOM_FEE_PLAN_PICK_REFUSED: "CUSTOM_FEE_PLAN_PICK_REFUSED",
   PLAN_PICK_ASK_FOR_LINK: "PLAN_PICK_ASK_FOR_LINK",
+  /** 503 from subscribe / upgrade: the card-first switch could not be read and this pick would make a business with no card ACTIVE. Nothing was written; retry (AUTOPAY-1 PR-G). */
   CARD_FIRST_UNAVAILABLE: "CARD_FIRST_UNAVAILABLE",
   PAYMENT_OVERDUE: "PAYMENT_OVERDUE",
   PAYMENT_STATE_UNKNOWN: "PAYMENT_STATE_UNKNOWN",

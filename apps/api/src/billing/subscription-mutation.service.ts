@@ -460,6 +460,9 @@ export class SubscriptionMutationService {
     if (flag === "unknown") {
       // Checkout is the op that would make a card-less business ACTIVE for free; the rest answer as the flag off.
       if (outcome.kind !== "CHECKOUT") return;
+      this.logger.error(
+        `card-first flag unreadable: refused ${op} for tenant ${tenantId} (would activate with no card)`,
+      );
       throw new ServiceUnavailableException({
         code: API_ERROR_CODES.CARD_FIRST_UNAVAILABLE,
         message:

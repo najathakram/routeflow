@@ -32,6 +32,8 @@ function service(opts: {
   const svc = Object.create(SubscriptionMutationService.prototype) as Record<string, any>;
   svc.prisma = prisma;
   svc.cardFirst = new CardFirstFlagService(prisma as never);
+  const logger = { error: jest.fn(), warn: jest.fn(), log: jest.fn() };
+  svc.logger = logger;
   svc.assertNotOverdue = jest.fn(async () => undefined);
   // The writers: reaching one means the plan (and, for a trial, ACTIVE) would be written.
   const written = {
@@ -49,6 +51,7 @@ function service(opts: {
     upgrade: () => s.upgrade("t1", "TEAM", "u1"),
     downgrade: () => s.downgrade("t1", "STARTER", [], "u1"),
     written,
+    logger,
   };
 }
 
@@ -71,6 +74,19 @@ describe("AUTOPAY-1 PR-G: the card-first flag cannot be read", () => {
       code: API_ERROR_CODES.CARD_FIRST_UNAVAILABLE,
     });
     expect(m.written.subscribeLocked).not.toHaveBeenCalled();
+  });
+
+  it("the 503 logs an error naming the op and the tenant id; a refusal-free path logs nothing", async () => {
+    const m = service({ flag: "error", tenant: { status: "TRIAL" } });
+    await errorOf(m.subscribe());
+    // wrong value (before): no error line, so an unreadable flag refusing sign-ups went unseen
+    expect(m.logger.error).toHaveBeenCalledTimes(1);
+    expect(m.logger.error.mock.calls[0][0]).toBe(
+      "card-first flag unreadable: refused subscribe for tenant t1 (would activate with no card)",
+    );
+    const payer = service({ flag: "error", tenant: { status: "ACTIVE" }, sub: CARD_PAYER });
+    await payer.upgrade();
+    expect(payer.logger.error).not.toHaveBeenCalled();
   });
 
   it("a trial whose trial ended (READ_ONLY trial_*) is refused the same way, on subscribe and upgrade", async () => {
