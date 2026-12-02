@@ -936,6 +936,125 @@ if (IS_WIN) {
   );
 }
 
+// Build lock (12-02 02:3xZ): two lanes found no store for a new lockfile at once and BOTH ran a full store build; the
+// loser left a ~2 GB .building folder. Two real processes race here: exactly one builds, the other waits on the
+// per-lockfile build lock and then uses the sealed store; nothing is left behind.
+{
+  const raceRoot = path.join(tmp, "race-store", `v${FORMAT}`);
+  const raceTree = mkTree("raceTree");
+  const raceSha = lockSha(fs.readFileSync(path.join(raceTree, "package-lock.json")));
+  const child = path.join(tmp, "race-child.mjs");
+  const tiUrl = new URL("./tree-install.mjs", import.meta.url).href;
+  fs.writeFileSync(
+    child,
+    [
+      `import fs from "node:fs";`,
+      `import path from "node:path";`,
+      `import { buildStore, winAcl } from ${JSON.stringify(tiUrl)};`,
+      `const IS_WIN = ${IS_WIN};`,
+      `const write = ${write.toString()};`,
+      `const mkLink = ${mkLink.toString()};`,
+      `const fakeRun = ${fakeRun.toString()};`,
+      `const [tree, root, sha, logFile] = process.argv.slice(2);`,
+      `const log = (l) => fs.appendFileSync(logFile, l + "\\n");`,
+      `const inner = fakeRun([]);`,
+      `const run = (cmd, args, opts) => {`,
+      `  if (args.at(-2) === "--store-step") {`,
+      `    log("BUILD " + process.pid);`,
+      `    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500);`,
+      `  }`,
+      `  return inner(cmd, args, opts);`,
+      `};`,
+      `const acl = IS_WIN ? winAcl : { seal() {}, missing: () => [] };`,
+      `const m = buildStore(tree, root, sha, { run, freeGb: () => 50, log, acl, lockPollMs: 50 });`,
+      `log("SHA " + m.contentSha);`,
+    ].join("\n"),
+  );
+  const { spawn } = await import("node:child_process");
+  const go = (i) =>
+    new Promise((resolve) => {
+      const logFile = path.join(tmp, `race-${i}.log`);
+      fs.writeFileSync(logFile, "");
+      const c = spawn(process.execPath, [child, raceTree, raceRoot, raceSha, logFile], {
+        stdio: ["ignore", "ignore", "pipe"],
+        windowsHide: true,
+      });
+      let err = "";
+      c.stderr.on("data", (d) => (err += d));
+      const timer = setTimeout(() => c.kill(), 60_000);
+      c.on("close", (code) => {
+        clearTimeout(timer);
+        resolve({ code, err, lines: fs.readFileSync(logFile, "utf8").split("\n").filter(Boolean) });
+      });
+    });
+  const [r1, r2] = await Promise.all([go(1), go(2)]);
+  const lines = [...r1.lines, ...r2.lines];
+  const shas = new Set(lines.filter((l) => l.startsWith("SHA ")));
+  const left = fs.existsSync(raceRoot)
+    ? fs.readdirSync(raceRoot).filter((d) => d !== raceSha)
+    : ["(no store root)"];
+  check(
+    "build lock: two concurrent builders, ONE npm ci, both get the same sealed store, no .building or lock left",
+    {
+      exits: [r1.code, r2.code],
+      builds: lines.filter((l) => l.startsWith("BUILD ")).length,
+      sameStore: shas.size === 1,
+      leftovers: left,
+      waited: lines.some((l) => /is building store .* waiting/.test(l)),
+    },
+    { exits: [0, 0], builds: 1, sameStore: true, leftovers: [], waited: true },
+  );
+  if (r1.code || r2.code) console.log(r1.err.slice(-800), r2.err.slice(-800));
+}
+{
+  // A dead holder's lock is broken and the build goes ahead; a live holder past the wait bound is a refusal.
+  const lockTree = mkTree("lockTree");
+  const lockShaHex = lockSha(fs.readFileSync(path.join(lockTree, "package-lock.json")));
+  const deadRoot = path.join(tmp, "dead-store", `v${FORMAT}`);
+  const deadLock = path.join(deadRoot, `${lockShaHex}.build-lock`);
+  write(path.join(deadLock, "owner.json"), JSON.stringify({ pid: 2 ** 22 + 7, token: "t", at: 1 }));
+  const deadCalls = [];
+  const built = buildStore(lockTree, deadRoot, lockShaHex, {
+    ...deps(deadCalls),
+    log: () => {},
+    lockPollMs: 10,
+  });
+  check(
+    "build lock: a dead holder's lock is broken, the store builds once, the lock is gone",
+    [
+      Boolean(built?.contentSha),
+      deadCalls.filter((c) => c.args.at(-2) === "--store-step").length,
+      fs.existsSync(deadLock),
+    ],
+    [true, 1, false],
+  );
+  const liveRoot = path.join(tmp, "live-store", `v${FORMAT}`);
+  const liveLock = path.join(liveRoot, `${lockShaHex}.build-lock`);
+  write(
+    path.join(liveLock, "owner.json"),
+    JSON.stringify({ pid: process.pid, token: "other", at: Date.now() }),
+  );
+  const liveCalls = [];
+  const liveLog = [];
+  check(
+    "build lock: a live holder past RF_TREE_INSTALL_BUILD_WAIT_MIN is a refusal; nothing built, its lock kept",
+    [
+      await outcome(() =>
+        buildStore(lockTree, liveRoot, lockShaHex, {
+          ...deps(liveCalls),
+          env: { RF_TREE_INSTALL_BUILD_WAIT_MIN: "0.002" },
+          log: (l) => liveLog.push(l),
+          lockPollMs: 10,
+        }),
+      ),
+      liveCalls.length,
+      fs.existsSync(path.join(liveLock, "owner.json")),
+      liveLog.some((l) => l.includes(`pid ${process.pid} is building store`)),
+    ],
+    ["refused", 0, true, true],
+  );
+}
+
 fs.rmSync(tmp, { recursive: true, force: true }); // our own temp dir only (fs.rm unlinks junctions, never follows them)
 console.log(`\ntree-install self-test: ${passed} passed, ${failures} failed`);
 process.exit(failures ? 1 : 0);
