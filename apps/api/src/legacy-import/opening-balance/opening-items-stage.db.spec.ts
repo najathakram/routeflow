@@ -143,6 +143,21 @@ describeDb("IF-3a opening items: stage and reconcile (real Postgres)", () => {
     expect(out.reconcile.overall.matches).toBe(false);
   });
 
+  it("R-793 F1: held rows with money stay a gap after the stored read-back (blank customer, bad Original Amount)", async () => {
+    const T = await tenant("held-gap");
+    const out = await upload(T, [
+      ["Acme Foods", "1001", "9/1/2026", "10/1/2026", "100.00", ""],
+      ["", "1002", "9/2/2026", "10/2/2026", "50.00", ""],
+      ["Acme Market", "1003", "9/3/2026", "10/3/2026", "30.00", "abc"],
+    ]);
+    expect((await docs(T)).map((r) => r.sourceNumber)).toEqual(["1001"]);
+    expect(out.reconcile.overall.source.debit).toBe(180);
+    expect(out.reconcile.overall.staged.debit).toBe(100);
+    expect(out.reconcile.overall.matches).toBe(false);
+    const again = await h.as(T, () => svc.summary(out.batchId));
+    expect(again.reconcile).toEqual(out.reconcile);
+  });
+
   it("an unknown customer is an issue row and no customer is made", async () => {
     const T = await tenant("unknown");
     const before = await h.prisma.customer.count({ where: { tenantId: T } });
