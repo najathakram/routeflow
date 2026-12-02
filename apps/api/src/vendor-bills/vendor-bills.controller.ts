@@ -43,8 +43,8 @@ import { RequirePermission } from "../auth/permissions/permission.decorators";
 export class VendorBillsController {
   constructor(private readonly vendorBillsService: VendorBillsService) {}
 
-  @Post() create(@Body() dto: CreateVendorBillDto) {
-    return this.vendorBillsService.create(dto);
+  @Post() create(@Body() dto: CreateVendorBillDto, @CurrentUser() user: { id: string }) {
+    return this.vendorBillsService.create(dto, user.id);
   }
 
   @Get() findAll(
@@ -154,8 +154,11 @@ export class VendorBillsController {
 
   // Supplier-level payment allocation — the AP mirror of
   // POST /invoices/payments/record. Must be before the :id routes.
-  @Post("payments/record") recordSupplierPayment(@Body() dto: RecordSupplierPaymentDto) {
-    return this.vendorBillsService.recordSupplierPayment(dto);
+  @Post("payments/record") recordSupplierPayment(
+    @Body() dto: RecordSupplierPaymentDto,
+    @CurrentUser() user: { id: string },
+  ) {
+    return this.vendorBillsService.recordSupplierPayment(dto, user.id);
   }
 
   // Running-balance statement for one supplier. Must be before the :id routes.
@@ -169,8 +172,12 @@ export class VendorBillsController {
     return this.vendorBillsService.findOne(id);
   }
 
-  @Patch(":id") updateBill(@Param("id") id: string, @Body() dto: UpdateVendorBillDto) {
-    return this.vendorBillsService.update(id, dto);
+  @Patch(":id") updateBill(
+    @Param("id") id: string,
+    @Body() dto: UpdateVendorBillDto,
+    @CurrentUser() user: { id: string },
+  ) {
+    return this.vendorBillsService.update(id, dto, user.id);
   }
 
   @Post(":id/receive") receive(
@@ -195,8 +202,9 @@ export class VendorBillsController {
   @Post(":id/payments") recordPayment(
     @Param("id") id: string,
     @Body() dto: RecordVendorBillPaymentDto,
+    @CurrentUser() user: { id: string },
   ) {
-    return this.vendorBillsService.recordPayment(id, dto);
+    return this.vendorBillsService.recordPayment(id, dto, user.id);
   }
 
   // B288: the exit for a 409 BILL_HAS_PAYMENTS — hold one cash payment as a supplier credit dated at the payment.
@@ -208,11 +216,11 @@ export class VendorBillsController {
     return this.vendorBillsService.movePaymentToSupplierCredit(id, paymentId, user.id);
   }
 
-  @Delete(":id") deleteBill(@Param("id") id: string) {
-    return this.vendorBillsService.delete(id);
+  @Delete(":id") deleteBill(@Param("id") id: string, @CurrentUser() user: { id: string }) {
+    return this.vendorBillsService.delete(id, user.id);
   }
 
-  @Delete() bulkDelete(@Body() dto: { ids: string[] }) {
-    return this.vendorBillsService.bulkDelete(dto.ids);
+  @Delete() bulkDelete(@Body() dto: { ids: string[] }, @CurrentUser() user: { id: string }) {
+    return this.vendorBillsService.bulkDelete(dto.ids, user.id);
   }
 }

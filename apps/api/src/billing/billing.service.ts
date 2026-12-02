@@ -124,7 +124,8 @@ import { ADMIN_AUDIT_ENTITY, AdminAuditAction } from "../platform-admin/audit-ac
 import { retryOnTxConflict } from "../common/tx-retry";
 import { NO_LIVE_SUBSCRIPTION, stopBillingIncludedAddonsTx } from "./addon-inclusion";
 import { assertCheckoutSurface, type CheckoutSurface } from "./checkout-session-params";
-import type { CheckoutStart } from "@routeflow/types";
+import type { CheckoutPickLine, CheckoutStart } from "@routeflow/types";
+import { checkoutConfirmLines, checkoutLineItems } from "./checkout-lines";
 import { webBaseUrl } from "../config/web-base-url";
 import {
   assertLivePaymentsAllowed,
@@ -294,6 +295,10 @@ const PAID_WHILE_LOCKED_NEXT_STEP = (stripeSubId: string | null | undefined): st
     `cancel the Stripe subscription ${id}, or reinstate the tenant deliberately.`
   );
 };
+
+/** A pick of a DIFFERENT plan than the one the business is on (billed from its published version), else undefined. */
+const movedPick = (pick: PickTerms | undefined): PickTerms | undefined =>
+  pick && !pick.sameAsPinned ? pick : undefined;
 
 @Injectable()
 export class BillingService {
@@ -699,21 +704,62 @@ export class BillingService {
   }
 
   /**
-   * AUTOPAY-1 PR-1 (C3): the plan's monthly figure a pick session for `planKey` would bill, read the way the session reads
-   * it (`readPickTerms`, then {@link offerPlanPricing}): the pinned version and the business's own fee for the plan it is
-   * on, the published price for another. The quote's CHECKOUT `monthly` is this, never the catalog `subtotalMonthly`.
-   * Reads only; a pick the checkout would refuse throws the same coded refusal here.
+   * AUTOPAY-1 W2 fix round (R-664): every line a pick session for `planKey` would bill, for the confirm the quote answers:
+   * the plan's line, then each add-on the checkout starts billing (a trial's add-on too), with the amounts the session
+   * charges. `monthly` is the plan line's figure (AUTOPAY-1 PR-1 C3), read the way the session reads it (`readPickTerms`,
+   * then {@link offerPlanPricing}): the pinned version and the business's own fee for the plan it is on, the published
+   * price for another; the quote's CHECKOUT `monthly` is this, never the catalog `subtotalMonthly`. A pick the checkout
+   * would refuse throws the same coded refusal here.
    */
-  async checkoutPickMonthly(tenantId: string, planKey: string): Promise<number> {
+  async checkoutPickLines(
+    tenantId: string,
+    planKey: string,
+  ): Promise<{ monthly: number; lines: CheckoutPickLine[]; total: number }> {
     const terms = await readPickTerms(
       { prisma: this.prisma, catalog: this.catalog! },
       tenantId,
       planKey,
     );
-    const plan = await this.offerPlanPricing(terms, () =>
+    return this.offerConfirmLines(tenantId, terms);
+  }
+
+  /**
+   * W2 fix round (after R-666): every line a bodyless Pay now session would bill, for its confirm (the plan the business
+   * is on, then each add-on the checkout starts billing), with the amounts and the total. Read-only, no Stripe call.
+   */
+  async checkoutPayNowLines(
+    tenantId: string,
+  ): Promise<{ monthly: number; lines: CheckoutPickLine[]; total: number }> {
+    return this.offerConfirmLines(tenantId, undefined);
+  }
+
+  /**
+   * The confirm's lines for an offer: the reads {@link checkoutOffer} makes under the slot's lock (the same add-on line
+   * builder, `checkoutAddonLines`, with the same plan judgment; the same plan price), read-only, through the same line
+   * list ({@link checkoutLineItems} via {@link checkoutConfirmLines}). Never touches Stripe.
+   */
+  private async offerConfirmLines(
+    tenantId: string,
+    pick: PickTerms | undefined,
+  ): Promise<{ monthly: number; lines: CheckoutPickLine[]; total: number }> {
+    const moved = movedPick(pick);
+    const addons = await this.mutations.checkoutAddonLines(tenantId, "month", {
+      readOnly: true,
+      ...(moved ? { asPlanKey: moved.planKey } : {}),
+    });
+    const pricing = await this.offerPlanPricing(pick, () =>
       this.pricing.resolveTenantPricing(tenantId),
     );
-    return roundMoney(plan.monthly);
+    const priceData = moved
+      ? await this.pricing.checkoutPriceData(tenantId, "month", undefined, {
+          plan: pricing,
+          readOnly: true,
+        })
+      : await this.pricing.checkoutPriceData(tenantId, "month", undefined, { readOnly: true });
+    return {
+      monthly: roundMoney(pricing.monthly),
+      ...checkoutConfirmLines(pricing.planName, priceData, addons),
+    };
   }
 
   /**
@@ -814,7 +860,7 @@ export class BillingService {
     payNow?: PayNowReason,
   ): Promise<SlotOffer> {
     // A DIFFERENT plan is billed from its PUBLISHED version (price and included add-ons); the plan it is on, from its pin.
-    const moved = pick && !pick.sameAsPinned ? pick : undefined;
+    const moved = movedPick(pick);
     const addons = await this.mutations.checkoutAddonLines(
       tenantId,
       interval,
@@ -852,7 +898,8 @@ export class BillingService {
       params: {
         customer: customerId,
         mode: "subscription",
-        line_items: [{ price_data: priceData, quantity: 1 }, ...addons.lineItems],
+        // the ONE line list (the pick confirm lists the same, checkoutConfirmLines)
+        line_items: checkoutLineItems(priceData, addons),
         success_url: billingReturnUrl(baseUrl, API_BILLING_RETURN_PATHS.plan),
         cancel_url: billingReturnUrl(baseUrl, API_BILLING_CANCEL_PATH),
         metadata: {

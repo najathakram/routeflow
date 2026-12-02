@@ -24,7 +24,7 @@ interface Cents {
   credit: number;
 }
 /** Signed cents through the pricing helper: it refuses negatives, so a credit is scaled by its size. */
-const signedCents = (n: number) => (n < 0 ? -toCents(-n) : toCents(n));
+export const signedCents = (n: number) => (n < 0 ? -toCents(-n) : toCents(n));
 const add = (into: Cents, balance: number) => {
   const c = signedCents(balance);
   if (c > 0) into.debit += c;

@@ -55,6 +55,7 @@ async function harness(opts: {
     fn({
       return: txReturn,
       returnItem: { findMany: jest.fn().mockResolvedValue(opts.priorInline ?? []) },
+      stockMovement: { findMany: jest.fn().mockResolvedValue([]) }, // B1531: no SALE rows, no shelf lift
       orderItem: { findMany: jest.fn().mockResolvedValue(opts.lineItems) },
       invoiceItem: { findMany: jest.fn().mockResolvedValue(opts.invoiceItems ?? []) },
       order: prisma.order,
@@ -196,6 +197,7 @@ describe("returnedPiecesByProduct — one axis (B671, SA-158)", () => {
         findMany: jest.fn().mockResolvedValue([{ items: [{ productId: "p1", qty: 1 }] }]),
       },
       returnItem: { findMany: jest.fn().mockResolvedValue([{ productId: "p1", qty: 5 }]) },
+      stockMovement: { findMany: jest.fn().mockResolvedValue([]) }, // B1531: no SALE rows, no shelf lift
       orderItem: { findMany: jest.fn().mockResolvedValue([boxLine]) },
       invoiceItem: { findMany: jest.fn().mockResolvedValue(boxInvoice) },
     };
@@ -208,6 +210,7 @@ describe("returnedPiecesByProduct — one axis (B671, SA-158)", () => {
         findMany: jest.fn().mockResolvedValue([{ items: [{ productId: "p1", qty: 1 }] }]),
       },
       returnItem: { findMany: jest.fn().mockResolvedValue([]) },
+      stockMovement: { findMany: jest.fn().mockResolvedValue([]) }, // B1531: no SALE rows, no shelf lift
       orderItem: { findMany: jest.fn().mockResolvedValue([boxLine]) },
       invoiceItem: { findMany: jest.fn().mockResolvedValue([]) },
     };

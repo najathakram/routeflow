@@ -146,7 +146,13 @@ export async function fetchTenantPricing(tenantId: string): Promise<TenantPricin
 
 export async function updateTenantPriceOverride(
   tenantId: string,
-  body: { monthly?: number | null; annual?: number | null; effective?: PriceOverrideEffective },
+  body: {
+    monthly?: number | null;
+    annual?: number | null;
+    effective?: PriceOverrideEffective;
+    /** AUTOPAY-1 PR-A4: false skips the fee-change email for this one change; missing means yes. */
+    notify?: boolean;
+  },
 ): Promise<PriceOverrideUpdateResult> {
   const res = await superAdminClient.patch(
     `/platform-admin/tenants/${tenantId}/billing/price-override`,

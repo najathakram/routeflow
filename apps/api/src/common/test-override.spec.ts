@@ -3,6 +3,10 @@
  * against a provably local dial URL (`isLocalDbTarget`). Anything else is ignored, with one line naming why, and the
  * real gate runs. The hook's value is returned raw; each caller keeps its own parsing.
  */
+// A module, not a script: the chunked type check needs every spec's top-level names to stay file-local
+// (check-types-chunks-script.spec.ts, "no new spec is a script").
+export {};
+
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { testOverride } = require("../../scripts/lib/test-override.cjs") as {
   testOverride: (
