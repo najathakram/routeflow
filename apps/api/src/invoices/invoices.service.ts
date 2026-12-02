@@ -5015,6 +5015,7 @@ export class InvoicesService {
       .forTenant()
       .customer.findFirst({ where: { id: invoice.customerId }, select: { isTaxExempt: true } });
     const isTaxExempt = !!(adjustmentCustomer as any)?.isTaxExempt;
+    const creditOn = await credit.issuedEditCreditCheck(() => this.creditDeps(), "ISSUED"); // C-2b
 
     // Build a map of itemId → newUnitPrice for quick lookup
     const priceMap = new Map(dto.items.map((i) => [i.itemId, i.newUnitPrice]));
@@ -5081,6 +5082,7 @@ export class InvoicesService {
           resync: async (...a) => {
             await this.resyncInvoiceLedger(...a);
           },
+          creditCheck: creditOn,
         });
       });
       onCommitted?.();
@@ -5143,6 +5145,7 @@ export class InvoicesService {
         this.prisma.forTenant(),
         iGate.tenantId(this.prisma),
         orderCounts,
+        creditOn,
       );
       // SA-651 MED-1: each tx re-judges under its own lock; a race refusal is named, and a partial batch is reported.
       await applyBulkPriceAdjustment(plans, applyToInvoice);
