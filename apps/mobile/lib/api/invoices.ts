@@ -176,8 +176,8 @@ export interface CreateInvoiceDto extends RestrictionAck {
   shippingFee?: number;
   referenceNumber?: string;
   subject?: string;
-  /** #1529: opt-in deposit schedule (a percent of the total due by its own date), as on web. */
-  depositPercent?: number;
+  /** #1529: deposit schedule (a percent of the total due by its own date), as on web. C-3: null = cleared. */
+  depositPercent?: number | null;
   depositDueDate?: string;
   /** Carrier shipment tracking recorded at creation time. */
   shippingCarrier?: string;

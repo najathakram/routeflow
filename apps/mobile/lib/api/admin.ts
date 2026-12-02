@@ -335,6 +335,8 @@ export function useCancelAdminOrder() {
 export interface AdminCustomer {
   id: string;
   businessName: string;
+  /** C-3: the customer's own deposit (0 = opt-out, null = the business default applies). */
+  defaultDepositPercent?: number | string | null;
   contactName?: string;
   phone?: string;
   email?: string;
@@ -1225,9 +1227,9 @@ export function useUpdateBusinessSettings() {
   });
 }
 
-/** GET /settings/invoice: read here only for the business default terms (the customer screen Terms row, R-454). */
+/** GET /settings/invoice: the business default terms (R-454) and deposit (C-3 invoice prefill). */
 export function useInvoiceSettings() {
-  return useQuery<{ defaultTerms?: string | null }>({
+  return useQuery<{ defaultTerms?: string | null; depositDefaultPercent?: number | null }>({
     queryKey: ["invoice-settings"],
     queryFn: () => apiClient.get("/settings/invoice").then((r) => r.data),
   });

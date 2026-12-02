@@ -10,6 +10,10 @@ import NewInvoicePage from "./page";
  * put the default back.
  */
 
+jest.mock("@/lib/tenant-timezone", () => ({
+  ...jest.requireActual("@/lib/tenant-timezone"),
+  useTenantToday: () => "2026-12-03",
+}));
 jest.mock("next/navigation", () => ({ useRouter: () => ({ push: jest.fn() }) }));
 jest.mock("@routeflow/ui/web", () => ({
   ...jest.requireActual("@routeflow/ui/web"),
@@ -110,8 +114,7 @@ describe("C-3 web composer: default deposit prefill", () => {
     expect(screen.getByText("Deposit %")).toBeInTheDocument();
     const dto = await saveDraft(user);
     expect(dto.depositPercent).toBe(50);
-    expect(dto.depositDueDate).toBeTruthy();
-    if (dto.issueDate) expect(dto.depositDueDate).toBe(dto.issueDate);
+    expect(dto.depositDueDate).toBe("2026-12-03"); // the issue date (the tenant's day)
   });
 
   it("no customer setting takes the business default", async () => {

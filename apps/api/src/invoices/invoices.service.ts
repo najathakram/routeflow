@@ -56,6 +56,7 @@ import {
   copyCategoryTaxSnapshot,
   roundMoney,
   normalizeBoxesPieces,
+  effectiveDepositPercent,
 } from "@routeflow/pricing";
 import {
   DISCOUNT_SOURCE_SELECT,
@@ -405,19 +406,10 @@ export class InvoicesService {
       terms = stored || "Net 30";
       dueDays = termDays(terms) ?? 30;
     }
-    // Customer wins when SET: >0 = their percent, 0 = explicit opt-out.
-    // null/undefined = inherit the tenant default (if any).
-    const tenantDepositRaw = await this.systemConfig.get("invoice.depositDefaultPercent");
-    const tenantDepositPercent = tenantDepositRaw ? Number(tenantDepositRaw) : null;
-    const effectiveDepositPercent =
-      customerDepositPercent != null
-        ? customerDepositPercent > 0
-          ? customerDepositPercent
-          : null
-        : tenantDepositPercent && tenantDepositPercent > 0
-          ? tenantDepositPercent
-          : null;
-    return { terms, dueDays, customerDepositPercent, effectiveDepositPercent };
+    // C-3: the one fold (@routeflow/pricing) — customer wins when SET (>0 theirs, 0 opt-out), else the tenant default.
+    const tenantDeposit = await this.systemConfig.get("invoice.depositDefaultPercent");
+    const effective = effectiveDepositPercent(customerDepositPercent, tenantDeposit);
+    return { terms, dueDays, customerDepositPercent, effectiveDepositPercent: effective };
   }
 
   /**
@@ -559,6 +551,21 @@ export class InvoicesService {
     assertInvoiceTotalsSane({ discount: invDiscount, subtotal, total });
 
     const tenantDefaults = await this.resolveTenantInvoiceDefaults();
+    // #2197: the literal calendar day the client named, never a raw instant.
+    const issueDate = issueDateInput ?? startOfCalendarDay(new Date(), tenantDefaults.timezone);
+    // C-3 (owner box 2 = A): a deposit left EMPTY (absent) takes the customer's, else the business default, due on the
+    // issue date as an order-built invoice's is; null = staff cleared it. A template run (recurring) keeps what it sends.
+    const defaultDeposit =
+      dto.depositPercent === undefined && opts?.source !== "template-run"
+        ? effectiveDepositPercent(
+            customer.defaultDepositPercent?.toString() ?? null,
+            await this.systemConfig.get("invoice.depositDefaultPercent"),
+          )
+        : null;
+    const deposit =
+      defaultDeposit != null
+        ? { depositPercent: defaultDeposit, depositDueDate: due.depositDueDate ?? issueDate }
+        : { depositPercent: dto.depositPercent ?? null, depositDueDate: due.depositDueDate };
     // B100/F16b: reserved BEFORE the transaction below opens (fix-round-2.md D1).
     // reserveNext runs its own short transaction and commits it, so this one never
     // holds the NumberingSequence row lock — the lock that inverted lock order against
@@ -583,13 +590,11 @@ export class InvoicesService {
             shippingFee: shipping,
             total,
             dueDate: due.dueDate,
-            // #2197: the literal calendar day the client named, never a raw instant.
-            issueDate: issueDateInput ?? startOfCalendarDay(new Date(), tenantDefaults.timezone),
+            issueDate,
             notes: dto.notes ?? tenantDefaults.notes,
             terms: dto.terms ?? tenantDefaults.terms,
             paymentTermsLabel: dto.paymentTermsLabel ?? null,
-            depositPercent: dto.depositPercent ?? null,
-            depositDueDate: due.depositDueDate,
+            ...deposit,
             referenceNumber: dto.referenceNumber ?? null,
             subject: dto.subject ?? null,
             shippingCarrier: dto.shippingCarrier?.trim() || null,
@@ -693,7 +698,7 @@ export class InvoicesService {
     const {
       terms: defaultTerms,
       dueDays,
-      effectiveDepositPercent,
+      effectiveDepositPercent: effectiveDeposit,
     } = await this.resolveDefaultTerms(order.customerId);
     // Customer-facing invoice Notes and T&C from tenant settings
     const tenantDefaults = await this.resolveTenantInvoiceDefaults();
@@ -734,8 +739,8 @@ export class InvoicesService {
               ? calendarFieldStamp(overrides.depositDueDate, "depositDueDate")
               : issueDate,
           }
-        : effectiveDepositPercent != null
-          ? { depositPercent: effectiveDepositPercent, depositDueDate: issueDate }
+        : effectiveDeposit != null
+          ? { depositPercent: effectiveDeposit, depositDueDate: issueDate }
           : {};
 
     const extraInvoiceData: Record<string, any> = {
@@ -2531,14 +2536,7 @@ export class InvoicesService {
       });
       tenantDepositPercent = depCfg?.value ? Number(depCfg.value) : null;
     }
-    const effectiveDepositPercent =
-      customerDepositPercent != null
-        ? customerDepositPercent > 0
-          ? customerDepositPercent
-          : null
-        : tenantDepositPercent && tenantDepositPercent > 0
-          ? tenantDepositPercent
-          : null;
+    const effectiveDeposit = effectiveDepositPercent(customerDepositPercent, tenantDepositPercent);
     // Explicit overrides.depositPercent wins; no effective deposit leaves these keys
     // out entirely (byte-identical to before).
     const depositFields: Record<string, any> =
@@ -2549,8 +2547,8 @@ export class InvoicesService {
               ? calendarFieldStamp(overrides.depositDueDate, "depositDueDate")
               : issueDate,
           }
-        : effectiveDepositPercent != null
-          ? { depositPercent: effectiveDepositPercent, depositDueDate: issueDate }
+        : effectiveDeposit != null
+          ? { depositPercent: effectiveDeposit, depositDueDate: issueDate }
           : {};
     const extraInvoiceData: Record<string, any> = {
       dueDate,
@@ -2731,7 +2729,7 @@ export class InvoicesService {
     const {
       terms: defaultTerms,
       dueDays,
-      effectiveDepositPercent,
+      effectiveDepositPercent: effectiveDeposit,
     } = await this.resolveDefaultTerms(order.customerId);
     const tenantDefaults = await this.resolveTenantInvoiceDefaults();
     // A backdated order bills on its business date, and the payment term runs from
@@ -2769,8 +2767,8 @@ export class InvoicesService {
             depositPercent: explicitDepositPercent,
             depositDueDate: dueStamp(explicitDepositDueDate, "depositDueDate") ?? issueDate,
           }
-        : effectiveDepositPercent != null
-          ? { depositPercent: effectiveDepositPercent, depositDueDate: issueDate }
+        : effectiveDeposit != null
+          ? { depositPercent: effectiveDeposit, depositDueDate: issueDate }
           : {};
     const tenantId = this.prisma.getTenantId();
 
