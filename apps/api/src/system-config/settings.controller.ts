@@ -37,10 +37,12 @@ import { FALLBACK_ZONE, TENANT_ZONE_SELECT, zoneFromConfig } from "../common/ten
 import { changeTenantTimeZone, prepareTenantTimeZoneChange } from "./tenant-timezone.writer";
 import { QuickKeysSettingsService } from "./quick-keys-settings.service";
 import { sanitizeReceiptFooter } from "./receipt-footer";
+import { writeAuditEvent } from "../audit/audit-event";
+import { requestAuditActor } from "../audit/request-actor";
 import {
   NAV_LAYOUT_CONFIG_KEY,
   parseNavLayoutSettings,
-  validateNavLayoutInput,
+  writeNavLayout,
 } from "./nav-layout-settings";
 
 import { RequirePermission, PermissionBase } from "../auth/permissions/permission.decorators";
@@ -284,11 +286,9 @@ export class SettingsController {
     // taxRate and logoUrl stay in SystemConfig (no dedicated TenantConfig column for them yet). They
     // are written LAST (SA-738): a 403/400 or a failed TenantConfig save leaves them untouched.
     const allowed = ["taxRate", "logoUrl"];
-    await Promise.all(
-      allowed
-        .filter((k) => dto[k] !== undefined)
-        .map((k) => this.svc.set(`settings.${k}`, String(dto[k]))),
-    );
+    // R-597 F4: one save at a time (each set is a locked transaction with its audit row; never N at once)
+    for (const k of allowed.filter((k) => dto[k] !== undefined))
+      await this.svc.set(`settings.${k}`, String(dto[k]));
     // SA-762r F6: the receipt footer (validated above) follows taxRate/logoUrl.
     if (receiptFooter !== undefined) await this.svc.set("settings.receiptFooter", receiptFooter);
     // SA-747: the quick keys are settings JSON too, so they follow the TenantConfig save as well.
@@ -396,11 +396,9 @@ export class SettingsController {
         (newUser !== undefined && newUser !== (curUser ?? ""));
       if (mailboxChanged) await this.svc.set("email.smtpPassword", "");
     }
-    await Promise.all(
-      allowed
-        .filter((k) => dto[k] !== undefined && dto[k] !== "••••••••") // don't overwrite with masked password
-        .map((k) => this.svc.set(`email.${k}`, String(dto[k]))),
-    );
+    // R-597 F4: one save at a time; never overwrite with the masked password
+    for (const k of allowed.filter((k) => dto[k] !== undefined && dto[k] !== "••••••••"))
+      await this.svc.set(`email.${k}`, String(dto[k]));
     return this.getEmailSettings();
   }
 
@@ -538,50 +536,87 @@ export class SettingsController {
     // also references Invoice ON DELETE RESTRICT and is NOT cleared here — clearing it
     // would cascade into commission statements/payouts, which this endpoint does not
     // own. A tenant holding commission accruals still fails this wipe on that FK.
+    // W-1504 PR-5b (R11): what each delete removed, recorded in one row after the deletes, in the same transaction (a
+    // failed insert rolls the wipe back). AuditLog is not a financial table, so the row survives the wipe.
+    const actor = requestAuditActor();
+    const count = async (p: Promise<{ count: number }>) => (await p).count;
     await this.prisma.$transaction(async (tx) => {
+      const deleted: Record<string, number> = {};
       await tx.$executeRaw`SELECT set_config('app.current_tenant_id', ${tenantId}, true)`;
       // 683 (SA-896): the same refusal as the tx's first read, so a regulated record written meanwhile still stops the wipe.
       await assertNoRegulatedRecords(tx, tenantId);
 
-      await tx.invoicePayment.deleteMany({ where: { invoice: { tenantId } } });
-      await tx.invoiceItem.deleteMany({ where: { invoice: { tenantId } } });
+      deleted.invoicePayments = await count(
+        tx.invoicePayment.deleteMany({ where: { invoice: { tenantId } } }),
+      );
+      deleted.invoiceItems = await count(
+        tx.invoiceItem.deleteMany({ where: { invoice: { tenantId } } }),
+      );
       // SA-1050 A-1 (WIPE): the write-off events FK the invoice ON DELETE RESTRICT, so they go first, matched through the parent.
-      await tx.invoiceWriteOffEvent.deleteMany({ where: { invoice: { tenantId } } });
-      await tx.invoice.deleteMany({ where: { tenantId } });
+      deleted.invoiceWriteOffEvents = await count(
+        tx.invoiceWriteOffEvent.deleteMany({ where: { invoice: { tenantId } } }),
+      );
+      deleted.invoices = await count(tx.invoice.deleteMany({ where: { tenantId } }));
 
       // OrderCreditNote.creditNoteId is ON DELETE RESTRICT, so these join rows must
       // go before the credit notes they point at or the delete below aborts.
-      await tx.orderCreditNote.deleteMany({ where: { creditNote: { tenantId } } });
-      await tx.creditNote.deleteMany({ where: { tenantId } });
+      deleted.orderCreditNotes = await count(
+        tx.orderCreditNote.deleteMany({ where: { creditNote: { tenantId } } }),
+      );
+      deleted.creditNotes = await count(tx.creditNote.deleteMany({ where: { tenantId } }));
 
       // W-1483 P2: a posting's FK to its charge allocation is ON DELETE RESTRICT (a posted allocation is never deleted), and the
       // charge delete below cascades to its allocations, so the tenant's postings go first. They carry tenantId directly.
-      await tx.purchaseOrderChargePosting.deleteMany({ where: { tenantId } });
+      deleted.purchaseOrderChargePostings = await count(
+        tx.purchaseOrderChargePosting.deleteMany({ where: { tenantId } }),
+      );
       // SA-1268: PurchaseOrderCharge.vendorBillId is ON DELETE RESTRICT, so charges go before bills.
-      await tx.purchaseOrderCharge.deleteMany({ where: { po: { tenantId } } });
-      await tx.billPayment.deleteMany({ where: { vendorBill: { tenantId } } });
-      await tx.vendorBillItem.deleteMany({ where: { vendorBill: { tenantId } } });
-      await tx.vendorBill.deleteMany({ where: { tenantId } });
+      deleted.purchaseOrderCharges = await count(
+        tx.purchaseOrderCharge.deleteMany({ where: { po: { tenantId } } }),
+      );
+      deleted.billPayments = await count(
+        tx.billPayment.deleteMany({ where: { vendorBill: { tenantId } } }),
+      );
+      deleted.vendorBillItems = await count(
+        tx.vendorBillItem.deleteMany({ where: { vendorBill: { tenantId } } }),
+      );
+      deleted.vendorBills = await count(tx.vendorBill.deleteMany({ where: { tenantId } }));
 
       // NOTE: PurchaseOrderItem's relation to PurchaseOrder is named `po` (FK `poId`).
-      await tx.purchaseOrderItem.deleteMany({ where: { po: { tenantId } } });
-      await tx.purchaseOrder.deleteMany({ where: { tenantId } });
+      deleted.purchaseOrderItems = await count(
+        tx.purchaseOrderItem.deleteMany({ where: { po: { tenantId } } }),
+      );
+      deleted.purchaseOrders = await count(tx.purchaseOrder.deleteMany({ where: { tenantId } }));
 
       // Payment's parent is Transaction, which this endpoint does not touch, so
       // payments are never orphaned by the deletes above; tenantId scoping is right
       // here. NULL-tenant payments are consequently not cleared — a pre-existing
       // limitation of untagged legacy rows, not one introduced by this change.
-      await tx.payment.deleteMany({ where: { tenantId } });
+      deleted.payments = await count(tx.payment.deleteMany({ where: { tenantId } }));
 
       // SA-750r3 ruling C: the day closes (snapshots of the money deleted above) and the parked counter carts go in the same
       // transaction; both carry tenantId directly, so the scoped where is right. The close's tenant FK is RESTRICT, so a close
       // left behind would also block the tenant's purge.
-      await tx.counterDayClose.deleteMany({ where: { tenantId } });
-      await tx.counterParkedCart.deleteMany({ where: { tenantId } });
+      deleted.counterDayCloses = await count(
+        tx.counterDayClose.deleteMany({ where: { tenantId } }),
+      );
+      deleted.counterParkedCarts = await count(
+        tx.counterParkedCart.deleteMany({ where: { tenantId } }),
+      );
 
       // 683 (#3682 review NIT-3): the reads above are READ COMMITTED, so a regulated sale committed after the first check
       // would go with its invoice. Check again after the deletes, before the commit: any such record rolls the wipe back.
       await assertNoRegulatedRecords(tx, tenantId);
+
+      await writeAuditEvent(tx, {
+        tenantId,
+        action: "tenant.financial-data-cleared",
+        entity: { type: "tenant", id: tenantId },
+        actor,
+        before: deleted,
+        after: null,
+        refs: [],
+      });
     });
 
     return { success: true, message: "All financial data cleared successfully" };
@@ -771,16 +806,19 @@ export class SettingsController {
 
   @Patch("nav-layout")
   @Roles(UserRole.TENANT_ADMIN)
-  async updateNavLayout(@Body() dto: unknown) {
-    if (!this.prisma.getTenantId()) {
+  async updateNavLayout(@Body() dto: unknown, @CurrentUser() user?: JwtPayload) {
+    const tenantId = this.prisma.getTenantId();
+    if (!tenantId) {
       throw new ForbiddenException(
         "The sidebar layout is saved per business; no business is selected",
       );
     }
-    const layout = validateNavLayoutInput(dto);
-    const stored = JSON.stringify(layout);
-    await this.svc.set(NAV_LAYOUT_CONFIG_KEY, stored);
-    return parseNavLayoutSettings(stored);
+    // W-1499 S1: the one writer (shape check, store, one audit row with before and after; a reset is its own action).
+    return writeNavLayout({ svc: this.svc, auditLog: this.prisma.auditLog }, dto, {
+      tenantId,
+      userId: user?.sub ?? null,
+      impersonatedBy: user?.impersonatedBy ?? null,
+    });
   }
 
   // ─── Remittance / how-to-pay config (P5-14) ────────────────────────────────

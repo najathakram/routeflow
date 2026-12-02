@@ -64,12 +64,14 @@ function report(over: Record<string, unknown> = {}, stub: Record<string, unknown
     tenantStatus: "ACTIVE",
     eligible: true,
     ineligible: [] as string[],
+    rfInvoices: { open: 0, paid: 0 },
     plan: {
       ok: true,
       shape: "trial_one_time",
       anchorAt: NOV_1,
       trialEndAt: NOV_1,
       termsHoldUntil: OCT_29,
+      voidInvoiceIds: [] as string[],
       stub: {
         from: OCT_1,
         to: NOV_1,
@@ -1469,5 +1471,35 @@ describe("G2: an UNSIGNED session created after the signing deploy is a defect, 
       live({ ...T, ...TERMS_META, catchup_stub_cents: "40000" }, secs(SIGNING_SINCE) + 1),
     );
     expect(logged()).not.toContain("unsigned_after_signing");
+  });
+});
+
+describe("PR-N1 PaymentDueService.noticeFacts: Tier A reads only a VALID override", () => {
+  const AT = new Date("2026-11-30T02:00:00Z");
+  it("gives the latest override time for a valid override and null for an invalid one", async () => {
+    const facts = async (valid: boolean) => {
+      const { svc } = make({
+        report: report({
+          billingStartOverride: { billingStart: "2026-12-15T12:00:00.000Z", valid },
+          billingStartOverrideAt: AT,
+        }),
+      });
+      return svc.noticeFacts("t1", NOW);
+    };
+    expect((await facts(true))?.billingStartOverrideAt).toEqual(AT);
+    expect((await facts(false))?.billingStartOverrideAt).toBeNull();
+  });
+
+  it("PR-I: carries the ids settlement would void (plan.voidInvoiceIds) beside their count", async () => {
+    const r = report({
+      billingStartOverride: { billingStart: "2026-12-15T12:00:00.000Z", valid: true },
+      billingStartOverrideAt: AT,
+    });
+    r.plan.voidInvoiceIds = ["rf-inv-1", "rf-inv-2"];
+    const { svc } = make({ report: r });
+    expect(await svc.noticeFacts("t1", NOW)).toMatchObject({
+      supersededOpenCount: 2,
+      supersededOpenIds: ["rf-inv-1", "rf-inv-2"],
+    });
   });
 });

@@ -274,7 +274,7 @@ describe("service: PD2 letterhead fallback, the current key, PD5 the monthly key
     primaryColor: null,
     logoKey: "logos/acme.png",
   };
-  const setup = () => {
+  const setup = (remittance: Record<string, string> = {}) => {
     mockRendered = [];
     const prisma = createMockPrisma() as any;
     prisma.getTenantId = jest.fn().mockReturnValue("t1");
@@ -287,8 +287,14 @@ describe("service: PD2 letterhead fallback, the current key, PD5 the monthly key
       presignedUrl: jest.fn().mockResolvedValue("https://signed.example/x.pdf"),
     };
     const statements = { buildMonthlyStatement: jest.fn() };
-    const service = new StatementPdfService(prisma, storage as any, statements as any);
-    return { prisma, storage, statements, service };
+    const systemConfig = { getRemittanceConfig: jest.fn().mockResolvedValue(remittance) };
+    const service = new StatementPdfService(
+      prisma,
+      storage as any,
+      statements as any,
+      systemConfig as any,
+    );
+    return { prisma, storage, statements, systemConfig, service };
   };
 
   it("PD2: a logo that fails to load still renders, handing the template the tenant's name and address", async () => {
@@ -347,6 +353,72 @@ describe("service: PD2 letterhead fallback, the current key, PD5 the monthly key
     prisma.customer.findFirst.mockResolvedValue(null);
     await expect(service.generateCurrent("nope")).rejects.toThrow("Customer not found");
     expect(mockRendered).toHaveLength(0);
+  });
+
+  describe("W-1475 S4a (T19, PDF half): How to pay prints on every statement PDF when a field is set", () => {
+    const REMIT = { payToName: "Acme Foods LLC", achInstructions: "ACH to 000111" };
+    const ROWS = [
+      { field: "payToName", label: "Pay to", value: "Acme Foods LLC" },
+      { field: "achInstructions", label: "ACH instructions", value: "ACH to 000111" },
+    ];
+
+    it("the open-balance PDF hands the template the rows [no How to pay at master]", async () => {
+      mockBuild.mockResolvedValue(statement());
+      const { service, systemConfig } = setup(REMIT);
+      await service.generateCurrent("c1");
+      expect(mockRendered[0].props.tenant.howToPay).toEqual(ROWS);
+      expect(systemConfig.getRemittanceConfig).toHaveBeenCalledTimes(1);
+    });
+
+    it("the month PDF hands the template the same rows [absent]", async () => {
+      const { service, statements } = setup(REMIT);
+      statements.buildMonthlyStatement.mockResolvedValue({ closing: 100 });
+      await service.generateAndUpload("c1", "2026-10");
+      expect(mockRendered[0].props.tenant.howToPay).toEqual(ROWS);
+    });
+
+    it("the emailed PDF (loadTenant then renderCurrent) carries the same rows [absent]", async () => {
+      const { service } = setup(REMIT);
+      const tenant = await service.loadTenant();
+      await service.renderCurrent(statement(), tenant, new Date("2026-11-01T04:30:00.000Z"));
+      expect(mockRendered[0].props.tenant.howToPay).toEqual(ROWS);
+    });
+
+    it("nothing set → no rows, so no heading prints", async () => {
+      mockBuild.mockResolvedValue(statement());
+      const { service } = setup({});
+      await service.generateCurrent("c1");
+      expect(mockRendered[0].props.tenant.howToPay).toEqual([]);
+    });
+
+    it("no tenant → no remittance read and no letterhead, as before", async () => {
+      const { service, prisma, systemConfig } = setup(REMIT);
+      prisma.getTenantId.mockReturnValue(null);
+      expect(await service.loadTenant()).toBeNull();
+      expect(systemConfig.getRemittanceConfig).not.toHaveBeenCalled();
+    });
+
+    it("both templates print the shared block from the tenant's rows, before the page footer", () => {
+      for (const file of [
+        join(__dirname, "account-statement-pdf-template.tsx"),
+        join(__dirname, "..", "buyer", "statement-pdf-template.tsx"),
+      ]) {
+        const src = readFileSync(file, "utf8");
+        expect({ file, block: /<PdfHowToPay\s+rows=\{tenant\?\.howToPay\b/.test(src) }).toEqual({
+          file,
+          block: true,
+        });
+        expect(src.indexOf("<PdfHowToPay")).toBeLessThan(src.indexOf("<StatementFooter"));
+      }
+    });
+
+    it("the block: heading 'How to pay', nothing when there are no rows, an unlabelled row prints its value alone", () => {
+      const src = readFileSync(join(__dirname, "..", "common", "pdf-how-to-pay.tsx"), "utf8");
+      expect(src).toMatch(/>\s*How to pay\s*</);
+      expect(src).toMatch(/if \(!rows\?\.length\) return null;/);
+      expect(src).toMatch(/row\.label \?/);
+      expect(src).not.toMatch(/dangerouslySetInnerHTML|innerHTML/);
+    });
   });
 
   it("PD5: the monthly PDF is stored under its own, unchanged key", async () => {

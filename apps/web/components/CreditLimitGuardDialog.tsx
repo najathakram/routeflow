@@ -4,7 +4,7 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import { Button, Modal } from "@routeflow/ui/web";
 import { formatMoney } from "@/lib/format";
-import type { CreditLimitInfo } from "@/lib/api/credit-limit";
+import { parseCreditLimitError, type CreditLimitInfo } from "@/lib/api/credit-limit";
 
 /**
  * Shown instead of a bare error toast when a save / send-out / delivery is refused for credit
@@ -60,4 +60,21 @@ export function CreditLimitGuardDialog({
       )}
     </Modal>
   );
+}
+
+/**
+ * C-2: the dialog and its state for one screen. `caught(err)` opens it for a 409 CREDIT_LIMIT_EXCEEDED and returns true,
+ * so an `onError` can stop there (`if (credit.caught(err)) return;`); any other error returns false. Render `dialog`.
+ */
+export function useCreditLimitGuard(customerId?: string | null) {
+  const [info, setInfo] = React.useState<CreditLimitInfo | null>(null);
+  const caught = (err: unknown): boolean => {
+    const parsed = parseCreditLimitError(err);
+    if (parsed) setInfo(parsed);
+    return parsed != null;
+  };
+  const dialog = (
+    <CreditLimitGuardDialog info={info} customerId={customerId} onClose={() => setInfo(null)} />
+  );
+  return { caught, dialog };
 }

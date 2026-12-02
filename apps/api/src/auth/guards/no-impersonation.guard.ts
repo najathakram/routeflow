@@ -27,6 +27,14 @@ export type NoImpersonationScope = "billing" | "account";
 export const SUPPORT_SESSION_REFUSAL_MESSAGE =
   "This action isn't available in a support session. Ask the account admin to do it.";
 
+/** The 403 a support session gets (the guard's, and a route's own run-time check of the same admission). */
+export function supportSessionRefusal(): ForbiddenException {
+  return new ForbiddenException({
+    code: API_ERROR_CODES.IMPERSONATION_NOT_ALLOWED,
+    message: SUPPORT_SESSION_REFUSAL_MESSAGE,
+  });
+}
+
 /** Longest route string stored on the audit row. */
 const MAX_ROUTE_CHARS = 200;
 
@@ -88,9 +96,6 @@ export class NoImpersonationGuard implements CanActivate {
       this.logger.error(`Failed to audit a refused support-session action: ${String(err)}`);
     }
 
-    throw new ForbiddenException({
-      code: API_ERROR_CODES.IMPERSONATION_NOT_ALLOWED,
-      message: SUPPORT_SESSION_REFUSAL_MESSAGE,
-    });
+    throw supportSessionRefusal();
   }
 }

@@ -1,6 +1,7 @@
 import React from "react";
 import { Text, View, StyleSheet, Image } from "@react-pdf/renderer";
 import { asOfText } from "@routeflow/pricing";
+import type { HowToPayRow } from "../system-config/how-to-pay";
 
 /**
  * P5-15: tenant branding shape for the monthly statement PDF header/footer.
@@ -24,6 +25,8 @@ export interface StatementTenantInfo {
   logoDataUri?: string;
   /** SA-1209 D3: the tenant's zone the "Generated" stamp prints in (absent = UTC, named); never the server's zone. */
   timeZone?: string;
+  /** W-1475 S4a: the "How to pay" rows (`howToPayRows` over the remittance tab), read once with the letterhead. */
+  howToPay?: HowToPayRow[];
 }
 
 export const DEFAULT_NAVY = "#1B3A5C";

@@ -5,6 +5,7 @@ import {
   clearPaymentKeyRegistry,
   PAYMENT_PHOTO_LATER_COPY,
 } from "@routeflow/types/payment-submit-key";
+import { planReady, previewRoute } from "@/test-utils/payment-preview-fake";
 import { CustomerRecordPaymentModal } from "./CustomerRecordPaymentModal";
 
 /**
@@ -22,6 +23,7 @@ jest.mock("@routeflow/ui/web", () => ({
   useToast: () => ({ toast: mockToast }),
 }));
 const mockPost = jest.fn();
+const mockPreview = jest.fn(previewRoute(() => [])); // W-1503 A5: the form's plan, kept apart from the save
 const mockGet = jest.fn();
 const mockResolve = jest.fn();
 jest.mock("@/lib/api-client", () => ({
@@ -29,7 +31,11 @@ jest.mock("@/lib/api-client", () => ({
     get: (...a: unknown[]) => mockGet(...a),
     // the by-key resolve is its own mock so the payment POSTs keep their call indices
     post: (url: string, ...a: unknown[]) =>
-      url.includes("/payments/by-key/") ? mockResolve(url, ...a) : mockPost(url, ...a),
+      url.includes("/payments/by-key/")
+        ? mockResolve(url, ...a)
+        : url === "/invoices/payments/preview"
+          ? mockPreview(url, ...a)
+          : mockPost(url, ...a),
   },
 }));
 const resolveUrl = (key: string) => `/invoices/payments/by-key/${encodeURIComponent(key)}/resolve`;
@@ -43,13 +49,14 @@ const keyOf = (call: unknown[]) =>
     "Idempotency-Key"
   ];
 
-function open() {
+async function open() {
   const onClose = jest.fn();
   const onSuccess = jest.fn();
   renderWithProviders(
     <CustomerRecordPaymentModal customerId="cust-1" onClose={onClose} onSuccess={onSuccess} />,
   );
   fireEvent.change(screen.getAllByPlaceholderText("0.00")[0], { target: { value: "50" } });
+  await planReady();
   return { onClose, onSuccess };
 }
 const save = () => fireEvent.click(screen.getByRole("button", { name: "Save as paid" }));
@@ -63,14 +70,14 @@ describe("CustomerRecordPaymentModal: Check payment status (SA-824)", () => {
     mockResolve.mockResolvedValue({ data: {} });
   });
 
-  it("no unknown outcome: no check action", () => {
-    open();
+  it("no unknown outcome: no check action", async () => {
+    await open();
     expect(screen.queryByRole("button", { name: "Check payment status" })).toBeNull();
   });
 
   it("an unknown outcome offers the check and disables Save", async () => {
     mockPost.mockRejectedValue(httpErr(503));
-    open();
+    await open();
     save();
     await screen.findByRole("button", { name: "Check payment status" });
     expect(screen.getByRole("button", { name: "Save as paid" })).toBeDisabled();
@@ -79,7 +86,7 @@ describe("CustomerRecordPaymentModal: Check payment status (SA-824)", () => {
 
   it("found: 'This payment was recorded.', closes and refreshes like a 2xx; the read is by the held key", async () => {
     mockPost.mockRejectedValue(httpErr(503));
-    const { onClose, onSuccess } = open();
+    const { onClose, onSuccess } = await open();
     save();
     await screen.findByRole("button", { name: "Check payment status" });
     const sent = keyOf(mockPost.mock.calls[0]);
@@ -97,7 +104,7 @@ describe("CustomerRecordPaymentModal: Check payment status (SA-824)", () => {
 
   it("tombstoned: the ruling's copy, Save is back, the next attempt has a NEW key", async () => {
     mockPost.mockRejectedValueOnce(httpErr(503));
-    open();
+    await open();
     save();
     await screen.findByRole("button", { name: "Check payment status" });
     const first = keyOf(mockPost.mock.calls[0]);
@@ -113,7 +120,7 @@ describe("CustomerRecordPaymentModal: Check payment status (SA-824)", () => {
 
   it("error: the fixed 'couldn't check' copy (never the raw message), still unknown, Save stays off", async () => {
     mockPost.mockRejectedValue(httpErr(503));
-    open();
+    await open();
     save();
     await screen.findByRole("button", { name: "Check payment status" });
     mockResolve.mockRejectedValue(httpErr(500, { message: "RAW SERVER TEXT" }));
@@ -132,6 +139,7 @@ describe("CustomerRecordPaymentModal: Check payment status (SA-824)", () => {
       <CustomerRecordPaymentModal customerId="cust-1" onClose={jest.fn()} />,
     );
     fireEvent.change(screen.getAllByPlaceholderText("0.00")[0], { target: { value: "50" } });
+    await planReady();
     save();
     await screen.findByRole("button", { name: "Check payment status" });
     const sent = keyOf(mockPost.mock.calls[0]);
@@ -153,6 +161,7 @@ describe("CustomerRecordPaymentModal: Check payment status (SA-824)", () => {
       <CustomerRecordPaymentModal customerId="cust-1" onClose={jest.fn()} />,
     );
     fireEvent.change(screen.getAllByPlaceholderText("0.00")[0], { target: { value: "50" } });
+    await planReady();
     save();
     await screen.findByRole("button", { name: "Check payment status" });
     first.unmount();
@@ -162,7 +171,7 @@ describe("CustomerRecordPaymentModal: Check payment status (SA-824)", () => {
 
   it("a 404 (even PAYMENT_KEY_NOT_FOUND) never releases (race ruling 5): still unknown, Save stays off", async () => {
     mockPost.mockRejectedValue(httpErr(503));
-    open();
+    await open();
     save();
     await screen.findByRole("button", { name: "Check payment status" });
     mockResolve.mockRejectedValue(httpErr(404, { code: "PAYMENT_KEY_NOT_FOUND" }));
@@ -175,7 +184,7 @@ describe("CustomerRecordPaymentModal: Check payment status (SA-824)", () => {
 
   it("409 PAYMENT_KEY_IN_FLIGHT: the fixed retry copy, still unknown, Save stays off", async () => {
     mockPost.mockRejectedValue(httpErr(503));
-    open();
+    await open();
     save();
     await screen.findByRole("button", { name: "Check payment status" });
     mockResolve.mockRejectedValue(
@@ -196,7 +205,7 @@ describe("CustomerRecordPaymentModal: Check payment status (SA-824)", () => {
     mockPost.mockRejectedValueOnce(
       httpErr(409, { code: "PAYMENT_KEY_RESOLVED", message: "RAW SERVER TEXT" }),
     );
-    open();
+    await open();
     save();
     await waitFor(() =>
       expect(mockToast).toHaveBeenCalledWith(
@@ -218,6 +227,7 @@ describe("CustomerRecordPaymentModal: Check payment status (SA-824)", () => {
       <CustomerRecordPaymentModal customerId="cust-1" onClose={jest.fn()} />,
     );
     fireEvent.change(screen.getAllByPlaceholderText("0.00")[0], { target: { value: "50" } });
+    await planReady();
     save();
     await screen.findByRole("button", { name: "Check payment status" });
     const firstKey = keyOf(mockPost.mock.calls[0]);
@@ -229,13 +239,14 @@ describe("CustomerRecordPaymentModal: Check payment status (SA-824)", () => {
     renderWithProviders(<CustomerRecordPaymentModal customerId="cust-1" onClose={jest.fn()} />);
     expect(screen.queryByRole("button", { name: "Check payment status" })).toBeNull();
     fireEvent.change(screen.getAllByPlaceholderText("0.00")[0], { target: { value: "50" } });
+    await planReady();
     save();
     await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(2));
     expect(keyOf(mockPost.mock.calls[1])).not.toBe(firstKey);
   });
 
   it("a lock landing while the dialog is open turns Save off, and a click sends nothing", async () => {
-    open();
+    await open();
     const holder = acquirePaymentKeyHolder("standalone:cust-1");
     act(() => {
       holder.keyFor({ amount: 50, method: "CASH" });
@@ -259,7 +270,7 @@ describe("CustomerRecordPaymentModal: Check payment status (SA-824)", () => {
 
     it("uploads it against the found payment's id, same call as the 2xx path", async () => {
       mockPost.mockRejectedValueOnce(httpErr(503));
-      const { onClose } = open();
+      const { onClose } = await open();
       pickPhoto();
       save();
       await screen.findByRole("button", { name: "Check payment status" });
@@ -283,6 +294,7 @@ describe("CustomerRecordPaymentModal: Check payment status (SA-824)", () => {
         <CustomerRecordPaymentModal customerId="cust-1" onClose={jest.fn()} />,
       );
       fireEvent.change(screen.getAllByPlaceholderText("0.00")[0], { target: { value: "50" } });
+      await planReady();
       pickPhoto();
       save();
       await screen.findByRole("button", { name: "Check payment status" });
@@ -300,7 +312,7 @@ describe("CustomerRecordPaymentModal: Check payment status (SA-824)", () => {
 
     it("a found payment with no derivable id: fixed 'add the photo from the payment' copy, no upload, still closes", async () => {
       mockPost.mockRejectedValueOnce(httpErr(503));
-      const { onClose } = open();
+      const { onClose } = await open();
       pickPhoto();
       save();
       await screen.findByRole("button", { name: "Check payment status" });
@@ -317,7 +329,7 @@ describe("CustomerRecordPaymentModal: Check payment status (SA-824)", () => {
 
     it("an upload failure on the found path is the existing fixed failure toast, and the dialog still closes", async () => {
       mockPost.mockRejectedValueOnce(httpErr(503));
-      const { onClose } = open();
+      const { onClose } = await open();
       pickPhoto();
       save();
       await screen.findByRole("button", { name: "Check payment status" });

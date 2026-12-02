@@ -89,6 +89,7 @@ import {
   openSync,
   closeSync,
   realpathSync,
+  renameSync,
   symlinkSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -1415,8 +1416,40 @@ const renderFront = (front) =>
     .join("\n") +
   "\n---\n";
 
+// B1559: on Windows, opening a record in the instant another writer renames over it fails with
+// EPERM (the old file is delete-pending). That is a wait, not an error: retry briefly.
+const WIN_BUSY = ["EPERM", "EACCES", "EBUSY"];
+function readFileRetry(p, enc) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return readFileSync(p, enc);
+    } catch (e) {
+      if (attempt < 6 && WIN_BUSY.includes(e.code)) sleepSync(25 * attempt);
+      else throw e;
+    }
+  }
+}
+
+/** B1559: replace <p> whole: write a temp file beside it, rename it over <p> (retried while busy). */
+function writeFileAtomic(p, text) {
+  const tmp = `${p}.${process.pid}.${createHash("sha1").update(`${Math.random()}`).digest("hex").slice(0, 8)}.tmp`;
+  writeFileSync(tmp, text);
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return renameSync(tmp, p);
+    } catch (e) {
+      // Windows: a scanner or another reader briefly holding the file refuses the rename.
+      if (attempt < 6 && WIN_BUSY.includes(e.code)) sleepSync(25 * attempt);
+      else {
+        rmSync(tmp, { force: true });
+        throw e;
+      }
+    }
+  }
+}
+
 const readRecord = (id) =>
-  existsSync(recordPath(id)) ? parseRecord(readFileSync(recordPath(id), "utf8")) : null;
+  existsSync(recordPath(id)) ? parseRecord(readFileRetry(recordPath(id), "utf8")) : null;
 
 // Every writer refreshes the body's baked-in header line itself, from the
 // SAME front matter it is writing — a caller cannot forget it. Before this,
@@ -1425,9 +1458,19 @@ const readRecord = (id) =>
 // line stale until the next Gate-4 sync happened to touch the same bug —
 // `show`/`brief` render the body, so an agent reading between the write and
 // that sync saw a superseded state.
+//
+// B1559: a record is replaced whole or not at all. The text goes to a temp file beside it and is
+// renamed over the record, so a concurrent reader sees the old text or the new, never a truncated or
+// zero-filled one (truncate-then-write let one Gate 4 sync read another's record as empty, and on
+// Windows left zero-filled bodies). Text identical to the disk is not written at all, so a no-op sync
+// touches nothing. Returns true when it wrote.
 function writeRecord(id, front, body) {
   mkdirSync(RECORD_DIR(), { recursive: true });
-  writeFileSync(recordPath(id), renderFront(front) + refreshHeaderLine(body, front));
+  const p = recordPath(id);
+  const text = renderFront(front) + refreshHeaderLine(body, front);
+  if (existsSync(p) && readFileRetry(p, "utf8") === text) return false;
+  writeFileAtomic(p, text);
+  return true;
 }
 
 /** Every `<!--key-->` History anchor present in a body — its identity set. */
@@ -1445,6 +1488,19 @@ const historyAnchors = (body) => new Set([...body.matchAll(/<!--([^>]+)-->/g)].m
 // carries. A refusal is always loud, on stderr, regardless of `--quiet` —
 // masking a would-be data-loss write as a quiet no-op is worse than noise.
 function safeWriteRecord(id, front, body) {
+  // B1559: a record that is on disk but empty or zero-filled is a torn write (another writer
+  // mid-truncate, or a crash), never a real record: writing over it would stamp fresh front matter on
+  // a lost body and hide the damage. Refuse and name it; git holds the real text.
+  if (existsSync(recordPath(id))) {
+    const raw = readFileRetry(recordPath(id));
+    if (raw.includes(0) || raw.toString("utf8").trim() === "") {
+      process.stderr.write(
+        `sync: REFUSED to write ${id} — the record on disk is ${raw.length ? "zero-filled" : "empty"} ` +
+          `(a torn write); restore it from git. Record left untouched.\n`,
+      );
+      return false;
+    }
+  }
   const onDisk = readRecord(id);
   if (onDisk) {
     if (body.length < onDisk.body.length) {
@@ -1699,18 +1755,19 @@ function readSyncState() {
   const p = SYNC_STATE();
   if (!existsSync(p)) return {};
   try {
-    return JSON.parse(readFileSync(p, "utf8"));
+    return JSON.parse(readFileRetry(p, "utf8"));
   } catch (e) {
     return fail(`malformed sync anchor at ${p} — ${e.message} (delete it to re-anchor)`);
   }
 }
 
 // Reads back and asserts, like every other write path here (L-067): an anchor
-// that silently fails to advance re-scans the same range forever.
+// that silently fails to advance re-scans the same range forever. Written whole (B1559): Gate 4 syncs
+// in one tree share this anchor, and a truncate-then-write made a concurrent reader fail "malformed".
 function writeSyncState(lastSha) {
   const p = SYNC_STATE();
   mkdirSync(dirname(p), { recursive: true });
-  writeFileSync(p, JSON.stringify({ lastSha, at: new Date().toISOString() }, null, 2) + "\n");
+  writeFileAtomic(p, JSON.stringify({ lastSha, at: new Date().toISOString() }, null, 2) + "\n");
   if (readSyncState().lastSha !== lastSha) fail(`sync anchor write did not land at ${p}`);
 }
 
@@ -4802,6 +4859,97 @@ cmds["self-test"] = () => {
         /no scan/.test(unknownAnchor.out),
         true,
       );
+    } finally {
+      if (prevRoot === undefined) delete process.env.BUGS_ROOT;
+      else process.env.BUGS_ROOT = prevRoot;
+      if (prevAnchor === undefined) delete process.env.BUGS_SYNC_STATE;
+      else process.env.BUGS_SYNC_STATE = prevAnchor;
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+
+  // B1559: ~20 sessions in the main checkout run Gate 4's `sync --quiet` at once. Every run rewrote
+  // EVERY record (the front-matter compare never matched: `sensitive` is a boolean in frontFor and the
+  // string "false" once parsed), each with a truncate-then-write, so one sync read another's record
+  // mid-write as empty and stamped front matter over the lost body (1191B -> 246B), and on Windows a
+  // concurrent truncate left zero-filled bodies (158 records, 12-02 08:15Z). Pins: a no-op sync
+  // writes nothing; a record on disk that is empty or zero-filled is never written over; eight syncs
+  // racing over records they all want to change leave every record whole.
+  {
+    const tmp = mkdtempSync(join(tmpdir(), "bugs-b1559-"));
+    const prevRoot = process.env.BUGS_ROOT;
+    const prevAnchor = process.env.BUGS_SYNC_STATE;
+    process.env.BUGS_ROOT = tmp;
+    process.env.BUGS_SYNC_STATE = join(tmp, "sync-state.json");
+    writeFileSync(join(tmp, "bugs.jsonl"), "");
+    const rec = (id) => join(tmp, "bugs", `${id}.md`);
+    const fileOne = () =>
+      runCli(["file", "Fixture", "--location", "apps/api/src/x.ts", "--severity", "high"], tmp);
+    const whole = (id) => {
+      const b = readFileSync(rec(id));
+      const t = b.toString("utf8");
+      return !b.includes(0) && /^---\n[\s\S]*?\n---\n[\s\S]*\n## History\n- /.test(t);
+    };
+    try {
+      for (let i = 0; i < 12; i++) fileOne(); // B1..B12
+      runCli(["sync", "--quiet"], tmp);
+
+      // (1) A no-op sync writes nothing: back-date every record, sync again, nothing moves.
+      const past = new Date("2020-01-01T00:00:00Z");
+      for (let i = 1; i <= 12; i++) utimesSync(rec(`B${i}`), past, past);
+      runCli(["sync", "--quiet"], tmp);
+      const moved = [];
+      for (let i = 1; i <= 12; i++)
+        if (statSync(rec(`B${i}`)).mtimeMs !== past.getTime()) moved.push(`B${i}`);
+      check("REG-B1559: a no-op sync rewrites no record", moved, []);
+
+      // (2) A torn read: B1 caught at 0 bytes, B2 zero-filled. Sync must not write over either.
+      const b2len = statSync(rec("B2")).size;
+      writeFileSync(rec("B1"), "");
+      writeFileSync(rec("B2"), Buffer.alloc(b2len));
+      const torn = runCli(["sync", "--quiet"], tmp);
+      check(
+        "REG-B1559: sync never writes over an empty or zero-filled record, and says so",
+        {
+          b1: statSync(rec("B1")).size,
+          b2: readFileSync(rec("B2")).equals(Buffer.alloc(b2len)),
+          refusedB1: /REFUSED to write B1\b/.test(torn.out),
+          refusedB2: /REFUSED to write B2\b/.test(torn.out),
+        },
+        { b1: 0, b2: true, refusedB1: true, refusedB2: true },
+      );
+      for (let i = 1; i <= 2; i++) rmSync(rec(`B${i}`), { force: true });
+
+      // (3) Eight syncs at once over records every one of them wants to change (front matter made
+      // stale by hand), three rounds: every record stays whole (front matter, body, History).
+      const ids = Array.from({ length: 10 }, (_, k) => `B${k + 3}`);
+      const orchestrator = join(tmp, "race.mjs");
+      writeFileSync(
+        orchestrator,
+        [
+          'import { spawn } from "node:child_process";',
+          "const [script, n] = process.argv.slice(2);",
+          "const one = () => new Promise((res) => {",
+          '  const p = spawn(process.execPath, [script, "sync", "--quiet"], { stdio: "ignore" });',
+          '  p.on("close", res);',
+          "});",
+          "await Promise.all(Array.from({ length: Number(n) }, one));",
+        ].join("\n"),
+      );
+      const broken = new Set();
+      for (let round = 0; round < 3; round++) {
+        for (const id of ids)
+          writeFileSync(
+            rec(id),
+            readFileSync(rec(id), "utf8").replace(/^severity: .*$/m, "severity: stale"),
+          );
+        spawnSync(process.execPath, [orchestrator, SCRIPT_PATH, "8"], {
+          env: { ...process.env, BUGS_SELF_TEST: "1" },
+          timeout: 120000,
+        });
+        for (const id of ids) if (!whole(id)) broken.add(id);
+      }
+      check("REG-B1559: eight concurrent syncs leave every record whole", [...broken], []);
     } finally {
       if (prevRoot === undefined) delete process.env.BUGS_ROOT;
       else process.env.BUGS_ROOT = prevRoot;

@@ -2709,12 +2709,18 @@ describe("normalize-address-states.mjs CLI contract", () => {
     expect(code).toContain("code: 4");
   });
 
+  it("NORMALIZE_CONFIRM_TOKEN under jest is ignored when the target is not provably local (B1553)", () => {
+    const code = cliCodeLines();
+    expect(code).toMatch(/testOverride\("NORMALIZE_CONFIRM_TOKEN", \{\s*dbUrl: databaseUrl,/);
+    expect(code).not.toContain("process.env.JEST_WORKER_ID");
+  });
+
   it("C13: NORMALIZE_CONFIRM_TOKEN is gated on JEST_WORKER_ID and never relaxes the attestation", () => {
     const code = cliCodeLines();
 
-    expect(code).toContain("process.env.JEST_WORKER_ID");
+    // B1553: the jest-worker gate lives in lib/test-override.cjs (its own spec proves the refusals)
+    expect(code).toContain('testOverride("NORMALIZE_CONFIRM_TOKEN"');
     expect(code).toContain("WARNING: test override NORMALIZE_CONFIRM_TOKEN active");
-    expect(code).toContain("is ignored outside test");
     // the owner's --confirm wins over the test hook, and the phrase is still compared (the
     // comparison itself is `confirmationMatches`, behaviourally covered by E2)
     expect(code).toContain("opts.confirm !== null ? opts.confirm : confirmTokenOverride()");

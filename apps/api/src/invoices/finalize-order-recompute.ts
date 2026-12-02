@@ -10,6 +10,7 @@ import { withAdvisoryLock, LockTimeoutError, LockUnavailableError } from "../com
 import { QTY_EPSILON } from "../orders/merge-idempotency";
 import { billableQtyFromBasis, type DeliveredBasis } from "./delivered-basis-by-line";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { retryOnTxConflict, stockTxRetryState } from "../common/tx-retry";
 
 export interface OrderRecomputeTotals {
   orderId: string;
@@ -50,6 +51,12 @@ export function resolveProductMatches(lineItems: any[]): {
   }
   return { existingByProduct, ambiguousLineIds };
 }
+
+/** The recompute's retryable states: the stock writers' (55P03, conflicts), minus an expired 15 s budget (P2028). */
+const recomputeRetryState = (e: unknown): string | null => {
+  const state = stockTxRetryState(e);
+  return state === "P2028" ? null : state;
+};
 
 /**
  * SA-093 (#1185 review round 5, item B): `recomputeOrderFromInvoices` opens its own
@@ -94,9 +101,24 @@ export async function withOrderRecomputeLock<T>(
       // ~:4358) -- without it, Prisma's default 5s transaction timeout can fire on a busy order
       // before this recompute's own (already lock-serialized, so never actually concurrent with
       // a sibling) write work finishes.
-      () => prisma.tenantTransaction((innerTx: any) => fn(innerTx), { timeout: 15_000 }),
+      // R-611 (B1530): the back-sync's stock settle locks products inside this tx. A lock wait that gave up (55P03) or
+      // a write conflict re-runs the WHOLE recompute (it re-reads everything, so a re-run is safe; house 3 attempts).
+      () =>
+        retryOnTxConflict(
+          "invoices.recomputeOrderFromInvoices",
+          () => prisma.tenantTransaction((innerTx: any) => fn(innerTx), { timeout: 15_000 }),
+          recomputeRetryState,
+        ),
     );
   } catch (e) {
+    if (recomputeRetryState(e)) {
+      // Every attempt lost the product lock. The invoice edit already committed (B761), so say so: saving again re-runs it.
+      throw new ServiceUnavailableException({
+        code: API_ERROR_CODES.LOCK_UNAVAILABLE,
+        message:
+          "The invoice was saved, but another stock change held its order, so the order wasn't updated. Save the invoice again to update it.",
+      });
+    }
     if (e instanceof LockTimeoutError) {
       throw new ServiceUnavailableException({
         code: API_ERROR_CODES.LOCK_UNAVAILABLE,

@@ -71,6 +71,27 @@ test("T9: map pointers come from the code-map area files, capped at 2 KB", () =>
   assert.equal(capped.truncated, true);
 });
 
+// generated/** (the fleet job's per-file tables) sorts ahead of mobile/packages/web and names every file,
+// so it would fill the 2 KB cap before any hand note. Pointers come from the hand-written map only.
+test("T9: generated/** never fills the pointer cap ahead of the hand notes", () => {
+  const repo = mkdtempSync(join(tmpdir(), "brief-gen-"));
+  const map = join(repo, ".claude", "code-map");
+  mkdirSync(join(map, "generated", "web"), { recursive: true });
+  const target = "apps/web/lib/api/returns.ts";
+  writeFileSync(
+    join(map, "generated", "web", "lib.md"),
+    Array.from({ length: 80 }, (_, i) => `| \`${target}\` | export${i} ${"z".repeat(30)} |`).join(
+      "\n",
+    ),
+  );
+  writeFileSync(join(map, "web.md"), `- \`${target}\`: returns client, why it batches\n`);
+  const p = mapPointers(repo, [target]);
+  assert.deepEqual(p.lines, [
+    `.claude/code-map/web.md: - \`${target}\`: returns client, why it batches`,
+  ]);
+  assert.equal(p.truncated, false);
+});
+
 test("T9: no code map means no pointers and no throw", () => {
   const repo = mkdtempSync(join(tmpdir(), "brief-nomap-"));
   assert.deepEqual(mapPointers(repo, ["a.ts"]), { lines: [], truncated: false });

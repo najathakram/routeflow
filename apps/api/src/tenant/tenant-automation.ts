@@ -157,6 +157,15 @@ export const TENANT_JOBS: Readonly<Record<string, TenantJobSpec>> = {
   },
 
   // ── PLATFORM / BILLING: governed by SA-775 / SA-733, not this predicate ─────────────────────────────────────
+  "staff-account-mail.password-reset": PLATFORM(
+    "sends a password-reset email for one account; changes no business record, whatever the workspace status",
+  ),
+  "buyer-account-mail.password-reset": PLATFORM(
+    "sends a password-reset email for one portal account; changes no business record, whatever the workspace status",
+  ),
+  "signup-mail.resend-verification": PLATFORM(
+    "sends the sign-up link again for a pending workspace; changes no business record",
+  ),
   "billing-cron.expireTrials": PLATFORM("billing lifecycle: sets tenant status itself"),
   "billing-cron.expireGrace": PLATFORM("billing lifecycle"),
   "billing-cron.applyScheduledDowngrades": PLATFORM("billing lifecycle"),
@@ -175,6 +184,9 @@ export const TENANT_JOBS: Readonly<Record<string, TenantJobSpec>> = {
   "billing.dunningDiscovery": PLATFORM("dunning"),
   "billing.pauseReconcile": PLATFORM("dunning pause"),
   "billing.pauseReconcileFirst": PLATFORM("dunning pause"),
+  "billing.paymentDueNotice": PLATFORM(
+    "RouteFlow billing notice to tenant admins (AUTOPAY-1 PR-N1): reads ACTIVE PRODUCTION only; writes a claim + audit row per send",
+  ),
   "billing.reviewExpiredOverrides": PLATFORM("feature-grant lifecycle"),
   "billing.warnBillablePilotsEnding": PLATFORM(
     "feature-grant lifecycle: owner warning, writes one audit row",

@@ -177,6 +177,8 @@ export async function writeFamilyAssigned(
 export interface ReparentOptions {
   via: FamilyAssignVia;
   actorId?: string | null;
+  /** W-1504 R9: the platform admin behind the move under impersonation (the import's cost row names it). */
+  impersonatedBy?: string | null;
   actorName?: string | null;
   suppressEmit?: boolean;
   /**

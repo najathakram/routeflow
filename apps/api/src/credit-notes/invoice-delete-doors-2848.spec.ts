@@ -94,6 +94,11 @@ const KNOWN_DOORS: Record<string, Door> = {
     kind: "no-orphan",
     why: "tenant data wipe: credit notes are deleted in the same transaction",
   },
+  "invoices/testing/issued-edit-db-harness.ts": {
+    count: 1,
+    kind: "no-orphan",
+    why: "DB-spec teardown of a qa-* test tenant: its credit notes are deleted first, never a production door",
+  },
 };
 
 function walk(dir: string, out: string[] = []): string[] {
