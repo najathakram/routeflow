@@ -40,8 +40,9 @@ export function ListDefaultPageSizeCard() {
         <span className="min-w-0">
           <span className="block text-sm font-medium text-navy">Rows per page</span>
           <span className="block text-xs text-navy/70">
-            How many rows the Customers and Invoices lists show for everyone in your business.
-            Anyone can still pick a different number on a list for themselves.
+            How many rows the Customers, Invoices and Products lists and each customer&apos;s
+            invoice history show for everyone in your business. Anyone can still pick a different
+            number on a list for themselves.
           </span>
         </span>
         <select
