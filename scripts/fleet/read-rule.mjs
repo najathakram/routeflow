@@ -53,3 +53,14 @@ export function marksNeeded({ tier, docsOnly, paths, config }) {
   const untrusted = paths.some((f) => startsAny(f, config.untrustedPrefixes));
   return config.trustedClassifier && !untrusted ? 1 : 2;
 }
+
+/**
+ * A UI file: source under config.uiCapturePrefixes (web app/components, mobile app/components/screens) that is not a
+ * test (*.test.*, *.spec.*, any __tests__/ or e2e/ segment) and not a Next route handler (route.ts). House rule: a UI
+ * PR needs captures at 1440/768/390 from one host before it merges (the desk refuses it without them, ui-captures).
+ */
+export const isUiPath = (f, config) =>
+  startsAny(f, config.uiCapturePrefixes) &&
+  !/\.(test|spec)\.[cm]?[jt]sx?$/i.test(f) &&
+  !/(^|\/)(__tests__|e2e)\//i.test(f) &&
+  !/(^|\/)route\.[jt]s$/i.test(f);
