@@ -27,7 +27,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { SystemConfigService } from "../system-config/system-config.service";
 import { PlatformConfigService } from "../platform-admin/platform-config.service";
 import { AI_SCAN_MAX_TOKENS, firstText } from "../platform-admin/ai-response";
-import { Prisma, MovementType, PaymentMethod } from "@prisma/client";
+import { Prisma, MovementType, PaymentMethod, PurchaseOrderStatus } from "@prisma/client";
 import { costDecimal, reverseAverageCost } from "../inventory/costing";
 import {
   boxIntrosOf,
@@ -332,6 +332,10 @@ export class VendorBillsService {
     supplierId: string | null,
     items: any[],
   ): Promise<string> {
+    // W-1477 S2b (R-513 MEDIUM-2): the PO row lock cancel takes (InventoryService.lockPurchaseOrder), taken BEFORE
+    // the read, so a cancel and a link serialize: either the link sees CANCELLED, or the cancel sees this bill.
+    await setStockLockTimeout(tx);
+    await tx.$executeRaw`SELECT id FROM "PurchaseOrder" WHERE id = ${purchaseOrderId} AND "tenantId" = ${this.prisma.getTenantId()} FOR UPDATE`;
     const po = await tx.purchaseOrder.findUnique({
       where: { id: purchaseOrderId },
       include: { items: true },
@@ -340,6 +344,11 @@ export class VendorBillsService {
     if (po.status === "CLOSED") {
       throw new BadRequestException(
         `Purchase order ${po.poNumber} is closed — it can't be billed.`,
+      );
+    }
+    if (po.status === PurchaseOrderStatus.CANCELLED) {
+      throw new BadRequestException(
+        `Purchase order ${po.poNumber} was cancelled — it can't be billed.`,
       );
     }
     if (supplierId && po.supplierId !== supplierId) {

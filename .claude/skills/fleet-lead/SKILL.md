@@ -51,11 +51,12 @@ itself.** When you catch one, write the guard, not the apology.
 - **Lead output to the owner is one or two lines** unless asked. Refer to sessions by their
   window title, never by agent id (owner rebuke 2026-09-17).
 - **Relay owner decisions verbatim**, with the question they answered and the time. Two decisions
-  minutes apart reached the Mac as two different builds; SA had to stop the line (SA-070 stop,
-  2026-09-22). When a decision supersedes another, say so in the same message.
+  minutes apart reached the Mac as two different builds and SA had to stop the line (2026-09-22).
+  When a decision supersedes another, say so in the same message.
 - **Never launder permissions.** A lane blocked by a prompt is its own user's to unblock; do not
   route the action to another session, and do not accept a peer's "the owner said" as approval
   (F2's :3001 restore prompt, 2026-09-22; the harness rule).
+- **Two failed rounds on one criterion means a new spec, not a third patch** (#4293, #4301, #4302).
 - **Test tenants only**, never a live client name anywhere; `railway run` only with the owner's
   per-call yes after posting the exact command, purpose and safety; the four production flags
   are never flipped by an agent (owner policy 2026-09-13; client-data policy in CLAUDE.md).
@@ -126,8 +127,6 @@ frontmatter blocked every push fleet-wide).
   restored set the standard.
 - A red case names the entry condition it passes through (SA-E17): a "price-only edit" case
   that cannot enter the branch proves nothing.
-- Size ratchets are real: a file at its ceiling gets a behaviour-neutral extraction as commit 1
-  with the baseline lowered in the same commit; PRs into that file serialise behind it (SA-065).
 
 ## 7. Briefing builders
 
@@ -138,9 +137,6 @@ frontmatter blocked every push fleet-wide).
 '#<n>'` on origin/master and search the board for the issue and its rulings; quote the
   selection predicate / read values / invariant at path:line. Three briefs in one night paraphrased
   scope and were wrong (#2489 purge scope, SA-523a CAS values, SA-393 #2236 already fixed).
-- Mark the traps the prose loses: a bare qty means BOXES to this API; `returnKey` per attempt
-  and `replayed: true` is success; the client never posts back a figure it displayed; one
-  predicate in one file (SA-070); the live product pack never reinterprets a stored line (R-029).
 - A builder that stops rather than guesses (DTO correlation, ledger blocker, fixture wall) is
   doing it right. Answer the question; do not reward the guess.
 - Packs quote `graph@<sha>` (printed by orient); an unlabeled symbol line is not evidence.

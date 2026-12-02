@@ -612,3 +612,32 @@ describe("SA-893: every transaction takes Return -> Order -> Invoice -> CreditNo
     expect(src.match(/\bthis\.restoreCreditFromPaymentInTx\(/g)).toHaveLength(6);
   });
 });
+
+describe("IF-1S PR 3: the invoice-to-sale translator takes no lock of its own", () => {
+  it("the translator holds no transaction, no FOR UPDATE and no order lock", () => {
+    // The order engine takes advisory -> Order -> Products -> invoices inside ONE transaction. A translator that opened
+    // its own, or locked a row first, would hold a lock across that transaction (two-transaction deadlock, L-016).
+    const files = [
+      "invoices/correction/invoice-line-to-order-edit.ts",
+      "invoices/correction/sale-invoice-links.ts",
+    ];
+    const banned = [
+      /\$transaction\b/,
+      /\btenantTransaction\b/,
+      /\binOrderBillingTx\b/,
+      /FOR\s+(NO\s+KEY\s+)?UPDATE|FOR\s+SHARE|NOWAIT|SKIP\s+LOCKED/i,
+      /\bwithAdvisoryLock\b|\bpg_advisory/,
+      /\block\w*Rows?\b/, // lockOrderRow, lockOrderRows, lockRowsNoWait, lockProductsForStock
+      /\$queryRaw|\$executeRaw/,
+    ];
+    const hits = files.flatMap((rel) => {
+      const src = strip(fs.readFileSync(path.join(SRC, rel), "utf8"));
+      return banned.filter((re) => re.test(src)).map((re) => `${rel}: ${re}`);
+    });
+    expect(hits).toEqual([]);
+    // It reaches the engine only through updateOrderItems (never threading a transaction into it).
+    const src = strip(fs.readFileSync(path.join(SRC, files[0]), "utf8"));
+    expect(src).toMatch(/\.updateOrderItems\(/);
+    expect(src).not.toMatch(/\btx\b/);
+  });
+});

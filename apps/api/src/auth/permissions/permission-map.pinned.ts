@@ -380,6 +380,7 @@ export const PERMISSION_MAP: Readonly<Record<string, string>> = {
   "InventoryController.assignToVariants": "CATALOG",
   "InventoryController.bulkSetCostBasis": "PRICING",
   "InventoryController.closePO": "CATALOG",
+  "InventoryController.cancelPO": "CATALOG",
   "InventoryController.commitStockCount": "CATALOG",
   "InventoryController.commitStockCountSession": "CATALOG",
   "InventoryController.countProduct": "CATALOG",

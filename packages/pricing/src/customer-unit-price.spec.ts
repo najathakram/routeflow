@@ -216,3 +216,90 @@ describe("isSpecialPrice (moved from the api)", () => {
     expect(isSpecialPrice(1, 42, 45)).toBe(true);
   });
 });
+
+// B1581 / S1 amendment 1 (PR-A), ruling 5: the reader parity spec. customerLayerPrice is the one function behind the five
+// server-priced paths, and every API reader passes packAuto into the same ladder options.
+describe("REG-B1581 a stale-bit product prices every customer-layer line like the same product with the tier typed", () => {
+  const caseOf = (priceTier2: string): LadderProduct => ({
+    unit: "Case",
+    unitsPerBox: 24,
+    pricePerUnit: "36.00",
+    priceTier2,
+    priceTier3: "0",
+    priceTier4: "0",
+    priceTier5: "0",
+  });
+  const stale = caseOf("30.00"); // with packAuto 2
+  const typed30 = caseOf("30.00"); // with packAuto 0
+  const sixpk = [lvl("6pk", 6, "10.00", { id: "u6", priceTier2: "8.00" })];
+  const sixpkRetailOnly = [lvl("6pk", 6, "10.00", { id: "u6" })];
+  const unitSets: [string, LadderViewUnit[]][] = [
+    ["none", []],
+    ["sixpk", sixpk],
+    ["sixpkRetailOnly", sixpkRetailOnly],
+  ];
+  const typedSets: Record<string, number>[] = [{ pack: 32 }, { base: 1.5 }, { u6: 9 }];
+  const price = (
+    product: LadderProduct,
+    packAuto: number,
+    units: readonly LadderViewUnit[],
+    unitPrices: Record<string, number>,
+    orderUnit: string,
+    unit: string,
+  ) =>
+    customerLayerPrice({
+      product,
+      units,
+      viewOptions: { packAuto },
+      customer: { tier: 2, orderUnit, unitPrices },
+      unit,
+    })?.price ?? null;
+
+  it("the listed moved figures land on the typed-30 product's figures", () => {
+    expect(price(stale, 2, sixpk, { pack: 32 }, "pack", "u6")).toBe(8.53); // 7.11 today
+    expect(price(stale, 2, [], { base: 1.5 }, "base", "pack")).toBe(30); // 36 today
+    expect(price(stale, 2, sixpk, { u6: 9 }, "u6", "pack")).toBe(33.75); // 32.4 today
+    expect(price(stale, 2, sixpkRetailOnly, { u6: 9 }, "u6", "pack")).toBe(27); // 32.4 today
+    // a typed pack price with a pack or Each line does not move
+    expect(price(stale, 2, [], { pack: 32 }, "pack", "pack")).toBe(32);
+    expect(price(stale, 2, [], { pack: 32 }, "pack", "base")).toBe(1.33);
+  });
+
+  it("every unit set, typed price, order unit and line unit: equal to the product with tier 2 typed 30 and no bit", () => {
+    const misses: string[] = [];
+    for (const [setName, units] of unitSets) {
+      const refs = ["pack", "base", ...units.map((u) => u.id!)];
+      for (const typed of typedSets) {
+        if (!refs.includes(Object.keys(typed)[0])) continue;
+        for (const orderUnit of refs) {
+          for (const line of refs) {
+            const got = price(stale, 2, units, typed, orderUnit, line);
+            const want = price(typed30, 0, units, typed, orderUnit, line);
+            if (got !== want)
+              misses.push(
+                `${setName} ${JSON.stringify(typed)} ${orderUnit}->${line}: ${got} != ${want}`,
+              );
+          }
+        }
+      }
+    }
+    expect(misses).toEqual([]);
+  });
+
+  it("guard: a Retail copy under an Auto bit keeps its customer-layer figures (the clean product's)", () => {
+    const retailCopy = caseOf("36.00");
+    const clean = caseOf("0");
+    expect(price(retailCopy, 2, sixpk, { u6: 9 }, "u6", "pack")).toBe(32.4);
+    for (const [, units] of unitSets) {
+      const refs = ["pack", "base", ...units.map((u) => u.id!)];
+      for (const typed of typedSets) {
+        if (!refs.includes(Object.keys(typed)[0])) continue;
+        for (const orderUnit of refs)
+          for (const line of refs)
+            expect(price(retailCopy, 2, units, typed, orderUnit, line)).toBe(
+              price(clean, 2, units, typed, orderUnit, line),
+            );
+      }
+    }
+  });
+});

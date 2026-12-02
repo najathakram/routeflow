@@ -135,6 +135,15 @@ function containsTarget(gh, repo, target) {
   };
 }
 
+/** One line naming how a gh/git child failed: exit status, signal and the first message line. */
+export function childFailure(e) {
+  const parts = [];
+  if (e?.status != null) parts.push(`status ${e.status}`);
+  if (e?.signal) parts.push(`signal ${e.signal}`);
+  parts.push(String(e?.message ?? e).split("\n")[0]);
+  return parts.join(", ");
+}
+
 function pollRef(pr, o, deps, contains) {
   const { gh, git, sleep, now, repo } = deps;
   const ref = `refs/pull/${pr.number}/merge`;
@@ -201,27 +210,40 @@ export function refreshAll(o, deps) {
       });
       continue;
     }
-    const run = latestCiRun(gh, repo, pr.headSha);
-    if (!isCandidate(pr, run, masterAt)) {
-      // A red run created after master can still have tested an older merge: a `reopened` event
-      // carries the merge commit GitHub had before it rebuilt the ref (#4766, run 46760820529).
-      if (!isCandidate(pr, run, "9999-12-31T00:00:00Z")) continue;
-      const base = testedBase(gh, repo, run.id, pr.headSha);
-      if (!base) {
-        out.push({
-          pr: pr.number,
-          outcome: "unknown",
-          detail: `red run ${run.id} after master; tested base unreadable, left alone`,
-        });
+    let r;
+    // Every read for one PR (runs, logs, compare, the merge-ref poll) is fenced: a gh or git child
+    // that fails or is killed (status 143 under load, 12-02) skips that PR, never the whole batch.
+    // Nothing has been closed yet at this point, so a skip leaves the PR exactly as it was.
+    try {
+      const run = latestCiRun(gh, repo, pr.headSha);
+      if (!isCandidate(pr, run, masterAt)) {
+        // A red run created after master can still have tested an older merge: a `reopened` event
+        // carries the merge commit GitHub had before it rebuilt the ref (#4766, run 46760820529).
+        if (!isCandidate(pr, run, "9999-12-31T00:00:00Z")) continue;
+        const base = testedBase(gh, repo, run.id, pr.headSha);
+        if (!base) {
+          out.push({
+            pr: pr.number,
+            outcome: "unknown",
+            detail: `red run ${run.id} after master; tested base unreadable, left alone`,
+          });
+          continue;
+        }
+        if (contains(base)) continue;
+      }
+      if (acted >= o.cap) {
+        out.push({ pr: pr.number, outcome: "over-cap", detail: `cap ${o.cap} reached; next run` });
         continue;
       }
-      if (contains(base)) continue;
-    }
-    if (acted >= o.cap) {
-      out.push({ pr: pr.number, outcome: "over-cap", detail: `cap ${o.cap} reached; next run` });
+      r = pollRef(pr, o, deps, contains);
+    } catch (e) {
+      out.push({
+        pr: pr.number,
+        outcome: "error",
+        detail: `a read failed (${childFailure(e)}); left alone, next run`,
+      });
       continue;
     }
-    const r = pollRef(pr, o, deps, contains);
     if (r.state === "conflict") {
       out.push({
         pr: pr.number,
@@ -293,6 +315,8 @@ export function report(res, o, log) {
   for (const r of res) log(`#${r.pr} ${r.outcome}: ${r.detail}`);
   const closed = res.filter((r) => r.outcome === "reopen-failed");
   for (const r of closed) log(`::error title=refresh-merge-refs::#${r.pr} is CLOSED: ${r.detail}`);
+  for (const r of res.filter((x) => x.outcome === "error"))
+    log(`::warning title=refresh-merge-refs::#${r.pr} skipped: ${r.detail}`);
   return closed.length ? 1 : 0;
 }
 
