@@ -785,15 +785,27 @@ test("F3b: commits the desk merged itself (desk-state recentMerges) do not count
   });
   assert.ok(r.merged, r.lines);
 });
-test("the shipped config keeps the wider window OFF: 43 behind with no overlap is refused at 20", async () => {
+test("the shipped config has the overlap rule on: 43 behind with no overlap merges, a desk-state PR touching the service refuses", async () => {
+  assert.equal(
+    config.overlapRuleOn,
+    true,
+    "flipped in its own diff, after D0 (#4831) was on master",
+  );
   const w = world({
     testedLag: 43,
     files: [{ filename: "apps/web/lib/list-shell.ts" }],
     delta: ["docs/x.md"],
   });
-  assert.equal(config.overlapRuleOn, false, "flip it in its own diff, after D0 is on master");
-  const r = await refusedBy(w, "tested-base-fresh");
-  assert.match(r.lines, /43 behind master \(max 20\); needs a fresh Verify \(close\+reopen\)/);
+  const r = await desk(w);
+  assert.ok(r.merged, r.lines);
+  await refusedBy(
+    world({
+      testedLag: 61,
+      files: [{ filename: "apps/web/lib/list-shell.ts" }],
+      delta: ["docs/x.md"],
+    }),
+    "tested-base-fresh",
+  );
 });
 test("with the switch off the desk never builds git sources for a PR more than 20 behind; with it on it does", async () => {
   const calls = [];
@@ -809,7 +821,7 @@ test("with the switch off the desk never builds git sources for a PR more than 2
       files: [{ filename: "apps/web/lib/list-shell.ts" }],
       delta: ["docs/x.md"],
     });
-  const off = await desk(mk(), {}, 1, ["--apply"], tmp(), { sources });
+  const off = await desk(mk(), { overlapRuleOn: false }, 1, ["--apply"], tmp(), { sources });
   assert.ok(!off.merged);
   assert.deepEqual(calls, [], "the switch is off: no git read, no REST read");
   const on = await desk(mk(), ON, 1, ["--apply"], tmp(), { sources });
@@ -818,7 +830,8 @@ test("with the switch off the desk never builds git sources for a PR more than 2
 });
 test("PLANTED code PR whose CI tested a base > maxBehindBy, diverged, or unknown: refused by tested-base-fresh", async () => {
   assert.match(
-    (await refusedBy(world({ testedLag: 21 }), "tested-base-fresh")).lines,
+    (await refusedBy(world({ testedLag: 21 }), "tested-base-fresh", { overlapRuleOn: false }))
+      .lines,
     /21 behind master \(max 20\); needs a fresh Verify \(close\+reopen\)/,
   );
   await refusedBy(world({ testedLag: "diverged" }), "tested-base-fresh");

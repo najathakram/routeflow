@@ -569,6 +569,14 @@ test("R-907: a PR spec that does not read source, a PR source file that does, an
     delta: delta("docs/x.md"),
     readPr: () => null,
   });
+  // a removed spec reads as '' on the PR side, so it takes no strict path and stays on the wide rule
+  const removed = verdict({
+    lag: 45,
+    paths: ["apps/api/src/common/old-scan.spec.ts"],
+    delta: delta("docs/x.md"),
+    readPr: src({}),
+  });
+  assert.equal(removed.ok, true, removed.detail);
   assert.equal(unreadable.ok, false);
   assert.match(unreadable.detail, /unknown|unreadable/);
 });
