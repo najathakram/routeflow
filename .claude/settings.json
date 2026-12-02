@@ -105,7 +105,7 @@
         "hooks": [{ "type": "command", "command": "node .claude/hooks/post_tool_use.mjs" }]
       },
       {
-        "matcher": "Bash",
+        "matcher": "Bash|PowerShell",
         "hooks": [
           {
             "type": "command",
