@@ -4504,6 +4504,7 @@ export class InvoicesService {
         amount,
         status: newPaymentStatus,
         confirming,
+        checkStatus: payment.checkStatus, // W-1473 C6: a bounced check is final (409 PAYMENT_BOUNCED_FINAL)
       });
 
       const guard = await edit.check(tx, payment, inv.customerId); // a NEW dedupe identity only
