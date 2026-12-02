@@ -1484,7 +1484,7 @@ const killNow = (c) => {
   while (pidAlive(c.pid) && Date.now() < until);
 };
 
-test("REG-ORPHAN a waiter whose git push is gone drops its ticket and stops (a stopped background push)", () => {
+test("REG-B1588 a waiter whose git push is gone drops its ticket and stops (a stopped background push)", () => {
   const dir = tmp("seats-orphan-");
   const held = enter(dir, holderProcess().pid, { cap: 1 });
   assert.equal(held.r.ok, true);
@@ -1525,7 +1525,7 @@ test("REG-ORPHAN a waiter whose git push is gone drops its ticket and stops (a s
   );
 });
 
-test("REG-ORPHAN a waiter whose git push is alive keeps waiting", () => {
+test("REG-B1588 a waiter whose git push is alive keeps waiting", () => {
   const dir = tmp("seats-orphan-live-");
   const held = enter(dir, holderProcess().pid, { cap: 1 });
   assert.equal(held.r.ok, true);
@@ -1539,7 +1539,7 @@ test("REG-ORPHAN a waiter whose git push is alive keeps waiting", () => {
   assert.ok(clock.now() - clock.start >= 60_000, "the normal no-progress refusal, not a stop");
 });
 
-test("REG-ORPHAN the queue reaps a ticket whose watched pushes are all gone, though its own pid lives", () => {
+test("REG-B1588 the queue reaps a ticket whose watched pushes are all gone, though its own pid lives", () => {
   const dir = tmp("seats-orphan-sweep-");
   const q = join(dir, SEAT_QUEUE_DIR);
   mkdirSync(q, { recursive: true });
