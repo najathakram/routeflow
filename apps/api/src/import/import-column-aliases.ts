@@ -75,6 +75,28 @@ export const PRODUCT_IMPORT_COLUMNS: ImportColumnAlias[] = [
   },
 ];
 
+/** B1562 PR-1: the stock levels import's columns (mirror of `INVENTORY_IMPORT_COLUMNS`). */
+export const INVENTORY_IMPORT_COLUMNS: ImportColumnAlias[] = [
+  { field: "id", canonical: "Product ID", aliases: ["Product ID", "RouteFlow ID"] },
+  { field: "name", canonical: "Item Name", aliases: ["Item Name", "Name", "Product Name"] },
+  { field: "sku", canonical: "SKU", aliases: ["SKU", "Item Code"] },
+  { field: "barcode", canonical: "Barcode", aliases: ["Barcode", "UPC", "EAN"] },
+  {
+    field: "stock",
+    canonical: "Closing Stock",
+    aliases: [
+      "Closing Stock",
+      "Closing Qty",
+      "Stock",
+      "Stock On Hand",
+      "Quantity On Hand",
+      "Qty On Hand",
+      "On Hand",
+      "Current Stock",
+    ],
+  },
+];
+
 export const CUSTOMER_IMPORT_COLUMNS: ImportColumnAlias[] = [
   {
     field: "businessName",

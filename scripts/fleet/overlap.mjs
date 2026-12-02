@@ -144,20 +144,52 @@ const startsAny = (f, prefixes = []) => prefixes.some((p) => f.startsWith(p));
 
 const SPEC_FILE = /\.(?:spec|test)\.[cm]?[jt]sx?$/i;
 
+// A repo-scan spec is recognised by its SHAPE: it reads or walks files (any fs read, a directory walk, a glob, or git
+// ls-files), not by one call. readdirSync + require, fs.promises.readFile and glob() all count (R-1004).
+const SCAN_SHAPE =
+  /\b(?:readFileSync|readFile|readdirSync|readdir|opendirSync|opendir|globSync|glob)\b|\bls-files\b/;
+export const readsSource = (text) => SCAN_SHAPE.test(text);
+
+/** A basename pattern with * as the only wildcard: tsconfig*.json, eslint.config.* (R-1004 toolchain files). */
+const nameRe = (pat) =>
+  new RegExp(
+    "^" +
+      String(pat)
+        .split("*")
+        .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, (c) => "\\" + c))
+        .join("[^/]*") +
+      "$",
+  );
+const baseName = (p) => p.slice(p.lastIndexOf("/") + 1);
+
+/**
+ * A path in a strict area: under a strict prefix (migrations, prisma schema, pricing, CI workflows, shared lint and TS
+ * config packages), one of config.strictFreshFiles (shared enums), or a toolchain file by basename (lockfile,
+ * package.json, turbo.json, tsconfig*, eslint/jest/babel config: config.strictFreshNames). A change to any of these
+ * can break a PR that imports none of it.
+ */
+export function isStrictPath(p, config) {
+  const prefixes = [...(config.strictFreshPrefixes ?? []), ...(config.dbPrefixes ?? [])];
+  if (startsAny(p, prefixes) || (config.strictFreshFiles ?? []).includes(p)) return true;
+  const b = baseName(p);
+  return (config.strictFreshNames ?? []).some((pat) => nameRe(pat).test(b));
+}
+
 /**
  * A changed file (new or previous path) that makes the PR's own paths prove nothing: under a strict prefix, one of
  * config.strictFreshFiles, or a spec that reads source by readFileSync (a repo-scan tripwire). Returns
  * { hit, why, unknown }: unknown when a candidate spec could not be read (never "does not scan").
  */
-export function strictDeltaHit({ delta, config, strict, readMaster }) {
+export function strictDeltaHit({ delta, config, readMaster }) {
   const names = [
     ...new Set(delta.flatMap((f) => [f.filename, f.previous_filename].filter(Boolean))),
   ];
-  const files = config.strictFreshFiles ?? [];
   for (const d of names) {
-    if (startsAny(d, strict))
-      return { hit: d, why: "migrations, prisma schema or packages/pricing" };
-    if (files.includes(d)) return { hit: d, why: "shared enums" };
+    if (isStrictPath(d, config))
+      return {
+        hit: d,
+        why: "migrations, prisma schema, pricing, shared enums, or toolchain config",
+      };
   }
   const removed = new Set(delta.filter((f) => f.status === "removed").map((f) => f.filename));
   const specs = names.filter((f) => SPEC_FILE.test(f) && !removed.has(f));
@@ -166,8 +198,8 @@ export function strictDeltaHit({ delta, config, strict, readMaster }) {
   for (const d of specs) {
     const text = readMaster(d);
     if (text === null) unknown ??= `source of ${d} on master is unreadable`;
-    else if (/\breadFileSync\b/.test(text))
-      return { hit: d, why: "a spec that reads source by readFileSync" };
+    else if (readsSource(text))
+      return { hit: d, why: "a spec that scans source files: it reads or walks the tree" };
   }
   return { hit: null, why: "", unknown };
 }
@@ -183,7 +215,7 @@ export function prScanSpecHit({ paths, readPr }) {
   for (const p of specs) {
     const text = readPr(p);
     if (text === null) unknown ??= `source of ${p} in the PR is unreadable`;
-    else if (/\breadFileSync\b/.test(text)) return { hit: p, unknown: null };
+    else if (readsSource(text)) return { hit: p, unknown: null };
   }
   return { hit: null, unknown };
 }
@@ -214,13 +246,10 @@ export function staleVerdict({
   if (lag === null || lag === undefined)
     return { ok: false, detail: "tested base unknown: no usable lag", overlaps: [] };
   if (lag <= max) return { ok: true, detail: `${lag} behind (max ${max})`, overlaps: [] };
-  const strict = [...(config.strictFreshPrefixes ?? []), ...(config.dbPrefixes ?? [])];
-  const hard = paths.find(
-    (p) => startsAny(p, strict) || (config.strictFreshFiles ?? []).includes(p),
-  );
+  const hard = paths.find((p) => isStrictPath(p, config));
   if (hard)
     return refuse(
-      `strict: migrations, prisma schema or packages/pricing (and the shared enums) never take the wider window (${hard})`,
+      `strict: migrations, prisma schema or packages/pricing (and the shared enums and toolchain config) never take the wider window (${hard})`,
     );
   if (lag > wide) return refuse("");
   if (!Array.isArray(delta) || (capped && delta.length >= COMPARE_FILE_CAP))
@@ -230,7 +259,7 @@ export function staleVerdict({
   // Hygiene panel F3 (a): strictness is symmetric. A changed file in a strict area can break a PR that never touches
   // it (a new column, a pricing change, an enum value), and a repo-scan spec reads whole source trees, so any new
   // code can trip it: either way the PR's own paths prove nothing and the plain window applies.
-  const strictDelta = strictDeltaHit({ delta, config, strict, readMaster });
+  const strictDelta = strictDeltaHit({ delta, config, readMaster });
   if (strictDelta.unknown) return refuse(`overlap unknown: ${strictDelta.unknown}`);
   if (strictDelta.hit)
     return refuse(`strict: ${strictDelta.hit} changed since the tested base (${strictDelta.why})`);
@@ -238,7 +267,7 @@ export function staleVerdict({
   if (prScan.unknown) return refuse(`overlap unknown: ${prScan.unknown}`);
   if (prScan.hit)
     return refuse(
-      `strict: ${prScan.hit} is a spec that reads source by readFileSync, so any file changed since the tested base can trip it`,
+      `strict: ${prScan.hit} is a spec that scans source files, so any file changed since the tested base can trip it`,
     );
   // F3 (b): a commit that is not a desk merge (a hand merge, a bot PR) is invisible to the desk's own record, so
   // nothing says what it touched alongside this PR's tests: the plain window applies.

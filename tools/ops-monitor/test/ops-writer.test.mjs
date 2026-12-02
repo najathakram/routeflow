@@ -216,3 +216,26 @@ test("superviseOnce: the store-lock check's line is reported with the pass", asy
   assert.equal(r.ok, true);
   assert.match(r.line, /writer up.*; cleared a stale store index\.lock \(20 min old\)/);
 });
+
+// 12-02 07:31Z: a hung writer stops answering health at once, so "health gone" proved nothing and a
+// second writer started beside the still-running old one. The restart waits for the old pid itself.
+test("superviseOnce: a restart waits for the old pid to exit, and a pid that will not stop blocks the start", async () => {
+  const waited = [];
+  const ours = {
+    readRecord: () => ({ pid: 77, sha: "a".repeat(40) }),
+    commandLine: () => "node C:/x/tools/ops-monitor/server.mjs --views",
+    health: async () => null,
+  };
+  const ok = fakes({ ...ours, waitDown: async (pid) => (waited.push(pid), true) });
+  await superviseOnce({ writerMachine: "windows", maxAgeMs: MAX }, ok.deps);
+  assert.deepEqual(waited, [77], "waitDown is told which pid must exit");
+  const stuck = fakes({ ...ours, waitDown: async () => false });
+  const r = await superviseOnce({ writerMachine: "windows", maxAgeMs: MAX }, stuck.deps);
+  assert.equal(r.ok, false);
+  assert.match(r.line, /old pid 77 did not stop/);
+  assert.deepEqual(
+    stuck.calls.map((c) => c[0]),
+    ["kill"],
+    "no second writer is started",
+  );
+});

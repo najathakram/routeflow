@@ -2747,7 +2747,11 @@ export default function InvoiceDetailPage() {
 
           {/* Adjust prices Panel */}
           {showAdjustPanel && (
-            <AdjustPricesPanel invoice={invoice} onClose={() => setShowAdjustPanel(false)} />
+            <AdjustPricesPanel
+              invoice={invoice}
+              onClose={() => setShowAdjustPanel(false)}
+              onCreditRefused={credit.caught}
+            />
           )}
         </div>
 
