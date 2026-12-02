@@ -21,6 +21,7 @@ const TX_MARKER = /withAfterCommit\(|InTx\(|tenantTransaction\(|\$transaction\(/
  * reader sees where the file went. Add a new tx file here; remove one only when its transaction is gone.
  */
 const TX_FILES = [
+  "apps/api/src/invoices/correction/testing/invoice-led-db-harness.ts",
   "apps/api/src/invoices/delivered-reconcile.ts",
   "apps/api/src/invoices/draft-order-restrictions.ts",
   "apps/api/src/invoices/finalize-order-recompute.ts",
