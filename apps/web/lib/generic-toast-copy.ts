@@ -309,12 +309,15 @@ const CODE_COPY: Record<string, string> = {
   // SA-733r5 (billing go-live): a manual-pay account completes card setup through its RouteFlow contact, and a card
   // checkout already in progress blocks a second one. Fixed sentences; no ids.
   [API_ERROR_CODES.EXTERNAL_PAYMENT_USE_CATCHUP]:
-    "Your account is invoiced directly. Your RouteFlow contact will send you a secure link to set up card payment.",
+    "Your account is billed by invoice, so plan changes go through us. Contact us to change your plan.",
   // SA-774 (card first, then active): a plan is picked at checkout; fixed sentences, no ids.
   [API_ERROR_CODES.USE_PLAN_CHANGE]:
     "Your plan is paid by card. Use Change plan to switch, and the new price is prorated.",
   [API_ERROR_CODES.CHECKOUT_PAYMENT_PROCESSING]:
     "Your card payment is still being confirmed. This change is available once it clears.",
+  // AUTOPAY-1 W2.12 (SA-C 7307573633): the card-first switch couldn't be read; a plan pick changed nothing.
+  [API_ERROR_CODES.CARD_FIRST_UNAVAILABLE]:
+    "Couldn't change your plan right now. Nothing was changed. Try again in a moment.",
   [API_ERROR_CODES.CHOOSE_PLAN_AT_CHECKOUT]:
     "Choose your plan at checkout. Your plan starts once your payment clears.",
   [API_ERROR_CODES.CATCHUP_SESSION_OPEN]:
