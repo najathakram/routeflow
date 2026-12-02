@@ -8,6 +8,10 @@ import * as path from "path";
  * what the command runs. It reads only its own plan (`--dry-run`), so it never starts tsc or jest.
  */
 const REPO_ROOT = path.resolve(__dirname, "../../../..");
+// eslint-disable-next-line @typescript-eslint/no-require-imports, @typescript-eslint/no-var-requires
+const { scrubbedGitEnv } = require("../../../../scripts/lib/scrubbed-git-env.cjs") as {
+  scrubbedGitEnv: () => NodeJS.ProcessEnv;
+};
 const SCRIPT = path.join(REPO_ROOT, "scripts", "train-precheck.mjs");
 
 function dryRun(): string {
@@ -65,8 +69,8 @@ describe("train-precheck.mjs", () => {
     });
     expect(spaced.status).toBe(2);
     expect(spaced.stderr).toContain('"abc" is not a PR number');
-    // the merge-base count is only as fresh as the base ref, so its sha and date print first
-    expect(out).toMatch(/base: origin\/master at \S+ \(\S+\); run git fetch origin first/);
+    // the base line (sha + date) needs an origin/master ref, which a CI checkout of a stacked PR does not have: it
+    // is pinned on fixture repos below, never on whatever clone this spec happens to run in
   });
 
   it("every workspace that defines test:repo-truth is reached by `turbo run test:repo-truth` (no --filter)", () => {
@@ -102,8 +106,32 @@ describe("train-precheck.mjs: pins found by rule, gates that cannot vanish", () 
     const r = spawnSync(process.execPath, [SCRIPT, "--dry-run", "--root", root], {
       encoding: "utf8",
       cwd: REPO_ROOT,
+      env: scrubbedGitEnv(), // a hook's GIT_DIR must not re-point the fixture's git at the real repo (B420)
     });
     return { status: r.status, out: r.stdout };
+  }
+
+  /** The fixture tree as a one-commit git repo, with or without an origin/master ref (the stacked-PR CI shape). */
+  function gitFixture(withBase: boolean): string {
+    const root = fixture();
+    const git = (...args: string[]) => {
+      const r = spawnSync("git", args, { cwd: root, encoding: "utf8", env: scrubbedGitEnv() });
+      expect(r.status).toBe(0);
+    };
+    git("init", "-q");
+    git("add", ".");
+    git(
+      "-c",
+      "user.name=fixture",
+      "-c",
+      "user.email=fixture@example.test",
+      "commit",
+      "-q",
+      "-m",
+      "x",
+    );
+    if (withBase) git("update-ref", "refs/remotes/origin/master", "HEAD");
+    return root;
   }
 
   it("runs every *.pin.spec.ts / *.pin.test.ts of EVERY workspace, with that workspace's own jest", () => {
@@ -139,6 +167,24 @@ describe("train-precheck.mjs: pins found by rule, gates that cannot vanish", () 
     expect(out).toContain("named gate no-bare-cron: matches NO spec");
     // the other gates still run: one run reports every red
     expect(out).toContain("enum-parity");
+  });
+
+  it("prints the base ref's sha and date first, so a stale merge-base count shows (#3999)", () => {
+    const { status, out } = precheck(gitFixture(true));
+    expect(status).toBe(0);
+    expect(out).toMatch(/base: origin\/master at \S+ \(\S+\); run git fetch origin first/);
+    expect(out).toContain("merge bases: 1 between HEAD and origin/master");
+    expect(out).not.toContain("would hold");
+  });
+
+  it("a checkout with no origin/master (a stacked PR's CI) is an unknown, dark fact: it holds nothing and exits 0", () => {
+    const { status, out } = precheck(gitFixture(false));
+    expect(status).toBe(0);
+    expect(out).toMatch(/merge bases: unknown \(/);
+    expect(out).not.toContain("base: origin/master at");
+    expect(out).toContain("== train facts: would hold (dark; TRAIN_FACTS=enforce fails the run)");
+    // the steps still run: one red fact never drops a gate
+    expect(out).toContain("== train pre-check: tsc ==");
   });
 
   it("only a gate that is listed as arriving is skipped, loudly, with its PR", () => {
