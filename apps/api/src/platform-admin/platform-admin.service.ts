@@ -18,7 +18,10 @@ import { PrismaService } from "../prisma/prisma.service";
 import { EmailService } from "../email/email.service";
 import { routeflowNotice } from "../email/routeflow-mail";
 import { BillingService } from "../billing/billing.service";
-import { BillingNotificationService } from "../billing/billing-notification.service";
+import {
+  BillingNotificationService,
+  type FeeChangeFacts,
+} from "../billing/billing-notification.service";
 import {
   assertActivationWindowNotEnded,
   assertWindowClearOfPaidInvoices,
@@ -2458,7 +2461,22 @@ export class PlatformAdminService {
   async updateTenantPriceOverride(id: string, dto: UpdateTenantPriceDto, adminId: string | null) {
     // One writer per tenant price (Postgres advisory lock, held across the Stripe calls): two overlapping
     // changes, a double submit and the plan-price fan-out can no longer interleave their Stripe updates.
-    return underTenantPriceLock(id, () => this.updateTenantPriceOverrideLocked(id, dto, adminId));
+    const { saved, feeChange } = await underTenantPriceLock(id, () =>
+      this.updateTenantPriceOverrideLocked(id, dto, adminId),
+    );
+    // AUTOPAY-1 PR-A4 (#4828 MINOR 2): the email goes AFTER the lock is released: a business's own checkout click waits
+    // on the same lock only briefly, and a send must never hold it or a pool connection. A failed email never fails the
+    // save: the fee has changed either way, and the result says what happened.
+    let notice: "sent" | "skipped" | "no_recipients" | "failed" | "none" = "none";
+    if (feeChange && this.billingNotifications) {
+      try {
+        notice = (await this.billingNotifications.notifyFeeChanged(id, feeChange)).status;
+      } catch (e) {
+        this.logger.warn(`Fee-change email failed for tenant ${id}: ${(e as Error).message}`);
+        notice = "failed";
+      }
+    }
+    return { ...saved, notice };
   }
 
   private async updateTenantPriceOverrideLocked(
@@ -2635,13 +2653,12 @@ export class PlatformAdminService {
       );
     }
 
-    // AUTOPAY-1 PR-A4: tell a card payer's admins, after the audit row, in Stripe's own figures. A failed email never
-    // fails the save: the fee has changed either way, and the result says what happened.
-    let notice: "sent" | "skipped" | "no_recipients" | "failed" | "none" = "none";
+    // AUTOPAY-1 PR-A4: decided here, under the lock, from the pre-change read and Stripe's own figures; SENT by the
+    // caller after the lock is released (#4828 MINOR 2).
+    let feeChange: FeeChangeFacts | null = null;
     if (
       dto.notify !== false &&
       existing?.stripeSubId &&
-      this.billingNotifications &&
       pushed.synced &&
       !pushed.unchanged &&
       pushed.oldAmount != null &&
@@ -2649,25 +2666,18 @@ export class PlatformAdminService {
       pushed.oldAmount !== pushed.newAmount
     ) {
       const prorated = pushed.proration === "create_prorations";
-      // #4828 MINOR 1: the stamped interval, else the cycle (a yearly row with no stamp is still yearly)
-      const interval = billingIntervalOf(existing) === "year" ? "year" : "month";
-      try {
-        const sent = await this.billingNotifications.notifyFeeChanged(id, {
-          version: existing.updatedAt,
-          oldAmount: pushed.oldAmount,
-          newAmount: pushed.newAmount,
-          interval,
-          prorated,
-          onDay: prorated ? null : (existing.periodEnd ?? null),
-        });
-        notice = sent.status;
-      } catch (e) {
-        this.logger.warn(`Fee-change email failed for tenant ${id}: ${(e as Error).message}`);
-        notice = "failed";
-      }
+      feeChange = {
+        version: existing.updatedAt,
+        oldAmount: pushed.oldAmount,
+        newAmount: pushed.newAmount,
+        // #4828 MINOR 1: the stamped interval, else the cycle (a yearly row with no stamp is still yearly)
+        interval: billingIntervalOf(existing) === "year" ? "year" : "month",
+        prorated,
+        onDay: prorated ? null : (existing.periodEnd ?? null),
+      };
     }
 
-    return { ...pricing, sync: pushed, notice };
+    return { saved: { ...pricing, sync: pushed }, feeChange };
   }
 
   /**
