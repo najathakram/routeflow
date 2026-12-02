@@ -63,6 +63,9 @@ import {
   hasBookkeepingTrailer,
   isHandMapPath,
 } from "../../scripts/lib/bookkeeping-trailer.mjs";
+import { recordFireOnExit } from "../../scripts/lib/hook-fired.mjs";
+
+recordFireOnExit("stop");
 
 // The register location comes from the one contract module. In clone mode the register is a
 // separate git repo: Gate 4 only reports its lag and Gate 5 reads it through CLONE_DIR.
