@@ -767,7 +767,7 @@ describeDb("B461: a login-email change waits for the new address (real database)
     const fresh = await prisma.user.findUniqueOrThrow({ where: { id: target.id } });
     expect(await signupLinkState(prisma, fresh)).toBe("none");
     mails = [];
-    expect(await tenants.resendVerification(fresh.email)).toBe(false);
+    expect(await tenants.sendVerificationAgain(fresh.email)).toBe(false);
     expect(mails).toHaveLength(0);
     expect(fresh.status).toBe(UserStatus.INACTIVE);
   });

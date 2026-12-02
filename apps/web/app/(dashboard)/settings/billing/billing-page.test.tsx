@@ -167,6 +167,22 @@ describe("BillingSettingsPage — READ_ONLY / TRIAL visibility (RO-1)", () => {
     expect(screen.queryByText(/goes read-only/i)).not.toBeInTheDocument();
   });
 
+  // AUTOPAY-1 PR-D (D.6): the trial line reads the trial-expiry flag, falling back to autoLockHeld on an older server.
+  it.each([
+    [{ trialLockHeld: true, autoLockHeld: false }, false],
+    [{ trialLockHeld: false, autoLockHeld: true }, true],
+    [{ autoLockHeld: true }, false],
+  ])("D.6: the trial line with %p shows the read-only sentence: %p", async (flags, shows) => {
+    const trial = {
+      status: "TRIAL" as const,
+      trialEndsAt: new Date(Date.now() + 5 * 86_400_000).toISOString(),
+    };
+    mockSubscriptionView = { ...subscriptionView(trial), ...flags } as SubscriptionView;
+    renderWithProviders(<BillingSettingsPage />);
+    expect(await screen.findByText(/Trial ends in/i)).toBeInTheDocument();
+    expect(screen.queryByText(/goes read-only/i) !== null).toBe(shows);
+  });
+
   // Regression guard: an ACTIVE tenant keeps today's Cancel affordance. GREEN today.
   it("RO-1 an active tenant still sees Cancel", async () => {
     mockSubscriptionView = subscriptionView({ status: "ACTIVE", cancelAtPeriodEnd: false });

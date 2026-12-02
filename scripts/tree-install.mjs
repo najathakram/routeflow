@@ -10,9 +10,12 @@
 // Tree: its OWN node_modules directories with HARDLINKED files; per tree: every directory, the workspace links (into
 // this tree's apps/* and packages/*), npm's .package-lock.json (a copy), .prisma/.cache (left out, written fresh). Then
 // root + workspace postinstall (package dist, prisma generate) and git hooks. Before linking: every file's size and
-// mtime, and the ACE on the store root plus 64 sampled files. A failed check, another volume, a non-Windows host (no
-// seal yet) or the kill switch runs a plain npm ci in the tree. NEVER links node_modules itself to another tree or the
-// store (lesson 10-23); refuses a tree with any node_modules; never deletes. Exit 0 ok, 1 failed, 2 refused.
+// mtime, and the ACE on the store root plus 64 sampled files (RF_TREE_INSTALL_DEEP=1 also re-hashes all content).
+// Self-heal, never blind: a failed check re-hashes every file; content equal to the seal = re-seal (mtime back, read-
+// only, ACE) and link; different = rename the store to <sha>.quarantine-<ts> (never deleted) and rebuild it. Another
+// volume, a non-Windows host (no seal yet) or the kill switch runs a plain npm ci in the tree. NEVER links node_modules
+// itself to another tree or the store (lesson 10-23); refuses a tree with any node_modules. Deletes only its own
+// unfinished .building-* folders. Exit 0 ok, 1 failed, 2 refused.
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -28,7 +31,9 @@ export const PLAN_FILE = ".tree-install-plan.json";
 export const TREE_MARKER = ".tree-install.json";
 export const ACE = "*S-1-1-0:(WD,AD)"; // Everyone: deny write-data + append (WA would block hardlinking)
 export const ACE_SAMPLE = 64;
-const RECOVER = "delete the tree's node_modules (any tool; the store stays), then re-run";
+const RECOVER =
+  "delete only the tree's node_modules (janitor --paths, logged, or a plain rm of that one folder; " +
+  "never a recursive delete aimed at the store), then re-run";
 const IS_WIN = process.platform === "win32";
 const SELF = fileURLToPath(import.meta.url);
 // More libuv threads for the parallel link step (read when the pool first starts).
@@ -121,7 +126,8 @@ export function contentHash(storeDir, plan) {
 
 /** Pre-link check: format and lockfile match, every file's size and mtime, the ACE on the root and a fixed sample.
  *  A cleared read-only flag alone is not a fault (tree deleters clear it; the ACE still holds). */
-export function checkStore(storeDir, manifest, plan, sha, { acl = winAcl } = {}) {
+export function checkStore(storeDir, manifest, plan, sha, opts = {}) {
+  const { acl = winAcl, deep = false, offset = Date.now(), sample: size = ACE_SAMPLE } = opts;
   if (manifest?.format !== FORMAT || manifest.lockSha !== sha)
     return [`manifest is not format ${FORMAT} for this lockfile`];
   const bad = [];
@@ -131,12 +137,70 @@ export function checkStore(storeDir, manifest, plan, sha, { acl = winAcl } = {})
     else if (st.size !== size) bad.push(`${rel}: size ${st.size}, sealed ${size}`);
     else if (st.mtimeMs > manifest.sealedAtMs + 1000) bad.push(`${rel}: changed after the seal`);
   }
-  const step = Math.max(1, Math.ceil(plan.files.length / ACE_SAMPLE));
-  const sample = plan.files.filter((_, i) => i % step === 0).map(([r]) => path.join(storeDir, r));
+  const step = Math.max(1, Math.ceil(plan.files.length / size)); // the start rotates run to run
+  const sample = plan.files
+    .filter((_, i) => i % step === offset % step)
+    .map(([r]) => path.join(storeDir, r));
   const unsealed = acl.missing([storeDir, ...sample]);
   if (unsealed.length)
     bad.push(`deny ACE missing on ${unsealed.length} of ${sample.length + 1} sampled`);
+  if (deep && !sameContent(storeDir, plan, manifest)) bad.push(CHANGED);
   return bad;
+}
+const CHANGED = "content hash differs from the seal";
+const sameContent = (storeDir, plan, manifest) => {
+  try {
+    return contentHash(storeDir, plan) === manifest.contentSha;
+  } catch {
+    return false; // a missing or unreadable file: not the sealed content
+  }
+};
+
+/**
+ * The ONLY delete under the store root (lead ruling 2026-12-01): a link entry (unlinked, never followed) or a path
+ * strictly inside this run's own build before its manifest is written. Anything else throws, so no path recurses
+ * into a store; a quarantine is a rename. The self-test pins that tree-install.mjs has no other delete call.
+ */
+export function storeRemove(p, ownBuild = null) {
+  const st = fs.lstatSync(p, { throwIfNoEntry: false });
+  if (!st) return;
+  if (st.isSymbolicLink()) {
+    try {
+      fs.unlinkSync(p);
+    } catch {
+      fs.rmdirSync(p); // a Windows junction: the entry goes, its target is untouched
+    }
+    return;
+  }
+  const rel = ownBuild ? path.relative(ownBuild, p) : "";
+  const own = !!rel && !rel.startsWith("..") && !path.isAbsolute(rel);
+  const building = !!ownBuild && path.basename(ownBuild).includes(`.building-${process.pid}-`);
+  if (!own || !building || fs.existsSync(path.join(ownBuild, MANIFEST)))
+    throw new Error(
+      `tree-install: refused to delete ${p} (store-root guard: link entries and own build only)`,
+    );
+  fs.rmSync(p, { recursive: true, force: true });
+}
+
+/** The store's link entries: the plan holds them and each tree gets its own; unlinked, never followed. */
+function dropLinks(storeDir, plan) {
+  for (const { rel } of plan.links) {
+    const p = path.join(storeDir, rel);
+    if (fs.lstatSync(p, { throwIfNoEntry: false })?.isSymbolicLink()) storeRemove(p);
+  }
+}
+
+/** After a full re-hash matched the seal: put back what a check can see (mtime, read-only, the ACE). */
+export function reseal(storeDir, plan, manifest, acl = winAcl) {
+  const back = new Date(manifest.sealedAtMs - 1000);
+  for (const [rel] of plan.files) {
+    const p = path.join(storeDir, rel);
+    const st = fs.statSync(p);
+    if (st.mtimeMs > manifest.sealedAtMs + 1000) fs.utimesSync(p, back, back);
+    if (st.mode & 0o222) fs.chmodSync(p, st.mode & 0o555);
+  }
+  dropLinks(storeDir, plan); // a store built by part A still has them, dangling
+  acl.seal(storeDir);
 }
 
 const freeGbOf = (dir) => {
@@ -156,21 +220,28 @@ const PS_MISSING =
   'foreach ($p in ($env:RF_ACE_PATHS -split "`n")) { if ($p) { $r = (Get-Acl -LiteralPath $p).GetAccessRules(' +
   "$true, $true, [Security.Principal.SecurityIdentifier]) | Where-Object { $_.AccessControlType -eq 'Deny' -and " +
   "$_.IdentityReference.Value -eq 'S-1-1-0' -and (([int]$_.FileSystemRights) -band 6) -eq 6 }; if (-not $r) { $p } } }";
+// \\?\ lifts the 260-char MAX_PATH limit for icacls and Get-Acl; store paths pass it (a 64-hex sha dir, deep packages)
+const LONG = "\\\\?\\";
+const long = (p) => (p.startsWith(LONG) ? p : LONG + path.resolve(p));
 /** The Windows seal. seal(dir): the deny ACE on dir and everything in it. missing(paths): the paths without it. */
 export const winAcl = {
   seal(dir) {
     const opts = { encoding: "utf8", windowsHide: true };
-    const r = spawnSync("icacls", [dir, "/deny", ACE, "/T", "/C", "/Q"], opts);
+    const r = spawnSync("icacls", [long(dir), "/deny", ACE, "/T", "/C", "/Q"], opts);
     // /C exits 0 even when files failed; stdout ends "Successfully processed N files; Failed processing M files"
     const [ok, failed] = (String(r.stdout).match(/\d+/g) ?? []).slice(-2).map(Number);
     if (r.status !== 0 || failed !== 0)
       throw new Error(`icacls sealed ${ok} of ${ok + failed} paths in ${dir} (exit ${r.status})`);
   },
   missing(paths) {
-    const env = { ...process.env, RF_ACE_PATHS: paths.join("\n") };
+    const env = { ...process.env, RF_ACE_PATHS: paths.map(long).join("\n") };
     const args = ["-NoProfile", "-NonInteractive", "-Command", PS_MISSING];
     const r = spawnSync("powershell", args, { env, encoding: "utf8", windowsHide: true });
-    return r.status === 0 ? r.stdout.split(/\r?\n/).filter(Boolean) : paths;
+    if (r.status !== 0) return paths;
+    return r.stdout
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((p) => p.slice(LONG.length));
   },
 };
 
@@ -210,6 +281,10 @@ export function buildStore(tree, storeRoot, sha, deps = {}) {
   const { run = runCmd, freeGb = freeGbOf, log = console.log, now = Date.now, acl = winAcl } = deps;
   floorOrRefuse(storeRoot, freeGb, "store build");
   fs.mkdirSync(storeRoot, { recursive: true });
+  for (const d of fs.readdirSync(storeRoot)) {
+    const pid = Number(/\.building-(\d+)-/.exec(d)?.[1]);
+    if (pid && !alive(pid)) log(`tree-install: ${d} is an ended run's build; left for part B's GC`);
+  }
   const tmp = path.join(storeRoot, `${sha}.building-${process.pid}-${now()}`);
   const lock = JSON.parse(fs.readFileSync(path.join(tree, "package-lock.json"), "utf8"));
   const workspaces = workspaceDirs(lock);
@@ -224,8 +299,7 @@ export function buildStore(tree, storeRoot, sha, deps = {}) {
   if (status === 2) throw new Refusal(`store build refused at slot grant (disk floor): ${tmp}`);
   if (status !== 0) throw new Error(`store build: npm ci exited ${status}; left at ${tmp}`);
   for (const root of moduleRoots(workspaces))
-    for (const gen of [".cache", ".prisma"])
-      fs.rmSync(path.join(tmp, root, gen), { recursive: true, force: true }); // our own temp store only
+    for (const gen of [".cache", ".prisma"]) storeRemove(path.join(tmp, root, gen), tmp);
   const bad = lockfileMismatches(tmp, lock);
   if (bad.length)
     throw new Error(
@@ -237,6 +311,7 @@ export function buildStore(tree, storeRoot, sha, deps = {}) {
   const planSha = lockSha(Buffer.from(planJson));
   const manifest = { format: FORMAT, lockSha: sha, workspaces, builtIn: tmp, contentSha, planSha };
   fs.writeFileSync(path.join(tmp, PLAN_FILE), planJson);
+  dropLinks(tmp, plan);
   for (const [rel] of plan.files)
     fs.chmodSync(path.join(tmp, rel), fs.statSync(path.join(tmp, rel)).mode & 0o555);
   manifest.sealedAtMs = now();
@@ -258,6 +333,14 @@ export function buildStore(tree, storeRoot, sha, deps = {}) {
     }
   }
 }
+
+const alive = (pid) => {
+  try {
+    return process.kill(pid, 0) || true;
+  } catch (e) {
+    return e.code === "EPERM";
+  }
+};
 
 /** Run `fn` over `items`, 64 at a time. */
 async function pool(items, fn, n = 64) {
@@ -327,6 +410,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   const { env = process.env, run = runCmd, log = console.log, now = Date.now } = deps;
   const freeGb = deps.freeGb ?? freeGbOf;
   const ensureHooks = deps.ensureHooks ?? defaultEnsureHooks;
+  const warn = deps.warn ?? ((m) => console.error(m));
   const acl = "acl" in deps ? deps.acl : IS_WIN ? winAcl : null;
   const o = { tree: process.cwd() };
   for (let i = 0; i < argv.length; i++) {
@@ -352,7 +436,9 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   const storeRoot = storeRootFor(env);
   const storeDir = path.join(storeRoot, sha);
   let manifest = readJson(path.join(storeDir, MANIFEST));
-  const fallback = async (why) => {
+  const fallback = async (why, dead = false) => {
+    if (dead)
+      warn(`WARNING tree-install: store ${sha.slice(0, 12)} unusable (${why}); npm ci instead`);
     log(`tree-install: ${why}; falling back to a plain npm ci --ignore-scripts in the tree`);
     floorOrRefuse(tree, freeGb, "npm ci");
     const s = underSlot(tree, "tree-install-fallback", tree, run);
@@ -365,14 +451,35 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     return fallback(`store ${storeRoot} is on another volume (no hardlinks)`);
   const t0 = now();
   if (!manifest) manifest = buildStore(tree, storeRoot, sha, { run, freeGb, log, now, acl });
-  let planBuf = null;
-  try {
-    planBuf = fs.readFileSync(path.join(storeDir, PLAN_FILE));
-  } catch {} // a missing plan fails the seal check below
-  const plan =
-    planBuf && lockSha(planBuf) === manifest.planSha ? JSON.parse(String(planBuf)) : null;
-  const bad = plan ? checkStore(storeDir, manifest, plan, sha, { acl }) : ["plan file differs"];
-  if (bad.length) return fallback(`store check failed: ${bad.slice(0, 3).join("; ")}`);
+  const readPlan = () => {
+    let buf = null;
+    try {
+      buf = fs.readFileSync(path.join(storeDir, PLAN_FILE));
+    } catch {} // a missing plan fails the seal check
+    return buf && lockSha(buf) === manifest.planSha ? JSON.parse(String(buf)) : null;
+  };
+  const check = (o) => (plan ? checkStore(storeDir, manifest, plan, sha, { acl, ...o }) : ["plan"]);
+  let plan = readPlan();
+  const deep = env.RF_TREE_INSTALL_DEEP === "1";
+  let bad = check({ deep });
+  if (bad.length) {
+    log(`tree-install: store check failed (${bad.slice(0, 3).join("; ")}); re-hashing every file`);
+    const same =
+      !bad.includes(CHANGED) && !!plan && (deep || sameContent(storeDir, plan, manifest));
+    if (same && manifest.format === FORMAT && manifest.lockSha === sha) {
+      reseal(storeDir, plan, manifest, acl);
+      log("tree-install: content matches the seal; re-sealed");
+    } else {
+      const q = `${storeDir}.quarantine-${now()}`;
+      fs.renameSync(storeDir, q);
+      log(`tree-install: content differs from the seal; store moved to ${q}, rebuilding`);
+      manifest = buildStore(tree, storeRoot, sha, { run, freeGb, log, now, acl });
+      plan = readPlan();
+    }
+    bad = check({});
+    if (bad.length)
+      return fallback(`store still fails its check: ${bad.slice(0, 3).join("; ")}`, true);
+  }
   floorOrRefuse(tree, freeGb, "tree link", MIN_FREE_GB);
   refuseIfModules("now"); // something may have installed while the store was built
   const t1 = now();

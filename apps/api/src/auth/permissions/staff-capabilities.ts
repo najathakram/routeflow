@@ -12,6 +12,7 @@ export const STAFF_CAPABILITY_VALUES = [
   "EDIT_AFTER_FINAL",
   "OVERRIDE_SELLING_RESTRICTION",
   "SET_ORDER_DATE",
+  "SPLIT_PAYMENT_BY_HAND",
 ] as const;
 export type StaffCapability = (typeof STAFF_CAPABILITY_VALUES)[number];
 
@@ -39,6 +40,8 @@ export const STAFF_CAPABILITY_RULES: Record<StaffCapability, StaffCapabilityRule
   OVERRIDE_SELLING_RESTRICTION: { roles: ["OPERATOR", "TENANT_ADMIN"], group: "ORDERS" },
   // W-1188: date a sale (any day the order-date gate accepts). Same roles as the office backdate always had; who may is owner question Q2, one row.
   SET_ORDER_DATE: { roles: ["OPERATOR", "TENANT_ADMIN"], group: "ORDERS" },
+  // W-1503 A3: save a payment split that is not the oldest-first plan. Default on; an admin always holds it.
+  SPLIT_PAYMENT_BY_HAND: { roles: ["OPERATOR", "TENANT_ADMIN"], group: "FINANCE" },
 };
 
 /**

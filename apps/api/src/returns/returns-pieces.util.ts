@@ -47,6 +47,7 @@ export const PACK_LINE_SELECT = {
   id: true,
   productId: true,
   qty: true,
+  deliveredQty: true, // IF-1S PR 2 amendment: the return cap reads what left (`shippedQtyOf`)
   status: true,
   position: true,
   boxes: true,
@@ -61,6 +62,8 @@ export interface OrderLineForPieces {
   id?: string;
   productId: string | null;
   qty: unknown;
+  /** What was delivered, in the line's own unit (absent on a fixture line: read as 0). */
+  deliveredQty?: unknown;
   status?: string | null;
   position?: number | null;
   boxes?: number | null;
@@ -86,7 +89,17 @@ export interface OrderForPieces {
 export function soldQtyForProduct(order: OrderForPieces, productId: string): number {
   return (order.lineItems ?? [])
     .filter((li) => li.productId === productId && li.status !== "CANCELLED")
-    .reduce((sum, li) => sum + Number(li.qty), 0);
+    .reduce((sum, li) => sum + shippedQtyOf(li), 0);
+}
+
+/**
+ * IF-1S PR 2 amendment (lead 12-01): what left on a line, in its own unit: `max(qty, deliveredQty)`, the same figure the
+ * order's SALE rows book. A line billed down below what was delivered ("kept" on an invoice-led sale, billed 0) still has
+ * its delivered pieces out with the customer, so a return of them is taken (and `lineNeverBilled` says nobody paid for
+ * them). On every line whose qty is at least its delivered figure this is `qty`, master's cap.
+ */
+export function shippedQtyOf(li: { qty: unknown; deliveredQty?: unknown }): number {
+  return Math.max(Number(li.qty ?? 0), Number(li.deliveredQty ?? 0));
 }
 
 /**

@@ -38,6 +38,12 @@ const TABLE: Record<string, Row> = {
     "BuyerTenantInterceptor sets the seller's tenant for GET remittance",
     "CTX",
   ),
+  "buyer/statement-pdf.service.ts": R(
+    1,
+    "W-1475 S4a remittance read in loadTenant: CustomersController print / month / email (tenant JWT); BuyerController current / month (BuyerTenantInterceptor)",
+    "REQUEST",
+    "CTX",
+  ),
   "common/tax-rate.ts": R(
     1,
     "free function; callers are orders.service and inline-returns-quote",
@@ -48,6 +54,12 @@ const TABLE: Record<string, Row> = {
     1,
     "SettingsController add / refresh / from-address / remove sending domain (tenant JWT), via writeSendingDomainConfig (SA-1105 Q6)",
     "REQUEST",
+  ),
+  "invoices/default-terms.ts": R(
+    3,
+    "free function; InvoicesService.resolveDefaultTerms (moved out, C-2), so the service's callers: InvoicesController and the recurring-invoice cron inside tenantCtx.run",
+    "REQUEST",
+    "CTX",
   ),
   "invoices/invoice-pdf.service.ts": R(
     1,
@@ -61,7 +73,7 @@ const TABLE: Record<string, Row> = {
     "REQUEST",
   ),
   "invoices/invoices.service.ts": R(
-    6,
+    3,
     "InvoicesController; the recurring-invoice cron runs generateInvoiceFromTemplate inside tenantCtx.run",
     "REQUEST",
     "CTX",
