@@ -85,6 +85,13 @@
       "machine": "win32"
     },
     {
+      "id": "ops-selfcheck",
+      "command": ["node", "tools/ops-monitor/bin/ops-selfcheck.mjs", "--machine", "windows"],
+      "everyMinutes": 15,
+      "timeoutSec": 240,
+      "machine": "win32"
+    },
+    {
       "id": "canary",
       "command": ["node", "scripts/fleet/probe.mjs", "canary"],
       "everyMinutes": 5,

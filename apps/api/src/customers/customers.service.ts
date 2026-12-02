@@ -44,6 +44,7 @@ import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 import { roundMoney, remainingCapacity } from "@routeflow/pricing";
 import { debitAdvanceBalanceInTx } from "./advance-balance-write";
 import { filterAvailableAdvances, loadAvailableCreditByCustomer } from "./available-credit";
+import { loadAdvanceHistory } from "./advance-history";
 import {
   advancePaymentKey,
   keyedPayment,
@@ -983,6 +984,12 @@ export class CustomersService {
       orderBy: { receivedAt: "desc" },
     });
     return filterAvailableAdvances(db, advances); // B1385: an unconfirmed (DRAFT/PENDING) excess is not offered
+  }
+
+  /** B1397: the staff history card: every advance with an `available` flag (the apply list above stays filtered). */
+  async getAdvancePaymentHistory(customerId: string) {
+    await this.findCustomerOrThrow(customerId);
+    return loadAdvanceHistory(this.prisma.forTenant(), customerId);
   }
 
   // ─── Customer Prices ───────────────────────────────────────────────────────

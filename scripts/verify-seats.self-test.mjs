@@ -446,7 +446,7 @@ const runCli = (f, locks, extraEnv = {}) =>
   spawnSync(process.execPath, [join(ROOT, "scripts", "verify-chain.mjs"), "--chain", f], {
     cwd: ROOT,
     encoding: "utf8",
-    timeout: 90_000, // a gate that waits instead of refusing fails here, never hangs the chain
+    timeout: 180_000, // a gate that waits instead of refusing fails here, never hangs the chain (90 s timed out under load, 12-01)
     env: {
       ...process.env,
       CI: "",
