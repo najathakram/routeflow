@@ -142,6 +142,7 @@ import {
   splitReturnItems,
 } from "./never-billed-split";
 import { NO_PRIOR_BILLED, priorBilledOnOrder, type PriorBilled } from "./prior-billed";
+import { openNeverInvoicedPool, takeFromPool } from "./never-invoiced-pool";
 
 /** B1458: the billed part of each item, an item with none left out (`splitReturnItems(...).billed`). */
 const billedItemsOf = (items: any[]): any[] => splitReturnItems(items ?? []).billed;
@@ -159,6 +160,18 @@ const NO_CREDITS: ReadonlyMap<string, LineCredit> = new Map();
 /** R-738: the Return a set of its own ReturnItem rows belongs to (the refund paths hand in the items, never the row). */
 const ownReturnIdOf = (items: readonly any[]): string | undefined =>
   items.find((it) => typeof it?.returnId === "string")?.returnId;
+/** Amendment 2 rule 6: the never-invoiced pool is used up by earlier refunds. The return stays RECEIVED (B959 precedent). */
+const ALREADY_REFUNDED_MESSAGE =
+  "Earlier refunds on this order already cover these items, so there is nothing left to refund. " +
+  "Leave the return as received: the goods stay in stock and nothing more is owed.";
+const alreadyRefundedRefusal = () =>
+  new BadRequestException({
+    code: API_ERROR_CODES.RETURN_ALREADY_REFUNDED,
+    message: ALREADY_REFUNDED_MESSAGE,
+  });
+const isAlreadyRefundedRefusal = (err: unknown): boolean =>
+  ((err as { getResponse?: () => any } | null)?.getResponse?.() as { code?: unknown } | undefined)
+    ?.code === API_ERROR_CODES.RETURN_ALREADY_REFUNDED;
 
 /**
  * SA-840: the invoice columns `refundableLineShare` prices from, spread into ALL THREE reads that feed the pricer
@@ -1096,6 +1109,9 @@ export class ReturnsService {
     if (refusal === "UNIT_UNRESOLVED" && unresolvedProductId)
       throw this.mixedUnitRefusal(unresolvedProductId);
 
+    // Amendment 2 rule 6: never invoiced and earlier refunds used the pool up: 400, the return stays RECEIVED (no claim, no note)
+    if (refusal === "ALREADY_REFUNDED") throw alreadyRefundedRefusal();
+
     // No invoice rows at all: the amount came from the legacy order-line basis and
     // there is no source invoice for create() to cap against, so nothing to gate.
     if (creditable.length === 0) return { amount, invoiceId, split };
@@ -1126,7 +1142,7 @@ export class ReturnsService {
         message:
           // R-738 MINOR 2: never "cancel the return": cancelling a received return takes back a restock of goods that are back
           "None of the returned items were billed on this order, so there is nothing to refund. " +
-          "Leave the return as received: the goods stay in stock and nothing is owed.",
+          "Leave the return as received: the goods stay in stock and nothing more is owed.",
       });
     let unbilledItems: UnbilledReturnItem[] | undefined;
     if (unbilledQty.size > 0) {
@@ -1379,6 +1395,8 @@ export class ReturnsService {
     );
     if (priced.refusal === "UNIT_UNRESOLVED" && priced.unresolvedProductId)
       throw this.mixedUnitRefusal(priced.unresolvedProductId);
+    // Amendment 2 rule 6, for the recorded refund too: a used-up pool is refused, never a recorded 0.00 that closes the return
+    if (priced.refusal === "ALREADY_REFUNDED") throw alreadyRefundedRefusal();
     return neverDelivered.length > 0 ? { ...priced, unbilledItems: neverDelivered } : priced;
   }
 
@@ -1471,7 +1489,7 @@ export class ReturnsService {
     amount: number;
     invoiceId?: string;
     creditable: any[];
-    refusal?: "NOTHING_CREDITABLE" | "NOTHING_BILLED" | "UNIT_UNRESOLVED";
+    refusal?: "NOTHING_CREDITABLE" | "NOTHING_BILLED" | "UNIT_UNRESOLVED" | "ALREADY_REFUNDED";
     /** B969: the first returned product with no single pricing axis (mixed units); set with `UNIT_UNRESOLVED`. */
     unresolvedProductId?: string;
     /** SA-840: net / tax / category tax of `amount` (what the claim freezes on the Return). */
@@ -1490,52 +1508,21 @@ export class ReturnsService {
       // the whole return at one line's rate, over-crediting whenever the lines differ
       // in price. Pool qty/subtotal per product the same way the invoiced branch below
       // already does, so the cap and the price always agree.
-      const soldQtyByProduct = new Map<string, number>();
-      const soldSubtotalByProduct = new Map<string, number>();
-      for (const li of order?.lineItems ?? []) {
-        if (!li.productId || li.status === "CANCELLED") continue;
-        soldQtyByProduct.set(
-          li.productId,
-          (soldQtyByProduct.get(li.productId) ?? 0) + Number(li.qty),
-        );
-        soldSubtotalByProduct.set(
-          li.productId,
-          (soldSubtotalByProduct.get(li.productId) ?? 0) + Number(li.subtotal),
-        );
-      }
-      // R-738 MINOR 1: with no invoice there is no credit headroom, so the billed qty earlier returns already took comes off here:
-      // a line keeps `line.qty` minus what they took of it, a product its pooled qty minus what they took of it. Amendment 1 lets a
-      // return reach `max(qty, deliveredQty)`, so without this two returns of 2 on {qty 2, delivered 4} each priced 10.00.
-      const productLeft = new Map<string, number>();
-      for (const [productId, sold] of soldQtyByProduct)
-        productLeft.set(productId, Math.max(0, sold - (priorBilled.byProduct.get(productId) ?? 0)));
-      const take = (productId: string, want: number, lineLeft = Infinity) => {
-        const q = Math.max(0, Math.min(want, lineLeft, productLeft.get(productId) ?? 0));
-        productLeft.set(productId, (productLeft.get(productId) ?? 0) - q);
-        return q;
-      };
-      let amount = 0;
-      // SA-1042 rule 7: a line item is priced from its own order line's subtotal / qty, never from the pool.
-      for (const g of groupReturnItems(items.filter((i) => i.sourceOrderItemId)).values()) {
-        const line = (order?.lineItems ?? []).find(
-          (l: any) => l.id === g.orderItemId && l.status !== "CANCELLED",
-        );
-        if (!line || Number(line.qty) <= 0) continue;
-        const lineLeft = Number(line.qty) - (priorBilled.byLine.get(line.id) ?? 0);
-        amount += (take(g.productId, g.qty, lineLeft) * Number(line.subtotal)) / Number(line.qty);
-      }
-      for (const item of items.filter((i) => !i.sourceOrderItemId)) {
-        const soldQty = soldQtyByProduct.get(item.productId) ?? 0;
-        if (soldQty <= 0) continue;
-        const soldSubtotal = soldSubtotalByProduct.get(item.productId) ?? 0;
-        const perUnit = soldSubtotal / soldQty;
-        amount += take(item.productId, Number(item.qty)) * perUnit;
-      }
+      // Amendment 2: ONE pool engine (`never-invoiced-pool.ts`) prices this branch. The order's earlier refunds are replayed
+      // through it in refund order (`priorBilled`), then this return is priced from what is left: line groups first at their own
+      // line's rate (SA-1042 rule 7), pooled items at the sold average (SA-628b), each product's money clipped at what is left.
+      const lines = order?.lineItems ?? [];
+      const pool = openNeverInvoicedPool(lines);
+      for (const refunded of priorBilled.refunded)
+        takeFromPool(pool, lines, refunded, { prior: true });
+      const { amount, listValue } = takeFromPool(pool, lines, items);
       const net = roundMoney(amount);
       return {
         amount: net,
         invoiceId: undefined,
         creditable: [],
+        // Amendment 2 rule 6: worth something, priced 0.00 = earlier refunds used the pool up (the mint refuses it)
+        ...(listValue > 0 && net <= 0 ? { refusal: "ALREADY_REFUNDED" as const } : {}),
         split: { ...NO_SPLIT, net },
       };
     }
@@ -2075,7 +2062,8 @@ export class ReturnsService {
           ? await this.externalRefundBasis(locked.items ?? [], locked.order ?? undefined, tx)
           : await this.billedBasisFor(locked.items ?? [], locked.order ?? undefined, tx);
     } catch (err) {
-      if (isNothingBilledRefusal(err)) throw refundBasisChanged();
+      // Amendment 2 rule 7: the first figure existed (it was not refused), so a pool used up while it waited changed the basis
+      if (isNothingBilledRefusal(err) || isAlreadyRefundedRefusal(err)) throw refundBasisChanged();
       throw err;
     }
     // the recorded refund prices with the PURE helper, which reports "nothing billed" instead of throwing it

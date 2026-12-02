@@ -243,6 +243,8 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
       paid?: number;
       /** R-738: no invoice rows at all (an invoiced order whose invoice was deleted): the never-invoiced refund branch */
       noInvoice?: boolean;
+      /** R-812: a second line of product A (its own qty, delivered and unit price), after line A */
+      secondLineA?: { q: number; d: number; price: number };
     } = {},
   ) {
     tenantSeq += 1;
@@ -286,6 +288,16 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     const dA = opts.dA ?? 10;
     const lines = [
       { product: pA, qty: opts.qA ?? 10, price: 5, d: dA },
+      ...(opts.secondLineA
+        ? [
+            {
+              product: pA,
+              qty: opts.secondLineA.q,
+              price: opts.secondLineA.price,
+              d: opts.secondLineA.d,
+            },
+          ]
+        : []),
       ...(opts.withB ? [{ product: pB, qty: 5, price: 4, d: opts.withB.d }] : []),
     ];
     const total = lines.reduce((s, l) => s + l.qty * l.price, 0);
@@ -739,64 +751,209 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     expect(await returnedOf(s)).toBe(0);
   }, 90_000);
 
-  // --- R-738 MINOR 1 (fix round): the never-invoiced refund branch counts what the order's other live returns already took --
+  // --- Amendment 2 (decision record, 12-02): the never-invoiced refund pool. Prior = the order's STANDARD returns with refund
+  // evidence (REFUNDED, or a credit note link, or refundedAt), replayed in refund order through one engine; exhaustion is a 400
+  // RETURN_ALREADY_REFUNDED and the return stays RECEIVED. Cases are numbered as in the record.
 
-  /** A STANDARD return of `qty` x A created by `role`, approved, received with restock, then refunded; the claimed refundAmount. */
-  /** A STANDARD return of `qty` x A created by `role`, approved and received with restock (not refunded); its id. */
-  async function receivedReturn(s: Seeded, qty: number, role: "OPERATOR" | "DRIVER") {
+  /** A STANDARD return of `qty` x A created by `role` (PENDING); its id. `orderItemId` names the line (absent = pooled). */
+  async function createdReturn(
+    s: Seeded,
+    qty: number,
+    role: "OPERATOR" | "DRIVER",
+    orderItemId?: string,
+  ) {
     const created: any = await tenantCtx.run(s.tenantId, () =>
       returnsService.create(
-        { orderId: s.order.id, reason: "EXCESS_ORDER", items: [{ productId: s.pA.id, qty }] },
+        {
+          orderId: s.order.id,
+          reason: "EXCESS_ORDER",
+          items: [{ productId: s.pA.id, qty, ...(orderItemId ? { orderItemId } : {}) }],
+        },
         s.users[role],
         role,
       ),
     );
-    await tenantCtx.run(s.tenantId, () => returnsService.approve(created.id));
-    await tenantCtx.run(s.tenantId, () =>
-      returnsService.receive(created.id, s.users.OPERATOR, { restock: true }),
-    );
     return created.id as string;
   }
-  /** Refunds a received return as store credit; the claimed Return.refundAmount. */
-  async function refundOf(s: Seeded, returnId: string) {
+  /** Approves and receives (restock) a created return. */
+  async function receiveIt(s: Seeded, returnId: string) {
+    await tenantCtx.run(s.tenantId, () => returnsService.approve(returnId));
     await tenantCtx.run(s.tenantId, () =>
-      returnsService.processRefund(
-        returnId,
-        { method: "CREDIT_NOTE" } as any,
-        s.principal("TENANT_ADMIN"),
-      ),
+      returnsService.receive(returnId, s.users.OPERATOR, { restock: true }),
+    );
+    return returnId;
+  }
+  const receivedReturn = async (
+    s: Seeded,
+    qty: number,
+    role: "OPERATOR" | "DRIVER",
+    orderItemId?: string,
+  ) => receiveIt(s, await createdReturn(s, qty, role, orderItemId));
+  /** Refunds a received return as store credit; the claimed Return.refundAmount. */
+  async function refundOf(s: Seeded, returnId: string, dto: any = { method: "CREDIT_NOTE" }) {
+    await tenantCtx.run(s.tenantId, () =>
+      returnsService.processRefund(returnId, dto, s.principal("TENANT_ADMIN")),
     );
     const row: any = await prisma.return.findUniqueOrThrow({ where: { id: returnId } });
     return Number(row.refundAmount ?? 0);
   }
-  const refundedReturn = async (s: Seeded, qty: number, role: "OPERATOR" | "DRIVER") =>
-    refundOf(s, await receivedReturn(s, qty, role));
+  /** Rule 6: the refund is refused 400 RETURN_ALREADY_REFUNDED and the return stays RECEIVED, with no claim and no note. */
+  async function expectRefused(s: Seeded, returnId: string) {
+    const err: any = await tenantCtx
+      .run(s.tenantId, () =>
+        returnsService.processRefund(
+          returnId,
+          { method: "CREDIT_NOTE" } as any,
+          s.principal("TENANT_ADMIN"),
+        ),
+      )
+      .then(() => undefined)
+      .catch((e) => e);
+    expect(err?.getStatus?.()).toBe(400);
+    expect(err.getResponse()).toMatchObject({ code: "RETURN_ALREADY_REFUNDED" });
+    expect(String(err.getResponse().message)).not.toMatch(/cancel/i);
+    const row: any = await prisma.return.findUniqueOrThrow({ where: { id: returnId } });
+    expect({
+      status: row.status,
+      creditNoteId: row.creditNoteId,
+      refundAmount: row.refundAmount,
+    }).toEqual({
+      status: "RECEIVED",
+      creditNoteId: null,
+      refundAmount: null,
+    });
+  }
+  const estimateOf = async (s: Seeded, returnId: string) => {
+    const r: any = await tenantCtx.run(s.tenantId, () => returnsService.findOne(returnId));
+    return { estimate: Number(r.refundEstimate ?? 0), reason: r.refundEstimateReason ?? null };
+  };
+  const neverInvoiced = (dA = 4) => seed({ on: false, qA: 2, dA, noInvoice: true });
 
-  it("R-738: never invoiced {qty 2, delivered 4} at 5.00: two office returns of 2, each refunded: 10.00 then 0.00", async () => {
-    const s = await seed({ on: false, qA: 2, dA: 4, noInvoice: true });
-    expect(await refundedReturn(s, 2, "OPERATOR")).toBe(10);
-    expect(await refundedReturn(s, 2, "OPERATOR")).toBe(0); // wrong value: 10.00 (20.00 against a 10.00 line)
+  it("case 3: never invoiced A {q2, d4} at 5.00: office 2 refunded 10.00, then office 2 is refused RETURN_ALREADY_REFUNDED (wrong value: 10.00, 20.00 in all)", async () => {
+    const s = await neverInvoiced();
+    expect(await refundOf(s, await receivedReturn(s, 2, "OPERATOR"))).toBe(10);
+    const second = await receivedReturn(s, 2, "OPERATOR");
+    expect(await estimateOf(s, second)).toEqual({ estimate: 0, reason: "ALREADY_REFUNDED" });
+    await expectRefused(s, second);
     expect(await returnedOf(s)).toBe(4);
   }, 90_000);
 
-  it("R-738: never invoiced {qty 2, delivered 4}: a truck return of 2 (never billed, 0.00), then an office return of 2: 10.00", async () => {
-    const s = await seed({ on: false, qA: 2, dA: 4, noInvoice: true });
-    expect(await refundedReturn(s, 2, "DRIVER")).toBe(0);
-    expect(await refundedReturn(s, 2, "OPERATOR")).toBe(10);
+  it("R-738 kept: a truck return of 2 (never billed, 0.00), then an office return of 2: 10.00", async () => {
+    const s = await neverInvoiced();
+    expect(await refundOf(s, await receivedReturn(s, 2, "DRIVER"))).toBe(0);
+    expect(await refundOf(s, await receivedReturn(s, 2, "OPERATOR"))).toBe(10);
   }, 90_000);
 
-  it("R-738: never invoiced {qty 2, delivered 4}: an office return of 1, then 3: 5.00 then 5.00", async () => {
-    const s = await seed({ on: false, qA: 2, dA: 4, noInvoice: true });
-    expect(await refundedReturn(s, 1, "OPERATOR")).toBe(5);
-    expect(await refundedReturn(s, 3, "OPERATOR")).toBe(5); // wrong value: 10.00 (15.00 in all)
+  it("case 4: office 1 then 3: 5.00, 5.00; in reverse refund order (3 first): 10.00, then 1 is refused", async () => {
+    const s = await neverInvoiced();
+    expect(await refundOf(s, await receivedReturn(s, 1, "OPERATOR"))).toBe(5);
+    expect(await refundOf(s, await receivedReturn(s, 3, "OPERATOR"))).toBe(5); // wrong value: 10.00 (15.00 in all)
+    const t = await neverInvoiced();
+    const one = await receivedReturn(t, 1, "OPERATOR");
+    const three = await receivedReturn(t, 3, "OPERATOR");
+    expect(await refundOf(t, three)).toBe(10);
+    await expectRefused(t, one);
   }, 90_000);
 
-  it("R-738: never invoiced {qty 2, delivered 4}: two office returns of 2 received, refunded LATER one first: 0.00, then the earlier 10.00", async () => {
-    const s = await seed({ on: false, qA: 2, dA: 4, noInvoice: true });
+  it("case 15 (supersedes the created-before pin): two office returns of 2 received, the LATER one refunded first: 10.00, then the earlier one is refused", async () => {
+    const s = await neverInvoiced();
     const first = await receivedReturn(s, 2, "OPERATOR");
     const second = await receivedReturn(s, 2, "OPERATOR");
-    expect(await refundOf(s, second)).toBe(0); // the earlier return holds the 2 billed pieces, refunded or not
-    expect(await refundOf(s, first)).toBe(10); // wrong value ("every other return"): 0.00, so 0.00 in all
+    expect(await refundOf(s, second)).toBe(10); // wrong value (created-before, eb1e1f37c1): 0.00
+    await expectRefused(s, first);
+  }, 90_000);
+
+  it("case 5: an earlier PENDING return reserves nothing: R2 refunded 10.00 (wrong value: 0.00), then R1 received is refused", async () => {
+    const s = await neverInvoiced();
+    const r1 = await createdReturn(s, 2, "OPERATOR");
+    expect(await refundOf(s, await receivedReturn(s, 2, "OPERATOR"))).toBe(10);
+    await receiveIt(s, r1);
+    await expectRefused(s, r1);
+  }, 90_000);
+
+  it("case 6: a truck return created first and not received reserves nothing: office 2 refunded 10.00; once received (2 never billed) it closes at 0.00", async () => {
+    const s = await neverInvoiced();
+    const truck = await createdReturn(s, 2, "DRIVER");
+    expect(await refundOf(s, await receivedReturn(s, 2, "OPERATOR"))).toBe(10); // wrong value: 0.00
+    await receiveIt(s, truck);
+    expect(
+      Number(
+        (await prisma.returnItem.findFirstOrThrow({ where: { returnId: truck } })).neverBilledQty,
+      ),
+    ).toBe(2);
+    expect(await refundOf(s, truck)).toBe(0);
+    expect((await prisma.return.findUniqueOrThrow({ where: { id: truck } })).status).toBe(
+      "REFUNDED",
+    );
+  }, 90_000);
+
+  it("case 12 (RT4): a legacy PROCESSED return with a credit note link counts: a new return of 2 on A {q2, d4} is refused (wrong value by status only: 10.00)", async () => {
+    const s = await neverInvoiced(); // d4: the create cap must admit the second return; 2 billed at 5.00 = 10.00
+    const legacy = await receivedReturn(s, 2, "OPERATOR");
+    await prisma.return.update({
+      where: { id: legacy },
+      data: { status: "PROCESSED", creditNoteId: randomUUID(), refundAmount: 10 },
+    });
+    await expectRefused(s, await receivedReturn(s, 2, "OPERATOR"));
+  }, 90_000);
+
+  it("case 13: REJECTED, CANCELLED, PENDING, RECEIVED and a PROCESSED row with no evidence hold nothing: a return of 2 refunds 10.00", async () => {
+    const s = await neverInvoiced(10);
+    const rejected = await createdReturn(s, 2, "OPERATOR");
+    await tenantCtx.run(s.tenantId, () => returnsService.reject(rejected));
+    const cancelled = await createdReturn(s, 2, "OPERATOR");
+    await tenantCtx.run(s.tenantId, () =>
+      returnsService.cancel(cancelled, s.principal("TENANT_ADMIN")),
+    );
+    await createdReturn(s, 2, "OPERATOR"); // PENDING
+    await receivedReturn(s, 2, "OPERATOR"); // RECEIVED
+    const processed = await receivedReturn(s, 2, "OPERATOR");
+    await prisma.return.update({ where: { id: processed }, data: { status: "PROCESSED" } });
+    expect(await refundOf(s, await receivedReturn(s, 2, "OPERATOR"))).toBe(10);
+  }, 90_000);
+
+  it("case 13: a REFUNDED return with a null refundedAt counts; an EXTERNAL_REFUND counts", async () => {
+    const s = await neverInvoiced();
+    const r1 = await receivedReturn(s, 2, "OPERATOR");
+    expect(await refundOf(s, r1)).toBe(10);
+    await prisma.return.update({ where: { id: r1 }, data: { refundedAt: null } });
+    await expectRefused(s, await receivedReturn(s, 2, "OPERATOR"));
+    // An EXTERNAL_REFUND row: a recorded refund of a never-invoiced order is refused today by the paid-in-full gate (SA-740r2),
+    // so the row is a legacy one, written as the claim writes it (REFUNDED, refundedAt, no credit note link)
+    const t = await neverInvoiced();
+    const e1 = await receivedReturn(t, 2, "OPERATOR");
+    await prisma.return.update({
+      where: { id: e1 },
+      data: {
+        status: "REFUNDED",
+        refundMethod: "EXTERNAL_REFUND",
+        refundedAt: new Date(),
+        refundAmount: 10,
+      },
+    });
+    await expectRefused(t, await receivedReturn(t, 2, "OPERATOR"));
+  }, 90_000);
+
+  // --- R-812 MAJOR (mac-4, executed probe): cases 1 and 2. Never invoiced, A on two lines: line 1 {qty 2, delivered 4} at 5.00
+  // (10.00), line 2 {qty 2, delivered 2} at 7.00 (14.00).
+  const twoLines = () =>
+    seed({ on: false, qA: 2, dA: 4, noInvoice: true, secondLineA: { q: 2, d: 2, price: 7 } });
+
+  it("case 1 (R-812): a line-1 return of 4 (10.00), then a line-2 return of 2: 14.00; each detail counts only what was refunded before it", async () => {
+    const s = await twoLines();
+    const first = await receivedReturn(s, 4, "OPERATOR", s.lineA.id);
+    expect(await refundOf(s, first)).toBe(10);
+    const second = await receivedReturn(s, 2, "OPERATOR", s.lineB!.id);
+    // wrong value (eb1e1f37c1): 0.00, closed REFUNDED with no credit note (the pool lost the 4, not the 2 line 1 billed)
+    expect(await refundOf(s, second)).toBe(14);
+    expect((await estimateOf(s, first)).estimate).toBe(10);
+    expect((await estimateOf(s, second)).estimate).toBe(14);
+  }, 90_000);
+
+  it("case 2: the other order: a line-2 return of 2 (14.00), then a line-1 return of 4: 10.00", async () => {
+    const s = await twoLines();
+    expect(await refundOf(s, await receivedReturn(s, 2, "OPERATOR", s.lineB!.id))).toBe(14);
+    expect(await refundOf(s, await receivedReturn(s, 4, "OPERATOR", s.lineA.id))).toBe(10);
   }, 90_000);
 
   it("R-731 minor 1: PARTIALLY_DELIVERED 10 / delivered 6, kept cut to 8: one +2 row, delivered stays 6, replay moves nothing", async () => {

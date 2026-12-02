@@ -157,7 +157,7 @@ describe("ReturnsService — kind branch (M6/§2.3): every standard-path method 
       undefined,
       expect.any(Map),
       expect.any(Map),
-      expect.objectContaining({ byLine: expect.any(Map), byProduct: expect.any(Map) }),
+      expect.objectContaining({ refunded: expect.any(Array) }),
     );
     expect(data[0].refundEstimateReason).not.toBe("INLINE");
   });

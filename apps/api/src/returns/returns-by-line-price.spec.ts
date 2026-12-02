@@ -90,10 +90,8 @@ beforeEach(async () => {
 
 const price = (items: any[], o: any, prior: PriorBilled = NO_PRIOR_BILLED) =>
   service.priceReturn(items, o, bases, new Map(), prior);
-const prior = (byLine: Record<string, number>, byProduct: Record<string, number>): PriorBilled => ({
-  byLine: new Map(Object.entries(byLine)),
-  byProduct: new Map(Object.entries(byProduct)),
-});
+/** Amendment 2: the order's earlier refunds, in refund order, each as its billed items. */
+const prior = (...refunded: any[][]): PriorBilled => ({ refunded });
 const lineItem = (orderItemId: string, qty: number) => ({
   productId: "P",
   qty,
@@ -128,24 +126,35 @@ describe("priceReturn: a line item is credited at its line's price (SA-1042 rule
     expect(price([lineItem("A", 200)], noInvoice).amount).toBe(45);
     expect(price([{ productId: "P", qty: 200 }], noInvoice).amount).toBe(46);
   });
-  // R-738 MINOR 1: never invoiced, what EARLIER returns took of the billed qty comes off the line and the product
-  it("R-738: never invoiced, line A (400) with 300 already taken: a line return of 200 prices the 100 left (22.50)", () => {
-    expect(price([lineItem("A", 200)], order([]), prior({ A: 300 }, { P: 300 })).amount).toBe(22.5);
+  // Amendment 2: never invoiced, the earlier refunds are REPLAYED through the one pool engine before this return is priced
+  it("A2: line A (400) with a 300 refund replayed: a line return of 200 prices the 100 left (22.50)", () => {
+    expect(price([lineItem("A", 200)], order([]), prior([lineItem("A", 300)])).amount).toBe(22.5);
   });
-  it("R-738: never invoiced, 400 of the pooled 500 taken: a pooled return of 200 prices the 100 left (23.00)", () => {
-    expect(price([{ productId: "P", qty: 200 }], order([]), prior({}, { P: 400 })).amount).toBe(23);
+  it("A2: a pooled 400 refund replayed (money 92.00 of 115.00): a pooled return of 200 prices the 100 left (23.00)", () => {
+    expect(
+      price([{ productId: "P", qty: 200 }], order([]), prior([{ productId: "P", qty: 400 }]))
+        .amount,
+    ).toBe(23);
   });
-  it("R-738: never invoiced, line B used up: B prices 0, line A keeps its own 45.00", () => {
-    const used = prior({ B: 100 }, { P: 100 });
-    expect(price([lineItem("B", 50)], order([]), used).amount).toBe(0);
-    expect(price([lineItem("A", 200)], order([]), used).amount).toBe(45);
+  it("A2 (R-812 class): an earlier line-A refund of 600 consumed only A's 400, so line B still prices 25.00 (wrong value at eb1e1f37c1: 0)", () => {
+    expect(price([lineItem("B", 100)], order([]), prior([lineItem("A", 600)])).amount).toBe(25);
   });
-  it("R-738: never invoiced, one return's own groups share what is left of the product (line A 200 + pooled 200, 300 left)", () => {
+  it("A2 rule 6: line B used up: B prices 0.00 and reports ALREADY_REFUNDED; line A keeps its own 45.00", () => {
+    const used = prior([lineItem("B", 100)]);
+    expect(price([lineItem("B", 50)], order([]), used)).toMatchObject({
+      amount: 0,
+      refusal: "ALREADY_REFUNDED",
+    });
+    const a = price([lineItem("A", 200)], order([]), used);
+    expect(a.amount).toBe(45);
+    expect(a.refusal).toBeUndefined();
+  });
+  it("A2: one return's own groups share what is left of the product (line A 200 first, then pooled 200 with 100 left): 68.00", () => {
     const items = [lineItem("A", 200), { productId: "P", qty: 200 }];
-    expect(price(items, order([]), prior({}, { P: 200 })).amount).toBe(45 + 23);
+    expect(price(items, order([]), prior([{ productId: "P", qty: 200 }])).amount).toBe(45 + 23);
   });
-  it("R-738: an invoiced order never reads it (the invoice headroom gates there): 45.00 unchanged", () => {
-    expect(price([lineItem("A", 200)], o, prior({ A: 400 }, { P: 500 })).amount).toBe(45);
+  it("case 14: an invoiced order never reads the prior refunds (the invoice headroom gates there): 45.00 unchanged", () => {
+    expect(price([lineItem("A", 200)], o, prior([lineItem("A", 400)])).amount).toBe(45);
   });
   it("G-r13: a line billed across two invoices pools that line's items only", () => {
     const a1 = {
