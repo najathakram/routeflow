@@ -80,6 +80,10 @@ export type BuyerOversellMode = (typeof BUYER_OVERSELL_MODES)[number];
 export const BUYER_BACKORDER_VISIBILITY_MODES = ["show", "hide"] as const;
 export type BuyerBackorderVisibility = (typeof BUYER_BACKORDER_VISIBILITY_MODES)[number];
 
+/** IF-6a: which orders a packing slip prints for. An enum, so no boolean `false` removes a capability. */
+export const PACKING_SLIP_PATH_MODES = ["ship_only", "all_paths"] as const;
+export type PackingSlipPathMode = (typeof PACKING_SLIP_PATH_MODES)[number];
+
 export const POLICY_REGISTRY = [
   entry<AtDoorEditMode>({
     key: "orders.driverAtDoorEdit",
@@ -171,6 +175,21 @@ export const POLICY_REGISTRY = [
       "'hide' = the item looks in stock and nothing about backorders reaches a buyer. Staff always " +
       "see the real stock and the tag.",
     added: "2026-10-07",
+  }),
+  entry<PackingSlipPathMode>({
+    key: "orders.packingSlipAllPaths",
+    group: "ORDERS",
+    area: "orders",
+    kind: "enum",
+    schema: z.enum(PACKING_SLIP_PATH_MODES),
+    default: "ship_only",
+    scopes: ["TENANT"],
+    // Read only by the packing-slip service; no client renders it.
+    clientVisible: false,
+    description:
+      "Which orders get a packing slip: 'ship_only' = carrier (SHIP) orders only; 'all_paths' = " +
+      "route and pickup orders too. A slip never changes the order, stock or any payment.",
+    added: "2026-12-02",
   }),
   entry<StaffOrderEmailPolicyMode>({
     key: "notifications.staffOrderEmail",
