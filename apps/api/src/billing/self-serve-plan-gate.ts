@@ -78,7 +78,8 @@ export function isNeverActivated(tenant: PlanGateTenant, linkPending: boolean): 
  * value from @routeflow/types (no-runtime-types-import.spec.ts), so it keeps this copy, pinned byte-equal to the shared
  * sentence by self-serve-plan-gate.spec.ts (the credit-words / live-payments-off pattern).
  */
-export const PLAN_PICK_ASK_FOR_LINK_MESSAGE = "To pay for a new plan, ask us for a payment link.";
+export const PLAN_PICK_ASK_FOR_LINK_MESSAGE =
+  "Your plan can't be changed here yet. Contact us to change your plan.";
 /** SA-1325 Q1 (SA-C): the api's copy of `PLAN_PICK_OFF_SENTENCE`, pinned the same way; the 403's reason is `plan_pick_off`. */
 export const PLAN_PICK_OFF_MESSAGE =
   "Choosing a different plan here isn't available yet. Contact us to change your plan.";
@@ -87,7 +88,7 @@ const REFUSAL_MESSAGE: Record<string, string> = {
   [API_ERROR_CODES.CHECKOUT_PAYMENT_PROCESSING]:
     "Your card payment is still being confirmed. This change is available once it clears.",
   [API_ERROR_CODES.EXTERNAL_PAYMENT_USE_CATCHUP]:
-    "Your account is invoiced directly. Card setup is completed through your RouteFlow contact - they will send you a secure payment link.",
+    "Your account is billed by invoice, so plan changes go through us. Contact us to change your plan.",
   [API_ERROR_CODES.USE_PLAN_CHANGE]:
     "Your plan is paid by card. Use Change plan to switch; the new price is prorated.",
   [API_ERROR_CODES.CHOOSE_PLAN_AT_CHECKOUT]:

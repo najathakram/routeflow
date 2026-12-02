@@ -403,3 +403,53 @@ test("a reopen that fails after a successful close fails closed: loud, named, no
     0,
   );
 });
+
+test("a gh child killed mid-poll (status 143) skips that PR, names it, and the batch goes on", () => {
+  // 12-02 ~11:55Z: one `gh api pulls/N` child was killed (exit 143) inside pollRef and the
+  // uncaught throw ended the whole --apply batch, so #4835 never got its fresh Verify.
+  const ref = (n) => ({
+    freshAfter: 0,
+    stale: { sha: `s${n}`, parents: [OLD_BASE, `h${n}`] },
+    fresh: { sha: `f${n}`, parents: [NEW_BASE, `h${n}`] },
+  });
+  const { deps, calls } = fakeWorld({
+    prs: [
+      { number: 7, headSha: "h7" },
+      { number: 8, headSha: "h8" },
+    ],
+    runs: { h7: red("h7"), h8: red("h8") },
+    refs: { 7: ref(7), 8: ref(8) },
+  });
+  const gh = deps.gh;
+  deps.gh = (args) => {
+    if (args.join(" ").includes("pulls/7")) {
+      const e = new Error("Command failed: gh api repos/acme/repo/pulls/7");
+      e.status = 143;
+      e.signal = null;
+      throw e;
+    }
+    return gh(args);
+  };
+  const o = { sinceMaster: T, apply: true, cap: 10, pollSec: 10, timeoutSec: 120 };
+  const res = refreshAll(o, deps);
+  assert.deepEqual(
+    res.map((r) => [r.pr, r.outcome]),
+    [
+      [7, "error"],
+      [8, "reopened"],
+    ],
+  );
+  assert.match(res[0].detail, /status 143/);
+  assert.match(res[0].detail, /left alone/);
+  assert.ok(
+    !calls.some((c) => c[1] === "pr" && c[2] === "close" && c[3] === "7"),
+    "the PR whose poll failed is never closed",
+  );
+  const lines = [];
+  assert.equal(
+    report(res, o, (l) => lines.push(l)),
+    0,
+    "nothing left closed: exit 0",
+  );
+  assert.ok(lines.some((l) => /::warning title=refresh-merge-refs::#7/.test(l)));
+});

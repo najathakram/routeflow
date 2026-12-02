@@ -21,6 +21,7 @@ import {
   trailerExempt,
 } from "./merge-desk.mjs";
 import { registrySource } from "../lib/registry-root.mjs";
+import { testedBase } from "./verdicts.mjs";
 import { mark } from "./mark.mjs";
 import { GH_TIMEOUT_MS, acquireLock, loadConfig } from "./lib.mjs";
 
@@ -118,13 +119,17 @@ function world(o = {}) {
     if (/\/compare\/master\.\.\./.test(a))
       return JSON.stringify({ behind_by: w.behind, ahead_by: 1 });
     if (/\/compare\/[0-9a-f]{40}\.\.\.master/.test(a))
-      return JSON.stringify(
-        w.testedLag === 0
+      return JSON.stringify({
+        ...(w.testedLag === 0
           ? { status: "identical", ahead_by: 0 }
           : w.testedLag === "diverged"
             ? { status: "diverged", ahead_by: 3 }
-            : { status: "ahead", ahead_by: w.testedLag },
-      );
+            : { status: "ahead", ahead_by: w.testedLag }),
+        // the files changed since the tested base (overlap.mjs); absent = unknown, which fails closed
+        ...(w.delta
+          ? { files: w.delta.map((filename) => ({ filename, status: "modified" })) }
+          : {}),
+      });
     if (/issues\/\d+\/comments/.test(a))
       return w.comments
         .map((c, i) =>
@@ -195,6 +200,8 @@ async function desk(w, extra = {}, tier = 1, argv = ["--apply"], dir = tmp(), op
     tierOf: async () => ({ tier, reason: "test" }),
     log: { log: (s) => lines.push(s) },
     now: opts.now ?? (() => new Date(T0)),
+    // file text at the PR head / on master for the overlap import scan; none = every file reads empty
+    overlapSources: opts.sources ?? { readPr: () => "", readMaster: () => "", commits: () => [] },
   });
   assert.equal(code, 0);
   const read = (f) =>
@@ -621,9 +628,220 @@ test("PLANTED code PR: a lagging BRANCH is fine when the base its CI tested is f
   assert.ok(r.merged, r.lines);
   assert.doesNotMatch(r.lines, /not-too-far-behind/);
 });
+const ON = { overlapRuleOn: true }; // the wider window is off in the shipped config until D0 and the F3 replay
+// Overlap-aware staleness (lead, 2026-12-02): 21..60 behind is fresh when nothing changed since the tested base is in
+// the PR's files or their radius; migrations, prisma schema and packages/pricing stay at 20.
+test("PLANTED 43 behind with no overlap: merged (tested-base-fresh passes)", async () => {
+  const w = world({
+    testedLag: 43,
+    files: [{ filename: "apps/web/lib/list-shell.ts" }],
+    delta: ["apps/api/src/orders/orders.service.ts", "docs/runbooks/x.md"],
+  });
+  const r = await desk(w, ON);
+  assert.ok(r.merged, r.lines);
+  assert.match(r.log, /"testedLag":43/);
+});
+test("PLANTED 43 behind touching the same service: refused, the overlap list is printed", async () => {
+  const w = world({
+    testedLag: 43,
+    files: [{ filename: "apps/api/src/orders/orders.service.ts" }],
+    delta: ["apps/api/src/orders/order-items.service.ts"],
+  });
+  const r = await refusedBy(w, "tested-base-fresh", ON);
+  assert.match(
+    r.lines,
+    /overlap since the tested base: apps\/api\/src\/orders\/order-items\.service\.ts/,
+  );
+  assert.match(r.lines, /same module apps\/api\/src\/orders/);
+});
+test("PLANTED 43 behind, the PR imports a file master changed: refused by the import scan", async () => {
+  const w = world({
+    testedLag: 43,
+    files: [{ filename: "apps/api/src/orders/orders.service.ts" }],
+    delta: ["apps/api/src/common/db-locks.ts"],
+  });
+  const sources = {
+    readPr: (p) =>
+      p.endsWith("orders.service.ts") ? `import { l } from "../common/db-locks";` : "",
+    readMaster: () => "",
+    commits: () => [],
+  };
+  const r = await desk(w, ON, 1, ["--apply"], tmp(), { sources });
+  assert.ok(!r.merged);
+  assert.match(
+    r.lines,
+    /db-locks\.ts <- apps\/api\/src\/orders\/orders\.service\.ts \(PR file imports it\)/,
+  );
+});
+test("PLANTED a migration PR 25 behind: refused (migrations never take the wider limit)", async () => {
+  // the desk's own no-database-paths gate also refuses a migration; staleVerdict must refuse on its own too
+  const w = world({
+    testedLag: 25,
+    files: [{ filename: "apps/api/prisma/migrations/20261202_x/migration.sql" }],
+    delta: ["apps/web/components/a.tsx"],
+  });
+  const r = await desk(w, { ...ON, dbPrefixes: [] });
+  assert.ok(!r.merged);
+  assert.match(
+    r.lines,
+    /REFUSED tested-base-fresh: .*migrations, prisma schema or packages\/pricing/,
+  );
+});
+test("PLANTED 61 behind with no overlap, and 43 behind with the delta cut at 300 files: refused", async () => {
+  const files = [{ filename: "apps/web/lib/list-shell.ts" }];
+  await refusedBy(world({ testedLag: 61, files, delta: ["docs/x.md"] }), "tested-base-fresh", ON);
+  const big = Array.from({ length: 300 }, (_, i) => `docs/f${i}.md`);
+  const r = await refusedBy(world({ testedLag: 43, files, delta: big }), "tested-base-fresh", ON);
+  assert.match(r.lines, /cut at 300/);
+});
+test("PLANTED a train merge that shares a file still refuses a 43-behind PR with no static overlap", async () => {
+  const w = world({
+    testedLag: 43,
+    files: [{ filename: "scripts/x.mjs" }],
+    delta: ["docs/x.md"],
+  });
+  const d = tmp();
+  fs.writeFileSync(
+    path.join(d, "desk-state.json"),
+    JSON.stringify({
+      recentMerges: [
+        {
+          pr: 1,
+          mergeCommit: "f".repeat(40),
+          files: ["scripts/x.mjs"],
+          at: new Date(T0).toISOString(),
+        },
+      ],
+    }),
+  );
+  const r = await desk(w, ON, 1, ["--apply"], d);
+  assert.ok(!r.merged);
+  assert.match(r.lines, /REFUSED no-overlap-since-test/);
+});
+
+// Hygiene panel F3 (a) and (b): the 60 rule needs symmetric strictness and a desk-only history since the tested base.
+test("PLANTED F3a: delta sales.prisma, PR at orders/x.ts 45 behind: refused", async () => {
+  const w = world({
+    testedLag: 45,
+    files: [{ filename: "apps/api/src/orders/x.ts" }],
+    delta: ["apps/api/prisma/schema/sales.prisma"],
+  });
+  const r = await refusedBy(w, "tested-base-fresh", ON);
+  assert.match(
+    r.lines,
+    /strict: apps\/api\/prisma\/schema\/sales\.prisma changed since the tested base/,
+  );
+});
+test("PLANTED F3b: a non-desk merge since the tested base: the 20 rule", async () => {
+  const w = world({
+    testedLag: 45,
+    files: [{ filename: "apps/web/lib/list-shell.ts" }],
+    delta: ["docs/x.md"],
+  });
+  const hand = { sha: "9".repeat(40), subject: "docs(code-map): auto-refresh (#4818)" };
+  const r = await desk(w, ON, 1, ["--apply"], tmp(), {
+    sources: { readPr: () => "", readMaster: () => "", commits: () => [hand] },
+  });
+  assert.ok(!r.merged);
+  assert.match(
+    r.lines,
+    /REFUSED tested-base-fresh: .*1 commit\(s\) since the tested base are not a desk merge \(9999999 docs\(code-map\)/,
+  );
+});
+test("PLANTED R-903: master fetch fails (no delta, no commit list), 45 behind, a tiny API delta: refused", async () => {
+  const w = world({
+    testedLag: 45,
+    files: [{ filename: "apps/web/lib/list-shell.ts" }],
+    delta: ["docs/readme.md"],
+  });
+  const r = await desk(w, ON, 1, ["--apply"], tmp(), {
+    sources: { readPr: () => "", readMaster: () => null, commits: () => null, delta: () => null },
+  });
+  assert.ok(!r.merged, r.lines);
+  assert.match(r.lines, /REFUSED tested-base-fresh: .*(unknown|cut at 300)/);
+});
+test("F3b: commits the desk merged itself (desk-state recentMerges) do not count as non-desk", async () => {
+  const w = world({
+    testedLag: 45,
+    files: [{ filename: "apps/web/lib/list-shell.ts" }],
+    delta: ["docs/x.md"],
+  });
+  const d = tmp();
+  const mine = "9".repeat(40);
+  fs.writeFileSync(
+    path.join(d, "desk-state.json"),
+    JSON.stringify({
+      recentMerges: [
+        { pr: 7, mergeCommit: mine, files: ["docs/x.md"], at: new Date(T0).toISOString() },
+      ],
+    }),
+  );
+  const r = await desk(w, ON, 1, ["--apply"], d, {
+    sources: {
+      readPr: () => "",
+      readMaster: () => "",
+      commits: () => [{ sha: mine, subject: "x (#7)" }],
+    },
+  });
+  assert.ok(r.merged, r.lines);
+});
+test("the shipped config has the overlap rule on: 43 behind with no overlap merges, a same-service overlap and 61 behind refuse", async () => {
+  assert.equal(
+    config.overlapRuleOn,
+    true,
+    "flipped in its own diff, after D0 (#4831) was on master",
+  );
+  const w = world({
+    testedLag: 43,
+    files: [{ filename: "apps/web/lib/list-shell.ts" }],
+    delta: ["docs/x.md"],
+  });
+  const r = await desk(w);
+  assert.ok(r.merged, r.lines);
+  // the same service changed since the tested base: the shipped rule names the overlap and refuses
+  const same = await refusedBy(
+    world({
+      testedLag: 43,
+      files: [{ filename: "apps/api/src/orders/orders.service.ts" }],
+      delta: ["apps/api/src/orders/order-items.service.ts"],
+    }),
+    "tested-base-fresh",
+  );
+  assert.match(same.lines, /same module/);
+  await refusedBy(
+    world({
+      testedLag: 61,
+      files: [{ filename: "apps/web/lib/list-shell.ts" }],
+      delta: ["docs/x.md"],
+    }),
+    "tested-base-fresh",
+  );
+});
+test("with the switch off the desk never builds git sources for a PR more than 20 behind; with it on it does", async () => {
+  const calls = [];
+  const sources = {
+    readPr: () => "",
+    readMaster: () => "",
+    commits: () => (calls.push("commits"), []),
+    delta: () => (calls.push("delta"), []),
+  };
+  const mk = () =>
+    world({
+      testedLag: 43,
+      files: [{ filename: "apps/web/lib/list-shell.ts" }],
+      delta: ["docs/x.md"],
+    });
+  const off = await desk(mk(), { overlapRuleOn: false }, 1, ["--apply"], tmp(), { sources });
+  assert.ok(!off.merged);
+  assert.deepEqual(calls, [], "the switch is off: no git read, no REST read");
+  const on = await desk(mk(), ON, 1, ["--apply"], tmp(), { sources });
+  assert.ok(on.merged, on.lines);
+  assert.deepEqual(calls.sort(), ["commits", "delta"]);
+});
 test("PLANTED code PR whose CI tested a base > maxBehindBy, diverged, or unknown: refused by tested-base-fresh", async () => {
   assert.match(
-    (await refusedBy(world({ testedLag: 21 }), "tested-base-fresh")).lines,
+    (await refusedBy(world({ testedLag: 21 }), "tested-base-fresh", { overlapRuleOn: false }))
+      .lines,
     /21 behind master \(max 20\); needs a fresh Verify \(close\+reopen\)/,
   );
   await refusedBy(world({ testedLag: "diverged" }), "tested-base-fresh");
@@ -1507,6 +1725,42 @@ test("PINNED only ok === true passes a gate: unexpected values (missing, truthy,
   assert.equal(gatesPass([]), false);
   assert.equal(gatesPass(undefined), false);
   assert.equal(gatesPass([null]), false);
+});
+
+test("testedBase reads the base from a D0 run's log", () => {
+  // D0 (2026-12-02): CI builds the PR tree itself (ci.yml RF_TESTED_MERGE). The Parity log first shows the
+  // checkout of the PR HEAD (its own subject, no "Merge" line), then the tested-merge step's echo, which
+  // keeps GitHub's old format so this reader and gated-merge.sh need no change.
+  const head = "a".repeat(40);
+  const base = "b".repeat(40);
+  const repo = "acme/repo";
+  const calls = [];
+  const gh = (args) => {
+    calls.push(args);
+    const a = args.join(" ");
+    if (a.includes(`actions/runs?head_sha=${head}`))
+      return [
+        JSON.stringify([700, ".github/workflows/ci.yml", "pull_request"]),
+        JSON.stringify([701, ".github/workflows/ci.yml", "pull_request"]),
+        JSON.stringify([702, ".github/workflows/light-check.yml", "pull_request"]),
+      ].join("\n");
+    if (a.includes("actions/runs/701/jobs"))
+      return JSON.stringify({
+        jobs: [
+          { id: 9001, name: "Resolve merge", conclusion: "success" },
+          { id: 9002, name: "Parity", conclusion: "success" },
+        ],
+      });
+    if (a.includes("actions/jobs/9002/logs"))
+      return [
+        "2026-12-02T08:30:01.1234567Z HEAD is now at aaaaaaa fix(acme): the PR's own commit",
+        '2026-12-02T08:30:03.1234567Z ##[group]Run bash -c "$RF_TESTED_MERGE"',
+        `2026-12-02T08:30:04.1234567Z HEAD is now at 1234567 Merge ${head} into ${base}`,
+      ].join("\n");
+    throw new Error(`unexpected gh call: ${a}`);
+  };
+  assert.deepEqual(testedBase(gh, repo, head), { base, runId: 701 });
+  assert.ok(calls.at(-1).includes("--allow-escape-sequences"));
 });
 
 // A stub `rf` is a real child process, so the failure shapes are execFileSync's own, not hand-built objects.
