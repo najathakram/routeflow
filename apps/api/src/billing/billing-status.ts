@@ -249,6 +249,11 @@ function decide(i: BillingStatusInput): Decision {
       action: ADD_CARD,
     });
   }
+  // AUTOPAY-1 PR-A1: an ACTIVE business with no card that the server says may pay itself (the switch on, no open
+  // RouteFlow invoice). Nothing is owed yet: no figure, never $0, the cardNeeded rule above. paid_up needs a card.
+  if (s.status === ACTIVE && s.selfPay?.eligible && s.selfPay.reason === "active_no_card") {
+    return make("due", { amount: null, dueOn: null, action: PAY_NOW });
+  }
 
   if (s.status === TRIAL && trialEnd) {
     // Tenant CALENDAR days, not 24 h blocks (S13): a trial ending at 23:30 local, seven days ahead, is inside the window.

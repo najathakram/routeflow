@@ -107,15 +107,25 @@ export async function flagUnconfirmedOverReserved(
   return displaced;
 }
 
-/** updatePayment's capacity check: PAID (a confirm / reopen included) on CONFIRMED money, DRAFT / PENDING on capacity, VOID free. */
+/**
+ * updatePayment's capacity check: PAID (a confirm / reopen included) on CONFIRMED money, DRAFT / PENDING on capacity, VOID free.
+ * W-1473 C6: a bounced check (checkStatus BOUNCED) is final; anything but VOID is 409 PAYMENT_BOUNCED_FINAL, so the
+ * replacement money is always a new payment.
+ */
 export function assertEditFits(p: {
   total: number;
   others: ReadonlyArray<{ amount: unknown; status?: string | null }>;
   amount: number;
   status: string;
   confirming: boolean;
+  checkStatus?: string | null;
 }): void {
   if (p.status === "VOID") return;
+  if (p.checkStatus === "BOUNCED")
+    throw new ConflictException({
+      code: API_ERROR_CODES.PAYMENT_BOUNCED_FINAL,
+      message: "This check bounced and can't be reopened. Record the replacement as a new payment.",
+    });
   if (p.status === "PAID") return assertConfirmFits(p);
   assertPaymentFits({ ...p, existing: p.others, realMoney: "CONFIRMED_BASIS" });
 }
