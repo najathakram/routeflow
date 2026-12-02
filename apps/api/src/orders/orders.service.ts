@@ -3055,12 +3055,13 @@ export class OrdersService implements OnApplicationBootstrap {
                   item,
                   (u) => this.warnSplit("orders.update", { ...item, productId: li.productId }, u),
                 );
-                if (qty <= 0) continue;
+                if (qty <= 0 && item.billOnly !== true) continue; // IF-1S PR 2: a "kept" take-off bills 0
                 assertQtyNotBelowDelivered(
                   flooredDelivered.get(li.id) ?? li.deliveredQty,
                   li.qty,
                   qty,
                   modes.get(li.id),
+                  item.billOnly === true, // IF-1S PR 2: only an honoured mark survives dl.reduce
                 ); // SA-1149 D2: after normalizeBoxesPieces
 
                 const existingUnitPrice = Number(li.unitPrice);
