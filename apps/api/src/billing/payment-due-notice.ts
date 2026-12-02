@@ -51,7 +51,8 @@ export function noticeDeadlineDay(instant: Date, zone: string): string {
   }
 }
 
-const usd = (cents: number) =>
+/** The notice money format (USD, two decimals), from cents: shared by every billing notice, never a second formatter. */
+export const usd = (cents: number) =>
   new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(fromCents(cents));
 
 export function paymentNoticeEmail(p: {

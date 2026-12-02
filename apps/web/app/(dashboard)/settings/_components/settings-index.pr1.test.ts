@@ -25,6 +25,7 @@ const TAB_KEYS = [
   "account",
   "regulated",
   "fulfilment",
+  "sidebar",
 ];
 const ROUTES = [
   "/settings",
@@ -63,7 +64,13 @@ describe("PR1 groups (direction 2b)", () => {
     listGroup(full, key, o).map((e) => e.id);
 
   it("places each row exactly where direction 2b says (nothing dropped)", () => {
-    expect(rows("business")).toEqual(["business-profile", "plan-billing", "user-management"]);
+    // W-1499 S2: Sidebar (the menu editor, admin only) is the last Business row.
+    expect(rows("business")).toEqual([
+      "business-profile",
+      "plan-billing",
+      "user-management",
+      "sidebar",
+    ]);
     expect(rows("payments")).toEqual(["invoicing", "how-to-pay", "card-payments"]);
     // Units is flag-gated (flag.units_settings_v1): its place, third, is pinned in the Units block below.
     expect(rows("selling")).toEqual(["tier-names", "costing", "product-labels"]);

@@ -10,6 +10,9 @@ import {
   describe,
   masterGreen,
   prOf,
+  RATE_EXIT,
+  RATE_FLOOR,
+  rateRefusal,
 } from "./master-green.mjs";
 
 const run = (
@@ -173,4 +176,41 @@ test("masterGreen: no commits read is a probe failure, never green", () => {
 
 test("exit codes fit the fleet job runner: 0 ok (green or pending), 1 red", () => {
   assert.deepEqual(EXIT, { green: 0, red: 1, pending: 0 });
+});
+
+// ── Shared REST budget: the probe reads rate_limit (free) first and does not spend the last calls ──
+test("PLANTED rateRefusal: below the floor the probe is not run and says master is unknown", () => {
+  const calls = [];
+  const gh = (p) => {
+    calls.push(p);
+    return { resources: { core: { remaining: 40, reset: 1796185144 } } };
+  };
+  const msg = rateRefusal(gh);
+  assert.match(msg, /GitHub REST core has 40 left \(floor 100\)/);
+  assert.match(msg, /master state unknown, not probing/);
+  assert.deepEqual(calls, ["rate_limit"], "only the free rate_limit read");
+});
+
+test("rateRefusal: at the floor the probe runs; a failed or odd rate read never blocks the probe", () => {
+  const at = (remaining) => () => ({ resources: { core: { remaining } } });
+  assert.equal(rateRefusal(at(100)), null);
+  assert.equal(rateRefusal(at(4000)), null);
+  assert.equal(
+    rateRefusal(() => {
+      throw new Error("HTTP 403");
+    }),
+    null,
+    "the probe's own read then reports its own failure",
+  );
+  assert.equal(
+    rateRefusal(() => ({})),
+    null,
+  );
+  assert.equal(RATE_FLOOR, 100);
+});
+
+test("a low budget exits 3, never 1 (red master) or 2 (probe failed): the fleet maps 3 to AMBER", () => {
+  assert.notEqual(RATE_EXIT, EXIT.red);
+  assert.notEqual(RATE_EXIT, 2);
+  assert.equal(RATE_EXIT, 3);
 });

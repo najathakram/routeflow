@@ -92,6 +92,26 @@ function describe(res) {
 
 export const EXIT = { green: 0, red: 1, pending: 0 };
 
+// The shared GitHub REST limit (5000/h for every session on the machine) was drained once; a drained probe
+// read as "failed", which the fleet shows red. It reads rate_limit first (that read is free) and, below the
+// floor, says master is unknown instead of spending the last calls. Exit 3: never 1 (red master) and never 2
+// (probe failed: still RED on the fleet light); scripts/fleet/jobs.json lists 3 in master-green's amberExitCodes,
+// so the fleet light shows AMBER, not RED. Exit 0 would hide a real red for an hour, so it is not used.
+export const RATE_FLOOR = 100;
+export const RATE_EXIT = 3;
+
+/** null = go ahead, else the line to print. A failed or odd rate read never blocks the probe. */
+export function rateRefusal(gh, floor = RATE_FLOOR) {
+  try {
+    const core = gh("rate_limit")?.resources?.core;
+    if (!core || !Number.isFinite(core.remaining) || core.remaining >= floor) return null;
+    const reset = Number.isFinite(core.reset) ? new Date(core.reset * 1000).toISOString() : "later";
+    return `master-green: GitHub REST core has ${core.remaining} left (floor ${floor}), resets ${reset}; master state unknown, not probing`;
+  } catch {
+    return null;
+  }
+}
+
 function main(argv) {
   const flag = (n) => {
     const i = argv.indexOf(n);
@@ -106,6 +126,8 @@ function main(argv) {
       execFileSync("gh", ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"], {
         encoding: "utf8",
       }).trim();
+    const refused = rateRefusal(gh);
+    if (refused) return (console.error(refused), RATE_EXIT);
     const res = masterGreen({ repo, gh });
     console.log(argv.includes("--json") ? JSON.stringify(res) : describe(res));
     return EXIT[res.state];

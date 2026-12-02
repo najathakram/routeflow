@@ -116,6 +116,9 @@ export function lineNeverBilled(
  * (SA-1042). Splits other live returns already froze come off first, so two receives cannot both take one gap (the caller
  * reads them under the Order lock). Items are taken in order; a cancelled line has no gap. SA-1420: a gap is never-CHARGED
  * (`lineNeverBilled`), and an invoiced qty that names no line comes off its product's pool.
+ * B1531: `offLine` is, per product, what left the shelf beyond what its lines still say (`shelfGapByProduct`, in the line's
+ * unit): a line lowered to the bill after delivery no longer shows those pieces, and none of them was billed. It joins the
+ * product's pool and each of its line pools (a SALE row names no line), so the product pool bounds the total.
  */
 export function freezeNeverBilled(
   items: readonly FreezeItem[],
@@ -123,15 +126,19 @@ export function freezeNeverBilled(
   basis: DeliveredBasis,
   frozenElsewhere: readonly FrozenElsewhere[],
   invoiced: InvoicedQty = { byLine: new Map(), unattributed: new Map() },
+  offLine: ReadonlyMap<string, number> = new Map(),
 ): Map<string, number> {
   const productPool = new Map<string, number>();
   const linePool = new Map<string, number>();
   for (const li of lines) {
     if (li.status === "CANCELLED" || !li.productId) continue;
     const gap = lineNeverBilled(li, basis, invoiced.byLine.get(li.id) ?? 0);
-    linePool.set(li.id, gap);
+    linePool.set(li.id, gap + (offLine.get(li.productId) ?? 0));
     productPool.set(li.productId, (productPool.get(li.productId) ?? 0) + gap);
   }
+  // a product dropped from the draft (no live line) has a pool of its gap alone: all of it never billed
+  for (const [productId, q] of offLine)
+    if (q > EPS) productPool.set(productId, (productPool.get(productId) ?? 0) + q);
   for (const [productId, q] of invoiced.unattributed) {
     if (productPool.has(productId) && q > EPS)
       productPool.set(productId, productPool.get(productId)! - q);
