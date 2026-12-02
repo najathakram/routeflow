@@ -11,10 +11,11 @@ import type { PrismaService } from "../prisma/prisma.service";
  *  - `admins` (the default, today's rule): a tenant admin only (`isAdminInTenant`);
  *  - `admins-and-finance`: a tenant admin, or an OPERATOR of this tenant who holds the Finance group.
  *
- * `mayEditIssuedInvoice` is the ONE answer, and it replaces the bare admin check inside the invoice edit decider only
- * (the detail read's `editAction`, the save's mode and its gate under the lock, and the invoice-led sale translator), so
- * the Edit button and the save can never disagree. `isAdminInTenant` stays the one admin predicate for the order-side
- * corrections, the overpay allowance and the filed-month mode. Both definitions are pinned to one each.
+ * `mayEditIssuedInvoice` is the ONE answer, and it replaces the bare admin check inside the invoice edit decider (the
+ * detail read's `editAction`, the save's mode and its gate under the lock, and the invoice-led sale translator) and in an
+ * invoice-led sale's delivered-line correction (`mayCorrectIssued`, R-1158), so the Edit button and the save can never
+ * disagree. `isAdminInTenant` stays the one admin predicate for the overpay allowance and the filed-month mode. Both
+ * definitions are pinned to one each.
  *
  * Both inputs are read live on every request (the way price edits are, auth/permissions/price-edit.ts): the policy
  * through a fresh `PolicyService` (no cross-request cache) and the operator's denied groups from the user row. The rule

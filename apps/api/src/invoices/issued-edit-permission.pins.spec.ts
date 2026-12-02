@@ -1,8 +1,9 @@
 /**
  * IF-2c (PR 12c) structural pins: who may edit an issued invoice has ONE answer, `mayEditIssuedInvoice`
- * (invoices/issued-edit-permission.ts), and it is what the edit decider's callers feed it; `isAdminInTenant` stays the
- * one admin predicate (common/admin-in-tenant.ts) for the order-side corrections, the overpay allowance and the
- * filed-month mode. The predicate never reads the global permissions mode.
+ * (invoices/issued-edit-permission.ts), and it is what the edit decider's callers feed it, and what an invoice-led
+ * sale's delivered-line correction reads as `mayCorrectIssued` (R-1158, "billing sells"); `isAdminInTenant` stays the
+ * one admin predicate (common/admin-in-tenant.ts) for the overpay allowance and the filed-month mode. The predicate
+ * never reads the global permissions mode.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -60,8 +61,11 @@ describe("IF-2c: who may edit an issued invoice (pins)", () => {
     );
   });
 
-  it("the order-side corrections keep the one admin predicate", () => {
-    expect(file("orders/delivered-line-facts.ts")).toMatch(/\bisAdminInTenant\s*\(/);
+  it("an invoice-led sale's correction asks `mayEditIssuedInvoice`, never the bare admin check (R-1158)", () => {
+    const facts = file("orders/delivered-line-facts.ts");
+    expect(facts).toMatch(/\bmayEditIssuedInvoice\s*\(/);
+    expect(facts).not.toMatch(/\bisAdminInTenant\s*\(/);
+    expect(facts).toMatch(/mayCorrectIssued:\s*invoiceLed\s*&&\s*\(await i\.mayEditIssued\(\)\)/);
   });
 
   it("the predicate never reads the global permissions mode", () => {
