@@ -172,6 +172,74 @@ describe("selfCheckoutEligibility (not live)", () => {
   });
 });
 
+// AUTOPAY-1 PR-A1: an ACTIVE business with no card pays the plan it holds, behind the dark switch
+// billing.activeNoCardPayNow; an OPEN RouteFlow invoice refuses it as "invoiced". Both facts are the caller's reads.
+type A1Facts = Partial<SelfCheckoutFacts> & {
+  activeNoCardPayNow?: boolean;
+  openRfInvoice?: boolean;
+};
+const active = (over: A1Facts = {}) =>
+  selfCheckoutEligibility(
+    facts({ status: "ACTIVE", readOnlyReason: null, ...over } as Partial<SelfCheckoutFacts>),
+  );
+
+describe("selfCheckoutEligibility (AUTOPAY-1 PR-A1: ACTIVE with no card)", () => {
+  it("A1.1 ACTIVE, no card, switch on: eligible active_no_card", () => {
+    expect(active({ activeNoCardPayNow: true, openRfInvoice: false })).toEqual({
+      eligible: true,
+      reason: "active_no_card",
+    });
+  });
+
+  it("A1.2 switch off or unknown: refused active_no_card", () => {
+    expect(active({ activeNoCardPayNow: false, openRfInvoice: false })).toEqual({
+      eligible: false,
+      reason: "active_no_card",
+    });
+    // a caller that read nothing (the switch missing from the facts) is off too
+    expect(active()).toEqual({ eligible: false, reason: "active_no_card" });
+  });
+
+  it("A1.3 ACTIVE, no card, an OPEN RouteFlow invoice: not eligible, reason invoiced", () => {
+    expect(active({ activeNoCardPayNow: true, openRfInvoice: true })).toEqual({
+      eligible: false,
+      reason: "invoiced",
+    });
+  });
+
+  it("A1.4 two failing conditions at once: the reason order is pinned (B1517)", () => {
+    const on = { activeNoCardPayNow: true };
+    expect(active({ ...on, externalPayment: true })).toEqual({
+      eligible: false,
+      reason: "external_payment",
+    });
+    expect(active({ stripeSubId: "sub_1", openRfInvoice: true, ...on })).toEqual({
+      eligible: false,
+      reason: "live_subscription",
+    });
+    expect(active({ activeNoCardPayNow: false, openRfInvoice: true })).toEqual({
+      eligible: false,
+      reason: "active_no_card",
+    });
+    expect(active({ ...on, linkPending: true })).toEqual({
+      eligible: false,
+      reason: "link_pending",
+    });
+    expect(active({ ...on, class: "TEST", keyMode: "live" })).toEqual({
+      eligible: false,
+      reason: "live_payments_off",
+    });
+    expect(active({ ...on, couponCoversAll: true })).toEqual({
+      eligible: false,
+      reason: "coupon_full",
+    });
+    expect(active({ ...on, openRfInvoice: true, monthly: 0 })).toEqual({
+      eligible: false,
+      reason: "no_price",
+    });
+  });
+});
+
 describe("selfPayForViewer (who may see Pay now)", () => {
   const view = {
     eligible: true,

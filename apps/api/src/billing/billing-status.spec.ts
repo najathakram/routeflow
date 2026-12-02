@@ -529,3 +529,52 @@ describe("hasTwoPaySources (SA-1146 section 3: the resolver logs once when both 
     expect(hasTwoPaySources(input({}, catchup))).toBe(false);
   });
 });
+
+// AUTOPAY-1 PR-A1: an ACTIVE business with no card that the server says may pay itself (switch on, no open invoice).
+describe("AUTOPAY-1 PR-A1: ACTIVE, no card, Pay now", () => {
+  const selfPay = (eligible: boolean, reason: string) =>
+    ({
+      eligible,
+      reason,
+      planKey: "STARTER",
+      planName: "Starter",
+      monthly: 99,
+      addons: [],
+      firstFullChargeAt: null,
+    }) as any;
+  const noCard = { paymentMethodSummary: null, billingState: undefined };
+
+  it("A1.6 ACTIVE, no card, eligible: due, amount null, dueOn null, PAY_NOW", () => {
+    expect(billingStatusOf(input({ ...noCard, selfPay: selfPay(true, "active_no_card") }))).toEqual(
+      {
+        state: "due",
+        amount: null,
+        dueOn: null,
+        action: { kind: "pay_now", target: "self_checkout" },
+      },
+    );
+  });
+
+  it("A1.6 the same business while the switch is off (not eligible) still sees nothing", () => {
+    expect(
+      billingStatusOf(input({ ...noCard, selfPay: selfPay(false, "active_no_card") })).state,
+    ).toBe("none");
+  });
+
+  it("A1.6 a staff viewer sees the state with no action and no figure", () => {
+    expect(
+      billingStatusOf(input({ ...noCard, selfPay: selfPay(true, "active_no_card") }), {}, false),
+    ).toEqual({ state: "due", amount: null, dueOn: null, action: null });
+  });
+
+  it("A1.6 a card-needed row keeps its Add card action (the card-needed branch comes first)", () => {
+    expect(
+      billingStatusOf(
+        input(
+          { ...noCard, selfPay: selfPay(true, "active_no_card") },
+          { cardNeeded: true, cardBy: "2026-11-20T03:00:00.000Z" },
+        ),
+      ).action,
+    ).toEqual({ kind: "add_card", target: "checkout" });
+  });
+});
