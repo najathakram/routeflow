@@ -87,8 +87,12 @@ describe("runWithIdleTimeout", () => {
     expect(res.stderr).toContain("err");
   });
 
-  it("has a hard ceiling so a child that prints forever cannot hang the suite", async () => {
-    const res = await runWithIdleTimeout(node, ticker(30, 100000), { idleMs: 400, maxMs: 500 });
+  // B1584: this row used idleMs 400 with maxMs 500, both armed at spawn, so a child that started or printed late under
+  // CI load let the idle timer win ("idle", not "max"). The child here goes silent for 450 ms first, as a loaded one
+  // can, and then prints forever: only the ceiling may end it.
+  it("has a hard ceiling so a child that prints forever cannot hang the suite (B1584)", async () => {
+    const stallThenTick = ["-e", 'setTimeout(()=>setInterval(()=>console.log("tick"),30),450);'];
+    const res = await runWithIdleTimeout(node, stallThenTick, { idleMs: 400, maxMs: 500 });
     expect(res.timedOut).toBe("max");
   });
 
