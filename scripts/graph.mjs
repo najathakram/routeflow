@@ -22,6 +22,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { findPython } from "./lib/graph-python.mjs";
 export { findPython, pythonProbe } from "./lib/graph-python.mjs";
+import { readGraphStamp } from "./lib/graph-stamp.mjs";
 
 const require = createRequire(import.meta.url);
 const core = require("./lib/graph-core.cjs");
@@ -369,6 +370,10 @@ async function cmdStatus(_parsed, io) {
       : "built: no BUILT_AT (run graph-refresh.mjs)",
     `MCP: ${up ? "up" : "down"} (${core.DEFAULT_MCP_HOST}:${core.DEFAULT_MCP_PORT})`,
     `canary: ${b?.canary || "unknown"}${b?.canary === "blind" ? " (keep the @routeflow/* grep rule)" : ""}`,
+    core.servedStampLine({
+      stamp: readGraphStamp(ctx.graph)?.sha ?? null,
+      builtSha: b?.sha ?? null,
+    }),
   ];
   if (ctx.behind != null && ctx.behind > 200)
     lines.push("WARNING: graph is more than 200 commits behind");

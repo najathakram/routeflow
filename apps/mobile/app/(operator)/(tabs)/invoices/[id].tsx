@@ -74,6 +74,11 @@ import { freeUnitsLabel } from "../../../../lib/buyer-cart-logic";
 import { ACTIVATION_BUDGET_MS, sharePdf } from "../../../../lib/share-pdf";
 import { printPdf } from "../../../../lib/print-pdf";
 import { RestrictionOverrideNote } from "../../../../components/RestrictionOverrideNote";
+import { CreditLimitGuardModal } from "../../../../components/CreditLimitGuardModal";
+import {
+  parseCreditLimitError,
+  type CreditLimitExceededInfo,
+} from "../../../../lib/credit-limit-error";
 import { useRestrictionWarningRetry } from "../../../../lib/use-restriction-warning-retry";
 import { overpaidText, revisedBadgeText } from "../../../../lib/invoice-revision";
 import {
@@ -184,6 +189,13 @@ export default function InvoiceDetailScreen() {
   const [shipmentModal, setShipmentModal] = useState(false);
   const [creditSheetOpen, setCreditSheetOpen] = useState(false);
   const [advanceSheetOpen, setAdvanceSheetOpen] = useState(false);
+  // C-2: a send refused for credit (409 CREDIT_LIMIT_EXCEEDED) opens the guard modal, not a toast.
+  const [creditBlock, setCreditBlock] = useState<CreditLimitExceededInfo | null>(null);
+  const creditCaught = (e: unknown): boolean => {
+    const info = parseCreditLimitError(e);
+    if (info) setCreditBlock(info);
+    return info != null;
+  };
   // Draft/Final PDF stage — null means follow the smart default (deriveInvoiceVariant).
   const [pdfVariantOverride, setPdfVariantOverride] = useState<InvoicePdfVariant | null>(null);
   // The Share tile's prepare → (maybe) tap-again → share dance against
@@ -278,8 +290,10 @@ export default function InvoiceDetailScreen() {
                     showToast("Invoice marked as sent");
                     refetch();
                   },
-                  onError: (e: any) =>
-                    showToast(e?.response?.data?.message ?? e?.message ?? "Try again."),
+                  onError: (e: any) => {
+                    if (creditCaught(e)) return;
+                    showToast(e?.response?.data?.message ?? e?.message ?? "Try again.");
+                  },
                 },
               ),
           },
@@ -308,6 +322,7 @@ export default function InvoiceDetailScreen() {
           refetch();
         },
         onError: (e: any) => {
+          if (creditCaught(e)) return;
           const code = e?.response?.data?.code;
           const msg = e?.response?.data?.message ?? e?.message ?? "Try again.";
           if (code === "EMAIL_SEND_FAILED" && invoice.status !== "DRAFT") {
@@ -333,8 +348,10 @@ export default function InvoiceDetailScreen() {
                           showToast("Invoice marked as sent");
                           refetch();
                         },
-                        onError: (err: any) =>
-                          showToast(err?.response?.data?.message ?? err?.message ?? "Try again."),
+                        onError: (err: any) => {
+                          if (creditCaught(err)) return;
+                          showToast(err?.response?.data?.message ?? err?.message ?? "Try again.");
+                        },
                       },
                     ),
                 },
@@ -1286,6 +1303,16 @@ export default function InvoiceDetailScreen() {
           onClose={() => setAdvanceSheetOpen(false)}
         />
       ) : null}
+      <CreditLimitGuardModal
+        open={!!creditBlock}
+        info={creditBlock}
+        onCollectPayment={() => {
+          setCreditBlock(null);
+          // Like the order screen: the customer's invoices to collect on; no auto-retry, staff re-tap Send.
+          router.push(`/(operator)/invoices?customerId=${invoice.customer?.id ?? ""}` as any);
+        }}
+        onCancel={() => setCreditBlock(null)}
+      />
     </SafeAreaView>
   );
 }

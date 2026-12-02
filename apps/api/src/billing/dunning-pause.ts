@@ -1,5 +1,10 @@
 import { lockTenantForLedger } from "./addon-ledger";
-import { autoLockAllowed, autoLockClassProtected, recordAutoLockSkip } from "./auto-lock-gate";
+import {
+  autoLockAllowed,
+  autoLockClassProtected,
+  lockAllowedSince,
+  recordAutoLockSkip,
+} from "./auto-lock-gate";
 import { HOUR_MS, PAYMENT_OVERDUE_REASON, READ_ONLY_STATUS } from "./dunning-config";
 import { type DunningDeps, type DunningRow, isStripeMissing } from "./dunning-core";
 import { forEachRotated } from "./dunning-paging";
@@ -29,7 +34,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  *      this transaction. If that CAS loses after the subscription CAS won, everything rolls back.
  *
  * Row 412: when the caller passes `finalSentAt` (the sweep always does), a PROTECTED tenant is locked only if the
- * switch, re-read INSIDE this transaction, is unpaused and its last unpause is not after that final: a flip that
+ * switch, re-read INSIDE this transaction, lets the lock through (`lockAllowedSince`: unpaused, or `payment_overdue`
+ * released) and that boundary is not after the final: a flip that
  * landed after the sweep looked the notice up (or a pause -> unpause since) holds the lock instead. That hold writes
  * nothing and records nothing - the next sweep judges the notice afresh and re-issues it when it is stale.
  *
@@ -61,18 +67,22 @@ export async function pauseTenantTx(
           deps.autoLocks,
           { id: tenantId, class: tenant.class },
           "payment_overdue",
+          now,
         ))
       ) {
         held = true;
         return false;
       }
+      // AUTOPAY-1 PR-D (amendment 6): the final counts only if sent at or after the lock was let through - the unpause
+      // U or the `payment_overdue` release R, whichever is earlier. Protected tenants only; the release read is one
+      // more uncached primary-key read on the switch service's own connection, inside this transaction's window.
       if (
         finalSentAt !== undefined &&
         deps.autoLocks?.unpausedSince &&
         autoLockClassProtected(tenant.class)
       ) {
-        const unpausedAt = await deps.autoLocks.unpausedSince();
-        if (!unpausedAt || !finalSentAt || unpausedAt.getTime() > finalSentAt.getTime()) {
+        const boundary = await lockAllowedSince(deps.autoLocks, tenant, "payment_overdue", now);
+        if (!boundary || !finalSentAt || finalSentAt.getTime() < boundary.getTime()) {
           staleHeld = true;
           return false;
         }
