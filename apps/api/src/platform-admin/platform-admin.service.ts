@@ -110,7 +110,7 @@ import { formatInZone, SubscriptionBillingExtras } from "../billing/subscription
 import { SubscriptionMutationService } from "../billing/subscription-mutation.service";
 import { TenantStatusGuard } from "../tenant/tenant-status.guard";
 import { API_ERROR_CODES } from "../common/api-error-codes";
-import { intervalOfCycle } from "../billing/subscribe-cycle-guard";
+import { billingIntervalOf, intervalOfCycle } from "../billing/subscribe-cycle-guard";
 import { AppConfig } from "../config/configuration";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { UpdateTenantStatusDto } from "./dto/update-tenant-status.dto";
@@ -2485,6 +2485,7 @@ export class PlatformAdminService {
         stripeCustomerId: true,
         periodEnd: true, // AUTOPAY-1 PR-A4: the next-cycle day in the fee-change email
         billingInterval: true,
+        cycle: true, // #4828 MINOR 1: billingIntervalOf falls back to the cycle
       },
     });
     const nextMonthly =
@@ -2648,12 +2649,8 @@ export class PlatformAdminService {
       pushed.oldAmount !== pushed.newAmount
     ) {
       const prorated = pushed.proration === "create_prorations";
-      const interval =
-        existing.billingInterval === "year"
-          ? "year"
-          : existing.billingInterval === "month"
-            ? "month"
-            : null;
+      // #4828 MINOR 1: the stamped interval, else the cycle (a yearly row with no stamp is still yearly)
+      const interval = billingIntervalOf(existing) === "year" ? "year" : "month";
       try {
         const sent = await this.billingNotifications.notifyFeeChanged(id, {
           version: existing.updatedAt,
