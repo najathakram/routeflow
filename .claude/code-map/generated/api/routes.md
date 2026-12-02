@@ -10,7 +10,7 @@
 - `apps/api/src/routes/dto/add-stop.dto.ts`: `AddStopDto`
 - `apps/api/src/routes/dto/attach-pod-artifact.dto.ts`: `AttachPodArtifactDto`
 - `apps/api/src/routes/dto/complete-stop.dto.ts`: `RunDeliveryDto`, `CompleteStopDto`
-- `apps/api/src/routes/dto/complete-with-payment.dto.ts`: `StopPaymentDto`, `CompleteWithPaymentDto`
+- `apps/api/src/routes/dto/complete-with-payment.dto.ts`: `DRIVER_PAYMENT_METHODS`, `StopPaymentDto`, `CompleteWithPaymentDto`
 - `apps/api/src/routes/dto/create-route-run.dto.ts`: `CreateRouteRunDto`
 - `apps/api/src/routes/dto/create-route.dto.ts`: `CreateRouteDto`
 - `apps/api/src/routes/dto/list-routes.dto.ts`: `ListRoutesDto`
