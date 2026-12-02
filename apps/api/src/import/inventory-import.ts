@@ -229,6 +229,20 @@ export async function importInventory(
       continue;
     }
     const product: MatchCandidate = outcome.product;
+    // R-1127: a SKU that matched nothing never falls through to a name hit carrying another SKU (the products
+    // import's I1 rule); the row is unmatched.
+    const rowSku = (keys.sku ?? "").trim();
+    if (
+      outcome.by === "name" &&
+      rowSku &&
+      product.sku &&
+      product.sku.toLowerCase() !== rowSku.toLowerCase()
+    ) {
+      const reason = `SKU ${rowSku} not found; name matches a product with SKU ${product.sku}`;
+      skip(reason);
+      result.unmatched.push({ row: line, label, reason });
+      continue;
+    }
     planRow.productId = product.id;
     planRow.productName = composedProductName(product);
     planRow.kind = product.kind;

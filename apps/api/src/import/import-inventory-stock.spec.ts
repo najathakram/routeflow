@@ -198,6 +198,35 @@ describe("ImportService.importInventory — existing product stock sync is atomi
     expect(Number(mv.avgCostAfter)).toBe(2.5);
   });
 
+  it("R-1127: a SKU that matches nothing never falls through to a name hit with another SKU", async () => {
+    const res = await service.importInventory(
+      Buffer.from("Item Name,SKU,Closing Stock\nWidget A,SKU-B,80\n"),
+      "user-1",
+    );
+
+    expect(lockedRead).not.toHaveBeenCalled();
+    expect(tx.product.update).not.toHaveBeenCalled();
+    expect(tx.stockMovement.create).not.toHaveBeenCalled();
+    expect(res.updated).toBe(0);
+    expect(res.skipped).toBe(1);
+    expect(res.unmatched).toEqual([
+      expect.objectContaining({
+        reason: "SKU SKU-B not found; name matches a product with SKU SKU-A",
+      }),
+    ]);
+  });
+
+  it("R-1127: the name still matches when the product has no SKU", async () => {
+    prisma.product.findMany.mockResolvedValue([widgetA({ sku: null })]);
+    const res = await service.importInventory(
+      Buffer.from("Item Name,SKU,Closing Stock\nWidget A,SKU-B,80\n"),
+      "user-1",
+    );
+
+    expect(res.updated).toBe(1);
+    expect(res.unmatched).toEqual([]);
+  });
+
   it("U5: a closing stock equal to the locked stock writes nothing", async () => {
     lockedRead.mockImplementationOnce(async () => {
       order.push("read");
