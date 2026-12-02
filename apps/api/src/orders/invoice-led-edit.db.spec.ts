@@ -502,6 +502,53 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     await expectReplayMovesNothing(s, items);
   }, 90_000);
 
+  // B1590 (decision 2026-12-02, O1): a came-back cut after a kept cut returns only the cut pieces; the kept 2 stay out.
+  const lineCorrectedDeltas = async (s: Seeded) =>
+    (
+      await prisma.auditLog.findMany({
+        where: { tenantId: s.tenantId, action: AUDIT_ACTIONS.ORDER_LINE_CORRECTED },
+        orderBy: { createdAt: "asc" },
+      })
+    ).map((r) => (r.meta as any).stockDeltaPieces);
+  const officeRowsOf = async (s: Seeded) =>
+    (await prisma.deliveryMutation.findMany({ where: { orderItemId: s.lineA.id } })).reduce(
+      (sum, m) => sum + Number(m.quantityDelivered ?? 0),
+      0,
+    );
+
+  it("REG-B1590: shipped 10, kept to 8, then came back to 6: one SALE row of +2, delivered 8, office rows 8, on-hand 92, invoice bills 6, replay moves nothing", async () => {
+    const s = await seed();
+    await edit(s, [{ id: s.lineA.id, qty: 8, billOnly: true }]);
+    const items = [{ id: s.lineA.id, qty: 6, correctDelivered: true }];
+    await edit(s, items);
+    const rows = await newRows(s);
+    expect(rows.map((r) => ({ p: r.productId, type: r.type, q: Number(r.quantity) }))).toEqual([
+      { p: s.pA.id, type: "SALE", q: 2 }, // wrong value: q 4
+    ]);
+    const a = await lineOf(s.lineA.id);
+    expect({ qty: Number(a.qty), d: Number(a.deliveredQty) }).toEqual({ qty: 6, d: 8 }); // wrong value: d 6
+    expect(await officeRowsOf(s)).toBe(8);
+    expect(await onHand(s.pA.id)).toBe(92); // wrong value: 94
+    expect(await invoiceQtyOf(s, s.pA.id)).toBe(6);
+    expect(await lineCorrectedDeltas(s)).toEqual([2]); // wrong value: [4]
+    await expectParity(s);
+    await expectReplayMovesNothing(s, items);
+  }, 90_000);
+
+  it("REG-B1590 pin: kept to 8, then the line taken off with deliveredTo 0: one +10 row, delivered 0", async () => {
+    const s = await seed({ withB: { d: 5 } });
+    await edit(s, [{ id: s.lineA.id, qty: 8, billOnly: true }]);
+    await edit(s, [{ id: s.lineA.id, action: "CANCEL", deliveredTo: 0 }]);
+    const rows = await newRows(s);
+    expect(rows.map((r) => ({ p: r.productId, type: r.type, q: Number(r.quantity) }))).toEqual([
+      { p: s.pA.id, type: "SALE", q: 10 },
+    ]);
+    expect(Number((await lineOf(s.lineA.id)).deliveredQty)).toBe(0);
+    expect(await onHand(s.pA.id)).toBe(100);
+    expect(await lineCorrectedDeltas(s)).toEqual([10]);
+    await expectParity(s);
+  }, 90_000);
+
   it("guard: shipped 10, cut to 8 with neither mark: 409, 0 rows (old clients)", async () => {
     const s = await seed();
     await expect(edit(s, [{ id: s.lineA.id, qty: 8 }])).rejects.toEqual(
@@ -699,6 +746,16 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     expect(await returnedOf(s)).toBe(10);
     expect(await onHand(s.pA.id)).toBe(100);
     expect(r).toEqual({ neverBilled: 10, estimate: 0 }); // wrong value: refund 10 pieces (50.00)
+  }, 90_000);
+
+  it("REG-B1590: after kept 8 then came back 6, a truck return of 2 is all never-billed and refunds 0.00", async () => {
+    const s = await seed();
+    await edit(s, [{ id: s.lineA.id, qty: 8, billOnly: true }]);
+    await edit(s, [{ id: s.lineA.id, qty: 6, correctDelivered: true }]);
+    const r = await truckReturn(s, 2);
+    expect(await returnedOf(s)).toBe(2);
+    expect(await onHand(s.pA.id)).toBe(94); // 92 after the came-back cut, +2 returned
+    expect(r).toEqual({ neverBilled: 2, estimate: 0 }); // wrong value: neverBilled 0
   }, 90_000);
 
   it("amendment mirror: billed 10, truck return of 10: nothing never-billed, refund 10 pieces (50.00)", async () => {
