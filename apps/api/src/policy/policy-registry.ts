@@ -73,6 +73,10 @@ export type PriceDisclosureFact = (typeof PRICE_DISCLOSURE_FACTS)[number];
 export const STAFF_ORDER_EMAIL_POLICY_MODES = ["off", "dark", "on"] as const;
 export type StaffOrderEmailPolicyMode = (typeof STAFF_ORDER_EMAIL_POLICY_MODES)[number];
 
+/** IF-2c: who may edit an issued invoice. "admins" = a tenant admin only (today); "admins-and-finance" adds Finance operators. */
+export const ISSUED_EDIT_BY_VALUES = ["admins", "admins-and-finance"] as const;
+export type IssuedEditBy = (typeof ISSUED_EDIT_BY_VALUES)[number];
+
 export const BUYER_OVERSELL_MODES = ["off", "backorder"] as const;
 export type BuyerOversellMode = (typeof BUYER_OVERSELL_MODES)[number];
 
@@ -207,6 +211,22 @@ export const POLICY_REGISTRY = [
       "never, 'dark' = only record that an email would have been sent (today), 'on' = send it. " +
       "The platform setting STAFF_ORDER_EMAIL is the ceiling: nothing is sent until it is on too.",
     added: "2026-10-31",
+  }),
+  entry<IssuedEditBy>({
+    key: "invoicing.issuedEditBy",
+    // IF-2c: only the account admin changes who may edit an issued invoice.
+    group: "ADMIN",
+    area: "invoicing",
+    kind: "enum",
+    schema: z.enum(ISSUED_EDIT_BY_VALUES),
+    default: "admins",
+    scopes: ["TENANT"],
+    // The office's own rule; a buyer or driver client never renders it.
+    clientVisible: false,
+    description:
+      "Who may edit an invoice that was already sent: 'admins' = account admins only (today); " +
+      "'admins-and-finance' = account admins and staff who hold the Finance permission group.",
+    added: "2026-12-02",
   }),
 ] as const;
 
