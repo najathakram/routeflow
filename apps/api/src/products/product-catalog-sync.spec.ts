@@ -573,7 +573,8 @@ describe("syncProductImagesFromLegacy (T8)", () => {
  * id (the exact failure the DB-lane race pin's productId assertion is there to catch).
  */
 describe("source pin: lockBarcodeCodes precedes assertBarcodeAvailable in every caller tx body", () => {
-  const FILES = ["products.service.ts", path.join("..", "import", "import.service.ts")];
+  // B1562 PR-1: the stock levels import no longer creates products, so its one pair left with it.
+  const FILES = ["products.service.ts"];
 
   it("lockBarcodeCodes( appears before its paired assertBarcodeAvailable( in each file", () => {
     let totalPairs = 0;
@@ -595,8 +596,8 @@ describe("source pin: lockBarcodeCodes precedes assertBarcodeAvailable in every 
       }
       totalPairs += assertIdxs.length;
     }
-    // Non-vacuous: both files together must have found real pairs to check.
-    expect(totalPairs).toBeGreaterThanOrEqual(4);
+    // Non-vacuous: the file must have found real pairs to check.
+    expect(totalPairs).toBeGreaterThanOrEqual(3);
   });
 });
 

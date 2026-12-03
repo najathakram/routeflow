@@ -16,7 +16,11 @@ import { ReplenishmentService } from "./replenishment.service";
 import { PromotionsService } from "../promotions/promotions.service";
 import { signableImageKeys } from "../products/product-image-keys";
 import type { BuyerProduct } from "@routeflow/types";
-import { buyerCategoryWhere, buyerSearchWhere } from "./buyer-catalog-where";
+import {
+  BUYER_INHERITS_FAMILY_CATEGORY,
+  buyerCategoryWhere,
+  buyerSearchWhere,
+} from "./buyer-catalog-where";
 import { displayCategory, productDisplayName } from "../products/product-display-name";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import {
@@ -363,10 +367,10 @@ export class BuyerCatalogService {
         where: { ...baseWhere, category: { not: null } },
         _count: { _all: true },
       }),
-      // H6: family variants carry no category of their own; they count under
+      // H6 / B1608: family variants with no category of their own (null or '') count under
       // the family's category, matching the buyer category filter.
       this.prisma.forTenant().product.findMany({
-        where: { AND: [baseWhere, { category: null, parent: { category: { not: null } } }] },
+        where: { AND: [baseWhere, BUYER_INHERITS_FAMILY_CATEGORY] },
         select: { parent: { select: { category: true } } },
       }),
       this.prisma.forTenant().product.count({ where: { ...baseWhere, isNew: true } }),
@@ -516,12 +520,9 @@ export class BuyerCatalogService {
         distinct: ["category"],
         orderBy: { category: "asc" },
       }),
-      // H6: a family variant has no category of its own and sits under its family's.
+      // H6 / B1608: a family variant with no category of its own (null or '') sits under its family's.
       this.prisma.forTenant().product.findMany({
-        where: buyerVisibleProductWhere(visibility, {
-          category: null,
-          parent: { category: { not: null } },
-        }),
+        where: buyerVisibleProductWhere(visibility, BUYER_INHERITS_FAMILY_CATEGORY),
         select: { parent: { select: { category: true } } },
       }),
     ]);

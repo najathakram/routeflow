@@ -28,6 +28,13 @@ import { ScheduledPriceChangeService } from "./scheduled-price-change";
 import { SubscriptionMutationService } from "./subscription-mutation.service";
 import { EntitlementAuthority } from "./entitlement-authority.service";
 import { FeaturePreviewService } from "./feature-preview.service";
+import { BillingNotificationService } from "./billing-notification.service";
+
+describe("AUTOPAY-1 PR-A4 (A4.6): BillingModule exports the notification service", () => {
+  it("PlatformAdminService's fee-change email needs BillingNotificationService exported (else a silent no-send)", () => {
+    expect(Reflect.getMetadata("exports", BillingModule)).toContain(BillingNotificationService);
+  });
+});
 
 describe("BillingModule exports the status service (SA-1146 B-6 imports it)", () => {
   it("provides and exports BillingStatusService", () => {
@@ -169,6 +176,8 @@ describe("BillingModule wiring: the @Optional collaborators are really provided"
       const mutations = moduleRef.get(SubscriptionMutationService, { strict: false });
       expect(admin.mutations).toBeInstanceOf(SubscriptionMutationService);
       expect(admin.mutations).toBe(mutations);
+      // AUTOPAY-1 PR-A4 (A4.6): the fee-change email is @Optional too; unexported it would silently never send.
+      expect(admin.billingNotifications).toBeInstanceOf(BillingNotificationService);
     } finally {
       await moduleRef.close();
     }

@@ -39,8 +39,20 @@ function subCentPrice(raw: string | undefined): number | null {
   return Number.isFinite(n) && !isWholeCents(n) ? n : null;
 }
 
-/** The invoice page's "Adjust prices" card (moved verbatim out of page.tsx so it can be tested on its own). */
-export function AdjustPricesPanel({ invoice, onClose }: { invoice: Invoice; onClose: () => void }) {
+/**
+ * The invoice page's "Adjust prices" card (moved verbatim out of page.tsx so it can be tested on its own).
+ * C-2b: `onCreditRefused` is the page's `useCreditLimitGuard().caught`: a raise refused for credit (409
+ * CREDIT_LIMIT_EXCEEDED) opens the page's credit dialog instead of a toast.
+ */
+export function AdjustPricesPanel({
+  invoice,
+  onClose,
+  onCreditRefused,
+}: {
+  invoice: Invoice;
+  onClose: () => void;
+  onCreditRefused?: (err: unknown) => boolean;
+}) {
   const { toast } = useToast();
   const adjust = useAdjustInvoicePrices();
 
@@ -84,6 +96,7 @@ export function AdjustPricesPanel({ invoice, onClose }: { invoice: Invoice; onCl
         onClose();
       },
       onError: (err: any) => {
+        if (onCreditRefused?.(err)) return; // C-2b: the credit dialog, never a toast
         const structured = priceAdjustmentFailure(err);
         if (structured) {
           setFailure(structured); // B1058: stays open, so the operator reads what happened to which invoice

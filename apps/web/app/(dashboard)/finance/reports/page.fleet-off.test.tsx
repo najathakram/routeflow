@@ -1,5 +1,5 @@
 import * as React from "react";
-import { renderWithProviders, screen } from "@/test-utils/render";
+import { renderWithProviders, screen, within } from "@/test-utils/render";
 import FinanceReportsPage from "./page";
 
 // Fleet-off clean UI: no drivers means no "Sales by Driver" report in the list. Fleet-on keeps it.
@@ -61,6 +61,8 @@ describe("Reports — fleet-off clean UI", () => {
   it("fleet-ON (today's UI, unchanged): Sales by Driver is listed", async () => {
     fleet = true;
     renderWithProviders(<FinanceReportsPage />);
-    expect(await screen.findByText("Sales by Driver")).toBeInTheDocument();
+    // The rail (md and up) lists it; the phone picker lists it too, so scope to the rail.
+    const rail = await screen.findByTestId("reports-rail");
+    expect(within(rail).getByText("Sales by Driver")).toBeInTheDocument();
   });
 });

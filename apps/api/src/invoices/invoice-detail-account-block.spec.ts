@@ -56,6 +56,7 @@ const makeService = (
         customer: { findFirst: jest.fn().mockResolvedValue({ id: buyerCustomerId }) },
         auditLog: {
           groupBy: jest.fn().mockResolvedValue([]),
+          count: jest.fn().mockResolvedValue(0), // IF-2b revisionCount: no money edit yet
           findFirst: jest.fn().mockResolvedValue(null),
         },
       }),

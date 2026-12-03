@@ -5,6 +5,8 @@ import { InvoicesService } from "./invoices.service";
 import { OverdueSweepService } from "./overdue-sweep.service";
 import { PaymentKeyStatusController } from "./payment-key-status.controller";
 import { PaymentKeyStatusService } from "./payment-key-status.service";
+import { PaymentAllocationController } from "./payment-allocation.controller";
+import { PaymentAllocationService } from "./payment-allocation.service";
 import { InvoicePdfService } from "./invoice-pdf.service";
 import { PrismaModule } from "../prisma/prisma.module";
 import { GatewaysModule } from "../gateways/gateways.module";
@@ -18,6 +20,7 @@ import { MessagingModule } from "../messaging/messaging.module";
 import { EntitlementsModule } from "../billing/entitlements.module";
 import { CommissionsModule } from "../sales-agents/commissions.module";
 import { NumberingModule } from "../import/numbering.module";
+import { PolicyModule } from "../policy/policy.module";
 
 @Module({
   imports: [
@@ -37,9 +40,16 @@ import { NumberingModule } from "../import/numbering.module";
     // B100/F16b: reserveNext("INVOICE", …) mints invoice numbers through the
     // shared NumberingService.
     NumberingModule,
+    PolicyModule, // W-1474 R3: the payment-method list for the staff forms
   ],
-  controllers: [InvoicesController, PaymentKeyStatusController],
-  providers: [InvoicesService, InvoicePdfService, OverdueSweepService, PaymentKeyStatusService],
+  controllers: [InvoicesController, PaymentKeyStatusController, PaymentAllocationController],
+  providers: [
+    InvoicesService,
+    InvoicePdfService,
+    OverdueSweepService,
+    PaymentKeyStatusService,
+    PaymentAllocationService,
+  ],
   exports: [InvoicesService, InvoicePdfService],
 })
 export class InvoicesModule {}

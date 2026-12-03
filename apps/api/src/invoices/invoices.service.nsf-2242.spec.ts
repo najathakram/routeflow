@@ -26,6 +26,10 @@ import { InvoiceStatus } from "@prisma/client";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import { entitlementAuthorityFromEntitlements } from "../testing/entitlement-authority-provider";
 
+/** What `invoice.update({ data: { items: { create } }, include: { items: true } })` returns: the created lines as rows. */
+const rowsOf = (items: any) =>
+  (items?.create ?? []).map((l: any, i: number) => ({ id: `item-${i + 1}`, ...l }));
+
 /**
  * #2242 (SA-395 5a) — reconcileOrderDraftInvoice on an ISSUED deposit mirror keeps the invoice's
  * system NSF fee lines through its delete-and-rebuild and adds the fee AFTER the tax proration.
@@ -126,7 +130,8 @@ describe("#2242 — an order rebuild keeps the NSF fee line", () => {
     prisma.customer.findFirst.mockResolvedValue({ isTaxExempt: false });
     prisma.invoiceItem.deleteMany.mockResolvedValue({});
     prisma.invoice.update.mockImplementation((args: any) =>
-      Promise.resolve({ id: "inv-dep", ...args.data }),
+      // `include: { items: true }`: the update returns the lines it created as rows (IF-2b reads them).
+      Promise.resolve({ id: "inv-dep", ...args.data, items: rowsOf(args.data.items) }),
     );
     prisma.orderItem.findMany.mockResolvedValue([{ id: "li1" }]);
     prisma.orderItem.update.mockResolvedValue({});
