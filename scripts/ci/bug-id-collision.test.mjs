@@ -18,7 +18,11 @@ function world({ master = ["B1", "B1542"], prs, morePrs = false } = {}) {
       object: { entries: [...master.map((id) => ({ name: `${id}.md` })), { name: "_meta.json" }] },
       pullRequests: {
         pageInfo: { hasNextPage: morePrs },
-        nodes: prs.map(({ number, changed }) => ({ number, files: files(changed) })),
+        nodes: prs.map(({ number, changed, head }) => ({
+          number,
+          headRefOid: head,
+          files: files(changed),
+        })),
       },
     },
   };
@@ -153,30 +157,47 @@ test("light-check.yml runs it on pull_request with the token, PR number and read
 });
 
 // 12-03 (train #4992): a merge-train PR carries its members' bug files, so every member it lists is an
-// older open PR that "adds the same id". The train skips its own members, and only those.
+// older open PR that "adds the same id". The train skips its own members, and only those: a listed PR whose
+// line sha is its current head AND a commit this train branch carries (R-1433).
 const SHA = "9ad24694bc9d33f29768ab0c42f938ce0aa999e7";
+const SHA11 = "f1584b10b5921c209f0b4d08530ff7a31e59ef81";
+const MOVED = "71d55881b8133c488aaac726e7d01c5ee6f3faa9";
+/** Members as a PR number (its line carries SHA) or [number, sha]. */
 const trainBody = (...members) =>
   [
     "CI vehicle for merge train `prod-1812`. Do not merge.",
     "",
     "Members (merge order):",
-    ...members.map((n) => `- #${n} @ ${SHA} (tier 1)`),
+    ...members
+      .map((m) => (Array.isArray(m) ? m : [m, SHA]))
+      .map(([n, s]) => `- #${n} @ ${s} (tier 1)`),
     "Dropped on conflict: 11",
   ].join("\n");
-/** `world` plus this PR's own answer (branch, body, files), as `pullRequest(number:)` returns it. */
-function trainWorld({ headRefName, body, changed, prs, master }) {
+/**
+ * `world` plus this PR's own answer (branch, body, files, and the commit oids the branch carries), as
+ * `pullRequest(number:)` returns it. `carried` defaults to [SHA]: the train carries #10's head.
+ */
+function trainWorld({ headRefName, body, changed, prs, master, carried = [SHA], commitCount }) {
   const w = world({ prs, master });
   const inner = w.graphql;
   w.graphql = async (query, variables) => {
     const data = await inner(query, variables);
-    data.repository.pullRequest = { headRefName, body, files: files(changed) };
+    data.repository.pullRequest = {
+      headRefName,
+      body,
+      commits: {
+        totalCount: commitCount ?? carried.length,
+        nodes: carried.map((oid) => ({ commit: { oid } })),
+      },
+      files: files(changed),
+    };
     return data;
   };
   return w;
 }
 const ON_TRAIN = [
-  { number: 10, changed: [added("B1543")] },
-  { number: 11, changed: [added("B1600")] },
+  { number: 10, changed: [added("B1543")], head: SHA },
+  { number: 11, changed: [added("B1600")], head: SHA11 },
 ];
 
 test("a train/ PR skips the older open PRs its body lists as members", async () => {
@@ -231,4 +252,60 @@ test("a member list in the body of a NON-train branch skips nothing", async () =
 test("the one query also reads this PR's branch name and body (still one call)", () => {
   const self = QUERY.slice(QUERY.indexOf("pullRequest(number: $number)"));
   assert.match(self.slice(0, self.indexOf("files(")), /headRefName\s+body/);
+});
+
+// R-1433 (pc-7): a body line alone proves nothing. A typo'd number, a member that moved since the train was cut,
+// or the stale line of a member dropped on conflict must never hide a real duplicate.
+test("a listed PR whose line sha is not its current head is not skipped", async () => {
+  const { graphql } = trainWorld({
+    headRefName: "train/prod-1812",
+    body: trainBody(10),
+    changed: [added("B1543")],
+    prs: [{ number: 10, changed: [added("B1543")], head: MOVED }],
+  });
+  const r = await run({ env: env(20), changed: [bug("B1543")], graphql });
+  assert.equal(r.ok, false);
+  assert.match(r.lines.join("\n"), /B1543.*#10/);
+  assert.match(r.lines.join("\n"), /#10.*not its head/);
+});
+
+test("a listed PR the train branch does not carry is not skipped (pc-7's B1600 probe)", async () => {
+  const { graphql } = trainWorld({
+    headRefName: "train/prod-1812",
+    body: trainBody(10, [11, SHA11]),
+    changed: [added("B1543"), added("B1600")],
+    prs: ON_TRAIN,
+  });
+  const r = await run({ env: env(20), changed: [bug("B1543"), bug("B1600")], graphql });
+  assert.equal(r.ok, false);
+  assert.match(r.lines.join("\n"), /B1600.*#11/);
+  assert.doesNotMatch(r.lines.join("\n"), /B1543.*#10/);
+  assert.match(r.lines.join("\n"), /#11.*not carried/);
+});
+
+test("more train commits than one page: a member outside it is not skipped, and it warns", async () => {
+  const { graphql } = trainWorld({
+    headRefName: "train/prod-1812",
+    body: trainBody(10),
+    changed: [added("B1543")],
+    prs: ON_TRAIN,
+    carried: [MOVED],
+    commitCount: 101,
+  });
+  const r = await run({ env: env(20), changed: [bug("B1543")], graphql });
+  assert.equal(r.ok, false);
+  assert.ok(
+    r.lines.some((l) => /^::warning/.test(l) && /100/.test(l)),
+    r.lines.join("\n"),
+  );
+});
+
+test("the one query reads each open PR's head and this PR's carried commit oids", () => {
+  const open = QUERY.slice(QUERY.indexOf("pullRequests(states: OPEN"));
+  assert.match(open, /number\s+headRefOid/);
+  const self = QUERY.slice(QUERY.indexOf("pullRequest(number: $number)"));
+  assert.match(
+    self.slice(0, self.indexOf("files(")),
+    /commits\(last: 100\) \{\s+totalCount\s+nodes \{\s+commit \{\s+oid/,
+  );
 });
