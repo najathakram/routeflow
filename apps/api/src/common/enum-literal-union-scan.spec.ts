@@ -115,7 +115,6 @@ const BASELINE: string[] = [
   "apps/mobile/lib/user-admin.ts::USER_STATUS_VALUES",
   // apps/web: other enums, each its own follow-up fold (not the B1059 FulfillPath mirror).
   "apps/web/app/(dashboard)/dispatch/page.tsx::ROUTE_RUN_STATUS_VALUES",
-  "apps/web/app/(dashboard)/inventory/_components/purchase-orders-shared.ts::PURCHASE_ORDER_STATUS_VALUES",
   "apps/web/app/(dashboard)/invoices/recurring/_components/RecurringInvoiceForm.tsx::RECURRING_FREQUENCY_VALUES",
   "apps/web/app/(dashboard)/routes/_components/EditRunModal.tsx::ROUTE_RUN_STATUS_VALUES",
   "apps/web/app/(dashboard)/routes/my-runs/page.tsx::ROUTE_RUN_STATUS_VALUES",
