@@ -43,8 +43,32 @@ register sync (read-only, so the cloud runs it too) still finds changes to appen
 last commit is more than 15 min old, every monitor raises the `items-stale` alarm and shows a banner:
 "Work items are behind the register: N changes from … ago have not reached the board".
 
-The monitor is an always-on process on the PC (owner approved; no scheduled task). Start it in a
-terminal tab and leave it. It needs `git`, `gh` (authenticated) and, optionally, `railway`.
+The monitor is an always-on process on the PC (owner approved). It needs `git`, `gh`
+(authenticated) and, optionally, `railway` (linked in the tree it runs from). The fleet scheduler's
+`ops-writer` job (`bin/ops-writer.mjs`, every 5 min, from the scheduler checkout that
+runner-refresh fast-forwards to origin/master) keeps the one `--views` writer up on current code:
+
+- It starts the writer when `/api/health` does not answer.
+- It restarts a writer it started when `tools/ops-monitor` changed, or when that writer stopped
+  answering or its snapshot is more than 4x the limit old.
+- It never kills a process it did not start. The pid and sha live in `<opsHome>/writer-pid.json`
+  and the output goes to `<opsHome>/writer.log`.
+
+`ops-health` is RED when the snapshot is older than 3 min or any source is down, not only when the
+monitor does not answer.
+
+The `ops-selfcheck` job (`bin/ops-selfcheck.mjs`, every 15 min, PC only) compares what the board
+shows with ground truth:
+
+- master sha from `git ls-remote`;
+- open PRs and their head shas, and repo visibility, from `gh`;
+- the live push queue from `heavy-slot status`;
+- free disk from statfs;
+- this machine's session status files.
+
+A difference must still be there in a second pass 90 s later before it counts. Drift makes the job
+RED, which turns its Freshness row stale and raises the `freshness-stale` alarm on the board. The
+list goes to `<opsHome>/selfcheck.json`.
 
 ## The CLI
 
@@ -138,7 +162,22 @@ Every stale row also adds a `freshness-stale` warn alarm to the snapshot. This m
 
 ## Hooks (`.claude/settings.json`)
 
-- `.claude/hooks/ops-post-push.mjs` (PostToolUse, Bash): a successful `git push` to
+Every ops hook is registered as `node .claude/hooks/ops-run.mjs .claude/hooks/ops-<name>.mjs`. The
+trampoline runs the hook from the ops tree, the scheduler checkout named in
+`~/.routeflow/fleet/scheduler-heartbeat.json` (`checkout`), which the fleet's runner-refresh job
+fast-forwards to origin/master every 5 minutes. A session in a stale tree still feeds the board
+with current code. `RF_OPS_TREE=local` runs the session tree's own copy, for testing a hook change
+live. A copy that will not import falls back to the local one. The same tree serves the CLI:
+`node <checkout>/tools/ops-monitor/bin/rf.mjs`.
+
+The ops tree must be clean master. Its `git status --porcelain` must be empty, and its HEAD must be on
+origin/master. The scheduler does not publish a checkout that fails this check
+(`checkoutRefused` says why). ops-run refuses a tree that fails it, and also a heartbeat older than
+30 minutes. A refused run uses the session's own copy, prints one `ops-run:` line on stderr, and
+writes `~/.routeflow/fleet/ops-run-alert.txt`, which turns ops-health RED. The next good run
+removes the file.
+
+- `.claude/hooks/ops-post-push.mjs` (PostToolUse, Bash and PowerShell): a successful `git push` to
   najathakram/routeflow or a `gh pr create|ready|merge|close` records its own event (detached; never
   slows or fails the tool call).
 - `.claude/hooks/ops-stop.mjs` (Stop): refuses to end a turn after a push or PR whose event is

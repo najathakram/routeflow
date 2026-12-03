@@ -18,6 +18,7 @@ import {
   stateFile,
 } from "./graph-job.mjs";
 import { alertLines, opsProbe } from "./probe.mjs";
+import { readGraphStamp, stampGraph } from "../lib/graph-stamp.mjs";
 
 const require = createRequire(import.meta.url);
 const core = require("../lib/graph-core.cjs");
@@ -275,7 +276,10 @@ test("graph-refresh: changedFiles lists the diff (deletions included); a git fai
 // ---- ops-health shows the alert -------------------------------------------------------------------
 
 test("ops probe: an alert file turns ops-health red and is quoted; a missing one is ignored", async () => {
-  const up = async () => ({ json: async () => ({ ok: true }) });
+  // a fresh snapshot, so only the alert file decides (ops-health also reds a stale board)
+  const up = async () => ({
+    json: async () => ({ ok: true, generatedAt: new Date().toISOString(), sources: {} }),
+  });
   const files = { "/h/graphify-out/REFRESH-ALERT.txt": "t update exited 1\n" };
   const read = (f) => {
     if (!(f in files)) throw new Error("ENOENT");
@@ -438,4 +442,139 @@ test("canary: an unreadable file is kept (a read error never flatters recall)", 
     () => null,
   );
   assert.deepEqual(view.grepOnly, ["apps/api/src/gone.ts"]);
+});
+
+// ---- findPython survives a transient spawn failure (12-02) -------------------------------------------------
+// 03:19Z: the 20-way graph build and four verifies had the box at its limit, the one `python -I -c import`
+// probe failed to spawn (0xC0000142 class), findPython returned null, and the job wrote "graphify python not
+// found" and a REFRESH-ALERT that kept ops-health RED for the next hour, with the python sitting where it
+// always sits. The probe now retries, and a candidate that exists but never answered is named in the alert.
+import { findPython, pythonProbe } from "../lib/graph-python.mjs";
+
+const PY = "C:/Users/admin/pipx/venvs/graphifyy/Scripts/python.exe";
+const probeEnv = { GRAPHIFY_PY: PY };
+const flaky = (failures) => {
+  let calls = 0;
+  return {
+    get calls() {
+      return calls;
+    },
+    probe: () => ++calls > failures,
+  };
+};
+
+test("findPython: a probe that fails once then answers still finds the python", () => {
+  const p = flaky(1);
+  const found = findPython(probeEnv, { exists: () => true, probe: p.probe, sleep: () => {} });
+  assert.equal(found, PY);
+  assert.equal(p.calls, 2);
+});
+
+test("findPython: two transient failures are still survived (three tries)", () => {
+  const p = flaky(2);
+  assert.equal(findPython(probeEnv, { exists: () => true, probe: p.probe, sleep: () => {} }), PY);
+});
+
+test("findPython: a probe that never answers gives up after the tries, null, no endless loop", () => {
+  // only GRAPHIFY_PY exists: on Linux and macOS findPython also lists the pipx and uv venvs under $HOME,
+  // and with exists() always true each of those would be probed three times as well (15 calls in CI)
+  const p = flaky(99);
+  const only = (x) => x === PY;
+  assert.equal(findPython(probeEnv, { exists: only, probe: p.probe, sleep: () => {} }), null);
+  assert.equal(p.calls, 3);
+});
+
+test("findPython: a missing file is never probed", () => {
+  const p = flaky(0);
+  assert.equal(
+    findPython(probeEnv, { exists: () => false, probe: p.probe, sleep: () => {} }),
+    null,
+  );
+  assert.equal(p.calls, 0);
+});
+
+test("findPython: waits between tries (a spawn that failed under load needs the box to breathe)", () => {
+  const p = flaky(2);
+  const naps = [];
+  findPython(probeEnv, { exists: () => true, probe: p.probe, sleep: (ms) => naps.push(ms) });
+  assert.equal(naps.length, 2);
+  assert.ok(naps.every((n) => n >= 1000));
+});
+
+test("pythonProbe: the real probe answers for a real python and says no for a missing one", () => {
+  assert.equal(pythonProbe(process.execPath.replace(/node(\.exe)?$/i, "no-such-python")), false);
+});
+
+// ---- the served graph's own stamp (12-02): graph.json ends with "built_at_commit"; the MCP server reports it.
+// An incremental refresh that rewrites no node left it at an old sha while BUILT_AT moved on, so every session
+// was told "graph built at <old sha>: graph may be stale". stampGraph keeps the two equal without a rewrite.
+const SHA_OLD = "9c0d484e8e2e908ef4fc8845b441206ed258d5db";
+const SHA_NEW = "62ee771a50d622541483106db253fb0675bdb659";
+function graphFile(tail) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "graph-stamp-"));
+  const file = path.join(dir, "graph.json");
+  const body = `{\n  "nodes": [${'{"id": "n"},'.repeat(200)}{"id": "z"}],\n  "hyperedges": []${tail}`;
+  fs.writeFileSync(file, body);
+  return file;
+}
+
+test("graph stamp: reads built_at_commit from the file's tail", () => {
+  const file = graphFile(`,\n  "built_at_commit": "${SHA_OLD}"\n}`);
+  assert.equal(readGraphStamp(file)?.sha, SHA_OLD);
+});
+
+test("graph stamp: no stamp (or not a 40-hex sha at the end) reads null", () => {
+  assert.equal(readGraphStamp(graphFile("\n}")), null);
+  assert.equal(readGraphStamp(graphFile(`,\n  "built_at_commit": "9c0d484"\n}`)), null);
+  assert.equal(readGraphStamp(path.join(os.tmpdir(), "no-such-graph-stamp.json")), null);
+});
+
+test("graph stamp: stampGraph rewrites only the 40 sha bytes, same size, rest byte-identical", () => {
+  const file = graphFile(`,\n  "built_at_commit": "${SHA_OLD}"\n}\n`);
+  const before = fs.readFileSync(file, "utf8");
+  assert.equal(stampGraph(file, SHA_NEW), "stamped");
+  const after = fs.readFileSync(file, "utf8");
+  assert.equal(after.length, before.length);
+  assert.equal(after, before.replace(SHA_OLD, SHA_NEW));
+  assert.equal(readGraphStamp(file).sha, SHA_NEW);
+  JSON.parse(after);
+});
+
+test("graph stamp: the same sha is left alone (no write, so no server reload)", () => {
+  const file = graphFile(`,\n  "built_at_commit": "${SHA_NEW}"\n}`);
+  const old = new Date("2026-01-01T00:00:00Z");
+  fs.utimesSync(file, old, old);
+  assert.equal(stampGraph(file, SHA_NEW), "same");
+  assert.equal(fs.statSync(file).mtimeMs, old.getTime());
+});
+
+test("graph stamp: a graph with no stamp is never edited, and a short sha is refused", () => {
+  const file = graphFile("\n}");
+  const before = fs.readFileSync(file, "utf8");
+  assert.equal(stampGraph(file, SHA_NEW), "absent");
+  assert.equal(fs.readFileSync(file, "utf8"), before);
+  assert.throws(() => stampGraph(file, "62ee771"), /40-hex/);
+});
+
+test("graph stamp: parseGraphStamp is pure and anchors on the closing brace", () => {
+  const tail = `"hyperedges": [],\n  "built_at_commit": "${SHA_OLD}"\n}\n`;
+  const m = core.parseGraphStamp(tail);
+  assert.equal(m.sha, SHA_OLD);
+  assert.equal(tail.slice(m.index, m.index + 40), SHA_OLD);
+  assert.equal(core.parseGraphStamp(`"built_at_commit": "${SHA_OLD}", "nodes": []}`), null);
+});
+
+test("graph stamp: status says STALE only when the served stamp differs from BUILT_AT", () => {
+  assert.equal(
+    core.servedStampLine({ stamp: SHA_NEW, builtSha: SHA_NEW }),
+    "served: @62ee771a5 (matches BUILT_AT)",
+  );
+  assert.match(
+    core.servedStampLine({ stamp: SHA_OLD, builtSha: SHA_NEW }),
+    /^graph STALE @9c0d484e8, use host: .*BUILT_AT 62ee771a5/,
+  );
+  assert.match(
+    core.servedStampLine({ stamp: null, builtSha: SHA_NEW }),
+    /no built_at_commit stamp/,
+  );
 });

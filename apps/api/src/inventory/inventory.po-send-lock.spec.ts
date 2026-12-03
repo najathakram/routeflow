@@ -43,14 +43,14 @@ async function setup(status: string | null) {
 }
 
 describe("W-1477 S3a: sendPurchaseOrder decides under the PO row lock", () => {
-  it("a DRAFT is locked, read, then written SENT", async () => {
+  it("a DRAFT is locked, read, then written SENT with its sent date (W-1477 S2b)", async () => {
     const { prisma, service, order } = await setup("DRAFT");
     const res: any = await service.sendPurchaseOrder("po-1");
     expect(res.status).toBe("SENT");
     expect(order).toEqual(["lock", "read", "write"]);
     expect(prisma.purchaseOrder.update).toHaveBeenCalledWith({
       where: { id: "po-1" },
-      data: { status: "SENT" },
+      data: { status: "SENT", sentAt: expect.any(Date) },
     });
   });
 

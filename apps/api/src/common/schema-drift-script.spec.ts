@@ -232,5 +232,23 @@ describe("schema-drift.mjs contract (T3 / R3, R4)", () => {
       expect(res.stdout).not.toContain("NO DRIFT");
       expect(res.status).toBe(0);
     }, 10_000);
+
+    it("T3(i) B1553: SCHEMA_DRIFT_PRISMA_CLI under jest is ignored against a non-local target, and the real prisma CLI is used", () => {
+      const realPrisma = require.resolve("prisma/build/index.js", {
+        paths: [path.resolve(__dirname, "../..")],
+      });
+      const res = run(
+        ["--dry-run"],
+        stubEnv({ DATABASE_URL: "postgresql://u:p@postgres.railway.internal:5432/railway" }),
+      );
+
+      expect(res.stderr).toContain(
+        "SCHEMA_DRIFT_PRISMA_CLI is ignored: the target database is not provably local",
+      );
+      expect(res.stderr).not.toContain("override in effect");
+      expect(res.stdout).toContain(realPrisma);
+      expect(res.stdout).not.toContain(fakePrisma);
+      expect(res.status).toBe(0);
+    }, 10_000);
   });
 });

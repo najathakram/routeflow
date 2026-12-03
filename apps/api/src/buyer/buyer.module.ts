@@ -32,6 +32,7 @@ import { BuyerMergeController } from "./buyer-merge.controller";
 import { BuyerAdminMergeController } from "./buyer-admin-merge.controller";
 
 import { BuyerAuthService } from "./buyer-auth.service";
+import { BuyerAccountMailProcessor } from "./buyer-account-mail.processor";
 import { BuyerHandoffService } from "./buyer-handoff.service";
 import { HandoffCodeService } from "../auth/handoff/handoff-code.service";
 import { BuyerService } from "./buyer.service";
@@ -101,6 +102,7 @@ import { BuyerPaymentsController } from "../payment-requests/buyer-payments.cont
   providers: [
     Reflector,
     BuyerAuthService,
+    BuyerAccountMailProcessor,
     // #2653 in-app sign-in handoff (buyer realm); HandoffCodeService is stateless.
     HandoffCodeService,
     BuyerHandoffService,

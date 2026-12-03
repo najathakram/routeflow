@@ -187,12 +187,12 @@ apps/web/app/(dashboard)/finance/reports/page.tsx | DocumentNumberType | 1 | pen
 apps/web/app/(dashboard)/finance/reports/page.tsx | EstimateStatus | 1 | pending:B5 | array {,DRAFT,SENT,ACCEPTED,DECLINED}
 apps/web/app/(dashboard)/finance/reports/page.tsx | InvoiceStatus | 1 | pending:B5 | array {,DRAFT,SENT,PAID,OVERDUE,PARTIAL,VOID}
 apps/web/app/(dashboard)/finance/reports/page.tsx | TxnStatus | 1 | pending:B5 | object {PAID,PARTIAL,UNPAID}
-apps/web/app/(dashboard)/inventory/_components/PurchaseOrdersTab.tsx | PurchaseOrderStatus | 3 | pending:B5 | array+chain+object {DRAFT,SENT,PARTIAL,RECEIVED,CLOSED}
-apps/web/app/(dashboard)/inventory/_components/purchase-orders-shared.ts | PurchaseOrderStatus | 1 | pending:B5 | union {DRAFT,SENT,PARTIAL,RECEIVED,CLOSED}
+apps/web/app/(dashboard)/inventory/_components/PurchaseOrdersTab.tsx | PurchaseOrderStatus | 1 | pending:B5 | chain {SENT,PARTIAL,RECEIVED}
 apps/web/app/(dashboard)/inventory/stock-counts/[id]/page.tsx | StockCountStatus | 1 | pending:B5 | object {OPEN,REVIEW,COMMITTED,DISCARDED}
 apps/web/app/(dashboard)/inventory/stock-counts/page.tsx | StockCountStatus | 1 | pending:B5 | object {OPEN,REVIEW,COMMITTED,DISCARDED}
+apps/web/app/(dashboard)/invoices/[id]/StatusRibbon.tsx | InvoiceStatus | 1 | pending:B5 | object {SENT,VIEWED,PARTIAL,PAID,VOID,OVERDUE,WRITTEN_OFF} (moved from page.tsx, C-2)
 apps/web/app/(dashboard)/invoices/[id]/page.tsx | CheckStatus | 1 | pending:B5 | object {RECORDED,DEPOSITED,CLEARED,BOUNCED}
-apps/web/app/(dashboard)/invoices/[id]/page.tsx | InvoiceStatus | 2 | pending:B5 | chain+object {SENT,VIEWED,PARTIAL,PAID,VOID,OVERDUE,WRITTEN_…
+apps/web/app/(dashboard)/invoices/[id]/page.tsx | InvoiceStatus | 1 | pending:B5 | chain {SENT,VIEWED,PARTIAL,PAID,VOID,OVERDUE,WRITTEN_…
 apps/web/app/(dashboard)/invoices/recurring/_components/RecurringInvoiceForm.tsx | RecurringFrequency | 1 | pending:B5 | union {WEEKLY,BIWEEKLY,MONTHLY}
 apps/web/app/(dashboard)/orders/[id]/_components/OrderLineItemCards.tsx | OrderStatus | 1 | pending:B5 | array {OUT_FOR_DELIVERY,PARTIALLY_DELIVERED,DELIVERED}
 apps/web/app/(dashboard)/orders/[id]/_components/OrderLineItemsTable.tsx | PriceType | 1 | pending:B6 | chain {DISCOUNTED,MANUAL,PROMO}
@@ -203,7 +203,6 @@ apps/web/app/(dashboard)/orders/[id]/_components/order-line-edit.tsx | PriceType
 apps/web/app/(dashboard)/orders/[id]/order-action-access.ts | UserRole | 1 | pending:B5 | array {OPERATOR,TENANT_ADMIN,SUPER_ADMIN}
 apps/web/app/(dashboard)/orders/[id]/page.tsx | OrderStatus | 1 | pending:B5 | chain {DRAFT,PENDING,CONFIRMED}
 apps/web/app/(dashboard)/orders/_components/CreateOrderModal.tsx | PriceType | 1 | pending:B6 | union {STANDARD,SPECIAL,DISCOUNTED,MANUAL}
-apps/web/app/(dashboard)/purchase-orders/[id]/po-detail-logic.ts | PurchaseOrderStatus | 1 | pending:B5 | chain {SENT,PARTIAL,RECEIVED}
 apps/web/app/(dashboard)/returns/[id]/page.tsx | ReturnReason | 1 | pending:B5 | object {DAMAGED,WRONG_ITEM,EXCESS_ORDER,CUSTOMER_REFUS…
 apps/web/app/(dashboard)/returns/[id]/page.tsx | ReturnStatus | 4 | pending:B5 | array+object {PENDING,APPROVED,IN_TRANSIT,RECEIVED,REFUNDED,…
 apps/web/app/(dashboard)/returns/page.tsx | ReturnReason | 1 | pending:B5 | object {DAMAGED,WRONG_ITEM,EXCESS_ORDER,CUSTOMER_REFUS…
@@ -288,7 +287,7 @@ apps/web/lib/handover-stamp.ts | UserRole | 1 | pending:B5 | array {OPERATOR,TEN
 apps/web/lib/invoice-draft-storage.ts | PriceType | 2 | pending:B6 | array+union {STANDARD,SPECIAL,DISCOUNTED,MANUAL}
 apps/web/lib/order-draft/resume.ts | PriceType | 1 | pending:B6 | union {STANDARD,SPECIAL,DISCOUNTED,MANUAL}
 apps/web/lib/order-line-unit.ts | PriceType | 1 | pending:B6 | union {STANDARD,SPECIAL,DISCOUNTED,MANUAL}
-apps/web/lib/payment-methods.ts | PaymentMethod | 3 | pending:B5 | array+object {CASH,CHECK,ZELLE,ACH,CREDIT_CARD,OTHER}
+apps/web/lib/payment-methods.ts | PaymentMethod | 1 | pending:B5 | array {CASH,CHECK,ZELLE,ACH,CREDIT_CARD,OTHER}
 apps/web/lib/reason-copy.ts | ReturnReason | 1 | pending:B5 | object {DAMAGED,WRONG_ITEM,CUSTOMER_REFUSED,QUALITY_IS…
 apps/web/lib/regulated-format.ts | TrackedCategoryTaxType | 1 | pending:B5 | case {EXCISE_PER_UNIT,PER_VOLUME,DEPOSIT_PER_CONTAIN…
 apps/web/lib/staff-price-override.ts | PriceType | 1 | pending:B6 | union {STANDARD,SPECIAL,DISCOUNTED,MANUAL}
@@ -305,6 +304,8 @@ packages/types/api/fulfilment.ts | FulfillPath | 1 | pending:B3 | union {ROUTE,S
 packages/types/api/inline-returns.ts | ReturnStatus | 1 | pending:B3 | union {RECEIVED,REFUNDED,REJECTED,CANCELLED}
 apps/api/src/estimates/estimate-moves.ts | EstimateStatus | 4 | subset | array {DRAFT,SENT,ACCEPTED}: the estimate allowed-moves TABLE (SA-1263), the api's copy of the shared table, pinned equal by estimate-moves.parity.spec.ts; each list is one action's from-states, not the status set
 packages/types/api/estimate-moves.ts | EstimateStatus | 4 | subset | array {DRAFT,SENT,ACCEPTED}: the estimate allowed-moves TABLE (SA-1263), each list is one action's from-states, not the status set
+apps/api/src/policy/policy-registry.ts | PaymentMethod | 1 | subset | array {CASH,CHECK,ZELLE,ACH,CREDIT_CARD,OTHER}: the staff-selectable tender list in display order (W-1474 R3), without the system-written CREDIT_NOTE / ADVANCE; the api cannot value-import the shared list, pinned equal by payment-method-rules.parity.spec.ts
+packages/types/payment-method-copy.ts | PaymentMethod | 1 | subset | array {CASH,CHECK,ZELLE,ACH,CREDIT_CARD,OTHER}: the staff-selectable tender list in display order (W-1474 R3), without the system-written CREDIT_NOTE / ADVANCE; web re-exports it
 packages/types/api/messaging-delivery.ts | NotificationEvent | 1 | subset | array {STAFF_NEW_ORDER,BUYER_ORDER_EDITED,BUYER_ORDER_CANCELLED}: the three emails the office gets about a customer order (SA-1063), the one list the rules card and EMAIL_KIND_VALUES share
 packages/types/api/messaging-matrix.ts | MessageChannel | 1 | pending:B3 | array {EMAIL,WHATSAPP,SMS,PORTAL}
 packages/types/api/permissions.ts | UserRole | 1 | pending:B3 | union {SUPER_ADMIN,TENANT_ADMIN,OPERATOR,DRIVER,CUSTO…

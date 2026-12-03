@@ -9,9 +9,11 @@
 // or any lifecycle script: `npm ci` runs those inside Docker builds with no .git, and a guard must
 // never sit on a production build path.
 import { checkGitHooks } from "./lib/check-git-hooks.mjs";
+import { recordFireOnExit } from "./lib/hook-fired.mjs";
 
 const { status, message } = checkGitHooks();
 if (process.argv.includes("--warn")) {
+  recordFireOnExit("check-git-hooks"); // the SessionStart hook mode only; verify's own call is not a hook fire
   if (status !== 0) console.error(`\u26a0 ${message}`);
   process.exit(0);
 }
