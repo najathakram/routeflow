@@ -40,6 +40,7 @@ import { CreatePartialInvoiceDto } from "./dto/create-partial-invoice.dto";
 import { UpdateInvoiceDto } from "./dto/update-invoice.dto";
 import { DuplicateInvoiceDto } from "./dto/duplicate-invoice.dto";
 import { UnvoidInvoiceDto } from "./dto/unvoid-invoice.dto";
+import { VoidInvoiceDto } from "./dto/void-invoice.dto";
 import { ListInvoicesDto } from "./dto/list-invoices.dto";
 import { KpiSummaryDto } from "./dto/kpi-summary.dto";
 import { PriceAdjustmentDto } from "./dto/price-adjustment.dto";
@@ -282,13 +283,17 @@ export class InvoicesController {
   sendReminder(@Param("id") id: string, @Body() body: { email?: string }) {
     return this.invoicesService.sendReminder(id, body?.email);
   }
-  @Post(":id/void") void(@Param("id") id: string, @CurrentUser() user: JwtPayload) {
-    return this.invoicesService.voidInvoice(id, user);
+  @Post(":id/void") void(
+    @Param("id") id: string,
+    @Body() dto: VoidInvoiceDto,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return this.invoicesService.voidInvoice(id, user, dto);
   }
   @Post(":id/revert-to-draft")
   @Roles(UserRole.OPERATOR)
-  revertToDraft(@Param("id") id: string) {
-    return this.invoicesService.revertInvoiceToDraft(id);
+  revertToDraft(@Param("id") id: string, @CurrentUser() user: JwtPayload) {
+    return this.invoicesService.revertInvoiceToDraft(id, user);
   }
 
   @Post(":id/unvoid")
@@ -297,8 +302,8 @@ export class InvoicesController {
     return this.invoicesService.unvoidInvoice(id, user, dto);
   }
 
-  @Post(":id/reopen") reopenInvoice(@Param("id") id: string) {
-    return this.invoicesService.reopenInvoice(id);
+  @Post(":id/reopen") reopenInvoice(@Param("id") id: string, @CurrentUser() user: JwtPayload) {
+    return this.invoicesService.reopenInvoice(id, user);
   }
   @Post(":id/duplicate") duplicate(
     @Param("id") id: string,
@@ -381,8 +386,8 @@ export class InvoicesController {
   }
 
   @Delete(":id")
-  deleteInvoice(@Param("id") id: string) {
-    return this.invoicesService.deleteInvoice(id);
+  deleteInvoice(@Param("id") id: string, @CurrentUser() user: JwtPayload) {
+    return this.invoicesService.deleteInvoice(id, user);
   }
 
   @Delete(":id/payments/:paymentId")

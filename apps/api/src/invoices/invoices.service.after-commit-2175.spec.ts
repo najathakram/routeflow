@@ -186,6 +186,7 @@ describe("InvoicesService — #2175 realtime emits leave the transaction only af
 
   const invoiceRow = (over: any = {}) => ({
     id: "inv-1",
+    tenantId: "t-1", // W-1504 PR-2: the invoice audit rows name their tenant
     invoiceNumber: "INV-1",
     customerId: "c1",
     status: InvoiceStatus.SENT,
