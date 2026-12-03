@@ -151,3 +151,84 @@ test("light-check.yml runs it on pull_request with the token, PR number and read
   assert.match(yml, /^ {2}pull-requests: read$/m);
   assert.match(yml, /fetch-depth: 2/);
 });
+
+// 12-03 (train #4992): a merge-train PR carries its members' bug files, so every member it lists is an
+// older open PR that "adds the same id". The train skips its own members, and only those.
+const SHA = "9ad24694bc9d33f29768ab0c42f938ce0aa999e7";
+const trainBody = (...members) =>
+  [
+    "CI vehicle for merge train `prod-1812`. Do not merge.",
+    "",
+    "Members (merge order):",
+    ...members.map((n) => `- #${n} @ ${SHA} (tier 1)`),
+    "Dropped on conflict: 11",
+  ].join("\n");
+/** `world` plus this PR's own answer (branch, body, files), as `pullRequest(number:)` returns it. */
+function trainWorld({ headRefName, body, changed, prs, master }) {
+  const w = world({ prs, master });
+  const inner = w.graphql;
+  w.graphql = async (query, variables) => {
+    const data = await inner(query, variables);
+    data.repository.pullRequest = { headRefName, body, files: files(changed) };
+    return data;
+  };
+  return w;
+}
+const ON_TRAIN = [
+  { number: 10, changed: [added("B1543")] },
+  { number: 11, changed: [added("B1600")] },
+];
+
+test("a train/ PR skips the older open PRs its body lists as members", async () => {
+  const { graphql } = trainWorld({
+    headRefName: "train/prod-1812",
+    body: trainBody(10),
+    changed: [added("B1543")],
+    prs: ON_TRAIN,
+  });
+  const r = await run({ env: env(20), changed: [bug("B1543")], graphql });
+  assert.equal(r.ok, true, r.lines.join("\n"));
+  assert.match(r.lines.join("\n"), /train members skipped: #10/);
+});
+
+test("a train/ PR still fails on an older open PR that is NOT its member", async () => {
+  const { graphql } = trainWorld({
+    headRefName: "train/prod-1812",
+    body: trainBody(10),
+    changed: [added("B1543"), added("B1600")],
+    prs: ON_TRAIN,
+  });
+  const r = await run({ env: env(20), changed: [bug("B1543"), bug("B1600")], graphql });
+  assert.equal(r.ok, false);
+  assert.match(r.lines.join("\n"), /B1600.*#11/);
+  assert.doesNotMatch(r.lines.join("\n"), /B1543.*#10/);
+});
+
+test("a train member's id that is already on master still fails the train", async () => {
+  const { graphql } = trainWorld({
+    headRefName: "train/prod-1812",
+    body: trainBody(10),
+    changed: [added("B1542")],
+    prs: [{ number: 10, changed: [added("B1542")] }],
+  });
+  const r = await run({ env: env(20), changed: [bug("B1542")], graphql });
+  assert.equal(r.ok, false);
+  assert.match(r.lines.join("\n"), /B1542.*master/);
+});
+
+test("a member list in the body of a NON-train branch skips nothing", async () => {
+  const { graphql } = trainWorld({
+    headRefName: "fix/b1543-thing",
+    body: trainBody(10),
+    changed: [added("B1543")],
+    prs: ON_TRAIN,
+  });
+  const r = await run({ env: env(20), changed: [bug("B1543")], graphql });
+  assert.equal(r.ok, false);
+  assert.match(r.lines.join("\n"), /B1543.*#10/);
+});
+
+test("the one query also reads this PR's branch name and body (still one call)", () => {
+  const self = QUERY.slice(QUERY.indexOf("pullRequest(number: $number)"));
+  assert.match(self.slice(0, self.indexOf("files(")), /headRefName\s+body/);
+});

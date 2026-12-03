@@ -47,6 +47,8 @@ export const queryFor = (dir) => `query ($owner: String!, $name: String!, $numbe
       }
     }
     pullRequest(number: $number) {
+      headRefName
+      body
       files(first: 100) {
         pageInfo {
           hasNextPage
@@ -61,6 +63,15 @@ export const queryFor = (dir) => `query ($owner: String!, $name: String!, $numbe
   }
 }`;
 export const QUERY = BUGS_DIR && queryFor(BUGS_DIR);
+
+// A merge-train PR (branch train/<name>) carries its members' commits, so each member it lists in its body
+// ("- #N @ <sha>") is an older open PR adding the same ids. Those members are skipped, nothing else: master
+// and every other open PR still count. The member list is read only on a train/ branch.
+const TRAIN_MEMBER = /^- #(\d+) @ [0-9a-f]{7,40}\b/gm;
+export const trainMembers = (pr) =>
+  (pr?.headRefName ?? "").startsWith("train/")
+    ? new Set([...String(pr.body ?? "").matchAll(TRAIN_MEMBER)].map((m) => Number(m[1])))
+    : new Set();
 
 /**
  * `changed`: this PR's changed paths from the local checkout (any status), used only to skip the query when no
@@ -106,11 +117,16 @@ export async function run({ env, changed, graphql, bugsDir = BUGS_DIR }) {
   const onMaster = new Set(
     (repo.object?.entries ?? []).map((e) => /^(B\d+)\.md$/.exec(e.name)?.[1]).filter(Boolean),
   );
+  const members = trainMembers(repo.pullRequest);
+  if (members.size)
+    lines.push(
+      `bug-id check: train members skipped: ${[...members].map((n) => `#${n}`).join(", ")}`,
+    );
   const collisions = [];
   for (const id of mine) {
     if (onMaster.has(id)) collisions.push(`${id} is already on master`);
     for (const p of repo.pullRequests.nodes)
-      if (p.number < number && addedIds(p.files, bugsDir).includes(id))
+      if (p.number < number && !members.has(p.number) && addedIds(p.files, bugsDir).includes(id))
         collisions.push(`${id} is also added by the older open PR #${p.number}`);
   }
   for (const c of collisions)
