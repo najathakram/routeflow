@@ -198,7 +198,7 @@ describe("REG-F8R3 never-billed pools are counted in pieces end to end", () => {
     // lets it through, so the STANDARD pool is counted in line units (factor 1). Head 41429a0f23 froze 0 (SA amendment 05:25Z).
     const gap = gapFor(12);
     gap.lines = [{ id: "L", productId: "P", qty: 10, status: "DELIVERED" }];
-    gap.basis = basis({ L: 10 });
+    gap.basis = basis({ L: 6 }); // 10 left the shelf, the evidence and the invoice say 6: 4 never charged
     gap.invoiced = { byLine: new Map([["L", 6]]), unattributed: new Map() };
     gap.packBases = new Map([["P", { unknown: true, reason: "test", singleUnit: true }]]);
     expect(freezeFromGap(gap, [{ id: "t", productId: "P", qty: 4 }]).get("t")).toBe(4);

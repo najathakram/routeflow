@@ -279,6 +279,16 @@ export function freezeFromGap(
     gap.others,
     gap.invoiced,
     gap.offLine,
-    (p) => gapFactorOf(gap, p),
+    (p) => gapFactorOf(gap, p) ?? (isSingleUnitUnknown(gap, p) ? 1 : null),
   );
+}
+
+/**
+ * REG-F8R3 9 (SA amendment 05:25Z): every live line of the product is unresolvable, so create admits it in line-unit mode
+ * (`capBasis`) and the refund door lets it through. The STANDARD freeze counts that product in line units (factor 1), as
+ * the cap does; the INLINE door keeps `gapFactorOf` and takes nothing.
+ */
+function isSingleUnitUnknown(gap: Pick<NeverBilledGap, "packBases">, productId: string): boolean {
+  const b = gap.packBases.get(productId);
+  return !!b && "unknown" in b && b.singleUnit === true;
 }
