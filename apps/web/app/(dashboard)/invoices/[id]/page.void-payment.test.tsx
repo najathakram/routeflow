@@ -11,6 +11,20 @@ import InvoiceDetailPage from "./page";
  */
 const mockDelete = jest.fn();
 const mockToast = jest.fn();
+// R-1311: a test may change the invoice (status, balance, payments) and the read-only gate.
+let mockInvoiceOverride: Record<string, unknown> = {};
+let mockReadOnly = false;
+jest.mock("@/lib/read-only-gate", () => {
+  const actual = jest.requireActual("@/lib/read-only-gate");
+  return {
+    ...actual,
+    useReadOnlyGate: () => ({
+      readOnly: mockReadOnly,
+      line: mockReadOnly ? "Read-only." : null,
+      hintId: "ro-line",
+    }),
+  };
+});
 jest.mock("@routeflow/ui/web", () => ({
   ...jest.requireActual("@routeflow/ui/web"),
   useToast: () => ({ toast: mockToast }),
@@ -80,6 +94,7 @@ jest.mock("@/lib/api/invoices", () => {
           },
         ],
         orderId: "o1",
+        ...mockInvoiceOverride,
       },
       isLoading: false,
       isError: false,
@@ -102,7 +117,11 @@ jest.mock("@/lib/use-duplicate-invoice-action", () => ({
 }));
 
 describe("invoices/[id]: staff void a payment (W-1503 H-3w)", () => {
-  beforeEach(() => jest.clearAllMocks());
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockInvoiceOverride = {};
+    mockReadOnly = false;
+  });
   afterEach(() => seedSession(null));
 
   it("positive control: the page renders the live payment row", async () => {
@@ -157,5 +176,86 @@ describe("invoices/[id]: staff void a payment (W-1503 H-3w)", () => {
     expect(within(dialog).getByDisplayValue("25.00")).toBeInTheDocument();
     expect(within(dialog).getByDisplayValue("4410")).toBeInTheDocument();
     expect(within(dialog).getByDisplayValue("front counter")).toBeInTheDocument();
+  });
+
+  // R-1311 fix 1: Record again follows Record payment's gates (an open invoice, not read-only).
+  it("R-1311: a PAID invoice with a voided row offers no Record again (it would overpay)", async () => {
+    seedSession("OPERATOR");
+    mockInvoiceOverride = { status: "PAID", paidAmount: "100.00", balanceDue: "0.00" };
+    renderWithProviders(<InvoiceDetailPage />);
+    await screen.findByText("Voided Nov 20, 2026");
+    expect(screen.queryByRole("button", { name: "Record again" })).toBeNull();
+  });
+
+  it("R-1311: a DRAFT invoice with a voided row offers no Record again", async () => {
+    seedSession("OPERATOR");
+    mockInvoiceOverride = { status: "DRAFT" };
+    renderWithProviders(<InvoiceDetailPage />);
+    await screen.findByText("Voided Nov 20, 2026");
+    expect(screen.queryByRole("button", { name: "Record again" })).toBeNull();
+  });
+
+  it("R-1311: while read-only, Record again stays in place but is disabled, pointing at the read-only line", async () => {
+    seedSession("OPERATOR");
+    mockReadOnly = true;
+    renderWithProviders(<InvoiceDetailPage />);
+    await screen.findByText("Voided Nov 20, 2026");
+    const btn = screen.getByRole("button", { name: "Record again" });
+    expect(btn).toBeDisabled();
+    expect(btn).toHaveAttribute("aria-describedby", "ro-line");
+  });
+
+  // R-1311 fix 2: the pre-filled amount never exceeds what is owed.
+  it("R-1311: a voided $100 row on an invoice owing $40 opens the form at 40.00", async () => {
+    seedSession("OPERATOR");
+    mockInvoiceOverride = {
+      paidAmount: "60.00",
+      balanceDue: "40.00",
+      payments: [
+        {
+          id: "pay-void-100",
+          method: "CHECK",
+          amount: "100.00",
+          status: "VOID",
+          reference: "5120",
+          paidAt: "2026-11-03T15:00:00.000Z",
+          createdAt: "2026-11-03T15:00:00.000Z",
+          voidedAt: "2026-11-20T15:00:00.000Z",
+        },
+        {
+          id: "pay-live-60",
+          method: "CASH",
+          amount: "60.00",
+          status: "PAID",
+          paidAt: "2026-11-21T15:00:00.000Z",
+          createdAt: "2026-11-21T15:00:00.000Z",
+        },
+      ],
+    };
+    renderWithProviders(<InvoiceDetailPage />);
+    await screen.findByText("Voided Nov 20, 2026");
+    fireEvent.click(screen.getByRole("button", { name: "Record again" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByDisplayValue("40.00")).toBeInTheDocument();
+    expect(within(dialog).queryByDisplayValue("100.00")).toBeNull();
+    expect(within(dialog).getByDisplayValue("5120")).toBeInTheDocument();
+  });
+
+  // R-1311 fix 3: a refused void says why (the server's message), e.g. the Q4a "release its applications first".
+  it("R-1311: a DELETE refused with a message shows that message in the toast", async () => {
+    seedSession("OPERATOR");
+    const message =
+      "The at-door over-collection advance adv-1 has already been applied. Release its applications first, then try again.";
+    mockDelete.mockRejectedValue({ response: { status: 409, data: { message } } });
+    renderWithProviders(<InvoiceDetailPage />);
+    await screen.findByText("4410", { exact: false });
+    fireEvent.click(screen.getByTitle("Void payment"));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Void payment" }));
+    await waitFor(() =>
+      expect(mockToast).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "Couldn't void this payment", description: message }),
+      ),
+    );
   });
 });
