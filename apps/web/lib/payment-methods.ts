@@ -6,26 +6,24 @@
  * Apply Advance actions create them; POST /invoices/:id/payments rejects them),
  * so they are never user-selectable — they exist only for display and filtering.
  */
-import type { PaymentMethod } from "@routeflow/types";
+import {
+  PAYMENT_METHOD_LABELS,
+  SELECTABLE_PAYMENT_METHODS,
+  type PaymentMethod,
+} from "@routeflow/types";
 
 /** #2722: the method set is the shared `PaymentMethod` (packages/types/api/enums.ts, pinned to
  *  Prisma by enum-parity.spec.ts). Only the ORDER and the labels are local. */
 export type AnyPaymentMethod = PaymentMethod;
 
-/** System-written methods (never user-selectable). */
-type SystemPaymentMethod = Extract<PaymentMethod, "CREDIT_NOTE" | "ADVANCE">;
-export type SelectablePaymentMethod = Exclude<PaymentMethod, SystemPaymentMethod>;
-
-/** Display order of the user-selectable methods (a local choice, typed by the shared enum). */
-export const SELECTABLE_PAYMENT_METHODS = [
-  "CASH",
-  "CHECK",
-  "ZELLE",
-  "ACH",
-  "CREDIT_CARD",
-  "OTHER",
-] as const satisfies readonly SelectablePaymentMethod[];
-
+/** W-1474 R3: the selectable list and the labels are the shared file's (packages/types/payment-method-copy.ts). */
+export {
+  SELECTABLE_PAYMENT_METHODS,
+  PAYMENT_METHOD_LABELS,
+  BANK_DATE_LABEL,
+  resolvePaymentMethods,
+  type SelectablePaymentMethod,
+} from "@routeflow/types";
 export const ALL_PAYMENT_METHODS = [
   ...SELECTABLE_PAYMENT_METHODS,
   "CREDIT_NOTE",
@@ -36,17 +34,6 @@ export const ALL_PAYMENT_METHODS = [
 type MissingPaymentMethod = Exclude<PaymentMethod, (typeof ALL_PAYMENT_METHODS)[number]>;
 const allMethodsListed: [MissingPaymentMethod] extends [never] ? true : never = true;
 void allMethodsListed;
-
-export const PAYMENT_METHOD_LABELS: Record<AnyPaymentMethod, string> = {
-  CASH: "Cash",
-  CHECK: "Check",
-  ZELLE: "Zelle",
-  ACH: "ACH / bank transfer",
-  CREDIT_CARD: "Credit card",
-  OTHER: "Other",
-  CREDIT_NOTE: "Credit note",
-  ADVANCE: "Advance",
-};
 
 export const PAYMENT_METHOD_COLORS: Record<AnyPaymentMethod, string> = {
   CASH: "bg-success-bg text-success",

@@ -56,7 +56,7 @@ interface Row {
 const TABLE: Row[] = [
   {
     file: "invoices/invoices.service.ts",
-    count: 5,
+    count: 4,
     guardMarkers: [
       "counterPay.lock",
       "counterPay.assertEditDated",
@@ -76,12 +76,6 @@ const TABLE: Row[] = [
         class: "till-guarded",
         reason:
           "counterPay.lock first, then counterPay.assertEditDated, whose first step is the per-row assertOpen on the STORED row and the row's NEW state (tender + closed window = 409 COUNTER_SALE_DAY_CLOSED); the 1b DAY_CLOSED_FOR_PAYMENT_DATE rule follows",
-      },
-      {
-        where: "deletePayment (delete)",
-        class: "till-guarded",
-        reason:
-          "counterPay.lock first, then counterPay.assertOpen on the stored row (per-row rule)",
       },
       {
         where: "setCheckStatus DEPOSITED / CLEARED (update)",
@@ -112,7 +106,7 @@ const TABLE: Row[] = [
         where: "voidPaymentInTx (status -> VOID), the one single-payment void writer",
         class: "till-guarded",
         reason:
-          "never called bare: voidPayment takes counterPay.lock + assertPaymentOpen (per-row) before it, and the counter-sale void calls it for the counter tender rows only after counterPay.assertDatesOpen under the same shared lock (its only other caller)",
+          "never called bare: voidPayment takes counterPay.lock + assertPaymentOpen (per-row) before it, deletePayment (W-1503 H-3: a staff delete is a void) takes counterPay.lock + assertOpen on the stored row, and the counter-sale void calls it for the counter tender rows only after counterPay.assertDatesOpen under the same shared lock (its only other caller)",
       },
     ],
   },

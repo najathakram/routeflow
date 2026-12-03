@@ -35,6 +35,7 @@ import {
   summarizeReceivables,
   type AgingBucket,
 } from "@routeflow/pricing";
+import { buildRefundHistory, voidDatedIn } from "./refund-history";
 import {
   readReceivables,
   type ReceivableRow,
@@ -2273,12 +2274,14 @@ export class BookkeepingService implements OnModuleInit {
   }
 
   // ── Refund History Report ──
+  // W-1503 H-2b (NEW-1): refunds are applied credit notes; voided payments and returned checks are their own
+  // sections, outside the refund total, dated by voidDateOf (refund-history.ts).
   async getRefundHistory(from?: string, to?: string) {
     const { period, fromDate, toDate } = await this.reportPeriod(from, to); // createdAt is a real instant: the tenant's days (SA-1057 F-2)
 
     const [voidPayments, appliedCreditNotes] = await Promise.all([
       this.prisma.forTenant().invoicePayment.findMany({
-        where: { status: PaymentStatus.VOID, createdAt: period.instants },
+        where: { status: PaymentStatus.VOID, ...voidDatedIn(period.instants) },
         include: {
           invoice: {
             select: {
@@ -2298,44 +2301,8 @@ export class BookkeepingService implements OnModuleInit {
       }),
     ]);
 
-    const rows: Array<{
-      date: Date;
-      reference: string;
-      customerName: string;
-      customerId: string;
-      method: string;
-      amount: number;
-      type: string;
-    }> = [];
-
-    for (const p of voidPayments) {
-      rows.push({
-        date: p.createdAt,
-        reference: p.paymentNumber ?? p.reference ?? p.id,
-        customerName: p.invoice.customer.businessName,
-        customerId: p.invoice.customer.id,
-        method: p.method,
-        amount: Number(p.amount),
-        type: "VOID_PAYMENT",
-      });
-    }
-
-    for (const cn of appliedCreditNotes) {
-      rows.push({
-        date: cn.createdAt,
-        reference: cn.creditNoteNumber,
-        customerName: cn.customer.businessName,
-        customerId: cn.customer.id,
-        method: "CREDIT_NOTE",
-        amount: Number(cn.amount),
-        type: "CREDIT_NOTE",
-      });
-    }
-
-    rows.sort((a, b) => b.date.getTime() - a.date.getTime());
-
     return {
-      data: rows,
+      ...buildRefundHistory(voidPayments, appliedCreditNotes),
       period: { from: fromDate, to: toDate },
     };
   }
