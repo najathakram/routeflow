@@ -31,7 +31,7 @@
     "format": "prettier --write \"**/*.{ts,tsx,js,jsx,json,md}\"",
     "format:check": "prettier --check \"**/*.{ts,tsx,js,jsx,json,md}\"",
     "db:up": "docker compose up -d postgres redis",
-    "db:down": "docker compose down",
+    "db:down": "node scripts/local-env.mjs --stack-guard -- \"docker compose down\"",
     "db:logs": "docker compose logs -f postgres",
     "local:build": "node scripts/local-env.mjs --build-sha -- \"docker compose --profile app build\"",
     "parity:capture": "node scripts/native-parity/run.mjs",

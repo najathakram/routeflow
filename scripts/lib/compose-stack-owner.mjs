@@ -1,26 +1,41 @@
-// I-191 guard (lead ruling 12-03, from pc-6 R-1329). docker-compose.yml pins `name: routeflow`, so
-// `local:down` / `local:reset` run from ANY folder act on the ONE `routeflow` project, and reset
-// (`down -v`) wipes its routeflow_postgres_data and routeflow_redis_data volumes. Before the pin each
-// folder was its own project. This module is the refusal: when the project's containers were started
-// from another folder (their `com.docker.compose.project.working_dir` label), down/reset refuse unless
-// `--force`. Pure functions plus one docker read; `local-env.mjs --stack-guard` wires it.
+// I-191 guard (lead ruling 12-03, from pc-6 R-1329; fail-closed per R-1400). docker-compose.yml pins
+// `name: routeflow`, so `db:down`, `local:down` and `local:reset` run from ANY folder act on the ONE
+// `routeflow` project, and reset (`down -v`) wipes its routeflow_postgres_data and
+// routeflow_redis_data volumes. Before the pin each folder was its own project. This module is the
+// refusal: down/reset run only when the stack is provably this folder's (every container's
+// `com.docker.compose.project.working_dir` label names it), or when nothing would be removed.
+// Anything unknown refuses unless `--force`. Pure functions plus two docker reads;
+// `local-env.mjs --stack-guard` wires it.
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 
 export const STACK_PROJECT = "routeflow";
+const PROJECT_FILTER = `label=com.docker.compose.project=${STACK_PROJECT}`;
 const WORKING_DIR_LABEL = "com.docker.compose.project.working_dir";
 
-/** `docker ps` output, one working dir per line: blanks dropped, duplicates folded, order kept. */
+/** docker's one-line-per-item output as lines: the trailing newline dropped, blank lines KEPT. */
+function lines(stdout) {
+  const out = String(stdout ?? "").split(/\r?\n/);
+  if (out[out.length - 1] === "") out.pop();
+  return out.map((l) => l.trim());
+}
+
+/**
+ * `docker ps` output, one working dir per container: duplicates folded, order kept. A container
+ * with no label stays as "" (owner unknown), never dropped. No containers = [].
+ */
 export function parseWorkingDirs(stdout) {
-  const seen = new Set();
-  const out = [];
-  for (const line of String(stdout ?? "").split(/\r?\n/)) {
-    const dir = line.trim();
-    if (!dir || seen.has(dir)) continue;
-    seen.add(dir);
-    out.push(dir);
-  }
-  return out;
+  return [...new Set(lines(stdout))];
+}
+
+/** `docker volume ls` output, one volume name per line. */
+export function parseVolumes(stdout) {
+  return lines(stdout).filter(Boolean);
+}
+
+/** Does the compose command remove volumes (`down -v` / `down --volumes`)? */
+export function removesVolumes(command) {
+  return /(^|\s)(-v|--volumes)(\s|$)/.test(String(command ?? ""));
 }
 
 /** Same folder? Windows compares case- and separator-insensitively; elsewhere exactly (after resolve). */
@@ -37,45 +52,95 @@ export function samePath(a, b, platform = process.platform) {
   return norm(a) === norm(b);
 }
 
-/** `--force` given after the command string belongs to the guard, never to the wrapped command. */
-export function splitForce(args) {
-  const force = args.includes("--force");
-  return { args: args.filter((a) => a !== "--force"), force };
+/**
+ * Under `--stack-guard`, a `--force` after the command string is the guard's, never the wrapped
+ * command's. Every other local-env mode passes it through untouched.
+ */
+export function splitForce(args, { guarded = false } = {}) {
+  if (!guarded) return { args: [...args], force: false };
+  return { args: args.filter((a) => a !== "--force"), force: args.includes("--force") };
 }
+
+const OVERRIDE =
+  "Run this from the folder that started the stack, or add --force to act on it anyway";
 
 /**
- * May down/reset run from `repoRoot`? `workingDirs` null = docker did not answer (no daemon: the
- * command itself fails, nothing to protect). Containers from another folder refuse, unless `force`.
+ * May down/reset run from `repoRoot`?
+ * - workingDirs: the project's containers' working dirs ("" = unlabeled), or null = docker did not answer.
+ * - volumes: the project's volume names, or null = unknown; read only for a command that removes volumes.
+ * Refuses, unless `force`, when any container names another folder, when the owner is unknown
+ * (docker silent, a blank label), or when a volume-removing command would remove volumes no
+ * container can vouch for.
  */
-export function stackOwnerVerdict({ workingDirs, repoRoot, force, platform = process.platform }) {
-  if (!workingDirs) return { ok: true, others: [] };
-  const others = workingDirs.filter((d) => !samePath(d, repoRoot, platform));
-  if (others.length === 0) return { ok: true, others };
-  if (force) return { ok: true, others, forced: true };
-  return {
-    ok: false,
-    others,
-    message:
-      `local-env: the "${STACK_PROJECT}" stack was started from ${others.join(", ")}, not this folder ` +
-      `(${repoRoot}). Run this from that folder, or add --force to act on that stack anyway ` +
-      "(reset removes its database and redis volumes).",
-  };
+export function stackOwnerVerdict({
+  workingDirs,
+  volumes = null,
+  removesVolumes: wipes = false,
+  repoRoot,
+  force,
+  platform = process.platform,
+}) {
+  const refuse = (others, why) =>
+    force
+      ? { ok: true, others, forced: true, why }
+      : { ok: false, others, message: `local-env: ${why}. ${OVERRIDE}.` };
+
+  if (!workingDirs)
+    return refuse(
+      [],
+      `docker did not answer, so the owner of the "${STACK_PROJECT}" stack is unknown`,
+    );
+
+  const others = workingDirs.filter((d) => d && !samePath(d, repoRoot, platform));
+  if (others.length)
+    return refuse(
+      others,
+      `the "${STACK_PROJECT}" stack was started from ${others.join(", ")}, not this folder ` +
+        `(${repoRoot})${wipes ? "; this command removes its database and redis volumes" : ""}`,
+    );
+
+  if (workingDirs.includes(""))
+    return refuse(
+      [],
+      `a container of the "${STACK_PROJECT}" stack has no ${WORKING_DIR_LABEL} label, so its owner is unknown`,
+    );
+
+  if (workingDirs.length === 0 && wipes) {
+    if (!volumes)
+      return refuse(
+        [],
+        `no "${STACK_PROJECT}" container is left and docker did not list the project's volumes, so their owner is unknown`,
+      );
+    if (volumes.length)
+      return refuse(
+        [],
+        `no "${STACK_PROJECT}" container is left to prove whose volumes ${volumes.join(", ")} are, ` +
+          "and this command removes them",
+      );
+  }
+  return { ok: true, others: [] };
 }
 
-/** The working dirs of every container in the project, or null when docker does not answer. */
+function docker(run, args) {
+  const r = run("docker", args, { encoding: "utf8" });
+  return r.error || r.status !== 0 ? null : r.stdout;
+}
+
+/** The working dirs of every container in the project (stopped ones too), or null when docker does not answer. */
 export function readStackWorkingDirs(run = spawnSync) {
-  const r = run(
-    "docker",
-    [
-      "ps",
-      "-a",
-      "--filter",
-      `label=com.docker.compose.project=${STACK_PROJECT}`,
-      "--format",
-      `{{.Label "${WORKING_DIR_LABEL}"}}`,
-    ],
-    { encoding: "utf8" },
-  );
-  if (r.error || r.status !== 0) return null;
-  return parseWorkingDirs(r.stdout);
+  const out = docker(run, [
+    "ps",
+    "-a",
+    "--filter",
+    PROJECT_FILTER,
+    "--format",
+    `{{.Label "${WORKING_DIR_LABEL}"}}`,
+  ]);
+  return out === null ? null : parseWorkingDirs(out);
+}
+
+/** The project's named volumes, or null when docker does not answer. */
+export function readStackVolumes(run = spawnSync) {
+  const out = docker(run, ["volume", "ls", "--filter", PROJECT_FILTER, "--format", "{{.Name}}"]);
+  return out === null ? null : parseVolumes(out);
 }
