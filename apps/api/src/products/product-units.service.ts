@@ -26,6 +26,7 @@ import { MAX_UNIT_NAME_LENGTH } from "../units/units.service";
 import { CreateProductUnitDto, UpdateProductUnitDto } from "./dto/product-unit.dto";
 import { readFamilyPriceMode, recipeFamilyIdOf } from "./family-price";
 import { assertUnitPriceWritable } from "./product-units-price-guard";
+import { rematerializePack } from "./pack-rematerialize";
 
 interface PackInfo {
   label: string;
@@ -100,6 +101,12 @@ const UNIT_LINE_TABLES = [
 
 const isUniqueViolation = (e: unknown) => (e as { code?: string } | null)?.code === "P2002";
 
+/** A unit row's five price keys. */
+const PRICE_KEYS = ["price", "priceTier2", "priceTier3", "priceTier4", "priceTier5"] as const;
+/** True when a create DTO or a stored row carries any price (a priced level). */
+const isPriced = (row: Partial<Record<(typeof PRICE_KEYS)[number], unknown>>) =>
+  PRICE_KEYS.some((k) => row[k] != null);
+
 /**
  * CRUD on a product's `ProductUnit` ladder (units_v1). Every rule here protects a money/stock
  * invariant: a line snapshots its factor, so what must never change under an existing document
@@ -127,7 +134,12 @@ export class ProductUnitsService {
   }
 
   create(productId: string, dto: CreateProductUnitDto, actorId: string | null = null) {
-    return this.locked(productId, (tx) => this.createInTransaction(tx, productId, dto, actorId));
+    return this.locked(productId, async (tx) => {
+      const created = await this.createInTransaction(tx, productId, dto, actorId);
+      // W-930 slice 6: a priced level can anchor the pack, so the pack columns follow it (SA-795 h).
+      if (isPriced(dto)) await rematerializePack(tx, productId);
+      return created;
+    });
   }
 
   /**
@@ -241,6 +253,14 @@ export class ProductUnitsService {
         },
         select: UNIT_SELECT,
       });
+      // W-930 slice 6: a price, a factor (descendants included) or the tree moves the ladder the pack may be anchored on.
+      const moved =
+        PRICE_KEYS.some((k) => dto[k] !== undefined) ||
+        factorToBase !== row.factorToBase ||
+        descendants.length > 0 ||
+        dto.parentUnitId !== undefined ||
+        dto.perParent !== undefined;
+      if (moved) await rematerializePack(tx, productId);
       return link ? withNotListed(updated, link) : updated;
     });
   }
@@ -255,7 +275,14 @@ export class ProductUnitsService {
       await this.loadPack(tx, productId);
       const row = await tx.productUnit.findFirst({
         where: { id: unitId, productId },
-        select: { id: true },
+        select: {
+          id: true,
+          price: true,
+          priceTier2: true,
+          priceTier3: true,
+          priceTier4: true,
+          priceTier5: true,
+        },
       });
       if (!row) throw new NotFoundException("Unit not found");
       const child = (await this.siblings(tx, productId)).find((s) => s.parentUnitId === unitId);
@@ -265,6 +292,8 @@ export class ProductUnitsService {
         );
       }
       await tx.productUnit.delete({ where: { id: unitId } });
+      // W-930 slice 6: removing a priced level can move the pack's anchor.
+      if (isPriced(row)) await rematerializePack(tx, productId);
       return { deleted: true };
     });
   }

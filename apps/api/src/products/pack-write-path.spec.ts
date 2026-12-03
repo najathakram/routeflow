@@ -23,6 +23,8 @@ const WRITE_PATH_FILES: readonly string[] = [
   // S9 (K1): the price save/undo write path; it takes the product lock, then the pack columns through `materializePack`.
   "apps/api/src/products/price-state.ts",
   "apps/api/src/products/product-price-write.service.ts",
+  // W-930 slice 6: re-materializes the pack columns from the ladder after a unit edit, under the product lock.
+  "apps/api/src/products/pack-rematerialize.ts",
 ];
 
 /**
@@ -35,7 +37,6 @@ const OUTSIDE_WRITERS: readonly string[] = [
   "apps/api/src/inventory/inventory.service.ts", // variant create from the inventory screens
   "apps/api/src/products/family-price.ts", // propagateFamilyPrice updateMany writes all five columns through pickPriceColumns (computed keys)
   "apps/api/src/products/product-families.service.ts", // family create and edit
-  "apps/api/src/products/product-units.service.ts", // ProductUnit level prices: a real pack writer (materializePack can anchor on a unit row); slice 6 first
   "apps/api/src/products/products.service.ts", // product create, update, bulk edits and the Zoho import
 ];
 
@@ -80,6 +81,18 @@ const PROD_ROWS_WRITE_PATH = "prod rows: write path";
 const PROD_ROWS_TYPED = "prod rows: packAuto 0, typed prices";
 const REACHES_PROD = /railway run|RAILWAY_TCP_PROXY/;
 const ALWAYS_PROD = ["apps/api/scripts/demo-seed.js", "apps/api/prisma/seed.ts"];
+
+/**
+ * W-930 slice 6 (plan-w1504 Lens (b)): files that write ProductUnit level prices and END each such write with
+ * `rematerializePack` (pack-rematerialize.ts), their only path to the Product pack columns. The scan still finds their
+ * ProductUnit writes; they are on the write path through the re-materialize, pinned below.
+ */
+const ROUTED_UNIT_WRITERS: readonly string[] = [
+  "apps/api/src/products/product-units.service.ts", // create, update and remove each end with rematerializePack
+];
+/** A write to the Product model itself (not ProductUnit): a routed file must have none. */
+const PRODUCT_MODEL_WRITE =
+  /\.products?\s*\.\s*(?:create|createMany|update|updateMany|upsert)\s*\(|\bproducts?\s*:\s*\{\s*(?:create|createMany|update|updateMany|upsert|connectOrCreate)\b|INSERT\s+INTO\s+"?Product"?[\s(]|UPDATE\s+"?Product"?\s/;
 
 /** Every listed writer outside the write path, production or not. */
 const LISTED: readonly string[] = [...OUTSIDE_WRITERS, ...NON_PRODUCTION];
@@ -154,6 +167,8 @@ function scan(): string[] {
 const USE_ALLOW: readonly string[] = [
   // S9 (K1): the write path itself; it names assertOrderUnitSwitchAllowed before any order-unit change.
   "apps/api/src/products/product-price-write.service.ts",
+  // W-930 slice 6: the transaction-level re-materialize a unit edit ends with (ProductUnitsService).
+  "apps/api/src/products/pack-rematerialize.ts",
 ];
 const USE_ROOTS = [
   "apps/api/src",
@@ -218,10 +233,25 @@ describe("SA-796 R-4 (F1): the engine's switch and materialize functions have no
 
 describe("SA-795 (h): writers of the pack price columns", () => {
   const found = scan();
-  const outside = found.filter((f) => !WRITE_PATH_FILES.includes(f));
+  const outside = found.filter(
+    (f) => !WRITE_PATH_FILES.includes(f) && !ROUTED_UNIT_WRITERS.includes(f),
+  );
 
   it("no writer outside the write path other than the listed ones", () => {
     expect(outside.filter((f) => !LISTED.includes(f))).toEqual([]);
+  });
+
+  it("W-930 slice 6: a routed unit writer re-materializes and never writes the Product row itself", () => {
+    const src = (f: string) => stripComments(fs.readFileSync(path.join(REPO, f), "utf8"));
+    expect(ROUTED_UNIT_WRITERS.filter((f) => !found.includes(f))).toEqual([]); // still a unit-price writer
+    expect(
+      ROUTED_UNIT_WRITERS.filter(
+        (f) => (src(f).match(/\brematerializePack\s*\(/g) ?? []).length < 3,
+      ),
+    ).toEqual([]);
+    expect(ROUTED_UNIT_WRITERS.filter((f) => PRODUCT_MODEL_WRITE.test(src(f)))).toEqual([]);
+    expect(PRODUCT_MODEL_WRITE.test("tx.product.update({ where, data })")).toBe(true);
+    expect(PRODUCT_MODEL_WRITE.test("tx.productUnit.update({ where, data })")).toBe(false);
   });
 
   it("every listed writer still writes (the lists only shrink)", () => {
