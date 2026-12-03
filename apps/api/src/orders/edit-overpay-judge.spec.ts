@@ -170,14 +170,14 @@ describe("assertEditCannotOverpay", () => {
     seedDelivered();
     cutThirty();
     payments.push(cash(100, { method: "CREDIT_NOTE" }), cash(100, { method: "ADVANCE" }));
-    await expect(judge()).resolves.toBeUndefined();
+    await expect(judge()).resolves.toBeInstanceOf(Array);
   });
 
   it("a VOID payment does not count; an in-flight PENDING check does (it may still clear)", async () => {
     seedDelivered();
     cutThirty();
     payments.push(cash(100, { status: "VOID" }));
-    await expect(judge()).resolves.toBeUndefined();
+    await expect(judge()).resolves.toBeInstanceOf(Array);
     payments.push(cash(100, { method: "CHECK", status: "PENDING" }));
     await expect(judge()).rejects.toMatchObject({
       response: expect.objectContaining({ code: "ORDER_EDIT_WOULD_OVERPAY", excess: 30 }),
@@ -188,20 +188,20 @@ describe("assertEditCannotOverpay", () => {
     seedDelivered();
     cutThirty();
     payments.push(cash(50));
-    await expect(judge()).resolves.toBeUndefined();
+    await expect(judge()).resolves.toBeInstanceOf(Array);
     // an increase after final: the line grows, the projection is above what was paid
     payments.length = 0;
     payments.push(cash(100));
     Object.assign(db.line("oi-1"), { qty: 120, subtotal: 120 });
     Object.assign(db.orders.get("ord-1")!, { subtotal: 120, total: 130 });
-    await expect(judge()).resolves.toBeUndefined();
+    await expect(judge()).resolves.toBeInstanceOf(Array);
   });
 
   it("nothing is restated (skipInPlaceResync, no partials): no lock, no projection, no payment read", async () => {
     seedDelivered();
     cutThirty();
     payments.push(cash(100));
-    await expect(judge({ resync: false, partials: false })).resolves.toBeUndefined();
+    await expect(judge({ resync: false, partials: false })).resolves.toBeInstanceOf(Array);
     expect(sql).toEqual([]);
     expect((prisma as any).invoicePayment.findMany).not.toHaveBeenCalled();
   });
@@ -210,7 +210,7 @@ describe("assertEditCannotOverpay", () => {
     seedDelivered();
     cutThirty();
     payments.push(cash(70));
-    await expect(judge()).resolves.toBeUndefined();
+    await expect(judge()).resolves.toBeInstanceOf(Array);
     payments[0].amount = 70.01; // a cent over
     await expect(judge()).rejects.toBeInstanceOf(ConflictException);
   });
@@ -312,12 +312,14 @@ describe("assertEditCannotOverpay", () => {
       creditNote();
       const held = heldBefore();
       cutThirty(); // 90 -> 60, below the 70 already credited
-      // office and driver after delivery (the re-sync's planned rows), buyer before it (not projected: fails closed)
+      // office and driver after delivery (the re-sync's planned rows); a buyer before it, on the DRAFT mirror the
+      // pre-delivery revert left (not projected: judged on its order line's own cut)
       for (const [role, post] of [
         ["TENANT_ADMIN", true],
         ["DRIVER", true],
         ["CUSTOMER", false],
       ] as const) {
+        if (!post) db.invoices[0].status = "DRAFT";
         // wrong value (unfixed): the judge resolves `false` (200) for all three; nothing refuses the cut
         const err: any = await edit(held, role, post).catch((e) => e);
         expect([role, err]).toEqual([role, expect.any(ConflictException)]);
@@ -326,19 +328,20 @@ describe("assertEditCannotOverpay", () => {
           invoiceId: "inv-1",
           invoiceItemId: "ii-1",
           orderItemId: "oi-1",
+          by: "qty",
           credited: { qty: 70, amount: 70 },
           next: { qty: 60, subtotal: 60 },
         });
-        expect(err.getResponse().message).toContain("can't go below 70");
       }
       // the buyer's edit reaches the floor with no overpay scope: it takes the billing lock itself
       expect(sql.slice(-2)).toEqual(["lock:Order", "lock:Invoices"]);
       expect(db.invoiceUpdateCalls).toHaveLength(0);
       setLine(120); // the same line raised 90 -> 120: an increase always passes
+      await expect(edit(held, "CUSTOMER", false)).resolves.toBe(false);
+      db.invoices[0].status = "SENT";
       await expect(edit(held, "TENANT_ADMIN", true)).resolves.toBe(false);
       setLine(70); // a cut that stays at the credited quantity passes
       await expect(edit(held, "DRIVER", true)).resolves.toBe(false);
-      await expect(edit(held, "CUSTOMER", false)).resolves.toBe(false);
     });
 
     it("REG-B1595 J4: a credit note citing no line refuses a cut ({ uncited: true }), never an increase; no credit = no floor", async () => {

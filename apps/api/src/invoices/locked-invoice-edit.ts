@@ -354,7 +354,7 @@ export function assertModeUnderLock(
 }
 
 /**
- * The one gate of an ISSUED edit under the lock (DRAFT: only the credit floor, B1536). `change` says whether the save can move
+ * The one gate of an ISSUED edit under the lock (DRAFT: nothing to judge here). `change` says whether the save can move
  * money; the money gates (filing lock, unit rewrite, payments, credits, a total of zero) are judged only then, so a
  * figure-free save (notes, due date, terms) goes through on an invoice with a payment waiting. The policy decides every
  * refusal, in its own order, so the screen's button and this PATCH never disagree.
@@ -365,7 +365,7 @@ export async function assertEditableUnderLock(
   edit: IssuedEditCtx,
   change: InvoiceEditChange & { newTax?: number; lines?: ReadonlyArray<EditedLine> | null },
 ): Promise<void> {
-  if (edit.mode === "DRAFT") return assertDraftKeepsCredit(tx, locked, change.lines);
+  if (edit.mode === "DRAFT") return assertDraftKeepsCredit(tx, locked, change.lines); // B1536
   const { invoice: inv } = locked;
   const admin = isAdminInTenant(edit.actor, edit.tenantId);
   // The loader reads only what a MONEY edit is judged on; an order-linked invoice is refused before it matters.
@@ -440,10 +440,7 @@ export async function assertEditableUnderLock(
   await assertIssuedRaiseCredit(tx, inv, edit.creditCheck, change.newTotal); // C-2: a raise vs the limit
 }
 
-/**
- * B1536: a DRAFT save that drops or lowers a line a live credit note or return cites, below what they took, is refused
- * CREDIT (a reverted invoice keeps its credit notes). The credit is read under the lock, and only when the save cuts.
- */
+/** B1536: a DRAFT save may not cut a line below what a live credit note or return took (a reverted invoice keeps them). */
 async function assertDraftKeepsCredit(
   tx: any,
   locked: LockedInvoiceForEdit,

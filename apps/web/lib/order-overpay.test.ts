@@ -1,4 +1,8 @@
-import { orderOverpayCopy, parseOrderEditWouldOverpay } from "./order-overpay";
+import {
+  orderOverpayCopy,
+  parseOrderEditBelowCredit,
+  parseOrderEditWouldOverpay,
+} from "./order-overpay";
 import { codedToastCopy } from "./generic-toast-copy";
 
 const RAW = "server text: invoice INV-1 paid 100 exceeds 80";
@@ -62,5 +66,49 @@ describe("orderOverpayCopy", () => {
     const copy = codedToastCopy(e409());
     expect(copy).toBeTruthy();
     expect(copy).not.toContain("server text");
+  });
+});
+
+describe("REG-B1595 C4: parseOrderEditBelowCredit (fixed copy and the link, never the server text)", () => {
+  const below = (over: Record<string, unknown> = {}) =>
+    e409({
+      code: "ORDER_EDIT_BELOW_CREDIT",
+      message: RAW,
+      invoiceId: "inv-1",
+      creditNoteId: "cn-1",
+      productName: "Acme Cola",
+      by: "qty",
+      credited: { qty: 4, amount: 40 },
+      ...over,
+    });
+  it("a quantity floor names the line and the lowest quantity, and links the credit note", () => {
+    const got = parseOrderEditBelowCredit(below())!;
+    expect(got.href).toBe("/credit-notes/cn-1");
+    expect(got.copy).toMatch(/^Acme Cola can't go below 4: the credit note .*void the credit note/);
+    expect(got.copy).not.toContain("server text");
+  });
+  it("a money floor says the money, not the quantity", () => {
+    const { copy } = parseOrderEditBelowCredit(below({ by: "money" }))!;
+    expect(copy).toContain("billed below $40.00");
+    expect(copy).not.toContain("below 4:");
+  });
+  it("a removed line says removed, a swapped one says change product", () => {
+    const gone = below({ by: "product", next: { qty: 0, subtotal: 0 } });
+    expect(parseOrderEditBelowCredit(gone)!.copy).toMatch(/^Acme Cola can't be removed:/);
+    const swap = below({ by: "product", next: { qty: 10, subtotal: 100 } });
+    expect(parseOrderEditBelowCredit(swap)!.copy).toMatch(/can't change product:/);
+  });
+  it("a return-only floor says the return, never the credit note, and links the invoice", () => {
+    const got = parseOrderEditBelowCredit(below({ creditNoteId: null }))!;
+    expect(got.href).toBe("/invoices/inv-1");
+    expect(got.copy).toMatch(/the return already covers it.*cancel the return first/);
+    expect(got.copy).not.toMatch(/credit note/);
+  });
+  it("an uncited credit note gets its own copy; other codes are null", () => {
+    expect(parseOrderEditBelowCredit(below({ uncited: true }))!.copy).toMatch(
+      /isn't tied to a line/,
+    );
+    expect(parseOrderEditBelowCredit(e409())).toBeNull();
+    expect(codedToastCopy(below())).not.toContain("server text");
   });
 });

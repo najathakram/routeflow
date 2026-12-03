@@ -144,10 +144,9 @@ export function invoiceEditDecision(
   change?: InvoiceEditChange,
 ): InvoiceEditDecision {
   if (i.status === InvoiceStatus.DRAFT) {
-    // B1536: a draft save that cuts a credited line below its credit refuses; `lineChanges` here are the save's cuts
-    // only (`cutsOf`), so an increase never refuses, and the detail read (none) reads EDIT as before.
-    const cuts = Object.keys(change?.lineChanges ?? {}).length > 0;
-    if (cuts && creditRefusalOf(i, change)) return refuse("CREDIT", i);
+    // B1536: a draft save's `lineChanges` are its cuts only (`cutsOf`); the detail read (none) is EDIT as before
+    if (Object.keys(change?.lineChanges ?? {}).length && creditRefusalOf(i, change))
+      return refuse("CREDIT", i);
     return { action: i.orderId && i.pendingMirror ? "EDIT_ORDER" : "EDIT", blocked: null };
   }
   if (i.status === InvoiceStatus.VOID) return refuse("VOID", i);
@@ -188,41 +187,37 @@ export function invoiceEditDecision(
 
 const PAID_STATUSES: readonly string[] = [InvoiceStatus.PARTIAL, InvoiceStatus.PAID];
 
-/** A credited quantity is Decimal(10,3); this is the credit headroom's own quantity allowance (line-credit-headroom.ts EPS). */
-const QTY_EPS = 0.001;
-
 /**
  * IF-2a: does a money edit cut into what a credit note or a return already took? A cited line refuses when its new
  * quantity is below credited plus returned, its new subtotal is below the money credited, or its product changes
  * (treated as a removal). A credit note citing no line refuses every money edit (Lens Q1). Other lines, and
- * increases, pass. The detail read (no `lineChanges`) judges only the uncited case. B1595: the one rule, exported, and
- * it names what refused (the order door's floor puts the line in its 409).
+ * increases, pass. The detail read (no `lineChanges`) judges only the uncited case. B1595: says which line, and why.
  */
+/** A credited quantity is Decimal(10,3); this is the credit headroom's own quantity allowance (line-credit-headroom.ts EPS). */
+const QTY_EPS = 0.001;
+
 export function creditRefusalOf(
   i: Pick<InvoiceEditInputs, "creditByLine" | "uncitedCredit">,
   change?: InvoiceEditChange,
-): { lineId: string } | { uncited: true } | null {
+): { lineId: string; by: "product" | "qty" | "money" } | { uncited: true } | null {
   if (i.uncitedCredit) return { uncited: true };
   const changes = change?.lineChanges ?? {};
   for (const [lineId, credited] of Object.entries(i.creditByLine ?? {})) {
     const next = changes[lineId];
     if (!next) continue;
-    if (next.productChanged) return { lineId };
-    if (next.qty < credited.qty - QTY_EPS) return { lineId };
+    if (next.productChanged) return { lineId, by: "product" };
+    if (next.qty < credited.qty - QTY_EPS) return { lineId, by: "qty" };
     // The credit-note headroom lets a line's credits exceed its subtotal by its drift allowance (SA-1054 A-3): same here.
     if (
       roundMoney(credited.amount) >
       roundMoney(next.subtotal) + creditDriftTol(credited.items ?? 0)
     )
-      return { lineId };
+      return { lineId, by: "money" };
   }
   return null;
 }
 
-/**
- * B1595 (B1593 decision R2): only what a change LOWERS (quantity or money), drops, or moves to another product; an
- * increase or an untouched line is left out, so the floor of the order door and the draft door never refuses an increase.
- */
+/** B1595 (decision R2): only the lines a change lowers, drops or re-products, so an increase never meets the floor. */
 export function cutsOf(
   stored: ReadonlyArray<{ id: string; qty?: unknown; subtotal?: unknown }>,
   changes: NonNullable<InvoiceEditChange["lineChanges"]>,

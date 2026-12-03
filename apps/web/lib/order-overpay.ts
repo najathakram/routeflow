@@ -13,12 +13,15 @@ export interface OrderOverpayInfo {
 
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
-export function parseOrderEditWouldOverpay(err: unknown): OrderOverpayInfo | null {
+function body409(err: unknown, code: string): Record<string, unknown> | null {
   const res = (err as { response?: { status?: number; data?: Record<string, unknown> } } | null)
     ?.response;
-  if (res?.status !== 409 || res.data?.code !== API_ERROR_CODES.ORDER_EDIT_WOULD_OVERPAY)
-    return null;
-  const d = res.data;
+  return res?.status === 409 && res.data?.code === code ? res.data : null;
+}
+
+export function parseOrderEditWouldOverpay(err: unknown): OrderOverpayInfo | null {
+  const d = body409(err, API_ERROR_CODES.ORDER_EDIT_WOULD_OVERPAY);
+  if (!d) return null;
   return {
     invoiceId: typeof d.invoiceId === "string" ? d.invoiceId : null,
     paid: num(d.paid),
@@ -44,3 +47,30 @@ export const ORDER_OVERPAY_GENERIC_COPY = orderOverpayCopy({
   projectedTotal: null,
   excess: null,
 });
+
+/** B1595: `409 ORDER_EDIT_BELOW_CREDIT` (a cut below what a credit note or return took): fixed copy and where to go. */
+type BelowCredit = { copy: string; href: string | null };
+export function parseOrderEditBelowCredit(err: unknown): BelowCredit | null {
+  const d = body409(err, API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT);
+  if (!d) return null;
+  const str = (v: unknown) => (typeof v === "string" && v.trim() ? v : null);
+  const [cn, inv] = [str(d.creditNoteId), str(d.invoiceId)];
+  const href = cn ? `/credit-notes/${cn}` : inv ? `/invoices/${inv}` : null;
+  if (d.uncited === true) return { href, copy: ORDER_BELOW_CREDIT_UNCITED_COPY };
+  const c = (d.credited ?? {}) as Record<string, unknown>;
+  const [qty, amount] = [num(c.qty), num(c.amount)];
+  const low =
+    d.by === "money" && amount !== null
+      ? `be billed below ${fmt(amount)}`
+      : d.by === "product"
+        ? num((d.next as { qty?: unknown } | undefined)?.qty) === 0
+          ? "be removed" // no heirs: the line was deleted, not swapped
+          : "change product"
+        : `go below ${qty ?? "that"}`;
+  const what = cn ? "the credit note" : "the return";
+  const name = str(d.productName) ?? "This item";
+  const exit = `Change it back, or ${cn ? "void" : "cancel"} ${what} first.`;
+  return { href, copy: `${name} can't ${low}: ${what} already covers it. ${exit}` };
+}
+const ORDER_BELOW_CREDIT_UNCITED_COPY =
+  "A credit note on this invoice isn't tied to a line, so its amounts can't be lowered. Fix or void the credit note first.";

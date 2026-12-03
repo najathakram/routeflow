@@ -42,6 +42,7 @@ const NOT_SHOWN: Record<string, string> = {
   "invoices/partial-price-follow.ts": "reprices by line id",
   "invoices/price-adjustment-ledger.ts": "ledger lines by id",
   "invoices/split-invoice-retry.ts": "a comment names the read",
+  "orders/edit-overpay-judge.ts": "matches lines by id for the credit floor (B1595)",
   "orders/open-order-lines.ts": "sums",
   "returns/inline-returns-pricing.ts": "caps a return credit at the last paid price (W-1316)",
   "returns/inline-returns-quote.service.ts": "matches lines for a return",
