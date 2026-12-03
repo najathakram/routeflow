@@ -40,6 +40,10 @@ const LIVE = { status: { not: "VOID" as const } };
 type Row = {
   id: string;
   invoiceId: string;
+  /** The tender shape `counterPay.assertOpen` judges (method, status, checkStatus, group). */
+  method: string;
+  status: string;
+  checkStatus: string | null;
   paymentGroupId: string | null;
   paidAt: Date | string | null;
   amount: unknown;
@@ -48,6 +52,9 @@ type Row = {
 const ROW_SELECT = {
   id: true,
   invoiceId: true,
+  method: true,
+  status: true,
+  checkStatus: true,
   paymentGroupId: true,
   paidAt: true,
   amount: true,
@@ -271,7 +278,7 @@ export async function bounceCheckInTx(
     const reconciled = expected === actual;
     if (!reconciled)
       log.warn(
-        `check bounce: advance ${advanceId} balance ${actual} does not reconcile to ${expected} (payment ${plan.set.clickedId})`,
+        `check bounce: advance ${advanceId} balance does not reconcile to its live uses (payment ${plan.set.clickedId})`,
       );
     const why: payAudit.PaymentVoidWhy = {
       ...payAudit.staffVoid(ctx.by),
