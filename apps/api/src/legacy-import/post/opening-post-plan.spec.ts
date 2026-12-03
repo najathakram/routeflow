@@ -1,5 +1,11 @@
 import { markerCandidates, openingMarker } from "./opening-marker";
-import { planOpeningPost, type OpeningPlanInput, type OpeningPlanRow } from "./opening-post-plan";
+import { signedCents } from "../opening-balance/open-items-reconcile";
+import {
+  planOpeningPost,
+  type OpeningPlan,
+  type OpeningPlanInput,
+  type OpeningPlanRow,
+} from "./opening-post-plan";
 
 /**
  * REG-IF3B PR6 (panel 2026-12-03 if3b-post-opening-items, rulings 1, 3, 5): the pure opening-items planner. It never
@@ -70,6 +76,20 @@ describe("REG-IF3B PR6 planOpeningPost", () => {
     expect(c.sourceNetCents).toBe(17000);
     expect(c.hold).toEqual({ code: "TOTALS_DIFFER", amountCents: 2000 });
     expect(plan.totals).toMatchObject({ invoices: 0, credits: 0, netCents: 0, heldCustomers: 1 });
+  });
+
+  it("pc-6 F2: a held item's text joins its customer the way staging binds (normalised name), never a new group", () => {
+    const base = input([row({ sourceCustomerKey: "Acme Foods", balance: 100 })]);
+    const plan = planOpeningPost({
+      ...base,
+      sourceAmounts: [...base.sourceAmounts, { customer: "ACME FOODS.", balance: 20 }],
+      errorItemCustomerKeys: ["ACME FOODS."],
+    });
+    expect(plan.customers).toHaveLength(1);
+    expect(plan.customers[0].customerId).toBe("c-1");
+    expect(plan.customers[0].sourceNetCents).toBe(12000);
+    expect(plan.customers[0].hold).toEqual({ code: "TOTALS_DIFFER", amountCents: 2000 });
+    expect(plan.totals).toMatchObject({ invoices: 0, netCents: 0, heldCustomers: 1 });
   });
 
   it("a removed customer holds CUSTOMER_REMOVED; rows with no customer hold NO_CUSTOMER", () => {
@@ -144,6 +164,75 @@ describe("REG-IF3B PR6 planOpeningPost", () => {
       pastDue: 1,
       heldCustomers: 0,
     });
+  });
+
+  it("R-IF3B-6a: a customer whose only file items are errors is held, never dropped", () => {
+    const base = input([row({ balance: 100 })]);
+    const beta = { customer: "Beta Shop", balance: 250 };
+    const plan = planOpeningPost({
+      ...base,
+      sourceAmounts: [...base.sourceAmounts, beta],
+      errorItemCustomerKeys: ["Beta Shop"],
+    });
+    expect(plan.customers).toHaveLength(2);
+    expect(plan.customers[1]).toEqual({
+      customerId: null,
+      sourceCustomerKeys: ["Beta Shop"],
+      items: [],
+      stagedNetCents: 0,
+      sourceNetCents: 25000,
+      hold: { code: "HAS_ERROR_ITEM" },
+    });
+    expect(plan.totals.heldCustomers).toBe(1);
+    const noError = planOpeningPost({ ...base, sourceAmounts: [...base.sourceAmounts, beta] });
+    expect(noError.customers[1].hold).toEqual({ code: "TOTALS_DIFFER", amountCents: 25000 });
+  });
+
+  it("R-IF3B-6a pin: every file amount stays in the plan (customers' source nets plus reversed items)", () => {
+    const fileCents = (i: OpeningPlanInput) =>
+      i.sourceAmounts.reduce((a, s) => a + signedCents(s.balance), 0);
+    const planCents = (p: OpeningPlan) =>
+      p.customers.reduce((a, c) => a + c.sourceNetCents, 0) +
+      p.customers
+        .flatMap((c) => c.items)
+        .filter((i) => i.state === "REVERSED")
+        .reduce((a, i) => a + (i.kind === "CREDIT" ? -i.amountCents : i.amountCents), 0);
+    const voided = row({ balance: 30 });
+    const zeroed = row({ kind: "CREDIT_MEMO", balance: 5 });
+    const rows = [
+      row({ balance: 100 }),
+      row({ sourceCustomerKey: "ACME FOODS.", balance: 50 }),
+      voided,
+      zeroed,
+      row({ customerId: null, sourceCustomerKey: "Nobody", balance: 7.5 }),
+      row({
+        customerId: "c-gone",
+        sourceCustomerKey: "Gone Ltd",
+        kind: "CREDIT_MEMO",
+        balance: 12,
+      }),
+    ];
+    const base = input(rows, {
+      posted: new Map([
+        [openingMarker(voided), "REVERSED"],
+        [openingMarker(zeroed), "REVERSED"],
+      ]),
+      removedCustomerIds: ["c-gone"],
+    });
+    const fixtures: OpeningPlanInput[] = [
+      base,
+      {
+        ...base,
+        sourceAmounts: [
+          ...base.sourceAmounts,
+          { customer: "ACME FOODS.", balance: 20 },
+          { customer: "Beta Shop", balance: 250 },
+          { customer: "Credit Only", balance: -40 },
+        ],
+        errorItemCustomerKeys: ["ACME FOODS.", "Beta Shop"],
+      },
+    ];
+    for (const f of fixtures) expect(planCents(planOpeningPost(f))).toBe(fileCents(f));
   });
 
   it("an ERROR item with the totals still equal holds HAS_ERROR_ITEM", () => {
