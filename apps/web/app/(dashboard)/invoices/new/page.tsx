@@ -84,6 +84,7 @@ import { bumpInvoiceLine, scanLevelForHit, seedLineQty } from "../invoice-scan-l
 import { InlineCreateProductModal } from "@/components/InlineCreateProductModal";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
 import { useTenantToday } from "@/lib/tenant-timezone";
+import { useInvoiceStartMode } from "@/lib/api/invoice-start-mode";
 import { dateIfNotToday } from "@/lib/counter-order-date";
 import { CounterDateChip } from "../../orders/_components/CounterDateChip";
 import { getDaysForTerms, addDaysIso } from "@/lib/invoice-terms";
@@ -830,6 +831,17 @@ export default function NewInvoicePage() {
 
   // Which kind of invoice the operator is creating, chosen on the basis screen.
   const [basis, setBasis] = React.useState<"existing" | "newSale" | "standalone" | null>(null);
+  // IF-1b: a business in `sale` start mode opens straight on the New sale form, once per visit (a restored draft's own
+  // basis wins, and the "Bill an existing order / Other charge" link can still reach the chooser). Every other
+  // business, and any failed read, keeps the chooser.
+  const startMode = useInvoiceStartMode().data;
+  const saleStart = startMode === "sale";
+  const startApplied = React.useRef(false);
+  React.useEffect(() => {
+    if (!startMode || startApplied.current) return;
+    startApplied.current = true;
+    if (startMode === "sale") setBasis((cur) => cur ?? "newSale");
+  }, [startMode]);
   // New-sale only: are the goods going out today? Yes = van/cash sale (order
   // delivered + invoice sent now); No = bill before delivery (PENDING order + draft).
   const [deliveredNow, setDeliveredNow] = React.useState(true);
@@ -2208,13 +2220,13 @@ export default function NewInvoicePage() {
         )}
       >
         {draftBanner}
-        {/* Back to the basis chooser */}
+        {/* Back to the basis chooser (IF-1b: in sale start mode it names the other two ways in) */}
         <button
           onClick={() => setBasis(null)}
           className="flex items-center gap-1.5 text-sm text-navy/70 hover:text-navy transition-colors"
         >
           <ArrowLeft className="h-4 w-4" />
-          Change
+          {saleStart && isSale ? "Bill an existing order / Other charge" : "Change"}
         </button>
 
         <h1 className="text-2xl font-bold text-navy">{isSale ? "New sale" : "Other charge"}</h1>
@@ -3218,7 +3230,7 @@ export default function NewInvoicePage() {
                   loading={createSale.isPending}
                   disabled={createSale.isPending || saleLocked || priceBlocked}
                 >
-                  Create sale &amp; invoice
+                  {saleStart ? "Create invoice" : "Create sale & invoice"}
                 </WriteButton>
               ) : (
                 // Deliver later → only create the draft. It mirrors the order and

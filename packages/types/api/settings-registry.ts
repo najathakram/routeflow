@@ -108,6 +108,8 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   cfg("settings.receiptFooter", "/settings?tab=profile"),
   // IF-9b: the business's default rows per page on lists (a person's own pick wins).
   cfg("lists.defaultPageSize", "/settings?tab=profile"),
+  // IF-1b: what New invoice opens on (chooser or sale); a tenant admin sets it on Settings > Invoicing.
+  cfg("invoices.startMode", "/settings?tab=invoicing", { adminOnly: true }),
   ...[
     "fromName",
     "fromEmail",
