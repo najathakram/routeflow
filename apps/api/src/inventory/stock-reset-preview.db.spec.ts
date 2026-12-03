@@ -11,6 +11,9 @@
  *  X1   cross-tenant: a chosen product id of ANOTHER tenant refuses the preview (400 RESET_UNKNOWN_PRODUCTS); a
  *       category of the same name in the other tenant is never counted; another tenant's family is never followed.
  *  X2   nothing is written: product stock, sessions, lines and movements are unchanged after every preview.
+ *  O1   openOrderCount counts this tenant's PENDING and CONFIRMED orders with a line on an eligible product, each once.
+ *  U1   a missing id and another tenant's id refuse with the SAME code and message; a chosen inactive or FAMILY
+ *       product is never "unknown", it is left out with its own reason.
  */
 import { randomUUID } from "crypto";
 import { describeDb } from "../common/testing/db-spec";
@@ -41,6 +44,9 @@ describeDb("Row 562 S2a - the stock reset preview (real Postgres)", () => {
   afterAll(async () => {
     for (const tenantId of tenants) {
       try {
+        await prisma.orderItem.deleteMany({ where: { tenantId } });
+        await prisma.order.deleteMany({ where: { tenantId } });
+        await prisma.customer.deleteMany({ where: { tenantId } });
         await prisma.stockCountLine.deleteMany({ where: { tenantId } });
         await prisma.stockCountSession.deleteMany({ where: { tenantId } });
         await prisma.productUnit.deleteMany({ where: { tenantId } });
@@ -80,7 +86,56 @@ describeDb("Row 562 S2a - the stock reset preview (real Postgres)", () => {
       ({ sub: user.id, role: r, tenantId: tenant.id, username: slug }) as any;
     const preview = (body: any, r?: string) =>
       ctx.run(tenant.id, () => svc.preview(viewer(r), body));
-    return { tenantId: tenant.id, userId: user.id, product, preview };
+    let orders = 0;
+    let customerId: string | null = null;
+    /** One order of `status` with `lines` order lines, each 1 piece of `productId`. */
+    const order = async (status: string, productId: string, lines = 1) => {
+      if (!customerId) {
+        const buyer = await prisma.user.create({
+          data: {
+            email: `${slug}-buyer@example.invalid`,
+            username: `${slug}-buyer`,
+            role: "CUSTOMER",
+            tenantId: tenant.id,
+          } as any,
+        });
+        customerId = (
+          await prisma.customer.create({
+            data: {
+              userId: buyer.id,
+              businessName: `562 ${slug}`,
+              contactName: "562",
+              tenantId: tenant.id,
+            } as any,
+          })
+        ).id;
+      }
+      orders += 1;
+      const o = await prisma.order.create({
+        data: {
+          customerId,
+          tenantId: tenant.id,
+          status: status as never,
+          orderNumber: `562-${RUN}-${seq}-${orders}`,
+          subtotal: "1",
+          total: "1",
+        } as any,
+      });
+      for (let i = 0; i < lines; i++) {
+        await prisma.orderItem.create({
+          data: {
+            orderId: o.id,
+            productId,
+            tenantId: tenant.id,
+            qty: 1,
+            unitPrice: 1,
+            subtotal: 1,
+          } as any,
+        });
+      }
+      return o;
+    };
+    return { tenantId: tenant.id, userId: user.id, product, preview, order };
   }
 
   const chosen = (extra: Record<string, unknown>) => ({
@@ -91,6 +146,7 @@ describeDb("Row 562 S2a - the stock reset preview (real Postgres)", () => {
     ...extra,
   });
   const err = (e: any) => ({ status: e?.getStatus?.(), code: e?.getResponse?.()?.code });
+  const fullErr = (e: any) => ({ status: e?.getStatus?.(), body: e?.getResponse?.() });
 
   /** Everything a preview must never change. */
   async function snapshot(tenantId: string) {
@@ -308,5 +364,62 @@ describeDb("Row 562 S2a - the stock reset preview (real Postgres)", () => {
     });
     expect(all.sample.map((s) => s.productId).sort()).toEqual([mine.id, orphan.id].sort());
     expect(await snapshot(b.tenantId)).toEqual(beforeB);
+  });
+
+  it("O1 openOrderCount: PENDING and CONFIRMED count once each; DRAFT, DELIVERED, CANCELLED and another tenant's do not", async () => {
+    const w = await world("o1");
+    const other = await world("o1x");
+    const p = await w.product({ name: "Ordered" });
+    const theirs = await other.product({ name: "Ordered elsewhere" });
+    await w.order("PENDING", p.id, 2); // two lines, one order
+    await w.order("CONFIRMED", p.id);
+    for (const status of ["DRAFT", "DELIVERED", "CANCELLED"]) await w.order(status, p.id);
+    await other.order("PENDING", theirs.id);
+    const before = await snapshot(w.tenantId);
+
+    const preview = await w.preview({
+      scope: chosen({ productIds: [p.id] }),
+      target: { qty: 0, unitLabel: null },
+      includeInactive: false,
+    });
+    console.log(`562-O1 observed: openOrderCount=${preview.openOrderCount}`);
+    expect(preview.openOrderCount).toBe(2);
+    expect(await snapshot(w.tenantId)).toEqual(before);
+  });
+
+  it("U1 a missing id and another tenant's id refuse identically; chosen inactive and FAMILY products are left out, not unknown", async () => {
+    const a = await world("u1a");
+    const b = await world("u1b");
+    const mine = await a.product({ name: "Mine" });
+    const theirs = await b.product({ name: "Theirs" });
+    const off = await a.product({ name: "Off", isActive: false });
+    const fam = await a.product({ name: "Family", kind: "FAMILY", currentStock: 0 });
+    const ask = (ids: string[]) =>
+      a
+        .preview({
+          scope: chosen({ productIds: ids }),
+          target: { qty: 0, unitLabel: null },
+          includeInactive: false,
+        })
+        .catch((e) => e);
+
+    const missing = fullErr(await ask([mine.id, randomUUID()]));
+    const foreign = fullErr(await ask([mine.id, theirs.id]));
+    console.log(
+      `562-U1 observed: missing=${JSON.stringify(missing)} foreign=${JSON.stringify(foreign)}`,
+    );
+    expect(missing).toEqual({
+      status: 400,
+      body: {
+        code: "RESET_UNKNOWN_PRODUCTS",
+        message: "Some chosen products were not found. Refresh and choose again.",
+      },
+    });
+    expect(foreign).toEqual(missing);
+
+    const kept = await ask([mine.id, off.id, fam.id]);
+    expect(kept).not.toBeInstanceOf(Error);
+    expect(kept.productCount).toBe(1);
+    expect(kept.excluded).toMatchObject({ INACTIVE: 1, FAMILY: 1 });
   });
 });

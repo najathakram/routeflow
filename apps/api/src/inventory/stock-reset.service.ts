@@ -20,8 +20,8 @@ import { maySeeCost } from "../common/cost-fields";
 import { operatorDeniedGroups } from "../auth/permissions/operator-denied-groups";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { PrismaService } from "../prisma/prisma.service";
-import { effectiveCategoryWhere, uncategorizedWhere } from "../products/effective-category-where";
 import type { StockResetPreviewDto } from "./dto/stock-reset.dto";
+import { resetScopeWhere } from "./stock-reset-resolver";
 import {
   STOCK_RESET_EXCLUDE_REASONS,
   STOCK_RESET_LIMITS,
@@ -72,7 +72,7 @@ export class StockResetService {
     if (!tenantId) throw new BadRequestException("A tenant context is required.");
     const db = this.prisma.forTenant();
 
-    const where = await this.scopeWhere(scope, tenantId);
+    const where = await resetScopeWhere(db, scope, tenantId);
     const inScope = await db.product.count({ where });
     if (inScope > STOCK_RESET_LIMITS.maxProducts) {
       throw new BadRequestException({
@@ -249,41 +249,6 @@ export class StockResetService {
       sample,
       lastReset,
     };
-  }
-
-  /**
-   * PLAN §2.1: All = every product of the tenant. Chosen = the effective categories, "No category", and the chosen
-   * products, where a chosen family brings its variants. A chosen id that is not a product of this tenant refuses the
-   * whole preview (400): the reset never silently drops a pick, and never reads another tenant's product.
-   */
-  private async scopeWhere(
-    scope: StockResetScope,
-    tenantId: string,
-  ): Promise<Prisma.ProductWhereInput> {
-    if (scope.kind === "all") return { tenantId };
-    const ids = scope.productIds ?? [];
-    if (ids.length) {
-      const found = await this.prisma
-        .forTenant()
-        .product.count({ where: { tenantId, id: { in: ids } } });
-      if (found !== ids.length) {
-        throw new BadRequestException({
-          code: API_ERROR_CODES.RESET_UNKNOWN_PRODUCTS,
-          message: "Some chosen products were not found. Refresh and choose again.",
-        });
-      }
-    }
-    const arms: Prisma.ProductWhereInput[] = [
-      ...(scope.categories ?? []).map(
-        (c) => effectiveCategoryWhere(c, tenantId) as Prisma.ProductWhereInput,
-      ),
-      ...(scope.includeUncategorized
-        ? [uncategorizedWhere(tenantId) as Prisma.ProductWhereInput]
-        : []),
-      ...(ids.length ? [{ id: { in: ids } }, { parentProductId: { in: ids } }] : []),
-    ];
-    // Nothing chosen: an empty scope, never "everything".
-    return arms.length ? { tenantId, OR: arms } : { tenantId, id: { in: [] } };
   }
 
   private async lastReset(tenantId: string): Promise<StockResetPreview["lastReset"]> {
