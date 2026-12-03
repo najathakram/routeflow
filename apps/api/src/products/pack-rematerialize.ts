@@ -29,7 +29,8 @@ import { PRODUCT_SELECT, UNIT_PRICE_SELECT, packViewOf } from "./product-price-g
  *     prices"); nothing is re-materialized, the five columns stay the family's copy and `propagateFamilyPrice` stays
  *     their only writer.
  *   - "family-page" (the FAMILY itself): re-materialize, then in the same tx, only when a price column changed, take
- *     the family row and propagate (pack lock -> family row -> recipes, as the family save). Variants are not moved.
+ *     the family row and propagate (pack lock -> family row -> recipes, as the family save), in mode ON only. Variants are
+ *     not moved. In mode off a FAMILY is case 3: its own pack re-materializes and nothing propagates.
  *   - "own" (STANDARD, every VARIANT, a recipe with the override, anything in mode off): re-materialize.
  */
 export async function rematerializePack(
@@ -82,7 +83,9 @@ export async function rematerializePack(
       priceRevision: { increment: 1 },
     },
   });
-  if (authority === "family-page" && !pricesSame) {
+  // Mode off: the family save propagates nothing ("Off = nothing runs"), so neither does a unit edit; the FAMILY's own
+  // pack re-materializes as case 3.
+  if (authority === "family-page" && ctx.mode === "on" && !pricesSame) {
     await lockFamilyRow(db, ctx.tenantId, productId);
     await propagateFamilyPrice(db, { tenantId: ctx.tenantId, familyId: productId });
   }

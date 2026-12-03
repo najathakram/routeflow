@@ -211,4 +211,29 @@ describe("R-1315: who re-materializes after a unit edit (priceAuthority, base le
     expect(db.product.updateMany).not.toHaveBeenCalled();
     expect(audits).toHaveLength(0);
   });
+
+  it("T6-off: a FAMILY in mode off, a factor edit: its own pack re-materializes and no recipe, override or variant moves", async () => {
+    const { service, product, units, others, audits, db } = world({
+      kind: "FAMILY",
+      mode: "off",
+      anchorLabel: "Case",
+    });
+    const before = { r1: priceCols(others.r1), r2: priceCols(others.r2), v1: priceCols(others.v1) };
+    await service.update("p1", "u6", { factorToBase: 8 } as any);
+    log("T6-off family", cols(product));
+    log("T6-off r1 / r2 / v1", {
+      r1: priceCols(others.r1),
+      r2: priceCols(others.r2),
+      v1: priceCols(others.v1),
+    });
+    expect(cols(product)).toEqual(expected(product, units));
+    expect(cols(product).pricePerUnit).not.toBe(48);
+    expect({
+      r1: priceCols(others.r1),
+      r2: priceCols(others.r2),
+      v1: priceCols(others.v1),
+    }).toEqual(before);
+    expect(audits.filter((a) => a.action === "PRODUCT_FAMILY_PRICE_PROPAGATED")).toHaveLength(0);
+    expect(db.product.updateMany).not.toHaveBeenCalled();
+  });
 });
