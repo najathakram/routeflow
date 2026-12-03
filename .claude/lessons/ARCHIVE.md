@@ -5124,3 +5124,17 @@ citations, closed-out with its own post-init assertion guard).
 - **Root cause:** GitHub recomputes the PR merge ref lazily; a check that ran before master moved (or after a close/reopen) tested the old base. "All green" was true of a different commit than the one the merge would create.
 - **Lesson:** **Before merging, confirm the checks ran on a merge ref whose base is the CURRENT master: `pulls/N`'s `merge_commit_sha` must have current master among its parents (the run log's "Merge X into Y" names it). If not, update the branch (a merge commit, never a force push), check the PR's own patch-id is unchanged, get the reviewer's re-pin at the new head, and wait for fresh checks; a green from an older base is not a gate. Exception: a master delta disjoint from the PR in files AND package needs no rerun (the base only moved somewhere the PR cannot reach); any shared module reruns.**
 - **Guard:** the lead's merge procedure (update-branch, then fresh CI) and the memory note on close/reopen testing a stale merge ref; none automatic. Cf. [[L-323]].
+
+### L-125 · 2026-09-14 · domain · W1 billing anchor
+
+- **Symptom:** a fix for billing-period drift was about to derive each tenant's cycle anchor from
+  `TenantSubscription.createdAt`, the only date on the row — moving real charge dates for anyone
+  whose row predates their subscription.
+- **Root cause:** several paths create that row without subscribing, so its creation date is not
+  the anchor; no column stores one.
+- **Lesson:** **Never infer a money-bearing date from a column that merely happens to hold a
+  date. Check every writer of the row before treating a field as the thing you need — if none of
+  them means it, the honest fix is a column and a migration. Shipping half a fix beats shipping
+  a wrong charge date.**
+- **Guard:** the time-of-day half shipped alone; the drift half is filed, blocked on an
+  `anchorDay` column. Sibling [[L-118]].
