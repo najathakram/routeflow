@@ -638,7 +638,7 @@ function lineWrites(node: ts.Node, sf: ts.SourceFile): string[] {
  *
  * LIMIT (same class as this file's other documented limits): only DIRECT table calls are checked —
  * a nested `lineItems`/`items` relation write is invisible here, same as `lineWrites` already
- * documents for its own NULL-tenant/B635 blind spots. No currently-classified row relies on a
+ * documents for its own NULL-tenant blind spots. No currently-classified row relies on a
  * nested write to set `trackedCategoryId`, so this is a real, not theoretical, narrowing.
  */
 function writeDataLiteralsWithKey(node: ts.Node, sf: ts.SourceFile, key: string): ts.Node[] {

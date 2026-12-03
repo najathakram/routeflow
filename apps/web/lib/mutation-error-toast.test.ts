@@ -262,6 +262,53 @@ describe("handleMutationError - 403 READ_ONLY while a payment is owed (B4)", () 
     );
   });
 
+  it("AUTOPAY-1 W1: the server offers Pay now: the admin's action is Pay now (to Billing), for any reason", () => {
+    for (const readOnlyReason of ["trial_expired", "trial_cancelled"]) {
+      const toast = jest.fn();
+      const push = jest.fn();
+      handleMutationError(
+        readOnly,
+        {},
+        toast,
+        { push },
+        {
+          view: () => ({ status: "READ_ONLY", readOnlyReason, selfPay: { eligible: true } }) as any,
+          refresh: jest.fn(),
+          isAdmin: () => true,
+        },
+      );
+      expect(toast.mock.calls[0][0].action).toMatchObject({ label: "Pay now" });
+      toast.mock.calls[0][0].action.onClick();
+      expect(push).toHaveBeenCalledWith("/settings/billing");
+    }
+  });
+
+  it("F12: the read-only toast on /settings/billing has no Pay now action (the page has its own)", () => {
+    window.history.pushState({}, "", "/settings/billing");
+    try {
+      const toast = jest.fn();
+      handleMutationError(
+        readOnly,
+        {},
+        toast,
+        { push: jest.fn() },
+        {
+          view: () =>
+            ({
+              status: "READ_ONLY",
+              readOnlyReason: "trial_expired",
+              selfPay: { eligible: true },
+            }) as any,
+          refresh: jest.fn(),
+          isAdmin: () => true,
+        },
+      );
+      expect(toast.mock.calls[0][0].action).toBeUndefined();
+    } finally {
+      window.history.pushState({}, "", "/");
+    }
+  });
+
   it("a trial-ended workspace: sentence + reason; the Choose a plan action for an admin only", () => {
     const view = () => ({ status: "READ_ONLY", readOnlyReason: "trial_expired" }) as any;
     const admin = jest.fn();

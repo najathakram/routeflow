@@ -33,8 +33,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { freeAfterReservations, reservationDir, reserve } from "./lib/disk-reservations.mjs";
 import { acquireLock, releaseLock, sleepSync } from "./lib/mkdir-lock.mjs";
+import { MIN_FREE_GB } from "./lib/install-floor.mjs";
 
-export const MIN_FREE_GB = 20; // the house floor: linking a tree (~0.1 GB) needs this much
+export { MIN_FREE_GB }; // the house floor (scripts/lib/install-floor.mjs)
 export const FULL_INSTALL_GB = MIN_FREE_GB + 5; // a store build or plain npm ci writes ~2 GB more
 // What one run holds in the machine-wide ledger (scripts/lib/disk-reservations.mjs) from its first floor check to its
 // end, so concurrent runs see each other: linking plus postinstall and the first builds, or a full npm ci / store build.

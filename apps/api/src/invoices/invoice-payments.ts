@@ -34,6 +34,7 @@ import * as payAudit from "./payment-audit"; // W-1503 H-2: payment.* audit rows
 import { assertReopenKeepsRunAdvance } from "./payment-reopen-guard";
 import { assertStaffPaymentMethod } from "./payment-method-rules";
 import { assertPayable } from "./invoice-send-guard";
+import * as checkBounce from "./check-bounce"; // W-1473 C3
 import type { PrismaService } from "../prisma/prisma.service";
 import type { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import type { CommissionEngineService } from "../sales-agents/commission-engine.service";
@@ -559,10 +560,13 @@ export async function setCheckStatus(
 ) {
   const tz = await tenantTimeZone(deps.prisma); // SA-495a: the tenant's due day, once per call
   const till = await counterPay.voidScope(deps.prisma, invoiceId, by, dto.status === "BOUNCED"); // SA-750r3 + W-870
-  return withAfterCommit(deps.prisma, async (tx, after) => {
+  // W-1473 C3: a bounce plans its check's kept credit and its uses under the customer lock (null otherwise).
+  const args = { paymentId, by, status: dto.status };
+  return checkBounce.runCheckStatusTx(deps.prisma, args, async (tx, after, bounce) => {
     // PR-2: same Invoice FOR UPDATE lock, taken BEFORE touching the payment row and in the same order as the
     // other payment writers. SA-750r3: a BOUNCED counter payment takes the shared close lock first.
-    await counterPay.lock(tx, till);
+    if (bounce) await checkBounce.lockCheckBounceInTx(tx, bounce);
+    else await counterPay.lock(tx, till);
     await tx.$executeRaw`SELECT id FROM "Invoice" WHERE id = ${invoiceId} FOR UPDATE`;
     const payment = await tx.invoicePayment.findFirst({
       where: { id: paymentId, invoiceId },
@@ -708,6 +712,8 @@ export async function setCheckStatus(
       status: newStatus,
       total: newTotal,
     });
-    return { success: true, checkStatus: "BOUNCED" as CheckStatus };
+    const voidDeps = { voidPaymentInTx: deps.svc.voidPaymentInTx.bind(deps.svc) };
+    const check = await checkBounce.bounceCheckInTx(voidDeps, tx, after, bounce, { by, now, tz });
+    return { success: true, checkStatus: "BOUNCED" as CheckStatus, ...(check && { check }) };
   });
 }
