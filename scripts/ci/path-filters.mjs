@@ -261,7 +261,7 @@ export function hiddenJestReads({ workflows, listFiles, readFile, root, exists }
       if (!runs) out.push(`${test} reads ${read}${by}: ${JEST_READS_WF} does not run it`);
     }
   }
-  for (const p of filter?.paths ?? [])
+  for (const p of (filter?.paths ?? []).filter((p) => p !== `.github/workflows/${JEST_READS_WF}`))
     if (![...reads].some((r) => triggers({ paths: [p] }, r)))
       out.push(`${JEST_READS_WF} paths: ${p} matches no hidden jest read (stale)`);
   return out;
