@@ -216,6 +216,7 @@
 {"id":"B1548","batch":"F65","tier":"T1","state":"queued","pr":null,"proof":null,"evidence":null}
 {"id":"B1554","batch":"F65","tier":"T1","state":"queued","pr":null,"proof":null,"evidence":null}
 {"id":"B1590","batch":"F65","tier":"T1","state":"queued","pr":null,"proof":null,"evidence":null}
+{"id":"B1594","batch":"F65","tier":"T1","state":"queued","pr":null,"proof":null,"evidence":null}
 {"id":"B1587","batch":"F65","tier":"T1","state":"already-fixed","pr":null,"proof":null,"evidence":"Fixed on master by PR 4871: the new-order account strip reads one statement for Owes and its rows; REG-B1587 web tests pass (fixed in fd3ae8a6268313a9c0763fce5495d851d1e0298a)","sha":"fd3ae8a6268313a9c0763fce5495d851d1e0298a"}
 {"id":"B1151","batch":"F65","tier":"T1","state":"already-fixed","pr":null,"proof":null,"evidence":"Verified at origin/master 2ea693aafc: buyer invoice page Payment History Status cell renders paymentRowBadge (apps/web/lib/check-badge.ts:48), which labels a PAID CASH row Received; added by #4447 with check-badge.test.ts. (fixed in d519bebaed6df7bdcf6c381392de8d246e0a67a2)","sha":"d519bebaed6df7bdcf6c381392de8d246e0a67a2"}
 {"id":"B1579","batch":"F65","tier":"T1","state":"already-fixed","pr":null,"proof":null,"evidence":"#4900 merged: red-first N1/N2/N4/N7 plus terms and R-1300 recurring pins (invoices.create-text-defaults.spec, page.cleared-text.test, page.clear-text.test, recurring-invoices.text-defaults-b1579.spec) green on CI at the merge (fixed in b49afec0076daae306461dd11350e85192876be9)","sha":"b49afec0076daae306461dd11350e85192876be9"}
