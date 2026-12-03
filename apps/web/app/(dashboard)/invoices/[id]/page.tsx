@@ -133,6 +133,7 @@ import { VoidPaymentModal } from "./VoidPaymentModal";
 import { VoidedPaymentLine } from "./VoidedPaymentLine";
 import { usePrintInvoice } from "@/lib/use-print-invoice";
 import { dayClosedCopy } from "@/lib/day-closed-copy";
+import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { toastDuplicatePaymentRef } from "@/lib/duplicate-payment-ref";
 import { unvoidRefusalCopy } from "@/lib/unvoid-refusal-copy";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
@@ -2011,7 +2012,7 @@ export default function InvoiceDetailPage() {
         onError: (err: any) =>
           toast({
             title: "Couldn't void this payment",
-            description: dayClosedCopy(err) ?? err?.response?.data?.message ?? "Please try again.",
+            description: dayClosedCopy(err) ?? genericToastCopy(err),
             variant: "error",
           }),
       },
@@ -2030,7 +2031,7 @@ export default function InvoiceDetailPage() {
         onError: (err: any) => {
           toast({
             title: "Couldn't void this payment",
-            description: dayClosedCopy(err) ?? err?.response?.data?.message ?? "Please try again.",
+            description: dayClosedCopy(err) ?? genericToastCopy(err),
             variant: "error",
           });
         },

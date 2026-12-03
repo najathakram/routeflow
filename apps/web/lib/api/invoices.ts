@@ -794,7 +794,8 @@ export function useDeleteInvoicePayment() {
   return useMutation<Invoice, Error, { invoiceId: string; paymentId: string }>({
     mutationFn: ({ invoiceId, paymentId }) =>
       apiClient.delete(`/invoices/${invoiceId}/payments/${paymentId}`).then((r) => r.data),
-    meta: { localErrorToast: isDayClosedRefusal },
+    // R-1311: the invoice page renders every refusal of a staff void itself (one toast).
+    meta: { localErrorToast: true },
     onSuccess: (updated) => {
       invalidateInvoiceMoney(qc, updated.id);
     },

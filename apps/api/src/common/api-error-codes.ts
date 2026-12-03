@@ -569,6 +569,12 @@ export const API_ERROR_CODES = {
    */
   PAYMENT_REOPEN_ADVANCE_REVERSED: "PAYMENT_REOPEN_ADVANCE_REVERSED",
   /**
+   * W-1503 H-3 (R-1311): DELETE /invoices/:id/payments/:paymentId (and a run stop reopen), 400: the stop's at-door
+   * over-collection advance has already been applied to invoices, so it can't be reversed. Nothing written; release its
+   * applications first.
+   */
+  RUN_ADVANCE_ALREADY_APPLIED: "RUN_ADVANCE_ALREADY_APPLIED",
+  /**
    * 400 from `PATCH /orders/:id/fulfill-path` from PICKUP to ROUTE or SHIP: the customer has no address on file,
    * so there is nowhere to deliver to and no state to judge selling restrictions on. Nothing was written.
    */

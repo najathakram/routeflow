@@ -1298,10 +1298,12 @@ export class InvoicesService {
     const advances = await tx.advancePayment.findMany({
       where: { reference: `RUN:${runId}:STOP:${stopId}` },
     });
+    // R-1311: typed, so the screen says it in plain words; the status stays 400.
     const applied = (id: string) =>
-      new BadRequestException(
-        `The at-door over-collection advance ${id} has already been applied. Release its applications first, then try again.`,
-      );
+      new BadRequestException({
+        code: API_ERROR_CODES.RUN_ADVANCE_ALREADY_APPLIED,
+        message: `The at-door over-collection advance ${id} has already been applied. Release its applications first, then try again.`,
+      });
     for (const a of advances) {
       if (Number(a.balance) !== Number(a.amount)) throw applied(a.id);
       // W-1554 (SA-1552): the read above takes no lock, so an advance apply (a relative decrement,
