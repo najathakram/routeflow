@@ -87,6 +87,7 @@
   "POST /inventory/movements/adjustment",
   "POST /inventory/movements/purchase",
   "POST /inventory/purchase-orders",
+  "POST /inventory/purchase-orders/:p/cancel",
   "POST /inventory/purchase-orders/:p/close",
   "POST /inventory/purchase-orders/:p/receive",
   "POST /inventory/purchase-orders/:p/send",

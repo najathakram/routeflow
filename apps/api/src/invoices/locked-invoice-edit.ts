@@ -4,7 +4,6 @@ import { InvoiceStatus } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import type { AcceptLineTotal, InvoiceEditBlocked, InvoiceEditConsentBody } from "@routeflow/types";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
-import { isAdminInTenant } from "../common/admin-in-tenant";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { DISCOUNT_SOURCE_SELECT, discountModeOf } from "../common/discount-tax-mode";
 import { assertSalesNotLockedForEdit } from "../regulated/filing-lock";
@@ -276,6 +275,8 @@ export interface IssuedEditCtx {
   actor?: JwtPayload;
   /** The request's tenant (`prisma.getTenantId()`): null for a tenantless super admin, who is never an admin here. */
   tenantId?: string | null;
+  /** IF-2c: `mayEditIssuedInvoice(prisma, actor, tenantId)`, computed once before the transaction. */
+  mayEdit: boolean;
   dto: Parameters<typeof invoiceHeaderData>[0] & {
     discount?: number | null;
     shippingFee?: number | null;
@@ -307,19 +308,20 @@ export function invoiceEditRefusal(
 
 /**
  * The mode of this save, decided BEFORE the transaction from the unlocked read, and the cheap refusals with it: an
- * issued invoice is editable here only by an admin of this tenant, in an editable status, with no order behind it.
- * Everything that needs a lock is judged again under it (`assertModeUnderLock`, `assertEditableUnderLock`).
+ * issued invoice is editable here only by a caller `mayEditIssuedInvoice` allows (IF-2c), in an editable status, with
+ * no order behind it. Everything that needs a lock is judged again under it (`assertModeUnderLock`,
+ * `assertEditableUnderLock`).
  */
 export function editModeOf(
   inv: { status: unknown; orderId?: string | null },
-  actor: JwtPayload | undefined,
-  tenantId: string | null | undefined,
+  /** IF-2c: `mayEditIssuedInvoice(prisma, actor, tenantId)`, computed by the caller once per request. */
+  mayEdit: boolean,
   /** IF-2a: the tenant switch, read by the caller (only a PARTIAL or PAID invoice's answer depends on it here). */
   correctIssued = false,
 ): EditMode {
   if (inv.status === InvoiceStatus.DRAFT) return "DRAFT";
   const { blocked } = invoiceEditDecision({
-    admin: isAdminInTenant(actor, tenantId),
+    admin: mayEdit,
     status: String(inv.status),
     orderId: inv.orderId,
     correctIssued,
@@ -367,7 +369,7 @@ export async function assertEditableUnderLock(
 ): Promise<void> {
   if (edit.mode === "DRAFT") return assertDraftKeepsCredit(tx, locked, change.lines); // B1536
   const { invoice: inv } = locked;
-  const admin = isAdminInTenant(edit.actor, edit.tenantId);
+  const admin = edit.mayEdit; // IF-2c: who may edit, decided once before the transaction
   // The loader reads only what a MONEY edit is judged on; an order-linked invoice is refused before it matters.
   const loaded: Partial<Awaited<ReturnType<typeof loadInvoiceEditInputs>>> =
     admin && change.money && !inv.orderId

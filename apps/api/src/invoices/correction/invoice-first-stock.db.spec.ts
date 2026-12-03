@@ -674,12 +674,15 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
         reason: null,
         totalBefore: 50,
         totalAfter: 40,
-        before: {
-          lines: [expect.objectContaining({ orderItemId: s.lineA.id, qty: 10, subtotal: 50 })],
-        },
-        after: {
-          lines: [expect.objectContaining({ orderItemId: s.lineA.id, qty: 8, subtotal: 40 })],
-        },
+        // IF-2b: before / after are the full revision figures (every line and header value), not the sale's narrower copy.
+        before: expect.objectContaining({
+          lines: [expect.objectContaining({ productId: s.pA.id, qty: 10, subtotal: 50 })],
+          total: 50,
+        }),
+        after: expect.objectContaining({
+          lines: [expect.objectContaining({ productId: s.pA.id, qty: 8, subtotal: 40 })],
+          total: 40,
+        }),
         stock: [{ productId: s.pA.id, pieces: 2 }],
       }),
     );
