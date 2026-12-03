@@ -74,8 +74,11 @@ export function bannerRoleOf(userRole: string | null | undefined): BannerRole | 
 
 export interface BannerAction {
   label: string;
-  /** "update-payment" opens the Stripe billing portal; "pay" opens the owed invoice's hosted page. */
-  intent: "update-payment" | "pay" | "open-billing";
+  /**
+   * "update-payment" opens the Stripe billing portal; "pay" opens the owed invoice's hosted page; "pay-now" (AUTOPAY-1
+   * W1) opens the Pay now confirm, which starts the card checkout for the business's own plan.
+   */
+  intent: "update-payment" | "pay" | "open-billing" | "pay-now";
   /** SA-777: the oldest owed invoice's hosted page (`payNowUrl`); a Pay action opens it directly when present. */
   url?: string;
 }
@@ -87,7 +90,15 @@ export interface BannerDismiss {
 }
 
 export interface BannerState {
-  kind: "none" | "autopay" | "card-expiring" | "grace" | "overdue" | "final-day" | "read-only";
+  kind:
+    | "none"
+    | "autopay"
+    | "card-expiring"
+    | "grace"
+    | "overdue"
+    | "final-day"
+    | "read-only"
+    | "trial-ended";
   /** Grace is neutral (blue); overdue, the last day and read-only are amber. Never red. */
   tone: "none" | "neutral" | "amber";
   /** The full strip text ("" when there is no strip). */
@@ -200,6 +211,47 @@ function contact(lead: boolean): string {
 export function readOnlyLine(view: SubscriptionView | null | undefined, isAdmin: boolean): string {
   return readOnlyCopyForView(view, isAdmin).text;
 }
+
+/** AUTOPAY-1 W1: who is offered Pay now. "pay-now" for an admin, "ask-admin" for staff, null when nobody is. */
+export type PayNowOffer = "pay-now" | "ask-admin" | null;
+
+/**
+ * AUTOPAY-1 W1 (item 1): the ONE rule for Pay now. It keys on the server's verdict (`selfPay.eligible`), never on a reason
+ * string, so a cancelled trial and an invited LITE business are offered it too. Staff get the server's masked verdict
+ * (`reason: "not_admin"`, fix 1 S5) and are asked to tell the admin; a support session, an older server (no `selfPay`)
+ * or a verdict that is not eligible: null, and every caller keeps today's action.
+ */
+export function payNowOffer(
+  view: Pick<SubscriptionView, "selfPay"> | null | undefined,
+  isAdmin: boolean,
+): PayNowOffer {
+  const selfPay = view?.selfPay;
+  if (selfPay?.eligible === true && isAdmin) return "pay-now";
+  if (selfPay?.reason === "not_admin") return "ask-admin";
+  return null;
+}
+
+/**
+ * AUTOPAY-1 W1 (item 2): a trial past its end that the server offers Pay now. The workspace is still TRIAL (not locked),
+ * so the read-only banner never shows; the shell's billing slot does. The server's reason says the end passed: the
+ * browser's clock never decides it.
+ */
+export function isTrialEndedView(view: SubscriptionView | null | undefined): boolean {
+  const selfPay = view?.selfPay;
+  if (!view || view.status !== "TRIAL" || !selfPay) return false;
+  // fix 1 S5: staff read the business's reason (`offerReason`) behind their masked verdict; a support session never
+  const reason = selfPay.eligible
+    ? selfPay.reason
+    : selfPay.reason === "not_admin"
+      ? selfPay.offerReason
+      : undefined;
+  return reason === "trial_expired";
+}
+
+/** Staff can't pay; they're told who can. */
+export const ASK_ADMIN_TO_PAY = "Ask your account admin to pay.";
+/** fix 1 S6: the record's strip copy. */
+const TRIAL_ENDED_SENTENCE = "Your trial has ended.";
 
 /** True when this view's read-only / grace state is the billing strip's, not the trial banner's. */
 export function ownsBillingBanner(view: SubscriptionView | null | undefined): boolean {
@@ -378,6 +430,23 @@ export function subscriptionBannerState(
       inShell: true,
       cardLine: null,
       cardPay,
+    };
+  }
+
+  // ── AUTOPAY-1 W1: a trial past its end, offered Pay now (still TRIAL, so not the read-only banner) ──────
+  if (isTrialEndedView(view)) {
+    return {
+      kind: "trial-ended",
+      tone: "amber",
+      copy: admin
+        ? `${TRIAL_ENDED_SENTENCE} Pay to keep using RouteFlow.`
+        : `${TRIAL_ENDED_SENTENCE} ${ASK_ADMIN_TO_PAY}`,
+      action: admin ? { label: "Pay now", intent: "pay-now" } : null,
+      dismiss: null,
+      live: "status",
+      inShell: true,
+      cardLine: null,
+      cardPay: null,
     };
   }
 
