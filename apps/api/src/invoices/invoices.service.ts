@@ -63,7 +63,8 @@ import {
   discountModeOf,
   newDocumentDiscountMode,
 } from "../common/discount-tax-mode";
-import { deriveInvoiceDetailFields, revisedAtByInvoice } from "./invoice-detail-read";
+import { deriveInvoiceDetailFields } from "./invoice-detail-read";
+import { readInvoiceRevisions, revisionFieldsOf, revisionSides } from "./invoice-revisions";
 import * as du from "./invoice-display-unit"; // SA-827 display units
 import {
   HANDOVER_SOLD_BY_SELECT,
@@ -218,7 +219,7 @@ import {
 import { reconcileSplitOrderDrafts, type SplitReconcileDeps } from "./split-draft-reconcile";
 import { groupOrderLinesForInvoicing } from "./invoice-line-groups";
 import type { SaleEditPort, SaleRevision } from "./correction/sale-revision";
-import { auditRestatement, countLinesChanged } from "./invoice-audit";
+import { auditRestatement, countLinesChanged, REVISION_SELECT } from "./invoice-audit";
 import { rebuildKeptItems } from "./kept-invoice-lines";
 import { assertSalesNotLockedForEdit } from "../regulated/filing-lock";
 import {
@@ -1499,12 +1500,11 @@ export class InvoicesService {
       where: { invoiceId: draft.id },
       // 683 (SA-789 F2): the regulated content too, compared after the re-create below
       select: {
+        ...REVISION_SELECT.line, // IF-2b: the mirror's revision row `before` (with qty, subtotal)
         orderItemId: true,
         productId: true, // W-1485: the carry matches on the product too
         productCategoryLabel: true, // W-1485: carried onto the rebuilt lines
         unitsPerBox: true,
-        qty: true,
-        subtotal: true,
         trackedCategoryId: true,
         trackedSubcategoryId: true,
         unitLabel: true,
@@ -1621,11 +1621,9 @@ export class InvoicesService {
     // before — this whole block is deposit-mirror-only.
     if (isDepositMirror && nextStatus !== InvoiceStatus.DRAFT) {
       await auditRestatement(db, {
-        invoiceId: draft.id,
         orderId,
         actor: opts.actor ?? null,
-        totalBefore: Number(draft.total),
-        totalAfter: total,
+        ...revisionSides(draft, priorItems, updated), // IF-2b: full before/after values
         linesChanged: countLinesChanged(priorItems, itemsData),
         paid: splitConfirmed((draft as any).payments).cash, // external money only
       });
@@ -1789,11 +1787,8 @@ export class InvoicesService {
         status: true,
         deliveryBatchId: true,
         depositPercent: true,
-        total: true,
-        discount: true,
-        shippingFee: true,
-        dueDate: true,
-        items: { select: { orderItemId: true, unitsPerBox: true, qty: true, subtotal: true } },
+        ...REVISION_SELECT.header, // IF-2b: the restatement's revision row `before` (+ total, fees, due date)
+        items: { select: { ...REVISION_SELECT.line, orderItemId: true, unitsPerBox: true } },
         payments: { select: { amount: true, status: true, method: true } },
       },
     });
@@ -2042,11 +2037,9 @@ export class InvoicesService {
       // SA-763r P-3: a restated NON-DRAFT invoice is audited ("Revised"), and an overpay is recorded.
       if (pd.draft.status !== InvoiceStatus.DRAFT)
         await auditRestatement(db, {
-          invoiceId: pd.draft.id,
           orderId: order.id,
           actor: opts?.actor ?? null,
-          totalBefore: Number(pd.draft.total),
-          totalAfter: pd.total,
+          ...revisionSides(pd.draft, pd.draft.items, inv), // IF-2b: full before/after values
           linesChanged: countLinesChanged(pd.draft.items ?? [], pd.itemsData),
           paid: splitConfirmed(pd.draft.payments).cash, // external money only
           extra: opts?.sale?.auditExtra(pd.draft.id, pd.draft.items ?? [], inv.items ?? []),
@@ -2801,6 +2794,10 @@ export class InvoicesService {
     return computeInvoiceKpiSummary(deps, viewerToday, user);
   }
 
+  revisions(id: string) {
+    return readInvoiceRevisions(this.prisma.forTenant(), id);
+  }
+
   async findOne(id: string, user?: JwtPayload) {
     const inv = await this.prisma.forTenant().invoice.findUnique({
       where: { id },
@@ -2888,7 +2885,7 @@ export class InvoicesService {
         new Date(),
         (await this.resolveTenantInvoiceDefaults()).timezone,
       ),
-      revisedAt: (await revisedAtByInvoice(this.prisma.forTenant(), [id])).get(id) ?? null,
+      ...(await revisionFieldsOf(db, id)), // IF-2b: revisedAt, and revisionCount (money edits only)
       items: withFamilyNames(
         invoiceLinesInOrder(await du.itemsWithDisplayUnits(db, inv, this.entitlements)),
       ), // SA-1058; #2717 M3 + SA-827; the order reads the stored text, the family name composes after it

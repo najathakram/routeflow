@@ -130,7 +130,7 @@ export async function afterIssuedEditInTx(
     impersonatedBy: edit.actor?.impersonatedBy,
     fromStatus: before.status,
     toStatus: status,
-    before: { ...before, lines: locked.storedRows },
+    before: { ...before, payments: locked.payments, lines: locked.storedRows }, // IF-2b: `paid` on the row
     after: { ...after, lines: after.items ?? [] },
     figureFree: !opts.money,
     consented: !!edit.consented,
