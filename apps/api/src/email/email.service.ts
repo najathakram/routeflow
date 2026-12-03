@@ -1,5 +1,19 @@
 import { logRecipient, redactAddresses } from "./redact-addresses";
-import { CC_REFUSAL_TEXT, ccRowAddress, screenCc, type CcOutcome, type CcScreen } from "./email-cc";
+import {
+  CC_REFUSAL_TEXT,
+  ccReachedTransport,
+  ccRowAddress,
+  isRecipientRefusal,
+  newCcLedger,
+  screenCc,
+  settleCcAccepted,
+  settleCcRest,
+  settleCcSent,
+  type CcLedger,
+  type CcOutcome,
+  type CcScreen,
+  type CcSent,
+} from "./email-cc";
 import {
   MAIL_WALL_HOLD_CODE,
   MAIL_WALL_UNCHECKED_CODE,
@@ -325,15 +339,13 @@ export type EmailSendResult = {
   fallbackReason?: EmailFallbackClass;
   /** W-1464: set only when the mail wall held the send (a Test business, recipient not on its list). The web maps the code to its own words. */
   holdCode?: typeof MAIL_WALL_HOLD_CODE | typeof MAIL_WALL_UNCHECKED_CODE;
-  /** IF-8a: the CC addresses an SMTP server refused on a send that reached the customer (internal: `send` turns them into rows). */
-  ccRejected?: string[];
 };
 
 /** IF-8a: what one send did with its CC list. `attempts` counts the customer's tries (2 after a retry without CC). */
 type CcSendOutcome = {
   result: EmailSendResult;
   attempts: number;
-  ccSent: string[];
+  ccSent: CcSent[];
   ccFailed: CcOutcome[];
 };
 
@@ -1437,23 +1449,25 @@ export class EmailService {
     const { delivery, cc, ...rest } = params;
     // IF-8a: every CC address gets the checks To got, before any transport; a refused one never blocks the customer.
     const ccScreen = await this.screenCcForSend(cc, params.to, params.senderClass, wallTenant);
-    if (!delivery) return (await this.sendWithCc(rest, ccScreen.kept)).result;
+    const ledger = newCcLedger(ccScreen.kept);
+    if (!delivery) return (await this.sendWithCc(rest, ledger)).result;
 
     // W-1286 (SA-1202 C4'): a recorded send carries one random reference header, stored with its row.
     const refToken = newDeliveryRefToken();
     let out: CcSendOutcome;
     try {
-      out = await this.sendWithCc(rest, ccScreen.kept, refToken);
+      out = await this.sendWithCc(rest, ledger, refToken);
     } catch (err) {
+      settleCcRest(ledger, "unsent");
       out = {
         result: {
           delivered: false,
           transport: "none",
           error: redactAddresses((err as Error)?.message ?? "Email send failed"),
         },
-        attempts: 1,
-        ccSent: [],
-        ccFailed: ccScreen.kept.map((address) => ({ address, reason: "rejected" as const })),
+        attempts: ledger.retried ? 2 : 1,
+        ccSent: ledger.sent,
+        ccFailed: ledger.failed,
       };
     }
     const { result } = out;
@@ -1516,49 +1530,59 @@ export class EmailService {
   }
 
   /**
-   * IF-8a: the transport chain with the checked CC list. The customer's outcome is the result (`delivered` means the
-   * customer). A refusal of the whole message may be a CC address's fault, so it is retried once without CC; a CC the
-   * server refused on a message that went out is that address's FAILED row.
+   * IF-8a: the transport chain with the checked CC list (the ledger). The customer's outcome is the result
+   * (`delivered` means the customer). Each route settles the CC addresses on the message it took (R-1481 m1); a CC
+   * still owed when the chain ends was on no message a server took.
    */
   private async sendWithCc(
     params: EmailSendParams,
-    cc: string[],
+    ledger: CcLedger,
     refToken?: string,
   ): Promise<CcSendOutcome> {
-    if (!cc.length) {
-      return {
-        result: await this.sendUnrecorded(params, refToken),
-        attempts: 1,
-        ccSent: [],
-        ccFailed: [],
-      };
-    }
-    const { ccRejected, ...first } = await this.sendUnrecorded({ ...params, cc }, refToken);
-    if (first.delivered) {
-      const refused = new Set((ccRejected ?? []).map((a) => a.toLowerCase()));
-      return {
-        result: first,
-        attempts: 1,
-        ccSent: cc.filter((a) => !refused.has(a.toLowerCase())),
-        ccFailed: cc
-          .filter((a) => refused.has(a.toLowerCase()))
-          .map((address) => ({ address, reason: "rejected" as const })),
-      };
-    }
-    const retry = await this.sendUnrecorded(params, refToken);
+    const result = await this.sendUnrecorded(params, refToken, ledger);
+    settleCcRest(ledger, "unsent");
     return {
-      result: retry,
-      attempts: 2,
-      ccSent: [],
-      ccFailed: cc.map((address) => ({ address, reason: "retried-without-cc" as const })),
+      result,
+      attempts: ledger.retried ? 2 : 1,
+      ccSent: ledger.sent,
+      ccFailed: ledger.failed,
     };
+  }
+
+  /**
+   * IF-8a: one SMTP send carrying the CC addresses still owed. A message the server took settles every CC on it; a
+   * refused customer then throws, so the chain goes on for the customer alone, without CC (R-1481 m1). Only a definite
+   * recipient refusal is retried, once, on this server without CC (R-1481 m2); any other failure throws as before.
+   */
+  private async smtpSendWithCc(
+    transport: ReturnType<typeof nodemailer.createTransport>,
+    mail: nodemailer.SendMailOptions & { to: string },
+    ledger: CcLedger | undefined,
+    route: EmailRoute,
+  ): Promise<{ messageId?: string }> {
+    if (!ledger?.left.length) return transport.sendMail(mail);
+    let info: unknown;
+    try {
+      info = await transport.sendMail({ ...mail, cc: ledger.left });
+    } catch (err) {
+      if (!isRecipientRefusal(err)) throw err;
+      settleCcRest(ledger, "retried-without-cc");
+      ledger.retried = true;
+      return transport.sendMail(mail);
+    }
+    if (settleCcAccepted(ledger, info, mail.to, route)) {
+      throw Object.assign(new Error("The mail server refused the recipient address"), {
+        code: "EENVELOPE",
+      });
+    }
+    return info as { messageId?: string };
   }
 
   /** IF-8a: one INVOICE_CC row per CC address, the customer's sibling: no token, the same provider message id when sent. */
   private async recordCcRows(
     delivery: EmailDeliveryContext,
     result: EmailSendResult,
-    sent: string[],
+    sent: CcSent[],
     failed: CcOutcome[],
   ): Promise<void> {
     const common = {
@@ -1569,21 +1593,21 @@ export class EmailService {
       alsoEntityIds: delivery.alsoEntityIds,
       refToken: null,
     };
-    for (const address of sent) {
+    for (const s of sent) {
       await this.deliveries.record({
         ...common,
-        toAddress: address,
+        toAddress: s.address,
         status: "SENT",
-        providerMessageId: result.id ?? null,
+        providerMessageId: s.id ?? null,
         error: null,
         attempts: 1,
         sentAt: new Date(),
-        route: result.route ?? "none",
-        fallbackReason: result.fallbackReason ?? null,
+        route: s.route,
+        fallbackReason: s.route === result.route ? (result.fallbackReason ?? null) : null,
       });
     }
     for (const o of failed) {
-      const reachedServer = o.reason === "rejected" || o.reason === "retried-without-cc";
+      const reachedServer = ccReachedTransport(o.reason);
       await this.deliveries.record({
         ...common,
         toAddress: ccRowAddress(o),
@@ -1597,28 +1621,13 @@ export class EmailService {
     }
   }
 
-  /**
-   * IF-8a: what an SMTP server refused of a send it accepted. With no CC nothing changes. The customer refused
-   * means this route failed (thrown, so the chain falls through as for any refusal); a refused CC address is
-   * reported for its own FAILED row.
-   */
-  private ccRefusedBy(info: unknown, params: EmailSendParams): Pick<EmailSendResult, "ccRejected"> {
-    if (!params.cc?.length) return {};
-    const raw = ((info as { rejected?: unknown[] } | null)?.rejected ?? []) as unknown[];
-    const refused = raw.map((r) => String((r as { address?: string })?.address ?? r).toLowerCase());
-    if (refused.includes(params.to.trim().toLowerCase())) {
-      throw Object.assign(new Error("The mail server refused the recipient address"), {
-        code: "EENVELOPE",
-      });
-    }
-    return { ccRejected: params.cc.filter((a) => refused.includes(a.toLowerCase())) };
-  }
-
   /** The transport chain itself (mailbox, tenant SMTP, platform SMTP, Resend), no audit row. PRIVATE: every caller goes through `send`, the one entry a recipient guard can sit on. */
   private async sendUnrecorded(
     params: EmailSendParams,
     /** W-1286 (SA-1202 C4'): set only on a recorded send; the same value goes into every transport's header. */
     refToken?: string,
+    /** IF-8a: the CC addresses still owed; each route that takes the message settles them. */
+    ledger?: CcLedger,
   ): Promise<EmailSendResult> {
     const refHeaders = refToken ? { headers: { [DELIVERY_REF_HEADER]: refToken } } : {};
     // Security review Phase 2: a platform-class send is a full DELEGATION to `sendPlatform()`
@@ -1673,9 +1682,10 @@ export class EmailService {
         fromName: businessName || undefined,
         attachments: params.attachments,
         ...refHeaders,
-        ...(params.cc?.length ? { cc: params.cc } : {}),
+        ...(ledger?.left.length ? { cc: ledger.left } : {}),
       });
       if (mailboxResult.delivered) {
+        if (ledger) settleCcSent(ledger, mailboxResult.id, "mailbox");
         return {
           delivered: true,
           transport: "mailbox",
@@ -1721,18 +1731,21 @@ export class EmailService {
           emailCfg.user,
           emailCfg.pass,
         );
-        const info = await transport.sendMail({
-          from,
-          to: params.to,
-          ...(params.cc?.length ? { cc: params.cc } : {}),
-          subject: params.subject,
-          html: params.html,
-          text: params.text,
-          replyTo,
-          attachments: params.attachments,
-          ...refHeaders,
-        });
-        const ccRejected = this.ccRefusedBy(info, params);
+        const info = await this.smtpSendWithCc(
+          transport,
+          {
+            from,
+            to: params.to,
+            subject: params.subject,
+            html: params.html,
+            text: params.text,
+            replyTo,
+            attachments: params.attachments,
+            ...refHeaders,
+          },
+          ledger,
+          "tenant-smtp",
+        );
         this.logger.log(
           `Email sent via tenant SMTP to ${this.logRecipient(params.to)} — messageId: ${info.messageId}`,
         );
@@ -1741,7 +1754,6 @@ export class EmailService {
           transport: "smtp",
           route: "tenant-smtp",
           id: info.messageId,
-          ...ccRejected,
         };
       } catch (err: any) {
         const rawMessage: string = err?.message ?? "SMTP send failed";
@@ -1772,17 +1784,20 @@ export class EmailService {
           this.platformSmtp.pass,
         );
         const from = await this.getPlatformSmtpFrom();
-        const info = await transport.sendMail({
-          from,
-          to: params.to,
-          ...(params.cc?.length ? { cc: params.cc } : {}),
-          subject: params.subject,
-          html: params.html,
-          replyTo,
-          attachments: params.attachments,
-          ...refHeaders,
-        });
-        const ccRejected = this.ccRefusedBy(info, params);
+        const info = await this.smtpSendWithCc(
+          transport,
+          {
+            from,
+            to: params.to,
+            subject: params.subject,
+            html: params.html,
+            replyTo,
+            attachments: params.attachments,
+            ...refHeaders,
+          },
+          ledger,
+          "platform-smtp",
+        );
         this.logger.log(
           `Email sent via platform SMTP to ${this.logRecipient(params.to)} — messageId: ${info.messageId}`,
         );
@@ -1791,7 +1806,6 @@ export class EmailService {
           transport: "smtp",
           route: "platform-smtp",
           id: info.messageId,
-          ...ccRejected,
           smtpFallbackReason,
           fallbackReason,
           fromAddress: smtpFallbackReason ? this.addressOf(from) : undefined,
@@ -1827,7 +1841,7 @@ export class EmailService {
         const result = await this.resend.emails.send({
           from,
           to: params.to,
-          ...(params.cc?.length ? { cc: params.cc } : {}),
+          ...(ledger?.left.length ? { cc: ledger.left } : {}),
           subject: params.subject,
           html: params.html,
           text: params.text,
@@ -1855,6 +1869,7 @@ export class EmailService {
         this.logger.log(
           `Email sent via Resend to ${this.logRecipient(params.to)} — id: ${(result.data as any)?.id}`,
         );
+        if (ledger) settleCcSent(ledger, (result.data as any)?.id, "resend");
         // Resend rescued a failing tenant SMTP send — delivered:true is honest (the mail
         // DID go out), but smtpFallbackReason must still ride along: this is exactly the
         // case where, without it, nobody ever learns their own mailbox is broken. The From

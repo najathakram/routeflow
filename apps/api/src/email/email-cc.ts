@@ -7,6 +7,7 @@
  * recorded, never blocking the customer's send.
  */
 import { isInternalEmail } from "../common/internal-email";
+import type { EmailRoute } from "./bounces/email-bounce-keys";
 import { logRecipient } from "./redact-addresses";
 import { isSinglePlainAddress } from "./recipient-wall";
 
@@ -21,7 +22,8 @@ export type CcRefusal =
   | "held"
   | "platform"
   | "rejected"
-  | "retried-without-cc";
+  | "retried-without-cc"
+  | "unsent";
 
 export const CC_REFUSAL_TEXT: Record<CcRefusal, string> = {
   "over-cap": `Not sent: more than ${EMAIL_CC_MAX} CC addresses on one email.`,
@@ -32,6 +34,7 @@ export const CC_REFUSAL_TEXT: Record<CcRefusal, string> = {
   rejected: "Not sent: the mail server refused this CC address.",
   "retried-without-cc":
     "Not sent: the mail server refused the message, which was sent again without CC.",
+  unsent: "Not sent: no mail server took the email.",
 };
 
 export interface CcOutcome {
@@ -80,6 +83,85 @@ export function screenCc(cc: readonly unknown[] | undefined, to: string): CcScre
  */
 export function ccRowAddress(o: CcOutcome): string {
   if (!isSinglePlainAddress(o.address)) return "***";
-  if (o.reason === "rejected" || o.reason === "retried-without-cc") return o.address;
+  if (ccReachedTransport(o.reason)) return o.address;
   return `***${logRecipient(o.address)}`;
+}
+
+/** Whether a CC address was on a message handed to a mail server (its row keeps the address and the route). */
+export function ccReachedTransport(reason: CcRefusal): boolean {
+  return reason === "rejected" || reason === "retried-without-cc" || reason === "unsent";
+}
+
+/**
+ * R-1481 m2: a definite refusal of a recipient, where the server took nothing. It is the one failure a CC address can
+ * cause, and the one where a retry without CC cannot hand the customer a second copy. A timeout, a dropped line or a
+ * 4xx is never one.
+ */
+export function isRecipientRefusal(err: unknown): boolean {
+  const e = err as { code?: unknown; responseCode?: unknown; message?: unknown } | null;
+  if (e?.code === "EENVELOPE") return true;
+  const rc = Number(e?.responseCode);
+  if (rc === 550 || rc === 551 || rc === 553) return true;
+  return rc >= 500 && rc < 600 && /\b5\.1\.\d{1,3}\b/.test(String(e?.message ?? ""));
+}
+
+/** A CC address a server took, with that message's id and route (not always the customer's). */
+export interface CcSent {
+  address: string;
+  id?: string;
+  route: EmailRoute;
+}
+
+/**
+ * R-1481 m1: the CC addresses one send still owes, carried down the fallback chain. Once a server takes the message,
+ * every CC on it is settled, so no later route carries CC again.
+ */
+export interface CcLedger {
+  left: string[];
+  sent: CcSent[];
+  failed: CcOutcome[];
+  /** The customer was sent a second time, without CC, after a recipient refusal. */
+  retried: boolean;
+}
+
+export function newCcLedger(cc: string[]): CcLedger {
+  return { left: [...cc], sent: [], failed: [], retried: false };
+}
+
+/** The CC addresses still owed are all settled one way. */
+export function settleCcRest(ledger: CcLedger, reason: CcRefusal): void {
+  for (const address of ledger.left) ledger.failed.push({ address, reason });
+  ledger.left = [];
+}
+
+/** A route that took the whole message (mailbox, Resend): every CC on it got the mail. */
+export function settleCcSent(ledger: CcLedger, id: string | undefined, route: EmailRoute): void {
+  for (const address of ledger.left) ledger.sent.push({ address, id, route });
+  ledger.left = [];
+}
+
+/**
+ * An SMTP server took the message (its `info`): each CC it did not refuse got the mail. Returns whether it refused
+ * the customer, so the chain goes on for the customer alone.
+ */
+export function settleCcAccepted(
+  ledger: CcLedger,
+  info: unknown,
+  to: string,
+  route: EmailRoute,
+): boolean {
+  const i = info as { rejected?: unknown[]; messageId?: string } | null;
+  const refused = new Set(
+    (i?.rejected ?? []).map((r) =>
+      String((r as { address?: string })?.address ?? r)
+        .trim()
+        .toLowerCase(),
+    ),
+  );
+  for (const address of ledger.left) {
+    if (refused.has(address.toLowerCase())) ledger.failed.push({ address, reason: "rejected" });
+    else ledger.sent.push({ address, id: i?.messageId, route });
+  }
+  ledger.left = [];
+  return refused.has(to.trim().toLowerCase());
 }

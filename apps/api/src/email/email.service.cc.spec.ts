@@ -1,5 +1,5 @@
 import { EmailService } from "./email.service";
-import { EMAIL_CC_MAX } from "./email-cc";
+import { CC_REFUSAL_TEXT, EMAIL_CC_MAX } from "./email-cc";
 
 jest.mock("nodemailer", () => ({ createTransport: jest.fn() }));
 // B909: the mocked Resend client refuses by default; a test that needs a delivery overrides it.
@@ -236,14 +236,56 @@ describe("IF-8a: outcome per recipient", () => {
     expect(byAddr[B]).toMatchObject({ kind: "INVOICE_CC", status: "FAILED", refToken: null });
   });
 
-  it("the server takes a cc but refuses the customer: the customer is not delivered", async () => {
-    smtpTransport({ messageId: "m1", rejected: [CUSTOMER] }, { messageId: "m2" });
+  it("R-1481 m1: the server takes cc a but refuses the customer: a is SENT on that message, never sent again", async () => {
+    const sendMail = smtpTransport({ messageId: "m1", rejected: [CUSTOMER] });
     const { svc, record } = makeService({ tenantSmtp: true });
     const res = await svc.send({ ...mail, delivery, cc: [A] });
-    // delivered means the customer: a send the customer did not get is retried once without cc
+    expect(res.delivered).toBe(false);
+    expect(sendMail).toHaveBeenCalledTimes(1);
     const rows = record.mock.calls.map((c) => c[0]);
-    expect(rows.find((r) => r.kind === "INVOICE_SENT")).toMatchObject({ attempts: 2 });
-    expect(res.delivered).toBe(true);
+    expect(rows.find((r) => r.kind === "INVOICE_SENT")).toMatchObject({
+      status: "FAILED",
+      attempts: 1,
+    });
+    expect(rows.find((r) => r.kind === "INVOICE_CC")).toMatchObject({
+      toAddress: A,
+      status: "SENT",
+      providerMessageId: "m1",
+      route: "tenant-smtp",
+    });
+  });
+
+  it("R-1481 m1: after the tenant server took cc a and refused the customer, the fallback carries no cc", async () => {
+    const sendMail = smtpTransport({ messageId: "m1", rejected: [CUSTOMER] }, { messageId: "p2" });
+    const { svc, record } = makeService({ tenantSmtp: true, platformSmtp: true });
+    const res = await svc.send({ ...mail, delivery, cc: [A] });
+    expect(res).toMatchObject({ delivered: true, route: "platform-smtp" });
+    expect(sendMail).toHaveBeenCalledTimes(2);
+    expect("cc" in sendMail.mock.calls[1][0]).toBe(false);
+    const rows = record.mock.calls.map((c) => c[0]);
+    expect(rows.find((r) => r.kind === "INVOICE_SENT")).toMatchObject({
+      status: "SENT",
+      attempts: 1,
+    });
+    expect(rows.filter((r) => r.kind === "INVOICE_CC")).toEqual([
+      expect.objectContaining({ toAddress: A, status: "SENT", providerMessageId: "m1" }),
+    ]);
+  });
+
+  it("R-1481 m2: a timeout is not a refusal: no retry without cc, so no second copy to the customer", async () => {
+    const sendMail = smtpTransport(Object.assign(new Error("Timeout"), { code: "ETIMEDOUT" }), {
+      messageId: "m2",
+    });
+    const { svc, record } = makeService({ tenantSmtp: true });
+    const res = await svc.send({ ...mail, delivery, cc: [A] });
+    expect(res.delivered).toBe(false);
+    expect(sendMail).toHaveBeenCalledTimes(1);
+    const rows = record.mock.calls.map((c) => c[0]);
+    expect(rows.find((r) => r.kind === "INVOICE_SENT")).toMatchObject({ attempts: 1 });
+    expect(rows.find((r) => r.kind === "INVOICE_CC")).toMatchObject({
+      status: "FAILED",
+      error: CC_REFUSAL_TEXT.unsent,
+    });
   });
 
   it("the server rejects the whole message because of cc b: one retry without cc; customer SENT attempts 2, both cc FAILED", async () => {
@@ -276,7 +318,8 @@ describe("IF-8a: outcome per recipient", () => {
   });
 
   it("a retry that fails too leaves the customer FAILED with attempts 2", async () => {
-    smtpTransport(new Error("421 try later"), new Error("421 try later"));
+    const refused = () => Object.assign(new Error("550 5.1.1 no such user"), { responseCode: 550 });
+    smtpTransport(refused(), refused());
     const { svc, record } = makeService({ tenantSmtp: true });
     const res = await svc.send({ ...mail, delivery, cc: [A] });
     expect(res.delivered).toBe(false);
