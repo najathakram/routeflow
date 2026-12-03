@@ -62,6 +62,7 @@ const ctx = (over: Partial<IssuedEditCtx> = {}): IssuedEditCtx => ({
   mode: "ISSUED",
   actor: ADMIN,
   tenantId: "t1",
+  mayEdit: true,
   dto: {},
   due: { dueDate: null, depositDueDate: null },
   ...over,
@@ -159,7 +160,7 @@ describe("writeIfFigureFree (items branch)", () => {
 
   it("the gate runs first: an operator, a moved issue date and a paid invoice are refused before any write", async () => {
     for (const [over, lk, reason] of [
-      [{ actor: { role: UserRole.OPERATOR } as any }, locked(), "NOT_ADMIN"],
+      [{ actor: { role: UserRole.OPERATOR } as any, mayEdit: false }, locked(), "NOT_ADMIN"],
       [{ issueDate: new Date("2026-11-09T00:00:00Z") }, locked(), "ISSUE_DATE"],
       [{}, { ...locked(), invoice: { ...cur, status: InvoiceStatus.PAID } }, "PAID"],
     ] as const) {

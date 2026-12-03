@@ -1,10 +1,7 @@
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
-import { OPEN_INVOICE_STATUS_VALUES } from "@routeflow/types";
+import type { AccountStatement } from "@routeflow/types";
 import { apiClient } from "../api-client";
-import type { CustomerStatement } from "./customers";
-import type { Read, StripInvoice } from "../order-account-strip";
-
-type InvoicePage = { data?: StripInvoice[]; meta?: { total?: number } };
+import type { Read } from "../order-account-strip";
 
 /** Paused offline = failed, never a spinner. */
 export function readOf<T, U>(q: UseQueryResult<T>, pick: (d: T) => U): Read<U> {
@@ -13,58 +10,22 @@ export function readOf<T, U>(q: UseQueryResult<T>, pick: (d: T) => U): Read<U> {
   return { state: "loading" };
 }
 
-const useInvoiceList = (key: string, id: string, params: Record<string, unknown>) =>
-  useQuery<InvoicePage>({
-    queryKey: ["invoices", "account-strip", key, id],
-    queryFn: () =>
-      apiClient
-        .get("/invoices", {
-          params: { customerId: id, page: 1, ...params },
-          paramsSerializer: { indexes: null },
-        })
-        .then((r) => r.data),
-    enabled: !!id,
-  });
-
+/**
+ * B1587: the strip reads ONE statement, `GET /customers/:id/account-statement` (SA-1078), the same read the web strip
+ * uses. Its open balance, open invoices (uncapped, oldest first, a delivered unsent draft included, with the server's
+ * own days late) are one snapshot, so the figure and the rows cannot disagree.
+ */
 export function useOrderAccountStrip(customerId: string | null) {
   const id = customerId ?? "";
-  const statement = useQuery<CustomerStatement>({
-    queryKey: ["customers", id, "statement"],
-    queryFn: () => apiClient.get(`/customers/${id}/statement`).then((r) => r.data),
-    enabled: !!id,
-  });
-  const open = useInvoiceList("open", id, {
-    statuses: [...OPEN_INVOICE_STATUS_VALUES],
-    sortBy: "issueDate",
-    sortOrder: "asc",
-    limit: 100,
-  });
-  const overdue = useInvoiceList("overdue", id, {
-    isOverdue: true,
-    sortBy: "dueDate",
-    sortOrder: "asc",
-    limit: 1,
-  });
-  const settings = useQuery<{ timezone?: string | null }>({
-    queryKey: ["settings"],
-    queryFn: () => apiClient.get("/settings").then((r) => r.data),
+  const statement = useQuery<AccountStatement>({
+    queryKey: ["customers", id, "statement", "account"],
+    queryFn: () => apiClient.get(`/customers/${id}/account-statement`).then((r) => r.data),
     enabled: !!id,
   });
   return {
-    owed: readOf(statement, (s) => s.outstandingAmount),
-    open: readOf(open, (p) => ({
-      rows: p.data ?? [],
-      total: p.meta?.total ?? p.data?.length ?? 0,
-    })),
-    overdue: readOf(overdue, (p) => ({
-      total: p.meta?.total ?? 0,
-      oldestDueDate: p.data?.[0]?.dueDate ?? null,
-    })),
-    zone: settings.data?.timezone || null,
+    account: readOf(statement, (s) => ({ openBalance: s.openBalance, rows: s.openInvoices })),
     retry: () => {
       void statement.refetch();
-      void open.refetch();
-      void overdue.refetch();
     },
   };
 }

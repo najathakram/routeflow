@@ -530,3 +530,4 @@ promoted: times from date u only (2026-10-27, 12x)
   first: 2026-11-12
 promoted: tier 1 money reviews run the module s full db lane not just the pr s spec (2026-11-07, 7x)
 promoted: verify before instructing (2026-11-07, 74x)
+promoted: two failed rounds on one criterion means a new spec not a third patch (2026-12-02, 3x)
