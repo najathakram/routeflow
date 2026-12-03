@@ -127,6 +127,9 @@ type Snapshot = {
   checkStatus: string | null;
   amount: number;
   paidAt: string | null;
+  settledAt: string | null;
+  reference: string | null;
+  bankCharges: number | null;
   notes: string | null;
   imageKey: string | null;
 };
@@ -168,7 +171,7 @@ describeDb("W-1473 follow-up: a final payment keeps its money fields — real Po
   type Kind = "void" | "bounced";
 
   /** A tenant, one customer, one SENT $100 invoice, and one final $100 row of the given kind dated 2026-10-01. */
-  async function seed(label: string, kind: Kind) {
+  async function seed(label: string, kind: Kind, extra: Record<string, unknown> = {}) {
     const slug = freshTenantSlug(label);
     const tenant = await prisma.tenant.create({ data: { slug, name: `Finlock ${slug}` } });
     createdTenantIds.push(tenant.id);
@@ -207,10 +210,17 @@ describeDb("W-1473 follow-up: a final payment keeps its money fields — real Po
         checkStatus: kind === "bounced" ? "BOUNCED" : null,
         status: "VOID",
         paidAt: new Date("2026-10-01T12:00:00Z"),
+        ...extra,
       } as any,
     });
     const asTenant = <T>(fn: () => Promise<T>) => tenantCtx.run(tenant.id, fn);
-    return { invoiceId: invoice.id, paymentId: row.id, method: row.method as string, asTenant };
+    return {
+      tenantId: tenant.id,
+      invoiceId: invoice.id,
+      paymentId: row.id,
+      method: row.method as string,
+      asTenant,
+    };
   }
 
   async function snapshot(id: string): Promise<Snapshot> {
@@ -221,6 +231,9 @@ describeDb("W-1473 follow-up: a final payment keeps its money fields — real Po
       checkStatus: r.checkStatus,
       amount: Number(r.amount),
       paidAt: r.paidAt ? r.paidAt.toISOString() : null,
+      settledAt: r.settledAt ? r.settledAt.toISOString() : null,
+      reference: r.reference,
+      bankCharges: r.bankCharges === null ? null : Number(r.bankCharges),
       notes: r.notes,
       imageKey: r.imageKey,
     };
@@ -300,4 +313,141 @@ describeDb("W-1473 follow-up: a final payment keeps its money fields — real Po
     },
     60_000,
   );
+
+  /**
+   * B1618 (plan-autopay Lens ruling): a VOID row's money and identity fields are frozen, whatever the target status.
+   * A change (against the stored value: money rounded on both sides, dates at the tenant day) is 409
+   * PAYMENT_VOID_LOCKED with no write and no audit row. C6 (PAYMENT_BOUNCED_FINAL) is checked first; notes stay
+   * editable and a reopen with the stored figures still passes.
+   */
+  describe("B1618: PAYMENT_VOID_LOCKED", () => {
+    const attempt = (s: Awaited<ReturnType<typeof seed>>, dto: Record<string, unknown>) =>
+      s
+        .asTenant(() =>
+          invoices.updatePayment(s.invoiceId, s.paymentId, dto as any, { user: TILL_ADMIN }),
+        )
+        .then(
+          () => ({ outcome: "ok" as unknown, code: null as unknown }),
+          (e) => ({ outcome: status(e), code: e?.getResponse?.()?.code ?? null }),
+        );
+    const audits = (tenantId: string) => prisma.auditLog.count({ where: { tenantId } });
+
+    /** A VOID CASH $100 row carrying a reference and a bank date, both at 12:00Z on 2026-10-01. */
+    const STORED = {
+      reference: "REF-1",
+      settledAt: new Date("2026-10-01T12:00:00Z"),
+    };
+    const same = (method: string) => ({ amount: 100, method, status: "VOID" });
+
+    const REFUSED: [string, Kind, (method: string) => Record<string, unknown>][] = [
+      ["T1 amount 100 -> 80", "void", (m) => ({ ...same(m), amount: 80 })],
+      ["T2 method -> ZELLE", "void", (m) => ({ ...same(m), method: "ZELLE" })],
+      ["T3 reference -> REF-2", "void", (m) => ({ ...same(m), reference: "REF-2" })],
+      ["T3b reference cleared", "void", (m) => ({ ...same(m), reference: null })],
+      ["T4 paidAt to another day", "void", (m) => ({ ...same(m), paidAt: "2026-09-15" })],
+      ["T4b settledAt to another day", "void", (m) => ({ ...same(m), settledAt: "2026-10-05" })],
+      ["T4c settledAt cleared", "void", (m) => ({ ...same(m), settledAt: null })],
+      ["T5 bankCharges -> 5", "void", (m) => ({ ...same(m), bankCharges: 5 })],
+      ["T6 reopen VOID -> PAID at 60", "void", (m) => ({ ...same(m), amount: 60, status: "PAID" })],
+      ["T7 bounced, stays VOID, amount 60", "bounced", (m) => ({ ...same(m), amount: 60 })],
+      [
+        "T7b bounced, stays VOID, method -> ZELLE",
+        "bounced",
+        (m) => ({ ...same(m), method: "ZELLE" }),
+      ],
+      [
+        "T7c bounced, stays VOID, paidAt to another day",
+        "bounced",
+        (m) => ({ ...same(m), paidAt: "2026-09-15" }),
+      ],
+    ];
+
+    it.each(REFUSED)(
+      "%s: 409 PAYMENT_VOID_LOCKED, row unchanged, no audit row",
+      async (name, kind, dto) => {
+        const s = await seed(`vl-${name.split(" ")[0]}`, kind, STORED);
+        const before = await snapshot(s.paymentId);
+        const auditsBefore = await audits(s.tenantId);
+        const got = await attempt(s, dto(s.method));
+        expect({
+          ...got,
+          after: await snapshot(s.paymentId),
+          audits: await audits(s.tenantId),
+        }).toEqual({
+          outcome: 409,
+          code: "PAYMENT_VOID_LOCKED",
+          after: before,
+          audits: auditsBefore,
+        });
+      },
+      60_000,
+    );
+
+    it("GUARD T8: a bounced row reopened to PAID at a new amount still answers PAYMENT_BOUNCED_FINAL", async () => {
+      const s = await seed("vl-T8", "bounced", STORED);
+      const before = await snapshot(s.paymentId);
+      const got = await attempt(s, { ...same(s.method), amount: 60, status: "PAID" });
+      expect({ ...got, after: await snapshot(s.paymentId) }).toEqual({
+        outcome: 409,
+        code: "PAYMENT_BOUNCED_FINAL",
+        after: before,
+      });
+    }, 60_000);
+
+    const PASSES: [string, Kind, (method: string) => Record<string, unknown>, Partial<Snapshot>][] =
+      [
+        ["GUARD T9 notes only", "void", (m) => ({ ...same(m), notes: "NSF" }), { notes: "NSF" }],
+        [
+          "GUARD T10 reopen with the stored figures",
+          "void",
+          (m) => ({
+            ...same(m),
+            reference: "REF-1",
+            paidAt: "2026-10-01",
+            settledAt: "2026-10-01",
+            status: "PAID",
+          }),
+          { status: "PAID" },
+        ],
+        [
+          "GUARD T11 100.004 rounds to the stored 100.00",
+          "void",
+          (m) => ({ ...same(m), amount: 100.004 }),
+          {},
+        ],
+        [
+          "GUARD T13 the same tenant day for paidAt and settledAt",
+          "void",
+          (m) => ({ ...same(m), paidAt: "2026-10-01", settledAt: "2026-10-01" }),
+          {},
+        ],
+        [
+          "GUARD bankCharges 0 against none stored",
+          "void",
+          (m) => ({ ...same(m), bankCharges: 0 }),
+          {},
+        ],
+      ];
+
+    it.each(PASSES)(
+      "%s: accepted, only the named fields move",
+      async (name, kind, dto, moved) => {
+        const s = await seed(`vl-${name.split(" ")[1]}`, kind, STORED);
+        const before = await snapshot(s.paymentId);
+        expect(await attempt(s, dto(s.method))).toEqual({ outcome: "ok", code: null });
+        expect(await snapshot(s.paymentId)).toEqual({ ...before, ...moved });
+      },
+      60_000,
+    );
+
+    it("GUARD T12: a PAID row still takes an amount and method edit", async () => {
+      const s = await seed("vl-T12", "void", { ...STORED, status: "PAID" });
+      const before = await snapshot(s.paymentId);
+      expect(await attempt(s, { amount: 60, method: "ZELLE", status: "PAID" })).toEqual({
+        outcome: "ok",
+        code: null,
+      });
+      expect(await snapshot(s.paymentId)).toEqual({ ...before, amount: 60, method: "ZELLE" });
+    }, 60_000);
+  });
 });
