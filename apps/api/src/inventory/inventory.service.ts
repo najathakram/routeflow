@@ -1,4 +1,5 @@
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { effectiveUnitCost } from "./effective-unit-cost";
 import { numberYear } from "../common/number-year";
 import {
   STOCK_TX_OPTIONS,
@@ -233,13 +234,7 @@ export class InventoryService {
     standardCost: Prisma.Decimal | null;
   }): { unitCost: number | null; value: number | null } {
     const stock = Number(p.currentStock);
-    const avg = p.averageCost != null ? Number(p.averageCost) : null;
-    const eff =
-      p.costingMethod === CostingMethod.STANDARD
-        ? p.standardCost != null
-          ? Number(p.standardCost)
-          : avg
-        : avg;
+    const eff = effectiveUnitCost(p);
     return eff != null
       ? { unitCost: eff, value: +(stock * eff).toFixed(4) }
       : { unitCost: null, value: null };

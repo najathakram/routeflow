@@ -236,6 +236,17 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
     plannedSurface,
     adminOnly: true,
   })),
+  // W-1474 R3: the payment-method list and default (owner boxes 1 and 2). Read by GET /invoices/payments/methods;
+  // the Settings > Invoicing control and the form picker come with R4w.
+  ...(["invoicing.paymentMethods", "invoicing.defaultPaymentMethod"] as const).map(
+    (key): SettingRow => ({
+      key,
+      home: "policy",
+      kind: "behaviour",
+      status: "pending #1337",
+      plannedSurface: "W-1474 R4w: Settings > Invoicing and the staff payment form picker",
+    }),
+  ),
   // SA-1063: the office order-email switch (Settings → Notifications), `PUT /messaging/staff-email-settings`.
   // A TENANT_ADMIN turns it on or off; the platform env STAFF_ORDER_EMAIL stays the ceiling.
   {
