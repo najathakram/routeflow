@@ -54,6 +54,7 @@ const EXPECTED: Record<string, UserRole[]> = {
   getPOPdf: OP,
   receivePO: OP,
   closePO: OP,
+  cancelPO: OP,
   getForecasting: OP,
   setReorderPoint: OP,
 };

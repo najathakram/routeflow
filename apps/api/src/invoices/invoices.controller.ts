@@ -57,11 +57,17 @@ export class InvoicesController {
   ) {}
 
   @Post()
-  create(@Body() dto: CreateInvoiceDto, @CurrentUser() user: JwtPayload) {
+  create(
+    @Body() dto: CreateInvoiceDto,
+    @CurrentUser() user: JwtPayload,
+    // IF-1a: optional (an old client is unchanged); a retry with the same key and body returns the first invoice.
+    @Headers("idempotency-key") rawIdempotencyKey?: string,
+  ) {
     return this.invoicesService.create(dto, user, {
       source: "request",
-      warnSite: "invoices.manual",
-    }); // SA-982 PR-2: a client write
+      warnSite: "invoices.manual", // SA-982 PR-2: a client write
+      idempotencyKey: optionalIdempotencyKey(rawIdempotencyKey),
+    });
   }
 
   @RequirePermission("FINANCE", "ORDERS")
@@ -188,6 +194,14 @@ export class InvoicesController {
       sortBy,
       sortDir,
     });
+  }
+
+  /** IF-2b: the revision record (the invoice's `invoice.revised` audit rows), staff only, under the invoice read's groups. */
+  @RequirePermission("FINANCE", "ORDERS")
+  @Get(":id/revisions")
+  @Roles(UserRole.OPERATOR)
+  revisions(@Param("id") id: string) {
+    return this.invoicesService.revisions(id);
   }
 
   @RequirePermission("FINANCE", "ORDERS")

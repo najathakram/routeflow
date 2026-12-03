@@ -6,7 +6,7 @@ import type {
   InvoiceEditFields,
 } from "@routeflow/types";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
-import { isAdminInTenant } from "../common/admin-in-tenant";
+import { mayEditIssuedInvoice } from "./issued-edit-permission";
 import { CONFIRMED_STATUS } from "./payment-predicates";
 import { loadResyncInputs } from "./resync-plan";
 import { shouldSkipInPlaceResync } from "../orders/merge-idempotency";
@@ -78,11 +78,19 @@ export interface InvoiceEditChange {
 }
 
 export interface InvoiceEditInputs {
-  /** `isAdminInTenant(actor, tenantId)`, computed by the caller BEFORE any read. */
+  /**
+   * Who may edit: `mayEditIssuedInvoice(prisma, actor, tenantId)` (IF-2c; a tenant admin, or a Finance operator when
+   * the tenant allows it), computed by the caller BEFORE any read. The name is kept from SA-1508.
+   */
   admin: boolean;
   status: string;
   orderId?: string | null;
   orderNumber?: string | null;
+  /**
+   * IF-1S PR 3: the invoice is an invoice-led sale's, and the save goes through the sale translator (one order edit,
+   * `invoices/correction/`). VOID, WRITTEN_OFF and NOT_ADMIN still refuse; ORDER_LINKED does not. Only the translator sets it.
+   */
+  saleEdit?: boolean;
   /** DRAFT only: the order's pending mirror (an order-linked DRAFT that edits on the order). */
   pendingMirror?: boolean;
   /** Order-linked issued invoice: does an order edit provably reach it? Set by `loadInvoiceEditInputs`. */
@@ -146,6 +154,7 @@ export function invoiceEditDecision(
   if (!i.admin) return refuse("NOT_ADMIN", i, true);
 
   if (i.orderId) {
+    if (i.saleEdit) return { action: "EDIT", blocked: null }; // IF-1S PR 3: the engine judges the rest under its locks
     if (i.orderReach === "PART") return refuse("PART_OF_ORDER", i, true);
     return {
       action: "EDIT_ORDER",
@@ -393,8 +402,8 @@ async function orderReachOf(
 
 /**
  * The staff-only fields of the invoice detail: the send state (#2088) and, for SA-1508, the two edit fields for the
- * viewing user. The admin check runs first, before any read: with no tenant context (or a non-admin) the loader is
- * never called, and a DRAFT reads nothing either.
+ * viewing user. The who-may-edit check (`mayEditIssuedInvoice`, IF-2c) runs first, before any invoice read: with no
+ * tenant context (or a caller it refuses) the loader is never called, and a DRAFT reads nothing either.
  */
 export async function invoiceStaffDetailFields(
   prisma: { forTenant(): any; getTenantId(): string | null | undefined },
@@ -418,7 +427,10 @@ export async function invoiceStaffDetailFields(
     { ...inv, orderId: inv.orderId ?? null },
     inv.order,
   );
-  const admin = isAdminInTenant(actor, prisma.getTenantId());
+  // IF-2c: the same predicate the save asks, so the Edit button and the PATCH agree (a DRAFT never asks).
+  const admin =
+    inv.status !== InvoiceStatus.DRAFT &&
+    (await mayEditIssuedInvoice(prisma, actor, prisma.getTenantId()));
   const read: Partial<Awaited<ReturnType<typeof loadInvoiceEditInputs>>> =
     admin && inv.status !== InvoiceStatus.DRAFT
       ? await loadInvoiceEditInputs(prisma.forTenant(), inv)

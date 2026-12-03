@@ -4,16 +4,11 @@ import * as React from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronUp, ExternalLink } from "lucide-react";
 import { Button, cn } from "@routeflow/ui/web";
-import { invoiceAllocationTarget, sortForAllocation } from "@routeflow/pricing";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
 import { useAuth } from "@/lib/auth-context";
-import { useInvoices } from "@/lib/api/invoices";
+import { useAccountStatement } from "@/lib/api/account-statement";
 import { useCounterCustomerCredit } from "@/lib/api/counter-customer-credit";
 import { COUNTER_CUSTOMER_LOAD_FAILED_COPY } from "@/lib/counter-customer-credit";
-import { OPEN_INVOICE_STATUS_LIST } from "@/lib/open-invoice-status";
-import { useTenantTimeZoneQuery } from "@/lib/tenant-timezone";
-import { calendarDayInZone } from "@/lib/calendar-date";
-import { daysPastDue } from "@/lib/days-past-due";
 import { isStaffRole } from "@/lib/default-unit-line";
 import { WriteButton } from "@/lib/read-only-gate";
 import { CustomerRecordPaymentModal } from "@/components/CustomerRecordPaymentModal";
@@ -22,15 +17,16 @@ import { OpenBalanceButton } from "@/components/account-statement/OpenBalanceBut
 /** Shown instead of the figures when a read failed. The load-failed wording is the counter's, reused. */
 export const ACCOUNT_STRIP_FAILED_COPY = "Couldn't load account info";
 const COLLAPSED_ROWS = 5;
-const LIST_LIMIT = 100;
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /**
  * Row 661 (Ask 1): what the picked customer owes, right under the customer on New order. It INFORMS and OFFERS and never
- * blocks (the tenant's credit-limit switch stays the only gate). Money comes from the counter's hook (the statement's
- * own figures, L-119): this component computes no amount. The open list is `GET /invoices?customerId=&statuses=`; the
- * counts and days are counts, not money. Nothing renders without a customer. A failed read never shows $0.
+ * blocks (the tenant's credit-limit switch stays the only gate). B1587: the figure, the rows, the open count and the
+ * overdue part all come from ONE read, the account statement (`GET /customers/:id/account-statement`, SA-1078), so they
+ * agree by construction, a delivered unsent draft included (it is owed, so it is a row, labelled "Not sent yet"). This
+ * component computes no amount (L-119); the counter's hook is read only for the credit limit and the over-limit figure.
+ * Nothing renders without a customer. A failed read never shows $0.
  */
 export function CustomerAccountStrip({
   customerId,
@@ -44,48 +40,18 @@ export function CustomerAccountStrip({
   const { user } = useAuth();
   const canPay = isStaffRole(user?.role);
   const { view } = useCounterCustomerCredit(id);
-  const zoneQ = useTenantTimeZoneQuery(!!id);
-  const list = useInvoices(
-    id
-      ? {
-          customerId: id,
-          statuses: [...OPEN_INVOICE_STATUS_LIST],
-          sortBy: "issueDate",
-          sortOrder: "asc",
-          page: 1,
-          limit: LIST_LIMIT,
-        }
-      : undefined,
-    { enabled: !!id },
-  );
-  // #3724 review (a): the overdue count and the oldest overdue invoice are the SERVER's (its isOverdue filter, in the
-  // tenant's zone), never counted from the one page above: oldest due date first, one row.
-  const overdueQ = useInvoices(
-    id
-      ? { customerId: id, isOverdue: true, sortBy: "dueDate", sortOrder: "asc", page: 1, limit: 1 }
-      : undefined,
-    { enabled: !!id },
-  );
+  const acct = useAccountStatement(id, !!id);
   const [expanded, setExpanded] = React.useState(false);
   const [showAll, setShowAll] = React.useState(false);
   const [pay, setPay] = React.useState<{ focusInvoiceId?: string } | null>(null);
 
   if (!id) return null;
 
-  // (d) the time zone only dates the rows: a failed read drops the day counts, never the strip.
   const failed =
-    view.openBalance.state === "failed" ||
-    view.creditLimit.state === "failed" ||
-    list.isError ||
-    overdueQ.isError;
-  const zoneReady = !!zoneQ.zone;
+    view.openBalance.state === "failed" || view.creditLimit.state === "failed" || acct.isError;
   const loading =
     !failed &&
-    (view.openBalance.state === "loading" ||
-      view.creditLimit.state === "loading" ||
-      !list.data ||
-      !overdueQ.data ||
-      (!zoneReady && !zoneQ.isError));
+    (view.openBalance.state === "loading" || view.creditLimit.state === "loading" || !acct.data);
 
   const shell = "min-h-[2.25rem] rounded-lg border px-3 py-2 text-sm";
 
@@ -106,8 +72,6 @@ export function CustomerAccountStrip({
           size="sm"
           onClick={() => {
             void qc.invalidateQueries({ queryKey: ["customers", id] });
-            void qc.invalidateQueries({ queryKey: ["invoices"] });
-            void qc.invalidateQueries({ queryKey: ["settings"] });
           }}
         >
           Retry
@@ -127,44 +91,17 @@ export function CustomerAccountStrip({
     );
   }
 
-  const tenantDay = zoneQ.zone ? calendarDayInZone(zoneQ.zone) : null;
-  const page = list.data?.data ?? [];
-  // W-1503 A5-tail: oldest first in the ONE allocation order (issue date, created, number, id), the order a payment
-  // fills in, so a tie never lists in fetch order. issueDate is NOT NULL on Invoice; the type's optional falls back
-  // to createdAt, the planner's own fallback.
-  const byId = new Map(page.map((r) => [r.id, r]));
-  const rows = sortForAllocation(
-    page
-      .filter((r) => (r.balanceDue ?? 0) > 0.001)
-      .map((r) =>
-        invoiceAllocationTarget({
-          id: r.id,
-          invoiceNumber: r.invoiceNumber,
-          issueDate: r.issueDate ?? r.createdAt,
-          createdAt: r.createdAt,
-          balanceDue: r.balanceDue ?? 0,
-        }),
-      ),
-  ).map((t) => {
-    const r = byId.get(t.id)!;
-    return { inv: r, late: tenantDay ? daysPastDue(tenantDay, r.dueDate) : 0 };
-  });
-  const overdueCount = overdueQ.data?.meta?.total ?? 0;
-  const oldestOverdue = overdueQ.data?.data?.[0];
-  const oldestLate = tenantDay && oldestOverdue ? daysPastDue(tenantDay, oldestOverdue.dueDate) : 0;
-  const owed = view.openBalance.value;
+  // The statement's open invoices are uncapped, oldest first, with the server's own days late (0 on a not-sent draft).
+  const rows = acct.data?.openInvoices ?? [];
+  const overdueRows = rows.filter((r) => r.daysLate > 0);
+  const overdueCount = overdueRows.length;
+  const oldestLate = overdueRows.reduce((m, r) => Math.max(m, r.daysLate), 0);
+  const owed = acct.data?.openBalance ?? 0;
   const overLimitBy = view.overLimitBy;
-  const warn =
-    overdueCount > 0 ||
-    overLimitBy > 0 ||
-    (view.overdue.state === "ready" && view.overdue.value > 0);
-  // The list is one page (LIST_LIMIT): the open count is the server's total, never the page's length (Opus review).
-  // (b) like with like: the server's total against the page it returned (zero-balance rows included), not the
-  // balance-filtered rows, so a zero-balance open invoice never reads as "more than one page".
-  const openCount = Math.max(list.data?.meta?.total ?? page.length, page.length);
-  const truncated = openCount > page.length;
+  const warn = overdueCount > 0 || overLimitBy > 0;
+  const openCount = rows.length;
   const nothing = openCount === 0 && owed <= 0;
-  // (c) an opening balance with no open invoice: the amount alone, with nothing to expand.
+  // an opening balance with no open invoice: the amount alone, with nothing to expand.
   const listable = rows.length > 0;
 
   const parts: string[] = [`Owes ${fmt(owed)}`];
@@ -179,6 +116,7 @@ export function CustomerAccountStrip({
   if (overLimitBy > 0) parts.push(`${fmt(overLimitBy)} over limit`);
 
   const shown = showAll ? rows : rows.slice(0, COLLAPSED_ROWS);
+  // ["customers", id] is a prefix of the account statement's key, so one invalidation refreshes the strip in place.
   const afterPayment = () => {
     void qc.invalidateQueries({ queryKey: ["customers", id] });
     void qc.invalidateQueries({ queryKey: ["invoices"] });
@@ -229,7 +167,7 @@ export function CustomerAccountStrip({
       {expanded && listable ? (
         <div className="rounded-lg border border-surface-border bg-white">
           <ul className="divide-y divide-surface-border">
-            {shown.map(({ inv, late }) => (
+            {shown.map((inv) => (
               <li
                 key={inv.id}
                 data-testid="account-strip-row"
@@ -241,20 +179,25 @@ export function CustomerAccountStrip({
                   </span>
                   <span className="text-navy/70">
                     {" · "}issued {fmtCalendarDate(inv.issueDate)}
-                    {late > 0 ? (
+                    {inv.notSentYet ? (
+                      <>
+                        {" · "}
+                        <span>Not sent yet</span>
+                      </>
+                    ) : inv.daysLate > 0 ? (
                       <>
                         {" · "}
                         <span className="text-amber-800">
-                          {plural(late, "day", "days")} overdue
+                          {plural(inv.daysLate, "day", "days")} overdue
                         </span>
                       </>
                     ) : null}
                     {" · "}
-                    {fmt(inv.balanceDue ?? 0)} due
+                    {fmt(inv.unpaid)} due
                   </span>
                 </span>
                 <span className="flex shrink-0 items-center gap-2">
-                  {canPay ? (
+                  {canPay && !inv.notSentYet ? (
                     <WriteButton
                       type="button"
                       size="sm"
@@ -278,16 +221,7 @@ export function CustomerAccountStrip({
             ))}
           </ul>
           <div className="flex items-center justify-between gap-3 border-t border-surface-border px-3 py-2">
-            {truncated ? (
-              <a
-                href={`/customers/${id}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-xs font-medium text-brand-600 hover:underline"
-              >
-                {`See all ${openCount} on the customer page`}
-              </a>
-            ) : !showAll && rows.length > COLLAPSED_ROWS ? (
+            {!showAll && rows.length > COLLAPSED_ROWS ? (
               <button
                 type="button"
                 onClick={() => setShowAll(true)}

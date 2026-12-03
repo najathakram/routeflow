@@ -585,6 +585,49 @@ describe("RfInvoiceIssuerService", () => {
     const summary = await svc.runIssueDue(NOW);
     expect(summary).toMatchObject({ failed: 1, unpriced: [] });
   });
+
+  // B1250: the generic failure branch only logged, so a failed issue left the office no notice.
+  it("B1250: a failed issue raises ONE RF_INVOICE_ISSUE_FAILED notice per period; a rerun adds none", async () => {
+    const { svc, audits, invoices } = make({
+      subs: [sub()],
+      createHook: () => {
+        throw new Error("boom: internal detail");
+      },
+    });
+    const first = await svc.runIssueDue(NOW);
+    const second = await svc.runIssueDue(NOW);
+    expect(invoices).toHaveLength(0);
+    expect(first.failed).toBe(1);
+    expect(second.failed).toBe(1);
+    const notices = audits.filter((a) => a.action === "RF_INVOICE_ISSUE_FAILED");
+    expect(notices).toHaveLength(1);
+    expect(notices[0].tenantId).toBe("tenant-acme");
+    const text = String(notices[0].meta?.message);
+    expect(text).toMatch(/No RouteFlow invoice was issued/);
+    expect(text).not.toContain("internal detail");
+    expect(text).not.toContain("tenant-acme");
+  });
+
+  it("B1250: a read error before issuing (card-prompt facts) also raises the notice, for that tenant only", async () => {
+    const h = make({
+      subs: [sub(), sub({ tenantId: "tenant-other" })],
+      facts: async (t) => {
+        if (t === "tenant-acme") throw new Error("planner read failed");
+        return null;
+      },
+    });
+    const r = await h.svc.runIssueDue(NOW);
+    expect(r).toMatchObject({ issued: 1, failed: 1 });
+    const notices = h.audits.filter((a) => a.action === "RF_INVOICE_ISSUE_FAILED");
+    expect(notices.map((a) => a.tenantId)).toEqual(["tenant-acme"]);
+  });
+
+  it("B1250: a successful run raises no failure notice", async () => {
+    const { svc, audits } = make({ subs: [sub()] });
+    const r = await svc.runIssueDue(NOW);
+    expect(r).toMatchObject({ issued: 1, failed: 0 });
+    expect(audits.filter((a) => a.action === "RF_INVOICE_ISSUE_FAILED")).toHaveLength(0);
+  });
 });
 
 // SA-744r2 (row 80): windows follow the owner's calendar. Red rows are the spec's master values.
