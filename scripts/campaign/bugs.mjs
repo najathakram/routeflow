@@ -64,6 +64,7 @@
 //   node scripts/campaign/bugs.mjs brief <F##|B###>             # everything an agent needs to start a batch, in one output
 //   node scripts/campaign/bugs.mjs prove <B###> --pr <n> --proof "REG-B### ..." [--pending-deploy] [--build-plan <path>]  (--build-plan is REQUIRED for a T3 row)
 //   node scripts/campaign/bugs.mjs close <B###> --sha <commit sha> --why "<how verified fixed>" [--batch F## --tier T1|T2|T3]   # registry state already-fixed; a bug with no ledger row needs --batch + --tier
+//   node scripts/campaign/bugs.mjs correct-close --id <B###> --sha <commit sha> --reason "<why the old sha was wrong>"   # an already-fixed row's sha only; audited in closeCorrections + History
 //   node scripts/campaign/bugs.mjs discharge <F##> --evidence "<post-deploy proof>" [--evidence-B### "<per-row proof>"]   # per-row evidence is REQUIRED for every T2 row
 //   node scripts/campaign/bugs.mjs reopen <B###> --why "<failing REG-B### token or the run that showed the regression>"
 //   node scripts/campaign/bugs.mjs claim <F##>                  # flip that batch's workable rows to in-flight (next/waves skip it)
@@ -2875,6 +2876,82 @@ cmds.close = (args) => {
     }
     fail(e.message);
   }
+};
+
+// B1615: the audited correction of a wrong close sha. `close` refuses a second, different sha (it
+// is not a correction path) and `reopen` marks a regression, which a mis-attributed close is not.
+// `correct-close` applies only to an already-fixed row that carries a sha: the new sha passes the same
+// check as `close` (a real commit reachable from origin/master), the row keeps already-fixed and takes
+// the new sha, and `closeCorrections` keeps every correction (from, to, reason, by, at) so the old sha
+// is never lost. The record gains one History event; its front matter (state, closed) is unchanged,
+// so `sync --check` reads it as in step. The catalogue's free-text `register` cell is not touched.
+cmds["correct-close"] = (args) => {
+  const typed = (flag(args, "id") ?? "").toUpperCase();
+  const sha = flag(args, "sha");
+  const reason = flag(args, "reason");
+  if (!BUG_ID_RE.test(typed) || !sha || !reason)
+    fail(
+      'usage: correct-close --id <B###> --sha <commit sha> --reason "<why the old sha was wrong>"',
+    );
+  if (reason.length < 20)
+    fail(
+      `--reason must be at least 20 characters (got ${reason.length}) — say why the old sha was wrong`,
+    );
+  const id = resolveId(typed);
+  let next;
+  try {
+    next = resolveCloseSha(sha);
+  } catch (e) {
+    return fail(e.message);
+  }
+  const batch = findShardOf(id);
+  if (!batch) fail(`${id} is in no ledger shard — there is no close to correct (use close)`);
+  const by = claimId();
+  withShardLock(batch, () => {
+    const row = readShard(batch).rows.find((r) => r.id === id);
+    if (!row)
+      fail(`${id} vanished from ${batch}.jsonl while this correct-close waited for the lock`);
+    if (row.state !== "already-fixed" || !row.sha)
+      fail(
+        `${id} is "${row.state}"${row.sha ? "" : " with no close sha"} — correct-close only corrects a closed (already-fixed) row's sha; use close`,
+      );
+    if (row.sha === next) fail(`${id} is already closed at ${next} — nothing to correct`);
+    const prev = row.sha;
+    const entry = { from: prev, to: next, reason, by, at: new Date().toISOString() };
+    const closeCorrections = [
+      ...(Array.isArray(row.closeCorrections) ? row.closeCorrections : []),
+      entry,
+    ];
+    const evidence = `${reason} (fixed in ${next}; close corrected from ${prev})`;
+    const { row: after } = upsertLedgerRow(batch, {
+      ...row,
+      sha: next,
+      evidence,
+      closeCorrections,
+    });
+    if (
+      after?.state !== "already-fixed" ||
+      after?.sha !== next ||
+      after?.evidence !== evidence ||
+      after?.closeCorrections?.length !== closeCorrections.length
+    )
+      fail(
+        `ledger write for ${id} did not land as intended — re-read row is ${JSON.stringify(after)}`,
+      );
+    const rec = readRecord(id);
+    if (rec)
+      writeRecord(
+        id,
+        rec.front,
+        appendEvent(
+          rec.body,
+          `close-corrected-${next}`,
+          "close-corrected",
+          `${prev} → ${next}: ${reason} (by ${by})`,
+        ),
+      );
+    console.log(`${id}: ${batch} close corrected ${prev} → ${next} (by ${by})`);
+  });
 };
 
 // ⚠️ THE T2 EVIDENCE RULE. campaign-check accepts a non-empty
@@ -9135,6 +9212,143 @@ cmds["self-test"] = () => {
           show: cli(["show", "B3"]).out.includes("state: uncampaigned"),
         },
         { code: 1, row: null, show: true },
+      );
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+      rmSync(repo, { recursive: true, force: true });
+    }
+  }
+
+  // B1615: `correct-close --id <B###> --sha <sha> --reason "<>=20 chars>"` — the audited way to
+  // replace a wrong close sha. A second `close` is refused and `reopen` marks a regression, so a bug
+  // closed against an unrelated commit had no honest correction. The row keeps already-fixed, takes
+  // the new sha, and carries every correction (old sha, new sha, reason, who, when) in
+  // `closeCorrections`; the record's History gains one event; `sync --check` still passes.
+  {
+    const tmp = mkdtempSync(join(tmpdir(), "bugs-self-test-"));
+    const repo = mkdtempSync(join(tmpdir(), "bugs-self-test-repo-"));
+    try {
+      const g = (c) => execSync(c, { cwd: repo, encoding: "utf8", env: scrubbedGitEnv() }).trim();
+      g("git init -q");
+      g('git config user.email "self-test@routeflow.local"');
+      g('git config user.name "Self Test"');
+      const commit = (name) => {
+        writeFileSync(join(repo, name), name);
+        g(`git add ${name}`);
+        g(`git commit -q -m ${name}`);
+        return g("git rev-parse HEAD");
+      };
+      const shaWrong = commit("wrong.txt");
+      const shaRight = commit("right.txt");
+      g(`git update-ref refs/remotes/origin/master ${shaRight}`);
+      g("git checkout -q -b side");
+      const shaSide = commit("side.txt"); // NOT reachable from origin/master
+      const cli = (argv, env) => runCli(argv, tmp, repo, env);
+      const fileArgs = (title) => [
+        "file",
+        title,
+        "--location",
+        "apps/api/src/x.ts",
+        "--severity",
+        "low",
+        "--batch",
+        "F01",
+        "--tier",
+        "T1",
+      ];
+      cli(fileArgs("Correct-close fixture closed")); // B1
+      cli(fileArgs("Correct-close fixture open")); // B2
+      cli(["close", "B1", "--sha", shaWrong, "--why", "closed against the wrong commit by triage"]);
+      const rowOf = (id) =>
+        readFileSync(join(tmp, "status", "F01.jsonl"), "utf8")
+          .split(/\r?\n/)
+          .filter(Boolean)
+          .map((l) => JSON.parse(l))
+          .find((r) => r.id === id) ?? null;
+      const reason = "the real fix is the scanner widening, not the rate recompute";
+      const cc = (id, sha, why = reason, env) =>
+        cli(["correct-close", "--id", id, "--sha", sha, "--reason", why], env);
+
+      const before = rowOf("B1");
+      const shortReason = cc("B1", shaRight, "too short");
+      const notClosed = cc("B2", shaRight);
+      const unreachable = cc("B1", shaSide);
+      const badSha = cc("B1", "not-a-sha");
+      const unknownId = cc("B99", shaRight);
+      const sameSha = cc("B1", shaWrong);
+      check(
+        "B1615: correct-close refuses a short reason, an open row, an unreachable/non-hex sha, an unknown id and the same sha, writing nothing",
+        {
+          shortReason: [shortReason.code, shortReason.out.includes("--reason")],
+          notClosed: [notClosed.code, notClosed.out.includes("close")],
+          unreachable: [unreachable.code, unreachable.out.includes("origin/master")],
+          badSha: badSha.code,
+          unknownId: unknownId.code,
+          sameSha: [sameSha.code, sameSha.out.includes("already")],
+          b1Unchanged: JSON.stringify(rowOf("B1")) === JSON.stringify(before),
+          b2State: rowOf("B2")?.state,
+        },
+        {
+          shortReason: [1, true],
+          notClosed: [1, true],
+          unreachable: [1, true],
+          badSha: 1,
+          unknownId: 1,
+          sameSha: [1, true],
+          b1Unchanged: true,
+          b2State: "queued",
+        },
+      );
+
+      const fixed = cc("B1", shaRight.slice(0, 12), reason, { RF_CLAIM_ID: "lane-test" });
+      const after = rowOf("B1");
+      const corr = after?.closeCorrections ?? [];
+      const shown = cli(["show", "B1"]).out;
+      check(
+        "B1615: correct-close moves the sha, keeps already-fixed, and audits old sha, new sha, reason and who",
+        {
+          code: fixed.code,
+          state: after?.state,
+          sha: after?.sha,
+          evidenceCitesNew: String(after?.evidence).includes(shaRight),
+          corrections: corr.map((c) => [c.from, c.to, c.reason, c.by]),
+          at: /^\d{4}-\d{2}-\d{2}T/.test(String(corr[0]?.at)),
+          historyEvent:
+            shown.includes("close-corrected") &&
+            shown.includes(shaWrong) &&
+            shown.includes(shaRight),
+          stillClosed: shown.includes("state: already-fixed") && shown.includes("closed: yes"),
+        },
+        {
+          code: 0,
+          state: "already-fixed",
+          sha: shaRight,
+          evidenceCitesNew: true,
+          corrections: [[shaWrong, shaRight, reason, "lane-test"]],
+          at: true,
+          historyEvent: true,
+          stillClosed: true,
+        },
+      );
+
+      const check1 = cli(["sync", "--check"]);
+      const replay = cc("B1", shaRight);
+      const closeReplay = cli([
+        "close",
+        "B1",
+        "--sha",
+        shaRight,
+        "--why",
+        "closing again at the corrected sha",
+      ]);
+      check(
+        "B1615: sync --check accepts a corrected close; a replay at the new sha is refused and adds no entry; close at the new sha is a no-op",
+        {
+          syncCheck: check1.code,
+          replay: [replay.code, rowOf("B1")?.closeCorrections?.length],
+          closeReplay: [closeReplay.code, rowOf("B1")?.sha],
+        },
+        { syncCheck: 0, replay: [1, 1], closeReplay: [0, shaRight] },
       );
     } finally {
       rmSync(tmp, { recursive: true, force: true });
