@@ -192,6 +192,19 @@ check(
       [true, 1, true, true],
     );
   }
+  {
+    // review #4244 note 4: a base field named only inside a nested selection is still added at the top level
+    const q = mergedPrsQuery("commits(last: 1) { nodes { commit { updatedAt } } }");
+    const nodes = q.match(/nodes \{(.*)\}\s*\}\s*\}\s*\}$/s)?.[1] ?? "";
+    check(
+      "G3c a base field named only inside a nested selection is added at the top level",
+      [
+        (q.match(/\bupdatedAt\b/g) ?? []).length,
+        /^\s*number mergedAt updatedAt commits/.test(nodes),
+      ],
+      [2, true],
+    );
+  }
   check(
     "G4 owner/name/first passed as variables; page 1 has no cursor",
     [

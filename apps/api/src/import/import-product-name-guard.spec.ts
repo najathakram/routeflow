@@ -9,6 +9,7 @@ import { ExternalRefService } from "./external-ref.service";
 import { ProductsService } from "../products/products.service";
 import { AuditService } from "../audit/audit.service";
 import { createMockPrisma } from "../testing/prisma-mock";
+import { stubProductCatalog } from "../testing/product-catalog-stub";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import { PRODUCT_COLUMNS, CUSTOMER_COLUMNS } from "./import-columns";
 
@@ -117,10 +118,7 @@ describe("ImportService.importProducts — formula-led product name (B964-2, pre
       unitsPerBox: null,
       priceTier2: 5,
     };
-    const found = () =>
-      prisma.product.findFirst.mockImplementation(async (args: any) =>
-        args?.where?.sku === "SKU-1" ? stored : null,
-      );
+    const found = () => stubProductCatalog(prisma, stored);
 
     it("a formula-led NEW name on a matched product is a skip in BOTH modes, with the same reason; update() is never called", async () => {
       found();
@@ -139,9 +137,7 @@ describe("ImportService.importProducts — formula-led product name (B964-2, pre
     });
 
     it("change-only: a LEGACY formula-led stored name echoed back unchanged still updates other fields", async () => {
-      prisma.product.findFirst.mockImplementation(async (args: any) =>
-        args?.where?.sku === "SKU-1" ? { ...stored, name: "=LEGACY" } : null,
-      );
+      stubProductCatalog(prisma, { ...stored, name: "=LEGACY" });
       const csv = "Item Name,SKU,Price Tier 2\n=LEGACY,SKU-1,9.5\n";
       const real: any = await service.importProducts(Buffer.from(csv), "user-1");
       expect(real.skipped).toBe(0);
@@ -176,9 +172,7 @@ describe("ImportService.importProducts — formula-led product name (B964-2, pre
         category: "Tools",
         trackedSubcategoryId: null,
       };
-      prisma.product.findFirst.mockImplementation(async (a: any) =>
-        a?.where?.sku === "SKU-1" ? stored : null,
-      );
+      stubProductCatalog(prisma, stored);
       const csv = "Item Name,SKU,Category\nWidget,SKU-1,@evil\n";
       const real: any = await service.importProducts(Buffer.from(csv), "user-1");
       expect(real.skipped).toBe(1);
@@ -188,9 +182,7 @@ describe("ImportService.importProducts — formula-led product name (B964-2, pre
       });
       expect(preview.errors).toEqual(real.errors);
 
-      prisma.product.findFirst.mockImplementation(async (a: any) =>
-        a?.where?.sku === "SKU-1" ? { ...stored, category: "=LEGACY" } : null,
-      );
+      stubProductCatalog(prisma, { ...stored, category: "=LEGACY" });
       const legacy: any = await service.importProducts(
         Buffer.from("Item Name,SKU,Category,Rate\nWidget,SKU-1,=LEGACY,5\n"),
         "user-1",

@@ -87,25 +87,29 @@ export interface IncomeChartData {
   expenses: number;
 }
 
-export function useCustomers(params?: {
-  search?: string;
-  status?: string;
-  page?: number;
-  limit?: number;
-  tag?: string;
-  customerType?: string;
-  sortBy?: string;
-  sortDir?: string;
-  /** "1" = only customers holding a license for a regulated category. */
-  regulated?: string;
-  /** "1" = only customers with no stop on a currently SCHEDULED route. */
-  unassigned?: string;
-  /** "1" = only soft-deleted (removed) customers — an explicit trash view. */
-  removed?: string;
-}) {
+export function useCustomers(
+  params?: {
+    search?: string;
+    status?: string;
+    page?: number;
+    limit?: number;
+    tag?: string;
+    customerType?: string;
+    sortBy?: string;
+    sortDir?: string;
+    /** "1" = only customers holding a license for a regulated category. */
+    regulated?: string;
+    /** "1" = only customers with no stop on a currently SCHEDULED route. */
+    unassigned?: string;
+    /** "1" = only soft-deleted (removed) customers — an explicit trash view. */
+    removed?: string;
+  },
+  options?: { enabled?: boolean },
+) {
   return useQuery({
     queryKey: ["customers", params],
     queryFn: () => apiClient.get("/customers", { params }).then((r) => r.data),
+    ...options,
   });
 }
 

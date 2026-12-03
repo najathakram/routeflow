@@ -12,8 +12,11 @@ import {
   costWindow,
   expectedTrainMembers,
   fromGraphql,
+  gatherPrs,
+  liveMerges,
   latestByPr,
   membersFields,
+  parseMerges,
   reviewOf,
   reworkOf,
   routeOf,
@@ -21,6 +24,7 @@ import {
   transcriptDirsFor,
   verdictOf,
 } from "./landing-telemetry.mjs";
+import { pagesFromList } from "./lib/merged-prs.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPT = path.join(HERE, "landing-telemetry.mjs");
@@ -458,6 +462,107 @@ check(
     "T7c --pr <an unmerged PR> writes no row",
     [un.status, JSON.parse(un.stdout || "null")],
     [0, []],
+  );
+}
+{
+  // T7e (review #4244 note 2): the re-list loop itself. GitHub marks #212 merged only after the first wait, so a
+  // re-list counts it; with no retries, or a member that never shows up, the run throws.
+  const read = (dir) =>
+    JSON.parse(readFileSync(path.join(dir, "gh-prs.json"), "utf8")).filter((p) => p.mergedAt);
+  const race = pagesFromList(read(RACE_FIX));
+  const full = pagesFromList(read(TRAIN_FIX));
+  const all = JSON.parse(readFileSync(path.join(TRAIN_FIX, "gh-prs.json"), "utf8"));
+  const src = ({ retries, appears = true }) => {
+    const waits = [];
+    return {
+      waits,
+      viewPr: (n) => all.find((p) => p.number === n),
+      fetchPage: (q) => (appears && waits.length ? full : race)(q),
+      mergesOf: (oid) =>
+        parseMerges(readFileSync(path.join(TRAIN_FIX, "rev-list", `${oid}.txt`), "utf8"), oid),
+      retries,
+      wait: (ms) => waits.push(ms),
+    };
+  };
+  const late = src({ retries: 3 });
+  let members = null;
+  try {
+    members = gatherPrs({ pr: 210 }, late)
+      .membersOf.get(210)
+      ?.map((m) => m.number);
+  } catch (e) {
+    members = e.message;
+  }
+  check(
+    "T7e a member marked merged after one wait is counted (one 5 s wait)",
+    [members, late.waits],
+    [[211, 212], [5000]],
+  );
+  const err = (s) => {
+    try {
+      gatherPrs({ pr: 210 }, s);
+      return null;
+    } catch (e) {
+      return /#212/.test(e.message);
+    }
+  };
+  check("T7e with no retries the same race throws", err(src({ retries: 0 })), true);
+  const never = src({ retries: 2, appears: false });
+  check(
+    "T7e a member that never shows up throws after every retry",
+    [err(never), never.waits],
+    [true, [5000, 5000]],
+  );
+}
+{
+  // review #4244 note 3 + lows review 1: the post-merge hook runs before anyone fetched the train's merge
+  // commit, so a missing commit is fetched by oid with no FETCH_HEAD; a fetch that cannot bring it fails loudly.
+  const LOG = "m1 chore(train): merge #1 x into t\n";
+  const fake = (fetched) => {
+    const calls = [];
+    let have = false;
+    const git = (args) => {
+      calls.push(args.join(" "));
+      if (args[0] === "cat-file" && !have) throw new Error("missing");
+      if (args[0] === "fetch") have = fetched;
+      return args[0] === "log" ? LOG : "";
+    };
+    return { calls, git };
+  };
+  const ok = fake(true);
+  const got = liveMerges("abc123", ok.git);
+  check(
+    "T7f a train commit missing locally (the hook path) is fetched by oid, no FETCH_HEAD, then read",
+    [ok.calls.map((c) => c.split(" ")[0]), ok.calls[1], got],
+    [
+      ["cat-file", "fetch", "cat-file", "log"],
+      "fetch -q --no-write-fetch-head origin abc123",
+      [{ sha: "m1", subject: "chore(train): merge #1 x into t" }],
+    ],
+  );
+  const bad = fake(false);
+  let msg = null;
+  try {
+    liveMerges("abc123", bad.git);
+  } catch (e) {
+    msg = e.message;
+  }
+  check(
+    "T7f a commit the fetch cannot bring fails with the oid, never an empty train",
+    [
+      bad.calls.map((c) => c.split(" ")[0]),
+      /abc123/.test(msg ?? ""),
+      /git fetch origin abc123/.test(msg ?? ""),
+    ],
+    [["cat-file", "fetch", "cat-file"], true, true],
+  );
+  const present = fake(true);
+  present.git(["fetch"]);
+  present.calls.length = 0;
+  check(
+    "T7f a present commit is read with cat-file then log only, and returns its members",
+    [liveMerges("abc123", present.git), present.calls.map((c) => c.split(" ")[0])],
+    [[{ sha: "m1", subject: "chore(train): merge #1 x into t" }], ["cat-file", "log"]],
   );
 }
 check(
