@@ -13,7 +13,7 @@ import { objectPositionForUrl } from "@/lib/image-focal";
 import { isOrderBlocked, stockLine } from "@/lib/buyer-backorder";
 import { bogoChipLabel, deriveTilePrice } from "./tile-pricing";
 import { QtyStepper } from "./QtyStepper";
-import type { ShopDensity } from "./density";
+import type { ShopDensity } from "../page";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -214,10 +214,7 @@ export function ProductTile({
           </p>
         </div>
 
-        {/* UX guide improvement 8: below 420 px the price and the Add / Notify me / stepper take their own rows. */}
-        <div
-          className={`flex flex-col gap-2 min-[420px]:flex-row min-[420px]:items-end min-[420px]:justify-between ${cartItem ? "flex-wrap" : ""}`}
-        >
+        <div className={`flex items-end justify-between gap-2 ${cartItem ? "flex-wrap" : ""}`}>
           <div className="min-w-0">
             <div className="flex items-baseline gap-1.5">
               <p className={`font-bold text-navy ${isCompact ? "text-base" : "text-lg"}`}>
@@ -245,7 +242,7 @@ export function ProductTile({
           ) : outOfStock && onToggleStockAlert ? (
             <button
               onClick={onToggleStockAlert}
-              className={`flex min-h-11 w-full shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-xs min-[420px]:w-auto font-semibold transition-colors ${
+              className={`flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
                 isAlertSubscribed
                   ? "border border-buyer-500 text-buyer-600 hover:bg-buyer-50"
                   : "bg-buyer-500 text-white hover:bg-buyer-600"
@@ -258,7 +255,7 @@ export function ProductTile({
             <button
               onClick={onAdd}
               disabled={outOfStock}
-              className={`flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg min-[420px]:w-auto bg-buyer-500 text-xs font-semibold text-white hover:bg-buyer-600 transition-colors ${isCompact ? "px-2 py-1.5" : "px-3 py-2"} ${
+              className={`flex min-h-11 items-center gap-1.5 rounded-lg bg-buyer-500 text-xs font-semibold text-white hover:bg-buyer-600 transition-colors ${isCompact ? "px-2 py-1.5" : "px-3 py-2"} ${
                 outOfStock ? "opacity-60 cursor-not-allowed" : ""
               }`}
             >

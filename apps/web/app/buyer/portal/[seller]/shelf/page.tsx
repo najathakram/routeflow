@@ -83,7 +83,7 @@ function ShelfRow({
 }) {
   const frac = daysLeftFraction(e);
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:flex-nowrap">
+    <div className="flex items-center gap-4 px-4 py-3">
       {/* Thumbnail */}
       <div className="flex h-12 w-12 flex-shrink-0 items-center justify-center overflow-hidden rounded-lg bg-surface-raised">
         {e.imageUrl ? (
@@ -99,10 +99,8 @@ function ShelfRow({
       </div>
 
       {/* Name + cadence + days-left bar */}
-      <div className="min-w-0 flex-1 basis-[calc(100%-4rem)] sm:basis-auto">
-        <p className="line-clamp-2 text-sm font-medium text-navy sm:line-clamp-none sm:truncate">
-          {e.name}
-        </p>
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-sm font-medium text-navy">{e.name}</p>
         <p className="text-xs text-navy/70">
           Last ordered {formatDate(e.lastOrderedAt)}
           {e.cadenceDays != null && <> · every ~{e.cadenceDays}d</>} · {daysLeftLabel(e)}
@@ -124,7 +122,7 @@ function ShelfRow({
       </div>
 
       {/* Suggested qty (no price by design — estimates carry none) */}
-      <div className="mr-auto shrink-0 sm:mr-0 sm:text-right">
+      <div className="hidden shrink-0 text-right sm:block">
         <p className="text-sm font-semibold text-navy">{qtyLabel(e)}</p>
         <p className="text-[11px] text-navy/50">suggested</p>
       </div>
