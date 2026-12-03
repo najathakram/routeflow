@@ -99,6 +99,46 @@ describe("readInvoiceRevisions", () => {
     });
   });
 
+  it("B1611 T1: a sale edit's row reads as a sale edit, with its reason and full figures", async () => {
+    const figures = (total: number) => ({ total, lines: [{ productId: "p1", qty: total / 5 }] });
+    const db = dbWith([
+      {
+        userId: "u1",
+        createdAt: at(9),
+        meta: {
+          source: "sale-edit",
+          reason: "Short on the truck",
+          totalBefore: 50,
+          totalAfter: 40,
+          before: figures(50),
+          after: figures(40),
+          stock: [{ productId: "p1", pieces: 2 }],
+        },
+      },
+    ]);
+    const [e] = await readInvoiceRevisions(db, "inv-1");
+    // eslint-disable-next-line no-console
+    console.log("B1611 T1 source:", e.source);
+    expect(e).toMatchObject({
+      source: "sale-edit",
+      reason: "Short on the truck",
+      moneyEdit: true,
+      totalBefore: 50,
+      totalAfter: 40,
+      before: figures(50),
+      after: figures(40),
+    });
+  });
+
+  it("B1611 T2: an unknown source and a missing source both read as an order edit (the legacy rule)", async () => {
+    const db = dbWith([
+      { userId: null, createdAt: at(9), meta: { source: "something-else", totalAfter: 1 } },
+      { userId: null, createdAt: at(10), meta: { totalAfter: 2 } },
+    ]);
+    const out = await readInvoiceRevisions(db, "inv-1");
+    expect(out.map((e) => e.source)).toEqual(["order-edit", "order-edit"]);
+  });
+
   it("an invoice the tenant client cannot see is a 404 and no audit row is read", async () => {
     const db = dbWith(null);
     await expect(readInvoiceRevisions(db, "inv-x")).rejects.toMatchObject({ status: 404 });

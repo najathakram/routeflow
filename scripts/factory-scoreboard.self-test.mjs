@@ -166,6 +166,22 @@ for (const [maxPages, status] of [
   );
 }
 
+// a partial under-count (review #4241 note 1): GitHub lists some merges, but not one that master merged
+{
+  const pdir = copyFixture("base");
+  const prs = JSON.parse(readFileSync(path.join(pdir, "gh-prs.json"), "utf8"));
+  writeFileSync(
+    path.join(pdir, "gh-prs.json"),
+    JSON.stringify(prs.filter((p) => p.number !== 108)),
+  );
+  const res = run(["--fixture", pdir]);
+  check(
+    "Z3 GitHub's list lacks a PR that a master merge commit names: exit 1, names it",
+    [res.status, /refusing to under-count/.test(res.stderr), /#108\b/.test(res.stderr)],
+    [1, true, true],
+  );
+}
+
 // 4. escapes
 check("D1 no causedByPr field anywhere: not instrumented", base.escapes, {
   instrumented: false,
