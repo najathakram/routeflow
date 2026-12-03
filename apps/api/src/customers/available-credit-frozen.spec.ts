@@ -1,7 +1,9 @@
 /**
  * W-1473 C5 (ruling B, panel veto): "Frozen: check returned" is ONE staff-only figure, `frozenByBouncedCheck`.
- *  - It is the original amount of each reversed advance that `isFrozenByBouncedCheck` accepts (data only, never the
- *    note), summed with roundMoney in the buckets module.
+ *  - Per reversed advance that `isFrozenByBouncedCheck` accepts (data only, never the note): its amount minus the sum
+ *    of its LIVE uses (ADVANCE rows not VOID). The bounce voids the uses it can; a use on a WRITTEN_OFF invoice is
+ *    skipped (C3 A6), stays live and stays subtracted. Nothing is stored (the reversal sets balance 0), so it is
+ *    DERIVED; summed with roundMoney in the buckets module.
  *  - It is NOT a spendable bucket: it is outside `total`, and notes + fromOverpayment + prepaid === total holds.
  *  - A run reversal (RUN:...:REVERSED) and a plain reversal with no BOUNCED row in its group are 0.
  *  - The buyer wire never carries it.
@@ -25,6 +27,7 @@ type Adv = {
   receivedAt: Date;
   method: string;
 };
+type Use = { id: string; advancePaymentId: string; amount: number; status: string; method: string };
 type Pay = {
   id: string;
   status: string;
@@ -61,7 +64,7 @@ const PAYMENTS: Pay[] = [
 ];
 
 /** A tenant client that honours the where clauses the loader sends (balance gt, reference endsWith, id in, group). */
-function db(advances: Adv[]) {
+function db(advances: Adv[], uses: Use[] = []) {
   return {
     creditNote: { findMany: jest.fn(async () => []) },
     advancePayment: {
@@ -80,6 +83,13 @@ function db(advances: Adv[]) {
       findMany: jest.fn(async (args: any) => {
         const w = args?.where ?? {};
         if (w.id?.in) return PAYMENTS.filter((p) => w.id.in.includes(p.id));
+        if (w.advancePaymentId?.in)
+          return uses.filter(
+            (u) =>
+              w.advancePaymentId.in.includes(u.advancePaymentId) &&
+              u.method === w.method &&
+              u.status !== w.status?.not,
+          );
         if (w.paymentGroupId) return PAYMENTS.filter((p) => p.paymentGroupId === w.paymentGroupId);
         return [];
       }),
@@ -96,7 +106,7 @@ describe("W-1473 C5 frozenByBouncedCheck (sumAvailableCredit)", () => {
     const c = sumAvailableCredit({
       notes: [],
       advances: [LIVE],
-      frozen: [{ amount: 300.005 }],
+      frozen: [{ amount: 300.005, liveUsed: 0 }],
       now: NOW,
     });
     expect(c.frozenByBouncedCheck).toBe(300.01);
@@ -105,6 +115,19 @@ describe("W-1473 C5 frozenByBouncedCheck (sumAvailableCredit)", () => {
       cents(c.total),
     );
     expect(base.frozenByBouncedCheck).toBe(0);
+  });
+
+  it("the figure is amount minus live uses, per advance, never the raw amount", () => {
+    const c = sumAvailableCredit({
+      notes: [],
+      advances: [],
+      frozen: [
+        { amount: 300, liveUsed: 50 },
+        { amount: 10.1, liveUsed: 0.2 },
+      ],
+      now: NOW,
+    });
+    expect(c.frozenByBouncedCheck).toBe(259.9);
   });
 });
 
@@ -124,6 +147,23 @@ describe("W-1473 C5 frozenByBouncedCheck (loadAvailableCredit, data only)", () =
   it("F-P: a plain reversal with no BOUNCED row in its group gives frozen = 0", async () => {
     const c = await loadAvailableCredit(db([LIVE, PLAIN]) as any, CUSTOMER, NOW);
     expect(c.frozenByBouncedCheck).toBe(0);
+  });
+
+  it("F-W: a bounce with one use skipped on a WRITTEN_OFF invoice keeps that use subtracted", async () => {
+    const uses: Use[] = [
+      // voided by the bounce (SOURCE_BOUNCED): money back on the frozen advance
+      { id: "u-void", advancePaymentId: "bounced", amount: 100, status: "VOID", method: "ADVANCE" },
+      // on a WRITTEN_OFF invoice: skipped by A6, still live, still spent
+      { id: "u-wo", advancePaymentId: "bounced", amount: 50, status: "PAID", method: "ADVANCE" },
+      // another advance's use never counts here
+      { id: "u-other", advancePaymentId: "live", amount: 7, status: "PAID", method: "ADVANCE" },
+    ];
+    const c = await loadAvailableCredit(db([LIVE, BOUNCED], uses) as any, CUSTOMER, NOW);
+    console.log(
+      `OBSERVED F-W: frozenByBouncedCheck=${c.frozenByBouncedCheck} total=${c.total} prepaid=${c.advancesPrepaid}`,
+    );
+    expect(c.frozenByBouncedCheck).toBe(250);
+    expect(c.total).toBe(40);
   });
 
   it("all three together: only the bounced one counts", async () => {
