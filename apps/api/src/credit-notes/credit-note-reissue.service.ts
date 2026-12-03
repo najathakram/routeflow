@@ -19,6 +19,7 @@ import { CreditNotesService } from "./credit-notes.service";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { asReadableConflict, cnBad, cnConflict, codeOf, messageOf } from "./credit-note-errors";
 import { SOURCE_DELETED_MESSAGE, hasSourceDeletedMarker } from "./sourced-credit-guard";
+import { sourceRefs } from "./credit-audit";
 
 export interface ReissueInput {
   amount: number;
@@ -295,6 +296,7 @@ export class CreditNoteReissueService {
               cnItemsData,
               tenantId,
               customer,
+              sourceRefs({ invoiceId: old.invoiceId, replaces: old.id }),
             );
 
             // SA-535a(2): SUPERSEDED on the old note, REISSUED on the new one (SA-442 vocabulary).

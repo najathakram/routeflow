@@ -3,6 +3,7 @@ import { CreditNoteStatus, InvoiceStatus } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import type { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { creditAdvanceBalanceInTx } from "../customers/advance-balance-write";
+import { snapshotCreditNoteInTx, writeCreditNoteEventInTx } from "../credit-notes/credit-audit";
 import type { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 import type { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { writeAuditEvent } from "../audit/audit-event";
@@ -158,6 +159,7 @@ async function voidInvoiceCoreInTx(
     // not source (T11).
     if (cn.invoiceId !== id) continue;
     const used = Number(cn.amountUsed ?? 0);
+    const before = await snapshotCreditNoteInTx(tx, cn.id); // W-1504 PR-3b
     await tx.creditNote.update({
       where: { id: cn.id },
       data:
@@ -167,6 +169,14 @@ async function voidInvoiceCoreInTx(
             // === 0) — the same "fully consumed" condition applyCreditInTx (:450-461) flips
             // to APPLIED, so a capped note must read APPLIED too, never a stale ISSUED.
             { amount: roundMoney(used), status: CreditNoteStatus.APPLIED },
+    });
+    // W-1504 PR-3b: an unused note is voided; a used one is capped to what it paid, never labelled "voided"
+    await writeCreditNoteEventInTx(tx, {
+      action: used <= 0.001 ? "credit-note.voided" : "credit-note.capped",
+      noteId: cn.id,
+      before,
+      refs: [{ type: "Invoice", id }],
+      extra: { cause: "invoice-void" },
     });
     outcomes.push({ id: cn.id, outcome: used <= 0.001 ? "voided" : "capped" });
   }

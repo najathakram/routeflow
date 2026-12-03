@@ -270,6 +270,7 @@ describe("InlineReturnsService", () => {
       expect.objectContaining({ customerId: "cust-1", amount: 30 }),
       expect.any(String),
       "test-tenant",
+      [{ type: "Return", id: expect.any(String) }], // W-1504 PR-3b: the note's source ref
     );
     // N-1 guarded link: the return is REFUNDED with the minted CN attached.
     expect(prisma.return.updateMany).toHaveBeenCalledWith(
@@ -530,6 +531,7 @@ describe("InlineReturnsService", () => {
       expect.objectContaining({ customerId: "cust-1", amount: 30 }),
       expect.any(String),
       expect.anything(),
+      [{ type: "Return", id: expect.any(String) }], // W-1504 PR-3b: the note's source ref
     );
     expect(prisma.return.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1407,6 +1409,7 @@ describe("InlineReturnsService", () => {
         expect.objectContaining({ amount: 40 }),
         expect.any(String),
         "test-tenant",
+        [{ type: "Return", id: expect.any(String) }], // W-1504 PR-3b: the note's source ref
       );
       expect(prisma.return.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -1554,6 +1557,7 @@ describe("InlineReturnsService", () => {
         expect.objectContaining({ amount: 15 }),
         expect.any(String),
         "test-tenant",
+        [{ type: "Return", id: expect.any(String) }], // W-1504 PR-3b: the note's source ref
       );
     });
 
