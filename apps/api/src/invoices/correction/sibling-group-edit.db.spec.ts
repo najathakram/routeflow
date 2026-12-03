@@ -45,6 +45,7 @@ describeDb("IF-1S PR 8: a sibling group is one sale edit, real Postgres", () => 
   async function cleanupTenant(tenantId: string): Promise<void> {
     const w = { where: { tenantId } };
     await h.prisma.auditLog.deleteMany(w);
+    await h.prisma.regulatedSalesLedger.deleteMany(w);
     await h.prisma.stockMovement.deleteMany(w);
     await h.prisma.deliveryMutation.deleteMany(w);
     await h.prisma.invoicePayment.deleteMany(w);
@@ -56,6 +57,7 @@ describeDb("IF-1S PR 8: a sibling group is one sale edit, real Postgres", () => 
     await h.prisma.order.deleteMany(w);
     await h.prisma.customer.deleteMany(w);
     await h.prisma.product.deleteMany(w);
+    await h.prisma.trackedCategory.deleteMany(w);
     await h.prisma.user.deleteMany(w);
     await h.prisma.tenant.delete({ where: { id: tenantId } });
   }
@@ -79,7 +81,10 @@ describeDb("IF-1S PR 8: a sibling group is one sale edit, real Postgres", () => 
    *    "differ" (two groups) or "mixed" (one grouped, one not);
    *  - `shipped`: DELIVERED with every line's delivered figure; default CONFIRMED, nothing delivered;
    *  - `paid`: a CASH payment of this much on EACH invoice;
-   *  - `batch`: the sibling is a delivery batch's invoice.
+   *  - `batch`: the sibling is a delivery batch's invoice;
+   *  - `writtenOff`: the sibling is WRITTEN_OFF (still live: it bills the goods);
+   *  - `regulated`: B is a tracked (SEPARATE_INVOICE) category line, booked on the sibling with a SALE row in the
+   *    regulated sales ledger, so the regulated attach path of the re-sync really runs.
    */
   async function seed(
     opts: {
@@ -87,6 +92,8 @@ describeDb("IF-1S PR 8: a sibling group is one sale edit, real Postgres", () => 
       shipped?: boolean;
       paid?: number;
       batch?: boolean;
+      writtenOff?: boolean;
+      regulated?: boolean;
     } = {},
   ) {
     const { prisma } = h;
@@ -121,8 +128,18 @@ describeDb("IF-1S PR 8: a sibling group is one sale edit, real Postgres", () => 
           tenantId,
         },
       });
+    const category = opts.regulated
+      ? await prisma.trackedCategory.create({
+          data: { tenantId, name: `cat-${slug}`, invoiceTreatment: "SEPARATE_INVOICE" },
+        })
+      : null;
     const pA = await product("A", 5);
     const pB = await product("B", 4);
+    if (category)
+      await prisma.product.update({
+        where: { id: pB.id },
+        data: { trackedCategoryId: category.id },
+      });
     const shipped = opts.shipped === true;
     const lines = [
       { product: pA, qty: 10, price: 5 },
@@ -149,6 +166,7 @@ describeDb("IF-1S PR 8: a sibling group is one sale edit, real Postgres", () => 
           qty: l.qty,
           deliveredQty: shipped ? l.qty : 0,
           invoicedQty: l.qty,
+          trackedCategoryId: category && l.product.id === pB.id ? category.id : null,
           unitPrice: l.price,
           subtotal: l.qty * l.price,
         },
@@ -201,7 +219,7 @@ describeDb("IF-1S PR 8: a sibling group is one sale edit, real Postgres", () => 
           invoiceNumber: `INV-IF1S8-${RUN}-${tenantSeq}-${n}`,
           invoiceGroupId: groupOf(n),
           ...(n === 2 && batch ? { deliveryBatchId: batch.id } : {}),
-          status: opts.paid ? "PARTIAL" : "SENT",
+          status: n === 2 && opts.writtenOff ? "WRITTEN_OFF" : opts.paid ? "PARTIAL" : "SENT",
           subtotal: sum,
           total: sum,
           items: {
@@ -222,6 +240,24 @@ describeDb("IF-1S PR 8: a sibling group is one sale edit, real Postgres", () => 
     };
     const invoice = await invoiceOf(1);
     const sibling = await invoiceOf(2);
+    if (category) {
+      const row = await prisma.invoiceItem.findFirstOrThrow({ where: { invoiceId: sibling.id } });
+      await prisma.regulatedSalesLedger.create({
+        data: {
+          tenantId,
+          trackedCategoryId: category.id,
+          entryType: "SALE",
+          orderId: order.id,
+          orderItemId: items[1].id,
+          invoiceId: sibling.id,
+          invoiceItemId: row.id,
+          qty: 5,
+          netSales: 20,
+          soldAt: new Date(),
+          periodBucket: new Date().toISOString().slice(0, 7),
+        },
+      });
+    }
     if (opts.paid)
       for (const inv of [invoice, sibling])
         await prisma.invoicePayment.create({
@@ -464,6 +500,32 @@ describeDb("IF-1S PR 8: a sibling group is one sale edit, real Postgres", () => 
     },
     90_000,
   );
+
+  it("guard: a WRITTEN_OFF sibling (regulated line on it) keeps the typed refusal: 0 rows, the written-off invoice and its ledger row untouched", async () => {
+    const s = await seed({ writtenOff: true, regulated: true });
+    const update = jest.spyOn(h.orders, "updateOrderItems");
+    const ledger = () => h.prisma.regulatedSalesLedger.count({ where: { tenantId: s.tenantId } });
+    const before = await invoiceOf(s.sibling.id);
+    await expect(
+      patch(s, s.invoice.id, {
+        items: await linesOf(s.invoice.id, { [s.pA.id]: { qty: 8 } }),
+        expectedUpdatedAt: await tokenOf(s.invoice.id),
+      }),
+    ).rejects.toEqual(
+      coded(409, "INVOICE_SALE_HAS_SIBLINGS", {
+        orderId: s.order.id,
+        path: `/orders/${s.order.id}`,
+      }),
+    );
+    expect(await newRows(s)).toEqual([]);
+    expect(update).toHaveBeenCalledTimes(0);
+    expect(Number((await lineOf(s.lineA.id)).qty)).toBe(10);
+    expect(await ledger()).toBe(1);
+    const after = await invoiceOf(s.sibling.id);
+    expect(after.status).toBe("WRITTEN_OFF");
+    expect(after.items.map((i) => i.orderItemId)).toEqual(before.items.map((i) => i.orderItemId));
+    expect(Number(after.total)).toBe(Number(before.total));
+  }, 90_000);
 
   it("invoice.revised on the edited sibling carries the stock lines; the other sibling's row says which edit restated it", async () => {
     const s = await seed();
