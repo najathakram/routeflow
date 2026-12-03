@@ -1,4 +1,5 @@
 import { ConflictException } from "@nestjs/common";
+import { InvoiceStatus } from "@prisma/client";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { EMPTIES_INVOICE_MESSAGE, fill } from "../../orders/delivered-line-copy";
 
@@ -6,8 +7,10 @@ import { EMPTIES_INVOICE_MESSAGE, fill } from "../../orders/delivered-line-copy"
  * IF-1S PR 8 (decision 2026-12-01, "PR 8 — sibling group"): the ONE answer to "may a sale with more than one live
  * invoice be edited as one sale". Only a sibling GROUP may: every live invoice of the sale carries the same non-null
  * `invoiceGroupId` (a regulated split's standard + regulated pair, written together by one create) and none is a
- * delivery batch's invoice. A partial bill, a delivery batch or a remainder bill never shares a group with the invoice
- * it follows, so each stays the typed refusal (`INVOICE_SALE_HAS_SIBLINGS`).
+ * delivery batch's invoice, and none is WRITTEN_OFF (a written-off document is closed: restating it, or attaching a
+ * regulated line to it in the re-sync, would reopen what the write-off settled). A partial bill, a delivery batch or a
+ * remainder bill never shares a group with the invoice it follows, so each stays the typed refusal
+ * (`INVOICE_SALE_HAS_SIBLINGS`).
  *
  * Like the rest of this folder it holds no transaction and no lock: the translator calls it on an unlocked read, the
  * order engine calls it again on the Order-locked read, and both must agree.
@@ -16,6 +19,7 @@ export interface SaleInvoiceFacts {
   id: string;
   invoiceNumber: string | null;
   invoiceGroupId: string | null;
+  status?: string | null;
   deliveryBatchId?: string | null;
   updatedAt?: Date | string | null;
 }
@@ -24,7 +28,13 @@ export interface SaleInvoiceFacts {
 export function isEditableSaleGroup(live: ReadonlyArray<SaleInvoiceFacts>): boolean {
   if (live.length <= 1) return true;
   const group = live[0].invoiceGroupId;
-  return !!group && live.every((i) => i.invoiceGroupId === group && !i.deliveryBatchId);
+  return (
+    !!group &&
+    live.every(
+      (i) =>
+        i.invoiceGroupId === group && !i.deliveryBatchId && i.status !== InvoiceStatus.WRITTEN_OFF,
+    )
+  );
 }
 
 /** Every sibling of the edited invoice with the token the editor's read of it carried (its `updatedAt`). */

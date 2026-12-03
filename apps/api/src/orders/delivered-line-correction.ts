@@ -256,10 +256,17 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         id: string;
         invoiceNumber: string | null;
         invoiceGroupId: string | null;
+        status: string;
         deliveryBatchId: string | null;
       }> = await tx.invoice.findMany({
         where: { orderId: i.order.id, status: { not: InvoiceStatus.VOID } },
-        select: { id: true, invoiceNumber: true, invoiceGroupId: true, deliveryBatchId: true },
+        select: {
+          id: true,
+          invoiceNumber: true,
+          invoiceGroupId: true,
+          status: true,
+          deliveryBatchId: true,
+        },
         orderBy: { id: "asc" },
       });
       if (live.length === 0) return; // nothing bills these pieces: nothing to restate
