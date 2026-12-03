@@ -219,6 +219,7 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     await prisma.order.deleteMany(w);
     await prisma.customer.deleteMany(w);
     await prisma.product.deleteMany(w);
+    await prisma.policyValue.deleteMany(w);
     await prisma.user.deleteMany(w);
     await prisma.tenant.delete({ where: { id: tenantId } });
   }
@@ -515,6 +516,62 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     const s = await seed();
     await expect(
       edit(s, [{ id: s.lineA.id, qty: 8, correctDelivered: true }], "OPERATOR"),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(await newRows(s)).toEqual([]);
+    await expectParity(s);
+  }, 90_000);
+
+  // --- IF-2c (R-1158): who may correct an invoice-led sale follows the tenant's issued-invoice edit policy ----------------
+
+  /** The tenant's `invoicing.issuedEditBy` row, and the operator's switched-off permission groups. */
+  async function issuedEditBy(s: Seeded, value: "admins-and-finance", deniedGroups: string[] = []) {
+    await prisma.policyValue.create({
+      data: {
+        tenantId: s.tenantId,
+        key: "invoicing.issuedEditBy",
+        scopeType: "TENANT",
+        value,
+        reason: "IF-2c spec",
+      },
+    });
+    await prisma.user.update({
+      where: { id: s.users.OPERATOR },
+      data: { deniedPermissionGroups: deniedGroups as any },
+    });
+  }
+
+  it("R-1158: admins-and-finance, operator holding Finance: kept cut 10 to 8 is 200, qty 8, invoice 8, 0 stock rows", async () => {
+    const s = await seed();
+    await issuedEditBy(s, "admins-and-finance");
+    const items = [{ id: s.lineA.id, qty: 8, billOnly: true }];
+    await edit(s, items, "OPERATOR"); // before the fix: 409 (LOCKED ROLE: the admin-only predicate)
+    expect(await newRows(s)).toEqual([]);
+    const a = await lineOf(s.lineA.id);
+    expect({ qty: Number(a.qty), d: Number(a.deliveredQty) }).toEqual({ qty: 8, d: 10 });
+    expect(await invoiceQtyOf(s, s.pA.id)).toBe(8);
+    await expectParity(s);
+  }, 90_000);
+
+  it("R-1158: admins-and-finance, operator holding Finance: the order read says CORRECT, as the admin's does", async () => {
+    const s = await seed();
+    await issuedEditBy(s, "admins-and-finance");
+    const modeAs = async (role: "TENANT_ADMIN" | "OPERATOR") => {
+      const o: any = await tenantCtx.run(s.tenantId, () =>
+        orders.findOne(s.order.id, s.principal(role)),
+      );
+      return o.lineItems.find((l: { id: string }) => l.id === s.lineA.id).lineEditMode;
+    };
+    expect({ admin: await modeAs("TENANT_ADMIN"), op: await modeAs("OPERATOR") }).toEqual({
+      admin: "CORRECT",
+      op: "CORRECT",
+    }); // before the fix: op LOCKED
+  }, 90_000);
+
+  it("R-1158 guard: admins-and-finance, operator with Finance switched off: 409, 0 rows", async () => {
+    const s = await seed();
+    await issuedEditBy(s, "admins-and-finance", ["FINANCE"]);
+    await expect(
+      edit(s, [{ id: s.lineA.id, qty: 8, billOnly: true }], "OPERATOR"),
     ).rejects.toMatchObject({ status: 409 });
     expect(await newRows(s)).toEqual([]);
     await expectParity(s);

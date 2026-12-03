@@ -1,8 +1,9 @@
 import { Logger } from "@nestjs/common";
 import { InvoiceStatus, UserRole } from "@prisma/client";
-import { isAdminInTenant } from "../common/admin-in-tenant";
+import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { evidenceOrigin, isEvidenceRow, writtenOnRoute } from "../invoices/delivered-basis-by-line";
 import { isInvoiceLed } from "../invoices/invoice-led";
+import { mayEditIssuedInvoice } from "../invoices/issued-edit-permission";
 import { liveReturnWhere } from "../returns/live-return-guard";
 import {
   deliveredLineEditMode,
@@ -45,6 +46,30 @@ export interface DeliveredModeInput {
   user: { role?: string } | undefined;
   /** The REQUEST's tenant id (`prisma.getTenantId()`), never the token's. */
   tenantId: string | null | undefined;
+  /**
+   * IF-2c (R-1158): "may this caller correct the issued invoice", the tenant's `invoicing.issuedEditBy` answer
+   * (`mayEditIssuedInvoice`). Callers build it with `issuedEditAsker`, so it is asked at most once per request, and only
+   * on an invoice-led sale (the one branch that reads it).
+   */
+  mayEditIssued: () => Promise<boolean>;
+}
+
+const USER_ROLES: readonly string[] = Object.values(UserRole);
+const isUserRole = (r: string | undefined): r is UserRole => r != null && USER_ROLES.includes(r);
+
+/**
+ * The request's one `mayEditIssuedInvoice` answer, asked on first use (before any transaction) and then reused. The
+ * actor is built typed, never cast: a caller with no user id or an unknown role asks as no one (fail closed, no read).
+ */
+export function issuedEditAsker(
+  prisma: { forTenant(): unknown; getTenantId(): string | null | undefined },
+  user: { role?: string; sub?: string } | undefined,
+  tenantId: string | null | undefined,
+): () => Promise<boolean> {
+  const actor: Pick<JwtPayload, "sub" | "role"> | undefined =
+    user?.sub && isUserRole(user.role) ? { sub: user.sub, role: user.role } : undefined;
+  let answer: Promise<boolean> | undefined;
+  return () => (answer ??= mayEditIssuedInvoice(prisma, actor, tenantId));
 }
 
 export type DeliveredModes = Map<string, LineEditDecision>;
@@ -112,6 +137,7 @@ export async function loadDeliveredLineFacts(
   });
   if (out) out.evidence = { rows };
   const stopStatus = head?.routeRunStopId ? (head.routeRunStop?.status ?? "PENDING") : null;
+  const invoiceLed = await isInvoiceLed(i.deps.featureConfig, i.tenantId); // IF-1S, off by default
   const writtenOff = await i.db.invoice.findFirst({
     where: { orderId: i.order.id, status: InvoiceStatus.WRITTEN_OFF },
     select: { invoiceNumber: true },
@@ -131,8 +157,8 @@ export async function loadDeliveredLineFacts(
     partlyInvoiced: shouldSkipInPlaceResync(i.held),
     writtenOffInvoiceNumber: writtenOff?.invoiceNumber ?? null,
     shipmentBilled: (await carrierGuard.carrierEditGuard(i.deps, i.order)).withCarrier,
-    invoiceLed: await isInvoiceLed(i.deps.featureConfig, i.tenantId), // IF-1S, off by default
-    mayCorrectIssued: isAdminInTenant(i.user, i.tenantId), // the invoice edit policy's own predicate
+    invoiceLed,
+    mayCorrectIssued: invoiceLed && (await i.mayEditIssued()), // IF-2c: the issued-invoice edit policy's one answer
     restockAdminOnly: false, // IF-1S box 1: the admin-only limit's settings row lands in a later slice
   };
 }
@@ -163,7 +189,7 @@ const attachLog = new Logger("DeliveredLineModes");
 export async function attachLineEditModes(
   self: DeliveredModeInput["deps"] & { prisma: { forTenant(): any; getTenantId(): string | null } },
   order: DeliveredModeInput["order"] & { lineItems?: DeliveredModeInput["held"] },
-  user: { role?: string },
+  user: { role?: string; sub?: string },
 ): Promise<void> {
   if (user.role === UserRole.CUSTOMER || user.role === UserRole.DRIVER) return;
   try {
@@ -176,6 +202,7 @@ export async function attachLineEditModes(
       status: order.status,
       user,
       tenantId: self.prisma.getTenantId(),
+      mayEditIssued: issuedEditAsker(self.prisma, user, self.prisma.getTenantId()),
     });
     for (const line of held as Array<{ id: string }>) {
       Object.assign(line, lineEditFields(modes.get(line.id) ?? { mode: "EDIT" }));

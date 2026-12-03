@@ -18,17 +18,25 @@
 // itself to another tree or the store (lesson 10-23); refuses a tree with any node_modules. Deletes only its own
 // unfinished .building-* folders. One store build per lockfile at a time: <sha>.build-lock (atomic mkdir, owner pid; a
 // dead owner's lock is broken) makes a second builder wait, then use the sealed store (12-02: two lanes both built one
-// and the loser left ~2 GB behind). Exit 0 ok, 1 failed, 2 refused.
+// and the loser left ~2 GB behind). Disk floors are net of other runs: each run holds 2.5 GB (link) or 5 GB (full
+// install) in ~/.routeflow/disk-reservations/<pid>.json from before its first floor check to its end, every check
+// subtracts the other live runs' holds, and the 20 GB floor is checked again before postinstall (12-02: nine installs
+// each passed the floor at ~22 GB and C: fell to 14 GB). Exit 0 ok, 1 failed, 2 refused.
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { freeAfterReservations, reservationDir, reserve } from "./lib/disk-reservations.mjs";
 import { acquireLock, releaseLock, sleepSync } from "./lib/mkdir-lock.mjs";
 
 export const MIN_FREE_GB = 20; // the house floor: linking a tree (~0.1 GB) needs this much
 export const FULL_INSTALL_GB = MIN_FREE_GB + 5; // a store build or plain npm ci writes ~2 GB more
+// What one run holds in the machine-wide ledger (scripts/lib/disk-reservations.mjs) from its first floor check to its
+// end, so concurrent runs see each other: linking plus postinstall and the first builds, or a full npm ci / store build.
+export const RESERVE_LINK_GB = 2.5;
+export const RESERVE_FULL_GB = 5;
 export const FORMAT = 2;
 export const MANIFEST = ".tree-install-store.json";
 export const PLAN_FILE = ".tree-install-plan.json";
@@ -301,13 +309,16 @@ function underSlot(tree, label, dir, run) {
   const step = ["run", "--label", label, "--", process.execPath, SELF, "--store-step", dir];
   return run(process.execPath, [path.join(tree, "scripts", "heavy-slot.mjs"), ...step], {
     cwd: dir,
+    env: { ...process.env, RF_DISK_RESERVATION_OWNER: String(process.pid) }, // the slot step is part of this run
   });
 }
 
 function floorOrRefuse(where, freeGb, what, need = FULL_INSTALL_GB) {
   const free = freeGb(nearestExisting(where));
   if (!(free >= need))
-    throw new Refusal(`${what} refused: ${free.toFixed(1)} GB free, needs ${need} GB`);
+    throw new Refusal(
+      `${what} refused: ${free.toFixed(1)} GB free, needs ${need} GB${freeGb.note ?? ""}`,
+    );
 }
 
 /** Build, check and seal the store for `tree`'s lockfile (temp folder, then rename). Returns the manifest. */
@@ -548,7 +559,15 @@ export function smokeTree(tree, plan, workspaces, { run, log, bins = SMOKE_BINS 
 }
 
 /** What `npm ci` would run after install, minus husky: root and workspace postinstall, then the git hooks. */
-async function afterInstall(tree, workspaces, { run, log, ensureHooks }) {
+async function afterInstall(tree, workspaces, { run, log, ensureHooks, freeGb }) {
+  // Postinstall (package builds, prisma generate) writes after the link-time check: re-check, net of other runs.
+  try {
+    floorOrRefuse(tree, freeGb, "postinstall", MIN_FREE_GB);
+  } catch (e) {
+    e.message +=
+      ". The tree is linked; once there is room, run `npm run postinstall` at the root and in apps/api, then ensure-git-hooks";
+    throw e;
+  }
   const steps = [[tree, ["run", "postinstall", "--if-present"]]];
   for (const w of workspaces)
     if (readJson(path.join(tree, w, "package.json"))?.scripts?.postinstall)
@@ -566,7 +585,9 @@ async function afterInstall(tree, workspaces, { run, log, ensureHooks }) {
 
 export async function main(argv = process.argv.slice(2), deps = {}) {
   const { env = process.env, run = runCmd, log = console.log, now = Date.now } = deps;
-  const freeGb = deps.freeGb ?? freeGbOf;
+  const owner = Number(env.RF_DISK_RESERVATION_OWNER) || null;
+  const ledger = { dir: reservationDir(env), owner };
+  const freeGb = freeAfterReservations(deps.freeGb ?? freeGbOf, ledger);
   const ensureHooks = deps.ensureHooks ?? defaultEnsureHooks;
   const warn = deps.warn ?? ((m) => console.error(m));
   const acl = "acl" in deps ? deps.acl : IS_WIN ? winAcl : null;
@@ -600,88 +621,101 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   const storeRoot = storeRootFor(env);
   const storeDir = path.join(storeRoot, sha);
   let manifest = readJson(path.join(storeDir, MANIFEST));
-  const fallback = async (why, dead = false) => {
-    if (dead)
-      warn(`WARNING tree-install: store ${sha.slice(0, 12)} unusable (${why}); npm ci instead`);
-    log(`tree-install: ${why}; falling back to a plain npm ci --ignore-scripts in the tree`);
-    floorOrRefuse(tree, freeGb, "npm ci");
-    const s = underSlot(tree, "tree-install-fallback", tree, run);
-    if (s !== 0) return (log(`tree-install: npm ci exited ${s}`), s === 2 ? 2 : 1);
-    return afterInstall(tree, workspaces, { run, log, ensureHooks });
-  };
-  if (env.RF_TREE_INSTALL === "off") return fallback("RF_TREE_INSTALL=off (kill switch)");
-  if (!acl) return fallback("no store seal on this OS yet (the seal is a Windows ACL)");
-  if (fs.statSync(nearestExisting(storeRoot)).dev !== fs.statSync(tree).dev)
-    return fallback(`store ${storeRoot} is on another volume (no hardlinks)`);
-  const t0 = now();
-  if (!manifest) manifest = buildStore(tree, storeRoot, sha, { env, run, freeGb, log, now, acl });
-  const readPlan = () => {
-    let buf = null;
-    try {
-      buf = fs.readFileSync(path.join(storeDir, PLAN_FILE));
-    } catch {} // a missing plan fails the seal check
-    return buf && lockSha(buf) === manifest.planSha ? JSON.parse(String(buf)) : null;
-  };
-  const readOnly = []; // store files still carrying the read-only flag, from the last check
-  const check = (o) => {
-    readOnly.length = 0;
-    return plan ? checkStore(storeDir, manifest, plan, sha, { acl, readOnly, ...o }) : ["plan"];
-  };
-  let plan = readPlan();
-  const deep = env.RF_TREE_INSTALL_DEEP === "1";
-  let bad = check({ deep });
-  if (bad.length) {
-    log(`tree-install: store check failed (${bad.slice(0, 3).join("; ")}); re-hashing every file`);
-    const same =
-      !bad.includes(CHANGED) && !!plan && (deep || sameContent(storeDir, plan, manifest));
-    if (same && manifest.format === FORMAT && manifest.lockSha === sha) {
-      reseal(storeDir, plan, manifest, acl);
-      log("tree-install: content matches the seal; re-sealed");
-    } else {
-      const q = `${storeDir}.quarantine-${now()}`;
-      fs.renameSync(storeDir, q);
-      log(`tree-install: content differs from the seal; store moved to ${q}, rebuilding`);
-      manifest = buildStore(tree, storeRoot, sha, { env, run, freeGb, log, now, acl });
-      plan = readPlan();
-    }
-    bad = check({});
-    if (bad.length)
-      return fallback(`store still fails its check: ${bad.slice(0, 3).join("; ")}`, true);
-  }
-  // B1582: a store sealed before this change carries the read-only flag, and every copy a tool makes of a linked file
-  // inherits it. Clearing it changes attributes only (the ACE refuses write-data, not write-attributes): content,
-  // size and mtime stay as sealed.
-  if (!wantReadOnly(acl) && readOnly.length) {
-    for (const rel of readOnly) {
-      const p = path.join(storeDir, rel);
-      setReadOnly(p, fs.statSync(p).mode, false);
-    }
-    const n = readOnly.length;
-    log(`tree-install: cleared the read-only flag on ${n} store file${n === 1 ? "" : "s"} (B1582)`);
-  }
-  floorOrRefuse(tree, freeGb, "tree link", MIN_FREE_GB);
-  refuseIfModules("now"); // something may have installed while the store was built
-  const t1 = now();
+  const linking = !!manifest && env.RF_TREE_INSTALL !== "off" && !!acl;
+  const held = reserve(linking ? RESERVE_LINK_GB : RESERVE_FULL_GB, { dir: ledger.dir, tree });
   try {
-    await materialize(storeDir, tree, plan, {
-      builtIn: manifest.builtIn,
-      workspaces,
-      marker: { lockSha: sha, store: storeDir },
-      ...(deps.link ? { link: deps.link } : {}),
-    });
-  } catch (e) {
-    e.message +=
-      `. Linking stopped part-way; nothing was put in place as node_modules (the partial links are under ` +
-      `${STAGE_DIR}): ${RECOVER_STAGED}.`;
-    throw e;
+    return await install();
+  } finally {
+    held.release();
   }
-  const secs = (ms) => `${(ms / 1000).toFixed(1)} s`;
-  log(
-    `tree-install: store check ${secs(t1 - t0)}; ${plan.files.length} files linked in ${secs(now() - t1)}`,
-  );
-  const after = await afterInstall(tree, workspaces, { run, log, ensureHooks });
-  if (after !== 0) return after;
-  return smokeTree(tree, plan, workspaces, { run, log, bins: deps.smokeBins ?? SMOKE_BINS });
+  async function install() {
+    const fallback = async (why, dead = false) => {
+      if (dead)
+        warn(`WARNING tree-install: store ${sha.slice(0, 12)} unusable (${why}); npm ci instead`);
+      log(`tree-install: ${why}; falling back to a plain npm ci --ignore-scripts in the tree`);
+      floorOrRefuse(tree, freeGb, "npm ci");
+      const s = underSlot(tree, "tree-install-fallback", tree, run);
+      if (s !== 0) return (log(`tree-install: npm ci exited ${s}`), s === 2 ? 2 : 1);
+      return afterInstall(tree, workspaces, { run, log, ensureHooks, freeGb });
+    };
+    if (env.RF_TREE_INSTALL === "off") return fallback("RF_TREE_INSTALL=off (kill switch)");
+    if (!acl) return fallback("no store seal on this OS yet (the seal is a Windows ACL)");
+    if (fs.statSync(nearestExisting(storeRoot)).dev !== fs.statSync(tree).dev)
+      return fallback(`store ${storeRoot} is on another volume (no hardlinks)`);
+    const t0 = now();
+    if (!manifest) manifest = buildStore(tree, storeRoot, sha, { env, run, freeGb, log, now, acl });
+    const readPlan = () => {
+      let buf = null;
+      try {
+        buf = fs.readFileSync(path.join(storeDir, PLAN_FILE));
+      } catch {} // a missing plan fails the seal check
+      return buf && lockSha(buf) === manifest.planSha ? JSON.parse(String(buf)) : null;
+    };
+    const readOnly = []; // store files still carrying the read-only flag, from the last check
+    const check = (o) => {
+      readOnly.length = 0;
+      return plan ? checkStore(storeDir, manifest, plan, sha, { acl, readOnly, ...o }) : ["plan"];
+    };
+    let plan = readPlan();
+    const deep = env.RF_TREE_INSTALL_DEEP === "1";
+    let bad = check({ deep });
+    if (bad.length) {
+      log(
+        `tree-install: store check failed (${bad.slice(0, 3).join("; ")}); re-hashing every file`,
+      );
+      const same =
+        !bad.includes(CHANGED) && !!plan && (deep || sameContent(storeDir, plan, manifest));
+      if (same && manifest.format === FORMAT && manifest.lockSha === sha) {
+        reseal(storeDir, plan, manifest, acl);
+        log("tree-install: content matches the seal; re-sealed");
+      } else {
+        const q = `${storeDir}.quarantine-${now()}`;
+        fs.renameSync(storeDir, q);
+        log(`tree-install: content differs from the seal; store moved to ${q}, rebuilding`);
+        manifest = buildStore(tree, storeRoot, sha, { env, run, freeGb, log, now, acl });
+        plan = readPlan();
+      }
+      bad = check({});
+      if (bad.length)
+        return fallback(`store still fails its check: ${bad.slice(0, 3).join("; ")}`, true);
+    }
+    // B1582: a store sealed before this change carries the read-only flag, and every copy a tool makes of a linked file
+    // inherits it. Clearing it changes attributes only (the ACE refuses write-data, not write-attributes): content,
+    // size and mtime stay as sealed.
+    if (!wantReadOnly(acl) && readOnly.length) {
+      for (const rel of readOnly) {
+        const p = path.join(storeDir, rel);
+        setReadOnly(p, fs.statSync(p).mode, false);
+      }
+      const n = readOnly.length;
+      log(
+        `tree-install: cleared the read-only flag on ${n} store file${n === 1 ? "" : "s"} (B1582)`,
+      );
+    }
+    floorOrRefuse(tree, freeGb, "tree link", MIN_FREE_GB);
+    refuseIfModules("now"); // something may have installed while the store was built
+    const t1 = now();
+    try {
+      await materialize(storeDir, tree, plan, {
+        builtIn: manifest.builtIn,
+        workspaces,
+        marker: { lockSha: sha, store: storeDir },
+        ...(deps.link ? { link: deps.link } : {}),
+      });
+    } catch (e) {
+      e.message +=
+        `. Linking stopped part-way; nothing was put in place as node_modules (the partial links are under ` +
+        `${STAGE_DIR}): ${RECOVER_STAGED}.`;
+      throw e;
+    }
+    const secs = (ms) => `${(ms / 1000).toFixed(1)} s`;
+    log(
+      `tree-install: store check ${secs(t1 - t0)}; ${plan.files.length} files linked in ${secs(now() - t1)}`,
+    );
+    const after = await afterInstall(tree, workspaces, { run, log, ensureHooks, freeGb });
+    if (after !== 0) return after;
+    return smokeTree(tree, plan, workspaces, { run, log, bins: deps.smokeBins ?? SMOKE_BINS });
+  }
 }
 
 async function defaultEnsureHooks(tree, log) {

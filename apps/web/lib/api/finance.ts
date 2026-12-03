@@ -207,6 +207,26 @@ export function useBadDebtsReport() {
   });
 }
 
+/** W-1473 C7: credit customers hold (unapplied advances + open credit notes), a liability; current balances. */
+export interface CustomerCreditHeldReport {
+  asOf: string;
+  rows: Array<{
+    customerId: string;
+    businessName: string;
+    notes: number;
+    advances: number;
+    total: number;
+  }>;
+  totals: { notes: number; advances: number; total: number };
+}
+
+export function useCustomerCreditHeld() {
+  return useQuery<CustomerCreditHeldReport>({
+    queryKey: ["reports", "customer-credit-held"],
+    queryFn: () => apiClient.get("/bookkeeping/reports/customer-credit-held").then((r) => r.data),
+  });
+}
+
 // ─── Payments Reports ─────────────────────────────────────────────────────────
 
 export function usePaymentsReceivedReport(from?: string, to?: string) {
