@@ -58,6 +58,8 @@ describe("PolicyController behaviour", () => {
       "orders.buyerOversell",
       "orders.buyerBackorderVisibility",
       "orders.packingSlipAllPaths",
+      "invoicing.paymentMethods",
+      "invoicing.defaultPaymentMethod",
       "notifications.staffOrderEmail",
       "invoicing.issuedEditBy",
     ]);

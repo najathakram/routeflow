@@ -182,6 +182,14 @@ export class RfInvoiceIssuerService {
         this.logger.error(
           `rf invoice issue failed for tenant ${sub.tenantId}: ${(e as Error).message}`,
         );
+        // B1250: a log line alone reaches no one. One notice per period; the error text stays in the log.
+        const periodEnd = sub.periodEnd as Date;
+        await this.raiseOnce(
+          sub.tenantId,
+          RF_INVOICE_AUDIT_ACTIONS.ISSUE_FAILED,
+          periodEnd.toISOString(),
+          `No RouteFlow invoice was issued for the period ending ${periodEnd.toISOString().slice(0, 10)}: the issue run failed. It is retried on the next run; the server log has the error.`,
+        );
       }
     }
     if (
