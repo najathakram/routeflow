@@ -2,6 +2,7 @@
  * Row 562 S2a round 2 (R2): ONE answer to "what does one piece of this product cost". The inventory valuation and the
  * stock reset preview both read it, so a reset's value never drifts from the inventory screen's.
  */
+import { CostingMethod } from "@prisma/client";
 import * as fs from "fs";
 import * as path from "path";
 import { buildCostIndex, knownPieceCostAt, resolveUnitCost } from "../common/invoiced-sales";
@@ -94,7 +95,7 @@ describe("standardUnitCost (B1610)", () => {
   });
 
   // Every combination the readers can meet: the swap may not move one figure.
-  const methods = ["AVCO", "AVERAGE", "FIFO", "LAST_COST", "STANDARD"];
+  const methods: string[] = Object.values(CostingMethod); // every method the schema has
   const costs = [null, 0, 0.9, "2.5"];
   const grid = methods.flatMap((costingMethod) =>
     costs.flatMap((standardCost) =>
