@@ -234,7 +234,8 @@ describe("#2255 Serializable invoice transactions retry on conflict, guards re-r
     });
     expect(prisma.tenantTransaction).toHaveBeenCalledTimes(2);
     // Attempt 1 aborted before its body ran; the retry ran it once, on a fresh tx — one void.
-    expect(release).toHaveBeenCalledTimes(1);
+    // W-1504 PR-2: the wallet release runs INSIDE voidInvoiceInTx (stubbed here), never in voidInvoice itself.
+    expect(release).not.toHaveBeenCalled();
     expect(voidTx).toHaveBeenCalledTimes(1);
   });
 

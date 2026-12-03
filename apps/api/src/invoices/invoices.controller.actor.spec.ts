@@ -12,6 +12,9 @@ describe("InvoicesController — the acting user reaches create/update (H3b)", (
     update: jest.fn(),
     voidInvoice: jest.fn(),
     unvoidInvoice: jest.fn(),
+    revertInvoiceToDraft: jest.fn(),
+    reopenInvoice: jest.fn(),
+    deleteInvoice: jest.fn(),
   };
   const controller = new InvoicesController(service as never, {} as never);
   const user = { sub: "user-1" } as JwtPayload;
@@ -28,9 +31,19 @@ describe("InvoicesController — the acting user reaches create/update (H3b)", (
     });
   });
 
-  it("void passes the id and the acting user (W-870: VOID_SALE needs the principal)", async () => {
-    await controller.void("inv-1", user);
-    expect(service.voidInvoice).toHaveBeenCalledWith("inv-1", user);
+  it("void passes the id, the acting user and the reason body (W-870: VOID_SALE needs the principal; W-1504 PR-2: the reason reaches the audit row)", async () => {
+    const dto = { reason: "Duplicate" };
+    await controller.void("inv-1", dto, user);
+    expect(service.voidInvoice).toHaveBeenCalledWith("inv-1", user, dto);
+  });
+
+  it("W-1504 PR-2: revert-to-draft, reopen and delete pass the acting user (their audit rows name who did it)", async () => {
+    await controller.revertToDraft("inv-1", user);
+    await controller.reopenInvoice("inv-1", user);
+    await controller.deleteInvoice("inv-1", user);
+    expect(service.revertInvoiceToDraft).toHaveBeenCalledWith("inv-1", user);
+    expect(service.reopenInvoice).toHaveBeenCalledWith("inv-1", user);
+    expect(service.deleteInvoice).toHaveBeenCalledWith("inv-1", user);
   });
 
   it("unvoid passes the id, the actor AND the ack body (row 460: without them the unvoid is judged for nobody and a warned one can never be acknowledged)", async () => {

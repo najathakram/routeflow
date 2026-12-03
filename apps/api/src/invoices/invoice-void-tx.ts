@@ -5,6 +5,9 @@ import type { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { creditAdvanceBalanceInTx } from "../customers/advance-balance-write";
 import type { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 import type { CommissionEngineService } from "../sales-agents/commission-engine.service";
+import { writeAuditEvent } from "../audit/audit-event";
+import type { AuditActor } from "../audit/request-actor";
+import { invoiceAuditSnapshot } from "./invoice-audit";
 import { CONFIRMED_PAYMENT } from "./payment-predicates";
 
 /**
@@ -60,6 +63,47 @@ export async function releaseWalletApplicationsInTx(
   return { credits, advances };
 }
 
+/** W-1504 PR-2 (R4): who voids, and why. REQUIRED on every void (no default), so the compiler finds every caller. */
+export type InvoiceVoidWhy = { actor: AuditActor; reason?: string | null };
+
+/**
+ * W-1504 PR-2 (R4; plan-w1504 ruling, option B): the ONE invoice void. Every void, the order cancel's included, runs
+ * here, on its caller's transaction, after the caller's locks and its assertNoCashRefundOn* guard (never repeated here):
+ *   1. the before snapshot, read BEFORE the release so the money it hands back is still counted (T7: confirmedPaid 65);
+ *   2. the wallet release (credit notes and advances go back to their balances);
+ *   3. the atomic claim and the core (F03/R6/T-B84; SA-839 F2);
+ *   4. one `invoice.voided` row, in the same transaction: it commits or rolls back with the void (L-202).
+ * The refs name the order, each released application and each sourced note with what the void did to it.
+ */
+export async function voidInvoiceAndAuditInTx(
+  deps: InvoiceVoidDeps,
+  tx: any,
+  id: string,
+  orderId: string | null,
+  why: InvoiceVoidWhy,
+) {
+  const before = await invoiceAuditSnapshot(tx, id);
+  await releaseWalletApplicationsInTx(deps, tx, id);
+  const { invoice, sourced } = await voidInvoiceCoreInTx(deps, tx, id, orderId);
+  if (before)
+    await writeAuditEvent(tx, {
+      tenantId: before.tenantId,
+      action: "invoice.voided",
+      entity: { type: "invoice", id },
+      actor: why.actor,
+      before: before.figures,
+      after: { status: InvoiceStatus.VOID },
+      reason: why.reason ?? null,
+      refs: [
+        ...(orderId ? [{ type: "Order", id: orderId }] : []),
+        ...before.advanceIds.map((a) => ({ type: "AdvancePayment", id: a })),
+        ...before.creditNoteIds.map((c) => ({ type: "CreditNote", id: c })),
+        ...sourced.map((n) => ({ type: "CreditNote", id: n.id, label: n.outcome })),
+      ],
+    });
+  return invoice;
+}
+
 /** The void itself, inside a caller's tx: flip to VOID, release the billed qty back to the order,
  *  and reverse the regulated ledger rows. No guard and no credit handling here: the caller asserts
  *  assertNoCashRefundOn* first, then releaseWalletPaymentsInTx for the money (see voidInvoice).
@@ -70,7 +114,7 @@ export async function releaseWalletApplicationsInTx(
  * voided this row", so a double-click or a retried request let two concurrent
  * voids both "succeed" and both release invoicedQty.
  */
-export async function voidInvoiceCoreInTx(
+async function voidInvoiceCoreInTx(
   deps: InvoiceVoidDeps,
   tx: any,
   id: string,
@@ -95,6 +139,7 @@ export async function voidInvoiceCoreInTx(
     where: { invoiceId: id, status: { not: CreditNoteStatus.VOID } },
     select: { id: true, amount: true, amountUsed: true, invoiceId: true },
   });
+  const outcomes: Array<{ id: string; outcome: "voided" | "capped" }> = [];
   for (const cn of sourced) {
     // Defense-in-depth scoping: the query above already restricts to this invoice,
     // but the service itself — not only the query — must not touch a note it did
@@ -111,11 +156,13 @@ export async function voidInvoiceCoreInTx(
             // to APPLIED, so a capped note must read APPLIED too, never a stale ISSUED.
             { amount: roundMoney(used), status: CreditNoteStatus.APPLIED },
     });
+    outcomes.push({ id: cn.id, outcome: used <= 0.001 ? "voided" : "capped" });
   }
   // SA-839 F2 (MUST): the regulated ledger settles AFTER every document flip above. An unused
   // note is VOID by now, so the settle's sweep counters its reversal before the line is netted to
   // 0 (settling first left its -2 standing on the VOID invoice, and an unvoid then booked 3 of 5).
   await deps.ledger.settleRegulatedLedger(tx, { kind: "INVOICE_ZEROED", invoiceId: id });
   // Status already flipped to VOID by the claim above; return the fresh record.
-  return tx.invoice.findUnique({ where: { id } });
+  const invoice = await tx.invoice.findUnique({ where: { id } });
+  return { invoice, sourced: outcomes };
 }
