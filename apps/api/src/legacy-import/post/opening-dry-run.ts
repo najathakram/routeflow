@@ -8,10 +8,15 @@ const willPost = (c: OpeningPlanCustomer) => c.items.filter((i) => i.state === "
 const net = (items: OpeningPlanItem[]) =>
   items.reduce((a, i) => a + (i.kind === "CREDIT" ? -i.amountCents : i.amountCents), 0);
 
-/** Why a customer is held, in the User seat's words (IF-3b ruling 7). */
-function heldReason(c: OpeningPlanCustomer): string {
-  const amount = money(c.hold?.amountCents ?? 0);
-  switch (c.hold?.code) {
+type HeldCustomer = OpeningPlanCustomer & { hold: NonNullable<OpeningPlanCustomer["hold"]> };
+
+/**
+ * Why a customer is held, in the User seat's words (IF-3b ruling 7). One case per hold code and no default, so a
+ * new code fails the build.
+ */
+function heldReason(c: HeldCustomer): string {
+  const amount = money(c.hold.amountCents ?? 0);
+  switch (c.hold.code) {
     case "NO_CUSTOMER":
       return "No matching customer in RouteFlow. Match or create the customer, then upload again.";
     case "CUSTOMER_REMOVED":
@@ -21,8 +26,8 @@ function heldReason(c: OpeningPlanCustomer): string {
     case "MONEY_SINCE_CUTOVER":
       return `${amount} received since the cutover day is not yet applied. Confirm it is not already in your file.`;
     case "AMOUNT_TOO_LARGE":
-      return `An item of ${amount} is larger than an invoice can hold.`;
-    default:
+      return `An item of ${amount} is larger than one invoice or credit can hold. Split it in your file, then upload again.`;
+    case "HAS_ERROR_ITEM":
       return "An item for this customer has an error in the file. Fix the file, then upload again.";
   }
 }
@@ -30,14 +35,16 @@ function heldReason(c: OpeningPlanCustomer): string {
 /** IF-3b PR6: the dry-run text an owner reads before a live post. Nothing in it writes or reserves anything. */
 export function renderDryRunText(plan: OpeningPlan, businessName: string): string {
   const posting = plan.customers.filter((c) => !c.hold && willPost(c).length > 0);
-  const held = plan.customers.filter((c) => c.hold);
+  const held = plan.customers.filter((c): c is HeldCustomer => c.hold !== null);
   const heldItems = held.flatMap(willPost);
+  // What the file says these customers owe: an error-only customer has no staged item, but its amount is held.
+  const heldCents = held.reduce((sum, c) => sum + c.sourceNetCents, 0);
   const invoiceCents = net(posting.flatMap(willPost).filter((i) => i.kind === "INVOICE"));
   return [
     `Dry run for ${businessName}. Nothing has been posted.`,
     `Will post: ${plan.totals.invoices} invoices (${money(invoiceCents)}) for ${posting.length} customers.`,
     `Already past due on posting: ${plan.totals.pastDue} invoices. They will show as Overdue straight away.`,
-    `Held: ${held.length} customers (${heldItems.length} items, ${money(net(heldItems))}). Held customers are not posted.`,
+    `Held: ${held.length} customers (${heldItems.length} items, ${money(heldCents)}). Held customers are not posted.`,
     ...held.map((c) => `${label(c)}: ${heldReason(c)}`),
     "Reminders: Off. Credit limit: opening balances are not counted.",
     "To post, type the business name to confirm.",
