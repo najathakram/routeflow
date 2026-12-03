@@ -26,13 +26,12 @@ import {
   useAdminCustomer,
   useAdminCustomers,
   useBusinessSettings,
-  useInvoiceSettings,
 } from "../../../../lib/api/admin";
 import { useProductCategories } from "../../../../lib/api/products";
 import { useProductSearch } from "../../../../lib/use-product-search";
 import { mergeProductIndex } from "../../../../lib/paged-rows";
 import { useCreateInvoice, type CreateInvoiceItem } from "../../../../lib/api/invoices";
-import { depositErrors, depositPayload, depositPrefill } from "../../../../lib/invoice-deposit";
+import { depositErrors, depositPayload } from "../../../../lib/invoice-deposit";
 import {
   useCreateSale,
   type CreateSaleDto,
@@ -493,7 +492,7 @@ function InvoiceComposer({
   const [referenceNumber, setReferenceNumber] = useState("");
   const [subject, setSubject] = useState("");
   // #1529 (SA-517 PR-B): web's opt-in deposit schedule — standalone invoices only (the van-sale
-  // DTO has no deposit fields, as on web). C-3: the customer's/business default deposit is prefilled below.
+  // DTO has no deposit fields, as on web). No tenant/customer default is prefilled.
   const [depositOpen, setDepositOpen] = useState(false);
   const [depositPercent, setDepositPercent] = useState<number | null>(null);
   const [depositDueDate, setDepositDueDate] = useState("");
@@ -517,24 +516,6 @@ function InvoiceComposer({
   const { data: settings } = useBusinessSettings();
   const customerQuery = useAdminCustomer(customerId);
   const { data: pickedCustomer } = customerQuery;
-  // C-3 (owner box 2 = A, mirrors web): prefill the customer's deposit, else the business default, due on the issue
-  // date. Once per customer and default, never over a deposit staff touched; a touched-then-empty one posts null.
-  const { data: invoiceSettings } = useInvoiceSettings();
-  const depositHandRef = useRef(false);
-  const depositSeedKeyRef = useRef<string | null>(null);
-  const tenantDepositDefault = invoiceSettings?.depositDefaultPercent ?? null;
-  useEffect(() => {
-    if (!pickedCustomer || depositHandRef.current) return;
-    const day = ISO_DATE.test(issueDate) ? issueDate : todayPlusDays(0);
-    const p = depositPrefill(pickedCustomer.defaultDepositPercent, tenantDepositDefault, day);
-    const key = `${pickedCustomer.id}|${p.percent}`;
-    if (depositSeedKeyRef.current === key) return;
-    depositSeedKeyRef.current = key;
-    setDepositOpen(p.open);
-    setDepositPercent(p.percent);
-    setDepositDueDate(p.dueDate);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pickedCustomer, tenantDepositDefault]);
   const isTaxExempt = !!pickedCustomer?.isTaxExempt;
   // Customer pricing (parity with NewOrderScreen/web): per-product tier
   // overrides first, then the customer's own tier ladder. Without this the
@@ -1621,12 +1602,7 @@ function InvoiceComposer({
         ...(shippingFee && shippingFee > 0 ? { shippingFee } : {}),
         ...(referenceNumber.trim() ? { referenceNumber: referenceNumber.trim() } : {}),
         ...(subject.trim() ? { subject: subject.trim() } : {}),
-        ...depositPayload(
-          depositOpen,
-          depositPercent,
-          depositDueDate.trim(),
-          depositHandRef.current,
-        ),
+        ...depositPayload(depositOpen, depositPercent, depositDueDate.trim()),
       }),
       {
         onSuccess: (inv) => {
@@ -1956,20 +1932,11 @@ function InvoiceComposer({
           onChangeSubject: onSubjectChange,
           showDeposit: !saleMode.eligible,
           depositOpen,
-          onToggleDeposit: () => {
-            depositHandRef.current = true;
-            setDepositOpen((o) => !o);
-          },
+          onToggleDeposit: () => setDepositOpen((o) => !o),
           depositPercent,
-          onChangeDepositPercent: (v) => {
-            depositHandRef.current = true;
-            setDepositPercent(v);
-          },
+          onChangeDepositPercent: setDepositPercent,
           depositDueDate,
-          onChangeDepositDueDate: (v) => {
-            depositHandRef.current = true;
-            setDepositDueDate(v);
-          },
+          onChangeDepositDueDate: setDepositDueDate,
           invoiceDiscount: invDiscount,
           onChangeInvoiceDiscount: setInvDiscount,
           shippingFee,
