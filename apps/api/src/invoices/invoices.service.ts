@@ -255,6 +255,7 @@ import { counterPay, type CounterPayOpts, type TillUser } from "./counter-paymen
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { planInvoicedQtyAdjustment } from "./unvoid-billing-claim";
 import { UNVOID_REFUSAL_COPY, assertUnvoidOrderNotCancelled } from "./unvoid-billing-refusal";
+import { assertReopenKeepsRunAdvance } from "./payment-reopen-guard";
 import { NumberingService } from "../import/numbering.service";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import * as iGate from "./invoice-restriction-gate";
@@ -1300,7 +1301,7 @@ export class InvoicesService {
     });
     const applied = (id: string) =>
       new BadRequestException(
-        `The at-door over-collection advance ${id} has already been applied — release its applications before voiding this payment`,
+        `The at-door over-collection advance ${id} has already been applied. Release its applications first, then try again.`,
       );
     for (const a of advances) {
       if (Number(a.balance) !== Number(a.amount)) throw applied(a.id);
@@ -4511,6 +4512,9 @@ export class InvoicesService {
         confirming,
         checkStatus: payment.checkStatus, // W-1473 C6: a bounced check is final (409 PAYMENT_BOUNCED_FINAL)
       });
+      // W-1503 H-3 M2: after C6, before any write. A void that reversed the stop's advance is final.
+      if (payment.status === "VOID" && newPaymentStatus !== "VOID")
+        await assertReopenKeepsRunAdvance(tx, inv.orderId);
 
       const guard = await edit.check(tx, payment, inv.customerId); // a NEW dedupe identity only
       const written = payAudit.withVoidStamp(payment.status, {
@@ -4558,13 +4562,16 @@ export class InvoicesService {
     });
   }
 
+  /**
+   * W-1503 H-3 (owner Q4a, NEW-6): staff Delete is a void. The row stays VOID, dated and audited (STAFF_VOID), through
+   * the one void writer, which also returns an advance's money and reverses the run advance; the receipt image is kept.
+   * An already-VOID row (a bounce, a prior void) is left untouched and the call succeeds.
+   */
   async deletePayment(invoiceId: string, paymentId: string, user: TillUser) {
     const tz = await tenantTimeZone(this.prisma); // SA-495a: the tenant's due day, once per call
-    let imageKey: string | null = null;
     const till = await counterPay.voidScope(this.prisma, invoiceId, user); // SA-750r3 + W-870
-    const updated = await withAfterCommit(this.prisma, async (tx, after) => {
-      // PR-2: same Invoice FOR UPDATE lock, taken BEFORE touching the payment row and in the same order as
-      // updatePayment/recordPayment. SA-750r3: a counter sale's shared close lock comes first.
+    return withAfterCommit(this.prisma, async (tx, after) => {
+      // PR-2: the Invoice FOR UPDATE lock before the payment row; SA-750r3: the counter close lock first.
       await counterPay.lock(tx, till);
       await tx.$executeRaw`SELECT id FROM "Invoice" WHERE id = ${invoiceId} FOR UPDATE`;
       const inv = await tx.invoice.findUnique({
@@ -4574,83 +4581,21 @@ export class InvoicesService {
       if (!inv) throw new NotFoundException("Invoice not found");
       if (inv.status === InvoiceStatus.VOID)
         throw new BadRequestException("Cannot delete payment on voided invoice");
-
       const payment = inv.payments.find((p) => p.id === paymentId);
       if (!payment) throw new NotFoundException("Payment not found");
       await counterPay.assertOpen(tx, till, payment);
-      imageKey = payment.imageKey;
-      if ((payment.method as any) === "CREDIT_NOTE") {
-        throw new BadRequestException(
-          "This payment is an applied credit note. Un-apply it from the credit note instead (POST /credit-notes/:id/unapply) so the credit's balance is restored.",
-        );
-      }
-
-      // ADVANCE applications debited AdvancePayment.balance when applied
-      // (customers.service.applyAdvancePaymentToInvoice). Deleting the
-      // application returns those dollars to the customer's advance wallet —
-      // advances have no status machinery, so a balance increment is the complete
-      // inverse. Without this the wallet is silently understated (the bug credit
-      // notes had before their unapply primitive). Skip when the payment is already
-      // VOID: voidPayment already restored the balance, so re-crediting on delete
-      // would double-credit the wallet.
-      // scan-ok: draft-payment-not-void — a same-row already-VOID guard on the
-      // payment being deleted, never a sibling sum/capacity check.
-      if (
-        (payment.method as any) === "ADVANCE" &&
-        (payment as any).advancePaymentId &&
-        payment.status !== "VOID"
-      ) {
-        // W-1556: the one conditional write; a reversed advance takes nothing back (coded 409, tx rolls back).
-        await creditAdvanceBalanceInTx(
-          tx,
-          (payment as any).advancePaymentId,
-          Number(payment.amount),
-        );
-      }
-
-      await tx.invoicePayment.delete({ where: { id: paymentId } });
-
-      // F03/R1: exclude the deleted payment and count only CONFIRMED (PAID)
-      // survivors — a VOID (bounced) or unconfirmed DRAFT payment left on the
-      // invoice must not be counted as paid and mis-recompute the status.
-      const remaining = sumConfirmed(inv.payments.filter((p) => p.id !== paymentId));
-      const total = Number(inv.total);
-      const newStatus = statusFromPayments(
-        remaining,
-        total,
-        inv.dueDate,
-        inv.status,
-        tz,
-        "NOT_PAID",
-      );
-      const updated = await tx.invoice.update({
+      // scan-ok: draft-payment-not-void — a same-row already-VOID no-op, never a sibling sum/capacity check.
+      if (payment.status !== "VOID")
+        await this.voidPaymentInTx(tx, after, invoiceId, paymentId, tz, payAudit.staffVoid(user));
+      return tx.invoice.findUnique({
         where: { id: invoiceId },
-        data: { status: newStatus, paidAt: newStatus === InvoiceStatus.PAID ? new Date() : null },
         include: {
           customer: { select: { id: true, businessName: true } },
           items: true,
           payments: { orderBy: { createdAt: "desc" } },
         },
       });
-      after.defer(this.gateway).emitInvoiceUpdated(this.prisma.getTenantId(), {
-        invoiceId: updated.id,
-        invoiceNumber: updated.invoiceNumber,
-        customerId: updated.customerId,
-        status: newStatus,
-        total: Number(updated.total),
-      });
-      await this.commissionEngine.syncInvoiceCommissionSafe(invoiceId, tx);
-      return updated;
     });
-    // Best-effort storage cleanup AFTER the money tx commits — never do storage
-    // I/O inside the tx, and never let a storage hiccup fail the delete. Only
-    // remove the object once no sibling row (grouped standalone payment) still
-    // references it.
-    if (imageKey) {
-      const stillRef = await this.prisma.forTenant().invoicePayment.count({ where: { imageKey } });
-      if (stillRef === 0) await this.storage.delete(imageKey).catch(() => {});
-    }
-    return updated;
   }
 
   // ─── Write-off ────────────────────────────────────────────────────────────
@@ -4689,8 +4634,9 @@ export class InvoicesService {
         });
       await assertNoCashRefundOnInvoice(tx, id, inv.orderId); // 409: cash already refunded
       if (inv.payments.length > 0) {
+        // W-1503 H-3 R1 (Amendment 1): VOID rows count. A voided payment is an audit record and its FK is RESTRICT.
         throw new BadRequestException(
-          "Cannot delete an invoice that has recorded payments. Remove all payments first, or void the invoice.",
+          "This invoice has payment history (voided payments count), so it can't be deleted. Void the invoice instead; void any live payment on it first.",
         );
       }
 

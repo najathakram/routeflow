@@ -3217,9 +3217,18 @@ describe("InvoicesService", () => {
         invoice: prisma.invoice,
         invoicePayment: prisma.invoicePayment,
         advancePayment: prisma.advancePayment,
+        auditLog: prisma.auditLog,
         $executeRaw: jest.fn().mockResolvedValue(0),
       };
       prisma.tenantTransaction.mockImplementationOnce((fn: any) => fn(tx));
+      // W-1503 H-3: the delete voids through voidPaymentInTx, which reads the row again under the lock
+      prisma.invoicePayment.findFirst.mockResolvedValue({
+        id: "pay-del-lock",
+        invoiceId: "inv-del-lock",
+        amount: 50,
+        status: "PAID",
+        method: "CASH",
+      });
 
       await delPay("inv-del-lock", "pay-del-lock");
 
@@ -4093,9 +4102,15 @@ describe("InvoicesService", () => {
         total: 100,
       });
 
+      prisma.invoicePayment.findFirst.mockResolvedValue({
+        id: "pay-A",
+        invoiceId: "inv-1",
+        amount: 30,
+        status: "PAID",
+      }); // W-1503 H-3: the delete voids through voidPaymentInTx
       await delPay("inv-1", "pay-A");
 
-      // Remaining real paid = 0 (pay-A deleted, VOID pay-B ignored) → NOT PAID.
+      // Remaining real paid = 0 (pay-A voided, VOID pay-B ignored) → NOT PAID.
       // Without the fix, VOID's 100 would recompute to PAID and hide a $100 debt.
       const updateArg = prisma.invoice.update.mock.calls[0][0];
       expect(updateArg.data.status).not.toBe(InvoiceStatus.PAID);
@@ -4115,6 +4130,13 @@ describe("InvoicesService", () => {
         dueDate: null,
         payments: [{ id: "pay-cn", amount: 40, status: "PAID", method: "CREDIT_NOTE" }],
       });
+      prisma.invoicePayment.findFirst.mockResolvedValue({
+        id: "pay-cn",
+        invoiceId: "inv-1",
+        amount: 40,
+        status: "PAID",
+        method: "CREDIT_NOTE",
+      }); // W-1503 H-3: the delete voids through voidPaymentInTx, which refuses a credit note
 
       await expect(delPay("inv-1", "pay-cn")).rejects.toThrow(BadRequestException);
       await expect(delPay("inv-1", "pay-cn")).rejects.toThrow(/un-apply/i);
@@ -5428,7 +5450,7 @@ describe("InvoicesService", () => {
 
   // ─── Payment image attachment (clone of the expense-receipt pattern) ──────
   // uploadPaymentImage/getPaymentImageUrl/deletePaymentImage + recordPayment's
-  // createdPaymentId + deletePayment's best-effort storage cleanup.
+  // createdPaymentId. (A staff delete keeps the image since W-1503 H-3.)
   describe("Payment image attachment", () => {
     describe("uploadPaymentImage", () => {
       it("solo payment: uploads under payments/<id>/image.<ext>, updates the row by id, returns the presigned url", async () => {
@@ -5553,84 +5575,7 @@ describe("InvoicesService", () => {
       });
     });
 
-    describe("deletePayment — best-effort payment-image cleanup", () => {
-      const invoiceWithImagedPayment = (paymentId: string, imageKey: string) => ({
-        id: "inv-img",
-        status: InvoiceStatus.PARTIAL,
-        total: 100,
-        dueDate: null,
-        payments: [
-          {
-            id: paymentId,
-            amount: 40,
-            status: "PAID",
-            method: "CASH",
-            imageKey,
-          },
-        ],
-      });
-
-      it("deletes the stored object when no sibling payment still references it (count 0)", async () => {
-        prisma.invoice.findUnique.mockResolvedValue(
-          invoiceWithImagedPayment("pay-img-1", "payments/grp-3/image.jpg"),
-        );
-        prisma.invoice.update.mockResolvedValue({
-          id: "inv-img",
-          invoiceNumber: "INV-IMG",
-          customerId: "cust-1",
-          total: 100,
-        });
-        prisma.invoicePayment.count.mockResolvedValue(0);
-
-        await delPay("inv-img", "pay-img-1");
-
-        expect(prisma.invoicePayment.count).toHaveBeenCalledWith({
-          where: { imageKey: "payments/grp-3/image.jpg" },
-        });
-        expect(mockStorage.delete).toHaveBeenCalledWith("payments/grp-3/image.jpg");
-      });
-
-      it("keeps the stored object when a sibling payment still references it (count 1)", async () => {
-        prisma.invoice.findUnique.mockResolvedValue(
-          invoiceWithImagedPayment("pay-img-2", "payments/grp-4/image.jpg"),
-        );
-        prisma.invoice.update.mockResolvedValue({
-          id: "inv-img",
-          invoiceNumber: "INV-IMG",
-          customerId: "cust-1",
-          total: 100,
-        });
-        prisma.invoicePayment.count.mockResolvedValue(1);
-
-        await delPay("inv-img", "pay-img-2");
-
-        expect(prisma.invoicePayment.count).toHaveBeenCalledWith({
-          where: { imageKey: "payments/grp-4/image.jpg" },
-        });
-        expect(mockStorage.delete).not.toHaveBeenCalled();
-      });
-
-      it("skips the storage lookup entirely when the deleted payment carried no image", async () => {
-        prisma.invoice.findUnique.mockResolvedValue({
-          id: "inv-1",
-          status: InvoiceStatus.PARTIAL,
-          total: 100,
-          dueDate: null,
-          payments: [{ id: "pay-plain", amount: 40, status: "PAID", method: "CASH" }],
-        });
-        prisma.invoice.update.mockResolvedValue({
-          id: "inv-1",
-          invoiceNumber: "INV-1",
-          customerId: "cust-1",
-          total: 100,
-        });
-
-        await delPay("inv-1", "pay-plain");
-
-        expect(prisma.invoicePayment.count).not.toHaveBeenCalled();
-        expect(mockStorage.delete).not.toHaveBeenCalled();
-      });
-    });
+    // W-1503 H-3: a staff delete is a void and keeps the receipt image (payment-delete-as-void.spec.ts).
 
     describe("recordPayment — createdPaymentId", () => {
       it("returns createdPaymentId alongside the updated invoice", async () => {
