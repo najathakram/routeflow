@@ -388,12 +388,13 @@ describe("#2520 — persisted OVERDUE in the tenant zone", () => {
   it("every persisted-status writer passes the tenant zone (the required parameter, counted)", () => {
     const read = (rel: string) => fs.readFileSync(path.join(__dirname, "..", rel), "utf8");
     const calls = (src: string) => src.match(/statusFromPayments\(/g)?.length ?? 0;
-    // 8 writers + the injected price-adjustment dep in invoices.service (voidPayment's writer moved verbatim
+    // 7 writers + the injected price-adjustment dep in invoices.service (deletePayment voids through payment-void-tx.ts
+    // since W-1503 H-3; voidPayment's writer moved verbatim
     // to payment-void-tx.ts, SA-762r, counted next; updateTerms' writer moved verbatim to
     // invoice-terms-edit.ts, SA-1508, counted after it; the standalone writer moved verbatim to
     // standalone-payment-writer.ts, W-1471 A0, counted after that); in credit notes the 3 settlement writers + #2536's
     // voidPreview (a read-only preview of the status after a void).
-    expect(calls(read("invoices/invoices.service.ts"))).toBe(9);
+    expect(calls(read("invoices/invoices.service.ts"))).toBe(8);
     expect(calls(read("invoices/payment-void-tx.ts"))).toBe(1);
     expect(calls(read("invoices/invoice-terms-edit.ts"))).toBe(1);
     expect(read("invoices/invoice-terms-edit.ts")).toMatch(

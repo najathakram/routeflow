@@ -29,6 +29,7 @@ describe("InventoryController effective @Roles (B168)", () => {
     "commitStockCount",
     "sendPO",
     "closePO",
+    "cancelPO",
   ])("REG-B168 %s resolves to exactly [OPERATOR] — no DRIVER", (h) => {
     expect(effective(h)).toEqual([UserRole.OPERATOR]);
   });

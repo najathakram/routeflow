@@ -20,6 +20,7 @@ import { MessagingModule } from "../messaging/messaging.module";
 import { EntitlementsModule } from "../billing/entitlements.module";
 import { CommissionsModule } from "../sales-agents/commissions.module";
 import { NumberingModule } from "../import/numbering.module";
+import { PolicyModule } from "../policy/policy.module";
 
 @Module({
   imports: [
@@ -39,6 +40,7 @@ import { NumberingModule } from "../import/numbering.module";
     // B100/F16b: reserveNext("INVOICE", …) mints invoice numbers through the
     // shared NumberingService.
     NumberingModule,
+    PolicyModule, // W-1474 R3: the payment-method list for the staff forms
   ],
   controllers: [InvoicesController, PaymentKeyStatusController, PaymentAllocationController],
   providers: [
