@@ -88,6 +88,7 @@ import {
   type PdfSharePhase,
 } from "../../../../lib/invoice-send-logic";
 import { ShipmentSection, ShipmentEditModal } from "../../../../components/ShipmentSection";
+import { PackingSlipButton } from "../../../../components/PackingSlipButton";
 import { shipmentForDisplay } from "../../../../lib/shipment-display";
 
 // admin.ts's AdminInvoice.payments doesn't declare the image fields even
@@ -945,6 +946,9 @@ export default function InvoiceDetailScreen() {
               />
             )}
           </View>
+
+          {/* IF-6a: packing slip (to pack) from THIS invoice's own lines; hidden without ORDERS/DISPATCH */}
+          <PackingSlipButton invoiceId={invoice.id} />
 
           {/* Items */}
           {invoice.items && invoice.items.length > 0 ? (
