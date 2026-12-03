@@ -12,6 +12,7 @@ import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { advisoryXactLock } from "../../common/db-locks";
 import { resolveZone } from "../../common/tenant-time-zone";
 import { PrismaService } from "../../prisma/prisma.service";
+import { docNumberProbe, normaliseDocNumber } from "../adapters/sign-class";
 import { normalizeCustomerName } from "../bind";
 import { LegacyParseError } from "../parse/legacy-issue";
 import { cleanFileName } from "../stage/legacy-batch.service";
@@ -215,7 +216,10 @@ export class OpeningItemsService {
             tenantId,
             source: { not: source },
             batch: { status: { notIn: dead } },
-            OR: rows.map((r) => ({ sourceNumber: { equals: r.item.number, mode: "insensitive" } })),
+            // R-1442: a superset on the normalised number (an empty OR finds nothing); matched exactly below.
+            OR: [...new Set(rows.map((r) => docNumberProbe(r.item.number)))]
+              .filter((p) => p !== "")
+              .map((p) => ({ sourceNumber: { contains: p, mode: "insensitive" } })),
           },
           select: { sourceNumber: true, sourceCustomerKey: true },
         });
@@ -229,7 +233,7 @@ export class OpeningItemsService {
           );
           const crossSource = otherSource.some(
             (o: any) =>
-              (o.sourceNumber ?? "").trim().toLowerCase() === r.item.number.toLowerCase() &&
+              normaliseDocNumber(o.sourceNumber ?? "") === normaliseDocNumber(r.item.number) &&
               normalizeCustomerName(o.sourceCustomerKey) === normalizeCustomerName(r.item.customer),
           );
           if (keyTaken) {
