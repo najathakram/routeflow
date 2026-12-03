@@ -141,7 +141,7 @@ import { useHasAddon } from "@/lib/api/tobacco";
 import { MSRP_ADDON, SALES_AGENTS_ADDON, useFleetAccess, useRoutesAccess } from "@/lib/api/addons";
 import { OrderStatusBadge, useOrderStatusLabel } from "@/components/OrderStatusBadge";
 import { AssignedRoutesCard } from "./_components/AssignedRoutesCard";
-import { RecordReturnAction } from "../../returns/_components/RecordReturnAction";
+import { CustomerHeaderActions } from "./customer-header-actions";
 import {
   useCustomerCurrentAgent,
   useSalesAgents,
@@ -2343,28 +2343,13 @@ function CustomerDetailPageInner({ id }: { id: string }) {
             </p>
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-2.5">
-          {!isRemoved && (
-            <Button
-              variant="secondary"
-              size="sm"
-              leftIcon={<Pencil className="h-3.5 w-3.5" />}
-              onClick={() => setIsEditOpen(true)}
-            >
-              Edit
-            </Button>
-          )}
-          <WriteButton
-            variant="secondary"
-            size="sm"
-            leftIcon={<FileText className="h-3.5 w-3.5" />}
-            href={`/invoices/new?customerId=${id}`}
-          >
-            New Invoice
-          </WriteButton>
-          <ReadOnlyHint className="basis-full text-xs text-slate-600" />
-          <RecordReturnAction customerId={id} customerName={customer.businessName} />
-        </div>
+        <CustomerHeaderActions
+          customerId={id}
+          customerName={customer.businessName}
+          isRemoved={isRemoved}
+          onEdit={() => setIsEditOpen(true)}
+          onRecordPayment={() => setIsRecordPaymentOpen(true)}
+        />
       </div>
 
       {/* Tabs */}
@@ -3625,20 +3610,6 @@ function CustomerDetailPageInner({ id }: { id: string }) {
             />
           </div>
 
-          {isRecordPaymentOpen && (
-            <CustomerRecordPaymentModal
-              customerId={id}
-              customerName={customer.businessName}
-              onClose={() => setIsRecordPaymentOpen(false)}
-              // useRecordPaymentStandalone only invalidates ["invoices"]; the Open
-              // Balance headline and the advance list on this tab live under
-              // ["customers", id, …] and would otherwise stay stale.
-              onSuccess={() => {
-                void queryClient.invalidateQueries({ queryKey: ["customers", id] });
-              }}
-            />
-          )}
-
           <Modal
             open={isAdvanceOpen}
             onClose={() => setIsAdvanceOpen(false)}
@@ -3769,6 +3740,20 @@ function CustomerDetailPageInner({ id }: { id: string }) {
       </Tabs.Root>
 
       {/* Modals */}
+      {/* W-1474 R1: page level, so the header button opens it on every tab (it was inside Billing). */}
+      {isRecordPaymentOpen && (
+        <CustomerRecordPaymentModal
+          customerId={id}
+          customerName={customer.businessName}
+          onClose={() => setIsRecordPaymentOpen(false)}
+          // useRecordPaymentStandalone only invalidates ["invoices"]; the Open
+          // Balance headline and the advance list on the Billing tab live under
+          // ["customers", id, …] and would otherwise stay stale.
+          onSuccess={() => {
+            void queryClient.invalidateQueries({ queryKey: ["customers", id] });
+          }}
+        />
+      )}
       <CustomerFormModal
         isOpen={isEditOpen}
         onClose={() => setIsEditOpen(false)}

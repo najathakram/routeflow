@@ -93,6 +93,38 @@ jest.mock("@/lib/api-client", () => ({
       if (url === "/customers/c1")
         return Promise.resolve({ data: { id: "c1", creditLimit: 5000 } });
       if (url === "/customers/c1/statement") return Promise.resolve({ data: statement });
+      // B1587: the strip's figure and rows come from the one account statement
+      if (url === "/customers/c1/account-statement")
+        return Promise.resolve({
+          data: {
+            asOf: "2026-01-01",
+            customer: { id: "c1", businessName: "Acme Foods" },
+            openBalance: Number(statement.outstandingAmount),
+            overdue: Number(statement.overdueAmount),
+            creditAvailable: 0,
+            afterCredit: Number(statement.outstandingAmount),
+            waitingToClear: 0,
+            openInvoices:
+              Number(statement.outstandingAmount) > 0
+                ? [
+                    {
+                      id: "inv-1",
+                      invoiceNumber: "INV-1001",
+                      issueDate: isoDay(-64),
+                      dueDate: isoDay(-34),
+                      total: 420,
+                      paid: 0,
+                      credit: 0,
+                      unpaid: 420,
+                      daysLate: 34,
+                    },
+                  ]
+                : [],
+            recentPayments: [],
+            recentPaymentsTruncated: false,
+            credits: [],
+          },
+        });
       if (url === "/settings") return Promise.resolve({ data: { timezone: "America/Chicago" } });
       if (url === "/settings/invoice") return Promise.resolve({ data: { defaultTerms: "Net 30" } });
       if (url === "/invoices") {
@@ -209,7 +241,7 @@ describe("CreateOrderModal: Account strip and the credit-limit payment shortcut 
     );
     expect(screen.getByText("Acme Foods")).toBeInTheDocument();
     await waitFor(() =>
-      expect(screen.getByTestId("account-strip-line")).toHaveTextContent("Owes $0.00"),
+      expect(screen.getByTestId("account-strip-line")).toHaveTextContent("No open invoices"),
     );
   });
 

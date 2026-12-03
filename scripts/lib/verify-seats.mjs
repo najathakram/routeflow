@@ -8,9 +8,10 @@
 //      so the seat covers the whole run and frees itself when that shell exits. A seat whose pid is gone, that
 //      predates this boot, or is older than MAX_SEAT_AGE_MS is broken. A second step of the same verify finds its
 //      own seat (re-entrant).
-//   2. Cap: RF_VERIFY_CAP; `verifyCap` in <heavy-slot dir>/limits.json; else 3. A 4th verify WAITS, printing a line
-//      every 30 s naming the running ones, and past RF_VERIFY_CAP_MAX_WAIT_MIN (default 60; 0 = at once) it is
-//      REFUSED with exit 75. It never runs alongside.
+//   2. Cap: RF_VERIFY_CAP; `verifyCap` in <heavy-slot dir>/limits.json; else 3. A 4th verify WAITS in the FIFO seat
+//      queue, printing a line every 30 s naming the running ones. Once its queue place has not improved for
+//      RF_VERIFY_CAP_MAX_WAIT_MIN (default 60; 0 = at once) it is REFUSED with exit 75; a waiter still moving up keeps
+//      waiting (12-02). It never runs alongside.
 //   3. Floor: with the seat held, it waits for RF_VERIFY_MIN_FREE_GB / `verifyMinFreeGb`, else
 //      min(8 GB, 0.25 x total RAM). A bad value is a note and falls through (scripts/lib/machine-limits.mjs).
 // Applies only to `npm run verify` (npm_lifecycle_event=verify), and is off in CI.
@@ -113,7 +114,10 @@ export function verifyFloor({
   });
 }
 
-/** The longest a verify waits for a seat or the floor, in ms: RF_VERIFY_CAP_MAX_WAIT_MIN (>= 0), else 60 min. */
+/**
+ * The longest a verify waits WITHOUT PROGRESS, in ms: RF_VERIFY_CAP_MAX_WAIT_MIN (>= 0), else 60 min. The seat wait
+ * restarts each time this waiter moves up the queue; the RAM-floor wait gets the same span once seated.
+ */
 export function maxWaitMs(env = process.env) {
   const raw = env.RF_VERIFY_CAP_MAX_WAIT_MIN;
   const n = raw === undefined || raw === "" ? NaN : Number(raw);
@@ -551,10 +555,23 @@ export function enterVerifySeat({
       release: () => {},
     };
   if (parent) log(parent.note);
-  const { cap, source: capSource, notes: capNotes } = capInfo();
-  for (const n of capNotes) log(`verify-cap: note: ${n}; the cap comes from the next source.`);
+  // The cap is read again on every pass of the wait (below): a waiter that read it once kept the old cap for its
+  // whole wait. 12-02: limits.json went from 4 to 6 seats while the queue head waited; it saw "4 of 4" and never
+  // took seat 5 or 6, and every later waiter stood behind it.
+  const firstCap = capInfo();
+  let { cap, source: capSource } = firstCap;
+  for (const n of firstCap.notes)
+    log(`verify-cap: note: ${n}; the cap comes from the next source.`);
   const start = now();
-  const deadline = start + maxWaitMs(env);
+  // The seat wait is a NO-PROGRESS timeout (lead 2026-12-02): it ends only when this waiter's place in the queue
+  // has not improved for the whole wait. A fixed deadline from enqueue refused every waiter past about position 5
+  // of a 15-deep queue (4 seats held 20-60 min each), and the retry started again at the back.
+  const maxWait = maxWaitMs(env);
+  let movedAt = start;
+  // Progress is ONLY a move past a waiter that queued BEFORE this one (R-879): the fewest FIFO-earlier tickets ahead
+  // seen so far. A ticket that joins ahead later (priority) and leaves again restores the place without a move, so
+  // it never restarts the wait, and a steady priority stream cannot keep a waiter queued without bound.
+  let fewestEarlier = Infinity;
   const waited = () => Math.round((now() - start) / 1000);
   let lastLine = -Infinity;
   const due = () => now() - lastLine >= waitLineMs;
@@ -593,7 +610,11 @@ export function enterVerifySeat({
   };
   const position = () => {
     const q = readQueue();
-    return { rank: q.findIndex((t) => t.name === ticketName), total: q.length };
+    const rank = q.findIndex((t) => t.name === ticketName);
+    // Ticket names sort by enqueue time, so `name < ticketName` is "queued before this waiter".
+    const earlierAhead =
+      rank === -1 ? -1 : q.slice(0, rank).filter((t) => t.name < ticketName).length;
+    return { rank, total: q.length, earlierAhead };
   };
   // A seat taken after this waiter queued, by a holder with no ticket that never queued: a jump (SEAT_JUMP_DIR).
   const noteJumps = (owners) => {
@@ -626,7 +647,14 @@ export function enterVerifySeat({
   };
 
   let got;
-  for (;;) {
+  const rereadCap = () => {
+    const next = capInfo();
+    if (next.cap !== cap)
+      log(`verify-cap: cap changed while waiting: ${cap} -> ${next.cap} (${next.source}).`);
+    ({ cap, source: capSource } = next);
+  };
+  for (let pass = 0; ; pass++) {
+    if (pass) rereadCap();
     try {
       // The seat records its queue ticket, so a waiter can tell a FIFO holder from one that never queued.
       got = trySeat({
@@ -662,19 +690,25 @@ export function enterVerifySeat({
           `verify takes its own seat, then its own slot). Exit ${SEAT_TIMEOUT_EXIT_CODE}.`,
       };
     }
-    if (now() >= deadline) {
+    const { rank, total, earlierAhead } = position();
+    if (earlierAhead !== -1 && earlierAhead < fewestEarlier) {
+      if (fewestEarlier !== Infinity) movedAt = now(); // moved past an earlier waiter: the wait starts again
+      fewestEarlier = earlierAhead;
+    }
+    if (now() - movedAt >= maxWait) {
       dropTicket();
       return {
         ok: false,
         code: SEAT_TIMEOUT_EXIT_CODE,
         reason:
           `verify-cap: REFUSED: ${got.busy.length} verifies are already running on this machine (cap ${cap}, ${capSource}): ` +
-          `${running}${ahead}. Waited ${waited()} s. Retry when one finishes (RF_VERIFY_CAP_MAX_WAIT_MIN sets the wait). Exit ${SEAT_TIMEOUT_EXIT_CODE}.`,
+          `${running}${ahead}. Waited ${waited()} s, no move in the seat queue for ${Math.round((now() - movedAt) / 1000)} s` +
+          `${rank === -1 ? "" : ` (position ${rank + 1} of ${total})`}. Retry when one finishes ` +
+          `(RF_VERIFY_CAP_MAX_WAIT_MIN sets the wait without progress). Exit ${SEAT_TIMEOUT_EXIT_CODE}.`,
       };
     }
     if (due()) {
       beat(); // heartbeat every wait line (30 s), well inside TICKET_STALE_MS
-      const { rank, total } = position();
       const where = rank === -1 ? "" : `; queue position ${rank + 1} of ${total}`;
       log(
         `verify-cap: waiting for a verify seat: ${got.busy.length} of ${cap} in use (${capSource}): ${running}${where}. Waited ${waited()} s. Seats: ${dir}`,
@@ -696,8 +730,9 @@ export function enterVerifySeat({
   const { bytes: floor, source: floorSource, notes: floorNotes } = floorInfo();
   for (const n of floorNotes) log(`verify-cap: note: ${n}; the floor comes from the next source.`);
   lastLine = -Infinity;
+  const floorDeadline = now() + maxWait; // the RAM-floor wait gets its own full wait once seated
   for (let f = free(); f < floor; f = free()) {
-    if (now() >= deadline) {
+    if (now() >= floorDeadline) {
       release();
       return {
         ok: false,
