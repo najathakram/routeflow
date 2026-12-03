@@ -62,12 +62,6 @@ export const ADVANCE_BALANCE_WRITERS: readonly { id: string; calls: number; reas
     reason: "an invoice void releases its ADVANCE applications, refused on a reversed advance",
   },
   {
-    // hygiene C1b: moved to invoice-payments.ts (module function deletePayment; the service keeps a delegate)
-    id: "invoices/invoice-payments.ts#deletePayment",
-    calls: 1,
-    reason: "deleting an ADVANCE application returns it, refused on a reversed advance",
-  },
-  {
     id: "invoices/invoices.service.ts#reverseRunAdvancesInTx",
     calls: 1,
     reason: "W-1554: the run reversal, conditional on the balance and reference it read",
@@ -85,7 +79,7 @@ describe("W-1556 - every writer of AdvancePayment.balance goes through advance-b
   it("the scans see the advance writes and the helper calls (an empty scan must not report green)", () => {
     expect(scanSource(PRISMA_WRITE).length).toBeGreaterThanOrEqual(3);
     expect(scanSource(HELPER_CALL).filter((s) => s.file !== HELPER).length).toBeGreaterThanOrEqual(
-      6,
+      5, // W-1503 H-3: deletePayment returns an advance through voidPaymentInTx now
     );
     expect(rawWriters()).toContain(HELPER);
   });

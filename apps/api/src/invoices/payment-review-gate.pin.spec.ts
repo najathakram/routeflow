@@ -36,9 +36,13 @@ function enclosing(text: string, index: number): { name: string; start: number }
   const head = text.slice(0, index);
   const re =
     /^(?: {2})?(?:export\s+)?(?:(?:private|public|protected|static)\s+)*(?:async\s+)?(?:function\s+)?([A-Za-z_$][\w$]*)\s*(?:<[^>\n]*>)?\(/gm;
+  // Indent 2 is a method head only in a file with a class. In a module of functions it is a statement,
+  // such as invoice-payments.ts's `assertStaffPaymentMethod(dto.method, "record");` (C1b).
+  const hasClass = /^(?:export\s+)?(?:abstract\s+)?class\s/m.test(text);
   let found = { name: "?", start: 0 };
   for (let m = re.exec(head); m; m = re.exec(head)) {
-    if (!KEYWORDS.has(m[1])) found = { name: m[1], start: m.index };
+    if (!KEYWORDS.has(m[1]) && (hasClass || !m[0].startsWith(" ")))
+      found = { name: m[1], start: m.index };
   }
   return found;
 }

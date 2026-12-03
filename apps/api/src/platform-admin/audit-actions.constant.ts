@@ -115,6 +115,8 @@ export const AdminAuditAction = {
   RF_INVOICE_ISSUED: "RF_INVOICE_ISSUED",
   RF_INVOICE_NEEDS_PRICE: "RF_INVOICE_NEEDS_PRICE",
   RF_INVOICE_STALE_PERIOD: "RF_INVOICE_STALE_PERIOD",
+  // B1250: an issue attempt threw (a read or write failed); one notice per tenant per period.
+  RF_INVOICE_ISSUE_FAILED: "RF_INVOICE_ISSUE_FAILED",
   // Manual invoices due (PR2): the office's actions on an invoice, written in the action's transaction.
   RF_INVOICE_MARKED_PAID: "RF_INVOICE_MARKED_PAID",
   RF_INVOICE_REOPENED: "RF_INVOICE_REOPENED",
@@ -214,6 +216,7 @@ export const ADMIN_AUDIT_ACTION_LABELS: Record<AdminAuditActionCode, string> = {
   RF_INVOICE_ISSUED: "RouteFlow invoice issued",
   RF_INVOICE_NEEDS_PRICE: "RouteFlow invoice not issued (no price)",
   RF_INVOICE_STALE_PERIOD: "RouteFlow invoice not issued (stale period)",
+  RF_INVOICE_ISSUE_FAILED: "RouteFlow invoice not issued (issue failed)",
   RF_INVOICE_MARKED_PAID: "RouteFlow invoice marked paid",
   RF_INVOICE_REOPENED: "RouteFlow invoice reopened",
   RF_INVOICE_VOIDED: "RouteFlow invoice voided",

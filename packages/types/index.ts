@@ -164,6 +164,7 @@ export * from "./api/orders";
 export * from "./api/payment-key";
 export * from "./api/payment-ref";
 export * from "./payment-ref-copy";
+export * from "./payment-method-copy";
 export * from "./credit-over-limit-copy";
 export * from "./counter-copy";
 export * from "./order-route-stop-copy";
