@@ -8,7 +8,7 @@
 // hands the command to the platform shell, so the same package.json line works on both.
 //
 // Usage: node scripts/local-env.mjs [--db] [--smoke] [--db-specs] [--smtp-specs] [--e2e]
-//          [--build-sha] [--proof-stack] -- "<command string>"
+//          [--build-sha] [--proof-stack] [--stack-guard] -- "<command string>" [--force]
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -19,6 +19,7 @@ import {
   TIMEOUT_EXIT_CODE,
 } from "./lib/heavy-slot.mjs";
 import { loadLocalSaEnv } from "./lib/local-sa-env.mjs";
+import { readStackWorkingDirs, splitForce, stackOwnerVerdict } from "./lib/compose-stack-owner.mjs";
 import { ensureMailpitTls } from "./lib/mailpit-tls.mjs";
 import {
   STACK_IMAGES,
@@ -74,6 +75,10 @@ Flags:
                of PROOF_STACK_REQUIRE (a PR's merge or head commit) or, when that is unset, of
                this checkout's HEAD. With PROOF_STACK_REQUIRE set, an image built from a dirty
                tree is refused too (the HEAD dev loop only warns).
+  --stack-guard  I-191: before the command runs, read the "routeflow" compose project's containers;
+               when they were started from another folder (com.docker.compose.project.working_dir),
+               refuse with exit 2, command never run. A --force after the command string overrides.
+               local:down and local:reset run through it.
   --help       Print this help and exit 0.
 
 Everything after \`--\` is one command string, run through the platform shell (so \`&&\`
@@ -92,7 +97,9 @@ if (sep === -1 || argv.length <= sep + 1) {
   process.exit(1);
 }
 const flags = new Set(argv.slice(0, sep));
-const command = argv.slice(sep + 1).join(" ");
+// I-191: `npm run local:reset -- --force` lands `--force` after the command string; it is the guard's.
+const { args: commandArgs, force } = splitForce(argv.slice(sep + 1));
+const command = commandArgs.join(" ");
 
 const unknown = [...flags].filter(
   (f) =>
@@ -104,6 +111,7 @@ const unknown = [...flags].filter(
       "--e2e",
       "--build-sha",
       "--proof-stack",
+      "--stack-guard",
     ].includes(f),
 );
 if (unknown.length) {
@@ -112,6 +120,22 @@ if (unknown.length) {
 }
 
 const env = { ...process.env };
+
+// I-191 (lead ruling 12-03): compose pins one "routeflow" project per machine, so down/reset from
+// any folder act on the one stack. Refuse when its containers were started from another folder.
+if (flags.has("--stack-guard")) {
+  const verdict = stackOwnerVerdict({
+    workingDirs: readStackWorkingDirs(),
+    repoRoot: REPO_ROOT,
+    force,
+  });
+  if (!verdict.ok) {
+    console.error(verdict.message);
+    process.exit(2);
+  }
+  if (verdict.forced)
+    console.error(`local-env: --force: acting on the stack of ${verdict.others.join(", ")}`);
+}
 
 // SA-1248: the local mail TLS pair is generated per machine (never tracked). Ensure it before any
 // mode that builds, proves or exercises the stack; a missing tool stops here, command never run.

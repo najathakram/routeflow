@@ -84,6 +84,7 @@ factory-scoreboard-self-test | selftest | scripts/factory-scoreboard.self-test.m
 train-facts-self-test | selftest | scripts/lib/train-facts.self-test.mjs;scripts/lib/train-facts.mjs;scripts/lib/ | node scripts/lib/train-facts.self-test.mjs
 lead-relay-self-test | selftest | scripts/lead-relay.self-test.mjs;scripts/lead-relay.mjs;scripts/lib/ | node scripts/lead-relay.self-test.mjs
 merged-prs-self-test | selftest | scripts/lib/merged-prs.self-test.mjs;scripts/lib/merged-prs.mjs;scripts/lib/ | node scripts/lib/merged-prs.self-test.mjs
+compose-stack-owner-self-test | selftest | scripts/lib/compose-stack-owner.self-test.mjs;scripts/lib/compose-stack-owner.mjs;scripts/local-env.mjs;package.json;scripts/lib/ | node scripts/lib/compose-stack-owner.self-test.mjs
 lane-idle-self-test | selftest | scripts/lane-idle.self-test.mjs;scripts/lane-idle.mjs;scripts/lib/ | node scripts/lane-idle.self-test.mjs
 link-node-modules-self-test | selftest | scripts/link-node-modules.self-test.mjs;scripts/link-node-modules.mjs | node scripts/link-node-modules.self-test.mjs
 tree-install-self-test | selftest | scripts/tree-install.self-test.mjs;scripts/tree-install.mjs;scripts/lib/disk-reservations.mjs | node scripts/tree-install.self-test.mjs

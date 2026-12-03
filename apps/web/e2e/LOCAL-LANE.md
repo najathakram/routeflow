@@ -37,7 +37,9 @@ npm run local:e2e:all     # every project, no --project filter (report only — 
 **One stack per machine (I-191).** `docker-compose.yml` pins the project name `routeflow`, so every
 checkout and worktree drives the SAME stack: `local:down` or `local:up --build` from one lane stops
 or replaces the containers another lane is validating, and `local:reset` from any folder wipes the
-one shared database. Take the stack only when no other lane holds it. If you ran `local:up` from a
+one shared database. `local:down` and `local:reset` refuse (exit 2) when the stack's containers were
+started from another folder (their `com.docker.compose.project.working_dir` label); add `-- --force` to act on
+it anyway. Take the stack only when no other lane holds it. If you ran `local:up` from a
 worktree before this pin, remove those containers once with `docker compose -p <that folder> down`
 (their `<folder>_postgres_data` volume is orphaned; re-seed).
 
