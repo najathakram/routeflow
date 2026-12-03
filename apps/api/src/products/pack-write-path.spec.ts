@@ -244,9 +244,17 @@ describe("SA-795 (h): writers of the pack price columns", () => {
   it("W-930 slice 6: a routed unit writer re-materializes and never writes the Product row itself", () => {
     const src = (f: string) => stripComments(fs.readFileSync(path.join(REPO, f), "utf8"));
     expect(ROUTED_UNIT_WRITERS.filter((f) => !found.includes(f))).toEqual([]); // still a unit-price writer
+    // R-1315: create, update and remove each call the one `rematerialize` helper, which alone calls rematerializePack
+    // with the subject `loadPack` built and the mode (priceAuthority decides there).
+    const routedCalls = (f: string) => (src(f).match(/\bthis\.rematerialize\s*\(/g) ?? []).length;
+    const directCalls = (f: string) => (src(f).match(/\brematerializePack\s*\(/g) ?? []).length;
+    expect(ROUTED_UNIT_WRITERS.filter((f) => routedCalls(f) < 3 || directCalls(f) !== 1)).toEqual(
+      [],
+    );
     expect(
       ROUTED_UNIT_WRITERS.filter(
-        (f) => (src(f).match(/\brematerializePack\s*\(/g) ?? []).length < 3,
+        (f) =>
+          !/rematerializePack\(\s*tx,\s*productId,\s*\{\s*subject:\s*pack\.governed,/.test(src(f)),
       ),
     ).toEqual([]);
     expect(ROUTED_UNIT_WRITERS.filter((f) => PRODUCT_MODEL_WRITE.test(src(f)))).toEqual([]);

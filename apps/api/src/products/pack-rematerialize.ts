@@ -4,9 +4,13 @@ import {
   PACK_WRITE_PATH_COMPLETE,
   PricingRulesNotReadyError,
   materializePack,
+  priceAuthority,
   roundMoney,
+  type PriceAuthorityMode,
+  type PriceAuthorityProduct,
 } from "@routeflow/pricing";
 import { pricingRulesNotReady } from "../common/pricing-rules-ready";
+import { lockFamilyRow, propagateFamilyPrice } from "./family-price";
 import { PRODUCT_SELECT, UNIT_PRICE_SELECT, packViewOf } from "./product-price-grid.service";
 
 /**
@@ -18,8 +22,23 @@ import { PRODUCT_SELECT, UNIT_PRICE_SELECT, packViewOf } from "./product-price-g
  * Writes only when a column changes (a pack-anchored ladder at 0% re-materializes to what is stored), then bumps
  * `priceRevision` as the price save does. A ladder that needs the complete write path while it is not complete is the
  * write path's own 409 (pricingRulesNotReady), never a silent skip.
+ *
+ * plan-w1504 R-1315: one branch on `priceAuthority(subject, mode, "base")`, the answer the write path's
+ * `assertNotGoverned` gives. The caller passes `loadPack(...).governed` and the mode; nothing is re-derived here.
+ *   - "family" (a family-linked recipe, mode on, no override): the unit write stands (row 749, "keep structure, drop
+ *     prices"); nothing is re-materialized, the five columns stay the family's copy and `propagateFamilyPrice` stays
+ *     their only writer.
+ *   - "family-page" (the FAMILY itself): re-materialize, then in the same tx, only when a price column changed, take
+ *     the family row and propagate (pack lock -> family row -> recipes, as the family save). Variants are not moved.
+ *   - "own" (STANDARD, every VARIANT, a recipe with the override, anything in mode off): re-materialize.
  */
-export async function rematerializePack(db: any, productId: string): Promise<boolean> {
+export async function rematerializePack(
+  db: any,
+  productId: string,
+  ctx: { subject: PriceAuthorityProduct; mode: PriceAuthorityMode; tenantId: string },
+): Promise<boolean> {
+  const authority = priceAuthority(ctx.subject, ctx.mode, "base");
+  if (authority === "family") return false;
   const product = await db.product.findFirst({ where: { id: productId }, select: PRODUCT_SELECT });
   if (!product) throw new NotFoundException("Product not found");
   const units: any[] = await db.productUnit.findMany({
@@ -49,11 +68,8 @@ export async function rematerializePack(db: any, productId: string): Promise<boo
     priceTier5: roundMoney(pack.priceTier5),
     packAuto: pack.packAuto,
   };
-  const same =
-    (["pricePerUnit", "priceTier2", "priceTier3", "priceTier4", "priceTier5"] as const).every(
-      (k) => roundMoney(Number(product[k])) === data[k],
-    ) && (Math.trunc(Number(product.packAuto)) || 0) === data.packAuto;
-  if (same) return false;
+  const pricesSame = PACK_PRICE_COLUMNS.every((k) => roundMoney(Number(product[k])) === data[k]);
+  if (pricesSame && (Math.trunc(Number(product.packAuto)) || 0) === data.packAuto) return false;
   await db.product.update({
     where: { id: productId },
     data: {
@@ -66,5 +82,17 @@ export async function rematerializePack(db: any, productId: string): Promise<boo
       priceRevision: { increment: 1 },
     },
   });
+  if (authority === "family-page" && !pricesSame) {
+    await lockFamilyRow(db, ctx.tenantId, productId);
+    await propagateFamilyPrice(db, { tenantId: ctx.tenantId, familyId: productId });
+  }
   return true;
 }
+
+const PACK_PRICE_COLUMNS = [
+  "pricePerUnit",
+  "priceTier2",
+  "priceTier3",
+  "priceTier4",
+  "priceTier5",
+] as const;
