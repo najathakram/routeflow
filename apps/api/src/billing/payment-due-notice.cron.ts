@@ -1,16 +1,19 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { TenantStatus } from "@prisma/client";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
+import { ADMIN_AUDIT_ENTITY, AdminAuditAction } from "../platform-admin/audit-actions.constant";
 import { LeaderCron } from "../common/cron-lock";
 import { PrismaService } from "../prisma/prisma.service";
 import { BillingNotificationService } from "./billing-notification.service";
 import { ActiveNoCardFlagService } from "./active-no-card-flag.service";
 import {
   PAYMENT_NOTICE_BATCH,
+  PLAN_NOTICE_DIGEST_HOUR_UTC,
   type PlanCandidate,
   noticeStage,
   planCandidate,
   planNoticeOf,
+  trialEndedClaim,
 } from "./payment-due-notice";
 import { PaymentDueService } from "./payment-due.service";
 import { inPaymentNoticeAudience, paymentNoticesOn } from "./payment-notice-audience";
@@ -65,6 +68,7 @@ export class PaymentDueNoticeCron {
       failed: 0,
       unreadable: 0,
     };
+    const unreadableStages: Counts = {}; // M4: the digest's stages; the ids stay in the per-business log lines
     let cursor: string | undefined;
     for (;;) {
       // the catch-up (N1) is gated on ACTIVE; TRIAL and READ_ONLY only ever reach PR-N2's plan stage
@@ -81,8 +85,9 @@ export class PaymentDueNoticeCron {
       });
       for (const t of page) {
         try {
-          if (t.status !== "ACTIVE") await this.plan(t, now, switchOn, activeNoCardOn, run);
-          else await this.one(t, now, switchOn, activeNoCardOn, run);
+          if (t.status !== "ACTIVE")
+            await this.plan(t, now, switchOn, activeNoCardOn, run, unreadableStages);
+          else await this.one(t, now, switchOn, activeNoCardOn, run, unreadableStages);
         } catch (e) {
           run.failed++;
           this.logger.warn(`payment notice for ${t.id} failed: ${(e as Error).message}`);
@@ -92,7 +97,41 @@ export class PaymentDueNoticeCron {
       cursor = page[page.length - 1].id;
     }
     this.logger.log(`payment notices: ${JSON.stringify(run)}`);
+    if (now.getUTCHours() === PLAN_NOTICE_DIGEST_HOUR_UTC && run.unreadable > 0)
+      await this.unreadableDigest(run.unreadable, unreadableStages);
     return run;
+  }
+
+  /**
+   * #4963 M4: ONE platform-admin notice a day (the 06 UTC run) when businesses' plan-notice view could not be read. It
+   * carries the count and the stages only; which businesses is in that run's per-business log lines. Never throws.
+   */
+  private async unreadableDigest(count: number, stages: Counts) {
+    try {
+      await this.prisma.auditLog.create({
+        data: {
+          tenantId: null,
+          userId: null,
+          action: AdminAuditAction.PAYMENT_NOTICE_UNREADABLE,
+          entityType: ADMIN_AUDIT_ENTITY,
+          entityId: "payment-notices",
+          meta: {
+            platformAdmin: true,
+            unreadable: count,
+            stages,
+            message:
+              `${count} business(es) could not be checked for a plan notice (${Object.entries(
+                stages,
+              )
+                .map(([s, n]) => `${s}: ${n}`)
+                .join(", ")}). ` +
+              "The businesses are named in today's 06:10 UTC payment notice log lines.",
+          },
+        },
+      });
+    } catch (e) {
+      this.logger.error("payment notice unreadable digest failed", e as Error);
+    }
   }
 
   private async one(
@@ -101,10 +140,11 @@ export class PaymentDueNoticeCron {
     switchOn: boolean,
     activeNoCardOn: boolean,
     run: PaymentNoticeRun,
+    unreadableStages: Counts,
   ) {
     const tenantId = t.id;
     const facts = await this.paymentDue.noticeFacts(tenantId, now);
-    if (!facts) return this.plan(t, now, switchOn, activeNoCardOn, run);
+    if (!facts) return this.plan(t, now, switchOn, activeNoCardOn, run, unreadableStages);
     const notice = !facts.claimHeld ? noticeStage(facts, now) : null;
     if (!notice) return;
     const label = `${notice.stage}${notice.reminder ? ":reminder" : ""}`;
@@ -154,6 +194,7 @@ export class PaymentDueNoticeCron {
     switchOn: boolean,
     activeNoCardOn: boolean,
     run: PaymentNoticeRun,
+    unreadableStages: Counts,
   ) {
     const tenantId = t.id;
     if (!planCandidate(t, now, activeNoCardOn)) return;
@@ -162,11 +203,23 @@ export class PaymentDueNoticeCron {
       select: { stripeSubId: true, externalPayment: true },
     });
     if (row?.stripeSubId || row?.externalPayment) return;
+    // M2: a trial whose trial_ended notice already went out is never read again (its claim key is the trial end)
+    if (
+      t.status !== "ACTIVE" &&
+      t.trialEndsAt &&
+      (await this.notifications.alreadyClaimed(tenantId, trialEndedClaim(t.trialEndsAt)))
+    )
+      return;
+    const stage = t.status === "ACTIVE" ? "no_card" : "trial_ended";
+    const missed = () => {
+      run.unreadable++;
+      unreadableStages[stage] = (unreadableStages[stage] ?? 0) + 1;
+    };
     let view: Parameters<typeof planNoticeOf>[0];
     try {
       view = await this.subscriptions.getSubscription(tenantId);
     } catch (e) {
-      run.unreadable++;
+      missed();
       this.logger.warn(
         `plan notice for ${tenantId}: the view could not be read: ${(e as Error).message}`,
       );
@@ -174,7 +227,7 @@ export class PaymentDueNoticeCron {
     }
     const notice = planNoticeOf(view);
     if (notice === "unkeyed") {
-      run.unreadable++;
+      missed();
       this.logger.warn(`plan notice for ${tenantId}: an eligible trial with no end date`);
       return;
     }
