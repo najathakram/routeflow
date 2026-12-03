@@ -300,6 +300,18 @@ export async function bounceCheckInTx(
       reference: now.reference,
     });
     if (count !== 1) throw setChanged();
+    // W-1473 C3 trail: the freeze is noted on the advance itself, as the run reversal does. The note is appended to the
+    // row as it is NOW (this tx holds the row lock since the write), never rebuilt from an earlier read. Who and when
+    // are in the audit trail; readers derive "frozen" from data, never by parsing this line.
+    const current = await tx.advancePayment.findUnique({
+      where: { id: advanceId },
+      select: { notes: true },
+    });
+    const line = `REVERSED ${new Date().toISOString()}: check bounced (payment ${plan.set.clickedId})`;
+    await tx.advancePayment.update({
+      where: { id: advanceId },
+      data: { notes: current?.notes ? `${current.notes}\n${line}` : line },
+    });
     advances.push({ advanceId, alreadyFrozen: false, reconciled, expected, actual });
   }
   return { bouncedIds: [plan.set.clickedId], voidedUseIds, skippedUseIds, advances };

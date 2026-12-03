@@ -116,6 +116,11 @@ async function buildInvoices(prisma: PrismaService, tenantCtx: TenantContextServ
 const status = (e: any) => (typeof e?.getStatus === "function" ? e.getStatus() : "ok");
 const n = (v: unknown) => Number(v);
 
+/** The trail pick: the bounce appends one note line to the advance (readers never parse it; it is for staff). */
+const noteLine = (paymentId: string) =>
+  new RegExp(`^REVERSED \\d{4}-\\d{2}-\\d{2}T[\\d:.]+Z: check bounced \\(payment ${paymentId}\\)$`);
+const lastNote = (notes: string | null | undefined) => (notes ?? "").split("\n").pop();
+
 describeDb("W-1473 C3 a check bounce freezes its kept credit — real Postgres", () => {
   let tenantCtx: TenantContextService;
   let prisma: PrismaService;
@@ -316,6 +321,7 @@ describeDb("W-1473 C3 a check bounce freezes its kept credit — real Postgres",
     const snap = await snapshot(s);
     expect(snap.advanceBalance).toBe(0);
     expect(snap.advanceRef).toBe("CHK 1001:REVERSED");
+    expect(lastNote((await s.ap()).notes)).toMatch(noteLine(s.rowA.id));
     const offered = await s.asTenant(async () =>
       filterAvailableAdvances(prisma.forTenant(), [await s.ap()]),
     );
@@ -360,6 +366,7 @@ describeDb("W-1473 C3 a check bounce freezes its kept credit — real Postgres",
     expect(snap.advanceRef).toBe("CHK 1001:REVERSED");
     expect(res.check.bouncedIds).toEqual([s.rowB.id]);
     expect((await s.inv(s.invA.id)).status).toBe("PAID");
+    expect(lastNote((await s.ap()).notes)).toMatch(noteLine(s.rowB.id));
   }, 60_000);
 
   it("T4 double bounce of one row: the second is refused, no second fee, the advance untouched", async () => {
@@ -541,7 +548,9 @@ describeDb("W-1473 C3 a check bounce freezes its kept credit — real Postgres",
     const s = await seed("t13");
     await prisma.invoicePayment.update({ where: { id: s.rowA.id }, data: { status: "VOID" } });
     await s.bounce(s.invB, s.rowB);
-    expect(n((await s.ap()).balance)).toBe(0);
+    const ap = await s.ap();
+    expect(n(ap.balance)).toBe(0);
+    expect(lastNote(ap.notes)).toMatch(noteLine(s.rowB.id));
   }, 60_000);
 
   it("T14 a use on a PICKUP-order invoice: its till scope's close lock is taken (A1)", async () => {
