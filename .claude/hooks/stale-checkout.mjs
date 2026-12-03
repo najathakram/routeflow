@@ -23,7 +23,7 @@ export function behindCount(
 }
 
 export function line(n) {
-  return `STALE CHECKOUT: this checkout is ${n} commits behind the last fetched origin/master. Do not trust code, code map, skills or hooks read from disk here. Read current code with: git show origin/master:<path> (set MSYS_NO_PATHCONV=1 in Git Bash), or work in a fresh worktree cut from origin/master.`;
+  return `STALE CHECKOUT: this checkout is ${n} commits behind the last fetched origin/master. Do not trust code, code map, skills or hooks read from disk here. Read current code with: git show origin/master:<path> (set MSYS_NO_PATHCONV=1 in Git Bash), or start a fresh tree from origin/master: node scripts/fleet/session-tree.mjs <name> [--branch <b>] (--no-install for reads).`;
 }
 
 export function run(p, ctx, git) {
