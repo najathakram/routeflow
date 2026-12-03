@@ -547,6 +547,42 @@ export function smokeTree(tree, plan, workspaces, { run, log, bins = SMOKE_BINS 
   return 0;
 }
 
+/** B1609: `prisma generate` copies runtime files out of the store-linked @prisma/client, and a copy keeps the
+ *  read-only flag (B1582). When the store carried that flag (store code from before B1582 puts it back), the tree's
+ *  generated copies came out read-only and the next generate after a schema change failed with EPERM. After
+ *  postinstall, every private (single-link) read-only file under each module root's .prisma is made writable; a
+ *  file with more than one link is a store link and is never touched. Attribute only: no content changes. A non-zero
+ *  count means the store was read-only when generate ran. Returns the count. */
+export function clearPrivateReadOnly(tree, workspaces, { log }) {
+  let n = 0;
+  const walk = (dir) => {
+    let entries = [];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.isFile()) {
+        const st = fs.statSync(p);
+        if (st.nlink === 1 && !(st.mode & 0o200)) {
+          fs.chmodSync(p, st.mode | 0o200);
+          n++;
+        }
+      }
+    }
+  };
+  for (const r of moduleRoots(workspaces)) walk(path.join(tree, r, ".prisma"));
+  if (n)
+    log(
+      `tree-install: cleared the read-only flag on ${n} private file${n === 1 ? "" : "s"} under .prisma ` +
+        "(B1609: the store was read-only when prisma generate copied them)",
+    );
+  return n;
+}
+
 /** What `npm ci` would run after install, minus husky: root and workspace postinstall, then the git hooks. */
 async function afterInstall(tree, workspaces, { run, log, ensureHooks }) {
   const steps = [[tree, ["run", "postinstall", "--if-present"]]];
@@ -681,6 +717,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   );
   const after = await afterInstall(tree, workspaces, { run, log, ensureHooks });
   if (after !== 0) return after;
+  clearPrivateReadOnly(tree, workspaces, { log });
   return smokeTree(tree, plan, workspaces, { run, log, bins: deps.smokeBins ?? SMOKE_BINS });
 }
 
