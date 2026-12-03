@@ -73,6 +73,13 @@ describe("B1579 N1: InvoicesService.create, the business default note and terms"
     expect(await stored({ notes: "  ", terms: " \n " })).toEqual({ notes: null, terms: null });
   });
 
+  it("R-1300: create with notes and terms null stores the business default (null is not a clear)", async () => {
+    expect(await stored({ notes: null, terms: null })).toEqual({
+      notes: DEFAULTS.invoiceNotes,
+      terms: DEFAULTS.invoiceTerms,
+    });
+  });
+
   it("create with the keys absent stores the business default (kept)", async () => {
     expect(await stored({})).toEqual({
       notes: DEFAULTS.invoiceNotes,
@@ -148,6 +155,11 @@ describe("B1579 N2: the sale's invoice (createInvoiceFromOrder), the business de
   it('a sale sending terms "" stores null, not the business default', async () => {
     await service.createInvoiceFromOrder("ord-1", undefined, { terms: "" });
     expect(db.invoices[0].terms).toBeNull();
+  });
+
+  it("R-1300: a sale sending terms null keeps the business default terms (null is not a clear)", async () => {
+    await service.createInvoiceFromOrder("ord-1", undefined, { terms: null as never });
+    expect(db.invoices[0].terms).toBe(DEFAULTS.invoiceTerms);
   });
 
   it("a sale with the key absent keeps the business default terms (kept)", async () => {
