@@ -60,6 +60,8 @@ on:
       - "scripts/lib/pr-size.mjs"
       - "scripts/lib/check-git-hooks.mjs"
       - "scripts/lib/scrubbed-git-env.cjs"
+      # scripts/fleet/session-tree.test.mjs -> session-tree.mjs -> the install floor it shares with tree-install.
+      - "scripts/lib/install-floor.mjs"
       - "scripts/lib/graph-core.cjs"
       - "scripts/lib/graph-python.mjs"
       - "scripts/lib/graph-stamp.mjs"

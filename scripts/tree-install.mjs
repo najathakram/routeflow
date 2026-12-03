@@ -26,8 +26,9 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { acquireLock, releaseLock, sleepSync } from "./lib/mkdir-lock.mjs";
+import { MIN_FREE_GB } from "./lib/install-floor.mjs";
 
-export const MIN_FREE_GB = 20; // the house floor: linking a tree (~0.1 GB) needs this much
+export { MIN_FREE_GB }; // the house floor (scripts/lib/install-floor.mjs)
 export const FULL_INSTALL_GB = MIN_FREE_GB + 5; // a store build or plain npm ci writes ~2 GB more
 export const FORMAT = 2;
 export const MANIFEST = ".tree-install-store.json";

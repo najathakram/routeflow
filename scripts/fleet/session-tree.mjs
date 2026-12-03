@@ -22,7 +22,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { scrubbedGitEnv } from "../lib/check-git-hooks.mjs";
-import { MIN_FREE_GB } from "../tree-install.mjs";
+import { MIN_FREE_GB } from "../lib/install-floor.mjs";
 
 export const MARKER = "session-tree.json";
 export const ROLES = ["builder", "reviewer", "sa", "lead", "infra"];
