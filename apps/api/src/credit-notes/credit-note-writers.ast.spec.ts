@@ -287,3 +287,89 @@ describe("W-1504 PR-3b: every credit restore names its audit row", () => {
     },
   );
 });
+
+/**
+ * W-1504 PR-3c (R-1477 LOW, pc-6): the two note locks 3c added sit before the reads they guard (B1052, Invoice ->
+ * CreditNote). The suites stay green without them, so the order is pinned here, on the real source's AST.
+ */
+describe("W-1504 PR-3c: the note locks come before the reads they guard", () => {
+  const VOID = "invoices/invoice-void-tx.ts";
+
+  /** The function or method named `unit` (`fn` or `Class.method`) in `sf`. */
+  function findUnit(sf: ts.SourceFile, unit: string): ts.Node | null {
+    let found: ts.Node | null = null;
+    const visit = (n: ts.Node) => {
+      if (
+        !found &&
+        (ts.isMethodDeclaration(n) || ts.isFunctionDeclaration(n)) &&
+        unitName(n) === unit
+      )
+        found = n;
+      ts.forEachChild(n, visit);
+    };
+    visit(sf);
+    return found;
+  }
+
+  /** Start of the first `<x>.<model>.<op>(...)` call inside `node`. */
+  function firstModelCall(node: ts.Node, model: string, op: string): number | undefined {
+    const out: number[] = [];
+    const visit = (n: ts.Node) => {
+      if (
+        ts.isCallExpression(n) &&
+        ts.isPropertyAccessExpression(n.expression) &&
+        n.expression.name.text === op &&
+        ts.isPropertyAccessExpression(n.expression.expression) &&
+        n.expression.expression.name.text === model
+      )
+        out.push(n.getStart());
+      ts.forEachChild(n, visit);
+    };
+    visit(node);
+    return out.sort((a, b) => a - b)[0];
+  }
+
+  /** The void core: the invoice claim, then lockSourcedCreditNotes, then the sourced notes' read. */
+  function voidLocksFirst(sf: ts.SourceFile): boolean {
+    const fn = findUnit(sf, "voidInvoiceCoreInTx");
+    if (!fn) return false;
+    const claim = firstModelCall(fn, "invoice", "updateMany");
+    const lock = callPositions(fn, "lockSourcedCreditNotes")[0];
+    const read = firstModelCall(fn, "creditNote", "findMany");
+    return (
+      claim !== undefined && lock !== undefined && read !== undefined && claim < lock && lock < read
+    );
+  }
+
+  /** The standalone cancel: the note lock, then the before figures. */
+  function cancelLocksFirst(sf: ts.SourceFile): boolean {
+    const fn = findUnit(sf, "CreditNotesService.cancelStandaloneInTx");
+    if (!fn) return false;
+    const lock = callPositions(fn, "lockCreditNotes")[0];
+    const before = callPositions(fn, "snapshotCreditNoteInTx")[0];
+    return lock !== undefined && before !== undefined && lock < before;
+  }
+
+  it("the invoice void claims the invoice, locks its sourced notes, then reads them", () => {
+    expect(voidLocksFirst(files.get(VOID)!)).toBe(true);
+  });
+
+  it("the standalone cancel locks its note before it reads the before figures", () => {
+    expect(cancelLocksFirst(files.get(CNS)!)).toBe(true);
+  });
+
+  it("red probe: removing either lock call fails its pin", () => {
+    const v = fs.readFileSync(path.join(SRC, VOID), "utf8");
+    const vCut = v.replace("await lockSourcedCreditNotes(tx, id);", "");
+    expect(vCut).not.toBe(v);
+    expect(voidLocksFirst(parse(VOID, vCut))).toBe(false);
+
+    const c = fs.readFileSync(path.join(SRC, CNS), "utf8");
+    const cCut = c.replace(
+      "await lockCreditNotes(tx, this.prisma.getTenantId(), [creditNoteId]);",
+      "",
+    );
+    expect(cCut).not.toBe(c);
+    expect(cancelLocksFirst(parse(CNS, cCut))).toBe(false);
+  });
+});
