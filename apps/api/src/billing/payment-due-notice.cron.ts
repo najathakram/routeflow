@@ -117,7 +117,7 @@ export class PaymentDueNoticeCron {
    * business cancelled while the pause held its lock is never emailed (owner: "Don't email them").
    */
   private async pauseCancelled(page: PlanCandidate[]): Promise<Set<string> | null> {
-    const ids = page.filter((t) => t.status !== "ACTIVE" && t.trialEndsAt).map((t) => t.id);
+    const ids = page.filter((t) => t.status === "TRIAL" && t.trialEndsAt).map((t) => t.id);
     return this.notifications.pauseSkippedSelfCancels(ids).catch((e: Error) => {
       // fail closed: this page's trials get no trial_ended email this hour (counted failed, retried next hour)
       this.logger.warn(`plan notice: the self-cancel records could not be read: ${e.message}`);

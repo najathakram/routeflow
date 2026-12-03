@@ -502,34 +502,69 @@ describe("#4963 follow-up: the trial-lock walk reads only what it must", () => {
     });
   });
 
-  it("M1 a business that cancelled its own trial gets no trial_ended email (locked, or recorded under the pause); a lapse still does", async () => {
+  const PAUSE_CLAIM = (id: string, end: Date) =>
+    `${id}|AUTO_LOCK_PAUSED:trial_cancelled|${end.toISOString()}`;
+  const noticeClaims = (h: ReturnType<typeof noticeHarness>) =>
+    [...h.claims].filter((c) => c.includes("PAYMENT_NOTICE"));
+
+  it("N2.5 a self-cancelled trial (its own lock, or a TRIAL with the pause claim for its trial end) gets no email, no claim and no view read", async () => {
     const h = noticeHarness({
       tenants: [
-        // locked self-cancel: the stored reason
         {
           id: "locked",
           status: "READ_ONLY",
           readOnlyReason: "trial_cancelled",
           trialEndsAt: TRIAL_END,
         },
-        // a self-cancel the rollout pause held: still TRIAL, its skip record keyed by the trial end
         { id: "paused", status: "TRIAL", trialEndsAt: TRIAL_END },
-        // a plain lapse
-        { id: "lapsed", status: "TRIAL", trialEndsAt: TRIAL_END },
       ],
       facts: () => null,
       subscription: trialEnded,
       switchValue: "on",
     });
-    h.claims.add(`paused|AUTO_LOCK_PAUSED:trial_cancelled|${TRIAL_END.toISOString()}`);
-    expect(await h.cron.runAt(DEC_9)).toMatchObject({ sent: { trial_ended: 1 } });
-    expect(h.sendPlatform).toHaveBeenCalledTimes(1);
-    expect([...h.claims].filter((c) => c.includes("PAYMENT_NOTICE"))).toEqual([
+    h.claims.add(PAUSE_CLAIM("paused", TRIAL_END));
+    expect(await h.cron.runAt(DEC_9)).toMatchObject({ sent: {}, wouldSend: {}, unreadable: 0 });
+    expect(h.sendPlatform).not.toHaveBeenCalled();
+    expect(noticeClaims(h)).toEqual([]);
+    expect(h.prisma.auditLog.create).not.toHaveBeenCalled();
+    expect(h.subscriptions.getSubscription).not.toHaveBeenCalled();
+  });
+
+  it("GUARD a TRIAL past its end with no pause claim for that trial end still gets 1 email", async () => {
+    const h = noticeHarness({
+      tenants: [
+        { id: "lapsed", status: "TRIAL", trialEndsAt: TRIAL_END },
+        // a pause claim for an EARLIER trial end (the trial was since extended) is not this trial's cancel
+        { id: "extended", status: "TRIAL", trialEndsAt: TRIAL_END },
+      ],
+      facts: () => null,
+      subscription: trialEnded,
+      switchValue: "on",
+    });
+    h.claims.add(PAUSE_CLAIM("extended", new Date(+TRIAL_END - 14 * 86_400_000)));
+    expect(await h.cron.runAt(DEC_9)).toMatchObject({ sent: { trial_ended: 2 } });
+    expect(noticeClaims(h).sort()).toEqual([
+      `extended|PAYMENT_NOTICE:trial_ended|${TRIAL_END.toISOString()}`,
       `lapsed|PAYMENT_NOTICE:trial_ended|${TRIAL_END.toISOString()}`,
     ]);
-    const audited = h.prisma.auditLog.create.mock.calls.map((c: any[]) => c[0].data.tenantId);
-    expect(audited).toEqual(["lapsed"]);
-    // no Stripe-backed view for either self-cancel
-    expect(h.subscriptions.getSubscription.mock.calls.map((c: any[]) => c[0])).toEqual(["lapsed"]);
+  });
+
+  it("GUARD a READ_ONLY trial_expired lock still gets 1 email (the pause claim counts for a TRIAL only)", async () => {
+    const h = noticeHarness({
+      tenants: [
+        {
+          id: "expired",
+          status: "READ_ONLY",
+          readOnlyReason: "trial_expired",
+          trialEndsAt: TRIAL_END,
+        },
+      ],
+      facts: () => null,
+      subscription: () => ({ ...trialEnded(), status: "READ_ONLY" }),
+      switchValue: "on",
+    });
+    h.claims.add(PAUSE_CLAIM("expired", TRIAL_END));
+    expect(await h.cron.runAt(DEC_9)).toMatchObject({ sent: { trial_ended: 1 } });
+    expect(h.sendPlatform).toHaveBeenCalledTimes(1);
   });
 });
