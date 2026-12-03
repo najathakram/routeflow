@@ -117,6 +117,27 @@ describe("W-1473 C5 frozenByBouncedCheck (sumAvailableCredit)", () => {
     expect(base.frozenByBouncedCheck).toBe(0);
   });
 
+  it("R-1127: live uses above the amount floor that advance at 0, never negative", () => {
+    const c = sumAvailableCredit({
+      notes: [],
+      advances: [],
+      frozen: [
+        { amount: 100, liveUsed: 130 },
+        { amount: 40, liveUsed: 15 },
+      ],
+      now: NOW,
+    });
+    console.log(`OBSERVED floor: frozenByBouncedCheck=${c.frozenByBouncedCheck}`);
+    expect(c.frozenByBouncedCheck).toBe(25);
+    const only = sumAvailableCredit({
+      notes: [],
+      advances: [],
+      frozen: [{ amount: 100, liveUsed: 130 }],
+      now: NOW,
+    });
+    expect(Object.is(only.frozenByBouncedCheck, 0)).toBe(true);
+  });
+
   it("the figure is amount minus live uses, per advance, never the raw amount", () => {
     const c = sumAvailableCredit({
       notes: [],
