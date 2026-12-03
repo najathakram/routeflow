@@ -69,6 +69,30 @@ function makeScenarioRepo({ withMap, withLessons, branch, trailer }) {
   return dir;
 }
 
+// Gate 2(b), committed drift: a hand-written map commit, then a code commit after it; clean tree, no trailer.
+// `at`: "master" (the branch), "origin-tip" (detached at origin/master), or a feature branch name.
+function makeDriftRepo({ at }) {
+  const dir = mkdtempSync(join(tmpdir(), "stop-gates-drift-"));
+  git(dir, ["init", "-q", "-b", "master"]);
+  git(dir, ["config", "user.email", "stop-gates-spec@example.com"]);
+  git(dir, ["config", "user.name", "stop-gates-spec"]);
+  mkdirSync(join(dir, ".claude", "code-map"), { recursive: true });
+  writeFileSync(join(dir, ".claude", "code-map", "_meta.json"), "{}\n");
+  writeFileSync(join(dir, ".claude", "code-map", "INDEX.md"), "# map\n");
+  git(dir, ["add", "-A"]);
+  git(dir, ["commit", "-q", "-m", "docs: map"]);
+  if (at !== "master" && at !== "origin-tip") git(dir, ["checkout", "-q", "-b", at]);
+  mkdirSync(join(dir, "apps", "api"), { recursive: true });
+  writeFileSync(join(dir, "apps", "api", "schema.prisma"), "// committed after the map\n");
+  git(dir, ["add", "-A"]);
+  git(dir, ["commit", "-q", "-m", "feat: code after the map"]);
+  if (at === "origin-tip") {
+    git(dir, ["update-ref", "refs/remotes/origin/master", "HEAD"]);
+    git(dir, ["checkout", "-q", "--detach"]);
+  }
+  return dir;
+}
+
 function runStopHook(dir) {
   return spawnSync(process.execPath, [STOP_HOOK], {
     cwd: dir,
@@ -106,11 +130,34 @@ const cases = [
     check: (r) =>
       r.stderr.includes("Stop gate: bug-fix work on fix/stop-gates-spec without a recorded lesson"),
   },
+  // Hygiene (lead 05:28Z, 12-03): map debt on master is paid by the docs-only map PR, never by edits on master, so a
+  // checkout on master (or at the origin/master tip) REPORTS committed drift and exits 0; a builder branch still blocks.
+  {
+    name: "Gate 2(b) — committed drift on master reports and exits 0",
+    drift: { at: "master" },
+    expectStatus: 0,
+    check: (r) =>
+      r.stderr.includes("the code map is STALE") && r.stderr.includes("reported, not blocking"),
+  },
+  {
+    name: "Gate 2(b) — committed drift detached at the origin/master tip reports and exits 0",
+    drift: { at: "origin-tip" },
+    expectStatus: 0,
+    check: (r) =>
+      r.stderr.includes("the code map is STALE") && r.stderr.includes("reported, not blocking"),
+  },
+  {
+    name: "Gate 2(b) — committed drift on a feature branch still blocks",
+    drift: { at: "feat/stop-gates-drift" },
+    expectStatus: 2,
+    check: (r) =>
+      r.stderr.includes("the code map is STALE") && !r.stderr.includes("reported, not blocking"),
+  },
 ];
 
 let failed = 0;
 for (const c of cases) {
-  const dir = makeScenarioRepo(c.repo);
+  const dir = c.drift ? makeDriftRepo(c.drift) : makeScenarioRepo(c.repo);
   const res = runStopHook(dir);
   const statusOk = res.status === c.expectStatus;
   const checkOk = c.check(res);
