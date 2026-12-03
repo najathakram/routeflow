@@ -70,6 +70,7 @@ import { useCounterSaleGate } from "@/lib/api/counter-sale";
 import { isStoreOnly } from "@/lib/counter-sale";
 import { canSendReminder } from "@/lib/invoice-reminder";
 import { canEmailAgain, invoiceSendStateLine, sendsAfterLabel } from "@/lib/invoice-send-state";
+import { PackingSlipButton } from "@/components/PackingSlipButton";
 import { EmailInvoiceAction } from "@/components/invoices/EmailInvoiceAction";
 import { ToCollectChip } from "@/components/ToCollectChip";
 import { useParams, useRouter } from "next/navigation";
@@ -2257,6 +2258,9 @@ export default function InvoiceDetailPage() {
             >
               Print
             </Button>
+
+            {/* IF-6a: packing slip (to pack) from THIS invoice's own lines; hidden without ORDERS/DISPATCH */}
+            <PackingSlipButton invoiceId={invoice.id} />
 
             {/* PDF Download — always available */}
             <Button

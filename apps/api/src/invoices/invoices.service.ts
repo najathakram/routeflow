@@ -306,6 +306,7 @@ import {
 import { writeOffInvoice } from "./invoice-write-off";
 import { updateInvoiceTerms } from "./invoice-terms-edit";
 import { invoiceStaffDetailFields, readCorrectIssued } from "./invoice-edit-policy";
+import { mayEditIssuedInvoice } from "./issued-edit-permission";
 import {
   reopenInvoiceFlow,
   revertInvoiceToDraftFlow,
@@ -2919,10 +2920,13 @@ export class InvoicesService {
     }
     const viaSale = await this.saleEditor?.edit(inv, dto, actor); // IF-1S PR 3: an invoice-led sale edits as one order edit
     if (viaSale) return viaSale as Awaited<ReturnType<InvoicesService["findOne"]>>;
+    // IF-2c: who may edit an issued invoice, read live once before the transaction (a DRAFT never asks).
+    const mayEdit =
+      inv.status !== InvoiceStatus.DRAFT &&
+      (await mayEditIssuedInvoice(this.prisma, actor, this.prisma.getTenantId()));
     const mode = editModeOf(
       inv,
-      actor,
-      this.prisma.getTenantId(),
+      mayEdit,
       // IF-2a: only a PARTIAL or PAID invoice's mode depends on the switch; the lock re-reads it and decides
       (inv.status === InvoiceStatus.PAID || inv.status === InvoiceStatus.PARTIAL) &&
         (await readCorrectIssued(this.prisma.forTenant(), this.prisma.getTenantId())),
@@ -2948,6 +2952,7 @@ export class InvoicesService {
       mode,
       actor,
       tenantId: this.prisma.getTenantId(),
+      mayEdit,
       dto,
       issueDate,
       due,

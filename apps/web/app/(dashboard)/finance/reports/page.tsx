@@ -76,6 +76,7 @@ import { useUrlPage, useClampPage } from "@/lib/hooks/useUrlPage";
 import { useFleetAccess } from "@/lib/api/addons";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
 import { ReportPicker } from "./_components/ReportPicker";
+import { CustomerCreditHeldReport } from "./_components/CustomerCreditHeldReport";
 
 const CHART_COLORS = [
   "#3b82f6",
@@ -154,6 +155,11 @@ const REPORT_GROUPS = [
         id: "customer-balance",
         label: "Customer balance summary",
         description: "Outstanding balance per customer",
+      },
+      {
+        id: "customer-credit-held",
+        label: "Customer credit held",
+        description: "Unused advances and credit notes per customer (a liability)",
       },
       {
         id: "estimate-details",
@@ -2276,6 +2282,8 @@ function ReportViewer({
           contextCustomerId={contextCustomerId}
         />
       );
+    case "customer-credit-held":
+      return <CustomerCreditHeldReport />;
     case "estimate-details":
       return <EstimateDetailsReport from={from} to={to} />;
     case "receivable-summary":
@@ -2346,9 +2354,13 @@ function FinanceReportsContent() {
   );
 
   const activeInfo = reportGroups.flatMap((g) => g.reports).find((r) => r.id === activeReport);
-  const needsDates = !["ar-aging", "bad-debts", "customer-balance", "ledger"].includes(
-    activeReport,
-  );
+  const needsDates = ![
+    "ar-aging",
+    "bad-debts",
+    "customer-balance",
+    "customer-credit-held",
+    "ledger",
+  ].includes(activeReport);
 
   const selectReport = (id: string, context?: Record<string, string>) => {
     const params = new URLSearchParams({ report: id, from, to });
