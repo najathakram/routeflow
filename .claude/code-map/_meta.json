@@ -1,6 +1,6 @@
 {
-  "mappedSha": "e1adcf38d81e898c77b8407c94d2b29976391439",
-  "generatedAt": "2026-12-03T05:46:20.238Z",
+  "mappedSha": "03ed73ff887639ab70d1aedd565e743081c0fa42",
+  "generatedAt": "2026-12-03T09:03:04.274Z",
   "layout": "split-2026-09-13",
   "areas": [
     "api",
@@ -15,7 +15,7 @@
     "packages": 0
   },
   "fileCount": 1166,
-  "notes": "2026-12-03 (master e1adcf38d8): window 58 landing notes (api, web, packages) for the 43 apps/ and packages/ files changed since the last hand-written map update 62a334c: #4876 IF-9b PR 1 rows per page, #4865 B1567 products import round trip, #4929 B1614 db lane zero-collected fail, #4911 B1246 buyer dashboard price, #4913 562 S2a stock reset preview; five INDEX rows; landed w49 to w54 rows folded into one TOC pointer row (INDEX under cap). mappedSha stays for the pre-merge code-map:stamp. See CHANGELOG.md.",
+  "notes": "2026-12-03 (master 03ed73ff88): window 59 landing notes (api, web, packages) for the 20 code files changed since the last hand-written map update dc0a219b85: #4900 B1579 cleared notes and terms, #4921 W-930 slice 6 pack re-materialize, #4938 B1607 written-off invoice never restated, #4941 B1619 unit runner zero-ran, #4917 session-tree; five INDEX rows. mappedSha = the PR base on master. See CHANGELOG.md.",
   "generated": {
     "sha": "7f8bc5e475",
     "generatedAt": "2026-12-02T06:32:25.335Z",
