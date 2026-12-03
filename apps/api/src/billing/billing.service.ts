@@ -604,11 +604,15 @@ export class BillingService {
     tenantId: string,
     // SA-1139: `surface` is REQUIRED and never defaulted (the admin link is hosted, a tenant's own checkout follows the switch).
     // SA-1547 card-first: `pick` is a plan the business chose (nothing is written for it: the session carries the terms).
+    // AUTOPAY-1 W1 (item 9): `verify` re-checks a bodyless Pay now's shown terms UNDER the hold (its `beforeOffer`), so a fee
+    // written between the controller's fast compare and the hold is a 409, not a session at the new fee. A pick ignores it
+    // (its gate already compares under the hold).
     // AUTOPAY-1 PR-A1 fix 1: `payNow` marks a bodyless Pay now opened under the active_no_card verdict (metadata + terms).
     opts: {
       interval?: "month" | "year";
       surface: CheckoutSurface;
       pick?: CheckoutPick;
+      verify?: () => Promise<void>;
       payNow?: PayNowReason;
     },
   ): Promise<CheckoutStart> {
@@ -698,7 +702,7 @@ export class BillingService {
                 pick.planKey,
               );
             }
-          : undefined,
+          : opts.verify,
       },
     );
   }
