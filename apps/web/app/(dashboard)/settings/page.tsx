@@ -97,6 +97,7 @@ import { InvoiceLayoutCard } from "./_components/InvoiceLayoutCard";
 import { InvoiceNumberingCard } from "./_components/InvoiceNumberingCard";
 import { PaymentTermsSelect } from "@/components/PaymentTermsSelect";
 import { ListDefaultPageSizeCard } from "./_components/ListDefaultPageSizeCard";
+import { InvoiceStartModeCard } from "./_components/InvoiceStartModeCard";
 import GoHighLevelSettingsTab from "./_components/GoHighLevelSettingsTab";
 import { FulfillmentSettingsTab } from "./_components/FulfillmentSettingsTab";
 import { useFulfilmentSettings } from "@/lib/api/fulfilment-settings";
@@ -2704,6 +2705,7 @@ function TierLabelsCard() {
 
 function InvoicingTab() {
   const { toast } = useToast();
+  const canSetStartMode = isAccountAdmin(useAuth().user); // IF-1b: the api takes it from a tenant admin only
   const qc = useQueryClient();
   const { data: invoiceSettings, isLoading } = useInvoiceSettings();
   const updateSettings = useUpdateInvoiceSettings();
@@ -2934,6 +2936,8 @@ function InvoicingTab() {
       />
 
       <InvoiceNumberingCard />
+
+      {canSetStartMode && <InvoiceStartModeCard />}
 
       <Card title="Invoice defaults">
         <div className="space-y-4">
