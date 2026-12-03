@@ -67,7 +67,10 @@ describe("reduceDeliveredLineEntries: unchanged price and unit on a CORRECT entr
   it("keeps a real price change", () => {
     expect(run({ qty: 8, unitPrice: 3 })).toEqual([{ id: "L1", qty: 8, unitPrice: 3 }]);
   });
-  it("drops a restated unitLabel", () => {
+  // IF-1S PR 6 reverses this one case: a CORRECT unit line now exists only on an invoice-led sale (a unit line is
+  // UNIT otherwise), and its writer needs the restated label (UNIT_AWARE_LINE without it). It never reprices: the
+  // held unit keeps its own snapshot. A restated price is still dropped (above).
+  it("keeps a restated unitLabel on a unit line (IF-1S PR 6)", () => {
     const m = new Map([["L2", { mode: "CORRECT", basis: "NONE" } as const]]);
     const h2 = [
       { id: "L2", productId: "p1", qty: 10, deliveredQty: 10, unitPrice: 1, unitLabel: "case" },
@@ -78,7 +81,7 @@ describe("reduceDeliveredLineEntries: unchanged price and unit on a CORRECT entr
       [{ id: "L2", qty: 8, unitLabel: "case" }],
       m as any,
     );
-    expect(out).toEqual([{ id: "L2", qty: 8 }]);
+    expect(out).toEqual([{ id: "L2", qty: 8, unitLabel: "case" }]);
   });
   it("a take-off DELETE becomes a CANCEL without the restated price", () => {
     expect(run({ action: "DELETE", unitPrice: 2.5 })).toEqual([{ id: "L1", action: "CANCEL" }]);
