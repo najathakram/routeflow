@@ -78,8 +78,6 @@ module.exports = {
     ordersPosMode: "orders.posMode",
     customersPageSize: "list.customers.pageSize",
     invoicesPageSize: "list.invoices.pageSize",
-    productsPageSize: "list.products.pageSize",
-    customerInvoicesPageSize: "list.customerInvoices.pageSize",
   },
   // Subset of INVOICE_STATUS_VALUES, not a Prisma enum: pinned to the shared array by
   // apps/api/src/invoices/open-invoice-statuses-pin.spec.ts (enum-parity's sweep skips it).
