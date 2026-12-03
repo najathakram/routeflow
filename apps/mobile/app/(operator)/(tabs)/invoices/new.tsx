@@ -41,9 +41,6 @@ import { useRestrictionWarningRetry } from "../../../../lib/use-restriction-warn
 import { decideTrayPrice, reasonRequiredMessage } from "../../../../lib/staff-price-override";
 import { useTrackedCategories } from "../../../../lib/api/tracked-categories";
 import { saleModeGate } from "../../../../lib/sale-mode";
-import { invoiceLicenseGuardFor, removeBlockedItems } from "../../../../lib/invoice-license-guard";
-import type { InvoiceLicenseGuardState } from "../../../../lib/invoice-license-guard";
-import { LicenseGuardModal } from "../../../../components/LicenseGuardModal";
 import { showToast } from "../../../../lib/toast";
 import { PriceLayerGateNotice } from "../../../../components/PriceLayerGateNotice";
 import { useCustomerPickGate } from "../../../../components/new-order/use-customer-pick-gate";
@@ -209,7 +206,7 @@ type Product = {
   parentProductId?: string | null;
   parent?: { id: string; name: string } | null;
   /** Regulated category this product belongs to — drives the van-sale gate's
-   *  "a regulated item stays on this one invoice" check (WP4). */
+   *  "a regulated item bills on its own invoice" check (WP4). */
   trackedCategoryId?: string | null;
 };
 
@@ -1272,16 +1269,6 @@ function InvoiceComposer({
   const createMut = useCreateInvoice();
   const createSaleMut = useCreateSale();
   const rw = useRestrictionWarningRetry(); // row 510: staff warning + override dialog
-  // C-1 PR 1b: a create the server refuses for a missing / expired license opens the guard; Save retries after it.
-  const [licenseGuard, setLicenseGuard] = useState<InvoiceLicenseGuardState | null>(null);
-  const licenseRetryRef = useRef<() => void>(() => {});
-  const openLicenseGuard = (err: unknown, retry: () => void) => {
-    const state = invoiceLicenseGuardFor(err, { canManage: canCreateProducts });
-    if (!state) return false;
-    licenseRetryRef.current = retry;
-    setLicenseGuard(state);
-    return true;
-  };
   const [saleKey] = useState(createSaleAttemptKey); // row 485: one Idempotency-Key per sale attempt
   // Set while the sale's outcome is UNKNOWN: the cart is locked behind SaleUnknownPanel.
   const [saleUnknown, setSaleUnknown] = useState<UnknownSale | null>(null);
@@ -1417,7 +1404,6 @@ function InvoiceComposer({
           saleLockRef.current = false;
           setSaleUnknown(null);
           if (rw.handle(err, () => postSale(saleDto))) return; // row 510
-          if (openLicenseGuard(err, () => postSale(saleDto))) return; // C-1 PR 1b
           if (unitNotOfferedCode(err)) return void onUnitNotOffered("Couldn't record the sale");
           alertInfo(
             "Couldn't record the sale",
@@ -1624,7 +1610,6 @@ function InvoiceComposer({
         },
         onError: (err: any) => {
           if (rw.handle(err, () => onSave(fromReview))) return; // row 510
-          if (openLicenseGuard(err, () => onSave(fromReview))) return; // C-1 PR 1b
           const keptId = keptDraftInvoiceId(err);
           if (keptId) return void onKeptDraft(keptId, err);
           if (unitNotOfferedCode(err)) return void onUnitNotOffered("Couldn't create invoice");
@@ -2004,25 +1989,6 @@ function InvoiceComposer({
         onCreated={handleInlineCreated}
       />
       {rw.modal}
-      <LicenseGuardModal
-        open={!!licenseGuard}
-        customerId={customerId}
-        customerName={customerName ?? undefined}
-        document="invoice"
-        blocked={licenseGuard?.blocked ?? []}
-        readOnly={licenseGuard?.readOnly}
-        onResolved={() => {
-          setLicenseGuard(null);
-          licenseRetryRef.current();
-        }}
-        onRemoveLines={(categoryIds) => {
-          setItems((m) =>
-            removeBlockedItems(m, categoryIds, (id) => productById.get(id)?.trackedCategoryId),
-          );
-          setLicenseGuard(null);
-        }}
-        onClose={() => setLicenseGuard(null)}
-      />
     </>
   );
 }

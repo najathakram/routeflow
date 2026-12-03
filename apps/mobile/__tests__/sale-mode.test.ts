@@ -245,7 +245,7 @@ describe("saleModeGate", () => {
         "the invoice discount is set",
         "due date / terms / reference are set",
         "sending now without delivery",
-        "a regulated item stays on this one invoice",
+        "a regulated item bills on its own invoice",
       ]),
     );
   });
@@ -265,7 +265,7 @@ describe("saleModeGate", () => {
     const result = saleModeGate(baseInput({ hasSeparateInvoiceCategoryLine: true }));
     expect(result).toEqual({
       eligible: false,
-      reasons: ["a regulated item stays on this one invoice"],
+      reasons: ["a regulated item bills on its own invoice"],
     });
   });
 

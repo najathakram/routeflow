@@ -9,15 +9,10 @@ import {
   OVERRIDE_REASONS,
   type BlockedCategory,
 } from "../lib/api/authorizations";
-import { licenseGuardCopy, type GuardDocument } from "../lib/invoice-license-guard";
 
 interface Props {
   open: boolean;
   customerId: string;
-  /** Named in the plain-words body; "This customer" when the caller has none. */
-  customerName?: string;
-  /** What is being saved: "order" (default, the order screens) or "invoice" (the composer). */
-  document?: GuardDocument;
   blocked: BlockedCategory[];
   /** Present → override is ORDER-scoped; absent (pre-create) → 24h UNTIL scope. */
   orderId?: string;
@@ -34,15 +29,12 @@ type Mode = "choose" | "capture" | "override";
 
 /**
  * Blocks a regulated sale (409 REGULATED_AUTH_REQUIRED) with the same 3 exits as
- * web's LicenseGuardModal: add the customer's license, sell and take
- * responsibility (audited), or remove the regulated items. The words are in
- * lib/invoice-license-guard.ts. Mirrors apps/web/.../LicenseGuardModal.tsx.
+ * web's LicenseGuardModal: capture the customer's license, record a §8 override,
+ * or remove the regulated line(s). Mirrors apps/web/.../LicenseGuardModal.tsx.
  */
 export function LicenseGuardModal({
   open,
   customerId,
-  customerName,
-  document = "order",
   blocked,
   orderId,
   onResolved,
@@ -59,7 +51,6 @@ export function LicenseGuardModal({
   const [reason, setReason] = useState<string>(OVERRIDE_REASONS[0]);
   const [ack, setAck] = useState("");
 
-  const copy = licenseGuardCopy({ blocked, customerName, document, orderId });
   const createAuth = useCreateAuthorization(customerId);
   const createOverride = useCreateAuthorizationOverride(customerId);
   const busy = createAuth.isPending || createOverride.isPending;
@@ -150,9 +141,12 @@ export function LicenseGuardModal({
         <View style={styles.card}>
           <View style={styles.header}>
             <Ionicons name="shield-half-outline" size={20} color={ios.system.orange} />
-            <Text style={styles.title}>{copy.title}</Text>
+            <Text style={styles.title}>License required</Text>
           </View>
-          <Text style={styles.sub}>{copy.body}</Text>
+          <Text style={styles.sub}>
+            {blocked.map((b) => b.categoryName).join(", ")} — this customer isn't verified to buy
+            {blocked.length === 1 ? " this category." : " these categories."}
+          </Text>
 
           <ScrollView style={{ maxHeight: 360 }} keyboardShouldPersistTaps="handled">
             {mode === "choose" ? (
@@ -161,25 +155,28 @@ export function LicenseGuardModal({
                   <>
                     <ChoiceRow
                       icon="card-outline"
-                      label={copy.add.label}
-                      sub={copy.add.sub}
+                      label="Capture license now"
+                      sub="Record the customer's license number + expiry"
                       onPress={() => setMode("capture")}
                     />
                     <ChoiceRow
                       icon="alert-circle-outline"
-                      label={copy.sell.label}
-                      sub={copy.sell.sub}
+                      label="Sell under responsibility"
+                      sub="§8 override — you accept accountability for this sale"
                       onPress={() => setMode("override")}
                     />
                   </>
                 ) : (
-                  <Text style={styles.note}>{copy.readOnlyNote}</Text>
+                  <Text style={styles.note}>
+                    Only an operator can capture a license or override. Contact the office, or
+                    remove the regulated line(s).
+                  </Text>
                 )}
                 {onRemoveLines ? (
                   <ChoiceRow
                     icon="trash-outline"
-                    label={copy.remove.label}
-                    sub={copy.remove.sub}
+                    label="Remove regulated line(s)"
+                    sub="Take the blocked items off this order"
                     danger
                     onPress={() => {
                       onRemoveLines(blocked.map((b) => b.trackedCategoryId));
@@ -217,7 +214,7 @@ export function LicenseGuardModal({
 
             {mode === "override" ? (
               <View style={{ gap: 10 }}>
-                <Text style={styles.fieldLabel}>{copy.reasonLabel}</Text>
+                <Text style={styles.fieldLabel}>Reason</Text>
                 {OVERRIDE_REASONS.map((r) => (
                   <Pressable
                     key={r}
@@ -232,11 +229,10 @@ export function LicenseGuardModal({
                     <Text style={styles.reasonText}>{r}</Text>
                   </Pressable>
                 ))}
-                <Text style={styles.note}>{copy.responsibility}</Text>
-                <Text style={styles.fieldLabel}>{copy.ackLabel}</Text>
+                <Text style={styles.fieldLabel}>Acknowledgement</Text>
                 <TextInput
                   style={styles.input}
-                  placeholder={copy.ackLabel}
+                  placeholder="Type the business name to confirm"
                   placeholderTextColor={ios.label3}
                   value={ack}
                   onChangeText={setAck}
@@ -269,7 +265,7 @@ export function LicenseGuardModal({
                 disabled={busy}
                 onPress={submitOverride}
               >
-                <Text style={styles.btnFillText}>{busy ? "Saving…" : copy.confirmButton}</Text>
+                <Text style={styles.btnFillText}>{busy ? "Saving…" : "Confirm override"}</Text>
               </Pressable>
             ) : null}
           </View>
