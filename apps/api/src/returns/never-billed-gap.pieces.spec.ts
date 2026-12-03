@@ -4,7 +4,31 @@
  * a piece as never billed (pack 48: 4 pieces froze 3.984; pack 60: 2 pieces froze 1.98), so the rest of that piece got credited.
  */
 import type { DeliveredBasis } from "../invoices/delivered-basis-by-line";
-import { takeNeverBilledPieces, type NeverBilledGap } from "./never-billed-gap";
+import { freezeNeverBilled } from "./never-billed-split";
+import {
+  gapFactorOf,
+  readNeverBilledGap,
+  takeNeverBilledPieces,
+  type NeverBilledGap,
+} from "./never-billed-gap";
+
+/**
+ * The STANDARD receive's freeze over a read gap. The head's `freezeNeverBilled` took six arguments and judged in line units;
+ * the round-3 spec adds the factor lookup (pieces end to end). The seam is typed loosely so this file runs at both heads.
+ */
+const freezeFromGap = (
+  gap: NeverBilledGap,
+  items: Array<{ id: string; productId: string; qty: number }>,
+) =>
+  (freezeNeverBilled as unknown as (...a: unknown[]) => Map<string, number>)(
+    items,
+    gap.lines,
+    gap.basis,
+    gap.others,
+    gap.invoiced,
+    gap.offLine,
+    (p: string) => gapFactorOf(gap, p),
+  );
 
 const basis = (rows: Record<string, number>): DeliveredBasis => ({
   hasMutations: Object.keys(rows).length > 0,
@@ -77,4 +101,135 @@ describe("#4943 R-1357: never-billed pieces stay whole on every pack", () => {
   it("never takes more than the gap holds, in whole pieces", () => {
     expect(takeNeverBilledPieces(gapFor(48), "P", 50)).toBe(48);
   });
+});
+
+/**
+ * REG-F8R3 (SA plan-w1475 round-3 spec, 2026-12-03): every pool input is counted in PIECES, read through the real reader
+ * (`readNeverBilledGap`) over a fake client, so the shelf gap and the stored STANDARD splits reach the take in the shape the
+ * database gives them. The head (b0e6130e13) rounded both to three places in BOXES before the take, so a whole never-billed
+ * piece could be dropped and credited, on packs 12 and 24 too.
+ */
+type FrozenRow = { nb: number; kind: "STANDARD" | "INLINE" };
+function fakeTx(o: { pack: number; bookedOutPieces: number; frozen?: FrozenRow[] }) {
+  const line = {
+    id: "L",
+    productId: "P",
+    qty: 1,
+    deliveredQty: 1,
+    status: "DELIVERED",
+    position: 0,
+    boxes: null, // a box-count line (qty in boxes): its pack comes from its own 1:1 invoice item
+    pieces: null,
+    unitsPerBox: o.pack,
+    unitLabel: null,
+    product: { unitsPerBox: o.pack },
+  };
+  return {
+    orderItem: { findMany: async () => [line] },
+    deliveryMutation: { findMany: async () => [] },
+    returnItem: {
+      findMany: async () =>
+        (o.frozen ?? []).map((r) => ({
+          productId: "P",
+          neverBilledQty: r.nb,
+          sourceOrderItemId: null,
+          return: { kind: r.kind },
+        })),
+    },
+    order: { findUnique: async () => ({ id: "O", invoices: [], lineItems: [line] }) },
+    stockMovement: { findMany: async () => [{ productId: "P", quantity: -o.bookedOutPieces }] },
+    invoiceItem: {
+      findMany: async () => [
+        { orderItemId: "L", qty: o.pack, boxes: 1, pieces: 0, unitsPerBox: o.pack },
+      ],
+    },
+  };
+}
+/** A shelf gap of `gapPieces` beyond the one-box line (the line itself is fully billed: no line gap). */
+const shelfGap = (pack: number, gapPieces: number, frozen: FrozenRow[] = []) =>
+  readNeverBilledGap(fakeTx({ pack, bookedOutPieces: pack + gapPieces, frozen }), "O");
+const r3 = (n: number) => Math.round(n * 1000) / 1000;
+
+describe("REG-F8R3 never-billed pools are counted in pieces end to end", () => {
+  for (const pack of [12, 24]) {
+    it(`REG-F8R3 gap-only, pack ${pack}: a shelf gap of k pieces and a request of k takes exactly k, every k`, async () => {
+      const wrong: string[] = [];
+      for (let k = 1; k < pack; k++) {
+        const taken = takeNeverBilledPieces(await shelfGap(pack, k), "P", k);
+        if (taken !== k) wrong.push(`k=${k} took ${taken}`);
+      }
+      expect(wrong).toEqual([]);
+    });
+
+    it(`REG-F8R3 after a STANDARD split, pack ${pack}: a box gap, STANDARD froze j (stored r3(j/f)), INLINE takes the rest, every j`, async () => {
+      const wrong: string[] = [];
+      for (let j = 1; j < pack; j++) {
+        const gap = await shelfGap(pack, pack, [{ nb: r3(j / pack), kind: "STANDARD" }]);
+        const taken = takeNeverBilledPieces(gap, "P", pack - j);
+        if (taken !== pack - j) wrong.push(`j=${j} took ${taken} of ${pack - j}`);
+      }
+      expect(wrong).toEqual([]);
+    });
+  }
+
+  it("REG-F8R3 STANDARD after INLINE (pack 12): the rest of the box freezes r3((f-k)/f) and the pools close at 0 pieces", async () => {
+    const pack = 12;
+    for (let k = 1; k < pack; k++) {
+      const gap = await shelfGap(pack, pack, [{ nb: k, kind: "INLINE" }]);
+      const qty = r3((pack - k) / pack); // the STANDARD row's qty as stored (line unit, three places)
+      const frozen = freezeFromGap(gap, [{ id: "t", productId: "P", qty }]).get("t");
+      expect(frozen).toBe(r3((pack - k) / pack));
+      const after = await shelfGap(pack, pack, [
+        { nb: k, kind: "INLINE" },
+        { nb: frozen ?? 0, kind: "STANDARD" },
+      ]);
+      expect(takeNeverBilledPieces(after, "P", 1)).toBe(0);
+    }
+  });
+
+  it("REG-F8R3 float hygiene: a line gap of 0.29 line units at f = 100 is 29 pieces, not 28", () => {
+    const gap = gapFor(100);
+    gap.lines = [{ id: "L", productId: "P", qty: 0.29, status: "DELIVERED" }];
+    gap.basis = basis({ L: 0 });
+    gap.invoiced = { byLine: new Map(), unattributed: new Map() };
+    expect(takeNeverBilledPieces(gap, "P", 40)).toBe(29);
+  });
+
+  it("REG-F8R3 f = 1 (kg) keeps fractional takes unchanged (pin)", () => {
+    const gap = gapFor(1);
+    gap.lines = [{ id: "L", productId: "P", qty: 2.5, status: "DELIVERED" }];
+    gap.basis = basis({ L: 0 });
+    gap.invoiced = { byLine: new Map(), unattributed: new Map() };
+    expect(takeNeverBilledPieces(gap, "P", 1.25)).toBe(1.25);
+    expect(takeNeverBilledPieces(gap, "P", 5)).toBe(1.25);
+  });
+
+  it("REG-F8R3 an unresolved pack takes 0 (pin, kept), and f = 1001 takes 0 (pin)", () => {
+    const unknown = gapFor(12);
+    unknown.packBases = new Map([["P", { unknown: true, reason: "test", singleUnit: false }]]);
+    expect(takeNeverBilledPieces(unknown, "P", 4)).toBe(0);
+    expect(takeNeverBilledPieces(gapFor(1001), "P", 500)).toBe(0);
+  });
+  // Spot cases: the first wrong k / j per pack at the head, observed by a probe run at b0e6130e13 (the head's value in the comment).
+  it.each([
+    [12, 1], // head took 0
+    [48, 4], // head took 3
+    [60, 2], // head took 1
+  ])(
+    "REG-F8R3 spot, gap-only, pack %i: a shelf gap of %i pieces takes them all",
+    async (pack, k) => {
+      expect(takeNeverBilledPieces(await shelfGap(pack, k), "P", k)).toBe(k);
+    },
+  );
+  it.each([
+    [12, 2], // head took 9 of 10
+    [48, 1], // head took 46 of 47
+    [60, 1], // head took 58 of 59
+  ])(
+    "REG-F8R3 spot, after a STANDARD split, pack %i: STANDARD froze %i, INLINE takes the rest of the box",
+    async (pack, j) => {
+      const gap = await shelfGap(pack, pack, [{ nb: r3(j / pack), kind: "STANDARD" }]);
+      expect(takeNeverBilledPieces(gap, "P", pack - j)).toBe(pack - j);
+    },
+  );
 });
