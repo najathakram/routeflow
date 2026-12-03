@@ -167,17 +167,24 @@ describe("settings registry — rules", () => {
     }
   });
 
-  it("seeds the policy rows by the SA's camelCase names; only the credit rows are still pending #1337", () => {
+  it("seeds the policy rows by the SA's camelCase names; only the credit and payment-method rows are still pending #1337", () => {
     const policy = SETTINGS_REGISTRY.filter((r) => r.home === "policy");
     expect(policy.map((r) => r.key).sort()).toEqual([
       "credit.enforceDelivery",
       "credit.enforceNewOrders",
+      "invoicing.defaultPaymentMethod",
+      "invoicing.paymentMethods",
       "notifications.staffOrderEmail",
       "orders.buyerOversell",
     ]);
+    // W-1474 R3: the two payment-method keys wait for their Settings screen (R4w), like the credit rows.
+    const pending = (k: string) =>
+      k.startsWith("credit.") ||
+      k === "invoicing.paymentMethods" ||
+      k === "invoicing.defaultPaymentMethod";
     for (const r of policy) {
       expect(r).toMatchObject({
-        status: r.key.startsWith("credit.") ? "pending #1337" : "live",
+        status: pending(r.key) ? "pending #1337" : "live",
         kind: "behaviour",
       });
     }

@@ -190,7 +190,7 @@ describe("writeAuditEvent: refusals write nothing (T1, R2; L-202 no fail-open)",
     await refused(
       {
         tenantId: "t-acme",
-        action: "payment.voided",
+        action: "payment.recorded-by-support", // still reserved for H-5 (W-1503 H-2 flipped the other payment rows)
         entity: { type: "payment", id: "p-1" },
         actor: staff,
         before: null,

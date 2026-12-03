@@ -229,8 +229,12 @@ describe("InvoicesService — #2175 realtime emits leave the transaction only af
     {
       name: "deletePayment",
       arrange: () => {
-        prisma.invoice.findUnique.mockResolvedValue(invoiceRow({ payments: [paidRow()] }));
-        prisma.invoicePayment.delete.mockResolvedValue({});
+        // W-1503 H-3: a staff delete voids through voidPaymentInTx (it reads the row again under the lock)
+        prisma.invoicePayment.findFirst.mockResolvedValue(paidRow());
+        prisma.invoicePayment.update.mockResolvedValue({});
+        prisma.invoice.findUnique.mockResolvedValue(
+          invoiceRow({ payments: [paidRow()], order: { routeRunId: null, routeRunStopId: null } }),
+        );
         prisma.invoice.update.mockResolvedValue(invoiceRow());
       },
       act: () => service.deletePayment("inv-1", "pay-1", TILL_ADMIN),
