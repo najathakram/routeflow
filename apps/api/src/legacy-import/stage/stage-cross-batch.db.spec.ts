@@ -253,24 +253,24 @@ describeDb("R-402 B1 / M1: documents shared between batches (real Postgres)", ()
   });
 
   describe("IF-3a: a history file meets an opening item", () => {
-    const openItems = (T: string, source: string) =>
+    const openItems = (T: string, source: string, number = "1001") =>
       h.as(T, () =>
         new OpeningItemsService(h.svc, { getEffectiveMode: async () => "on" } as any).upload(
           "acme-user",
           { cutoverDate: "2026-11-30", source: source as any },
           {
             bytes: Buffer.from(
-              "Customer,Number,Date,Due Date,Open Balance\r\nAcme Foods,1001,9/15/2026,10/15/2026,75.00\r\n",
+              `Customer,Number,Date,Due Date,Open Balance\r\nAcme Foods,${number},9/15/2026,10/15/2026,75.00\r\n`,
             ),
             fileName: "acme-open-items.csv",
           },
         ),
       );
-    const history = async (T: string) => {
+    const history = async (T: string, number = "1001") => {
       const batchId = await h.seedBatch(T, { status: "PARSING" });
       const fileId = await h.seedFile(T, batchId);
       const read = await readRows([
-        acmeRow("1001", "Acme Foods", "9/15/2026", "Widget", "15", "5.00", "75.00"),
+        acmeRow(number, "Acme Foods", "9/15/2026", "Widget", "15", "5.00", "75.00"),
       ]);
       await h.as(T, () => writer.stageFile(stageInput({ tenantId: T, batchId, fileId }, read)));
       return batchId;
@@ -318,6 +318,23 @@ describeDb("R-402 B1 / M1: documents shared between batches (real Postgres)", ()
           expect.stringContaining("already brought in as an open item"),
         ],
       ]);
+    });
+
+    // R-1442 (mac-2) / R-1482: the cross-source match uses PR 2's normalised number on BOTH sides, prefilter included.
+    it("R-1442 history after opening: open item 'INV  7' under another source meets history 'INV 7'", async () => {
+      const T = await h.tenant("oi-space-h");
+      await openItems(T, OTHER_SOURCE, "INV  7");
+      const batchId = await history(T, "INV 7");
+      expect(await docsIn(batchId)).toBe(0);
+      expect((await issueCodes(batchId)).map((i) => i[1])).toEqual(["OPENING_ITEM_MATCH"]);
+    });
+
+    it("R-1442 opening after history: history 'INV  7' meets open item 'INV 7' under another source", async () => {
+      const T = await h.tenant("oi-space-o");
+      await history(T, "INV  7");
+      const view = await openItems(T, OTHER_SOURCE, "INV 7");
+      expect(view.staged).toBe(0);
+      expect((await issueCodes(view.batchId)).map((i) => i[1])).toContain("OPENING_ITEM_MATCH");
     });
   });
 });

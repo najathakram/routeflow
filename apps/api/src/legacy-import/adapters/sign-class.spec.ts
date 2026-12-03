@@ -1,4 +1,9 @@
-import { buildFallbackSourceKey, normaliseDocNumber, signClassOf } from "./sign-class";
+import {
+  buildFallbackSourceKey,
+  docNumberProbe,
+  normaliseDocNumber,
+  signClassOf,
+} from "./sign-class";
 
 // SA-1295 A1 C6 Rule 3: the fallback key carries the sign class, never an inferred kind.
 describe("sign-class fallback key", () => {
@@ -51,5 +56,23 @@ describe("REG-IF3B PR2 one key for one number", () => {
     expect(buildFallbackSourceKey("untyped+", "INV-1")).not.toBe(
       buildFallbackSourceKey("untyped-", "inv-1"),
     );
+  });
+});
+
+describe("R-1442 docNumberProbe: the prefilter text for the normalised number", () => {
+  it("every spelling that normalises alike holds the probe, case-insensitively", () => {
+    const spellings = ["INV 7", "INV  7", " inv\t7 ", "Inv 7"];
+    const probe = docNumberProbe("INV  7");
+    expect(probe).toBe("inv");
+    for (const s of spellings) {
+      expect(normaliseDocNumber(s)).toBe("inv 7");
+      expect(s.toLowerCase()).toContain(probe);
+    }
+    expect(docNumberProbe("AB 12345")).toBe("12345");
+  });
+
+  it("never carries a backslash (a LIKE escape) and is empty for a blank number", () => {
+    expect(docNumberProbe("A\\B-100")).toBe("b-100");
+    expect(docNumberProbe("   ")).toBe("");
   });
 });
