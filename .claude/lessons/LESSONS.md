@@ -82,14 +82,14 @@
 - **Lesson:** **When a reviewer reports a second failed round on the same criterion, stop patching: write the full case table for the criterion (every writer and every path to the row, with the expected result) as a new spec, red on the current code, and fix to it in one round.**
 - **Guard:** none automatic; the case table lives in `inventory.po-edit-whole-lot.spec.ts` (R-rows) and `inventory.po-receive-whole-lot.spec.ts`. Cf. [[L-377]].
 
-### L-337 · 2026-10-22 · process · merge only through a gate that lists EVERY check run at the exact head sha, required or not
-
-- **Symptom:** a merge window merged #3563 and #3585 while the "Replay migrations on a fresh database" check was FAILURE at the merged sha. #3563 carried three red DB specs (two variant-name specs hit the SA-823 R11 `reparentVia` guard in `ProductsService.update`; products-export gained a new last column) plus one from #3574 (a warning became an object). All spec-only; #3589 fixed them.
-- **Root cause:** the merge watcher printed one check (Verify) and was read as all-green. The replay job is path-filtered, so whether it exists varies per PR, and nothing asserted it.
-- **Lesson:** **Merge only through a gate that lists EVERY check run at the exact head sha, required or not, and refuses on FAILURE, CANCELLED, TIMED_OUT or pending (SKIPPED and NEUTRAL pass). The same gate asserts head == the reviewed sha, base == master and not draft. A watcher that prints one check is not a gate.**
-- **Guard:** `tools/lead-kit/merge-gate.sh` in the specs repo (every check at the head sha; head/base/draft asserts). Cf. [[L-335]].
-
 ## tooling
+
+### L-433 · 2026-12-03 · tooling · a lock whose hold time differs by holder records its own cap; a reader judges "wedged" by the holder's cap, never its own default (#4924)
+
+- **Symptom:** a full graph build legitimately holds the heavy slot for hours, but other callers of the slot judged it wedged after their own shorter default and reported or cleared it. The refresh's outer budget was also a hand-typed number that drifted from the step and MCP timeouts it wrapped.
+- **Root cause:** the lock entry did not say how long its holder was allowed to hold it, so every reader applied its own default cap. The outer budget was a literal rather than derived from the constants it covered.
+- **Lesson:** **A lease with per-holder hold times writes the holder's cap into the lease, and every reader (wedged check, status, clear) uses that cap, falling back to its own only when the entry has none. A watchdog budget that wraps other timeouts is computed from those timeouts in one shared module, never typed beside them.**
+- **Guard:** `scripts/lib/heavy-slot.mjs` writes `maxHoldMs` into the lock and reads it through `holderCapMs(holder, maxHoldMs)` (self-test I5f to I5i); `scripts/lib/graph-limits.mjs` derives `aroundBuildMs` from `STEP_TIMEOUT_MS` and `MCP_CALL_MS` (`scripts/fleet/graph-job.test.mjs`).
 
 ### L-431 · 2026-12-03 · tooling · a test lane that collected zero tests is a failure, not a pass; the runner checks the count it actually ran (#4929, B1614)
 
@@ -97,6 +97,7 @@
 - **Root cause:** both runners judged the run by jest's exit code alone. Jest exits 0 when nothing matches under `--passWithNoTests` and in several cwd and config mistakes, so the exit code could not tell an empty run from a green one.
 - **Lesson:** **A gate that exists to run tests reads how many it ran. Zero collected (0 tests or 0 suites) on a lane that should hold specs fails loud and names the script and the cwd. A wrapper that a caller can bypass leaves a report the outer runner checks, so a run that never went through the wrapper fails too.**
 - **Guard:** `run-db-tests.mjs` reads jest's `--json` summary and exits 1 on 0 tests or 0 suites; `local-db-specs.mjs` requires the `RF_DB_LANE_REPORT` file. Pinned by `apps/api/src/common/local-db-specs.spec.ts` (fake spawn). The unit runner's twin is B1619 (#4941). Cf. archived lessons on Jest matching zero tests.
+- **Recurrence (2026-12-03, #4935):** the plane golden guard printed `PASS golden: SKIP` when its base commit was not in a shallow CI clone, so it went green without comparing. Its expected output now lives in `scripts/campaign/plane-golden.fixture.json` and a run reads no git history. Same rule: a check that could not compare is not a pass.
 
 ### L-430 · 2026-12-02 · tooling · a CI job resolves the tree it tests from the PR state when the run starts, never from github.sha on a reopened event and never by fetching a merge ref by name (#4796)
 
@@ -134,6 +135,13 @@
 - **Guard:** none in the repo (lead tooling); the window script carries the explicit mapping.
 
 ## testing
+
+### L-434 · 2026-12-03 · testing · a hand edit made to prove a test red carries a marker, and the push refuses any added marker line (#4945)
+
+- **Symptom:** after a reboot, a fix-revert probe's `return;` was still in a builder's tree. It switched off the B1595 credit floor and was caught by luck before a push.
+- **Root cause:** a probe edit that disables a guard looks like ordinary code, so nothing told a reverted tree from one where the probe was left behind once the session that made it was gone.
+- **Lesson:** **Every temporary edit that weakens a guard to prove a test red carries a fixed marker in a comment on the edited line, and the push gate refuses a net added marker line with its file:line. Detection must survive the session that made the edit: a reboot, a compaction or a handoff must not turn a probe into a commit.**
+- **Guard:** `scripts/red-probe-guard.mjs` in `.husky/pre-push` (net change against `origin/master`, no override, fails closed without `origin/master`); `apps/api/src/common/red-probe-guard-script.spec.ts`; the bug-pipeline and dev-pipeline probe steps require the marker.
 
 ### L-422 · 2026-11-28 · testing · an assertion after a loop whose per-case setup resets the mocks checks only the last pass; assert inside the loop (#4584, R-383)
 
@@ -366,13 +374,6 @@
 - **Root cause:** the box committed on every keystroke and a scanner types digits as keys, so each prefix was a valid quantity and the last one accepted stayed.
 - **Lesson:** **Where a scanner can type into a focused box, hold the text and commit once on a boundary through the screen's own commit path, refuse an out-of-range whole with one sentence, and clear the held ref before the commit so the blur after an Enter refocus finds nothing. Make the mode opt-in per screen; the order builder keeps per-keystroke commit. Cf. [[L-385]].**
 - **Guard:** `use-held-qty.ts`; `CounterSaleScreen.qty-hold.test.tsx`, `CounterLineRow.qty-refusal.test.tsx` (a scanned code, Esc, Undo merge).
-
-### L-385 · 2026-11-15 · web · one exported predicate says whether a key starts a scan run; each screen decides only where the scan goes (#4320, B1310, B1314)
-
-- **Symptom:** a scan whose code began with a lowercase letter or punctuation, typed while a button, a drag handle or the page held focus, lost its leading keys; on the order builder its ending Enter reopened the date picker; on the till a leading `g` was taken by the g-then-x shortcut.
-- **Root cause:** the date picker, the line drag handle and the till each spelled "this key starts a scan" for themselves, with different case, focus and modifier rules.
-- **Lesson:** **Keep the run-start rule in one module (printable character, not Space, no Ctrl, Meta or Alt, focus not in a text field or a typeahead owner) and let each surface own only its destination field; the capture hands the key over and never stops a scan key, so a keyboard line move can still cancel. A rule about key order reads no clock.**
-- **Guard:** `apps/web/lib/scan-run.test.ts`, `scan-run.structure.test.ts` (the module reads no clock, no second spelling of the rule), `CreateOrderModal.scan-destination.test.tsx`, `CounterSaleScreen.sa1067.test.tsx`.
 
 ## deploy
 
