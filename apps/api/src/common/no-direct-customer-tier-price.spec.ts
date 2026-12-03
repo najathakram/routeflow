@@ -61,14 +61,12 @@ const TIER =
   "tier carrier: the tier handed to customerLinePrice (flag-off: master's chain); the price itself is the resolver's";
 const ALLOW: Record<string, Entry> = {
   // ── api: S19 / S19b wired fallbacks (each also matches WIRED)
-  "apps/api/src/buyer/buyer-catalog.service.ts": { counts: { getTierPrice: 4 }, why: FALLBACK },
-  "apps/api/src/buyer/buyer-dashboard.service.ts": { counts: { getTierPrice: 4 }, why: FALLBACK },
+  // R-1126: the buyer catalog, dashboard tiles and cart check price through buyerShownPrice (units-prices-v2.ts, exempt).
   "apps/api/src/customers/customer-price-history.service.ts": {
     counts: { getTierPrice: 1 },
     why: FALLBACK,
   },
   "apps/api/src/estimates/estimates.service.ts": { counts: { getTierPrice: 1 }, why: FALLBACK },
-  "apps/api/src/orders/buyer-cart-price-check.ts": { counts: { getTierPrice: 1 }, why: FALLBACK },
   "apps/api/src/orders/buyer-merge-pricing.ts": {
     counts: { getTierPrice: 1 },
     why: "flag-off tier base after the layer",
