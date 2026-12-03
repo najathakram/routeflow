@@ -45,7 +45,11 @@ import { sellingRestrictedCopy } from "./selling-restricted-copy";
 import { RULE_ERROR_COPY } from "./restriction-rule-errors";
 import { PRICE_RIGHTS_COPY } from "./price-rights-copy";
 import { paymentKeyRefusalCopy } from "@routeflow/types/payment-submit-key";
-import { ADJUSTMENT_KEY_REUSED_COPY, isAdjustmentKeyReused } from "@routeflow/types/sale-attempt";
+import {
+  ADJUSTMENT_KEY_REUSED_COPY,
+  invoiceCreateKeyCopy,
+  isAdjustmentKeyReused,
+} from "@routeflow/types/sale-attempt";
 import { paymentRefusalCopy } from "@routeflow/types/payment-refusal-copy";
 
 /**
@@ -347,6 +351,9 @@ const CODE_COPY: Record<string, string> = {
   // SA-862 (W-706): confirming an unconfirmed payment on an invoice a card payment already filled.
   [API_ERROR_CODES.UNCONFIRMED_PAYMENT_SUPERSEDED]:
     "This invoice is already paid. Void this unconfirmed payment, or move it to the customer's credit.",
+  // W-1473 C6: a bounced check stays bounced; the money that replaces it is a new payment.
+  [API_ERROR_CODES.PAYMENT_BOUNCED_FINAL]:
+    "This check bounced, so it can't be reopened. Record the replacement as a new payment.",
   // SA-832 / 453: a subscribe / checkout on a workspace a payment may not reinstate. Fixed sentence, no cause named.
   [API_ERROR_CODES.TENANT_ADMIN_LOCKED]:
     "This workspace is locked and can't take a payment right now. Please contact support.",
@@ -492,7 +499,14 @@ const ACTIONABLE_REFUSALS: Record<string, string> = {
     "No email address on file for this customer. Provide an email address.",
   "This order has returns recorded against it. Delete those returns first.":
     "This order has returns recorded against it. Delete those returns first.",
+  // W-1477 S2b: the purchase-order cancel refusals, SA-C's wording (inventory.service cancelPurchaseOrder).
+  "This purchase order is already cancelled.": "This purchase order is already cancelled.",
+  "Only a draft or sent purchase order with nothing received can be cancelled. Close it instead.":
+    "Only a draft or sent purchase order with nothing received can be cancelled. Close it instead.",
 };
+/** W-1477 S2b: cancel refuses a PO with a live supplier bill and names the bill (a bill number, never free text). */
+const PO_CANCEL_LIVE_BILL =
+  /^Supplier bill ([\p{L}\p{N}][\p{L}\p{N}._/-]{0,39}) is linked to this purchase order\. Void the bill first\.$/u;
 const DELETE_STATUS =
   /^Only DRAFT, PENDING, or CANCELLED orders can be deleted\. This order is (?:DRAFT|PENDING|CONFIRMED|PROCESSING|READY|OUT_FOR_DELIVERY|DELIVERED|PARTIALLY_DELIVERED|COMPLETED|FULFILLED|CANCELLED|[A-Z_]{3,24})\.$/;
 const DUPLICATE_FIELD: Record<string, string> = {
@@ -520,6 +534,9 @@ function sentenceForMessage(data: Record<string, unknown>): string | null {
     return `A 1-piece unit is always called ${onePiece[1]}. Rename it to ${onePiece[1]}, or give it more than one piece.`;
   const dup = DUPLICATE_NAME.exec(message);
   if (dup) return `A ${dup[1]} with that name already exists. Choose a different name.`;
+  const liveBill = PO_CANCEL_LIVE_BILL.exec(message);
+  if (liveBill)
+    return `Supplier bill ${liveBill[1]} is linked to this purchase order. Void the bill first.`;
   return null;
 }
 
@@ -623,6 +640,8 @@ export function genericToastCopy(err: unknown, surfaceRefusal?: string): string 
   // B1415 M1b: an adjustment key reused for a different adjustment means the first one landed. Fixed copy, by code
   // and reason (the stock adjustment hooks no longer touch the response body).
   if (isAdjustmentKeyReused(err)) return ADJUSTMENT_KEY_REUSED_COPY;
+  const invoiceKey = invoiceCreateKeyCopy(err); // IF-1a: POST /invoices' 409 reused key / 410 removed target
+  if (invoiceKey) return invoiceKey;
   const coded = codedToastCopy(err);
   if (coded) return coded;
   if (!err || typeof err !== "object") return GENERIC_COPY;

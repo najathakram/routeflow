@@ -23,6 +23,7 @@ export const API_ERROR_CODES = {
   ORDER_LINE_CHANGED: "ORDER_LINE_CHANGED",
   ORDER_REVISION_STALE: "ORDER_REVISION_STALE",
   INVOICE_STALE: "INVOICE_STALE",
+  INVOICE_SALE_HAS_SIBLINGS: "INVOICE_SALE_HAS_SIBLINGS",
   INVOICE_EDIT_REFUSED: "INVOICE_EDIT_REFUSED",
   ORDER_INVOICES_NEED_REVIEW: "ORDER_INVOICES_NEED_REVIEW",
   ORDER_INVOICE_SETTLE_FAILED: "ORDER_INVOICE_SETTLE_FAILED",
@@ -197,6 +198,12 @@ export const API_ERROR_CODES = {
   // SA-990 (row 562): the legacy one-shot count was sent a sessionId that already names a saved stock count.
   // 409, nothing was written.
   STOCK_COUNT_ID_TAKEN: "STOCK_COUNT_ID_TAKEN",
+  // Row 562 S2a (stock reset preview): "All products" is account-admin only (owner 2026-10-15 Q1). 403, nothing read.
+  RESET_ALL_ADMIN_ONLY: "RESET_ALL_ADMIN_ONLY",
+  // Row 562 S2a: the scope holds more products than one reset may change (25,000); reset by category. 400.
+  RESET_TOO_MANY_PRODUCTS: "RESET_TOO_MANY_PRODUCTS",
+  // Row 562 S2a: a chosen product id is not a product of this business. 400, nothing read.
+  RESET_UNKNOWN_PRODUCTS: "RESET_UNKNOWN_PRODUCTS",
   PO_ALREADY_BILLED: "PO_ALREADY_BILLED",
   BILL_EXCEEDS_PO: "BILL_EXCEEDS_PO",
   INVOICE_HAS_UNSPENT_CREDIT: "INVOICE_HAS_UNSPENT_CREDIT",
@@ -556,6 +563,17 @@ export const API_ERROR_CODES = {
    * payment when real money already covers the invoice. Nothing written; void it or move it to the customer's credit.
    */
   UNCONFIRMED_PAYMENT_SUPERSEDED: "UNCONFIRMED_PAYMENT_SUPERSEDED",
+  /**
+   * W-1473 C6: PATCH /invoices/:id/payments/:paymentId, 409: the payment is a bounced check (VOID, checkStatus BOUNCED),
+   * which can never be reopened or confirmed again. Nothing written; record the replacement as a new payment.
+   */
+  PAYMENT_BOUNCED_FINAL: "PAYMENT_BOUNCED_FINAL",
+  /**
+   * W-1503 H-3 (M2): PATCH /invoices/:id/payments/:paymentId, 409: the payment is VOID and its route stop's at-door
+   * over-collection advance was reversed when it was voided (RUN:<run>:STOP:<stop>:REVERSED). Any move out of VOID is
+   * refused. Nothing written; record the payment again.
+   */
+  PAYMENT_REOPEN_ADVANCE_REVERSED: "PAYMENT_REOPEN_ADVANCE_REVERSED",
   /**
    * 400 from `PATCH /orders/:id/fulfill-path` from PICKUP to ROUTE or SHIP: the customer has no address on file,
    * so there is nowhere to deliver to and no state to judge selling restrictions on. Nothing was written.
@@ -1011,6 +1029,10 @@ export const API_ERROR_CODES = {
   LEGACY_IMPORT_COMMITTED_REF: "LEGACY_IMPORT_COMMITTED_REF",
   /** 400 from any write whose audit row needs a reason (its AUDIT_EVENT_REGISTRY row says `reason: "required"`) when the reason is blank. Nothing was changed (W-1504). */
   AUDIT_REASON_REQUIRED: "AUDIT_REASON_REQUIRED",
+  /** 409 from POST /invoices (IF-1a): this Idempotency-Key already created a DIFFERENT invoice (the key's first call landed). Nothing was written. */
+  INVOICE_CREATE_KEY_CONFLICT: "INVOICE_CREATE_KEY_CONFLICT",
+  /** 410 from POST /invoices (IF-1a, R-635 M1): this Idempotency-Key created an invoice that has since been deleted, so there is nothing to replay. Nothing was written and no number was reserved; retry with a new key. */
+  INVOICE_REPLAY_TARGET_REMOVED: "INVOICE_REPLAY_TARGET_REMOVED",
   /** 400 from the Activity feed when the asked range is wider than AUDIT_ACTIVITY_DEFAULT_DAYS (30). The feed reads at most 30 days until a (tenantId, createdAt) index lands (W-1504 SA-Q7). */
   AUDIT_RANGE_TOO_WIDE: "AUDIT_RANGE_TOO_WIDE",
   /** 400 from bulk Set cost when one product appears twice in `items`: which cost wins is ambiguous, so nothing is written (W-1504 R-660). Send each product once. */

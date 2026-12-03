@@ -176,6 +176,7 @@ describe("CounterSaleVoidService: a same-day cash + card sale (test 4)", () => {
       "inv-1",
       "pay-1",
       "America/Chicago",
+      { reason: "SALE_VOIDED", actor: expect.objectContaining({ via: "COUNTER" }) },
     );
     expect(b.invoices.voidPaymentInTx).toHaveBeenNthCalledWith(
       2,
@@ -184,6 +185,7 @@ describe("CounterSaleVoidService: a same-day cash + card sale (test 4)", () => {
       "inv-2",
       "pay-2",
       "America/Chicago",
+      { reason: "SALE_VOIDED", actor: expect.objectContaining({ via: "COUNTER" }) },
     );
     // the order cancel unwind from DELIVERED: CAS claim, stock back, both invoices voided
     const claim = b.prisma.order.updateMany.mock.calls[0][0];

@@ -118,6 +118,13 @@ import {
   syncStatePath,
 } from "../lib/registry-root.mjs";
 import { checkRegisterFresh, freshnessRepoFor } from "../lib/register-freshness.mjs";
+import {
+  claimExplicitId,
+  claimNext,
+  claimsDirFor,
+  prMax,
+  readOpenPrClaims,
+} from "../lib/bug-id-claims.mjs";
 import { commitRecord, discardRegistry } from "../lib/registry-records.mjs";
 import { RegistryError, withRegistryWrite } from "../lib/registry-write.mjs";
 import { normalizeEvidence } from "./normalize-evidence.mjs";
@@ -185,16 +192,17 @@ function classify(bug) {
 // ── io ────────────────────────────────────────────────────────────────────
 const readCatalogue = () =>
   existsSync(CATALOGUE())
-    ? readFileSync(CATALOGUE(), "utf8")
+    ? readFileRetry(CATALOGUE(), "utf8")
         .split(/\r?\n/)
         .filter(Boolean)
         .map((l) => JSON.parse(l))
     : [];
 
+// Whole-file replace (B1559): a reader never sees the catalogue half-written.
 function writeCatalogue(rows) {
   rows.sort((a, b) => Number(a.id.slice(1)) - Number(b.id.slice(1)));
   mkdirSync(rootDir(), { recursive: true });
-  writeFileSync(CATALOGUE(), rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+  writeFileAtomic(CATALOGUE(), rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
 }
 
 // Latest state per bug ID, read from the shards campaign-check already guards.
@@ -202,7 +210,7 @@ function readState() {
   const state = new Map();
   if (!existsSync(STATUS_DIR())) return state;
   for (const f of readdirSync(STATUS_DIR()).filter((n) => n.endsWith(".jsonl"))) {
-    const lines = readFileSync(join(STATUS_DIR(), f), "utf8").split(/\r?\n/).filter(Boolean);
+    const lines = readFileRetry(join(STATUS_DIR(), f), "utf8").split(/\r?\n/).filter(Boolean);
     lines.forEach((line, i) => {
       // A crash here used to take down the ENTIRE command with no indication
       // of which shard or line was at fault — and via Gate 4, went completely
@@ -458,6 +466,9 @@ cmds.file = (args) => {
   // already holds (B1291, B1292); refuse before any lock or write. Also applies to --id (a stale tree
   // can accept a reservation master already used). A fixture BUGS_ROOT skips it; a BUGS_ROOT that is
   // this repo's own register (plane-intake --apply) does not (freshnessRepoFor).
+  // B1585: `claims` (filled below) adds the ids other lanes hold; null for a fixture BUGS_ROOT and in
+  // clone mode.
+  let claims = null;
   if (registryMode() !== "clone") {
     const prefix = registrySource().prefix;
     const repoDir = freshnessRepoFor(process.env, REPO_ROOT, prefix);
@@ -474,6 +485,28 @@ cmds.file = (args) => {
             `Bring origin/master into that tree first (on master: git pull --ff-only; on a branch: ` +
             `git merge origin/master), or file from a fresh worktree off origin/master.`,
         );
+      // B1585: a tree level with master still cannot see ids other lanes hold. Count this machine's
+      // claim ledger and the ids open PRs add (bug-id-claims.mjs). Fail closed, like the fetch above.
+      const bugsDir = `${prefix}/bugs`;
+      let open;
+      try {
+        open = readOpenPrClaims({ env: process.env, repoDir, bugsDir });
+      } catch (e) {
+        fail(
+          `refusing to mint a bug id: could not read the ids open PRs hold (${e.message}). ` +
+            `Retry in a minute; the id would otherwise collide with a PR on another machine.`,
+        );
+      }
+      for (const w of open.warnings) console.error(`bugs: warning: ${w}`);
+      const branch = spawnSync("git", ["-C", repoDir, "rev-parse", "--abbrev-ref", "HEAD"], {
+        encoding: "utf8",
+        env: scrubbedGitEnv(),
+      }).stdout?.trim();
+      claims = {
+        dir: claimsDirFor(process.env),
+        prIds: open.ids,
+        who: { tree: repoDir, branch: branch || null, pid: process.pid },
+      };
     }
   }
 
@@ -524,14 +557,50 @@ cmds.file = (args) => {
       if (existsSync(recordPath(explicitId)))
         fail(`--id ${explicitId} already has a record at ${recordPath(explicitId)}`);
     }
+    // Every argument is checked before the id is claimed (R-1006): a refused --batch/--tier must not
+    // burn a claim.
+    const batch = normBatch(flag(args, "batch"), { optional: true });
+    let tier = null;
+    if (batch) {
+      tier = (flag(args, "tier") ?? "").toUpperCase();
+      if (!/^T[123]$/.test(tier))
+        fail(
+          "--tier T1|T2|T3 is required with --batch — a ledger tier is a ruling, not a default. " +
+            "File without --batch (it lands in `triage`) and set the tier after analysis with `tier`.",
+        );
+    }
+    if (explicitId && claims?.prIds.has(explicitId))
+      fail(
+        `--id ${explicitId} is already added by open PR ` +
+          claims.prIds
+            .get(explicitId)
+            .map((n) => `#${n}`)
+            .join(", "),
+      );
+    // B1585: take the id in this machine's claim ledger, the last step before anything is written. An
+    // auto-mint starts past every id an open PR adds and every id claimed here, and skips a claim it
+    // loses. --id takes a new claim, its own earlier claim, or a lead reservation. A claimed id that a
+    // later refusal leaves unfiled stays skipped: reserved is not abandoned.
+    let mintedId = explicitId ?? `B${maxId + 1}`;
+    if (claims) {
+      if (explicitId) {
+        const c = claimExplicitId(claims.dir, explicitId, claims.who);
+        if (!c.ok)
+          fail(
+            `--id ${explicitId} is already claimed on this machine` +
+              (c.holder?.tree ? ` by ${c.holder.tree} (${c.holder.branch ?? "no branch"})` : "") +
+              ` (${join(claims.dir, explicitId)})`,
+          );
+      } else mintedId = claimNext(claims.dir, Math.max(maxId, prMax(claims.prIds)), claims.who);
+    }
     const bug = {
-      id: explicitId ?? `B${maxId + 1}`,
+      id: mintedId,
       title,
       location,
       severity,
       symptom: flag(args, "symptom"),
       register: "open",
-      batch: normBatch(flag(args, "batch"), { optional: true }),
+      batch,
       source: "filed",
       filedAt: new Date().toISOString(),
       // Omitted entirely (never `null`) when empty — JSON.stringify drops an
@@ -551,15 +620,8 @@ cmds.file = (args) => {
     // concurrent case: two sessions filing at once) belongs to a DIFFERENT
     // session's title/batch because that session's catalogue write landed
     // first and got silently clobbered.
-    let tier = null;
     let ledgerWhat = null;
     if (bug.batch) {
-      tier = (flag(args, "tier") ?? "").toUpperCase();
-      if (!/^T[123]$/.test(tier))
-        fail(
-          "--tier T1|T2|T3 is required with --batch — a ledger tier is a ruling, not a default. " +
-            "File without --batch (it lands in `triage`) and set the tier after analysis with `tier`.",
-        );
       // mustBeNew: this id was allocated moments ago as a FRESH one. If a row
       // for it already exists, another writer took it — refuse loudly instead of
       // quietly merging this bug into that one.
@@ -1448,6 +1510,32 @@ function writeFileAtomic(p, text) {
   }
 }
 
+// B1559: writeFileAtomic's temp files are `<file>.<pid>.<8 hex>.tmp` beside their target. A writer
+// killed between the temp write and the rename leaves one behind, untracked under the register
+// prefix, where clone mode's dirty guard would refuse every later register write. Each run removes
+// the ones whose writer is gone; a live writer's (mid-rename right now) is never touched, and an
+// unreadable directory or a failed delete is left for the next run.
+const STRAY_TMP_RE = /\.(\d+)\.[0-9a-f]{8}\.tmp$/;
+function sweepStrayTemps() {
+  for (const dir of new Set([rootDir(), RECORD_DIR(), STATUS_DIR(), dirname(syncStatePath())])) {
+    let names = [];
+    try {
+      names = readdirSync(dir);
+    } catch {
+      continue;
+    }
+    for (const n of names) {
+      const m = STRAY_TMP_RE.exec(n);
+      if (!m || pidAlive(Number(m[1])) !== false) continue;
+      try {
+        rmSync(join(dir, n), { force: true });
+      } catch {
+        /* the next run retries */
+      }
+    }
+  }
+}
+
 const readRecord = (id) =>
   existsSync(recordPath(id)) ? parseRecord(readFileRetry(recordPath(id), "utf8")) : null;
 
@@ -1773,7 +1861,7 @@ function writeSyncState(lastSha) {
 
 // One git pass for every bug, not one per bug: 210 `git log --grep` calls would
 // dominate the runtime of a hook that fires on every turn.
-function commitMentions(state, args) {
+function commitMentions(state, args, known = new Set(state.keys())) {
   const mentions = new Map();
   const rescan = args.includes("--rescan");
   let head;
@@ -1826,7 +1914,7 @@ function commitMentions(state, args) {
     return { mentions, head: null, note: `commit scan failed (${spec}) — ${firstLine(e)}` };
   }
 
-  const { mentions: scanned, commits } = parseMentions(log, state);
+  const { mentions: scanned, commits } = parseMentions(log, state, known);
   // The anchor is RETURNED, not persisted here. A mid-run failure in the
   // per-record loop that consumes `mentions` (cmds.sync, below) must not have
   // already moved past events that loop never got to write — the anchor used
@@ -1846,9 +1934,20 @@ function commitMentions(state, args) {
   };
 }
 
+// B1599: a subject token counts only when it IS a register id as written ("B3" is not "B03": the
+// "UX guide B3" commits named a guide's own numbering and attached to the old B03 record), and never
+// inside a "guide B3, B12" list or as a part label ("B1-b1a"). A typo or a future id is not in
+// `known`, so it attaches nowhere.
+const GUIDE_LIST_RE = /\bguide\s+B\d{1,4}(?:\s*(?:,|and|&)\s*B\d{1,4})*/gi;
+const BUG_TOKEN_RE = /\bB\d{1,4}\b(?!-[a-z])/g;
+function mentionTokens(subject, known) {
+  const tokens = subject.replace(GUIDE_LIST_RE, " ").match(BUG_TOKEN_RE) ?? [];
+  return new Set(tokens.filter((t) => known.has(t)));
+}
+
 // Pure, so the self-test can drive the fan-out from a fixture log instead of
-// whatever this worktree's history happens to contain.
-function parseMentions(log, state) {
+// whatever this worktree's history happens to contain. `known`: the register's ids as written.
+function parseMentions(log, state, known = new Set(state.keys())) {
   const mentions = new Map();
   const idsInShard = new Map();
   for (const [id, row] of state) {
@@ -1858,9 +1957,8 @@ function parseMentions(log, state) {
   }
 
   const add = (id, hit) => {
-    const key = normId(id) ?? id;
-    if (!mentions.has(key)) mentions.set(key, []);
-    mentions.get(key).push(hit);
+    if (!mentions.has(id)) mentions.set(id, []);
+    mentions.get(id).push(hit);
   };
 
   let commits = 0;
@@ -1875,8 +1973,8 @@ function parseMentions(log, state) {
     const short = sha.slice(0, 8);
     // Bug ids first: when a commit names both, the bug-id detail is the one
     // that lands (both share the `commit-<sha>` marker, first write wins).
-    for (const raw of new Set(subject.match(/\bB\d{1,4}\b/g) ?? []))
-      add(raw, { sha: short, detail: `\`${short}\` ${subject}` });
+    for (const id of mentionTokens(subject, known))
+      add(id, { sha: short, detail: `\`${short}\` ${subject}` });
     for (const m of new Set([...subject.matchAll(/\(F(\d{2})\)/g)].map((x) => `F${x[1]}`)))
       for (const id of idsInShard.get(m) ?? [])
         add(id, { sha: short, detail: `\`${short}\` ${subject} — matched via batch ${m}` });
@@ -1908,8 +2006,7 @@ cmds.sync = (args) => {
       `sync: unknown flag(s) ${unknown.join(", ")} — usage: sync [--quiet] [--rescan] [--check]`,
     );
 
-  const catalogue = readCatalogue();
-  const state = readState();
+  const { catalogue, state } = readSnapshotLocked();
   const quiet = args.includes("--quiet");
   const check = args.includes("--check");
   const events = [];
@@ -1947,7 +2044,8 @@ cmds.sync = (args) => {
     return;
   }
 
-  const { mentions, head, note, unscanned } = commitMentions(state, args);
+  const registerIds = new Set([...catalogue.map((b) => b.id), ...state.keys()]);
+  const { mentions, head, note, unscanned } = commitMentions(state, args, registerIds);
   if (note) {
     if (unscanned)
       // Gate 4 (the ONLY place this ever runs unattended) invokes `sync
@@ -1979,7 +2077,7 @@ cmds.sync = (args) => {
       );
       events.push(`${bug.id} ${rec.front.state} → ${st.state}`);
     }
-    for (const c of mentions.get(normId(bug.id) ?? bug.id) ?? []) {
+    for (const c of mentions.get(bug.id) ?? []) {
       // Compare THIS append's return, not the whole-iteration `before`: `before`
       // is captured once per bug, so as soon as anything in the iteration
       // changed the body every later append reported as new whether it landed
@@ -2153,14 +2251,28 @@ function withCatalogueLock(fn) {
 }
 
 // Sorted, so two processes taking the same pair in opposite orders cannot
-// deadlock. Only `move` needs it.
+// deadlock. `move` holds two; `sync`'s snapshot below holds every shard.
 const withShardLocks = (batches, fn) =>
   [...new Set(batches)].sort().reduceRight((next, b) => () => withShardLock(b, next), fn)();
+
+// B1559: the catalogue and every ledger shard, read while their locks are held (catalogue first,
+// then the shards sorted: the one lock order above), so `sync` never reads a file in the middle of
+// another process's read-modify-write. The locks are released before sync writes any record.
+function readSnapshotLocked() {
+  const batches = existsSync(STATUS_DIR())
+    ? readdirSync(STATUS_DIR())
+        .filter((n) => n.endsWith(".jsonl"))
+        .map((n) => n.slice(0, -".jsonl".length))
+    : [];
+  return withCatalogueLock(() =>
+    withShardLocks(batches, () => ({ catalogue: readCatalogue(), state: readState() })),
+  );
+}
 
 function readShard(batch) {
   const p = shardPath(batch);
   if (!existsSync(p)) return { rows: [], eol: "\n" };
-  const raw = readFileSync(p, "utf8");
+  const raw = readFileRetry(p, "utf8");
   const lines = raw.split(/\r?\n/).filter(Boolean);
   return {
     // Same failure mode as readState's per-line parse: a crash here used to
@@ -2245,7 +2357,7 @@ function upsertLedgerRowLocked(batch, row, opts = {}) {
   const ids = rows.map((r) => r.id);
   if (new Set(ids).size !== ids.length) fail(`refusing to write ${batch}: duplicate id in shard`);
   mkdirSync(STATUS_DIR(), { recursive: true });
-  writeFileSync(shardPath(batch), rows.map((r) => JSON.stringify(r)).join(eol) + eol);
+  writeFileAtomic(shardPath(batch), rows.map((r) => JSON.stringify(r)).join(eol) + eol);
   const after = readShard(batch).rows.find((r) => r.id === row.id);
   return { what: i === -1 ? "added" : "updated", row: after };
 }
@@ -2261,7 +2373,7 @@ function dropLedgerRowLocked(batch, id) {
   const next = rows.filter((r) => r.id !== id);
   if (next.length === rows.length) return false;
   mkdirSync(STATUS_DIR(), { recursive: true });
-  writeFileSync(shardPath(batch), next.map((r) => JSON.stringify(r)).join(eol) + eol);
+  writeFileAtomic(shardPath(batch), next.map((r) => JSON.stringify(r)).join(eol) + eol);
   return true;
 }
 function dropLedgerRow(batch, id) {
@@ -2931,12 +3043,12 @@ cmds.discharge = (args) => {
         for (const { path: rp, before } of recordRestores) {
           try {
             if (before === null) rmSync(rp, { force: true });
-            else writeFileSync(rp, before);
+            else writeFileAtomic(rp, before);
           } catch {
             /* best effort — the shard restore and the loud fail() below still fire */
           }
         }
-        writeFileSync(shardFile, snapshot);
+        writeFileAtomic(shardFile, snapshot);
         fail(
           `discharge: ${batch} failed mid-batch and was rolled back to its pre-discharge state (${e.message})`,
         );
@@ -4590,11 +4702,71 @@ cmds["self-test"] = () => {
       true,
     );
     check(
-      "commit scan: a bare B4 token still matches the zero-padded B04",
-      (m.get("B4") ?? []).map((h) => h.sha),
-      ["cccccccc"],
+      "commit scan (B1599): a bare B4 is not the register's B04, so it attaches nowhere",
+      [m.has("B4"), m.has("B04")],
+      [false, false],
     );
     check("commit scan: a commit naming nothing produces no event", m.has("B99"), false);
+  }
+
+  // B1599: only a real register id as written counts; never inside a "guide B3, B12" list, never a
+  // part label ("B1-b1a"), never a typo or a future id. A legit filing or range still attaches.
+  {
+    const state = new Map(
+      ["B01", "B03", "B12", "B16", "B1343", "B1352", "B1590"].map((id) => [id, { id }]),
+    );
+    const known = new Set(state.keys());
+    const log =
+      "a1a1a1a1a1a1\tfix(settings): show shortcut chips only for pages the viewer can open (UX guide B16)\n" +
+      "a2a2a2a2a2a2\tfix(buyer): keep Pay on one line (UX guide B3, B12)\n" +
+      "a3a3a3a3a3a3\tfix(buyer-invoice): label the pay button with the amount (UX guide B3)\n" +
+      "a4a4a4a4a4a4\tfeat(registry): clone command and clone-mode register root (B1-b1a)\n" +
+      "a5a5a5a5a5a5\tdocs(bugs): file B1590\n" +
+      "a6a6a6a6a6a6\tdocs(bugs): register rows B1343-B1352\n" +
+      "a7a7a7a7a7a7\tfix(api): typo names B1599 and future B9999\n" +
+      "a8a8a8a8a8a8\tfix(web): B16 has its own fix here\n";
+    const { mentions: m } = parseMentions(log, state, known);
+    const shas = (id) => (m.get(id) ?? []).map((h) => h.sha);
+    check("B1599: 'UX guide B16' does not attach to the register's B16", shas("B16"), ["a8a8a8a8"]);
+    check(
+      "B1599: 'UX guide B3, B12' attaches to neither B03 nor B12",
+      [shas("B03"), shas("B12")],
+      [[], []],
+    );
+    check(
+      "B1599: a part label 'B1-b1a' attaches to nothing",
+      [m.has("B1"), m.has("B01")],
+      [false, false],
+    );
+    check("B1599: 'file B1590' still attaches", shas("B1590"), ["a5a5a5a5"]);
+    check(
+      "B1599: both ends of 'rows B1343-B1352' attach",
+      [shas("B1343"), shas("B1352")],
+      [["a6a6a6a6"], ["a6a6a6a6"]],
+    );
+    check(
+      "B1599: a typo or future id attaches nowhere",
+      [m.has("B1599"), m.has("B9999")],
+      [false, false],
+    );
+  }
+
+  // B1599: a --rescan over master's last 6000 subjects (the 334 that carry a B-token, taken at
+  // fc1d7d1724; the rest name nothing) attaches nothing to B03-B22, whose records the "UX guide Bn"
+  // commits used to fill. Run against this tree's own register ids.
+  {
+    const log = readFileSync(
+      join(REPO_ROOT, "scripts", "campaign", "fixtures", "b1599-master-subjects.tsv"),
+      "utf8",
+    );
+    // The register through registry-root (readCatalogue), never a hard-coded path.
+    const ids = readCatalogue().map((r) => r.id);
+    check("B1599 rescan: the register's ids were read", ids.length > 1000, true);
+    const state = new Map(ids.map((id) => [id, { id }]));
+    const { mentions: m, commits } = parseMentions(log, state, new Set(ids));
+    const low = ids.filter((id) => /^B(0[3-9]|1\d|2[0-2])$/.test(id) && m.has(id));
+    check("B1599 rescan fixture: 334 subjects scanned", commits, 334);
+    check("B1599 rescan: nothing attaches to B03-B22", low, []);
   }
 
   // A subject carrying its OWN tab character must not truncate the scan —
@@ -4950,6 +5122,118 @@ cmds["self-test"] = () => {
         for (const id of ids) if (!whole(id)) broken.add(id);
       }
       check("REG-B1559: eight concurrent syncs leave every record whole", [...broken], []);
+    } finally {
+      if (prevRoot === undefined) delete process.env.BUGS_ROOT;
+      else process.env.BUGS_ROOT = prevRoot;
+      if (prevAnchor === undefined) delete process.env.BUGS_SYNC_STATE;
+      else process.env.BUGS_SYNC_STATE = prevAnchor;
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+
+  // B1559 follow-up: the catalogue and the ledger shards were still truncate-then-write, and `sync`
+  // read them with no lock, so a sync landing mid-write could read a torn shard and stamp a wrong
+  // state, or read a torn catalogue and move its anchor past mentions it never matched. And a writer
+  // killed between writeFileAtomic's temp write and its rename left a `*.tmp` behind, untracked under
+  // the register prefix, which in clone mode fails the next write's dirty guard. Pins: no in-place
+  // write of the catalogue or a shard is left; sync waits for a held shard lock and reads what the
+  // holder wrote; a dead writer's temp files are swept by the next run and a live writer's are kept.
+  {
+    const tmp = mkdtempSync(join(tmpdir(), "bugs-b1559b-"));
+    const prevRoot = process.env.BUGS_ROOT;
+    const prevAnchor = process.env.BUGS_SYNC_STATE;
+    process.env.BUGS_ROOT = tmp;
+    process.env.BUGS_SYNC_STATE = join(tmp, "sync-state.json");
+    writeFileSync(join(tmp, "bugs.jsonl"), "");
+    try {
+      // (1) Every catalogue and shard write (and the discharge rollback's restores) goes through
+      // writeFileAtomic. Scans the command code only: fixtures below write shards by hand on purpose.
+      const src = readFileSync(SCRIPT_PATH, "utf8");
+      const prod = src.slice(0, src.indexOf('cmds["self-test"] = () =>'));
+      const inPlace = prod
+        .split("\n")
+        .flatMap((l, i) =>
+          /(^|[\s;{])writeFileSync\((CATALOGUE\(\)|shardPath\(|shardFile\b|rp,)/.test(l)
+            ? [i + 1]
+            : [],
+        );
+      check("REG-B1559b: no in-place write of the catalogue or a ledger shard", inPlace, []);
+
+      // (2) `tier` holds F01's lock mid-write; a sync started meanwhile must wait behind that lock and
+      // then read the new tier, never the shard as it stood before (or mid-write).
+      runCli(
+        [
+          "file",
+          "Raced",
+          "--location",
+          "apps/api/src/raced.ts",
+          "--severity",
+          "low",
+          "--batch",
+          "F01",
+          "--tier",
+          "T1",
+        ],
+        tmp,
+      );
+      runCli(["sync", "--quiet"], tmp);
+      const race = gatedRaceArgv(
+        tmp,
+        { args: ["tier", "B1", "T2", "--why", "re-analysed inside the B1559 race test"] },
+        { args: ["sync", "--quiet"] },
+        { lock: `${shardPath("F01")}.lock`, tag: "-b1559b" },
+      );
+      let raced = { code: 0, out: "" };
+      try {
+        raced = {
+          code: 0,
+          out: execSync("node " + race.argv, {
+            encoding: "utf8",
+            stdio: ["ignore", "pipe", "pipe"],
+            timeout: 240000,
+          }),
+        };
+      } catch (e) {
+        raced = { code: e.status ?? 1, out: `${e.stdout ?? ""}${e.stderr ?? ""}` };
+      }
+      let exits = null;
+      try {
+        exits = JSON.parse(raced.out.trim().split("\n").pop()).map((c) => c.code);
+      } catch {
+        /* reported through the check below */
+      }
+      check(
+        "REG-B1559b: sync waits for a held shard lock, then reads what the holder wrote",
+        {
+          blocked: blockedBehind(race),
+          exits,
+          ledger: readShard("F01").rows.find((r) => r.id === "B1")?.tier ?? null,
+          record: readRecord("B1")?.front.tier ?? null,
+        },
+        { blocked: race.lockPath, exits: [0, 0], ledger: "T2", record: "T2" },
+      );
+
+      // (3) Temp files named the way writeFileAtomic names them: a dead writer's (the pid of a child
+      // that has exited) beside a record, a shard and the catalogue, plus a live writer's (this pid).
+      const dead = spawnSync(process.execPath, ["-e", ""]).pid;
+      const strays = [
+        join(tmp, "bugs", `B1.md.${dead}.0badc0de.tmp`),
+        join(tmp, "status", `F01.jsonl.${dead}.0badc0de.tmp`),
+        join(tmp, `bugs.jsonl.${dead}.0badc0de.tmp`),
+      ];
+      const live = join(tmp, "bugs", `B1.md.${process.pid}.0badc0de.tmp`);
+      for (const f of [...strays, live]) writeFileSync(f, "torn");
+      runCli(["list"], tmp);
+      check(
+        "REG-B1559b: the next run sweeps a dead writer's temp files and keeps a live writer's",
+        {
+          left: strays
+            .filter((f) => existsSync(f))
+            .map((f) => relative(tmp, f).split(sep).join("/")),
+          live: existsSync(live),
+        },
+        { left: [], live: true },
+      );
     } finally {
       if (prevRoot === undefined) delete process.env.BUGS_ROOT;
       else process.env.BUGS_ROOT = prevRoot;
@@ -8283,13 +8567,45 @@ cmds["self-test"] = () => {
       cfg(b);
       return { origin, a, b };
     };
-    const fileIn = (tree, extra = []) =>
-      runCli(
-        ["file", "freshness fixture", "--location", "x.ts", "--severity", "low", ...extra],
+    // B1585: every fixture tree of one build shares that build's claim ledger and open-PR answer
+    // (BUGS_ID_CLAIMS_DIR, BUGS_OPEN_PRS_FILE), never the machine's real ledger or GitHub.
+    const page = (nodes, more = false) => ({
+      data: {
+        repository: {
+          pullRequests: {
+            pageInfo: { hasNextPage: more, endCursor: more ? `c${nodes[0]?.number ?? 0}` : null },
+            nodes,
+          },
+        },
+      },
+    });
+    const prsData = (nodes, more = false) => JSON.stringify(page(nodes, more));
+    const prNode = (number, ...ids) => ({
+      number,
+      files: {
+        pageInfo: { hasNextPage: false },
+        nodes: ids.map((id) => ({ path: `${PFX}/bugs/${id}.md`, changeType: "ADDED" })),
+      },
+    });
+    const setPrs = (tree, body) => writeFileSync(join(tree, "..", "open-prs.json"), body);
+    const fileIn = (tree, extra = [], title = "freshness fixture") => {
+      const base = join(tree, "..");
+      if (!existsSync(join(base, "open-prs.json"))) setPrs(tree, prsData([]));
+      return runCli(
+        ["file", title, "--location", "x.ts", "--severity", "low", ...extra],
         join(tree, PFX),
         undefined,
-        { BUGS_FRESHNESS_REPO: tree },
+        {
+          BUGS_FRESHNESS_REPO: tree,
+          BUGS_ID_CLAIMS_DIR: join(base, "claims"),
+          BUGS_OPEN_PRS_FILE: join(base, "open-prs.json"),
+        },
       );
+    };
+    const claimsOf = (tree) => {
+      const d = join(tree, "..", "claims");
+      return existsSync(d) ? readdirSync(d).sort() : [];
+    };
     const catalogueOf = (tree) => readFileSync(join(tree, PFX, "bugs.jsonl"), "utf8");
     const recordsIn = (tree) =>
       readdirSync(join(tree, PFX), { recursive: true }).filter(
@@ -8394,6 +8710,142 @@ cmds["self-test"] = () => {
           "freshness: --id on a stale tree is refused",
           [r.code, /behind origin\/master/.test(r.out)],
           [1, true],
+        );
+      }
+      // 8. B1585: two trees level with origin/master used to mint the SAME id (B1580 three times on
+      // 12-02). The machine-local claim ledger hands the second tree the next id.
+      {
+        const { a, b } = build("two-trees");
+        const ra = fileIn(a, [], "tree a's bug");
+        const rb = fileIn(b, [], "tree b's bug");
+        check(
+          "REG-B1585 two trees current with master mint different ids (B3, then B4)",
+          [ra.code, /filed B3\b/.test(ra.out), rb.code, /filed B4\b/.test(rb.out)],
+          [0, true, 0, true],
+        );
+        check("REG-B1585 both mints are claimed on this machine", claimsOf(a), ["B3", "B4"]);
+        const claimB4 = join(a, "..", "claims", "B4");
+        check(
+          "REG-B1585 a claim names the tree that took it",
+          existsSync(claimB4) && JSON.parse(readFileSync(claimB4, "utf8")).tree,
+          b,
+        );
+      }
+      // 9. an open PR (another machine) adds B3 and B5: the next id is B6, never a hole below it.
+      {
+        const { a } = build("open-pr");
+        setPrs(a, prsData([prNode(4700, "B3"), prNode(4701, "B5")]));
+        const r = fileIn(a);
+        check(
+          "REG-B1585 ids open PRs add are taken: a fresh tree mints B6 past #4701's B5",
+          [r.code, /filed B6\b/.test(r.out)],
+          [0, true],
+        );
+      }
+      // 10. --id that an open PR adds is refused, naming the PR; one no PR holds is still accepted.
+      {
+        const { a } = build("open-pr-id");
+        setPrs(a, prsData([prNode(4700, "B7")]));
+        const before = catalogueOf(a);
+        const r = fileIn(a, ["--id", "B7"]);
+        check(
+          "REG-B1585 --id an open PR adds is refused, naming the PR",
+          [r.code, /B7/.test(r.out), /#4700/.test(r.out), catalogueOf(a) === before],
+          [1, true, true, true],
+        );
+        const ok = fileIn(a, ["--id", "B8"]);
+        check(
+          "REG-B1585 --id no one holds is accepted",
+          [ok.code, /filed B8\b/.test(ok.out)],
+          [0, true],
+        );
+      }
+      // 11. --id another tree on this machine already claimed is refused.
+      {
+        const { a, b } = build("claimed-id");
+        const ra = fileIn(a, ["--id", "B9"], "tree a's bug");
+        const before = catalogueOf(b);
+        const rb = fileIn(b, ["--id", "B9"], "tree b's bug");
+        check(
+          "REG-B1585 --id claimed by another tree on this machine is refused",
+          [ra.code, rb.code, /B9 is already claimed/.test(rb.out), catalogueOf(b) === before],
+          [0, 1, true, true],
+        );
+      }
+      // 12. fail closed: the open-PR read fails, so nothing is minted or claimed.
+      {
+        const { a } = build("prs-down");
+        setPrs(a, JSON.stringify({ errors: [{ message: "rate limited" }] }));
+        const before = catalogueOf(a);
+        const r = fileIn(a);
+        check(
+          "REG-B1585 an open-PR read that fails refuses the mint (catalogue and ledger untouched)",
+          [
+            r.code,
+            /could not read the ids open PRs hold/.test(r.out),
+            catalogueOf(a) === before,
+            claimsOf(a),
+          ],
+          [1, true, true, []],
+        );
+      }
+      // 13. more than 100 open PRs: every page is read (R-1122), so an id on the newest page counts.
+      {
+        const { a } = build("prs-pages");
+        setPrs(a, JSON.stringify([page([prNode(4700, "B4")], true), page([prNode(4801, "B9")])]));
+        const r = fileIn(a);
+        check(
+          "REG-B1585 more than 100 open PRs: the next page is read too, so B9 on it counts (mints B10)",
+          [r.code, /filed B10\b/.test(r.out)],
+          [0, true],
+        );
+      }
+      // 14. past the page cap the mint refuses (fail closed) rather than skip the newest PRs.
+      {
+        const { a } = build("prs-cap");
+        setPrs(
+          a,
+          JSON.stringify(Array.from({ length: 11 }, (_, i) => page([prNode(5000 + i)], true))),
+        );
+        const before = catalogueOf(a);
+        const r = fileIn(a);
+        check(
+          "REG-B1585 more open PRs than the page cap refuses the mint (catalogue and ledger untouched)",
+          [r.code, /more than 1000 open PRs/.test(r.out), catalogueOf(a) === before, claimsOf(a)],
+          [1, true, true, []],
+        );
+      }
+      // 15. R-1006: every argument is checked before the claim; a tree retakes its own claim.
+      {
+        const { a } = build("claim-late");
+        const bad = fileIn(a, ["--id", "B9", "--batch", "F01"]);
+        check(
+          "REG-B1585 a refused --batch without --tier claims nothing",
+          [bad.code, /--tier T1\|T2\|T3 is required/.test(bad.out), claimsOf(a)],
+          [1, true, []],
+        );
+        mkdirSync(join(a, "..", "claims"), { recursive: true });
+        writeFileSync(join(a, "..", "claims", "B11"), JSON.stringify({ id: "B11", tree: a }));
+        const again = fileIn(a, ["--id", "B11"]);
+        check(
+          "REG-B1585 --id a claim this tree already holds is accepted (a re-run)",
+          [again.code, /filed B11\b/.test(again.out)],
+          [0, true],
+        );
+      }
+      // 16. a lead reservation (tree "lead") is taken by the first tree that files it, and only that one.
+      {
+        const { a, b } = build("lead-claim");
+        mkdirSync(join(a, "..", "claims"), { recursive: true });
+        const claim = join(a, "..", "claims", "B12");
+        writeFileSync(claim, JSON.stringify({ id: "B12", tree: "lead", pid: 0 }));
+        const ra = fileIn(a, ["--id", "B12"], "tree a's bug");
+        const taken = JSON.parse(readFileSync(claim, "utf8"));
+        const rb = fileIn(b, ["--id", "B12"], "tree b's bug");
+        check(
+          "REG-B1585 a lead reservation is taken by its tree and then refused to another",
+          [ra.code, taken.tree, taken.assignedBy, rb.code, /B12 is already claimed/.test(rb.out)],
+          [0, a, "lead", 1, true],
         );
       }
       // 7. which repo is checked: a fixture BUGS_ROOT skips, but a BUGS_ROOT that is this repo's own
@@ -9555,6 +10007,7 @@ if (cmd !== "self-test") {
     console.error(`bugs: ${e.message}`);
     process.exit(2);
   }
+  sweepStrayTemps();
 }
 // An exception `fail()` did not anticipate (an IO error, a malformed shard a
 // command forgot to guard) used to surface as a raw Node stack trace — this

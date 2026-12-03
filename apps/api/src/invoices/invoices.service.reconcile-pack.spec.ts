@@ -50,6 +50,7 @@ import { EntitlementAuthority } from "../billing/entitlement-authority.service";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { InvoiceStatus } from "@prisma/client";
 import { RESYNC_ITEM_SELECT } from "./resync-plan";
+import { REVISION_HEADER_SELECT, REVISION_LINE_SELECT } from "./invoice-audit";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 
 describe("SA-078(b) — reconcile rebuild carries the PRIOR InvoiceItem's unitsPerBox forward, never the live product", () => {
@@ -304,9 +305,11 @@ describe("SA-078(b) — reconcile rebuild carries the PRIOR InvoiceItem's unitsP
       armMirrorRebuild([{ orderItemId: "li1", unitsPerBox: 12 }]);
       await (service as any).rebuildIssuedDepositMirrorOnDelivery("o1", prisma);
       const queryArgs = prisma.invoice.findMany.mock.calls[0][0];
+      // IF-2b: + every line figure the restatement's revision row records
       expect(queryArgs.select.items).toEqual({
-        select: { orderItemId: true, unitsPerBox: true, qty: true, subtotal: true },
+        select: { ...REVISION_LINE_SELECT, orderItemId: true, unitsPerBox: true },
       });
+      expect(queryArgs.select).toMatchObject(REVISION_HEADER_SELECT);
     });
   });
 });
@@ -430,7 +433,21 @@ describe("B736 — every rebuildSiblingDrafts caller selects the fields the core
     }
     const openBrace = queryMatch.index + selectOffset + "select: ".length;
     const closeBrace = matchBrace(slice, openBrace);
-    return slice.slice(openBrace, closeBrace + 1);
+    return withRevisionKeys(slice.slice(openBrace, closeBrace + 1));
+  }
+
+  /** IF-2b: a revision-select spread stays in the text, followed by the keys it really selects. */
+  function withRevisionKeys(block: string): string {
+    const keys = (sel: object) => Object.keys(sel).join(", ");
+    return block
+      .replace(
+        /\.\.\.(?:REVISION_SELECT\.header|REVISION_HEADER_SELECT)\b/g,
+        (m) => `${m}, ${keys(REVISION_HEADER_SELECT)}`,
+      )
+      .replace(
+        /\.\.\.(?:REVISION_SELECT\.line|REVISION_LINE_SELECT)\b/g,
+        (m) => `${m}, ${keys(REVISION_LINE_SELECT)}`,
+      );
   }
 
   /** The `items: { ... }` sub-block (balance-matched) inside an already-isolated select block. */
@@ -543,6 +560,23 @@ describe("B736 — every rebuildSiblingDrafts caller selects the fields the core
         method: c.methodName,
         hasStatus: /\bstatus:\s*true\b/.test(c.selectBlock),
       }).toEqual({ method: c.methodName, hasStatus: true });
+    }
+  });
+
+  it("IF-2b: a preserveStatus: true caller reads every figure the revision row records", () => {
+    // A non-draft restatement writes its revision row from this read, so a narrow select records false "before" values.
+    const preserving = findCallers().filter((c) => c.preservesStatus);
+    expect(preserving.length).toBeGreaterThan(0);
+    for (const c of preserving) {
+      expect({
+        method: c.methodName,
+        header: ["...REVISION_HEADER_SELECT", "...REVISION_SELECT.header"].some((k) =>
+          c.selectBlock.includes(k),
+        ),
+        lines: ["...REVISION_LINE_SELECT", "...REVISION_SELECT.line"].some((k) =>
+          itemsSubBlock(c.selectBlock).includes(k),
+        ),
+      }).toEqual({ method: c.methodName, header: true, lines: true });
     }
   });
 

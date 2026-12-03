@@ -4,7 +4,11 @@
 // the commit before it was not) together with the base its PR's CI had tested: what landed between that base and M's
 // parent is exactly what the desk's rule has to judge. Read-only: local git plus `gh api` reads.
 //
-//   node scripts/fleet/overlap-replay.mjs [--count 46] [--repo owner/name] [--json]
+//   node scripts/fleet/overlap-replay.mjs [--count 46] [--repo owner/name] [--json] [--force-lag 45 [--assume-desk]]
+//
+// --force-lag N is the RECALL run: judge every merge as if its tested base were N commits behind, on its real PR files
+// and its real tested-base..parent delta, so the detector is measured on the real red merges whatever their true lag.
+// --assume-desk drops the non-desk-commit clause (the desk merge log is nearly empty), leaving the content rules.
 //
 // Exit 0 when no red pair would have been allowed, 1 when one escapes or its tested base cannot be read, 3 when the
 // REST limit is under the floor (nothing is spent).
@@ -33,11 +37,18 @@ const clauseOf = (v) => {
  * merges: [{ pr, sha, parent, subject }]; factsOf(merge) -> { red, base, baseError?, lag, paths, delta, commits,
  * readPr, readMaster }. Returns one row per merge.
  */
-export function replayRows({ merges, deskShas = new Set(), config, factsOf }) {
+export function replayRows({
+  merges,
+  deskShas = new Set(),
+  config,
+  factsOf,
+  forceLag = null,
+  assumeDesk = false,
+}) {
   const max = config.maxBehindBy ?? 20;
   return merges.map((m) => {
     const f = factsOf(m);
-    const row = { pr: m.pr, sha: m.sha, subject: m.subject, red: !!f.red };
+    const row = { pr: m.pr, sha: m.sha, subject: m.subject, red: !!f.red, failed: f.failed ?? [] };
     if (!f.base)
       return {
         ...row,
@@ -48,19 +59,22 @@ export function replayRows({ merges, deskShas = new Set(), config, factsOf }) {
         clause: "unknown",
         detail: f.baseError ?? "tested base unknown",
       };
-    const covered = f.lag > max;
+    // RECALL mode (forceLag): judge every merge as if it were forceLag behind its tested base, so the detector is
+    // measured on known breakages whatever their real lag; assumeDesk drops clause (b), which the replay cannot know.
+    const lag = forceLag ?? f.lag;
+    const covered = lag > max;
     if (!covered)
       return {
         ...row,
-        lag: f.lag,
+        lag,
         covered: false,
         ok: true,
         escaped: false,
         clause: "fresh at 20",
-        detail: `${f.lag} behind (max ${max})`,
+        detail: `${lag} behind (max ${max})`,
       };
     const args = {
-      lag: f.lag,
+      lag,
       paths: f.paths,
       delta: f.delta,
       config,
@@ -70,12 +84,12 @@ export function replayRows({ merges, deskShas = new Set(), config, factsOf }) {
     };
     const v = staleVerdict({
       ...args,
-      nonDeskCommits: (f.commits ?? []).filter((c) => !deskShas.has(c.sha)),
+      nonDeskCommits: assumeDesk ? [] : (f.commits ?? []).filter((c) => !deskShas.has(c.sha)),
     });
     const noDesk = staleVerdict({ ...args, nonDeskCommits: [] });
     return {
       ...row,
-      lag: f.lag,
+      lag,
       covered: true,
       ok: v.ok,
       clause: clauseOf(v),
@@ -91,7 +105,8 @@ export function renderReplay(rows) {
   const lines = [];
   const red = rows.filter((r) => r.red);
   for (const r of red) {
-    const head = `RED #${r.pr} ${String(r.sha).slice(0, 10)} ${r.subject ?? ""}`.trim();
+    const head =
+      `RED #${r.pr} ${String(r.sha).slice(0, 10)} ${r.subject ?? ""}${r.failed?.length ? ` [failed: ${r.failed.join(", ")}]` : ""}`.trim();
     if (r.unknown) lines.push(`${head}: UNKNOWN, tested base unreadable (${r.detail})`);
     else if (!r.covered)
       lines.push(
@@ -150,7 +165,17 @@ function main(argv) {
       console.error(`overlap-replay: ${left} REST calls left (need ${RATE_NEEDED}); not running`),
       3
     );
-  return replayLive({ count, config, repo, repoDir, gh, json: argv.includes("--json") });
+  const forced = flag("--force-lag", null);
+  return replayLive({
+    count,
+    config,
+    repo,
+    repoDir,
+    gh,
+    json: argv.includes("--json"),
+    forceLag: forced === null ? null : Number(forced),
+    assumeDesk: argv.includes("--assume-desk"),
+  });
 }
 
 function ghRunGit(repoDir, args) {
@@ -162,7 +187,7 @@ function ghRunGit(repoDir, args) {
   });
 }
 
-function replayLive({ count, config, repo, repoDir, gh, json }) {
+function replayLive({ count, config, repo, repoDir, gh, json, forceLag, assumeDesk }) {
   ghRunGit(repoDir, ["fetch", "-q", "origin", "master"]);
   const US = String.fromCharCode(31);
   const log = ghRunGit(repoDir, [
@@ -179,10 +204,13 @@ function replayLive({ count, config, repo, repoDir, gh, json }) {
       const [sha, parents, subject] = l.split(US);
       return { sha, parent: parents.split(" ")[0], subject, pr: prOf(subject) };
     });
+  const failedBy = new Map();
   const stateOf = (sha) => {
     const runs =
       ghJson(gh, ["api", `repos/${repo}/commits/${sha}/check-runs?per_page=100`]).check_runs ?? [];
-    return commitState(runs).state;
+    const cs = commitState(runs);
+    failedBy.set(sha, cs.failing);
+    return cs.state;
   };
   const states = log.map((m) => stateOf(m.sha));
   const merges = log.slice(0, count);
@@ -192,14 +220,15 @@ function replayLive({ count, config, repo, repoDir, gh, json }) {
   const deskShas = new Set(); // the desk has merged almost nothing yet; every hand merge counts as non-desk
   const facts = (m) => {
     const red = turned.has(m.sha);
+    const failed = red ? (failedBy.get(m.sha) ?? []) : [];
     try {
       const head = m.pr
         ? ghJson(gh, ["pr", "view", String(m.pr), "--repo", repo, "--json", "headRefOid"])
             .headRefOid
         : null;
-      if (!head) return { red, base: null, baseError: "no PR number in the squash title" };
+      if (!head) return { red, failed, base: null, baseError: "no PR number in the squash title" };
       const tb = testedBase(gh, repo, head);
-      if (tb.error) return { red, base: null, baseError: tb.error };
+      if (tb.error) return { red, failed, base: null, baseError: tb.error };
       const count_ = ghRunGit(repoDir, ["rev-list", "--count", `${tb.base}..${m.parent}`]).trim();
       const lag = Number(count_);
       const paths = ghRunGit(repoDir, ["diff", "--name-only", "--no-renames", m.parent, m.sha])
@@ -207,6 +236,7 @@ function replayLive({ count, config, repo, repoDir, gh, json }) {
         .filter(Boolean);
       return {
         red,
+        failed,
         base: tb.base,
         lag,
         paths,
@@ -218,6 +248,7 @@ function replayLive({ count, config, repo, repoDir, gh, json }) {
     } catch (e) {
       return {
         red,
+        failed,
         base: null,
         baseError: String(e.message ?? e)
           .split(String.fromCharCode(10))[0]
@@ -225,7 +256,7 @@ function replayLive({ count, config, repo, repoDir, gh, json }) {
       };
     }
   };
-  const rows = replayRows({ merges, deskShas, config, factsOf: facts });
+  const rows = replayRows({ merges, deskShas, config, factsOf: facts, forceLag, assumeDesk });
   const out = renderReplay(rows);
   console.log(json ? JSON.stringify(rows) : out.text);
   return out.exitCode;

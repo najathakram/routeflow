@@ -223,7 +223,17 @@ export function readSeatQueue(
     try {
       t = JSON.parse(readFileSync(file, "utf8"));
     } catch {
-      continue; // being written (or broken): not counted; a crashed writer's pid check reaps nothing here
+      // Being written, or broken: not counted. A crash or reboot mid-write leaves a ticket of NUL bytes that never
+      // parses (B1606), so one last written before this boot or over TICKET_STALE_MS ago is reaped; a live writer
+      // rewrites its ticket every 30 s, so its mtime is always fresh.
+      let mtimeMs = null;
+      try {
+        mtimeMs = statSync(file).mtimeMs;
+      } catch {
+        continue; // gone already
+      }
+      if (mtimeMs < boot - 5000 || now - mtimeMs > TICKET_STALE_MS) quietRm(file);
+      continue;
     }
     const stale =
       !t ||
@@ -560,8 +570,13 @@ export function enterVerifySeat({
       release: () => {},
     };
   if (parent) log(parent.note);
-  const { cap, source: capSource, notes: capNotes } = capInfo();
-  for (const n of capNotes) log(`verify-cap: note: ${n}; the cap comes from the next source.`);
+  // The cap is read again on every pass of the wait (below): a waiter that read it once kept the old cap for its
+  // whole wait. 12-02: limits.json went from 4 to 6 seats while the queue head waited; it saw "4 of 4" and never
+  // took seat 5 or 6, and every later waiter stood behind it.
+  const firstCap = capInfo();
+  let { cap, source: capSource } = firstCap;
+  for (const n of firstCap.notes)
+    log(`verify-cap: note: ${n}; the cap comes from the next source.`);
   const start = now();
   // The seat wait is a NO-PROGRESS timeout (lead 2026-12-02): it ends only when this waiter's place in the queue
   // has not improved for the whole wait. A fixed deadline from enqueue refused every waiter past about position 5
@@ -651,7 +666,14 @@ export function enterVerifySeat({
   };
 
   let got;
-  for (;;) {
+  const rereadCap = () => {
+    const next = capInfo();
+    if (next.cap !== cap)
+      log(`verify-cap: cap changed while waiting: ${cap} -> ${next.cap} (${next.source}).`);
+    ({ cap, source: capSource } = next);
+  };
+  for (let pass = 0; ; pass++) {
+    if (pass) rereadCap();
     try {
       // The seat records its queue ticket, so a waiter can tell a FIFO holder from one that never queued.
       got = trySeat({

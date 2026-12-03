@@ -200,6 +200,7 @@ async function desk(w, extra = {}, tier = 1, argv = ["--apply"], dir = tmp(), op
     tierOf: async () => ({ tier, reason: "test" }),
     log: { log: (s) => lines.push(s) },
     now: opts.now ?? (() => new Date(T0)),
+    machine: "pc",
     // file text at the PR head / on master for the overlap import scan; none = every file reads empty
     overlapSources: opts.sources ?? { readPr: () => "", readMaster: () => "", commits: () => [] },
   });
@@ -785,15 +786,37 @@ test("F3b: commits the desk merged itself (desk-state recentMerges) do not count
   });
   assert.ok(r.merged, r.lines);
 });
-test("the shipped config keeps the wider window OFF: 43 behind with no overlap is refused at 20", async () => {
+test("the shipped config has the overlap rule on: 43 behind with no overlap merges, a same-service overlap and 61 behind refuse", async () => {
+  assert.equal(
+    config.overlapRuleOn,
+    true,
+    "flipped in its own diff, after D0 (#4831) was on master",
+  );
   const w = world({
     testedLag: 43,
     files: [{ filename: "apps/web/lib/list-shell.ts" }],
     delta: ["docs/x.md"],
   });
-  assert.equal(config.overlapRuleOn, false, "flip it in its own diff, after D0 is on master");
-  const r = await refusedBy(w, "tested-base-fresh");
-  assert.match(r.lines, /43 behind master \(max 20\); needs a fresh Verify \(close\+reopen\)/);
+  const r = await desk(w);
+  assert.ok(r.merged, r.lines);
+  // the same service changed since the tested base: the shipped rule names the overlap and refuses
+  const same = await refusedBy(
+    world({
+      testedLag: 43,
+      files: [{ filename: "apps/api/src/orders/orders.service.ts" }],
+      delta: ["apps/api/src/orders/order-items.service.ts"],
+    }),
+    "tested-base-fresh",
+  );
+  assert.match(same.lines, /same module/);
+  await refusedBy(
+    world({
+      testedLag: 61,
+      files: [{ filename: "apps/web/lib/list-shell.ts" }],
+      delta: ["docs/x.md"],
+    }),
+    "tested-base-fresh",
+  );
 });
 test("with the switch off the desk never builds git sources for a PR more than 20 behind; with it on it does", async () => {
   const calls = [];
@@ -809,7 +832,7 @@ test("with the switch off the desk never builds git sources for a PR more than 2
       files: [{ filename: "apps/web/lib/list-shell.ts" }],
       delta: ["docs/x.md"],
     });
-  const off = await desk(mk(), {}, 1, ["--apply"], tmp(), { sources });
+  const off = await desk(mk(), { overlapRuleOn: false }, 1, ["--apply"], tmp(), { sources });
   assert.ok(!off.merged);
   assert.deepEqual(calls, [], "the switch is off: no git read, no REST read");
   const on = await desk(mk(), ON, 1, ["--apply"], tmp(), { sources });
@@ -818,7 +841,8 @@ test("with the switch off the desk never builds git sources for a PR more than 2
 });
 test("PLANTED code PR whose CI tested a base > maxBehindBy, diverged, or unknown: refused by tested-base-fresh", async () => {
   assert.match(
-    (await refusedBy(world({ testedLag: 21 }), "tested-base-fresh")).lines,
+    (await refusedBy(world({ testedLag: 21 }), "tested-base-fresh", { overlapRuleOn: false }))
+      .lines,
     /21 behind master \(max 20\); needs a fresh Verify \(close\+reopen\)/,
   );
   await refusedBy(world({ testedLag: "diverged" }), "tested-base-fresh");
@@ -1214,6 +1238,52 @@ test("B2 train: a merge is recorded with its files for the next PR's overlap che
   );
 });
 
+// Hygiene program B2: a confirmed squash queues the PR's branch for the folder prune (janitor --from-queue).
+test("tree-prune: a confirmed squash queues the PR's branch with machine, pr, heads and merge commit", async () => {
+  const w = world({ row: { headRefName: "feat/x-9000" } });
+  const r = await desk(w);
+  assert.ok(r.merged, r.lines);
+  assert.ok(
+    w.calls.some((c) => /pr list/.test(c) && /headRefName/.test(c)),
+    "the open-PR list must ask for headRefName",
+  );
+  const q = fs
+    .readFileSync(path.join(r.dir, "prune-queue.jsonl"), "utf8")
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l));
+  assert.equal(q.length, 1);
+  assert.deepEqual(
+    [q[0].machine, q[0].pr, q[0].headRef, q[0].headSha, q[0].mergeCommit],
+    ["pc", 9000, "feat/x-9000", SHA, "c".repeat(40)],
+  );
+  assert.ok(fs.existsSync(path.join(r.dir, "prune-queue.start")), "the 24 h clock starts");
+});
+test("tree-prune: a refused PR and a dry run queue nothing", async () => {
+  const refused = await desk(world({ row: { headRefName: "feat/x" }, draft: true }));
+  assert.ok(!refused.merged);
+  assert.equal(fs.existsSync(path.join(refused.dir, "prune-queue.jsonl")), false);
+  const dry = await desk(world({ row: { headRefName: "feat/x" } }), {}, 1, []);
+  assert.equal(fs.existsSync(path.join(dry.dir, "prune-queue.jsonl")), false);
+});
+test("tree-prune: a PR row with no branch name queues nothing and the merge still stands", async () => {
+  const r = await desk(world());
+  assert.ok(r.merged, r.lines);
+  assert.equal(fs.existsSync(path.join(r.dir, "prune-queue.jsonl")), false);
+  assert.equal(JSON.parse(r.state).recentMerges.length, 1);
+});
+test("tree-prune: a queue that cannot be written never blocks or unrecords the merge", async () => {
+  const dir = tmp();
+  fs.mkdirSync(path.join(dir, "prune-queue.jsonl")); // a directory where the file should be: append fails
+  const r = await desk(world({ row: { headRefName: "feat/x" } }), {}, 1, ["--apply"], dir);
+  assert.ok(r.merged, r.lines);
+  assert.equal(
+    JSON.parse(r.state).recentMerges.length,
+    1,
+    "the merge is saved before the queue write",
+  );
+  assert.match(r.lines, /prune queue/i, "the failure is said, not hidden");
+});
 // Builder ≠ reader, machine-checked: a VERDICT line may end "· sess=<id>" (review-queue.mjs verdict-line adds it).
 const vs = (r, seat, sess) =>
   `VERDICT ${r} · ${seat} · #9000 at ${SHA} · PASS · sess=${sess}\n\nbody`;
