@@ -1,3 +1,4 @@
+import { roundMoney } from "@routeflow/pricing";
 import { formatMoney } from "../../messaging/messaging.helpers";
 import { csvCell } from "../stage/issues-csv";
 import type { OpeningPlan, OpeningPlanCustomer, OpeningPlanItem } from "./opening-post-plan";
@@ -63,7 +64,7 @@ export function renderDryRunCsv(plan: OpeningPlan): string {
         i.sourceNumber,
         i.docDate,
         i.dueDate,
-        (i.amountCents / 100).toFixed(2),
+        roundMoney(i.amountCents / 100).toFixed(2),
         i.state,
         c.hold?.code ?? null,
       ]
