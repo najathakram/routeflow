@@ -30,6 +30,7 @@ import {
   seatTicketName,
   SEAT_HELD_ENV,
   SEAT_TIMEOUT_EXIT_CODE,
+  TICKET_STALE_MS,
   enterVerifySeat,
   heldSeatFromEnv,
   maxWaitMs,
@@ -771,6 +772,26 @@ test("FIFO: a stale ticket (no heartbeat for over 2 min) does not block", () => 
   assert.equal(r.ok, true);
   assert.deepEqual(queueNames(dir), []);
   r.release();
+});
+
+// B1606 (12-03): a crash or reboot mid-write leaves a ticket full of NUL bytes. It never parses, so it was skipped
+// as "being written" and never removed: 8 such tickets sat in the PC queue after the 12-02 reboots.
+test("B1606: an unparsable ticket older than this boot or TICKET_STALE_MS is reaped; a fresh one is left alone", () => {
+  const dir = tmp("seats-fifo-");
+  const q = join(dir, SEAT_QUEUE_DIR);
+  mkdirSync(q, { recursive: true });
+  const nul = (name, mtimeMs) => {
+    const p = join(q, name);
+    writeFileSync(p, Buffer.alloc(118)); // what a crash leaves: the size of a ticket, all NUL bytes
+    utimesSync(p, new Date(mtimeMs), new Date(mtimeMs));
+  };
+  const now = Date.now();
+  const boot = now - 30_000; // this boot began 30 s ago
+  nul("000000000000001-1-preboot.json", now - 60_000); // before this boot, though under TICKET_STALE_MS old
+  nul("000000000000002-2-oldbeat.json", now - TICKET_STALE_MS - 60_000);
+  nul("000000000000003-3-writing.json", now); // a writer mid-write: never reaped
+  assert.deepEqual(readSeatQueue(dir, { now, boot }), []);
+  assert.deepEqual(queueNames(dir), ["000000000000003-3-writing.json"]);
 });
 
 test("priority: RF_HEAVY_SLOT_PRIORITY=high goes ahead of an older NORMAL waiter, FIFO behind an older HIGH one", () => {

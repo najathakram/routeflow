@@ -2042,7 +2042,7 @@ export class InvoicesService {
           ...revisionSides(pd.draft, pd.draft.items, inv), // IF-2b: full before/after values
           linesChanged: countLinesChanged(pd.draft.items ?? [], pd.itemsData),
           paid: splitConfirmed(pd.draft.payments).cash, // external money only
-          extra: opts?.sale?.auditExtra(pd.draft.id, pd.draft.items ?? [], inv.items ?? []),
+          extra: opts?.sale?.auditExtra(pd.draft.id),
         });
       // Re-sync the regulated-sales ledger to the rebuilt qty (no-op for non-regulated).
       await this.resyncInvoiceLedger(pd.draft.id, order.id, inv.items ?? [], db);
