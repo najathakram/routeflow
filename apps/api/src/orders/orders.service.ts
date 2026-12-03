@@ -44,10 +44,7 @@ import {
   type CategoryTaxType,
   type PromotionRule,
 } from "@routeflow/pricing";
-import {
-  loadCustomerPriceHistory,
-  type CustomerPriceHistory,
-} from "./customer-price-history-query";
+import { type CustomerPriceHistory } from "./customer-price-history-query";
 import { lockRowsNoWait, type LockMode } from "../common/db-locks";
 import { retryCreditTx } from "../common/tx-retry";
 import { stockTxBounded } from "../common/stock-tx";
@@ -246,7 +243,7 @@ import * as flags from "./offline/review-flags";
 import { resolveLineUnits } from "../products/line-units";
 import * as unitLines from "./unit-line-build";
 import * as unitEdit from "./unit-line-edit";
-import { customerPricing, omitCustomerLayerHistory } from "./units-prices-v2";
+import { buyerRememberedPrices, customerPricing } from "./units-prices-v2";
 import { loadCategoryMapForProducts } from "./category-map";
 import { assertBuyerCartPricesCurrent } from "./buyer-cart-price-check";
 import { syncOrderLineCompositions } from "./order-composition";
@@ -426,9 +423,7 @@ export class OrdersService implements OnApplicationBootstrap {
    * and `distinct: productId` would let a newer Case row shadow a real pack override.
    */
   async getCustomerPriceHistory(customerId: string): Promise<CustomerPriceHistory> {
-    const history = await loadCustomerPriceHistory(this.prisma.forTenant(), customerId);
-    // S19 R3 (SA-811a): a pack in the customer layer pre-fills the resolver's price, never the last-given one.
-    return omitCustomerLayerHistory(this, customerId, history);
+    return buyerRememberedPrices(this, customerId);
   }
 
   private fulfilDeps() {

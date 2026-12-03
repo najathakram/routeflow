@@ -20,8 +20,20 @@ export function buyerSearchWhere(search: string): Record<string, unknown> {
   };
 }
 
+/**
+ * B1608: "no category of its own" is null OR blank (''). Categories are stored as typed, so a cleared field can
+ * save ''. The one rule for every buyer read that falls back to the family's category: the filter, the category
+ * list and the rail counts.
+ */
+export const BUYER_NO_OWN_CATEGORY = { OR: [{ category: null }, { category: "" }] };
+
+/** A product with no category of its own whose family has one: it counts and lists under the family's. */
+export const BUYER_INHERITS_FAMILY_CATEGORY = {
+  AND: [BUYER_NO_OWN_CATEGORY, { parent: { category: { not: null } } }],
+};
+
 /** The product's own category, or (when it has none) its family's. Case-insensitive like the staff list. */
 export function buyerCategoryWhere(category: string): Record<string, unknown> {
   const eq = { equals: category, mode: "insensitive" as const };
-  return { OR: [{ category: eq }, { category: null, parent: { category: eq } }] };
+  return { OR: [{ category: eq }, { AND: [BUYER_NO_OWN_CATEGORY, { parent: { category: eq } }] }] };
 }

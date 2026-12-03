@@ -53,6 +53,24 @@ import { AfterCommit } from "../common/after-commit";
 import { entitlementAuthorityFromEntitlements } from "../testing/entitlement-authority-provider";
 import { TILL_ADMIN } from "../testing/till-user";
 
+import * as checkBounce from "./check-bounce";
+import { withAfterCommit as openTx } from "../common/after-commit";
+
+// W-1473 C3: these pins drive setCheckStatus's own clicked-row path on a mocked client (rows without relations), so the
+// whole-check plan is off here (the same transaction, no customer lock, a null plan); check-bounce.db.spec.ts and
+// check-bounce.spec.ts pin the plan, its locks and its writes.
+beforeEach(() => {
+  jest
+    .spyOn(checkBounce, "runCheckStatusTx")
+    .mockImplementation((prisma: any, _args, fn) =>
+      openTx(prisma, (tx, after) => fn(tx, after, null)),
+    );
+});
+
+/** What `invoice.update({ data: { items: { create } }, include: { items: true } })` returns: the created lines as rows. */
+const rowsOf = (items: any) =>
+  (items?.create ?? []).map((l: any, i: number) => ({ id: `item-${i + 1}`, ...l }));
+
 describe("InvoicesService — #2175 realtime emits leave the transaction only after it commits", () => {
   let service: InvoicesService;
   let prisma: ReturnType<typeof createMockPrisma>;
@@ -229,8 +247,12 @@ describe("InvoicesService — #2175 realtime emits leave the transaction only af
     {
       name: "deletePayment",
       arrange: () => {
-        prisma.invoice.findUnique.mockResolvedValue(invoiceRow({ payments: [paidRow()] }));
-        prisma.invoicePayment.delete.mockResolvedValue({});
+        // W-1503 H-3: a staff delete voids through voidPaymentInTx (it reads the row again under the lock)
+        prisma.invoicePayment.findFirst.mockResolvedValue(paidRow());
+        prisma.invoicePayment.update.mockResolvedValue({});
+        prisma.invoice.findUnique.mockResolvedValue(
+          invoiceRow({ payments: [paidRow()], order: { routeRunId: null, routeRunStopId: null } }),
+        );
         prisma.invoice.update.mockResolvedValue(invoiceRow());
       },
       act: () => service.deletePayment("inv-1", "pay-1", TILL_ADMIN),
@@ -501,7 +523,8 @@ describe("InvoicesService — #2175 realtime emits leave the transaction only af
       prisma.customer.findFirst.mockResolvedValue({ isTaxExempt: false });
       prisma.invoiceItem.deleteMany.mockResolvedValue({});
       prisma.invoice.update.mockImplementation((args: any) =>
-        Promise.resolve({ id: "inv-dep", ...args.data }),
+        // `include: { items: true }`: the update returns the lines it created as rows (IF-2b reads them).
+        Promise.resolve({ id: "inv-dep", ...args.data, items: rowsOf(args.data.items) }),
       );
       prisma.orderItem.findMany.mockResolvedValue([{ id: "li1" }]);
       prisma.orderItem.update.mockResolvedValue({});

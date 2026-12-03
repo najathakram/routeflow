@@ -31,6 +31,7 @@ const TX_FILES = [
   "apps/api/src/invoices/invoice-write-off-backfill.ts",
   "apps/api/src/invoices/invoice-write-off.ts",
   "apps/api/src/invoices/invoices.service.ts",
+  "apps/api/src/invoices/check-bounce.ts",
   "apps/api/src/invoices/issued-invoice-edit.ts",
   "apps/api/src/invoices/locked-invoice-edit.ts",
   "apps/api/src/invoices/order-billing-lock.ts",

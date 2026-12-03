@@ -87,13 +87,7 @@ Every row here is a pointer, not a description — open the linked file for the 
 | Order drafts: autosave, local mirror, resume | [`api`](api/codemap-refresh-2026-11-22.md#order-drafts) → `drafts/drafts.service.ts`; web `lib/order-draft/engine.ts` |
 | Payment receipts: idempotency key, ref dedupe, edit | [`api`](api/codemap-refresh-2026-11-22.md#payment-receipts) → `invoices/payment-idempotency.ts`, `payment-ref-dedupe.ts` |
 | Billing catch-up: claim, plan, checkout | [`api`](api/codemap-refresh-2026-11-22.md#billing-catchup) → `billing/catchup-claim.ts`, `catchup-plan.ts`, `catchup-checkout.service.ts` |
-| Landed w49 (11-26): far-from-list price note (web), brand seam for mail and layout (api) | [`web`](web/landing-2026-11-26-w49.md), [`api`](api/landing-2026-11-26-w49.md) |
-| Landed w51 (11-27), packages: invoice status colour, word and legend; payment terms (Net 7 to Net 365) | [`packages`](packages/landing-2026-11-27-w51.md) |
-| Landed w51 (11-27), api: delivered-line correction, tenant buckets, staff invoice copy, QuickBooks history tables | [`api`](api/landing-2026-11-27-w51.md) |
-| Landed w52 (11-28): card-first gate, self-serve plan pick, admin edit of a SENT invoice, verify job cap | [`api`](api/landing-2026-11-28-w52.md) |
-| Landed w53 (11-28): merge-lock recheck, ledger payment refuses a DRAFT, verify session kill, corrected-units figures | [`api`](api/landing-2026-11-28-w53.md) |
-| Landed w54 (11-29), api: link-pending holds, PO receive duplicate line, history import staging, stop age/ID rule, tester intake | [`api`](api/landing-2026-11-29-w54.md) |
-| Landed w54 (11-29), packages: subscription term helpers (prorate, run-rate, yearSaving) | [`packages`](packages/landing-2026-11-29-w54.md) |
+| Landed windows w38 to w54 (11-21 to 11-29), one note per window and area | TOC tables in [`api`](api.md), [`web`](web.md), [`packages`](packages.md) |
 | Never-billed return split (truck returns, billed part only) | [`api`](api/landing-2026-11-30-w55.md) → `src/returns/never-billed-split.ts` |
 | Invoice line grouping seed, frozen category label | [`api`](api/landing-2026-11-30-w55.md) → `src/invoices/invoice-line-grouping.ts` |
 | Invoice lines grouped into category sections | [`packages`](packages/landing-2026-11-30-w55.md) → `pricing/src/invoice-line-groups.ts` |
@@ -119,6 +113,18 @@ Every row here is a pointer, not a description — open the linked file for the 
 | Master-green probe, rate-limit floor (exit 3), fleet job runner `amberExitCodes` | [`api`](api/landing-2026-12-02-infra-ci.md) → `scripts/ci/master-green.mjs`, `scripts/fleet/jobs.mjs` |
 | Refresh token carrier order (body first, cookie stand-in) | [`api`](api/landing-2026-12-02-b355.md) → `src/auth/refresh-credential.ts` |
 | Ops specs-lock lease, one views writer per ops home | [`api`](api/landing-2026-12-02-ops-4835.md) → `tools/ops-monitor/lib/store.mjs`, `lib/single-instance.mjs` |
+| Audit history and activity routes (W-1504) | [`api`](api/landing-2026-12-02-w57a.md) → `src/audit/`, `users/people-audit.ts`, `system-config/settings-audit.ts` |
+| Plan checkout, dunning prep, card-payer fee email (AUTOPAY-1) | [`api`](api/landing-2026-12-02-w57b.md) → `src/billing/` |
+| Credit limit on plain invoice send and raise (C-2) | [`api`](api/landing-2026-12-02-w57b.md) → `src/invoices/`; web `CreditLimitGuardDialog.tsx` |
+| Invoice-led edits of shipped lines (IF-1S PR 2 engine) | [`api`](api/landing-2026-12-02-w57b.md) → `src/invoices/`, `src/orders/` |
+| Two-fact invoice status helper (web and mobile) | [`packages`](packages/landing-2026-12-02-w57.md) → `packages/types/invoice-status-two-fact.ts` |
+| Sidebar editor, menu layout save (W-1499) | [`web`](web/landing-2026-12-02-w57.md) → Settings > Sidebar; [`api`](api/landing-2026-12-02-w57a.md) layout audit |
+| Customer payment form drawn from the preview plan (W-1503 A5) | [`web`](web/landing-2026-12-02-w57.md) → `components/CustomerRecordPaymentModal.tsx` |
+| Rows per page on lists (person, then business, then 20) | [`api`](api/landing-2026-12-03-w58.md) → `src/system-config/list-page-size.ts`; web `components/list-kit/useListPageSize.ts` |
+| Products import reads its own export back (B1567) | [`api`](api/landing-2026-12-03-w58.md) → `src/import/product-export-round-trip.ts`, `products-import-match.ts` |
+| DB lane run that collected 0 tests fails (B1614) | [`api`](api/landing-2026-12-03-w58.md) → `apps/api/scripts/run-db-tests.mjs` |
+| Buyer shown price on tiles, one composition (B1246) | [`api`](api/landing-2026-12-03-w58.md) → `src/orders/units-prices-v2.ts` `buyerShownPrice` |
+| Stock reset preview (562 S2a) | [`api`](api/landing-2026-12-03-w58.md) → `src/inventory/`; [`packages`](packages/landing-2026-12-03-w58.md) |
 
 - **Verification layers:** 4 — `npm run verify` (types+lint+test) → `post-deploy-check`
   (read-only authenticated probe) → `feature-smoke` (write-path, approved test tenant only) →
