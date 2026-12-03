@@ -225,6 +225,11 @@ export class BillingNotificationService {
     );
   }
 
+  /** #4963 M2: true when this claim was already taken (a notice went out); a failed read is false, so the walk reads on. */
+  async alreadyClaimed(tenantId: string, c: { milestone: string; key: string }): Promise<boolean> {
+    return this.claimed(tenantId, c);
+  }
+
   /** AUTOPAY-1 PR-N2: the `trial_ended` / `no_card` email through N1's claim; the link is built before the claim. */
   async notifyPlanNotice(tenantId: string, notice: PlanNotice): Promise<RfInvoiceDeliveryResult> {
     const { milestone, key } = planNoticeClaim(notice);
