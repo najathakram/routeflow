@@ -109,8 +109,8 @@ const SITES: Site[] = [
     caller: "InvoicesController.recordPayment, counter-sale tender, pickup-complete",
   },
   {
-    file: "invoices/invoices.service.ts",
-    fn: "recordDeliveryPaymentInTx",
+    file: "invoices/delivery-payment-writer.ts", // W-1503 A4: moved from InvoicesService.recordDeliveryPaymentInTx
+    fn: "recordDeliveryPayment",
     gate: "EXEMPT",
     why: "the driver holds the cash at the door: refusing would lose the record of money already taken.",
     caller:
