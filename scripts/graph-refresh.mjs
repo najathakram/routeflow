@@ -27,7 +27,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { findPython, probePort } from "./graph.mjs";
 import { PATIENT } from "./lib/graph-python.mjs";
-import { buildTimeoutMs, slotRun } from "./lib/graph-limits.mjs";
+import { buildTimeoutMs, MCP_CALL_MS, slotRun, STEP_TIMEOUT_MS } from "./lib/graph-limits.mjs";
 import { stampGraph } from "./lib/graph-stamp.mjs";
 
 const require = createRequire(import.meta.url);
@@ -100,7 +100,7 @@ function git(host, ...args) {
       stdout: execFileSync("git", ["-C", host, ...args], {
         encoding: "utf8",
         stdio: ["ignore", "pipe", "pipe"],
-        timeout: 600_000,
+        timeout: STEP_TIMEOUT_MS,
       }),
     };
   } catch (e) {
@@ -277,7 +277,7 @@ async function warmServer(port) {
       method: "POST",
       headers: { ...headers, ...extra },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(120_000),
+      signal: AbortSignal.timeout(MCP_CALL_MS),
     });
   const init = await post({
     jsonrpc: "2.0",
@@ -370,7 +370,7 @@ function runCanary(host, graph) {
     cwd: host,
     encoding: "utf8",
     env: { ...process.env, GRAPHIFY_GRAPH: graph, GRAPHIFY_OFF: "" },
-    timeout: 600_000,
+    timeout: STEP_TIMEOUT_MS,
     maxBuffer: 16 * 1024 * 1024,
   });
   try {

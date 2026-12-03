@@ -6,8 +6,25 @@ import { PATIENT } from "./graph-python.mjs";
 
 const HOUR_MS = 3600 * 1000;
 const MIN_MS = 60_000;
-/** Checkout, overlay, canary, BUILT_AT and backup pruning around the build itself. */
-const AROUND_BUILD_MS = 15 * MIN_MS;
+/** Hard timeout of each git call and of the canary in graph-refresh (imported there, so the two cannot drift). */
+export const STEP_TIMEOUT_MS = 10 * MIN_MS;
+/** Timeout of one MCP call when graph-refresh warms the server after a build. */
+export const MCP_CALL_MS = 2 * MIN_MS;
+/** The steps around a build that can each run to STEP_TIMEOUT_MS: git fetch, git checkout, the canary. */
+const LONG_STEPS = 3;
+/** Server restart after a build: a 3 s pause, up to 60 one-second port probes, then 3 warm-up MCP calls. */
+const RESTART_MS = 3000 + 60 * 1000 + 3 * MCP_CALL_MS;
+/** The quick reads (git status / rev-parse / rev-list), the overlay, BUILT_AT and backup pruning. */
+const QUICK_STEPS_MS = 2 * MIN_MS;
+
+/**
+ * Everything one refresh does around the build itself, at each step's own limit. Derived rather than a fixed
+ * guess: the old fixed 15 min was below fetch + checkout + canary at their 10 min timeouts (R-1353 addendum),
+ * so a slow canary could be killed at the slot cap before BUILT_AT was written.
+ */
+export function aroundBuildMs() {
+  return LONG_STEPS * STEP_TIMEOUT_MS + RESTART_MS + QUICK_STEPS_MS;
+}
 
 /**
  * An incremental update (a few dozen files) gets one hour: past that something is wrong. A full rebuild
@@ -25,7 +42,7 @@ export function patientProbeMs(p = PATIENT) {
 
 /** The longest one refresh can run once it starts: probe + build + the steps around it. */
 export function refreshRunMs(incremental) {
-  return patientProbeMs() + buildTimeoutMs(incremental) + AROUND_BUILD_MS;
+  return patientProbeMs() + buildTimeoutMs(incremental) + aroundBuildMs();
 }
 
 /**

@@ -451,8 +451,11 @@ test("canary: an unreadable file is kept (a read error never flatters recall)", 
 // always sits. The probe now retries, and a candidate that exists but never answered is named in the alert.
 import { findPython, pythonProbe, PATIENT } from "../lib/graph-python.mjs";
 import {
+  aroundBuildMs,
   buildTimeoutMs,
+  MCP_CALL_MS,
   patientProbeMs,
+  STEP_TIMEOUT_MS,
   refreshRunMs,
   slotEnv,
   slotHoldMin,
@@ -673,6 +676,21 @@ test("slotRun: the full refresh runs in heavy-slot with the hold cap in its env 
   assert.equal(opts.env.RF_HEAVY_SLOT_MAX_HOLD_MIN, String(slotHoldMin()));
   assert.equal(opts.env.KEEP, "1");
   assert.ok(parseMaxHoldMs(opts.env.RF_HEAVY_SLOT_MAX_HOLD_MIN) >= refreshRunMs(false));
+});
+
+// R-1353 addendum: git fetch, git checkout and the canary each run under a 10 min hard timeout, so the worst full
+// run is probe 8.5 + fetch 10 + checkout 10 + build 180 + canary 10 = 218.5 min before the server restart. A fixed
+// 15 min allowance let a slow canary be killed before BUILT_AT was written.
+test("aroundBuildMs: derived from the step timeouts, so the hold cap covers fetch + checkout + canary at their limits", () => {
+  assert.equal(STEP_TIMEOUT_MS, 600_000);
+  assert.equal(MCP_CALL_MS, 120_000);
+  assert.ok(aroundBuildMs() >= 3 * STEP_TIMEOUT_MS + 3 * MCP_CALL_MS);
+  assert.equal(refreshRunMs(false), patientProbeMs() + buildTimeoutMs(false) + aroundBuildMs());
+  assert.ok(
+    slotHoldMin() * 60_000 >= patientProbeMs() + 3 * STEP_TIMEOUT_MS + buildTimeoutMs(false),
+  );
+  assert.ok(slotHoldMin() >= 219); // the 218.5 min worst case, whole minutes
+  assert.equal(STALE_RUN_MIN.full, 360);
 });
 
 test("STALE_RUN_MIN: an incremental may run its hour plus the probe; a full covers the slot hold plus a queue wait", () => {
