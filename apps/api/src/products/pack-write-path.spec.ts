@@ -8,8 +8,9 @@ import { PACK_WRITE_PATH_COMPLETE } from "@routeflow/pricing";
  *
  *   1. A NEW writer outside the write path fails here: use the write path, or add the file to OUTSIDE_WRITERS on purpose.
  *   2. A listed file that no longer writes fails here too, so the list only shrinks as writers move to the write path.
- *   3. `PACK_WRITE_PATH_COMPLETE` may be `true` ONLY when OUTSIDE_WRITERS and NON_PRODUCTION are both empty. The PR that
- *      empties them flips the constant.
+ *   3. `PACK_WRITE_PATH_COMPLETE` may be `true` ONLY when OUTSIDE_WRITERS is empty. NON_PRODUCTION may stay non-empty
+ *      under the three W-930 Lens (a) pins below. The flip PR goes to the owner: it turns on tier discounts and
+ *      order-unit switches for every business.
  *
  * The scan is a text tripwire, not a proof: a non-spec file counts as a writer when it names a column as an object key
  * with a value (not a select flag, type member, orderBy direction or where operator), as a shorthand key or as an
@@ -40,25 +41,45 @@ const OUTSIDE_WRITERS: readonly string[] = [
 
 /**
  * Seeds, scripts and DB-spec fixtures that write the columns directly and never run in a production request (W-930
- * slice 5). Listed apart so the production list above is the real slice-6 backlog. Same rules: only ever shrinks, and the
- * constant flips only when BOTH lists are empty (the flip rule is unchanged until the SA rules on it).
+ * slice 5). Listed apart so the production list above is the real slice-6 backlog. Only ever shrinks, is path-restricted,
+ * and every entry that can write prod rows says how (W-930 Lens (a), pinned below).
  */
 const NON_PRODUCTION: readonly string[] = [
   "apps/api/prisma/seed.ts", // the local `test` tenant seed
-  "apps/api/scripts/demo-seed.js", // builds the routeflow-demo sales-demo tenant
-  "apps/api/scripts/e2e-seed.js", // the Playwright E2E seed
-  "apps/api/scripts/qa-multi-seller.js", // QA multi-seller scenarios on qa-* tenants
+  "apps/api/scripts/demo-seed.js", // builds the routeflow-demo sales-demo tenant; prod rows: packAuto 0, typed prices
+  "apps/api/scripts/e2e-seed.js", // the Playwright E2E seed; prod rows: packAuto 0, typed prices
+  "apps/api/scripts/qa-multi-seller.js", // QA multi-seller scenarios on qa-* tenants; prod rows: packAuto 0, typed prices
   "apps/api/scripts/reset-and-seed.ts", // local-dev reset and seed, production-guarded
   "apps/api/scripts/reset-seed.js", // local-dev reset and seed, production-guarded
   "apps/api/scripts/sales-facts-timing.ts", // a timing script that seeds one tenant with volume data
-  "apps/api/scripts/seed-marketing-screenshot-products.js", // screenshot products on the `test` tenant
-  "apps/api/scripts/seed-test-catalog.js", // a dummy catalog on the `test` tenant
+  "apps/api/scripts/seed-marketing-screenshot-products.js", // screenshot products on the `test` tenant; prod rows: packAuto 0, typed prices
+  "apps/api/scripts/seed-test-catalog.js", // a dummy catalog on the `test` tenant; prod rows: packAuto 0, typed prices
   "apps/api/src/inventory/testing/count-db-harness.ts", // a count DB-spec fixture, never production
   "apps/api/src/inventory/testing/order-stock-world.ts", // a test fixture that seeds stock worlds, never production
   "apps/api/src/inventory/testing/sa802-world.ts", // SA-802 / SA-828 DB-spec fixture (qa-sa802-* tenants), never production
   "apps/api/src/invoices/testing/issued-edit-db-harness.ts", // IF-2a DB-spec fixture that seeds priced products (qa-* tenants), never production
   "apps/api/src/orders/testing/units-fold-db-harness.ts", // a test fixture that seeds units-fold tenants (qa-ufold-*), never production
 ];
+
+/**
+ * W-930 Lens (a): NON_PRODUCTION only ever shrinks. Lower this with the list; never raise it. A new seed or fixture that
+ * writes the columns goes through the write path instead.
+ */
+const NON_PRODUCTION_CEILING = 14;
+
+/** Where a NON_PRODUCTION file may live: scripts, prisma, or a testing/ folder. A src non-testing file is production. */
+const NON_PRODUCTION_PATH = (f: string): boolean =>
+  f.startsWith("apps/api/scripts/") || f.startsWith("apps/api/prisma/") || f.includes("/testing/");
+
+/**
+ * W-930 Lens (a) 3: a NON_PRODUCTION script that can write PRODUCTION rows (demo-seed.js, anything run via `railway run`
+ * or the Railway proxy) either goes through the write path or writes packAuto 0 with typed prices. Its one-line why above
+ * says which ("prod rows: ..."). Today every one leaves packAuto at its default 0 and types all five prices.
+ */
+const PROD_ROWS_WRITE_PATH = "prod rows: write path";
+const PROD_ROWS_TYPED = "prod rows: packAuto 0, typed prices";
+const REACHES_PROD = /railway run|RAILWAY_TCP_PROXY/;
+const ALWAYS_PROD = ["apps/api/scripts/demo-seed.js"];
 
 /** Every listed writer outside the write path, production or not. */
 const LISTED: readonly string[] = [...OUTSIDE_WRITERS, ...NON_PRODUCTION];
@@ -212,21 +233,51 @@ describe("SA-795 (h): writers of the pack price columns", () => {
     expect(
       OUTSIDE_WRITERS.filter((f) => !f.startsWith("apps/api/src/") || f.includes("/testing/")),
     ).toEqual([]);
+    expect(NON_PRODUCTION.filter((f) => !NON_PRODUCTION_PATH(f))).toEqual([]);
+  });
+
+  it("W-930 Lens (a) 1: NON_PRODUCTION is path-restricted (a src non-testing file is refused)", () => {
+    expect(NON_PRODUCTION_PATH("apps/api/src/invoices/invoices.service.ts")).toBe(false);
+    expect(NON_PRODUCTION_PATH("apps/api/src/inventory/testing/x.ts")).toBe(true);
+    expect(NON_PRODUCTION_PATH("apps/api/scripts/x.js")).toBe(true);
+    expect(NON_PRODUCTION_PATH("apps/api/prisma/seed.ts")).toBe(true);
+  });
+
+  it("W-930 Lens (a) 2: NON_PRODUCTION only shrinks (ceiling)", () => {
+    expect(NON_PRODUCTION.length).toBeLessThanOrEqual(NON_PRODUCTION_CEILING);
+  });
+
+  it("W-930 Lens (a) 3: a script that can write prod rows says how, and packAuto-0 claims hold", () => {
+    const self = fs.readFileSync(__filename, "utf8");
+    const whyOf = (f: string) => self.split("\n").find((l) => l.includes(`"${f}", //`)) ?? "";
+    const reaches = NON_PRODUCTION.filter(
+      (f) =>
+        ALWAYS_PROD.includes(f) || REACHES_PROD.test(fs.readFileSync(path.join(REPO, f), "utf8")),
+    );
+    expect(reaches).toEqual(expect.arrayContaining(ALWAYS_PROD));
     expect(
-      NON_PRODUCTION.filter(
-        (f) =>
-          !(
-            f.startsWith("apps/api/scripts/") ||
-            f.startsWith("apps/api/prisma/") ||
-            f.includes("/testing/")
-          ),
+      reaches.filter(
+        (f) => !whyOf(f).includes(PROD_ROWS_TYPED) && !whyOf(f).includes(PROD_ROWS_WRITE_PATH),
       ),
+    ).toEqual([]);
+    // A "packAuto 0" claim is checked: the file never writes a packAuto other than a literal 0.
+    const nonZeroPackAuto = /\bpackAuto\s*:\s*(?!0\b)|\bpackAuto\s*[,}]/;
+    expect(
+      reaches.filter(
+        (f) =>
+          whyOf(f).includes(PROD_ROWS_TYPED) &&
+          nonZeroPackAuto.test(fs.readFileSync(path.join(REPO, f), "utf8")),
+      ),
+    ).toEqual([]);
+    // Only scripts that can reach prod carry a prod-rows why.
+    expect(
+      NON_PRODUCTION.filter((f) => !reaches.includes(f) && /prod rows:/.test(whyOf(f))),
     ).toEqual([]);
   });
 
-  it("the constant is true only when the lists are empty", () => {
-    expect(PACK_WRITE_PATH_COMPLETE && LISTED.length > 0).toBe(false);
-    // Flipped to true, with the list empty, by the PR that moves the last writer onto the write path.
+  it("the constant is true only when no production writer is left", () => {
+    expect(PACK_WRITE_PATH_COMPLETE && OUTSIDE_WRITERS.length > 0).toBe(false);
+    // Not flipped here: the flip PR goes to the owner once OUTSIDE_WRITERS is empty (W-930 Lens (a)).
     expect(PACK_WRITE_PATH_COMPLETE).toBe(false);
   });
 
