@@ -575,6 +575,12 @@ export const API_ERROR_CODES = {
    */
   PAYMENT_BOUNCED_FINAL: "PAYMENT_BOUNCED_FINAL",
   /**
+   * B1618: PATCH /invoices/:id/payments/:paymentId, 409: the stored payment is VOID (bounced included) and the edit changes
+   * its amount, method, reference, paidAt, settledAt or bankCharges. Nothing written; notes stay editable and a reopen
+   * passes only with the stored figures.
+   */
+  PAYMENT_VOID_LOCKED: "PAYMENT_VOID_LOCKED",
+  /**
    * W-1503 H-3 (M2): PATCH /invoices/:id/payments/:paymentId, 409: the payment is VOID and its route stop's at-door
    * over-collection advance was reversed when it was voided (RUN:<run>:STOP:<stop>:REVERSED). Any move out of VOID is
    * refused. Nothing written; record the payment again.
@@ -1035,6 +1041,8 @@ export const API_ERROR_CODES = {
   LEGACY_IMPORT_DOCUMENT_IN_OTHER_BATCH: "LEGACY_IMPORT_DOCUMENT_IN_OTHER_BATCH",
   /** 409 from POST /legacy-import/batches/:id/confirm: the batch staged no document, so there is nothing to confirm. Never shown as '0 imported' (W-1437 A3). */
   LEGACY_IMPORT_NOTHING_STAGED: "LEGACY_IMPORT_NOTHING_STAGED",
+  /** 409 from POST /legacy-import/batches/:id/confirm: the batch holds an opening-items file, and opening balances are posted from opening items, never confirmed as history. Nothing was changed (IF-3b PR6). */
+  LEGACY_IMPORT_OPENING_BATCH: "LEGACY_IMPORT_OPENING_BATCH",
   /** 400 from the history-import upload: no file, an empty file, or the batch already holds the maximum number of files. Nothing was stored (W-1437 A3). */
   LEGACY_IMPORT_FILE_INVALID: "LEGACY_IMPORT_FILE_INVALID",
   /** 409 from ExternalRefService.record: the source id is already confirmed onto a different record, so the binding is never moved. Nothing was written (T45, W-1437 A3). */

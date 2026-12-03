@@ -215,7 +215,7 @@ describe("B1396 inventory: every invoice payment writer goes through the one ref
   const apiSrc = path.join(__dirname, "..");
   const src = (rel: string) => fs.readFileSync(path.join(apiSrc, rel), "utf8");
   const service = src("invoices/invoices.service.ts");
-  // hygiene C1b: moved to invoice-payments.ts (writeInvoicePayment / recordDeliveryPaymentInTx bodies; the service delegates)
+  // hygiene C1b: moved to invoice-payments.ts (the writeInvoicePayment body; the service delegates)
   const payments = src("invoices/invoice-payments.ts");
   const guard = src("invoices/invoice-send-guard.ts");
 
@@ -263,17 +263,15 @@ describe("B1396 inventory: every invoice payment writer goes through the one ref
       "the history import writes imported payments with their imported invoice (out of scope, SA-1326)",
     "import/import.service.ts#importPayments":
       "the history import's payment file (out of scope, SA-1326)",
-    // hygiene C1b: moved to invoice-payments.ts (module function; the service keeps a delegate)
-    "invoices/invoice-payments.ts#recordDeliveryPaymentInTx":
+    // W-1503 A4: moved from InvoicesService.recordDeliveryPaymentInTx
+    "invoices/delivery-payment-writer.ts#recordDeliveryPayment":
       "the delivery writer's ruled issue-first path: it issues a DRAFT to SENT, then pays",
   };
   it("W-1446: every payment create in apps/api/src is behind the one refusal, or on the named allow-list", () => {
     const CREATE = /\binvoicePayment\s*\.\s*(create|createMany|upsert)\s*\(/g;
-    // A class member (2-space indent) or, since hygiene C1b moved the payment writers to invoice-payments.ts, a top-level
-    // (exported) function declaration. A 2-space `if (` / `for (` inside a module function's body is a statement, not a
-    // holder (a class body never has one at that indent, so class-member attribution is unchanged).
+    // a class member, or a top-level function (W-1503 A4's delivery writer); a control keyword is never a declaration
     const METHOD =
-      /^(?:export\s+)?(?:async\s+)?function\s+([A-Za-z0-9_]+)\s*\(|^ {2}(?:(?:private|public|protected|static|async)\s+)*(?!(?:if|for|while|switch|catch)\b)([A-Za-z0-9_]+)\s*\(/gm;
+      /^(?: {2}(?:(?:private|public|protected|static|async)\s+)*(?!(?:for|if|while|switch|catch|return)\b)([A-Za-z0-9_]+)\s*\(|(?:export\s+)?(?:async\s+)?function\s+([A-Za-z0-9_]+)\s*\()/gm;
     const unguarded: string[] = [];
     const seen = new Set<string>();
     const walk = (dir: string) => {

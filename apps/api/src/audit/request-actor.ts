@@ -24,6 +24,26 @@ export function requestAuditActor(): AuditActor {
 }
 
 /**
+ * The actor of a row written for a signed-in principal handed to the writer (W-1503 H-2 `paymentAuditActor`, now shared
+ * by the invoice rows, W-1504 PR-2): that user, and the support admin when impersonating. No user: `via: "SYSTEM"`.
+ */
+export function auditActorOf(
+  user:
+    | { sub?: string | null; role?: string | null; impersonatedBy?: string | null }
+    | null
+    | undefined,
+  via: AuditActor["via"] = "STAFF",
+): AuditActor {
+  const sub = user?.sub ?? null;
+  const ids = auditIdentity(
+    sub,
+    user?.role ?? null,
+    user?.impersonatedBy ?? currentImpersonatedBy(),
+  );
+  return { ...ids, via: sub ? via : "SYSTEM" };
+}
+
+/**
  * R-597 (SA-Q9): who a row names. A platform admin acting directly (a SUPER_ADMIN token, not impersonating) is not
  * tenant staff: the row has no tenant user and names the admin as `impersonatedBy`, so it reads as support in the
  * tenant's trail. Every other token keeps its own ids. Shared by the audit writers and `AuditInterceptor`.

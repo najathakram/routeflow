@@ -32,6 +32,8 @@ import { readInvoiceLayout } from "./invoice-layout";
 import * as acct from "../customers/invoice-account-balance"; // SA-1197: the invoice account block
 import { voidPaymentInTx, type PaymentVoidTxDeps } from "./payment-void-tx";
 import * as voidTx from "./invoice-void-tx"; // W-1504 PR-2: the void core
+import type { VoidInvoiceDto } from "./dto/void-invoice.dto";
+import { auditActorOf } from "../audit/request-actor";
 import * as payAudit from "./payment-audit"; // W-1503 H-2: payment.* audit rows and the void date
 import { reverseAdvanceBalanceInTx } from "../customers/advance-balance-write";
 import { TENANT_ZONE_SELECT, configuredZone, tenantTimeZone } from "../common/tenant-time-zone";
@@ -194,6 +196,7 @@ import {
 import { reconcileSplitOrderDrafts, type SplitReconcileDeps } from "./split-draft-reconcile";
 import { groupOrderLinesForInvoicing } from "./invoice-line-groups";
 import type { SaleEditPort, SaleRevision } from "./correction/sale-revision";
+import * as invAudit from "./invoice-audit";
 import { auditRestatement, countLinesChanged, REVISION_SELECT } from "./invoice-audit";
 import { rebuildKeptItems } from "./kept-invoice-lines";
 import { assertSalesNotLockedForEdit } from "../regulated/filing-lock";
@@ -276,6 +279,7 @@ import { previewInvoiceEdit } from "./invoice-edit-preview";
 import { assertUnitLineSplit } from "../orders/unit-line-split";
 import { prepareUnitLadders } from "../orders/unit-line-build";
 import { StandalonePaymentWriter } from "./standalone-payment-writer";
+import { recordDeliveryPayment, type DeliveryPaymentResult } from "./delivery-payment-writer";
 import { retryCreditTx, retryOnTxConflict } from "../common/tx-retry";
 import { AfterCommit, gatewayFor, withAfterCommit } from "../common/after-commit";
 import {
@@ -304,7 +308,6 @@ import {
 } from "../common/terminal-order-statuses";
 import {
   writeInvoicePayment,
-  recordDeliveryPaymentInTx,
   updatePayment,
   deletePayment,
   setCheckStatus,
@@ -3506,9 +3509,9 @@ export class InvoicesService {
     return voidTx.releaseWalletApplicationsInTx(this.voidDeps(), tx, invoiceId);
   }
 
-  /** W-1504 PR-2: body (the F03/R6/T-B84 atomic claim) in invoice-void-tx.ts (behaviour-neutral move). */
-  async voidInvoiceInTx(tx: any, id: string, orderId: string | null) {
-    return voidTx.voidInvoiceCoreInTx(this.voidDeps(), tx, id, orderId);
+  /** W-1504 PR-2: the ONE void (snapshot, wallet release, the F03/R6/T-B84 claim, invoice.voided row): invoice-void-tx.ts. */
+  async voidInvoiceInTx(tx: any, id: string, orderId: string | null, why: voidTx.InvoiceVoidWhy) {
+    return voidTx.voidInvoiceAndAuditInTx(this.voidDeps(), tx, id, orderId, why);
   }
 
   /** The void core's collaborators; closures so a spy on this service still lands. */
@@ -3522,7 +3525,7 @@ export class InvoicesService {
     };
   }
 
-  async voidInvoice(id: string, user: TillUser) {
+  async voidInvoice(id: string, user: TillUser, dto?: VoidInvoiceDto) {
     await counterPay.voidScope(this.prisma, id, user); // W-870: VOID_SALE on a till invoice
     const inv = await this.prisma.forTenant().invoice.findUnique({
       where: { id },
@@ -3548,10 +3551,12 @@ export class InvoicesService {
           await assertNoCashRefundOnInvoice(tx, id, inv.orderId); // 409 on a cash refund
           const lockedRefusal = voidRefusal(externalPaidOn(locked.payments ?? []));
           if (lockedRefusal) throw new BadRequestException(lockedRefusal);
-          // Wallet money first: a credit applied to this invoice goes back to its note
-          // (spendable again) instead of being stranded on a dead invoice.
-          await this.releaseWalletPaymentsInTx(tx, id);
-          return this.voidInvoiceInTx(tx, id, inv.orderId);
+          // W-1504 PR-2: the wallet release (a credit applied here goes back to its note) runs INSIDE the void, after
+          // its before snapshot; the row names this user and the optional reason.
+          return this.voidInvoiceInTx(tx, id, inv.orderId, {
+            actor: auditActorOf(user),
+            reason: dto?.reason ?? null,
+          });
         },
         // Serializable, matching the orders-side void caller (orders.service.ts ~:2770):
         // the default READ COMMITTED left a window between the cap's findMany/update pair
@@ -3608,8 +3613,8 @@ export class InvoicesService {
   }
 
   /** SA-1508: body in invoice-draft-return.ts (behaviour-neutral move). */
-  async revertInvoiceToDraft(id: string) {
-    return revertInvoiceToDraftFlow(this.draftReturnDeps(), id);
+  async revertInvoiceToDraft(id: string, user?: JwtPayload) {
+    return revertInvoiceToDraftFlow(this.draftReturnDeps(user), id);
   }
 
   /**
@@ -3631,7 +3636,7 @@ export class InvoicesService {
     return reverted;
   }
 
-  async unvoidInvoice(id: string, actor?: JwtPayload, ack?: iGate.Ack) {
+  async unvoidInvoice(id: string, actor?: JwtPayload, ack?: iGate.Ack & { reason?: string }) {
     const inv = await this.findOneOrThrow(id);
     if (inv.status !== InvoiceStatus.VOID) {
       throw new BadRequestException(
@@ -3666,6 +3671,7 @@ export class InvoicesService {
         data: { status: InvoiceStatus.DRAFT },
       });
       await overridden?.stamp(tx, id); // row 460: the staff override of a restricted line
+      await invAudit.auditInvoiceUnvoided(tx, restored, auditActorOf(actor), ack?.reason); // W-1504 PR-2
       await du.clearIssueDisplayUnits(tx, id); // SA-827 rule 5 / B1275: a DRAFT renders live
       // SA-839 F2 (B706): re-book from the items read in this tx, in the UNVOID's period (§3); the void's
       // rows stay. `amendedPeriod` (never a refusal): the void sat in a FILED month (SA-182 shape).
@@ -3677,13 +3683,14 @@ export class InvoicesService {
     });
   }
 
-  async reopenInvoice(id: string) {
-    return reopenInvoiceFlow(this.draftReturnDeps(), id);
+  async reopenInvoice(id: string, user?: JwtPayload) {
+    return reopenInvoiceFlow(this.draftReturnDeps(user), id);
   }
 
   /** The collaborators of the three DRAFT-return routes; closures so a spy on this service still lands. */
-  private draftReturnDeps(): InvoiceDraftReturnDeps {
+  private draftReturnDeps(user?: JwtPayload): InvoiceDraftReturnDeps {
     return {
+      actor: auditActorOf(user), // W-1504 PR-2: the revert / reopen row
       prisma: this.prisma,
       commissionEngine: this.commissionEngine,
       findOneOrThrow: (id) => this.findOneOrThrow(id),
@@ -3960,6 +3967,10 @@ export class InvoicesService {
     return du.loadStopBaseLabels(this.prisma, stop);
   }
 
+  /**
+   * A driver-collected payment at stop completion, inside the caller's transaction. W-1503 A4: the body lives in
+   * `delivery-payment-writer.ts` (one id-sorted lock, the `planAllocation` order, the advance linked to its first row).
+   */
   async recordDeliveryPaymentInTx(
     tx: any,
     after: AfterCommit, // #2175: the caller's queue — its transaction owns the flush
@@ -3969,15 +3980,15 @@ export class InvoicesService {
     catalog: du.DisplayUnitCatalog | null, // SA-967: REQUIRED, loaded BEFORE the tx (loadUnitCatalog); null = legacy
     baseLabels: ReadonlyMap<string, string> | null, // SA-1029: REQUIRED, loaded BEFORE the tx (loadBaseLabels); null = nothing freezes
     context?: { runId?: string; stopId?: string },
-  ): Promise<{
-    applied: number;
-    invoiceIds: string[];
-    paymentIds: string[];
-    excess: number;
-    advancePaymentId: string | null;
-  }> {
-    return recordDeliveryPaymentInTx(
-      this.paymentDeps(),
+  ): Promise<DeliveryPaymentResult> {
+    const deps = {
+      prisma: this.prisma,
+      gateway: this.gateway,
+      commissionEngine: this.commissionEngine,
+      nextPaymentNumberInTx: (t: any) => this.nextPaymentNumberInTx(t),
+    };
+    return recordDeliveryPayment(
+      deps,
       tx,
       after,
       orderIds,
@@ -4075,7 +4086,7 @@ export class InvoicesService {
 
   // ─── Delete ───────────────────────────────────────────────────────────────
 
-  async deleteInvoice(id: string) {
+  async deleteInvoice(id: string, user?: JwtPayload) {
     return withAfterCommit(this.prisma, async (tx, after) => {
       // SA-608g (SA-214: Order -> Invoice -> CreditNote): read the invoice UNLOCKED only for its order,
       // lock the order, then the invoice (never the invoice first: adjustInvoicedQtyForInvoice writes the
@@ -4112,6 +4123,7 @@ export class InvoicesService {
       await assertNoUnspentSourcedCredits(tx, [id]);
       // SA-1050 A-1 (REFUSE): a bad-debt history is a past period's ledger and its FK is RESTRICT — 409, before any write.
       await assertNoWriteOffHistory(tx, [id]);
+      await invAudit.auditInvoiceDeleted(tx, inv, auditActorOf(user)); // W-1504 PR-2: before the delete, in its tx
 
       // Free up invoicedQty on the source order BEFORE deleting the invoice
       // items (we read them inside the helper). Otherwise a delete leaves the

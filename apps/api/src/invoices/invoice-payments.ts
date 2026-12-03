@@ -5,15 +5,18 @@
  * `this.m(` -> `deps.svc.m(` for a call back through the service.
  */
 import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
-import { assertEditFits, assertPaymentFits, flagUnconfirmedOverReserved } from "./confirmed-basis";
+import {
+  assertEditFits,
+  assertVoidRowLocked,
+  assertPaymentFits,
+  flagUnconfirmedOverReserved,
+} from "./confirmed-basis";
 import { statusFromPayments } from "./invoice-status";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import { givenPaidInstant, settledInstantOf } from "../common/paid-instant";
 import { resolveEditedPaymentDates } from "./payment-edit-dates";
 import { roundMoney } from "@routeflow/pricing";
-import * as du from "./invoice-display-unit";
 import { CONFIRMED_PAYMENT, sumConfirmed } from "./payment-predicates";
-import { PAYABLE } from "./invoice-status-sets";
 import { assertOrderReviewed } from "../orders/offline/order-review-gate";
 import { CheckStatus, InvoiceStatus } from "@prisma/client";
 import { CHECK_TRANSITIONS } from "../common/check-transitions";
@@ -29,7 +32,7 @@ import { NSF_FEE_DESCRIPTION_PREFIX } from "../sales-agents/commission-math";
 import { InvoiceItemSystemKind } from "./nsf-line";
 import { counterPay, type CounterPayOpts, type TillUser } from "./counter-payment-guard";
 import { roundMoneyOrNull } from "./standalone-payment-writer";
-import { AfterCommit, withAfterCommit } from "../common/after-commit";
+import { withAfterCommit } from "../common/after-commit";
 import * as payAudit from "./payment-audit"; // W-1503 H-2: payment.* audit rows and the void date
 import { assertReopenKeepsRunAdvance } from "./payment-reopen-guard";
 import { assertStaffPaymentMethod } from "./payment-method-rules";
@@ -157,220 +160,6 @@ export async function writeInvoicePayment(
   });
 }
 
-/**
- * Record a driver-collected payment at stop completion, resolving the target
- * invoice(s) SERVER-side from the delivered orders. The mobile client cannot
- * supply an invoiceId (Order has no invoiceId scalar and the run/stop payload
- * never carries one), which is why every at-door payment silently vanished.
- * Runs INSIDE the caller's transaction so it is atomic with stop completion.
- *
- * B663: this no longer reconciles the delivered orders' invoices itself — see
- * `reconcileDeliveredOrdersInTx`, which the caller (`completeWithPayment`) runs
- * unconditionally before this, whether or not there is a payment to record. This
- * function applies the lump-sum across the orders' non-VOID invoices OLDEST-first
- * (base invoice before any regulated `-R#` split siblings), capped at each
- * invoice's remaining. Each application finalizes a DRAFT→SENT (recomputeStatus
- * treats DRAFT as terminal, so a payment on a still-DRAFT invoice would never move
- * it off DRAFT) and is recorded the canonical way — an InvoicePayment row +
- * recomputeStatus over the non-VOID payment sum, NEVER the (non-existent) `balance`
- * scalar the old completeWithPayment code tried to decrement.
- *
- * @param context optional `{ runId, stopId }` used only to tag a booked
- *          over-collection advance's `reference` (`RUN:<runId>:STOP:<stopId>`).
- * @returns `applied` (< amount only when the orders' invoices were already
- *          covered, or there is a residual over-collection) plus `excess` — the
- *          undropped remainder. When the delivered orders resolve to exactly one
- *          customer, `excess` is booked as an AdvancePayment (`advancePaymentId`
- *          set); a multi-customer stop books no advance (`advancePaymentId`
- *          null) and the caller keeps its warn for that case.
- */
-export async function recordDeliveryPaymentInTx(
-  deps: InvoicePaymentsDeps,
-  tx: any,
-  after: AfterCommit, // #2175: the caller's queue — its transaction owns the flush
-  orderIds: string[],
-  amount: number,
-  method: string,
-  catalog: du.DisplayUnitCatalog | null, // SA-967: REQUIRED, loaded BEFORE the tx (loadUnitCatalog); null = legacy
-  baseLabels: ReadonlyMap<string, string> | null, // SA-1029: REQUIRED, loaded BEFORE the tx (loadBaseLabels); null = nothing freezes
-  context?: { runId?: string; stopId?: string },
-): Promise<{
-  applied: number;
-  invoiceIds: string[];
-  paymentIds: string[];
-  excess: number;
-  advancePaymentId: string | null;
-}> {
-  const tz = await tenantTimeZone(deps.prisma); // SA-495a: the tenant's due day, once per call
-  if (!(amount > 0) || orderIds.length === 0)
-    return { applied: 0, invoiceIds: [], paymentIds: [], excess: 0, advancePaymentId: null };
-  // CREDIT_NOTE/ADVANCE must debit a source balance (see recordPayment); a driver
-  // at-door collection is never one of these (On-account sends amount 0), so
-  // refuse to book a phantom payment rather than bypass the source debit.
-  if (method === "CREDIT_NOTE" || method === "ADVANCE")
-    return { applied: 0, invoiceIds: [], paymentIds: [], excess: 0, advancePaymentId: null };
-
-  // Payable statuses — exclude terminal VOID/WRITTEN_OFF: a written-off bad debt
-  // must not swallow the cash (recomputeStatus can't advance it), which would also
-  // starve a live sibling since we apply oldest-first.
-  // (shared with credit-notes.service.ts via invoice-status-sets.ts, F09/R3a)
-
-  // 2. The orders' payable invoices, oldest-first.
-  const invoices = await tx.invoice.findMany({
-    where: { orderId: { in: orderIds }, status: { in: PAYABLE } },
-    orderBy: [{ createdAt: "asc" }, { invoiceNumber: "asc" }],
-    select: {
-      id: true,
-      total: true,
-      status: true,
-      dueDate: true,
-      invoiceNumber: true,
-      customerId: true,
-      tenantId: true,
-    },
-  });
-  // NOTE: no early return when `invoices` is empty — the loop below is then a
-  // no-op (`remaining` stays the full `amount`) and falls through to the tail,
-  // where the whole collected amount becomes `excess` and is booked as an
-  // advance via the order-lookup fallback below, instead of silently vanishing.
-
-  // 3. Spread the lump-sum oldest-first, capped at each invoice's remaining.
-  let remaining = roundMoney(amount);
-  const invoiceIds: string[] = [];
-  const paymentIds: string[] = [];
-  for (const inv of invoices) {
-    if (remaining <= 0.001) break;
-    // Row-lock (like recordPayment) then read paid FRESH, so a concurrent
-    // back-office payment on the same invoice can't also read 0 and over-collect.
-    await tx.$executeRaw`SELECT id FROM "Invoice" WHERE id = ${inv.id} FOR UPDATE`;
-    // SA-404f N1: the PAYABLE read above was taken before this lock — re-derive it under the lock.
-    // An invoice voided / written off meanwhile is SKIPPED (the driver's cash goes to the next
-    // invoice or the advance below), never written back over.
-    const locked = await tx.invoice.findUnique({
-      where: { id: inv.id },
-      select: { status: true },
-    });
-    if (!locked || !(PAYABLE as string[]).includes(locked.status)) continue;
-    inv.status = locked.status;
-    // F03/R1: CONFIRMED (PAID) payments only.
-    const priorPayments = await tx.invoicePayment.findMany({
-      where: { invoiceId: inv.id, ...CONFIRMED_PAYMENT },
-      select: { amount: true },
-    });
-    const total = Number(inv.total);
-    const alreadyPaid = priorPayments.reduce((s: number, p: any) => s + Number(p.amount), 0);
-    const invRemaining = roundMoney(total - alreadyPaid);
-    if (invRemaining <= 0.001) continue;
-    const applyHere = roundMoney(Math.min(remaining, invRemaining));
-
-    // A delivered+paid order's invoice is genuinely issued; finalize a DRAFT
-    // pending-mirror so recomputeStatus (DRAFT is terminal) can advance it.
-    const wasDraft = inv.status === InvoiceStatus.DRAFT;
-    const baseStatus = wasDraft ? InvoiceStatus.SENT : inv.status;
-
-    const paymentNumber = await deps.svc.nextPaymentNumberInTx(tx);
-    const pay = await tx.invoicePayment.create({
-      data: {
-        invoiceId: inv.id,
-        amount: applyHere,
-        method: method as any,
-        paidAt: new Date(),
-        status: "PAID" as any,
-        paymentNumber,
-        checkStatus: method === "CHECK" ? CheckStatus.RECORDED : null,
-      },
-    });
-    // W-769 (W-707 folded): the confirmed basis and the spill stay; the displaced unconfirmed rows are flagged
-    const at = { id: inv.id, tenantId: deps.prisma.getTenantId(), total };
-    await flagUnconfirmedOverReserved(tx, at, pay.id);
-
-    const newStatus = statusFromPayments(
-      alreadyPaid + applyHere,
-      total,
-      inv.dueDate,
-      baseStatus,
-      tz,
-      "NOT_PAID",
-    );
-    await tx.invoice.update({
-      where: { id: inv.id },
-      data: {
-        status: newStatus,
-        paidAt: newStatus === InvoiceStatus.PAID ? new Date() : null,
-        ...(wasDraft ? { sentAt: new Date() } : {}),
-      },
-    });
-    if (wasDraft) {
-      await du.freezeIssueUnitsFromCatalog(tx, inv, catalog); // SA-827
-      await du.writeIssueBaseLabels(tx, inv.id, inv.tenantId, baseLabels); // SA-1029: its own call, so no early return gates the word
-    }
-    await deps.commissionEngine.syncInvoiceCommissionSafe(inv.id, tx);
-    after.defer(deps.gateway).emitInvoiceUpdated(deps.prisma.getTenantId(), {
-      invoiceId: inv.id,
-      invoiceNumber: inv.invoiceNumber,
-      customerId: inv.customerId,
-      status: newStatus,
-      total,
-    });
-
-    invoiceIds.push(inv.id);
-    paymentIds.push(pay.id);
-    remaining = roundMoney(remaining - applyHere);
-  }
-
-  // 4. Never drop a residual over-collection: whatever is left of the driver's
-  // cash after applying to every payable invoice becomes `excess`. When the
-  // delivered orders resolve to exactly one customer, book it as an
-  // AdvancePayment against that customer's wallet (the office's manual
-  // payments-modal flow does the same thing at :5028 — this mirrors that
-  // shape). A multi-customer stop is an anomaly today's UI can't produce
-  // deliberately, so it books no advance and the caller keeps its warn.
-  const excess = roundMoney(remaining);
-  let advancePaymentId: string | null = null;
-  if (excess > 0.001) {
-    // Same-customer resolution: prefer the payable invoices already loaded
-    // above (covers the common "invoice(s) existed" path); only when there
-    // were none to load (the :4576 zero-payable-invoice case) fall back to
-    // the orders themselves so the whole amount still resolves a customer
-    // instead of being discarded.
-    const customerIds =
-      invoices.length > 0
-        ? new Set(invoices.map((i: any) => i.customerId))
-        : new Set(
-            (
-              await tx.order.findMany({
-                where: { id: { in: orderIds } },
-                select: { customerId: true },
-              })
-            ).map((o: any) => o.customerId),
-          );
-    if (customerIds.size === 1) {
-      const [customerId] = customerIds;
-      const advance = await tx.advancePayment.create({
-        data: {
-          customerId,
-          amount: excess,
-          balance: excess,
-          method: method as any,
-          receivedAt: new Date(),
-          reference: context?.runId ? `RUN:${context.runId}:STOP:${context.stopId}` : null,
-          notes: `Driver at-door over-collection — collected ${amount}, applied ${roundMoney(amount - remaining)} to invoice(s) ${invoiceIds.join(",")}; orders ${orderIds.join(",")}.`,
-        },
-      });
-      advancePaymentId = advance.id;
-    }
-    // size !== 1 (0 orders resolved, or a multi-customer anomaly): no advance
-    // booked — the caller logs/warns on the returned `excess` instead.
-  }
-  return {
-    applied: roundMoney(amount - remaining),
-    invoiceIds,
-    paymentIds,
-    excess,
-    advancePaymentId,
-  };
-}
-
 export async function updatePayment(
   deps: InvoicePaymentsDeps,
   invoiceId: string,
@@ -447,21 +236,31 @@ export async function updatePayment(
       confirming,
       checkStatus: payment.checkStatus, // W-1473 C6: a bounced check is final (409 PAYMENT_BOUNCED_FINAL)
     });
+    assertVoidRowLocked(payment, dto, dated); // B1618: after C6, before M2 and any write
     // W-1503 H-3 M2: after C6, before any write. A void that reversed the stop's advance is final.
     if (payment.status === "VOID" && newPaymentStatus !== "VOID")
       await assertReopenKeepsRunAdvance(tx, inv.orderId);
 
     const guard = await edit.check(tx, payment, inv.customerId); // a NEW dedupe identity only
-    const written = payAudit.withVoidStamp(payment.status, {
-      amount,
-      method: dto.method,
-      reference: dto.reference,
-      notes: dto.notes,
-      ...(dated.movedPaidAt && { paidAt: dated.movedPaidAt }),
-      ...(dated.keptSettledAt !== undefined && { settledAt: dated.keptSettledAt }),
-      ...(dto.bankCharges !== undefined && { bankCharges: roundMoneyOrNull(dto.bankCharges) }),
-      status: newPaymentStatus,
-    });
+    // B1618 (Addendum 2): a stored VOID row writes only its notes (and the status on a reopen); every locked column keeps
+    // its stored value, so a same-day resend never re-stamps a stored instant.
+    const written = payAudit.withVoidStamp(
+      payment.status,
+      payment.status === "VOID"
+        ? { notes: dto.notes, status: newPaymentStatus }
+        : {
+            amount,
+            method: dto.method,
+            reference: dto.reference,
+            notes: dto.notes,
+            ...(dated.movedPaidAt && { paidAt: dated.movedPaidAt }),
+            ...(dated.keptSettledAt !== undefined && { settledAt: dated.keptSettledAt }),
+            ...(dto.bankCharges !== undefined && {
+              bankCharges: roundMoneyOrNull(dto.bankCharges),
+            }),
+            status: newPaymentStatus,
+          },
+    );
     await tx.invoicePayment.update({ where: { id: paymentId }, data: written });
     await payAudit.auditPaymentEdit(tx, deps.prisma.getTenantId(), opts.user, payment, written);
     await guard?.recorded(tx, [paymentId], invoiceId);
