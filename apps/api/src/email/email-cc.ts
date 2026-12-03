@@ -102,7 +102,11 @@ export function isRecipientRefusal(err: unknown): boolean {
   if (e?.code === "EENVELOPE") return true;
   const rc = Number(e?.responseCode);
   if (rc === 550 || rc === 551 || rc === 553) return true;
-  return rc >= 500 && rc < 600 && /\b5\.1\.\d{1,3}\b/.test(String(e?.message ?? ""));
+  return (
+    rc >= 500 &&
+    rc < 600 &&
+    /\b5\.1\.\d{1,3}\b/.test(typeof e?.message === "string" ? e.message : "")
+  );
 }
 
 /** A CC address a server took, with that message's id and route (not always the customer's). */
