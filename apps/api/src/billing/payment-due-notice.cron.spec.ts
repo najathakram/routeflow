@@ -578,6 +578,12 @@ describe("#4963 follow-up: the trial-lock walk reads only what it must", () => {
     });
     h.claims.add(PAUSE_CLAIM("expired", TRIAL_END));
     expect(await h.cron.runAt(DEC_9)).toMatchObject({ sent: {}, wouldSend: {}, unreadable: 0 });
+    // the real batched read (the cron's id selection -> pauseSkippedSelfCancels) fetched the READ_ONLY id
+    expect(h.prisma.billingNotificationLog.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { tenantId: { in: ["expired"] }, milestone: "AUTO_LOCK_PAUSED:trial_cancelled" },
+      }),
+    );
     expect(h.sendPlatform).not.toHaveBeenCalled();
     expect(noticeClaims(h)).toEqual([]);
     expect(h.prisma.auditLog.create).not.toHaveBeenCalled();
