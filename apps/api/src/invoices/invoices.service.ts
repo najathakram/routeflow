@@ -251,7 +251,7 @@ import {
 import { loadResyncInputs } from "./resync-plan";
 import { issueDateStamp, addCalendarDays, startOfCalendarDay } from "../common/calendar-date";
 import { termDays } from "./payment-terms"; // W-1487: one table (Net 7/90/custom Net N)
-import { resolveDefaultTermsFor, type DefaultTerms } from "./default-terms"; // C-2 commit 1 (ratchet)
+import { newInvoiceText, resolveDefaultTermsFor, type DefaultTerms } from "./default-terms"; // C-2 commit 1 (ratchet)
 import * as credit from "./invoice-credit-gate"; // C-2: the credit limit on plain invoices
 import { calendarFieldStamp, dueDateStamps, dueStamp, numberYear } from "./invoice-due-dates";
 import { counterPay, type CounterPayOpts, type TillUser } from "./counter-payment-guard";
@@ -546,8 +546,8 @@ export class InvoicesService {
             dueDate: due.dueDate,
             // #2197: the literal calendar day the client named, never a raw instant.
             issueDate: issueDateInput ?? startOfCalendarDay(new Date(), tenantDefaults.timezone),
-            notes: dto.notes ?? tenantDefaults.notes,
-            terms: dto.terms ?? tenantDefaults.terms,
+            notes: newInvoiceText(dto.notes, tenantDefaults.notes), // B1579: a blank is no note
+            terms: newInvoiceText(dto.terms, tenantDefaults.terms),
             paymentTermsLabel: dto.paymentTermsLabel ?? null,
             depositPercent: dto.depositPercent ?? null,
             depositDueDate: due.depositDueDate,
@@ -695,7 +695,10 @@ export class InvoicesService {
 
     const extraInvoiceData: Record<string, any> = {
       dueDate,
-      terms: overrideTerms ?? tenantDefaults.terms ?? defaultTerms,
+      terms: newInvoiceText(
+        overrides?.terms,
+        overrideTerms ?? tenantDefaults.terms ?? defaultTerms,
+      ), // B1579
       paymentTermsLabel,
       issueDate,
       notes: tenantDefaults.notes ?? (order.orderNumber ? `Order #${order.orderNumber}` : null),
@@ -2704,13 +2707,13 @@ export class InvoicesService {
             shippingFee: feeRemaining,
             total,
             dueDate,
-            terms: dto.terms ?? overrideTerms ?? tenantDefaults.terms ?? defaultTerms,
+            terms: newInvoiceText(dto.terms, overrideTerms ?? tenantDefaults.terms ?? defaultTerms), // B1579
             paymentTermsLabel,
             issueDate,
-            notes:
-              dto.notes ??
-              tenantDefaults.notes ??
-              (order.orderNumber ? `Order #${order.orderNumber}` : null),
+            notes: newInvoiceText(
+              dto.notes,
+              tenantDefaults.notes ?? (order.orderNumber ? `Order #${order.orderNumber}` : null),
+            ),
             ...depositFields,
             lineGrouping: seededGrouping,
             items: { create: itemsData },
