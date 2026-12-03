@@ -151,6 +151,7 @@ export function assertVoidRowLocked(
   dto: { amount: number; method: string; reference?: string | null; bankCharges?: number | null },
   dated: { movedPaidAt?: Date; keptSettledAt?: Date | null },
 ): void {
+  // scan-ok: draft-payment-not-void — single-row lock guard: only a stored VOID row is locked; DRAFT, PENDING and PAID rows go on to the normal edit rules.
   if (payment.status !== "VOID") return;
   const money = (v: unknown) => roundMoney(Number(v ?? 0));
   const instant = (d: Date | null | undefined) => (d ? d.getTime() : null);
