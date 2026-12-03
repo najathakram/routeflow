@@ -1063,3 +1063,20 @@ export const API_ERROR_CODES = {
 export const PLAN_GATE_FLAG_KEYS = {
   METER_CUSTOMERS: "meter.customers",
 } as const;
+
+/**
+ * The one definition of the Idempotency-Key 409 code. It lives here, in a module that imports nothing at runtime, so any
+ * writer can import it without pulling in a service graph. IF-2c0 / R-1307: credit-note-replay.ts imported it from
+ * orders/merge-idempotency, whose imports reach returns/inline-returns.service and back to credit-notes.service, a cycle
+ * that left Nest unable to resolve ReturnsService in the DB lane. orders/merge-idempotency re-exports it for its existing
+ * importers. Not in API_ERROR_CODES: the shared client list does not carry it (clients match the literal).
+ *
+ * B215: the machine-readable `code` on both Idempotency-Key 409 bodies from `findOrderIdByIdempotencyKey`. Clients
+ * branch on this (mobile NewOrderScreen offers "Open order" using the body's `orderId`) the same way they branch on
+ * the merge branch's `MERGE_CHOICE_REQUIRED` and the lock path's `LOCK_UNAVAILABLE`. Other writers (payments, PO
+ * create, stock adjustment, credit notes) send the same code with their own `reason`.
+ *
+ * Orders bodies: `{ code, reason: "CART_MISMATCH" | "HELD_BY_OTHER_ORDER", orderId, message }`; `orderId` is always
+ * the order that HOLDS the key.
+ */
+export const IDEMPOTENCY_KEY_CONFLICT = "IDEMPOTENCY_KEY_CONFLICT";
