@@ -221,7 +221,11 @@ export async function runDbTests({
     let counts;
     try {
       const json = JSON.parse(readFileSync(summary.file, "utf8"));
-      counts = { tests: json.numTotalTests ?? 0, suites: json.numTotalTestSuites ?? 0 };
+      const tests = json.numTotalTests ?? 0;
+      // B1616: a collected test that was skipped (pending, e.g. a `-t` that matches nothing) or
+      // left todo never ran.
+      const ran = tests - (json.numPendingTests ?? 0) - (json.numTodoTests ?? 0);
+      counts = { tests, suites: json.numTotalTestSuites ?? 0, ran };
     } catch {
       counts = undefined;
     }
@@ -229,6 +233,14 @@ export async function runDbTests({
       writeFileSync(baseEnv.RF_DB_LANE_REPORT, JSON.stringify({ ...counts, cwd }));
     }
     if (status !== 0) return status;
+    if (counts && counts.tests > 0 && counts.suites > 0 && counts.ran <= 0) {
+      console.error(
+        `run-db-tests: apps/api/scripts/run-db-tests.mjs skipped all ${counts.tests} collected ` +
+          `tests (cwd ${cwd}); none ran. A DB run where nothing ran is not a pass: check the -t ` +
+          `pattern and any .skip / .todo.`,
+      );
+      return 1;
+    }
     if (!counts || counts.tests === 0 || counts.suites === 0) {
       console.error(
         `run-db-tests: apps/api/scripts/run-db-tests.mjs collected ` +
