@@ -35,6 +35,7 @@ import { lockReturnCustomersOf } from "../returns/return-customer-lock";
 import { saleHasSiblings } from "../invoices/correction/sale-invoice-links";
 import {
   assertEachSiblingKeepsALine,
+  assertNoWrittenOffSibling,
   isEditableSaleGroup,
 } from "../invoices/correction/sibling-group";
 import {
@@ -271,6 +272,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       });
       if (live.length === 0) return; // nothing bills these pieces: nothing to restate
       if (i.sale && !isEditableSaleGroup(live)) throw saleHasSiblings(i.order.id); // PR 3 / PR 8: re-judged under the lock
+      if (i.sale) assertNoWrittenOffSibling(live); // PR 8 (plan-w1504): re-judged under the lock
       if (i.sale) await assertEachSiblingKeepsALine(tx, i.order.id, live); // PR 8: no sibling restated empty
       if (led) await assertInvoiceKeepsALine(tx, i.order.id, "billed"); // a "kept" take-off of every line is the void
       const needReview = () =>

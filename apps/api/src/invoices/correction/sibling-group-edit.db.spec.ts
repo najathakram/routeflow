@@ -501,7 +501,7 @@ describeDb("IF-1S PR 8: a sibling group is one sale edit, real Postgres", () => 
     90_000,
   );
 
-  it("guard: a WRITTEN_OFF sibling (regulated line on it) keeps the typed refusal: 0 rows, the written-off invoice and its ledger row untouched", async () => {
+  it("guard: a WRITTEN_OFF sibling (regulated line on it) refuses the whole sale with the written-off copy: 0 rows, the written-off invoice and its ledger row untouched", async () => {
     const s = await seed({ writtenOff: true, regulated: true });
     const update = jest.spyOn(h.orders, "updateOrderItems");
     const ledger = () => h.prisma.regulatedSalesLedger.count({ where: { tenantId: s.tenantId } });
@@ -512,9 +512,8 @@ describeDb("IF-1S PR 8: a sibling group is one sale edit, real Postgres", () => 
         expectedUpdatedAt: await tokenOf(s.invoice.id),
       }),
     ).rejects.toEqual(
-      coded(409, "INVOICE_SALE_HAS_SIBLINGS", {
-        orderId: s.order.id,
-        path: `/orders/${s.order.id}`,
+      coded(409, "INVOICE_ALREADY_WRITTEN_OFF", {
+        message: `Invoice ${s.sibling.invoiceNumber} was written off, so this order is closed. Add anything missed on a new order.`,
       }),
     );
     expect(await newRows(s)).toEqual([]);
