@@ -1,7 +1,7 @@
 /**
  * IF-8a (invoice-first decision 2026-12-01, section 11.4, PR 6): per-recipient EmailDelivery rows on real
- * Postgres. One throwaway `qa-*` tenant; the transport is mocked (nodemailer), the delivery recorder and
- * the rows are real. The customer's row keeps its kind and the unique `refToken`; each CC address gets a
+ * Postgres. Throwaway `qa-*` tenants; the transport is mocked (nodemailer). The delivery recorder, the
+ * rows, each business's class and its mail-wall list (R-1425) are real. The customer's row keeps its kind and the unique `refToken`; each CC address gets a
  * sibling row of kind INVOICE_CC with no token and the same provider message id.
  */
 import { randomUUID } from "crypto";
@@ -9,6 +9,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { EmailDeliveryService } from "./email-delivery.service";
 import { EmailService } from "./email.service";
+import { writeMailWall } from "./recipient-wall";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 
 jest.mock("nodemailer", () => ({ createTransport: jest.fn() }));
@@ -24,26 +25,24 @@ const RUN = randomUUID().slice(0, 8);
 const CUSTOMER = `buyer-${RUN}@example.test`;
 const A = `office-${RUN}@example.test`;
 const B = `books-${RUN}@example.test`;
+const X = `x-${RUN}@example.test`;
+const Y = `y-${RUN}@example.test`;
 
 describeDb("IF-8a: per-recipient delivery rows (real Postgres)", () => {
   let prisma: PrismaService;
   let ctx: TenantContextService;
   let svc: EmailService;
   let tenantId = "";
+  let testA = "";
+  let testB = "";
   let invoiceSeq = 0;
 
-  beforeAll(async () => {
-    requireLocalDatabaseUrl();
-    ctx = new TenantContextService();
-    prisma = new PrismaService(ctx);
-    await prisma.$connect();
-    const slug = assertTestTenant(`qa-if8a-${RUN}`, "email-delivery.cc.db.spec.ts");
-    tenantId = (await prisma.tenant.create({ data: { slug, name: slug } })).id;
-    // The transport chain reads its tenant SMTP settings from a stub; only the rows are real.
+  /** The send's business is `tid`; the wall reads its real class and list. Only SMTP settings are stubbed. */
+  function mailService(tid: string) {
     const mailPrisma = {
-      getTenantId: () => tenantId,
-      tenant: { findUnique: jest.fn().mockResolvedValue({ class: "PRODUCTION" }) },
-      $queryRaw: jest.fn().mockResolvedValue([]),
+      getTenantId: () => tid,
+      tenant: prisma.tenant,
+      $queryRaw: (...args: unknown[]) => (prisma.$queryRaw as any)(...args),
       forTenant: () => ({
         systemConfig: {
           findMany: jest.fn().mockResolvedValue([
@@ -58,7 +57,7 @@ describeDb("IF-8a: per-recipient delivery rows (real Postgres)", () => {
       tenantConfig: { findFirst: jest.fn().mockResolvedValue(null) },
       user: { findFirst: jest.fn().mockResolvedValue(null) },
     } as any;
-    svc = new EmailService(
+    return new EmailService(
       { get: () => undefined } as any,
       mailPrisma,
       { decrypt: (v: string) => v } as any,
@@ -66,12 +65,34 @@ describeDb("IF-8a: per-recipient delivery rows (real Postgres)", () => {
       new EmailDeliveryService(prisma),
       {} as any,
     );
+  }
+
+  beforeAll(async () => {
+    requireLocalDatabaseUrl();
+    ctx = new TenantContextService();
+    prisma = new PrismaService(ctx);
+    await prisma.$connect();
+    const slug = assertTestTenant(`qa-if8a-${RUN}`, "email-delivery.cc.db.spec.ts");
+    tenantId = (await prisma.tenant.create({ data: { slug, name: slug } })).id;
+    svc = mailService(tenantId);
+    // R-1425: two TEST businesses, each with its own allowed list.
+    for (const [tag, allowed] of [
+      ["a", [CUSTOMER, X]],
+      ["b", [CUSTOMER, Y]],
+    ] as const) {
+      const s2 = assertTestTenant(`qa-if8a-${RUN}-${tag}`, "email-delivery.cc.db.spec.ts");
+      const id = (await prisma.tenant.create({ data: { slug: s2, name: s2, class: "TEST" } })).id;
+      await writeMailWall(prisma, id, [...allowed]);
+      if (tag === "a") testA = id;
+      else testB = id;
+    }
   });
 
   afterAll(async () => {
-    if (tenantId) {
-      await prisma.emailDelivery.deleteMany({ where: { tenantId } }).catch(() => {});
-      await prisma.tenant.delete({ where: { id: tenantId } }).catch(() => {});
+    for (const id of [tenantId, testA, testB].filter(Boolean)) {
+      await prisma.emailDelivery.deleteMany({ where: { tenantId: id } }).catch(() => {});
+      await writeMailWall(prisma, id, []).catch(() => {});
+      await prisma.tenant.delete({ where: { id } }).catch(() => {});
     }
     await prisma.$disconnect();
   });
@@ -142,5 +163,36 @@ describeDb("IF-8a: per-recipient delivery rows (real Postgres)", () => {
       expect(r.providerMessageId).toBe(customer.providerMessageId);
       expect(r.providerMessageId).toBeTruthy();
     }
+  });
+
+  it("R-1425 two businesses: each cc gets its own sender's wall, and every row is the sender's", async () => {
+    const send = async (tid: string) => {
+      const sendMail = transport({ messageId: `<w-${tid}-${RUN}@smtp.example.com>` });
+      const entityId = `inv-${RUN}-${++invoiceSeq}`;
+      const res = await ctx.run(tid, () =>
+        mailService(tid).send({
+          tenantId: tid,
+          to: CUSTOMER,
+          subject: "Invoice",
+          html: "<p>x</p>",
+          cc: [X, Y],
+          delivery: { tenantId: tid, kind: "INVOICE_SENT", entityType: "Invoice", entityId },
+        }),
+      );
+      const rows = await prisma.emailDelivery.findMany({ where: { entityId } });
+      return { res, cc: sendMail.mock.calls[0][0].cc, rows };
+    };
+
+    const fromA = await send(testA);
+    expect(fromA.res.delivered).toBe(true);
+    expect(fromA.cc).toEqual([X]);
+    expect(fromA.rows.every((r) => r.tenantId === testA)).toBe(true);
+    const heldY = fromA.rows.find((r) => r.kind === "INVOICE_CC" && r.status === "FAILED");
+    expect(heldY).toMatchObject({ toAddress: "***@example.test", attempts: 0 });
+
+    const fromB = await send(testB);
+    expect(fromB.cc).toEqual([Y]);
+    expect(fromB.rows.every((r) => r.tenantId === testB)).toBe(true);
+    expect(await prisma.emailDelivery.count({ where: { tenantId: testA } })).toBe(3);
   });
 });
