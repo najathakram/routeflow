@@ -148,6 +148,7 @@ function invoicesService() {
         auditLog: {
           groupBy: jest.fn().mockResolvedValue([]),
           findFirst: jest.fn().mockResolvedValue(null),
+          count: jest.fn().mockResolvedValue(0), // IF-2b revisionCount: no money edit yet
         },
         customer: { findFirst: jest.fn().mockResolvedValue({ id: "c-1" }) },
       }),

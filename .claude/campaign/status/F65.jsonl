@@ -218,3 +218,4 @@
 {"id":"B1590","batch":"F65","tier":"T1","state":"queued","pr":null,"proof":null,"evidence":null}
 {"id":"B1594","batch":"F65","tier":"T1","state":"queued","pr":null,"proof":null,"evidence":null}
 {"id":"B1600","batch":"F65","tier":"T1","state":"queued","pr":null,"proof":null,"evidence":null}
+{"id":"B1151","batch":"F65","tier":"T1","state":"already-fixed","pr":null,"proof":null,"evidence":"Verified at origin/master 2ea693aafc: buyer invoice page Payment History Status cell renders paymentRowBadge (apps/web/lib/check-badge.ts:48), which labels a PAID CASH row Received; added by #4447 with check-badge.test.ts. (fixed in d519bebaed6df7bdcf6c381392de8d246e0a67a2)","sha":"d519bebaed6df7bdcf6c381392de8d246e0a67a2"}

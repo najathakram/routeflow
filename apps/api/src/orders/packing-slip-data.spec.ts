@@ -5,7 +5,15 @@
 import * as fs from "fs";
 import * as path from "path";
 import { FulfillPath, OrderStatus } from "@prisma/client";
-import { buildPackingSlipPages, classifyForSlip } from "./packing-slip-data";
+import {
+  buildPackingSlipPages,
+  buildSlipPages,
+  classifyForSlip,
+  classifyInvoiceForSlip,
+  packLinesFor,
+  type PackingSlipInvoiceLike,
+} from "./packing-slip-data";
+import { invoiceLinesInOrder } from "../invoices/invoice-line-position";
 
 const seller = { businessName: "Acme Wholesale", addressLine1: "1 Main St", city: "Town" } as any;
 const order = (over: any = {}) => ({
@@ -158,5 +166,184 @@ describe("buildPackingSlipPages", () => {
       seller,
     )[0];
     expect(billingOnly.shipTo).toContain("1 Bill");
+  });
+});
+
+// IF-6a: a slip from an invoice prints THAT invoice's own lines; a slip from an order prints the order.
+const invItem = (over: any = {}) => ({
+  description: "Widget",
+  qty: 6,
+  boxes: null,
+  pieces: null,
+  unitLabel: null,
+  systemKind: null,
+  product: null,
+  unitPrice: 5,
+  lineTotal: 30,
+  taxAmount: 1,
+  discountAmount: 0,
+  ...over,
+});
+const invoice = (over: any = {}): PackingSlipInvoiceLike =>
+  ({
+    id: "inv2",
+    invoiceNumber: "INV-2",
+    status: "SENT",
+    shippingCarrier: null,
+    shippingTrackingNumber: null,
+    customer: order().customer,
+    order: {
+      id: "o1",
+      orderNumber: "SO-1",
+      status: OrderStatus.CONFIRMED,
+      fulfillPath: FulfillPath.SHIP,
+    },
+    items: [invItem({ qty: 4 })],
+    total: 20,
+    balanceDue: 20,
+    ...over,
+  }) as any;
+const tenOrder = () =>
+  order({
+    items: [
+      {
+        name: "Widget",
+        qty: 10,
+        boxes: null,
+        pieces: null,
+        unitLabel: null,
+        status: "PENDING",
+        product: null,
+      },
+    ],
+  });
+
+describe("IF-6a packLinesFor / invoice slips", () => {
+  it("order of 10 billed as invoices of 6 and 4, slip for the second invoice", () => {
+    const first = packLinesFor({
+      kind: "invoice",
+      invoice: invoice({ id: "inv1", items: [invItem()] }),
+    });
+    const second = packLinesFor({ kind: "invoice", invoice: invoice() });
+    expect(first.map((l) => l.qtyText)).toEqual(["6"]);
+    expect(second.map((l) => l.qtyText)).toEqual(["4"]);
+    expect(packLinesFor({ kind: "order", order: tenOrder() }).map((l) => l.qtyText)).toEqual([
+      "10",
+    ]);
+  });
+
+  it("credit note for 2 of 10, then a slip from the invoice", () => {
+    // A credit note is never read: the slip prints the invoice's own 10.
+    const inv = invoice({ items: [invItem({ qty: 10 })], creditNotes: [{ items: [{ qty: 2 }] }] });
+    expect(packLinesFor({ kind: "invoice", invoice: inv }).map((l) => l.qtyText)).toEqual(["10"]);
+  });
+
+  it("boxed invoice line, 3 cases of 24", () => {
+    const inv = invoice({
+      items: [invItem({ qty: 72, boxes: 3, pieces: 0, unitsPerBox: 24, unitLabel: "Case" })],
+    });
+    expect(packLinesFor({ kind: "invoice", invoice: inv })[0].qtyText).toBe("3 Cases");
+  });
+
+  it("system lines (a bounce fee) are not packed", () => {
+    const inv = invoice({
+      items: [invItem(), invItem({ description: "Fee", systemKind: "NSF_FEE" })],
+    });
+    expect(packLinesFor({ kind: "invoice", invoice: inv }).map((l) => l.name)).toEqual(["Widget"]);
+  });
+
+  it("order-less invoice prints its own lines", () => {
+    const inv = invoice({ order: null });
+    expect(classifyInvoiceForSlip(inv)).toBeNull();
+    const pages = buildSlipPages([{ kind: "invoice", invoice: inv }], seller);
+    expect(pages).toHaveLength(1);
+    expect(pages[0].heading).toBe("For invoice INV-2");
+    expect(pages[0].lines.map((l) => l.qtyText)).toEqual(["4"]);
+  });
+
+  it("an order page names the order", () => {
+    expect(buildSlipPages([{ kind: "order", order: order() }], seller)[0].heading).toBe(
+      "For order SO-1",
+    );
+  });
+
+  it("a void invoice gets no slip", () => {
+    expect(classifyInvoiceForSlip(invoice({ status: "VOID" }))).toBe("NOT_CONFIRMED");
+  });
+
+  it("ROUTE order with orders.packingSlipAllPaths on", () => {
+    const route = order({ fulfillPath: FulfillPath.ROUTE });
+    expect(classifyForSlip(route, { allPaths: true })).toBeNull();
+    expect(buildSlipPages([{ kind: "order", order: route }], seller)).toHaveLength(1);
+    const inv = invoice({ order: { ...invoice().order, fulfillPath: FulfillPath.ROUTE } });
+    expect(classifyInvoiceForSlip(inv, { allPaths: true })).toBeNull();
+  });
+
+  it("guard: ROUTE order with the key off", () => {
+    expect(classifyForSlip(order({ fulfillPath: FulfillPath.ROUTE }))).toBe("NOT_CARRIER_ORDER");
+    expect(classifyForSlip(order({ fulfillPath: FulfillPath.ROUTE }), { allPaths: false })).toBe(
+      "NOT_CARRIER_ORDER",
+    );
+    const inv = invoice({ order: { ...invoice().order, fulfillPath: FulfillPath.ROUTE } });
+    expect(classifyInvoiceForSlip(inv)).toBe("NOT_CARRIER_ORDER");
+  });
+
+  it("guard: slip page has no price, tax, discount, total or balance key", () => {
+    const pages = buildSlipPages(
+      [
+        { kind: "invoice", invoice: invoice() },
+        { kind: "order", order: order() },
+      ],
+      seller,
+    );
+    const keys = new Set<string>();
+    const walk = (v: unknown) => {
+      if (v && typeof v === "object") {
+        for (const [k, x] of Object.entries(v)) {
+          keys.add(k);
+          walk(x);
+        }
+      }
+    };
+    walk(pages);
+    for (const k of keys) expect(k).not.toMatch(/price|tax|discount|total|balance|amount/i);
+    expect(JSON.stringify(pages)).not.toMatch(/"(5|30|20)"|\$/);
+  });
+});
+
+// R-893 (SA-1058 MUST 2): a slip from an invoice lists its lines in the ONE shown order, the PDF's
+// (`invoiceLinesInOrder`): a legacy position-less invoice A-Z, a positioned one by position. The DB read
+// order (createdAt) never decides it.
+describe("IF-6a invoice slip line order = the invoice PDF's", () => {
+  const line = (id: string, description: string, over: any = {}) =>
+    invItem({
+      id,
+      description,
+      productId: `p-${id}`,
+      createdAt: new Date(`2026-11-0${id}`),
+      ...over,
+    });
+
+  it("a legacy invoice with no line positions prints A-Z, as its PDF does", () => {
+    const items = [
+      line("1", "Zebra crackers"),
+      line("2", "Apple juice"),
+      line("3", "Mango slices"),
+    ];
+    const inv = invoice({ items });
+    const pdf = invoiceLinesInOrder(items as any).map((l: any) => l.description);
+    const slip = packLinesFor({ kind: "invoice", invoice: inv }).map((l) => l.name);
+    expect(pdf).toEqual(["Apple juice", "Mango slices", "Zebra crackers"]);
+    expect(slip).toEqual(pdf);
+  });
+
+  it("a positioned invoice prints by position, as its PDF does", () => {
+    const items = [
+      line("1", "Apple juice", { position: 2 }),
+      line("2", "Mango slices", { position: 0 }),
+      line("3", "Zebra crackers", { position: 1 }),
+    ];
+    const slip = packLinesFor({ kind: "invoice", invoice: invoice({ items }) }).map((l) => l.name);
+    expect(slip).toEqual(["Mango slices", "Zebra crackers", "Apple juice"]);
   });
 });

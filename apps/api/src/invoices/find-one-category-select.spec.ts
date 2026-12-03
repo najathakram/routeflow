@@ -25,6 +25,7 @@ describe("InvoicesService.findOne category select (row 398)", () => {
           invoice: { findUnique },
           auditLog: {
             groupBy: jest.fn().mockResolvedValue([]),
+            count: jest.fn().mockResolvedValue(0), // IF-2b revisionCount: no money edit yet
             findFirst: jest.fn().mockResolvedValue(null), // #2088: no tracked email
           },
         }),
