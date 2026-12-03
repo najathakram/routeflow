@@ -98,7 +98,7 @@ describeDb("IF-3a opening items: stage and reconcile (real Postgres)", () => {
     ).toEqual([
       ["INVOICE", "1001", "untyped+:1001", "2026-09-15", "2026-10-15", 75],
       ["INVOICE", "1002", "untyped+:1002", "2026-11-03", "2026-12-03", 50],
-      ["CREDIT_MEMO", "CM-7", "untyped-:CM-7", "2026-10-01", null, 40],
+      ["CREDIT_MEMO", "CM-7", "untyped-:cm-7", "2026-10-01", null, 40],
     ]);
     expect(rows.every((r) => r.customerId !== null)).toBe(true);
     const side = { debit: 125, credit: 40, net: 85 };

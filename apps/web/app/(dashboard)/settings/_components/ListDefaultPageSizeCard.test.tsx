@@ -46,4 +46,13 @@ describe("ListDefaultPageSizeCard (IF-9b)", () => {
     expect(mockPatch).toHaveBeenCalledWith("/settings", { listDefaultPageSize: 100 });
     await waitFor(() => expect(select).toHaveValue("100"));
   });
+
+  it("names every list that follows the default", () => {
+    renderWithProviders(<ListDefaultPageSizeCard />);
+    expect(
+      screen.getByText(
+        /Customers, Invoices and Products lists and each customer's invoice history/,
+      ),
+    ).toBeInTheDocument();
+  });
 });

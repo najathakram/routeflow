@@ -24,9 +24,12 @@ import {
 } from "./billing-notification.templates";
 import {
   type PaymentNotice,
+  type PlanNotice,
   noticeClaim,
   noticeDeadlineDay,
   paymentNoticeEmail,
+  planNoticeClaim,
+  planNoticeEmail,
 } from "./payment-due-notice";
 import { feeChangeEmail } from "./fee-change-notice";
 import { toCents } from "@routeflow/pricing";
@@ -219,6 +222,15 @@ export class BillingNotificationService {
     };
     return this.sendIfClaimed(tenantId, milestone, key, (_admin, businessName) =>
       paymentNoticeEmail({ notice: wording, facts, businessName, zone, billingUrl }),
+    );
+  }
+
+  /** AUTOPAY-1 PR-N2: the `trial_ended` / `no_card` email through N1's claim; the link is built before the claim. */
+  async notifyPlanNotice(tenantId: string, notice: PlanNotice): Promise<RfInvoiceDeliveryResult> {
+    const { milestone, key } = planNoticeClaim(notice);
+    const billingUrl = billingSettingsUrl();
+    return this.sendIfClaimed(tenantId, milestone, key, (_admin, businessName) =>
+      planNoticeEmail({ notice, businessName, billingUrl }),
     );
   }
 

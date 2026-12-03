@@ -1,4 +1,9 @@
-import { NAV_LAYOUT_MAX_PINNED, NAV_LAYOUT_NEVER_HIDDEN, type NavLayout } from "@routeflow/types";
+import {
+  NAV_GROUP_ID_ALIASES,
+  NAV_LAYOUT_MAX_PINNED,
+  NAV_LAYOUT_NEVER_HIDDEN,
+  type NavLayout,
+} from "@routeflow/types";
 import { Pin } from "lucide-react";
 import type { NavEntry, NavLeaf } from "./nav-config";
 
@@ -63,7 +68,10 @@ export function applyNavLayout(nav: NavEntry[], layout: NavLayout | undefined): 
     for (const id of order) if (!rank.has(id)) rank.set(id, rank.size);
     const rankOf = (e: NavEntry): number | undefined => {
       const id = e.kind === "leaf" ? e.href : e.kind === "group" ? e.id : e.holds;
-      return id === undefined ? undefined : rank.get(id);
+      if (id === undefined) return undefined;
+      // W-1500: `orders` and `sales` are one place in the two groupings, so a saved order survives a switch.
+      const alias = Object.hasOwn(NAV_GROUP_ID_ALIASES, id) ? NAV_GROUP_ID_ALIASES[id] : undefined;
+      return rank.get(id) ?? (alias === undefined ? undefined : rank.get(alias));
     };
     const named = rest
       .filter((e) => rankOf(e) !== undefined)

@@ -148,6 +148,7 @@ const EXEMPT: Record<string, Reason> = {
   "apps/api/scripts/report-b1461-stale-draft-tax.mjs": "read-only",
   "apps/api/scripts/report-b1607-written-off-ledger-drift.mjs": "read-only",
   "apps/api/scripts/report-import-orphan-tenant-link.mjs": "read-only",
+  "apps/api/scripts/report-if3b-opening-readiness.mjs": "read-only", // IF-3b-PR0: counts only, READ ONLY tx, ROLLBACK
   "apps/api/scripts/report-plaintext-secrets.mjs": "read-only",
   "apps/api/scripts/report-order-discounts.mjs": "read-only",
   "apps/api/scripts/report-read-only-sellers-with-buyers.mjs": "read-only",

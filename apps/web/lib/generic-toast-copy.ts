@@ -73,6 +73,9 @@ const CODE_COPY: Record<string, string> = {
   ...RULE_ERROR_COPY,
   // SA-1034 rule 10: a price typed without price rights (a custom or typed-price line on any save).
   [API_ERROR_CODES.PRICE_EDIT_NOT_PERMITTED]: PRICE_RIGHTS_COPY,
+  // W-1503 H-3 (R-1311): a void whose route stop's over-collection credit was already used elsewhere (Q4a).
+  [API_ERROR_CODES.RUN_ADVANCE_ALREADY_APPLIED]:
+    "This payment can't be voided yet. The extra money collected at this stop has already been used on other invoices. Take it off those invoices first, then try again.",
   // a buyer write toward a paused seller: the seller-unavailable sentence, never "You don't have permission"
   [API_ERROR_CODES.SELLER_UNAVAILABLE]: sellerUnavailableCopy(null),
   [API_ERROR_CODES.RETURN_REFUND_OVER_LINE_HEADROOM]: RETURN_REFUND_OVER_LINE_HEADROOM_COPY,

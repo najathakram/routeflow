@@ -25,6 +25,8 @@ import { useToast } from "@routeflow/ui/web";
 import { useUrlFilters } from "@/lib/hooks/useUrlFilters";
 import { useUrlSearch } from "@/lib/hooks/useUrlSearch";
 import { useUrlPage, useResetPageOnChange, useClampPage } from "@/lib/hooks/useUrlPage";
+import { ListPager } from "@/components/list-kit/ListPager";
+import { useListPageSize } from "@/components/list-kit/useListPageSize";
 import {
   useProducts,
   useProductCategories,
@@ -810,7 +812,15 @@ export default function ProductsPage() {
   const [skipNames, setSkipNames] = React.useState<ReadonlyMap<string, string>>(new Map());
   const [hiddenOnly, setHiddenOnly] = React.useState(false);
   const [page, setPage] = useUrlPage();
-  const [pageSize, setPageSize] = React.useState(50);
+  // IF-9b (lead ruling A): the person's rows per page (10-200), else the business default, else 50. "Show all" is
+  // Products' own extra and never saved.
+  const sizeChoice = useListPageSize("products");
+  const [showAll, setShowAll] = React.useState(false);
+  const pageSize = showAll ? 0 : sizeChoice.limit;
+  const setPageSize = (next: number) => {
+    setShowAll(next === 0);
+    if (next !== 0) sizeChoice.setLimit(next);
+  };
   const hasMsrpAddon = useHasAddon(MSRP_ADDON);
   const { data: tierLabels } = useTierLabels();
   const updateProduct = useUpdateProduct();
@@ -1162,15 +1172,17 @@ export default function ProductsPage() {
     includeVariants: true,
   };
 
-  const {
-    data: result,
-    isLoading,
-    isError,
-  } = useProducts({
-    ...listFilters,
-    page,
-    limit: pageSize, // 0 = all
-  });
+  const productsQuery = useProducts(
+    {
+      ...listFilters,
+      page,
+      limit: pageSize, // 0 = all
+    },
+    { enabled: sizeChoice.ready },
+  );
+  const { data: result, isError } = productsQuery;
+  // Held until the page size is known; a held read is still loading, not an empty list.
+  const isLoading = productsQuery.isLoading || (!sizeChoice.ready && !result);
 
   // Category dropdown: the tenant's distinct categories from their own endpoint (not the whole catalog).
   const { data: tenantCategories } = useProductCategories();
@@ -1495,21 +1507,6 @@ export default function ProductsPage() {
 
         <PortalHiddenFilter checked={hiddenOnly} onChange={setHiddenOnly} />
 
-        {/* Per-page selector */}
-        <div className="w-36">
-          <Select
-            options={[
-              { value: "20", label: "20 per page" },
-              { value: "50", label: "50 per page" },
-              { value: "100", label: "100 per page" },
-              { value: "200", label: "200 per page" },
-              { value: "0", label: "Show all" },
-            ]}
-            value={String(pageSize)}
-            onChange={(e) => setPageSize(Number(e.target.value))}
-          />
-        </div>
-
         {/* View toggle */}
         <div className="flex items-center rounded-lg border border-surface-border bg-white p-1">
           <button
@@ -1766,84 +1763,22 @@ export default function ProductsPage() {
         />
       )}
 
-      {/* Pagination bar */}
-      {!isLoading && totalItems > 0 && pageSize !== 0 && totalPages > 1 && (
-        <div className="flex items-center justify-between rounded-lg border border-surface-border bg-white px-4 py-3">
-          <p className="text-sm text-navy/70">
-            Showing{" "}
-            <span className="font-medium text-navy">
-              {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, totalItems)}
-            </span>{" "}
-            of <span className="font-medium text-navy">{totalItems}</span> products
-          </p>
-          <div className="flex items-center gap-1">
-            <button
-              onClick={() => setPage(1)}
-              disabled={page === 1}
-              className="rounded px-2 py-1.5 text-xs font-medium text-navy/70 hover:bg-surface-raised hover:text-navy disabled:cursor-not-allowed disabled:opacity-30 transition-colors"
-            >
-              «
-            </button>
-            <button
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-              disabled={page === 1}
-              className="rounded px-2 py-1.5 text-xs font-medium text-navy/70 hover:bg-surface-raised hover:text-navy disabled:cursor-not-allowed disabled:opacity-30 transition-colors"
-            >
-              ‹ Prev
-            </button>
-
-            {/* Page number buttons */}
-            {Array.from({ length: totalPages }, (_, i) => i + 1)
-              .filter((p) => p === 1 || p === totalPages || Math.abs(p - page) <= 2)
-              .reduce<(number | "…")[]>((acc, p, idx, arr) => {
-                if (idx > 0 && p - (arr[idx - 1] as number) > 1) acc.push("…");
-                acc.push(p);
-                return acc;
-              }, [])
-              .map((item, idx) =>
-                item === "…" ? (
-                  <span key={`ellipsis-${idx}`} className="px-1 text-xs text-navy/30">
-                    …
-                  </span>
-                ) : (
-                  <button
-                    key={item}
-                    onClick={() => setPage(item as number)}
-                    className={cn(
-                      "min-w-[30px] rounded px-2 py-1.5 text-xs font-medium transition-colors",
-                      page === item
-                        ? "bg-brand-500 text-white"
-                        : "text-navy/70 hover:bg-surface-raised hover:text-navy",
-                    )}
-                  >
-                    {item}
-                  </button>
-                ),
-              )}
-
-            <button
-              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-              disabled={page === totalPages}
-              className="rounded px-2 py-1.5 text-xs font-medium text-navy/70 hover:bg-surface-raised hover:text-navy disabled:cursor-not-allowed disabled:opacity-30 transition-colors"
-            >
-              Next ›
-            </button>
-            <button
-              onClick={() => setPage(totalPages)}
-              disabled={page === totalPages}
-              className="rounded px-2 py-1.5 text-xs font-medium text-navy/70 hover:bg-surface-raised hover:text-navy disabled:cursor-not-allowed disabled:opacity-30 transition-colors"
-            >
-              »
-            </button>
-          </div>
+      {/* Pagination: the list kit pager (IF-9b) with Products' « » and "Show all" */}
+      {!isLoading && totalItems > 0 && (
+        <div className="rounded-lg border border-surface-border bg-white px-4 py-3">
+          <ListPager
+            page={page}
+            setPage={setPage}
+            limit={pageSize}
+            total={totalItems}
+            totalPages={pageSize === 0 ? 1 : totalPages}
+            noun="products"
+            limits={sizeChoice.limits}
+            onLimitChange={setPageSize}
+            firstLast
+            showAllOption
+          />
         </div>
-      )}
-
-      {/* Total count when showing all */}
-      {!isLoading && totalItems > 0 && pageSize === 0 && (
-        <p className="text-center text-sm text-navy/70">
-          Showing all <span className="font-medium text-navy">{totalItems}</span> products
-        </p>
       )}
 
       {/* Floating undo/redo bar */}

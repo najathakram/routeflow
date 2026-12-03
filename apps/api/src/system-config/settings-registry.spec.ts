@@ -45,6 +45,7 @@ import {
 } from "../selling-restrictions/selling-restrictions.service";
 import { INVOICE_LAYOUT_KEYS } from "../invoices/invoice-layout";
 import { LIST_DEFAULT_PAGE_SIZE_CONFIG_KEY } from "./list-page-size";
+import { INVOICE_START_MODE_CONFIG_KEY } from "./invoice-start-mode";
 
 const row = (over: Partial<SettingRow>): SettingRow => ({
   key: "x.y",
@@ -510,6 +511,8 @@ describe("settings registry — structural source scan of every SystemConfig wri
       "INVOICE_LAYOUT_KEYS.showAccountBalance": [INVOICE_LAYOUT_KEYS.showAccountBalance],
       // IF-9b: the business default rows per page
       LIST_DEFAULT_PAGE_SIZE_CONFIG_KEY: [LIST_DEFAULT_PAGE_SIZE_CONFIG_KEY],
+      // IF-1b: what New invoice opens on
+      INVOICE_START_MODE_CONFIG_KEY: [INVOICE_START_MODE_CONFIG_KEY],
     },
     // static key constants inside SystemConfigService itself (the generic set(key) is a definition)
     "system-config/system-config.service.ts": {

@@ -3,7 +3,7 @@
  * pool. Pure: no DB. The real-Postgres cases are in `b1531-shelf-basis.db.spec.ts`.
  */
 import { freezeNeverBilled } from "./never-billed-split";
-import { shelfGapByProduct, shelfPiecesOf } from "./returns-pieces.util";
+import { returnedPiecesByProduct, shelfGapByProduct, shelfPiecesOf } from "./returns-pieces.util";
 import { orderPackBasis, packLinesOf, type ProductPackBasis } from "./returns-restock-pieces";
 
 const bases = (entries: Array<[string, ProductPackBasis]>) => new Map(entries);
@@ -92,6 +92,28 @@ describe("B1531 the pack of a product dropped from the draft", () => {
     const lines = [line("B", "q", 0, "CANCELLED")];
     const unknown = new Map([["B", { unknown: true, reason: "no positive qty" }]]);
     expect(orderPackBasis(lines, unknown as any, "q")).toEqual({ noLines: true });
+  });
+});
+
+describe("B1531b T9 returnedPiecesByProduct for a dropped product", () => {
+  // a fake client that honours the one filter that matters here: the order lines' status
+  const txOf = (lines: any[], items: any[]) => ({
+    orderItem: {
+      findMany: jest.fn(async (args: any) =>
+        args?.where?.status?.not ? lines.filter((l) => l.status !== args.where.status.not) : lines,
+      ),
+    },
+    invoiceItem: { findMany: jest.fn(async () => []) },
+    return: { findMany: jest.fn(async () => [{ items }]) },
+    returnItem: { findMany: jest.fn(async () => []) },
+  });
+
+  it("gives one answer with or without bases for a dropped product", async () => {
+    const lines = [{ ...line("B", "q", 0, "CANCELLED"), product: { unitsPerBox: null } }];
+    const tx = txOf(lines, [{ productId: "q", qty: 10 }]);
+    const withBases = await returnedPiecesByProduct(tx, "o1", bases([["q", { factor: 1 }]]));
+    expect(withBases.q).toEqual({ pieces: 10 });
+    expect((await returnedPiecesByProduct(tx, "o1")).q).toEqual({ pieces: 10 }); // today: { unknown: true, ... }
   });
 });
 
