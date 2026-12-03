@@ -347,7 +347,7 @@ describeDb("W-1504 PR-2: invoice.voided audit rows (real Postgres)", () => {
     expect(await rowsOf(s.tenantId, s.invoice.id)).toHaveLength(0);
   }, 120_000);
 
-  const actorOf = (rows: Array<{ userId: string | null }>, s: Seed) => {
+  const actorOf = (rows: Array<{ userId: string | null; meta: unknown }>, s: Seed) => {
     expect(rows).toHaveLength(1);
     expect(rows[0].userId).toBe(s.user.id);
     return rows[0].meta as any;
