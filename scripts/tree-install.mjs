@@ -13,8 +13,11 @@
 // root + workspace postinstall (package dist, prisma generate) and git hooks. Before linking: every file's size and
 // mtime, and the ACE on the store root plus 64 sampled files (RF_TREE_INSTALL_DEEP=1 also re-hashes all content).
 // Self-heal, never blind: a failed check re-hashes every file; content equal to the seal = re-seal (mtime back, read-
-// only, ACE) and link; different = rename the store to <sha>.quarantine-<ts> (never deleted) and rebuild it. Another
-// volume, a non-Windows host (no seal yet) or the kill switch runs a plain npm ci in the tree. NEVER links node_modules
+// only, ACE) and link; different = rename the store to <sha>.quarantine-<ts> (never deleted) and rebuild it.
+// darwin (owner 12-02): the same store, but each tree's files are APFS CLONES (`cp -c`, clonefile), copy-on-write, so a
+// tree's write lands on its own blocks and the store needs no seal or read-only flag; each module root is cloned whole,
+// then checked against the plan entry for entry. Another volume, a volume that cannot clone, any other host (no seal)
+// or the kill switch runs a plain npm ci in the tree. NEVER links node_modules
 // itself to another tree or the store (lesson 10-23); refuses a tree with any node_modules. Deletes only its own
 // unfinished .building-* folders. One store build per lockfile at a time: <sha>.build-lock (atomic mkdir, owner pid; a
 // dead owner's lock is broken) makes a second builder wait, then use the sealed store (12-02: two lanes both built one
@@ -224,7 +227,7 @@ function dropLinks(storeDir, plan) {
  * (prisma generate: @prisma/client/runtime -> .prisma/client). Where the deny ACE refuses writes (acl.denyWrite) the
  * flag guards nothing more, so the store carries none; it stays only under a stand-in seal, its only guard.
  */
-const wantReadOnly = (acl) => !acl?.denyWrite;
+const wantReadOnly = (acl) => !acl?.denyWrite && !acl?.clone;
 function setReadOnly(p, mode, readOnly) {
   if (readOnly && mode & 0o222) fs.chmodSync(p, mode & 0o555);
   else if (!readOnly && !(mode & 0o200)) fs.chmodSync(p, mode | 0o200);
@@ -286,6 +289,24 @@ export const winAcl = {
       .map((p) => p.slice(LONG.length));
   },
 };
+
+/**
+ * darwin: APFS clones instead of a seal. A tree gets copy-on-write clones of the store's files (never hardlinks), so a
+ * write in a tree changes only that tree's blocks and the store needs no ACE and no read-only flag (B1582). The store
+ * is still checked (size and mtime of every planned file) before each tree is filled.
+ */
+export const cloneSeal = { clone: true, seal() {}, missing: () => [] };
+
+/** The store seal for a host: Windows = the deny ACE (hardlinks), darwin = APFS clones, anything else = none. */
+export const sealFor = (platform = process.platform) =>
+  platform === "win32" ? winAcl : platform === "darwin" ? cloneSeal : null;
+
+/** `cp -cR src dst`: clonefile(2) for a file or a whole folder (dst must not exist for a folder). Throws on failure. */
+export function cpClone(src, dst) {
+  const r = spawnSync("cp", ["-cR", src, dst], { encoding: "utf8" });
+  if (r.status !== 0)
+    throw new Error(`cp -c ${src} -> ${dst} exited ${r.status}: ${String(r.stderr).trim()}`);
+}
 
 export function runCmd(cmd, args, { cwd, env = process.env } = {}) {
   const shell = IS_WIN && !path.isAbsolute(cmd);
@@ -478,12 +499,24 @@ async function pool(items, fn, n = 64) {
   await Promise.all(Array.from({ length: Math.min(n, items.length) }, worker));
 }
 
-/** Where each store link goes in the tree: only a workspace folder that exists in the tree. Anything else is
+/** Where each store link goes in the tree: a workspace folder that exists in the tree, or (macOS/Linux, where npm
+ *  writes each .bin entry as a symlink) a package path the plan itself holds under a module root. Anything else is
  *  refused here, before the first write. */
 export function linkTargets(storeDir, tree, plan, workspaces, builtIn = null) {
+  const roots = moduleRoots(workspaces);
+  const held = new Set([
+    ...plan.dirs,
+    ...plan.files.map(([r]) => r),
+    ...plan.copies,
+    ...plan.links.map((l) => l.rel),
+  ]);
   return plan.links.map(({ rel, raw }) => {
     const target = rebaseLink(raw, path.join(storeDir, rel), storeDir, tree, builtIn);
     const to = path.relative(tree, target).split(path.sep).join("/");
+    if (roots.some((r) => to.startsWith(`${r}/`))) {
+      if (!held.has(to)) throw new Refusal(`link ${rel} -> ${to}: not in the store plan`);
+      return { rel, at: path.join(tree, rel), target, inPackage: true };
+    }
     if (!workspaces.includes(to)) throw new Refusal(`link ${rel} -> ${to}: not a workspace folder`);
     if (!fs.statSync(target, { throwIfNoEntry: false })?.isDirectory())
       throw new Refusal(`link ${rel} needs the workspace folder ${to} in the tree`);
@@ -491,34 +524,92 @@ export function linkTargets(storeDir, tree, plan, workspaces, builtIn = null) {
   });
 }
 
-/** Hardlink / copy / re-link the plan into the tree. Every link target is judged before the first write. Each module
- *  root is built as <dir>/.tree-install-partial/node_modules and renamed into place only when complete, the root
- *  node_modules (with `marker`) last, so a run that stops part-way never leaves a node_modules that looks installed. */
+/** Every entry under the module roots, as plan-relative paths: { dirs, files } (links listed as files). `at` maps a
+ *  plan path to where it is on disk (its staged folder while a run is in progress). */
+function treeEntries(roots, at) {
+  const dirs = [];
+  const files = [];
+  for (const root of roots) {
+    if (!fs.existsSync(at(root))) continue;
+    dirs.push(root);
+    const stack = [root];
+    while (stack.length) {
+      const rel = stack.pop();
+      for (const d of fs.readdirSync(at(rel), { withFileTypes: true })) {
+        const child = `${rel}/${d.name}`;
+        if (d.isDirectory()) (dirs.push(child), stack.push(child));
+        else files.push(child);
+      }
+    }
+  }
+  return { dirs: dirs.sort(), files: files.sort() };
+}
+
+/** darwin: clone each module root whole into its staged folder, then require it to hold exactly the plan's entries. */
+function cloneRoots(storeDir, plan, roots, clone, at) {
+  for (const root of roots) {
+    fs.mkdirSync(path.dirname(at(root)), { recursive: true });
+    clone(path.join(storeDir, root), at(root));
+  }
+  for (const rel of plan.copies) fs.chmodSync(at(rel), 0o644);
+  const got = treeEntries(roots, at);
+  const want = {
+    dirs: [...plan.dirs].sort(),
+    files: [...plan.files.map(([rel]) => rel), ...plan.copies].sort(),
+  };
+  const planned = new Set(want.files);
+  const extra = got.files.filter((f) => !planned.has(f));
+  if (JSON.stringify(got) !== JSON.stringify(want))
+    throw new Error(
+      `cloned tree differs from the store plan (${got.files.length} files, plan ${want.files.length}` +
+        `${extra.length ? `; not in the plan: ${extra.slice(0, 3).join(", ")}` : ""})`,
+    );
+}
+
+/** Hardlink (or, darwin, clone) / copy / re-link the plan into the tree. Every link target is judged before the first
+ *  write. Each module root is built as <dir>/.tree-install-partial/node_modules and renamed into place only when
+ *  complete, the root node_modules (with `marker`) last, so a run that stops part-way never leaves a node_modules that
+ *  looks installed. */
 export async function materialize(
   storeDir,
   tree,
   plan,
-  { builtIn = null, workspaces = [], marker = null, link = (a, b) => fs.promises.link(a, b) } = {},
+  {
+    builtIn = null,
+    workspaces = [],
+    marker = null,
+    clone = null,
+    link = (a, b) => fs.promises.link(a, b),
+  } = {},
 ) {
   const targets = linkTargets(storeDir, tree, plan, workspaces, builtIn);
   const roots = moduleRoots(workspaces).filter((r) => plan.dirs.includes(r));
   const at = (rel) => path.join(tree, stagedRel(rel, roots));
-  const levels = new Map(); // parents before children; each level in parallel
-  for (const d of plan.dirs) {
-    const depth = d.split("/").length;
-    levels.set(depth, [...(levels.get(depth) ?? []), d]);
+  if (clone) cloneRoots(storeDir, plan, roots, clone, at);
+  else {
+    const levels = new Map(); // parents before children; each level in parallel
+    for (const d of plan.dirs) {
+      const depth = d.split("/").length;
+      levels.set(depth, [...(levels.get(depth) ?? []), d]);
+    }
+    for (const depth of [...levels.keys()].sort((a, b) => a - b))
+      await pool(levels.get(depth), (d) => fs.promises.mkdir(at(d), { recursive: true }));
+    await pool(plan.files, ([rel]) => link(path.join(storeDir, rel), at(rel)));
+    for (const rel of plan.copies) {
+      fs.copyFileSync(path.join(storeDir, rel), at(rel));
+      fs.chmodSync(at(rel), 0o644);
+    }
   }
-  for (const depth of [...levels.keys()].sort((a, b) => a - b))
-    await pool(levels.get(depth), (d) => fs.promises.mkdir(at(d), { recursive: true }));
-  await pool(plan.files, ([rel]) => link(path.join(storeDir, rel), at(rel)));
-  for (const rel of plan.copies) {
-    fs.copyFileSync(path.join(storeDir, rel), at(rel));
-    fs.chmodSync(at(rel), 0o644);
-  }
-  for (const { rel, at: final, target } of targets) {
-    // A staged root sits at the same depth as the final one, so a relative link reads the same from either.
-    if (IS_WIN) fs.symlinkSync(target, at(rel), "junction");
-    else fs.symlinkSync(path.relative(path.dirname(final), target), at(rel), "dir");
+  for (const { rel, at: final, target, inPackage } of targets) {
+    // A staged root is one level deeper than the final one: each relative link is computed from its final path and is
+    // only read after the rename puts it there.
+    if (IS_WIN && !inPackage) fs.symlinkSync(target, at(rel), "junction");
+    else
+      fs.symlinkSync(
+        path.relative(path.dirname(final), target),
+        at(rel),
+        inPackage ? "file" : "dir",
+      );
   }
   if (marker && roots.includes("node_modules"))
     fs.writeFileSync(path.join(at("node_modules"), TREE_MARKER), JSON.stringify(marker));
@@ -590,7 +681,8 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   const freeGb = freeAfterReservations(deps.freeGb ?? freeGbOf, ledger);
   const ensureHooks = deps.ensureHooks ?? defaultEnsureHooks;
   const warn = deps.warn ?? ((m) => console.error(m));
-  const acl = "acl" in deps ? deps.acl : IS_WIN ? winAcl : null;
+  const acl = "acl" in deps ? deps.acl : sealFor(process.platform);
+  const clone = acl?.clone ? (deps.clone ?? cpClone) : null; // darwin: APFS clones, never hardlinks
   const o = { tree: process.cwd() };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--tree" && argv[i + 1]) o.tree = argv[++i];
@@ -639,9 +731,20 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
       return afterInstall(tree, workspaces, { run, log, ensureHooks, freeGb });
     };
     if (env.RF_TREE_INSTALL === "off") return fallback("RF_TREE_INSTALL=off (kill switch)");
-    if (!acl) return fallback("no store seal on this OS yet (the seal is a Windows ACL)");
+    if (!acl) return fallback("no store on this OS (Windows hardlinks, darwin clones)");
     if (fs.statSync(nearestExisting(storeRoot)).dev !== fs.statSync(tree).dev)
-      return fallback(`store ${storeRoot} is on another volume (no hardlinks)`);
+      return fallback(
+        `store ${storeRoot} is on another volume (no ${clone ? "clones" : "hardlinks"})`,
+      );
+    if (clone) {
+      // One small clone (overwritten each run, never deleted) proves this volume clones before any store or tree write.
+      fs.mkdirSync(storeRoot, { recursive: true });
+      try {
+        clone(lockPath, path.join(storeRoot, ".clone-probe"));
+      } catch (e) {
+        return fallback(`this volume cannot clone files (${e instanceof Error ? e.message : e})`);
+      }
+    }
     const t0 = now();
     if (!manifest) manifest = buildStore(tree, storeRoot, sha, { env, run, freeGb, log, now, acl });
     const readPlan = () => {
@@ -694,12 +797,14 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     }
     floorOrRefuse(tree, freeGb, "tree link", MIN_FREE_GB);
     refuseIfModules("now"); // something may have installed while the store was built
+    const marker = { lockSha: sha, store: storeDir, mode: clone ? "clone" : "link" };
     const t1 = now();
     try {
       await materialize(storeDir, tree, plan, {
         builtIn: manifest.builtIn,
         workspaces,
-        marker: { lockSha: sha, store: storeDir },
+        marker,
+        clone,
         ...(deps.link ? { link: deps.link } : {}),
       });
     } catch (e) {
@@ -710,7 +815,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     }
     const secs = (ms) => `${(ms / 1000).toFixed(1)} s`;
     log(
-      `tree-install: store check ${secs(t1 - t0)}; ${plan.files.length} files linked in ${secs(now() - t1)}`,
+      `tree-install: store check ${secs(t1 - t0)}; ${plan.files.length} files ${marker.mode === "clone" ? "cloned" : "linked"} in ${secs(now() - t1)}`,
     );
     const after = await afterInstall(tree, workspaces, { run, log, ensureHooks, freeGb });
     if (after !== 0) return after;
