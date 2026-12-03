@@ -1,4 +1,5 @@
 import { Injectable, Logger } from "@nestjs/common";
+import { TenantStatus } from "@prisma/client";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { LeaderCron } from "../common/cron-lock";
 import { PrismaService } from "../prisma/prisma.service";
@@ -70,7 +71,7 @@ export class PaymentDueNoticeCron {
       const page: PlanCandidate[] = await this.prisma.tenant.findMany({
         where: {
           class: "PRODUCTION",
-          status: { in: ["ACTIVE", "TRIAL", "READ_ONLY"] },
+          status: { in: [TenantStatus.ACTIVE, TenantStatus.TRIAL, TenantStatus.READ_ONLY] },
           deletedAt: null,
         },
         orderBy: { id: "asc" },
