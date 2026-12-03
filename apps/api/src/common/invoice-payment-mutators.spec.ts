@@ -56,7 +56,7 @@ interface Row {
 const TABLE: Row[] = [
   {
     file: "invoices/invoices.service.ts",
-    count: 4,
+    count: 3,
     guardMarkers: [
       "counterPay.lock",
       "counterPay.assertEditDated",
@@ -64,13 +64,6 @@ const TABLE: Row[] = [
       "counterPay.assertPaymentOpen",
     ],
     mutators: [
-      {
-        where:
-          "releaseWalletPaymentsInTx (delete of ADVANCE application rows on an invoice void / order delete)",
-        class: "non-till",
-        reason:
-          "the select is method: ADVANCE with an advancePaymentId, never a till method (the cash was banked when the advance was taken)",
-      },
       {
         where: "updatePayment (update)",
         class: "till-guarded",
@@ -88,6 +81,20 @@ const TABLE: Row[] = [
         class: "till-guarded",
         reason:
           "scope is read for BOUNCED, counterPay.lock first, then counterPay.assertOpen on the stored row (per-row rule)",
+      },
+    ],
+  },
+  {
+    // W-1504 PR-2: the void core moved out of invoices.service.ts, this writer unchanged.
+    file: "invoices/invoice-void-tx.ts",
+    count: 1,
+    mutators: [
+      {
+        where:
+          "releaseWalletApplicationsInTx (delete of ADVANCE application rows on an invoice void / order delete)",
+        class: "non-till",
+        reason:
+          "the select is method: ADVANCE with an advancePaymentId, never a till method (the cash was banked when the advance was taken)",
       },
     ],
   },

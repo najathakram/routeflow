@@ -108,9 +108,10 @@ interface LockRow {
 }
 
 const SETTLE_SITES: Record<string, LockRow> = {
-  "invoices/invoices.service.ts#voidInvoiceInTx": {
+  // W-1504 PR-2: moved from invoices.service.ts (the service keeps a one-line delegator).
+  "invoices/invoice-void-tx.ts#voidInvoiceCoreInTx": {
     locks: ["tx.invoice.updateMany("],
-    why: "caller-tx: the VOID claim write-locks the Invoice; every caller holds the Order first (WRAPPER_CALLERS.voidInvoiceInTx)",
+    why: "caller-tx: the VOID claim write-locks the Invoice; every caller holds the Order first (WRAPPER_CALLERS.voidInvoiceCoreInTx, then .voidInvoiceInTx)",
   },
   "invoices/invoices.service.ts#resyncInvoiceLedger": {
     locks: [],
@@ -155,6 +156,12 @@ const SETTLE_SITES: Record<string, LockRow> = {
 };
 
 const WRAPPER_CALLERS: Record<string, Record<string, LockRow>> = {
+  voidInvoiceCoreInTx: {
+    "invoices/invoices.service.ts#voidInvoiceInTx": {
+      locks: [],
+      why: "W-1504 PR-2: the service delegator, on its caller's tx (WRAPPER_CALLERS.voidInvoiceInTx hold the locks)",
+    },
+  },
   voidInvoiceInTx: {
     "invoices/invoices.service.ts#voidInvoice": {
       locks: ["lockInvoiceRow("],
