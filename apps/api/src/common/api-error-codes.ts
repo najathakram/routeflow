@@ -117,6 +117,12 @@ export const API_ERROR_CODES = {
   RETURN_LINE_MIXED_WITH_POOLED: "RETURN_LINE_MIXED_WITH_POOLED",
   /** B1531, POST /returns 409: a driver's return of a product whose pack no evidence proves, on an order whose stock was booked out. */
   RETURN_BASIS_UNRESOLVED: "RETURN_BASIS_UNRESOLVED",
+  /** B1531b, POST /returns 409: a pooled item of a product with no live line must say `unit: "PIECES"`; `unit` on any other is refused. */
+  RETURN_UNIT_REQUIRED: "RETURN_UNIT_REQUIRED",
+  /** B1531b, POST /returns 409: part of a product with no live line was billed on an invoice; it goes back on a credit note. */
+  RETURN_DROPPED_PART_BILLED: "RETURN_DROPPED_PART_BILLED",
+  /** B1531b, POST /returns 400: the item names a CANCELLED line of a product with no live line; return it pooled, in pieces. */
+  RETURN_LINE_REMOVED: "RETURN_LINE_REMOVED",
   INVOICE_CHANGED_CONCURRENTLY: "INVOICE_CHANGED_CONCURRENTLY",
   LABEL_NAME_TAKEN: "LABEL_NAME_TAKEN",
   LABEL_CHANGE_IN_PROGRESS: "LABEL_CHANGE_IN_PROGRESS",
@@ -574,6 +580,12 @@ export const API_ERROR_CODES = {
    * refused. Nothing written; record the payment again.
    */
   PAYMENT_REOPEN_ADVANCE_REVERSED: "PAYMENT_REOPEN_ADVANCE_REVERSED",
+  /**
+   * W-1503 H-3 (R-1311): DELETE /invoices/:id/payments/:paymentId (and a run stop reopen), 400: the stop's at-door
+   * over-collection advance has already been applied to invoices, so it can't be reversed. Nothing written; release its
+   * applications first.
+   */
+  RUN_ADVANCE_ALREADY_APPLIED: "RUN_ADVANCE_ALREADY_APPLIED",
   /**
    * 400 from `PATCH /orders/:id/fulfill-path` from PICKUP to ROUTE or SHIP: the customer has no address on file,
    * so there is nowhere to deliver to and no state to judge selling restrictions on. Nothing was written.

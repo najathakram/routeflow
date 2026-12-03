@@ -68,7 +68,16 @@ export function productPackBasis(
 }
 
 type StatusLine = { id?: string; productId: string | null; status?: string | null };
-const isLive = (l: StatusLine) => l.status !== "CANCELLED";
+/** B1531b rule 1: THE live-line predicate. Create, the returnable read, the freeze filter and the line refusal all read it. */
+export const isLive = (l: StatusLine) => l.status !== "CANCELLED";
+
+/** B1531b: the products the order has lines for, and none of them live (dropped from the draft). */
+export function noLiveLineProducts(lines: readonly StatusLine[]): Set<string> {
+  const live = new Set(lines.filter(isLive).map((l) => l.productId));
+  return new Set(
+    lines.flatMap((l) => (l.productId && !live.has(l.productId) ? [l.productId] : [])),
+  );
+}
 
 /**
  * B1531: the lines a product's pack is read from: its live lines, or, for a product with NO live line, its cancelled ones

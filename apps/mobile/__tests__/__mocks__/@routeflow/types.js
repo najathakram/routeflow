@@ -78,6 +78,8 @@ module.exports = {
     ordersPosMode: "orders.posMode",
     customersPageSize: "list.customers.pageSize",
     invoicesPageSize: "list.invoices.pageSize",
+    productsPageSize: "list.products.pageSize",
+    customerInvoicesPageSize: "list.customerInvoices.pageSize",
   },
   // Subset of INVOICE_STATUS_VALUES, not a Prisma enum: pinned to the shared array by
   // apps/api/src/invoices/open-invoice-statuses-pin.spec.ts (enum-parity's sweep skips it).
@@ -192,6 +194,9 @@ module.exports = {
     RETURN_LINE_COUNT_SHAPE: "RETURN_LINE_COUNT_SHAPE",
     RETURN_LINE_MIXED_WITH_POOLED: "RETURN_LINE_MIXED_WITH_POOLED",
     RETURN_BASIS_UNRESOLVED: "RETURN_BASIS_UNRESOLVED",
+    RETURN_UNIT_REQUIRED: "RETURN_UNIT_REQUIRED",
+    RETURN_DROPPED_PART_BILLED: "RETURN_DROPPED_PART_BILLED",
+    RETURN_LINE_REMOVED: "RETURN_LINE_REMOVED",
     INVOICE_CHANGED_CONCURRENTLY: "INVOICE_CHANGED_CONCURRENTLY",
     LABEL_NAME_TAKEN: "LABEL_NAME_TAKEN",
     LABEL_CHANGE_IN_PROGRESS: "LABEL_CHANGE_IN_PROGRESS",
@@ -525,6 +530,7 @@ module.exports = {
     UNCONFIRMED_PAYMENT_SUPERSEDED: "UNCONFIRMED_PAYMENT_SUPERSEDED",
     PAYMENT_BOUNCED_FINAL: "PAYMENT_BOUNCED_FINAL",
     PAYMENT_REOPEN_ADVANCE_REVERSED: "PAYMENT_REOPEN_ADVANCE_REVERSED",
+    RUN_ADVANCE_ALREADY_APPLIED: "RUN_ADVANCE_ALREADY_APPLIED",
     COUNTER_SALE_NOT_FOUND: "COUNTER_SALE_NOT_FOUND",
     PAYMENT_KEY_NOT_FOUND: "PAYMENT_KEY_NOT_FOUND",
     PAYMENT_KEY_RESOLVED: "PAYMENT_KEY_RESOLVED",

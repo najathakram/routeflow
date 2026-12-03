@@ -85,6 +85,9 @@ export const OFF_HUB_SCREENS: Record<string, string> = {
     "Create Order header: the POS mode switch saves orders.posMode here; opened from the orders list, not the settings hub",
   "/customers": "Customers list pager: Rows per page saves the person's own page size (IF-9b)",
   "/invoices": "Invoices list pager: Rows per page saves the person's own page size (IF-9b)",
+  "/products": "Products list pager: Rows per page saves the person's own page size (IF-9b)",
+  "/customers/[id]":
+    "Customer page, Invoices tab pager: Rows per page saves the person's own page size (IF-9b)",
 };
 
 const cfg = (key: string, screen: string, extra: Partial<SettingRow> = {}): SettingRow => ({
@@ -108,6 +111,8 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   cfg("settings.receiptFooter", "/settings?tab=profile"),
   // IF-9b: the business's default rows per page on lists (a person's own pick wins).
   cfg("lists.defaultPageSize", "/settings?tab=profile"),
+  // IF-1b: what New invoice opens on (chooser or sale); a tenant admin sets it on Settings > Invoicing.
+  cfg("invoices.startMode", "/settings?tab=invoicing", { adminOnly: true }),
   ...[
     "fromName",
     "fromEmail",
@@ -377,6 +382,20 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
     kind: "preference",
     status: "live",
     screen: "/invoices",
+  },
+  {
+    key: PREF.productsPageSize,
+    home: "userPref",
+    kind: "preference",
+    status: "live",
+    screen: "/products",
+  },
+  {
+    key: PREF.customerInvoicesPageSize,
+    home: "userPref",
+    kind: "preference",
+    status: "live",
+    screen: "/customers/[id]",
   },
 ];
 
