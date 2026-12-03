@@ -554,7 +554,7 @@ export class OrdersController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.OPERATOR, UserRole.TENANT_ADMIN)
   packingSlips(@Body() dto: PackingSlipsDto) {
-    return this.packingSlipService.generate(dto.orderIds);
+    return this.packingSlipService.generate(dto.orderIds, dto.invoiceIds);
   }
 
   /**
