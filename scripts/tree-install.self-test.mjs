@@ -29,6 +29,7 @@ import {
   checkStore,
   gcPlan,
   classify,
+  clearPrivateReadOnly,
   linkTargets,
   lockSha,
   materialize,
@@ -1111,6 +1112,69 @@ check(
       skipCalls.filter((c) => c.args[0] === "exec").length,
     ],
     [0, 0],
+  );
+
+  // B1609: prisma generate copies runtime files out of the store-linked @prisma/client, and a copy keeps the
+  // read-only flag. A store flagged read-only (pre-B1582 code re-flags it) left those private copies read-only, and
+  // the next generate after a schema change failed with EPERM. After postinstall the private (1-link) files under
+  // each .prisma are made writable; a store link (more than one link) is never touched.
+  const roTree = path.join(tmp, "ro-unit");
+  const ro = (rel) => {
+    const p = path.join(roTree, rel);
+    write(p, "x");
+    fs.chmodSync(p, 0o444);
+    return p;
+  };
+  const roA = ro("node_modules/.prisma/client/query_compiler_fast_bg.js");
+  const roB = ro("apps/api/node_modules/.prisma/client/index.js");
+  const roOther = ro("node_modules/left-pad/index.js");
+  const storeFile = path.join(tmp, "ro-store-file.js");
+  write(storeFile, "s");
+  fs.chmodSync(storeFile, 0o444);
+  const roLinked = path.join(roTree, "node_modules/.prisma/client/linked.js");
+  fs.linkSync(storeFile, roLinked);
+  const writable = (p) => Boolean(fs.statSync(p).mode & 0o200);
+  const roLog = [];
+  check(
+    "B1609: private read-only files under each .prisma are made writable; a store link and files outside .prisma are not",
+    [
+      clearPrivateReadOnly(roTree, ["apps/api"], { log: (l) => roLog.push(l) }),
+      [roA, roB, roOther, roLinked].map(writable),
+      roLog.some((l) =>
+        /cleared the read-only flag on 2 private files under \.prisma \(B1609/.test(l),
+      ),
+    ],
+    [2, [true, true, false, false], true],
+  );
+  check(
+    "B1609: nothing to clear logs nothing",
+    [clearPrivateReadOnly(roTree, ["apps/api"], { log: (l) => roLog.push(l) }), roLog.length],
+    [0, 1],
+  );
+  fs.chmodSync(roLinked, 0o644); // let the temp folder go
+
+  const genLog = [];
+  const treeG = mkTree("treeG");
+  const genRun = (cmd, args, opts) => {
+    if (args[1] === "postinstall" && opts.cwd === treeG) {
+      // what prisma generate did against a read-only store: a private, read-only copy
+      const p = path.join(treeG, "node_modules/.prisma/client/query_compiler_fast_bg.js");
+      write(p, "generated");
+      fs.chmodSync(p, 0o444);
+    }
+    return smokeRun([])(cmd, args, opts);
+  };
+  check(
+    "B1609: an install whose postinstall leaves a read-only generated file ends with it writable, and says so",
+    [
+      await main(
+        ["--tree", treeG],
+        deps([], { env: smokeEnv, run: genRun, log: (l) => genLog.push(l) }),
+      ),
+      writable(path.join(treeG, "node_modules/.prisma/client/query_compiler_fast_bg.js")),
+      genLog.some((l) => /cleared the read-only flag on 1 private file under \.prisma/.test(l)),
+    ],
+    [0, true, true],
   );
 }
 
