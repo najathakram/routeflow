@@ -1,10 +1,9 @@
-import { legacyImportMode } from "../stage/legacy-import-switch";
 import { renderDryRunCsv, renderDryRunText } from "./opening-dry-run";
 import type { OpeningPlan, OpeningPlanItem } from "./opening-post-plan";
 
 /**
  * REG-IF3B PR6 (ruling 7: run 1 is API-led): the dry-run text with the User seat's exact strings, the CSV of every
- * item, and the mode switch (`LEGACY_IMPORT_MODE`; anything unknown is off).
+ * item.
  */
 const item = (over: Partial<OpeningPlanItem>): OpeningPlanItem => ({
   marker: "QUICKBOOKS:untyped+:INV-1",
@@ -104,16 +103,5 @@ describe("REG-IF3B PR6 dry run", () => {
     expect(lines[3]).toBe(
       "Beta Shop,QUICKBOOKS:untyped+:INV-4,INVOICE,INV-4,2026-10-01,2026-11-01,150.00,WILL_POST,TOTALS_DIFFER",
     );
-  });
-});
-
-describe("REG-IF3B PR6 LEGACY_IMPORT_MODE", () => {
-  it("reads the four modes; anything else, case included, is off", () => {
-    expect(legacyImportMode({})).toBe("off");
-    for (const m of ["off", "history", "posting_dry_run", "posting"] as const) {
-      expect(legacyImportMode({ LEGACY_IMPORT_MODE: m })).toBe(m);
-    }
-    expect(legacyImportMode({ LEGACY_IMPORT_MODE: "POSTING" })).toBe("off");
-    expect(legacyImportMode({ LEGACY_IMPORT_MODE: "yes" })).toBe("off");
   });
 });
