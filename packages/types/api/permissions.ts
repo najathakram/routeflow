@@ -77,6 +77,12 @@ export const PERMISSION_GROUPS: readonly PermissionGroupInfo[] = [
     description: "Write off an invoice nobody will pay, and reinstate it if they pay later.",
     order: 10,
   },
+  {
+    key: "COUNTER",
+    label: "Counter",
+    description: "Use the counter (point of sale) screens and take counter sales.",
+    order: 11,
+  },
 ];
 
 /**
@@ -85,22 +91,32 @@ export const PERMISSION_GROUPS: readonly PermissionGroupInfo[] = [
  * not compile). `restrictedDefault` is the state of the group for an operator with a non-empty deny
  * list when the group first ships: "ON" is allowed only for the baseline groups; a later group that
  * ships "ON" for restricted operators needs an explicit decision recorded next to its entry.
+ *
+ * `editable` (SA-1550 #5): whether a permission editor draws a switch for the group and a write may change it. Every editor
+ * (web and mobile) renders its switch list from this flag, never from a per-app filter. A non-editable group is still held, denied
+ * and stored; the server keeps its stored state when a write does not carry it (the write rules belong to T0).
  */
 export const GROUP_INTRODUCED: Record<
   OperatorPermissionGroup,
-  { addedIn: string; restrictedDefault: "OFF" | "ON" }
+  { addedIn: string; restrictedDefault: "OFF" | "ON"; editable: boolean }
 > = {
-  ORDERS: { addedIn: "2026-10", restrictedDefault: "ON" },
-  DISPATCH: { addedIn: "2026-10", restrictedDefault: "ON" },
-  CUSTOMERS: { addedIn: "2026-10", restrictedDefault: "ON" },
-  CATALOG: { addedIn: "2026-10", restrictedDefault: "ON" },
-  PRICING: { addedIn: "2026-10", restrictedDefault: "ON" },
-  REGULATED: { addedIn: "2026-10", restrictedDefault: "ON" },
-  FINANCE: { addedIn: "2026-10", restrictedDefault: "ON" },
-  NOTIFICATIONS: { addedIn: "2026-10", restrictedDefault: "ON" },
-  REPORTS: { addedIn: "2026-10", restrictedDefault: "ON" },
+  ORDERS: { addedIn: "2026-10", restrictedDefault: "ON", editable: true },
+  DISPATCH: { addedIn: "2026-10", restrictedDefault: "ON", editable: true },
+  CUSTOMERS: { addedIn: "2026-10", restrictedDefault: "ON", editable: true },
+  CATALOG: { addedIn: "2026-10", restrictedDefault: "ON", editable: true },
+  PRICING: { addedIn: "2026-10", restrictedDefault: "ON", editable: true },
+  REGULATED: { addedIn: "2026-10", restrictedDefault: "ON", editable: true },
+  FINANCE: { addedIn: "2026-10", restrictedDefault: "ON", editable: true },
+  NOTIFICATIONS: { addedIn: "2026-10", restrictedDefault: "ON", editable: true },
+  REPORTS: { addedIn: "2026-10", restrictedDefault: "ON", editable: true },
   // SA-1050 (owner 2026-10-20, "off by default"): the first group that ships OFF. Every later group keeps default-on.
-  BAD_DEBT: { addedIn: "2026-10", restrictedDefault: "OFF" },
+  BAD_DEBT: { addedIn: "2026-10", restrictedDefault: "OFF", editable: true },
+  // W-1496 T3a (SA-930 Q3, SA-1550 #5): ships ON for everyone (not in OPERATOR_DEFAULT_DENIED_GROUPS) and is NEVER a live switch
+  // before T3b: `granted` is the full set of groups that are ON, so a client that omitted COUNTER would deny it on save. T0/T0m
+  // carry the derive rule (COUNTER follows ORDERS, SA-1550 #5); nothing derives it yet. The stamp folder
+  // 20261201000900_counter_group_stamp copies existing ORDERS denies onto it. T3b flips `editable` to true and deletes the
+  // derive rule with the ORDERS lock.
+  COUNTER: { addedIn: "2026-12", restrictedDefault: "ON", editable: false },
 };
 
 /** Whether the permission check only reports (`shadow`) or applies (`live`) the groups. */

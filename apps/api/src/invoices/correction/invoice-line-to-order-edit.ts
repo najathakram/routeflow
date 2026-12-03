@@ -3,7 +3,7 @@ import { InvoiceStatus } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { FeatureConfigService } from "../../billing/feature-config.service";
-import { isAdminInTenant } from "../../common/admin-in-tenant";
+import { mayEditIssuedInvoice } from "../issued-edit-permission";
 import type { UpdateOrderItemsDto } from "../../orders/dto/update-order-items.dto";
 import { shouldSkipInPlaceResync } from "../../orders/merge-idempotency";
 import { OrdersService } from "../../orders/orders.service";
@@ -212,7 +212,7 @@ export async function translateInvoiceEdit(
   const orderId: string = inv.orderId;
   // VOID, WRITTEN_OFF and NOT_ADMIN refuse as today; ORDER_LINKED does not (the engine judges the rest under its locks).
   const decision = invoiceEditDecision({
-    admin: isAdminInTenant(actor, tenantId),
+    admin: await mayEditIssuedInvoice(deps.prisma, actor, tenantId), // IF-2c: the one who-may-edit answer
     status: String(inv.status),
     orderId,
     orderNumber: inv.order?.orderNumber ?? null,

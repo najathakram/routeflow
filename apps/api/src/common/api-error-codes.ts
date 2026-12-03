@@ -565,6 +565,12 @@ export const API_ERROR_CODES = {
    */
   PAYMENT_BOUNCED_FINAL: "PAYMENT_BOUNCED_FINAL",
   /**
+   * W-1503 H-3 (M2): PATCH /invoices/:id/payments/:paymentId, 409: the payment is VOID and its route stop's at-door
+   * over-collection advance was reversed when it was voided (RUN:<run>:STOP:<stop>:REVERSED). Any move out of VOID is
+   * refused. Nothing written; record the payment again.
+   */
+  PAYMENT_REOPEN_ADVANCE_REVERSED: "PAYMENT_REOPEN_ADVANCE_REVERSED",
+  /**
    * 400 from `PATCH /orders/:id/fulfill-path` from PICKUP to ROUTE or SHIP: the customer has no address on file,
    * so there is nowhere to deliver to and no state to judge selling restrictions on. Nothing was written.
    */

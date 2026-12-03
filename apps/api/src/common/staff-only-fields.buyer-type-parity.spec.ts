@@ -257,6 +257,14 @@ describe("customer projection ↔ shared buyer types: every key is classified", 
   });
 
   it("an invoice (BuyerInvoiceListItem + items + payments) keeps exactly its keep-classified keys", () => {
-    expectMatchesPlan(pickCustomerInvoiceFields(fixture(INVOICE, "invoice")), INVOICE, "invoice");
+    // H-3p: a customer sees a received (PAID) payment row only, so the fixture row is one; its value is then
+    // put back to the path so the key check below reads it like every other kept key.
+    const input = fixture(INVOICE, "invoice");
+    (input.payments as Record<string, unknown>[])[0].status = "PAID";
+    const out = pickCustomerInvoiceFields(input) as Record<string, unknown>;
+    const payment = (out.payments as Record<string, unknown>[])[0];
+    expect(payment?.status).toBe("PAID");
+    payment.status = "invoice.payments.status";
+    expectMatchesPlan(out, INVOICE, "invoice");
   });
 });

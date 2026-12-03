@@ -105,6 +105,71 @@ test("a 4th concurrent verify waits with a line every 30 s naming the running on
   assert.equal(readSeats(dir).length, 3, "the refused verify left no seat behind");
 });
 
+test("a raised cap reaches a verify already waiting: it takes the new seat without restarting (12-02, cap 4 -> 6)", () => {
+  // 12-02: limits.json went from verifyCap 4 to 6 while 5 pushes waited. Each had read the cap once at entry, so
+  // the queue head kept seeing "4 of 4" and never took seat 5 or 6, and every later waiter stood behind it.
+  const dir = tmp("seats-");
+  enter(dir, holderProcess().pid, { cap: 1 }); // the machine is full at cap 1
+  const clock = fakeClock();
+  const lines = [];
+  let reads = 0;
+  const r = enterVerifySeat({
+    env: { ...VERIFY_ENV, RF_VERIFY_CAP_MAX_WAIT_MIN: "5" },
+    dir,
+    holder: { pid: holderProcess().pid, branch: "chore/raised" },
+    now: clock.now,
+    sleep: clock.sleep,
+    log: (l) => lines.push(l),
+    free: () => 64 * GB,
+    // limits.json is edited 2 minutes into the wait
+    capInfo: () => {
+      reads++;
+      return clock.now() - clock.start < 120_000
+        ? { cap: 1, source: "limits.json verifyCap", notes: [] }
+        : { cap: 2, source: "limits.json verifyCap", notes: [] };
+    },
+    floorInfo: () => ({ bytes: 0, source: "test floor", notes: [] }),
+  });
+  assert.equal(r.ok, true, `the waiter must take the seat the raise opened:\n${lines.join("\n")}`);
+  assert.equal(r.cap, 2);
+  assert.ok(reads > 1, "the cap is read again while waiting");
+  assert.ok(
+    lines.some((l) => /cap changed while waiting: 1 -> 2/.test(l)),
+    `the change is logged:\n${lines.join("\n")}`,
+  );
+  assert.ok(clock.now() - clock.start < 180_000, "taken within a poll or two of the raise");
+  assert.equal(readSeats(dir).length, 2);
+});
+
+test("a lowered cap reaches a waiting verify too: it keeps waiting at the new cap and names it", () => {
+  const dir = tmp("seats-");
+  enter(dir, holderProcess().pid, { cap: 2 });
+  enter(dir, holderProcess().pid, { cap: 2 }); // 2 running
+  const clock = fakeClock();
+  const lines = [];
+  const r = enterVerifySeat({
+    env: { ...VERIFY_ENV, RF_VERIFY_CAP_MAX_WAIT_MIN: "1" },
+    dir,
+    holder: { pid: holderProcess().pid, branch: "chore/lowered" },
+    now: clock.now,
+    sleep: clock.sleep,
+    log: (l) => lines.push(l),
+    free: () => 64 * GB,
+    capInfo: () =>
+      clock.now() - clock.start < 20_000
+        ? { cap: 2, source: "limits.json verifyCap", notes: [] }
+        : { cap: 1, source: "limits.json verifyCap", notes: [] },
+    floorInfo: () => ({ bytes: 0, source: "test floor", notes: [] }),
+  });
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /cap 1, limits\.json verifyCap/);
+  assert.ok(
+    lines.some((l) => /cap changed while waiting: 2 -> 1/.test(l)),
+    lines.join("\n"),
+  );
+  assert.equal(readSeats(dir).length, 2);
+});
+
 test("a seat above the cap (the cap was lowered while it ran) still counts: 3 running at cap 3 means no 4th", () => {
   const dir = tmp("seats-");
   const [a, b, c] = [holderProcess(), holderProcess(), holderProcess()];
