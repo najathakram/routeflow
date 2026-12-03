@@ -421,6 +421,7 @@ export const PERMISSION_MAP: Readonly<Record<string, string>> = {
   "InvoicesController.deletePayment": "FINANCE",
   "InvoicesController.deletePaymentImage": "FINANCE",
   "InvoicesController.duplicate": "FINANCE",
+  "InvoicesController.editPreview": "FINANCE",
   "InvoicesController.exportPayments": "FINANCE",
   "InvoicesController.findAll": "FINANCE",
   "InvoicesController.findOne": "FINANCE|ORDERS",
