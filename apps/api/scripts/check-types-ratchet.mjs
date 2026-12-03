@@ -3,7 +3,7 @@
 // scripts/lib/check-types-ratchet-core.mjs for why and for the rules). The heap is set HERE, for
 // every caller (verify, CI, turbo): src + specs peaks near 3 GB and OOMs at Node's default heap.
 // W-1609 B2: the check runs as K chunks, P at a time (scripts/lib/check-types-chunks.mjs; K=8, P=2 by default,
-// CHECK_TYPES_CHUNKS=1 = one program). The CI job type-check-chunk-pin proves the chunks equal one program.
+// CHECK_TYPES_CHUNKS=1 = one program). scripts/check-types-pin.mjs proves the chunks equal one program (run by hand).
 //
 //   node scripts/check-types-ratchet.mjs                  check (exit 0 = pass)
 //   node scripts/check-types-ratchet.mjs --lower-baseline  lower the spec baseline to what is left

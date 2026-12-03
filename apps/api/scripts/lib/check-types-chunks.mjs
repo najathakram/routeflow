@@ -77,7 +77,7 @@ export function mergeChunkResults(results) {
 }
 
 /**
- * The W-1609 pin (scripts/check-types-pin.mjs, CI job type-check-chunk-pin): the chunked result must report what
+ * The W-1609 pin (scripts/check-types-pin.mjs, run by hand): the chunked result must report what
  * ONE program reports, as a count per diagKey (a message may print a union differently and still match), with the
  * same file count and @ts-nocheck list. Returns { ok, lines }: one line per difference, sorted by key.
  */

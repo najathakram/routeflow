@@ -291,7 +291,7 @@ describe("check-types chunks (W-1609)", () => {
     expect(scripts.filter((f) => !SCRIPT_SPECS.includes(f))).toEqual([]);
   });
 
-  // ─── W-1609 B2: the pin (check-types-pin.mjs, CI job type-check-chunk-pin) ──────────────────────────
+  // ─── W-1609 B2: the pin (check-types-pin.mjs, run by hand) ─────────────────────────────────────────
   type Pin = { ok: boolean; lines: string[] };
   const pin = (one: unknown, chunked: unknown): Pin =>
     chunks(
@@ -343,22 +343,16 @@ describe("check-types chunks (W-1609)", () => {
     ]);
   });
 
-  it("the ratchet runs the chunks; ci.yml pins them to one program on a master push, report-only", () => {
+  it("the pin runs only deliberately (CI or --by-hand), and no hosted ci.yml job runs it (12.7 GB)", () => {
     const pinScript = readFileSync(path.join(API_DIR, "scripts/check-types-pin.mjs"), "utf8");
-    expect(pinScript).toMatch(/process\.env\.CI !== "true"/);
+    expect(pinScript).toMatch(
+      /process\.env\.CI !== "true" && !process\.argv\.includes\("--by-hand"\)/,
+    );
     expect(pinScript).toMatch(/::error title=\$\{TITLE\}::\$\{sha\}/);
-    const ci = readFileSync(path.join(API_DIR, "../../.github/workflows/ci.yml"), "utf8").replace(
-      /\r\n/g,
-      "\n",
-    );
-    const job = ci.slice(
-      ci.indexOf("\n  type-check-chunk-pin:\n"),
-      ci.indexOf("\n  # ─── Playwright E2E"),
-    );
-    expect(job).toMatch(/^ {4}name: type-check-chunk-pin$/m);
-    expect(job).toMatch(/^ {4}if: github\.event_name == 'push'$/m);
-    expect(job).toMatch(/^ {8}run: node apps\/api\/scripts\/check-types-pin\.mjs$/m);
+    // Lead ruling 12-03: the one-program run peaks near 12.7 GB, above a hosted runner's memory.
+    const ci = readFileSync(path.join(API_DIR, "../../.github/workflows/ci.yml"), "utf8");
+    expect(ci).not.toMatch(/check-types-pin\.mjs/);
     const green = readFileSync(path.join(API_DIR, "../../scripts/ci/master-green.mjs"), "utf8");
-    expect(green).not.toMatch(/type-check-chunk-pin/); // report-only until the 7-day follow-up
+    expect(green).not.toMatch(/type-check-chunk-pin/);
   });
 });

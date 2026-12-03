@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// W-1609 B2: the pin behind CI job `type-check-chunk-pin` (ci.yml, master push only). check-types (the ratchet) runs
-// the api type check as K chunks; this runs it as ONE program too and fails unless both report the same
-// diagnostics (count per position + code, scripts/lib/check-types-chunks.mjs pinDiff), file count and @ts-nocheck
-// list. A difference prints one ::error annotation naming the commit. Report-only until master-green lists the job
-// (a one-line follow-up after 7 days with no false red). CI only: the one-program run peaks near 12.7 GB.
+// W-1609 B2: the pin. check-types (the ratchet) runs the api type check as K chunks; this runs it as ONE program
+// too and fails unless both report the same diagnostics (count per position + code, scripts/lib/check-types-chunks.mjs
+// pinDiff), file count and @ts-nocheck list. A difference prints one ::error annotation naming the commit.
+// Run by hand or on a self-hosted runner, never on a hosted one: the one-program run peaks near 12.7 GB, above
+// the hosted runner's memory (lead ruling 12-03: no CI job for it until a runner can hold it).
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { HEAP_MB } from "./lib/check-types-ratchet-core.mjs";
@@ -14,9 +14,11 @@ const CONFIG = path.join(API_DIR, "tsconfig.spec.json");
 const WORKER = path.join(API_DIR, "scripts/lib/check-types-worker.mjs");
 const TITLE = "type-check-chunk-pin";
 
-if (process.env.CI !== "true") {
+// The one program peaks near 12.7 GB, so a run is always deliberate: a CI job on a runner that holds it, or
+// `--by-hand` on a machine with the RAM free (no hosted ci.yml job runs it: lead ruling 12-03).
+if (process.env.CI !== "true" && !process.argv.includes("--by-hand")) {
   console.error(
-    `${TITLE}: CI only (one program peaks near 12.7 GB); it runs in ci.yml on a master push.`,
+    `${TITLE}: one program peaks near 12.7 GB; run it deliberately with --by-hand (or CI=true on a runner that holds it).`,
   );
   process.exit(2);
 }
