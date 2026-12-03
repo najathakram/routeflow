@@ -279,8 +279,8 @@ export class InvoicesController {
   }
   @Post(":id/revert-to-draft")
   @Roles(UserRole.OPERATOR)
-  revertToDraft(@Param("id") id: string) {
-    return this.invoicesService.revertInvoiceToDraft(id);
+  revertToDraft(@Param("id") id: string, @CurrentUser() user: JwtPayload) {
+    return this.invoicesService.revertInvoiceToDraft(id, user);
   }
 
   @Post(":id/unvoid")
@@ -289,8 +289,8 @@ export class InvoicesController {
     return this.invoicesService.unvoidInvoice(id, user, dto);
   }
 
-  @Post(":id/reopen") reopenInvoice(@Param("id") id: string) {
-    return this.invoicesService.reopenInvoice(id);
+  @Post(":id/reopen") reopenInvoice(@Param("id") id: string, @CurrentUser() user: JwtPayload) {
+    return this.invoicesService.reopenInvoice(id, user);
   }
   @Post(":id/duplicate") duplicate(
     @Param("id") id: string,
@@ -373,8 +373,8 @@ export class InvoicesController {
   }
 
   @Delete(":id")
-  deleteInvoice(@Param("id") id: string) {
-    return this.invoicesService.deleteInvoice(id);
+  deleteInvoice(@Param("id") id: string, @CurrentUser() user: JwtPayload) {
+    return this.invoicesService.deleteInvoice(id, user);
   }
 
   @Delete(":id/payments/:paymentId")

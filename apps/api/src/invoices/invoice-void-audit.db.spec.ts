@@ -9,6 +9,11 @@
  *         release; 0 if it is read after), and both applications are refs.
  *   T7s:  sourced notes are refs labelled with what the void did to them ("voided" unused, "capped" part used).
  *   T6a:  the row commits or rolls back with the void: a throwing audit write leaves the invoice SENT and the advance whole.
+ * Commit 3 (the status moves):
+ *   T-unvoid:  unvoid writes invoice.unvoided, before {VOID, 1250}, after {DRAFT, 1250}, the reason trimmed.
+ *   T-revert:  revert-to-draft writes invoice.reverted-to-draft, before the snapshot {SENT, 1250, 1250, 0}, after {DRAFT}.
+ *   T-reopen:  reopening a PAID invoice writes invoice.reopened, before {PAID, 1250, 0, 1250}, after {DRAFT}.
+ *   T9:        a delete writes invoice.deleted before the delete; the row outlives the invoice and names it by number.
  *
  * Runs only under `npm run local:test:db`. Every tenant is a throwaway `qa-w1504v-<run>` slug approved by
  * `assertTestTenant`.
@@ -69,6 +74,7 @@ describeDb("W-1504 PR-2: invoice.voided audit rows (real Postgres)", () => {
       ledger: anyMethod,
       gateway: anyMethod,
       commissionEngine: anyMethod,
+      sellingRestrictions: anyMethod, // the unvoid's line judgement: nothing restricted here
       logger: new Logger("w1504v-invoices"),
     });
     orders = Object.assign(Object.create(OrdersService.prototype), {
@@ -339,5 +345,80 @@ describeDb("W-1504 PR-2: invoice.voided audit rows (real Postgres)", () => {
     ).toBe(0);
     expect(await prisma.invoicePayment.count({ where: { invoiceId: s.invoice.id } })).toBe(1);
     expect(await rowsOf(s.tenantId, s.invoice.id)).toHaveLength(0);
+  }, 120_000);
+
+  const actorOf = (rows: Array<{ userId: string | null }>, s: Seed) => {
+    expect(rows).toHaveLength(1);
+    expect(rows[0].userId).toBe(s.user.id);
+    return rows[0].meta as any;
+  };
+
+  it("T-unvoid: an unvoid writes one invoice.unvoided row, before {VOID, 1250}, after {DRAFT, 1250}, the reason trimmed", async () => {
+    const s = await seed("tunvoid");
+    await voidAs(s);
+    // The re-book is the ledger's (its own specs); this case reads the row only.
+    jest.spyOn(invoices as any, "resyncInvoiceLedger").mockResolvedValue({ amendedPeriod: null });
+    await tenantCtx.run(s.tenantId, () =>
+      invoices.unvoidInvoice(s.invoice.id, s.jwt as any, { reason: "  Voided the wrong one  " }),
+    );
+    const meta = actorOf(await rowsOf(s.tenantId, s.invoice.id, "invoice.unvoided"), s);
+    expect(meta.before).toEqual({ status: "VOID", total: 1250 });
+    expect(meta.after).toEqual({ status: "DRAFT", total: 1250 });
+    expect(meta.reason).toBe("Voided the wrong one");
+    expect(meta.refs).toEqual([{ type: "Order", id: s.order.id }]);
+  }, 120_000);
+
+  it("T-revert: revert-to-draft writes one invoice.reverted-to-draft row with the snapshot before and DRAFT after", async () => {
+    const s = await seed("trevert");
+    await tenantCtx.run(s.tenantId, () =>
+      invoices.revertInvoiceToDraft(s.invoice.id, s.jwt as any),
+    );
+    const meta = actorOf(await rowsOf(s.tenantId, s.invoice.id, "invoice.reverted-to-draft"), s);
+    expect(meta.before).toEqual({
+      status: "SENT",
+      total: 1250,
+      balanceDue: 1250,
+      confirmedPaid: 0,
+    });
+    expect(meta.after).toEqual({ status: "DRAFT" });
+    expect(meta.reason).toBeNull();
+    expect(meta.refs).toEqual([{ type: "Order", id: s.order.id }]);
+  }, 120_000);
+
+  it("T-reopen: reopening a PAID invoice writes one invoice.reopened row, before {PAID, 1250, 0, 1250}", async () => {
+    const s = await seed("treopen");
+    await prisma.invoicePayment.create({
+      data: {
+        tenantId: s.tenantId,
+        invoiceId: s.invoice.id,
+        amount: 1250,
+        method: "CASH",
+        status: "PAID",
+        paymentNumber: `PAY-W1504V-R-${RUN}-${s.seq}`,
+      } as any,
+    });
+    await prisma.invoice.update({ where: { id: s.invoice.id }, data: { status: "PAID" } });
+    await tenantCtx.run(s.tenantId, () => invoices.reopenInvoice(s.invoice.id, s.jwt as any));
+    const meta = actorOf(await rowsOf(s.tenantId, s.invoice.id, "invoice.reopened"), s);
+    expect(meta.before).toEqual({
+      status: "PAID",
+      total: 1250,
+      balanceDue: 0,
+      confirmedPaid: 1250,
+    });
+    expect(meta.after).toEqual({ status: "DRAFT" });
+  }, 120_000);
+
+  it("T9: a delete writes one invoice.deleted row before the delete; the row outlives the invoice and names it", async () => {
+    const s = await seed("t9");
+    await tenantCtx.run(s.tenantId, () => invoices.deleteInvoice(s.invoice.id, s.jwt as any));
+    expect(await prisma.invoice.count({ where: { id: s.invoice.id } })).toBe(0);
+    const meta = actorOf(await rowsOf(s.tenantId, s.invoice.id, "invoice.deleted"), s);
+    expect(meta.before).toEqual({ status: "SENT", total: 1250 });
+    expect(meta.after).toBeNull();
+    expect(meta.refs).toEqual([
+      { type: "Order", id: s.order.id },
+      { type: "Invoice", id: s.invoice.id, label: s.invoice.invoiceNumber },
+    ]);
   }, 120_000);
 });

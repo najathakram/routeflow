@@ -3,6 +3,8 @@ import { currentImpersonatedBy } from "../tenant/impersonation-context";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { sumConfirmed } from "./payment-predicates";
 import { confirmedBalance } from "./invoice-balance-classify";
+import { writeAuditEvent } from "../audit/audit-event";
+import type { AuditActor } from "../audit/request-actor";
 
 /**
  * SA-763r P-3: the invoice-money audit rows, written IN the writer's own transaction (an audit row for a
@@ -291,6 +293,7 @@ export async function invoiceAuditSnapshot(tx: any, invoiceId: string) {
     select: {
       tenantId: true,
       invoiceNumber: true,
+      orderId: true,
       status: true,
       total: true,
       payments: {
@@ -315,6 +318,7 @@ export async function invoiceAuditSnapshot(tx: any, invoiceId: string) {
   return {
     tenantId: inv.tenantId as string,
     invoiceNumber: inv.invoiceNumber as string,
+    orderId: (inv.orderId ?? null) as string | null,
     figures,
     advanceIds: live
       .filter(
@@ -326,4 +330,84 @@ export async function invoiceAuditSnapshot(tx: any, invoiceId: string) {
       .filter((p: { creditNoteId: string | null }) => p.creditNoteId)
       .map((p: { creditNoteId: string }) => p.creditNoteId),
   };
+}
+
+type StatusMoveAction =
+  "invoice.unvoided" | "invoice.reverted-to-draft" | "invoice.reopened" | "invoice.deleted";
+type MovedInvoice = { id: string; tenantId: string; orderId?: string | null };
+
+/**
+ * W-1504 PR-2 commit 3 (R4): one row for an invoice status move, in the writer's own transaction (it commits or rolls
+ * back with the move, L-202). Ids, states and rounded figures only; the refs name the order, plus any the caller adds.
+ */
+function auditStatusMove(
+  tx: Parameters<typeof writeAuditEvent>[0],
+  action: StatusMoveAction,
+  inv: MovedInvoice,
+  actor: AuditActor,
+  before: Record<string, unknown>,
+  after: Record<string, unknown> | null,
+  opts: { reason?: string | null; refs?: Array<{ type: string; id: string; label?: string }> } = {},
+) {
+  return writeAuditEvent(tx, {
+    tenantId: inv.tenantId,
+    action,
+    entity: { type: "invoice", id: inv.id },
+    actor,
+    before,
+    after,
+    reason: opts.reason ?? null,
+    refs: [...(inv.orderId ? [{ type: "Order", id: inv.orderId }] : []), ...(opts.refs ?? [])],
+  });
+}
+
+/** Unvoid: VOID back to DRAFT, the total unchanged; the reason is the staff member's optional words. */
+export function auditInvoiceUnvoided(
+  tx: Parameters<typeof writeAuditEvent>[0],
+  inv: MovedInvoice & { total: unknown },
+  actor: AuditActor,
+  reason: string | null | undefined,
+) {
+  const total = roundMoney(Number(inv.total));
+  return auditStatusMove(
+    tx,
+    "invoice.unvoided",
+    inv,
+    actor,
+    { status: "VOID", total },
+    { status: "DRAFT", total },
+    { reason },
+  );
+}
+
+/** Revert and reopen: the before is `invoiceAuditSnapshot`, read in the flow's tx before its write; after is DRAFT. */
+export function auditInvoiceBackToDraft(
+  tx: Parameters<typeof writeAuditEvent>[0],
+  action: "invoice.reverted-to-draft" | "invoice.reopened",
+  id: string,
+  before: NonNullable<Awaited<ReturnType<typeof invoiceAuditSnapshot>>>,
+  actor: AuditActor,
+) {
+  const inv = { id, tenantId: before.tenantId, orderId: before.orderId };
+  return auditStatusMove(tx, action, inv, actor, before.figures, { status: "DRAFT" });
+}
+
+/**
+ * Delete: written BEFORE the delete, in its transaction. AuditLog has no FK to Invoice, so the row outlives the
+ * invoice; the invoice ref carries its number as the label, the only name left once it is gone.
+ */
+export function auditInvoiceDeleted(
+  tx: Parameters<typeof writeAuditEvent>[0],
+  inv: MovedInvoice & { status: string; total: unknown; invoiceNumber: string },
+  actor: AuditActor,
+) {
+  return auditStatusMove(
+    tx,
+    "invoice.deleted",
+    inv,
+    actor,
+    { status: inv.status, total: roundMoney(Number(inv.total)) },
+    null,
+    { refs: [{ type: "Invoice", id: inv.id, label: inv.invoiceNumber }] },
+  );
 }

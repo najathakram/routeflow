@@ -3,6 +3,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { plainToInstance } from "class-transformer";
 import { validate } from "class-validator";
+import { UnvoidInvoiceDto } from "./dto/unvoid-invoice.dto";
 import { VoidInvoiceDto } from "./dto/void-invoice.dto";
 
 /**
@@ -85,6 +86,14 @@ describe("W-1504 PR-2: one audited invoice void", () => {
   it("T5r: a reason of AUDIT_REASON_MAX + 1 characters is refused at the DTO; an absent or 500-character one passes", async () => {
     const errs = async (body: object) =>
       (await validate(plainToInstance(VoidInvoiceDto, body))).map((e) => e.property);
+    expect(await errs({ reason: "x".repeat(501) })).toEqual(["reason"]);
+    expect(await errs({ reason: "x".repeat(500) })).toEqual([]);
+    expect(await errs({})).toEqual([]);
+  });
+
+  it("commit 3: the unvoid reason is capped at AUDIT_REASON_MAX at the DTO; the restriction ack still validates beside it", async () => {
+    const errs = async (body: object) =>
+      (await validate(plainToInstance(UnvoidInvoiceDto, body))).map((e) => e.property);
     expect(await errs({ reason: "x".repeat(501) })).toEqual(["reason"]);
     expect(await errs({ reason: "x".repeat(500) })).toEqual([]);
     expect(await errs({})).toEqual([]);

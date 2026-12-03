@@ -3066,6 +3066,8 @@ describe("InvoicesService", () => {
     it("REG-B314 a VOID-only payment history no longer blocks the manual revert-to-Draft action", async () => {
       prisma.invoice.findUnique.mockResolvedValue({
         id: "inv-1",
+        tenantId: "t-1", // W-1504 PR-2: the invoice.reverted-to-draft row names its tenant
+        total: 30,
         status: InvoiceStatus.SENT,
         payments: [{ status: "VOID" }], // the locked re-read: the bounced row is not live
       });
@@ -3169,7 +3171,14 @@ describe("InvoicesService", () => {
         status: "VOID",
         orderId: "ord-1",
       });
-      prisma.invoice.update.mockResolvedValue({ id: "inv-1", status: "DRAFT" });
+      // W-1504 PR-2: the restored row feeds the invoice.unvoided row (tenant, order, total)
+      prisma.invoice.update.mockResolvedValue({
+        id: "inv-1",
+        tenantId: "t-1",
+        orderId: "ord-1",
+        total: 40,
+        status: "DRAFT",
+      });
       prisma.invoiceItem.findMany.mockResolvedValue([
         { productId: "p1", qty: 4, orderItemId: "oi-1" },
       ]);

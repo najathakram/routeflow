@@ -218,6 +218,7 @@ import {
 import { reconcileSplitOrderDrafts, type SplitReconcileDeps } from "./split-draft-reconcile";
 import { groupOrderLinesForInvoicing } from "./invoice-line-groups";
 import type { SaleEditPort, SaleRevision } from "./correction/sale-revision";
+import * as invAudit from "./invoice-audit";
 import { auditRestatement, countLinesChanged, REVISION_SELECT } from "./invoice-audit";
 import { rebuildKeptItems } from "./kept-invoice-lines";
 import { assertSalesNotLockedForEdit } from "../regulated/filing-lock";
@@ -3645,8 +3646,8 @@ export class InvoicesService {
   }
 
   /** SA-1508: body in invoice-draft-return.ts (behaviour-neutral move). */
-  async revertInvoiceToDraft(id: string) {
-    return revertInvoiceToDraftFlow(this.draftReturnDeps(), id);
+  async revertInvoiceToDraft(id: string, user?: JwtPayload) {
+    return revertInvoiceToDraftFlow(this.draftReturnDeps(user), id);
   }
 
   /**
@@ -3668,7 +3669,7 @@ export class InvoicesService {
     return reverted;
   }
 
-  async unvoidInvoice(id: string, actor?: JwtPayload, ack?: iGate.Ack) {
+  async unvoidInvoice(id: string, actor?: JwtPayload, ack?: iGate.Ack & { reason?: string }) {
     const inv = await this.findOneOrThrow(id);
     if (inv.status !== InvoiceStatus.VOID) {
       throw new BadRequestException(
@@ -3703,6 +3704,7 @@ export class InvoicesService {
         data: { status: InvoiceStatus.DRAFT },
       });
       await overridden?.stamp(tx, id); // row 460: the staff override of a restricted line
+      await invAudit.auditInvoiceUnvoided(tx, restored, auditActorOf(actor), ack?.reason); // W-1504 PR-2
       await du.clearIssueDisplayUnits(tx, id); // SA-827 rule 5 / B1275: a DRAFT renders live
       // SA-839 F2 (B706): re-book from the items read in this tx, in the UNVOID's period (§3); the void's
       // rows stay. `amendedPeriod` (never a refusal): the void sat in a FILED month (SA-182 shape).
@@ -3714,13 +3716,14 @@ export class InvoicesService {
     });
   }
 
-  async reopenInvoice(id: string) {
-    return reopenInvoiceFlow(this.draftReturnDeps(), id);
+  async reopenInvoice(id: string, user?: JwtPayload) {
+    return reopenInvoiceFlow(this.draftReturnDeps(user), id);
   }
 
   /** The collaborators of the three DRAFT-return routes; closures so a spy on this service still lands. */
-  private draftReturnDeps(): InvoiceDraftReturnDeps {
+  private draftReturnDeps(user?: JwtPayload): InvoiceDraftReturnDeps {
     return {
+      actor: auditActorOf(user), // W-1504 PR-2: the revert / reopen row
       prisma: this.prisma,
       commissionEngine: this.commissionEngine,
       findOneOrThrow: (id) => this.findOneOrThrow(id),
@@ -4534,7 +4537,7 @@ export class InvoicesService {
 
   // ─── Delete ───────────────────────────────────────────────────────────────
 
-  async deleteInvoice(id: string) {
+  async deleteInvoice(id: string, user?: JwtPayload) {
     return withAfterCommit(this.prisma, async (tx, after) => {
       // SA-608g (SA-214: Order -> Invoice -> CreditNote): read the invoice UNLOCKED only for its order,
       // lock the order, then the invoice (never the invoice first: adjustInvoicedQtyForInvoice writes the
@@ -4571,6 +4574,7 @@ export class InvoicesService {
       await assertNoUnspentSourcedCredits(tx, [id]);
       // SA-1050 A-1 (REFUSE): a bad-debt history is a past period's ledger and its FK is RESTRICT — 409, before any write.
       await assertNoWriteOffHistory(tx, [id]);
+      await invAudit.auditInvoiceDeleted(tx, inv, auditActorOf(user)); // W-1504 PR-2: before the delete, in its tx
 
       // Free up invoicedQty on the source order BEFORE deleting the invoice
       // items (we read them inside the helper). Otherwise a delete leaves the

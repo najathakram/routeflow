@@ -484,6 +484,8 @@ describe("InvoicesService display-unit wiring (SA-827)", () => {
     it("writes with a status predicate", async () => {
       prisma.invoice.findUnique.mockResolvedValue({
         id: INVOICE_ID,
+        tenantId: TENANT_ID, // W-1504 PR-2: the invoice.reverted-to-draft row names its tenant
+        total: 100,
         status: InvoiceStatus.OVERDUE,
         payments: [],
       });
