@@ -7,6 +7,10 @@ import {
 import { plainToInstance } from "class-transformer";
 import { IsIn, IsString, MaxLength, ValidateIf, validateSync } from "class-validator";
 import { PaymentMethod } from "@prisma/client";
+import { LIST_PAGE_SIZES } from "../../system-config/list-page-size";
+
+/** IF-9b: the rows-per-page choices (system-config/list-page-size.ts, pinned to the shared list). */
+const LIST_PAGE_SIZE_VALUES = LIST_PAGE_SIZES.map(String);
 
 /** ValidateIf (not IsOptional) so an explicit null is rejected rather than skipped. */
 const whenPresent = () => ValidateIf((_o, v) => v !== undefined);
@@ -29,6 +33,8 @@ const whenPresent = () => ValidateIf((_o, v) => v !== undefined);
  *  - payment.lastMethod: web vendor-bill record-payment -> same modal (default method)
  *  - orders.posMode: web/mobile Create Order POS mode switch -> the same switch (seed). The server never
  *    infers a PICKUP order from it: clients send the explicit fulfil path (SA-763r). Unset = off.
+ *  - list.customers.pageSize / list.invoices.pageSize: web list pager (IF-9b) -> the same list (rows per page;
+ *    unset = the business default, else 20). Values are LIST_PAGE_SIZES below.
  */
 export class UpdatePreferencesDto {
   @whenPresent()
@@ -69,6 +75,16 @@ export class UpdatePreferencesDto {
   @whenPresent()
   @IsIn(["true", "false"], { message: 'orders.posMode must be exactly "true" or "false"' })
   "orders.posMode"?: string;
+
+  @whenPresent()
+  @IsIn(LIST_PAGE_SIZE_VALUES, {
+    message: "list.customers.pageSize must be one of 10, 20, 50, 100",
+  })
+  "list.customers.pageSize"?: string;
+
+  @whenPresent()
+  @IsIn(LIST_PAGE_SIZE_VALUES, { message: "list.invoices.pageSize must be one of 10, 20, 50, 100" })
+  "list.invoices.pageSize"?: string;
 }
 
 /**
@@ -86,6 +102,8 @@ export const PREFERENCE_KEYS = [
   "bill.lastSupplierId",
   "payment.lastMethod",
   "orders.posMode",
+  "list.customers.pageSize",
+  "list.invoices.pageSize",
 ] as const;
 
 /**

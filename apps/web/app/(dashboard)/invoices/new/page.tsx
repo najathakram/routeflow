@@ -149,6 +149,7 @@ import { invoiceDraftKey, isPristineForm } from "@/lib/invoice-draft-storage";
 import { catalogPricing } from "./invoice-catalog-price";
 import { useInvoiceDraft } from "./use-invoice-draft";
 import { checkDraftReferences } from "./invoice-draft-restore";
+import { useClearableText } from "@/lib/use-clearable-text";
 import {
   DRAFT_CANCELLED_COPY,
   InvoiceDraftBanner,
@@ -916,8 +917,8 @@ export default function NewInvoicePage() {
     rowRefs.current.get(scrollToKey)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
     setScrollToKey(null);
   }, [scrollToKey, items]);
-  const [notes, setNotes] = React.useState("");
-  const [termsText, setTermsText] = React.useState("");
+  const [notes, setNotes, notesWire] = useClearableText(); // B1579
+  const [termsText, setTermsText, termsWire] = useClearableText();
   // Deposit schedule — deliberately minimal (Tier 1), standalone invoices only:
   // CreateSaleDto has no deposit fields, so this never applies to a "new sale".
   const [depositOpen, setDepositOpen] = React.useState(false);
@@ -1769,7 +1770,7 @@ export default function NewInvoicePage() {
       // dropdown value here was overwriting tenant defaults with "Net 30",
       // making the configured Terms & Conditions invisible on every new
       // invoice. The dropdown's effect is preserved via dueDate above.
-      terms: termsText.trim() || undefined,
+      terms: termsWire(),
       // The structured "Net 30"-style label — distinct from `terms` above.
       // Always agrees with the dueDate above: picking a term derives the date,
       // and hand-typing a date clears the term, so the two can never disagree.
@@ -1792,7 +1793,7 @@ export default function NewInvoicePage() {
           ? { overrideReason: it.overrideReason.trim() }
           : {}),
       })),
-      notes: notes.trim() || undefined,
+      notes: notesWire(),
       referenceNumber: reference.trim() || undefined,
       subject: subject.trim() || undefined,
       // Map adjustment to discount (negative = reduce price) or shippingFee (positive = surcharge)
@@ -1993,7 +1994,7 @@ export default function NewInvoicePage() {
       // The delivery-date picker: replaces deliveredNow's binary on the server
       // (deliveredNow above is still sent for backward compat with older callers).
       ...(deliveredOn ? { deliveredOn } : {}), // empty until the tenant's day is known: then nothing is sent
-      notes: notes.trim() || undefined,
+      notes: notesWire(),
       ...(adjustment < 0 ? { discountAmount: Math.abs(adjustment) } : {}),
       ...(backdatedTo ? { orderDate: backdatedTo } : {}),
       // Only post a due date some term actually produced: the operator's
@@ -2001,7 +2002,7 @@ export default function NewInvoicePage() {
       // Otherwise this page's provisional +30 would override the server's
       // resolveDefaultTerms() with a date nobody chose.
       ...((terms || dueDateEditedRef.current) && dueDate ? { dueDate } : {}),
-      ...(termsText.trim() ? { terms: termsText.trim() } : {}),
+      terms: termsWire(),
       // Structured "Net 30"-style label — orders.ts's CreateSaleDto isn't
       // part of this package's file set, so the API-supported field is sent
       // via a local cast rather than widening that shared type here.

@@ -27,6 +27,8 @@ const UNSAFE_CATEGORY_FLAG = "unsafe-category";
 const BAD_PRICE_FLAG = "bad-price";
 /** The staging flag on a PRODUCT whose units per box is present but not a whole number of 1 or more: skipped. */
 const BAD_UNITS_FLAG = "bad-units-per-box";
+/** The staging flag on a NEW product with no price (B1567 PR-3, owner answer 3): skipped, never created at 0. */
+const MISSING_PRICE_FLAG = "missing-price";
 /** The staging flag on a record whose commit threw at confirm (B334): skipped on its own, the job still confirms. */
 const COMMIT_FAILED_FLAG = "commit-failed";
 /** Prisma codes that mean one row's own value or key was refused (too long, out of range, too big, duplicate, missing parent). */
@@ -61,6 +63,7 @@ function unsafeProductFlag(payload: Record<string, unknown>): string | null {
   if (productCategoryViolation(optStr(payload.category))) return UNSAFE_CATEGORY_FLAG;
   if (normalizedPrice(payload) === null) return BAD_PRICE_FLAG;
   if (unitsPerBoxOf(payload) === null) return BAD_UNITS_FLAG;
+  if (normalizedPrice(payload) === "") return MISSING_PRICE_FLAG;
   return null;
 }
 
@@ -415,7 +418,8 @@ export class MigrationService {
           name: str(payload.name),
           sku: optStr(payload.sku),
           unit: str(payload.unit) || "each",
-          pricePerUnit: normalizedPrice(payload) || "0",
+          // unsafeProductFlag refused a blank or malformed price before any commit (B205, B1567 PR-3)
+          pricePerUnit: normalizedPrice(payload) as string,
           barcode: optStr(payload.barcode),
           category: optStr(payload.category),
           unitsPerBox: unitsPerBoxOf(payload) ?? undefined,

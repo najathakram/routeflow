@@ -85,3 +85,25 @@ describe("buyer shelf Add puts the item in the cart (row 696)", () => {
     expect(createOrderMutate).not.toHaveBeenCalled();
   });
 });
+
+describe("buyer shelf row on a phone (UX guide improvement 8)", () => {
+  const classes = (el: HTMLElement) => el.className.split(" ");
+
+  it("the product name wraps to two lines instead of truncating below sm", async () => {
+    estimate = { name: "A very long product name that would be cut off on a phone" };
+    render(<BuyerShelfPage />);
+    const name = await screen.findByText(/A very long product name/);
+    expect(classes(name)).toContain("line-clamp-2");
+    expect(classes(name)).not.toContain("truncate");
+  });
+
+  it("the suggested quantity is shown at every width, not hidden below sm", async () => {
+    estimate = { suggestedQty: 3, unitsPerBox: null };
+    render(<BuyerShelfPage />);
+    await screen.findByText("Widget");
+    const suggested = screen.getAllByText("suggested").filter((el) => el.tagName === "P");
+    expect(suggested.length).toBeGreaterThan(0);
+    for (const el of suggested)
+      expect(classes(el.parentElement as HTMLElement)).not.toContain("hidden");
+  });
+});
