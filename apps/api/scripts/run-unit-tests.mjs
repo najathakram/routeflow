@@ -46,7 +46,7 @@ export function isFiltered(args) {
   );
 }
 
-function jest(args, env) {
+function spawnJest(args, env) {
   const res = spawnSync(process.execPath, [jestBin, ...args], {
     cwd: apiDir,
     stdio: "inherit",
@@ -59,19 +59,25 @@ function jest(args, env) {
   return res.status ?? 1;
 }
 
+/**
+ * B1619: one `npm test -w apps/api` run, both lanes, as a function so a spec can drive it with a fake
+ * `run(args, env)` (jest's argv after the binary; returns the exit code). Returns the exit code.
+ */
+export function runUnitTests({ argv, env, run = spawnJest }) {
+  // A filtered run (a path or `-t`) may match files in only one lane; the other lane must not
+  // fail on "No tests found". An unfiltered run keeps jest's default, so an empty lane stays red.
+  const filtered = isFiltered(scriptLaneArgs(argv)) ? ["--passWithNoTests"] : [];
+
+  const pool = run([...argv, ...filtered], env);
+  console.log("\nrun-unit-tests: script specs (serial lane, jest.scripts.config.js)\n");
+  const scripts = run(["-c", "jest.scripts.config.js", ...scriptLaneArgs(argv), ...filtered], env);
+  return pool || scripts;
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const args = process.argv.slice(2);
   const env = {
     ...process.env,
     RF_CAMPAIGN_RUN_ID: process.env.RF_CAMPAIGN_RUN_ID || randomUUID(),
   };
-
-  // A filtered run (a path or `-t`) may match files in only one lane; the other lane must not
-  // fail on "No tests found". An unfiltered run keeps jest's default, so an empty lane stays red.
-  const filtered = isFiltered(scriptLaneArgs(args)) ? ["--passWithNoTests"] : [];
-
-  const pool = jest([...args, ...filtered], env);
-  console.log("\nrun-unit-tests: script specs (serial lane, jest.scripts.config.js)\n");
-  const scripts = jest(["-c", "jest.scripts.config.js", ...scriptLaneArgs(args), ...filtered], env);
-  process.exit(pool || scripts);
+  process.exit(runUnitTests({ argv: process.argv.slice(2), env }));
 }
