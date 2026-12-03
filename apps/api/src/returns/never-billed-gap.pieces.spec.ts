@@ -195,7 +195,7 @@ describe("REG-F8R3 never-billed pools are counted in pieces end to end", () => {
   });
   it("REG-F8R3 9 a single-unit unknown pack: a STANDARD truck return of 4 freezes 4 in line units; the INLINE take stays 0", () => {
     // Every live line of the product is unresolvable (`singleUnit`): create admits it in line-unit mode and the refund door
-    // lets it through, so the STANDARD pool is counted in line units (factor 1). Head 41429a0f23 froze 0 (SA amendment 05:25Z).
+    // lets it through, so the STANDARD pool is counted in line units (factor 1). Head 41429a0f23 froze 0 (SA amendment 04:55Z).
     const gap = gapFor(12);
     gap.lines = [{ id: "L", productId: "P", qty: 10, status: "DELIVERED" }];
     gap.basis = basis({ L: 6 }); // 10 left the shelf, the evidence and the invoice say 6: 4 never charged

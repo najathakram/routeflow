@@ -511,7 +511,7 @@ describeDb(
     }, 60_000);
 
     it("REG-F8R3 9: a single-unit unknown pack (box-count line billed across 2 items), line of 10, 6 delivered and charged: a driver's STANDARD return of 4 freezes 4; the INLINE take is 0", async () => {
-      // SA plan-w1475 amendment 05:25Z (R-1380 at 41429a0f23): the pack basis comes from the real standardPackBases.
+      // SA plan-w1475 amendment 04:55Z (R-1380 at 41429a0f23): the pack basis comes from the real standardPackBases.
       const s = await seed("f8r3-9", {
         delivered: 6, // 10 left, 6 delivered and charged: 4 never charged
         billed: 6,

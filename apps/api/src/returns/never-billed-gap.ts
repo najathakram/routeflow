@@ -284,7 +284,7 @@ export function freezeFromGap(
 }
 
 /**
- * REG-F8R3 9 (SA amendment 05:25Z): every live line of the product is unresolvable, so create admits it in line-unit mode
+ * REG-F8R3 9 (SA amendment 04:55Z): every live line of the product is unresolvable, so create admits it in line-unit mode
  * (`capBasis`) and the refund door lets it through. The STANDARD freeze counts that product in line units (factor 1), as
  * the cap does; the INLINE door keeps `gapFactorOf` and takes nothing.
  */
