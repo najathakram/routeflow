@@ -1,0 +1,146 @@
+import * as React from "react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { AUDIT_ENTITY_TYPE_VALUES, AUDIT_HISTORY_SINCE } from "@routeflow/types";
+import type { AuditEntityType, AuditHistoryEntry, AuditHistoryPage } from "@routeflow/types";
+import { renderWithProviders } from "@/test-utils/render";
+import { fmtCalendarDate } from "@/lib/formatting";
+import { AuditHistoryPanel } from "./AuditHistoryPanel";
+
+/**
+ * W-1504 T37 (R16): the History panel's states. `apiClient` is mocked at the module boundary; the hook and the panel
+ * run for real. The panel shows `label`, never the stored `action` (the spec's guard).
+ */
+const mockGet = jest.fn();
+jest.mock("@/lib/api-client", () => ({
+  apiClient: { get: (...a: unknown[]) => mockGet(...a) },
+}));
+
+const INVOICE = AUDIT_ENTITY_TYPE_VALUES.find((t) => t === "invoice") as AuditEntityType;
+
+const entry = (over: Partial<AuditHistoryEntry> = {}): AuditHistoryEntry => ({
+  id: "e1",
+  at: "2026-12-02T15:04:00.000Z",
+  action: "invoice.voided",
+  label: "Invoice voided",
+  area: "INVOICES",
+  actor: { id: "u1", name: "Pat Admin" },
+  bySupport: false,
+  via: null,
+  before: null,
+  after: null,
+  reason: null,
+  refs: [],
+  source: "AUDIT",
+  legacy: false,
+  ...over,
+});
+
+const page = (entries: AuditHistoryEntry[], nextCursor: string | null = null) => ({
+  data: { entries, nextCursor } satisfies AuditHistoryPage,
+});
+
+const renderPanel = () =>
+  renderWithProviders(<AuditHistoryPanel entityType={INVOICE} entityId="inv-1" />);
+
+beforeEach(() => mockGet.mockReset());
+afterEach(() => jest.useRealTimers());
+
+describe("AuditHistoryPanel (W-1504 T37)", () => {
+  it("T37a loading: a busy row while the request is pending", () => {
+    mockGet.mockReturnValue(new Promise(() => undefined));
+    renderPanel();
+    expect(document.querySelector('[aria-busy="true"]')).not.toBeNull();
+    expect(mockGet).toHaveBeenCalledWith("/audit/history", {
+      params: { entityType: "invoice", entityId: "inv-1" },
+    });
+  });
+
+  it("T37b empty: no changes recorded since the history start date", async () => {
+    mockGet.mockResolvedValue(page([]));
+    renderPanel();
+    const since = fmtCalendarDate(AUDIT_HISTORY_SINCE);
+    expect(since).toBe("Dec 1, 2026");
+    expect(await screen.findByText(`No changes recorded since ${since}`)).toBeInTheDocument();
+  });
+
+  it("T37c error: a message and Retry; Retry asks again and shows the entries", async () => {
+    mockGet
+      .mockRejectedValueOnce({ response: { status: 500 } })
+      .mockResolvedValueOnce(page([entry()]));
+    renderPanel();
+    expect(await screen.findByText("Couldn't load history.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Invoice voided")).toBeInTheDocument();
+    expect(mockGet).toHaveBeenCalledTimes(2);
+  });
+
+  it("T37d 403: renders nothing and never retries", async () => {
+    jest.useFakeTimers();
+    mockGet.mockRejectedValue({ response: { status: 403 } });
+    renderPanel();
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(2000);
+    });
+    // The toast region shares the test container, so assert the panel's own root and copy are absent.
+    expect(screen.queryByTestId("audit-history")).toBeNull();
+    expect(screen.queryByText("Couldn't load history.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(mockGet).toHaveBeenCalledTimes(1);
+  });
+
+  it("T37e labels: shows the label, never the stored action code", async () => {
+    mockGet.mockResolvedValue(page([entry()]));
+    renderPanel();
+    expect(await screen.findByText("Invoice voided")).toBeInTheDocument();
+    expect(screen.queryByText(/invoice\.voided/)).toBeNull();
+  });
+
+  it("T37f show more: the next request carries the cursor and appends page 2 after page 1", async () => {
+    mockGet
+      .mockResolvedValueOnce(page([entry({ id: "p1", label: "Invoice sent" })], "c1"))
+      .mockResolvedValueOnce(page([entry({ id: "p2", label: "Invoice created" })], null));
+    renderPanel();
+    await screen.findByText("Invoice sent");
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    await screen.findByText("Invoice created");
+    expect(mockGet).toHaveBeenLastCalledWith("/audit/history", {
+      params: { entityType: "invoice", entityId: "inv-1", cursor: "c1" },
+    });
+    const labels = screen.getAllByTestId("audit-history-label").map((n) => n.textContent);
+    expect(labels).toEqual(["Invoice sent", "Invoice created"]);
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+  });
+
+  it("T37g values: mapped keys show old → new, money formatted; other keys and legacy rows show no values", async () => {
+    mockGet.mockResolvedValue(
+      page([
+        entry({
+          id: "v1",
+          before: { total: 100, status: "SENT", passwordHash: "x" },
+          after: { total: 0, status: "VOID" },
+        }),
+        entry({
+          id: "v2",
+          label: "Payment recorded",
+          legacy: true,
+          before: { amount: 5 },
+          after: { amount: 10 },
+        }),
+      ]),
+    );
+    renderPanel();
+    expect(await screen.findByText("Total: $100.00 → $0.00")).toBeInTheDocument();
+    expect(screen.getByText("Status: SENT → VOID")).toBeInTheDocument();
+    expect(screen.queryByText(/passwordHash/i)).toBeNull();
+    expect(screen.getByText("Payment recorded")).toBeInTheDocument();
+    expect(screen.queryByText(/Amount:/)).toBeNull();
+  });
+
+  it("T37h actor: a missing actor reads Not recorded; a reason shows as plain text", async () => {
+    mockGet.mockResolvedValue(page([entry({ actor: null, reason: "Entered twice" })]));
+    renderPanel();
+    expect(await screen.findByText(/Not recorded/)).toBeInTheDocument();
+    expect(screen.getByText("Entered twice")).toBeInTheDocument();
+    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(1));
+  });
+});

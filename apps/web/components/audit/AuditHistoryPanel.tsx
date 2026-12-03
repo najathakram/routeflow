@@ -1,0 +1,118 @@
+"use client";
+import type * as React from "react";
+import type { AuditEntityType, AuditHistoryEntry, AuditSnapshot } from "@routeflow/types";
+import { AUDIT_HISTORY_SINCE } from "@routeflow/types";
+import { Button, Card } from "@routeflow/ui/web";
+import { useAuditHistory } from "@/lib/api/audit";
+import { formatDateTime, formatMoney } from "@/lib/format";
+import { fmtCalendarDate } from "@/lib/formatting";
+
+/**
+ * W-1504 R16 / T37: one record's History (invoice, credit note; more placements in PR-8b). Rows come from
+ * `GET /audit/history` newest first and are shown as returned: never re-sorted or filtered here. A row shows its
+ * `label`, never the stored `action` code. A 403 (no FINANCE group) renders nothing; the page mounts the panel for
+ * staff only.
+ */
+
+/** The values a row may show, in this order. Any other snapshot key is never shown. */
+const VALUE_FIELDS: { key: string; label: string; money: boolean }[] = [
+  { key: "status", label: "Status", money: false },
+  { key: "total", label: "Total", money: true },
+  { key: "balanceDue", label: "Balance due", money: true },
+  { key: "amount", label: "Amount", money: true },
+  { key: "remaining", label: "Remaining", money: true },
+  { key: "amountUsed", label: "Amount used", money: true },
+];
+
+const isForbidden = (err: unknown) =>
+  (err as { response?: { status?: number } } | null)?.response?.status === 403;
+
+function valueText(v: unknown, money: boolean): string {
+  if (v === undefined || v === null || v === "") return "—";
+  if (money && (typeof v === "number" || typeof v === "string")) return formatMoney(v);
+  return String(v);
+}
+
+function valueLines(entry: AuditHistoryEntry): string[] {
+  if (entry.legacy) return [];
+  const before: AuditSnapshot = entry.before ?? {};
+  const after: AuditSnapshot = entry.after ?? {};
+  return VALUE_FIELDS.filter((f) => f.key in before || f.key in after).map(
+    (f) => `${f.label}: ${valueText(before[f.key], f.money)} → ${valueText(after[f.key], f.money)}`,
+  );
+}
+
+function HistoryRow({ entry }: { entry: AuditHistoryEntry }) {
+  return (
+    <li className="space-y-0.5 border-b border-navy/10 py-2 text-sm last:border-b-0">
+      <p className="font-medium text-navy" data-testid="audit-history-label">
+        {entry.label}
+      </p>
+      <p className="text-xs text-navy/60">
+        {entry.actor?.name ?? "Not recorded"} · {formatDateTime(entry.at)}
+      </p>
+      {entry.reason != null && <p className="text-xs text-navy/80">{entry.reason}</p>}
+      {valueLines(entry).map((line) => (
+        <p key={line} className="money text-xs text-navy/70">
+          {line}
+        </p>
+      ))}
+    </li>
+  );
+}
+
+export function AuditHistoryPanel(props: { entityType: AuditEntityType; entityId: string }) {
+  const q = useAuditHistory(props.entityType, props.entityId);
+  if (q.isError && isForbidden(q.error)) return null;
+
+  let body: React.ReactNode;
+  if (q.isPending) {
+    body = (
+      <div aria-busy="true" className="h-10 animate-pulse rounded bg-surface-raised">
+        <span className="sr-only">Loading history</span>
+      </div>
+    );
+  } else if (q.isError) {
+    body = (
+      <div className="flex items-center justify-between gap-3 text-sm text-navy/70">
+        <p>Couldn&apos;t load history.</p>
+        <Button size="sm" variant="secondary" onClick={() => q.refetch()}>
+          Retry
+        </Button>
+      </div>
+    );
+  } else {
+    const entries = q.data?.pages.flatMap((p) => p.entries) ?? [];
+    body =
+      entries.length === 0 ? (
+        <p className="text-sm text-navy/60">
+          No changes recorded since {fmtCalendarDate(AUDIT_HISTORY_SINCE)}
+        </p>
+      ) : (
+        <>
+          <ul>
+            {entries.map((e) => (
+              <HistoryRow key={e.id} entry={e} />
+            ))}
+          </ul>
+          {q.hasNextPage && (
+            <Button
+              size="sm"
+              variant="secondary"
+              className="mt-3"
+              disabled={q.isFetchingNextPage}
+              onClick={() => q.fetchNextPage()}
+            >
+              Show more
+            </Button>
+          )}
+        </>
+      );
+  }
+
+  return (
+    <Card title="History" data-testid="audit-history">
+      {body}
+    </Card>
+  );
+}

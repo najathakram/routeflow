@@ -114,6 +114,7 @@ import {
 } from "@/lib/payment-methods";
 import { TenantLogo } from "@/components/TenantLogo";
 import { ShipmentCard } from "@/components/ShipmentCard";
+import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useCreditLimitGuard } from "@/components/CreditLimitGuardDialog";
 import { useTenant } from "@/components/tenant-provider";
@@ -3062,6 +3063,7 @@ export default function InvoiceDetailPage() {
               </div>
             </dl>
           </Card>
+          {isStaff && <AuditHistoryPanel entityType="invoice" entityId={invoice.id} />}
         </div>
       </div>
 

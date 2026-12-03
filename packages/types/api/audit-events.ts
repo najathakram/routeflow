@@ -247,6 +247,9 @@ export type AuditEnvelopeV1 = {
   extra?: Record<string, unknown>;
 };
 
+/** History starts here (W-1504 PR-1 #4697 merged 2026-12-01): an empty panel reads "No changes recorded since" it. */
+export const AUDIT_HISTORY_SINCE = "2026-12-01";
+
 /** History and Activity page sizes (SA-1549's `PAYMENT_HISTORY_PAGE_MAX` is the same 50). */
 export const AUDIT_HISTORY_PAGE = 25;
 export const AUDIT_HISTORY_PAGE_MAX = 50;
