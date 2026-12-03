@@ -92,6 +92,9 @@ export const ALWAYS_ON_PAYMENT_METHOD = "OTHER" satisfies StaffPaymentMethod;
 /** `invoicing.defaultPaymentMethod` values: a method, or "none" (each form opens as it does today). */
 export const DEFAULT_PAYMENT_METHOD_VALUES = [...STAFF_PAYMENT_METHODS, "none"] as const;
 export type DefaultPaymentMethod = (typeof DEFAULT_PAYMENT_METHOD_VALUES)[number];
+/** IF-2c: who may edit an issued invoice. "admins" = a tenant admin only (today); "admins-and-finance" adds Finance operators. */
+export const ISSUED_EDIT_BY_VALUES = ["admins", "admins-and-finance"] as const;
+export type IssuedEditBy = (typeof ISSUED_EDIT_BY_VALUES)[number];
 
 export const BUYER_OVERSELL_MODES = ["off", "backorder"] as const;
 export type BuyerOversellMode = (typeof BUYER_OVERSELL_MODES)[number];
@@ -99,6 +102,10 @@ export type BuyerOversellMode = (typeof BUYER_OVERSELL_MODES)[number];
 /** What a buyer is shown about a backordered line: "show" = the tag + "ships when restocked", "hide" = looks in stock. */
 export const BUYER_BACKORDER_VISIBILITY_MODES = ["show", "hide"] as const;
 export type BuyerBackorderVisibility = (typeof BUYER_BACKORDER_VISIBILITY_MODES)[number];
+
+/** IF-6a: which orders a packing slip prints for. An enum, so no boolean `false` removes a capability. */
+export const PACKING_SLIP_PATH_MODES = ["ship_only", "all_paths"] as const;
+export type PackingSlipPathMode = (typeof PACKING_SLIP_PATH_MODES)[number];
 
 export const POLICY_REGISTRY = [
   entry<AtDoorEditMode>({
@@ -192,6 +199,21 @@ export const POLICY_REGISTRY = [
       "see the real stock and the tag.",
     added: "2026-10-07",
   }),
+  entry<PackingSlipPathMode>({
+    key: "orders.packingSlipAllPaths",
+    group: "ORDERS",
+    area: "orders",
+    kind: "enum",
+    schema: z.enum(PACKING_SLIP_PATH_MODES),
+    default: "ship_only",
+    scopes: ["TENANT"],
+    // Read only by the packing-slip service; no client renders it.
+    clientVisible: false,
+    description:
+      "Which orders get a packing slip: 'ship_only' = carrier (SHIP) orders only; 'all_paths' = " +
+      "route and pickup orders too. A slip never changes the order, stock or any payment.",
+    added: "2026-12-02",
+  }),
   entry<StaffPaymentMethod[]>({
     key: "invoicing.paymentMethods",
     group: "FINANCE",
@@ -238,6 +260,22 @@ export const POLICY_REGISTRY = [
       "never, 'dark' = only record that an email would have been sent (today), 'on' = send it. " +
       "The platform setting STAFF_ORDER_EMAIL is the ceiling: nothing is sent until it is on too.",
     added: "2026-10-31",
+  }),
+  entry<IssuedEditBy>({
+    key: "invoicing.issuedEditBy",
+    // IF-2c: only the account admin changes who may edit an issued invoice.
+    group: "ADMIN",
+    area: "invoicing",
+    kind: "enum",
+    schema: z.enum(ISSUED_EDIT_BY_VALUES),
+    default: "admins",
+    scopes: ["TENANT"],
+    // The office's own rule; a buyer or driver client never renders it.
+    clientVisible: false,
+    description:
+      "Who may edit an invoice that was already sent: 'admins' = account admins only (today); " +
+      "'admins-and-finance' = account admins and staff who hold the Finance permission group.",
+    added: "2026-12-02",
   }),
 ] as const;
 

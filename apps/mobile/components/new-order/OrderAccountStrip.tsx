@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import { ios } from "@routeflow/ui/tokens";
 import { useOrderAccountStrip } from "../../lib/api/account-strip";
-import { accountStripView, todayInZone } from "../../lib/order-account-strip";
+import { accountStripView } from "../../lib/order-account-strip";
 
 /** What the customer owes (web twin: CustomerAccountStrip). Informs, NEVER blocks the order. */
 export function OrderAccountStrip({
@@ -16,13 +16,7 @@ export function OrderAccountStrip({
   const router = useRouter();
   const [expanded, setExpanded] = useState(false);
   const q = useOrderAccountStrip(customerId);
-  const view = accountStripView({
-    customerId,
-    owed: q.owed,
-    open: q.open,
-    overdue: q.overdue,
-    today: q.zone ? todayInZone(q.zone, new Date()) : null,
-  });
+  const view = accountStripView({ customerId, account: q.account });
   if (view.kind === "hidden") return null;
 
   if (view.kind !== "ready") {
@@ -65,9 +59,6 @@ export function OrderAccountStrip({
               <Text style={styles.rowText}>{r.label}</Text>
             </Pressable>
           ))}
-          {view.moreCount > 0 ? (
-            <Text style={styles.more}>{`+${view.moreCount} more on the statement`}</Text>
-          ) : null}
           <View style={[styles.row, styles.footer]}>
             <Pressable
               onPress={() => go(`/(operator)/customers/${customerId}/statement`)}
@@ -114,5 +105,4 @@ const styles = StyleSheet.create({
   row: { minHeight: 44, justifyContent: "center", paddingHorizontal: 12 },
   rowText: { fontSize: 13, fontFamily: "Inter_400Regular", color: ios.label },
   footer: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  more: { fontSize: 12, color: ios.label2, paddingHorizontal: 12, paddingBottom: 6 },
 });

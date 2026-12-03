@@ -68,6 +68,7 @@ const ctx = (over: Partial<IssuedEditCtx> = {}): IssuedEditCtx => ({
   mode: "ISSUED",
   actor: ADMIN,
   tenantId: "t1",
+  mayEdit: true,
   dto: {},
   due: { dueDate: null, depositDueDate: null },
   ...over,
