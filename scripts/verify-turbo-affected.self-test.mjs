@@ -8,6 +8,7 @@
  * RS1-3: reports settle once inside the slot; a failing report fails the verify; a red plan forces no tests.
  * VX25-29: AFFECTED unsplit/split exit statuses, ambient knobs ignored, a stale Prisma client refused, and a
  *   page-only FAST diff runs the by-path pin (a red pin fails and writes no token).
+ * VX30: the chain lane's PR input (CI + RF_VERIFY_PR_BASE) takes the PR-scoped path; CI alone stays FULL.
  */
 import {
   existsSync,
@@ -163,6 +164,31 @@ if (process.platform !== "win32") {
           "VX26 main() AFFECTED split: all 3 calls ran, first non-zero (3, not the last 5) wins",
           [/AFFECTED SCOPE/.test(affSplit.out), affSplit.calls.length, affSplit.status],
           [true, 3, 3],
+        );
+        // VX30 (12-03, after CI-SCOPE-1 #4983): the chain lane's PR input, set EXPLICITLY now that cleanVerifyEnv drops
+        // it from the ambient env. Under CI with RF_VERIFY_PR_BASE = the fixture base, main() takes the PR-scoped path
+        // (the one-api-file diff, the scope line naming the base); the same CI run without it stays FULL.
+        const fixBase = fgit("rev-parse", "refs/remotes/origin/master").stdout.trim();
+        const ciRun = (extraEnv) =>
+          runMain(
+            { STUB_REPORTS_LOG: reportsLog, JEST_MAX_WORKERS: "", ...extraEnv },
+            { cwd: fixDir, script: join(fixDir, "scripts", "verify-turbo.mjs") },
+          );
+        const prScoped = ciRun({ RF_VERIFY_PR_BASE: fixBase });
+        const ciFull = ciRun({});
+        check(
+          "VX30 main() under CI + RF_VERIFY_PR_BASE takes the PR-scoped path; CI alone stays FULL",
+          [
+            prScoped.status,
+            /AFFECTED SCOPE/.test(prScoped.out),
+            new RegExp(
+              `scope: @routeflow/api\\b.*\\(pull_request, base ${fixBase.slice(0, 7)}\\)`,
+            ).test(prScoped.out),
+            /FULL SCOPE/.test(prScoped.out),
+            ciFull.status,
+            /FULL SCOPE/.test(ciFull.out),
+          ],
+          [0, true, true, false, 0, true],
         );
         // VX28: the pre-push hook exports RF_VERIFY_MODE=fast around this whole file, and a developer
         // may have the other knobs set. None of it may reach the fixture's main(): with every one

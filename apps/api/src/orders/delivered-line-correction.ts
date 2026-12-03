@@ -536,7 +536,7 @@ async function applyLineCorrections(
     const heldD = Number(h.deliveredQty ?? 0);
     const figure = heldDeliveredFor({ id: h.id, qty: h.qty }, basis);
     const nextD = correctedDeliveredFor(
-      { deliveredQty: figure, qty: h.qty },
+      { deliveredQty: figure, qty: h.qty, bookedDelivered: h.deliveredQty },
       { finalQty: Number(a.qty), struck, deliveredTo: deliveredToOf(i.dto.items, h.id) },
     );
     let restated: RestatedRow[] = [];
