@@ -212,7 +212,17 @@ export class UsersService {
   }
 
   async findById(id: string): Promise<
-    | (Omit<User, "password" | "googleId" | "deniedPermissionGroups" | "permissionsVersion"> & {
+    | (Omit<
+        User,
+        | "password"
+        | "googleId"
+        | "deniedPermissionGroups"
+        | "permissionsVersion"
+        | "staffRoleId"
+        | "staffRoleBasisName"
+        | "deniedCapabilities"
+        | "grantedCapabilities"
+      > & {
         googleLinked: boolean;
         hasPassword: boolean;
         pendingEmail: string | null;
@@ -221,12 +231,17 @@ export class UsersService {
   > {
     const user = await this.prisma.forTenant().user.findUnique({ where: { id } });
     if (!user) return null;
-    // The feature-group columns are reported by the admin listing and GET /users/me/permissions only.
+    // The feature-group columns are reported by the admin listing and GET /users/me/permissions only. The role link and the
+    // capability overrides (W-1496 T3a) are admin-only the same way: GET /users/:id serves any staff caller in the tenant.
     const {
       password,
       googleId,
       deniedPermissionGroups: _deniedPermissionGroups,
       permissionsVersion: _permissionsVersion,
+      staffRoleId: _staffRoleId,
+      staffRoleBasisName: _staffRoleBasisName,
+      deniedCapabilities: _deniedCapabilities,
+      grantedCapabilities: _grantedCapabilities,
       ...rest
     } = user;
     const pending = await this.pendingEmails([id]);

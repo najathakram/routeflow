@@ -19,6 +19,7 @@ import {
   writeAtomic,
 } from "./lib.mjs";
 import { gitSources, staleVerdict } from "./overlap.mjs";
+import { appendPruneEntry, machineName } from "./prune-queue.mjs";
 import {
   isDocsOnly,
   isUiPath,
@@ -618,6 +619,7 @@ export async function run(argv, deps = {}) {
     log = console,
     now = () => new Date(),
     opsNote = defaultOpsNote,
+    machine = machineName(),
   } = deps;
   const apply = argv.includes("--apply");
   // Kill switch and single desk: --apply runs only on the machine that holds the opt-in file. Deleting it stops
@@ -699,7 +701,7 @@ export async function run(argv, deps = {}) {
       "--limit",
       "200",
       "--json",
-      "number,headRefOid,isDraft",
+      "number,headRefOid,headRefName,isDraft",
     ]).filter((p) => only === null || p.number === only);
     const rowOf = new Map(rows.map((p) => [p.number, p]));
     for (const k of Object.keys(state.sticky)) if (!rowOf.has(Number(k))) delete state.sticky[k];
@@ -963,6 +965,20 @@ export async function run(argv, deps = {}) {
           .slice(-RECENT_MERGES_KEPT);
         save(); // before anything else: a kill from here on must not lose the merge (overlap rule)
         const mc = after.mergeCommit?.oid ?? "?";
+        // Folder prune (hygiene program B2): queue the branch so the 15-minute tree-prune job can remove its
+        // finished work folder. Never blocks or undoes the merge; a failure is said in the log.
+        const headRef = rowOf.get(n)?.headRefName;
+        if (typeof headRef === "string" && headRef) {
+          try {
+            appendPruneEntry({
+              dir,
+              entry: { machine, pr: n, headRef, headSha: ev.sha, mergeCommit: mc },
+              now,
+            });
+          } catch (e) {
+            log.log(`#${n} prune queue not written: ${String(e.message).slice(0, 200)}`);
+          }
+        }
         log.log(`#${n} ${b} => MERGED ${ev.sha.slice(0, 10)} as ${String(mc).slice(0, 10)}`);
         record({
           pr: n,

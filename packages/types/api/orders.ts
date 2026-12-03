@@ -150,8 +150,24 @@ export interface BatchShipResult {
   results: BatchShipResultRow[];
 }
 
+/** At least one of the two lists. IF-6a: `invoiceIds` print a slip from the invoice's own lines. */
 export interface PackingSlipsRequest {
-  orderIds: string[];
+  orderIds?: string[];
+  invoiceIds?: string[];
+}
+
+/**
+ * IF-6a: is the "Packing slip" button shown? Admins always; an OPERATOR only while holding ORDERS or
+ * DISPATCH (the same groups `POST /orders/packing-slips` requires). Everyone else, and a read that is
+ * still pending, gets no button (hidden, not disabled). Shared by web and mobile.
+ */
+export function mayPrintPackingSlip(
+  perms: { role: string; groups: readonly string[] } | null | undefined,
+): boolean {
+  if (!perms) return false;
+  if (perms.role === "TENANT_ADMIN" || perms.role === "SUPER_ADMIN") return true;
+  if (perms.role !== "OPERATOR") return false;
+  return perms.groups.includes("ORDERS") || perms.groups.includes("DISPATCH");
 }
 
 export interface PackingSlipsResult {

@@ -10,7 +10,9 @@ import { Prisma } from "@prisma/client";
  * fails with P2003. The rule, driven by `Prisma.dmmf` (the generated client: no DB): for EVERY model
  * M in a list, every model R holding a RESTRICT / NoAction FK INTO M must be listed EARLIER, or be
  * reached by an onDelete: Cascade chain from a model listed earlier (or from M itself). SetNull FKs
- * (ProductUnit.parent self-FK) never block a delete. Cascade children (ProductBarcode, ProductImage)
+ * (ProductUnit.parent self-FK) never block a delete, with one exception: User -> Tenant is SetNull, but "User_staffRoleId_tenant_chk"
+ * (W-1496 T3a) makes that SET NULL fail while a user holds a staff role link, so a HARD tenant delete fails closed until the
+ * links are cleared (production deleteTenant is soft; T3c and any cleanup path clear links first). Cascade children (ProductBarcode, ProductImage)
  * pass because of the Cascade, not because they are listed.
  *
  * List covered: NUKE_MODELS (apps/api/scripts/wipe-tenant-fresh-start.js, the tenant fresh-start wipe).

@@ -3,9 +3,8 @@ import { PrismaService } from "../prisma/prisma.service";
 import { ProductsService } from "../products/products.service";
 import { StorageService } from "../storage/storage.service";
 import { RegulatedVisibilityService } from "./regulated-visibility.service";
-import { effectiveBuyerPrice, getTierPrice } from "@routeflow/pricing";
 import { OrdersService } from "../orders/orders.service";
-import { customerPricing } from "../orders/units-prices-v2";
+import { buyerShownPrice, customerPricing } from "../orders/units-prices-v2";
 import {
   BuyerBackorderViewResolver,
   NO_BACKORDER_VIEW,
@@ -16,7 +15,11 @@ import { ReplenishmentService } from "./replenishment.service";
 import { PromotionsService } from "../promotions/promotions.service";
 import { signableImageKeys } from "../products/product-image-keys";
 import type { BuyerProduct } from "@routeflow/types";
-import { buyerCategoryWhere, buyerSearchWhere } from "./buyer-catalog-where";
+import {
+  BUYER_INHERITS_FAMILY_CATEGORY,
+  buyerCategoryWhere,
+  buyerSearchWhere,
+} from "./buyer-catalog-where";
 import { displayCategory, productDisplayName } from "../products/product-display-name";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import {
@@ -254,13 +257,7 @@ export class BuyerCatalogService {
     let products: BuyerProduct[] = await Promise.all(
       result.data.map(async (p: any) => {
         const effectiveTier = cpMap.get(p.id) ?? defaultTier;
-        const buyerPrice =
-          pc.layer(p)?.price ??
-          effectiveBuyerPrice(
-            getTierPrice(p, effectiveTier),
-            Number(p.pricePerUnit),
-            priceHist[p.id]?.stickyPrice ?? null,
-          );
+        const buyerPrice = buyerShownPrice(pc.layer(p), p, effectiveTier, priceHist);
 
         // Dot pager: presign up to the first 4 images (HMAC-local, no network).
         // First entry corresponds to thumbnailUrl (same key, first image).
@@ -363,10 +360,10 @@ export class BuyerCatalogService {
         where: { ...baseWhere, category: { not: null } },
         _count: { _all: true },
       }),
-      // H6: family variants carry no category of their own; they count under
+      // H6 / B1608: family variants with no category of their own (null or '') count under
       // the family's category, matching the buyer category filter.
       this.prisma.forTenant().product.findMany({
-        where: { AND: [baseWhere, { category: null, parent: { category: { not: null } } }] },
+        where: { AND: [baseWhere, BUYER_INHERITS_FAMILY_CATEGORY] },
         select: { parent: { select: { category: true } } },
       }),
       this.prisma.forTenant().product.count({ where: { ...baseWhere, isNew: true } }),
@@ -451,13 +448,7 @@ export class BuyerCatalogService {
     const { defaultTier, cpMap } = pc;
     const effectiveTier = cpMap.get(product.id) ?? defaultTier;
     const priceHist = await this.getRememberedPrices(customerId);
-    const buyerPrice =
-      pc.layer(product)?.price ??
-      effectiveBuyerPrice(
-        getTierPrice(product, effectiveTier),
-        Number(product.pricePerUnit),
-        priceHist[product.id]?.stickyPrice ?? null,
-      );
+    const buyerPrice = buyerShownPrice(pc.layer(product), product, effectiveTier, priceHist);
 
     // First entry corresponds to thumbnailUrl (same key, first image) — findOne
     // presigns every image, the listing only the first MAX_TILE_IMAGES.
@@ -488,13 +479,7 @@ export class BuyerCatalogService {
         id: v.id,
         name: v.variantName,
         sku: v.sku,
-        buyerPrice:
-          pc.layer(v)?.price ??
-          effectiveBuyerPrice(
-            getTierPrice(v, cpMap.get(v.id) ?? defaultTier),
-            Number(v.pricePerUnit),
-            priceHist[v.id]?.stickyPrice ?? null,
-          ),
+        buyerPrice: buyerShownPrice(pc.layer(v), v, cpMap.get(v.id) ?? defaultTier, priceHist),
         unit: v.unit,
         // Promo inputs — a variant row's price must go through the same
         // deriveTilePrice the variant's own tile/detail page uses.
@@ -516,12 +501,9 @@ export class BuyerCatalogService {
         distinct: ["category"],
         orderBy: { category: "asc" },
       }),
-      // H6: a family variant has no category of its own and sits under its family's.
+      // H6 / B1608: a family variant with no category of its own (null or '') sits under its family's.
       this.prisma.forTenant().product.findMany({
-        where: buyerVisibleProductWhere(visibility, {
-          category: null,
-          parent: { category: { not: null } },
-        }),
+        where: buyerVisibleProductWhere(visibility, BUYER_INHERITS_FAMILY_CATEGORY),
         select: { parent: { select: { category: true } } },
       }),
     ]);
@@ -602,13 +584,7 @@ export class BuyerCatalogService {
         sku: f.product.sku,
         unit: f.product.unit,
         category: displayCategory(f.product, f.product.parent),
-        buyerPrice:
-          pc.layer(f.product)?.price ??
-          effectiveBuyerPrice(
-            getTierPrice(f.product, effectiveTier),
-            Number(f.product.pricePerUnit),
-            priceHist[f.productId]?.stickyPrice ?? null,
-          ),
+        buyerPrice: buyerShownPrice(pc.layer(f.product), f.product, effectiveTier, priceHist),
         thumbnailUrl: null as string | null, // thumbnails resolved in catalog listing
         imageKeys: signableImageKeys(f.productId, f.product.imageKeys),
         // Needed so add-to-cart from the mobile favorites screen orders a boxed
