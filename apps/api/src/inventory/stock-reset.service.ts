@@ -1,7 +1,7 @@
 /**
  * Row 562 S2a (specs/inventory-reset/PLAN.md §1 step 3, §2, §3; SA-794): the stock reset PREVIEW. A pure read: it
  * resolves the scope, judges every product with `resetEligibility` and sums what a reset would change. It writes
- * nothing (`stock-reset-no-writer.spec.ts`). The apply (S2b) recomputes the same token from the same rules.
+ * nothing (the no-writer pin in `stock-reset.controller.spec.ts`). The apply (S2b) recomputes the same token from the same rules.
  *
  * Every read goes through `forTenant()`, and every relation it follows (a family, a ladder row, a variant) is pinned
  * to the same tenant (B1211).
@@ -21,6 +21,7 @@ import { operatorDeniedGroups } from "../auth/permissions/operator-denied-groups
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { PrismaService } from "../prisma/prisma.service";
 import type { StockResetPreviewDto } from "./dto/stock-reset.dto";
+import { effectiveUnitCost } from "./effective-unit-cost";
 import { resetScopeWhere } from "./stock-reset-resolver";
 import {
   STOCK_RESET_EXCLUDE_REASONS,
@@ -67,8 +68,8 @@ export class StockResetService {
 
   async preview(viewer: JwtPayload, dto: StockResetPreviewDto): Promise<StockResetPreview> {
     const { scope, target, includeInactive } = StockResetService.fromDto(dto);
-    assertMayResetScope(viewer.role, scope);
     const tenantId = this.prisma.getTenantId();
+    assertMayResetScope(viewer, tenantId, scope);
     if (!tenantId) throw new BadRequestException("A tenant context is required.");
     const db = this.prisma.forTenant();
 
@@ -90,6 +91,7 @@ export class StockResetService {
         kind: true,
         isActive: true,
         isTobacco: true,
+        trackedCategoryId: true,
         currentStock: true,
         averageCost: true,
         standardCost: true,
@@ -132,7 +134,7 @@ export class StockResetService {
       current: Prisma.Decimal;
       target: number;
       cost: number | null;
-      isTobacco: boolean;
+      regulated: boolean;
     }> = [];
     let inactiveCount = 0;
 
@@ -157,19 +159,15 @@ export class StockResetService {
         excluded[reason]++;
         continue;
       }
-      const cost =
-        p.costingMethod === "STANDARD" && p.standardCost != null
-          ? Number(p.standardCost)
-          : p.averageCost != null
-            ? Number(p.averageCost)
-            : null;
+      const cost = effectiveUnitCost(p);
       eligible.push({
         id: p.id,
         name: p.name,
         current: D(p.currentStock),
         target: resetTargetPieces(candidate, target),
         cost,
-        isTobacco: p.isTobacco,
+        // r2 R1: regulated = in a tracked category (it supersedes the old flag) OR flagged tobacco.
+        regulated: p.trackedCategoryId != null || p.isTobacco,
       });
     }
 
@@ -234,7 +232,7 @@ export class StockResetService {
       goingOutOfStock: goingOut.length,
       backInStock: backIn.length,
       backInStockSubscribers: subscribers.length,
-      regulatedCount: eligible.filter((e) => e.isTobacco).length,
+      regulatedCount: eligible.filter((e) => e.regulated).length,
       openOrderCount,
       inactiveCount,
       excluded,
@@ -261,7 +259,7 @@ export class StockResetService {
     const user = row.userId
       ? await this.prisma
           .forTenant()
-          .user.findFirst({ where: { id: row.userId }, select: { username: true } })
+          .user.findFirst({ where: { id: row.userId, tenantId }, select: { username: true } })
       : null;
     return { at: row.createdAt.toISOString(), byName: user?.username ?? null };
   }

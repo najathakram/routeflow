@@ -7,7 +7,7 @@
  *   - `resetPreviewToken`: binds an apply to exactly the scope, target and products it previewed.
  *
  * The constants are literal copies of `@routeflow/types` api/stock-reset.ts (the API may only `import type` from
- * there); `stock-reset-parity.spec.ts` pins them equal.
+ * there); the parity case in `stock-reset.controller.spec.ts` pins them equal.
  */
 import { createHash } from "node:crypto";
 import { ForbiddenException } from "@nestjs/common";
@@ -26,6 +26,7 @@ import type {
   StockResetScopeKind,
   StockResetTarget,
 } from "@routeflow/types";
+import { isAdminInTenant } from "../common/admin-in-tenant";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 
 export const STOCK_RESET_SCOPE_KINDS = [
@@ -52,22 +53,28 @@ export const STOCK_RESET_LIMITS = {
 } as const;
 
 /**
- * Owner 2026-10-15 Q1: an account admin (or a platform admin acting in the tenant) may reset ALL products; an operator
- * may reset chosen categories or products only. Anything else, including an unknown role or scope kind, is refused.
+ * Owner 2026-10-15 Q1: an account admin may reset ALL products; an operator may reset chosen categories or products
+ * only. "Admin" is `isAdminInTenant` (a TENANT_ADMIN inside a tenant), never a platform role (r2-b L1), so the apply
+ * inherits the same rule. Anything else, including no tenant, an unknown role or an unknown scope kind, is refused.
  */
 export function mayResetScope(
-  role: unknown,
+  actor: { role?: string | null } | null | undefined,
+  tenantId: string | null | undefined,
   scope: { kind?: unknown } | null | undefined,
 ): boolean {
-  const admin = role === UserRole.TENANT_ADMIN || role === UserRole.SUPER_ADMIN;
+  const admin = isAdminInTenant(actor, tenantId);
   if (scope?.kind === "all") return admin;
-  if (scope?.kind === "chosen") return admin || role === UserRole.OPERATOR;
+  if (scope?.kind === "chosen") return admin || (actor?.role === UserRole.OPERATOR && !!tenantId);
   return false;
 }
 
 /** The 403 the routes send when `mayResetScope` refuses. */
-export function assertMayResetScope(role: unknown, scope: { kind?: unknown }): void {
-  if (mayResetScope(role, scope)) return;
+export function assertMayResetScope(
+  actor: { role?: string | null } | null | undefined,
+  tenantId: string | null | undefined,
+  scope: { kind?: unknown },
+): void {
+  if (mayResetScope(actor, tenantId, scope)) return;
   throw new ForbiddenException({
     code: API_ERROR_CODES.RESET_ALL_ADMIN_ONLY,
     message:

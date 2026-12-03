@@ -5,6 +5,9 @@
  *   - a blank own category ("") counts as none, like null (categories are stored as typed, never normalised);
  *   - the family is followed only inside `tenantId` (B1211: a parent from another tenant is never read).
  * The buyer rule is left as it is (changing it changes the buyer catalog); this one serves the stock reset.
+ * A stored category with leading or trailing spaces is NOT trimmed here: Prisma cannot trim inside a `where`, and the
+ * catalog, filters and buyer screens all treat " Snacks" as its own category too. The picker lists stored values as
+ * they are, so choosing it matches it exactly (case-insensitive); normalising stored values is a catalog change.
  *
  * L-302: the NULL arms are spelled out, because `category: { not: "x" }` and `equals` never match NULL in SQL.
  */

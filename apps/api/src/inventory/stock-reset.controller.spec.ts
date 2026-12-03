@@ -66,6 +66,8 @@ describe("Row 562 S2a - T12 the service refuses before it reads", () => {
     [UserRole.DRIVER, "chosen"],
     [UserRole.CUSTOMER, "chosen"],
     ["NOT_A_ROLE", "chosen"],
+    [UserRole.SUPER_ADMIN, "all"],
+    [UserRole.SUPER_ADMIN, "chosen"],
   ] as const)("%s + %s: 403 RESET_ALL_ADMIN_ONLY, nothing read", async (role, kind) => {
     const { prisma, svc } = untouched();
     const e = await svc.preview({ role, sub: "u-1" } as any, body(kind) as any).catch((x) => x);
@@ -77,9 +79,9 @@ describe("Row 562 S2a - T12 the service refuses before it reads", () => {
     const prisma = { getTenantId: jest.fn(() => null), forTenant: jest.fn() };
     const svc = new StockResetService(prisma as any);
     const e = await svc
-      .preview({ role: UserRole.SUPER_ADMIN, sub: "u-1" } as any, body("all") as any)
+      .preview({ role: UserRole.TENANT_ADMIN, sub: "u-1" } as any, body("all") as any)
       .catch((x) => x);
-    expect(e?.getStatus?.()).toBe(400);
+    expect(e?.getStatus?.()).toBe(403);
     expect(prisma.forTenant).not.toHaveBeenCalled();
   });
 });
@@ -96,6 +98,7 @@ describe("Row 562 S2a - the preview writes nothing", () => {
   const files = [
     "stock-reset.service.ts",
     "stock-reset-scope.ts",
+    "stock-reset-resolver.ts",
     "stock-reset.controller.ts",
     "../products/effective-category-where.ts",
   ];

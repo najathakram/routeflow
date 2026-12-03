@@ -120,38 +120,43 @@ describe("Row 562 S2a - eligibility (T11, T17)", () => {
 describe("Row 562 S2a - who may reset what (T12, fail closed)", () => {
   const all = { kind: "all" };
   const chosen = { kind: "chosen" };
+  const T = "tenant-acme";
+  const as = (role: unknown) => ({ role }) as { role?: string | null };
 
   it.each([
     [UserRole.TENANT_ADMIN, all, true],
-    [UserRole.SUPER_ADMIN, all, true],
     [UserRole.OPERATOR, all, false],
     [UserRole.DRIVER, all, false],
     [UserRole.CUSTOMER, all, false],
     [UserRole.TENANT_ADMIN, chosen, true],
-    [UserRole.SUPER_ADMIN, chosen, true],
     [UserRole.OPERATOR, chosen, true],
     [UserRole.DRIVER, chosen, false],
     [UserRole.CUSTOMER, chosen, false],
   ])("%s on %j -> %s", (role, scope, ok) => {
-    expect(mayResetScope(role, scope)).toBe(ok);
+    expect(mayResetScope(as(role), T, scope)).toBe(ok);
   });
 
+  // r2-b L1: the admin test is isAdminInTenant (TENANT_ADMIN in a tenant), so S2b never inherits a platform role.
   it.each([
-    ["an unknown role", "OWNER", all],
-    ["no role", undefined, chosen],
-    ["a null role", null, chosen],
-    ["an unknown scope kind", UserRole.TENANT_ADMIN, { kind: "everything" }],
-    ["no scope kind", UserRole.TENANT_ADMIN, {}],
-    ["no scope", UserRole.TENANT_ADMIN, null],
-    ["a role spelled in lower case", "tenant_admin", all],
-  ])("refuses %s", (_label, role, scope) => {
-    expect(mayResetScope(role, scope as any)).toBe(false);
+    ["a platform admin, All", UserRole.SUPER_ADMIN, T, all],
+    ["a platform admin, chosen", UserRole.SUPER_ADMIN, T, chosen],
+    ["an admin with no tenant", UserRole.TENANT_ADMIN, null, all],
+    ["an operator with no tenant", UserRole.OPERATOR, undefined, chosen],
+    ["an unknown role", "OWNER", T, all],
+    ["no role", undefined, T, chosen],
+    ["a null role", null, T, chosen],
+    ["an unknown scope kind", UserRole.TENANT_ADMIN, T, { kind: "everything" }],
+    ["no scope kind", UserRole.TENANT_ADMIN, T, {}],
+    ["no scope", UserRole.TENANT_ADMIN, T, null],
+    ["a role spelled in lower case", "tenant_admin", T, all],
+  ])("refuses %s", (_label, role, tenantId, scope) => {
+    expect(mayResetScope(as(role), tenantId as any, scope as any)).toBe(false);
   });
 
   it("the refusal is a 403 RESET_ALL_ADMIN_ONLY with the admin-only message for All", () => {
     let e: any;
     try {
-      assertMayResetScope(UserRole.OPERATOR, all);
+      assertMayResetScope(as(UserRole.OPERATOR), T, all);
     } catch (x) {
       e = x;
     }
@@ -160,7 +165,7 @@ describe("Row 562 S2a - who may reset what (T12, fail closed)", () => {
       code: "RESET_ALL_ADMIN_ONLY",
       message: "Only an account admin can reset all products.",
     });
-    expect(() => assertMayResetScope(UserRole.OPERATOR, chosen)).not.toThrow();
+    expect(() => assertMayResetScope(as(UserRole.OPERATOR), T, chosen)).not.toThrow();
   });
 });
 
