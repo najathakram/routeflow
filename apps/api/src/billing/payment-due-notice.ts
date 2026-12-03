@@ -1,8 +1,9 @@
-import { fromCents } from "@routeflow/pricing";
+import { fromCents, toCents } from "@routeflow/pricing";
 import { BRAND } from "../common/brand";
 import { routeflowNotice } from "../email/routeflow-mail";
 import { DUNNING_FALLBACK_ZONE } from "./dunning-config";
 import type { BillingEmailTemplate } from "./billing-notification.templates";
+import { isTrialLock } from "./self-checkout-eligibility";
 import type { PaymentNoticeFacts } from "./payment-due.service";
 
 /**
@@ -91,6 +92,74 @@ export function paymentNoticeEmail(p: {
           `You won't be charged until ${chargeOn}.`,
         ],
     cta: { label: due ? "Pay now" : "Add card", url: p.billingUrl },
+    why: `You are getting this because you manage this ${BRAND.name} account's billing.`,
+  });
+}
+
+/**
+ * AUTOPAY-1 PR-N2: the plan stages, from the subscription view's Pay now verdict (`selfPay`), read only when there is
+ * no catch-up notice. Neither has a deadline (R-564: no "before {day}" line); PR-A5 adds the no-card one.
+ */
+export type PlanNotice =
+  | { stage: "trial_ended"; planName: string; monthlyCents: number; trialEndsAt: Date }
+  | { stage: "no_card"; planName: string; monthlyCents: number; trialEndsAt: null };
+
+export interface PlanCandidate {
+  id: string;
+  status: string;
+  trialEndsAt: Date | null;
+  readOnlyReason: string | null;
+}
+
+/** Who can be eligible at all (the helper's own trial rules); anyone else's view is never read. */
+export function planCandidate(t: PlanCandidate, now: Date, activeNoCardOn: boolean): boolean {
+  if (t.status === "ACTIVE") return activeNoCardOn;
+  if (t.status === "TRIAL")
+    return t.trialEndsAt != null && t.trialEndsAt.getTime() <= now.getTime();
+  return isTrialLock(t.status, t.readOnlyReason);
+}
+
+/** The stage, or `"unkeyed"` for an eligible trial with no end date (never a null claim key), or null. */
+export function planNoticeOf(sub: {
+  planName: string;
+  trialEndsAt: Date | string | null;
+  selfPay?: { eligible: boolean; reason: string; monthly: number | null } | null;
+}): PlanNotice | "unkeyed" | null {
+  const pay = sub.selfPay;
+  if (!pay?.eligible || pay.monthly == null || !(pay.monthly > 0)) return null;
+  const base = { planName: sub.planName, monthlyCents: toCents(pay.monthly) };
+  if (pay.reason === "active_no_card") return { stage: "no_card", ...base, trialEndsAt: null };
+  if (pay.reason !== "trial_expired") return null;
+  if (!sub.trialEndsAt) return "unkeyed";
+  return { stage: "trial_ended", ...base, trialEndsAt: new Date(sub.trialEndsAt) };
+}
+
+/** `PAYMENT_NOTICE:<stage>`, keyed by the trial end or by the monthly cents (a fee change re-keys). */
+export function planNoticeClaim(n: PlanNotice) {
+  return {
+    milestone: `PAYMENT_NOTICE:${n.stage}`,
+    key: n.stage === "trial_ended" ? n.trialEndsAt.toISOString() : String(n.monthlyCents),
+  };
+}
+
+/** The owner-revisable words (decision.md, Copy: "Email, no card" / "Email, trial ended"). */
+export function planNoticeEmail(p: {
+  notice: PlanNotice;
+  businessName: string;
+  billingUrl: string;
+}): BillingEmailTemplate {
+  const noCard = p.notice.stage === "no_card";
+  const heading = noCard
+    ? `Your ${p.notice.planName} plan has no card on file`
+    : "Your trial has ended";
+  const then = `Then ${noCard ? "we charge " : ""}${usd(p.notice.monthlyCents)} on the 1st of each month.`;
+  return routeflowNotice({
+    subject: `${heading} — ${p.businessName}`,
+    heading,
+    lines: [
+      noCard ? `Add one in ${BRAND.name}. ${then}` : `Pay in ${BRAND.name} to keep going. ${then}`,
+    ],
+    cta: { label: noCard ? "Add card" : "Pay now", url: p.billingUrl },
     why: `You are getting this because you manage this ${BRAND.name} account's billing.`,
   });
 }
