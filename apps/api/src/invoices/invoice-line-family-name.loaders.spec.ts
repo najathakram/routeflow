@@ -2,6 +2,7 @@ import { readdirSync, readFileSync, statSync } from "fs";
 import { join, relative } from "path";
 import { InvoiceStatus } from "@prisma/client";
 import { loadResyncInputs } from "./resync-plan";
+import { REVISION_HEADER_SELECT, REVISION_LINE_SELECT } from "./invoice-audit";
 import { reconcileSplitOrderDrafts } from "./split-draft-reconcile";
 import { planPartialPriceFollow } from "./partial-price-follow";
 import { ORDER_LINE_PRODUCT_SELECT } from "./invoice-line-name";
@@ -34,6 +35,14 @@ describe("the order reads behind an order-edit rebuild ask for the family (F1)",
     };
     await loadResyncInputs(db, "o1");
     expect(c.select()).toEqual(ORDER_LINE_PRODUCT_SELECT);
+  });
+
+  it("IF-2b: loadResyncInputs reads every revision field (the order-edit row's `before` is not blank)", async () => {
+    const findMany = jest.fn().mockResolvedValue([]);
+    await loadResyncInputs({ invoice: { findMany } }, "o1");
+    const select = findMany.mock.calls[0][0].select;
+    expect(select).toMatchObject(REVISION_HEADER_SELECT);
+    expect(select.items.select).toMatchObject(REVISION_LINE_SELECT);
   });
 
   it("reconcileSplitOrderDrafts (split drafts)", async () => {

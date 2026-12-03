@@ -1,0 +1,83 @@
+import { NotFoundException } from "@nestjs/common";
+import { roundMoney } from "@routeflow/pricing";
+import type { InvoiceRevisionEntry } from "@routeflow/types";
+import { revisedAtByInvoice, revisedRowsOf } from "./invoice-detail-read";
+
+/**
+ * IF-2b (decision record 2026-12-01 invoice-first, section 11): the `invoice.revised` audit row IS the revision record.
+ * No model, no stored number: an entry's `number` is its place in the rows, oldest first. Read only; `db` is the tenant
+ * client, so another tenant's invoice is a 404 before any audit row is read.
+ */
+type RevisionsDb = {
+  invoice: { findFirst(args: any): Promise<{ id: string } | null> };
+  auditLog: { findMany(args: any): Promise<any[]> };
+};
+
+const money = (v: unknown) => roundMoney(Number(v ?? 0));
+
+export async function readInvoiceRevisions(
+  db: RevisionsDb,
+  invoiceId: string,
+): Promise<InvoiceRevisionEntry[]> {
+  const invoice = await db.invoice.findFirst({ where: { id: invoiceId }, select: { id: true } });
+  if (!invoice) throw new NotFoundException("Invoice not found");
+  const rows = await db.auditLog.findMany({
+    where: revisedRowsOf(invoiceId),
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    select: { userId: true, impersonatedBy: true, createdAt: true, meta: true },
+  });
+  return rows.map((r, i) => {
+    const m = (r.meta ?? {}) as Record<string, any>;
+    return {
+      number: i + 1,
+      at: new Date(r.createdAt).toISOString(),
+      byUserId: r.userId ?? null,
+      impersonatedBy: r.impersonatedBy ?? null,
+      // A row written before `source` existed came from the order-edit writer (the only writer then).
+      source: m.source === "invoice-edit" ? "invoice-edit" : "order-edit",
+      reason: typeof m.reason === "string" ? m.reason : null,
+      fromStatus: m.fromStatus ?? null,
+      toStatus: m.toStatus ?? null,
+      totalBefore: money(m.totalBefore),
+      totalAfter: money(m.totalAfter),
+      moneyEdit: m.figureFree !== true,
+      before: m.before ?? null,
+      after: m.after ?? null,
+    };
+  });
+}
+
+/** IF-2b: the invoice read's `revisionCount`, money edits only (a figure-free save is an entry, not a money revision). */
+export async function revisionCountOf(
+  db: { auditLog: { count(args: any): Promise<number> } },
+  invoiceId: string,
+): Promise<number> {
+  const where = revisedRowsOf(invoiceId);
+  const [all, figureFree] = await Promise.all([
+    db.auditLog.count({ where }),
+    db.auditLog.count({ where: { ...where, meta: { path: ["figureFree"], equals: true } } }),
+  ]);
+  return all - figureFree;
+}
+
+/** IF-2b: the invoice read's revision fields: when it was last revised, and how many money edits it has had. */
+export async function revisionFieldsOf(
+  db: Parameters<typeof revisedAtByInvoice>[0] & Parameters<typeof revisionCountOf>[0],
+  invoiceId: string,
+) {
+  const [revisedAt, revisionCount] = await Promise.all([
+    revisedAtByInvoice(db, [invoiceId]).then((m) => m.get(invoiceId) ?? null),
+    revisionCountOf(db, invoiceId),
+  ]);
+  return { revisedAt, revisionCount };
+}
+
+/** IF-2b: both sides of an order-edit restatement: the row before with the lines it billed, the row after with its own. */
+export const revisionSides = <B extends object, A extends { items?: unknown[] | null }>(
+  before: B,
+  beforeLines: unknown[] | null | undefined,
+  after: A,
+) => ({
+  before: { ...before, lines: (beforeLines ?? []) as Array<Record<string, any>> },
+  after: { ...after, lines: (after.items ?? []) as Array<Record<string, any>> },
+});
