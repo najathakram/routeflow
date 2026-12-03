@@ -120,7 +120,7 @@ describe("InvoicesPage: To collect (SA-1026)", () => {
     renderWithProviders(<InvoicesPage />);
     fireEvent.click(screen.getByRole("button", { name: /^export$/i }));
     // The page also reads the tenant's zone (GET /settings) for the status words; the export is the other call.
-    const exportCall = () => mockGet.mock.calls.find(([url]) => url !== "/settings");
+    const exportCall = () => mockGet.mock.calls.find(([url]) => url === "/invoices");
     await waitFor(() => expect(exportCall()).toBeDefined());
     expect(exportCall()![1].params).toEqual(
       expect.objectContaining({ toCollect: true, customerId: "c1" }),

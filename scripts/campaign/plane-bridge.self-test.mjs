@@ -17,7 +17,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { startFakePlane } from "./plane-fake-server.mjs";
@@ -928,7 +928,7 @@ async function t8() {
     const e = await runCli(["push", "--apply"], { registryDir: reg, server, tokenFile: missing });
     report(
       "T8 missing token file with --apply exits 2",
-      e.code === 2 && /skipped \(no token file\)/.test(e.all),
+      e.code === 2 && /refused — token file missing or empty: /.test(e.all),
       `${e.code} ${e.all}`,
     );
   } finally {
@@ -1068,6 +1068,23 @@ async function t15() {
       writesOf(server).length === 3 && /deferred [1-9]/.test(a.stdout),
       `${writesOf(server).length} ${a.all}`,
     );
+    // SA-AIOS-22 (c): a partial apply is not a success. Exit 4 (plane-apply.mjs's code for writes
+    // deferred by --max-writes); the stdout line keeps its exact bytes; the ledger names the count.
+    report("X4 partial apply (deferred > 0) exits 4", a.code === 4, `exit ${a.code}`);
+    report(
+      "X4 partial apply stdout line unchanged (deferred suffix last)",
+      /^Plane bridge push: project created · states \+\d+ · create \d+ · update 0 · rebaseline 0 · noop 0 · pull-pending 0 · conflict 0 · duplicate 0 · held \d+ · orphan 0 · deferred [1-9]\d* \(raise --max-writes\)\n$/.test(
+        a.stdout,
+      ),
+      JSON.stringify(a.stdout),
+    );
+    const runs = readFileSync(join(MACHINE, "runs.jsonl"), "utf8").trim().split("\n");
+    const last = JSON.parse(runs[runs.length - 1]);
+    report(
+      "X4 ledger record carries exit 4 and counts.deferred",
+      last.tool === "plane-bridge" && last.exit === 4 && last.counts?.deferred > 0,
+      JSON.stringify({ exit: last.exit, counts: last.counts }),
+    );
     const b = await runCli(["push", "--apply", "--max-writes", "100"], {
       registryDir: reg,
       server,
@@ -1100,6 +1117,132 @@ async function t15() {
   }
 }
 
+// SA-AIOS-22 (c): exit precedence. 1 (conflict / duplicate / forbidden) wins over 4 (deferred);
+// a dry run never exits 4, whatever --max-writes says.
+async function x4() {
+  const reg = makeRegistry();
+  const server = await freshFake();
+  try {
+    await runCli(["push", "--apply", "--max-writes", "100", "--limit", "2"], {
+      registryDir: reg,
+      server,
+    });
+    const seededIds = itemsOf(server).map((i) => i.external_id);
+    if (!seededIds.includes("B2")) throw new Error(`B2 not seeded (${seededIds.join(",")})`);
+    itemOf(server, "B2").state = stateId(server, "In Progress");
+    editRow(reg, "status", "B2", (r) => (r.state = "proven"));
+    const from = server.requests.length;
+    const a = await runCli(["push", "--apply", "--max-writes", "1"], { registryDir: reg, server });
+    report(
+      "X4 conflict and deferred together: exit 1 (1 wins over 4)",
+      a.code === 1 && /conflict 1/.test(a.stdout) && /deferred [1-9]/.test(a.stdout),
+      `${a.code} ${a.all}`,
+    );
+    report(
+      "X4 conflict row never written",
+      !writesOf(server, from).some((r) => r.path.includes(itemOf(server, "B2").id)),
+      JSON.stringify(writesOf(server, from).map((r) => r.path)),
+    );
+  } finally {
+    await server.close();
+  }
+  const reg2 = makeRegistry();
+  const s2 = await freshFake();
+  try {
+    const d = await runCli(["push", "--max-writes", "1"], { registryDir: reg2, server: s2 });
+    report(
+      "X4 dry run with a small --max-writes still exits 0 and writes nothing",
+      d.code === 0 && /needs --max-writes \d+/.test(d.stdout) && writesOf(s2).length === 0,
+      `${d.code} ${d.all}`,
+    );
+  } finally {
+    await s2.close();
+  }
+}
+
+// SA-AIOS-22 (b), spec §3.6: no token file. In-process, with a client factory that throws if it is
+// ever called, so "no network" is proven by construction rather than by an idle fake server.
+async function inProcess(argv, extraEnv) {
+  const { main } = await import(pathToFileURL(SCRIPT).href);
+  const saved = { ...process.env };
+  for (const k of Object.keys(process.env)) if (k.startsWith("PLANE_")) delete process.env[k];
+  Object.assign(process.env, {
+    PLANE_SYNC_SELF_TEST: "1",
+    PLANE_MACHINE_ROOT: MACHINE,
+    PLANE_SYNC_STATE_DIR: join(MACHINE, "state"),
+    PLANE_RUNS_PATH: join(MACHINE, "runs.jsonl"),
+    // Never the configured target: if the stub were bypassed, a request must go nowhere.
+    PLANE_BRIDGE_BASE_URL: "http://127.0.0.1:1",
+    ...extraEnv,
+  });
+  let constructed = 0;
+  const createClient = () => {
+    constructed++;
+    throw new Error("stub client constructed");
+  };
+  let stdout = "";
+  let stderr = "";
+  const ow = process.stdout.write;
+  const ew = process.stderr.write;
+  process.stdout.write = (c) => ((stdout += c), true);
+  process.stderr.write = (c) => ((stderr += c), true);
+  let code;
+  try {
+    code = await main(argv, { createClient });
+  } catch (e) {
+    code = `threw ${e.message}`;
+  } finally {
+    process.stdout.write = ow;
+    process.stderr.write = ew;
+    for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
+    Object.assign(process.env, saved);
+  }
+  OUTPUTS.push(stdout, stderr);
+  return { code, stdout, stderr, all: stdout + stderr, constructed };
+}
+
+async function t8b() {
+  const reg = makeRegistry();
+  const missing = join(mk("notoken"), "absent");
+  const base = { PLANE_SYNC_REGISTRY_DIR: reg, PLANE_BRIDGE_TOKEN_FILE: missing };
+  const skipped = "Plane bridge: skipped (no token file)\n";
+  for (const argv of [["status"], ["push"], ["push", "--json"], ["regen", "--check"]]) {
+    const r = await inProcess(argv, { ...base, PLANE_BRIDGE_CONFIG: CFG_REGISTRY });
+    report(
+      `T8b no token file: ${argv.join(" ")} exits 0 with exactly one skipped line, no client`,
+      r.code === 0 && r.all === skipped && r.constructed === 0,
+      `${r.code} ${JSON.stringify(r.all)} constructed ${r.constructed}`,
+    );
+  }
+  const refusals = [
+    [["push", "--apply"], CFG_REGISTRY],
+    [["regen"], CFG_PLANE],
+  ];
+  for (const [argv, config] of refusals) {
+    const r = await inProcess(argv, { ...base, PLANE_BRIDGE_CONFIG: config });
+    report(
+      `T8b no token file: ${argv.join(" ")} exits 2 naming the missing file, no client`,
+      r.code === 2 &&
+        r.stdout === "" &&
+        r.stderr === `Plane bridge: refused — token file missing or empty: ${missing}\n` &&
+        r.constructed === 0,
+      `${r.code} ${JSON.stringify(r.all)} constructed ${r.constructed}`,
+    );
+  }
+  // The stub must be live: with a token file present the factory IS called (else the zero above
+  // would prove nothing).
+  const live = await inProcess(["status"], {
+    ...base,
+    PLANE_BRIDGE_TOKEN_FILE: TOKEN_FILE,
+    PLANE_BRIDGE_CONFIG: CFG_REGISTRY,
+  });
+  report(
+    "T8b stub factory is reached when a token exists (control)",
+    live.constructed === 1 && live.code === 1 && !live.all.includes(SENTINEL),
+    `${live.code} constructed ${live.constructed} ${JSON.stringify(live.all)}`,
+  );
+}
+
 const CASES = [
   ["F1", f1],
   ["M1", m1],
@@ -1119,6 +1262,8 @@ const CASES = [
   ["T13", t13],
   ["T14", t14],
   ["T15", t15],
+  ["X4", x4],
+  ["T8b", t8b],
 ];
 try {
   for (const [name, fn] of CASES) {

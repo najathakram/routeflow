@@ -96,6 +96,7 @@ import { SidebarEditor } from "./_components/SidebarEditor";
 import { InvoiceLayoutCard } from "./_components/InvoiceLayoutCard";
 import { InvoiceNumberingCard } from "./_components/InvoiceNumberingCard";
 import { PaymentTermsSelect } from "@/components/PaymentTermsSelect";
+import { ListDefaultPageSizeCard } from "./_components/ListDefaultPageSizeCard";
 import GoHighLevelSettingsTab from "./_components/GoHighLevelSettingsTab";
 import { FulfillmentSettingsTab } from "./_components/FulfillmentSettingsTab";
 import { useFulfilmentSettings } from "@/lib/api/fulfilment-settings";
@@ -3032,7 +3033,16 @@ function SettingsPageInner() {
   // existing deep-links (?tab=email from invoices, ?tab=regulated from compliance)
   // still land directly on their screen. Regulated stays admin-only.
   const SECTIONS: Record<string, { title: string; node: React.ReactNode; width?: string }> = {
-    profile: { title: "Business profile", node: <BusinessProfileTab />, width: "max-w-3xl" },
+    profile: {
+      title: "Business profile",
+      node: (
+        <div className="space-y-6">
+          <BusinessProfileTab />
+          <ListDefaultPageSizeCard />
+        </div>
+      ),
+      width: "max-w-3xl",
+    },
     notifications: {
       title: "Notifications",
       node: <NotificationsSettingsTab />,

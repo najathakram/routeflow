@@ -104,6 +104,13 @@ export class CheckoutShownTermsDto implements CheckoutShown {
   checkoutLines: CheckoutShownLineDto[];
 }
 
+/** The one 409 for shown terms that no longer hold: nothing is opened. */
+const termsChanged = () =>
+  new ConflictException({
+    code: API_ERROR_CODES.PAYMENT_TERMS_CHANGED,
+    message: "The price, the lines or the first charge date changed since this page loaded.",
+  });
+
 /** One line as compared: its name, its quantity and its month in whole cents. */
 const lineKey = (l: CheckoutPickLine) => JSON.stringify([l.name, l.quantity, toCents(l.monthly)]);
 
@@ -434,13 +441,28 @@ export class SettingsBillingController {
         pick: { planKey, gate },
       });
     const selfPay = await judge();
-    // AUTOPAY-1 PR-A1 fix 1: only a Pay now opened under the active_no_card verdict is marked (it books the ledger move)
+    // AUTOPAY-1 PR-A1 fix 1: only a Pay now opened under the active_no_card verdict is marked (it books the ledger move).
+    // AUTOPAY-1 W1 (item 9): the compare above is the fast refusal (nothing created); the same compare runs again under
+    // the hold against a fresh pinned read, so a fee written in between is a 409 too. No shown terms, no recheck.
+    const shown = dto?.shown;
     return this.billing.createCheckoutSession(tenantId, {
       surface: "TENANT_SELF",
       ...(selfPay?.eligible && selfPay.reason === "active_no_card"
         ? { payNow: "active_no_card" as const }
         : {}),
+      ...(shown ? { verify: () => this.assertPinnedTermsHold(tenantId, shown) } : {}),
     });
+  }
+
+  /**
+   * AUTOPAY-1 W1 (item 9), fix 1 S4: a bodyless Pay now's shown terms against ONE fresh read under the checkout's hold:
+   * the monthly and the lines the session bills (`checkoutPayNowLines`, read-only, no lock of its own, no Stripe call) and
+   * the anchor now. An add-on line added or a clock across the 1st since the gate is a 409, before any session.
+   */
+  private async assertPinnedTermsHold(tenantId: string, shown: CheckoutShownTermsDto) {
+    const { monthly, lines } = await this.billing.checkoutPayNowLines(tenantId);
+    const fresh = { monthly, firstFullChargeAt: firstChargeAnchor(new Date()), lines };
+    if (!shownTermsHold(shown, fresh)) throw termsChanged();
   }
 
   /**
@@ -468,12 +490,7 @@ export class SettingsBillingController {
           firstFullChargeAt: selfPay?.firstFullChargeAt ?? null,
           lines: (await this.billing.checkoutPayNowLines(tenantId)).lines,
         };
-    if (!shownTermsHold(shown, fresh)) {
-      throw new ConflictException({
-        code: API_ERROR_CODES.PAYMENT_TERMS_CHANGED,
-        message: "The price, the lines or the first charge date changed since this page loaded.",
-      });
-    }
+    if (!shownTermsHold(shown, fresh)) throw termsChanged();
   }
 
   /** The Pay now confirm's lines and total; null on a failed read (this runs on a billing page read). */

@@ -222,7 +222,17 @@ export function readSeatQueue(
     try {
       t = JSON.parse(readFileSync(file, "utf8"));
     } catch {
-      continue; // being written (or broken): not counted; a crashed writer's pid check reaps nothing here
+      // Being written, or broken: not counted. A crash or reboot mid-write leaves a ticket of NUL bytes that never
+      // parses (B1606), so one last written before this boot or over TICKET_STALE_MS ago is reaped; a live writer
+      // rewrites its ticket every 30 s, so its mtime is always fresh.
+      let mtimeMs = null;
+      try {
+        mtimeMs = statSync(file).mtimeMs;
+      } catch {
+        continue; // gone already
+      }
+      if (mtimeMs < boot - 5000 || now - mtimeMs > TICKET_STALE_MS) quietRm(file);
+      continue;
     }
     const stale =
       !t ||

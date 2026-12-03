@@ -47,6 +47,25 @@ import { computeLineSubtotal, roundMoney } from "@routeflow/pricing";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import { fillSparseCasBasis } from "./testing/sparse-line-fixtures";
 import { tillCalls, TILL_ADMIN } from "../testing/till-user";
+import { REVISION_LINE_SELECT } from "./invoice-audit";
+
+/** What `invoice.update({ data: { items: { create } }, include: { items: true } })` returns: the created lines as rows. */
+const rowsOf = (items: any) =>
+  (items?.create ?? []).map((l: any, i: number) => ({ id: `item-${i + 1}`, ...l }));
+
+import * as checkBounce from "./check-bounce";
+import { withAfterCommit as openTx } from "../common/after-commit";
+
+// W-1473 C3: these pins drive setCheckStatus's own clicked-row path on a mocked client (rows without relations), so the
+// whole-check plan is off here (the same transaction, no customer lock, a null plan); check-bounce.db.spec.ts and
+// check-bounce.spec.ts pin the plan, its locks and its writes.
+beforeEach(() => {
+  jest
+    .spyOn(checkBounce, "runCheckStatusTx")
+    .mockImplementation((prisma: any, _args, fn) =>
+      openTx(prisma, (tx, after) => fn(tx, after, null)),
+    );
+});
 
 const mockCompressDocument = compressDocument as jest.Mock;
 
@@ -1348,7 +1367,8 @@ describe("InvoicesService", () => {
       prisma.customer.findFirst.mockResolvedValue({ isTaxExempt: false });
       prisma.invoiceItem.deleteMany.mockResolvedValue({});
       prisma.invoice.update.mockImplementation((args: any) =>
-        Promise.resolve({ id: "inv-dep", ...args.data }),
+        // `include: { items: true }`: the update returns the lines it created as rows (IF-2b reads them).
+        Promise.resolve({ id: "inv-dep", ...args.data, items: rowsOf(args.data.items) }),
       );
       prisma.orderItem.findMany.mockResolvedValue([{ id: "li1" }]);
       prisma.orderItem.update.mockResolvedValue({});
@@ -1372,6 +1392,17 @@ describe("InvoicesService", () => {
       expect("depositDueDate" in data).toBe(false);
       // Payments are read (for the status recompute) but never written here.
       expect("payments" in data).toBe(false);
+    });
+
+    it("IF-2b: the mirror's lines are read with every revision field (the audit row's `before` is not blank)", async () => {
+      armDepositReconcile();
+
+      await service.reconcileOrderDraftInvoice("o-dep", { basis: "order" });
+
+      const prior = prisma.invoiceItem.findMany.mock.calls.find(
+        ([a]: any[]) => a?.where?.invoiceId === "inv-dep",
+      );
+      expect(prior?.[0].select).toMatchObject(REVISION_LINE_SELECT);
     });
 
     it("B1098: an edited total BELOW what is already paid is held out of PAID (balance floors at 0)", async () => {
@@ -3009,7 +3040,8 @@ describe("InvoicesService", () => {
       prisma.invoice.aggregate.mockResolvedValue({ _sum: { shippingFee: 0 } });
       prisma.orderItem.findMany.mockResolvedValue([{ id: "li1" }]);
       prisma.invoice.update.mockImplementation((args: any) =>
-        Promise.resolve({ id: "inv-dep", ...args.data }),
+        // `include: { items: true }`: the update returns the lines it created as rows (IF-2b reads them).
+        Promise.resolve({ id: "inv-dep", ...args.data, items: rowsOf(args.data.items) }),
       );
 
       await service.reconcileOrderDraftInvoice("o-dep", { basis: "order" });
