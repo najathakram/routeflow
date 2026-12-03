@@ -1,7 +1,7 @@
 import { InternalServerErrorException } from "@nestjs/common";
 import { MovementType } from "@prisma/client";
-import { roundMoney } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
+import type { InvoiceRevisionSource } from "@routeflow/types";
 import { orderStockReference } from "../../orders/order-stock";
 import { assertSalesNotLockedForEdit } from "../../regulated/filing-lock";
 import {
@@ -42,13 +42,19 @@ export interface SaleRevision {
     invoice: { id: string; status: unknown; payments?: ReadonlyArray<{ status?: unknown }> },
     plannedTotal: number,
   ): Promise<void>;
-  /** The extra meta for the `invoice.revised` row of `invoiceId` (nothing for any other invoice). */
-  auditExtra(
-    invoiceId: string,
-    before: ReadonlyArray<Record<string, any>>,
-    after: ReadonlyArray<Record<string, any>>,
-  ): Record<string, unknown>;
+  /**
+   * The extra meta for the `invoice.revised` row of `invoiceId` (undefined for any other invoice). The row's before and
+   * after are `writeRevised`'s full revision figures (IF-2b), so the extra carries none.
+   */
+  auditExtra(invoiceId: string): SaleRevisionAuditExtra | undefined;
 }
+
+/** B1611: what a sale edit adds to its `invoice.revised` row; the source is a shared `InvoiceRevisionSource`. */
+export type SaleRevisionAuditExtra = {
+  source: Extract<InvoiceRevisionSource, "sale-edit">;
+  reason: string | null;
+  stock: Array<{ productId: string; pieces: number }>;
+};
 
 type SaleRowsDb = {
   stockMovement: { groupBy(args: any): Promise<Array<{ productId: string; _sum: any }>> };
@@ -84,14 +90,6 @@ export function stockLinesOf(
   }
   return out;
 }
-
-const lineView = (l: Record<string, any>) => ({
-  orderItemId: l.orderItemId ?? null,
-  productId: l.productId ?? null,
-  qty: Number(l.qty ?? 0),
-  unitPrice: roundMoney(Number(l.unitPrice ?? 0)),
-  subtotal: roundMoney(Number(l.subtotal ?? 0)),
-});
 
 export function saleRevisionOf(
   input: SaleRevisionInput,
@@ -133,15 +131,9 @@ export function saleRevisionOf(
       if (d.blocked) throw invoiceEditRefusal(d.blocked);
       await assertSalesNotLockedForEdit(db, { tenantId, invoiceId: invoice.id });
     },
-    auditExtra(invoiceId, before, after) {
-      if (invoiceId !== input.invoiceId) return {};
-      return {
-        source: "sale-edit",
-        reason: input.reason,
-        before: { lines: before.map(lineView) },
-        after: { lines: after.map(lineView) },
-        stock,
-      };
+    auditExtra(invoiceId) {
+      if (invoiceId !== input.invoiceId) return undefined;
+      return { source: "sale-edit", reason: input.reason, stock };
     },
   };
 }
