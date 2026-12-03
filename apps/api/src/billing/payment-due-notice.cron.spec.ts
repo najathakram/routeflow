@@ -500,4 +500,35 @@ describe("#4963 follow-up: the trial-lock walk reads only what it must", () => {
       expect(h.ownerAlerts.trialLockUnreadable).not.toHaveBeenCalled();
     });
   });
+
+  it("M1 a business that cancelled its own trial gets no trial_ended email (locked, or recorded under the pause); a lapse still does", async () => {
+    const h = noticeHarness({
+      tenants: [
+        // locked self-cancel: the stored reason
+        {
+          id: "locked",
+          status: "READ_ONLY",
+          readOnlyReason: "trial_cancelled",
+          trialEndsAt: TRIAL_END,
+        },
+        // a self-cancel the rollout pause held: still TRIAL, its skip record keyed by the trial end
+        { id: "paused", status: "TRIAL", trialEndsAt: TRIAL_END },
+        // a plain lapse
+        { id: "lapsed", status: "TRIAL", trialEndsAt: TRIAL_END },
+      ],
+      facts: () => null,
+      subscription: trialEnded,
+      switchValue: "on",
+    });
+    h.claims.add(`paused|AUTO_LOCK_PAUSED:trial_cancelled|${TRIAL_END.toISOString()}`);
+    expect(await h.cron.runAt(DEC_9)).toMatchObject({ sent: { trial_ended: 1 } });
+    expect(h.sendPlatform).toHaveBeenCalledTimes(1);
+    expect([...h.claims].filter((c) => c.includes("PAYMENT_NOTICE"))).toEqual([
+      `lapsed|PAYMENT_NOTICE:trial_ended|${TRIAL_END.toISOString()}`,
+    ]);
+    const audited = h.prisma.auditLog.create.mock.calls.map((c: any[]) => c[0].data.tenantId);
+    expect(audited).toEqual(["lapsed"]);
+    // no Stripe-backed view for either self-cancel
+    expect(h.subscriptions.getSubscription.mock.calls.map((c: any[]) => c[0])).toEqual(["lapsed"]);
+  });
 });
