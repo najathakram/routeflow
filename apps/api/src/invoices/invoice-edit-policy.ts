@@ -17,6 +17,7 @@ import { configReaderOf } from "./invoice-line-grouping";
 import { roundMoney } from "@routeflow/pricing";
 import { creditDriftTol, piecesPerQtyOf } from "../credit-notes/line-credit-headroom";
 import { roundQty } from "../common/invoiced-sales";
+import { isSaleEdit } from "./invoice-led";
 
 /**
  * SA-1508 (A1-6 / A2-6): who may edit an invoice, and what its Edit button does. ONE decision, read by the invoice
@@ -85,7 +86,9 @@ export interface InvoiceEditInputs {
   orderNumber?: string | null;
   /**
    * IF-1S PR 3: the invoice is an invoice-led sale's, and the save goes through the sale translator (one order edit,
-   * `invoices/correction/`). VOID, WRITTEN_OFF and NOT_ADMIN still refuse; ORDER_LINKED does not. Only the translator sets it.
+   * `invoices/correction/`). VOID, WRITTEN_OFF and NOT_ADMIN still refuse; ORDER_LINKED does not. B1593 (R3): the sale
+   * profile judges status (with `correctIssued`), PAID, FILED and ZERO_TOTAL; set by the translator, the write seam
+   * (`SaleRevision.assertEditable`, under the lock) and the detail read (`isSaleEdit`).
    */
   saleEdit?: boolean;
   /** DRAFT only: the order's pending mirror (an order-linked DRAFT that edits on the order). */
@@ -153,8 +156,9 @@ export function invoiceEditDecision(
   if (i.status === InvoiceStatus.WRITTEN_OFF) return refuse("WRITTEN_OFF", i);
   if (!i.admin) return refuse("NOT_ADMIN", i, true);
 
-  if (i.orderId) {
-    if (i.saleEdit) return { action: "EDIT", blocked: null }; // IF-1S PR 3: the engine judges the rest under its locks
+  // B1593 (R3): a sale edit is judged on the sale profile below, at the write seam under the lock (sale-revision.ts)
+  const sale = i.saleEdit === true;
+  if (i.orderId && !sale) {
     if (i.orderReach === "PART") return refuse("PART_OF_ORDER", i, true);
     return {
       action: "EDIT_ORDER",
@@ -166,20 +170,30 @@ export function invoiceEditDecision(
 
   const money = change?.money ?? true;
   const on = i.correctIssued === true;
-  // Off: the in-place edit is for an invoice nobody has paid. On (IF-2a): PARTIAL and PAID too.
-  if (!EDITABLE_ISSUED_STATUSES.includes(i.status) && !(on && PAID_STATUSES.includes(i.status)))
+  // Off: the in-place edit is for an invoice nobody has paid. On (IF-2a): PARTIAL and PAID too. A sale's door check
+  // before the engine (`money: false`, no switch read) judges only who may; its status is judged at the write seam.
+  if (
+    (money || !sale) &&
+    !EDITABLE_ISSUED_STATUSES.includes(i.status) &&
+    !(on && PAID_STATUSES.includes(i.status))
+  )
     return refuse("PAID", i);
   if (money) {
     if (i.filedBlocked) return refuse("FILED", i);
-    if (i.openRequests?.cash) return refuse("PAYING_CASH", i);
-    if (i.openRequests?.online) return refuse("PAYING_ONLINE", i);
+    // B1593 R1: an open request is money-neutral on a sale (the settle re-allocates, the excess is account credit)
+    if (!sale && i.openRequests?.cash) return refuse("PAYING_CASH", i);
+    if (!sale && i.openRequests?.online) return refuse("PAYING_ONLINE", i);
     const live = i.payments?.live ?? 0;
     const confirmed = i.payments?.confirmed ?? 0;
-    if (live > confirmed) return refuse("PENDING_PAYMENT", i);
+    // B1593 R1: a sale's in-flight check is the overpay judge's (edit-overpay-judge.ts counts it against a cut)
+    if (!sale && live > confirmed) return refuse("PENDING_PAYMENT", i);
     if (!on && confirmed > 0) return refuse("PAID", i);
-    if (on ? creditRefusalOf(i, change) : i.creditAgainst) return refuse("CREDIT", i);
-    if (i.hasUnitLine) return refuse("UNIT_LINE", i);
-    if (i.totalNotFromLines) return refuse("TOTAL_NOT_FROM_LINES", i);
+    // B1593 R2: a sale's credit is the engine's floor (edit-overpay-judge.ts assertNoCutBelowCredit, under the lock)
+    if (!sale && (on ? creditRefusalOf(i, change) : i.creditAgainst)) return refuse("CREDIT", i);
+    // B1593: a sale's unit line is the translator's (assertCarriable) and the unit-aware order engine's
+    if (!sale && i.hasUnitLine) return refuse("UNIT_LINE", i);
+    // B1593: the restatement rebuilds a sale from its lines; a line it cannot place is ORDER_INVOICES_NEED_REVIEW
+    if (!sale && i.totalNotFromLines) return refuse("TOTAL_NOT_FROM_LINES", i);
     if (change?.newTotal !== undefined && change.newTotal <= 0) return refuse("ZERO_TOTAL", i);
   }
   return { action: "EDIT", blocked: null };
@@ -452,16 +466,18 @@ export async function invoiceStaffDetailFields(
     admin && inv.status !== InvoiceStatus.DRAFT
       ? await loadInvoiceEditInputs(prisma.forTenant(), inv)
       : {};
+  // B1593 (P2): the translator's own test, so a sale invoice's Edit button answers what its PATCH answers (no lock)
+  const saleEdit = admin && (await isSaleEdit(featureConfig, prisma.getTenantId(), inv));
   // IF-2a: the switch, so the Edit button agrees with the save (which re-reads it under the lock); read only where it
-  // can change the decision, and the per-line credit only when there is credit to judge.
+  // can change the decision, and the per-line credit only when there is credit to judge (a sale's is the engine's).
   const correctIssued =
     admin &&
     inv.status !== InvoiceStatus.DRAFT &&
-    !inv.orderId &&
+    (!inv.orderId || saleEdit) &&
     correctIssuedMatters(inv.status, read) &&
     (await readCorrectIssued(prisma.forTenant(), prisma.getTenantId()));
   const perLine =
-    correctIssued && read.creditAgainst
+    correctIssued && read.creditAgainst && !saleEdit
       ? await creditByLineOf(
           prisma.forTenant(),
           inv.id,
@@ -482,6 +498,7 @@ export async function invoiceStaffDetailFields(
     ...read,
     ...perLine,
     correctIssued,
+    saleEdit,
   });
   // A3-M1: the rate the screen shows and sends on a stored-rate-0 goods line; the lock reads the same value.
   const rate =

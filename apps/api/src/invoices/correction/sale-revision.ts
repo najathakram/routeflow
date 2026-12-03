@@ -1,7 +1,16 @@
+import { InternalServerErrorException } from "@nestjs/common";
 import { MovementType } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
+import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { orderStockReference } from "../../orders/order-stock";
-import { assertInvoiceCurrent } from "../locked-invoice-edit";
+import { assertSalesNotLockedForEdit } from "../../regulated/filing-lock";
+import {
+  correctIssuedMatters,
+  invoiceEditDecision,
+  readCorrectIssued,
+} from "../invoice-edit-policy";
+import { assertInvoiceCurrent, invoiceEditRefusal } from "../locked-invoice-edit";
+import { CONFIRMED_STATUS } from "../payment-predicates";
 
 /**
  * IF-1S PR 3: what a sale correction sent through PATCH /invoices/:id carries into the order edit. Never a transaction:
@@ -23,6 +32,16 @@ export interface SaleRevisionInput {
 export interface SaleRevision {
   /** Before the invoice is written: the editor's token must still be the invoice's, else 409 INVOICE_STALE. */
   assertCurrent(db: any): Promise<void>;
+  /**
+   * B1593 (R3): before `invoiceId`'s rows are rewritten, in the edit transaction under the billing lock: the sale profile of
+   * the edit decision on the stored status and payments with the tenant's `invoices.correctIssued`, ZERO_TOTAL on the planned
+   * total, then the filed month (the invoice door's own check). A refusal rolls the whole edit back. Nothing for any other invoice.
+   */
+  assertEditable(
+    db: any,
+    invoice: { id: string; status: unknown; payments?: ReadonlyArray<{ status?: unknown }> },
+    plannedTotal: number,
+  ): Promise<void>;
   /** The extra meta for the `invoice.revised` row of `invoiceId` (nothing for any other invoice). */
   auditExtra(
     invoiceId: string,
@@ -77,6 +96,7 @@ const lineView = (l: Record<string, any>) => ({
 export function saleRevisionOf(
   input: SaleRevisionInput,
   stock: Array<{ productId: string; pieces: number }>,
+  tenantId?: string | null,
 ): SaleRevision {
   return {
     async assertCurrent(db) {
@@ -85,6 +105,33 @@ export function saleRevisionOf(
         select: { id: true, updatedAt: true },
       });
       assertInvoiceCurrent(invoice ?? {}, input.expectedUpdatedAt);
+    },
+    async assertEditable(db, invoice, plannedTotal) {
+      if (invoice.id !== input.invoiceId) return;
+      if (!tenantId)
+        throw new InternalServerErrorException({
+          code: API_ERROR_CODES.TENANT_CONTEXT_REQUIRED,
+          message: "A sale edit was judged without a business. This is a RouteFlow bug.",
+        });
+      const live = (invoice.payments ?? []).filter((p) => p.status !== "VOID");
+      const payments = {
+        live: live.length,
+        confirmed: live.filter((p) => p.status === CONFIRMED_STATUS).length,
+      };
+      const status = String(invoice.status);
+      const d = invoiceEditDecision(
+        {
+          admin: true, // the translator refused a non-admin before the engine
+          status,
+          saleEdit: true,
+          payments,
+          correctIssued:
+            correctIssuedMatters(status, { payments }) && (await readCorrectIssued(db, tenantId)),
+        },
+        { money: true, newTotal: plannedTotal },
+      );
+      if (d.blocked) throw invoiceEditRefusal(d.blocked);
+      await assertSalesNotLockedForEdit(db, { tenantId, invoiceId: invoice.id });
     },
     auditExtra(invoiceId, before, after) {
       if (invoiceId !== input.invoiceId) return {};

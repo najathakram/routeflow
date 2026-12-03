@@ -224,11 +224,14 @@ export async function judgeEditTail(
     routedByHeldLines?: boolean;
     /** SA-1506 PR-1a: the edit carries a CORRECT entry. */
     hasCorrectEntry?: boolean;
+    /** B1593 (R4): an invoice-led sale correction (PATCH /invoices/:id), restated in this tx delivered or not. */
+    sale?: boolean;
   },
 ): Promise<boolean> {
   const skip = edit.postDeliveryEdit && shouldSkipInPlaceResync(edit.heldItems);
   const staffEdit = edit.role === UserRole.OPERATOR || edit.role === UserRole.TENANT_ADMIN;
-  const resync = edit.postDeliveryEdit && !skip;
+  // B1593 (R4): the judge projects what the edit restates; a sale restates its invoice even when nothing was delivered
+  const resync = (edit.postDeliveryEdit && !skip) || edit.sale === true;
   const projected = await assertEditCannotOverpay(deps, tx, orderId, {
     resync, // the in-place re-sync will restate the invoices
     // A staff edit may reach the DRAFT partials whenever no rebuild restates the invoices (skipped, or the

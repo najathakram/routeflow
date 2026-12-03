@@ -368,6 +368,40 @@ describe("loadInvoiceEditInputs and invoiceStaffDetailFields", () => {
     expect(db.buyerPaymentRequest.findMany).not.toHaveBeenCalled();
   });
 
+  it("REG-B1593 P2: the detail read of a sale invoice with the switch on answers what the PATCH answers (EDIT; PAID with correctIssued off)", async () => {
+    const saleRead = (correctIssued: boolean, editMovesStock = "on") => {
+      const db = dbOf({
+        invoicePayment: { findMany: jest.fn().mockResolvedValue([{ status: "PAID" }]) },
+        order: {
+          findUnique: jest.fn().mockResolvedValue({ orderNumber: "1001", deliveredAt: null }),
+        },
+        systemConfig: {
+          findFirst: jest.fn().mockResolvedValue(correctIssued ? { value: "true" } : null),
+        },
+      });
+      const featureConfig = {
+        getEffectiveMode: jest.fn(async (_t: string, key: string) =>
+          key === "invoices.editMovesStock" ? editMovesStock : "unset",
+        ),
+      };
+      const prisma = { getTenantId: () => "t1", forTenant: jest.fn(() => db) };
+      return invoiceStaffDetailFields(
+        prisma,
+        featureConfig,
+        { role: UserRole.TENANT_ADMIN } as JwtPayload,
+        inv({ orderId: "o1", status: InvoiceStatus.PARTIAL }) as any,
+      ).then((o) => ({ editAction: o.editAction, editBlocked: o.editBlocked }));
+    };
+    // Red (base, code read): PART_OF_ORDER for both (a live payment, not delivered); the read never set `saleEdit`.
+    expect(await saleRead(true)).toEqual({ editAction: "EDIT", editBlocked: null });
+    expect(await saleRead(false)).toEqual({ editAction: null, editBlocked: { reason: "PAID" } });
+    // Guard: the switch off is today's answer (a paid invoice before delivery: the order edit cannot reach it).
+    expect(await saleRead(true, "off")).toEqual({
+      editAction: null,
+      editBlocked: { reason: "PART_OF_ORDER", orderId: "o1", orderNumber: "1001" },
+    });
+  });
+
   it("the wire carries the send state beside the edit fields", async () => {
     const out = await fieldsFor({ role: UserRole.TENANT_ADMIN }, "t1", dbOf(), {
       status: InvoiceStatus.DRAFT,
@@ -416,5 +450,64 @@ describe("REG-B1536: the DRAFT branch refuses a cut below credit, never an incre
           lineChanges: cutsOf(stored, change),
         }),
       ).toEqual({ action: "EDIT", blocked: null });
+  });
+});
+
+describe("REG-B1593: the sale profile (R3)", () => {
+  const sale = (over: Partial<InvoiceEditInputs> = {}) =>
+    base({ orderId: "o1", saleEdit: true, ...over });
+  const seam = (newTotal = 60) => ({ money: true, newTotal });
+  const paid = { status: InvoiceStatus.PARTIAL, payments: { live: 1, confirmed: 1 } };
+
+  it("REG-B1593 P1: the sale profile judges status with correctIssued and ZERO_TOTAL, and leaves PAYING_*, PENDING_PAYMENT, CREDIT, UNIT_LINE and TOTAL_NOT_FROM_LINES to the engine", () => {
+    const credit = {
+      creditAgainst: true,
+      creditByLine: { l1: { qty: 4, amount: 20, items: 1 } },
+    };
+    const cut = { ...seam(), lineChanges: { l1: { qty: 2, subtotal: 10 } } };
+    const rows: Array<
+      [string, Partial<InvoiceEditInputs>, ReturnType<typeof seam>, string | null, string | null]
+    > = [
+      // [name, inputs, change, sale must, order-less (unchanged)]
+      ["PARTIAL + off", paid, seam(), "PAID", "PAID"], // red today: EDIT (the sale returned EDIT before any check)
+      ["PARTIAL + on", { ...paid, correctIssued: true }, seam(), null, null],
+      ["newTotal 0", {}, seam(0), "ZERO_TOTAL", "ZERO_TOTAL"], // red today: EDIT
+      ["open cash", { openRequests: { cash: true, online: false } }, seam(), null, "PAYING_CASH"],
+      [
+        "open online",
+        { openRequests: { cash: false, online: true } },
+        seam(),
+        null,
+        "PAYING_ONLINE",
+      ],
+      [
+        "live 2 / confirmed 1 + on",
+        { ...paid, payments: { live: 2, confirmed: 1 }, correctIssued: true },
+        seam(),
+        null,
+        "PENDING_PAYMENT",
+      ],
+      ["per-line credit cut + on", { ...credit, correctIssued: true }, cut, null, "CREDIT"],
+      ["any credit + off", credit, seam(), null, "CREDIT"],
+      ["uncited credit + on", { uncitedCredit: true, correctIssued: true }, seam(), null, "CREDIT"],
+      ["unit line", { hasUnitLine: true }, seam(), null, "UNIT_LINE"],
+      ["total not from lines", { totalNotFromLines: true }, seam(), null, "TOTAL_NOT_FROM_LINES"],
+      ["filed month", { filedBlocked: true }, seam(), "FILED", "FILED"],
+    ];
+    for (const [name, over, change, mustSale, orderless] of rows) {
+      expect({ name, reason: reasonOf(sale(over), change) }).toEqual({ name, reason: mustSale });
+      expect({ name, reason: reasonOf(base(over), change) }).toEqual({ name, reason: orderless });
+    }
+  });
+
+  it("REG-B1593 guard: the translator's door check (money: false, no switch read) judges only who may", () => {
+    expect(invoiceEditDecision(sale(paid), { money: false })).toEqual({
+      action: "EDIT",
+      blocked: null,
+    });
+    expect(reasonOf(sale({ status: InvoiceStatus.VOID }), { money: false })).toBe("VOID");
+    expect(reasonOf(sale({ admin: false }), { money: false })).toBe("NOT_ADMIN");
+    // an order-linked invoice that is not a sale edit is today's ORDER_LINKED
+    expect(reasonOf(base({ orderId: "o1" }), seam())).toBe("ORDER_LINKED");
   });
 });

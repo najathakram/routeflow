@@ -290,6 +290,35 @@ describe("assertEditCannotOverpay", () => {
     expect(db.invoiceUpdateCalls).toHaveLength(0);
   });
 
+  it("REG-B1593 J1: a sale edit is judged as a restatement (resync true) even when nothing was delivered", async () => {
+    seedDelivered();
+    cutThirty();
+    payments.push(cash(100));
+    const project = jest.spyOn(service, "projectEditedInvoiceTotals");
+    const tail = (sale?: boolean) =>
+      judgeEditTail({ invoices: service, tenantId: "test-tenant" }, tx, "ord-1", {
+        heldItems: db.orderItems,
+        postDeliveryEdit: false,
+        role: "TENANT_ADMIN",
+        ...(sale === undefined ? {} : { sale }),
+      });
+    // Guard: an order edit before delivery that is not a sale keeps today's scope (its SENT invoice is the revert's).
+    await expect(tail()).resolves.toBe(false);
+    expect(project.mock.calls[0][2]).toMatchObject({ resync: false, partials: true });
+    // Red today: scope {resync: false, partials: true} for the sale too, so the paid SENT invoice is never projected (200).
+    const err: any = await tail(true).catch((e) => e);
+    expect(project.mock.calls[1][2]).toMatchObject({ resync: true, partials: true });
+    expect(err).toBeInstanceOf(ConflictException);
+    expect(err.getResponse()).toMatchObject({
+      code: "ORDER_EDIT_WOULD_OVERPAY",
+      invoiceId: "inv-1",
+      paid: 100,
+      projectedTotal: 70,
+      excess: 30,
+    });
+    expect(db.invoiceUpdateCalls).toHaveLength(0);
+  });
+
   describe("REG-B1595: the credit floor on every order-door edit (B1593 decision R2 + sequencing addendum)", () => {
     /** A live credit note on inv-1: by default one item citing 70 of ii-1's 90 units ($70). */
     const creditNote = (items: unknown[] = [{ invoiceItemId: "ii-1", qty: 70, amount: 70 }]) =>

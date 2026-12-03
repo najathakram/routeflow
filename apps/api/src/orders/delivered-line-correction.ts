@@ -118,12 +118,12 @@ export interface DeliveredLineEdit {
     held: DeliveredModeInput["held"],
     items: T[] | undefined,
   ): T[] | undefined;
-  /** The two judge inputs (B4/B6): see `judgeEditTail`. Call after `assertLocked`. */
+  /** The judge inputs (B4/B6, B1593 `sale`): see `judgeEditTail`. Call after `assertLocked`. */
   judgeFlags(
     held: ReadonlyArray<{ status?: unknown; deliveredQty?: unknown }>,
     status: string,
     carrier: CarrierEditGuard,
-  ): { routedByHeldLines: boolean; hasCorrectEntry: boolean };
+  ): { routedByHeldLines: boolean; hasCorrectEntry: boolean; sale: boolean };
   applyCorrections(
     tx: any,
     modes: DeliveredModes,
@@ -254,6 +254,8 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         orderBy: { id: "asc" },
         take: 2,
       });
+      // B1593: a sale whose invoice was voided since the translator's read is stale (409 INVOICE_STALE), never a 200
+      if (live.length === 0 && i.sale) await saleRevisionOf(i.sale, [], tenantId).assertCurrent(tx);
       if (live.length === 0) return; // nothing bills these pieces: nothing to restate
       if (i.sale && live.length > 1) throw saleHasSiblings(i.order.id); // IF-1S PR 3: a sibling appeared since the read
       if (led) await assertInvoiceKeepsALine(tx, i.order.id, "billed"); // a "kept" take-off of every line is the void
@@ -263,7 +265,11 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
           message: fill(UNPROJECTED_CUTTING_MESSAGE, { invoiceNumber: live[0].invoiceNumber }),
         });
       const sale = i.sale // IF-1S PR 3: the stock lines are this attempt's SALE rows (every writer holds the Order lock)
-        ? saleRevisionOf(i.sale, stockLinesOf(saleBefore!, await saleRowsByProduct(tx, i.order.id)))
+        ? saleRevisionOf(
+            i.sale,
+            stockLinesOf(saleBefore!, await saleRowsByProduct(tx, i.order.id)),
+            tenantId,
+          )
         : undefined;
       const rebuilt = await i.deps.invoicesService!.resyncOrderInvoicesForEdit(
         i.order.id,
@@ -309,6 +315,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
     judgeFlags: (held, status, carrier) => ({
       routedByHeldLines: routedByHeldLines(status, carrier, held),
       hasCorrectEntry,
+      sale: !!i.sale, // B1593 (R4): a sale correction restates its invoice in this tx, delivered or not
     }),
     async applyCorrections(tx, modes, held) {
       if (i.sale) saleBefore = await saleRowsByProduct(tx, i.order.id); // before the settle, under the Order lock
