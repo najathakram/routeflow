@@ -3,6 +3,7 @@ import {
   CAPACITY_EPSILON,
   capacityRefusal,
   confirmedRemaining,
+  roundMoney,
   unconfirmedNoLongerFitting,
   type CapacityOverpayPolicy,
 } from "@routeflow/pricing";
@@ -128,6 +129,46 @@ export function assertEditFits(p: {
     });
   if (p.status === "PAID") return assertConfirmFits(p);
   assertPaymentFits({ ...p, existing: p.others, realMoney: "CONFIRMED_BASIS" });
+}
+
+/**
+ * B1618 (plan-autopay Lens ruling): a VOID payment row is the record of money that was voided, so its money and identity
+ * fields are frozen. On a STORED VOID row (bounced included), whatever the target status, a change to amount, method,
+ * reference, paidAt, settledAt or bankCharges is 409 PAYMENT_VOID_LOCKED. Notes stay editable; a reopen (W-769) passes
+ * only with the stored figures. "Changed" is against the stored row (UpdatePaymentDto always carries amount and method):
+ * money rounded on both sides, dates at the tenant day (`dated` from resolveEditedPaymentDates). Called after C6
+ * (assertEditFits) and before M2 (assertReopenKeepsRunAdvance) and any write.
+ */
+export function assertVoidRowLocked(
+  payment: {
+    status?: string | null;
+    amount: unknown;
+    method: string;
+    reference: string | null;
+    settledAt: Date | null;
+    bankCharges: unknown;
+  },
+  dto: { amount: number; method: string; reference?: string | null; bankCharges?: number | null },
+  dated: { movedPaidAt?: Date; keptSettledAt?: Date | null },
+): void {
+  // scan-ok: draft-payment-not-void — single-row lock guard: only a stored VOID row is locked; DRAFT, PENDING and PAID rows go on to the normal edit rules.
+  if (payment.status !== "VOID") return;
+  const money = (v: unknown) => roundMoney(Number(v ?? 0));
+  const instant = (d: Date | null | undefined) => (d ? d.getTime() : null);
+  const changed =
+    money(dto.amount) !== money(payment.amount) ||
+    dto.method !== payment.method ||
+    (dto.reference !== undefined && (dto.reference ?? null) !== (payment.reference ?? null)) ||
+    dated.movedPaidAt !== undefined ||
+    (dated.keptSettledAt !== undefined &&
+      instant(dated.keptSettledAt) !== instant(payment.settledAt)) ||
+    (dto.bankCharges !== undefined && money(dto.bankCharges) !== money(payment.bankCharges));
+  if (changed)
+    throw new ConflictException({
+      code: API_ERROR_CODES.PAYMENT_VOID_LOCKED,
+      message:
+        "This payment is void, so its amount, method, reference and dates can't change. Reopen it as it was, or record the payment again.",
+    });
 }
 
 /** The standalone writer's DRAFT allocation: capacity against every live row (a PAID one is never refused by this). */
