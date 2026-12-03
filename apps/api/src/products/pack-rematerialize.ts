@@ -2,14 +2,12 @@ import { NotFoundException } from "@nestjs/common";
 import {
   DEFAULT_TIER_RULES,
   PACK_WRITE_PATH_COMPLETE,
-  PricingRulesNotReadyError,
   materializePack,
   priceAuthority,
   roundMoney,
   type PriceAuthorityMode,
   type PriceAuthorityProduct,
 } from "@routeflow/pricing";
-import { pricingRulesNotReady } from "../common/pricing-rules-ready";
 import { lockFamilyRow, propagateFamilyPrice } from "./family-price";
 import { PRODUCT_SELECT, UNIT_PRICE_SELECT, packViewOf } from "./product-price-grid.service";
 
@@ -20,8 +18,10 @@ import { PRODUCT_SELECT, UNIT_PRICE_SELECT, packViewOf } from "./product-price-g
  * pack anchored on a unit row derives its Retail from that row, so the unit edit is a pack write.
  *
  * Writes only when a column changes (a pack-anchored ladder at 0% re-materializes to what is stored), then bumps
- * `priceRevision` as the price save does. A ladder that needs the complete write path while it is not complete is the
- * write path's own 409 (pricingRulesNotReady), never a silent skip.
+ * `priceRevision` as the price save does.
+ *
+ * plan-w1504 R-1315 T8 ruling (a): while PACK_WRITE_PATH_COMPLETE is false this returns false as its FIRST statement:
+ * no read, no write, no 409, no propagation. After the flip, any throw from materializePack rethrows.
  *
  * plan-w1504 R-1315: one branch on `priceAuthority(subject, mode, "base")`, the answer the write path's
  * `assertNotGoverned` gives. The caller passes `loadPack(...).governed` and the mode; nothing is re-derived here.
@@ -38,6 +38,7 @@ export async function rematerializePack(
   productId: string,
   ctx: { subject: PriceAuthorityProduct; mode: PriceAuthorityMode; tenantId: string },
 ): Promise<boolean> {
+  if (!PACK_WRITE_PATH_COMPLETE) return false;
   const authority = priceAuthority(ctx.subject, ctx.mode, "base");
   if (authority === "family") return false;
   const product = await db.product.findFirst({ where: { id: productId }, select: PRODUCT_SELECT });
@@ -52,15 +53,7 @@ export async function rematerializePack(
     select: { tier: true, orderUnitRef: true },
   });
   const view = packViewOf(product, units, tierUnits);
-  let pack;
-  try {
-    pack = materializePack(view, DEFAULT_TIER_RULES);
-  } catch (e) {
-    // Only while the gate is closed: a ladder that needs the complete write path is the write path's own 409.
-    if (e instanceof PricingRulesNotReadyError && !PACK_WRITE_PATH_COMPLETE)
-      throw pricingRulesNotReady();
-    throw e;
-  }
+  const pack = materializePack(view, DEFAULT_TIER_RULES);
   const data = {
     pricePerUnit: roundMoney(pack.pricePerUnit),
     priceTier2: roundMoney(pack.priceTier2),
