@@ -63,7 +63,7 @@ export const ADVANCE_BALANCE_WRITERS: readonly { id: string; calls: number; reas
       "voiding an ADVANCE application returns it, refused (409 ADVANCE_REVERSED) on a reversed advance",
   },
   {
-    id: "invoices/invoices.service.ts#releaseWalletPaymentsInTx",
+    id: "invoices/invoice-void-tx.ts#releaseWalletApplicationsInTx", // W-1504 PR-2: moved from invoices.service.ts
     calls: 1,
     reason: "an invoice void releases its ADVANCE applications, refused on a reversed advance",
   },
