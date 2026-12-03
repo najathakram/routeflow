@@ -42,7 +42,9 @@
 - `apps/web/lib/cart-line-order.ts`: `orderByIds(lines, ids, idOf)`, `moveLine(lines, id, toIndex, idOf)`, `movedTitle(label, toIndex)`, `focusMoveHandle(id)`
 - `apps/web/lib/change-requests.ts`: `{ChangeRequest, ChangeRequestResolution, ChangeRequestStatus, ChangeRequestType} from @routeflow/types`, `type ChangeRequestResolveAction`, `describeChangeRequest(cr, lineItems)`, `describeResolution(cr)`
 - `apps/web/lib/check-badge.ts`: `checkBadgeFor(p)`, `paymentRowBadge(p)`
+- `apps/web/lib/checkout-anchor-window.ts`: `CHECKOUT_REOPENS_SOON_COPY`, `checkoutAnchorWindowCopy(err)`
 - `apps/web/lib/checkout-embedded.ts`: `{CHECKOUT_RETURN_PATHS}`, `type EmbeddedCheckoutOpen`, `getEmbeddedCheckout()`, `getEmbeddedCheckoutSecret()`, `getEmbeddedCheckoutReturnPath()`, `openEmbeddedCheckout(clientSecret, returnPath)`, `closeEmbeddedCheckout()`, `useEmbeddedCheckout()`, `stripePublishableKey()`, `assertCheckoutStartable(start)`, `followCheckout(start, leave)`
+- `apps/web/lib/checkout-error-copy.ts`: `CHECKOUT_FAILED_COPY`, `CHECKOUT_REOPENS_SOON_COPY`, `checkoutErrorCopy(err)`
 - `apps/web/lib/checkout-return.ts`: `isStripeReturn(search)`, `isCheckoutCancelled(params)`
 - `apps/web/lib/claude-key-copy.ts`: `CLAUDE_KEY_SHAPE_COPY`, `saveKeyErrorDescription(err)`
 - `apps/web/lib/common-units.ts`: `COMMON_UNITS`, `UNIT_CHIPS`, `MORE_UNIT_CHIPS`
@@ -71,12 +73,12 @@
 - `apps/web/lib/counter-void-error.ts`: `voidErrorCode(err)`, `counterVoidErrorCopy(err)`
 - `apps/web/lib/counter-week.ts`: `lastDays(day, n)`, `sumWeek(summaries)`, `csvText(v)`, `weekCsv(days)`
 - `apps/web/lib/credit-limit-copy.ts`: `creditLimitSentence(limit, exposure)`, `creditLimitCounterSentence(limit, exposure)`
-- `apps/web/lib/credit-note-error-copy.ts`: `CREDIT_NOTE_ERROR_COPY`, `orderBoundCopy(data)`, `UNCONFIRMED_COPY`, `noResponse(err)`, `creditNoteErrorCopy(err, fallback)`, `refusalCopy(code)`, `RETURN_REFUND_OVER_LINE_HEADROOM_COPY`, `RETURN_MIXED_UNIT_PRODUCT_COPY`, `RETURN_NOTHING_BILLED_COPY`, `REFUND_NEEDS_PAID_INVOICE_COPY`, `RETURN_REFUND_BASIS_CHANGED_COPY`, `REFUND_PAID_WITH_STORE_CREDIT_COPY`, `REFUND_EXCEEDS_CASH_PAID_COPY`, `refundErrorMessage(err, otherwise?)`
+- `apps/web/lib/credit-note-error-copy.ts`: `CREDIT_NOTE_ERROR_COPY`, `orderBoundCopy(data)`, `UNCONFIRMED_COPY`, `noResponse(err)`, `creditNoteErrorCopy(err, fallback)`, `refusalCopy(code)`, `RETURN_REFUND_OVER_LINE_HEADROOM_COPY`, `RETURN_MIXED_UNIT_PRODUCT_COPY`, `RETURN_NOTHING_BILLED_COPY`, `RETURN_ALREADY_REFUNDED_COPY`, `REFUND_NEEDS_PAID_INVOICE_COPY`, `RETURN_REFUND_BASIS_CHANGED_COPY`, `REFUND_PAID_WITH_STORE_CREDIT_COPY`, `REFUND_EXCEEDS_CASH_PAID_COPY`, `refundErrorMessage(err, otherwise?)`
 - `apps/web/lib/csv-export-request.ts`: `isoDay(daysAgo)`, `exportErrorMessage(err)`, `exportTailWarning(blob)`, `filenameFromDisposition(value)`
 - `apps/web/lib/customer-credit-limit.ts`: `isCreditLimitInput(raw)`, `creditLimitForSubmit(raw, mode, hadLimit)`
 - `apps/web/lib/customer-form-error-copy.ts`: `CUSTOMER_CODE_COPY`, `KNOWN_SERVER_SENTENCES`, `customerFormErrorCopy(err)`
 - `apps/web/lib/customer-fulfill-path.ts`: `formFulfillPath(value)`, `writableFulfillPath(value)`, `payloadFulfillPath(value, pickForm, staffDefault, opened)`
-- `apps/web/lib/customer-invoice-history.ts`: `HISTORY_PAGE_SIZE`, `SEARCH_DEBOUNCE_MS`, `DUE_SOON_DAYS`, `type HistoryFilter`, `HISTORY_FILTERS`, `type HistorySortKey`, `interface HistoryQueryState`, `interface HistoryQueryParams`, `historyQueryParams(state)`, `HISTORY_EXPORT_LIMIT`, `historyExportParams(state)`, `HISTORY_CSV_HEADERS`, `historyCsvRows(invoices, tenantDay)`, `invoiceRowFigures(inv, tenantDay)`
+- `apps/web/lib/customer-invoice-history.ts`: `SEARCH_DEBOUNCE_MS`, `DUE_SOON_DAYS`, `type HistoryFilter`, `HISTORY_FILTERS`, `type HistorySortKey`, `interface HistoryQueryState`, `interface HistoryQueryParams`, `historyQueryParams(state)`, `HISTORY_EXPORT_LIMIT`, `historyExportParams(state)`, `HISTORY_CSV_HEADERS`, `historyCsvRows(invoices, tenantDay)`, `invoiceRowFigures(inv, tenantDay)`
 - `apps/web/lib/customer-not-linked.ts`: `CUSTOMER_NOT_LINKED_COPY`, `isCustomerNotLinked(error)`
 - `apps/web/lib/customer-pricing-gate.ts`: `{customerPricingGate} from @routeflow/pricing`, `gateNoticeLayer(gate, priceLayer, refetchReads)`
 - `apps/web/lib/customer-statement-display.ts`: `STATEMENT_UNAVAILABLE`, `statementMoney(statement, failed, pick, format)`
@@ -172,8 +174,8 @@
 - `apps/web/lib/parse-products-csv.ts`: `UNCLOSED_QUOTE_PRICE`, `splitCsvChecked(text)`, `splitCsv(text)`, `parseProductsCsv(text)`
 - `apps/web/lib/password-policy.ts`: `interface PasswordRule`, `PASSWORD_RULES`, `missingRules(password)`, `missingMessage(missing)`, `newPasswordSchema`, `PASSWORD_ERROR_FALLBACK`, `passwordErrorMessage(err, newPassword?, fallback)`
 - `apps/web/lib/payment-allocation.ts`: `clampAllocationInput(raw, amountDue)`
-- `apps/web/lib/payment-due.ts`: `BILLING_HREF`, `shownTermsOf(view)`, `type PaymentDueKind`, `interface PaymentDueCopy`, `paymentDueCopy(due, role)`, `formatChargeDate(iso, zone)`, `cardReminderCopy(due, role, zone)`, `cardReminderDismiss(due, role, now)`, `failedRenewalCopy(role, view?)`
-- `apps/web/lib/payment-methods.ts`: `type AnyPaymentMethod`, `type SelectablePaymentMethod`, `SELECTABLE_PAYMENT_METHODS`, `ALL_PAYMENT_METHODS`, `PAYMENT_METHOD_LABELS`, `PAYMENT_METHOD_COLORS`, `paymentMethodLabel(method)`
+- `apps/web/lib/payment-due.ts`: `BILLING_HREF`, `shownTermsOf(view)`, `checkoutShownOf(selfPay)`, `type PaymentDueKind`, `interface PaymentDueCopy`, `paymentDueCopy(due, role)`, `formatChargeDate(iso, zone)`, `cardReminderCopy(due, role, zone)`, `cardReminderDismiss(due, role, now)`, `failedRenewalCopy(role, view?)`
+- `apps/web/lib/payment-methods.ts`: `type AnyPaymentMethod`, `{SELECTABLE_PAYMENT_METHODS, PAYMENT_METHOD_LABELS, BANK_DATE_LABEL, resolvePaymentMethods, SelectablePaymentMethod} from @routeflow/types`, `ALL_PAYMENT_METHODS`, `PAYMENT_METHOD_COLORS`, `paymentMethodLabel(method)`
 - `apps/web/lib/payment-submit-key.ts`: `{PAYMENT_KEY_RESOLVED_COPY, PAYMENT_MAY_BE_RECORDED_COPY, PAYMENT_PHOTO_LATER_COPY, finishFoundPayment, forgetPaymentProof, paymentKeyRefusalCopy, paymentKeyScope, paymentMayBeRecordedCopy, rememberPaymentProof, sendWithPaymentKey, PaymentKeyHolder} from @routeflow/types/payment-submit-key`, `usePaymentSubmitKey(isOpen, scope)`
 - `apps/web/lib/pdf-worker.ts`: `pdfWorkerSrc()`
 - `apps/web/lib/plan-gate-lock.ts`: `setRouteLocked(pathname, locked)`, `isRouteLocked(pathname)`
@@ -262,7 +264,7 @@
 - `apps/web/lib/static-site-pages.ts`: `STATIC_SITE_PAGES`, `type StaticSitePage`, `STATIC_SITE_PAGE_NAMES`
 - `apps/web/lib/stock-label.ts`: `{unitsLabel} from @routeflow/pricing`
 - `apps/web/lib/stop-completion-key.ts`: `stopKey(stopId)`, `releaseStopKey(stopId)`
-- `apps/web/lib/subscription-banner-state.ts`: `type BannerRole`, `type PaymentDueSlot`, `hasCardReminder(due)`, `lockThreatOf(view)`, `paymentDueSlot(strip, due)`, `bannerRoleOf(userRole)`, `interface BannerAction`, `interface BannerDismiss`, `interface BannerState`, `billingMoney(n)`, `readOnlyLine(view, isAdmin)`, `ownsBillingBanner(view)`, `subscriptionPollInterval(view)`, `owedAmount(view)`, `payAmountOf(view)`, `isReadOnlyView(view)`, `isSettling(view)`, `subscriptionBannerState(view, role, now)`
+- `apps/web/lib/subscription-banner-state.ts`: `type BannerRole`, `type PaymentDueSlot`, `hasCardReminder(due)`, `lockThreatOf(view)`, `paymentDueSlot(strip, due)`, `bannerRoleOf(userRole)`, `interface BannerAction`, `interface BannerDismiss`, `interface BannerState`, `billingMoney(n)`, `readOnlyLine(view, isAdmin)`, `type PayNowOffer`, `payNowOffer(view, isAdmin)`, `isTrialEndedView(view)`, `ASK_ADMIN_TO_PAY`, `ownsBillingBanner(view)`, `subscriptionPollInterval(view)`, `owedAmount(view)`, `payAmountOf(view)`, `isReadOnlyView(view)`, `isSettling(view)`, `subscriptionBannerState(view, role, now)`
 - `apps/web/lib/tenant-cookie.ts`: `setTenantCookie(slug)`, `getTenantCookie()`, `clearTenantCookie()`
 - `apps/web/lib/tenant-display-name.ts`: `tenantDisplayName(tenant)`
 - `apps/web/lib/tenant-features.ts`: `useTenantFeatures(options?)`
@@ -284,6 +286,7 @@
 - `apps/web/lib/unvoid-refusal-copy.ts`: `unvoidRefusalCopy(err)`
 - `apps/web/lib/use-back-to-close.ts`: `isSheetPop()`, `useBackToClose(open, onClose)`
 - `apps/web/lib/use-cart-line-order.ts`: `useCartLineOrder({…})`
+- `apps/web/lib/use-clearable-text.ts`: `useClearableText()`
 - `apps/web/lib/use-counter-device-pref.ts`: `useOpenCounterPref()`, `useCounterLanding(i)`
 - `apps/web/lib/use-dismiss-on-leave.ts`: `useDismissOnLeave(setOpen)`
 - `apps/web/lib/use-duplicate-invoice-action.ts`: `useDuplicateInvoiceAction()`

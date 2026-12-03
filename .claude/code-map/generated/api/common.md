@@ -57,6 +57,7 @@
 - `apps/api/src/common/pdf-date.ts`: `fmtPdfDate(val)`
 - `apps/api/src/common/pdf-how-to-pay.tsx`: `PdfHowToPay({…})`
 - `apps/api/src/common/pdf-letterhead.ts`: `loadPdfLetterhead(prisma, storage, logger)`
+- `apps/api/src/common/pdf-money.ts`: `fmtPdfMoney(n)`
 - `apps/api/src/common/pg-session.ts`: `APP_SESSION_TIME_ZONE_SQL`, `utcPoolConfig(config)`
 - `apps/api/src/common/pricing-rules-ready.ts`: `pricingRulesNotReady()`, `assertOrderUnitSwitchAllowed()`, `assertTierRulesAllowed(rules)`
 - `apps/api/src/common/prisma-unique.ts`: `interface UniqueViolationConstraints`, `uniqueViolationConstraints(e)`, `uniqueViolationOn(e, needle, opts)`, `describeUniqueViolation(e)`
@@ -74,7 +75,7 @@
 - `apps/api/src/common/sentry-redact.ts`: `redactKeyPath(url)`, `redactSentryEvent(event)`
 - `apps/api/src/common/shipping.ts`: `interface CarrierOption`, `CARRIERS`, `normalizeCarrier(carrier?)`, `getTrackingUrl(carrier?, trackingNumber?)`, `carrierLabel(carrier?)`
 - `apps/api/src/common/signed-token.ts`: `mintSignedToken(secret)`, `verifySignedToken(token, secret)`, `hashSignedToken(token)`
-- `apps/api/src/common/staff-only-fields.ts`: `CUSTOMER_ORDER_FIELDS`, `CUSTOMER_ORDER_ITEM_FIELDS`, `CUSTOMER_INVOICE_FIELDS`, `CUSTOMER_INVOICE_ITEM_FIELDS`, `CUSTOMER_PAYMENT_FIELDS`, `interface CustomerOrderOptions`, `pickCustomerInvoiceFields(invoice, opts)`, `customerInvoiceList(rows, isCustomer)`, `toCustomerOrder(order, opts)`, `orderFor(user, order, opts)`, `ordersFor(user, rows, opts)`, `invoiceDetailFor(user, detail)`, `pickCustomerOrderFields(order, opts)`
+- `apps/api/src/common/staff-only-fields.ts`: `CUSTOMER_ORDER_FIELDS`, `CUSTOMER_ORDER_ITEM_FIELDS`, `CUSTOMER_INVOICE_FIELDS`, `CUSTOMER_INVOICE_ITEM_FIELDS`, `CUSTOMER_PAYMENT_FIELDS`, `interface CustomerOrderOptions`, `isCustomerVisiblePayment(p)`, `CUSTOMER_VISIBLE_PAYMENT_WHERE`, `pickCustomerInvoiceFields(invoice, opts)`, `customerInvoiceList(rows, isCustomer)`, `toCustomerOrder(order, opts)`, `orderFor(user, order, opts)`, `ordersFor(user, rows, opts)`, `invoiceDetailFor(user, detail)`, `pickCustomerOrderFields(order, opts)`
 - `apps/api/src/common/stock-count-seed-state.ts`: `type StockCountSeedState`, `interface StockCountSeedColumns`, `stockCountSeedState(row)`
 - `apps/api/src/common/stock-tx.ts`: `boundedTenantTx(prisma, fn, opts?)`, `stockTxBounded(prisma, label, fn, opts?)`
 - `apps/api/src/common/tax-rate.ts`: `taxRateFractionFrom(stored)`, `taxRatePercentFrom(stored)`, `configuredTaxRatePercent(prisma)`, `configuredTaxRateFraction(prisma)`, `currentTaxRate(systemConfig)`, `effectiveTaxRateFromTotals(tax, subtotal, isTaxExempt, base)`
