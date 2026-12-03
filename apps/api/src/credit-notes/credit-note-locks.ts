@@ -41,6 +41,15 @@ export async function lockCreditNotes(
 }
 
 /**
+ * W-1504 PR-3c (R-1475 LOW-1): the live notes an invoice SOURCED, in id order, for the invoice void's cap/void loop.
+ * The caller holds the invoice (Invoice -> CreditNote) and reads the notes after this, under the lock. Scoped to the
+ * invoice's own tenant, so a foreign invoice id locks nothing.
+ */
+export async function lockSourcedCreditNotes(tx: LockTx, invoiceId: string): Promise<void> {
+  await tx.$executeRaw`SELECT id FROM "CreditNote" WHERE "invoiceId" = ${invoiceId} AND status <> 'VOID' AND "tenantId" = (SELECT "tenantId" FROM "Invoice" WHERE id = ${invoiceId}) ORDER BY id FOR NO KEY UPDATE`;
+}
+
+/**
  * W-757: the Orders and Invoices a note's live CREDIT_NOTE payments sit on. A caller that restores those payments
  * (restoreCreditFromPaymentInTx writes each Invoice) adds them to its ONE sorted Order -> Invoice lock pass first, so
  * no restore takes an Invoice after the note (CreditNote -> Invoice) or an Order after an Invoice.

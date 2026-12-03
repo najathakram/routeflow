@@ -1,7 +1,8 @@
 import { roundMoney } from "@routeflow/pricing";
 import type { AuditRef } from "@routeflow/types";
 import { writeAuditEvent } from "../audit/audit-event";
-import { requestAuditActor } from "../audit/request-actor";
+import { auditActorOf, requestAuditActor, type AuditActor } from "../audit/request-actor";
+import { currentRequestUserId } from "../tenant/impersonation-context";
 
 /**
  * W-1504 PR-3b (R6): one `credit-note.*` row on the note itself, in the caller's transaction (a failed insert rolls the
@@ -24,7 +25,9 @@ export type CreditNoteAction =
   | "credit-note.unapplied"
   | "credit-note.cancelled"
   | "credit-note.voided"
-  | "credit-note.capped";
+  | "credit-note.capped"
+  | "credit-note.reissued"
+  | "credit-note.superseded";
 
 type NoteRow = { tenantId: string; status: string; amount: unknown; amountUsed: unknown };
 
@@ -59,6 +62,8 @@ export async function writeCreditNoteEventInTx(
     refs: AuditRef[];
     reason?: string | null;
     extra?: Record<string, unknown>;
+    /** A writer handed its actor's id passes noteActor(id); otherwise the request's actor. */
+    actor?: AuditActor;
   },
 ): Promise<void> {
   const now = await readNote(tx, ev.noteId);
@@ -67,7 +72,7 @@ export async function writeCreditNoteEventInTx(
     tenantId: now.tenantId,
     action: ev.action,
     entity: { type: "CreditNote", id: ev.noteId },
-    actor: requestAuditActor(),
+    actor: ev.actor ?? requestAuditActor(),
     before: ev.before,
     after: figures(now),
     refs: ev.refs,
@@ -91,3 +96,39 @@ export const sourceRefs = (s: {
 export type RestoreRow =
   | "enclosing"
   | { cause: "unapply" | "order-settle" | "order-pull-back" | "invoice-void" | "order-release" };
+
+/**
+ * W-1504 PR-3c: the actor of a row whose writer is handed the acting user's id (void with reversal, edit, reissue). The
+ * request's own user keeps its role (a platform admin reads as support, R-597); any other id is named as given; none is
+ * SYSTEM, as the SA-442 rows stored it.
+ */
+export function noteActor(actorId: string | null | undefined): AuditActor {
+  if (actorId && actorId === currentRequestUserId()) return requestAuditActor();
+  return auditActorOf(actorId ? { sub: actorId } : null);
+}
+
+/**
+ * W-1504 PR-3c: the edit's row (stored EDITED). Before and after are exactly the descriptive fields that changed
+ * (reason, expiresAt), as the SA-535a row kept them: the edit never touches a money figure, so it reads none.
+ */
+export async function writeCreditNoteEditInTx(
+  tx: any,
+  ev: {
+    noteId: string;
+    before: Record<string, unknown>;
+    after: Record<string, unknown>;
+    actor: AuditActor;
+  },
+): Promise<void> {
+  const now = await readNote(tx, ev.noteId);
+  if (!now) throw new Error(`audit: credit note ${ev.noteId} is gone`);
+  await writeAuditEvent(tx, {
+    tenantId: now.tenantId,
+    action: "credit-note.edited",
+    entity: { type: "CreditNote", id: ev.noteId },
+    actor: ev.actor,
+    before: ev.before,
+    after: ev.after,
+    refs: [],
+  });
+}

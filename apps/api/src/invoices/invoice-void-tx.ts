@@ -4,6 +4,7 @@ import { roundMoney } from "@routeflow/pricing";
 import type { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { creditAdvanceBalanceInTx } from "../customers/advance-balance-write";
 import { snapshotCreditNoteInTx, writeCreditNoteEventInTx } from "../credit-notes/credit-audit";
+import { lockSourcedCreditNotes } from "../credit-notes/credit-note-locks";
 import type { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 import type { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { writeAuditEvent } from "../audit/audit-event";
@@ -148,6 +149,9 @@ async function voidInvoiceCoreInTx(
   // UNUSED portion goes — spent credit paid real invoices and clawing it back would
   // corrupt them (R6). CreditNoteStatus enum, never the string literal, so the sibling
   // sweep's single-status `status: { not: "VOID" }` pattern doesn't match this fix.
+  // W-1504 PR-3c (R-1475 LOW-1): the sourced notes are locked after the invoice (Invoice -> CreditNote, B1052) and read
+  // under that lock, so a concurrent apply can't leave the flip below (or its row) deciding from a stale amountUsed.
+  await lockSourcedCreditNotes(tx, id);
   const sourced = await tx.creditNote.findMany({
     where: { invoiceId: id, status: { not: CreditNoteStatus.VOID } },
     select: { id: true, amount: true, amountUsed: true, invoiceId: true },

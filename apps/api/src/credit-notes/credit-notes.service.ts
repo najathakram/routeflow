@@ -1181,6 +1181,9 @@ export class CreditNotesService {
     voided?: { creditNoteId: string; creditNoteNumber: string; customerId: string; amount: number };
   }> {
     const tz = await tenantTimeZone(this.prisma); // SA-495a: once per call, before any loop
+    // W-1504 PR-3c (R-1436 LOW): the note is locked (after the caller's Orders and Invoices, W-757) before its before
+    // figures are read (B1052); each restore below re-locks it, a no-op.
+    await lockCreditNotes(tx, this.prisma.getTenantId(), [creditNoteId]);
     const before = await cnAudit.snapshotCreditNoteInTx(tx, creditNoteId); // W-1504 PR-3b: the one row's before
     // scan-ok: draft-payment-not-void — a CREDIT_NOTE-method InvoicePayment is an
     // internal ledger write this service itself creates atomically as CONFIRMED;
@@ -1424,6 +1427,7 @@ export class CreditNotesService {
     // SA-839: a concurrent Serializable void of those invoices must re-read after this undo (ledger-locks.ts).
     await bumpInvoiceRowVersions(tx, lockTenantId, ledgerRows.invoiceIds);
     await tx.$executeRaw`SELECT id FROM "CreditNote" WHERE id = ${id} AND (${lockTenantId}::text IS NULL OR "tenantId" = ${lockTenantId}) FOR NO KEY UPDATE`;
+    const before = await cnAudit.snapshotCreditNoteInTx(tx, id); // W-1504 PR-3c: under the note's lock
 
     const cn = await tx.creditNote.findFirst({
       where: { id },
@@ -1474,15 +1478,22 @@ export class CreditNotesService {
       kind: "ADJUSTMENT_UNDONE",
       creditNoteId: id,
     });
-    await tx.auditLog.create({
-      data: {
-        tenantId: this.prisma.getTenantId(),
-        userId: actorId,
-        action: "VOIDED", // SA-442 vocabulary
-        entityType: "CreditNote",
-        entityId: id,
-        meta: { reversed: reopened, ...(reason?.trim() ? { reason: reason.trim() } : {}) },
-      },
+    // W-1504 PR-3c: the void's ONE row on the note (its restores pass "enclosing"); stored action VOIDED (SA-442),
+    // the old `reversed` key kept in extra.
+    await cnAudit.writeCreditNoteEventInTx(tx, {
+      action: "credit-note.voided",
+      noteId: id,
+      before,
+      refs: [
+        ...[...new Set(payments.map((p) => p.invoiceId as string))].map((i) => ({
+          type: "Invoice",
+          id: i,
+        })),
+        ...payments.map((p) => ({ type: "InvoicePayment", id: p.id as string })),
+      ],
+      reason: reason?.trim() || null,
+      extra: { reversed: reopened },
+      actor: cnAudit.noteActor(actorId),
     });
     const voided = await tx.creditNote.findUnique({ where: { id } });
     // SA-839 §3: the void corrected a row of a FILED month (the correction books now).
@@ -2323,15 +2334,12 @@ export class CreditNotesService {
         before[k] = (cn as any)[k] ?? null;
         after[k] = data[k];
       }
-      await tx.auditLog.create({
-        data: {
-          tenantId: this.prisma.getTenantId(),
-          userId: actorId,
-          action: "EDITED", // SA-442 vocabulary (SA-535a)
-          entityType: "CreditNote",
-          entityId: id,
-          meta: { before, after } as any,
-        },
+      // W-1504 PR-3c: stored EDITED (SA-442 / SA-535a), before and after the changed fields only
+      await cnAudit.writeCreditNoteEditInTx(tx, {
+        noteId: id,
+        before,
+        after,
+        actor: cnAudit.noteActor(actorId),
       });
       return updated;
     });

@@ -364,7 +364,8 @@ describe("CreditNotesService — SA-436 PR-2 void-with-reversal", () => {
       });
     });
 
-    it("#2540: no reason (or a blank one) leaves the audit meta without a reason key", async () => {
+    // W-1504 PR-3c: the v1 envelope always carries reason; no reason (or a blank one) stores null.
+    it("#2540: no reason (or a blank one) stores a null reason in the audit meta", async () => {
       armNote();
       armRestore();
       prisma.invoicePayment.findMany.mockResolvedValue(livePayments);
@@ -372,8 +373,9 @@ describe("CreditNotesService — SA-436 PR-2 void-with-reversal", () => {
       await service.voidWithReversal("cn-a", "user-7", "   ");
 
       const meta = prisma.auditLog.create.mock.calls[0][0].data.meta;
-      expect(meta).not.toHaveProperty("reason");
-      expect(meta).toHaveProperty("reversed");
+      expect(meta.v).toBe(1);
+      expect(meta.reason).toBeNull();
+      expect(meta.extra).toHaveProperty("reversed");
     });
 
     it("#2540: the reopened invoice's overdue is judged in the TENANT zone, not UTC", async () => {

@@ -221,4 +221,74 @@ describeDb("W-1504 PR-3b: credit-note audit rows (real Postgres)", () => {
       },
     ]);
   });
+
+  it("void with reversal (PR-3c): ONE VOIDED v1 row, its restore folded in (no unapplied row), actor and reason kept", async () => {
+    const s = await seed("vwr");
+    const note = await mint(s);
+    await tenantCtx.run(s.tenantId, () => creditNotes.applyToInvoice(note.id, s.invoiceId, 20));
+    const ip = await paymentOf(s.invoiceId);
+    await tenantCtx.run(s.tenantId, () =>
+      prisma.tenantTransaction((tx) =>
+        creditNotes.voidWithReversalInTx(tx, note.id, s.jwt.sub, null, "Raised in error"),
+      ),
+    );
+    expect((await rows(note.id)).slice(2)).toEqual([
+      {
+        action: "VOIDED",
+        before: fig("ISSUED", 20),
+        after: fig("VOID", 0),
+        refs: [`Invoice:${s.invoiceId}`, `InvoicePayment:${ip.id}`],
+        extra: { reversed: [expect.objectContaining({ invoiceId: s.invoiceId, amount: 20 })] },
+      },
+    ]);
+    const [row] = await prisma.auditLog.findMany({
+      where: { entityType: "CreditNote", entityId: note.id, action: "VOIDED" },
+    });
+    expect(row.userId).toBe(s.jwt.sub);
+    expect(row.meta).toMatchObject({ v: 1, reason: "Raised in error" });
+  });
+
+  it("edit (PR-3c): one EDITED v1 row, before and after are exactly the fields that changed", async () => {
+    const s = await seed("edit");
+    const note = await mint(s);
+    await tenantCtx.run(s.tenantId, () =>
+      creditNotes.updateCreditNote(note.id, { reason: "Damaged in transit" }, s.jwt.sub),
+    );
+    expect((await rows(note.id)).slice(1)).toEqual([
+      {
+        action: "EDITED",
+        before: { reason: null },
+        after: { reason: "Damaged in transit" },
+        refs: [],
+      },
+    ]);
+    const [row] = await prisma.auditLog.findMany({
+      where: { entityType: "CreditNote", entityId: note.id, action: "EDITED" },
+    });
+    expect(row.userId).toBe(s.jwt.sub);
+    expect((row.meta as any).v).toBe(1);
+  });
+
+  it("invoice void with an applied note (R-1475 LOW-3): the note's unapplied row (cause invoice-void) beside the invoice's invoice.voided", async () => {
+    const s = await seed("ivapplied");
+    const note = await mint(s);
+    await tenantCtx.run(s.tenantId, () => creditNotes.applyToInvoice(note.id, s.invoiceId, 20));
+    const ip = await paymentOf(s.invoiceId);
+    await tenantCtx.run(s.tenantId, () => invoices.voidInvoice(s.invoiceId, s.jwt as any));
+    expect((await rows(note.id)).slice(2)).toEqual([
+      {
+        action: "credit-note.unapplied",
+        before: fig("ISSUED", 20),
+        after: fig("ISSUED", 0),
+        refs: [`Invoice:${s.invoiceId}`, `InvoicePayment:${ip.id}`],
+        extra: { cause: "invoice-void" },
+      },
+    ]);
+    const [voided] = await prisma.auditLog.findMany({
+      where: { entityType: "invoice", entityId: s.invoiceId, action: "invoice.voided" },
+    });
+    expect((voided.meta as any).refs).toEqual(
+      expect.arrayContaining([{ type: "CreditNote", id: note.id }]),
+    );
+  });
 });
