@@ -78,9 +78,11 @@ on:
 permissions:
   contents: read
 
-# A PR run is keyed on its number; a master push on its commit, so one merge never cancels another's run.
+# A PR run is keyed on its number; a master push on the branch ref, so a burst of merges collapses to the
+# newest one (CI queue, 12-03). master-green reads a cancelled run as no verdict and lets the newest
+# finished master commit decide, so a superseded master run costs nothing.
 concurrency:
-  group: tool-tests-${{ github.event.pull_request.number || github.sha }}
+  group: tool-tests-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
