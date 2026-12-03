@@ -130,6 +130,7 @@ import {
 } from "@/lib/tenant-timezone";
 import { LinkedOrderLine, OrderPreviewModal } from "../../_components/LinkedDocPreviewModal";
 import { VoidPaymentModal } from "./VoidPaymentModal";
+import { VoidedPaymentLine } from "./VoidedPaymentLine";
 import { usePrintInvoice } from "@/lib/use-print-invoice";
 import { dayClosedCopy } from "@/lib/day-closed-copy";
 import { toastDuplicatePaymentRef } from "@/lib/duplicate-payment-ref";
@@ -2007,7 +2008,12 @@ export default function InvoiceDetailPage() {
       },
       {
         onSuccess: () => toast({ title: "Payment voided", variant: "info" }),
-        onError: () => toast({ title: "Couldn't void this payment. Try again.", variant: "error" }),
+        onError: (err: any) =>
+          toast({
+            title: "Couldn't void this payment",
+            description: dayClosedCopy(err) ?? err?.response?.data?.message ?? "Please try again.",
+            variant: "error",
+          }),
       },
     );
   };
@@ -2024,7 +2030,7 @@ export default function InvoiceDetailPage() {
         onError: (err: any) => {
           toast({
             title: "Couldn't void this payment",
-            description: dayClosedCopy(err) ?? undefined,
+            description: dayClosedCopy(err) ?? err?.response?.data?.message ?? "Please try again.",
             variant: "error",
           });
         },
@@ -2795,14 +2801,14 @@ export default function InvoiceDetailPage() {
                   // P5-12: available on any CHECK payment that isn't voided yet — a
                   // paid invoice can still have its check advanced/bounced.
                   const canSetCheckStatus = pmt.method === "CHECK" && !isVoided;
-                  // W-1503 H-3w: a voided cash/check/card row can be taken again, pre-filled.
+                  // W-1503 H-3w: a voided cash/check/card row can be taken again, pre-filled. R-1311: only where
+                  // Record payment is offered (an open invoice); disabled while read-only, like Record payment.
                   const canRecordAgain =
                     isStaff &&
                     isVoided &&
+                    canRecordPayment &&
                     pmt.method !== "CREDIT_NOTE" &&
-                    pmt.method !== "ADVANCE" &&
-                    status !== "VOID" &&
-                    status !== "WRITTEN_OFF";
+                    pmt.method !== "ADVANCE";
                   return (
                     <li key={pmt.id} className="group flex items-start gap-3 px-6 py-4">
                       <div
@@ -2903,27 +2909,21 @@ export default function InvoiceDetailPage() {
                             {PAYMENT_NO_LONGER_FITS_COPY}
                           </p>
                         )}
-                        {isVoided && (pmt.voidedAt || canRecordAgain) && (
-                          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-navy/70">
-                            {pmt.voidedAt && <span>Voided {fmtDate(pmt.voidedAt)}</span>}
-                            {canRecordAgain && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setPaymentPrefill({
-                                    method: pmt.method as SelectablePaymentMethod,
-                                    amount: Number(pmt.amount).toFixed(2),
-                                    reference: pmt.reference ?? "",
-                                    notes: pmt.notes ?? "",
-                                  });
-                                  setIsPaymentOpen(true);
-                                }}
-                                className="font-medium text-brand-600 hover:underline"
-                              >
-                                Record again
-                              </button>
-                            )}
-                          </div>
+                        {isVoided && (
+                          <VoidedPaymentLine
+                            payment={pmt}
+                            canRecordAgain={canRecordAgain}
+                            balanceDue={balanceDue}
+                            onRecordAgain={(amount) => {
+                              setPaymentPrefill({
+                                method: pmt.method as SelectablePaymentMethod,
+                                amount,
+                                reference: pmt.reference ?? "",
+                                notes: pmt.notes ?? "",
+                              });
+                              setIsPaymentOpen(true);
+                            }}
+                          />
                         )}
                         {pmt.notes && <p className="mt-0.5 text-xs text-navy/70">{pmt.notes}</p>}
                         {pmt.imageKey && (
