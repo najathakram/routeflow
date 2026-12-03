@@ -141,3 +141,65 @@ export interface AcceptLineTotal {
   storedTax?: number;
   newTax?: number;
 }
+
+// ─── Invoice revisions (IF-2b) ─────────────────────────────────────────────
+//
+// `GET /invoices/:id/revisions`: the invoice's `invoice.revised` audit rows, oldest first. The audit row IS the revision
+// record (no model); `number` is derived from the order of the rows (1, 2, 3...), never stored.
+
+/** One line as a revision saw it. */
+export interface InvoiceRevisionLine {
+  id: string;
+  productId: string | null;
+  /** The line's description, null when empty; the line's name when it has no product. */
+  description: string | null;
+  notes: string | null;
+  qty: number;
+  boxes: number | null;
+  pieces: number | null;
+  unitPrice: number;
+  /** The line's own discount (money). */
+  discount: number;
+  subtotal: number;
+}
+
+/** The invoice's values on one side of a revision. Header fields are values, never a "changed" flag. */
+export interface InvoiceRevisionFigures {
+  lines: InvoiceRevisionLine[];
+  discount: number;
+  shippingFee: number;
+  taxAmount: number;
+  total: number;
+  dueDate: string | null;
+  /** Confirmed payments (the status basis); null when the writer did not read them. */
+  paid: number | null;
+  paymentTermsLabel: string | null;
+  terms: string | null;
+  referenceNumber: string | null;
+  subject: string | null;
+  notes: string | null;
+}
+
+export type InvoiceRevisionSource = "invoice-edit" | "order-edit";
+
+export interface InvoiceRevisionEntry {
+  /** 1 for the oldest; derived from row order, never stored. */
+  number: number;
+  at: string;
+  /** The user who saved the edit (null for a system writer). */
+  byUserId: string | null;
+  /** The support user, when the edit was made under a support session. */
+  impersonatedBy: string | null;
+  source: InvoiceRevisionSource;
+  /** Optional, always null until the reason lands (PR 12d). */
+  reason: string | null;
+  fromStatus: string | null;
+  toStatus: string | null;
+  totalBefore: number;
+  totalAfter: number;
+  /** False for a figure-free save (notes, dates and header only); `revisionCount` counts the true ones. */
+  moneyEdit: boolean;
+  /** Null on a row written before IF-2b by the order-edit writer (totals only). */
+  before: InvoiceRevisionFigures | null;
+  after: InvoiceRevisionFigures | null;
+}

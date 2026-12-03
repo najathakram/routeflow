@@ -39,6 +39,17 @@ export function hasCardReminder(due: PaymentDueView | null | undefined): due is 
   );
 }
 
+/**
+ * SA-775 rollout: the ONE "will the pause really lock" rule for the UNPAID-INVOICE lock. `pauseEnforced` says the
+ * pause is real, `autoLockHeld` says the rollout switch holds this tenant's `payment_overdue` lock anyway (PR-D: the
+ * trial-expiry lock is `trialLockHeld`, read by the trial line, never here). Only then may a banner threaten a date.
+ */
+export function lockThreatOf(
+  view: Pick<SubscriptionView, "pauseEnforced" | "autoLockHeld">,
+): boolean {
+  return view.pauseEnforced === true && view.autoLockHeld !== true;
+}
+
 export function paymentDueSlot(
   strip: Pick<BannerState, "kind" | "inShell">,
   due: PaymentDueView | null | undefined,
@@ -258,7 +269,7 @@ export function subscriptionBannerState(
   // SA-775 rollout: `pauseEnforced` says the pause is real, `autoLockHeld` says the rollout switch holds this tenant's
   // automatic lock anyway. Only when the lock will really happen may a strip threaten a date or a read-only workspace;
   // otherwise it reads exactly as in dark mode (the overdue sentence + Pay now, no deadline).
-  const lockThreat = view.pauseEnforced === true && view.autoLockHeld !== true;
+  const lockThreat = lockThreatOf(view);
 
   // ── Paused (read-only) ───────────────────────────────────────────────────────────────────────────────
   if (readOnly) {

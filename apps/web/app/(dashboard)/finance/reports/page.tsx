@@ -19,11 +19,11 @@ import {
   useSalesByDriver,
   useArAgingDetails,
   useEstimateDetails,
-  useRefundHistory,
   useReceivableSummary,
   useExpensesByCustomer,
 } from "@/lib/api/finance";
 import { ReportToolbar } from "@/components/ReportToolbar";
+import { RefundHistoryReport } from "@/components/RefundHistoryReport";
 import { exportReportCSV, printReport } from "@/lib/report-export";
 import {
   SELECTABLE_PAYMENT_METHODS,
@@ -75,6 +75,8 @@ import { fmt, fmtCalendarDate, fmtDate } from "@/lib/formatting";
 import { useUrlPage, useClampPage } from "@/lib/hooks/useUrlPage";
 import { useFleetAccess } from "@/lib/api/addons";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
+import { ReportPicker } from "./_components/ReportPicker";
+import { CustomerCreditHeldReport } from "./_components/CustomerCreditHeldReport";
 
 const CHART_COLORS = [
   "#3b82f6",
@@ -155,6 +157,11 @@ const REPORT_GROUPS = [
         description: "Outstanding balance per customer",
       },
       {
+        id: "customer-credit-held",
+        label: "Customer credit held",
+        description: "Unused advances and credit notes per customer (a liability)",
+      },
+      {
         id: "estimate-details",
         label: "Estimate Details",
         description: "Detailed list of all estimates/quotes",
@@ -185,7 +192,7 @@ const REPORT_GROUPS = [
       {
         id: "refund-history",
         label: "Refund History",
-        description: "History of voided payments and credit note refunds",
+        description: "Credit note refunds, with voided payments and returned checks listed apart",
       },
     ],
   },
@@ -1164,67 +1171,6 @@ function EstimateDetailsReport({ from, to }: { from?: string; to?: string }) {
             </tr>
           </tfoot>
         )}
-      </table>
-    </div>
-  );
-}
-
-function RefundHistoryReport({ from, to }: { from?: string; to?: string }) {
-  const { data, isLoading, isFetching, isError, refetch } = useRefundHistory(from, to);
-  if (isError) return <ErrorState onRetry={() => refetch()} />;
-  const rows: Array<{
-    date: string;
-    reference: string;
-    customerName: string;
-    method: string;
-    amount: number;
-    type: string;
-  }> = data?.data ?? [];
-  const grandTotal = rows.reduce((s, r) => s + r.amount, 0);
-  return (
-    <div>
-      {grandTotal > 0 && (
-        <div className="mb-4 rounded-lg bg-danger-bg px-4 py-3 text-sm font-medium text-danger">
-          Total Refunds: {fmt(grandTotal)}
-        </div>
-      )}
-      <table className="w-full text-sm">
-        <thead>
-          <tr className="border-b border-surface-border bg-gray-50 text-navy/70">
-            <th className="px-4 py-3 text-left text-xs font-semibold uppercase">Date</th>
-            <th className="px-4 py-3 text-left text-xs font-semibold uppercase">Reference</th>
-            <th className="px-4 py-3 text-left text-xs font-semibold uppercase">Customer</th>
-            <th className="px-4 py-3 text-left text-xs font-semibold uppercase">Method</th>
-            <th className="px-4 py-3 text-right text-xs font-semibold uppercase">Amount</th>
-            <th className="px-4 py-3 text-left text-xs font-semibold uppercase">Type</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-surface-border">
-          {isLoading || isFetching ? (
-            <SkeletonRows cols={6} />
-          ) : rows.length === 0 ? (
-            <tr>
-              <td colSpan={6} className="px-4 py-10 text-center text-sm text-navy/70">
-                No refunds in this period
-              </td>
-            </tr>
-          ) : (
-            rows.map((r, idx) => (
-              <tr key={`${r.reference}-${r.type}-${idx}`} className="hover:bg-surface-raised/50">
-                <td className="px-4 py-2.5 text-navy/70">{fmtDate(r.date)}</td>
-                <td className="px-4 py-2.5 font-medium text-navy">{r.reference}</td>
-                <td className="px-4 py-2.5 text-navy">{r.customerName}</td>
-                <td className="px-4 py-2.5 text-navy/70">{paymentMethodLabel(r.method)}</td>
-                <td className="px-4 py-2.5 text-right font-semibold text-danger">
-                  {fmt(r.amount)}
-                </td>
-                <td className="px-4 py-2.5">
-                  <StatusBadge status={r.type} />
-                </td>
-              </tr>
-            ))
-          )}
-        </tbody>
       </table>
     </div>
   );
@@ -2336,6 +2282,8 @@ function ReportViewer({
           contextCustomerId={contextCustomerId}
         />
       );
+    case "customer-credit-held":
+      return <CustomerCreditHeldReport />;
     case "estimate-details":
       return <EstimateDetailsReport from={from} to={to} />;
     case "receivable-summary":
@@ -2345,7 +2293,9 @@ function ReportViewer({
     case "time-to-get-paid":
       return <TimeToGetPaidReport from={from} to={to} />;
     case "refund-history":
-      return <RefundHistoryReport from={from} to={to} />;
+      return (
+        <RefundHistoryReport from={from} to={to} ui={{ ErrorState, SkeletonRows, StatusBadge }} />
+      );
     case "expense-details":
       return <ExpenseDetailsReport from={from} to={to} contextCategoryId={contextCategoryId} />;
     case "expenses-by-category":
@@ -2404,9 +2354,13 @@ function FinanceReportsContent() {
   );
 
   const activeInfo = reportGroups.flatMap((g) => g.reports).find((r) => r.id === activeReport);
-  const needsDates = !["ar-aging", "bad-debts", "customer-balance", "ledger"].includes(
-    activeReport,
-  );
+  const needsDates = ![
+    "ar-aging",
+    "bad-debts",
+    "customer-balance",
+    "customer-credit-held",
+    "ledger",
+  ].includes(activeReport);
 
   const selectReport = (id: string, context?: Record<string, string>) => {
     const params = new URLSearchParams({ report: id, from, to });
@@ -2465,9 +2419,18 @@ function FinanceReportsContent() {
 
   return (
     <ToastContext.Provider value={{ toast }}>
-      <div className="flex h-full">
-        {/* Left: Report catalog */}
-        <div className="w-72 shrink-0 overflow-y-auto border-r border-surface-border bg-white">
+      <div data-testid="reports-layout" className="flex h-full flex-col md:flex-row">
+        {/* Below md: a native picker replaces the rail (same selectReport as the rail buttons) */}
+        <ReportPicker
+          groups={reportGroups}
+          value={activeReport}
+          onSelect={(id) => selectReport(id)}
+        />
+        {/* Left: Report catalog (md and up) */}
+        <div
+          data-testid="reports-rail"
+          className="hidden w-72 shrink-0 overflow-y-auto border-r border-surface-border bg-white md:block"
+        >
           <div className="border-b border-surface-border px-4 py-4">
             <h2 className="text-sm font-semibold text-navy">All reports</h2>
           </div>
@@ -2512,7 +2475,7 @@ function FinanceReportsContent() {
         {/* Right: Report viewer */}
         <div className="flex-1 overflow-y-auto">
           {false ? null : (
-            <div className="p-6 space-y-5">
+            <div className="space-y-5 p-4 md:p-6">
               {/* Report header */}
               <div className="flex items-start justify-between gap-4">
                 <div>

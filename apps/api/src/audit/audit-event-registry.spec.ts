@@ -1,4 +1,5 @@
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { BRAND } from "../common/brand";
 import { AUDIT_ACTIONS } from "./audit-actions.constant";
 import * as local from "./audit-event-registry";
 import {
@@ -28,9 +29,24 @@ describe("audit registry: the API copy equals the shared list (L-072)", () => {
     "AUDIT_SECRET_WORDS",
     "AUDIT_SECRET_EXACT_KEYS",
     "AUDIT_REASON_MAX",
+    "AUDIT_HISTORY_PAGE",
+    "AUDIT_HISTORY_PAGE_MAX",
+    "AUDIT_HISTORY_CHILD_MAX",
+    "AUDIT_ACTIVITY_DEFAULT_DAYS",
+    "AUDIT_SUPPORT_ACTOR_TEMPLATE",
   ])("%s", (name) => {
     expect(shared[name]).toBeDefined();
     expect((local as Record<string, unknown>)[name]).toEqual(shared[name]);
+  });
+});
+
+describe("the support actor name comes from the brand constant (SA-C 7324815241)", () => {
+  it('is "{product} support", built from BRAND.name, never a typed product name', () => {
+    expect(local.AUDIT_SUPPORT_ACTOR_TEMPLATE).toBe("{brand} support");
+    expect(local.AUDIT_SUPPORT_ACTOR_NAME).toBe(`${BRAND.name} support`);
+    const sharedName = shared.auditSupportActorName as (brandName: string) => string;
+    expect(sharedName(BRAND.name)).toBe(local.AUDIT_SUPPORT_ACTOR_NAME);
+    expect(sharedName("Acme")).toBe("Acme support");
   });
 });
 
@@ -119,18 +135,15 @@ describe("audit registry rules (T4)", () => {
     expect(wrong).toEqual([]);
   });
 
-  it("pins the PR-1 row set: 40 live (32 new + 8 adopted) and 12 reserved for H-2, SA-1552 and W-1496", () => {
+  it("pins the row set: 45 live (32 new + 8 adopted + #4660's 2 nav rows, PR-5b + H-2's 3 payment rows) and 9 reserved for H-5, SA-1552 and W-1496", () => {
     const by = (s: string) =>
       rows
         .filter(([, r]) => r.status === s)
         .map(([id]) => id)
         .sort();
-    expect(by("live")).toHaveLength(40);
+    expect(by("live")).toHaveLength(45);
     expect(by("reserved")).toEqual([
-      "payment.bounced",
-      "payment.edited",
       "payment.recorded-by-support",
-      "payment.voided",
       "refund.decided",
       "refund.paid",
       "refund.requested",
@@ -140,7 +153,7 @@ describe("audit registry rules (T4)", () => {
       "staff-role.updated",
       "user.capabilities-changed",
     ]);
-    expect(rows).toHaveLength(52);
+    expect(rows).toHaveLength(54);
   });
 
   it("the write-off keeps its required reason; void and unvoid stay optional until owner Q-B", () => {

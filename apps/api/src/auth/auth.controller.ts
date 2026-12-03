@@ -44,11 +44,11 @@ import { StaffHandoffService } from "./handoff/staff-handoff.service";
 import { HandoffExchangeDto, HandoffMintDto } from "./handoff/handoff.dto";
 import type { JwtPayload } from "./jwt-payload.interface";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { REFRESH_COOKIE, resolveRefreshCredential } from "./refresh-credential";
 
 // SEC-4 / F11-002: name + scope of the httpOnly refresh cookie. Path is scoped
 // to the auth routes so it is never sent to unrelated API endpoints. Kept in
 // sync with the global prefix (`api/v1`) + this controller's base path (`auth`).
-const REFRESH_COOKIE = "rf_refresh";
 const REFRESH_COOKIE_PATH = "/api/v1/auth";
 const REFRESH_COOKIE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // 30d fallback (matches refresh TTL)
 
@@ -198,12 +198,14 @@ export class AuthController {
     @Req() req: any,
     @Res({ passthrough: true }) res: Response,
   ) {
+    // b355: the body token first; the cookie only with no body, or as a same-account stand-in.
     const deviceInfo = extractDeviceInfo(req);
-    // SEC-4 / F11-002: prefer the httpOnly cookie, fall back to the request body
-    // (mobile can't use cookies, so its body token keeps working unchanged).
-    const token = this.readRefreshCookie(req) ?? dto.refreshToken;
-    if (!token) throw new UnauthorizedException("Invalid or expired refresh token");
-    const result = await this.authService.refresh(token, deviceInfo);
+    const result = await resolveRefreshCredential(
+      this.authService,
+      dto.refreshToken,
+      req,
+      deviceInfo,
+    );
     this.setRefreshCookie(res, result.refreshToken);
     return result;
   }
@@ -723,20 +725,6 @@ export class AuthController {
       sameSite: "lax",
       path: REFRESH_COOKIE_PATH,
     });
-  }
-
-  /** Read the `rf_refresh` cookie from the raw Cookie header (no cookie-parser). */
-  private readRefreshCookie(req: any): string | undefined {
-    const raw = req?.headers?.cookie;
-    if (!raw || typeof raw !== "string") return undefined;
-    for (const part of raw.split(";")) {
-      const idx = part.indexOf("=");
-      if (idx === -1) continue;
-      if (part.slice(0, idx).trim() === REFRESH_COOKIE) {
-        return decodeURIComponent(part.slice(idx + 1).trim());
-      }
-    }
-    return undefined;
   }
 
   /** Align the cookie lifetime with the refresh token's own `exp` when decodable. */

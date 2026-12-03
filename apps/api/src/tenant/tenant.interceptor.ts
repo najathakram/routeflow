@@ -20,9 +20,13 @@ export class TenantInterceptor implements NestInterceptor {
     // SA-1105: a tenantless request is a platform admin (SUPER_ADMIN) or nobody in particular (ANONYMOUS).
     const tenantless = user?.role === "SUPER_ADMIN" ? "SUPER_ADMIN" : "ANONYMOUS";
     const label = `${context.getClass?.()?.name ?? "?"}.${context.getHandler?.()?.name ?? "?"}`;
-    // SA-970 §2.3: the add-on writer reads the impersonating admin from this context.
-    return runWithImpersonation(user?.impersonatedBy, () =>
-      this.tenantContext.run(tenantId, () => next.handle(), tenantless, label),
+    // SA-970 §2.3: the add-on writer reads the impersonating admin from this context. W-1504 PR-5b: and the audit
+    // writers read the signed-in user and its role from it (audit/request-actor.ts).
+    return runWithImpersonation(
+      user?.impersonatedBy,
+      () => this.tenantContext.run(tenantId, () => next.handle(), tenantless, label),
+      user?.sub,
+      user?.role,
     );
   }
 }

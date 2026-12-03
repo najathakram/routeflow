@@ -100,8 +100,9 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   cfg("settings.logoUrl", "/settings?tab=profile"),
   // Counter sale quick keys (SA-747): pins, hides, window and cap as one JSON value; edited from the counter screen.
   cfg("settings.quickKeys", "/orders/counter-sale"),
-  // Per-tenant sidebar layout (SA-1209): pinned, order, hidden as one JSON value; written only by PATCH /settings/nav-layout.
-  cfg("settings.navLayout", "/settings", { adminOnly: true }),
+  // Per-tenant sidebar layout (SA-1209): pinned, order, hidden as one JSON value; written only by PATCH /settings/nav-layout,
+  // from Settings > Sidebar (W-1499 S2).
+  cfg("settings.navLayout", "/settings?tab=sidebar", { adminOnly: true }),
   cfg("settings.receiptFooter", "/settings?tab=profile"),
   ...[
     "fromName",
@@ -228,6 +229,17 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
     plannedSurface,
     adminOnly: true,
   })),
+  // W-1474 R3: the payment-method list and default (owner boxes 1 and 2). Read by GET /invoices/payments/methods;
+  // the Settings > Invoicing control and the form picker come with R4w.
+  ...(["invoicing.paymentMethods", "invoicing.defaultPaymentMethod"] as const).map(
+    (key): SettingRow => ({
+      key,
+      home: "policy",
+      kind: "behaviour",
+      status: "pending #1337",
+      plannedSurface: "W-1474 R4w: Settings > Invoicing and the staff payment form picker",
+    }),
+  ),
   // SA-1063: the office order-email switch (Settings → Notifications), `PUT /messaging/staff-email-settings`.
   // A TENANT_ADMIN turns it on or off; the platform env STAFF_ORDER_EMAIL stays the ceiling.
   {

@@ -38,15 +38,22 @@ export interface DriverRowProfile {
  * An existing row (a rehire, a double toggle) is reactivated, never duplicated, and its profile is left as it was.
  * Callers: DriversService.create, UsersService.toggleDriverPermit (enable) and UsersService.updateUser (-> DRIVER).
  * A spec pins that no other file calls driver.create / driver.upsert.
+ *
+ * B1557: the upsert is Prisma's find-then-create (its `where` carries the tenant and it reads the user back), so two
+ * writers for one user both found no row and the second insert failed on the unique userId (P2002); a permit enable
+ * racing a change to DRIVER took the rows in opposite orders and deadlocked (P2034). The User row is locked first, for
+ * every caller, so writers for one user queue in one order (User, then Driver) and the second one sees the first row.
  */
 export async function ensureDriverRow(
   tx: {
     driver: { upsert: (args: any) => Promise<any> };
     customer: { findFirst: (args: any) => Promise<any> };
+    $executeRaw: (query: TemplateStringsArray, ...values: unknown[]) => Promise<number>;
   },
   user: { id: string; username: string; tenantId?: string | null },
   profile: DriverRowProfile = {},
 ) {
+  await tx.$executeRaw`SELECT 1 FROM "User" WHERE id = ${user.id} FOR UPDATE`;
   // A buyer's login (a Customer row points at it) never drives: a Driver row would block that customer's delete or merge on
   // Driver_userId_fkey. Judged on the link, not the role, so CUSTOMER -> OPERATOR -> DRIVER and the driver permit cannot get round it.
   // It throws inside the caller's transaction, so the user write rolls back with it.
@@ -73,14 +80,19 @@ export async function ensureDriverRow(
 /**
  * B862 / SA-1171 K4: a user stops driving. A driver with an open run is refused (no silent unassign: the Drivers
  * page moves the run first); otherwise the row goes INACTIVE so the picker stops listing someone who no longer drives.
+ *
+ * B1578: it is a Driver writer too, so it locks the User row first, in the same order as ensureDriverRow (B1557: User,
+ * then Driver). updateUser runs it before its User write, which took Driver then User and could deadlock (P2034).
  */
 export async function retireDriverRow(
   tx: {
     routeRun: { findFirst: (args: any) => Promise<any> };
     driver: { updateMany: (args: any) => Promise<any> };
+    $executeRaw: (query: TemplateStringsArray, ...values: unknown[]) => Promise<number>;
   },
   userId: string,
 ) {
+  await tx.$executeRaw`SELECT 1 FROM "User" WHERE id = ${userId} FOR UPDATE`;
   const open = await tx.routeRun.findFirst({
     where: { driver: { userId }, status: { in: ["SCHEDULED", "IN_PROGRESS"] } },
     select: { id: true },
@@ -354,6 +366,10 @@ export class DriversService {
     }
 
     await this.prisma.tenantTransaction(async (tx) => {
+      // B1578: lock the User row first, the order every Driver writer takes (B1557). This transaction deletes the
+      // Driver row and then writes the User, so without it, it races a change off DRIVER or a permit enable on
+      // the same user into a deadlock (P2034).
+      await tx.$executeRaw`SELECT 1 FROM "User" WHERE id = ${driver.userId} FOR UPDATE`;
       const linkedUser = await tx.user.findUnique({
         where: { id: driver.userId },
         select: { role: true },

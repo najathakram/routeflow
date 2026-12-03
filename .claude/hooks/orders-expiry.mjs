@@ -6,6 +6,7 @@
  * An order without a parseable expiry is reported as invalid, never silently kept.
  */
 import { contextOut, isEntry, join, main, readJson } from "./lib/rf.mjs";
+import { recordFireOnExit } from "../../scripts/lib/hook-fired.mjs";
 
 export function run(p, ctx) {
   if (p.hook_event_name !== "SessionStart") return "";
@@ -32,4 +33,7 @@ export function run(p, ctx) {
     : "";
 }
 
-if (isEntry(import.meta.url)) main("orders-expiry", run);
+if (isEntry(import.meta.url)) {
+  recordFireOnExit("orders-expiry");
+  main("orders-expiry", run);
+}

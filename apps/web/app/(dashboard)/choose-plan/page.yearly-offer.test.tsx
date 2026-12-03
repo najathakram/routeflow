@@ -47,6 +47,10 @@ let mockQuoteRefusal: string | null;
 let mockCommitRefusal: string | null;
 const mockDispatch = jest.fn();
 
+jest.mock("@/lib/tenant-timezone", () => ({
+  useTenantTimeZoneQuery: () => ({ zone: "America/Chicago", isError: false }),
+}));
+
 jest.mock("@/lib/api/billing", () => ({
   usePlans: () => ({ isLoading: false, data: mockCatalog }),
   useRecommendation: () => ({ data: undefined }),
@@ -68,6 +72,7 @@ jest.mock("@/lib/api/billing", () => ({
   useUpgrade: () => ({ mutate: jest.fn(), isPending: false }),
   useDowngrade: () => ({ mutate: jest.fn(), isPending: false }),
   useResumeSubscription: () => ({ mutate: jest.fn(), isPending: false }),
+  useCreateCheckout: () => ({ mutate: jest.fn(), isPending: false }),
   dispatchPlanChange: (...a: unknown[]) => mockDispatch(...a),
 }));
 

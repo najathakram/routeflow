@@ -8,6 +8,7 @@ describe("CREDIT_LIMIT_EXCEEDED reaches the guard modal", () => {
   it.each([
     "app/(operator)/(tabs)/orders/[id]/edit-items.tsx",
     "app/(operator)/(tabs)/orders/[id].tsx",
+    "app/(operator)/(tabs)/invoices/[id].tsx",
   ])("%s", (rel) => {
     const src = readFileSync(join(__dirname, "..", rel), "utf8");
     expect(src).toMatch(/parseCreditLimitError\(\w+\)/);
@@ -24,5 +25,20 @@ describe("CREDIT_LIMIT_EXCEEDED reaches the guard modal", () => {
     expect(at).toBeGreaterThan(-1);
     const body = src.slice(at, src.indexOf("showToast(", at));
     expect(body).toMatch(/parseCreditLimitError/);
+  });
+
+  it("C-2: every invoice send (email, Mark as Sent, the failed-email Mark as Sent) checks credit before its toast", () => {
+    const src = readFileSync(
+      join(__dirname, "..", "app/(operator)/(tabs)/invoices/[id].tsx"),
+      "utf8",
+    );
+    const sends = src.split("sendMut.mutate(").slice(1);
+    expect(sends).toHaveLength(3);
+    for (const chunk of sends) {
+      const at = chunk.indexOf("onError:");
+      expect(at).toBeGreaterThan(-1);
+      const body = chunk.slice(at, chunk.indexOf("showToast(", at));
+      expect(body).toMatch(/creditCaught\(\w+\)/);
+    }
   });
 });

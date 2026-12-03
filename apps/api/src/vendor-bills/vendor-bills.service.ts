@@ -14,12 +14,20 @@ import {
 import { lockBillRows, lockSupplierCredits } from "./bill-locks";
 import { billCashPaidRefusal, isCashBillPayment, type BillPaymentLike } from "./bill-cash-guard";
 import { billLinesTotal } from "./bill-lines-total";
+import {
+  auditBillEvent,
+  auditSupplierCreditEvent,
+  auditSupplierPayment,
+  staffActor,
+  type SupplierAuditActor,
+} from "./supplier-audit";
 import { randomUUID } from "crypto";
+import type { AuditRef } from "@routeflow/types";
 import { PrismaService } from "../prisma/prisma.service";
 import { SystemConfigService } from "../system-config/system-config.service";
 import { PlatformConfigService } from "../platform-admin/platform-config.service";
 import { AI_SCAN_MAX_TOKENS, firstText } from "../platform-admin/ai-response";
-import { Prisma, MovementType, PaymentMethod } from "@prisma/client";
+import { Prisma, MovementType, PaymentMethod, PurchaseOrderStatus } from "@prisma/client";
 import { costDecimal, reverseAverageCost } from "../inventory/costing";
 import {
   boxIntrosOf,
@@ -324,6 +332,10 @@ export class VendorBillsService {
     supplierId: string | null,
     items: any[],
   ): Promise<string> {
+    // W-1477 S2b (R-513 MEDIUM-2): the PO row lock cancel takes (InventoryService.lockPurchaseOrder), taken BEFORE
+    // the read, so a cancel and a link serialize: either the link sees CANCELLED, or the cancel sees this bill.
+    await setStockLockTimeout(tx);
+    await tx.$executeRaw`SELECT id FROM "PurchaseOrder" WHERE id = ${purchaseOrderId} AND "tenantId" = ${this.prisma.getTenantId()} FOR UPDATE`;
     const po = await tx.purchaseOrder.findUnique({
       where: { id: purchaseOrderId },
       include: { items: true },
@@ -332,6 +344,11 @@ export class VendorBillsService {
     if (po.status === "CLOSED") {
       throw new BadRequestException(
         `Purchase order ${po.poNumber} is closed — it can't be billed.`,
+      );
+    }
+    if (po.status === PurchaseOrderStatus.CANCELLED) {
+      throw new BadRequestException(
+        `Purchase order ${po.poNumber} was cancelled — it can't be billed.`,
       );
     }
     if (supplierId && po.supplierId !== supplierId) {
@@ -501,7 +518,7 @@ export class VendorBillsService {
     }
   }
 
-  async create(dto: any) {
+  async create(dto: any, performedById?: string) {
     // #2488: the literal calendar day, refused (400 naming the field) before any read or write.
     const dueDate = dto.dueDate ? calendarFieldStamp(dto.dueDate, "dueDate") : null;
     // supplierId is required when creating manually from the UI, but optional for import-created bills
@@ -716,7 +733,7 @@ export class VendorBillsService {
         if (dto.scanId) await this.claimScanInTx(tx, dto.scanId, created.id);
 
         if (!supplierId) return created;
-        return this.applySupplierCreditToBill(tx, created, billInclude);
+        return this.applySupplierCreditToBill(tx, created, billInclude, staffActor(performedById));
       })
       .catch((e: unknown) => {
         throw this.translateLinkRace(e, wantsPurchaseOrder || !!dto.purchaseOrderId);
@@ -749,7 +766,12 @@ export class VendorBillsService {
    * arithmetic (`totalOwed − totalPaid`) everywhere that matters (landmine 1);
    * status is the receipt lifecycle and stays that.
    */
-  private async applySupplierCreditToBill(tx: any, bill: any, include: Record<string, unknown>) {
+  private async applySupplierCreditToBill(
+    tx: any,
+    bill: any,
+    include: Record<string, unknown>,
+    actor: SupplierAuditActor,
+  ) {
     // Credit is held per supplier, and `supplierId` is optional on a bill —
     // querying it as null would be a Prisma validation error, not an empty set.
     if (!bill.supplierId) return bill;
@@ -777,7 +799,7 @@ export class VendorBillsService {
       const draw = roundMoney(Math.min(creditBalance, remaining));
       if (draw <= 0.001) continue;
 
-      await tx.billPayment.create({
+      const drawRow = await tx.billPayment.create({
         data: {
           vendorBillId: bill.id,
           amount: draw,
@@ -792,6 +814,19 @@ export class VendorBillsService {
         // Relative, never the absolute `creditBalance - draw` read above: the draw is applied to
         // whatever the row holds now (B291).
         data: { balance: { decrement: draw } },
+      });
+      // W-1504 R8: the balance was read under the credit lock above, so before/after are exact.
+      await auditSupplierCreditEvent(tx, {
+        tenantId: this.prisma.getTenantId(),
+        action: "supplier-credit.applied",
+        creditId: credit.id,
+        actor,
+        balanceBefore: creditBalance,
+        balanceAfter: roundMoney(creditBalance - draw),
+        refs: [
+          { type: "VendorBill", id: bill.id, label: bill.billNumber },
+          { type: "BillPayment", id: drawRow.id },
+        ],
       });
 
       remaining = roundMoney(remaining - draw);
@@ -821,7 +856,11 @@ export class VendorBillsService {
    * credit is never pushed above the `amount` that created it. Returns the
    * total handed back so the caller can correct the bill's `totalPaid`.
    */
-  private async refundDrawnSupplierCredits(tx: any, vendorBillId: string): Promise<number> {
+  private async refundDrawnSupplierCredits(
+    tx: any,
+    vendorBillId: string,
+    actor: SupplierAuditActor,
+  ): Promise<number> {
     const draws = await tx.billPayment.findMany({
       where: { vendorBillId, supplierCreditId: { not: null } },
     });
@@ -847,6 +886,19 @@ export class VendorBillsService {
           data: { balance: { increment: give } },
         });
       }
+      // W-1504 R8: one row per draw handed back; a clamped give shows as the smaller move.
+      await auditSupplierCreditEvent(tx, {
+        tenantId: this.prisma.getTenantId(),
+        action: "supplier-credit.refunded",
+        creditId: credit.id,
+        actor,
+        balanceBefore: Number(credit.balance),
+        balanceAfter: roundMoney(Number(credit.balance) + Math.max(give, 0)),
+        refs: [
+          { type: "VendorBill", id: vendorBillId },
+          { type: "BillPayment", id: draw.id },
+        ],
+      });
       refunded = roundMoney(refunded + Number(draw.amount));
     }
 
@@ -1087,7 +1139,8 @@ export class VendorBillsService {
       : `${document} was already recorded as bill ${match.billNumber} — creating it again would double stock and amounts owed.`;
   }
 
-  async update(id: string, dto: any) {
+  async update(id: string, dto: any, performedById?: string) {
+    const actor = staffActor(performedById);
     // #2488: 400 (naming the field) before any read or write.
     const dueDate = dto.dueDate ? calendarFieldStamp(dto.dueDate, "dueDate") : null;
     // B292: `items: []` would delete every line and recreate none. Absent items = no change; an
@@ -1238,7 +1291,7 @@ export class VendorBillsService {
       await lockSupplierCredits(tx, this.prisma.getTenantId(), {
         supplierIds: [bill.supplierId, dto.supplierId],
       });
-      const refunded = await this.refundDrawnSupplierCredits(tx, id);
+      const refunded = await this.refundDrawnSupplierCredits(tx, id, actor);
 
       const updated = await tx.vendorBill.update({
         where: { id },
@@ -1276,7 +1329,7 @@ export class VendorBillsService {
         include: billInclude,
       });
 
-      return this.applySupplierCreditToBill(tx, updated, billInclude);
+      return this.applySupplierCreditToBill(tx, updated, billInclude, actor);
     });
   }
 
@@ -1958,29 +2011,29 @@ export class VendorBillsService {
       for (const pid of new Set((moved ?? []).map((r) => r.productId)))
         for (const pairedId of await pairedReceiptIds(tx, pid)) pairedElsewhere.add(pairedId);
       const elsewhere = (moved ?? []).filter((r) => !pairedElsewhere.has(r.id));
-      await tx.auditLog.create({
-        data: {
-          tenantId: tenantId ?? null,
-          userId: performedById ?? null,
-          action: AUDIT_ACTIONS.VENDOR_BILL_VOID_NO_RECEIPT,
-          entityType: "VendorBill",
-          entityId: bill.id,
-          meta: {
-            billNumber: bill.billNumber,
-            products: [...receiptsByProduct].map(([productId, r]) => ({
-              productId,
-              found: r.rows.map((x) => x.id),
-              noReceiptQty: r.shortfall.toString(),
-            })),
-            lotsLeft,
-            // SA-808c S1: census/review only. NEVER fed to the zero-by-id repair (lotsLeft is).
-            lotsUnmatched,
-            receiptRowsOnOtherProducts: elsewhere.map((r) => ({
-              id: r.id,
-              productId: r.productId,
-              quantity: String(r.quantity),
-            })),
-          },
+      // W-1504 R8 / SA-Q3: the row keeps its stored action and gains the v1 envelope; its old keys move to `extra`.
+      await auditBillEvent(tx, {
+        tenantId,
+        action: "vendor-bill.void-without-receipt",
+        bill,
+        actor: staffActor(performedById),
+        before: null,
+        after: null,
+        extra: {
+          billNumber: bill.billNumber,
+          products: [...receiptsByProduct].map(([productId, r]) => ({
+            productId,
+            found: r.rows.map((x) => x.id),
+            noReceiptQty: r.shortfall.toString(),
+          })),
+          lotsLeft,
+          // SA-808c S1: census/review only. NEVER fed to the zero-by-id repair (lotsLeft is).
+          lotsUnmatched,
+          receiptRowsOnOtherProducts: elsewhere.map((r) => ({
+            id: r.id,
+            productId: r.productId,
+            quantity: String(r.quantity),
+          })),
         },
       });
     }
@@ -2043,6 +2096,15 @@ export class VendorBillsService {
           },
           payments: { orderBy: { createdAt: "desc" } },
         },
+      });
+      // W-1504 R8: `bill` is the pre-read the lock above just proved unchanged, so it is the in-tx before.
+      await auditBillEvent(tx, {
+        tenantId: this.prisma.getTenantId(),
+        action: "supplier-bill.reverted",
+        bill,
+        actor: staffActor(performedById),
+        before: bill,
+        after: updatedBill,
       });
       return { updatedBill, gapsDetected };
     };
@@ -2249,6 +2311,22 @@ export class VendorBillsService {
       include: { items: { include: { product: true } } },
     });
     if (!bill) throw new NotFoundException("Bill not found");
+    const actor = staffActor(performedById);
+    // W-1504 R8: every void writes its row (not only a degraded one). `bill` is the pre-read the lock proves
+    // unchanged, so it is the in-tx before; a released purchase order is a ref.
+    const auditVoid = (
+      tx: any,
+      voided: { status: string; totalOwed: unknown; totalPaid: unknown },
+    ) =>
+      auditBillEvent(tx, {
+        tenantId: this.prisma.getTenantId(),
+        action: "supplier-bill.voided",
+        bill,
+        actor,
+        before: bill,
+        after: voided,
+        refs: bill.purchaseOrderId ? [{ type: "PurchaseOrder", id: bill.purchaseOrderId }] : [],
+      });
 
     // RF-085: reverse stock movements when voiding a bill that was actually
     // RECEIVED. Status alone can't tell — recordPayment overwrites it to
@@ -2271,7 +2349,7 @@ export class VendorBillsService {
         // PURCHASE rows, so an ADJUSTMENT left the voided purchase counted), lots by full tuple.
         const gapsDetected = await this.appendBillReversals(tx, bill, performedById, "voided");
 
-        const refunded = await this.refundDrawnSupplierCredits(tx, id);
+        const refunded = await this.refundDrawnSupplierCredits(tx, id, actor);
         const voided = await tx.vendorBill.update({
           where: { id },
           data: {
@@ -2280,6 +2358,7 @@ export class VendorBillsService {
             ...(await this.unlinkPurchaseOrderOnVoid(tx, bill)),
           },
         });
+        await auditVoid(tx, voided);
         return { voided, gapsDetected };
       };
       const out = await retryStockTx("vendorBills.voidBill", () =>
@@ -2297,8 +2376,8 @@ export class VendorBillsService {
       // B285: a first receive committing between our pre-read and this write would leave its
       // stock on a VOID bill (nothing here reverses it) — lock and re-check like the branch above.
       await this.lockBillAndAssertReceiptState(tx, bill, true);
-      const refunded = await this.refundDrawnSupplierCredits(tx, id);
-      return tx.vendorBill.update({
+      const refunded = await this.refundDrawnSupplierCredits(tx, id, actor);
+      const voided = await tx.vendorBill.update({
         where: { id },
         data: {
           status: "VOID" as any,
@@ -2306,6 +2385,8 @@ export class VendorBillsService {
           ...(await this.unlinkPurchaseOrderOnVoid(tx, bill)),
         },
       });
+      await auditVoid(tx, voided);
+      return voided;
     });
   }
 
@@ -3101,6 +3182,7 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
   async recordPayment(
     id: string,
     dto: { amount: number; method: string; reference?: string; notes?: string },
+    performedById?: string,
   ) {
     // F10-004: reject non-positive amounts. A negative/zero payment would reduce
     // totalPaid and could flip the bill's status, corrupting AP balances. The
@@ -3142,7 +3224,7 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
           remaining,
         });
       }
-      await tx.billPayment.create({
+      const payment = await tx.billPayment.create({
         data: {
           vendorBillId: id,
           amount,
@@ -3155,7 +3237,7 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
       });
       const newPaid = roundMoney(alreadyPaid + amount);
       const newStatus = newPaid >= Number(bill.totalOwed) - 0.001 ? "PAID" : "PARTIAL";
-      return tx.vendorBill.update({
+      const updated = await tx.vendorBill.update({
         where: { id },
         data: { totalPaid: newPaid, status: newStatus as any },
         include: {
@@ -3166,6 +3248,17 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
           },
         },
       });
+      // W-1504 R8: `bill` was read under the row lock above.
+      await auditBillEvent(tx, {
+        tenantId: this.prisma.getTenantId(),
+        action: "supplier-bill.payment-recorded",
+        bill,
+        actor: staffActor(performedById),
+        before: bill,
+        after: updated,
+        refs: [{ type: "BillPayment", id: payment.id }],
+      });
+      return updated;
     });
   }
 
@@ -3246,23 +3339,27 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
           },
         },
       });
-      await tx.auditLog.create({
-        data: {
-          tenantId: this.prisma.getTenantId() ?? null,
-          userId: performedById ?? null,
-          action: AUDIT_ACTIONS.VENDOR_BILL_PAYMENT_MOVED_TO_CREDIT,
-          entityType: "VendorBill",
-          entityId: billId,
-          meta: {
-            billNumber: bill.billNumber,
-            paymentId: payment.id,
-            supplierCreditId: credit.id,
-            amount,
-            paidAt: payment.paidAt,
-            method: payment.method,
-            statusBefore: bill.status,
-            statusAfter,
-          },
+      // W-1504 R8 / SA-Q3: the row keeps its stored action and gains the v1 envelope; its old keys move to `extra`.
+      await auditBillEvent(tx, {
+        tenantId: this.prisma.getTenantId(),
+        action: "vendor-bill.payment-moved-to-credit",
+        bill,
+        actor: staffActor(performedById),
+        before: bill,
+        after: updated,
+        refs: [
+          { type: "BillPayment", id: payment.id },
+          { type: "SupplierCredit", id: credit.id },
+        ],
+        extra: {
+          billNumber: bill.billNumber,
+          paymentId: payment.id,
+          supplierCreditId: credit.id,
+          amount,
+          paidAt: payment.paidAt,
+          method: payment.method,
+          statusBefore: bill.status,
+          statusAfter,
         },
       });
       return { bill: updated, supplierCredit: credit };
@@ -3312,7 +3409,7 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
    * allocations summing past `totalAmount`, throws and rolls back the whole
    * group — nothing is half-written.
    */
-  async recordSupplierPayment(dto: RecordSupplierPaymentDto) {
+  async recordSupplierPayment(dto: RecordSupplierPaymentDto, performedById?: string) {
     // Resolve the supplier through the tenant-scoped client first, exactly as
     // getSupplierStatement does. Without it an unknown id surfaces as a raw
     // Prisma FK error (500) from the SupplierCredit write below, and another
@@ -3347,6 +3444,7 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
       );
       const payments: any[] = [];
       const bills: { id: string; status: string; totalPaid: number }[] = [];
+      const refs: AuditRef[] = [];
       let allocatedTotal = 0;
 
       for (const alloc of dto.allocations) {
@@ -3414,6 +3512,10 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
           },
         });
         payments.push(payment);
+        refs.push(
+          { type: "VendorBill", id: bill.id, label: bill.billNumber },
+          { type: "BillPayment", id: payment.id },
+        );
         allocatedTotal = roundMoney(allocatedTotal + amount);
 
         const newPaid = roundMoney(alreadyPaid + amount);
@@ -3434,7 +3536,7 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
       // what they paid. Mirrors recordStandalonePayment's excess -> AdvancePayment.
       const excess = roundMoney(dto.totalAmount - allocatedTotal);
       if (excess > 0.001) {
-        await tx.supplierCredit.create({
+        const credit = await tx.supplierCredit.create({
           data: {
             supplierId: dto.supplierId,
             amount: excess,
@@ -3445,7 +3547,18 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
             receivedAt: paidAt,
           },
         });
+        refs.push({ type: "SupplierCredit", id: credit.id });
       }
+      // W-1504 R8: one row on the supplier for the whole group; each bill, payment and the excess credit is a ref.
+      await auditSupplierPayment(tx, {
+        tenantId: this.prisma.getTenantId(),
+        supplierId: dto.supplierId,
+        actor: staffActor(performedById),
+        amount: roundMoney(Number(dto.totalAmount)),
+        allocated: allocatedTotal,
+        refs,
+        extra: { paymentGroupId },
+      });
 
       return { paymentGroupId, payments, excess: Math.max(0, excess), bills };
     });
@@ -3564,12 +3677,13 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
     };
   }
 
-  async delete(id: string) {
+  async delete(id: string, performedById?: string) {
     const bill = await this.prisma.forTenant().vendorBill.findUnique({
       where: { id },
       include: { items: { select: { id: true, qtyReceived: true } } },
     });
     if (!bill) throw new NotFoundException("Bill not found");
+    const actor = staffActor(performedById);
     await this.prisma.tenantTransaction(async (tx) => {
       // B285: same lock + re-check as receive — a receive committing after our DRAFT check would
       // otherwise leave its stock behind a deleted bill.
@@ -3583,18 +3697,28 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
       }
       // A DRAFT bill can legitimately carry auto-applied credit draws — give
       // that money back before its payment rows are destroyed with the bill.
-      await this.refundDrawnSupplierCredits(tx, id);
+      await this.refundDrawnSupplierCredits(tx, id, actor);
       await tx.billPayment.deleteMany({ where: { vendorBillId: id } });
       // Parent-scoped like update() (consistency, and defensive: the FK already cascades, but a
       // child-scoped delete would miss NULL-tenant legacy lines).
       await tx.vendorBill.update({ where: { id }, data: { items: { deleteMany: {} } } });
       await tx.vendorBill.delete({ where: { id } });
+      // W-1504 R8: `bill` is the pre-read the lock above proved unchanged.
+      await auditBillEvent(tx, {
+        tenantId: this.prisma.getTenantId(),
+        action: "supplier-bill.deleted",
+        bill,
+        actor,
+        before: bill,
+        after: null,
+      });
     });
     return { success: true };
   }
 
-  async bulkDelete(ids: string[]) {
+  async bulkDelete(ids: string[], performedById?: string) {
     if (!ids || ids.length === 0) throw new BadRequestException("No IDs provided");
+    const actor = staffActor(performedById);
     // Only DRAFT or VOID bills go. B285: decided INSIDE the tx, behind the bill row locks — a
     // receive committing after a pre-tx status read would otherwise leave its stock behind a
     // deleted bill.
@@ -3602,7 +3726,7 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
       await lockBillRows(tx, this.prisma.getTenantId(), ids);
       const bills = await tx.vendorBill.findMany({
         where: { id: { in: ids } },
-        select: { id: true, status: true, billNumber: true },
+        select: { id: true, status: true, billNumber: true, totalOwed: true, totalPaid: true },
       });
       const byStatus = bills.filter((b) => b.status === "DRAFT" || b.status === "VOID");
       const skipped: {
@@ -3659,7 +3783,7 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
         // Same reason as delete(): auto-applied credit goes back before the
         // draw rows are destroyed. Already-VOID bills refunded nothing left.
         for (const billId of deletableIds) {
-          await this.refundDrawnSupplierCredits(tx, billId);
+          await this.refundDrawnSupplierCredits(tx, billId, actor);
         }
         await tx.billPayment.deleteMany({ where: { vendorBillId: { in: deletableIds } } });
         for (const billId of deletableIds) {
@@ -3669,6 +3793,17 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
           });
         }
         await tx.vendorBill.deleteMany({ where: { id: { in: deletableIds } } });
+        // W-1504 R8: one row per deleted bill, each `before` read under the row locks above.
+        for (const b of deletable) {
+          await auditBillEvent(tx, {
+            tenantId: this.prisma.getTenantId(),
+            action: "supplier-bill.deleted",
+            bill: b,
+            actor,
+            before: b,
+            after: null,
+          });
+        }
       }
       return {
         deleted: deletable.length,
