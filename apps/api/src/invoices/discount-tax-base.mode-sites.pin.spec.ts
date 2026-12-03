@@ -203,6 +203,9 @@ const MODE_SITES: Record<string, string[]> = {
     "discountModeOf(est)",
   ],
   "apps/api/src/invoices/finalize-order-recompute.ts": ["discountModeOf(order)"],
+  // IF-2p: an items edit's totals (the save and the "What changes" preview, one body) on the invoice's OWN mode; moved
+  // out of invoices.service.ts (was its `discountModeOf(locked.invoice)`).
+  "apps/api/src/invoices/invoice-edit-figures.ts": ["discountModeOf(invoice)"],
   "apps/api/src/invoices/invoices.service.ts": [
     "newDocumentDiscountMode()",
     "discountModeOf(order)",
@@ -210,7 +213,6 @@ const MODE_SITES: Record<string, string[]> = {
     "discountModeOf(order)",
     "discountModeOf(order)",
     "discountModeOf(inv)",
-    "discountModeOf(locked.invoice)",
     "discountModeOf(inv)",
     "newDocumentDiscountMode()",
   ],

@@ -2,15 +2,15 @@ import { BadRequestException, ConflictException, Logger, NotFoundException } fro
 import type { DisplayUnitCatalog } from "./invoice-display-unit";
 import { InvoiceStatus } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
-import type { AcceptLineTotal, InvoiceEditBlocked, InvoiceEditConsentBody } from "@routeflow/types";
+import type { AcceptLineTotal } from "@routeflow/types";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { DISCOUNT_SOURCE_SELECT, discountModeOf } from "../common/discount-tax-mode";
 import { assertSalesNotLockedForEdit } from "../regulated/filing-lock";
 import * as unitAware from "../orders/unit-aware-guard";
 import {
-  INVOICE_EDIT_REFUSAL_MESSAGES,
   invoiceEditDecision,
+  invoiceEditRefusal,
   loadInvoiceEditInputs,
   correctIssuedMatters,
   creditByLineOf,
@@ -21,6 +21,7 @@ import { headerKeysChanged, invoiceHeaderData, type EditedLine } from "./invoice
 import { issuedConsent } from "./issued-edit-consent";
 import { assertIssuedRaiseCredit } from "./invoice-credit-gate";
 import { sumConfirmed } from "./payment-predicates";
+import { intakeMoney } from "./invoice-edit-figures";
 import {
   assertTaxStateRecomputable,
   countOrderInvoices,
@@ -291,19 +292,8 @@ export interface IssuedEditCtx {
   creditCheck?: boolean;
 }
 
-/** The 409 of a refused issued edit: `code` INVOICE_EDIT_REFUSED, `reason` for the client's own copy, plain `message`. */
-export function invoiceEditRefusal(
-  b: InvoiceEditBlocked,
-  consent?: InvoiceEditConsentBody | null,
-): ConflictException {
-  return new ConflictException({
-    code: API_ERROR_CODES.INVOICE_EDIT_REFUSED,
-    reason: b.reason,
-    message: INVOICE_EDIT_REFUSAL_MESSAGES[b.reason],
-    ...(b.orderId ? { orderId: b.orderId, orderNumber: b.orderNumber ?? null } : {}),
-    ...(consent ?? {}),
-  });
-}
+/** The 409 of a refused issued edit; defined with its messages in `invoice-edit-policy.ts` (writer-free, IF-2p). */
+export { invoiceEditRefusal };
 
 /**
  * The mode of this save, decided BEFORE the transaction from the unlocked read, and the cheap refusals with it: an
@@ -469,9 +459,8 @@ export function lineChangesOf(
   return out;
 }
 
-/** The two header money fields rounded to cents at intake (B1047): 10.005 must not store as 10.00 while the total counts 10.01. */
-export const intakeMoney = (v: number | null | undefined, stored: unknown): number =>
-  v != null ? roundMoney(v) : Number(stored ?? 0);
+// B1047's intake rounding lives with the other writer-free figure steps (IF-2p); re-exported for this module's callers.
+export { intakeMoney };
 
 /** True when two money figures differ by at least a cent (both sides rounded first, L-170). */
 const differs = (a: unknown, b: unknown): boolean => roundMoney(Number(a) - Number(b)) !== 0;

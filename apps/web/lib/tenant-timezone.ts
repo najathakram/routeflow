@@ -19,6 +19,8 @@ export function useTenantTimeZoneQuery(enabled = true) {
   return {
     zone: typeof tz === "string" && tz ? tz : undefined,
     isError: q.isError,
+    /** /settings has answered (with or without a zone): a missing zone now means the API's UTC, not "still loading" */
+    answered: q.isSuccess,
     /** a (re)read is running: a retry control must not send a second request */
     isFetching: q.isFetching,
     retry: () => void q.refetch(),

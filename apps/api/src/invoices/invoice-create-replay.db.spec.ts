@@ -145,9 +145,14 @@ describeDb("IF-1a POST /invoices Idempotency-Key, real Postgres", () => {
     expect(a.id).toBe(rows[0].id);
     expect(b.id).toBe(rows[0].id);
     expect(b.invoiceNumber).toBe(rows[0].invoiceNumber);
-    // R-635 LOW: the loser passed before() and reserved a number (B100) before it met the twin: that number is the gap
+    // R-635 LOW: a loser that passed before() before the winner's key was visible reserved a number (B100):
+    // that number is the gap (+2). A loser that replays after the key is visible reserves none (+1). Which one
+    // happens is timing (B1653), so both are right; a repeated number never is.
     const next: any = await create(`if1a-race-next-${run}`);
-    expect(seq(next.invoiceNumber)).toBe(seq(rows[0].invoiceNumber) + 2);
+    expect([1, 2]).toContain(seq(next.invoiceNumber) - seq(rows[0].invoiceNumber));
+    const numbers = (await invoiceRows()).map((r: any) => r.invoiceNumber);
+    expect(numbers).toHaveLength(2);
+    expect(new Set(numbers).size).toBe(numbers.length);
   });
 
   it("4d. R-635 M1: a replay whose invoice was deleted is a 410 and burns no number", async () => {

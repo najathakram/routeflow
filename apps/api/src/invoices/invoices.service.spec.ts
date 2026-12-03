@@ -4216,6 +4216,8 @@ describe("InvoicesService", () => {
       total: 100,
       status: InvoiceStatus.SENT,
       dueDate: null,
+      issueDate: new Date("2026-11-01T00:00:00Z"),
+      createdAt: new Date("2026-11-01T00:00:00Z"),
       invoiceNumber: "INV-1",
       customerId: "cust-1",
       payments: [],
@@ -4282,8 +4284,8 @@ describe("InvoicesService", () => {
       prisma.invoice.findFirst.mockResolvedValue({ id: "inv-1" });
       prisma.invoice.findMany.mockResolvedValue([inv({ total: 130 })]);
       stubPaymentReads([
-        { id: "pay-confirmed", amount: 80, status: "PAID" },
-        { id: "pay-draft", amount: 50, status: "DRAFT" },
+        { id: "pay-confirmed", amount: 80, status: "PAID", invoiceId: "inv-1" },
+        { id: "pay-draft", amount: 50, status: "DRAFT", invoiceId: "inv-1" },
       ]);
 
       const res = await payInTx(["ord-1"], 50, "CASH");
@@ -4354,7 +4356,7 @@ describe("InvoicesService", () => {
     it("caps at the invoice's remaining and books the residual as a single-customer advance (T-B83 / R4 / REG-B83)", async () => {
       prisma.invoice.findFirst.mockResolvedValue({ id: "inv-1" });
       prisma.invoice.findMany.mockResolvedValue([inv()]);
-      prisma.invoicePayment.findMany.mockResolvedValue([{ amount: 30 }]); // prior paid → remaining 70
+      prisma.invoicePayment.findMany.mockResolvedValue([{ invoiceId: "inv-1", amount: 30 }]); // prior paid → remaining 70
 
       const res = await payInTx(["ord-1"], 100, "CASH", {
         runId: "run-1",
@@ -6963,6 +6965,8 @@ describe("InvoicesService", () => {
     id: string;
     amount: number;
     status: string;
+    /** W-1503 A4: the stop writer reads every candidate's payments in one query and groups them by invoice. */
+    invoiceId?: string;
     // B421: optional so every pre-existing fixture (status-only) stays valid;
     // set on rows that need to exercise the method-aware split.
     method?: string;
