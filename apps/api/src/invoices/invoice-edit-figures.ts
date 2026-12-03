@@ -1,3 +1,4 @@
+import { BadRequestException } from "@nestjs/common";
 import { roundMoney } from "@routeflow/pricing";
 import { discountModeOf } from "../common/discount-tax-mode";
 import { sumInvoiceTotalsStrict } from "../common/money-invariants.util";
@@ -19,6 +20,18 @@ import { zeroExemptCategoryTax } from "./manual-invoice-context";
  * bodies and agree to the cent. Nothing here writes, locks or opens a transaction (pinned by
  * `invoice-edit-preview.pins.spec.ts` for the preview's own imports).
  */
+
+/**
+ * units_v1 (VU-4a, D3): a unit line is accepted only on an order-LESS DRAFT (resolveLineUnits below); a SENT or
+ * order-linked one stays refused (the back-sync would write the unit onto the order line). The save and the preview ask it.
+ */
+export function assertNoUnitLineOnIssuedEdit(
+  items: ReadonlyArray<{ unitLabel?: string | null }> | null | undefined,
+  inv: { status: unknown; orderId?: string | null },
+): void {
+  if (items?.some(requestsUnit) && (inv.status !== "DRAFT" || inv.orderId))
+    throw new BadRequestException("Selling by a unit can't be set on an invoice edit yet.");
+}
 
 /** The two header money fields rounded to cents at intake (B1047): 10.005 must not store as 10.00 while the total counts 10.01. */
 export const intakeMoney = (v: number | null | undefined, stored: unknown): number =>

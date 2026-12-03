@@ -1,18 +1,35 @@
 import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
+import { InvoiceStatus } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import type { InvoiceEditPreview } from "@routeflow/types";
 import type { EntitlementsService } from "../billing/entitlements.service";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { assertRefsInTenant } from "../common/assert-refs-in-tenant";
 import { DISCOUNT_SOURCE_SELECT } from "../common/discount-tax-mode";
+import { assertNoDuplicateLineIds } from "../common/duplicate-line-ids";
+import {
+  assertFiniteInvoiceInput,
+  assertInvoiceTotalsSane,
+  assertNoNegativeLineSubtotal,
+  storedInvoiceTotals,
+} from "../common/money-invariants.util";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import type { PrismaService } from "../prisma/prisma.service";
 import { assertSalesNotLockedForEdit } from "../regulated/filing-lock";
 import { correctionRoute, stockEffectOf, stockOwnerFor } from "./correction/correction-plan";
 import type { UpdateInvoiceDto } from "./dto/update-invoice.dto";
 import { dueDateStamps } from "./invoice-due-dates";
-import { editedItemsTotals, isFigureFreeEdit, planEditedLines } from "./invoice-edit-figures";
-import { loadEditCatalog } from "./invoice-edit-plan";
+import {
+  assertNoUnitLineOnIssuedEdit,
+  editedItemsTotals,
+  isFigureFreeEdit,
+  planEditedLines,
+} from "./invoice-edit-figures";
+import { assertEditAuthoredPrices, loadEditCatalog } from "./invoice-edit-plan";
+import { assertNsfLinesUntaxed } from "./nsf-line-tax-guard";
 import { loadOverride } from "./invoice-line-override";
+import { invoiceEditRefusal } from "./invoice-edit-policy";
+import { mayEditIssuedInvoice } from "./issued-edit-permission";
 import { statusFromPayments } from "./invoice-status";
 import { sumConfirmed } from "./payment-predicates";
 import {
@@ -27,8 +44,9 @@ import {
  * Runs the save's own figure steps (`invoice-edit-figures.ts`) on plain reads: no transaction, no row lock, no writer
  * (pinned by `invoice-edit-preview.pins.spec.ts`). Advisory only: the save re-reads and re-judges everything under its
  * locks and never trusts a preview (L-400, L-301), so a payment landing in between changes the save, not the preview.
- * Who may edit is still the save's call (`invoice-edit-policy.ts`); a cut below what was paid answers 200 with the
- * credit-note route and the excess, never the save's 409.
+ * Who may preview an issued invoice is who may edit it (`mayEditIssuedInvoice`, IF-2c), with the save's own refusal; the
+ * status rules stay the save's call, so a cut below what was paid answers 200 with the credit-note route and the excess,
+ * never the save's 409.
  */
 export async function previewInvoiceEdit(
   deps: { prisma: PrismaService; entitlements?: EntitlementsService },
@@ -39,10 +57,27 @@ export async function previewInvoiceEdit(
   const items = dto.items;
   if (!items?.length)
     throw new BadRequestException("Send the invoice's lines to see what the edit changes.");
+  // The save's refusals, from the save's own checks and in its order: the preview is a dry run of the save, so the same
+  // body gets the same answer (only the save's below-paid 409 becomes the credit-note route, by design).
+  assertFiniteInvoiceInput(dto); // N4
+  assertNoDuplicateLineIds(items, { keys: ["id"] }); // F3
   const db: any = deps.prisma.forTenant();
   const tenantId = deps.prisma.getTenantId() as string;
   const invoice = await db.invoice.findUnique({ where: { id }, include: DISCOUNT_SOURCE_SELECT });
   if (!invoice) throw new NotFoundException("Invoice not found");
+  assertNoUnitLineOnIssuedEdit(items, invoice); // units_v1 (VU-4a, D3)
+  // IF-2c: the preview states edit consequences (the filed period, the ledger resync, credit and stock), so it answers
+  // only a caller the save would let edit this issued invoice, asked once before any line, payment or catalog read. The
+  // refusal is the save's own (editModeOf). A DRAFT never asks; the status rules stay the save's (a cut below paid
+  // still answers 200 with the credit-note route).
+  if (
+    invoice.status !== InvoiceStatus.DRAFT &&
+    !(await mayEditIssuedInvoice(deps.prisma, actor as any, tenantId))
+  )
+    throw invoiceEditRefusal({
+      reason: "NOT_ADMIN",
+      ...(invoice.orderId ? { orderId: invoice.orderId, orderNumber: null } : {}),
+    });
   const storedRows: any[] = await db.invoiceItem.findMany({ where: { invoiceId: id } });
   const payments = await db.invoicePayment.findMany({
     where: { invoiceId: id },
@@ -83,6 +118,11 @@ export async function previewInvoiceEdit(
     };
   }
 
+  // B297 PR5 (D4a), the save's DRAFT rule: a line edit of a draft whose regulated sale sits in a filed month is refused
+  // outright (an issued edit instead takes the dated-note route below).
+  if (invoice.status === InvoiceStatus.DRAFT)
+    await assertSalesNotLockedForEdit(db, { tenantId, invoiceId: id });
+  await assertRefsInTenant(deps.prisma, { productIds: items.map((it: any) => it.productId) }); // 681 (R5-5)
   const customer = await db.customer.findFirst({
     where: { id: invoice.customerId },
     select: { isTaxExempt: true },
@@ -112,8 +152,19 @@ export async function previewInvoiceEdit(
     unitsByProduct,
     override,
     warn: () => undefined,
+    // The save's beforeBuild refusals (its carrier check needs an order, and an order-linked invoice answered above).
+    beforeBuild: (m) => {
+      assertEditAuthoredPrices(items, m, override); // SA-1034 rule 4
+      assertNsfLinesUntaxed(
+        items,
+        m.map((x) => x.row),
+      ); // #2656
+    },
   });
-  const figureFree = isFigureFreeEdit(editLines, storedRows, invoice, dto);
+  // The save takes the figure-free shortcut only for an issued invoice (writeIfFigureFree); a DRAFT always runs its tax
+  // guard and totals.
+  const figureFree =
+    invoice.status !== InvoiceStatus.DRAFT && isFigureFreeEdit(editLines, storedRows, invoice, dto);
   let figures = {
     subtotal: roundMoney(Number(invoice.subtotal ?? 0)),
     tax: taxBefore,
@@ -135,11 +186,18 @@ export async function previewInvoiceEdit(
         editLines,
       });
     else restampEditLines(editLines, storedRows, recompute?.restampRate);
+    // B1026: the save's discount-exceeds-line guard over the lines the edit writes (changed or new)
+    assertNoNegativeLineSubtotal(editLines.filter((l) => !l.untouched).map((l) => l.data as any));
     const t = editedItemsTotals(
       editLines.map((l) => l.data),
       invoice,
       dto,
       isTaxExempt,
+    );
+    // B1030 / SA-651: not worse than stored
+    assertInvoiceTotalsSane(
+      { discount: t.discount, subtotal: t.subtotal, total: t.total },
+      storedInvoiceTotals(invoice),
     );
     figures = { subtotal: t.subtotal, tax: t.tax, total: t.total };
   }

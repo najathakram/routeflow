@@ -2,15 +2,15 @@ import { BadRequestException, ConflictException, Logger, NotFoundException } fro
 import type { DisplayUnitCatalog } from "./invoice-display-unit";
 import { InvoiceStatus } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
-import type { AcceptLineTotal, InvoiceEditBlocked, InvoiceEditConsentBody } from "@routeflow/types";
+import type { AcceptLineTotal } from "@routeflow/types";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { DISCOUNT_SOURCE_SELECT, discountModeOf } from "../common/discount-tax-mode";
 import { assertSalesNotLockedForEdit } from "../regulated/filing-lock";
 import * as unitAware from "../orders/unit-aware-guard";
 import {
-  INVOICE_EDIT_REFUSAL_MESSAGES,
   invoiceEditDecision,
+  invoiceEditRefusal,
   loadInvoiceEditInputs,
   correctIssuedMatters,
   creditByLineOf,
@@ -292,19 +292,8 @@ export interface IssuedEditCtx {
   creditCheck?: boolean;
 }
 
-/** The 409 of a refused issued edit: `code` INVOICE_EDIT_REFUSED, `reason` for the client's own copy, plain `message`. */
-export function invoiceEditRefusal(
-  b: InvoiceEditBlocked,
-  consent?: InvoiceEditConsentBody | null,
-): ConflictException {
-  return new ConflictException({
-    code: API_ERROR_CODES.INVOICE_EDIT_REFUSED,
-    reason: b.reason,
-    message: INVOICE_EDIT_REFUSAL_MESSAGES[b.reason],
-    ...(b.orderId ? { orderId: b.orderId, orderNumber: b.orderNumber ?? null } : {}),
-    ...(consent ?? {}),
-  });
-}
+/** The 409 of a refused issued edit; defined with its messages in `invoice-edit-policy.ts` (writer-free, IF-2p). */
+export { invoiceEditRefusal };
 
 /**
  * The mode of this save, decided BEFORE the transaction from the unlocked read, and the cheap refusals with it: an

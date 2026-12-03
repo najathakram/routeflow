@@ -78,6 +78,62 @@ describeDb("IF-2p: the What changes preview of an issued edit - real Postgres (P
     ) / 100;
   const read = (s: S) =>
     prisma.invoice.findUnique({ where: { id: s.inv.id }, include: { payments: true } });
+  /** The seeded line's sale sits in a filed (LOCKED) month, 2031-02. */
+  const fileMonth = async (s: S) => {
+    const cat = await prisma.trackedCategory.create({
+      data: { tenantId: s.tenantId, name: `tracked if2p ${s.tenantId} ${RUN_SUFFIX}` },
+    });
+    await prisma.invoiceItem.update({
+      where: { id: s.rows[0].id },
+      data: { trackedCategoryId: cat.id },
+    });
+    await prisma.regulatedSalesLedger.create({
+      data: {
+        tenantId: s.tenantId,
+        trackedCategoryId: cat.id,
+        entryType: "SALE",
+        invoiceId: s.inv.id,
+        invoiceItemId: s.rows[0].id,
+        qty: 10,
+        netSales: 100,
+        soldAt: new Date("2031-02-10T12:00:00Z"),
+        periodBucket: "2031-02",
+      },
+    });
+    await prisma.regulatedFiling.create({
+      data: {
+        tenantId: s.tenantId,
+        trackedCategoryId: cat.id,
+        reportTemplate: "GENERIC",
+        periodKey: "2031-02",
+        periodStart: new Date("2031-02-01T00:00:00Z"),
+        periodEnd: new Date("2031-03-01T00:00:00Z"),
+        status: "LOCKED",
+        rows: [],
+        lockedAt: new Date("2031-03-02T00:00:00Z"),
+      },
+    });
+  };
+  /** A call's answer as a client sees it: the refusal's status, code and words, or ok. */
+  const answerOf = (p: Promise<unknown>) =>
+    p.then(
+      () => ({ ok: true }),
+      (e: any) => ({
+        status: e?.getStatus?.() ?? e?.status,
+        code: e?.getResponse?.()?.code ?? null,
+        message: e?.getResponse?.()?.message ?? e?.message,
+      }),
+    );
+  /** The preview is a dry run of the save: the same body gets the save's own refusal, and the preview writes nothing. */
+  const refusedLikeTheSave = async (s: S, dto: Record<string, unknown>) => {
+    const before = { row: await snapshot(s.inv.id), ...(await counts(s)) };
+    const previewed = await answerOf(preview(s, dto));
+    expect({ row: await snapshot(s.inv.id), ...(await counts(s)) }).toEqual(before);
+    const saved = await answerOf(save(s, dto));
+    expect(saved).not.toEqual({ ok: true }); // control: the save refuses this body
+    expect(previewed).toEqual(saved);
+    return saved;
+  };
 
   it("preview of V4: 100.00 to 130.00, paid 100.00, balance 30.00, PARTIAL, in place, nothing written", async () => {
     const s = await paidInvoice("v4");
@@ -155,39 +211,7 @@ describeDb("IF-2p: the What changes preview of an issued edit - real Postgres (P
 
   it("filed month: route dated note with the period", async () => {
     const s = await paidInvoice("filed");
-    const cat = await prisma.trackedCategory.create({
-      data: { tenantId: s.tenantId, name: `tracked if2p ${RUN_SUFFIX}` },
-    });
-    await prisma.invoiceItem.update({
-      where: { id: s.rows[0].id },
-      data: { trackedCategoryId: cat.id },
-    });
-    await prisma.regulatedSalesLedger.create({
-      data: {
-        tenantId: s.tenantId,
-        trackedCategoryId: cat.id,
-        entryType: "SALE",
-        invoiceId: s.inv.id,
-        invoiceItemId: s.rows[0].id,
-        qty: 10,
-        netSales: 100,
-        soldAt: new Date("2031-02-10T12:00:00Z"),
-        periodBucket: "2031-02",
-      },
-    });
-    await prisma.regulatedFiling.create({
-      data: {
-        tenantId: s.tenantId,
-        trackedCategoryId: cat.id,
-        reportTemplate: "GENERIC",
-        periodKey: "2031-02",
-        periodStart: new Date("2031-02-01T00:00:00Z"),
-        periodEnd: new Date("2031-03-01T00:00:00Z"),
-        status: "LOCKED",
-        rows: [],
-        lockedAt: new Date("2031-03-02T00:00:00Z"),
-      },
-    });
+    await fileMonth(s);
     const before = { row: await snapshot(s.inv.id), ...(await counts(s)) };
     const p = await preview(s, { items: screen(s, { qty: 13 }) });
     expect(p).toMatchObject({ route: "dated_note", periodKey: "2031-02" });
@@ -202,6 +226,137 @@ describeDb("IF-2p: the What changes preview of an issued edit - real Postgres (P
       orderId: s.orderId,
       stockOwner: "order",
       totalAfter: null,
+    });
+  });
+
+  describe("a DRAFT is never figure-free: the save takes that shortcut only for an issued invoice", () => {
+    it("a DRAFT whose stored tax its lines do not explain, sent back unchanged: the save's recomputed figures, never 'no change'", async () => {
+      const s = await seed("dstale", {
+        status: "DRAFT",
+        lines: [TEN],
+        header: { taxAmount: 7, total: 107 },
+      });
+      const p = await preview(s, { items: screen(s) });
+      const u: any = await save(s, { items: screen(s) });
+      expect({ total: p.totalAfter, tax: p.taxAfter }).toEqual({
+        total: Number(u.total),
+        tax: Number(u.taxAmount),
+      });
+    });
+
+    it("a DRAFT whose line sits in a filed month, sent back unchanged: the save's refusal, never 'no change'", async () => {
+      const s = await seed("dfiled", { status: "DRAFT", lines: [TEN] });
+      await fileMonth(s);
+      const refused = await refusedLikeTheSave(s, { items: screen(s) });
+      expect(refused).toMatchObject({ status: 409, code: "FILED_PERIOD_LOCKED" });
+    });
+  });
+
+  describe("the save's refusals answer the preview too, from the save's own checks", () => {
+    const sent = (label: string) => seed(label, { status: "SENT", lines: [TEN] });
+
+    it("a line id sent twice: the save's 400", async () => {
+      const s = await sent("dup");
+      const [line] = screen(s);
+      const refused = await refusedLikeTheSave(s, { items: [line, { ...line, qty: 2 }] });
+      expect(refused).toMatchObject({ status: 400 });
+    });
+
+    it("a unit line on a sent invoice: the save's 400", async () => {
+      const s = await sent("unit");
+      const refused = await refusedLikeTheSave(s, { items: screen(s, { unitLabel: "each" }) });
+      expect(refused).toMatchObject({ status: 400 });
+    });
+
+    it("a line discount above the line: the save's negative-subtotal 400", async () => {
+      const s = await sent("neg");
+      const refused = await refusedLikeTheSave(s, { items: screen(s, { discount: 150 }) });
+      expect(refused).toMatchObject({ status: 400 });
+    });
+
+    it("a quantity that is not a number: the save's 400", async () => {
+      const s = await sent("nan");
+      const refused = await refusedLikeTheSave(s, { items: screen(s, { qty: Number.NaN }) });
+      expect(refused).toMatchObject({ status: 400 });
+    });
+  });
+
+  describe("who may preview: the save's own who-may-edit answer (IF-2c), asked once before any line read", () => {
+    const setPolicy = (s: S, value: "admins" | "admins-and-finance") =>
+      prisma.policyValue.create({
+        data: {
+          tenantId: s.tenantId,
+          key: "invoicing.issuedEditBy",
+          scopeType: "TENANT",
+          value,
+          reason: "IF-2p spec",
+        },
+      });
+    /** An OPERATOR of the seeded tenant holding every group (Finance included); its JWT shape. */
+    const operator = async (s: S) => {
+      const u = await prisma.user.create({
+        data: {
+          email: `${s.tenantId}-if2p-op@example.invalid`,
+          username: `${s.tenantId}-if2p-op`,
+          role: "OPERATOR" as any,
+          tenantId: s.tenantId,
+        },
+      });
+      return { sub: u.id, role: "OPERATOR", tenantId: s.tenantId } as any;
+    };
+    /** The tenant client the preview reads through, recording every model it touches. */
+    const recording = (touched: string[]) =>
+      new Proxy(prisma as any, {
+        get(target, key) {
+          if (key === "forTenant")
+            return () =>
+              new Proxy(target.forTenant(), {
+                get(db, model) {
+                  if (typeof model === "string") touched.push(model);
+                  return db[model];
+                },
+              });
+          const v = target[key];
+          return typeof v === "function" ? v.bind(target) : v;
+        },
+      });
+    const previewAs = async (s: S, actor: unknown, touched: string[] = []) => {
+      const dto = { expectedUpdatedAt: await token(s.inv.id), items: screen(s, { qty: 12 }) };
+      return run(s.tenantId, () =>
+        previewInvoiceEdit(
+          { prisma: recording(touched), entitlements },
+          s.inv.id,
+          dto as never,
+          actor as never,
+        ),
+      ) as Promise<any>;
+    };
+
+    it("a Finance operator the setting refuses gets the save's refusal on a SENT invoice, and nothing past the invoice row is read", async () => {
+      const s = await seed("deny", { status: "SENT", lines: [TEN] });
+      await setPolicy(s, "admins");
+      const touched: string[] = [];
+      await expect(previewAs(s, await operator(s), touched)).rejects.toMatchObject({
+        status: 409,
+        response: { code: "INVOICE_EDIT_REFUSED", reason: "NOT_ADMIN" },
+      });
+      expect(touched).toContain("invoice");
+      for (const model of ["invoiceItem", "invoicePayment", "customer", "product", "category"])
+        expect(touched).not.toContain(model);
+    });
+
+    it("the same operator previews a DRAFT: 200 (a draft never asks)", async () => {
+      const s = await seed("draft", { status: "DRAFT", lines: [TEN] });
+      await setPolicy(s, "admins");
+      const p = await previewAs(s, await operator(s));
+      expect(p).toMatchObject({ route: "in_place", totalBefore: 100, totalAfter: 120 });
+    });
+
+    it("with admins-and-finance, that operator previews the SENT invoice: 200", async () => {
+      const s = await seed("allow", { status: "SENT", lines: [TEN] });
+      await setPolicy(s, "admins-and-finance");
+      const p = await previewAs(s, await operator(s));
+      expect(p).toMatchObject({ route: "in_place", totalBefore: 100, totalAfter: 120 });
     });
   });
 });

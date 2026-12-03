@@ -288,10 +288,15 @@ import {
 } from "./locked-invoice-edit";
 import type { InvoiceEditHeaders } from "./locked-invoice-edit";
 import { resolveLineUnits } from "../products/line-units";
-import { clampLineFreeUnits, editedItemsTotals, planEditedLines } from "./invoice-edit-figures";
+import {
+  assertNoUnitLineOnIssuedEdit,
+  clampLineFreeUnits,
+  editedItemsTotals,
+  planEditedLines,
+} from "./invoice-edit-figures";
 import { previewInvoiceEdit } from "./invoice-edit-preview";
 import { assertUnitLineSplit } from "../orders/unit-line-split";
-import { prepareUnitLadders, requestsUnit } from "../orders/unit-line-build";
+import { prepareUnitLadders } from "../orders/unit-line-build";
 import { roundMoneyOrNull, StandalonePaymentWriter } from "./standalone-payment-writer";
 import { retryCreditTx, retryOnTxConflict } from "../common/tx-retry";
 import { AfterCommit, gatewayFor, withAfterCommit } from "../common/after-commit";
@@ -2895,11 +2900,7 @@ export class InvoicesService {
     const warnNoToken = noTokenWarner(id, this.prisma.getTenantId(), hdrs); // H4 + SA-837 row 500 step 1
     assertNoDuplicateLineIds(dto.items, { keys: ["id"] }); // F3: the invoice line id only (orderItemId = source line)
     const inv = await this.findOneOrThrow(id); // a missing invoice is a 404 whatever else is wrong
-    // units_v1 (VU-4a, D3): a unit line is accepted only on an order-LESS DRAFT (resolveLineUnits below);
-    // a SENT or order-linked one stays refused (the back-sync would write the unit onto the order line).
-    if (dto.items?.some(requestsUnit) && (inv.status !== InvoiceStatus.DRAFT || inv.orderId)) {
-      throw new BadRequestException("Selling by a unit can't be set on an invoice edit yet.");
-    }
+    assertNoUnitLineOnIssuedEdit(dto.items, inv); // units_v1 (VU-4a, D3); the IF-2p preview asks it too
     const viaSale = await this.saleEditor?.edit(inv, dto, actor); // IF-1S PR 3: an invoice-led sale edits as one order edit
     if (viaSale) return viaSale as Awaited<ReturnType<InvoicesService["findOne"]>>;
     // IF-2c: who may edit an issued invoice, read live once before the transaction (a DRAFT never asks).

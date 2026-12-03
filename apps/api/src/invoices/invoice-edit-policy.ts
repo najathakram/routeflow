@@ -1,10 +1,13 @@
+import { ConflictException } from "@nestjs/common";
 import { InvoiceStatus } from "@prisma/client";
 import type {
   InvoiceEditAction,
   InvoiceEditBlocked,
   InvoiceEditBlockReason,
+  InvoiceEditConsentBody,
   InvoiceEditFields,
 } from "@routeflow/types";
+import { API_ERROR_CODES } from "../common/api-error-codes";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { mayEditIssuedInvoice } from "./issued-edit-permission";
 import { CONFIRMED_STATUS } from "./payment-predicates";
@@ -238,6 +241,24 @@ export const INVOICE_EDIT_REFUSAL_MESSAGES: Record<InvoiceEditBlockReason, strin
   UNIT_LINE: "A sent invoice with a line sold by a unit can't change its lines yet.",
   TOTAL_NOT_FROM_LINES: "This invoice's total is not what its lines add up to.",
 };
+
+/**
+ * The 409 of a refused issued edit: `code` INVOICE_EDIT_REFUSED, `reason` for the client's own copy, plain `message`.
+ * Lives with its messages in this writer-free module so the IF-2p preview can give the save's own refusal
+ * (`locked-invoice-edit.ts` re-exports it for its callers).
+ */
+export function invoiceEditRefusal(
+  b: InvoiceEditBlocked,
+  consent?: InvoiceEditConsentBody | null,
+): ConflictException {
+  return new ConflictException({
+    code: API_ERROR_CODES.INVOICE_EDIT_REFUSED,
+    reason: b.reason,
+    message: INVOICE_EDIT_REFUSAL_MESSAGES[b.reason],
+    ...(b.orderId ? { orderId: b.orderId, orderNumber: b.orderNumber ?? null } : {}),
+    ...(consent ?? {}),
+  });
+}
 
 type InvoiceForInputs = {
   id: string;
