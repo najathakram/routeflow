@@ -62,7 +62,7 @@ const TIER =
 const ALLOW: Record<string, Entry> = {
   // ── api: S19 / S19b wired fallbacks (each also matches WIRED)
   "apps/api/src/buyer/buyer-catalog.service.ts": { counts: { getTierPrice: 4 }, why: FALLBACK },
-  "apps/api/src/buyer/buyer-dashboard.service.ts": { counts: { getTierPrice: 4 }, why: FALLBACK },
+  "apps/api/src/buyer/buyer-dashboard.service.ts": { counts: { getTierPrice: 1 }, why: FALLBACK }, // B1246: one tilePrice
   "apps/api/src/customers/customer-price-history.service.ts": {
     counts: { getTierPrice: 1 },
     why: FALLBACK,

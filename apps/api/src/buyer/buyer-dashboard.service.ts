@@ -2,9 +2,17 @@ import { Injectable, Optional } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { StorageService } from "../storage/storage.service";
 import { RegulatedVisibilityService } from "./regulated-visibility.service";
-import { getTierPrice } from "@routeflow/pricing";
+import { effectiveBuyerPrice, getTierPrice } from "@routeflow/pricing";
 import { EntitlementsService } from "../billing/entitlements.service";
-import { customerPricing } from "../orders/units-prices-v2";
+import {
+  customerPricing,
+  type CustomerPricing,
+  type LayerProduct,
+} from "../orders/units-prices-v2";
+import {
+  loadCustomerPriceHistory,
+  type CustomerPriceHistory,
+} from "../orders/customer-price-history-query";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import { buyerVisibilityFor, buyerVisibleProductWhere } from "./buyer-product-visibility";
 import { firstSignableImageKey } from "../products/product-image-keys";
@@ -29,7 +37,8 @@ export class BuyerDashboardService {
 
   /**
    * S19b: one tile group's tier maps and (flag.units_prices_v2 only) customer layer, as billing reads them. Flag off: master's
-   * `customer.pricingTier ?? 1` and the raw per-product tier map. Tiles keep master's no-sticky behaviour (SA-813 Q2).
+   * `customer.pricingTier ?? 1` and the raw per-product tier map. B1246: no layer, tiles price as the catalog and
+   * checkout do (`tilePrice`).
    */
   private tilePricing(
     customerId: string,
@@ -39,6 +48,27 @@ export class BuyerDashboardService {
   ) {
     const svc = { prisma: this.prisma, entitlements: this.entitlements };
     return customerPricing(svc, customerId, productIds, customer, rows);
+  }
+
+  /**
+   * B1246 (SA-813 Q2): a tile's price is what checkout charges. The customer layer wins (flag.units_prices_v2); else the
+   * tier price, unless the customer's remembered staff price is above list (the sticky upsell), the same
+   * `effectiveBuyerPrice` the buyer catalog shows and `resolveBuyerLinePrice` bills.
+   */
+  private tilePrice(
+    pc: CustomerPricing,
+    product: LayerProduct,
+    tier: number,
+    remembered: CustomerPriceHistory,
+  ): number {
+    return (
+      pc.layer(product)?.price ??
+      effectiveBuyerPrice(
+        getTierPrice(product, tier),
+        Number(product.pricePerUnit),
+        remembered[product.id]?.stickyPrice ?? null,
+      )
+    );
   }
 
   /** The tenant-scoped buyer visibility context (hidden ids included): no tenant on the request throws, never unscoped (B1211). */
@@ -59,6 +89,8 @@ export class BuyerDashboardService {
     const customer = await this.prisma
       .forTenant()
       .customer.findFirst({ where: { id: customerId }, select: { pricingTier: true } });
+    // B1246: the remembered (sticky) prices, read once for every tile group, as the catalog reads them.
+    const remembered = await loadCustomerPriceHistory(this.prisma.forTenant(), customerId);
 
     // W7 gate: hide regulated products the buyer isn't licensed for on every product
     // surface (featured / new / suggested / frequently-ordered), via the SAME shared
@@ -233,7 +265,7 @@ export class BuyerDashboardService {
             sku: product.sku,
             unit: product.unit,
             category: product.category,
-            buyerPrice: freqPc.layer(product)?.price ?? getTierPrice(product, effectiveTier),
+            buyerPrice: this.tilePrice(freqPc, product, effectiveTier, remembered),
             thumbnailUrl,
             orderCount: f._count.productId,
             totalQty: Number(f._sum.qty ?? 0),
@@ -262,7 +294,7 @@ export class BuyerDashboardService {
           sku: p.sku,
           unit: p.unit,
           category: p.category,
-          buyerPrice: newPc.layer(p)?.price ?? getTierPrice(p, effectiveTier),
+          buyerPrice: this.tilePrice(newPc, p, effectiveTier, remembered),
           thumbnailUrl,
         };
       }),
@@ -294,7 +326,7 @@ export class BuyerDashboardService {
           sku: p.sku,
           unit: p.unit,
           category: p.category,
-          buyerPrice: featPc.layer(p)?.price ?? getTierPrice(p, effectiveTier),
+          buyerPrice: this.tilePrice(featPc, p, effectiveTier, remembered),
           thumbnailUrl,
         };
       }),
@@ -364,7 +396,7 @@ export class BuyerDashboardService {
           sku: p.sku,
           unit: p.unit,
           category: p.category,
-          buyerPrice: sugPc.layer(p)?.price ?? getTierPrice(p, effectiveTier),
+          buyerPrice: this.tilePrice(sugPc, p, effectiveTier, remembered),
           thumbnailUrl,
         };
       }),

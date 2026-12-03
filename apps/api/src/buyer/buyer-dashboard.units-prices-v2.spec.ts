@@ -9,7 +9,8 @@ import { createMockPrisma } from "../testing/prisma-mock";
 
 /**
  * S19b A-2 (SA-811a, SA-813 Q2): a dashboard tile shows what the cart charges. A typed pack $33 (list $42, the customer on
- * tier 3, whose column is $39) shows $33 flag-on and master's tier-3 $39 flag-off. Tiles keep master's no-sticky behaviour.
+ * tier 3, whose column is $39) shows $33 flag-on and master's tier-3 $39 flag-off. The sticky upsell (no layer) is
+ * B1246, pinned in buyer-dashboard.sticky-upsell.spec.ts.
  */
 const V2 = "flag.units_prices_v2";
 const PRODUCT = {
