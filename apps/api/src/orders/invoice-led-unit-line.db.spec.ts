@@ -211,6 +211,42 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
       delivered: Number(l.deliveredQty),
     };
   };
+  /**
+   * R-1386: what the sale BILLS after the edit. A unit line stores pieces (qty 48) at a per-Case price, so billing the
+   * stored qty would bill 48 Cases; the bill must read the Case count (boxes) at the Case price, on the order line and on
+   * the invoice line, and the invoice total must move by whole Cases only.
+   */
+  const billOf = async (s: Seeded) => {
+    const l = await prisma.orderItem.findUniqueOrThrow({ where: { id: s.line.id } });
+    const inv = await prisma.invoice.findUniqueOrThrow({
+      where: { id: s.invoice.id },
+      include: { items: true },
+    });
+    return {
+      orderLine: {
+        subtotal: Number(l.subtotal),
+        boxes: Number(l.boxes),
+        unitsPerBox: Number(l.unitsPerBox),
+      },
+      invoiceLines: inv.items
+        .filter((i) => i.orderItemId === s.line.id)
+        .map((i) => ({
+          subtotal: Number(i.subtotal),
+          boxes: Number(i.boxes),
+          unitsPerBox: Number(i.unitsPerBox),
+          unitPrice: Number(i.unitPrice),
+        })),
+      invoiceTotal: Number(inv.total),
+    };
+  };
+  /** The bill of `cases` Cases of 24 at the Case price, on the order line, the invoice line and the invoice total. */
+  const billFor = (cases: number) => ({
+    orderLine: { subtotal: cases * CASE_PRICE, boxes: cases, unitsPerBox: PACK },
+    invoiceLines: [
+      { subtotal: cases * CASE_PRICE, boxes: cases, unitsPerBox: PACK, unitPrice: CASE_PRICE },
+    ],
+    invoiceTotal: cases * CASE_PRICE,
+  });
   const onHand = async (s: Seeded) =>
     Number((await prisma.product.findUniqueOrThrow({ where: { id: s.product.id } })).currentStock);
 
@@ -249,8 +285,11 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
       delivered: 48,
     });
     expect(await onHand(s)).toBe(start + 24);
+    // R-1386: billed 2 Cases at the Case price, and the invoice total moved by exactly one Case (72 -> 48)
+    expect(await billOf(s)).toEqual(billFor(2));
     await expectParity(s);
     await expectReplayMovesNothing(s, items);
+    expect(await billOf(s)).toEqual(billFor(2)); // the replay bills nothing more
   }, 90_000);
 
   it("same, kept: 0 stock rows, billed 2 Cases, delivered stays 3 Cases", async () => {
@@ -267,8 +306,11 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
       delivered: 72,
     });
     expect(await onHand(s)).toBe(start);
+    // R-1386: kept still bills 2 Cases (the bill follows qty, the stock follows delivered)
+    expect(await billOf(s)).toEqual(billFor(2));
     await expectParity(s);
     await expectReplayMovesNothing(s, items);
+    expect(await billOf(s)).toEqual(billFor(2));
   }, 90_000);
 
   it("live pack changed to 12 after the sale: came back is still +24, through the line's own snapshot", async () => {
@@ -278,6 +320,8 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
     await edit(s, items);
     expect(await rowsOf(s)).toEqual([{ type: "SALE", q: 24 }]); // wrong value: +48 (2 Cases re-read at the live 12)
     expect(await lineOf(s)).toMatchObject({ unitsPerBox: PACK, qty: 48, delivered: 48 });
+    // R-1386: the live pack moves no money either: still 2 x CASE_PRICE
+    expect(await billOf(s)).toEqual(billFor(2));
     await expectParity(s);
   }, 90_000);
 
@@ -288,6 +332,7 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
     ).rejects.toMatchObject({ status: 409 });
     expect(await rowsOf(s)).toEqual([]);
     expect(await lineOf(s)).toMatchObject({ qty: 72, delivered: 72 });
+    expect(await billOf(s)).toEqual(billFor(CASES)); // the refused edit bills nothing new
     await expectParity(s);
   }, 90_000);
 });
