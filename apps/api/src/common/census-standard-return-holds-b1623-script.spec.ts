@@ -96,6 +96,12 @@ describe("B1623 census script (standard-return holds)", () => {
     expect(sql).toContain("c.status <> 'VOID' AND ci.qty > 0");
     expect(sql).toContain('ri."sourceInvoiceItemId" = ii.id');
     expect(sql).toContain("i.status NOT IN ('VOID','WRITTEN_OFF')");
+    // R-1460: Q2 also admits a money-only credit note item and counts it apart (box 2's A minus C)
+    const q2: string = run(
+      `console.log(JSON.stringify(splitCensusSql().find((q) => q.name === "q2").sql));`,
+    );
+    expect(q2).toContain("(ci.qty > 0 OR ci.amount > 0)");
+    expect(q2).toMatch(/\) AS money_only,/);
   });
 
   it("classifies test tenants with scripts/lib/test-tenants.cjs (parameters), not a copy of the list", () => {

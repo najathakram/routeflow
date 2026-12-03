@@ -57,7 +57,7 @@ WHERE r.kind = 'STANDARD'
     OR EXISTS (SELECT 1 FROM "Invoice" i WHERE i."orderId" = o.id AND i.status = 'DRAFT'))
 GROUP BY 1, 2, 3, 4, 5
 ORDER BY 1, 2, 3, 4, 5;
--- Q2 invoice lines with a live QUANTITY credit (credit note item or line-cited return), by invoice status (B1623 box 2 evidence)
+-- Q2 invoice lines with a live credit (quantity credit note item, line-cited return, or a money-only credit note item), by invoice status (B1623 box 2 evidence: credited_lines = option A, credited_lines - money_only = option C)
 SELECT
   CASE WHEN t.slug = ANY($1::text[]) OR t.slug ~ $2::text THEN 'test' ELSE 'live' END AS tenant_class,
   i.status::text AS invoice_status,
@@ -68,6 +68,12 @@ SELECT
   count(DISTINCT ii.id) FILTER (WHERE EXISTS (
     SELECT 1 FROM "ReturnItem" ri JOIN "Return" r ON r.id = ri."returnId"
     WHERE ri."sourceInvoiceItemId" = ii.id AND r.status NOT IN ('REJECTED','CANCELLED'))) AS by_return,
+  count(DISTINCT ii.id) FILTER (WHERE NOT EXISTS (
+    SELECT 1 FROM "CreditNoteItem" ci JOIN "CreditNote" c ON c.id = ci."creditNoteId"
+    WHERE ci."invoiceItemId" = ii.id AND c.status <> 'VOID' AND ci.qty > 0)
+    AND NOT EXISTS (
+    SELECT 1 FROM "ReturnItem" ri JOIN "Return" r ON r.id = ri."returnId"
+    WHERE ri."sourceInvoiceItemId" = ii.id AND r.status NOT IN ('REJECTED','CANCELLED'))) AS money_only,
   count(DISTINCT i.id) AS invoices,
   count(DISTINCT i."tenantId") AS tenants
 FROM "InvoiceItem" ii
@@ -75,7 +81,8 @@ JOIN "Invoice" i ON i.id = ii."invoiceId"
 LEFT JOIN "Tenant" t ON t.id = i."tenantId"
 WHERE i.status NOT IN ('VOID','WRITTEN_OFF')
   AND (EXISTS (SELECT 1 FROM "CreditNoteItem" ci JOIN "CreditNote" c ON c.id = ci."creditNoteId"
-               WHERE ci."invoiceItemId" = ii.id AND c.status <> 'VOID' AND ci.qty > 0)
+               WHERE ci."invoiceItemId" = ii.id AND c.status <> 'VOID'
+                 AND (ci.qty > 0 OR ci.amount > 0))
     OR EXISTS (SELECT 1 FROM "ReturnItem" ri JOIN "Return" r ON r.id = ri."returnId"
                WHERE ri."sourceInvoiceItemId" = ii.id AND r.status NOT IN ('REJECTED','CANCELLED')))
 GROUP BY 1, 2
