@@ -2,12 +2,7 @@
   "mappedSha": "e1adcf38d81e898c77b8407c94d2b29976391439",
   "generatedAt": "2026-12-03T05:46:20.238Z",
   "layout": "split-2026-09-13",
-  "areas": [
-    "api",
-    "web",
-    "mobile",
-    "packages"
-  ],
+  "areas": ["api", "web", "mobile", "packages"],
   "partCounts": {
     "api": 48,
     "web": 40,
@@ -17,11 +12,11 @@
   "fileCount": 1166,
   "notes": "2026-12-03 (master e1adcf38d8): window 58 landing notes (api, web, packages) for the 43 apps/ and packages/ files changed since the last hand-written map update 62a334c: #4876 IF-9b PR 1 rows per page, #4865 B1567 products import round trip, #4929 B1614 db lane zero-collected fail, #4911 B1246 buyer dashboard price, #4913 562 S2a stock reset preview; five INDEX rows; landed w49 to w54 rows folded into one TOC pointer row (INDEX under cap). mappedSha stays for the pre-merge code-map:stamp. See CHANGELOG.md.",
   "generated": {
-    "sha": "7f8bc5e475",
-    "generatedAt": "2026-12-02T06:32:25.335Z",
-    "files": 3810,
+    "sha": "b49afec007",
+    "generatedAt": "2026-12-03T07:33:59.120Z",
+    "files": 3881,
     "modules": 129,
     "parts": 129,
-    "needsProse": 34
+    "needsProse": 32
   }
 }

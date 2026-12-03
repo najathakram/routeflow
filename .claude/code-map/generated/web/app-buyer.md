@@ -38,8 +38,9 @@
 - `apps/web/app/buyer/portal/[seller]/shop/_components/RunningLowStrip.tsx`: `RunningLowStrip({…})`
 - `apps/web/app/buyer/portal/[seller]/shop/_components/ShopSearch.tsx`: `interface ShopSearchProps`, `ShopSearch({…})`, `default ShopSearch`
 - `apps/web/app/buyer/portal/[seller]/shop/_components/deals-chip.ts`: `showsDealsChip(counts)`
+- `apps/web/app/buyer/portal/[seller]/shop/_components/density.ts`: `type ShopDensity`, `GRID_CLASS_BY_DENSITY`
 - `apps/web/app/buyer/portal/[seller]/shop/_components/tile-pricing.ts`: `deriveTilePrice(product, promoRules, cartItem)`, `BOGO_FALLBACK_BANNER`, `bogoChipLabel(product, promotions)`
-- `apps/web/app/buyer/portal/[seller]/shop/page.tsx`: `type ShopDensity`, `BuyerShopPage()`
+- `apps/web/app/buyer/portal/[seller]/shop/page.tsx`: `BuyerShopPage()`
 - `apps/web/app/buyer/portal/[seller]/templates/page.tsx`: `BuyerTemplatesPage()`
 - `apps/web/app/buyer/portal/error-boundary.tsx`: `BuyerPortalErrorBoundary`
 - `apps/web/app/buyer/portal/layout.tsx`: `BuyerPortalLayout({…})`

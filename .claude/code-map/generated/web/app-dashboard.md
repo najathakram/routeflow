@@ -10,7 +10,9 @@
 - `apps/web/app/(dashboard)/_components/nav-active.ts`: `activeLeafHref(leaves, pathname)`
 - `apps/web/app/(dashboard)/_components/nav-config.ts`: `type NavLeaf`, `type NavGroup`, `type NavSkeleton`, `type NavEntry`, `OPERATOR_NAV`, `INSIGHTS_LEAF`, `CUSTOMER_NAV`, `DRIVER_NAV`, `defaultOpenGroup(nav, pathname)`, `navLabelForPath(rawPathname)`
 - `apps/web/app/(dashboard)/_components/nav-index.ts`: `navLeaves(nav)`, `activeNavLeaf(nav, pathname)`, `activeNavGroup(nav, pathname)`, `SHORTCUT_KEYS`, `type NavShortcut`, `navShortcuts(nav)`, `navShortcutTargets(nav)`, `NAV_ALIASES`, `type QuickAction`, `quickActions(nav, opts)`, `quickActionHref(action)`
+- `apps/web/app/(dashboard)/_components/nav-layout-editor.ts`: `type EditorLeaf`, `type EditorRow`, `DEFAULT_NAV_LAYOUT`, `editorRows(indexNav, order)`, `moveRow(rows, saved, id, to)`, `PIN_CAP_LINE`, `pinBlock(layout, href)`, `togglePin(layout, href)`, `toggleHidden(layout, href)`, `sameNavLayout(a, b)`
 - `apps/web/app/(dashboard)/_components/nav-layout.ts`: `PINNED_GROUP_LABEL`, `applyNavLayout(nav, layout)`
+- `apps/web/app/(dashboard)/_components/operator-nav-context.tsx`: `OperatorNavContextProvider({…})`, `useOperatorNavContext()`
 - `apps/web/app/(dashboard)/_components/use-open-nav-groups.ts`: `type NavGroupMode`, `useOpenNavGroups({…})`
 - `apps/web/app/(dashboard)/analytics/_components/AnalyticsCsvButton.tsx`: `AnalyticsCsvButton({…})`
 - `apps/web/app/(dashboard)/analytics/_components/analytics-csv.ts`: `type RevenuePeriodRow`, `interface DsoRow`, `interface GrossMarginRow`, `interface CategoryRow`, `interface TopProductRow`, `interface TurnoverRow`, `interface DeadStockRow`, `interface MarginAlertRow`, `interface TopCustomerRow`, `interface RoutePerfRow`, `interface DriverPerfRow`, `ANALYTICS_CSV`, `type AnalyticsCsvSlug`, `type AnalyticsCsvData`, `analyticsCsvFilename(slug, from, to)`
@@ -32,6 +34,7 @@
 - `apps/web/app/(dashboard)/customers/[id]/_components/CustomerMoneyOverview.tsx`: `CustomerMoneyOverview({…})`
 - `apps/web/app/(dashboard)/customers/[id]/_components/CustomerToCollectChip.tsx`: `CustomerToCollectChip({…})`
 - `apps/web/app/(dashboard)/customers/[id]/credit-limit-panel.tsx`: `interface CreditLimitPanelProps`, `CreditLimitPanel({…})`
+- `apps/web/app/(dashboard)/customers/[id]/customer-header-actions.tsx`: `CustomerHeaderActions({…})`
 - `apps/web/app/(dashboard)/customers/[id]/customer-oversell-override.tsx`: `OVERRIDE_COPY`, `CustomerOversellOverride({…})`
 - `apps/web/app/(dashboard)/customers/[id]/customer-price-product-search.tsx`: `PRICE_PRODUCT_SEARCH_LIMIT`, `CustomerPriceProductSearch({…})`
 - `apps/web/app/(dashboard)/customers/[id]/customer-statement-card.tsx`: `CustomerStatementCard({…})`
@@ -81,6 +84,8 @@
 - `apps/web/app/(dashboard)/finance/payment-requests/page.tsx`: `PaymentRequestsPage()`
 - `apps/web/app/(dashboard)/finance/payments/[id]/page.tsx`: `PaymentDetailPage()`
 - `apps/web/app/(dashboard)/finance/payments/page.tsx`: `FinancePaymentsPage()`
+- `apps/web/app/(dashboard)/finance/reports/_components/CustomerCreditHeldReport.tsx`: `CustomerCreditHeldReport()`
+- `apps/web/app/(dashboard)/finance/reports/_components/ReportPicker.tsx`: `ReportPicker({…})`
 - `apps/web/app/(dashboard)/finance/reports/page.tsx`: `FinanceReportsPage()`
 - `apps/web/app/(dashboard)/finance/statements/page.tsx`: `StatementsPage()`
 - `apps/web/app/(dashboard)/get-the-app/GetTheAppView.tsx`: `interface GetTheAppViewProps`, `GetTheAppView({…})`
@@ -445,6 +450,7 @@
 - `apps/web/app/(dashboard)/settings/_components/InvoiceLayoutCard.tsx`: `InvoiceLayoutCard({…})`
 - `apps/web/app/(dashboard)/settings/_components/InvoiceLayoutPreview.tsx`: `interface InvoiceLayoutFlags`, `InvoiceLayoutPreview({…})`
 - `apps/web/app/(dashboard)/settings/_components/InvoiceNumberingCard.tsx`: `STALE_SEQUENCE_COPY`, `InvoiceNumberingCard()`
+- `apps/web/app/(dashboard)/settings/_components/ListDefaultPageSizeCard.tsx`: `ListDefaultPageSizeCard()`
 - `apps/web/app/(dashboard)/settings/_components/LowStockDigestToggle.tsx`: `LowStockDigestToggle()`
 - `apps/web/app/(dashboard)/settings/_components/MailboxCard.tsx`: `EMAIL_CONNECTED_MAILBOX_ADDON`, `CONNECT_SECRET_STORAGE_KEY`, `MailboxCard()`
 - `apps/web/app/(dashboard)/settings/_components/MiniSwitch.tsx`: `MiniSwitch({…})`
@@ -459,6 +465,7 @@
 - `apps/web/app/(dashboard)/settings/_components/SettingsHub.tsx`: `type LooseCard`, `SettingsHub({…})`
 - `apps/web/app/(dashboard)/settings/_components/SettingsRail.tsx`: `SettingsRail({…})`
 - `apps/web/app/(dashboard)/settings/_components/SettingsShell.tsx`: `SettingsShell({…})`
+- `apps/web/app/(dashboard)/settings/_components/SidebarEditor.tsx`: `SidebarEditor()`
 - `apps/web/app/(dashboard)/settings/_components/StaffOrderEmailCard.tsx`: `StaffOrderEmailCard()`
 - `apps/web/app/(dashboard)/settings/_components/StripeConnectCard.tsx`: `StripeConnectCard()`
 - `apps/web/app/(dashboard)/settings/_components/invoice-template-draft.ts`: `type TemplateValues`, `savedValues(sections, invoice, settings)`, `switchChecked(c, stored)`, `switchStored(c, checked)`, `editedFields(saved, edits)`, `interface PatchBodies`, `toPatchBodies(sections, saved, edits)`
@@ -504,3 +511,4 @@
 - `apps/web/app/(dashboard)/vendor-bills/_components/ProductCombobox.tsx`: `interface ProductOption`, `interface ProductComboboxValue`, `ProductCombobox({…})`
 - `apps/web/app/(dashboard)/vendor-bills/page.tsx`: `ExpensesPage()`
 - `apps/web/app/(dashboard)/vendor-bills/po-ledger-total.ts`: `type POLedgerItem`, `interface PORow`, `poTotal(po)`
+- `apps/web/app/(dashboard)/vendor-bills/po-status.ts`: `PO_STATUS_FILTERS`, `billablePurchaseOrders(pos)`
