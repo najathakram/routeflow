@@ -36,10 +36,10 @@ import { linesPriceAtCustomerTier } from "./driver-line-price";
 /**
  * units_v1 (A1) — everything `updateOrderItems` needs to touch a unit-aware line, kept out of
  * `orders.service.ts` to fit its size ratchet. The method itself keeps exactly ONE literal call to
- * `resolveLineUnits` (the AST proof in `unit-line-writers.ast.spec.ts` only walks class methods,
- * B635) — resolved ONCE per dto item, up front, into a map; every write site below just reads its
- * own row back out, so a per-Case number can never be re-derived inconsistently at a second site
- * (the B606 shape).
+ * `resolveLineUnits` (the AST call proof in `unit-line-writers.ast.spec.ts` reads class methods;
+ * this file is not one of its FREE_WRITER_FILES) — resolved ONCE per dto item, up front, into a
+ * map; every write site below just reads its own row back out, so a per-Case number can never be
+ * re-derived inconsistently at a second site (the B606 shape).
  */
 
 type LineLike = {
@@ -364,10 +364,9 @@ function snapshotOfHeldLine(
 }
 
 /**
- * B635: this function's own `tx.orderItem.create` call is itself invisible to
- * `unit-line-writers.ast.spec.ts`'s scanner — it only inspects methods inside a class. Filed, not
- * fixed here (do not widen the scanner in this PR); `updateOrderItems`'s literal `resolveLineUnits`
- * call is what the AST proof actually pins today.
+ * This function's own `tx.orderItem.create` call is listed in `unit-line-writers.ast.spec.ts`'s
+ * KNOWN_UNSCANNED_FREE_WRITERS baseline (seen, not classified); `updateOrderItems`'s literal
+ * `resolveLineUnits` call is what the AST proof pins.
  *
  * Replace-all create + diff-ADD (both create a brand-new order line).
  */

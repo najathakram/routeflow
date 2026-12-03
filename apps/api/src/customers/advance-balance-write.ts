@@ -18,6 +18,11 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
 /** The suffix a run reversal stamps on `reference`; a reversed advance takes no debit and no credit. */
 export const REVERSED_SUFFIX = ":REVERSED";
 
+/** Is this advance reversed (its reference carries the `:REVERSED` stamp)? The one in-memory test; a null reference is not. */
+export function isReversedAdvance(advance: { reference?: string | null }): boolean {
+  return (advance.reference ?? "").endsWith(REVERSED_SUFFIX);
+}
+
 /** `reference` is nullable, so "not reversed" must keep a null reference. */
 const NOT_REVERSED = {
   OR: [{ reference: null }, { NOT: { reference: { endsWith: REVERSED_SUFFIX } } }],
@@ -93,7 +98,7 @@ export async function reverseAdvanceBalanceInTx(
 ): Promise<number> {
   const { count } = await tx.advancePayment.updateMany({
     where: { id: read.id, balance: read.balance, reference: read.reference },
-    data: { balance: 0, reference: `${read.reference}${REVERSED_SUFFIX}` },
+    data: { balance: 0, reference: `${read.reference ?? ""}${REVERSED_SUFFIX}` }, // C3: a null reference stamps ":REVERSED"
   });
   return count;
 }

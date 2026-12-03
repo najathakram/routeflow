@@ -11,8 +11,10 @@ import * as ts from "typescript";
  * (common/after-commit.ts). Credit notes already emit outside the tx (B343); this pins that.
  */
 const SRC = path.resolve(__dirname, "..");
-// withPaymentEditRef (row 752, payment-edit-ref.ts) opens updatePayment's withAfterCommit under the payment-ref lock
-const TX_OPENERS = /(^|\.)(tenantTransaction|\$transaction|withAfterCommit|withPaymentEditRef)$/;
+// withPaymentEditRef (row 752, payment-edit-ref.ts) opens updatePayment's withAfterCommit under the payment-ref lock;
+// runCheckStatusTx (W-1473 C3, check-bounce.ts) opens setCheckStatus's withAfterCommit under the check's customer lock
+const TX_OPENERS =
+  /(^|\.)(tenantTransaction|\$transaction|withAfterCommit|withPaymentEditRef|runCheckStatusTx)$/;
 const DIRECT_EMIT = /(^|\.)gateway\.emit\w+$/;
 
 /** The folders a payments body may live in: invoices/ today, payments/ once C1b moves it (db-path-gate.spec GUARDED). */
@@ -108,8 +110,17 @@ describe("#2175 tripwire: no gateway.emit* inside a transaction callback", () =>
     expect(invoicesTotal(deferRe)).toBe(7);
     // + voidPayment's wrapper (lock, window check, then voidPaymentInTx on the same `after`)
     expect(invoicesTotal(/withAfterCommit\((?:this|deps)\.prisma, async \(tx, after\) =>/g)).toBe(
-      5,
+      4,
     );
+    // + setCheckStatus (W-1473 C3): its transaction is opened by runCheckStatusTx, a TX_OPENER above
+    expect(
+      invoicesTotal(
+        /runCheckStatusTx\((?:this|deps)\.prisma, args, async \(tx, after, bounce\) =>/g,
+      ),
+    ).toBe(1);
+    const bounceOpener =
+      "checkBounce.runCheckStatusTx(p, a, async (tx, after, bounce) => { this.gateway.emitInvoiceUpdated(t, p); });";
+    expect(emitsInsideTx("control.ts", bounceOpener)).toHaveLength(1);
     // + updatePayment (row 752): its transaction is opened by withPaymentEditRef, a TX_OPENER above
     expect(
       invoicesTotal(
