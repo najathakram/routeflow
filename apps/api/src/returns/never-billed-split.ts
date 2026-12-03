@@ -88,9 +88,25 @@ export interface FreezeItem {
 /** A split already frozen on the SAME order by another live return (its items). */
 export interface FrozenElsewhere {
   productId: string;
+  /** as stored: a STANDARD row in its line's unit (three places), an INLINE row in pieces */
   neverBilledQty: unknown;
   sourceOrderItemId?: string | null;
+  /** REG-F8R3: the split in PIECES, set by the reader that knows the row's kind and pack; the pools subtract this */
+  pieces?: number;
 }
+
+/**
+ * REG-F8R3 (SA round-3 spec, 2026-12-03): a STANDARD split in pieces. It is stored three places in the line's unit, so a
+ * pack above 1 reads back as `Math.round(neverBilledQty x f)`, exact for whole pieces up to a pack of 1000. A pack of 1 (kg)
+ * is as stored. B1621's reader absorbs this when STANDARD rows store exact pieces.
+ */
+export function frozenPiecesOf(row: { neverBilledQty: unknown }, f: number): number {
+  const nb = Number(row.neverBilledQty ?? 0);
+  return f > 1 ? Math.round(nb * f) : nb;
+}
+
+/** A product's pieces per line unit for the pools; null = no single pack (that product has no pool). */
+export type PoolFactorOf = (productId: string) => number | null;
 
 /**
  * SA-1420 (SA-C, SA-B co-sign): what the creditable invoices CHARGED, in each order line's own unit. `byLine` keys an invoice
@@ -118,9 +134,14 @@ export function lineNeverBilled(
 }
 
 /**
- * #4943 R-1357 (SA conformance note on the F8 ruling): the never-billed pools `freezeNeverBilled` takes from, per product and per
- * line, in each line's own unit and UNROUNDED. The one pool rule: the STANDARD receive takes from it through `freezeNeverBilled`
- * (which rounds its takes to three places in the line's unit), and the INLINE take converts the product pool once into pieces.
+ * The never-billed pools `freezeNeverBilled` and the INLINE take draw from, per product and per line, in PIECES and
+ * unrounded (#4943 R-1357, REG-F8R3 round-3 spec). Every input is pieces before it joins a pool, and nothing is rounded in
+ * the line's unit on the way:
+ * - the line gap (`lineNeverBilled`) and an invoiced qty that names no line: line unit x `factorOf`, as booked;
+ * - `offLine`, the B1531 shelf gap: already pieces (`shelfGapByProduct`);
+ * - a split another live return froze: its `pieces` (the reader sets it: `frozenPiecesOf` for a STANDARD row, the stored
+ *   pieces for an INLINE row), else `frozenPiecesOf(row, f)`.
+ * A product whose factor is null has no pool. `factorOf` defaults to 1 (a caller whose lines count pieces).
  */
 export function neverBilledPools(
   lines: readonly FreezeLine[],
@@ -128,28 +149,35 @@ export function neverBilledPools(
   frozenElsewhere: readonly FrozenElsewhere[],
   invoiced: InvoicedQty = { byLine: new Map(), unattributed: new Map() },
   offLine: ReadonlyMap<string, number> = new Map(),
+  factorOf: PoolFactorOf = () => 1,
 ): { productPool: Map<string, number>; linePool: Map<string, number> } {
   const productPool = new Map<string, number>();
   const linePool = new Map<string, number>();
   for (const li of lines) {
     if (li.status === "CANCELLED" || !li.productId) continue;
-    const gap = lineNeverBilled(li, basis, invoiced.byLine.get(li.id) ?? 0);
+    const f = factorOf(li.productId);
+    if (f == null) continue;
+    const gap = lineNeverBilled(li, basis, invoiced.byLine.get(li.id) ?? 0) * f;
     linePool.set(li.id, gap + (offLine.get(li.productId) ?? 0));
     productPool.set(li.productId, (productPool.get(li.productId) ?? 0) + gap);
   }
   // a product dropped from the draft (no live line) has a pool of its gap alone: all of it never billed
   for (const [productId, q] of offLine)
-    if (q > EPS) productPool.set(productId, (productPool.get(productId) ?? 0) + q);
+    if (q > EPS && factorOf(productId) != null)
+      productPool.set(productId, (productPool.get(productId) ?? 0) + q);
   for (const [productId, q] of invoiced.unattributed) {
-    if (productPool.has(productId) && q > EPS)
-      productPool.set(productId, productPool.get(productId)! - q);
+    const f = factorOf(productId);
+    if (productPool.has(productId) && q > EPS && f != null)
+      productPool.set(productId, productPool.get(productId)! - q * f);
   }
-  for (const f of frozenElsewhere) {
-    const nb = Number(f.neverBilledQty ?? 0);
+  for (const row of frozenElsewhere) {
+    const f = factorOf(row.productId);
+    if (f == null) continue;
+    const nb = row.pieces ?? frozenPiecesOf(row, f);
     if (!(nb > EPS)) continue;
-    productPool.set(f.productId, (productPool.get(f.productId) ?? 0) - nb);
-    if (f.sourceOrderItemId && linePool.has(f.sourceOrderItemId))
-      linePool.set(f.sourceOrderItemId, linePool.get(f.sourceOrderItemId)! - nb);
+    productPool.set(row.productId, (productPool.get(row.productId) ?? 0) - nb);
+    if (row.sourceOrderItemId && linePool.has(row.sourceOrderItemId))
+      linePool.set(row.sourceOrderItemId, linePool.get(row.sourceOrderItemId)! - nb);
   }
   return { productPool, linePool };
 }
@@ -160,9 +188,11 @@ export function neverBilledPools(
  * (SA-1042). Splits other live returns already froze come off first, so two receives cannot both take one gap (the caller
  * reads them under the Order lock). Items are taken in order; a cancelled line has no gap. SA-1420: a gap is never-CHARGED
  * (`lineNeverBilled`), and an invoiced qty that names no line comes off its product's pool.
- * B1531: `offLine` is, per product, what left the shelf beyond what its lines still say (`shelfGapByProduct`, in the line's
- * unit): a line lowered to the bill after delivery no longer shows those pieces, and none of them was billed. It joins the
+ * B1531: `offLine` is, per product, what left the shelf beyond what its lines still say (`shelfGapByProduct`, in PIECES):
+ * a line lowered to the bill after delivery no longer shows those pieces, and none of them was billed. It joins the
  * product's pool and each of its line pools (a SALE row names no line), so the product pool bounds the total.
+ * REG-F8R3: the take is in PIECES. An item's pieces are `qty x f` (as booked); the pools deduct the pieces taken; the
+ * returned (stored) value is `r3(pieces / f)` in the line's unit until B1621 stores pieces. A product with no pack takes 0.
  */
 export function freezeNeverBilled(
   items: readonly FreezeItem[],
@@ -171,6 +201,7 @@ export function freezeNeverBilled(
   frozenElsewhere: readonly FrozenElsewhere[],
   invoiced: InvoicedQty = { byLine: new Map(), unattributed: new Map() },
   offLine: ReadonlyMap<string, number> = new Map(),
+  factorOf: PoolFactorOf = () => 1,
 ): Map<string, number> {
   const { productPool, linePool } = neverBilledPools(
     lines,
@@ -178,14 +209,20 @@ export function freezeNeverBilled(
     frozenElsewhere,
     invoiced,
     offLine,
+    factorOf,
   );
   const out = new Map<string, number>();
   for (const it of items) {
-    let take = Math.max(0, Math.min(Number(it.qty ?? 0), productPool.get(it.productId) ?? 0));
+    const f = factorOf(it.productId);
+    if (f == null) {
+      out.set(it.id, 0);
+      continue;
+    }
+    let take = Math.max(0, Math.min(Number(it.qty ?? 0) * f, productPool.get(it.productId) ?? 0));
     if (it.sourceOrderItemId)
       take = Math.max(0, Math.min(take, linePool.get(it.sourceOrderItemId) ?? 0));
-    take = r3(take);
-    out.set(it.id, take);
+    take = r3(take); // pieces: float hygiene only
+    out.set(it.id, r3(take / f));
     if (take <= EPS) continue;
     productPool.set(it.productId, (productPool.get(it.productId) ?? 0) - take);
     if (it.sourceOrderItemId && linePool.has(it.sourceOrderItemId))

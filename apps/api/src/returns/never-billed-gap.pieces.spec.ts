@@ -3,32 +3,15 @@
  * a fraction of a box, the freeze rounded it to three places in BOXES, and on some packs a whole-piece request froze a fraction of
  * a piece as never billed (pack 48: 4 pieces froze 3.984; pack 60: 2 pieces froze 1.98), so the rest of that piece got credited.
  */
+import * as fs from "node:fs";
+import * as path from "node:path";
 import type { DeliveredBasis } from "../invoices/delivered-basis-by-line";
-import { freezeNeverBilled } from "./never-billed-split";
 import {
-  gapFactorOf,
+  freezeFromGap,
   readNeverBilledGap,
   takeNeverBilledPieces,
   type NeverBilledGap,
 } from "./never-billed-gap";
-
-/**
- * The STANDARD receive's freeze over a read gap. The head's `freezeNeverBilled` took six arguments and judged in line units;
- * the round-3 spec adds the factor lookup (pieces end to end). The seam is typed loosely so this file runs at both heads.
- */
-const freezeFromGap = (
-  gap: NeverBilledGap,
-  items: Array<{ id: string; productId: string; qty: number }>,
-) =>
-  (freezeNeverBilled as unknown as (...a: unknown[]) => Map<string, number>)(
-    items,
-    gap.lines,
-    gap.basis,
-    gap.others,
-    gap.invoiced,
-    gap.offLine,
-    (p: string) => gapFactorOf(gap, p),
-  );
 
 const basis = (rows: Record<string, number>): DeliveredBasis => ({
   hasMutations: Object.keys(rows).length > 0,
@@ -232,4 +215,33 @@ describe("REG-F8R3 never-billed pools are counted in pieces end to end", () => {
       expect(takeNeverBilledPieces(gap, "P", pack - j)).toBe(pack - j);
     },
   );
+});
+
+describe("REG-F8R3 structural pin (G4 class: boxes rounded upstream of a pieces decision)", () => {
+  /** Each `r3(...)` call's argument in code (comments stripped), parentheses balanced. */
+  function r3Args(source: string): string[] {
+    const code = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+    const out: string[] = [];
+    for (let i = code.indexOf("r3("); i !== -1; i = code.indexOf("r3(", i + 3)) {
+      if (/[\w$.]/.test(code[i - 1] ?? "")) continue; // `xr3(` / `.r3(` are other names
+      let depth = 0;
+      let j = i + 2;
+      for (; j < code.length; j++) {
+        if (code[j] === "(") depth++;
+        else if (code[j] === ")" && --depth === 0) break;
+      }
+      out.push(code.slice(i + 3, j));
+    }
+    return out;
+  }
+
+  it("never-billed-gap.ts has no r3( that divides (a pieces count is never rounded in the line's unit)", () => {
+    const src = fs.readFileSync(path.join(__dirname, "never-billed-gap.ts"), "utf8");
+    expect(r3Args(src).filter((a) => a.includes("/"))).toEqual([]);
+  });
+
+  it("the pin sees a dividing r3( (positive control)", () => {
+    expect(r3Args("const x = r3(g.pieces / g.factor); // r3(a / b)").length).toBe(1);
+    expect(r3Args("const x = r3(g.pieces / g.factor);")[0]).toContain("/");
+  });
 });

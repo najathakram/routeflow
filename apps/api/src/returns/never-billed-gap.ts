@@ -1,8 +1,8 @@
 /**
  * F8 (SA plan-w1475 Lens ruling 12-02, owner R3 = A): the ONE read of an order's never-billed gap. The STANDARD truck receive
  * (`ReturnsService.freezeNeverBilledSplit`) and the INLINE capture (the quote engine, under the capture's locks) both read it here
- * and both take from the one pool rule (`neverBilledPools`: the STANDARD receive through `freezeNeverBilled` in line units, the
- * INLINE take in pieces), so the two doors can never count one gap twice or by two rules.
+ * and both take from the one pool rule (`neverBilledPools`, in PIECES: the STANDARD receive through `freezeFromGap`, the
+ * INLINE take through `takeNeverBilledPieces`), so the two doors can never count one gap twice or by two rules.
  *
  * The gap of an order, per line, is `lineNeverBilled` (what left the shelf past what was charged, SA-1420 / IF-1S Amendment 1)
  * plus the product's shelf gap (B1531), less the never-billed pieces live returns already froze on it:
@@ -13,7 +13,6 @@
  *
  * Read it under the order's row lock when the caller takes from it (the receive holds it; the capture takes it per source order).
  */
-import { normalizeBoxesPieces } from "@routeflow/pricing";
 import { deliveredBasisByLine, type DeliveredBasis } from "../invoices/delivered-basis-by-line";
 import { CREDIT_SOURCE_EXCLUDED } from "../invoices/invoice-status-sets";
 import { piecesPerQtyOf } from "../credit-notes/line-credit-headroom";
@@ -25,27 +24,26 @@ import {
 } from "./returns-pieces.util";
 import type { ProductPackBasis } from "./returns-restock-pieces";
 import {
+  freezeNeverBilled,
+  frozenPiecesOf,
   neverBilledPools,
+  type FreezeItem,
   type FreezeLine,
   type FrozenElsewhere,
   type InvoicedQty,
 } from "./never-billed-split";
 
 const EPS = 1e-6;
+/** REG-F8R3: `Math.round(r3(j / f) * f) === j` holds for every pack up to 1000; a bigger pack takes no INLINE gap. */
+const MAX_PIECE_PACK = 1000;
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
-/**
- * Pieces are whole. A piece count that came back through the line's unit (a box of 12 holds 0.083 of a box per piece, so 1 piece
- * reads 0.996) snaps to the whole piece; anything else keeps three places.
- */
-export const snapPieces = (n: number): number =>
-  Math.abs(n - Math.round(n)) < 0.01 ? Math.round(n) : r3(n);
 /** The statuses whose frozen split no longer holds a gap (the receive's filter, unchanged). */
 const DEAD = ["CANCELLED", "REJECTED"];
 
 export interface NeverBilledGap {
   lines: FreezeLine[];
   basis: DeliveredBasis;
-  /** Splits live returns already froze on this order, in the line's own unit (INLINE pieces converted, never rounded). */
+  /** Splits live returns already froze on this order, each with its `pieces` (REG-F8R3: the pools subtract pieces). */
   others: FrozenElsewhere[];
   invoiced: InvoicedQty;
   offLine: Map<string, number>;
@@ -182,16 +180,22 @@ export async function readNeverBilledGap(
     standardFrozen: [],
     inlinePieces: new Map(),
   };
-  // B1531: each product's shelf gap, in the line's unit; an unresolved product adds nothing (a truck return of it is refused)
+  // B1531: each product's shelf gap, in PIECES (REG-F8R3: never divided into the line's unit and rounded); an unresolved
+  // product adds nothing (a truck return of it is refused)
   for (const [productId, g] of shelfGapByProduct(lines, bookedOut, packBases))
     if ("pieces" in g && g.pieces > 0) {
-      gap.offLine.set(productId, r3(g.pieces / g.factor));
+      gap.offLine.set(productId, g.pieces);
       gap.shelfFactor.set(productId, g.factor);
     }
   for (const row of frozen as any[]) {
     if (row.return?.kind !== "INLINE") {
-      gap.others.push(row);
-      gap.standardFrozen.push(row);
+      // a STANDARD split is stored three places in the line's unit: its pieces read back whole (`frozenPiecesOf`)
+      const standard = {
+        ...row,
+        pieces: frozenPiecesOf(row, gapFactorOf(gap, row.productId) ?? 1),
+      };
+      gap.others.push(standard);
+      gap.standardFrozen.push(standard);
       continue;
     }
     // an INLINE split is in pieces; a pack this order cannot resolve counts it 1:1 (the capture froze it only with a known pack)
@@ -201,7 +205,7 @@ export async function readNeverBilledGap(
   return gap;
 }
 
-/** An INLINE split (pieces) joins the take function's frozen list in the line's unit, unrounded, and the pieces tally as is. */
+/** An INLINE split joins the frozen list in PIECES, as stored (no division), and the pieces tally. */
 function recordInlineSplit(
   gap: NeverBilledGap,
   productId: string,
@@ -209,8 +213,7 @@ function recordInlineSplit(
   sourceOrderItemId: string | null,
 ): void {
   if (!(pieces > EPS)) return;
-  const f = gapFactorOf(gap, productId) ?? 1;
-  gap.others.push({ productId, neverBilledQty: pieces / f, sourceOrderItemId });
+  gap.others.push({ productId, neverBilledQty: pieces, pieces, sourceOrderItemId });
   gap.inlinePieces.set(productId, (gap.inlinePieces.get(productId) ?? 0) + pieces);
 }
 
@@ -228,36 +231,54 @@ export function takeNeverBilledPieces(
   if (!(pieces > EPS)) return 0;
   const f = gapFactorOf(gap, productId);
   if (f == null) return 0;
-  // #4943 R-1357: pieces end to end. The product pool (line units, unrounded) converts ONCE into pieces; the request is never
-  // divided into a fraction of a box and nothing is snapped. A boxed product's pieces are whole (`normalizeBoxesPieces`, which
-  // keeps whole pieces and never rounds up past what the pool holds).
+  // #4943 R-1357, REG-F8R3: pieces end to end. Every pool input is pieces (`neverBilledPools` with the order's packs), so
+  // r3 here is float hygiene on a pieces value, and a boxed product's pieces are whole (floor: never past what the pool
+  // holds). A pack above 1000 takes nothing (priced as before) until B1621.
+  if (f > MAX_PIECE_PACK) return 0;
   const { productPool } = neverBilledPools(
     gap.lines,
     gap.basis,
     gap.others,
     gap.invoiced,
     gap.offLine,
+    (p) => gapFactorOf(gap, p),
   );
-  const avail = r3((productPool.get(productId) ?? 0) * f);
+  const avail = r3(productPool.get(productId) ?? 0);
   if (!(avail > EPS)) return 0;
-  const whole = f > 1 ? normalizeBoxesPieces({ qty: avail, unitsPerBox: f }).qty : avail;
-  const taken = Math.min(pieces, whole);
+  const taken = Math.min(pieces, f > 1 ? Math.floor(avail) : avail);
   if (!(taken > EPS)) return 0;
   recordInlineSplit(gap, productId, taken, null);
   return taken;
 }
 
 /**
- * Never-billed pieces already frozen on the order, per product, in pieces (both kinds): the billed supply leaves them out. INLINE
- * splits count as stored (pieces); STANDARD splits convert from the line's unit and snap to whole pieces.
+ * Never-billed pieces already frozen on the order, per product, in pieces (both kinds): the billed supply leaves them out.
+ * Each split carries its pieces from the reader (INLINE as stored; STANDARD through `frozenPiecesOf`, whole on a pack).
  */
 export function frozenPiecesByProduct(gap: NeverBilledGap): Map<string, number> {
-  const out = new Map<string, number>(gap.inlinePieces);
-  for (const f of gap.standardFrozen) {
-    const nb = Number(f.neverBilledQty ?? 0);
-    if (!(nb > EPS)) continue;
-    out.set(f.productId, (out.get(f.productId) ?? 0) + nb * (gapFactorOf(gap, f.productId) ?? 1));
+  const out = new Map<string, number>();
+  for (const row of gap.others) {
+    const n = row.pieces ?? frozenPiecesOf(row, gapFactorOf(gap, row.productId) ?? 1);
+    if (n > EPS) out.set(row.productId, r3((out.get(row.productId) ?? 0) + n));
   }
-  for (const [productId, n] of out) out.set(productId, snapPieces(n));
   return out;
+}
+
+/**
+ * The STANDARD receive's freeze over a read gap: `freezeNeverBilled` with the order's packs, so its pools and take are in
+ * pieces (REG-F8R3). Returns each item's never-billed qty in its line's unit, as stored.
+ */
+export function freezeFromGap(
+  gap: NeverBilledGap,
+  items: readonly FreezeItem[],
+): Map<string, number> {
+  return freezeNeverBilled(
+    items,
+    gap.lines,
+    gap.basis,
+    gap.others,
+    gap.invoiced,
+    gap.offLine,
+    (p) => gapFactorOf(gap, p),
+  );
 }

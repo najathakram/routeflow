@@ -137,13 +137,12 @@ import { ledgerDocumentTargets, lockLedgerDocumentRows } from "../regulated/ledg
 import { lockReturnCustomer } from "./return-customer-lock";
 import {
   billedPart,
-  freezeNeverBilled,
   takesNeverBilledFirst,
   neverDeliveredMessage,
   splitReturnItems,
 } from "./never-billed-split";
 import { NO_PRIOR_BILLED, priorBilledOnOrder, type PriorBilled } from "./prior-billed";
-import { readNeverBilledGap } from "./never-billed-gap";
+import { freezeFromGap, readNeverBilledGap } from "./never-billed-gap";
 import { openNeverInvoicedPool, takeFromPool } from "./never-invoiced-pool";
 
 /** The order-line columns `create()` reads: the pack evidence the piece-axis cap reads (SA-158), price, and the line's name. */
@@ -961,14 +960,8 @@ export class ReturnsService {
     ret: { id: string; orderId: string | null; items: any[] },
   ) {
     const gap = await readNeverBilledGap(tx, ret.orderId as string, { excludeReturnId: ret.id });
-    const frozen = freezeNeverBilled(
-      ret.items,
-      gap.lines,
-      gap.basis,
-      gap.others,
-      gap.invoiced,
-      gap.offLine,
-    );
+    // REG-F8R3: the freeze runs in pieces with the order's packs (`freezeFromGap`); it returns the line unit, as stored
+    const frozen = freezeFromGap(gap, ret.items);
     const out: any[] = [];
     for (const it of ret.items) {
       const take = frozen.get(it.id) ?? 0;
