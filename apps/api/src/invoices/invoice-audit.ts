@@ -1,4 +1,5 @@
 import { OVERPAID_EPSILON, roundMoney } from "@routeflow/pricing";
+import type { InvoiceRevisionSource } from "@routeflow/types";
 import { currentImpersonatedBy } from "../tenant/impersonation-context";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { sumConfirmed } from "./payment-predicates";
@@ -97,7 +98,7 @@ const paidOf = (v: { payments?: unknown }) =>
 function writeRevised(
   tx: AuditTx,
   p: {
-    source: "invoice-edit" | "order-edit";
+    source: InvoiceRevisionSource;
     invoiceId: string;
     orderId?: string | null;
     actor: string | null;
@@ -108,7 +109,8 @@ function writeRevised(
     after: RevisionView;
     paid: number | null;
     linesChanged: number;
-    extra?: object;
+    /** B1611: an extra's `source` (the sale edit's) overrides the writer's, so it is a shared source too. */
+    extra?: { source?: InvoiceRevisionSource } & Record<string, unknown>;
   },
 ) {
   const meta = {
@@ -241,7 +243,7 @@ export async function auditRestatement(
     linesChanged: number;
     /** External money only: the overpaid judge's basis. */
     paid: number;
-    extra?: Record<string, unknown>;
+    extra?: { source?: InvoiceRevisionSource } & Record<string, unknown>;
   },
 ) {
   const invoiceId = p.before.id;

@@ -450,10 +450,10 @@ function pushFixture(hookText: string, auditSource?: string, withChecker = true)
   git(remote, "init", "-q", "--bare");
   git(fx.dir, "remote", "add", "origin", remote);
   fs.mkdirSync(path.join(fx.dir, "scripts"), { recursive: true });
-  fs.copyFileSync(
-    path.join(REPO_ROOT, "scripts", "push-guard.mjs"),
-    path.join(fx.dir, "scripts", "push-guard.mjs"),
-  );
+  // push-guard, then the fix-revert probe marker guard the hook runs right after it.
+  for (const f of ["push-guard.mjs", "red-probe-guard.mjs"]) {
+    fs.copyFileSync(path.join(REPO_ROOT, "scripts", f), path.join(fx.dir, "scripts", f));
+  }
   if (withChecker) {
     // The hook runs the REAL G0 leak checker first (fail-closed): copy it and its lib, and write a dummy
     // patterns file (matches nothing) into the fixture's git-common-dir.

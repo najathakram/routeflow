@@ -46,6 +46,7 @@ import {
   currentBranch,
   decideScope,
   fastStampLine,
+  prScopeInput,
   isFastMode,
   isStaticMode,
   STATIC_NOT_PROOF_LINE,
@@ -311,6 +312,7 @@ function runMoveFixture() {
 }
 
 const gitRoot = ROOT;
+const ciYmlText = readFileSync(join(ROOT, ".github", "workflows", "ci.yml"), "utf8");
 const someFiles = ["apps/web/lib/a.ts"];
 check(
   "S6a FULL_VERIFY=1 is the only override -> full",
@@ -345,6 +347,68 @@ check(
   decideScope(gitRoot, { VERIFY_SCOPE: "full" }, { branch: "feat/x", files: someFiles, stale: [] })
     .mode,
   "scoped",
+);
+
+// ---- REG-CISCOPE (CI-SCOPE-1, panel decision 2026-12-03-ci-capacity) --------------------------
+// The chain lane's pull_request run passes resolve's base sha as an explicit input: that path skips the CI and
+// detached-HEAD full rules and stale widening (the static lane runs no jest), and nothing else ever narrows CI.
+const PR_IN = { prBase: "1a2b3c4d5e".repeat(4) };
+const ALL_STALE = ["@routeflow/api", "@routeflow/mobile", "@routeflow/pricing", "@routeflow/web"];
+const prRun = (files) =>
+  decideScope(gitRoot, { CI: "true" }, { branch: "HEAD", files, stale: ALL_STALE }, PR_IN);
+const cs1 = prRun(["apps/web/app/x.tsx"]);
+check(
+  "REG-CISCOPE-1 PR input scopes the tested merge (CI, branch HEAD and stale widening passed)",
+  [cs1.mode, cs1.workspaces?.map(shortName), cs1.prBase],
+  ["scoped", ["pricing", "web"], PR_IN.prBase],
+);
+check(
+  "REG-CISCOPE-2 no PR input (or an empty one): CI stays full",
+  [
+    decideScope(gitRoot, { CI: "true" }, { branch: "HEAD", files: someFiles, stale: [] }),
+    decideScope(gitRoot, { CI: "true" }, { branch: "HEAD", files: someFiles }, { prBase: "" }),
+  ],
+  [
+    { mode: "full", reason: "CI" },
+    { mode: "full", reason: "CI" },
+  ],
+);
+check(
+  "REG-CISCOPE-3 push and dispatch never narrow: only the chain lane's pull_request run sets the input, only CI reads it",
+  [
+    ciYmlText
+      .split("\n")
+      .filter((l) => l.includes("RF_VERIFY_PR_BASE:"))
+      .map((l) => l.trim()),
+    prScopeInput({ CI: "true", RF_VERIFY_PR_BASE: PR_IN.prBase }),
+    prScopeInput({ CI: "true", RF_VERIFY_PR_BASE: "" }),
+    prScopeInput({ CI: "true", RF_VERIFY_PR_BASE: "master" }),
+    prScopeInput({ RF_VERIFY_PR_BASE: PR_IN.prBase }),
+  ],
+  [
+    [
+      "RF_VERIFY_PR_BASE: ${{ github.event_name == 'pull_request' && matrix.lane == 'chain' && needs.resolve.outputs.base || '' }}",
+    ],
+    PR_IN,
+    {},
+    {},
+    {},
+  ],
+);
+check(
+  "REG-CISCOPE-4 relative-import reverse dependency selects api (api spec imports apps/web/lib/payment-due)",
+  prRun(["apps/web/lib/payment-due.ts"]).workspaces?.includes("@routeflow/api"),
+  true,
+);
+check(
+  "REG-CISCOPE-5 FULL_PATTERNS beat the PR input",
+  [prRun([".github/workflows/ci.yml"]).mode, prRun(["package-lock.json"]).mode],
+  ["full", "full"],
+);
+check(
+  "REG-CISCOPE-6 scripts/** selects api under the PR input",
+  prRun(["scripts/x.mjs"]).workspaces?.includes("@routeflow/api"),
+  true,
 );
 
 // ---- SP: stale campaign reports pull their workspace into an AFFECTED-scope run ----------------

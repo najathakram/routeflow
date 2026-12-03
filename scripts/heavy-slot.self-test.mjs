@@ -520,6 +520,91 @@ for (const [name, over] of [
   );
 }
 {
+  // R-1353 MAJOR: a holder that raised its own cap (graph-refresh's full run: 204+ min) is judged by THAT cap.
+  // A waiter on the default 90 min used to call it wedged at minute 95 and give up; now it waits.
+  const RAISED = 204 * 60_000;
+  const dir = mkTmp();
+  ghost(dir, { startedAt: Date.now() - 120 * 60_000, maxHoldMs: RAISED });
+  let ran = false;
+  let err = null;
+  try {
+    await withHeavySlot(
+      { label: "patient", branch: "b", dir, env: {}, maxWaitMs: 300, ...FAST, ...NO_LOG },
+      async () => {
+        ran = true;
+      },
+    );
+  } catch (e) {
+    err = e;
+  }
+  check(
+    "I5f a waiter on the default 90 min cap waits for a holder whose own cap is 204 min (at 120 min it is not " +
+      "wedged): it times out on its own max wait, never on the hold cap",
+    [
+      ran,
+      err instanceof HeavySlotTimeout,
+      /gave up after/.test(err?.message ?? ""),
+      /hold cap/.test(err?.message ?? ""),
+    ],
+    [false, true, true, false],
+  );
+  // Past its own cap and grace (204 + 5 min) the same holder is wedged, and the message names its cap.
+  const dirOver = mkTmp();
+  ghost(dirOver, { startedAt: Date.now() - 215 * 60_000, maxHoldMs: RAISED });
+  let errOver = null;
+  try {
+    await withHeavySlot(
+      {
+        label: "patient",
+        branch: "b",
+        dir: dirOver,
+        env: {},
+        maxWaitMs: 60_000,
+        ...FAST,
+        ...NO_LOG,
+      },
+      async () => {},
+    );
+  } catch (e) {
+    errOver = e;
+  }
+  check(
+    "I5g a raised-cap holder past its own cap and grace is still wedged, and the message names its 204 min cap",
+    [
+      errOver instanceof HeavySlotTimeout,
+      /over the 204\.00 min hold cap/.test(errOver?.message ?? ""),
+    ],
+    [true, true],
+  );
+  check(
+    "I5h status judges a holder by the cap in its lock entry, not the reader's own",
+    [formatStatus(dir).includes("OVER HOLD CAP"), formatStatus(dirOver).includes("OVER HOLD CAP")],
+    [false, true],
+  );
+  // The grant writes the holder's cap into the lock, and the heartbeat keeps it.
+  const dirW = mkTmp();
+  let seen = null;
+  await withHeavySlot(
+    {
+      label: "raised",
+      branch: "b",
+      dir: dirW,
+      env: { RF_HEAVY_SLOT_MAX_HOLD_MIN: "204" },
+      ...FAST,
+      ...NO_LOG,
+    },
+    async () => {
+      await new Promise((r) => setTimeout(r, 80)); // a few heartbeats rewrite the lock
+      seen = JSON.parse(readFileSync(lockFile(dirW), "utf8")).maxHoldMs;
+    },
+  );
+  check(
+    "I5i the lock entry records the holder's maxHoldMs and keeps it across heartbeats",
+    seen,
+    RAISED,
+  );
+}
+{
   const dir = mkTmp();
   ghost(dir, { token: "T-held" });
   let ctxSeen = null;

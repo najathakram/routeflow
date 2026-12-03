@@ -39,6 +39,20 @@ import { entitlementAuthorityFromEntitlements } from "../testing/entitlement-aut
 import { pickupTenderGroupId } from "../orders/counter-sale/pickup-tender-group";
 import { TILL_ADMIN } from "../testing/till-user";
 
+import * as checkBounce from "./check-bounce";
+import { withAfterCommit as openTx } from "../common/after-commit";
+
+// W-1473 C3: these pins drive setCheckStatus's own clicked-row path on a mocked client (rows without relations), so the
+// whole-check plan is off here (the same transaction, no customer lock, a null plan); check-bounce.db.spec.ts and
+// check-bounce.spec.ts pin the plan, its locks and its writes.
+beforeEach(() => {
+  jest
+    .spyOn(checkBounce, "runCheckStatusTx")
+    .mockImplementation((prisma: any, _args, fn) =>
+      openTx(prisma, (tx, after) => fn(tx, after, null)),
+    );
+});
+
 const WINDOW = { start: new Date("2026-10-08T05:00:00Z"), end: new Date("2026-10-09T05:00:00Z") };
 const INSIDE = new Date("2026-10-08T17:30:00Z");
 const AFTER = new Date("2026-10-09T09:00:00Z");
