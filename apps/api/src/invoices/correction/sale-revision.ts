@@ -7,10 +7,10 @@ import { assertSalesNotLockedForEdit } from "../../regulated/filing-lock";
 import {
   correctIssuedMatters,
   invoiceEditDecision,
+  paymentCountsOf,
   readCorrectIssued,
 } from "../invoice-edit-policy";
 import { assertInvoiceCurrent, invoiceEditRefusal } from "../locked-invoice-edit";
-import { CONFIRMED_STATUS } from "../payment-predicates";
 
 /**
  * IF-1S PR 3: what a sale correction sent through PATCH /invoices/:id carries into the order edit. Never a transaction:
@@ -111,11 +111,7 @@ export function saleRevisionOf(
           code: API_ERROR_CODES.TENANT_CONTEXT_REQUIRED,
           message: "A sale edit was judged without a business. This is a RouteFlow bug.",
         });
-      const live = (invoice.payments ?? []).filter((p) => p.status !== "VOID");
-      const payments = {
-        live: live.length,
-        confirmed: live.filter((p) => p.status === CONFIRMED_STATUS).length,
-      };
+      const payments = paymentCountsOf(invoice.payments ?? []);
       const status = String(invoice.status);
       const d = invoiceEditDecision(
         {

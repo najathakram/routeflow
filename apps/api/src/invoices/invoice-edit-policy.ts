@@ -284,6 +284,19 @@ type InvoiceForInputs = {
 };
 
 /**
+ * The payment counts the decision reads, from the invoice's payment rows. The invoice door and the sale seam
+ * (`SaleRevision.assertEditable`) both use this one predicate.
+ */
+export function paymentCountsOf(rows: ReadonlyArray<{ status?: unknown }>): {
+  live: number;
+  confirmed: number;
+} {
+  // scan-ok: draft-payment-not-void — existence counts on payment rows, not a money sum: a pending row blocks too.
+  const live = rows.filter((p) => p.status !== "VOID");
+  return { live: live.length, confirmed: live.filter((p) => p.status === CONFIRMED_STATUS).length };
+}
+
+/**
  * Every read the decision needs, through `db` = the tenant-scoped client or the tenant transaction (never the base
  * client). The caller has already passed the admin check. `preloaded.payments` is the lock's own read, reused so a
  * save judges the rows it holds under the lock.
@@ -299,12 +312,7 @@ export async function loadInvoiceEditInputs(
   const rows: ReadonlyArray<{ status?: unknown }> =
     preloaded?.payments ??
     (await db.invoicePayment.findMany({ where: { invoiceId: inv.id }, select: { status: true } }));
-  // scan-ok: draft-payment-not-void — existence counts on payment rows, not a money sum: a pending row blocks too.
-  const live = rows.filter((p) => p.status !== "VOID");
-  const payments = {
-    live: live.length,
-    confirmed: live.filter((p) => p.status === CONFIRMED_STATUS).length,
-  };
+  const payments = paymentCountsOf(rows);
 
   const requests: Array<{ kind: string }> = await db.buyerPaymentRequest.findMany({
     where: { customerId: inv.customerId, status: { in: ["PENDING", "SETTLING"] } },
