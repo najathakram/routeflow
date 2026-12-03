@@ -1,8 +1,8 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { TenantStatus } from "@prisma/client";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
-import { ADMIN_AUDIT_ENTITY, AdminAuditAction } from "../platform-admin/audit-actions.constant";
 import { LeaderCron } from "../common/cron-lock";
+import { OwnerAlertService } from "../email/owner-alert.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { BillingNotificationService } from "./billing-notification.service";
 import { ActiveNoCardFlagService } from "./active-no-card-flag.service";
@@ -47,6 +47,7 @@ export class PaymentDueNoticeCron {
     private readonly notifications: BillingNotificationService,
     private readonly subscriptions: SubscriptionService,
     private readonly activeNoCard: ActiveNoCardFlagService,
+    private readonly ownerAlerts: OwnerAlertService,
   ) {}
 
   @LeaderCron("10 * * * *", "billing.paymentDueNotice")
@@ -97,41 +98,10 @@ export class PaymentDueNoticeCron {
       cursor = page[page.length - 1].id;
     }
     this.logger.log(`payment notices: ${JSON.stringify(run)}`);
+    // M4: one owner alert a day (the 06 UTC run) with the count and stages; the ids are in the log lines above
     if (now.getUTCHours() === PLAN_NOTICE_DIGEST_HOUR_UTC && run.unreadable > 0)
-      await this.unreadableDigest(run.unreadable, unreadableStages);
+      await this.ownerAlerts.trialLockUnreadable(run.unreadable, unreadableStages);
     return run;
-  }
-
-  /**
-   * #4963 M4: ONE platform-admin notice a day (the 06 UTC run) when businesses' plan-notice view could not be read. It
-   * carries the count and the stages only; which businesses is in that run's per-business log lines. Never throws.
-   */
-  private async unreadableDigest(count: number, stages: Counts) {
-    try {
-      await this.prisma.auditLog.create({
-        data: {
-          tenantId: null,
-          userId: null,
-          action: AdminAuditAction.PAYMENT_NOTICE_UNREADABLE,
-          entityType: ADMIN_AUDIT_ENTITY,
-          entityId: "payment-notices",
-          meta: {
-            platformAdmin: true,
-            unreadable: count,
-            stages,
-            message:
-              `${count} business(es) could not be checked for a plan notice (${Object.entries(
-                stages,
-              )
-                .map(([s, n]) => `${s}: ${n}`)
-                .join(", ")}). ` +
-              "The businesses are named in today's 06:10 UTC payment notice log lines.",
-          },
-        },
-      });
-    } catch (e) {
-      this.logger.error("payment notice unreadable digest failed", e as Error);
-    }
   }
 
   private async one(

@@ -434,7 +434,7 @@ describe("#4963 follow-up: the trial-lock walk reads only what it must", () => {
     expect(h.subscriptions.getSubscription).toHaveBeenCalledTimes(2);
   });
 
-  it("M3 a card payer, a bank-transfer payer and a non-trial READ_ONLY lock never reach the subscription read", async () => {
+  it("M3 a card payer, a bank-transfer payer (both stages) and a non-trial READ_ONLY lock never reach the subscription read", async () => {
     const h = noticeHarness({
       tenants: [
         { id: "card", status: "TRIAL", trialEndsAt: TRIAL_END },
@@ -446,12 +446,15 @@ describe("#4963 follow-up: the trial-lock walk reads only what it must", () => {
         },
         { id: "overdue", status: "READ_ONLY", readOnlyReason: "payment_overdue" },
         { id: "cancelled", status: "READ_ONLY", readOnlyReason: "subscription_cancelled" },
+        // the no_card stage (ACTIVE, A1's switch on by default): a card payer and a transfer payer
+        { id: "card-active", status: "ACTIVE" },
+        { id: "transfer-active", status: "ACTIVE" },
       ],
       facts: () => null,
       subRow: (id) =>
-        id === "card"
+        id.startsWith("card")
           ? { stripeSubId: "sub_test_1", externalPayment: false }
-          : id === "transfer"
+          : id.startsWith("transfer")
             ? { stripeSubId: null, externalPayment: true }
             : { stripeSubId: null, externalPayment: false },
       subscription: trialEnded,
@@ -475,33 +478,26 @@ describe("#4963 follow-up: the trial-lock walk reads only what it must", () => {
         },
         switchValue: "on",
       });
-    const alerts = (h: ReturnType<typeof noticeHarness>) =>
-      h.prisma.auditLog.create.mock.calls
-        .map((c: any[]) => c[0].data)
-        .filter((d: any) => d.meta?.platformAdmin === true);
-
-    it("unreadable > 0 at 06: ONE alert with the count and the stage, and no business id in it", async () => {
+    it("unreadable > 0 at 06: ONE owner alert with the count and the stage, and no business id in it", async () => {
       const h = unreadable();
       expect(await h.cron.runAt(AT_06)).toMatchObject({ unreadable: 1 });
-      const a = alerts(h);
-      expect(a).toHaveLength(1);
-      expect(a[0]).toMatchObject({
-        tenantId: null,
-        meta: { platformAdmin: true, unreadable: 1, stages: { trial_ended: 1 } },
-      });
-      expect(JSON.stringify(a[0])).not.toContain("tenant-unreadable-x1");
+      expect(h.ownerAlerts.trialLockUnreadable).toHaveBeenCalledTimes(1);
+      expect(h.ownerAlerts.trialLockUnreadable).toHaveBeenCalledWith(1, { trial_ended: 1 });
+      expect(JSON.stringify(h.ownerAlerts.trialLockUnreadable.mock.calls)).not.toContain(
+        "tenant-unreadable-x1",
+      );
     });
 
     it("the same at 07: 0 alerts", async () => {
       const h = unreadable();
       expect(await h.cron.runAt(AT_07)).toMatchObject({ unreadable: 1 });
-      expect(alerts(h)).toHaveLength(0);
+      expect(h.ownerAlerts.trialLockUnreadable).not.toHaveBeenCalled();
     });
 
     it("unreadable = 0 at 06: 0 alerts", async () => {
       const h = unreadable(true);
       expect(await h.cron.runAt(AT_06)).toMatchObject({ unreadable: 0 });
-      expect(alerts(h)).toHaveLength(0);
+      expect(h.ownerAlerts.trialLockUnreadable).not.toHaveBeenCalled();
     });
   });
 });
