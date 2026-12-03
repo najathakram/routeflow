@@ -76,9 +76,10 @@ export async function resolveDefaultTermsFor(
 }
 
 /**
- * B1579 (W-663 on a new invoice): a client's notes or terms. ABSENT means the business default (`fallback`); a sent value
- * is stored trimmed, and a blank one as null ("no note", never "" and never the default).
+ * B1579 (W-663 on a new invoice): a client's notes or terms. ABSENT or null means the business default (`fallback`;
+ * R-1300: nullable columns such as a recurring template's pass null for "none of its own"). A sent string is stored
+ * trimmed, and only a blank one ("" or whitespace, the new-invoice form's clear) as null: "no note", never "" or the default.
  */
 export function newInvoiceText<T>(sent: string | null | undefined, fallback: T): string | null | T {
-  return sent === undefined ? fallback : (sent ?? "").trim() || null;
+  return sent == null ? fallback : sent.trim() || null;
 }

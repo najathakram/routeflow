@@ -1,5 +1,5 @@
 /**
- * B1579 / R-1300 (review of #4900): `newInvoiceText` treats a SENT null as "no text", but a recurring template's
+ * B1579 / R-1300 (review of #4900): `newInvoiceText` treated a SENT null as "no text", but a recurring template's
  * `notes`/`terms` columns are nullable and null there means "none of its own", not "cleared". The generator must send
  * them as absent so `InvoicesService.create` falls back to the business default, as it did before B1579.
  * Harness copied from recurring-invoices.issue-date-b325.spec.ts.
