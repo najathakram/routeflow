@@ -1,4 +1,5 @@
 import type { MigrationSource } from "@prisma/client";
+import { normalizeCustomerName } from "../bind";
 import { signedCents } from "../opening-balance/open-items-reconcile";
 import { markerCandidates, openingMarker } from "./opening-marker";
 
@@ -83,6 +84,7 @@ export interface OpeningPlanInput {
 const MAX_CENTS = 9_999_999_999;
 const signed = (i: OpeningPlanItem) => (i.kind === "CREDIT" ? -i.amountCents : i.amountCents);
 const sum = (items: OpeningPlanItem[]) => items.reduce((a, i) => a + signed(i), 0);
+const sortKeys = (keys: Set<string>) => [...keys].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 
 /**
  * IF-3b PR6: what posting a staged opening batch would do, per RouteFlow customer (rule 5 is per customerId, not per
@@ -94,27 +96,37 @@ export function planOpeningPost(input: OpeningPlanInput): OpeningPlan {
     string,
     { customerId: string | null; keys: Set<string>; rows: OpeningPlanRow[] }
   >();
+  // pc-6 F2: the file's text is matched the way staging binds it (normalizeCustomerName), so a held item's spelling
+  // joins its customer's gate instead of becoming a group of its own.
   const groupOfText = new Map<string, string>();
   for (const r of input.rows) {
-    const id = r.customerId === null ? `text:${r.sourceCustomerKey}` : `id:${r.customerId}`;
+    const text = normalizeCustomerName(r.sourceCustomerKey);
+    const id = r.customerId === null ? `text:${text}` : `id:${r.customerId}`;
     let g = groups.get(id);
     if (!g) groups.set(id, (g = { customerId: r.customerId, keys: new Set(), rows: [] }));
     g.keys.add(r.sourceCustomerKey);
     g.rows.push(r);
-    if (!groupOfText.has(r.sourceCustomerKey)) groupOfText.set(r.sourceCustomerKey, id);
+    if (!groupOfText.has(text)) groupOfText.set(text, id);
   }
   // R-IF3B-6a: a file customer with no staged row (every item held as an error) is its own held customer, never
   // dropped, so every file amount stays in the plan.
-  const unstaged = new Map<string, number>();
-  for (const k of [...input.sourceAmounts.map((s) => s.customer), ...input.errorItemCustomerKeys])
-    if (!groupOfText.has(k)) unstaged.set(k, 0);
+  const unstaged = new Map<string, { keys: Set<string>; cents: number }>();
+  for (const k of [...input.sourceAmounts.map((s) => s.customer), ...input.errorItemCustomerKeys]) {
+    const text = normalizeCustomerName(k);
+    if (groupOfText.has(text)) continue;
+    const u = unstaged.get(text) ?? { keys: new Set<string>(), cents: 0 };
+    u.keys.add(k);
+    unstaged.set(text, u);
+  }
   const sourceCents = new Map<string, number>();
   for (const s of input.sourceAmounts) {
-    const id = groupOfText.get(s.customer);
+    const text = normalizeCustomerName(s.customer);
+    const id = groupOfText.get(text);
     if (id) sourceCents.set(id, (sourceCents.get(id) ?? 0) + signedCents(s.balance));
-    else unstaged.set(s.customer, unstaged.get(s.customer)! + signedCents(s.balance));
+    else unstaged.get(text)!.cents += signedCents(s.balance);
   }
-  const withError = new Set(input.errorItemCustomerKeys.map((k) => groupOfText.get(k)));
+  const errorTexts = new Set(input.errorItemCustomerKeys.map(normalizeCustomerName));
+  const withError = new Set([...errorTexts].map((t) => groupOfText.get(t)));
   const removed = new Set(input.removedCustomerIds);
   const acked = new Set(input.acknowledgedCustomerIds ?? []);
   const money = new Map(input.moneySinceCutover.map((m) => [m.customerId, m]));
@@ -146,7 +158,7 @@ export function planOpeningPost(input: OpeningPlanInput): OpeningPlan {
     else if (withError.has(id)) hold = { code: "HAS_ERROR_ITEM" };
     else if (m && m.unappliedCents > 0 && !acked.has(g.customerId))
       hold = { code: "MONEY_SINCE_CUTOVER", amountCents: m.unappliedCents };
-    const keys = [...g.keys].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    const keys = sortKeys(g.keys);
     const c: OpeningPlanCustomer = {
       customerId: g.customerId,
       sourceCustomerKeys: keys,
@@ -158,11 +170,10 @@ export function planOpeningPost(input: OpeningPlanInput): OpeningPlan {
     if (m && m.appliedCents > 0) c.appliedSinceCutoverCents = m.appliedCents;
     return c;
   });
-  const errorTexts = new Set(input.errorItemCustomerKeys);
-  for (const [text, cents] of unstaged) {
+  for (const [text, { keys, cents }] of unstaged) {
     customers.push({
       customerId: null,
-      sourceCustomerKeys: [text],
+      sourceCustomerKeys: sortKeys(keys),
       items: [],
       stagedNetCents: 0,
       sourceNetCents: cents,

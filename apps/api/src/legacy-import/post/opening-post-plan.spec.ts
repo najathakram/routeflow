@@ -78,6 +78,20 @@ describe("REG-IF3B PR6 planOpeningPost", () => {
     expect(plan.totals).toMatchObject({ invoices: 0, credits: 0, netCents: 0, heldCustomers: 1 });
   });
 
+  it("pc-6 F2: a held item's text joins its customer the way staging binds (normalised name), never a new group", () => {
+    const base = input([row({ sourceCustomerKey: "Acme Foods", balance: 100 })]);
+    const plan = planOpeningPost({
+      ...base,
+      sourceAmounts: [...base.sourceAmounts, { customer: "ACME FOODS.", balance: 20 }],
+      errorItemCustomerKeys: ["ACME FOODS."],
+    });
+    expect(plan.customers).toHaveLength(1);
+    expect(plan.customers[0].customerId).toBe("c-1");
+    expect(plan.customers[0].sourceNetCents).toBe(12000);
+    expect(plan.customers[0].hold).toEqual({ code: "TOTALS_DIFFER", amountCents: 2000 });
+    expect(plan.totals).toMatchObject({ invoices: 0, netCents: 0, heldCustomers: 1 });
+  });
+
   it("a removed customer holds CUSTOMER_REMOVED; rows with no customer hold NO_CUSTOMER", () => {
     const plan = planOpeningPost(
       input(
