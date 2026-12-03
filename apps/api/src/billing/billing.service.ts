@@ -24,7 +24,10 @@ import {
   type SlotOffer,
 } from "./open-checkout-session";
 import {
+  PAY_NOW_META,
   PICK_META,
+  type PayNowReason,
+  isActiveNoCardPayNowSession,
   readPickSession,
   readPickTerms,
   type PickTerms,
@@ -121,7 +124,8 @@ import { ADMIN_AUDIT_ENTITY, AdminAuditAction } from "../platform-admin/audit-ac
 import { retryOnTxConflict } from "../common/tx-retry";
 import { NO_LIVE_SUBSCRIPTION, stopBillingIncludedAddonsTx } from "./addon-inclusion";
 import { assertCheckoutSurface, type CheckoutSurface } from "./checkout-session-params";
-import type { CheckoutStart } from "@routeflow/types";
+import type { CheckoutPickLine, CheckoutStart } from "@routeflow/types";
+import { checkoutConfirmLines, checkoutLineItems } from "./checkout-lines";
 import { webBaseUrl } from "../config/web-base-url";
 import {
   assertLivePaymentsAllowed,
@@ -291,6 +295,10 @@ const PAID_WHILE_LOCKED_NEXT_STEP = (stripeSubId: string | null | undefined): st
     `cancel the Stripe subscription ${id}, or reinstate the tenant deliberately.`
   );
 };
+
+/** A pick of a DIFFERENT plan than the one the business is on (billed from its published version), else undefined. */
+const movedPick = (pick: PickTerms | undefined): PickTerms | undefined =>
+  pick && !pick.sameAsPinned ? pick : undefined;
 
 @Injectable()
 export class BillingService {
@@ -596,7 +604,13 @@ export class BillingService {
     tenantId: string,
     // SA-1139: `surface` is REQUIRED and never defaulted (the admin link is hosted, a tenant's own checkout follows the switch).
     // SA-1547 card-first: `pick` is a plan the business chose (nothing is written for it: the session carries the terms).
-    opts: { interval?: "month" | "year"; surface: CheckoutSurface; pick?: CheckoutPick },
+    // AUTOPAY-1 PR-A1 fix 1: `payNow` marks a bodyless Pay now opened under the active_no_card verdict (metadata + terms).
+    opts: {
+      interval?: "month" | "year";
+      surface: CheckoutSurface;
+      pick?: CheckoutPick;
+      payNow?: PayNowReason;
+    },
   ): Promise<CheckoutStart> {
     assertCheckoutSurface(opts?.surface); // before anything is read, claimed or created
 
@@ -666,7 +680,8 @@ export class BillingService {
         tenantId,
         customerId: pick ? resolveCustomer : customerId,
         surface: opts.surface,
-        readOffer: () => this.checkoutOffer(tenantId, tenant.slug, customerId, interval, picked),
+        readOffer: () =>
+          this.checkoutOffer(tenantId, tenant.slug, customerId, interval, picked, opts.payNow),
         // SA-1547: a plan pick's eligibility gate (ONCE per click), the subscription checks and the offer check (whitelist, LITE,
         // quoted fee, the one price rule) run UNDER the hold, after the wall and before any customer, list or session
         beforeOffer: pick
@@ -689,21 +704,62 @@ export class BillingService {
   }
 
   /**
-   * AUTOPAY-1 PR-1 (C3): the plan's monthly figure a pick session for `planKey` would bill, read the way the session reads
-   * it (`readPickTerms`, then {@link offerPlanPricing}): the pinned version and the business's own fee for the plan it is
-   * on, the published price for another. The quote's CHECKOUT `monthly` is this, never the catalog `subtotalMonthly`.
-   * Reads only; a pick the checkout would refuse throws the same coded refusal here.
+   * AUTOPAY-1 W2 fix round (R-664): every line a pick session for `planKey` would bill, for the confirm the quote answers:
+   * the plan's line, then each add-on the checkout starts billing (a trial's add-on too), with the amounts the session
+   * charges. `monthly` is the plan line's figure (AUTOPAY-1 PR-1 C3), read the way the session reads it (`readPickTerms`,
+   * then {@link offerPlanPricing}): the pinned version and the business's own fee for the plan it is on, the published
+   * price for another; the quote's CHECKOUT `monthly` is this, never the catalog `subtotalMonthly`. A pick the checkout
+   * would refuse throws the same coded refusal here.
    */
-  async checkoutPickMonthly(tenantId: string, planKey: string): Promise<number> {
+  async checkoutPickLines(
+    tenantId: string,
+    planKey: string,
+  ): Promise<{ monthly: number; lines: CheckoutPickLine[]; total: number }> {
     const terms = await readPickTerms(
       { prisma: this.prisma, catalog: this.catalog! },
       tenantId,
       planKey,
     );
-    const plan = await this.offerPlanPricing(terms, () =>
+    return this.offerConfirmLines(tenantId, terms);
+  }
+
+  /**
+   * W2 fix round (after R-666): every line a bodyless Pay now session would bill, for its confirm (the plan the business
+   * is on, then each add-on the checkout starts billing), with the amounts and the total. Read-only, no Stripe call.
+   */
+  async checkoutPayNowLines(
+    tenantId: string,
+  ): Promise<{ monthly: number; lines: CheckoutPickLine[]; total: number }> {
+    return this.offerConfirmLines(tenantId, undefined);
+  }
+
+  /**
+   * The confirm's lines for an offer: the reads {@link checkoutOffer} makes under the slot's lock (the same add-on line
+   * builder, `checkoutAddonLines`, with the same plan judgment; the same plan price), read-only, through the same line
+   * list ({@link checkoutLineItems} via {@link checkoutConfirmLines}). Never touches Stripe.
+   */
+  private async offerConfirmLines(
+    tenantId: string,
+    pick: PickTerms | undefined,
+  ): Promise<{ monthly: number; lines: CheckoutPickLine[]; total: number }> {
+    const moved = movedPick(pick);
+    const addons = await this.mutations.checkoutAddonLines(tenantId, "month", {
+      readOnly: true,
+      ...(moved ? { asPlanKey: moved.planKey } : {}),
+    });
+    const pricing = await this.offerPlanPricing(pick, () =>
       this.pricing.resolveTenantPricing(tenantId),
     );
-    return roundMoney(plan.monthly);
+    const priceData = moved
+      ? await this.pricing.checkoutPriceData(tenantId, "month", undefined, {
+          plan: pricing,
+          readOnly: true,
+        })
+      : await this.pricing.checkoutPriceData(tenantId, "month", undefined, { readOnly: true });
+    return {
+      monthly: roundMoney(pricing.monthly),
+      ...checkoutConfirmLines(pricing.planName, priceData, addons),
+    };
   }
 
   /**
@@ -800,9 +856,11 @@ export class BillingService {
     interval: "month",
     /** SA-1547 PR-5: the plan the business picked (read under the hold). Absent = today's offer, from the pinned plan, unchanged. */
     pick?: PickTerms,
+    /** AUTOPAY-1 PR-A1 fix 1: the Pay now marker; absent = today's session, byte for byte. */
+    payNow?: PayNowReason,
   ): Promise<SlotOffer> {
     // A DIFFERENT plan is billed from its PUBLISHED version (price and included add-ons); the plan it is on, from its pin.
-    const moved = pick && !pick.sameAsPinned ? pick : undefined;
+    const moved = movedPick(pick);
     const addons = await this.mutations.checkoutAddonLines(
       tenantId,
       interval,
@@ -835,11 +893,13 @@ export class BillingService {
         })),
         anchorAt: anchor.anchorAt,
         ...(pick ? { planVersionId: pick.planVersionId } : {}),
+        ...(payNow ? { payNow } : {}),
       },
       params: {
         customer: customerId,
         mode: "subscription",
-        line_items: [{ price_data: priceData, quantity: 1 }, ...addons.lineItems],
+        // the ONE line list (the pick confirm lists the same, checkoutConfirmLines)
+        line_items: checkoutLineItems(priceData, addons),
         success_url: billingReturnUrl(baseUrl, API_BILLING_RETURN_PATHS.plan),
         cancel_url: billingReturnUrl(baseUrl, API_BILLING_CANCEL_PATH),
         metadata: {
@@ -848,6 +908,7 @@ export class BillingService {
           planKey: pricing.planKey,
           interval,
           ...pickMeta,
+          ...(payNow ? { [PAY_NOW_META.reason]: payNow } : {}),
           ...(addons.skus.length ? { [CHECKOUT_ADDON_SKUS_KEY]: addons.skus.join(",") } : {}),
         },
         expires_at: anchor.expiresAt,
@@ -2572,6 +2633,17 @@ export class BillingService {
     // linked (plan, base price) at the first delivery: never re-written. A PICK is applied by its SETTLED delivery whatever
     // the link: only the APPLIED row means "applied".
     if (alreadyLinked && !applyPick) planKeyForCheckout = null;
+    // AUTOPAY-1 PR-A1: a bodyless Pay now on a row that was ACTIVE with no Stripe subscription writes the plan's current
+    // price into the snapshot below; the ledger books that move once (PLAN_CHANGED), read under the lock like a pick's.
+    // Fix 1: the session's Pay now marker decides, never the row alone (a catch-up checkout and the admin's hosted link
+    // match the same row). The switch is not read: a session opened while it was on has taken the money.
+    const activeNoCardPayNow =
+      !pick &&
+      !!planKeyForCheckout &&
+      existingOverride?.tenant?.status === "ACTIVE" &&
+      !existingOverride?.stripeSubId &&
+      isActiveNoCardPayNowSession(session) &&
+      !isCatchupSession(session);
 
     const transition =
       planKeyForCheckout && tenantRow
@@ -2690,7 +2762,9 @@ export class BillingService {
                 // X1: judged again under the lock; a duplicate throws, so the hook's writes above roll back.
                 const wasManual = await recheckUnderLock(tx);
                 const payingBefore =
-                  applyPick && planKeyForCheckout ? await this.payingBaseTx(tx, tenantId) : null;
+                  (applyPick && planKeyForCheckout) || activeNoCardPayNow
+                    ? await this.payingBaseTx(tx, tenantId)
+                    : null;
                 const previousSubId = await this.storedStripeSubIdTx(tx, tenantId);
                 // Compare-and-swap on the plan we judged the transition from (the same shape as
                 // upgrade()'s guard): if an in-app change moved it since we read it, this checkout is
@@ -2724,6 +2798,15 @@ export class BillingService {
                 if (applyPick && planKeyForCheckout) {
                   await this.applyPickedTermsTx(tx, tenantId, pick);
                   await this.emitPickPlanChangedTx(tx, tenantId, payingBefore, row, session.id);
+                } else if (activeNoCardPayNow) {
+                  await this.emitPickPlanChangedTx(
+                    tx,
+                    tenantId,
+                    payingBefore,
+                    row,
+                    session.id,
+                    "checkout_active_no_card",
+                  );
                 }
                 await this.emitTrialConvertedTx(tx, tenantId, convertedAt, conversionPlanKey);
                 await this.resetCouponIfSubReplacedTx(tx, tenantId, previousSubId, subscriptionId);
@@ -2797,7 +2880,9 @@ export class BillingService {
             await lockTenantForLedger(tx, tenantId);
             const wasManual = await recheckUnderLock(tx);
             const payingBefore =
-              applyPick && planKeyForCheckout ? await this.payingBaseTx(tx, tenantId) : null;
+              (applyPick && planKeyForCheckout) || activeNoCardPayNow
+                ? await this.payingBaseTx(tx, tenantId)
+                : null;
             const previousSubId = await this.storedStripeSubIdTx(tx, tenantId);
             await this.stopBillingIncludedAddonsOnCheckoutTx(
               tx,
@@ -2811,6 +2896,15 @@ export class BillingService {
             if (applyPick && planKeyForCheckout) {
               await this.applyPickedTermsTx(tx, tenantId, pick);
               await this.emitPickPlanChangedTx(tx, tenantId, payingBefore, row, session.id);
+            } else if (activeNoCardPayNow) {
+              await this.emitPickPlanChangedTx(
+                tx,
+                tenantId,
+                payingBefore,
+                row,
+                session.id,
+                "checkout_active_no_card",
+              );
             }
             await this.emitTrialConvertedTx(tx, tenantId, convertedAt, conversionPlanKey);
             await this.resetCouponIfSubReplacedTx(tx, tenantId, previousSubId, subscriptionId);
@@ -2991,19 +3085,23 @@ export class BillingService {
     before: { planKey: string | null; base: number } | null,
     row: { planKey: string | null; basePriceSnapshot: Prisma.Decimal | number | null },
     checkoutSessionId: string | null | undefined,
+    // AUTOPAY-1 PR-A1: "checkout_active_no_card" books a bodyless Pay now's snapshot move, and only a move (never a 0).
+    source: "checkout_pick" | "checkout_active_no_card" = "checkout_pick",
   ): Promise<void> {
     if (!before) return;
     const after = row.basePriceSnapshot != null ? Number(row.basePriceSnapshot) : 0;
+    const amountDelta = roundMoney(after - before.base);
+    if (source === "checkout_active_no_card" && amountDelta === 0) return;
     await this.events.emit(
       tenantId,
       BILLING_EVENTS.PLAN_CHANGED,
       {
-        source: "checkout_pick",
+        source,
         fromPlan: before.planKey,
         toPlan: row.planKey,
         checkoutSessionId: checkoutSessionId ?? null,
       },
-      { amountDelta: roundMoney(after - before.base), tx },
+      { amountDelta, tx },
     );
   }
 

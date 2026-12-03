@@ -22,6 +22,8 @@ import {
 } from "@routeflow/types";
 import { useQuery, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { FulfillPath } from "@routeflow/types";
+import { useState } from "react";
+import { createAttemptKeyHolder, withAttemptKey } from "@routeflow/types/sale-attempt";
 import { apiClient } from "../api-client";
 import { isRecordPaymentLocalRefusal } from "@/lib/duplicate-payment-ref";
 import { isDayClosedRefusal } from "../day-closed-copy";
@@ -454,8 +456,16 @@ export interface CreateInvoiceDto extends RestrictionAck {
 
 export function useCreateInvoice() {
   const qc = useQueryClient();
+  // IF-1a: one Idempotency-Key per create attempt (reused while the body is unchanged or the outcome unknown), so a
+  // retry replays the first invoice instead of writing a second. One holder per mounted form; mobile mirrors this.
+  const [keys] = useState(createAttemptKeyHolder);
   return useMutation<Invoice, Error, CreateInvoiceDto>({
-    mutationFn: (dto) => apiClient.post("/invoices", dto).then((r) => r.data),
+    mutationFn: (dto) =>
+      withAttemptKey(keys, dto, (key) =>
+        apiClient
+          .post("/invoices", dto, { headers: { "Idempotency-Key": key } })
+          .then((r) => r.data),
+      ),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["invoices"] }),
     // Row 466: a send that failed after the draft committed still created an invoice.
     onError: (err) => {

@@ -39,7 +39,9 @@ function partial(data: Record<string, any>): PriceAdjustmentFailure {
         ? `${who} would now be overpaid, so it was not updated. Issue a credit note instead.`
         : refusedCode === API_ERROR_CODES.INVOICE_CHANGED_CONCURRENTLY
           ? `${who} changed while saving and was not updated.`
-          : `${who} could not be updated.`,
+          : refusedCode === API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED // C-2b: the in-tx credit backstop
+            ? `${who} would take the customer over their credit limit, so it was not updated.`
+            : `${who} could not be updated.`,
     );
   }
   if (data.syncFailed) {
