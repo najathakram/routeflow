@@ -368,7 +368,7 @@ describe("PR-N2 the trial_ended and no_card stages", () => {
 
   it("an eligible trial with no end date is counted unreadable: no claim, no send (never a null key)", async () => {
     const h = noticeHarness({
-      tenants: [{ id: "t1", status: "READ_ONLY", readOnlyReason: "trial_cancelled" }],
+      tenants: [{ id: "t1", status: "READ_ONLY", readOnlyReason: "trial_expired" }],
       facts: () => null,
       subscription: () => ({ ...trialEnded(), status: "READ_ONLY", trialEndsAt: null }),
       switchValue: "on",
@@ -377,6 +377,19 @@ describe("PR-N2 the trial_ended and no_card stages", () => {
     expect(h.claims.size).toBe(0);
     expect(h.sendPlatform).not.toHaveBeenCalled();
     expect(h.prisma.auditLog.create).not.toHaveBeenCalled();
+  });
+
+  it("a self-cancelled trial lock with no end date is skipped before the read: unreadable 0, no claim, no send", async () => {
+    const h = noticeHarness({
+      tenants: [{ id: "t1", status: "READ_ONLY", readOnlyReason: "trial_cancelled" }],
+      facts: () => null,
+      subscription: () => ({ ...trialEnded(), status: "READ_ONLY", trialEndsAt: null }),
+      switchValue: "on",
+    });
+    expect(await h.cron.runAt(DEC_9)).toMatchObject({ unreadable: 0, sent: {}, wouldSend: {} });
+    expect(h.claims.size).toBe(0);
+    expect(h.sendPlatform).not.toHaveBeenCalled();
+    expect(h.subscriptions.getSubscription).not.toHaveBeenCalled();
   });
 
   it("N1 is gated on ACTIVE: a TRIAL or READ_ONLY business never gets a due or card-needed email", async () => {
