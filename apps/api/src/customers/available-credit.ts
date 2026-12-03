@@ -1,5 +1,10 @@
 import { roundMoney } from "@routeflow/pricing";
-import { REVERSED_SUFFIX, isFrozenByBouncedCheck } from "./advance-balance-write";
+import {
+  LIVE_ADVANCE_USE_WHERE,
+  REVERSED_ADVANCE_WHERE,
+  isFrozenByBouncedCheck,
+  isReversedAdvance,
+} from "./advance-balance-write";
 
 /**
  * SA-1208 D7 (M1-05): the ONE answer to "how much credit does this customer have available".
@@ -198,12 +203,17 @@ export async function filterAvailableAdvances<T extends AdvanceLike>(
 /**
  * Read and sum one customer's available credit. Both reads are scoped to `customerId` and run on the caller's
  * tenant-scoped client, so another customer's credit, or another tenant's, never enters the sum.
+ *
+ * B1613: `frozen: false` skips the staff-only "Frozen: check returned" reads (the figure is 0). The buyer's surfaces
+ * pass it: the buyer view strips the field anyway, so they never pay for the reads.
  */
 export async function loadAvailableCredit(
   db: AvailableCreditDb,
   customerId: string,
   now: Date = new Date(),
+  opts: { frozen?: boolean } = {},
 ): Promise<AvailableCredit> {
+  const withFrozen = opts.frozen ?? true;
   const [notes, advances, reversed] = await Promise.all([
     db.creditNote.findMany({
       where: { customerId, status: { not: "VOID" } },
@@ -223,21 +233,21 @@ export async function loadAvailableCredit(
     }),
     // W-1473 C5 (ruling B): the candidates for "Frozen: check returned" (reversed, with a source); the rule itself is
     // isFrozenByBouncedCheck below, which reads the source group's data and never the note.
-    db.advancePayment.findMany({
-      where: {
-        customerId,
-        reference: { endsWith: REVERSED_SUFFIX },
-        sourcePaymentId: { not: null },
-      },
-      select: { id: true, amount: true, reference: true, sourcePaymentId: true },
-    }),
+    withFrozen
+      ? db.advancePayment.findMany({
+          where: { customerId, ...REVERSED_ADVANCE_WHERE, sourcePaymentId: { not: null } },
+          select: { id: true, amount: true, reference: true, sourcePaymentId: true },
+        })
+      : Promise.resolve([]),
   ]);
-  const candidates = reversed as Array<{
-    id: string;
-    amount: unknown;
-    reference: string | null;
-    sourcePaymentId: string | null;
-  }>;
+  const candidates = (
+    reversed as Array<{
+      id: string;
+      amount: unknown;
+      reference: string | null;
+      sourcePaymentId: string | null;
+    }>
+  ).filter(isReversedAdvance);
   const [sourceStatuses, frozenFlags] = await Promise.all([
     loadAdvanceSourceStatuses(db, advances),
     Promise.all(candidates.map((a) => isFrozenByBouncedCheck(db, a))),
@@ -251,8 +261,7 @@ export async function loadAvailableCredit(
       : ((await db.invoicePayment.findMany({
           where: {
             advancePaymentId: { in: frozenRows.map((a) => a.id) },
-            method: "ADVANCE",
-            status: { not: "VOID" },
+            ...LIVE_ADVANCE_USE_WHERE,
           },
           select: { advancePaymentId: true, amount: true },
         })) as LiveUse[]);

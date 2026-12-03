@@ -153,7 +153,7 @@ export async function buildMyStatement(prisma: PrismaService, user: JwtPayload) 
       },
     }),
     // SA-1208 D7: open notes plus advances, the one available-credit read (uncapped, this customer only).
-    loadAvailableCredit(prisma.forTenant(), customer.id, now),
+    loadAvailableCredit(prisma.forTenant(), customer.id, now, { frozen: false }),
   ]);
 
   // Each ledger read asks for one row MORE than its cap; a read that comes
@@ -366,7 +366,7 @@ export async function buildOperatorStatement(
         })
       : Promise.resolve(null),
     // SA-1208 D7: the one available-credit read. The staff statement keeps its two tiles (notes, advances).
-    loadAvailableCredit(prisma.forTenant(), customerId, now),
+    loadAvailableCredit(prisma.forTenant(), customerId, now, { frozen: !!opts?.includeExposure }),
   ]);
 
   // Each ledger read asks for one row MORE than its cap; a read that comes

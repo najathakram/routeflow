@@ -128,7 +128,7 @@ export class StatementService {
         },
       }),
       // SA-1208 D7: open notes plus advances, the one available-credit read (never netted into the closing).
-      loadAvailableCredit(db, customerId, now),
+      loadAvailableCredit(db, customerId, now, { frozen: false }),
     ]);
     if (!customer) throw new NotFoundException("Customer not found");
 

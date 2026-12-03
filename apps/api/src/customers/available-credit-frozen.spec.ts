@@ -223,7 +223,8 @@ describe("W-1473 C5 frozenByBouncedCheck on the wire", () => {
   }
 
   it("the staff statement carries frozenByBouncedCheck beside an unchanged creditTotal", async () => {
-    const op: any = await buildOperatorStatement(arrange(), CUSTOMER);
+    // B1613: the staff route asks for exposure; only it reads the frozen figure.
+    const op: any = await buildOperatorStatement(arrange(), CUSTOMER, { includeExposure: true });
     expect(op.frozenByBouncedCheck).toBe(300);
     expect(op.creditTotal).toBe(40);
   });

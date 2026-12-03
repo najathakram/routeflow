@@ -1,4 +1,5 @@
 import { ConflictException } from "@nestjs/common";
+import { CheckStatus } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 
@@ -17,6 +18,15 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
 
 /** The suffix a run reversal stamps on `reference`; a reversed advance takes no debit and no credit. */
 export const REVERSED_SUFFIX = ":REVERSED";
+
+/** B1613: the where that selects reversed advances (the database twin of `isReversedAdvance`). */
+export const REVERSED_ADVANCE_WHERE = { reference: { endsWith: REVERSED_SUFFIX } } as const;
+
+/**
+ * B1613: the ONE live-use predicate, an InvoicePayment drawn from an advance (`method ADVANCE`) that is not VOID. The
+ * check bounce voids exactly these and the frozen figure subtracts exactly these, so both read this constant.
+ */
+export const LIVE_ADVANCE_USE_WHERE = { method: "ADVANCE", status: { not: "VOID" } } as const;
 
 /** Is this advance reversed (its reference carries the `:REVERSED` stamp)? The one in-memory test; a null reference is not. */
 export function isReversedAdvance(advance: { reference?: string | null }): boolean {
@@ -55,12 +65,12 @@ export async function isFrozenByBouncedCheck(
         select: { checkStatus: true },
       })
     : [source];
-  return group.some((r) => r.checkStatus === "BOUNCED");
+  return group.some((r) => r.checkStatus === CheckStatus.BOUNCED);
 }
 
 /** `reference` is nullable, so "not reversed" must keep a null reference. */
 const NOT_REVERSED = {
-  OR: [{ reference: null }, { NOT: { reference: { endsWith: REVERSED_SUFFIX } } }],
+  OR: [{ reference: null }, { NOT: REVERSED_ADVANCE_WHERE }],
 } as const;
 
 const changed = (advanceId: string) =>
