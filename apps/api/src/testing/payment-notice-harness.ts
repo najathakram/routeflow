@@ -148,13 +148,15 @@ export function noticeHarness(
     getSubscription: jest.fn(async (id: string) => (o.subscription ?? (() => planSub()))(id)),
   };
   const activeNoCard = { isEnabled: jest.fn(async () => o.activeNoCard ?? true) };
+  const ownerAlerts = { trialLockUnreadable: jest.fn(async () => undefined) };
   const cron = new PaymentDueNoticeCron(
     prisma,
     paymentDue as any,
     notifications,
     subscriptions as any,
     activeNoCard as any,
+    ownerAlerts as any,
   );
   const sent = () => sendPlatform.mock.calls.map((c: any[]) => c[0]);
-  return { cron, prisma, claims, sendPlatform, sent, subscriptions, activeNoCard };
+  return { cron, prisma, claims, sendPlatform, sent, subscriptions, activeNoCard, ownerAlerts };
 }

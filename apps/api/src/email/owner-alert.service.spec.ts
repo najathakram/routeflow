@@ -229,4 +229,17 @@ describe("OwnerAlertService", () => {
       await expect(svc.keptSetup("t-1")).resolves.toBeUndefined();
     });
   });
+
+  it("#4963 M4 unreadable digest: the count and stages only, no business read, never throws", async () => {
+    const { svc, prisma, email } = build();
+    await svc.trialLockUnreadable(2, { trial_ended: 1, no_card: 1 });
+    expect(sentTo(email)).toEqual(["owner@example.test", "second@example.test"]);
+    const m = first(email);
+    expect(m.subject).toBe("Plan notices: 2 business(es) could not be checked");
+    expect(m.text).toContain("could not read 2 business(es) today (trial_ended: 1, no_card: 1)");
+    expect(m.tenantId).toBeNull();
+    expect(prisma.tenant.findUnique).not.toHaveBeenCalled(); // no name or id is looked up
+    email.send.mockRejectedValue(new Error("bounce"));
+    await expect(svc.trialLockUnreadable(1, { trial_ended: 1 })).resolves.toBeUndefined();
+  });
 });
