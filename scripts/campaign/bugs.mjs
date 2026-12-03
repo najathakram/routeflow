@@ -1861,7 +1861,7 @@ function writeSyncState(lastSha) {
 
 // One git pass for every bug, not one per bug: 210 `git log --grep` calls would
 // dominate the runtime of a hook that fires on every turn.
-function commitMentions(state, args) {
+function commitMentions(state, args, known = new Set(state.keys())) {
   const mentions = new Map();
   const rescan = args.includes("--rescan");
   let head;
@@ -1914,7 +1914,7 @@ function commitMentions(state, args) {
     return { mentions, head: null, note: `commit scan failed (${spec}) — ${firstLine(e)}` };
   }
 
-  const { mentions: scanned, commits } = parseMentions(log, state);
+  const { mentions: scanned, commits } = parseMentions(log, state, known);
   // The anchor is RETURNED, not persisted here. A mid-run failure in the
   // per-record loop that consumes `mentions` (cmds.sync, below) must not have
   // already moved past events that loop never got to write — the anchor used
@@ -1934,9 +1934,20 @@ function commitMentions(state, args) {
   };
 }
 
+// B1599: a subject token counts only when it IS a register id as written ("B3" is not "B03": the
+// "UX guide B3" commits named a guide's own numbering and attached to the old B03 record), and never
+// inside a "guide B3, B12" list or as a part label ("B1-b1a"). A typo or a future id is not in
+// `known`, so it attaches nowhere.
+const GUIDE_LIST_RE = /\bguide\s+B\d{1,4}(?:\s*(?:,|and|&)\s*B\d{1,4})*/gi;
+const BUG_TOKEN_RE = /\bB\d{1,4}\b(?!-[a-z])/g;
+function mentionTokens(subject, known) {
+  const tokens = subject.replace(GUIDE_LIST_RE, " ").match(BUG_TOKEN_RE) ?? [];
+  return new Set(tokens.filter((t) => known.has(t)));
+}
+
 // Pure, so the self-test can drive the fan-out from a fixture log instead of
-// whatever this worktree's history happens to contain.
-function parseMentions(log, state) {
+// whatever this worktree's history happens to contain. `known`: the register's ids as written.
+function parseMentions(log, state, known = new Set(state.keys())) {
   const mentions = new Map();
   const idsInShard = new Map();
   for (const [id, row] of state) {
@@ -1946,9 +1957,8 @@ function parseMentions(log, state) {
   }
 
   const add = (id, hit) => {
-    const key = normId(id) ?? id;
-    if (!mentions.has(key)) mentions.set(key, []);
-    mentions.get(key).push(hit);
+    if (!mentions.has(id)) mentions.set(id, []);
+    mentions.get(id).push(hit);
   };
 
   let commits = 0;
@@ -1963,8 +1973,8 @@ function parseMentions(log, state) {
     const short = sha.slice(0, 8);
     // Bug ids first: when a commit names both, the bug-id detail is the one
     // that lands (both share the `commit-<sha>` marker, first write wins).
-    for (const raw of new Set(subject.match(/\bB\d{1,4}\b/g) ?? []))
-      add(raw, { sha: short, detail: `\`${short}\` ${subject}` });
+    for (const id of mentionTokens(subject, known))
+      add(id, { sha: short, detail: `\`${short}\` ${subject}` });
     for (const m of new Set([...subject.matchAll(/\(F(\d{2})\)/g)].map((x) => `F${x[1]}`)))
       for (const id of idsInShard.get(m) ?? [])
         add(id, { sha: short, detail: `\`${short}\` ${subject} — matched via batch ${m}` });
@@ -2034,7 +2044,8 @@ cmds.sync = (args) => {
     return;
   }
 
-  const { mentions, head, note, unscanned } = commitMentions(state, args);
+  const registerIds = new Set([...catalogue.map((b) => b.id), ...state.keys()]);
+  const { mentions, head, note, unscanned } = commitMentions(state, args, registerIds);
   if (note) {
     if (unscanned)
       // Gate 4 (the ONLY place this ever runs unattended) invokes `sync
@@ -2066,7 +2077,7 @@ cmds.sync = (args) => {
       );
       events.push(`${bug.id} ${rec.front.state} → ${st.state}`);
     }
-    for (const c of mentions.get(normId(bug.id) ?? bug.id) ?? []) {
+    for (const c of mentions.get(bug.id) ?? []) {
       // Compare THIS append's return, not the whole-iteration `before`: `before`
       // is captured once per bug, so as soon as anything in the iteration
       // changed the body every later append reported as new whether it landed
@@ -4691,11 +4702,71 @@ cmds["self-test"] = () => {
       true,
     );
     check(
-      "commit scan: a bare B4 token still matches the zero-padded B04",
-      (m.get("B4") ?? []).map((h) => h.sha),
-      ["cccccccc"],
+      "commit scan (B1599): a bare B4 is not the register's B04, so it attaches nowhere",
+      [m.has("B4"), m.has("B04")],
+      [false, false],
     );
     check("commit scan: a commit naming nothing produces no event", m.has("B99"), false);
+  }
+
+  // B1599: only a real register id as written counts; never inside a "guide B3, B12" list, never a
+  // part label ("B1-b1a"), never a typo or a future id. A legit filing or range still attaches.
+  {
+    const state = new Map(
+      ["B01", "B03", "B12", "B16", "B1343", "B1352", "B1590"].map((id) => [id, { id }]),
+    );
+    const known = new Set(state.keys());
+    const log =
+      "a1a1a1a1a1a1\tfix(settings): show shortcut chips only for pages the viewer can open (UX guide B16)\n" +
+      "a2a2a2a2a2a2\tfix(buyer): keep Pay on one line (UX guide B3, B12)\n" +
+      "a3a3a3a3a3a3\tfix(buyer-invoice): label the pay button with the amount (UX guide B3)\n" +
+      "a4a4a4a4a4a4\tfeat(registry): clone command and clone-mode register root (B1-b1a)\n" +
+      "a5a5a5a5a5a5\tdocs(bugs): file B1590\n" +
+      "a6a6a6a6a6a6\tdocs(bugs): register rows B1343-B1352\n" +
+      "a7a7a7a7a7a7\tfix(api): typo names B1599 and future B9999\n" +
+      "a8a8a8a8a8a8\tfix(web): B16 has its own fix here\n";
+    const { mentions: m } = parseMentions(log, state, known);
+    const shas = (id) => (m.get(id) ?? []).map((h) => h.sha);
+    check("B1599: 'UX guide B16' does not attach to the register's B16", shas("B16"), ["a8a8a8a8"]);
+    check(
+      "B1599: 'UX guide B3, B12' attaches to neither B03 nor B12",
+      [shas("B03"), shas("B12")],
+      [[], []],
+    );
+    check(
+      "B1599: a part label 'B1-b1a' attaches to nothing",
+      [m.has("B1"), m.has("B01")],
+      [false, false],
+    );
+    check("B1599: 'file B1590' still attaches", shas("B1590"), ["a5a5a5a5"]);
+    check(
+      "B1599: both ends of 'rows B1343-B1352' attach",
+      [shas("B1343"), shas("B1352")],
+      [["a6a6a6a6"], ["a6a6a6a6"]],
+    );
+    check(
+      "B1599: a typo or future id attaches nowhere",
+      [m.has("B1599"), m.has("B9999")],
+      [false, false],
+    );
+  }
+
+  // B1599: a --rescan over master's last 6000 subjects (the 334 that carry a B-token, taken at
+  // fc1d7d1724; the rest name nothing) attaches nothing to B03-B22, whose records the "UX guide Bn"
+  // commits used to fill. Run against this tree's own register ids.
+  {
+    const log = readFileSync(
+      join(REPO_ROOT, "scripts", "campaign", "fixtures", "b1599-master-subjects.tsv"),
+      "utf8",
+    );
+    // The register through registry-root (readCatalogue), never a hard-coded path.
+    const ids = readCatalogue().map((r) => r.id);
+    check("B1599 rescan: the register's ids were read", ids.length > 1000, true);
+    const state = new Map(ids.map((id) => [id, { id }]));
+    const { mentions: m, commits } = parseMentions(log, state, new Set(ids));
+    const low = ids.filter((id) => /^B(0[3-9]|1\d|2[0-2])$/.test(id) && m.has(id));
+    check("B1599 rescan fixture: 334 subjects scanned", commits, 334);
+    check("B1599 rescan: nothing attaches to B03-B22", low, []);
   }
 
   // A subject carrying its OWN tab character must not truncate the scan —
