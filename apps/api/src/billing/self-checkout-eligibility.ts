@@ -82,20 +82,22 @@ export interface SelfCheckoutVerdict {
 const no = (reason: SelfPayReason): SelfCheckoutVerdict => ({ eligible: false, reason });
 const yes = (reason: SelfPayReason): SelfCheckoutVerdict => ({ eligible: true, reason });
 
+/** A trial lock a payment lifts into a paid plan (`trial_expired`, `trial_cancelled`); PR-N2's walk reads it too. */
+export const isTrialLock = (status: string, reason: string | null) =>
+  status === READ_ONLY_STATUS && (reason === "trial_expired" || reason === "trial_cancelled");
+
 /**
- * #4963 M1: a trial the business cancelled itself: its own lock (`trial_cancelled`), or, while the rollout pause held
- * that lock, the pause's skip record for the same trial end (`pauseSkipRecorded`, read by the caller in one batch).
+ * #4963 M1 (owner: "Don't email them"): a trial the business cancelled itself, for the plan-notice pre-filter only
+ * (Pay and `isTrialLock` are unchanged). Either its own lock, or, while auto-locks are paused, a TRIAL whose
+ * `AUTO_LOCK_PAUSED:trial_cancelled` claim is keyed by its current trial end (`pauseClaimForTrialEnd`, read in a batch).
  */
 export const isSelfCancelledTrial = (
   status: string,
   reason: string | null,
-  pauseSkipRecorded = false,
-) => (status === READ_ONLY_STATUS && reason === "trial_cancelled") || pauseSkipRecorded;
-
-/** A trial lock a payment lifts into a paid plan (`trial_expired`, `trial_cancelled`); PR-N2's walk reads it too. */
-export const isTrialLock = (status: string, reason: string | null) =>
-  (status === READ_ONLY_STATUS && reason === "trial_expired") ||
-  isSelfCancelledTrial(status, reason);
+  pauseClaimForTrialEnd: boolean,
+) =>
+  (status === READ_ONLY_STATUS && reason === "trial_cancelled") ||
+  (status === "TRIAL" && pauseClaimForTrialEnd);
 
 export function selfCheckoutEligibility(f: SelfCheckoutFacts): SelfCheckoutVerdict {
   // A lock an admin set (or any state a payment may not lift) never takes money we cannot honour (SA-832).
