@@ -18,6 +18,13 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
 /** The suffix a run reversal stamps on `reference`; a reversed advance takes no debit and no credit. */
 export const REVERSED_SUFFIX = ":REVERSED";
 
+/**
+ * The ONE live-use predicate: an InvoicePayment drawn from an advance (`method ADVANCE`) that is not VOID. The check
+ * bounce voids exactly these and the frozen figure subtracts exactly these, so both read this constant.
+ * scan-ok: draft-payment-not-void (an ADVANCE use is created PAID in the same transaction; it has no DRAFT phase)
+ */
+export const LIVE_ADVANCE_USE_WHERE = { method: "ADVANCE", status: { not: "VOID" } } as const;
+
 /** Is this advance reversed (its reference carries the `:REVERSED` stamp)? The one in-memory test; a null reference is not. */
 export function isReversedAdvance(advance: { reference?: string | null }): boolean {
   return (advance.reference ?? "").endsWith(REVERSED_SUFFIX);

@@ -1,5 +1,9 @@
 import { roundMoney } from "@routeflow/pricing";
-import { REVERSED_SUFFIX, isFrozenByBouncedCheck } from "./advance-balance-write";
+import {
+  LIVE_ADVANCE_USE_WHERE,
+  REVERSED_SUFFIX,
+  isFrozenByBouncedCheck,
+} from "./advance-balance-write";
 
 /**
  * SA-1208 D7 (M1-05): the ONE answer to "how much credit does this customer have available".
@@ -251,8 +255,7 @@ export async function loadAvailableCredit(
       : ((await db.invoicePayment.findMany({
           where: {
             advancePaymentId: { in: frozenRows.map((a) => a.id) },
-            method: "ADVANCE",
-            status: { not: "VOID" },
+            ...LIVE_ADVANCE_USE_WHERE,
           },
           select: { advancePaymentId: true, amount: true },
         })) as LiveUse[]);
