@@ -116,6 +116,23 @@ export function commandSpawn(tokens) {
   return { cmd: tokens[0], args: tokens.slice(1), shell: false };
 }
 
+/**
+ * B1614: the spec run itself (the command after `--`), as a function so a spec can drive it with a
+ * fake `spawn` (no database, no jest). `cwd` is where the command runs: this process's own cwd, as
+ * before (the child inherits it). Resolves the exit code.
+ */
+export async function runSpecCommand({ tokens, env, spawn = spawnAsync, cwd = process.cwd() }) {
+  const spec = commandSpawn(tokens);
+  const run = await spawn(spec.cmd, spec.args, {
+    shell: spec.shell,
+    stdio: "inherit",
+    env,
+    cwd,
+  });
+  if (run.error) console.error(`${TAG}: ${run.error.message}`);
+  return run.status ?? 1;
+}
+
 const HELP = `${TAG}.mjs — run the DB spec lane on its own fresh database
 
 Usage: node scripts/local-db-specs.mjs [--keep] -- "<command string>"
@@ -197,14 +214,7 @@ async function main() {
         console.error(`${TAG}: migrate deploy failed on ${name}; not running the specs`);
         return migrate.status || 1;
       }
-      const spec = commandSpawn(opts.tokens);
-      const run = await spawnAsync(spec.cmd, spec.args, {
-        shell: spec.shell,
-        stdio: "inherit",
-        env,
-      });
-      if (run.error) console.error(`${TAG}: ${run.error.message}`);
-      return run.status ?? 1;
+      return runSpecCommand({ tokens: opts.tokens, env });
     });
   } catch (e) {
     // The slot wait ran out (or was interrupted): nothing ran. Still drop the database below.

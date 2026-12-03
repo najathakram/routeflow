@@ -143,8 +143,18 @@ export function runWithHardTimeout(command, args, opts = {}) {
   });
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const serial = serialDbArgs(process.argv.slice(2));
+/**
+ * B1614: one DB-lane run, as a function so a spec can drive it with a fake `run` (no jest, no database).
+ * `run` has runWithHardTimeout's shape; `cwd` is where jest runs (apps/api). Resolves the exit code.
+ */
+export async function runDbTests({
+  argv,
+  env: baseEnv = process.env,
+  cwd = apiDir,
+  run = runWithHardTimeout,
+  jestBin = createRequire(import.meta.url).resolve("jest/bin/jest"),
+}) {
+  const serial = serialDbArgs(argv);
   const dropped = serial.dropped;
   const noPass = dropPassWithNoTests(serial.kept);
   const kept = noPass.kept;
@@ -155,12 +165,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   }
   let timeoutMs;
   try {
-    timeoutMs = dbLaneTimeoutMs(process.env);
+    timeoutMs = dbLaneTimeoutMs(baseEnv);
   } catch (e) {
     console.error(`run-db-tests: ${e.message}`);
-    process.exit(2);
+    return 2;
   }
-  const env = { ...process.env };
+  const env = { ...baseEnv };
   if (dropped.length) {
     console.warn(
       `run-db-tests: ignoring ${dropped.join(", ")}: the DB lane always runs serially ` +
@@ -170,19 +180,22 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   // Not a jest variable (see the header): cleared so nothing this lane spawns can forward it.
   delete env.JEST_MAX_WORKERS;
 
-  const jestBin = createRequire(import.meta.url).resolve("jest/bin/jest");
-  const res = await runWithHardTimeout(
+  const res = await run(
     process.execPath,
     [jestBin, "-c", "jest.db.config.js", "--maxWorkers=1", ...kept],
-    { cwd: apiDir, env, timeoutMs },
+    { cwd, env, timeoutMs },
   );
   if (res.timedOut) {
     console.error(
       `run-db-tests: killed jest after ${timeoutMs / 60_000} min (W-699 hard timeout). If "Tests:" ` +
         `had printed, a spec left an open handle; RF_DB_LANE_TIMEOUT_MIN raises the ceiling.`,
     );
-    process.exit(124);
+    return 124;
   }
   if (res.error) console.error(`run-db-tests: could not start jest: ${res.error.message}`);
-  process.exit(res.status ?? 1);
+  return res.status ?? 1;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  process.exit(await runDbTests({ argv: process.argv.slice(2) }));
 }
