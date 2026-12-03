@@ -12,7 +12,7 @@ import { Logger } from "@nestjs/common";
 import { readFileSync } from "fs";
 import { join } from "path";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
-import { DEC_9, noticeFacts, noticeHarness } from "../testing/payment-notice-harness";
+import { DEC_9, noticeFacts, noticeHarness, planSub } from "../testing/payment-notice-harness";
 import { PaymentDueNoticeCron } from "./payment-due-notice.cron";
 
 /** AUTOPAY-1 PR-N1: the hourly "pay / add your card" email, one per tenant, stage, anchor and amount. */
@@ -35,6 +35,8 @@ describe("PR-N1 the notice cron", () => {
       h.prisma,
       { noticeFacts: async () => noticeFacts() } as any,
       (h.cron as any).notifications,
+      h.subscriptions as any,
+      h.activeNoCard as any,
     );
     await Promise.all([h.cron.runAt(DEC_9), replica.runAt(DEC_9)]);
     await h.cron.runAt(new Date(+DEC_9 + 3600_000));
@@ -62,9 +64,10 @@ describe("PR-N1 the notice cron", () => {
   it("N1.4 TEST-class business: 0 sends", async () => {
     const h = noticeHarness({ tenants: [{ id: "t-test", class: "TEST" }] });
     await h.cron.runAt(DEC_9);
+    // PR-N2 widens the walk to TRIAL and READ_ONLY (the trial_ended stage only); the class rule is unchanged
     expect(h.prisma.tenant.findMany.mock.calls[0][0].where).toMatchObject({
       class: "PRODUCTION",
-      status: "ACTIVE",
+      status: { in: ["ACTIVE", "TRIAL", "READ_ONLY"] },
       deletedAt: null,
     });
     expect(h.sendPlatform).not.toHaveBeenCalled();
@@ -197,5 +200,166 @@ describe("PR-N1 the notice cron", () => {
       },
     });
     expect(await h.cron.runAt(DEC_9)).toMatchObject({ failed: 1, sent: { due: 1 } });
+  });
+});
+
+/**
+ * AUTOPAY-1 PR-N2: the plan stages, read from the subscription view's own Pay now verdict (`selfPay`) when the business
+ * has no catch-up notice. Tier B only: nothing sends while `billing.paymentNotices` is off.
+ */
+describe("PR-N2 the trial_ended and no_card stages", () => {
+  const TRIAL_END = new Date("2026-12-01T15:00:00Z");
+  const trialEnded = () =>
+    planSub({
+      status: "TRIAL",
+      trialEndsAt: TRIAL_END,
+      selfPay: { eligible: true, reason: "trial_expired", monthly: 99 },
+    });
+  const noCard = (monthly = 99) =>
+    planSub({ selfPay: { eligible: true, reason: "active_no_card", monthly } });
+
+  it("N2.1 trial ended, no card: one email keyed by trialEndsAt", async () => {
+    const trialRow = { id: "t1", status: "TRIAL", trialEndsAt: TRIAL_END };
+    const h = noticeHarness({
+      tenants: [trialRow],
+      facts: () => null,
+      subscription: trialEnded,
+      switchValue: "on",
+    });
+    const run = await h.cron.runAt(DEC_9);
+    await h.cron.runAt(new Date(+DEC_9 + 3600_000));
+    expect(run).toMatchObject({ sent: { trial_ended: 1 } });
+    expect(h.sendPlatform).toHaveBeenCalledTimes(1);
+    expect([...h.claims]).toEqual([`t1|PAYMENT_NOTICE:trial_ended|${TRIAL_END.toISOString()}`]);
+    const text = h.sent()[0].text;
+    expect(text).toContain("Your trial has ended");
+    expect(text).toContain("to keep going. Then $99.00 on the 1st of each month.");
+    expect(h.prisma.auditLog.create.mock.calls[0][0].data).toMatchObject({
+      action: AUDIT_ACTIONS.PAYMENT_NOTICE_SENT,
+      meta: { stage: "trial_ended", trialEndsAt: TRIAL_END.toISOString(), recipients: 1 },
+    });
+    // the catch-up is never asked for a trial: the plan stage alone reads it
+    expect(h.cron["paymentDue"].noticeFacts).not.toHaveBeenCalled();
+
+    // a trial lock (READ_ONLY trial_expired) is the same stage; a lock for anything else is never read
+    const locked = noticeHarness({
+      tenants: [
+        { id: "t1", status: "READ_ONLY", readOnlyReason: "trial_expired", trialEndsAt: TRIAL_END },
+        { id: "t2", status: "READ_ONLY", readOnlyReason: "payment_overdue" },
+      ],
+      facts: () => null,
+      subscription: () => ({ ...trialEnded(), status: "READ_ONLY" }),
+      switchValue: "on",
+    });
+    expect(await locked.cron.runAt(DEC_9)).toMatchObject({ sent: { trial_ended: 1 } });
+    expect(locked.subscriptions.getSubscription.mock.calls.map((c) => c[0])).toEqual(["t1"]);
+  });
+
+  it("N2.2 ACTIVE no card, eligible: one email with selfPay.monthly; a fee change re-keys", async () => {
+    let monthly = 99;
+    const h = noticeHarness({
+      facts: () => null,
+      subscription: () => noCard(monthly),
+      switchValue: "on",
+    });
+    expect(await h.cron.runAt(DEC_9)).toMatchObject({ sent: { no_card: 1 } });
+    await h.cron.runAt(new Date(+DEC_9 + 3600_000));
+    expect(h.sendPlatform).toHaveBeenCalledTimes(1);
+    expect(h.sent()[0].text).toContain("Your Growth plan has no card on file");
+    expect(h.sent()[0].text).toContain("Then we charge $99.00 on the 1st of each month.");
+    monthly = 149;
+    await h.cron.runAt(new Date(+DEC_9 + 7200_000));
+    expect(h.sendPlatform).toHaveBeenCalledTimes(2);
+    expect(h.sent()[1].text).toContain("$149.00");
+    expect([...h.claims].sort()).toEqual([
+      "t1|PAYMENT_NOTICE:no_card|14900",
+      "t1|PAYMENT_NOTICE:no_card|9900",
+    ]);
+    // a live Stripe subscription is skipped before the view is read (no Stripe call per business per hour)
+    const live = noticeHarness({
+      facts: () => null,
+      subscription: () => noCard(),
+      switchValue: "on",
+      stripeSubId: "sub_live",
+    });
+    expect(await live.cron.runAt(DEC_9)).toMatchObject({ sent: {}, wouldSend: {} });
+    expect(live.subscriptions.getSubscription).not.toHaveBeenCalled();
+    // A1's switch off: an ACTIVE business cannot pay now, so its view is never read
+    const dark = noticeHarness({
+      facts: () => null,
+      subscription: () => noCard(),
+      switchValue: "on",
+      activeNoCard: false,
+    });
+    expect(await dark.cron.runAt(DEC_9)).toMatchObject({ sent: {}, wouldSend: {} });
+    expect(dark.subscriptions.getSubscription).not.toHaveBeenCalled();
+  });
+
+  it("N2.3 a TRIAL with days left: 0 sends", async () => {
+    const h = noticeHarness({
+      facts: () => null,
+      subscription: () =>
+        planSub({
+          status: "TRIAL",
+          trialEndsAt: new Date("2026-12-20T15:00:00Z"),
+          selfPay: { eligible: false, reason: "trial_active", monthly: 99 },
+        }),
+      switchValue: "on",
+    });
+    expect(await h.cron.runAt(DEC_9)).toMatchObject({ sent: {}, wouldSend: {} });
+    expect(h.sendPlatform).not.toHaveBeenCalled();
+    expect(h.claims.size).toBe(0);
+  });
+
+  it("N2.4 both stages send nothing while the switch is off", async () => {
+    const cases = [
+      {
+        tenants: [{ id: "t1", status: "TRIAL", trialEndsAt: TRIAL_END }],
+        subscription: trialEnded,
+      },
+      { tenants: [{ id: "t1" }], subscription: () => noCard() },
+    ];
+    for (const { tenants, subscription } of cases) {
+      // Tier A (an owner-approved billing start) is the catch-up's audience only: it never opens a plan stage
+      const h = noticeHarness({ tenants, facts: () => null, subscription });
+      const run = await h.cron.runAt(DEC_9);
+      expect(h.sendPlatform).not.toHaveBeenCalled();
+      expect(h.claims.size).toBe(0);
+      expect(h.prisma.auditLog.create).not.toHaveBeenCalled();
+      expect(Object.values(run.wouldSend)).toEqual([1]);
+    }
+  });
+
+  it("a catch-up business never falls through to the plan stages (held claim, or past its hold date)", async () => {
+    for (const facts of [
+      noticeFacts({ claimHeld: true }),
+      noticeFacts({ termsHoldUntil: new Date("2026-12-01T00:00:00Z") }),
+    ]) {
+      const h = noticeHarness({
+        facts: () => facts,
+        subscription: () => noCard(),
+        switchValue: "on",
+      });
+      expect(await h.cron.runAt(DEC_9)).toMatchObject({ sent: {}, wouldSend: {} });
+      expect(h.subscriptions.getSubscription).not.toHaveBeenCalled();
+      expect(h.sendPlatform).not.toHaveBeenCalled();
+    }
+  });
+
+  it("a view that cannot be read is counted unreadable, not failed, and the next business still runs", async () => {
+    const h = noticeHarness({
+      tenants: [{ id: "a" }, { id: "b" }],
+      facts: () => null,
+      subscription: (id) => {
+        if (id === "a") throw new Error("catalog down");
+        return noCard();
+      },
+      switchValue: "on",
+    });
+    expect(await h.cron.runAt(DEC_9)).toMatchObject({
+      unreadable: 1,
+      failed: 0,
+      sent: { no_card: 1 },
+    });
   });
 });
