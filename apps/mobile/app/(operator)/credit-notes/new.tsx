@@ -16,12 +16,33 @@ import { NavBackButton, NavBar, Pill, SearchBar } from "@routeflow/ui/mobile/ios
 import { useAdminCustomers } from "../../../lib/api/admin";
 import { useCreateCreditNote, useInvoicesForCustomer } from "../../../lib/api/credit-notes";
 import { MoneyTextInput } from "../../../components/MoneyTextInput";
-import { staffInvoicePill } from "../../../lib/invoice-status-pill";
 import { showToast } from "../../../lib/toast";
 
 // A standalone credit needs no invoice at all; when one IS picked every status
 // is fair game except these two dead ends (mirrors the web WP7 invoice picker).
 const HIDDEN_INVOICE_STATUSES = new Set(["VOID", "WRITTEN_OFF"]);
+
+function invoiceStatusPill(status: string): {
+  variant: "brand" | "green" | "orange" | "red" | "gray";
+  label: string;
+} {
+  switch (status) {
+    case "DRAFT":
+      return { variant: "gray", label: "Draft" };
+    case "SENT":
+      return { variant: "brand", label: "Sent" };
+    case "VIEWED":
+      return { variant: "brand", label: "Viewed" };
+    case "PARTIAL":
+      return { variant: "orange", label: "Partial" };
+    case "PAID":
+      return { variant: "green", label: "Paid" };
+    case "OVERDUE":
+      return { variant: "red", label: "Overdue" };
+    default:
+      return { variant: "gray", label: status };
+  }
+}
 
 function fmtCurrency(n: number | string | undefined): string {
   const v = typeof n === "string" ? Number(n) : (n ?? 0);
@@ -276,7 +297,7 @@ function CreditNoteFormStep({
             ) : (
               invoices.map((inv) => {
                 const active = invoiceId === inv.id;
-                const s = staffInvoicePill(inv.status, inv.isOverdue);
+                const s = invoiceStatusPill(inv.status);
                 return (
                   <Pressable
                     key={inv.id}

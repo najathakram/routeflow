@@ -16,7 +16,6 @@ import { useState } from "react";
 import { useBuyerInvoices, type BuyerInvoice } from "../../../lib/api/buyer";
 import { fmtCalendarDate } from "../../../lib/format-date";
 import { buyerInvoiceQuery } from "../../../lib/buyer-invoice-filter";
-import { buyerInvoicePill } from "../../../lib/invoice-status-pill";
 
 const FILTERS = [
   { id: "ALL", label: "All" },
@@ -26,6 +25,24 @@ const FILTERS = [
 ] as const;
 
 type FilterId = (typeof FILTERS)[number]["id"];
+
+function invoicePill(status: string) {
+  switch (status) {
+    case "PAID":
+      return { variant: "green" as const, label: "Paid" };
+    case "PARTIAL":
+      return { variant: "orange" as const, label: "Partial" };
+    case "SENT":
+    case "VIEWED": // opened by the buyer, still owed: shows under the Unpaid chip, so it reads Unpaid too
+      return { variant: "orange" as const, label: "Unpaid" };
+    case "OVERDUE":
+      return { variant: "red" as const, label: "Overdue" };
+    case "VOID":
+      return { variant: "gray" as const, label: "Void" };
+    default:
+      return { variant: "gray" as const, label: status };
+  }
+}
 
 export default function CustomerInvoicesScreen() {
   const router = useRouter();
@@ -82,7 +99,7 @@ export default function CustomerInvoicesScreen() {
 }
 
 function InvoiceRow({ invoice, onPress }: { invoice: BuyerInvoice; onPress: () => void }) {
-  const p = buyerInvoicePill(invoice.status);
+  const p = invoicePill(invoice.status);
   const dateLabel = invoice.issueDate ? fmtCalendarDate(invoice.issueDate, "short") : "";
   const amountDue = Number(invoice.amountDue ?? invoice.total) || 0;
 

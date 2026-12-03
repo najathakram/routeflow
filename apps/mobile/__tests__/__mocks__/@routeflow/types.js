@@ -80,49 +80,6 @@ module.exports = {
   // Subset of INVOICE_STATUS_VALUES, not a Prisma enum: pinned to the shared array by
   // apps/api/src/invoices/open-invoice-statuses-pin.spec.ts (enum-parity's sweep skips it).
   OPEN_INVOICE_STATUS_VALUES: ["SENT", "VIEWED", "PARTIAL", "OVERDUE"],
-  // W-1470 PR-2: hand copies of packages/types/invoice-status-tone.ts (the one invoice status table); pinned deep-equal by
-  // apps/api/src/invoices/invoice-status-tone-mock-parity.spec.ts (which `require`s THIS file).
-  INVOICE_STATUS_TONE: {
-    DRAFT: "neutral",
-    SENT: "info",
-    VIEWED: "info",
-    PARTIAL: "warning",
-    PAID: "success",
-    OVERDUE: "danger",
-    VOID: "muted",
-    WRITTEN_OFF: "stone",
-  },
-  INVOICE_STATUS_LABEL: {
-    DRAFT: "Draft",
-    SENT: "Sent",
-    VIEWED: "Viewed",
-    PARTIAL: "Partial",
-    PAID: "Paid",
-    OVERDUE: "Overdue",
-    VOID: "Void",
-    WRITTEN_OFF: "Written off",
-  },
-  INVOICE_STATUS_BUYER_LABEL: {
-    DRAFT: "Draft",
-    SENT: "Sent",
-    VIEWED: "Viewed",
-    PARTIAL: "Partial",
-    PAID: "Paid",
-    OVERDUE: "Overdue",
-    VOID: "Void",
-    WRITTEN_OFF: "Written Off",
-  },
-  INVOICE_STATUS_BUYER_TONE: {
-    DRAFT: "neutral",
-    SENT: "warning",
-    VIEWED: "info",
-    PARTIAL: "warning",
-    PAID: "success",
-    OVERDUE: "danger",
-    VOID: "danger",
-    WRITTEN_OFF: "danger",
-  },
-  invoiceStatusTone: (status) => module.exports.INVOICE_STATUS_TONE[status] ?? "neutral",
   VENDOR_BILL_STATUS_VALUES: ["DRAFT", "RECEIVED", "PARTIAL", "PAID", "OVERDUE", "VOID"],
   PURCHASE_ORDER_STATUS_VALUES: ["DRAFT", "SENT", "PARTIAL", "RECEIVED", "CLOSED"],
   // #2722: hand-copied; the parity sweep pins it to Prisma PaymentMethod (via enums.ts).
