@@ -233,6 +233,12 @@ describe("REG-IF3B PR6 planOpeningPost", () => {
       },
     ];
     for (const f of fixtures) expect(planCents(planOpeningPost(f))).toBe(fileCents(f));
+    // pc-6 mutant: an unstaged credit-only customer's net stays signed, its held amount is unsigned.
+    const creditOnly = planOpeningPost(fixtures[1]).customers.find(
+      (c) => c.sourceCustomerKeys[0] === "Credit Only",
+    )!;
+    expect(creditOnly.sourceNetCents).toBe(-4000);
+    expect(creditOnly.hold).toEqual({ code: "TOTALS_DIFFER", amountCents: 4000 });
   });
 
   it("an ERROR item with the totals still equal holds HAS_ERROR_ITEM", () => {
