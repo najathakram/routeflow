@@ -277,3 +277,41 @@ describe("B1614 a DB run that collected 0 tests fails loud", () => {
     expect([pass.code, fail.code, lane.code, laneFail.code]).toEqual([0, 1, 0, 1]);
   });
 });
+
+// B1616: a DB run where every collected test was skipped (a `-t` pattern that matches nothing, an
+// all-`.skip` spec) ran no DB spec, so it is not green either. Some skipped beside some run still passes.
+describe("B1616 a DB run that skipped every collected test fails loud", () => {
+  it("run-db-tests: jest exits 0 with every test pending (a -t that matches nothing) is not green", () => {
+    const { code, stderr } = probeRun(
+      `r.runDbTests({ argv: ["-t", "no-such-test"], env: {}, cwd: ${JSON.stringify(API_DIR)}, jestBin: "jest", run: ${fakeJest(0, { numTotalTests: 10, numTotalTestSuites: 1, numPendingTests: 10, numTodoTests: 0 })} })`,
+    );
+    expect(code).not.toBe(0);
+    expect(stderr).toContain("run-db-tests");
+    expect(stderr).toContain("skipped");
+  });
+
+  it("run-db-tests: pending plus todo covering every test is not green", () => {
+    const { code } = probeRun(
+      `r.runDbTests({ argv: [], env: {}, cwd: ${JSON.stringify(API_DIR)}, jestBin: "jest", run: ${fakeJest(0, { numTotalTests: 4, numTotalTestSuites: 1, numPendingTests: 3, numTodoTests: 1 })} })`,
+    );
+    expect(code).not.toBe(0);
+  });
+
+  it("local-db-specs: a lane report where nothing ran is not green", () => {
+    const { code, stderr } = probeRun(
+      `m.runSpecCommand({ tokens: ["node", "apps/api/scripts/run-db-tests.mjs"], env: { ...process.env }, cwd: ${JSON.stringify(REPO_ROOT)}, spawn: ${fakeSpawn(0, { tests: 10, suites: 1, ran: 0, cwd: API_DIR })} })`,
+    );
+    expect(code).not.toBe(0);
+    expect(stderr).toContain("run-db-tests.mjs");
+  });
+
+  it("control: some tests run and some skipped still passes, in both runners", () => {
+    const mixed = probeRun(
+      `r.runDbTests({ argv: [], env: {}, cwd: ${JSON.stringify(API_DIR)}, jestBin: "jest", run: ${fakeJest(0, { numTotalTests: 10, numTotalTestSuites: 1, numPendingTests: 9, numTodoTests: 0 })} })`,
+    );
+    const lane = probeRun(
+      `m.runSpecCommand({ tokens: ["node", "apps/api/scripts/run-db-tests.mjs"], env: { ...process.env }, cwd: ${JSON.stringify(REPO_ROOT)}, spawn: ${fakeSpawn(0, { tests: 10, suites: 1, ran: 1, cwd: API_DIR })} })`,
+    );
+    expect([mixed.code, lane.code]).toEqual([0, 0]);
+  });
+});
