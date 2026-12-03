@@ -4195,6 +4195,9 @@ export class InvoicesService {
 
       const payment = inv.payments.find((p) => p.id === paymentId);
       if (!payment) throw new NotFoundException("Payment not found");
+      // B1618 Addendum 3: the check details are resolved ONCE, before any 409, so CHECK_REFERENCE_MISMATCH and an
+      // impossible check date answer first; the VOID lock compares, and a non-VOID write writes, exactly this.
+      const checkEdit = resolveCheckEdit(dto, payment);
       const dated = await resolveEditedPaymentDates(tx, dto, payment, tz);
       await counterPay.assertEditDated(tx, till, inv.orderId, payment, dated.datedDto); // per-row closed window, then till-CASH before the close
 
@@ -4245,7 +4248,7 @@ export class InvoicesService {
         confirming,
         checkStatus: payment.checkStatus, // W-1473 C6: a bounced check is final (409 PAYMENT_BOUNCED_FINAL)
       });
-      assertVoidRowLocked(payment, dto, dated); // B1618: after C6, before M2 and any write
+      assertVoidRowLocked(payment, dto, dated, checkEdit); // B1618: after C6, before M2 and any write
       // W-1503 H-3 M2: after C6, before any write. A void that reversed the stop's advance is final.
       if (payment.status === "VOID" && newPaymentStatus !== "VOID")
         await assertReopenKeepsRunAdvance(tx, inv.orderId);
@@ -4260,7 +4263,7 @@ export class InvoicesService {
           : {
               amount,
               method: dto.method,
-              ...resolveCheckEdit(dto, payment), // W-1474 R2: a check number moves with the reference
+              ...checkEdit, // W-1474 R2: a check number moves with the reference
               notes: dto.notes,
               ...(dated.movedPaidAt && { paidAt: dated.movedPaidAt }),
               ...(dated.keptSettledAt !== undefined && { settledAt: dated.keptSettledAt }),
