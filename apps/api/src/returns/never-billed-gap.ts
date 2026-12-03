@@ -12,6 +12,7 @@
  *
  * Read it under the order's row lock when the caller takes from it (the receive holds it; the capture takes it per source order).
  */
+import { normalizeBoxesPieces } from "@routeflow/pricing";
 import { deliveredBasisByLine, type DeliveredBasis } from "../invoices/delivered-basis-by-line";
 import { CREDIT_SOURCE_EXCLUDED } from "../invoices/invoice-status-sets";
 import { piecesPerQtyOf } from "../credit-notes/line-credit-headroom";
@@ -226,16 +227,22 @@ export function takeNeverBilledPieces(
   if (!(pieces > EPS)) return 0;
   const f = gapFactorOf(gap, productId);
   if (f == null) return 0;
-  const units = freezeNeverBilled(
-    [{ id: "inline", productId, qty: pieces / f }],
+  // #4943 R-1357: the take runs in pieces end to end (the pools scale by the pack), and a boxed product's pieces are whole
+  // (`normalizeBoxesPieces` keeps whole pieces and never rounds up past what the gap holds).
+  const inPieces = freezeNeverBilled(
+    [{ id: "inline", productId, qty: pieces }],
     gap.lines,
     gap.basis,
     gap.others,
     gap.invoiced,
     gap.offLine,
+    (p) => (p === productId ? f : 1),
   ).get("inline");
-  if (!(units && units > EPS)) return 0;
-  const taken = Math.min(pieces, snapPieces(units * f));
+  if (!(inPieces && inPieces > EPS)) return 0;
+  const taken = Math.min(
+    pieces,
+    f > 1 ? normalizeBoxesPieces({ qty: inPieces, unitsPerBox: f }).qty : inPieces,
+  );
   if (!(taken > EPS)) return 0;
   recordInlineSplit(gap, productId, taken, null);
   return taken;
