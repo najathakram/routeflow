@@ -4626,6 +4626,136 @@ t("paths: a listed orphan dir or stray file is reported, never removed", () => {
   }
 }
 
+// --from-queue (hygiene program B2): the merge desk queues a merged PR's branch; the janitor turns each queue
+// entry into a --paths entry ONLY when the tree on disk is exactly what the queue says. The apply-time checks
+// (merged, clean, idle, pushed) still run on every path and stay the authority; this is the entry check.
+{
+  const qroot = mkdtempSync(join(tmpdir(), "janitor-queue-"));
+  try {
+    const repo = join(qroot, "repo");
+    mkdirSync(repo);
+    const qg = (cwd, ...args) =>
+      execFileSync("git", ["-C", cwd, ...args], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+        env: fixtureGitEnv(),
+      }).trim();
+    const qc = (cwd, file, msg) => {
+      writeFileSync(join(cwd, file), msg);
+      qg(cwd, "add", file);
+      qg(cwd, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", msg);
+    };
+    qg(repo, "init", "-q", "-b", "master");
+    qc(repo, "a.txt", "a");
+    const prHead = qg(repo, "rev-parse", "HEAD");
+    const tree = join(qroot, "wt-x");
+    qg(repo, "worktree", "add", "-q", "-b", "feat/x", tree);
+    const trees = [
+      { path: repo, branch: "master", locked: false },
+      { path: tree, branch: "feat/x", locked: false },
+    ];
+    const NOW = Date.parse("2026-12-02T12:00:00Z");
+    const entry = (o = {}) => ({
+      at: "2026-12-02T11:00:00Z",
+      machine: "pc",
+      pr: 4001,
+      headRef: "feat/x",
+      headSha: prHead,
+      mergeCommit: "c".repeat(40),
+      ...o,
+    });
+    const q = (entries, o = {}) =>
+      J.queuePaths({ entries, worktrees: trees, machine: "pc", nowMs: NOW, ...o });
+
+    t("queue: an entry whose branch tree sits at the PR head yields that tree", () => {
+      const r = q([entry()]);
+      assert.deepEqual(r.paths, [tree]);
+      assert.deepEqual(r.refused, []);
+    });
+    t("queue: a path on the entry must be the tree of that branch", () => {
+      assert.deepEqual(q([entry({ path: tree })]).paths, [tree]);
+    });
+    t("queue: a branch name that differs from the queued headRef is refused", () => {
+      const r = q([entry({ headRef: "feat/other", path: tree })]);
+      assert.deepEqual(r.paths, []);
+      assert.match(
+        r.refused[0].reason,
+        /branch feat\/x differs from the queued headRef feat\/other/,
+      );
+    });
+    t("queue: a path that is not a registered worktree is refused", () => {
+      const r = q([entry({ path: join(qroot, "nowhere") })]);
+      assert.deepEqual(r.paths, []);
+      assert.match(r.refused[0].reason, /not a registered worktree/);
+    });
+    t("queue: an entry one commit ahead of the PR head is refused", () => {
+      qc(tree, "b.txt", "b"); // work the PR never had
+      const r = q([entry()]);
+      assert.deepEqual(r.paths, []);
+      assert.match(r.refused[0].reason, /ahead of the PR head|not in the PR head/);
+      qg(tree, "reset", "-q", "--hard", prHead); // back to the PR head for the next cases
+    });
+    t("queue: an entry for another machine is skipped, never refused", () => {
+      const r = q([entry({ machine: "laptop" })]);
+      assert.deepEqual(r.paths, []);
+      assert.deepEqual(r.refused, []);
+      assert.equal(r.skipped.length, 1);
+    });
+    t("queue: an entry older than the window is expired, not acted on", () => {
+      const r = q([entry({ at: "2026-11-01T00:00:00Z" })]);
+      assert.deepEqual(r.paths, []);
+      assert.equal(r.skipped.length, 1);
+      assert.match(r.skipped[0].reason, /older than 14 days/);
+    });
+    t("queue: a branch with no tree left is gone (nothing to do), not an error", () => {
+      const r = q([entry({ headRef: "feat/none", pr: 4002 })]);
+      assert.deepEqual(r.paths, []);
+      assert.deepEqual(r.refused, []);
+      assert.equal(r.gone.length, 1);
+    });
+    t("queue: a malformed entry (no sha, short sha, no PR) is refused, the rest still run", () => {
+      const r = q([
+        entry({ headSha: "abc" }),
+        entry({ pr: "x" }),
+        { machine: "pc" },
+        entry({ pr: 4003 }),
+      ]);
+      assert.equal(r.refused.length, 3);
+      assert.deepEqual(r.paths, [tree]);
+    });
+    t("queue: the main checkout and master are never a queue path", () => {
+      const r = q([entry({ headRef: "master", path: repo })]);
+      assert.deepEqual(r.paths, []);
+      assert.match(r.refused[0].reason, /protected/);
+    });
+    t("queue: parseQueue keeps good lines and reports the garbled ones", () => {
+      const text = `${JSON.stringify(entry())}\nnot json\n\n${JSON.stringify(entry({ pr: 2 }))}\n`;
+      const r = J.parseQueue(text);
+      assert.equal(r.entries.length, 2);
+      assert.equal(r.garbled, 1);
+    });
+    t("queue: --from-queue cannot be mixed with --paths, and takes a value", () => {
+      for (const argv of [
+        ["--from-queue", "q.jsonl", "--paths", "p.txt"],
+        ["--from-queue"],
+        ["--from-queue", "a", "--from-queue", "b"],
+      ]) {
+        const r = spawnSync(
+          process.execPath,
+          [fileURLToPath(new URL("./janitor.mjs", import.meta.url)), ...argv],
+          {
+            encoding: "utf8",
+            env: fixtureGitEnv(),
+          },
+        );
+        assert.equal(r.status, 2, `${argv.join(" ")}: ${r.stdout}${r.stderr}`);
+        assert.equal(r.stdout, "", "nothing planned, nothing run");
+      }
+    });
+  } finally {
+    rmSync(qroot, { recursive: true, force: true });
+  }
+}
 console.log(`\njanitor self-test: ${pass} passed, ${failures.length} failed`);
 if (failures.length) {
   for (const f of failures) console.error(`  FAIL ${f}`);

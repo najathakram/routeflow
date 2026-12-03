@@ -161,12 +161,14 @@ describe("InvoicesService — payment edits on a counter sale and the day close 
     {
       name: "deletePayment",
       arrange: (paidAt, over = {}) => {
+        // W-1503 H-3: a staff delete voids through voidPaymentInTx, which reads the row again under the lock.
+        prisma.invoicePayment.findFirst.mockResolvedValue(payRow({ paidAt, ...over }));
+        prisma.invoicePayment.update.mockResolvedValue({});
         prisma.invoice.findUnique.mockResolvedValue(invoiceRow([payRow({ paidAt, ...over })]));
-        prisma.invoicePayment.delete.mockResolvedValue({});
         prisma.invoice.update.mockResolvedValue(invoiceRow([]));
       },
       act: () => service.deletePayment("inv-1", "pay-1", TILL_ADMIN),
-      writes: () => [prisma.invoicePayment.delete, prisma.invoice.update],
+      writes: () => [prisma.invoicePayment.update, prisma.invoice.update],
     },
     {
       name: "updatePayment (amount)",
@@ -209,6 +211,11 @@ describe("InvoicesService — payment edits on a counter sale and the day close 
 
   const sqlOf = (call: unknown[]) => (call[0] as unknown as string[]).join("?");
   const lockSql = () => prisma.$executeRaw.mock.calls.map(sqlOf);
+  /** No counter lock: the Invoice FOR UPDATE alone, taken twice by deletePayment (then voidPaymentInTx; W-1503 H-3). */
+  const invoiceLocksOnly = (path: string) => {
+    expect(lockSql()).toHaveLength(path === "deletePayment" ? 2 : 1);
+    expect(lockSql().filter((q) => !q.includes("FOR UPDATE"))).toEqual([]);
+  };
 
   describe.each(paths)("$name on a COUNTER sale", (p) => {
     it("dated inside a closed window: 409 COUNTER_SALE_DAY_CLOSED and the stored payment/totals are untouched", async () => {
@@ -258,8 +265,7 @@ describe("InvoicesService — payment edits on a counter sale and the day close 
       prisma.order.findFirst.mockResolvedValue({ counterSale: false, registerKey: null });
       p.arrange(INSIDE);
       await p.act();
-      expect(lockSql()).toHaveLength(1); // the Invoice FOR UPDATE alone
-      expect(lockSql()[0]).toContain("FOR UPDATE");
+      invoiceLocksOnly(p.name);
       expect(prisma.counterDayClose.findFirst).not.toHaveBeenCalled();
       for (const w of p.writes()) expect(w).toHaveBeenCalled();
     });
@@ -268,7 +274,7 @@ describe("InvoicesService — payment edits on a counter sale and the day close 
       prisma.order.findFirst.mockResolvedValue(null);
       p.arrange(INSIDE);
       await p.act();
-      expect(lockSql()).toHaveLength(1);
+      invoiceLocksOnly(p.name);
       expect(prisma.counterDayClose.findFirst).not.toHaveBeenCalled();
     });
   });
@@ -458,7 +464,7 @@ describe("InvoicesService — payment edits on a counter sale and the day close 
         });
         p.arrange(INSIDE, { paymentGroupId: HAND });
         await p.act();
-        expect(lockSql()).toHaveLength(1); // the Invoice FOR UPDATE alone
+        invoiceLocksOnly(p.name);
         expect(prisma.counterDayClose.findFirst).not.toHaveBeenCalled();
         for (const w of p.writes()) expect(w).toHaveBeenCalled();
       });
@@ -507,7 +513,7 @@ describe("InvoicesService — payment edits on a counter sale and the day close 
         counterOrder();
         paths[1].arrange(INSIDE, { method: "ACH" });
         await paths[1].act();
-        expect(prisma.invoicePayment.delete).toHaveBeenCalled();
+        for (const w of paths[1].writes()) expect(w).toHaveBeenCalled(); // H-3: the void writes
       });
     });
 

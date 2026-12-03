@@ -27,16 +27,7 @@ import {
   PackageCheck,
   CheckCircle2,
 } from "lucide-react";
-import {
-  Button,
-  cn,
-  Modal,
-  useToast,
-  EmptyState,
-  Badge,
-  Select,
-  type BadgeVariant,
-} from "@routeflow/ui/web";
+import { Button, cn, Modal, useToast, EmptyState, Badge, Select } from "@routeflow/ui/web";
 import { RecordCard, RecordCardList } from "@/components/RecordCard";
 import { FiltersDisclosure, activeFilterCount } from "@/components/FiltersDisclosure";
 import { SelectionBar, SelectionBarSpacer } from "@/components/SelectionBar";
@@ -60,7 +51,9 @@ import {
   usePurchaseOrders,
 } from "@/lib/api/inventory";
 import { billItemFromRow, prefillBillFromPO } from "@/lib/po-prefill";
-import type { PurchaseOrder } from "../inventory/_components/purchase-orders-shared";
+import type { POStatus, PurchaseOrder } from "../inventory/_components/purchase-orders-shared";
+import { poStatusBadge } from "../inventory/_components/PurchaseOrdersTab";
+import { billablePurchaseOrders, PO_STATUS_FILTERS } from "./po-status";
 import { getPoBillRefusal, type PoBillRefusal } from "@/lib/po-bill-refusal";
 import { ProductCombobox, type ProductOption } from "./_components/ProductCombobox";
 import { poTotal, type PORow } from "./po-ledger-total";
@@ -166,25 +159,6 @@ function StatTile({
 /** One KPI tile's cell: about 46% wide below md so two tiles and the edge of the third show. */
 const KPI_CELL =
   "flex w-[46%] shrink-0 snap-start flex-col md:order-none md:w-auto md:shrink [&>*]:flex-1";
-
-// ─── Purchase-order status → Badge props (PO enum isn't in the shared Badge map) ─
-
-function poBadge(status: string): { variant: BadgeVariant; label: string } {
-  switch (status) {
-    case "DRAFT":
-      return { variant: "neutral", label: "Draft" };
-    case "SENT":
-      return { variant: "warning", label: "Sent" };
-    case "PARTIALLY_RECEIVED":
-      return { variant: "info", label: "Partial" };
-    case "RECEIVED":
-      return { variant: "success", label: "Received" };
-    case "CLOSED":
-      return { variant: "neutral", label: "Closed" };
-    default:
-      return { variant: "neutral", label: status };
-  }
-}
 
 // ─── Status filter options ─────────────────────────────────────────────────────
 
@@ -445,7 +419,9 @@ function CreateBillModal({
   );
 
   const { data: posData } = usePurchaseOrders(supplierId ? { supplierId } : undefined);
-  const purchaseOrders: Array<{ id: string; poNumber: string }> = (posData as any)?.data ?? [];
+  // W-1477 S2b: a closed or cancelled PO can't be billed (the server refuses it), so the picker leaves it out.
+  const purchaseOrders: Array<{ id: string; poNumber: string; status?: string }> =
+    billablePurchaseOrders((posData as any)?.data ?? []);
   const [purchaseOrderId, setPurchaseOrderId] = React.useState("");
   const [poRefusal, setPoRefusal] = React.useState<PoBillRefusal | null>(null);
 
@@ -1789,15 +1765,6 @@ function InventoryPurchasesTab() {
 
 // ─── Purchase Orders Tab ──────────────────────────────────────────────────────
 
-const PO_STATUS_FILTERS = [
-  { value: "", label: "All" },
-  { value: "DRAFT", label: "Draft" },
-  { value: "SENT", label: "Sent" },
-  { value: "PARTIALLY_RECEIVED", label: "Partial" },
-  { value: "RECEIVED", label: "Received" },
-  { value: "CLOSED", label: "Closed" },
-];
-
 function PurchaseOrdersTab() {
   const [statusFilter, setStatusFilter] = React.useState("");
   const { data, isLoading, isError } = usePurchaseOrders(
@@ -1880,7 +1847,6 @@ function PurchaseOrdersTab() {
               </tr>
             ) : (
               orders.map((po) => {
-                const b = poBadge(po.status);
                 return (
                   <tr key={po.id} className="transition-colors hover:bg-surface-raised">
                     <td className="px-4 py-3 font-mono text-xs font-semibold text-navy">
@@ -1890,9 +1856,7 @@ function PurchaseOrdersTab() {
                     <td className="px-4 py-3 text-navy">
                       {fmtDate(po.createdAt ?? po.expectedDate)}
                     </td>
-                    <td className="px-4 py-3">
-                      <Badge variant={b.variant} label={b.label} />
-                    </td>
+                    <td className="px-4 py-3">{poStatusBadge(po.status as POStatus)}</td>
                     <td className="px-4 py-3 text-right font-medium text-navy">
                       {fmt(poTotal(po))}
                     </td>
