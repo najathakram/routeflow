@@ -137,7 +137,11 @@ export function selfPayForViewer<T extends SelfPayView<unknown>>(
   viewer: { role: string | null | undefined; impersonated: boolean },
 ): T {
   if (!view.eligible) return view;
-  if (viewer.impersonated) return { ...view, eligible: false, reason: "support_session" };
-  if (!seesBillingMoney(viewer.role)) return { ...view, eligible: false, reason: "not_admin" };
+  // W1 fix 1 (S5): a masked verdict keeps the business's reason, so staff are told who can pay (never offered it).
+  const offerReason = view.reason;
+  if (viewer.impersonated)
+    return { ...view, eligible: false, reason: "support_session", offerReason };
+  if (!seesBillingMoney(viewer.role))
+    return { ...view, eligible: false, reason: "not_admin", offerReason };
   return view;
 }

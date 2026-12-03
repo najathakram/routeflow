@@ -42,6 +42,14 @@ const EXEMPT: Record<string, string> = {
     "WS8 families: createFamily mints brand-new rows and, by plan, ignores the mixed_packs mode (the variant price is the " +
     "caller's unless copyFamilyPrice is set); a price EDIT in updateVariants is the variant's own (SA-1082 A-1) while mixed_packs is on, " +
     "and an added variant takes all five family columns read under the family row lock (familyPricesForNewVariant).",
+  "products/pack-rematerialize.ts":
+    "W-930 slice 6 (plan-w1504 R-1315): with the flip closed it returns before any read or write. After the flip it " +
+    'branches on priceAuthority(subject, mode, "base"). Case 1, a governed recipe ' +
+    '("family"), returns before any write, so the five columns stay the family\'s copy; this is the guard, since ' +
+    "assertUnitPriceWritable does not cover a factor edit, a remove or another level's price. Case 2, the FAMILY itself in " +
+    'mode on ("family-page"), writes its own pack and then, when a price column changed, propagates through ' +
+    "propagateFamilyPrice under the family row lock, as the family save does. Every other row (case 3, and a FAMILY in mode " +
+    "off) writes only its own pack. At 0% on a pack-anchored ladder it stores the same typed prices.",
   "products/product-price-write.service.ts":
     "Units v2 price write: assertNotGoverned refuses a FAMILY and a family-linked RECIPE row before any write, so it writes " +
     "the five columns of a standalone product or of a variant, whose price is its own (SA-1082 A-1).",

@@ -51,20 +51,21 @@ export const ADVANCE_BALANCE_WRITERS: readonly { id: string; calls: number; reas
       "the apply: debit, refused (409 ADVANCE_BALANCE_CHANGED) when reversed or drawn below the amount",
   },
   {
+    id: "invoices/check-bounce.ts#bounceCheckInTx",
+    calls: 1,
+    reason:
+      "W-1473 C3: a bounced check freezes the credit kept from it (reverse to 0, :REVERSED), refused (409 ADVANCE_BALANCE_CHANGED) when it changed",
+  },
+  {
     id: "invoices/payment-void-tx.ts#voidPaymentInTx",
     calls: 1,
     reason:
       "voiding an ADVANCE application returns it, refused (409 ADVANCE_REVERSED) on a reversed advance",
   },
   {
-    id: "invoices/invoices.service.ts#releaseWalletPaymentsInTx",
+    id: "invoices/invoice-void-tx.ts#releaseWalletApplicationsInTx", // W-1504 PR-2: moved from invoices.service.ts
     calls: 1,
     reason: "an invoice void releases its ADVANCE applications, refused on a reversed advance",
-  },
-  {
-    id: "invoices/invoices.service.ts#deletePayment",
-    calls: 1,
-    reason: "deleting an ADVANCE application returns it, refused on a reversed advance",
   },
   {
     id: "invoices/invoices.service.ts#reverseRunAdvancesInTx",
@@ -84,7 +85,7 @@ describe("W-1556 - every writer of AdvancePayment.balance goes through advance-b
   it("the scans see the advance writes and the helper calls (an empty scan must not report green)", () => {
     expect(scanSource(PRISMA_WRITE).length).toBeGreaterThanOrEqual(3);
     expect(scanSource(HELPER_CALL).filter((s) => s.file !== HELPER).length).toBeGreaterThanOrEqual(
-      6,
+      5, // W-1503 H-3: deletePayment returns an advance through voidPaymentInTx now
     );
     expect(rawWriters()).toContain(HELPER);
   });

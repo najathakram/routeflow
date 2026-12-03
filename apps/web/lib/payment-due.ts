@@ -1,4 +1,10 @@
-import type { PaymentDueShown, PaymentDueView, SubscriptionView } from "@routeflow/types";
+import type {
+  CheckoutShown,
+  PaymentDueShown,
+  PaymentDueView,
+  SelfPayView,
+  SubscriptionView,
+} from "@routeflow/types";
 import { fromCents } from "@routeflow/pricing";
 import { formatMoney } from "./format";
 import {
@@ -27,6 +33,22 @@ export function shownTermsOf(view: PaymentDueView): PaymentDueShown {
     amountCents: view.amountCents,
     periodStart: view.periodStart,
     cardBy: view.cardBy,
+  };
+}
+
+/**
+ * AUTOPAY-1 W1 (item 5): the Pay now confirm's terms, sent with the click so the server can refuse a stale read (409
+ * PAYMENT_TERMS_CHANGED). A straight copy of the `selfPay` fields the confirm printed (fix 1 S3: the lines too); compared,
+ * never charged.
+ */
+export function checkoutShownOf(
+  selfPay: Pick<SelfPayView, "monthly" | "firstFullChargeAt" | "checkoutLines">,
+): CheckoutShown {
+  // fix 1 S3: the lines the confirm printed, copied verbatim (never rebuilt), so the server compares them too
+  return {
+    monthly: selfPay.monthly,
+    firstFullChargeAt: selfPay.firstFullChargeAt,
+    checkoutLines: (selfPay.checkoutLines ?? []).map((l) => ({ ...l })),
   };
 }
 

@@ -196,6 +196,14 @@ export class InvoicesController {
     });
   }
 
+  /** IF-2b: the revision record (the invoice's `invoice.revised` audit rows), staff only, under the invoice read's groups. */
+  @RequirePermission("FINANCE", "ORDERS")
+  @Get(":id/revisions")
+  @Roles(UserRole.OPERATOR)
+  revisions(@Param("id") id: string) {
+    return this.invoicesService.revisions(id);
+  }
+
   @RequirePermission("FINANCE", "ORDERS")
   @Get(":id")
   @Roles(UserRole.OPERATOR, UserRole.CUSTOMER, UserRole.DRIVER)

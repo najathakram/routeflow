@@ -44,6 +44,7 @@ import {
   SYSTEM_CONFIG_GOVERNING_ADDRESS,
 } from "../selling-restrictions/selling-restrictions.service";
 import { INVOICE_LAYOUT_KEYS } from "../invoices/invoice-layout";
+import { LIST_DEFAULT_PAGE_SIZE_CONFIG_KEY } from "./list-page-size";
 
 const row = (over: Partial<SettingRow>): SettingRow => ({
   key: "x.y",
@@ -166,17 +167,24 @@ describe("settings registry — rules", () => {
     }
   });
 
-  it("seeds the policy rows by the SA's camelCase names; only the credit rows are still pending #1337", () => {
+  it("seeds the policy rows by the SA's camelCase names; only the credit and payment-method rows are still pending #1337", () => {
     const policy = SETTINGS_REGISTRY.filter((r) => r.home === "policy");
     expect(policy.map((r) => r.key).sort()).toEqual([
       "credit.enforceDelivery",
       "credit.enforceNewOrders",
+      "invoicing.defaultPaymentMethod",
+      "invoicing.paymentMethods",
       "notifications.staffOrderEmail",
       "orders.buyerOversell",
     ]);
+    // W-1474 R3: the two payment-method keys wait for their Settings screen (R4w), like the credit rows.
+    const pending = (k: string) =>
+      k.startsWith("credit.") ||
+      k === "invoicing.paymentMethods" ||
+      k === "invoicing.defaultPaymentMethod";
     for (const r of policy) {
       expect(r).toMatchObject({
-        status: r.key.startsWith("credit.") ? "pending #1337" : "live",
+        status: pending(r.key) ? "pending #1337" : "live",
         kind: "behaviour",
       });
     }
@@ -246,6 +254,7 @@ describe("settings registry — every SystemConfig key the settings writers writ
       taxRate: 5,
       logoUrl: "u",
       receiptFooter: "Thank you",
+      listDefaultPageSize: 100, // IF-9b
       // Every other field the handler accepts is NOT tenant-editable: none may reach SystemConfig.
       // businessName and email are refused outright since B1231 (settings.controller.spec pins that).
       ownerName: "o",
@@ -499,6 +508,8 @@ describe("settings registry — structural source scan of every SystemConfig wri
       "INVOICE_LAYOUT_KEYS.hideAmountPaid": [INVOICE_LAYOUT_KEYS.hideAmountPaid],
       "INVOICE_LAYOUT_KEYS.hideBalanceDue": [INVOICE_LAYOUT_KEYS.hideBalanceDue],
       "INVOICE_LAYOUT_KEYS.showAccountBalance": [INVOICE_LAYOUT_KEYS.showAccountBalance],
+      // IF-9b: the business default rows per page
+      LIST_DEFAULT_PAGE_SIZE_CONFIG_KEY: [LIST_DEFAULT_PAGE_SIZE_CONFIG_KEY],
     },
     // static key constants inside SystemConfigService itself (the generic set(key) is a definition)
     "system-config/system-config.service.ts": {

@@ -559,8 +559,12 @@ export class RecurringInvoicesService {
           ...(run?.ack ?? {}),
           discount: Number(ri.discount),
           shippingFee: Number(ri.shippingFee),
-          notes: archivedNote ? `${ri.notes ? `${ri.notes}\n` : ""}${archivedNote}` : ri.notes,
-          terms: ri.terms,
+          // B1579 / R-1300: a null template column means "none of its own", so send it ABSENT and create() applies
+          // the business default; a sent null would be stored as "no text".
+          notes: archivedNote
+            ? `${ri.notes ? `${ri.notes}\n` : ""}${archivedNote}`
+            : (ri.notes ?? undefined),
+          terms: ri.terms ?? undefined,
           items: ri.items.map((item: any) => ({
             description: item.description,
             productId: item.productId,

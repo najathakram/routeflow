@@ -218,9 +218,15 @@ describe("afterIssuedEditInTx: the audit row", () => {
       notes: "gate 4",
       items: [row({ qty: 3, unitPrice: 50, subtotal: 150 })],
     });
-    await afterIssuedEditInTx({ commissionEngine: commission() }, tx, lockedOf(), after, ctx(), {
-      money: true,
-    });
+    const voided = [{ amount: 30, status: "VOID" }]; // not confirmed: the status basis leaves it out
+    await afterIssuedEditInTx(
+      { commissionEngine: commission() },
+      tx,
+      lockedOf(cur(), voided),
+      after,
+      ctx(),
+      { money: true },
+    );
     expect(tx.auditLog.create).toHaveBeenCalledTimes(1);
     const [data] = rows(tx);
     expect(data).toMatchObject({
@@ -245,22 +251,35 @@ describe("afterIssuedEditInTx: the audit row", () => {
         {
           id: "r1",
           productId: "p1",
+          description: "Widget",
+          notes: null,
           qty: 2,
           boxes: null,
           pieces: null,
           unitPrice: 50,
+          discount: 0,
           subtotal: 100,
         },
       ],
       discount: 0,
       shippingFee: 0,
       taxAmount: 0,
+      total: 100,
       dueDate: FUTURE.toISOString(),
+      // IF-2b: header fields are values, never a flag; `paid` is the confirmed payments (#4733 hands them over)
+      paid: 0,
+      paymentTermsLabel: null,
+      terms: null,
+      referenceNumber: null,
+      subject: null,
+      notes: null,
     });
     expect(data.meta.after).toMatchObject({
       lines: [{ id: "r1", qty: 3, subtotal: 150 }],
       discount: 5,
+      total: 150,
       dueDate: FUTURE.toISOString(),
+      notes: "gate 4",
     });
     expect(data.meta).not.toHaveProperty("consented");
   });
