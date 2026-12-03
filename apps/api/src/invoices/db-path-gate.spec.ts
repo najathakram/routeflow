@@ -23,6 +23,7 @@ const TX_MARKER = /withAfterCommit\(|InTx\(|tenantTransaction\(|\$transaction\(/
 const TX_FILES = [
   "apps/api/src/invoices/correction/testing/invoice-led-db-harness.ts",
   "apps/api/src/invoices/delivered-reconcile.ts",
+  "apps/api/src/invoices/delivery-payment-writer.ts",
   "apps/api/src/invoices/draft-order-restrictions.ts",
   "apps/api/src/invoices/finalize-order-recompute.ts",
   "apps/api/src/invoices/invoice-create-replay.ts",

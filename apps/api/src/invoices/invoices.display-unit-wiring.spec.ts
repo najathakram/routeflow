@@ -261,6 +261,8 @@ describe("InvoicesService display-unit wiring (SA-827)", () => {
         total: 100,
         status,
         dueDate: null,
+        issueDate: new Date("2026-11-01T00:00:00Z"),
+        createdAt: new Date("2026-11-01T00:00:00Z"),
         invoiceNumber: "INV-ACME-1",
         customerId: CUSTOMER_ID,
         tenantId: TENANT_ID,
