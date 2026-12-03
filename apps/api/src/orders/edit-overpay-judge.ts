@@ -8,6 +8,7 @@ import {
 } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { withOrderBillingLock } from "../invoices/order-billing-lock";
+import { writtenOffInvoiceOf } from "../invoices/written-off-rule";
 import { shouldSkipInPlaceResync } from "./merge-idempotency";
 import {
   CORRECT_OVERPAY_MESSAGE,
@@ -50,8 +51,6 @@ export interface OverpayJudgeScope {
    * this transaction: the restatement bails after commit otherwise, with stock already moved.
    */
   requireFullProjection?: boolean;
-  /** SA-1506 PR-1a (B6): the in-place routing is new (held-line routing): a WRITTEN_OFF invoice is never rewritten. */
-  refuseWrittenOff?: boolean;
   /** SA-1506 PR-1a: the words of the overpay refusal when an admin correction is the edit (SA-C change 3). */
   overpayMessage?: string;
 }
@@ -82,7 +81,6 @@ export async function assertEditCannotOverpay(
         "built with the real InvoicesService (Nest DI does) or a complete fake (orders/testing/invoice-edit-stubs.ts).",
     );
   await withOrderBillingLock(tx, deps.tenantId, orderId);
-  if (scope.resync && scope.refuseWrittenOff) await assertNoWrittenOffInvoice(tx, orderId);
   const projected = await deps.invoices.projectEditedInvoiceTotals(tx, orderId, scope);
   if (scope.resync)
     await assertOrderTotalCoversUnprojected(tx, orderId, projected, scope.priorOrderTotal, scope);
@@ -113,16 +111,28 @@ export async function assertEditCannotOverpay(
   }
 }
 
-/** SA-1506 PR-1a (B6): an edit routed in place by a held delivered line never rewrites a WRITTEN_OFF invoice (every role). */
-async function assertNoWrittenOffInvoice(tx: any, orderId: string): Promise<void> {
-  const off: { invoiceNumber: string } | null = await tx.invoice.findFirst({
-    where: { orderId, status: InvoiceStatus.WRITTEN_OFF },
-    select: { invoiceNumber: true },
-    orderBy: { id: "asc" },
-  });
+/**
+ * SA-1506 PR-1a (B6), widened by B1607: an edit the in-place re-sync will restate never rewrites a WRITTEN_OFF invoice,
+ * whatever routed it in place (status, the carrier or a held delivered line) and for every role. OrdersService calls it
+ * under the Order lock (a write-off takes that row first: invoice-send-guard.ts `lockInvoiceRow`), before any write.
+ * The rule and its read are invoices/written-off-rule.ts (`firstWrittenOff`, `writtenOffInvoiceOf`).
+ */
+export async function assertNoWrittenOffInvoice(
+  tx: any,
+  orderId: string,
+  /**
+   * The edit CHANGES a held delivered line the decider locked as WRITTEN_OFF (mode 9; `entryTouchesLine`): that line's
+   * own answer keeps its code (LINE_ALREADY_DELIVERED, SA-1506 case 11), which master gave later in the write loop. A
+   * note-only restatement of it keeps master's order-level code. Same sentence either way.
+   */
+  namesLockedLine = false,
+): Promise<void> {
+  const off = await writtenOffInvoiceOf(tx, orderId);
   if (off)
     throw new ConflictException({
-      code: API_ERROR_CODES.INVOICE_ALREADY_WRITTEN_OFF,
+      code: namesLockedLine
+        ? API_ERROR_CODES.LINE_ALREADY_DELIVERED
+        : API_ERROR_CODES.INVOICE_ALREADY_WRITTEN_OFF,
       message: lockedCopy("WRITTEN_OFF", { invoiceNumber: off.invoiceNumber }),
     });
 }
@@ -231,7 +241,6 @@ export async function judgeEditTail(
     ...(edit.routedByHeldLines === true || edit.hasCorrectEntry === true
       ? { requireFullProjection: true }
       : {}),
-    ...(edit.routedByHeldLines === true ? { refuseWrittenOff: true } : {}),
     overpayMessage: edit.hasCorrectEntry === true ? CORRECT_OVERPAY_MESSAGE : undefined,
   });
   return skip;
