@@ -50,6 +50,11 @@ const SURFACES: { file: string; label: string; figure: RegExp; tag?: string }[] 
     figure: /\{fmt\(balance\)\}/g,
   },
   {
+    file: "app/(dashboard)/statements/page.tsx",
+    label: "Customer statements Open balance column (IF-5b)",
+    figure: /\{fmt\(balance\)\}/g,
+  },
+  {
     file: "app/(dashboard)/finance/reports/page.tsx",
     label: "AR aging total",
     figure: /\{fmt\(rowTotal\)\}/g,
