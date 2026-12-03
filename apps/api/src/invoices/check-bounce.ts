@@ -10,7 +10,7 @@ import { type AfterCommit, withAfterCommit } from "../common/after-commit";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { LockTimeoutError, LockUnavailableError, withAdvisoryLock } from "../common/db-locks";
 import { retryOnTxConflict } from "../common/tx-retry";
-import { REVERSED_SUFFIX, reverseAdvanceBalanceInTx } from "../customers/advance-balance-write";
+import { isReversedAdvance, reverseAdvanceBalanceInTx } from "../customers/advance-balance-write";
 import type { PrismaService } from "../prisma/prisma.service";
 import { counterPay, type CounterPaymentScope, type TillUser } from "./counter-payment-guard";
 import * as payAudit from "./payment-audit";
@@ -264,7 +264,7 @@ export async function bounceCheckInTx(
   const skippedUseIds: string[] = [];
   for (const advanceId of plan.set.advanceIds) {
     const ap = await tx.advancePayment.findUnique({ where: { id: advanceId } });
-    if (String(ap.reference ?? "").endsWith(REVERSED_SUFFIX)) {
+    if (isReversedAdvance(ap)) {
       advances.push({ advanceId, alreadyFrozen: true, reconciled: true, expected: 0, actual: 0 });
       continue;
     }
@@ -307,7 +307,7 @@ export async function bounceCheckInTx(
       where: { id: advanceId },
       select: { notes: true },
     });
-    const line = `REVERSED ${new Date().toISOString()}: check bounced (payment ${plan.set.clickedId})`;
+    const line = `REVERSED ${ctx.now.toISOString()}: check bounced (payment ${plan.set.clickedId})`;
     await tx.advancePayment.update({
       where: { id: advanceId },
       data: { notes: current?.notes ? `${current.notes}\n${line}` : line },
