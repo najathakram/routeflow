@@ -28,6 +28,7 @@ const TX_FILES = [
   "apps/api/src/invoices/invoice-create-replay.ts",
   "apps/api/src/invoices/invoice-draft-return.ts",
   "apps/api/src/invoices/invoice-send-snapshot.ts",
+  "apps/api/src/invoices/invoice-void-tx.ts",
   "apps/api/src/invoices/invoice-write-off-backfill.ts",
   "apps/api/src/invoices/invoice-write-off.ts",
   "apps/api/src/invoices/invoices.service.ts",
