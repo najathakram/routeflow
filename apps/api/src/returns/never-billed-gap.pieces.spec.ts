@@ -39,6 +39,17 @@ describe("#4943 R-1357: never-billed pieces stay whole on every pack", () => {
     expect(2 - taken).toBe(0);
   });
 
+  it("pack 60: a 20-piece request freezes 20 whole pieces", () => {
+    expect(takeNeverBilledPieces(gapFor(60), "P", 20)).toBe(20); // head before the fix: 19.98
+  });
+
+  it("pack 48: after a take of 4, a request of 50 takes exactly the 44 left", () => {
+    const gap = gapFor(48);
+    expect(takeNeverBilledPieces(gap, "P", 4)).toBe(4);
+    expect(takeNeverBilledPieces(gap, "P", 50)).toBe(44); // head before the fix: 44.016
+    expect(gap.inlinePieces.get("P")).toBe(48);
+  });
+
   for (const pack of [48, 60]) {
     it(`pack ${pack}: every k from 1 to ${pack - 1} freezes exactly k, and the rest of the box exactly ${pack} - k`, () => {
       const wrong: string[] = [];

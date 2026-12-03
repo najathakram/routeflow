@@ -1,7 +1,8 @@
 /**
  * F8 (SA plan-w1475 Lens ruling 12-02, owner R3 = A): the ONE read of an order's never-billed gap. The STANDARD truck receive
  * (`ReturnsService.freezeNeverBilledSplit`) and the INLINE capture (the quote engine, under the capture's locks) both read it here
- * and both take from it through `freezeNeverBilled`, so the two doors can never count one gap twice or by two rules.
+ * and both take from the one pool rule (`neverBilledPools`: the STANDARD receive through `freezeNeverBilled` in line units, the
+ * INLINE take in pieces), so the two doors can never count one gap twice or by two rules.
  *
  * The gap of an order, per line, is `lineNeverBilled` (what left the shelf past what was charged, SA-1420 / IF-1S Amendment 1)
  * plus the product's shelf gap (B1531), less the never-billed pieces live returns already froze on it:
@@ -24,7 +25,7 @@ import {
 } from "./returns-pieces.util";
 import type { ProductPackBasis } from "./returns-restock-pieces";
 import {
-  freezeNeverBilled,
+  neverBilledPools,
   type FreezeLine,
   type FrozenElsewhere,
   type InvoicedQty,
@@ -214,8 +215,8 @@ function recordInlineSplit(
 }
 
 /**
- * The INLINE take: up to `pieces` never-billed pieces of `productId` from this order's gap, through the one take function
- * (`freezeNeverBilled`, pooled per product: an inline chunk names no order line). Returns the pieces taken and records the take
+ * The INLINE take: up to `pieces` never-billed pieces of `productId` from this order's gap, from the one pool rule
+ * (`neverBilledPools`, its product pool: an inline chunk names no order line). Returns the pieces taken and records the take
  * on the gap, so a second item of the same product in the same capture cannot take it again. A pack the order cannot resolve
  * takes nothing: those pieces are priced as before.
  */
@@ -227,22 +228,20 @@ export function takeNeverBilledPieces(
   if (!(pieces > EPS)) return 0;
   const f = gapFactorOf(gap, productId);
   if (f == null) return 0;
-  // #4943 R-1357: the take runs in pieces end to end (the pools scale by the pack), and a boxed product's pieces are whole
-  // (`normalizeBoxesPieces` keeps whole pieces and never rounds up past what the gap holds).
-  const inPieces = freezeNeverBilled(
-    [{ id: "inline", productId, qty: pieces }],
+  // #4943 R-1357: pieces end to end. The product pool (line units, unrounded) converts ONCE into pieces; the request is never
+  // divided into a fraction of a box and nothing is snapped. A boxed product's pieces are whole (`normalizeBoxesPieces`, which
+  // keeps whole pieces and never rounds up past what the pool holds).
+  const { productPool } = neverBilledPools(
     gap.lines,
     gap.basis,
     gap.others,
     gap.invoiced,
     gap.offLine,
-    (p) => (p === productId ? f : 1),
-  ).get("inline");
-  if (!(inPieces && inPieces > EPS)) return 0;
-  const taken = Math.min(
-    pieces,
-    f > 1 ? normalizeBoxesPieces({ qty: inPieces, unitsPerBox: f }).qty : inPieces,
   );
+  const avail = r3((productPool.get(productId) ?? 0) * f);
+  if (!(avail > EPS)) return 0;
+  const whole = f > 1 ? normalizeBoxesPieces({ qty: avail, unitsPerBox: f }).qty : avail;
+  const taken = Math.min(pieces, whole);
   if (!(taken > EPS)) return 0;
   recordInlineSplit(gap, productId, taken, null);
   return taken;

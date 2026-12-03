@@ -22,6 +22,7 @@
  *         never-invoiced pool; a STANDARD refunded return beside it does (the positive control).
  *   NB-7  a boxed line (pack 12): delivered 2 boxes, billed 1 box at 120.00. A driver returns 1 piece at 0.00 (never billed),
  *         then an office captor returns 12 pieces at 120.00 (billed first), with no unreferenced chunk.
+ *   NB-8  #4943 R-1357: packs 48 and 60, a driver's whole-piece take freezes whole pieces at 0.00 (4, 2, 20).
  *
  * Run via `npm run local:test:db` (compose Postgres) - collected only by jest.db.config.js.
  */
@@ -458,5 +459,24 @@ describeDb(
       expect(await frozenOf(retOf(second).id)).toBe(0);
       expect(await stockOf(s)).toBe(13);
     }, 60_000);
+
+    // #4943 R-1357 (SA conformance note): on packs 48 and 60 a whole-piece request froze a fraction of a piece (4 -> 3.984,
+    // 2 -> 1.98, 20 -> 19.98) and the rest of that piece was credited.
+    it.each([
+      [48, 4],
+      [60, 2],
+      [60, 20],
+    ])(
+      "NB-8 boxed (pack %i), 1 box never billed: a driver's %i pieces are 0.00 and freeze as whole pieces",
+      async (pack, pieces) => {
+        const s = await seed("boxed", { pack });
+        const ret = await capture(s, pieces, "DRIVER");
+        expect(creditOf(ret)).toBe(0);
+        const frozen = await frozenOf(retOf(ret).id);
+        expect(frozen).toBe(pieces);
+        expect(Number.isInteger(frozen)).toBe(true);
+      },
+      60_000,
+    );
   },
 );
