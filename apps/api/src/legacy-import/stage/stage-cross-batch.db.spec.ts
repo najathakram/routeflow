@@ -336,5 +336,22 @@ describeDb("R-402 B1 / M1: documents shared between batches (real Postgres)", ()
       expect(view.staged).toBe(0);
       expect((await issueCodes(view.batchId)).map((i) => i[1])).toContain("OPENING_ITEM_MATCH");
     });
+
+    // R-1442 M1 controls: case alone (no spacing difference) still matches in each direction.
+    it("R-1442 control, history after opening: open item 'INV 7' meets history 'inv 7'", async () => {
+      const T = await h.tenant("oi-case-h");
+      await openItems(T, OTHER_SOURCE, "INV 7");
+      const batchId = await history(T, "inv 7");
+      expect(await docsIn(batchId)).toBe(0);
+      expect((await issueCodes(batchId)).map((i) => i[1])).toEqual(["OPENING_ITEM_MATCH"]);
+    });
+
+    it("R-1442 control, opening after history: history 'INV 7' meets open item 'inv 7'", async () => {
+      const T = await h.tenant("oi-case-o");
+      await history(T, "INV 7");
+      const view = await openItems(T, OTHER_SOURCE, "inv 7");
+      expect(view.staged).toBe(0);
+      expect((await issueCodes(view.batchId)).map((i) => i[1])).toContain("OPENING_ITEM_MATCH");
+    });
   });
 });
