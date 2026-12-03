@@ -56,6 +56,8 @@ const ALLOWED: Record<string, string> = {
   "invoices/invoice-list.ts":
     "the invoice list's per-row balanceDue (classifyInvoiceBalance), never summed",
   "invoices/invoice-send-guard.ts": "send / void guards on one locked invoice",
+  "invoices/delivery-payment-writer.ts":
+    "the driver's stop payment: its own orders' payable invoices, locked, each with its own balance (moved out of invoices.service.ts by W-1503 A4, not a new site)",
   "invoices/locked-invoice-edit.ts": "the locked read of one invoice before an edit",
   "invoices/order-edit-revert-set.ts":
     "which issued invoices an order edit reverts to DRAFT (a status set, no money)",
@@ -77,7 +79,7 @@ const ALLOWED: Record<string, string> = {
 };
 
 /** The size of `ALLOWED`. Lower it when a site moves to the reader; never raise it. */
-const PINNED = 29;
+const PINNED = 30; // W-1503 A4: +1 is the stop writer MOVED out of invoices.service.ts (already allowed there), not a new read
 
 function membersOf(code: string): Array<{ name: string; body: string }> {
   const starts = [...code.matchAll(MEMBER)];

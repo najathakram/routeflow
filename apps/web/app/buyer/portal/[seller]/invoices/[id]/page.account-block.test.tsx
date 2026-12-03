@@ -12,7 +12,7 @@ import Page from "./page";
 const ROWS: InvoiceAccountRow[] = [
   {
     kind: "heading",
-    label: INVOICE_ACCOUNT_LABELS.heading.replace("{date}", "Nov 20"),
+    label: INVOICE_ACCOUNT_LABELS.heading.replace("{asOf}", "Nov 20, 2026, 4:46 PM CST"),
     amount: null,
   },
   { kind: "others", label: INVOICE_ACCOUNT_LABELS.others, amount: 30 },

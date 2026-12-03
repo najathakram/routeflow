@@ -307,13 +307,13 @@ describe("ci.yml — the lanes matrix and its one final Verify gate (owner 2026-
     ]);
   });
 
-  it("exactly one job is named Verify: it needs lanes, runs always(), and is red unless lanes succeeded", () => {
+  it("exactly one job is named Verify: it needs lanes, runs !cancelled(), and is red unless lanes succeeded", () => {
     const named = code(CI_YML).filter((l) => /^ {4}name: Verify\s*$/.test(l));
     expect(named).toHaveLength(1);
     const job = block(CI_YML, /^ {2}verify:\s*$/, 2).join("\n");
     expect(job).toMatch(/^ {4}name: Verify\s*$/m);
     expect(job).toMatch(/^ {4}needs: lanes\s*$/m);
-    expect(jobIf(CI_YML, "verify")).toBe(`always() && (${jobIf(CI_YML, "lanes")})`);
+    expect(jobIf(CI_YML, "verify")).toBe(`!cancelled() && (${jobIf(CI_YML, "lanes")})`);
     expect(job).toMatch(/LANES_RESULT: \$\{\{ needs\.lanes\.result \}\}/);
     expect(job).toMatch(/if \[ "\$LANES_RESULT" != "success" \]; then/);
     expect(job).toMatch(/exit 1/);

@@ -226,6 +226,17 @@ export class ReturnsController {
     });
   }
 
+  /**
+   * B1531b: each product of the order with no live line (dropped from the draft) and the pieces that may still come back.
+   * Office staff only (the driver records these through the office for now, ruling 6). Declared BEFORE `:id`.
+   */
+  @Get("returnable")
+  @Roles(UserRole.OPERATOR, UserRole.TENANT_ADMIN)
+  returnable(@Query("orderId") orderId: string) {
+    if (!orderId) throw new BadRequestException("orderId is required");
+    return this.returnsService.returnable(orderId);
+  }
+
   /** RF-081: Restricted to OPERATOR | TENANT_ADMIN | CUSTOMER (no DRIVER).
    * CUSTOMER role gets an ownership check inside findOneForUser(). */
   @Get(":id")
