@@ -38,6 +38,7 @@ import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { NumberingService } from "../import/numbering.service";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { restateLineEvidence } from "../orders/delivered-line-correction";
+import { readNeverBilledGap, takeNeverBilledPieces } from "./never-billed-gap";
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
@@ -121,7 +122,15 @@ describeDb(
     /** delivered: the office evidence row's figure (null = no evidence row at all); billed: the invoice line's qty. */
     async function seed(
       label: string,
-      opts: { delivered: number | null; billed: number; paid?: boolean },
+      opts: {
+        delivered: number | null;
+        billed: number;
+        paid?: boolean;
+        /** REG-F8R3 9: a box-count line (this pack on the line, no split) */
+        linePack?: number;
+        /** REG-F8R3 9: the invoice's items for the line (default one item of `billed`) */
+        billedItems?: number[];
+      },
     ) {
       seq += 1;
       const slug = assertTestTenant(
@@ -181,6 +190,7 @@ describeDb(
           unitPrice: 5,
           subtotal: 60,
           trackedCategoryId: category.id,
+          ...(opts.linePack ? { qty: 10, subtotal: 50, unitsPerBox: opts.linePack } : {}),
         } as any,
       });
       const evidence =
@@ -214,19 +224,25 @@ describeDb(
         await prisma.invoicePayment.create({
           data: { tenantId, invoiceId: invoice.id, amount, method: "CASH", status: "PAID" },
         });
-      const invoiceItem = await prisma.invoiceItem.create({
-        data: {
-          tenantId,
-          invoiceId: invoice.id,
-          orderItemId: line.id,
-          productId: product.id,
-          description: "B1458 product",
-          qty: opts.billed,
-          unitPrice: 5,
-          subtotal: amount,
-          trackedCategoryId: category.id,
-        } as any,
-      });
+      const itemQtys = opts.billedItems ?? [opts.billed];
+      let invoiceItem: { id: string } | undefined;
+      for (const q of itemQtys) {
+        const created = await prisma.invoiceItem.create({
+          data: {
+            tenantId,
+            invoiceId: invoice.id,
+            orderItemId: line.id,
+            productId: product.id,
+            description: "B1458 product",
+            qty: q,
+            unitPrice: 5,
+            subtotal: q * 5,
+            trackedCategoryId: category.id,
+          } as any,
+        });
+        invoiceItem ??= created;
+      }
+      if (!invoiceItem) throw new Error("seed: no invoice item");
       await prisma.regulatedSalesLedger.create({
         data: {
           tenantId,
@@ -492,6 +508,21 @@ describeDb(
       expect((r.res.unbilledItems ?? []).map((u: any) => u.message)).toEqual([
         "1 piece of B1458 product was never delivered, so there's nothing to refund for it. It's back in stock.",
       ]);
+    }, 60_000);
+
+    it("REG-F8R3 9: a single-unit unknown pack (box-count line billed across 2 items), line of 10, 6 charged: a driver's STANDARD return of 4 freezes 4; the INLINE take is 0", async () => {
+      // SA plan-w1475 amendment 05:25Z (R-1380 at 41429a0f23): the pack basis comes from the real standardPackBases.
+      const s = await seed("f8r3-9", {
+        delivered: 10,
+        billed: 6,
+        linePack: 12,
+        billedItems: [3, 3],
+      });
+      const gap = await inTenant(s, () => readNeverBilledGap(prisma as any, s.orderId));
+      expect(gap.packBases.get(s.productId)).toMatchObject({ unknown: true, singleUnit: true });
+      expect(takeNeverBilledPieces(gap, s.productId, 4)).toBe(0); // the INLINE door never guesses (pin)
+      const id = await createAndReceive(s, "DRIVER", 4);
+      expect(Number((await itemOf(id)).neverBilledQty)).toBe(4); // head 41429a0f23: 0
     }, 60_000);
   },
 );

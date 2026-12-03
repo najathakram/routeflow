@@ -193,6 +193,21 @@ describe("REG-F8R3 never-billed pools are counted in pieces end to end", () => {
     expect(takeNeverBilledPieces(unknown, "P", 4)).toBe(0);
     expect(takeNeverBilledPieces(gapFor(1001), "P", 500)).toBe(0);
   });
+  it("REG-F8R3 9 a single-unit unknown pack: a STANDARD truck return of 4 freezes 4 in line units; the INLINE take stays 0", () => {
+    // Every live line of the product is unresolvable (`singleUnit`): create admits it in line-unit mode and the refund door
+    // lets it through, so the STANDARD pool is counted in line units (factor 1). Head 41429a0f23 froze 0 (SA amendment 05:25Z).
+    const gap = gapFor(12);
+    gap.lines = [{ id: "L", productId: "P", qty: 10, status: "DELIVERED" }];
+    gap.basis = basis({ L: 10 });
+    gap.invoiced = { byLine: new Map([["L", 6]]), unattributed: new Map() };
+    gap.packBases = new Map([["P", { unknown: true, reason: "test", singleUnit: true }]]);
+    expect(freezeFromGap(gap, [{ id: "t", productId: "P", qty: 4 }]).get("t")).toBe(4);
+    expect(takeNeverBilledPieces(gap, "P", 4)).toBe(0);
+    // a resolvable-beside-unresolvable product (not singleUnit) is still never guessed
+    gap.packBases = new Map([["P", { unknown: true, reason: "test", singleUnit: false }]]);
+    expect(freezeFromGap(gap, [{ id: "t", productId: "P", qty: 4 }]).get("t")).toBe(0);
+  });
+
   // Spot cases: the first wrong k / j per pack at the head, observed by a probe run at b0e6130e13 (the head's value in the comment).
   it.each([
     [12, 1], // head took 0
