@@ -1424,6 +1424,26 @@ check(
     ],
     ["static", canFast ? "fast" : "full", "full", "full", "full"],
   );
+  // 12-03: a detached tree (branch "HEAD") is judged by the branch it PUSHES (--refs-stdin).
+  const sha = "a".repeat(40);
+  const zero = "0".repeat(40);
+  const cliRefs = (refs, ...argv) =>
+    spawnSync(
+      process.execPath,
+      [join(ROOT, "scripts", "verify-mode.mjs"), "--refs-stdin", ...argv],
+      { cwd: ROOT, encoding: "utf8", input: refs, env: baseEnv },
+    ).stdout.trim();
+  check(
+    "FV1i CLI: detached + a pushed feature ref -> static; + a pushed master ref -> full; detached with no pushed ref -> full; a delete line is not a push",
+    [
+      cliRefs(`HEAD ${sha} refs/heads/fix/y ${zero}\n`, "--branch", "HEAD"),
+      cliRefs(`HEAD ${sha} refs/heads/master ${zero}\n`, "--branch", "HEAD"),
+      cliRefs("", "--branch", "HEAD"),
+      cliRefs(`(delete) ${zero} refs/heads/fix/y ${sha}\n`, "--branch", "HEAD"),
+      cliRefs(`HEAD ${sha} refs/heads/fix/y ${zero}\n`, "--branch", "feat/named"),
+    ],
+    ["static", "full", "full", "full", "static"],
+  );
 }
 {
   const m = mergeBaseSha(ROOT);
@@ -1696,22 +1716,24 @@ check(
 // marker carries the mode (a fast pass can never satisfy FULL_VERIFY=1, nor the reverse).
 {
   const at = (needle) => hook.indexOf(needle);
+  const call = at("node scripts/verify-mode-current.mjs");
   check(
-    "FV7a hook asks scripts/verify-mode.mjs, before the marker comparison and before `npm run verify`",
-    at("scripts/verify-mode.mjs") > -1 &&
-      at("scripts/verify-mode.mjs") < at('[ -f "$marker" ]') &&
-      at("scripts/verify-mode.mjs") < at("scripts/verify-gate.mjs run"),
+    "FV7a hook asks the always-current copy (scripts/verify-mode-current.mjs), before the marker comparison and before `npm run verify`",
+    call > -1 && call < at('[ -f "$marker" ]') && call < at("scripts/verify-gate.mjs run"),
     true,
   );
   check(
-    "FV7b hook exports RF_VERIFY_MODE=fast / =static on that mode, unsets it otherwise, fails to full",
+    "FV7b (owner 12-03) hook pipes the pushed refs, unsets RF_VERIFY_MODE only on an explicit full, and fails to static (never full)",
     [
-      hook.includes(
-        'case "$verify_mode" in fast) export RF_VERIFY_MODE=fast ;; static) export RF_VERIFY_MODE=static ;; *) unset RF_VERIFY_MODE ;; esac',
+      /verify_mode="\$\(printf '%s\\n' "\$refs" \| node scripts\/verify-mode-current\.mjs[^\n]*\|\| verify_mode=static/.test(
+        hook,
       ),
-      /verify_mode="\$\(node scripts\/verify-mode\.mjs[^\n]*\|\| verify_mode=full/.test(hook),
+      hook.includes("  fast) export RF_VERIFY_MODE=fast ;;"),
+      hook.includes("  full) unset RF_VERIFY_MODE ;;"),
+      hook.includes("  *) verify_mode=static; export RF_VERIFY_MODE=static ;;"),
+      /verify_mode=full/.test(hook),
     ],
-    [true, true],
+    [true, true, true, true, false],
   );
   check(
     "FV7c marker keys present: <tree>:fast, <tree>:static (B1), <tree>:affected (S7b), bare <tree> for FULL_VERIFY=1",
