@@ -113,15 +113,18 @@ export async function recordDeliveryPayment(
   // 3. The one planner, in ALLOCATION_ORDER.
   const plan = planAllocation({
     total: roundMoney(amount),
-    targets: locked.map((inv) =>
-      invoiceAllocationTarget({
-        id: inv.id,
-        invoiceNumber: inv.invoiceNumber,
-        issueDate: inv.issueDate,
-        createdAt: inv.createdAt,
-        balanceDue: roundMoney(Number(inv.total) - (paidOf.get(inv.id) ?? 0)),
-      }),
-    ),
+    // A4 Lens 12-03: only rows with a balance take one of the planner's row slots (a PAID or zero row never does).
+    targets: locked
+      .map((inv) =>
+        invoiceAllocationTarget({
+          id: inv.id,
+          invoiceNumber: inv.invoiceNumber,
+          issueDate: inv.issueDate,
+          createdAt: inv.createdAt,
+          balanceDue: roundMoney(Number(inv.total) - (paidOf.get(inv.id) ?? 0)),
+        }),
+      )
+      .filter((t) => t.balance > 0.001),
     fillRest: true,
   });
   if (!plan.ok) throw new Error(`recordDeliveryPayment: plan refused (${plan.code})`); // no pins: unreachable
@@ -217,8 +220,7 @@ export async function recordDeliveryPayment(
           method: method as any,
           receivedAt: new Date(),
           reference: context?.runId ? `RUN:${context.runId}:STOP:${context.stopId}` : null,
-          // SA-879 / B839: the stop's own excess, linked to its first written row (none when no invoice took money).
-          sourcePaymentId: paymentIds[0] ?? null,
+          // sourcePaymentId: unlinked until BF-2 gives the stop's rows a group (A4 Lens 12-03).
           notes: `Driver at-door over-collection — collected ${amount}, applied ${plan.allocated} to invoice(s) ${invoiceIds.join(",")}; orders ${orderIds.join(",")}.`,
         },
       });
