@@ -142,6 +142,7 @@ import type { InvoiceKpiSummary } from "@routeflow/types";
 import { computeInvoiceKpiSummary } from "./invoice-kpi-summary";
 import { CHECK_TRANSITIONS } from "../common/check-transitions";
 import { invoicePaymentKey, keyedPayment, standalonePaymentKey } from "./payment-idempotency";
+import { assertStaffPaymentMethod } from "./payment-method-rules";
 import { IdempotencyService } from "../common/idempotency.service";
 import { invoiceCreateReplay } from "./invoice-create-replay";
 import { completionEmailParts } from "./invoice-completion-email";
@@ -4014,11 +4015,7 @@ export class InvoicesService {
     opts?: RecordPaymentOpts & CounterPayOpts,
   ) {
     const tz = await tenantTimeZone(this.prisma); // SA-495a: the tenant's due day, once per call
-    if ((dto.method as any) === "CREDIT_NOTE" || (dto.method as any) === "ADVANCE") {
-      throw new BadRequestException(
-        "Use the dedicated 'Apply Credit Note' or 'Apply Advance Payment' actions for these methods so the source balance is properly debited.",
-      );
-    }
+    assertStaffPaymentMethod(dto.method, "record"); // W-1474 R3
     // Refuse a null tenant BEFORE the transaction opens (D3): a PAY number never comes from the shared row.
     const { tenantId, tenantShort } = this.requirePaymentTenant();
     const till = await counterPay.scope(this.prisma, id); // SA-750r3: always (the closed-date check runs even when the lock is held)
@@ -4440,11 +4437,7 @@ export class InvoicesService {
 
   async updatePayment(invoiceId: string, paymentId: string, dto: UpdatePaymentDto, opts: RefCtx) {
     const tz = await tenantTimeZone(this.prisma); // SA-495a: the tenant's due day, once per call
-    if ((dto.method as any) === "CREDIT_NOTE" || (dto.method as any) === "ADVANCE") {
-      throw new BadRequestException(
-        "Cannot edit a payment to method CREDIT_NOTE or ADVANCE. Void this payment and apply the credit note / advance via the dedicated action.",
-      );
-    }
+    assertStaffPaymentMethod(dto.method, "edit"); // W-1474 R3
     const till = await counterPay.voidScope(this.prisma, invoiceId, opts.user); // SA-750r3 + W-870
     const ids = { invoiceId, paymentId }; // row 752 (SA-843): the payment-ref lock on the NEW key, then the tx
     return withPaymentEditRef(this.prisma, ids, dto, opts, async (tx, after, edit) => {
