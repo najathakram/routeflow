@@ -37,6 +37,7 @@ describe("PR-N1 the notice cron", () => {
       (h.cron as any).notifications,
       h.subscriptions as any,
       h.activeNoCard as any,
+      h.ownerAlerts as any,
     );
     await Promise.all([h.cron.runAt(DEC_9), replica.runAt(DEC_9)]);
     await h.cron.runAt(new Date(+DEC_9 + 3600_000));
