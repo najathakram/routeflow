@@ -229,14 +229,19 @@ if (hasMap && !changed.some(isMap) && !bookkeepingDeferred) {
       .filter((f) => f && isCode(f));
     if (codeDrift.length > 0) {
       const list = codeDrift.slice(0, 10).join("\n  ");
+      const onMaster = atMasterTip();
       process.stderr.write(
         `Stop gate: the code map is STALE — code was committed after the last ` +
           `hand-written .claude/code-map/ update (${lastMap.slice(0, 7)}; generated/** and ` +
           `_meta.json do not count) without refreshing the map ` +
-          `(CLAUDE.md code-map routine).\n${HOW_TO_FIX}\n\n` +
-          `Unmapped code files (first 10 of ${codeDrift.length}):\n  ${list}\n`,
+          `(CLAUDE.md code-map routine).\n` +
+          (onMaster
+            ? `On master this is reported, not blocking: map debt on master is paid by the ` +
+              `docs-only code-map PR, never by edits on master.\n`
+            : `${HOW_TO_FIX}\n`) +
+          `\nUnmapped code files (first 10 of ${codeDrift.length}):\n  ${list}\n`,
       );
-      process.exit(2);
+      if (!onMaster) process.exit(2);
     }
   }
 }
