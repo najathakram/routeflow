@@ -17,6 +17,7 @@ const READS_LINES = /\b(?:inv|invoice|snapshot)\??\.items\b/;
 const SHOWN: Record<string, number> = {
   "invoices/invoice-pdf.service.ts": 1, // the PDF and every emailed copy of it
   "invoices/invoice-email-payload.ts": 2, // the send email's table and the reminder's
+  "orders/packing-slip-data.ts": 1, // IF-6a: a slip printed from an invoice (R-893)
 };
 
 /** Reads lines, shows no list of its own. */
@@ -45,6 +46,7 @@ const NOT_SHOWN: Record<string, string> = {
   "orders/open-order-lines.ts": "sums",
   "returns/inline-returns-pricing.ts": "caps a return credit at the last paid price (W-1316)",
   "returns/inline-returns-quote.service.ts": "matches lines for a return",
+  "returns/returns-returnable.ts": "sums charged pieces per product (B1531b)",
   "returns/returns.service.ts": "headroom",
   "returns/standard-refund-pricing.ts": "prices a return",
   "sales-agents/commission-engine.service.ts": "commission sums",

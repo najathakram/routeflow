@@ -39,6 +39,19 @@ export const PICK_META = {
   quotedMonthly: "quotedMonthly",
 } as const;
 
+/**
+ * AUTOPAY-1 PR-A1 fix 1: the metadata key a bodyless Pay now carries when the business opened it under the active_no_card
+ * verdict (an ACTIVE business with no card). Only such a session books the completion's ledger move: row state alone also
+ * matches a catch-up checkout and the super admin's hosted link.
+ */
+export const PAY_NOW_META = { reason: "rfPayNow" } as const;
+export type PayNowReason = "active_no_card";
+
+/** The completed session was opened as Pay now under the active_no_card verdict (shaped like `isCatchupSession`). */
+export const isActiveNoCardPayNowSession = (session: {
+  metadata?: Record<string, string> | null;
+}): boolean => session?.metadata?.[PAY_NOW_META.reason] === "active_no_card";
+
 /** What the checkout asks the caller's eligibility gate (it throws the coded refusal when the business may not pay). */
 export interface CheckoutPick {
   planKey: string;

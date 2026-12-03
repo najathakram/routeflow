@@ -182,7 +182,8 @@ const INVENTORY: Record<string, Row> = {
     kind: "GUARDED",
     needs: "assertInvoiceRewriteAllowed",
     why: "delete-and-recreate re-split at the live pack; VU-4a (D3): an order-less DRAFT edit also resolves a unit line via resolveLineUnits in update() itself, and still calls the back-sync only behind this guard",
-    trioVia: ["buildEditedLines"],
+    // IF-2p: update() builds its lines through planEditedLines (invoice-edit-figures.ts), which calls buildEditedLines.
+    trioVia: ["planEditedLines"],
   },
   "invoices/invoices.service.ts::InvoicesService.duplicate": {
     kind: "GUARDED",
@@ -624,7 +625,7 @@ function lineWrites(node: ts.Node, sf: ts.SourceFile): string[] {
  *
  * LIMIT (same class as this file's other documented limits): only DIRECT table calls are checked —
  * a nested `lineItems`/`items` relation write is invisible here, same as `lineWrites` already
- * documents for its own NULL-tenant/B635 blind spots. No currently-classified row relies on a
+ * documents for its own NULL-tenant blind spots. No currently-classified row relies on a
  * nested write to set `trackedCategoryId`, so this is a real, not theoretical, narrowing.
  */
 function writeDataLiteralsWithKey(node: ts.Node, sf: ts.SourceFile, key: string): ts.Node[] {

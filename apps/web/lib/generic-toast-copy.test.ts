@@ -227,6 +227,16 @@ describe("genericToastCopy: codes users rely on", () => {
     expect(copy).not.toMatch(/[–—]/);
   });
 
+  it("PAYMENT_BOUNCED_FINAL (W-1473 C6: a bounced check is final) is one fixed plain sentence", () => {
+    const copy = genericToastCopy(
+      err(409, { code: API_ERROR_CODES.PAYMENT_BOUNCED_FINAL, message: "raw server text" }),
+    );
+    expect(copy).toBe(
+      "This check bounced, so it can't be reopened. Record the replacement as a new payment.",
+    );
+    expect(copy).not.toMatch(/[–—]/);
+  });
+
   it("PAYMENT_TERMS_CHANGED (row 542c: the banner's terms no longer hold) is one fixed plain sentence", () => {
     const copy = genericToastCopy(
       err(409, { code: API_ERROR_CODES.PAYMENT_TERMS_CHANGED, message: "raw server text" }),
@@ -1169,5 +1179,32 @@ describe("genericToastCopy: CHECKOUT_PAYMENT_IN_PROGRESS is unchanged (SA-1547 P
     expect(genericToastCopy(err(409, { code: API_ERROR_CODES.CHECKOUT_PAYMENT_IN_PROGRESS }))).toBe(
       NEUTRAL_409,
     );
+  });
+});
+
+describe("genericToastCopy: W-1477 S2b purchase-order cancel refusals", () => {
+  const refusal = (message: string) =>
+    Object.assign(new Error("Request failed"), { response: { status: 400, data: { message } } });
+  const FALLBACK = "Couldn't cancel the purchase order. Refresh and try again.";
+
+  it("keeps SA-C's two fixed cancel sentences word for word", () => {
+    for (const s of [
+      "This purchase order is already cancelled.",
+      "Only a draft or sent purchase order with nothing received can be cancelled. Close it instead.",
+    ])
+      expect(genericToastCopy(refusal(s), FALLBACK)).toBe(s);
+  });
+
+  it("names the linked bill that blocks the cancel", () => {
+    const s = "Supplier bill VB-0042 is linked to this purchase order. Void the bill first.";
+    expect(genericToastCopy(refusal(s), FALLBACK)).toBe(s);
+  });
+
+  it("an unknown or injected sentence never reaches the toast; the surface fallback does", () => {
+    for (const s of [
+      "Supplier bill <img src=x> is linked to this purchase order. Void the bill first.",
+      "some other server text",
+    ])
+      expect(genericToastCopy(refusal(s), FALLBACK)).toBe(FALLBACK);
   });
 });

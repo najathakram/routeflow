@@ -13,9 +13,9 @@ import { seesBillingMoney } from "./subscription-billing-extras";
  * checkout route read. It returns a coded reason, never a bare boolean.
  *
  * Live: an invited LITE business that is not ACTIVE (today's behaviour), a trial-expired READ_ONLY business
- * (`trial_expired`, `trial_cancelled`), and a TRIAL past its end whose expiry the rollout pause holds (AUTOPAY-1 PR-E,
- * the caller's `trialEnded` fact). Not live: a TRIAL with days left (B1, owner-final 2026-11-24), ACTIVE with no card
- * (until owner box Q4), a dunning READ_ONLY (keeps the Pay invoice strip), externalPayment (keeps the catch-up banner),
+ * (`trial_expired`, `trial_cancelled`), a TRIAL past its end whose expiry the rollout pause holds (AUTOPAY-1 PR-E,
+ * the caller's `trialEnded` fact), and ACTIVE with no card while billing.activeNoCardPayNow is on and no RouteFlow
+ * invoice is open (AUTOPAY-1 PR-A1). Not live: a TRIAL with days left (B1, owner-final 2026-11-24), a dunning READ_ONLY (keeps the Pay invoice strip), externalPayment (keeps the catch-up banner),
  * a full coupon, a $0 or unpriceable plan.
  *
  * Built from `paymentReinstatable`, `externalPayment`, "no Stripe subscription", `linkPending`, `isPayingRow` and a server
@@ -31,6 +31,7 @@ const REASON_SET: Record<SelfPayReason, true> = {
   lite_payment_due: true,
   trial_active: true,
   active_no_card: true,
+  invoiced: true,
   not_self_pay_state: true,
   not_reinstatable: true,
   external_payment: true,
@@ -67,6 +68,10 @@ export interface SelfCheckoutFacts {
   monthly: number | null;
   /** AUTOPAY-1 PR-E: `trialEndsAt <= now` on the caller's one captured `now`, billing-status's rule (no clock here). */
   trialEnded: boolean;
+  /** AUTOPAY-1 PR-A1: billing.activeNoCardPayNow as the caller read it (unknown = false). */
+  activeNoCardPayNow: boolean;
+  /** AUTOPAY-1 PR-A1: the tenant has an OPEN RouteFlow invoice (the caller's one findFirst). */
+  openRfInvoice: boolean;
 }
 
 export interface SelfCheckoutVerdict {
@@ -77,8 +82,8 @@ export interface SelfCheckoutVerdict {
 const no = (reason: SelfPayReason): SelfCheckoutVerdict => ({ eligible: false, reason });
 const yes = (reason: SelfPayReason): SelfCheckoutVerdict => ({ eligible: true, reason });
 
-/** A trial lock a payment lifts into a paid plan (`trial_expired`, `trial_cancelled`). */
-const isTrialLock = (status: string, reason: string | null) =>
+/** A trial lock a payment lifts into a paid plan (`trial_expired`, `trial_cancelled`); PR-N2's walk reads it too. */
+export const isTrialLock = (status: string, reason: string | null) =>
   status === READ_ONLY_STATUS && (reason === "trial_expired" || reason === "trial_cancelled");
 
 export function selfCheckoutEligibility(f: SelfCheckoutFacts): SelfCheckoutVerdict {
@@ -112,7 +117,13 @@ export function selfCheckoutEligibility(f: SelfCheckoutFacts): SelfCheckoutVerdi
   if (f.status === "TRIAL" && f.trialEnded) return yes("trial_expired");
   if (f.status === "TRIAL") return { eligible: SELF_PAY_DURING_TRIAL, reason: "trial_active" };
   if (isTrialLock(f.status, f.readOnlyReason)) return yes("trial_expired");
-  if (f.status === "ACTIVE") return no("active_no_card");
+  // AUTOPAY-1 PR-A1: ACTIVE with no card pays the plan it holds, behind its dark switch; an open RouteFlow invoice is
+  // paid as that invoice, never by a second charge here. Every reason above keeps its order (B1517).
+  if (f.status === "ACTIVE") {
+    if (!f.activeNoCardPayNow) return no("active_no_card");
+    if (f.openRfInvoice) return no("invoiced");
+    return yes("active_no_card");
+  }
   return no("not_self_pay_state");
 }
 
@@ -126,7 +137,11 @@ export function selfPayForViewer<T extends SelfPayView<unknown>>(
   viewer: { role: string | null | undefined; impersonated: boolean },
 ): T {
   if (!view.eligible) return view;
-  if (viewer.impersonated) return { ...view, eligible: false, reason: "support_session" };
-  if (!seesBillingMoney(viewer.role)) return { ...view, eligible: false, reason: "not_admin" };
+  // W1 fix 1 (S5): a masked verdict keeps the business's reason, so staff are told who can pay (never offered it).
+  const offerReason = view.reason;
+  if (viewer.impersonated)
+    return { ...view, eligible: false, reason: "support_session", offerReason };
+  if (!seesBillingMoney(viewer.role))
+    return { ...view, eligible: false, reason: "not_admin", offerReason };
   return view;
 }

@@ -83,6 +83,11 @@ export const OFF_HUB_SCREENS: Record<string, string> = {
     "Counter sale screen: the Quick keys grid's Edit keys dialog saves the pins and hides here; opened from the till, not the settings hub",
   "/orders":
     "Create Order header: the POS mode switch saves orders.posMode here; opened from the orders list, not the settings hub",
+  "/customers": "Customers list pager: Rows per page saves the person's own page size (IF-9b)",
+  "/invoices": "Invoices list pager: Rows per page saves the person's own page size (IF-9b)",
+  "/products": "Products list pager: Rows per page saves the person's own page size (IF-9b)",
+  "/customers/[id]":
+    "Customer page, Invoices tab pager: Rows per page saves the person's own page size (IF-9b)",
 };
 
 const cfg = (key: string, screen: string, extra: Partial<SettingRow> = {}): SettingRow => ({
@@ -104,6 +109,10 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   // from Settings > Sidebar (W-1499 S2).
   cfg("settings.navLayout", "/settings?tab=sidebar", { adminOnly: true }),
   cfg("settings.receiptFooter", "/settings?tab=profile"),
+  // IF-9b: the business's default rows per page on lists (a person's own pick wins).
+  cfg("lists.defaultPageSize", "/settings?tab=profile"),
+  // IF-1b: what New invoice opens on (chooser or sale); a tenant admin sets it on Settings > Invoicing.
+  cfg("invoices.startMode", "/settings?tab=invoicing", { adminOnly: true }),
   ...[
     "fromName",
     "fromEmail",
@@ -229,6 +238,17 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
     plannedSurface,
     adminOnly: true,
   })),
+  // W-1474 R3: the payment-method list and default (owner boxes 1 and 2). Read by GET /invoices/payments/methods;
+  // the Settings > Invoicing control and the form picker come with R4w.
+  ...(["invoicing.paymentMethods", "invoicing.defaultPaymentMethod"] as const).map(
+    (key): SettingRow => ({
+      key,
+      home: "policy",
+      kind: "behaviour",
+      status: "pending #1337",
+      plannedSurface: "W-1474 R4w: Settings > Invoicing and the staff payment form picker",
+    }),
+  ),
   // SA-1063: the office order-email switch (Settings → Notifications), `PUT /messaging/staff-email-settings`.
   // A TENANT_ADMIN turns it on or off; the platform env STAFF_ORDER_EMAIL stays the ceiling.
   {
@@ -347,6 +367,35 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
     kind: "preference",
     status: "live",
     screen: "/orders",
+  },
+  // IF-9b: rows per page, saved by the list's own pager.
+  {
+    key: PREF.customersPageSize,
+    home: "userPref",
+    kind: "preference",
+    status: "live",
+    screen: "/customers",
+  },
+  {
+    key: PREF.invoicesPageSize,
+    home: "userPref",
+    kind: "preference",
+    status: "live",
+    screen: "/invoices",
+  },
+  {
+    key: PREF.productsPageSize,
+    home: "userPref",
+    kind: "preference",
+    status: "live",
+    screen: "/products",
+  },
+  {
+    key: PREF.customerInvoicesPageSize,
+    home: "userPref",
+    kind: "preference",
+    status: "live",
+    screen: "/customers/[id]",
   },
 ];
 

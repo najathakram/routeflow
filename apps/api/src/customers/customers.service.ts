@@ -961,6 +961,13 @@ export class CustomersService {
     },
     opts?: KeyedWriterOpts<any> & PaymentRefOpts,
   ) {
+    // CREDIT_NOTE / ADVANCE are written only by the dedicated apply actions (they debit the source balance): refused
+    // with the invoice record's message, before any read or write.
+    if ((dto.method as string) === "CREDIT_NOTE" || (dto.method as string) === "ADVANCE") {
+      throw new BadRequestException(
+        "Use the dedicated 'Apply Credit Note' or 'Apply Advance Payment' actions for these methods so the source balance is properly debited.",
+      );
+    }
     await this.findCustomerOrThrow(customerId);
     if (roundMoney(dto.amount) <= 0) throw new BadRequestException("Amount must be greater than 0");
     const data = await advancePaymentData(this.prisma, customerId, dto);

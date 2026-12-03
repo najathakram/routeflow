@@ -316,6 +316,12 @@ export class InventoryController {
     return this.inventoryService.closePurchaseOrder(id);
   }
 
+  /** W-1477 S2b: cancel a DRAFT or SENT PO with nothing received and no live bill (400 otherwise). */
+  @Post("purchase-orders/:id/cancel")
+  cancelPO(@Param("id") id: string) {
+    return this.inventoryService.cancelPurchaseOrder(id);
+  }
+
   // ── Forecasting ── gated on flag.forecasting; everything else on this controller is core inventory.
   @Get("forecasting")
   @UseGuards(PlanFlagGuard)

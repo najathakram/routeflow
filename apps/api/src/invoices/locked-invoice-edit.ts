@@ -2,16 +2,15 @@ import { BadRequestException, ConflictException, Logger, NotFoundException } fro
 import type { DisplayUnitCatalog } from "./invoice-display-unit";
 import { InvoiceStatus } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
-import type { AcceptLineTotal, InvoiceEditBlocked, InvoiceEditConsentBody } from "@routeflow/types";
+import type { AcceptLineTotal } from "@routeflow/types";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
-import { isAdminInTenant } from "../common/admin-in-tenant";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { DISCOUNT_SOURCE_SELECT, discountModeOf } from "../common/discount-tax-mode";
 import { assertSalesNotLockedForEdit } from "../regulated/filing-lock";
 import * as unitAware from "../orders/unit-aware-guard";
 import {
-  INVOICE_EDIT_REFUSAL_MESSAGES,
   invoiceEditDecision,
+  invoiceEditRefusal,
   loadInvoiceEditInputs,
   correctIssuedMatters,
   creditByLineOf,
@@ -22,6 +21,7 @@ import { headerKeysChanged, invoiceHeaderData, type EditedLine } from "./invoice
 import { issuedConsent } from "./issued-edit-consent";
 import { assertIssuedRaiseCredit } from "./invoice-credit-gate";
 import { sumConfirmed } from "./payment-predicates";
+import { intakeMoney } from "./invoice-edit-figures";
 import {
   assertTaxStateRecomputable,
   countOrderInvoices,
@@ -275,6 +275,8 @@ export interface IssuedEditCtx {
   actor?: JwtPayload;
   /** The request's tenant (`prisma.getTenantId()`): null for a tenantless super admin, who is never an admin here. */
   tenantId?: string | null;
+  /** IF-2c: `mayEditIssuedInvoice(prisma, actor, tenantId)`, computed once before the transaction. */
+  mayEdit: boolean;
   dto: Parameters<typeof invoiceHeaderData>[0] & {
     discount?: number | null;
     shippingFee?: number | null;
@@ -290,35 +292,25 @@ export interface IssuedEditCtx {
   creditCheck?: boolean;
 }
 
-/** The 409 of a refused issued edit: `code` INVOICE_EDIT_REFUSED, `reason` for the client's own copy, plain `message`. */
-export function invoiceEditRefusal(
-  b: InvoiceEditBlocked,
-  consent?: InvoiceEditConsentBody | null,
-): ConflictException {
-  return new ConflictException({
-    code: API_ERROR_CODES.INVOICE_EDIT_REFUSED,
-    reason: b.reason,
-    message: INVOICE_EDIT_REFUSAL_MESSAGES[b.reason],
-    ...(b.orderId ? { orderId: b.orderId, orderNumber: b.orderNumber ?? null } : {}),
-    ...(consent ?? {}),
-  });
-}
+/** The 409 of a refused issued edit; defined with its messages in `invoice-edit-policy.ts` (writer-free, IF-2p). */
+export { invoiceEditRefusal };
 
 /**
  * The mode of this save, decided BEFORE the transaction from the unlocked read, and the cheap refusals with it: an
- * issued invoice is editable here only by an admin of this tenant, in an editable status, with no order behind it.
- * Everything that needs a lock is judged again under it (`assertModeUnderLock`, `assertEditableUnderLock`).
+ * issued invoice is editable here only by a caller `mayEditIssuedInvoice` allows (IF-2c), in an editable status, with
+ * no order behind it. Everything that needs a lock is judged again under it (`assertModeUnderLock`,
+ * `assertEditableUnderLock`).
  */
 export function editModeOf(
   inv: { status: unknown; orderId?: string | null },
-  actor: JwtPayload | undefined,
-  tenantId: string | null | undefined,
+  /** IF-2c: `mayEditIssuedInvoice(prisma, actor, tenantId)`, computed by the caller once per request. */
+  mayEdit: boolean,
   /** IF-2a: the tenant switch, read by the caller (only a PARTIAL or PAID invoice's answer depends on it here). */
   correctIssued = false,
 ): EditMode {
   if (inv.status === InvoiceStatus.DRAFT) return "DRAFT";
   const { blocked } = invoiceEditDecision({
-    admin: isAdminInTenant(actor, tenantId),
+    admin: mayEdit,
     status: String(inv.status),
     orderId: inv.orderId,
     correctIssued,
@@ -366,7 +358,7 @@ export async function assertEditableUnderLock(
 ): Promise<void> {
   if (edit.mode === "DRAFT") return;
   const { invoice: inv } = locked;
-  const admin = isAdminInTenant(edit.actor, edit.tenantId);
+  const admin = edit.mayEdit; // IF-2c: who may edit, decided once before the transaction
   // The loader reads only what a MONEY edit is judged on; an order-linked invoice is refused before it matters.
   const loaded: Partial<Awaited<ReturnType<typeof loadInvoiceEditInputs>>> =
     admin && change.money && !inv.orderId
@@ -467,9 +459,8 @@ export function lineChangesOf(
   return out;
 }
 
-/** The two header money fields rounded to cents at intake (B1047): 10.005 must not store as 10.00 while the total counts 10.01. */
-export const intakeMoney = (v: number | null | undefined, stored: unknown): number =>
-  v != null ? roundMoney(v) : Number(stored ?? 0);
+// B1047's intake rounding lives with the other writer-free figure steps (IF-2p); re-exported for this module's callers.
+export { intakeMoney };
 
 /** True when two money figures differ by at least a cent (both sides rounded first, L-170). */
 const differs = (a: unknown, b: unknown): boolean => roundMoney(Number(a) - Number(b)) !== 0;

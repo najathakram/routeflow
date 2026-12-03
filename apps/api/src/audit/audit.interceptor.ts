@@ -14,6 +14,12 @@ const MUTATION_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
  */
 const SELF_AUDITED_PATH = /\/invoices\/payments\/by-key\/[^/]+\/resolve\/?$/i;
 
+/**
+ * IF-2p: POSTs that write nothing, so a generic mutation row would record an edit that never happened. The invoice edit
+ * preview (`POST /invoices/:id/edit-preview`) is a POST only because it carries the edit body.
+ */
+const READ_ONLY_POST_PATH = /\/invoices\/[^/]+\/edit-preview\/?$/i;
+
 /** Stored in place of a path when the request matched no route template. */
 export const AUDIT_UNMATCHED_PATH = "<unmatched>";
 
@@ -76,7 +82,9 @@ export class AuditInterceptor implements NestInterceptor {
   intercept(context: ExecutionContext, next: CallHandler) {
     const req = context.switchToHttp().getRequest<Request>();
 
-    if (MUTATION_METHODS.has(req.method) && !SELF_AUDITED_PATH.test(rawPath(req))) {
+    const path = rawPath(req);
+    const readOnlyPost = req.method === "POST" && READ_ONLY_POST_PATH.test(path);
+    if (MUTATION_METHODS.has(req.method) && !SELF_AUDITED_PATH.test(path) && !readOnlyPost) {
       const user = (req as any).user as JwtPayload | undefined;
       // F9-006: use Express's trust-proxy-aware req.ip (trust proxy = 2 is set in
       // main.ts) — NOT the raw LEFTMOST X-Forwarded-For entry, which a client can

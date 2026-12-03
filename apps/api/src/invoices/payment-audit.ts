@@ -1,7 +1,6 @@
 import { roundMoney } from "@routeflow/pricing";
 import { writeAuditEvent, type AuditTx } from "../audit/audit-event";
-import { auditIdentity, type AuditActor } from "../audit/request-actor";
-import { currentImpersonatedBy } from "../tenant/impersonation-context";
+import { auditActorOf, type AuditActor } from "../audit/request-actor";
 
 /**
  * W-1503 H-2 (SA-1549 D2): the `payment.*` audit rows. Every edit, void and bounce of an `InvoicePayment` writes ONE row
@@ -60,22 +59,8 @@ export function paymentAuditSnapshot(row: Record<string, unknown>): Snapshot {
   return out;
 }
 
-/** The actor of a payment row: the signed-in staff user handed to the writer, and the support admin when impersonating. */
-export function paymentAuditActor(
-  user:
-    | { sub?: string | null; role?: string | null; impersonatedBy?: string | null }
-    | null
-    | undefined,
-  via: AuditActor["via"] = "STAFF",
-): AuditActor {
-  const sub = user?.sub ?? null;
-  const ids = auditIdentity(
-    sub,
-    user?.role ?? null,
-    user?.impersonatedBy ?? currentImpersonatedBy(),
-  );
-  return { ...ids, via: sub ? via : "SYSTEM" };
-}
+/** The actor of a payment row: the signed-in staff user handed to the writer (body: audit/request-actor.ts). */
+export const paymentAuditActor = auditActorOf;
 
 const ACTION: Record<PaymentAuditKind, "payment.edited" | "payment.voided" | "payment.bounced"> = {
   edited: "payment.edited",

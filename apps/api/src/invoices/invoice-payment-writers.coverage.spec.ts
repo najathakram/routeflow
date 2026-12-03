@@ -30,7 +30,8 @@ const TABLE: Record<string, Row> = {
   "bookkeeping/bookkeeping.service.ts::BookkeepingService.writeLedgerPayment": T,
   "credit-notes/credit-notes.service.ts::CreditNotesService.applyCreditInTx": T,
   "customers/customers.service.ts::CustomersService.applyAdvancePaymentToInvoiceLocked": T,
-  "invoices/invoices.service.ts::InvoicesService.recordDeliveryPaymentInTx": T,
+  // W-1503 A4: the stop's cash writer, moved out of InvoicesService.recordDeliveryPaymentInTx.
+  "invoices/delivery-payment-writer.ts::<fn>.recordDeliveryPayment": T,
   // SA-824: recordPayment / recordStandalonePayment are the Idempotency-Key entry points; the bodies are these.
   "invoices/invoices.service.ts::InvoicesService.writeInvoicePayment": T,
   "invoices/standalone-payment-writer.ts::StandalonePaymentWriter.writeStandalonePayment": T,

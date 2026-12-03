@@ -45,17 +45,24 @@ const WRITERS: Record<
   { creates: number; kind: Kind; why: string; capacity: Array<{ kind: CapacityKind; why: string }> }
 > = {
   "invoices/invoices.service.ts": {
-    creates: 2,
+    creates: 1,
     kind: "GUARDED",
-    why: "writeInvoicePayment runs behind keyedPayment (payment-idempotency.ts), which composes the predicate; the second create is recordDeliveryPaymentInTx (a driver's at-door cash: it carries no reference).",
+    why: "writeInvoicePayment runs behind keyedPayment (payment-idempotency.ts), which composes the predicate. The delivery cash writer moved to delivery-payment-writer.ts (W-1503 A4).",
     capacity: [
       {
         kind: "CAPACITY",
         why: "recordPayment: capacityRefusal on every capacity-consuming status (2299).",
       },
+    ],
+  },
+  "invoices/delivery-payment-writer.ts": {
+    creates: 1,
+    kind: "NO_REFERENCE",
+    why: "recordDeliveryPayment (moved from InvoicesService.recordDeliveryPaymentInTx, W-1503 A4): a driver's at-door cash, it carries no reference.",
+    capacity: [
       {
         kind: "SPILL",
-        why: "recordDeliveryPaymentInTx caps on the CONFIRMED balance; excess to the advance (follow-up row).",
+        why: "recordDeliveryPayment plans on the CONFIRMED balance (planAllocation); excess to the advance (follow-up row).",
       },
     ],
   },
@@ -285,9 +292,9 @@ const ADVANCE_WRITERS: Record<string, { creates: number; why: string }> = {
     creates: 1,
     why: "GUARDED: createAdvancePayment (POST /customers/:id/advance-payments) runs behind keyedPayment with and without a key (the ADVANCE_PAYMENT scope is no longer skipped), so it repeats neither an advance nor an invoice payment.",
   },
-  "invoices/invoices.service.ts": {
+  "invoices/delivery-payment-writer.ts": {
     creates: 1,
-    why: "recordDeliveryPaymentInTx's at-door over-collection (a driver's cash: no customer-typed reference, a server RUN:/STOP: reference).",
+    why: "recordDeliveryPayment's at-door over-collection (a driver's cash: no customer-typed reference, a server RUN:/STOP: reference; W-1503 A4 moved it from invoices.service.ts and links it to the stop's first row).",
   },
   "invoices/standalone-payment-writer.ts": {
     creates: 1,
@@ -342,6 +349,7 @@ describe("W-769: the confirmed-basis axis (S1/S2)", () => {
     for (const f of [
       "invoices/invoices.service.ts",
       "invoices/standalone-payment-writer.ts",
+      "invoices/delivery-payment-writer.ts",
       "bookkeeping/bookkeeping.service.ts",
     ])
       expect({

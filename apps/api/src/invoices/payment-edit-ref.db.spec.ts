@@ -665,13 +665,14 @@ describeDb("row 752 editing a payment into a duplicate — real Postgres", () =>
       expect(await prismaA.invoicePayment.count({ where: { invoiceId: s.invs[2].id } })).toBe(0);
     }, 60_000);
 
-    // SA-897 (N1): a HARD-deleted linked row (payment DELETE, invoice/order delete) leaves the link dangling; a dangling
+    // SA-897 (N1): a HARD-deleted linked row (an invoice or order delete) leaves the link dangling; a dangling
     // link counts as unlinked, so the date rule finds the advance again. Only a dangling one: a live link to ANOTHER
     // group's row never attaches by date (R9).
     it("R7 the linked first row hard-deleted, then B $30 -> $10: no self-409 (head: 409 naming its own advance)", async () => {
       const { s, rows, advs, edit } = await standalone("w719-r7", 100, [60, 30]);
       expect(advs[0].sourcePaymentId).toBe(rows[0].id);
-      await s.asTenant(() => invoicesA.deletePayment(rows[0].invoiceId, rows[0].id, TILL_ADMIN));
+      // W-1503 H-3: a payment DELETE is a void now (the link stays live); an invoice or order delete still hard-deletes
+      await s.asTenant(() => prismaA.invoicePayment.delete({ where: { id: rows[0].id } }));
       const err: any = await edit(rows[1], { amount: 10 });
       expect(status(err)).toBe("ok");
       expect(Number((await s.get(rows[1].id))?.amount)).toBe(10);
@@ -679,7 +680,8 @@ describeDb("row 752 editing a payment into a duplicate — real Postgres", () =>
 
     it("R8 the linked first row hard-deleted, then a NEW 'W9' $40 = the group ($30 + its $10 advance): 409 naming the group (head: recorded)", async () => {
       const { s, rows } = await standalone("w719-r8", 100, [60, 30]);
-      await s.asTenant(() => invoicesA.deletePayment(rows[0].invoiceId, rows[0].id, TILL_ADMIN));
+      // W-1503 H-3: a payment DELETE is a void now (the link stays live); an invoice or order delete still hard-deletes
+      await s.asTenant(() => prismaA.invoicePayment.delete({ where: { id: rows[0].id } }));
       const err: any = await s
         .asTenant(() =>
           invoicesA.recordPayment(
