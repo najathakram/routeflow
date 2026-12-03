@@ -125,6 +125,13 @@ export function noticeHarness(
       findUnique: jest.fn(async ({ where }: any) =>
         claims.has(k(where.tenantId_milestone_key)) ? { id: "claim" } : null,
       ),
+      // #4963 M1: the batched read of pause-time self-cancel records (tenantId in, milestone equals)
+      findMany: jest.fn(async ({ where }: any) =>
+        [...claims]
+          .map((c) => c.split("|"))
+          .filter(([t, m]) => where.tenantId.in.includes(t) && m === where.milestone)
+          .map(([tenantId, , key]) => ({ tenantId, key })),
+      ),
     },
     auditLog: { create: jest.fn(async () => ({})) },
     user: {
