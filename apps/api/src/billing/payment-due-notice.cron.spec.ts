@@ -562,7 +562,7 @@ describe("#4963 follow-up: the trial-lock walk reads only what it must", () => {
     ]);
   });
 
-  it("GUARD a READ_ONLY trial_expired lock still gets 1 email (the pause claim counts for a TRIAL only)", async () => {
+  it("N2.5b a READ_ONLY trial_expired lock with the pause claim for its trial end (cancelled while paused) gets no email, no claim and no view read", async () => {
     const h = noticeHarness({
       tenants: [
         {
@@ -577,6 +577,39 @@ describe("#4963 follow-up: the trial-lock walk reads only what it must", () => {
       switchValue: "on",
     });
     h.claims.add(PAUSE_CLAIM("expired", TRIAL_END));
+    expect(await h.cron.runAt(DEC_9)).toMatchObject({ sent: {}, wouldSend: {}, unreadable: 0 });
+    expect(h.sendPlatform).not.toHaveBeenCalled();
+    expect(noticeClaims(h)).toEqual([]);
+    expect(h.prisma.auditLog.create).not.toHaveBeenCalled();
+    expect(h.subscriptions.getSubscription).not.toHaveBeenCalled();
+  });
+
+  const expiredLock = (pauseClaimEnd: Date | null) => {
+    const h = noticeHarness({
+      tenants: [
+        {
+          id: "expired",
+          status: "READ_ONLY",
+          readOnlyReason: "trial_expired",
+          trialEndsAt: TRIAL_END,
+        },
+      ],
+      facts: () => null,
+      subscription: () => ({ ...trialEnded(), status: "READ_ONLY" }),
+      switchValue: "on",
+    });
+    if (pauseClaimEnd) h.claims.add(PAUSE_CLAIM("expired", pauseClaimEnd));
+    return h;
+  };
+
+  it("GUARD a READ_ONLY trial_expired lock with no pause claim still gets 1 email", async () => {
+    const h = expiredLock(null);
+    expect(await h.cron.runAt(DEC_9)).toMatchObject({ sent: { trial_ended: 1 } });
+    expect(h.sendPlatform).toHaveBeenCalledTimes(1);
+  });
+
+  it("GUARD a READ_ONLY trial_expired lock whose pause claim is keyed by an earlier trial end still gets 1 email", async () => {
+    const h = expiredLock(new Date(+TRIAL_END - 14 * 86_400_000));
     expect(await h.cron.runAt(DEC_9)).toMatchObject({ sent: { trial_ended: 1 } });
     expect(h.sendPlatform).toHaveBeenCalledTimes(1);
   });
