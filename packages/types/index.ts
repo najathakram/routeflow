@@ -220,6 +220,7 @@ export * from "./api/receipt";
 export * from "./api/counter-quick-keys";
 export * from "./api/nav-layout";
 export * from "./api/list-screens"; // SA-1300: list kit registry and stored column choice
+export * from "./api/list-page-size"; // IF-9b: rows per page (person, then business default, then 20)
 export * from "./api/import";
 export * from "./api/analytics-insights";
 export * from "./api/fulfilment-methods";

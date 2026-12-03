@@ -47,6 +47,7 @@ import {
 
 import { RequirePermission, PermissionBase } from "../auth/permissions/permission.decorators";
 import { INVOICE_LAYOUT_KEYS, readInvoiceLayout } from "../invoices/invoice-layout";
+import { LIST_DEFAULT_PAGE_SIZE_CONFIG_KEY, parseListPageSize } from "./list-page-size";
 // RF-213: serve under both /settings and /tenant/settings so the frontend
 // calling the latter doesn't get a 404 while the operator app uses /settings.
 @Controller(["settings", "tenant/settings"])
@@ -150,6 +151,8 @@ export class SettingsController {
       quickKeys: this.quickKeys.fromAll(all),
       // SA-1209: the sidebar layout, defaults filled; a missing or corrupt value is the default. Every staff role reads it here.
       navLayout: parseNavLayoutSettings(all[NAV_LAYOUT_CONFIG_KEY]),
+      // IF-9b: the business's default rows per page on lists; null when unset or not an allowed size (lists use 20).
+      listDefaultPageSize: parseListPageSize(await this.svc.get(LIST_DEFAULT_PAGE_SIZE_CONFIG_KEY)),
     };
   }
 
@@ -224,6 +227,22 @@ export class SettingsController {
       receiptFooter = sanitizeReceiptFooter(dto.receiptFooter);
     }
 
+    // IF-9b: the list page size default is one of the allowed sizes, checked before ANY write, and only ever lands
+    // in the caller's own business (with no tenant context SystemConfigService.set would write an unscoped row).
+    let listDefaultPageSize: number | undefined;
+    if (dto.listDefaultPageSize !== undefined) {
+      if (!this.prisma.getTenantId()) {
+        throw new ForbiddenException(
+          "listDefaultPageSize is saved per business; no business is selected",
+        );
+      }
+      const size = parseListPageSize(dto.listDefaultPageSize);
+      if (size === null) {
+        throw new BadRequestException("listDefaultPageSize must be one of 10, 20, 50, 100");
+      }
+      listDefaultPageSize = size;
+    }
+
     // ownerName, customerEmail, and address fields are stored in TenantConfig
     const tenantId = this.prisma.getTenantId();
     if (tenantId) {
@@ -291,6 +310,8 @@ export class SettingsController {
       await this.svc.set(`settings.${k}`, String(dto[k]));
     // SA-762r F6: the receipt footer (validated above) follows taxRate/logoUrl.
     if (receiptFooter !== undefined) await this.svc.set("settings.receiptFooter", receiptFooter);
+    if (listDefaultPageSize !== undefined)
+      await this.svc.set(LIST_DEFAULT_PAGE_SIZE_CONFIG_KEY, String(listDefaultPageSize));
     // SA-747: the quick keys are settings JSON too, so they follow the TenantConfig save as well.
     if (quickKeys) await this.quickKeys.save(quickKeys);
 
