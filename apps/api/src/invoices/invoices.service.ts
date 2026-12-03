@@ -37,6 +37,8 @@ import { readInvoiceLayout } from "./invoice-layout";
 import * as acct from "../customers/invoice-account-balance"; // SA-1197: the invoice account block
 import { voidPaymentInTx, type PaymentVoidTxDeps } from "./payment-void-tx";
 import * as voidTx from "./invoice-void-tx"; // W-1504 PR-2: the void core
+import type { VoidInvoiceDto } from "./dto/void-invoice.dto";
+import { auditActorOf } from "../audit/request-actor";
 import * as payAudit from "./payment-audit"; // W-1503 H-2: payment.* audit rows and the void date
 import { reverseAdvanceBalanceInTx } from "../customers/advance-balance-write";
 import { TENANT_ZONE_SELECT, configuredZone, tenantTimeZone } from "../common/tenant-time-zone";
@@ -3539,9 +3541,9 @@ export class InvoicesService {
     return voidTx.releaseWalletApplicationsInTx(this.voidDeps(), tx, invoiceId);
   }
 
-  /** W-1504 PR-2: body (the F03/R6/T-B84 atomic claim) in invoice-void-tx.ts (behaviour-neutral move). */
-  async voidInvoiceInTx(tx: any, id: string, orderId: string | null) {
-    return voidTx.voidInvoiceCoreInTx(this.voidDeps(), tx, id, orderId);
+  /** W-1504 PR-2: the ONE void (snapshot, wallet release, the F03/R6/T-B84 claim, invoice.voided row): invoice-void-tx.ts. */
+  async voidInvoiceInTx(tx: any, id: string, orderId: string | null, why: voidTx.InvoiceVoidWhy) {
+    return voidTx.voidInvoiceAndAuditInTx(this.voidDeps(), tx, id, orderId, why);
   }
 
   /** The void core's collaborators; closures so a spy on this service still lands. */
@@ -3555,7 +3557,7 @@ export class InvoicesService {
     };
   }
 
-  async voidInvoice(id: string, user: TillUser) {
+  async voidInvoice(id: string, user: TillUser, dto?: VoidInvoiceDto) {
     await counterPay.voidScope(this.prisma, id, user); // W-870: VOID_SALE on a till invoice
     const inv = await this.prisma.forTenant().invoice.findUnique({
       where: { id },
@@ -3581,10 +3583,12 @@ export class InvoicesService {
           await assertNoCashRefundOnInvoice(tx, id, inv.orderId); // 409 on a cash refund
           const lockedRefusal = voidRefusal(externalPaidOn(locked.payments ?? []));
           if (lockedRefusal) throw new BadRequestException(lockedRefusal);
-          // Wallet money first: a credit applied to this invoice goes back to its note
-          // (spendable again) instead of being stranded on a dead invoice.
-          await this.releaseWalletPaymentsInTx(tx, id);
-          return this.voidInvoiceInTx(tx, id, inv.orderId);
+          // W-1504 PR-2: the wallet release (a credit applied here goes back to its note) runs INSIDE the void, after
+          // its before snapshot; the row names this user and the optional reason.
+          return this.voidInvoiceInTx(tx, id, inv.orderId, {
+            actor: auditActorOf(user),
+            reason: dto?.reason ?? null,
+          });
         },
         // Serializable, matching the orders-side void caller (orders.service.ts ~:2770):
         // the default READ COMMITTED left a window between the cap's findMany/update pair

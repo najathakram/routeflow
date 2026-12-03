@@ -2,6 +2,7 @@ import { OVERPAID_EPSILON, roundMoney } from "@routeflow/pricing";
 import { currentImpersonatedBy } from "../tenant/impersonation-context";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { sumConfirmed } from "./payment-predicates";
+import { confirmedBalance } from "./invoice-balance-classify";
 
 /**
  * SA-763r P-3: the invoice-money audit rows, written IN the writer's own transaction (an audit row for a
@@ -268,4 +269,61 @@ export async function auditRestatement(
       overpaidBy,
       actor: p.actor,
     });
+}
+
+/** W-1504 PR-2 (R4): the money figures an invoice row's before/after carries. Never `total - paid` by hand. */
+export type InvoiceAuditFigures = {
+  status: string;
+  total: number;
+  balanceDue: number;
+  confirmedPaid: number;
+};
+
+/**
+ * W-1504 PR-2 (R4): an invoice as an `invoice.*` row records it, read on the writer's transaction AFTER its lock and
+ * BEFORE its first write (a void reads it before the wallet release, so the money it hands back is still counted).
+ * `total` through `roundMoney`, `confirmedPaid` through `sumConfirmed`, `balanceDue` through `confirmedBalance` (the
+ * write-off's own helper). Also the ids the row's refs name: the advance and credit-note applications it still holds.
+ */
+export async function invoiceAuditSnapshot(tx: any, invoiceId: string) {
+  const inv = await tx.invoice.findUnique({
+    where: { id: invoiceId },
+    select: {
+      tenantId: true,
+      invoiceNumber: true,
+      status: true,
+      total: true,
+      payments: {
+        select: {
+          amount: true,
+          status: true,
+          method: true,
+          advancePaymentId: true,
+          creditNoteId: true,
+        },
+      },
+    },
+  });
+  if (!inv) return null;
+  const live = (inv.payments ?? []).filter((p: { status: string }) => p.status === "PAID");
+  const figures: InvoiceAuditFigures = {
+    status: inv.status,
+    total: roundMoney(Number(inv.total)),
+    balanceDue: confirmedBalance(inv.total, inv.payments),
+    confirmedPaid: sumConfirmed(inv.payments),
+  };
+  return {
+    tenantId: inv.tenantId as string,
+    invoiceNumber: inv.invoiceNumber as string,
+    figures,
+    advanceIds: live
+      .filter(
+        (p: { method: string; advancePaymentId: string | null }) =>
+          p.method === "ADVANCE" && p.advancePaymentId,
+      )
+      .map((p: { advancePaymentId: string }) => p.advancePaymentId),
+    creditNoteIds: live
+      .filter((p: { creditNoteId: string | null }) => p.creditNoteId)
+      .map((p: { creditNoteId: string }) => p.creditNoteId),
+  };
 }

@@ -3304,6 +3304,9 @@ describe("InvoicesService", () => {
     it("two concurrent voidInvoice calls on one SENT invoice: exactly one succeeds, invoicedQty releases exactly once", async () => {
       prisma.invoice.findUnique.mockResolvedValue({
         id: "inv-race",
+        tenantId: "t-1", // W-1504 PR-2: the winning void writes its invoice.voided row
+        invoiceNumber: "INV-RACE",
+        total: 30,
         status: InvoiceStatus.SENT,
         orderId: "ord-race",
         payments: [],
