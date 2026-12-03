@@ -39,6 +39,20 @@ import { TILL_ADMIN } from "../testing/till-user";
 import { AfterCommit } from "../common/after-commit";
 import { voidPaymentInTx } from "./payment-void-tx";
 
+import * as checkBounce from "./check-bounce";
+import { withAfterCommit as openTx } from "../common/after-commit";
+
+// W-1473 C3: these pins drive setCheckStatus's own clicked-row path on a mocked client (rows without relations), so the
+// whole-check plan is off here (the same transaction, no customer lock, a null plan); check-bounce.db.spec.ts and
+// check-bounce.spec.ts pin the plan, its locks and its writes.
+beforeEach(() => {
+  jest
+    .spyOn(checkBounce, "runCheckStatusTx")
+    .mockImplementation((prisma: any, _args, fn) =>
+      openTx(prisma, (tx, after) => fn(tx, after, null)),
+    );
+});
+
 /** The `payment.*` rows written, as `{ action, entityType, entityId, userId, meta }`. */
 const paymentRows = (create: jest.Mock) =>
   create.mock.calls
