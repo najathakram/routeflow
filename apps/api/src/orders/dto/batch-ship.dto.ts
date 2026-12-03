@@ -28,11 +28,19 @@ export class BatchShipDto {
   orders: BatchShipOrderDto[];
 }
 
+/** At least one of orderIds / invoiceIds (the service refuses an empty request). IF-6a adds invoiceIds. */
 export class PackingSlipsDto {
+  @IsOptional()
   @IsArray()
-  @ArrayMinSize(1)
   @ArrayMaxSize(BATCH_SHIP_MAX)
   @IsString({ each: true })
   @MaxLength(64, { each: true })
-  orderIds: string[];
+  orderIds?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(BATCH_SHIP_MAX)
+  @IsString({ each: true })
+  @MaxLength(64, { each: true })
+  invoiceIds?: string[];
 }

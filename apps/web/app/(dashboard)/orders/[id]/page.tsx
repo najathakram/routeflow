@@ -36,6 +36,7 @@ import { useHasAddon } from "@/lib/api/tobacco";
 import { ORDERS_INLINE_RETURNS_ADDON, SALES_AGENTS_ADDON, useOrderUiV2 } from "@/lib/api/addons";
 import { OrderStatusBadge } from "@/components/OrderStatusBadge";
 import { HandOverStamp } from "@/components/HandOverStamp";
+import { PackingSlipButton } from "@/components/PackingSlipButton";
 import { seesHandOverStamp } from "@/lib/handover-stamp";
 import { useTenantTimeZone } from "@/lib/tenant-timezone";
 import { useFulfilmentCaps, useStaffFulfilment } from "@/lib/fulfilment-caps";
@@ -1037,14 +1038,12 @@ export default function OrderDetailPage() {
           </div>
         </div>
 
-        {/* Action bar */}
         <ReadOnlyHint className="text-xs text-slate-600" />
         {/* Phone width: ONE row (Edit, primary full width, More), chips and notes after it (r4 Q19). */}
         <div
           data-testid="order-actions"
           className="flex flex-wrap items-center gap-2 max-sm:w-full max-sm:[&>:not([data-tier])]:order-5"
         >
-          {/* Edit Items button */}
           {canEdit && !order?.editItemsLocked && access.editItems && !isEditing && (
             <ActionTier tier="secondary">
               <WriteButton
@@ -1061,6 +1060,7 @@ export default function OrderDetailPage() {
             </ActionTier>
           )}
 
+          {!isEditing && <PackingSlipButton orderId={order.id} />}
           {/* Record return (Returns Inside Order Creation, PR 1 — office web capture).
               Any order, no cap — never gated on order status, unlike the buttons below. */}
           {!isEditing &&

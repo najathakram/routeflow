@@ -1,6 +1,7 @@
 import { InvoiceStatus } from "@prisma/client";
 import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
 import { isNsfLine, type NsfLineFacts } from "./nsf-line";
+import { REVISION_HEADER_SELECT, REVISION_LINE_SELECT } from "./invoice-audit";
 
 /**
  * The pure planning half of `InvoicesService.resyncOrderInvoicesForEdit` (post-delivery order edit
@@ -114,6 +115,7 @@ export async function loadResyncInputs(
     // so createdAt alone is non-deterministic for picking the primary/base.
     orderBy: [{ createdAt: "asc" }, { invoiceNumber: "asc" }],
     select: {
+      ...REVISION_HEADER_SELECT, // IF-2b: the order-edit revision row's `before`
       id: true,
       invoiceNumber: true,
       status: true,
@@ -122,7 +124,7 @@ export async function loadResyncInputs(
       discount: true,
       shippingFee: true,
       dueDate: true,
-      items: { select: RESYNC_ITEM_SELECT }, // #2268: + the NSF-line reads
+      items: { select: { ...RESYNC_ITEM_SELECT, ...REVISION_LINE_SELECT } }, // #2268: + the NSF-line reads
       payments: { select: { amount: true, status: true, method: true } },
     },
   });
