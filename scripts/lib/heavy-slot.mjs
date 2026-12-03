@@ -285,9 +285,19 @@ export async function sampleMachineLoad({
   return { cpuPct, memPct: total > 0 ? Math.round(((total - free) / total) * 1000) / 10 : 0 };
 }
 
-/** A (live, heartbeating) holder that has held its slot longer than the hold cap. */
-export function holderOverCap(holder, now, maxHoldMs) {
-  return Boolean(holder) && now - holder.startedAt > maxHoldMs;
+/**
+ * The hold cap a holder is judged by: the one its own lock entry records (a job that raised
+ * RF_HEAVY_SLOT_MAX_HOLD_MIN, like graph-refresh's full run), else the reader's. Judging a raised-cap holder by
+ * the reader's 90 min default made every waiter give up on a healthy 3 h build (R-1353).
+ */
+export function holderCapMs(holder, maxHoldMs) {
+  const own = Number(holder?.maxHoldMs);
+  return Number.isFinite(own) && own > 0 ? own : maxHoldMs;
+}
+
+/** A (live, heartbeating) holder that has held its slot longer than its hold cap plus `graceMs`. */
+export function holderOverCap(holder, now, maxHoldMs, graceMs = 0) {
+  return Boolean(holder) && now - holder.startedAt > holderCapMs(holder, maxHoldMs) + graceMs;
 }
 
 /** A positive-number env knob in ms (test-only timing knobs), else the default. */
@@ -1227,6 +1237,7 @@ async function acquire(cfg, state) {
             heartbeatAt: startedAt,
             token,
             slot: free,
+            maxHoldMs: cfg.maxHoldMs, // waiters and status judge this holder by its own cap (R-1353)
             ...(freeGbBefore === undefined ? {} : { freeGbBefore }),
           };
           fs.writeSync(fd, JSON.stringify(lock));
@@ -1241,13 +1252,13 @@ async function acquire(cfg, state) {
       if (
         free < 0 &&
         snap.holders.length &&
-        snap.holders.every((h) => holderOverCap(h.entry, now, cfg.maxHoldMs + cfg.holdGraceMs))
+        snap.holders.every((h) => holderOverCap(h.entry, now, cfg.maxHoldMs, cfg.holdGraceMs))
       ) {
         const holder = snap.holders[0].entry;
         throw new HeavySlotTimeout(
           `heavy-slot: gave up waiting for a slot (position ${g.position} of ${g.total}); ` +
             `held by ${describeHolder(holder)} for ${((now - holder.startedAt) / 60_000).toFixed(1)} min, ` +
-            `over the ${(cfg.maxHoldMs / 60_000).toFixed(2)} min hold cap (RF_HEAVY_SLOT_MAX_HOLD_MIN) ` +
+            `over the ${(holderCapMs(holder, cfg.maxHoldMs) / 60_000).toFixed(2)} min hold cap (RF_HEAVY_SLOT_MAX_HOLD_MIN) ` +
             `and its ${(cfg.holdGraceMs / 60_000).toFixed(2)} min grace, while still heartbeating (wedged but alive?). Nothing was run. ` +
             `Check \`node scripts/heavy-slot.mjs status\`, then retry.`,
           holder,
@@ -1516,7 +1527,7 @@ export function formatStatus(
       `holder: ${e.label} on ${e.branch || "?"} — pid ${e.pid}, ${min(now - e.startedAt)} min, ` +
         `heartbeat ${Math.round((now - e.heartbeatAt) / 1000)}s ago (${h.name})` +
         (holderOverCap(e, now, maxHoldMs)
-          ? ` \u2014 OVER HOLD CAP (> ${(maxHoldMs / 60_000).toFixed(0)} min; the holder ends its job at the cap, waiters give up ${HOLD_GRACE_MS / 60_000} min later)`
+          ? ` \u2014 OVER HOLD CAP (> ${(holderCapMs(e, maxHoldMs) / 60_000).toFixed(0)} min; the holder ends its job at the cap, waiters give up ${HOLD_GRACE_MS / 60_000} min later)`
           : ""),
     );
   }
