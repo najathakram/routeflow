@@ -450,7 +450,16 @@ test("canary: an unreadable file is kept (a read error never flatters recall)", 
 // found" and a REFRESH-ALERT that kept ops-health RED for the next hour, with the python sitting where it
 // always sits. The probe now retries, and a candidate that exists but never answered is named in the alert.
 import { findPython, pythonProbe, PATIENT } from "../lib/graph-python.mjs";
-import { buildTimeoutMs } from "../lib/graph-limits.mjs";
+import {
+  buildTimeoutMs,
+  patientProbeMs,
+  refreshRunMs,
+  slotEnv,
+  slotHoldMin,
+  slotRun,
+  staleRunMin,
+} from "../lib/graph-limits.mjs";
+import { DEFAULT_MAX_HOLD_MIN, parseMaxHoldMs } from "../lib/heavy-slot.mjs";
 
 const PY = "C:/Users/admin/pipx/venvs/graphifyy/Scripts/python.exe";
 const probeEnv = { GRAPHIFY_PY: PY };
@@ -631,4 +640,43 @@ test("graph stamp: status says STALE only when the served stamp differs from BUI
     core.servedStampLine({ stamp: null, builtSha: SHA_NEW }),
     /no built_at_commit stamp/,
   );
+});
+
+// ---- R-1353 (12-03): a full refresh runs inside `heavy-slot.mjs run`, whose holder ends its job at the hold cap
+// (default 90 min, exit 76). The 3 h build therefore needs the spawn to carry RF_HEAVY_SLOT_MAX_HOLD_MIN, and the
+// cap must cover the patient probe as well. STALE_RUN_MIN must not close a run that is still inside its limits.
+test("slotHoldMin: the hold cap covers the patient probe and the 3 h build, above the slot's 90 min default", () => {
+  assert.equal(patientProbeMs(), 5 * 90_000 + 4 * 15_000);
+  assert.ok(slotHoldMin() * 60_000 >= patientProbeMs() + buildTimeoutMs(false));
+  assert.ok(slotHoldMin() > DEFAULT_MAX_HOLD_MIN);
+  assert.ok(parseMaxHoldMs(slotEnv({}).RF_HEAVY_SLOT_MAX_HOLD_MIN) >= refreshRunMs(false));
+});
+
+test("slotEnv: sets the hold cap, keeps a larger one already set, replaces a smaller or junk one", () => {
+  const need = String(slotHoldMin());
+  assert.equal(slotEnv({ KEEP: "1" }).RF_HEAVY_SLOT_MAX_HOLD_MIN, need);
+  assert.equal(slotEnv({ KEEP: "1" }).KEEP, "1");
+  assert.equal(slotEnv({ RF_HEAVY_SLOT_MAX_HOLD_MIN: "600" }).RF_HEAVY_SLOT_MAX_HOLD_MIN, "600");
+  assert.equal(slotEnv({ RF_HEAVY_SLOT_MAX_HOLD_MIN: "90" }).RF_HEAVY_SLOT_MAX_HOLD_MIN, need);
+  assert.equal(slotEnv({ RF_HEAVY_SLOT_MAX_HOLD_MIN: "junk" }).RF_HEAVY_SLOT_MAX_HOLD_MIN, need);
+});
+
+test("slotRun: the full refresh runs in heavy-slot with the hold cap in its env (without it the 3 h build dies at 90 min)", () => {
+  const calls = [];
+  const spawn = (cmd, args, opts) => (calls.push({ cmd, args, opts }), { status: 0 });
+  const r = slotRun({ heavySlot: "HS", self: "SELF", argv: ["--full"], env: { KEEP: "1" }, spawn });
+  assert.equal(r.status, 0);
+  assert.equal(calls.length, 1);
+  const { args, opts } = calls[0];
+  assert.deepEqual(args.slice(0, 5), ["HS", "run", "--label", "graph-refresh", "--"]);
+  assert.deepEqual(args.slice(-3), ["SELF", "--full", "--in-slot"]);
+  assert.equal(opts.env.RF_HEAVY_SLOT_MAX_HOLD_MIN, String(slotHoldMin()));
+  assert.equal(opts.env.KEEP, "1");
+  assert.ok(parseMaxHoldMs(opts.env.RF_HEAVY_SLOT_MAX_HOLD_MIN) >= refreshRunMs(false));
+});
+
+test("STALE_RUN_MIN: an incremental may run its hour plus the probe; a full covers the slot hold plus a queue wait", () => {
+  assert.ok(STALE_RUN_MIN.incremental * 60_000 >= buildTimeoutMs(true) + patientProbeMs());
+  assert.ok(STALE_RUN_MIN.full >= slotHoldMin() + 60);
+  assert.deepEqual(STALE_RUN_MIN, staleRunMin());
 });

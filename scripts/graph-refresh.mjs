@@ -27,7 +27,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { findPython, probePort } from "./graph.mjs";
 import { PATIENT } from "./lib/graph-python.mjs";
-import { buildTimeoutMs } from "./lib/graph-limits.mjs";
+import { buildTimeoutMs, slotRun } from "./lib/graph-limits.mjs";
 import { stampGraph } from "./lib/graph-stamp.mjs";
 
 const require = createRequire(import.meta.url);
@@ -650,21 +650,12 @@ export async function main(argv = process.argv.slice(2)) {
   if (!o.inSlot && !o.dryRun && !o.incremental) {
     const pre = assess(o);
     if (pre.code !== undefined) return pre.code;
-    const r = spawnSync(
-      process.execPath,
-      [
-        path.join(SCRIPT_DIR, "heavy-slot.mjs"),
-        "run",
-        "--label",
-        "graph-refresh",
-        "--",
-        process.execPath,
-        fileURLToPath(import.meta.url),
-        ...argv,
-        "--in-slot",
-      ],
-      { stdio: "inherit" },
-    );
+    // slotRun carries the hold cap that covers the patient probe + the 3 h build (R-1353)
+    const r = slotRun({
+      heavySlot: path.join(SCRIPT_DIR, "heavy-slot.mjs"),
+      self: fileURLToPath(import.meta.url),
+      argv,
+    });
     return r.status ?? 1;
   }
   return refreshBuild(o);
