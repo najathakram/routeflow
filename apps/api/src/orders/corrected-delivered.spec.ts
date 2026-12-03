@@ -1,6 +1,8 @@
 import { ConflictException } from "@nestjs/common";
 import { UserRole } from "@prisma/client";
-import { correctedDeliveredFor } from "./corrected-delivered";
+import { basisFromRows } from "../invoices/delivered-basis-by-line";
+import { correctedDeliveredFor, heldDeliveredFor } from "./corrected-delivered";
+import { bookedPieces } from "./order-stock";
 import { isAdminForCorrection } from "./delivered-line-edit-mode";
 import { restateLineEvidence } from "./delivered-line-correction";
 import { reduceDeliveredLineEntries } from "./delivered-line-lock";
@@ -107,5 +109,77 @@ describe("correctedDeliveredFor: SA-1520 (held figure is billing's; fully delive
     expect(() => run({ deliveredQty: 12, qty: 12 }, { finalQty: 12, deliveredTo: 13 })).toThrow(
       "Delivered can't be more than the quantity.",
     );
+  });
+});
+
+/**
+ * B1590 (decision 2026-12-02, O1, the surplus rule): a line held fully delivered (billing's figure >= qty) whose stored
+ * column is ABOVE its quantity carries kept pieces (IF-1S PR 2's KEPT answer, or a legacy over-delivered line). A cut
+ * keeps them: D' = final qty + surplus. A raise moves nothing inside them: D' = max(final qty, qty + surplus).
+ */
+describe("correctedDeliveredFor: B1590, the kept pieces above the quantity stay delivered", () => {
+  const cut = (
+    held: { deliveredQty: number; qty: number; bookedDelivered?: number },
+    finalQty: number,
+  ) => correctedDeliveredFor(held, { finalQty, struck: false });
+
+  it("REG-B1590: a came-back cut on a kept line returns only the cut pieces ({q8, booked 10} cut to 6 is delivered 8)", () => {
+    expect(cut({ deliveredQty: 8, qty: 8, bookedDelivered: 10 }, 6)).toBe(8);
+  });
+  it("REG-B1590: the same line cut to 7 is delivered 9, and cut to 1 is delivered 3", () => {
+    expect(cut({ deliveredQty: 8, qty: 8, bookedDelivered: 10 }, 7)).toBe(9);
+    expect(cut({ deliveredQty: 8, qty: 8, bookedDelivered: 10 }, 1)).toBe(3);
+  });
+  it("REG-B1590: a raise inside the kept pieces moves nothing (8 to 9 is delivered 10); a raise past them is the new quantity (12)", () => {
+    expect(cut({ deliveredQty: 8, qty: 8, bookedDelivered: 10 }, 9)).toBe(10);
+    expect(cut({ deliveredQty: 8, qty: 8, bookedDelivered: 10 }, 12)).toBe(12);
+  });
+  it("REG-B1590: a short kept line ({q4, figure 4, booked 6}) cut to 3 is delivered 5", () => {
+    expect(cut({ deliveredQty: 4, qty: 4, bookedDelivered: 6 }, 3)).toBe(5);
+  });
+  it("REG-B1590 guard: with no surplus every answer is today's", () => {
+    expect(cut({ deliveredQty: 10, qty: 10, bookedDelivered: 10 }, 8)).toBe(8);
+    expect(cut({ deliveredQty: 10, qty: 10, bookedDelivered: 0 }, 8)).toBe(8);
+    expect(cut({ deliveredQty: 6, qty: 10, bookedDelivered: 6 }, 8)).toBe(6);
+    expect(cut({ deliveredQty: 6, qty: 10, bookedDelivered: 6 }, 4)).toBe(4);
+    expect(cut({ deliveredQty: 10, qty: 10, bookedDelivered: 10 }, 12)).toBe(12);
+    expect(cut({ deliveredQty: 10, qty: 10 }, 8)).toBe(8);
+  });
+  it("REG-B1590 pin: an explicit take-off (deliveredTo 0) of a kept line delivers 0", () => {
+    const held = { deliveredQty: 8, qty: 8, bookedDelivered: 10 };
+    expect(correctedDeliveredFor(held, { finalQty: 8, struck: false, deliveredTo: 0 })).toBe(0);
+    expect(correctedDeliveredFor(held, { finalQty: 8, struck: true })).toBe(0);
+  });
+  it("REG-B1590: stock moves by the cut only (kept {q8, d10} cut to 6 books 10 to 8; box-unaware at pack 12 books 120 to 96)", () => {
+    const basis = basisFromRows([{ orderItemId: "L", type: "DELIVERED", quantityDelivered: 10 }]);
+    const settle = (line: Record<string, unknown>, pack?: number) => {
+      const figure = heldDeliveredFor({ id: "L", qty: line.qty }, basis);
+      const next = correctedDeliveredFor(
+        { deliveredQty: figure, qty: line.qty, bookedDelivered: line.deliveredQty },
+        { finalQty: 6, struck: false },
+      );
+      return bookedPieces(
+        [line] as never,
+        [{ ...line, qty: 6 }] as never,
+        pack,
+        "stable",
+        new Map([["L", next]]),
+      );
+    };
+    const plain = settle({ id: "L", productId: "p", qty: 8, deliveredQty: 10, unitLabel: "each" });
+    expect([plain.before, plain.after]).toEqual([10, 8]);
+    const boxUnaware = settle(
+      {
+        id: "L",
+        productId: "p",
+        qty: 8,
+        deliveredQty: 10,
+        unitsPerBox: null,
+        boxes: null,
+        pieces: null,
+      },
+      12,
+    );
+    expect([boxUnaware.before, boxUnaware.after]).toEqual([120, 96]);
   });
 });
