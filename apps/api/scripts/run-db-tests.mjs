@@ -9,6 +9,8 @@
 // argument (a path, `-t`, `--ci`, ...) passes through. test/db-lane-serial.cjs refuses a parallel
 // run that reaches jest some other way.
 import { spawn, spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -144,6 +146,24 @@ export function runWithHardTimeout(command, args, opts = {}) {
 }
 
 /**
+ * B1614: where jest writes its `--json` summary. The caller's own `--outputFile` is honoured (and
+ * `--json` added if missing); otherwise a temp file. Returns the args and the file to read.
+ */
+export function withJsonSummary(args, tmpDir) {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    let file;
+    if (a.startsWith("--outputFile=")) file = a.slice("--outputFile=".length);
+    else if (a === "--outputFile" && i + 1 < args.length) file = args[i + 1];
+    if (file !== undefined) {
+      return { args: args.includes("--json") ? args : [...args, "--json"], file };
+    }
+  }
+  const file = path.join(tmpDir, "jest-summary.json");
+  return { args: [...args, "--json", `--outputFile=${file}`], file };
+}
+
+/**
  * B1614: one DB-lane run, as a function so a spec can drive it with a fake `run` (no jest, no database).
  * `run` has runWithHardTimeout's shape; `cwd` is where jest runs (apps/api). Resolves the exit code.
  */
@@ -180,20 +200,48 @@ export async function runDbTests({
   // Not a jest variable (see the header): cleared so nothing this lane spawns can forward it.
   delete env.JEST_MAX_WORKERS;
 
-  const res = await run(
-    process.execPath,
-    [jestBin, "-c", "jest.db.config.js", "--maxWorkers=1", ...kept],
-    { cwd, env, timeoutMs },
-  );
-  if (res.timedOut) {
-    console.error(
-      `run-db-tests: killed jest after ${timeoutMs / 60_000} min (W-699 hard timeout). If "Tests:" ` +
-        `had printed, a spec left an open handle; RF_DB_LANE_TIMEOUT_MIN raises the ceiling.`,
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), "rf-db-tests-"));
+  try {
+    const summary = withJsonSummary(kept, tmpDir);
+    const res = await run(
+      process.execPath,
+      [jestBin, "-c", "jest.db.config.js", "--maxWorkers=1", ...summary.args],
+      { cwd, env, timeoutMs },
     );
-    return 124;
+    if (res.timedOut) {
+      console.error(
+        `run-db-tests: killed jest after ${timeoutMs / 60_000} min (W-699 hard timeout). If "Tests:" ` +
+          `had printed, a spec left an open handle; RF_DB_LANE_TIMEOUT_MIN raises the ceiling.`,
+      );
+      return 124;
+    }
+    if (res.error) console.error(`run-db-tests: could not start jest: ${res.error.message}`);
+    const status = res.status ?? 1;
+    // B1614: a run that collected 0 tests or 0 suites ran no DB spec; it never reads as green.
+    let counts;
+    try {
+      const json = JSON.parse(readFileSync(summary.file, "utf8"));
+      counts = { tests: json.numTotalTests ?? 0, suites: json.numTotalTestSuites ?? 0 };
+    } catch {
+      counts = undefined;
+    }
+    if (baseEnv.RF_DB_LANE_REPORT && counts) {
+      writeFileSync(baseEnv.RF_DB_LANE_REPORT, JSON.stringify({ ...counts, cwd }));
+    }
+    if (status !== 0) return status;
+    if (!counts || counts.tests === 0 || counts.suites === 0) {
+      console.error(
+        `run-db-tests: apps/api/scripts/run-db-tests.mjs collected ` +
+          `${counts ? `${counts.tests} tests in ${counts.suites} suites` : "no jest summary"} ` +
+          `(cwd ${cwd}). A DB run with nothing collected is not a pass: check the spec paths ` +
+          `match *.db.spec.ts under apps/api.`,
+      );
+      return 1;
+    }
+    return 0;
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
   }
-  if (res.error) console.error(`run-db-tests: could not start jest: ${res.error.message}`);
-  return res.status ?? 1;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -17,7 +17,9 @@
 //
 // Usage: node scripts/local-db-specs.mjs [--keep] -- "<command string>"
 //        node scripts/local-db-specs.mjs [--keep] -- <cmd> <arg>...   (argv, no shell: patterns stay literal)
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -123,14 +125,42 @@ export function commandSpawn(tokens) {
  */
 export async function runSpecCommand({ tokens, env, spawn = spawnAsync, cwd = process.cwd() }) {
   const spec = commandSpawn(tokens);
-  const run = await spawn(spec.cmd, spec.args, {
-    shell: spec.shell,
-    stdio: "inherit",
-    env,
-    cwd,
-  });
-  if (run.error) console.error(`${TAG}: ${run.error.message}`);
-  return run.status ?? 1;
+  // run-db-tests.mjs writes what jest collected here; a green run that never wrote it, or that
+  // collected 0 tests or 0 suites, ran no DB spec at all and must not read as a pass.
+  const reportDir = mkdtempSync(path.join(os.tmpdir(), "rf-db-lane-"));
+  const reportPath = path.join(reportDir, "report.json");
+  try {
+    const run = await spawn(spec.cmd, spec.args, {
+      shell: spec.shell,
+      stdio: "inherit",
+      env: { ...env, RF_DB_LANE_REPORT: reportPath },
+      cwd,
+    });
+    if (run.error) console.error(`${TAG}: ${run.error.message}`);
+    const status = run.status ?? 1;
+    if (status !== 0) return status;
+    let report;
+    try {
+      report = JSON.parse(readFileSync(reportPath, "utf8"));
+    } catch {
+      console.error(
+        `${TAG}: the command exited 0 but did not run through apps/api/scripts/run-db-tests.mjs ` +
+          `(cwd ${cwd}), so no DB spec is known to have run. Run the lane as ` +
+          `\`node scripts/local-db-specs.mjs -- node apps/api/scripts/run-db-tests.mjs [paths]\`.`,
+      );
+      return 1;
+    }
+    if (!(report.tests > 0) || !(report.suites > 0)) {
+      console.error(
+        `${TAG}: run-db-tests.mjs collected ${report.tests} tests in ${report.suites} suites ` +
+          `(cwd ${report.cwd}). A DB run with nothing collected is not a pass.`,
+      );
+      return 1;
+    }
+    return 0;
+  } finally {
+    rmSync(reportDir, { recursive: true, force: true });
+  }
 }
 
 const HELP = `${TAG}.mjs — run the DB spec lane on its own fresh database
