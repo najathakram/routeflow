@@ -56,7 +56,19 @@ export async function releaseWalletApplicationsInTx(
   let advances = 0;
   for (const p of advancePays) {
     // W-1556: the one conditional write; a reversed advance takes nothing back (coded 409, tx rolls back).
-    const amt = await creditAdvanceBalanceInTx(tx, p.advancePaymentId, Number(p.amount));
+    const amt = await creditAdvanceBalanceInTx(
+      tx,
+      p.advancePaymentId,
+      Number(p.amount),
+      {},
+      {
+        action: "customer-credit.released",
+        refs: [
+          { type: "Invoice", id: invoiceId },
+          { type: "InvoicePayment", id: p.id },
+        ],
+      },
+    );
     await tx.invoicePayment.delete({ where: { id: p.id } });
     advances = roundMoney(advances + amt);
   }

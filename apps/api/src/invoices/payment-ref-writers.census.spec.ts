@@ -281,6 +281,10 @@ describe("row 752: the InvoicePayment EDIT census (SA-843)", () => {
  * anywhere in apps/api/src that is not listed here FAILS the build.
  */
 const ADVANCE_WRITERS: Record<string, { creates: number; why: string }> = {
+  "customers/advance-balance-write.ts": {
+    creates: 1,
+    why: "W-1504 PR-3a: createAdvanceInTx, the one create door (it writes the customer-credit.created row); the three below call it.",
+  },
   "customers/customers.service.ts": {
     creates: 1,
     why: "GUARDED: createAdvancePayment (POST /customers/:id/advance-payments) runs behind keyedPayment with and without a key (the ADVANCE_PAYMENT scope is no longer skipped), so it repeats neither an advance nor an invoice payment.",
@@ -294,7 +298,9 @@ const ADVANCE_WRITERS: Record<string, { creates: number; why: string }> = {
     why: "GUARDED VIA PARENT: the standalone payment's excess advance (writeStandalonePayment, behind keyedPayment: its group check counts the advance).",
   },
 };
-const ADVANCE_RE = /advancePayment\s*\.\s*(?:create|createMany|createManyAndReturn|upsert)\b/g;
+// a direct create, or (W-1504 PR-3a) a call of the one create door, never its own declaration
+const ADVANCE_RE =
+  /advancePayment\s*\.\s*(?:create|createMany|createManyAndReturn|upsert)\b|(?<!function )\bcreateAdvanceInTx\s*\(/g;
 
 describe("SA-837b: the AdvancePayment writer census", () => {
   it("lists every AdvancePayment writer in apps/api/src, with its count (a new writer fails here)", () => {

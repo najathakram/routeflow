@@ -41,7 +41,7 @@ import type { VoidInvoiceDto } from "./dto/void-invoice.dto";
 import { auditActorOf } from "../audit/request-actor";
 import * as checkBounce from "./check-bounce"; // W-1473 C3
 import * as payAudit from "./payment-audit"; // W-1503 H-2: payment.* audit rows and the void date
-import { reverseAdvanceBalanceInTx } from "../customers/advance-balance-write";
+import * as advWrite from "../customers/advance-balance-write"; // the one advance writer (W-1556)
 import { TENANT_ZONE_SELECT, configuredZone, tenantTimeZone } from "../common/tenant-time-zone";
 import { givenPaidInstant, settledInstantOf } from "../common/paid-instant";
 import { resolveEditedPaymentDates } from "./payment-edit-dates";
@@ -1317,7 +1317,9 @@ export class InvoicesService {
       // balance and reference just read: the UPDATE takes the row lock and, at READ COMMITTED,
       // re-checks its WHERE on the row an in-flight writer committed, so a changed advance matches
       // nothing and the reversal is refused instead of zeroing money that was just applied.
-      const count = await reverseAdvanceBalanceInTx(tx, a);
+      const count = await advWrite.reverseAdvanceBalanceInTx(tx, a, {
+        refs: advWrite.runStopRefs(runId, stopId),
+      });
       if (count !== 1) throw applied(a.id);
       // The note is appended to the row as it is NOW, never rebuilt from the unlocked read above: this tx
       // holds the row lock since the write, so a note committed meanwhile is kept.
@@ -4287,8 +4289,9 @@ export class InvoicesService {
             );
       if (customerIds.size === 1) {
         const [customerId] = customerIds;
-        const advance = await tx.advancePayment.create({
-          data: {
+        const advance = await advWrite.createAdvanceInTx(
+          tx,
+          {
             customerId,
             amount: excess,
             balance: excess,
@@ -4297,7 +4300,8 @@ export class InvoicesService {
             reference: context?.runId ? `RUN:${context.runId}:STOP:${context.stopId}` : null,
             notes: `Driver at-door over-collection — collected ${amount}, applied ${roundMoney(amount - remaining)} to invoice(s) ${invoiceIds.join(",")}; orders ${orderIds.join(",")}.`,
           },
-        });
+          advWrite.doorAdvanceAudit(invoiceIds, context),
+        );
         advancePaymentId = advance.id;
       }
       // size !== 1 (0 orders resolved, or a multi-customer anomaly): no advance

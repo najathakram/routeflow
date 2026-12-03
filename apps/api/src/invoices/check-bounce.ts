@@ -294,11 +294,11 @@ export async function bounceCheckInTx(
       voidedUseIds.push(use.id);
     }
     const now = await tx.advancePayment.findUnique({ where: { id: advanceId } });
-    const count = await reverseAdvanceBalanceInTx(tx, {
-      id: now.id,
-      balance: now.balance,
-      reference: now.reference,
-    });
+    const count = await reverseAdvanceBalanceInTx(
+      tx,
+      { id: now.id, balance: now.balance, reference: now.reference },
+      { refs: [{ type: "InvoicePayment", id: plan.set.clickedId }] },
+    );
     if (count !== 1) throw setChanged();
     // W-1473 C3 trail: the freeze is noted on the advance itself, as the run reversal does. The note is appended to the
     // row as it is NOW (this tx holds the row lock since the write), never rebuilt from an earlier read. Who and when

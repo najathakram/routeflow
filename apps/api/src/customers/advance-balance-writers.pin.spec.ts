@@ -129,6 +129,29 @@ describe("W-1556 - every writer of AdvancePayment.balance goes through advance-b
     expect(rawWriters().filter((f) => f !== HELPER)).toEqual([]);
   });
 
+  // W-1504 PR-3a (R7): the one writer also writes each customer-credit row, so it must also be the one create door.
+  const CREATE = /\badvancePayment\s*\.\s*(create|createMany)\s*\(/;
+  const WRITERS = ["debit", "credit", "reverse"].map((v) => `${v}AdvanceBalanceInTx`);
+  /** A writer's signature, when its LAST parameter is a required `audit` (no `?`, no default). */
+  const requiredAudit = (src: string, name: string) =>
+    new RegExp(`function ${name}\\([^]*?,\\s*audit\\s*:[^=?]*?\\)\\s*:\\s*Promise`).test(src);
+
+  it("no advance is created outside the helper (createAdvanceInTx writes its customer-credit.created row)", () => {
+    expect(scanSource(CREATE).map((s) => s.file)).toEqual([HELPER]);
+    const planted =
+      "class P {\n  async sneak(tx: any) {\n    await tx.advancePayment.create({ data });\n  }\n}";
+    expect(findCalls("planted.ts", planted, CREATE).map((s) => s.fn)).toEqual(["sneak"]); // red probe
+  });
+
+  it("every writer and createAdvanceInTx takes a required audit argument last", () => {
+    const src = codeOnly(fs.readFileSync(path.join(API_SRC_ROOT, HELPER), "utf8"));
+    for (const name of [...WRITERS, "createAdvanceInTx"])
+      expect([name, requiredAudit(src, name)]).toEqual([name, true]);
+    const planted = "export async function x(tx: any, audit?: AdvanceAudit): Promise<number> {}";
+    expect(requiredAudit(planted, "x")).toBe(false); // red probe: an optional audit fails
+    expect(requiredAudit(planted.replace("audit?:", "audit:"), "x")).toBe(true);
+  });
+
   it("the helper's callers are exactly the classified list (count and name)", () => {
     const counts = new Map<string, number>();
     for (const s of scanSource(HELPER_CALL).filter((c) => c.file !== HELPER))

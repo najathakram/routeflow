@@ -42,7 +42,7 @@ import { assertOrdersUnchanged, releaseLiveOrderStockInTx } from "./customer-del
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 import { roundMoney, remainingCapacity } from "@routeflow/pricing";
-import { debitAdvanceBalanceInTx } from "./advance-balance-write";
+import { createAdvanceInTx, debitAdvanceBalanceInTx } from "./advance-balance-write";
 import { filterAvailableAdvances, loadAvailableCreditByCustomer } from "./available-credit";
 import { loadAdvanceHistory } from "./advance-history";
 import {
@@ -976,7 +976,7 @@ export class CustomersService {
     return keyedPayment(this.prisma, advancePaymentKey(customerId, dto), opts, (o) =>
       this.prisma.tenantTransaction(async (tx) => {
         await o?.claim?.(tx);
-        const created = await tx.advancePayment.create({ data });
+        const created = await createAdvanceInTx(tx, data, { refs: [] });
         await o?.inTx?.(tx, created);
         return created;
       }),
@@ -1246,7 +1246,7 @@ export class CustomersService {
 
       if (applyAmount <= 0) throw new BadRequestException("Invoice has no outstanding balance");
 
-      await tx.invoicePayment.create({
+      const ip = await tx.invoicePayment.create({
         data: {
           invoiceId: dto.invoiceId,
           amount: roundMoney(applyAmount),
@@ -1259,7 +1259,12 @@ export class CustomersService {
       // W-1556: ONE conditional write (not reversed, balance >= amount). A reversal or another draw that committed
       // after the unlocked read above makes it match nothing: it throws a coded 409 and this whole tx rolls back,
       // the InvoicePayment row with it. Never catch it here.
-      await debitAdvanceBalanceInTx(tx, ap.id, applyAmount);
+      await debitAdvanceBalanceInTx(tx, ap.id, applyAmount, {
+        refs: [
+          { type: "Invoice", id: dto.invoiceId },
+          { type: "InvoicePayment", id: ip.id },
+        ],
+      });
 
       // PR-2 review (routeflow-Lead, 2026-09-16): the status recompute must stay
       // CONFIRMED-basis (sumConfirmed), never `total - invoiceBalance` — that
