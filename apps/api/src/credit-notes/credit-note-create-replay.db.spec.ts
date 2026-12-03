@@ -332,6 +332,54 @@ describeDb("IF-2c0: keyed, retry-safe credit-note create and apply: real Postgre
     expect(await s.creditPayments()).toHaveLength(1);
   });
 
+  it("L1 (R-1321): apply twice with one key and the SAME token: the retry replays (key before token), one credit payment", async () => {
+    const s = await seed("apply-retry-token");
+    const cn = await s.as(() => svc().create({ customerId: s.customerId, amount: 30 }));
+    const key = applyKey(s.tenantId, cn.id);
+    const token = s.invoice.updatedAt.toISOString();
+    const guards = { idempotencyKey: key, expectedInvoiceUpdatedAt: token };
+
+    const first = await s.as(() => svc().applyToInvoice(cn.id, s.invoice.id, undefined, guards));
+    // The first apply moved the invoice on, so its token is now stale: a token-first check would 409 the retry.
+    const second = await s.as(() => svc().applyToInvoice(cn.id, s.invoice.id, undefined, guards));
+
+    expect(second.id).toBe(first.id);
+    const pays = await s.creditPayments();
+    expect(pays).toHaveLength(1);
+    expect(Number(pays[0].amount)).toBe(30);
+  });
+
+  it("L2 (R-1321): the invoice moves after the create pre-check: the in-transaction token re-check is 409 INVOICE_STALE, no credit note", async () => {
+    const s = await seed("create-intx-stale");
+    const token = s.invoice.updatedAt.toISOString();
+    // The number is reserved between the standalone pre-check and the transaction: move the invoice right there, so
+    // only the re-check against the LOCKED row can see it.
+    reserveNext.mockImplementationOnce(async () => {
+      await prisma.invoice.update({ where: { id: s.invoice.id }, data: { notes: "moved on" } });
+      return `CN-IF2C0-${RUN}-${++cnSeq}`;
+    });
+
+    const err = await s
+      .as(() =>
+        svc().create(
+          {
+            customerId: s.customerId,
+            invoiceId: s.invoice.id,
+            amount: 20,
+            expectedInvoiceUpdatedAt: token,
+          },
+          {},
+          { idempotencyKey: createKey(s.tenantId) },
+        ),
+      )
+      .catch((e: any) => e);
+
+    expect(reserveNext).toHaveBeenCalledTimes(1); // the pre-check passed: the token was current then
+    expect(err?.status).toBe(409);
+    expect(err?.response?.code).toBe("INVOICE_STALE");
+    expect(await s.notes()).toHaveLength(0);
+  });
+
   it("no key header (guard): as today, two creates make two credit notes", async () => {
     const s = await seed("nokey");
     const dto = { customerId: s.customerId, invoiceId: s.invoice.id, amount: 5 };

@@ -1,7 +1,7 @@
 import { ConflictException } from "@nestjs/common";
 import type { IdempotencyService } from "../common/idempotency.service";
 import { invoiceCreateFingerprint as bodyFingerprint } from "../invoices/invoice-create-replay";
-import { IDEMPOTENCY_KEY_CONFLICT } from "../orders/merge-idempotency";
+import { IDEMPOTENCY_KEY_CONFLICT } from "../common/api-error-codes";
 
 /**
  * IF-2c0 (invoice-first decision 2026-12-01, PR 14): the optional Idempotency-Key of credit-note create and apply.

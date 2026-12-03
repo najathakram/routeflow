@@ -62,7 +62,7 @@ import {
 } from "../invoices/invoice-status-sets";
 import { bumpInvoiceRowVersions, ledgerDocumentTargets } from "../regulated/ledger-locks";
 import { IdempotencyService } from "../common/idempotency.service";
-import { assertInvoiceCurrent } from "../invoices/locked-invoice-edit";
+import { assertInvoiceCurrent } from "../invoices/invoice-current";
 import {
   CREDIT_NOTE_CREATE_SCOPE,
   creditNoteApplyScope,
