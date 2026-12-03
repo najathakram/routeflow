@@ -1335,6 +1335,13 @@ check(
   ),
   ["KEEP_ME"],
 );
+// VT0b (12-03, after CI-SCOPE-1 #4983): the chain lane exports RF_VERIFY_PR_BASE on every pull_request run. A nested
+// main() that inherited it took the PR-scoped path, so VX19-VX24 and VT2 saw scoped calls instead of one full call.
+check(
+  "VT0b cleanVerifyEnv drops RF_VERIFY_PR_BASE (the chain lane's PR input)",
+  Object.keys(cleanVerifyEnv({ RF_VERIFY_PR_BASE: "a".repeat(40), KEEP_ME: "1" })),
+  ["KEEP_ME"],
+);
 
 // HS: every heavy local entry point takes the machine-wide slot INSIDE the script (so root
 // package.json, which busts every turbo cache when edited, never changes). A future heavy entry point
