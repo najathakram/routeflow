@@ -8,7 +8,11 @@ import {
 } from "@routeflow/pricing";
 import { unitsLabel } from "@/lib/stock-label";
 import { displayProductName } from "@/lib/product-display";
-import type { PurchaseOrderBillLink, PurchaseOrderReceipt } from "@routeflow/types";
+import type {
+  PurchaseOrderBillLink,
+  PurchaseOrderReceipt,
+  PurchaseOrderStatus,
+} from "@routeflow/types";
 
 // Shared purchase-order types + pure line helpers, extracted verbatim from
 // inventory/page.tsx (LANE-U step 3 prefactor — behaviour identical).
@@ -22,7 +26,8 @@ export interface Supplier {
   isActive: boolean;
 }
 
-export type POStatus = "DRAFT" | "SENT" | "PARTIAL" | "RECEIVED" | "CLOSED";
+/** W-1477 S2b: the shared server enum mirror, never a local union (a new status reaches every switch). */
+export type POStatus = PurchaseOrderStatus;
 
 /**
  * A line as `GET /inventory/purchase-orders[/:id]` actually returns it — the raw
@@ -72,6 +77,10 @@ export interface PurchaseOrder {
   expectedDate: string;
   notes?: string;
   createdAt: string;
+  /** W-1477 S2b: stamped by send, close and cancel; null on POs from before (ISO). */
+  sentAt?: string | null;
+  closedAt?: string | null;
+  cancelledAt?: string | null;
   /** Detail read only (`GET /inventory/purchase-orders/:id`): the receipts history and the linked bill. */
   receipts?: PurchaseOrderReceipt[];
   vendorBill?: PurchaseOrderBillLink | null;

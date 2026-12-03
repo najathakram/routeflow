@@ -1,4 +1,4 @@
-import { ConflictException, Logger, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, Logger, NotFoundException } from "@nestjs/common";
 import { CheckStatus, InvoiceStatus, Prisma } from "@prisma/client";
 import { OVERPAID_EPSILON, roundMoney } from "@routeflow/pricing";
 import { randomUUID } from "crypto";
@@ -50,6 +50,13 @@ export class StandalonePaymentWriter {
   ) {}
 
   async writeStandalonePayment(dto: StandalonePaymentDto, opts: StandalonePaymentOpts) {
+    // CREDIT_NOTE / ADVANCE are written only by the dedicated apply actions (they debit the source balance): refused
+    // here with the invoice record's message, before any read or write.
+    if ((dto.method as string) === "CREDIT_NOTE" || (dto.method as string) === "ADVANCE") {
+      throw new BadRequestException(
+        "Use the dedicated 'Apply Credit Note' or 'Apply Advance Payment' actions for these methods so the source balance is properly debited.",
+      );
+    }
     const tz = await tenantTimeZone(this.prisma); // SA-495a: the tenant's due day, once per call
     const paymentGroupId = randomUUID();
     const paidAt = paidInstantOf(dto.paidAt, tz); // SA-943: tenant-local day, today = now

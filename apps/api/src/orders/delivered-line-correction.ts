@@ -12,6 +12,7 @@ import {
   deliveredLineModes,
   evidenceOfModes,
   factsOfModes,
+  issuedEditAsker,
   readInvoiceLed,
   type EvidenceRowRead,
   type DeliveredModeInput,
@@ -181,8 +182,18 @@ export function inCorrectionLockClass(
 
 export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit {
   const tenantId = i.prisma.getTenantId();
+  const mayEditIssued = issuedEditAsker(i.prisma, i.user, tenantId); // IF-2c: asked once, pre-tx, reused under the lock
   const modesOn = (db: any, held: DeliveredModeInput["held"], status: string) =>
-    deliveredLineModes({ deps: i.deps, db, order: i.order, held, status, user: i.user, tenantId });
+    deliveredLineModes({
+      deps: i.deps,
+      db,
+      order: i.order,
+      held,
+      status,
+      user: i.user,
+      tenantId,
+      mayEditIssued,
+    });
   let lockedStatus = i.order.status;
   // A2 M5: the lock class is decided BEFORE the transaction (`inCorrectionLockClass`). Only that class takes the returns lock
   // for its own sake, so only it may CORRECT.
