@@ -71,6 +71,7 @@ import {
   sharePdf,
 } from "../../../../lib/share-pdf";
 import { ShipmentSection, ShipmentEditModal } from "../../../../components/ShipmentSection";
+import { PackingSlipButton } from "../../../../components/PackingSlipButton";
 import {
   shipmentCardPlacement,
   shipmentForDisplay,
@@ -852,6 +853,8 @@ export default function OrderDetailScreen() {
           {/* M8 (row 505): a carrier (SHIP) order shows its Shipment card above the Items card with the totals,
               where the ship step is found. Any other order keeps it after the Invoice card. */}
           {shipFirst && shipmentCard}
+          {/* IF-6a: packing slip (to pack); hidden without ORDERS/DISPATCH */}
+          <PackingSlipButton orderId={order.id} />
 
           {/* Items */}
           <View style={styles.card}>

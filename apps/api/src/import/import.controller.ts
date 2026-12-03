@@ -12,6 +12,7 @@ import {
   HttpCode,
   HttpStatus,
   BadRequestException,
+  Body,
 } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
@@ -20,6 +21,7 @@ import { Roles } from "../auth/decorators/roles.decorator";
 import { CurrentUser } from "../auth/decorators/current-user.decorator";
 import { UserRole } from "@prisma/client";
 import { ImportService } from "./import.service";
+import { parseInventoryExpectations } from "./inventory-import";
 import { ProductImportJobService } from "./product-import-job.service";
 import { MB, uploadLimits } from "../common/upload-limits";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
@@ -126,9 +128,18 @@ export class ImportController {
   @Post("inventory")
   @HttpCode(HttpStatus.OK)
   @UseInterceptors(FileInterceptor("file", { limits: uploadLimits(MB(10)) }))
-  importInventory(@UploadedFile() file: Express.Multer.File, @CurrentUser() user: JwtPayload) {
+  importInventory(
+    @UploadedFile() file: Express.Multer.File,
+    @CurrentUser() user: JwtPayload,
+    @Query("dryRun") dryRun?: string,
+    @Body("expect") expect?: string,
+  ) {
     if (!file) throw new BadRequestException("No file uploaded");
-    return this.importService.importInventory(file.buffer, user.sub);
+    // B1562 PR-1: `dryRun=true` previews; a commit may carry the preview's per-row expectations (drift rule).
+    return this.importService.importInventory(file.buffer, user.sub, {
+      dryRun: dryRun === "true",
+      expect: parseInventoryExpectations(expect),
+    });
   }
 
   @Post("expense-suppliers")

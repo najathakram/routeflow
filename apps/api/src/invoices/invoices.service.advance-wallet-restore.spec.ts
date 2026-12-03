@@ -116,6 +116,9 @@ describe("InvoicesService: ADVANCE applications give money back only to a live a
   });
 
   const { delPay, voidPay } = tillCalls(() => service);
+  /** W-1503 H-3: a staff delete voids through voidPaymentInTx, which reads the row again under the lock. */
+  const voidReads = (row: Record<string, unknown>) =>
+    prisma.invoicePayment.findFirst.mockResolvedValue({ invoiceId: "inv-1", ...row });
 
   // WP1 — an ADVANCE InvoicePayment debits AdvancePayment.balance when applied
   // (customers.service.applyAdvancePaymentToInvoice). Deleting/voiding that
@@ -149,6 +152,13 @@ describe("InvoicesService: ADVANCE applications give money back only to a live a
         total: 100,
       });
 
+      voidReads({
+        id: "pay-adv",
+        amount: 40,
+        status: "PAID",
+        method: "ADVANCE",
+        advancePaymentId: "ap-1",
+      });
       prisma.advancePayment.updateMany.mockResolvedValue({ count: 1 }); // W-1556: the conditional credit matched
       await delPay("inv-1", "pay-adv");
 
@@ -159,7 +169,12 @@ describe("InvoicesService: ADVANCE applications give money back only to a live a
         },
         data: { balance: { increment: 40 } },
       });
-      expect(prisma.invoicePayment.delete).toHaveBeenCalledWith({ where: { id: "pay-adv" } });
+      // W-1503 H-3: the row stays, VOID
+      expect(prisma.invoicePayment.delete).not.toHaveBeenCalled();
+      expect(prisma.invoicePayment.update).toHaveBeenCalledWith({
+        where: { id: "pay-adv" },
+        data: { status: "VOID", voidedAt: expect.any(Date) },
+      });
     });
 
     it("deletePayment does not re-restore an already-VOID ADVANCE payment (voidPayment already did)", async () => {
@@ -189,8 +204,10 @@ describe("InvoicesService: ADVANCE applications give money back only to a live a
 
       await delPay("inv-1", "pay-adv");
 
+      // W-1503 H-3: an already-VOID row is left untouched (no write at all)
       expect(prisma.advancePayment.updateMany).not.toHaveBeenCalled();
-      expect(prisma.invoicePayment.delete).toHaveBeenCalledWith({ where: { id: "pay-adv" } });
+      expect(prisma.invoicePayment.delete).not.toHaveBeenCalled();
+      expect(prisma.invoicePayment.update).not.toHaveBeenCalled();
     });
 
     it("voidPayment restores AdvancePayment.balance when voiding an ADVANCE application", async () => {
@@ -225,7 +242,7 @@ describe("InvoicesService: ADVANCE applications give money back only to a live a
       });
       expect(prisma.invoicePayment.update).toHaveBeenCalledWith({
         where: { id: "pay-adv" },
-        data: { status: "VOID" },
+        data: { status: "VOID", voidedAt: expect.any(Date) },
       });
     });
 
@@ -246,6 +263,7 @@ describe("InvoicesService: ADVANCE applications give money back only to a live a
         total: 100,
       });
 
+      voidReads({ id: "pay-cash", amount: 40, status: "PAID", method: "CASH" });
       await delPay("inv-1", "pay-cash");
 
       expect(prisma.advancePayment.updateMany).not.toHaveBeenCalled();
@@ -284,6 +302,7 @@ describe("InvoicesService: ADVANCE applications give money back only to a live a
         payments: [{ id: "pay-cn", amount: 40, status: "PAID", method: "CREDIT_NOTE" }],
       });
 
+      voidReads({ id: "pay-cn", amount: 40, status: "PAID", method: "CREDIT_NOTE" });
       await expect(delPay("inv-1", "pay-cn")).rejects.toThrow(BadRequestException);
       expect(prisma.advancePayment.updateMany).not.toHaveBeenCalled();
     });
@@ -325,6 +344,13 @@ describe("InvoicesService: ADVANCE applications give money back only to a live a
           },
         ],
       });
+      voidReads({
+        id: "pay-adv",
+        amount: 40,
+        status: "PAID",
+        method: "ADVANCE",
+        advancePaymentId: "ap-rev",
+      });
       prisma.advancePayment.updateMany.mockResolvedValue(reversedAdvance);
 
       const err = await delPay("inv-1", "pay-adv").catch((e: unknown) => e);
@@ -333,6 +359,7 @@ describe("InvoicesService: ADVANCE applications give money back only to a live a
         code: API_ERROR_CODES.ADVANCE_REVERSED,
       });
       expect(prisma.invoicePayment.delete).not.toHaveBeenCalled();
+      expect(prisma.invoicePayment.update).not.toHaveBeenCalled();
     });
 
     it("voidPayment refuses (409 ADVANCE_REVERSED) and leaves the payment PAID", async () => {
@@ -352,7 +379,7 @@ describe("InvoicesService: ADVANCE applications give money back only to a live a
         code: API_ERROR_CODES.ADVANCE_REVERSED,
       });
       expect(prisma.invoicePayment.update).not.toHaveBeenCalledWith(
-        expect.objectContaining({ data: { status: "VOID" } }),
+        expect.objectContaining({ data: { status: "VOID", voidedAt: expect.any(Date) } }),
       );
     });
 

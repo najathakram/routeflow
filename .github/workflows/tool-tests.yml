@@ -49,6 +49,7 @@ on:
       - "scripts/campaign/**"
       - "scripts/lib/mkdir-lock.mjs"
       - "scripts/lib/register-freshness.mjs"
+      - "scripts/lib/bug-id-claims.mjs"
       - "scripts/lib/registry-records.mjs"
       - "scripts/lib/registry-write.mjs"
       - "scripts/lib/registry-clone.mjs"

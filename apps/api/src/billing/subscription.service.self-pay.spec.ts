@@ -20,6 +20,10 @@ function build(opts: {
   addonPrice?: number;
   addonQty?: number;
   pricing?: { resolveTenantPricing: jest.Mock };
+  /** AUTOPAY-1 PR-A1: billing.activeNoCardPayNow as the switch service reads it; absent = no service wired. */
+  activeNoCard?: "on" | "off" | "unknown";
+  /** AUTOPAY-1 PR-A1: an OPEN RouteFlow invoice is on file for the tenant. */
+  openRfInvoice?: boolean;
 }) {
   const catalog = {
     getVersionForTenant: jest.fn().mockResolvedValue({
@@ -49,6 +53,9 @@ function build(opts: {
       ]),
     },
     auditLog: { findFirst: jest.fn().mockResolvedValue(null) },
+    rfInvoice: {
+      findFirst: jest.fn().mockResolvedValue(opts.openRfInvoice ? { id: "rfi_1" } : null),
+    },
   } as any;
   const entitlements = {
     resolve: jest.fn().mockResolvedValue({
@@ -60,7 +67,14 @@ function build(opts: {
       trialEndsAt: opts.trialEndsAt ?? null,
     }),
   } as any;
-  return new SubscriptionService(
+  const activeNoCard = opts.activeNoCard
+    ? {
+        read: jest.fn().mockResolvedValue(opts.activeNoCard),
+        isEnabled: jest.fn().mockResolvedValue(opts.activeNoCard === "on"),
+      }
+    : undefined;
+  // the switch service is the constructor's last optional seam (cast: the red commit predates the parameter)
+  const svc = new (SubscriptionService as any)(
     prisma,
     catalog,
     entitlements,
@@ -70,7 +84,9 @@ function build(opts: {
     undefined,
     undefined,
     opts.pricing as any,
-  );
+    activeNoCard,
+  ) as SubscriptionService;
+  return Object.assign(svc, { prismaMock: prisma, activeNoCardMock: activeNoCard });
 }
 
 describe("SubscriptionService.getSubscription: selfPay (R4)", () => {
@@ -169,5 +185,53 @@ describe("SubscriptionService.getSubscription: selfPay (R4)", () => {
     pinWallClock("2026-12-01T11:00:00Z");
     const view = await build({}).getSubscription("t1");
     expect(view.selfPay?.firstFullChargeAt).toEqual(new Date("2027-01-01T12:00:00.000Z"));
+  });
+
+  // AUTOPAY-1 PR-A1: an ACTIVE business with no card (no Stripe subscription id).
+  const activeNoCard = (o: { activeNoCard?: "on" | "off" | "unknown"; openRfInvoice?: boolean }) =>
+    build({ status: "ACTIVE", readOnlyReason: null, ...o });
+
+  it("A1.5 switch off: ACTIVE no card -> {eligible:false, reason:'active_no_card'}", async () => {
+    const view = await activeNoCard({ activeNoCard: "off" }).getSubscription("t1");
+    expect(view.selfPay).toMatchObject({ eligible: false, reason: "active_no_card" });
+  });
+
+  it("A1.5 switch unknown (a read error) or no switch service: still refused active_no_card", async () => {
+    for (const s of ["unknown", undefined] as const) {
+      const view = await activeNoCard({ activeNoCard: s }).getSubscription("t1");
+      expect(view.selfPay).toMatchObject({ eligible: false, reason: "active_no_card" });
+    }
+  });
+
+  it("A1.5 switch on: ACTIVE no card is eligible active_no_card at the plan it holds", async () => {
+    const view = await activeNoCard({ activeNoCard: "on" }).getSubscription("t1");
+    expect(view.selfPay).toMatchObject({
+      eligible: true,
+      reason: "active_no_card",
+      planKey: "STARTER",
+      monthly: 99,
+    });
+  });
+
+  it("A1.5 switch on, an OPEN RouteFlow invoice: refused invoiced (one findFirst, id only)", async () => {
+    const svc = activeNoCard({ activeNoCard: "on", openRfInvoice: true });
+    const view = await svc.getSubscription("t1");
+    expect(view.selfPay).toMatchObject({ eligible: false, reason: "invoiced" });
+    expect((svc as any).prismaMock.rfInvoice.findFirst).toHaveBeenCalledWith({
+      where: { tenantId: "t1", status: "OPEN" },
+      select: { id: true },
+    });
+  });
+
+  it("A1.5 a row that is not ACTIVE-with-no-card reads neither the switch nor the invoices", async () => {
+    for (const svc of [
+      build({ activeNoCard: "on" }),
+      build({ activeNoCard: "on", status: "ACTIVE", readOnlyReason: null, stripeSubId: "sub_1" }),
+    ]) {
+      await svc.getSubscription("t1");
+      expect((svc as any).activeNoCardMock.isEnabled).not.toHaveBeenCalled();
+      expect((svc as any).activeNoCardMock.read).not.toHaveBeenCalled();
+      expect((svc as any).prismaMock.rfInvoice.findFirst).not.toHaveBeenCalled();
+    }
   });
 });

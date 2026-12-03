@@ -34,6 +34,26 @@ describe("ImportService.importInventory — existing product stock sync is atomi
   let lockedRead: jest.Mock;
 
   const CSV = "Item Name,SKU,Closing Stock\nWidget A,SKU-A,80\n";
+  /** The tenant's one product as the prefetch reads it (stock 100 at read time; the locked row says 90). */
+  const widgetA = (over: Record<string, unknown> = {}) => ({
+    id: "prod-1",
+    name: "Widget A",
+    sku: "SKU-A",
+    barcode: null,
+    kind: "STANDARD",
+    isActive: true,
+    parentProductId: null,
+    parent: null,
+    unitsPerBox: null,
+    unit: "each",
+    packLabel: null,
+    baseUnitLabel: null,
+    currentStock: D(100),
+    ...over,
+  });
+  /** Typed loosely so the same test runs (and goes red on behaviour) against master's two-argument import. */
+  const run = (opts?: Record<string, unknown>): Promise<any> =>
+    (service as any).importInventory(Buffer.from(CSV), "user-1", opts);
 
   beforeEach(async () => {
     prisma = createMockPrisma();
@@ -72,8 +92,10 @@ describe("ImportService.importInventory — existing product stock sync is atomi
         throw e;
       }
     });
-    // the pre-tx read only resolves the id; its stock value (100) is stale on purpose
+    // the pre-tx read only resolves the id; its stock value (100) is stale on purpose. B1562 PR-1: the row resolves
+    // through one prefetch (findMany) and the shared resolver; findFirst stays for the pre-resolver read.
     prisma.product.findFirst.mockResolvedValue({ id: "prod-1", currentStock: 100 });
+    prisma.product.findMany.mockResolvedValue([widgetA()]);
 
     const mod = await Test.createTestingModule({
       providers: [
@@ -190,5 +212,84 @@ describe("ImportService.importInventory — existing product stock sync is atomi
     expect(prisma.product.update).not.toHaveBeenCalled();
     expect(res.updated).toBe(1);
     expect(res.skipped).toBe(0);
+  });
+
+  it("dryRun: writes nothing and returns the plan the commit then runs", async () => {
+    const preview = await run({ dryRun: true });
+
+    expect((prisma as any).tenantTransaction).not.toHaveBeenCalled();
+    expect(tx.stockMovement.create).not.toHaveBeenCalled();
+    expect(preview.dryRun).toBe(true);
+    expect(preview.importId).toBeNull();
+    expect(preview.rows).toEqual([
+      expect.objectContaining({
+        row: 2,
+        status: "set",
+        productId: "prod-1",
+        kind: "STANDARD",
+        factor: 1,
+        fromPieces: 100,
+        toPieces: 80,
+        cases: null,
+        drift: null,
+      }),
+    ]);
+
+    const commit = await run();
+
+    expect(commit.rows[0]).toEqual(
+      expect.objectContaining({ row: 2, status: "set", productId: "prod-1", toPieces: 80 }),
+    );
+    expect(tx.stockMovement.create.mock.calls[0][0].data.reference).toBe(
+      `stock-import:${commit.importId}`,
+    );
+  });
+
+  it("U6 preview, sale, commit: the delta is closing - locked, and the drift is reported", async () => {
+    const preview = await run({ dryRun: true });
+    const r = preview.rows[0];
+    // a sale of 10 commits between the preview (100) and the commit (the locked row reads 90)
+
+    const commit = await run({
+      expect: [
+        {
+          row: r.row,
+          productId: r.productId,
+          kind: r.kind,
+          factor: r.factor,
+          fromPieces: r.fromPieces,
+        },
+      ],
+    });
+
+    expect(Number(tx.stockMovement.create.mock.calls[0][0].data.quantity)).toBe(-10);
+    expect(commit.rows[0].fromPieces).toBe(90);
+    expect(commit.rows[0].drift).toBe("was 100 at preview, 90 at commit, set to 80");
+    expect(commit.updated).toBe(1);
+  });
+
+  it("U7 pack changed between preview and commit: the row is refused, nothing written", async () => {
+    const preview = await run({ dryRun: true });
+    const r = preview.rows[0];
+    // the product gets a 24-pack after the preview
+    prisma.product.findMany.mockResolvedValue([widgetA({ unitsPerBox: 24 })]);
+
+    const commit = await run({
+      expect: [
+        {
+          row: r.row,
+          productId: r.productId,
+          kind: r.kind,
+          factor: r.factor,
+          fromPieces: r.fromPieces,
+        },
+      ],
+    });
+
+    expect(tx.stockMovement.create).not.toHaveBeenCalled();
+    expect(tx.product.update).not.toHaveBeenCalled();
+    expect(commit.rows[0].status).toBe("refused");
+    expect(commit.updated).toBe(0);
+    expect(commit.skipped).toBe(1);
   });
 });

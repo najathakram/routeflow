@@ -3,22 +3,21 @@ export const ACCOUNT_STRIP_FAILED_COPY = "Couldn't load account info";
 
 export type Read<T> = { state: "loading" } | { state: "failed" } | { state: "ready"; data: T };
 
+/** One open row of the account statement (`AccountStatementInvoice`): the server's own figures and days late. */
 export interface StripInvoice {
   id: string;
   invoiceNumber: string;
-  issueDate?: string | null;
-  dueDate?: string | null;
-  balanceDue?: number | null;
-  createdAt?: string | null;
+  unpaid: number;
+  /** The server's days past due (0 when not due yet, and always 0 on an unsent draft). */
+  daysLate: number;
+  /** A delivered order's invoice that is still a DRAFT: owed, but never sent, so never overdue. */
+  notSentYet?: boolean;
 }
 
 export interface AccountStripInput {
   customerId: string | null | undefined;
-  owed: Read<number>;
-  open: Read<{ rows: StripInvoice[]; total: number }>;
-  overdue: Read<{ total: number; oldestDueDate: string | null }>;
-  /** Business calendar day (YYYY-MM-DD); null = zone unknown, day counts dropped. */
-  today: string | null;
+  /** B1587: ONE read, the account statement. The figure, the rows, the open count and the overdue part all come from it. */
+  account: Read<{ openBalance: number; rows: StripInvoice[] }>;
 }
 
 export type AccountStripView =
@@ -31,80 +30,48 @@ export type AccountStripView =
       line: string;
       expandable: boolean;
       rows: { id: string; label: string }[];
-      moreCount: number;
     };
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const money = (n: number) =>
   `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-export function todayInZone(zone: string, now: Date): string {
-  try {
-    return new Intl.DateTimeFormat("en-CA", {
-      timeZone: zone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).format(now);
-  } catch {
-    return now.toISOString().slice(0, 10);
-  }
-}
-
-function daysPastDue(today: string | null, dueDate: string | null | undefined): number {
-  if (!today || !dueDate || !/^\d{4}-\d{2}-\d{2}$/.test(today)) return 0;
-  const due = dueDate.slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(due)) return 0;
-  const diff = Math.round(
-    (Date.parse(`${today}T00:00:00Z`) - Date.parse(`${due}T00:00:00Z`)) / 86_400_000,
-  );
-  return diff > 0 ? diff : 0;
-}
-
 export function accountStripView(input: AccountStripInput): AccountStripView {
   if (!input.customerId) return { kind: "hidden" };
-  const { owed, open, overdue, today } = input;
-  if (owed.state === "failed" || open.state === "failed" || overdue.state === "failed") {
-    return { kind: "failed", line: ACCOUNT_STRIP_FAILED_COPY };
-  }
-  if (owed.state !== "ready" || open.state !== "ready" || overdue.state !== "ready") {
-    return { kind: "loading", line: "Checking account…" };
-  }
-  const page = open.data.rows;
-  const rows = page
-    .filter((r) => (r.balanceDue ?? 0) > 0.001)
-    .sort((a, b) => {
-      const ad = a.issueDate ?? "";
-      const bd = b.issueDate ?? "";
-      return ad !== bd
-        ? ad.localeCompare(bd)
-        : (a.createdAt ?? "").localeCompare(b.createdAt ?? "");
-    })
-    .map((r) => {
-      const late = daysPastDue(today, r.dueDate);
-      const tail = late > 0 ? ` · ${plural(late, "day", "days")} overdue` : "";
-      return { id: r.id, label: `${r.invoiceNumber} · ${money(r.balanceDue ?? 0)} due${tail}` };
-    });
-  const openCount = Math.max(open.data.total, page.length);
-  if (openCount === 0 && owed.data <= 0) {
+  const { account } = input;
+  if (account.state === "failed") return { kind: "failed", line: ACCOUNT_STRIP_FAILED_COPY };
+  if (account.state !== "ready") return { kind: "loading", line: "Checking account…" };
+  // The statement's open invoices come uncapped and oldest first; the row order is the server's.
+  const { openBalance, rows: open } = account.data;
+  const rows = open.map((r) => {
+    const tail = r.notSentYet
+      ? " · Not sent yet"
+      : r.daysLate > 0
+        ? ` · ${plural(r.daysLate, "day", "days")} overdue`
+        : "";
+    return { id: r.id, label: `${r.invoiceNumber} · ${money(r.unpaid)} due${tail}` };
+  });
+  const openCount = open.length;
+  if (openCount === 0 && openBalance <= 0) {
     const line = "No open invoices";
-    return { kind: "ready", tone: "neutral", line, expandable: false, rows: [], moreCount: 0 };
+    return { kind: "ready", tone: "neutral", line, expandable: false, rows: [] };
   }
-  const overdueCount = overdue.data.total;
-  const late = daysPastDue(today, overdue.data.oldestDueDate);
-  const parts = [`Owes ${money(owed.data)}`];
+  const overdueRows = open.filter((r) => r.daysLate > 0);
+  const oldestLate = overdueRows.reduce((m, r) => Math.max(m, r.daysLate), 0);
+  const parts = [`Owes ${money(openBalance)}`];
   if (openCount > 0) parts.push(`${openCount} open`);
-  if (overdueCount > 0) {
+  if (overdueRows.length > 0) {
     parts.push(
-      late > 0 ? `oldest ${plural(late, "day", "days")} overdue` : `${overdueCount} overdue`,
+      oldestLate > 0
+        ? `oldest ${plural(oldestLate, "day", "days")} overdue`
+        : `${overdueRows.length} overdue`,
     );
   }
   return {
     kind: "ready",
-    tone: overdueCount > 0 ? "warn" : "neutral",
+    tone: overdueRows.length > 0 ? "warn" : "neutral",
     line: parts.join(" · "),
     expandable: rows.length > 0,
     rows,
-    moreCount: Math.max(openCount - rows.length, 0),
   };
 }
