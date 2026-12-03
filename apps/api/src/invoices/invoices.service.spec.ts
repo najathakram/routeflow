@@ -4896,6 +4896,23 @@ describe("InvoicesService", () => {
       expect(prisma.invoice.update).not.toHaveBeenCalled();
     });
 
+    it("B1607 follow-up: a WRITTEN_OFF invoice bails with null, writes nothing, and the bail logs the order and invoice ids", async () => {
+      const warn = jest.spyOn((service as any).logger, "warn").mockImplementation(() => undefined);
+      prisma.invoice.findMany.mockResolvedValue([
+        inv({ id: "inv-wo", status: InvoiceStatus.WRITTEN_OFF, invoiceNumber: "INV-B1607-NUM" }),
+      ] as any);
+      const res = await service.resyncOrderInvoicesForEdit("ord-1", prisma, q);
+      expect(res).toBeNull();
+      expect(prisma.invoice.update).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledTimes(1);
+      const logged = JSON.stringify(warn.mock.calls[0]);
+      expect(logged).toContain("B1607");
+      expect(logged).toContain("ord-1");
+      expect(logged).toContain("inv-wo");
+      expect(logged).not.toContain("INV-B1607-NUM"); // ids only, never the invoice number
+      warn.mockRestore();
+    });
+
     it("rebuilds a SENT invoice at the edited order qty, keeps the payment, recomputes to PARTIAL", async () => {
       prisma.invoice.findMany.mockResolvedValue([
         inv({ payments: [{ amount: 30, status: "PAID" }] }),
