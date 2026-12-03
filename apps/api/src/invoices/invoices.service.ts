@@ -15,6 +15,7 @@ import { applyComposedLineEdits } from "./invoice-composed-edit";
 import { afterIssuedEditInTx, primeIssuedDisplay, writeIfFigureFree } from "./issued-invoice-edit";
 import {
   assertEditFits,
+  assertVoidRowLocked,
   assertPaymentFits,
   flagUnconfirmedOverReserved,
   withNoLongerFits,
@@ -4502,21 +4503,31 @@ export class InvoicesService {
         confirming,
         checkStatus: payment.checkStatus, // W-1473 C6: a bounced check is final (409 PAYMENT_BOUNCED_FINAL)
       });
+      assertVoidRowLocked(payment, dto, dated); // B1618: after C6, before M2 and any write
       // W-1503 H-3 M2: after C6, before any write. A void that reversed the stop's advance is final.
       if (payment.status === "VOID" && newPaymentStatus !== "VOID")
         await assertReopenKeepsRunAdvance(tx, inv.orderId);
 
       const guard = await edit.check(tx, payment, inv.customerId); // a NEW dedupe identity only
-      const written = payAudit.withVoidStamp(payment.status, {
-        amount,
-        method: dto.method,
-        reference: dto.reference,
-        notes: dto.notes,
-        ...(dated.movedPaidAt && { paidAt: dated.movedPaidAt }),
-        ...(dated.keptSettledAt !== undefined && { settledAt: dated.keptSettledAt }),
-        ...(dto.bankCharges !== undefined && { bankCharges: roundMoneyOrNull(dto.bankCharges) }),
-        status: newPaymentStatus,
-      });
+      // B1618 (Addendum 2): a stored VOID row writes only its notes (and the status on a reopen); every locked column keeps
+      // its stored value, so a same-day resend never re-stamps a stored instant.
+      const written = payAudit.withVoidStamp(
+        payment.status,
+        payment.status === "VOID"
+          ? { notes: dto.notes, status: newPaymentStatus }
+          : {
+              amount,
+              method: dto.method,
+              reference: dto.reference,
+              notes: dto.notes,
+              ...(dated.movedPaidAt && { paidAt: dated.movedPaidAt }),
+              ...(dated.keptSettledAt !== undefined && { settledAt: dated.keptSettledAt }),
+              ...(dto.bankCharges !== undefined && {
+                bankCharges: roundMoneyOrNull(dto.bankCharges),
+              }),
+              status: newPaymentStatus,
+            },
+      );
       await tx.invoicePayment.update({ where: { id: paymentId }, data: written });
       await payAudit.auditPaymentEdit(tx, this.prisma.getTenantId(), opts.user, payment, written);
       await guard?.recorded(tx, [paymentId], invoiceId);

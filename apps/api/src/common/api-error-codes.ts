@@ -563,6 +563,12 @@ export const API_ERROR_CODES = {
    */
   PAYMENT_BOUNCED_FINAL: "PAYMENT_BOUNCED_FINAL",
   /**
+   * B1618: PATCH /invoices/:id/payments/:paymentId, 409: the stored payment is VOID (bounced included) and the edit changes
+   * its amount, method, reference, paidAt, settledAt or bankCharges. Nothing written; notes stay editable and a reopen
+   * passes only with the stored figures.
+   */
+  PAYMENT_VOID_LOCKED: "PAYMENT_VOID_LOCKED",
+  /**
    * W-1503 H-3 (M2): PATCH /invoices/:id/payments/:paymentId, 409: the payment is VOID and its route stop's at-door
    * over-collection advance was reversed when it was voided (RUN:<run>:STOP:<stop>:REVERSED). Any move out of VOID is
    * refused. Nothing written; record the payment again.

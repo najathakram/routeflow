@@ -1,7 +1,7 @@
 /**
- * W-1473 follow-up (plan-w1504 on #4885), RED-FIRST SPEC ONLY: a final payment row (VOID, or a bounced CHECK, which is
- * VOID with checkStatus BOUNCED) must keep its money fields. `updatePayment` may change only its notes there, and the
- * image stays attachable; amount, method and paidAt are frozen. The source fix waits for its own PR.
+ * W-1473 follow-up (plan-w1504 on #4885), B1618: a final payment row (VOID, or a bounced CHECK, which is VOID with
+ * checkStatus BOUNCED) must keep its money fields. `updatePayment` may change only its notes there, and the image stays
+ * attachable (its own route, outside the lock); amount, method and paidAt are frozen.
  *
  * Each red case edits ONE money field and keeps the row VOID, so the refusal it pins is the field lock, not C6's
  * reopen refusal (PAYMENT_BOUNCED_FINAL). The expectation is "refused, row unchanged"; the fix chooses the code.
