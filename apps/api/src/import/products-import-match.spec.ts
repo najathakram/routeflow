@@ -117,4 +117,22 @@ describe("products import matching (C10)", () => {
       keepSku: true,
     });
   });
+
+  it("R-1331: a Barcode cell that hits a product SKU never rewrites that product's barcode: the row is skipped", () => {
+    // Today: matched by barcode with keepSku:false, so the row's "barcode" QA-COLA24 overwrites cola's barcode 0001.
+    expect(matchByKeys(index, { barcode: "QA-COLA24" })).toEqual({
+      kind: "skip",
+      reason:
+        "Barcode QA-COLA24 is the SKU of a product with barcode 0001; a barcode match never changes a barcode it did not match. Change barcodes in the product editor",
+    });
+  });
+
+  it("R-1331: a Barcode cell that hits the product's own barcode still matches (guard)", () => {
+    expect(matchByKeys(index, { barcode: "0001" })).toEqual({
+      kind: "match",
+      id: "cola",
+      keepName: false,
+      keepSku: false,
+    });
+  });
 });

@@ -77,6 +77,14 @@ export function matchByKeys(
       reason: "SKU differs from the product matched by barcode; change SKUs in the product editor",
     };
   }
+  // R-1331 (the mirror of R-914 (4)): the Barcode cell hit this product's SKU, not its barcode. Matching through it
+  // would write the cell over the barcode it did not match, so the row is skipped, and says why.
+  if (lower(out.product.barcode) !== lower(keys.barcode)) {
+    return {
+      kind: "skip",
+      reason: `Barcode ${keys.barcode?.trim()} is the SKU of a product with barcode ${out.product.barcode ?? "(none)"}; a barcode match never changes a barcode it did not match. Change barcodes in the product editor`,
+    };
+  }
   return hit(out, { keepName: false, keepSku: false });
 }
 
