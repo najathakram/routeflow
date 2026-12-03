@@ -168,6 +168,7 @@ export const PURCHASE_ORDER_STATUS_VALUES = [
   "PARTIAL",
   "RECEIVED",
   "CLOSED",
+  "CANCELLED",
 ] as const;
 export type PurchaseOrderStatus = (typeof PURCHASE_ORDER_STATUS_VALUES)[number];
 

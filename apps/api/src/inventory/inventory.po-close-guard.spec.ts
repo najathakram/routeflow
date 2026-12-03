@@ -90,7 +90,10 @@ describe("W-1477 S1 (a): closePurchaseOrder status guard", () => {
       expect(r.value.status).toBe("CLOSED");
       expect(order).toEqual(["lock", "read", "write"]);
       expect(prisma.purchaseOrder.update).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { id: "po-1" }, data: { status: "CLOSED" } }),
+        expect.objectContaining({
+          where: { id: "po-1" },
+          data: { status: "CLOSED", closedAt: expect.any(Date) },
+        }),
       );
     },
   );
