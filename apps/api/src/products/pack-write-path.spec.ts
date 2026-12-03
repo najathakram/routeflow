@@ -111,7 +111,7 @@ const COMPUTED = /\bpickPriceColumns\s*\(/;
 // Another model's write (`invoiceItem.updateMany`) or a raw row lock (`SELECT ... FOR UPDATE`) beside an in-memory price
 // key is not a pack writer. A raw `SET <column> =` still counts on its own (RAW_SQL).
 const DB_WRITE =
-  /\.(?:products?|productUnits?)\s*\.\s*(?:create|createMany|update|updateMany|upsert)\s*\(|\b(?:products?|productUnits?|units)\s*:\s*\{\s*(?:create|createMany|update|updateMany|upsert|connectOrCreate)\b|INSERT\s+INTO\s+"?Product(?:Unit)?"?[\s(]|UPDATE\s+"?Product(?:Unit)?"?\s/;
+  /\.(?:products?|productUnits?)\s*\.\s*(?:create|createMany|update|updateMany|upsert)(?:AndReturn)?\s*\(|\b(?:products?|productUnits?|units)\s*:\s*\{\s*(?:create|createMany|update|updateMany|upsert|connectOrCreate)\b|INSERT\s+INTO\s+"?Product(?:Unit)?"?[\s(]|UPDATE\s+"?Product(?:Unit)?"?\s/;
 
 const stripComments = (s: string): string =>
   s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/[^\n]*/g, "$1");
@@ -353,6 +353,14 @@ describe("SA-795 (h): writers of the pack price columns", () => {
       for (const src of [
         "await db.orderItem.create({ data: { product: { create: { name, pricePerUnit: 5 } } } });",
         "await db.vendor.update({ where: { id }, data: { products: { update: { where, data: { priceTier2: v } } } } });",
+      ]) {
+        expect(writesPackColumns(src)).toBe(true);
+      }
+    });
+    it("the AndReturn bulk writes count (R-1268 M1: createManyAndReturn, updateManyAndReturn)", () => {
+      for (const src of [
+        "await tx.product.updateManyAndReturn({ where, data: { pricePerUnit: 5 } });",
+        "await tx.productUnit.createManyAndReturn({ data: [{ productId, label, priceTier2: 4 }] });",
       ]) {
         expect(writesPackColumns(src)).toBe(true);
       }
