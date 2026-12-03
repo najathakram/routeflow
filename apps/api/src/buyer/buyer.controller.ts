@@ -65,7 +65,11 @@ import { SubmitAuthorizationDto } from "../authorizations/dto/submit-authorizati
 import { normalizeScanCode } from "@routeflow/scanning";
 import { findScanMatches } from "../products/scan-match";
 import { redactUpsellForCustomer } from "../common/upsell-redaction";
-import { pickCustomerInvoiceFields, toCustomerOrder } from "../common/staff-only-fields";
+import {
+  CUSTOMER_VISIBLE_PAYMENT_WHERE,
+  pickCustomerInvoiceFields,
+  toCustomerOrder,
+} from "../common/staff-only-fields";
 import {
   foldMergeItems,
   normalizeBareIncomingSellingUnits,
@@ -385,7 +389,8 @@ export class BuyerController {
         : 20;
 
     const db = this.prisma.forTenant();
-    const where = { invoice: { customerId: ctx.customerId } };
+    // W-1469 H-3p (owner, Q4b): received payments and bounced checks only. Page and count alike.
+    const where = { invoice: { customerId: ctx.customerId }, ...CUSTOMER_VISIBLE_PAYMENT_WHERE };
     const [rows, total] = await Promise.all([
       db.invoicePayment.findMany({
         where,

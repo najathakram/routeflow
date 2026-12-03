@@ -27,6 +27,7 @@ import { isLinkPending } from "./link-pending";
 import { firstChargeAnchor } from "./checkout-anchor";
 import { selfCheckoutEligibility } from "./self-checkout-eligibility";
 import { PlatformPricingService } from "./platform-pricing.service";
+import { ActiveNoCardFlagService } from "./active-no-card-flag.service";
 import { roundMoney } from "@routeflow/pricing";
 import { FeatureOverrideService } from "./feature-override.service";
 import {
@@ -78,6 +79,8 @@ export class SubscriptionService {
     // SA-1547 (R-339 L3): the resolver checkout bills from, so Pay now prints the price that is charged. Optional like the
     // four above; absent = the price this view already worked out (the quoted fee, else the catalog).
     @Optional() private readonly pricing?: PlatformPricingService,
+    // AUTOPAY-1 PR-A1: billing.activeNoCardPayNow. Optional like the four above; absent = off (no ACTIVE Pay now).
+    @Optional() private readonly activeNoCard?: ActiveNoCardFlagService,
   ) {}
 
   private readonly logger = new Logger(SubscriptionService.name);
@@ -322,6 +325,16 @@ export class SubscriptionService {
       // This runs on every billing read: the audit trail and the tenant row are read only when the cheap facts could
       // still say yes (an ACTIVE or locked-by-admin business is settled by the facts already in hand).
       const stripeSubId = i.sub?.stripeSubId ?? null;
+      // AUTOPAY-1 PR-A1: the switch and the open-invoice fact are read only for an ACTIVE business with no card, so no
+      // other row pays an extra query. The switch fails closed (unknown and absent are off).
+      const activeNoCardRow = i.ent.status === "ACTIVE" && !stripeSubId;
+      const activeNoCardPayNow = activeNoCardRow && (await this.activeNoCard?.isEnabled()) === true;
+      const openRfInvoice =
+        activeNoCardPayNow &&
+        (await this.prisma.rfInvoice.findFirst({
+          where: { tenantId, status: "OPEN" },
+          select: { id: true },
+        })) != null;
       const facts = {
         status: i.ent.status,
         readOnlyReason: i.ent.readOnlyReason ?? null,
@@ -335,6 +348,8 @@ export class SubscriptionService {
         monthly: i.monthly,
         // the end instant reached, billing-status.ts's own rule (`<=`); judged here, the helper stays clock-free
         trialEnded: trialEnd != null && new Date(trialEnd).getTime() <= now.getTime(),
+        activeNoCardPayNow,
+        openRfInvoice,
       };
       let verdict = selfCheckoutEligibility(facts);
       if (verdict.eligible) {
