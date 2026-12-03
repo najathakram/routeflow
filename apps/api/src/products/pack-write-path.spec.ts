@@ -35,7 +35,7 @@ const OUTSIDE_WRITERS: readonly string[] = [
   "apps/api/src/inventory/inventory.service.ts", // variant create from the inventory screens
   "apps/api/src/products/family-price.ts", // propagateFamilyPrice updateMany writes all five columns through pickPriceColumns (computed keys)
   "apps/api/src/products/product-families.service.ts", // family create and edit
-  "apps/api/src/products/product-units.service.ts", // writes ProductUnit level prices; whether they are in this pin's scope is an SA question
+  "apps/api/src/products/product-units.service.ts", // ProductUnit level prices: a real pack writer (materializePack can anchor on a unit row); slice 6 first
   "apps/api/src/products/products.service.ts", // product create, update, bulk edits and the Zoho import
 ];
 
@@ -45,13 +45,13 @@ const OUTSIDE_WRITERS: readonly string[] = [
  * and every entry that can write prod rows says how (W-930 Lens (a), pinned below).
  */
 const NON_PRODUCTION: readonly string[] = [
-  "apps/api/prisma/seed.ts", // the local `test` tenant seed
+  "apps/api/prisma/seed.ts", // the `test` tenant seed; remote only with SEED_ALLOW_REMOTE=1; prod rows: packAuto 0, typed prices
   "apps/api/scripts/demo-seed.js", // builds the routeflow-demo sales-demo tenant; prod rows: packAuto 0, typed prices
   "apps/api/scripts/e2e-seed.js", // the Playwright E2E seed; prod rows: packAuto 0, typed prices
   "apps/api/scripts/qa-multi-seller.js", // QA multi-seller scenarios on qa-* tenants; prod rows: packAuto 0, typed prices
-  "apps/api/scripts/reset-and-seed.ts", // local-dev reset and seed, production-guarded
-  "apps/api/scripts/reset-seed.js", // local-dev reset and seed, production-guarded
-  "apps/api/scripts/sales-facts-timing.ts", // a timing script that seeds one tenant with volume data
+  "apps/api/scripts/reset-and-seed.ts", // local-dev reset and seed; local DB only (productionGuard)
+  "apps/api/scripts/reset-seed.js", // local-dev reset and seed; local DB only (productionGuard)
+  "apps/api/scripts/sales-facts-timing.ts", // a timing script that seeds one tenant with volume data; local DB only (requireLocalDatabaseUrl)
   "apps/api/scripts/seed-marketing-screenshot-products.js", // screenshot products on the `test` tenant; prod rows: packAuto 0, typed prices
   "apps/api/scripts/seed-test-catalog.js", // a dummy catalog on the `test` tenant; prod rows: packAuto 0, typed prices
   "apps/api/src/inventory/testing/count-db-harness.ts", // a count DB-spec fixture, never production
@@ -73,13 +73,13 @@ const NON_PRODUCTION_PATH = (f: string): boolean =>
 
 /**
  * W-930 Lens (a) 3: a NON_PRODUCTION script that can write PRODUCTION rows (demo-seed.js, anything run via `railway run`
- * or the Railway proxy) either goes through the write path or writes packAuto 0 with typed prices. Its one-line why above
+ * or the Railway proxy, and prisma/seed.ts under SEED_ALLOW_REMOTE) either goes through the write path or writes packAuto 0 with typed prices. Its one-line why above
  * says which ("prod rows: ..."). Today every one leaves packAuto at its default 0 and types all five prices.
  */
 const PROD_ROWS_WRITE_PATH = "prod rows: write path";
 const PROD_ROWS_TYPED = "prod rows: packAuto 0, typed prices";
 const REACHES_PROD = /railway run|RAILWAY_TCP_PROXY/;
-const ALWAYS_PROD = ["apps/api/scripts/demo-seed.js"];
+const ALWAYS_PROD = ["apps/api/scripts/demo-seed.js", "apps/api/prisma/seed.ts"];
 
 /** Every listed writer outside the write path, production or not. */
 const LISTED: readonly string[] = [...OUTSIDE_WRITERS, ...NON_PRODUCTION];
