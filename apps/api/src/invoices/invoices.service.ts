@@ -249,9 +249,10 @@ import {
   placeUnbilledLinesFor,
 } from "./invoice-partition";
 import { loadResyncInputs } from "./resync-plan";
+import { writtenOffInvoiceOf } from "./written-off-rule";
 import { issueDateStamp, addCalendarDays, startOfCalendarDay } from "../common/calendar-date";
 import { termDays } from "./payment-terms"; // W-1487: one table (Net 7/90/custom Net N)
-import { resolveDefaultTermsFor, type DefaultTerms } from "./default-terms"; // C-2 commit 1 (ratchet)
+import { newInvoiceText, resolveDefaultTermsFor, type DefaultTerms } from "./default-terms"; // C-2 commit 1 (ratchet)
 import * as credit from "./invoice-credit-gate"; // C-2: the credit limit on plain invoices
 import { calendarFieldStamp, dueDateStamps, dueStamp, numberYear } from "./invoice-due-dates";
 import { counterPay, type CounterPayOpts, type TillUser } from "./counter-payment-guard";
@@ -546,8 +547,8 @@ export class InvoicesService {
             dueDate: due.dueDate,
             // #2197: the literal calendar day the client named, never a raw instant.
             issueDate: issueDateInput ?? startOfCalendarDay(new Date(), tenantDefaults.timezone),
-            notes: dto.notes ?? tenantDefaults.notes,
-            terms: dto.terms ?? tenantDefaults.terms,
+            notes: newInvoiceText(dto.notes, tenantDefaults.notes), // B1579: a blank is no note
+            terms: newInvoiceText(dto.terms, tenantDefaults.terms),
             paymentTermsLabel: dto.paymentTermsLabel ?? null,
             depositPercent: dto.depositPercent ?? null,
             depositDueDate: due.depositDueDate,
@@ -695,7 +696,10 @@ export class InvoicesService {
 
     const extraInvoiceData: Record<string, any> = {
       dueDate,
-      terms: overrideTerms ?? tenantDefaults.terms ?? defaultTerms,
+      terms: newInvoiceText(
+        overrides?.terms,
+        overrideTerms ?? tenantDefaults.terms ?? defaultTerms,
+      ), // B1579
       paymentTermsLabel,
       issueDate,
       notes: tenantDefaults.notes ?? (order.orderNumber ? `Order #${order.orderNumber}` : null),
@@ -2107,6 +2111,10 @@ export class InvoicesService {
   ): Promise<any[] | null> {
     const run = async (db: any): Promise<any[] | null> => {
       await sale?.assertCurrent(db); // before any invoice write; the billing lock (Order, then invoices) is held here
+      // B1607: a WRITTEN_OFF invoice is never restated (its ledger must keep equalling what it owes). The order edit
+      // refuses first under its Order lock; this is the writer's own guard, for a write-off that committed between that
+      // edit and this post-commit rebuild (and every other caller). Bail like an unclean partition: nothing is written.
+      if (await writtenOffInvoiceOf(db, orderId)) return null;
       const loaded = await loadResyncInputs(db, orderId);
       if (!loaded) return null;
       const { order, pairs } = loaded;
@@ -2704,13 +2712,13 @@ export class InvoicesService {
             shippingFee: feeRemaining,
             total,
             dueDate,
-            terms: dto.terms ?? overrideTerms ?? tenantDefaults.terms ?? defaultTerms,
+            terms: newInvoiceText(dto.terms, overrideTerms ?? tenantDefaults.terms ?? defaultTerms), // B1579
             paymentTermsLabel,
             issueDate,
-            notes:
-              dto.notes ??
-              tenantDefaults.notes ??
-              (order.orderNumber ? `Order #${order.orderNumber}` : null),
+            notes: newInvoiceText(
+              dto.notes,
+              tenantDefaults.notes ?? (order.orderNumber ? `Order #${order.orderNumber}` : null),
+            ),
             ...depositFields,
             lineGrouping: seededGrouping,
             items: { create: itemsData },

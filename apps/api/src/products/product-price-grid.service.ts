@@ -23,6 +23,38 @@ import { PrismaService } from "../prisma/prisma.service";
 import { readFamilyPriceMode, recipeFamilyIdOf } from "./family-price";
 import { computePriceState } from "./price-state";
 
+/**
+ * The ladder a product's stored rows describe (PRODUCT_SELECT, UNIT_PRICE_SELECT and its tier order units). The grid reads
+ * it, and the write path re-materializes the pack from it (`rematerializePack`), so both see one ladder.
+ */
+export function packViewOf(
+  product: any,
+  units: any[],
+  tierUnits: readonly { tier: number; orderUnitRef: string | null }[],
+): LadderView {
+  // Stored refs name the level (SA-809); a legacy row that stored the factor-1 unit's id reads as "base".
+  const asLevel = (ref: string | null): string | null =>
+    ref == null ? null : canonicalUnitRef(units, ref);
+  const tierOrderUnits: Partial<Record<2 | 3 | 4 | 5, string | null>> = {};
+  for (const t of tierUnits) {
+    if (t.tier >= 2 && t.tier <= 5)
+      tierOrderUnits[t.tier as 2 | 3 | 4 | 5] = asLevel(t.orderUnitRef);
+  }
+  // Decimal columns go in as exact strings: the ladder reads them with Number() like every consumer.
+  return buildLadderView(
+    {
+      ...product,
+      pricePerUnit: product.pricePerUnit.toString(),
+      priceTier2: product.priceTier2.toString(),
+      priceTier3: product.priceTier3.toString(),
+      priceTier4: product.priceTier4.toString(),
+      priceTier5: product.priceTier5.toString(),
+    },
+    units,
+    { orderUnit: asLevel(product.orderUnitRef), tierOrderUnits, packAuto: product.packAuto },
+  );
+}
+
 /** Only what the ladder and the unit codes read; no cost, stock or tenant columns. */
 export const PRODUCT_SELECT = {
   id: true,
@@ -185,27 +217,7 @@ export class ProductPriceGridService {
       });
     const rules = DEFAULT_TIER_RULES;
 
-    // Stored refs name the level (SA-809); a legacy row that stored the factor-1 unit's id reads as "base".
-    const asLevel = (ref: string | null): string | null =>
-      ref == null ? null : canonicalUnitRef(units, ref);
-    const tierOrderUnits: Partial<Record<2 | 3 | 4 | 5, string | null>> = {};
-    for (const t of tierUnits) {
-      if (t.tier >= 2 && t.tier <= 5)
-        tierOrderUnits[t.tier as 2 | 3 | 4 | 5] = asLevel(t.orderUnitRef);
-    }
-    // Decimal columns go in as exact strings: the ladder reads them with Number() like every consumer.
-    const view = buildLadderView(
-      {
-        ...product,
-        pricePerUnit: product.pricePerUnit.toString(),
-        priceTier2: product.priceTier2.toString(),
-        priceTier3: product.priceTier3.toString(),
-        priceTier4: product.priceTier4.toString(),
-        priceTier5: product.priceTier5.toString(),
-      },
-      units,
-      { orderUnit: asLevel(product.orderUnitRef), tierOrderUnits, packAuto: product.packAuto },
-    );
+    const view = packViewOf(product, units, tierUnits);
     const codes: ProductCodes = {
       sku: product.sku,
       barcode: product.barcode,

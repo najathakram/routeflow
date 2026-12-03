@@ -388,7 +388,8 @@ test("two real processes: the second waits for the first, names its pid, and run
 test("the ratchet enters the gate before it spawns the worker, exits non-zero on a gate failure, and releases", () => {
   const src = readFileSync(join(ROOT, "apps", "api", "scripts", "check-types-ratchet.mjs"), "utf8");
   const enter = src.indexOf("await enterApiTypecheckGate()");
-  const spawnAt = src.indexOf("spawnSync(process.execPath, [heapFlag, WORKER");
+  // W-1609 B2: the workers are spawned inside runChunks (lib/check-types-chunks.mjs), one per chunk.
+  const spawnAt = src.indexOf("runChunks({ worker: WORKER");
   const release = src.indexOf("gate.release()");
   assert.ok(enter > 0, "the ratchet must call enterApiTypecheckGate()");
   assert.ok(spawnAt > enter, "the gate must come before the worker spawn");
