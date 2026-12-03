@@ -446,6 +446,12 @@ export const API_ERROR_CODES = {
   // SA-990 (row 562): the legacy one-shot count was sent a sessionId that already names a saved stock count.
   // 409, nothing was written.
   STOCK_COUNT_ID_TAKEN: "STOCK_COUNT_ID_TAKEN",
+  // Row 562 S2a (stock reset preview): "All products" is account-admin only (owner 2026-10-15 Q1). 403, nothing read.
+  RESET_ALL_ADMIN_ONLY: "RESET_ALL_ADMIN_ONLY",
+  // Row 562 S2a: the scope holds more products than one reset may change (25,000); reset by category. 400.
+  RESET_TOO_MANY_PRODUCTS: "RESET_TOO_MANY_PRODUCTS",
+  // Row 562 S2a: a chosen product id is not a product of this business. 400, nothing read.
+  RESET_UNKNOWN_PRODUCTS: "RESET_UNKNOWN_PRODUCTS",
   PO_ALREADY_BILLED: "PO_ALREADY_BILLED",
   BILL_EXCEEDS_PO: "BILL_EXCEEDS_PO",
   INVOICE_HAS_UNSPENT_CREDIT: "INVOICE_HAS_UNSPENT_CREDIT",

@@ -130,6 +130,7 @@ export * from "./trip-grouping";
 export * from "./internal-email";
 export * from "./stock-count-commit-copy";
 export * from "./api/stock-count";
+export * from "./api/stock-reset";
 
 // ─── Post-delivery invoice prompt (#2089) ─────────────────────────────────────
 
