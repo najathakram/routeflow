@@ -51,6 +51,12 @@ export const ADVANCE_BALANCE_WRITERS: readonly { id: string; calls: number; reas
       "the apply: debit, refused (409 ADVANCE_BALANCE_CHANGED) when reversed or drawn below the amount",
   },
   {
+    id: "invoices/check-bounce.ts#bounceCheckInTx",
+    calls: 1,
+    reason:
+      "W-1473 C3: a bounced check freezes the credit kept from it (reverse to 0, :REVERSED), refused (409 ADVANCE_BALANCE_CHANGED) when it changed",
+  },
+  {
     id: "invoices/payment-void-tx.ts#voidPaymentInTx",
     calls: 1,
     reason:

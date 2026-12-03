@@ -230,7 +230,13 @@ export interface InvoiceRevisionFigures {
   notes: string | null;
 }
 
-export type InvoiceRevisionSource = "invoice-edit" | "order-edit";
+export type InvoiceRevisionSource =
+  /** An admin's in-place edit of an issued invoice (`auditInvoiceRevised`). */
+  | "invoice-edit"
+  /** An order edit restated the invoice (`auditRestatement`); also every row written before `source` existed. */
+  | "order-edit"
+  /** An admin's line edit of an issued invoice, corrected through the sale (`SaleRevision.auditExtra`). */
+  | "sale-edit";
 
 export interface InvoiceRevisionEntry {
   /** 1 for the oldest; derived from row order, never stored. */
@@ -241,7 +247,7 @@ export interface InvoiceRevisionEntry {
   /** The support user, when the edit was made under a support session. */
   impersonatedBy: string | null;
   source: InvoiceRevisionSource;
-  /** Optional, always null until the reason lands (PR 12d). */
+  /** The editor's reason: a sale edit's optional reason; null for the other writers and for older rows. */
   reason: string | null;
   fromStatus: string | null;
   toStatus: string | null;

@@ -94,6 +94,8 @@ export interface SelfPayView<TDate = string> {
   monthly: number | null;
   addons: Array<{ name: string; monthly: number | null }>;
   firstFullChargeAt: TDate | null;
+  /** The reason an admin is offered Pay now; set only when this viewer is not (W1 fix 1, S5). */
+  offerReason?: SelfPayReason;
   /**
    * W2 fix round: on the subscription view, while Pay now is offered, every line the bodyless session bills (plan first,
    * then each add-on, from the checkout's own line builder). A confirm prints these, never `addons`. null when the lines

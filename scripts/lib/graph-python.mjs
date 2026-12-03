@@ -33,12 +33,19 @@ function whichGraphify() {
 }
 
 /** One probe of a candidate interpreter: can it import graphify's own modules (isolated mode, 30 s)? */
-export function pythonProbe(py) {
-  return run(py, ["-I", "-c", "import graphify.affected"], { timeout: 30_000 }).ok;
+export function pythonProbe(py, timeoutMs = 30_000) {
+  return run(py, ["-I", "-c", "import graphify.affected"], { timeout: timeoutMs }).ok;
 }
 
 const PROBE_TRIES = 3;
 const PROBE_NAP_MS = 2_000;
+const PROBE_TIMEOUT_MS = 30_000;
+/**
+ * For the unattended refresh job: a box at 98% CPU made three 30 s probes all time out (12-02 12:11Z), the
+ * alert said "python not found" and the next try was two hours away. The job is not in a hurry, so it probes
+ * five times, 90 s each, with a 15 s nap. Interactive graph.mjs keeps the quick default.
+ */
+export const PATIENT = { tries: 5, napMs: 15_000, timeoutMs: 90_000 };
 const nap = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 /**
@@ -46,12 +53,15 @@ const nap = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0,
  * Each candidate that exists is probed up to PROBE_TRIES times with a nap between: on a loaded Windows box a
  * spawn can fail once (0xC0000142) and the python is fine on the next try. A single failed probe used to read
  * as "graphify python not found", which wrote an alert and kept ops-health red for an hour (12-02 03:19Z).
- * deps = { exists, probe, sleep } for tests.
+ * deps = { exists, probe, sleep, tries, napMs, timeoutMs } (tests, and PATIENT for the refresh job).
  */
 export function findPython(env = process.env, deps = {}) {
   const exists = deps.exists || fs.existsSync;
   const probe = deps.probe || pythonProbe;
   const sleep = deps.sleep || nap;
+  const tries = deps.tries ?? PROBE_TRIES;
+  const napMs = deps.napMs ?? PROBE_NAP_MS;
+  const timeoutMs = deps.timeoutMs ?? PROBE_TIMEOUT_MS;
   const cands = core.pythonCandidates({ env, home: os.homedir(), platform: process.platform });
   if (process.platform !== "win32") {
     const which = whichGraphify();
@@ -67,9 +77,9 @@ export function findPython(env = process.env, deps = {}) {
   }
   for (const py of cands) {
     if (!exists(py)) continue;
-    for (let i = 0; i < PROBE_TRIES; i++) {
-      if (probe(py)) return py;
-      if (i < PROBE_TRIES - 1) sleep(PROBE_NAP_MS);
+    for (let i = 0; i < tries; i++) {
+      if (probe(py, timeoutMs)) return py;
+      if (i < tries - 1) sleep(napMs);
     }
   }
   return null;

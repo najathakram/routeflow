@@ -36,6 +36,7 @@ import { statusFromPayments } from "./invoice-status";
 import { readInvoiceLayout } from "./invoice-layout";
 import * as acct from "../customers/invoice-account-balance"; // SA-1197: the invoice account block
 import { voidPaymentInTx, type PaymentVoidTxDeps } from "./payment-void-tx";
+import * as checkBounce from "./check-bounce"; // W-1473 C3
 import * as payAudit from "./payment-audit"; // W-1503 H-2: payment.* audit rows and the void date
 import {
   creditAdvanceBalanceInTx,
@@ -2023,7 +2024,7 @@ export class InvoicesService {
           ...revisionSides(pd.draft, pd.draft.items, inv), // IF-2b: full before/after values
           linesChanged: countLinesChanged(pd.draft.items ?? [], pd.itemsData),
           paid: splitConfirmed(pd.draft.payments).cash, // external money only
-          extra: opts?.sale?.auditExtra(pd.draft.id, pd.draft.items ?? [], inv.items ?? []),
+          extra: opts?.sale?.auditExtra(pd.draft.id),
         });
       // Re-sync the regulated-sales ledger to the rebuilt qty (no-op for non-regulated).
       await this.resyncInvoiceLedger(pd.draft.id, order.id, inv.items ?? [], db);
@@ -4714,10 +4715,13 @@ export class InvoicesService {
   async setCheckStatus(invoiceId: string, paymentId: string, dto: SetCheckStatusDto, by: TillUser) {
     const tz = await tenantTimeZone(this.prisma); // SA-495a: the tenant's due day, once per call
     const till = await counterPay.voidScope(this.prisma, invoiceId, by, dto.status === "BOUNCED"); // SA-750r3 + W-870
-    return withAfterCommit(this.prisma, async (tx, after) => {
+    // W-1473 C3: a bounce plans its check's kept credit and its uses under the customer lock (null otherwise).
+    const args = { paymentId, by, status: dto.status };
+    return checkBounce.runCheckStatusTx(this.prisma, args, async (tx, after, bounce) => {
       // PR-2: same Invoice FOR UPDATE lock, taken BEFORE touching the payment row and in the same order as the
       // other payment writers. SA-750r3: a BOUNCED counter payment takes the shared close lock first.
-      await counterPay.lock(tx, till);
+      if (bounce) await checkBounce.lockCheckBounceInTx(tx, bounce);
+      else await counterPay.lock(tx, till);
       await tx.$executeRaw`SELECT id FROM "Invoice" WHERE id = ${invoiceId} FOR UPDATE`;
       const payment = await tx.invoicePayment.findFirst({
         where: { id: paymentId, invoiceId },
@@ -4863,7 +4867,9 @@ export class InvoicesService {
         status: newStatus,
         total: newTotal,
       });
-      return { success: true, checkStatus: "BOUNCED" as CheckStatus };
+      const deps = { voidPaymentInTx: this.voidPaymentInTx.bind(this) };
+      const check = await checkBounce.bounceCheckInTx(deps, tx, after, bounce, { by, now, tz });
+      return { success: true, checkStatus: "BOUNCED" as CheckStatus, ...(check && { check }) };
     });
   }
 
