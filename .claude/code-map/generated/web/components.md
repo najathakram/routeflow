@@ -57,7 +57,9 @@
 - `apps/web/components/PackReadingAsk.tsx`: `type PackReading`, `packReadingCopy(stock, n)`, `usePackReadingSave(mutation)`
 - `apps/web/components/PackSizePrompt.tsx`: `interface PackSizePromptProps`, `PackSizePrompt({…})`
 - `apps/web/components/PackSizeUnknownModal.tsx`: `LOOSE_PIECES_CONSEQUENCE`, `PackSizeUnknownModal({…})`
+- `apps/web/components/PackingSlipButton.tsx`: `PackingSlipButton({…})`
 - `apps/web/components/PaymentDueBanner.tsx`: `PaymentDueBanner({…})`
+- `apps/web/components/PaymentPlanTable.tsx`: `interface PaymentPlanTableProps`, `PaymentPlanTable({…})`
 - `apps/web/components/PaymentStatusCheck.tsx`: `PaymentStatusCheck({…})`
 - `apps/web/components/PaymentTermsSelect.tsx`: `interface PaymentTermsSelectProps`, `PaymentTermsSelect({…})`
 - `apps/web/components/PdfPreview.tsx`: `PDF_PREVIEW_UNAVAILABLE`, `PDF_PREVIEW_MAX_PAGES`, `interface PdfPreviewProps`, `PdfPreview({…})`
