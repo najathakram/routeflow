@@ -2592,7 +2592,12 @@ describe("BookkeepingService", () => {
 
     it("getRefundHistory: void payments and applied credit notes filter on the tenant-local instants", async () => {
       await service.getRefundHistory("2026-10-01", "2026-10-31");
-      expect(prisma.invoicePayment.findMany.mock.calls[0][0].where.createdAt).toEqual(OCT_CHICAGO);
+      // W-1503 H-2b: a void is dated voidedAt, else bouncedAt, else createdAt; each on the same instants.
+      expect(prisma.invoicePayment.findMany.mock.calls[0][0].where.OR).toEqual([
+        { voidedAt: OCT_CHICAGO },
+        { voidedAt: null, bouncedAt: OCT_CHICAGO },
+        { voidedAt: null, bouncedAt: null, createdAt: OCT_CHICAGO },
+      ]);
       expect(prisma.creditNote.findMany.mock.calls[0][0].where.createdAt).toEqual(OCT_CHICAGO);
     });
 

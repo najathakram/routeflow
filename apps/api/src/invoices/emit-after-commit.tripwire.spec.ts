@@ -103,10 +103,11 @@ describe("#2175 tripwire: no gateway.emit* inside a transaction callback", () =>
     const cn = fs.readFileSync(path.join(SRC, "credit-notes/credit-notes.service.ts"), "utf8");
     // Totals over every invoices file, `this.` and `deps.` receivers alike (hygiene C1a): a body moved out of
     // invoices.service.ts by the SA-065 recipe keeps its count. A total may never drop.
-    // recordPayment, updatePayment, deletePayment, deleteInvoice, setCheckStatus x2, recordDeliveryPaymentInTx (7, in
-    // invoices.service.ts today) + voidPaymentInTx (1, payment-void-tx.ts, SA-762r, queued on the caller's after)
+    // recordPayment, updatePayment, deleteInvoice, setCheckStatus x2, recordDeliveryPaymentInTx (6, in invoices.service.ts
+    // today) + voidPaymentInTx (1, payment-void-tx.ts, SA-762r, queued on the caller's after; deletePayment emits through
+    // it since W-1503 H-3)
     const deferRe = /after\.defer\((?:this|deps)\.gateway\)\.emitInvoiceUpdated\(/g;
-    expect(invoicesTotal(deferRe)).toBe(8);
+    expect(invoicesTotal(deferRe)).toBe(7);
     // + voidPayment's wrapper (lock, window check, then voidPaymentInTx on the same `after`)
     expect(invoicesTotal(/withAfterCommit\((?:this|deps)\.prisma, async \(tx, after\) =>/g)).toBe(
       4,

@@ -239,12 +239,13 @@ describe("status helpers", () => {
       ),
     ).toEqual([false, false, true, true, false]);
   });
-  it("isEditable is everything but CLOSED", () => {
+  // W-1477 S2b (R-513 LOW): a CANCELLED PO is not editable either (the server refuses the edit).
+  it("isEditable is everything but CLOSED and CANCELLED", () => {
     expect(
-      ["DRAFT", "SENT", "PARTIAL", "RECEIVED", "CLOSED"].map((s) =>
+      ["DRAFT", "SENT", "PARTIAL", "RECEIVED", "CLOSED", "CANCELLED"].map((s) =>
         isEditable({ status: s as never }),
       ),
-    ).toEqual([true, true, true, true, false]);
+    ).toEqual([true, true, true, true, false, false]);
   });
 });
 

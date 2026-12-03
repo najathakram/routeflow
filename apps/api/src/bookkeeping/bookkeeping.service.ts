@@ -19,6 +19,7 @@ import {
   type TenantPeriod,
 } from "../common/calendar-date";
 import { tenantTimeZone } from "../common/tenant-time-zone";
+import { readCustomerCreditHeld } from "./customer-credit-held";
 import {
   CheckStatus,
   InvoiceStatus,
@@ -34,6 +35,7 @@ import {
   summarizeReceivables,
   type AgingBucket,
 } from "@routeflow/pricing";
+import { buildRefundHistory, voidDatedIn } from "./refund-history";
 import {
   readReceivables,
   type ReceivableRow,
@@ -259,6 +261,13 @@ export class BookkeepingService implements OnModuleInit {
   }
 
   private async writeLedgerPayment(id: string, dto: RecordPaymentDto, opts?: PaymentRefOpts) {
+    // B1602: CREDIT_NOTE / ADVANCE are written only by the dedicated apply actions (they debit the source balance): refused
+    // with the invoice record's message, before any read or write.
+    if ((dto.method as string) === "CREDIT_NOTE" || (dto.method as string) === "ADVANCE") {
+      throw new BadRequestException(
+        "Use the dedicated 'Apply Credit Note' or 'Apply Advance Payment' actions for these methods so the source balance is properly debited.",
+      );
+    }
     // G4: the same end-of-day-close door the office recordPayment uses. The counter scope is read BEFORE the transaction so the
     // shared close lock is its FIRST statement; a non-counter invoice gets null here and every counterPay helper is a no-op.
     const till = await counterPay.scope(this.prisma, id);
@@ -1896,6 +1905,11 @@ export class BookkeepingService implements OnModuleInit {
    * legacy WRITTEN_OFF invoice with no `writtenOffAt` timestamp still shows
    * up in the human-readable list even though it can't be windowed.
    */
+  /** W-1473 C7: the "Customer credit held" report (customer-credit-held.ts; figures from available-credit.ts). */
+  getCustomerCreditHeld() {
+    return readCustomerCreditHeld(this.prisma.forTenant());
+  }
+
   async getBadDebtsReport(from?: string, to?: string) {
     const { zone, fromDate, toDate } = await this.reportPeriod(from, to, { allTime: true });
 
@@ -2260,12 +2274,14 @@ export class BookkeepingService implements OnModuleInit {
   }
 
   // ── Refund History Report ──
+  // W-1503 H-2b (NEW-1): refunds are applied credit notes; voided payments and returned checks are their own
+  // sections, outside the refund total, dated by voidDateOf (refund-history.ts).
   async getRefundHistory(from?: string, to?: string) {
     const { period, fromDate, toDate } = await this.reportPeriod(from, to); // createdAt is a real instant: the tenant's days (SA-1057 F-2)
 
     const [voidPayments, appliedCreditNotes] = await Promise.all([
       this.prisma.forTenant().invoicePayment.findMany({
-        where: { status: PaymentStatus.VOID, createdAt: period.instants },
+        where: { status: PaymentStatus.VOID, ...voidDatedIn(period.instants) },
         include: {
           invoice: {
             select: {
@@ -2285,44 +2301,8 @@ export class BookkeepingService implements OnModuleInit {
       }),
     ]);
 
-    const rows: Array<{
-      date: Date;
-      reference: string;
-      customerName: string;
-      customerId: string;
-      method: string;
-      amount: number;
-      type: string;
-    }> = [];
-
-    for (const p of voidPayments) {
-      rows.push({
-        date: p.createdAt,
-        reference: p.paymentNumber ?? p.reference ?? p.id,
-        customerName: p.invoice.customer.businessName,
-        customerId: p.invoice.customer.id,
-        method: p.method,
-        amount: Number(p.amount),
-        type: "VOID_PAYMENT",
-      });
-    }
-
-    for (const cn of appliedCreditNotes) {
-      rows.push({
-        date: cn.createdAt,
-        reference: cn.creditNoteNumber,
-        customerName: cn.customer.businessName,
-        customerId: cn.customer.id,
-        method: "CREDIT_NOTE",
-        amount: Number(cn.amount),
-        type: "CREDIT_NOTE",
-      });
-    }
-
-    rows.sort((a, b) => b.date.getTime() - a.date.getTime());
-
     return {
-      data: rows,
+      ...buildRefundHistory(voidPayments, appliedCreditNotes),
       period: { from: fromDate, to: toDate },
     };
   }
