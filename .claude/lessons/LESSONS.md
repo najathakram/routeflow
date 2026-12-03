@@ -201,6 +201,13 @@
 
 ## domain
 
+### L-435 · 2026-12-03 · domain · a field someone cleared and a field nobody touched are different requests; never let `?? default` read both as "use the default" (#4900, B1579)
+
+- **Symptom:** a new invoice prefills the business's default note and terms. A staff member cleared them, and the issued invoice still printed them; on a sale with no default it printed "Order #N" instead.
+- **Root cause:** the web dropped a blank field from the body (`notes.trim() || undefined`), and the server filled a missing key from the default (`dto.notes ?? tenantDefaults.notes`). A missing key meant both "never touched" and "cleared", so clearing could not be said. The first server fix then stored a sent `null` as "no text", which broke the recurring generator: it sent a template's `null` terms meaning "none of its own", and every template invoice lost the default (R-1300).
+- **Lesson:** **A field with a default has three states on the wire: absent (apply the default), explicit blank (the person cleared it; store null), and text. The client sends `""` for a field that was seeded or edited and is now blank, and omits the key only when it was never touched. Before changing what a value means to a shared writer, grep every caller for how it sends that value today; an internal caller that sends `null` for "none of its own" sends the key absent instead.**
+- **Guard:** `@routeflow/types` `clearableTextField` and web `useClearableText`; api `newInvoiceText` (`invoices/default-terms.ts`); `invoices.create-text-defaults.spec.ts`, `invoices/new/page.cleared-text.test.tsx`, `invoices/[id]/edit/page.clear-text.test.tsx`, `recurring-invoices.text-defaults-b1579.spec.ts`.
+
 ### L-432 · 2026-12-03 · domain · a file the app exports must import back as-is; pin every export header as an import alias or a named read-only column (#4865, B1567)
 
 - **Symptom:** a products export, re-imported unchanged, listed its own columns as unrecognized (Stock, Active, Avg cost, sales figures), ignored `Price per unit` and `Units per case`, and could create a second product where the SKU differed only in case.
@@ -313,20 +320,6 @@
 - **Guard:** `apps/api/src/common/enum-parity.spec.ts` — a generic table (40 enums) against
   `packages/types/api/enums.ts`, plus a regression layer pinning the drifted files and the
   mobile jest stub that can't `require` the shared package directly.
-
-### L-125 · 2026-09-14 · domain · W1 billing anchor
-
-- **Symptom:** a fix for billing-period drift was about to derive each tenant's cycle anchor from
-  `TenantSubscription.createdAt`, the only date on the row — moving real charge dates for anyone
-  whose row predates their subscription.
-- **Root cause:** several paths create that row without subscribing, so its creation date is not
-  the anchor; no column stores one.
-- **Lesson:** **Never infer a money-bearing date from a column that merely happens to hold a
-  date. Check every writer of the row before treating a field as the thing you need — if none of
-  them means it, the honest fix is a column and a migration. Shipping half a fix beats shipping
-  a wrong charge date.**
-- **Guard:** the time-of-day half shipped alone; the drift half is filed, blocked on an
-  `anchorDay` column. Sibling [[L-118]].
 
 ### L-223 · 2026-09-26 · domain · "one ledger writer" needs a sweep of every emit site, not the named ones (B863–B866)
 

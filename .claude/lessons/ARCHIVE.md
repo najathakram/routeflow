@@ -5141,3 +5141,17 @@ citations, closed-out with its own post-init assertion guard).
 - **Root cause:** the date picker, the line drag handle and the till each spelled "this key starts a scan" for themselves, with different case, focus and modifier rules.
 - **Lesson:** **Keep the run-start rule in one module (printable character, not Space, no Ctrl, Meta or Alt, focus not in a text field or a typeahead owner) and let each surface own only its destination field; the capture hands the key over and never stops a scan key, so a keyboard line move can still cancel. A rule about key order reads no clock.**
 - **Guard:** `apps/web/lib/scan-run.test.ts`, `scan-run.structure.test.ts` (the module reads no clock, no second spelling of the rule), `CreateOrderModal.scan-destination.test.tsx`, `CounterSaleScreen.sa1067.test.tsx`.
+
+### L-125 · 2026-09-14 · domain · W1 billing anchor
+
+- **Symptom:** a fix for billing-period drift was about to derive each tenant's cycle anchor from
+  `TenantSubscription.createdAt`, the only date on the row — moving real charge dates for anyone
+  whose row predates their subscription.
+- **Root cause:** several paths create that row without subscribing, so its creation date is not
+  the anchor; no column stores one.
+- **Lesson:** **Never infer a money-bearing date from a column that merely happens to hold a
+  date. Check every writer of the row before treating a field as the thing you need — if none of
+  them means it, the honest fix is a column and a migration. Shipping half a fix beats shipping
+  a wrong charge date.**
+- **Guard:** the time-of-day half shipped alone; the drift half is filed, blocked on an
+  `anchorDay` column. Sibling [[L-118]].
