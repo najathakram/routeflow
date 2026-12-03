@@ -271,3 +271,31 @@ export async function loadAvailableCreditByCustomer(
   }
   return out;
 }
+
+/**
+ * W-1473 C7: every customer of the tenant who holds credit right now, with the same figures as
+ * `loadAvailableCreditByCustomer` (it does the sum). Two bounded reads find who holds any open note or advance;
+ * a customer whose credit sums to 0 (a used-up or expired note, a frozen or unconfirmed advance) is left out.
+ */
+export async function loadCreditHeldByCustomer(
+  db: AvailableCreditDb,
+  now: Date = new Date(),
+): Promise<Map<string, Pick<AvailableCredit, "notes" | "advances" | "total">>> {
+  const [noteHolders, advanceHolders] = await Promise.all([
+    db.creditNote.findMany({
+      where: { status: { not: "VOID" } },
+      distinct: ["customerId"],
+      select: { customerId: true },
+    }),
+    db.advancePayment.findMany({
+      where: { balance: { gt: 0 } },
+      distinct: ["customerId"],
+      select: { customerId: true },
+    }),
+  ]);
+  const holders = [...noteHolders, ...advanceHolders] as Array<{ customerId: string }>;
+  const ids = [...new Set(holders.map((r) => r.customerId))];
+  const all = await loadAvailableCreditByCustomer(db, ids, now);
+  for (const [id, credit] of all) if (credit.total <= 0) all.delete(id);
+  return all;
+}

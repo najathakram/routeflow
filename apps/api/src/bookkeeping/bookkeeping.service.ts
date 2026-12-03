@@ -19,6 +19,7 @@ import {
   type TenantPeriod,
 } from "../common/calendar-date";
 import { tenantTimeZone } from "../common/tenant-time-zone";
+import { readCustomerCreditHeld } from "./customer-credit-held";
 import {
   CheckStatus,
   InvoiceStatus,
@@ -1903,6 +1904,11 @@ export class BookkeepingService implements OnModuleInit {
    * legacy WRITTEN_OFF invoice with no `writtenOffAt` timestamp still shows
    * up in the human-readable list even though it can't be windowed.
    */
+  /** W-1473 C7: the "Customer credit held" report (customer-credit-held.ts; figures from available-credit.ts). */
+  getCustomerCreditHeld() {
+    return readCustomerCreditHeld(this.prisma.forTenant());
+  }
+
   async getBadDebtsReport(from?: string, to?: string) {
     const { zone, fromDate, toDate } = await this.reportPeriod(from, to, { allTime: true });
 
