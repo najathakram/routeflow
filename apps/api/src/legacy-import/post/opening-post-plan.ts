@@ -103,10 +103,16 @@ export function planOpeningPost(input: OpeningPlanInput): OpeningPlan {
     g.rows.push(r);
     if (!groupOfText.has(r.sourceCustomerKey)) groupOfText.set(r.sourceCustomerKey, id);
   }
+  // R-IF3B-6a: a file customer with no staged row (every item held as an error) is its own held customer, never
+  // dropped, so every file amount stays in the plan.
+  const unstaged = new Map<string, number>();
+  for (const k of [...input.sourceAmounts.map((s) => s.customer), ...input.errorItemCustomerKeys])
+    if (!groupOfText.has(k)) unstaged.set(k, 0);
   const sourceCents = new Map<string, number>();
   for (const s of input.sourceAmounts) {
     const id = groupOfText.get(s.customer);
     if (id) sourceCents.set(id, (sourceCents.get(id) ?? 0) + signedCents(s.balance));
+    else unstaged.set(s.customer, unstaged.get(s.customer)! + signedCents(s.balance));
   }
   const withError = new Set(input.errorItemCustomerKeys.map((k) => groupOfText.get(k)));
   const removed = new Set(input.removedCustomerIds);
@@ -152,6 +158,19 @@ export function planOpeningPost(input: OpeningPlanInput): OpeningPlan {
     if (m && m.appliedCents > 0) c.appliedSinceCutoverCents = m.appliedCents;
     return c;
   });
+  const errorTexts = new Set(input.errorItemCustomerKeys);
+  for (const [text, cents] of unstaged) {
+    customers.push({
+      customerId: null,
+      sourceCustomerKeys: [text],
+      items: [],
+      stagedNetCents: 0,
+      sourceNetCents: cents,
+      hold: errorTexts.has(text)
+        ? { code: "HAS_ERROR_ITEM" }
+        : { code: "TOTALS_DIFFER", amountCents: Math.abs(cents) },
+    });
+  }
 
   const posting = customers.filter((c) => !c.hold).flatMap((c) => c.items);
   const willPost = posting.filter((i) => i.state === "WILL_POST");
