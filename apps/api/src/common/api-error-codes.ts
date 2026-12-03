@@ -558,6 +558,11 @@ export const API_ERROR_CODES = {
    */
   UNCONFIRMED_PAYMENT_SUPERSEDED: "UNCONFIRMED_PAYMENT_SUPERSEDED",
   /**
+   * W-1473 C6: PATCH /invoices/:id/payments/:paymentId, 409: the payment is a bounced check (VOID, checkStatus BOUNCED),
+   * which can never be reopened or confirmed again. Nothing written; record the replacement as a new payment.
+   */
+  PAYMENT_BOUNCED_FINAL: "PAYMENT_BOUNCED_FINAL",
+  /**
    * 400 from `PATCH /orders/:id/fulfill-path` from PICKUP to ROUTE or SHIP: the customer has no address on file,
    * so there is nowhere to deliver to and no state to judge selling restrictions on. Nothing was written.
    */

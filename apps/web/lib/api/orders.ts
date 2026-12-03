@@ -784,12 +784,16 @@ export function useBatchShipOrders() {
 
 /** One PDF, a packing slip page per carrier order. Resolves the signed URL and its bytes (printable). */
 export function usePackingSlips() {
-  return useMutation<PackingSlipsResult & { blob: Blob | null }, Error, string[]>({
-    mutationFn: async (orderIds) => {
+  // IF-6a: an id list is orders (the batch bar); `{ invoiceIds }` prints from invoices.
+  return useMutation<
+    PackingSlipsResult & { blob: Blob | null },
+    Error,
+    string[] | PackingSlipsRequest
+  >({
+    mutationFn: async (input) => {
+      const body: PackingSlipsRequest = Array.isArray(input) ? { orderIds: input } : input;
       const res = await apiClient
-        .post<PackingSlipsResult>("/orders/packing-slips", {
-          orderIds,
-        } satisfies PackingSlipsRequest)
+        .post<PackingSlipsResult>("/orders/packing-slips", body)
         .then((r) => r.data);
       const blob = res.url ? await fetchPdfBlob(res.url, apiClient) : null;
       return { ...res, blob };

@@ -1,3 +1,4 @@
+import type { PaymentStatus } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 
 /**
@@ -31,7 +32,8 @@ export interface AdvanceLike {
 /**
  * B839 (read half): is this advance spendable credit? No source payment: yes (as always). A source payment: only
  * when it is PAID (confirmed). A DRAFT or PENDING group's excess, or a VOID one, is never shown as credit.
- * `sourceStatus` is the linked payment's status, undefined when the advance has no source or the row is gone.
+ * `sourceStatus` is the linked payment's status as `loadAdvanceSourceStatuses` reads it (its whole group's status when
+ * grouped, W-1473 C1), undefined when the advance has no source or the row is gone.
  */
 export function isAdvanceAvailable(
   advance: AdvanceLike,
@@ -120,7 +122,22 @@ export interface AvailableCreditDb {
   invoicePayment: { findMany: (args: any) => Promise<any[]> };
 }
 
-/** B839: the statuses of the payments these advances came from, in ONE tenant-scoped `id in` read (none when unlinked). */
+/**
+ * W-1473 C1: which status speaks for a payment group that is not all PAID. VOID first (a bounced check becomes VOID and
+ * never clears), then PENDING, then DRAFT (both can still clear). PAID only when every row is PAID.
+ */
+const GROUP_STATUS_RANK: Record<PaymentStatus, number> = { VOID: 0, PENDING: 1, DRAFT: 2, PAID: 3 };
+const rankOf = (status: string) => GROUP_STATUS_RANK[status as PaymentStatus] ?? -1; // an unknown status is never PAID
+
+/**
+ * B839 + W-1473 C1: the status that decides whether each source payment's excess is credit, keyed by source payment id.
+ *
+ * A group's excess is sourced to the group's FIRST row only, but the money came from the whole group: a bounced check
+ * on any other row of it means the excess was never received. So a grouped source row reads as its GROUP's status:
+ * PAID only when every row of the group is PAID, otherwise the weakest row's status (VOID before PENDING before DRAFT).
+ * An ungrouped source row reads as itself. Two tenant-scoped reads at most: the source rows (`id in`), then their
+ * groups' rows (`paymentGroupId in`, only when a source is grouped). None when nothing is linked.
+ */
 export async function loadAdvanceSourceStatuses(
   db: Pick<AvailableCreditDb, "invoicePayment">,
   advances: ReadonlyArray<AdvanceLike>,
@@ -128,11 +145,31 @@ export async function loadAdvanceSourceStatuses(
   const ids = [...new Set(advances.map((a) => a.sourcePaymentId).filter(Boolean))] as string[];
   const out = new Map<string, string>();
   if (ids.length === 0) return out;
-  const rows = await db.invoicePayment.findMany({
-    where: { id: { in: ids } },
-    select: { id: true, status: true },
-  });
+  const rows: Array<{ id: string; status: string; paymentGroupId?: string | null }> =
+    await db.invoicePayment.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, status: true, paymentGroupId: true },
+    });
   for (const r of rows) out.set(r.id, r.status);
+
+  const groupIds = [...new Set(rows.map((r) => r.paymentGroupId).filter(Boolean))] as string[];
+  if (groupIds.length === 0) return out;
+  const members: Array<{ status: string; paymentGroupId: string | null }> =
+    await db.invoicePayment.findMany({
+      where: { paymentGroupId: { in: groupIds } },
+      select: { status: true, paymentGroupId: true },
+    });
+  const groupStatus = new Map<string, string>();
+  for (const m of members) {
+    if (!m.paymentGroupId) continue;
+    const seen = groupStatus.get(m.paymentGroupId);
+    if (seen === undefined || rankOf(m.status) < rankOf(seen))
+      groupStatus.set(m.paymentGroupId, m.status);
+  }
+  for (const r of rows) {
+    const g = r.paymentGroupId ? groupStatus.get(r.paymentGroupId) : undefined;
+    if (g !== undefined && rankOf(g) < rankOf(r.status)) out.set(r.id, g);
+  }
   return out;
 }
 
@@ -233,4 +270,32 @@ export async function loadAvailableCreditByCustomer(
     out.set(id, { notes: n, advances: a, total });
   }
   return out;
+}
+
+/**
+ * W-1473 C7: every customer of the tenant who holds credit right now, with the same figures as
+ * `loadAvailableCreditByCustomer` (it does the sum). Two bounded reads find who holds any open note or advance;
+ * a customer whose credit sums to 0 (a used-up or expired note, a frozen or unconfirmed advance) is left out.
+ */
+export async function loadCreditHeldByCustomer(
+  db: AvailableCreditDb,
+  now: Date = new Date(),
+): Promise<Map<string, Pick<AvailableCredit, "notes" | "advances" | "total">>> {
+  const [noteHolders, advanceHolders] = await Promise.all([
+    db.creditNote.findMany({
+      where: { status: { not: "VOID" } },
+      distinct: ["customerId"],
+      select: { customerId: true },
+    }),
+    db.advancePayment.findMany({
+      where: { balance: { gt: 0 } },
+      distinct: ["customerId"],
+      select: { customerId: true },
+    }),
+  ]);
+  const holders = [...noteHolders, ...advanceHolders] as Array<{ customerId: string }>;
+  const ids = [...new Set(holders.map((r) => r.customerId))];
+  const all = await loadAvailableCreditByCustomer(db, ids, now);
+  for (const [id, credit] of all) if (credit.total <= 0) all.delete(id);
+  return all;
 }
