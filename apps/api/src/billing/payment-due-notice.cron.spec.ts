@@ -361,5 +361,34 @@ describe("PR-N2 the trial_ended and no_card stages", () => {
       failed: 0,
       sent: { no_card: 1 },
     });
+    expect([...h.claims]).toEqual(["b|PAYMENT_NOTICE:no_card|9900"]); // none for "a"
+    expect(h.sendPlatform).toHaveBeenCalledTimes(1);
+  });
+
+  it("an eligible trial with no end date is counted unreadable: no claim, no send (never a null key)", async () => {
+    const h = noticeHarness({
+      tenants: [{ id: "t1", status: "READ_ONLY", readOnlyReason: "trial_cancelled" }],
+      facts: () => null,
+      subscription: () => ({ ...trialEnded(), status: "READ_ONLY", trialEndsAt: null }),
+      switchValue: "on",
+    });
+    expect(await h.cron.runAt(DEC_9)).toMatchObject({ unreadable: 1, sent: {}, wouldSend: {} });
+    expect(h.claims.size).toBe(0);
+    expect(h.sendPlatform).not.toHaveBeenCalled();
+    expect(h.prisma.auditLog.create).not.toHaveBeenCalled();
+  });
+
+  it("N1 is gated on ACTIVE: a TRIAL or READ_ONLY business never gets a due or card-needed email", async () => {
+    const h = noticeHarness({
+      tenants: [
+        { id: "t1", status: "TRIAL", trialEndsAt: new Date("2026-12-20T00:00:00Z") },
+        { id: "t2", status: "READ_ONLY", readOnlyReason: "payment_overdue" },
+      ],
+      facts: () => noticeFacts(), // a due catch-up, were it asked
+      switchValue: "on",
+    });
+    expect(await h.cron.runAt(DEC_9)).toMatchObject({ sent: {}, wouldSend: {} });
+    expect(h.cron["paymentDue"].noticeFacts).not.toHaveBeenCalled();
+    expect(h.sendPlatform).not.toHaveBeenCalled();
   });
 });

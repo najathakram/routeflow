@@ -225,11 +225,7 @@ export class BillingNotificationService {
     );
   }
 
-  /**
-   * AUTOPAY-1 PR-N2: the `trial_ended` / `no_card` email to every account admin through the same claim as N1, once per
-   * trial end (or per monthly amount for `no_card`). The link is built before the claim, so a missing web base never
-   * burns one.
-   */
+  /** AUTOPAY-1 PR-N2: the `trial_ended` / `no_card` email through N1's claim; the link is built before the claim. */
   async notifyPlanNotice(tenantId: string, notice: PlanNotice): Promise<RfInvoiceDeliveryResult> {
     const { milestone, key } = planNoticeClaim(notice);
     const billingUrl = billingSettingsUrl();

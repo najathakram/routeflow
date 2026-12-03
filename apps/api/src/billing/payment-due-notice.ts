@@ -3,6 +3,7 @@ import { BRAND } from "../common/brand";
 import { routeflowNotice } from "../email/routeflow-mail";
 import { DUNNING_FALLBACK_ZONE } from "./dunning-config";
 import type { BillingEmailTemplate } from "./billing-notification.templates";
+import { isTrialLock } from "./self-checkout-eligibility";
 import type { PaymentNoticeFacts } from "./payment-due.service";
 
 /**
@@ -96,17 +97,13 @@ export function paymentNoticeEmail(p: {
 }
 
 /**
- * AUTOPAY-1 PR-N2: the plan stages, from the subscription view's own Pay now verdict (`selfPay`, the one
- * `selfCheckoutEligibility`), read only when there is no catch-up notice. No deadline exists for either (R-564: no
- * "before {day}" line); PR-A5 adds the no-card deadline later.
- * - `trial_ended`: a trial past its end (or a trial lock) that may pay now; one email per trial end.
- * - `no_card`: an ACTIVE business with no card that may pay now (the A1 switch on); a fee change is a new email.
+ * AUTOPAY-1 PR-N2: the plan stages, from the subscription view's Pay now verdict (`selfPay`), read only when there is
+ * no catch-up notice. Neither has a deadline (R-564: no "before {day}" line); PR-A5 adds the no-card one.
  */
 export type PlanNotice =
   | { stage: "trial_ended"; planName: string; monthlyCents: number; trialEndsAt: Date }
   | { stage: "no_card"; planName: string; monthlyCents: number; trialEndsAt: null };
 
-/** The tenant row the cron walks: enough to skip a business that cannot be at a plan stage, before any view read. */
 export interface PlanCandidate {
   id: string;
   status: string;
@@ -114,31 +111,30 @@ export interface PlanCandidate {
   readOnlyReason: string | null;
 }
 
-/** A trial past its end, a trial lock, or ACTIVE while A1's switch is on; nothing else can be eligible. */
+/** Who can be eligible at all (the helper's own trial rules); anyone else's view is never read. */
 export function planCandidate(t: PlanCandidate, now: Date, activeNoCardOn: boolean): boolean {
   if (t.status === "ACTIVE") return activeNoCardOn;
   if (t.status === "TRIAL")
     return t.trialEndsAt != null && t.trialEndsAt.getTime() <= now.getTime();
-  return (
-    t.status === "READ_ONLY" &&
-    (t.readOnlyReason === "trial_expired" || t.readOnlyReason === "trial_cancelled")
-  );
+  return isTrialLock(t.status, t.readOnlyReason);
 }
 
+/** The stage, or `"unkeyed"` for an eligible trial with no end date (never a null claim key), or null. */
 export function planNoticeOf(sub: {
   planName: string;
   trialEndsAt: Date | string | null;
   selfPay?: { eligible: boolean; reason: string; monthly: number | null } | null;
-}): PlanNotice | null {
+}): PlanNotice | "unkeyed" | null {
   const pay = sub.selfPay;
   if (!pay?.eligible || pay.monthly == null || !(pay.monthly > 0)) return null;
   const base = { planName: sub.planName, monthlyCents: toCents(pay.monthly) };
   if (pay.reason === "active_no_card") return { stage: "no_card", ...base, trialEndsAt: null };
-  if (pay.reason !== "trial_expired" || !sub.trialEndsAt) return null;
+  if (pay.reason !== "trial_expired") return null;
+  if (!sub.trialEndsAt) return "unkeyed";
   return { stage: "trial_ended", ...base, trialEndsAt: new Date(sub.trialEndsAt) };
 }
 
-/** `PAYMENT_NOTICE:<stage>`, keyed by the trial end, or by the monthly cents (a fee change re-keys). */
+/** `PAYMENT_NOTICE:<stage>`, keyed by the trial end or by the monthly cents (a fee change re-keys). */
 export function planNoticeClaim(n: PlanNotice) {
   return {
     milestone: `PAYMENT_NOTICE:${n.stage}`,

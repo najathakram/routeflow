@@ -25,7 +25,7 @@ export interface PaymentNoticeRun {
   /** An OPEN RouteFlow invoice exists: no card prompt beside it, and no claim (it goes once the invoice clears). */
   held: number;
   failed: number;
-  /** PR-N2: a plan-stage candidate whose subscription view could not be read (no email was attempted). */
+  /** PR-N2: a candidate whose view could not be read, or an eligible trial with no end date: no claim, no email. */
   unreadable: number;
 }
 
@@ -54,7 +54,7 @@ export class PaymentDueNoticeCron {
 
   async runAt(now: Date): Promise<PaymentNoticeRun> {
     const switchOn = await paymentNoticesOn(this.prisma);
-    // PR-N2: an ACTIVE business with no card can only pay now (so only be told to) behind A1's own switch
+    // PR-N2: ACTIVE with no card can pay now only behind A1's own switch
     const activeNoCardOn = (await this.activeNoCard.isEnabled().catch(() => false)) === true;
     const run: PaymentNoticeRun = {
       sent: {},
@@ -66,7 +66,7 @@ export class PaymentDueNoticeCron {
     };
     let cursor: string | undefined;
     for (;;) {
-      // ACTIVE for the catch-up; TRIAL and READ_ONLY for PR-N2's trial_ended stage only
+      // the catch-up (N1) is gated on ACTIVE; TRIAL and READ_ONLY only ever reach PR-N2's plan stage
       const page: PlanCandidate[] = await this.prisma.tenant.findMany({
         where: {
           class: "PRODUCTION",
@@ -146,12 +146,7 @@ export class PaymentDueNoticeCron {
     run.sent[label] = (run.sent[label] ?? 0) + 1;
   }
 
-  /**
-   * AUTOPAY-1 PR-N2: with no catch-up notice, the plan stages from the subscription view's own Pay now verdict. Tier B
-   * only (the owner's billing-start marker is the catch-up's audience, never these). Only a candidate is read: a trial
-   * past its end, a trial lock, or an ACTIVE business while A1's switch is on, with no live subscription and no
-   * bank-transfer flag (one row read). The view (and its Stripe reads) is never asked for anyone else.
-   */
+  /** AUTOPAY-1 PR-N2: the plan stages, Tier B only; a non-candidate, a card payer or a bank-transfer row is never read. */
   private async plan(
     t: PlanCandidate,
     now: Date,
@@ -177,6 +172,11 @@ export class PaymentDueNoticeCron {
       return;
     }
     const notice = planNoticeOf(view);
+    if (notice === "unkeyed") {
+      run.unreadable++;
+      this.logger.warn(`plan notice for ${tenantId}: an eligible trial with no end date`);
+      return;
+    }
     if (!notice) return;
     if (!switchOn)
       return void (run.wouldSend[notice.stage] = (run.wouldSend[notice.stage] ?? 0) + 1);

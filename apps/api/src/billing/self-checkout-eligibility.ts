@@ -82,8 +82,8 @@ export interface SelfCheckoutVerdict {
 const no = (reason: SelfPayReason): SelfCheckoutVerdict => ({ eligible: false, reason });
 const yes = (reason: SelfPayReason): SelfCheckoutVerdict => ({ eligible: true, reason });
 
-/** A trial lock a payment lifts into a paid plan (`trial_expired`, `trial_cancelled`). */
-const isTrialLock = (status: string, reason: string | null) =>
+/** A trial lock a payment lifts into a paid plan (`trial_expired`, `trial_cancelled`); PR-N2's walk reads it too. */
+export const isTrialLock = (status: string, reason: string | null) =>
   status === READ_ONLY_STATUS && (reason === "trial_expired" || reason === "trial_cancelled");
 
 export function selfCheckoutEligibility(f: SelfCheckoutFacts): SelfCheckoutVerdict {
