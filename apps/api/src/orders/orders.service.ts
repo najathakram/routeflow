@@ -123,7 +123,7 @@ import { confirmedEditReverts, deliveredLineEdit } from "./delivered-line-correc
 import { lockEditedOrder, editGuards } from "./replace-after-delivery";
 import { assertBuyerEditInput } from "./buyer-edit-input";
 import { CANCELLABLE_FROM, assertOrderStatusTransition } from "./order-status-transitions";
-import { buildStatusUpdateData } from "./order-status-claim";
+import { appendStatusNoteInTx, buildStatusUpdateData, claimData } from "./order-status-claim";
 import { assertDeliveredDemotionAllowed } from "./delivered-demotion.guard";
 import { AppliedCreditNoteDto, CreateOrderDto } from "./dto/create-order.dto";
 import { assertSaleReplayable, keepOrderOnInvoiceFailure, sendSale } from "./sale-replay-guard";
@@ -1638,13 +1638,14 @@ export class OrdersService implements OnApplicationBootstrap {
             // of a second decrement.
             const claimed = await tx.order.updateMany({
               where: { id, status: OrderStatus.DRAFT },
-              data: statusUpdateData,
+              data: claimData(statusUpdateData),
             });
             if (claimed.count === 0) {
               throw new ConflictException(
                 "This order is no longer DRAFT — someone else already changed its status.",
               );
             }
+            await appendStatusNoteInTx(tx, id, statusUpdateData.statusNote); // B1624: under the claim's row lock
             const activeItems: Array<StockLineUnits & { productId: string | null; qty: any }> =
               await tx.orderItem.findMany({
                 where: { orderId: id, status: { not: "CANCELLED" } },
@@ -1683,13 +1684,14 @@ export class OrdersService implements OnApplicationBootstrap {
             // reverse transition — see the DRAFT→PENDING branch above.
             const claimed = await tx.order.updateMany({
               where: { id, status: OrderStatus.PENDING },
-              data: statusUpdateData,
+              data: claimData(statusUpdateData),
             });
             if (claimed.count === 0) {
               throw new ConflictException(
                 "This order is no longer PENDING — someone else already changed its status.",
               );
             }
+            await appendStatusNoteInTx(tx, id, statusUpdateData.statusNote); // B1624: under the claim's row lock
             const activeItems = await tx.orderItem.findMany({
               where: { orderId: id, status: { not: "CANCELLED" } },
               select: STOCK_SETTLE_SELECT,
