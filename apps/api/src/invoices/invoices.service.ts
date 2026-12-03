@@ -31,11 +31,9 @@ import { statusFromPayments } from "./invoice-status";
 import { readInvoiceLayout } from "./invoice-layout";
 import * as acct from "../customers/invoice-account-balance"; // SA-1197: the invoice account block
 import { voidPaymentInTx, type PaymentVoidTxDeps } from "./payment-void-tx";
+import * as voidTx from "./invoice-void-tx"; // W-1504 PR-2: the void core
 import * as payAudit from "./payment-audit"; // W-1503 H-2: payment.* audit rows and the void date
-import {
-  creditAdvanceBalanceInTx,
-  reverseAdvanceBalanceInTx,
-} from "../customers/advance-balance-write";
+import { reverseAdvanceBalanceInTx } from "../customers/advance-balance-write";
 import { TENANT_ZONE_SELECT, configuredZone, tenantTimeZone } from "../common/tenant-time-zone";
 import { assertNoDuplicateLineIds } from "../common/duplicate-line-ids";
 import { StorageService } from "../storage/storage.service";
@@ -122,14 +120,7 @@ import { sendInvoiceStaffCopy } from "./invoice-staff-copy";
 import { resolveInvoiceVariant } from "./invoice-stage";
 import { fingerprintOfSnapshot, readSendSnapshot, runSendCredits } from "./invoice-send-snapshot";
 import { orderShipmentFields, writeInvoiceTracking } from "./order-shipment-fields";
-import {
-  CreditNoteStatus,
-  InvoiceStatus,
-  NotificationEvent,
-  OrderStatus,
-  Prisma,
-  UserRole,
-} from "@prisma/client";
+import { InvoiceStatus, NotificationEvent, OrderStatus, Prisma, UserRole } from "@prisma/client";
 import type { InvoiceKpiSummary } from "@routeflow/types";
 import { computeInvoiceKpiSummary } from "./invoice-kpi-summary";
 import { invoicePaymentKey, keyedPayment, standalonePaymentKey } from "./payment-idempotency";
@@ -3538,90 +3529,25 @@ export class InvoicesService {
     return sendReminderEmail(deps, id, overrideEmail);
   }
 
-  /**
-   * Hand an invoice's wallet-funded payments back to the balances they came from:
-   * credit notes via the credit-note restore primitive, advances by re-crediting
-   * `AdvancePayment.balance` (mirroring voidPayment's inverse). Returns what moved
-   * so the caller can report it.
-   */
+  /** W-1504 PR-2: body in invoice-void-tx.ts (behaviour-neutral move); the order delete and the harness call it here. */
   async releaseWalletPaymentsInTx(tx: any, invoiceId: string) {
-    const credits = await this.creditNotes.releaseInvoiceCreditsInTx(tx, invoiceId);
-
-    // F03/R1: CONFIRMED (PAID) rows only. Advances have no meaningful DRAFT phase
-    // (they're an internal wallet debit applied at record time, never a pending
-    // bank entry), so this is a no-op for the common case and simply keeps this
-    // site on the same predicate as every other money-summing read in this file.
-    const advancePays = await tx.invoicePayment.findMany({
-      where: {
-        invoiceId,
-        method: "ADVANCE" as any,
-        ...CONFIRMED_PAYMENT,
-        advancePaymentId: { not: null },
-      },
-    });
-    let advances = 0;
-    for (const p of advancePays) {
-      // W-1556: the one conditional write; a reversed advance takes nothing back (coded 409, tx rolls back).
-      const amt = await creditAdvanceBalanceInTx(tx, p.advancePaymentId, Number(p.amount));
-      await tx.invoicePayment.delete({ where: { id: p.id } });
-      advances = roundMoney(advances + amt);
-    }
-    return { credits, advances };
+    return voidTx.releaseWalletApplicationsInTx(this.voidDeps(), tx, invoiceId);
   }
 
-  /** The void itself, inside a caller's tx: flip to VOID, release the billed qty back to the order,
-   *  and reverse the regulated ledger rows. No guard and no credit handling here: the caller asserts
-   *  assertNoCashRefundOn* first, then releaseWalletPaymentsInTx for the money (see voidInvoice).
-   *
-   * F03/R6/T-B84: the flip is an ATOMIC CLAIM — `updateMany` on a status guard,
-   * abort on count===0 — mirroring returns.service's receive() claim shape
-   * (:244-250). A plain `update()` has no way to express "someone else already
-   * voided this row", so a double-click or a retried request let two concurrent
-   * voids both "succeed" and both release invoicedQty.
-   */
+  /** W-1504 PR-2: body (the F03/R6/T-B84 atomic claim) in invoice-void-tx.ts (behaviour-neutral move). */
   async voidInvoiceInTx(tx: any, id: string, orderId: string | null) {
-    const claimed = await tx.invoice.updateMany({
-      where: { id, status: { not: InvoiceStatus.VOID } },
-      data: { status: InvoiceStatus.VOID },
-    });
-    if (claimed.count === 0) {
-      throw new ConflictException("Invoice was already voided.");
-    }
-    await this.adjustInvoicedQtyForInvoice(tx, id, orderId, -1);
-    // Sales agents & commissions: a voided invoice targets zero — this
-    // emits the compensating CLAWBACK adjustment when commission was claimed.
-    await this.commissionEngine.syncInvoiceCommissionSafe(id, tx);
-    // F09/B66: a credit note's headroom dies with the invoice that justified it. Only the
-    // UNUSED portion goes — spent credit paid real invoices and clawing it back would
-    // corrupt them (R6). CreditNoteStatus enum, never the string literal, so the sibling
-    // sweep's single-status `status: { not: "VOID" }` pattern doesn't match this fix.
-    const sourced = await tx.creditNote.findMany({
-      where: { invoiceId: id, status: { not: CreditNoteStatus.VOID } },
-      select: { id: true, amount: true, amountUsed: true, invoiceId: true },
-    });
-    for (const cn of sourced) {
-      // Defense-in-depth scoping: the query above already restricts to this invoice,
-      // but the service itself — not only the query — must not touch a note it did
-      // not source (T11).
-      if (cn.invoiceId !== id) continue;
-      const used = Number(cn.amountUsed ?? 0);
-      await tx.creditNote.update({
-        where: { id: cn.id },
-        data:
-          used <= 0.001
-            ? { status: CreditNoteStatus.VOID }
-            : // Capping amount to the used portion leaves zero headroom (amount - amountUsed
-              // === 0) — the same "fully consumed" condition applyCreditInTx (:450-461) flips
-              // to APPLIED, so a capped note must read APPLIED too, never a stale ISSUED.
-              { amount: roundMoney(used), status: CreditNoteStatus.APPLIED },
-      });
-    }
-    // SA-839 F2 (MUST): the regulated ledger settles AFTER every document flip above. An unused
-    // note is VOID by now, so the settle's sweep counters its reversal before the line is netted to
-    // 0 (settling first left its -2 standing on the VOID invoice, and an unvoid then booked 3 of 5).
-    await this.ledger.settleRegulatedLedger(tx, { kind: "INVOICE_ZEROED", invoiceId: id });
-    // Status already flipped to VOID by the claim above; return the fresh record.
-    return tx.invoice.findUnique({ where: { id } });
+    return voidTx.voidInvoiceCoreInTx(this.voidDeps(), tx, id, orderId);
+  }
+
+  /** The void core's collaborators; closures so a spy on this service still lands. */
+  private voidDeps(): voidTx.InvoiceVoidDeps {
+    return {
+      creditNotes: this.creditNotes,
+      commissionEngine: this.commissionEngine,
+      ledger: this.ledger,
+      adjustInvoicedQty: (tx, invoiceId, orderId, dir) =>
+        this.adjustInvoicedQtyForInvoice(tx, invoiceId, orderId, dir),
+    };
   }
 
   async voidInvoice(id: string, user: TillUser) {

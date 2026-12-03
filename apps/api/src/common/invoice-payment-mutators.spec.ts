@@ -55,23 +55,10 @@ interface Row {
 
 const TABLE: Row[] = [
   {
-    // hygiene C1b: updatePayment / setCheckStatus moved to invoice-payments.ts (3 of master's 4 mutators, with their
-    // assertEditDated / assertOpen markers); the void path's lock + assertPaymentOpen stay here.
-    file: "invoices/invoices.service.ts",
-    count: 1,
-    guardMarkers: ["counterPay.lock", "counterPay.assertPaymentOpen"],
-    mutators: [
-      {
-        where:
-          "releaseWalletPaymentsInTx (delete of ADVANCE application rows on an invoice void / order delete)",
-        class: "non-till",
-        reason:
-          "the select is method: ADVANCE with an advancePaymentId, never a till method (the cash was banked when the advance was taken)",
-      },
-    ],
-  },
-  {
-    // hygiene C1b: moved to invoice-payments.ts from invoices.service.ts (4 there since W-1503 H-3; 1 + 3 conserves the total)
+    // hygiene C1b: updatePayment / setCheckStatus moved here from invoices.service.ts (3 of master's mutators, with their
+    // assertEditDated / assertOpen markers). With W-1504 PR-2a (#4971) moving releaseWalletPaymentsInTx to
+    // invoice-void-tx.ts, the service holds none: master's 4 = 3 here + 1 in invoice-void-tx.ts. The void path's
+    // counterPay.assertPaymentOpen stays in the service (payment-void-tx.ts's guardedBy below still pins it).
     file: "invoices/invoice-payments.ts",
     count: 3,
     guardMarkers: [
@@ -97,6 +84,20 @@ const TABLE: Row[] = [
         class: "till-guarded",
         reason:
           "scope is read for BOUNCED, counterPay.lock first, then counterPay.assertOpen on the stored row (per-row rule)",
+      },
+    ],
+  },
+  {
+    // W-1504 PR-2: the void core moved out of invoices.service.ts, this writer unchanged.
+    file: "invoices/invoice-void-tx.ts",
+    count: 1,
+    mutators: [
+      {
+        where:
+          "releaseWalletApplicationsInTx (delete of ADVANCE application rows on an invoice void / order delete)",
+        class: "non-till",
+        reason:
+          "the select is method: ADVANCE with an advancePaymentId, never a till method (the cash was banked when the advance was taken)",
       },
     ],
   },

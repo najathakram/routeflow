@@ -120,6 +120,16 @@ function isMainCheckoutOnMaster() {
   return branch === "master";
 }
 
+// Gate 2(b) on master (hygiene, lead 12-03 05:28Z): any checkout whose HEAD branch is master/main, or whose HEAD is
+// the origin/master tip (a detached tree cut there), only REPORTS committed map drift. Builder branches still block.
+function atMasterTip() {
+  const branch = sh("git rev-parse --abbrev-ref HEAD").out.trim();
+  if (branch === "master" || branch === "main") return true;
+  const head = sh("git rev-parse HEAD").out.trim();
+  const tip = sh("git rev-parse --verify --quiet refs/remotes/origin/master").out.trim();
+  return /^[0-9a-f]{40}$/i.test(head) && head === tip;
+}
+
 // Bookkeeping Option B (owner ruling 2026-09-05): a code PR may defer the
 // code-map/lessons update to a docs-only follow-up PR opened right after
 // merge, by carrying this trailer on its HEAD commit. Gates 2 and 3 both
@@ -267,13 +277,18 @@ if (hasLessons && !changed.some(isLesson) && !bookkeepingDeferred) {
       .filter((s) => /^fix(\(.+\))?!?:/.test(s));
     if (fixCommits.length > 0) {
       const list = fixCommits.slice(0, 5).join("\n  ");
+      // Same shape as gate 2(b) (lead 12-03 07:20Z): on master (atMasterTip) lesson debt is reported, not blocking.
+      const onMaster = atMasterTip();
       process.stderr.write(
         `Stop gate: ${fixCommits.length} fix commit(s) landed after the last ` +
           `.claude/lessons/ update (${lastLessons.slice(0, 7)}) without a recorded lesson ` +
-          `(CLAUDE.md lessons-learned routine).\n${LESSON_FIX}\n\n` +
-          `Fix commits (first 5):\n  ${list}\n`,
+          `(CLAUDE.md lessons-learned routine).\n` +
+          (onMaster
+            ? `On master this is reported, not blocking: lesson debt on master is paid by the docs-only bookkeeping PR, never by edits on master.\n`
+            : `${LESSON_FIX}\n`) +
+          `\nFix commits (first 5):\n  ${list}\n`,
       );
-      process.exit(2);
+      if (!onMaster) process.exit(2);
     }
   }
 }
