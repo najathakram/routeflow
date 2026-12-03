@@ -315,8 +315,9 @@ export async function assertNoCutBelowCredit(
         changes[s.id] = { ...heirs, productChanged: heirs.productId !== (s.productId ?? null) };
         continue;
       }
-      after ??= (await tx.orderItem.findMany(heldLinesOf(orderId))) ?? [];
-      const [was, now] = [figure(at.held.filter(mine)), figure(after.filter(mine))];
+      const rows: ReadonlyArray<OrderLine> = (after ??=
+        (await tx.orderItem.findMany(heldLinesOf(orderId))) ?? []);
+      const [was, now] = [figure(at.held.filter(mine)), figure(rows.filter(mine))];
       changes[s.id] = {
         qty: roundQty(Math.max(0, Number(s.qty) - Math.max(0, was.qty - now.qty))),
         subtotal: roundMoney(Number(s.subtotal) - Math.max(0, was.subtotal - now.subtotal)),

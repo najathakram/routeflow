@@ -443,7 +443,11 @@ describe("REG-B1536: the DRAFT branch refuses a cut below credit, never an incre
   });
 
   it("raising the credited line, or cutting an uncredited one, is still EDIT", () => {
-    for (const change of [{ l1: { qty: 20, subtotal: 200 } }, { l2: { qty: 1, subtotal: 10 } }])
+    const changes: Array<Parameters<typeof cutsOf>[1]> = [
+      { l1: { qty: 20, subtotal: 200 } },
+      { l2: { qty: 1, subtotal: 10 } },
+    ];
+    for (const change of changes)
       expect(
         invoiceEditDecision(base({ status: InvoiceStatus.DRAFT, ...credited }), {
           money: true,
