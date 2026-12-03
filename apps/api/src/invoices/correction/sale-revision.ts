@@ -1,5 +1,5 @@
 import { MovementType } from "@prisma/client";
-import { roundMoney } from "@routeflow/pricing";
+import type { InvoiceRevisionSource } from "@routeflow/types";
 import { orderStockReference } from "../../orders/order-stock";
 import { assertInvoiceCurrent } from "../locked-invoice-edit";
 
@@ -23,13 +23,19 @@ export interface SaleRevisionInput {
 export interface SaleRevision {
   /** Before the invoice is written: the editor's token must still be the invoice's, else 409 INVOICE_STALE. */
   assertCurrent(db: any): Promise<void>;
-  /** The extra meta for the `invoice.revised` row of `invoiceId` (nothing for any other invoice). */
-  auditExtra(
-    invoiceId: string,
-    before: ReadonlyArray<Record<string, any>>,
-    after: ReadonlyArray<Record<string, any>>,
-  ): Record<string, unknown>;
+  /**
+   * The extra meta for the `invoice.revised` row of `invoiceId` (undefined for any other invoice). The row's before and
+   * after are `writeRevised`'s full revision figures (IF-2b), so the extra carries none.
+   */
+  auditExtra(invoiceId: string): SaleRevisionAuditExtra | undefined;
 }
+
+/** B1611: what a sale edit adds to its `invoice.revised` row; the source is a shared `InvoiceRevisionSource`. */
+export type SaleRevisionAuditExtra = {
+  source: Extract<InvoiceRevisionSource, "sale-edit">;
+  reason: string | null;
+  stock: Array<{ productId: string; pieces: number }>;
+};
 
 type SaleRowsDb = {
   stockMovement: { groupBy(args: any): Promise<Array<{ productId: string; _sum: any }>> };
@@ -66,14 +72,6 @@ export function stockLinesOf(
   return out;
 }
 
-const lineView = (l: Record<string, any>) => ({
-  orderItemId: l.orderItemId ?? null,
-  productId: l.productId ?? null,
-  qty: Number(l.qty ?? 0),
-  unitPrice: roundMoney(Number(l.unitPrice ?? 0)),
-  subtotal: roundMoney(Number(l.subtotal ?? 0)),
-});
-
 export function saleRevisionOf(
   input: SaleRevisionInput,
   stock: Array<{ productId: string; pieces: number }>,
@@ -86,15 +84,9 @@ export function saleRevisionOf(
       });
       assertInvoiceCurrent(invoice ?? {}, input.expectedUpdatedAt);
     },
-    auditExtra(invoiceId, before, after) {
-      if (invoiceId !== input.invoiceId) return {};
-      return {
-        source: "sale-edit",
-        reason: input.reason,
-        before: { lines: before.map(lineView) },
-        after: { lines: after.map(lineView) },
-        stock,
-      };
+    auditExtra(invoiceId) {
+      if (invoiceId !== input.invoiceId) return undefined;
+      return { source: "sale-edit", reason: input.reason, stock };
     },
   };
 }
