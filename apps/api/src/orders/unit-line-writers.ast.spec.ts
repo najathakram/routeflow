@@ -182,7 +182,8 @@ const INVENTORY: Record<string, Row> = {
     kind: "GUARDED",
     needs: "assertInvoiceRewriteAllowed",
     why: "delete-and-recreate re-split at the live pack; VU-4a (D3): an order-less DRAFT edit also resolves a unit line via resolveLineUnits in update() itself, and still calls the back-sync only behind this guard",
-    trioVia: ["buildEditedLines"],
+    // IF-2p: update() builds its lines through planEditedLines (invoice-edit-figures.ts), which calls buildEditedLines.
+    trioVia: ["planEditedLines"],
   },
   "invoices/invoices.service.ts::InvoicesService.duplicate": {
     kind: "GUARDED",

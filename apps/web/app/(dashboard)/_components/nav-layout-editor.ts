@@ -1,4 +1,10 @@
-import { NAV_LAYOUT_MAX_PINNED, NAV_LAYOUT_NEVER_HIDDEN, type NavLayout } from "@routeflow/types";
+import {
+  NAV_GROUP_ID_ALIASES,
+  NAV_LAYOUT_MAX_PINNED,
+  NAV_LAYOUT_NEVER_HIDDEN,
+  type NavLayout,
+  type NavPreset,
+} from "@routeflow/types";
 import { applyNavLayout } from "./nav-layout";
 import type { NavEntry } from "./nav-config";
 
@@ -57,7 +63,11 @@ export function moveRow(
   const from = ids.indexOf(id);
   if (from < 0 || to < 0 || to >= ids.length || from === to) return [...saved];
   ids.splice(to, 0, ...ids.splice(from, 1));
-  return [...ids, ...saved.filter((s) => !ids.includes(s))];
+  // A saved id that names a visible row through its alias (`orders` for `sales`, W-1500) is that row: never kept twice.
+  const shown = (s: string) =>
+    ids.includes(s) ||
+    (Object.hasOwn(NAV_GROUP_ID_ALIASES, s) && ids.includes(NAV_GROUP_ID_ALIASES[s]));
+  return [...ids, ...saved.filter((s) => !shown(s))];
 }
 
 /** SA-C (R-529 item 3): the one pin-cap sentence, shown on the cap line and as the disabled Pin button's reason. */
@@ -94,7 +104,46 @@ export function toggleHidden(layout: NavLayout, href: string): NavLayout {
 const sameList = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((x, i) => x === b[i]);
 
-/** Equal by value, list order included (order and pin order both matter). */
+/** Equal by value, list order included (order and pin order both matter); a missing preset is classic. */
 export function sameNavLayout(a: NavLayout, b: NavLayout): boolean {
-  return sameList(a.pinned, b.pinned) && sameList(a.order, b.order) && sameList(a.hidden, b.hidden);
+  return (
+    navPresetOf(a) === navPresetOf(b) &&
+    sameList(a.pinned, b.pinned) &&
+    sameList(a.order, b.order) &&
+    sameList(a.hidden, b.hidden)
+  );
+}
+
+// ── W-1500 (item 35): the grouping presets ─────────────────────────────────────────────────────────────
+
+/** The preset a layout is on; a missing preset is classic. */
+export function navPresetOf(layout: NavLayout): NavPreset {
+  return layout.preset ?? "classic";
+}
+
+/**
+ * The draft after choosing a preset. Pins, order and hidden pages are kept (an admin's own choices are never wiped).
+ * Invoice-led also puts Finance first and pins Invoices first (shown again if it was hidden), never past 5 pins.
+ */
+export function applyNavPreset(layout: NavLayout, preset: NavPreset): NavLayout {
+  if (preset !== "invoice-led") return { ...layout, preset };
+  const pinned = layout.pinned.includes("/invoices")
+    ? layout.pinned
+    : layout.pinned.length < NAV_LAYOUT_MAX_PINNED
+      ? ["/invoices", ...layout.pinned]
+      : layout.pinned;
+  return {
+    preset,
+    pinned,
+    order: ["finance", ...layout.order.filter((o) => o !== "finance")],
+    hidden: layout.hidden.filter((h) => h !== "/invoices"),
+  };
+}
+
+/**
+ * Which preset to mark Suggested: invoice-led for a business that neither delivers nor runs a counter (it bills), else
+ * classic. A suggestion only: nothing changes until an admin chooses it and saves (owner question 1, W-1500).
+ */
+export function suggestNavPreset(o: { delivery: boolean; counter: boolean }): NavPreset {
+  return !o.delivery && !o.counter ? "invoice-led" : "classic";
 }
