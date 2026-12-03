@@ -13,3 +13,4 @@ export class AppController {
     return this.appService.healthCheck();
   }
 }
+// probe: throwaway draft for #4977's Lane chain proof (do not merge)
