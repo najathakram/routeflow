@@ -72,6 +72,7 @@ plane-doctor-offline | static,required |  | npm run plane:doctor -- --offline
 stop-gate5-spec | selftest | .claude/hooks/stop.gate5.spec.mjs;.claude/hooks/stop.gate5.mjs;.claude/hooks/ | node .claude/hooks/stop.gate5.spec.mjs
 stop-gate4-spec | selftest | .claude/hooks/stop.gate4.spec.mjs;.claude/hooks/stop.gate4.mjs;.claude/hooks/ | node .claude/hooks/stop.gate4.spec.mjs
 stop-gate6-spec | selftest | .claude/hooks/stop.gate6.spec.mjs;.claude/hooks/stop.gate6.mjs;.claude/hooks/;.claude/skills/future-proof/ | node .claude/hooks/stop.gate6.spec.mjs
+b1628-hidden-jest-reads | selftest | apps/api/;apps/web/;packages/;scripts/ci/;.github/workflows/ | node --test --test-name-pattern=B1628 scripts/ci/path-filters.test.mjs
 check-git-hooks-self-test | selftest,required |  | node scripts/check-git-hooks.self-test.mjs
 size-ratchet-gate-self-test | selftest |  | node scripts/size-ratchet-gate.self-test.mjs
 no-fable-routing-self-test | selftest | scripts/no-fable-routing.self-test.mjs;scripts/no-fable-routing.mjs;.claude/ | node scripts/no-fable-routing.self-test.mjs

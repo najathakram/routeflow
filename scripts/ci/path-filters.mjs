@@ -225,3 +225,44 @@ export function evidenceProblems(workflows) {
   }
   return out;
 }
+
+// ── B1628: jest specs that read a file ci.yml's paths-ignore hides ──────────────────────────────────────────────
+// A PR that changes only such a file (.claude/**, docs/**, **.md) never starts ci.yml, so the spec never ran on it:
+// fixture-git-env-scrub reads .claude/hooks/stop.mjs, docs-truth reads .claude/lessons/_meta.json. jest-reads.yml is
+// the check those PRs get. Every such read must be in its `paths:`, every such spec in its run text (named by its path
+// under the workspace, jest's cwd there), and every `paths:` entry must still match a read (no stale trigger).
+export const JEST_SPECS = [
+  "apps/api/**/*.spec.ts",
+  "apps/web/**/*.test.ts",
+  "apps/web/**/*.test.tsx",
+  "packages/**/*.spec.ts",
+  "packages/**/*.test.ts",
+];
+export const JEST_READS_WF = "jest-reads.yml";
+
+/** Problem lines (empty = covered) for the jest specs' reads of files ci.yml ignores. */
+export function hiddenJestReads({ workflows, listFiles, readFile, root, exists }) {
+  const hidden = (prFilter(workflows["ci.yml"] ?? "")?.pathsIgnore ?? []).map(globToRegExp);
+  const code = (workflows[JEST_READS_WF] ?? "")
+    .split(/\r?\n/)
+    .filter((l) => !/^\s*#/.test(l))
+    .join("\n");
+  const filter = prFilter(code);
+  const out = [];
+  const reads = new Set();
+  for (const test of listFiles(JEST_SPECS)) {
+    const runs = code.includes(test.replace(/^(?:apps|packages)\/[^/]+\//, ""));
+    for (const { read, via } of transitiveReads(test, { readFile, root, exists })) {
+      if (!hidden.some((re) => re.test(read))) continue;
+      reads.add(read);
+      const by = via === test ? "" : ` (through ${via})`;
+      if (!filter?.paths || !triggers(filter, read))
+        out.push(`${test} reads ${read}${by}: not in ${JEST_READS_WF} paths:`);
+      if (!runs) out.push(`${test} reads ${read}${by}: ${JEST_READS_WF} does not run it`);
+    }
+  }
+  for (const p of filter?.paths ?? [])
+    if (![...reads].some((r) => triggers({ paths: [p] }, r)))
+      out.push(`${JEST_READS_WF} paths: ${p} matches no hidden jest read (stale)`);
+  return out;
+}
