@@ -69,6 +69,13 @@ export interface AvailableCredit {
   notes: number;
   /** Advance payment balances. */
   advances: number;
+  /**
+   * W-1473 C5 (R-948): `advances` split by origin, for the staff tile only (the buyer wire strips both).
+   * Kept from overpayments: spendable advances WITH a `sourcePaymentId` (a payment's excess). Paid in advance: spendable
+   * advances with none. They always sum to `advances`, so notes + both === `total`.
+   */
+  advancesFromOverpayment: number;
+  advancesPrepaid: number;
   /** notes + advances, the figure every surface shows as "available credit". */
   total: number;
   /** The rows behind the sums (remaining > 0), newest first: the buyer's credit list reads these, never a re-read. */
@@ -93,6 +100,12 @@ export function sumAvailableCredit(input: {
     input.notes.reduce((sum, n) => sum + creditNoteRemaining(n, input.now), 0),
   );
   const advances = roundMoney(spendable.reduce((sum, a) => sum + advanceRemaining(a), 0));
+  const advancesFromOverpayment = roundMoney(
+    spendable.reduce((sum, a) => sum + (a.sourcePaymentId ? advanceRemaining(a) : 0), 0),
+  );
+  const advancesPrepaid = roundMoney(
+    spendable.reduce((sum, a) => sum + (a.sourcePaymentId ? 0 : advanceRemaining(a)), 0),
+  );
   const items: CreditItem[] = [
     ...input.notes.map((n: any) => ({
       kind: "NOTE" as const,
@@ -110,7 +123,14 @@ export function sumAvailableCredit(input: {
   ]
     .filter((i) => i.remaining > 0)
     .sort((x, y) => y.date.getTime() - x.date.getTime());
-  return { notes, advances, total: roundMoney(notes + advances), items };
+  return {
+    notes,
+    advances,
+    advancesFromOverpayment,
+    advancesPrepaid,
+    total: roundMoney(notes + advances),
+    items,
+  };
 }
 
 /** The tenant-scoped client the loader needs: pass `prisma.forTenant()`, never a bare client. */

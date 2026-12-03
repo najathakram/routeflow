@@ -82,10 +82,12 @@ export function CustomerMoneyOverview({
 
         <Tile label="Total credit">
           <Figure>{money((x) => x.creditTotal)}</Figure>
+          {/* W-1473 C5: the three buckets of the total, each the server's figure; a zero reads $0.00. */}
+          <p className="text-xs text-navy/70">Credit notes {money((x) => x.availableCredit)}</p>
           <p className="text-xs text-navy/70">
-            Credit notes {money((x) => x.availableCredit)} · Advances{" "}
-            {money((x) => x.advanceBalance)}
+            Kept from overpayments {money((x) => x.advancesFromOverpayment)}
           </p>
+          <p className="text-xs text-navy/70">Paid in advance {money((x) => x.advancesPrepaid)}</p>
         </Tile>
 
         <Tile label="Total invoiced">
