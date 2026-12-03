@@ -23,6 +23,7 @@
  *     explicit RF_VERIFY_MODE=fast, and the mode-suffixed verified-tree marker.
  */
 import { readEffectiveVerify } from "./lib/verify-chain.mjs";
+import { diffFiles as chainDiffFiles } from "./verify-chain.mjs";
 import {
   existsSync,
   mkdirSync,
@@ -1813,6 +1814,48 @@ check(
       sv.calls.some((c) => c.args.includes("--filter=@routeflow/api")),
     ],
     [true, true, true, false, true],
+  );
+  // R-1410 (#4949): a detached fleet tree reads its branch as "HEAD". The hook exports the branch it PUSHES
+  // (RF_VERIFY_BRANCH, from verify-mode-current.mjs), and every reader judges by that, so a detached push of fix/y plans
+  // static, not planAll. A pushed trunk name, or no resolved branch, stays full; a named checkout ignores the variable.
+  const dEnv = { RF_VERIFY_MODE: "static", RF_VERIFY_BRANCH: "fix/y" };
+  const dScope = decideScope(gitRoot, dEnv, {
+    branch: "HEAD",
+    files: ["apps/api/src/a.ts"],
+    stale: [],
+  });
+  const dPlan = planTurboCalls({
+    scope: dScope,
+    excluded: [],
+    splitJest: true,
+    lane: localLane(dEnv, "HEAD"),
+  });
+  check(
+    "SV3b detached + resolved branch fix/y: lane static, scope not full, plan has no jest; HEAD alone / a pushed master stay full",
+    [
+      localLane(dEnv, "HEAD"),
+      dScope.mode === "full",
+      dPlan.calls.length > 0 && dPlan.calls.every((c) => !c.jest && !c.pins && !c.fsRead),
+      dPlan.calls.some((c) => c.args.includes("test") || c.args.includes("test:repo-truth")),
+      localLane({ RF_VERIFY_MODE: "static" }, "HEAD"),
+      localLane({ RF_VERIFY_MODE: "static", RF_VERIFY_BRANCH: "master" }, "HEAD"),
+      decideScope(gitRoot, { RF_VERIFY_MODE: "static" }, { branch: "HEAD", files: [], stale: [] })
+        .mode,
+      wantsFastVerify({ env: { RF_VERIFY_BRANCH: "fix/y" }, branch: "HEAD" }),
+      wantsFastVerify({ env: { RF_VERIFY_BRANCH: "fix/y", CI: "1" }, branch: "HEAD" }),
+      chainDiffFiles(gitRoot, {
+        branch: "HEAD",
+        files: ["a.ts"],
+        env: { RF_VERIFY_BRANCH: "fix/y" },
+      }),
+      chainDiffFiles(gitRoot, { branch: "HEAD", files: ["a.ts"], env: {} }),
+      chainDiffFiles(gitRoot, {
+        branch: "HEAD",
+        files: ["a.ts"],
+        env: { RF_VERIFY_BRANCH: "main" },
+      }),
+    ],
+    ["static", false, true, false, "", "", "full", true, false, ["a.ts"], null, null],
   );
   check(
     "SV4 a static run never settles campaign reports (it ran no jest)",
