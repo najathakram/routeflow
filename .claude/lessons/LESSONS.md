@@ -91,6 +91,13 @@
 
 ## tooling
 
+### L-431 · 2026-12-03 · tooling · a test lane that collected zero tests is a failure, not a pass; the runner checks the count it actually ran (#4929, B1614)
+
+- **Symptom:** `scripts/local-db-specs.mjs` and `apps/api/scripts/run-db-tests.mjs` reported green on runs that collected 0 tests: "No tests found", a run from the repo root, and a config that ignores `*.db.spec`. A DB lane could pass without running one DB spec.
+- **Root cause:** both runners judged the run by jest's exit code alone. Jest exits 0 when nothing matches under `--passWithNoTests` and in several cwd and config mistakes, so the exit code could not tell an empty run from a green one.
+- **Lesson:** **A gate that exists to run tests reads how many it ran. Zero collected (0 tests or 0 suites) on a lane that should hold specs fails loud and names the script and the cwd. A wrapper that a caller can bypass leaves a report the outer runner checks, so a run that never went through the wrapper fails too.**
+- **Guard:** `run-db-tests.mjs` reads jest's `--json` summary and exits 1 on 0 tests or 0 suites; `local-db-specs.mjs` requires the `RF_DB_LANE_REPORT` file. Pinned by `apps/api/src/common/local-db-specs.spec.ts` (fake spawn). The unit runner's twin is B1619 (#4941). Cf. archived lessons on Jest matching zero tests.
+
 ### L-430 · 2026-12-02 · tooling · a CI job resolves the tree it tests from the PR state when the run starts, never from github.sha on a reopened event and never by fetching a merge ref by name (#4796)
 
 - **Symptom:** a reopened PR ran its checks on the merge GitHub had built before the close, without a commit that had landed on master since (a run tested a merge missing #4779), and a lane that fetched `refs/pull/N/merge` by name died with exit 128 because closing deletes that ref until GitHub rebuilds it.
@@ -184,14 +191,14 @@
 - **Lesson:** **When code under test reads the clock, pin it (`jest.useFakeTimers().setSystemTime(NOW)`) or derive every fixture date from that NOW; a literal future date is a failure with a date on it. Before assembling a train, run the gate on bare `origin/master` first, so a red that is master's own is fixed on its own and never charged to a member.**
 - **Guard:** the clock pin on the payment-due specs (5f6b2290b, train W26); the train pre-check of LEAD-LOG 2026-10-29 #3799. Cf. L-290, L-335. Extended 2026-11-01 (train q): two billing specs left the clock real, and the checkout anchor refuses a start within 91 minutes of the 1st at 12:00Z, so every api Verify that reached them between 10:29Z and 12:00Z on that day failed (33 tests, 2 suites) while the code was right; a run before 10:29Z had passed. Pin the clock in each spec whose subject reads it (`apps/api/src/testing/pin-clock.ts`, #4084), and when a month-boundary window exists, expect the red on the 1st and 2nd, not only on the day a commit lands. Extended 2026-11-13 (B1327): `CounterSaleScreen.date-scan.test.tsx` called `jest.useFakeTimers()` without a system date, and fake timers start at the real now, so its "fri" scan and TODAY/BACK chips failed on one weekday. Now pinned to Wed 2026-06-17 12:00Z in the same `beforeEach`. Put `setSystemTime` next to every `useFakeTimers`; a weekday-relative case is red one day in seven. No automatic scan for a fake-timer spec with no pinned date yet.
 
-### L-262 · 2026-10-05 · testing · a generated Prisma client is per install: a worktree that shares or hoists `node_modules` verifies against another tree's schema
-
-- **Symptom:** a worktree that shared `node_modules` with another tree (symlinked or hoisted) ran specs and queries against the OTHER tree's generated Prisma client, so a green run said nothing about this tree's `schema/*.prisma`.
-- **Root cause:** `prisma generate` writes the client into `node_modules/.prisma`, so a shared install serves whichever schema its owner last generated, and mocked specs accept any shape; trusting the green run was the mistake.
-- **Lesson:** **In the tree under test run `npx prisma generate` from `apps/api` after the install, and prove any changed `select`/`include`/`where` with an executed query against a database migrated from THAT tree's `prisma/migrations` (`npm run local:migrate`, then the DB lane). A link to another tree's `node_modules` is fine for docs-only work and never for code that touches the schema.**
-- **Guard:** none automatic; the install order in [[L-254]] (`npm ci --ignore-scripts`, `prisma generate`, build `packages/*`), `npm run local:drift` against the compose DB, and the executed-query rule. Cf. archived L-176. Extended 2026-10-21: a DB-backed spec that needs reference data (a published plan catalog) passed on a seeded dev database and failed in CI's fresh replay database. A DB spec seeds the reference data it needs through the shipped idempotent publishers, behind the local-DB guard, and is proved once against an empty migrated database.
-
 ## domain
+
+### L-432 · 2026-12-03 · domain · a file the app exports must import back as-is; pin every export header as an import alias or a named read-only column (#4865, B1567)
+
+- **Symptom:** a products export, re-imported unchanged, listed its own columns as unrecognized (Stock, Active, Avg cost, sales figures), ignored `Price per unit` and `Units per case`, and could create a second product where the SKU differed only in case.
+- **Root cause:** the export header list and the import alias list were kept by hand in different files with no test tying them together, and the import matched rows by its own rules instead of the shared resolver.
+- **Lesson:** **Every column an export writes is either an import alias or a declared read-only column with a named home, and a spec pins the two sets equal. A value whose meaning depends on another column (a per-unit price on a pack) applies only when that column still matches the stored record; otherwise skip that value with a warning, never the row. A new record with no price is refused, never created at 0.**
+- **Guard:** `products-export-import-symmetry.spec.ts` (export headers set-equal to aliases plus `PRODUCT_EXPORT_READ_ONLY_HEADERS`); `import/product-export-round-trip.ts` (`isPackAnchoredPrice`, read-only warning); `import/products-import-match.ts` on the one resolver; Migration Hub stages a priceless new product SKIPPED (`missing-price`).
 
 ### L-429 · 2026-12-01 · domain · a scoped reader takes its business id as a required argument and refuses an empty one before any query (#4751)
 
@@ -270,13 +277,6 @@
 - **Lesson:** **Declare the row-lock order once as a constant and have a pin classify every lock site against it, so a new site fails until it is classified. Fix an inversion and delete its exception entry; an exception map may only shrink. A retry wrapper is not a deadlock fix.**
 - **Guard:** `ROW_LOCK_ORDER` plus `common/order-lock-callers.guard.spec.ts` (`KNOWN_INVERSE` is `{}`), `returns/refund-claimers.pin.spec.ts`, `restore-credit-lock-order.db.spec.ts`.
 - **Recurrence (2026-12-02, B1557 #4826, B1578 #4847):** the same shape on the User/Driver pair, which `ROW_LOCK_ORDER` does not cover. B1557 had `ensureDriverRow` lock User then Driver, so a permit enable racing a change to DRIVER stopped failing with P2002 and P2034. Hours later B1578 found two more Driver writers that still took Driver then User: `retireDriverRow` (a move off DRIVER) and `DriversService.remove`. Each deadlocked against an enable for the same user. Before calling a lock order fixed, list every writer of both tables, including deletes and retires, and fix them in one PR. Guard: `users/users-driver-row.db.spec.ts` (d)–(d6), REG-B1557 and REG-B1578 on real Postgres; `drivers/drivers.service.spec.ts` REG-B1578 (the User lock comes before any write).
-
-### L-332 · 2026-10-21 · domain · an existing line is shown, edited and previewed in the unit it was sold in, at its own stored pack and price
-
-- **Symptom:** the invoice edit form opened a boxed line as one total-pieces Qty (48) beside the per-box price (21.60), and a boxed line with no product posted a bare qty that re-billed 48 times the box price. Siblings: a repacked product previewed a stored 12-per-box line's Piece at the live size and list price, and a Today's-sales row read "24" for a line sold as 2 cases.
-- **Root cause:** the form, preview or row took its unit from the live product or from total pieces instead of the line's stored sold unit (boxes, pieces, pack size, unit label, price), so quantity and price sat in different units.
-- **Lesson:** **Read, edit and preview an existing line in the unit it was sold in, from its stored boxes, pieces, pack, unit label and price; convert to total pieces only at the edge, and post the split for every boxed line. Never put a pieces quantity beside a per-box price, and never price a stored line from the live product.**
-- **Guard:** `SoldUnitQty.tsx` with the row-688 test; `orders/[id]/stored-pack-basis.ts` (`ownPack`, row 630); `foldItemNames` in `packages/pricing/src/counter-park.ts` (receipt quantity text). Cf. [[L-300]].
 
 ### L-305 · 2026-10-12 · domain · wrapping write controls in a gate covers only the controls someone wrapped; sweep the rest by search and pin the list
 
