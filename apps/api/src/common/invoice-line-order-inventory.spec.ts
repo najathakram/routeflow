@@ -45,6 +45,7 @@ const NOT_SHOWN: Record<string, string> = {
   "orders/open-order-lines.ts": "sums",
   "returns/inline-returns-pricing.ts": "caps a return credit at the last paid price (W-1316)",
   "returns/inline-returns-quote.service.ts": "matches lines for a return",
+  "returns/never-billed-gap.ts": "sums the billed split per line for the never-billed gap",
   "returns/returns.service.ts": "headroom",
   "returns/standard-refund-pricing.ts": "prices a return",
   "sales-agents/commission-engine.service.ts": "commission sums",
