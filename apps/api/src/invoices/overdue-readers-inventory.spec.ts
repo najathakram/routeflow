@@ -70,6 +70,8 @@ const OTHER_READERS: Record<string, string> = {
     "advance-apply status write: OVERDUE only when newPaid == 0 (already balance-aware); the statements moved to customer-statement.ts",
   "authorizations/licence-validity.ts":
     "licence expiry day-grace: applies the same date rule to a licence's expiry date, not to an invoice (no balance involved)",
+  "legacy-import/post/opening-post-plan.ts":
+    "IF-3b dry run: counts staged open items (not invoices) due before today, to say how many will be Overdue on posting",
 };
 
 /**
