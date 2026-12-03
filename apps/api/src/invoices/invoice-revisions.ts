@@ -1,6 +1,6 @@
 import { NotFoundException } from "@nestjs/common";
 import { roundMoney } from "@routeflow/pricing";
-import type { InvoiceRevisionEntry } from "@routeflow/types";
+import type { InvoiceRevisionEntry, InvoiceRevisionSource } from "@routeflow/types";
 import { revisedAtByInvoice, revisedRowsOf } from "./invoice-detail-read";
 
 /**
@@ -14,6 +14,21 @@ type RevisionsDb = {
 };
 
 const money = (v: unknown) => roundMoney(Number(v ?? 0));
+
+/** B1611: every source a writer stores; a stored value in this list reads as itself. */
+const REVISION_SOURCES = [
+  "invoice-edit",
+  "order-edit",
+  "sale-edit",
+] as const satisfies readonly InvoiceRevisionSource[];
+
+// Compile-time: REVISION_SOURCES lists EVERY shared InvoiceRevisionSource (a new source breaks the build).
+type MissingRevisionSource = Exclude<InvoiceRevisionSource, (typeof REVISION_SOURCES)[number]>;
+const allSourcesListed: [MissingRevisionSource] extends [never] ? true : never = true;
+void allSourcesListed;
+
+const isRevisionSource = (v: unknown): v is InvoiceRevisionSource =>
+  (REVISION_SOURCES as readonly unknown[]).includes(v);
 
 export async function readInvoiceRevisions(
   db: RevisionsDb,
@@ -33,8 +48,9 @@ export async function readInvoiceRevisions(
       at: new Date(r.createdAt).toISOString(),
       byUserId: r.userId ?? null,
       impersonatedBy: r.impersonatedBy ?? null,
-      // A row written before `source` existed came from the order-edit writer (the only writer then).
-      source: m.source === "invoice-edit" ? "invoice-edit" : "order-edit",
+      // A row written before `source` existed came from the order-edit writer (the only writer then); a source no writer
+      // stores reads the same way.
+      source: isRevisionSource(m.source) ? m.source : "order-edit",
       reason: typeof m.reason === "string" ? m.reason : null,
       fromStatus: m.fromStatus ?? null,
       toStatus: m.toStatus ?? null,

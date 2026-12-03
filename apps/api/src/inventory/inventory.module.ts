@@ -7,6 +7,8 @@ import { EmailModule } from "../email/email.module";
 import { StorageModule } from "../storage/storage.module";
 import { InventoryService } from "./inventory.service";
 import { InventoryController } from "./inventory.controller";
+import { StockResetController } from "./stock-reset.controller";
+import { StockResetService } from "./stock-reset.service";
 import { InventoryMovementsExportService } from "./inventory-movements-export.service";
 import { LowStockDigestService } from "./low-stock-digest.service";
 import { PurchaseOrderPdfService } from "./purchase-order-pdf.service";
@@ -14,13 +16,14 @@ import { PurchaseOrderSendEmailService } from "./purchase-order-send-email";
 
 @Module({
   imports: [StockAlertsModule, EntitlementsModule, EmailModule, StorageModule],
-  controllers: [InventoryController],
+  controllers: [InventoryController, StockResetController],
   providers: [
     InventoryService,
     LowStockDigestService,
     InventoryMovementsExportService,
     PurchaseOrderPdfService,
     PurchaseOrderSendEmailService,
+    StockResetService,
   ],
   exports: [InventoryService],
 })

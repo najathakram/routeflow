@@ -16,17 +16,17 @@ Multi-tenant delivery / route-management SaaS. **npm + Turbo monorepo**: NestJS 
 
 ## Run Commands (repo root)
 
-| Command                   | What it does                              |
-| ------------------------- | ----------------------------------------- |
-| `npm run dev`             | `turbo run dev`, all apps                 |
-| `npm run build`           | `turbo run build`                         |
-| `npm run lint`            | eslint per workspace                      |
-| `npm run check-types`     | `tsc --noEmit` per workspace              |
-| `npm run test`            | Jest (api, web, mobile)                   |
-| `npm run test:e2e`        | Playwright (web)                          |
-| `npm run format`          | Prettier write                            |
-| `npm run db:up` / `:down` | docker-compose Postgres + Redis           |
-| `npm run verify`          | check-types/lint/test; run before pushing |
+| Command                   | What it does                                       |
+| ------------------------- | -------------------------------------------------- |
+| `npm run dev`             | `turbo run dev`, all apps                          |
+| `npm run build`           | `turbo run build`                                  |
+| `npm run lint`            | eslint per workspace                               |
+| `npm run check-types`     | `tsc --noEmit` per workspace                       |
+| `npm run test`            | Jest (api, web, mobile)                            |
+| `npm run test:e2e`        | Playwright (web)                                   |
+| `npm run format`          | Prettier write                                     |
+| `npm run db:up` / `:down` | docker-compose Postgres + Redis                    |
+| `npm run verify`          | full suite, on CI; locally run required tests only |
 
 API runs from compiled `dist` (`nest build`, `node dist/main.js`; `nest start --watch` broken), `:3000`, prefix `/api/v1`, health `/api/v1/health`. Web `:3001`. Mobile `expo start`.
 

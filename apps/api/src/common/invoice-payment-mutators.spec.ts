@@ -95,6 +95,7 @@ const TABLE: Row[] = [
     file: "invoices/payment-void-tx.ts",
     count: 1,
     guardedBy: [
+      { file: "invoices/check-bounce.ts", marker: "counterPay.assertOpen" },
       { file: "invoices/invoices.service.ts", marker: "counterPay.assertPaymentOpen" },
       {
         file: "orders/counter-sale/counter-sale-void.service.ts",

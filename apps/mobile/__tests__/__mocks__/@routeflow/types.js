@@ -76,6 +76,8 @@ module.exports = {
     billLastSupplierId: "bill.lastSupplierId",
     paymentLastMethod: "payment.lastMethod",
     ordersPosMode: "orders.posMode",
+    customersPageSize: "list.customers.pageSize",
+    invoicesPageSize: "list.invoices.pageSize",
   },
   // Subset of INVOICE_STATUS_VALUES, not a Prisma enum: pinned to the shared array by
   // apps/api/src/invoices/open-invoice-statuses-pin.spec.ts (enum-parity's sweep skips it).
@@ -342,6 +344,9 @@ module.exports = {
     COUNT_DUPLICATE_UNIT: "COUNT_DUPLICATE_UNIT",
     STOCK_REFERENCE_RESERVED: "STOCK_REFERENCE_RESERVED",
     STOCK_COUNT_ID_TAKEN: "STOCK_COUNT_ID_TAKEN",
+    RESET_ALL_ADMIN_ONLY: "RESET_ALL_ADMIN_ONLY",
+    RESET_TOO_MANY_PRODUCTS: "RESET_TOO_MANY_PRODUCTS",
+    RESET_UNKNOWN_PRODUCTS: "RESET_UNKNOWN_PRODUCTS",
     FINANCIAL_WIPE_BLOCKED_REGULATED: "FINANCIAL_WIPE_BLOCKED_REGULATED",
     ALLOCATIONS_EXCEED_PAYMENT: "ALLOCATIONS_EXCEED_PAYMENT",
     ALLOCATION_BALANCE_CHANGED: "ALLOCATION_BALANCE_CHANGED",
