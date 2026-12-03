@@ -78,6 +78,8 @@ export function noticeHarness(
     stripeSubId?: string | null;
     /** PR-N2: A1's `billing.activeNoCardPayNow` switch (default on, so an ACTIVE no-card view is read). */
     activeNoCard?: boolean;
+    /** The subscription row per business (card / transfer payer), over `stripeSubId` when given. */
+    subRow?: (tenantId: string) => { stripeSubId?: string | null; externalPayment?: boolean };
   } = {},
 ) {
   const tenants = (o.tenants ?? [{ id: "t1" }]).map((t) => ({
@@ -130,7 +132,9 @@ export function noticeHarness(
     },
     tenantConfig: { findUnique: jest.fn(async () => ({ timezone: "America/Chicago" })) },
     tenantSubscription: {
-      findUnique: jest.fn(async () => ({ stripeSubId: o.stripeSubId ?? null })),
+      findUnique: jest.fn(async (a: any) =>
+        o.subRow ? o.subRow(a.where.tenantId) : { stripeSubId: o.stripeSubId ?? null },
+      ),
     },
   };
   const paymentDue = o.paymentDue ?? {

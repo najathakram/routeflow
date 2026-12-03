@@ -392,3 +392,116 @@ describe("PR-N2 the trial_ended and no_card stages", () => {
     expect(h.sendPlatform).not.toHaveBeenCalled();
   });
 });
+
+describe("#4963 follow-up: the trial-lock walk reads only what it must", () => {
+  const TRIAL_END = new Date("2026-12-01T15:00:00Z");
+  const trialEnded = () =>
+    planSub({
+      status: "TRIAL",
+      trialEndsAt: TRIAL_END,
+      selfPay: { eligible: true, reason: "trial_expired", monthly: 99 },
+    });
+  const HOUR = 3600_000;
+
+  it("M2 a business whose trial_ended notice already went out is never read again (TRIAL and trial lock)", async () => {
+    const h = noticeHarness({
+      tenants: [
+        { id: "t1", status: "TRIAL", trialEndsAt: TRIAL_END },
+        { id: "t2", status: "READ_ONLY", readOnlyReason: "trial_expired", trialEndsAt: TRIAL_END },
+      ],
+      facts: () => null,
+      subscription: (id) => ({ ...trialEnded(), status: id === "t1" ? "TRIAL" : "READ_ONLY" }),
+      switchValue: "on",
+    });
+    expect(await h.cron.runAt(DEC_9)).toMatchObject({ sent: { trial_ended: 2 } });
+    expect(h.subscriptions.getSubscription).toHaveBeenCalledTimes(2);
+    // the next two hours: the claim answers first, so no view (no Stripe read) and no second send
+    await h.cron.runAt(new Date(+DEC_9 + HOUR));
+    await h.cron.runAt(new Date(+DEC_9 + 2 * HOUR));
+    expect(h.subscriptions.getSubscription).toHaveBeenCalledTimes(2);
+    expect(h.sendPlatform).toHaveBeenCalledTimes(2);
+  });
+
+  it("M2 control: with no claim yet (switch off, nothing sent) the view is still read every hour", async () => {
+    const h = noticeHarness({
+      tenants: [{ id: "t1", status: "TRIAL", trialEndsAt: TRIAL_END }],
+      facts: () => null,
+      subscription: trialEnded,
+      switchValue: "off",
+    });
+    await h.cron.runAt(DEC_9);
+    await h.cron.runAt(new Date(+DEC_9 + HOUR));
+    expect(h.subscriptions.getSubscription).toHaveBeenCalledTimes(2);
+  });
+
+  it("M3 a card payer, a bank-transfer payer and a non-trial READ_ONLY lock never reach the subscription read", async () => {
+    const h = noticeHarness({
+      tenants: [
+        { id: "card", status: "TRIAL", trialEndsAt: TRIAL_END },
+        {
+          id: "transfer",
+          status: "READ_ONLY",
+          readOnlyReason: "trial_expired",
+          trialEndsAt: TRIAL_END,
+        },
+        { id: "overdue", status: "READ_ONLY", readOnlyReason: "payment_overdue" },
+        { id: "cancelled", status: "READ_ONLY", readOnlyReason: "subscription_cancelled" },
+      ],
+      facts: () => null,
+      subRow: (id) =>
+        id === "card"
+          ? { stripeSubId: "sub_test_1", externalPayment: false }
+          : id === "transfer"
+            ? { stripeSubId: null, externalPayment: true }
+            : { stripeSubId: null, externalPayment: false },
+      subscription: trialEnded,
+      switchValue: "on",
+    });
+    await h.cron.runAt(DEC_9);
+    expect(h.subscriptions.getSubscription).toHaveBeenCalledTimes(0);
+    expect(h.sendPlatform).not.toHaveBeenCalled();
+  });
+
+  describe("M4 the daily unreadable digest (06 UTC, one alert, no business ids)", () => {
+    const AT_06 = new Date("2026-12-09T06:10:00Z");
+    const AT_07 = new Date("2026-12-09T07:10:00Z");
+    const unreadable = (readable = false) =>
+      noticeHarness({
+        tenants: [{ id: "tenant-unreadable-x1", status: "TRIAL", trialEndsAt: TRIAL_END }],
+        facts: () => null,
+        subscription: () => {
+          if (!readable) throw new Error("catalog down");
+          return planSub(); // readable, no plan stage
+        },
+        switchValue: "on",
+      });
+    const alerts = (h: ReturnType<typeof noticeHarness>) =>
+      h.prisma.auditLog.create.mock.calls
+        .map((c: any[]) => c[0].data)
+        .filter((d: any) => d.meta?.platformAdmin === true);
+
+    it("unreadable > 0 at 06: ONE alert with the count and the stage, and no business id in it", async () => {
+      const h = unreadable();
+      expect(await h.cron.runAt(AT_06)).toMatchObject({ unreadable: 1 });
+      const a = alerts(h);
+      expect(a).toHaveLength(1);
+      expect(a[0]).toMatchObject({
+        tenantId: null,
+        meta: { platformAdmin: true, unreadable: 1, stages: { trial_ended: 1 } },
+      });
+      expect(JSON.stringify(a[0])).not.toContain("tenant-unreadable-x1");
+    });
+
+    it("the same at 07: 0 alerts", async () => {
+      const h = unreadable();
+      expect(await h.cron.runAt(AT_07)).toMatchObject({ unreadable: 1 });
+      expect(alerts(h)).toHaveLength(0);
+    });
+
+    it("unreadable = 0 at 06: 0 alerts", async () => {
+      const h = unreadable(true);
+      expect(await h.cron.runAt(AT_06)).toMatchObject({ unreadable: 0 });
+      expect(alerts(h)).toHaveLength(0);
+    });
+  });
+});
