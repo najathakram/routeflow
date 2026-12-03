@@ -125,6 +125,11 @@ Every row here is a pointer, not a description — open the linked file for the 
 | DB lane run that collected 0 tests fails (B1614) | [`api`](api/landing-2026-12-03-w58.md) → `apps/api/scripts/run-db-tests.mjs` |
 | Buyer shown price on tiles, one composition (B1246) | [`api`](api/landing-2026-12-03-w58.md) → `src/orders/units-prices-v2.ts` `buyerShownPrice` |
 | Stock reset preview (562 S2a) | [`api`](api/landing-2026-12-03-w58.md) → `src/inventory/`; [`packages`](packages/landing-2026-12-03-w58.md) |
+| Cleared invoice notes or terms stay cleared (B1579) | [`api`](api/landing-2026-12-03-w59.md) → `src/invoices/default-terms.ts` `newInvoiceText`; types `clearableTextField` |
+| Unit edits re-materialize the pack (W-930 slice 6) | [`api`](api/landing-2026-12-03-w59.md) → `src/products/pack-rematerialize.ts` `rematerializePack` |
+| Written-off invoice never restated by an order edit (B1607) | [`api`](api/landing-2026-12-03-w59.md) → `src/invoices/written-off-rule.ts` |
+| Unit runner: no test ran in either lane fails (B1619) | [`api`](api/landing-2026-12-03-w59.md) → `apps/api/scripts/run-unit-tests.mjs` |
+| Start a session in a fresh tree | [`api`](api/landing-2026-12-03-w59.md) → `scripts/fleet/session-tree.mjs` |
 
 - **Verification layers:** 4 — `npm run verify` (types+lint+test) → `post-deploy-check`
   (read-only authenticated probe) → `feature-smoke` (write-path, approved test tenant only) →
