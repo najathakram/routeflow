@@ -291,6 +291,9 @@ export interface CustomerStatement {
    *  Kept from overpayments (advances from a payment's excess) and paid in advance (all other advances). */
   advancesFromOverpayment?: number;
   advancesPrepaid?: number;
+  /** W-1473 C5 (ruling B), operator statement only: reversed advances whose source check bounced. Not credit: never
+   *  part of creditTotal. */
+  frozenByBouncedCheck?: number;
   /** W-1467, operator statement only: invoices falling due soon; absent on the buyer portal and on an older API. */
   dueSoon?: StatementDueSoon;
   /** Lifetime billed total, summed by the DATABASE over the whole history —

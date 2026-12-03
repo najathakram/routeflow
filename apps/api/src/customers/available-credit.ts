@@ -1,4 +1,5 @@
 import { roundMoney } from "@routeflow/pricing";
+import { REVERSED_SUFFIX, isFrozenByBouncedCheck } from "./advance-balance-write";
 
 /**
  * SA-1208 D7 (M1-05): the ONE answer to "how much credit does this customer have available".
@@ -76,6 +77,11 @@ export interface AvailableCredit {
    */
   advancesFromOverpayment: number;
   advancesPrepaid: number;
+  /**
+   * W-1473 C5 (ruling B, panel veto): "Frozen: check returned", the original amount of each reversed advance whose
+   * source check bounced (`isFrozenByBouncedCheck`, data only). NOT spendable: never in `total` or a bucket. Staff only.
+   */
+  frozenByBouncedCheck: number;
   /** notes + advances, the figure every surface shows as "available credit". */
   total: number;
   /** The rows behind the sums (remaining > 0), newest first: the buyer's credit list reads these, never a re-read. */
@@ -88,6 +94,8 @@ export function sumAvailableCredit(input: {
   advances: ReadonlyArray<AdvanceLike & { id?: string; receivedAt?: Date }>;
   /** Linked source-payment statuses by id (B839); an advance with no source never needs one. */
   sourceStatuses?: ReadonlyMap<string, string>;
+  /** Reversed advances already accepted by `isFrozenByBouncedCheck`; summed apart, never into `total`. */
+  frozen?: ReadonlyArray<{ amount: unknown }>;
   now: Date;
 }): AvailableCredit {
   const spendable = input.advances.filter((a) =>
@@ -105,6 +113,9 @@ export function sumAvailableCredit(input: {
   );
   const advancesPrepaid = roundMoney(
     spendable.reduce((sum, a) => sum + (a.sourcePaymentId ? 0 : advanceRemaining(a)), 0),
+  );
+  const frozenByBouncedCheck = roundMoney(
+    (input.frozen ?? []).reduce((sum, a) => sum + Number(a.amount), 0),
   );
   const items: CreditItem[] = [
     ...input.notes.map((n: any) => ({
@@ -128,6 +139,7 @@ export function sumAvailableCredit(input: {
     advances,
     advancesFromOverpayment,
     advancesPrepaid,
+    frozenByBouncedCheck,
     total: roundMoney(notes + advances),
     items,
   };
@@ -137,7 +149,10 @@ export function sumAvailableCredit(input: {
 export interface AvailableCreditDb {
   creditNote: { findMany: (args: any) => Promise<any[]> };
   advancePayment: { findMany: (args: any) => Promise<any[]> };
-  invoicePayment: { findMany: (args: any) => Promise<any[]> };
+  invoicePayment: {
+    findMany: (args: any) => Promise<any[]>;
+    findFirst: (args: any) => Promise<any>;
+  };
 }
 
 /** B839: the statuses of the payments these advances came from, in ONE tenant-scoped `id in` read (none when unlinked). */
@@ -180,7 +195,7 @@ export async function loadAvailableCredit(
   customerId: string,
   now: Date = new Date(),
 ): Promise<AvailableCredit> {
-  const [notes, advances] = await Promise.all([
+  const [notes, advances, reversed] = await Promise.all([
     db.creditNote.findMany({
       where: { customerId, status: { not: "VOID" } },
       select: {
@@ -197,9 +212,28 @@ export async function loadAvailableCredit(
       where: { customerId, balance: { gt: 0 } },
       select: { id: true, balance: true, receivedAt: true, sourcePaymentId: true },
     }),
+    // W-1473 C5 (ruling B): the candidates for "Frozen: check returned" (reversed, with a source); the rule itself is
+    // isFrozenByBouncedCheck below, which reads the source group's data and never the note.
+    db.advancePayment.findMany({
+      where: {
+        customerId,
+        reference: { endsWith: REVERSED_SUFFIX },
+        sourcePaymentId: { not: null },
+      },
+      select: { id: true, amount: true, reference: true, sourcePaymentId: true },
+    }),
   ]);
-  const sourceStatuses = await loadAdvanceSourceStatuses(db, advances);
-  return sumAvailableCredit({ notes, advances, sourceStatuses, now });
+  const candidates = reversed as Array<{
+    amount: unknown;
+    reference: string | null;
+    sourcePaymentId: string | null;
+  }>;
+  const [sourceStatuses, frozenFlags] = await Promise.all([
+    loadAdvanceSourceStatuses(db, advances),
+    Promise.all(candidates.map((a) => isFrozenByBouncedCheck(db, a))),
+  ]);
+  const frozen = candidates.filter((_, i) => frozenFlags[i]);
+  return sumAvailableCredit({ notes, advances, sourceStatuses, frozen, now });
 }
 
 function groupByCustomer<T extends { customerId: string }>(

@@ -103,6 +103,25 @@ describe("CustomerMoneyOverview", () => {
     expect(within(tile).getByText(/Paid in advance —/)).toBeInTheDocument();
   });
 
+  it("B5 (ruling B): a frozen amount above 0 shows its own line, apart from the three buckets", () => {
+    renderIt({ ...statement, frozenByBouncedCheck: 300 } as CustomerStatement);
+    const tile = screen.getByText("Total credit").closest("div")!;
+    const line = within(tile).getByTestId("credit-frozen");
+    expect(line).toHaveTextContent(/^Frozen: check returned \$300\.00$/);
+    expect(within(tile).getByText("$75.00")).toBeInTheDocument();
+  });
+
+  it("B5: no frozen line at 0", () => {
+    renderIt({ ...statement, frozenByBouncedCheck: 0 } as CustomerStatement);
+    expect(screen.queryByTestId("credit-frozen")).toBeNull();
+    expect(screen.queryByText(/Frozen: check returned/)).toBeNull();
+  });
+
+  it("B5: no frozen line on an older API without the field", () => {
+    renderIt(statement);
+    expect(screen.queryByTestId("credit-frozen")).toBeNull();
+  });
+
   it("B4: the component does no arithmetic at all, so it never adds or nets money figures (static)", () => {
     const src = require("fs")
       .readFileSync(require("path").join(__dirname, "CustomerMoneyOverview.tsx"), "utf8")

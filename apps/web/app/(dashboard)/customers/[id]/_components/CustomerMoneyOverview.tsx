@@ -88,6 +88,15 @@ export function CustomerMoneyOverview({
             Kept from overpayments {money((x) => x.advancesFromOverpayment)}
           </p>
           <p className="text-xs text-navy/70">Paid in advance {money((x) => x.advancesPrepaid)}</p>
+          {/* W-1473 C5 (ruling B): NOT spendable and not in the total above; the server's figure, shown only above 0. */}
+          {(statement?.frozenByBouncedCheck ?? 0) > 0 && (
+            <p
+              data-testid="credit-frozen"
+              className="mt-1 border-t border-navy/10 pt-1 text-xs font-medium text-amber-700"
+            >
+              Frozen: check returned {money((x) => x.frozenByBouncedCheck)}
+            </p>
+          )}
         </Tile>
 
         <Tile label="Total invoiced">

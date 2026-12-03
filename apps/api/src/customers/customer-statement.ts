@@ -410,7 +410,7 @@ export async function buildOperatorStatement(
   // "the staff tiles stay two"): the staff tile also shows advances split by origin; staff-only, buyer view strips it.
   const availableCredit = walletCredit.notes;
   const advanceBalance = walletCredit.advances;
-  const { advancesFromOverpayment, advancesPrepaid } = walletCredit;
+  const { advancesFromOverpayment, advancesPrepaid, frozenByBouncedCheck } = walletCredit;
   // SA-1214: the buyer route shows the TOTAL and a list that sums to it, both from this one read (buyer-statement-view.ts).
   const creditTotal = walletCredit.total;
   const creditItemsTruncated = walletCredit.items.length > BUYER_CREDIT_ITEMS_CAP;
@@ -488,6 +488,7 @@ export async function buildOperatorStatement(
     advanceBalance,
     advancesFromOverpayment,
     advancesPrepaid,
+    frozenByBouncedCheck,
     creditTotal,
     creditItems,
     creditItemsTruncated,
