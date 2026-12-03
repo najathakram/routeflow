@@ -3,9 +3,8 @@ import { PrismaService } from "../prisma/prisma.service";
 import { ProductsService } from "../products/products.service";
 import { StorageService } from "../storage/storage.service";
 import { RegulatedVisibilityService } from "./regulated-visibility.service";
-import { effectiveBuyerPrice, getTierPrice } from "@routeflow/pricing";
 import { OrdersService } from "../orders/orders.service";
-import { customerPricing } from "../orders/units-prices-v2";
+import { buyerShownPrice, customerPricing } from "../orders/units-prices-v2";
 import {
   BuyerBackorderViewResolver,
   NO_BACKORDER_VIEW,
@@ -254,13 +253,7 @@ export class BuyerCatalogService {
     let products: BuyerProduct[] = await Promise.all(
       result.data.map(async (p: any) => {
         const effectiveTier = cpMap.get(p.id) ?? defaultTier;
-        const buyerPrice =
-          pc.layer(p)?.price ??
-          effectiveBuyerPrice(
-            getTierPrice(p, effectiveTier),
-            Number(p.pricePerUnit),
-            priceHist[p.id]?.stickyPrice ?? null,
-          );
+        const buyerPrice = buyerShownPrice(pc.layer(p), p, effectiveTier, priceHist);
 
         // Dot pager: presign up to the first 4 images (HMAC-local, no network).
         // First entry corresponds to thumbnailUrl (same key, first image).
@@ -451,13 +444,7 @@ export class BuyerCatalogService {
     const { defaultTier, cpMap } = pc;
     const effectiveTier = cpMap.get(product.id) ?? defaultTier;
     const priceHist = await this.getRememberedPrices(customerId);
-    const buyerPrice =
-      pc.layer(product)?.price ??
-      effectiveBuyerPrice(
-        getTierPrice(product, effectiveTier),
-        Number(product.pricePerUnit),
-        priceHist[product.id]?.stickyPrice ?? null,
-      );
+    const buyerPrice = buyerShownPrice(pc.layer(product), product, effectiveTier, priceHist);
 
     // First entry corresponds to thumbnailUrl (same key, first image) — findOne
     // presigns every image, the listing only the first MAX_TILE_IMAGES.
@@ -488,13 +475,7 @@ export class BuyerCatalogService {
         id: v.id,
         name: v.variantName,
         sku: v.sku,
-        buyerPrice:
-          pc.layer(v)?.price ??
-          effectiveBuyerPrice(
-            getTierPrice(v, cpMap.get(v.id) ?? defaultTier),
-            Number(v.pricePerUnit),
-            priceHist[v.id]?.stickyPrice ?? null,
-          ),
+        buyerPrice: buyerShownPrice(pc.layer(v), v, cpMap.get(v.id) ?? defaultTier, priceHist),
         unit: v.unit,
         // Promo inputs — a variant row's price must go through the same
         // deriveTilePrice the variant's own tile/detail page uses.
@@ -602,13 +583,7 @@ export class BuyerCatalogService {
         sku: f.product.sku,
         unit: f.product.unit,
         category: displayCategory(f.product, f.product.parent),
-        buyerPrice:
-          pc.layer(f.product)?.price ??
-          effectiveBuyerPrice(
-            getTierPrice(f.product, effectiveTier),
-            Number(f.product.pricePerUnit),
-            priceHist[f.productId]?.stickyPrice ?? null,
-          ),
+        buyerPrice: buyerShownPrice(pc.layer(f.product), f.product, effectiveTier, priceHist),
         thumbnailUrl: null as string | null, // thumbnails resolved in catalog listing
         imageKeys: signableImageKeys(f.productId, f.product.imageKeys),
         // Needed so add-to-cart from the mobile favorites screen orders a boxed
