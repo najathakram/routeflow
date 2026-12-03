@@ -765,6 +765,7 @@ export const PERMISSION_MAP: Readonly<Record<string, string>> = {
   "ReturnsController.reject": "ORDERS",
   "ReturnsController.rejectInline": "ORDERS",
   "ReturnsController.resolveParkedRestock": "ORDERS",
+  "ReturnsController.returnable": "ORDERS",
   "ReturnsController.storeCreditInline": "ORDERS",
   "RfInvoicesController.issueForTenant": "UNGUARDED",
   "RfInvoicesController.list": "UNGUARDED",
