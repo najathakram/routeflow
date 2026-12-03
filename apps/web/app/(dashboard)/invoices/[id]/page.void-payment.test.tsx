@@ -241,21 +241,44 @@ describe("invoices/[id]: staff void a payment (W-1503 H-3w)", () => {
     expect(within(dialog).getByDisplayValue("5120")).toBeInTheDocument();
   });
 
-  // R-1311 fix 3: a refused void says why (the server's message), e.g. the Q4a "release its applications first".
-  it("R-1311: a DELETE refused with a message shows that message in the toast", async () => {
+  // R-1311 fix 3 (ruling a+b): a refused void says why in plain words (never the raw server text), in ONE toast.
+  const voidAndFail = async (error: unknown) => {
     seedSession("OPERATOR");
-    const message =
-      "The at-door over-collection advance adv-1 has already been applied. Release its applications first, then try again.";
-    mockDelete.mockRejectedValue({ response: { status: 409, data: { message } } });
+    mockDelete.mockRejectedValue(error);
     renderWithProviders(<InvoiceDetailPage />);
     await screen.findByText("4410", { exact: false });
     fireEvent.click(screen.getByTitle("Void payment"));
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Void payment" }));
-    await waitFor(() =>
-      expect(mockToast).toHaveBeenCalledWith(
-        expect.objectContaining({ title: "Couldn't void this payment", description: message }),
-      ),
+    await waitFor(() => expect(mockToast).toHaveBeenCalled());
+  };
+
+  it("R-1311: the run-advance refusal (coded) shows its plain words, not the server text", async () => {
+    const raw =
+      "The at-door over-collection advance adv-1 has already been applied. Release its applications first, then try again.";
+    await voidAndFail({
+      response: { status: 400, data: { code: "RUN_ADVANCE_ALREADY_APPLIED", message: raw } },
+    });
+    expect(mockToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Couldn't void this payment",
+        description:
+          "This payment can't be voided yet. The extra money collected at this stop has already been used on other invoices. Take it off those invoices first, then try again.",
+      }),
     );
+    expect(JSON.stringify(mockToast.mock.calls)).not.toContain("adv-1");
+  });
+
+  it("R-1311: an uncoded refusal shows the shared copy for its status, never the raw server text", async () => {
+    await voidAndFail({
+      response: { status: 400, data: { message: "Cannot delete payment on voided invoice" } },
+    });
+    expect(mockToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Couldn't void this payment",
+        description: "Some details aren't valid. Check what you entered and try again.",
+      }),
+    );
+    expect(JSON.stringify(mockToast.mock.calls)).not.toContain("Cannot delete payment");
   });
 });
