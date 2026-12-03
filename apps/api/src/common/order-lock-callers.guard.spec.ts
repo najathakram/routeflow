@@ -335,7 +335,8 @@ describe("order-lock callers: every order<->invoice billing-state writer takes t
   it("the void / unvoid / delete paths lock Order -> Invoice before they write invoicedQty", () => {
     const src = read(IS);
     expect(callSites("adjustInvoicedQtyForInvoice")).toEqual(
-      [`${IS}#voidInvoiceInTx`, `${IS}#unvoidInvoice`, `${IS}#deleteInvoice`].sort(),
+      // W-1504 PR-2: the void core (invoice-void-tx.ts) reaches it through voidDeps, which feeds only voidInvoiceInTx
+      [`${IS}#voidDeps`, `${IS}#unvoidInvoice`, `${IS}#deleteInvoice`].sort(),
     );
     const unvoid = bodyOf(src, "unvoidInvoice");
     expect(unvoid.indexOf("lockInvoiceRow(")).toBeGreaterThan(-1);
@@ -535,7 +536,7 @@ describe("SA-893: every transaction takes Return -> Order -> Invoice -> CreditNo
     "invoices/invoice-draft-return.ts#revertInvoiceToDraftFlow": "Order > Invoice", // SA-1508: lockInvoiceRow first
     "invoices/invoices.service.ts#unvoidInvoice": "Order > Invoice",
     "invoices/invoices.service.ts#voidInvoice": "Order > Invoice",
-    "invoices/invoices.service.ts#voidInvoiceInTx": "Invoice > CreditNote",
+    "invoices/invoice-void-tx.ts#voidInvoiceCoreInTx": "Invoice > CreditNote", // W-1504 PR-2: moved from invoices.service.ts
     "invoices/standalone-payment-writer.ts#writeStandalonePayment": "Order > Invoice",
     "invoices/locked-invoice-edit.ts#loadLockedInvoiceForEdit": "Order > Invoice",
     "invoices/order-billing-lock.ts#inOrderBillingTx": "Order > Invoice",

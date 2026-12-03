@@ -488,6 +488,9 @@ jobs:
           RF_VERIFY_LANE: ${{ matrix.lane == 'chain' && 'static' || '' }}
           # Empty on the other lanes = unset in CI (scripts/verify-turbo.mjs chooseVerifyDefaults: concurrency 2).
           VERIFY_CONCURRENCY: ${{ matrix.lane == 'chain' && '1' || '' }}
+          # CI-SCOPE-1: only the chain lane's pull_request run narrows, to the tested merge's diff against resolve's
+          # base (scripts/lib/verify-scope.mjs prScopeInput). Push, dispatch, train heads and the jest lanes stay full.
+          RF_VERIFY_PR_BASE: ${{ github.event_name == 'pull_request' && matrix.lane == 'chain' && needs.resolve.outputs.base || '' }}
           VERIFY_EXCLUDE: "@routeflow/control"
           JEST_MAX_WORKERS: "2"
           TURBO_RUN_SUMMARY: "true"
