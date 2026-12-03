@@ -719,13 +719,6 @@ const ALLOW: Allow[] = [
     note: "a percent label or bar width, not an amount",
   },
   {
-    file: "apps/web/app/(dashboard)/finance/payments/page.tsx",
-    form: "F4",
-    count: 1,
-    why: "pending:PR-2",
-    note: "a web money site that PR-2 converts",
-  },
-  {
     file: "apps/web/app/(dashboard)/finance/reports/page.tsx",
     form: "F4",
     count: 1,
