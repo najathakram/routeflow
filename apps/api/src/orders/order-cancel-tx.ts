@@ -1,6 +1,7 @@
 import { ConflictException } from "@nestjs/common";
 import { OrderStatus } from "@prisma/client";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
+import { auditActorOf } from "../audit/request-actor";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import type { CreditNotesService } from "../credit-notes/credit-notes.service";
@@ -25,7 +26,7 @@ export interface CancelOrderTxDeps {
   /** OrdersService.settleStockForEdit (bound: the service's stock deps are not this module's). */
   settleStockForEdit: (...args: StockArgs<typeof settleStockForEdit>) => Promise<void>;
   creditNotes: Pick<CreditNotesService, "releaseOrderCreditsInTx">;
-  invoices: Pick<InvoicesService, "releaseWalletPaymentsInTx" | "voidInvoiceInTx">;
+  invoices: Pick<InvoicesService, "voidInvoiceInTx">;
 }
 
 export interface CancelOrderTxOptions {
@@ -169,10 +170,13 @@ export async function cancelOrderInTx(
     select: { id: true },
   });
   await deps.creditNotes.releaseOrderCreditsInTx(tx, id);
-  for (const inv of invoices) {
-    await deps.invoices.releaseWalletPaymentsInTx(tx, inv.id);
-    await deps.invoices.voidInvoiceInTx(tx, inv.id, id);
-  }
+  // W-1504 PR-2: each void releases its own wallet money (after its before snapshot) and writes its invoice.voided
+  // row as the cancelling user, no reason. The snapshot follows releaseOrderCreditsInTx above (ruling point 5).
+  for (const inv of invoices)
+    await deps.invoices.voidInvoiceInTx(tx, inv.id, id, {
+      actor: auditActorOf(user),
+      reason: null,
+    });
   if (cancelReturnsStock) {
     // Mark what this cancel released. Pre-F07 cancels left items untouched
     // and got no stock credit — reopenOrder re-decrements ONLY item-CANCELLED

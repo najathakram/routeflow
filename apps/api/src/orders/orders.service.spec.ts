@@ -2775,8 +2775,18 @@ describe("OrdersService", () => {
       await service.changeStatus("ord-1", { status: "CANCELLED" as any }, operatorPayload);
 
       // A SENT invoice used to survive the cancel and stay collectible.
-      expect(invoices.voidInvoiceInTx).toHaveBeenCalledWith(expect.anything(), "d1", "ord-1");
-      expect(invoices.voidInvoiceInTx).toHaveBeenCalledWith(expect.anything(), "s1", "ord-1");
+      expect(invoices.voidInvoiceInTx).toHaveBeenCalledWith(
+        expect.anything(),
+        "d1",
+        "ord-1",
+        expect.objectContaining({ reason: null }),
+      );
+      expect(invoices.voidInvoiceInTx).toHaveBeenCalledWith(
+        expect.anything(),
+        "s1",
+        "ord-1",
+        expect.objectContaining({ reason: null }),
+      );
       expect(creditNotesService.releaseOrderCreditsInTx).toHaveBeenCalledWith(
         expect.anything(),
         "ord-1",
@@ -2807,8 +2817,13 @@ describe("OrdersService", () => {
       await service.changeStatus("ord-1", { status: "CANCELLED" as any }, operatorPayload);
 
       expect(creditNotesService.releaseOrderCreditsInTx).toHaveBeenCalled();
-      expect(invoices.releaseWalletPaymentsInTx).toHaveBeenCalledWith(expect.anything(), "inv-c");
-      expect(invoices.voidInvoiceInTx).toHaveBeenCalledWith(expect.anything(), "inv-c", "ord-1");
+      // W-1504 PR-2: the wallet hand-back runs INSIDE voidInvoiceInTx, before its claim (invoice-void-tx.ts).
+      expect(invoices.voidInvoiceInTx).toHaveBeenCalledWith(
+        expect.anything(),
+        "inv-c",
+        "ord-1",
+        expect.objectContaining({ reason: null }),
+      );
     });
 
     it("refuses to cancel when real cash was taken, leaving the order untouched", async () => {

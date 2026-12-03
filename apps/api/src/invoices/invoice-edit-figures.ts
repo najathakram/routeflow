@@ -1,0 +1,140 @@
+import { BadRequestException } from "@nestjs/common";
+import { roundMoney } from "@routeflow/pricing";
+import { discountModeOf } from "../common/discount-tax-mode";
+import { sumInvoiceTotalsStrict } from "../common/money-invariants.util";
+import { resolveLineUnits } from "../products/line-units";
+import { requestsUnit } from "../orders/unit-line-build";
+import {
+  buildEditedLines,
+  inheritHeldUnit,
+  matchEditLines,
+  orderSyncLines,
+  withRowCategories,
+  type EditedLine,
+} from "./invoice-edit-plan";
+import { zeroExemptCategoryTax } from "./manual-invoice-context";
+
+/**
+ * IF-2p (invoice-first PR 18): the figure steps of an invoice items edit, in ONE writer-free module, so the save (under its
+ * locks, `InvoicesService.update()`) and the "What changes" preview (no lock, `invoice-edit-preview.ts`) run the same
+ * bodies and agree to the cent. Nothing here writes, locks or opens a transaction (pinned by
+ * `invoice-edit-preview.pins.spec.ts` for the preview's own imports).
+ */
+
+/**
+ * units_v1 (VU-4a, D3): a unit line is accepted only on an order-LESS DRAFT (resolveLineUnits below); a SENT or
+ * order-linked one stays refused (the back-sync would write the unit onto the order line). The save and the preview ask it.
+ */
+export function assertNoUnitLineOnIssuedEdit(
+  items: ReadonlyArray<{ unitLabel?: string | null }> | null | undefined,
+  inv: { status: unknown; orderId?: string | null },
+): void {
+  if (items?.some(requestsUnit) && (inv.status !== "DRAFT" || inv.orderId))
+    throw new BadRequestException("Selling by a unit can't be set on an invoice edit yet.");
+}
+
+/** The two header money fields rounded to cents at intake (B1047): 10.005 must not store as 10.00 while the total counts 10.01. */
+export const intakeMoney = (v: number | null | undefined, stored: unknown): number =>
+  v != null ? roundMoney(v) : Number(stored ?? 0);
+
+/**
+ * A line's BOGO free units, carried through an edit like `boxes`/`pieces`/`notes` (without it an order-derived BOGO line
+ * re-prices to full on save). Only WHOLE selling units count (boxes on a box-split line; qty otherwise), capped at
+ * `units - 1`: the buyer always pays the N in every (N + M), the ceiling the order engine applies in `rescaleBogoFreeUnits`.
+ */
+export function clampLineFreeUnits(
+  freeUnits: number | undefined,
+  boxes: number | null,
+  qty: number,
+): number {
+  const free = Math.max(0, Math.trunc(Number(freeUnits ?? 0) || 0));
+  if (free <= 0) return 0;
+  const wholeUnits = Math.trunc(Number(boxes != null ? boxes : qty) || 0);
+  return Math.min(free, Math.max(0, wholeUnits - 1));
+}
+
+/**
+ * SA-184/186: the payload matched to the invoice's stored rows (by id, never by productId), each line's unit decided by
+ * the server ladder (VU-4a; a row already sold by a unit keeps its snapshot factor), then the edited lines built.
+ * `beforeBuild` runs the save's refusals that judge the matches before any line is built (carrier, authored prices, NSF).
+ */
+export async function planEditedLines(a: {
+  readDb: any;
+  items: any[];
+  storedRows: any[];
+  restampRate: Parameters<typeof matchEditLines>[2];
+  productMap: Map<string, any>;
+  categoryMap: Map<string, any>;
+  unitsByProduct: Map<string, any[]>;
+  override: Parameters<typeof buildEditedLines>[0]["override"];
+  warn: (m: string) => void;
+  beforeBuild?: (matches: ReturnType<typeof matchEditLines>) => void;
+}): Promise<{ matches: ReturnType<typeof matchEditLines>; editLines: EditedLine[] }> {
+  const matches = matchEditLines(a.items, a.storedRows, a.restampRate);
+  a.beforeBuild?.(matches);
+  const sent = inheritHeldUnit(a.items, matches); // SA-070: an absent label keeps a row's unit
+  const resolved = sent.map((it, i) => {
+    const held = matches[i].productChanged ? null : matches[i].row;
+    return requestsUnit(it)
+      ? resolveLineUnits(
+          a.productMap.get(it.productId ?? "") ?? {},
+          a.unitsByProduct.get(it.productId ?? "") ?? [],
+          it,
+          held as any,
+        )
+      : undefined;
+  });
+  const editLines = buildEditedLines({
+    resolved,
+    items: sent,
+    stored: a.storedRows,
+    matches,
+    productMap: a.productMap,
+    categoryMap: await withRowCategories(a.readDb, a.storedRows, a.categoryMap),
+    clampFreeUnits: clampLineFreeUnits,
+    warn: a.warn,
+    override: a.override,
+  });
+  return { matches, editLines };
+}
+
+/**
+ * SA-1508 A2-N1: an issued save is FIGURE-FREE when nothing a customer is billed changes: no line dropped or added, every
+ * line untouched, and discount and shipping equal to the stored row (`editLines` null: the header-only save).
+ */
+export function isFigureFreeEdit(
+  editLines: EditedLine[] | null,
+  storedRows: any[],
+  invoice: any,
+  dto: { discount?: number | null; shippingFee?: number | null },
+): boolean {
+  const discount = intakeMoney(dto.discount, invoice.discount);
+  const shipping = intakeMoney(dto.shippingFee, invoice.shippingFee);
+  return editLines
+    ? orderSyncLines(editLines, storedRows, invoice, discount, shipping) === null
+    : roundMoney(discount - Number(invoice.discount ?? 0)) === 0 &&
+        roundMoney(shipping - Number(invoice.shippingFee ?? 0)) === 0;
+}
+
+/**
+ * The totals an items edit writes, from the line data it built: discount and shipping at intake (B1047), an exempt
+ * customer's levy zeroed on the snapshots, then the strict sum in the invoice's own discount mode (SA-1141 R6). Mutates
+ * `itemsData` only as the save always did (the exempt zeroing).
+ */
+export function editedItemsTotals(
+  itemsData: any[],
+  invoice: any,
+  dto: { discount?: number | null; shippingFee?: number | null },
+  isTaxExempt: boolean,
+): { discount: number; shipping: number; subtotal: number; tax: number; total: number } {
+  const discount = intakeMoney(dto.discount, invoice.discount);
+  const shipping = intakeMoney(dto.shippingFee, invoice.shippingFee);
+  zeroExemptCategoryTax(itemsData, isTaxExempt); // exempt: $0 levy on the stored snapshots too
+  const { subtotal, tax, total } = sumInvoiceTotalsStrict(itemsData, {
+    discount,
+    shipping,
+    isTaxExempt,
+    discountBase: discountModeOf(invoice),
+  });
+  return { discount, shipping, subtotal, tax, total };
+}

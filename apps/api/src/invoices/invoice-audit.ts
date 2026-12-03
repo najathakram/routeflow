@@ -4,6 +4,8 @@ import { currentImpersonatedBy } from "../tenant/impersonation-context";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { writeAuditEvent } from "../audit/audit-event";
 import { sumConfirmed } from "./payment-predicates";
+import { confirmedBalance } from "./invoice-balance-classify";
+import type { AuditActor } from "../audit/request-actor";
 
 /**
  * SA-763r P-3: the invoice-money audit rows, written IN the writer's own transaction (an audit row for a
@@ -296,4 +298,143 @@ export async function auditRestatement(
       overpaidBy,
       actor: p.actor,
     });
+}
+
+/** W-1504 PR-2 (R4): the money figures an invoice row's before/after carries. Never `total - paid` by hand. */
+export type InvoiceAuditFigures = {
+  status: string;
+  total: number;
+  balanceDue: number;
+  confirmedPaid: number;
+};
+
+/**
+ * W-1504 PR-2 (R4): an invoice as an `invoice.*` row records it, read on the writer's transaction AFTER its lock and
+ * BEFORE its first write (a void reads it before the wallet release, so the money it hands back is still counted).
+ * `total` through `roundMoney`, `confirmedPaid` through `sumConfirmed`, `balanceDue` through `confirmedBalance` (the
+ * write-off's own helper). Also the ids the row's refs name: the advance and credit-note applications it still holds.
+ */
+export async function invoiceAuditSnapshot(tx: any, invoiceId: string) {
+  const inv = await tx.invoice.findUnique({
+    where: { id: invoiceId },
+    select: {
+      tenantId: true,
+      invoiceNumber: true,
+      orderId: true,
+      status: true,
+      total: true,
+      payments: {
+        select: {
+          amount: true,
+          status: true,
+          method: true,
+          advancePaymentId: true,
+          creditNoteId: true,
+        },
+      },
+    },
+  });
+  if (!inv) return null;
+  const live = (inv.payments ?? []).filter((p: { status: string }) => p.status === "PAID");
+  const figures: InvoiceAuditFigures = {
+    status: inv.status,
+    total: roundMoney(Number(inv.total)),
+    balanceDue: confirmedBalance(inv.total, inv.payments),
+    confirmedPaid: sumConfirmed(inv.payments),
+  };
+  return {
+    tenantId: inv.tenantId as string,
+    invoiceNumber: inv.invoiceNumber as string,
+    orderId: (inv.orderId ?? null) as string | null,
+    figures,
+    advanceIds: live
+      .filter(
+        (p: { method: string; advancePaymentId: string | null }) =>
+          p.method === "ADVANCE" && p.advancePaymentId,
+      )
+      .map((p: { advancePaymentId: string }) => p.advancePaymentId),
+    creditNoteIds: live
+      .filter((p: { creditNoteId: string | null }) => p.creditNoteId)
+      .map((p: { creditNoteId: string }) => p.creditNoteId),
+  };
+}
+
+type StatusMoveAction =
+  "invoice.unvoided" | "invoice.reverted-to-draft" | "invoice.reopened" | "invoice.deleted";
+type MovedInvoice = { id: string; tenantId: string; orderId?: string | null };
+
+/**
+ * W-1504 PR-2 commit 3 (R4): one row for an invoice status move, in the writer's own transaction (it commits or rolls
+ * back with the move, L-202). Ids, states and rounded figures only; the refs name the order, plus any the caller adds.
+ */
+function auditStatusMove(
+  tx: Parameters<typeof writeAuditEvent>[0],
+  action: StatusMoveAction,
+  inv: MovedInvoice,
+  actor: AuditActor,
+  before: Record<string, unknown>,
+  after: Record<string, unknown> | null,
+  opts: { reason?: string | null; refs?: Array<{ type: string; id: string; label?: string }> } = {},
+) {
+  return writeAuditEvent(tx, {
+    tenantId: inv.tenantId,
+    action,
+    entity: { type: "invoice", id: inv.id },
+    actor,
+    before,
+    after,
+    reason: opts.reason ?? null,
+    refs: [...(inv.orderId ? [{ type: "Order", id: inv.orderId }] : []), ...(opts.refs ?? [])],
+  });
+}
+
+/** Unvoid: VOID back to DRAFT, the total unchanged; the reason is the staff member's optional words. */
+export function auditInvoiceUnvoided(
+  tx: Parameters<typeof writeAuditEvent>[0],
+  inv: MovedInvoice & { total: unknown },
+  actor: AuditActor,
+  reason: string | null | undefined,
+) {
+  const total = roundMoney(Number(inv.total));
+  return auditStatusMove(
+    tx,
+    "invoice.unvoided",
+    inv,
+    actor,
+    { status: "VOID", total },
+    { status: "DRAFT", total },
+    { reason },
+  );
+}
+
+/** Revert and reopen: the before is `invoiceAuditSnapshot`, read in the flow's tx before its write; after is DRAFT. */
+export function auditInvoiceBackToDraft(
+  tx: Parameters<typeof writeAuditEvent>[0],
+  action: "invoice.reverted-to-draft" | "invoice.reopened",
+  id: string,
+  before: NonNullable<Awaited<ReturnType<typeof invoiceAuditSnapshot>>>,
+  actor: AuditActor,
+) {
+  const inv = { id, tenantId: before.tenantId, orderId: before.orderId };
+  return auditStatusMove(tx, action, inv, actor, before.figures, { status: "DRAFT" });
+}
+
+/**
+ * Delete: written BEFORE the delete, in its transaction. AuditLog has no FK to Invoice, so the row outlives the
+ * invoice; the invoice ref carries its number as the label, the only name left once it is gone.
+ */
+export function auditInvoiceDeleted(
+  tx: Parameters<typeof writeAuditEvent>[0],
+  inv: MovedInvoice & { status: string; total: unknown; invoiceNumber: string },
+  actor: AuditActor,
+) {
+  return auditStatusMove(
+    tx,
+    "invoice.deleted",
+    inv,
+    actor,
+    { status: inv.status, total: roundMoney(Number(inv.total)) },
+    null,
+    { refs: [{ type: "Invoice", id: inv.id, label: inv.invoiceNumber }] },
+  );
 }

@@ -82,8 +82,8 @@ export interface SelfCheckoutVerdict {
 const no = (reason: SelfPayReason): SelfCheckoutVerdict => ({ eligible: false, reason });
 const yes = (reason: SelfPayReason): SelfCheckoutVerdict => ({ eligible: true, reason });
 
-/** A trial lock a payment lifts into a paid plan (`trial_expired`, `trial_cancelled`). */
-const isTrialLock = (status: string, reason: string | null) =>
+/** A trial lock a payment lifts into a paid plan (`trial_expired`, `trial_cancelled`); PR-N2's walk reads it too. */
+export const isTrialLock = (status: string, reason: string | null) =>
   status === READ_ONLY_STATUS && (reason === "trial_expired" || reason === "trial_cancelled");
 
 export function selfCheckoutEligibility(f: SelfCheckoutFacts): SelfCheckoutVerdict {
@@ -137,7 +137,11 @@ export function selfPayForViewer<T extends SelfPayView<unknown>>(
   viewer: { role: string | null | undefined; impersonated: boolean },
 ): T {
   if (!view.eligible) return view;
-  if (viewer.impersonated) return { ...view, eligible: false, reason: "support_session" };
-  if (!seesBillingMoney(viewer.role)) return { ...view, eligible: false, reason: "not_admin" };
+  // W1 fix 1 (S5): a masked verdict keeps the business's reason, so staff are told who can pay (never offered it).
+  const offerReason = view.reason;
+  if (viewer.impersonated)
+    return { ...view, eligible: false, reason: "support_session", offerReason };
+  if (!seesBillingMoney(viewer.role))
+    return { ...view, eligible: false, reason: "not_admin", offerReason };
   return view;
 }

@@ -47,6 +47,16 @@ export const queryFor = (dir) => `query ($owner: String!, $name: String!, $numbe
       }
     }
     pullRequest(number: $number) {
+      headRefName
+      body
+      commits(last: 100) {
+        totalCount
+        nodes {
+          commit {
+            oid
+          }
+        }
+      }
       files(first: 100) {
         pageInfo {
           hasNextPage
@@ -61,6 +71,30 @@ export const queryFor = (dir) => `query ($owner: String!, $name: String!, $numbe
   }
 }`;
 export const QUERY = BUGS_DIR && queryFor(BUGS_DIR);
+
+// A merge-train PR (branch train/<name>) carries its members' commits, so each member it lists in its body
+// ("- #N @ <full sha>", the train tool's member line) is an older open PR adding the same ids. A listed PR is
+// skipped only when the line's sha is that PR's current head AND a commit this branch carries (R-1433): a typo'd
+// number, a member that moved since the train was cut, or the stale line of a member dropped on conflict skips
+// nothing. Master and every other open PR still count. Read only on a train/ branch.
+const TRAIN_MEMBER = /^- #(\d+) @ ([0-9a-f]{7,40})\b/gm;
+export function trainMembers(pr, openPrs = []) {
+  const skip = new Set();
+  const refused = [];
+  if (!(pr?.headRefName ?? "").startsWith("train/")) return { skip, refused, partial: false };
+  const carried = new Set((pr.commits?.nodes ?? []).map((n) => n.commit?.oid).filter(Boolean));
+  const partial = (pr.commits?.totalCount ?? 0) > carried.size;
+  for (const [, num, sha] of String(pr.body ?? "").matchAll(TRAIN_MEMBER)) {
+    const n = Number(num);
+    const open = openPrs.find((p) => p.number === n);
+    if (open && open.headRefOid !== sha)
+      refused.push(`#${n} @ ${sha.slice(0, 10)} is not its head`);
+    else if (!carried.has(sha))
+      refused.push(`#${n} @ ${sha.slice(0, 10)} is not carried by this branch`);
+    else skip.add(n);
+  }
+  return { skip, refused, partial };
+}
 
 /**
  * `changed`: this PR's changed paths from the local checkout (any status), used only to skip the query when no
@@ -106,11 +140,23 @@ export async function run({ env, changed, graphql, bugsDir = BUGS_DIR }) {
   const onMaster = new Set(
     (repo.object?.entries ?? []).map((e) => /^(B\d+)\.md$/.exec(e.name)?.[1]).filter(Boolean),
   );
+  const train = trainMembers(repo.pullRequest, repo.pullRequests.nodes);
+  const members = train.skip;
+  if (train.partial)
+    lines.push(
+      "::warning title=Bug ids::this train has more than 100 commits (only the last 100 are read); a member outside them is not skipped",
+    );
+  for (const why of train.refused)
+    lines.push(`::warning title=Bug ids::train member line ${why}; it is checked like any open PR`);
+  if (members.size)
+    lines.push(
+      `bug-id check: train members skipped: ${[...members].map((n) => `#${n}`).join(", ")}`,
+    );
   const collisions = [];
   for (const id of mine) {
     if (onMaster.has(id)) collisions.push(`${id} is already on master`);
     for (const p of repo.pullRequests.nodes)
-      if (p.number < number && addedIds(p.files, bugsDir).includes(id))
+      if (p.number < number && !members.has(p.number) && addedIds(p.files, bugsDir).includes(id))
         collisions.push(`${id} is also added by the older open PR #${p.number}`);
   }
   for (const c of collisions)

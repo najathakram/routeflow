@@ -16,6 +16,7 @@ describe("InvoicesService.deleteInvoice: SA-608g lock order", () => {
   let self: any;
   const inv = (payments: unknown[] = [], orderId: string | null = "ord-1") => ({
     id: "inv-1",
+    tenantId: "t1",
     invoiceNumber: "INV-1",
     orderId,
     customerId: "cust-1",
