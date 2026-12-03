@@ -179,7 +179,7 @@ describeDb("SA-603a code release, lazy reuse, restore and name rule — real Pos
   it("RACE: two concurrent creates of a code an INACTIVE holder has -> exactly one wins, one audit row, one retiredSku, loser 409 names the winner", async () => {
     const tenantId = await seedTenant("race-lazy");
     for (let round = 0; round < 4; round += 1) {
-      const code = `RC-${round}-${randomUUID().slice(0, 4)}`;
+      const code = `RC-${round}-${randomUUID()}`;
       // eslint-disable-next-line no-await-in-loop
       const holder = await mk(tenantId, `Holder ${round}`, { sku: code });
       // eslint-disable-next-line no-await-in-loop
@@ -427,8 +427,8 @@ describeDb("SA-603a code release, lazy reuse, restore and name rule — real Pos
   it("LOCK ORDER A: a door (P2 is the holder) vs an ordinary PATCH of P2 never deadlocks (no 500)", async () => {
     const tenantId = await seedTenant("lo-a");
     for (let i = 0; i < ROUNDS; i += 1) {
-      const x = `LA-X-${i}-${randomUUID().slice(0, 4)}`;
-      const y = `LA-Y-${i}-${randomUUID().slice(0, 4)}`;
+      const x = `LA-X-${i}-${randomUUID()}`;
+      const y = `LA-Y-${i}-${randomUUID()}`;
       // eslint-disable-next-line no-await-in-loop
       const p1 = await mk(tenantId, `LA P1 ${i}`, { sku: x });
       // eslint-disable-next-line no-await-in-loop
@@ -459,8 +459,8 @@ describeDb("SA-603a code release, lazy reuse, restore and name rule — real Pos
   it("LOCK ORDER B: a door vs DELETE of the holder never deadlocks (no 500)", async () => {
     const tenantId = await seedTenant("lo-b");
     for (let i = 0; i < ROUNDS; i += 1) {
-      const x = `LB-X-${i}-${randomUUID().slice(0, 4)}`;
-      const y = `LB-Y-${i}-${randomUUID().slice(0, 4)}`;
+      const x = `LB-X-${i}-${randomUUID()}`;
+      const y = `LB-Y-${i}-${randomUUID()}`;
       // eslint-disable-next-line no-await-in-loop
       const p1 = await mk(tenantId, `LB P1 ${i}`, { sku: x });
       // eslint-disable-next-line no-await-in-loop
@@ -486,8 +486,8 @@ describeDb("SA-603a code release, lazy reuse, restore and name rule — real Pos
   it("LOCK ORDER C: two doors naming the SAME holder for different retired codes never deadlock; at least one wins", async () => {
     const tenantId = await seedTenant("lo-c");
     for (let i = 0; i < ROUNDS; i += 1) {
-      const x = `LC-X-${i}-${randomUUID().slice(0, 4)}`;
-      const y = `LC-Y-${i}-${randomUUID().slice(0, 4)}`;
+      const x = `LC-X-${i}-${randomUUID()}`;
+      const y = `LC-Y-${i}-${randomUUID()}`;
       // eslint-disable-next-line no-await-in-loop
       const p1 = await mk(tenantId, `LC P1 ${i}`, { sku: x });
       // eslint-disable-next-line no-await-in-loop
@@ -525,8 +525,8 @@ describeDb("SA-603a code release, lazy reuse, restore and name rule — real Pos
   it("LOCK ORDER D (B2): PATCH {sku} on a product that holds a barcode vs a create claiming that sku AND barcode never deadlocks", async () => {
     const tenantId = await seedTenant("lo-d");
     for (let i = 0; i < ROUNDS; i += 1) {
-      const z = `LD-Z-${i}-${randomUUID().slice(0, 4)}`;
-      const a = `LD-A-${i}-${randomUUID().slice(0, 4)}`;
+      const z = `LD-Z-${i}-${randomUUID()}`;
+      const a = `LD-A-${i}-${randomUUID()}`;
       // eslint-disable-next-line no-await-in-loop
       const p3 = await mk(tenantId, `LD P3 ${i}`, { barcode: z });
       // eslint-disable-next-line no-await-in-loop
