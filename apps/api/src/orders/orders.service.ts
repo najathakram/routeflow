@@ -2510,6 +2510,7 @@ export class OrdersService implements OnApplicationBootstrap {
             held: heldById,
             flooredDelivered,
             repriceTierOnQtyOnly: user?.role === UserRole.CUSTOMER,
+            lineModes: modes, // IF-1S PR 6: the unit floor reads the edit's own decisions
             categoryMap: await loadCategoryMapForProducts(tx, unitCtx.products), // B297
             authorOf, // SA ruling #3418: a unit line's author marker
           };

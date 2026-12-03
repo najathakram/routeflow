@@ -365,7 +365,11 @@ function withoutUnchangedPriceAndUnit<T extends DeliveredLockEntry>(
   const samePrice =
     entry.unitPrice != null &&
     withinStaffOverrideTolerance(Number(entry.unitPrice), Number(held.unitPrice ?? 0));
-  const sameUnit = entry.unitLabel != null && entry.unitLabel === (held.unitLabel ?? null);
+  // IF-1S PR 6: a unit line keeps its restated label: the unit writer needs it (UNIT_AWARE_LINE otherwise), and it
+  // can never reprice (the held unit keeps its own snapshot, `resolveLineUnits` rule 2).
+  const unitLine = typeof held.unitLabel === "string" && held.unitLabel.trim() !== "";
+  const sameUnit =
+    !unitLine && entry.unitLabel != null && entry.unitLabel === (held.unitLabel ?? null);
   if (!samePrice && !sameUnit) return entry;
   const out = { ...entry } as Record<string, unknown>;
   if (samePrice) delete out.unitPrice;
