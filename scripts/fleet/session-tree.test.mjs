@@ -186,3 +186,52 @@ test("RF_WT_ROOT moves the parent folder", async () => {
   assert.equal(r.code, 0, r.out);
   assert.equal(git(path.join(other, "moved"), "rev-parse", "HEAD"), f.tip);
 });
+
+// R-1341: a git hook exports GIT_DIR / GIT_WORK_TREE into every child. session-tree's own git calls must never follow
+// them: under a pre-push hook in the real checkout they would add worktrees and branches to that repository.
+test("a hook's GIT_DIR / GIT_WORK_TREE pointing at another repo: that repo gains no worktree and no branch", async () => {
+  const f = fixture();
+  const poison = path.join(f.root, "poison");
+  git(f.root, "clone", "-q", f.origin, poison); // has an origin, so every git step would succeed there
+  const before = git(poison, "worktree", "list", "--porcelain");
+  // A hook sets these on the process itself, so they reach every child that inherits process.env.
+  const hookEnv = { GIT_DIR: path.join(poison, ".git"), GIT_WORK_TREE: poison };
+  const saved = Object.fromEntries(Object.keys(hookEnv).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, hookEnv);
+  let r;
+  try {
+    r = await run(f, ["safe", "--branch", "fix/x", "--no-install"]);
+  } finally {
+    for (const [k, v] of Object.entries(saved))
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+  }
+  assert.equal(r.code, 0, r.out);
+  assert.equal(
+    git(poison, "worktree", "list", "--porcelain"),
+    before,
+    "no worktree added to the poison repo",
+  );
+  assert.equal(git(poison, "branch", "--list", "fix/x"), "", "no branch made in the poison repo");
+  const tree = path.join(f.wt, "safe");
+  assert.equal(git(tree, "rev-parse", "--abbrev-ref", "HEAD"), "fix/x");
+  assert.notEqual(
+    git(f.home, "branch", "--list", "fix/x"),
+    "",
+    "the branch is in the caller's repo",
+  );
+});
+
+test("RF_WT_ROOT inside the repository (work tree or .git) is refused, and nothing is created", async () => {
+  const f = fixture();
+  for (const inside of [path.join(f.home, "wt"), path.join(f.home, ".git", "wt"), f.home]) {
+    const r = await run(f, ["in-repo", "--no-install"], { env: { RF_WT_ROOT: inside } });
+    assert.equal(r.code, 2, `${inside}: ${r.out}`);
+    assert.match(r.out, /RF_WT_ROOT .* is inside the repository/);
+    assert.ok(!fs.existsSync(path.join(inside, "in-repo")));
+  }
+  assert.equal(
+    git(f.home, "worktree", "list", "--porcelain").split("\n\n").filter(Boolean).length,
+    1,
+  );
+});

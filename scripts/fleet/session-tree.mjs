@@ -21,6 +21,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { scrubbedGitEnv } from "../lib/check-git-hooks.mjs";
 import { MIN_FREE_GB } from "../tree-install.mjs";
 
 export const MARKER = "session-tree.json";
@@ -30,15 +31,24 @@ const SELF = fileURLToPath(import.meta.url);
 
 class Refusal extends Error {}
 
+// Every git call runs with the environment scrubbed of GIT_* (R-1341): a git hook exports GIT_DIR / GIT_WORK_TREE into
+// every child, and inherited they would point git at the hook's repository, so the worktree and branch would land there.
 const gitIn =
-  (cwd) =>
+  (cwd, env = process.env) =>
   (args, opts = {}) =>
     execFileSync("git", args, {
       cwd,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
       timeout: opts.timeout ?? 120_000,
+      env: scrubbedGitEnv(env),
     }).trim();
+
+/** Whether `p` is `dir` itself or inside it. */
+const within = (p, dir) => {
+  const r = path.relative(dir, p);
+  return r === "" || (!r.startsWith("..") && !path.isAbsolute(r));
+};
 
 const nearestExisting = (p) => (fs.existsSync(p) ? p : nearestExisting(path.dirname(p)));
 const freeGbOf = (dir) => {
@@ -70,11 +80,20 @@ export function parseArgs(argv) {
   return o;
 }
 
-/** The folder new trees go in: RF_WT_ROOT, else `wt` beside the main checkout (whichever tree this runs from). */
-export function wtRootFor(cwd, env, git = gitIn(cwd)) {
-  if (env.RF_WT_ROOT) return path.resolve(env.RF_WT_ROOT);
+/** The folder new trees go in: RF_WT_ROOT, else `wt` beside the main checkout (whichever tree this runs from).
+ *  RF_WT_ROOT must resolve outside the repository: not in the main checkout, this tree, or the git dir. */
+export function wtRootFor(cwd, env, git = gitIn(cwd, env)) {
   const common = path.resolve(cwd, git(["rev-parse", "--git-common-dir"]));
-  return path.join(path.dirname(path.dirname(common)), "wt");
+  const fallback = path.join(path.dirname(path.dirname(common)), "wt");
+  if (!env.RF_WT_ROOT) return fallback;
+  const want = path.resolve(env.RF_WT_ROOT);
+  const top = path.resolve(cwd, git(["rev-parse", "--show-toplevel"]));
+  for (const dir of [path.dirname(common), top, common])
+    if (within(want, dir))
+      throw new Refusal(
+        `RF_WT_ROOT ${want} is inside the repository (${dir}); trees go outside it, e.g. ${fallback}`,
+      );
+  return want;
 }
 
 export async function main(argv = process.argv.slice(2), deps = {}) {
@@ -84,7 +103,8 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   let o;
   try {
     o = parseArgs(argv);
-    const git = gitIn(cwd);
+    const gitEnv = scrubbedGitEnv(env);
+    const git = gitIn(cwd, env);
     const root = wtRootFor(cwd, env, git);
     const tree = path.join(root, o.name);
     if (fs.existsSync(tree)) throw new Refusal(`${tree} already exists; pick another name`);
@@ -97,17 +117,21 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
         );
     }
     if (o.branch) {
-      if (spawnSync("git", ["check-ref-format", "--branch", o.branch], { cwd }).status !== 0)
+      if (
+        spawnSync("git", ["check-ref-format", "--branch", o.branch], { cwd, env: gitEnv })
+          .status !== 0
+      )
         throw new Refusal(`${JSON.stringify(o.branch)} is not a valid branch name`);
       const local = spawnSync(
         "git",
         ["show-ref", "--verify", "--quiet", `refs/heads/${o.branch}`],
-        { cwd },
+        { cwd, env: gitEnv },
       );
       if (local.status === 0)
         throw new Refusal(`branch ${o.branch} already exists here; pick a new name`);
       const remote = spawnSync("git", ["ls-remote", "--exit-code", "--heads", "origin", o.branch], {
         cwd,
+        env: gitEnv,
         timeout: 60_000,
       });
       if (remote.status === 0)
@@ -124,7 +148,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
       ? ["worktree", "add", "-b", o.branch, tree, base]
       : ["worktree", "add", "--detach", tree, base];
     git(add);
-    const gitDir = path.resolve(tree, gitIn(tree)(["rev-parse", "--git-dir"]));
+    const gitDir = path.resolve(tree, gitIn(tree, env)(["rev-parse", "--git-dir"]));
     const marker = {
       name: o.name,
       role: o.role,
@@ -147,7 +171,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     const script = path.join(tree, "scripts", "tree-install.mjs");
     const r = spawnSync(process.execPath, [script, "--tree", tree], {
       cwd: tree,
-      env,
+      env: gitEnv, // tree-install's postinstall and hook steps run git too
       stdio: ["ignore", "inherit", "inherit"],
     });
     if (r.status !== 0) {
