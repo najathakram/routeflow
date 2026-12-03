@@ -70,6 +70,8 @@ describeDb("B1608 buyer portal: a blank own category takes the family's: real Po
     const drinks = await family("Soda", "Drinks");
     ids.blank = (await variant(snacks.id, "Chips Classic", "")).id;
     ids.nullCat = (await variant(drinks.id, "Soda Cola", null)).id;
+    // A variant with its OWN non-blank category keeps it: it never moves under its family's.
+    ids.own = (await variant(snacks.id, "Chips Sweet", "Candy")).id;
   });
 
   afterAll(async () => {
@@ -102,14 +104,24 @@ describeDb("B1608 buyer portal: a blank own category takes the family's: real Po
     expect((await filtered("Drinks")).map((r) => r.id)).toEqual([ids.nullCat]);
   });
 
+  it("a variant's own non-blank category still wins over its family's", async () => {
+    expect((await filtered("Candy")).map((r) => r.id)).toEqual([ids.own]);
+    expect((await filtered("Snacks")).map((r) => r.id)).not.toContain(ids.own);
+  });
+
   it("the category list names the blank variant's family category", async () => {
-    expect(await inTenant(() => service.getCategories("cust-none"))).toEqual(["Drinks", "Snacks"]);
+    expect(await inTenant(() => service.getCategories("cust-none"))).toEqual([
+      "Candy",
+      "Drinks",
+      "Snacks",
+    ]);
   });
 
   it("the rail counts count the blank variant under its family's category, never under ''", async () => {
     const counts = await inTenant(() => service.getCatalogCounts("cust-none", "acct-none"));
-    expect(counts.total).toBe(2);
+    expect(counts.total).toBe(3);
     expect(counts.categories).toEqual([
+      { name: "Candy", count: 1 },
       { name: "Drinks", count: 1 },
       { name: "Snacks", count: 1 },
     ]);
