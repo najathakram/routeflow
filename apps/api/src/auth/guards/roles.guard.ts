@@ -14,7 +14,7 @@ import type { OperatorPermissionGroup } from "@prisma/client";
  * - TENANT_ADMIN satisfies OPERATOR (and itself)
  * - OPERATOR/TENANT_ADMIN with canActAsDriver also satisfies DRIVER
  */
-const ROLE_SATISFIES: Record<UserRole, UserRole[]> = {
+export const ROLE_SATISFIES: Record<UserRole, UserRole[]> = {
   [UserRole.SUPER_ADMIN]: [
     UserRole.SUPER_ADMIN,
     UserRole.TENANT_ADMIN,

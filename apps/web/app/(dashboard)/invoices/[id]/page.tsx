@@ -65,10 +65,12 @@ import {
 } from "@/lib/api/invoices";
 import { isPendingMirrorInvoice, pendingMirrorCopy } from "@/lib/invoice-pending-mirror";
 import { InvoicePreviewToggle } from "./InvoicePreviewToggle";
+import { StatusRibbon } from "./StatusRibbon";
 import { useCounterSaleGate } from "@/lib/api/counter-sale";
 import { isStoreOnly } from "@/lib/counter-sale";
 import { canSendReminder } from "@/lib/invoice-reminder";
 import { canEmailAgain, invoiceSendStateLine, sendsAfterLabel } from "@/lib/invoice-send-state";
+import { PackingSlipButton } from "@/components/PackingSlipButton";
 import { EmailInvoiceAction } from "@/components/invoices/EmailInvoiceAction";
 import { ToCollectChip } from "@/components/ToCollectChip";
 import { useParams, useRouter } from "next/navigation";
@@ -113,6 +115,7 @@ import {
 import { TenantLogo } from "@/components/TenantLogo";
 import { ShipmentCard } from "@/components/ShipmentCard";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { useCreditLimitGuard } from "@/components/CreditLimitGuardDialog";
 import { useTenant } from "@/components/tenant-provider";
 import { isAccountAdmin } from "@/lib/auth";
 import { useAuth } from "@/lib/auth-context";
@@ -235,39 +238,6 @@ function DraftPaymentBadge() {
       <Clock className="h-3 w-3" />
       Draft — unconfirmed
     </span>
-  );
-}
-
-// ─── Status ribbon (diagonal corner badge on invoice doc) ─────────────────────
-
-function StatusRibbon({ status }: { status: InvoiceStatus }) {
-  if (status === "DRAFT") return null;
-
-  const ribbonStyle: Record<string, { bg: string; text: string; label: string }> = {
-    SENT: { bg: "bg-teal-500", text: "text-white", label: "Sent" },
-    VIEWED: { bg: "bg-purple-500", text: "text-white", label: "Viewed" },
-    PARTIAL: { bg: "bg-yellow-500", text: "text-white", label: "Partial" },
-    PAID: { bg: "bg-green-500", text: "text-white", label: "Paid" },
-    VOID: { bg: "bg-red-500", text: "text-white", label: "Void" },
-    OVERDUE: { bg: "bg-red-500", text: "text-white", label: "Overdue" },
-    WRITTEN_OFF: { bg: "bg-stone-500", text: "text-white", label: "Written off" },
-  };
-
-  const r = ribbonStyle[status];
-  if (!r) return null;
-
-  return (
-    <div className="pointer-events-none absolute right-0 top-0 h-24 w-24 overflow-hidden">
-      <div
-        className={cn(
-          "absolute right-[-28px] top-[18px] w-[120px] rotate-45 py-1 text-center text-xs font-bold tracking-wider shadow-sm uppercase",
-          r.bg,
-          r.text,
-        )}
-      >
-        {r.label}
-      </div>
-    </div>
   );
 }
 
@@ -1512,6 +1482,7 @@ export default function InvoiceDetailPage() {
   const sendInvoice = useSendInvoice();
   const sendInvoiceEmail = useSendInvoiceEmail();
   const sendInvoiceReminder = useSendInvoiceReminder();
+  const credit = useCreditLimitGuard(invoice?.customer?.id); // C-2: a send refused for credit
   const voidInvoice = useVoidInvoice();
   const reopenInvoice = useReopenInvoice();
   const recordPayment = useRecordInvoicePayment();
@@ -1781,6 +1752,7 @@ export default function InvoiceDetailPage() {
           });
         },
         onError: (e: any) => {
+          if (credit.caught(e)) return;
           // R5: the API now refuses to claim "sent" when email isn't set up / the send
           // failed. On EMAIL_NOT_CONFIGURED, take the operator straight to Email settings.
           const code = e?.response?.data?.code;
@@ -1825,7 +1797,10 @@ export default function InvoiceDetailPage() {
           variant: "success",
         });
       },
-      onError: (e) => toast({ title: "Failed", description: e.message, variant: "error" }),
+      onError: (e) => {
+        if (credit.caught(e)) return setSendBlocked(null);
+        toast({ title: "Failed", description: e.message, variant: "error" });
+      },
     });
   };
 
@@ -2304,6 +2279,9 @@ export default function InvoiceDetailPage() {
               Print
             </Button>
 
+            {/* IF-6a: packing slip (to pack) from THIS invoice's own lines; hidden without ORDERS/DISPATCH */}
+            <PackingSlipButton invoiceId={invoice.id} />
+
             {/* PDF Download — always available */}
             <Button
               size="sm"
@@ -2773,7 +2751,11 @@ export default function InvoiceDetailPage() {
 
           {/* Adjust prices Panel */}
           {showAdjustPanel && (
-            <AdjustPricesPanel invoice={invoice} onClose={() => setShowAdjustPanel(false)} />
+            <AdjustPricesPanel
+              invoice={invoice}
+              onClose={() => setShowAdjustPanel(false)}
+              onCreditRefused={credit.caught}
+            />
           )}
         </div>
 
@@ -3295,6 +3277,7 @@ export default function InvoiceDetailPage() {
         </p>
       </Modal>
 
+      {credit.dialog}
       <NoEmailModal
         reason={sendBlocked}
         onClose={() => setSendBlocked(null)}

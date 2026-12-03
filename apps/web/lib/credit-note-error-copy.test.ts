@@ -1,6 +1,7 @@
 import { CREDIT_NOTE_ERROR_CODES } from "@routeflow/types";
 import {
   CREDIT_NOTE_ERROR_COPY,
+  RETURN_ALREADY_REFUNDED_COPY,
   RETURN_NOTHING_BILLED_COPY,
   RETURN_REFUND_BASIS_CHANGED_COPY,
   RETURN_REFUND_OVER_LINE_HEADROOM_COPY,
@@ -126,6 +127,8 @@ describe("SA-740r2: the refund refusals have fixed copy that names the exits", (
     ["REFUND_PAID_WITH_STORE_CREDIT", REFUND_PAID_WITH_STORE_CREDIT_COPY],
     ["REFUND_EXCEEDS_CASH_PAID", REFUND_EXCEEDS_CASH_PAID_COPY],
     ["RETURN_REFUND_BASIS_CHANGED", RETURN_REFUND_BASIS_CHANGED_COPY],
+    ["RETURN_NOTHING_BILLED", RETURN_NOTHING_BILLED_COPY],
+    ["RETURN_ALREADY_REFUNDED", RETURN_ALREADY_REFUNDED_COPY],
   ])("%s is mapped to its fixed copy, never the server text", (code, copy) => {
     expect(refundErrorMessage(err(code), "other")).toBe(copy);
     expect(copy).not.toMatch(/RAW SERVER/);
@@ -134,7 +137,6 @@ describe("SA-740r2: the refund refusals have fixed copy that names the exits", (
   it("the exit of a refused STANDARD refund is store credit when billable, else cancel the return", () => {
     expect(REFUND_NEEDS_PAID_INVOICE_COPY).toMatch(/store credit/i);
     expect(REFUND_NEEDS_PAID_INVOICE_COPY).toMatch(/cancel the return/i);
-    expect(RETURN_NOTHING_BILLED_COPY).toMatch(/cancel the return/i);
     expect(RETURN_REFUND_OVER_LINE_HEADROOM_COPY).toMatch(/store credit/i);
     expect(RETURN_REFUND_OVER_LINE_HEADROOM_COPY).toMatch(/cancel the return/i);
     expect(RETURN_MIXED_UNIT_PRODUCT_COPY).toMatch(/cancel the return/i);
@@ -147,11 +149,23 @@ describe("SA-740r2: the refund refusals have fixed copy that names the exits", (
       REFUND_EXCEEDS_CASH_PAID_COPY,
       RETURN_REFUND_BASIS_CHANGED_COPY,
       RETURN_NOTHING_BILLED_COPY,
+      RETURN_ALREADY_REFUNDED_COPY,
       RETURN_REFUND_OVER_LINE_HEADROOM_COPY,
       RETURN_MIXED_UNIT_PRODUCT_COPY,
     ]) {
       expect(copy).not.toMatch(/outside RouteFlow|manually/i);
     }
+  });
+
+  // Amendment 2 case 16 (R-738 MINOR 2): the goods of these returns are received and restocked; cancelling would undo that
+  it.each([
+    ["RETURN_NOTHING_BILLED", RETURN_NOTHING_BILLED_COPY],
+    ["RETURN_ALREADY_REFUNDED", RETURN_ALREADY_REFUNDED_COPY],
+  ])("%s copy never says cancel, and says to leave the return as received", (_code, copy) => {
+    expect(copy).not.toMatch(/cancel/i);
+    expect(copy).toMatch(
+      /Leave the return as received: the goods stay in stock and nothing more is owed\.$/,
+    );
   });
 });
 

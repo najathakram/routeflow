@@ -3,12 +3,13 @@ import { Document, Page, Text, View, StyleSheet } from "@react-pdf/renderer";
 import type { PackingSlipPage } from "./packing-slip-data";
 
 /**
- * Packing slips (#3168): one Page per order. Quantities only: this document must never print a money
+ * Packing slips (#3168): one Page per order or invoice (IF-6a: the header names which). Quantities only: this document must never print a money
  * field (see packing-slip-data.ts and its spec).
  */
 const styles = StyleSheet.create({
   page: { padding: 36, fontSize: 10, fontFamily: "Helvetica", color: "#111" },
-  title: { fontSize: 18, fontWeight: "bold", marginBottom: 4 },
+  title: { fontSize: 18, fontWeight: "bold", marginBottom: 2 },
+  heading: { fontSize: 11, color: "#333", marginBottom: 10 },
   row: { flexDirection: "row", justifyContent: "space-between", marginBottom: 14 },
   label: { fontSize: 8, color: "#666", marginBottom: 2 },
   block: { flex: 1 },
@@ -23,8 +24,9 @@ export function PackingSlipPdfTemplate({ pages }: { pages: PackingSlipPage[] }) 
   return (
     <Document>
       {pages.map((p) => (
-        <Page key={p.orderId} size="LETTER" style={styles.page}>
-          <Text style={styles.title}>Packing slip</Text>
+        <Page key={p.documentId} size="LETTER" style={styles.page}>
+          <Text style={styles.title}>Packing slip (to pack)</Text>
+          <Text style={styles.heading}>{p.heading}</Text>
           <View style={styles.row}>
             <View style={styles.block}>
               <Text style={styles.label}>FROM</Text>
@@ -44,7 +46,9 @@ export function PackingSlipPdfTemplate({ pages }: { pages: PackingSlipPage[] }) 
               ))}
             </View>
             <View style={styles.block}>
-              <Text style={styles.label}>ORDER</Text>
+              <Text style={styles.label}>
+                {p.heading.startsWith("For invoice") ? "INVOICE" : "ORDER"}
+              </Text>
               <Text>{p.orderNumber}</Text>
               {p.carrier ? <Text>Carrier: {p.carrier}</Text> : null}
               {p.trackingNumber ? <Text>Tracking: {p.trackingNumber}</Text> : null}
@@ -53,7 +57,7 @@ export function PackingSlipPdfTemplate({ pages }: { pages: PackingSlipPage[] }) 
           <View style={styles.th}>
             <Text style={styles.colName}>Item</Text>
             <Text style={styles.colSku}>SKU</Text>
-            <Text style={styles.colQty}>Qty</Text>
+            <Text style={styles.colQty}>To pack</Text>
           </View>
           {p.lines.map((l, i) => (
             <View key={i} style={styles.tr} wrap={false}>

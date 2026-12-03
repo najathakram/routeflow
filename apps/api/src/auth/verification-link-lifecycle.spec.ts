@@ -212,7 +212,7 @@ describe("verification link lifecycle", () => {
     });
 
     it("resend sends nothing", async () => {
-      const sent = await tenants.resendVerification("owner@acme.example");
+      const sent = await tenants.sendVerificationAgain("owner@acme.example");
       expect(sent).toBe(false);
       expect(email.send).not.toHaveBeenCalled();
       expect(jwt.sign).not.toHaveBeenCalled();
@@ -222,7 +222,7 @@ describe("verification link lifecycle", () => {
   it("resend still sends for a signup admin who never signed in", async () => {
     (prisma.user.findFirst as jest.Mock).mockResolvedValue(base);
     (prisma.user.findUnique as jest.Mock).mockResolvedValue(base);
-    expect(await tenants.resendVerification("owner@acme.example")).toBe(true);
+    expect(await tenants.sendVerificationAgain("owner@acme.example")).toBe(true);
     expect(email.send).toHaveBeenCalledTimes(1);
   });
 
@@ -243,7 +243,7 @@ describe("verification link lifecycle", () => {
     });
 
     it("REG-B448: resend sends no new link", async () => {
-      const sent = await tenants.resendVerification("owner@acme.example");
+      const sent = await tenants.sendVerificationAgain("owner@acme.example");
       expect(sent).toBe(false);
       expect(email.send).not.toHaveBeenCalled();
       expect(jwt.sign).not.toHaveBeenCalled();
@@ -260,7 +260,7 @@ describe("verification link lifecycle", () => {
     it("REG-B448: a pre-row account that is not alone in its business gets no link", async () => {
       linkRows(0, 0);
       (prisma.user.count as jest.Mock).mockResolvedValue(2);
-      expect(await tenants.resendVerification("owner@acme.example")).toBe(false);
+      expect(await tenants.sendVerificationAgain("owner@acme.example")).toBe(false);
       expect(email.send).not.toHaveBeenCalled();
       (prisma.user.findUnique as jest.Mock).mockResolvedValue(base);
       jwt.verify.mockReturnValue({ sub: "user-1", type: "email_verify", tenantId: "t" });
@@ -276,7 +276,7 @@ describe("verification link lifecycle", () => {
     it("resend locks the account, then rotates the link: burns the live row, writes a new one, the JWT carries its id", async () => {
       (prisma.user.findFirst as jest.Mock).mockResolvedValue(base);
       (prisma.user.findUnique as jest.Mock).mockResolvedValue(base);
-      expect(await tenants.resendVerification("owner@acme.example")).toBe(true);
+      expect(await tenants.sendVerificationAgain("owner@acme.example")).toBe(true);
       const sql = rawSql();
       expect(sql[0]).toBe(`SELECT 1 FROM "User" WHERE id = ? FOR UPDATE`);
       expect(sql[1]).toMatch(/^UPDATE "UserEmailVerificationToken" SET "usedAt"/);
@@ -319,7 +319,7 @@ describe("verification link lifecycle", () => {
       (prisma.user.count as jest.Mock).mockResolvedValue(1);
       (prisma.user.findFirst as jest.Mock).mockResolvedValue(base);
       (prisma.user.findUnique as jest.Mock).mockResolvedValue(base);
-      expect(await tenants.resendVerification("owner@acme.example")).toBe(true);
+      expect(await tenants.sendVerificationAgain("owner@acme.example")).toBe(true);
       jwt.verify.mockReturnValue({ sub: "user-1", type: "email_verify", tenantId: "t" });
       await expect(auth.verifyEmailAndLogin("t")).resolves.toHaveProperty("accessToken");
     });

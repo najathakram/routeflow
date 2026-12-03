@@ -65,6 +65,7 @@ const EXEMPT: Record<string, Reason> = {
   "apps/api/prisma/seed.ts": "test-slug-only",
   "apps/api/scripts/apply-rls.js": "schema-only",
   "apps/api/scripts/audit-buyer-verification-grandfather.mjs": "read-only",
+  "apps/api/scripts/audit-release-check.ts": "read-only",
   "apps/api/scripts/audit-tenant-entitlements.mjs": "read-only",
   "apps/api/scripts/backfill-invoices.js": "localhost-url",
   "apps/api/scripts/backup-production.mjs": "read-only",
@@ -76,6 +77,7 @@ const EXEMPT: Record<string, Reason> = {
   "apps/api/scripts/check-discrepancies.js": "read-only",
   "apps/api/scripts/check-tenant-logo.js": "read-only",
   "apps/api/scripts/census-base-label-row621.mjs": "read-only",
+  "apps/api/scripts/census-operator-deny-lists-w1496.mjs": "read-only", // W-1496 T3a R8: counts only, default_transaction_read_only = on, each query READ ONLY then ROLLBACK
   "apps/api/scripts/census-partial-invoice-unbooked-sa962.mjs": "read-only", // SA-962 G5 / A-1: counts only, default_transaction_read_only = on, each query READ ONLY then ROLLBACK
   "apps/api/scripts/census-stored-line-pack-sa1097.mjs": "read-only", // W-867 SA-1097: counts only, BEGIN READ ONLY then ROLLBACK, statement_timeout set
   "apps/api/scripts/data-questions-report.mjs": "read-only",
@@ -174,6 +176,9 @@ const EXEMPT: Record<string, Reason> = {
   "apps/api/scripts/t6-null-rows-report.mjs": "read-only",
   "apps/api/scripts/tidy-regulated-categories.mjs": "test-slug-only",
   "apps/api/scripts/ux-audit-seed.js": "test-slug-only",
+  // In scope only through merge-desk.mjs's import (the never-merge list, R-751); it reads and writes
+  // GitHub PR state through gh, never a database.
+  "scripts/ci/refresh-merge-refs.mjs": "not-a-db-client",
   "scripts/data-integrity-report.mjs": "read-only",
   "scripts/f07-conservation-report.mjs": "read-only",
   // Computed import() loads only the risk-path classifier; its one write is a markdown report file.

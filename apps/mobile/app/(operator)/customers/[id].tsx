@@ -227,6 +227,18 @@ export default function CustomerDetailScreen() {
               ) : null}
               <Pressable
                 style={styles.actionBtn}
+                onPress={() =>
+                  router.push({
+                    pathname: "/(operator)/payments/record",
+                    params: { customerId: id, customerName: customer.businessName },
+                  } as any)
+                }
+              >
+                <Ionicons name="wallet-outline" size={16} color={ios.brand} />
+                <Text style={styles.actionText}>Record payment</Text>
+              </Pressable>
+              <Pressable
+                style={styles.actionBtn}
                 onPress={() => router.push(`/(operator)/customers/${id}/addresses`)}
               >
                 <Ionicons name="location-outline" size={16} color={ios.brand} />

@@ -89,6 +89,9 @@ function make(
     invoices?: any[];
     draft?: any;
     createHook?: (data: any, attempt: number) => void;
+    /** PR-I: PaymentDueService.noticeFacts (null = no card prompt, the default) and the notice switch. */
+    facts?: (tenantId: string) => Promise<unknown>;
+    switchOn?: boolean;
   } = {},
 ) {
   const invoices: any[] = [...(opts.invoices ?? [])];
@@ -129,8 +132,10 @@ function make(
       ),
     },
     $executeRaw: jest.fn(async () => 1),
+    $queryRaw: jest.fn(async () => (opts.switchOn ? [{ value: "on" }] : [])),
     $transaction: jest.fn(async (fn: any) => fn(prisma)),
   };
+  const paymentDue = { noticeFacts: jest.fn(opts.facts ?? (async () => null)) };
   const builder = {
     build: jest.fn(async () => opts.draft ?? DRAFT),
   } as unknown as RfInvoiceBuilder;
@@ -140,8 +145,9 @@ function make(
     prisma,
     builder,
     mailer,
+    paymentDue,
   ) as RfInvoiceIssuerService;
-  return { svc, prisma, builder, invoices, audits, mailer };
+  return { svc, prisma, builder, invoices, audits, mailer, paymentDue };
 }
 
 const writes = (prisma: any) =>
@@ -579,9 +585,110 @@ describe("RfInvoiceIssuerService", () => {
     const summary = await svc.runIssueDue(NOW);
     expect(summary).toMatchObject({ failed: 1, unpriced: [] });
   });
+
+  // B1250: the generic failure branch only logged, so a failed issue left the office no notice.
+  it("B1250: a failed issue raises ONE RF_INVOICE_ISSUE_FAILED notice per period; a rerun adds none", async () => {
+    const { svc, audits, invoices } = make({
+      subs: [sub()],
+      createHook: () => {
+        throw new Error("boom: internal detail");
+      },
+    });
+    const first = await svc.runIssueDue(NOW);
+    const second = await svc.runIssueDue(NOW);
+    expect(invoices).toHaveLength(0);
+    expect(first.failed).toBe(1);
+    expect(second.failed).toBe(1);
+    const notices = audits.filter((a) => a.action === "RF_INVOICE_ISSUE_FAILED");
+    expect(notices).toHaveLength(1);
+    expect(notices[0].tenantId).toBe("tenant-acme");
+    const text = String(notices[0].meta?.message);
+    expect(text).toMatch(/No RouteFlow invoice was issued/);
+    expect(text).not.toContain("internal detail");
+    expect(text).not.toContain("tenant-acme");
+  });
+
+  it("B1250: a read error before issuing (card-prompt facts) also raises the notice, for that tenant only", async () => {
+    const h = make({
+      subs: [sub(), sub({ tenantId: "tenant-other" })],
+      facts: async (t) => {
+        if (t === "tenant-acme") throw new Error("planner read failed");
+        return null;
+      },
+    });
+    const r = await h.svc.runIssueDue(NOW);
+    expect(r).toMatchObject({ issued: 1, failed: 1 });
+    const notices = h.audits.filter((a) => a.action === "RF_INVOICE_ISSUE_FAILED");
+    expect(notices.map((a) => a.tenantId)).toEqual(["tenant-acme"]);
+  });
+
+  it("B1250: a successful run raises no failure notice", async () => {
+    const { svc, audits } = make({ subs: [sub()] });
+    const r = await svc.runIssueDue(NOW);
+    expect(r).toMatchObject({ issued: 1, failed: 0 });
+    expect(audits.filter((a) => a.action === "RF_INVOICE_ISSUE_FAILED")).toHaveLength(0);
+  });
 });
 
 // SA-744r2 (row 80): windows follow the owner's calendar. Red rows are the spec's master values.
+describe("AUTOPAY-1 PR-I: RouteFlow invoices yield to the card prompt", () => {
+  const OLD_MODE = process.env.RF_INVOICING_MODE;
+  beforeEach(() => {
+    process.env.RF_INVOICING_MODE = "live";
+  });
+  afterAll(() => {
+    if (OLD_MODE === undefined) delete process.env.RF_INVOICING_MODE;
+    else process.env.RF_INVOICING_MODE = OLD_MODE;
+  });
+  // Tier A: the owner's billing start, typed back on or after PAYMENT_NOTICE_OWNER_START_SINCE
+  const prompted = {
+    view: { due: true, cardNeeded: false },
+    billingStartOverrideAt: new Date("2026-11-30T12:00:00.000Z"),
+  };
+
+  it("I.1: a prompted business (in the audience, due or cardNeeded) is not issued an invoice", async () => {
+    for (const facts of [prompted, { ...prompted, view: { due: false, cardNeeded: true } }]) {
+      const h = make({ subs: [sub()], facts: async () => facts });
+      const r = await h.svc.runIssueDue(NOW);
+      expect(r).toMatchObject({ issued: 0, failed: 0, yielded: ["tenant-acme"] });
+      expect(h.prisma.rfInvoice.create).not.toHaveBeenCalled();
+      expect(h.audits).toEqual([]); // no notice per run (L-401): the summary records it
+      expect(h.paymentDue.noticeFacts).toHaveBeenCalledWith("tenant-acme", NOW);
+    }
+  });
+
+  it("I.1: the notice switch (Tier B) brings a business with no owner start into the audience", async () => {
+    const noStart = async () => ({ ...prompted, billingStartOverrideAt: null });
+    const on = make({ subs: [sub()], facts: noStart, switchOn: true });
+    expect(await on.svc.runIssueDue(NOW)).toMatchObject({ issued: 0, yielded: ["tenant-acme"] });
+    const off = make({ subs: [sub()], facts: noStart });
+    expect(await off.svc.runIssueDue(NOW)).toMatchObject({ issued: 1, yielded: [] });
+  });
+
+  it("I.2: a NEEDS_RULING business still gets its invoice", async () => {
+    // a NEEDS_RULING (or non-PRODUCTION) business reads neither due nor cardNeeded, so noticeFacts is null
+    const h = make({ subs: [sub()], facts: async () => null, switchOn: true });
+    expect(await h.svc.runIssueDue(NOW)).toMatchObject({ issued: 1, yielded: [] });
+    // and a prompt read outside the audience (an owner start before the since date, switch off) is no yield
+    const early = { ...prompted, billingStartOverrideAt: new Date("2026-11-29T23:59:59.000Z") };
+    const out = make({ subs: [sub()], facts: async () => early });
+    expect(await out.svc.runIssueDue(NOW)).toMatchObject({ issued: 1, yielded: [] });
+  });
+
+  it("I.2: a noticeFacts read error issues nothing for that tenant (counted failed, retried next run)", async () => {
+    const h = make({
+      subs: [sub(), sub({ tenantId: "tenant-other" })],
+      facts: async (t) => {
+        if (t === "tenant-acme") throw new Error("planner read failed");
+        return null;
+      },
+    });
+    const r = await h.svc.runIssueDue(NOW);
+    expect(r).toMatchObject({ issued: 1, failed: 1, yielded: [] });
+    expect(h.invoices.map((i) => i.tenantId)).toEqual(["tenant-other"]);
+  });
+});
+
 describe("SA-744r2: calendar windows in the issuer", () => {
   const OLD_MODE = process.env.RF_INVOICING_MODE;
   beforeEach(() => {
