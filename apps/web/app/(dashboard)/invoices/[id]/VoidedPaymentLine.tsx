@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { roundMoney } from "@routeflow/pricing";
 import type { InvoicePayment } from "@/lib/api/invoices";
 import { fmtDate } from "@/lib/formatting";
 import { useReadOnlyGate } from "@/lib/read-only-gate";
@@ -24,7 +25,7 @@ export function VoidedPaymentLine({
 }) {
   const gate = useReadOnlyGate();
   if (!payment.voidedAt && !canRecordAgain) return null;
-  const again = Math.min(Number(payment.amount), balanceDue);
+  const again = roundMoney(Math.min(Number(payment.amount), balanceDue));
   return (
     <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-navy/70">
       {payment.voidedAt && <span>Voided {fmtDate(payment.voidedAt)}</span>}
