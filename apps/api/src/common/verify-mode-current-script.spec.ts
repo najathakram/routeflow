@@ -92,11 +92,21 @@ describe("verify-mode-current.mjs: the verify mode comes from the always-current
 
   afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
-  function resolveMode(opts: { env?: Record<string, string>; refs?: string; branch?: string }) {
+  function resolveMode(opts: {
+    env?: Record<string, string>;
+    refs?: string;
+    branch?: string;
+    args?: string[];
+  }) {
     const branch = opts.branch ?? git(lane, "rev-parse", "--abbrev-ref", "HEAD");
     return spawnSync(
       process.execPath,
-      [path.join(lane, "scripts/verify-mode-current.mjs"), "--branch", branch],
+      [
+        path.join(lane, "scripts/verify-mode-current.mjs"),
+        ...(opts.args ?? []),
+        "--branch",
+        branch,
+      ],
       {
         cwd: lane,
         encoding: "utf8",
@@ -164,6 +174,74 @@ describe("verify-mode-current.mjs: the verify mode comes from the always-current
   it("the fallback still honours FULL_VERIFY=1", () => {
     const r = resolveMode({ refs: pushLine("feat/x"), env: { RF_OPS_TREE: "", FULL_VERIFY: "1" } });
     expect(r.stdout.trim()).toBe("full");
+  });
+
+  // R-1410 (#4949): the mode word alone left verify-turbo judging a detached tree as "HEAD" (planAll, full scope). The
+  // resolver also prints the branch the push is judged by, and the hook exports it as RF_VERIFY_BRANCH.
+  it("--print-branch: a detached tree prints the branch it pushes, a pushed master wins, a named checkout keeps its name", () => {
+    git(lane, "checkout", "-q", "--detach");
+    expect(resolveMode({ refs: pushLine("fix/y"), args: ["--print-branch"] }).stdout.trim()).toBe(
+      "fix/y",
+    );
+    expect(
+      resolveMode({
+        refs: pushLine("fix/y") + pushLine("master"),
+        args: ["--print-branch"],
+      }).stdout.trim(),
+    ).toBe("master");
+    expect(resolveMode({ refs: "", args: ["--print-branch"] }).stdout.trim()).toBe("HEAD");
+    expect(
+      resolveMode({
+        refs: pushLine("fix/y"),
+        branch: "feat/named",
+        args: ["--print-branch"],
+      }).stdout.trim(),
+    ).toBe("feat/named");
+  });
+
+  it("--print-branch with no ops tree reads the pushed refs with this tree's own copy (a static fallback stays static)", () => {
+    git(lane, "checkout", "-q", "--detach");
+    for (const f of OPS_FILES) copyIn(lane, f); // a current own copy with what it imports
+    const r = resolveMode({
+      refs: pushLine("fix/y"),
+      args: ["--print-branch"],
+      env: { RF_OPS_TREE: "" },
+    });
+    expect(r.stdout.trim()).toBe("fix/y");
+    expect(r.status).toBe(0);
+  });
+
+  it("--print-branch: an ops copy that predates it (answers a mode word) is not a branch; this tree's own copy reads the refs", () => {
+    fs.writeFileSync(path.join(ops, "scripts/verify-mode.mjs"), 'console.log("static");\n');
+    commitAll(ops, "pre-print-branch master");
+    git(ops, "update-ref", "refs/remotes/origin/master", git(ops, "rev-parse", "HEAD"));
+    git(lane, "checkout", "-q", "--detach");
+    for (const f of OPS_FILES) copyIn(lane, f);
+    const r = resolveMode({ refs: pushLine("fix/y"), args: ["--print-branch"] });
+    expect(r.stdout.trim()).toBe("fix/y");
+  });
+
+  it("--print-branch with no ops tree and an own copy that cannot read refs keeps the checkout name, never a guess", () => {
+    git(lane, "checkout", "-q", "--detach");
+    const r = resolveMode({
+      refs: pushLine("fix/y"),
+      args: ["--print-branch"],
+      env: { RF_OPS_TREE: "" },
+    });
+    expect(r.stdout.trim()).toBe("HEAD");
+    expect(r.status).toBe(0);
+  });
+
+  it(".husky/pre-push exports the resolved branch as RF_VERIFY_BRANCH before the verify runs", () => {
+    const hook = fs.readFileSync(HOOK, "utf8");
+    expect(hook).toContain(
+      'verify_branch="$(printf \'%s\\n\' "$refs" | node scripts/verify-mode-current.mjs --print-branch --branch "$branch")" || verify_branch=""',
+    );
+    expect(hook).toMatch(/export RF_VERIFY_BRANCH="\$verify_branch"/);
+    expect(hook.indexOf("export RF_VERIFY_BRANCH")).toBeGreaterThan(-1);
+    expect(hook.indexOf("export RF_VERIFY_BRANCH")).toBeLessThan(
+      hook.indexOf("node scripts/verify-gate.mjs run"),
+    );
   });
 
   it(".husky/pre-push asks the current copy with the pushed refs, and an unknown answer is static", () => {

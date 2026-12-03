@@ -199,6 +199,11 @@ tree="$(git rev-parse HEAD^{tree} 2>/dev/null || echo none)"
 # ALWAYS-CURRENT master copy (scripts/verify-mode-current.mjs asks the ops tree's verify-mode.mjs about this tree, with
 # the pushed refs, so a detached tree is judged by the branch it pushes). A tree's own old commit no longer decides.
 # Only an explicit `full` runs everything; a failed call or any other answer is `static`, never full.
+# R-1410: the mode word alone is not enough. verify-turbo's lane and scope and verify-chain's diff read the checked-out
+# branch, which a detached tree reports as "HEAD" (every suite). Export the branch the push is judged by, from the same
+# current copy; scripts/lib/verify-scope.mjs resolveVerifyBranch uses it only for a detached checkout.
+verify_branch="$(printf '%s\n' "$refs" | node scripts/verify-mode-current.mjs --print-branch --branch "$branch")" || verify_branch=""
+if [ -n "$verify_branch" ]; then export RF_VERIFY_BRANCH="$verify_branch"; else unset RF_VERIFY_BRANCH; fi
 verify_mode="$(printf '%s\n' "$refs" | node scripts/verify-mode-current.mjs --branch "$branch")" || verify_mode=static
 case "$verify_mode" in
   fast) export RF_VERIFY_MODE=fast ;;

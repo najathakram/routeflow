@@ -17,7 +17,12 @@
 // FULL_VERIFY=1 still give `full`. RF_OPS_TREE=local asks this tree's own copy (a builder testing a
 // verify-mode change), with the same fallback.
 //
-// usage: <pre-push lines> | node scripts/verify-mode-current.mjs [--branch <name>]
+// --print-branch (R-1410): print the branch the push is judged by instead of the mode, from the same copy. The hook
+// exports it as RF_VERIFY_BRANCH, so verify-turbo's lane and scope and verify-chain's diff judge a detached tree by the
+// branch it pushes, not by "HEAD" (which plans every suite). If the current copy cannot answer, this tree's own
+// `effectiveBranch` reads the pushed refs; a copy without it keeps the checkout name.
+//
+// usage: <pre-push lines> | node scripts/verify-mode-current.mjs [--print-branch] [--branch <name>]
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -33,10 +38,14 @@ export function fallbackMode(env = process.env) {
   return env.CI || env.FULL_VERIFY === "1" ? "full" : "static";
 }
 
-/** Ask one copy of verify-mode.mjs about OWN_ROOT. The mode word, or null. */
-function ask(script, branch, refs) {
+/** A branch name the hook may export: one token, no whitespace or shell metacharacters. */
+const BRANCH_NAME = /^[A-Za-z0-9._/@+-]+$/;
+
+/** Ask one copy of verify-mode.mjs about OWN_ROOT. The mode word (or, with printBranch, the branch), or null. */
+function ask(script, branch, refs, printBranch = false) {
   const args = [script, "--root", OWN_ROOT, "--refs-stdin"];
   if (branch) args.push("--branch", branch);
+  if (printBranch) args.push("--print-branch");
   const r = spawnSync(process.execPath, args, {
     cwd: OWN_ROOT,
     encoding: "utf8",
@@ -45,10 +54,20 @@ function ask(script, branch, refs) {
     windowsHide: true,
   });
   const word = (r.stdout ?? "").trim().split(/\s+/).pop();
-  return r.status === 0 && MODES.has(word) ? word : null;
+  if (r.status !== 0) return null;
+  // a copy that predates --print-branch answers with a mode word: that is no branch name
+  if (printBranch) return word && BRANCH_NAME.test(word) && !MODES.has(word) ? word : null;
+  return MODES.has(word) ? word : null;
+}
+
+/** The fallback branch: this tree's own copy asked the same way, else the checkout name as given. */
+function ownBranch(branch, refs) {
+  const own = join(OWN_ROOT, "scripts", "verify-mode.mjs");
+  return (existsSync(own) ? ask(own, branch, refs, true) : null) ?? branch ?? "";
 }
 
 function main() {
+  const printBranch = process.argv.includes("--print-branch");
   const i = process.argv.indexOf("--branch");
   const branch = i !== -1 ? process.argv[i + 1] : null;
   const refs = process.stdin.isTTY ? "" : readFileSync(0, "utf8");
@@ -68,6 +87,15 @@ function main() {
   if (script && !existsSync(script)) {
     why = `${script} is missing`;
     script = null;
+  }
+  if (printBranch) {
+    const b = script ? ask(script, branch, refs, true) : null;
+    if (!b)
+      console.error(
+        `verify-mode: the current copy could not name the branch (${why ?? `${script} gave no answer`}); reading it here.`,
+      );
+    console.log(b ?? ownBranch(branch, refs));
+    return;
   }
   let mode = script ? ask(script, branch, refs) : null;
   if (script && !mode) why = `${script} gave no answer`;

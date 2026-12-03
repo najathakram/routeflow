@@ -75,5 +75,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const root = resolve(arg("--root") ?? ROOT);
   const refs = process.argv.includes("--refs-stdin") ? readFileSync(0, "utf8") : "";
   const branch = effectiveBranch(arg("--branch") ?? currentBranch(root), refs);
-  console.log(resolveVerifyMode({ env: process.env, branch, mergeBase: mergeBaseSha(root) }));
+  // R-1410: --print-branch prints the branch the push is judged by (the hook exports it as RF_VERIFY_BRANCH).
+  if (process.argv.includes("--print-branch")) console.log(branch ?? "");
+  else console.log(resolveVerifyMode({ env: process.env, branch, mergeBase: mergeBaseSha(root) }));
 }
