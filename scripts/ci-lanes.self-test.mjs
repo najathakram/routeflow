@@ -318,14 +318,16 @@ check(
   [true, true],
 );
 // PR-2 (2026-11-30): the final `Verify` job is the desk's gate. It needs the lanes, runs even when one
-// failed (always()), and is green only on a lanes result of exactly "success".
+// failed (!cancelled(): a run cancelled as superseded drops its Verify, 12-03), and is green only on
+// a lanes result of exactly "success".
 const verifyJob = job("verify");
 check(
-  "WI2 the final job is `verify:` named exactly Verify, needs lanes, always(), red unless success",
+  "WI2 the final job is `verify:` named exactly Verify, needs lanes, !cancelled(), red unless success",
   [
     /^\s{4}name: Verify\s*$/m.test(verifyJob),
     /^\s{4}needs: lanes\s*$/m.test(verifyJob),
-    /always\(\) && \(/.test(verifyJob),
+    /^\s{6}!cancelled\(\) && \(/m.test(verifyJob) &&
+      !/always\(\)/.test(verifyJob.replace(/^\s*#.*$/gm, "")),
     /LANES_RESULT: \$\{\{ needs\.lanes\.result \}\}/.test(verifyJob),
     /if \[ "\$LANES_RESULT" != "success" \]; then/.test(verifyJob) && /exit 1/.test(verifyJob),
     /npm (ci|run verify)/.test(verifyJob),
