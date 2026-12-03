@@ -208,7 +208,9 @@ export const isReceived = (po: Pick<PurchaseOrder, "status">) =>
   po.status === "PARTIAL" || po.status === "RECEIVED";
 
 /** Can this PO be edited at all? (CLOSED can't.) */
-export const isEditable = (po: Pick<PurchaseOrder, "status">) => po.status !== "CLOSED";
+// W-1477 S2b: a cancelled PO is as final as a closed one.
+export const isEditable = (po: Pick<PurchaseOrder, "status">) =>
+  po.status !== "CLOSED" && po.status !== "CANCELLED";
 
 /** Explain the API's refusals in operator terms; null = not one we know, show the server text. */
 export function explainEditError(err: unknown): string | null {

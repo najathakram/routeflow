@@ -456,6 +456,57 @@ describe("SettingsBillingController.prorationPreview — says how the add-on is 
   );
 });
 
+// AUTOPAY-1 PR-A1: an ACTIVE business with no card may pay the plan it holds once billing.activeNoCardPayNow is on (the
+// verdict turns eligible, reason active_no_card). Picking a plan stays refused: the pick is not part of A1.
+describe("AUTOPAY-1 PR-A1: the checkout gate for an ACTIVE business with no card", () => {
+  const ACTIVE_NO_CARD = (eligible: boolean) => ({ eligible, reason: "active_no_card" });
+  const caught = async (p: Promise<unknown>) => {
+    try {
+      await p;
+    } catch (e) {
+      return e as any;
+    }
+    throw new Error("expected a rejection");
+  };
+
+  it("A1.8 card-first on, switch on, ACTIVE no card, a planKey: refused PLAN_PICK_ASK_FOR_LINK (a coded 409)", async () => {
+    const { controller, billing } = make({ selfPay: ACTIVE_NO_CARD(true), cardFirst: true });
+    await controller.createCheckout(
+      { tenantId: "t1", sub: "u1", role: "TENANT_ADMIN" } as any,
+      { planKey: "CORE" } as any,
+    );
+    const gate = billing.createCheckoutSession.mock.calls[0][1].pick.gate as () => Promise<void>;
+    const e = await caught(gate());
+    expect(e.getStatus()).toBe(409);
+    expect(e.getResponse()).toMatchObject({ code: "PLAN_PICK_ASK_FOR_LINK" });
+  });
+
+  it("A1.8 the same business with no planKey (bodyless Pay now) opens its session, marked Pay now (fix 1, A1.13)", async () => {
+    const { controller, billing } = make({ selfPay: ACTIVE_NO_CARD(true), cardFirst: true });
+    await controller.createCheckout({ tenantId: "t1", sub: "u1", role: "TENANT_ADMIN" } as any);
+    expect(billing.createCheckoutSession).toHaveBeenCalledWith("t1", {
+      surface: "TENANT_SELF",
+      payNow: "active_no_card",
+    });
+  });
+
+  it("A1.13 guard: a trial-ended bodyless Pay now carries no marker (the call is today's)", async () => {
+    const { controller, billing } = make({ selfPay: { eligible: true, reason: "trial_expired" } });
+    await controller.createCheckout({ tenantId: "t1", sub: "u1", role: "TENANT_ADMIN" } as any);
+    expect(billing.createCheckoutSession).toHaveBeenCalledWith("t1", { surface: "TENANT_SELF" });
+  });
+
+  it("A1.5 guard: switch off, bodyless checkout for an ACTIVE business with no card stays 403 active_no_card", async () => {
+    const { controller, billing } = make({ selfPay: ACTIVE_NO_CARD(false) });
+    const e = await caught(
+      controller.createCheckout({ tenantId: "t1", sub: "u1", role: "TENANT_ADMIN" } as any),
+    );
+    expect(e.getStatus()).toBe(403);
+    expect(e.getResponse()).toMatchObject({ reason: "active_no_card" });
+    expect(billing.createCheckoutSession).not.toHaveBeenCalled();
+  });
+});
+
 // AUTOPAY-1 W2 item 9 (SA ruling on R-644): the quote names CHECKOUT only where checkout would admit the pick. It asks
 // checkout's own admission (`checkoutGate`), so a business the gate sends to Stripe but checkout refuses gets that refusal
 // on the quote, with no figure and no date, instead of "pay $X" followed by a 403.

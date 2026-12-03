@@ -29,6 +29,7 @@ import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { describeDb } from "../../common/testing/db-spec";
 import { OFFICE_MARKED_NOTE } from "../../orders/office-evidence-completion";
 import { orderStockReference } from "../../orders/order-stock";
+import { readInvoiceRevisions } from "../invoice-revisions";
 import { buildInvoiceLedHarness } from "./testing/invoice-led-db-harness";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -658,12 +659,15 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
         reason: null,
         totalBefore: 50,
         totalAfter: 40,
-        before: {
-          lines: [expect.objectContaining({ orderItemId: s.lineA.id, qty: 10, subtotal: 50 })],
-        },
-        after: {
-          lines: [expect.objectContaining({ orderItemId: s.lineA.id, qty: 8, subtotal: 40 })],
-        },
+        // IF-2b: before / after are the full revision figures (every line and header value), not the sale's narrower copy.
+        before: expect.objectContaining({
+          lines: [expect.objectContaining({ productId: s.pA.id, qty: 10, subtotal: 50 })],
+          total: 50,
+        }),
+        after: expect.objectContaining({
+          lines: [expect.objectContaining({ productId: s.pA.id, qty: 8, subtotal: 40 })],
+          total: 40,
+        }),
         stock: [{ productId: s.pA.id, pieces: 2 }],
       }),
     );
@@ -678,6 +682,14 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     });
     const rows = await revisedRows(s);
     expect((rows[0]?.meta as any)?.reason).toBe("Short on the truck");
+    // B1611 T3: the revisions read, over the tenant client, lists it as a sale edit with the reason.
+    const revisions = await h.tenantCtx.run(s.tenantId, () =>
+      readInvoiceRevisions(h.prisma.forTenant(), s.invoice.id),
+    );
+    // eslint-disable-next-line no-console
+    console.log("B1611 T3 revisions:", JSON.stringify(revisions.map((r) => [r.source, r.reason])));
+    expect(revisions).toHaveLength(1);
+    expect(revisions[0]).toMatchObject({ source: "sale-edit", reason: "Short on the truck" });
   }, 90_000);
 
   // --- what stays today's answer ----------------------------------------------------------------------------------------
