@@ -149,18 +149,21 @@ export function useUndoReturn() {
     mutationFn: (ret) => apiClient.post(undoReturnUrl(ret), {}).then((r) => r.data),
     // the sheet shows fixed copy by code; the global toast would stack a second message on top of it
     meta: { localErrorToast: true },
-    onSuccess: (_data, ret) => {
-      for (const queryKey of [
-        ["returns"],
-        ["returns", ret.id],
-        ["credit-notes"],
-        ["invoices"],
-        ["customers"],
-        ["orders"],
-        ["products"],
-        ["inventory"],
-      ])
-        qc.invalidateQueries({ queryKey });
+    // Smooth-it 3: the call's own onSuccess (close the sheet, toast) runs only after the refetches settle, so the toast
+    // never sits over stale rows. A refetch that fails never fails the undo (invalidateQueries swallows it).
+    onSuccess: async (_data, ret) => {
+      await Promise.all(
+        [
+          ["returns"],
+          ["returns", ret.id],
+          ["credit-notes"],
+          ["invoices"],
+          ["customers"],
+          ["orders"],
+          ["products"],
+          ["inventory"],
+        ].map((queryKey) => qc.invalidateQueries({ queryKey })),
+      );
     },
   });
 }

@@ -89,6 +89,8 @@ export function UndoReturnSheet({
   const memo = from === "memo";
   // L1: the guards below read the preview, so an errored preview must not leave the primary enabled.
   const previewFailed = !!creditNoteId && preview.isError;
+  // Smooth-it 2: until the return and the preview are in, the sheet claims nothing about stock or credit.
+  const loading = !ret || preview.isLoading;
 
   const confirm = () => {
     if (!ret || sent.current) return;
@@ -166,18 +168,23 @@ export function UndoReturnSheet({
       footer={exit}
     >
       <div className="space-y-2 text-sm text-navy">
-        {ret?.creditNote && <p>The {fmt(credit)} credit is taken back.</p>}
-        {stock.length ? (
-          stock.map((s) => <p key={s}>{s}</p>)
-        ) : (
-          <p>Nothing goes in or out of stock.</p>
+        {loading ? (
+          <p>Checking what this changes…</p>
+        ) : writtenOff ? null : (
+          <>
+            {ret?.creditNote && <p>The {fmt(credit)} credit is taken back.</p>}
+            {stock.length ? (
+              stock.map((s) => <p key={s}>{s}</p>)
+            ) : (
+              <p>Nothing goes in or out of stock.</p>
+            )}
+            {invoices.map((i) => (
+              <p key={i.invoiceId}>
+                {i.invoiceNumber} will owe {fmt(Number(i.amount))} again.
+              </p>
+            ))}
+          </>
         )}
-        {!writtenOff &&
-          invoices.map((i) => (
-            <p key={i.invoiceId}>
-              {i.invoiceNumber} will owe {fmt(Number(i.amount))} again.
-            </p>
-          ))}
         {writtenOff && (
           <p role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-danger">
             This credit was used on a written-off invoice ({writtenOff.invoiceNumber}). Contact

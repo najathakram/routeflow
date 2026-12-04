@@ -12,23 +12,25 @@ jest.mock("next/navigation", () => ({
 jest.mock("@/lib/api-client", () => ({
   apiClient: { get: jest.fn().mockResolvedValue({ data: {} }), post: jest.fn() },
 }));
+const baseCn = {
+  id: "cn-1",
+  creditNoteNumber: "CN-0001",
+  customerId: "c1",
+  status: "ISSUED",
+  amount: 708,
+  amountUsed: 0,
+  reason: "Return RET-7",
+  items: [],
+  createdAt: "2026-12-01T00:00:00.000Z",
+  updatedAt: "2026-12-01T00:00:00.000Z",
+};
+let mockCn: any = baseCn;
 let mockPreview: any;
 let mockPending = false;
 jest.mock("@/lib/api/credit-notes", () => ({
   ...jest.requireActual("@/lib/api/credit-notes"),
   useCreditNote: () => ({
-    data: {
-      id: "cn-1",
-      creditNoteNumber: "CN-0001",
-      customerId: "c1",
-      status: "ISSUED",
-      amount: 708,
-      amountUsed: 0,
-      reason: "Return RET-7",
-      items: [],
-      createdAt: "2026-12-01T00:00:00.000Z",
-      updatedAt: "2026-12-01T00:00:00.000Z",
-    },
+    data: mockCn,
     isLoading: false,
     isError: false,
   }),
@@ -59,6 +61,7 @@ const backedBy = (kind: "INLINE" | "STANDARD") => ({
 describe("Credit memo page, return-backed (B1660 PR-1)", () => {
   beforeEach(() => {
     mockPending = false;
+    mockCn = baseCn;
     seedSession("OPERATOR");
   });
   afterEach(() => seedSession(null));
@@ -122,5 +125,21 @@ describe("Credit memo page, return-backed (B1660 PR-1)", () => {
     expect(await screen.findByRole("button", { name: "Edit" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Void" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+  });
+
+  it("B1660 PR-2b: a VOID memo's Summary shows Remaining $0.00 (it showed the full amount)", async () => {
+    mockCn = { ...baseCn, status: "VOID", amount: 20, amountUsed: 0 };
+    mockPreview = { refusal: null, refusalCode: null, restoresTotal: 0, invoices: [] };
+    renderWithProviders(<CreditNoteDetailPage />);
+    const label = await screen.findByText("Remaining");
+    expect(label.nextElementSibling).toHaveTextContent("$0.00");
+  });
+
+  it("B1660 PR-2b: an ISSUED memo partly used keeps its open balance in the Summary", async () => {
+    mockCn = { ...baseCn, status: "ISSUED", amount: 20, amountUsed: 5 };
+    mockPreview = { refusal: null, refusalCode: null, restoresTotal: 0, invoices: [] };
+    renderWithProviders(<CreditNoteDetailPage />);
+    const label = await screen.findByText("Remaining");
+    expect(label.nextElementSibling).toHaveTextContent("$15.00");
   });
 });

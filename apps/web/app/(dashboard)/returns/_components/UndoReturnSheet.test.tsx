@@ -159,6 +159,38 @@ describe("UndoReturnSheet (B1660 PR-1)", () => {
     expect(sheet.queryByText(/will owe/)).not.toBeInTheDocument();
   });
 
+  it("B1660 smooth-it 1 (R8 'instead'): a written-off invoice shows only the written-off line: no 'credit is taken back', no stock lines", async () => {
+    mockReturn = inlineReturn({ items: [itemA(true)] as Return["items"] });
+    mockPreview = {
+      ...mockPreview,
+      invoices: [
+        {
+          invoiceId: "inv-4",
+          invoiceNumber: "INV-4",
+          amount: 20,
+          statusBefore: "WRITTEN_OFF",
+          statusAfter: "WRITTEN_OFF",
+        },
+      ],
+    };
+    openSheet();
+    const sheet = within(await screen.findByRole("dialog"));
+    expect(sheet.getByText(/written-off invoice \(INV-4\)/)).toBeInTheDocument();
+    expect(sheet.queryByText(/credit is taken back/)).not.toBeInTheDocument();
+    expect(sheet.queryByText(/go back out of stock/)).not.toBeInTheDocument();
+    expect(sheet.queryByText("Nothing goes in or out of stock.")).not.toBeInTheDocument();
+  });
+
+  it("B1660 smooth-it 2: while the return is still loading, the sheet does not claim 'Nothing goes in or out of stock.'", async () => {
+    mockReturn = undefined;
+    openSheet();
+    const sheet = within(await screen.findByRole("dialog"));
+    expect(sheet.queryByText("Nothing goes in or out of stock.")).not.toBeInTheDocument();
+    expect(sheet.queryByText(/credit is taken back/)).not.toBeInTheDocument();
+    expect(sheet.getByText("Checking what this changes…")).toBeInTheDocument();
+    expect(sheet.getByRole("button", { name: "Undo return" })).toBeDisabled();
+  });
+
   it("M2: an uncoded 400 on an already cancelled return: 'This return was already undone.', Close exit, no toast", async () => {
     post.mockRejectedValueOnce({
       response: { status: 400, data: { message: "Return is already cancelled" } },
