@@ -151,7 +151,10 @@ export async function updateStatusWithShipMarker(
           return writeStatusIfUnchanged(tx, order.id, order.status, data);
         });
       }
-      return writeStatusIfUnchanged(prisma.forTenant(), order.id, order.status, data);
+      // B1624: a reason line is appended after the CAS in the SAME tx (its row lock covers the notes read).
+      return data.statusNote
+        ? prisma.tenantTransaction((tx) => writeStatusIfUnchanged(tx, order.id, order.status, data))
+        : writeStatusIfUnchanged(prisma.forTenant(), order.id, order.status, data);
     }
     // SA-763r: a manual DELIVERED books what left, in the SAME tx as the status write (no ship marker here).
     return prisma.tenantTransaction(async (tx) => {
