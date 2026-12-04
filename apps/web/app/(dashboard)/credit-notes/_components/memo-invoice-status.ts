@@ -1,4 +1,4 @@
-import type { InvoiceStatus } from "@routeflow/types";
+import { OPEN_INVOICE_STATUS_VALUES } from "@routeflow/types";
 
 /**
  * B1660 PR-3c (R-1610): the one status rule for "a credit memo can be given against this invoice". A void invoice was
@@ -6,20 +6,11 @@ import type { InvoiceStatus } from "@routeflow/types";
  * stays (the per-invoice credit cap is the server's). The invoice page's "Give credit" and the form's "For invoice" list
  * both read it, so the two never disagree.
  *
- * Typed `Record<InvoiceStatus, boolean>` (L-072): a new invoice status will not compile until it is decided here.
+ * Derived from the shared open set (L-072, R-854): an issued invoice that can still be owed takes credit, and so does a
+ * paid one. No status group is listed here, so a new open status is picked up from OPEN_INVOICE_STATUS_VALUES.
  */
-const TAKES_CREDIT: Record<InvoiceStatus, boolean> = {
-  DRAFT: false,
-  SENT: true,
-  VIEWED: true,
-  PARTIAL: true,
-  PAID: true,
-  OVERDUE: true,
-  VOID: false,
-  WRITTEN_OFF: false,
-};
+const OPEN: readonly string[] = OPEN_INVOICE_STATUS_VALUES;
 
 export function invoiceTakesCredit(status: string): boolean {
-  // A status this file has not heard of (a stale client against a newer server) is offered, as before; the server caps it.
-  return TAKES_CREDIT[status as InvoiceStatus] ?? true;
+  return OPEN.includes(status) || status === "PAID";
 }
