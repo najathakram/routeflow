@@ -336,7 +336,7 @@ describeDb(
       expect(rows[0].sourceInvoiceItemId).toBe(saleA.itemId);
       const note = await prisma.creditNote.findFirstOrThrow({ where: { tenantId } });
       memoCreditNoteId = note.id;
-      expect(Number(note.total ?? note.amount)).toBe(30);
+      expect(Number(note.amount)).toBe(30);
       expect(note.status).toBe("ISSUED");
     }, 60_000);
 
