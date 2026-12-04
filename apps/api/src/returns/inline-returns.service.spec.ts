@@ -263,7 +263,8 @@ describe("InlineReturnsService", () => {
       await expect(service.quote(CAPTURE_DTO as any, OPERATOR, "credit-memo")).resolves.toEqual({
         total: 30,
       });
-      expect(quoteFn).toHaveBeenCalledWith(CAPTURE_DTO, OPERATOR);
+      // the memo door (and only it) asks the quote for the five form fields
+      expect(quoteFn).toHaveBeenCalledWith(CAPTURE_DTO, OPERATOR, { memoFields: true });
       await service.capture(CAPTURE_DTO as any, OPERATOR, "credit-memo");
       expect(prisma.return.create).toHaveBeenCalled();
       expect(addonService.hasAddon).not.toHaveBeenCalled();

@@ -155,6 +155,7 @@ describeDb("B1660 PR-3a - the Credit memo quote fields, real Postgres", () => {
           items: [{ productId, boxes: 0, pieces, ...(reason ? { reason } : {}) }],
         } as any,
         staff(),
+        { memoFields: true }, // the Credit memo door asks for the five fields; the gated quote does not
       ),
     ) as Promise<any>;
 
@@ -180,12 +181,12 @@ describeDb("B1660 PR-3a - the Credit memo quote fields, real Postgres", () => {
     );
 
   /** The capture's own per-line check (read-only), for a take of `pieces` on one source line. */
-  const captureAllows = (sourceInvoiceItemId: string, pieces: number) =>
+  const captureAllows = (sourceInvoiceItemId: string, pieces: number, subtotal = 0) =>
     tenantCtx
       .run(tenantId, () =>
         inline.assertWithinLineHeadroom(
           prisma.forTenant(),
-          [{ sourceInvoiceItemId, pieces, subtotal: 0 }],
+          [{ sourceInvoiceItemId, pieces, subtotal }],
           { readOnly: true },
         ),
       )
@@ -283,6 +284,8 @@ describeDb("B1660 PR-3a - the Credit memo quote fields, real Postgres", () => {
     await invoice(c, p, older, 20);
     const newer = await order(c, "CONFIRMED", 5);
     const inv = await invoice(c, p, newer, 5);
+    // the customer's NEWEST live order has no sale of this product: the first matched sale's order must still win (test 1 vs 2)
+    await order(c, "CONFIRMED", 1);
 
     const q = await quote(c, p, 3);
     expect(q.chunks[0].sourceOrderId).toBe(newer);
@@ -347,6 +350,40 @@ describeDb("B1660 PR-3a - the Credit memo quote fields, real Postgres", () => {
       carryingOrderId: null,
       reason: "ORDERLESS_INVOICES",
     });
+
+    // SA L1: only invoices with NO order count as orderless. A customer whose only order is cancelled, with an invoice on it,
+    // has no products to credit (NO_SALES), not "invoices with no stock behind them".
+    const cancelledOnly = await customer("t3-cancelled");
+    const cancelled = await order(cancelledOnly, "CANCELLED", 6);
+    await invoice(cancelledOnly, p, cancelled, 6);
+    const d = await quote(cancelledOnly, p, 1);
+    expect({ carryingOrderId: d.carryingOrderId, reason: d.noProductsReason }).toEqual({
+      carryingOrderId: null,
+      reason: "NO_SALES",
+    });
+  }, 90_000);
+
+  it("SA 02:12Z #1: the memo quote accepts items [] and still answers carryingOrderId and noProductsReason", async () => {
+    const p = await product("t3b");
+    const none = await customer("t3b-none");
+    const live = await customer("t3b-live");
+    const o = await order(live, "CONFIRMED", 2);
+    const empty = (customerId: string) =>
+      tenantCtx.run(tenantId, () =>
+        inline.quote({ customerId, items: [] }, staff(), "credit-memo"),
+      ) as Promise<any>;
+    const a = await empty(none);
+    expect({ id: a.carryingOrderId, reason: a.noProductsReason, chunks: a.chunks }).toEqual({
+      id: null,
+      reason: "NO_SALES",
+      chunks: [],
+    });
+    const b = await empty(live);
+    expect({ id: b.carryingOrderId, reason: b.noProductsReason }).toEqual({
+      id: o,
+      reason: null,
+    });
+    expect(p).toBeTruthy();
   }, 90_000);
 
   it("test 5 (L-425): leftToCredit per line equals what the capture enforces for the same line; 0 when fully credited", async () => {
@@ -391,6 +428,50 @@ describeDb("B1660 PR-3a - the Credit memo quote fields, real Postgres", () => {
     expect(onLine.length).toBeGreaterThan(0);
     for (const ch of onLine) expect(ch.leftToCredit).toBe(0);
     expect(await captureAllows(line.sourceInvoiceItemId, 1)).toBe(false);
+  }, 120_000);
+
+  it("test 5b (L-425, money half): a line whose money is used up has leftToCredit 0 though qty is left, and the capture refuses it with its code", async () => {
+    const c = await customer("t5b");
+    const p = await product("t5b");
+    const o = await order(c, "CONFIRMED", 4);
+    const inv = await invoice(c, p, o, 4);
+    const before = await quote(c, p, 1);
+    const line = before.chunks.find((ch: any) => ch.sourceInvoiceItemId);
+    expect(line.leftToCredit).toBe(10);
+
+    // "Just an amount, split per invoice line" (PR-3b) writes money with NO qty: the whole $100.00, qty 0
+    const cn = await raw.creditNote.create({
+      data: {
+        tenantId,
+        customerId: c,
+        invoiceId: inv.id,
+        creditNoteNumber: `CN-B1660-${run}-${++seq}`,
+        amount: "100.00",
+        status: "ISSUED",
+      },
+    });
+    await raw.creditNoteItem.create({
+      data: {
+        tenantId,
+        creditNoteId: cn.id,
+        invoiceItemId: line.sourceInvoiceItemId,
+        qty: 0,
+        amount: "100.00",
+      },
+    });
+    const after = await quote(c, p, 1);
+    const onLine = after.chunks.filter(
+      (x: any) => x.sourceInvoiceItemId === line.sourceInvoiceItemId,
+    );
+    expect(onLine.length).toBeGreaterThan(0);
+    for (const ch of onLine) expect(ch.leftToCredit).toBe(0);
+    // the capture's own check, with the money of one piece: refused (its qty half alone would have allowed it)
+    expect(await captureAllows(line.sourceInvoiceItemId, 1, 0)).toBe(true);
+    expect(await captureAllows(line.sourceInvoiceItemId, 1, 10)).toBe(false);
+    // and the real capture refuses with the stable code the form maps
+    await expect(capture(c, o, p, 1)).rejects.toMatchObject({
+      response: { code: "RETURN_REFUND_OVER_LINE_HEADROOM" },
+    });
   }, 120_000);
 
   it("test 6: restockDefault is true; false for Damaged or Bad quality; false for a never-sold product", async () => {
