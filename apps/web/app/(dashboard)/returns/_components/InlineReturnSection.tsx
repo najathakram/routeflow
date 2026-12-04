@@ -84,6 +84,8 @@ export interface InlineReturnSectionState {
   quoteStatus: InlineReturnQuoteStatus;
   /** "Reason for all items". Always set: it starts on the server's own default. */
   captureReason: ReturnReason;
+  /** B1660 PR-3c2: false only while a host that set `reasonRequired` has had no reason picked; true from every other host (absent = true). */
+  reasonChosen?: boolean;
   /** Why there is no credit to save: a half-typed credit price (M14), or the sentence for a refused or failed quote, else
    *  null. The host shows it when a save is blocked, since the section's own copy can be off screen at the till. */
   problem: string | null;
@@ -153,6 +155,12 @@ export interface InlineReturnSectionProps {
   /** B1660 PR-3b (R-1525 M-1): draw the product search results in the page flow instead of as a dropdown laid over what is
    *  below. For a host whose scroll area would clip the dropdown (the credit memo form). Omitted = the dropdown, as always. */
   resultsInFlow?: boolean;
+  /** B1660 PR-3c2 (R-1594 item 3): start with no reason ("Choose a reason") instead of the default; `reasonChosen` in the state says
+   *  when one has been picked. Omitted = the default reason, as always. */
+  reasonRequired?: boolean;
+  /** B1660 PR-3c2 (R-1594 item 4): the host says this product's typed credit price is a raise and refuses it itself, so the section
+   *  shows neither that line's "Why the lower price?" box nor the quote's own refusal sentence. Omitted = as always. */
+  isRaise?: (productId: string) => boolean;
 }
 
 /** A line the operator chose "Return only what was bought" for: what its rows held before, so choosing the other option
@@ -185,6 +193,8 @@ export function InlineReturnSection({
   quoteWhenEmpty,
   copy,
   resultsInFlow = false,
+  reasonRequired = false,
+  isRaise,
 }: InlineReturnSectionProps) {
   const { data: entryOrder } = useOrder(entryOrderId ?? "");
   // R7b 3.1: a counter sale's reasons read in register words (same enum values)
@@ -193,6 +203,7 @@ export function InlineReturnSection({
 
   const [lines, setLines] = React.useState<SectionLine[]>([]);
   const [captureReason, setCaptureReason] = React.useState<ReturnReason>(DEFAULT_RETURN_REASON);
+  const [reasonPicked, setReasonPicked] = React.useState(!reasonRequired);
   const [trimmed, setTrimmed] = React.useState<Record<string, Trim>>({});
   const [productSearch, setProductSearch] = React.useState("");
   const [focusLine, setFocusLine] = React.useState<string | null>(null);
@@ -225,9 +236,18 @@ export function InlineReturnSection({
     { enabled: productSearch.trim().length > 1 },
   );
 
+  // R-1594 item 1: a host that draws the results in its own scroll area brings the list into view when it opens.
+  const resultsOpen =
+    !locked && productSearch.trim().length > 1 && (productResults?.data?.length ?? 0) > 0;
+  const resultsRef = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    if (resultsInFlow && resultsOpen) resultsRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [resultsInFlow, resultsOpen]);
+
   // Fresh attempt whenever resetToken (or the entry order) changes.
   React.useEffect(() => {
     setCaptureReason(DEFAULT_RETURN_REASON);
+    setReasonPicked(!reasonRequired);
     setTrimmed({});
     setProductSearch("");
     if (entryOrder?.lineItems) {
@@ -255,9 +275,16 @@ export function InlineReturnSection({
   }, [resetToken, entryOrderId, entryOrder?.id]);
 
   React.useEffect(() => {
-    onStateChange?.({ lines, quote, quoteStatus, captureReason, problem });
+    onStateChange?.({
+      lines,
+      quote,
+      quoteStatus,
+      captureReason,
+      reasonChosen: reasonPicked,
+      problem,
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lines, quote, quoteStatus, captureReason, problem]);
+  }, [lines, quote, quoteStatus, captureReason, reasonPicked, problem]);
 
   function updateLine(lineKey: string, patch: Partial<InlineReturnLineDraft>) {
     // SA-1079: reason, note, credit price and the two "why" boxes belong to the product, so they reach every row of it
@@ -416,8 +443,13 @@ export function InlineReturnSection({
     </div>
   ) : null;
 
+  // a host that asks for the reason has no stock outcome to claim for a row until one is picked (R-1594 item 3)
+  const reasonUnset = (reason: ReturnReason | "") => !reasonPicked && !reason;
   const reasonLabel = (reason: ReturnReason | "") =>
-    REASON_OPTIONS.find((o) => o.value === (reason || captureReason))?.label ?? "";
+    reasonUnset(reason)
+      ? ""
+      : (REASON_OPTIONS.find((o) => o.value === (reason || captureReason))?.label ?? "");
+  const hostRaise = lines.some((l) => isRaise?.(l.productId));
 
   const actionsRow = (
     <div className="flex flex-wrap justify-end gap-2">
@@ -462,15 +494,18 @@ export function InlineReturnSection({
                   // A-4 (M3): with no quote to say (not yet asked, refused, failed, or
                   // no chunk for THIS product: no quantity yet, or its quote still pending) a restocking reason claims nothing: null
                   stocks={
-                    !restocksForReason(ruling.reason || captureReason)
-                      ? false
-                      : productFacts && quotePricedProduct(productFacts)
-                        ? !productFacts.neverSold
-                        : null
+                    reasonUnset(ruling.reason)
+                      ? null
+                      : !restocksForReason(ruling.reason || captureReason)
+                        ? false
+                        : productFacts && quotePricedProduct(productFacts)
+                          ? !productFacts.neverSold
+                          : null
                   }
                   isRuling={isRuling}
                   rowCount={rowCount}
                   canOverrideCredit={canOverrideCredit}
+                  hostOwnsRaise={!!isRaise?.(line.productId)}
                   needsAlreadyReturnedReason={
                     isRuling &&
                     canOverrideCredit &&
@@ -536,8 +571,9 @@ export function InlineReturnSection({
             />
           </div>
         )}
-        {!locked && productSearch.trim().length > 1 && (productResults?.data?.length ?? 0) > 0 && (
+        {resultsOpen && (
           <div
+            ref={resultsRef}
             className={cn(
               "mt-1 w-full rounded-lg border border-surface-border bg-white shadow-card",
               !resultsInFlow && "absolute z-10",
@@ -567,16 +603,24 @@ export function InlineReturnSection({
       <Select
         className="max-lg:h-11"
         label={copy?.reasonLabel ?? "Reason for all items"}
-        value={captureReason}
+        value={reasonPicked ? captureReason : ""}
         disabled={locked}
-        onChange={(e) => setCaptureReason(e.target.value as ReturnReason)}
-        options={REASON_OPTIONS}
+        onChange={(e) => {
+          if (!e.target.value) return;
+          setReasonPicked(true);
+          setCaptureReason(e.target.value as ReturnReason);
+        }}
+        options={
+          reasonPicked
+            ? REASON_OPTIONS
+            : [{ value: "", label: "Choose a reason" }, ...REASON_OPTIONS]
+        }
       />
 
       {!getQuoteEnabled && waitingFor && hasAnyQtyEntered(lines) && (
         <p className="text-sm text-navy/70">{waitingFor}</p>
       )}
-      {live.message && (live.status === "refused" || live.status === "failed") && (
+      {live.message && !hostRaise && (live.status === "refused" || live.status === "failed") && (
         <div className="space-y-2">
           <p
             role={live.messageKind === "server" ? "alert" : undefined}
@@ -691,6 +735,7 @@ function ReturnLine({
   isRuling,
   rowCount,
   canOverrideCredit,
+  hostOwnsRaise,
   needsAlreadyReturnedReason,
   onlyBoughtActive,
   onlyBoughtAvailable,
@@ -719,6 +764,8 @@ function ReturnLine({
   /** Rows of this product on the screen: with 2 or more, the product-wide boxes say so in their labels. */
   rowCount: number;
   canOverrideCredit: boolean;
+  /** R-1594 item 4: the host refuses this line's raised price itself, so no "Why the lower price?" box. */
+  hostOwnsRaise: boolean;
   needsAlreadyReturnedReason: boolean;
   onlyBoughtActive: boolean;
   onlyBoughtAvailable: boolean;
@@ -913,7 +960,7 @@ function ReturnLine({
               value={line.creditUnitPrice ?? ""}
               onChange={(e) => onChange({ creditUnitPrice: e.target.value })}
             />
-            {(line.creditUnitPrice ?? "").trim() !== "" && (
+            {(line.creditUnitPrice ?? "").trim() !== "" && !hostOwnsRaise && (
               <Input
                 className="max-lg:h-11"
                 label="Why the lower price?"

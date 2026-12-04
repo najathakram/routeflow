@@ -20,6 +20,18 @@ const SELF_AUDITED_PATH = /\/invoices\/payments\/by-key\/[^/]+\/resolve\/?$/i;
  */
 const READ_ONLY_POST_PATH = /\/invoices\/[^/]+\/edit-preview\/?$/i;
 
+/**
+ * B1659 C1b (R-1600): `PATCH /orders/:id/items` carrying `invoiceUpdate.dryRun === true` is a dry run. The edit rolls
+ * back and nothing is written, so a generic mutation row would record an edit that never happened. Strict boolean
+ * `true` only: a missing, string or numeric `dryRun` is a real save and keeps its row.
+ */
+const ORDER_ITEMS_PATH = /\/orders\/[^/]+\/items\/?$/i;
+function isDryRunOrderEdit(req: Request, path: string): boolean {
+  if (req.method !== "PATCH" || !ORDER_ITEMS_PATH.test(path)) return false;
+  const iu = (req.body as { invoiceUpdate?: { dryRun?: unknown } } | undefined)?.invoiceUpdate;
+  return typeof iu === "object" && iu !== null && iu.dryRun === true;
+}
+
 /** Stored in place of a path when the request matched no route template. */
 export const AUDIT_UNMATCHED_PATH = "<unmatched>";
 
@@ -84,7 +96,12 @@ export class AuditInterceptor implements NestInterceptor {
 
     const path = rawPath(req);
     const readOnlyPost = req.method === "POST" && READ_ONLY_POST_PATH.test(path);
-    if (MUTATION_METHODS.has(req.method) && !SELF_AUDITED_PATH.test(path) && !readOnlyPost) {
+    if (
+      MUTATION_METHODS.has(req.method) &&
+      !SELF_AUDITED_PATH.test(path) &&
+      !readOnlyPost &&
+      !isDryRunOrderEdit(req, path)
+    ) {
       const user = (req as any).user as JwtPayload | undefined;
       // F9-006: use Express's trust-proxy-aware req.ip (trust proxy = 2 is set in
       // main.ts) — NOT the raw LEFTMOST X-Forwarded-For entry, which a client can

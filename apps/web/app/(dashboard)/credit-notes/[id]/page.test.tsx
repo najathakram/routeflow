@@ -3,13 +3,17 @@ import userEvent from "@testing-library/user-event";
 import { renderWithProviders, screen, within } from "@/test-utils/render";
 import { apiClient } from "@/lib/api-client";
 import { seedSession } from "@/test-utils/session";
+import { INVOICE_STATUS_VALUES } from "@routeflow/types";
+import { invoiceTakesCredit, offersUseOn } from "../_components/memo-invoice-status";
 import CreditNoteDetailPage from "./page";
 
 // B1660 PR-1 (amendment A1): a credit memo that came from a return is undone from its own page header, one click from
 // where the clerk is. Edit and Void are hidden for it (the server refuses both: CREDIT_NOTE_RETURN_BACKED).
+let mockSearch = new URLSearchParams();
 jest.mock("next/navigation", () => ({
   useParams: () => ({ id: "cn-1" }),
   useRouter: () => ({ push: jest.fn() }),
+  useSearchParams: () => mockSearch,
 }));
 jest.mock("@/lib/api-client", () => ({
   apiClient: { get: jest.fn().mockResolvedValue({ data: {} }), post: jest.fn() },
@@ -29,6 +33,7 @@ const baseCn = {
 let mockCn: any = baseCn;
 let mockPreview: any;
 let mockPending = false;
+let mockOpenInvoices: unknown[] = [];
 let mockAddon = true;
 // A test can change the memo and its preview mid-flight (the cancel lands, the memo comes back VOID): the mocked hooks subscribe.
 let mockVersion = 0;
@@ -57,7 +62,7 @@ jest.mock("@/lib/api/credit-notes", () => ({
 }));
 jest.mock("@/lib/api/invoices", () => ({
   ...jest.requireActual("@/lib/api/invoices"),
-  useInvoices: () => ({ data: { data: [] }, isLoading: false }),
+  useInvoices: () => ({ data: { data: mockOpenInvoices }, isLoading: false }),
 }));
 jest.mock("@/lib/api/tobacco", () => ({
   ...jest.requireActual("@/lib/api/tobacco"),
@@ -83,6 +88,8 @@ describe("Credit memo page, return-backed (B1660 PR-1)", () => {
     seedSession("OPERATOR");
   });
   afterEach(() => {
+    mockSearch = new URLSearchParams();
+    mockOpenInvoices = [];
     seedSession(null);
     (apiClient.get as jest.Mock).mockResolvedValue({ data: {} });
     (apiClient.post as jest.Mock).mockReset();
@@ -222,4 +229,60 @@ describe("Credit memo page, return-backed (B1660 PR-1)", () => {
     const label = await screen.findByText("Remaining");
     expect(label.nextElementSibling).toHaveTextContent("$15.00");
   });
+
+  it("R-1615: ?applyTo=<invoice> opens the apply step with that invoice already chosen", async () => {
+    mockCn = { ...baseCn, reason: "Goodwill", amount: 50 };
+    mockPreview = { refusal: null, refusalCode: null, restoresTotal: 0, invoices: [] };
+    mockOpenInvoices = [
+      { id: "inv-1", invoiceNumber: "INV-104", status: "SENT", balanceDue: "80.00" },
+      { id: "inv-2", invoiceNumber: "INV-105", status: "SENT", balanceDue: "30.00" },
+    ];
+    mockSearch = new URLSearchParams("applyTo=inv-1");
+    renderWithProviders(<CreditNoteDetailPage />);
+    const dialog = within(await screen.findByRole("dialog"));
+    expect((dialog.getByRole("combobox") as HTMLSelectElement).value).toBe("inv-1");
+  });
+
+  it("R-1615: an applyTo that is not an open invoice of this customer chooses nothing", async () => {
+    mockCn = { ...baseCn, reason: "Goodwill", amount: 50 };
+    mockPreview = { refusal: null, refusalCode: null, restoresTotal: 0, invoices: [] };
+    mockOpenInvoices = [
+      { id: "inv-2", invoiceNumber: "INV-105", status: "SENT", balanceDue: "30.00" },
+    ];
+    mockSearch = new URLSearchParams("applyTo=inv-1");
+    renderWithProviders(<CreditNoteDetailPage />);
+    const dialog = within(await screen.findByRole("dialog"));
+    expect((dialog.getByRole("combobox") as HTMLSelectElement).value).toBe("");
+  });
+
+  // R-1619 (M12): the preselect fills an empty choice only; it never overrides one the clerk made.
+  it("R-1619 M12: the preselect never overrides a choice the clerk made", async () => {
+    mockCn = { ...baseCn, reason: "Goodwill", amount: 50 };
+    mockPreview = { refusal: null, refusalCode: null, restoresTotal: 0, invoices: [] };
+    mockOpenInvoices = [
+      { id: "inv-1", invoiceNumber: "INV-104", status: "SENT", balanceDue: "80.00" },
+      { id: "inv-2", invoiceNumber: "INV-105", status: "SENT", balanceDue: "30.00" },
+    ];
+    mockSearch = new URLSearchParams("applyTo=inv-1");
+    renderWithProviders(<CreditNoteDetailPage />);
+    const dialog = within(await screen.findByRole("dialog"));
+    const select = dialog.getByRole("combobox") as HTMLSelectElement;
+    expect(select.value).toBe("inv-1");
+    await userEvent.selectOptions(select, "inv-2");
+    expect(select.value).toBe("inv-2"); // the list refreshed under the clerk's pick: it stays
+  });
+
+  // R-1619 class pin (the #5027 class): the form offers "Use on INV-n" for exactly the invoices this dialog lists.
+  it.each(INVOICE_STATUS_VALUES.filter((s) => invoiceTakesCredit(s)))(
+    "R-1619 class pin: a %s invoice is listed in the apply dialog iff the form offers 'Use on'",
+    async (status) => {
+      mockCn = { ...baseCn, reason: "Goodwill", amount: 50 };
+      mockPreview = { refusal: null, refusalCode: null, restoresTotal: 0, invoices: [] };
+      mockOpenInvoices = [{ id: "inv-1", invoiceNumber: "INV-104", status, balanceDue: "80.00" }];
+      mockSearch = new URLSearchParams("applyTo=inv-1");
+      renderWithProviders(<CreditNoteDetailPage />);
+      const dialog = within(await screen.findByRole("dialog"));
+      expect(dialog.queryByRole("option", { name: /INV-104/ }) !== null).toBe(offersUseOn(status));
+    },
+  );
 });

@@ -4,14 +4,17 @@ import { roundMoney } from "@routeflow/pricing";
 import type {
   UpdateFromOrderApply,
   UpdateFromOrderChoice,
+  UpdateFromOrderInvoiceBlock,
   UpdateFromOrderPreview,
   UpdateFromOrderRefusal,
   UpdateFromOrderResult,
 } from "@routeflow/types";
 import { PrismaService } from "../prisma/prisma.service";
+import { API_ERROR_CODES } from "../common/api-error-codes";
 import { discountModeOf } from "../common/discount-tax-mode";
 import { InvoicesService } from "./invoices.service";
 import { inOrderBillingTx } from "./order-billing-lock";
+import { findOutOfStepOrders } from "./out-of-step-finder";
 import { deliveredBasisByLine, deliveredQtyFromBasis } from "./delivered-basis-by-line";
 import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
 import { applyOrderDerivedTaxRate } from "./manual-invoice-context";
@@ -96,6 +99,46 @@ export class UpdateFromOrderService {
     return inOrderBillingTx(this.prisma, tx, head.orderId, run);
   }
 
+  /**
+   * B1659 C1b (amendments 3 and 4): the combined write on the ORDER EDIT'S OWN tx. The caller (`judgeEditTail`) holds
+   * the R-1 locks and owns the commit; this opens no transaction and takes no advisory lock (SR-4). `refusalPlan` is
+   * the preview of a refused staff edit (nothing is written by the caller's throw rolling back). A dry run returns the
+   * preview after the write and lets the caller roll back; the confirm refuses like the standalone apply and a stale
+   * figure is a 409 carrying a FRESH preview, so the sheet refreshes in place.
+   */
+  async inEdit(tx: any, orderId: string, block: UpdateFromOrderInvoiceBlock, actor: string | null) {
+    const built = await this.build(tx, block.invoiceId, block.choices ?? {}, actor);
+    if (built.orderId !== orderId) throw notAllowed("NO_ORDER"); // the block names this order's own invoice
+    const dry = block.dryRun === true;
+    if (!dry && built.refusal) throw notAllowed(built.refusal);
+    if (!dry && built.plan.missing.length) throw choiceMissing(built.plan.missing);
+    if (built.write) await built.write();
+    const p = await built.preview();
+    if (dry) {
+      const wouldRefuse = built.refusal
+        ? API_ERROR_CODES.UPDATE_FROM_ORDER_NOT_ALLOWED
+        : built.plan.missing.length
+          ? API_ERROR_CODES.UPDATE_FROM_ORDER_CHOICE_MISSING
+          : null;
+      return { preview: p, wouldRefuse };
+    }
+    const b = block as UpdateFromOrderApply;
+    if (
+      built.updatedAt !== new Date(b.expectedUpdatedAt).toISOString() ||
+      p.newInvoiceTotal !== roundMoney(num(b.expectedNewTotal)) ||
+      p.orderTotalAfter !== roundMoney(num(b.expectedOrderTotal))
+    )
+      throw staleUpdate(p);
+    return { preview: p, wouldRefuse: null };
+  }
+
+  /** The plan of the edited lines for a refused staff edit (read in the edit's tx, which the refusal rolls back). */
+  async refusalPlan(tx: any, invoiceId: string) {
+    const built = await this.build(tx, invoiceId, {}, null);
+    if (built.write) await built.write();
+    return built.preview();
+  }
+
   private async headOf(id: string, tx?: any) {
     const head = await (tx ?? this.prisma.forTenant()).invoice.findFirst({
       where: { id },
@@ -125,6 +168,11 @@ export class UpdateFromOrderService {
     });
     if (!invoice) throw new NotFoundException("Invoice not found");
     const orderId: string | null = invoice.orderId;
+    // lens-1207 + lens-1456: the ONE out-of-step predicate (D's, as the office badge), read ONCE before any write
+    // (the write, then the rollback, would say "in step"); it flags a hand-added product line A's edit gate refuses
+    const outOfStep = orderId
+      ? (await findOutOfStepOrders(tx, invoice.tenantId, { orderId })).found.length > 0
+      : false;
     const order = orderId
       ? await tx.order.findUnique({
           where: { id: orderId },
@@ -229,7 +277,7 @@ export class UpdateFromOrderService {
         rows: plan.rows.map(({ invoiceIds: _i, orderItemId, ...r }) => {
           const was = orderItemId ? orderBefore.get(orderItemId) : undefined;
           const now = orderItemId ? orderAfter.get(orderItemId) : undefined;
-          if (r.choice !== "KEEP_INVOICE" || !was || !now) return r;
+          if (!was || !now) return r; // every paired row: what the write did, whatever the choice
           return {
             ...r,
             orderDelta: roundMoney(now.subtotal - was.subtotal),
@@ -242,6 +290,7 @@ export class UpdateFromOrderService {
         orderTotalNow: num(order?.total),
         orderTotalAfter: ord ? roundMoney(num(ord.total)) : null,
         updatedAt: new Date(invoice.updatedAt).toISOString(),
+        outOfStep,
       };
     };
     const write = ready
@@ -250,7 +299,14 @@ export class UpdateFromOrderService {
           wrote = true;
         }
       : undefined;
-    return { refusal, plan, preview, write, updatedAt: new Date(invoice.updatedAt).toISOString() };
+    return {
+      orderId,
+      refusal,
+      plan,
+      preview,
+      write,
+      updatedAt: new Date(invoice.updatedAt).toISOString(),
+    };
   }
 
   private async write(

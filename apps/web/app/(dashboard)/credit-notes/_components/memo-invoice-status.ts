@@ -1,4 +1,4 @@
-import { OPEN_INVOICE_STATUS_VALUES } from "@routeflow/types";
+import { isOpenInvoiceStatus } from "@/lib/open-invoice-status";
 
 /**
  * B1660 PR-3c (R-1610): the one status rule for "a credit memo can be given against this invoice". A void invoice was
@@ -7,10 +7,17 @@ import { OPEN_INVOICE_STATUS_VALUES } from "@routeflow/types";
  * both read it, so the two never disagree.
  *
  * Derived from the shared open set (L-072, R-854): an issued invoice that can still be owed takes credit, and so does a
- * paid one. No status group is listed here, so a new open status is picked up from OPEN_INVOICE_STATUS_VALUES.
+ * paid one. No status group is listed here, so a new open status is picked up from the shared open set (isOpenInvoiceStatus).
  */
-const OPEN: readonly string[] = OPEN_INVOICE_STATUS_VALUES;
-
 export function invoiceTakesCredit(status: string): boolean {
-  return OPEN.includes(status) || status === "PAID";
+  return isOpenInvoiceStatus(status) || status === "PAID";
+}
+
+/**
+ * B1660 R-1619: the one rule for "Use on INV-n" after an amount save. The form can offer a paid invoice (it takes a
+ * credit memo), but the memo page's apply dialog and the server (CREDIT_NOT_APPLICABLE) take only an open one. A next
+ * step must read the same rule as the refusal behind it (the #5027 class). No status known promises nothing.
+ */
+export function offersUseOn(status?: string): boolean {
+  return status !== undefined && isOpenInvoiceStatus(status);
 }

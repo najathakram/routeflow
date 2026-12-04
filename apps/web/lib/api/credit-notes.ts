@@ -135,6 +135,8 @@ export function useCreateCreditNote(options?: LocalErrorToastOption) {
     onSuccess: (data) => {
       qc.invalidateQueries({ queryKey: ["credit-notes"] });
       qc.invalidateQueries({ queryKey: ["customers", data.customerId, "statement"] });
+      // a note given "for INV-n" changes what that invoice shows (credited figure, balance once applied)
+      invalidateInvoiceMoney(qc, data.invoiceId);
     },
   });
 }
