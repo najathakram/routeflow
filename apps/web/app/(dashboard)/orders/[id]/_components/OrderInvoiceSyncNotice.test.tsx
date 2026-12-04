@@ -279,6 +279,72 @@ describe("useOrderInvoiceSyncGuard (B1659 PR-C2)", () => {
     expect(screen.getByLabelText("typed edit")).toHaveValue("12 cases");
   });
 
+  // lens-1644 W-2 / lens-1636 note 12: the combined confirm is offered only for a preview the sheet will take. A preview whose
+  // own refusal is set (BATCH, PAYMENT, CITED...) gets the invoice-itself words, Close and Open invoice, and never the sheet.
+  const CHANGE_INVOICE_WORDS =
+    "Not saved. Changes to this order can't reach its invoices. Make the change on the invoice itself.";
+  it("W-2: a 409 whose invoicePreview.refusal is set shows no combined confirm, only the invoice-itself words", () => {
+    render(
+      <Harness
+        refusal={{
+          config: { data: JSON.stringify(REFUSED_BODY) },
+          response: {
+            status: 409,
+            data: {
+              code: "ORDER_INVOICES_NEED_REVIEW",
+              message: "RAW SERVER TEXT",
+              invoicePreview: { ...PREVIEW, refusal: { reason: "BATCH", nextStep: null } },
+            },
+          },
+        }}
+        invoices={[{ id: "inv-1", status: "DRAFT" }]}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("typed edit"), { target: { value: "12 cases" } });
+    fireEvent.click(screen.getByText("save"));
+    expect(screen.queryByTestId("ufo-sheet")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Update from order" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Update invoice and save" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId("order-invoice-sync-notice")).toHaveTextContent(CHANGE_INVOICE_WORDS);
+    expect(screen.getByRole("button", { name: "Close" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open invoice" })).toHaveAttribute(
+      "href",
+      "/invoices/inv-1",
+    );
+    expect(screen.getByLabelText("typed edit")).toHaveValue("12 cases");
+  });
+
+  it("note 12: a 409 that names nextStep CHANGE_INVOICE (no preview) gets the same words, the named invoice and Close", () => {
+    render(
+      <Harness
+        refusal={{
+          response: {
+            status: 409,
+            data: {
+              code: "ORDER_INVOICES_NEED_REVIEW",
+              message: "RAW SERVER TEXT",
+              nextStep: "CHANGE_INVOICE",
+              invoiceId: "inv-2",
+            },
+          },
+        }}
+        invoices={[
+          { id: "inv-1", status: "SENT" },
+          { id: "inv-2", status: "DRAFT" },
+        ]}
+      />,
+    );
+    fireEvent.click(screen.getByText("save"));
+    expect(screen.getByTestId("order-invoice-sync-notice")).toHaveTextContent(CHANGE_INVOICE_WORDS);
+    expect(screen.getByRole("link", { name: "Open invoice" })).toHaveAttribute(
+      "href",
+      "/invoices/inv-2",
+    );
+    expect(screen.getByRole("button", { name: "Close" })).toBeInTheDocument();
+  });
+
   // R-1577 must-fix: the server names the offending invoice; the browser's own pick is only the fallback.
   const namedRefusal = (invoiceId: string) => ({
     response: {

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Button } from "@routeflow/ui/web";
 import {
   API_ERROR_CODES,
+  type OrderEditNextStep,
   type UpdateFromOrderApply,
   type UpdateFromOrderInvoiceBlock,
   type UpdateFromOrderPreview,
@@ -27,6 +28,10 @@ import { OUT_OF_STEP_NOTICE_COPY, outOfStepOf, type OutOfStepInvoice } from "./i
 /** Decision 2026-12-04 box 3, staff edit copy (fixed; never the server's text). */
 const STAFF_COPY =
   "Not saved. This order's invoice doesn't match its items, so this change can't reach it. Open the invoice and update it from the order, then save again.";
+
+/** lens-1636 / lens-1644 note 12: the refusal's only way out is the invoice itself, so no combined confirm is offered. */
+const CHANGE_INVOICE_COPY =
+  "Not saved. Changes to this order can't reach its invoices. Make the change on the invoice itself.";
 
 /** Beta O-01/O-17: no preview came back, so the invoice opens in another tab and the typed edits stay in this one. */
 const NO_PREVIEW_COPY =
@@ -54,6 +59,8 @@ export function useOrderInvoiceSyncGuard(
     body: Record<string, unknown>;
   } | null>(null);
   const [committing, setCommitting] = React.useState(false);
+  // The server's step for this refusal is the invoice itself (a preview whose own refusal is set counts), never the sheet.
+  const [changeInvoice, setChangeInvoice] = React.useState(false);
   // The invoice the server's judge named in the 409 (R-1577); the browser's own pick below is only the fallback.
   const [namedId, setNamedId] = React.useState<string | null>(null);
   const blockRef = React.useRef<{
@@ -94,6 +101,7 @@ export function useOrderInvoiceSyncGuard(
     setSheetError(null);
     setRefusal(null);
     setNamedId(null);
+    setChangeInvoice(false);
     setCommitting(false);
   }, [editing]);
   React.useEffect(() => {
@@ -117,12 +125,20 @@ export function useOrderInvoiceSyncGuard(
     if (needsReview(err)) {
       const preview = invoicePreviewOf(err);
       const body = refusedRequestBody(err);
-      setRefusal(preview && body ? { preview, body } : null);
-      const named = (err as { response?: { data?: { invoiceId?: unknown } } }).response?.data
-        ?.invoiceId;
-      setNamedId(typeof named === "string" && named ? named : null);
+      const data = (err as { response?: { data?: { invoiceId?: unknown; nextStep?: unknown } } })
+        .response?.data;
+      // lens-1636: the server names the step. Only a preview the sheet will take, on an UPDATE_FROM_ORDER step, gets the confirm.
+      const invoiceItself: OrderEditNextStep = "CHANGE_INVOICE";
+      const toInvoice = data?.nextStep === invoiceItself || !!preview?.refusal;
+      const usable = !!preview && !!body && !toInvoice;
+      setRefusal(usable ? { preview, body } : null);
+      setChangeInvoice(toInvoice);
+      const named = data?.invoiceId;
+      setNamedId(
+        typeof named === "string" && named ? named : preview?.refusal ? preview.invoiceId : null,
+      );
       setShown(true);
-      setSheetOpen(!!preview && !!body);
+      setSheetOpen(usable);
       setSheetError(null);
     } else setSheetError(err);
     return true;
@@ -162,9 +178,11 @@ export function useOrderInvoiceSyncGuard(
       <p>
         {outOfStep
           ? OUT_OF_STEP_NOTICE_COPY[outOfStep.kind]
-          : draftId
-            ? STAFF_COPY
-            : NO_PREVIEW_COPY}
+          : changeInvoice
+            ? CHANGE_INVOICE_COPY
+            : draftId
+              ? STAFF_COPY
+              : NO_PREVIEW_COPY}
       </p>
       <div className="mt-2 flex flex-wrap gap-2">
         {draftId ? (
@@ -182,7 +200,7 @@ export function useOrderInvoiceSyncGuard(
           </Link>
         ) : null}
         <Button variant="ghost" size="sm" className="h-11" onClick={() => setShown(false)}>
-          Dismiss
+          {changeInvoice ? "Close" : "Dismiss"}
         </Button>
       </div>
       {draftId && (

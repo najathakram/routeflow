@@ -27,7 +27,7 @@ describe("buyer order edit refusal copy (B1659 N4)", () => {
 
   it("staff keep today's global copy for the same refusal", () => {
     const staff = genericToastCopy(refused("ORDER_INVOICES_NEED_REVIEW"));
-    expect(staff).toContain("don't match its lines");
+    expect(staff).toContain("doesn't match its items");
     expect(staff).not.toBe(BUYER_EDIT_INVOICES_NEED_REVIEW_COPY);
   });
 });
