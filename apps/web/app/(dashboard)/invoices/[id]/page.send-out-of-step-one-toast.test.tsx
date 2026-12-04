@@ -6,10 +6,10 @@ import { queryClientWithGlobalErrorToast, refusal } from "@/test-utils/global-er
 import InvoiceDetailPage from "./page";
 
 /**
- * B1659 PR-A (r2-a's BETA FAIL): Send on the invoice page of an out-of-step DRAFT toasts ONCE, with the route's own
- * sentence ("Update it from the order, then send it again."). The app-wide handler's generic "Open the invoice and update it
- * from the order" would point at the page the clerk is already on, and stacked with the page's own toast. The REAL send
- * hooks and the REAL app-wide handler run here.
+ * B1659 PR-A (r2-a's O-18 walk, lens-0845): a refused Send on the invoice page raises ONE toast, the page's own fixed copy.
+ * The app-wide "Open the invoice and update it from the order" would point at the page the clerk is already on, and the raw
+ * "Request failed with status code 409" is no answer. The REAL send hooks and the REAL app-wide handler run here, so a second
+ * toast cannot hide behind a mocked hook.
  */
 const mockToast = jest.fn(); // the page-local toast (useToast)
 const mockGlobalToast = jest.fn(); // the app-wide MutationCache handler
@@ -75,8 +75,11 @@ jest.mock("@/lib/use-duplicate-invoice-action", () => ({
   useDuplicateInvoiceAction: () => ({ duplicate: jest.fn() }),
 }));
 
-const SEND_SENTENCE =
-  "This invoice doesn't match its order, so it can't be sent. Update it from the order, then send it again.";
+const PAGE_TOAST = {
+  title: "This invoice can't be sent yet",
+  description: "It doesn't match its order. Update it from the order, then send it again.",
+  variant: "error",
+};
 const draft = (email: string | null) => ({
   id: "inv-1",
   invoiceNumber: "INV-0014",
@@ -93,42 +96,55 @@ const draft = (email: string | null) => ({
 const outOfStep = () =>
   refusal(409, {
     code: API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW,
-    message: SEND_SENTENCE,
+    message: "RAW SERVER TEXT",
     invoiceId: "inv-1",
   });
 
-describe("InvoiceDetailPage: an out-of-step Send is one message, in the route's words (B1659)", () => {
+const allToastText = () => JSON.stringify([...mockToast.mock.calls, ...mockGlobalToast.mock.calls]);
+const mount = () =>
+  renderWithProviders(<InvoiceDetailPage />, {
+    queryClient: queryClientWithGlobalErrorToast(mockGlobalToast),
+  });
+
+describe("InvoiceDetailPage: an out-of-step Send is one toast, in fixed copy (B1659, lens-0845)", () => {
   beforeEach(() => jest.clearAllMocks());
 
-  it("Send (email): the page's one toast carries the route's sentence; the app-wide toast stays quiet", async () => {
+  it("(i) Send by email: exactly the page's toast; the app-wide one stays quiet; nothing says 'open the invoice'", async () => {
     mockInvoice = draft("ap@acme.test");
     post.mockRejectedValue(outOfStep());
-    renderWithProviders(<InvoiceDetailPage />, {
-      queryClient: queryClientWithGlobalErrorToast(mockGlobalToast),
-    });
+    mount();
     await userEvent.setup().click(screen.getByRole("button", { name: /^send$/i }));
 
     await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(1));
-    expect(mockToast).toHaveBeenCalledWith(
-      expect.objectContaining({ variant: "error", description: SEND_SENTENCE }),
-    );
+    expect(mockToast).toHaveBeenCalledWith(PAGE_TOAST);
     expect(mockGlobalToast).not.toHaveBeenCalled();
+    expect(allToastText()).not.toMatch(/open the invoice/i);
+    expect(allToastText()).not.toContain("RAW SERVER TEXT");
   });
 
-  it("Mark as sent: the one toast says the route's sentence, not 'Request failed'; the app-wide toast stays quiet", async () => {
+  it("(ii) Mark as sent: the same one toast, never 'Request failed'", async () => {
     mockInvoice = draft(null); // no email on file: Send opens the blocked dialog that offers Mark as Sent
     post.mockRejectedValue(outOfStep());
-    renderWithProviders(<InvoiceDetailPage />, {
-      queryClient: queryClientWithGlobalErrorToast(mockGlobalToast),
-    });
+    mount();
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: /^send$/i }));
     await user.click(await screen.findByRole("button", { name: /mark as sent/i }));
 
     await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(1));
-    expect(mockToast).toHaveBeenCalledWith(
-      expect.objectContaining({ variant: "error", description: SEND_SENTENCE }),
-    );
+    expect(mockToast).toHaveBeenCalledWith(PAGE_TOAST);
     expect(mockGlobalToast).not.toHaveBeenCalled();
+    expect(allToastText()).not.toMatch(/open the invoice|request failed/i);
+  });
+
+  it("(iii) a 500 with no code still reaches the app-wide handler", async () => {
+    mockInvoice = draft("ap@acme.test");
+    post.mockRejectedValue(refusal(500, { message: "boom" }));
+    mount();
+    await userEvent.setup().click(screen.getByRole("button", { name: /^send$/i }));
+
+    await waitFor(() => expect(mockGlobalToast).toHaveBeenCalledTimes(1));
+    expect(mockToast).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Failed to send email" }),
+    );
   });
 });

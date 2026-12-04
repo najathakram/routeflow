@@ -7,7 +7,7 @@ import { API_ERROR_CODES } from "@routeflow/types";
 import { queryClientWithGlobalErrorToast, refusal } from "@/test-utils/global-error-toast";
 import { useSendInvoice, useSendInvoiceEmail } from "@/lib/api/invoices";
 import { usePickupComplete } from "@/lib/api/counter-sale";
-import { isOutOfStepRefusal } from "./invoice-update-link";
+import { isSendOutOfStep } from "./invoice-send-refusal";
 
 /**
  * B1659 PR-A (r2-a's BETA FAIL at 3c887ed050): a clerk-facing out-of-step refusal must be ONE message, in the surface's
@@ -44,18 +44,18 @@ type SendLike = { mutate: (v: unknown) => void; isError: boolean };
 describe("B1659: an out-of-step refusal is one message on send and on pickup", () => {
   beforeEach(() => jest.clearAllMocks());
 
-  it("isOutOfStepRefusal matches only the ORDER_INVOICES_NEED_REVIEW code", () => {
-    expect(isOutOfStepRefusal(OUT_OF_STEP())).toBe(true);
-    expect(isOutOfStepRefusal(OTHER())).toBe(false);
-    expect(isOutOfStepRefusal(null)).toBe(false);
-    expect(isOutOfStepRefusal(new Error("x"))).toBe(false);
+  it("isSendOutOfStep matches only the ORDER_INVOICES_NEED_REVIEW code", () => {
+    expect(isSendOutOfStep(OUT_OF_STEP())).toBe(true);
+    expect(isSendOutOfStep(OTHER())).toBe(false);
+    expect(isSendOutOfStep(null)).toBe(false);
+    expect(isSendOutOfStep(new Error("x"))).toBe(false);
   });
 
   it.each([
-    ["useSendInvoice", () => useSendInvoice({ localErrorToast: isOutOfStepRefusal }), "inv-1"],
+    ["useSendInvoice", () => useSendInvoice({ localErrorToast: isSendOutOfStep }), "inv-1"],
     [
       "useSendInvoiceEmail",
-      () => useSendInvoiceEmail({ localErrorToast: isOutOfStepRefusal }),
+      () => useSendInvoiceEmail({ localErrorToast: isSendOutOfStep }),
       { id: "inv-1" },
     ],
   ] as const)(
@@ -92,7 +92,7 @@ describe("B1659: an out-of-step refusal is one message on send and on pickup", (
       path.resolve(__dirname, "..", "app/(dashboard)/invoices/[id]/page.tsx"),
       "utf8",
     );
-    expect(page).toContain("useSendInvoice({ localErrorToast: isOutOfStepRefusal })");
-    expect(page).toContain("useSendInvoiceEmail({ localErrorToast: isOutOfStepRefusal })");
+    expect(page).toContain("useSendInvoice({ localErrorToast: isSendOutOfStep })");
+    expect(page).toContain("useSendInvoiceEmail({ localErrorToast: isSendOutOfStep })");
   });
 });
