@@ -411,6 +411,44 @@ describeDb("B1660 PR-3d: a new credit memo is used on the oldest unpaid invoices
     expect(await noteState(memo.id)).toEqual({ used: 40, status: "APPLIED" });
   }, 30_000);
 
+  it("T3b (R-1654): a held oldest invoice that alone would cover the memo does not eat the prefix - INV-next takes it", async () => {
+    const { tenantId, customerId } = await seedTenant("t3b", true);
+    const order = await prisma.order.create({
+      data: { tenantId, customerId, status: "PENDING", total: 30 },
+    });
+    await prisma.orderReviewFlag.create({
+      data: { tenantId, orderId: order.id, kind: "PRICE_CHANGED_OFFLINE", detail: {} },
+    });
+    const held = await seedInvoice(tenantId, customerId, 30, { ageDays: 10, orderId: order.id });
+    const next = await seedInvoice(tenantId, customerId, 100, { ageDays: 5 });
+    const memo = await giveMemo(tenantId, customerId, 20); // $20 <= the held invoice's $30 room
+
+    expect(await owed(held)).toEqual({ status: "SENT", balance: 30 }); // skipped, untouched
+    expect(await owed(next)).toMatchObject({ balance: 80 }); // not 100: the covering prefix skipped the held one
+    expect(await noteState(memo.id)).toEqual({ used: 20, status: "APPLIED" });
+    expect(memo.applied.applications.map((a: any) => a.invoiceId)).toEqual([next]);
+  }, 30_000);
+
+  it("T3c (R-1654): an operator's unapply is remembered - the pass leaves that pair alone and the next invoice takes the credit", async () => {
+    const { tenantId, customerId } = await seedTenant("t3c", true);
+    const old = await seedInvoice(tenantId, customerId, 30, { ageDays: 10 });
+    const next = await seedInvoice(tenantId, customerId, 100, { ageDays: 5 });
+    const cn = await tenantCtx.run(tenantId, () =>
+      creditNotes.create({ customerId, amount: 20 } as any),
+    );
+    await prisma.creditNoteApplyBlock.create({
+      data: { tenantId, creditNoteId: cn.id, invoiceId: old, reason: "UNAPPLIED" },
+    });
+    const applied = await tenantCtx.run(tenantId, () =>
+      creditNotes.autoApplyMemoAcrossInvoices(cn.id),
+    );
+
+    expect(await owed(old)).toEqual({ status: "SENT", balance: 30 }); // the block held
+    expect(await owed(next)).toMatchObject({ balance: 80 });
+    expect(await noteState(cn.id)).toEqual({ used: 20, status: "APPLIED" });
+    expect(applied.applications.map((a: any) => a.invoiceId)).toEqual([next]);
+  }, 30_000);
+
   it("T5: a DRAFT is never a target; a VOID or written-off invoice neither; the credit stays on account", async () => {
     const { tenantId, customerId } = await seedTenant("t5a", true);
     const draft = await seedInvoice(tenantId, customerId, 30, { status: "DRAFT", ageDays: 9 });

@@ -263,7 +263,8 @@ describeDb("B1660 PR-3d: the save-time pass after a products memo (R-1652), real
     const invN = await seedSale(w, "n", 1, 4, { paid: 10 }); // $40, $10 paid: owes $30
     const out = await giveProductsMemo(w, invN.orderId, 4);
 
-    expect(Number(out.refundAmount ?? 40)).toBe(40);
+    const note = await prisma.creditNote.findUnique({ where: { id: out.creditNoteId } });
+    expect(Number(note!.amount)).toBe(40); // the memo really is $40 (not a defaulted figure)
     expect(await balanceOf(invN.invoiceId!)).toEqual({ status: "PAID", balance: 0 });
     expect(await balanceOf(old.invoiceId!)).toMatchObject({ balance: 20 }); // $10 of $30: not $40, not left idle
     expect(await used(out.creditNoteId)).toBe(40);

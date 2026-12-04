@@ -1220,23 +1220,36 @@ export class CreditNotesService {
               orderBy: [{ issueDate: "asc" }, { invoiceNumber: "asc" }],
               include: { payments: true },
             });
-            const prefix: string[] = [];
-            let covered = 0;
-            for (const inv of open) {
-              const room = remainingCapacity(Number(inv.total), inv.payments);
-              if (!(room > 0.001)) continue;
-              prefix.push(inv.id);
-              covered = roundMoney(covered + room);
-              if (covered >= out.remaining - 0.001) break;
-            }
-            if (prefix.length === 0) {
+            // R-1654: the covering prefix is taken over the invoices the loop below would NOT skip, so a review-held
+            // or operator-blocked invoice never uses up the "enough room" budget and leaves the credit unapplied.
+            const withRoom = open.filter(
+              (inv: any) => remainingCapacity(Number(inv.total), inv.payments) > 0.001,
+            );
+            if (withRoom.length === 0) {
               out.noUnpaidInvoices = true;
               return out;
             }
+            const blocked = await blockedPairs(
+              tx,
+              withRoom.map((inv: any) => inv.id),
+            ); // an operator's unapply is remembered (SA-436a): a replay never undoes it
+            const prefix: string[] = [];
+            let covered = 0;
+            for (const inv of withRoom) {
+              if (blocked.has(pairKey(creditNoteId, inv.id))) continue;
+              if (inv.orderId && (await hasOpenReviewBlock(tx, inv.orderId))) continue;
+              prefix.push(inv.id);
+              covered = roundMoney(covered + remainingCapacity(Number(inv.total), inv.payments));
+              if (covered >= out.remaining - 0.001) break;
+            }
+            if (prefix.length === 0) return out; // unpaid invoices exist, none may take it now: it stays on account
             await lockMemoSpread(tx, tenantId, { invoiceIds: prefix, creditNoteId });
             for (const invoiceId of prefix) {
               const cn = await eligible(); // fresh balance under the lock; null once spent or held
               if (!cn) break;
+              // race guard: a block written since the candidate read still holds
+              if ((await blockedPairs(tx, [invoiceId])).has(pairKey(creditNoteId, invoiceId)))
+                continue;
               const inv = await tx.invoice.findUnique({
                 where: { id: invoiceId },
                 include: { payments: true },
