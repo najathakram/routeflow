@@ -117,6 +117,8 @@ import { uniqueViolationOn } from "../common/prisma-unique";
 import { ledgerDocumentTargets, lockLedgerDocumentRows } from "../regulated/ledger-locks";
 import { returnCustomerLockKey } from "./return-customer-lock";
 import { denialText } from "../billing/denial-text";
+import { doorSkipsAddon, type InlineReturnDoor } from "./inline-returns-doors";
+import type { QuoteInlineReturnDto } from "./dto/quote-inline-return.dto";
 
 /** SA-1090 A-1: the standalone capture transaction's budget; the same 15 s the order paths give the same work (orders.service.ts). */
 export const INLINE_CAPTURE_TX_TIMEOUT_MS = 15_000;
@@ -181,9 +183,13 @@ export class InlineReturnsService {
   ) {}
 
   /** design.md §8: fail-closed regardless of the registry's dark/enforced state. A
-   * SUPER_ADMIN context (`tenantId === null`) is never addon-gated — mirrors `AddonGuard`. */
-  private async assertGranted(tenantId: string | null): Promise<void> {
-    if (!tenantId) return;
+   * SUPER_ADMIN context (`tenantId === null`) is never addon-gated — mirrors `AddonGuard`. B1660: a door in the closed
+   * un-gated union (`UNGATED_INLINE_RETURN_DOORS`) skips only this check; the default door "inline" is gated. */
+  private async assertGranted(
+    tenantId: string | null,
+    door: InlineReturnDoor = "inline",
+  ): Promise<void> {
+    if (!tenantId || doorSkipsAddon(door)) return;
     if (!(await this.addonService.hasAddon(tenantId, INLINE_RETURNS_ADDON_KEY))) {
       throw new ForbiddenException(denialText({ keys: [INLINE_RETURNS_ADDON_KEY] }));
     }
@@ -259,11 +265,20 @@ export class InlineReturnsService {
    * captures a return at order entry, and the add-on is re-checked by the service regardless of
    * the registry's rollout state.
    */
-  async assertInlineReturnAllowed(user: JwtPayload): Promise<void> {
+  async assertInlineReturnAllowed(
+    user: JwtPayload,
+    door: InlineReturnDoor = "inline",
+  ): Promise<void> {
     if (user.role === UserRole.CUSTOMER) {
       throw new ForbiddenException("Buyers cannot capture returns at order entry");
     }
-    await this.assertGranted(this.prisma.getTenantId());
+    await this.assertGranted(this.prisma.getTenantId(), door);
+  }
+
+  /** B1660: the quote through a door; the quote engine itself carries no add-on check (the gated route's AddonGuard did). */
+  async quote(dto: QuoteInlineReturnDto, user: JwtPayload, door: InlineReturnDoor = "inline") {
+    await this.assertInlineReturnAllowed(user, door); // the order paths' own check, with the door
+    return this.quoteService.quote(dto, user, { memoFields: door === "credit-memo" });
   }
 
   /**
@@ -1066,7 +1081,11 @@ export class InlineReturnsService {
    * credit for approval — HIGH-4: a held return's restock/ledger reversal is DEFERRED to
    * `approve()`, never applied at capture.
    */
-  async capture(dto: CaptureInlineReturnDto, user: JwtPayload): Promise<any> {
+  async capture(
+    dto: CaptureInlineReturnDto,
+    user: JwtPayload,
+    door: InlineReturnDoor = "inline",
+  ): Promise<any> {
     // CUSTOMER refused before any DB read (Q5 — buyers keep the post-delivery request flow).
     if (user.role === UserRole.CUSTOMER) {
       throw new ForbiddenException("Buyers cannot capture returns at order entry");
@@ -1080,7 +1099,7 @@ export class InlineReturnsService {
     }
 
     const tenantId = this.prisma.getTenantId();
-    await this.assertGranted(tenantId);
+    await this.assertGranted(tenantId, door);
     // B1106: same staff-path proof (the standalone entry); captureInTx stores the stop inside its transaction.
     if (user.role !== UserRole.DRIVER) {
       await assertRefsInTenant(this.prisma, { routeRunStopIds: [dto.routeRunStopId] });

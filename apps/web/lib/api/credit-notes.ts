@@ -264,10 +264,14 @@ export function useReissueCreditNote() {
 /**
  * Open (remaining) balance on a credit note — `amount - amountUsed`, NEVER
  * `amount` alone (a partially-applied ISSUED note still carries a nonzero
- * amountUsed). Display-only client math; the server clamp is the real source
- * of truth for what actually applies.
+ * amountUsed). A VOID memo has nothing left to spend, whatever those say (B1660).
+ * Display-only client math; the server clamp is the real source of truth for
+ * what actually applies.
  */
-export function openCreditBalance(cn: Pick<CreditNote, "amount" | "amountUsed">): number {
+export function openCreditBalance(
+  cn: Pick<CreditNote, "amount" | "amountUsed" | "status">,
+): number {
+  if (cn.status === "VOID") return 0;
   const remaining = Number(cn.amount) - Number(cn.amountUsed ?? 0);
   return Math.max(0, Math.round(remaining * 100) / 100);
 }

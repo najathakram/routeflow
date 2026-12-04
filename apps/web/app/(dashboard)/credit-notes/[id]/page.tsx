@@ -17,7 +17,12 @@ import {
 } from "lucide-react";
 import { Button, Badge, Card, Modal, cn, useToast, badgeStatusLabel } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
-import { useCreditNote, useApplyCreditNote, useVoidPreview } from "@/lib/api/credit-notes";
+import {
+  useCreditNote,
+  useApplyCreditNote,
+  useVoidPreview,
+  openCreditBalance,
+} from "@/lib/api/credit-notes";
 import {
   UNDO_ACCESS_COPY,
   UndoReturnSheet,
@@ -208,7 +213,7 @@ export default function CreditNoteDetailPage() {
   // P5-13: remaining balance + expiry — canonical predicate mirrors the API's
   // `amount - amountUsed` / computed-expiry filter. Applying is gated on !isExpired
   // regardless of status (an expired ISSUED note can never be applied again).
-  const remaining = Number(cn.amount) - Number(cn.amountUsed ?? 0);
+  const remaining = openCreditBalance(cn);
   const isExpired = !!cn.expiresAt && new Date(cn.expiresAt).getTime() <= Date.now();
   const canApply = status === "ISSUED" && !isExpired;
 
@@ -452,7 +457,7 @@ export default function CreditNoteDetailPage() {
               <div className="flex justify-between">
                 <dt className="text-navy/70">Remaining</dt>
                 <dd className={`font-semibold ${remaining > 0.001 ? "text-navy" : "text-navy/40"}`}>
-                  {fmt(Math.max(remaining, 0))}
+                  {fmt(remaining)}
                 </dd>
               </div>
               <div className="flex justify-between">

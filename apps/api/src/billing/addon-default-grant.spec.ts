@@ -19,6 +19,7 @@ import {
   isDefaultGrantedAddon,
 } from "./feature-registry";
 import { resolveOneKey } from "./feature-resolver.service";
+import { InlineReturnsService } from "../returns/inline-returns.service";
 
 const KEY = "orders_inline_returns";
 const NOT_DEFAULT = "recurring_routes"; // RequireAddon, enforced, defaultGranted:false
@@ -139,6 +140,31 @@ describe("(2) same tenant with a DENY override → not held", () => {
     const { service } = h();
     await expect(service.hasAddon(TENANT, KEY)).resolves.toBe(false);
     await expect(service.getActiveAddons(TENANT)).resolves.not.toContain(KEY);
+  });
+  it("B1660 test 14: POST /returns/inline/quote is still 403; the memo quote and the memo create are not denied", async () => {
+    const { service } = h();
+    const quoteService = { quote: jest.fn().mockResolvedValue({ total: 0 }) };
+    const pastGate = new Error("past the add-on check");
+    const prisma = {
+      getTenantId: () => TENANT,
+      forTenant: () => {
+        throw pastGate;
+      },
+    };
+    const inline: any = Object.assign(Object.create(InlineReturnsService.prototype), {
+      prisma,
+      addonService: service,
+      quoteService,
+    });
+    const staff = { role: "OPERATOR", tenantId: TENANT, sub: "u-op" };
+    const dto = { customerId: "c-1", items: [{ productId: "p-1", boxes: 0, pieces: 1 }] };
+    await expect(h().guardFor(KEY)()).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(inline.quote(dto, staff)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(quoteService.quote).not.toHaveBeenCalled();
+    await expect(inline.quote(dto, staff, "credit-memo")).resolves.toEqual({ total: 0 });
+    const memo = { ...dto, orderId: "o-1", returnKey: "k-1", resolution: "STORE_CREDIT" };
+    await expect(inline.capture(memo, staff)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(inline.capture(memo, staff, "credit-memo")).rejects.toBe(pastGate);
   });
 });
 
