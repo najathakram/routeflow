@@ -36,6 +36,7 @@ import { EstimatesService } from "../estimates/estimates.service";
 import { NumberingService } from "../import/numbering.service";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { invoicesNeedReview } from "./invoice-partition";
+import { isOrderInStep } from "./invoice-order-match";
 import { assertTestTenant } from "../../../../scripts/lib/test-tenants.cjs";
 
 const RUN = randomUUID().slice(0, 8);
@@ -87,8 +88,22 @@ describeDb("Update from order (B1659 PR-C1)", () => {
             checkAuthorized: jest.fn().mockResolvedValue({ blocked: [] }),
           }),
         },
-        { provide: CreditNotesService, ...stub({ settleOrderCreditsInTx: settle }) },
-        { provide: MessagingService, ...stub({ notify: jest.fn().mockResolvedValue([]) }) },
+        {
+          provide: CreditNotesService,
+          ...stub({
+            settleOrderCreditsInTx: settle,
+            autoApplyOldestCreditsInTx: jest
+              .fn()
+              .mockResolvedValue({ applied: 0, invoiceStatus: null }),
+          }),
+        },
+        {
+          provide: MessagingService,
+          ...stub({
+            notify: jest.fn().mockResolvedValue([]),
+            notifyEvent: jest.fn().mockResolvedValue(undefined),
+          }),
+        },
         { provide: StorageService, ...stub({ upload: jest.fn() }) },
         { provide: EntitlementsService, ...stub({ hasFlag: jest.fn().mockResolvedValue(false) }) },
         {
@@ -298,6 +313,40 @@ describeDb("Update from order (B1659 PR-C1)", () => {
     const full = await preview(s, all(s, "KEEP_INVOICE"));
     expect(full.newInvoiceTotal).not.toBeNull();
     expect(await snapshot(s)).toEqual(before);
+  });
+
+  // B1659 C1b (lens-1207): the sheet needs the SERVER's in-step verdict. A legacy DRAFT whose exact-pair line carries no
+  // link shows every row MATCH, so a census of MATCH rows says "already matches" while Send refuses.
+  const inStep = (s: S) => as(s, () => isOrderInStep(prisma.forTenant(), s.orderId));
+  /** One exact-pair line with no link; the order's remainder is open (a legacy draft billed nothing on the line). */
+  async function unlinkedExactPair() {
+    const s = await seed("oos", [[10, 5, false, true]], { fee: false });
+    await prisma.orderItem.updateMany({ where: { orderId: s.orderId }, data: { invoicedQty: 0 } });
+    return s;
+  }
+
+  it("C1-32: an unlinked exact pair previews MATCH with outOfStep true; the apply with {} puts the order in step and Send passes", async () => {
+    const s = await unlinkedExactPair();
+    expect(await inStep(s)).toBe(false);
+    const p = await preview(s);
+    expect(p.rows.map((r) => r.kind)).toEqual(["MATCH"]);
+    expect(p.outOfStep).toBe(true);
+    expect(await inStep(s)).toBe(false); // the preview read it before anything was written, and wrote nothing
+    await expect(
+      as(s, () => editor.send(s.invoiceId, { allowPreDelivery: true } as any)),
+    ).rejects.toMatchObject({ response: { code: "ORDER_INVOICES_NEED_REVIEW" } }); // Send refuses before the apply
+    const applied = await applyAll(s, {});
+    expect(applied).toBeTruthy();
+    expect(await inStep(s)).toBe(true);
+    await expect(
+      as(s, () => editor.send(s.invoiceId, { allowPreDelivery: true } as any)),
+    ).resolves.toBeDefined();
+  });
+
+  it("C1-32b: an in-step DRAFT previews outOfStep false", async () => {
+    const s = await seed("instep", [[10, 5, true, true]], { fee: false });
+    expect(await inStep(s)).toBe(true);
+    expect((await preview(s)).outOfStep).toBe(false);
   });
 
   it("C1-2/C1-22: Keep invoice keeps 120.00, writes it back to the order line, links and adds the rest", async () => {
@@ -776,6 +825,34 @@ describeDb("Update from order (B1659 PR-C1)", () => {
     expect(lines.map((l) => n(l.subtotal)).sort((a, b) => a - b)).toEqual([50, 100]);
     const order = await prisma.order.findUniqueOrThrow({ where: { id: mixed.orderId } });
     expect(n(order.total)).toBe(p2.orderTotalAfter);
+  });
+
+  it("M1 (chair NOTE b): a delivered-basis Use order row that the recompute lowers raises the warning flag", async () => {
+    // 10 ordered, evidence for 6, the draft bills 10: the delivered basis targets 6; Use order writes 6 and the back-sync
+    // lowers the order line from 10 to 6, so the row figures carry before/after whatever the choice is
+    const s = await seed("m1-delivered", [[10, 5, true, true]], {
+      status: "DELIVERED",
+      fee: false,
+    });
+    await prisma.deliveryMutation.create({
+      data: {
+        tenantId: s.tenantId,
+        orderId: s.orderId,
+        orderItemId: s.ids[0].line,
+        productId: s.ids[0].product,
+        type: "DELIVERED",
+        qty: 6,
+        quantityDelivered: 6,
+      },
+    });
+    const c = all(s, "USE_ORDER", [0]);
+    const p = await preview(s, c);
+    expect(p.rows).toMatchObject([
+      { kind: "DIFFERS", choice: "USE_ORDER", orderDelta: -20, lowersOrderLine: true },
+    ]);
+    await applyAll(s, c);
+    const line = await prisma.orderItem.findUniqueOrThrow({ where: { id: s.ids[0].line } });
+    expect([n(line.qty), n(line.subtotal)]).toEqual([6, 30]);
   });
 
   it("C1-15: Keep as extra on a fully covered result adds the order line; Remove deletes only when chosen", async () => {
