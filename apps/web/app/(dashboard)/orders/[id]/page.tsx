@@ -112,6 +112,7 @@ import { StickyEditBar } from "./_components/StickyEditBar";
 import { DemoteReasonModal } from "./_components/DemoteReasonModal";
 import { EditTaxLabel } from "./_components/EditTaxLabel";
 import { deleteUpdates, deliveredLockedLineIds, savedTitle } from "@/lib/order-line-lock";
+import { orderEditSavedToast } from "@/lib/order-edit-saved-toast";
 import { findLockedUnitLineEdit, lockedUnitLineRefusal } from "./_components/unit-line-lock";
 import { parseRegulatedAuthError, type BlockedCategory } from "@/lib/api/authorizations";
 import { parseSellingRestricted } from "@/lib/api/selling-restricted";
@@ -670,15 +671,14 @@ export default function OrderDetailPage() {
     // the server default.
     if (sentEdit.ask(() => handleSaveItems())) return; // B1372 K2: an already-sent invoice turns back into a draft
     saveLatchRef.current = true;
-    const onSaved = () => {
+    const onSaved = (saved?: Order) => {
       markLinesSaved(); // r5 N10: bring the saved lines into view once the editor closes
       setIsEditing(false);
       setEditItems([]);
       setEditCredits([]);
       setCreditsTouched(false);
       returnSave.onSuccess();
-      // r4 F16: the page used to return to the detail with only a small "Edited 1×" chip.
-      toast({ title: savedTitle(order!, editItems, pendingDeletes), variant: "success" });
+      toast(orderEditSavedToast(savedTitle(order!, editItems, pendingDeletes), saved, router)); // r4 F16 toast; B1659 N3 warns when the invoice stayed as it was
     };
     updateItems.mutate(
       rw.attach({

@@ -21,6 +21,7 @@ import type {
   BuyerEditClosedReason,
   LineEditModeFields,
   UpdateFromOrderInvoiceBlock,
+  InvoiceOutOfStep,
 } from "@routeflow/types";
 import type { LocalErrorToastOption } from "@/lib/local-error-toast";
 import type {
@@ -51,6 +52,8 @@ export type {
 export interface Order {
   id: string;
   orderNumber: string;
+  /** B1659 N3: present on an edit response whose invoice could not be brought along (never on a plain read). */
+  invoiceOutOfStep?: InvoiceOutOfStep | null;
   /** SA-1141 R7: the document's discount tax base, derived by the API; absent = LEGACY. */
   discountTaxBase?: DiscountTaxBaseValue;
   /** Row 372: the latest edit revision (GET /orders/:id); the edit save sends it back as `expectedRevisionNumber`. */

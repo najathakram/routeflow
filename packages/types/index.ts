@@ -190,6 +190,7 @@ export * from "./api/buyer";
 export * from "./api/misc";
 export * from "./api/invoices";
 export * from "./api/update-from-order";
+export * from "./api/order-edit-invoice-out-of-step";
 export * from "./api/crm";
 export * from "./api/checks";
 export * from "./api/features";
