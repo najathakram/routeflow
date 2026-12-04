@@ -35,6 +35,7 @@ import {
   lockCreditNotes,
   lockCustomerCreditsForSweep,
   lockInvoiceForCredit,
+  lockMemoSpread,
   lockOrderCreditSettle,
 } from "./credit-note-locks";
 import {
@@ -59,6 +60,7 @@ import {
   CREDIT_NOT_APPLICABLE,
   CREDIT_SETTLE_EXCLUDED,
   CREDIT_SOURCE_EXCLUDED,
+  OPEN_INVOICE_STATUSES,
 } from "../invoices/invoice-status-sets";
 import { bumpInvoiceRowVersions, ledgerDocumentTargets } from "../regulated/ledger-locks";
 import { IdempotencyService } from "../common/idempotency.service";
@@ -68,6 +70,22 @@ import {
   creditNoteApplyScope,
   creditNoteReplay,
 } from "./credit-note-replay";
+
+/** B1660 PR-3d: what the save-time "Automatically apply credits" pass did with a new memo (R-1616). */
+export interface MemoAutoApplyResult {
+  /** The tenant's setting was ON for this save. */
+  enabled: boolean;
+  /** Where the credit went, in the order used. */
+  applications: Array<{ invoiceId: string; invoiceNumber: string; applied: number }>;
+  /** What is still on the customer's account after the pass. */
+  remaining: number;
+  /** ON and the customer had no unpaid invoice to take it. */
+  noUnpaidInvoices: boolean;
+  /** A products memo kept for its carrying order (the reservation), not released. */
+  held: boolean;
+  /** The pass failed after the memo saved; the credit stays on the account. */
+  failed?: boolean;
+}
 
 /** IF-2c0: the optional request guards of POST /credit-notes/:id/apply. */
 export interface CreditApplyGuards {
@@ -1147,6 +1165,126 @@ export class CreditNotesService {
       if (next) inv = next;
     }
     return { applied: totalApplied, invoiceStatus };
+  }
+
+  /**
+   * B1660 PR-3d (R-1616 / R-1652): QuickBooks' "Automatically apply credits" on a memo SAVE. A SECOND transaction, after
+   * the memo (and, for a products memo, its own settle) has committed: with the tenant's setting ON it applies what is
+   * left of this ONE note to the customer's open invoices, oldest first (issue date, then invoice number), only through
+   * `applyCreditInTx`. The note is taken only if `sweepableCredits(..., onlyCreditNoteId)` returns it (the ONE predicate:
+   * setting, open balance, excluded, walk-in, expired, VOID, and the reserved inline-return note), plus the separate
+   * guard that a standard return's refund note is never applied. A refused or review-held invoice is SKIPPED, never a
+   * `break`. Locks once, in the SA-214 order (Orders, Invoices, then the note). The memo always saved: a failed pass
+   * leaves the credit on the account (`failed: true`) and never throws.
+   */
+  async autoApplyMemoAcrossInvoices(creditNoteId: string): Promise<MemoAutoApplyResult> {
+    const result: MemoAutoApplyResult = {
+      enabled: false,
+      applications: [],
+      remaining: 0,
+      noUnpaidInvoices: false,
+      held: false,
+    };
+    try {
+      const tz = await tenantTimeZone(this.prisma);
+      return await retryCreditTx(`memo auto-apply cn=${creditNoteId}`, () =>
+        this.prisma.tenantTransaction(
+          async (tx) => {
+            const tenantId = this.prisma.getTenantId();
+            const out: MemoAutoApplyResult = { ...result, applications: [] };
+            out.enabled = await creditAutoApplyOnSend(tx, tenantId);
+            const first = await tx.creditNote.findUnique({ where: { id: creditNoteId } });
+            if (!first) return out;
+            out.remaining = roundMoney(Number(first.amount) - Number(first.amountUsed));
+            if (!out.enabled) return out;
+            // A standard return's refund note is a refund, never store credit to spread (an INLINE return's note is
+            // the products memo: the sweepable predicate below decides whether it is still reserved).
+            if (
+              (await tx.return.findFirst({
+                where: { creditNoteId, kind: { not: "INLINE" } },
+                select: { id: true },
+              })) != null
+            )
+              return out;
+            const eligible = async () =>
+              (
+                await sweepableCredits(tx, {
+                  tenantId,
+                  customerId: first.customerId,
+                  now: new Date(),
+                  onlyCreditNoteId: creditNoteId,
+                })
+              )[0] ?? null;
+            if (!(await eligible())) {
+              // held = reserved for its carrying order (a products memo whose order is not met yet)
+              out.held =
+                (await tx.return.findFirst({
+                  where: { creditNoteId, kind: "INLINE" },
+                  select: { id: true },
+                })) != null;
+              return out;
+            }
+            // The covering prefix of receivable invoices, oldest first.
+            const open = await tx.invoice.findMany({
+              where: {
+                customerId: first.customerId,
+                status: { in: [...OPEN_INVOICE_STATUSES] },
+              },
+              orderBy: [{ issueDate: "asc" }, { invoiceNumber: "asc" }],
+              include: { payments: true },
+            });
+            const prefix: string[] = [];
+            let covered = 0;
+            for (const inv of open) {
+              const room = remainingCapacity(Number(inv.total), inv.payments);
+              if (!(room > 0.001)) continue;
+              prefix.push(inv.id);
+              covered = roundMoney(covered + room);
+              if (covered >= out.remaining - 0.001) break;
+            }
+            if (prefix.length === 0) {
+              out.noUnpaidInvoices = true;
+              return out;
+            }
+            await lockMemoSpread(tx, tenantId, { invoiceIds: prefix, creditNoteId });
+            for (const invoiceId of prefix) {
+              const cn = await eligible(); // fresh balance under the lock; null once spent or held
+              if (!cn) break;
+              const inv = await tx.invoice.findUnique({
+                where: { id: invoiceId },
+                include: { payments: true },
+              });
+              if (!inv || !(OPEN_INVOICE_STATUSES as readonly string[]).includes(inv.status))
+                continue;
+              const res = await this.applyCreditInTx(tx, tz, cn, inv, undefined, {
+                autoApplied: true,
+                tenantId,
+                skipWhenUnreviewed: true,
+              });
+              if (res.applied > 0)
+                out.applications.push({
+                  invoiceId,
+                  invoiceNumber: inv.invoiceNumber,
+                  applied: res.applied,
+                });
+              // a refused or held invoice is skipped: the next one may still take the credit
+            }
+            const last = await tx.creditNote.findUnique({ where: { id: creditNoteId } });
+            out.remaining = last
+              ? roundMoney(Number(last.amount) - Number(last.amountUsed))
+              : out.remaining;
+            return out;
+          },
+          { isolationLevel: "Serializable" },
+        ),
+      );
+    } catch (err: any) {
+      // The memo is already saved; the credit stays on the account and the form says so.
+      this.logger.warn(
+        `Memo auto-apply left cn=${creditNoteId} on account: ${err?.message ?? err}`,
+      );
+      return { ...result, enabled: true, failed: true };
+    }
   }
 
   async applyToInvoice(
