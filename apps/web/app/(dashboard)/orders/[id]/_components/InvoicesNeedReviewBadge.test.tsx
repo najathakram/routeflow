@@ -67,3 +67,87 @@ describe("InvoicesNeedReviewBadge", () => {
     expect(screen.queryByRole("link", { name: "Update from order" })).not.toBeInTheDocument();
   });
 });
+
+/**
+ * B1659 PR-C2b (SA chair ruling 12-04): with no live DRAFT, the server's "add the remaining items to the draft" reason
+ * is wrong. A SENT or paid invoice gets its own fixed, staff-only words. A credit memo only covers items taken off; a
+ * paid invoice is never offered a void (the payment moves first). A live DRAFT keeps today's wording.
+ */
+const SENT_WORDS =
+  "This order's invoice has already been sent, so editing the order can't change it. Void the invoice and issue a new one, or make a credit memo for anything you take off.";
+const PAID_WORDS =
+  "This order's invoice already has a payment, so editing the order can't change it. Make a credit memo for anything you take off. To bill more, move the payment, then void the invoice and issue a new one.";
+const flagged = { flagged: true, reason: REASON };
+
+describe("InvoicesNeedReviewBadge, SENT and PAID invoices (B1659 PR-C2b)", () => {
+  const title = () => screen.getByTestId("order-invoices-need-review-badge").getAttribute("title");
+
+  it.each(["SENT", "VIEWED", "OVERDUE"])("%s with no draft: the sent words", (status) => {
+    render(<InvoicesNeedReviewBadge review={flagged} invoices={[{ id: "i1", status }]} />);
+    expect(title()).toBe(SENT_WORDS);
+  });
+
+  it.each(["PAID", "PARTIAL"])(
+    "%s with no draft: the paid words, no void offered alone",
+    (status) => {
+      render(<InvoicesNeedReviewBadge review={flagged} invoices={[{ id: "i1", status }]} />);
+      expect(title()).toBe(PAID_WORDS);
+    },
+  );
+
+  it("any payment on a sent invoice counts as paid", () => {
+    render(
+      <InvoicesNeedReviewBadge
+        review={flagged}
+        invoices={[{ id: "i1", status: "SENT", payments: [{ id: "p1" }] }]}
+      />,
+    );
+    expect(title()).toBe(PAID_WORDS);
+  });
+
+  it("a sent and a paid invoice together: the paid words win", () => {
+    render(
+      <InvoicesNeedReviewBadge
+        review={flagged}
+        invoices={[
+          { id: "i1", status: "SENT" },
+          { id: "i2", status: "PAID" },
+        ]}
+      />,
+    );
+    expect(title()).toBe(PAID_WORDS);
+  });
+
+  it("a live draft wins: today's server reason stays, whatever else is on the order", () => {
+    render(
+      <InvoicesNeedReviewBadge
+        review={flagged}
+        draftInvoiceId="i3"
+        invoices={[
+          { id: "i1", status: "PAID" },
+          { id: "i3", status: "DRAFT" },
+        ]}
+      />,
+    );
+    expect(title()).toBe(REASON);
+  });
+
+  it("a void invoice is ignored: no live invoice keeps today's server reason", () => {
+    render(<InvoicesNeedReviewBadge review={flagged} invoices={[{ id: "i1", status: "VOID" }]} />);
+    expect(title()).toBe(REASON);
+  });
+
+  it("the stop-completion line still follows the fixed words", () => {
+    render(
+      <InvoicesNeedReviewBadge
+        review={{
+          ...flagged,
+          flaggedAtStop: { by: "Dana Driver", at: "2026-10-05T15:30:00.000Z" },
+        }}
+        invoices={[{ id: "i1", status: "SENT" }]}
+      />,
+    );
+    expect(title()).toContain(SENT_WORDS);
+    expect(title()).toContain("Flagged at stop completion by Dana Driver");
+  });
+});

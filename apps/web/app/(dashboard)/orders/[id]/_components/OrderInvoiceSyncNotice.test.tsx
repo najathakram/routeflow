@@ -82,7 +82,7 @@ const needReviewNoPreview = {
 const overpay = { response: { status: 409, data: { code: "ORDER_EDIT_WOULD_OVERPAY" } } };
 const unitAware = { response: { status: 409, data: { code: "UNIT_AWARE_LINE" } } };
 const stale = { response: { status: 409, data: { code: "UPDATE_FROM_ORDER_STALE" } } };
-type Inv = { id: string; status: string };
+type Inv = { id: string; status: string; payments?: Array<{ id: string }> };
 const sent: unknown[] = [];
 let guardRef: ReturnType<typeof useOrderInvoiceSyncGuard>;
 // The page's save: one PATCH body per call, with the guard's block spread in (like sentEdit.ack()).
@@ -275,4 +275,102 @@ describe("useOrderInvoiceSyncGuard (B1659 PR-C2)", () => {
     expect(screen.getByTestId("owned")).toHaveTextContent("false/false");
     expect(screen.queryByTestId("order-invoice-sync-notice")).not.toBeInTheDocument();
   });
+});
+
+/**
+ * SA chair ruling 12-04: a refused staff edit on an order whose invoice is SENT or paid (no live draft) gets its own
+ * fixed words and the Open invoice link; a credit memo only covers items taken off, and a paid invoice is never offered
+ * a void. A live draft keeps today's words and the sheet. Drivers and buyers keep the global toast.
+ */
+const NOTICE_SENT =
+  "Not saved. This order's invoice has already been sent, so this change can't reach it. Open the invoice to void it or make a credit memo, then save again.";
+const NOTICE_PAID =
+  "Not saved. This order's invoice already has a payment, so this change can't reach it. Open the invoice to make a credit memo or move the payment.";
+
+describe("useOrderInvoiceSyncGuard, SENT and PAID invoices (B1659 PR-C2b)", () => {
+  const refuse = () => fireEvent.click(screen.getByText("save"));
+  const noteText = () =>
+    screen.getByTestId("order-invoice-sync-notice").querySelector("p")?.textContent;
+
+  it.each(["SENT", "VIEWED", "OVERDUE"])(
+    "%s, no draft: the sent words and a working Open invoice link",
+    (status) => {
+      render(<Harness invoices={[{ id: "inv-9", status }]} refusal={needReviewNoPreview} />);
+      refuse();
+      expect(noteText()).toBe(NOTICE_SENT);
+      expect(screen.getByRole("link", { name: "Open invoice" })).toHaveAttribute(
+        "href",
+        "/invoices/inv-9",
+      );
+      expect(screen.queryByTestId("ufo-sheet")).not.toBeInTheDocument();
+    },
+  );
+
+  it.each(["PAID", "PARTIAL"])("%s, no draft: the paid words", (status) => {
+    render(<Harness invoices={[{ id: "inv-9", status }]} refusal={needReviewNoPreview} />);
+    refuse();
+    expect(noteText()).toBe(NOTICE_PAID);
+  });
+
+  it("any payment on the invoice counts as paid", () => {
+    render(
+      <Harness
+        invoices={[{ id: "inv-9", status: "SENT", payments: [{ id: "p1" }] }]}
+        refusal={needReviewNoPreview}
+      />,
+    );
+    refuse();
+    expect(noteText()).toBe(NOTICE_PAID);
+  });
+
+  it("a sent and a paid invoice: the paid words, and the link opens the paid invoice", () => {
+    render(
+      <Harness
+        invoices={[
+          { id: "inv-s", status: "SENT" },
+          { id: "inv-p", status: "PAID" },
+        ]}
+        refusal={needReviewNoPreview}
+      />,
+    );
+    refuse();
+    expect(noteText()).toBe(NOTICE_PAID);
+    expect(screen.getByRole("link", { name: "Open invoice" })).toHaveAttribute(
+      "href",
+      "/invoices/inv-p",
+    );
+  });
+
+  it("a live draft wins: today's words and the sheet, even beside a paid invoice", () => {
+    render(
+      <Harness
+        invoices={[
+          { id: "inv-p", status: "PAID" },
+          { id: "inv-1", status: "DRAFT" },
+        ]}
+      />,
+    );
+    refuse();
+    expect(noteText()).toContain("doesn't match its items");
+    expect(screen.getByTestId("ufo-sheet")).toBeInTheDocument();
+  });
+
+  it("a void invoice is ignored: today's words", () => {
+    render(<Harness invoices={[{ id: "inv-v", status: "VOID" }]} refusal={needReviewNoPreview} />);
+    refuse();
+    expect(noteText()).toContain("doesn't match its items");
+  });
+
+  it.each(["DRIVER", "CUSTOMER"])(
+    "as %s the fixed words never show; the global toast keeps it",
+    (role) => {
+      mockRole = role;
+      render(
+        <Harness invoices={[{ id: "inv-9", status: "SENT" }]} refusal={needReviewNoPreview} />,
+      );
+      refuse();
+      expect(screen.getByTestId("owned")).toHaveTextContent("false/false");
+      expect(screen.queryByTestId("order-invoice-sync-notice")).not.toBeInTheDocument();
+    },
+  );
 });

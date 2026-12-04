@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Badge } from "@routeflow/ui/web";
 import type { OrderInvoicesNeedReview } from "@routeflow/types";
+import { OUT_OF_STEP_BADGE_COPY, outOfStepOf, type OutOfStepInvoice } from "./invoice-out-of-step";
 
 /**
  * B1116: office-only "Invoices need review" badge for the staff order header. The server sends the
@@ -19,13 +20,19 @@ export function singleDraftId(invoices?: Array<{ id: string; status: string }>):
 export function InvoicesNeedReviewBadge({
   review,
   draftInvoiceId,
+  invoices,
 }: {
   review?: OrderInvoicesNeedReview | null;
   /** B1659 PR-C2 (C2-13, S-24): the badge's action, a link that opens the sheet on that draft. */
   draftInvoiceId?: string | null;
+  /** B1659 PR-C2b: the order's invoices; a SENT or paid one (no live draft) swaps in its own fixed words. */
+  invoices?: ReadonlyArray<OutOfStepInvoice>;
 }) {
   if (!review?.flagged) return null;
-  const lines = [review.reason ?? FALLBACK_REASON];
+  const outOfStep = outOfStepOf(invoices);
+  const lines = [
+    outOfStep ? OUT_OF_STEP_BADGE_COPY[outOfStep.kind] : (review.reason ?? FALLBACK_REASON),
+  ];
   if (review.flaggedAtStop) {
     const when = new Date(review.flaggedAtStop.at);
     const at = Number.isNaN(when.getTime())

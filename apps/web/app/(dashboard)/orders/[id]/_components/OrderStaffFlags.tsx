@@ -12,7 +12,7 @@ export function OrderStaffFlags({
   order: {
     invoicesNeedReview?: OrderInvoicesNeedReview;
     toCollect?: ToCollectState;
-    invoices?: Array<{ id: string; status: string }>;
+    invoices?: Array<{ id: string; status: string; payments?: ReadonlyArray<unknown> }>;
   };
 }) {
   return (
@@ -20,6 +20,7 @@ export function OrderStaffFlags({
       <InvoicesNeedReviewBadge
         review={order.invoicesNeedReview}
         draftInvoiceId={singleDraftId(order.invoices)}
+        invoices={order.invoices}
       />
       <ToCollectChip state={order.toCollect} />
     </>

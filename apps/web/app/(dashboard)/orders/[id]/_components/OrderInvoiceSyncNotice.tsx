@@ -20,6 +20,7 @@ import {
   type OrderEditSource,
 } from "@/lib/api/update-from-order";
 import { UpdateFromOrderSheet } from "../../../invoices/[id]/_components/UpdateFromOrderSheet";
+import { OUT_OF_STEP_NOTICE_COPY, outOfStepOf, type OutOfStepInvoice } from "./invoice-out-of-step";
 
 /** Decision 2026-12-04 box 3, staff edit copy (fixed; never the server's text). */
 const STAFF_COPY =
@@ -33,7 +34,7 @@ const STAFF_COPY =
  * nothing. Drivers and buyers fall through to the global toast.
  */
 export function useOrderInvoiceSyncGuard(
-  order: { id?: string; invoices?: Array<{ id: string; status: string }> } | undefined,
+  order: { id?: string; invoices?: ReadonlyArray<OutOfStepInvoice> } | undefined,
   editing = true,
   resave?: () => void,
 ) {
@@ -66,6 +67,8 @@ export function useOrderInvoiceSyncGuard(
     [refusal, orderId],
   );
   const draftId = edit?.initialPreview.invoiceId ?? null;
+  // No draft to update and a SENT or paid invoice instead: its own fixed words (a refusal with a preview is a draft case).
+  const outOfStep = draftId ? null : outOfStepOf(order?.invoices);
 
   React.useEffect(() => {
     if (editing) return;
@@ -132,15 +135,15 @@ export function useOrderInvoiceSyncGuard(
       data-testid="order-invoice-sync-notice"
       className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-navy"
     >
-      <p>{STAFF_COPY}</p>
+      <p>{outOfStep ? OUT_OF_STEP_NOTICE_COPY[outOfStep.kind] : STAFF_COPY}</p>
       <div className="mt-2 flex flex-wrap gap-2">
         {draftId ? (
           <Button variant="secondary" size="sm" className="h-11" onClick={() => setSheetOpen(true)}>
             Update from order
           </Button>
-        ) : live[0] ? (
+        ) : outOfStep || live[0] ? (
           <Link
-            href={`/invoices/${live[0].id}`}
+            href={`/invoices/${outOfStep?.invoiceId ?? live[0]?.id}`}
             className="inline-flex h-11 items-center rounded-md border px-3 font-medium"
           >
             Open invoice
