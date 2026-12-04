@@ -5,6 +5,7 @@
 // The quote is shown exactly as sent: no money math here or in the form.
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
+import { invalidateInvoiceMoney } from "./invoices";
 import type {
   CaptureInlineReturnRequest,
   InlineReturnQuoteChunk,
@@ -43,6 +44,8 @@ export function useCreateCreditMemo() {
       qc.invalidateQueries({ queryKey: ["customers", data.customerId] });
       qc.invalidateQueries({ queryKey: ["credit-notes"] });
       qc.invalidateQueries({ queryKey: ["returns"] });
+      // a credit can change what an invoice page shows (its credited figure and balance): drop those caches too
+      invalidateInvoiceMoney(qc);
     },
   });
 }
