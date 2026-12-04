@@ -11,6 +11,9 @@
  *    false, a driver's stop completion that LEFT A LINE OFF every draft (audit row `meta.kind`
  *    `line-left-off`) and a delivered live line still on no non-void invoice. That line has invoiced
  *    0 and billed 0, so the predicate cannot see it; this flag clears itself once the line is billed.
+ *  - B1659 PR-D (class sweep S-29): while both are false, the shared out-of-step predicate
+ *    (invoices/order-invoice-mismatch.ts, read through out-of-step-finder.ts) also flags, with NO audit-row gate: a lost
+ *    invoice-line link, a counter drift, over-billing, or a delivered line not billed. Read live, nothing is written.
  *  - STAFF ONLY, failing closed: an OPERATOR or TENANT_ADMIN who is not the buyer principal. A
  *    buyer, a customer, a driver, or a buyer pseudo-user wearing role OPERATOR (`type: "BUYER"`,
  *    how the buyer routes skip a userId lookup) gets NO field and NO extra query.
@@ -33,6 +36,8 @@ import {
   ORDER_INVOICES_NEED_REVIEW_MESSAGE,
   invoicesNeedReview,
 } from "../invoices/invoice-partition";
+import { MISMATCH_SEVERITY } from "../invoices/order-invoice-mismatch";
+import { findOutOfStepOrders, type OutOfStepReader } from "../invoices/out-of-step-finder";
 
 /** Why the office is asked to look when a stop left a delivered line off every invoice. */
 export const ORDER_LINE_LEFT_OFF_MESSAGE =
@@ -169,6 +174,33 @@ async function lineLeftOff(
 }
 
 /**
+ * B1659 PR-D (D-6, class sweep S-29): the shared out-of-step predicate, read live with NO stop audit-row gate. Returns the
+ * reason to show, or null when the order is in step. Advisory: a failed read says nothing.
+ */
+async function outOfStepReason(
+  db: unknown,
+  order: { id: string; tenantId?: string | null },
+): Promise<string | null> {
+  if (!order.tenantId) return null;
+  try {
+    const { found } = await findOutOfStepOrders(db as OutOfStepReader, order.tenantId, {
+      orderId: order.id,
+    });
+    const hit = found[0];
+    if (!hit) return null;
+    const high = hit.reasons.filter((r) => MISMATCH_SEVERITY[r] === "high");
+    return high.every((r) => r === "DELIVERED_UNBILLED")
+      ? ORDER_LINE_LEFT_OFF_MESSAGE
+      : ORDER_INVOICES_NEED_REVIEW_MESSAGE;
+  } catch (err) {
+    logger.warn(
+      `out-of-step read for order ${order.id} skipped: ${(err as Error)?.message ?? err}`,
+    );
+    return null;
+  }
+}
+
+/**
  * Stamp `order.invoicesNeedReview` for a staff reader; do nothing (and run no query) for anyone else.
  * `db` is the tenant-scoped client (`prisma.forTenant()`).
  */
@@ -180,10 +212,12 @@ export async function attachInvoicesNeedReview(
   if (!seesInvoicesNeedReview(user)) return;
   try {
     if (!(await invoicesNeedReview(db, order.id))) {
-      (order as { invoicesNeedReview?: OrderInvoicesNeedReview }).invoicesNeedReview =
-        (await lineLeftOff(db, order))
-          ? { flagged: true, reason: ORDER_LINE_LEFT_OFF_MESSAGE }
-          : { flagged: false };
+      const reason = (await lineLeftOff(db, order))
+        ? ORDER_LINE_LEFT_OFF_MESSAGE
+        : await outOfStepReason(db, order);
+      (order as { invoicesNeedReview?: OrderInvoicesNeedReview }).invoicesNeedReview = reason
+        ? { flagged: true, reason }
+        : { flagged: false };
       return;
     }
     const out: OrderInvoicesNeedReview = {
