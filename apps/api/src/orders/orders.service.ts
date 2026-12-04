@@ -4331,8 +4331,11 @@ export class OrdersService implements OnApplicationBootstrap {
     );
 
     // Post-commit: mirror the draft invoice in lockstep. Never a new money formula.
-    const doorSync = { basis: "order", shortDraftIsPartial: true } as const; // B1659 (R9): a lone partial stays
-    await this.invoicesService.reconcileOrderDraftInvoice(order.id, doorSync);
+    const lonePartial = shouldSkipInPlaceResync(order.lineItems); // B1659 R9: partly invoiced; a mirror made short is rebuilt
+    await this.invoicesService.reconcileOrderDraftInvoice(order.id, {
+      basis: "order",
+      shortDraftIsPartial: lonePartial,
+    });
 
     // SA-1156 section 0: the door apply re-synced the DRAFT above, so run the same credit settle the office edit runs
     // (Order lock first, Serializable, retried). The change request is already committed: a settle failure is logged at

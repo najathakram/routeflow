@@ -183,13 +183,14 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
         status: "DELIVERED",
       } as any,
     });
-    await prisma.orderItem.create({
+    const line = await prisma.orderItem.create({
       data: {
         tenantId,
         orderId: order.id,
         productId: product.id,
         name: product.name,
         qty: 10,
+        invoicedQty: 10, // B1659: a billed line carries its count, and its invoice line is linked (below)
         unitPrice: 10,
         subtotal: 100,
       } as any,
@@ -211,6 +212,7 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
       data: {
         tenantId,
         invoiceId: invoice.id,
+        orderItemId: line.id,
         productId: product.id,
         description: "Widget",
         qty: 10,
