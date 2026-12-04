@@ -9,7 +9,7 @@ import type { MismatchCode } from "@routeflow/pricing";
 import { auditIssuedOutOfStep } from "./invoice-audit";
 import { judgeOrderForIssue } from "./out-of-step-finder";
 import { invoicesNeedReview, orderInvoicesNeedReviewError } from "./invoice-partition";
-import { partitionInvoiceLines } from "./resync-plan";
+import { isPreTaxDoc, partitionInvoiceLines, type KeepFacts } from "./resync-plan";
 
 /**
  * B1659 (panel decision 2026-12-04, O2 AMENDED): the ONE home of "can an order write reach the order's invoices?".
@@ -43,7 +43,11 @@ export type ReachLine = { id?: string; qty?: unknown; invoicedQty?: unknown };
 type ReachInvoice = { id: string; status?: string; items?: Array<Record<string, any>> | null };
 
 type ReachArgs = ReadonlyArray<ReachInvoice>;
-type LiveLines = ReadonlyArray<{ name?: string | null }>;
+type LiveLines = KeepFacts["lines"];
+
+/** The ONE order-like test of the reach rule: a cancelled order line no longer makes a same-named invoice line an order line. */
+const liveOrderLineTest = (liveLines: LiveLines) =>
+  orderLineTest(liveLines.filter((l) => l.status !== "CANCELLED"));
 
 const QTY_EPSILON = 0.001;
 
@@ -52,7 +56,7 @@ const QTY_EPSILON = 0.001;
  * (their names feed `orderLineTest`); `heldLines` = the lines as held before the write.
  * - NO_INVOICE: nothing to reach.
  * - REACHES: not partly invoiced (`shouldSkipInPlaceResync` false) and the partition is clean (`partitionInvoiceLines`,
- *   the writer's own rule), so the in-place restatement rebuilds every invoice.
+ *   the writer's own rule, fed the SAME post-edit lines), so the in-place restatement rebuilds every invoice.
  * - PART_IN_STEP: partly invoiced, every order line on an invoice is linked, no line is billed by two invoices, and
  *   every held line's linked billed quantity equals its invoicedQty: the remainder create bills the rest at delivery.
  * - OUT_OF_STEP: anything else.
@@ -70,7 +74,7 @@ export function refusalNextStep(
 ): OrderEditNextStep {
   const at = invoices.find((i) => i.id === a.invoiceId);
   if (at?.status !== InvoiceStatus.DRAFT) return "CHANGE_INVOICE";
-  const isOrderLine = orderLineTest(liveLines);
+  const isOrderLine = liveOrderLineTest(liveLines);
   const orderLike = (at.items ?? []).some((it) => !it.orderItemId && isOrderLine(it));
   return a.reason === "COUNT_MISMATCH" || (a.reason === "UNLINKED_LINE" && orderLike)
     ? "UPDATE_FROM_ORDER"
@@ -81,16 +85,18 @@ function reachOf(
   invoices: ReachArgs,
   liveLines: LiveLines,
   heldLines: ReadonlyArray<ReachLine>,
+  preTax = false,
 ): ReachAnswer {
   if (invoices.length === 0) return { reach: "NO_INVOICE" };
-  const isOrderLine = orderLineTest(liveLines);
+  const isOrderLine = liveOrderLineTest(liveLines);
   const unlinked = invoices.find((i) =>
     (i.items ?? []).some((it) => !it.orderItemId && isOrderLine(it)),
   );
   if (!shouldSkipInPlaceResync(heldLines)) {
-    if (partitionInvoiceLines(invoices as never) !== null) return { reach: "REACHES" };
-    // The writer bails: on an unlinked line (a hand-added fee line counts here: it is kept loud until PR-B), or a
-    // line two invoices bill.
+    if (partitionInvoiceLines(invoices as never, { lines: liveLines, preTax }) !== null)
+      return { reach: "REACHES" };
+    // The writer bails: on an unlinked line (a hand-added fee line counts here unless it is on a DRAFT whose counts are
+    // clean, PR-K, quick-1430), or a line two invoices bill.
     const untracked = invoices.find((i) => (i.items ?? []).some((it) => !it.orderItemId));
     return untracked
       ? { reach: "OUT_OF_STEP", invoiceId: (unlinked ?? untracked).id, reason: "UNLINKED_LINE" }
@@ -155,6 +161,7 @@ export async function orderInvoiceReach(
     select: {
       id: true,
       status: true,
+      order: { select: { createdAt: true } }, // the discount mode (PR-K): no new query
       items: {
         select: {
           orderItemId: true,
@@ -167,11 +174,13 @@ export async function orderInvoiceReach(
     },
   });
   if (invoices.length === 0) return { reach: "NO_INVOICE" };
-  const liveLines: Array<{ name?: string | null }> = await db.orderItem.findMany({
-    where: { orderId, status: { not: "CANCELLED" } },
-    select: { name: true },
+  // PR-K: ALL the order's lines (cancelled too), read in the edit's own tx, the same facts the writer partitions by.
+  const lines: KeepFacts["lines"] = await db.orderItem.findMany({
+    where: { orderId },
+    select: { id: true, name: true, productId: true, status: true, invoicedQty: true },
   });
-  return judgeOrderInvoiceReach(invoices, liveLines, heldLines);
+  const preTax = isPreTaxDoc({ createdAt: (invoices[0] as any).order?.createdAt });
+  return judgeOrderInvoiceReach(invoices, lines, heldLines, preTax);
 }
 
 /** Box 3 (owner queue, recommended texts shipped): the edit refusal in the words of whoever made the edit. */
