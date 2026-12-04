@@ -426,14 +426,20 @@ describeDb("B1660 PR-2a: undo a STANDARD return refunded to credit — real Post
     await expectRefused(s, id, 409, "RETURN_UNDO_NOTHING_BILLED");
   });
 
-  /** One rep: a raw writer holds Order -> Invoice; the undo starts and blocks; then the writer (optionally) takes the memo. */
-  async function raceRep(takeNote: boolean) {
-    const s = await seed(takeNote ? "sweep" : "void");
+  type RaceMode = "sweep" | "invoice" | "newPayment";
+  /**
+   * One rep: a raw writer holds the source Order -> Invoice; the undo starts and must block on it; then the writer
+   * finishes like the send-time sweep (takes the memo), like a source-invoice write, or like a sweep that applies the
+   * memo to ANOTHER invoice (a new payment target the undo read past: it must answer 409 RETURN_CANCEL_RETRY).
+   */
+  async function raceRep(mode: RaceMode) {
+    const s = await seed(mode, { otherInvoice: mode === "newPayment" });
     const id = await returnFour(s);
     const noteId = (await noteOf(id))!.id;
     const writer = await pool.connect();
     let undoErr: unknown;
     let writerErr: unknown;
+    let blocked = false;
     try {
       await writer.query("BEGIN");
       await writer.query("SET LOCAL lock_timeout = '15s'");
@@ -448,20 +454,24 @@ describeDb("B1660 PR-2a: undo a STANDARD return refunded to credit — real Post
         .finally(() => {
           settled = true;
         });
-      await waitUntilBlockedBy(pool, pid, {
+      blocked = await waitUntilBlockedBy(pool, pid, {
         timeoutMs: 10_000,
         intervalMs: 20,
         until: () => settled,
       });
       try {
-        // the send-time sweep's tail (Order -> Invoice -> CreditNote); the void's writer stops at the Invoice
-        if (takeNote)
-          await writer.query('SELECT id FROM "CreditNote" WHERE id = $1 FOR NO KEY UPDATE', [
-            noteId,
-          ]);
-        else
+        if (mode === "newPayment")
+          await writer.query(
+            `INSERT INTO "InvoicePayment" (id, "tenantId", "invoiceId", amount, method, status, "creditNoteId") VALUES ($1, $2, $3, 5, 'CREDIT_NOTE', 'PAID', $4)`,
+            [randomUUID(), s.tenantId, s.otherInvoiceId, noteId],
+          );
+        if (mode === "invoice")
           await writer.query('UPDATE "Invoice" SET "updatedAt" = now() WHERE id = $1', [
             s.invoiceId,
+          ]);
+        else
+          await writer.query('SELECT id FROM "CreditNote" WHERE id = $1 FOR NO KEY UPDATE', [
+            noteId,
           ]);
         await writer.query("COMMIT");
       } catch (e) {
@@ -472,17 +482,30 @@ describeDb("B1660 PR-2a: undo a STANDARD return refunded to credit — real Post
     } finally {
       writer.release();
     }
-    return { undoErr, writerErr };
+    const status = (await prisma.return.findUniqueOrThrow({ where: { id } })).status;
+    return { undoErr, writerErr, blocked, status };
   }
 
-  it("9) 20-rep barrier against a source-invoice writer and the send-time sweep: both commit or one 409 RETURN_CANCEL_RETRY; never a 500 or a deadlock", async () => {
+  it("9) 20-rep barrier against the send-time sweep, a source-invoice writer and a new payment target: both commit, or 409 RETURN_CANCEL_RETRY with nothing written; never a 500 or a deadlock", async () => {
+    const modes: RaceMode[] = ["sweep", "invoice", "newPayment"];
     const bad: string[] = [];
     for (let i = 0; i < REPS; i++) {
-      const { undoErr, writerErr } = await raceRep(i % 2 === 0);
-      if (writerErr || isDeadlock(undoErr))
-        bad.push(`rep ${i}: writer ${String(writerErr)} undo ${String(undoErr)}`);
-      else if (undoErr && codeOf(undoErr) !== "RETURN_CANCEL_RETRY")
-        bad.push(`rep ${i}: ${String(undoErr)}`);
+      const mode = modes[i % modes.length];
+      const { undoErr, writerErr, blocked, status } = await raceRep(mode);
+      const want =
+        mode === "newPayment"
+          ? { blocked: true, writer: "none", undo: "RETURN_CANCEL_RETRY", status: "REFUNDED" }
+          : { blocked: true, writer: "none", undo: "none", status: "CANCELLED" };
+      const got = {
+        blocked,
+        writer: writerErr ? String(writerErr) : "none",
+        undo: undoErr
+          ? (codeOf(undoErr) ?? `${isDeadlock(undoErr) ? "DEADLOCK " : ""}${String(undoErr)}`)
+          : "none",
+        status,
+      };
+      if (JSON.stringify(got) !== JSON.stringify(want))
+        bad.push(`rep ${i} ${mode}: ${JSON.stringify(got)}`);
     }
     expect(bad).toEqual([]);
   }, 300_000);
@@ -544,14 +567,39 @@ describeDb("B1660 PR-2a: undo a STANDARD return refunded to credit — real Post
   });
 
   it("14) the preview equals the write for cases 1 to 4 (creditRemoved, invoices[], stock[])", async () => {
-    const cases: Array<[string, SeedOpts, { restock?: boolean }]> = [
+    const cases: Array<[string, SeedOpts, { restock?: boolean; parked?: boolean }]> = [
       ["p-unused", { status: "PAID", paid: 100 }, {}],
       ["p-norestock", { status: "PAID", paid: 100 }, { restock: false }],
       ["p-applied", {}, {}],
+      ["p-parked", { status: "PAID", paid: 100 }, { parked: true }],
     ];
     for (const [label, opts, ret] of cases) {
       const s = await seed(label, opts);
       const id = await returnFour(s, ret);
+      if (ret.parked) {
+        // case 4: a resolved parked restock (its movement under the RET- reference) and one still parked
+        const item = await prisma.returnItem.findFirstOrThrow({ where: { returnId: id } });
+        await prisma.stockMovement.create({
+          data: {
+            tenantId: s.tenantId,
+            productId: s.productId,
+            type: "RETURN",
+            quantity: 2,
+            reference: ref(id),
+            notes: "parked restock resolved",
+          } as any,
+        });
+        await prisma.returnParkedRestock.create({
+          data: {
+            tenantId: s.tenantId,
+            returnId: id,
+            returnItemId: item.id,
+            productId: s.productId,
+            returnedQty: 3,
+            reason: "unknown pack",
+          },
+        });
+      }
       const before = await movements(s, id);
       const planned = await preview(s, id);
       const res: any = await undo(s, id);
@@ -609,6 +657,22 @@ describeDb("B1660 PR-2a: undo a STANDARD return refunded to credit — real Post
       status: 409,
       code: "RETURN_HAS_CREDIT_USE_UNDO",
     });
+    expect(await snapshot(s, id)).toEqual(before);
+  });
+
+  it("an INLINE return id is refused by both the preview and the undo with the inline-endpoints code, nothing written", async () => {
+    const s = await seed("inline", { status: "PAID", paid: 100 });
+    const id = await returnFour(s);
+    await prisma.return.update({ where: { id }, data: { kind: "INLINE" } });
+    const before = await snapshot(s, id);
+    for (const call of [() => preview(s, id), () => undo(s, id)]) {
+      const err: any = await call().then(
+        () => undefined,
+        (e) => e,
+      );
+      expect(statusOf(err)).toBe(400);
+      expect(err?.getResponse?.()?.message).toBe("INLINE_RETURN_USE_INLINE_ENDPOINTS");
+    }
     expect(await snapshot(s, id)).toEqual(before);
   });
 

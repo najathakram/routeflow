@@ -128,12 +128,15 @@ export async function planReturnUndo(
     creditNoteNumber: note?.creditNoteNumber ?? "",
     creditRemoved: !note || note.status === "VOID" ? 0 : roundMoney(Number(note.amount)),
     invoices: [...byInvoice.values()],
-    stock: [...pieces.entries()]
-      .filter(([, q]) => q !== 0)
-      .map(([productId, quantity]) => ({ productId, quantity }))
-      .sort((a, b) => a.productId.localeCompare(b.productId)),
+    stock: stockLines(pieces),
   };
 }
+
+const stockLines = (pieces: Map<string, number>) =>
+  [...pieces.entries()]
+    .filter(([, q]) => q !== 0)
+    .map(([productId, quantity]) => ({ productId, quantity }))
+    .sort((a, b) => a.productId.localeCompare(b.productId));
 
 /**
  * B1660 PR-2a: undo a STANDARD return refunded to store credit (owner 2026-12-04, "Yes, same undo"). The return is
@@ -199,18 +202,17 @@ export class ReturnUndoService {
         data: { status: "CANCELLED" },
       });
       if (claimed.count === 0) throw new ConflictException("This return is already cancelled.");
-      let amendedPeriod: FiledPeriod | null = await this.returns.undoReturnStockAndLedgerInTx(
-        tx,
-        fresh,
-        user,
-      );
+      const moved = await this.returns.undoReturnStockAndLedgerInTx(tx, fresh, user);
+      let amendedPeriod: FiledPeriod | null = moved.amendedPeriod;
       // Pulls back every live payment of this ONE memo and voids it; RETURN_CREDIT_CONSUMED if some use can't be traced.
       const cancelledNote = await this.creditNotes.cancelStandaloneInTx(tx, creditNoteId);
       amendedPeriod ??= cancelledNote?.amendedPeriod ?? null;
       voidedNote = cancelledNote?.voided;
       await tx.orderCreditNote.deleteMany({ where: { creditNoteId } });
       const cancelled = await tx.return.findUnique({ where: { id } });
-      return { ...cancelled, amendedPeriod, undo: { ...plan, restored: cancelledNote.restored } };
+      // the stock answer is what the moved block WROTE (its scan runs after the parked delete, under the stock lock)
+      const undo = { ...plan, stock: stockLines(moved.undo), restored: cancelledNote.restored };
+      return { ...cancelled, amendedPeriod, undo };
     });
     // B548: announced once the transaction has committed, never from inside it.
     if (voidedNote) this.gateway.emitCreditNoteVoided(tenantId, voidedNote);

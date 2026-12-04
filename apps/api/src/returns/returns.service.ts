@@ -2350,7 +2350,7 @@ export class ReturnsService {
       // `GROUP BY status` count shows zero PROCESSED rows.
       let amendedPeriod: FiledPeriod | null = null; // SA-839 §3: the undo corrected a filed month
       if (fresh.status === "RECEIVED" || fresh.status === "PROCESSED") {
-        amendedPeriod = await this.undoReturnStockAndLedgerInTx(tx, fresh, user);
+        amendedPeriod = (await this.undoReturnStockAndLedgerInTx(tx, fresh, user)).amendedPeriod;
       }
       const cancelled = await tx.return.findUnique({ where: { id } });
       return cancelled ? { ...cancelled, amendedPeriod } : cancelled;
@@ -2366,7 +2366,7 @@ export class ReturnsService {
     tx: any,
     fresh: { id: string },
     user: JwtPayload | undefined,
-  ): Promise<FiledPeriod | null> {
+  ): Promise<{ amendedPeriod: FiledPeriod | null; undo: Map<string, number> }> {
     const returnRef = `RET-${fresh.id.slice(0, 8)}`;
     // A restock still parked for this return is void once the return is cancelled.
     //
@@ -2413,7 +2413,7 @@ export class ReturnsService {
       kind: "ADJUSTMENT_UNDONE",
       returnId: fresh.id,
     });
-    return settled?.amendedPeriod ?? null;
+    return { amendedPeriod: settled?.amendedPeriod ?? null, undo };
   }
 
   /**

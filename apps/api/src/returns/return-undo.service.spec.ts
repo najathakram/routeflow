@@ -51,7 +51,9 @@ function harness(opts: { failAfterVoid?: boolean } = {}) {
   };
   const returns: any = {
     restockPiecesToUndo: jest.fn().mockResolvedValue(new Map()),
-    undoReturnStockAndLedgerInTx: jest.fn().mockResolvedValue(null),
+    undoReturnStockAndLedgerInTx: jest
+      .fn()
+      .mockResolvedValue({ amendedPeriod: null, undo: new Map() }),
   };
   const creditNotes: any = {
     cancelStandaloneInTx: jest.fn().mockResolvedValue({ restored: 0, voided: VOIDED }),
