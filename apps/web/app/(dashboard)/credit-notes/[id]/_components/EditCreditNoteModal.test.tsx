@@ -43,7 +43,16 @@ jest.mock("@/lib/api/invoices", () => ({
   }),
 }));
 jest.mock("@/lib/api-client", () => ({
-  apiClient: { get: jest.fn(), post: jest.fn(), patch: jest.fn(), delete: jest.fn() },
+  apiClient: {
+    get: jest.fn().mockResolvedValue({ data: {} }),
+    post: jest.fn(),
+    patch: jest.fn(),
+    delete: jest.fn(),
+  },
+}));
+jest.mock("@/lib/api/my-permissions", () => ({
+  ...jest.requireActual("@/lib/api/my-permissions"),
+  useDeniedGroups: () => [],
 }));
 jest.mock("@/lib/api/tobacco", () => ({
   ...jest.requireActual("@/lib/api/tobacco"),
@@ -69,6 +78,7 @@ const open = (n: CreditNote) =>
   renderWithProviders(<EditCreditNoteModal open onClose={jest.fn()} note={n} />);
 
 describe("EditCreditNoteModal (#2648 / SA-535(c))", () => {
+  afterEach(() => seedSession(null));
   beforeEach(() => jest.clearAllMocks());
 
   it("a reason-only change is a plain PATCH save; nothing is reissued", async () => {

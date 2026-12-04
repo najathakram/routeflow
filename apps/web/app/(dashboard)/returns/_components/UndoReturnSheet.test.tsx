@@ -151,7 +151,7 @@ describe("UndoReturnSheet (B1660 PR-1)", () => {
       ),
     ).toBeInTheDocument();
     expect(sheet.queryByRole("button", { name: "Undo return" })).not.toBeInTheDocument();
-    expect(sheet.getByRole("button", { name: "Close" })).toBeInTheDocument();
+    expect(sheet.getByTestId("undo-exit-close")).toBeInTheDocument();
     expect(sheet.queryByText(/will owe/)).not.toBeInTheDocument();
   });
 
@@ -183,7 +183,7 @@ describe("UndoReturnSheet (B1660 PR-1)", () => {
         "This return was paid back in cash, card or check, so it can't be undone here.",
       ),
     ).toBeInTheDocument();
-    expect(sheet.getByRole("button", { name: "Close" })).toBeInTheDocument();
+    expect(sheet.getByTestId("undo-exit-close")).toBeInTheDocument();
     expect(sheet.queryByRole("button", { name: "Undo return" })).not.toBeInTheDocument();
     expect(screen.queryByText(/RAW SERVER TEXT/)).not.toBeInTheDocument();
     view.unmount();

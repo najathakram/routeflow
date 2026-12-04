@@ -19,7 +19,12 @@ jest.mock("@/lib/api/credit-notes", () => ({
   useVoidWithReversal: () => ({ mutate: voidMutate, isPending: false }),
 }));
 jest.mock("@/lib/api-client", () => ({
-  apiClient: { get: jest.fn(), post: jest.fn(), patch: jest.fn(), delete: jest.fn() },
+  apiClient: {
+    get: jest.fn().mockResolvedValue({ data: {} }),
+    post: jest.fn(),
+    patch: jest.fn(),
+    delete: jest.fn(),
+  },
 }));
 // B1660: who may undo a return (role, the ORDERS group, the inline-returns addon).
 let mockHasAddon = true;
@@ -40,6 +45,7 @@ const openDialog = (onClose = jest.fn()) =>
   );
 
 describe("VoidCreditNoteDialog (#2418 U1)", () => {
+  afterEach(() => seedSession(null));
   beforeEach(() => {
     jest.clearAllMocks();
     previewData = {

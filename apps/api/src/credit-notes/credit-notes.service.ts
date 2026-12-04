@@ -1280,7 +1280,11 @@ export class CreditNotesService {
     if (!cn) return { restored };
     if (cn.status === "VOID") return { restored };
     if (Number(cn.amountUsed) > 0.001) {
-      throw new BadRequestException("RETURN_CREDIT_CONSUMED");
+      // B1660: coded, so the web "Undo" shows fixed copy; the message is unchanged (pinned as a substring).
+      throw new BadRequestException({
+        code: API_ERROR_CODES.RETURN_CREDIT_CONSUMED,
+        message: API_ERROR_CODES.RETURN_CREDIT_CONSUMED,
+      });
     }
 
     const flipped = await tx.creditNote.updateMany({
@@ -1427,6 +1431,12 @@ export class CreditNotesService {
       restoresTotal: roundMoney(invoices.reduce((s, i) => s + i.amount, 0)),
       invoices,
       ...(await this.previewRefusal(db, cn, payments)),
+      // B1660: the live return this note backs (the void's own filter), so the screen can offer its undo. Read-only.
+      backingReturn:
+        (await db.return.findFirst({
+          where: { creditNoteId: cn.id, status: { notIn: ["CANCELLED", "REJECTED"] } },
+          select: { id: true, returnNumber: true, kind: true, status: true },
+        })) ?? null,
     };
   }
 
