@@ -364,7 +364,6 @@ describeDb("B1660 PR-3a - the Credit memo quote fields, real Postgres", () => {
   }, 90_000);
 
   it("SA 02:12Z #1: the memo quote accepts items [] and still answers carryingOrderId and noProductsReason", async () => {
-    const p = await product("t3b");
     const none = await customer("t3b-none");
     const live = await customer("t3b-live");
     const o = await order(live, "CONFIRMED", 2);
@@ -383,7 +382,6 @@ describeDb("B1660 PR-3a - the Credit memo quote fields, real Postgres", () => {
       id: o,
       reason: null,
     });
-    expect(p).toBeTruthy();
   }, 90_000);
 
   it("test 5 (L-425): leftToCredit per line equals what the capture enforces for the same line; 0 when fully credited", async () => {
@@ -439,7 +437,9 @@ describeDb("B1660 PR-3a - the Credit memo quote fields, real Postgres", () => {
     const line = before.chunks.find((ch: any) => ch.sourceInvoiceItemId);
     expect(line.leftToCredit).toBe(10);
 
-    // "Just an amount, split per invoice line" (PR-3b) writes money with NO qty: the whole $100.00, qty 0
+    // Money with NO qty: the whole $100.00, qty 0. Made by hand: master's credit-note writer derives a qty from the amount for
+    // a row typed without one (credit-notes.service.ts, SA-1054 A-5), so it cannot make this shape; this pins the money half
+    // of leftToCredit on its own. PR-3b's "Just an amount" goes through that writer and so also takes qty.
     const cn = await raw.creditNote.create({
       data: {
         tenantId,
@@ -472,6 +472,86 @@ describeDb("B1660 PR-3a - the Credit memo quote fields, real Postgres", () => {
     await expect(capture(c, o, p, 1)).rejects.toMatchObject({
       response: { code: "RETURN_REFUND_OVER_LINE_HEADROOM" },
     });
+  }, 120_000);
+
+  it("SA 02:12Z #3: the B947 ORDER-POOL refusal: the per-line check passes on the sourced line, the pool refuses, with its code and message, and nothing is written", async () => {
+    const c = await customer("t5c");
+    const p = await product("t5c");
+    const o = await order(c, "CONFIRMED", 8);
+    const x = await invoice(c, p, o, 6); // the older invoice of the order
+    await invoice(c, p, o, 2); // the newer one: the quote sources the take here (newest first)
+    const xLine = await raw.invoiceItem.findFirstOrThrow({ where: { invoiceId: x.id } });
+    // the order's own line, so the quote can classify the earlier STANDARD return below
+    await raw.orderItem.create({
+      data: { tenantId, orderId: o, productId: p, qty: 20, unitPrice: "10.00", subtotal: "200.00" },
+    });
+
+    // The pool's room is used up by credit the sourced line (the newer invoice's) cannot see: an item on X's line, and an
+    // itemless refund lump on X (a STANDARD return, attributed to the product through its Return) that the pool's fill
+    // replays onto the NEXT line with room, the newer invoice's. 20 pieces billed on the order, 10 + 10 credited.
+    const itemNote = await raw.creditNote.create({
+      data: {
+        tenantId,
+        customerId: c,
+        invoiceId: x.id,
+        creditNoteNumber: `CN-B1660-${run}-${++seq}`,
+        amount: "100.00",
+        status: "ISSUED",
+      },
+    });
+    await raw.creditNoteItem.create({
+      data: {
+        tenantId,
+        creditNoteId: itemNote.id,
+        invoiceItemId: xLine.id,
+        qty: 10,
+        amount: "100.00",
+      },
+    });
+    const lump = await raw.creditNote.create({
+      data: {
+        tenantId,
+        customerId: c,
+        invoiceId: x.id,
+        creditNoteNumber: `CN-B1660-${run}-${++seq}`,
+        amount: "100.00",
+        status: "ISSUED",
+      },
+    });
+    await raw.return.create({
+      data: {
+        tenantId,
+        orderId: o,
+        customerId: c,
+        reason: "EXCESS_ORDER",
+        status: "REFUNDED",
+        refundMethod: "CREDIT_NOTE",
+        refundAmount: "100.00",
+        creditNoteId: lump.id,
+        items: { create: [{ tenantId, productId: p, qty: 10 }] },
+      },
+    });
+
+    const q = await quote(c, p, 1);
+    const line = q.chunks.find((ch: any) => ch.sourceInvoiceItemId);
+    expect(line.sourceInvoiceItemId).not.toBe(xLine.id);
+    // the per-line counter (leftToCredit) sees room on the sourced line: it is blind to the pool. The whole capture check
+    // (per line, then the pool, then the order room) refuses the same take, read-only: that refusal is the pool's.
+    expect(line.leftToCredit).toBe(10);
+    expect(await captureAllows(line.sourceInvoiceItemId, 1, 10)).toBe(false);
+
+    const counts = async () => ({
+      returns: await raw.return.count({ where: { orderId: o } }),
+      returnItems: await raw.returnItem.count({ where: { return: { orderId: o } } }),
+      notes: await raw.creditNote.count({ where: { tenantId, customerId: c } }),
+      movements: await raw.stockMovement.count({ where: { productId: p } }),
+    });
+    const before = await counts();
+    const err: any = await capture(c, o, p, 1).catch((e) => e);
+    expect(err?.getResponse?.()).toMatchObject({ code: "RETURN_REFUND_OVER_LINE_HEADROOM" });
+    expect(err.getResponse().message).toMatch(/order's invoice lines/);
+    expect(err.getResponse().message).not.toMatch(/more than the invoice line is worth/);
+    expect(await counts()).toEqual(before); // the refusal wrote nothing
   }, 120_000);
 
   it("test 6: restockDefault is true; false for Damaged or Bad quality; false for a never-sold product", async () => {

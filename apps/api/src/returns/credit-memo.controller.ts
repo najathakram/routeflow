@@ -7,7 +7,7 @@ import { CurrentUser } from "../auth/decorators/current-user.decorator";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { PlanFlagGuard } from "../billing/plan-flag.guard";
 import { RequirePlanFlag } from "../billing/require-plan-flag.decorator";
-import { RequirePermission } from "../auth/permissions/permission.decorators";
+import { RequireAllPermissions } from "../auth/permissions/permission.decorators";
 import { InlineReturnsService } from "./inline-returns.service";
 import { CreditMemoQuoteDto } from "./dto/quote-inline-return.dto";
 import { CaptureInlineReturnDto } from "./dto/capture-inline-return.dto";
@@ -16,8 +16,10 @@ import { CaptureInlineReturnDto } from "./dto/capture-inline-return.dto";
  * B1660 PR-3a: the Credit memo form's door into the inline-returns engine (owner ruling 2026-12-04: "All plans"). No
  * `@RequireAddon`: the engine's "credit-memo" door skips only the `orders_inline_returns` check (`UNGATED_INLINE_RETURN_DOORS`),
  * and every other check runs. Staff only, the credit-notes controller's plan gate; a memo always resolves to store credit.
+ * An OPERATOR needs ORDERS AND FINANCE (all-of): a memo with products writes a Return and moves stock (ORDERS) and mints
+ * credit (FINANCE), and "just an amount" is the credit-notes controller's FINANCE-only route (C-26).
  */
-@RequirePermission("ORDERS", "FINANCE")
+@RequireAllPermissions("ORDERS", "FINANCE")
 @Controller("credit-memos")
 @UseGuards(JwtAuthGuard, RolesGuard, PlanFlagGuard)
 @Roles(UserRole.OPERATOR, UserRole.TENANT_ADMIN)
