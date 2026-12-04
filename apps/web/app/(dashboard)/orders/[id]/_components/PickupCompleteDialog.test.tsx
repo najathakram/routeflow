@@ -1301,7 +1301,7 @@ describe("PickupCompleteDialog: W-778 complete-at-counter refusals (apple-ux 202
     expect(screen.getByRole("alert")).toHaveTextContent("Nothing was charged or sent.");
     expect(screen.getByRole("link", { name: "Open invoice" })).toHaveAttribute(
       "href",
-      "/invoices/inv-7",
+      "/invoices/inv-7?update=from-order",
     );
   });
 

@@ -4,6 +4,9 @@
  * invoices: the settle's own rule (`invoicesNeedReview`, onlyWhenRemainder). Guards: a linked partial DRAFT sends; an
  * order-less invoice sends.
  *
+ * A-15b..f (chair Lens 07:00Z, r2-a beta O-18): the same refusal on the EMAIL path (`deliverEmail` issues through markSent
+ * too), the pickup "Email again", the race after the dry run, and the guards that must keep sending.
+ *
  * Real PrismaService + InvoicesService (the order-review-gate.db.spec.ts module). Runs only under jest.db.config.js.
  * SAFETY: throwaway `qa-b1659s-<run>-<n>` tenants approved by `assertTestTenant`, deleted in FK order in afterAll.
  * Dummy data only.
@@ -22,6 +25,7 @@ import { ConflictException } from "@nestjs/common";
 import { AfterCommit } from "../common/after-commit";
 import { randomUUID } from "crypto";
 import { InvoicesService } from "./invoices.service";
+import { isOrderInStep } from "./invoice-order-match";
 import { InvoicePdfService } from "./invoice-pdf.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
@@ -54,6 +58,10 @@ describeDb(
     let prisma: PrismaService;
     let tenantCtx: TenantContextService;
     let invoices: InvoicesService;
+    const emailMock = {
+      sendInvoice: jest.fn(),
+      isEmailConfigured: jest.fn().mockResolvedValue(true),
+    };
     const tenantIds: string[] = [];
     let seq = 0;
 
@@ -90,13 +98,7 @@ describeDb(
               emitUrgentOrder: jest.fn(),
             },
           },
-          {
-            provide: EmailService,
-            useValue: {
-              sendInvoice: jest.fn(),
-              isEmailConfigured: jest.fn().mockResolvedValue(true),
-            },
-          },
+          { provide: EmailService, useValue: emailMock },
           { provide: InvoicePdfService, useValue: { getOrGenerate: jest.fn() } },
           {
             provide: SystemConfigService,
@@ -199,7 +201,13 @@ describeDb(
         data: { email: `${slug}@example.invalid`, username: slug, role: "CUSTOMER", tenantId },
       });
       const customer = await prisma.customer.create({
-        data: { userId: user.id, businessName: `c ${label}`, contactName: `c ${label}`, tenantId },
+        data: {
+          userId: user.id,
+          businessName: `c ${label}`,
+          contactName: `c ${label}`,
+          email: `${slug}@example.invalid`,
+          tenantId,
+        },
       });
       const p1 = await prisma.product.create({
         data: { tenantId, name: `p1 ${label}`, unit: "each", pricePerUnit: 10 },
@@ -319,6 +327,122 @@ describeDb(
         invoices.send(s.invoiceId, { allowPreDelivery: true }),
       );
       expect(sent.status).toBe("SENT");
+    });
+    // ---- the EMAIL path (r2-a beta O-18): deliverEmail issues through markSent as well --------------------------------
+    const emailArgs = (id: string) => [id, "buyer@example.invalid", "final", null] as const;
+    const sentCalls = () => emailMock.sendInvoice.mock.calls.length;
+    const lineStates = async (orderId: string) =>
+      (await prisma.orderItem.findMany({ where: { orderId }, orderBy: { qty: "desc" } })).map((l) =>
+        Number(l.invoicedQty),
+      );
+    beforeEach(() => {
+      emailMock.sendInvoice.mockReset();
+      emailMock.sendInvoice.mockResolvedValue({ delivered: true, transport: "resend" });
+    });
+
+    it("A-15b Email refuses the prod shape: 409, still DRAFT, no email, no SENT, no line billed", async () => {
+      const s = await seedInStep("emailout", { unlinked: true });
+      const before = await lineStates(s.orderId!);
+      const err: any = await asTenant(s.tenantId, () =>
+        invoices.sendEmail(...emailArgs(s.invoiceId)),
+      ).catch((e) => e);
+      // Wrong values on master: the email went out, the invoice is SENT, one line sits on it with invoicedQty 0.
+      expect(err).toBeInstanceOf(ConflictException);
+      expect(err.getResponse()).toMatchObject({
+        code: "ORDER_INVOICES_NEED_REVIEW",
+        invoiceId: s.invoiceId,
+      });
+      expect(sentCalls()).toBe(0);
+      const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: s.invoiceId } });
+      expect(inv.status).toBe("DRAFT");
+      expect(inv.sentAt).toBeNull();
+      expect(await lineStates(s.orderId!)).toEqual(before);
+    });
+
+    it("A-15c Email again from the pickup cannot issue the shape either", async () => {
+      const s = await seedInStep("completion", { unlinked: true });
+      const err: any = await asTenant(s.tenantId, () =>
+        invoices.sendCompletionEmail(s.orderId!, [s.invoiceId], null),
+      ).catch((e) => e);
+      expect(err).toBeInstanceOf(ConflictException);
+      expect(err.getResponse()).toMatchObject({ code: "ORDER_INVOICES_NEED_REVIEW" });
+      expect(sentCalls()).toBe(0);
+      expect(await statusOf(s.invoiceId)).toBe("DRAFT");
+    });
+
+    it("A-15f the race: the order goes out of step after the dry run and before the SENT write", async () => {
+      const s = await seedInStep("race", {}); // in step: a linked partial
+      const p2 = await prisma.product.findFirstOrThrow({ where: { tenantId: s.tenantId } });
+      emailMock.sendInvoice.mockImplementationOnce(async () => {
+        // an edit commits while the email is in flight: an invoice line loses its order link
+        await prisma.invoiceItem.create({
+          data: {
+            tenantId: s.tenantId,
+            invoiceId: s.invoiceId,
+            orderItemId: null,
+            productId: p2.id,
+            description: "late",
+            qty: 4,
+            unitPrice: 10,
+            subtotal: 40,
+          },
+        });
+        return { delivered: true, transport: "resend" };
+      });
+      const err: any = await asTenant(s.tenantId, () =>
+        invoices.sendEmail(...emailArgs(s.invoiceId)),
+      ).catch((e) => e);
+      expect(err).toBeInstanceOf(ConflictException);
+      expect(err.getResponse()).toMatchObject({ code: "ORDER_INVOICES_NEED_REVIEW" });
+      expect(String(err.getResponse().message)).toMatch(/customer received the email/);
+      expect(sentCalls()).toBe(1);
+      expect(await statusOf(s.invoiceId)).toBe("DRAFT");
+    });
+
+    it("A-15g markSent itself is the choke point: any caller that reaches it is refused on the locked row", async () => {
+      const s = await seedInStep("choke", { unlinked: true });
+      const err: any = await asTenant(s.tenantId, () =>
+        (invoices as any).markSent(s.invoiceId, s.orderId),
+      ).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ConflictException);
+      expect(await statusOf(s.invoiceId)).toBe("DRAFT");
+    });
+
+    it("guard: a linked partial DRAFT emails and is SENT (once)", async () => {
+      const s = await seedInStep("emaillinked", {});
+      await asTenant(s.tenantId, () => invoices.sendEmail(...emailArgs(s.invoiceId)));
+      expect(sentCalls()).toBe(1);
+      expect(await statusOf(s.invoiceId)).toBe("SENT");
+    });
+
+    it("guard: an order-less invoice emails (the recurring path)", async () => {
+      const s = await seedInStep("emailorderless", { orderless: true });
+      await asTenant(s.tenantId, () => invoices.sendEmail(s.invoiceId));
+      expect(sentCalls()).toBe(1);
+      expect(await statusOf(s.invoiceId)).toBe("SENT");
+    });
+
+    it("guard: a re-send of an already SENT invoice on an out-of-step order still emails (a copy is not gated here)", async () => {
+      const s = await seedInStep("resend", { unlinked: true });
+      await prisma.invoice.update({
+        where: { id: s.invoiceId },
+        data: { status: "SENT", sentAt: new Date() },
+      });
+      await asTenant(s.tenantId, () => invoices.sendEmail(...emailArgs(s.invoiceId)));
+      expect(sentCalls()).toBe(1);
+      expect(await statusOf(s.invoiceId)).toBe("SENT");
+    });
+    it("A-15e the deposit flip's condition is the same judge: an out-of-step order is not in step, a linked one is", async () => {
+      // createInvoiceFromOrder bills the whole remainder onto the mirror it creates, so no route reaches the flip with an
+      // out-of-step order today; the flip asks `isOrderInStep` (the boolean of the Send judge) so that stays true.
+      const out = await seedInStep("depout", { unlinked: true });
+      const inn = await seedInStep("depin", {});
+      expect(
+        await asTenant(out.tenantId, () => isOrderInStep(prisma.forTenant(), out.orderId!)),
+      ).toBe(false);
+      expect(
+        await asTenant(inn.tenantId, () => isOrderInStep(prisma.forTenant(), inn.orderId!)),
+      ).toBe(true);
     });
   },
 );

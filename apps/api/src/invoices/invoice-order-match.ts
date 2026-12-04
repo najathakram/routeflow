@@ -159,6 +159,10 @@ export const OUT_OF_STEP_PICKUP_MESSAGE =
 export const OUT_OF_STEP_SEND_MESSAGE =
   "This invoice doesn't match its order, so it can't be sent. Update it from the order, then send it again.";
 
+/** The race after the email: the invoice stopped matching its order between the pre-send read and the SENT write (SA-404a). */
+export const OUT_OF_STEP_SEND_AFTER_EMAIL_MESSAGE =
+  "This invoice stopped matching its order while its email was being sent. The customer received the email; nothing was marked sent. Update it from the order, then send it again.";
+
 export function editCopyFor(role: string | undefined): string {
   if (role === UserRole.DRIVER) return OUT_OF_STEP_EDIT_COPY.driver;
   if (role === UserRole.CUSTOMER) return OUT_OF_STEP_EDIT_COPY.buyer;
@@ -220,6 +224,11 @@ export async function assertDoorReachesInvoices(
     });
 }
 
+/** The ONE in-step judge, as a boolean: false = an unbilled remainder beside an unlinked order line (needs review). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- a tenant (transaction) client
+export const isOrderInStep = async (db: any, orderId: string): Promise<boolean> =>
+  !(await invoicesNeedReview(db, orderId, { onlyWhenRemainder: true }));
+
 /**
  * The hand-over and Send gate (decision F3 / Finding 2): the settle's own rule, `invoicesNeedReview` with
  * `onlyWhenRemainder` (an unbilled remainder beside an unlinked order line or an out-of-step counter). `lock` takes the
@@ -233,7 +242,7 @@ export async function assertInvoicesInStep(
   lock?: { tenantId: string | null },
 ): Promise<void> {
   if (lock) await withOrderBillingLock(db, lock.tenantId, orderId);
-  if (!(await invoicesNeedReview(db, orderId, { onlyWhenRemainder: true }))) return;
+  if (await isOrderInStep(db, orderId)) return;
   // The invoice "Open invoice" goes to: the order's open DRAFT, else its oldest live invoice.
   const live: Array<{ id: string; status: string }> = await db.invoice.findMany({
     where: { orderId, status: { not: InvoiceStatus.VOID } },
@@ -249,12 +258,21 @@ export const isOutOfStepRefusal = (err: unknown): boolean =>
   err instanceof ConflictException &&
   (err.getResponse() as { code?: string })?.code === API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW;
 
-/** Send (Finding 2 / S-9): the DRAFT to SENT step of an order-linked invoice refuses an out-of-step order. */
+/**
+ * The DRAFT to SENT step of an order-linked invoice refuses an out-of-step order (Finding 2 / S-9). Called on the LOCKED
+ * row inside both send transactions (the dry-run snapshot, then `markSent`), so it takes no locks of its own; a re-send
+ * and an order-less invoice pass untouched. `emailSent`: the email already went out (the race), so say so.
+ */
 export async function assertSendInStep(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a tenant client
   db: any,
   inv: { orderId?: string | null; status: string },
+  emailSent = false,
 ): Promise<void> {
   if (inv.orderId && inv.status === InvoiceStatus.DRAFT)
-    await assertInvoicesInStep(db, inv.orderId, OUT_OF_STEP_SEND_MESSAGE);
+    await assertInvoicesInStep(
+      db,
+      inv.orderId,
+      emailSent ? OUT_OF_STEP_SEND_AFTER_EMAIL_MESSAGE : OUT_OF_STEP_SEND_MESSAGE,
+    );
 }

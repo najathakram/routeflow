@@ -24,6 +24,7 @@ import {
   useCounterDefaultTender,
 } from "@/lib/api/counter-customer-credit";
 import { useOptionalAuth } from "@/lib/auth-context";
+import { invoiceUpdateFromOrderHref } from "@/lib/invoice-update-link";
 import {
   creditMayApply,
   onAccountCopy,
@@ -675,7 +676,7 @@ export function PickupCompleteDialog({
           )}
         {errorCode === API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW && errorInvoiceId && (
           <Link
-            href={`/invoices/${errorInvoiceId}`}
+            href={invoiceUpdateFromOrderHref(errorInvoiceId)}
             className="text-sm font-semibold text-brand-600 underline"
           >
             Open invoice
