@@ -750,4 +750,24 @@ describeDb("B1659 F2: void and delete re-derive the order's invoicedQty (real Po
     await voidInv(b, "b");
     expect(await counts(b)).toEqual({ x1: 1, x2: 1 }); // 249d9d6d4e: {0, 3}, 3 counted against 2 billed
   });
+
+  it("Q6 (R-1579 M1): with no line having room, a release never writes a linked line below what a live invoice bills on it", async () => {
+    const b = await build("q6", {
+      lines: { x1: settingUp(3, 3), x2: settingUp(6, 0) }, // X2 at 0: hand-added lines, no writer counts the unlinked bills
+      invoices: {
+        a: { status: "SENT", items: [{ line: "x1", description: "Setup fee", qty: 3 }] },
+        c: { status: "SENT", items: [{ description: "Setup fee", qty: 3 }] },
+        b: { status: "SENT", items: [{ description: "Setup fee", qty: 3 }] },
+        v: { status: "VOID", items: [{ line: "x1", description: "Setup fee", qty: 3 }] },
+      },
+    });
+    await voidInv(b, "b");
+    expect(await counts(b)).toEqual({ x1: 3, x2: 0 }); // 1e2d8ece34: {0, 0}, the fallback released X1 below A's 3
+    await expect(unvoidInv(b, "v")).rejects.toMatchObject(refusedOtherInvoice);
+    expect(await statusOf(b, "v")).toBe("VOID");
+    await unvoidInv(b, "b");
+    expect(await statusOf(b, "b")).toBe("DRAFT");
+    expect(await counts(b)).toEqual({ x1: 3, x2: 3 });
+    expect(await same(b)).toBe(9);
+  });
 });
