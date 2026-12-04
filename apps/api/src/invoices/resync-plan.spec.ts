@@ -188,6 +188,28 @@ describe("partitionInvoiceLines: a hand-added fee line (B1659 fee exit, quick-14
     expect(partitionInvoiceLines([draft(items)], facts([colaLine]))).toEqual(MAP);
   });
 
+  // R-1640 M2: rule (ii) isolated. Y was renamed "Old" to "New" at invoicedQty 0 (the pre-delivery reconcile resets
+  // counters to what linked lines bill), so (iii) is clean and "Old" is no order line by name. Only (ii) refuses: without
+  // it "Old" is kept as a fee and "New" is billed again. The control links Y on the DRAFT at its invoicedQty.
+  const newLine = { ...yLine, name: "New", invoicedQty: 0 };
+  const oldItem = { ...fee, description: "Old" };
+
+  it("stays null: (ii-iso) a renamed custom line Y linked nowhere at invoicedQty 0, its old unlinked line on the DRAFT", () => {
+    expect(partitionInvoiceLines([draft([cola, oldItem])], facts([colaLine, newLine]))).toBeNull();
+  });
+
+  it("control for (ii-iso): the same shape with Y linked on the DRAFT at its invoicedQty keeps the old line", () => {
+    const items = [cola, yItem(5), oldItem];
+    expect(
+      partitionInvoiceLines([draft(items)], facts([colaLine, { ...newLine, invoicedQty: 5 }])),
+    ).toEqual(
+      new Map([
+        ["oi-1", "inv-1"],
+        ["oi-2", "inv-1"],
+      ]),
+    );
+  });
+
   it("stays null: the linked billed quantity differs from invoicedQty (a removed item or a double bill)", () => {
     expect(
       partitionInvoiceLines([draft([cola, fee])], facts([{ ...colaLine, invoicedQty: 4 }])),
