@@ -28,6 +28,7 @@ import { InvoicesService } from "../invoices/invoices.service";
 import { writeOffInvoice } from "../invoices/invoice-write-off";
 import { UpdateFromOrderService } from "../invoices/update-from-order";
 import { EditDryRun } from "./edit-overpay-judge";
+import { NumberingService } from "../import/numbering.service";
 import { NSF_FEE_DESCRIPTION_PREFIX } from "@routeflow/pricing";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -632,6 +633,101 @@ describeDb("B1659 C1b: one request saves the order edit and updates the invoice"
     expect(
       await raw.auditLog.count({ where: { tenantId, entityId: { in: [f.o.id, f.invs[0].id] } } }),
     ).toBe(0);
+  }, 60_000);
+
+  it("C1-27b: a dry run with an inline return reserves no credit memo number", async () => {
+    const f = await a1();
+    const numbering = new NumberingService(prisma);
+    const counter = () =>
+      raw.numberingSequence.findMany({
+        where: { tenantId, docType: "CREDIT_NOTE" as any },
+        select: { year: true, nextNumber: true },
+        orderBy: { year: "asc" },
+      });
+    const creditNotes = () => raw.creditNote.count({ where: { tenantId } });
+    const reserve = jest.fn(() => numbering.reserveNext("CREDIT_NOTE", { year: 2026, tenantId }));
+    const stub = {
+      assertInlineReturnAllowed: async () => undefined,
+      preflightCapture: async () => 10, // a priced return: the number would be reserved on a real save
+      lockCustomerInTx: async () => undefined,
+      reserveCreditNoteNumber: reserve,
+    };
+    const prev = orders.inlineReturns;
+    orders.inlineReturns = stub;
+    try {
+      const before = { counter: await counter(), credits: await creditNotes() };
+      const out = await dry(f.o.id, {
+        ...add(f),
+        inlineReturn: { returnKey: `rk-${run}`, items: [] },
+        invoiceUpdate: { invoiceId: f.invs[0].id, choices: {}, dryRun: true },
+      });
+      expect(out).toMatchObject({ dryRun: true, wouldRefuse: null });
+      expect(reserve).not.toHaveBeenCalled();
+      expect({ counter: await counter(), credits: await creditNotes() }).toEqual(before);
+    } finally {
+      orders.inlineReturns = prev;
+    }
+  }, 60_000);
+
+  it("C1-31: TENANT_ADMIN correction on an out-of-step order: refusal, dry run, then the confirm writes the dry run's figures", async () => {
+    const f = await fixture({
+      status: "CONFIRMED",
+      lines: [
+        { qty: 6, invoicedQty: 0, delivered: 6 },
+        { qty: 4, invoicedQty: 0, delivered: 4 },
+      ],
+      invoices: [
+        {
+          status: "DRAFT",
+          items: [
+            { line: 0, qty: 6 },
+            { line: 1, qty: 4, linked: false },
+          ],
+        },
+      ],
+    });
+    const fix = { replaceAll: false, items: [{ id: f.lis[0].id, qty: 4, correctDelivered: true }] };
+    // refusal (the correction restates the invoice in the edit tx, which cannot reach the unlinked line)
+    const refusal = await bodyOf(edit(f.o.id, fix, admin()));
+    expect(refusal).toMatchObject({ status: 409, code: "ORDER_INVOICES_NEED_REVIEW" });
+    const differs = refusal.invoicePreview.rows.find((r: any) => r.kind === "DIFFERS");
+    expect(differs).toBeTruthy();
+    const choices = { [differs.key]: "USE_ORDER" };
+    const iu = (over: Record<string, unknown>) => ({
+      invoiceUpdate: { invoiceId: f.invs[0].id, choices, ...over },
+    });
+    // dry run with the choice: writes nothing, and its figures are what the confirm must write
+    const before = await full(f.o.id);
+    const out = await dry(f.o.id, { ...fix, ...iu({ dryRun: true }) }, admin());
+    expect(out).toMatchObject({ dryRun: true, wouldRefuse: null });
+    expect(await full(f.o.id)).toEqual(before);
+    const p = out.invoicePreview;
+    expect(p.newInvoiceTotal).toBe(80);
+    expect(p.orderTotalAfter).toBe(80);
+    // confirm with the dry run's figures: restateInvoices runs AFTER the builder, on the same tx
+    const res = await outcome(edit(f.o.id, { ...fix, ...iu(block(f, p, { choices })) }, admin()));
+    expect(res).toEqual(saved);
+    expect(Number(await money(f.invs[0].id))).toBe(p.newInvoiceTotal);
+    expect(Number(await orderTotal(f.o.id))).toBe(p.orderTotalAfter);
+    const wrote = (await raw.invoiceItem.findMany({ where: { invoiceId: f.invs[0].id } }))
+      .map((it) => ({
+        description: it.description,
+        qty: Number(it.qty),
+        subtotal: Number(it.subtotal),
+      }))
+      .sort((x, y) => x.description.localeCompare(y.description));
+    const previewed = p.rows
+      .map((r: any) => {
+        const side = r.kind === "DIFFERS" && r.choice === "USE_ORDER" ? r.order : r.invoice;
+        return { description: r.description, qty: side.qty, subtotal: side.subtotal };
+      })
+      .sort((x: any, y: any) => x.description.localeCompare(y.description));
+    // the CORRECT entry itself ran: the delivered column came down with the quantity
+    expect(
+      Number((await raw.orderItem.findUniqueOrThrow({ where: { id: f.lis[0].id } })).deliveredQty),
+    ).toBe(4);
+    expect(wrote).toEqual(previewed);
+    expect(wrote.reduce((t, l) => t + l.subtotal, 0)).toBe(p.newInvoiceTotal);
   }, 60_000);
 
   it("C1-28: a mixed choice set: the dry run's totals are what the confirm writes", async () => {

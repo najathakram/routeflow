@@ -2158,7 +2158,7 @@ export class OrdersService implements OnApplicationBootstrap {
           })
         : false;
 
-    await inlineReturn.reserveEditReturnNumber(inlineRet); // #2094: after every refusal above
+    if (dto.invoiceUpdate?.dryRun !== true) await inlineReturn.reserveEditReturnNumber(inlineRet); // #2094; a dry run burns none
 
     // P5-08b: the entire mutation phase — item writes, totals recompute, the
     // stock/credit guards, and the order-header update — runs in ONE tenant

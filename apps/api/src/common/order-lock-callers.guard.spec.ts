@@ -398,6 +398,16 @@ describe("order-lock callers: every order<->invoice billing-state writer takes t
     expect(inEdit).not.toMatch(/tenantTransaction\(|retry\w*\(/);
   });
 
+  // B1659 C1b (R-1536 note): the refusal's plan read runs on the edit's own tx under the held Order row; one caller, by name.
+  it("SR-4: refusalPlan has exactly one caller (refusalWithPlan) and opens no transaction or lock", () => {
+    const callers = scanSource(/\.refusalPlan\(/).map((s) => `${s.file}#${s.fn}`);
+    expect(callers.sort()).toEqual(["orders/edit-overpay-judge.ts#refusalWithPlan"]);
+    const plan = bodyOf(read("invoices/update-from-order.ts"), "refusalPlan");
+    expect(plan).not.toMatch(
+      /tenantTransaction\(|retry\w*\(|withAdvisoryLock\(|withOrderRecomputeLock\(/,
+    );
+  });
+
   it("advisory before rows: no billing writer takes the order-merge advisory after the Order row, and recompute callers run after their own commit", () => {
     const src = read(IS);
     // the writers never call the advisory-wrapped recompute (it would take the advisory AFTER the Order row)
