@@ -442,4 +442,47 @@ describe("repair-b1659-links.mjs", () => {
       expect(out.nothing).toBe(true);
     });
   });
+
+  describe("describePlan: the dry run's per-order printout (ids and counts only)", () => {
+    const plan = {
+      orders: [
+        {
+          orderId: "o-1",
+          class: "REPAIR",
+          links: [
+            { invoiceItemId: "ii-1", orderItemId: "oi-1" },
+            { invoiceItemId: "ii-2", orderItemId: "oi-2" },
+          ],
+          counters: [{ orderItemId: "oi-2", from: 0, to: 4 }],
+          review: [],
+        },
+        { orderId: "o-2", class: "PARTIAL", links: [], counters: [], review: [{}, {}] },
+        { orderId: "o-3", class: "NONE", links: [], counters: [], review: [{}] },
+      ],
+    };
+
+    it("lists every link and counter a REPAIR order would write, then says the totals are unchanged", () => {
+      const lines: string[] = runModule(
+        `console.log(JSON.stringify(m.describePlan(${JSON.stringify(plan)})))`,
+      );
+      expect(lines).toEqual([
+        "order o-1 REPAIR: 2 links, 1 counter",
+        "  link: invoice line ii-1 -> order line oi-1",
+        "  link: invoice line ii-2 -> order line oi-2",
+        "  counter: order line oi-2 invoiced qty 0 -> 4",
+        "order o-2 PARTIAL: not written, 2 lines left for staff",
+        "order o-3 NONE: not written, 1 line left for staff",
+        "totals unchanged: 2 links and 1 counter on 1 order; no invoice amount, tax, total or status and no order total is written",
+      ]);
+    });
+
+    it("a plan with nothing to write says so and still says the totals are unchanged", () => {
+      const lines: string[] = runModule(
+        `console.log(JSON.stringify(m.describePlan({ orders: [] })))`,
+      );
+      expect(lines).toEqual([
+        "totals unchanged: 0 links and 0 counters on 0 orders; no invoice amount, tax, total or status and no order total is written",
+      ]);
+    });
+  });
 });

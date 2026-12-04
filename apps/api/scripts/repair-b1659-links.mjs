@@ -465,6 +465,42 @@ export async function buildPlan(db, tenant, { orderIds, dbFingerprint }) {
   };
 }
 
+/**
+ * The dry run's per-order printout (ids and counts only, no name, no amount): for each REPAIR order every link and
+ * counter the apply would write, a PARTIAL or NONE order as not written, then one line saying nothing that carries money
+ * moves. The plan holds links and counters and nothing else, so that line is the plan's own shape, not a prediction.
+ */
+export function describePlan(plan) {
+  const n = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
+  const lines = [];
+  let links = 0;
+  let counters = 0;
+  let repaired = 0;
+  for (const o of plan.orders) {
+    if (o.class === "REPAIR") {
+      repaired += 1;
+      links += o.links.length;
+      counters += o.counters.length;
+      lines.push(
+        `order ${o.orderId} REPAIR: ${n(o.links.length, "link")}, ${n(o.counters.length, "counter")}`,
+      );
+      for (const l of o.links)
+        lines.push(`  link: invoice line ${l.invoiceItemId} -> order line ${l.orderItemId}`);
+      for (const c of o.counters)
+        lines.push(`  counter: order line ${c.orderItemId} invoiced qty ${c.from} -> ${c.to}`);
+    } else {
+      lines.push(
+        `order ${o.orderId} ${o.class}: not written, ${n(o.review.length, "line")} left for staff`,
+      );
+    }
+  }
+  lines.push(
+    `totals unchanged: ${n(links, "link")} and ${n(counters, "counter")} on ${n(repaired, "order")}; ` +
+      "no invoice amount, tax, total or status and no order total is written",
+  );
+  return lines;
+}
+
 // ---- applying -------------------------------------------------------------------------------------------------
 
 class Rollback extends Error {
@@ -645,6 +681,7 @@ async function dryRun({ args, pool, prisma, dbFingerprint }) {
     `orders examined ${c.examined} · REPAIR ${c.REPAIR} · PARTIAL ${c.PARTIAL} · NONE ${c.NONE}` +
       ` · ${plan.live ? "LIVE" : "test"} tenant`,
   );
+  for (const line of describePlan(plan)) console.log(line);
   console.log(
     "DRY RUN - nothing written. To apply: --apply --plan <file> --confirm-plan <sha256> " +
       "--guard-sha <merge sha> --i-have-a-fresh-backup" +

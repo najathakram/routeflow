@@ -201,6 +201,7 @@ describeDb("B1659 repair-b1659-links.mjs on real Postgres (R1-R7)", () => {
   interface Plan {
     path: string;
     sha: string;
+    stdout: string;
     body: {
       orders: Array<{ orderId: string; class: string; links: unknown[]; reasons: string[] }>;
     };
@@ -213,7 +214,12 @@ describeDb("B1659 repair-b1659-links.mjs on real Postgres (R1-R7)", () => {
     expect(r.status).toBe(0);
     const sha = /plan sha256: ([0-9a-f]{64})/.exec(r.stdout)?.[1];
     expect(sha).toBeDefined();
-    return { path: out, sha: sha as string, body: JSON.parse(fs.readFileSync(out, "utf8")) };
+    return {
+      path: out,
+      sha: sha as string,
+      stdout: r.stdout,
+      body: JSON.parse(fs.readFileSync(out, "utf8")),
+    };
   }
 
   const applyArgs = (s: Seed, p: Plan) => [
@@ -348,6 +354,13 @@ describeDb("B1659 repair-b1659-links.mjs on real Postgres (R1-R7)", () => {
     ]);
     const plan = dryRun(s, "r2-counter");
     expect(plan.body.orders.map((x) => [x.orderId, x.class])).toEqual([[o.orderId, "REPAIR"]]);
+    // the dry run prints each link and counter it would write (ids and counts), then that the totals are unchanged
+    expect(plan.stdout).toContain(`order ${o.orderId} REPAIR: 1 link, 1 counter`);
+    expect(plan.stdout).toContain(
+      `  link: invoice line ${inv.itemIds[0]} -> order line ${o.lineIds[0]}`,
+    );
+    expect(plan.stdout).toContain(`  counter: order line ${o.lineIds[0]} invoiced qty 0 -> 10`);
+    expect(plan.stdout).toContain("totals unchanged: 1 link and 1 counter on 1 order;");
     expect(run(applyArgs(s, plan)).status).toBe(0);
     expect(outcomes(plan)).toEqual({ [o.orderId]: "REPAIRED" });
     expect(await linkOf(inv.itemIds[0])).toBe(o.lineIds[0]);
