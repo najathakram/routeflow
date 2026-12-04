@@ -8,14 +8,16 @@
 import { spawnSync } from "child_process";
 import { randomUUID } from "crypto";
 import * as fs from "fs";
+import { createRequire } from "module";
 import * as os from "os";
 import * as path from "path";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
+const { assertTestTenant } = createRequire(__filename)(
+  "../../../../scripts/lib/test-tenants.cjs",
+) as { assertTestTenant: (slug: string, caller: string) => string };
 
 const API_DIR = path.resolve(__dirname, "../..");
 const SCRIPT = path.resolve(API_DIR, "scripts/report-out-of-step-detail.mjs");
