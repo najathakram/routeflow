@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import {
   ArrowLeft,
   Ban,
@@ -43,12 +43,15 @@ function ApplyToInvoiceModal({
   onApply,
   customerId,
   isPending,
+  preselectInvoiceId,
 }: {
   isOpen: boolean;
   onClose: () => void;
   onApply: (invoiceId: string) => void;
   customerId: string;
   isPending: boolean;
+  /** R-1615: the invoice a memo was given "for"; chosen when it is one of the open invoices listed. */
+  preselectInvoiceId?: string;
 }) {
   const [selectedInvoiceId, setSelectedInvoiceId] = React.useState("");
   const [error, setError] = React.useState("");
@@ -80,6 +83,12 @@ function ApplyToInvoiceModal({
       setError("");
     }
   }, [isOpen]);
+  // R-1615: opened from "Use on INV-n": that invoice is already chosen once the list has it (never over a choice made).
+  React.useEffect(() => {
+    if (isOpen && preselectInvoiceId && invoices.some((inv) => inv.id === preselectInvoiceId)) {
+      setSelectedInvoiceId((cur) => cur || preselectInvoiceId);
+    }
+  }, [isOpen, preselectInvoiceId, invoices]);
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -171,9 +180,18 @@ export default function CreditNoteDetailPage() {
 
   const { data: cn, isLoading, isError } = useCreditNote(id);
   const applyCreditNote = useApplyCreditNote();
+  // R-1615: "Use on INV-n" from the memo form lands here with the apply step open on that invoice.
+  const applyTo = useSearchParams()?.get("applyTo") ?? undefined;
 
   const [isVoidOpen, setIsVoidOpen] = React.useState(false);
   const [isApplyOpen, setIsApplyOpen] = React.useState(false);
+  const autoOpened = React.useRef(false);
+  React.useEffect(() => {
+    if (cn && applyTo && !autoOpened.current && cn.status === "ISSUED") {
+      autoOpened.current = true;
+      setIsApplyOpen(true);
+    }
+  }, [cn, applyTo]);
   // #2648: one Edit form for reason, expiry and amount (an amount change reissues the note).
   const [isEditOpen, setIsEditOpen] = React.useState(false);
   // B1660 (amendment A1): a memo that came from a return is undone from here, one click from where the clerk is.
@@ -548,6 +566,7 @@ export default function CreditNoteDetailPage() {
         onApply={handleApply}
         customerId={cn.customerId}
         isPending={applyCreditNote.isPending}
+        preselectInvoiceId={applyTo}
       />
     </div>
   );
