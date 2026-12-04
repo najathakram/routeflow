@@ -14,7 +14,7 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
 import { discountModeOf } from "../common/discount-tax-mode";
 import { InvoicesService } from "./invoices.service";
 import { inOrderBillingTx } from "./order-billing-lock";
-import { isOrderInStep } from "./invoice-order-match";
+import { findOutOfStepOrders } from "./out-of-step-finder";
 import { deliveredBasisByLine, deliveredQtyFromBasis } from "./delivered-basis-by-line";
 import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
 import { applyOrderDerivedTaxRate } from "./manual-invoice-context";
@@ -168,8 +168,11 @@ export class UpdateFromOrderService {
     });
     if (!invoice) throw new NotFoundException("Invoice not found");
     const orderId: string | null = invoice.orderId;
-    // lens-1207: the in-step verdict Send uses, read ONCE before any write (the write, then the rollback, would say "in step")
-    const outOfStep = orderId ? !(await isOrderInStep(tx, orderId)) : false;
+    // lens-1207 + lens-1456: the ONE out-of-step predicate (D's, as the office badge), read ONCE before any write
+    // (the write, then the rollback, would say "in step"); it flags a hand-added product line A's edit gate refuses
+    const outOfStep = orderId
+      ? (await findOutOfStepOrders(tx, invoice.tenantId, { orderId })).found.length > 0
+      : false;
     const order = orderId
       ? await tx.order.findUnique({
           where: { id: orderId },
