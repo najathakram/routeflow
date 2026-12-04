@@ -245,15 +245,15 @@ describe("useOrderInvoiceSyncGuard (B1659 PR-C2)", () => {
         refusal={needReviewNoPreview}
         invoices={[
           { id: "inv-1", status: "SENT" },
-          { id: "inv-2", status: "DRAFT" },
-          { id: "inv-3", status: "DRAFT" },
+          { id: "inv-2", status: "DRAFT", invoiceNumber: "INV-2026-10" },
+          { id: "inv-3", status: "DRAFT", invoiceNumber: "INV-2026-9" },
         ]}
       />,
     );
     fireEvent.click(screen.getByText("save"));
     expect(screen.queryByTestId("ufo-sheet")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Update from order" })).not.toBeInTheDocument();
-    // Several drafts: no single one to update in place, so the link opens the first draft, not the sent invoice.
+    // Several drafts: no single one to update in place, so the link opens the newest draft by number (10 after 9), not the sent invoice.
     expect(screen.getByRole("link", { name: "Open invoice" })).toHaveAttribute(
       "href",
       "/invoices/inv-2",

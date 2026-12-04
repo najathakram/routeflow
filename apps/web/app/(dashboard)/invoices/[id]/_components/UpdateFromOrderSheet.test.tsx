@@ -24,6 +24,10 @@ let mockRows: "mixed" | "match" | "groups" | "addOnly" | "priceOnly" = "mixed";
 // L3: on a part-covered order Keep invoice writes no money back, so the server reports delta 0 and no lowering.
 let mockPartCovered = false;
 let mockPreviewError: unknown = null;
+// lens-1207: the server's own in-step verdict (`outOfStep` on the preview); undefined = an answer without the field.
+let mockOutOfStep: boolean | undefined;
+// R-1576 LOW: the preview hook keeps the previous answer while a new one loads (placeholderData).
+let mockPlaceholder = false;
 const fig = (qty: number, unitPrice: number) => ({ qty, unitPrice, subtotal: qty * unitPrice });
 const COLA = "order:oi-1";
 const CHIPS = "order:oi-2";
@@ -94,7 +98,7 @@ function preview(choices: LineChoices): UpdateFromOrderPreview {
                 row("invoice:ii-5", "KEPT_FEE", "Delivery fee", fig(1, 5), null, [], choices),
               ];
   const all = rows.every((r) => r.allowed.length === 0 || r.choice);
-  return {
+  const answer: UpdateFromOrderPreview = {
     invoiceId: "inv-1",
     invoiceNumber: "INV-0001",
     orderId: "o-1",
@@ -108,7 +112,11 @@ function preview(choices: LineChoices): UpdateFromOrderPreview {
     orderTotalNow: 64,
     orderTotalAfter: all ? 42 : null,
     updatedAt: "2026-12-04T01:00:00.000Z",
+    outOfStep: mockOutOfStep ?? true,
   };
+  // An answer without the field (an older api during a deploy): the type says boolean, the wire may not.
+  if (mockOutOfStep === undefined) delete (answer as Partial<UpdateFromOrderPreview>).outOfStep;
+  return answer;
 }
 
 jest.mock("@/lib/api/update-from-order", () => ({
@@ -119,6 +127,7 @@ jest.mock("@/lib/api/update-from-order", () => ({
       data: mockPreviewError ? undefined : preview(choices),
       error: mockPreviewError,
       isLoading: false,
+      isPlaceholderData: mockPlaceholder,
       refetch: mockRefetch,
     };
   },
@@ -158,6 +167,8 @@ beforeEach(() => {
   mockRefusal = null;
   mockPartCovered = false;
   mockPreviewError = null;
+  mockOutOfStep = undefined;
+  mockPlaceholder = false;
   mockRows = "mixed";
   mockApply.mockResolvedValue({
     invoiceId: "inv-1",
@@ -218,6 +229,18 @@ describe("Update from order review sheet (B1659 PR-C2)", () => {
     expect(lowered).not.toHaveTextContent("Acme Chips"); // raised, not lowered
     const keys = screen.getAllByTestId(/^ufo-line-/).map((el) => el.dataset.testid);
     expect(keys).toEqual([`ufo-line-${COLA}`, `ufo-line-${CHIPS}`]);
+  });
+
+  it("R-1576: Update invoice stays disabled while the shown answer is the previous one (placeholder), until the refetch lands", () => {
+    mockPlaceholder = true;
+    const { rerender } = open();
+    keepAll();
+    expect(commit()).toBeDisabled();
+    mockPlaceholder = false;
+    rerender(
+      <UpdateFromOrderSheet invoiceId="inv-1" open onClose={onClose} onUpdated={onUpdated} />,
+    );
+    expect(commit()).toBeEnabled();
   });
 
   it("C2-4: shows the server's new invoice total, never a sum made in the browser", () => {
@@ -347,7 +370,7 @@ describe("Update from order review sheet (B1659 PR-C2)", () => {
     open();
     const box = screen.getByTestId("ufo-refusal");
     expect(box).toHaveTextContent(
-      "Another invoice for this order has a line that matches none of the order's lines, so this one can't be updated yet. Open that invoice and sort the line out first.",
+      "Another invoice for this order has a line that matches none of the order's lines, so this one can't be updated yet. Open that invoice and fix that line first.",
     );
     expect(box).not.toHaveTextContent("RAW");
     expect(within(box).getByRole("link", { name: "Open the invoice" })).toBeInTheDocument();
@@ -401,11 +424,51 @@ describe("Update from order review sheet (B1659 PR-C2)", () => {
     expect(onUpdated).not.toHaveBeenCalled();
   });
 
-  it("C2-12: a draft that already matches its order says so and offers no update", () => {
+  const REASON =
+    "The amounts already match the order. Update the invoice to finish bringing it in step.";
+  const MATCHES = "This invoice already matches its order.";
+
+  it.each([
+    ["A1 (a): the server says out of step", true],
+    ["A1 (c): the field is missing", undefined],
+  ])(
+    "%s, nothing to choose: the reason line and Update invoice, one apply with no choices",
+    async (_n, v) => {
+      mockRows = "match";
+      mockOutOfStep = v;
+      open();
+      expect(screen.queryByText(MATCHES)).not.toBeInTheDocument();
+      expect(screen.getByTestId("ufo-nothing-to-choose")).toHaveTextContent(REASON);
+      expect(screen.queryByRole("button", { name: "Keep all invoice figures" })).toBeNull();
+      expect(commit()).toBeEnabled();
+      fireEvent.click(commit());
+      await waitFor(() => expect(onUpdated).toHaveBeenCalledTimes(1));
+      expect(mockApply).toHaveBeenCalledTimes(1);
+      expect(mockApply).toHaveBeenCalledWith({
+        choices: {},
+        expectedUpdatedAt: "2026-12-04T01:00:00.000Z",
+        expectedNewTotal: 79.15,
+        expectedOrderTotal: 42,
+      });
+      expect(mockSend).not.toHaveBeenCalled();
+    },
+  );
+
+  it("A1 (b): the server says in step and nothing differs: it says so, offers Close only", () => {
     mockRows = "match";
+    mockOutOfStep = false;
     open();
-    expect(screen.getByText("This invoice already matches its order.")).toBeInTheDocument();
+    expect(screen.getByText(MATCHES)).toBeInTheDocument();
+    expect(screen.queryByTestId("ufo-nothing-to-choose")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Update invoice" })).not.toBeInTheDocument();
+    // The header X and the footer button are both "Close"; the footer one is the only text button left.
+    expect(screen.getAllByRole("button", { name: "Close" })).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
+  });
+
+  it("A1: the nothing-to-choose line is not shown when there are lines to choose or add", () => {
+    open();
+    expect(screen.queryByTestId("ufo-nothing-to-choose")).not.toBeInTheDocument();
   });
 
   it("C2-14: a group row has one option and its amount change; Remove needs its own tick", () => {
@@ -746,9 +809,85 @@ describe("Update from order sheet in an order edit (B1659 C2b, amendments 3 and 
     });
     await settle();
     expect(
-      screen.getByText("This invoice or order changed. Check the lines again."),
+      screen.getByText(
+        "These choices still leave the invoice out of step with the order. Change a choice, or close and edit the order.",
+      ),
     ).toBeInTheDocument();
     expect(commit()).toBeDisabled();
+  });
+
+  // R-1544 note 10: the dry run's wouldRefuse is the code the real save would get; each gets plain words and keeps Confirm off.
+  it.each([
+    [
+      "UPDATE_FROM_ORDER_CHOICE_MISSING",
+      "Choose Keep or Use order for every line to see the new total.",
+    ],
+    ["UPDATE_FROM_ORDER_NOT_ALLOWED", "This invoice can't be updated from the order right now."],
+  ])("a dry run that would be refused with %s says it in plain words", async (code, words) => {
+    dryRun.mockImplementationOnce(
+      (choices) =>
+        new Promise((res) => {
+          resolvers.push(() => res({ ...dryResult(choices), wouldRefuse: code as never }));
+        }),
+    );
+    openEdit();
+    keepAll();
+    act(() => {
+      jest.advanceTimersByTime(400);
+    });
+    await settle();
+    expect(screen.getByText(words)).toBeInTheDocument();
+    expect(commit()).toBeDisabled();
+  });
+
+  // lens-1207 (C2b): nothing to choose and the server does not say in step. One dry run with no choices prices it, then the
+  // one confirm saves with that dry run's four values. The reason line stands in for the dead-end "already matches".
+  it.each([
+    ["the server says out of step", true],
+    ["the field is missing", undefined],
+  ])(
+    "lens-1207: nothing to choose and %s: one dry run with {}, then Update invoice and save",
+    async (_n, v) => {
+      mockRows = "match";
+      mockOutOfStep = v;
+      const onCommit = jest.fn();
+      openEdit({ onCommit, commitLabel: "Update invoice and save" });
+      expect(screen.queryByText("This invoice already matches its order.")).not.toBeInTheDocument();
+      expect(screen.getByTestId("ufo-nothing-to-choose")).toHaveTextContent(
+        "The amounts already match the order. Update the invoice to finish bringing it in step.",
+      );
+      const save = screen.getByRole("button", { name: "Update invoice and save" });
+      expect(save).toBeDisabled(); // not before the dry run settles
+      expect(dryRun).not.toHaveBeenCalled(); // debounced
+      act(() => {
+        jest.advanceTimersByTime(400);
+      });
+      expect(dryRun).toHaveBeenCalledTimes(1);
+      expect(dryRun).toHaveBeenCalledWith({});
+      await settle();
+      expect(dryRun).toHaveBeenCalledTimes(1);
+      expect(save).toBeEnabled();
+      fireEvent.click(save);
+      expect(onCommit).toHaveBeenCalledTimes(1);
+      expect(onCommit).toHaveBeenCalledWith({
+        choices: {},
+        expectedUpdatedAt: "2026-12-04T01:05:00.000Z",
+        expectedNewTotal: 80.5,
+        expectedOrderTotal: 43,
+      });
+    },
+  );
+
+  it("lens-1207: nothing to choose and the server says in step: it says so, no dry run, Close only", () => {
+    mockRows = "match";
+    mockOutOfStep = false;
+    openEdit({ commitLabel: "Update invoice and save" });
+    act(() => {
+      jest.advanceTimersByTime(400);
+    });
+    expect(screen.getByText("This invoice already matches its order.")).toBeInTheDocument();
+    expect(dryRun).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Update invoice and save" })).toBeNull();
   });
 
   it("shows the working state while a dry run is in flight, and Saving… while the save runs", async () => {

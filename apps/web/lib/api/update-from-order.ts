@@ -131,6 +131,21 @@ const choicesKey = (c: LineChoices) =>
  * preview shown was built for exactly the current choices, which is when Confirm may be enabled. A failed dry run is not
  * retried on its own (no loop); `retry` fires it again.
  */
+/**
+ * lens-1207: with nothing to choose and no added line, the 409's own preview is not enough (a legacy shape reads as all
+ * MATCH while the save still has work to do), so the first screen is not "settled" until one dry run with no choices
+ * answers. A refusal that has rows to choose or items to add keeps pricing its empty choice set from its own preview.
+ * An answer that says `outOfStep: false` has nothing to save, so it needs no dry run either.
+ */
+function needsFirstRun(source: OrderEditSource): boolean {
+  const p = source.initialPreview;
+  return (
+    !p.refusal &&
+    p.outOfStep !== false &&
+    p.rows.every((r) => r.allowed.length === 0 && r.kind !== "WILL_ADD")
+  );
+}
+
 export function useOrderEditDryRun(
   source: OrderEditSource | undefined,
   choices: LineChoices,
@@ -153,7 +168,14 @@ export function useOrderEditDryRun(
   const from = source?.initialPreview;
   const mine = fetched && fetched.from === from ? fetched : null;
   const shown =
-    mine ?? (source ? { preview: source.initialPreview, wouldRefuse: null, key: "[]" } : null);
+    mine ??
+    (source
+      ? {
+          preview: source.initialPreview,
+          wouldRefuse: null,
+          key: needsFirstRun(source) ? "first" : "[]",
+        }
+      : null);
   const shownKey = shown?.key;
   const failedHere = failed && failed.from === from ? failed : null;
   const failedKey = failedHere?.key;

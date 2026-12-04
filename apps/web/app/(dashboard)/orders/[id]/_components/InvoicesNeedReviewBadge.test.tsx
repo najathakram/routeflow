@@ -1,6 +1,7 @@
 import * as React from "react";
 import { render, screen } from "@testing-library/react";
-import { InvoicesNeedReviewBadge } from "./InvoicesNeedReviewBadge";
+import { invoiceUpdateFromOrderHref } from "@/lib/invoice-update-link";
+import { InvoicesNeedReviewBadge, newestDraftId } from "./InvoicesNeedReviewBadge";
 
 /**
  * B1116: the office badge on the staff order header. Renders only when the server says the order's
@@ -166,5 +167,38 @@ describe("InvoicesNeedReviewBadge, SENT and PAID invoices (B1659 PR-C2b)", () =>
     );
     expect(title()).toContain(SENT_WORDS);
     expect(title()).toContain("Flagged at stop completion by Dana Driver");
+  });
+
+  // R-1544 note 2: with several drafts the link goes to the newest, never to nothing.
+  describe("newestDraftId", () => {
+    const d = (id: string, invoiceNumber?: string, status = "DRAFT") => ({
+      id,
+      status,
+      invoiceNumber,
+    });
+    it("is null with no live draft", () => {
+      expect(newestDraftId([d("a", "INV-1", "SENT"), d("b", "INV-2", "VOID")])).toBeNull();
+      expect(newestDraftId(undefined)).toBeNull();
+    });
+    it("is the one draft when there is one", () => {
+      expect(newestDraftId([d("a", "INV-1", "SENT"), d("b", "INV-2")])).toBe("b");
+    });
+    it("picks the highest invoice number by number, not by text", () => {
+      expect(newestDraftId([d("a", "INV-2026-9"), d("b", "INV-2026-10")])).toBe("b");
+      expect(newestDraftId([d("b", "INV-2026-10"), d("a", "INV-2026-9")])).toBe("b");
+    });
+    it("falls back to the last listed draft when the numbers are missing", () => {
+      expect(newestDraftId([d("a"), d("b")])).toBe("b");
+    });
+  });
+
+  it("the badge's link is built with the shared helper", () => {
+    render(
+      <InvoicesNeedReviewBadge review={{ flagged: true, reason: REASON }} draftInvoiceId="inv-9" />,
+    );
+    expect(screen.getByRole("link", { name: "Update from order" })).toHaveAttribute(
+      "href",
+      invoiceUpdateFromOrderHref("inv-9"),
+    );
   });
 });

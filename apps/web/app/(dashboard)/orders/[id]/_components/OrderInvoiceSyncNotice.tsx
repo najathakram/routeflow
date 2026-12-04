@@ -21,6 +21,7 @@ import {
   type OrderEditSource,
 } from "@/lib/api/update-from-order";
 import { UpdateFromOrderSheet } from "../../../invoices/[id]/_components/UpdateFromOrderSheet";
+import { newestDraftId } from "./InvoicesNeedReviewBadge";
 import { OUT_OF_STEP_NOTICE_COPY, outOfStepOf, type OutOfStepInvoice } from "./invoice-out-of-step";
 
 /** Decision 2026-12-04 box 3, staff edit copy (fixed; never the server's text). */
@@ -62,7 +63,8 @@ export function useOrderInvoiceSyncGuard(
   const noticeRef = React.useRef<HTMLDivElement>(null);
   const live = (order?.invoices ?? []).filter((i) => i.status !== "VOID");
   // With no preview to review, the link opens the draft that needs updating, else the first live invoice.
-  const linkTarget = live.find((i) => i.status === "DRAFT") ?? live[0];
+  const newestDraft = newestDraftId(live);
+  const linkTarget = live.find((i) => i.id === newestDraft) ?? live[0];
   const orderId = order?.id;
   const edit = React.useMemo<OrderEditSource | undefined>(
     () =>

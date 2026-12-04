@@ -671,14 +671,14 @@ export default function OrderDetailPage() {
     // the server default.
     if (sentEdit.ask(() => handleSaveItems())) return; // B1372 K2: an already-sent invoice turns back into a draft
     saveLatchRef.current = true;
-    const onSaved = (saved?: Parameters<typeof orderEditSavedToast>[1]) => {
+    const onSaved = (res?: Parameters<typeof orderEditSavedToast>[1]) => {
       markLinesSaved(); // r5 N10: bring the saved lines into view once the editor closes
       setIsEditing(false);
       setEditItems([]);
       setEditCredits([]);
       setCreditsTouched(false);
       returnSave.onSuccess();
-      toast(orderEditSavedToast(savedTitle(order!, editItems, pendingDeletes), saved, router)); // r4 F16 toast; B1659 N3 warns when the invoice stayed as it was
+      toast(orderEditSavedToast(savedTitle(order!, editItems, pendingDeletes), res, router, order)); // r4 F16 toast; B1659 N3 warns when the invoice stayed as it was
     };
     updateItems.mutate(
       rw.attach({

@@ -19,6 +19,7 @@ jest.mock("./UpdateFromOrderSheet", () => ({
     ) : null,
 }));
 
+import { invoiceUpdateFromOrderHref } from "@/lib/invoice-update-link";
 import { UpdateFromOrderAction } from "./UpdateFromOrderAction";
 
 beforeEach(() => {
@@ -80,23 +81,27 @@ describe("UpdateFromOrderAction (B1659 PR-C2)", () => {
     expect(screen.getByTestId("ufo-sheet")).toBeInTheDocument();
   });
 
-  // Beta O-06: the pickup refusal's "Update invoice" link arrives with `?update=order`.
-  it("?update=order opens the sheet on arrival and takes the parameter off the address", () => {
-    mockQuery = "update=order&tab=lines";
-    window.history.replaceState(null, "", "/invoices/inv-1?update=order&tab=lines");
+  // R-1544 note 1: the writer's helper and this reader share one constant, so a link built by the helper always opens the sheet.
+  it("the link the shared helper builds opens the sheet on arrival and comes off the address", () => {
+    const query = invoiceUpdateFromOrderHref("inv-1").split("?")[1];
+    mockQuery = `${query}&tab=lines`;
+    window.history.replaceState(null, "", `/invoices/inv-1?${query}&tab=lines`);
     render(<UpdateFromOrderAction invoice={{ id: "inv-1", orderId: "o-1" }} status="DRAFT" />);
     expect(screen.getByTestId("ufo-sheet")).toHaveTextContent("inv-1");
     expect(window.location.search).toBe("?tab=lines");
   });
 
-  it("without the parameter the sheet stays closed", () => {
+  // The old pickup alias is retired: every writer builds its link with the helper now.
+  it("?update=order opens nothing and leaves the address alone", () => {
+    mockQuery = "update=order";
+    window.history.replaceState(null, "", "/invoices/inv-1?update=order");
     render(<UpdateFromOrderAction invoice={{ id: "inv-1", orderId: "o-1" }} status="DRAFT" />);
     expect(screen.queryByTestId("ufo-sheet")).not.toBeInTheDocument();
+    expect(window.location.search).toBe("?update=order");
   });
 
-  it("?update=order does not open anything where the button itself would not show", () => {
-    mockQuery = "update=order";
-    render(<UpdateFromOrderAction invoice={{ id: "inv-1", orderId: "o-1" }} status="SENT" />);
+  it("without the parameter the sheet stays closed", () => {
+    render(<UpdateFromOrderAction invoice={{ id: "inv-1", orderId: "o-1" }} status="DRAFT" />);
     expect(screen.queryByTestId("ufo-sheet")).not.toBeInTheDocument();
   });
 

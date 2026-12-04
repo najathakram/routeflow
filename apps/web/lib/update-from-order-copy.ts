@@ -16,18 +16,25 @@ export const UFO_REASON_COPY: Record<UpdateFromOrderRefusal, string> = {
   WRITTEN_OFF:
     "Another invoice for this order was written off, so this one can't be updated from it.",
   UNLINKED_ELSEWHERE:
-    "Another invoice for this order has a line that matches none of the order's lines, so this one can't be updated yet. Open that invoice and sort the line out first.",
+    "Another invoice for this order has a line that matches none of the order's lines, so this one can't be updated yet. Open that invoice and fix that line first.",
 };
 /** units_v1: the rewrite gate (409 UNIT_AWARE_LINE) on the preview or the apply. */
 export const UFO_UNIT_AWARE_COPY =
   "This invoice has lines sold in a unit that Update from order can't handle yet. Change those lines on the invoice.";
 export const UFO_STALE_COPY = "This invoice or order changed. Check the lines again.";
 export const UFO_CHOICE_MISSING_COPY = "Choose for every line first, then update the invoice.";
+/** A refusal this web does not know (a newer server's reason, or a dry run's NOT_ALLOWED): never "already sent". */
+export const UFO_NOT_ALLOWED_COPY = "This invoice can't be updated from the order right now.";
+/** The dry run's wouldRefuse words (R-1544 notes 5 and 10): what the real save would answer, said plainly. */
+export const UFO_DRY_CHOICE_MISSING_COPY =
+  "Choose Keep or Use order for every line to see the new total.";
+export const UFO_DRY_STILL_OUT_OF_STEP_COPY =
+  "These choices still leave the invoice out of step with the order. Change a choice, or close and edit the order.";
 
 /** Toast words for the three codes (C2-8); null for any other code. */
 export function updateFromOrderCopy(code: string, reason: unknown): string | null {
   if (code === API_ERROR_CODES.UPDATE_FROM_ORDER_STALE) return UFO_STALE_COPY;
   if (code === API_ERROR_CODES.UPDATE_FROM_ORDER_CHOICE_MISSING) return UFO_CHOICE_MISSING_COPY;
   if (code !== API_ERROR_CODES.UPDATE_FROM_ORDER_NOT_ALLOWED) return null;
-  return UFO_REASON_COPY[reason as UpdateFromOrderRefusal] ?? UFO_REASON_COPY.NOT_DRAFT;
+  return UFO_REASON_COPY[reason as UpdateFromOrderRefusal] ?? UFO_NOT_ALLOWED_COPY;
 }

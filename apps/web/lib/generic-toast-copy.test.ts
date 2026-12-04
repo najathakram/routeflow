@@ -8,7 +8,7 @@ import {
 } from "@routeflow/types";
 import { INVOICE_NOT_PAYABLE_COPY } from "@routeflow/types/payment-refusal-copy";
 import { UPDATE_FROM_ORDER_REFUSAL_VALUES } from "@routeflow/types";
-import { UFO_REASON_COPY } from "./update-from-order-copy";
+import { UFO_REASON_COPY, updateFromOrderCopy } from "./update-from-order-copy";
 import { PROMOTIONS_OFF_COPY, codedToastCopy, genericToastCopy } from "./generic-toast-copy";
 
 /**
@@ -1239,5 +1239,14 @@ describe("genericToastCopy: B1659 C2-8 Update from order codes", () => {
     ],
   ])("%j has its own sentence, never the generic 409", (data, copy) => {
     expect(genericToastCopy(err(409, data))).toBe(copy);
+  });
+
+  // R-1544 note 6: a refusal reason a newer server adds must not read as "already sent".
+  it("an unknown update-from-order refusal reason reads neutrally, never as already sent", () => {
+    const words = updateFromOrderCopy(
+      API_ERROR_CODES.UPDATE_FROM_ORDER_NOT_ALLOWED,
+      "SOME_NEW_REASON",
+    );
+    expect(words).toBe("This invoice can't be updated from the order right now.");
   });
 });

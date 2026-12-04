@@ -27,7 +27,9 @@ import {
 } from "@/lib/api/update-from-order";
 import {
   UFO_REASON_COPY,
-  UFO_STALE_COPY,
+  UFO_DRY_CHOICE_MISSING_COPY,
+  UFO_DRY_STILL_OUT_OF_STEP_COPY,
+  UFO_NOT_ALLOWED_COPY,
   UFO_UNIT_AWARE_COPY,
   updateFromOrderCopy,
 } from "@/lib/update-from-order-copy";
@@ -71,10 +73,10 @@ function Lines({ id, title, lines }: { id?: string; title: string; lines: string
 
 /** The sheet's own words for what a dry run says the real save would refuse (never the server's text). */
 function wouldRefuseCopy(code: string): string {
-  return code === API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW ||
-    code === API_ERROR_CODES.UPDATE_FROM_ORDER_NOT_ALLOWED
-    ? UFO_STALE_COPY
-    : genericToastCopy({ response: { status: 409, data: { code } } });
+  if (code === API_ERROR_CODES.UPDATE_FROM_ORDER_CHOICE_MISSING) return UFO_DRY_CHOICE_MISSING_COPY;
+  if (code === API_ERROR_CODES.UPDATE_FROM_ORDER_NOT_ALLOWED) return UFO_NOT_ALLOWED_COPY;
+  if (code === API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW) return UFO_DRY_STILL_OUT_OF_STEP_COPY;
+  return genericToastCopy({ response: { status: 409, data: { code } } });
 }
 
 /**
@@ -189,15 +191,22 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
   const fees = rows.filter((r) => r.kind === "KEPT_FEE");
   const lowered = choosable.filter((r) => r.lowersOrderLine);
   // The server's figures must be for THESE choices (a placeholder answer is for the previous ones).
+  // A placeholder answer is the previous one, kept while a new one loads: never confirmable (R-1576).
   const ready =
     !!p &&
+    !(!edit && standalone.isPlaceholderData) &&
     dry.settled &&
     !dry.wouldRefuse &&
     p.newInvoiceTotal != null &&
     p.orderTotalAfter != null &&
     choosable.every((r) => choices[r.key] && r.choice === choices[r.key]);
   const working = edit && answered && !dry.settled && !dry.error;
-  const matches = !!p && !refusal && choosable.length === 0 && willAdd.length === 0;
+  // lens-1207: "already matches" comes only from the server's own verdict (the preview's `outOfStep`, the rule Send refuses with),
+  // never from the local row census: a legacy shape comes back as all MATCH rows while the apply still fixes it (beta A1).
+  // Only an explicit false counts as in step, so an answer without the field (an older api during a deploy) reads as out of step.
+  const nothingToDo = !!p && !refusal && choosable.length === 0 && willAdd.length === 0;
+  const matches = nothingToDo && p?.outOfStep === false;
+  const nothingToChoose = nothingToDo && !matches;
   const choose = (key: string, c: UpdateFromOrderChoice) => setChoices((s) => ({ ...s, [key]: c }));
   const keepAll = () =>
     setChoices((s) => ({
@@ -250,8 +259,8 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
             Keep all invoice figures
           </Button>
         )}
-        {/* Added items alone (nothing to choose) still need the one confirm: that is B1659's core case. */}
-        {!refusal && !unitAware && (choosable.length > 0 || willAdd.length > 0) && (
+        {/* Added items alone, or nothing at all to choose, still get the one confirm: B1659's core case and beta A1. */}
+        {!refusal && !unitAware && !!p && !matches && (
           <Button
             className="h-11"
             disabled={!ready || apply.isPending || props.busy}
@@ -298,6 +307,11 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
         <p className="text-sm text-navy">This invoice already matches its order.</p>
       ) : (
         <div className="space-y-4 text-sm text-navy">
+          {nothingToChoose && (
+            <p data-testid="ufo-nothing-to-choose">
+              The amounts already match the order. Update the invoice to finish bringing it in step.
+            </p>
+          )}
           {edit && (
             <p data-testid="ufo-order-total" className="font-medium">
               Order total with your edit {fmt(p.orderTotalNow)}

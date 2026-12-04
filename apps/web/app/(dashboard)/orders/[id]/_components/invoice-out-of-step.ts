@@ -9,6 +9,7 @@ import type { InvoiceStatus } from "@routeflow/types";
 export type OutOfStepInvoice = {
   id: string;
   status: string;
+  invoiceNumber?: string;
   /** The order read lists only some payments; any one at all marks the invoice paid. */
   payments?: ReadonlyArray<unknown>;
 };
