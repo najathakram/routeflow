@@ -591,9 +591,9 @@ export function CreditMemoForm({
               )}
               {/* R-1614: the section owns the typed lines, so it stays mounted in both modes (hidden in amount). Not for a
                   user without Orders access: the section quotes on open and that route would answer 403. */}
-              {modes.products && (
-                <div hidden={eff !== "products"} className="space-y-4">
-                  <>
+              <div hidden={eff !== "products"} className="space-y-4">
+                <>
+                  {modes.products && (
                     <InlineReturnSection
                       customerId={picked.id}
                       customerName={name}
@@ -610,97 +610,97 @@ export function CreditMemoForm({
                         setSec(s);
                       }}
                     />
-                    {eff === "products" &&
-                      products.map((l) => (
-                        <div key={l.productId} className="space-y-1 text-sm text-navy">
-                          <label className="flex items-center gap-2 max-lg:min-h-11">
-                            <input
-                              type="checkbox"
-                              checked={ticked(l.productId, l.reason)}
-                              disabled={isNeverSold(l.productId)}
+                  )}
+                  {eff === "products" &&
+                    products.map((l) => (
+                      <div key={l.productId} className="space-y-1 text-sm text-navy">
+                        <label className="flex items-center gap-2 max-lg:min-h-11">
+                          <input
+                            type="checkbox"
+                            checked={ticked(l.productId, l.reason)}
+                            disabled={isNeverSold(l.productId)}
+                            onChange={(e) =>
+                              setShelf((s) => ({ ...s, [l.productId]: e.target.checked }))
+                            }
+                          />
+                          <span>{`Back on the shelf: ${l.productName}`}</span>
+                        </label>
+                        {offInvoice(l.productId) && (
+                          <p className="text-danger">
+                            {`${l.productName} isn't on ${chosen?.invoiceNumber ?? "this invoice"}. Remove it, or set For invoice to None.`}
+                          </p>
+                        )}
+                        {headroomRow === l.productId && (
+                          <p role="alert" className="text-danger">
+                            {headroomWords}
+                          </p>
+                        )}
+                        {chunksOf(l.productId).some((c) => c.neverSold) && (
+                          <p>{`${name} hasn't bought this from you. No tax, not added to stock.`}</p>
+                        )}
+                        {askAgain(l.productId) && (
+                          <>
+                            <p className="font-medium">Already credited</p>
+                            <Input
+                              label={`Why credit ${l.productName} again (required)`}
+                              value={again[l.productId] ?? ""}
                               onChange={(e) =>
-                                setShelf((s) => ({ ...s, [l.productId]: e.target.checked }))
+                                setAgain((a) => ({ ...a, [l.productId]: e.target.value }))
                               }
                             />
-                            <span>{`Back on the shelf: ${l.productName}`}</span>
-                          </label>
-                          {offInvoice(l.productId) && (
-                            <p className="text-danger">
-                              {`${l.productName} isn't on ${chosen?.invoiceNumber ?? "this invoice"}. Remove it, or set For invoice to None.`}
-                            </p>
-                          )}
-                          {headroomRow === l.productId && (
-                            <p role="alert" className="text-danger">
-                              {headroomWords}
-                            </p>
-                          )}
-                          {chunksOf(l.productId).some((c) => c.neverSold) && (
-                            <p>{`${name} hasn't bought this from you. No tax, not added to stock.`}</p>
-                          )}
-                          {askAgain(l.productId) && (
-                            <>
-                              <p className="font-medium">Already credited</p>
-                              <Input
-                                label={`Why credit ${l.productName} again (required)`}
-                                value={again[l.productId] ?? ""}
-                                onChange={(e) =>
-                                  setAgain((a) => ({ ...a, [l.productId]: e.target.value }))
-                                }
-                              />
-                            </>
-                          )}
-                        </div>
-                      ))}
-                    {eff === "products" &&
-                      headroom &&
-                      !products.some((l) => l.productId === headroomRow) && (
-                        <p role="alert" className="text-sm text-danger">
-                          {headroomWords}
-                        </p>
-                      )}
-                    {eff === "products" && raised && (
-                      <p role="alert" className="text-sm text-danger">
-                        You can lower this price, not raise it. To give more, use{" "}
-                        <button
-                          type="button"
-                          data-testid="price-raise-switch"
-                          className="font-medium underline"
-                          onClick={() => {
-                            autoAmount.current = false;
-                            setMode("amount");
-                          }}
-                        >
-                          Just an amount
-                        </button>
-                        .
-                      </p>
-                    )}
-                    {eff === "products" && confirmNew && (
-                      <div className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3">
-                        <p className="text-sm text-navy">
-                          {`${name} hasn't bought ${neverSold.map((l) => l.productName).join(", ")} from you. Give ${quote ? fmt(quote.total) : ""} credit anyway?`}
-                        </p>
-                        <div className="flex justify-end gap-2">
-                          <Button variant="secondary" onClick={() => setConfirmNew(false)}>
-                            Back
-                          </Button>
-                          <Button onClick={send}>Yes, give credit</Button>
-                        </div>
+                          </>
+                        )}
                       </div>
-                    )}
-                    {eff === "products" && malformed && (
+                    ))}
+                  {eff === "products" &&
+                    headroom &&
+                    !products.some((l) => l.productId === headroomRow) && (
                       <p role="alert" className="text-sm text-danger">
-                        {QUOTE_ERROR}
+                        {headroomWords}
                       </p>
                     )}
-                    {eff === "products" && error && (
-                      <p role="alert" className="text-sm text-danger">
-                        {error}
+                  {eff === "products" && raised && (
+                    <p role="alert" className="text-sm text-danger">
+                      You can lower this price, not raise it. To give more, use{" "}
+                      <button
+                        type="button"
+                        data-testid="price-raise-switch"
+                        className="font-medium underline"
+                        onClick={() => {
+                          autoAmount.current = false;
+                          setMode("amount");
+                        }}
+                      >
+                        Just an amount
+                      </button>
+                      .
+                    </p>
+                  )}
+                  {eff === "products" && confirmNew && (
+                    <div className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3">
+                      <p className="text-sm text-navy">
+                        {`${name} hasn't bought ${neverSold.map((l) => l.productName).join(", ")} from you. Give ${quote ? fmt(quote.total) : ""} credit anyway?`}
                       </p>
-                    )}
-                  </>
-                </div>
-              )}
+                      <div className="flex justify-end gap-2">
+                        <Button variant="secondary" onClick={() => setConfirmNew(false)}>
+                          Back
+                        </Button>
+                        <Button onClick={send}>Yes, give credit</Button>
+                      </div>
+                    </div>
+                  )}
+                  {eff === "products" && malformed && (
+                    <p role="alert" className="text-sm text-danger">
+                      {QUOTE_ERROR}
+                    </p>
+                  )}
+                  {eff === "products" && error && (
+                    <p role="alert" className="text-sm text-danger">
+                      {error}
+                    </p>
+                  )}
+                </>
+              </div>
             </div>
           )}
         </div>
