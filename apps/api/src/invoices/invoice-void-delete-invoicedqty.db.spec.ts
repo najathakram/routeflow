@@ -510,4 +510,155 @@ describeDb("B1659 F2: void and delete re-derive the order's invoicedQty (real Po
     await voidInv(b, "b");
     expect(await counts(b)).toEqual({ l1: 6 });
   });
+
+  // ── R-1571 (#5066 at 9b61425b20): tests written BEFORE the ruling, each fix-agnostic ──────────────────────────────
+
+  /** What createPartialFromOrder writes: bill each line's remaining (qty - invoicedQty) on a new invoice, LINKED, counter up. */
+  async function billRemainder(b: Built) {
+    const lines = await prisma.orderItem.findMany({
+      where: { id: { in: Object.values(b.lineId) } },
+    });
+    const first = await prisma.invoice.findUniqueOrThrow({
+      where: { id: Object.values(b.invId)[0] },
+    });
+    const todo = lines.filter((l) => Number(l.qty) - Number(l.invoicedQty ?? 0) > 0);
+    if (!todo.length) return null;
+    const total = todo.reduce((a, l) => a + (Number(l.qty) - Number(l.invoicedQty ?? 0)) * 10, 0);
+    seq += 1;
+    const d = await prisma.invoice.create({
+      data: {
+        tenantId: b.tenantId,
+        customerId: first.customerId,
+        orderId: first.orderId,
+        invoiceNumber: `INV-B1659F2-${RUN}-R${seq}`,
+        status: "SENT",
+        subtotal: total,
+        taxAmount: 0,
+        total,
+      },
+    });
+    for (const l of todo) {
+      const rem = Number(l.qty) - Number(l.invoicedQty ?? 0);
+      await prisma.invoiceItem.create({
+        data: {
+          tenantId: b.tenantId,
+          invoiceId: d.id,
+          orderItemId: l.id,
+          productId: l.productId,
+          description: l.name ?? "",
+          qty: rem,
+          unitPrice: 10,
+          subtotal: rem * 10,
+        },
+      });
+      await prisma.orderItem.update({ where: { id: l.id }, data: { invoicedQty: Number(l.qty) } });
+    }
+    return d.id;
+  }
+  /** What every live (non-VOID) invoice of the order bills, summed over the items whose description is `description`. */
+  const billedLive = async (b: Built, description: string) =>
+    (
+      await prisma.invoiceItem.aggregate({
+        _sum: { qty: true },
+        where: {
+          description,
+          invoice: { tenantId: b.tenantId, status: { not: "VOID" } },
+        },
+      })
+    )._sum.qty?.toNumber?.() ?? 0;
+
+  const ownAmbiguousSpec = (): Spec => ({
+    // R-1571 M1: two live custom lines of ONE name, so B's unlinked "Setup fee" pairs to both (ambiguous)
+    lines: {
+      x1: { name: "Setup fee", qty: 3, invoicedQty: 3 },
+      x2: { name: "Setup fee", qty: 3, invoicedQty: 3 },
+    },
+    invoices: {
+      a: { status: "SENT", items: [{ line: "x1", description: "Setup fee", qty: 3 }] },
+      b: { status: "SENT", items: [{ description: "Setup fee", qty: 3 }] },
+    },
+  });
+
+  it("P5 (R-1571 M1): void B, bill the remainder on X2, unvoid B is refused OTHER_INVOICE and 6 are billed, not 9", async () => {
+    const b = await build("p5", ownAmbiguousSpec());
+    await voidInv(b, "b");
+    expect(await counts(b)).toEqual({ x1: 3, x2: 0 }); // X2 0 is the true value: no live invoice bills it
+    await billRemainder(b); // bills X2 x3, linked
+    expect(await counts(b)).toEqual({ x1: 3, x2: 3 });
+    await expect(unvoidInv(b, "b")).rejects.toMatchObject(refusedOtherInvoice);
+    expect(await statusOf(b, "b")).toBe("VOID"); // 9b61425b20: B restored, 9 of 6
+    expect(await counts(b)).toEqual({ x1: 3, x2: 3 });
+    expect(await billedLive(b, "Setup fee")).toBe(6);
+  });
+
+  /** A and B both bill "Setup fee" x3 UNLINKED: each is ambiguous against the two live custom lines X1 and X2. */
+  const bothUnlinkedSpec = (lineQty = 3): Spec => ({
+    lines: {
+      x1: { name: "Setup fee", qty: lineQty, invoicedQty: lineQty },
+      x2: { name: "Setup fee", qty: lineQty, invoicedQty: lineQty },
+    },
+    invoices: {
+      a: { status: "SENT", items: [{ description: "Setup fee", qty: 3 }] },
+      b: { status: "SENT", items: [{ description: "Setup fee", qty: 3 }] },
+    },
+  });
+
+  it("P6: A and B both bill 'Setup fee' unlinked: void B releases it from the FIRST line ({x1 0, x2 3}), unvoid B takes it back ({3, 3})", async () => {
+    const b = await build("p6", bothUnlinkedSpec());
+    await voidInv(b, "b");
+    expect(await counts(b)).toEqual({ x1: 0, x2: 3 }); // 9b61425b20: {3, 3}, so 6 counted while A bills 3
+    await unvoidInv(b, "b");
+    expect(await statusOf(b, "b")).toBe("DRAFT");
+    expect(await counts(b)).toEqual({ x1: 3, x2: 3 });
+  });
+
+  it("P7 (m1): P6's shape on lines of 6 (so a second release would not clamp): void B, then deleting the VOID B changes no counter", async () => {
+    const b = await build("p7", bothUnlinkedSpec(6));
+    await voidInv(b, "b");
+    expect(await counts(b)).toEqual({ x1: 3, x2: 6 });
+    await deleteInv(b, "b");
+    expect(await counts(b)).toEqual({ x1: 3, x2: 6 }); // without the skip: {0, 6}, the group released twice
+  });
+
+  /**
+   * An ambiguous group: A bills P 5 UNLINKED (pairs to two live lines of P, so it is ambiguous and keeps both in the group).
+   * W (and W2) bill l1 LINKED. The leaving invoice's own linked qty is released from l1 by the -1 plan: the one write that
+   * is not idempotent, so a double release shows in the counter.
+   */
+  const groupSpec = (): Spec => ({
+    lines: {
+      l1: { product: "P", qty: 10, invoicedQty: 10 },
+      l2: { product: "P", qty: 4, invoicedQty: 0 },
+    },
+    invoices: {
+      a: { status: "SENT", items: [{ product: "P", description: "P", qty: 5 }] },
+      w: { status: "SENT", items: [{ line: "l1", product: "P", description: "P", qty: 3 }] },
+      w2: { status: "SENT", items: [{ line: "l1", product: "P", description: "P", qty: 2 }] },
+    },
+  });
+
+  it("F2-T5c (R-1571 P6): two concurrent voids of ONE invoice on an ambiguous-group line release it once ({l1 7})", async () => {
+    const b = await build("t5c-same", groupSpec());
+    const res = await Promise.allSettled([voidInv(b, "w"), voidInv(b, "w")]);
+    expect(res.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    const lost = res.find((r) => r.status === "rejected") as PromiseRejectedResult;
+    expect(lost.reason).toMatchObject({ status: 409 });
+    expect(await counts(b)).toEqual({ l1: 7, l2: 0 }); // 10 - 3, once
+  });
+
+  it("F2-T5c (R-1571 P6): concurrent voids of two invoices on an ambiguous-group line release each once ({l1 5})", async () => {
+    const b = await build("t5c-two", groupSpec());
+    const res = await Promise.allSettled([voidInv(b, "w"), voidInv(b, "w2")]);
+    expect(res.map((r) => r.status)).toEqual(["fulfilled", "fulfilled"]);
+    expect(await counts(b)).toEqual({ l1: 5, l2: 0 }); // 10 - 3 - 2
+  });
+
+  it("m1 (R-1571): deleting an already-VOID invoice in an ambiguous group releases nothing a second time ({l1 7})", async () => {
+    const b = await build("m1-delete-void", groupSpec());
+    await voidInv(b, "w");
+    expect(await counts(b)).toEqual({ l1: 7, l2: 0 });
+    await deleteInv(b, "w"); // deleteInvoice has no status check: the VOID row's lines are still there
+    // 9b61425b20: the group's -1 release reads the deleted invoice's own lines again: {l1 4}
+    expect(await counts(b)).toEqual({ l1: 7, l2: 0 });
+  });
 });

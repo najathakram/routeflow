@@ -1,7 +1,8 @@
+import { ORDER_LINE_ORDER_BY } from "../orders/line-position";
 import { QTY_EPSILON } from "../orders/merge-idempotency";
 import { isNsfLine, type NsfLineFacts } from "./nsf-line";
 import type { UnvoidRefusalReason } from "./unvoid-billing-refusal";
-import { pairingLines, pairOf } from "./update-from-order.plan";
+import { pairGroup, pairingLines, pairOf } from "./update-from-order.plan";
 
 /** The invoice-line and order-line columns the plan reads (B299 / SA-814). */
 export interface ClaimInvoiceLine {
@@ -38,6 +39,13 @@ export const CLAIM_LINES = {
   invoicedQty: true,
 } as const;
 
+/**
+ * Both readers of the plan read the order lines in the ONE read order (`ORDER_LINE_ORDER_BY`), so "the FIRST live line"
+ * of a fallback group is the same line on the release and on the re-claim; an unordered read moves a just-updated row
+ * to the end of the heap.
+ */
+export const CLAIM_LINE_QUERY = { select: CLAIM_LINES, orderBy: ORDER_LINE_ORDER_BY } as const;
+
 export type InvoicedQtyPlan =
   { refusal: UnvoidRefusalReason } | { writes: Array<{ id: string; invoicedQty: number }> };
 
@@ -55,17 +63,17 @@ export function planInvoicedQtyAdjustment(
   const byOrderItem = new Map<string, number>();
   const byProduct = new Map<string, number>();
   // F2 (D2): a custom line (no link, no product) pairs by NAME, through the ONE pairing rule, so the re-claim takes back
-  // what the void released. An ambiguous or unmatched custom line is skipped, as before; a product line keeps the
-  // product fallback below (an own-ambiguous one claims the FIRST live line, failing closed).
+  // what the void released. An own-AMBIGUOUS one (several live custom lines share its name) claims or releases the FIRST
+  // live line of its group, the product fallback below applied to the name (lens-1556 amendment 1), in both directions.
+  // An unmatched one (a hand-added fee) is skipped; a product line keeps the product fallback below.
   const live = pairingLines(orderItems.filter((oi) => oi.status !== "CANCELLED"));
   const liveIds = new Set(live.map((o) => o.id));
   for (const it of items) {
     const qty = Number(it.qty);
     const custom = !it.orderItemId && !it.productId && typeof it.description === "string";
-    const byName = custom
-      ? pairOf({ ...it, description: it.description as string, nsf: isNsfLine(it) }, live, liveIds)
-          .id
-      : null;
+    const line = { ...it, description: it.description as string, nsf: isNsfLine(it) };
+    const hit = custom ? pairOf(line, live, liveIds) : null;
+    const byName = hit?.ambiguous ? (pairGroup(line, live)[0] ?? null) : (hit?.id ?? null);
     if (it.orderItemId || byName) {
       const target = (it.orderItemId ?? byName) as string;
       byOrderItem.set(target, (byOrderItem.get(target) ?? 0) + qty);

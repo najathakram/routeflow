@@ -78,6 +78,15 @@ export function pairOf(
   return { id: hits.length === 1 ? hits[0].id : null, ambiguous: hits.length > 1 };
 }
 
+/**
+ * The live order lines `pairOf` pairs one invoice line to, asked about one candidate at a time, in order-line order: the
+ * group an AMBIGUOUS line could belong to. The same rule, never a second pairing body.
+ */
+export const pairGroup = (
+  it: Pick<PlanInvoiceLine, "productId" | "description" | "orderItemId" | "nsf">,
+  order: ReadonlyArray<Pick<PlanOrderLine, "id" | "productId" | "name">>,
+): string[] => order.filter((o) => pairOf(it, [o], new Set([o.id])).id === o.id).map((o) => o.id);
+
 export function planUpdateFromOrder(input: {
   invoice: PlanInvoiceLine[];
   order: PlanOrderLine[];

@@ -14,14 +14,14 @@
  */
 import { InvoiceStatus } from "@prisma/client";
 import { isNsfLine } from "./nsf-line";
-import { CLAIM_ITEMS, CLAIM_LINES, planInvoicedQtyAdjustment } from "./unvoid-billing-claim";
-import { pairingLines, pairOf } from "./update-from-order.plan";
+import { CLAIM_ITEMS, CLAIM_LINE_QUERY, planInvoicedQtyAdjustment } from "./unvoid-billing-claim";
+import { pairGroup, pairingLines, pairOf } from "./update-from-order.plan";
 
 const num = (v: unknown) => Number(v ?? 0);
 
 /**
  * Sibling lines attributed to live order lines by the ONE pairing rule. A line that pairs two or more is `ambiguous`,
- * and `grouped` holds the live lines such a line could pair to (asked of `pairOf` itself, one candidate at a time).
+ * and `grouped` holds the live lines such a line could pair to (`pairGroup`: asked of `pairOf` itself, one candidate at a time).
  */
 export function attributeSiblings(siblings: any[], lines: any[]) {
   const order = pairingLines(lines);
@@ -35,8 +35,7 @@ export function attributeSiblings(siblings: any[], lines: any[]) {
       const p = pairOf(line, order, live);
       if (p.ambiguous) {
         ambiguous = true;
-        for (const o of order)
-          if (pairOf(line, [o], new Set([o.id])).id === o.id) grouped.add(o.id);
+        for (const id of pairGroup(line, order)) grouped.add(id);
       }
       if (p.id) billed.set(p.id, (billed.get(p.id) ?? 0) + num(it.qty));
     }
@@ -87,7 +86,7 @@ export async function rederiveInvoicedQty(tx: any, orderId: string | null, leavi
   if (!orderId) return;
   const lineItems = await tx.orderItem.findMany({
     where: { orderId, status: { not: "CANCELLED" } },
-    select: CLAIM_LINES,
+    ...CLAIM_LINE_QUERY,
   });
   await setInvoicedQty(tx, { id: orderId, lineItems }, leaving);
 }
