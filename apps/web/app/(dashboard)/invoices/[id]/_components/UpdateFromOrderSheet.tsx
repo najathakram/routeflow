@@ -162,10 +162,9 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
     choosable.every((r) => choices[r.key] && r.choice === choices[r.key]);
   // lens-1207: "already matches" comes only from the server's own verdict (the preview's `outOfStep`, the rule Send refuses with),
   // never from the local row census: a legacy shape comes back as all MATCH rows while the apply still fixes it (beta A1).
-  // TODO(B1659 C1b): read `p.outOfStep` once the preview type carries it; until then a missing field reads as out of step.
-  const outOfStep = (p as { outOfStep?: boolean } | undefined)?.outOfStep;
+  // Only an explicit false counts as in step, so an answer without the field (an older api during a deploy) reads as out of step.
   const nothingToDo = !!p && !refusal && choosable.length === 0 && willAdd.length === 0;
-  const matches = nothingToDo && outOfStep === false;
+  const matches = nothingToDo && p?.outOfStep === false;
   const nothingToChoose = nothingToDo && !matches;
   const choose = (key: string, c: UpdateFromOrderChoice) => setChoices((s) => ({ ...s, [key]: c }));
   const keepAll = () =>

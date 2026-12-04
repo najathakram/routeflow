@@ -20,7 +20,7 @@ let mockRows: "mixed" | "match" | "groups" | "addOnly" | "priceOnly" = "mixed";
 // L3: on a part-covered order Keep invoice writes no money back, so the server reports delta 0 and no lowering.
 let mockPartCovered = false;
 let mockPreviewError: unknown = null;
-// lens-1207: the server's own in-step verdict (C1b adds `outOfStep` to the preview); undefined = the field is missing.
+// lens-1207: the server's own in-step verdict (`outOfStep` on the preview); undefined = an answer without the field.
 let mockOutOfStep: boolean | undefined;
 const fig = (qty: number, unitPrice: number) => ({ qty, unitPrice, subtotal: qty * unitPrice });
 const COLA = "order:oi-1";
@@ -92,7 +92,7 @@ function preview(choices: LineChoices): UpdateFromOrderPreview {
                 row("invoice:ii-5", "KEPT_FEE", "Delivery fee", fig(1, 5), null, [], choices),
               ];
   const all = rows.every((r) => r.allowed.length === 0 || r.choice);
-  return {
+  const answer: UpdateFromOrderPreview = {
     invoiceId: "inv-1",
     invoiceNumber: "INV-0001",
     orderId: "o-1",
@@ -106,8 +106,11 @@ function preview(choices: LineChoices): UpdateFromOrderPreview {
     orderTotalNow: 64,
     orderTotalAfter: all ? 42 : null,
     updatedAt: "2026-12-04T01:00:00.000Z",
-    ...(mockOutOfStep === undefined ? {} : { outOfStep: mockOutOfStep }),
+    outOfStep: mockOutOfStep ?? true,
   };
+  // An answer without the field (an older api during a deploy): the type says boolean, the wire may not.
+  if (mockOutOfStep === undefined) delete (answer as Partial<UpdateFromOrderPreview>).outOfStep;
+  return answer;
 }
 
 jest.mock("@/lib/api/update-from-order", () => ({
