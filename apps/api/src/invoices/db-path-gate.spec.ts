@@ -44,6 +44,7 @@ const TX_FILES = [
   "apps/api/src/invoices/payment-void-tx.ts",
   "apps/api/src/invoices/standalone-payment-writer.ts",
   "apps/api/src/invoices/to-collect.ts",
+  "apps/api/src/invoices/update-from-order.ts", // B1659 C1: the apply runs in inOrderBillingTx or the caller's tx
 ];
 
 /** The `on.pull_request.paths` globs of a workflow file (quoted list items, comments skipped). */
