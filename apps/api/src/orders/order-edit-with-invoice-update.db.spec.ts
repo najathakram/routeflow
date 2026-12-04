@@ -898,4 +898,90 @@ describeDb("B1659 C1b: one request saves the order edit and updates the invoice"
     expect(Number(now.invoices[0].total)).toBeCloseTo(sum, 2);
     if (a.status === "fulfilled") expect(Number(now.order.total)).toBe(150);
   }, 90_000);
+
+  // --- lens-1456: the sheet's flag is D's one predicate (findOutOfStepOrders), not A's narrow remainder-only rule ---
+
+  /** r2-a's beta: Chips 4 and Mints 2, Mints hand-added as an UNLINKED product line on the DRAFT (C1's pairing filled invoicedQty). */
+  const mintsDraft = () =>
+    fixture({
+      status: "DELIVERED",
+      lines: [
+        { qty: 4, invoicedQty: 4, delivered: 4 },
+        { qty: 2, invoicedQty: 2, delivered: 2 },
+      ],
+      invoices: [
+        {
+          status: "DRAFT",
+          items: [
+            { line: 0, qty: 4 },
+            { line: 1, qty: 2, linked: false },
+          ],
+        },
+      ],
+    });
+  const sheet = (f: Fx) =>
+    tenantCtx.run(tenantId, () => (orders as any).fromOrder.preview(f.invs[0].id, {}));
+
+  it("U-1: a hand-added product line for an order line: the preview offers Update, the apply links it, the edit then saves", async () => {
+    const f = await mintsDraft();
+    const refused = await bodyOf(edit(f.o.id, add(f), operator()));
+    expect(refused).toMatchObject({ status: 409, code: "ORDER_INVOICES_NEED_REVIEW" });
+    const p = await sheet(f);
+    // Wrong value on master: outOfStep false (A's narrow rule sees no remainder), so the sheet said "already matches"
+    expect(p.outOfStep).toBe(true);
+    const done = await tenantCtx.run(tenantId, () =>
+      (orders as any).fromOrder.apply(
+        f.invs[0].id,
+        {
+          choices: {},
+          expectedUpdatedAt: p.updatedAt,
+          expectedNewTotal: p.newInvoiceTotal,
+          expectedOrderTotal: p.orderTotalAfter,
+        },
+        null,
+      ),
+    );
+    expect(done).toBeTruthy();
+    const mints = await raw.invoiceItem.findFirstOrThrow({
+      where: { invoiceId: f.invs[0].id, qty: 2 },
+    });
+    expect(mints.orderItemId).toBe(f.lis[1].id);
+    expect((await sheet(f)).outOfStep).toBe(false);
+    expect(await outcome(edit(f.o.id, add(f), operator()))).toEqual(saved);
+    const inv = await raw.invoice.findUniqueOrThrow({ where: { id: f.invs[0].id } });
+    expect(inv.status).toBe("DRAFT");
+    expect(await money(f.invs[0].id)).toBe(await orderTotal(f.o.id));
+  }, 90_000);
+
+  it("U-2 guard: a linked in-step DRAFT and a 6-of-10 partial both read outOfStep false", async () => {
+    const linked = await fixture({
+      status: "DELIVERED",
+      lines: [{ qty: 4, invoicedQty: 4, delivered: 4 }],
+      invoices: [{ status: "DRAFT", items: [{ line: 0, qty: 4 }] }],
+    });
+    expect((await sheet(linked)).outOfStep).toBe(false);
+    const partial = await fixture({
+      status: "OUT_FOR_DELIVERY",
+      lines: [{ qty: 10, invoicedQty: 6 }],
+      invoices: [{ status: "DRAFT", items: [{ line: 0, qty: 6 }] }],
+    });
+    expect((await sheet(partial)).outOfStep).toBe(false);
+  }, 60_000);
+
+  it("U-3 guard (the PR-K boundary): a DRAFT whose only extra line is a hand-added fee reads outOfStep false", async () => {
+    const f = await fixture({
+      status: "DELIVERED",
+      lines: [{ qty: 4, invoicedQty: 4, delivered: 4 }],
+      invoices: [
+        {
+          status: "DRAFT",
+          items: [
+            { line: 0, qty: 4 },
+            { fee: "Delivery fee", amount: 15 },
+          ],
+        },
+      ],
+    });
+    expect((await sheet(f)).outOfStep).toBe(false);
+  }, 60_000);
 });
