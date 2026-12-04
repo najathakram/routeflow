@@ -274,6 +274,67 @@ describe("useOrderInvoiceSyncGuard (B1659 PR-C2)", () => {
     expect(screen.getByLabelText("typed edit")).toHaveValue("12 cases");
   });
 
+  // R-1577 must-fix: the server names the offending invoice; the browser's own pick is only the fallback.
+  const namedRefusal = (invoiceId: string) => ({
+    response: {
+      status: 409,
+      data: { code: "ORDER_INVOICES_NEED_REVIEW", message: "RAW SERVER TEXT", invoiceId },
+    },
+  });
+
+  it("R-1577: a clean DRAFT beside a SENT invoice that holds the line: the link and the words follow the 409's invoice", () => {
+    render(
+      <Harness
+        refusal={namedRefusal("inv-sent")}
+        invoices={[
+          { id: "inv-clean", status: "DRAFT" },
+          { id: "inv-sent", status: "SENT" },
+        ]}
+      />,
+    );
+    fireEvent.click(screen.getByText("save"));
+    const notice = screen.getByTestId("order-invoice-sync-notice");
+    expect(notice).toHaveTextContent("has already been sent");
+    expect(screen.getByRole("link", { name: "Open invoice" })).toHaveAttribute(
+      "href",
+      "/invoices/inv-sent",
+    );
+  });
+
+  it("R-1577: the 409 names one of several drafts: the link opens that draft, with the keep-your-edits words", () => {
+    render(
+      <Harness
+        refusal={namedRefusal("inv-2")}
+        invoices={[
+          { id: "inv-1", status: "DRAFT" },
+          { id: "inv-2", status: "DRAFT" },
+        ]}
+      />,
+    );
+    fireEvent.click(screen.getByText("save"));
+    expect(screen.getByTestId("order-invoice-sync-notice")).toHaveTextContent(
+      "your changes aren't saved yet",
+    );
+    expect(screen.getByRole("link", { name: "Open invoice" })).toHaveAttribute(
+      "href",
+      "/invoices/inv-2",
+    );
+  });
+
+  it("R-1577: a named invoice the order read does not list is still the link; the words stay general", () => {
+    render(
+      <Harness refusal={namedRefusal("inv-x")} invoices={[{ id: "inv-sent", status: "SENT" }]} />,
+    );
+    fireEvent.click(screen.getByText("save"));
+    expect(screen.getByTestId("order-invoice-sync-notice")).toHaveTextContent(
+      "your changes aren't saved yet",
+    );
+    expect(screen.getByRole("link", { name: "Open invoice" })).toHaveAttribute(
+      "href",
+      "/invoices/inv-x",
+    );
+  });
+
   it.each(["DRIVER", "CUSTOMER"])(
     "C2-9: as %s no sheet opens and the global toast keeps it",
     (role) => {

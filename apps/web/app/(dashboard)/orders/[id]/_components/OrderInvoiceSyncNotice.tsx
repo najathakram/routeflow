@@ -53,6 +53,8 @@ export function useOrderInvoiceSyncGuard(
     body: Record<string, unknown>;
   } | null>(null);
   const [committing, setCommitting] = React.useState(false);
+  // The invoice the server's judge named in the 409 (R-1577); the browser's own pick below is only the fallback.
+  const [namedId, setNamedId] = React.useState<string | null>(null);
   const blockRef = React.useRef<{
     block: UpdateFromOrderInvoiceBlock;
     carried: Record<string, unknown>;
@@ -75,7 +77,13 @@ export function useOrderInvoiceSyncGuard(
   );
   const draftId = edit?.initialPreview.invoiceId ?? null;
   // No draft to update and a SENT or paid invoice instead: its own fixed words (a refusal with a preview is a draft case).
-  const outOfStep = draftId ? null : outOfStepOf(order?.invoices);
+  const named = namedId ? live.find((i) => i.id === namedId) : undefined;
+  // An unlisted named invoice leaves the words general (the link still goes to it); none named keeps the browser's pick.
+  const outOfStep = draftId
+    ? null
+    : namedId
+      ? outOfStepOf(named ? [named] : [])
+      : outOfStepOf(order?.invoices);
 
   React.useEffect(() => {
     if (editing) return;
@@ -83,6 +91,7 @@ export function useOrderInvoiceSyncGuard(
     setSheetOpen(false);
     setSheetError(null);
     setRefusal(null);
+    setNamedId(null);
     setCommitting(false);
   }, [editing]);
   React.useEffect(() => {
@@ -107,6 +116,9 @@ export function useOrderInvoiceSyncGuard(
       const preview = invoicePreviewOf(err);
       const body = refusedRequestBody(err);
       setRefusal(preview && body ? { preview, body } : null);
+      const named = (err as { response?: { data?: { invoiceId?: unknown } } }).response?.data
+        ?.invoiceId;
+      setNamedId(typeof named === "string" && named ? named : null);
       setShown(true);
       setSheetOpen(!!preview && !!body);
       setSheetError(null);
@@ -157,9 +169,9 @@ export function useOrderInvoiceSyncGuard(
           <Button variant="secondary" size="sm" className="h-11" onClick={() => setSheetOpen(true)}>
             Update from order
           </Button>
-        ) : outOfStep || linkTarget ? (
+        ) : namedId || outOfStep || linkTarget ? (
           <Link
-            href={`/invoices/${outOfStep?.invoiceId ?? linkTarget?.id}`}
+            href={`/invoices/${namedId ?? outOfStep?.invoiceId ?? linkTarget?.id}`}
             target="_blank"
             rel="noopener noreferrer"
             className="inline-flex h-11 items-center rounded-md border px-3 font-medium"
