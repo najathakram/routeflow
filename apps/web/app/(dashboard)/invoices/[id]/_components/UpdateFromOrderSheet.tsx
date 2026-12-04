@@ -160,9 +160,13 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
     p.newInvoiceTotal != null &&
     p.orderTotalAfter != null &&
     choosable.every((r) => choices[r.key] && r.choice === choices[r.key]);
-  // Nothing to choose or add. Never read as "in step": the preview carries no such verdict, and a legacy shape (a line linked to no
-  // order line) comes back as all MATCH rows while the apply still fixes it (beta A1). So this still offers the one confirm.
-  const nothingToChoose = !!p && !refusal && choosable.length === 0 && willAdd.length === 0;
+  // lens-1207: "already matches" comes only from the server's own verdict (the preview's `outOfStep`, the rule Send refuses with),
+  // never from the local row census: a legacy shape comes back as all MATCH rows while the apply still fixes it (beta A1).
+  // TODO(B1659 C1b): read `p.outOfStep` once the preview type carries it; until then a missing field reads as out of step.
+  const outOfStep = (p as { outOfStep?: boolean } | undefined)?.outOfStep;
+  const nothingToDo = !!p && !refusal && choosable.length === 0 && willAdd.length === 0;
+  const matches = nothingToDo && outOfStep === false;
+  const nothingToChoose = nothingToDo && !matches;
   const choose = (key: string, c: UpdateFromOrderChoice) => setChoices((s) => ({ ...s, [key]: c }));
   const keepAll = () =>
     setChoices((s) => ({
@@ -203,7 +207,7 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
       )}
       <div className="flex flex-wrap justify-end gap-2">
         <Button variant="ghost" className="h-11" onClick={onClose}>
-          {refusal || unitAware ? "Close" : "Cancel"}
+          {refusal || matches || unitAware ? "Close" : "Cancel"}
         </Button>
         {!refusal && !unitAware && choosable.some((r) => r.kind === "DIFFERS") && (
           <Button variant="secondary" className="h-11" onClick={keepAll}>
@@ -211,7 +215,7 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
           </Button>
         )}
         {/* Added items alone, or nothing at all to choose, still get the one confirm: B1659's core case and beta A1. */}
-        {!refusal && !unitAware && !!p && (
+        {!refusal && !unitAware && !!p && !matches && (
           <Button
             className="h-11"
             disabled={!ready || apply.isPending}
@@ -254,11 +258,13 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
             </Link>
           )}
         </div>
+      ) : matches ? (
+        <p className="text-sm text-navy">This invoice already matches its order.</p>
       ) : (
         <div className="space-y-4 text-sm text-navy">
           {nothingToChoose && (
             <p data-testid="ufo-nothing-to-choose">
-              Nothing to choose. Update invoice checks every line against the order.
+              The amounts already match the order. Update the invoice to finish bringing it in step.
             </p>
           )}
           <ul className="space-y-3">

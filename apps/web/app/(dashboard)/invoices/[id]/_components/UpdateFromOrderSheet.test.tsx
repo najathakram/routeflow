@@ -20,6 +20,8 @@ let mockRows: "mixed" | "match" | "groups" | "addOnly" | "priceOnly" = "mixed";
 // L3: on a part-covered order Keep invoice writes no money back, so the server reports delta 0 and no lowering.
 let mockPartCovered = false;
 let mockPreviewError: unknown = null;
+// lens-1207: the server's own in-step verdict (C1b adds `outOfStep` to the preview); undefined = the field is missing.
+let mockOutOfStep: boolean | undefined;
 const fig = (qty: number, unitPrice: number) => ({ qty, unitPrice, subtotal: qty * unitPrice });
 const COLA = "order:oi-1";
 const CHIPS = "order:oi-2";
@@ -104,6 +106,7 @@ function preview(choices: LineChoices): UpdateFromOrderPreview {
     orderTotalNow: 64,
     orderTotalAfter: all ? 42 : null,
     updatedAt: "2026-12-04T01:00:00.000Z",
+    ...(mockOutOfStep === undefined ? {} : { outOfStep: mockOutOfStep }),
   };
 }
 
@@ -154,6 +157,7 @@ beforeEach(() => {
   mockRefusal = null;
   mockPartCovered = false;
   mockPreviewError = null;
+  mockOutOfStep = undefined;
   mockRows = "mixed";
   mockApply.mockResolvedValue({
     invoiceId: "inv-1",
@@ -397,26 +401,46 @@ describe("Update from order review sheet (B1659 PR-C2)", () => {
     expect(onUpdated).not.toHaveBeenCalled();
   });
 
-  it("A1: an out-of-step draft with nothing to choose still offers Update invoice, and applies with no choices", async () => {
-    // The server cannot tell the sheet "in step" (the preview has no such verdict), and a legacy shape comes back as all MATCH rows
-    // while the apply still fixes it. So the sheet never claims "already matches": it offers the one confirm and says why.
+  const REASON =
+    "The amounts already match the order. Update the invoice to finish bringing it in step.";
+  const MATCHES = "This invoice already matches its order.";
+
+  it.each([
+    ["A1 (a): the server says out of step", true],
+    ["A1 (c): the field is missing", undefined],
+  ])(
+    "%s, nothing to choose: the reason line and Update invoice, one apply with no choices",
+    async (_n, v) => {
+      mockRows = "match";
+      mockOutOfStep = v;
+      open();
+      expect(screen.queryByText(MATCHES)).not.toBeInTheDocument();
+      expect(screen.getByTestId("ufo-nothing-to-choose")).toHaveTextContent(REASON);
+      expect(screen.queryByRole("button", { name: "Keep all invoice figures" })).toBeNull();
+      expect(commit()).toBeEnabled();
+      fireEvent.click(commit());
+      await waitFor(() => expect(onUpdated).toHaveBeenCalledTimes(1));
+      expect(mockApply).toHaveBeenCalledTimes(1);
+      expect(mockApply).toHaveBeenCalledWith({
+        choices: {},
+        expectedUpdatedAt: "2026-12-04T01:00:00.000Z",
+        expectedNewTotal: 79.15,
+        expectedOrderTotal: 42,
+      });
+      expect(mockSend).not.toHaveBeenCalled();
+    },
+  );
+
+  it("A1 (b): the server says in step and nothing differs: it says so, offers Close only", () => {
     mockRows = "match";
+    mockOutOfStep = false;
     open();
-    expect(screen.queryByText(/already matches/i)).not.toBeInTheDocument();
-    expect(screen.getByTestId("ufo-nothing-to-choose")).toHaveTextContent(
-      "Nothing to choose. Update invoice checks every line against the order.",
-    );
-    expect(screen.queryByRole("button", { name: "Keep all invoice figures" })).toBeNull();
-    expect(commit()).toBeEnabled();
-    fireEvent.click(commit());
-    await waitFor(() => expect(onUpdated).toHaveBeenCalledTimes(1));
-    expect(mockApply).toHaveBeenCalledWith({
-      choices: {},
-      expectedUpdatedAt: "2026-12-04T01:00:00.000Z",
-      expectedNewTotal: 79.15,
-      expectedOrderTotal: 42,
-    });
-    expect(mockSend).not.toHaveBeenCalled();
+    expect(screen.getByText(MATCHES)).toBeInTheDocument();
+    expect(screen.queryByTestId("ufo-nothing-to-choose")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Update invoice" })).not.toBeInTheDocument();
+    // The header X and the footer button are both "Close"; the footer one is the only text button left.
+    expect(screen.getAllByRole("button", { name: "Close" })).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
   });
 
   it("A1: the nothing-to-choose line is not shown when there are lines to choose or add", () => {
