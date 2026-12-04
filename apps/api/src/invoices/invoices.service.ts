@@ -216,6 +216,7 @@ import { formatDate, formatMoney } from "../messaging/messaging.helpers";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { isNsfLine, notNsfLineWhere } from "./nsf-line";
 import { preservedNsfLines } from "./nsf-preserve";
+import type { UpdateFromOrderDeps } from "./update-from-order";
 import {
   RECONCILE_PARTIALS,
   assertOrderInvoicesInStep,
@@ -1304,6 +1305,19 @@ export class InvoicesService {
       });
     }
     return advances.length;
+  }
+
+  /** B1659 PR-C1: the one copier, MSRP stamp, ledger funnel, back-sync and credit settle Update from order reuses. */
+  fromOrderDeps(): UpdateFromOrderDeps {
+    const t = this.prisma.getTenantId();
+    return {
+      assertRewriteAllowed: (db, invoice) => unitAware.assertInvoiceRewriteAllowed(db, invoice),
+      build: (li, qty, o) => this.buildInvoiceItemData(li, qty, t, o),
+      msrp: (db, customerId, items) => this.applyMsrpSnapshots(db, customerId, items),
+      ledger: (id, orderId, items, db) => this.resyncInvoiceLedger(id, orderId, items, db),
+      backSync: (orderId, tx, actor) => this.recomputeOrderFromInvoices(orderId, tx, actor),
+      settleCredits: (tx, orderId) => this.creditNotes.settleOrderCreditsInTx(tx, orderId, t),
+    };
   }
 
   /** The order's single open "pending mirror" draft, or null. */

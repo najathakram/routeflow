@@ -339,6 +339,72 @@ const CHECKS = [
       LEFT JOIN "CreditNote" cn ON cn.id = x."creditNoteId"
       WHERE x."creditNoteId" IS NOT NULL AND cn.id IS NULL ${t}`,
   },
+  // B1660 PR-10: four checks on a credit memo vs the return it backs (1 amount drift, 2 live return/VOID memo, 3 CANCELLED
+  // return/live memo, 4 memo cut by an invoice void). Checks 1 and 2 skip a memo whose source invoice is VOID (the F09/B66
+  // path, reported by check 4 instead). Link = Return.creditNoteId (no FK, CreditNote has no return column).
+  // Every writer sets Return.refundAmount to the memo's amount (STANDARD: claimRefund + credit-notes.service.ts, INLINE:
+  // inline-returns.service.ts issueCreditInTx), so refundAmount is the figure a memo is compared to, in cents. A held
+  // INLINE return has no memo yet (creditNoteId NULL) and is outside all four.
+  {
+    name: "return-memo-amount-drift",
+    severity: "high",
+    explain:
+      "a live return's credit memo amount differs from Return.refundAmount (cents); a NULL refundAmount on a memo-linked live return counts as drift",
+    sql: (t) => `
+      SELECT x.id, x.status, cn.id AS credit_note_id, cn.amount::float8 AS memo_amount,
+             x."refundAmount"::float8 AS refund_amount
+      FROM "Return" x
+      JOIN "CreditNote" cn ON cn.id = x."creditNoteId"
+      WHERE x."creditNoteId" IS NOT NULL
+        AND cn.status <> 'VOID'
+        AND x.status NOT IN ('CANCELLED','REJECTED')
+        AND round(cn.amount::numeric, 2) IS DISTINCT FROM round(x."refundAmount"::numeric, 2)
+        AND NOT EXISTS (SELECT 1 FROM "Invoice" i WHERE i.id = cn."invoiceId" AND i.status = 'VOID') ${t}`,
+  },
+  {
+    name: "return-live-memo-void",
+    severity: "high",
+    explain:
+      "a live return (not CANCELLED/REJECTED) points at a VOID credit memo: the customer's credit is gone while the return still stands",
+    sql: (t) => `
+      SELECT x.id, x.status, cn.id AS credit_note_id, cn.status AS cn_status,
+             cn.amount::float8 AS memo_amount, x."refundAmount"::float8 AS refund_amount
+      FROM "Return" x
+      JOIN "CreditNote" cn ON cn.id = x."creditNoteId"
+      WHERE x.status NOT IN ('CANCELLED','REJECTED') AND cn.status = 'VOID'
+        AND NOT EXISTS (SELECT 1 FROM "Invoice" i WHERE i.id = cn."invoiceId" AND i.status = 'VOID') ${t}`,
+  },
+  {
+    name: "return-cancelled-memo-live",
+    severity: "high",
+    explain:
+      "a CANCELLED return still has a credit memo that is not VOID: credit the customer can spend for a return that was undone",
+    sql: (t) => `
+      SELECT x.id, x.status, cn.id AS credit_note_id, cn.status AS cn_status,
+             cn.amount::float8 AS memo_amount, x."refundAmount"::float8 AS refund_amount
+      FROM "Return" x
+      JOIN "CreditNote" cn ON cn.id = x."creditNoteId"
+      WHERE x.status = 'CANCELLED' AND cn.status <> 'VOID' ${t}`,
+  },
+  // Check 4 (medium): the F09/B66 path. voidInvoice voids a memo's UNUSED part with its source invoice (VOID, or capped to
+  // amountUsed and APPLIED), while the STANDARD return still records the full refundAmount: not a writer fault, so the two
+  // high checks above skip memos whose source invoice is VOID and this one reports them. kind is NOT NULL (default
+  // STANDARD), so `= 'STANDARD'` is exact. Product question: follow-up B1664 (owner question queued)
+  {
+    name: "return-memo-cut-by-invoice-void",
+    severity: "medium",
+    explain:
+      "an invoice void voided or capped this return's credit memo (F09/B66); the return still records the full refund",
+    sql: (t) => `
+      SELECT x.id, x.status, cn.id AS credit_note_id, cn.status AS cn_status, cn."invoiceId" AS invoice_id,
+             cn.amount::float8 AS memo_amount, x."refundAmount"::float8 AS refund_amount
+      FROM "Return" x
+      JOIN "CreditNote" cn ON cn.id = x."creditNoteId"
+      WHERE x.status NOT IN ('CANCELLED','REJECTED')
+        AND x.kind = 'STANDARD'
+        AND EXISTS (SELECT 1 FROM "Invoice" i WHERE i.id = cn."invoiceId" AND i.status = 'VOID')
+        AND (cn.status = 'VOID' OR round(cn.amount::numeric, 2) < round(x."refundAmount"::numeric, 2)) ${t}`,
+  },
   // ── Credit notes / advances (wallet truth) ─────────────────────────────────
   {
     name: "creditnote-overdrawn",

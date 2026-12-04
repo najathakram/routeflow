@@ -116,6 +116,9 @@ const TABLE: Record<string, Row> = {
       "at its edit (updateOrderItems); a DRAFT with none is judged when billed or promoted (F2)",
   ),
   [inv("rebuildSiblingDrafts")]: X("mirrors the order's own goods"),
+  "invoices/update-from-order.ts::UpdateFromOrderService.write": X(
+    "B1659 C1: mirrors the order's own live lines onto its DRAFT invoice (checked at the order, and a DRAFT order is re-judged at its edit); nothing is sold that the order does not already carry",
+  ),
   [inv("createPartialFromOrder")]: X(
     "copies lines of an existing, already-checked order; a DRAFT order is re-judged first (assertDraftOrderSellable, F2)",
   ),
