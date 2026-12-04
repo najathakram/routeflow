@@ -50,11 +50,7 @@ import { retryCreditTx } from "../common/tx-retry";
 import { stockTxBounded } from "../common/stock-tx";
 import { lockOrderRow } from "../credit-notes/credit-note-locks";
 import { assertNoWrittenOffInvoice, judgeEditTail } from "./edit-overpay-judge";
-import {
-  syncInvoicesAfterEdit,
-  withEditNotices,
-  type InvoiceSyncResult,
-} from "./order-edit-invoice-sync";
+import { syncInvoicesAfterEdit, withEditNotices } from "./order-edit-invoice-sync";
 import { assertMoneyInvariantsOrThrow } from "../common/money-invariants.util";
 import { assertNoDuplicateLineIds } from "../common/duplicate-line-ids";
 import {
@@ -3489,7 +3485,7 @@ export class OrdersService implements OnApplicationBootstrap {
     routing: { postDeliveryEdit: boolean; skipInPlaceResync: boolean; restatedInTx?: boolean },
     actor: string | null = null, // SA-763r P-3: the editing user, for the revision audit rows
     staffEdit = false, // SA-760 Q-760-1: only a staff edit re-prices DRAFT partials
-  ): Promise<InvoiceSyncResult> {
+  ): ReturnType<typeof syncInvoicesAfterEdit> {
     // The invoices follow the edit (order-edit-invoice-sync.ts), then the credit-note intents: sync operator selection
     // changes and settle (shrink or top-up) against the order's current invoices. Runs even when line-resync was
     // skipped for partial billing — the credits are payment-level, not line-level.
