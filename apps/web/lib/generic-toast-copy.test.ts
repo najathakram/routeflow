@@ -311,6 +311,28 @@ describe("genericToastCopy: codes users rely on", () => {
     expect(copy).not.toMatch(/void and re-split/i);
   });
 
+  // lens-1636 W-1: the refusal's next step decides the words; the server's text is never shown (B980).
+  it.each([
+    [
+      "CHANGE_INVOICE",
+      "This order's invoices can't be updated from the order. Make the change on the invoice itself.",
+    ],
+    [
+      "UPDATE_FROM_ORDER",
+      "This order's invoice doesn't match its items. Open the invoice and update it from the order, then try again.",
+    ],
+    [
+      undefined,
+      "This order's invoice doesn't match its items. Open the invoice and update it from the order, then try again.",
+    ],
+  ])(
+    "ORDER_INVOICES_NEED_REVIEW with nextStep %s words the step that exists",
+    (nextStep, words) => {
+      const body = { code: API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW, message: "raw server text" };
+      expect(genericToastCopy(err(409, nextStep ? { ...body, nextStep } : body))).toBe(words);
+    },
+  );
+
   it("the duplicate-email sentence maps to the fixed copy", () => {
     expect(genericToastCopy(err(409, { message: "Email or username already taken" }))).toBe(
       "That email is already in use. Use a different email.",

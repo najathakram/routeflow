@@ -69,6 +69,7 @@ import {
 } from "./inline-returns-pricing";
 import type { QuoteInlineReturnDto, QuoteInlineReturnItemDto } from "./dto/quote-inline-return.dto";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import type { InlineReturnInvoiceLine } from "@routeflow/types";
 import {
   canRefundRole,
   loadSourceInvoicesState,
@@ -153,14 +154,6 @@ export function creditOverridesOf(
   return out;
 }
 
-/** B1660 PR-3c A2: one line of a named invoice, with what the Credit memo form may still take on it (pieces; 0 = fully credited). */
-export interface MemoInvoiceLine {
-  invoiceItemId: string;
-  invoiceNumber: string;
-  productId: string | null;
-  leftToCredit: number;
-}
-
 @Injectable()
 export class InlineReturnsQuoteService {
   constructor(
@@ -187,7 +180,7 @@ export class InlineReturnsQuoteService {
       customerIsWalkIn: boolean;
       carryingOrderId?: string | null;
       noProductsReason?: "NO_SALES" | "ORDERLESS_INVOICES" | null;
-      invoiceLines?: MemoInvoiceLine[];
+      invoiceLines?: InlineReturnInvoiceLine[];
     }
   > {
     const db = this.prisma.forTenant();

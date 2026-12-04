@@ -54,6 +54,6 @@ import { UpdateFromOrderService } from "./update-from-order";
     PaymentAllocationService,
     UpdateFromOrderService,
   ],
-  exports: [InvoicesService, InvoicePdfService],
+  exports: [InvoicesService, InvoicePdfService, UpdateFromOrderService],
 })
 export class InvoicesModule {}

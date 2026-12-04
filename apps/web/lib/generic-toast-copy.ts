@@ -7,6 +7,7 @@ import {
   SHIPPED_ORDER_MESSAGE,
   STOCK_COUNT_SEEDING_COPY,
   productInOpenCountCopy,
+  type OrderEditNextStep,
 } from "@routeflow/types";
 import { BUYER_QTY_SPLIT_MISMATCH_COPY } from "./buyer-cart-line";
 import { LIVE_RETURN_VOID_COPY } from "./live-return-credit-copy";
@@ -595,6 +596,10 @@ export function codedToastCopy(err: unknown): string | null {
   const paymentRefusal = paymentRefusalCopy(err);
   if (paymentRefusal) return paymentRefusal;
   if (code === API_ERROR_CODES.INSUFFICIENT_STOCK) return STOCK_COPY;
+  // lens-1636: a refusal whose only way out is the invoice itself never says "update it from the order" (fixed words, B980).
+  const changeInvoice: OrderEditNextStep = "CHANGE_INVOICE";
+  if (code === API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW && data.nextStep === changeInvoice)
+    return "This order's invoices can't be updated from the order. Make the change on the invoice itself.";
   const ufo = updateFromOrderCopy(code, data.reason); // B1659 C2-8: the three Update from order codes
   if (ufo) return ufo;
   // UXG B14: optimize refused because stops have no map position; count and names come from STRUCTURED fields.

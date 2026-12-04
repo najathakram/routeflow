@@ -132,13 +132,6 @@ const choicesKey = (c: LineChoices) =>
  * retried on its own (no loop); `retry` fires it again.
  */
 /**
- * The server's own in-step verdict on a preview (C1b's `outOfStep`); undefined when the answer has none.
- * TODO(B1659): read `p.outOfStep` once C1b's type is on master; this untyped read goes in the merge that brings it.
- */
-export const outOfStepVerdict = (p: object | null | undefined): boolean | undefined =>
-  (p as { outOfStep?: boolean } | null | undefined)?.outOfStep;
-
-/**
  * lens-1207: with nothing to choose and no added line, the 409's own preview is not enough (a legacy shape reads as all
  * MATCH while the save still has work to do), so the first screen is not "settled" until one dry run with no choices
  * answers. A refusal that has rows to choose or items to add keeps pricing its empty choice set from its own preview.
@@ -148,7 +141,7 @@ function needsFirstRun(source: OrderEditSource): boolean {
   const p = source.initialPreview;
   return (
     !p.refusal &&
-    outOfStepVerdict(p) !== false &&
+    p.outOfStep !== false &&
     p.rows.every((r) => r.allowed.length === 0 && r.kind !== "WILL_ADD")
   );
 }
