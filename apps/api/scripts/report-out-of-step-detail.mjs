@@ -105,28 +105,63 @@ export async function withReadOnly(client, fn) {
  * pair to more than one order line or to none (no amount is ever stated for such an order). The tolerance is the
  * pricing package's.
  */
-export function verdictOf({ gap, offsets, ambiguity, findings, unresolved = [] }) {
+export function verdictOf({
+  gap,
+  under,
+  over,
+  offsets = 0,
+  offsetsUnder,
+  offsetsOver,
+  ambiguity,
+  findings,
+  unresolved = [],
+}) {
   const { roundMoney } = require("@routeflow/pricing");
   if (unresolved.length)
-    return { verdict: "NEEDS_A_LOOK", net: null, why: unresolved.join("; "), amountStated: false };
-  const abs = Math.abs(roundMoney(gap));
-  if (abs <= TOL)
-    return findings.length
-      ? { verdict: "BOOKKEEPING_ONLY", net: 0, amountStated: true }
-      : { verdict: "IN_STEP_NOW", net: 0, amountStated: true };
-  const net = roundMoney(abs - offsets);
-  if (offsets > abs + TOL)
     return {
       verdict: "NEEDS_A_LOOK",
-      net,
-      amountStated: true,
-      why: `the workarounds found total $${offsets.toFixed(2)}, more than the gap of $${abs.toFixed(2)}`,
+      net: null,
+      netUnder: 0,
+      netOver: 0,
+      why: unresolved.join("; "),
+      amountStated: false,
+    };
+  // The two directions are judged apart: an over-billed line is never netted against another line's under-bill.
+  // (`gap` alone, as the unit table passes it, is one direction.)
+  const u = roundMoney(under ?? Math.max(gap, 0));
+  const o = roundMoney(over ?? Math.max(-gap, 0));
+  const offU = offsetsUnder ?? (u > TOL && o <= TOL ? offsets : 0);
+  const offO = offsetsOver ?? (o > TOL && u <= TOL ? offsets : 0);
+  const hasU = u > TOL;
+  const hasO = o > TOL;
+  if (!hasU && !hasO)
+    return findings.length
+      ? { verdict: "BOOKKEEPING_ONLY", net: 0, netUnder: 0, netOver: 0, amountStated: true }
+      : { verdict: "IN_STEP_NOW", net: 0, netUnder: 0, netOver: 0, amountStated: true };
+  const netUnder = hasU ? roundMoney(u - offU) : 0;
+  const netOver = hasO ? roundMoney(o - offO) : 0;
+  const net = roundMoney(netUnder + netOver);
+  const base = { net, netUnder, netOver, amountStated: true };
+  const total = roundMoney(offU + offO);
+  if (offU > u + TOL || offO > o + TOL)
+    return {
+      verdict: "NEEDS_A_LOOK",
+      ...base,
+      why: `the workarounds found total $${total.toFixed(2)}, more than the gap of $${(hasU ? u : o).toFixed(2)}`,
     };
   if (ambiguity.length && Math.abs(net) > TOL)
-    return { verdict: "NEEDS_A_LOOK", net, amountStated: true, why: ambiguity.join("; ") };
-  if (offsets <= TOL) return { verdict: "MONEY_GAP_STANDS", net: abs, amountStated: true };
-  if (Math.abs(net) <= TOL) return { verdict: "LOOKS_FIXED", net: 0, amountStated: true };
-  return { verdict: "PARTLY_OFFSET", net, amountStated: true };
+    return { verdict: "NEEDS_A_LOOK", ...base, why: ambiguity.join("; ") };
+  if (hasU && hasO)
+    return total <= TOL
+      ? { verdict: "MONEY_GAP_STANDS", ...base }
+      : {
+          verdict: "NEEDS_A_LOOK",
+          ...base,
+          why: "one line is under-billed and another over-billed, and workarounds were found; the two are never netted, so check them by hand",
+        };
+  if (total <= TOL) return { verdict: "MONEY_GAP_STANDS", ...base };
+  if (Math.abs(net) <= TOL) return { verdict: "LOOKS_FIXED", ...base };
+  return { verdict: "PARTLY_OFFSET", ...base };
 }
 
 const n = (v) => Number(v ?? 0) || 0;
@@ -392,9 +427,14 @@ export function analyse(data, judge) {
     };
   });
   const totalDue = roundMoney(lineRows.reduce((s, r) => s + r.due, 0));
-  const count = (rawGap) => (isDelivered ? rawGap : Math.min(0, rawGap)); // an undelivered order's unbilled part is not yet owed
-  const gap = count(roundMoney(totalDue - lineRows.reduce((s, r) => s + r.billedMoney, 0)));
-  const codesGap = count(roundMoney(totalDue - lineRows.reduce((s, r) => s + r.linkedMoney, 0)));
+  // Gap per LINE first, then the order: an over-billed line is never netted against another line's under-bill. An
+  // undelivered order's unbilled part is not yet owed, so only its over-billing counts.
+  const under = isDelivered ? roundMoney(lineRows.reduce((s, r) => s + Math.max(0, r.gap), 0)) : 0;
+  const over = roundMoney(lineRows.reduce((s, r) => s + Math.max(0, -r.gap), 0));
+  const gap = roundMoney(under - over); // signed net, for ordering and the code comparison only
+  const rawCodes = roundMoney(totalDue - lineRows.reduce((s, r) => s + r.linkedMoney, 0));
+  const codesGap = isDelivered ? rawCodes : Math.min(0, rawCodes); // what the finder's linked-only codes read
+  const hasMoney = under > TOL || over > TOL;
 
   const numbers = [order.orderNumber, ...invoices.map((i) => i.invoiceNumber)].filter(Boolean);
   const mentions = (row) => {
@@ -405,12 +445,14 @@ export function analyse(data, judge) {
     return numbers.some((x) => text.includes(String(x).toLowerCase()));
   };
   const gapRows = lineRows.filter((r) => r.gap > TOL);
+  let offsetsUnder = 0;
+  let offsetsOver = 0;
   const invIdSet = new Set(invoices.map((i) => i.id));
   const ambiguity = [];
   let offsets = 0;
 
   // Other invoices: a manual invoice (on no order) that carries a gap line counts ONLY when it ties to this order: it
-  // names the order or an invoice number, or it falls within TIE_DAYS of delivery with the line's missing quantity.
+  // names the order or an invoice number, or it falls within TIE_DAYS of delivery with exactly the line's missing quantity or amount.
   const deliveredOn = new Date(order.deliveredAt ?? order.orderDate ?? order.createdAt).getTime();
   const otherFound = [];
   for (const o of others) {
@@ -427,14 +469,18 @@ export function analyse(data, judge) {
     if (!carry.length && !mention) continue;
     const near = Math.abs(new Date(o.issueDate).getTime() - deliveredOn) <= TIE_DAYS * 86400000;
     const tied = carry.filter(
-      (it) => mention || (near && Math.abs(n(it.qty) - n(gapOf(it).missingQty)) < EPS_QTY),
+      (it) =>
+        mention ||
+        (near &&
+          (Math.abs(n(it.qty) - n(gapOf(it).missingQty)) < EPS_QTY ||
+            Math.abs(n(it.subtotal) - gapOf(it).gap) <= TOL)),
     );
     const amount = roundMoney(tied.reduce((s, it) => s + n(it.subtotal), 0));
-    const counted = !o.orderId && tied.length > 0 && gap > TOL;
-    if (counted) offsets += amount;
-    if (!o.orderId && carry.length > tied.length && gap > TOL)
+    const counted = !o.orderId && tied.length > 0 && under > TOL;
+    if (counted) offsetsUnder += amount;
+    if (!o.orderId && carry.length > tied.length && under > TOL)
       ambiguity.push(
-        `invoice ${o.invoiceNumber} carries a gap product but nothing ties it to this order (it does not name the order or an invoice number, and it is not within ${TIE_DAYS} days of delivery with the same quantity)`,
+        `invoice ${o.invoiceNumber} carries a gap product but nothing ties it to this order (it does not name the order or an invoice number, and it is not within ${TIE_DAYS} days of delivery with exactly the missing quantity or amount); possibly related, listed for a person to check`,
       );
     else if (mention && !carry.length)
       ambiguity.push(
@@ -455,8 +501,8 @@ export function analyse(data, judge) {
         cnOrderLinks.some((x) => x.creditNoteId === c.id && x.orderId === order.id);
       const mention = mentions(c);
       const isLive = c.status !== "VOID";
-      const counted = isLive && ownLink && gap < -TOL;
-      if (counted) offsets += n(c.amount);
+      const counted = isLive && ownLink && over > TOL;
+      if (counted) offsetsOver += n(c.amount);
       else if (isLive && mention && !ownLink)
         ambiguity.push(
           `credit note ${c.creditNoteNumber} mentions the order or invoice number but is linked elsewhere`,
@@ -479,7 +525,7 @@ export function analyse(data, judge) {
     (s, w) => s + (w.kind === "REINSTATE" ? -n(w.amount) : n(w.amount)),
     0,
   );
-  if (gap < -TOL && wo > 0) offsets += roundMoney(wo);
+  if (over > TOL && wo > 0) offsetsOver += roundMoney(wo);
 
   // Payments: a PAID invoice whose payments differ from its total is shown, and is a reason to look.
   const paid = (invId) =>
@@ -489,20 +535,24 @@ export function analyse(data, judge) {
         .reduce((s, p) => s + n(p.amount), 0),
     );
   for (const i of liveInv)
-    if (i.status === "PAID" && Math.abs(paid(i.id) - n(i.total)) > TOL && gap !== 0)
+    if (i.status === "PAID" && Math.abs(paid(i.id) - n(i.total)) > TOL && hasMoney)
       ambiguity.push(
         `invoice ${i.invoiceNumber} is PAID but its payments total ${fmt(paid(i.id))}, not ${fmt(i.total)}`,
       );
   for (const r of lineRows)
-    if (r.storedDiffers && gap !== 0)
+    if (r.storedDiffers && hasMoney)
       ambiguity.push(
         `line "${r.name}": the order's stored amount ${fmt(r.l.subtotal)} differs from the priced amount ${fmt(r.due)}`,
       );
 
-  offsets = roundMoney(offsets);
+  offsetsUnder = roundMoney(offsetsUnder);
+  offsetsOver = roundMoney(offsetsOver);
+  offsets = roundMoney(offsetsUnder + offsetsOver);
   const v = verdictOf({
-    gap,
-    offsets,
+    under,
+    over,
+    offsetsUnder,
+    offsetsOver,
     ambiguity,
     findings,
     unresolved: unresolved.map(
@@ -517,8 +567,12 @@ export function analyse(data, judge) {
     unresolved,
     totalDue,
     gap,
+    under,
+    over,
     codesGap,
     offsets,
+    offsetsUnder,
+    offsetsOver,
     ambiguity,
     otherFound,
     cnFound,
@@ -539,21 +593,27 @@ function codesSaid(a) {
   return `${codes} (${money})`;
 }
 
+// The two directions are always said apart: "$60.00 under-billed on lines X, $20.00 over-billed on lines Y".
+const gapWords = (a) => {
+  const parts = [];
+  if (a.under > TOL) parts.push(`${fmt(a.under)} under-billed`);
+  if (a.over > TOL) parts.push(`${fmt(a.over)} over-billed`);
+  return parts.join(" and ");
+};
 const sentence = (a) => {
-  const abs = Math.abs(a.gap);
-  const dir = direction(a.gap);
+  const abs = gapWords(a);
   switch (a.verdict) {
     case "MONEY_GAP_STANDS":
-      return `${fmt(abs)} ${dir}, with nothing found that offsets it.`;
+      return `${abs}${a.under > TOL && a.over > TOL ? " (on different lines, never netted)" : ""}, with nothing found that offsets it.`;
     case "PARTLY_OFFSET":
-      return `The gap is ${fmt(abs)} ${dir}; workarounds found total ${fmt(a.offsets)}; net still open ${fmt(a.net)}.`;
+      return `The gap is ${abs}; workarounds found total ${fmt(a.offsets)}; net still open ${fmt(a.net)}.`;
     case "LOOKS_FIXED":
-      return `The gap was ${fmt(abs)} ${dir}; workarounds found total ${fmt(a.offsets)}; the net is about $0.00.`;
+      return `The gap was ${abs}; workarounds found total ${fmt(a.offsets)}; the net is about $0.00.`;
     case "BOOKKEEPING_ONLY":
       return `No money impact. Broken: ${a.findings.map((c) => FINDING_TEXT[c] ?? c).join("; ")}.`;
     case "NEEDS_A_LOOK":
       return a.amountStated
-        ? `Needs a look: ${a.why}. Gap ${fmt(abs)} ${dir}, workarounds counted ${fmt(a.offsets)}.`
+        ? `Needs a look: ${a.why}. Gap ${abs}, workarounds counted ${fmt(a.offsets)}.`
         : `Needs a look, no amount stated: ${a.why}.`;
     default:
       return "The finder named this order, but it reads in step now.";
@@ -685,7 +745,7 @@ function renderOrder(i, data, a, webBase) {
   );
   out.push(
     stated
-      ? `**Total:** due ${fmt(a.totalDue)}, billed ${fmt(a.totalDue - a.gap)}, gap ${fmt(a.gap)}${a.isDelivered ? "" : " (order not delivered: under-billing is not yet owed, only over-billing counts)"}.`
+      ? `**Total:** due ${fmt(a.totalDue)}, billed ${fmt(a.lineRows.reduce((t, r) => t + r.billedMoney, 0))}; ${gapWords(a) || "no gap"} (judged line by line, never netted across lines)${a.isDelivered ? "" : " (order not delivered: under-billing is not yet owed, only over-billing counts)"}.`
       : "**Total:** not stated, because an invoice line could not be paired.",
     "",
   );
@@ -812,15 +872,21 @@ export function renderBusiness(biz, analysed, webBase) {
   const money = stated.filter(
     (x) => x.a.verdict !== "BOOKKEEPING_ONLY" && x.a.verdict !== "IN_STEP_NOW",
   );
-  const under = stated.reduce((s, x) => s + (x.a.gap > 0 ? x.a.net : 0), 0);
-  const over = stated.reduce((s, x) => s + (x.a.gap < 0 ? x.a.net : 0), 0);
+  const under = stated.reduce((s, x) => s + x.a.netUnder, 0);
+  const over = stated.reduce((s, x) => s + x.a.netOver, 0);
+  // Only stated orders reach this list: an order to check carries no amount into it or into any total.
   const raise = [...money]
     .sort((p, q) => q.a.net - p.a.net)
-    .filter((x) => x.a.net > TOL)
-    .map(
-      (x) =>
-        `- Order ${x.data.order.orderNumber}: ${x.a.gap > 0 ? "raise an invoice for" : "correct the invoice by a credit note of"} ${fmt(x.a.net)}.`,
-    );
+    .flatMap((x) => [
+      ...(x.a.netUnder > TOL
+        ? [`- Order ${x.data.order.orderNumber}: raise an invoice for ${fmt(x.a.netUnder)}.`]
+        : []),
+      ...(x.a.netOver > TOL
+        ? [
+            `- Order ${x.data.order.orderNumber}: correct the invoice by a credit note of ${fmt(x.a.netOver)}.`,
+          ]
+        : []),
+    ]);
   const rank = (x) => (x.a.verdict === "NEEDS_A_LOOK" ? 1 : 0);
   const sorted = [...analysed].sort(
     (p, q) => rank(p) - rank(q) || Math.abs(q.a.gap) - Math.abs(p.a.gap),
@@ -859,7 +925,7 @@ export function renderBusiness(biz, analysed, webBase) {
     `- Net open: ${fmt(under - over)} (positive: the business is owed), before the orders that need a look.`,
     "- Invoices to raise or correct:",
     ...(raise.length ? raise.map((r) => `  ${r}`) : ["  - None: no stated money gap is open."]),
-    "- Orders that need a look (no total is put on them):",
+    "- To check (no amount is put on these, they are in no total and no invoice list; the reason is shown):",
     ...(looks.length
       ? looks.map((x) => `  - Order ${x.data.order.orderNumber}: ${x.a.why}.`)
       : ["  - None."]),
@@ -984,9 +1050,7 @@ export async function runReport(client, { ordersFrom, out, tenantId, webBase, ta
     for (const x of analysed)
       verdicts[VERDICT_TEXT[x.a.verdict]] = (verdicts[VERDICT_TEXT[x.a.verdict]] ?? 0) + 1;
     const net = analysed.reduce(
-      (s, x) =>
-        s +
-        (x.a.verdict === "NEEDS_A_LOOK" ? 0 : x.a.gap > 0 ? x.a.net : x.a.gap < 0 ? -x.a.net : 0),
+      (s, x) => s + (x.a.verdict === "NEEDS_A_LOOK" ? 0 : x.a.netUnder - x.a.netOver),
       0,
     );
     indexRows.push({

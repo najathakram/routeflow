@@ -53,7 +53,9 @@ interface Opts {
   /** R-13: a VOID invoice on the order whose linked line bills the boxed line B. */
   voidLinked?: boolean;
   /** How the extra invoice ties to the order: by date and quantity (default), by naming the order, or not at all. */
-  extraTie?: "date" | "note" | "none";
+  extraTie?: "qty" | "note" | "none";
+  /** R-11b: the duplicate case with the boxed line B delivered and unbilled too. */
+  duplicateWithB?: boolean;
 }
 
 // The "Codes said" line quotes the finder's linked-only reading on purpose; after pairing, an order that needs a look states no amount.
@@ -62,6 +64,10 @@ const noCodesLine = (md: string): string =>
     .split("\n")
     .filter((l) => !l.includes("Codes said:"))
     .join("\n");
+const raiseList = (md: string): string => {
+  const a = md.indexOf("- Invoices to raise or correct:");
+  return md.slice(a, md.indexOf("- To check", a));
+};
 const NO_AMOUNT = /\$[0-9,.]+ (under|over)-billed/;
 
 describeDb("B1659 owner report: the affected-orders detail script", () => {
@@ -157,7 +163,7 @@ describeDb("B1659 owner report: the affected-orders detail script", () => {
       o.broken ||
       o.dangling ||
       o.danglingNone ||
-      o.duplicate ||
+      (o.duplicate && !o.duplicateWithB) ||
       o.ambiguousUnlinked ||
       o.unlinkedOther;
     let lineB: { id: string } | undefined;
@@ -406,12 +412,33 @@ describeDb("B1659 owner report: the affected-orders detail script", () => {
     expect(md).toMatch(/None found/);
   });
 
-  it("R-2: the same plus an extra invoice that bills the gap: LOOKS FIXED BY A WORKAROUND, and the invoice is named", async () => {
-    const s = await seed({ extraInvoice: 60 });
-    const md = report([s]).read(`${s.slug}.md`);
-    expect(md).toContain("LOOKS FIXED BY A WORKAROUND");
-    expect(md).toContain(s.extraNumber!);
-    expect(md).not.toContain("MONEY GAP STANDS");
+  it("R-2: an extra invoice TIED to the order (it names the order, or carries exactly the missing quantity) bills the gap: LOOKS FIXED BY A WORKAROUND, and the invoice is named", async () => {
+    for (const extraTie of ["note", "qty"] as const) {
+      const s = await seed({ extraInvoice: 60, extraTie });
+      const md = report([s]).read(`${s.slug}.md`);
+      expect(md).toContain("LOOKS FIXED BY A WORKAROUND");
+      expect(md).toContain(s.extraNumber!);
+      expect(md).not.toContain("MONEY GAP STANDS");
+    }
+  });
+
+  it("R-2b: an extra invoice with the same product that nothing ties to the order is NEEDS A LOOK, never LOOKS FIXED", async () => {
+    // A regular counter buyer of the same product: far from delivery (none), or near but not the missing quantity or amount.
+    for (const [extraInvoice, extraTie] of [
+      [60, "none"],
+      [25, "qty"],
+    ] as const) {
+      const s = await seed({ extraInvoice, extraTie });
+      const md = report([s]).read(`${s.slug}.md`);
+      expect(md).toContain("NEEDS A LOOK");
+      expect(md).not.toContain("LOOKS FIXED BY A WORKAROUND");
+      expect(md).toContain("nothing ties it to this order");
+      expect(md).toContain("possibly related");
+      expect(md).toContain(s.extraNumber!);
+      // F3: the order is to check; no amount reaches the raise list.
+      expect(raiseList(md)).toContain("None");
+      expect(md).toContain("- To check");
+    }
   });
 
   it("R-3: a partial workaround: PARTLY OFFSET, with the net still open", async () => {
@@ -469,6 +496,10 @@ describeDb("B1659 owner report: the affected-orders detail script", () => {
     expect(md).not.toContain("MONEY GAP STANDS");
     expect(noCodesLine(md)).not.toMatch(NO_AMOUNT);
     expect(md).toContain("not stated");
+    // F3: it is listed under "To check" with the reason, and carries no amount into the raise list or any total.
+    expect(raiseList(md)).toContain("None");
+    expect(md).toContain("- To check");
+    expect(md).toContain("Net open: $0.00");
   });
 
   it("R-9: an unlinked line that pairs to no order line gives NEEDS A LOOK with no amount", async () => {
@@ -501,16 +532,16 @@ describeDb("B1659 owner report: the affected-orders detail script", () => {
     expect(md).not.toContain("BOOKKEEPING ONLY");
   });
 
-  it("R-12: a separate invoice with the product that nothing ties to the order is NEEDS A LOOK, never LOOKS FIXED", async () => {
-    const s = await seed({ extraInvoice: 60, extraTie: "none" });
+  it("R-11b: a duplicate on line A plus an unbilled line B shows BOTH amounts, never netted to nothing", async () => {
+    const s = await seed({ duplicate: true, duplicateWithB: true });
     const md = report([s]).read(`${s.slug}.md`);
-    expect(md).toContain("NEEDS A LOOK");
-    expect(md).not.toContain("LOOKS FIXED BY A WORKAROUND");
-    expect(md).toContain("nothing ties it to this order");
-    expect(md).toContain(s.extraNumber!);
-    // The same invoice naming the order number does tie, whatever the date.
-    const tied = await seed({ extraInvoice: 60, extraTie: "note" });
-    expect(report([tied]).read(`${tied.slug}.md`)).toContain("LOOKS FIXED BY A WORKAROUND");
+    expect(md).toContain("MONEY GAP STANDS");
+    expect(md).not.toContain("BOOKKEEPING ONLY");
+    expect(md).toContain("$60.00 under-billed and $20.00 over-billed");
+    expect(md).toContain("never netted");
+    const raise = raiseList(md);
+    expect(raise).toContain("raise an invoice for $60.00");
+    expect(raise).toContain("credit note of $20.00");
   });
 
   it("R-13: a VOID invoice never counts, in either direction", async () => {

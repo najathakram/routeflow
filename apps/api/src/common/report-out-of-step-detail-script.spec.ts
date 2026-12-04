@@ -210,6 +210,23 @@ describe("B1659 owner report: the verdict is computed (decision table)", () => {
     }
   });
 
+  it("an over-billed line is never netted against another line's under-bill (F2)", () => {
+    const both = v({ under: 60, over: 20, offsets: 0, ambiguity: [], findings: ["x"] });
+    expect(both).toMatchObject({
+      verdict: "MONEY_GAP_STANDS",
+      netUnder: 60,
+      netOver: 20,
+      amountStated: true,
+    });
+    // a workaround against one direction does not hide the other: with any offset found it is a person's call
+    const off = v({ under: 60, over: 20, offsetsUnder: 60, ambiguity: [], findings: ["x"] });
+    expect(off.verdict).toBe("NEEDS_A_LOOK");
+    expect(off.why).toMatch(/never netted/);
+    expect(v({ under: 20, over: 20, offsets: 0, ambiguity: [], findings: ["x"] }).verdict).toBe(
+      "MONEY_GAP_STANDS",
+    );
+  });
+
   it("ambiguous evidence, or workarounds that exceed the gap, say needs a look and why", () => {
     const a = v({
       gap: 60,
