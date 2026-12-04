@@ -1,0 +1,28 @@
+import type { UpdateFromOrderRefusal } from "@routeflow/types";
+
+/**
+ * B1659 PR-C2: the fixed words for "Update from order" refusals (B980: never the server's text). The sheet pairs each
+ * with a control for the server's `nextStep` (beta O-09); the toast fallback uses the same words.
+ */
+export const UFO_REASON_COPY: Record<UpdateFromOrderRefusal, string> = {
+  PAYMENT:
+    "A payment is recorded on this invoice, so it can't be updated from the order. Open the payment, void or move it, then update the invoice again.",
+  NOT_DRAFT: "This invoice was already sent, so it can't be updated from the order.",
+  NO_ORDER: "This invoice has no order to update from.",
+  BATCH: "This invoice covers a delivery batch, so it can't be updated from one order.",
+  GROUP: "This invoice is one of a group, so it can't be updated from one order.",
+  CITED:
+    "A credit memo or return names a line on this invoice, so it can't be updated from the order.",
+  WRITTEN_OFF:
+    "Another invoice for this order was written off, so this one can't be updated from it.",
+};
+export const UFO_STALE_COPY = "This invoice or order changed. Check the lines again.";
+export const UFO_CHOICE_MISSING_COPY = "Choose for every line first, then update the invoice.";
+
+/** Toast words for the three codes (C2-8); null for any other code. */
+export function updateFromOrderCopy(code: string, reason: unknown): string | null {
+  if (code === "UPDATE_FROM_ORDER_STALE") return UFO_STALE_COPY;
+  if (code === "UPDATE_FROM_ORDER_CHOICE_MISSING") return UFO_CHOICE_MISSING_COPY;
+  if (code !== "UPDATE_FROM_ORDER_NOT_ALLOWED") return null;
+  return UFO_REASON_COPY[reason as UpdateFromOrderRefusal] ?? UFO_REASON_COPY.NOT_DRAFT;
+}

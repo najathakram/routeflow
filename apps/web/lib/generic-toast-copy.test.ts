@@ -1208,3 +1208,23 @@ describe("genericToastCopy: W-1477 S2b purchase-order cancel refusals", () => {
       expect(genericToastCopy(refusal(s), FALLBACK)).toBe(FALLBACK);
   });
 });
+
+describe("genericToastCopy: B1659 C2-8 Update from order codes", () => {
+  it.each([
+    [{ code: "UPDATE_FROM_ORDER_STALE" }, "This invoice or order changed. Check the lines again."],
+    [
+      { code: "UPDATE_FROM_ORDER_CHOICE_MISSING", keys: ["order:oi-1"] },
+      "Choose for every line first, then update the invoice.",
+    ],
+    [
+      { code: "UPDATE_FROM_ORDER_NOT_ALLOWED", reason: "PAYMENT" },
+      "A payment is recorded on this invoice, so it can't be updated from the order. Open the payment, void or move it, then update the invoice again.",
+    ],
+    [
+      { code: "UPDATE_FROM_ORDER_NOT_ALLOWED", reason: "CITED" },
+      "A credit memo or return names a line on this invoice, so it can't be updated from the order.",
+    ],
+  ])("%j has its own sentence, never the generic 409", (data, copy) => {
+    expect(genericToastCopy(err(409, data))).toBe(copy);
+  });
+});

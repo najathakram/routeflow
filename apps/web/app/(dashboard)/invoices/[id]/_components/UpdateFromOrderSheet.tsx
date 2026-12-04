@@ -1,0 +1,277 @@
+"use client";
+
+import * as React from "react";
+import Link from "next/link";
+import { Button, Modal } from "@routeflow/ui/web";
+import type {
+  UpdateFromOrderApply,
+  UpdateFromOrderChoice,
+  UpdateFromOrderFigures,
+  UpdateFromOrderNextStep,
+  UpdateFromOrderRefusal,
+} from "@routeflow/types";
+import { fmt } from "@/lib/formatting";
+import { genericToastCopy } from "@/lib/generic-toast-copy";
+import {
+  parseUpdateFromOrderError,
+  useApplyUpdateFromOrder,
+  useUpdateFromOrderPreview,
+  type LineChoices,
+} from "@/lib/api/update-from-order";
+import { UFO_REASON_COPY, updateFromOrderCopy } from "@/lib/update-from-order-copy";
+
+/**
+ * B1659 PR-C2 (decision 2026-12-04, beta re-cut A): review an order-linked DRAFT against its order, row by row. Nothing
+ * is preselected; "Keep all invoice figures" answers DIFFERS rows only and the sheet then shows the new order total and
+ * the lowered lines first (O-22); every total is the server's; a refusal shows fixed words and a control for its next
+ * step (O-09). From the invoice page it applies on its own; from a refused order edit `onCommit` hands the block to the
+ * order save (one request). Never sends the invoice.
+ */
+const CHOICE_LABEL: Record<UpdateFromOrderChoice, string> = {
+  KEEP_INVOICE: "Keep invoice",
+  USE_ORDER: "Use order",
+  KEEP_AS_EXTRA: "Keep on invoice",
+  REMOVE: "Remove from invoice",
+};
+const NEXT_STEP: Record<UpdateFromOrderNextStep, [string, (inv: string, ord: string) => string]> = {
+  OPEN_PAYMENTS: ["Open payments", (inv) => `/invoices/${inv}#payment-history`],
+  CREDIT_MEMO: ["Make a credit memo", () => "/credit-notes"],
+  OPEN_ORDER: ["Open the order", (_inv, ord) => `/orders/${ord}`],
+  OPEN_INVOICE: ["Open the invoice", (inv) => `/invoices/${inv}`],
+};
+const CHOOSE = new Set(["DIFFERS", "GROUP", "UNPAIRED"]);
+const figs = (f: UpdateFromOrderFigures | null) =>
+  f ? `${f.qty} at ${fmt(f.unitPrice)} (${fmt(f.subtotal)})` : "none";
+const STEP_LINK =
+  "inline-flex h-11 items-center rounded-md bg-navy px-4 text-sm font-medium text-white hover:bg-navy/90";
+
+function Lines({ id, title, lines }: { id?: string; title: string; lines: string[] }) {
+  if (lines.length === 0) return null;
+  return (
+    <div data-testid={id}>
+      <p className="font-medium">{title}</p>
+      {lines.map((l, i) => (
+        <p key={i}>{l}</p>
+      ))}
+    </div>
+  );
+}
+
+export interface UpdateFromOrderSheetProps {
+  invoiceId: string;
+  open: boolean;
+  onClose: () => void;
+  onUpdated?: () => void;
+  commitLabel?: string;
+  /** From a refused order edit: the order save carries the block instead of the standalone apply (C2-10). */
+  onCommit?: (body: UpdateFromOrderApply) => void;
+  /** The combined save's refusal, kept on the open sheet (C2-11). */
+  error?: unknown;
+}
+
+export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
+  const { invoiceId, open, onClose, onUpdated, onCommit, error } = props;
+  const [choices, setChoices] = React.useState<LineChoices>({});
+  const [localError, setLocalError] = React.useState<unknown>(null);
+  const { data: p, refetch } = useUpdateFromOrderPreview(invoiceId, choices, open);
+  const apply = useApplyUpdateFromOrder(invoiceId);
+
+  React.useEffect(() => {
+    if (open) return;
+    setChoices({});
+    setLocalError(null);
+  }, [open]);
+  React.useEffect(() => {
+    if (parseUpdateFromOrderError(error)?.code === "UPDATE_FROM_ORDER_STALE") void refetch();
+  }, [error, refetch]);
+
+  const failure = parseUpdateFromOrderError(error ?? localError);
+  const notAllowed = failure?.code === "UPDATE_FROM_ORDER_NOT_ALLOWED" ? failure.data : null;
+  const refusal =
+    p?.refusal ??
+    (notAllowed
+      ? {
+          reason: notAllowed.reason as UpdateFromOrderRefusal,
+          nextStep: (notAllowed.nextStep ?? null) as UpdateFromOrderNextStep | null,
+        }
+      : null);
+  const message = failure
+    ? notAllowed
+      ? null
+      : updateFromOrderCopy(failure.code, failure.data.reason)
+    : localError
+      ? genericToastCopy(localError)
+      : null;
+
+  const rows = p?.rows ?? [];
+  const choosable = rows
+    .filter((r) => CHOOSE.has(r.kind) && r.allowed.length > 0)
+    .sort((a, b) => Number(b.lowersOrderLine) - Number(a.lowersOrderLine));
+  const willAdd = rows.filter((r) => r.kind === "WILL_ADD");
+  const fees = rows.filter((r) => r.kind === "KEPT_FEE");
+  const lowered = choosable.filter((r) => r.lowersOrderLine);
+  // The server's figures must be for THESE choices (a placeholder answer is for the previous ones).
+  const ready =
+    !!p &&
+    p.newInvoiceTotal != null &&
+    p.orderTotalAfter != null &&
+    choosable.every((r) => choices[r.key] && r.choice === choices[r.key]);
+  const matches = !!p && !refusal && choosable.length === 0 && willAdd.length === 0;
+  const choose = (key: string, c: UpdateFromOrderChoice) => setChoices((s) => ({ ...s, [key]: c }));
+  const keepAll = () =>
+    setChoices((s) => ({
+      ...s,
+      ...Object.fromEntries(
+        choosable.filter((r) => r.kind === "DIFFERS").map((r) => [r.key, "KEEP_INVOICE"]),
+      ),
+    }));
+
+  const commit = async () => {
+    if (!ready || !p) return;
+    const body: UpdateFromOrderApply = {
+      choices: Object.fromEntries(choosable.map((r) => [r.key, choices[r.key]])),
+      expectedUpdatedAt: p.updatedAt,
+      expectedNewTotal: p.newInvoiceTotal!,
+      expectedOrderTotal: p.orderTotalAfter!,
+    };
+    setLocalError(null);
+    if (onCommit) return onCommit(body);
+    try {
+      await apply.mutateAsync(body);
+      onUpdated?.();
+    } catch (e) {
+      setLocalError(e);
+      if (parseUpdateFromOrderError(e)?.code === "UPDATE_FROM_ORDER_STALE") void refetch();
+    }
+  };
+
+  const step = refusal?.nextStep ? NEXT_STEP[refusal.nextStep] : null;
+  const footer = (
+    <div className="flex flex-wrap justify-end gap-2">
+      <Button variant="ghost" className="h-11" onClick={onClose}>
+        {refusal || matches ? "Close" : "Cancel"}
+      </Button>
+      {!refusal && choosable.length > 0 && (
+        <>
+          <Button variant="secondary" className="h-11" onClick={keepAll}>
+            Keep all invoice figures
+          </Button>
+          <Button
+            className="h-11"
+            disabled={!ready || apply.isPending}
+            onClick={() => void commit()}
+          >
+            {props.commitLabel ?? "Update invoice"}
+          </Button>
+        </>
+      )}
+    </div>
+  );
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Update from order"
+      description={p ? `Invoice ${p.invoiceNumber}, order ${p.orderNumber ?? "none"}` : undefined}
+      footer={footer}
+    >
+      {!p ? (
+        <p className="text-sm text-navy/60">Loading the lines…</p>
+      ) : refusal ? (
+        <div data-testid="ufo-refusal" role="alert" className="space-y-3 text-sm text-navy">
+          <p>{UFO_REASON_COPY[refusal.reason] ?? UFO_REASON_COPY.NOT_DRAFT}</p>
+          {step && (
+            <Link
+              href={step[1](invoiceId, p.orderId ?? "")}
+              onClick={onClose}
+              className={STEP_LINK}
+            >
+              {step[0]}
+            </Link>
+          )}
+        </div>
+      ) : matches ? (
+        <p className="text-sm text-navy">This invoice already matches its order.</p>
+      ) : (
+        <div className="space-y-4 text-sm text-navy">
+          {message && (
+            <p role="alert" className="rounded-md bg-amber-50 p-3">
+              {message}
+            </p>
+          )}
+          <ul className="space-y-3">
+            {choosable.map((r) => (
+              <li key={r.key} data-testid={`ufo-line-${r.key}`} className="rounded-md border p-3">
+                <p className="font-medium">{r.description}</p>
+                <p className="text-xs text-navy/70">
+                  Invoice {figs(r.invoice)} · Order {figs(r.order)}
+                </p>
+                {r.kind === "GROUP" && r.invoice && r.order && (
+                  <p className="text-xs">
+                    {r.invoiceLines?.length ?? 2} invoice lines become one:{" "}
+                    {fmt(r.invoice.subtotal)} to {fmt(r.order.subtotal)}
+                  </p>
+                )}
+                <div
+                  role="radiogroup"
+                  aria-label={r.description}
+                  className="mt-2 flex flex-wrap gap-2"
+                >
+                  {r.allowed.map((c) => (
+                    <label
+                      key={c}
+                      className="flex min-h-11 items-center gap-2 rounded-md border px-3"
+                    >
+                      <input
+                        type="radio"
+                        name={r.key}
+                        checked={choices[r.key] === c}
+                        onChange={() => choose(r.key, c)}
+                      />
+                      {CHOICE_LABEL[c]}
+                    </label>
+                  ))}
+                </div>
+              </li>
+            ))}
+          </ul>
+          <Lines
+            id="ufo-will-add"
+            title="Will be added"
+            lines={willAdd.map((r) => `${r.description}: ${figs(r.order)}`)}
+          />
+          <Lines
+            id="ufo-untouched"
+            title="Left as they are"
+            lines={fees.map((r) => `${r.description}: ${fmt(r.invoice?.subtotal ?? 0)}`)}
+          />
+          <p data-testid="ufo-invoice-total" className="font-medium">
+            Invoice total {fmt(p.invoiceTotalNow)}
+            {ready
+              ? ` to ${fmt(p.newInvoiceTotal!)}`
+              : ". Choose for each line to see the new total"}
+          </p>
+          {ready && lowered.length > 0 && (
+            <div data-testid="ufo-order-lowered" className="rounded-md bg-amber-50 p-3">
+              <p className="font-medium">
+                Order total {fmt(p.orderTotalNow)} to {fmt(p.orderTotalAfter!)}
+              </p>
+              <Lines
+                title="Keeping the invoice figures lowers these order lines:"
+                lines={lowered.map(
+                  (r) => `${r.description}: ${r.order?.qty ?? 0} to ${r.invoice?.qty ?? 0}`,
+                )}
+              />
+            </div>
+          )}
+          {p.previouslySent && (
+            <p className="text-navy/70">
+              Your customer has an earlier copy. Send this one when you&apos;re ready.
+            </p>
+          )}
+        </div>
+      )}
+    </Modal>
+  );
+}
