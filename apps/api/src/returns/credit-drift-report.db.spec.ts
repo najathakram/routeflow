@@ -20,6 +20,7 @@ import { readFileSync } from "fs";
 import path from "path";
 import { Client } from "pg";
 import { Test } from "@nestjs/testing";
+import { Logger } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { CreditNotesService } from "../credit-notes/credit-notes.service";
@@ -36,6 +37,7 @@ import { EncryptionService } from "../common/encryption.service";
 import { SystemConfigService } from "../system-config/system-config.service";
 import { InlineReturnsQuoteService } from "./inline-returns-quote.service";
 import { InlineReturnsService } from "./inline-returns.service";
+import { InvoicesService } from "../invoices/invoices.service";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
@@ -47,6 +49,7 @@ const CHECKS = [
   "return-memo-amount-drift",
   "return-live-memo-void",
   "return-cancelled-memo-live",
+  "return-memo-cut-by-invoice-void",
 ] as const;
 type CheckName = (typeof CHECKS)[number];
 
@@ -55,6 +58,8 @@ describeDb("B1660 PR-10: credit memo vs return drift checks (real Postgres)", ()
   let tenantCtx: TenantContextService;
   let returns: ReturnsService;
   let inline: any;
+  let creditNotes: CreditNotesService;
+  let invoices: InvoicesService;
   let ctl: Client; // raw connection: fixture UPDATEs and counts
   let url = "";
   const tenantIds: string[] = [];
@@ -90,6 +95,17 @@ describeDb("B1660 PR-10: credit memo vs return drift checks (real Postgres)", ()
       ],
     }).compile();
     returns = mod.get(ReturnsService);
+    creditNotes = mod.get(CreditNotesService);
+    // The real InvoicesService.voidInvoice on the real connected prisma (the invoice-void-audit.db.spec.ts wiring)
+    invoices = Object.assign(Object.create(InvoicesService.prototype), {
+      prisma,
+      creditNotes,
+      ledger: anyMethod,
+      gateway: anyMethod,
+      commissionEngine: anyMethod,
+      sellingRestrictions: anyMethod,
+      logger: new Logger("pr10-invoices"),
+    });
     const systemConfig = new SystemConfigService(
       prisma,
       new EncryptionService({ get: () => undefined } as any),
@@ -318,6 +334,85 @@ describeDb("B1660 PR-10: credit memo vs return drift checks (real Postgres)", ()
     return ret.id;
   }
 
+  /**
+   * A third tenant for the invoice-void path: three sales (a CASH payment would refuse the void) of one customer,
+   * each 10 pieces at $10 on its own order and SENT invoice.
+   */
+  async function seedVoidTenant() {
+    const base = await seed("c");
+    const sale = async (n: number) => {
+      const product = await prisma.product.create({
+        data: {
+          tenantId: base.tenantId,
+          name: `W${n} ${base.slug}`,
+          unit: "each",
+          pricePerUnit: 10,
+        } as any,
+      });
+      const order = await prisma.order.create({
+        data: {
+          tenantId: base.tenantId,
+          customerId: base.customerId,
+          orderNumber: `ORD-PR10-${RUN}-c${n}`,
+          subtotal: 100,
+          tax: 0,
+          total: 100,
+          status: "DELIVERED",
+        } as any,
+      });
+      const orderItem = await prisma.orderItem.create({
+        data: {
+          tenantId: base.tenantId,
+          orderId: order.id,
+          productId: product.id,
+          name: product.name,
+          qty: 10,
+          unitPrice: 10,
+          subtotal: 100,
+        } as any,
+      });
+      const invoice = await prisma.invoice.create({
+        data: {
+          tenantId: base.tenantId,
+          customerId: base.customerId,
+          orderId: order.id,
+          invoiceNumber: `INV-PR10-${RUN}-c${n}`,
+          status: n === 3 ? "SENT" : "PAID",
+          subtotal: 100,
+          taxAmount: 0,
+          total: 100,
+        },
+      });
+      await prisma.invoiceItem.create({
+        data: {
+          tenantId: base.tenantId,
+          invoiceId: invoice.id,
+          orderItemId: orderItem.id,
+          productId: product.id,
+          description: "Widget",
+          qty: 10,
+          unitPrice: 10,
+          subtotal: 100,
+        } as any,
+      });
+      // Sales 1 and 2 are paid by an ADVANCE tender: it is not external money (the void is not refused), and nothing is
+      // due, so the refund's store credit is NOT auto-applied to its own source invoice. Sale 3 stays open (the target).
+      if (n !== 3) {
+        await prisma.invoicePayment.create({
+          data: {
+            tenantId: base.tenantId,
+            invoiceId: invoice.id,
+            amount: 100,
+            method: "ADVANCE",
+            status: "PAID",
+          } as any,
+        });
+      }
+      return { s: { ...base, orderId: order.id, productId: product.id }, invoiceId: invoice.id };
+    };
+    return { base, one: await sale(1), two: await sale(2), open: await sale(3) };
+  }
+
   const sql = (q: string, p: unknown[] = []) => ctl.query(q, p);
   const memoOf = async (returnId: string): Promise<string> =>
     (await sql(`SELECT "creditNoteId" AS id FROM "Return" WHERE id = $1`, [returnId])).rows[0].id;
@@ -360,6 +455,7 @@ describeDb("B1660 PR-10: credit memo vs return drift checks (real Postgres)", ()
   // One shared fixture set in tenant A; tenant B holds a drift row of its own for the isolation case.
   let a: Seed;
   let b: Seed;
+  let c: Awaited<ReturnType<typeof seedVoidTenant>>;
   const f: Record<string, string> = {};
 
   beforeAll(async () => {
@@ -375,9 +471,16 @@ describeDb("B1660 PR-10: credit memo vs return drift checks (real Postgres)", ()
     await sql(`UPDATE "CreditNote" SET amount = amount + 5 WHERE id = $1`, [
       await memoOf(f.amountDrift),
     ]);
+    // these two ALSO get a memo amount that differs from refundAmount (+3), so only the status filters of check 1
+    // (memo not VOID, return not CANCELLED/REJECTED) keep them out of return-memo-amount-drift
     f.liveVoid = (await capture(a, 1)).id;
-    await sql(`UPDATE "CreditNote" SET status = 'VOID' WHERE id = $1`, [await memoOf(f.liveVoid)]);
+    await sql(`UPDATE "CreditNote" SET status = 'VOID', amount = amount + 3 WHERE id = $1`, [
+      await memoOf(f.liveVoid),
+    ]);
     f.cancelledLive = (await capture(a, 1)).id;
+    await sql(`UPDATE "CreditNote" SET amount = amount + 3 WHERE id = $1`, [
+      await memoOf(f.cancelledLive),
+    ]);
     await sql(`UPDATE "Return" SET status = 'CANCELLED' WHERE id = $1`, [f.cancelledLive]);
     // the legacy shape no current writer produces: a live memo-linked return with NO refundAmount
     f.legacy = (await capture(a, 1)).id;
@@ -389,6 +492,22 @@ describeDb("B1660 PR-10: credit memo vs return drift checks (real Postgres)", ()
     await sql(`UPDATE "Order" SET total = 5 WHERE id = $1`, [a.orderId]);
     const held = await capture(a, 1, "DRIVER", await putOrderOnDriverRun(a));
     f.held = held.id;
+
+    // invoice-void path (F09/B66): a clean STANDARD return refunded to credit by processRefund, then the REAL voidInvoice on the
+    // memo's source invoice. (a) memo unused: the void sets it VOID. (b) memo partly used on ANOTHER open invoice of the
+    // customer through the real applyToInvoice: the void caps the memo to amountUsed (APPLIED, below refundAmount).
+    c = await seedVoidTenant();
+    const tillAdmin = { ...staff(c.base, "TENANT_ADMIN") };
+    const voidIt = (invoiceId: string) =>
+      tenantCtx.run(c.base.tenantId, () => invoices.voidInvoice(invoiceId, tillAdmin, undefined));
+    f.voidUnused = await standardRefundedToCredit(c.one.s);
+    await voidIt(c.one.invoiceId);
+    f.voidPartial = await standardRefundedToCredit(c.two.s);
+    const partialMemo = await memoOf(f.voidPartial); // the memo id the writer linked on the return
+    await tenantCtx.run(c.base.tenantId, () =>
+      creditNotes.applyToInvoice(partialMemo, c.open.invoiceId, 5),
+    );
+    await voidIt(c.two.invoiceId);
 
     // tenant B: one drift row (amount), to prove a --tenant A run never lists it
     f.bDrift = (await capture(b, 1)).id;
@@ -409,6 +528,23 @@ describeDb("B1660 PR-10: credit memo vs return drift checks (real Postgres)", ()
       expect(r.cs).not.toBe("VOID");
       expect(r.ra).toBeCloseTo(r.cn, 2);
     }
+    // the void fixtures prove themselves: (a) memo VOID; (b) memo APPLIED and capped below the refund
+    const memoRow = async (id: string) =>
+      (
+        await sql(
+          `SELECT cn.status AS cs, cn.amount::float8 AS cn, cn."amountUsed"::float8 AS used,
+                  x."refundAmount"::float8 AS ra, i.status AS inv
+           FROM "Return" x JOIN "CreditNote" cn ON cn.id = x."creditNoteId"
+           JOIN "Invoice" i ON i.id = cn."invoiceId" WHERE x.id = $1`,
+          [id],
+        )
+      ).rows[0];
+    const va = await memoRow(f.voidUnused);
+    expect(va).toMatchObject({ cs: "VOID", inv: "VOID" });
+    const vb = await memoRow(f.voidPartial);
+    expect(vb).toMatchObject({ cs: "APPLIED", inv: "VOID" });
+    expect(vb.cn).toBeCloseTo(5, 2);
+    expect(vb.cn).toBeLessThan(vb.ra);
     const h = (
       await sql(
         `SELECT status, "holdReason", "heldAmount", "creditNoteId" FROM "Return" WHERE id = $1`,
@@ -429,6 +565,7 @@ describeDb("B1660 PR-10: credit memo vs return drift checks (real Postgres)", ()
     // the amount-drift row is not in the other two, the void and cancelled rows are not in amount drift
     expect(only(r, "return-memo-amount-drift")).not.toContain(f.liveVoid);
     expect(only(r, "return-memo-amount-drift")).not.toContain(f.cancelledLive);
+    expect(only(r, "return-memo-cut-by-invoice-void")).toEqual([]); // no fixture of A went through an invoice void
     expect(r.counts["return-live-memo-void"]).toBe(1);
     expect(r.counts["return-cancelled-memo-live"]).toBe(1);
   }, 150_000);
@@ -436,14 +573,35 @@ describeDb("B1660 PR-10: credit memo vs return drift checks (real Postgres)", ()
   it("2. a clean STANDARD refunded-to-credit return and a clean INLINE captured return trip none of the three", () => {
     const r = runReport(a.slug);
     for (const c of CHECKS) {
+      expect(typeof r.counts[c]).toBe("number"); // the check ran: without it "trips none" is vacuous
       expect(only(r, c)).not.toContain(f.cleanStandard);
       expect(only(r, c)).not.toContain(f.cleanInline);
     }
   }, 150_000);
 
-  it("3. a held INLINE return (heldAmount set, awaiting approval) trips none of the three", () => {
+  // A pin, not a driver of the SQL: the held row has a NULL creditNoteId and every check inner-joins on it, so no SQL
+  // change here can fail it. It guards a future check that reads heldAmount or a left join.
+  it("3. (pin) a held INLINE return (heldAmount set, awaiting approval) trips none of the three", () => {
     const r = runReport(a.slug);
-    for (const c of CHECKS) expect(only(r, c)).not.toContain(f.held);
+    for (const c of CHECKS) {
+      expect(typeof r.counts[c]).toBe("number");
+      expect(only(r, c)).not.toContain(f.held);
+    }
+  }, 150_000);
+
+  it("3c. an invoice void that voided or capped a return's memo (F09/B66) is reported by check 4 only, not by checks 1 and 2", () => {
+    const r = runReport(c.base.slug);
+    for (const c of CHECKS) expect(typeof r.counts[c]).toBe("number");
+    expect(only(r, "return-memo-cut-by-invoice-void").sort()).toEqual(
+      [f.voidUnused, f.voidPartial].sort(),
+    );
+    for (const id of [f.voidUnused, f.voidPartial]) {
+      expect(only(r, "return-memo-amount-drift")).not.toContain(id);
+      expect(only(r, "return-live-memo-void")).not.toContain(id);
+    }
+    expect(r.counts["return-memo-amount-drift"]).toBe(0);
+    expect(r.counts["return-live-memo-void"]).toBe(0);
+    expect(r.counts["return-cancelled-memo-live"]).toBe(0);
   }, 150_000);
 
   it("3b. legacy shape, no current writer: a live memo-linked return with refundAmount NULL trips amount drift and prints as null", () => {
@@ -458,18 +616,21 @@ describeDb("B1660 PR-10: credit memo vs return drift checks (real Postgres)", ()
   it("4. tenant B's drift row does not appear in a --tenant A run, and does in its own", () => {
     const ra = runReport(a.slug);
     expect(ra.out).not.toContain(f.bDrift);
+    expect(ra.out).not.toContain(f.voidUnused); // tenant C's void rows stay in tenant C's run
     const rb = runReport(b.slug);
     expect(only(rb, "return-memo-amount-drift")).toEqual([f.bDrift]);
     expect(rb.counts["return-live-memo-void"]).toBe(0);
     expect(rb.counts["return-cancelled-memo-live"]).toBe(0);
+    expect(rb.counts["return-memo-cut-by-invoice-void"]).toBe(0);
   }, 150_000);
 
   it("5. the run stays read-only: the session is set read-only before any check, and no row changes", async () => {
     const src = readFileSync(SCRIPT, "utf8");
-    expect(src.indexOf("SET default_transaction_read_only = on")).toBeGreaterThan(-1);
-    expect(src.indexOf("SET default_transaction_read_only = on")).toBeLessThan(
-      src.indexOf("check.sql("),
-    );
+    const readOnlyAt = src.indexOf('client.query("SET default_transaction_read_only = on")');
+    const loopCallAt = src.indexOf("await client.query(check.sql(");
+    expect(readOnlyAt).toBeGreaterThan(-1);
+    expect(loopCallAt).toBeGreaterThan(-1);
+    expect(readOnlyAt).toBeLessThan(loopCallAt);
     const snap = async () =>
       JSON.stringify(
         (await sql(`SELECT id, status, "refundAmount"::text FROM "Return" ORDER BY id`)).rows,
