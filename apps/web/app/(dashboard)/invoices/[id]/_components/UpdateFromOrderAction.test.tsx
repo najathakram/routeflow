@@ -6,11 +6,8 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
  * DRAFT that is not a pending mirror), and the order badge's link (`?update=from-order`) opens the sheet on arrival.
  */
 let mockQuery = "";
-const mockReplace = jest.fn();
 jest.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(mockQuery),
-  usePathname: () => "/invoices/inv-1",
-  useRouter: () => ({ replace: mockReplace }),
 }));
 jest.mock("./UpdateFromOrderSheet", () => ({
   UpdateFromOrderSheet: (p: { open: boolean; invoiceId: string; onClose: () => void }) =>
@@ -26,7 +23,7 @@ import { UpdateFromOrderAction } from "./UpdateFromOrderAction";
 
 beforeEach(() => {
   mockQuery = "";
-  mockReplace.mockClear();
+  window.history.replaceState(null, "", "/invoices/inv-1");
 });
 
 describe("UpdateFromOrderAction (B1659 PR-C2)", () => {
@@ -50,13 +47,16 @@ describe("UpdateFromOrderAction (B1659 PR-C2)", () => {
 
   it("arriving from the order badge's link takes the one-shot parameter off the address, keeping the rest", () => {
     mockQuery = "update=from-order&tab=lines";
+    window.history.replaceState(null, "", "/invoices/inv-1?update=from-order&tab=lines");
     render(<UpdateFromOrderAction invoice={{ id: "inv-1", orderId: "o-1" }} status="DRAFT" />);
-    expect(mockReplace).toHaveBeenCalledWith("/invoices/inv-1?tab=lines", { scroll: false });
+    expect(window.location.search).toBe("?tab=lines");
+    expect(new URLSearchParams(window.location.search).has("update")).toBe(false);
   });
 
   it("no parameter, no address change", () => {
+    window.history.replaceState(null, "", "/invoices/inv-1?tab=lines");
     render(<UpdateFromOrderAction invoice={{ id: "inv-1", orderId: "o-1" }} status="DRAFT" />);
-    expect(mockReplace).not.toHaveBeenCalled();
+    expect(window.location.search).toBe("?tab=lines");
   });
 
   it("closing the sheet puts focus back on the Update from order button", async () => {
@@ -67,11 +67,11 @@ describe("UpdateFromOrderAction (B1659 PR-C2)", () => {
     await waitFor(() => expect(trigger).toHaveFocus());
   });
 
-  it("the button is the page's small secondary size, not a hand-set height", () => {
+  it("the button matches the toolbar (small) and keeps a 44px touch target", () => {
     render(<UpdateFromOrderAction invoice={{ id: "inv-1", orderId: "o-1" }} status="DRAFT" />);
-    expect(screen.getByRole("button", { name: "Update from order" }).className).not.toContain(
-      "h-11",
-    );
+    const cls = screen.getByRole("button", { name: "Update from order" }).className;
+    expect(cls).toContain("h-7"); // size="sm"
+    expect(cls).toContain("min-h-11");
   });
 
   it("opens on arrival from the order badge's link", () => {

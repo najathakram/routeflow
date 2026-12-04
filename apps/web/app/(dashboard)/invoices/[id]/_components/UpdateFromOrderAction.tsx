@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { Button } from "@routeflow/ui/web";
 import { UpdateFromOrderSheet } from "./UpdateFromOrderSheet";
 
@@ -15,21 +15,16 @@ export function UpdateFromOrderAction(props: {
   status: string;
   hidden?: boolean;
 }) {
-  const search = useSearchParams();
-  const router = useRouter();
-  const pathname = usePathname();
-  const fromBadge = search?.get("update") === "from-order";
+  const fromBadge = useSearchParams()?.get("update") === "from-order";
   const usable = props.status === "DRAFT" && !!props.invoice.orderId && !props.hidden;
   const [open, setOpen] = React.useState(usable && fromBadge);
   const trigger = React.useRef<HTMLButtonElement>(null);
-  // The link's parameter is one-shot: take it off the address so a refresh or a shared link doesn't reopen the sheet.
+  // The link's parameter is one-shot: take it off the address so a reload or a shared link doesn't reopen the sheet.
   React.useEffect(() => {
     if (!fromBadge) return;
-    const rest = new URLSearchParams(search?.toString());
-    rest.delete("update");
-    const query = rest.toString();
-    router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per arrival
+    const url = new URL(window.location.href);
+    url.searchParams.delete("update");
+    window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
   }, [fromBadge]);
   const close = () => {
     setOpen(false);
@@ -39,7 +34,13 @@ export function UpdateFromOrderAction(props: {
   if (!usable) return null;
   return (
     <>
-      <Button ref={trigger} variant="secondary" size="sm" onClick={() => setOpen(true)}>
+      <Button
+        ref={trigger}
+        variant="secondary"
+        size="sm"
+        className="min-h-11"
+        onClick={() => setOpen(true)}
+      >
         Update from order
       </Button>
       <UpdateFromOrderSheet
