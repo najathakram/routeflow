@@ -32,7 +32,7 @@ import {
   type InlineReturnSectionState,
 } from "../../returns/_components/InlineReturnSection";
 import { CreditAmountPane } from "./CreditAmountPane";
-import { invoiceTakesCredit } from "./memo-invoice-status";
+import { invoiceTakesCredit, useOnOffered } from "./memo-invoice-status";
 import { memoPlanGateLine } from "./memo-plan-gate";
 
 /** The memo routes' own refusals, worded as the form's lines (never the server's text, never "returns"): the credit price
@@ -149,8 +149,11 @@ export function CreditMemoForm({
     id: string;
     invoiceId: string;
     invoiceNumber: string;
+    status?: string;
   } | null>(null);
   const { data: savedMemo } = useCreditNote(done?.record.creditNoteId ?? amountDone?.id ?? "");
+  // R-1619: read once, at the top level (its name starts with "use", so the hooks lint wants it out of the JSX branches).
+  const useOn = useOnOffered(amountDone?.status);
 
   React.useEffect(() => {
     const t = setTimeout(() => setDebounced(term), 300);
@@ -368,16 +371,28 @@ export function CreditMemoForm({
         <p className="text-sm text-navy">Credit memos need Finance access. Ask your manager.</p>
       ) : amountDone ? (
         <div className="space-y-2 text-sm text-navy" role="status">
+          {/* R-1619: "Use on" only where the apply dialog and the server take the invoice; a paid one just says where it is. */}
           <p>
-            {`${savedMemo?.creditNoteNumber ?? "The credit"} is on ${name}'s account. It isn't used on ${amountDone.invoiceNumber} yet.`}
+            {`${savedMemo?.creditNoteNumber ?? "The credit"} is on ${name}'s account.${
+              useOn ? ` It isn't used on ${amountDone.invoiceNumber} yet.` : ""
+            }`}
           </p>
           <div className="flex justify-end gap-2 pt-2">
-            <a
-              className="inline-flex items-center text-brand-600 underline"
-              href={`/credit-notes/${amountDone.id}?applyTo=${amountDone.invoiceId}`}
-            >
-              {`Use on ${amountDone.invoiceNumber}`}
-            </a>
+            {useOn ? (
+              <a
+                className="inline-flex items-center text-brand-600 underline"
+                href={`/credit-notes/${amountDone.id}?applyTo=${amountDone.invoiceId}`}
+              >
+                {`Use on ${amountDone.invoiceNumber}`}
+              </a>
+            ) : (
+              <a
+                className="inline-flex items-center text-brand-600 underline"
+                href={`/credit-notes/${amountDone.id}`}
+              >
+                View credit memo
+              </a>
+            )}
             <Button
               onClick={() => {
                 onClose();
@@ -581,6 +596,7 @@ export function CreditMemoForm({
                         id,
                         invoiceId: chosen.id,
                         invoiceNumber: chosen.invoiceNumber,
+                        status: chosen.status,
                       });
                       return;
                     }

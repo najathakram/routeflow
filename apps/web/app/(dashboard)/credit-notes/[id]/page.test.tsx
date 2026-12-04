@@ -3,6 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { renderWithProviders, screen, within } from "@/test-utils/render";
 import { apiClient } from "@/lib/api-client";
 import { seedSession } from "@/test-utils/session";
+import { INVOICE_STATUS_VALUES } from "@routeflow/types";
+import { invoiceTakesCredit, useOnOffered } from "../_components/memo-invoice-status";
 import CreditNoteDetailPage from "./page";
 
 // B1660 PR-1 (amendment A1): a credit memo that came from a return is undone from its own page header, one click from
@@ -252,4 +254,35 @@ describe("Credit memo page, return-backed (B1660 PR-1)", () => {
     const dialog = within(await screen.findByRole("dialog"));
     expect((dialog.getByRole("combobox") as HTMLSelectElement).value).toBe("");
   });
+
+  // R-1619 (M12): the preselect fills an empty choice only; it never overrides one the clerk made.
+  it("R-1619 M12: the preselect never overrides a choice the clerk made", async () => {
+    mockCn = { ...baseCn, reason: "Goodwill", amount: 50 };
+    mockPreview = { refusal: null, refusalCode: null, restoresTotal: 0, invoices: [] };
+    mockOpenInvoices = [
+      { id: "inv-1", invoiceNumber: "INV-104", status: "SENT", balanceDue: "80.00" },
+      { id: "inv-2", invoiceNumber: "INV-105", status: "SENT", balanceDue: "30.00" },
+    ];
+    mockSearch = new URLSearchParams("applyTo=inv-1");
+    renderWithProviders(<CreditNoteDetailPage />);
+    const dialog = within(await screen.findByRole("dialog"));
+    const select = dialog.getByRole("combobox") as HTMLSelectElement;
+    expect(select.value).toBe("inv-1");
+    await userEvent.selectOptions(select, "inv-2");
+    expect(select.value).toBe("inv-2"); // the list refreshed under the clerk's pick: it stays
+  });
+
+  // R-1619 class pin (the #5027 class): the form offers "Use on INV-n" for exactly the invoices this dialog lists.
+  it.each(INVOICE_STATUS_VALUES.filter((s) => invoiceTakesCredit(s)))(
+    "R-1619 class pin: a %s invoice is listed in the apply dialog iff the form offers 'Use on'",
+    async (status) => {
+      mockCn = { ...baseCn, reason: "Goodwill", amount: 50 };
+      mockPreview = { refusal: null, refusalCode: null, restoresTotal: 0, invoices: [] };
+      mockOpenInvoices = [{ id: "inv-1", invoiceNumber: "INV-104", status, balanceDue: "80.00" }];
+      mockSearch = new URLSearchParams("applyTo=inv-1");
+      renderWithProviders(<CreditNoteDetailPage />);
+      const dialog = within(await screen.findByRole("dialog"));
+      expect(dialog.queryByRole("option", { name: /INV-104/ }) !== null).toBe(useOnOffered(status));
+    },
+  );
 });

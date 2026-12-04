@@ -1488,13 +1488,13 @@ describe("R-1614: lines and the opened invoice survive every switch", () => {
 
 // ─── R-1615 (#5061 BETA note, plan-w1504): an amount memo given "for INV-n" says it is unapplied, with a next step ─
 describe("R-1615: an amount memo for an invoice says where the credit went", () => {
-  function saveAmountFor(invoiceNumber?: string) {
+  function saveAmountFor(invoiceNumber?: string, status?: string) {
     mockCnMutate.mockImplementationOnce((_dto, opts) =>
       opts.onSuccess({ id: "cn-9", customerId: "cust-1", creditNoteNumber: "CN-0009" }),
     );
     mockSavedMemo = { id: "cn-9", creditNoteNumber: "CN-0009", amount: 50, amountUsed: 0 };
     const view = invoiceNumber
-      ? renderForm({ invoice: { id: "inv-1", invoiceNumber, orderId: "order-1" } })
+      ? renderForm({ invoice: { id: "inv-1", invoiceNumber, orderId: "order-1", status } })
       : renderForm();
     wait(DEBOUNCE);
     fireEvent.click(mode("Just an amount"));
@@ -1507,7 +1507,7 @@ describe("R-1615: an amount memo for an invoice says where the credit went", () 
 
   it("for INV-104: the sentence, a 'Use on INV-104' link to the memo's apply step, and Done closes it", () => {
     seedInvoice([invLine()]);
-    const { onSuccess } = saveAmountFor("INV-104");
+    const { onSuccess } = saveAmountFor("INV-104", "SENT");
     expect(onSuccess).not.toHaveBeenCalled(); // the clerk reads it first
     expect(
       screen.getByText("CN-0009 is on Acme's account. It isn't used on INV-104 yet."),
@@ -1518,12 +1518,74 @@ describe("R-1615: an amount memo for an invoice says where the credit went", () 
     expect(onSuccess).toHaveBeenCalledWith("cn-9");
   });
 
+  // R-1619 (pc-6 R-1625): the next step is offered only where the apply dialog and the server take the invoice.
+  it("a PAID invoice: the account sentence alone, no 'isn't used', no 'Use on', and 'View credit memo'", () => {
+    seedInvoice([invLine()]);
+    const { onSuccess } = saveAmountFor("INV-104", "PAID");
+    expect(onSuccess).not.toHaveBeenCalled();
+    expect(screen.getByText("CN-0009 is on Acme's account.")).toBeTruthy();
+    expect(screen.queryByText(/isn't used on/i)).toBeNull();
+    expect(screen.queryByRole("link", { name: /^use on/i })).toBeNull();
+    expect(screen.getByRole("link", { name: "View credit memo" }).getAttribute("href")).toBe(
+      "/credit-notes/cn-9",
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^done$/i }));
+    expect(onSuccess).toHaveBeenCalledWith("cn-9");
+  });
+
+  it.each(["SENT", "VIEWED", "PARTIAL", "OVERDUE"])("a %s invoice keeps 'Use on'", (status) => {
+    seedInvoice([invLine()]);
+    saveAmountFor("INV-104", status);
+    expect(screen.getByText(/isn't used on INV-104 yet\./)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Use on INV-104" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "View credit memo" })).toBeNull();
+  });
+
+  it("an opened invoice with no status takes the PAID shape: it promises nothing", () => {
+    seedInvoice([invLine()]);
+    saveAmountFor("INV-104");
+    expect(screen.getByText("CN-0009 is on Acme's account.")).toBeTruthy();
+    expect(screen.queryByText(/isn't used on/i)).toBeNull();
+    expect(screen.queryByRole("link", { name: /^use on/i })).toBeNull();
+    expect(screen.getByRole("link", { name: "View credit memo" })).toBeTruthy();
+  });
+
   it("with no invoice: neither line shows and the form finishes as before", () => {
     seedInvoice([invLine()]);
     const { onSuccess } = saveAmountFor();
     expect(screen.queryByText(/isn't used on/i)).toBeNull();
     expect(screen.queryByRole("link", { name: /^use on/i })).toBeNull();
     expect(onSuccess).toHaveBeenCalledWith("cn-9");
+  });
+});
+
+// R-1619 ride-along (pc-6 M21): a manual mode click ends the "landed on amount" mark.
+describe("M21: a manual 'Just an amount' click clears the auto-amount mark", () => {
+  const landOnAmount = () => {
+    seedInvoice([invLine()], [INV104, INV105]);
+    const withOrder = nextQuote;
+    nextQuote = (dto) =>
+      dto.sourceOrderId
+        ? withOrder(dto)
+        : memoQuote({ carryingOrderId: null, noProductsReason: "NO_SALES", chunks: [] });
+    renderForm();
+    wait(DEBOUNCE);
+    expect(mode("Just an amount", true)).toBeTruthy(); // the landing
+  };
+
+  it("after the no-products landing, clicking Just an amount, then picking an invoice stays on Just an amount", () => {
+    landOnAmount();
+    fireEvent.click(mode("Just an amount")); // the clerk's own choice
+    fireEvent.change(forInvoice(), { target: { value: "inv-1" } });
+    wait(DEBOUNCE);
+    expect(mode("Just an amount", true)).toBeTruthy(); // a landing would have gone back to Products
+  });
+
+  it("(guard) the landing alone, then an invoice pick, returns to Products", () => {
+    landOnAmount();
+    fireEvent.change(forInvoice(), { target: { value: "inv-1" } });
+    wait(DEBOUNCE);
+    expect(mode("Products", true)).toBeTruthy();
   });
 });
 
