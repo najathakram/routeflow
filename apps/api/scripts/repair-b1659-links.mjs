@@ -4,10 +4,10 @@
 // their live invoices, one tenant per run. Links and counters only: no amount, total, status or line is ever written,
 // and an issued invoice is not changed in any way a customer can see.
 //
-//   node apps/api/scripts/repair-b1659-links.mjs --tenant=<uuid> [--orders <id,id>] [--out <file>]      # DRY RUN
+//   node apps/api/scripts/repair-b1659-links.mjs --tenant=<uuid> [--orders <id,id>] [--accept-unbilled <id,id>] [--out <file>]   # DRY RUN
 //   node apps/api/scripts/repair-b1659-links.mjs --tenant=<uuid> --apply --plan <file> \
 //       --confirm-plan <sha256> --guard-sha <sha> --i-have-a-fresh-backup \
-//       [--live-tenant-override --confirm "REPAIR <n> ORDERS"]
+//       [--live-tenant-override --confirm "REPAIR <n> ORDERS"]      (n = REPAIR + REPAIR_UNBILLED orders)
 //
 // DRY RUN (the default) is READ ONLY: the session and the transaction are proved read-only, then rolled back. For each
 // order the finder's predicate flags today (`orderInvoiceMismatch`, @routeflow/pricing) it pairs links with the ONE
@@ -15,6 +15,12 @@
 //   REPAIR   every order-like line pairs exactly and the predicted after-state has no high finding;
 //   PARTIAL  some lines pair, the rest do not (QTY_DIFF, PACK_DIFF, AMBIGUOUS, NO_ORDER_LINE, ...);
 //   NONE     nothing pairs.
+//   REPAIR_UNBILLED (R-1710 part 2) only for an order NAMED in `--accept-unbilled <orderId,...>` (the list is the flag;
+//            --orders alone never widens it; an id that is not flagged today, not in the tenant or outside --orders
+//            refuses the whole run, exit 1, nothing planned): every order-like invoice line pairs exactly and the
+//            predicted after-state's high findings are exactly {DELIVERED_UNBILLED}. The plan records each line's
+//            predicted unbilled qty (ids and qtys). The apply rolls back on any other high finding, an unbilled qty that
+//            differs from the plan, or a lowered counter. It never bills: staff bill the gap through the normal split.
 // HELD: an order with a PAID invoice whose live payments do not sum to its total (or any invoice paid beyond its total)
 // is never REPAIR, whatever pairs: it prints as `held, PAYMENT_MISMATCH` and nothing is written for it.
 // A counter is only ever RAISED to what linked lines bill; a line that bills less than its counter stays flagged, so
@@ -77,6 +83,7 @@ const VALUE_FLAGS = {
   "--confirm": "confirm",
   "--target-host": "targetHost",
   "--out": "out",
+  "--accept-unbilled": "acceptUnbilled",
 };
 const BOOL_FLAGS = {
   "--apply": "apply",
@@ -120,21 +127,25 @@ export function parseArgs(argv) {
   }
   if (out.tenantId === undefined) return fail("--tenant=<uuid> is required (one tenant per run)");
   if (!UUID.test(out.tenantId)) return fail("--tenant must be a tenant uuid");
-  if (out.orders !== undefined)
-    out.orders = [
-      ...new Set(
-        out.orders
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean),
-      ),
-    ];
+  const ids = (csv) => [
+    ...new Set(
+      csv
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
+    ),
+  ];
+  if (out.orders !== undefined) out.orders = ids(out.orders);
+  // the list itself is the flag (R-1710 part 2): no boolean, and --orders alone never widens the rule
+  out.acceptUnbilled = out.acceptUnbilled === undefined ? [] : ids(out.acceptUnbilled);
   if (out.apply && out.plan === undefined) return fail("--apply requires --plan <file>");
   if (!out.apply) {
     const stray = APPLY_ONLY.find((k) => out[k] !== undefined && out[k] !== false);
     if (stray) return fail(`${stray} is only valid with --apply`);
-  } else if (out.out !== undefined || out.orders !== undefined) {
-    return fail("--out and --orders belong to the dry run; --apply replays the saved plan");
+  } else if (out.out !== undefined || out.orders !== undefined || seen.has("--accept-unbilled")) {
+    return fail(
+      "--out, --orders and --accept-unbilled belong to the dry run; --apply replays the saved plan",
+    );
   }
   return out;
 }
@@ -152,6 +163,43 @@ const highCodes = (report) => [
 ];
 
 export const PAYMENT_MISMATCH = "PAYMENT_MISMATCH";
+export const DELIVERED_UNBILLED = "DELIVERED_UNBILLED";
+const WRITES = ["REPAIR", "REPAIR_UNBILLED"];
+
+/**
+ * For each line the judge flags DELIVERED_UNBILLED: { orderItemId, qty } = delivered minus what the linked lines bill,
+ * in order-line id order. Quantities only (Decimal(10,3)); no amount.
+ */
+export function unbilledGap(report, lines, billed) {
+  const billedQty = new Map();
+  for (const b of billed)
+    if (b.orderItemId)
+      billedQty.set(b.orderItemId, (billedQty.get(b.orderItemId) ?? 0) + num(b.qty));
+  const deliveredOf = new Map(lines.map((l) => [l.id, num(l.deliveredQty)]));
+  return (report?.findings ?? [])
+    .filter((f) => f.code === DELIVERED_UNBILLED && f.orderItemId)
+    .map((f) => ({
+      orderItemId: f.orderItemId,
+      qty: Number(
+        ((deliveredOf.get(f.orderItemId) ?? 0) - (billedQty.get(f.orderItemId) ?? 0)).toFixed(3),
+      ),
+    }))
+    .sort((a, b) => (a.orderItemId < b.orderItemId ? -1 : 1));
+}
+
+/**
+ * The apply's after-state verdict for one order: null when it holds, else the rollback code. A REPAIR order must have
+ * no high finding left. A REPAIR_UNBILLED order may have exactly DELIVERED_UNBILLED left, on exactly the lines and
+ * quantities the plan recorded (anything else, COUNTER_DRIFT and the rest included, rolls back).
+ */
+export function highOutcome(entry, report, lines, billed) {
+  if (entry.class !== "REPAIR_UNBILLED") return report?.high ? "ROLLED_BACK_HIGH" : null;
+  if (highCodes(report).some((c) => c !== DELIVERED_UNBILLED)) return "ROLLED_BACK_HIGH";
+  const now = unbilledGap(report, lines, billed);
+  return JSON.stringify(now) === JSON.stringify(entry.unbilled ?? [])
+    ? null
+    : "ROLLED_BACK_UNBILLED_DIFF";
+}
 
 /**
  * A PAID invoice whose live payments (every non-VOID one) do not sum to its total, or any invoice paid beyond its
@@ -169,7 +217,7 @@ export function paymentMismatch(inv) {
  * Decimals), -> its class and, for REPAIR, the exact links and counter raises the apply will make. `billed` is every
  * live invoice line that points at one of the order's lines, on whatever invoice (the predicate's own input).
  */
-export function classifyOrder({ order, invoices, billed }) {
+export function classifyOrder({ order, invoices, billed, accepted = false }) {
   const live = order.lines.filter((l) => l.status !== "CANCELLED");
   const judge = (lines, invs, b) =>
     orderInvoiceMismatch({ id: order.id, status: order.status, lines }, invs, b);
@@ -179,6 +227,7 @@ export function classifyOrder({ order, invoices, billed }) {
     counters: [],
     review: [],
     pairable: 0,
+    unbilled: [],
     reasons: [],
     before: [],
     after: [],
@@ -228,18 +277,38 @@ export function classifyOrder({ order, invoices, billed }) {
   const after = highCodes(afterReport);
   // payments are outside the predicate: an invoice whose recorded payments do not match its total needs a person
   const hold = invoices.some(paymentMismatch);
-  const repair = !hold && !afterReport?.high && pairs.length + counters.length > 0;
-  const cls = repair ? "REPAIR" : pairs.length > 0 ? "PARTIAL" : "NONE";
+  const writes = pairs.length + counters.length > 0;
+  const repair = !hold && !afterReport?.high && writes;
+  // R-1710 part 2: a LISTED order whose every order-like line pairs exactly and whose only residual is the unbilled gap
+  const gap = unbilledGap(afterReport, afterLines, afterBilled);
+  const unbilledOnly =
+    accepted &&
+    !hold &&
+    !repair &&
+    writes &&
+    rest.length === 0 &&
+    after.length === 1 &&
+    after[0] === DELIVERED_UNBILLED &&
+    gap.length > 0;
+  const writesPlanned = repair || unbilledOnly;
+  const cls = repair
+    ? "REPAIR"
+    : unbilledOnly
+      ? "REPAIR_UNBILLED"
+      : pairs.length > 0
+        ? "PARTIAL"
+        : "NONE";
   return {
     class: cls,
-    // links and counters are planned for REPAIR only: a PARTIAL or NONE order is never written
-    links: repair
+    // links and counters are planned for REPAIR and REPAIR_UNBILLED only: a PARTIAL or NONE order is never written
+    links: writesPlanned
       ? pairs.map((p) => ({ invoiceItemId: p.invoiceItemId, orderItemId: p.orderItemId }))
       : [],
-    counters: repair ? counters : [],
+    counters: writesPlanned ? counters : [],
+    unbilled: unbilledOnly ? gap : [],
     review,
     pairable: pairs.length,
-    reasons: repair
+    reasons: writesPlanned
       ? []
       : [
           ...new Set([
@@ -311,7 +380,7 @@ export const dbFingerprintOf = (url) => {
 
 /** The apply gate set (B681), fail closed: { ok } or { ok: false, reason }, and the phrase a LIVE tenant must type. Pure. */
 export function applyGate({ args, plan, planSha, dbFingerprint, tenant, isAncestor }) {
-  const repair = plan.orders.filter((o) => o.class === "REPAIR").length;
+  const repair = plan.orders.filter((o) => WRITES.includes(o.class)).length;
   const phrase = tenant.live ? `REPAIR ${repair} ORDERS` : null;
   const refuse = (reason, extra = {}) => ({
     ok: false,
@@ -461,15 +530,24 @@ async function scanOrderIds(db, tenantId) {
   return rows.map((r) => r.orderId);
 }
 
-export async function buildPlan(db, tenant, { orderIds, dbFingerprint }) {
+/**
+ * The plan, or `{ refused: [orderId, ...] }` when --accept-unbilled names an order that is not flagged today, is not in
+ * this tenant, or is outside --orders: the whole run is refused and nothing is planned or written.
+ */
+export async function buildPlan(db, tenant, { orderIds, dbFingerprint, acceptUnbilled = [] }) {
+  const accept = new Set(acceptUnbilled);
+  if (orderIds && acceptUnbilled.some((id) => !orderIds.includes(id)))
+    return { refused: acceptUnbilled.filter((id) => !orderIds.includes(id)).sort() };
   const ids = orderIds ?? (await scanOrderIds(db, tenant.id));
   const orders = [];
+  const flagged = new Set();
   let examined = 0;
   for (let i = 0; i < ids.length; i += CHUNK) {
     for (const read of await readOrders(db, tenant.id, ids.slice(i, i + CHUNK))) {
       examined += 1;
-      const c = classifyOrder(read);
+      const c = classifyOrder({ ...read, accepted: accept.has(read.order.id) });
       if (c.class === "CLEAN") continue;
+      flagged.add(read.order.id);
       orders.push({
         orderId: read.order.id,
         orderStatus: read.order.status,
@@ -479,10 +557,13 @@ export async function buildPlan(db, tenant, { orderIds, dbFingerprint }) {
         links: c.links,
         counters: c.counters,
         pairable: c.pairable,
+        unbilled: c.unbilled,
         review: c.review,
       });
     }
   }
+  const missing = acceptUnbilled.filter((id) => !flagged.has(id)).sort();
+  if (missing.length) return { refused: missing };
   orders.sort((a, b) => (a.orderId < b.orderId ? -1 : 1));
   const count = (cls) => orders.filter((o) => o.class === cls).length;
   return {
@@ -491,7 +572,13 @@ export async function buildPlan(db, tenant, { orderIds, dbFingerprint }) {
     live: tenant.live,
     dbFingerprint,
     scope: orderIds ? "listed" : "scan",
-    counts: { examined, REPAIR: count("REPAIR"), PARTIAL: count("PARTIAL"), NONE: count("NONE") },
+    counts: {
+      examined,
+      REPAIR: count("REPAIR"),
+      REPAIR_UNBILLED: count("REPAIR_UNBILLED"),
+      PARTIAL: count("PARTIAL"),
+      NONE: count("NONE"),
+    },
     orders,
   };
 }
@@ -508,17 +595,23 @@ export function describePlan(plan) {
   let counters = 0;
   let repaired = 0;
   for (const o of plan.orders) {
-    if (o.class === "REPAIR") {
+    if (WRITES.includes(o.class)) {
       repaired += 1;
       links += o.links.length;
       counters += o.counters.length;
+      const gap = o.unbilled ?? [];
       lines.push(
-        `order ${o.orderId} REPAIR: ${n(o.links.length, "link")}, ${n(o.counters.length, "counter")}`,
+        `order ${o.orderId} ${o.class}: ${n(o.links.length, "link")}, ${n(o.counters.length, "counter")}` +
+          (gap.length ? `, ${n(gap.length, "unbilled line")} left for staff to bill` : ""),
       );
       for (const l of o.links)
         lines.push(`  link: invoice line ${l.invoiceItemId} -> order line ${l.orderItemId}`);
       for (const c of o.counters)
         lines.push(`  counter: order line ${c.orderItemId} invoiced qty ${c.from} -> ${c.to}`);
+      for (const g of gap)
+        lines.push(
+          `  unbilled: order line ${g.orderItemId} qty ${g.qty} (nothing is billed by the repair)`,
+        );
     } else {
       const why = (o.reasons ?? []).includes(PAYMENT_MISMATCH)
         ? `held, ${PAYMENT_MISMATCH}`
@@ -575,7 +668,7 @@ function loadDist() {
   }
 }
 
-/** One REPAIR order in ONE short transaction. Returns an outcome code; a rollback leaves the order exactly as it was. */
+/** One REPAIR or REPAIR_UNBILLED order in ONE short transaction. Returns an outcome code; a rollback leaves the order exactly as it was. */
 async function repairOrder(prisma, dist, tenantId, entry) {
   try {
     return await prisma.$transaction(
@@ -616,7 +709,13 @@ async function repairOrder(prisma, dist, tenantId, entry) {
           after.invoices,
           after.billed,
         );
-        if (report?.high) throw new Rollback("ROLLED_BACK_HIGH");
+        const verdict = highOutcome(
+          entry,
+          report,
+          after.order.lines.filter((l) => l.status !== "CANCELLED"),
+          after.billed,
+        );
+        if (verdict) throw new Rollback(verdict);
         return "REPAIRED";
       },
       { timeout: 30_000, maxWait: 10_000 },
@@ -692,10 +791,22 @@ async function dryRun({ args, pool, prisma, dbFingerprint }) {
   const plan = await runReadOnly(pool, prisma, async (tx) => {
     const tenant = await readTenant(tx, args.tenantId);
     if (!tenant) return null;
-    return buildPlan(tx, tenant, { orderIds: args.orders, dbFingerprint });
+    return buildPlan(tx, tenant, {
+      orderIds: args.orders,
+      acceptUnbilled: args.acceptUnbilled,
+      dbFingerprint,
+    });
   });
   if (!plan) {
     console.error(`${SCRIPT}: tenant not found`);
+    process.exitCode = 1;
+    return;
+  }
+  if (plan.refused) {
+    console.error(
+      `${SCRIPT}: refusing - --accept-unbilled names ${plan.refused.length} order(s) that are not flagged today, ` +
+        `not in this tenant or outside --orders: ${plan.refused.join(", ")}. Nothing planned, nothing written.`,
+    );
     process.exitCode = 1;
     return;
   }
@@ -712,14 +823,17 @@ async function dryRun({ args, pool, prisma, dbFingerprint }) {
   console.log(`plan sha256: ${sha}`);
   console.log(`plan file: ${file}`);
   console.log(
-    `orders examined ${c.examined} · REPAIR ${c.REPAIR} · PARTIAL ${c.PARTIAL} · NONE ${c.NONE}` +
+    `orders examined ${c.examined} · REPAIR ${c.REPAIR} · REPAIR_UNBILLED ${c.REPAIR_UNBILLED}` +
+      ` · PARTIAL ${c.PARTIAL} · NONE ${c.NONE}` +
       ` · ${plan.live ? "LIVE" : "test"} tenant`,
   );
   for (const line of describePlan(plan)) console.log(line);
   console.log(
     "DRY RUN - nothing written. To apply: --apply --plan <file> --confirm-plan <sha256> " +
       "--guard-sha <merge sha> --i-have-a-fresh-backup" +
-      (plan.live ? ` --live-tenant-override --confirm "REPAIR ${c.REPAIR} ORDERS"` : ""),
+      (plan.live
+        ? ` --live-tenant-override --confirm "REPAIR ${c.REPAIR + c.REPAIR_UNBILLED} ORDERS"`
+        : ""),
   );
 }
 
@@ -784,13 +898,13 @@ async function apply({ args, argv, prisma, dbFingerprint }) {
   }
   const dist = loadDist();
   const results = [];
-  for (const entry of plan.orders.filter((o) => o.class === "REPAIR"))
+  for (const entry of plan.orders.filter((o) => WRITES.includes(o.class)))
     results.push({
       orderId: entry.orderId,
       outcome: await repairOrder(prisma, dist, tenant.id, entry),
     });
   const count = (pick) => results.filter((r) => pick(r.outcome)).length;
-  const left = plan.orders.filter((o) => o.class !== "REPAIR");
+  const left = plan.orders.filter((o) => !WRITES.includes(o.class));
   writeJson(resolve(REPO_ROOT, `${args.plan}.result.json`), {
     tenantId: tenant.id,
     planSha: sha256Of(plan),

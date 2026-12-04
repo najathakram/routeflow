@@ -135,11 +135,11 @@ describe("repair-b1659-links.mjs", () => {
   });
 
   describe("classifyOrder (the plan's three classes, from the one rule and the one predicate)", () => {
-    const run = (order: unknown, invoices: unknown, billed: unknown = []) =>
+    const run = (order: unknown, invoices: unknown, billed: unknown = [], accepted = false) =>
       runModule(`
         const r = m.classifyOrder({ order: ${JSON.stringify(order)}, invoices: ${JSON.stringify(
           invoices,
-        )}, billed: ${JSON.stringify(billed)} });
+        )}, billed: ${JSON.stringify(billed)}, accepted: ${accepted} });
         console.log(JSON.stringify(r));
       `);
     const line = (o: Record<string, unknown>) => ({
@@ -412,6 +412,202 @@ describe("repair-b1659-links.mjs", () => {
       ]));
     `);
     expect(out).toEqual([true, false, false, false]);
+  });
+
+  describe("REPAIR_UNBILLED (R-1710 part 2): a listed order whose only residual is an unbilled gap", () => {
+    const run = (order: unknown, invoices: unknown, accepted: boolean) =>
+      runModule(`
+        console.log(JSON.stringify(m.classifyOrder({ order: ${JSON.stringify(
+          order,
+        )}, invoices: ${JSON.stringify(invoices)}, billed: [], accepted: ${accepted} })));
+      `);
+    const line = (o: Record<string, unknown>) => ({
+      status: "CONFIRMED",
+      deliveredQty: 10,
+      invoicedQty: 0,
+      unitsPerBox: null,
+      name: null,
+      productId: null,
+      ...o,
+    });
+    const item = (o: Record<string, unknown>) => ({
+      orderItemId: null,
+      systemKind: null,
+      unitsPerBox: null,
+      productId: null,
+      ...o,
+    });
+    // L1 pairs exactly (10 of 10); L2 (4 delivered) is on no invoice: the gap
+    const gapOrder = {
+      id: "o1",
+      status: "DELIVERED",
+      lines: [
+        line({ id: "L1", productId: "P1", qty: 10, subtotal: 100, invoicedQty: 10 }),
+        line({ id: "L2", productId: "P2", qty: 4, deliveredQty: 4, subtotal: 40, invoicedQty: 0 }),
+      ],
+    };
+    const invoice = (items: unknown[], o: Record<string, unknown> = {}) => ({
+      id: "i1",
+      status: "SENT",
+      total: 100,
+      paid: 0,
+      items,
+      ...o,
+    });
+    const exact = item({ id: "ii1", productId: "P1", description: "x", qty: 10, subtotal: 100 });
+
+    it("RU-1 (pure): not listed, the gap order is PARTIAL and nothing is planned", () => {
+      const r = run(gapOrder, [invoice([exact])], false);
+      expect(r.class).toBe("PARTIAL");
+      expect(r.links).toEqual([]);
+      expect(r.unbilled).toEqual([]);
+    });
+
+    it("RU-2 (pure): listed, it is REPAIR_UNBILLED with the link, and each line's predicted unbilled qty (ids and qtys)", () => {
+      const r = run(gapOrder, [invoice([exact])], true);
+      expect(r.class).toBe("REPAIR_UNBILLED");
+      expect(r.links).toEqual([{ invoiceItemId: "ii1", orderItemId: "L1" }]);
+      expect(r.counters).toEqual([]);
+      expect(r.unbilled).toEqual([{ orderItemId: "L2", qty: 4 }]);
+      expect(r.after).toEqual(["DELIVERED_UNBILLED"]);
+    });
+
+    it("an order that would be REPAIR stays REPAIR when listed, with no unbilled qty", () => {
+      const clean = {
+        id: "o1",
+        status: "DELIVERED",
+        lines: [line({ id: "L1", productId: "P1", qty: 10, subtotal: 100, invoicedQty: 10 })],
+      };
+      const r = run(clean, [invoice([exact])], true);
+      expect(r.class).toBe("REPAIR");
+      expect(r.unbilled).toEqual([]);
+    });
+
+    it("RU-3 (pure): listed, but one invoice line is QTY_DIFF: PARTIAL, nothing planned", () => {
+      const order = {
+        id: "o1",
+        status: "DELIVERED",
+        lines: [
+          line({ id: "L1", productId: "P1", qty: 10, subtotal: 100, invoicedQty: 10 }),
+          line({ id: "L2", productId: "P2", qty: 10, subtotal: 100, invoicedQty: 6 }),
+        ],
+      };
+      const odd = item({ id: "ii2", productId: "P2", description: "y", qty: 6, subtotal: 60 });
+      const r = run(order, [invoice([exact, odd])], true);
+      expect(r.class).toBe("PARTIAL");
+      expect(r.links).toEqual([]);
+      expect(r.unbilled).toEqual([]);
+    });
+
+    it("listed, but a PAID invoice with odd payments holds the order: never REPAIR_UNBILLED", () => {
+      const r = run(gapOrder, [invoice([exact], { status: "PAID", paid: 40 })], true);
+      expect(r.class).toBe("PARTIAL");
+      expect(r.reasons).toContain("PAYMENT_MISMATCH");
+    });
+
+    it("listed, and nothing to write (already linked, counters right): not REPAIR_UNBILLED", () => {
+      const linked = item({
+        id: "ii1",
+        orderItemId: "L1",
+        productId: "P1",
+        description: "x",
+        qty: 10,
+        subtotal: 100,
+      });
+      const r = run(gapOrder, [invoice([linked])], true);
+      expect(r.class).not.toBe("REPAIR_UNBILLED");
+      expect(r.links).toEqual([]);
+    });
+
+    it("RU-5 (pure): the apply's after-state check rolls back on any other high finding, a changed gap, or accepts the plan's gap", () => {
+      const out = runModule(`
+        const entry = { class: "REPAIR_UNBILLED", unbilled: [{ orderItemId: "L2", qty: 4 }] };
+        const lines = [{ id: "L2", deliveredQty: 4 }];
+        const f = (code, id = "L2") => ({ code, severity: "high", orderItemId: id });
+        const rep = (...fs) => ({ orderId: "o1", high: true, findings: fs });
+        console.log(JSON.stringify({
+          ok: m.highOutcome(entry, rep(f("DELIVERED_UNBILLED")), lines, []),
+          drift: m.highOutcome(entry, rep(f("DELIVERED_UNBILLED"), f("COUNTER_DRIFT")), lines, []),
+          over: m.highOutcome(entry, rep(f("DELIVERED_UNBILLED"), f("OVER_BILLED")), lines, []),
+          moreBilled: m.highOutcome(entry, rep(f("DELIVERED_UNBILLED")), lines,
+            [{ orderItemId: "L2", qty: 1 }]),
+          gone: m.highOutcome(entry, null, lines, []),
+          plainRepairHigh: m.highOutcome({ class: "REPAIR" }, rep(f("DELIVERED_UNBILLED")), lines, []),
+          plainRepairClean: m.highOutcome({ class: "REPAIR" }, null, lines, []),
+        }));
+      `);
+      expect(out).toEqual({
+        ok: null,
+        drift: "ROLLED_BACK_HIGH",
+        over: "ROLLED_BACK_HIGH",
+        moreBilled: "ROLLED_BACK_UNBILLED_DIFF",
+        gone: "ROLLED_BACK_UNBILLED_DIFF",
+        plainRepairHigh: "ROLLED_BACK_HIGH",
+        plainRepairClean: null,
+      });
+    });
+
+    it("parseArgs: --accept-unbilled is the list itself, a dry-run flag, at most once; --orders never carries it", () => {
+      const out = runModule(`
+        const t = ${JSON.stringify(TENANT)};
+        console.log(JSON.stringify({
+          none: m.parseArgs(["--tenant=" + t]).acceptUnbilled,
+          list: m.parseArgs(["--tenant=" + t, "--accept-unbilled", "a, b,a"]).acceptUnbilled,
+          ordersAlone: m.parseArgs(["--tenant=" + t, "--orders", "a,b"]).acceptUnbilled,
+          repeated: m.parseArgs(["--tenant=" + t, "--accept-unbilled", "a", "--accept-unbilled=b"]).ok,
+          noValue: m.parseArgs(["--tenant=" + t, "--accept-unbilled"]).ok,
+          withApply: m.parseArgs(["--tenant=" + t, "--apply", "--plan", "p.json",
+            "--accept-unbilled", "a"]).ok,
+        }));
+      `);
+      expect(out).toEqual({
+        none: [],
+        list: ["a", "b"],
+        ordersAlone: [],
+        repeated: false,
+        noValue: false,
+        withApply: false,
+      });
+    });
+
+    it("the typed phrase counts REPAIR and REPAIR_UNBILLED orders", () => {
+      const out = runModule(`
+        const planSha = "a".repeat(64);
+        const T = ${JSON.stringify(TENANT)};
+        const r = m.applyGate({
+          args: { apply: true, tenantId: T, plan: "p.json", confirmPlan: planSha, guardSha: "deadbee",
+                  backup: true, liveOverride: true, confirm: "REPAIR 2 ORDERS" },
+          plan: { version: 1, tenantId: T, live: true, dbFingerprint: "fp",
+                  orders: [{ class: "REPAIR" }, { class: "REPAIR_UNBILLED" }, { class: "PARTIAL" }] },
+          planSha, dbFingerprint: "fp", tenant: { id: T, live: true }, isAncestor: () => true,
+        });
+        const only = m.applyGate({
+          args: { apply: true, tenantId: T, plan: "p.json", confirmPlan: planSha, guardSha: "deadbee",
+                  backup: true, liveOverride: false },
+          plan: { version: 1, tenantId: T, live: false, dbFingerprint: "fp",
+                  orders: [{ class: "REPAIR_UNBILLED" }] },
+          planSha, dbFingerprint: "fp", tenant: { id: T, live: false }, isAncestor: () => true,
+        });
+        console.log(JSON.stringify({ ok: r.ok, phrase: r.phrase, onlyUnbilledOk: only.ok }));
+      `);
+      expect(out).toEqual({ ok: true, phrase: "REPAIR 2 ORDERS", onlyUnbilledOk: true });
+    });
+
+    it("describePlan prints a REPAIR_UNBILLED order like a REPAIR one plus each unbilled line (ids and qtys)", () => {
+      const lines: string[] = runModule(`
+        console.log(JSON.stringify(m.describePlan({ orders: [{
+          orderId: "o-9", class: "REPAIR_UNBILLED",
+          links: [{ invoiceItemId: "ii-1", orderItemId: "oi-1" }], counters: [],
+          unbilled: [{ orderItemId: "oi-2", qty: 4 }], review: [],
+        }] })));
+      `);
+      expect(lines).toEqual([
+        "order o-9 REPAIR_UNBILLED: 1 link, 0 counters, 1 unbilled line left for staff to bill",
+        "  link: invoice line ii-1 -> order line oi-1",
+        "  unbilled: order line oi-2 qty 4 (nothing is billed by the repair)",
+        "totals unchanged: 1 link and 0 counters on 1 order; no invoice amount, tax, total or status and no order total is written",
+      ]);
+    });
   });
 
   describe("applyGate: the B681 gate set, fail closed", () => {

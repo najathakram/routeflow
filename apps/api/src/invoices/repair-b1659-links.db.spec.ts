@@ -12,16 +12,45 @@
  *   R4  an invoice line edited between plan and apply: the re-verify skips the order
  *   R6  a write that would lower a counter (a line billed on a batch invoice): rolled back, listed
  *   R7  --apply without --confirm-plan, --guard-sha, the backup flag, or with a wrong sha: nothing written, non-zero
+ *   R8  a PAID invoice whose payments do not match its total: held (PAYMENT_MISMATCH), nothing written
+ *   RU-1..RU-4 (R-1710 part 2, --accept-unbilled): a listed order whose only residual is an unbilled gap is
+ *       REPAIR_UNBILLED; the split then bills exactly the gap; a QTY_DIFF line or an unflagged / foreign id never widens it
+ *       (RU-5, the after-state rollback, is pinned on the pure highOutcome in the script spec)
  */
+jest.mock("./invoice-pdf.service", () => ({
+  InvoicePdfService: jest.fn().mockImplementation(() => ({ getOrGenerate: jest.fn() })),
+}));
+jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
+
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { Test } from "@nestjs/testing";
+import type { InjectionToken, Provider } from "@nestjs/common";
 import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
 import { orderInvoiceMismatch } from "@routeflow/pricing";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
+import { InvoicesService } from "./invoices.service";
+import { InvoicePdfService } from "./invoice-pdf.service";
+import { PrismaService } from "../prisma/prisma.service";
+import { TenantContextService } from "../tenant/tenant-context.service";
+import { NumberingService } from "../import/numbering.service";
+import { RouteFlowGateway } from "../gateways/routeflow.gateway";
+import { EmailService } from "../email/email.service";
+import { SystemConfigService } from "../system-config/system-config.service";
+import { StorageService } from "../storage/storage.service";
+import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
+import { AuthorizationGuardService } from "../authorizations/authorization-guard.service";
+import { CreditNotesService } from "../credit-notes/credit-notes.service";
+import { MessagingService } from "../messaging/messaging.service";
+import { EntitlementsService } from "../billing/entitlements.service";
+import { CommissionEngineService } from "../sales-agents/commission-engine.service";
+import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
+import { EstimatesService } from "../estimates/estimates.service";
+import { entitlementAuthorityFromEntitlements } from "../testing/entitlement-authority-provider";
 import { FINGERPRINT_INCLUDE, invoiceFingerprint } from "./invoice-send-state";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -38,6 +67,9 @@ describeDb("B1659 repair-b1659-links.mjs on real Postgres (R1-R7)", () => {
   let pool: Pool;
   let seq = 0;
   let guardSha = "";
+  let appPrisma: PrismaService;
+  let tenantCtx: TenantContextService;
+  let invoices: InvoicesService;
   const tenantIds: string[] = [];
 
   beforeAll(async () => {
@@ -55,12 +87,62 @@ describeDb("B1659 repair-b1659-links.mjs on real Postgres (R1-R7)", () => {
       encoding: "utf8",
     }).trim();
     fs.mkdirSync(WORK, { recursive: true });
-  });
+
+    // the real InvoicesService (RU-2 bills the gap through the split, createPartialFromOrder), on the same database
+    tenantCtx = new TenantContextService();
+    appPrisma = new PrismaService(tenantCtx);
+    await appPrisma.$connect();
+    const stub = (provide: InjectionToken, useValue: unknown = {}): Provider => ({
+      provide,
+      useValue,
+    });
+    const module = await Test.createTestingModule({
+      providers: [
+        InvoicesService,
+        EstimatesService,
+        NumberingService,
+        stub(PrismaService, appPrisma),
+        stub(SellingRestrictionsService, { assertLinesSellable: jest.fn() }),
+        stub(SystemConfigService, {
+          get: jest.fn().mockResolvedValue(null),
+          getAll: jest.fn().mockResolvedValue({}),
+        }),
+        stub(EntitlementsService, { hasFlag: jest.fn().mockResolvedValue(false) }),
+        stub(RegulatedLedgerService, {
+          writeSaleEntries: jest.fn(),
+          reverseInvoiceEntries: jest.fn(),
+          settleRegulatedLedger: jest.fn().mockResolvedValue({ written: 0, amendedPeriod: null }),
+        }),
+        stub(AuthorizationGuardService, {
+          assertAuthorizedOrThrow: jest.fn().mockResolvedValue(undefined),
+          checkAuthorized: jest.fn().mockResolvedValue({ blocked: [] }),
+        }),
+        stub(CreditNotesService, {
+          autoApplyOldestCreditsInTx: jest
+            .fn()
+            .mockResolvedValue({ applied: 0, invoiceStatus: null }),
+          settleOrderCreditsInTx: jest.fn().mockResolvedValue({ applied: 0, unapplied: 0 }),
+          releaseInvoiceCreditsInTx: jest.fn().mockResolvedValue([]),
+        }),
+        entitlementAuthorityFromEntitlements,
+        ...[
+          RouteFlowGateway,
+          EmailService,
+          InvoicePdfService,
+          StorageService,
+          MessagingService,
+          CommissionEngineService,
+        ].map((provide) => stub(provide)),
+      ],
+    }).compile();
+    invoices = module.get(InvoicesService);
+  }, 120_000);
 
   afterAll(async () => {
     for (const tenantId of tenantIds) {
       await (async () => {
         await prisma.invoicePayment.deleteMany({ where: { invoice: { tenantId } } });
+        await (prisma as any).numberingSequence.deleteMany({ where: { tenantId } });
         await prisma.invoiceItem.deleteMany({ where: { tenantId } });
         await prisma.invoice.deleteMany({ where: { tenantId } });
         await prisma.orderItem.deleteMany({ where: { order: { tenantId } } });
@@ -72,6 +154,7 @@ describeDb("B1659 repair-b1659-links.mjs on real Postgres (R1-R7)", () => {
       })().catch(() => undefined);
     }
     fs.rmSync(WORK, { recursive: true, force: true });
+    await appPrisma?.$disconnect();
     await prisma?.$disconnect();
     await pool?.end();
   });
@@ -216,13 +299,19 @@ describeDb("B1659 repair-b1659-links.mjs on real Postgres (R1-R7)", () => {
     sha: string;
     stdout: string;
     body: {
-      orders: Array<{ orderId: string; class: string; links: unknown[]; reasons: string[] }>;
+      orders: Array<{
+        orderId: string;
+        class: string;
+        links: unknown[];
+        reasons: string[];
+        unbilled: Array<{ orderItemId: string; qty: number }>;
+      }>;
     };
   }
 
-  function dryRun(s: Seed, name: string): Plan {
+  function dryRun(s: Seed, name: string, extra: string[] = []): Plan {
     const out = path.join(WORK, `${name}.json`);
-    const r = run([`--tenant=${s.tenantId}`, "--out", out]);
+    const r = run([`--tenant=${s.tenantId}`, "--out", out, ...extra]);
     expect(r.stderr).not.toMatch(/Error|refus/i);
     expect(r.status).toBe(0);
     const sha = /plan sha256: ([0-9a-f]{64})/.exec(r.stdout)?.[1];
@@ -470,6 +559,156 @@ describeDb("B1659 repair-b1659-links.mjs on real Postgres (R1-R7)", () => {
     expect(run(applyArgs(s, plan)).status).not.toBe(0);
     expect(await linkOf(inv.itemIds[0])).toBeNull();
     expect(await counterOf(o.lineIds[0])).toBe(10);
+  });
+
+  // ---- R-1710 part 2: --accept-unbilled ------------------------------------------------------------------------
+
+  /** DELIVERED order: L1 (P1 x10) is billed 10 on an ISSUED invoice, its link lost; L2 (P2 x4) is on no invoice: the gap. */
+  async function seedGapOrder(s: Seed) {
+    const o = await seedOrder(s, "DELIVERED", [
+      { productId: s.p1, qty: 10, subtotal: 100, invoicedQty: 10 },
+      { productId: s.p2, qty: 4, subtotal: 40, invoicedQty: 0 },
+    ]);
+    const inv = await seedInvoice(s, o.orderId, "SENT", [
+      { productId: s.p1, description: "P1", qty: 10, subtotal: 100 },
+    ]);
+    return { ...o, ...inv };
+  }
+
+  const issuedShape = async (invoiceId: string) => {
+    const row = await prisma.invoice.findUnique({
+      where: { id: invoiceId },
+      include: { items: { orderBy: { id: "asc" } } },
+    });
+    return {
+      total: String(row!.total),
+      status: row!.status,
+      updatedAt: row!.updatedAt.toISOString(),
+      items: row!.items.map((i) => [i.id, i.description, String(i.qty), String(i.subtotal)]),
+    };
+  };
+
+  const splitGap = (s: Seed, orderId: string, lineId: string, qty: number) =>
+    tenantCtx.run(s.tenantId, () =>
+      invoices.createPartialFromOrder(orderId, { items: [{ orderItemId: lineId, qty }] } as any),
+    );
+
+  it("RU-1: without --accept-unbilled the gap order is PARTIAL and nothing is planned; --orders alone does not widen it; the split is refused", async () => {
+    const s = await seedTenant();
+    const o = await seedGapOrder(s);
+    for (const extra of [[], ["--orders", o.orderId]]) {
+      const plan = dryRun(s, `ru1-${extra.length}`, extra);
+      expect(plan.body.orders).toHaveLength(1);
+      expect(plan.body.orders[0]).toMatchObject({
+        orderId: o.orderId,
+        class: "PARTIAL",
+        links: [],
+        unbilled: [],
+      });
+    }
+    // today's dead end: the split names the unlinked exact line and refuses
+    await expect(splitGap(s, o.orderId, o.lineIds[1], 4)).rejects.toMatchObject({
+      response: { code: "ORDER_INVOICES_NEED_REVIEW" },
+    });
+  });
+
+  it("RU-2: listed, the order is REPAIR_UNBILLED; apply links and keeps the counters; the split then bills exactly the gap; the issued invoice is unchanged", async () => {
+    const s = await seedTenant();
+    const o = await seedGapOrder(s);
+    const issuedBefore = await issuedShape(o.invoiceId);
+    const stateBefore = await invoiceState(o.invoiceId);
+
+    const plan = dryRun(s, "ru2", ["--orders", o.orderId, "--accept-unbilled", o.orderId]);
+    expect(plan.body.orders[0]).toMatchObject({
+      orderId: o.orderId,
+      class: "REPAIR_UNBILLED",
+      unbilled: [{ orderItemId: o.lineIds[1], qty: 4 }],
+    });
+    expect(plan.stdout).toContain(
+      `order ${o.orderId} REPAIR_UNBILLED: 1 link, 0 counters, 1 unbilled line`,
+    );
+    expect(plan.stdout).toContain(`unbilled: order line ${o.lineIds[1]} qty 4`);
+    // the plan and the printout carry ids, codes and quantities only
+    expect(JSON.stringify(plan.body)).not.toMatch(/B1659|P1 |P2 |@example/);
+    // read-only dry run
+    expect(await linkOf(o.itemIds[0])).toBeNull();
+
+    const r = run([...applyArgs(s, plan)]);
+    expect(r.status).toBe(0);
+    expect(outcomes(plan)).toEqual({ [o.orderId]: "REPAIRED" });
+    expect(await linkOf(o.itemIds[0])).toBe(o.lineIds[0]);
+    expect(await counterOf(o.lineIds[0])).toBe(10);
+    expect(await counterOf(o.lineIds[1])).toBe(0);
+    // after: exactly the gap, nothing else
+    const after = await mismatch(s, o.orderId);
+    expect(after?.findings.map((f) => `${f.code}:${f.orderItemId}`)).toEqual([
+      `DELIVERED_UNBILLED:${o.lineIds[1]}`,
+    ]);
+    // the repair billed nothing: still one invoice, the issued one, byte-for-byte
+    expect(await prisma.invoice.count({ where: { orderId: o.orderId } })).toBe(1);
+    expect(await issuedShape(o.invoiceId)).toEqual(issuedBefore);
+    expect(await invoiceState(o.invoiceId)).toEqual(stateBefore);
+
+    // the split (POST from-order/:id/partial) now succeeds and its draft bills exactly the gap
+    const draft: any = await splitGap(s, o.orderId, o.lineIds[1], 4);
+    expect(draft.status).toBe("DRAFT");
+    const items = await prisma.invoiceItem.findMany({ where: { invoiceId: draft.id } });
+    expect(items).toHaveLength(1);
+    expect(items[0].orderItemId).toBe(o.lineIds[1]);
+    expect(Number(items[0].qty)).toBe(4);
+    expect(await counterOf(o.lineIds[1])).toBe(4);
+    expect(await mismatch(s, o.orderId)).toBeNull();
+    // and the issued invoice is still untouched
+    expect(await issuedShape(o.invoiceId)).toEqual(issuedBefore);
+  });
+
+  it("RU-3: listed, but an invoice line is QTY_DIFF: the order stays PARTIAL and is not written", async () => {
+    const s = await seedTenant();
+    const o = await seedOrder(s, "DELIVERED", [
+      { productId: s.p1, qty: 10, subtotal: 100, invoicedQty: 10 },
+      { productId: s.p2, qty: 10, subtotal: 100, invoicedQty: 6 },
+    ]);
+    const inv = await seedInvoice(s, o.orderId, "SENT", [
+      { productId: s.p1, description: "P1", qty: 10, subtotal: 100 },
+      { productId: s.p2, description: "P2", qty: 6, subtotal: 60 },
+    ]);
+    const plan = dryRun(s, "ru3", ["--orders", o.orderId, "--accept-unbilled", o.orderId]);
+    expect(plan.body.orders[0]).toMatchObject({ class: "PARTIAL", links: [], unbilled: [] });
+    expect(run(applyArgs(s, plan)).status).not.toBe(0); // nothing to apply
+    expect(await linkOf(inv.itemIds[0])).toBeNull();
+    expect(await linkOf(inv.itemIds[1])).toBeNull();
+    expect([await counterOf(o.lineIds[0]), await counterOf(o.lineIds[1])]).toEqual([10, 6]);
+  });
+
+  it("RU-4: --accept-unbilled naming an unflagged order, another tenant's order, an unknown id, or an id outside --orders: exit 1, no plan, nothing written", async () => {
+    const s = await seedTenant();
+    const flagged = await seedGapOrder(s);
+    const clean = await seedOrder(s, "DELIVERED", [
+      { productId: s.p1, qty: 10, subtotal: 100, invoicedQty: 10 },
+    ]);
+    await seedInvoice(s, clean.orderId, "SENT", [
+      { productId: s.p1, description: "P1", qty: 10, subtotal: 100, orderItemId: clean.lineIds[0] },
+    ]);
+    const other = await seedTenant();
+    const foreign = await seedGapOrder(other);
+
+    const cases: Array<[string, string[]]> = [
+      ["unflagged", ["--accept-unbilled", `${flagged.orderId},${clean.orderId}`]],
+      ["foreign", ["--accept-unbilled", `${flagged.orderId},${foreign.orderId}`]],
+      ["unknown", ["--accept-unbilled", randomUUID()]],
+      ["outside-orders", ["--orders", clean.orderId, "--accept-unbilled", flagged.orderId]],
+    ];
+    for (const [name, extra] of cases) {
+      const out = path.join(WORK, `ru4-${name}.json`);
+      const r = run([`--tenant=${s.tenantId}`, "--out", out, ...extra]);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toMatch(/refusing/);
+      expect(fs.existsSync(out)).toBe(false);
+    }
+    // nothing moved on either tenant, and a listed id never leaked into another tenant's order
+    expect(await linkOf(flagged.itemIds[0])).toBeNull();
+    expect(await linkOf(foreign.itemIds[0])).toBeNull();
+    expect(await counterOf(flagged.lineIds[1])).toBe(0);
   });
 
   it("R7: --apply without --confirm-plan, --guard-sha or the backup flag, or with a wrong sha, writes nothing and exits non-zero", async () => {
