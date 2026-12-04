@@ -16,20 +16,22 @@ jest.mock("@/lib/api-client", () => ({
 }));
 
 let mockReturn: Return | undefined;
+let mockAddon = true;
 const mockCancelMutate = jest.fn();
+const mockRefundMutate = jest.fn();
 jest.mock("@/lib/api/returns", () => ({
   useReturn: () => ({ data: mockReturn, isLoading: false, isError: false }),
   useApproveReturn: () => ({ mutate: jest.fn(), isPending: false }),
   useRejectReturn: () => ({ mutate: jest.fn(), isPending: false }),
   useMarkReturnInTransit: () => ({ mutate: jest.fn(), isPending: false }),
   useMarkReturnReceived: () => ({ mutate: jest.fn(), isPending: false }),
-  useProcessRefund: () => ({ mutate: jest.fn(), isPending: false }),
+  useProcessRefund: () => ({ mutate: mockRefundMutate, isPending: false }),
   useCancelReturn: () => ({ mutate: mockCancelMutate, isPending: false }),
 }));
 // B1660: the undo needs the inline-returns addon and the ORDERS group (an OPERATOR's).
 jest.mock("@/lib/api/tobacco", () => ({
   ...jest.requireActual("@/lib/api/tobacco"),
-  useHasAddon: () => true,
+  useHasAddon: () => mockAddon,
 }));
 jest.mock("@/lib/api/my-permissions", () => ({
   ...jest.requireActual("@/lib/api/my-permissions"),
@@ -175,6 +177,111 @@ describe("ReturnDetailPage (#2406)", () => {
     renderWithProviders(<ReturnDetailPage />);
     expect(await screen.findByRole("heading", { name: "R-100" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Undo this return" })).not.toBeInTheDocument();
+  });
+
+  it("B1660 C-10: an INLINE return paid back in cash says why it can't be undone (the sheet's own words); a CUSTOMER keeps the plain line", async () => {
+    const cash = {
+      ...baseReturn,
+      kind: "INLINE",
+      status: "REFUNDED",
+      refundAmount: 708,
+      refundMethod: "EXTERNAL_REFUND",
+      refundTender: "CASH",
+      refundedAt: "2026-12-01T10:00:00.000Z",
+    } as unknown as Return;
+    mockReturn = cash;
+    const view = renderWithProviders(<ReturnDetailPage />);
+    expect(
+      await screen.findByText(
+        "This return was paid back in cash, card or check, so it can't be undone here.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Return fully processed.")).not.toBeInTheDocument();
+    view.unmount();
+
+    seedSession("CUSTOMER");
+    renderWithProviders(<ReturnDetailPage />);
+    expect(await screen.findByText("Return fully processed.")).toBeInTheDocument();
+    expect(screen.queryByText(/can't be undone here/)).not.toBeInTheDocument();
+  });
+
+  it("B1660 PR-2b: STANDARD refunded to credit: 'Undo this return' replaces 'Return fully processed.'; in cash: why, no button; CUSTOMER: neither", async () => {
+    const byCredit = {
+      ...baseReturn,
+      kind: "STANDARD",
+      status: "REFUNDED",
+      refundAmount: 20,
+      refundMethod: "CREDIT_NOTE",
+      creditNoteId: "cn-1",
+      creditNote: { id: "cn-1", creditNoteNumber: "CN-0001", amount: 20, status: "ISSUED" },
+    } as unknown as Return;
+    mockReturn = byCredit;
+    const view = renderWithProviders(<ReturnDetailPage />);
+    expect(await screen.findByRole("button", { name: "Undo this return" })).toBeEnabled();
+    expect(screen.queryByText("Return fully processed.")).not.toBeInTheDocument();
+    view.unmount();
+
+    mockReturn = {
+      ...byCredit,
+      refundMethod: "EXTERNAL_REFUND",
+      refundTender: "CASH",
+      refundedAt: "2026-12-01T10:00:00.000Z",
+      creditNoteId: undefined,
+      creditNote: undefined,
+    } as unknown as Return;
+    const cash = renderWithProviders(<ReturnDetailPage />);
+    expect(await screen.findByText(/paid back in cash, card or check/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Undo this return" })).not.toBeInTheDocument();
+    cash.unmount();
+
+    seedSession("CUSTOMER");
+    mockReturn = byCredit;
+    renderWithProviders(<ReturnDetailPage />);
+    expect(await screen.findByRole("heading", { name: "R-100" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Undo this return" })).not.toBeInTheDocument();
+  });
+
+  // pc-7 on #5046: POST /returns/:id/undo and GET undo-preview carry no add-on gate; only the INLINE cancel still does (until PR-5).
+  it("B1660 PR-2b: with the inline-returns add-on OFF, a STANDARD return still gets 'Undo this return'; an INLINE one gets the support line", async () => {
+    mockAddon = false;
+    try {
+      const byCredit = {
+        ...baseReturn,
+        status: "REFUNDED",
+        refundAmount: 20,
+        refundMethod: "CREDIT_NOTE",
+        creditNoteId: "cn-1",
+        creditNote: { id: "cn-1", creditNoteNumber: "CN-0001", amount: 20, status: "ISSUED" },
+      };
+      mockReturn = { ...byCredit, kind: "STANDARD" } as unknown as Return;
+      const view = renderWithProviders(<ReturnDetailPage />);
+      expect(await screen.findByRole("button", { name: "Undo this return" })).toBeEnabled();
+      expect(screen.queryByText(/contact support/i)).not.toBeInTheDocument();
+      view.unmount();
+
+      mockReturn = { ...byCredit, kind: "INLINE" } as unknown as Return;
+      renderWithProviders(<ReturnDetailPage />);
+      expect(await screen.findByText("Contact support to undo this return.")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Undo this return" })).not.toBeInTheDocument();
+    } finally {
+      mockAddon = true;
+    }
+  });
+
+  it("B1660 PR-2b: a resolve that fails with no code shows fixed copy, never the server's text", async () => {
+    mockRefundMutate.mockImplementation((_vars: unknown, opts: any) =>
+      opts.onError({ response: { status: 500, data: { message: "RAW SERVER TEXT" } } }),
+    );
+    mockReturn = { ...baseReturn, kind: "STANDARD", status: "RECEIVED" } as Return;
+    const user = userEvent.setup();
+    renderWithProviders(<ReturnDetailPage />);
+    await user.click(await screen.findByRole("button", { name: "Resolve Return" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    await user.click(dialog.getByRole("button", { name: "Resolve Return" }));
+    expect(
+      await screen.findByText("Couldn't resolve this return. Nothing was changed."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("RAW SERVER TEXT")).not.toBeInTheDocument();
   });
 
   // m8 pin: a held INLINE return (stock never moved, no memo yet) can still be undone.

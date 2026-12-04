@@ -42,6 +42,13 @@ import {
 } from "@routeflow/pricing";
 import { returnedPiecesByProduct } from "./returns-pieces.util";
 import { DEAD_RETURN_STATUSES } from "./return-statuses";
+import { NO_RESTOCK_REASONS } from "./returns.service";
+import {
+  lineTakeRefusal,
+  loadLineCredits,
+  toHeadroomLine,
+  type HeadroomLine,
+} from "../credit-notes/line-credit-headroom";
 import {
   allocateReturnedPieces,
   applyCreditOverride,
@@ -146,6 +153,14 @@ export function creditOverridesOf(
   return out;
 }
 
+/** B1660 PR-3c A2: one line of a named invoice, with what the Credit memo form may still take on it (pieces; 0 = fully credited). */
+export interface MemoInvoiceLine {
+  invoiceItemId: string;
+  invoiceNumber: string;
+  productId: string | null;
+  leftToCredit: number;
+}
+
 @Injectable()
 export class InlineReturnsQuoteService {
   constructor(
@@ -160,6 +175,8 @@ export class InlineReturnsQuoteService {
   async quote(
     dto: QuoteInlineReturnDto,
     user: JwtPayload,
+    // B1660 PR-3a: the Credit memo door asks for the five form fields; the gated order-entry and driver quote does not, so it pays no extra reads.
+    opts: { memoFields?: boolean } = {},
   ): Promise<
     QuoteBreakdown & {
       productBreakdown: Record<string, QuoteBreakdown>;
@@ -168,6 +185,9 @@ export class InlineReturnsQuoteService {
       paidMethods: string[];
       paidWithStoreCredit: boolean;
       customerIsWalkIn: boolean;
+      carryingOrderId?: string | null;
+      noProductsReason?: "NO_SALES" | "ORDERLESS_INVOICES" | null;
+      invoiceLines?: MemoInvoiceLine[];
     }
   > {
     const db = this.prisma.forTenant();
@@ -190,12 +210,137 @@ export class InlineReturnsQuoteService {
     ]);
     return {
       ...priced,
+      ...(opts.memoFields ? await this.memoFields(db, dto, priced) : {}),
       // F4/F5: paid in full AND none of it paid with store credit (store credit is never turned into cash) AND worth money
       canRefund: canRefundRole(user.role) && sourcesAreRefundable(source) && priced.total > 0.001,
       paidInFull: source.paidInFull,
       paidMethods: source.paidMethods,
       paidWithStoreCredit: source.paidWithStoreCredit,
       customerIsWalkIn: customer?.isWalkIn === true,
+    };
+  }
+
+  /**
+   * B1660 PR-3a: what the Credit memo form needs, additive (no price, tax or matching rule changes here). Per chunk: the source
+   * invoice's number, `leftToCredit` (pieces, from the capture's own per-line counter: the whole invoice's lines read like
+   * `assertWithinLineHeadroom` does, then `loadLineCredits` + `lineTakeRefusal`) and the capture's restock default. Top level:
+   * the order a capture can carry the memo on (the first matched sale's order, else the customer's newest order that is not
+   * cancelled: the capture's own carrying-order checks), and, when there is none, why.
+   */
+  private async memoFields(
+    db: any,
+    dto: QuoteInlineReturnDto,
+    priced: QuoteBreakdown & { productBreakdown: Record<string, QuoteBreakdown> },
+  ) {
+    const all = [priced, ...Object.values(priced.productBreakdown)].flatMap((b) => b.chunks);
+    const itemIds = [...new Set(all.map((c) => c.sourceInvoiceItemId).filter(Boolean))];
+    const src: Array<{ id: string; invoiceId: string; invoice: { invoiceNumber: string } }> =
+      itemIds.length === 0
+        ? []
+        : await db.invoiceItem.findMany({
+            where: { id: { in: itemIds } },
+            select: { id: true, invoiceId: true, invoice: { select: { invoiceNumber: true } } },
+          });
+    const left = new Map<string, number>();
+    // PR-3c A2: when an invoice is named, the SAME read below also covers that order's non-void invoices, fully credited lines
+    // included, so the form can list each line's "up to N" from the one counter (no second sum, L-425).
+    const orderInvoices: Array<{ id: string; invoiceNumber: string }> = dto.sourceOrderId
+      ? await db.invoice.findMany({
+          where: { orderId: dto.sourceOrderId, status: { not: InvoiceStatus.VOID } },
+          select: { id: true, invoiceNumber: true },
+          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        })
+      : [];
+    const linesOf = new Map<string, HeadroomLine[]>();
+    for (const invoiceId of new Set([
+      ...src.map((r) => r.invoiceId),
+      ...orderInvoices.map((i) => i.id),
+    ])) {
+      const lines = (
+        await db.invoiceItem.findMany({
+          where: { invoiceId },
+          select: {
+            id: true,
+            orderItemId: true,
+            productId: true,
+            subtotal: true,
+            qty: true,
+            boxes: true,
+            unitsPerBox: true,
+            pieces: true,
+            product: { select: { unitsPerBox: true } },
+          },
+          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        })
+      ).map(toHeadroomLine);
+      linesOf.set(invoiceId, lines);
+      const credited = await loadLineCredits(db, invoiceId, lines);
+      for (const line of lines) {
+        // The capture's own helper, read for BOTH halves: qty room, and (a line that has money) the money room it also binds on.
+        // A line whose money is used up takes nothing, whatever qty it has left (SA 02:12Z, L-425). No price math here.
+        const probe = lineTakeRefusal(line, credited, { qty: Infinity, amount: 0 });
+        const moneyUsedUp = line.subtotal > 0 && (probe?.remainingAmount ?? 0) <= 0;
+        const room = moneyUsedUp ? 0 : (probe?.remainingQty ?? 0);
+        left.set(line.id, Math.round(room * (line.piecesPerQty ?? 1) * 1000) / 1000);
+      }
+    }
+    const numberOf = new Map(src.map((r) => [r.id, r.invoice.invoiceNumber]));
+    const enrich = (c: PricedChunk): PricedChunk => {
+      const reason = dto.items.find((i) => i.productId === c.productId)?.reason ?? dto.reason;
+      return {
+        ...c,
+        sourceInvoiceNumber: (c.sourceInvoiceItemId && numberOf.get(c.sourceInvoiceItemId)) || null,
+        leftToCredit: c.sourceInvoiceItemId ? (left.get(c.sourceInvoiceItemId) ?? null) : null,
+        restockDefault: !c.neverSold && !NO_RESTOCK_REASONS.has(reason ?? "EXCESS_ORDER"),
+      };
+    };
+    const live = { customerId: dto.customerId, status: { not: OrderStatus.CANCELLED } };
+    const first = priced.chunks.find((c) => c.sourceOrderId)?.sourceOrderId;
+    const carrying =
+      (first &&
+        (await db.order.findFirst({ where: { ...live, id: first }, select: { id: true } }))) ||
+      (await db.order.findFirst({
+        where: live,
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        select: { id: true },
+      }));
+    const carryingOrderId: string | null = carrying?.id ?? null;
+    const hasInvoices =
+      !carryingOrderId &&
+      (await db.invoice.count({
+        // only invoices with no order behind them: a customer whose orders are all cancelled is not "orderless"
+        where: {
+          customerId: dto.customerId,
+          orderId: null,
+          status: { not: InvoiceStatus.VOID },
+        },
+      })) > 0;
+    return {
+      chunks: priced.chunks.map(enrich),
+      productBreakdown: Object.fromEntries(
+        Object.entries(priced.productBreakdown).map(([k, b]) => [
+          k,
+          { ...b, chunks: b.chunks.map(enrich) },
+        ]),
+      ),
+      carryingOrderId,
+      noProductsReason: carryingOrderId
+        ? null
+        : hasInvoices
+          ? ("ORDERLESS_INVOICES" as const)
+          : ("NO_SALES" as const),
+      ...(dto.sourceOrderId
+        ? {
+            invoiceLines: orderInvoices.flatMap((inv) =>
+              (linesOf.get(inv.id) ?? []).map((l) => ({
+                invoiceItemId: l.id,
+                invoiceNumber: inv.invoiceNumber,
+                productId: l.productId,
+                leftToCredit: left.get(l.id) ?? 0,
+              })),
+            ),
+          }
+        : {}),
     };
   }
 

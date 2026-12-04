@@ -423,14 +423,21 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
       // construction, not waived.
       state: "enforced",
       added: "2026-09-16",
+      // B1660: exactly the handlers carrying the key, pinned to the source scan (addon-gate-registry.spec.ts P1i).
       routes: [
+        "POST /returns/inline/:id/approve",
+        "POST /returns/inline/:id/cancel",
+        "POST /returns/inline/:id/refund",
+        "POST /returns/inline/:id/reject",
+        "POST /returns/inline/:id/store-credit",
+        "POST /returns/inline/capture",
         "POST /returns/inline/quote",
-        "POST /orders/:id/inline-returns (PR-1d)",
-        "POST /returns/inline/:id/* (PR-1c/1d)",
       ],
       grantPath:
         "Default-granted to every tenant whose plan carries flag.returns (owner ruling " +
-        '2026-09-28); remove per tenant with a DENY override (addonKey "orders_inline_returns")',
+        '2026-09-28); remove per tenant with a DENY override (addonKey "orders_inline_returns"). ' +
+        'Owner ruling 2026-12-04 ("All plans"; "Undo is never gated"): the Credit memo routes and the staff undo run on ' +
+        "the same engine and do not carry this key; see UNGATED_INLINE_RETURN_DOORS.",
       backfill:
         'New feature 2026-09-16; zero existing users. Owner ruling 2026-09-28 ("On for ' +
         'everyone"): defaultGranted, so no TenantAddon row is needed and none is backfilled — ' +

@@ -23,6 +23,11 @@ jest.mock("@/lib/api/returns", () => ({
 }));
 let mockPreview: any;
 let mockPreviewError = false;
+let mockDenied: string[] = [];
+jest.mock("@/lib/api/my-permissions", () => ({
+  ...jest.requireActual("@/lib/api/my-permissions"),
+  useDeniedGroups: () => mockDenied,
+}));
 const mockRefetchPreview = jest.fn();
 jest.mock("@/lib/api/credit-notes", () => ({
   ...jest.requireActual("@/lib/api/credit-notes"),
@@ -157,6 +162,187 @@ describe("UndoReturnSheet (B1660 PR-1)", () => {
     expect(sheet.queryByRole("button", { name: "Undo return" })).not.toBeInTheDocument();
     expect(sheet.getByTestId("undo-exit-close")).toBeInTheDocument();
     expect(sheet.queryByText(/will owe/)).not.toBeInTheDocument();
+  });
+
+  it("B1660 smooth-it 1 (R8 'instead'): a written-off invoice shows only the written-off line: no 'credit is taken back', no stock lines", async () => {
+    mockReturn = inlineReturn({ items: [itemA(true)] as Return["items"] });
+    mockPreview = {
+      ...mockPreview,
+      invoices: [
+        {
+          invoiceId: "inv-4",
+          invoiceNumber: "INV-4",
+          amount: 20,
+          statusBefore: "WRITTEN_OFF",
+          statusAfter: "WRITTEN_OFF",
+        },
+      ],
+    };
+    openSheet();
+    const sheet = within(await screen.findByRole("dialog"));
+    expect(sheet.getByText(/written-off invoice \(INV-4\)/)).toBeInTheDocument();
+    expect(sheet.queryByText(/credit is taken back/)).not.toBeInTheDocument();
+    expect(sheet.queryByText(/go back out of stock/)).not.toBeInTheDocument();
+    expect(sheet.queryByText("Nothing goes in or out of stock.")).not.toBeInTheDocument();
+  });
+
+  it("B1660 smooth-it 2: while the return is still loading, the sheet does not claim 'Nothing goes in or out of stock.'", async () => {
+    mockReturn = undefined;
+    openSheet();
+    const sheet = within(await screen.findByRole("dialog"));
+    expect(sheet.queryByText("Nothing goes in or out of stock.")).not.toBeInTheDocument();
+    expect(sheet.queryByText(/credit is taken back/)).not.toBeInTheDocument();
+    expect(sheet.getByText("Checking what this changes…")).toBeInTheDocument();
+    expect(sheet.getByRole("button", { name: "Undo return" })).toBeDisabled();
+  });
+
+  it("B1660 r2-a #2: while loading, a written-off preview shows only 'Checking what this changes…', never beside the refusal", async () => {
+    mockReturn = undefined;
+    mockPreview = {
+      ...mockPreview,
+      invoices: [
+        {
+          invoiceId: "inv-4",
+          invoiceNumber: "INV-4",
+          amount: 20,
+          statusBefore: "WRITTEN_OFF",
+          statusAfter: "WRITTEN_OFF",
+        },
+      ],
+    };
+    openSheet();
+    const sheet = within(await screen.findByRole("dialog"));
+    expect(sheet.getByText("Checking what this changes…")).toBeInTheDocument();
+    expect(sheet.queryByText(/written-off invoice/)).not.toBeInTheDocument();
+  });
+
+  it("B1660 r2-a #3: while loading, the title has no stray space and no empty number", async () => {
+    mockReturn = undefined;
+    const view = renderWithProviders(
+      <UndoReturnSheet open onClose={jest.fn()} returnId="r1" creditNoteId="cn-1" from="memo" />,
+    );
+    expect(await screen.findByText("Undo credit memo?")).toBeInTheDocument();
+    view.unmount();
+    openSheet();
+    expect(await screen.findByText("Undo return?")).toBeInTheDocument();
+  });
+
+  describe("B1660 PR-2b: a STANDARD return (lines from GET returns/:id/undo-preview)", () => {
+    const get = apiClient.get as jest.Mock;
+    const standardPreview = {
+      returnId: "r1",
+      creditNoteId: "cn-1",
+      creditNoteNumber: "CN-0001",
+      creditRemoved: 20,
+      invoices: [{ invoiceId: "inv-9", invoiceNumber: "INV-9", amount: 20 }],
+      stock: [{ productId: "p-a", quantity: 3 }],
+    };
+    const openStandard = () =>
+      renderWithProviders(
+        <UndoReturnSheet
+          open
+          onClose={jest.fn()}
+          returnId="r1"
+          creditNoteId="cn-1"
+          kind="STANDARD"
+        />,
+      );
+    beforeEach(() => {
+      get.mockReset();
+      get.mockResolvedValue({ data: standardPreview });
+      mockReturn = inlineReturn({ kind: "STANDARD", items: [itemA(true)] as Return["items"] });
+      // the INLINE source must stay unread: its (different) invoice would show if the sheet used it
+      mockPreview = {
+        ...mockPreview,
+        invoices: [
+          {
+            invoiceId: "x",
+            invoiceNumber: "INV-WRONG",
+            amount: 1,
+            statusBefore: "PAID",
+            statusAfter: "SENT",
+          },
+        ],
+      };
+    });
+
+    it("the lines come from undo-preview, and confirm posts POST /returns/r1/undo once on a double click", async () => {
+      // a request still in flight when the second press lands (the sheet closes only once it settles)
+      let settle: (v: unknown) => void = () => undefined;
+      post.mockReturnValue(new Promise((resolve) => (settle = resolve)));
+      const user = userEvent.setup();
+      openStandard();
+      const sheet = within(await screen.findByRole("dialog"));
+      expect(await sheet.findByText("The $20.00 credit is taken back.")).toBeInTheDocument();
+      expect(sheet.getByText("3 pieces of Item A go back out of stock")).toBeInTheDocument();
+      expect(sheet.getByText("INV-9 will owe $20.00 again.")).toBeInTheDocument();
+      expect(sheet.queryByText(/INV-WRONG/)).not.toBeInTheDocument();
+      expect(get).toHaveBeenCalledWith("/returns/r1/undo-preview");
+      await user.dblClick(sheet.getByRole("button", { name: "Undo return" }));
+      await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+      expect(post).toHaveBeenCalledWith("/returns/r1/undo", {});
+      settle({ data: { id: "r1", status: "CANCELLED" } });
+    });
+
+    it.each([
+      [API_ERROR_CODES.RETURN_UNDO_CREDIT_PENDING, /still being made/, "Try again"],
+      [API_ERROR_CODES.RETURN_UNDO_LEGACY, /too old to undo here/, "Close"],
+      [API_ERROR_CODES.RETURN_UNDO_NOTHING_BILLED, /Nothing was billed/, "Adjust stock"],
+      [API_ERROR_CODES.RETURN_UNDO_WRITTEN_OFF, /written off/, "Close"],
+    ])(
+      "%s: fixed copy and exactly one exit (%s), never the server's text",
+      async (code, copy, exit) => {
+        get.mockRejectedValue(coded(409, code));
+        openStandard();
+        const sheet = within(await screen.findByRole("dialog"));
+        expect(await sheet.findByText(copy)).toBeInTheDocument();
+        expect(sheet.queryByText("RAW SERVER TEXT")).not.toBeInTheDocument();
+        expect(sheet.queryByRole("button", { name: "Undo return" })).not.toBeInTheDocument();
+        expect(sheet.queryByRole("button", { name: "Keep it" })).not.toBeInTheDocument();
+        const exitControl =
+          exit === "Adjust stock"
+            ? sheet.getByRole("link", { name: exit })
+            : exit === "Close"
+              ? sheet.getByTestId("undo-exit-close") // the modal's own X is also named Close
+              : sheet.getByRole("button", { name: exit });
+        expect(exitControl).toBeInTheDocument();
+        if (exit === "Adjust stock") expect(exitControl).toHaveAttribute("href", "/inventory");
+      },
+    );
+
+    it("NOTHING_BILLED with the catalog group denied: no 'Adjust stock' link to a page the operator can't open, a Close instead", async () => {
+      mockDenied = ["CATALOG"];
+      try {
+        get.mockRejectedValue(coded(409, API_ERROR_CODES.RETURN_UNDO_NOTHING_BILLED));
+        openStandard();
+        const sheet = within(await screen.findByRole("dialog"));
+        expect(await sheet.findByText(/Nothing was billed/)).toBeInTheDocument();
+        expect(sheet.queryByRole("link", { name: "Adjust stock" })).not.toBeInTheDocument();
+        expect(sheet.getByTestId("undo-exit-close")).toBeInTheDocument();
+      } finally {
+        mockDenied = [];
+      }
+    });
+
+    it("a code the undo itself answers (the race after the preview) shows the same copy", async () => {
+      post.mockRejectedValueOnce(coded(409, API_ERROR_CODES.RETURN_UNDO_NOTHING_BILLED));
+      const user = userEvent.setup();
+      openStandard();
+      const sheet = within(await screen.findByRole("dialog"));
+      await user.click(await sheet.findByRole("button", { name: "Undo return" }));
+      expect(await sheet.findByText(/Nothing was billed/)).toBeInTheDocument();
+      expect(sheet.getByRole("link", { name: "Adjust stock" })).toBeInTheDocument();
+    });
+
+    it("PENDING: 'Try again' re-reads the preview and the Undo button comes back", async () => {
+      get.mockRejectedValueOnce(coded(409, API_ERROR_CODES.RETURN_UNDO_CREDIT_PENDING));
+      const user = userEvent.setup();
+      openStandard();
+      const sheet = within(await screen.findByRole("dialog"));
+      await user.click(await sheet.findByRole("button", { name: "Try again" }));
+      expect(await sheet.findByRole("button", { name: "Undo return" })).toBeEnabled();
+      expect(get).toHaveBeenCalledTimes(2);
+    });
   });
 
   it("M2: an uncoded 400 on an already cancelled return: 'This return was already undone.', Close exit, no toast", async () => {

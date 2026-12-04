@@ -179,7 +179,12 @@ const CHECKS = [
     name: "payment-on-dead-invoice",
     severity: "critical",
     explain:
-      "non-VOID CREDIT_NOTE/ADVANCE payment applied to a VOID or WRITTEN_OFF invoice (B66/B67)",
+      "live CREDIT_NOTE/ADVANCE payment on a VOID invoice, or on a WRITTEN_OFF invoice created AFTER the write-off (B66/B67); credit applied before the write-off is legitimate",
+    // B1665: a write-off covers only what is still owed after every payment (writeOffInTx), so credit applied BEFORE it paid real
+    // money on the invoice and is fine. Only credit created AFTER writtenOffAt is the B67 footprint. A void releases every wallet
+    // application first, so a live row on a VOID invoice is always wrong. WRITTEN_OFF invoices with writtenOffAt NULL (undated:
+    // legacy rows from before SA-1050, or an imported WRITTEN_OFF invoice, since import.service.ts leaves writtenOffAt NULL)
+    // cannot be dated: they are reported by payment-on-undated-writeoff below.
     sql: (t) => `
       SELECT x.id, x.amount::float8 AS amount, i.status::text AS invoice_status
       FROM "InvoicePayment" x
@@ -187,9 +192,28 @@ const CHECKS = [
       -- not VOID on purpose (W-1505): a CREDIT_NOTE/ADVANCE row is written PAID by default and
       -- any live row has already drawn the wallet, so a DRAFT/PENDING one on a dead invoice is
       -- still money parked on it.
-      WHERE x.status <> 'VOID' ${t}
+      WHERE x.status <> 'VOID'
         AND x.method IN ('CREDIT_NOTE','ADVANCE')
-        AND i.status IN ('VOID','WRITTEN_OFF')`,
+        AND (
+          i.status = 'VOID'
+          OR (i.status = 'WRITTEN_OFF'
+              AND i."writtenOffAt" IS NOT NULL
+              AND x."createdAt" > i."writtenOffAt")
+        ) ${t}`,
+  },
+  {
+    name: "payment-on-undated-writeoff",
+    severity: "high",
+    explain:
+      "undated write-off (writtenOffAt NULL: legacy rows from before SA-1050, or an imported WRITTEN_OFF invoice, since import.service.ts leaves writtenOffAt NULL) carrying a live CREDIT_NOTE/ADVANCE payment, kept visible: it may be fine (credit applied before the write-off) or a B67 footprint (credit applied after), and it cannot be told apart without a date",
+    sql: (t) => `
+      SELECT x.id, x.amount::float8 AS amount, i.status::text AS invoice_status
+      FROM "InvoicePayment" x
+      JOIN "Invoice" i ON i.id = x."invoiceId"
+      WHERE x.status <> 'VOID'
+        AND x.method IN ('CREDIT_NOTE','ADVANCE')
+        AND i.status = 'WRITTEN_OFF'
+        AND i."writtenOffAt" IS NULL ${t}`,
   },
   // ── Invoice arithmetic ─────────────────────────────────────────────────────
   {
@@ -349,7 +373,7 @@ const CHECKS = [
     name: "return-memo-amount-drift",
     severity: "high",
     explain:
-      "a live return's credit memo amount differs from Return.refundAmount (cents); a NULL refundAmount on a memo-linked live return counts as drift",
+      "a live return's credit memo amount differs from Return.refundAmount (cents); a NULL refundAmount on a memo-linked live return counts as drift. Old rows with a NULL refundAmount will show up as drift on the first run against a production-sized database: expect them as legacy noise, and read the verbose row's refund_amount=null to tell them apart from a real amount difference",
     sql: (t) => `
       SELECT x.id, x.status, cn.id AS credit_note_id, cn.amount::float8 AS memo_amount,
              x."refundAmount"::float8 AS refund_amount
