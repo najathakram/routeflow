@@ -62,6 +62,8 @@ import { assertPayable } from "../invoices/invoice-send-guard";
 import { statusFromPayments } from "../invoices/invoice-status";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import { openBalancesByCustomer } from "./open-balances";
+import { customerBalanceReadable } from "./balance-access";
+import type { PermissionPrincipal } from "../auth/permissions/operator-permissions.service";
 import {
   geocodeAddress,
   GeocodableAddress,
@@ -251,7 +253,11 @@ export class CustomersService {
     return excludeWalkIn(where);
   }
 
-  async findAll(query: ListCustomersDto) {
+  /**
+   * IF-5a: `viewer` is the caller. A caller who may not open the statement (`customerBalanceReadable`) gets rows with no
+   * `openBalance` key at all, never 0; no caller is treated the same way (fails closed).
+   */
+  async findAll(query: ListCustomersDto, viewer?: PermissionPrincipal | null) {
     const page = Number(query.page ?? 1);
     const limit = Number(query.limit ?? 20);
     const skip = (page - 1) * limit;
@@ -311,14 +317,15 @@ export class CustomersService {
     const customerIds = data.map((c) => c.id);
 
     // SA-1214 A1: "Credit" is the one available-credit total (notes + spendable advances), three bounded reads.
+    const showBalance = await customerBalanceReadable(this.prisma, viewer);
     const [openBalances, creditByCustomer] = await Promise.all([
-      openBalancesByCustomer(this.prisma, customerIds, new Date()),
+      showBalance ? openBalancesByCustomer(this.prisma, customerIds, new Date()) : null,
       loadAvailableCreditByCustomer(this.prisma.forTenant(), customerIds),
     ]);
 
     const enriched = data.map((c) => ({
       ...c,
-      openBalance: roundMoney(openBalances.get(c.id) ?? 0),
+      ...(openBalances ? { openBalance: roundMoney(openBalances.get(c.id) ?? 0) } : {}),
       unusedCredits: creditByCustomer.get(c.id)?.total ?? 0,
       regulatedCount: (c as any)._count?.authorizations ?? 0,
     }));
@@ -1560,7 +1567,11 @@ export class CustomersService {
 
   // ─── Export CSV ────────────────────────────────────────────────────────────
 
-  async exportCustomers(query: ListCustomersDto): Promise<string> {
+  /** IF-5a: the same balance answer as `findAll`; a hidden balance is an empty cell. */
+  async exportCustomers(
+    query: ListCustomersDto,
+    viewer?: PermissionPrincipal | null,
+  ): Promise<string> {
     const where = this.buildListWhere(query);
 
     const customers = await this.prisma.forTenant().customer.findMany({
@@ -1572,11 +1583,13 @@ export class CustomersService {
     });
 
     // The same figure as the list and the sheet (open-balances.ts); the CSV builder only formats.
-    const openBalances = await openBalancesByCustomer(
-      this.prisma,
-      customers.map((c) => c.id),
-      new Date(),
-    );
+    const openBalances = (await customerBalanceReadable(this.prisma, viewer))
+      ? await openBalancesByCustomer(
+          this.prisma,
+          customers.map((c) => c.id),
+          new Date(),
+        )
+      : null;
     // SA-1214 A1: the same "Credit" total as the list (one batch helper, never a per-customer read).
     const credits = await loadAvailableCreditByCustomer(
       this.prisma.forTenant(),
@@ -1590,7 +1603,7 @@ export class CustomersService {
         phone: c.phone,
         customerType: c.customerType,
         status: c.user?.status,
-        openBalance: openBalances.get(c.id) ?? 0,
+        openBalance: openBalances ? (openBalances.get(c.id) ?? 0) : undefined,
         credits: credits.get(c.id)?.total ?? 0,
       })),
     );
