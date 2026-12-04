@@ -59,3 +59,13 @@ export const OUT_OF_STEP_NOTICE_COPY = {
   SENT: "Not saved. This order's invoice has already been sent, so this change can't reach it. Open the invoice to void it or make a credit memo, then save again.",
   PAID: "Not saved. This order's invoice already has a payment, so this change can't reach it. Open the invoice to make a credit memo or move the payment.",
 } as const;
+
+/**
+ * Where the order badge's link (`?update=from-order`) lands on an invoice that is no longer a DRAFT: the sheet cannot serve
+ * it, so say why and the one next step the page really offers. A SENT invoice with no payment has Revert to draft; one with
+ * a payment never does (its payment has to move first).
+ */
+export const LANDED_ON_INVOICE_COPY = {
+  SENT: "This invoice doesn't match its order, and it has already been sent. Revert it to draft, then choose Update from order.",
+  PAID: "This invoice doesn't match its order, and it already has a payment. Make a credit memo for anything you take off.",
+} as const;

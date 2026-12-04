@@ -107,4 +107,64 @@ describe("UpdateFromOrderAction (B1659 PR-C2)", () => {
     expect(screen.queryByTestId("ufo-sheet")).not.toBeInTheDocument();
     expect(window.location.search).toBe("?update=other");
   });
+
+  // R-1544 / lens-0845 amendment 1: the badge's link lands on an invoice the sheet cannot serve; say so, with the next step.
+  describe("?update=from-order on an invoice that is not a DRAFT", () => {
+    const arrive = (status: string, payments?: unknown[]) => {
+      mockQuery = "update=from-order&tab=lines";
+      window.history.replaceState(null, "", "/invoices/inv-1?update=from-order&tab=lines");
+      render(
+        <UpdateFromOrderAction
+          invoice={{ id: "inv-1", orderId: "o-1", payments }}
+          status={status}
+        />,
+      );
+    };
+
+    it.each(["SENT", "VIEWED", "OVERDUE"])(
+      "%s with no payment: a visible line names the mismatch and points to Revert to draft",
+      (status) => {
+        arrive(status);
+        const line = screen.getByRole("status");
+        expect(line).toHaveTextContent("doesn't match its order");
+        expect(line).toHaveTextContent("Revert it to draft, then choose Update from order.");
+        expect(screen.queryByRole("button", { name: "Update from order" })).not.toBeInTheDocument();
+        expect(screen.queryByTestId("ufo-sheet")).not.toBeInTheDocument();
+      },
+    );
+
+    it("a paid invoice: the line says a payment blocks it and never offers Revert to draft", () => {
+      arrive("PAID", [{ id: "pay-1" }]);
+      const line = screen.getByRole("status");
+      expect(line).toHaveTextContent("already has a payment");
+      expect(line).not.toHaveTextContent("Revert");
+    });
+
+    it("a sent invoice with a payment row is treated as paid", () => {
+      arrive("SENT", [{ id: "pay-1" }]);
+      expect(screen.getByRole("status")).not.toHaveTextContent("Revert");
+    });
+
+    it("the line stays after the one-shot parameter is taken off the address", () => {
+      arrive("SENT");
+      expect(window.location.search).toBe("?tab=lines");
+      expect(screen.getByRole("status")).toBeInTheDocument();
+    });
+
+    it("no parameter, no line; a DRAFT arrival still opens the sheet and shows no line", () => {
+      render(<UpdateFromOrderAction invoice={{ id: "inv-1", orderId: "o-1" }} status="SENT" />);
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    });
+
+    it("a VOID invoice or one with no order says nothing", () => {
+      mockQuery = "update=from-order";
+      const { unmount } = render(
+        <UpdateFromOrderAction invoice={{ id: "inv-1", orderId: "o-1" }} status="VOID" />,
+      );
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+      unmount();
+      render(<UpdateFromOrderAction invoice={{ id: "inv-1", orderId: null }} status="SENT" />);
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    });
+  });
 });
