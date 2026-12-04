@@ -23,6 +23,11 @@ jest.mock("@/lib/api/returns", () => ({
 }));
 let mockPreview: any;
 let mockPreviewError = false;
+let mockDenied: string[] = [];
+jest.mock("@/lib/api/my-permissions", () => ({
+  ...jest.requireActual("@/lib/api/my-permissions"),
+  useDeniedGroups: () => mockDenied,
+}));
 const mockRefetchPreview = jest.fn();
 jest.mock("@/lib/api/credit-notes", () => ({
   ...jest.requireActual("@/lib/api/credit-notes"),
@@ -304,6 +309,20 @@ describe("UndoReturnSheet (B1660 PR-1)", () => {
         if (exit === "Adjust stock") expect(exitControl).toHaveAttribute("href", "/inventory");
       },
     );
+
+    it("NOTHING_BILLED with the catalog group denied: no 'Adjust stock' link to a page the operator can't open, a Close instead", async () => {
+      mockDenied = ["CATALOG"];
+      try {
+        get.mockRejectedValue(coded(409, API_ERROR_CODES.RETURN_UNDO_NOTHING_BILLED));
+        openStandard();
+        const sheet = within(await screen.findByRole("dialog"));
+        expect(await sheet.findByText(/Nothing was billed/)).toBeInTheDocument();
+        expect(sheet.queryByRole("link", { name: "Adjust stock" })).not.toBeInTheDocument();
+        expect(sheet.getByTestId("undo-exit-close")).toBeInTheDocument();
+      } finally {
+        mockDenied = [];
+      }
+    });
 
     it("a code the undo itself answers (the race after the preview) shows the same copy", async () => {
       post.mockRejectedValueOnce(coded(409, API_ERROR_CODES.RETURN_UNDO_NOTHING_BILLED));

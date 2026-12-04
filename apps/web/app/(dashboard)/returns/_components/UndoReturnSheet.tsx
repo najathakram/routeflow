@@ -13,18 +13,22 @@ import { useHasAddon } from "@/lib/api/tobacco";
 import { ORDERS_INLINE_RETURNS_ADDON } from "@/lib/api/addons";
 import { useReturn, type Return } from "@/lib/api/returns";
 import { useVoidPreview } from "@/lib/api/credit-notes";
-import { useUndoPreview, useUndoReturn } from "@/lib/api/inline-returns";
+import { useUndoPreview, useUndoReturn, type UndoKind } from "@/lib/api/inline-returns";
 import { returnedItemQtyText } from "@/lib/return-line-qty";
 
-/** B1660 PR-1: a staff role, ORDERS and FINANCE not denied (the undo voids a memo, R7), and the inline-returns addon on. */
+/**
+ * B1660 PR-1: a staff role, ORDERS and FINANCE not denied (the undo voids a memo, R7), and, for an INLINE return, the
+ * inline-returns addon on. PR-2b: the STANDARD undo routes (POST /returns/:id/undo, GET undo-preview) carry no add-on gate,
+ * so a STANDARD return never reads it; the INLINE cancel keeps its gate until PR-5.
+ */
 export type UndoAccess = "allowed" | "ask-manager" | "contact-support";
-export function useUndoReturnAccess(): UndoAccess {
+export function useUndoReturnAccess(kind: UndoKind): UndoAccess {
   const role = useOptionalAuth()?.user?.role;
   const denied = useDeniedGroups();
   const hasAddon = useHasAddon(ORDERS_INLINE_RETURNS_ADDON);
   if (!seesStaffControls(role) || denied.includes("ORDERS") || denied.includes("FINANCE"))
     return "ask-manager";
-  return hasAddon ? "allowed" : "contact-support";
+  return kind === "STANDARD" || hasAddon ? "allowed" : "contact-support";
 }
 
 export const UNDO_ACCESS_COPY: Record<Exclude<UndoAccess, "allowed">, string> = {
@@ -84,7 +88,7 @@ export function UndoReturnSheet({
   creditNoteId?: string | null;
   from?: "return" | "memo";
   /** PR-2b: a STANDARD return takes its lines from `GET returns/:id/undo-preview` (the memo's void-preview is INLINE's). */
-  kind?: "INLINE" | "STANDARD";
+  kind?: UndoKind;
 }) {
   const { toast } = useToast();
   const { data: ret, refetch } = useReturn(returnId);
@@ -93,6 +97,8 @@ export function UndoReturnSheet({
   const up = useUndoPreview(returnId, open && standard);
   const undo = useUndoReturn();
   const queryClient = useQueryClient();
+  // "Adjust stock" opens the inventory page: an operator without the catalog group gets Close instead of a link to a wall.
+  const canAdjustStock = !useDeniedGroups().includes("CATALOG");
   const sent = React.useRef(false);
   const [refused, setRefused] = React.useState<Refused | null>(null);
   React.useEffect(() => {
@@ -177,13 +183,14 @@ export function UndoReturnSheet({
       <Button className="w-full" onClick={readAgain}>
         Try again
       </Button>
-    ) : shown === "nothing" ? (
+    ) : shown === "nothing" && canAdjustStock ? (
       <Link className="text-sm font-medium text-accent-deep underline" href="/inventory">
         Adjust stock
       </Link>
     ) : shown === "cash" ||
       shown === "gone" ||
       shown === "legacy" ||
+      shown === "nothing" ||
       shown === "written-off" ||
       writtenOff ||
       (shown === "consumed" && memo) ? (

@@ -18,7 +18,7 @@ export function ReturnBackedNotice({
   backingReturn: CreditNoteVoidPreview["backingReturn"];
   creditNoteId: string;
 }) {
-  const access = useUndoReturnAccess();
+  const access = useUndoReturnAccess(backingReturn?.kind ?? "INLINE");
   const [undoing, setUndoing] = React.useState(false);
   return (
     <div

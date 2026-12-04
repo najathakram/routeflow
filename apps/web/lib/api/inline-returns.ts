@@ -161,7 +161,8 @@ export function useUndoPreview(returnId: string, enabled: boolean) {
   return useQuery<StandardUndoPreview>({
     // its own key, not under ["returns", id]: the undo refetches that prefix and a re-read after the undo would only refuse
     queryKey: ["undo-preview", returnId],
-    queryFn: () => apiClient.get(`/returns/${returnId}/undo-preview`).then((r) => r.data),
+    queryFn: () =>
+      apiClient.get(`/returns/${encodeURIComponent(returnId)}/undo-preview`).then((r) => r.data),
     enabled: enabled && !!returnId,
     retry: false,
     staleTime: 0,

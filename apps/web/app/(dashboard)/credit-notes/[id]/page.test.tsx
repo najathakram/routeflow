@@ -29,6 +29,7 @@ const baseCn = {
 let mockCn: any = baseCn;
 let mockPreview: any;
 let mockPending = false;
+let mockAddon = true;
 // A test can change the memo and its preview mid-flight (the cancel lands, the memo comes back VOID): the mocked hooks subscribe.
 let mockVersion = 0;
 const mockSubs = new Set<() => void>();
@@ -60,7 +61,7 @@ jest.mock("@/lib/api/invoices", () => ({
 }));
 jest.mock("@/lib/api/tobacco", () => ({
   ...jest.requireActual("@/lib/api/tobacco"),
-  useHasAddon: () => true,
+  useHasAddon: () => mockAddon,
 }));
 jest.mock("@/lib/api/my-permissions", () => ({
   ...jest.requireActual("@/lib/api/my-permissions"),
@@ -109,6 +110,25 @@ describe("Credit memo page, return-backed (B1660 PR-1)", () => {
     expect(screen.queryByText(/contact support/i)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Void" })).not.toBeInTheDocument();
+  });
+
+  // pc-7 on #5046: the STANDARD undo has no add-on gate; only the INLINE cancel does (until PR-5).
+  it("B1660 PR-2b: with the inline-returns add-on OFF, a STANDARD memo still shows 'Undo'; an INLINE one shows the support line", async () => {
+    mockAddon = false;
+    try {
+      mockPreview = backedBy("STANDARD");
+      const view = renderWithProviders(<CreditNoteDetailPage />);
+      expect(await screen.findByRole("button", { name: "Undo" })).toBeEnabled();
+      expect(screen.queryByText(/contact support/i)).not.toBeInTheDocument();
+      view.unmount();
+
+      mockPreview = backedBy("INLINE");
+      renderWithProviders(<CreditNoteDetailPage />);
+      expect(await screen.findByText("Contact support to undo this return.")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+    } finally {
+      mockAddon = true;
+    }
   });
 
   it("L3: while the preview is pending, neither Edit nor Void shows; once settled with no return, both do", async () => {

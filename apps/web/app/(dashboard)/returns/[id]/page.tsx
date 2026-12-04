@@ -402,7 +402,8 @@ export default function ReturnDetailPage() {
   const [isCancelOpen, setIsCancelOpen] = React.useState(false);
   // B1660 PR-1: "Undo this return" for an INLINE return, through the existing inline cancel.
   const [isUndoOpen, setIsUndoOpen] = React.useState(false);
-  const undoAccess = useUndoReturnAccess();
+  // The hook sits above the loading early return, so `ret` may still be undefined here; the body reads undoAccess only once it loads.
+  const undoAccess = useUndoReturnAccess(ret?.kind === "STANDARD" ? "STANDARD" : "INLINE");
 
   React.useEffect(() => {
     if (ret) setTitle(ret.returnNumber);

@@ -16,6 +16,7 @@ jest.mock("@/lib/api-client", () => ({
 }));
 
 let mockReturn: Return | undefined;
+let mockAddon = true;
 const mockCancelMutate = jest.fn();
 const mockRefundMutate = jest.fn();
 jest.mock("@/lib/api/returns", () => ({
@@ -30,7 +31,7 @@ jest.mock("@/lib/api/returns", () => ({
 // B1660: the undo needs the inline-returns addon and the ORDERS group (an OPERATOR's).
 jest.mock("@/lib/api/tobacco", () => ({
   ...jest.requireActual("@/lib/api/tobacco"),
-  useHasAddon: () => true,
+  useHasAddon: () => mockAddon,
 }));
 jest.mock("@/lib/api/my-permissions", () => ({
   ...jest.requireActual("@/lib/api/my-permissions"),
@@ -238,6 +239,33 @@ describe("ReturnDetailPage (#2406)", () => {
     renderWithProviders(<ReturnDetailPage />);
     expect(await screen.findByRole("heading", { name: "R-100" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Undo this return" })).not.toBeInTheDocument();
+  });
+
+  // pc-7 on #5046: POST /returns/:id/undo and GET undo-preview carry no add-on gate; only the INLINE cancel still does (until PR-5).
+  it("B1660 PR-2b: with the inline-returns add-on OFF, a STANDARD return still gets 'Undo this return'; an INLINE one gets the support line", async () => {
+    mockAddon = false;
+    try {
+      const byCredit = {
+        ...baseReturn,
+        status: "REFUNDED",
+        refundAmount: 20,
+        refundMethod: "CREDIT_NOTE",
+        creditNoteId: "cn-1",
+        creditNote: { id: "cn-1", creditNoteNumber: "CN-0001", amount: 20, status: "ISSUED" },
+      };
+      mockReturn = { ...byCredit, kind: "STANDARD" } as unknown as Return;
+      const view = renderWithProviders(<ReturnDetailPage />);
+      expect(await screen.findByRole("button", { name: "Undo this return" })).toBeEnabled();
+      expect(screen.queryByText(/contact support/i)).not.toBeInTheDocument();
+      view.unmount();
+
+      mockReturn = { ...byCredit, kind: "INLINE" } as unknown as Return;
+      renderWithProviders(<ReturnDetailPage />);
+      expect(await screen.findByText("Contact support to undo this return.")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Undo this return" })).not.toBeInTheDocument();
+    } finally {
+      mockAddon = true;
+    }
   });
 
   it("B1660 PR-2b: a resolve that fails with no code shows fixed copy, never the server's text", async () => {

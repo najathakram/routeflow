@@ -183,7 +183,7 @@ export default function CreditNoteDetailPage() {
     cn && cn.status !== "VOID" ? (voidPreview.data?.backingReturn ?? null) : null;
   // L3: hold Edit and Void until the preview settles (an error settles it), so they never flash and vanish.
   const previewSettled = !voidPreview.isLoading;
-  const undoAccess = useUndoReturnAccess();
+  const undoAccess = useUndoReturnAccess(backingReturn?.kind ?? "INLINE");
 
   React.useEffect(() => {
     if (cn) setTitle(cn.creditNoteNumber);
