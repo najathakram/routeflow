@@ -129,7 +129,7 @@ export interface DeliveredLineEdit {
     held: ReadonlyArray<{ status?: unknown; deliveredQty?: unknown }>,
     status: string,
     carrier: CarrierEditGuard,
-  ): { routedByHeldLines: boolean; hasCorrectEntry: boolean };
+  ): { routedByHeldLines: boolean; hasCorrectEntry: boolean; markRestated: () => void };
   applyCorrections(
     tx: any,
     modes: DeliveredModes,
@@ -231,6 +231,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
     });
   let hasCorrectEntry = false;
   let restated = false;
+  let restatedByEdit = false; // B1659 C1b: the combined write restated the DRAFT in the edit tx (set by the judge, per attempt)
   let saleBefore: Map<string, number> | undefined; // IF-1S PR 3: the sale's SALE rows before this attempt's settle
   const after = new AfterCommit();
   const assertWith = (held: DeliveredModeInput["held"], status: string, modes: DeliveredModes) =>
@@ -254,7 +255,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       assertWith(held, i.order.status, modes);
       return modes;
     },
-    restatedInTx: () => restated,
+    restatedInTx: () => restated || restatedByEdit,
     txOptions: () => ({
       timeout: inLockClass ? EDIT_TX_BUDGET_MS.correction : EDIT_TX_BUDGET_MS.other,
     }),
@@ -335,10 +336,16 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
     },
     reduce: (modes, held, items) =>
       reduceDeliveredLineEntries({ status: lockedStatus }, held, items, modes, ledByFacts(modes)),
-    judgeFlags: (held, status, carrier) => ({
-      routedByHeldLines: routedByHeldLines(status, carrier, held),
-      hasCorrectEntry,
-    }),
+    judgeFlags: (held, status, carrier) => {
+      restatedByEdit = false; // one answer per attempt: judged before restateInvoices, which resets `restated`
+      return {
+        routedByHeldLines: routedByHeldLines(status, carrier, held),
+        hasCorrectEntry,
+        markRestated: () => {
+          restatedByEdit = true; // B1659 C1b: the post-commit tail neither resyncs nor follows prices
+        },
+      };
+    },
     async applyCorrections(tx, modes, held) {
       if (i.sale) saleBefore = await saleRowsByProduct(tx, i.order.id); // before the settle, under the Order lock
       return applyLineCorrections(tx, i, modes, held);
