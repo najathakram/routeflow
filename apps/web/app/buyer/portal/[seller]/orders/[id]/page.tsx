@@ -640,7 +640,7 @@ function lineLabel(li: BuyerOrder["lineItems"][number]): string {
 export default function BuyerOrderDetailPage() {
   const params = useParams();
   const router = useRouter();
-  const { buyer, activeSeller, isLoading: authLoading } = useBuyerAuth();
+  const { buyer, isLoading: authLoading } = useBuyerAuth();
   const sellerSlug = params.seller as string;
   const cart = useBuyerCart(buyer?.id, sellerSlug);
   const orderId = params.id as string;
@@ -685,17 +685,6 @@ export default function BuyerOrderDetailPage() {
   const { data: searchResults } = useBuyerProducts(
     showProductSearch ? { search: addSearchDebounced, limit: 6 } : { limit: 0 },
   );
-
-  // Redirect checks
-  React.useEffect(() => {
-    if (!authLoading && !activeSeller) router.push("/buyer/portal");
-  }, [authLoading, activeSeller, router]);
-
-  React.useEffect(() => {
-    if (!authLoading && activeSeller && activeSeller.tenant.slug !== sellerSlug) {
-      router.push("/buyer/portal");
-    }
-  }, [authLoading, activeSeller, sellerSlug, router]);
 
   // Buyer direct edit: DRAFT/PENDING only, AND the P5-08 server edit window
   // must still be open (it closes when the run dispatches). Older API without
