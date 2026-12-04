@@ -661,4 +661,93 @@ describeDb("B1659 F2: void and delete re-derive the order's invoicedQty (real Po
     // 9b61425b20: the group's -1 release reads the deleted invoice's own lines again: {l1 4}
     expect(await counts(b)).toEqual({ l1: 7, l2: 0 });
   });
+
+  // ── lens-1643 (R-1643, F2-pick): an own-ambiguous line claims and releases by ROOM, not by position ─────────────────
+
+  const settingUp = (qty = 3, invoicedQty = 3) => ({ name: "Setup fee", qty, invoicedQty });
+  const same = async (b: Built) => Number(await billedLive(b, "Setup fee")); // what every live invoice bills on the custom lines
+
+  it("Q1 (R-1574 M1): A linked to X1, B unlinked: void B gives {3, 0}, unvoid B is OK at {3, 3}, 6 of 6", async () => {
+    const b = await build("q1", {
+      lines: { x1: settingUp(), x2: settingUp() },
+      invoices: {
+        a: { status: "SENT", items: [{ line: "x1", description: "Setup fee", qty: 3 }] },
+        b: { status: "SENT", items: [{ description: "Setup fee", qty: 3 }] },
+      },
+    });
+    await voidInv(b, "b");
+    expect(await counts(b)).toEqual({ x1: 3, x2: 0 });
+    await unvoidInv(b, "b"); // 249d9d6d4e: refused OTHER_INVOICE (it claimed the FULL first line)
+    expect(await statusOf(b, "b")).toBe("DRAFT");
+    expect(await counts(b)).toEqual({ x1: 3, x2: 3 });
+    expect(await same(b)).toBe(6);
+  });
+
+  it("Q2: three lines, A on X1 and A' on X2, B unlinked: void B gives {3, 3, 0}, unvoid B is OK at {3, 3, 3}, 9 of 9", async () => {
+    const b = await build("q2", {
+      lines: { x1: settingUp(), x2: settingUp(), x3: settingUp() },
+      invoices: {
+        a: { status: "SENT", items: [{ line: "x1", description: "Setup fee", qty: 3 }] },
+        a2: { status: "SENT", items: [{ line: "x2", description: "Setup fee", qty: 3 }] },
+        b: { status: "SENT", items: [{ description: "Setup fee", qty: 3 }] },
+      },
+    });
+    await voidInv(b, "b");
+    expect(await counts(b)).toEqual({ x1: 3, x2: 3, x3: 0 });
+    await unvoidInv(b, "b");
+    expect(await statusOf(b, "b")).toBe("DRAFT");
+    expect(await counts(b)).toEqual({ x1: 3, x2: 3, x3: 3 });
+    expect(await same(b)).toBe(9);
+  });
+
+  it("Q3 (product): L1 6 and L2 4, A linked to L1, B unlinked P x4: void B gives {6, 0}, unvoid B lands on L2: {6, 4}", async () => {
+    const b = await build("q3", {
+      lines: {
+        l1: { product: "P", qty: 6, invoicedQty: 6 },
+        l2: { product: "P", qty: 4, invoicedQty: 4 },
+      },
+      invoices: {
+        a: { status: "SENT", items: [{ line: "l1", product: "P", description: "P", qty: 6 }] },
+        b: { status: "SENT", items: [{ product: "P", description: "P", qty: 4 }] },
+      },
+    });
+    await voidInv(b, "b");
+    expect(await counts(b)).toEqual({ l1: 6, l2: 0 });
+    await unvoidInv(b, "b"); // 249d9d6d4e: refused OTHER_INVOICE (the product fallback took the first line, which is full)
+    expect(await statusOf(b, "b")).toBe("DRAFT");
+    expect(await counts(b)).toEqual({ l1: 6, l2: 4 });
+  });
+
+  it("Q4 (release floor, R-1575 m2): a release never takes a line below what a live invoice bills on it by link", async () => {
+    const b = await build("q4", {
+      lines: { x1: settingUp(3, 3), x2: settingUp(6, 6) },
+      invoices: {
+        a: { status: "SENT", items: [{ line: "x1", description: "Setup fee", qty: 3 }] },
+        b: { status: "SENT", items: [{ description: "Setup fee", qty: 3 }] },
+        c: { status: "SENT", items: [{ description: "Setup fee", qty: 3 }] },
+        v: { status: "VOID", items: [{ line: "x1", description: "Setup fee", qty: 3 }] },
+      },
+    });
+    await voidInv(b, "b");
+    expect(await counts(b)).toEqual({ x1: 3, x2: 3 }); // 249d9d6d4e: {0, 6}
+    await expect(unvoidInv(b, "v")).rejects.toMatchObject(refusedOtherInvoice);
+    expect(await statusOf(b, "v")).toBe("VOID");
+    expect(await counts(b)).toEqual({ x1: 3, x2: 3 });
+  });
+
+  it("Q5 (release by room): A, B and D each bill 'Setup fee' x2 unlinked: void D gives {1, 3}, void B gives {1, 1}", async () => {
+    const two = [{ description: "Setup fee", qty: 2 }];
+    const b = await build("q5", {
+      lines: { x1: settingUp(), x2: settingUp() },
+      invoices: {
+        a: { status: "SENT", items: two },
+        b: { status: "SENT", items: two },
+        d: { status: "SENT", items: two },
+      },
+    });
+    await voidInv(b, "d");
+    expect(await counts(b)).toEqual({ x1: 1, x2: 3 });
+    await voidInv(b, "b");
+    expect(await counts(b)).toEqual({ x1: 1, x2: 1 }); // 249d9d6d4e: {0, 3}, 3 counted against 2 billed
+  });
 });

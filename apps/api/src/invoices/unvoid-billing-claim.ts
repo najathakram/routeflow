@@ -50,6 +50,27 @@ export type InvoicedQtyPlan =
   { refusal: UnvoidRefusalReason } | { writes: Array<{ id: string; invoicedQty: number }> };
 
 /**
+ * F2-pick (R-1643): the ONE line an own-ambiguous invoice line (a custom line sharing its name with others, or the legacy
+ * product fallback) claims (+1) or releases (-1), chosen by ROOM, not by position: +1 the first line with
+ * `qty - invoicedQty >= need`, -1 the first with `invoicedQty - floor >= need` (`floor` = what live invoices bill on it by
+ * the pairing rule). `held` is what this invoice already claims on a line by a precise link. None fits: `group[0]`
+ * (+1: B299 then refuses; -1: the clamp applies). `group` is in the read order (`CLAIM_LINE_QUERY`).
+ */
+export function pickGroupLine<T extends ClaimOrderLine>(
+  group: T[],
+  need: number,
+  direction: -1 | 1,
+  floor?: ReadonlyMap<string, number>,
+  held?: ReadonlyMap<string, number>,
+): T | undefined {
+  const room = (l: T) =>
+    direction === 1
+      ? Number(l.qty ?? 0) - Number(l.invoicedQty ?? 0)
+      : Number(l.invoicedQty ?? 0) - (floor?.get(l.id) ?? 0);
+  return group.find((l) => room(l) >= need + (held?.get(l.id) ?? 0) - QTY_EPSILON) ?? group[0];
+}
+
+/**
  * Pure plan for `adjustInvoicedQtyForInvoice`: resolves every invoice line to its order line, then (re-claim,
  * direction +1) refuses unless the quantity is still free, or (release, -1) clamps into [0, line qty]. The
  * caller reads the rows under its locks, throws on `refusal`, and performs `writes`. B299 / SA-814 / SA-814d / SA-814f.
@@ -58,28 +79,46 @@ export function planInvoicedQtyAdjustment(
   items: ClaimInvoiceLine[],
   orderItems: ClaimOrderLine[],
   direction: -1 | 1,
+  floor?: ReadonlyMap<string, number>,
 ): InvoicedQtyPlan {
   // Precise path: the exact source order line. Legacy path: lines with no provenance, aggregated by product.
   const byOrderItem = new Map<string, number>();
   const byProduct = new Map<string, number>();
   // F2 (D2): a custom line (no link, no product) pairs by NAME, through the ONE pairing rule, so the re-claim takes back
-  // what the void released. An own-AMBIGUOUS one (several live custom lines share its name) claims or releases the FIRST
-  // live line of its group, the product fallback below applied to the name (lens-1556 amendment 1), in both directions.
-  // An unmatched one (a hand-added fee) is skipped; a product line keeps the product fallback below.
+  // what the void released. An own-AMBIGUOUS one (several live custom lines share its name) joins its pairing group and
+  // the group's invoice lines are summed, then claim or release ONE line by room (`pickGroupLine`, lens-1556 amendment
+  // 1, R-1643), both directions. An unmatched one (a hand-added fee) is skipped; a product line keeps the product
+  // fallback below.
   const live = pairingLines(orderItems.filter((oi) => oi.status !== "CANCELLED"));
   const liveIds = new Set(live.map((o) => o.id));
+  const groups = new Map<string, { ids: string[]; qty: number }>();
   for (const it of items) {
     const qty = Number(it.qty);
     const custom = !it.orderItemId && !it.productId && typeof it.description === "string";
     const line = { ...it, description: it.description as string, nsf: isNsfLine(it) };
     const hit = custom ? pairOf(line, live, liveIds) : null;
-    const byName = hit?.ambiguous ? (pairGroup(line, live)[0] ?? null) : (hit?.id ?? null);
+    if (hit?.ambiguous) {
+      const ids = pairGroup(line, live);
+      groups.set(ids.join(), { ids, qty: (groups.get(ids.join())?.qty ?? 0) + qty });
+      continue;
+    }
+    const byName = hit?.id ?? null;
     if (it.orderItemId || byName) {
       const target = (it.orderItemId ?? byName) as string;
       byOrderItem.set(target, (byOrderItem.get(target) ?? 0) + qty);
     } else if (it.productId) {
       byProduct.set(it.productId, (byProduct.get(it.productId) ?? 0) + qty);
     }
+  }
+  for (const { ids, qty } of groups.values()) {
+    const at = pickGroupLine(
+      orderItems.filter((oi) => ids.includes(oi.id)),
+      qty,
+      direction,
+      floor,
+      byOrderItem,
+    );
+    if (at) byOrderItem.set(at.id, (byOrderItem.get(at.id) ?? 0) + qty);
   }
 
   const claims = new Map<string, { oi: ClaimOrderLine; qty: number; cancelledTarget: boolean }>();
@@ -102,9 +141,12 @@ export function planInvoicedQtyAdjustment(
   }
   for (const [productId, qty] of byProduct) {
     // #1185 round 5, item 3: never pick a CANCELLED line as the fallback target.
-    // Legacy productId fallback: duplicate products on the order claim the whole product total on the FIRST
-    // live line (fails closed on a re-claim: that line runs out of free qty).
-    const live = orderItems.find((oi) => oi.productId === productId && oi.status !== "CANCELLED");
+    // Legacy productId fallback: duplicate products on the order claim the whole product total on ONE live line, picked
+    // by room (`pickGroupLine`; none with room: the first, so a re-claim fails closed there).
+    const group = orderItems.filter(
+      (oi) => oi.productId === productId && oi.status !== "CANCELLED",
+    );
+    const live = pickGroupLine(group, qty, direction, floor, byOrderItem);
     if (live) claim(live, qty);
     else if (direction === 1) {
       // B299: the goods only exist on a cancelled line - nothing live to re-claim them on.

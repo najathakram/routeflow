@@ -63,7 +63,7 @@ export async function setInvoicedQty(tx: any, order: any, leaving?: string) {
       where: { invoiceId: leaving },
       select: CLAIM_ITEMS,
     });
-    const plan = planInvoicedQtyAdjustment(own, order.lineItems, -1);
+    const plan = planInvoicedQtyAdjustment(own, order.lineItems, -1, billed);
     if ("writes" in plan) for (const w of plan.writes) released.set(w.id, w.invoicedQty);
   }
   for (const li of order.lineItems) {
