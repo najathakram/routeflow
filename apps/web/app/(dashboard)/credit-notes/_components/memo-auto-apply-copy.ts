@@ -75,8 +75,17 @@ export function amountAfterSave(args: {
     if (result.remaining > 0.001)
       lines.push(`${fmt(result.remaining)} is still on ${customerName}'s account.`);
     if (originOpen && origin && !result.applications.some((a) => a.invoiceId === origin.id)) {
-      lines.push(`It wasn't used on ${origin.invoiceNumber} because older invoices are unpaid.`);
-      useOnInstead = origin;
+      if (result.remaining <= 0.001) {
+        // the pass ran out of credit before it reached INV-n: older invoices took it all
+        lines.push(`It wasn't used on ${origin.invoiceNumber} because older invoices are unpaid.`);
+        useOnInstead = origin;
+      } else {
+        // money is left over, so the pass SKIPPED INV-n (held or blocked); applying to it by hand would be refused
+        // too (409 ORDER_REVIEW_REQUIRED), so nothing is offered (R-1627, the R-1619 class)
+        lines.push(
+          `${origin.invoiceNumber} can't take a credit right now (for example, a price review is open on it).`,
+        );
+      }
     }
   } else if (result.noUnpaidInvoices) {
     lines.push(`${customerName} has no unpaid invoices.`);

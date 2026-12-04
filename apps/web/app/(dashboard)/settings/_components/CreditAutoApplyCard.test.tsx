@@ -25,6 +25,17 @@ beforeEach(() => {
 });
 
 describe("CreditAutoApplyCard (PR-3d)", () => {
+  it("shows the R-1616 ruled helper text, word for word, and no other description", async () => {
+    renderWithProviders(<CreditAutoApplyCard />);
+    await screen.findByRole("switch", { name: "Automatically apply credits" });
+    expect(
+      screen.getByText(
+        "When on, a new credit memo is used right away on the customer's oldest unpaid invoices, and a new invoice uses credit already on the account. When off, credit stays on the customer's account until you use it.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Apply credits to the oldest unpaid invoice/)).toBeNull();
+  });
+
   it("reads OFF when the business has not chosen", async () => {
     renderWithProviders(<CreditAutoApplyCard />);
     const sw = await screen.findByRole("switch", { name: "Automatically apply credits" });

@@ -71,6 +71,31 @@ describe("amountAfterSave", () => {
       expect(out.lines).toContain("It wasn't used on INV-n because older invoices are unpaid.");
       expect(out.useOnInstead).toBe(open);
     });
+    // R-1627 MUST-FIX 1 (R-1619 class): money left over means the pass SKIPPED INV-n (held or blocked), not that it ran
+    // out, and applyToInvoice(INV-n) would answer 409 ORDER_REVIEW_REQUIRED. Offer nothing, say why.
+    it("R-1627 probe: INV-n review-held, INV-old $30, memo $40 (remaining 10): no 'wasn't used because older', no Use on, a held-back line", () => {
+      const out = amountAfterSave({
+        ...base,
+        origin: open,
+        result: result({ applications: [app("INV-old", 30)], remaining: 10 }),
+      });
+      expect(out.lines.join(" ")).not.toMatch(/because older invoices are unpaid/);
+      expect(out.useOnInstead).toBeNull();
+      expect(out.lines).toEqual([
+        "CN-9 was used on INV-old, $30.00.",
+        "$10.00 is still on Acme's account.",
+        "INV-n can't take a credit right now (for example, a price review is open on it).",
+      ]);
+    });
+    it("R-1627: the pass ran out (remaining 0) before INV-n: 'wasn't used' and 'Use on INV-n instead' stay", () => {
+      const out = amountAfterSave({
+        ...base,
+        origin: open,
+        result: result({ applications: [app("INV-old", 40)], remaining: 0 }),
+      });
+      expect(out.lines).toContain("It wasn't used on INV-n because older invoices are unpaid.");
+      expect(out.useOnInstead).toBe(open);
+    });
     it("it reached INV-n: no 'wasn't used' line", () => {
       const out = amountAfterSave({
         ...base,

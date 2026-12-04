@@ -1693,6 +1693,21 @@ describe("PR-3d: Automatically apply credits, the memo form's words", () => {
         screen.getByRole("link", { name: "Use on INV-104 instead" }).getAttribute("href"),
       ).toBe("/credit-notes/cn-9?applyTo=inv-1");
     });
+    it("R-1627: given from an open INV-104 the pass skipped (money left over): no Use on, a held-back line", () => {
+      mockAutoApplyOn = true;
+      seedInvoice([invLine()], [OLD, NEWER]);
+      saveAmount(pass({ applications: [app("INV-090", 30, "inv-0")], remaining: 20 }), {
+        invoice: { id: "inv-1", invoiceNumber: "INV-104", orderId: "order-1", status: "SENT" },
+      });
+      expect(
+        screen.getByText(
+          "INV-104 can't take a credit right now (for example, a price review is open on it).",
+        ),
+      ).toBeTruthy();
+      expect(screen.queryByText(/because older invoices are unpaid/)).toBeNull();
+      expect(screen.queryByRole("link", { name: /^use on/i })).toBeNull();
+      expect(screen.getByRole("link", { name: "View credit memo" })).toBeTruthy();
+    });
     it("T11: given from a PAID invoice, INV-104 is never named and there is no Use on", () => {
       mockAutoApplyOn = true;
       const PAID = { id: "inv-1", invoiceNumber: "INV-104", orderId: "order-1", status: "PAID" };
