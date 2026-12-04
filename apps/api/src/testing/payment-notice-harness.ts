@@ -78,6 +78,8 @@ export function noticeHarness(
     stripeSubId?: string | null;
     /** PR-N2: A1's `billing.activeNoCardPayNow` switch (default on, so an ACTIVE no-card view is read). */
     activeNoCard?: boolean;
+    /** The subscription row per business (card / transfer payer), over `stripeSubId` when given. */
+    subRow?: (tenantId: string) => { stripeSubId?: string | null; externalPayment?: boolean };
   } = {},
 ) {
   const tenants = (o.tenants ?? [{ id: "t1" }]).map((t) => ({
@@ -123,6 +125,13 @@ export function noticeHarness(
       findUnique: jest.fn(async ({ where }: any) =>
         claims.has(k(where.tenantId_milestone_key)) ? { id: "claim" } : null,
       ),
+      // #4963 M1: the batched read of pause-time self-cancel records (tenantId in, milestone equals)
+      findMany: jest.fn(async ({ where }: any) =>
+        [...claims]
+          .map((c) => c.split("|"))
+          .filter(([t, m]) => where.tenantId.in.includes(t) && m === where.milestone)
+          .map(([tenantId, , key]) => ({ tenantId, key })),
+      ),
     },
     auditLog: { create: jest.fn(async () => ({})) },
     user: {
@@ -130,7 +139,9 @@ export function noticeHarness(
     },
     tenantConfig: { findUnique: jest.fn(async () => ({ timezone: "America/Chicago" })) },
     tenantSubscription: {
-      findUnique: jest.fn(async () => ({ stripeSubId: o.stripeSubId ?? null })),
+      findUnique: jest.fn(async (a: any) =>
+        o.subRow ? o.subRow(a.where.tenantId) : { stripeSubId: o.stripeSubId ?? null },
+      ),
     },
   };
   const paymentDue = o.paymentDue ?? {
@@ -144,13 +155,15 @@ export function noticeHarness(
     getSubscription: jest.fn(async (id: string) => (o.subscription ?? (() => planSub()))(id)),
   };
   const activeNoCard = { isEnabled: jest.fn(async () => o.activeNoCard ?? true) };
+  const ownerAlerts = { trialLockUnreadable: jest.fn(async () => undefined) };
   const cron = new PaymentDueNoticeCron(
     prisma,
     paymentDue as any,
     notifications,
     subscriptions as any,
     activeNoCard as any,
+    ownerAlerts as any,
   );
   const sent = () => sendPlatform.mock.calls.map((c: any[]) => c[0]);
-  return { cron, prisma, claims, sendPlatform, sent, subscriptions, activeNoCard };
+  return { cron, prisma, claims, sendPlatform, sent, subscriptions, activeNoCard, ownerAlerts };
 }
