@@ -26,19 +26,17 @@ import { useCustomer, useCustomers } from "@/lib/api/customers";
 import type { useInlineReturnQuote } from "@/lib/api/inline-returns";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
 import { fmt } from "@/lib/formatting";
-import { parsePlanGate } from "@/lib/plan-gate";
 import {
   InlineReturnSection,
   type InlineReturnSectionState,
 } from "../../returns/_components/InlineReturnSection";
 import { CreditAmountPane } from "./CreditAmountPane";
+import { memoPlanGateLine } from "./memo-plan-gate";
 
 /** The memo routes' own refusals, worded as the form's lines (never the server's text, never "returns"): the credit price
  *  typed above what was quoted, and the plan gate (the memo routes' only plan refusal is flag.credit_notes). */
 const OVER_CAP_CODE = "RETURN_CREDIT_OVER_CAP";
 const RAISE_REFUSED = "You can lower this price, not raise it. To give more, use Just an amount.";
-const PLAN_REFUSED = "Credit memos aren't included in your current plan.";
-const PLAN_UNCHECKED = "Couldn't check your plan. Try again."; // PLAN_GATE_UNAVAILABLE: the gate service is down
 function asMemoRefusal(err: unknown): unknown {
   const res = (err as { response?: { status?: number; data?: { code?: string } } } | undefined)
     ?.response;
@@ -46,13 +44,8 @@ function asMemoRefusal(err: unknown): unknown {
     ...(err as object),
     response: { ...res, status: 400, data: { ...res?.data, code, message } },
   });
-  const gate = parsePlanGate(err);
-  if (gate) {
-    return worded(
-      undefined,
-      gate.code === API_ERROR_CODES.PLAN_GATE_UNAVAILABLE ? PLAN_UNCHECKED : PLAN_REFUSED,
-    );
-  }
+  const planLine = memoPlanGateLine(err);
+  if (planLine) return worded(undefined, planLine);
   if (res?.data?.code === OVER_CAP_CODE) return worded(OVER_CAP_CODE, RAISE_REFUSED);
   return err;
 }
@@ -343,6 +336,8 @@ export function CreditMemoForm({
                   onClick={() => {
                     setPicked(null);
                     setSec(null);
+                    setMode("products");
+                    setNoProducts(null);
                     setNoProducts(null);
                   }}
                 >
@@ -386,7 +381,7 @@ export function CreditMemoForm({
           )}
 
           {picked && (
-            <>
+            <div className="max-h-[65vh] space-y-4 overflow-y-auto pr-1">
               <div className="flex gap-1 rounded-lg bg-surface-raised p-1">
                 {modes.products && modeButton("products", "Products")}
                 {modes.amount && modeButton("amount", "Just an amount")}
@@ -499,7 +494,7 @@ export function CreditMemoForm({
                   )}
                 </>
               )}
-            </>
+            </div>
           )}
         </div>
       )}

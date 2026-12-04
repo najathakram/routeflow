@@ -10,6 +10,7 @@ import { ShieldCheck } from "lucide-react";
 import { Button, cn, badgeStatusLabel, useToast } from "@routeflow/ui/web";
 import { useCreateCreditNote } from "@/lib/api/credit-notes";
 import { creditNoteErrorCopy } from "@/lib/credit-note-error-copy";
+import { memoPlanGateLine } from "./memo-plan-gate";
 import { useInvoices, useInvoice } from "@/lib/api/invoices";
 import { fmt } from "@/lib/formatting";
 
@@ -150,7 +151,8 @@ export function CreditAmountPane({
         onError: (err) => {
           setConfirming(false);
           setRefusal(
-            creditNoteErrorCopy(err, "Couldn't create the credit memo. Please try again."),
+            memoPlanGateLine(err) ??
+              creditNoteErrorCopy(err, "Couldn't create the credit memo. Please try again."),
           );
         },
       },

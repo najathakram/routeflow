@@ -14,6 +14,7 @@ import {
 import { CreditMemoForm, useCreditMemoModes } from "./_components/CreditMemoForm";
 import { fmt, todayLocalIso } from "@/lib/formatting";
 import { useUrlSearch } from "@/lib/hooks/useUrlSearch";
+import { WriteButton } from "@/lib/read-only-gate";
 import { useUrlPage, useClampPage } from "@/lib/hooks/useUrlPage";
 
 // ─── Status filter chips (real statuses) ──────────────────────────────────────
@@ -117,9 +118,12 @@ export default function CreditNotesPage() {
         subtitle="Issued from returns, disputes and manual adjustments, applied against invoices automatically."
         action={
           canCreate ? (
-            <Button leftIcon={<Plus className="h-4 w-4" />} onClick={() => setIsCreateOpen(true)}>
+            <WriteButton
+              leftIcon={<Plus className="h-4 w-4" />}
+              onClick={() => setIsCreateOpen(true)}
+            >
               New credit memo
-            </Button>
+            </WriteButton>
           ) : undefined
         }
       />
@@ -300,9 +304,9 @@ export default function CreditNotesPage() {
                         description="Issue a credit note to refund or adjust a customer's balance."
                         action={
                           canCreate ? (
-                            <Button size="sm" onClick={() => setIsCreateOpen(true)}>
+                            <WriteButton size="sm" onClick={() => setIsCreateOpen(true)}>
                               New credit memo
-                            </Button>
+                            </WriteButton>
                           ) : undefined
                         }
                       />

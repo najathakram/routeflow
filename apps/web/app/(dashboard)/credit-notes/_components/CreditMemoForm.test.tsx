@@ -32,8 +32,9 @@ jest.mock("@/lib/api/credit-notes", () => ({
   useCreditNote: (id: string) => ({ data: id ? mockSavedMemo : undefined }),
 }));
 jest.mock("@/lib/api/orders", () => ({ useOrder: () => ({ data: undefined }) }));
+let mockCustomerList: { id: string; businessName: string }[] = [];
 const mockUseCustomers = jest.fn((_params?: object, _options?: { enabled?: boolean }) => ({
-  data: { data: [] },
+  data: { data: mockCustomerList },
 }));
 jest.mock("@/lib/api/customers", () => ({
   useCustomers: (params?: object, options?: { enabled?: boolean }) =>
@@ -112,6 +113,7 @@ beforeEach(() => {
   mockDenied = [];
   mockRole = undefined;
   mockSavedMemo = undefined;
+  mockCustomerList = [];
   nextQuote = () => memoQuote();
   mockQuoteMutate.mockImplementation((dto, opts) => opts?.onSuccess?.(nextQuote(dto)));
 });
@@ -158,6 +160,53 @@ describe("test 1: opens on Products, customer prefilled", () => {
   it("without a prefilled customer it asks for one with the search box", () => {
     renderForm({ customer: undefined });
     expect(screen.getByPlaceholderText(/search by business name/i)).toBeTruthy();
+  });
+});
+
+describe("R-1578 MINOR 2: a tall products memo scrolls inside the modal, not off the screen", () => {
+  it("the products area scrolls at 65vh, and neither the customer search nor the footer is inside it", async () => {
+    renderForm();
+    await addProduct("Widget");
+    await addProduct("Gadget");
+    const area = screen.getByRole("button", { name: "Products" }).closest(".overflow-y-auto");
+    expect(area).toBeTruthy();
+    expect(area?.className).toContain("max-h-[65vh]");
+    expect(area?.contains(screen.getByLabelText(/add another product/i))).toBe(true);
+    expect(area?.contains(giveButton())).toBe(false);
+  });
+
+  it("the customer search stays above the scroll area, so its list is not clipped", () => {
+    renderForm({ customer: undefined });
+    const search = screen.getByPlaceholderText(/search by business name/i);
+    expect(search.closest(".overflow-y-auto")).toBeNull();
+  });
+});
+
+describe("R-1578 NIT 4: switching customer after a no-sales customer starts on Products again", () => {
+  it("quotes the new customer without a click on Products", () => {
+    mockCustomerList = [
+      { id: "cust-1", businessName: "Acme" },
+      { id: "cust-2", businessName: "Birch" },
+    ];
+    nextQuote = () =>
+      memoQuote({ carryingOrderId: null, noProductsReason: "NO_SALES", chunks: [] });
+    const pick = (name: string) => {
+      fireEvent.change(screen.getByPlaceholderText(/search by business name/i), {
+        target: { value: name.slice(0, 3) },
+      });
+      wait(300);
+      fireEvent.click(screen.getByRole("button", { name }));
+    };
+    renderForm({ customer: undefined });
+    pick("Acme");
+    wait(DEBOUNCE);
+    expect(mode("Just an amount", true)).toBeTruthy();
+    nextQuote = () => memoQuote({ chunks: [] });
+    fireEvent.click(screen.getByTitle("Change customer"));
+    pick("Birch");
+    wait(DEBOUNCE);
+    expect(mode("Products", true)).toBeTruthy();
+    expect(mockQuoteMutate.mock.calls.at(-1)?.[0].customerId).toBe("cust-2");
   });
 });
 
@@ -628,6 +677,27 @@ describe("m5: a refused 'Just an amount' credit says why, inline, not in a gener
     ).toBeTruthy();
     expect(screen.getByRole("button", { name: /^continue$/i })).toBeTruthy();
     expect(screen.queryByText("Failed to create credit memo")).toBeNull();
+  });
+
+  it("a plan-gate refusal says credit memos are not in the plan, the same line as Products", async () => {
+    mockCnMutate.mockImplementationOnce((_dto, opts) =>
+      opts.onError({
+        response: { status: 403, data: { code: "PLAN_GATE", flag: "flag.credit_notes" } },
+      }),
+    );
+    await toConfirm();
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Credit memos aren't included in your current plan.",
+    );
+    expect(screen.queryByText(/try again/i)).toBeNull();
+  });
+
+  it("PLAN_GATE_UNAVAILABLE says the plan could not be checked", async () => {
+    mockCnMutate.mockImplementationOnce((_dto, opts) =>
+      opts.onError({ response: { status: 403, data: { code: "PLAN_GATE_UNAVAILABLE" } } }),
+    );
+    await toConfirm();
+    expect(screen.getByRole("alert").textContent).toBe("Couldn't check your plan. Try again.");
   });
 
   it("any other refusal reads as one plain line", async () => {

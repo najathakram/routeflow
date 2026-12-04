@@ -1,5 +1,6 @@
 import * as React from "react";
 import { fireEvent, renderWithProviders, screen } from "@/test-utils/render";
+import { ReadOnlyGateProvider } from "@/lib/read-only-gate";
 import CreditNotesPage from "./page";
 
 /** B1660 PR-3b test 11: "New credit memo" on the list opens the new form, not the old amount-only modal. */
@@ -46,5 +47,20 @@ describe("credit notes list: New credit memo", () => {
     mockDenied = ["FINANCE"];
     renderWithProviders(<CreditNotesPage />);
     expect(screen.queryByRole("button", { name: /new credit/i })).toBeNull();
+  });
+});
+
+describe("credit notes list: New credit memo in a read-only workspace (R-1578 NIT 3)", () => {
+  it("is disabled, as on the customer header", () => {
+    renderWithProviders(
+      <ReadOnlyGateProvider view={{ status: "READ_ONLY" } as never}>
+        <CreditNotesPage />
+      </ReadOnlyGateProvider>,
+    );
+    const buttons = screen.getAllByRole("button", {
+      name: "New credit memo",
+    }) as HTMLButtonElement[];
+    expect(buttons.length).toBeGreaterThan(0);
+    expect(buttons.every((b) => b.disabled)).toBe(true);
   });
 });
