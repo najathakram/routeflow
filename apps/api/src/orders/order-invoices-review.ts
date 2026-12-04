@@ -39,9 +39,12 @@ import {
 import { MISMATCH_SEVERITY } from "@routeflow/pricing";
 import { findOutOfStepOrders, type OutOfStepReader } from "../invoices/out-of-step-finder";
 
-/** Why the office is asked to look when a stop left a delivered line off every invoice. */
+/**
+ * Why the office is asked to look when delivered quantity isn't (fully) on an invoice: a line left off by a stop, or a
+ * line billed in part. True of both, and it names no control (the web page supplies the action; B1659).
+ */
 export const ORDER_LINE_LEFT_OFF_MESSAGE =
-  "A delivered line on this order isn't on any invoice. Create an invoice for it.";
+  "Part of what was delivered on this order isn't on an invoice yet.";
 
 /**
  * The audit action a driver's stop completion writes when it leaves an order's invoices for review.
@@ -175,12 +178,18 @@ async function lineLeftOff(
 
 /**
  * B1659 PR-D (D-6, class sweep S-29): the shared out-of-step predicate, read live with NO stop audit-row gate. Returns the
- * reason to show, or null when the order is in step. Advisory: a failed read says nothing.
+ * kind of flag to show, or null when the order is in step. Advisory: a failed read says nothing.
  */
-async function outOfStepReason(
+type FlagKind = NonNullable<OrderInvoicesNeedReview["kind"]>;
+const REASON_OF_KIND: Record<FlagKind, string> = {
+  LINE_SHORT: ORDER_LINE_LEFT_OFF_MESSAGE,
+  REVIEW: ORDER_INVOICES_NEED_REVIEW_MESSAGE,
+};
+
+async function outOfStepKind(
   db: unknown,
   order: { id: string; tenantId?: string | null },
-): Promise<string | null> {
+): Promise<FlagKind | null> {
   if (!order.tenantId) return null;
   try {
     const { found } = await findOutOfStepOrders(db as OutOfStepReader, order.tenantId, {
@@ -189,9 +198,7 @@ async function outOfStepReason(
     const hit = found[0];
     if (!hit) return null;
     const high = hit.reasons.filter((r) => MISMATCH_SEVERITY[r] === "high");
-    return high.every((r) => r === "DELIVERED_UNBILLED")
-      ? ORDER_LINE_LEFT_OFF_MESSAGE
-      : ORDER_INVOICES_NEED_REVIEW_MESSAGE;
+    return high.every((r) => r === "DELIVERED_UNBILLED") ? "LINE_SHORT" : "REVIEW";
   } catch (err) {
     logger.warn(
       `out-of-step read for order ${order.id} skipped: ${(err as Error)?.message ?? err}`,
@@ -212,17 +219,18 @@ export async function attachInvoicesNeedReview(
   if (!seesInvoicesNeedReview(user)) return;
   try {
     if (!(await invoicesNeedReview(db, order.id))) {
-      const reason = (await lineLeftOff(db, order))
-        ? ORDER_LINE_LEFT_OFF_MESSAGE
-        : await outOfStepReason(db, order);
-      (order as { invoicesNeedReview?: OrderInvoicesNeedReview }).invoicesNeedReview = reason
-        ? { flagged: true, reason }
+      const kind: FlagKind | null = (await lineLeftOff(db, order))
+        ? "LINE_SHORT"
+        : await outOfStepKind(db, order);
+      (order as { invoicesNeedReview?: OrderInvoicesNeedReview }).invoicesNeedReview = kind
+        ? { flagged: true, reason: REASON_OF_KIND[kind], kind }
         : { flagged: false };
       return;
     }
     const out: OrderInvoicesNeedReview = {
       flagged: true,
-      reason: ORDER_INVOICES_NEED_REVIEW_MESSAGE,
+      reason: REASON_OF_KIND.REVIEW,
+      kind: "REVIEW",
     };
     const stop = await flaggedAtStop(db, order);
     if (stop) out.flaggedAtStop = stop;
