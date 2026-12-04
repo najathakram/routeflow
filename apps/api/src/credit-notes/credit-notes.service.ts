@@ -762,11 +762,27 @@ export class CreditNotesService {
             // B947: a lump-sum refund is attributed to its product only THROUGH its Return's link, so the link is written in
             // the SAME transaction as the note: a credit note item that reads the pool after the commit can never see the
             // lump with no return (and a crash between the mint and a later link cannot leave it uncounted).
-            if (internal.returnId)
-              await tx.return.updateMany({
-                where: { id: internal.returnId, creditNoteId: null },
+            // B1660 (PR-2a test 19): never onto a CANCELLED or REJECTED return (the Return is locked above), so a
+            // cancelled return can never carry a live memo; refusing rolls the note back with this transaction.
+            if (internal.returnId) {
+              const linked = await tx.return.updateMany({
+                where: {
+                  id: internal.returnId,
+                  creditNoteId: null,
+                  status: { notIn: ["CANCELLED", "REJECTED"] },
+                },
                 data: { creditNoteId: created.id },
               });
+              if (
+                linked.count === 0 &&
+                (await tx.return.count({
+                  where: { id: internal.returnId, status: { in: ["CANCELLED", "REJECTED"] } },
+                })) > 0
+              )
+                throw new ConflictException(
+                  "This return was cancelled, so no credit memo can be made for it.",
+                );
+            }
             await replay.save(tx, { creditNoteId: created.id });
             return created;
           },

@@ -1086,6 +1086,16 @@ export const API_ERROR_CODES = {
   REFUND_PAID_WITH_STORE_CREDIT: "REFUND_PAID_WITH_STORE_CREDIT",
   /** SA-727: a return that was refunded in cash/card/check cannot be cancelled (the money already left). 409. */
   RETURN_REFUNDED_CASH: "RETURN_REFUNDED_CASH",
+  /** 409 from POST /returns/:id/undo: the return is refunded to credit but its credit memo is not linked yet (the mint is still running). Retryable; nothing was written (B1660). */
+  RETURN_UNDO_CREDIT_PENDING: "RETURN_UNDO_CREDIT_PENDING",
+  /** 409 from POST /returns/:id/undo: an old return with no refund method on file, so the undo cannot tell how the money went back. Nothing was written (B1660). */
+  RETURN_UNDO_LEGACY: "RETURN_UNDO_LEGACY",
+  /** 409 from POST /returns/:id/undo: the return closed at 0.00 (nothing was billed), so there is no credit to undo; fix the count in Inventory (owner 12-01). Nothing was written (B1660). */
+  RETURN_UNDO_NOTHING_BILLED: "RETURN_UNDO_NOTHING_BILLED",
+  /** 409 from POST /returns/:id/undo: the credit memo paid an invoice that was written off, so the credit cannot be pulled back. Nothing was written (B1660). */
+  RETURN_UNDO_WRITTEN_OFF: "RETURN_UNDO_WRITTEN_OFF",
+  /** 409 from POST /returns/:id/cancel: the return carries a live credit memo; undo it with POST /returns/:id/undo instead. Nothing was written (B1660). */
+  RETURN_HAS_CREDIT_USE_UNDO: "RETURN_HAS_CREDIT_USE_UNDO",
   /** SA-727: the return is not in a state a refund can resolve (not captured, on hold, rejected, cancelled, or worth $0). 409. */
   RETURN_NOT_REFUNDABLE: "RETURN_NOT_REFUNDABLE",
   /** SA-727: the service-level refund gate (office roles only); also guards the REFUND capture and the store-credit conversion. 403. */
