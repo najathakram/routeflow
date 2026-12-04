@@ -135,6 +135,11 @@ console.log(JSON.stringify({ code, ran, last: sent[sent.length - 1] }));`);
     expect(CODE_ONLY).toContain("normalizeBoxesPieces");
     expect(CODE_ONLY).toContain("roundMoney");
     expect(CODE_ONLY).toContain("withReadOnly");
+    // One pairing rule: the script imports it from the package and defines no second body.
+    expect(CODE_ONLY).toContain("pairOf");
+    expect(CODE_ONLY).toContain("candidatesOf");
+    expect(CODE_ONLY).not.toMatch(/functions+(pairOf|candidatesOf|samePack)/);
+    expect(CODE_ONLY).not.toMatch(/consts+(pairOf|candidatesOf|samePack)s*=/);
     expect(CODE_ONLY).not.toMatch(/\b(INSERT|UPDATE|DELETE|UPSERT|TRUNCATE|ALTER|DROP|GRANT)\b/);
     expect(CODE_ONLY).not.toMatch(
       /PrismaClient|\$executeRaw|\$queryRaw|\.create\(|\.update\(|\.delete\(/,
@@ -194,6 +199,15 @@ describe("B1659 owner report: the verdict is computed (decision table)", () => {
       "BOOKKEEPING_ONLY",
     );
     expect(v({ gap: 0, offsets: 0, ambiguity: [], findings: [] }).verdict).toBe("IN_STEP_NOW");
+  });
+
+  it("an invoice line that cannot be paired is NEEDS A LOOK with no amount, whatever the gap", () => {
+    const u = ["invoice INV-1 line pairs to 2 order lines"];
+    for (const gap of [0, 60, -10]) {
+      const r = v({ gap, offsets: 0, ambiguity: [], findings: ["BROKEN_LINK"], unresolved: u });
+      expect(r).toMatchObject({ verdict: "NEEDS_A_LOOK", net: null, amountStated: false });
+      expect(r.why).toContain("pairs to 2 order lines");
+    }
   });
 
   it("ambiguous evidence, or workarounds that exceed the gap, say needs a look and why", () => {

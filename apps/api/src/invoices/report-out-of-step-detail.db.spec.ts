@@ -38,7 +38,31 @@ interface Opts {
   extraInvoice?: number;
   /** A credit note on the order's invoice for this much. */
   creditNote?: number;
+  /** R-8: the boxed line B is billed on an UNLINKED invoice line (the finder code still says unbilled). */
+  unlinkedBoxed?: boolean;
+  /** R-9: an unlinked invoice line for a product that two live order lines carry. */
+  ambiguousUnlinked?: boolean;
+  /** R-9: an unlinked invoice line for a product no live order line carries. */
+  unlinkedOther?: boolean;
+  /** R-10: line A's invoice line points at a CANCELLED order line of the same product. */
+  dangling?: boolean;
+  /** R-10: an invoice line points at a cancelled line and no live line carries its product. */
+  danglingNone?: boolean;
+  /** R-11: an unlinked line for goods that a linked line already bills in full. */
+  duplicate?: boolean;
+  /** R-13: a VOID invoice on the order whose linked line bills the boxed line B. */
+  voidLinked?: boolean;
+  /** How the extra invoice ties to the order: by date and quantity (default), by naming the order, or not at all. */
+  extraTie?: "date" | "note" | "none";
 }
+
+// The "Codes said" line quotes the finder's linked-only reading on purpose; after pairing, an order that needs a look states no amount.
+const noCodesLine = (md: string): string =>
+  md
+    .split("\n")
+    .filter((l) => !l.includes("Codes said:"))
+    .join("\n");
+const NO_AMOUNT = /\$[0-9,.]+ (under|over)-billed/;
 
 describeDb("B1659 owner report: the affected-orders detail script", () => {
   let prisma: PrismaService;
@@ -128,9 +152,18 @@ describeDb("B1659 owner report: the affected-orders detail script", () => {
         tenantId,
       } as any,
     });
-    if (!o.overBilled && !o.broken) {
-      // 2 boxes and 6 pieces at a $24 box price: 2.5 boxes, $60.00. Delivered, and on no invoice.
-      await prisma.orderItem.create({
+    const noBoxed =
+      o.overBilled ||
+      o.broken ||
+      o.dangling ||
+      o.danglingNone ||
+      o.duplicate ||
+      o.ambiguousUnlinked ||
+      o.unlinkedOther;
+    let lineB: { id: string } | undefined;
+    if (!noBoxed) {
+      // 2 boxes and 6 pieces at a $24 box price: 2.5 boxes, $60.00. Delivered, and on no linked invoice line.
+      lineB = await prisma.orderItem.create({
         data: {
           orderId: order.id,
           productId: boxed.id,
@@ -147,6 +180,85 @@ describeDb("B1659 owner report: the affected-orders detail script", () => {
         } as any,
       });
     }
+    const other = await prisma.product.create({
+      data: { name: "Acme Other Item", unit: "ea", pricePerUnit: 5, tenantId } as any,
+    });
+    if (o.ambiguousUnlinked)
+      await prisma.orderItem.create({
+        data: {
+          orderId: order.id,
+          productId: plain.id,
+          qty: 2,
+          deliveredQty: 2,
+          invoicedQty: 0,
+          unitPrice: 10,
+          subtotal: 20,
+          status: "CONFIRMED",
+          tenantId,
+        } as any,
+      });
+    const cancelled = async (productId: string) =>
+      prisma.orderItem.create({
+        data: {
+          orderId: order.id,
+          productId,
+          qty: 2,
+          deliveredQty: 0,
+          invoicedQty: 0,
+          unitPrice: 10,
+          subtotal: 20,
+          status: "CANCELLED",
+          tenantId,
+        } as any,
+      });
+    const deadA = o.dangling ? await cancelled(plain.id) : undefined;
+    const deadOther = o.danglingNone ? await cancelled(other.id) : undefined;
+    const aLine = {
+      description: PLAIN,
+      productId: plain.id,
+      orderItemId: o.broken ? null : (deadA?.id ?? lineA.id),
+      qty: billedQty,
+      unitPrice: 10,
+      subtotal: billedQty * 10,
+      tenantId,
+    };
+    const invItems: any[] = [aLine];
+    if (o.unlinkedBoxed)
+      invItems.push({
+        description: BOXED,
+        productId: boxed.id,
+        orderItemId: null,
+        qty: 30,
+        boxes: 2,
+        pieces: 6,
+        unitsPerBox: 12,
+        unitPrice: 24,
+        subtotal: 60,
+        tenantId,
+      });
+    if (o.duplicate || o.ambiguousUnlinked)
+      invItems.push({ ...aLine, orderItemId: null, qty: 2, subtotal: 20 });
+    if (o.unlinkedOther)
+      invItems.push({
+        description: "Acme Other Item",
+        productId: other.id,
+        orderItemId: null,
+        qty: 1,
+        unitPrice: 5,
+        subtotal: 5,
+        tenantId,
+      });
+    if (deadOther)
+      invItems.push({
+        description: "Acme Other Item",
+        productId: other.id,
+        orderItemId: deadOther.id,
+        qty: 1,
+        unitPrice: 5,
+        subtotal: 5,
+        tenantId,
+      });
+    const invTotal = invItems.reduce((sum, it) => sum + it.subtotal, 0);
     const invoice = await prisma.invoice.create({
       data: {
         tenantId,
@@ -155,24 +267,38 @@ describeDb("B1659 owner report: the affected-orders detail script", () => {
         invoiceNumber: `INV-${slug}`,
         status: "SENT",
         issueDate: new Date("2026-11-21T12:00:00Z"),
-        subtotal: billedQty * 10,
-        total: billedQty * 10,
+        subtotal: invTotal,
+        total: invTotal,
         dueDate: new Date("2026-12-21T12:00:00Z"),
-        items: {
-          create: [
-            {
-              description: PLAIN,
-              productId: plain.id,
-              orderItemId: o.broken ? null : lineA.id,
-              qty: billedQty,
-              unitPrice: 10,
-              subtotal: billedQty * 10,
-              tenantId,
-            },
-          ],
-        },
+        items: { create: invItems },
       } as any,
     });
+    if (o.voidLinked && lineB)
+      await prisma.invoice.create({
+        data: {
+          tenantId,
+          customerId: customer.id,
+          orderId: order.id,
+          invoiceNumber: `INV-VOID-${slug}`,
+          status: "VOID",
+          issueDate: new Date("2026-11-22T12:00:00Z"),
+          subtotal: 60,
+          total: 60,
+          items: {
+            create: [
+              {
+                description: BOXED,
+                productId: boxed.id,
+                orderItemId: lineB.id,
+                qty: 30,
+                unitPrice: 24,
+                subtotal: 60,
+                tenantId,
+              },
+            ],
+          },
+        } as any,
+      });
     let extraNumber: string | undefined;
     if (o.extraInvoice) {
       extraNumber = `INV-EXTRA-${slug}`;
@@ -183,7 +309,10 @@ describeDb("B1659 owner report: the affected-orders detail script", () => {
           orderId: null,
           invoiceNumber: extraNumber,
           status: "SENT",
-          issueDate: new Date("2026-11-25T12:00:00Z"),
+          issueDate: new Date(
+            o.extraTie === "none" ? "2026-12-20T12:00:00Z" : "2026-11-25T12:00:00Z",
+          ),
+          notes: o.extraTie === "note" ? `for ${order.orderNumber}` : null,
           subtotal: o.extraInvoice,
           total: o.extraInvoice,
           items: {
@@ -286,7 +415,7 @@ describeDb("B1659 owner report: the affected-orders detail script", () => {
   });
 
   it("R-3: a partial workaround: PARTLY OFFSET, with the net still open", async () => {
-    const s = await seed({ extraInvoice: 25 });
+    const s = await seed({ extraInvoice: 25, extraTie: "note" });
     const md = report([s]).read(`${s.slug}.md`);
     expect(md).toContain("PARTLY OFFSET");
     expect(md).toContain(s.extraNumber!);
@@ -316,6 +445,80 @@ describeDb("B1659 owner report: the affected-orders detail script", () => {
     expect(md).toContain("BOOKKEEPING ONLY");
     expect(md).toMatch(/not linked to (its|an) order line/);
     expect(md).not.toContain("MONEY GAP STANDS");
+  });
+
+  it("R-8: goods billed on an UNLINKED line give no gap, though the finder code says unbilled", async () => {
+    const s = await seed({ unlinkedBoxed: true });
+    const md = report([s]).read(`${s.slug}.md`);
+    expect(md).toContain("BOOKKEEPING ONLY");
+    expect(md).not.toContain("MONEY GAP STANDS");
+    // Codes said / after pairing: the codes read $60.00 unbilled on linked lines only; after pairing there is no gap.
+    expect(md).toMatch(
+      /Codes said:\*\* .*DELIVERED_UNBILLED.*reads \$60\.00 under-billed on linked lines only/,
+    );
+    expect(md).toContain("After pairing:** BOOKKEEPING ONLY");
+    expect(md).toContain("paired to an order line in memory");
+  });
+
+  it("R-9: an unlinked line that pairs to two order lines gives NEEDS A LOOK, no amount, both candidates shown", async () => {
+    const s = await seed({ ambiguousUnlinked: true });
+    const md = report([s]).read(`${s.slug}.md`);
+    expect(md).toContain("NEEDS A LOOK");
+    expect(md).toContain("no amount stated");
+    expect(md).toContain("pairs to 2 order lines");
+    expect(md).not.toContain("MONEY GAP STANDS");
+    expect(noCodesLine(md)).not.toMatch(NO_AMOUNT);
+    expect(md).toContain("not stated");
+  });
+
+  it("R-9: an unlinked line that pairs to no order line gives NEEDS A LOOK with no amount", async () => {
+    const s = await seed({ unlinkedOther: true });
+    const md = report([s]).read(`${s.slug}.md`);
+    expect(md).toContain("NEEDS A LOOK");
+    expect(md).toContain("pairs to no live order line");
+    expect(noCodesLine(md)).not.toMatch(NO_AMOUNT);
+    expect(report([s]).read("INDEX.md")).toContain("NEEDS A LOOK: 1");
+  });
+
+  it("R-10: a dangling link to a cancelled line is re-paired to the one live line; with no live candidate it needs a look", async () => {
+    const paired = await seed({ dangling: true });
+    const md = report([paired]).read(`${paired.slug}.md`);
+    expect(md).toContain("BOOKKEEPING ONLY");
+    expect(md).toContain("its link points at a cancelled or missing line");
+    const none = await seed({ danglingNone: true });
+    const md2 = report([none]).read(`${none.slug}.md`);
+    expect(md2).toContain("NEEDS A LOOK");
+    expect(md2).toContain("pairs to no live order line");
+    expect(noCodesLine(md2)).not.toMatch(NO_AMOUNT);
+  });
+
+  it("R-11: an unlinked line for goods a linked line already bills in full is a duplicate charge, shown as over-billed", async () => {
+    const s = await seed({ duplicate: true });
+    const md = report([s]).read(`${s.slug}.md`);
+    expect(md).toContain("MONEY GAP STANDS");
+    expect(md).toContain("$20.00 over-billed");
+    expect(md).toContain("DUPLICATE");
+    expect(md).not.toContain("BOOKKEEPING ONLY");
+  });
+
+  it("R-12: a separate invoice with the product that nothing ties to the order is NEEDS A LOOK, never LOOKS FIXED", async () => {
+    const s = await seed({ extraInvoice: 60, extraTie: "none" });
+    const md = report([s]).read(`${s.slug}.md`);
+    expect(md).toContain("NEEDS A LOOK");
+    expect(md).not.toContain("LOOKS FIXED BY A WORKAROUND");
+    expect(md).toContain("nothing ties it to this order");
+    expect(md).toContain(s.extraNumber!);
+    // The same invoice naming the order number does tie, whatever the date.
+    const tied = await seed({ extraInvoice: 60, extraTie: "note" });
+    expect(report([tied]).read(`${tied.slug}.md`)).toContain("LOOKS FIXED BY A WORKAROUND");
+  });
+
+  it("R-13: a VOID invoice never counts, in either direction", async () => {
+    const s = await seed({ voidLinked: true });
+    const md = report([s]).read(`${s.slug}.md`);
+    expect(md).toContain("MONEY GAP STANDS");
+    expect(md).toContain("$60.00 under-billed");
+    expect(md).toContain("VOID (not counted)");
   });
 
   it("writes one file per business and an INDEX, and prints only counts and paths", async () => {

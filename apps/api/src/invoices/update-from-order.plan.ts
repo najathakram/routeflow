@@ -1,4 +1,4 @@
-import { orderLineTest, roundMoney } from "@routeflow/pricing";
+import { orderLineTest, pairOf, roundMoney, samePack } from "@routeflow/pricing";
 import type {
   UpdateFromOrderChoice,
   UpdateFromOrderFigures,
@@ -48,25 +48,9 @@ const sumFigures = (lines: UpdateFromOrderFigures[]): UpdateFromOrderFigures => 
   return { qty, unitPrice: lines.length === 1 ? lines[0].unitPrice : 0, subtotal };
 };
 
-const samePack = (a: number | null, b: number | null) => a == null || b == null || a === b;
-
-/**
- * The ONE pairing rule (draft lines, and sibling lines for "billed elsewhere"): a live link first; else exactly one live
- * order line of the same product, or for a product-less line exactly one live custom line of the same name. Two or more
- * hits are `ambiguous` (never attributed); an NSF line pairs with nothing.
- */
-export function pairOf(
-  it: Pick<PlanInvoiceLine, "productId" | "description" | "orderItemId" | "nsf">,
-  order: ReadonlyArray<Pick<PlanOrderLine, "id" | "productId" | "name">>,
-  live: ReadonlySet<string>,
-): { id: string | null; ambiguous: boolean } {
-  if (it.nsf) return { id: null, ambiguous: false };
-  if (it.orderItemId && live.has(it.orderItemId)) return { id: it.orderItemId, ambiguous: false };
-  const hits = it.productId
-    ? order.filter((o) => o.productId === it.productId)
-    : order.filter((o) => !o.productId && o.name === it.description);
-  return { id: hits.length === 1 ? hits[0].id : null, ambiguous: hits.length > 1 };
-}
+// The ONE pairing rule (draft lines, and sibling lines for "billed elsewhere") lives in @routeflow/pricing, so the
+// read-only owner report imports the same body. Re-exported here for the plan's callers and spec.
+export { pairOf };
 
 export function planUpdateFromOrder(input: {
   invoice: PlanInvoiceLine[];

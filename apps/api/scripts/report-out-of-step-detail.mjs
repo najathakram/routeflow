@@ -99,29 +99,34 @@ export async function withReadOnly(client, fn) {
 }
 
 /**
- * The computed verdict. `gap` = due - billed for the order (positive: under-billed, negative: over-billed), `offsets`
- * = what the workaround check counted against it (never negative), `ambiguity` = reasons the evidence is unclear,
- * `findings` = the predicate's codes. The tolerance is the pricing package's.
+ * The computed verdict. `gap` = due - billed for the order, after every unlinked line is paired (positive:
+ * under-billed, negative: over-billed), `offsets` = what the workaround check counted against it (never negative),
+ * `ambiguity` = reasons the evidence is unclear, `findings` = the predicate's codes, `unresolved` = invoice lines that
+ * pair to more than one order line or to none (no amount is ever stated for such an order). The tolerance is the
+ * pricing package's.
  */
-export function verdictOf({ gap, offsets, ambiguity, findings }) {
+export function verdictOf({ gap, offsets, ambiguity, findings, unresolved = [] }) {
   const { roundMoney } = require("@routeflow/pricing");
+  if (unresolved.length)
+    return { verdict: "NEEDS_A_LOOK", net: null, why: unresolved.join("; "), amountStated: false };
   const abs = Math.abs(roundMoney(gap));
   if (abs <= TOL)
     return findings.length
-      ? { verdict: "BOOKKEEPING_ONLY", net: 0 }
-      : { verdict: "IN_STEP_NOW", net: 0 };
+      ? { verdict: "BOOKKEEPING_ONLY", net: 0, amountStated: true }
+      : { verdict: "IN_STEP_NOW", net: 0, amountStated: true };
   const net = roundMoney(abs - offsets);
   if (offsets > abs + TOL)
     return {
       verdict: "NEEDS_A_LOOK",
       net,
+      amountStated: true,
       why: `the workarounds found total $${offsets.toFixed(2)}, more than the gap of $${abs.toFixed(2)}`,
     };
   if (ambiguity.length && Math.abs(net) > TOL)
-    return { verdict: "NEEDS_A_LOOK", net, why: ambiguity.join("; ") };
-  if (offsets <= TOL) return { verdict: "MONEY_GAP_STANDS", net: abs };
-  if (Math.abs(net) <= TOL) return { verdict: "LOOKS_FIXED", net: 0 };
-  return { verdict: "PARTLY_OFFSET", net };
+    return { verdict: "NEEDS_A_LOOK", net, amountStated: true, why: ambiguity.join("; ") };
+  if (offsets <= TOL) return { verdict: "MONEY_GAP_STANDS", net: abs, amountStated: true };
+  if (Math.abs(net) <= TOL) return { verdict: "LOOKS_FIXED", net: 0, amountStated: true };
+  return { verdict: "PARTLY_OFFSET", net, amountStated: true };
 }
 
 const n = (v) => Number(v ?? 0) || 0;
@@ -265,13 +270,25 @@ const unitsText = (norm) =>
     ? `${norm.boxes} ${norm.boxes === 1 ? "box" : "boxes"} and ${norm.pieces} ${norm.pieces === 1 ? "piece" : "pieces"}`
     : String(norm.qty);
 
-/** The pure analysis of one read order: the predicate, the line comparison, the workaround check and the verdict. */
+const TIE_DAYS = 7; // a separate invoice is tied to the order when it falls this close to delivery, with the same quantity
+const EPS_QTY = 0.0005;
+const direction = (gap) => (gap > 0 ? "under-billed" : "over-billed");
+
+/**
+ * The pure analysis of one read order: the predicate; every unlinked or dangling live invoice line paired to an order line
+ * IN MEMORY by the one pairing rule (nothing is written); the line comparison on linked-plus-paired billing; the
+ * workaround check; and the verdict. Lines on VOID invoices never count, in either direction.
+ */
 export function analyse(data, judge) {
   const {
+    candidatesOf,
     computeLineSubtotal,
+    isNsfLine,
     normalizeBoxesPieces,
     orderLineTest,
+    pairOf,
     roundMoney,
+    samePack,
   } = require("@routeflow/pricing");
   const {
     order,
@@ -288,9 +305,10 @@ export function analyse(data, judge) {
     writeOffs,
   } = data;
   const live = lines.filter((l) => l.status !== "CANCELLED");
+  const liveIds = new Set(live.map((l) => l.id));
   const liveInv = invoices.filter((i) => i.status !== "VOID");
   const liveItems = items.filter((it) => liveInv.some((i) => i.id === it.invoiceId));
-  const delivered = order.status === "DELIVERED";
+  const isDelivered = order.status === "DELIVERED";
   const report = judge(
     { id: order.id, status: order.status, lines: live },
     liveInv.map((i) => ({
@@ -302,10 +320,41 @@ export function analyse(data, judge) {
   );
   const findings = report ? [...new Set(report.findings.map((f) => f.code))] : [];
 
+  // Pair every unlinked order-like line and every dangling link (cancelled or missing order line) to one live order line.
+  const forPair = live.map((l) => ({ id: l.id, productId: l.productId, name: l.name }));
+  const isOrderLine = orderLineTest(live);
+  const paired = [];
+  const unresolved = [];
+  for (const it of liveItems) {
+    const dangling = !!it.orderItemId && !liveIds.has(it.orderItemId);
+    if (!((!it.orderItemId && isOrderLine(it)) || dangling)) continue;
+    const invoice = invoices.find((i) => i.id === it.invoiceId);
+    const facts = {
+      productId: it.productId,
+      description: it.description,
+      orderItemId: null,
+      nsf: isNsfLine(it),
+    };
+    const hit = pairOf(facts, forPair, liveIds);
+    const line = hit.id ? live.find((l) => l.id === hit.id) : null;
+    if (line && samePack(it.unitsPerBox, line.unitsPerBox)) {
+      paired.push({ it, invoice, line, dangling });
+    } else {
+      const cands = candidatesOf(facts, forPair).map((c) => live.find((l) => l.id === c.id));
+      const why =
+        cands.length > 1
+          ? `pairs to ${cands.length} order lines`
+          : cands.length === 1
+            ? "its one candidate has a different pack size"
+            : "pairs to no live order line";
+      unresolved.push({ it, invoice, cands, dangling, why });
+    }
+  }
+
   const lineRows = live.map((l) => {
-    const basis = delivered ? n(l.deliveredQty) : n(l.qty);
+    const basis = isDelivered ? n(l.deliveredQty) : n(l.qty);
     const norm = normalizeBoxesPieces({ qty: basis, unitsPerBox: l.unitsPerBox });
-    const full = Math.abs(basis - n(l.qty)) < 0.0005;
+    const full = Math.abs(basis - n(l.qty)) < EPS_QTY;
     const due = computeLineSubtotal({
       unitPrice: n(l.unitPrice),
       qty: norm.qty,
@@ -315,8 +364,12 @@ export function analyse(data, judge) {
       freeUnits: full ? n(l.promoFreeUnits) : 0,
     });
     const hits = billed.filter((b) => b.orderItemId === l.id);
-    const billedMoney = roundMoney(hits.reduce((s, b) => s + n(b.subtotal), 0));
-    const billedQty = hits.reduce((s, b) => s + n(b.qty), 0);
+    const linkedMoney = roundMoney(hits.reduce((s, b) => s + n(b.subtotal), 0));
+    const linkedQty = hits.reduce((s, b) => s + n(b.qty), 0);
+    const mine = paired.filter((p) => p.line.id === l.id);
+    const pairedMoney = roundMoney(mine.reduce((s, p) => s + n(p.it.subtotal), 0));
+    const pairedQty = mine.reduce((s, p) => s + n(p.it.qty), 0);
+    const billedMoney = roundMoney(linkedMoney + pairedMoney);
     const shown = items
       .filter((it) => it.orderItemId === l.id)
       .map((it) => ({ ...it, invoice: invoices.find((i) => i.id === it.invoiceId) }));
@@ -326,33 +379,22 @@ export function analyse(data, judge) {
       norm,
       basis,
       due,
+      linkedMoney,
+      linkedQty,
+      pairedMoney,
+      pairedQty,
       billedMoney,
-      billedQty,
+      missingQty: basis - linkedQty - pairedQty,
       gap: roundMoney(due - billedMoney),
+      codesGap: roundMoney(due - linkedMoney),
       shown,
       storedDiffers: full && Math.abs(roundMoney(n(l.subtotal)) - due) > TOL,
     };
   });
-
-  const isOrderLine = orderLineTest(live);
-  const liveIds = new Set(live.map((l) => l.id));
-  const unmatched = liveItems
-    .filter(
-      (it) =>
-        (!it.orderItemId && isOrderLine(it)) || (it.orderItemId && !liveIds.has(it.orderItemId)),
-    )
-    .map((it) => ({
-      ...it,
-      invoice: invoices.find((i) => i.id === it.invoiceId),
-      dangling: !!it.orderItemId,
-    }));
-  const unmatchedMoney = roundMoney(unmatched.reduce((s, it) => s + n(it.subtotal), 0));
-  const gapRaw = roundMoney(
-    lineRows.reduce((s, r) => s + r.due, 0) -
-      lineRows.reduce((s, r) => s + r.billedMoney, 0) -
-      unmatchedMoney,
-  );
-  const gap = delivered ? gapRaw : Math.min(0, gapRaw); // an undelivered order's unbilled part is not yet owed
+  const totalDue = roundMoney(lineRows.reduce((s, r) => s + r.due, 0));
+  const count = (rawGap) => (isDelivered ? rawGap : Math.min(0, rawGap)); // an undelivered order's unbilled part is not yet owed
+  const gap = count(roundMoney(totalDue - lineRows.reduce((s, r) => s + r.billedMoney, 0)));
+  const codesGap = count(roundMoney(totalDue - lineRows.reduce((s, r) => s + r.linkedMoney, 0)));
 
   const numbers = [order.orderNumber, ...invoices.map((i) => i.invoiceNumber)].filter(Boolean);
   const mentions = (row) => {
@@ -362,30 +404,38 @@ export function analyse(data, judge) {
       .toLowerCase();
     return numbers.some((x) => text.includes(String(x).toLowerCase()));
   };
-  const gapNames = new Set(
-    lineRows.filter((r) => r.gap > TOL).map((r) => String(r.name).toLowerCase()),
-  );
-  const gapProducts = new Set(
-    lineRows.filter((r) => r.gap > TOL && r.l.productId).map((r) => r.l.productId),
-  );
+  const gapRows = lineRows.filter((r) => r.gap > TOL);
   const invIdSet = new Set(invoices.map((i) => i.id));
   const ambiguity = [];
   let offsets = 0;
 
-  // Other invoices: only a manual invoice (on no order) that carries a gap product or name counts as a workaround.
+  // Other invoices: a manual invoice (on no order) that carries a gap line counts ONLY when it ties to this order: it
+  // names the order or an invoice number, or it falls within TIE_DAYS of delivery with the line's missing quantity.
+  const deliveredOn = new Date(order.deliveredAt ?? order.orderDate ?? order.createdAt).getTime();
   const otherFound = [];
   for (const o of others) {
     const its = otherItems.filter((it) => it.invoiceId === o.id);
-    const carry = its.filter(
-      (it) =>
-        (it.productId && gapProducts.has(it.productId)) ||
-        gapNames.has(String(it.description ?? "").toLowerCase()),
-    );
+    const gapOf = (it) =>
+      gapRows.find(
+        (r) =>
+          (it.productId && r.l.productId === it.productId) ||
+          (!it.productId &&
+            String(it.description ?? "").toLowerCase() === String(r.name).toLowerCase()),
+      );
+    const carry = its.filter((it) => gapOf(it));
     const mention = mentions(o);
     if (!carry.length && !mention) continue;
-    const amount = roundMoney(carry.reduce((s, it) => s + n(it.subtotal), 0));
-    const counted = !o.orderId && carry.length > 0 && gap > TOL;
+    const near = Math.abs(new Date(o.issueDate).getTime() - deliveredOn) <= TIE_DAYS * 86400000;
+    const tied = carry.filter(
+      (it) => mention || (near && Math.abs(n(it.qty) - n(gapOf(it).missingQty)) < EPS_QTY),
+    );
+    const amount = roundMoney(tied.reduce((s, it) => s + n(it.subtotal), 0));
+    const counted = !o.orderId && tied.length > 0 && gap > TOL;
     if (counted) offsets += amount;
+    if (!o.orderId && carry.length > tied.length && gap > TOL)
+      ambiguity.push(
+        `invoice ${o.invoiceNumber} carries a gap product but nothing ties it to this order (it does not name the order or an invoice number, and it is not within ${TIE_DAYS} days of delivery with the same quantity)`,
+      );
     else if (mention && !carry.length)
       ambiguity.push(
         `invoice ${o.invoiceNumber} mentions the order or invoice number but carries none of the gap's lines`,
@@ -394,7 +444,7 @@ export function analyse(data, judge) {
       ambiguity.push(
         `invoice ${o.invoiceNumber} mentions the order or invoice number but is linked to order ${o.orderNumber ?? "(another)"}`,
       );
-    otherFound.push({ o, amount, counted, mention, carry: carry.length });
+    otherFound.push({ o, amount, counted, mention, carry: carry.length, tied: tied.length });
   }
 
   // Credit notes: counted against an over-billed gap when they belong to this order's invoices or order links.
@@ -404,10 +454,10 @@ export function analyse(data, judge) {
         (c.invoiceId && invIdSet.has(c.invoiceId)) ||
         cnOrderLinks.some((x) => x.creditNoteId === c.id && x.orderId === order.id);
       const mention = mentions(c);
-      const live = c.status !== "VOID";
-      const counted = live && ownLink && gap < -TOL;
+      const isLive = c.status !== "VOID";
+      const counted = isLive && ownLink && gap < -TOL;
       if (counted) offsets += n(c.amount);
-      else if (live && mention && !ownLink)
+      else if (isLive && mention && !ownLink)
         ambiguity.push(
           `credit note ${c.creditNoteNumber} mentions the order or invoice number but is linked elsewhere`,
         );
@@ -421,7 +471,6 @@ export function analyse(data, judge) {
       };
     })
     .filter((x) => x.c.status !== "VOID" || x.ownLink || x.mention);
-
   if (creditNotes.length >= CAP) ambiguity.push(`the credit-note list was capped at ${CAP}`);
   if (others.length >= CAP * 5) ambiguity.push(`the other-invoice search was capped at ${CAP * 5}`);
 
@@ -451,27 +500,48 @@ export function analyse(data, judge) {
       );
 
   offsets = roundMoney(offsets);
-  const v = verdictOf({ gap, offsets, ambiguity, findings });
+  const v = verdictOf({
+    gap,
+    offsets,
+    ambiguity,
+    findings,
+    unresolved: unresolved.map(
+      (u) => `invoice ${u.invoice.invoiceNumber} line "${u.it.description}" ${u.why}`,
+    ),
+  });
   return {
     report,
     findings,
     lineRows,
-    unmatched,
-    unmatchedMoney,
+    paired,
+    unresolved,
+    totalDue,
     gap,
+    codesGap,
     offsets,
     ambiguity,
     otherFound,
     cnFound,
     wo,
     paid,
+    isDelivered,
     ...v,
   };
 }
 
+/** What the finder's codes alone said about the money, in words: linked lines only. */
+function codesSaid(a) {
+  const codes = a.findings.length ? a.findings.join(", ") : "no code";
+  const money =
+    Math.abs(a.codesGap) > TOL
+      ? `reads ${fmt(Math.abs(a.codesGap))} ${direction(a.codesGap)} on linked lines only`
+      : "reads no money gap on linked lines";
+  return `${codes} (${money})`;
+}
+
 const sentence = (a) => {
   const abs = Math.abs(a.gap);
-  const dir = a.gap > 0 ? "under-billed" : "over-billed";
+  const dir = direction(a.gap);
   switch (a.verdict) {
     case "MONEY_GAP_STANDS":
       return `${fmt(abs)} ${dir}, with nothing found that offsets it.`;
@@ -482,7 +552,9 @@ const sentence = (a) => {
     case "BOOKKEEPING_ONLY":
       return `No money impact. Broken: ${a.findings.map((c) => FINDING_TEXT[c] ?? c).join("; ")}.`;
     case "NEEDS_A_LOOK":
-      return `Needs a look: ${a.why}. Gap ${fmt(abs)} ${dir}, workarounds counted ${fmt(a.offsets)}.`;
+      return a.amountStated
+        ? `Needs a look: ${a.why}. Gap ${fmt(abs)} ${dir}, workarounds counted ${fmt(a.offsets)}.`
+        : `Needs a look, no amount stated: ${a.why}.`;
     default:
       return "The finder named this order, but it reads in step now.";
   }
@@ -491,10 +563,13 @@ const sentence = (a) => {
 function renderOrder(i, data, a, webBase) {
   const o = data.order;
   const link = (p, id) => `${webBase}/${p}/${id}`;
+  const stated = a.amountStated;
   const out = [
     `### ${i + 1}. Order ${cell(o.orderNumber)} — ${VERDICT_TEXT[a.verdict]}`,
     "",
     `**Verdict: ${VERDICT_TEXT[a.verdict]}** — ${sentence(a)}`,
+    "",
+    `**Codes said:** ${codesSaid(a)}. **After pairing:** ${VERDICT_TEXT[a.verdict]}${a.paired.length ? ` (${a.paired.length} unlinked or dangling invoice line(s) paired to their order line in memory; nothing was written)` : ""}.`,
     "",
   ];
   out.push(
@@ -516,7 +591,7 @@ function renderOrder(i, data, a, webBase) {
     "",
   );
   out.push(
-    "#### Invoices (VOID included and marked)",
+    "#### Invoices (VOID included and marked; a VOID invoice never counts)",
     "",
     table(
       ["Number", "Status", "Issued", "Due", "Subtotal", "Tax", "Total", "Paid", "Balance", "Page"],
@@ -541,17 +616,27 @@ function renderOrder(i, data, a, webBase) {
     "",
   );
   out.push(
-    "#### Line by line (due = delivered quantity priced by the pricing package; gap = due - billed, positive = under-billed)",
+    "#### Line by line (due = delivered quantity priced by the pricing package; billed = linked lines plus lines paired in memory; gap = due - billed, positive = under-billed)",
     "",
     table(
-      ["Line", "Qty", "Unit price", "Due", "Billed (linked)", "Gap", "Invoice lines that bill it"],
+      [
+        "Line",
+        "Qty",
+        "Unit price",
+        "Due",
+        "Billed (linked)",
+        "Billed (paired)",
+        "Gap",
+        "Invoice lines that bill it",
+      ],
       a.lineRows.map((r) => [
         r.name,
-        `${unitsText(r.norm)} (${delivered(o) ? "delivered" : "ordered"})`,
+        `${unitsText(r.norm)} (${a.isDelivered ? "delivered" : "ordered"})`,
         fmt(r.l.unitPrice),
         fmt(r.due),
-        fmt(r.billedMoney),
-        fmt(r.gap),
+        fmt(r.linkedMoney),
+        fmt(r.pairedMoney),
+        stated ? fmt(r.gap) : "not stated",
         r.shown
           .map(
             (s) =>
@@ -563,22 +648,45 @@ function renderOrder(i, data, a, webBase) {
     "",
   );
   out.push(
-    "**Invoice lines not linked to an order line** (their amount is counted as billed):",
+    "**Invoice lines paired to an order line in memory** (the link is missing or dangling; no link was written):",
     "",
     table(
-      ["Invoice", "Description", "Qty", "Amount", "Note"],
-      a.unmatched.map((u) => [
+      ["Invoice", "Description", "Qty", "Amount", "Paired to", "Why", "Note"],
+      a.paired.map((p) => {
+        const row = a.lineRows.find((r) => r.l.id === p.line.id);
+        const dup = row.linkedQty >= n(p.line.qty) - EPS_QTY;
+        return [
+          p.invoice.invoiceNumber,
+          p.it.description,
+          n(p.it.qty),
+          fmt(p.it.subtotal),
+          row.name,
+          p.dangling ? "its link points at a cancelled or missing line" : "no link",
+          dup ? "DUPLICATE: a linked line already bills this line in full" : "-",
+        ];
+      }),
+    ),
+    "",
+  );
+  out.push(
+    "**Invoice lines that could not be paired** (no amount is put on them):",
+    "",
+    table(
+      ["Invoice", "Description", "Qty", "Why", "Candidate order lines"],
+      a.unresolved.map((u) => [
         u.invoice.invoiceNumber,
-        u.description,
-        n(u.qty),
-        fmt(u.subtotal),
-        u.dangling ? "points at a line that is not live" : "not linked to its order line",
+        u.it.description,
+        n(u.it.qty),
+        u.why,
+        u.cands.map((c) => `${c.name ?? c.productName ?? c.id} (${c.id})`).join("; ") || "none",
       ]),
     ),
     "",
   );
   out.push(
-    `**Total:** due ${fmt(a.lineRows.reduce((s, r) => s + r.due, 0))}, billed ${fmt(a.lineRows.reduce((s, r) => s + r.billedMoney, 0) + a.unmatchedMoney)}, gap ${fmt(a.gap)}${delivered(o) ? "" : " (order not delivered: under-billing is not yet owed, only over-billing counts)"}.`,
+    stated
+      ? `**Total:** due ${fmt(a.totalDue)}, billed ${fmt(a.totalDue - a.gap)}, gap ${fmt(a.gap)}${a.isDelivered ? "" : " (order not delivered: under-billing is not yet owed, only over-billing counts)"}.`
+      : "**Total:** not stated, because an invoice line could not be paired.",
     "",
   );
   out.push("#### Workaround check (same customer, from the order date to now)", "");
@@ -617,14 +725,23 @@ function renderOrder(i, data, a, webBase) {
     "**Other invoices (not on this order) that carry a gap line or mention these numbers**",
     "",
     table(
-      ["Number", "Date", "Status", "Total", "On order", "Matching lines", "Mentions", "Counted"],
+      [
+        "Number",
+        "Date",
+        "Status",
+        "Total",
+        "On order",
+        "Matching lines (tied to this order)",
+        "Mentions",
+        "Counted",
+      ],
       a.otherFound.map((x) => [
         x.o.invoiceNumber,
         day(x.o.issueDate),
         x.o.status,
         fmt(x.o.total),
         x.o.orderNumber ?? "none",
-        `${x.carry} (${fmt(x.amount)})`,
+        `${x.carry} (${x.tied} tied, ${fmt(x.amount)})`,
         x.mention ? "yes" : "no",
         x.counted ? "yes" : "no",
       ]),
@@ -687,15 +804,16 @@ function renderOrder(i, data, a, webBase) {
     );
   return out.join("\n");
 }
-const delivered = (o) => o.status === "DELIVERED";
 
-/** The business file: contact, summary and one section per order, money orders first. */
+/** The business file: contact, summary and one section per order, money orders first. Needs-a-look orders are never totalled. */
 export function renderBusiness(biz, analysed, webBase) {
-  const money = analysed.filter(
+  const looks = analysed.filter((x) => x.a.verdict === "NEEDS_A_LOOK");
+  const stated = analysed.filter((x) => x.a.verdict !== "NEEDS_A_LOOK");
+  const money = stated.filter(
     (x) => x.a.verdict !== "BOOKKEEPING_ONLY" && x.a.verdict !== "IN_STEP_NOW",
   );
-  const under = analysed.reduce((s, x) => s + (x.a.gap > 0 ? x.a.net : 0), 0);
-  const over = analysed.reduce((s, x) => s + (x.a.gap < 0 ? x.a.net : 0), 0);
+  const under = stated.reduce((s, x) => s + (x.a.gap > 0 ? x.a.net : 0), 0);
+  const over = stated.reduce((s, x) => s + (x.a.gap < 0 ? x.a.net : 0), 0);
   const raise = [...money]
     .sort((p, q) => q.a.net - p.a.net)
     .filter((x) => x.a.net > TOL)
@@ -703,7 +821,10 @@ export function renderBusiness(biz, analysed, webBase) {
       (x) =>
         `- Order ${x.data.order.orderNumber}: ${x.a.gap > 0 ? "raise an invoice for" : "correct the invoice by a credit note of"} ${fmt(x.a.net)}.`,
     );
-  const sorted = [...analysed].sort((p, q) => Math.abs(q.a.gap) - Math.abs(p.a.gap));
+  const rank = (x) => (x.a.verdict === "NEEDS_A_LOOK" ? 1 : 0);
+  const sorted = [...analysed].sort(
+    (p, q) => rank(p) - rank(q) || Math.abs(q.a.gap) - Math.abs(p.a.gap),
+  );
   return [
     `# B1659 affected orders: ${biz.name} (${biz.slug})`,
     "",
@@ -733,13 +854,17 @@ export function renderBusiness(biz, analysed, webBase) {
     "",
     "## Summary",
     "",
-    `- Orders affected: ${analysed.length}, of which with a money gap: ${money.length}.`,
-    `- Total under-billed (net of workarounds): ${fmt(under)}. Total over-billed (net of workarounds): ${fmt(over)}.`,
-    `- Net open: ${fmt(under - over)} (positive: the business is owed).`,
+    `- Orders affected: ${analysed.length}; with a money gap: ${money.length}; needing a look: ${looks.length}.`,
+    `- Total under-billed (net of workarounds): ${fmt(under)}. Total over-billed (net of workarounds): ${fmt(over)}. Orders needing a look are not in these totals.`,
+    `- Net open: ${fmt(under - over)} (positive: the business is owed), before the orders that need a look.`,
     "- Invoices to raise or correct:",
-    ...(raise.length ? raise.map((r) => `  ${r}`) : ["  - None: no money gap is open."]),
+    ...(raise.length ? raise.map((r) => `  ${r}`) : ["  - None: no stated money gap is open."]),
+    "- Orders that need a look (no total is put on them):",
+    ...(looks.length
+      ? looks.map((x) => `  - Order ${x.data.order.orderNumber}: ${x.a.why}.`)
+      : ["  - None."]),
     "",
-    "## Orders (money orders first)",
+    "## Orders (money orders first, orders that need a look last)",
     "",
     ...sorted.map((x, i) => renderOrder(i, x.data, x.a, webBase)),
     ...biz.missing.map((id) => `\n### Order ${id}: not found in this business\n`),
@@ -769,7 +894,7 @@ export function renderIndex({
     `- Finder file: ${path.basename(finderPath)}`,
     `- Web base for links: ${webBase}`,
     "",
-    "## By business",
+    "## By business (net open leaves out the orders that need a look: no total is put on them)",
     "",
     table(
       ["Business", "File", "Orders", "Money orders", "Net open", "Verdicts"],
@@ -859,15 +984,18 @@ export async function runReport(client, { ordersFrom, out, tenantId, webBase, ta
     for (const x of analysed)
       verdicts[VERDICT_TEXT[x.a.verdict]] = (verdicts[VERDICT_TEXT[x.a.verdict]] ?? 0) + 1;
     const net = analysed.reduce(
-      (s, x) => s + (x.a.gap > 0 ? x.a.net : x.a.gap < 0 ? -x.a.net : 0),
+      (s, x) =>
+        s +
+        (x.a.verdict === "NEEDS_A_LOOK" ? 0 : x.a.gap > 0 ? x.a.net : x.a.gap < 0 ? -x.a.net : 0),
       0,
     );
     indexRows.push({
       name: biz.name,
       slug: safe(biz.slug),
       orders: analysed.length,
-      money: analysed.filter((x) => !["BOOKKEEPING_ONLY", "IN_STEP_NOW"].includes(x.a.verdict))
-        .length,
+      money: analysed.filter(
+        (x) => !["BOOKKEEPING_ONLY", "IN_STEP_NOW", "NEEDS_A_LOOK"].includes(x.a.verdict),
+      ).length,
       net,
       verdicts,
     });

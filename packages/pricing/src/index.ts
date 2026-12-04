@@ -91,3 +91,4 @@ export * from "./invoice-line-groups";
 export * from "./receivables";
 export * from "./statement";
 export * from "./order-invoice-mismatch";
+export * from "./invoice-line-pair";
