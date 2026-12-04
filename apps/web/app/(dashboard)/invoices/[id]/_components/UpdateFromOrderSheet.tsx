@@ -185,18 +185,15 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
         {refusal || matches || unitAware ? "Close" : "Cancel"}
       </Button>
       {!refusal && !unitAware && choosable.length > 0 && (
-        <>
-          <Button variant="secondary" className="h-11" onClick={keepAll}>
-            Keep all invoice figures
-          </Button>
-          <Button
-            className="h-11"
-            disabled={!ready || apply.isPending}
-            onClick={() => void commit()}
-          >
-            {props.commitLabel ?? "Update invoice"}
-          </Button>
-        </>
+        <Button variant="secondary" className="h-11" onClick={keepAll}>
+          Keep all invoice figures
+        </Button>
+      )}
+      {/* Added items alone (nothing to choose) still need the one confirm: that is B1659's core case. */}
+      {!refusal && !unitAware && (choosable.length > 0 || willAdd.length > 0) && (
+        <Button className="h-11" disabled={!ready || apply.isPending} onClick={() => void commit()}>
+          {props.commitLabel ?? "Update invoice"}
+        </Button>
       )}
     </div>
   );
