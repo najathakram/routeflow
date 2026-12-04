@@ -162,7 +162,7 @@ export async function updateStatusWithShipMarker(
           tenantId: order.tenantId ?? prisma.getTenantId(),
           message: OUT_OF_STEP_PICKUP_MESSAGE,
           lock: true,
-          whileStatus: order.status,
+          whileStatus: order.status, // must equal the `from` of the compare-and-set status write below
         });
       const row = await writeStatusIfUnchanged(tx, order.id, order.status, data);
       await stampDeliveredInFull(tx, order.id, "entry");

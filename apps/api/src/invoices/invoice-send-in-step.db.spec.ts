@@ -26,6 +26,7 @@ import { AfterCommit } from "../common/after-commit";
 import { randomUUID } from "crypto";
 import { InvoicesService } from "./invoices.service";
 import { isOrderInStep } from "./invoice-order-match";
+import { findOutOfStepOrders } from "./out-of-step-finder";
 import { InvoicePdfService } from "./invoice-pdf.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
@@ -540,7 +541,7 @@ describeDb(
       expect(await statusOf(s.invoiceId)).toBe("DRAFT");
     });
 
-    it("guard: a remainder beside nothing mis-linked is strict now: OVER_BILLED names the order's open DRAFT (PR-F, was no reason)", async () => {
+    it("an OVER_BILLED order with a remainder is refused and names the open DRAFT, with OVER_BILLED as the reason (PR-F: master gave no reason)", async () => {
       // line 1 over-invoiced (12 of 10) and billed 12 on a linked line: every count agrees but the line bills more than it
       // holds, an OVER_BILLED high finding that the strict rule refuses; line 2 still owes 4.
       const s = await seedInStep("remainder", {});
@@ -607,35 +608,149 @@ describeDb(
       expect(await statusOf(s.invoiceId)).toBe("DRAFT");
     });
 
-    it("F-T6 guards: a 6-of-10 partial (PART_OPEN only) sends, with or without a hand-added fee line", async () => {
-      const plain = await seedInStep("g1", {});
-      expect(
-        (
-          (await asTenant(plain.tenantId, () =>
-            invoices.send(plain.invoiceId, { allowPreDelivery: true }),
-          )) as any
-        ).status,
-      ).toBe("SENT");
+    const sendOk = async (s: { tenantId: string; invoiceId: string }) =>
+      (
+        (await asTenant(s.tenantId, () =>
+          invoices.send(s.invoiceId, { allowPreDelivery: true }),
+        )) as any
+      ).status;
+
+    it("F-T6 guards: a 6-of-10 partial (PART_OPEN only) sends, plain and with a hand-added fee line (no link, no product, no systemKind)", async () => {
+      expect(await sendOk(await seedInStep("g1", {}))).toBe("SENT");
+      // The real fee shape: orderLineTest must not read it as an order line (it matches no custom line of the order).
       const fee = await seedInStep("g2", {});
       await prisma.invoiceItem.create({
         data: {
           tenantId: fee.tenantId,
           invoiceId: fee.invoiceId,
           orderItemId: null,
+          productId: null,
+          systemKind: null,
           description: "Delivery fee",
+          qty: 1,
+          unitPrice: 5,
+          subtotal: 5,
+        },
+      });
+      expect(await sendOk(fee)).toBe("SENT");
+    });
+
+    it("F-T6 guard: an NSF fee line (systemKind NSF_FEE) is exempt from the link test and sends", async () => {
+      const nsf = await seedInStep("g3", {});
+      await prisma.invoiceItem.create({
+        data: {
+          tenantId: nsf.tenantId,
+          invoiceId: nsf.invoiceId,
+          orderItemId: null,
+          description: "Returned payment fee",
           systemKind: "NSF_FEE",
           qty: 1,
           unitPrice: 5,
           subtotal: 5,
         },
       });
-      expect(
-        (
-          (await asTenant(fee.tenantId, () =>
-            invoices.send(fee.invoiceId, { allowPreDelivery: true }),
-          )) as any
-        ).status,
-      ).toBe("SENT");
+      expect(await sendOk(nsf)).toBe("SENT");
+    });
+
+    it("F-T6 guard (a): a route order with a SENT drop-1 batch invoice and a DRAFT for the remainder sends the DRAFT", async () => {
+      // line 1: 6 on the SENT batch invoice + 4 on the DRAFT; line 2: 4 on the DRAFT. Every counter equals what the live
+      // invoices bill, so nothing is high.
+      const s = await seedInStep("ga", {
+        orderStatus: "DELIVERED",
+        l1Invoiced: 10,
+        l1Billed: 4,
+        l2Invoiced: 4,
+        l2Billed: 4,
+      });
+      const l1 = await prisma.orderItem.findFirstOrThrow({
+        where: { orderId: s.orderId!, productId: s.p1Id },
+      });
+      const batch = await prisma.deliveryBatch.create({
+        data: { tenantId: s.tenantId, customerId: s.customerId },
+      });
+      seq += 1;
+      const drop1 = await prisma.invoice.create({
+        data: {
+          tenantId: s.tenantId,
+          customerId: s.customerId,
+          orderId: s.orderId,
+          deliveryBatchId: batch.id,
+          invoiceNumber: `INV-B1659S-${RUN}-${seq}`,
+          status: "SENT",
+          sentAt: new Date(),
+          subtotal: 60,
+          total: 60,
+          createdAt: new Date(Date.now() - 60_000),
+        },
+      });
+      await prisma.invoiceItem.create({
+        data: {
+          tenantId: s.tenantId,
+          invoiceId: drop1.id,
+          orderItemId: l1.id,
+          productId: s.p1Id,
+          description: "p1 drop 1",
+          qty: 6,
+          unitPrice: 10,
+          subtotal: 60,
+        },
+      });
+      expect(await sendOk(s)).toBe("SENT");
+      expect(await statusOf(drop1.id)).toBe("SENT");
+    });
+
+    it("F-T6 guard (b): a split line billed partly on a SENT invoice and the rest on the DRAFT, subtotals a cent off (LINE_MONEY_DIFF, medium), sends", async () => {
+      const s = await seedInStep("gb", {
+        orderStatus: "DELIVERED",
+        l1Invoiced: 10,
+        l1Billed: 4,
+        l2Invoiced: 4,
+        l2Billed: 4,
+      });
+      const l1 = await prisma.orderItem.findFirstOrThrow({
+        where: { orderId: s.orderId!, productId: s.p1Id },
+      });
+      // the copier's telescoped parts of the 100.00 line: the DRAFT's 4 carry 40.01, the SENT invoice's 6 carry 60.00
+      await prisma.invoiceItem.updateMany({
+        where: { invoiceId: s.invoiceId, orderItemId: l1.id },
+        data: { subtotal: 40.01 },
+      });
+      seq += 1;
+      const sent = await prisma.invoice.create({
+        data: {
+          tenantId: s.tenantId,
+          customerId: s.customerId,
+          orderId: s.orderId,
+          invoiceNumber: `INV-B1659S-${RUN}-${seq}`,
+          status: "SENT",
+          sentAt: new Date(),
+          subtotal: 60,
+          total: 60,
+          createdAt: new Date(Date.now() - 60_000),
+        },
+      });
+      await prisma.invoiceItem.create({
+        data: {
+          tenantId: s.tenantId,
+          invoiceId: sent.id,
+          orderItemId: l1.id,
+          productId: s.p1Id,
+          description: "p1 first part",
+          qty: 6,
+          unitPrice: 10,
+          subtotal: 60,
+        },
+      });
+      // positive control: the order really does read LINE_MONEY_DIFF, and nothing high
+      const { found } = await findOutOfStepOrders(prisma, s.tenantId, {
+        orderId: s.orderId!,
+        onlyHigh: false,
+      });
+      expect({ high: found[0]?.high, reasons: found[0]?.reasons }).toEqual({
+        high: false,
+        reasons: ["LINE_MONEY_DIFF"],
+      });
+      expect(await sendOk(s)).toBe("SENT");
     });
 
     it("F-T11 (the rule, F-3): Email again on an issued, out-of-step order-linked invoice still emails (no state changes)", async () => {
