@@ -196,20 +196,46 @@ export class UpdateFromOrderService {
       })),
     });
     const ready = !refusal && !plan.missing.length && !!order;
+    // M1: a Keep-invoice row's order figures are what the write did to the order line (the back-sync writes money only
+    // when the order is fully covered), read before and after, never what the plan expected
+    const orderBefore = new Map<string, { qty: number; subtotal: number }>(
+      lines.map((l) => [l.id, { qty: num(l.qty), subtotal: roundMoney(num(l.subtotal)) }]),
+    );
+    let wrote = false;
     const preview = async (): Promise<UpdateFromOrderPreview> => {
       const inv = ready
         ? await tx.invoice.findUnique({ where: { id }, select: { total: true } })
         : null;
       const ord = ready
-        ? await tx.order.findUnique({ where: { id: orderId! }, select: { total: true } })
+        ? await tx.order.findUnique({
+            where: { id: orderId! },
+            select: { total: true, lineItems: { select: { id: true, qty: true, subtotal: true } } },
+          })
         : null;
+      const orderAfter = new Map<string, { qty: number; subtotal: number }>(
+        wrote && ord
+          ? ord.lineItems.map((l: any) => [
+              l.id,
+              { qty: num(l.qty), subtotal: roundMoney(num(l.subtotal)) },
+            ])
+          : [],
+      );
       return {
         invoiceId: id,
         invoiceNumber: invoice.invoiceNumber,
         orderId,
         orderNumber: order?.orderNumber ?? null,
         refusal: refusal ? refusalBody(refusal) : null,
-        rows: plan.rows.map(({ invoiceIds: _i, orderItemId: _o, ...r }) => r),
+        rows: plan.rows.map(({ invoiceIds: _i, orderItemId, ...r }) => {
+          const was = orderItemId ? orderBefore.get(orderItemId) : undefined;
+          const now = orderItemId ? orderAfter.get(orderItemId) : undefined;
+          if (r.choice !== "KEEP_INVOICE" || !was || !now) return r;
+          return {
+            ...r,
+            orderDelta: roundMoney(now.subtotal - was.subtotal),
+            lowersOrderLine: now.qty < was.qty || now.subtotal < was.subtotal,
+          };
+        }),
         previouslySent: invoice.sentAt != null,
         invoiceTotalNow: num(invoice.total),
         newInvoiceTotal: inv ? roundMoney(num(inv.total)) : null,
@@ -219,7 +245,10 @@ export class UpdateFromOrderService {
       };
     };
     const write = ready
-      ? () => this.write(tx, deps, { invoice, order, siblings, plan, built, actor })
+      ? async () => {
+          await this.write(tx, deps, { invoice, order, siblings, plan, built, actor });
+          wrote = true;
+        }
       : undefined;
     return { refusal, plan, preview, write, updatedAt: new Date(invoice.updatedAt).toISOString() };
   }

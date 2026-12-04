@@ -106,11 +106,16 @@ describeDb("Update from order (B1659 PR-C1)", () => {
     for (const tenantId of tenantIds) {
       const where = { where: { tenantId } };
       for (const m of [
+        "creditNoteItem",
+        "creditNote",
+        "returnItem",
+        "return",
         "regulatedSalesLedger",
         "stockMovement",
         "invoicePayment",
         "invoiceItem",
         "invoice",
+        "deliveryBatch",
         "deliveryMutation",
         "orderRevision",
         "orderItem",
@@ -251,7 +256,7 @@ describeDb("Update from order (B1659 PR-C1)", () => {
   const as = <T>(s: S, fn: () => Promise<T>) => ctx.run(s.tenantId, fn);
   const preview = (s: S, choices?: Record<string, any>) =>
     as(s, () => svc.preview(s.invoiceId, choices));
-  const all = (s: S, c: string, keys = [3, 4]) =>
+  const all = (s: S, c: string, keys = [3, 4]): Record<string, any> =>
     Object.fromEntries(keys.map((i) => [`order:${s.ids[i].line}`, c]));
   async function applyAll(s: S, choices: Record<string, any>, over: Record<string, unknown> = {}) {
     const p = await preview(s, choices);
@@ -553,6 +558,7 @@ describeDb("Update from order (B1659 PR-C1)", () => {
   it.each([
     ["a PAID cash row", { method: "CASH", status: "PAID" }],
     ["a CREDIT_NOTE row of 100.00", { method: "CREDIT_NOTE", status: "PAID" }],
+    ["an ADVANCE row", { method: "ADVANCE", status: "PAID" }],
     ["a check in DRAFT", { method: "CHECK", status: "DRAFT" }],
     ["a pending check", { method: "CHECK", status: "PENDING" }],
   ])("C1-9: %s refuses with reason PAYMENT and the next step", async (_n, pay) => {
@@ -634,6 +640,236 @@ describeDb("Update from order (B1659 PR-C1)", () => {
     expect(n(inv.total)).toBeCloseTo(sum + n(inv.taxAmount) + n(inv.shippingFee), 2);
     const order = await prisma.order.findUniqueOrThrow({ where: { id: s.orderId } });
     if (a.status === "fulfilled") expect(n(order.total)).toBe(a.value.orderTotal);
+  });
+
+  it("C1-10: a delivery batch, a group, a credit-note item and a return item each refuse", async () => {
+    const refusalOfPatch = async (label: string, arm: (s: S) => Promise<void>) => {
+      const s = await seed(label);
+      await arm(s);
+      const before = await snapshot(s);
+      const reason = (await preview(s)).refusal?.reason;
+      const err = await applyAll(s, all(s, "USE_ORDER")).catch((e: any) => e.getResponse());
+      expect(err).toMatchObject({ code: "UPDATE_FROM_ORDER_NOT_ALLOWED", reason });
+      expect(await snapshot(s)).toEqual(before);
+      return reason;
+    };
+    expect(
+      await refusalOfPatch("batch", async (s) => {
+        const b = await prisma.deliveryBatch.create({
+          data: { tenantId: s.tenantId, customerId: s.customerId },
+        });
+        await prisma.invoice.update({
+          where: { id: s.invoiceId },
+          data: { deliveryBatchId: b.id },
+        });
+      }),
+    ).toBe("BATCH");
+    expect(
+      await refusalOfPatch("group", async (s) => {
+        await prisma.invoice.update({
+          where: { id: s.invoiceId },
+          data: { invoiceGroupId: "grp-c1" },
+        });
+      }),
+    ).toBe("GROUP");
+    expect(
+      await refusalOfPatch("cn", async (s) => {
+        const cn = await prisma.creditNote.create({
+          data: {
+            tenantId: s.tenantId,
+            customerId: s.customerId,
+            creditNoteNumber: `CN-C1-${RUN}-${seq}`,
+            amount: 5,
+          },
+        });
+        await prisma.creditNoteItem.create({
+          data: {
+            tenantId: s.tenantId,
+            creditNoteId: cn.id,
+            invoiceItemId: s.ids[0].item!,
+            amount: 5,
+          },
+        });
+      }),
+    ).toBe("CITED");
+    expect(
+      await refusalOfPatch("ret", async (s) => {
+        const r = await prisma.return.create({
+          data: {
+            tenantId: s.tenantId,
+            orderId: s.orderId,
+            customerId: s.customerId,
+            reason: "DAMAGED",
+          },
+        });
+        await prisma.returnItem.create({
+          data: {
+            tenantId: s.tenantId,
+            returnId: r.id,
+            productId: s.ids[0].product,
+            qty: 1,
+            sourceInvoiceItemId: s.ids[0].item!,
+          },
+        });
+      }),
+    ).toBe("CITED");
+  });
+
+  it("C1-11: a DELIVERED order with evidence for 6 of 10 bills 6", async () => {
+    const s = await seed("basis6", [[10, 5, true, false]], { status: "DELIVERED", fee: false });
+    await prisma.deliveryMutation.create({
+      data: {
+        tenantId: s.tenantId,
+        orderId: s.orderId,
+        orderItemId: s.ids[0].line,
+        productId: s.ids[0].product,
+        type: "DELIVERED",
+        qty: 6,
+        quantityDelivered: 6,
+      },
+    });
+    const p = await preview(s);
+    expect(p.rows).toMatchObject([{ kind: "WILL_ADD", order: { qty: 6 } }]);
+  });
+
+  it("C1-7: Use order on a lone 6-of-10 partial bills the full 10 and leaves the order line alone", async () => {
+    const s = await seed("lone-use", [[10, 5, true, true]], { fee: false });
+    await prisma.invoiceItem.updateMany({
+      where: { invoiceId: s.invoiceId },
+      data: { qty: 6, subtotal: 30 },
+    });
+    await applyAll(s, all(s, "USE_ORDER", [0]));
+    const items = await prisma.invoiceItem.findMany({ where: { invoiceId: s.invoiceId } });
+    expect(items.map((i) => [n(i.qty), n(i.subtotal)])).toEqual([[10, 50]]);
+    const line = await prisma.orderItem.findUniqueOrThrow({ where: { id: s.ids[0].line } });
+    expect([n(line.qty), n(line.subtotal), n(line.invoicedQty)]).toEqual([10, 50, 10]);
+  });
+
+  it("M1: the preview's row figures are what the write did, not what the plan expected", async () => {
+    // Keep invoice on 6 of 10 is never fully covered, so the back-sync leaves the order line at 10: delta 0, not lowered
+    const lone = await seed("m1-lone", [[10, 5, true, true]], { fee: false });
+    await prisma.invoiceItem.updateMany({
+      where: { invoiceId: lone.invoiceId },
+      data: { qty: 6, subtotal: 30 },
+    });
+    const p1 = await preview(lone, all(lone, "KEEP_INVOICE", [0]));
+    expect(p1.rows).toMatchObject([
+      { choice: "KEEP_INVOICE", orderDelta: 0, lowersOrderLine: false },
+    ]);
+    // a mixed set: the part-covered order skips the money row's write-back too, and the sheet says 0 for both
+    const mixed = await seed("m1-mixed", [
+      [10, 5, true, true],
+      [10, 10, false, true, 12],
+    ]);
+    await prisma.invoiceItem.update({
+      where: { id: mixed.ids[0].item! },
+      data: { qty: 6, subtotal: 30 },
+    });
+    const c = all(mixed, "KEEP_INVOICE", [0, 1]);
+    const p2 = await preview(mixed, c);
+    expect(p2.rows.filter((r) => r.choice).map((r) => [r.orderDelta, r.lowersOrderLine])).toEqual([
+      [0, false],
+      [0, false],
+    ]);
+    await applyAll(mixed, c);
+    const lines = await prisma.orderItem.findMany({ where: { orderId: mixed.orderId } });
+    expect(lines.map((l) => n(l.subtotal)).sort((a, b) => a - b)).toEqual([50, 100]);
+    const order = await prisma.order.findUniqueOrThrow({ where: { id: mixed.orderId } });
+    expect(n(order.total)).toBe(p2.orderTotalAfter);
+  });
+
+  it("C1-15: Keep as extra on a fully covered result adds the order line; Remove deletes only when chosen", async () => {
+    const extraOf = async (label: string) => {
+      const s = await seed(label, [[10, 5, true, true]], { fee: false });
+      const product = await prisma.product.create({
+        data: { tenantId: s.tenantId, name: "extra", unit: "each", pricePerUnit: 4 },
+      });
+      const item = await prisma.invoiceItem.create({
+        data: {
+          tenantId: s.tenantId,
+          invoiceId: s.invoiceId,
+          productId: product.id,
+          description: "extra",
+          qty: 2,
+          unitPrice: 4,
+          subtotal: 8,
+        },
+      });
+      await prisma.invoice.update({
+        where: { id: s.invoiceId },
+        data: { subtotal: 58, total: 58 },
+      });
+      return { s, key: `invoice:${item.id}`, itemId: item.id };
+    };
+    const keep = await extraOf("extra-keep");
+    await applyAll(keep.s, { [keep.key]: "KEEP_AS_EXTRA" });
+    const keptLines = await prisma.orderItem.findMany({ where: { orderId: keep.s.orderId } });
+    expect(keptLines).toHaveLength(2);
+    const keptOrder = await prisma.order.findUniqueOrThrow({ where: { id: keep.s.orderId } });
+    expect(n(keptOrder.total)).toBe(58);
+    const gone = await extraOf("extra-remove");
+    await applyAll(gone.s, { [gone.key]: "REMOVE" });
+    expect(await prisma.invoiceItem.findUnique({ where: { id: gone.itemId } })).toBeNull();
+    expect(await prisma.orderItem.count({ where: { orderId: gone.s.orderId } })).toBe(1);
+    const goneOrder = await prisma.order.findUniqueOrThrow({ where: { id: gone.s.orderId } });
+    expect(n(goneOrder.total)).toBe(50);
+  });
+
+  it("C1-12: the regulated ledger nets to the new quantity (a 6-of-10 regulated line billed at 10)", async () => {
+    const s = await seed("ledger", [[10, 10, true, true]], { fee: false });
+    const cat = await prisma.trackedCategory.create({
+      data: { tenantId: s.tenantId, name: "cat ledger", taxType: "EXCISE_PER_UNIT", rate: 0.05 },
+    });
+    await prisma.product.update({
+      where: { id: s.ids[0].product },
+      data: { trackedCategoryId: cat.id },
+    });
+    const trio = {
+      trackedCategoryId: cat.id,
+      categoryTaxType: "EXCISE_PER_UNIT" as const,
+      categoryTaxRate: 0.05,
+      categoryPriceIncludesTax: false,
+    };
+    await prisma.orderItem.update({
+      where: { id: s.ids[0].line },
+      data: { ...trio, categoryTaxAmount: 0.5 },
+    });
+    // the draft bills 6 of the order line's 10; its SALE row says 6 at the snapshot rate
+    await prisma.invoiceItem.update({
+      where: { id: s.ids[0].item! },
+      data: { ...trio, qty: 6, subtotal: 60, categoryTaxAmount: 0.3 },
+    });
+    await prisma.invoice.update({
+      where: { id: s.invoiceId },
+      data: { subtotal: 60, taxAmount: 0.3, total: 60.3 },
+    });
+    const soldAt = new Date();
+    await prisma.regulatedSalesLedger.create({
+      data: {
+        tenantId: s.tenantId,
+        trackedCategoryId: cat.id,
+        entryType: "SALE",
+        invoiceId: s.invoiceId,
+        invoiceItemId: s.ids[0].item!,
+        qty: 6,
+        unitBasisQty: 6,
+        netSales: 60,
+        categoryTax: 0.3,
+        soldAt,
+        periodBucket: `${soldAt.getUTCFullYear()}-${String(soldAt.getUTCMonth() + 1).padStart(2, "0")}`,
+      },
+    });
+    const c = { [`order:${s.ids[0].line}`]: "USE_ORDER" };
+    await applyAll(s, c);
+    const item = await prisma.invoiceItem.findFirstOrThrow({
+      where: { invoiceId: s.invoiceId, orderItemId: s.ids[0].line },
+    });
+    expect(n(item.qty)).toBe(10);
+    const [net] = await prisma.$queryRaw<Array<{ qty: string | null; tax: string | null }>>`
+      SELECT sum("qty")::text AS qty, sum("categoryTax")::text AS tax
+        FROM "RegulatedSalesLedger" WHERE "tenantId" = ${s.tenantId}`;
+    expect(Number(net.qty)).toBe(10);
+    expect(Number(net.tax)).toBeCloseTo(0.5, 2);
   });
 
   it("C1-12/C1-16: counters, stock, credits, and it never sends", async () => {
