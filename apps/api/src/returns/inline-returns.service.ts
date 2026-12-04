@@ -278,7 +278,7 @@ export class InlineReturnsService {
   /** B1660: the quote through a door; the quote engine itself carries no add-on check (the gated route's AddonGuard did). */
   async quote(dto: QuoteInlineReturnDto, user: JwtPayload, door: InlineReturnDoor = "inline") {
     await this.assertInlineReturnAllowed(user, door); // the order paths' own check, with the door
-    return this.quoteService.quote(dto, user);
+    return this.quoteService.quote(dto, user, { memoFields: door === "credit-memo" });
   }
 
   /**

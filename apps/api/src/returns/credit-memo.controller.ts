@@ -9,7 +9,7 @@ import { PlanFlagGuard } from "../billing/plan-flag.guard";
 import { RequirePlanFlag } from "../billing/require-plan-flag.decorator";
 import { RequirePermission } from "../auth/permissions/permission.decorators";
 import { InlineReturnsService } from "./inline-returns.service";
-import { QuoteInlineReturnDto } from "./dto/quote-inline-return.dto";
+import { CreditMemoQuoteDto } from "./dto/quote-inline-return.dto";
 import { CaptureInlineReturnDto } from "./dto/capture-inline-return.dto";
 
 /**
@@ -26,7 +26,7 @@ export class CreditMemoController {
   constructor(private readonly inlineReturns: InlineReturnsService) {}
 
   @Post("quote")
-  quote(@Body() dto: QuoteInlineReturnDto, @CurrentUser() user: JwtPayload) {
+  quote(@Body() dto: CreditMemoQuoteDto, @CurrentUser() user: JwtPayload) {
     return this.inlineReturns.quote(dto, user, "credit-memo");
   }
 

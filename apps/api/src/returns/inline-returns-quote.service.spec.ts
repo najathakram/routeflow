@@ -1143,10 +1143,6 @@ describe("InlineReturnsQuoteService — #2695 (SA-557): a staff per-line credit 
           priceSource: "SOURCE_INVOICE",
           unitPrice: 5,
           neverSold: false,
-          // B1660 PR-3a: additive quote-only fields (this mock has no invoice row to number or count)
-          sourceInvoiceNumber: null,
-          leftToCredit: null,
-          restockDefault: true,
         },
       ]),
     );

@@ -166,6 +166,8 @@ export class InlineReturnsQuoteService {
   async quote(
     dto: QuoteInlineReturnDto,
     user: JwtPayload,
+    // B1660 PR-3a: the Credit memo door asks for the five form fields; the gated order-entry and driver quote does not, so it pays no extra reads.
+    opts: { memoFields?: boolean } = {},
   ): Promise<
     QuoteBreakdown & {
       productBreakdown: Record<string, QuoteBreakdown>;
@@ -174,8 +176,8 @@ export class InlineReturnsQuoteService {
       paidMethods: string[];
       paidWithStoreCredit: boolean;
       customerIsWalkIn: boolean;
-      carryingOrderId: string | null;
-      noProductsReason: "NO_SALES" | "ORDERLESS_INVOICES" | null;
+      carryingOrderId?: string | null;
+      noProductsReason?: "NO_SALES" | "ORDERLESS_INVOICES" | null;
     }
   > {
     const db = this.prisma.forTenant();
@@ -198,7 +200,7 @@ export class InlineReturnsQuoteService {
     ]);
     return {
       ...priced,
-      ...(await this.memoFields(db, dto, priced)),
+      ...(opts.memoFields ? await this.memoFields(db, dto, priced) : {}),
       // F4/F5: paid in full AND none of it paid with store credit (store credit is never turned into cash) AND worth money
       canRefund: canRefundRole(user.role) && sourcesAreRefundable(source) && priced.total > 0.001,
       paidInFull: source.paidInFull,
@@ -250,8 +252,11 @@ export class InlineReturnsQuoteService {
       ).map(toHeadroomLine);
       const credited = await loadLineCredits(db, invoiceId, lines);
       for (const line of lines) {
-        const room =
-          lineTakeRefusal(line, credited, { qty: Infinity, amount: 0 })?.remainingQty ?? 0;
+        // The capture's own helper, read for BOTH halves: qty room, and (a line that has money) the money room it also binds on.
+        // A line whose money is used up takes nothing, whatever qty it has left (SA 02:12Z, L-425). No price math here.
+        const probe = lineTakeRefusal(line, credited, { qty: Infinity, amount: 0 });
+        const moneyUsedUp = line.subtotal > 0 && (probe?.remainingAmount ?? 0) <= 0;
+        const room = moneyUsedUp ? 0 : (probe?.remainingQty ?? 0);
         left.set(line.id, Math.round(room * (line.piecesPerQty ?? 1) * 1000) / 1000);
       }
     }
@@ -279,7 +284,12 @@ export class InlineReturnsQuoteService {
     const hasInvoices =
       !carryingOrderId &&
       (await db.invoice.count({
-        where: { customerId: dto.customerId, status: { not: InvoiceStatus.VOID } },
+        // only invoices with no order behind them: a customer whose orders are all cancelled is not "orderless"
+        where: {
+          customerId: dto.customerId,
+          orderId: null,
+          status: { not: InvoiceStatus.VOID },
+        },
       })) > 0;
     return {
       chunks: priced.chunks.map(enrich),
