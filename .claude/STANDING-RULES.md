@@ -8,8 +8,8 @@ No client names, no tenant slugs, no secrets. Rulings tied to one bug or one fea
 ## How we work with the owner
 
 1. **Owner away.** Once the owner says they stepped out, they stay out until they send a new chat message (a short message does not mean "back"). Never open a question box and never wait. Write each question, recommendation first, to the owner brief (`local-assets/handoff-<date>/OWNER-QUESTIONS.md`), take the reversible recommended option where the panel or SA can settle it, log it, and keep landing, routing and building. Ask the queued questions in one batch after the owner's next message. (Owner 12-03, restated 12-04.)
-2. **Owner present.** Decisions go in a question box with options and a recommendation, never in prose, and never park work saying "waiting for you". Land every gate-ready PR and send lane orders before a box. Use a box only when nothing else is waiting.
-3. **Chat stays quiet.** No per-hook, per-event or per-batch status to the owner or the lead. Send decisions, boxes, failures and answers only. Times in lane messages come from `date -u` run right before sending.
+2. **Owner present.** The lead opens the question box. Decisions go in it with options and a recommendation, never in prose, and never park work saying "waiting for you". Land every gate-ready PR and send lane orders before a box. Use a box only when nothing else is waiting.
+3. **Chat stays quiet.** No per-hook, per-event or per-batch status to the owner or the lead. Send decisions, boxes, failures, answers, verdict lines and PR-ready lines only. Times in lane messages come from `date -u` run right before sending.
 4. **Lane problems.** The lead answers them, then the SA. They are never escalated to the owner.
 5. **SA decisions** go through `/architect-panel`; the owner gets only what the panel cannot settle.
 6. **Speed.** A PR is built and open in 1 to 2 hours, not days. Infrastructure setup is 2 to 3 hours wall-clock, with built-ins and parallel lanes. Every routine needs an enforcer or a visible freshness number.
@@ -26,8 +26,8 @@ No client names, no tenant slugs, no secrets. Rulings tied to one bug or one fea
 11. **Merge trains.** The lead forms a train whenever that is faster. Three cleared PRs make a train. Open no new PR above 10 open.
 12. **No lost work.** Land unmerged trees and unpushed branches as PRs unless superseded or off-plan; cleanup removes only what is on master.
 13. **Every fix is beta-tested** by persona agents before release; the daily update gets its own beta pass (owner 12-04).
-14. **A guard-hook block is a stop.** Never reach the same change by another command. Commit trailers sit in one final paragraph with no blank line between them.
-15. **GitHub spend.** Never suggest or ask about paying for GitHub. If private CI is blocked, open a public window with the watchdog, then flip private.
+14. **A guard-hook block, a classifier refusal or a permission refusal is a stop.** Never reach the same change by another command. Commit trailers sit in one final paragraph with no blank line between them.
+15. **GitHub spend.** Never suggest or ask about paying for GitHub. If private CI is blocked, open a public window with the watchdog, then flip private. Do this only within an owner window; the machine that owns the window flips.
 
 ## Public text and customers
 
