@@ -374,6 +374,40 @@ describe("order-lock callers: every order<->invoice billing-state writer takes t
     expect(voidDepsCallers(findCalls(IS, planted, VOID_DEPS))).toEqual([`${IS}#sneak`]); // red probe
   });
 
+  // B1659 C1b / SR-4 (2): the ONE in-tx caller of the builder inside the order edit's tx, classified by name and
+  // count-pinned. The reason is the SR-4 ruling; a second caller, or an advisory lock in the edit tx, fails here.
+  const EDIT_TX_BUILDER_CALLERS: Record<string, string> = {
+    "orders/edit-overpay-judge.ts#judgeEditTail":
+      "SR-4: under the edit's held Order row; the advisory is skipped by design; a concurrent back-sync waits on the row",
+  };
+  it("SR-4: the order edit's combined write runs after withOrderBillingLock, with no advisory lock in the edit tx", () => {
+    const callers = scanSource(/\.inEdit\(/).map((s) => `${s.file}#${s.fn}`);
+    expect(callers.sort()).toEqual(Object.keys(EDIT_TX_BUILDER_CALLERS)); // count-pinned, by name
+    const src = read("orders/edit-overpay-judge.ts");
+    const from = src.indexOf("export async function judgeEditTail(");
+    const body = src.slice(from, src.indexOf("\n}\n", from)); // a top-level function, not a class member
+    expect(body.indexOf("withOrderBillingLock(")).toBeGreaterThan(-1);
+    expect(body.indexOf("withOrderBillingLock(")).toBeLessThan(body.indexOf(".inEdit("));
+    for (const f of [body, bodyOf(read("invoices/update-from-order.ts"), "inEdit")]) {
+      expect(f).not.toContain("withOrderRecomputeLock(");
+      expect(f).not.toContain("withAdvisoryLock(");
+      expect(f).not.toContain("recomputeOrderFromInvoices(");
+    }
+    // no partial retry inside the edit tx: the builder opens no transaction and has no retry of its own
+    const inEdit = bodyOf(read("invoices/update-from-order.ts"), "inEdit");
+    expect(inEdit).not.toMatch(/tenantTransaction\(|retry\w*\(/);
+  });
+
+  // B1659 C1b (R-1536 note): the refusal's plan read runs on the edit's own tx under the held Order row; one caller, by name.
+  it("SR-4: refusalPlan has exactly one caller (refusalWithPlan) and opens no transaction or lock", () => {
+    const callers = scanSource(/\.refusalPlan\(/).map((s) => `${s.file}#${s.fn}`);
+    expect(callers.sort()).toEqual(["orders/edit-overpay-judge.ts#refusalWithPlan"]);
+    const plan = bodyOf(read("invoices/update-from-order.ts"), "refusalPlan");
+    expect(plan).not.toMatch(
+      /tenantTransaction\(|retry\w*\(|withAdvisoryLock\(|withOrderRecomputeLock\(/,
+    );
+  });
+
   it("advisory before rows: no billing writer takes the order-merge advisory after the Order row, and recompute callers run after their own commit", () => {
     const src = read(IS);
     // the writers never call the advisory-wrapped recompute (it would take the advisory AFTER the Order row)
@@ -394,7 +428,8 @@ describe("order-lock callers: every order<->invoice billing-state writer takes t
     const inTx = callPrefixes("recomputeOrderFromInvoices").filter(
       (c) => c.site === `${IS}#fromOrderDeps`,
     );
-    // Exact count: today's one in-tx site is fromOrderDeps, used by the standalone apply. C1b's combined write adds the second.
+    // Exact count: the one in-tx site is fromOrderDeps. The standalone apply AND C1b's combined write reach it through
+    // the same builder (no second call site); the edit-tx caller is pinned by name in the next test.
     expect(inTx).toHaveLength(1);
     const calls = callPrefixes("recomputeOrderFromInvoices").filter(
       (c) => c.site !== `${IS}#recomputeOrderFromInvoices` && c.site !== `${IS}#fromOrderDeps`,
@@ -576,6 +611,7 @@ describe("SA-893: every transaction takes Return -> Order -> Invoice -> CreditNo
     "invoices/order-billing-lock.ts#withOrderBillingLock": "Order > Invoice",
     "orders/counter-sale/counter-sale-void.service.ts#voidInTx": "Order > Invoice",
     "orders/edit-overpay-judge.ts#assertEditCannotOverpay": "Order > Invoice",
+    "orders/edit-overpay-judge.ts#judgeEditTail": "Order > Invoice", // B1659 C1b: withOrderBillingLock before the combined write
     "orders/order-cancel-impact.ts#lockOrderAndInvoicesInTx": "Order > Invoice",
     "orders/order-cancel-impact.ts#lockOrderForCancel": "Order > Invoice",
     "orders/order-cancel-tx.ts#cancelOrderInTx": "Order > Invoice",

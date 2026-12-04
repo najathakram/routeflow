@@ -124,6 +124,8 @@ export interface UpdateFromOrderPreview {
   orderTotalAfter: number | null;
   /** Echo as `expectedUpdatedAt` on the apply. */
   updatedAt: string;
+  /** The order is out of step by the rule Send uses (isOrderInStep), read before this request writes anything. */
+  outOfStep: boolean;
 }
 
 /** POST /invoices/:id/update-from-order/preview — choices may be partial. Writes nothing. */
