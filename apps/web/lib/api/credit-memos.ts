@@ -35,6 +35,8 @@ export function useCreateCreditMemo() {
   const qc = useQueryClient();
   return useMutation<InlineReturnRecord, Error, CaptureInlineReturnRequest>({
     mutationFn: (dto) => apiClient.post("/credit-memos", dto).then((r) => r.data),
+    // the form shows every refusal inline in its own words; a global toast would repeat it
+    meta: { localErrorToast: true },
     onSuccess: (data) => {
       qc.invalidateQueries({ queryKey: ["orders", data.orderId] });
       qc.invalidateQueries({ queryKey: ["orders"] });

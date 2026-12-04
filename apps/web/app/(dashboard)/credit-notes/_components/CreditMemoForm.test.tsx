@@ -288,6 +288,50 @@ describe("test 6: already credited in full", () => {
   });
 });
 
+describe("the server's already-credited refusal (B961) when the quote did not flag it", () => {
+  const SENTENCE =
+    "Some of these goods were already returned or credited for this customer. Enter a reason to credit them again.";
+  const refusal = (productId?: string) => ({
+    response: {
+      status: 400,
+      data: {
+        code: "INLINE_RETURN_ALREADY_RETURNED_REASON_REQUIRED",
+        message: SENTENCE,
+        productId,
+      },
+    },
+  });
+
+  it("shows the sentence in the form, opens the reason field, and a retry carries the reason on a fresh key", async () => {
+    renderForm();
+    await addProduct();
+    mockCreateMutate.mockImplementationOnce((_body, opts) => opts.onError(refusal("prod-1")));
+    fireEvent.click(giveButton());
+    const firstKey = mockCreateMutate.mock.calls[0][0].returnKey;
+    expect(screen.getByRole("alert").textContent).toBe(SENTENCE);
+    expect(screen.getByText("Already credited")).toBeTruthy();
+    expect((giveButton() as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText(/why credit widget again/i), {
+      target: { value: "Rang to say the replacement box was bad too" },
+    });
+    expect((giveButton() as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(giveButton());
+    const retry = mockCreateMutate.mock.calls[1][0];
+    expect(retry.items[0].alreadyReturnedReason).toBe(
+      "Rang to say the replacement box was bad too",
+    );
+    expect(retry.returnKey).not.toBe(firstKey);
+  });
+
+  it("with no product named, every product asks for its reason", async () => {
+    renderForm();
+    await addProduct();
+    mockCreateMutate.mockImplementationOnce((_body, opts) => opts.onError(refusal()));
+    fireEvent.click(giveButton());
+    expect(screen.getByLabelText(/why credit widget again/i)).toBeTruthy();
+  });
+});
+
 describe("TEST A: leftToCredit null is not 'already credited'", () => {
   it("only the chunk at 0 asks for a reason; the null chunk saves with none", async () => {
     nextQuote = () => {

@@ -15,7 +15,7 @@ import {
   mintReturnKey,
   restocksForReason,
 } from "@routeflow/returns";
-import type { InlineReturnRecord, ReturnReason } from "@routeflow/types";
+import { API_ERROR_CODES, type InlineReturnRecord, type ReturnReason } from "@routeflow/types";
 import {
   useCreateCreditMemo,
   useCreditMemoQuote,
@@ -82,6 +82,8 @@ export function CreditMemoForm({
   const [sec, setSec] = React.useState<InlineReturnSectionState | null>(null);
   const [shelf, setShelf] = React.useState<Record<string, boolean>>({}); // ticks the clerk set by hand
   const [again, setAgain] = React.useState<Record<string, string>>({}); // why credit a product again
+  // products the server refused as already credited (B961) though the quote did not flag them; null = every product
+  const [refused, setRefused] = React.useState<string[] | null | undefined>(undefined);
   const [confirmNew, setConfirmNew] = React.useState(false);
   const [error, setError] = React.useState("");
   const [done, setDone] = React.useState<{ record: InlineReturnRecord; stocked: boolean } | null>(
@@ -112,6 +114,7 @@ export function CreditMemoForm({
     setSec(null);
     setShelf({});
     setAgain({});
+    setRefused(undefined);
     setConfirmNew(false);
     setError("");
     setDone(null);
@@ -153,8 +156,10 @@ export function CreditMemoForm({
 
   const chunksOf = (pid: string) => (quote?.chunks ?? []).filter((c) => c.productId === pid);
   const neverSold = products.filter((l) => chunksOf(l.productId).some((c) => c.neverSold));
-  const mustExplain = (pid: string) =>
-    chunksOf(pid).some((c) => c.leftToCredit === 0) && !(again[pid] ?? "").trim();
+  const askAgain = (pid: string) =>
+    chunksOf(pid).some((c) => c.leftToCredit === 0) ||
+    (refused !== undefined && (refused === null || refused.includes(pid)));
+  const mustExplain = (pid: string) => askAgain(pid) && !(again[pid] ?? "").trim();
   const ticked = (pid: string, reason: string) =>
     shelf[pid] ??
     (chunksOf(pid).every((c) => c.restockDefault !== false) &&
@@ -204,6 +209,13 @@ export function CreditMemoForm({
         onSuccess: (record) => setDone({ record, stocked }),
         onError: (err) => {
           busy.current = false;
+          const data = (err as { response?: { data?: { code?: string; productId?: string } } })
+            .response?.data;
+          if (data?.code === API_ERROR_CODES.INLINE_RETURN_ALREADY_RETURNED_REASON_REQUIRED) {
+            // a definite refusal, nothing written: ask for the reason on that product and retry on a fresh key
+            returnKey.current = "";
+            setRefused(data.productId ? [...(refused ?? []), data.productId] : null);
+          }
           setError(extractRefusalMessage(err));
         },
       },
@@ -391,7 +403,7 @@ export function CreditMemoForm({
                       {chunksOf(l.productId).some((c) => c.neverSold) && (
                         <p>{`${name} hasn't bought this from you. No tax, not added to stock.`}</p>
                       )}
-                      {chunksOf(l.productId).some((c) => c.leftToCredit === 0) && (
+                      {askAgain(l.productId) && (
                         <>
                           <p className="font-medium">Already credited</p>
                           <Input
