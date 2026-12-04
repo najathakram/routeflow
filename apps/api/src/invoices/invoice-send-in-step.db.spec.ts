@@ -293,7 +293,14 @@ describeDb(
             subtotal: 40,
           },
         });
-      return { tenantId, invoiceId: inv.id, orderId };
+      return {
+        tenantId,
+        invoiceId: inv.id,
+        orderId,
+        customerId: customer.id,
+        p1Id: p1.id,
+        p2Id: p2.id,
+      };
     }
     const asTenant = <T>(tenantId: string, fn: () => Promise<T>) => tenantCtx.run(tenantId, fn);
     const statusOf = async (id: string) =>
@@ -432,6 +439,85 @@ describeDb(
       expect(sentCalls()).toBe(1);
       expect(await statusOf(s.invoiceId)).toBe("SENT");
     });
+    /** A second live invoice on the seeded order, created after the first; it bills line 2's 4 with no link. */
+    async function addInvoice(
+      s: Awaited<ReturnType<typeof seedInStep>>,
+      label: string,
+      status: "DRAFT" | "SENT",
+    ) {
+      seq += 1;
+      const inv = await prisma.invoice.create({
+        data: {
+          tenantId: s.tenantId,
+          customerId: s.customerId,
+          orderId: s.orderId,
+          invoiceNumber: `INV-B1659S-${RUN}-${seq}`,
+          status,
+          sentAt: status === "SENT" ? new Date() : null,
+          subtotal: 40,
+          total: 40,
+          createdAt: new Date(Date.now() + 60_000 * seq),
+        },
+      });
+      await prisma.invoiceItem.create({
+        data: {
+          tenantId: s.tenantId,
+          invoiceId: inv.id,
+          orderItemId: null,
+          productId: s.p2Id,
+          description: `p2 ${label}`,
+          qty: 4,
+          unitPrice: 10,
+          subtotal: 40,
+        },
+      });
+      return inv.id;
+    }
+    const inStep409 = async (s: { tenantId: string }, invoiceId: string) =>
+      (await asTenant(s.tenantId, () => invoices.send(invoiceId, { allowPreDelivery: true })).catch(
+        (e: unknown) => e,
+      )) as any;
+
+    it("409 names the offending invoice: two DRAFTs, the NEWER holds the unlinked line (the older one is clean)", async () => {
+      const s = await seedInStep("two", {});
+      const newer = await addInvoice(s, "two", "DRAFT");
+      const err = await inStep409(s, s.invoiceId);
+      expect(err).toBeInstanceOf(ConflictException);
+      expect(err.getResponse()).toMatchObject({
+        code: "ORDER_INVOICES_NEED_REVIEW",
+        invoiceId: newer, // before the ruling: the older, clean DRAFT
+        reason: "UNLINKED_LINE",
+      });
+      expect(await statusOf(s.invoiceId)).toBe("DRAFT");
+    });
+
+    it("409 names the issued invoice at fault, not the clean DRAFT beside it", async () => {
+      const s = await seedInStep("issued", {});
+      const sent = await addInvoice(s, "issued", "SENT");
+      const err = await inStep409(s, s.invoiceId);
+      expect(err).toBeInstanceOf(ConflictException);
+      expect(err.getResponse()).toMatchObject({ invoiceId: sent, reason: "UNLINKED_LINE" }); // before: the clean DRAFT
+      expect(await statusOf(s.invoiceId)).toBe("DRAFT");
+    });
+
+    it("guard: a remainder beside nothing mis-linked names the order's open DRAFT", async () => {
+      // line 1 over-invoiced (12 of 10) and billed 12 on a linked line: the judge sees every count agree, the settle's rule
+      // still says needs review; line 2 still owes 4.
+      const s = await seedInStep("remainder", {});
+      await prisma.orderItem.updateMany({
+        where: { orderId: s.orderId!, qty: 10 },
+        data: { invoicedQty: 12 },
+      });
+      await prisma.invoiceItem.updateMany({
+        where: { invoiceId: s.invoiceId },
+        data: { qty: 12 },
+      });
+      const err = await inStep409(s, s.invoiceId);
+      expect(err).toBeInstanceOf(ConflictException);
+      expect(err.getResponse()).toMatchObject({ invoiceId: s.invoiceId });
+      expect(err.getResponse().reason).toBeUndefined();
+    });
+
     it("A-15e the deposit flip's condition is the same judge: an out-of-step order is not in step, a linked one is", async () => {
       // createInvoiceFromOrder bills the whole remainder onto the mirror it creates, so no route reaches the flip with an
       // out-of-step order today; the flip asks `isOrderInStep` (the boolean of the Send judge) so that stays true.

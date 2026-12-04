@@ -243,14 +243,63 @@ export async function assertInvoicesInStep(
 ): Promise<void> {
   if (lock) await withOrderBillingLock(db, lock.tenantId, orderId);
   if (await isOrderInStep(db, orderId)) return;
-  // The invoice "Open invoice" goes to: the order's open DRAFT, else its oldest live invoice.
-  const live: Array<{ id: string; status: string }> = await db.invoice.findMany({
+  const invoices: StepInvoice[] = await db.invoice.findMany({
     where: { orderId, status: { not: InvoiceStatus.VOID } },
     orderBy: [{ createdAt: "asc" }, { invoiceNumber: "asc" }],
-    select: { id: true, status: true },
+    select: {
+      id: true,
+      status: true,
+      createdAt: true,
+      invoiceNumber: true,
+      items: {
+        select: {
+          orderItemId: true,
+          productId: true,
+          systemKind: true,
+          description: true,
+          qty: true,
+        },
+      },
+    },
   });
-  const at = live.find((i) => i.status === InvoiceStatus.DRAFT) ?? live[0];
-  throw outOfStepError(message, at ? { reach: "OUT_OF_STEP", invoiceId: at.id } : undefined);
+  const lines: Array<{ id: string; name: string | null; qty: unknown; invoicedQty: unknown }> =
+    await db.orderItem.findMany({
+      where: { orderId, status: { not: "CANCELLED" } },
+      select: { id: true, name: true, qty: true, invoicedQty: true },
+    });
+  const at = pickOutOfStepInvoice(invoices, lines);
+  throw outOfStepError(message, at);
+}
+
+type StepInvoice = ReachInvoice & { status: string; createdAt: Date; invoiceNumber: string };
+
+/** The invoice a refusal names: an open DRAFT first, then the newest (createdAt, then invoiceNumber). Picks an id only. */
+const newestFirst = (a: StepInvoice, b: StepInvoice): number =>
+  Number(b.status === InvoiceStatus.DRAFT) - Number(a.status === InvoiceStatus.DRAFT) ||
+  new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime() ||
+  String(b.invoiceNumber).localeCompare(String(a.invoiceNumber));
+
+/**
+ * B1659 chair ruling (07:3xZ): which invoice the in-step 409 names, and why. The verdict (`isOrderInStep`) is already
+ * made; this only picks the id. The judge's answer gives the reason and, for an unlinked line, the offending invoices;
+ * of several offenders a DRAFT first, then the newest. When the judge names none (a remainder with nothing mis-linked),
+ * the order's open DRAFT (newest if several), else the newest live invoice.
+ */
+export function pickOutOfStepInvoice(
+  invoices: ReadonlyArray<StepInvoice>,
+  lines: ReadonlyArray<{ id: string; name: string | null; qty: unknown; invoicedQty: unknown }>,
+): ReachAnswer | undefined {
+  if (invoices.length === 0) return undefined;
+  const answer = judgeOrderInvoiceReach(invoices, lines, lines);
+  const ranked = [...invoices].sort(newestFirst);
+  if (answer.reach !== "OUT_OF_STEP" || !answer.invoiceId)
+    return { reach: "OUT_OF_STEP", invoiceId: ranked[0].id };
+  if (answer.reason !== "UNLINKED_LINE") return answer;
+  const isOrderLine = orderLineTest(lines);
+  const offenders = ranked.filter((i) =>
+    (i.items ?? []).some((it) => !it.orderItemId && isOrderLine(it)),
+  );
+  return { ...answer, invoiceId: (offenders[0] ?? { id: answer.invoiceId }).id };
 }
 
 /** True for this module's refusals and the settle's: the code they share. */
