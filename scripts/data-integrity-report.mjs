@@ -394,7 +394,7 @@ const CHECKS = [
     name: "return-memo-cut-by-invoice-void",
     severity: "medium",
     explain:
-      "an invoice void voided or capped this return's credit memo (F09/B66); the return still records the full refund",
+      "an invoice void voided or capped this return's credit memo (F09/B66); the return still records the full refund. Since B1664 the void refuses this, so a row here was cut before B1664: undo the return to clear it",
     sql: (t) => `
       SELECT x.id, x.status, cn.id AS credit_note_id, cn.status AS cn_status, cn."invoiceId" AS invoice_id,
              cn.amount::float8 AS memo_amount, x."refundAmount"::float8 AS refund_amount
