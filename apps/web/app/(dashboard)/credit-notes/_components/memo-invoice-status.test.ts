@@ -1,5 +1,5 @@
 import { INVOICE_STATUS_VALUES } from "@routeflow/types";
-import { invoiceTakesCredit, useOnOffered } from "./memo-invoice-status";
+import { invoiceTakesCredit, offersUseOn } from "./memo-invoice-status";
 
 // The rule, pinned status by status (B1660 R-1610): only the open statuses and PAID take credit.
 const EXPECTED: Record<(typeof INVOICE_STATUS_VALUES)[number], boolean> = {
@@ -35,12 +35,12 @@ const USE_ON: Record<(typeof INVOICE_STATUS_VALUES)[number], boolean> = {
   WRITTEN_OFF: false,
 };
 
-describe("useOnOffered (R-1619)", () => {
+describe("offersUseOn (R-1619)", () => {
   it.each(INVOICE_STATUS_VALUES)("%s", (status) => {
-    expect(useOnOffered(status)).toBe(USE_ON[status]);
+    expect(offersUseOn(status)).toBe(USE_ON[status]);
   });
 
   it("no status known: not offered, it promises nothing", () => {
-    expect(useOnOffered(undefined)).toBe(false);
+    expect(offersUseOn(undefined)).toBe(false);
   });
 });

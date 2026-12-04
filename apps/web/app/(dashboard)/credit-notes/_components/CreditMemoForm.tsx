@@ -32,7 +32,7 @@ import {
   type InlineReturnSectionState,
 } from "../../returns/_components/InlineReturnSection";
 import { CreditAmountPane } from "./CreditAmountPane";
-import { invoiceTakesCredit, useOnOffered } from "./memo-invoice-status";
+import { invoiceTakesCredit, offersUseOn } from "./memo-invoice-status";
 import { memoPlanGateLine } from "./memo-plan-gate";
 
 /** The memo routes' own refusals, worded as the form's lines (never the server's text, never "returns"): the credit price
@@ -152,8 +152,7 @@ export function CreditMemoForm({
     status?: string;
   } | null>(null);
   const { data: savedMemo } = useCreditNote(done?.record.creditNoteId ?? amountDone?.id ?? "");
-  // R-1619: read once, at the top level (its name starts with "use", so the hooks lint wants it out of the JSX branches).
-  const useOn = useOnOffered(amountDone?.status);
+  const offerUseOn = offersUseOn(amountDone?.status);
 
   React.useEffect(() => {
     const t = setTimeout(() => setDebounced(term), 300);
@@ -374,11 +373,11 @@ export function CreditMemoForm({
           {/* R-1619: "Use on" only where the apply dialog and the server take the invoice; a paid one just says where it is. */}
           <p>
             {`${savedMemo?.creditNoteNumber ?? "The credit"} is on ${name}'s account.${
-              useOn ? ` It isn't used on ${amountDone.invoiceNumber} yet.` : ""
+              offerUseOn ? ` It isn't used on ${amountDone.invoiceNumber} yet.` : ""
             }`}
           </p>
           <div className="flex justify-end gap-2 pt-2">
-            {useOn ? (
+            {offerUseOn ? (
               <a
                 className="inline-flex items-center text-brand-600 underline"
                 href={`/credit-notes/${amountDone.id}?applyTo=${amountDone.invoiceId}`}

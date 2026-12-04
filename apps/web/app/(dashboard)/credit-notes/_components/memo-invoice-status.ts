@@ -18,6 +18,6 @@ export function invoiceTakesCredit(status: string): boolean {
  * credit memo), but the memo page's apply dialog and the server (CREDIT_NOT_APPLICABLE) take only an open one. A next
  * step must read the same rule as the refusal behind it (the #5027 class). No status known promises nothing.
  */
-export function useOnOffered(status?: string): boolean {
+export function offersUseOn(status?: string): boolean {
   return status !== undefined && isOpenInvoiceStatus(status);
 }
