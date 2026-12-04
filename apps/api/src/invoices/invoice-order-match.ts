@@ -3,7 +3,8 @@ import { InvoiceStatus, UserRole } from "@prisma/client";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { shouldSkipInPlaceResync } from "../orders/merge-idempotency";
 import { withOrderBillingLock } from "./order-billing-lock";
-import { invoicesNeedReview, orderLineTest } from "./invoice-partition";
+import { orderLineTest } from "@routeflow/pricing";
+import { invoicesNeedReview } from "./invoice-partition";
 import { partitionInvoiceLines } from "./resync-plan";
 
 /**
