@@ -300,6 +300,69 @@ describe("OrdersService.findOne — invoicesNeedReview (B1116)", () => {
     expect(out.invoicesNeedReview).not.toHaveProperty("flaggedAtStop");
   });
 
+  describe("the shared out-of-step predicate (B1659 D-6: no stop audit row needed, class sweep S-29)", () => {
+    const stale = (
+      items: Array<Record<string, unknown>>,
+      invoicedQty: number,
+      status = "DELIVERED", // DELIVERED_UNBILLED counts only at the billing moment (chair ruling, D-41d)
+    ) => [
+      {
+        id: "o-1",
+        status,
+        lineItems: [
+          {
+            id: "li-1",
+            name: null,
+            productId: "p-1",
+            qty: 2,
+            deliveredQty: 2,
+            invoicedQty,
+            subtotal: 20,
+            invoiceItems: items.filter((i) => i.orderItemId),
+          },
+        ],
+        invoices: [{ id: "inv-1", status: "DRAFT", items }],
+      },
+    ];
+    const line = {
+      id: "ii-1",
+      productId: "p-1",
+      systemKind: null,
+      description: "Item",
+      qty: 2,
+      subtotal: 20,
+    };
+    const read = async (rows: unknown[]) => {
+      predicate.mockResolvedValue(false);
+      const h = harness({ audit: [] });
+      const orderFindMany = jest.fn().mockResolvedValue(rows);
+      Object.assign(h.client.order, { findMany: orderFindMany });
+      const out = (await h.service.findOne("o-1", user("OPERATOR"))) as unknown as Detail;
+      return { badge: out.invoicesNeedReview, orderFindMany };
+    };
+
+    it("the order badge flags an unlinked-line order with no stop audit row", async () => {
+      const { badge, orderFindMany } = await read(stale([{ ...line, orderItemId: null }], 2));
+      expect(badge).toEqual({ flagged: true, reason: ORDER_INVOICES_NEED_REVIEW_MESSAGE });
+      expect(orderFindMany.mock.calls[0][0].where).toMatchObject({ tenantId: "t-A", id: "o-1" });
+    });
+
+    it("a delivered line on no invoice reads as the line-left-off reason", async () => {
+      const { badge } = await read(stale([], 0));
+      expect(badge).toEqual({ flagged: true, reason: ORDER_LINE_LEFT_OFF_MESSAGE });
+    });
+
+    it("D-41d twin: OUT_FOR_DELIVERY, a delivered line on no invoice, no audit row, no broken link: not flagged", async () => {
+      const { badge } = await read(stale([], 0, "OUT_FOR_DELIVERY"));
+      expect(badge).toEqual({ flagged: false });
+    });
+
+    it("an order in step stays unflagged", async () => {
+      const { badge } = await read(stale([{ ...line, orderItemId: "li-1" }], 2));
+      expect(badge).toEqual({ flagged: false });
+    });
+  });
+
   describe("flaggedAtStop (detail only, from the latest audit row)", () => {
     const row = (over: Partial<AuditRow>): AuditRow => ({
       tenantId: "t-A",
