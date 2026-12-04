@@ -142,7 +142,13 @@ export function CreditMemoForm({
     { enabled: open && !!picked },
   );
   const { data: invoiceDetail } = useInvoice(invoiceId);
-  const { data: savedMemo } = useCreditNote(done?.record.creditNoteId ?? "");
+  // R-1615: an amount memo given for an invoice stays on screen until the clerk has read where the credit went.
+  const [amountDone, setAmountDone] = React.useState<{
+    id: string;
+    invoiceId: string;
+    invoiceNumber: string;
+  } | null>(null);
+  const { data: savedMemo } = useCreditNote(done?.record.creditNoteId ?? amountDone?.id ?? "");
 
   React.useEffect(() => {
     const t = setTimeout(() => setDebounced(term), 300);
@@ -162,6 +168,7 @@ export function CreditMemoForm({
     setConfirmNew(false);
     setError("");
     setDone(null);
+    setAmountDone(null);
     setSeq((n) => n + 1);
     returnKey.current = "";
     busy.current = false;
@@ -354,6 +361,28 @@ export function CreditMemoForm({
     >
       {!modes.products && !modes.amount ? (
         <p className="text-sm text-navy">Credit memos need Finance access. Ask your manager.</p>
+      ) : amountDone ? (
+        <div className="space-y-2 text-sm text-navy" role="status">
+          <p>
+            {`${savedMemo?.creditNoteNumber ?? "The credit"} is on ${name}'s account. It isn't used on ${amountDone.invoiceNumber} yet.`}
+          </p>
+          <div className="flex justify-end gap-2 pt-2">
+            <a
+              className="inline-flex items-center text-brand-600 underline"
+              href={`/credit-notes/${amountDone.id}?applyTo=${amountDone.invoiceId}`}
+            >
+              {`Use on ${amountDone.invoiceNumber}`}
+            </a>
+            <Button
+              onClick={() => {
+                onClose();
+                onSuccess(amountDone.id);
+              }}
+            >
+              Done
+            </Button>
+          </div>
+        </div>
       ) : done ? (
         <div className="space-y-2 text-sm text-navy" role="status">
           {savedMemo ? (
@@ -537,6 +566,14 @@ export function CreditMemoForm({
                   }}
                   onCancel={onClose}
                   onCreated={(id) => {
+                    if (chosen) {
+                      setAmountDone({
+                        id,
+                        invoiceId: chosen.id,
+                        invoiceNumber: chosen.invoiceNumber,
+                      });
+                      return;
+                    }
                     onClose();
                     onSuccess(id);
                   }}

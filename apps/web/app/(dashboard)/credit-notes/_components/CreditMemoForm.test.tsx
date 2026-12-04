@@ -1458,3 +1458,44 @@ describe("R-1614: lines and the opened invoice survive every switch", () => {
     expect(mockCreateMutate).not.toHaveBeenCalled();
   });
 });
+
+// ─── R-1615 (#5061 BETA note, plan-w1504): an amount memo given "for INV-n" says it is unapplied, with a next step ─
+describe("R-1615: an amount memo for an invoice says where the credit went", () => {
+  function saveAmountFor(invoiceNumber?: string) {
+    mockCnMutate.mockImplementationOnce((_dto, opts) =>
+      opts.onSuccess({ id: "cn-9", customerId: "cust-1", creditNoteNumber: "CN-0009" }),
+    );
+    mockSavedMemo = { id: "cn-9", creditNoteNumber: "CN-0009", amount: 50, amountUsed: 0 };
+    const view = invoiceNumber
+      ? renderForm({ invoice: { id: "inv-1", invoiceNumber, orderId: "order-1" } })
+      : renderForm();
+    wait(DEBOUNCE);
+    fireEvent.click(mode("Just an amount"));
+    fireEvent.change(screen.getByPlaceholderText("0.00"), { target: { value: "50" } });
+    fireEvent.change(screen.getByPlaceholderText(/reason/i), { target: { value: "Goodwill" } });
+    fireEvent.click(screen.getByRole("button", { name: /^continue$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^give credit$/i }));
+    return view;
+  }
+
+  it("for INV-104: the sentence, a 'Use on INV-104' link to the memo's apply step, and Done closes it", () => {
+    seedInvoice([invLine()]);
+    const { onSuccess } = saveAmountFor("INV-104");
+    expect(onSuccess).not.toHaveBeenCalled(); // the clerk reads it first
+    expect(
+      screen.getByText("CN-0009 is on Acme's account. It isn't used on INV-104 yet."),
+    ).toBeTruthy();
+    const link = screen.getByRole("link", { name: "Use on INV-104" });
+    expect(link.getAttribute("href")).toBe("/credit-notes/cn-9?applyTo=inv-1");
+    fireEvent.click(screen.getByRole("button", { name: /^done$/i }));
+    expect(onSuccess).toHaveBeenCalledWith("cn-9");
+  });
+
+  it("with no invoice: neither line shows and the form finishes as before", () => {
+    seedInvoice([invLine()]);
+    const { onSuccess } = saveAmountFor();
+    expect(screen.queryByText(/isn't used on/i)).toBeNull();
+    expect(screen.queryByRole("link", { name: /^use on/i })).toBeNull();
+    expect(onSuccess).toHaveBeenCalledWith("cn-9");
+  });
+});
