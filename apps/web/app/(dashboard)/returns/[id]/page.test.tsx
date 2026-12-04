@@ -177,6 +177,32 @@ describe("ReturnDetailPage (#2406)", () => {
     expect(screen.queryByRole("button", { name: "Undo this return" })).not.toBeInTheDocument();
   });
 
+  it("B1660 C-10: an INLINE return paid back in cash says why it can't be undone (the sheet's own words); a CUSTOMER keeps the plain line", async () => {
+    const cash = {
+      ...baseReturn,
+      kind: "INLINE",
+      status: "REFUNDED",
+      refundAmount: 708,
+      refundMethod: "EXTERNAL_REFUND",
+      refundTender: "CASH",
+      refundedAt: "2026-12-01T10:00:00.000Z",
+    } as unknown as Return;
+    mockReturn = cash;
+    const view = renderWithProviders(<ReturnDetailPage />);
+    expect(
+      await screen.findByText(
+        "This return was paid back in cash, card or check, so it can't be undone here.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Return fully processed.")).not.toBeInTheDocument();
+    view.unmount();
+
+    seedSession("CUSTOMER");
+    renderWithProviders(<ReturnDetailPage />);
+    expect(await screen.findByText("Return fully processed.")).toBeInTheDocument();
+    expect(screen.queryByText(/can't be undone here/)).not.toBeInTheDocument();
+  });
+
   // m8 pin: a held INLINE return (stock never moved, no memo yet) can still be undone.
   it("INLINE RECEIVED, held DRIVER_CAP, no memo: OPERATOR sees 'Undo this return'", async () => {
     mockReturn = {
