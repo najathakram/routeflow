@@ -287,7 +287,7 @@ describeDb(
       expect(await ledgerNet(s.aId)).toEqual({ qty: 4, netSales: 40, categoryTax: 0.2 });
       expect(await ledgerNet(s.bId)).toEqual({ qty: 4, netSales: 40, categoryTax: 0.2 });
       const unchanged = await repriceAndSync(s);
-      expect(unchanged.map((u) => u.invoiceId)).toEqual([s.aId]); // issued A is listed, never changed
+      expect(unchanged.issuedPartialsUnchanged.map((u) => u.invoiceId)).toEqual([s.aId]); // issued A is listed, never changed
       expect(await lineSubtotal(s.bId)).toBe(48); // the DRAFT partial followed the price
       expect(await lineSubtotal(s.aId)).toBe(40);
     }, 120_000);

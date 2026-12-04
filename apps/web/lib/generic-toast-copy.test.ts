@@ -298,14 +298,15 @@ describe("genericToastCopy: codes users rely on", () => {
     );
   });
 
-  it("ORDER_INVOICES_NEED_REVIEW (SA-687) shows the fixed review copy, never the server message", () => {
-    expect(
-      genericToastCopy(
-        err(409, { code: API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW, message: "raw server text" }),
-      ),
-    ).toBe(
-      "This order's invoices don't match its lines. Add the remaining items to the draft, or void and re-split, before billing more.",
+  it("ORDER_INVOICES_NEED_REVIEW (SA-687, B1659 A-21) shows the fixed review copy, never the server message", () => {
+    const copy = genericToastCopy(
+      err(409, { code: API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW, message: "raw server text" }),
     );
+    expect(copy).toBe(
+      "This order's invoice doesn't match its items. Open the invoice and update it from the order, then try again.",
+    );
+    // B1659: the old S-23 copy sent people to a dead end; the way out is "Update from order" on the invoice.
+    expect(copy).not.toMatch(/void and re-split/i);
   });
 
   it("the duplicate-email sentence maps to the fixed copy", () => {

@@ -156,6 +156,7 @@ export function PickupCompleteDialog({
   const [error, setError] = React.useState<string | null>(null);
   const [errorCode, setErrorCode] = React.useState<string | undefined>();
   const [errorRunId, setErrorRunId] = React.useState<string | null>(null); // W-778: the run a started stop belongs to
+  const [errorInvoiceId, setErrorInvoiceId] = React.useState<string | null>(null); // B1659: the invoice to fix
   const [outcome, setOutcome] = React.useState<PickupCompleteResponse | null>(null);
   const lastBody = React.useRef<Body>({});
   // SA-1026 D: "Change check number" returns to the tender with the number field focused.
@@ -185,6 +186,7 @@ export function PickupCompleteDialog({
       setError(null);
       setErrorCode(undefined);
       setErrorRunId(null);
+      setErrorInvoiceId(null);
       setOwed(null);
       setOutcome(null);
     }
@@ -230,12 +232,14 @@ export function PickupCompleteDialog({
     setError(null);
     setErrorCode(undefined);
     setErrorRunId(null);
+    setErrorInvoiceId(null);
   };
 
   async function send(body: Body) {
     setError(null);
     setErrorCode(undefined);
     setErrorRunId(null);
+    setErrorInvoiceId(null);
     lastBody.current = body;
     try {
       const res = await complete.mutateAsync({
@@ -270,6 +274,9 @@ export function PickupCompleteDialog({
       const runId = (err as { response?: { data?: { runId?: unknown } } } | null)?.response?.data
         ?.runId;
       setErrorRunId(typeof runId === "string" && runId ? runId : null);
+      const invoiceId = (err as { response?: { data?: { invoiceId?: unknown } } } | null)?.response
+        ?.data?.invoiceId;
+      setErrorInvoiceId(typeof invoiceId === "string" && invoiceId ? invoiceId : null);
       setError(pickupCompleteErrorCopy(err, due ?? undefined, completeMode));
     }
   }
@@ -666,6 +673,14 @@ export function PickupCompleteDialog({
               Open the route
             </Link>
           )}
+        {errorCode === API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW && errorInvoiceId && (
+          <Link
+            href={`/invoices/${errorInvoiceId}`}
+            className="text-sm font-semibold text-brand-600 underline"
+          >
+            Open invoice
+          </Link>
+        )}
       </div>
       {rw.dialog}
     </Modal>

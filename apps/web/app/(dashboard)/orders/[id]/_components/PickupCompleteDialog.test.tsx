@@ -1296,6 +1296,15 @@ describe("PickupCompleteDialog: W-778 complete-at-counter refusals (apple-ux 202
     );
   });
 
+  it("B1659 A-21: ORDER_INVOICES_NEED_REVIEW links to the invoice to fix", async () => {
+    await refuse("ORDER_INVOICES_NEED_REVIEW", { invoiceId: "inv-7" });
+    expect(screen.getByRole("alert")).toHaveTextContent("Nothing was charged or sent.");
+    expect(screen.getByRole("link", { name: "Open invoice" })).toHaveAttribute(
+      "href",
+      "/invoices/inv-7",
+    );
+  });
+
   it("COUNTER_COMPLETE_STOP_STARTED without a run id: no route link", async () => {
     await refuse("COUNTER_COMPLETE_STOP_STARTED");
     expect(screen.queryByRole("link", { name: "Open the route" })).toBeNull();

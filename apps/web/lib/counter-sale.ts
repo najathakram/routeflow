@@ -619,6 +619,9 @@ export const PICKUP_TENDER_SHORT_COPY = "A walk-in customer must pay the full ba
 export const PICKUP_KEY_CONFLICT_COPY = "Already picked up. Record any payment on the invoice.";
 export const PICKUP_INVOICE_MISSING_COPY =
   "The order may be picked up, but its invoice isn't ready yet. Retry to finish.";
+/** B1659 (box 3): the hand-over refused because the invoice is missing order lines; nothing was charged or sent. */
+export const PICKUP_INVOICE_OUT_OF_STEP_COPY =
+  "The invoice doesn't match this order. Nothing was charged or sent. Open the invoice to fix it, then complete the pickup.";
 export const PICKUP_WALK_IN_CREDIT_COPY =
   "This walk-in has open credit. Resolve it on the customer before handing over.";
 
@@ -650,6 +653,10 @@ export function pickupCompleteErrorCopy(
   if (res?.data?.code === API_ERROR_CODES.PICKUP_INVOICE_MISSING)
     return PICKUP_INVOICE_MISSING_COPY;
   if (res?.data?.code === API_ERROR_CODES.WALK_IN_OPEN_CREDIT) return PICKUP_WALK_IN_CREDIT_COPY;
+  if (res?.data?.code === API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW)
+    return complete
+      ? PICKUP_INVOICE_OUT_OF_STEP_COPY.replace("complete the pickup", "complete the order")
+      : PICKUP_INVOICE_OUT_OF_STEP_COPY;
   if (res?.status === 409 && res.data?.code === API_ERROR_CODES.COUNTER_SALE_DAY_CLOSED)
     return balanceDue !== undefined && balanceDue > 0
       ? pickupDayClosedCopy(balanceDue)
@@ -792,6 +799,7 @@ export const COMPLETE_HARD_REFUSAL_CODES: ReadonlySet<string> = new Set([
   API_ERROR_CODES.COUNTER_COMPLETE_UNAVAILABLE,
   API_ERROR_CODES.ORDER_ON_ACTIVE_RUN,
   API_ERROR_CODES.ORDER_RUN_LINK_CHANGED,
+  API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW, // B1659: fixed on the invoice page, never from here
 ]);
 /** Counter-sale codes the till answers with its own fixed copy (counterSaleErrorCopy): the global error toast stays quiet. */
 const COUNTER_SALE_HANDLED_CODES: ReadonlySet<string> = new Set([

@@ -38,6 +38,7 @@ import {
   recordPartialDeliveryInTx,
 } from "./order-pd-quantities";
 import { deliverAgainInTx } from "./deliver-again";
+import { OUT_OF_STEP_PICKUP_MESSAGE, assertInvoicesInStep } from "../invoices/invoice-order-match";
 import { DEMOTE_RETURN_MESSAGE, lockThenAssertNoLiveReturn } from "../returns/live-return-guard";
 import { SHIP_STATE_REOPENED, SHIP_STATE_SOURCES, SHIP_STATE_UNMARKED } from "./ship-state-markers";
 
@@ -113,6 +114,7 @@ export async function updateStatusWithShipMarker(
   }: { status: OrderStatus; reason?: string | null; deliveries?: readonly OfficeDeliveryLine[] },
   user: JwtPayload | undefined,
   data: ReturnType<typeof buildStatusUpdateData>,
+  opts: { requireInvoiceInStep?: boolean } = {},
 ) {
   const source = shipStateMarker(order.fulfillPath, order.status, to);
   if (
@@ -153,6 +155,11 @@ export async function updateStatusWithShipMarker(
     }
     // SA-763r: a manual DELIVERED books what left, in the SAME tx as the status write (no ship marker here).
     return prisma.tenantTransaction(async (tx) => {
+      // B1659 (F3): a hand-over never completes on an out-of-step invoice; judged under the R-1 locks, before the write.
+      if (opts.requireInvoiceInStep)
+        await assertInvoicesInStep(tx, order.id, OUT_OF_STEP_PICKUP_MESSAGE, {
+          tenantId: order.tenantId ?? prisma.getTenantId(),
+        });
       const row = await writeStatusIfUnchanged(tx, order.id, order.status, data);
       await stampDeliveredInFull(tx, order.id, "entry");
       // Row 587 (SA-833): the lines the office recorded as partly delivered are completed, audited, and named in the response.

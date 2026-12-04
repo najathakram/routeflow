@@ -224,6 +224,7 @@ import {
   isSoleBillingDraftIn,
   placeUnbilledLinesFor,
 } from "./invoice-partition";
+import { assertSendInStep } from "./invoice-order-match";
 import { loadResyncInputs } from "./resync-plan";
 import { writtenOffInvoiceOf } from "./written-off-rule";
 import { issueDateStamp, addCalendarDays, startOfCalendarDay } from "../common/calendar-date";
@@ -3228,6 +3229,7 @@ export class InvoicesService {
     if (refusal) throw new BadRequestException(refusal);
     await this.assertOrderInvoiceUnlocked(inv, opts);
     if (inv.orderId) await assertOrderReviewed(this.prisma.forTenant(), inv.orderId); // SA-1124 PR-1b
+    await assertSendInStep(this.prisma.forTenant(), inv); // B1659: a DRAFT missing order lines is never issued
     await credit.assertPlainInvoiceSendCredit(this.creditDeps(), inv, opts?.principal); // C-2
     // P5-13: SENT flip + oldest-first credit auto-apply are ONE atomic operation.
     // Idempotent on re-send. If the tx throws, the send fails — money first.

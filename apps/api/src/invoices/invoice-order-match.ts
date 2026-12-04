@@ -1,0 +1,259 @@
+import { ConflictException } from "@nestjs/common";
+import { InvoiceStatus, UserRole } from "@prisma/client";
+import { API_ERROR_CODES } from "../common/api-error-codes";
+import { shouldSkipInPlaceResync } from "../orders/merge-idempotency";
+import { withOrderBillingLock } from "./order-billing-lock";
+import { invoicesNeedReview, orderLineTest } from "./invoice-partition";
+import { partitionInvoiceLines } from "./resync-plan";
+
+/**
+ * B1659 (panel decision 2026-12-04, O2 AMENDED): the ONE home of "can an order write reach the order's invoices?".
+ *
+ * INV-1: after any write that touches an order's lines commits, (a) every live invoice line that is an order line
+ * (`orderLineTest`) points at one live line of the order, (b) the quantity the linked lines bill equals each line's
+ * invoicedQty, (c) a sole mirror DRAFT keeps billing every line in full, (d) any remainder is billed at delivery or
+ * raises the needs-review flag that blocks hand-over and Send. A write that would break (a)-(c) is a 409
+ * ORDER_INVOICES_NEED_REVIEW with nothing written; a post-commit update that fails returns `invoiceOutOfStep`.
+ *
+ * Callers: the order edit judge (`judgeEditTail`, every post-delivery edit: staff, driver, buyer, merges), the merge
+ * replay, the door change request, the DELIVERED hand-over (pickup-complete, counter completion), and Send. Reads only.
+ */
+
+/** The four answers (decision "The refusal condition"). */
+export type OrderInvoiceReach = "NO_INVOICE" | "REACHES" | "PART_IN_STEP" | "OUT_OF_STEP";
+/** Why an order is out of step with its invoices (carried on the 409 body and the post-commit marker). */
+export type OutOfStepReason = "UNLINKED_LINE" | "SHARED_LINE" | "COUNT_MISMATCH" | "RESYNC_BAILED";
+
+export interface ReachAnswer {
+  reach: OrderInvoiceReach;
+  invoiceId?: string;
+  reason?: OutOfStepReason;
+}
+
+/** An order line as the reach rule reads it: the HELD (pre-write) row, so an edit's own quantities never trip it. */
+export type ReachLine = { id?: string; qty?: unknown; invoicedQty?: unknown };
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- an invoice item row (orderItemId, productId, systemKind, description, qty)
+type ReachInvoice = { id: string; items?: Array<Record<string, any>> | null };
+
+const QTY_EPSILON = 0.001;
+
+/**
+ * The pure rule. `invoices` = the order's live (non-VOID) invoices, oldest first; `liveLines` = the order's live lines
+ * (their names feed `orderLineTest`); `heldLines` = the lines as held before the write.
+ * - NO_INVOICE: nothing to reach.
+ * - REACHES: not partly invoiced (`shouldSkipInPlaceResync` false) and the partition is clean (`partitionInvoiceLines`,
+ *   the writer's own rule), so the in-place restatement rebuilds every invoice.
+ * - PART_IN_STEP: partly invoiced, every order line on an invoice is linked, no line is billed by two invoices, and
+ *   every held line's linked billed quantity equals its invoicedQty: the remainder create bills the rest at delivery.
+ * - OUT_OF_STEP: anything else.
+ */
+export function judgeOrderInvoiceReach(
+  invoices: ReadonlyArray<ReachInvoice>,
+  liveLines: ReadonlyArray<{ name?: string | null }>,
+  heldLines: ReadonlyArray<ReachLine>,
+): ReachAnswer {
+  if (invoices.length === 0) return { reach: "NO_INVOICE" };
+  const isOrderLine = orderLineTest(liveLines);
+  const unlinked = invoices.find((i) =>
+    (i.items ?? []).some((it) => !it.orderItemId && isOrderLine(it)),
+  );
+  if (!shouldSkipInPlaceResync(heldLines)) {
+    if (partitionInvoiceLines(invoices as never) !== null) return { reach: "REACHES" };
+    // The writer bails: on an unlinked line (a hand-added fee line counts here: it is kept loud until PR-B), or a
+    // line two invoices bill.
+    const untracked = invoices.find((i) => (i.items ?? []).some((it) => !it.orderItemId));
+    return untracked
+      ? { reach: "OUT_OF_STEP", invoiceId: (unlinked ?? untracked).id, reason: "UNLINKED_LINE" }
+      : {
+          reach: "OUT_OF_STEP",
+          invoiceId: sharedLineInvoice(invoices) ?? invoices[0].id,
+          reason: "SHARED_LINE",
+        };
+  }
+  if (unlinked) return { reach: "OUT_OF_STEP", invoiceId: unlinked.id, reason: "UNLINKED_LINE" };
+  const shared = sharedLineInvoice(invoices);
+  if (shared) return { reach: "OUT_OF_STEP", invoiceId: shared, reason: "SHARED_LINE" };
+  const billed = new Map<string, { qty: number; invoiceId: string }>();
+  for (const inv of invoices)
+    for (const it of inv.items ?? []) {
+      if (!it.orderItemId) continue;
+      const prev = billed.get(it.orderItemId as string);
+      billed.set(it.orderItemId as string, {
+        qty: (prev?.qty ?? 0) + Number(it.qty ?? 0),
+        invoiceId: inv.id,
+      });
+    }
+  for (const li of heldLines) {
+    if (!li.id) continue;
+    const b = billed.get(li.id);
+    if (Math.abs((b?.qty ?? 0) - Number(li.invoicedQty ?? 0)) > QTY_EPSILON)
+      return {
+        reach: "OUT_OF_STEP",
+        invoiceId: b?.invoiceId ?? invoices[0].id,
+        reason: "COUNT_MISMATCH",
+      };
+  }
+  return { reach: "PART_IN_STEP" };
+}
+
+/** The invoice whose line another live invoice also bills (two lines of the SAME invoice on one order line are fine). */
+function sharedLineInvoice(invoices: ReadonlyArray<ReachInvoice>): string | null {
+  const owner = new Map<string, string>();
+  for (const inv of invoices)
+    for (const it of inv.items ?? []) {
+      if (!it.orderItemId) continue;
+      const prev = owner.get(it.orderItemId as string);
+      if (prev !== undefined && prev !== inv.id) return inv.id;
+      owner.set(it.orderItemId as string, inv.id);
+    }
+  return null;
+}
+
+/** The reads of the rule, on the caller's client (a transaction holding the R-1 locks, where the caller has them). */
+export async function orderInvoiceReach(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a tenant (transaction) client
+  db: any,
+  orderId: string,
+  heldLines: ReadonlyArray<ReachLine>,
+): Promise<ReachAnswer> {
+  const invoices: ReachInvoice[] = await db.invoice.findMany({
+    where: { orderId, status: { not: InvoiceStatus.VOID } },
+    orderBy: [{ createdAt: "asc" }, { invoiceNumber: "asc" }],
+    select: {
+      id: true,
+      items: {
+        select: {
+          orderItemId: true,
+          productId: true,
+          systemKind: true,
+          description: true,
+          qty: true,
+        },
+      },
+    },
+  });
+  if (invoices.length === 0) return { reach: "NO_INVOICE" };
+  const liveLines: Array<{ name?: string | null }> = await db.orderItem.findMany({
+    where: { orderId, status: { not: "CANCELLED" } },
+    select: { name: true },
+  });
+  return judgeOrderInvoiceReach(invoices, liveLines, heldLines);
+}
+
+/** Box 3 (owner queue, recommended texts shipped): the edit refusal in the words of whoever made the edit. */
+export const OUT_OF_STEP_EDIT_COPY = {
+  staff:
+    "Not saved. This order's invoice doesn't match its items, so this change can't reach it. Open the invoice and update it from the order, then save again.",
+  driver:
+    "This change can't be saved from the route. Ask the office to update this order. Your stop isn't affected.",
+  buyer: "We couldn't change this order. Contact your supplier to update it.",
+} as const;
+
+/** Box 3: the hand-over refusal (pickup-complete, counter completion). Nothing was charged or sent. */
+export const OUT_OF_STEP_PICKUP_MESSAGE =
+  "The invoice doesn't match this order. Nothing was charged or sent. Open the invoice to fix it, then complete the pickup.";
+
+/** Send of an order-linked DRAFT that is missing order lines. */
+export const OUT_OF_STEP_SEND_MESSAGE =
+  "This invoice doesn't match its order, so it can't be sent. Update it from the order, then send it again.";
+
+export function editCopyFor(role: string | undefined): string {
+  if (role === UserRole.DRIVER) return OUT_OF_STEP_EDIT_COPY.driver;
+  if (role === UserRole.CUSTOMER) return OUT_OF_STEP_EDIT_COPY.buyer;
+  return OUT_OF_STEP_EDIT_COPY.staff;
+}
+
+const outOfStepError = (message: string, at?: ReachAnswer) =>
+  new ConflictException({
+    code: API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW,
+    message,
+    ...(at?.invoiceId ? { invoiceId: at.invoiceId } : {}),
+    ...(at?.reason ? { reason: at.reason } : {}),
+  });
+
+/**
+ * The order edit's in-transaction check (`judgeEditTail`, every post-delivery edit, BEFORE the overpay judge): takes
+ * the R-1 locks itself (Order, then the order's invoices), asks the reach rule on the HELD lines, and refuses
+ * OUT_OF_STEP with a 409 that rolls the whole edit back. Returns the answer for the caller's routing.
+ */
+export async function assertEditReachesInvoices(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the edit transaction
+  tx: any,
+  tenantId: string | null,
+  orderId: string,
+  heldLines: ReadonlyArray<ReachLine>,
+  role: string | undefined,
+): Promise<ReachAnswer> {
+  await withOrderBillingLock(tx, tenantId, orderId);
+  const answer = await orderInvoiceReach(tx, orderId, heldLines);
+  if (answer.reach === "OUT_OF_STEP") throw outOfStepError(editCopyFor(role), answer);
+  return answer;
+}
+
+/**
+ * The door change request's check, inside its transaction under the Order lock, before any write: OUT_OF_STEP, or a
+ * DRAFT on a delivery batch (the sole-draft rebuild never reaches one), is a 409.
+ */
+export async function assertDoorReachesInvoices(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the approve transaction
+  tx: any,
+  tenantId: string | null,
+  orderId: string,
+): Promise<void> {
+  await withOrderBillingLock(tx, tenantId, orderId);
+  const held: ReachLine[] = await tx.orderItem.findMany({
+    where: { orderId, status: { not: "CANCELLED" } },
+    select: { id: true, qty: true, invoicedQty: true },
+  });
+  const answer = await orderInvoiceReach(tx, orderId, held);
+  if (answer.reach === "OUT_OF_STEP") throw outOfStepError(OUT_OF_STEP_EDIT_COPY.staff, answer);
+  const batchDraft = await tx.invoice.findFirst({
+    where: { orderId, status: InvoiceStatus.DRAFT, deliveryBatchId: { not: null } },
+    select: { id: true },
+  });
+  if (batchDraft)
+    throw outOfStepError(OUT_OF_STEP_EDIT_COPY.staff, {
+      reach: "OUT_OF_STEP",
+      invoiceId: batchDraft.id,
+    });
+}
+
+/**
+ * The hand-over and Send gate (decision F3 / Finding 2): the settle's own rule, `invoicesNeedReview` with
+ * `onlyWhenRemainder` (an unbilled remainder beside an unlinked order line or an out-of-step counter). `lock` takes the
+ * R-1 locks first (the DELIVERED status transaction); a read-only pre-flight passes none.
+ */
+export async function assertInvoicesInStep(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a tenant (transaction) client
+  db: any,
+  orderId: string,
+  message: string,
+  lock?: { tenantId: string | null },
+): Promise<void> {
+  if (lock) await withOrderBillingLock(db, lock.tenantId, orderId);
+  if (!(await invoicesNeedReview(db, orderId, { onlyWhenRemainder: true }))) return;
+  // The invoice "Open invoice" goes to: the order's open DRAFT, else its oldest live invoice.
+  const live: Array<{ id: string; status: string }> = await db.invoice.findMany({
+    where: { orderId, status: { not: InvoiceStatus.VOID } },
+    orderBy: [{ createdAt: "asc" }, { invoiceNumber: "asc" }],
+    select: { id: true, status: true },
+  });
+  const at = live.find((i) => i.status === InvoiceStatus.DRAFT) ?? live[0];
+  throw outOfStepError(message, at ? { reach: "OUT_OF_STEP", invoiceId: at.id } : undefined);
+}
+
+/** True for this module's refusals and the settle's: the code they share. */
+export const isOutOfStepRefusal = (err: unknown): boolean =>
+  err instanceof ConflictException &&
+  (err.getResponse() as { code?: string })?.code === API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW;
+
+/** Send (Finding 2 / S-9): the DRAFT to SENT step of an order-linked invoice refuses an out-of-step order. */
+export async function assertSendInStep(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a tenant client
+  db: any,
+  inv: { orderId?: string | null; status: string },
+): Promise<void> {
+  if (inv.orderId && inv.status === InvoiceStatus.DRAFT)
+    await assertInvoicesInStep(db, inv.orderId, OUT_OF_STEP_SEND_MESSAGE);
+}
