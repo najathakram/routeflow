@@ -30,8 +30,10 @@ import { SystemConfigService } from "../system-config/system-config.service";
 import { OrdersService } from "./orders.service";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { InvoicesService } from "../invoices/invoices.service";
+import { UpdateFromOrderService } from "../invoices/update-from-order";
 import { writeOffInvoice } from "../invoices/invoice-write-off";
 import { OUT_OF_STEP_EDIT_COPY } from "../invoices/invoice-order-match";
+import { EditDryRun } from "./edit-overpay-judge";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
@@ -300,6 +302,7 @@ describeDb("B1659: a post-delivery order edit its invoices cannot follow is refu
       promotionsService: { activeForCatalog: async () => [] },
       tenantCtx,
       invoicesService: invoices,
+      fromOrder: new UpdateFromOrderService(prisma, invoices),
       logger: new Logger(OrdersService.name),
       inlineReturns: {},
       creditNotes: {
@@ -619,6 +622,40 @@ describeDb("B1659: a post-delivery order edit its invoices cannot follow is refu
     }).toEqual({ res: saved, total: "130.80", subtotal: "130.00", tax: "0.80", mintsInvoiced: 2 });
     const kept = await raw.invoiceItem.findUnique({ where: { id: feeRow.id } });
     expect(Number(kept?.subtotal)).toBe(10); // the fee row keeps its id and subtotal
+    // C1b's sheet agrees with the edit gate on this shape: the preview reads "in step" (outOfStep false) ...
+    const sheet = await tenantCtx.run(tenantId, () =>
+      (orders as any).fromOrder.preview(invs[0].id, {}),
+    );
+    expect(sheet.outOfStep).toBe(false);
+    // ... and the combined save (no choices, the dry run's figures) on the same shape is also saved.
+    const more = { replaceAll: false, items: [{ productId: extraProductId, qty: 3 }] };
+    const dry = await edit(o.id, {
+      ...more,
+      invoiceUpdate: { invoiceId: invs[0].id, choices: {}, dryRun: true },
+    } as any).then(
+      () => {
+        throw new Error("the dry run saved");
+      },
+      (e: any) => {
+        if (e instanceof EditDryRun) return e.result as any;
+        throw e;
+      },
+    );
+    expect(dry).toMatchObject({ dryRun: true, wouldRefuse: null });
+    const p = dry.invoicePreview;
+    const again = await outcome(
+      edit(o.id, {
+        ...more,
+        invoiceUpdate: {
+          invoiceId: invs[0].id,
+          choices: {},
+          expectedUpdatedAt: p.updatedAt,
+          expectedNewTotal: p.newInvoiceTotal,
+          expectedOrderTotal: p.orderTotalAfter,
+        },
+      } as any),
+    );
+    expect(again).toEqual(saved);
   }, 60_000);
 
   it("K-7 the judge and the writer agree: a new custom line named like the DRAFT's fee is order-like, so both bail and the edit is refused", async () => {
