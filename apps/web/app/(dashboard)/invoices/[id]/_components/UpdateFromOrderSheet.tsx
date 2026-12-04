@@ -9,16 +9,22 @@ import type {
   UpdateFromOrderFigures,
   UpdateFromOrderNextStep,
   UpdateFromOrderRefusal,
+  UpdateFromOrderRow,
 } from "@routeflow/types";
 import { fmt } from "@/lib/formatting";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import {
+  isUnitAwareLine,
   parseUpdateFromOrderError,
   useApplyUpdateFromOrder,
   useUpdateFromOrderPreview,
   type LineChoices,
 } from "@/lib/api/update-from-order";
-import { UFO_REASON_COPY, updateFromOrderCopy } from "@/lib/update-from-order-copy";
+import {
+  UFO_REASON_COPY,
+  UFO_UNIT_AWARE_COPY,
+  updateFromOrderCopy,
+} from "@/lib/update-from-order-copy";
 
 /**
  * B1659 PR-C2 (decision 2026-12-04, beta re-cut A): review an order-linked DRAFT against its order, row by row. Nothing
@@ -57,6 +63,24 @@ function Lines({ id, title, lines }: { id?: string; title: string; lines: string
   );
 }
 
+/**
+ * L3: Keep invoice on a part-covered order writes no money back (the server's rolled-back write shows delta 0), so the
+ * order line stays as it is. Said plainly on that row, never listed as lowered.
+ */
+function keepsOrderFigures(
+  r: UpdateFromOrderRow,
+  chosen: UpdateFromOrderChoice | undefined,
+): boolean {
+  return (
+    chosen === "KEEP_INVOICE" &&
+    r.choice === chosen &&
+    r.orderDelta === 0 &&
+    !!r.invoice &&
+    !!r.order &&
+    (r.invoice.subtotal !== r.order.subtotal || r.invoice.qty !== r.order.qty)
+  );
+}
+
 export interface UpdateFromOrderSheetProps {
   invoiceId: string;
   open: boolean;
@@ -73,7 +97,11 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
   const { invoiceId, open, onClose, onUpdated, onCommit, error } = props;
   const [choices, setChoices] = React.useState<LineChoices>({});
   const [localError, setLocalError] = React.useState<unknown>(null);
-  const { data: p, refetch } = useUpdateFromOrderPreview(invoiceId, choices, open);
+  const {
+    data: p,
+    refetch,
+    error: previewError,
+  } = useUpdateFromOrderPreview(invoiceId, choices, open);
   const apply = useApplyUpdateFromOrder(invoiceId);
 
   React.useEffect(() => {
@@ -85,6 +113,7 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
     if (parseUpdateFromOrderError(error)?.code === "UPDATE_FROM_ORDER_STALE") void refetch();
   }, [error, refetch]);
 
+  const unitAware = [error, localError, previewError].some(isUnitAwareLine);
   const failure = parseUpdateFromOrderError(error ?? localError);
   const notAllowed = failure?.code === "UPDATE_FROM_ORDER_NOT_ALLOWED" ? failure.data : null;
   const refusal =
@@ -149,9 +178,9 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
   const footer = (
     <div className="flex flex-wrap justify-end gap-2">
       <Button variant="ghost" className="h-11" onClick={onClose}>
-        {refusal || matches ? "Close" : "Cancel"}
+        {refusal || matches || unitAware ? "Close" : "Cancel"}
       </Button>
-      {!refusal && choosable.length > 0 && (
+      {!refusal && !unitAware && choosable.length > 0 && (
         <>
           <Button variant="secondary" className="h-11" onClick={keepAll}>
             Keep all invoice figures
@@ -176,7 +205,14 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
       description={p ? `Invoice ${p.invoiceNumber}, order ${p.orderNumber ?? "none"}` : undefined}
       footer={footer}
     >
-      {!p ? (
+      {unitAware ? (
+        <div data-testid="ufo-refusal" role="alert" className="space-y-3 text-sm text-navy">
+          <p>{UFO_UNIT_AWARE_COPY}</p>
+          <Link href={`/invoices/${invoiceId}`} onClick={onClose} className={STEP_LINK}>
+            Open the invoice
+          </Link>
+        </div>
+      ) : !p ? (
         <p className="text-sm text-navy/60">Loading the lines…</p>
       ) : refusal ? (
         <div data-testid="ufo-refusal" role="alert" className="space-y-3 text-sm text-navy">
@@ -212,6 +248,9 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
                     {r.invoiceLines?.length ?? 2} invoice lines become one:{" "}
                     {fmt(r.invoice.subtotal)} to {fmt(r.order.subtotal)}
                   </p>
+                )}
+                {keepsOrderFigures(r, choices[r.key]) && (
+                  <p className="text-xs text-navy/70">The order line keeps its figures.</p>
                 )}
                 <div
                   role="radiogroup"

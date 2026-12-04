@@ -15,7 +15,12 @@ export const UFO_REASON_COPY: Record<UpdateFromOrderRefusal, string> = {
     "A credit memo or return names a line on this invoice, so it can't be updated from the order.",
   WRITTEN_OFF:
     "Another invoice for this order was written off, so this one can't be updated from it.",
+  UNLINKED_ELSEWHERE:
+    "Another invoice for this order has a line that matches none of the order's lines, so this one can't be updated yet. Open that invoice and sort the line out first.",
 };
+/** units_v1: the rewrite gate (409 UNIT_AWARE_LINE) on the preview or the apply. */
+export const UFO_UNIT_AWARE_COPY =
+  "This invoice has lines sold in a unit that Update from order can't handle yet. Change those lines on the invoice.";
 export const UFO_STALE_COPY = "This invoice or order changed. Check the lines again.";
 export const UFO_CHOICE_MISSING_COPY = "Choose for every line first, then update the invoice.";
 
