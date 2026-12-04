@@ -679,10 +679,11 @@ describe("B1659 B-15 (R4): provenance is written only under the order's locks, n
   it("relinkExactPairs has exactly its classified callers, and no read path or loadResyncInputs calls it", () => {
     // resyncOrderInvoicesForEdit: inside `inOrderBillingTx` (Order row, then the invoices, SA-760 R-1).
     // recomputeOrderFromInvoices: the partial-coverage branch, under lockOrderRow (B-5: an exact pair only).
-    // PR-A's assertEditReachesInvoices (after withOrderBillingLock) and the Update from order apply join here.
+    // PR-A's assertEditReachesInvoices: after withOrderBillingLock, before the reach answer (checked below).
     // (the first entry of each list is the definition itself: callSites matches `name(`.)
     expect(callSites("relinkExactPairs")).toEqual([
       "invoices/invoice-line-relink.ts#relinkExactPairs",
+      "invoices/invoice-order-match.ts#assertEditReachesInvoices",
       "invoices/invoices.service.ts#recomputeOrderFromInvoices",
       "invoices/invoices.service.ts#resyncOrderInvoicesForEdit",
     ]);
@@ -696,5 +697,27 @@ describe("B1659 B-15 (R4): provenance is written only under the order's locks, n
       fs.readFileSync(path.join(SRC, "invoices/invoice-edit-policy.ts"), "utf8"),
     );
     expect(policy).not.toMatch(/relinkExactPairs|stampBacksyncLink|stampOrderItemLinks/); // orderReachOf reads
+  });
+
+  it("assertEditReachesInvoices takes the locks, then relinks, then answers; no other function in invoice-order-match.ts relinks", () => {
+    const src = strip(fs.readFileSync(path.join(SRC, "invoices/invoice-order-match.ts"), "utf8"));
+    const body = src.slice(src.indexOf("export async function assertEditReachesInvoices("));
+    const fn = body.slice(0, body.indexOf("\n}\n"));
+    const lock = fn.indexOf("withOrderBillingLock(");
+    const relink = fn.indexOf("relinkExactPairs(");
+    const reach = fn.indexOf("orderInvoiceReach(");
+    expect(lock).toBeGreaterThan(-1);
+    expect(relink).toBeGreaterThan(lock);
+    expect(reach).toBeGreaterThan(relink);
+    expect(src.match(/relinkExactPairs\(/g)).toHaveLength(1); // the reads (orderInvoiceReach, the door) never relink
+  });
+
+  it("relinkFromNonLiveLines (the Update from order apply) has exactly its one classified caller", () => {
+    // `write` runs only inside the apply's `run`, which is `inOrderBillingTx(...)` (Order row, then invoices).
+    expect(
+      callSites("relinkFromNonLiveLines").filter(
+        (s) => !s.startsWith("invoices/invoice-line-relink"),
+      ),
+    ).toEqual(["invoices/update-from-order.ts#write"]);
   });
 });

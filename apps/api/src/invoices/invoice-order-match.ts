@@ -3,6 +3,7 @@ import { InvoiceStatus, UserRole } from "@prisma/client";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { shouldSkipInPlaceResync } from "../orders/merge-idempotency";
 import { withOrderBillingLock } from "./order-billing-lock";
+import { relinkExactPairs } from "./invoice-line-relink";
 import { orderLineTest } from "@routeflow/pricing";
 import { invoicesNeedReview } from "./invoice-partition";
 import { partitionInvoiceLines } from "./resync-plan";
@@ -191,6 +192,9 @@ export async function assertEditReachesInvoices(
   role: string | undefined,
 ): Promise<ReachAnswer> {
   await withOrderBillingLock(tx, tenantId, orderId);
+  // B1659 PR-B: an exact one-to-one pair gets its link back here, under the R-1 locks and before the reach answer, so
+  // the edit goes through. Links only: no amount, no order line (invoice-line-relink.ts).
+  await relinkExactPairs(tx, orderId);
   const answer = await orderInvoiceReach(tx, orderId, heldLines);
   if (answer.reach === "OUT_OF_STEP") throw outOfStepError(editCopyFor(role), answer);
   return answer;
