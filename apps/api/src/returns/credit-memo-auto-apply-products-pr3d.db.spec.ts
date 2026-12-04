@@ -296,6 +296,27 @@ describeDb("B1660 PR-3d: the save-time pass after a products memo (R-1652), real
     expect(out.autoApplied.held).toBe(false); // spent, not reserved: the form must not say "kept for order"
   }, 60_000);
 
+  it("T13b (guard): ON, the carrying invoice is still open after settle (a price review holds settle): the note stays held, the pass takes nothing", async () => {
+    const w = await seedWorld("t13b", true);
+    const old = await seedSale(w, "old", 10, 3); // an older open invoice that must stay untouched
+    const invN = await seedSale(w, "n", 1, 4); // $40 open, on an order under an open price review
+    await prisma.orderReviewFlag.create({
+      data: {
+        tenantId: w.tenantId,
+        orderId: invN.orderId,
+        kind: "PRICE_CHANGED_OFFLINE",
+        detail: {},
+      },
+    });
+    const out = await giveProductsMemo(w, invN.orderId, 4);
+
+    expect(await balanceOf(invN.invoiceId!)).toEqual({ status: "SENT", balance: 40 }); // settle skipped it
+    expect(await balanceOf(old.invoiceId!)).toEqual({ status: "SENT", balance: 30 }); // not taken by the pass
+    expect(await used(out.creditNoteId)).toBe(0);
+    expect(out.autoApplied.held).toBe(true); // credit still open and reserved: the form says "kept for order"
+    expect(out.autoApplied.applications).toEqual([]);
+  }, 60_000);
+
   it("T14: OFF, the T12 data: settle puts $30 on INV-n, $10 stays on the account, no pass runs", async () => {
     const w = await seedWorld("t14", false);
     const old = await seedSale(w, "old", 10, 3);
