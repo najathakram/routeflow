@@ -449,5 +449,109 @@ describeDb("W-1473 follow-up: a final payment keeps its money fields — real Po
       });
       expect(await snapshot(s.paymentId)).toEqual({ ...before, amount: 60, method: "ZELLE" });
     }, 60_000);
+
+    /**
+     * B1618 Addendum 3: a stored VOID CHECK row's check details (number, date, bank) are locked like its money fields.
+     * The lock compares exactly what the write would write (resolveCheckEdit against the stored row). The check-details
+     * 400s (CHECK_REFERENCE_MISMATCH, an impossible check date) answer before any 409.
+     */
+    describe("Addendum 3: a VOID CHECK row's check details", () => {
+      /** A VOID CHECK $100 row: number 1234 (also the reference), dated 2026-10-01, Acme Bank. */
+      const CHECK_STORED = {
+        method: "CHECK",
+        reference: "1234",
+        checkNumber: "1234",
+        checkDate: new Date("2026-10-01T00:00:00Z"),
+        bankName: "Acme Bank",
+      };
+      const check = (id: string) =>
+        prisma.invoicePayment.findUniqueOrThrow({
+          where: { id },
+          select: { reference: true, checkNumber: true, checkDate: true, bankName: true },
+        });
+      const row = async (id: string) => ({ ...(await snapshot(id)), check: await check(id) });
+      const sameCheck = { amount: 100, method: "CHECK", status: "VOID" };
+
+      const LOCKED: [string, Kind, Record<string, unknown>][] = [
+        ["T14 a new checkNumber", "void", { ...sameCheck, checkNumber: "5678" }],
+        ["T14b a new checkDate", "void", { ...sameCheck, checkDate: "2026-10-05" }],
+        ["T14c a new bankName", "void", { ...sameCheck, bankName: "Other Bank" }],
+        [
+          "T14d bounced, sent VOID, a new checkNumber",
+          "bounced",
+          { ...sameCheck, checkNumber: "5678" },
+        ],
+      ];
+
+      it.each(LOCKED)(
+        "%s: 409 PAYMENT_VOID_LOCKED, row unchanged, no audit row",
+        async (name, kind, dto) => {
+          const s = await seed(`a3-${name.split(" ")[0]}`, kind, CHECK_STORED);
+          const before = await row(s.paymentId);
+          const auditsBefore = await audits(s.tenantId);
+          const got = await attempt(s, dto);
+          expect({
+            ...got,
+            after: await row(s.paymentId),
+            audits: await audits(s.tenantId),
+          }).toEqual({
+            outcome: 409,
+            code: "PAYMENT_VOID_LOCKED",
+            after: before,
+            audits: auditsBefore,
+          });
+        },
+        60_000,
+      );
+
+      const KEPT: [string, Record<string, unknown> | null, Record<string, unknown>][] = [
+        [
+          "GUARD T15 re-sending the stored check details",
+          null,
+          {
+            ...sameCheck,
+            reference: "1234",
+            checkNumber: "1234",
+            checkDate: "2026-10-01",
+            bankName: "Acme Bank",
+          },
+        ],
+        [
+          "GUARD T15b a blank checkNumber with the stored reference",
+          null,
+          { ...sameCheck, checkNumber: "", reference: "1234" },
+        ],
+        [
+          "GUARD a null bankName over none stored",
+          { bankName: null },
+          { ...sameCheck, bankName: null },
+        ],
+      ];
+
+      it.each(KEPT)(
+        "%s: accepted, the row is byte-equal",
+        async (name, extra, dto) => {
+          const s = await seed(`a3-${name.split(" ")[1]}`, "void", {
+            ...CHECK_STORED,
+            ...(extra ?? {}),
+          });
+          const before = await row(s.paymentId);
+          expect(await attempt(s, dto)).toEqual({ outcome: "ok", code: null });
+          expect(await row(s.paymentId)).toEqual(before);
+        },
+        60_000,
+      );
+
+      it("GUARD CHECK_REFERENCE_MISMATCH (400) answers before the lock", async () => {
+        const s = await seed("a3-mismatch", "void", CHECK_STORED);
+        const before = await row(s.paymentId);
+        const got = await attempt(s, { ...sameCheck, checkNumber: "5678", reference: "9999" });
+        expect({ ...got, after: await row(s.paymentId) }).toEqual({
+          outcome: 400,
+          code: "CHECK_REFERENCE_MISMATCH",
+          after: before,
+        });
+      }, 60_000);
+    });
   });
 });

@@ -897,6 +897,36 @@ describeDb("SA-727 counter refund: a return resolution, real Postgres", () => {
     expect((await netSales(s)).net).toBe(100);
   }, 60_000);
 
+  it("23b. B1660 guard: INLINE REFUNDED to credit, unused, 1 line, restock false: cancel leaves the note VOID, the return CANCELLED, and zero stock rows", async () => {
+    // The shape the web "Undo" (B1660 PR-1) sends to this cancel: store credit, never applied, nothing put back on the shelf.
+    const s = await seed("undo-no-restock");
+    const before = await stock(s);
+    const r = await inTenant(s, () =>
+      inline.capture(
+        {
+          customerId: s.customerId,
+          orderId: s.orderId,
+          items: [{ productId: s.productId, qty: 4, boxes: 0, pieces: 4, restock: false }],
+          returnKey: `refund-${RUN}-${++keySeq}`,
+        },
+        staff(s),
+      ),
+    );
+    expect(r.status).toBe("REFUNDED");
+    expect(r.refundMethod).toBe("CREDIT_NOTE");
+    const minted = await prisma.creditNote.findUniqueOrThrow({ where: { id: r.creditNoteId } });
+    expect(Number(minted.amountUsed)).toBe(0);
+
+    await inTenant(s, () => inline.cancel(r.id, staff(s)));
+
+    expect((await row(r.id)).status).toBe("CANCELLED");
+    expect(
+      (await prisma.creditNote.findUniqueOrThrow({ where: { id: r.creditNoteId } })).status,
+    ).toBe("VOID");
+    expect(await stock(s)).toBe(before);
+    expect(await prisma.stockMovement.count({ where: { productId: s.productId } })).toBe(0);
+  }, 60_000);
+
   it("24. W-829: a hand-over stamps the register on a Store pickup while its INLINE cash refund waits for the Order lock: retryable 409 CONCURRENT_UPDATE, nothing written; the retry takes the close lock first and is recorded", async () => {
     const s = await seed("pickup-stamp");
     const r = await capture(s, 4, "REFUND");

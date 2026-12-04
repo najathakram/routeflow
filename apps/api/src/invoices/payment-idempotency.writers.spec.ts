@@ -99,6 +99,7 @@ describe("SA-824 customer money-in writers replay on the Idempotency-Key", () =>
 
     const raw = {
       $queryRaw: jest.fn(async (strings: TemplateStringsArray, ...v: any[]) => {
+        if (sqlOf(strings).includes('"AdvancePayment"')) return [{ tenantId: tenant, balance: 0 }]; // W-1504 PR-3a audit reads
         if (!sqlOf(strings).includes('INSERT INTO "PaymentIdempotencyKey"')) return [];
         const [id, tenantId, key, scope, requestHash] = v;
         const all = [...ledger.keys, ...(stage?.keys ?? [])];

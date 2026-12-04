@@ -6,7 +6,8 @@ import { Button, Modal, useToast } from "@routeflow/ui/web";
 import { fmt } from "@/lib/formatting";
 import { creditNoteErrorCopy, refusalCopy } from "@/lib/credit-note-error-copy";
 import { useVoidPreview, useVoidWithReversal } from "@/lib/api/credit-notes";
-import { undoAmendedPeriodNote } from "@routeflow/types";
+import { API_ERROR_CODES, undoAmendedPeriodNote } from "@routeflow/types";
+import { ReturnBackedNotice } from "./ReturnBackedNotice";
 
 /**
  * #2418 U1 / SA-436 PR-2: void a credit note AFTER un-applying it everywhere. It shows what the
@@ -28,10 +29,14 @@ export function VoidCreditNoteDialog({
   const preview = useVoidPreview(noteId, open);
   const voidIt = useVoidWithReversal();
   const [reason, setReason] = React.useState("");
+  // B1660: a void the server refused because the note backs a return (the preview was older than the return).
+  const [voidSaidBacked, setVoidSaidBacked] = React.useState(false);
   React.useEffect(() => {
-    if (open) setReason("");
+    if (open) {
+      setReason("");
+      setVoidSaidBacked(false);
+    }
   }, [open]);
-
   const reopened = preview.data?.invoices ?? [];
   const refused = !!(preview.data?.refusalCode || preview.data?.refusal);
 
@@ -51,13 +56,37 @@ export function VoidCreditNoteDialog({
             variant: "info",
           });
         },
-        onError: (err) =>
+        onError: (err) => {
+          const code = (err as { response?: { data?: { code?: unknown } } })?.response?.data?.code;
+          if (code === API_ERROR_CODES.CREDIT_NOTE_RETURN_BACKED) {
+            setVoidSaidBacked(true); // the notice, with a fresh preview naming the return
+            void preview.refetch?.();
+            return;
+          }
           toast({
             title: "Couldn't void the credit note",
             description: creditNoteErrorCopy(err, "Nothing was changed. Please try again."),
             variant: "error",
-          }),
+          });
+        },
       },
+    );
+
+  // B1660: a note that came from a return is undone from its return; the void is never offered and then refused.
+  if (voidSaidBacked || preview.data?.refusalCode === API_ERROR_CODES.CREDIT_NOTE_RETURN_BACKED)
+    return (
+      <Modal
+        open={open}
+        onClose={onClose}
+        title="Void credit note?"
+        footer={
+          <Button variant="secondary" onClick={onClose}>
+            Close
+          </Button>
+        }
+      >
+        <ReturnBackedNotice backingReturn={preview.data?.backingReturn} creditNoteId={noteId} />
+      </Modal>
     );
 
   return (
