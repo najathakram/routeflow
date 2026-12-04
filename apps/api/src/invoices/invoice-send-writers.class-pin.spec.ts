@@ -65,7 +65,7 @@ const SENT_WRITERS: Record<string, string> = {
   "invoices/invoice-status.ts":
     "statusFromPayments derives a status from payments for an already ISSUED invoice; a DRAFT is returned unchanged",
   "import/import.service.ts":
-    "imported historical rows: the create carries no orderId (pinned below); the by-number update branch is a known gap for PR-F",
+    "(a) order-less historical creates, allowed (the create carries no orderId, pinned below); (b) the two status-sync branches (`data: { status, dueDate, paidAt }`) can set a status on an existing order-linked DRAFT: a known gap, owned by PR-F (F-7), same as delivery-payment-writer.ts",
   "invoices/delivery-payment-writer.ts":
     "driver cash at delivery (path 4): the one known exception, not step-checked, owned by PR-F (a B1659 pre-ship row)",
 };
@@ -107,6 +107,12 @@ describe("B1659: every writer of the status SENT is behind the send choke point 
     expect(read("invoices/invoice-send-snapshot.ts")).toMatch(
       /sendRefusal\(locked\.status\);[\s\S]{0,160}assertSendInStep\(tx, locked\)/,
     );
+  });
+
+  it("positive control: the import's two status-sync branches (the known PR-F gap) are still in the scan's view", () => {
+    const sync =
+      read("import/import.service.ts").match(/data: \{ status, dueDate, paidAt \}/g) ?? [];
+    expect(sync).toHaveLength(2);
   });
 
   it("the import's invoice rows carry no orderId (they are order-less historical documents)", () => {
