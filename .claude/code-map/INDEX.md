@@ -130,6 +130,7 @@ Every row here is a pointer, not a description — open the linked file for the 
 | Written-off invoice never restated by an order edit (B1607) | [`api`](api/landing-2026-12-03-w59.md) → `src/invoices/written-off-rule.ts` |
 | Unit runner: no test ran in either lane fails (B1619) | [`api`](api/landing-2026-12-03-w59.md) → `apps/api/scripts/run-unit-tests.mjs` |
 | Start a session in a fresh tree | [`api`](api/landing-2026-12-03-w59.md) → `scripts/fleet/session-tree.mjs` |
+| Check number is the reference on staff payments (W-1474 R2) | [`api`](api/landing-2026-12-04-w1474-r2.md) → `src/invoices/payment-check-fields.ts` |
 
 - **Verification layers:** 4 — `npm run verify` (types+lint+test) → `post-deploy-check`
   (read-only authenticated probe) → `feature-smoke` (write-path, approved test tenant only) →

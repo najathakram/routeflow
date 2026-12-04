@@ -331,6 +331,8 @@ export const API_ERROR_CODES = {
   ALLOCATION_PLAN_CHANGED: "ALLOCATION_PLAN_CHANGED",
   // W-1503 A3: a hand split by a person without SPLIT_PAYMENT_BY_HAND.
   HAND_ALLOCATION_NOT_ALLOWED: "HAND_ALLOCATION_NOT_ALLOWED",
+  // W-1474 R2: a CHECK body whose reference differs from its check number (the check number is the reference).
+  CHECK_REFERENCE_MISMATCH: "CHECK_REFERENCE_MISMATCH",
   INVOICE_CHANGED_DURING_EDIT: "INVOICE_CHANGED_DURING_EDIT",
   EMAIL_NOT_CONFIGURED: "EMAIL_NOT_CONFIGURED",
   INVOICE_RECIPIENT_MISSING: "INVOICE_RECIPIENT_MISSING",
@@ -1003,6 +1005,8 @@ export const API_ERROR_CODES = {
   CUSTOMER_MERGE_TENANT_MISMATCH: "CUSTOMER_MERGE_TENANT_MISMATCH",
   /** 409 from an inline return cancel: the credit note gained a payment on another invoice while the cancel locked its rows (SA-920). Retryable: the retry locks the full set. */
   RETURN_CANCEL_RETRY: "RETURN_CANCEL_RETRY",
+  /** 400 from an inline return cancel (the web "Undo", B1660): part of the credit memo was used somewhere the cancel cannot find and restore. Nothing was written. */
+  RETURN_CREDIT_CONSUMED: "RETURN_CREDIT_CONSUMED",
   /** 422 from the products list / ids / CSV when the Low or In-stock filter would match more than LOW_STOCK_ID_CAP products: narrow the filter (SA-1002). */
   LOW_STOCK_TOO_MANY: "LOW_STOCK_TOO_MANY",
   /** 409 from DELETE /routes/:id and DELETE /route-runs/:id: the route or run holds delivery records (POD, signatures, payments); deactivate it instead (SA-842). Nothing was written. */

@@ -582,6 +582,8 @@ export const API_ERROR_CODES = {
   ALLOCATION_PLAN_CHANGED: "ALLOCATION_PLAN_CHANGED",
   /** 403 from POST /invoices/payments/record (W-1503 A3): a split that is not oldest first, by a person without SPLIT_PAYMENT_BY_HAND. */
   HAND_ALLOCATION_NOT_ALLOWED: "HAND_ALLOCATION_NOT_ALLOWED",
+  /** 400 from the staff payment writers (W-1474 R2): for a CHECK the check number is the reference; a different reference in the same body is refused. */
+  CHECK_REFERENCE_MISMATCH: "CHECK_REFERENCE_MISMATCH",
   INVOICE_CHANGED_DURING_EDIT: "INVOICE_CHANGED_DURING_EDIT",
   EMAIL_NOT_CONFIGURED: "EMAIL_NOT_CONFIGURED",
   /** W-1286 (SA-1202 C28): an invoice email has no routable recipient (none on file, or an import sentinel). Read the code, never the message. */
@@ -1243,6 +1245,8 @@ export const API_ERROR_CODES = {
   CUSTOMER_MERGE_TENANT_MISMATCH: "CUSTOMER_MERGE_TENANT_MISMATCH",
   /** 409 from an inline return cancel: the credit note gained a payment on another invoice while the cancel locked its rows (SA-920). Retryable: the retry locks the full set. */
   RETURN_CANCEL_RETRY: "RETURN_CANCEL_RETRY",
+  /** 400 from an inline return cancel (the web "Undo", B1660): part of the credit memo was used somewhere the cancel cannot find and restore. Nothing was written. */
+  RETURN_CREDIT_CONSUMED: "RETURN_CREDIT_CONSUMED",
   /** 409 from DELETE /routes/:id and DELETE /route-runs/:id: the route or run holds delivery records (POD, signatures, payments); deactivate it instead (SA-842). Nothing was written. */
   ROUTE_HAS_DELIVERY_EVIDENCE: "ROUTE_HAS_DELIVERY_EVIDENCE",
   /** 400 from POST /routes/:id/optimize and /route-runs/:id/optimize: some stops have no map position; body carries `count` and `names`. Nothing was written (UXG B14). */

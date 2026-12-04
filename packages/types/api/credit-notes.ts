@@ -18,6 +18,16 @@ export interface CreditNoteVoidPreview {
     statusBefore: string;
     statusAfter: string;
   }>;
+  /**
+   * B1660: the live return (not CANCELLED/REJECTED) this note backs, or null. Its undo is that return's cancel. Optional
+   * only for a server deployed before B1660.
+   */
+  backingReturn?: {
+    id: string;
+    returnNumber: string;
+    kind: "STANDARD" | "INLINE";
+    status: string;
+  } | null;
 }
 
 /**
