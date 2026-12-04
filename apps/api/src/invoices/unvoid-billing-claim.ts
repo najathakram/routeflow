@@ -1,19 +1,42 @@
 import { QTY_EPSILON } from "../orders/merge-idempotency";
+import { isNsfLine, type NsfLineFacts } from "./nsf-line";
 import type { UnvoidRefusalReason } from "./unvoid-billing-refusal";
+import { pairingLines, pairOf } from "./update-from-order.plan";
 
 /** The invoice-line and order-line columns the plan reads (B299 / SA-814). */
 export interface ClaimInvoiceLine {
   productId: string | null;
   qty: unknown;
   orderItemId: string | null;
+  /** B1659 F2: a custom line (no link, no product) pairs to its order line by name, through pairOf. */
+  description?: string | null;
+  systemKind?: NsfLineFacts["systemKind"];
 }
 export interface ClaimOrderLine {
   id: string;
   productId: string | null;
+  name?: string | null;
   status?: string | null;
   qty?: unknown;
   invoicedQty?: unknown;
 }
+
+/** The columns every reader of the plan selects (the unvoid, and the void / delete re-derive): one select, no drift. */
+export const CLAIM_ITEMS = {
+  orderItemId: true,
+  qty: true,
+  productId: true,
+  description: true,
+  systemKind: true,
+} as const;
+export const CLAIM_LINES = {
+  id: true,
+  productId: true,
+  name: true,
+  status: true,
+  qty: true,
+  invoicedQty: true,
+} as const;
 
 export type InvoicedQtyPlan =
   { refusal: UnvoidRefusalReason } | { writes: Array<{ id: string; invoicedQty: number }> };
@@ -31,11 +54,23 @@ export function planInvoicedQtyAdjustment(
   // Precise path: the exact source order line. Legacy path: lines with no provenance, aggregated by product.
   const byOrderItem = new Map<string, number>();
   const byProduct = new Map<string, number>();
+  // F2 (D2): a custom line (no link, no product) pairs by NAME, through the ONE pairing rule, so the re-claim takes back
+  // what the void released. An ambiguous or unmatched custom line is skipped, as before; a product line keeps the
+  // product fallback below (an own-ambiguous one claims the FIRST live line, failing closed).
+  const live = pairingLines(orderItems.filter((oi) => oi.status !== "CANCELLED"));
+  const liveIds = new Set(live.map((o) => o.id));
   for (const it of items) {
-    if (it.orderItemId) {
-      byOrderItem.set(it.orderItemId, (byOrderItem.get(it.orderItemId) ?? 0) + Number(it.qty));
+    const qty = Number(it.qty);
+    const custom = !it.orderItemId && !it.productId && typeof it.description === "string";
+    const byName = custom
+      ? pairOf({ ...it, description: it.description as string, nsf: isNsfLine(it) }, live, liveIds)
+          .id
+      : null;
+    if (it.orderItemId || byName) {
+      const target = (it.orderItemId ?? byName) as string;
+      byOrderItem.set(target, (byOrderItem.get(target) ?? 0) + qty);
     } else if (it.productId) {
-      byProduct.set(it.productId, (byProduct.get(it.productId) ?? 0) + Number(it.qty));
+      byProduct.set(it.productId, (byProduct.get(it.productId) ?? 0) + qty);
     }
   }
 

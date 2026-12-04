@@ -236,7 +236,7 @@ import * as credit from "./invoice-credit-gate"; // C-2: the credit limit on pla
 import { calendarFieldStamp, dueDateStamps, dueStamp, numberYear } from "./invoice-due-dates";
 import { counterPay, type CounterPayOpts, type TillUser } from "./counter-payment-guard";
 import { API_ERROR_CODES } from "../common/api-error-codes";
-import { planInvoicedQtyAdjustment } from "./unvoid-billing-claim";
+import { CLAIM_ITEMS, CLAIM_LINES, planInvoicedQtyAdjustment } from "./unvoid-billing-claim";
 import { UNVOID_REFUSAL_COPY, assertUnvoidOrderNotCancelled } from "./unvoid-billing-refusal";
 import { NumberingService } from "../import/numbering.service";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
@@ -3540,7 +3540,7 @@ export class InvoicesService {
       creditNotes: this.creditNotes,
       commissionEngine: this.commissionEngine,
       ledger: this.ledger,
-      rederiveInvoicedQty: (tx, orderId) => rederiveInvoicedQty(tx, orderId), // F2: after the VOID claim
+      rederiveInvoicedQty, // F2: after the VOID claim, the invoice itself left out
     };
   }
 
@@ -3609,13 +3609,13 @@ export class InvoicesService {
     if (!orderId) return; // standalone invoice — nothing to adjust
     const items = await tx.invoiceItem.findMany({
       where: { invoiceId },
-      select: { productId: true, qty: true, orderItemId: true },
+      select: CLAIM_ITEMS,
     });
     if (items.length === 0) return;
 
     const orderItems = await tx.orderItem.findMany({
       where: { orderId },
-      select: { id: true, productId: true, status: true, qty: true, invoicedQty: true },
+      select: CLAIM_LINES,
     });
     // Pure plan (unvoid-billing-claim.ts): a refusal happens before any write.
     const plan = planInvoicedQtyAdjustment(items, orderItems, direction);
@@ -4144,6 +4144,8 @@ export class InvoicesService {
       await assertNoWriteOffHistory(tx, [id]);
       await invAudit.auditInvoiceDeleted(tx, inv, auditActorOf(user)); // W-1504 PR-2: before the delete, in its tx
 
+      // F2 (F-4): re-derive invoicedQty from the invoices left, this one excluded; BEFORE its lines go (lens-1556 D1)
+      await rederiveInvoicedQty(tx, inv.orderId, id);
       // W5: reverse this invoice's regulated ledger rows before the invoice + its
       // items are deleted (the ledger keeps its own snapshot; append-only, no FK).
       await this.ledger.settleRegulatedLedger(tx, { kind: "INVOICE_ZEROED", invoiceId: id });
@@ -4166,8 +4168,6 @@ export class InvoicesService {
 
       // Delete the invoice (also detaches orderId reference)
       await tx.invoice.delete({ where: { id } });
-      // F2 (F-4): re-derive the order's invoicedQty from the invoices left, same tx, under the Order lock above.
-      await rederiveInvoicedQty(tx, inv.orderId);
 
       // #2142 W1: a deleted DRAFT was never issued, so its number and total stay on the
       // operators' feed; the customer's room (the buyer portal) hears only of issued invoices.

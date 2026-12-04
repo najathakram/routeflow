@@ -3389,8 +3389,9 @@ describe("InvoicesService", () => {
       // status filter at all, so BOTH calls succeed — red now (fulfilled has 2).
       expect(fulfilled).toHaveLength(1);
       expect(rejected).toHaveLength(1);
-      // Exactly one release of this invoice line's 3 units (10 -> 7, what the other live invoice bills). A
-      // double-void that released twice would have no way to differ here, so the claim count above is the proof.
+      // Exactly one release of this invoice line's 3 units (10 -> 7: the other live invoice still bills 7).
+      // The re-derive is idempotent, so the claim-count asserts above carry "once"; the exact-counter oracle for
+      // concurrent voids is F2-T5 in invoice-void-delete-invoicedqty.db.spec.ts (real Postgres).
       expect(orderItemRow.invoicedQty).toBe(7);
     });
   });

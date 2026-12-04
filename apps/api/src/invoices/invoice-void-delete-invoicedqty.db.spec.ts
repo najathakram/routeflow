@@ -13,6 +13,16 @@
  *   F-T5d  void never refuses: a drifted counter (a line holding MORE than the invoices bill) is repaired by the void,
  *          not refused.
  *
+ *
+ * lens-1556 (the SA ruling on the readers' D1 and D2; each red on 959e79a441):
+ *   F2-T1  AMBIGUOUS lines keep what a live invoice bills (void and delete): two live lines of one product, a remaining
+ *          invoice billing both UNLINKED, the voided invoice billing only a custom line: {L1 6, L2 4, C 0}, not {0,0,0}.
+ *   F2-T2  the money path: with that seed plus a voided V linked to L1, unvoid V is refused OTHER_INVOICE (L1 unchanged).
+ *   F2-T3  a custom line paired by name: void B, bill the remainder, unvoid B is refused OTHER_INVOICE (no double bill).
+ *   F2-T4  void then unvoid with nothing between: the custom line is 3 again (the re-claim pairs it by name).
+ *   F2-T5  concurrent voids give exact derived counters (the oracle the unit test lost): (a) one invoice twice, (b) two.
+ *   plus guards: a fee-only line is never attributed; an unambiguous order equals its derived values after a void.
+ *
  * Runs only under `npm run local:test:db`. Every tenant is a throwaway `qa-b1659f2-<run>` slug approved by
  * `assertTestTenant`. Dummy data only.
  */
@@ -57,7 +67,12 @@ describeDb("B1659 F2: void and delete re-derive the order's invoicedQty (real Po
     invoices = Object.assign(Object.create(InvoicesService.prototype), {
       prisma,
       creditNotes,
-      ledger: anyMethod,
+      // the unvoid re-books the regulated ledger and reads `amendedPeriod` back; every other call is a no-op
+      ledger: {
+        reverseInvoiceEntries: jest.fn().mockResolvedValue(undefined),
+        writeSaleEntries: jest.fn().mockResolvedValue(undefined),
+        settleRegulatedLedger: jest.fn().mockResolvedValue({ written: 0, amendedPeriod: null }),
+      },
       gateway: anyMethod,
       commissionEngine: anyMethod,
       sellingRestrictions: anyMethod,
@@ -229,5 +244,270 @@ describeDb("B1659 F2: void and delete re-derive the order's invoicedQty (real Po
     const s = await seed("drift", "SENT", { l1: 9, c: 3 }); // L1 holds 9, invoice A bills 6
     await voidIt(s, s.invB.id);
     expect(await counters(s)).toEqual({ l1: 6, c: 0 });
+  });
+
+  // ---- lens-1556: ambiguous groups, the unvoid re-claim, concurrent voids --------------------------------------------
+
+  type Spec = {
+    lines: Record<string, { product?: "P"; name?: string; qty: number; invoicedQty: number }>;
+    invoices: Record<
+      string,
+      {
+        status: "SENT" | "DRAFT" | "VOID";
+        items: Array<{ line?: string; product?: "P"; description: string; qty: number }>;
+      }
+    >;
+  };
+  /** One throwaway tenant, one DELIVERED order, the named lines and invoices (an item with `line` is LINKED to it). */
+  async function build(label: string, spec: Spec) {
+    seq += 1;
+    const slug = assertTestTenant(
+      `qa-b1659f2-${RUN}-${seq}-${label}`,
+      "invoice-void-delete-invoicedqty.db.spec.ts",
+    );
+    const tenant = await prisma.tenant.create({ data: { slug, name: `B1659F2 ${slug}` } });
+    tenantIds.push(tenant.id);
+    const tenantId = tenant.id;
+    const user = await prisma.user.create({
+      data: { email: `${slug}@example.invalid`, username: slug, role: "TENANT_ADMIN", tenantId },
+    });
+    const customer = await prisma.customer.create({
+      data: { userId: user.id, businessName: `c ${label}`, contactName: `c ${label}`, tenantId },
+    });
+    const product = await prisma.product.create({
+      data: { tenantId, name: `P ${slug}`, unit: "each", pricePerUnit: 10, currentStock: 50 },
+    });
+    const order = await prisma.order.create({
+      data: {
+        tenantId,
+        customerId: customer.id,
+        orderNumber: `ORD-B1659F2-${RUN}-${seq}`,
+        status: "DELIVERED",
+        subtotal: 100,
+        tax: 0,
+        total: 100,
+      } as any,
+    });
+    const lineId: Record<string, string> = {};
+    for (const [key, l] of Object.entries(spec.lines))
+      lineId[key] = (
+        await prisma.orderItem.create({
+          data: {
+            tenantId,
+            orderId: order.id,
+            productId: l.product ? product.id : null,
+            name: l.product ? product.name : (l.name ?? key),
+            qty: l.qty,
+            deliveredQty: l.qty,
+            invoicedQty: l.invoicedQty,
+            unitPrice: 10,
+            subtotal: l.qty * 10,
+          } as any,
+        })
+      ).id;
+    const invId: Record<string, string> = {};
+    let n = 0;
+    for (const [key, inv] of Object.entries(spec.invoices)) {
+      n += 1;
+      const total = inv.items.reduce((a, i) => a + i.qty * 10, 0);
+      const row = await prisma.invoice.create({
+        data: {
+          tenantId,
+          customerId: customer.id,
+          orderId: order.id,
+          invoiceNumber: `INV-B1659F2-${RUN}-${seq}-${n}`,
+          status: inv.status,
+          subtotal: total,
+          taxAmount: 0,
+          total,
+        },
+      });
+      invId[key] = row.id;
+      for (const i of inv.items)
+        await prisma.invoiceItem.create({
+          data: {
+            tenantId,
+            invoiceId: row.id,
+            orderItemId: i.line ? lineId[i.line] : null,
+            productId: i.product ? product.id : null,
+            description: i.description,
+            qty: i.qty,
+            unitPrice: 10,
+            subtotal: i.qty * 10,
+          },
+        });
+    }
+    const jwt = {
+      sub: user.id,
+      username: slug,
+      role: "TENANT_ADMIN" as any,
+      status: "ACTIVE" as any,
+      forcePasswordChange: false,
+      tenantId,
+      tenantSlug: slug,
+    };
+    return { tenantId, lineId, invId, jwt };
+  }
+  type Built = Awaited<ReturnType<typeof build>>;
+  const counts = async (b: Built) => {
+    const out: Record<string, number> = {};
+    for (const [k, id] of Object.entries(b.lineId))
+      out[k] = Number(
+        (await prisma.orderItem.findUniqueOrThrow({ where: { id } })).invoicedQty ?? 0,
+      );
+    return out;
+  };
+  const voidInv = (b: Built, key: string) =>
+    tenantCtx.run(b.tenantId, () => invoices.voidInvoice(b.invId[key], b.jwt as any, {} as any));
+  const unvoidInv = (b: Built, key: string) =>
+    tenantCtx.run(b.tenantId, () => invoices.unvoidInvoice(b.invId[key], b.jwt as any));
+  const deleteInv = (b: Built, key: string) =>
+    tenantCtx.run(b.tenantId, () => invoices.deleteInvoice(b.invId[key], b.jwt as any));
+  const statusOf = async (b: Built, key: string) =>
+    (await prisma.invoice.findUniqueOrThrow({ where: { id: b.invId[key] } })).status;
+  const refusedOtherInvoice = {
+    status: 409,
+    response: expect.objectContaining({ code: "ORDER_BILLING_CHANGED", reason: "OTHER_INVOICE" }),
+  };
+
+  /** R-1568's seed: two live lines of ONE product (L1 6 of 10, L2 4 of 4), a custom line C (3), and the invoices that bill them. */
+  const ambiguousSpec = (bStatus: "SENT" | "DRAFT", withVoidedV = false): Spec => ({
+    lines: {
+      l1: { product: "P", qty: 10, invoicedQty: 6 },
+      l2: { product: "P", qty: 4, invoicedQty: 4 },
+      c: { name: "Setup fee", qty: 3, invoicedQty: 3 },
+    },
+    invoices: {
+      // A bills both product lines UNLINKED (the lost-link shape): each pairs to two live lines, so it is ambiguous
+      a: {
+        status: "SENT",
+        items: [
+          { product: "P", description: "P", qty: 6 },
+          { product: "P", description: "P", qty: 4 },
+        ],
+      },
+      b: { status: bStatus, items: [{ description: "Setup fee", qty: 3 }] },
+      ...(withVoidedV
+        ? {
+            v: {
+              status: "VOID" as const,
+              items: [{ line: "l1", product: "P" as const, description: "P", qty: 6 }],
+            },
+          }
+        : {}),
+    },
+  });
+
+  it("F2-T1: voiding an invoice keeps what an AMBIGUOUS remaining invoice bills ({l1 6, l2 4, c 0}, not {0,0,0})", async () => {
+    const b = await build("t1-void", ambiguousSpec("SENT"));
+    await voidInv(b, "b");
+    // 959e79a441: { l1: 0, l2: 0, c: 0 }, so the 14 units invoice A still bills read as free. Merge-base: { 6, 4, 3 }.
+    expect(await counts(b)).toEqual({ l1: 6, l2: 4, c: 0 });
+  });
+
+  it("F2-T1d: deleting a DRAFT gives the same values", async () => {
+    const b = await build("t1-delete", ambiguousSpec("DRAFT"));
+    await deleteInv(b, "b");
+    expect(await counts(b)).toEqual({ l1: 6, l2: 4, c: 0 });
+  });
+
+  it("F2-T2: with the ambiguous counters kept, unvoiding V (linked to L1 for 6) is refused OTHER_INVOICE, never billed 12 of 10", async () => {
+    const b = await build("t2", ambiguousSpec("SENT", true));
+    await voidInv(b, "b");
+    await expect(unvoidInv(b, "v")).rejects.toMatchObject(refusedOtherInvoice);
+    expect(await statusOf(b, "v")).toBe("VOID");
+    expect(await counts(b)).toEqual({ l1: 6, l2: 4, c: 0 }); // 959e79a441: V restored, L1 billed 12 of 10
+  });
+
+  const customSpec = (): Spec => ({
+    lines: { x: { name: "Setup fee", qty: 3, invoicedQty: 3 } },
+    invoices: { b: { status: "SENT", items: [{ description: "Setup fee", qty: 3 }] } },
+  });
+
+  it("F2-T3: void B, bill the remainder on X, then unvoid B is refused OTHER_INVOICE (X is never billed twice)", async () => {
+    const b = await build("t3", customSpec());
+    await voidInv(b, "b");
+    expect(await counts(b)).toEqual({ x: 0 });
+    // the remainder: a new invoice D bills X 3, LINKED, and the order counts it (what createPartialFromOrder does)
+    const d = await prisma.invoice.create({
+      data: {
+        tenantId: b.tenantId,
+        customerId: (await prisma.invoice.findUniqueOrThrow({ where: { id: b.invId.b } }))
+          .customerId,
+        orderId: (await prisma.invoice.findUniqueOrThrow({ where: { id: b.invId.b } })).orderId,
+        invoiceNumber: `INV-B1659F2-${RUN}-D-${seq}`,
+        status: "SENT",
+        subtotal: 30,
+        taxAmount: 0,
+        total: 30,
+      },
+    });
+    await prisma.invoiceItem.create({
+      data: {
+        tenantId: b.tenantId,
+        invoiceId: d.id,
+        orderItemId: b.lineId.x,
+        description: "Setup fee",
+        qty: 3,
+        unitPrice: 10,
+        subtotal: 30,
+      },
+    });
+    await prisma.orderItem.update({ where: { id: b.lineId.x }, data: { invoicedQty: 3 } });
+    await expect(unvoidInv(b, "b")).rejects.toMatchObject(refusedOtherInvoice);
+    expect(await statusOf(b, "b")).toBe("VOID"); // 959e79a441: B restored, X billed by B and D
+    expect(await counts(b)).toEqual({ x: 3 });
+  });
+
+  it("F2-T4: void then unvoid with nothing between: the custom line is 3 again", async () => {
+    const b = await build("t4", customSpec());
+    await voidInv(b, "b");
+    expect(await counts(b)).toEqual({ x: 0 });
+    await unvoidInv(b, "b");
+    expect(await statusOf(b, "b")).toBe("DRAFT");
+    expect(await counts(b)).toEqual({ x: 3 }); // 959e79a441: 0 while B bills 3 again
+  });
+
+  const linkedSpec = (): Spec => ({
+    lines: { l1: { product: "P", qty: 10, invoicedQty: 10 } },
+    invoices: {
+      a: { status: "SENT", items: [{ line: "l1", product: "P", description: "P", qty: 4 }] },
+      b: { status: "SENT", items: [{ line: "l1", product: "P", description: "P", qty: 3 }] },
+      c: { status: "SENT", items: [{ line: "l1", product: "P", description: "P", qty: 3 }] },
+    },
+  });
+
+  it("F2-T5a: two concurrent voids of ONE invoice: one wins, the other is 409 already voided, the counter is exactly what is left", async () => {
+    const b = await build("t5a", linkedSpec());
+    const res = await Promise.allSettled([voidInv(b, "a"), voidInv(b, "a")]);
+    expect(res.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    const lost = res.find((r) => r.status === "rejected") as PromiseRejectedResult;
+    expect(lost.reason).toMatchObject({ status: 409 });
+    expect(await counts(b)).toEqual({ l1: 6 }); // b 3 + c 3
+  });
+
+  it("F2-T5b: concurrent voids of two invoices of one order: the counter is exactly what is left, nothing released twice", async () => {
+    const b = await build("t5b", linkedSpec());
+    const res = await Promise.allSettled([voidInv(b, "a"), voidInv(b, "b")]);
+    expect(res.map((r) => r.status)).toEqual(["fulfilled", "fulfilled"]);
+    expect(await counts(b)).toEqual({ l1: 3 }); // c only
+  });
+
+  it("guard: a fee-only line (no link, no product, no matching custom line) is never attributed", async () => {
+    const b = await build("fee", {
+      lines: { l1: { product: "P", qty: 10, invoicedQty: 10 } },
+      invoices: {
+        a: {
+          status: "SENT",
+          items: [
+            { line: "l1", product: "P", description: "P", qty: 6 },
+            { description: "Delivery fee", qty: 1 },
+          ],
+        },
+        b: { status: "SENT", items: [{ line: "l1", product: "P", description: "P", qty: 4 }] },
+      },
+    });
+    await voidInv(b, "b");
+    expect(await counts(b)).toEqual({ l1: 6 });
   });
 });
