@@ -505,6 +505,23 @@ describe("Update from order sheet in an order edit (B1659 C2b, amendments 3 and 
     jest.useRealTimers();
   });
 
+  it("add-only edit (the core case): a refused add-line save still offers the confirm, and it hands the block over", () => {
+    mockRows = "addOnly";
+    const onCommit = jest.fn();
+    openEdit({ onCommit, commitLabel: "Update invoice and save" });
+    expect(screen.queryByRole("button", { name: "Keep all invoice figures" })).toBeNull();
+    const save = screen.getByRole("button", { name: "Update invoice and save" });
+    expect(save).toBeEnabled();
+    fireEvent.click(save);
+    expect(dryRun).not.toHaveBeenCalled(); // the 409's own preview already prices the empty choice set
+    expect(onCommit).toHaveBeenCalledWith({
+      choices: {},
+      expectedUpdatedAt: "2026-12-04T01:00:00.000Z",
+      expectedNewTotal: 79.15,
+      expectedOrderTotal: 42,
+    });
+  });
+
   it("opens from the 409's preview, post-edit order total first, and asks for no other preview", () => {
     openEdit();
     expect(screen.getByTestId("ufo-order-total")).toHaveTextContent(

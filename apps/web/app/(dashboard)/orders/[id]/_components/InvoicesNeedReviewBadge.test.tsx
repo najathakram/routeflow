@@ -132,6 +132,23 @@ describe("InvoicesNeedReviewBadge, SENT and PAID invoices (B1659 PR-C2b)", () =>
     expect(title()).toBe(REASON);
   });
 
+  it("written off with a payment takes the paid words", () => {
+    render(
+      <InvoicesNeedReviewBadge
+        review={flagged}
+        invoices={[{ id: "i1", status: "WRITTEN_OFF", payments: [{ id: "p1" }] }]}
+      />,
+    );
+    expect(title()).toBe(PAID_WORDS);
+  });
+
+  it("written off with no payment keeps today's server reason (it is neither sent nor paid)", () => {
+    render(
+      <InvoicesNeedReviewBadge review={flagged} invoices={[{ id: "i1", status: "WRITTEN_OFF" }]} />,
+    );
+    expect(title()).toBe(REASON);
+  });
+
   it("a void invoice is ignored: no live invoice keeps today's server reason", () => {
     render(<InvoicesNeedReviewBadge review={flagged} invoices={[{ id: "i1", status: "VOID" }]} />);
     expect(title()).toBe(REASON);

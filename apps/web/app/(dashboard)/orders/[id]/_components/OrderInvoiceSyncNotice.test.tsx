@@ -252,9 +252,10 @@ describe("useOrderInvoiceSyncGuard (B1659 PR-C2)", () => {
     fireEvent.click(screen.getByText("save"));
     expect(screen.queryByTestId("ufo-sheet")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Update from order" })).not.toBeInTheDocument();
+    // Several drafts: no single one to update in place, so the link opens the first draft, not the sent invoice.
     expect(screen.getByRole("link", { name: "Open invoice" })).toHaveAttribute(
       "href",
-      "/invoices/inv-1",
+      "/invoices/inv-2",
     );
   });
 
@@ -286,6 +287,68 @@ const NOTICE_SENT =
   "Not saved. This order's invoice has already been sent, so this change can't reach it. Open the invoice to void it or make a credit memo, then save again.";
 const NOTICE_PAID =
   "Not saved. This order's invoice already has a payment, so this change can't reach it. Open the invoice to make a credit memo or move the payment.";
+
+describe("useOrderInvoiceSyncGuard, a save that never went out (B1659 PR-C2b)", () => {
+  it("the button does not stick on Saving when the page's save returned before sending", () => {
+    resave.mockImplementationOnce(() => undefined as never); // latch held, locked line, missing reason, nothing to save...
+    render(<Harness invoices={[{ id: "inv-1", status: "DRAFT" }]} />);
+    fireEvent.click(screen.getByText("save"));
+    fireEvent.click(screen.getByRole("button", { name: "Update invoice and save" }));
+    expect(resave).toHaveBeenCalledTimes(1);
+    expect(sent).toEqual([]);
+    expect(screen.getByTestId("ufo-busy")).toHaveTextContent("false");
+  });
+
+  it("while the save is running the sheet says so (it did send)", () => {
+    render(<Harness invoices={[{ id: "inv-1", status: "DRAFT" }]} />);
+    fireEvent.click(screen.getByText("save"));
+    fireEvent.click(screen.getByRole("button", { name: "Update invoice and save" }));
+    expect(sent).toHaveLength(1);
+    expect(screen.getByTestId("ufo-busy")).toHaveTextContent("true");
+  });
+
+  it("with no preview to review, Open invoice goes to the order's draft, not just its first live invoice", () => {
+    render(
+      <Harness
+        invoices={[
+          { id: "inv-old", status: "PAID" },
+          { id: "inv-d", status: "DRAFT" },
+        ]}
+        refusal={needReviewNoPreview}
+      />,
+    );
+    fireEvent.click(screen.getByText("save"));
+    expect(screen.getByRole("link", { name: "Open invoice" })).toHaveAttribute(
+      "href",
+      "/invoices/inv-d",
+    );
+  });
+});
+
+describe("useOrderInvoiceSyncGuard, WRITTEN_OFF invoices (B1659 PR-C2b)", () => {
+  it("written off with a payment takes the paid words", () => {
+    render(
+      <Harness
+        invoices={[{ id: "inv-w", status: "WRITTEN_OFF", payments: [{ id: "p1" }] }]}
+        refusal={needReviewNoPreview}
+      />,
+    );
+    fireEvent.click(screen.getByText("save"));
+    expect(screen.getByTestId("order-invoice-sync-notice").querySelector("p")?.textContent).toBe(
+      NOTICE_PAID,
+    );
+  });
+
+  it("written off with no payment keeps today's words: neither 'has a payment' nor 'void it' is true for it", () => {
+    render(
+      <Harness invoices={[{ id: "inv-w", status: "WRITTEN_OFF" }]} refusal={needReviewNoPreview} />,
+    );
+    fireEvent.click(screen.getByText("save"));
+    expect(screen.getByTestId("order-invoice-sync-notice")).toHaveTextContent(
+      "doesn't match its items",
+    );
+  });
+});
 
 describe("useOrderInvoiceSyncGuard, SENT and PAID invoices (B1659 PR-C2b)", () => {
   const refuse = () => fireEvent.click(screen.getByText("save"));

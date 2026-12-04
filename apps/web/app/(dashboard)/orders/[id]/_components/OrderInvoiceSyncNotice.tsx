@@ -55,6 +55,8 @@ export function useOrderInvoiceSyncGuard(
   } | null>(null);
   const noticeRef = React.useRef<HTMLDivElement>(null);
   const live = (order?.invoices ?? []).filter((i) => i.status !== "VOID");
+  // With no preview to review, the link opens the draft that needs updating, else the first live invoice.
+  const linkTarget = live.find((i) => i.status === "DRAFT") ?? live[0];
   const orderId = order?.id;
   const edit = React.useMemo<OrderEditSource | undefined>(
     () =>
@@ -126,7 +128,10 @@ export function useOrderInvoiceSyncGuard(
     setCommitting(true);
     setSheetError(null);
     resave?.();
-    blockRef.current = null; // the save reads it synchronously; a latched second click must not leave it for a later save
+    // The save reads the block synchronously through ack(). If it is still here the page returned before sending (latch
+    // held, locked line, missing reason, nothing to save): nothing is running, so the button must not stick on Saving.
+    if (blockRef.current) setCommitting(false);
+    blockRef.current = null; // a latched second click must not leave it for a later save
   };
 
   const node = shown ? (
@@ -142,9 +147,9 @@ export function useOrderInvoiceSyncGuard(
           <Button variant="secondary" size="sm" className="h-11" onClick={() => setSheetOpen(true)}>
             Update from order
           </Button>
-        ) : outOfStep || live[0] ? (
+        ) : outOfStep || linkTarget ? (
           <Link
-            href={`/invoices/${outOfStep?.invoiceId ?? live[0]?.id}`}
+            href={`/invoices/${outOfStep?.invoiceId ?? linkTarget?.id}`}
             className="inline-flex h-11 items-center rounded-md border px-3 font-medium"
           >
             Open invoice
