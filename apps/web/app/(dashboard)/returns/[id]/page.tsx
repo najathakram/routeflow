@@ -436,13 +436,14 @@ export default function ReturnDetailPage() {
   const staffActions = !isInline && seesStaffControls(user?.role);
   // B1660: an INLINE return the cancel can still take back: credited (a cash/card/check payout cannot be), or received
   // held or awaiting its refund. A $0.00 capture (RECEIVED, no hold, no memo, no refund) was never billed: nothing to undo.
-  const canUndoInline =
-    isInline &&
-    ((status === "REFUNDED" && !(ret.refundMethod === "EXTERNAL_REFUND" && ret.refundedAt)) ||
-      (status === "RECEIVED" && !!(ret.holdReason || ret.creditNoteId || ret.refundMethod)));
+  // PR-2b: a STANDARD return can be undone once it is refunded to credit (the server decides the rest, by code).
+  const canUndoInline = isInline
+    ? (status === "REFUNDED" && !(ret.refundMethod === "EXTERNAL_REFUND" && ret.refundedAt)) ||
+      (status === "RECEIVED" && !!(ret.holdReason || ret.creditNoteId || ret.refundMethod))
+    : status === "REFUNDED" && ret.refundMethod === "CREDIT_NOTE";
   // B1660 C-10: an INLINE return paid back in cash, card or check stays final; the page says why, in the sheet's own words.
   const paidOutInCash =
-    isInline && ret.refundMethod === "EXTERNAL_REFUND" && !!ret.refundedAt && status === "REFUNDED";
+    ret.refundMethod === "EXTERNAL_REFUND" && !!ret.refundedAt && status === "REFUNDED";
   const canCancel =
     !isInline &&
     (["PENDING", "APPROVED", "IN_TRANSIT", "RECEIVED"] as ReturnStatus[]).includes(status);
@@ -570,17 +571,14 @@ export default function ReturnDetailPage() {
           setIsRefundOpen(false);
           toast({ ...refundSuccessToast(method, res), variant: "success" });
         },
-        // The refund path can refuse permanently (nothing billed is refundable, no
-        // headroom left on the order's invoices, or a named invoice is out of room).
-        // Retrying never clears those, so the server's message — which names the
-        // invoice and points at the EXTERNAL_REFUND exit — must reach the operator;
-        // "Please try again." is only the fallback for an error with no message.
+        // The refund path can refuse permanently (nothing billed is refundable, no headroom left on the order's
+        // invoices, or a named invoice is out of room); retrying never clears those, so each such code has fixed copy.
         onError: (err: unknown) => {
-          const message = (err as { response?: { data?: { message?: string } } })?.response?.data
-            ?.message;
           toast({
             title: "Failed to resolve return",
-            description: refundErrorMessage(err, message) ?? "Please try again.",
+            // a code we have copy for gets it; anything else gets fixed words, never the server's text
+            description:
+              refundErrorMessage(err) ?? "Couldn't resolve this return. Nothing was changed.",
             variant: "error",
           });
         },
@@ -953,6 +951,7 @@ export default function ReturnDetailPage() {
           onClose={() => setIsUndoOpen(false)}
           returnId={ret.id}
           creditNoteId={ret.creditNoteId}
+          kind={isInline ? "INLINE" : "STANDARD"}
         />
       )}
     </div>

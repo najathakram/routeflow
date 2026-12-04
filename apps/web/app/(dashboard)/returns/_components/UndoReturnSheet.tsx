@@ -13,7 +13,7 @@ import { useHasAddon } from "@/lib/api/tobacco";
 import { ORDERS_INLINE_RETURNS_ADDON } from "@/lib/api/addons";
 import { useReturn, type Return } from "@/lib/api/returns";
 import { useVoidPreview } from "@/lib/api/credit-notes";
-import { useUndoReturn } from "@/lib/api/inline-returns";
+import { useUndoPreview, useUndoReturn } from "@/lib/api/inline-returns";
 import { returnedItemQtyText } from "@/lib/return-line-qty";
 
 /** B1660 PR-1: a staff role, ORDERS and FINANCE not denied (the undo voids a memo, R7), and the inline-returns addon on. */
@@ -44,17 +44,29 @@ function stockLines(ret: Return): string[] {
     );
 }
 
-type Refused = "cash" | "consumed" | "retry" | "gone";
+type Refused =
+  "cash" | "consumed" | "retry" | "gone" | "pending" | "legacy" | "nothing" | "written-off";
 export const REFUSED_COPY: Record<Refused, string> = {
   cash: "This return was paid back in cash, card or check, so it can't be undone here.",
   consumed: "Some of this credit was already used, so it can't be taken back.",
   retry: "Something changed while you were undoing this. Try again.",
   gone: "This return was already undone.",
+  // PR-2b: the codes the STANDARD undo adds (PR-2a). One exit each: PENDING re-reads, NOTHING_BILLED goes to stock, the rest close.
+  pending: "The credit memo for this return is still being made. Try again in a moment.",
+  legacy: "This return is too old to undo here: how it was refunded isn't on file.",
+  nothing:
+    "Nothing was billed, so there's no credit to undo. If the count is wrong, fix it in stock.",
+  "written-off":
+    "This credit memo paid an invoice that was written off, so the return can't be undone.",
 };
 const REFUSED_BY_CODE = new Map<unknown, Refused>([
   [API_ERROR_CODES.RETURN_REFUNDED_CASH, "cash"],
   [API_ERROR_CODES.RETURN_CREDIT_CONSUMED, "consumed"],
   [API_ERROR_CODES.RETURN_CANCEL_RETRY, "retry"],
+  [API_ERROR_CODES.RETURN_UNDO_CREDIT_PENDING, "pending"],
+  [API_ERROR_CODES.RETURN_UNDO_LEGACY, "legacy"],
+  [API_ERROR_CODES.RETURN_UNDO_NOTHING_BILLED, "nothing"],
+  [API_ERROR_CODES.RETURN_UNDO_WRITTEN_OFF, "written-off"],
 ]);
 
 /** B1660 PR-1: the confirm before the EXISTING inline cancel; every refusal is fixed copy by code with one real exit. */
@@ -64,16 +76,21 @@ export function UndoReturnSheet({
   returnId,
   creditNoteId,
   from = "return",
+  kind = "INLINE",
 }: {
   open: boolean;
   onClose: () => void;
   returnId: string;
   creditNoteId?: string | null;
   from?: "return" | "memo";
+  /** PR-2b: a STANDARD return takes its lines from `GET returns/:id/undo-preview` (the memo's void-preview is INLINE's). */
+  kind?: "INLINE" | "STANDARD";
 }) {
   const { toast } = useToast();
   const { data: ret, refetch } = useReturn(returnId);
-  const preview = useVoidPreview(creditNoteId ?? "", open && !!creditNoteId);
+  const standard = kind === "STANDARD";
+  const preview = useVoidPreview(creditNoteId ?? "", open && !!creditNoteId && !standard);
+  const up = useUndoPreview(returnId, open && standard);
   const undo = useUndoReturn();
   const queryClient = useQueryClient();
   const sent = React.useRef(false);
@@ -82,15 +99,43 @@ export function UndoReturnSheet({
     if (open) setRefused(null);
   }, [open]);
 
-  const credit = Number(ret?.creditNote?.amount ?? ret?.refundAmount ?? 0);
-  const invoices = preview.data?.invoices ?? [];
-  const writtenOff = invoices.find((i) => i.statusBefore === "WRITTEN_OFF");
-  const stock = ret ? stockLines(ret) : [];
+  const credit = standard
+    ? (up.data?.creditRemoved ?? 0)
+    : Number(ret?.creditNote?.amount ?? ret?.refundAmount ?? 0);
+  const hasCredit = standard ? credit > 0 : !!ret?.creditNote;
+  const invoices = standard ? (up.data?.invoices ?? []) : (preview.data?.invoices ?? []);
+  const writtenOff = invoices.find(
+    (i) => (i as { statusBefore?: string }).statusBefore === "WRITTEN_OFF",
+  );
+  const stock = standard
+    ? (up.data?.stock ?? []).map((s) => {
+        const name = ret?.items.find((i) => i.productId === s.productId)?.product?.name;
+        return `${s.quantity} ${s.quantity === 1 ? "piece" : "pieces"} of ${name ?? "this item"} go back out of stock`;
+      })
+    : ret
+      ? stockLines(ret)
+      : [];
   const memo = from === "memo";
+  // The STANDARD preview answers a refusal as a coded 409: that is the sheet's refusal, with no confirm behind it.
+  const previewRefusal: Refused | null =
+    standard && up.isError
+      ? (REFUSED_BY_CODE.get(
+          (up.error as { response?: { data?: { code?: unknown } } })?.response?.data?.code,
+        ) ?? null)
+      : null;
+  const shown = refused ?? previewRefusal;
   // L1: the guards below read the preview, so an errored preview must not leave the primary enabled.
-  const previewFailed = !!creditNoteId && preview.isError;
+  const previewFailed = standard
+    ? up.isError && !previewRefusal
+    : !!creditNoteId && preview.isError;
+  const previewLoading = standard ? up.isLoading : preview.isLoading;
   // Smooth-it 2: until the return and the preview are in, the sheet claims nothing about stock or credit.
-  const loading = !ret || preview.isLoading;
+  const loading = !ret || previewLoading;
+  // PENDING's one exit: read the preview again, then the Undo button is back.
+  const readAgain = () => {
+    setRefused(null);
+    void up.refetch();
+  };
 
   const confirm = async () => {
     if (!ret || sent.current) return;
@@ -98,9 +143,9 @@ export function UndoReturnSheet({
     setRefused(null);
     // mutateAsync, not mutate's per-call onSuccess: the hook waits for the refetches, and on the memo page the memo comes back
     // VOID meanwhile, which unmounts this sheet. A per-call callback dies with the sheet; the promise does not (r2-a #1).
-    const creditTakenBack = ret.creditNote ? credit : null;
+    const creditTakenBack = hasCredit ? credit : null;
     try {
-      await undo.mutateAsync({ id: ret.id, kind: "INLINE" });
+      await undo.mutateAsync({ id: ret.id, kind: standard ? "STANDARD" : "INLINE" });
     } catch (err) {
       // The ref is released only after the re-read below: no re-post meanwhile.
       try {
@@ -128,11 +173,24 @@ export function UndoReturnSheet({
   };
 
   const exit =
-    refused === "cash" || refused === "gone" || writtenOff || (refused === "consumed" && memo) ? (
+    shown === "pending" ? (
+      <Button className="w-full" onClick={readAgain}>
+        Try again
+      </Button>
+    ) : shown === "nothing" ? (
+      <Link className="text-sm font-medium text-accent-deep underline" href="/inventory">
+        Adjust stock
+      </Link>
+    ) : shown === "cash" ||
+      shown === "gone" ||
+      shown === "legacy" ||
+      shown === "written-off" ||
+      writtenOff ||
+      (shown === "consumed" && memo) ? (
       <Button className="w-full" onClick={onClose} data-testid="undo-exit-close">
         Close
       </Button>
-    ) : refused === "consumed" ? (
+    ) : shown === "consumed" ? (
       <Link
         className="text-sm font-medium text-accent-deep underline"
         href={`/credit-notes/${creditNoteId}`}
@@ -149,9 +207,9 @@ export function UndoReturnSheet({
           className="w-full sm:w-auto"
           onClick={() => void confirm()}
           loading={undo.isPending}
-          disabled={!ret || undo.isPending || preview.isLoading || previewFailed}
+          disabled={!ret || undo.isPending || previewLoading || previewFailed}
         >
-          {refused === "retry" ? "Try again" : memo ? "Undo credit memo" : "Undo return"}
+          {shown === "retry" ? "Try again" : memo ? "Undo credit memo" : "Undo return"}
         </Button>
       </>
     );
@@ -170,14 +228,14 @@ export function UndoReturnSheet({
       <div className="space-y-2 text-sm text-navy">
         {loading ? (
           <p>Checking what this changes…</p>
-        ) : writtenOff ? (
+        ) : previewRefusal ? null : writtenOff ? (
           <p role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-danger">
             This credit was used on a written-off invoice ({writtenOff.invoiceNumber}). Contact
             support to undo this return.
           </p>
         ) : (
           <>
-            {ret?.creditNote && <p>The {fmt(credit)} credit is taken back.</p>}
+            {hasCredit && <p>The {fmt(credit)} credit is taken back.</p>}
             {stock.length ? (
               stock.map((s) => <p key={s}>{s}</p>)
             ) : (
@@ -193,14 +251,18 @@ export function UndoReturnSheet({
         {previewFailed && (
           <div role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-danger">
             <p>Couldn&apos;t load what this changes.</p>
-            <Button variant="ghost" size="sm" onClick={() => void preview.refetch()}>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => void (standard ? up.refetch() : preview.refetch())}
+            >
               Try again
             </Button>
           </div>
         )}
-        {refused && (
+        {shown && (
           <p role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-danger">
-            {REFUSED_COPY[refused]}
+            {REFUSED_COPY[shown]}
           </p>
         )}
       </div>

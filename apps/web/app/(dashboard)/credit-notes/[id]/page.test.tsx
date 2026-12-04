@@ -101,11 +101,12 @@ describe("Credit memo page, return-backed (B1660 PR-1)", () => {
     expect(screen.queryByRole("button", { name: "Void" })).not.toBeInTheDocument();
   });
 
-  it("STANDARD return-backed memo: no Undo, no Edit, no Void; shows 'To undo it, contact support.'", async () => {
+  it("B1660 PR-2b: STANDARD return-backed memo: header shows 'Undo' and 'From return RET-7'; the support line is gone; no Edit, no Void", async () => {
     mockPreview = backedBy("STANDARD");
     renderWithProviders(<CreditNoteDetailPage />);
-    expect(await screen.findByText("To undo it, contact support.")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Undo" })).toBeEnabled();
+    expect(screen.getByText(/From return/)).toBeInTheDocument();
+    expect(screen.queryByText(/contact support/i)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Void" })).not.toBeInTheDocument();
   });

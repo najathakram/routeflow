@@ -235,13 +235,13 @@ describe("VoidCreditNoteDialog (#2418 U1)", () => {
       expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
     });
 
-    it("return-backed STANDARD: line plus 'To undo it, contact support.', no Undo button", async () => {
+    it("B1660 PR-2b: return-backed STANDARD: the same line and an Undo button, no support line", async () => {
       previewData = backed("STANDARD");
       openDialog();
       const dialog = within(await screen.findByRole("dialog"));
       expect(await dialog.findByText(/This credit came from return/)).toBeInTheDocument();
-      expect(dialog.getByText("To undo it, contact support.")).toBeInTheDocument();
-      expect(dialog.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+      expect(dialog.getByRole("button", { name: "Undo" })).toBeInTheDocument();
+      expect(dialog.queryByText(/contact support/i)).not.toBeInTheDocument();
       expect(dialog.queryByRole("button", { name: "Void credit note" })).not.toBeInTheDocument();
     });
   });

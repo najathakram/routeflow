@@ -5,7 +5,7 @@
 // capture, no orderId on the quote (customer-scoped), returnKey required on capture. See
 // .claude/code-map/api/returns-inline.md and local-assets/handoff/2026-09-22/
 // SPEC-inline-returns-capture-web-PR1.md for the full contract.
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
 import type {
   CaptureInlineReturnRequest,
@@ -137,15 +137,43 @@ export function storeCreditInstead(id: string): Promise<InlineReturnRecord> {
   return apiClient.post(`/returns/inline/${id}/store-credit`, {}).then((r) => r.data);
 }
 
-/** B1660 PR-1: the undo's URL, built once: the EXISTING inline cancel (PR-2 adds STANDARD's route here). */
-export function undoReturnUrl(ret: { id: string; kind: "INLINE" }): string {
-  return `/returns/inline/${encodeURIComponent(ret.id)}/cancel`;
+/** The kinds the undo takes: INLINE (PR-1) and a STANDARD return refunded to credit (PR-2a/2b). */
+export type UndoKind = "INLINE" | "STANDARD";
+
+/** B1660: the undo's URL, built once: INLINE posts the EXISTING inline cancel, STANDARD its own route (PR-2a). */
+export function undoReturnUrl(ret: { id: string; kind: UndoKind }): string {
+  const id = encodeURIComponent(ret.id);
+  return ret.kind === "STANDARD" ? `/returns/${id}/undo` : `/returns/inline/${id}/cancel`;
+}
+
+/** What `GET /returns/:id/undo-preview` says a STANDARD undo takes back (the same plan the undo writes; the web adds nothing). */
+export interface StandardUndoPreview {
+  returnId: string;
+  creditNoteId: string;
+  creditNoteNumber: string;
+  creditRemoved: number;
+  invoices: Array<{ invoiceId: string; invoiceNumber: string; amount: number }>;
+  stock: Array<{ productId: string; quantity: number }>;
+}
+
+/** B1660 PR-2b: the STANDARD sheet's lines. A refusal arrives as a coded 409 (the sheet maps it to fixed copy). */
+export function useUndoPreview(returnId: string, enabled: boolean) {
+  return useQuery<StandardUndoPreview>({
+    // its own key, not under ["returns", id]: the undo refetches that prefix and a re-read after the undo would only refuse
+    queryKey: ["undo-preview", returnId],
+    queryFn: () => apiClient.get(`/returns/${returnId}/undo-preview`).then((r) => r.data),
+    enabled: enabled && !!returnId,
+    retry: false,
+    staleTime: 0,
+    gcTime: 0,
+    meta: { localErrorToast: true },
+  });
 }
 
 /** B1660 PR-1: undo a return; the server re-decides under its locks, a success refreshes all it touched. */
 export function useUndoReturn() {
   const qc = useQueryClient();
-  return useMutation<InlineReturnRecord, Error, { id: string; kind: "INLINE" }>({
+  return useMutation<InlineReturnRecord, Error, { id: string; kind: UndoKind }>({
     mutationFn: (ret) => apiClient.post(undoReturnUrl(ret), {}).then((r) => r.data),
     // the sheet shows fixed copy by code; the global toast would stack a second message on top of it
     meta: { localErrorToast: true },

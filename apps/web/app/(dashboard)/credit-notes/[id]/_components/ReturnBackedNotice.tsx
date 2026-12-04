@@ -20,7 +20,6 @@ export function ReturnBackedNotice({
 }) {
   const access = useUndoReturnAccess();
   const [undoing, setUndoing] = React.useState(false);
-  const inline = backingReturn?.kind === "INLINE";
   return (
     <div
       data-testid="return-backed-notice"
@@ -42,7 +41,7 @@ export function ReturnBackedNotice({
           "This credit came from a return."
         )}
       </p>
-      {!backingReturn || !inline ? (
+      {!backingReturn ? (
         <p>To undo it, contact support.</p>
       ) : access === "allowed" ? (
         <Button className="w-full" onClick={() => setUndoing(true)}>
@@ -51,13 +50,14 @@ export function ReturnBackedNotice({
       ) : (
         <p>{UNDO_ACCESS_COPY[access]}</p>
       )}
-      {backingReturn && inline && undoing && (
+      {backingReturn && undoing && (
         <UndoReturnSheet
           open
           onClose={() => setUndoing(false)}
           returnId={backingReturn.id}
           creditNoteId={creditNoteId}
           from="memo"
+          kind={backingReturn.kind}
         />
       )}
     </div>
