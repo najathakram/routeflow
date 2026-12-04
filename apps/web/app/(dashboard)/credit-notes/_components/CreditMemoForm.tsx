@@ -23,6 +23,7 @@ import {
 } from "@/lib/api/credit-memos";
 import { openCreditBalance, useCreditNote } from "@/lib/api/credit-notes";
 import { useCustomer, useCustomers } from "@/lib/api/customers";
+import { useInvoice, useInvoices } from "@/lib/api/invoices";
 import type { useInlineReturnQuote } from "@/lib/api/inline-returns";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
 import { fmt } from "@/lib/formatting";
@@ -57,6 +58,13 @@ export function useCreditMemoModes() {
   return { products: finance && !denied.includes("ORDERS"), amount: finance };
 }
 
+/** The invoice a memo is given against (B1660 PR-3c). `orderId` null/absent = an invoice with no stock behind it. */
+export interface MemoInvoice {
+  id: string;
+  invoiceNumber: string;
+  orderId?: string | null;
+}
+
 interface MemoCustomer {
   id: string;
   businessName: string;
@@ -83,11 +91,14 @@ export function CreditMemoForm({
   onClose,
   onSuccess,
   customer,
+  invoice,
 }: {
   open: boolean;
   onClose: () => void;
   onSuccess: (creditNoteId: string) => void;
   customer?: MemoCustomer;
+  /** Opened from an invoice: "For invoice" starts on it. */
+  invoice?: MemoInvoice;
 }) {
   const modes = useCreditMemoModes();
   const [picked, setPicked] = React.useState<MemoCustomer | null>(customer ?? null);
@@ -99,6 +110,7 @@ export function CreditMemoForm({
   >(null);
   const [sec, setSec] = React.useState<InlineReturnSectionState | null>(null);
   const [shelf, setShelf] = React.useState<Record<string, boolean>>({}); // ticks the clerk set by hand
+  const [invoiceId, setInvoiceId] = React.useState(invoice?.id ?? ""); // "" = None
   const [again, setAgain] = React.useState<Record<string, string>>({}); // why credit a product again
   // products the server refused as already credited (B961) though the quote did not flag them; null = every product
   const [refused, setRefused] = React.useState<string[] | null | undefined>(undefined);
@@ -120,6 +132,11 @@ export function CreditMemoForm({
     { enabled: open },
   );
   const { data: fullCustomer } = useCustomer(picked?.id ?? "");
+  const { data: invoiceList } = useInvoices(
+    { customerId: picked?.id, limit: 100 },
+    { enabled: open && !!picked },
+  );
+  const { data: invoiceDetail } = useInvoice(invoiceId);
   const { data: savedMemo } = useCreditNote(done?.record.creditNoteId ?? "");
 
   React.useEffect(() => {
@@ -130,6 +147,7 @@ export function CreditMemoForm({
   React.useEffect(() => {
     if (!open) return;
     setPicked(customer ?? null);
+    setInvoiceId(invoice?.id ?? "");
     setMode("products");
     setNoProducts(null);
     setSec(null);
@@ -143,7 +161,7 @@ export function CreditMemoForm({
     returnKey.current = "";
     busy.current = false;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, customer?.id]);
+  }, [open, customer?.id, invoice?.id]);
 
   const quote = (sec?.quote ?? null) as CreditMemoQuote | null;
   // The quote says there is nothing to credit by product (no carrying order): land on "Just an amount" and say why.
@@ -159,7 +177,17 @@ export function CreditMemoForm({
     }
   }, [quote]);
 
-  const eff = !modes.products ? "amount" : !modes.amount ? "products" : mode;
+  // "For invoice": the customer's live invoices, plus the one the form was opened for.
+  const invoiceOptions: MemoInvoice[] = [
+    ...(invoice && invoice.id === invoiceId ? [invoice] : []),
+    ...(invoiceList?.data ?? []).filter(
+      (i) => i.id !== invoice?.id && i.status !== "VOID" && i.status !== "DRAFT",
+    ),
+  ];
+  const chosen = invoiceOptions.find((i) => i.id === invoiceId);
+  const sourceOrderId = chosen?.orderId || undefined;
+  const orderless = !!chosen && !sourceOrderId; // no order behind it: an amount only
+  const eff = orderless || !modes.products ? "amount" : !modes.amount ? "products" : mode;
   const name = picked?.businessName ?? "";
   const lines = sec?.lines ?? [];
   const products = lines.filter(
@@ -194,6 +222,19 @@ export function CreditMemoForm({
     const base = basePrice.current[l.productId];
     return typed !== "" && base !== undefined && Number(typed) > base;
   });
+  // What the invoice's lines may still take, from the quote itself (never worked out here).
+  const invLines = chosen && sec?.quoteStatus === "current" ? quote?.invoiceLines : undefined;
+  const lineName = (itemId: string, invoiceNumber: string) => {
+    const it = invoiceDetail?.items?.find((x) => x.id === itemId);
+    return it ? (it.product?.name ?? it.description) : `A line on ${invoiceNumber}`;
+  };
+  const offInvoice = (pid: string) => !!invLines && !invLines.some((il) => il.productId === pid);
+  // R-1593: the quote says the take does not fit; the words are ours, built from `remaining`.
+  const headroom = quote?.headroomRefusal ?? null;
+  const headroomRow = headroom?.productId && !headroom.orderBound ? headroom.productId : null;
+  const headroomWords = headroom
+    ? `Only ${fmt(headroom.remaining)} of credit is left on ${headroom.orderBound ? "this sale" : "this line"}.`
+    : "";
   const malformed = !!quote && quote.carryingOrderId === undefined;
   const current =
     sec?.quoteStatus === "current" &&
@@ -203,7 +244,8 @@ export function CreditMemoForm({
   const blocked =
     !current ||
     raised ||
-    products.some((l) => mustExplain(l.productId)) ||
+    !!headroom ||
+    products.some((l) => offInvoice(l.productId) || mustExplain(l.productId)) ||
     createMemo.isPending ||
     confirmNew;
 
@@ -216,6 +258,7 @@ export function CreditMemoForm({
     const body = buildCaptureRequest({
       customerId: picked.id,
       orderId: quote.carryingOrderId,
+      sourceOrderId,
       lines: lines.map((l) => ({ ...l, alreadyReturnedReason: again[l.productId] ?? "" })),
       returnKey: returnKey.current,
       reason: sec.captureReason,
@@ -340,6 +383,7 @@ export function CreditMemoForm({
                   className="rounded p-1 text-navy/70 hover:text-danger"
                   onClick={() => {
                     setPicked(null);
+                    setInvoiceId("");
                     setSec(null);
                     setMode("products");
                     setNoProducts(null);
@@ -389,6 +433,42 @@ export function CreditMemoForm({
 
           {picked && (
             <div className="max-h-[65vh] space-y-4 overflow-y-auto pr-1">
+              <div>
+                <label htmlFor="memo-for-invoice" className="mb-1 block text-sm text-navy">
+                  For invoice
+                </label>
+                <select
+                  id="memo-for-invoice"
+                  value={invoiceId}
+                  onChange={(e) => {
+                    setInvoiceId(e.target.value);
+                    setNoProducts(null);
+                  }}
+                  className="h-9 w-full rounded-md border border-surface-border bg-white px-2 text-sm text-navy"
+                >
+                  <option value="">None</option>
+                  {invoiceOptions.map((i) => (
+                    <option key={i.id} value={i.id}>
+                      {i.invoiceNumber}
+                    </option>
+                  ))}
+                </select>
+                {invLines && invLines.length > 0 && (
+                  <ul className="mt-2 space-y-0.5 text-sm text-navy">
+                    {invLines.map((il) => (
+                      <li
+                        key={il.invoiceItemId}
+                        data-testid={`invoice-line-${il.invoiceItemId}`}
+                        className={il.leftToCredit > 0 ? "" : "text-navy/50"}
+                      >
+                        {lineName(il.invoiceItemId, il.invoiceNumber)}
+                        {" · "}
+                        {il.leftToCredit > 0 ? `up to ${il.leftToCredit}` : "Already credited"}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
               <div className="flex gap-1 rounded-lg bg-surface-raised p-1">
                 {modes.products && modeButton("products", "Products")}
                 {modes.amount && modeButton("amount", "Just an amount")}
@@ -398,7 +478,12 @@ export function CreditMemoForm({
                   Products need Orders access. Ask your manager.
                 </p>
               )}
-              {noProducts && noProducts !== "unknown" && eff === "amount" && (
+              {orderless && chosen && (
+                <p role="status" className="text-sm text-navy/80">
+                  {`${chosen.invoiceNumber} has no stock behind it, so this credit is an amount only.`}
+                </p>
+              )}
+              {!orderless && noProducts && noProducts !== "unknown" && eff === "amount" && (
                 <p role="status" className="text-sm text-navy/80">
                   {NO_PRODUCTS_WORDS[noProducts](name)}
                 </p>
@@ -423,6 +508,7 @@ export function CreditMemoForm({
                     customerId={picked.id}
                     customerName={name}
                     resetToken={seq}
+                    sourceOrderId={sourceOrderId}
                     quoteMutation={quoteMutation}
                     quoteWhenEmpty
                     copy={SECTION_COPY}
@@ -446,6 +532,12 @@ export function CreditMemoForm({
                         Back on the shelf
                         <span className="sr-only">{` ${l.productName}`}</span>
                       </label>
+                      {offInvoice(l.productId) && <p>Not on this invoice</p>}
+                      {headroomRow === l.productId && (
+                        <p role="alert" className="text-danger">
+                          {headroomWords}
+                        </p>
+                      )}
                       {chunksOf(l.productId).some((c) => c.neverSold) && (
                         <p>{`${name} hasn't bought this from you. No tax, not added to stock.`}</p>
                       )}
@@ -463,6 +555,11 @@ export function CreditMemoForm({
                       )}
                     </div>
                   ))}
+                  {headroom && !products.some((l) => l.productId === headroomRow) && (
+                    <p role="alert" className="text-sm text-danger">
+                      {headroomWords}
+                    </p>
+                  )}
                   {raised && (
                     <p role="alert" className="text-sm text-danger">
                       You can lower this price, not raise it. To give more, use{" "}

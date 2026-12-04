@@ -26,6 +26,7 @@ import {
   RotateCcw,
   Package,
   SlidersHorizontal,
+  Receipt,
   Paperclip,
   Eye,
   Upload,
@@ -141,6 +142,7 @@ import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry"
 import { voidFailureToast } from "@/lib/invoice-void-copy";
 import { isOpenInvoiceStatus } from "@/lib/open-invoice-status";
 import { ReadOnlyHint, WriteButton, useReadOnlyGate } from "@/lib/read-only-gate";
+import { CreditMemoForm, useCreditMemoModes } from "../../credit-notes/_components/CreditMemoForm";
 import {
   PAYMENT_PHOTO_LATER_COPY,
   finishFoundPayment,
@@ -1486,6 +1488,8 @@ export default function InvoiceDetailPage() {
   const mirrorCopy = pendingMirrorCopy(orderStoreOnly);
 
   const [isPaymentOpen, setIsPaymentOpen] = React.useState(false);
+  const memoModes = useCreditMemoModes();
+  const [memoOpen, setMemoOpen] = React.useState(false); // B1660 PR-3c: Give credit
   // W-1503 H-3w: "Record again" fills the form from a voided row; cleared whenever the form closes.
   const [paymentPrefill, setPaymentPrefill] = React.useState<Partial<PaymentFormState> | null>(
     null,
@@ -2349,6 +2353,22 @@ export default function InvoiceDetailPage() {
               />
             )}
 
+            {/* B1660 PR-3c: credit against this invoice. Not on a void or draft invoice (nothing was sold on it). */}
+            {invoice.customer &&
+              status !== "VOID" &&
+              status !== "DRAFT" &&
+              (memoModes.products || memoModes.amount) && (
+                <WriteButton
+                  size="sm"
+                  variant="secondary"
+                  leftIcon={<Receipt className="h-3.5 w-3.5" />}
+                  disabled={readOnlyGate.readOnly}
+                  onClick={() => setMemoOpen(true)}
+                >
+                  Give credit
+                </WriteButton>
+              )}
+
             {/* Adjust prices — operator-only. Match backend gate exactly:
               PAID/VOID/WRITTEN_OFF reject with "Cannot adjust prices on a
               ${status} invoice. Issue a credit note instead." Hiding the
@@ -3066,6 +3086,19 @@ export default function InvoiceDetailPage() {
       </div>
 
       {/* Modals */}
+      {invoice.customer && (
+        <CreditMemoForm
+          open={memoOpen}
+          onClose={() => setMemoOpen(false)}
+          onSuccess={() => setMemoOpen(false)}
+          customer={{ id: invoice.customer.id, businessName: invoice.customer.businessName }}
+          invoice={{
+            id: invoice.id,
+            invoiceNumber: invoice.invoiceNumber,
+            orderId: invoice.orderId ?? null,
+          }}
+        />
+      )}
       <RecordPaymentModal
         isOpen={isPaymentOpen}
         onClose={() => setIsPaymentOpen(false)}

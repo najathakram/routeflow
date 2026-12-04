@@ -119,6 +119,7 @@ import { returnCustomerLockKey } from "./return-customer-lock";
 import { denialText } from "../billing/denial-text";
 import { doorSkipsAddon, type InlineReturnDoor } from "./inline-returns-doors";
 import type { QuoteInlineReturnDto } from "./dto/quote-inline-return.dto";
+import type { InlineReturnHeadroomRefusal } from "@routeflow/types";
 
 /** The chunk fields the line-headroom check reads (the quote's and the capture's priced chunks both carry them). */
 type HeadroomChunk = {
@@ -127,20 +128,6 @@ type HeadroomChunk = {
   subtotal: number;
   taxAmount?: number;
   categoryTax?: number;
-};
-
-/** B1660 PR-3c: the body of RETURN_REFUND_OVER_LINE_HEADROOM, as the capture's 409 and the memo quote's `headroomRefusal` both carry it. */
-export type HeadroomRefusalBody = {
-  code: string;
-  message: string;
-  productId?: string;
-  requested: number;
-  remaining: number;
-  requestedQty?: number;
-  remainingQty?: number;
-  qtyUnit?: string;
-  /** the order-wide bound (SA-1091): no product or qty, only the money. */
-  orderBound?: true;
 };
 
 /** SA-1090 A-1: the standalone capture transaction's budget; the same 15 s the order paths give the same work (orders.service.ts). */
@@ -911,7 +898,7 @@ export class InlineReturnsService {
     tx: any,
     chunks: HeadroomChunk[],
     opts: { readOnly?: boolean } = {},
-  ): Promise<HeadroomRefusalBody | null> {
+  ): Promise<InlineReturnHeadroomRefusal | null> {
     const takes = new Map<string, { qty: number; amount: number }>();
     for (const c of chunks) {
       if (!c.sourceInvoiceItemId) continue;

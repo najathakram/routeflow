@@ -41,9 +41,11 @@ jest.mock("@/lib/api/customers", () => ({
     mockUseCustomers(params, options),
   useCustomer: () => ({ data: undefined }),
 }));
+let mockInvoiceList: { id: string; invoiceNumber: string; orderId?: string; status: string }[] = [];
+let mockInvoiceDetail: unknown;
 jest.mock("@/lib/api/invoices", () => ({
-  useInvoices: () => ({ data: { data: [] } }),
-  useInvoice: () => ({ data: undefined }),
+  useInvoices: () => ({ data: { data: mockInvoiceList } }),
+  useInvoice: () => ({ data: mockInvoiceDetail }),
 }));
 const WIDGET = { id: "prod-1", name: "Widget", unit: "each", unitsPerBox: null };
 const GADGET = { id: "prod-2", name: "Gadget", unit: "each", unitsPerBox: null };
@@ -105,7 +107,7 @@ function memoQuote(over: Partial<CreditMemoQuote> = {}, c: Partial<CreditMemoQuo
 }
 
 /** What the next quote answers; a test replaces it. */
-let nextQuote: (dto: { reason?: string }) => CreditMemoQuote;
+let nextQuote: (dto: { reason?: string; sourceOrderId?: string }) => CreditMemoQuote;
 
 beforeEach(() => {
   jest.useFakeTimers();
@@ -114,6 +116,8 @@ beforeEach(() => {
   mockRole = undefined;
   mockSavedMemo = undefined;
   mockCustomerList = [];
+  mockInvoiceList = [];
+  mockInvoiceDetail = undefined;
   nextQuote = () => memoQuote();
   mockQuoteMutate.mockImplementation((dto, opts) => opts?.onSuccess?.(nextQuote(dto)));
 });
@@ -873,5 +877,167 @@ describe("the seam: InlineReturnSection without quoteMutation", () => {
     wait(DEBOUNCE);
     expect(mockInlineQuoteMutate).toHaveBeenCalledTimes(1);
     expect(mockQuoteMutate).not.toHaveBeenCalled();
+  });
+});
+
+// ─── B1660 PR-3c (web half): credit against one invoice ───────────────────────────────────────────────────
+const INV104 = { id: "inv-1", invoiceNumber: "INV-104", orderId: "order-1", status: "SENT" };
+const INV105 = { id: "inv-2", invoiceNumber: "INV-105", orderId: "order-2", status: "SENT" };
+const INV_NOSTOCK = { id: "inv-3", invoiceNumber: "INV-106", status: "SENT" }; // no order behind it
+function invLine(over: Record<string, unknown> = {}) {
+  return {
+    invoiceItemId: "ii-1",
+    invoiceNumber: "INV-104",
+    productId: "prod-1",
+    leftToCredit: 3,
+    ...over,
+  };
+}
+function seedInvoice(
+  invoiceLines: ReturnType<typeof invLine>[],
+  list: typeof mockInvoiceList = [INV104, INV105],
+) {
+  mockInvoiceList = list;
+  mockInvoiceDetail = {
+    id: "inv-1",
+    items: [
+      {
+        id: "ii-1",
+        productId: "prod-1",
+        product: { id: "prod-1", name: "Widget" },
+        description: "Widget",
+      },
+      {
+        id: "ii-2",
+        productId: "prod-2",
+        product: { id: "prod-2", name: "Gadget" },
+        description: "Gadget",
+      },
+    ],
+  };
+  nextQuote = (dto) =>
+    memoQuote(
+      dto.sourceOrderId
+        ? { invoiceLines, carryingOrderId: dto.sourceOrderId }
+        : { invoiceLines: undefined },
+    );
+}
+const forInvoice = () => screen.getByLabelText(/^for invoice$/i) as HTMLSelectElement;
+const lastQuoteDto = () => mockQuoteMutate.mock.calls[mockQuoteMutate.mock.calls.length - 1][0];
+
+describe("PR-3c test 1/2: opened for an invoice", () => {
+  it("shows the invoice in 'For invoice' and lists its lines with 'up to N'; a used-up line is greyed 'Already credited'", () => {
+    seedInvoice([
+      invLine(),
+      invLine({ invoiceItemId: "ii-2", productId: "prod-2", leftToCredit: 0 }),
+    ]);
+    renderForm({ invoice: { id: "inv-1", invoiceNumber: "INV-104", orderId: "order-1" } });
+    wait(DEBOUNCE);
+    expect(forInvoice().value).toBe("inv-1");
+    expect(screen.getByTestId("invoice-line-ii-1").textContent).toMatch(/Widget.*up to 3/);
+    const used = screen.getByTestId("invoice-line-ii-2");
+    expect(used.textContent).toMatch(/Gadget.*Already credited/);
+    expect(used.className).toContain("text-navy/50");
+  });
+
+  it("with no invoice, there is no list and the field reads None", () => {
+    seedInvoice([invLine()]);
+    renderForm();
+    wait(DEBOUNCE);
+    expect(forInvoice().value).toBe("");
+    expect(screen.queryByTestId("invoice-line-ii-1")).toBeNull();
+  });
+});
+
+describe("PR-3c test 3: the quote and the capture carry the invoice's order", () => {
+  it("sends sourceOrderId on every quote and on the save", async () => {
+    seedInvoice([invLine()]);
+    renderForm({ invoice: { id: "inv-1", invoiceNumber: "INV-104", orderId: "order-1" } });
+    await addProduct("Widget");
+    expect(lastQuoteDto().sourceOrderId).toBe("order-1");
+    fireEvent.click(giveButton());
+    expect(mockCreateMutate.mock.calls[0][0]).toMatchObject({
+      sourceOrderId: "order-1",
+      orderId: "order-1",
+    });
+  });
+});
+
+describe("PR-3c test 4: changing the invoice drops nothing", () => {
+  it("None to an invoice: a line on it stays; a line not on it says 'Not on this invoice' and blocks Save", async () => {
+    seedInvoice([invLine()]);
+    renderForm();
+    await addProduct("Widget");
+    await addProduct("Gadget");
+    fireEvent.change(forInvoice(), { target: { value: "inv-1" } });
+    wait(DEBOUNCE);
+    expect(lastQuoteDto().sourceOrderId).toBe("order-1");
+    expect(screen.getAllByLabelText(/back on the shelf/i)).toHaveLength(2); // both products still there
+    expect(screen.getByText("Not on this invoice")).toBeTruthy();
+    expect((giveButton() as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("an invoice back to None: the caps go and the lines are quoted again without the order", async () => {
+    seedInvoice([invLine()]);
+    renderForm({ invoice: { id: "inv-1", invoiceNumber: "INV-104", orderId: "order-1" } });
+    await addProduct("Widget");
+    mockQuoteMutate.mockClear();
+    fireEvent.change(forInvoice(), { target: { value: "" } });
+    wait(DEBOUNCE);
+    expect(mockQuoteMutate).toHaveBeenCalled();
+    expect(lastQuoteDto().sourceOrderId).toBeUndefined();
+    expect(screen.queryByTestId("invoice-line-ii-1")).toBeNull();
+    expect(screen.getAllByLabelText(/back on the shelf/i)).toHaveLength(1);
+  });
+});
+
+describe("PR-3c test 5: an invoice with no order behind it", () => {
+  it("lands on 'Just an amount' and says it is an amount only", () => {
+    seedInvoice([], [INV_NOSTOCK]);
+    renderForm({ invoice: { id: "inv-3", invoiceNumber: "INV-106", orderId: null } });
+    wait(DEBOUNCE);
+    expect(mode("Just an amount", true)).toBeTruthy();
+    expect(
+      screen.getByText("INV-106 has no stock behind it, so this credit is an amount only."),
+    ).toBeTruthy();
+  });
+});
+
+describe("R-1593: the headroom refusal the quote carries", () => {
+  const refusal = {
+    code: "RETURN_REFUND_OVER_LINE_HEADROOM",
+    message: "server words, never shown",
+    productId: "prod-1",
+    requested: 100,
+    remaining: 40,
+  };
+
+  it("shows 'Only $40.00 of credit is left on this line' on that product and leaves Save disabled", async () => {
+    nextQuote = () => memoQuote({ headroomRefusal: refusal });
+    renderForm();
+    await addProduct("Widget");
+    expect(screen.getByText("Only $40.00 of credit is left on this line.")).toBeTruthy();
+    expect(screen.queryByText(/server words/)).toBeNull();
+    expect((giveButton() as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("clears on the next quote: the line goes and Save is back", async () => {
+    nextQuote = () => memoQuote({ headroomRefusal: refusal });
+    renderForm();
+    await addProduct("Widget");
+    nextQuote = () => memoQuote({ headroomRefusal: null });
+    setQty("2");
+    wait(DEBOUNCE);
+    expect(screen.queryByText(/of credit is left on this line/)).toBeNull();
+    expect((giveButton() as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("the order-wide pool reads as the sale's, not a line's", async () => {
+    nextQuote = () =>
+      memoQuote({ headroomRefusal: { ...refusal, productId: undefined, orderBound: true } });
+    renderForm();
+    await addProduct("Widget");
+    expect(screen.getByText("Only $40.00 of credit is left on this sale.")).toBeTruthy();
+    expect((giveButton() as HTMLButtonElement).disabled).toBe(true);
   });
 });
