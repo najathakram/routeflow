@@ -135,6 +135,7 @@ Every row here is a pointer, not a description — open the linked file for the 
 | Undo an inline return's credit memo (B1660) | [`web`](web/landing-2026-12-04-b1659-b1660.md) → `returns/_components/UndoReturnSheet.tsx` |
 | Credit memo vs return drift checks (B1660) | [`api`](api/landing-2026-12-04-b1659-b1660.md) → `scripts/data-integrity-report.mjs` |
 | One "invoice line bills an order line" test | [`packages`](packages/landing-2026-12-04-b1659-b1660.md) → `orderLineTest` |
+| Undo a standard return refunded to credit (B1660 PR-2a) | [`api`](api/landing-2026-12-04-b1659-b1660.md) → `returns/return-undo.ts` |
 | Read tree at a PR head | [`api`](api/landing-2026-12-04-b1659-b1660.md) → `session-tree.mjs --at` |
 
 - **Verification layers:** 4 — `npm run verify` (types+lint+test) → `post-deploy-check`
