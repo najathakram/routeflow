@@ -955,6 +955,7 @@ export class CustomersService {
       amount: number;
       method: PaymentMethod;
       reference?: string;
+      checkNumber?: string; // W-1474 R2: the reference for a CHECK
       notes?: string;
       receivedAt?: string;
     },

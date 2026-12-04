@@ -138,6 +138,9 @@ export function assertEditFits(p: {
  * only with the stored figures. "Changed" is against the stored row (UpdatePaymentDto always carries amount and method):
  * money rounded on both sides, dates at the tenant day (`dated` from resolveEditedPaymentDates). Called after C6
  * (assertEditFits) and before M2 (assertReopenKeepsRunAdvance) and any write.
+ * Addendum 3: the reference and the check details (number, date, bank) are compared as the write would write them,
+ * `check` = resolveCheckEdit(dto, stored): a key it omits is no change (a blank check number writes none), null over a
+ * stored null is no change, and the check date compares by instant on its UTC-midnight DATE.
  */
 export function assertVoidRowLocked(
   payment: {
@@ -147,9 +150,18 @@ export function assertVoidRowLocked(
     reference: string | null;
     settledAt: Date | null;
     bankCharges: unknown;
+    checkNumber?: string | null;
+    checkDate?: Date | null;
+    bankName?: string | null;
   },
-  dto: { amount: number; method: string; reference?: string | null; bankCharges?: number | null },
+  dto: { amount: number; method: string; bankCharges?: number | null },
   dated: { movedPaidAt?: Date; keptSettledAt?: Date | null },
+  check: {
+    reference: string | null | undefined;
+    checkNumber?: string | null;
+    checkDate?: Date | null;
+    bankName?: string | null;
+  },
 ): void {
   // scan-ok: draft-payment-not-void — single-row lock guard: only a stored VOID row is locked; DRAFT, PENDING and PAID rows go on to the normal edit rules.
   if (payment.status !== "VOID") return;
@@ -158,7 +170,11 @@ export function assertVoidRowLocked(
   const changed =
     money(dto.amount) !== money(payment.amount) ||
     dto.method !== payment.method ||
-    (dto.reference !== undefined && (dto.reference ?? null) !== (payment.reference ?? null)) ||
+    (check.reference !== undefined && (check.reference ?? null) !== (payment.reference ?? null)) ||
+    (check.checkNumber !== undefined &&
+      (check.checkNumber ?? null) !== (payment.checkNumber ?? null)) ||
+    (check.checkDate !== undefined && instant(check.checkDate) !== instant(payment.checkDate)) ||
+    (check.bankName !== undefined && (check.bankName ?? null) !== (payment.bankName ?? null)) ||
     dated.movedPaidAt !== undefined ||
     (dated.keptSettledAt !== undefined &&
       instant(dated.keptSettledAt) !== instant(payment.settledAt)) ||
@@ -167,7 +183,7 @@ export function assertVoidRowLocked(
     throw new ConflictException({
       code: API_ERROR_CODES.PAYMENT_VOID_LOCKED,
       message:
-        "This payment is void, so its amount, method, reference and dates can't change. Reopen it as it was, or record the payment again.",
+        "This payment is void, so its amount, method, reference, check details and dates can't change. Reopen it as it was, or record the payment again.",
     });
 }
 
