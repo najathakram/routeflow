@@ -178,6 +178,20 @@ const REGISTRY: Record<string, Entry> = {
     kind: "exempt",
     reason: "invoicedQty only",
   },
+  "invoices/invoice-line-relink.ts::stampOrderItemLinks": {
+    kind: "exempt",
+    reason:
+      "B1659: writes only InvoiceItem.orderItemId (the provenance link) on existing rows; no qty, price or composition column",
+  },
+  "invoices/update-from-order.ts::write": {
+    kind: "exempt",
+    reason:
+      "B1659 C1: a kept row changes only its link, position and an exempt customer's levy; every new row is built by deps.build (buildInvoiceItemData, which carries the component rows) and a removed row takes its components with it; the order side follows through recomputeOrderFromInvoices, an 'order' writer",
+  },
+  "invoices/update-from-order.ts::setInvoicedQty": {
+    kind: "exempt",
+    reason: "invoicedQty only",
+  },
   "invoices/invoices.service.ts::adjustInvoicedQtyForInvoice": {
     kind: "exempt",
     reason: "invoicedQty only",

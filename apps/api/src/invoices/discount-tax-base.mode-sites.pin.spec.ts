@@ -223,6 +223,8 @@ const MODE_SITES: Record<string, string[]> = {
     "discountModeOf(inv)",
   ],
   "apps/api/src/invoices/stored-tax-state.ts": ["discountModeOf(invoice)"],
+  // B1659 C1: Update from order prices a new line on the ORDER's own mode (the same call as the draft-from-order build).
+  "apps/api/src/invoices/update-from-order.ts": ["discountModeOf(order)"],
   "apps/api/src/order-templates/order-templates.service.ts": ["newDocumentDiscountMode()"],
   "apps/api/src/orders/order-find-one.ts": ["discountModeOf(order)"], // SA-1160: findOne moved here verbatim
   "apps/api/src/orders/order-merge-fold.ts": ["discountModeOf(winner)", "discountModeOf(winner)"], // SA-1162: the merge pair moved here verbatim

@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException } from "@nestjs/common";
+import { ConflictException } from "@nestjs/common";
 import type {
   UpdateFromOrderNextStep,
   UpdateFromOrderRefusal,
@@ -17,6 +17,7 @@ const NEXT: Record<UpdateFromOrderRefusal, UpdateFromOrderNextStep | null> = {
   GROUP: "OPEN_INVOICE",
   CITED: "CREDIT_MEMO",
   WRITTEN_OFF: "OPEN_ORDER",
+  UNLINKED_ELSEWHERE: "OPEN_INVOICE",
 };
 
 const WORDS: Record<UpdateFromOrderRefusal, string> = {
@@ -33,6 +34,8 @@ const WORDS: Record<UpdateFromOrderRefusal, string> = {
     "A credit memo or a return names a line on this invoice, so it can't be updated from the order. Use a credit memo for the change.",
   WRITTEN_OFF:
     "Another invoice of this order is written off, so this one can't be updated from the order. Open the order to review it.",
+  UNLINKED_ELSEWHERE:
+    "Another invoice for this order has a line that can't be matched to a single order line. Open that invoice and fix the line, then update this invoice again.",
 };
 
 export function refusalBody(reason: UpdateFromOrderRefusal): UpdateFromOrderRefusalBody {
@@ -59,12 +62,4 @@ export function choiceMissing(keys: string[]): ConflictException {
     keys,
     message: "Choose for each line before updating the invoice.",
   });
-}
-
-/** The apply's three expected values are required: an absent one is a 400, a different one a 409 STALE. */
-export function assertExpectedPresent(body: Record<string, unknown>): void {
-  const absent = ["expectedUpdatedAt", "expectedNewTotal", "expectedOrderTotal"].filter(
-    (k) => body[k] === undefined || body[k] === null,
-  );
-  if (absent.length) throw new BadRequestException(`Missing ${absent.join(", ")}.`);
 }

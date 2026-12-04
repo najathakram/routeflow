@@ -1,3 +1,5 @@
+import type { API_ERROR_CODES, ApiErrorCode } from "./error-codes";
+
 // ─── B1659 PR-C1: "Update from order" on a draft invoice (panel 2026-12-04, O2 amended, test list C1-1..C1-22) ─
 //
 // The review sheet: staff see every line of the draft beside its order line and choose, row by row, which figures
@@ -52,6 +54,8 @@ export const UPDATE_FROM_ORDER_REFUSAL_VALUES = [
   "CITED",
   /** Another invoice of the same order is written off. */
   "WRITTEN_OFF",
+  /** Another live invoice of the order has a product or custom line that pairs with no single order line. */
+  "UNLINKED_ELSEWHERE",
 ] as const;
 export type UpdateFromOrderRefusal = (typeof UPDATE_FROM_ORDER_REFUSAL_VALUES)[number];
 
@@ -139,10 +143,52 @@ export interface UpdateFromOrderApply {
   expectedOrderTotal: number;
 }
 
-/** The same apply riding on `PATCH /orders/:id/items` as `invoiceUpdate`: the order edit and the update, all or nothing. */
-export interface UpdateFromOrderInvoiceBlock extends UpdateFromOrderApply {
-  /** Must be a DRAFT of this order. */
+/**
+ * B1659 C1b (SA amendments 3 and 4): a staff order edit refused with 409 ORDER_INVOICES_NEED_REVIEW carries the plan
+ * of the edited lines, built in the edit's own transaction before it rolled back. Drivers and buyers get no preview.
+ * A confirm that went stale (409 UPDATE_FROM_ORDER_STALE) carries a fresh one the same way.
+ */
+export interface OrderInvoicesNeedReviewBody {
+  code:
+    | typeof API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW
+    | typeof API_ERROR_CODES.UPDATE_FROM_ORDER_STALE;
+  message: string;
+  invoicePreview?: UpdateFromOrderPreview;
+}
+
+/**
+ * The dry run (amendment 4): `PATCH /orders/:id/items` with the same items and `invoiceUpdate: { invoiceId, choices,
+ * dryRun: true }`. The edit and the choices run through the one builder and always roll back: nothing is written or
+ * emitted, no revision is consumed, and any idempotency key is ignored. Staff only.
+ */
+export interface UpdateFromOrderDryRunBlock {
+  /** The refusal preview's `invoiceId`: a DRAFT of this order. */
   invoiceId: string;
+  choices: Record<string, UpdateFromOrderChoice>;
+  dryRun: true;
+}
+
+/**
+ * The confirm: `PATCH /orders/:id/items` re-sends the refused edit's own body (items, `expectedRevisionNumber`) plus
+ * this block as `invoiceUpdate`, with the dry run's values. Under the billing lock the server rebuilds the plan and
+ * checks the revision, `expectedUpdatedAt` and both totals (roundMoney equality); any mismatch is a 409
+ * UPDATE_FROM_ORDER_STALE carrying a fresh `invoicePreview`, with nothing written. The edit and the update land
+ * together or not at all.
+ */
+export interface UpdateFromOrderConfirmBlock extends UpdateFromOrderApply {
+  /** The refusal preview's `invoiceId`: a DRAFT of this order. */
+  invoiceId: string;
+  dryRun?: false;
+}
+
+/** `invoiceUpdate` on `PATCH /orders/:id/items`: a dry run or the confirm. */
+export type UpdateFromOrderInvoiceBlock = UpdateFromOrderDryRunBlock | UpdateFromOrderConfirmBlock;
+
+/** The dry run's 200 body. `wouldRefuse` is the code the real save would get (null = it would land). */
+export interface UpdateFromOrderDryRunResult {
+  dryRun: true;
+  invoicePreview: UpdateFromOrderPreview;
+  wouldRefuse: ApiErrorCode | null;
 }
 
 export interface UpdateFromOrderResult {
