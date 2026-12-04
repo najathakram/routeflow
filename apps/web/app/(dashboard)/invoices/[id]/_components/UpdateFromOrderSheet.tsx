@@ -3,13 +3,14 @@
 import * as React from "react";
 import Link from "next/link";
 import { Button, Modal } from "@routeflow/ui/web";
-import type {
-  UpdateFromOrderApply,
-  UpdateFromOrderChoice,
-  UpdateFromOrderFigures,
-  UpdateFromOrderNextStep,
-  UpdateFromOrderRefusal,
-  UpdateFromOrderRow,
+import {
+  API_ERROR_CODES,
+  type UpdateFromOrderApply,
+  type UpdateFromOrderChoice,
+  type UpdateFromOrderFigures,
+  type UpdateFromOrderNextStep,
+  type UpdateFromOrderRefusal,
+  type UpdateFromOrderRow,
 } from "@routeflow/types";
 import { fmt } from "@/lib/formatting";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
@@ -110,12 +111,14 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
     setLocalError(null);
   }, [open]);
   React.useEffect(() => {
-    if (parseUpdateFromOrderError(error)?.code === "UPDATE_FROM_ORDER_STALE") void refetch();
+    if (parseUpdateFromOrderError(error)?.code === API_ERROR_CODES.UPDATE_FROM_ORDER_STALE)
+      void refetch();
   }, [error, refetch]);
 
   const unitAware = [error, localError, previewError].some(isUnitAwareLine);
   const failure = parseUpdateFromOrderError(error ?? localError);
-  const notAllowed = failure?.code === "UPDATE_FROM_ORDER_NOT_ALLOWED" ? failure.data : null;
+  const notAllowed =
+    failure?.code === API_ERROR_CODES.UPDATE_FROM_ORDER_NOT_ALLOWED ? failure.data : null;
   const refusal =
     p?.refusal ??
     (notAllowed
@@ -170,7 +173,8 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
       onUpdated?.();
     } catch (e) {
       setLocalError(e);
-      if (parseUpdateFromOrderError(e)?.code === "UPDATE_FROM_ORDER_STALE") void refetch();
+      if (parseUpdateFromOrderError(e)?.code === API_ERROR_CODES.UPDATE_FROM_ORDER_STALE)
+        void refetch();
     }
   };
 
