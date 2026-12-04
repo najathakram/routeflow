@@ -12,7 +12,7 @@
  *    `line-left-off`) and a delivered live line still on no non-void invoice. That line has invoiced
  *    0 and billed 0, so the predicate cannot see it; this flag clears itself once the line is billed.
  *  - B1659 PR-D (class sweep S-29): while both are false, the shared out-of-step predicate
- *    (invoices/order-invoice-mismatch.ts, read through out-of-step-finder.ts) also flags, with NO audit-row gate: a lost
+ *    (`orderInvoiceMismatch` in @routeflow/pricing, read through out-of-step-finder.ts) also flags, with NO audit-row gate: a lost
  *    invoice-line link, a counter drift, over-billing, or a delivered line not billed. Read live, nothing is written.
  *  - STAFF ONLY, failing closed: an OPERATOR or TENANT_ADMIN who is not the buyer principal. A
  *    buyer, a customer, a driver, or a buyer pseudo-user wearing role OPERATOR (`type: "BUYER"`,
@@ -36,7 +36,7 @@ import {
   ORDER_INVOICES_NEED_REVIEW_MESSAGE,
   invoicesNeedReview,
 } from "../invoices/invoice-partition";
-import { MISMATCH_SEVERITY } from "../invoices/order-invoice-mismatch";
+import { MISMATCH_SEVERITY } from "@routeflow/pricing";
 import { findOutOfStepOrders, type OutOfStepReader } from "../invoices/out-of-step-finder";
 
 /** Why the office is asked to look when a stop left a delivered line off every invoice. */

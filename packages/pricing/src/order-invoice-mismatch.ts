@@ -1,6 +1,7 @@
 /**
- * B1659 PR-D (decision INV-1): is an order out of step with its live invoices? PURE: no reads, no writes, never a
- * gate (Bug R10). The finder, the daily report and the office badge all read this one predicate.
+ * B1659 PR-D (decision INV-1, SA amendment: lives in @routeflow/pricing): is an order out of step with its live
+ * invoices? PURE: no reads, no writes, never a gate (Bug R10). The api finder, the daily report, the office badge and the
+ * read-only script all read this one predicate; there is no second copy and no SQL twin.
  *
  *  - BROKEN_LINK (high): an order-like line on a live invoice (the shared `orderLineTest`) with no orderItemId, or one
  *    pointing at a line that is not one of this order's live lines. NSF and hand-added fee lines are exempt.
@@ -12,8 +13,8 @@
  *
  * Stored subtotals only: nothing is re-priced here. `null` means in step.
  */
-import { roundMoney } from "@routeflow/pricing";
-import { orderLineTest } from "./invoice-partition";
+import { orderLineTest } from "./order-line-test";
+import { roundMoney } from "./pricing";
 
 export type MismatchCode =
   | "BROKEN_LINK"

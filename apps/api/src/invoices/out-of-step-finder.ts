@@ -10,7 +10,7 @@ import {
   type MismatchCode,
   type MismatchInvoice,
   type MismatchOrder,
-} from "./order-invoice-mismatch";
+} from "@routeflow/pricing";
 
 export const OUT_OF_STEP_PAGE = 200;
 

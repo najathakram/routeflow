@@ -3,7 +3,7 @@
  * writes (each invoice line carries its order line's stored subtotal; a partial pair telescopes so the halves sum to
  * the line), and the prod shape behind B1659 (product lines with no orderItemId, delivered lines on no invoice).
  */
-import { computeLineSubtotal } from "@routeflow/pricing";
+import { computeLineSubtotal } from "./pricing";
 import {
   orderInvoiceMismatch,
   type MismatchInvoice,
