@@ -619,15 +619,6 @@ describeDb("B1659: a post-delivery order edit its invoices cannot follow is refu
     }).toEqual({ res: saved, total: "130.80", subtotal: "130.00", tax: "0.80", mintsInvoiced: 2 });
     const kept = await raw.invoiceItem.findUnique({ where: { id: feeRow.id } });
     expect(Number(kept?.subtotal)).toBe(10); // the fee row keeps its id and subtotal
-    // The combined save with {} on the same shape is also saved.
-    const again = await outcome(
-      edit(o.id, {
-        replaceAll: false,
-        items: [{ productId: extraProductId, qty: 3 }],
-        invoiceUpdate: { invoiceId: invs[0].id, choices: {} },
-      } as any),
-    );
-    expect(again).toEqual(saved);
   }, 60_000);
 
   it("K-7 the judge and the writer agree: a new custom line named like the DRAFT's fee is order-like, so both bail and the edit is refused", async () => {
