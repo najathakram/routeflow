@@ -619,9 +619,11 @@ export function useSendInvoiceReminder() {
   });
 }
 
-export function useVoidInvoice() {
+/** `localErrorToast`: the invoice page words every void failure itself (one toast, B1664), so the app-wide one stays off. */
+export function useVoidInvoice(options?: { localErrorToast?: boolean }) {
   const qc = useQueryClient();
   return useMutation<Invoice, Error, string>({
+    meta: options?.localErrorToast ? { localErrorToast: true } : undefined,
     mutationFn: (id) => apiClient.post(`/invoices/${id}/void`).then((r) => r.data),
     onSuccess: (_, id) => {
       // Voiding releases OrderItem.invoicedQty, so the source order's

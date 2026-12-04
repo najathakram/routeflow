@@ -245,6 +245,33 @@ export interface InlineReturnQuoteResponse
   carryingOrderId?: string | null;
   /** B1660: why there is no carrying order (null when there is one): no sales at all, or invoices with no order behind them. */
   noProductsReason?: "NO_SALES" | "ORDERLESS_INVOICES" | null;
+  /** B1660 PR-3c: when the quote names `sourceOrderId`, every line of that order's non-void invoices with `leftToCredit`, fully
+   *  credited lines included (0). Credit memo quote only. Absent without a sourceOrderId or from an older API. */
+  invoiceLines?: InlineReturnInvoiceLine[];
+  /** B1660: the capture's own line-headroom refusal, read ahead of Save (Credit memo quote only; null when the take fits). Same
+   *  body as the 409 RETURN_REFUND_OVER_LINE_HEADROOM. Build copy from `remaining`, never `message`. Absent from an older API. */
+  headroomRefusal?: InlineReturnHeadroomRefusal | null;
+}
+
+/** B1660 PR-3c A2: one line of the invoice the Credit memo names, with what it may still take (pieces; 0 = fully credited). */
+export interface InlineReturnInvoiceLine {
+  invoiceItemId: string;
+  invoiceNumber: string;
+  productId: string | null;
+  leftToCredit: number;
+}
+
+/** B1660 PR-3c: the body of the capture's 409 RETURN_REFUND_OVER_LINE_HEADROOM, also served on the Credit memo quote. */
+export interface InlineReturnHeadroomRefusal {
+  code: string;
+  message: string;
+  productId?: string;
+  requested: number;
+  remaining: number;
+  requestedQty?: number;
+  remainingQty?: number;
+  qtyUnit?: string;
+  orderBound?: true;
 }
 
 // ─── Response: what POST /returns/inline/capture (and approve/reject/cancel) return ────

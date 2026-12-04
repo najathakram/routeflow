@@ -142,7 +142,7 @@ import { toSplitInvoiceLine } from "@/lib/split-invoice-line";
 import { InvoicePreviewModal, DivergenceNote } from "../../_components/LinkedDocPreviewModal";
 import { CreditNotePicker, type CreditSelection } from "../_components/CreditNotePicker";
 import { OrderLineUnitPicker } from "@/components/OrderLineUnitPicker";
-import { codedToastCopy } from "@/lib/generic-toast-copy";
+import { cancelErrorToastProps, cancelToastCopy } from "@/lib/order-cancel-copy";
 import { demoteErrorText, isDemoteRefusal, orderErrorText } from "@/lib/order-error-text";
 import { ReadOnlyHint, WriteButton, useReadOnlyGate } from "@/lib/read-only-gate";
 import {
@@ -765,10 +765,10 @@ export default function OrderDetailPage() {
           toast({
             title: "Couldn't cancel this order",
             description:
-              codedToastCopy(err) ??
+              cancelToastCopy(err) ??
               err?.response?.data?.message ??
               "Please try again, or refresh and check its invoices.",
-            variant: "error",
+            ...cancelErrorToastProps(err, (href) => router.push(href)),
           });
         },
       },

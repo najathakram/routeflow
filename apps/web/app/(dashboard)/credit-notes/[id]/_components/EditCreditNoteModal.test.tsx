@@ -239,7 +239,8 @@ describe("EditCreditNoteModal (#2648 / SA-535(c))", () => {
 
   it("a return-backed void-preview refusal shows the return notice (never the server text) and no reissue", async () => {
     // B1660: the bare "Change it from the return instead" pointed at a screen with no button; the notice names the
-    // return. A STANDARD return has no undo yet (PR-2), so it says to contact support.
+    // return, and offers Undo for a STANDARD return too (PR-2b).
+    seedSession("OPERATOR"); // the notice offers Undo to staff
     previewData = {
       refusal: SECRET,
       refusalCode: API_ERROR_CODES.CREDIT_NOTE_RETURN_BACKED,
@@ -255,12 +256,14 @@ describe("EditCreditNoteModal (#2648 / SA-535(c))", () => {
     await user.click(dialog.getByRole("button", { name: "Continue" }));
 
     expect(await screen.findByText(/This credit came from return/)).toBeInTheDocument();
-    expect(screen.getByText("To undo it, contact support.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Undo" })).toBeInTheDocument();
+    expect(screen.queryByText(/contact support/i)).not.toBeInTheDocument();
     expect(
       screen.queryByText(CREDIT_NOTE_ERROR_COPY[API_ERROR_CODES.CREDIT_NOTE_RETURN_BACKED]),
     ).not.toBeInTheDocument();
     expect(screen.queryByText(/RAW SERVER TEXT/)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Void and issue new" })).not.toBeInTheDocument();
+    seedSession(null);
   });
 
   it("a refusal with no known code still shows generic fixed copy, not the server text", async () => {

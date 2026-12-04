@@ -1323,6 +1323,17 @@ const config = defineConfig({
               storageState: path.join(AUTH_DIR, "operator.json"),
             },
           },
+          // B1660 PR-3b: a product credit memo in 6 actions from the credit screen. It CREATES a product, a customer and a
+          // delivered order, so it is local lane only like 77.
+          {
+            name: "credit-memo-product",
+            testMatch: /credit-memo-product\.spec\.ts/,
+            dependencies: ["setup"],
+            use: {
+              ...devices["Desktop Chrome"],
+              storageState: path.join(AUTH_DIR, "operator.json"),
+            },
+          },
         ]
       : []),
   ],
