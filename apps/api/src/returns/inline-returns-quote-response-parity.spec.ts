@@ -69,6 +69,16 @@ describe("packages/types/api/inline-returns.ts stays pinned to the pricing engin
     expect(shared.length).toBe(server.length);
   });
 
+  it("B1660 PR-3a: the quote chunk carries sourceInvoiceNumber, leftToCredit and restockDefault on both sides", () => {
+    const fields = ["sourceInvoiceNumber", "leftToCredit", "restockDefault"];
+    expect(interfaceFieldNames(sharedTypesSource, "InlineReturnQuoteChunk")).toEqual(
+      expect.arrayContaining(fields),
+    );
+    expect(interfaceFieldNames(pricingSource, "PricedChunk")).toEqual(
+      expect.arrayContaining(fields),
+    );
+  });
+
   it("InlineReturnQuoteBreakdown names exactly QuoteBreakdown's fields — no extra, none missing", () => {
     const server = interfaceFieldNames(pricingSource, "QuoteBreakdown");
     const shared = interfaceFieldNames(sharedTypesSource, "InlineReturnQuoteBreakdown");
@@ -104,7 +114,8 @@ describe("packages/types/api/inline-returns.ts stays pinned to the pricing engin
       `export interface X {${(responseSource as RegExpMatchArray)[1]}\n}`,
       "X",
     );
-    expect(own).toEqual(["productBreakdown"]);
+    // B1660 PR-3a: the Credit memo form's two top-level fields
+    expect(own).toEqual(["productBreakdown", "carryingOrderId", "noProductsReason"]);
 
     const eligibility = interfaceFieldNames(sharedTypesSource, "InlineReturnRefundEligibility");
     expect(eligibility).toEqual([

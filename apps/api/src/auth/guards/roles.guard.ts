@@ -2,7 +2,11 @@ import { Injectable, CanActivate, ExecutionContext, Logger, Optional } from "@ne
 import { Reflector } from "@nestjs/core";
 import { UserRole } from "@prisma/client";
 import { ROLES_KEY } from "../decorators/roles.decorator";
-import { PERMISSION_BASE_KEY, PERMISSION_KEY } from "../permissions/permission.decorators";
+import {
+  PERMISSION_ALL_KEY,
+  PERMISSION_BASE_KEY,
+  PERMISSION_KEY,
+} from "../permissions/permission.decorators";
 import { OperatorPermissionsService } from "../permissions/operator-permissions.service";
 import { permissionDeniedException } from "../permissions/permission-errors";
 import { redactedRoute } from "../../common/redacted-route";
@@ -66,20 +70,30 @@ export class RolesGuard implements CanActivate {
     // Still synchronous for everyone else, so no existing caller or spec changes.
     if (user.role !== UserRole.OPERATOR || !this.permissions) return true;
     // Method metadata overrides class metadata, and a method may state EITHER a group list OR "base" (any operator).
-    const groups = this.permissionGroupsOf(context);
-    if (!groups || groups.length === 0) return true;
-    return this.checkGroups(context, user, groups);
+    const need = this.permissionGroupsOf(context);
+    if (!need || need.groups.length === 0) return true;
+    return this.checkGroups(context, user, need.groups, need.mode);
   }
 
-  /** The groups the handler names, or null when it is PermissionBase / unmarked (any operator). Nearest metadata wins. */
-  private permissionGroupsOf(context: ExecutionContext): OperatorPermissionGroup[] | null {
+  /**
+   * The groups the handler names and whether it needs any one or every one, or null when it is PermissionBase / unmarked
+   * (any operator). Nearest metadata wins; on one target the all-of list wins over an any-of list (the stricter one).
+   */
+  private permissionGroupsOf(
+    context: ExecutionContext,
+  ): { groups: OperatorPermissionGroup[]; mode: "any" | "all" } | null {
     for (const target of [context.getHandler(), context.getClass()]) {
       if (this.reflector.get(PERMISSION_BASE_KEY, target) !== undefined) return null;
+      const all = this.reflector.get<OperatorPermissionGroup[] | undefined>(
+        PERMISSION_ALL_KEY,
+        target,
+      );
+      if (all !== undefined) return { groups: all, mode: "all" };
       const groups = this.reflector.get<OperatorPermissionGroup[] | undefined>(
         PERMISSION_KEY,
         target,
       );
-      if (groups !== undefined) return groups;
+      if (groups !== undefined) return { groups, mode: "any" };
     }
     return null;
   }
@@ -88,6 +102,7 @@ export class RolesGuard implements CanActivate {
     context: ExecutionContext,
     user: { sub: string; tenantId: string | null; role: UserRole },
     groups: OperatorPermissionGroup[],
+    need: "any" | "all",
   ): Promise<boolean> {
     const permissions = this.permissions!;
     // Everything that can throw sits inside the try: in SHADOW nothing here may ever block an operator.
@@ -97,7 +112,7 @@ export class RolesGuard implements CanActivate {
     try {
       mode = permissions.mode();
       where += ` route=${routeOf(context)}`;
-      allowed = await permissions.hasAny(user, groups);
+      allowed = await holdsGroups(permissions, user, groups, need);
     } catch (err) {
       // SHADOW observes only: a failed lookup must never block an operator, so log it and allow.
       if (mode === "shadow") {
@@ -128,6 +143,18 @@ export class RolesGuard implements CanActivate {
     this.logger.warn(`would-deny groups=${groups.join("|")} ${where}`);
     return true;
   }
+}
+
+/** Any-of is the service's own `hasAny`; all-of is that same per-group check for every named group (no new service method). */
+async function holdsGroups(
+  permissions: OperatorPermissionsService,
+  user: { sub: string; tenantId: string | null; role: UserRole },
+  groups: OperatorPermissionGroup[],
+  need: "any" | "all",
+): Promise<boolean> {
+  if (need === "any") return permissions.hasAny(user, groups);
+  for (const g of groups) if (!(await permissions.hasAny(user, [g]))) return false;
+  return true;
 }
 
 /** "METHOD /path" without the query string (ids and search terms stay out of the log), as the add-on gate logs it. */

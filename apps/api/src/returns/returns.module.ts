@@ -1,5 +1,6 @@
 import { Module } from "@nestjs/common";
 import { ReturnsController } from "./returns.controller";
+import { CreditMemoController } from "./credit-memo.controller";
 import { ReturnsService } from "./returns.service";
 import { ParkedRestockResolutionService } from "./parked-restock-resolution.service";
 import { InlineReturnsQuoteService } from "./inline-returns-quote.service";
@@ -32,7 +33,7 @@ import { SystemConfigModule } from "../system-config/system-config.module";
     NumberingModule,
     SystemConfigModule,
   ],
-  controllers: [ReturnsController],
+  controllers: [ReturnsController, CreditMemoController],
   providers: [
     ReturnsService,
     InlineReturnsQuoteService,
