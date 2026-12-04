@@ -8,6 +8,10 @@ export interface SaleInvoiceLink {
   invoiceNumber: string | null;
   invoiceGroupId: string | null;
   status: string;
+  /** IF-1S PR 8: a delivery batch's invoice is never part of an editable sibling group. */
+  deliveryBatchId: string | null;
+  /** IF-1S PR 8: a sibling's token, as this read saw it (checked again in the edit transaction). */
+  updatedAt: Date;
 }
 
 /**
@@ -16,8 +20,8 @@ export interface SaleInvoiceLink {
  * the goods. It is the same set the order edit restates in its transaction (`restateInvoices`, status not VOID), so the
  * translator and the engine can never disagree on how many invoices a sale has.
  *
- * The translator edits a sale only when exactly one invoice answers. A regulated split, a partial bill, a delivery batch
- * or a remainder bill gives more than one, and the edit is refused with `INVOICE_SALE_HAS_SIBLINGS` until PR 8.
+ * The translator edits a sale when exactly one invoice answers, or (IF-1S PR 8) when every answer is one sibling group
+ * (`isEditableSaleGroup`). A partial bill, a delivery batch or a remainder bill is refused with `INVOICE_SALE_HAS_SIBLINGS`.
  */
 export function liveInvoicesOfSale(
   db: { invoice: { findMany(args: object): Promise<SaleInvoiceLink[]> } },
@@ -25,7 +29,14 @@ export function liveInvoicesOfSale(
 ): Promise<SaleInvoiceLink[]> {
   return db.invoice.findMany({
     where: { orderId, status: { not: InvoiceStatus.VOID } },
-    select: { id: true, invoiceNumber: true, invoiceGroupId: true, status: true },
+    select: {
+      id: true,
+      invoiceNumber: true,
+      invoiceGroupId: true,
+      status: true,
+      deliveryBatchId: true,
+      updatedAt: true,
+    },
     orderBy: { id: "asc" },
   });
 }
