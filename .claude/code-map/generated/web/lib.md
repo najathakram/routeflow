@@ -141,7 +141,7 @@
 - `apps/web/lib/invoice-stale.ts`: `INVOICE_STALE_COPY`, `isInvoiceStale(err)`
 - `apps/web/lib/invoice-status-display.tsx`: `INVOICE_STATUS_TEXT_CLASS`, `INVOICE_STATUS_PILL_CLASS`, `INVOICE_STATUS_BADGE_VARIANT`, `invoiceStatusBuyerVariant(status)`, `interface InvoiceStatusView`, `interface InvoiceStatusContext`, `invoiceStatusView(status, dueDate?, ctx)`, `InvoiceStatusText({…})`, `customerListStatusView(status, dueDate?)`, `CustomerInvoiceStatusText({…})`, `InvoiceStatusPill({…})`, `InvoiceStatusLegend({…})`
 - `apps/web/lib/invoice-terms.ts`: `getDaysForTerms(terms)`, `addDaysIso(iso, days)`
-- `apps/web/lib/invoice-void-copy.ts`: `VOID_FALLBACK_COPY`, `voidFailureDescription(err)`
+- `apps/web/lib/invoice-void-copy.ts`: `VOID_FALLBACK_COPY`, `voidFailureDescription(err)`, `voidFailureToast(err, open)`
 - `apps/web/lib/json-export.ts`: `downloadJsonFile(filename, data)`, `jsonExportFilename(prefix, disposition)`
 - `apps/web/lib/kept-draft-invoice.ts`: `keptDraftInvoiceId(err)`, `KEPT_DRAFT_TOAST`, `keptDraftToast(err)`, `keptOrderId(err)`, `keptSaleHref(err)`
 - `apps/web/lib/kept-labels-copy.ts`: `keptLabelsNote(labels)`, `keptLabelsNoteForBulk(kept)`
@@ -153,6 +153,7 @@
 - `apps/web/lib/line-stock.ts`: `interface StockLine`, `type LineStockView`, `LINE_STOCK_WORDS`, `stockPiecesOf(line)`, `stockLeftLabel(line, onHand)`, `lineStockViews(args)`
 - `apps/web/lib/line-subtotal.ts`: `interface StoredOrComputedLineInput`, `storedOrComputedLineSubtotal(line)`
 - `apps/web/lib/line-unit-price-note.ts`: `unitPriceNote(line)`
+- `apps/web/lib/live-return-credit-copy.ts`: `LIVE_RETURN_VOID_COPY`, `LIVE_RETURN_CANCEL_COPY`, `isLiveReturnCreditRefusal(err)`, `liveReturnCreditReturnId(err)`, `cancelLiveReturnCopy(err)`, `viewReturnAction(err, open)`
 - `apps/web/lib/local-error-toast.ts`: `type LocalErrorToastOption`, `localToastForSafeTextRefusal(err)`
 - `apps/web/lib/local-fulfilment-guard.ts`: `interface LocalFulfilmentTarget`, `assertLocalFulfilmentTarget(t)`, `isLocalOnlyLane(env)`
 - `apps/web/lib/local-url.ts`: `isLocalUrl(url)`
@@ -162,6 +163,7 @@
 - `apps/web/lib/nav-shortcuts.ts`: `isEditableElement(el)`, `interface NavShortcutDeps`, `createNavShortcutHandler(deps)`
 - `apps/web/lib/open-invoice-status.ts`: `OPEN_INVOICE_STATUS_LIST`, `isOpenInvoiceStatus(status)`
 - `apps/web/lib/order-builder-totals.ts`: `interface OrderBuilderLine`, `interface OrderBuilderTotalsContext`, `interface OrderBuilderTotals`, `orderBuilderTotals(lines, ctx)`
+- `apps/web/lib/order-cancel-copy.ts`: `cancelToastCopy(err)`, `cancelErrorToastProps(err, open)`
 - `apps/web/lib/order-created-echo.ts`: `ECHO_GRACE_MS`, `markOrderCreatedHere(orderNumber)`, `wasCreatedHere(orderNumber)`
 - `apps/web/lib/order-date-copy.ts`: `type OrderDateNoun`, `interface OrderDateCopy`, `ORDER_DATE_COPY`
 - `apps/web/lib/order-error-text.ts`: `orderErrorText(err)`, `DEMOTE_HAS_RETURN_COPY`, `DEMOTE_WALK_IN_PAID_COPY`, `DEMOTE_ON_ROUTE_RUN_COPY`, `isDemoteRefusal(err)`, `demoteErrorText(err)`, `bulkDeleteResultTitle(deleted, kept)`, `markSentErrorText(err)`, `sendEmailErrorText(err)`
