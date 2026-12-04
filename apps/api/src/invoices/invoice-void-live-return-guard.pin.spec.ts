@@ -29,11 +29,17 @@ describe("B1664: voidInvoiceAndAuditInTx checks the live-return credit cut betwe
     expect(core).toBeGreaterThan(guard);
   });
 
-  it("the guard and the core read the same notes and the same cut (one helper each, never a second literal)", () => {
+  it("the guard reads the notes once and the core cuts those same rows, by the same cut helper (never a second read or literal)", () => {
     expect(SRC).toContain("export function sourcedLiveNotesWhere(");
     expect(SRC).toContain("export function noteVoidOutcome(");
-    expect(SRC.match(/sourcedLiveNotesWhere\(/g)!.length).toBeGreaterThanOrEqual(3); // declaration, guard, core
-    expect(SRC.match(/noteVoidOutcome\(/g)!.length).toBeGreaterThanOrEqual(3);
+    expect(SRC.match(/sourcedLiveNotesWhere\(/g)!.length).toBe(2); // declaration, the guard's one read
+    expect(SRC.match(/noteVoidOutcome\(/g)!.length).toBeGreaterThanOrEqual(3); // declaration, guard, core
+    expect(auditedVoidBody()).toMatch(
+      /const sourcedNotes = await assertNoLiveReturnCreditCut\(tx, id\);[\s\S]*voidInvoiceCoreInTx\(deps, tx, id, orderId, sourcedNotes\)/,
+    );
+    const coreAt = SRC.indexOf("async function voidInvoiceCoreInTx(");
+    expect(coreAt).toBeGreaterThan(-1);
+    expect(SRC.slice(coreAt)).not.toContain("creditNote.findMany");
   });
 
   it("the dead-return set is the shared one, not a second literal", () => {

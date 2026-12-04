@@ -102,8 +102,8 @@ export async function voidInvoiceAndAuditInTx(
 ) {
   const before = await invoiceAuditSnapshot(tx, id);
   await releaseWalletApplicationsInTx(deps, tx, id);
-  await assertNoLiveReturnCreditCut(tx, id);
-  const { invoice, sourced } = await voidInvoiceCoreInTx(deps, tx, id, orderId);
+  const sourcedNotes = await assertNoLiveReturnCreditCut(tx, id);
+  const { invoice, sourced } = await voidInvoiceCoreInTx(deps, tx, id, orderId, sourcedNotes);
   if (before)
     await writeAuditEvent(tx, {
       tenantId: before.tenantId,
@@ -144,6 +144,14 @@ export function noteVoidOutcome(cn: { amount: unknown; amountUsed: unknown }) {
   };
 }
 
+/** A credit note the void reads: the guard reads these rows once and hands the same rows to the core. */
+export type SourcedNote = {
+  id: string;
+  amount: unknown;
+  amountUsed: unknown;
+  invoiceId: string | null;
+};
+
 /** B1664: the message of the 409 (web shows its own copy by code). */
 export const INVOICE_HAS_LIVE_RETURN_CREDIT_MESSAGE =
   "A return on this invoice was refunded as credit. Undo the return first, then void the invoice.";
@@ -156,21 +164,25 @@ export const INVOICE_HAS_LIVE_RETURN_CREDIT_MESSAGE =
  * would cut (cut > 0), then whether a live return (not REJECTED / CANCELLED) is linked to one of them. A memo spent in
  * full elsewhere has cut 0 and never blocks. The owner's way out is the return undo, which voids the memo; the void then
  * succeeds. 409 INVOICE_HAS_LIVE_RETURN_CREDIT, with the `returnId` so the screen can link to the return.
+ * Returns the live sourced notes it read: the core cuts exactly those rows (one read, so the guard and the core can never
+ * see different sets; nothing between the two writes a credit note).
  */
-export async function assertNoLiveReturnCreditCut(tx: any, invoiceId: string): Promise<void> {
-  const notes: Array<{ id: string; amount: unknown; amountUsed: unknown }> =
-    await tx.creditNote.findMany({
-      where: sourcedLiveNotesWhere(invoiceId),
-      select: { id: true, amount: true, amountUsed: true },
-    });
+export async function assertNoLiveReturnCreditCut(
+  tx: any,
+  invoiceId: string,
+): Promise<SourcedNote[]> {
+  const notes: SourcedNote[] = await tx.creditNote.findMany({
+    where: sourcedLiveNotesWhere(invoiceId),
+    select: { id: true, amount: true, amountUsed: true, invoiceId: true },
+  });
   const cutIds = notes.filter((cn) => noteVoidOutcome(cn).cut > 0.001).map((cn) => cn.id);
-  if (cutIds.length === 0) return;
+  if (cutIds.length === 0) return notes;
   const live = await tx.return.findFirst({
     where: { creditNoteId: { in: cutIds }, status: { notIn: DEAD_RETURN_STATUSES } },
     select: { id: true },
     orderBy: { id: "asc" },
   });
-  if (!live) return;
+  if (!live) return notes;
   throw new ConflictException({
     code: API_ERROR_CODES.INVOICE_HAS_LIVE_RETURN_CREDIT,
     message: INVOICE_HAS_LIVE_RETURN_CREDIT_MESSAGE,
@@ -193,6 +205,7 @@ async function voidInvoiceCoreInTx(
   tx: any,
   id: string,
   orderId: string | null,
+  sourcedNotes: SourcedNote[],
 ) {
   const claimed = await tx.invoice.updateMany({
     where: { id, status: { not: InvoiceStatus.VOID } },
@@ -209,12 +222,8 @@ async function voidInvoiceCoreInTx(
   // UNUSED portion goes — spent credit paid real invoices and clawing it back would
   // corrupt them (R6). CreditNoteStatus enum, never the string literal, so the sibling
   // sweep's single-status `status: { not: "VOID" }` pattern doesn't match this fix.
-  const sourced = await tx.creditNote.findMany({
-    where: sourcedLiveNotesWhere(id),
-    select: { id: true, amount: true, amountUsed: true, invoiceId: true },
-  });
   const outcomes: Array<{ id: string; outcome: "voided" | "capped" }> = [];
-  for (const cn of sourced) {
+  for (const cn of sourcedNotes) {
     // Defense-in-depth scoping: the query above already restricts to this invoice,
     // but the service itself — not only the query — must not touch a note it did
     // not source (T11).
