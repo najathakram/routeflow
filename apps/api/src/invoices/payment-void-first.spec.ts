@@ -377,7 +377,7 @@ describe("SA-404f — payment writers lock before they read (void-first)", () =>
       expect(prisma.invoice.update).not.toHaveBeenCalled();
     });
 
-    it("(3) writeOff re-checks under the (Order →) Invoice lock: VOID since the pre-read ⇒ 400, nothing written", async () => {
+    it("REG-B884 (3) writeOff re-checks under the (Order →) Invoice lock: VOID since the pre-read ⇒ 400, nothing written", async () => {
       const log: string[] = [];
       prisma.tenantTransaction.mockImplementation(async (fn: any) => fn(loggedTx(log)));
       prisma.invoice.findUnique
