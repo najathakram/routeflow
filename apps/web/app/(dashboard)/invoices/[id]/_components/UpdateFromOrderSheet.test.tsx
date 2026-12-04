@@ -20,6 +20,8 @@ const mockSend = jest.fn();
 let mockPending = false;
 let mockRefusal: UpdateFromOrderPreview["refusal"] = null;
 let mockRows: "mixed" | "match" | "groups" = "mixed";
+// L3: on a part-covered order Keep invoice writes no money back, so the server reports delta 0 and no lowering.
+let mockPartCovered = false;
 const fig = (qty: number, unitPrice: number) => ({ qty, unitPrice, subtotal: qty * unitPrice });
 const COLA = "order:oi-1";
 const CHIPS = "order:oi-2";
@@ -37,6 +39,7 @@ function row(
   lowersWhenKept = false,
 ): UpdateFromOrderRow {
   const choice = choices[key] ?? null;
+  const partCovered = mockPartCovered && key === COLA;
   return {
     key,
     kind,
@@ -46,8 +49,8 @@ function row(
     billedElsewhere: 0,
     allowed,
     choice,
-    orderDelta: choice ? 0 : null,
-    lowersOrderLine: lowersWhenKept && choice === "KEEP_INVOICE",
+    orderDelta: choice ? (choice === "USE_ORDER" || partCovered ? 0 : 5) : null,
+    lowersOrderLine: lowersWhenKept && choice === "KEEP_INVOICE" && !partCovered,
   };
 }
 
@@ -137,6 +140,7 @@ beforeEach(() => {
   mockPreviewCalls.length = 0;
   mockPending = false;
   mockRefusal = null;
+  mockPartCovered = false;
   mockRows = "mixed";
   mockApply.mockResolvedValue({
     invoiceId: "inv-1",
@@ -249,6 +253,28 @@ describe("Update from order review sheet (B1659 PR-C2)", () => {
       expect(within(box).getByRole("link", { name })).toHaveAttribute("href", href);
     },
   );
+
+  it("O-09: refusal UNLINKED_ELSEWHERE says another invoice has a line to sort out first, and opens it", () => {
+    mockRefusal = { reason: "UNLINKED_ELSEWHERE", nextStep: "OPEN_INVOICE", message: "RAW" };
+    open();
+    const box = screen.getByTestId("ufo-refusal");
+    expect(box).toHaveTextContent(
+      "Another invoice for this order has a line that matches none of the order's lines, so this one can't be updated yet. Open that invoice and sort the line out first.",
+    );
+    expect(box).not.toHaveTextContent("RAW");
+    expect(within(box).getByRole("link", { name: "Open the invoice" })).toBeInTheDocument();
+  });
+
+  it("L3: when Keep invoice writes nothing back to the order line, the row says the order line keeps its figures and is not listed as lowered", () => {
+    mockPartCovered = true;
+    open();
+    keepAll();
+    expect(within(line(COLA)).getByText("The order line keeps its figures.")).toBeInTheDocument();
+    expect(
+      within(line(CHIPS)).queryByText("The order line keeps its figures."),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId("ufo-order-lowered")).not.toBeInTheDocument();
+  });
 
   it("O-09: an apply refused NOT_ALLOWED shows the same words and next step, and writes nothing more", async () => {
     mockApply.mockRejectedValue(

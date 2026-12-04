@@ -15,6 +15,8 @@ export const UFO_REASON_COPY: Record<UpdateFromOrderRefusal, string> = {
     "A credit memo or return names a line on this invoice, so it can't be updated from the order.",
   WRITTEN_OFF:
     "Another invoice for this order was written off, so this one can't be updated from it.",
+  UNLINKED_ELSEWHERE:
+    "Another invoice for this order has a line that matches none of the order's lines, so this one can't be updated yet. Open that invoice and sort the line out first.",
 };
 export const UFO_STALE_COPY = "This invoice or order changed. Check the lines again.";
 export const UFO_CHOICE_MISSING_COPY = "Choose for every line first, then update the invoice.";

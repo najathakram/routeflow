@@ -68,6 +68,24 @@ function wouldRefuseCopy(code: string): string {
     : genericToastCopy({ response: { status: 409, data: { code } } });
 }
 
+/**
+ * L3: Keep invoice on a part-covered order writes no money back (the server's rolled-back write shows delta 0), so the
+ * order line stays as it is. Said plainly on that row, never listed as lowered.
+ */
+function keepsOrderFigures(
+  r: UpdateFromOrderRow,
+  chosen: UpdateFromOrderChoice | undefined,
+): boolean {
+  return (
+    chosen === "KEEP_INVOICE" &&
+    r.choice === chosen &&
+    r.orderDelta === 0 &&
+    !!r.invoice &&
+    !!r.order &&
+    (r.invoice.subtotal !== r.order.subtotal || r.invoice.qty !== r.order.qty)
+  );
+}
+
 /** Every row that needs an answer has one (the dry run only speaks about refusals once the clerk has answered). */
 function rowsAnswered(p: { rows: UpdateFromOrderRow[] }, choices: LineChoices): boolean {
   return p.rows
@@ -269,6 +287,9 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
                       : "These invoice lines"}{" "}
                     become one: {fmt(r.invoice.subtotal)} to {fmt(r.order.subtotal)}
                   </p>
+                )}
+                {keepsOrderFigures(r, choices[r.key]) && (
+                  <p className="text-xs text-navy/70">The order line keeps its figures.</p>
                 )}
                 <div
                   role="radiogroup"
