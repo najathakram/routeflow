@@ -46,7 +46,7 @@
 - `apps/mobile/lib/confirm.ts`: `confirm(title, message, onConfirm, options?)`, `alertInfo(title, message?)`, `chooseAction(title, message, actions)`
 - `apps/mobile/lib/contact-person-payload.ts`: `interface ContactSheetForm`, `contactPersonPayload(form, stored)`
 - `apps/mobile/lib/credit-limit-error.ts`: `interface CreditLimitExceededInfo`, `parseCreditLimitError(err)`
-- `apps/mobile/lib/credit-note-error-copy.ts`: `CREDIT_NOTE_ERROR_COPY`, `UNCONFIRMED_COPY`, `creditNoteErrorCopy(err, fallback)`, `refusalCopy(code)`, `RETURN_REFUND_OVER_LINE_HEADROOM_COPY`, `RETURN_MIXED_UNIT_PRODUCT_COPY`, `RETURN_NOTHING_BILLED_COPY`, `REFUND_NEEDS_PAID_INVOICE_COPY`, `RETURN_REFUND_BASIS_CHANGED_COPY`, `REFUND_PAID_WITH_STORE_CREDIT_COPY`, `REFUND_EXCEEDS_CASH_PAID_COPY`, `refundErrorMessage(err, otherwise?)`
+- `apps/mobile/lib/credit-note-error-copy.ts`: `CREDIT_NOTE_ERROR_COPY`, `UNCONFIRMED_COPY`, `creditNoteErrorCopy(err, fallback)`, `refusalCopy(code)`, `RETURN_REFUND_OVER_LINE_HEADROOM_COPY`, `RETURN_MIXED_UNIT_PRODUCT_COPY`, `RETURN_NOTHING_BILLED_COPY`, `RETURN_ALREADY_REFUNDED_COPY`, `REFUND_NEEDS_PAID_INVOICE_COPY`, `RETURN_REFUND_BASIS_CHANGED_COPY`, `REFUND_PAID_WITH_STORE_CREDIT_COPY`, `REFUND_EXCEEDS_CASH_PAID_COPY`, `refundErrorMessage(err, otherwise?)`
 - `apps/mobile/lib/credit-notes-logic.ts`: `type PillVariant`, `creditNotePillFor(status)`, `interface CreditNoteActionFlags`, `creditNoteActionFlags(status)`, `openCreditBalance(cn)`, `isCreditOpenForApply(cn, now)`, `interface CreditNoteEditDraft`, `interface CreditNoteEditSource`, `type CreditNoteEditPlan`, `CREDIT_NOTE_REASON_MAX`, `creditNoteLines(note)`, `creditNoteDraftAmount(note, draft)`, `planCreditNoteEdit(note, draft)`, `creditNoteExpiryEditable(note, draftExpiry, planKind)`, `reissueConfirmMessage(creditNoteNumber, newAmount, unapplied)`, `voidConfirmMessage(creditNoteNumber, unapplied)`
 - `apps/mobile/lib/customer-authorizations-logic.ts`: `type AuthorizationStatus`, `type AuthorizationSource`, `type PillVariant`, `displayAuthStatus(a, now, zone?)`, `authStatusPill(status)`, `authSourceLabel(source)`, `interface AuthorizationActionFlags`, `authorizationActionFlags(displayStatus)`, `expiresInDays(expiresAt, now)`, `expiryPhrase(expiresAt, now)`, `validateLicenseForm(form, now)`
 - `apps/mobile/lib/customer-fulfill-path.ts`: `formFulfillPath(value)`, `writableFulfillPath(value)`
@@ -123,6 +123,7 @@
 - `apps/mobile/lib/offline-errors.ts`: `classifyMutationError(e)`, `isStopAlreadyCompletedError(e)`
 - `apps/mobile/lib/operator-tab-nav.ts`: `findDeepTabStackKey(rootState, tab)`
 - `apps/mobile/lib/operator-tabs.ts`: `type OperatorTabKey`, `OPERATOR_TABS`, `OPERATOR_TAB_ROOT`, `visibleOperatorTabs(dispatchAccess)`, `activeOperatorTab(segments)`
+- `apps/mobile/lib/order-account-strip.ts`: `ACCOUNT_STRIP_FAILED_COPY`, `type Read`, `interface StripInvoice`, `interface AccountStripInput`, `type AccountStripView`, `accountStripView(input)`
 - `apps/mobile/lib/order-actions.ts`: `WITH_CARRIER_COPY`, `cancelBlockedNote(reason?)`, `interface StatusAction`, `statusActions(status, fulfillPath, cancelBlockedReason?, counterSale?)`
 - `apps/mobile/lib/order-credits-pending.ts`: `{CREDITS_PENDING_COPY}`, `savedOrderDestination(role?)`, `interface SavedCreditsPending`, `creditsPendingFromError(err)`, `creditsPendingFromOrder(order)`
 - `apps/mobile/lib/order-draft-copy.ts`: `DRAFT_SAVED_ON_LEAVE`, `type ResumeFailKind`, `resumeFailureCopy(kind)`
@@ -154,7 +155,7 @@
 - `apps/mobile/lib/plan-flags.ts`: `PLAN_GATED_SECTIONS`, `planLockedSection(segments, s)`, `type PlanFlagState`, `planFlagVisible(s)`
 - `apps/mobile/lib/plan-pick-copy.ts`: `planPickCopy(err)`
 - `apps/mobile/lib/po-line-subtotal.ts`: `{poLineSubtotal, StoredPOLine} from @routeflow/pricing`
-- `apps/mobile/lib/po-list-logic.ts`: `type PoPillVariant`, `poStatusPill(status)`, `PO_FILTERS`, `type PoFilterId`, `poListStatusParam(filter)`, `poFilterFromLabel(label)`, `{poDisplayTotal} from @routeflow/pricing`, `formatPoMoney(n)`, `interface PoActionFlags`, `poActions(status)`, `{PO_SEND_WORDS, poSendConfirm, poSendFailure, poSendTo} from @routeflow/types/po-send-copy`
+- `apps/mobile/lib/po-list-logic.ts`: `type PoPillVariant`, `poStatusPill(status)`, `PO_FILTERS`, `type PoFilterId`, `poListStatusParam(filter)`, `poFilterFromLabel(label)`, `{poDisplayTotal} from @routeflow/pricing`, `formatPoMoney(n)`, `interface PoActionFlags`, `poActions(status)`, `poCanCancel(po)`, `poLifecycleLine(po)`, `{PO_SEND_WORDS, poSendConfirm, poSendFailure, poSendTo} from @routeflow/types/po-send-copy`
 - `apps/mobile/lib/po-receipts.ts`: `interface PoReceiptRow`, `poReceiptRows(receipts)`, `fmtReceiptAt(iso)`
 - `apps/mobile/lib/pod-artifacts.ts`: `type SignaturePoint`, `type SignatureStroke`, `asciiToBase64(input)`, `strokesToSvgDataUrl(strokes, width, height)`, `podPhotoArtifactId(dataUrl)`
 - `apps/mobile/lib/pod-gating.ts`: `interface RegulatedPodGateInput`, `regulatedPodGateError(input)`

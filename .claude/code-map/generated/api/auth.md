@@ -28,8 +28,8 @@
 - `apps/api/src/auth/guards/impersonation.guard.ts`: `ImpersonationGuard{canActivate(context)}`
 - `apps/api/src/auth/guards/jwt-auth.guard.ts`: `JwtAuthGuard{handleRequest(err, user, info, context)}`
 - `apps/api/src/auth/guards/local-auth.guard.ts`: `LocalAuthGuard`
-- `apps/api/src/auth/guards/no-impersonation.guard.ts`: `NO_IMPERSONATION_KEY`, `type NoImpersonationScope`, `SUPPORT_SESSION_REFUSAL_MESSAGE`, `NoImpersonationGuard{canActivate(context)}`
-- `apps/api/src/auth/guards/roles.guard.ts`: `RolesGuard{canActivate(context)}`
+- `apps/api/src/auth/guards/no-impersonation.guard.ts`: `NO_IMPERSONATION_KEY`, `type NoImpersonationScope`, `SUPPORT_SESSION_REFUSAL_MESSAGE`, `supportSessionRefusal()`, `NoImpersonationGuard{canActivate(context)}`
+- `apps/api/src/auth/guards/roles.guard.ts`: `ROLE_SATISFIES`, `RolesGuard{canActivate(context)}`
 - `apps/api/src/auth/handoff/handoff-code.service.ts`: `HANDOFF_TOKEN_SECRET_MIN_LENGTH`, `HANDOFF_TTL_SECONDS`, `{HandoffRealm}`, `type HandoffSubject`, `interface ConsumedHandoff`, `handoffTokenSecret(env)`, `handoffRoleNotAllowed()`, `handoffCodeInvalid()`, `HandoffCodeService{mint(subject, deviceId), consume(realm, code)}`
 - `apps/api/src/auth/handoff/handoff.dto.ts`: `HandoffMintDto`, `HandoffExchangeDto`
 - `apps/api/src/auth/handoff/read-barrier.ts`: `withReadBarrier(real, parties)`

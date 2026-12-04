@@ -8,7 +8,7 @@
 - `apps/api/src/common/after-commit.ts`: `type Deferred`, `AfterCommit{push(fn), defer(target), reset(), flush()}`, `withAfterCommit(prisma, body)`, `gatewayFor(tx, after, gateway, site)`
 - `apps/api/src/common/ai-key-failure.ts`: `AI_BUSINESS_KEY_REFUSED_MESSAGE`, `AI_NOT_AVAILABLE_MESSAGE`, `aiKeyRefusedException(source)`, `aiNotAvailableException()`
 - `apps/api/src/common/ambient-tenant.ts`: `assertAmbientTenant(prisma, tenantId, caller)`
-- `apps/api/src/common/api-error-codes.ts`: `API_ERROR_CODES`, `PLAN_GATE_FLAG_KEYS`
+- `apps/api/src/common/api-error-codes.ts`: `API_ERROR_CODES`, `PLAN_GATE_FLAG_KEYS`, `IDEMPOTENCY_KEY_CONFLICT`
 - `apps/api/src/common/assert-refs-in-tenant.ts`: `interface TenantRefs`, `assertRefsInTenant(prisma, refs)`
 - `apps/api/src/common/barcode-bcid.ts`: `type BwipBcid`, `hasValidGs1CheckDigit(code)`, `bcidFor(symbology, code)`
 - `apps/api/src/common/barcode-normalize.ts`: `* from @routeflow/scanning`
@@ -36,7 +36,7 @@
 - `apps/api/src/common/global-exception-filters.ts`: `buildGlobalExceptionFilters(httpAdapter)`, `registerGlobalExceptionFilters(app)`
 - `apps/api/src/common/global-validation-pipe.ts`: `GLOBAL_VALIDATION_PIPE_OPTIONS`, `buildGlobalValidationPipe()`
 - `apps/api/src/common/html-escape.ts`: `escapeHtml(value)`, `refusedEmailLinkCount()`, `safeLinkHref(url, where)`, `LINK_BASE_ENV_VARS`, `schemelessLinkBaseVars(env)`
-- `apps/api/src/common/idempotency.service.ts`: `IdempotencyService{keyHash(key, scope), hashFor(key, tenantId, scopeSuffix), acquireLock(hash, tx), check(key, tenantId, scopeSuffix, tx), save(key, tenantId, scopeSuffix, response, tx)}`
+- `apps/api/src/common/idempotency.service.ts`: `IdempotencyService{keyHash(key, scope), hashFor(key, tenantId, scopeSuffix), acquireLock(hash, tx), check(key, tenantId, scopeSuffix, tx), save(key, tenantId, scopeSuffix, response, tx), saveOrThrow(key, tenantId, scopeSuffix, response, tx)}`
 - `apps/api/src/common/internal-email.ts`: `isInternalEmail(email?)`
 - `apps/api/src/common/invoiced-sales.ts`: `REAL_INVOICE_STATUSES`, `ACCRUAL_REVENUE_STATUSES`, `roundQty(n)`, `interface InvoicedSalesDb`, `interface AccrualSalesDb`, `interface InvoicedSaleLine`, `fetchInvoicedSaleLines(db, opts)`, `interface AccrualNetSales`, `type AccrualNetTerms`, `netOf(terms)`, `ACCRUAL_CREDIT_NOTE_FILTER`, `EXTERNAL_REFUND_FILTER`, `eventWindowOf(window, timeZone?, now)`, `interface AccrualWindow`, `fetchAccrualNetSales(db, tenantId, window, opts?)`, `fetchAccrualNetSalesByCustomer(db, tenantId, window, opts?)`, `interface AccrualNetRowsDb`, `interface AccrualNetBucket`, `interface AccrualNetRowsOptions`, `fetchAccrualNetSalesByPeriod(db, tenantId, window, opts)`, `fetchAccrualNetSalesTotal(db, tenantId, window, opts)`, `fetchAccrualNetSalesByCustomerRows(db, tenantId, window, opts)`, `fetchBadDebtExpense(db, tenantId, window, opts?)`, `soldProductIds(lines)`, `type CostIndex`, `buildCostIndex(rows)`, `costAt(index, productId, at)`, `interface ProductCostFacts`, `resolveUnitCost(index, productId, at, facts)`, `estimateCogs(lines, index, facts, opts?)`, `fetchCostIndex(db, productIds, until)`, `fetchCostIndexBetween(db, productId, from, until)`, `fetchProductCostFacts(db, productIds)`, `knownPieceCostAt(index, productId, at, facts)`
 - `apps/api/src/common/is-tax-rate-fraction.validator.ts`: `isTaxRateFraction(value)`, `IsTaxRateFraction(validationOptions?)`
@@ -57,6 +57,7 @@
 - `apps/api/src/common/pdf-date.ts`: `fmtPdfDate(val)`
 - `apps/api/src/common/pdf-how-to-pay.tsx`: `PdfHowToPay({…})`
 - `apps/api/src/common/pdf-letterhead.ts`: `loadPdfLetterhead(prisma, storage, logger)`
+- `apps/api/src/common/pdf-money.ts`: `fmtPdfMoney(n)`
 - `apps/api/src/common/pg-session.ts`: `APP_SESSION_TIME_ZONE_SQL`, `utcPoolConfig(config)`
 - `apps/api/src/common/pricing-rules-ready.ts`: `pricingRulesNotReady()`, `assertOrderUnitSwitchAllowed()`, `assertTierRulesAllowed(rules)`
 - `apps/api/src/common/prisma-unique.ts`: `interface UniqueViolationConstraints`, `uniqueViolationConstraints(e)`, `uniqueViolationOn(e, needle, opts)`, `describeUniqueViolation(e)`
@@ -74,7 +75,7 @@
 - `apps/api/src/common/sentry-redact.ts`: `redactKeyPath(url)`, `redactSentryEvent(event)`
 - `apps/api/src/common/shipping.ts`: `interface CarrierOption`, `CARRIERS`, `normalizeCarrier(carrier?)`, `getTrackingUrl(carrier?, trackingNumber?)`, `carrierLabel(carrier?)`
 - `apps/api/src/common/signed-token.ts`: `mintSignedToken(secret)`, `verifySignedToken(token, secret)`, `hashSignedToken(token)`
-- `apps/api/src/common/staff-only-fields.ts`: `CUSTOMER_ORDER_FIELDS`, `CUSTOMER_ORDER_ITEM_FIELDS`, `CUSTOMER_INVOICE_FIELDS`, `CUSTOMER_INVOICE_ITEM_FIELDS`, `CUSTOMER_PAYMENT_FIELDS`, `interface CustomerOrderOptions`, `pickCustomerInvoiceFields(invoice, opts)`, `customerInvoiceList(rows, isCustomer)`, `toCustomerOrder(order, opts)`, `orderFor(user, order, opts)`, `ordersFor(user, rows, opts)`, `invoiceDetailFor(user, detail)`, `pickCustomerOrderFields(order, opts)`
+- `apps/api/src/common/staff-only-fields.ts`: `CUSTOMER_ORDER_FIELDS`, `CUSTOMER_ORDER_ITEM_FIELDS`, `CUSTOMER_INVOICE_FIELDS`, `CUSTOMER_INVOICE_ITEM_FIELDS`, `CUSTOMER_PAYMENT_FIELDS`, `interface CustomerOrderOptions`, `isCustomerVisiblePayment(p)`, `CUSTOMER_VISIBLE_PAYMENT_WHERE`, `pickCustomerInvoiceFields(invoice, opts)`, `customerInvoiceList(rows, isCustomer)`, `toCustomerOrder(order, opts)`, `orderFor(user, order, opts)`, `ordersFor(user, rows, opts)`, `invoiceDetailFor(user, detail)`, `pickCustomerOrderFields(order, opts)`
 - `apps/api/src/common/stock-count-seed-state.ts`: `type StockCountSeedState`, `interface StockCountSeedColumns`, `stockCountSeedState(row)`
 - `apps/api/src/common/stock-tx.ts`: `boundedTenantTx(prisma, fn, opts?)`, `stockTxBounded(prisma, label, fn, opts?)`
 - `apps/api/src/common/tax-rate.ts`: `taxRateFractionFrom(stored)`, `taxRatePercentFrom(stored)`, `configuredTaxRatePercent(prisma)`, `configuredTaxRateFraction(prisma)`, `currentTaxRate(systemConfig)`, `effectiveTaxRateFromTotals(tax, subtotal, isTaxExempt, base)`
