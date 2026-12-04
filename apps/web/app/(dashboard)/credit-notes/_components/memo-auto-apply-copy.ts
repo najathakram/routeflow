@@ -29,8 +29,6 @@ export interface Origin {
 
 export interface AfterSaveCopy {
   lines: string[];
-  /** "Use on INV-n instead": only when the credit did not reach the origin and the apply dialog and server take it. */
-  useOnInstead: Origin | null;
 }
 
 /** Unpaid invoices exist but none may take a credit now: the credit stays on the account, and why. */
@@ -55,8 +53,9 @@ function usedLine(
 
 /**
  * After an AMOUNT save with the setting ON and a pass that ran (`enabled`, not `failed`). The pass alone placed the
- * credit, so "(oldest first)" is always true. R-1619: "wasn't used on INV-n" and "Use on INV-n instead" appear only when
- * `offersUseOn(origin.status)`; a paid origin is never named.
+ * credit, so "(oldest first)" is always true. R-1619: "wasn't used on INV-n" appears only when `offersUseOn(origin.status)`;
+ * a paid origin is never named. No "Use on INV-n instead" (R-1657): a memo the pass fully applied cannot be applied
+ * again, and one it left credit on has an invoice the pass skipped, which a hand apply would be refused on too.
  */
 export function amountAfterSave(args: {
   result: MemoAutoApplyResult;
@@ -68,7 +67,6 @@ export function amountAfterSave(args: {
   const lines: string[] = [];
   const parts = placed(result);
   const originOpen = !!origin && offersUseOn(origin.status);
-  let useOnInstead: Origin | null = null;
 
   if (parts.length > 0) {
     lines.push(usedLine(creditNoteNumber, parts, true));
@@ -78,7 +76,6 @@ export function amountAfterSave(args: {
       if (result.remaining <= 0.001) {
         // the pass ran out of credit before it reached INV-n: older invoices took it all
         lines.push(`It wasn't used on ${origin.invoiceNumber} because older invoices are unpaid.`);
-        useOnInstead = origin;
       } else {
         // money is left over, so the pass SKIPPED INV-n (held or blocked); applying to it by hand would be refused
         // too (409 ORDER_REVIEW_REQUIRED), so nothing is offered (R-1627, the R-1619 class)
@@ -96,7 +93,7 @@ export function amountAfterSave(args: {
     lines.push(`${creditNoteNumber} is on ${customerName}'s account.`);
     lines.push(heldBack(customerName));
   }
-  return { lines, useOnInstead };
+  return { lines };
 }
 
 /**

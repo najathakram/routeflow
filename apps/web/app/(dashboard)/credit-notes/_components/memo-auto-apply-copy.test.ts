@@ -62,14 +62,16 @@ describe("amountAfterSave", () => {
 
   describe("given from INV-n", () => {
     const open = { id: "id-n", invoiceNumber: "INV-n", status: "SENT" };
-    it("older invoices took it: 'wasn't used on INV-n' and 'Use on INV-n instead'", () => {
+    // R-1657: remaining 0 means the memo is fully APPLIED; the memo page opens Apply only for an ISSUED memo and has no
+    // unapply, so "Use on INV-n instead" is a dead end and no target is returned at all.
+    it("older invoices took it: 'wasn't used on INV-n', and no 'Use on' target exists", () => {
       const out = amountAfterSave({
         ...base,
         origin: open,
         result: result({ applications: [app("INV-old", 30), app("INV-x", 10)] }),
       });
       expect(out.lines).toContain("It wasn't used on INV-n because older invoices are unpaid.");
-      expect(out.useOnInstead).toBe(open);
+      expect(out).not.toHaveProperty("useOnInstead");
     });
     // R-1627 MUST-FIX 1 (R-1619 class): money left over means the pass SKIPPED INV-n (held or blocked), not that it ran
     // out, and applyToInvoice(INV-n) would answer 409 ORDER_REVIEW_REQUIRED. Offer nothing, say why.
@@ -80,21 +82,20 @@ describe("amountAfterSave", () => {
         result: result({ applications: [app("INV-old", 30)], remaining: 10 }),
       });
       expect(out.lines.join(" ")).not.toMatch(/because older invoices are unpaid/);
-      expect(out.useOnInstead).toBeNull();
       expect(out.lines).toEqual([
         "CN-9 was used on INV-old, $30.00.",
         "$10.00 is still on Acme's account.",
         "INV-n can't take a credit right now (for example, a price review is open on it).",
       ]);
     });
-    it("R-1627: the pass ran out (remaining 0) before INV-n: 'wasn't used' and 'Use on INV-n instead' stay", () => {
+    it("R-1627: the pass ran out (remaining 0) before INV-n: the 'wasn't used' line stays, with no Use on target (R-1657)", () => {
       const out = amountAfterSave({
         ...base,
         origin: open,
         result: result({ applications: [app("INV-old", 40)], remaining: 0 }),
       });
       expect(out.lines).toContain("It wasn't used on INV-n because older invoices are unpaid.");
-      expect(out.useOnInstead).toBe(open);
+      expect(out).not.toHaveProperty("useOnInstead");
     });
     it("it reached INV-n: no 'wasn't used' line", () => {
       const out = amountAfterSave({
@@ -105,7 +106,6 @@ describe("amountAfterSave", () => {
         }),
       });
       expect(out.lines.join(" ")).not.toMatch(/wasn't used/);
-      expect(out.useOnInstead).toBeNull();
     });
     // R-1619 / T11: a paid origin is never named
     it.each(["PAID", undefined])("a %s origin is never named", (status) => {
@@ -115,7 +115,6 @@ describe("amountAfterSave", () => {
         result: result({ applications: [app("INV-old", 30)], remaining: 10 }),
       });
       expect(out.lines.join(" ")).not.toMatch(/INV-n/);
-      expect(out.useOnInstead).toBeNull();
     });
     it("unpaid invoices exist but every one is held or blocked: the credit stays, with the reason, never 'no unpaid invoices' (n-2)", () => {
       const out = amountAfterSave({ ...base, origin: open, result: result({ remaining: 40 }) });
@@ -124,7 +123,6 @@ describe("amountAfterSave", () => {
         "Acme's unpaid invoices can't take a credit right now (for example, a price review is open on them), so it stays on the account.",
       ]);
       expect(out.lines.join(" ")).not.toMatch(/no unpaid invoices|INV-n/);
-      expect(out.useOnInstead).toBeNull(); // the same hold would refuse it
     });
   });
 });

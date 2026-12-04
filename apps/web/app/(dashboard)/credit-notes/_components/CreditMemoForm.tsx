@@ -439,14 +439,12 @@ export function CreditMemoForm({
             </p>
           )}
           <div className="flex justify-end gap-2 pt-2">
-            {(amountCopy ? amountCopy.useOnInstead : offerUseOn) && (
+            {!amountCopy && offerUseOn && (
               <a
                 className="inline-flex items-center text-brand-600 underline"
                 href={`/credit-notes/${amountDone.id}?applyTo=${amountDone.invoiceId}`}
               >
-                {amountCopy
-                  ? `Use on ${amountDone.invoiceNumber} instead`
-                  : `Use on ${amountDone.invoiceNumber}`}
+                {`Use on ${amountDone.invoiceNumber}`}
               </a>
             )}
             {(amountCopy || !offerUseOn) && (

@@ -1680,7 +1680,7 @@ describe("PR-3d: Automatically apply credits, the memo form's words", () => {
       expect(screen.getByText("CN-0009 was used on INV-090, $50.00.")).toBeTruthy();
       expect(screen.getByRole("link", { name: "View credit memo" })).toBeTruthy();
     });
-    it("given from an OPEN INV-104 that older invoices took: 'wasn't used on' plus 'Use on INV-104 instead'", () => {
+    it("given from an OPEN INV-104 that older invoices took: 'wasn't used on', no Use on (the memo is fully applied), View credit memo (R-1657)", () => {
       mockAutoApplyOn = true;
       seedInvoice([invLine()], [OLD, NEWER]);
       saveAmount(pass({ applications: [app("INV-090", 50, "inv-0")] }), {
@@ -1689,9 +1689,10 @@ describe("PR-3d: Automatically apply credits, the memo form's words", () => {
       expect(
         screen.getByText("It wasn't used on INV-104 because older invoices are unpaid."),
       ).toBeTruthy();
-      expect(
-        screen.getByRole("link", { name: "Use on INV-104 instead" }).getAttribute("href"),
-      ).toBe("/credit-notes/cn-9?applyTo=inv-1");
+      expect(screen.queryByRole("link", { name: /^use on/i })).toBeNull();
+      expect(screen.getByRole("link", { name: "View credit memo" }).getAttribute("href")).toBe(
+        "/credit-notes/cn-9",
+      );
     });
     it("R-1627: given from an open INV-104 the pass skipped (money left over): no Use on, a held-back line", () => {
       mockAutoApplyOn = true;
