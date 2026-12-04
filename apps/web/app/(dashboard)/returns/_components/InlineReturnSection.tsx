@@ -150,6 +150,9 @@ export interface InlineReturnSectionProps {
   quoteWhenEmpty?: boolean;
   /** B1660 PR-3b: other words for three labels; every default is today's. */
   copy?: { heading?: string; reasonLabel?: string; working?: string };
+  /** B1660 PR-3b (R-1525 M-1): draw the product search results in the page flow instead of as a dropdown laid over what is
+   *  below. For a host whose scroll area would clip the dropdown (the credit memo form). Omitted = the dropdown, as always. */
+  resultsInFlow?: boolean;
 }
 
 /** A line the operator chose "Return only what was bought" for: what its rows held before, so choosing the other option
@@ -181,6 +184,7 @@ export function InlineReturnSection({
   quoteMutation,
   quoteWhenEmpty,
   copy,
+  resultsInFlow = false,
 }: InlineReturnSectionProps) {
   const { data: entryOrder } = useOrder(entryOrderId ?? "");
   // R7b 3.1: a counter sale's reasons read in register words (same enum values)
@@ -533,7 +537,12 @@ export function InlineReturnSection({
           </div>
         )}
         {!locked && productSearch.trim().length > 1 && (productResults?.data?.length ?? 0) > 0 && (
-          <div className="absolute z-10 mt-1 w-full rounded-lg border border-surface-border bg-white shadow-card">
+          <div
+            className={cn(
+              "mt-1 w-full rounded-lg border border-surface-border bg-white shadow-card",
+              !resultsInFlow && "absolute z-10",
+            )}
+          >
             {productResults!.data.map(
               (p: { id: string; name: string; unit?: string; unitsPerBox?: number | null }) => (
                 <button

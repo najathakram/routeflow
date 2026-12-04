@@ -211,6 +211,24 @@ describe("SA lens ruling: the customer picker keeps the contact name, as the old
   });
 });
 
+describe("R-1525 M-1: the product results are in flow inside the scroll area, not an absolute list it would clip", () => {
+  it("the memo form's results sit in the scroll area and are not absolutely positioned", async () => {
+    renderForm();
+    fireEvent.change(screen.getByLabelText(/add another product/i), { target: { value: "wid" } });
+    const row = await screen.findByRole("button", { name: "Widget" });
+    const list = row.parentElement as HTMLElement;
+    expect(list.className).not.toContain("absolute");
+    expect(list.closest(".overflow-y-auto")).toBeTruthy();
+  });
+
+  it("every other host keeps the dropdown list (the shared default is unchanged)", async () => {
+    renderWithProviders(<InlineReturnSection customerId="cust-1" />);
+    fireEvent.change(screen.getByLabelText(/add another product/i), { target: { value: "wid" } });
+    const row = await screen.findByRole("button", { name: "Widget" });
+    expect((row.parentElement as HTMLElement).className).toContain("absolute");
+  });
+});
+
 describe("R-1578 NIT 4: switching customer after a no-sales customer starts on Products again", () => {
   it("quotes the new customer without a click on Products", () => {
     mockCustomerList = [

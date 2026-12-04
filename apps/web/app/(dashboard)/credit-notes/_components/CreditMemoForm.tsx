@@ -343,7 +343,6 @@ export function CreditMemoForm({
                     setSec(null);
                     setMode("products");
                     setNoProducts(null);
-                    setNoProducts(null);
                   }}
                 >
                   <X className="h-4 w-4" />
@@ -427,6 +426,7 @@ export function CreditMemoForm({
                     quoteMutation={quoteMutation}
                     quoteWhenEmpty
                     copy={SECTION_COPY}
+                    resultsInFlow
                     onStateChange={(s) => {
                       reasonRef.current = s.captureReason;
                       setSec(s);
