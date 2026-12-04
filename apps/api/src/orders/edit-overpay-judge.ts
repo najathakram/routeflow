@@ -7,6 +7,7 @@ import {
   roundMoney,
 } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { assertEditReachesInvoices } from "../invoices/invoice-order-match";
 import { withOrderBillingLock } from "../invoices/order-billing-lock";
 import { writtenOffInvoiceOf } from "../invoices/written-off-rule";
 import { shouldSkipInPlaceResync } from "./merge-idempotency";
@@ -217,7 +218,7 @@ export async function judgeEditTail(
   tx: any,
   orderId: string,
   edit: {
-    heldItems: ReadonlyArray<{ qty?: unknown; invoicedQty?: unknown }>;
+    heldItems: ReadonlyArray<{ id?: string; qty?: unknown; invoicedQty?: unknown }>;
     postDeliveryEdit: boolean;
     role: string | undefined;
     /** SA-956: the Order's total before the edit wrote (read by `lockEditedOrder`). */
@@ -230,6 +231,10 @@ export async function judgeEditTail(
 ): Promise<boolean> {
   const skip = edit.postDeliveryEdit && shouldSkipInPlaceResync(edit.heldItems);
   const staffEdit = edit.role === UserRole.OPERATOR || edit.role === UserRole.TENANT_ADMIN;
+  // B1659: EVERY post-delivery edit (routed by status, the carrier or a held line; skipped or not) must reach the
+  // order's invoices or is refused here, before the overpay judge: a skipped edit never reaches its `resync` scope.
+  if (edit.postDeliveryEdit)
+    await assertEditReachesInvoices(tx, deps.tenantId, orderId, edit.heldItems, edit.role);
   await assertEditCannotOverpay(deps, tx, orderId, {
     resync: edit.postDeliveryEdit && !skip, // the in-place re-sync will restate the invoices
     // A staff edit may reach the DRAFT partials whenever no rebuild restates the invoices (skipped, or the
