@@ -1,5 +1,6 @@
 import { ConflictException, Logger } from "@nestjs/common";
 import { InvoiceStatus, UserRole } from "@prisma/client";
+import type { OrderEditNextStep } from "@routeflow/types";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { shouldSkipInPlaceResync } from "../orders/merge-idempotency";
 import { withOrderBillingLock } from "./order-billing-lock";
@@ -32,13 +33,17 @@ export interface ReachAnswer {
   reach: OrderInvoiceReach;
   invoiceId?: string;
   reason?: OutOfStepReason;
+  nextStep?: OrderEditNextStep;
 }
 
 /** An order line as the reach rule reads it: the HELD (pre-write) row, so an edit's own quantities never trip it. */
 export type ReachLine = { id?: string; qty?: unknown; invoicedQty?: unknown };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- an invoice item row (orderItemId, productId, systemKind, description, qty)
-type ReachInvoice = { id: string; items?: Array<Record<string, any>> | null };
+type ReachInvoice = { id: string; status?: string; items?: Array<Record<string, any>> | null };
+
+type ReachArgs = ReadonlyArray<ReachInvoice>;
+type LiveLines = ReadonlyArray<{ name?: string | null }>;
 
 const QTY_EPSILON = 0.001;
 
@@ -52,9 +57,29 @@ const QTY_EPSILON = 0.001;
  *   every held line's linked billed quantity equals its invoicedQty: the remainder create bills the rest at delivery.
  * - OUT_OF_STEP: anything else.
  */
-export function judgeOrderInvoiceReach(
-  invoices: ReadonlyArray<ReachInvoice>,
-  liveLines: ReadonlyArray<{ name?: string | null }>,
+export const judgeOrderInvoiceReach = (...args: Parameters<typeof reachOf>): ReachAnswer => {
+  const a = reachOf(...args);
+  return a.reach === "OUT_OF_STEP" ? { ...a, nextStep: refusalNextStep(a, args[0], args[1]) } : a;
+};
+
+/** Update from order only where it cures the refusal: a DRAFT's COUNT_MISMATCH, or its order-like UNLINKED_LINE (lens-1636). */
+export function refusalNextStep(
+  a: ReachAnswer,
+  invoices: ReachArgs,
+  liveLines: LiveLines,
+): OrderEditNextStep {
+  const at = invoices.find((i) => i.id === a.invoiceId);
+  if (at?.status !== InvoiceStatus.DRAFT) return "CHANGE_INVOICE";
+  const isOrderLine = orderLineTest(liveLines);
+  const orderLike = (at.items ?? []).some((it) => !it.orderItemId && isOrderLine(it));
+  return a.reason === "COUNT_MISMATCH" || (a.reason === "UNLINKED_LINE" && orderLike)
+    ? "UPDATE_FROM_ORDER"
+    : "CHANGE_INVOICE";
+}
+
+function reachOf(
+  invoices: ReachArgs,
+  liveLines: LiveLines,
   heldLines: ReadonlyArray<ReachLine>,
 ): ReachAnswer {
   if (invoices.length === 0) return { reach: "NO_INVOICE" };
@@ -94,7 +119,10 @@ export function judgeOrderInvoiceReach(
     if (Math.abs((b?.qty ?? 0) - Number(li.invoicedQty ?? 0)) > QTY_EPSILON)
       return {
         reach: "OUT_OF_STEP",
-        invoiceId: b?.invoiceId ?? invoices[0].id,
+        invoiceId:
+          invoices.find((i) => i.status === InvoiceStatus.DRAFT)?.id ??
+          b?.invoiceId ??
+          invoices[0].id,
         reason: "COUNT_MISMATCH",
       };
   }
@@ -126,6 +154,7 @@ export async function orderInvoiceReach(
     orderBy: [{ createdAt: "asc" }, { invoiceNumber: "asc" }],
     select: {
       id: true,
+      status: true,
       items: {
         select: {
           orderItemId: true,
@@ -149,6 +178,8 @@ export async function orderInvoiceReach(
 export const OUT_OF_STEP_EDIT_COPY = {
   staff:
     "Not saved. This order's invoice doesn't match its items, so this change can't reach it. Open the invoice and update it from the order, then save again.",
+  staffChange:
+    "Not saved. Changes to this order can't reach its invoices. Make the change on the invoice itself.",
   driver:
     "This change can't be saved from the route. Ask the office to update this order. Your stop isn't affected.",
   buyer: "We couldn't change this order. Contact your supplier to update it.",
@@ -166,18 +197,25 @@ export const OUT_OF_STEP_SEND_MESSAGE =
 export const OUT_OF_STEP_SEND_AFTER_EMAIL_MESSAGE =
   "This invoice stopped matching its order while its email was being sent. The customer received the email; nothing was marked sent. Update it from the order, then send it again.";
 
-export function editCopyFor(role: string | undefined): string {
+export function editCopyFor(role: string | undefined, nextStep?: OrderEditNextStep): string {
   if (role === UserRole.DRIVER) return OUT_OF_STEP_EDIT_COPY.driver;
   if (role === UserRole.CUSTOMER) return OUT_OF_STEP_EDIT_COPY.buyer;
-  return OUT_OF_STEP_EDIT_COPY.staff;
+  return nextStep === "CHANGE_INVOICE"
+    ? OUT_OF_STEP_EDIT_COPY.staffChange
+    : OUT_OF_STEP_EDIT_COPY.staff;
 }
 
-const outOfStepError = (message: string, at?: { invoiceId?: string; reason?: string }) =>
+const outOfStepError = (
+  message: string,
+  at?: { reach?: OrderInvoiceReach; invoiceId?: string; reason?: string },
+  nextStep?: OrderEditNextStep,
+) =>
   new ConflictException({
     code: API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW,
     message,
     ...(at?.invoiceId ? { invoiceId: at.invoiceId } : {}),
     ...(at?.reason ? { reason: at.reason } : {}),
+    ...(nextStep ? { nextStep } : {}),
   });
 
 /**
@@ -195,7 +233,8 @@ export async function assertEditReachesInvoices(
 ): Promise<ReachAnswer> {
   await withOrderBillingLock(tx, tenantId, orderId);
   const answer = await orderInvoiceReach(tx, orderId, heldLines);
-  if (answer.reach === "OUT_OF_STEP") throw outOfStepError(editCopyFor(role), answer);
+  if (answer.reach === "OUT_OF_STEP")
+    throw outOfStepError(editCopyFor(role, answer.nextStep), answer, answer.nextStep);
   return answer;
 }
 
@@ -215,12 +254,18 @@ export async function assertDoorReachesInvoices(
     select: { id: true, qty: true, invoicedQty: true },
   });
   const answer = await orderInvoiceReach(tx, orderId, held);
-  if (answer.reach === "OUT_OF_STEP") throw outOfStepError(OUT_OF_STEP_EDIT_COPY.staff, answer);
+  if (answer.reach === "OUT_OF_STEP")
+    throw outOfStepError(editCopyFor(undefined, answer.nextStep), answer, answer.nextStep);
   const batchDraft = await tx.invoice.findFirst({
     where: { orderId, status: InvoiceStatus.DRAFT, deliveryBatchId: { not: null } },
     select: { id: true },
   });
-  if (batchDraft) throw outOfStepError(OUT_OF_STEP_EDIT_COPY.staff, { invoiceId: batchDraft.id });
+  if (batchDraft)
+    throw outOfStepError(
+      OUT_OF_STEP_EDIT_COPY.staffChange,
+      { reach: "OUT_OF_STEP", invoiceId: batchDraft.id },
+      "CHANGE_INVOICE",
+    );
 }
 
 /**

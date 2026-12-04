@@ -301,6 +301,17 @@ describeDb("B1659: a door add-on asks the reach rule before it writes", () => {
     );
   }, 60_000);
 
+  it("N-5 (lens-1636): the refusal on a batch DRAFT names CHANGE_INVOICE, in the invoice-editor words", async () => {
+    const s = await seed({ batch: true });
+    const err: any = await approve(s.crId).catch((e) => e);
+    // Wrong value on master: no nextStep, and the "update it from the order" sentence the sheet refuses (BATCH).
+    expect({ nextStep: err?.response?.nextStep, message: err?.response?.message }).toEqual({
+      nextStep: "CHANGE_INVOICE",
+      message:
+        "Not saved. Changes to this order can't reach its invoices. Make the change on the invoice itself.",
+    });
+  }, 60_000);
+
   it("A-17 a door add-on on a lone 6-of-10 partial DRAFT: saved, the DRAFT stays the partial, the add-on un-invoiced", async () => {
     const s = await seed({ batch: false });
     await approve(s.crId);
