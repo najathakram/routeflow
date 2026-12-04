@@ -241,6 +241,55 @@ describe("InlineReturnsService", () => {
     expect(prisma.order.findFirst).not.toHaveBeenCalled();
   });
 
+  // B1660 PR-3a test 15: the door. No door = gated (fail closed); "credit-memo" skips ONLY the add-on check.
+  describe("B1660: the engine door", () => {
+    let quoteFn: jest.Mock;
+    beforeEach(() => {
+      addonService.hasAddon.mockResolvedValue(false);
+      quoteFn = jest.fn().mockResolvedValue({ total: 30 });
+      (quoteService as any).quote = quoteFn;
+    });
+
+    it("capture and quote called with no door are gated (fail closed)", async () => {
+      await expect(service.capture(CAPTURE_DTO as any, OPERATOR)).rejects.toThrow(
+        ForbiddenException,
+      );
+      await expect(service.quote(CAPTURE_DTO as any, OPERATOR)).rejects.toThrow(ForbiddenException);
+      expect(quoteFn).not.toHaveBeenCalled();
+      expect(prisma.order.findFirst).not.toHaveBeenCalled();
+    });
+
+    it("with the door credit-memo, quote and capture skip the add-on check and run", async () => {
+      await expect(service.quote(CAPTURE_DTO as any, OPERATOR, "credit-memo")).resolves.toEqual({
+        total: 30,
+      });
+      expect(quoteFn).toHaveBeenCalledWith(CAPTURE_DTO, OPERATOR);
+      await service.capture(CAPTURE_DTO as any, OPERATOR, "credit-memo");
+      expect(prisma.return.create).toHaveBeenCalled();
+      expect(addonService.hasAddon).not.toHaveBeenCalled();
+    });
+
+    it("with the door credit-memo every other check still runs: CUSTOMER refused, another customer's order refused", async () => {
+      await expect(service.quote(CAPTURE_DTO as any, CUSTOMER, "credit-memo")).rejects.toThrow(
+        ForbiddenException,
+      );
+      await expect(service.capture(CAPTURE_DTO as any, CUSTOMER, "credit-memo")).rejects.toThrow(
+        ForbiddenException,
+      );
+      prisma.order.findFirst.mockResolvedValue({
+        id: "ord-carrying",
+        customerId: "cust-OTHER",
+        total: 1000,
+        status: "PENDING",
+        routeRunId: "run-1",
+      });
+      await expect(
+        service.capture(CAPTURE_DTO as any, OPERATOR, "credit-memo"),
+      ).rejects.toMatchObject({ response: { code: "INLINE_RETURN_ORDER_CUSTOMER_MISMATCH" } });
+      expect(prisma.return.create).not.toHaveBeenCalled();
+    });
+  });
+
   // ─── happy path: capture + immediate issue ──────────────────────────────────
 
   it("captures, restocks, reverses the ledger, and issues a $30.00 standalone credit note — one commit each", async () => {

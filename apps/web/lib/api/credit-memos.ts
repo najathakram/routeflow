@@ -13,22 +13,9 @@ import type {
   QuoteInlineReturnRequest,
 } from "@routeflow/types";
 
-// PR-3a: replace with @routeflow/types once fix/b1660-credit-memo-engine-door lands
-export interface CreditMemoQuoteChunk extends InlineReturnQuoteChunk {
-  sourceInvoiceNumber?: string | null;
-  /** In pieces. 0 = already credited in full; null = no source line (never sold). */
-  leftToCredit?: number | null;
-  /** The server's default for "Back on the shelf". */
-  restockDefault?: boolean;
-}
-
-// PR-3a: replace with @routeflow/types once fix/b1660-credit-memo-engine-door lands
-export interface CreditMemoQuote extends Omit<InlineReturnQuoteResponse, "chunks"> {
-  chunks: CreditMemoQuoteChunk[];
-  /** null or absent = no products to credit: the form lands on "Just an amount". */
-  carryingOrderId?: string | null;
-  noProductsReason?: "NO_SALES" | "ORDERLESS_INVOICES" | null;
-}
+// PR-3a put the memo fields (carryingOrderId, noProductsReason, leftToCredit, restockDefault, sourceInvoiceNumber) on the shared quote types.
+export type CreditMemoQuote = InlineReturnQuoteResponse;
+export type CreditMemoQuoteChunk = InlineReturnQuoteChunk;
 
 /** POST /credit-memos/quote: read-only, customer-scoped. `reason` lets the server's restock default follow it. */
 export function useCreditMemoQuote() {

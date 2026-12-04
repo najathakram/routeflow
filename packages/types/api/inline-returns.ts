@@ -38,6 +38,8 @@ export interface QuoteInlineReturnItem {
   creditUnitPrice?: number;
   /** #2695: why — required with `creditUnitPrice`, trimmed, ≤ 200 characters. */
   overrideReason?: string;
+  /** B1660: the capture's per-item reason; the quote reads it only for `restockDefault`. */
+  reason?: ReturnReason;
 }
 
 export interface QuoteInlineReturnRequest {
@@ -56,6 +58,8 @@ export interface QuoteInlineReturnRequest {
    *  set the edit's dry run uses. Must be this customer's own order (400 `SOURCE_SALE_INVALID`). The client never sends
    *  invoice ids. */
   editingOrderId?: string;
+  /** B1660: the capture's reason (the items' fallback); the quote reads it only for `restockDefault`. */
+  reason?: ReturnReason;
 }
 
 // ─── Request: POST /returns/inline/capture ───────────────────────────────────────
@@ -190,6 +194,13 @@ export interface InlineReturnQuoteChunk {
    *  us. The server credits such a chunk with no sales tax and does not add it to stock; the screen reads this to say "Not added
    *  to stock". True or false on every chunk from this API; absent only from an older one. Never sent by the client. */
   neverSold?: boolean;
+  /** B1660: the source invoice's number (null: no source line). Quote only; absent from an older API. */
+  sourceInvoiceNumber?: string | null;
+  /** B1660: pieces the source line can still be credited, from the capture's own per-line counter (0 = already credited in
+   *  full; null = no source line). Quote only; absent from an older API. */
+  leftToCredit?: number | null;
+  /** B1660: the restock the capture defaults to: off for Damaged or Bad quality, always off for never-sold goods. Quote only. */
+  restockDefault?: boolean;
 }
 
 export interface InlineReturnQuoteBreakdown {
@@ -229,6 +240,11 @@ export interface InlineReturnQuoteResponse
   /** Per-productId sub-breakdown — same shape as the top-level totals, scoped to one
    *  requested item. */
   productBreakdown: Record<string, InlineReturnQuoteBreakdown>;
+  /** B1660: the order a Credit memo capture is carried on: the first matched sale's order, else the customer's newest order
+   *  that is not cancelled; null when the customer has none. Absent from an older API. */
+  carryingOrderId?: string | null;
+  /** B1660: why there is no carrying order (null when there is one): no sales at all, or invoices with no order behind them. */
+  noProductsReason?: "NO_SALES" | "ORDERLESS_INVOICES" | null;
 }
 
 // ─── Response: what POST /returns/inline/capture (and approve/reject/cancel) return ────
