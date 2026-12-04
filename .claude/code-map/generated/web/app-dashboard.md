@@ -24,6 +24,7 @@
 - `apps/web/app/(dashboard)/compliance/[categoryId]/page.tsx`: `RegulatedSectionPage()`
 - `apps/web/app/(dashboard)/compliance/page.tsx`: `CompliancePage()`
 - `apps/web/app/(dashboard)/credit-notes/[id]/_components/EditCreditNoteModal.tsx`: `EditCreditNoteModal({…})`
+- `apps/web/app/(dashboard)/credit-notes/[id]/_components/ReturnBackedNotice.tsx`: `ReturnBackedNotice({…})`
 - `apps/web/app/(dashboard)/credit-notes/[id]/_components/VoidCreditNoteDialog.tsx`: `VoidCreditNoteDialog({…})`
 - `apps/web/app/(dashboard)/credit-notes/[id]/page.tsx`: `CreditNoteDetailPage()`
 - `apps/web/app/(dashboard)/credit-notes/page.tsx`: `CreditNotesPage()`
@@ -413,6 +414,7 @@
 - `apps/web/app/(dashboard)/returns/_components/RefundSlipAction.tsx`: `RefundSlipAction({…})`
 - `apps/web/app/(dashboard)/returns/_components/RefundSlipView.tsx`: `RefundSlipView({…})`
 - `apps/web/app/(dashboard)/returns/_components/ReturnLineCountCell.tsx`: `ReturnLineCountCell({…})`
+- `apps/web/app/(dashboard)/returns/_components/UndoReturnSheet.tsx`: `type UndoAccess`, `useUndoReturnAccess(kind)`, `UNDO_ACCESS_COPY`, `REFUSED_COPY`, `UndoReturnSheet({…})`
 - `apps/web/app/(dashboard)/returns/_components/quote-failure.ts`: `QUOTE_FAILED_COPY`, `isQuoteFailure(err)`
 - `apps/web/app/(dashboard)/returns/_components/quote-guards.ts`: `walkInStoreCreditRefused(quote)`, `confirmRefusal(state)`
 - `apps/web/app/(dashboard)/returns/_components/refund-copy.ts`: `type RefundErrorKind`, `TERMINAL_REFUND_ERRORS`, `REFUND_COPY`, `WALK_IN_REFUND_LINE`, `refundErrorKind(err)`, `tenderFromPaidMethods(methods)`, `handBackLine(tender, amount)`, `type CreditContext`, `creditOutcomeLine(amount, context, customerName?)`, `takeBackCreditLabel(amount)`, `takeBackRefundLabel(amount)`, `refundedLine(tender, amount)`, `storeCreditAddedLine(amount)`, `handOverLine(tender)`, `TENDER_OPTIONS`
