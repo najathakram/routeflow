@@ -7,7 +7,10 @@
  *    pointing at a line that is not one of this order's live lines. NSF and hand-added fee lines are exempt.
  *  - COUNTER_DRIFT (high): what linked invoice lines bill differs from the line's invoicedQty.
  *  - OVER_BILLED (high): linked lines bill more than the line's quantity.
- *  - DELIVERED_UNBILLED (high): linked lines bill less than was delivered (no stop audit row is needed: S-29).
+ *  - DELIVERED_UNBILLED (high): linked lines bill less than was delivered, and ONLY once the order is DELIVERED (no stop
+ *    audit row is needed: S-29). Chair ruling 2026-12-04 (D-41d): `settleOrderInvoice` bills the remainder at DELIVERED, so
+ *    before that a delivered-but-unbilled line is a deliberate partial waiting for its remainder. Flagging it would
+ *    tell the office to bill it and the remainder would bill it twice. The other high codes read in any status.
  *  - LINE_MONEY_DIFF (medium): a fully billed line whose stored invoice-line subtotals do not sum to its own.
  *  - PARTIAL_OPEN (info): a line billed in part, the rest still to bill.
  *
@@ -82,6 +85,8 @@ export interface MismatchReport {
 }
 
 const EPS = 0.0005; // quantities are Decimal(10,3)
+/** The billing moment: `settleOrderInvoice` bills an order's remainder when it reaches DELIVERED. */
+const BILLING_MOMENT_STATUS = "DELIVERED";
 const n = (v: Num): number => Number(v ?? 0) || 0;
 
 /**
@@ -120,13 +125,14 @@ export function orderInvoiceMismatch(
     billed.set(it.orderItemId, b);
   }
 
+  const atBillingMoment = order.status === BILLING_MOMENT_STATUS;
   for (const l of order.lines) {
     const b = billed.get(l.id) ?? { qty: 0, money: 0, count: 0 };
     const qty = n(l.qty);
     const at = { orderItemId: l.id };
     if (Math.abs(b.qty - n(l.invoicedQty)) > EPS) add("COUNTER_DRIFT", at);
     if (b.qty > qty + EPS) add("OVER_BILLED", at);
-    if (b.qty + EPS < n(l.deliveredQty)) add("DELIVERED_UNBILLED", at);
+    if (atBillingMoment && b.qty + EPS < n(l.deliveredQty)) add("DELIVERED_UNBILLED", at);
     if (b.count > 0 && Math.abs(b.qty - qty) <= EPS) {
       if (Math.abs(roundMoney(b.money) - roundMoney(n(l.subtotal))) > 0.005)
         add("LINE_MONEY_DIFF", at);

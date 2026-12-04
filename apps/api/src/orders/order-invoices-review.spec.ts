@@ -301,10 +301,14 @@ describe("OrdersService.findOne — invoicesNeedReview (B1116)", () => {
   });
 
   describe("the shared out-of-step predicate (B1659 D-6: no stop audit row needed, class sweep S-29)", () => {
-    const stale = (items: Array<Record<string, unknown>>, invoicedQty: number) => [
+    const stale = (
+      items: Array<Record<string, unknown>>,
+      invoicedQty: number,
+      status = "DELIVERED", // DELIVERED_UNBILLED counts only at the billing moment (chair ruling, D-41d)
+    ) => [
       {
         id: "o-1",
-        status: "OUT_FOR_DELIVERY",
+        status,
         lineItems: [
           {
             id: "li-1",
@@ -346,6 +350,11 @@ describe("OrdersService.findOne — invoicesNeedReview (B1116)", () => {
     it("a delivered line on no invoice reads as the line-left-off reason", async () => {
       const { badge } = await read(stale([], 0));
       expect(badge).toEqual({ flagged: true, reason: ORDER_LINE_LEFT_OFF_MESSAGE });
+    });
+
+    it("D-41d twin: OUT_FOR_DELIVERY, a delivered line on no invoice, no audit row, no broken link: not flagged", async () => {
+      const { badge } = await read(stale([], 0, "OUT_FOR_DELIVERY"));
+      expect(badge).toEqual({ flagged: false });
     });
 
     it("an order in step stays unflagged", async () => {

@@ -82,7 +82,7 @@ describe("orderInvoiceMismatch (B1659 PR-D)", () => {
   it("D-2 prod shape, price difference, legacy NSF line", () => {
     const order: MismatchOrder = {
       id: "o2",
-      status: "OUT_FOR_DELIVERY",
+      status: "DELIVERED", // DELIVERED_UNBILLED counts only at the billing moment (chair ruling 2026-12-04, D-41d)
       lines: [
         line("l1", { subtotal: 10 }), // linked, billed at 12.00 -> LINE_MONEY_DIFF
         line("l2", { invoicedQty: 1, deliveredQty: 1 }), // billed by an unlinked product line -> COUNTER_DRIFT
@@ -115,6 +115,47 @@ describe("orderInvoiceMismatch (B1659 PR-D)", () => {
     );
     expect(r!.findings.find((f) => f.code === "LINE_MONEY_DIFF")?.severity).toBe("medium");
     expect(JSON.stringify(r)).not.toMatch(/x3|x4|Returned check|Delivery fee/);
+  });
+
+  it.each([
+    ["OUT_FOR_DELIVERY", null],
+    ["PARTIALLY_DELIVERED", null],
+    ["DELIVERED", ["DELIVERED_UNBILLED:l2"]],
+  ])(
+    "D-41d shape (an office partial, line 2 delivered and on no invoice) in %s: %p",
+    (status, expected) => {
+      const order: MismatchOrder = {
+        id: "o41",
+        status,
+        lines: [
+          line("l1", { qty: 5, deliveredQty: 5, invoicedQty: 5, subtotal: 50 }),
+          line("l2", { qty: 4, deliveredQty: 4, invoicedQty: 0, subtotal: 40 }),
+        ],
+      };
+      const invoices: MismatchInvoice[] = [
+        {
+          id: "i41",
+          status: "DRAFT",
+          items: [item("a", { orderItemId: "l1", productId: "p-l1", qty: 5, subtotal: 50 })],
+        },
+      ];
+      const r = orderInvoiceMismatch(order, invoices);
+      expect(r?.findings.map((f) => `${f.code}:${f.orderItemId}`) ?? null).toEqual(expected);
+      expect(r?.high ?? false).toBe(expected !== null);
+    },
+  );
+
+  it("the status gate touches only DELIVERED_UNBILLED: a lost link and counter drift read in any status", () => {
+    const order: MismatchOrder = {
+      id: "o42",
+      status: "OUT_FOR_DELIVERY",
+      lines: [line("l1", { qty: 1, deliveredQty: 1, invoicedQty: 1 })],
+    };
+    const invoices: MismatchInvoice[] = [
+      { id: "i42", status: "DRAFT", items: [item("a", { productId: "p-l1" })] },
+    ];
+    const codes = orderInvoiceMismatch(order, invoices)!.findings.map((f) => f.code);
+    expect(codes.sort()).toEqual(["BROKEN_LINK", "COUNTER_DRIFT"]);
   });
 
   it("a deliberate 6-of-10 partial and a draft with a fee line give no high finding", () => {

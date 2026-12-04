@@ -11,7 +11,7 @@ import { OutOfStepReportJob, outOfStepReportMode } from "./out-of-step-report.jo
 
 const staleOrder = {
   id: "ord-a",
-  status: "OUT_FOR_DELIVERY",
+  status: "DELIVERED",
   lineItems: [
     {
       id: "li-1",
@@ -73,7 +73,7 @@ describe("OutOfStepReportJob (B1659 D-4)", () => {
     const mail = sendPlatform.mock.calls[0][0];
     expect(mail).toMatchObject({ tenantId: null, to: "alerts@example.invalid" });
     expect(mail.text).toContain("DRAFT=1");
-    expect(mail.text).toContain("Tenant t-a, order ord-a (OUT_FOR_DELIVERY): DELIVERED_UNBILLED");
+    expect(mail.text).toContain("Tenant t-a, order ord-a (DELIVERED): DELIVERED_UNBILLED");
     expect(mail.text).toContain("inv-a DRAFT");
     expect(warn).toHaveBeenCalledTimes(1);
     expect(String(warn.mock.calls[0][0])).toMatch(

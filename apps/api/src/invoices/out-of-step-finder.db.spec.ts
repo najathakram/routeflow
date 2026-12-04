@@ -46,6 +46,68 @@ describeDb("B1659 D-3: the out-of-step finder", () => {
     await prisma?.$disconnect();
   });
 
+  /** An order in `status` with one billed line and one delivered line on no invoice, in an existing tenant. */
+  async function seedOrder(
+    t: { tenantId: string; customerId: string; productId: string },
+    status: string,
+    tag: string,
+  ) {
+    const { tenantId } = t;
+    const order = await prisma.order.create({
+      data: {
+        tenantId,
+        customerId: t.customerId,
+        orderNumber: `ORD-${tag}`,
+        status,
+        subtotal: 40,
+        total: 40,
+      } as any,
+    });
+    const line = (qty: number, invoicedQty: number) =>
+      prisma.orderItem.create({
+        data: {
+          orderId: order.id,
+          productId: t.productId,
+          qty,
+          deliveredQty: qty,
+          invoicedQty,
+          unitPrice: 10,
+          subtotal: qty * 10,
+          status: "CONFIRMED",
+          tenantId,
+        } as any,
+      });
+    const billedLine = await line(2, 2);
+    await line(2, 0); // delivered, on no invoice, and no stop audit row says so
+    const invoice = await prisma.invoice.create({
+      data: {
+        tenantId,
+        customerId: t.customerId,
+        orderId: order.id,
+        invoiceNumber: `INV-${tag}`,
+        status: "DRAFT",
+        subtotal: 20,
+        total: 20,
+        dueDate: new Date(),
+        items: {
+          create: [
+            {
+              description: `${NAME} item`,
+              productId: t.productId,
+              orderItemId: billedLine.id,
+              qty: 2,
+              unitPrice: 10,
+              subtotal: 20,
+              tenantId,
+            },
+          ],
+        },
+      } as any,
+    });
+    return { orderId: order.id, invoiceId: invoice.id };
+  }
+
+  /** A fresh test tenant with a customer and a product, and one DELIVERED stale order (the billing moment). */
   async function seedStale() {
     seq += 1;
     const slug = assertTestTenant(`qa-b1659d-${RUN}-${seq}`, "out-of-step-finder.db.spec.ts");
@@ -61,63 +123,15 @@ describeDb("B1659 D-3: the out-of-step finder", () => {
     const product = await prisma.product.create({
       data: { name: `${NAME} item`, unit: "ea", pricePerUnit: 10, tenantId } as any,
     });
-    const order = await prisma.order.create({
-      data: {
-        tenantId,
-        customerId: customer.id,
-        orderNumber: `ORD-${slug}`,
-        status: "OUT_FOR_DELIVERY",
-        subtotal: 40,
-        total: 40,
-      } as any,
-    });
-    const line = (qty: number, invoicedQty: number) =>
-      prisma.orderItem.create({
-        data: {
-          orderId: order.id,
-          productId: product.id,
-          qty,
-          deliveredQty: qty,
-          invoicedQty,
-          unitPrice: 10,
-          subtotal: qty * 10,
-          status: "CONFIRMED",
-          tenantId,
-        } as any,
-      });
-    const billedLine = await line(2, 2);
-    await line(2, 0); // delivered, on no invoice, and no stop audit row says so
-    const invoice = await prisma.invoice.create({
-      data: {
-        tenantId,
-        customerId: customer.id,
-        orderId: order.id,
-        invoiceNumber: `INV-${slug}`,
-        status: "DRAFT",
-        subtotal: 20,
-        total: 20,
-        dueDate: new Date(),
-        items: {
-          create: [
-            {
-              description: `${NAME} item`,
-              productId: product.id,
-              orderItemId: billedLine.id,
-              qty: 2,
-              unitPrice: 10,
-              subtotal: 20,
-              tenantId,
-            },
-          ],
-        },
-      } as any,
-    });
-    return { tenantId, orderId: order.id, invoiceId: invoice.id };
+    const t = { tenantId, customerId: customer.id, productId: product.id };
+    return { ...t, ...(await seedOrder(t, "DELIVERED", slug)), slug };
   }
 
   it("finds the order with no stop audit row, in its own tenant only", async () => {
     const a = await seedStale();
     const b = await seedStale();
+    // Same lines, same tenant, but still OUT_FOR_DELIVERY: the remainder is a pending partial, not out of step (D-41d).
+    const pending = await seedOrder(a, "OUT_FOR_DELIVERY", `${a.slug}-pending`);
     // Today's flag path is blind to it.
     expect(
       await tenantCtx.run(a.tenantId, () => invoicesNeedReview(prisma.forTenant(), a.orderId)),
@@ -129,13 +143,14 @@ describeDb("B1659 D-3: the out-of-step finder", () => {
     expect(out.found).toEqual([
       {
         orderId: a.orderId,
-        orderStatus: "OUT_FOR_DELIVERY",
+        orderStatus: "DELIVERED",
         high: true,
         reasons: ["DELIVERED_UNBILLED"],
         invoices: [{ id: a.invoiceId, status: "DRAFT" }],
       },
     ]);
     expect(JSON.stringify(out)).not.toContain(b.orderId);
+    expect(JSON.stringify(out)).not.toContain(pending.orderId);
     expect(JSON.stringify(out)).not.toContain(NAME);
     // Read-only: nothing on either tenant changed.
     expect(
