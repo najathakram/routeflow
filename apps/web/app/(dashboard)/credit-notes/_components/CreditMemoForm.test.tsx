@@ -906,12 +906,16 @@ function seedInvoice(
         productId: "prod-1",
         product: { id: "prod-1", name: "Widget" },
         description: "Widget",
+        qty: 3,
+        subtotal: 120,
       },
       {
         id: "ii-2",
         productId: "prod-2",
         product: { id: "prod-2", name: "Gadget" },
         description: "Gadget",
+        qty: 2,
+        subtotal: 80,
       },
     ],
   };
@@ -964,7 +968,7 @@ describe("PR-3c test 3: the quote and the capture carry the invoice's order", ()
 });
 
 describe("PR-3c test 4: changing the invoice drops nothing", () => {
-  it("None to an invoice: a line on it stays; a line not on it says 'Not on this invoice' and blocks Save", async () => {
+  it("None to an invoice: a line on it stays; a line not on it says it is not on the invoice and blocks Save", async () => {
     seedInvoice([invLine()]);
     renderForm();
     await addProduct("Widget");
@@ -973,8 +977,18 @@ describe("PR-3c test 4: changing the invoice drops nothing", () => {
     wait(DEBOUNCE);
     expect(lastQuoteDto().sourceOrderId).toBe("order-1");
     expect(screen.getAllByLabelText(/back on the shelf/i)).toHaveLength(2); // both products still there
-    expect(screen.getByText("Not on this invoice")).toBeTruthy();
+    // R-1612: the sentence names the product and the invoice and says what to do; Save stays off.
+    const words = screen.getByText(
+      "Gadget isn't on INV-104. Remove it, or set For invoice to None.",
+    );
+    expect(words.className).toContain("text-danger");
+    expect(screen.queryByText("Not on this invoice")).toBeNull();
     expect((giveButton() as HTMLButtonElement).disabled).toBe(true);
+    // ...and picking None clears it and turns Save back on.
+    fireEvent.change(forInvoice(), { target: { value: "" } });
+    wait(DEBOUNCE);
+    expect(screen.queryByText(/isn't on INV-104/)).toBeNull();
+    expect((giveButton() as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("an invoice back to None: the caps go and the lines are quoted again without the order", async () => {
@@ -1116,5 +1130,78 @@ describe("R-1610 M-1: 'Just an amount' keeps the form's invoice", () => {
       expect(names.join(" ")).toContain("INV-104");
       expect(names.join(" ")).not.toMatch(/INV-V|INV-D|INV-W/);
     }
+  });
+});
+
+// ─── R-1613 (#5061 forks): "For invoice" is locked while the amount pane confirms; the confirm names the invoice ─
+describe("R-1613: the invoice cannot change on the amount confirm step", () => {
+  function toConfirm() {
+    fireEvent.click(mode("Just an amount"));
+    fireEvent.change(screen.getByPlaceholderText("0.00"), { target: { value: "50" } });
+    fireEvent.change(screen.getByPlaceholderText(/reason/i), { target: { value: "Goodwill" } });
+    fireEvent.click(screen.getByRole("button", { name: /^continue$/i }));
+  }
+
+  it("names the invoice in the confirm, disables 'For invoice' there, and enables it again after Back", () => {
+    seedInvoice([invLine()]);
+    renderForm({ invoice: { id: "inv-1", invoiceNumber: "INV-104", orderId: "order-1" } });
+    wait(DEBOUNCE);
+    expect(forInvoice().disabled).toBe(false);
+    toConfirm();
+    expect(screen.getByText("Give Acme $50.00 credit for INV-104?")).toBeTruthy();
+    expect(forInvoice().disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: /^back$/i }));
+    expect(forInvoice().disabled).toBe(false);
+  });
+
+  it("is enabled again once the save is refused and the pane is back on its entry step", () => {
+    seedInvoice([invLine()]);
+    renderForm({ invoice: { id: "inv-1", invoiceNumber: "INV-104", orderId: "order-1" } });
+    wait(DEBOUNCE);
+    toConfirm();
+    fireEvent.click(screen.getByRole("button", { name: /^back$/i }));
+    fireEvent.click(mode("Products"));
+    expect(forInvoice().disabled).toBe(false);
+  });
+
+  it("with no invoice the confirm says nothing about one", () => {
+    seedInvoice([invLine()]);
+    renderForm();
+    wait(DEBOUNCE);
+    toConfirm();
+    expect(screen.getByText("Give Acme $50.00 credit?")).toBeTruthy();
+  });
+});
+
+// ─── pc-6 LOW 2 (#5061): "Credit specific lines" in Just an amount saves the line linkage ───────────────────────
+describe("'Credit specific lines': the save carries the picked lines", () => {
+  it("a picked invoice line goes out as items [{ invoiceItemId, amount }] and sets the amount", () => {
+    seedInvoice([invLine()]);
+    renderForm({ invoice: { id: "inv-1", invoiceNumber: "INV-104", orderId: "order-1" } });
+    wait(DEBOUNCE);
+    fireEvent.click(mode("Just an amount"));
+    expect(screen.getByText("Credit specific lines")).toBeTruthy();
+    fireEvent.click(screen.getAllByRole("checkbox")[0]); // Widget, line total 120
+    fireEvent.change(screen.getByPlaceholderText(/reason/i), { target: { value: "Goodwill" } });
+    fireEvent.click(screen.getByRole("button", { name: /^continue$/i }));
+    expect(screen.getByText("Give Acme $120.00 credit for INV-104?")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /^give credit$/i }));
+    expect(mockCnMutate.mock.calls[0][0]).toMatchObject({
+      invoiceId: "inv-1",
+      amount: 120,
+      items: [{ invoiceItemId: "ii-1", amount: 120 }],
+    });
+  });
+
+  it("with no line picked it is a lump sum: no items", () => {
+    seedInvoice([invLine()]);
+    renderForm({ invoice: { id: "inv-1", invoiceNumber: "INV-104", orderId: "order-1" } });
+    wait(DEBOUNCE);
+    fireEvent.click(mode("Just an amount"));
+    fireEvent.change(screen.getByPlaceholderText("0.00"), { target: { value: "50" } });
+    fireEvent.change(screen.getByPlaceholderText(/reason/i), { target: { value: "Goodwill" } });
+    fireEvent.click(screen.getByRole("button", { name: /^continue$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^give credit$/i }));
+    expect(mockCnMutate.mock.calls[0][0].items).toBeUndefined();
   });
 });

@@ -27,12 +27,18 @@ const EMPTY_FORM: CreateFormState = { amount: "", reason: "", expiresAt: "" };
 export function CreditAmountPane({
   customer,
   invoiceId,
+  invoiceNumber,
+  onConfirmingChange,
   onCancel,
   onCreated,
 }: {
   customer: { id: string; businessName: string; openBalance?: number };
   /** R-1610: the invoice the form's one "For invoice" field holds ("" = none). The pane has no picker of its own. */
   invoiceId: string;
+  /** R-1613: its number, named in the confirm sentence when an invoice is set. */
+  invoiceNumber?: string;
+  /** R-1613: told when the confirm step opens or closes, so the host can lock "For invoice" meanwhile. */
+  onConfirmingChange?: (confirming: boolean) => void;
   onCancel: () => void;
   onCreated: (creditNoteId: string) => void;
 }) {
@@ -42,6 +48,10 @@ export function CreditAmountPane({
   const [errors, setErrors] = React.useState<Partial<Record<keyof CreateFormState, string>>>({});
   const [confirming, setConfirming] = React.useState(false);
   const [refusal, setRefusal] = React.useState("");
+  React.useEffect(() => {
+    onConfirmingChange?.(confirming);
+    return () => onConfirmingChange?.(false);
+  }, [confirming, onConfirmingChange]);
   // Line linkage: which invoice lines this credit applies to (drives the regulated
   // ledger reversal). Keyed by invoiceItemId. Empty selection => lump-sum credit.
   const [lineSel, setLineSel] = React.useState<Record<string, boolean>>({});
@@ -157,7 +167,7 @@ export function CreditAmountPane({
     return (
       <div className="space-y-4">
         <p className="text-base font-semibold text-navy">
-          {`Give ${customer.businessName} ${fmt(amount)} credit?`}
+          {`Give ${customer.businessName} ${fmt(amount)} credit${invoiceId && invoiceNumber ? ` for ${invoiceNumber}` : ""}?`}
         </p>
         {owed !== undefined && amount > owed && (
           <p className="text-sm text-navy/80">
