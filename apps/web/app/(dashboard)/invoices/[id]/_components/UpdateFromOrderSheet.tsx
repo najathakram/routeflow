@@ -17,6 +17,7 @@ import { fmt } from "@/lib/formatting";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import {
   invoicePreviewOf,
+  outOfStepVerdict,
   isUnitAwareLine,
   parseUpdateFromOrderError,
   useApplyUpdateFromOrder,
@@ -205,7 +206,7 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
   // never from the local row census: a legacy shape comes back as all MATCH rows while the apply still fixes it (beta A1).
   // Only an explicit false counts as in step, so an answer without the field (an older api during a deploy) reads as out of step.
   const nothingToDo = !!p && !refusal && choosable.length === 0 && willAdd.length === 0;
-  const matches = nothingToDo && p?.outOfStep === false;
+  const matches = nothingToDo && outOfStepVerdict(p) === false;
   const nothingToChoose = nothingToDo && !matches;
   const choose = (key: string, c: UpdateFromOrderChoice) => setChoices((s) => ({ ...s, [key]: c }));
   const keepAll = () =>

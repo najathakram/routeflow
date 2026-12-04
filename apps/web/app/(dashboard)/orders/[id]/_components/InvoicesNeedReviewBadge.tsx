@@ -31,6 +31,21 @@ export function newestDraftId(
   return newest?.id ?? null;
 }
 
+/** "Flagged at stop completion by {who} on {when}", from the audit row; null when the flag was not raised at a stop. */
+export function flaggedAtStopLine(review?: OrderInvoicesNeedReview | null): string | null {
+  if (!review?.flaggedAtStop) return null;
+  const when = new Date(review.flaggedAtStop.at);
+  const at = Number.isNaN(when.getTime())
+    ? ""
+    : ` on ${when.toLocaleString("en-US", {
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      })}`;
+  return `Flagged at stop completion by ${review.flaggedAtStop.by}${at}`;
+}
+
 export function InvoicesNeedReviewBadge({
   review,
   draftInvoiceId,
@@ -47,18 +62,8 @@ export function InvoicesNeedReviewBadge({
   const lines = [
     outOfStep ? OUT_OF_STEP_BADGE_COPY[outOfStep.kind] : (review.reason ?? FALLBACK_REASON),
   ];
-  if (review.flaggedAtStop) {
-    const when = new Date(review.flaggedAtStop.at);
-    const at = Number.isNaN(when.getTime())
-      ? ""
-      : ` on ${when.toLocaleString("en-US", {
-          month: "short",
-          day: "numeric",
-          hour: "numeric",
-          minute: "2-digit",
-        })}`;
-    lines.push(`Flagged at stop completion by ${review.flaggedAtStop.by}${at}`);
-  }
+  const stopLine = flaggedAtStopLine(review);
+  if (stopLine) lines.push(stopLine);
   const badge = (
     <Badge
       variant="warning"

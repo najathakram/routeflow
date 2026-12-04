@@ -486,7 +486,7 @@ export default function OrderDetailPage() {
     localStatus === order.status ? localStatus : "",
     order.cancelBlockedReason === "WITH_CARRIER",
   );
-
+  const onSplit = access.invoiceActions && !isEditing ? setSplitInvoiceOpen : undefined;
   const changeRequests = order.changeRequests ?? [];
   const pendingChangeRequests = changeRequests.filter((cr) => cr.status === "PENDING");
 
@@ -1021,7 +1021,7 @@ export default function OrderDetailPage() {
               status={localStatus as BadgeStatus}
               fulfillPath={order?.fulfillPath}
             />
-            <OrderStaffFlags order={order} />
+            <OrderStaffFlags order={order} onSplit={onSplit} />
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-2.5 text-sm text-navy/70">
             <OrderDateHeader createdAt={order.createdAt} orderDate={order.orderDate} />

@@ -7,6 +7,7 @@ import {
   LANDED_ON_INVOICE_COPY,
   outOfStepOf,
 } from "../../../orders/[id]/_components/invoice-out-of-step";
+import { OPEN_UPDATE_FROM_ORDER_EVENT } from "@/lib/invoice-send-refusal";
 import { UPDATE_FROM_ORDER_PARAM } from "@/lib/invoice-update-link";
 import { UpdateFromOrderSheet } from "./UpdateFromOrderSheet";
 
@@ -37,6 +38,13 @@ export function UpdateFromOrderAction(props: {
       : null,
   );
   const trigger = React.useRef<HTMLButtonElement>(null);
+  // The refused Send's toast asks for the sheet (lens-0845 (a)); only where the button itself would show.
+  React.useEffect(() => {
+    if (!usable) return;
+    const openSheet = () => setOpen(true);
+    window.addEventListener(OPEN_UPDATE_FROM_ORDER_EVENT, openSheet);
+    return () => window.removeEventListener(OPEN_UPDATE_FROM_ORDER_EVENT, openSheet);
+  }, [usable]);
   // The link's parameter is one-shot: take it off the address so a reload or a shared link doesn't reopen the sheet.
   React.useEffect(() => {
     if (!fromBadge) return;

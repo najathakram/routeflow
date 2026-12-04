@@ -82,7 +82,12 @@ const needReviewNoPreview = {
 const overpay = { response: { status: 409, data: { code: "ORDER_EDIT_WOULD_OVERPAY" } } };
 const unitAware = { response: { status: 409, data: { code: "UNIT_AWARE_LINE" } } };
 const stale = { response: { status: 409, data: { code: "UPDATE_FROM_ORDER_STALE" } } };
-type Inv = { id: string; status: string; payments?: Array<{ id: string }> };
+type Inv = {
+  id: string;
+  status: string;
+  invoiceNumber?: string;
+  payments?: Array<{ id: string }>;
+};
 const sent: unknown[] = [];
 let guardRef: ReturnType<typeof useOrderInvoiceSyncGuard>;
 // The page's save: one PATCH body per call, with the guard's block spread in (like sentEdit.ack()).

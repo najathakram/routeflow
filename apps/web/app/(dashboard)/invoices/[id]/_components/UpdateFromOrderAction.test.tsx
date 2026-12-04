@@ -1,5 +1,5 @@
 import * as React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 /**
  * B1659 PR-C2, C2-12: the invoice page's "Update from order" button exists only where it can work (an order-linked
@@ -20,6 +20,7 @@ jest.mock("./UpdateFromOrderSheet", () => ({
 }));
 
 import { invoiceUpdateFromOrderHref } from "@/lib/invoice-update-link";
+import { OPEN_UPDATE_FROM_ORDER_EVENT } from "@/lib/invoice-send-refusal";
 import { UpdateFromOrderAction } from "./UpdateFromOrderAction";
 
 beforeEach(() => {
@@ -111,6 +112,24 @@ describe("UpdateFromOrderAction (B1659 PR-C2)", () => {
     render(<UpdateFromOrderAction invoice={{ id: "inv-1", orderId: "o-1" }} status="DRAFT" />);
     expect(screen.queryByTestId("ufo-sheet")).not.toBeInTheDocument();
     expect(window.location.search).toBe("?update=other");
+  });
+
+  // lens-0845 (a): the refused Send's toast action asks this mount to open the sheet, where the button itself would show.
+  it("the open-sheet request opens the sheet on a draft with an order", () => {
+    render(<UpdateFromOrderAction invoice={{ id: "inv-1", orderId: "o-1" }} status="DRAFT" />);
+    expect(screen.queryByTestId("ufo-sheet")).not.toBeInTheDocument();
+    act(() => {
+      window.dispatchEvent(new Event(OPEN_UPDATE_FROM_ORDER_EVENT));
+    });
+    expect(screen.getByTestId("ufo-sheet")).toBeInTheDocument();
+  });
+
+  it("the open-sheet request opens nothing where the button would not show", () => {
+    render(<UpdateFromOrderAction invoice={{ id: "inv-1", orderId: "o-1" }} status="SENT" />);
+    act(() => {
+      window.dispatchEvent(new Event(OPEN_UPDATE_FROM_ORDER_EVENT));
+    });
+    expect(screen.queryByTestId("ufo-sheet")).not.toBeInTheDocument();
   });
 
   // R-1544 / lens-0845 amendment 1: the badge's link lands on an invoice the sheet cannot serve; say so, with the next step.

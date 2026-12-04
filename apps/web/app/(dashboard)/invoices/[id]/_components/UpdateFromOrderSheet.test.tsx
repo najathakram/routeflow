@@ -112,10 +112,9 @@ function preview(choices: LineChoices): UpdateFromOrderPreview {
     orderTotalNow: 64,
     orderTotalAfter: all ? 42 : null,
     updatedAt: "2026-12-04T01:00:00.000Z",
-    outOfStep: mockOutOfStep ?? true,
   };
-  // An answer without the field (an older api during a deploy): the type says boolean, the wire may not.
-  if (mockOutOfStep === undefined) delete (answer as Partial<UpdateFromOrderPreview>).outOfStep;
+  // undefined = an answer without the field (an older api during a deploy).
+  if (mockOutOfStep !== undefined) Object.assign(answer, { outOfStep: mockOutOfStep });
   return answer;
 }
 

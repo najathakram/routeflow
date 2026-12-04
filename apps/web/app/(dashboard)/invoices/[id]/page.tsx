@@ -1,7 +1,7 @@
 "use client";
 
 import { invoiceItemDisplayLines, showPerPieceColumn } from "@/lib/invoice-item-display-lines";
-import { isSendOutOfStep, SEND_OUT_OF_STEP_TOAST } from "@/lib/invoice-send-refusal";
+import { isSendOutOfStep, sendOutOfStepToast } from "@/lib/invoice-send-refusal";
 import * as React from "react";
 import Link from "next/link";
 import {
@@ -1729,7 +1729,7 @@ export default function InvoiceDetailPage() {
         },
         onError: (e: any) => {
           if (credit.caught(e)) return;
-          if (isSendOutOfStep(e)) return toast(SEND_OUT_OF_STEP_TOAST);
+          if (isSendOutOfStep(e)) return toast(sendOutOfStepToast());
           // R5: the API now refuses to claim "sent" when email isn't set up / the send
           // failed. On EMAIL_NOT_CONFIGURED, take the operator straight to Email settings.
           const code = e?.response?.data?.code;
@@ -1776,7 +1776,7 @@ export default function InvoiceDetailPage() {
       },
       onError: (e) => {
         if (credit.caught(e)) return setSendBlocked(null);
-        if (isSendOutOfStep(e)) return toast(SEND_OUT_OF_STEP_TOAST);
+        if (isSendOutOfStep(e)) return toast(sendOutOfStepToast());
         toast({ title: "Failed", description: e.message, variant: "error" });
       },
     });
