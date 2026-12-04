@@ -1,6 +1,7 @@
 import { ConflictException } from "@nestjs/common";
 import type {
   UpdateFromOrderNextStep,
+  UpdateFromOrderPreview,
   UpdateFromOrderRefusal,
   UpdateFromOrderRefusalBody,
 } from "@routeflow/types";
@@ -49,10 +50,12 @@ export function notAllowed(reason: UpdateFromOrderRefusal): ConflictException {
   });
 }
 
-export function staleUpdate(): ConflictException {
+/** `invoicePreview` (the combined save, amendment 3): the fresh plan the sheet refreshes from, never a dead end. */
+export function staleUpdate(invoicePreview?: UpdateFromOrderPreview): ConflictException {
   return new ConflictException({
     code: API_ERROR_CODES.UPDATE_FROM_ORDER_STALE,
     message: "This invoice or order changed. Check the lines again.",
+    ...(invoicePreview ? { invoicePreview } : {}),
   });
 }
 

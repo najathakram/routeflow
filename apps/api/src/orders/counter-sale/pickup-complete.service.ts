@@ -22,6 +22,11 @@ import { TILL_LOCK_HELD } from "../../invoices/counter-payment-guard";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { OrdersService } from "../orders.service";
 import { settleOrderInvoice } from "../order-status-invoicing";
+import {
+  OUT_OF_STEP_PICKUP_MESSAGE,
+  assertInvoicesInStep,
+  isOutOfStepRefusal,
+} from "../../invoices/invoice-order-match";
 import { releaseStaleRunLink } from "../order-lifecycle";
 import { assertStopDoneForOfficeDelivered } from "../office-delivered-route-stop";
 import {
@@ -161,6 +166,9 @@ export class PickupCompleteService {
     // SA-1124 PR-1b: an open price review refuses the hand-over up front (409 ORDER_REVIEW_REQUIRED), before any write: the
     // later send of the invoice would refuse after the order was already DELIVERED and the cash never recorded.
     await assertOrderReviewed(this.prisma.forTenant(), id);
+    // B1659 (F3): an invoice out of step with the order refuses the hand-over up front: nothing claimed, charged or sent.
+    if (!alreadyPickedUp)
+      await assertInvoicesInStep(this.prisma.forTenant(), id, OUT_OF_STEP_PICKUP_MESSAGE);
     // I-120 R8/R9 (owner 7a, SA-913): a shipped order, an order on a driver's run, a started stop: judged now. `takeOffRun`
     // is not part of the claim's body hash, so the confirm re-sends under the same key.
     if (!alreadyPickedUp) {
@@ -312,12 +320,13 @@ export class PickupCompleteService {
         await this.orders.changeStatus(id, { status: "DELIVERED" } as never, user, {
           silent: true,
           creditPaidNow,
+          requireInvoiceInStep: true, // B1659: re-judged under the lock, in the status tx
         });
         // THIS call's gate counted the tender (a lost race, or goods already out, netted nothing of ours)
         if (gated) gateNetted = creditPaidNow;
       } catch (e) {
         const now = await this.readOrder(id);
-        if (now?.status !== "DELIVERED") throw e;
+        if (now?.status !== "DELIVERED" || isOutOfStepRefusal(e)) throw e; // B1659: never swallow its own refusal
         alreadyPickedUp = true;
       }
       order = (await this.readOrder(id)) ?? order;

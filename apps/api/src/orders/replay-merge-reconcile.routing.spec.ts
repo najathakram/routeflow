@@ -21,7 +21,8 @@ function run(o: ReturnType<typeof order>) {
     getTenantId: () => "t",
     forTenant: () => ({
       order: { findFirst: jest.fn().mockResolvedValue(o) },
-      invoice: { count: jest.fn().mockResolvedValue(0) },
+      invoice: { count: jest.fn().mockResolvedValue(0), findMany: jest.fn().mockResolvedValue([]) }, // B1659: no invoice, NO_INVOICE
+      orderItem: { findMany: jest.fn().mockResolvedValue([]) },
     }),
   };
   return replayMergeReconcile(
