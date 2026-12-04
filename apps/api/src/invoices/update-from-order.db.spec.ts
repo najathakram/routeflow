@@ -317,7 +317,7 @@ describeDb("Update from order (B1659 PR-C1)", () => {
 
   // B1659 C1b (lens-1207): the sheet needs the SERVER's in-step verdict. A legacy DRAFT whose exact-pair line carries no
   // link shows every row MATCH, so a census of MATCH rows says "already matches" while Send refuses.
-  const inStep = (s: S) => as(s, () => isOrderInStep(prisma.forTenant(), s.orderId));
+  const inStep = (s: S) => as(s, () => isOrderInStep(prisma.forTenant(), s.tenantId, s.orderId));
   /** One exact-pair line with no link; the order's remainder is open (a legacy draft billed nothing on the line). */
   async function unlinkedExactPair() {
     const s = await seed("oos", [[10, 5, false, true]], { fee: false });
