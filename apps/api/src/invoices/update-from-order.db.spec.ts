@@ -36,9 +36,7 @@ import { EstimatesService } from "../estimates/estimates.service";
 import { NumberingService } from "../import/numbering.service";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { invoicesNeedReview } from "./invoice-partition";
-
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
+import { assertTestTenant } from "../../../../scripts/lib/test-tenants.cjs";
 
 const RUN = randomUUID().slice(0, 8);
 const n = (v: unknown) => Number(v ?? 0);
@@ -47,6 +45,7 @@ describeDb("Update from order (B1659 PR-C1)", () => {
   let prisma: PrismaService;
   let ctx: TenantContextService;
   let svc: UpdateFromOrderService;
+  let editor: InvoicesService;
   const settle = jest.fn().mockResolvedValue({ applied: 0, unapplied: 0 });
   const sendInvoice = jest.fn();
   const tenantIds: string[] = [];
@@ -99,6 +98,7 @@ describeDb("Update from order (B1659 PR-C1)", () => {
       ],
     }).compile();
     svc = mod.get(UpdateFromOrderService);
+    editor = mod.get(InvoicesService);
   });
 
   afterAll(async () => {
@@ -409,6 +409,103 @@ describeDb("Update from order (B1659 PR-C1)", () => {
     expect(n(sentAfter.items[0].qty)).toBe(6);
   });
 
+  /** A SENT sibling of the order billing one unlinked line of `productId`. */
+  const sentSibling = (s: S, productId: string, qty: number, linkTo: string | null = null) =>
+    prisma.invoice.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId: s.customerId,
+        orderId: s.orderId,
+        invoiceNumber: `INV-C1U-${RUN}-${seq}`,
+        status: "SENT",
+        subtotal: qty * 5,
+        total: qty * 5,
+        items: {
+          create: [
+            {
+              tenantId: s.tenantId,
+              orderItemId: linkTo,
+              productId,
+              description: "p1",
+              qty,
+              unitPrice: 5,
+              subtotal: qty * 5,
+            },
+          ],
+        },
+      },
+    });
+
+  it("C1-6b: an unlinked SENT partial of 6 means the draft bills 4", async () => {
+    const s = await seed("unlinked", [[10, 5, false, true]], { fee: false });
+    await sentSibling(s, s.ids[0].product, 6);
+    const before = await snapshot(s);
+    const p = await preview(s, all(s, "USE_ORDER", [0]));
+    expect(p.rows).toMatchObject([{ kind: "DIFFERS", billedElsewhere: 6, order: { qty: 4 } }]);
+    await applyAll(s, all(s, "USE_ORDER", [0]));
+    const draft = await prisma.invoiceItem.findMany({ where: { invoiceId: s.invoiceId } });
+    expect(draft.map((d) => n(d.qty))).toEqual([4]);
+    const after = await snapshot(s);
+    const line = after.lines.find((l) => l.id === s.ids[0].line)!;
+    expect(n(line.invoicedQty)).toBe(10);
+    expect(n(line.qty)).toBe(10); // never restated to 16
+    expect(n(after.lines[0].subtotal)).toBe(n(before.lines[0].subtotal));
+    const order = await prisma.order.findUniqueOrThrow({ where: { id: s.orderId } });
+    expect(n(order.total)).toBe(50);
+  });
+
+  it("C1-6c: an ambiguous unlinked sibling line refuses UNLINKED_ELSEWHERE", async () => {
+    const s = await seed("ambiguous", [[10, 5, false, true]], { fee: false });
+    await prisma.orderItem.create({
+      data: {
+        tenantId: s.tenantId,
+        orderId: s.orderId,
+        productId: s.ids[0].product,
+        qty: 2,
+        unitPrice: 5,
+        subtotal: 10,
+      },
+    }); // the product is now on two live order lines
+    await sentSibling(s, s.ids[0].product, 6);
+    const before = await snapshot(s);
+    expect((await preview(s)).refusal).toMatchObject({
+      reason: "UNLINKED_ELSEWHERE",
+      nextStep: "OPEN_INVOICE",
+    });
+    const err = await applyAll(s, {}).catch((e: any) => e.getResponse());
+    expect(err).toMatchObject({
+      code: "UPDATE_FROM_ORDER_NOT_ALLOWED",
+      reason: "UNLINKED_ELSEWHERE",
+    });
+    expect(await snapshot(s)).toEqual(before);
+  });
+
+  it("C1-6d: a line linked to a cancelled order line is relinked to its live replacement", async () => {
+    const s = await seed("dead", [[10, 5, true, true]], { fee: false });
+    const l2 = await prisma.orderItem.create({
+      data: {
+        tenantId: s.tenantId,
+        orderId: s.orderId,
+        productId: s.ids[0].product,
+        qty: 10,
+        unitPrice: 5,
+        subtotal: 50,
+      },
+    });
+    await prisma.orderItem.update({
+      where: { id: s.ids[0].line },
+      data: { status: "CANCELLED" as any },
+    });
+    await applyAll(s, {});
+    const item = await prisma.invoiceItem.findFirstOrThrow({ where: { invoiceId: s.invoiceId } });
+    expect(item.orderItemId).toBe(l2.id);
+    const after = await prisma.orderItem.findMany({ where: { orderId: s.orderId } });
+    expect(n(after.find((l) => l.id === l2.id)!.invoicedQty)).toBe(10);
+    expect(after.find((l) => l.id === s.ids[0].line)!.status).toBe("CANCELLED");
+    const order = await prisma.order.findUniqueOrThrow({ where: { id: s.orderId } });
+    expect(n(order.total)).toBe(50);
+  });
+
   it("C1-7: a lone 6-of-10 partial is not expanded by default; Keep leaves 6 and an open remainder", async () => {
     const s = await seed("lone", [[10, 5, true, true]], { fee: false });
     await prisma.invoiceItem.updateMany({
@@ -437,6 +534,20 @@ describeDb("Update from order (B1659 PR-C1)", () => {
     expect(n(after.taxAmount)).toBeCloseTo(2.5, 2);
     // goods 50 + 10 + 30 + 100 + 100 + 14 + 9 = 313, the fee 25, its tax 2.50
     expect(n(after.total)).toBeCloseTo(340.5, 2);
+  });
+
+  it("C1-8b: an exempt customer's kept line levy is zeroed on the row", async () => {
+    const s = await seed("exempt");
+    await prisma.customer.update({ where: { id: s.customerId }, data: { isTaxExempt: true } });
+    await prisma.invoiceItem.update({ where: { id: s.feeId! }, data: { categoryTaxAmount: 3 } });
+    await applyAll(s, all(s, "USE_ORDER"));
+    const after = await prisma.invoice.findUniqueOrThrow({
+      where: { id: s.invoiceId },
+      include: { items: true },
+    });
+    expect(n(after.items.find((it) => it.id === s.feeId)!.categoryTaxAmount)).toBe(0);
+    const rows = after.items.reduce((t, it) => t + n(it.subtotal) + n(it.categoryTaxAmount), 0);
+    expect(n(after.total)).toBeCloseTo(rows, 2);
   });
 
   it.each([
@@ -492,6 +603,37 @@ describeDb("Update from order (B1659 PR-C1)", () => {
     await prisma.orderItem.update({ where: { id: s.ids[0].line }, data: { deliveredQty: 6 } });
     const p = await preview(s);
     expect(p.rows).toMatchObject([{ kind: "WILL_ADD", order: { qty: 10 } }]);
+  });
+
+  it("C1-18b: apply and a concurrent invoice-edit save on the same draft serialize", async () => {
+    const s = await seed("race", SHAPE, { status: "DELIVERED" }); // an undelivered order mirrors its draft: no editor save
+    const c = all(s, "KEEP_INVOICE");
+    const p = await preview(s, c);
+    const rows = await prisma.invoiceItem.findMany({ where: { invoiceId: s.invoiceId } });
+    const items = rows.map((r) => ({
+      id: r.id,
+      productId: r.productId ?? undefined,
+      orderItemId: r.orderItemId ?? undefined,
+      description: r.description,
+      qty: n(r.qty) + (r.id === s.ids[0].item ? 1 : 0),
+      unitPrice: n(r.unitPrice),
+      taxRate: n(r.taxRate),
+    }));
+    const [a, b] = await Promise.allSettled([
+      applyAll(s, c),
+      as(s, () => editor.update(s.invoiceId, { items, expectedUpdatedAt: p.updatedAt } as any)),
+    ]);
+    const failed = [a, b].filter((r) => r.status === "rejected") as PromiseRejectedResult[];
+    expect(failed.length).toBeLessThanOrEqual(1);
+    for (const f of failed) expect(f.reason?.getStatus?.()).toBe(409); // STALE or a clean conflict, never a timeout
+    const inv = await prisma.invoice.findUniqueOrThrow({
+      where: { id: s.invoiceId },
+      include: { items: true },
+    });
+    const sum = inv.items.reduce((t, it) => t + n(it.subtotal), 0);
+    expect(n(inv.total)).toBeCloseTo(sum + n(inv.taxAmount) + n(inv.shippingFee), 2);
+    const order = await prisma.order.findUniqueOrThrow({ where: { id: s.orderId } });
+    if (a.status === "fulfilled") expect(n(order.total)).toBe(a.value.orderTotal);
   });
 
   it("C1-12/C1-16: counters, stock, credits, and it never sends", async () => {

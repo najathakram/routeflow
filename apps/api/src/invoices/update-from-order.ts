@@ -11,7 +11,7 @@ import type {
 import { PrismaService } from "../prisma/prisma.service";
 import { discountModeOf } from "../common/discount-tax-mode";
 import { InvoicesService } from "./invoices.service";
-import { withOrderBillingLock } from "./order-billing-lock";
+import { inOrderBillingTx } from "./order-billing-lock";
 import { deliveredBasisByLine, deliveredQtyFromBasis } from "./delivered-basis-by-line";
 import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
 import { applyOrderDerivedTaxRate } from "./manual-invoice-context";
@@ -22,7 +22,7 @@ import { isNsfLine } from "./nsf-line";
 import { auditRestatement, countLinesChanged } from "./invoice-audit";
 import { revisionSides } from "./invoice-revisions";
 import { stampOrderItemLinks, type OrderItemLink } from "./invoice-line-relink";
-import { planUpdateFromOrder, type UpdateFromOrderPlan } from "./update-from-order.plan";
+import { pairOf, planUpdateFromOrder, type UpdateFromOrderPlan } from "./update-from-order.plan";
 import { choiceMissing, notAllowed, refusalBody, staleUpdate } from "./update-from-order-refusal";
 
 /** The writers Update from order reuses from InvoicesService: one copier, one MSRP stamp, one ledger funnel. */
@@ -87,22 +87,27 @@ export class UpdateFromOrderService {
         previouslySent: p.previouslySent,
       };
     };
-    return tx ? run(tx) : this.inLock(id, run);
+    const head = await this.headOf(id, tx);
+    // Order row, then the order's invoices (SA-760 R-1), on the caller's tx or an own one of 15 s
+    if (!head.orderId)
+      return tx ? run(tx) : this.prisma.tenantTransaction(run, { timeout: 15_000 });
+    return inOrderBillingTx(this.prisma, tx, head.orderId, run);
   }
 
-  /** Order row, then the order's invoices (SA-760 R-1), in one transaction of the 15 s budget. */
-  private async inLock<T>(id: string, fn: (tx: any) => Promise<T>): Promise<T> {
-    const head = await this.prisma
-      .forTenant()
-      .invoice.findFirst({ where: { id }, select: { orderId: true } });
+  private async headOf(id: string, tx?: any) {
+    const head = await (tx ?? this.prisma.forTenant()).invoice.findFirst({
+      where: { id },
+      select: { orderId: true },
+    });
     if (!head) throw new NotFoundException("Invoice not found");
-    return this.prisma.tenantTransaction(
-      async (tx: any) => {
-        if (head.orderId) await withOrderBillingLock(tx, this.prisma.getTenantId(), head.orderId);
-        return fn(tx);
-      },
-      { timeout: 15_000 },
-    );
+    return head as { orderId: string | null };
+  }
+
+  /** The preview's own transaction, under the same locks as the apply. */
+  private async inLock<T>(id: string, fn: (tx: any) => Promise<T>): Promise<T> {
+    const head = await this.headOf(id);
+    if (!head.orderId) return this.prisma.tenantTransaction(fn, { timeout: 15_000 });
+    return inOrderBillingTx(this.prisma, undefined, head.orderId, fn);
   }
 
   private async build(
@@ -132,17 +137,22 @@ export class UpdateFromOrderService {
           select: {
             status: true,
             shippingFee: true,
-            items: { select: { orderItemId: true, qty: true } },
+            items: {
+              select: {
+                orderItemId: true,
+                qty: true,
+                productId: true,
+                description: true,
+                systemKind: true,
+              },
+            },
           },
         })
       : [];
-    const refusal = await refusalOf(tx, invoice, siblings);
     const lines: any[] = order?.lineItems ?? [];
-    const elsewhere = new Map<string, number>();
-    for (const s of siblings)
-      for (const it of s.items)
-        if (it.orderItemId)
-          elsewhere.set(it.orderItemId, (elsewhere.get(it.orderItemId) ?? 0) + num(it.qty));
+    // Sibling lines bound the quantity only (never a link written): the ONE pairing rule, unlinked lines included
+    const { billed: elsewhere, ambiguous } = attributeSiblings(siblings, lines);
+    const refusal = await refusalOf(tx, invoice, siblings, ambiguous);
     const basis =
       order && DELIVERED_BASIS.has(order.status) ? await deliveredBasisByLine(tx, order.id) : null;
     const useDelivered = !!basis && basis.byLineId.size > 0; // order basis until delivery evidence exists (R5 d)
@@ -228,14 +238,22 @@ export class UpdateFromOrderService {
     const del: string[] = [];
     const create: any[] = [];
     const links: OrderItemLink[] = [];
+    const pairedTo = new Map<string, string>();
+    const live = new Set<string>(order.lineItems.map((l: any) => l.id));
+    const relink: OrderItemLink[] = []; // a stored link to a cancelled line, replaced by its live pair
     for (const r of s.plan.rows) {
       const fresh = r.orderItemId ? s.built.get(r.orderItemId) : undefined;
       if (r.kind === "WILL_ADD" || r.choice === "USE_ORDER") {
         del.push(...r.invoiceIds);
         if (fresh) create.push(fresh);
       } else if (r.choice === "REMOVE") del.push(...r.invoiceIds);
-      else if (r.orderItemId && r.invoiceIds.length === 1)
-        links.push({ invoiceItemId: r.invoiceIds[0], orderItemId: r.orderItemId });
+      else if (r.orderItemId && r.invoiceIds.length === 1) {
+        const item = invoice.items.find((it: any) => it.id === r.invoiceIds[0]);
+        const l = { invoiceItemId: r.invoiceIds[0], orderItemId: r.orderItemId };
+        if (item?.orderItemId && !live.has(item.orderItemId)) relink.push(l);
+        else links.push(l);
+        pairedTo.set(l.invoiceItemId, l.orderItemId);
+      }
     }
     const customer = await tx.customer.findFirst({
       where: { id: order.customerId },
@@ -245,10 +263,9 @@ export class UpdateFromOrderService {
     applyOrderDerivedTaxRate(create, order, exempt, discountModeOf(order));
     await deps.msrp(tx, order.customerId, create);
     const kept = invoice.items.filter((it: any) => !del.includes(it.id));
-    const linkOf = new Map(links.map((l) => [l.invoiceItemId, l.orderItemId]));
     const keptData = kept.map((it: any) => ({
       ...it,
-      orderItemId: it.orderItemId ?? linkOf.get(it.id) ?? null,
+      orderItemId: it.orderItemId ?? pairedTo.get(it.id) ?? null,
       qty: num(it.qty),
       unitPrice: num(it.unitPrice),
       subtotal: num(it.subtotal),
@@ -267,9 +284,20 @@ export class UpdateFromOrderService {
     );
     await tx.invoiceItem.deleteMany({ where: { invoiceId: invoice.id, id: { in: del } } });
     await stampOrderItemLinks(tx, invoice.id, links);
-    for (const k of keptData)
-      if (k.position !== kept.find((x: any) => x.id === k.id).position)
-        await tx.invoiceItem.update({ where: { id: k.id }, data: { position: k.position } });
+    for (const l of relink)
+      await tx.invoiceItem.updateMany({
+        where: { id: l.invoiceItemId, invoiceId: invoice.id },
+        data: { orderItemId: l.orderItemId },
+      });
+    for (const k of keptData) {
+      const was = kept.find((x: any) => x.id === k.id);
+      const data: Record<string, unknown> = {};
+      if (k.position !== was.position) data.position = k.position;
+      // an exempt customer's levy was zeroed on the copy that fed the total: zero the row too
+      if (num(k.categoryTaxAmount) !== num(was.categoryTaxAmount))
+        data.categoryTaxAmount = k.categoryTaxAmount;
+      if (Object.keys(data).length) await tx.invoiceItem.update({ where: { id: k.id }, data });
+    }
     const tenantId = this.prisma.getTenantId();
     const updated = await tx.invoice.update({
       where: { id: invoice.id },
@@ -297,18 +325,42 @@ export class UpdateFromOrderService {
   }
 }
 
-/** invoicedQty per live order line = what every live invoice bills on it, through its link (never a blanket reset). */
-async function setInvoicedQty(tx: any, order: any) {
-  const items = await tx.invoiceItem.findMany({
-    where: {
-      orderItemId: { in: order.lineItems.map((l: any) => l.id) },
-      invoice: { status: { not: InvoiceStatus.VOID } },
-    },
-    select: { orderItemId: true, qty: true },
-  });
+/** Sibling lines attributed to live order lines by the ONE pairing rule; a line that pairs two or more is `ambiguous`. */
+function attributeSiblings(siblings: any[], lines: any[]) {
+  const order = lines.map((l) => ({
+    id: l.id as string,
+    productId: (l.productId ?? null) as string | null,
+    name: (l.productId ? null : (l.name ?? null)) as string | null,
+  }));
+  const live = new Set(order.map((o) => o.id));
   const billed = new Map<string, number>();
-  for (const it of items)
-    billed.set(it.orderItemId, (billed.get(it.orderItemId) ?? 0) + num(it.qty));
+  let ambiguous = false;
+  for (const s of siblings)
+    for (const it of s.items) {
+      const p = pairOf({ ...it, nsf: isNsfLine(it) }, order, live);
+      if (p.ambiguous) ambiguous = true;
+      if (p.id) billed.set(p.id, (billed.get(p.id) ?? 0) + num(it.qty));
+    }
+  return { billed, ambiguous };
+}
+
+/** invoicedQty per live order line = what every non-void invoice bills on it, by the same pairing rule as the plan. */
+async function setInvoicedQty(tx: any, order: any) {
+  const invoices = await tx.invoice.findMany({
+    where: { orderId: order.id, status: { not: InvoiceStatus.VOID } },
+    select: {
+      items: {
+        select: {
+          orderItemId: true,
+          qty: true,
+          productId: true,
+          description: true,
+          systemKind: true,
+        },
+      },
+    },
+  });
+  const { billed } = attributeSiblings(invoices, order.lineItems);
   for (const li of order.lineItems)
     if (num(li.invoicedQty) !== (billed.get(li.id) ?? 0))
       await tx.orderItem.update({
@@ -322,6 +374,7 @@ async function refusalOf(
   tx: any,
   invoice: any,
   siblings: any[],
+  unlinkedElsewhere = false,
 ): Promise<UpdateFromOrderRefusal | null> {
   if (invoice.status !== InvoiceStatus.DRAFT) return "NOT_DRAFT";
   if (!invoice.orderId) return "NO_ORDER";
@@ -334,5 +387,6 @@ async function refusalOf(
     (await tx.returnItem.count({ where: { sourceInvoiceItemId: { in: ids } } }));
   if (cited) return "CITED";
   if (siblings.some((x) => x.status === InvoiceStatus.WRITTEN_OFF)) return "WRITTEN_OFF";
+  if (unlinkedElsewhere) return "UNLINKED_ELSEWHERE";
   return null;
 }
