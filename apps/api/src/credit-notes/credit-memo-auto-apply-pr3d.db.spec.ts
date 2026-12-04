@@ -429,6 +429,24 @@ describeDb("B1660 PR-3d: a new credit memo is used on the oldest unpaid invoices
     expect(memo.applied.applications.map((a: any) => a.invoiceId)).toEqual([next]);
   }, 30_000);
 
+  it("T3d (R-1626): held INV-old $50, INV-n $100, memo $40 - nothing is left idle, INV-n owes 60", async () => {
+    const { tenantId, customerId } = await seedTenant("t3d", true);
+    const order = await prisma.order.create({
+      data: { tenantId, customerId, status: "PENDING", total: 50 },
+    });
+    await prisma.orderReviewFlag.create({
+      data: { tenantId, orderId: order.id, kind: "PRICE_CHANGED_OFFLINE", detail: {} },
+    });
+    const held = await seedInvoice(tenantId, customerId, 50, { ageDays: 10, orderId: order.id });
+    const invN = await seedInvoice(tenantId, customerId, 100, { ageDays: 1 });
+    const memo = await giveMemo(tenantId, customerId, 40, invN);
+
+    expect(await owed(held)).toEqual({ status: "SENT", balance: 50 }); // the held invoice is untouched
+    expect(await owed(invN)).toMatchObject({ balance: 60 }); // not 100 with $40 left on the account
+    expect(await noteState(memo.id)).toEqual({ used: 40, status: "APPLIED" });
+    expect(memo.applied.remaining).toBe(0);
+  }, 30_000);
+
   it("T3c (R-1654): an operator's unapply is remembered - the pass leaves that pair alone and the next invoice takes the credit", async () => {
     const { tenantId, customerId } = await seedTenant("t3c", true);
     const old = await seedInvoice(tenantId, customerId, 30, { ageDays: 10 });
