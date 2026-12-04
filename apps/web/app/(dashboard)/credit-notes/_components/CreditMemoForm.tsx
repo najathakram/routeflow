@@ -38,6 +38,7 @@ import { CreditAmountPane } from "./CreditAmountPane";
 const OVER_CAP_CODE = "RETURN_CREDIT_OVER_CAP";
 const RAISE_REFUSED = "You can lower this price, not raise it. To give more, use Just an amount.";
 const PLAN_REFUSED = "Credit memos aren't included in your current plan.";
+const PLAN_UNCHECKED = "Couldn't check your plan. Try again."; // PLAN_GATE_UNAVAILABLE: the gate service is down
 function asMemoRefusal(err: unknown): unknown {
   const res = (err as { response?: { status?: number; data?: { code?: string } } } | undefined)
     ?.response;
@@ -46,8 +47,11 @@ function asMemoRefusal(err: unknown): unknown {
     response: { ...res, status: 400, data: { ...res?.data, code, message } },
   });
   const gate = parsePlanGate(err);
-  if (gate && gate.code !== API_ERROR_CODES.PLAN_GATE_UNAVAILABLE) {
-    return worded(undefined, PLAN_REFUSED);
+  if (gate) {
+    return worded(
+      undefined,
+      gate.code === API_ERROR_CODES.PLAN_GATE_UNAVAILABLE ? PLAN_UNCHECKED : PLAN_REFUSED,
+    );
   }
   if (res?.data?.code === OVER_CAP_CODE) return worded(OVER_CAP_CODE, RAISE_REFUSED);
   return err;

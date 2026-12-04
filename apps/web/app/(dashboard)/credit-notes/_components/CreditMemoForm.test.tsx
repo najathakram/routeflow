@@ -387,6 +387,8 @@ describe("a plan-gate 403 from the memo routes (SA ruling, memo plan-gate copy)"
     fireEvent.click(giveButton());
     expect(screen.queryByText(PLAN)).toBeNull();
     expect(screen.queryByText("server text, never shown")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toBe("Couldn't check your plan. Try again.");
+    expect(screen.queryByText(/Returns are not enabled/)).toBeNull();
   });
 });
 
