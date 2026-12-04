@@ -4,6 +4,7 @@ import type { PaymentMethod } from "@prisma/client";
 import { toCents } from "@routeflow/pricing";
 import { IDEMPOTENCY_KEY_CONFLICT } from "../orders/merge-idempotency";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { checkHashFields, resolveCheckFields } from "./payment-check-fields";
 import type { PaymentKeyScope } from "@routeflow/types";
 import {
   createPaymentRefGuard,
@@ -79,6 +80,10 @@ export interface PaymentKeyRequest {
   bankCharges?: number | null;
   /** The bank landing date (hashed as a date). */
   settledAt?: string | null;
+  /** W-1474 R2: a check's details, hashed only when non-blank (payment-check-fields.ts). */
+  checkNumber?: string | null;
+  checkDate?: string | null;
+  bankName?: string | null;
 }
 
 /** The hooks a keyed writer runs inside its own money transaction. */
@@ -157,6 +162,7 @@ export function paymentRequestHash(req: PaymentKeyRequest): string {
     status: req.status ?? null,
     bankChargesCents: centsOrNull(req.bankCharges),
     settledAt: day(req.settledAt),
+    ...checkHashFields(req), // W-1474 R2: over the raw body, before the check number is copied into the reference
   };
   return createHash("sha256").update(JSON.stringify(body)).digest("hex");
 }
@@ -328,9 +334,10 @@ export function keyedPayment<T, O extends KeyedWriterOpts<T>>(
   write: (opts: O | undefined) => Promise<T>,
 ): Promise<T> {
   return withPaymentKey<T>(deps, opts?.idempotencyKey, keyed.scope, keyed.req, (hooks) => {
+    const reference = resolveCheckFields(keyed.req).reference; // W-1474 R2: a check number is the reference
     const guard = createPaymentRefGuard({
       method: keyed.req.method,
-      reference: keyed.req.reference,
+      reference,
       amount: keyed.req.amount,
       customerId: keyed.req.customerId,
       invoiceId: keyed.req.invoiceId,
@@ -356,7 +363,9 @@ export function keyedPayment<T, O extends KeyedWriterOpts<T>>(
         await hooks?.settle(tx, result, refs);
       },
     };
-    return withPaymentRefLock(deps, keyed.req, () => write(withKeyHooks<T, O>(opts, withGuard)));
+    return withPaymentRefLock(deps, { ...keyed.req, reference }, () =>
+      write(withKeyHooks<T, O>(opts, withGuard)),
+    );
   });
 }
 
@@ -367,21 +376,30 @@ interface SettlementFields {
   bankCharges?: number | null;
   settledAt?: string | null;
 }
-const settlement = (dto: SettlementFields) => ({
+const settlement = (dto: SettlementFields & CheckKeyFields) => ({
   status: dto.status ?? "PAID",
   bankCharges: dto.bankCharges ?? null,
   settledAt: dto.settledAt ?? null,
+  ...checkKey(dto),
+});
+/** W-1474 R2: the check details a keyed body carries (hashed when non-blank; the number also feeds the dedupe). */
+type CheckKeyFields = Pick<PaymentKeyRequest, "checkNumber" | "checkDate" | "bankName">;
+const checkKey = (dto: CheckKeyFields) => ({
+  checkNumber: dto.checkNumber,
+  checkDate: dto.checkDate,
+  bankName: dto.bankName,
 });
 
 export const standalonePaymentKey = (
-  dto: SettlementFields & {
-    customerId: string;
-    totalAmount: number;
-    method: PaymentMethod;
-    paidAt?: string;
-    reference?: string;
-    allocations: ReadonlyArray<{ invoiceId: string; amount: number }>;
-  },
+  dto: SettlementFields &
+    CheckKeyFields & {
+      customerId: string;
+      totalAmount: number;
+      method: PaymentMethod;
+      paidAt?: string;
+      reference?: string;
+      allocations: ReadonlyArray<{ invoiceId: string; amount: number }>;
+    },
 ): KeyedPayment => ({
   scope: "STANDALONE_PAYMENT",
   req: {
@@ -397,12 +415,13 @@ export const standalonePaymentKey = (
 
 export const invoicePaymentKey = (
   invoiceId: string,
-  dto: SettlementFields & {
-    amount: number;
-    method: PaymentMethod;
-    paidAt?: string;
-    reference?: string;
-  },
+  dto: SettlementFields &
+    CheckKeyFields & {
+      amount: number;
+      method: PaymentMethod;
+      paidAt?: string;
+      reference?: string;
+    },
 ): KeyedPayment => ({
   scope: "INVOICE_PAYMENT",
   req: {
@@ -417,7 +436,12 @@ export const invoicePaymentKey = (
 
 export const advancePaymentKey = (
   customerId: string,
-  dto: { amount: number; method: PaymentMethod; receivedAt?: string; reference?: string },
+  dto: {
+    amount: number;
+    method: PaymentMethod;
+    receivedAt?: string;
+    reference?: string;
+  } & CheckKeyFields,
 ): KeyedPayment => ({
   scope: "ADVANCE_PAYMENT",
   req: {
@@ -426,5 +450,6 @@ export const advancePaymentKey = (
     method: dto.method,
     paidAt: dto.receivedAt,
     reference: dto.reference,
+    ...checkKey(dto),
   },
 });

@@ -18,3 +18,15 @@ export class LegacyImportSwitchGuard implements CanActivate {
     return true;
   }
 }
+
+/** IF-3b ruling 8: `LEGACY_IMPORT_MODE` picks how far an import may go. Anything but one of the four exact words is off. */
+export const LEGACY_IMPORT_MODE_ENV = "LEGACY_IMPORT_MODE";
+export const LEGACY_IMPORT_MODES = ["off", "history", "posting_dry_run", "posting"] as const;
+export type LegacyImportMode = (typeof LEGACY_IMPORT_MODES)[number];
+
+export const legacyImportMode = (env: NodeJS.ProcessEnv = process.env): LegacyImportMode => {
+  const raw = env[LEGACY_IMPORT_MODE_ENV];
+  return (LEGACY_IMPORT_MODES as readonly unknown[]).includes(raw)
+    ? (raw as LegacyImportMode)
+    : "off";
+};

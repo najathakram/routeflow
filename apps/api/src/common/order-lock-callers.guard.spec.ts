@@ -13,6 +13,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { ROW_LOCK_ORDER } from "./db-locks";
+import { findCalls, scanSource, type CallSite } from "../testing/source-scan";
 
 const SRC = path.join(__dirname, "..");
 
@@ -335,7 +336,8 @@ describe("order-lock callers: every order<->invoice billing-state writer takes t
   it("the void / unvoid / delete paths lock Order -> Invoice before they write invoicedQty", () => {
     const src = read(IS);
     expect(callSites("adjustInvoicedQtyForInvoice")).toEqual(
-      [`${IS}#voidInvoiceInTx`, `${IS}#unvoidInvoice`, `${IS}#deleteInvoice`].sort(),
+      // W-1504 PR-2: the void core (invoice-void-tx.ts) reaches it through voidDeps, which feeds only voidInvoiceInTx
+      [`${IS}#voidDeps`, `${IS}#unvoidInvoice`, `${IS}#deleteInvoice`].sort(),
     );
     const unvoid = bodyOf(src, "unvoidInvoice");
     expect(unvoid.indexOf("lockInvoiceRow(")).toBeGreaterThan(-1);
@@ -351,6 +353,20 @@ describe("order-lock callers: every order<->invoice billing-state writer takes t
     );
     const voidFn = bodyOf(src, "voidInvoice");
     expect(voidFn.indexOf("lockInvoiceRow(")).toBeLessThan(voidFn.indexOf("voidInvoiceInTx("));
+  });
+
+  // pc-7 R-1465 (W-1504 PR-3a): the guard above stops at voidDeps, so its callers are pinned by name. A new caller would
+  // reach the void core without passing through the listed, locked callers. OP-7: shrink-only.
+  const VOID_DEPS = /\.(voidDeps)\(/;
+  const voidDepsCallers = (sites: CallSite[]) => sites.map((s) => `${s.file}#${s.fn}`).sort();
+  it("voidDeps() is called by exactly releaseWalletPaymentsInTx and voidInvoiceInTx", () => {
+    expect(voidDepsCallers(scanSource(VOID_DEPS))).toEqual([
+      `${IS}#releaseWalletPaymentsInTx`,
+      `${IS}#voidInvoiceInTx`,
+    ]);
+    const planted =
+      "class S {\n  async sneak(tx: any) {\n    return core(this.voidDeps(), tx);\n  }\n}";
+    expect(voidDepsCallers(findCalls(IS, planted, VOID_DEPS))).toEqual([`${IS}#sneak`]); // red probe
   });
 
   it("advisory before rows: no billing writer takes the order-merge advisory after the Order row, and recompute callers run after their own commit", () => {
@@ -535,7 +551,7 @@ describe("SA-893: every transaction takes Return -> Order -> Invoice -> CreditNo
     "invoices/invoice-draft-return.ts#revertInvoiceToDraftFlow": "Order > Invoice", // SA-1508: lockInvoiceRow first
     "invoices/invoices.service.ts#unvoidInvoice": "Order > Invoice",
     "invoices/invoices.service.ts#voidInvoice": "Order > Invoice",
-    "invoices/invoices.service.ts#voidInvoiceInTx": "Invoice > CreditNote",
+    "invoices/invoice-void-tx.ts#voidInvoiceCoreInTx": "Invoice > CreditNote", // W-1504 PR-2: moved from invoices.service.ts
     "invoices/standalone-payment-writer.ts#writeStandalonePayment": "Order > Invoice",
     "invoices/locked-invoice-edit.ts#loadLockedInvoiceForEdit": "Order > Invoice",
     "invoices/order-billing-lock.ts#inOrderBillingTx": "Order > Invoice",
@@ -620,6 +636,7 @@ describe("IF-1S PR 3: the invoice-to-sale translator takes no lock of its own", 
     const files = [
       "invoices/correction/invoice-line-to-order-edit.ts",
       "invoices/correction/sale-invoice-links.ts",
+      "invoices/correction/sibling-group.ts", // IF-1S PR 8: the group rule runs on both reads, locking nothing
     ];
     const banned = [
       /\$transaction\b/,

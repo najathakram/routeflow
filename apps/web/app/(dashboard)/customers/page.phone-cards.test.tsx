@@ -498,7 +498,7 @@ describe("CustomersPage — phone cards", () => {
     const spacers = container.querySelectorAll("[data-selection-bar-spacer]");
     expect(spacers).toHaveLength(1);
     const spacer = spacers[0] as HTMLElement;
-    const footer = screen.getByText("Per page:").closest("div.border-t") as HTMLElement;
+    const footer = screen.getByText("Rows per page").closest("div.border-t") as HTMLElement;
     expect(footer).not.toBeNull();
     expect(Boolean(footer.compareDocumentPosition(spacer) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(
       true,

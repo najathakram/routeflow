@@ -365,6 +365,12 @@ export const API_ERROR_CODES = {
   RETURN_LINE_MIXED_WITH_POOLED: "RETURN_LINE_MIXED_WITH_POOLED",
   /** B1531, POST /returns 409: a driver's return of a product whose pack no evidence proves, on an order whose stock was booked out. */
   RETURN_BASIS_UNRESOLVED: "RETURN_BASIS_UNRESOLVED",
+  /** B1531b, POST /returns 409: a pooled item of a product with no live line must say `unit: "PIECES"`; `unit` on any other is refused. */
+  RETURN_UNIT_REQUIRED: "RETURN_UNIT_REQUIRED",
+  /** B1531b, POST /returns 409: part of a product with no live line was billed on an invoice; it goes back on a credit note. */
+  RETURN_DROPPED_PART_BILLED: "RETURN_DROPPED_PART_BILLED",
+  /** B1531b, POST /returns 400: the item names a CANCELLED line of a product with no live line; return it pooled, in pieces. */
+  RETURN_LINE_REMOVED: "RETURN_LINE_REMOVED",
   INVOICE_CHANGED_CONCURRENTLY: "INVOICE_CHANGED_CONCURRENTLY",
   LABEL_NAME_TAKEN: "LABEL_NAME_TAKEN",
   LABEL_CHANGE_IN_PROGRESS: "LABEL_CHANGE_IN_PROGRESS",
@@ -446,6 +452,12 @@ export const API_ERROR_CODES = {
   // SA-990 (row 562): the legacy one-shot count was sent a sessionId that already names a saved stock count.
   // 409, nothing was written.
   STOCK_COUNT_ID_TAKEN: "STOCK_COUNT_ID_TAKEN",
+  // Row 562 S2a (stock reset preview): "All products" is account-admin only (owner 2026-10-15 Q1). 403, nothing read.
+  RESET_ALL_ADMIN_ONLY: "RESET_ALL_ADMIN_ONLY",
+  // Row 562 S2a: the scope holds more products than one reset may change (25,000); reset by category. 400.
+  RESET_TOO_MANY_PRODUCTS: "RESET_TOO_MANY_PRODUCTS",
+  // Row 562 S2a: a chosen product id is not a product of this business. 400, nothing read.
+  RESET_UNKNOWN_PRODUCTS: "RESET_UNKNOWN_PRODUCTS",
   PO_ALREADY_BILLED: "PO_ALREADY_BILLED",
   BILL_EXCEEDS_PO: "BILL_EXCEEDS_PO",
   INVOICE_HAS_UNSPENT_CREDIT: "INVOICE_HAS_UNSPENT_CREDIT",
@@ -570,6 +582,8 @@ export const API_ERROR_CODES = {
   ALLOCATION_PLAN_CHANGED: "ALLOCATION_PLAN_CHANGED",
   /** 403 from POST /invoices/payments/record (W-1503 A3): a split that is not oldest first, by a person without SPLIT_PAYMENT_BY_HAND. */
   HAND_ALLOCATION_NOT_ALLOWED: "HAND_ALLOCATION_NOT_ALLOWED",
+  /** 400 from the staff payment writers (W-1474 R2): for a CHECK the check number is the reference; a different reference in the same body is refused. */
+  CHECK_REFERENCE_MISMATCH: "CHECK_REFERENCE_MISMATCH",
   INVOICE_CHANGED_DURING_EDIT: "INVOICE_CHANGED_DURING_EDIT",
   EMAIL_NOT_CONFIGURED: "EMAIL_NOT_CONFIGURED",
   /** W-1286 (SA-1202 C28): an invoice email has no routable recipient (none on file, or an import sentinel). Read the code, never the message. */
@@ -816,6 +830,29 @@ export const API_ERROR_CODES = {
    * payment when real money already covers the invoice. Nothing written; void it or move it to the customer's credit.
    */
   UNCONFIRMED_PAYMENT_SUPERSEDED: "UNCONFIRMED_PAYMENT_SUPERSEDED",
+  /**
+   * W-1473 C6: PATCH /invoices/:id/payments/:paymentId, 409: the payment is a bounced check (VOID, checkStatus BOUNCED),
+   * which can never be reopened or confirmed again. Nothing written; record the replacement as a new payment.
+   */
+  PAYMENT_BOUNCED_FINAL: "PAYMENT_BOUNCED_FINAL",
+  /**
+   * B1618: PATCH /invoices/:id/payments/:paymentId, 409: the stored payment is VOID (bounced included) and the edit changes
+   * its amount, method, reference, paidAt, settledAt or bankCharges. Nothing written; notes stay editable and a reopen
+   * passes only with the stored figures.
+   */
+  PAYMENT_VOID_LOCKED: "PAYMENT_VOID_LOCKED",
+  /**
+   * W-1503 H-3 (M2): PATCH /invoices/:id/payments/:paymentId, 409: the payment is VOID and its route stop's at-door
+   * over-collection advance was reversed when it was voided (RUN:<run>:STOP:<stop>:REVERSED). Any move out of VOID is
+   * refused. Nothing written; record the payment again.
+   */
+  PAYMENT_REOPEN_ADVANCE_REVERSED: "PAYMENT_REOPEN_ADVANCE_REVERSED",
+  /**
+   * W-1503 H-3 (R-1311): DELETE /invoices/:id/payments/:paymentId (and a run stop reopen), 400: the stop's at-door
+   * over-collection advance has already been applied to invoices, so it can't be reversed. Nothing written; release its
+   * applications first.
+   */
+  RUN_ADVANCE_ALREADY_APPLIED: "RUN_ADVANCE_ALREADY_APPLIED",
   /**
    * 400 from `PATCH /orders/:id/fulfill-path` from PICKUP to ROUTE or SHIP: the customer has no address on file,
    * so there is nowhere to deliver to and no state to judge selling restrictions on. Nothing was written.
@@ -1244,6 +1281,8 @@ export const API_ERROR_CODES = {
   LEGACY_IMPORT_DOCUMENT_IN_OTHER_BATCH: "LEGACY_IMPORT_DOCUMENT_IN_OTHER_BATCH",
   /** 409 from POST /legacy-import/batches/:id/confirm: the batch staged no document, so there is nothing to confirm. Never shown as '0 imported' (W-1437 A3). */
   LEGACY_IMPORT_NOTHING_STAGED: "LEGACY_IMPORT_NOTHING_STAGED",
+  /** 409 from POST /legacy-import/batches/:id/confirm: the batch holds an opening-items file, and opening balances are posted from opening items, never confirmed as history. Nothing was changed (IF-3b PR6). */
+  LEGACY_IMPORT_OPENING_BATCH: "LEGACY_IMPORT_OPENING_BATCH",
   /** 400 from the history-import upload: no file, an empty file, or the batch already holds the maximum number of files. Nothing was stored (W-1437 A3). */
   LEGACY_IMPORT_FILE_INVALID: "LEGACY_IMPORT_FILE_INVALID",
   /** 409 from ExternalRefService.record: the source id is already confirmed onto a different record, so the binding is never moved. Nothing was written (T45, W-1437 A3). */

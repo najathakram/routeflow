@@ -108,9 +108,10 @@ interface LockRow {
 }
 
 const SETTLE_SITES: Record<string, LockRow> = {
-  "invoices/invoices.service.ts#voidInvoiceInTx": {
+  // W-1504 PR-2: moved from invoices.service.ts (the service keeps a one-line delegator).
+  "invoices/invoice-void-tx.ts#voidInvoiceCoreInTx": {
     locks: ["tx.invoice.updateMany("],
-    why: "caller-tx: the VOID claim write-locks the Invoice; every caller holds the Order first (WRAPPER_CALLERS.voidInvoiceInTx)",
+    why: "caller-tx: the VOID claim write-locks the Invoice. W-1504 PR-2: module-private, called only by voidInvoiceAndAuditInTx in the same file, the body of InvoicesService.voidInvoiceInTx, whose every caller holds the Order first (WRAPPER_CALLERS.voidInvoiceInTx)",
   },
   "invoices/invoices.service.ts#resyncInvoiceLedger": {
     locks: [],

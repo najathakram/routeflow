@@ -132,7 +132,11 @@ import {
   toRefundableInvoice,
   type RefundSplit,
 } from "./standard-refund-pricing";
-import { standardRestockResolver, type ProductPackBasis } from "./returns-restock-pieces";
+import {
+  noLiveLineProducts,
+  standardRestockResolver,
+  type ProductPackBasis,
+} from "./returns-restock-pieces";
 import { ledgerDocumentTargets, lockLedgerDocumentRows } from "../regulated/ledger-locks";
 import { lockReturnCustomer } from "./return-customer-lock";
 import { deliveredBasisByLine } from "../invoices/delivered-basis-by-line";
@@ -145,6 +149,13 @@ import {
   splitReturnItems,
 } from "./never-billed-split";
 import { NO_PRIOR_BILLED, priorBilledOnOrder, type PriorBilled } from "./prior-billed";
+import {
+  CHARGE_ITEM_SELECT,
+  chargedByProductOf,
+  droppedReturnable,
+  returnableProducts,
+  type DroppedFigure,
+} from "./returns-returnable";
 import { openNeverInvoicedPool, takeFromPool } from "./never-invoiced-pool";
 
 /** The order-line columns `create()` reads: the pack evidence the piece-axis cap reads (SA-158), price, and the line's name. */
@@ -153,11 +164,52 @@ const RETURN_CREATE_LINE_SELECT = {
   unitPrice: true,
   subtotal: true,
   name: true,
+  product: { select: { unitsPerBox: true, name: true } }, // R-920 MINOR 2: a catalog line stores no name of its own
 } as const;
 
-/** B1531: a product's name as its order line carries it (already read, no query), for a message the office reads. */
-const lineNameOf = (lines: any[] | undefined, productId: string): string | undefined =>
-  (lines ?? []).find((l) => l.productId === productId && l.name)?.name;
+/**
+ * B1531: a product's name for a message the office reads, from the order lines already read (no query): the catalog name,
+ * else the line's own (R-920 MINOR 2: `OrderItem.name` is null on a catalog line). Never a product id.
+ */
+const lineNameOf = (lines: any[] | undefined, productId: string): string => {
+  const mine = (lines ?? []).filter((l) => l.productId === productId);
+  return (
+    mine.find((l) => l.product?.name)?.product.name ??
+    mine.find((l) => l.name)?.name ??
+    "This product"
+  );
+};
+
+/**
+ * B1531b: the create cap of a product with no live line, in pieces (`droppedReturnable`), with the box-2 words naming the
+ * product. Beyond what is returnable: the part a creditable invoice charges is 409 RETURN_DROPPED_PART_BILLED (a credit note
+ * takes it back), anything more is the over-limit 400. `used` carries what earlier items of this payload took.
+ */
+function capDroppedItem(f: DroppedFigure, qty: number, used: Map<string, number>, name: string) {
+  const unresolved = (message: string) =>
+    new ConflictException({ code: API_ERROR_CODES.RETURN_BASIS_UNRESOLVED, message });
+  if (f.unresolvedReason === "NO_STOCK_RECORD")
+    throw unresolved(
+      `${name} was not taken from stock on this order, so there is nothing to put back. If it is on the shelf, adjust stock in Inventory.`,
+    );
+  if (f.unresolvedReason)
+    throw unresolved(
+      `${name}: Can't be returned here. This product is sold in boxes, and the order no longer shows how it was counted.`,
+    );
+  const taken = used.get(f.productId) ?? 0;
+  const left = Math.max(0, Math.round((f.returnablePieces - taken) * 1000) / 1000);
+  if (qty > left + 1e-6) {
+    if (f.charged > 1e-6 && qty <= left + f.charged + 1e-6)
+      throw new ConflictException({
+        code: API_ERROR_CODES.RETURN_DROPPED_PART_BILLED,
+        message: `${name}: ${Math.round(f.charged * 1000) / 1000} of these were billed. Record them with a credit note.`,
+      });
+    throw new BadRequestException(
+      `${name}: you can return up to ${left} pcs. That is what left on this order and has not come back yet.`,
+    );
+  }
+  used.set(f.productId, taken + qty);
+}
 
 /** B1458: the billed part of each item, an item with none left out (`splitReturnItems(...).billed`). */
 const billedItemsOf = (items: any[]): any[] => splitReturnItems(items ?? []).billed;
@@ -474,7 +526,12 @@ export class ReturnsService {
       // B1531: the lines too, so every cap below (and the shelf gap) reads them under the lock, not the unlocked read above.
       const lockedStatus = await tx.order.findUnique({
         where: { id: dto.orderId },
-        select: { status: true, lineItems: { select: RETURN_CREATE_LINE_SELECT } },
+        select: {
+          status: true,
+          lineItems: { select: RETURN_CREATE_LINE_SELECT },
+          // B1531b C1: what the invoices charge a product with no live line, read under the lock like the lines
+          invoices: { select: { status: true, items: { select: CHARGE_ITEM_SELECT } } },
+        },
       });
       if (!lockedStatus || !isReturnable(lockedStatus.status, userRole))
         throw new BadRequestException("Returns can only be submitted for delivered orders");
@@ -491,11 +548,18 @@ export class ReturnsService {
       // B1531: both caps also hold each product's shelf gap (pieces its SALE rows booked out beyond what its lines say), so a
       // draft saved after delivery (which lowers lines to what was billed) never shrinks what may come back below what left
       // the shelf. Read under the Order lock above.
-      const shelf = shelfGapByProduct(
+      const bookedOut = await bookedOutByProduct(tx, dto.orderId);
+      const shelf = shelfGapByProduct(order.lineItems as any[], bookedOut, packBases);
+      // B1531b: a product with NO live line (dropped from the draft) returns in PIECES from its SALE rows, less prior returns,
+      // less what any creditable invoice charges for it (the figure the office read lists).
+      const dropped = droppedReturnable(
         order.lineItems as any[],
-        await bookedOutByProduct(tx, dto.orderId),
-        packBases,
+        bookedOut,
+        shelf,
+        alreadyReturned,
+        chargedByProductOf(lockedStatus.invoices),
       );
+      const droppedUsed = new Map<string, number>();
 
       // SA-1042 B9b: an item may name its order line. Resolve the line and the count (the stored qty is in the line's own
       // unit, so the pool cap below runs unchanged), then cap each line on its own pieces. Pooled items pass through.
@@ -538,6 +602,24 @@ export class ReturnsService {
         // order (not just the first one `.find()` happened to match) — see
         // returns-pieces.util.ts. A product absent from every live line still 400s,
         // matching the pre-fix "not in the original order" behaviour.
+        // B1531b (amends SA-158 (a) here only): a product with no live line must say its count is pieces; no other may
+        const gone = dropped.get(item.productId);
+        if (item.unit != null || gone) {
+          if (!gone || item.unit !== "PIECES")
+            throw new ConflictException({
+              code: API_ERROR_CODES.RETURN_UNIT_REQUIRED,
+              message: gone
+                ? `${lineNameOf(order.lineItems, item.productId)}: it has no line on this order any more, so send its count in pieces (unit "PIECES").`
+                : `${lineNameOf(order.lineItems, item.productId)} is on this order: send its count without a unit.`,
+            });
+          capDroppedItem(
+            gone,
+            Number(item.qty),
+            droppedUsed,
+            lineNameOf(order.lineItems, item.productId),
+          );
+          continue;
+        }
         const soldLineUnits = soldQtyForProduct(order as any, item.productId);
         if (soldLineUnits <= 0 && !(shelfPiecesOf(shelf, item.productId) > 0))
           throw new BadRequestException(`Product ${item.productId} was not in the original order`);
@@ -555,7 +637,7 @@ export class ReturnsService {
           )
             throw new ConflictException({
               code: API_ERROR_CODES.RETURN_BASIS_UNRESOLVED,
-              message: `${lineNameOf(order.lineItems, item.productId) ?? `Product ${item.productId}`}: this order's pack for it is not known, so a driver cannot record this return. Ask the office to record it.`,
+              message: `${lineNameOf(order.lineItems, item.productId)}: this order's pack for it is not known, so a driver cannot record this return. Ask the office to record it.`,
             });
           // SA-161: a legacy line whose pack cannot be resolved. Typed and sold share the line's own unit,
           // so the cap is exact with no pack (master's arithmetic); nothing is guessed or written. The one
@@ -871,6 +953,11 @@ export class ReturnsService {
     return this.prisma.forTenant().return.update({ where: { id }, data: { status: "IN_TRANSIT" } });
   }
 
+  /** B1531b: `GET /returns/returnable?orderId=`, the products with no live line and what may still come back of each. */
+  returnable(orderId: string) {
+    return this.prisma.tenantTransaction((tx) => returnableProducts(tx, orderId));
+  }
+
   async receive(id: string, userId: string, opts?: { restock?: boolean }) {
     const ret = await this.prisma
       .forTenant()
@@ -901,8 +988,11 @@ export class ReturnsService {
       // B1458 (W-1447, SA-1536 #4): freeze the never-billed split ONCE, here, under the claim and the Order lock (G4: the
       // remaining gap and the splits other returns froze are read under the same lock, so two receives on one line cannot both
       // take it; no lock is added, B958's order is unchanged). Only a truck return takes never-billed pieces first (SA-1328).
-      const items =
-        ret.orderId && isTruckReturn(ret) ? await this.freezeNeverBilledSplit(tx, ret) : ret.items;
+      // B1531b ruling 3: a product with NO live line was never billed, for every role: any other return freezes those items
+      // alone (products with a live line stay billed first), and one that cannot be frozen whole is refused.
+      const items = ret.orderId
+        ? await this.freezeNeverBilledSplit(tx, ret, { droppedOnly: !isTruckReturn(ret) })
+        : ret.items;
 
       if (opts?.restock === false) {
         // "We are not keeping these goods": skip restocking entirely, and persist
@@ -957,12 +1047,20 @@ export class ReturnsService {
   private async freezeNeverBilledSplit(
     tx: any,
     ret: { id: string; orderId: string | null; items: any[] },
+    { droppedOnly = false }: { droppedOnly?: boolean } = {},
   ) {
     const orderId = ret.orderId as string;
     // PACK_LINE_SELECT carries `deliveredQty` (IF-1S PR 2): `lineNeverBilled` reads what left, and the shelf gap below is
     // measured against the same figure.
-    const [rawLines, basis, others, order, bookedOut] = await Promise.all([
-      tx.orderItem.findMany({ where: { orderId }, select: PACK_LINE_SELECT }),
+    const rawLines: any[] = await tx.orderItem.findMany({
+      where: { orderId },
+      select: PACK_LINE_SELECT,
+    });
+    // B1531b: the products with no live line (`noLiveLineProducts`, the one predicate); an office return freezes only those
+    const gone = noLiveLineProducts(rawLines ?? []);
+    const scope = droppedOnly ? ret.items.filter((it) => gone.has(it.productId)) : ret.items;
+    if (scope.length === 0) return ret.items;
+    const [basis, others, order, bookedOut] = await Promise.all([
       deliveredBasisByLine(tx, orderId),
       tx.returnItem.findMany({
         where: {
@@ -985,10 +1083,50 @@ export class ReturnsService {
       bookedOut,
       await standardPackBases(tx, orderId, rawLines),
     ))
-      if ("pieces" in g && g.pieces > 0)
+      if ("pieces" in g && g.pieces > 0 && (!droppedOnly || gone.has(productId)))
         offLine.set(productId, Math.round((g.pieces / g.factor) * 1000) / 1000);
     const invoiced = await this.invoicedQtyOf(order, tx);
-    const frozen = freezeNeverBilled(ret.items, rawLines, basis, others, invoiced, offLine);
+    // R-920 MINOR 1: what other live returns already named on each line, read only when this return names a line
+    const named: any[] = ret.items.some((it) => it.sourceOrderItemId)
+      ? await tx.returnItem.findMany({
+          where: {
+            returnId: { not: ret.id },
+            sourceOrderItemId: { not: null },
+            return: { orderId, kind: "STANDARD", status: { notIn: ["CANCELLED", "REJECTED"] } },
+          },
+          select: { sourceOrderItemId: true, qty: true },
+        })
+      : [];
+    const priorOnLine = new Map<string, number>();
+    for (const o of named ?? [])
+      if (o.sourceOrderItemId)
+        priorOnLine.set(
+          o.sourceOrderItemId,
+          (priorOnLine.get(o.sourceOrderItemId) ?? 0) + Number(o.qty ?? 0),
+        );
+    const frozen = freezeNeverBilled(
+      scope,
+      rawLines,
+      basis,
+      others,
+      invoiced,
+      offLine,
+      priorOnLine,
+    );
+    // B1531b F3b: a product with no live line is wholly never billed or refused, so no billed piece of it reaches the
+    // LINE_UNIT reversal. The throw rolls the claim back: the return stays as it was, stock +0.
+    for (const it of scope) {
+      const short = Number(it.qty) - (frozen.get(it.id) ?? 0);
+      if (!gone.has(it.productId) || !(short > 1e-6)) continue;
+      const product = await tx.product.findUnique({
+        where: { id: it.productId },
+        select: { name: true },
+      });
+      throw new ConflictException({
+        code: API_ERROR_CODES.RETURN_BASIS_UNRESOLVED,
+        message: `${product?.name || "This product"}: ${Math.round(short * 1000) / 1000} of these were billed. Record them with a credit note.`,
+      });
+    }
     const out: any[] = [];
     for (const it of ret.items) {
       const take = frozen.get(it.id) ?? 0;
@@ -1012,12 +1150,14 @@ export class ReturnsService {
     const creditable: any[] = (order?.invoices ?? []).filter(
       (inv: any) => !CREDIT_SOURCE_EXCLUDED.includes(inv.status as any),
     );
-    if (creditable.length === 0) return { byLine, unattributed };
+    if (creditable.length === 0) return { byLine, unattributed, chargedByProduct: new Map() };
     const packBases = await this.packBasesOf(order, db);
     const factorOf = (productId: string | null | undefined) => {
       const b = productId ? packBases.get(productId) : undefined;
       return b && "factor" in b && b.factor > 0 ? b.factor : 1;
     };
+    // B1531b C1: the third map, from this same read: every creditable item of a product, whatever line it names
+    const chargedByProduct = chargedByProductOf(creditable, factorOf);
     for (const inv of creditable)
       for (const it of inv.items ?? []) {
         const units = (Number(it.qty ?? 0) * piecesPerQtyOf(it)) / factorOf(it.productId);
@@ -1026,7 +1166,7 @@ export class ReturnsService {
         else if (it.productId)
           unattributed.set(it.productId, (unattributed.get(it.productId) ?? 0) + units);
       }
-    return { byLine, unattributed };
+    return { byLine, unattributed, chargedByProduct };
   }
 
   /**
@@ -1180,14 +1320,28 @@ export class ReturnsService {
     for (const it of returned)
       if (!isBilled(it))
         unbilledQty.set(it.productId, (unbilledQty.get(it.productId) ?? 0) + Number(it.qty));
-    if (returned.length > 0 && returned.every((it: any) => !isBilled(it)))
+    if (returned.length > 0 && returned.every((it: any) => !isBilled(it))) {
+      // R-738 MINOR 2: never advise "cancel the return". B1531b T10 (box-2 words): once any item was restocked and not
+      // parked, say a cancel would take the goods out of stock again; with nothing restocked the sentence is as it was.
+      const ids = returned.map((it: any) => it.id).filter((v: unknown) => typeof v === "string");
+      const parked: Array<{ returnItemId: string }> =
+        ids.length > 0 && db.returnParkedRestock
+          ? await db.returnParkedRestock.findMany({
+              where: { returnItemId: { in: ids }, resolvedAt: null },
+              select: { returnItemId: true },
+            })
+          : [];
+      const parkedIds = new Set((parked ?? []).map((p) => p.returnItemId));
+      const restocked = returned.some((it: any) => it.restock !== false && !parkedIds.has(it.id));
       throw new BadRequestException({
         code: API_ERROR_CODES.RETURN_NOTHING_BILLED,
         message:
-          // R-738 MINOR 2: never "cancel the return": cancelling a received return takes back a restock of goods that are back
           "None of the returned items were billed on this order, so there is nothing to refund. " +
-          "Leave the return as received: the goods stay in stock and nothing more is owed.",
+          (restocked
+            ? "The goods are back in stock. Cancelling this return would take them out again."
+            : "Leave the return as received: the goods stay in stock and nothing more is owed."),
       });
+    }
     let unbilledItems: UnbilledReturnItem[] | undefined;
     if (unbilledQty.size > 0) {
       const names: Array<{ id: string; name: string | null }> =

@@ -51,20 +51,21 @@ export const ADVANCE_BALANCE_WRITERS: readonly { id: string; calls: number; reas
       "the apply: debit, refused (409 ADVANCE_BALANCE_CHANGED) when reversed or drawn below the amount",
   },
   {
+    id: "invoices/check-bounce.ts#bounceCheckInTx",
+    calls: 1,
+    reason:
+      "W-1473 C3: a bounced check freezes the credit kept from it (reverse to 0, :REVERSED), refused (409 ADVANCE_BALANCE_CHANGED) when it changed",
+  },
+  {
     id: "invoices/payment-void-tx.ts#voidPaymentInTx",
     calls: 1,
     reason:
       "voiding an ADVANCE application returns it, refused (409 ADVANCE_REVERSED) on a reversed advance",
   },
   {
-    id: "invoices/invoices.service.ts#releaseWalletPaymentsInTx",
+    id: "invoices/invoice-void-tx.ts#releaseWalletApplicationsInTx", // W-1504 PR-2: moved from invoices.service.ts
     calls: 1,
     reason: "an invoice void releases its ADVANCE applications, refused on a reversed advance",
-  },
-  {
-    id: "invoices/invoices.service.ts#deletePayment",
-    calls: 1,
-    reason: "deleting an ADVANCE application returns it, refused on a reversed advance",
   },
   {
     id: "invoices/invoices.service.ts#reverseRunAdvancesInTx",
@@ -84,7 +85,7 @@ describe("W-1556 - every writer of AdvancePayment.balance goes through advance-b
   it("the scans see the advance writes and the helper calls (an empty scan must not report green)", () => {
     expect(scanSource(PRISMA_WRITE).length).toBeGreaterThanOrEqual(3);
     expect(scanSource(HELPER_CALL).filter((s) => s.file !== HELPER).length).toBeGreaterThanOrEqual(
-      6,
+      5, // W-1503 H-3: deletePayment returns an advance through voidPaymentInTx now
     );
     expect(rawWriters()).toContain(HELPER);
   });
@@ -126,6 +127,29 @@ describe("W-1556 - every writer of AdvancePayment.balance goes through advance-b
 
   it("no raw SQL outside the helper writes the AdvancePayment table", () => {
     expect(rawWriters().filter((f) => f !== HELPER)).toEqual([]);
+  });
+
+  // W-1504 PR-3a (R7): the one writer also writes each customer-credit row, so it must also be the one create door.
+  const CREATE = /\badvancePayment\s*\.\s*(create|createMany)\s*\(/;
+  const WRITERS = ["debit", "credit", "reverse"].map((v) => `${v}AdvanceBalanceInTx`);
+  /** A writer's signature, when its LAST parameter is a required `audit` (no `?`, no default). */
+  const requiredAudit = (src: string, name: string) =>
+    new RegExp(`function ${name}\\([^]*?,\\s*audit\\s*:[^=?]*?\\)\\s*:\\s*Promise`).test(src);
+
+  it("no advance is created outside the helper (createAdvanceInTx writes its customer-credit.created row)", () => {
+    expect(scanSource(CREATE).map((s) => s.file)).toEqual([HELPER]);
+    const planted =
+      "class P {\n  async sneak(tx: any) {\n    await tx.advancePayment.create({ data });\n  }\n}";
+    expect(findCalls("planted.ts", planted, CREATE).map((s) => s.fn)).toEqual(["sneak"]); // red probe
+  });
+
+  it("every writer and createAdvanceInTx takes a required audit argument last", () => {
+    const src = codeOnly(fs.readFileSync(path.join(API_SRC_ROOT, HELPER), "utf8"));
+    for (const name of [...WRITERS, "createAdvanceInTx"])
+      expect([name, requiredAudit(src, name)]).toEqual([name, true]);
+    const planted = "export async function x(tx: any, audit?: AdvanceAudit): Promise<number> {}";
+    expect(requiredAudit(planted, "x")).toBe(false); // red probe: an optional audit fails
+    expect(requiredAudit(planted.replace("audit?:", "audit:"), "x")).toBe(true);
   });
 
   it("the helper's callers are exactly the classified list (count and name)", () => {

@@ -21,6 +21,7 @@ import {
   type DiscountTaxBaseValue,
 } from "@routeflow/types";
 import { useQuery, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import type { FulfillPath } from "@routeflow/types";
 import { useState } from "react";
 import { createAttemptKeyHolder, withAttemptKey } from "@routeflow/types/sale-attempt";
 import { apiClient } from "../api-client";
@@ -190,6 +191,8 @@ export interface InvoicePayment {
   imageMimeType?: string | null;
   /** W-769: an unconfirmed row that real money displaced (derived by the api, one predicate). */
   noLongerFits?: boolean;
+  /** W-1503 H-2/H-3: when a VOID row was voided (null on rows voided before H-2). */
+  voidedAt?: string | null;
 }
 
 export interface Invoice {
@@ -259,7 +262,7 @@ export interface Invoice {
   order?: {
     status: string;
     orderNumber?: string | null;
-    fulfillPath?: "ROUTE" | "SHIP" | "PICKUP" | null;
+    fulfillPath?: FulfillPath | null;
     /** Row 342, STAFF reads only: where and by whom the order was handed over (absent for a buyer / older API). */
     registerKey?: string | null;
     handedOverBy?: string | null;
@@ -792,7 +795,8 @@ export function useDeleteInvoicePayment() {
   return useMutation<Invoice, Error, { invoiceId: string; paymentId: string }>({
     mutationFn: ({ invoiceId, paymentId }) =>
       apiClient.delete(`/invoices/${invoiceId}/payments/${paymentId}`).then((r) => r.data),
-    meta: { localErrorToast: isDayClosedRefusal },
+    // R-1311: the invoice page renders every refusal of a staff void itself (one toast).
+    meta: { localErrorToast: true },
     onSuccess: (updated) => {
       invalidateInvoiceMoney(qc, updated.id);
     },

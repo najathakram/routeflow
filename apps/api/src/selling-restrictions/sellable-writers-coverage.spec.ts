@@ -124,7 +124,8 @@ const TABLE: Record<string, Row> = {
   ),
   [inv("resyncOrderInvoicesForEdit")]: X("invoicedQty bookkeeping"),
   [inv("adjustInvoicedQtyForInvoice")]: X("invoicedQty bookkeeping"),
-  [inv("setCheckStatus")]: X("a product-less NSF fee line"),
+  // hygiene C1b: moved to invoice-payments.ts (exported module function; the service keeps a delegate)
+  ["invoices/invoice-payments.ts::setCheckStatus"]: X("a product-less NSF fee line"),
   [inv("deleteInvoice")]: X("removes lines"),
   // ── deletes elsewhere ──────────────────────────────────────────────────────────────────────
   [cust("deleteCustomer")]: X("customer purge"),
@@ -393,6 +394,7 @@ const FREE_WRITER_FILES = [
   "orders/order-merge-fold.ts", // SA-1162: the customer merge pair, moved out of the class
   "invoices/draft-order-restrictions.ts",
   "invoices/invoice-restriction-lines.ts",
+  "invoices/invoice-payments.ts", // hygiene C1b: the payment write bodies moved out of InvoicesService (setCheckStatus's NSF line)
   "invoices/invoice-draft-return.ts", // SA-1508: revert + reopen moved out of InvoicesService; no line write (pinned in its writer-pin spec), so not in the twin, which wants an inventory row per file
 ];
 

@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { User, Building2, ArrowLeft, Mail, KeyRound } from "lucide-react";
 import { Badge, Button } from "@routeflow/ui/web";
 import { useBuyerAuth } from "@/lib/buyer-auth-context";
@@ -35,24 +35,8 @@ function formatLinkStatus(status: string): string {
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function BuyerAccountPage() {
-  const params = useParams();
   const router = useRouter();
   const { buyer, activeSeller, isLoading: authLoading } = useBuyerAuth();
-  const sellerSlug = params.seller as string;
-
-  // Validate slug matches active seller
-  React.useEffect(() => {
-    if (!authLoading && activeSeller && activeSeller.tenant.slug !== sellerSlug) {
-      router.push("/buyer/portal");
-    }
-  }, [authLoading, activeSeller, sellerSlug, router]);
-
-  // Redirect if no active seller after auth loads
-  React.useEffect(() => {
-    if (!authLoading && !activeSeller) {
-      router.push("/buyer/portal");
-    }
-  }, [authLoading, activeSeller, router]);
 
   const handleSwitchSeller = () => {
     clearActiveSeller();

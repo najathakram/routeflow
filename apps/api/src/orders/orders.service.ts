@@ -44,15 +44,12 @@ import {
   type CategoryTaxType,
   type PromotionRule,
 } from "@routeflow/pricing";
-import {
-  loadCustomerPriceHistory,
-  type CustomerPriceHistory,
-} from "./customer-price-history-query";
+import { type CustomerPriceHistory } from "./customer-price-history-query";
 import { lockRowsNoWait, type LockMode } from "../common/db-locks";
 import { retryCreditTx } from "../common/tx-retry";
 import { stockTxBounded } from "../common/stock-tx";
 import { lockOrderRow } from "../credit-notes/credit-note-locks";
-import { judgeEditTail } from "./edit-overpay-judge";
+import { assertNoWrittenOffInvoice, judgeEditTail } from "./edit-overpay-judge";
 import { syncInvoicesAfterEdit } from "./order-edit-invoice-sync";
 import { assertMoneyInvariantsOrThrow } from "../common/money-invariants.util";
 import { assertNoDuplicateLineIds } from "../common/duplicate-line-ids";
@@ -120,6 +117,7 @@ import * as driverAccess from "./driver-edit-access";
 import { assertRemovalsNameALine, writeLineRemoval, writeLineUpdate } from "./order-line-removal";
 import {
   assertQtyNotBelowDelivered,
+  entryTouchesLine,
   ORDER_HAS_NO_LIVE_DELIVERED_LINE,
 } from "./delivered-line-lock";
 import { confirmedEditReverts, deliveredLineEdit } from "./delivered-line-correction";
@@ -246,7 +244,7 @@ import * as flags from "./offline/review-flags";
 import { resolveLineUnits } from "../products/line-units";
 import * as unitLines from "./unit-line-build";
 import * as unitEdit from "./unit-line-edit";
-import { customerPricing, omitCustomerLayerHistory } from "./units-prices-v2";
+import { buyerRememberedPrices, customerPricing } from "./units-prices-v2";
 import { loadCategoryMapForProducts } from "./category-map";
 import { assertBuyerCartPricesCurrent } from "./buyer-cart-price-check";
 import { syncOrderLineCompositions } from "./order-composition";
@@ -426,9 +424,7 @@ export class OrdersService implements OnApplicationBootstrap {
    * and `distinct: productId` would let a newer Case row shadow a real pack override.
    */
   async getCustomerPriceHistory(customerId: string): Promise<CustomerPriceHistory> {
-    const history = await loadCustomerPriceHistory(this.prisma.forTenant(), customerId);
-    // S19 R3 (SA-811a): a pack in the customer layer pre-fills the resolver's price, never the last-given one.
-    return omitCustomerLayerHistory(this, customerId, history);
+    return buyerRememberedPrices(this, customerId);
   }
 
   private fulfilDeps() {
@@ -2200,6 +2196,24 @@ export class OrdersService implements OnApplicationBootstrap {
         // to note / reason / rename so the write loop never reprices a delivered line (a CORRECT line's real change passes).
         const modes = await dl.assertLocked(tx, heldItems);
         dto.items = dl.reduce(modes, heldItems, dto.items) as typeof dto.items;
+        // B1607: an edit the in-place re-sync will restate (post-delivery, not partly invoiced: the same two facts
+        // `judgeEditTail` reads) never reaches a WRITTEN_OFF invoice. Refused here, under the Order lock, before any write.
+        if (postDeliveryEdit && !shouldSkipInPlaceResync(heldItems))
+          await assertNoWrittenOffInvoice(
+            tx,
+            orderId,
+            (dto.items ?? []).some((e) => {
+              const id = e.id ?? e.orderItemId;
+              const d = id ? modes.get(id) : undefined;
+              const held = id ? heldItems.find((l) => l.id === id) : undefined;
+              return (
+                d?.mode === "LOCKED" &&
+                d.reason === "WRITTEN_OFF" &&
+                !!held &&
+                entryTouchesLine(e, held)
+              );
+            }),
+          );
 
         // units_v1 (A1, #1102 precedent): the pre-lock resolution above can go stale under a
         // concurrent edit of the SAME line — re-run it against the just-locked, authoritative
@@ -2510,6 +2524,7 @@ export class OrdersService implements OnApplicationBootstrap {
             held: heldById,
             flooredDelivered,
             repriceTierOnQtyOnly: user?.role === UserRole.CUSTOMER,
+            lineModes: modes, // IF-1S PR 6: the unit floor reads the edit's own decisions
             categoryMap: await loadCategoryMapForProducts(tx, unitCtx.products), // B297
             authorOf, // SA ruling #3418: a unit line's author marker
           };

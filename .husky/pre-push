@@ -121,6 +121,12 @@ fi
 # Override (audited): PUSH_GUARD_OVERRIDE_REASON.
 printf '%s\n' "$refs" | node scripts/push-guard.mjs || exit 1
 
+# Fix-revert probe marker: refuses a push whose net outgoing change (each pushed sha against
+# origin/master) ADDS a line carrying the probe marker, and prints each file:line. A probe edit left in
+# a tree switched off a credit floor after the 2026-12-02 reboot. Markdown is not judged. Before the
+# SKIP_VERIFY hatch, so skipping verify cannot carry a probe out. No override: restore the file.
+printf '%s\n' "$refs" | node scripts/red-probe-guard.mjs || exit 1
+
 # Fleet builder record (W-1600): hands the pushed refs to a DETACHED waiter that posts fleet/builder
 # (sess=$CLAUDE_CODE_SESSION_ID) once the remote ref equals the pushed sha, so the merge desk and the
 # review queue know which session built the head, for pushes from any tool (Bash, PowerShell,
