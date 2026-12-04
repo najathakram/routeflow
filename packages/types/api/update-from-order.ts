@@ -1,56 +1,73 @@
-// ─── B1659 PR-C1: "Update from order" on a draft invoice (panel 2026-12-04, O2 amended) ─────────────────
+// ─── B1659 PR-C1: "Update from order" on a draft invoice (panel 2026-12-04, O2 amended, test list C1-1..C1-22) ─
 //
-// The review sheet: staff see every line where the invoice and its order differ and choose, line by line, which
-// figures stand. Nothing is preselected (chair ruling); the server re-checks every choice and the expected total
-// under the order lock, and never sends the invoice.
+// The review sheet: staff see every line of the draft beside its order line and choose, row by row, which figures
+// stand. Nothing is preselected (chair ruling); the server re-checks every choice and the three expected values
+// under the order lock (L-400), and never sends the invoice.
 
-/** Per differing line: keep the invoice's figures (written back to the order line) or use the order's. */
-export const UPDATE_FROM_ORDER_CHOICE_VALUES = ["KEEP_INVOICE", "USE_ORDER"] as const;
+/** How a row of the sheet relates the draft to its order. */
+export const UPDATE_FROM_ORDER_ROW_KIND_VALUES = [
+  /** Linked or paired, same quantity, stored subtotal and pack: nothing to choose. */
+  "MATCH",
+  /** One invoice line pairs one order line but the figures differ: KEEP_INVOICE or USE_ORDER. */
+  "DIFFERS",
+  /** An order line the draft does not bill yet ("Will be added"): no choice. */
+  "WILL_ADD",
+  /** A hand-added fee line (no product, no order line name): kept as it is with its tax; no choice. */
+  "KEPT_FEE",
+  /** Several invoice lines bill one order line: USE_ORDER only (one linked line replaces them). */
+  "GROUP",
+  /** An invoice product line no order line pairs with: KEEP_AS_EXTRA or REMOVE, never ticked for you. */
+  "UNPAIRED",
+] as const;
+export type UpdateFromOrderRowKind = (typeof UPDATE_FROM_ORDER_ROW_KIND_VALUES)[number];
+
+export const UPDATE_FROM_ORDER_CHOICE_VALUES = [
+  /** Keep the invoice line's figures; they are written back to the order line. */
+  "KEEP_INVOICE",
+  /** Bill the order line's stored figures. */
+  "USE_ORDER",
+  /** Keep an unpaired invoice line; the order gains a line for it. */
+  "KEEP_AS_EXTRA",
+  /** Take an unpaired invoice line off the draft. */
+  "REMOVE",
+] as const;
 export type UpdateFromOrderChoice = (typeof UPDATE_FROM_ORDER_CHOICE_VALUES)[number];
 
 /**
- * Why the invoice cannot be updated from its order. A preview answers these as `refusal`; the apply answers them
- * (and STALE / CHOICE_MISSING) as the `reason` of a 409 with `code: UPDATE_FROM_ORDER_REFUSED`. Nothing written.
+ * Why a draft cannot be updated from its order: the preview's `refusal.reason`, and the `reason` of a 409
+ * `UPDATE_FROM_ORDER_NOT_ALLOWED` on the apply. Nothing is written.
  */
 export const UPDATE_FROM_ORDER_REFUSAL_VALUES = [
-  /** A payment, credit or deposit is recorded on the invoice (any method, pending included). */
-  "PAYMENT_RECORDED",
-  /** The invoice is part of a delivery batch. */
-  "DELIVERY_BATCH",
-  /** The invoice is one of a group of invoices. */
-  "INVOICE_GROUP",
-  /** A credit memo or a return names one of its lines. */
-  "CREDITED_LINE",
-  /** Another invoice of the same order is written off. */
-  "WRITTEN_OFF_SIBLING",
-  /** Only a draft is updated from its order; a sent invoice is changed by a credit memo or a void. */
+  /** A payment row of any method (cash, credit memo, deposit, a pending check) is on the invoice. */
+  "PAYMENT",
+  /** Only a draft is updated from its order; a sent invoice changes by a credit memo or a void. */
   "NOT_DRAFT",
-  /** The invoice has no order to update from. */
+  /** The invoice has no order. */
   "NO_ORDER",
+  /** The invoice is part of a delivery batch. */
+  "BATCH",
+  /** The invoice is one of a group of invoices. */
+  "GROUP",
+  /** A credit memo or a return names one of its lines. */
+  "CITED",
+  /** Another invoice of the same order is written off. */
+  "WRITTEN_OFF",
 ] as const;
 export type UpdateFromOrderRefusal = (typeof UPDATE_FROM_ORDER_REFUSAL_VALUES)[number];
 
-/** Apply-only 409 reasons: the invoice or its total moved since the preview, or a differing line has no choice. */
-export const UPDATE_FROM_ORDER_APPLY_REASON_VALUES = [
-  ...UPDATE_FROM_ORDER_REFUSAL_VALUES,
-  "STALE",
-  "CHOICE_MISSING",
-] as const;
-export type UpdateFromOrderApplyReason = (typeof UPDATE_FROM_ORDER_APPLY_REASON_VALUES)[number];
-
 /** The real next step a refusal names, so the web renders a control for it (beta O-09). */
 export const UPDATE_FROM_ORDER_NEXT_STEP_VALUES = [
+  "OPEN_PAYMENTS",
   "CREDIT_MEMO",
-  "VOID",
   "OPEN_ORDER",
-  "RELOAD",
-  "CHOOSE",
+  "OPEN_INVOICE",
 ] as const;
 export type UpdateFromOrderNextStep = (typeof UPDATE_FROM_ORDER_NEXT_STEP_VALUES)[number];
 
 export interface UpdateFromOrderRefusalBody {
-  code: UpdateFromOrderRefusal;
-  next: UpdateFromOrderNextStep;
+  reason: UpdateFromOrderRefusal;
+  /** Null where there is no step to offer (no order). */
+  nextStep: UpdateFromOrderNextStep | null;
   /** Plain words for the person, naming the next step. */
   message: string;
 }
@@ -63,30 +80,28 @@ export interface UpdateFromOrderFigures {
 }
 
 /**
- * One line where the invoice and the order differ. `key` is `order:<orderItemId>` for an order line (with or
- * without an invoice line), `invoice:<invoiceItemId>` for an invoice line no order line pairs with (each settled
- * on its own; USE_ORDER takes it off the invoice).
+ * One row of the sheet. `key` is `order:<orderItemId>` for a row with an order line, `invoice:<invoiceItemId>`
+ * for an UNPAIRED or KEPT_FEE row.
  */
-export interface UpdateFromOrderDiffering {
+export interface UpdateFromOrderRow {
   key: string;
+  kind: UpdateFromOrderRowKind;
   description: string;
+  /** The invoice line (a GROUP row: its lines summed, `invoiceLines` lists them). Null on WILL_ADD. */
   invoice: UpdateFromOrderFigures | null;
+  invoiceLines?: UpdateFromOrderFigures[];
+  /** What the draft would bill from the order line (its target minus `billedElsewhere`). Null without one. */
   order: UpdateFromOrderFigures | null;
-  /** Units another live invoice of the order already bills; the draft bills the rest of the order line. */
+  /** Units other live invoices of the order already bill. */
   billedElsewhere: number;
-  /** True when KEEP_INVOICE lowers the order line (qty or subtotal), so the sheet says so before the click (O-22). */
-  lowersOrder: boolean;
-  /** The choice the server used for the *After totals; null when none was passed. */
+  /** The choices this row takes; empty for MATCH, WILL_ADD and KEPT_FEE. */
+  allowed: UpdateFromOrderChoice[];
+  /** The choice the server used for the totals; null when none was passed (never preselected). */
   choice: UpdateFromOrderChoice | null;
-}
-
-/** An order line the invoice does not carry yet ("Will be added"); its qty is what the draft will bill. */
-export interface UpdateFromOrderWillAdd {
-  orderItemId: string;
-  description: string;
-  qty: number;
-  unitPrice: number;
-  subtotal: number;
+  /** How the order total moves under `choice`; null without a choice. */
+  orderDelta: number | null;
+  /** True when `choice` lowers the order line, so the sheet lists it first (beta O-22). */
+  lowersOrderLine: boolean;
 }
 
 export interface UpdateFromOrderPreview {
@@ -95,34 +110,44 @@ export interface UpdateFromOrderPreview {
   orderId: string | null;
   orderNumber: string | null;
   refusal: UpdateFromOrderRefusalBody | null;
-  differing: UpdateFromOrderDiffering[];
-  willAdd: UpdateFromOrderWillAdd[];
-  /** Fee and NSF lines: never touched, listed so the totals add up. */
-  untouched: Array<{ description: string; subtotal: number }>;
+  rows: UpdateFromOrderRow[];
+  /** The draft was emailed before (and reverted); the apply never sends it again. */
+  previouslySent: boolean;
   invoiceTotalNow: number;
-  /** Server-computed for the choices passed (tax included); null while a differing line has no choice. */
-  invoiceTotalAfter: number | null;
+  /** Server-computed for the choices passed (tax included); null until every DIFFERS, GROUP and UNPAIRED row has one. */
+  newInvoiceTotal: number | null;
   orderTotalNow: number;
   orderTotalAfter: number | null;
   /** Echo as `expectedUpdatedAt` on the apply. */
   updatedAt: string;
 }
 
-/** POST /invoices/:id/update-from-order/preview (body) — choices may be partial. */
+/** POST /invoices/:id/update-from-order/preview — choices may be partial. Writes nothing. */
 export interface UpdateFromOrderPreviewRequest {
   choices?: Record<string, UpdateFromOrderChoice>;
 }
 
-/** POST /invoices/:id/update-from-order — every differing key needs a choice. */
+/**
+ * POST /invoices/:id/update-from-order — a choice for every DIFFERS, GROUP and UNPAIRED row, plus the preview's
+ * three values. A missing choice is a 409 UPDATE_FROM_ORDER_CHOICE_MISSING (`keys` names the rows); a value that no
+ * longer matches is a 409 UPDATE_FROM_ORDER_STALE; an absent value is a 400.
+ */
 export interface UpdateFromOrderApply {
   choices: Record<string, UpdateFromOrderChoice>;
   expectedUpdatedAt: string;
-  /** The preview's `invoiceTotalAfter`; a different server figure is a 409 STALE. */
-  expectedInvoiceTotal: number;
+  expectedNewTotal: number;
+  expectedOrderTotal: number;
+}
+
+/** The same apply riding on `PATCH /orders/:id/items` as `invoiceUpdate`: the order edit and the update, all or nothing. */
+export interface UpdateFromOrderInvoiceBlock extends UpdateFromOrderApply {
+  /** Must be a DRAFT of this order. */
+  invoiceId: string;
 }
 
 export interface UpdateFromOrderResult {
   invoiceId: string;
   invoiceTotal: number;
   orderTotal: number;
+  previouslySent: boolean;
 }
