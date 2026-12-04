@@ -22,6 +22,7 @@ import { CommissionsModule } from "../sales-agents/commissions.module";
 import { NumberingModule } from "../import/numbering.module";
 import { PolicyModule } from "../policy/policy.module";
 
+import { UpdateFromOrderService } from "./update-from-order";
 @Module({
   imports: [
     // F-05 (#2093): the choke point every line-writing service calls before it writes.
@@ -49,6 +50,7 @@ import { PolicyModule } from "../policy/policy.module";
     OverdueSweepService,
     PaymentKeyStatusService,
     PaymentAllocationService,
+    UpdateFromOrderService,
   ],
   exports: [InvoicesService, InvoicePdfService],
 })
