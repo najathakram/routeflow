@@ -81,4 +81,22 @@ describe("useUndoReturn (B1660)", () => {
   it("the URL is built in one function from the return's id and kind", () => {
     expect(undoReturnUrl({ id: "r 1", kind: "INLINE" })).toBe("/returns/inline/r%201/cancel");
   });
+
+  it("B1660 PR-2b, the URL seam: STANDARD posts /returns/:id/undo, INLINE still posts the inline cancel", async () => {
+    expect(undoReturnUrl({ id: "r 1", kind: "STANDARD" })).toBe("/returns/r%201/undo");
+    mockPost.mockResolvedValue({ data: { id: "r1", status: "CANCELLED" } });
+    const qc = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useUndoReturn(), { wrapper });
+    await act(async () => {
+      await result.current.mutateAsync({ id: "r1", kind: "STANDARD" });
+      await result.current.mutateAsync({ id: "r2", kind: "INLINE" });
+    });
+    expect(mockPost.mock.calls.map((c) => c[0])).toEqual([
+      "/returns/r1/undo",
+      "/returns/inline/r2/cancel",
+    ]);
+  });
 });

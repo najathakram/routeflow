@@ -183,7 +183,7 @@ export default function CreditNoteDetailPage() {
     cn && cn.status !== "VOID" ? (voidPreview.data?.backingReturn ?? null) : null;
   // L3: hold Edit and Void until the preview settles (an error settles it), so they never flash and vanish.
   const previewSettled = !voidPreview.isLoading;
-  const undoAccess = useUndoReturnAccess();
+  const undoAccess = useUndoReturnAccess(backingReturn?.kind ?? "INLINE");
 
   React.useEffect(() => {
     if (cn) setTitle(cn.creditNoteNumber);
@@ -279,14 +279,14 @@ export default function CreditNoteDetailPage() {
               >
                 {backingReturn.returnNumber}
               </Link>
-              .{backingReturn.kind !== "INLINE" && <span> To undo it, contact support.</span>}
+              .
             </p>
           )}
         </div>
 
         {/* Actions */}
         <div className="flex flex-wrap items-center gap-2">
-          {backingReturn?.kind === "INLINE" &&
+          {backingReturn &&
             (undoAccess === "allowed" ? (
               <Button size="sm" onClick={() => setIsUndoOpen(true)}>
                 Undo
@@ -531,13 +531,14 @@ export default function CreditNoteDetailPage() {
       {status !== "VOID" && (
         <EditCreditNoteModal open={isEditOpen} onClose={() => setIsEditOpen(false)} note={cn} />
       )}
-      {backingReturn?.kind === "INLINE" && isUndoOpen && (
+      {backingReturn && isUndoOpen && (
         <UndoReturnSheet
           open
           onClose={() => setIsUndoOpen(false)}
           returnId={backingReturn.id}
           creditNoteId={cn.id}
           from="memo"
+          kind={backingReturn.kind}
         />
       )}
 
