@@ -116,6 +116,8 @@ export function CreditMemoForm({
   // products the server refused as already credited (B961) though the quote did not flag them; null = every product
   const [refused, setRefused] = React.useState<string[] | null | undefined>(undefined);
   const [confirmNew, setConfirmNew] = React.useState(false);
+  // R-1613: the amount pane is on its confirm step, so "For invoice" is locked (Back to change it).
+  const [paneConfirming, setPaneConfirming] = React.useState(false);
   const [error, setError] = React.useState("");
   const [done, setDone] = React.useState<{ record: InlineReturnRecord; stocked: boolean } | null>(
     null,
@@ -456,6 +458,7 @@ export function CreditMemoForm({
                 <select
                   id="memo-for-invoice"
                   value={invoiceId}
+                  disabled={paneConfirming}
                   onChange={(e) => {
                     setInvoiceId(e.target.value);
                     setNoProducts(null);
@@ -508,6 +511,8 @@ export function CreditMemoForm({
               {eff === "amount" ? (
                 <CreditAmountPane
                   invoiceId={invoiceId}
+                  invoiceNumber={chosen?.invoiceNumber}
+                  onConfirmingChange={setPaneConfirming}
                   customer={{
                     id: picked.id,
                     businessName: name,
@@ -550,7 +555,11 @@ export function CreditMemoForm({
                         />
                         <span>{`Back on the shelf: ${l.productName}`}</span>
                       </label>
-                      {offInvoice(l.productId) && <p>Not on this invoice</p>}
+                      {offInvoice(l.productId) && (
+                        <p className="text-danger">
+                          {`${l.productName} isn't on ${chosen?.invoiceNumber ?? "this invoice"}. Remove it, or set For invoice to None.`}
+                        </p>
+                      )}
                       {headroomRow === l.productId && (
                         <p role="alert" className="text-danger">
                           {headroomWords}
