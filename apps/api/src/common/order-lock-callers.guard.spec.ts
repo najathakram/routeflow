@@ -636,6 +636,7 @@ describe("IF-1S PR 3: the invoice-to-sale translator takes no lock of its own", 
     const files = [
       "invoices/correction/invoice-line-to-order-edit.ts",
       "invoices/correction/sale-invoice-links.ts",
+      "invoices/correction/sibling-group.ts", // IF-1S PR 8: the group rule runs on both reads, locking nothing
     ];
     const banned = [
       /\$transaction\b/,
