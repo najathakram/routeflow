@@ -1603,6 +1603,7 @@ describe("InvoicesService", () => {
       prisma.invoice.findUnique.mockResolvedValue({
         id: "i1",
         orderId: "o1",
+        tenantId: "t-1",
         status: InvoiceStatus.DRAFT,
         deliveryBatchId: null,
         depositPercent: 30,
@@ -1622,6 +1623,7 @@ describe("InvoicesService", () => {
       prisma.invoice.findUnique.mockResolvedValue({
         id: "i1",
         orderId: "o1",
+        tenantId: "t-1",
         status: InvoiceStatus.DRAFT,
         deliveryBatchId: null,
       });

@@ -157,8 +157,12 @@ export async function updateStatusWithShipMarker(
     return prisma.tenantTransaction(async (tx) => {
       // B1659 (F3): a hand-over never completes on an out-of-step invoice; judged under the R-1 locks, before the write.
       if (opts.requireInvoiceInStep)
-        await assertInvoicesInStep(tx, order.id, OUT_OF_STEP_PICKUP_MESSAGE, {
+        await assertInvoicesInStep(tx, order.id, {
+          rule: "issue",
           tenantId: order.tenantId ?? prisma.getTenantId(),
+          message: OUT_OF_STEP_PICKUP_MESSAGE,
+          lock: true,
+          whileStatus: order.status, // must equal the `from` of the compare-and-set status write below
         });
       const row = await writeStatusIfUnchanged(tx, order.id, order.status, data);
       await stampDeliveredInFull(tx, order.id, "entry");
