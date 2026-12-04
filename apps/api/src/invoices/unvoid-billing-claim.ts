@@ -50,11 +50,28 @@ export type InvoicedQtyPlan =
   { refusal: UnvoidRefusalReason } | { writes: Array<{ id: string; invoicedQty: number }> };
 
 /**
- * F2-pick (R-1643): the ONE line an own-ambiguous invoice line (a custom line sharing its name with others, or the legacy
- * product fallback) claims (+1) or releases (-1), chosen by ROOM, not by position: +1 the first line with
- * `qty - invoicedQty >= need`, -1 the first with `invoicedQty - floor >= need` (`floor` = what live invoices bill on it by
- * the pairing rule). `held` is what this invoice already claims on a line by a precise link. None fits: `group[0]`
- * (+1: B299 then refuses; -1: the clamp applies). `group` is in the read order (`CLAIM_LINE_QUERY`).
+ * F2-pick (R-1643): the ROOM of a line for a claim (+1: `qty - invoicedQty`) or a release (-1: `invoicedQty - floor`, `floor`
+ * = what live invoices bill on it by the pairing rule). `held` is what this invoice already claims on a line by a precise link.
+ */
+const roomOf = (l: ClaimOrderLine, direction: -1 | 1, floor?: ReadonlyMap<string, number>) =>
+  direction === 1
+    ? Number(l.qty ?? 0) - Number(l.invoicedQty ?? 0)
+    : Number(l.invoicedQty ?? 0) - (floor?.get(l.id) ?? 0);
+
+/** The first line whose room covers `need` net of `held`; none: undefined. */
+const fittingLine = <T extends ClaimOrderLine>(
+  group: T[],
+  need: number,
+  direction: -1 | 1,
+  floor?: ReadonlyMap<string, number>,
+  held?: ReadonlyMap<string, number>,
+): T | undefined =>
+  group.find((l) => roomOf(l, direction, floor) >= need + (held?.get(l.id) ?? 0) - QTY_EPSILON);
+
+/**
+ * The ONE line an own-ambiguous invoice line claims (+1) or releases (-1), chosen by ROOM, not by position: the first line
+ * with room for `need`; none fits: `group[0]` (+1: B299 then refuses; -1: the write clamp applies). `group` is in the read
+ * order (`CLAIM_LINE_QUERY`).
  */
 export function pickGroupLine<T extends ClaimOrderLine>(
   group: T[],
@@ -63,11 +80,41 @@ export function pickGroupLine<T extends ClaimOrderLine>(
   floor?: ReadonlyMap<string, number>,
   held?: ReadonlyMap<string, number>,
 ): T | undefined {
-  const room = (l: T) =>
-    direction === 1
-      ? Number(l.qty ?? 0) - Number(l.invoicedQty ?? 0)
-      : Number(l.invoicedQty ?? 0) - (floor?.get(l.id) ?? 0);
-  return group.find((l) => room(l) >= need + (held?.get(l.id) ?? 0) - QTY_EPSILON) ?? group[0];
+  return fittingLine(group, need, direction, floor, held) ?? group[0];
+}
+
+/**
+ * F2-pick amendment (R-1645): where `need` goes. One line when one fits (`pickGroupLine`); else, when no single line fits
+ * but the group's summed room (net of `held`) covers `need`, split across the lines in read order, each taking
+ * `min(room - held, remaining)`; else (the group is short) the whole `need` on `group[0]`, never a split of a short claim
+ * (+1 then refuses as today; -1 is clamped by the write).
+ */
+export function groupClaimPieces<T extends ClaimOrderLine>(
+  group: T[],
+  need: number,
+  direction: -1 | 1,
+  floor?: ReadonlyMap<string, number>,
+  held?: ReadonlyMap<string, number>,
+): Array<{ line: T; qty: number }> {
+  if (!group.length) return [];
+  const fit = fittingLine(group, need, direction, floor, held);
+  if (fit) return [{ line: fit, qty: need }];
+  const free = group.map((line) => ({
+    line,
+    room: Math.max(0, roomOf(line, direction, floor) - (held?.get(line.id) ?? 0)),
+  }));
+  if (free.reduce((sum, f) => sum + f.room, 0) < need - QTY_EPSILON)
+    return [{ line: group[0], qty: need }];
+  const pieces: Array<{ line: T; qty: number }> = [];
+  let remaining = need;
+  for (const { line, room } of free) {
+    const qty = Math.min(room, remaining);
+    if (qty <= QTY_EPSILON) continue;
+    pieces.push({ line, qty });
+    remaining -= qty;
+    if (remaining <= QTY_EPSILON) break;
+  }
+  return pieces.length ? pieces : [{ line: group[0], qty: need }];
 }
 
 /**
@@ -86,9 +133,9 @@ export function planInvoicedQtyAdjustment(
   const byProduct = new Map<string, number>();
   // F2 (D2): a custom line (no link, no product) pairs by NAME, through the ONE pairing rule, so the re-claim takes back
   // what the void released. An own-AMBIGUOUS one (several live custom lines share its name) joins its pairing group and
-  // the group's invoice lines are summed, then claim or release ONE line by room (`pickGroupLine`, lens-1556 amendment
-  // 1, R-1643), both directions. An unmatched one (a hand-added fee) is skipped; a product line keeps the product
-  // fallback below.
+  // the group's invoice lines are summed, then claim or release by room: one line, or split when none fits alone and the
+  // group does (`groupClaimPieces`, lens-1556 amendment 1, R-1643, R-1645), both directions. An unmatched one (a
+  // hand-added fee) is skipped; a product line keeps the product fallback below.
   const live = pairingLines(orderItems.filter((oi) => oi.status !== "CANCELLED"));
   const liveIds = new Set(live.map((o) => o.id));
   const groups = new Map<string, { ids: string[]; qty: number }>();
@@ -111,14 +158,9 @@ export function planInvoicedQtyAdjustment(
     }
   }
   for (const { ids, qty } of groups.values()) {
-    const at = pickGroupLine(
-      orderItems.filter((oi) => ids.includes(oi.id)),
-      qty,
-      direction,
-      floor,
-      byOrderItem,
-    );
-    if (at) byOrderItem.set(at.id, (byOrderItem.get(at.id) ?? 0) + qty);
+    const group = orderItems.filter((oi) => ids.includes(oi.id));
+    for (const piece of groupClaimPieces(group, qty, direction, floor, byOrderItem))
+      byOrderItem.set(piece.line.id, (byOrderItem.get(piece.line.id) ?? 0) + piece.qty);
   }
 
   const claims = new Map<string, { oi: ClaimOrderLine; qty: number; cancelledTarget: boolean }>();
@@ -142,12 +184,13 @@ export function planInvoicedQtyAdjustment(
   for (const [productId, qty] of byProduct) {
     // #1185 round 5, item 3: never pick a CANCELLED line as the fallback target.
     // Legacy productId fallback: duplicate products on the order claim the whole product total on ONE live line, picked
-    // by room (`pickGroupLine`; none with room: the first, so a re-claim fails closed there).
+    // by room, split when none fits alone and the group does (`groupClaimPieces`; a short group: the first line, so a
+    // re-claim fails closed there).
     const group = orderItems.filter(
       (oi) => oi.productId === productId && oi.status !== "CANCELLED",
     );
-    const live = pickGroupLine(group, qty, direction, floor, byOrderItem);
-    if (live) claim(live, qty);
+    const pieces = groupClaimPieces(group, qty, direction, floor, byOrderItem);
+    if (pieces.length) for (const piece of pieces) claim(piece.line, piece.qty);
     else if (direction === 1) {
       // B299: the goods only exist on a cancelled line - nothing live to re-claim them on.
       const cancelled = orderItems.find((oi) => oi.productId === productId);
@@ -177,11 +220,11 @@ export function planInvoicedQtyAdjustment(
 
   const writes = [...claims.values()].map(({ oi, qty }) => ({
     id: oi.id,
-    // Void direction: clamp into [0, line qty] (never negative, never more than the line has). The
-    // re-claim direction was verified above, so its sum is already within the line.
-    invoicedQty: Math.min(
-      Number(oi.qty ?? 0),
-      Math.max(0, Number(oi.invoicedQty ?? 0) + direction * qty),
+    // Void direction: clamp into [floor, line qty] (never below what live invoices bill on the line by link, R-1579 M1;
+    // never more than the line has). The re-claim direction was verified above, so its sum is already within the line.
+    invoicedQty: Math.max(
+      direction === -1 ? (floor?.get(oi.id) ?? 0) : 0,
+      Math.min(Number(oi.qty ?? 0), Number(oi.invoicedQty ?? 0) + direction * qty),
     ),
   }));
   return { writes };

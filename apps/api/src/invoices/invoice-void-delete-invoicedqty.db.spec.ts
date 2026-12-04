@@ -770,4 +770,88 @@ describeDb("B1659 F2: void and delete re-derive the order's invoicedQty (real Po
     expect(await counts(b)).toEqual({ x1: 3, x2: 3 });
     expect(await same(b)).toBe(9);
   });
+
+  it("Q6b (R-1579 M1, delete path): deleting the SENT B writes no linked line below what a live invoice bills on it", async () => {
+    const b = await build("q6b", {
+      lines: { x1: settingUp(3, 3), x2: settingUp(6, 0) },
+      invoices: {
+        a: { status: "SENT", items: [{ line: "x1", description: "Setup fee", qty: 3 }] },
+        c: { status: "SENT", items: [{ description: "Setup fee", qty: 3 }] },
+        b: { status: "SENT", items: [{ description: "Setup fee", qty: 3 }] },
+      },
+    });
+    await deleteInv(b, "b");
+    expect(await counts(b)).toEqual({ x1: 3, x2: 0 }); // 1e2d8ece34: {0, 0}, the fallback released X1 below A's 3
+  });
+
+  // ── lens-1645 (R-1645, F2-pick amendment 1): a claim no single line fits splits across the group ───────────────────
+
+  it("Q7 (R-1577 SPLIT): X1 and X2 of 3, B unlinked x4, counters {3, 1}: void B gives {0, 0}, unvoid B is OK at {3, 1}, 4 of 6", async () => {
+    const b = await build("q7", {
+      lines: { x1: settingUp(3, 3), x2: settingUp(3, 1) },
+      invoices: { b: { status: "SENT", items: [{ description: "Setup fee", qty: 4 }] } },
+    });
+    await voidInv(b, "b");
+    expect(await counts(b)).toEqual({ x1: 0, x2: 0 });
+    await unvoidInv(b, "b"); // 1e2d8ece34: refused LINE_REDUCED (the whole 4 on X1 of 3)
+    expect(await statusOf(b, "b")).toBe("DRAFT");
+    expect(await counts(b)).toEqual({ x1: 3, x2: 1 });
+    expect(await same(b)).toBe(4);
+  });
+
+  it("Q8: Q7 plus A unlinked x2 on the same name: void B, then unvoid B is OK, 6 of 6, no counter above its line", async () => {
+    const b = await build("q8", {
+      lines: { x1: settingUp(3, 3), x2: settingUp(3, 3) },
+      invoices: {
+        a: { status: "SENT", items: [{ description: "Setup fee", qty: 2 }] },
+        b: { status: "SENT", items: [{ description: "Setup fee", qty: 4 }] },
+      },
+    });
+    await voidInv(b, "b");
+    const mid = await counts(b);
+    expect(mid.x1 + mid.x2).toBe(2); // 6 less B's 4
+    await unvoidInv(b, "b");
+    expect(await statusOf(b, "b")).toBe("DRAFT");
+    const after = await counts(b);
+    expect(after.x1 + after.x2).toBe(6);
+    expect(after.x1).toBeLessThanOrEqual(3);
+    expect(after.x2).toBeLessThanOrEqual(3);
+    expect(await same(b)).toBe(6);
+  });
+
+  it("Q9 (R-1579 m1): a linked invoice of 1 on each line, B unlinked x4: void B gives {1, 1}, unvoid B is OK at {3, 3}, 6 of 6", async () => {
+    const b = await build("q9", {
+      lines: { x1: settingUp(3, 3), x2: settingUp(3, 3) },
+      invoices: {
+        a: { status: "SENT", items: [{ line: "x1", description: "Setup fee", qty: 1 }] },
+        a2: { status: "SENT", items: [{ line: "x2", description: "Setup fee", qty: 1 }] },
+        b: { status: "SENT", items: [{ description: "Setup fee", qty: 4 }] },
+      },
+    });
+    await voidInv(b, "b");
+    expect(await counts(b)).toEqual({ x1: 1, x2: 1 });
+    await unvoidInv(b, "b"); // 1e2d8ece34: refused OTHER_INVOICE
+    expect(await statusOf(b, "b")).toBe("DRAFT");
+    expect(await counts(b)).toEqual({ x1: 3, x2: 3 });
+    expect(await same(b)).toBe(6);
+  });
+
+  it("Q10 (guard): a real over-bill still fails closed: C linked X1 x3 and X2 x1, unvoid the VOID B x4 is REFUSED OTHER_INVOICE", async () => {
+    const b = await build("q10", {
+      lines: { x1: settingUp(3, 3), x2: settingUp(3, 1) },
+      invoices: {
+        c: {
+          status: "SENT",
+          items: [
+            { line: "x1", description: "Setup fee", qty: 3 },
+            { line: "x2", description: "Setup fee", qty: 1 },
+          ],
+        },
+        b: { status: "VOID", items: [{ description: "Setup fee", qty: 4 }] },
+      },
+    });
+    await expect(unvoidInv(b, "b")).rejects.toMatchObject(refusedOtherInvoice);
+    expect(await statusOf(b, "b")).toBe("VOID");
+    expect(await counts(b)).toEqual({ x1: 3, x2: 1 });
+  });
 });

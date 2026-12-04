@@ -67,10 +67,10 @@ export async function setInvoicedQty(tx: any, order: any, leaving?: string) {
     if ("writes" in plan) for (const w of plan.writes) released.set(w.id, w.invoicedQty);
   }
   for (const li of order.lineItems) {
-    // a grouped line keeps today's release, but never below what live invoices bill on it by link (R-1579 M1)
+    // a grouped line keeps today's release; the plan never writes it below `billed` (the floor rule lives there only)
     const want =
       leaving && grouped.has(li.id)
-        ? Math.max(billed.get(li.id) ?? 0, released.get(li.id) ?? num(li.invoicedQty))
+        ? (released.get(li.id) ?? num(li.invoicedQty))
         : (billed.get(li.id) ?? 0);
     if (num(li.invoicedQty) !== want)
       await tx.orderItem.update({ where: { id: li.id }, data: { invoicedQty: want } });
