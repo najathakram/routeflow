@@ -32,7 +32,7 @@ jest.mock("@/lib/api/credit-notes", () => ({
   useCreditNote: (id: string) => ({ data: id ? mockSavedMemo : undefined }),
 }));
 jest.mock("@/lib/api/orders", () => ({ useOrder: () => ({ data: undefined }) }));
-let mockCustomerList: { id: string; businessName: string }[] = [];
+let mockCustomerList: { id: string; businessName: string; contactName?: string }[] = [];
 const mockUseCustomers = jest.fn((_params?: object, _options?: { enabled?: boolean }) => ({
   data: { data: mockCustomerList },
 }));
@@ -179,6 +179,35 @@ describe("R-1578 MINOR 2: a tall products memo scrolls inside the modal, not off
     renderForm({ customer: undefined });
     const search = screen.getByPlaceholderText(/search by business name/i);
     expect(search.closest(".overflow-y-auto")).toBeNull();
+  });
+});
+
+describe("SA lens ruling: the customer picker keeps the contact name, as the old modal did", () => {
+  const pickBy = (term: string) => {
+    fireEvent.change(screen.getByPlaceholderText(/search by business name/i), {
+      target: { value: term },
+    });
+    wait(300);
+  };
+
+  it("a list row and then the chip show the contact when there is one", () => {
+    mockCustomerList = [{ id: "cust-1", businessName: "Acme", contactName: "Jo Park" }];
+    renderForm({ customer: undefined });
+    pickBy("Acm");
+    expect(screen.getByText("Jo Park")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Acme/ }));
+    wait(DEBOUNCE);
+    expect(screen.getByText("Jo Park").className).toContain("text-navy/70");
+  });
+
+  it("shows no empty span when there is no contact", () => {
+    mockCustomerList = [{ id: "cust-1", businessName: "Acme" }];
+    renderForm({ customer: undefined });
+    pickBy("Acm");
+    const row = screen.getByRole("button", { name: "Acme" });
+    expect(row.querySelectorAll("span.text-xs")).toHaveLength(0);
+    fireEvent.click(row);
+    expect(document.querySelectorAll('span[class~="text-xs"]')).toHaveLength(0);
   });
 });
 

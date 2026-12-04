@@ -327,7 +327,12 @@ export function CreditMemoForm({
         <div className="space-y-4">
           {picked ? (
             <div className="flex items-center justify-between rounded-lg border border-brand-300 bg-brand-50 px-3 py-2.5">
-              <span className="text-sm font-medium text-navy">{picked.businessName}</span>
+              <span>
+                <span className="text-sm font-medium text-navy">{picked.businessName}</span>
+                {picked.contactName && (
+                  <span className="ml-2 text-xs text-navy/70">{picked.contactName}</span>
+                )}
+              </span>
               {!customer && (
                 <button
                   type="button"
@@ -371,7 +376,10 @@ export function CreditMemoForm({
                           setDebounced("");
                         }}
                       >
-                        {c.businessName}
+                        <span className="font-medium">{c.businessName}</span>
+                        {c.contactName && (
+                          <span className="text-xs text-navy/70">{c.contactName}</span>
+                        )}
                       </button>
                     </li>
                   ))}
