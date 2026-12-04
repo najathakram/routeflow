@@ -80,6 +80,7 @@ const needReviewNoPreview = {
   },
 };
 const overpay = { response: { status: 409, data: { code: "ORDER_EDIT_WOULD_OVERPAY" } } };
+const unitAware = { response: { status: 409, data: { code: "UNIT_AWARE_LINE" } } };
 const stale = { response: { status: 409, data: { code: "UPDATE_FROM_ORDER_STALE" } } };
 type Inv = { id: string; status: string };
 const sent: unknown[] = [];
@@ -105,6 +106,7 @@ function Harness({
       <button onClick={() => fail(refusal)}>save</button>
       <button onClick={() => fail(stale)}>combined refused</button>
       <button onClick={() => fail(overpay)}>other refusal</button>
+      <button onClick={() => fail(unitAware)}>unit aware</button>
       <span data-testid="owned">{owned}</span>
       {guard.node}
     </div>
@@ -214,6 +216,16 @@ describe("useOrderInvoiceSyncGuard (B1659 PR-C2)", () => {
     fireEvent.click(screen.getByText("other refusal"));
     expect(screen.getByTestId("owned")).toHaveTextContent("false/false");
     expect(screen.queryByTestId("ufo-sheet")).not.toBeInTheDocument();
+  });
+
+  it("units_v1: a combined save refused UNIT_AWARE_LINE stays on the open sheet, which shows the words", () => {
+    render(<Harness invoices={[{ id: "inv-1", status: "DRAFT" }]} />);
+    fireEvent.click(screen.getByText("save"));
+    fireEvent.click(screen.getByRole("button", { name: "Update invoice and save" }));
+    fireEvent.click(screen.getByText("unit aware"));
+    expect(screen.getByTestId("owned")).toHaveTextContent("true/true");
+    expect(screen.getByTestId("ufo-sheet")).toBeInTheDocument();
+    expect(screen.getByTestId("ufo-error")).toHaveTextContent("UNIT_AWARE_LINE");
   });
 
   it("C2-11: a refused combined save keeps the sheet open and hands it the code", () => {

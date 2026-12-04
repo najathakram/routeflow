@@ -13,6 +13,7 @@ import { seesStaffControls } from "@/lib/default-unit-line";
 import {
   dryRunOrderEdit,
   invoicePreviewOf,
+  isUnitAwareLine,
   parseUpdateFromOrderError,
   refusedRequestBody,
   type LineChoices,
@@ -84,7 +85,8 @@ export function useOrderInvoiceSyncGuard(
   const ownsToast = (err: unknown): boolean =>
     editing &&
     staff &&
-    (needsReview(err) || (sheetOpen && parseUpdateFromOrderError(err) !== null));
+    (needsReview(err) ||
+      (sheetOpen && (parseUpdateFromOrderError(err) !== null || isUnitAwareLine(err))));
   const capture = (err: unknown): boolean => {
     setCommitting(false); // the combined save answered
     if (!ownsToast(err)) {

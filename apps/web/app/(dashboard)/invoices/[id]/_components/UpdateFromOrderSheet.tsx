@@ -15,6 +15,7 @@ import { fmt } from "@/lib/formatting";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import {
   invoicePreviewOf,
+  isUnitAwareLine,
   parseUpdateFromOrderError,
   useApplyUpdateFromOrder,
   useOrderEditDryRun,
@@ -22,7 +23,12 @@ import {
   type LineChoices,
   type OrderEditSource,
 } from "@/lib/api/update-from-order";
-import { UFO_REASON_COPY, UFO_STALE_COPY, updateFromOrderCopy } from "@/lib/update-from-order-copy";
+import {
+  UFO_REASON_COPY,
+  UFO_STALE_COPY,
+  UFO_UNIT_AWARE_COPY,
+  updateFromOrderCopy,
+} from "@/lib/update-from-order-copy";
 
 /**
  * B1659 PR-C2 (decision 2026-12-04, beta re-cut A): review an order-linked DRAFT against its order, row by row. Nothing
@@ -139,6 +145,7 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
     else void refetchStandalone();
   }, [error, edit, adopt, refetchStandalone]);
 
+  const unitAware = [error, localError, dry.error, standalone.error].some(isUnitAwareLine);
   const failure = parseUpdateFromOrderError(error ?? localError ?? dry.error);
   const notAllowed = failure?.code === "UPDATE_FROM_ORDER_NOT_ALLOWED" ? failure.data : null;
   const refusal =
@@ -210,9 +217,9 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
   const footer = (
     <div className="flex flex-wrap justify-end gap-2">
       <Button variant="ghost" className="h-11" onClick={onClose}>
-        {refusal || matches ? "Close" : "Cancel"}
+        {refusal || matches || unitAware ? "Close" : "Cancel"}
       </Button>
-      {!refusal && choosable.length > 0 && (
+      {!refusal && !unitAware && choosable.length > 0 && (
         <>
           {choosable.some((r) => r.kind === "DIFFERS") && (
             <Button variant="secondary" className="h-11" onClick={keepAll}>
@@ -239,7 +246,14 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
       description={p ? `Invoice ${p.invoiceNumber}, order ${p.orderNumber ?? "none"}` : undefined}
       footer={footer}
     >
-      {!p ? (
+      {unitAware ? (
+        <div data-testid="ufo-refusal" role="alert" className="space-y-3 text-sm text-navy">
+          <p>{UFO_UNIT_AWARE_COPY}</p>
+          <Link href={`/invoices/${invoiceId}`} onClick={onClose} className={STEP_LINK}>
+            Open the invoice
+          </Link>
+        </div>
+      ) : !p ? (
         <p className="text-sm text-navy/60">Loading the lines…</p>
       ) : refusal ? (
         <div data-testid="ufo-refusal" role="alert" className="space-y-3 text-sm text-navy">

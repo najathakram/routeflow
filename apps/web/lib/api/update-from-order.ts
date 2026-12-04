@@ -31,6 +31,11 @@ export function useUpdateFromOrderPreview(
       ).data,
     enabled: enabled && !!invoiceId,
     placeholderData: (prev) => prev,
+    // A refusal (4xx) is the answer, not a blip: no retries, so the sheet shows its words at once.
+    retry: (count, e) => {
+      const status = (e as { response?: { status?: number } } | null)?.response?.status;
+      return status != null && status < 500 ? false : count < 2;
+    },
   });
 }
 
@@ -51,6 +56,13 @@ export function useApplyUpdateFromOrder(invoiceId: string) {
       qc.invalidateQueries({ queryKey: ["orders"] });
     },
   });
+}
+
+/** units_v1: the rewrite gate refused a draft with unit-aware lines (409 UNIT_AWARE_LINE), on the preview or the apply. */
+export function isUnitAwareLine(err: unknown): boolean {
+  const res = (err as { response?: { status?: number; data?: { code?: unknown } } } | null)
+    ?.response;
+  return res?.status === 409 && res.data?.code === "UNIT_AWARE_LINE";
 }
 
 /** The code and body of an "Update from order" 409, else null. */
