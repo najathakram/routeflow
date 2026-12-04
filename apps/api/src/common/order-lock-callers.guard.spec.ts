@@ -98,6 +98,9 @@ const SETTLE_CALLERS: Record<string, string> = {
   // tx and the issuing dry run, readSendSnapshot) take lockInvoiceRow (Order then Invoice, SA-404) and then lockCreditsForSend first.
   "invoices/invoice-send-snapshot.ts#runSendCredits":
     "caller holds lockInvoiceRow (Order then Invoice, SA-404) then lockCreditsForSend: markSent and the issuing dry run (SA-860)",
+  // B1659 PR-C1: Update from order settles in its own apply tx, after withOrderBillingLock (Order, then the invoices).
+  "invoices/invoices.service.ts#fromOrderDeps":
+    "caller holds withOrderBillingLock (Order then Invoice, SA-760 R-1): UpdateFromOrderService.inLock or the order edit's tx",
   "orders/orders.service.ts#syncAndSettleOrderCredits":
     "lockOrderRow, first statement (SA-706a); create() and reconcileOrderAfterEdit both go through it",
   "orders/orders.service.ts#changeStatus":
@@ -369,8 +372,14 @@ describe("order-lock callers: every order<->invoice billing-state writer takes t
       expect(bodyOf(src, w)).not.toContain("withOrderRecomputeLock(");
     }
     // recomputeOrderFromInvoices is called with NO tx (so it opens the advisory first, then its tx)
+    // SR-4 (B1659 PR-C1, count-pinned, the one exception): Update from order's back-sync runs under the caller's held
+    // Order row; the advisory is skipped by design; a concurrent back-sync waits on the row.
+    const inTx = callPrefixes("recomputeOrderFromInvoices").filter(
+      (c) => c.site === `${IS}#fromOrderDeps`,
+    );
+    expect(inTx).toHaveLength(1);
     const calls = callPrefixes("recomputeOrderFromInvoices").filter(
-      (c) => c.site !== `${IS}#recomputeOrderFromInvoices`,
+      (c) => c.site !== `${IS}#recomputeOrderFromInvoices` && c.site !== `${IS}#fromOrderDeps`,
     );
     expect(calls.length).toBeGreaterThan(0);
     // B1530 R-612: an explicit `undefined` tx with the acting user's id third still passes no tx
@@ -538,6 +547,7 @@ describe("SA-893: every transaction takes Return -> Order -> Invoice -> CreditNo
     "invoices/invoices.service.ts#voidInvoice": "Order > Invoice",
     "invoices/invoice-void-tx.ts#voidInvoiceCoreInTx": "Invoice > CreditNote", // W-1504 PR-2: moved from invoices.service.ts
     "invoices/standalone-payment-writer.ts#writeStandalonePayment": "Order > Invoice",
+    "invoices/update-from-order.ts#apply": "Order > Invoice",
     "invoices/locked-invoice-edit.ts#loadLockedInvoiceForEdit": "Order > Invoice",
     "invoices/order-billing-lock.ts#inOrderBillingTx": "Order > Invoice",
     "invoices/order-billing-lock.ts#withOrderBillingLock": "Order > Invoice",
