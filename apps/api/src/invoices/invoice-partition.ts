@@ -170,16 +170,6 @@ export async function invoicesNeedReview(
   });
 }
 
-/** The billing writers' guard: refuse (409 ORDER_INVOICES_NEED_REVIEW, nothing written) when the invoices need review. */
-export async function assertOrderInvoicesInStep(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a tenant client
-  db: any,
-  orderId: string,
-  opts: { onlyWhenRemainder?: boolean } = {},
-): Promise<void> {
-  if (await invoicesNeedReview(db, orderId, opts)) throw orderInvoicesNeedReviewError();
-}
-
 /**
  * reconcileOrderDraftInvoice's SA-681 fence on the DB: `draftId` is the order's sole non-void
  * invoice (see isSoleBillingDraft). Kept here so the service stays under its size ceiling.

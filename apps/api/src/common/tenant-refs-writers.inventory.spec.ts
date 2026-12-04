@@ -148,7 +148,7 @@ const TABLE: Record<string, Row> = {
     ["routeRunStopIds"],
     {
       via: [
-        f("returns/inline-returns.service.ts", "InlineReturnsService.capture"),
+        f("returns/inline-returns.service.ts", "InlineReturnsService.captureCore"),
         f("returns/inline-returns.service.ts", "InlineReturnsService.preflightCapture"),
         f("returns/inline-returns.service.ts", "InlineReturnsService.preflightNewOrderReturn"),
       ],
@@ -422,12 +422,12 @@ describe("tenant-ref writers inventory (681, SA-936 MUST 6)", () => {
     };
 
     it("captureInTx / captureAndIssueInTx are called only by the three listed paths", () => {
-      // capture: the standalone entry (proves the stop itself); captureAndIssueInTx: reaches captureInTx for the order
+      // captureCore: the standalone entry (proves the stop itself; capture() is its thin wrapper that adds the PR-3d save-time pass); captureAndIssueInTx: reaches captureInTx for the order
       // glue; applyInlineReturnInTx: the order create / edit glue, reached only behind the entries pinned next.
       expect(callersOf(["captureInTx", "captureAndIssueInTx"])).toEqual(
         [
           f("orders/order-inline-return.ts", "applyInlineReturnInTx"),
-          f("returns/inline-returns.service.ts", "InlineReturnsService.capture"),
+          f("returns/inline-returns.service.ts", "InlineReturnsService.captureCore"),
           f("returns/inline-returns.service.ts", "InlineReturnsService.captureAndIssueInTx"),
         ].sort(),
       );

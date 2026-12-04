@@ -65,9 +65,9 @@ const SENT_WRITERS: Record<string, string> = {
   "invoices/invoice-status.ts":
     "statusFromPayments derives a status from payments for an already ISSUED invoice; a DRAFT is returned unchanged",
   "import/import.service.ts":
-    "(a) order-less historical creates, allowed (the create carries no orderId, pinned below); (b) the two status-sync branches (`data: { status, dueDate, paidAt }`) can set a status on an existing order-linked DRAFT: a known gap, owned by PR-F (F-7), same as delivery-payment-writer.ts",
+    "(a) order-less historical creates, allowed (the create carries no orderId, pinned below); (b) the two status-sync branches (`data: { status, dueDate, paidAt }`) ask the judge before they write (F-7, THROW as a row refusal)",
   "invoices/delivery-payment-writer.ts":
-    "driver cash at delivery (path 4): the one known exception, not step-checked, owned by PR-F (a B1659 pre-ship row)",
+    "driver cash at delivery (path 4): money in hand is never refused, so it RECORDS an out-of-step issue (F-5, `recordIssuedOutOfStep`)",
 };
 
 describe("B1659: every writer of the status SENT is behind the send choke point or listed with a reason", () => {
@@ -103,16 +103,29 @@ describe("B1659: every writer of the status SENT is behind the send choke point 
     expect(svc).toMatch(
       /sendRefusal\(locked\.status, emailSent\);[\s\S]{0,160}assertSendInStep\(tx, locked, emailSent\)/,
     );
-    expect(svc).toMatch(/isOrderInStep\(this\.prisma\.forTenant\(\), order\.id\)/);
+    expect(svc).toMatch(/isOrderInStep\(this\.prisma\.forTenant\(\), tenantId, order.id\)/);
     expect(read("invoices/invoice-send-snapshot.ts")).toMatch(
       /sendRefusal\(locked\.status\);[\s\S]{0,160}assertSendInStep\(tx, locked\)/,
     );
   });
 
-  it("positive control: the import's two status-sync branches (the known PR-F gap) are still in the scan's view", () => {
-    const sync =
-      read("import/import.service.ts").match(/data: \{ status, dueDate, paidAt \}/g) ?? [];
-    expect(sync).toHaveLength(2);
+  it("F-6 no exceptions left: every SENT writer calls the judge (THROW or RECORD), and the scan still sees each one", () => {
+    const importSrc = read("import/import.service.ts");
+    expect(importSrc.match(/data: \{ status, dueDate, paidAt \}/g) ?? []).toHaveLength(2); // positive control: both branches are in view
+    expect(importSrc.match(/importSyncOutOfStep\(tx, locked, status\)/g) ?? []).toHaveLength(2); // each judges before it writes
+    expect(read("invoices/delivery-payment-writer.ts")).toMatch(
+      /if \(wasDraft\) \{[\s\S]{0,400}recordIssuedOutOfStep\(tx, /,
+    ); // path 4 records, once per DRAFT it finalizes
+    expect(read("invoices/invoices.service.ts")).toMatch(
+      /isOrderInStep\(this\.prisma\.forTenant\(\), /,
+    );
+  });
+
+  it("F-1 one helper: `assertInvoicesInStep` is exported once, and the settle's old name is gone from apps/api/src", () => {
+    expect(hits(/\bassertOrderInvoicesInStep\b/)).toEqual([]);
+    expect(hits(/export (async )?function assertInvoicesInStep\b/).map((h) => h.file)).toEqual([
+      "invoices/invoice-order-match.ts",
+    ]);
   });
 
   it("the import's invoice rows carry no orderId (they are order-less historical documents)", () => {

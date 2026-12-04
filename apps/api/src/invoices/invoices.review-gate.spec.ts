@@ -146,6 +146,7 @@ describe("InvoicesService: the review gate on an order with an open price flag (
       const row = {
         id: "i1",
         orderId,
+        tenantId: "t-1",
         status: InvoiceStatus.DRAFT,
         deliveryBatchId: null,
         invoiceNumber: "INV-1",

@@ -219,13 +219,12 @@ import { keptLines } from "./nsf-preserve";
 import type { UpdateFromOrderDeps } from "./update-from-order";
 import {
   RECONCILE_PARTIALS,
-  assertOrderInvoicesInStep,
   draftBillsLessThanOrder,
   isCleanDraftPartition,
   isSoleBillingDraftIn,
   placeUnbilledLinesFor,
 } from "./invoice-partition";
-import { assertSendInStep, isOrderInStep } from "./invoice-order-match";
+import { assertInvoicesInStep, assertSendInStep, isOrderInStep } from "./invoice-order-match";
 import { handFeeIds, loadResyncInputs } from "./resync-plan";
 import { writtenOffInvoiceOf } from "./written-off-rule";
 import { issueDateStamp, addCalendarDays, startOfCalendarDay } from "../common/calendar-date";
@@ -623,7 +622,7 @@ export class InvoicesService {
       });
       return existing;
     }
-    await assertOrderInvoicesInStep(db, orderId, { onlyWhenRemainder: true }); // SA-687b: no re-bill
+    await assertInvoicesInStep(db, orderId, { rule: "billing", onlyWhenRemainder: true }); // SA-687b: no re-bill
 
     // RF-079: check customer tax-exempt status
     const customer = await db.customer.findFirst({
@@ -2507,7 +2506,7 @@ export class InvoicesService {
         collectRaw?.value === "true" &&
         !isPostDeliveryOrderStatus((order as any).status) &&
         !(await hasOpenReviewBlock(this.prisma, order.id, tenantId)) && // SA-1124 PR-1b: a flagged order stays DRAFT
-        (await isOrderInStep(this.prisma.forTenant(), order.id)) // B1659: so does one out of step with its order
+        (await isOrderInStep(this.prisma.forTenant(), tenantId, order.id)) // B1659: so does one out of step with its order
       ) {
         // Update by primary key of the row this method just created for this tenant —
         // safe without a tenant filter (the id came from our own create), and the
@@ -2556,7 +2555,7 @@ export class InvoicesService {
       },
     });
     if (!order) throw new NotFoundException("Order not found");
-    await assertOrderInvoicesInStep(this.prisma.forTenant(), orderId); // SA-687: no 3rd bill
+    await assertInvoicesInStep(this.prisma.forTenant(), orderId, { rule: "billing" }); // SA-687: no 3rd bill
 
     const itemById = new Map(order.lineItems.map((li: any) => [li.id, li]));
 

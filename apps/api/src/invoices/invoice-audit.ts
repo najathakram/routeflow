@@ -233,6 +233,14 @@ export function auditDeliberateOverpayment(
   return write(tx, AUDIT_ACTIONS.INVOICE_DELIBERATE_OVERPAYMENT, p.invoiceId, p.actor, p);
 }
 
+/** B1659 F-5 (RECORD mode): a DRAFT was issued at the door while its order was out of step; codes and ids only. */
+export function auditIssuedOutOfStep(
+  tx: AuditTx,
+  p: { invoiceId: string; orderId: string; codes: string },
+) {
+  return write(tx, AUDIT_ACTIONS.INVOICE_ISSUED_OUT_OF_STEP, p.invoiceId, null, p);
+}
+
 type PriorLine = { orderItemId?: string | null; qty?: unknown; subtotal?: unknown };
 
 /**

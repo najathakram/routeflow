@@ -97,6 +97,7 @@ import { InvoiceLayoutCard } from "./_components/InvoiceLayoutCard";
 import { InvoiceNumberingCard } from "./_components/InvoiceNumberingCard";
 import { PaymentTermsSelect } from "@/components/PaymentTermsSelect";
 import { ListDefaultPageSizeCard } from "./_components/ListDefaultPageSizeCard";
+import { CreditAutoApplyCard } from "./_components/CreditAutoApplyCard";
 import { InvoiceStartModeCard } from "./_components/InvoiceStartModeCard";
 import GoHighLevelSettingsTab from "./_components/GoHighLevelSettingsTab";
 import { FulfillmentSettingsTab } from "./_components/FulfillmentSettingsTab";
@@ -2938,6 +2939,8 @@ function InvoicingTab() {
       <InvoiceNumberingCard />
 
       {canSetStartMode && <InvoiceStartModeCard />}
+
+      <CreditAutoApplyCard />
 
       <Card title="Invoice defaults">
         <div className="space-y-4">

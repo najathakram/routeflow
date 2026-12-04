@@ -1103,13 +1103,32 @@ export class InlineReturnsService {
   }
 
   /**
+   * B1660 PR-3d (R-1616 / R-1652): the Credit memo door only. After the capture has committed (its own settle ran inside
+   * it, unchanged), the tenant's "Automatically apply credits" pass takes what is left of the note, oldest invoice
+   * first, in its own transaction. The same pass runs for every new memo through the one predicate, so there is no
+   * mode branch; a held note (its carrying order not met) is not taken. The memo already saved: the pass never throws.
+   */
+  async capture(
+    dto: CaptureInlineReturnDto,
+    user: JwtPayload,
+    door: InlineReturnDoor = "inline",
+  ): Promise<any> {
+    const out = await this.captureCore(dto, user, door);
+    if (door !== "credit-memo" || !out?.creditNoteId) return out;
+    return {
+      ...out,
+      autoApplyResult: await this.creditNotes.autoApplyMemoAcrossInvoices(out.creditNoteId),
+    };
+  }
+
+  /**
    * Captures an inline return against an existing carrying order: prices it (the same
    * engine the quote endpoint uses), and either restocks + reverses the regulated ledger +
    * issues a standalone credit note immediately, or (above the driver cap) holds the whole
    * credit for approval — HIGH-4: a held return's restock/ledger reversal is DEFERRED to
    * `approve()`, never applied at capture.
    */
-  async capture(
+  private async captureCore(
     dto: CaptureInlineReturnDto,
     user: JwtPayload,
     door: InlineReturnDoor = "inline",
