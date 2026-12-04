@@ -145,17 +145,47 @@ describe("partitionInvoiceLines: a hand-added fee line (B1659 fee exit, quick-14
     expect(partitionInvoiceLines([draft([cola, fee])], facts([colaLine], true))).toBeNull();
   });
 
-  it("stays null: (e) a freeform line named like a live custom order line is order-like", () => {
-    const tray = {
-      id: "oi-2",
-      name: "Custom tray",
-      productId: null,
-      status: "CONFIRMED",
-      qty: 1,
-      invoicedQty: 0,
-    };
-    const orderLike = { ...fee, description: "Custom tray" };
-    expect(partitionInvoiceLines([draft([cola, orderLike])], facts([colaLine, tray]))).toBeNull();
+  // R-1640 M1: (e) must be null from `orderLineTest` ALONE, with rules (ii) and (iii) both true. Here every live custom
+  // order line is linked and billed at its invoicedQty, so removing `!isOrderLine(it)` from `keptFeeLines` turns e1 and
+  // e2 red; each has a control of the same shape that keeps the line.
+  const trayLine = {
+    id: "oi-2",
+    name: "Custom tray",
+    productId: null,
+    status: "CONFIRMED",
+    qty: 1,
+    invoicedQty: 1,
+  };
+  const trayItem = {
+    orderItemId: "oi-2",
+    productId: null,
+    description: "Custom tray",
+    qty: 1,
+  };
+  const unlinked = (extra: Record<string, unknown>) => ({ ...fee, ...extra });
+  const MAP_TRAY = new Map([
+    ["oi-1", "inv-1"],
+    ["oi-2", "inv-1"],
+  ]);
+
+  it("stays null: (e1) an unlinked line named like a live custom order line, (ii) and (iii) both true", () => {
+    const items = [cola, trayItem, unlinked({ description: "Custom tray" })];
+    expect(partitionInvoiceLines([draft(items)], facts([colaLine, trayLine]))).toBeNull();
+  });
+
+  it("control for (e1): the same shape with a non-matching name keeps the line", () => {
+    const items = [cola, trayItem, unlinked({ description: "Delivery fee" })];
+    expect(partitionInvoiceLines([draft(items)], facts([colaLine, trayLine]))).toEqual(MAP_TRAY);
+  });
+
+  it("stays null: (e2) an unlinked line that carries a productId is order-like, clean counts", () => {
+    const items = [cola, unlinked({ productId: "p-9", description: "Gum" })];
+    expect(partitionInvoiceLines([draft(items)], facts([colaLine]))).toBeNull();
+  });
+
+  it("control for (e2): the same shape with no productId and a non-matching name keeps the line", () => {
+    const items = [cola, unlinked({ productId: null, description: "Gum" })];
+    expect(partitionInvoiceLines([draft(items)], facts([colaLine]))).toEqual(MAP);
   });
 
   it("stays null: the linked billed quantity differs from invoicedQty (a removed item or a double bill)", () => {
