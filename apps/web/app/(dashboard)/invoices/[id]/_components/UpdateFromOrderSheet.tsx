@@ -16,14 +16,21 @@ import {
 import { fmt } from "@/lib/formatting";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import {
+  invoicePreviewOf,
   isUnitAwareLine,
   parseUpdateFromOrderError,
   useApplyUpdateFromOrder,
+  useOrderEditDryRun,
   useUpdateFromOrderPreview,
   type LineChoices,
+  type OrderEditSource,
 } from "@/lib/api/update-from-order";
 import {
   UFO_REASON_COPY,
+  UFO_DRY_CHOICE_MISSING_COPY,
+  UFO_DRY_STILL_OUT_OF_STEP_COPY,
+  UFO_FEE_ONLY_COPY,
+  UFO_NOT_ALLOWED_COPY,
   UFO_UNIT_AWARE_COPY,
   updateFromOrderCopy,
 } from "@/lib/update-from-order-copy";
@@ -65,6 +72,14 @@ function Lines({ id, title, lines }: { id?: string; title: string; lines: string
   );
 }
 
+/** The sheet's own words for what a dry run says the real save would refuse (never the server's text). */
+function wouldRefuseCopy(code: string): string {
+  if (code === API_ERROR_CODES.UPDATE_FROM_ORDER_CHOICE_MISSING) return UFO_DRY_CHOICE_MISSING_COPY;
+  if (code === API_ERROR_CODES.UPDATE_FROM_ORDER_NOT_ALLOWED) return UFO_NOT_ALLOWED_COPY;
+  if (code === API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW) return UFO_DRY_STILL_OUT_OF_STEP_COPY;
+  return genericToastCopy({ response: { status: 409, data: { code } } });
+}
+
 /**
  * L3: Keep invoice on a part-covered order writes no money back (the server's rolled-back write shows delta 0), so the
  * order line stays as it is. Said plainly on that row, never listed as lowered.
@@ -83,6 +98,13 @@ function keepsOrderFigures(
   );
 }
 
+/** Every row that needs an answer has one (the dry run only speaks about refusals once the clerk has answered). */
+function rowsAnswered(p: { rows: UpdateFromOrderRow[] }, choices: LineChoices): boolean {
+  return p.rows
+    .filter((r) => CHOOSE.has(r.kind) && r.allowed.length > 0)
+    .every((r) => choices[r.key]);
+}
+
 /** One lowered order line, in money (the server's `orderDelta`), so a price-only change reads as plainly as a quantity one. */
 const loweredLine = (r: UpdateFromOrderRow) =>
   `${r.description}: the order goes down ${fmt(-(r.orderDelta ?? 0))}`;
@@ -97,38 +119,50 @@ export interface UpdateFromOrderSheetProps {
   onCommit?: (body: UpdateFromOrderApply) => void;
   /** The combined save's refusal, kept on the open sheet (C2-11). */
   error?: unknown;
+  /**
+   * From a refused order edit (SA amendments 3 and 4): the 409's preview is the first screen and each set of choices is
+   * priced by one dry run of the edit, so the totals are the post-edit ones. Without it the sheet reads the invoice's
+   * own preview.
+   */
+  edit?: OrderEditSource;
+  /** The combined save is running: the commit button says so and waits. */
+  busy?: boolean;
 }
 
 export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
-  const { invoiceId, open, onClose, onUpdated, onCommit, error } = props;
+  const { invoiceId, open, onClose, onUpdated, onCommit, error, edit } = props;
   const [choices, setChoices] = React.useState<LineChoices>({});
   const [localError, setLocalError] = React.useState<unknown>(null);
-  const {
-    data: p,
-    refetch,
-    error: previewError,
-  } = useUpdateFromOrderPreview(invoiceId, choices, open);
+  const standalone = useUpdateFromOrderPreview(invoiceId, choices, open && !edit);
+  const dry = useOrderEditDryRun(edit, choices, open);
+  const p = edit ? dry.preview : standalone.data;
   const apply = useApplyUpdateFromOrder(invoiceId);
   const qc = useQueryClient();
   // A stale answer means the invoice or order moved: every cached answer (for any choice set) is old, so drop them all
   // before reading again; a choice set picked earlier must never show "ready" from a cache.
   const readAgain = React.useCallback(() => {
     qc.removeQueries({ queryKey: ["invoices", invoiceId, "update-from-order"] });
-    void refetch();
-  }, [qc, invoiceId, refetch]);
+    void standalone.refetch();
+  }, [qc, invoiceId, standalone]);
 
   React.useEffect(() => {
     if (open) return;
     setChoices({});
     setLocalError(null);
   }, [open]);
+  const { adopt } = dry;
+  const handled = React.useRef<unknown>(null); // each refusal is read once, whatever re-renders follow
   React.useEffect(() => {
-    if (parseUpdateFromOrderError(error)?.code === API_ERROR_CODES.UPDATE_FROM_ORDER_STALE)
-      readAgain();
-  }, [error, readAgain]);
+    if (!error || handled.current === error) return;
+    handled.current = error;
+    if (parseUpdateFromOrderError(error)?.code !== API_ERROR_CODES.UPDATE_FROM_ORDER_STALE) return;
+    if (edit)
+      adopt(invoicePreviewOf(error)); // the stale confirm's own fresh preview, kept in place
+    else readAgain();
+  }, [error, edit, adopt, readAgain]);
 
-  const unitAware = [error, localError, previewError].some(isUnitAwareLine);
-  const failure = parseUpdateFromOrderError(error ?? localError);
+  const unitAware = [error, localError, dry.error, standalone.error].some(isUnitAwareLine);
+  const failure = parseUpdateFromOrderError(error ?? localError ?? dry.error);
   const notAllowed =
     failure?.code === API_ERROR_CODES.UPDATE_FROM_ORDER_NOT_ALLOWED ? failure.data : null;
   const refusal =
@@ -139,13 +173,16 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
           nextStep: (notAllowed.nextStep ?? null) as UpdateFromOrderNextStep | null,
         }
       : null);
+  const answered = !!p && rowsAnswered(p, choices);
   const message = failure
     ? notAllowed
       ? null
       : updateFromOrderCopy(failure.code, failure.data.reason)
-    : localError
-      ? genericToastCopy(localError)
-      : null;
+    : localError || dry.error
+      ? genericToastCopy(localError ?? dry.error)
+      : edit && dry.settled && dry.wouldRefuse && answered
+        ? wouldRefuseCopy(dry.wouldRefuse)
+        : null;
 
   const rows = p?.rows ?? [];
   const choosable = rows
@@ -155,17 +192,28 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
   const fees = rows.filter((r) => r.kind === "KEPT_FEE");
   const lowered = choosable.filter((r) => r.lowersOrderLine);
   // The server's figures must be for THESE choices (a placeholder answer is for the previous ones).
+  // A placeholder answer is the previous one, kept while a new one loads: never confirmable (R-1576).
   const ready =
     !!p &&
+    !(!edit && standalone.isPlaceholderData) &&
+    dry.settled &&
+    !dry.wouldRefuse &&
     p.newInvoiceTotal != null &&
     p.orderTotalAfter != null &&
     choosable.every((r) => choices[r.key] && r.choice === choices[r.key]);
+  const working = edit && answered && !dry.settled && !dry.error;
   // lens-1207: "already matches" comes only from the server's own verdict (the preview's `outOfStep`, the rule Send refuses with),
   // never from the local row census: a legacy shape comes back as all MATCH rows while the apply still fixes it (beta A1).
   // Only an explicit false counts as in step, so an answer without the field (an older api during a deploy) reads as out of step.
   const nothingToDo = !!p && !refusal && choosable.length === 0 && willAdd.length === 0;
   const matches = nothingToDo && p?.outOfStep === false;
   const nothingToChoose = nothingToDo && !matches;
+  // R-1544 note 11: in step on the server's word, but a refused edit sits behind it and only a hand-added fee is left.
+  const feeOnly =
+    edit &&
+    matches &&
+    fees.length > 0 &&
+    rows.every((r) => r.kind === "MATCH" || r.kind === "KEPT_FEE");
   const choose = (key: string, c: UpdateFromOrderChoice) => setChoices((s) => ({ ...s, [key]: c }));
   const keepAll = () =>
     setChoices((s) => ({
@@ -208,6 +256,11 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
         <Button variant="ghost" className="h-11" onClick={onClose}>
           {refusal || matches || unitAware ? "Close" : "Cancel"}
         </Button>
+        {edit && dry.error && (
+          <Button variant="secondary" className="h-11" onClick={dry.retry}>
+            Try again
+          </Button>
+        )}
         {!refusal && !unitAware && choosable.some((r) => r.kind === "DIFFERS") && (
           <Button variant="secondary" className="h-11" onClick={keepAll}>
             Keep all invoice figures
@@ -217,10 +270,10 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
         {!refusal && !unitAware && !!p && !matches && (
           <Button
             className="h-11"
-            disabled={!ready || apply.isPending}
+            disabled={!ready || apply.isPending || props.busy}
             onClick={() => void commit()}
           >
-            {props.commitLabel ?? "Update invoice"}
+            {props.busy ? "Saving…" : (props.commitLabel ?? "Update invoice")}
           </Button>
         )}
       </div>
@@ -257,6 +310,10 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
             </Link>
           )}
         </div>
+      ) : feeOnly ? (
+        <p data-testid="ufo-fee-only" className="text-sm text-navy">
+          {UFO_FEE_ONLY_COPY}
+        </p>
       ) : matches ? (
         <p className="text-sm text-navy">This invoice already matches its order.</p>
       ) : (
@@ -264,6 +321,11 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
           {nothingToChoose && (
             <p data-testid="ufo-nothing-to-choose">
               The amounts already match the order. Update the invoice to finish bringing it in step.
+            </p>
+          )}
+          {edit && (
+            <p data-testid="ufo-order-total" className="font-medium">
+              Order total with your edit {fmt(p.orderTotalNow)}
             </p>
           )}
           <ul className="space-y-3">
@@ -275,8 +337,10 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
                 </p>
                 {r.kind === "GROUP" && r.invoice && r.order && (
                   <p className="text-xs">
-                    {r.invoiceLines?.length ?? 2} invoice lines become one:{" "}
-                    {fmt(r.invoice.subtotal)} to {fmt(r.order.subtotal)}
+                    {r.invoiceLines
+                      ? `${r.invoiceLines.length} invoice lines`
+                      : "These invoice lines"}{" "}
+                    become one: {fmt(r.invoice.subtotal)} to {fmt(r.order.subtotal)}
                   </p>
                 )}
                 {keepsOrderFigures(r, choices[r.key]) && (
@@ -319,14 +383,20 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
             Invoice total {fmt(p.invoiceTotalNow)}
             {ready
               ? ` to ${fmt(p.newInvoiceTotal!)}`
-              : ". Choose for each line to see the new total"}
+              : working
+                ? ". Working out the new total…"
+                : ". Choose for each line to see the new total"}
           </p>
-          {ready && lowered.length > 0 && (
-            <div data-testid="ufo-order-lowered" className="rounded-md bg-amber-50 p-3">
+          {ready && (
+            <div
+              data-testid="ufo-order-after"
+              className={lowered.length > 0 ? "rounded-md bg-amber-50 p-3" : undefined}
+            >
               <p className="font-medium">
                 Order total {fmt(p.orderTotalNow)} to {fmt(p.orderTotalAfter!)}
               </p>
               <Lines
+                id={lowered.length > 0 ? "ufo-order-lowered" : undefined}
                 title="Keeping the invoice figures lowers these order lines:"
                 lines={lowered.map((r) => loweredLine(r))}
               />

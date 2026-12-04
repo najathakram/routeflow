@@ -1,7 +1,7 @@
 "use client";
 
 import { invoiceItemDisplayLines, showPerPieceColumn } from "@/lib/invoice-item-display-lines";
-import { isSendOutOfStep, SEND_OUT_OF_STEP_TOAST } from "@/lib/invoice-send-refusal";
+import { isSendOutOfStep, sendOutOfStepToast } from "@/lib/invoice-send-refusal";
 import * as React from "react";
 import Link from "next/link";
 import {
@@ -64,7 +64,7 @@ import {
   type InvoicePayment,
   type CheckStatus,
 } from "@/lib/api/invoices";
-import { isPendingMirrorInvoice, pendingMirrorCopy } from "@/lib/invoice-pending-mirror";
+import { isPendingMirrorInvoice, pendingMirrorBannerTail } from "@/lib/invoice-pending-mirror";
 import { InvoicePreviewToggle } from "./InvoicePreviewToggle";
 import { StatusRibbon } from "./StatusRibbon";
 import { useCounterSaleGate } from "@/lib/api/counter-sale";
@@ -1486,7 +1486,6 @@ export default function InvoiceDetailPage() {
       : fulfilmentCapability == null
         ? null
         : isStoreOnly(fulfilmentCapability);
-  const mirrorCopy = pendingMirrorCopy(orderStoreOnly);
 
   const [isPaymentOpen, setIsPaymentOpen] = React.useState(false);
   // W-1503 H-3w: "Record again" fills the form from a voided row; cleared whenever the form closes.
@@ -1731,7 +1730,7 @@ export default function InvoiceDetailPage() {
         },
         onError: (e: any) => {
           if (credit.caught(e)) return;
-          if (isSendOutOfStep(e)) return toast(SEND_OUT_OF_STEP_TOAST);
+          if (isSendOutOfStep(e)) return toast(sendOutOfStepToast());
           // R5: the API now refuses to claim "sent" when email isn't set up / the send
           // failed. On EMAIL_NOT_CONFIGURED, take the operator straight to Email settings.
           const code = e?.response?.data?.code;
@@ -1778,7 +1777,7 @@ export default function InvoiceDetailPage() {
       },
       onError: (e) => {
         if (credit.caught(e)) return setSendBlocked(null);
-        if (isSendOutOfStep(e)) return toast(SEND_OUT_OF_STEP_TOAST);
+        if (isSendOutOfStep(e)) return toast(sendOutOfStepToast());
         toast({ title: "Failed", description: e.message, variant: "error" });
       },
     });
@@ -2216,7 +2215,7 @@ export default function InvoiceDetailPage() {
                 Edit
               </Button>
             )}
-            <UpdateFromOrderAction invoice={invoice} status={status} hidden={isPendingMirror} />
+            <UpdateFromOrderAction invoice={invoice} status={status} />
             {/* #2088: Send (DRAFT) / Email again (SENT/VIEWED/OVERDUE/PARTIAL/PAID), with the tracked state in the
               confirmation; a locked draft says why instead of hiding the action. Send reminder stays separate. */}
             {((status === "DRAFT" && !isPendingMirror) ||
@@ -2463,15 +2462,14 @@ export default function InvoiceDetailPage() {
         <div className="flex items-start gap-3 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3">
           <Info className="mt-0.5 h-5 w-5 shrink-0 text-brand-600" />
           <div className="text-sm text-navy/80">
-            This invoice mirrors{" "}
+            This invoice follows{" "}
             <Link
               href={`/orders/${invoice.orderId}`}
               className="font-semibold text-brand-700 hover:underline"
             >
               order #{invoice.order?.orderNumber ?? ""}
-            </Link>{" "}
-            and updates automatically until it&apos;s {orderStoreOnly ? "handed over" : "delivered"}
-            . To change what&apos;s billed, edit the order — {mirrorCopy.note}
+            </Link>
+            {pendingMirrorBannerTail(orderStoreOnly)}
           </div>
         </div>
       )}
