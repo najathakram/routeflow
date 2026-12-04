@@ -182,8 +182,9 @@ const CHECKS = [
       "live CREDIT_NOTE/ADVANCE payment on a VOID invoice, or on a WRITTEN_OFF invoice created AFTER the write-off (B66/B67); credit applied before the write-off is legitimate",
     // B1665: a write-off covers only what is still owed after every payment (writeOffInTx), so credit applied BEFORE it paid real
     // money on the invoice and is fine. Only credit created AFTER writtenOffAt is the B67 footprint. A void releases every wallet
-    // application first, so a live row on a VOID invoice is always wrong. WRITTEN_OFF invoices with writtenOffAt NULL (legacy,
-    // before SA-1050) cannot be dated: they are reported by payment-on-undated-writeoff below.
+    // application first, so a live row on a VOID invoice is always wrong. WRITTEN_OFF invoices with writtenOffAt NULL (undated:
+    // legacy rows from before SA-1050, or an imported WRITTEN_OFF invoice, since import.service.ts leaves writtenOffAt NULL)
+    // cannot be dated: they are reported by payment-on-undated-writeoff below.
     sql: (t) => `
       SELECT x.id, x.amount::float8 AS amount, i.status::text AS invoice_status
       FROM "InvoicePayment" x
@@ -204,7 +205,7 @@ const CHECKS = [
     name: "payment-on-undated-writeoff",
     severity: "high",
     explain:
-      "legacy undated write-off (writtenOffAt NULL, from before SA-1050) carrying a live CREDIT_NOTE/ADVANCE payment, kept visible: it may be fine (credit applied before the write-off) or a B67 footprint (credit applied after), and it cannot be told apart without a date",
+      "undated write-off (writtenOffAt NULL: legacy rows from before SA-1050, or an imported WRITTEN_OFF invoice, since import.service.ts leaves writtenOffAt NULL) carrying a live CREDIT_NOTE/ADVANCE payment, kept visible: it may be fine (credit applied before the write-off) or a B67 footprint (credit applied after), and it cannot be told apart without a date",
     sql: (t) => `
       SELECT x.id, x.amount::float8 AS amount, i.status::text AS invoice_status
       FROM "InvoicePayment" x
