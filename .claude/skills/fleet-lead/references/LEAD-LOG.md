@@ -3267,7 +3267,7 @@ Format: `## <date> <anchor>` then `- what:` `- cause:` `- guard:` `- rule:` (opt
 - rule: A guard block is a stop, never a detour
 
 ## 2026-11-21 SA-1207
-- what: Fable planner pinned the counter/PO/scan plan at local HEAD a587d034e7, 309 commits behind origin/master e259ccfaab; the plan's C3 and part of the counter diagnosis describe code that #4392 and fd1ba9ab41 already changed
+- what: the planner model pinned the counter/PO/scan plan at local HEAD a587d034e7, 309 commits behind origin/master e259ccfaab; the plan's C3 and part of the counter diagnosis describe code that #4392 and fd1ba9ab41 already changed
 - cause: The lead's brief said 'print git rev-parse HEAD' in the main checkout, which is not fast-forwarded; a stale local master was taken as master
 - guard: Planner and reviewer briefs pin to 'git fetch origin && git rev-parse origin/master' and must print 'git rev-list --count HEAD..origin/master'; a non-zero count means work in a detached worktree at origin/master
 - rule: A fact restated in a second place is the copy that goes wrong; resolve against the primary source
@@ -3283,7 +3283,7 @@ Format: `## <date> <anchor>` then `- what:` `- cause:` `- guard:` `- rule:` (opt
 - guard: Builder brief pin step is: git fetch origin, then compare git rev-parse HEAD with git rev-parse origin/master; if they differ, STOP and report. There's no checkout step; Agent worktrees already start at origin/master
 
 ## 2026-11-22 #4404
-- what: Lead told the owner #4404's two reviews were 'still running' for about 2 hours; both verdict files had said FAIL since 22:19Z and 23:18Z. The Fable planner found it first
+- what: Lead told the owner #4404's two reviews were 'still running' for about 2 hours; both verdict files had said FAIL since 22:19Z and 23:18Z. The planner model found it first
 - cause: The lead tracked review state from the agents' notifications ('waiting on background work') instead of the verdict files the reviewers had already written
 - guard: Before any status line about a review, ls local-assets/lead-2026-11-14/pass-<PR>-read-*.md and read line 1; the verdict file is the primary source, and an agent's running state is not
 
