@@ -27,6 +27,8 @@ import { choiceMissing, notAllowed, refusalBody, staleUpdate } from "./update-fr
 
 /** The writers Update from order reuses from InvoicesService: one copier, one MSRP stamp, one ledger funnel. */
 export interface UpdateFromOrderDeps {
+  /** units_v1: the draft-invoice rewrite guard; the back-sync writes onto the order line that carries the unit. */
+  assertRewriteAllowed(db: any, invoice: { id: string; orderId?: string | null }): Promise<void>;
   build(li: any, qty: number, opts: { priorBilledQty: number; priorPack?: number | null }): any;
   msrp(db: any, customerId: string, items: any[]): Promise<void>;
   ledger(invoiceId: string, orderId: string, items: any[], db: any): Promise<unknown>;
@@ -235,6 +237,7 @@ export class UpdateFromOrderService {
     },
   ) {
     const { invoice, order } = s;
+    await deps.assertRewriteAllowed(tx, invoice); // before any write: a unit-aware line is refused (409 UNIT_AWARE_LINE)
     const del: string[] = [];
     const create: any[] = [];
     const links: OrderItemLink[] = [];
@@ -272,6 +275,7 @@ export class UpdateFromOrderService {
       discount: num(it.discount),
       taxRate: num(it.taxRate),
       categoryTaxAmount: it.categoryTaxAmount == null ? null : num(it.categoryTaxAmount),
+      categoryTaxType: it.categoryTaxType ?? null, // the trio is copied from the line itself, never derived here
     }));
     stampFromOrder([...keptData, ...create], order.lineItems); // W-1187: the order's order, kept rows included
     const otherFee = s.siblings.reduce((t, x) => t + num(x.shippingFee), 0);
@@ -378,6 +382,7 @@ async function refusalOf(
 ): Promise<UpdateFromOrderRefusal | null> {
   if (invoice.status !== InvoiceStatus.DRAFT) return "NOT_DRAFT";
   if (!invoice.orderId) return "NO_ORDER";
+  // scan-ok: draft-payment-not-void — deliberate: a DRAFT or PENDING row refuses too (decision R5 b, C1-9).
   if (invoice.payments.some((p: any) => p.status !== "VOID")) return "PAYMENT";
   if (invoice.deliveryBatchId) return "BATCH";
   if (invoice.invoiceGroupId) return "GROUP";

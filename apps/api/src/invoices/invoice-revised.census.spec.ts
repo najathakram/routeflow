@@ -163,6 +163,9 @@ describe("IF-2b census 2: exactly two writers of invoice.revised, both through t
     expect(callers("auditIssuedInvoiceEdit")).toEqual([
       "apps/api/src/invoices/issued-invoice-edit.ts",
     ]);
-    expect(callers("auditRestatement")).toEqual(["apps/api/src/invoices/invoices.service.ts"]);
+    expect(callers("auditRestatement")).toEqual([
+      "apps/api/src/invoices/invoices.service.ts",
+      "apps/api/src/invoices/update-from-order.ts", // B1659 C1: the same restatement, written by Update from order
+    ]);
   });
 });

@@ -236,6 +236,13 @@ const INVENTORY: Record<string, Row> = {
     // line (the source line's own snapshot), via copyCategoryTaxSnapshot.
     trioVia: ["copyCategoryTaxSnapshot"],
   },
+  // B1659 C1: Update from order. Its one back-sync caller is the deps bag InvoicesService.fromOrderDeps binds; the
+  // draft-invoice rewrite guard (own unit rows and the order's) runs through deps before the first write and the back-sync.
+  "invoices/update-from-order.ts::UpdateFromOrderService.write": {
+    kind: "GUARDED",
+    needs: "assertRewriteAllowed",
+    why: "deletes and recreates draft lines and back-syncs onto the order; deps.assertRewriteAllowed (assertInvoiceRewriteAllowed) refuses a unit-aware line first; new lines are copied by the shared builder",
+  },
   "invoices/invoices.service.ts::InvoicesService.resyncOrderInvoicesForEdit": {
     kind: "FIELD_ONLY",
     why: "invoicedQty bookkeeping",
@@ -865,6 +872,14 @@ describe("the scanner itself (so a silent no-match cannot pass the checks below)
   });
 });
 
+/** Class methods that only BIND the back-sync into a deps bag (never write a line themselves): bound name to the real caller. */
+const BACKSYNC_BINDERS: Record<string, { caller: string; call: string }> = {
+  "invoices/invoices.service.ts::InvoicesService.fromOrderDeps": {
+    caller: "invoices/update-from-order.ts::UpdateFromOrderService.write",
+    call: "backSync",
+  },
+};
+
 describe("every order/invoice line writer is classified (units_v1)", () => {
   it("the inventory equals the classification table, both directions", () => {
     const scanned = [...scanAll().keys()].sort();
@@ -970,6 +985,19 @@ describe("every order/invoice line writer is classified (units_v1)", () => {
         const calls = referencePositions(node, "recomputeOrderFromInvoices", { callOnly: true });
         if (calls.length === 0 || name === "InvoicesService.recomputeOrderFromInvoices") continue;
         callers++;
+        const bound = BACKSYNC_BINDERS[`${file}::${name}`];
+        if (bound) {
+          // a deps-bag binder only names the back-sync; the real caller must be GUARDED and guard first
+          const row = INVENTORY[bound.caller];
+          const { node: real } = methodNode(bound.caller);
+          const at = referencePositions(real, bound.call, { callOnly: true });
+          const guardAt = referencePositions(real, row?.needs ?? "", { callOnly: true });
+          if (row?.kind !== "GUARDED" || at.length === 0 || guardAt.length === 0)
+            failures.push(`${bound.caller} is not a GUARDED caller of the bound back-sync`);
+          else if (Math.min(...guardAt) > Math.min(...at))
+            failures.push(`${bound.caller} runs the back-sync before its guard`);
+          continue;
+        }
         const key = `${file}::${name}`;
         const row = INVENTORY[key];
         if (!row || row.kind !== "GUARDED") {
@@ -1213,6 +1241,9 @@ const REVISIONS: Record<string, RevisionRow> = {
     statusOnly("invoicedQty bookkeeping"),
   "invoices/invoices.service.ts::InvoicesService.resyncOrderInvoicesForEdit":
     statusOnly("invoicedQty bookkeeping"),
+  "invoices/update-from-order.ts::setInvoicedQty": statusOnly(
+    "B1659 C1: invoicedQty bookkeeping (the live invoices' billed quantity per order line); the back-sync that follows moves the revision",
+  ),
 };
 
 /** The `data` keys of every DIRECT `orderItem` write in `node` ("..." for a spread or non-literal `data`). */

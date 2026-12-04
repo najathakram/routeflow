@@ -471,6 +471,8 @@ export const NOT_A_COPIER: Record<string, string> = {
     "consumes C5's builder (buildManualInvoiceLines)",
   "invoices/invoices.service.ts::reconcileOrderDraftInvoiceLocked": "consumes C1's output",
   "invoices/invoices.service.ts::rebuildSiblingDrafts": "consumes C1's output",
+  "invoices/update-from-order.ts::write":
+    "consumes C1's output (deps.build is buildInvoiceItemData); a kept row is never re-copied",
   // hygiene C1b: moved to invoice-payments.ts (InvoicesService.setCheckStatus is now a delegate that writes nothing)
   "invoices/invoice-payments.ts::setCheckStatus": "synthesises the NSF fee line, not a copy",
   "order-templates/order-templates.service.ts::create": "template lines from the request",

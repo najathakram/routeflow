@@ -188,6 +188,10 @@ const REGISTRY: Record<string, Entry> = {
     kind: "not-a-lock-column",
     reason: "invoicedQty set to what each draft bills",
   },
+  "invoices/update-from-order.ts::setInvoicedQty": {
+    kind: "not-a-lock-column",
+    reason: "B1659 C1: invoicedQty set to what the live invoices bill on each line",
+  },
 
   // Whole-order and invoice-driven paths the ruling does not name (SA-814a): excluded or deferred, never open.
   "orders/orders.service.ts::deleteOrder": {

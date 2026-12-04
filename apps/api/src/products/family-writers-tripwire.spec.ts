@@ -93,6 +93,10 @@ const ALLOWED: Record<string, { sites: number; why: string }> = {
     sites: 1,
     why: "setCheckStatus's bounced-check NSF fee line: product-less (no productId), so it can never carry a FAMILY",
   },
+  "invoices/update-from-order.ts": {
+    sites: 1,
+    why: "B1659 C1: Update from order only writes lines built from the order's own live lines (guarded at their writers) through InvoicesService.buildInvoiceItemData; it has no free product id",
+  },
   "inventory/stock-movements.ts": {
     sites: 1,
     why: "SA-927: the ONE StockMovement writer. It moves stock for the product its caller names and checks nothing about kind; every caller is a guarded or allow-listed site in this table (opening-stock PURCHASE rows go to a product the same call just created, STANDARD only; sale, return and restock rows come from lines that were guarded at their writers)",
