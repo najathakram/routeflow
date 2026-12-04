@@ -46,7 +46,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
-import { exactLinkPairs, orderInvoiceMismatch } from "@routeflow/pricing";
+import { exactLinkPairs, orderInvoiceMismatch, roundMoney } from "@routeflow/pricing";
 import { resolveDatabaseUrl, scrubSecrets } from "./lib/railway-db-url.mjs";
 import { guardTarget, runReadOnly, targetOf } from "./report-low-stock-digest.mjs";
 
@@ -149,8 +149,21 @@ const highCodes = (report) => [
   ...new Set((report?.findings ?? []).filter((f) => f.severity === "high").map((f) => f.code)),
 ];
 
+export const PAYMENT_MISMATCH = "PAYMENT_MISMATCH";
+
 /**
- * One order, read as { order: { id, status, lines }, invoices: [{ id, status, items }], billed } (numbers, not
+ * A PAID invoice whose live payments (every non-VOID one) do not sum to its total, or any invoice paid beyond its
+ * total. An invoice without `total` or `paid` (a hand-built unit row) is not judged. Compared to the cent.
+ */
+export function paymentMismatch(inv) {
+  if (inv.total === undefined || inv.total === null || inv.paid === undefined || inv.paid === null)
+    return false;
+  const diff = roundMoney(num(inv.paid) - num(inv.total));
+  return inv.status === "PAID" ? diff !== 0 : diff > 0;
+}
+
+/**
+ * One order, read as { order: { id, status, lines }, invoices: [{ id, status, total, paid, items }], billed } (numbers, not
  * Decimals), -> its class and, for REPAIR, the exact links and counter raises the apply will make. `billed` is every
  * live invoice line that points at one of the order's lines, on whatever invoice (the predicate's own input).
  */
@@ -211,7 +224,9 @@ export function classifyOrder({ order, invoices, billed }) {
     qty: num(itemById.get(v.invoiceItemId).qty),
   }));
   const after = highCodes(afterReport);
-  const repair = !afterReport?.high && pairs.length + counters.length > 0;
+  // payments are outside the predicate: an invoice whose recorded payments do not match its total needs a person
+  const hold = invoices.some(paymentMismatch);
+  const repair = !hold && !afterReport?.high && pairs.length + counters.length > 0;
   const cls = repair ? "REPAIR" : pairs.length > 0 ? "PARTIAL" : "NONE";
   return {
     class: cls,
@@ -222,7 +237,15 @@ export function classifyOrder({ order, invoices, billed }) {
     counters: repair ? counters : [],
     review,
     pairable: pairs.length,
-    reasons: repair ? [] : [...new Set([...after, ...rest.map((v) => v.verdict)])].sort(),
+    reasons: repair
+      ? []
+      : [
+          ...new Set([
+            ...after,
+            ...rest.map((v) => v.verdict),
+            ...(hold ? [PAYMENT_MISMATCH] : []),
+          ]),
+        ].sort(),
     before: highCodes(beforeReport).sort(),
     after: after.sort(),
   };
@@ -253,6 +276,8 @@ export function fingerprintOf({ order, invoices }) {
       .map((i) => [
         i.id,
         i.status,
+        s(i.total),
+        s(i.paid),
         d(i.updatedAt),
         [...i.items]
           .sort(byId)
@@ -347,7 +372,9 @@ async function readOrders(db, tenantId, orderIds) {
       id: true,
       orderId: true,
       status: true,
+      total: true,
       updatedAt: true,
+      payments: { where: { status: { not: "VOID" } }, select: { amount: true } },
       items: {
         orderBy: { id: "asc" },
         select: {
@@ -390,6 +417,8 @@ async function readOrders(db, tenantId, orderIds) {
         .map((i) => ({
           id: i.id,
           status: i.status,
+          total: num(i.total),
+          paid: roundMoney(i.payments.reduce((sum, p) => sum + num(p.amount), 0)),
           updatedAt: i.updatedAt,
           items: i.items.map((it) => plain(it, ["qty", "subtotal"])),
         })),
@@ -489,8 +518,11 @@ export function describePlan(plan) {
       for (const c of o.counters)
         lines.push(`  counter: order line ${c.orderItemId} invoiced qty ${c.from} -> ${c.to}`);
     } else {
+      const why = (o.reasons ?? []).includes(PAYMENT_MISMATCH)
+        ? `held, ${PAYMENT_MISMATCH}`
+        : "not written";
       lines.push(
-        `order ${o.orderId} ${o.class}: not written, ${n(o.review.length, "line")} left for staff`,
+        `order ${o.orderId} ${o.class}: ${why}, ${n(o.review.length, "line")} left for staff`,
       );
     }
   }

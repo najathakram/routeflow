@@ -60,6 +60,7 @@ describeDb("B1659 repair-b1659-links.mjs on real Postgres (R1-R7)", () => {
   afterAll(async () => {
     for (const tenantId of tenantIds) {
       await (async () => {
+        await prisma.invoicePayment.deleteMany({ where: { invoice: { tenantId } } });
         await prisma.invoiceItem.deleteMany({ where: { tenantId } });
         await prisma.invoice.deleteMany({ where: { tenantId } });
         await prisma.orderItem.deleteMany({ where: { order: { tenantId } } });
@@ -159,8 +160,16 @@ describeDb("B1659 repair-b1659-links.mjs on real Postgres (R1-R7)", () => {
     orderItemId?: string;
   }
 
-  async function seedInvoice(s: Seed, orderId: string | null, status: string, items: ItemSpec[]) {
+  /** `paidAmount` defaults to the total for a PAID invoice (payments match), to nothing otherwise. */
+  async function seedInvoice(
+    s: Seed,
+    orderId: string | null,
+    status: string,
+    items: ItemSpec[],
+    paidAmount?: number,
+  ) {
     const subtotal = items.reduce((a, i) => a + i.subtotal, 0);
+    const paying = paidAmount ?? (status === "PAID" ? subtotal : 0);
     const inv = await prisma.invoice.create({
       data: {
         tenantId: s.tenantId,
@@ -185,6 +194,10 @@ describeDb("B1659 repair-b1659-links.mjs on real Postgres (R1-R7)", () => {
       } as any,
       include: { items: { orderBy: { createdAt: "asc" } } },
     });
+    if (paying > 0)
+      await prisma.invoicePayment.create({
+        data: { tenantId: s.tenantId, invoiceId: inv.id, amount: paying, method: "CASH" } as any,
+      });
     return { invoiceId: inv.id, itemIds: inv.items.map((i: any) => i.id) as string[] };
   }
 
@@ -428,6 +441,35 @@ describeDb("B1659 repair-b1659-links.mjs on real Postgres (R1-R7)", () => {
     // the exact pair on the order's own invoice was linked inside the transaction and went back with it
     expect(await linkOf(own.itemIds[0])).toBeNull();
     expect([await counterOf(o.lineIds[0]), await counterOf(o.lineIds[1])]).toEqual([5, 0]);
+  });
+
+  it("R8: an exact pair on a PAID invoice whose payments do not match its total is held: printed, never planned, nothing written", async () => {
+    const s = await seedTenant();
+    const o = await seedOrder(s, "DELIVERED", [
+      { productId: s.p1, qty: 10, subtotal: 100, invoicedQty: 10 },
+    ]);
+    const inv = await seedInvoice(
+      s,
+      o.orderId,
+      "PAID",
+      [{ productId: s.p1, description: "P1", qty: 10, subtotal: 100 }],
+      60,
+    );
+    const plan = dryRun(s, "r8");
+    expect(plan.body.orders).toHaveLength(1);
+    expect(plan.body.orders[0]).toMatchObject({
+      orderId: o.orderId,
+      class: "PARTIAL",
+      links: [],
+      counters: [],
+      reasons: ["PAYMENT_MISMATCH"],
+    });
+    expect(plan.stdout).toContain(`order ${o.orderId} PARTIAL: held, PAYMENT_MISMATCH`);
+    expect(plan.body.counts.REPAIR).toBe(0);
+    // nothing to apply, and the row is untouched
+    expect(run(applyArgs(s, plan)).status).not.toBe(0);
+    expect(await linkOf(inv.itemIds[0])).toBeNull();
+    expect(await counterOf(o.lineIds[0])).toBe(10);
   });
 
   it("R7: --apply without --confirm-plan, --guard-sha or the backup flag, or with a wrong sha, writes nothing and exits non-zero", async () => {

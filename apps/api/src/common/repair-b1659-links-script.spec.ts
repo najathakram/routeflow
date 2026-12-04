@@ -181,6 +181,58 @@ describe("repair-b1659-links.mjs", () => {
       expect(r.before).toEqual(expect.arrayContaining(["BROKEN_LINK", "COUNTER_DRIFT"]));
     });
 
+    const paidOrder = {
+      id: "o1",
+      status: "DELIVERED",
+      lines: [line({ id: "L1", productId: "P1", qty: 10, subtotal: 100, invoicedQty: 10 })],
+    };
+    const paidInvoice = (o: Record<string, unknown>) => ({
+      id: "i1",
+      status: "PAID",
+      total: 100,
+      paid: 100,
+      items: [item({ id: "ii1", productId: "P1", description: "x", qty: 10, subtotal: 100 })],
+      ...o,
+    });
+
+    it("REPAIR: a PAID invoice whose payments equal its total is repaired as before", () => {
+      const r = run(paidOrder, [paidInvoice({})]);
+      expect(r.class).toBe("REPAIR");
+      expect(r.links).toEqual([{ invoiceItemId: "ii1", orderItemId: "L1" }]);
+    });
+
+    it("held: a PAID invoice whose payments do not equal its total is never repaired (PAYMENT_MISMATCH)", () => {
+      for (const paid of [40, 100.01, 0]) {
+        const r = run(paidOrder, [paidInvoice({ paid })]);
+        expect(r.class).toBe("PARTIAL");
+        expect(r.links).toEqual([]);
+        expect(r.counters).toEqual([]);
+        expect(r.reasons).toContain("PAYMENT_MISMATCH");
+      }
+    });
+
+    it("an invoice paid beyond its total is held whatever its status", () => {
+      const r = run(paidOrder, [paidInvoice({ status: "PARTIAL", paid: 130 })]);
+      expect(r.class).not.toBe("REPAIR");
+      expect(r.reasons).toContain("PAYMENT_MISMATCH");
+    });
+
+    it("a PARTIAL invoice paid less than its total is not a mismatch", () => {
+      const r = run(paidOrder, [paidInvoice({ status: "PARTIAL", paid: 40 })]);
+      expect(r.class).toBe("REPAIR");
+    });
+
+    it("the fingerprint pins each invoice's total and paid sum", () => {
+      const fp = (inv: unknown) =>
+        runModule(`
+          console.log(JSON.stringify(m.fingerprintOf({ order: { ...${JSON.stringify(
+            paidOrder,
+          )}, updatedAt: null }, invoices: [${JSON.stringify(inv)}] })));
+        `);
+      expect(fp(paidInvoice({}))).not.toBe(fp(paidInvoice({ paid: 90 })));
+      expect(fp(paidInvoice({}))).not.toBe(fp(paidInvoice({ total: 101 })));
+    });
+
     it("REPAIR: the same pair with its counter at 0 links and raises the counter 0 -> 10", () => {
       const r = run(
         {
@@ -458,6 +510,14 @@ describe("repair-b1659-links.mjs", () => {
         },
         { orderId: "o-2", class: "PARTIAL", links: [], counters: [], review: [{}, {}] },
         { orderId: "o-3", class: "NONE", links: [], counters: [], review: [{}] },
+        {
+          orderId: "o-4",
+          class: "PARTIAL",
+          links: [],
+          counters: [],
+          review: [{}],
+          reasons: ["PAYMENT_MISMATCH"],
+        },
       ],
     };
 
@@ -472,6 +532,7 @@ describe("repair-b1659-links.mjs", () => {
         "  counter: order line oi-2 invoiced qty 0 -> 4",
         "order o-2 PARTIAL: not written, 2 lines left for staff",
         "order o-3 NONE: not written, 1 line left for staff",
+        "order o-4 PARTIAL: held, PAYMENT_MISMATCH, 1 line left for staff",
         "totals unchanged: 2 links and 1 counter on 1 order; no invoice amount, tax, total or status and no order total is written",
       ]);
     });
