@@ -15,7 +15,12 @@ import {
   mintReturnKey,
   restocksForReason,
 } from "@routeflow/returns";
-import { API_ERROR_CODES, type InlineReturnRecord, type ReturnReason } from "@routeflow/types";
+import {
+  API_ERROR_CODES,
+  type InlineReturnRecord,
+  type MemoAutoApplyResult,
+  type ReturnReason,
+} from "@routeflow/types";
 import {
   useCreateCreditMemo,
   useCreditMemoQuote,
@@ -23,7 +28,7 @@ import {
 } from "@/lib/api/credit-memos";
 import { openCreditBalance, useCreditNote } from "@/lib/api/credit-notes";
 import { useCustomer, useCustomers } from "@/lib/api/customers";
-import { useInvoice, useInvoices } from "@/lib/api/invoices";
+import { useInvoice, useInvoiceSettings, useInvoices } from "@/lib/api/invoices";
 import type { useInlineReturnQuote } from "@/lib/api/inline-returns";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
 import { fmt } from "@/lib/formatting";
@@ -32,6 +37,13 @@ import {
   type InlineReturnSectionState,
 } from "../../returns/_components/InlineReturnSection";
 import { CreditAmountPane } from "./CreditAmountPane";
+import {
+  amountAfterSave,
+  beforeSaveLine,
+  oldestUnpaid,
+  productsAfterSave,
+} from "./memo-auto-apply-copy";
+import { isOpenInvoiceStatus } from "@/lib/open-invoice-status";
 import { invoiceTakesCredit, offersUseOn } from "./memo-invoice-status";
 import { memoPlanGateLine } from "./memo-plan-gate";
 
@@ -123,9 +135,12 @@ export function CreditMemoForm({
   const autoAmount = React.useRef(false);
   const [paneConfirming, setPaneConfirming] = React.useState(false);
   const [error, setError] = React.useState("");
-  const [done, setDone] = React.useState<{ record: InlineReturnRecord; stocked: boolean } | null>(
-    null,
-  );
+  const [done, setDone] = React.useState<{
+    record: InlineReturnRecord;
+    stocked: boolean;
+    /** The invoice the clerk gave the credit from, when one was chosen: settle's share is worded against it. */
+    settledInvoiceNumber?: string;
+  } | null>(null);
   const [seq, setSeq] = React.useState(0);
   const returnKey = React.useRef("");
   const busy = React.useRef(false);
@@ -147,12 +162,47 @@ export function CreditMemoForm({
   // R-1615: an amount memo given for an invoice stays on screen until the clerk has read where the credit went.
   const [amountDone, setAmountDone] = React.useState<{
     id: string;
-    invoiceId: string;
-    invoiceNumber: string;
+    invoiceId?: string;
+    invoiceNumber?: string;
     status?: string;
+    /** R-1616: what the save-time pass did; present only when "Automatically apply credits" was on for this save. */
+    result?: MemoAutoApplyResult;
   } | null>(null);
   const { data: savedMemo } = useCreditNote(done?.record.creditNoteId ?? amountDone?.id ?? "");
+  // R-1616: the tenant's "Automatically apply credits" switch (a read any signed-in user may make); absent = off.
+  const { data: invoiceSettings } = useInvoiceSettings();
+  const autoApplyOn = !!invoiceSettings?.creditAutoApplyOnSend;
   const offerUseOn = offersUseOn(amountDone?.status);
+  // R-1616: the pass's sentence after an amount save; none when the pass did not run or failed (R-1615 words then).
+  const amountResult = amountDone?.result && !amountDone.result.failed ? amountDone.result : null;
+  const amountCopy =
+    amountDone && amountResult
+      ? amountAfterSave({
+          result: amountResult,
+          creditNoteNumber: savedMemo?.creditNoteNumber ?? "The credit",
+          customerName: picked?.businessName ?? "",
+          origin:
+            amountDone.invoiceId && amountDone.invoiceNumber
+              ? {
+                  id: amountDone.invoiceId,
+                  invoiceNumber: amountDone.invoiceNumber,
+                  status: amountDone.status,
+                }
+              : null,
+        })
+      : null;
+  // R-1652: a products memo's words, from the capture's own answer; the memo's amount is the saved memo's.
+  const productsResult = done?.record.autoApplyResult;
+  const productsCopy =
+    done && savedMemo && productsResult?.enabled && !productsResult.failed
+      ? productsAfterSave({
+          result: productsResult,
+          creditNoteNumber: savedMemo.creditNoteNumber ?? "The credit",
+          customerName: picked?.businessName ?? "",
+          amount: Number(savedMemo.amount),
+          settledInvoiceNumber: done.settledInvoiceNumber,
+        })
+      : null;
 
   React.useEffect(() => {
     const t = setTimeout(() => setDebounced(term), 300);
@@ -208,6 +258,18 @@ export function CreditMemoForm({
     ),
   ];
   const chosen = invoiceOptions.find((i) => i.id === invoiceId);
+  // R-1616: the line under Save. The oldest unpaid invoice is named only when the list holds every invoice.
+  const unpaidInvoices = (invoiceList?.data ?? []).filter((i) => isOpenInvoiceStatus(i.status));
+  const listComplete =
+    !!invoiceList &&
+    (invoiceList.meta?.total === undefined || invoiceList.meta.total <= invoiceList.data.length);
+  const autoApplyLine = autoApplyOn
+    ? beforeSaveLine(
+        picked?.businessName ?? "",
+        oldestUnpaid(unpaidInvoices, listComplete),
+        !invoiceList || !listComplete || unpaidInvoices.length > 0,
+      )
+    : null;
   const sourceOrderId = chosen?.orderId || undefined;
   const orderless = !!chosen && !sourceOrderId; // no order behind it: an amount only
   const eff = orderless || !modes.products ? "amount" : !modes.amount ? "products" : mode;
@@ -308,7 +370,8 @@ export function CreditMemoForm({
         })),
       },
       {
-        onSuccess: (record) => setDone({ record, stocked }),
+        onSuccess: (record) =>
+          setDone({ record, stocked, settledInvoiceNumber: chosen?.invoiceNumber }),
         onError: (err) => {
           busy.current = false;
           const data = (err as { response?: { data?: { code?: string; productId?: string } } })
@@ -370,21 +433,28 @@ export function CreditMemoForm({
         <p className="text-sm text-navy">Credit memos need Finance access. Ask your manager.</p>
       ) : amountDone ? (
         <div className="space-y-2 text-sm text-navy" role="status">
-          {/* R-1619: "Use on" only where the apply dialog and the server take the invoice; a paid one just says where it is. */}
-          <p>
-            {`${savedMemo?.creditNoteNumber ?? "The credit"} is on ${name}'s account.${
-              offerUseOn ? ` It isn't used on ${amountDone.invoiceNumber} yet.` : ""
-            }`}
-          </p>
+          {amountCopy ? (
+            amountCopy.lines.map((line) => <p key={line}>{line}</p>)
+          ) : (
+            /* R-1619: "Use on" only where the apply dialog and the server take the invoice; a paid one just says where it is. */
+            <p>
+              {`${savedMemo?.creditNoteNumber ?? "The credit"} is on ${name}'s account.${
+                offerUseOn ? ` It isn't used on ${amountDone.invoiceNumber} yet.` : ""
+              }`}
+            </p>
+          )}
           <div className="flex justify-end gap-2 pt-2">
-            {offerUseOn ? (
+            {(amountCopy ? amountCopy.useOnInstead : offerUseOn) && (
               <a
                 className="inline-flex items-center text-brand-600 underline"
                 href={`/credit-notes/${amountDone.id}?applyTo=${amountDone.invoiceId}`}
               >
-                {`Use on ${amountDone.invoiceNumber}`}
+                {amountCopy
+                  ? `Use on ${amountDone.invoiceNumber} instead`
+                  : `Use on ${amountDone.invoiceNumber}`}
               </a>
-            ) : (
+            )}
+            {(amountCopy || !offerUseOn) && (
               <a
                 className="inline-flex items-center text-brand-600 underline"
                 href={`/credit-notes/${amountDone.id}`}
@@ -409,14 +479,20 @@ export function CreditMemoForm({
               <p>
                 {`${savedMemo.creditNoteNumber ? `${savedMemo.creditNoteNumber} · ` : ""}${fmt(Number(savedMemo.amount))} credit given.`}
               </p>
-              {Number(savedMemo.amountUsed) > 0 && (
-                <p>{`${fmt(Number(savedMemo.amountUsed))} came off invoices.`}</p>
+              {productsCopy && productsCopy.length > 0 ? (
+                productsCopy.map((line) => <p key={line}>{line}</p>)
+              ) : (
+                <>
+                  {Number(savedMemo.amountUsed) > 0 && (
+                    <p>{`${fmt(Number(savedMemo.amountUsed))} came off invoices.`}</p>
+                  )}
+                  <p>
+                    {Number(savedMemo.amountUsed) > 0
+                      ? `${fmt(openCreditBalance(savedMemo))} is on ${name}'s account.`
+                      : `It's on ${name}'s account.`}
+                  </p>
+                </>
               )}
-              <p>
-                {Number(savedMemo.amountUsed) > 0
-                  ? `${fmt(openCreditBalance(savedMemo))} is on ${name}'s account.`
-                  : `It's on ${name}'s account.`}
-              </p>
             </>
           ) : (
             <p>Credit memo saved.</p>
@@ -589,13 +665,17 @@ export function CreditMemoForm({
                     openBalance: openBalance != null ? Number(openBalance) : undefined,
                   }}
                   onCancel={onClose}
-                  onCreated={(id) => {
-                    if (chosen) {
+                  autoApplyLine={autoApplyLine}
+                  onCreated={(id, result) => {
+                    // The screen stays up whenever there is something to read: an invoice was chosen (R-1615), or the
+                    // save-time pass ran (R-1616), so the clerk sees where the credit went.
+                    if (chosen || result?.enabled) {
                       setAmountDone({
                         id,
-                        invoiceId: chosen.id,
-                        invoiceNumber: chosen.invoiceNumber,
-                        status: chosen.status,
+                        invoiceId: chosen?.id,
+                        invoiceNumber: chosen?.invoiceNumber,
+                        status: chosen?.status,
+                        result: result?.enabled ? result : undefined,
                       });
                       return;
                     }

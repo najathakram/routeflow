@@ -42,10 +42,19 @@ jest.mock("@/lib/api/customers", () => ({
     mockUseCustomers(params, options),
   useCustomer: () => ({ data: undefined }),
 }));
-let mockInvoiceList: { id: string; invoiceNumber: string; orderId?: string; status: string }[] = [];
+let mockInvoiceList: {
+  id: string;
+  invoiceNumber: string;
+  orderId?: string;
+  status: string;
+  issueDate?: string;
+}[] = [];
 let mockInvoiceDetail: unknown;
+// R-1616: the tenant's "Automatically apply credits" switch; every test but the PR-3d block runs with it OFF.
+let mockAutoApplyOn = false;
 jest.mock("@/lib/api/invoices", () => ({
   useInvoices: () => ({ data: { data: mockInvoiceList } }),
+  useInvoiceSettings: () => ({ data: { creditAutoApplyOnSend: mockAutoApplyOn } }),
   // the detail is served only for the id it was seeded with, so a test pins WHICH invoice a caller loads
   useInvoice: (id: string) => ({
     data:
@@ -125,6 +134,7 @@ beforeEach(() => {
   mockCustomerList = [];
   mockInvoiceList = [];
   mockInvoiceDetail = undefined;
+  mockAutoApplyOn = false;
   nextQuote = () => memoQuote();
   mockQuoteMutate.mockImplementation((dto, opts) => opts?.onSuccess?.(nextQuote(dto)));
 });
@@ -1556,6 +1566,216 @@ describe("R-1615: an amount memo for an invoice says where the credit went", () 
     expect(screen.queryByText(/isn't used on/i)).toBeNull();
     expect(screen.queryByRole("link", { name: /^use on/i })).toBeNull();
     expect(onSuccess).toHaveBeenCalledWith("cn-9");
+  });
+});
+
+// ─── B1660 PR-3d (R-1616, R-1652, R-1655): "Automatically apply credits" words ────────────────────────────────
+describe("PR-3d: Automatically apply credits, the memo form's words", () => {
+  const app = (invoiceNumber: string, applied: number, invoiceId = `id-${invoiceNumber}`) => ({
+    invoiceId,
+    invoiceNumber,
+    applied,
+  });
+  const pass = (over: Record<string, unknown> = {}) => ({
+    enabled: true,
+    applications: [],
+    remaining: 0,
+    noUnpaidInvoices: false,
+    held: false,
+    ...over,
+  });
+
+  function fillAmount() {
+    wait(DEBOUNCE);
+    fireEvent.click(mode("Just an amount"));
+    fireEvent.change(screen.getByPlaceholderText("0.00"), { target: { value: "50" } });
+    fireEvent.change(screen.getByPlaceholderText(/reason/i), { target: { value: "Goodwill" } });
+  }
+  function saveAmount(
+    result: unknown,
+    props: Partial<React.ComponentProps<typeof CreditMemoForm>> = {},
+  ) {
+    mockCnMutate.mockImplementationOnce((_dto, opts) =>
+      opts.onSuccess({
+        id: "cn-9",
+        customerId: "cust-1",
+        creditNoteNumber: "CN-0009",
+        autoApplyResult: result,
+      }),
+    );
+    mockSavedMemo = { id: "cn-9", creditNoteNumber: "CN-0009", amount: 50, amountUsed: 0 };
+    const view = renderForm(props);
+    fillAmount();
+    fireEvent.click(screen.getByRole("button", { name: /^continue$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^give credit$/i }));
+    return view;
+  }
+  const OLD = { id: "inv-0", invoiceNumber: "INV-090", status: "OVERDUE", issueDate: "2026-09-01" };
+  const NEWER = {
+    id: "inv-1",
+    invoiceNumber: "INV-104",
+    orderId: "order-1",
+    status: "SENT",
+    issueDate: "2026-11-01",
+  };
+
+  describe("before save (amount mode)", () => {
+    it("OFF: no line", () => {
+      seedInvoice([invLine()], [OLD, NEWER]);
+      renderForm();
+      wait(DEBOUNCE);
+      fireEvent.click(mode("Just an amount"));
+      expect(screen.queryByTestId("auto-apply-line")).toBeNull();
+    });
+    it("ON: names the oldest unpaid invoice, not the invoice the clerk opened", () => {
+      mockAutoApplyOn = true;
+      seedInvoice([invLine()], [NEWER, OLD]);
+      renderForm({
+        invoice: { id: "inv-1", invoiceNumber: "INV-104", orderId: "order-1", status: "SENT" },
+      });
+      wait(DEBOUNCE);
+      fireEvent.click(mode("Just an amount"));
+      expect(screen.getByTestId("auto-apply-line").textContent).toBe(
+        "Automatically apply credits is on. This credit goes to Acme's oldest unpaid invoice first (INV-090).",
+      );
+    });
+    it("ON with nothing unpaid: says so", () => {
+      mockAutoApplyOn = true;
+      seedInvoice([invLine()], [{ id: "inv-p", invoiceNumber: "INV-050", status: "PAID" }]);
+      renderForm();
+      wait(DEBOUNCE);
+      fireEvent.click(mode("Just an amount"));
+      expect(screen.getByTestId("auto-apply-line").textContent).toMatch(/has no unpaid invoices/);
+    });
+    it("ON: the line is not shown on the Products tab", () => {
+      mockAutoApplyOn = true;
+      seedInvoice([invLine()], [OLD]);
+      renderForm();
+      wait(DEBOUNCE);
+      expect(screen.queryByTestId("auto-apply-line")).toBeNull();
+    });
+  });
+
+  describe("after an amount save", () => {
+    it("two invoices read oldest first, with Done", () => {
+      mockAutoApplyOn = true;
+      seedInvoice([invLine()], [OLD, NEWER]);
+      const { onSuccess } = saveAmount(
+        pass({ applications: [app("INV-090", 30), app("INV-104", 20)] }),
+      );
+      expect(onSuccess).not.toHaveBeenCalled(); // the clerk reads where it went first
+      expect(
+        screen.getByText(
+          "CN-0009 was used on INV-090, $30.00, and INV-104, $20.00 (oldest first).",
+        ),
+      ).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: /^done$/i }));
+      expect(onSuccess).toHaveBeenCalledWith("cn-9");
+    });
+    it("shows the screen even when no invoice was chosen (nothing else says where it went)", () => {
+      mockAutoApplyOn = true;
+      seedInvoice([invLine()], [OLD]);
+      const { onSuccess } = saveAmount(pass({ applications: [app("INV-090", 50)] }));
+      expect(onSuccess).not.toHaveBeenCalled();
+      expect(screen.getByText("CN-0009 was used on INV-090, $50.00.")).toBeTruthy();
+      expect(screen.getByRole("link", { name: "View credit memo" })).toBeTruthy();
+    });
+    it("given from an OPEN INV-104 that older invoices took: 'wasn't used on' plus 'Use on INV-104 instead'", () => {
+      mockAutoApplyOn = true;
+      seedInvoice([invLine()], [OLD, NEWER]);
+      saveAmount(pass({ applications: [app("INV-090", 50, "inv-0")] }), {
+        invoice: { id: "inv-1", invoiceNumber: "INV-104", orderId: "order-1", status: "SENT" },
+      });
+      expect(
+        screen.getByText("It wasn't used on INV-104 because older invoices are unpaid."),
+      ).toBeTruthy();
+      expect(
+        screen.getByRole("link", { name: "Use on INV-104 instead" }).getAttribute("href"),
+      ).toBe("/credit-notes/cn-9?applyTo=inv-1");
+    });
+    it("T11: given from a PAID invoice, INV-104 is never named and there is no Use on", () => {
+      mockAutoApplyOn = true;
+      const PAID = { id: "inv-1", invoiceNumber: "INV-104", orderId: "order-1", status: "PAID" };
+      seedInvoice([invLine()], [OLD, PAID]);
+      saveAmount(pass({ applications: [app("INV-090", 40, "inv-0")], remaining: 10 }), {
+        invoice: { ...PAID },
+      });
+      expect(screen.getByText("CN-0009 was used on INV-090, $40.00.")).toBeTruthy();
+      expect(screen.getByText("$10.00 is still on Acme's account.")).toBeTruthy();
+      expect(document.body.textContent).not.toMatch(/INV-104/);
+      expect(screen.queryByRole("link", { name: /^use on/i })).toBeNull();
+    });
+    it("n-2: unpaid invoices exist but all are held: the credit stays, with why, and no 'no unpaid invoices'", () => {
+      mockAutoApplyOn = true;
+      seedInvoice([invLine()], [OLD, NEWER]);
+      saveAmount(pass({ remaining: 50 }), {
+        invoice: { id: "inv-1", invoiceNumber: "INV-104", orderId: "order-1", status: "SENT" },
+      });
+      expect(screen.getByText("CN-0009 is on Acme's account.")).toBeTruthy();
+      expect(screen.getByText(/can't take a credit right now/)).toBeTruthy();
+      expect(document.body.textContent).not.toMatch(/no unpaid invoices/i);
+      expect(screen.queryByRole("link", { name: /^use on/i })).toBeNull();
+      expect(screen.getByRole("link", { name: "View credit memo" })).toBeTruthy();
+    });
+    it("failed:true falls back to the R-1615 words (the credit is saved, nothing claimed)", () => {
+      mockAutoApplyOn = true;
+      seedInvoice([invLine()], [OLD, NEWER]);
+      saveAmount(pass({ failed: true }), {
+        invoice: { id: "inv-1", invoiceNumber: "INV-104", orderId: "order-1", status: "SENT" },
+      });
+      expect(
+        screen.getByText("CN-0009 is on Acme's account. It isn't used on INV-104 yet."),
+      ).toBeTruthy();
+      expect(screen.queryByText(/was used on/)).toBeNull();
+      expect(screen.getByRole("link", { name: "Use on INV-104" })).toBeTruthy();
+    });
+    it("setting OFF (no autoApplyResult): unchanged, the form finishes as before", () => {
+      seedInvoice([invLine()], [OLD]);
+      const { onSuccess } = saveAmount(undefined);
+      expect(onSuccess).toHaveBeenCalledWith("cn-9");
+    });
+  });
+
+  describe("after a products save (R-1652, R-1655)", () => {
+    const record = (autoApplyResult?: unknown) => ({
+      id: "ret-1",
+      orderId: "order-carry",
+      customerId: "cust-1",
+      creditNoteId: "cn-1",
+      autoApplyResult,
+    });
+    async function saveProducts(result?: unknown, amount = 40) {
+      mockSavedMemo = { id: "cn-1", creditNoteNumber: "CN-0001", amount, amountUsed: amount };
+      seedInvoice([invLine()], [NEWER]);
+      renderForm({
+        invoice: { id: "inv-1", invoiceNumber: "INV-104", orderId: "order-1", status: "SENT" },
+      });
+      wait(DEBOUNCE);
+      await addProduct();
+      fireEvent.click(giveButton());
+      act(() => mockCreateMutate.mock.calls[0][1].onSuccess(record(result)));
+    }
+    it("settle's share is amount - remaining - applications, named by the invoice the clerk chose (T12)", async () => {
+      await saveProducts(pass({ applications: [app("INV-090", 10)] }));
+      expect(
+        screen.getByText("CN-0001 was used on INV-104, $30.00, and INV-090, $10.00."),
+      ).toBeTruthy();
+      expect(screen.queryByText(/came off invoices/)).toBeNull();
+    });
+    it("a held note reads as kept for the open order (T13)", async () => {
+      await saveProducts(pass({ held: true, remaining: 40 }));
+      expect(
+        screen.getByText("CN-0001 is kept for Acme's open order and will be used on its invoice."),
+      ).toBeTruthy();
+    });
+    it("failed:true keeps the old words", async () => {
+      await saveProducts(pass({ failed: true }));
+      expect(screen.getByText(/\$40\.00 came off invoices\./)).toBeTruthy();
+    });
+    it("no autoApplyResult (setting OFF): the old words", async () => {
+      await saveProducts(undefined);
+      expect(screen.getByText(/\$40\.00 came off invoices\./)).toBeTruthy();
+    });
   });
 });
 

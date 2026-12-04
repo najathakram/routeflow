@@ -8,6 +8,7 @@
 import * as React from "react";
 import { ShieldCheck } from "lucide-react";
 import { Button, cn, useToast } from "@routeflow/ui/web";
+import type { MemoAutoApplyResult } from "@routeflow/types";
 import { useCreateCreditNote } from "@/lib/api/credit-notes";
 import { creditNoteErrorCopy } from "@/lib/credit-note-error-copy";
 import { memoPlanGateLine } from "./memo-plan-gate";
@@ -31,6 +32,7 @@ export function CreditAmountPane({
   onConfirmingChange,
   onCancel,
   onCreated,
+  autoApplyLine,
 }: {
   customer: { id: string; businessName: string; openBalance?: number };
   /** R-1610: the invoice the form's one "For invoice" field holds ("" = none). The pane has no picker of its own. */
@@ -40,7 +42,10 @@ export function CreditAmountPane({
   /** R-1613: told when the confirm step opens or closes, so the host can lock "For invoice" meanwhile. */
   onConfirmingChange?: (confirming: boolean) => void;
   onCancel: () => void;
-  onCreated: (creditNoteId: string) => void;
+  /** What the save-time pass answered, when it ran (R-1616): the host words it. */
+  onCreated: (creditNoteId: string, autoApplyResult?: MemoAutoApplyResult) => void;
+  /** R-1616: the one line under Save when "Automatically apply credits" is on; null/absent = nothing to say. */
+  autoApplyLine?: string | null;
 }) {
   const { toast } = useToast();
   const createCreditNote = useCreateCreditNote({ localErrorToast: true }); // a refusal is said in the pane, not in a toast
@@ -143,7 +148,7 @@ export function CreditAmountPane({
             description: cn.creditNoteNumber,
             variant: "success",
           });
-          onCreated(cn.id);
+          onCreated(cn.id, cn.autoApplyResult);
         },
         onError: (err) => {
           setConfirming(false);
@@ -186,6 +191,11 @@ export function CreditAmountPane({
             Give credit
           </Button>
         </div>
+        {autoApplyLine && (
+          <p data-testid="auto-apply-line" className="text-sm text-navy/80">
+            {autoApplyLine}
+          </p>
+        )}
       </div>
     );
   }
@@ -329,6 +339,11 @@ export function CreditAmountPane({
         </Button>
         <Button type="submit">Continue</Button>
       </div>
+      {autoApplyLine && (
+        <p data-testid="auto-apply-line" className="text-sm text-navy/80">
+          {autoApplyLine}
+        </p>
+      )}
     </form>
   );
 }

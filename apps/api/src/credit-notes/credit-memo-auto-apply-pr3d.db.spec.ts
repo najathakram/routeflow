@@ -467,6 +467,34 @@ describeDb("B1660 PR-3d: a new credit memo is used on the oldest unpaid invoices
     expect(applied.applications.map((a: any) => a.invoiceId)).toEqual([next]);
   }, 30_000);
 
+  it("n-2 (R-1655): unpaid invoices exist but every one is held or blocked - nothing applied, not 'no unpaid invoices', the whole memo stays", async () => {
+    const { tenantId, customerId } = await seedTenant("n2", true);
+    const order = await prisma.order.create({
+      data: { tenantId, customerId, status: "PENDING", total: 30 },
+    });
+    await prisma.orderReviewFlag.create({
+      data: { tenantId, orderId: order.id, kind: "PRICE_CHANGED_OFFLINE", detail: {} },
+    });
+    const held = await seedInvoice(tenantId, customerId, 30, { ageDays: 10, orderId: order.id });
+    const blockedInv = await seedInvoice(tenantId, customerId, 100, { ageDays: 5 });
+    const cn = await tenantCtx.run(tenantId, () =>
+      creditNotes.create({ customerId, amount: 20 } as any),
+    );
+    await prisma.creditNoteApplyBlock.create({
+      data: { tenantId, creditNoteId: cn.id, invoiceId: blockedInv, reason: "UNAPPLIED" },
+    });
+    const applied = await tenantCtx.run(tenantId, () =>
+      creditNotes.autoApplyMemoAcrossInvoices(cn.id),
+    );
+
+    expect(applied.applications).toEqual([]);
+    expect(applied.noUnpaidInvoices).toBe(false); // there ARE unpaid invoices; none may take it now
+    expect(applied.remaining).toBe(20);
+    expect(await owed(held)).toEqual({ status: "SENT", balance: 30 });
+    expect(await owed(blockedInv)).toEqual({ status: "SENT", balance: 100 });
+    expect(await noteState(cn.id)).toEqual({ used: 0, status: "ISSUED" });
+  }, 30_000);
+
   it("T5: a DRAFT is never a target; a VOID or written-off invoice neither; the credit stays on account", async () => {
     const { tenantId, customerId } = await seedTenant("t5a", true);
     const draft = await seedInvoice(tenantId, customerId, 30, { status: "DRAFT", ageDays: 9 });
