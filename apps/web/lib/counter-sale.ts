@@ -767,6 +767,7 @@ export function clearHeldAttempt(storeKey: string | null): void {
 
 /** Pickup codes the pickup dialog answers with its own fixed copy: the global error toast stays quiet for these. */
 const PICKUP_HANDLED_CODES: ReadonlySet<string> = new Set([
+  API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW, // B1659: the dialog's own sentence + its Open invoice link; no second generic toast
   API_ERROR_CODES.PICKUP_PAYMENT_REQUIRED,
   API_ERROR_CODES.COUNTER_TENDER_SHORT,
   API_ERROR_CODES.PICKUP_KEY_CONFLICT,

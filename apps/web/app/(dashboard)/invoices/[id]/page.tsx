@@ -1,6 +1,7 @@
 "use client";
 
 import { invoiceItemDisplayLines, showPerPieceColumn } from "@/lib/invoice-item-display-lines";
+import { isOutOfStepRefusal } from "@/lib/invoice-update-link";
 import * as React from "react";
 import Link from "next/link";
 import {
@@ -1447,8 +1448,8 @@ export default function InvoiceDetailPage() {
   // is operator-only, and CUSTOMER-role users view this same document — the very
   // audience the tenant is hiding the struck-through original price from.
   const hideOriginal = invoice?.hideOriginalPrice === true;
-  const sendInvoice = useSendInvoice();
-  const sendInvoiceEmail = useSendInvoiceEmail();
+  const sendInvoice = useSendInvoice({ localErrorToast: isOutOfStepRefusal }); // B1659: the route's own sentence is the one message
+  const sendInvoiceEmail = useSendInvoiceEmail({ localErrorToast: isOutOfStepRefusal });
   const sendInvoiceReminder = useSendInvoiceReminder();
   const credit = useCreditLimitGuard(invoice?.customer?.id); // C-2: a send refused for credit
   const voidInvoice = useVoidInvoice({ localErrorToast: true });
@@ -1774,7 +1775,14 @@ export default function InvoiceDetailPage() {
       },
       onError: (e) => {
         if (credit.caught(e)) return setSendBlocked(null);
-        toast({ title: "Failed", description: e.message, variant: "error" });
+        toast({
+          title: "Failed",
+          description: isOutOfStepRefusal(e)
+            ? ((e as { response?: { data?: { message?: string } } }).response?.data?.message ??
+              e.message)
+            : e.message,
+          variant: "error",
+        });
       },
     });
   };
