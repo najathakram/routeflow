@@ -372,7 +372,7 @@ const CHECKS = [
     name: "return-memo-amount-drift",
     severity: "high",
     explain:
-      "a live return's credit memo amount differs from Return.refundAmount (cents); a NULL refundAmount on a memo-linked live return counts as drift",
+      "a live return's credit memo amount differs from Return.refundAmount (cents); a NULL refundAmount on a memo-linked live return counts as drift. Old rows with a NULL refundAmount will show up as drift on the first run against a production-sized database: expect them as legacy noise, and read the verbose row's refund_amount=null to tell them apart from a real amount difference",
     sql: (t) => `
       SELECT x.id, x.status, cn.id AS credit_note_id, cn.amount::float8 AS memo_amount,
              x."refundAmount"::float8 AS refund_amount
