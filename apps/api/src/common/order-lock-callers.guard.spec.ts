@@ -558,6 +558,7 @@ describe("SA-893: every transaction takes Return -> Order -> Invoice -> CreditNo
     "returns/inline-returns.service.ts#issueCredit": "Return > Order",
     "returns/inline-returns.service.ts#refund": "Return > Order > Invoice",
     "returns/inline-returns.service.ts#storeCreditInstead": "Return > Order > Invoice",
+    "returns/return-undo.ts#undo": "Return > Order > Invoice > CreditNote", // B1660: the inline cancel's sequence, the memo last
     "returns/returns.service.ts#cancel": "Return > Order > Invoice",
     "returns/returns.service.ts#claimRefund": "Return > Order > Invoice",
     "returns/returns.service.ts#receive": "Return > Order",
