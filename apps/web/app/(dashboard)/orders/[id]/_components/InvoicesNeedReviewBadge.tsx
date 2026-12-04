@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Badge } from "@routeflow/ui/web";
 import type { OrderInvoicesNeedReview } from "@routeflow/types";
 
@@ -9,7 +10,20 @@ import type { OrderInvoicesNeedReview } from "@routeflow/types";
  */
 const FALLBACK_REASON = "This order's invoices need review before more is billed on it.";
 
-export function InvoicesNeedReviewBadge({ review }: { review?: OrderInvoicesNeedReview | null }) {
+/** B1659 PR-C2: the order's one live DRAFT, the only invoice "Update from order" can bring in step; else null. */
+export function singleDraftId(invoices?: Array<{ id: string; status: string }>): string | null {
+  const drafts = (invoices ?? []).filter((i) => i.status === "DRAFT");
+  return drafts.length === 1 ? drafts[0].id : null;
+}
+
+export function InvoicesNeedReviewBadge({
+  review,
+  draftInvoiceId,
+}: {
+  review?: OrderInvoicesNeedReview | null;
+  /** B1659 PR-C2 (C2-13, S-24): the badge's action, a link that opens the sheet on that draft. */
+  draftInvoiceId?: string | null;
+}) {
   if (!review?.flagged) return null;
   const lines = [review.reason ?? FALLBACK_REASON];
   if (review.flaggedAtStop) {
@@ -24,12 +38,24 @@ export function InvoicesNeedReviewBadge({ review }: { review?: OrderInvoicesNeed
         })}`;
     lines.push(`Flagged at stop completion by ${review.flaggedAtStop.by}${at}`);
   }
-  return (
+  const badge = (
     <Badge
       variant="warning"
       label="Invoices need review"
       title={lines.join("\n")}
       data-testid="order-invoices-need-review-badge"
     />
+  );
+  if (!draftInvoiceId) return badge;
+  return (
+    <span className="inline-flex items-center gap-2">
+      {badge}
+      <Link
+        href={`/invoices/${draftInvoiceId}?update=from-order`}
+        className="inline-flex min-h-11 items-center text-sm font-medium text-navy underline"
+      >
+        Update from order
+      </Link>
+    </span>
   );
 }

@@ -20,6 +20,7 @@ import type {
   OrderCancelBlockedReason,
   BuyerEditClosedReason,
   LineEditModeFields,
+  UpdateFromOrderInvoiceBlock,
 } from "@routeflow/types";
 import type { LocalErrorToastOption } from "@/lib/local-error-toast";
 import type {
@@ -593,6 +594,8 @@ export function useUpdateOrderItems(options?: LocalErrorToastOption) {
       expectedRevisionNumber?: number;
       /** B1372 N2: the staff confirmed the edit turns a sent invoice back into a draft (else 409 ORDER_EDIT_REVERTS_SENT_INVOICE). */
       ackSentRevert?: boolean;
+      /** B1659 PR-C2: "Update invoice and save" (the order edit and the invoice update, all or nothing). */
+      invoiceUpdate?: UpdateFromOrderInvoiceBlock;
     } & RestrictionAck
   >({
     meta: {

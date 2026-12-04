@@ -1,6 +1,6 @@
 import type { OrderInvoicesNeedReview, ToCollectState } from "@routeflow/types";
 import { ToCollectChip } from "@/components/ToCollectChip";
-import { InvoicesNeedReviewBadge } from "./InvoicesNeedReviewBadge";
+import { InvoicesNeedReviewBadge, singleDraftId } from "./InvoicesNeedReviewBadge";
 
 /**
  * The staff order header's flags, in one slot: "Invoices need review" (B1116) and "To collect" (SA-1026, a check not
@@ -9,11 +9,18 @@ import { InvoicesNeedReviewBadge } from "./InvoicesNeedReviewBadge";
 export function OrderStaffFlags({
   order,
 }: {
-  order: { invoicesNeedReview?: OrderInvoicesNeedReview; toCollect?: ToCollectState };
+  order: {
+    invoicesNeedReview?: OrderInvoicesNeedReview;
+    toCollect?: ToCollectState;
+    invoices?: Array<{ id: string; status: string }>;
+  };
 }) {
   return (
     <>
-      <InvoicesNeedReviewBadge review={order.invoicesNeedReview} />
+      <InvoicesNeedReviewBadge
+        review={order.invoicesNeedReview}
+        draftInvoiceId={singleDraftId(order.invoices)}
+      />
       <ToCollectChip state={order.toCollect} />
     </>
   );

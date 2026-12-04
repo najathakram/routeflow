@@ -318,7 +318,7 @@ export default function OrderDetailPage() {
   // Item editing
   const [isEditing, setIsEditing] = React.useState(false);
   const { cardRef: linesCardRef, markSaved: markLinesSaved } = useScrollAfterSave(isEditing);
-  const overpay = useOrderOverpayGuard(order, isEditing);
+  const overpay = useOrderOverpayGuard(order, isEditing, () => handleSaveItems()); // B1659 C2
   const stale = useOrderStaleRevision(order, isEditing, (fresh, base) => {
     const n = rebaseOnReload(
       {
@@ -686,7 +686,7 @@ export default function OrderDetailPage() {
         items: updates,
         replaceAll: false,
         expectedRevisionNumber: stale.expected(), // row 372: the revision this editor loaded
-        ...sentEdit.ack(), // B1372 N2: the confirmed revert
+        ...{ ...sentEdit.ack(), ...overpay.ack() }, // B1372 N2 revert; B1659 C2 invoiceUpdate
         ...(feeChanged ? { shippingFee: editShippingFee } : {}),
         // Credit-note selection: only sent when the operator actually touched
         // the picker — undefined on the wire leaves the server's stored

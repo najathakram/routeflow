@@ -52,4 +52,18 @@ describe("InvoicesNeedReviewBadge", () => {
     expect(screen.queryByTestId("order-invoices-need-review-badge")).toBeNull();
     expect(screen.queryByText(/Invoices need review/i)).toBeNull();
   });
+  it("B1659 PR-C2: offers Update from order on the order's single draft, a working link", () => {
+    render(
+      <InvoicesNeedReviewBadge review={{ flagged: true, reason: REASON }} draftInvoiceId="inv-1" />,
+    );
+    expect(screen.getByRole("link", { name: "Update from order" })).toHaveAttribute(
+      "href",
+      "/invoices/inv-1?update=from-order",
+    );
+  });
+
+  it("B1659 PR-C2: no draft, no action (the badge alone, as before)", () => {
+    render(<InvoicesNeedReviewBadge review={{ flagged: true, reason: REASON }} />);
+    expect(screen.queryByRole("link", { name: "Update from order" })).not.toBeInTheDocument();
+  });
 });
