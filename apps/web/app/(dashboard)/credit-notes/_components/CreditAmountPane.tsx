@@ -7,15 +7,15 @@
 // credit?"), which adds "This is more than Acme owes" above the open balance. It posts today's POST /credit-notes.
 import * as React from "react";
 import { ShieldCheck } from "lucide-react";
-import { Button, cn, badgeStatusLabel, useToast } from "@routeflow/ui/web";
+import { Button, cn, useToast } from "@routeflow/ui/web";
+import type { MemoAutoApplyResult } from "@routeflow/types";
 import { useCreateCreditNote } from "@/lib/api/credit-notes";
 import { creditNoteErrorCopy } from "@/lib/credit-note-error-copy";
 import { memoPlanGateLine } from "./memo-plan-gate";
-import { useInvoices, useInvoice } from "@/lib/api/invoices";
+import { useInvoice } from "@/lib/api/invoices";
 import { fmt } from "@/lib/formatting";
 
 interface CreateFormState {
-  invoiceId: string;
   amount: string;
   reason: string;
   /** P5-13: optional — after this date the credit is excluded from the wallet
@@ -23,21 +23,29 @@ interface CreateFormState {
   expiresAt: string;
 }
 
-const EMPTY_FORM: CreateFormState = { invoiceId: "", amount: "", reason: "", expiresAt: "" };
-
-/** Hidden from the invoice picker. Everything else — including a fully-PAID invoice —
- *  stays selectable; the service's cumulative per-invoice credit cap (enforced on
- *  apply, not here) is what prevents over-crediting. */
-const HIDDEN_INVOICE_STATUSES = new Set(["VOID", "WRITTEN_OFF"]);
+const EMPTY_FORM: CreateFormState = { amount: "", reason: "", expiresAt: "" };
 
 export function CreditAmountPane({
   customer,
+  invoiceId,
+  invoiceNumber,
+  onConfirmingChange,
   onCancel,
   onCreated,
+  autoApplyLine,
 }: {
   customer: { id: string; businessName: string; openBalance?: number };
+  /** R-1610: the invoice the form's one "For invoice" field holds ("" = none). The pane has no picker of its own. */
+  invoiceId: string;
+  /** R-1613: its number, named in the confirm sentence when an invoice is set. */
+  invoiceNumber?: string;
+  /** R-1613: told when the confirm step opens or closes, so the host can lock "For invoice" meanwhile. */
+  onConfirmingChange?: (confirming: boolean) => void;
   onCancel: () => void;
-  onCreated: (creditNoteId: string) => void;
+  /** What the save-time pass answered, when it ran (R-1616): the host words it. */
+  onCreated: (creditNoteId: string, autoApplyResult?: MemoAutoApplyResult) => void;
+  /** R-1616: the one line under Save when "Automatically apply credits" is on; null/absent = nothing to say. */
+  autoApplyLine?: string | null;
 }) {
   const { toast } = useToast();
   const createCreditNote = useCreateCreditNote({ localErrorToast: true }); // a refusal is said in the pane, not in a toast
@@ -45,26 +53,20 @@ export function CreditAmountPane({
   const [errors, setErrors] = React.useState<Partial<Record<keyof CreateFormState, string>>>({});
   const [confirming, setConfirming] = React.useState(false);
   const [refusal, setRefusal] = React.useState("");
+  React.useEffect(() => {
+    onConfirmingChange?.(confirming);
+    return () => onConfirmingChange?.(false);
+  }, [confirming, onConfirmingChange]);
   // Line linkage: which invoice lines this credit applies to (drives the regulated
   // ledger reversal). Keyed by invoiceItemId. Empty selection => lump-sum credit.
   const [lineSel, setLineSel] = React.useState<Record<string, boolean>>({});
   const [lineAmt, setLineAmt] = React.useState<Record<string, string>>({});
 
-  // Server-side customerId filter (ListInvoicesDto supports it) instead of fetching
-  // the newest 100 invoices tenant-wide and filtering client-side — that could leave
-  // a customer's own invoices entirely off the list. No status restriction beyond
-  // VOID/WRITTEN_OFF: a fully-paid invoice must stay selectable.
-  const { data: invoicesData } = useInvoices({ customerId: customer.id, limit: 100 });
-  const invoices = React.useMemo(
-    () => (invoicesData?.data ?? []).filter((inv) => !HIDDEN_INVOICE_STATUSES.has(inv.status)),
-    [invoicesData],
-  );
-
   // The selected invoice's lines (for the line picker).
-  const { data: invoiceDetail } = useInvoice(form.invoiceId);
+  const { data: invoiceDetail } = useInvoice(invoiceId);
   const invoiceItems = React.useMemo(
-    () => (form.invoiceId ? (invoiceDetail?.items ?? []) : []),
-    [invoiceDetail, form.invoiceId],
+    () => (invoiceId ? (invoiceDetail?.items ?? []) : []),
+    [invoiceDetail, invoiceId],
   );
   const selectedLines = invoiceItems.filter((it) => lineSel[it.id]);
   const hasLineSelection = selectedLines.length > 0;
@@ -81,7 +83,7 @@ export function CreditAmountPane({
       Object.fromEntries(invoiceItems.map((it) => [it.id, String(Number(it.subtotal ?? 0))])),
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [form.invoiceId, invoiceItems.length]);
+  }, [invoiceId, invoiceItems.length]);
 
   function validate() {
     const e: Partial<Record<keyof CreateFormState, string>> = {};
@@ -125,7 +127,7 @@ export function CreditAmountPane({
     createCreditNote.mutate(
       {
         customerId: customer.id,
-        invoiceId: form.invoiceId || undefined,
+        invoiceId: invoiceId || undefined,
         amount,
         items: hasLineSelection
           ? selectedLines.map((it) => ({
@@ -146,7 +148,7 @@ export function CreditAmountPane({
             description: cn.creditNoteNumber,
             variant: "success",
           });
-          onCreated(cn.id);
+          onCreated(cn.id, cn.autoApplyResult);
         },
         onError: (err) => {
           setConfirming(false);
@@ -170,7 +172,7 @@ export function CreditAmountPane({
     return (
       <div className="space-y-4">
         <p className="text-base font-semibold text-navy">
-          {`Give ${customer.businessName} ${fmt(amount)} credit?`}
+          {`Give ${customer.businessName} ${fmt(amount)} credit${invoiceId && invoiceNumber ? ` for ${invoiceNumber}` : ""}?`}
         </p>
         {owed !== undefined && amount > owed && (
           <p className="text-sm text-navy/80">
@@ -189,36 +191,20 @@ export function CreditAmountPane({
             Give credit
           </Button>
         </div>
+        {autoApplyLine && (
+          <p data-testid="auto-apply-line" className="text-sm text-navy/80">
+            {autoApplyLine}
+          </p>
+        )}
       </div>
     );
   }
 
   return (
     <form onSubmit={handleContinue} noValidate className="space-y-4">
-      {/* Invoice (optional) — server-filtered by customerId, any non-VOID/WRITTEN_OFF
-          status selectable (including PAID); the per-invoice credit cap is enforced
-          server-side when the credit is applied, not gated here. */}
-      <div>
-        <label className="mb-1.5 block text-sm font-medium text-navy/80">
-          Invoice # <span className="text-navy/70">(optional)</span>
-        </label>
-        <select
-          value={form.invoiceId}
-          onChange={(e) => setForm((f) => ({ ...f, invoiceId: e.target.value }))}
-          className={cn(inputCls(), "disabled:opacity-50")}
-        >
-          <option value="">None</option>
-          {invoices.map((inv) => (
-            <option key={inv.id} value={inv.id}>
-              {inv.invoiceNumber} · {badgeStatusLabel(inv.status)}
-            </option>
-          ))}
-        </select>
-      </div>
-
       {/* Line picker — attribute the credit to specific invoice lines. Selecting a
           regulated line reverses its category tax in the regulated ledger. */}
-      {form.invoiceId && invoiceItems.length > 0 && (
+      {invoiceId && invoiceItems.length > 0 && (
         <div className="rounded-lg border border-surface-border bg-surface-raised/40 p-3">
           <div className="mb-2 flex items-center justify-between">
             <label className="text-sm font-medium text-navy/80">Credit specific lines</label>
@@ -353,6 +339,11 @@ export function CreditAmountPane({
         </Button>
         <Button type="submit">Continue</Button>
       </div>
+      {autoApplyLine && (
+        <p data-testid="auto-apply-line" className="text-sm text-navy/80">
+          {autoApplyLine}
+        </p>
+      )}
     </form>
   );
 }

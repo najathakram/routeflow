@@ -112,6 +112,7 @@ describe("InlineReturnsService", () => {
     mintStandaloneInTx: jest.Mock;
     settleOrderCreditsInTx: jest.Mock;
     cancelStandaloneInTx: jest.Mock;
+    autoApplyMemoAcrossInvoices: jest.Mock;
   };
   let ledger: {
     reverseReturnEntries: jest.Mock;
@@ -143,6 +144,13 @@ describe("InlineReturnsService", () => {
       ),
       settleOrderCreditsInTx: jest.fn().mockResolvedValue({ applied: 0, unapplied: 0 }),
       cancelStandaloneInTx: jest.fn().mockResolvedValue({ restored: 30 }),
+      autoApplyMemoAcrossInvoices: jest.fn().mockResolvedValue({
+        enabled: true,
+        applications: [],
+        remaining: 30,
+        noUnpaidInvoices: true,
+        held: false,
+      }),
     };
     ledger = {
       reverseReturnEntries: jest.fn().mockResolvedValue(undefined),
@@ -314,6 +322,28 @@ describe("InlineReturnsService", () => {
       await service.capture(CAPTURE_DTO as any, OPERATOR, "credit-memo");
       expect(prisma.return.create).toHaveBeenCalled();
       expect(addonService.hasAddon).not.toHaveBeenCalled();
+    });
+
+    // B1660 PR-3d (R-1616 / R-1652): the save-time "Automatically apply credits" pass, memo door only.
+    describe("the save-time auto-apply pass (PR-3d)", () => {
+      beforeEach(() => {
+        jest.spyOn(service as any, "lineHeadroomRefusal").mockResolvedValue(null);
+        (prisma as any).forTenant = jest.fn().mockReturnValue(prisma);
+      });
+
+      it("the memo door runs the pass for the issued note after the capture, and the response carries its answer", async () => {
+        const out: any = await service.capture(CAPTURE_DTO as any, OPERATOR, "credit-memo");
+        expect(creditNotes.autoApplyMemoAcrossInvoices).toHaveBeenCalledWith("cn-1");
+        expect(out.creditNoteId).toBe("cn-1");
+        expect(out.autoApplyResult).toMatchObject({ enabled: true, noUnpaidInvoices: true });
+      });
+
+      it("the order-entry door never runs it (its credit is settled on its own order, as today)", async () => {
+        addonService.hasAddon.mockResolvedValue(true);
+        const out: any = await service.capture(CAPTURE_DTO as any, OPERATOR);
+        expect(creditNotes.autoApplyMemoAcrossInvoices).not.toHaveBeenCalled();
+        expect(out).not.toHaveProperty("autoApplyResult");
+      });
     });
 
     it("with the door credit-memo every other check still runs: CUSTOMER refused, another customer's order refused", async () => {

@@ -30,8 +30,10 @@ import { SystemConfigService } from "../system-config/system-config.service";
 import { OrdersService } from "./orders.service";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { InvoicesService } from "../invoices/invoices.service";
+import { UpdateFromOrderService } from "../invoices/update-from-order";
 import { writeOffInvoice } from "../invoices/invoice-write-off";
 import { OUT_OF_STEP_EDIT_COPY } from "../invoices/invoice-order-match";
+import { EditDryRun } from "./edit-overpay-judge";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
@@ -40,7 +42,8 @@ const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs")
 type Line = { qty: number; invoicedQty: number; delivered?: number; custom?: string };
 /** An invoice line: billing order line `line` (linked, or unlinked when `linked` is false), or a hand-added fee. */
 type Item =
-  { line: number; qty: number; linked?: boolean; price?: number } | { fee: string; amount: number };
+  | { line: number; qty: number; linked?: boolean; price?: number }
+  | { fee: string; amount: number; taxRate?: number };
 type Inv = { status: "DRAFT" | "SENT"; items: Item[] };
 
 describeDb("B1659: a post-delivery order edit its invoices cannot follow is refused", () => {
@@ -189,6 +192,7 @@ describeDb("B1659: a post-delivery order edit its invoices cannot follow is refu
               qty: 1,
               unitPrice: it.amount.toFixed(2),
               subtotal: it.amount.toFixed(2),
+              ...(it.taxRate ? { taxRate: it.taxRate } : {}),
             }
           : {
               tenantId,
@@ -202,6 +206,10 @@ describeDb("B1659: a post-delivery order edit its invoices cannot follow is refu
             },
       );
       const sum = items.reduce((s, it) => s + Number(it.subtotal), 0).toFixed(2);
+      const feeTax = spec.items.reduce(
+        (s, it) => s + ("fee" in it ? it.amount * (it.taxRate ?? 0) : 0),
+        0,
+      );
       invs.push(
         await raw.invoice.create({
           data: {
@@ -211,7 +219,8 @@ describeDb("B1659: a post-delivery order edit its invoices cannot follow is refu
             invoiceNumber: `INV-B1659-${randomUUID().slice(0, 8)}`,
             status: spec.status,
             subtotal: sum,
-            total: sum,
+            taxAmount: feeTax.toFixed(2),
+            total: (Number(sum) + feeTax).toFixed(2),
             items: { create: items } as any,
           },
         }),
@@ -294,6 +303,7 @@ describeDb("B1659: a post-delivery order edit its invoices cannot follow is refu
       promotionsService: { activeForCatalog: async () => [] },
       tenantCtx,
       invoicesService: invoices,
+      fromOrder: new UpdateFromOrderService(prisma, invoices),
       logger: new Logger(OrdersService.name),
       inlineReturns: {},
       creditNotes: {
@@ -575,6 +585,129 @@ describeDb("B1659: a post-delivery order edit its invoices cannot follow is refu
       res: refusedAs(OUT_OF_STEP_EDIT_COPY.staff),
       invoice: "160.00", // 100.00 + 5 x 12.00, never plus the 50.00 order line a second time
     });
+    expect(await snapshot(o.id)).toEqual(before);
+  }, 60_000);
+
+  // B1659 PR-K (quick-1430): a hand-added fee on the mirror DRAFT is kept with its own tax; r2-a's C1b beta loop.
+  const FEE = { fee: "Delivery fee", amount: 10, taxRate: 0.08 };
+  const mirror = (extra: Item[] = []) => ({
+    status: "DRAFT" as const,
+    items: [{ line: 0, qty: 6 }, { line: 1, qty: 4 }, ...extra],
+  });
+  const twoLines: Line[] = [
+    { qty: 6, invoicedQty: 6, delivered: 6 },
+    { qty: 4, invoicedQty: 4, delivered: 4 },
+  ];
+
+  it("K-1 r2-a's loop: a hand-added fee on the mirror DRAFT no longer blocks a staff edit", async () => {
+    const { o, invs, extraProductId } = await fixture({
+      status: "DELIVERED",
+      lines: twoLines,
+      invoices: [mirror([FEE])],
+    });
+    const feeRow = await raw.invoiceItem.findFirstOrThrow({
+      where: { invoiceId: invs[0].id, description: "Delivery fee" },
+    });
+    const res = await outcome(
+      edit(o.id, { replaceAll: false, items: [{ productId: extraProductId, qty: 2 }] }),
+    );
+    const inv = await raw.invoice.findUniqueOrThrow({ where: { id: invs[0].id } });
+    const mints = await raw.orderItem.findFirst({
+      where: { orderId: o.id, productId: extraProductId },
+    });
+    // Wrong value on master: res = refused, 409 UNLINKED_LINE (the loop); invoice and order stay at 100 / 100.
+    expect({
+      res,
+      total: Number(inv.total).toFixed(2),
+      subtotal: Number(inv.subtotal).toFixed(2),
+      tax: Number(inv.taxAmount).toFixed(2),
+      mintsInvoiced: mints ? Number(mints.invoicedQty) : null,
+    }).toEqual({ res: saved, total: "130.80", subtotal: "130.00", tax: "0.80", mintsInvoiced: 2 });
+    const kept = await raw.invoiceItem.findUnique({ where: { id: feeRow.id } });
+    expect(Number(kept?.subtotal)).toBe(10); // the fee row keeps its id and subtotal
+    // C1b's sheet agrees with the edit gate on this shape: the preview reads "in step" (outOfStep false) ...
+    const sheet = await tenantCtx.run(tenantId, () =>
+      (orders as any).fromOrder.preview(invs[0].id, {}),
+    );
+    expect(sheet.outOfStep).toBe(false);
+    // ... and the combined save (no choices, the dry run's figures) on the same shape is also saved.
+    const more = { replaceAll: false, items: [{ productId: extraProductId, qty: 3 }] };
+    const dry = await edit(o.id, {
+      ...more,
+      invoiceUpdate: { invoiceId: invs[0].id, choices: {}, dryRun: true },
+    } as any).then(
+      () => {
+        throw new Error("the dry run saved");
+      },
+      (e: any) => {
+        if (e instanceof EditDryRun) return e.result as any;
+        throw e;
+      },
+    );
+    expect(dry).toMatchObject({ dryRun: true, wouldRefuse: null });
+    const p = dry.invoicePreview;
+    const again = await outcome(
+      edit(o.id, {
+        ...more,
+        invoiceUpdate: {
+          invoiceId: invs[0].id,
+          choices: {},
+          expectedUpdatedAt: p.updatedAt,
+          expectedNewTotal: p.newInvoiceTotal,
+          expectedOrderTotal: p.orderTotalAfter,
+        },
+      } as any),
+    );
+    expect(again).toEqual(saved);
+    // The combined save keeps the fee too (Mac m5): same row id, subtotal 10, and the invoice total is its lines' sum.
+    const tail = await raw.invoice.findUniqueOrThrow({
+      where: { id: invs[0].id },
+      include: { items: true },
+    });
+    const feeAfter = tail.items.find((it: any) => it.id === feeRow.id);
+    expect(Number(feeAfter?.subtotal)).toBe(10);
+    const linesSum = tail.items.reduce((acc: number, it: any) => acc + Number(it.subtotal), 0);
+    expect(Number(tail.subtotal)).toBeCloseTo(linesSum, 2);
+    expect(Number(tail.total)).toBeCloseTo(Number(tail.subtotal) + Number(tail.taxAmount), 2);
+    expect(Number(tail.total).toFixed(2)).toBe("160.80");
+  }, 60_000);
+
+  it("K-7 the judge and the writer agree: a new custom line named like the DRAFT's fee is order-like, so both bail and the edit is refused", async () => {
+    const { o, invs } = await fixture({
+      status: "DELIVERED",
+      lines: twoLines,
+      invoices: [mirror([{ fee: "Handling", amount: 10, taxRate: 0.08 }])],
+    });
+    const before = await snapshot(o.id);
+    const res = await outcome(
+      edit(o.id, { replaceAll: false, items: [{ name: "Handling", qty: 1, unitPrice: 5 }] } as any),
+    );
+    expect(res).toEqual(refusedAs(OUT_OF_STEP_EDIT_COPY.staff)); // never saved silently
+    expect(await snapshot(o.id)).toEqual(before);
+    expect(await money(invs[0].id)).toBe("110.80");
+  }, 60_000);
+  it("K-7b (R-1640 M1) an unlinked line named like a LINKED custom order line is order-like with (ii) and (iii) true: both bail, the edit is refused", async () => {
+    const { o } = await fixture({
+      status: "DELIVERED",
+      lines: [...twoLines, { qty: 1, invoicedQty: 1, delivered: 1, custom: "Handling" }],
+      invoices: [
+        {
+          status: "DRAFT",
+          items: [
+            { line: 0, qty: 6 },
+            { line: 1, qty: 4 },
+            { line: 2, qty: 1 }, // the custom order line, linked and billed at its invoicedQty
+            { fee: "Handling", amount: 10, taxRate: 0.08 }, // unlinked, named like it: order-like
+          ],
+        },
+      ],
+    });
+    const before = await snapshot(o.id);
+    // Removing `!isOrderLine(it)` from keptFeeLines keeps the unlinked line as a fee and this edit saves.
+    const res = await outcome(
+      edit(o.id, { replaceAll: false, items: [{ productId: await product(), qty: 2 }] }),
+    );
+    expect(res).toEqual(refusedAs(OUT_OF_STEP_EDIT_COPY.staff));
     expect(await snapshot(o.id)).toEqual(before);
   }, 60_000);
 

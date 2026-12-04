@@ -82,12 +82,15 @@ type Row = Omit<MismatchOrder, "lines"> & {
   invoices: MismatchInvoice[];
 };
 
-function judge(row: Row): OutOfStepOrder | null {
-  const report = orderInvoiceMismatch(
+const reportOf = (row: Row) =>
+  orderInvoiceMismatch(
     { id: row.id, status: row.status, lines: row.lineItems },
     row.invoices,
     row.lineItems.flatMap((l) => l.invoiceItems) as never,
   );
+
+function judge(row: Row): OutOfStepOrder | null {
+  const report = reportOf(row);
   if (!report) return null;
   return {
     orderId: row.id,
@@ -123,6 +126,37 @@ export async function findOutOfStepOrders(
   const found = rows.map(judge).filter((f): f is OutOfStepOrder => !!f && (!onlyHigh || f.high));
   const next = rows.length === take && !opts.orderId ? rows[rows.length - 1].id : null;
   return { found, next };
+}
+
+/**
+ * B1659 PR-F: the issue gate's read of ONE order through the same predicate: its HIGH reason codes, the invoices those
+ * findings name (`atFault`, ids only), and every live invoice. null = in step (a medium or info finding never refuses).
+ */
+export async function judgeOrderForIssue(
+  db: OutOfStepReader,
+  tenantId: string,
+  orderId: string,
+): Promise<{
+  reasons: MismatchCode[];
+  atFault: string[];
+  invoices: Array<{ id: string; status: string }>;
+  orderStatus: string;
+} | null> {
+  if (!tenantId) throw new Error("judgeOrderForIssue needs a tenantId");
+  const [row] = (await db.order.findMany({
+    where: { tenantId, id: orderId, invoices: { some: { ...NOT_VOID, tenantId } } },
+    take: 1,
+    select: stateSelect(tenantId),
+  })) as Row[];
+  const report = row ? reportOf(row) : null;
+  if (!row || !report?.high) return null;
+  const high = report.findings.filter((f) => f.severity === "high");
+  return {
+    reasons: [...new Set(high.map((f) => f.code))],
+    atFault: [...new Set(high.map((f) => f.invoiceId).filter((i): i is string => !!i))],
+    invoices: row.invoices.map((i) => ({ id: i.id, status: i.status })),
+    orderStatus: row.status,
+  };
 }
 
 /** Every page of one tenant, high findings only. */

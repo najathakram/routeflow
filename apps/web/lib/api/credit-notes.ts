@@ -6,6 +6,7 @@ import type {
   CreditNoteSummary,
   CreditNoteVoidPreview,
   FiledPeriod,
+  MemoAutoApplyResult,
   ReissueCreditNoteInput,
   ReissueCreditNoteResult,
 } from "@routeflow/types";
@@ -124,9 +125,13 @@ export interface CreateCreditNoteDto {
   expiresAt?: string;
 }
 
+/** POST /credit-notes answers the saved note plus, when "Automatically apply credits" ran, what the pass did (R-1616).
+ *  `autoApplyResult`, never `autoApplied`: that is the note's own boolean column. */
+export type CreatedCreditNote = CreditNote & { autoApplyResult?: MemoAutoApplyResult };
+
 export function useCreateCreditNote(options?: LocalErrorToastOption) {
   const qc = useQueryClient();
-  return useMutation<CreditNote, Error, CreateCreditNoteDto>({
+  return useMutation<CreatedCreditNote, Error, CreateCreditNoteDto>({
     meta: options?.localErrorToast ? { localErrorToast: options.localErrorToast } : undefined,
     mutationFn: (dto) => apiClient.post("/credit-notes", dto).then((r) => r.data),
     // B343: the customer statement's outstanding/available-credit figures come from a
@@ -135,6 +140,8 @@ export function useCreateCreditNote(options?: LocalErrorToastOption) {
     onSuccess: (data) => {
       qc.invalidateQueries({ queryKey: ["credit-notes"] });
       qc.invalidateQueries({ queryKey: ["customers", data.customerId, "statement"] });
+      // a note given "for INV-n" changes what that invoice shows (credited figure, balance once applied)
+      invalidateInvoiceMoney(qc, data.invoiceId);
     },
   });
 }

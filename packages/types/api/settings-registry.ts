@@ -301,6 +301,15 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
     screen: "/settings?tab=profile",
     adminOnly: true,
   },
+  // B1660 PR-3d (R-1616): "Automatically apply credits", a `TenantConfig.creditAutoApplyOnSend` column written by
+  // `PATCH /settings/invoice` (a Finance permission, so not admin-only) from Settings > Invoicing.
+  {
+    key: "creditAutoApplyOnSend",
+    home: "tenantConfig",
+    kind: "config",
+    status: "live",
+    screen: "/settings?tab=invoicing",
+  },
   // ── userPref: derived from PREF so the list cannot drift ─────────────────────
   {
     key: PREF.lowStockDigestEnabled,

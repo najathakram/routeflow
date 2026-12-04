@@ -216,18 +216,17 @@ import { MessagingService } from "../messaging/messaging.service";
 import { formatDate, formatMoney } from "../messaging/messaging.helpers";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { isNsfLine, notNsfLineWhere } from "./nsf-line";
-import { preservedNsfLines } from "./nsf-preserve";
+import { keptLines } from "./nsf-preserve";
 import type { UpdateFromOrderDeps } from "./update-from-order";
 import {
   RECONCILE_PARTIALS,
-  assertOrderInvoicesInStep,
   draftBillsLessThanOrder,
   isCleanDraftPartition,
   isSoleBillingDraftIn,
   placeUnbilledLinesFor,
 } from "./invoice-partition";
-import { assertSendInStep, isOrderInStep } from "./invoice-order-match";
-import { loadResyncInputs } from "./resync-plan";
+import { assertInvoicesInStep, assertSendInStep, isOrderInStep } from "./invoice-order-match";
+import { handFeeIds, loadResyncInputs } from "./resync-plan";
 import { writtenOffInvoiceOf } from "./written-off-rule";
 import { issueDateStamp, addCalendarDays, startOfCalendarDay } from "../common/calendar-date";
 import { termDays } from "./payment-terms"; // W-1487: one table (Net 7/90/custom Net N)
@@ -624,7 +623,7 @@ export class InvoicesService {
       });
       return existing;
     }
-    await assertOrderInvoicesInStep(db, orderId, { onlyWhenRemainder: true }); // SA-687b: no re-bill
+    await assertInvoicesInStep(db, orderId, { rule: "billing", onlyWhenRemainder: true }); // SA-687b: no re-bill
 
     // RF-079: check customer tax-exempt status
     const customer = await db.customer.findFirst({
@@ -1543,10 +1542,11 @@ export class InvoicesService {
     const regularTax = regularTaxShare(order, subtotal, isTaxExempt);
     // B294: stamp the order's effective regular-tax rate onto every line so a
     // later applyPriceAdjustment recompute reproduces `regularTax` instead of 0.
-    applyOrderDerivedTaxRate(itemsData, order, isTaxExempt, discountModeOf(order)); // SA-1141 R4: the ORDER's mode
+    const discountBase = discountModeOf(order); // SA-1141 R4: the ORDER's mode
+    applyOrderDerivedTaxRate(itemsData, order, isTaxExempt, discountBase);
     // RF-4: fold the per-line category tax into the draft's tax (exempt → 0 for both).
     const categoryTax = foldCategoryTax(itemsData, isTaxExempt);
-    const taxAmount = roundMoney(regularTax + categoryTax);
+    const baseTax = roundMoney(regularTax + categoryTax);
     // Order-driven reconcile: the ORDER owns the fee. Subtract fee dollars already
     // carried by OTHER non-void invoices of this order (split/partial siblings) so
     // Σ(invoice fees) == order.shippingFee stays exact.
@@ -1560,8 +1560,10 @@ export class InvoicesService {
         Number((order as any).shippingFee ?? 0) - Number(otherFeeAgg._sum.shippingFee ?? 0),
       ),
     );
-    const nsf = await preservedNsfLines(db, draft.id); // #2242: NSF fee lines survive, untaxed
-    const invSubtotal = roundMoney(subtotal + nsf.feeTotal);
+    const feeIds = await handFeeIds(db, order, draft); // B1659 PR-K: a hand-added fee on a DRAFT survives
+    const nsf = await keptLines(db, draft.id, feeIds, isTaxExempt, discountBase); // #2242: NSF fees survive
+    const taxAmount = roundMoney(baseTax + nsf.keptTax);
+    const invSubtotal = roundMoney(subtotal + nsf.keptSubtotal);
     const total = roundMoney(invSubtotal - Number(draft.discount ?? 0) + draftFee + taxAmount);
 
     // WP-D1: a plain pending-mirror DRAFT keeps forcing DRAFT (byte-identical to
@@ -1886,7 +1888,7 @@ export class InvoicesService {
    */
   private async rebuildSiblingDrafts(
     order: any,
-    pairs: Array<{ draft: any; lines: any[] }>,
+    pairs: Array<{ draft: any; lines: any[]; feeIds?: string[] }>,
     basis: "order" | "delivered",
     db: any,
     opts?: {
@@ -1909,7 +1911,8 @@ export class InvoicesService {
     const billQtyOf = (li: any) =>
       evidenceBasis ? deliveredQtyFromBasis(li, evidenceBasis) : Number(li.qty);
 
-    const perDraft = pairs.map(({ draft, lines }) => {
+    const discountBase = discountModeOf(order); // SA-1141 R4: the ORDER's mode
+    const perDraft = pairs.map(({ draft, lines, feeIds }) => {
       const priorPackByLine = priorUnitsPerBoxMap(draft.items ?? []);
       const billable = lines
         .map((li: any) => ({ li, billQty: billQtyOf(li) }))
@@ -1920,7 +1923,7 @@ export class InvoicesService {
       stampFromOrder(itemsData, order.lineItems); // W-1187: the order's order, per draft
       // B294: stamp the order's effective regular-tax rate onto every line so a
       // later applyPriceAdjustment recompute reproduces this draft's regular tax.
-      applyOrderDerivedTaxRate(itemsData, order, isTaxExempt, discountModeOf(order)); // SA-1141 R4: the ORDER's mode
+      applyOrderDerivedTaxRate(itemsData, order, isTaxExempt, discountBase);
       const subtotal = roundMoney(itemsData.reduce((s: number, it: any) => s + it.subtotal, 0));
       // RF-4: per-draft category tax (0 + zeroed snapshots when the customer is exempt).
       const categoryTax = foldCategoryTax(itemsData, isTaxExempt);
@@ -1935,7 +1938,8 @@ export class InvoicesService {
         taxAmount: 0,
         shippingFee: 0,
         total: 0,
-        nsf: { keepIds: [] as string[], feeTotal: 0 }, // #2242: set per draft below
+        feeIds: feeIds ?? [], // B1659 PR-K: hand-added fee rows kept with their tax
+        nsf: { keepIds: [] as string[], keptSubtotal: 0, keptTax: 0 }, // #2242: set per draft below
       };
     });
     // Snapshot MSRP on every sibling draft's rebuilt lines.
@@ -1975,9 +1979,9 @@ export class InvoicesService {
     }
     for (const pd of perDraft) {
       // RF-4: tax = allocated regular tax + this draft's category tax (both exempt-0).
-      pd.taxAmount = roundMoney(pd.regularTax + pd.categoryTax);
-      pd.nsf = await preservedNsfLines(db, pd.draft.id); // #2242: kept, added after tax proration
-      pd.subtotal = roundMoney(pd.subtotal + pd.nsf.feeTotal);
+      pd.nsf = await keptLines(db, pd.draft.id, pd.feeIds, isTaxExempt, discountBase); // #2242: kept after proration
+      pd.taxAmount = roundMoney(pd.regularTax + pd.categoryTax + pd.nsf.keptTax); // B1659 PR-K: + a fee's tax
+      pd.subtotal = roundMoney(pd.subtotal + pd.nsf.keptSubtotal);
       pd.total = roundMoney(
         pd.subtotal - Number(pd.draft.discount ?? 0) + pd.shippingFee + pd.taxAmount,
       );
@@ -2507,7 +2511,7 @@ export class InvoicesService {
         collectRaw?.value === "true" &&
         !isPostDeliveryOrderStatus((order as any).status) &&
         !(await hasOpenReviewBlock(this.prisma, order.id, tenantId)) && // SA-1124 PR-1b: a flagged order stays DRAFT
-        (await isOrderInStep(this.prisma.forTenant(), order.id)) // B1659: so does one out of step with its order
+        (await isOrderInStep(this.prisma.forTenant(), tenantId, order.id)) // B1659: so does one out of step with its order
       ) {
         // Update by primary key of the row this method just created for this tenant —
         // safe without a tenant filter (the id came from our own create), and the
@@ -2556,7 +2560,7 @@ export class InvoicesService {
       },
     });
     if (!order) throw new NotFoundException("Order not found");
-    await assertOrderInvoicesInStep(this.prisma.forTenant(), orderId); // SA-687: no 3rd bill
+    await assertInvoicesInStep(this.prisma.forTenant(), orderId, { rule: "billing" }); // SA-687: no 3rd bill
 
     const itemById = new Map(order.lineItems.map((li: any) => [li.id, li]));
 

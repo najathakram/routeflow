@@ -56,7 +56,7 @@ export function isCleanDraftPartition(invoices: PartitionInvoice[]): boolean {
 /**
  * The legacy rebuild's fence: `draftId` is the order's SOLE non-void invoice — the lone-draft case
  * of the clean partition above. The draft's own untracked NSF fee lines do not disqualify it,
- * because that rebuild keeps exactly those (preservedNsfLines); any other untracked line on it is
+ * because that rebuild keeps exactly those (keptLines); any other untracked line on it is
  * replaced by the rebuild, as it always was for a sole draft. `invoices` are
  * the order's non-void invoices; an empty list means nothing else bills the order.
  */
@@ -168,16 +168,6 @@ export async function invoicesNeedReview(
       Math.abs((billed.get(li.id) ?? 0) - invoiced) > 0.001
     );
   });
-}
-
-/** The billing writers' guard: refuse (409 ORDER_INVOICES_NEED_REVIEW, nothing written) when the invoices need review. */
-export async function assertOrderInvoicesInStep(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a tenant client
-  db: any,
-  orderId: string,
-  opts: { onlyWhenRemainder?: boolean } = {},
-): Promise<void> {
-  if (await invoicesNeedReview(db, orderId, opts)) throw orderInvoicesNeedReviewError();
 }
 
 /**

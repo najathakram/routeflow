@@ -119,6 +119,7 @@ import { returnCustomerLockKey } from "./return-customer-lock";
 import { denialText } from "../billing/denial-text";
 import { doorSkipsAddon, type InlineReturnDoor } from "./inline-returns-doors";
 import type { QuoteInlineReturnDto } from "./dto/quote-inline-return.dto";
+import type { InlineReturnHeadroomRefusal } from "@routeflow/types";
 
 /** The chunk fields the line-headroom check reads (the quote's and the capture's priced chunks both carry them). */
 type HeadroomChunk = {
@@ -127,20 +128,6 @@ type HeadroomChunk = {
   subtotal: number;
   taxAmount?: number;
   categoryTax?: number;
-};
-
-/** B1660 PR-3c: the body of RETURN_REFUND_OVER_LINE_HEADROOM, as the capture's 409 and the memo quote's `headroomRefusal` both carry it. */
-export type HeadroomRefusalBody = {
-  code: string;
-  message: string;
-  productId?: string;
-  requested: number;
-  remaining: number;
-  requestedQty?: number;
-  remainingQty?: number;
-  qtyUnit?: string;
-  /** the order-wide bound (SA-1091): no product or qty, only the money. */
-  orderBound?: true;
 };
 
 /** SA-1090 A-1: the standalone capture transaction's budget; the same 15 s the order paths give the same work (orders.service.ts). */
@@ -911,7 +898,7 @@ export class InlineReturnsService {
     tx: any,
     chunks: HeadroomChunk[],
     opts: { readOnly?: boolean } = {},
-  ): Promise<HeadroomRefusalBody | null> {
+  ): Promise<InlineReturnHeadroomRefusal | null> {
     const takes = new Map<string, { qty: number; amount: number }>();
     for (const c of chunks) {
       if (!c.sourceInvoiceItemId) continue;
@@ -1116,13 +1103,32 @@ export class InlineReturnsService {
   }
 
   /**
+   * B1660 PR-3d (R-1616 / R-1652): the Credit memo door only. After the capture has committed (its own settle ran inside
+   * it, unchanged), the tenant's "Automatically apply credits" pass takes what is left of the note, oldest invoice
+   * first, in its own transaction. The same pass runs for every new memo through the one predicate, so there is no
+   * mode branch; a held note (its carrying order not met) is not taken. The memo already saved: the pass never throws.
+   */
+  async capture(
+    dto: CaptureInlineReturnDto,
+    user: JwtPayload,
+    door: InlineReturnDoor = "inline",
+  ): Promise<any> {
+    const out = await this.captureCore(dto, user, door);
+    if (door !== "credit-memo" || !out?.creditNoteId) return out;
+    return {
+      ...out,
+      autoApplyResult: await this.creditNotes.autoApplyMemoAcrossInvoices(out.creditNoteId),
+    };
+  }
+
+  /**
    * Captures an inline return against an existing carrying order: prices it (the same
    * engine the quote endpoint uses), and either restocks + reverses the regulated ledger +
    * issues a standalone credit note immediately, or (above the driver cap) holds the whole
    * credit for approval — HIGH-4: a held return's restock/ledger reversal is DEFERRED to
    * `approve()`, never applied at capture.
    */
-  async capture(
+  private async captureCore(
     dto: CaptureInlineReturnDto,
     user: JwtPayload,
     door: InlineReturnDoor = "inline",
