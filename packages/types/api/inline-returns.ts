@@ -15,6 +15,7 @@ import type { ReturnReason } from "./enums";
 
 export type { ReturnPriceSource } from "./enums";
 import type { ReturnPriceSource } from "./enums";
+import type { MemoAutoApplyResult } from "./credit-notes";
 
 // ─── Request: POST /returns/inline/quote ────────────────────────────────────────
 //
@@ -350,6 +351,8 @@ export interface InlineReturnRecord {
    *  credit note), so a saved-but-unrefunded return shows a marker; false on the refund response. ABSENT on every other
    *  response (a STORE_CREDIT capture is unchanged). The order-detail/list reads do not carry it yet. */
   refundPending?: boolean;
+  /** B1660 PR-3d (R-1652): on POST /credit-memos only, what the save-time "Automatically apply credits" pass did. */
+  autoApplyResult?: MemoAutoApplyResult;
   creditSubtotal?: number | null;
   creditTax?: number | null;
   creditCategoryTax?: number | null;

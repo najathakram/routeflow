@@ -7,6 +7,7 @@ import {
   SHIPPED_ORDER_MESSAGE,
   STOCK_COUNT_SEEDING_COPY,
   productInOpenCountCopy,
+  type OrderEditNextStep,
 } from "@routeflow/types";
 import { BUYER_QTY_SPLIT_MISMATCH_COPY } from "./buyer-cart-line";
 import { LIVE_RETURN_VOID_COPY } from "./live-return-credit-copy";
@@ -38,6 +39,7 @@ import { COUNTER_VOID_ERROR_COPY } from "./counter-void-copy";
 import { IMPORT_REFUSAL_COPY } from "./import-job-copy";
 import { COUNTER_SALE_DAY_CLOSED_COPY, DAY_CLOSED_FOR_PAYMENT_DATE_COPY } from "./day-closed-copy";
 import { CUSTOMER_CODE_COPY, KNOWN_SERVER_SENTENCES } from "./customer-form-error-copy";
+import { updateFromOrderCopy } from "./update-from-order-copy";
 import { ORDER_OVERPAY_GENERIC_COPY } from "./order-overpay";
 import { parsePlanGate } from "./plan-gate";
 import { safeTextErrorCopy } from "./safe-text-error-copy";
@@ -594,6 +596,12 @@ export function codedToastCopy(err: unknown): string | null {
   const paymentRefusal = paymentRefusalCopy(err);
   if (paymentRefusal) return paymentRefusal;
   if (code === API_ERROR_CODES.INSUFFICIENT_STOCK) return STOCK_COPY;
+  // lens-1636: a refusal whose only way out is the invoice itself never says "update it from the order" (fixed words, B980).
+  const changeInvoice: OrderEditNextStep = "CHANGE_INVOICE";
+  if (code === API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW && data.nextStep === changeInvoice)
+    return "This order's invoices can't be updated from the order. Make the change on the invoice itself.";
+  const ufo = updateFromOrderCopy(code, data.reason); // B1659 C2-8: the three Update from order codes
+  if (ufo) return ufo;
   // UXG B14: optimize refused because stops have no map position; count and names come from STRUCTURED fields.
   const unplaced = routeStopsNotPlacedFromBody(data, API_ERROR_CODES.ROUTE_STOPS_NOT_PLACED);
   if (unplaced) return routeStopsNotPlacedSentence(unplaced.count, unplaced.names);

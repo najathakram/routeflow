@@ -131,6 +131,7 @@ import {
   useTenantTimeZone,
 } from "@/lib/tenant-timezone";
 import { LinkedOrderLine, OrderPreviewModal } from "../../_components/LinkedDocPreviewModal";
+import { UpdateFromOrderAction } from "./_components/UpdateFromOrderAction";
 import { VoidPaymentModal } from "./VoidPaymentModal";
 import { VoidedPaymentLine } from "./VoidedPaymentLine";
 import { usePrintInvoice } from "@/lib/use-print-invoice";
@@ -2215,7 +2216,7 @@ export default function InvoiceDetailPage() {
                 Edit
               </Button>
             )}
-
+            <UpdateFromOrderAction invoice={invoice} status={status} hidden={isPendingMirror} />
             {/* #2088: Send (DRAFT) / Email again (SENT/VIEWED/OVERDUE/PARTIAL/PAID), with the tracked state in the
               confirmation; a locked draft says why instead of hiding the action. Send reminder stays separate. */}
             {((status === "DRAFT" && !isPendingMirror) ||
@@ -2780,7 +2781,7 @@ export default function InvoiceDetailPage() {
             />
           )}
 
-          {/* Payment history */}
+          <span id="payment-history" className="block scroll-mt-24" />
           <Card title="Payment History">
             {payments.length === 0 ? (
               <div className="flex flex-col items-center gap-2 py-6 text-center">

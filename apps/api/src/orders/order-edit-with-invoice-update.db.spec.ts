@@ -919,8 +919,8 @@ describeDb("B1659 C1b: one request saves the order edit and updates the invoice"
         },
       ],
     });
-  const sheet = (f: Fx) =>
-    tenantCtx.run(tenantId, () => (orders as any).fromOrder.preview(f.invs[0].id, {}));
+  const sheet = (f: Fx, choices: Record<string, string> = {}) =>
+    tenantCtx.run(tenantId, () => (orders as any).fromOrder.preview(f.invs[0].id, choices));
 
   it("U-1: a hand-added product line for an order line: the preview offers Update, the apply links it, the edit then saves", async () => {
     const f = await mintsDraft();
@@ -984,4 +984,123 @@ describeDb("B1659 C1b: one request saves the order edit and updates the invoice"
     });
     expect((await sheet(f)).outOfStep).toBe(false);
   }, 60_000);
+
+  // --- lens-1636: the refusal names the ONE next step that exists (refusalNextStep) ---
+
+  const CHANGE = "CHANGE_INVOICE";
+  const UPDATE = "UPDATE_FROM_ORDER";
+  const staffChangeCopy =
+    "Not saved. Changes to this order can't reach its invoices. Make the change on the invoice itself.";
+  /** pc-6's shape: one line of 4 billed 2 + 2 by two live invoices (a line two invoices bill: SHARED_LINE). */
+  const split = (second: "SENT" | "DRAFT") =>
+    fixture({
+      status: "DELIVERED",
+      lines: [{ qty: 4, invoicedQty: 4, delivered: 4 }],
+      invoices: [
+        { status: second === "SENT" ? "SENT" : "DRAFT", items: [{ line: 0, qty: 2 }] },
+        { status: "DRAFT", items: [{ line: 0, qty: 2 }] },
+      ],
+    });
+  const applyOf = (f: Fx, p: any, choices: Record<string, string> = {}) =>
+    tenantCtx.run(tenantId, () =>
+      (orders as any).fromOrder.apply(
+        f.invs[f.invs.length - 1].id,
+        {
+          choices,
+          expectedUpdatedAt: p.updatedAt,
+          expectedNewTotal: p.newInvoiceTotal,
+          expectedOrderTotal: p.orderTotalAfter,
+        },
+        null,
+      ),
+    );
+
+  it.each(["SENT", "DRAFT"] as const)(
+    "N-1: a SHARED_LINE refusal (2+2 split, %s + DRAFT) names CHANGE_INVOICE, with the invoice-editor words and no plan",
+    async (second) => {
+      const f = await split(second);
+      const before = await snapshot(f.o.id);
+      const body = await bodyOf(edit(f.o.id, add(f), operator()));
+      // Wrong value on master: no nextStep, the "update it from the order" sentence, and an invoicePreview attached.
+      expect({
+        status: body?.status,
+        reason: body?.reason,
+        nextStep: body?.nextStep,
+        message: body?.message,
+        hasPlan: body?.invoicePreview !== undefined,
+      }).toEqual({
+        status: 409,
+        reason: "SHARED_LINE",
+        nextStep: CHANGE,
+        message: staffChangeCopy,
+        hasPlan: false,
+      });
+      expect(await snapshot(f.o.id)).toEqual(before);
+    },
+    60_000,
+  );
+
+  it("N-2 guard: on the 2+2 SENT + DRAFT shape an invoice-editor save of the DRAFT creates the order line (the way out exists)", async () => {
+    const f = await split("SENT");
+    const draft = f.invs[1];
+    const rows = await raw.invoiceItem.findMany({ where: { invoiceId: draft.id } });
+    const items = [
+      ...rows.map((r) => ({
+        id: r.id,
+        productId: r.productId ?? undefined,
+        orderItemId: r.orderItemId ?? undefined,
+        description: r.description,
+        qty: Number(r.qty),
+        unitPrice: Number(r.unitPrice),
+        taxRate: Number(r.taxRate),
+      })),
+      { productId: f.extraProductId, description: "extra", qty: 5, unitPrice: 10, taxRate: 0 },
+    ];
+    const updatedAt = (await raw.invoice.findUniqueOrThrow({ where: { id: draft.id } })).updatedAt;
+    await tenantCtx.run(tenantId, () =>
+      invoicesSvc.update(draft.id, { items, expectedUpdatedAt: updatedAt.toISOString() } as any),
+    );
+    const made = await raw.orderItem.findFirst({
+      where: { orderId: f.o.id, productId: f.extraProductId },
+    });
+    expect(made ? Number(made.qty) : null).toBe(5);
+  }, 90_000);
+
+  it("N-3a: U-1's shape (a hand-added product line on a DRAFT) names UPDATE_FROM_ORDER with a plan; the sheet agrees, the apply runs, the edit saves", async () => {
+    const f = await mintsDraft();
+    const body = await bodyOf(edit(f.o.id, add(f), operator()));
+    expect({ nextStep: body?.nextStep, reason: body?.reason, invoiceId: body?.invoiceId }).toEqual({
+      nextStep: UPDATE,
+      reason: "UNLINKED_LINE",
+      invoiceId: f.invs[0].id,
+    });
+    expect(body.invoicePreview?.outOfStep).toBe(true);
+    const p = await sheet(f);
+    expect(p.outOfStep).toBe(true);
+    await applyOf(f, p);
+    expect(await outcome(edit(f.o.id, add(f), operator()))).toEqual(saved);
+  }, 90_000);
+
+  it("N-3b: a drifted counter beside a DRAFT is COUNT_MISMATCH naming UPDATE_FROM_ORDER at that DRAFT; the sheet agrees, the apply runs, the edit saves", async () => {
+    const f = await fixture({
+      status: "OUT_FOR_DELIVERY",
+      lines: [{ qty: 10, invoicedQty: 6 }],
+      invoices: [{ status: "DRAFT", items: [{ line: 0, qty: 4 }] }],
+    });
+    const body = await bodyOf(edit(f.o.id, add(f), operator()));
+    expect({ nextStep: body?.nextStep, reason: body?.reason, invoiceId: body?.invoiceId }).toEqual({
+      nextStep: UPDATE,
+      reason: "COUNT_MISMATCH",
+      invoiceId: f.invs[0].id,
+    });
+    const choices = Object.fromEntries(
+      body.invoicePreview.rows
+        .filter((r: any) => r.kind === "DIFFERS")
+        .map((r: any) => [r.key, "USE_ORDER"]),
+    );
+    const p = await sheet(f, choices);
+    expect(p.outOfStep).toBe(true);
+    await applyOf(f, p, choices);
+    expect(await outcome(edit(f.o.id, add(f), operator()))).toEqual(saved);
+  }, 90_000);
 });

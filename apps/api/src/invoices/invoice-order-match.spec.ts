@@ -55,6 +55,7 @@ describe("judgeOrderInvoiceReach (B1659 A-20: orderInvoiceReach answers)", () =>
       reach: "OUT_OF_STEP",
       invoiceId: "i1",
       reason: "UNLINKED_LINE",
+      nextStep: "CHANGE_INVOICE", // no status on these rows: not a DRAFT
     });
   });
 
@@ -65,6 +66,7 @@ describe("judgeOrderInvoiceReach (B1659 A-20: orderInvoiceReach answers)", () =>
       reach: "OUT_OF_STEP",
       invoiceId: "i1",
       reason: "UNLINKED_LINE",
+      nextStep: "CHANGE_INVOICE", // no status on these rows: not a DRAFT
     });
   });
 
@@ -75,6 +77,7 @@ describe("judgeOrderInvoiceReach (B1659 A-20: orderInvoiceReach answers)", () =>
       reach: "OUT_OF_STEP",
       invoiceId: "i1",
       reason: "UNLINKED_LINE",
+      nextStep: "CHANGE_INVOICE", // no status on these rows: not a DRAFT
     });
   });
 
@@ -93,6 +96,7 @@ describe("judgeOrderInvoiceReach (B1659 A-20: orderInvoiceReach answers)", () =>
       reach: "OUT_OF_STEP",
       invoiceId: "i2",
       reason: "SHARED_LINE",
+      nextStep: "CHANGE_INVOICE", // no status on these rows: not a DRAFT
     });
   });
 
@@ -102,7 +106,94 @@ describe("judgeOrderInvoiceReach (B1659 A-20: orderInvoiceReach answers)", () =>
       reach: "OUT_OF_STEP",
       invoiceId: "i1",
       reason: "COUNT_MISMATCH",
+      nextStep: "CHANGE_INVOICE", // no status on these rows: not a DRAFT
     });
+  });
+});
+
+describe("judgeOrderInvoiceReach: the refusal's next step (B1659 lens-1636, N-4)", () => {
+  const live = [{ name: "Product a" }, { name: "Custom tray" }];
+  const draft = (id: string, items: ReturnType<typeof item>[]) => ({
+    id,
+    status: InvoiceStatus.DRAFT,
+    items,
+  });
+  const sent = (id: string, items: ReturnType<typeof item>[]) => ({
+    id,
+    status: InvoiceStatus.SENT,
+    items,
+  });
+  const orderLike = item(null, 1, { productId: null, description: "Custom tray" });
+  const fee = item(null, 1, { productId: null, description: "Delivery fee" });
+  const step = (a: ReturnType<typeof judgeOrderInvoiceReach>) => [
+    a.reason,
+    a.invoiceId,
+    a.nextStep,
+  ];
+
+  it("an order-like unlinked line on a DRAFT: UPDATE_FROM_ORDER", () => {
+    const inv = [draft("d1", [item("a", 10), orderLike])];
+    expect(step(judgeOrderInvoiceReach(inv, live, [line("a", 10, 10)]))).toEqual([
+      "UNLINKED_LINE",
+      "d1",
+      "UPDATE_FROM_ORDER",
+    ]);
+  });
+
+  it("the same line on a SENT invoice: CHANGE_INVOICE", () => {
+    const inv = [sent("s1", [item("a", 10), orderLike])];
+    expect(step(judgeOrderInvoiceReach(inv, live, [line("a", 10, 10)]))).toEqual([
+      "UNLINKED_LINE",
+      "s1",
+      "CHANGE_INVOICE",
+    ]);
+  });
+
+  it("a hand-added fee line on a DRAFT whose guards fail (the writer bails on it): CHANGE_INVOICE", () => {
+    const inv = [draft("d1", [item("a", 10), fee])];
+    expect(step(judgeOrderInvoiceReach(inv, live, [line("a", 10, 10)]))).toEqual([
+      "UNLINKED_LINE",
+      "d1",
+      "CHANGE_INVOICE",
+    ]);
+  });
+
+  it("SHARED_LINE is always CHANGE_INVOICE, whatever the statuses", () => {
+    const inv = [draft("d1", [item("a", 3)]), draft("d2", [item("a", 3)])];
+    expect(step(judgeOrderInvoiceReach(inv, live, [line("a", 10, 6)]))).toEqual([
+      "SHARED_LINE",
+      "d2",
+      "CHANGE_INVOICE",
+    ]);
+  });
+
+  it("COUNT_MISMATCH with a DRAFT names the oldest live DRAFT: UPDATE_FROM_ORDER; with only SENT invoices: CHANGE_INVOICE", () => {
+    const held = [line("a", 10, 6), line("b", 5, 0)];
+    const withDraft = [sent("s1", [item("a", 4)]), draft("d1", [])];
+    expect(step(judgeOrderInvoiceReach(withDraft, live, held))).toEqual([
+      "COUNT_MISMATCH",
+      "d1",
+      "UPDATE_FROM_ORDER",
+    ]);
+    expect(step(judgeOrderInvoiceReach([sent("s1", [item("a", 4)])], live, held))).toEqual([
+      "COUNT_MISMATCH",
+      "s1",
+      "CHANGE_INVOICE",
+    ]);
+  });
+
+  it("an answer that is not a refusal carries no next step", () => {
+    const inv = [draft("d1", [item("a", 10)])];
+    expect(judgeOrderInvoiceReach(inv, live, [line("a", 10, 10)])).toEqual({ reach: "REACHES" });
+  });
+
+  it("the staff words follow the step; driver and buyer words never change", () => {
+    expect(editCopyFor("OPERATOR", "CHANGE_INVOICE")).toBe(
+      "Not saved. Changes to this order can't reach its invoices. Make the change on the invoice itself.",
+    );
+    expect(editCopyFor("OPERATOR", "UPDATE_FROM_ORDER")).toBe(OUT_OF_STEP_EDIT_COPY.staff);
+    expect(editCopyFor("DRIVER", "CHANGE_INVOICE")).toBe(OUT_OF_STEP_EDIT_COPY.driver);
+    expect(editCopyFor("CUSTOMER", "CHANGE_INVOICE")).toBe(OUT_OF_STEP_EDIT_COPY.buyer);
   });
 });
 

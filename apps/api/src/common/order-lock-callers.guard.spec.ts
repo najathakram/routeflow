@@ -597,9 +597,12 @@ describe("SA-893: every transaction takes Return -> Order -> Invoice -> CreditNo
     "credit-notes/credit-note-locks.ts#lockCreditsForSend": "CreditNote > Invoice",
     "credit-notes/credit-note-locks.ts#lockCustomerCreditsForSweep": "Order > Invoice > CreditNote",
     "credit-notes/credit-note-locks.ts#lockInvoiceForCredit": "Order > Invoice",
+    "credit-notes/credit-note-locks.ts#lockMemoSpread": "Order > Invoice > CreditNote",
     "credit-notes/credit-note-locks.ts#lockOrderCreditSettle": "Order > Invoice > CreditNote",
     "credit-notes/credit-notes.service.ts#applyCreditInTx": "Invoice > CreditNote",
     "credit-notes/credit-notes.service.ts#applyToInvoice": "Order > Invoice > CreditNote",
+    "credit-notes/credit-notes.service.ts#autoApplyMemoAcrossInvoices":
+      "Order > Invoice > CreditNote",
     "credit-notes/credit-notes.service.ts#autoApplyOldestCreditsInTx":
       "Order > Invoice > CreditNote",
     "credit-notes/credit-notes.service.ts#create": "Return > Order > Invoice", // SA-893: the linked Return locked before the Invoice
