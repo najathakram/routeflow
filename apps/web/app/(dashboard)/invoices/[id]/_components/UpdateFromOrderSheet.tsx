@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { useQueryClient } from "@tanstack/react-query";
 import { Button, Modal } from "@routeflow/ui/web";
 import {
   API_ERROR_CODES,
@@ -37,12 +38,12 @@ import {
 const CHOICE_LABEL: Record<UpdateFromOrderChoice, string> = {
   KEEP_INVOICE: "Keep invoice",
   USE_ORDER: "Use order",
-  KEEP_AS_EXTRA: "Keep on invoice",
+  KEEP_AS_EXTRA: "Keep it and add it to the order",
   REMOVE: "Remove from invoice",
 };
 const NEXT_STEP: Record<UpdateFromOrderNextStep, [string, (inv: string, ord: string) => string]> = {
   OPEN_PAYMENTS: ["Open payments", (inv) => `/invoices/${inv}#payment-history`],
-  CREDIT_MEMO: ["Make a credit memo", () => "/credit-notes"],
+  CREDIT_MEMO: ["Open credit memos", () => "/credit-notes"],
   OPEN_ORDER: ["Open the order", (_inv, ord) => `/orders/${ord}`],
   OPEN_INVOICE: ["Open the invoice", (inv) => `/invoices/${inv}`],
 };
@@ -82,6 +83,15 @@ function keepsOrderFigures(
   );
 }
 
+/** One lowered order line: the quantity when it changes, always the money (a price-only change must still read). */
+function loweredLine(r: UpdateFromOrderRow): string {
+  const qty =
+    r.order && r.invoice && r.order.qty !== r.invoice.qty
+      ? `${r.order.qty} to ${r.invoice.qty}, `
+      : "";
+  return `${r.description}: ${qty}${fmt(r.order?.subtotal ?? 0)} to ${fmt(r.invoice?.subtotal ?? 0)}`;
+}
+
 export interface UpdateFromOrderSheetProps {
   invoiceId: string;
   open: boolean;
@@ -104,6 +114,13 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
     error: previewError,
   } = useUpdateFromOrderPreview(invoiceId, choices, open);
   const apply = useApplyUpdateFromOrder(invoiceId);
+  const qc = useQueryClient();
+  // A stale answer means the invoice or order moved: every cached answer (for any choice set) is old, so drop them all
+  // before reading again; a choice set picked earlier must never show "ready" from a cache.
+  const readAgain = React.useCallback(() => {
+    qc.removeQueries({ queryKey: ["invoices", invoiceId, "update-from-order"] });
+    void refetch();
+  }, [qc, invoiceId, refetch]);
 
   React.useEffect(() => {
     if (open) return;
@@ -112,8 +129,8 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
   }, [open]);
   React.useEffect(() => {
     if (parseUpdateFromOrderError(error)?.code === API_ERROR_CODES.UPDATE_FROM_ORDER_STALE)
-      void refetch();
-  }, [error, refetch]);
+      readAgain();
+  }, [error, readAgain]);
 
   const unitAware = [error, localError, previewError].some(isUnitAwareLine);
   const failure = parseUpdateFromOrderError(error ?? localError);
@@ -174,7 +191,7 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
     } catch (e) {
       setLocalError(e);
       if (parseUpdateFromOrderError(e)?.code === API_ERROR_CODES.UPDATE_FROM_ORDER_STALE)
-        void refetch();
+        readAgain();
     }
   };
 
@@ -184,7 +201,7 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
       <Button variant="ghost" className="h-11" onClick={onClose}>
         {refusal || matches || unitAware ? "Close" : "Cancel"}
       </Button>
-      {!refusal && !unitAware && choosable.length > 0 && (
+      {!refusal && !unitAware && choosable.some((r) => r.kind === "DIFFERS") && (
         <Button variant="secondary" className="h-11" onClick={keepAll}>
           Keep all invoice figures
         </Button>
@@ -299,9 +316,7 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
               </p>
               <Lines
                 title="Keeping the invoice figures lowers these order lines:"
-                lines={lowered.map(
-                  (r) => `${r.description}: ${r.order?.qty ?? 0} to ${r.invoice?.qty ?? 0}`,
-                )}
+                lines={lowered.map((r) => loweredLine(r))}
               />
             </div>
           )}

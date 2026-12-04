@@ -1,4 +1,5 @@
 import * as React from "react";
+import { QueryClient } from "@tanstack/react-query";
 import { fireEvent, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
 import type { UpdateFromOrderPreview, UpdateFromOrderRow } from "@routeflow/types";
 import type { LineChoices } from "@/lib/api/update-from-order";
@@ -15,7 +16,7 @@ const mockRefetch = jest.fn();
 const mockSend = jest.fn();
 let mockPending = false;
 let mockRefusal: UpdateFromOrderPreview["refusal"] = null;
-let mockRows: "mixed" | "match" | "groups" | "addOnly" = "mixed";
+let mockRows: "mixed" | "match" | "groups" | "addOnly" | "priceOnly" = "mixed";
 // L3: on a part-covered order Keep invoice writes no money back, so the server reports delta 0 and no lowering.
 let mockPartCovered = false;
 let mockPreviewError: unknown = null;
@@ -54,33 +55,35 @@ function row(
 function preview(choices: LineChoices): UpdateFromOrderPreview {
   const both = ["KEEP_INVOICE", "USE_ORDER"] as UpdateFromOrderRow["allowed"];
   const rows: UpdateFromOrderRow[] =
-    mockRows === "match"
-      ? [row("order:oi-7", "MATCH", "Acme Soda", fig(1, 2), fig(1, 2), [], choices)]
-      : mockRows === "addOnly"
-        ? [row("order:oi-3", "WILL_ADD", "Acme Water", null, fig(4, 2.5), [], choices)]
-        : mockRows === "groups"
-          ? [
-              {
-                ...row(GRP, "GROUP", "Acme Juice", fig(3, 5), fig(2, 6), ["USE_ORDER"], choices),
-                invoiceLines: [fig(1, 5), fig(2, 5)],
-              },
-              row(
-                EXTRA,
-                "UNPAIRED",
-                "Acme Ice",
-                fig(1, 3),
-                null,
-                ["KEEP_AS_EXTRA", "REMOVE"],
-                choices,
-              ),
-            ]
-          : [
-              // Chips first, so "lowered lines first" is a real reorder.
-              row(CHIPS, "DIFFERS", "Acme Chips", fig(3, 4), fig(1, 4), both, choices),
-              row(COLA, "DIFFERS", "Acme Cola 12", fig(2, 10), fig(5, 10), both, choices, true),
-              row("order:oi-3", "WILL_ADD", "Acme Water", null, fig(4, 2.5), [], choices),
-              row("invoice:ii-5", "KEPT_FEE", "Delivery fee", fig(1, 5), null, [], choices),
-            ];
+    mockRows === "priceOnly"
+      ? [row(COLA, "DIFFERS", "Acme Cola 12", fig(10, 3), fig(10, 5), both, choices, true)]
+      : mockRows === "match"
+        ? [row("order:oi-7", "MATCH", "Acme Soda", fig(1, 2), fig(1, 2), [], choices)]
+        : mockRows === "addOnly"
+          ? [row("order:oi-3", "WILL_ADD", "Acme Water", null, fig(4, 2.5), [], choices)]
+          : mockRows === "groups"
+            ? [
+                {
+                  ...row(GRP, "GROUP", "Acme Juice", fig(3, 5), fig(2, 6), ["USE_ORDER"], choices),
+                  invoiceLines: [fig(1, 5), fig(2, 5)],
+                },
+                row(
+                  EXTRA,
+                  "UNPAIRED",
+                  "Acme Ice",
+                  fig(1, 3),
+                  null,
+                  ["KEEP_AS_EXTRA", "REMOVE"],
+                  choices,
+                ),
+              ]
+            : [
+                // Chips first, so "lowered lines first" is a real reorder.
+                row(CHIPS, "DIFFERS", "Acme Chips", fig(3, 4), fig(1, 4), both, choices),
+                row(COLA, "DIFFERS", "Acme Cola 12", fig(2, 10), fig(5, 10), both, choices, true),
+                row("order:oi-3", "WILL_ADD", "Acme Water", null, fig(4, 2.5), [], choices),
+                row("invoice:ii-5", "KEPT_FEE", "Delivery fee", fig(1, 5), null, [], choices),
+              ];
   const all = rows.every((r) => r.allowed.length === 0 || r.choice);
   return {
     invoiceId: "inv-1",
@@ -232,6 +235,45 @@ describe("Update from order review sheet (B1659 PR-C2)", () => {
     });
   });
 
+  it("C2-6b: a stale apply drops every cached answer, so an old choice set can never read as ready", async () => {
+    const remove = jest.spyOn(QueryClient.prototype, "removeQueries");
+    mockApply.mockRejectedValue(err409("UPDATE_FROM_ORDER_STALE"));
+    open();
+    keepAll();
+    fireEvent.click(commit());
+    await screen.findByText("This invoice or order changed. Check the lines again.");
+    expect(remove).toHaveBeenCalledWith(
+      expect.objectContaining({ queryKey: ["invoices", "inv-1", "update-from-order"] }),
+    );
+    remove.mockRestore();
+  });
+
+  it("the lowered list shows the money, so a price-only difference never reads as '10 to 10'", () => {
+    mockRows = "priceOnly";
+    open();
+    keepAll();
+    const lowered = screen.getByTestId("ufo-order-lowered");
+    expect(lowered).toHaveTextContent("Acme Cola 12");
+    expect(lowered).toHaveTextContent("$50.00 to $30.00");
+    expect(lowered).not.toHaveTextContent("10 to 10");
+  });
+
+  it("Keep all invoice figures only shows when a line differs; groups and extras have their own choices", () => {
+    mockRows = "groups";
+    open();
+    expect(screen.queryByRole("button", { name: "Keep all invoice figures" })).toBeNull();
+    expect(commit()).toBeDisabled();
+  });
+
+  it("an extra invoice line's keep choice says it is added to the order", () => {
+    mockRows = "groups";
+    open();
+    expect(
+      within(line(EXTRA)).getByRole("radio", { name: "Keep it and add it to the order" }),
+    ).toBeInTheDocument();
+    expect(within(line(EXTRA)).queryByRole("radio", { name: "Keep on invoice" })).toBeNull();
+  });
+
   it("C2-6: a stale answer keeps the sheet and the choices and reads the lines again", async () => {
     mockApply.mockRejectedValue(err409("UPDATE_FROM_ORDER_STALE"));
     open();
@@ -262,7 +304,7 @@ describe("Update from order review sheet (B1659 PR-C2)", () => {
   });
 
   it.each([
-    ["NOT_DRAFT", "CREDIT_MEMO", "Make a credit memo", "/credit-notes"],
+    ["NOT_DRAFT", "CREDIT_MEMO", "Open credit memos", "/credit-notes"],
     ["BATCH", "OPEN_INVOICE", "Open the invoice", "/invoices/inv-1"],
     ["WRITTEN_OFF", "OPEN_ORDER", "Open the order", "/orders/o-1"],
   ] as const)(
@@ -342,13 +384,14 @@ describe("Update from order review sheet (B1659 PR-C2)", () => {
     expect(screen.queryByRole("button", { name: "Update invoice" })).not.toBeInTheDocument();
   });
 
-  it("C2-14: a group row has one option and its amount change; Remove needs its own tick, Keep all never ticks it", () => {
+  it("C2-14: a group row has one option and its amount change; Remove needs its own tick", () => {
     mockRows = "groups";
     open();
     const grp = line(GRP);
     expect(within(grp).getAllByRole("radio")).toHaveLength(1);
     expect(grp).toHaveTextContent("$15.00 to $12.00");
-    keepAll();
+    // No row differs by figures alone, so there is no Keep all to tick anything for them.
+    expect(screen.queryByRole("button", { name: "Keep all invoice figures" })).toBeNull();
     for (const r of within(line(EXTRA)).getAllByRole("radio")) expect(r).not.toBeChecked();
     expect(within(grp).getByRole("radio")).not.toBeChecked();
     expect(commit()).toBeDisabled();
