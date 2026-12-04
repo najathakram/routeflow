@@ -13,6 +13,11 @@ function bodyOf(text: string, decl: RegExp): string {
   const m = decl.exec(text);
   if (!m) throw new Error(`writer not found: ${decl}`);
   const rest = text.slice(m.index);
+  // a top-level `export function` ends at its closing brace (its statements sit at 2-space indent too)
+  if (/^\n?export /.test(m[0])) {
+    const close = rest.search(/\n}\n/);
+    return close < 0 ? rest : rest.slice(0, close + 2);
+  }
   const next = rest
     .slice(1)
     .search(/\n {2}(?:async |private |public |static )*[a-zA-Z]+\(|\nexport /);
@@ -22,14 +27,14 @@ function bodyOf(text: string, decl: RegExp): string {
 const WRITERS: Array<{ label: string; file: string; decl: RegExp; call: RegExp }> = [
   {
     label: "invoice record",
-    file: "invoices/invoices.service.ts",
-    decl: /\n {2}private async writeInvoicePayment\(/,
+    file: "invoices/invoice-payments.ts",
+    decl: /export async function writeInvoicePayment\(/,
     call: /resolveCheckFields\(dto\)/,
   },
   {
     label: "payment edit",
-    file: "invoices/invoices.service.ts",
-    decl: /\n {2}async updatePayment\(/,
+    file: "invoices/invoice-payments.ts",
+    decl: /export async function updatePayment\(/,
     call: /resolveCheckEdit\(dto, payment\)/,
   },
   {

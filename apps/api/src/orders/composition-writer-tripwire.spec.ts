@@ -191,7 +191,8 @@ const REGISTRY: Record<string, Entry> = {
     reason:
       "post-issue price adjustment; component prices are frozen per document row (SA-589, I5)",
   },
-  "invoices/invoices.service.ts::setCheckStatus": {
+  // hygiene C1b: moved to invoice-payments.ts (module function; the service keeps a delegate)
+  "invoices/invoice-payments.ts::setCheckStatus": {
     kind: "exempt",
     reason: "NSF fee line, no product",
   },

@@ -35,6 +35,11 @@ import {
 import { lockReturnCustomersOf } from "../returns/return-customer-lock";
 import { saleHasSiblings } from "../invoices/correction/sale-invoice-links";
 import {
+  assertEachSiblingKeepsALine,
+  assertNoWrittenOffSibling,
+  isEditableSaleGroup,
+} from "../invoices/correction/sibling-group";
+import {
   saleRevisionOf,
   saleRowsByProduct,
   stockLinesOf,
@@ -259,14 +264,27 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       // IF-1S PR 2: an invoice-led edit always restates in this tx (the invoice is the sale); any other only for a correction.
       const led = !!i.sale || (await invoiceLedOf(lockedModes)); // a sale correction always restates its invoice
       if ((!corrected || corrected.size === 0) && !led) return;
-      const live: Array<{ invoiceNumber: string | null }> = await tx.invoice.findMany({
+      const live: Array<{
+        id: string;
+        invoiceNumber: string | null;
+        invoiceGroupId: string | null;
+        status: string;
+        deliveryBatchId: string | null;
+      }> = await tx.invoice.findMany({
         where: { orderId: i.order.id, status: { not: InvoiceStatus.VOID } },
-        select: { invoiceNumber: true },
+        select: {
+          id: true,
+          invoiceNumber: true,
+          invoiceGroupId: true,
+          status: true,
+          deliveryBatchId: true,
+        },
         orderBy: { id: "asc" },
-        take: 2,
       });
       if (live.length === 0) return; // nothing bills these pieces: nothing to restate
-      if (i.sale && live.length > 1) throw saleHasSiblings(i.order.id); // IF-1S PR 3: a sibling appeared since the read
+      if (i.sale && !isEditableSaleGroup(live)) throw saleHasSiblings(i.order.id); // PR 3 / PR 8: re-judged under the lock
+      if (i.sale) assertNoWrittenOffSibling(live); // PR 8 (plan-w1504): re-judged under the lock
+      if (i.sale) await assertEachSiblingKeepsALine(tx, i.order.id, live); // PR 8: no sibling restated empty
       if (led) await assertInvoiceKeepsALine(tx, i.order.id, "billed"); // a "kept" take-off of every line is the void
       const needReview = () =>
         new ConflictException({
