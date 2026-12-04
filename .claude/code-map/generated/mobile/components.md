@@ -33,6 +33,7 @@
 - `apps/mobile/components/OrderAppliedCredits.tsx`: `OrderAppliedCredits({…})`
 - `apps/mobile/components/OrderLineCard.tsx`: `OrderLineCard({…})`
 - `apps/mobile/components/PackSizeSheet.tsx`: `PackSizeSheet({…})`
+- `apps/mobile/components/PackingSlipButton.tsx`: `PackingSlipButton({…})`
 - `apps/mobile/components/PaymentStatusNotice.tsx`: `PaymentStatusNotice({…})`
 - `apps/mobile/components/PhotoCapture.tsx`: `PhotoCapture({…})`
 - `apps/mobile/components/PlanLockedScreen.tsx`: `PlanLockedScreen({…})`
