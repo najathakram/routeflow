@@ -397,11 +397,31 @@ describe("Update from order review sheet (B1659 PR-C2)", () => {
     expect(onUpdated).not.toHaveBeenCalled();
   });
 
-  it("C2-12: a draft that already matches its order says so and offers no update", () => {
+  it("A1: an out-of-step draft with nothing to choose still offers Update invoice, and applies with no choices", async () => {
+    // The server cannot tell the sheet "in step" (the preview has no such verdict), and a legacy shape comes back as all MATCH rows
+    // while the apply still fixes it. So the sheet never claims "already matches": it offers the one confirm and says why.
     mockRows = "match";
     open();
-    expect(screen.getByText("This invoice already matches its order.")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Update invoice" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/already matches/i)).not.toBeInTheDocument();
+    expect(screen.getByTestId("ufo-nothing-to-choose")).toHaveTextContent(
+      "Nothing to choose. Update invoice checks every line against the order.",
+    );
+    expect(screen.queryByRole("button", { name: "Keep all invoice figures" })).toBeNull();
+    expect(commit()).toBeEnabled();
+    fireEvent.click(commit());
+    await waitFor(() => expect(onUpdated).toHaveBeenCalledTimes(1));
+    expect(mockApply).toHaveBeenCalledWith({
+      choices: {},
+      expectedUpdatedAt: "2026-12-04T01:00:00.000Z",
+      expectedNewTotal: 79.15,
+      expectedOrderTotal: 42,
+    });
+    expect(mockSend).not.toHaveBeenCalled();
+  });
+
+  it("A1: the nothing-to-choose line is not shown when there are lines to choose or add", () => {
+    open();
+    expect(screen.queryByTestId("ufo-nothing-to-choose")).not.toBeInTheDocument();
   });
 
   it("C2-14: a group row has one option and its amount change; Remove needs its own tick", () => {

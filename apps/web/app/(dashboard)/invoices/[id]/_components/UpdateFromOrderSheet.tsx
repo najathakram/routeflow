@@ -160,7 +160,9 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
     p.newInvoiceTotal != null &&
     p.orderTotalAfter != null &&
     choosable.every((r) => choices[r.key] && r.choice === choices[r.key]);
-  const matches = !!p && !refusal && choosable.length === 0 && willAdd.length === 0;
+  // Nothing to choose or add. Never read as "in step": the preview carries no such verdict, and a legacy shape (a line linked to no
+  // order line) comes back as all MATCH rows while the apply still fixes it (beta A1). So this still offers the one confirm.
+  const nothingToChoose = !!p && !refusal && choosable.length === 0 && willAdd.length === 0;
   const choose = (key: string, c: UpdateFromOrderChoice) => setChoices((s) => ({ ...s, [key]: c }));
   const keepAll = () =>
     setChoices((s) => ({
@@ -201,15 +203,15 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
       )}
       <div className="flex flex-wrap justify-end gap-2">
         <Button variant="ghost" className="h-11" onClick={onClose}>
-          {refusal || matches || unitAware ? "Close" : "Cancel"}
+          {refusal || unitAware ? "Close" : "Cancel"}
         </Button>
         {!refusal && !unitAware && choosable.some((r) => r.kind === "DIFFERS") && (
           <Button variant="secondary" className="h-11" onClick={keepAll}>
             Keep all invoice figures
           </Button>
         )}
-        {/* Added items alone (nothing to choose) still need the one confirm: that is B1659's core case. */}
-        {!refusal && !unitAware && (choosable.length > 0 || willAdd.length > 0) && (
+        {/* Added items alone, or nothing at all to choose, still get the one confirm: B1659's core case and beta A1. */}
+        {!refusal && !unitAware && !!p && (
           <Button
             className="h-11"
             disabled={!ready || apply.isPending}
@@ -252,10 +254,13 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
             </Link>
           )}
         </div>
-      ) : matches ? (
-        <p className="text-sm text-navy">This invoice already matches its order.</p>
       ) : (
         <div className="space-y-4 text-sm text-navy">
+          {nothingToChoose && (
+            <p data-testid="ufo-nothing-to-choose">
+              Nothing to choose. Update invoice checks every line against the order.
+            </p>
+          )}
           <ul className="space-y-3">
             {choosable.map((r) => (
               <li key={r.key} data-testid={`ufo-line-${r.key}`} className="rounded-md border p-3">
