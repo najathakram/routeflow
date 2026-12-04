@@ -62,6 +62,7 @@ function storeDb(s: Store): CreditHeldDb {
     },
     invoicePayment: {
       findMany: async ({ where }: any) => s.payments.filter((p) => inList(where?.id, p.id)),
+      findFirst: async () => null,
     },
     customer: {
       findMany: async ({ where }: any) => s.customers.filter((c) => inList(where?.id, c.id)),
