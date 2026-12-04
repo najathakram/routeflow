@@ -10,7 +10,9 @@
  */
 import { findCalls, resolveLiteral, scanSource, type CallSite } from "../testing/source-scan";
 
-const ADVANCE_WRITE = /\badvancePayment\s*\.\s*(create|createMany|update|updateMany|upsert)\s*\(/;
+// W-1504 PR-3a: a create goes through the one door, createAdvanceInTx(tx, data, audit); its data is a write too
+const ADVANCE_WRITE =
+  /\b(?:advancePayment\s*\.\s*(create|createMany|update|updateMany|upsert)|createAdvanceInTx)\s*\(/;
 
 /** True when the call's DATA (never its `where`) sets `sourcePaymentId`. */
 export function setsSourcePaymentId(site: Pick<CallSite, "args" | "scope">): boolean {
@@ -41,6 +43,9 @@ describe("SA-879 - every writer of AdvancePayment.sourcePaymentId is classified"
       "  async writes(tx: any) {",
       "    await tx.advancePayment.create({ data: { customerId, amount, sourcePaymentId: rowId } });",
       "  }",
+      "  async viaDoor(tx: any) {",
+      "    await createAdvanceInTx(tx, { customerId, amount, sourcePaymentId: rowId }, { refs: [] });",
+      "  }",
       "  async harmless(tx: any) {",
       "    await tx.advancePayment.update({ where: { sourcePaymentId: rowId }, data: { balance: 0 } });",
       "    await tx.advancePayment.create({ data: { customerId, amount, method } });",
@@ -49,7 +54,7 @@ describe("SA-879 - every writer of AdvancePayment.sourcePaymentId is classified"
       "}",
     ].join("\n");
     const sites = findCalls("planted.ts", planted, ADVANCE_WRITE).filter(setsSourcePaymentId);
-    expect(sites.map((s) => s.fn)).toEqual(["writes"]);
+    expect(sites.map((s) => s.fn)).toEqual(["writes", "viaDoor"]);
   });
 
   it("R5 the writers are exactly the classified list (count and name)", () => {

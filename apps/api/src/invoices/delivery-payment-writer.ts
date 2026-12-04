@@ -2,6 +2,7 @@ import { Logger } from "@nestjs/common";
 import { CheckStatus, InvoiceStatus, Prisma } from "@prisma/client";
 import { invoiceAllocationTarget, planAllocation, roundMoney } from "@routeflow/pricing";
 import type { AfterCommit } from "../common/after-commit";
+import * as advWrite from "../customers/advance-balance-write"; // the one advance writer (W-1556)
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import type { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import type { PrismaService } from "../prisma/prisma.service";
@@ -212,8 +213,9 @@ export async function recordDeliveryPayment(
           );
     if (customerIds.size === 1) {
       const [customerId] = customerIds;
-      const advance = await tx.advancePayment.create({
-        data: {
+      const advance = await advWrite.createAdvanceInTx(
+        tx,
+        {
           customerId,
           amount: excess,
           balance: excess,
@@ -223,7 +225,8 @@ export async function recordDeliveryPayment(
           // sourcePaymentId: unlinked until BF-2 gives the stop's rows a group (A4 Lens 12-03).
           notes: `Driver at-door over-collection — collected ${amount}, applied ${plan.allocated} to invoice(s) ${invoiceIds.join(",")}; orders ${orderIds.join(",")}.`,
         },
-      });
+        advWrite.doorAdvanceAudit(invoiceIds, context), // W-1504 PR-3a: the customer-credit.created row
+      );
       advancePaymentId = advance.id;
     }
     // size !== 1 (0 orders resolved, or a multi-customer anomaly): no advance; the caller warns on `excess`.

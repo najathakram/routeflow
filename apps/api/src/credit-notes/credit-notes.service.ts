@@ -1728,10 +1728,19 @@ export class CreditNotesService {
     // keeps its pre-existing (id-only) behaviour rather than silently updating zero rows.
     // W-1556: the same capped statement, now in the one advance writer, which also refuses a reversed advance
     // (coded 409, the order-edit tx rolls back) instead of returning money onto it.
-    await creditAdvanceBalanceInTx(tx, payment.advancePaymentId, restore, {
-      capAtAmount: true,
-      tenantId,
-    });
+    await creditAdvanceBalanceInTx(
+      tx,
+      payment.advancePaymentId,
+      restore,
+      { capAtAmount: true, tenantId },
+      {
+        action: "customer-credit.released",
+        refs: [
+          { type: "Invoice", id: payment.invoiceId },
+          { type: "InvoicePayment", id: payment.id },
+        ],
+      },
+    );
 
     const inv = await tx.invoice.findUnique({
       where: { id: payment.invoiceId },

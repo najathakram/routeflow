@@ -125,11 +125,19 @@ describe("W-1473 C3 check bounce: lock order (T9)", () => {
 });
 
 describe("W-1473 C3 reversal stamp (T10)", () => {
+  // W-1504 PR-3a wiring: the writer also locks the row for its before figure and writes the advance's audit row.
+  const advTx = (updateMany: jest.Mock) => ({
+    $queryRaw: jest.fn().mockResolvedValue([{ tenantId: "t", balance: 100 }]),
+    advancePayment: { updateMany },
+    auditLog: { create: jest.fn() },
+  });
+
   it("a null reference stamps ':REVERSED', never 'null:REVERSED'", async () => {
     const updateMany = jest.fn().mockResolvedValue({ count: 1 });
     await reverseAdvanceBalanceInTx(
-      { advancePayment: { updateMany } },
+      advTx(updateMany),
       { id: "ap-1", balance: 100, reference: null },
+      { refs: [] },
     );
     expect(updateMany.mock.calls[0][0].data).toEqual({ balance: 0, reference: ":REVERSED" });
   });
@@ -137,8 +145,9 @@ describe("W-1473 C3 reversal stamp (T10)", () => {
   it("a set reference keeps its text before the suffix", async () => {
     const updateMany = jest.fn().mockResolvedValue({ count: 1 });
     await reverseAdvanceBalanceInTx(
-      { advancePayment: { updateMany } },
+      advTx(updateMany),
       { id: "ap-1", balance: 100, reference: "CHK 1" },
+      { refs: [] },
     );
     expect(updateMany.mock.calls[0][0].data.reference).toBe("CHK 1:REVERSED");
   });
