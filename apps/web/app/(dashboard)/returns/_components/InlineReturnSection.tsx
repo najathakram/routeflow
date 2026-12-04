@@ -146,6 +146,8 @@ export interface InlineReturnSectionProps {
   actionsHost?: HTMLElement | null;
   /** B1660 PR-3b: another quote route (the credit memo form's). Omitted = the gated inline quote, as always. */
   quoteMutation?: ReturnType<typeof useInlineReturnQuote>;
+  /** B1660 PR-3b: quote with no lines too (the credit memo form asks on open). Omitted = never, as always. */
+  quoteWhenEmpty?: boolean;
   /** B1660 PR-3b: other words for three labels; every default is today's. */
   copy?: { heading?: string; reasonLabel?: string; working?: string };
 }
@@ -177,6 +179,7 @@ export function InlineReturnSection({
   hidden = false,
   actionsHost,
   quoteMutation,
+  quoteWhenEmpty,
   copy,
 }: InlineReturnSectionProps) {
   const { data: entryOrder } = useOrder(entryOrderId ?? "");
@@ -201,6 +204,7 @@ export function InlineReturnSection({
     editingOrderId,
     enabled: getQuoteEnabled && !locked,
     quoteMutation,
+    quoteWhenEmpty,
   });
   const quote = quoteOverride ?? live.quote;
   const quoteStatus: InlineReturnQuoteStatus = quoteOverride ? "current" : live.status;
@@ -585,6 +589,7 @@ export function InlineReturnSection({
       )}
 
       {quoteStatus !== "none" &&
+        (lines.length > 0 || !quoteWhenEmpty) &&
         live.status !== "refused" &&
         live.status !== "failed" &&
         (detailQuote || pending) && (

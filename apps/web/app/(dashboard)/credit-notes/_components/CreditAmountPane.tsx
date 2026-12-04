@@ -9,6 +9,7 @@ import * as React from "react";
 import { ShieldCheck } from "lucide-react";
 import { Button, cn, badgeStatusLabel, useToast } from "@routeflow/ui/web";
 import { useCreateCreditNote } from "@/lib/api/credit-notes";
+import { creditNoteErrorCopy } from "@/lib/credit-note-error-copy";
 import { useInvoices, useInvoice } from "@/lib/api/invoices";
 import { fmt } from "@/lib/formatting";
 
@@ -38,10 +39,11 @@ export function CreditAmountPane({
   onCreated: (creditNoteId: string) => void;
 }) {
   const { toast } = useToast();
-  const createCreditNote = useCreateCreditNote();
+  const createCreditNote = useCreateCreditNote({ localErrorToast: true }); // a refusal is said in the pane, not in a toast
   const [form, setForm] = React.useState<CreateFormState>(EMPTY_FORM);
   const [errors, setErrors] = React.useState<Partial<Record<keyof CreateFormState, string>>>({});
   const [confirming, setConfirming] = React.useState(false);
+  const [refusal, setRefusal] = React.useState("");
   // Line linkage: which invoice lines this credit applies to (drives the regulated
   // ledger reversal). Keyed by invoiceItemId. Empty selection => lump-sum credit.
   const [lineSel, setLineSel] = React.useState<Record<string, boolean>>({});
@@ -118,6 +120,7 @@ export function CreditAmountPane({
   }
 
   function handleGive() {
+    setRefusal("");
     createCreditNote.mutate(
       {
         customerId: customer.id,
@@ -144,13 +147,11 @@ export function CreditAmountPane({
           });
           onCreated(cn.id);
         },
-        onError: () => {
+        onError: (err) => {
           setConfirming(false);
-          toast({
-            title: "Failed to create credit memo",
-            description: "Please try again.",
-            variant: "error",
-          });
+          setRefusal(
+            creditNoteErrorCopy(err, "Couldn't create the credit memo. Please try again."),
+          );
         },
       },
     );
@@ -339,6 +340,11 @@ export function CreditAmountPane({
         </p>
       </div>
 
+      {refusal && (
+        <p role="alert" className="text-sm text-danger">
+          {refusal}
+        </p>
+      )}
       <div className="flex justify-end gap-2">
         <Button variant="secondary" onClick={onCancel}>
           Cancel

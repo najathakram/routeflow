@@ -32,8 +32,12 @@ jest.mock("@/lib/api/credit-notes", () => ({
   useCreditNote: (id: string) => ({ data: id ? mockSavedMemo : undefined }),
 }));
 jest.mock("@/lib/api/orders", () => ({ useOrder: () => ({ data: undefined }) }));
+const mockUseCustomers = jest.fn((_params?: object, _options?: { enabled?: boolean }) => ({
+  data: { data: [] },
+}));
 jest.mock("@/lib/api/customers", () => ({
-  useCustomers: () => ({ data: { data: [] } }),
+  useCustomers: (params?: object, options?: { enabled?: boolean }) =>
+    mockUseCustomers(params, options),
   useCustomer: () => ({ data: undefined }),
 }));
 jest.mock("@/lib/api/invoices", () => ({
@@ -44,6 +48,11 @@ const WIDGET = { id: "prod-1", name: "Widget", unit: "each", unitsPerBox: null }
 const GADGET = { id: "prod-2", name: "Gadget", unit: "each", unitsPerBox: null };
 jest.mock("@/lib/api/products", () => ({
   useProducts: () => ({ data: { data: [WIDGET, GADGET] } }),
+}));
+const mockHasAddon = jest.fn((_key: string) => false); // m4: every add-on is OFF; the memo form must not depend on one
+jest.mock("@/lib/api/tobacco", () => ({
+  ...jest.requireActual("@/lib/api/tobacco"),
+  useHasAddon: (key: string) => mockHasAddon(key),
 }));
 let mockDenied: string[];
 jest.mock("@/lib/api/my-permissions", () => ({ useDeniedGroups: () => mockDenied }));
@@ -149,6 +158,18 @@ describe("test 1: opens on Products, customer prefilled", () => {
   it("without a prefilled customer it asks for one with the search box", () => {
     renderForm({ customer: undefined });
     expect(screen.getByPlaceholderText(/search by business name/i)).toBeTruthy();
+  });
+});
+
+describe("m3: the customer list is only fetched while the form is open", () => {
+  it("a closed form asks for nothing; an open one asks", () => {
+    renderForm({ open: false });
+    expect(mockUseCustomers).toHaveBeenCalled();
+    expect(mockUseCustomers.mock.calls.every(([, o]) => o?.enabled === false)).toBe(true);
+  });
+  it("an open form enables the list", () => {
+    renderForm();
+    expect(mockUseCustomers.mock.calls.some(([, o]) => o?.enabled === true)).toBe(true);
   });
 });
 
@@ -431,6 +452,39 @@ describe("test 7: nothing to credit by product", () => {
     ).toBeTruthy();
   });
 
+  it("M2 (deviation 4): the form quotes on open with no products, so NO_SALES lands on 'Just an amount' at once", () => {
+    nextQuote = () =>
+      memoQuote({ carryingOrderId: null, noProductsReason: "NO_SALES", chunks: [] });
+    renderForm();
+    wait(DEBOUNCE);
+    expect(mockQuoteMutate).toHaveBeenCalledTimes(1);
+    expect(mockQuoteMutate.mock.calls[0][0].items).toEqual([]);
+    expect(mode("Just an amount", true)).toBeTruthy();
+    expect(
+      screen.getByText("Acme has no sales yet, so there are no products to credit."),
+    ).toBeTruthy();
+  });
+
+  it("M2: ORDERLESS_INVOICES lands on 'Just an amount' straight away too", () => {
+    nextQuote = () =>
+      memoQuote({ carryingOrderId: null, noProductsReason: "ORDERLESS_INVOICES", chunks: [] });
+    renderForm();
+    wait(DEBOUNCE);
+    expect(mode("Just an amount", true)).toBeTruthy();
+  });
+
+  it("M2: with products to credit the empty quote stays on Products: no summary, nothing to give yet", () => {
+    nextQuote = () => memoQuote({ chunks: [], total: 0, subtotal: 0, taxAmount: 0 });
+    renderForm();
+    wait(DEBOUNCE);
+    expect(mockQuoteMutate).toHaveBeenCalledTimes(1);
+    expect(mode("Products", true)).toBeTruthy();
+    expect(screen.queryByTestId("return-summary")).toBeNull();
+    expect(
+      (screen.getByRole("button", { name: /^give credit$/i }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+
   it("ORDERLESS_INVOICES says the credit is an amount only", async () => {
     nextQuote = () => memoQuote({ carryingOrderId: null, noProductsReason: "ORDERLESS_INVOICES" });
     renderForm();
@@ -460,10 +514,12 @@ describe("test 7: nothing to credit by product", () => {
 });
 
 describe("test 8: who sees what", () => {
-  it("offers both modes with every group held (the add-on is not consulted)", () => {
+  it("offers both modes with every group held, and Products works with every add-on off", async () => {
     renderForm();
     expect(mode("Products")).toBeTruthy();
     expect(mode("Just an amount")).toBeTruthy();
+    await addProduct();
+    expect((giveButton() as HTMLButtonElement).disabled).toBe(false); // the memo door has no add-on gate
   });
 
   it("Orders denied: no Products, and the line says why", () => {
@@ -509,6 +565,37 @@ describe("test 9: Just an amount", () => {
   it("above the open balance the confirm adds 'This is more than Acme owes ($500.00).'", async () => {
     await fillAmount("708", 500);
     expect(screen.getByText("This is more than Acme owes ($500.00).")).toBeTruthy();
+  });
+});
+
+describe("m5: a refused 'Just an amount' credit says why, inline, not in a generic toast", () => {
+  async function toConfirm() {
+    renderForm({ customer: { ...ACME, openBalance: 500 } });
+    fireEvent.click(mode("Just an amount"));
+    fireEvent.change(screen.getByPlaceholderText("0.00"), { target: { value: "50" } });
+    fireEvent.change(screen.getByPlaceholderText(/reason/i), { target: { value: "Goodwill" } });
+    fireEvent.click(screen.getByRole("button", { name: /^continue$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^give credit$/i }));
+  }
+
+  it("the over-the-invoice cap shows its fixed sentence and returns to the form", async () => {
+    mockCnMutate.mockImplementationOnce((_dto, opts) =>
+      opts.onError({ response: { status: 400, data: { code: "CREDIT_NOTE_OVER_HEADROOM" } } }),
+    );
+    await toConfirm();
+    expect(
+      screen.getByText("That amount is more than the source invoice still allows to be credited."),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^continue$/i })).toBeTruthy();
+    expect(screen.queryByText("Failed to create credit memo")).toBeNull();
+  });
+
+  it("any other refusal reads as one plain line", async () => {
+    mockCnMutate.mockImplementationOnce((_dto, opts) =>
+      opts.onError({ response: { status: 500, data: {} } }),
+    );
+    await toConfirm();
+    expect(screen.getByText("Couldn't create the credit memo. Please try again.")).toBeTruthy();
   });
 });
 
@@ -579,6 +666,45 @@ describe("test 13: a price above the quoted price", () => {
     ).toBe(true);
     fireEvent.click(screen.getByTestId("price-raise-switch"));
     expect(mode("Just an amount", true)).toBeTruthy();
+  });
+});
+
+describe("m1 (deviation 5): the server's own over-the-price refusal reads like the form's, never 'return'", () => {
+  const overCap = () => ({
+    response: {
+      status: 400,
+      data: {
+        code: "RETURN_CREDIT_OVER_CAP",
+        productId: "prod-1",
+        message:
+          "Widget: a credit price can only be lowered — the most this return can credit is $2.00 per unit.",
+      },
+    },
+  });
+  const RAISE = /You can lower this price, not raise it\. To give more, use Just an amount\./;
+
+  it("a quote refused as over the cap shows the form's sentence, not the server's", async () => {
+    mockRole = "OPERATOR";
+    renderForm();
+    await addProduct();
+    mockQuoteMutate.mockImplementation((_dto, opts) => opts?.onError?.(overCap()));
+    fireEvent.click(screen.getByRole("button", { name: /options for widget/i }));
+    fireEvent.change(screen.getByLabelText(/^credit price$/i), { target: { value: "1.5" } });
+    fireEvent.change(screen.getByLabelText(/why the lower price/i), {
+      target: { value: "Damaged in the box" },
+    });
+    wait(DEBOUNCE);
+    expect(screen.getByText(RAISE)).toBeTruthy();
+    expect(screen.queryByText(/this return can credit/i)).toBeNull();
+  });
+
+  it("a save refused as over the cap shows the same sentence", async () => {
+    renderForm();
+    await addProduct();
+    mockCreateMutate.mockImplementationOnce((_body, opts) => opts.onError(overCap()));
+    fireEvent.click(giveButton());
+    expect(screen.getByText(RAISE)).toBeTruthy();
+    expect(screen.queryByText(/this return can credit/i)).toBeNull();
   });
 });
 

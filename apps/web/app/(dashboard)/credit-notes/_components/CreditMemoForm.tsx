@@ -32,6 +32,18 @@ import {
 } from "../../returns/_components/InlineReturnSection";
 import { CreditAmountPane } from "./CreditAmountPane";
 
+/** The server's own over-the-price refusal (the credit price typed above what was quoted) reads like the form's line. */
+const OVER_CAP_CODE = "RETURN_CREDIT_OVER_CAP";
+const RAISE_REFUSED = "You can lower this price, not raise it. To give more, use Just an amount.";
+function asRaiseRefusal(err: unknown): unknown {
+  const res = (err as { response?: { data?: { code?: string } } } | undefined)?.response;
+  if (res?.data?.code !== OVER_CAP_CODE) return err;
+  return {
+    ...(err as object),
+    response: { ...res, data: { ...res.data, message: RAISE_REFUSED } },
+  };
+}
+
 /** Which doors this user may use: Products needs Orders and Finance, "Just an amount" needs Finance. */
 export function useCreditMemoModes() {
   const denied = useDeniedGroups();
@@ -97,7 +109,10 @@ export function CreditMemoForm({
 
   const memoQuote = useCreditMemoQuote();
   const createMemo = useCreateCreditMemo();
-  const { data: customersData } = useCustomers({ search: debounced || undefined, limit: 50 });
+  const { data: customersData } = useCustomers(
+    { search: debounced || undefined, limit: 50 },
+    { enabled: open },
+  );
   const { data: fullCustomer } = useCustomer(picked?.id ?? "");
   const { data: savedMemo } = useCreditNote(done?.record.creditNoteId ?? "");
 
@@ -147,10 +162,10 @@ export function CreditMemoForm({
   const quoteMutation = {
     ...memoQuote,
     // the server's restock default follows the reason, so the quote carries it
-    mutate: (dto: object, opts?: object) =>
+    mutate: (dto: object, opts?: { onError?: (err: unknown) => void }) =>
       (memoQuote.mutate as (d: object, o?: object) => void)(
         { ...dto, reason: reasonRef.current },
-        opts,
+        opts && { ...opts, onError: (err: unknown) => opts.onError?.(asRaiseRefusal(err)) },
       ),
   } as unknown as ReturnType<typeof useInlineReturnQuote>;
 
@@ -175,7 +190,10 @@ export function CreditMemoForm({
   });
   const malformed = !!quote && quote.carryingOrderId === undefined;
   const current =
-    sec?.quoteStatus === "current" && !!quote && typeof quote.carryingOrderId === "string";
+    sec?.quoteStatus === "current" &&
+    !!quote &&
+    typeof quote.carryingOrderId === "string" &&
+    products.length > 0; // the quote on open has no lines: nothing to give yet
   const blocked =
     !current ||
     raised ||
@@ -220,7 +238,7 @@ export function CreditMemoForm({
             returnKey.current = "";
             setRefused(data.productId ? [...(refused ?? []), data.productId] : null);
           }
-          setError(extractRefusalMessage(err));
+          setError(extractRefusalMessage(asRaiseRefusal(err)));
         },
       },
     );
@@ -260,7 +278,13 @@ export function CreditMemoForm({
     ) : undefined;
 
   return (
-    <Modal open={open} onClose={onClose} title="New credit memo" footer={footer}>
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="New credit memo"
+      footer={footer}
+      scroll={false} // B1444: CLIP
+    >
       {!modes.products && !modes.amount ? (
         <p className="text-sm text-navy">Credit memos need Finance access. Ask your manager.</p>
       ) : done ? (
@@ -385,6 +409,7 @@ export function CreditMemoForm({
                     customerName={name}
                     resetToken={seq}
                     quoteMutation={quoteMutation}
+                    quoteWhenEmpty
                     copy={SECTION_COPY}
                     onStateChange={(s) => {
                       reasonRef.current = s.captureReason;
