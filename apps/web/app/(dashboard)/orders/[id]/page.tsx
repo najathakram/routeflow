@@ -671,7 +671,7 @@ export default function OrderDetailPage() {
     // the server default.
     if (sentEdit.ask(() => handleSaveItems())) return; // B1372 K2: an already-sent invoice turns back into a draft
     saveLatchRef.current = true;
-    const onSaved = (saved?: Order) => {
+    const onSaved = (saved?: Parameters<typeof orderEditSavedToast>[1]) => {
       markLinesSaved(); // r5 N10: bring the saved lines into view once the editor closes
       setIsEditing(false);
       setEditItems([]);
