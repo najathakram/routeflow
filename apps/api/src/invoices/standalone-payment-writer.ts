@@ -3,6 +3,7 @@ import { CheckStatus, InvoiceStatus, Prisma } from "@prisma/client";
 import { OVERPAID_EPSILON, roundMoney } from "@routeflow/pricing";
 import { randomUUID } from "crypto";
 import { assertRefsInTenant } from "../common/assert-refs-in-tenant";
+import { createAdvanceInTx } from "../customers/advance-balance-write";
 import { paidInstantOf, settledInstantOf } from "../common/paid-instant";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import { retryOnTxConflict } from "../common/tx-retry";
@@ -245,8 +246,9 @@ export class StandalonePaymentWriter {
         // Handle excess amount → create AdvancePayment (rounded up front, SA-112)
         const advance =
           excess > 0.001 &&
-          (await tx.advancePayment.create({
-            data: {
+          (await createAdvanceInTx(
+            tx,
+            {
               customerId: dto.customerId,
               amount: excess,
               balance: excess,
@@ -256,7 +258,14 @@ export class StandalonePaymentWriter {
               receivedAt: paidAt,
               sourcePaymentId: payments[0]?.id ?? null, // SA-879: the group's own excess, linked to its first row
             },
-          }));
+            // W-1504 R7: the payments it came from and the invoices they paid
+            {
+              refs: [
+                ...payments.map((p) => ({ type: "InvoicePayment", id: p.id })),
+                ...dto.allocations.map((a) => ({ type: "Invoice", id: a.invoiceId })),
+              ],
+            },
+          ));
 
         const result: StandalonePaymentResult = {
           payments,

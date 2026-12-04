@@ -5,6 +5,7 @@ import { ReturnsService } from "./returns.service";
 import { ParkedRestockResolutionService } from "./parked-restock-resolution.service";
 import { InlineReturnsQuoteService } from "./inline-returns-quote.service";
 import { InlineReturnsService } from "./inline-returns.service";
+import { ReturnUndoService } from "./return-undo";
 import { PrismaModule } from "../prisma/prisma.module";
 import { GatewaysModule } from "../gateways/gateways.module";
 import { RegulatedModule } from "../regulated/regulated.module";
@@ -38,6 +39,7 @@ import { SystemConfigModule } from "../system-config/system-config.module";
     InlineReturnsQuoteService,
     InlineReturnsService,
     ParkedRestockResolutionService,
+    ReturnUndoService,
   ],
   exports: [ReturnsService, InlineReturnsService],
 })

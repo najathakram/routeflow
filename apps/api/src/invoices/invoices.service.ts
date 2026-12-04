@@ -35,7 +35,7 @@ import * as voidTx from "./invoice-void-tx"; // W-1504 PR-2: the void core
 import type { VoidInvoiceDto } from "./dto/void-invoice.dto";
 import { auditActorOf } from "../audit/request-actor";
 import * as payAudit from "./payment-audit"; // W-1503 H-2: payment.* audit rows and the void date
-import { reverseAdvanceBalanceInTx } from "../customers/advance-balance-write";
+import * as advWrite from "../customers/advance-balance-write"; // the one advance writer (W-1556)
 import { TENANT_ZONE_SELECT, configuredZone, tenantTimeZone } from "../common/tenant-time-zone";
 import { assertNoDuplicateLineIds } from "../common/duplicate-line-ids";
 import { StorageService } from "../storage/storage.service";
@@ -216,6 +216,7 @@ import { formatDate, formatMoney } from "../messaging/messaging.helpers";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { isNsfLine, notNsfLineWhere } from "./nsf-line";
 import { preservedNsfLines } from "./nsf-preserve";
+import type { UpdateFromOrderDeps } from "./update-from-order";
 import {
   RECONCILE_PARTIALS,
   assertOrderInvoicesInStep,
@@ -1286,7 +1287,9 @@ export class InvoicesService {
       // balance and reference just read: the UPDATE takes the row lock and, at READ COMMITTED,
       // re-checks its WHERE on the row an in-flight writer committed, so a changed advance matches
       // nothing and the reversal is refused instead of zeroing money that was just applied.
-      const count = await reverseAdvanceBalanceInTx(tx, a);
+      const count = await advWrite.reverseAdvanceBalanceInTx(tx, a, {
+        refs: advWrite.runStopRefs(runId, stopId),
+      });
       if (count !== 1) throw applied(a.id);
       // The note is appended to the row as it is NOW, never rebuilt from the unlocked read above: this tx
       // holds the row lock since the write, so a note committed meanwhile is kept.
@@ -1301,6 +1304,19 @@ export class InvoicesService {
       });
     }
     return advances.length;
+  }
+
+  /** B1659 PR-C1: the one copier, MSRP stamp, ledger funnel, back-sync and credit settle Update from order reuses. */
+  fromOrderDeps(): UpdateFromOrderDeps {
+    const t = this.prisma.getTenantId();
+    return {
+      assertRewriteAllowed: (db, invoice) => unitAware.assertInvoiceRewriteAllowed(db, invoice),
+      build: (li, qty, o) => this.buildInvoiceItemData(li, qty, t, o),
+      msrp: (db, customerId, items) => this.applyMsrpSnapshots(db, customerId, items),
+      ledger: (id, orderId, items, db) => this.resyncInvoiceLedger(id, orderId, items, db),
+      backSync: (orderId, tx, actor) => this.recomputeOrderFromInvoices(orderId, tx, actor),
+      settleCredits: (tx, orderId) => this.creditNotes.settleOrderCreditsInTx(tx, orderId, t),
+    };
   }
 
   /** The order's single open "pending mirror" draft, or null. */

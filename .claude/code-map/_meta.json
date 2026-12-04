@@ -1,13 +1,8 @@
 {
   "mappedSha": "03ed73ff887639ab70d1aedd565e743081c0fa42",
-  "generatedAt": "2026-12-03T09:03:04.274Z",
+  "generatedAt": "2026-12-04T02:53:41.300Z",
   "layout": "split-2026-09-13",
-  "areas": [
-    "api",
-    "web",
-    "mobile",
-    "packages"
-  ],
+  "areas": ["api", "web", "mobile", "packages"],
   "partCounts": {
     "api": 48,
     "web": 40,
@@ -15,13 +10,13 @@
     "packages": 0
   },
   "fileCount": 1166,
-  "notes": "2026-12-03 (master 03ed73ff88): window 59 landing notes (api, web, packages) for the 20 code files changed since the last hand-written map update dc0a219b85: #4900 B1579 cleared notes and terms, #4921 W-930 slice 6 pack re-materialize, #4938 B1607 written-off invoice never restated, #4941 B1619 unit runner zero-ran, #4917 session-tree; five INDEX rows. mappedSha = the PR base on master. See CHANGELOG.md.",
+  "notes": "2026-12-04 (master 1eedb9e247): landing notes for B1659 PR-C1 (#5022), B1660 PR-1 (#5021), PR-2a (#5024) and PR-10 (#5035), session-tree --at (#5028) and orderLineTest (#5029); mappedSha unchanged (not a window). See CHANGELOG.md.",
   "generated": {
-    "sha": "7f8bc5e475",
-    "generatedAt": "2026-12-02T06:32:25.335Z",
-    "files": 3810,
+    "sha": "ec4bf553f4",
+    "generatedAt": "2026-12-04T04:06:08.219Z",
+    "files": 3910,
     "modules": 129,
     "parts": 129,
-    "needsProse": 34
+    "needsProse": 32
   }
 }

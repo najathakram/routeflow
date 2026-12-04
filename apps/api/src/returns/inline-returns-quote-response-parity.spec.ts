@@ -114,8 +114,13 @@ describe("packages/types/api/inline-returns.ts stays pinned to the pricing engin
       `export interface X {${(responseSource as RegExpMatchArray)[1]}\n}`,
       "X",
     );
-    // B1660 PR-3a: the Credit memo form's two top-level fields
-    expect(own).toEqual(["productBreakdown", "carryingOrderId", "noProductsReason"]);
+    // B1660 PR-3a: the Credit memo form's two top-level fields; PR-3c: the capture's own headroom refusal, read ahead of Save
+    expect(own).toEqual([
+      "productBreakdown",
+      "carryingOrderId",
+      "noProductsReason",
+      "headroomRefusal",
+    ]);
 
     const eligibility = interfaceFieldNames(sharedTypesSource, "InlineReturnRefundEligibility");
     expect(eligibility).toEqual([
@@ -126,8 +131,10 @@ describe("packages/types/api/inline-returns.ts stays pinned to the pricing engin
       "customerIsWalkIn",
     ]);
     // the engine adds exactly the response's own key plus the eligibility fields: a rename, drop or add on either side fails here
-    expect(new Set(engine)).toEqual(new Set([...own, ...eligibility]));
-    expect(engine.length).toBe(own.length + eligibility.length);
+    // PR-3c: headroomRefusal is added by the door (InlineReturnsService.quote, "credit-memo"), not by the engine's own annotation
+    const doorAdded = ["headroomRefusal"];
+    expect(new Set([...engine, ...doorAdded])).toEqual(new Set([...own, ...eligibility]));
+    expect(engine.length + doorAdded.length).toBe(own.length + eligibility.length);
   });
 
   it("the engine types the five eligibility fields as non-optional (canRefund is ALWAYS set explicitly)", () => {

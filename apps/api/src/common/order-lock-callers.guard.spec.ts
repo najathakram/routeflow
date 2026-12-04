@@ -13,6 +13,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { ROW_LOCK_ORDER } from "./db-locks";
+import { findCalls, scanSource, type CallSite } from "../testing/source-scan";
 
 const SRC = path.join(__dirname, "..");
 
@@ -98,6 +99,9 @@ const SETTLE_CALLERS: Record<string, string> = {
   // tx and the issuing dry run, readSendSnapshot) take lockInvoiceRow (Order then Invoice, SA-404) and then lockCreditsForSend first.
   "invoices/invoice-send-snapshot.ts#runSendCredits":
     "caller holds lockInvoiceRow (Order then Invoice, SA-404) then lockCreditsForSend: markSent and the issuing dry run (SA-860)",
+  // B1659 PR-C1: Update from order settles in its own apply tx, after withOrderBillingLock (Order, then the invoices).
+  "invoices/invoices.service.ts#fromOrderDeps":
+    "caller holds withOrderBillingLock (Order then Invoice, SA-760 R-1): UpdateFromOrderService.inLock or the order edit's tx",
   "orders/orders.service.ts#syncAndSettleOrderCredits":
     "lockOrderRow, first statement (SA-706a); create() and reconcileOrderAfterEdit both go through it",
   "orders/orders.service.ts#changeStatus":
@@ -299,6 +303,8 @@ describe("order-lock callers: every order<->invoice billing-state writer takes t
     const mirror = bodyOf(src, "rebuildIssuedDepositMirrorOnDelivery");
     expect(mirror).toContain("withOrderBillingLock(");
     expect(mirror.indexOf("withOrderBillingLock(")).toBeLessThan(mirror.indexOf("db.invoice."));
+    // B1659 PR-C1: the standalone Update from order apply takes the lock on both paths (own tx and a caller's tx)
+    expect(bodyOf(read("invoices/update-from-order.ts"), "apply")).toContain("inOrderBillingTx(");
     // the bodies run on the tx they are handed
     for (const locked of [
       "reconcileOrderDraftInvoiceLocked",
@@ -354,6 +360,20 @@ describe("order-lock callers: every order<->invoice billing-state writer takes t
     expect(voidFn.indexOf("lockInvoiceRow(")).toBeLessThan(voidFn.indexOf("voidInvoiceInTx("));
   });
 
+  // pc-7 R-1465 (W-1504 PR-3a): the guard above stops at voidDeps, so its callers are pinned by name. A new caller would
+  // reach the void core without passing through the listed, locked callers. OP-7: shrink-only.
+  const VOID_DEPS = /\.(voidDeps)\(/;
+  const voidDepsCallers = (sites: CallSite[]) => sites.map((s) => `${s.file}#${s.fn}`).sort();
+  it("voidDeps() is called by exactly releaseWalletPaymentsInTx and voidInvoiceInTx", () => {
+    expect(voidDepsCallers(scanSource(VOID_DEPS))).toEqual([
+      `${IS}#releaseWalletPaymentsInTx`,
+      `${IS}#voidInvoiceInTx`,
+    ]);
+    const planted =
+      "class S {\n  async sneak(tx: any) {\n    return core(this.voidDeps(), tx);\n  }\n}";
+    expect(voidDepsCallers(findCalls(IS, planted, VOID_DEPS))).toEqual([`${IS}#sneak`]); // red probe
+  });
+
   it("advisory before rows: no billing writer takes the order-merge advisory after the Order row, and recompute callers run after their own commit", () => {
     const src = read(IS);
     // the writers never call the advisory-wrapped recompute (it would take the advisory AFTER the Order row)
@@ -369,8 +389,15 @@ describe("order-lock callers: every order<->invoice billing-state writer takes t
       expect(bodyOf(src, w)).not.toContain("withOrderRecomputeLock(");
     }
     // recomputeOrderFromInvoices is called with NO tx (so it opens the advisory first, then its tx)
+    // SR-4 (B1659 PR-C1, count-pinned, the one exception): Update from order's back-sync runs under the caller's held
+    // Order row; the advisory is skipped by design; a concurrent back-sync waits on the row.
+    const inTx = callPrefixes("recomputeOrderFromInvoices").filter(
+      (c) => c.site === `${IS}#fromOrderDeps`,
+    );
+    // Exact count: today's one in-tx site is fromOrderDeps, used by the standalone apply. C1b's combined write adds the second.
+    expect(inTx).toHaveLength(1);
     const calls = callPrefixes("recomputeOrderFromInvoices").filter(
-      (c) => c.site !== `${IS}#recomputeOrderFromInvoices`,
+      (c) => c.site !== `${IS}#recomputeOrderFromInvoices` && c.site !== `${IS}#fromOrderDeps`,
     );
     expect(calls.length).toBeGreaterThan(0);
     // B1530 R-612: an explicit `undefined` tx with the acting user's id third still passes no tx
@@ -558,6 +585,7 @@ describe("SA-893: every transaction takes Return -> Order -> Invoice -> CreditNo
     "returns/inline-returns.service.ts#issueCredit": "Return > Order",
     "returns/inline-returns.service.ts#refund": "Return > Order > Invoice",
     "returns/inline-returns.service.ts#storeCreditInstead": "Return > Order > Invoice",
+    "returns/return-undo.ts#undo": "Return > Order > Invoice > CreditNote", // B1660: the inline cancel's sequence, the memo last
     "returns/returns.service.ts#cancel": "Return > Order > Invoice",
     "returns/returns.service.ts#claimRefund": "Return > Order > Invoice",
     "returns/returns.service.ts#receive": "Return > Order",

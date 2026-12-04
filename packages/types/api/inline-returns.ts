@@ -247,17 +247,20 @@ export interface InlineReturnQuoteResponse
   noProductsReason?: "NO_SALES" | "ORDERLESS_INVOICES" | null;
   /** B1660: the capture's own line-headroom refusal, read ahead of Save (Credit memo quote only; null when the take fits). Same
    *  body as the 409 RETURN_REFUND_OVER_LINE_HEADROOM. Build copy from `remaining`, never `message`. Absent from an older API. */
-  headroomRefusal?: {
-    code: string;
-    message: string;
-    productId?: string;
-    requested: number;
-    remaining: number;
-    requestedQty?: number;
-    remainingQty?: number;
-    qtyUnit?: string;
-    orderBound?: true;
-  } | null;
+  headroomRefusal?: InlineReturnHeadroomRefusal | null;
+}
+
+/** B1660 PR-3c: the body of the capture's 409 RETURN_REFUND_OVER_LINE_HEADROOM, also served on the Credit memo quote. */
+export interface InlineReturnHeadroomRefusal {
+  code: string;
+  message: string;
+  productId?: string;
+  requested: number;
+  remaining: number;
+  requestedQty?: number;
+  remainingQty?: number;
+  qtyUnit?: string;
+  orderBound?: true;
 }
 
 // ─── Response: what POST /returns/inline/capture (and approve/reject/cancel) return ────
