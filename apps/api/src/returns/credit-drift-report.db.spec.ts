@@ -1,15 +1,17 @@
 /**
- * B1660 PR-10 (real Postgres): the three credit-memo-vs-return checks of `scripts/data-integrity-report.mjs`.
+ * B1660 PR-10 (real Postgres): the four credit-memo-vs-return checks of `scripts/data-integrity-report.mjs`.
  *
- *   return-memo-amount-drift   a live return-backed memo whose amount differs from `Return.refundAmount` (rounded to cents)
- *   return-live-memo-void      a live return (not CANCELLED/REJECTED) whose memo is VOID
- *   return-cancelled-memo-live a CANCELLED return whose memo is not VOID
+ *   return-memo-amount-drift        a live return-backed memo whose amount differs from `Return.refundAmount` (rounded to
+ *                                   cents); skips only what an invoice void can explain (a memo on a VOID invoice BELOW refund)
+ *   return-live-memo-void           a live return (not CANCELLED/REJECTED) whose memo is VOID
+ *   return-cancelled-memo-live      a CANCELLED return whose memo is not VOID
+ *   return-memo-cut-by-invoice-void a memo an invoice void voided or capped below the refund (F09/B66)
  *
  * The clean rows come from the REAL writers: a STANDARD return resolved with `ReturnsService.processRefund` (CREDIT_NOTE) and
  * an INLINE return captured through `InlineReturnsService.capture` (which mints the memo and sets `refundAmount` to it). The
  * drift rows are those same writer-made shapes with ONE column then bent by an UPDATE. The held row is a real DRIVER capture
- * above the cap. The single hand-shaped exception is the legacy row (refundAmount NULL on a live, memo-linked return), which no
- * writer produces today.
+ * above the cap. The hand-shaped exceptions are the legacy row (refundAmount NULL on a live, memo-linked return) and the
+ * above-refund memo on a VOID invoice (test 3d), neither of which a writer produces today.
  *
  * Runs only under `npm run local:test:db` (jest.db.config.js). Tenants are throwaway `qa-pr10-<run>-<label>` slugs approved by
  * `assertTestTenant`; afterAll deletes what this run made.
@@ -456,6 +458,7 @@ describeDb("B1660 PR-10: credit memo vs return drift checks (real Postgres)", ()
   let a: Seed;
   let b: Seed;
   let c: Awaited<ReturnType<typeof seedVoidTenant>>;
+  let d: Seed;
   const f: Record<string, string> = {};
 
   beforeAll(async () => {
@@ -515,6 +518,19 @@ describeDb("B1660 PR-10: credit memo vs return drift checks (real Postgres)", ()
       creditNotes.applyToInvoice(partialMemo, c.open.invoiceId, 5),
     );
     await voidLegacy(f.voidPartial, c.two.invoiceId);
+
+    // hand-shaped edge of check 1's void exclusion (tenant D, no writer produces it): a clean STANDARD return refunded to credit,
+    // then its source invoice set VOID and its memo amount bent ABOVE refundAmount. An invoice void can only void or cap a memo
+    // down, so this is plain drift, not a void cut.
+    d = await seed("d");
+    f.aboveRefundOnVoid = await standardRefundedToCredit(d);
+    await sql(`UPDATE "CreditNote" SET amount = amount + 5 WHERE id = $1`, [
+      await memoOf(f.aboveRefundOnVoid),
+    ]);
+    await sql(
+      `UPDATE "Invoice" SET status = 'VOID' WHERE id = (SELECT cn."invoiceId" FROM "CreditNote" cn WHERE cn.id = $1)`,
+      [await memoOf(f.aboveRefundOnVoid)],
+    );
 
     // tenant B: one drift row (amount), to prove a --tenant A run never lists it
     f.bDrift = (await capture(b, 1)).id;
@@ -618,6 +634,34 @@ describeDb("B1660 PR-10: credit memo vs return drift checks (real Postgres)", ()
     expect(line).toMatch(/refund_amount=null/);
     const drift = r.out.split("\n").find((l) => l.includes(f.amountDrift)) ?? "";
     expect(drift).not.toMatch(/refund_amount=null/);
+  }, 150_000);
+
+  it("3d. a live STANDARD return whose memo on a VOID invoice is ABOVE refundAmount is plain drift: check 1 only (no writer produces it; pins the exclusion's edge)", async () => {
+    const shape = (
+      await sql(
+        `SELECT cn.status AS cs, cn.amount::float8 AS cn, x."refundAmount"::float8 AS ra, x.kind, i.status AS inv
+         FROM "Return" x JOIN "CreditNote" cn ON cn.id = x."creditNoteId"
+         JOIN "Invoice" i ON i.id = cn."invoiceId" WHERE x.id = $1`,
+        [f.aboveRefundOnVoid],
+      )
+    ).rows[0];
+    expect(shape).toMatchObject({ inv: "VOID", kind: "STANDARD" });
+    expect(shape.cs).not.toBe("VOID");
+    expect(shape.cn).toBeGreaterThan(shape.ra);
+
+    const r = runReport(d.slug);
+    for (const check of CHECKS) expect(typeof r.counts[check]).toBe("number");
+    expect(r.counts).toEqual({
+      "return-memo-amount-drift": 1,
+      "return-live-memo-void": 0,
+      "return-cancelled-memo-live": 0,
+      "return-memo-cut-by-invoice-void": 0,
+    });
+    expect(only(r, "return-memo-amount-drift")).toEqual([f.aboveRefundOnVoid]);
+    expect(only(r, "return-live-memo-void")).toEqual([]);
+    expect(only(r, "return-cancelled-memo-live")).toEqual([]);
+    expect(only(r, "return-memo-cut-by-invoice-void")).toEqual([]);
+    expect(r.counts["return-memo-amount-drift"]).toBe(1);
   }, 150_000);
 
   it("4. tenant B's drift row does not appear in a --tenant A run, and does in its own", () => {
