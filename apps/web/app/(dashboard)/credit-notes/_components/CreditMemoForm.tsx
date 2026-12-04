@@ -64,6 +64,8 @@ export interface MemoInvoice {
   id: string;
   invoiceNumber: string;
   orderId?: string | null;
+  /** When known, the same status rule as the list (`invoiceTakesCredit`) applies to the opened invoice too. */
+  status?: string;
 }
 
 interface MemoCustomer {
@@ -180,9 +182,14 @@ export function CreditMemoForm({
     }
   }, [quote]);
 
-  // "For invoice": the customer's live invoices, plus the one the form was opened for.
+  // "For invoice": the opened invoice first (R-1614: always, for as long as it is this customer's form), then the
+  // customer's other live invoices, once each.
+  const offerOpened =
+    !!invoice &&
+    (!customer || picked?.id === customer.id) &&
+    (invoice.status === undefined || invoiceTakesCredit(invoice.status));
   const invoiceOptions: MemoInvoice[] = [
-    ...(invoice && invoice.id === invoiceId ? [invoice] : []),
+    ...(offerOpened && invoice ? [invoice] : []),
     ...(invoiceList?.data ?? []).filter(
       (i) => i.id !== invoice?.id && invoiceTakesCredit(i.status),
     ),
@@ -226,7 +233,10 @@ export function CreditMemoForm({
     return typed !== "" && base !== undefined && Number(typed) > base;
   });
   // What the invoice's lines may still take, from the quote itself (never worked out here).
-  const invLines = chosen && sec?.quoteStatus === "current" ? quote?.invoiceLines : undefined;
+  const invLines =
+    eff === "products" && sourceOrderId && sec?.quoteStatus === "current"
+      ? quote?.invoiceLines
+      : undefined;
   const lineName = (itemId: string, invoiceNumber: string) => {
     const it = invoiceDetail?.items?.find((x) => x.id === itemId);
     return it ? (it.product?.name ?? it.description) : `A line on ${invoiceNumber}`;
@@ -457,6 +467,13 @@ export function CreditMemoForm({
                     </option>
                   ))}
                 </select>
+                {eff === "amount" && products.length > 0 && (
+                  <p role="status" className="mt-2 text-sm text-navy/80">
+                    {orderless
+                      ? "Your product lines are kept. To credit them, pick an invoice with stock, or None."
+                      : "Your product lines are kept. Switch back to Products to credit them."}
+                  </p>
+                )}
                 {invLines && invLines.length > 0 && (
                   <ul className="mt-2 space-y-0.5 text-sm text-navy">
                     {invLines.map((il) => (
@@ -493,7 +510,7 @@ export function CreditMemoForm({
                 </p>
               )}
 
-              {eff === "amount" ? (
+              {eff === "amount" && (
                 <CreditAmountPane
                   invoiceId={invoiceId}
                   invoiceNumber={chosen?.invoiceNumber}
@@ -509,7 +526,9 @@ export function CreditMemoForm({
                     onSuccess(id);
                   }}
                 />
-              ) : (
+              )}
+              {/* R-1614: the section owns the typed lines, so it stays mounted in both modes (hidden in amount). */}
+              <div hidden={eff !== "products"} className="space-y-4">
                 <>
                   <InlineReturnSection
                     customerId={picked.id}
@@ -525,53 +544,56 @@ export function CreditMemoForm({
                       setSec(s);
                     }}
                   />
-                  {products.map((l) => (
-                    <div key={l.productId} className="space-y-1 text-sm text-navy">
-                      <label className="flex items-center gap-2 max-lg:min-h-11">
-                        <input
-                          type="checkbox"
-                          checked={ticked(l.productId, l.reason)}
-                          disabled={isNeverSold(l.productId)}
-                          onChange={(e) =>
-                            setShelf((s) => ({ ...s, [l.productId]: e.target.checked }))
-                          }
-                        />
-                        Back on the shelf
-                        <span className="sr-only">{` ${l.productName}`}</span>
-                      </label>
-                      {offInvoice(l.productId) && (
-                        <p className="text-danger">
-                          {`${l.productName} isn't on ${chosen?.invoiceNumber ?? "this invoice"}. Remove it, or set For invoice to None.`}
-                        </p>
-                      )}
-                      {headroomRow === l.productId && (
-                        <p role="alert" className="text-danger">
-                          {headroomWords}
-                        </p>
-                      )}
-                      {chunksOf(l.productId).some((c) => c.neverSold) && (
-                        <p>{`${name} hasn't bought this from you. No tax, not added to stock.`}</p>
-                      )}
-                      {askAgain(l.productId) && (
-                        <>
-                          <p className="font-medium">Already credited</p>
-                          <Input
-                            label={`Why credit ${l.productName} again (required)`}
-                            value={again[l.productId] ?? ""}
+                  {eff === "products" &&
+                    products.map((l) => (
+                      <div key={l.productId} className="space-y-1 text-sm text-navy">
+                        <label className="flex items-center gap-2 max-lg:min-h-11">
+                          <input
+                            type="checkbox"
+                            checked={ticked(l.productId, l.reason)}
+                            disabled={isNeverSold(l.productId)}
                             onChange={(e) =>
-                              setAgain((a) => ({ ...a, [l.productId]: e.target.value }))
+                              setShelf((s) => ({ ...s, [l.productId]: e.target.checked }))
                             }
                           />
-                        </>
-                      )}
-                    </div>
-                  ))}
-                  {headroom && !products.some((l) => l.productId === headroomRow) && (
-                    <p role="alert" className="text-sm text-danger">
-                      {headroomWords}
-                    </p>
-                  )}
-                  {raised && (
+                          Back on the shelf
+                          <span className="sr-only">{` ${l.productName}`}</span>
+                        </label>
+                        {offInvoice(l.productId) && (
+                          <p className="text-danger">
+                            {`${l.productName} isn't on ${chosen?.invoiceNumber ?? "this invoice"}. Remove it, or set For invoice to None.`}
+                          </p>
+                        )}
+                        {headroomRow === l.productId && (
+                          <p role="alert" className="text-danger">
+                            {headroomWords}
+                          </p>
+                        )}
+                        {chunksOf(l.productId).some((c) => c.neverSold) && (
+                          <p>{`${name} hasn't bought this from you. No tax, not added to stock.`}</p>
+                        )}
+                        {askAgain(l.productId) && (
+                          <>
+                            <p className="font-medium">Already credited</p>
+                            <Input
+                              label={`Why credit ${l.productName} again (required)`}
+                              value={again[l.productId] ?? ""}
+                              onChange={(e) =>
+                                setAgain((a) => ({ ...a, [l.productId]: e.target.value }))
+                              }
+                            />
+                          </>
+                        )}
+                      </div>
+                    ))}
+                  {eff === "products" &&
+                    headroom &&
+                    !products.some((l) => l.productId === headroomRow) && (
+                      <p role="alert" className="text-sm text-danger">
+                        {headroomWords}
+                      </p>
+                    )}
+                  {eff === "products" && raised && (
                     <p role="alert" className="text-sm text-danger">
                       You can lower this price, not raise it. To give more, use{" "}
                       <button
@@ -585,7 +607,7 @@ export function CreditMemoForm({
                       .
                     </p>
                   )}
-                  {confirmNew && (
+                  {eff === "products" && confirmNew && (
                     <div className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3">
                       <p className="text-sm text-navy">
                         {`${name} hasn't bought ${neverSold.map((l) => l.productName).join(", ")} from you. Give ${quote ? fmt(quote.total) : ""} credit anyway?`}
@@ -598,18 +620,18 @@ export function CreditMemoForm({
                       </div>
                     </div>
                   )}
-                  {malformed && (
+                  {eff === "products" && malformed && (
                     <p role="alert" className="text-sm text-danger">
                       {QUOTE_ERROR}
                     </p>
                   )}
-                  {error && (
+                  {eff === "products" && error && (
                     <p role="alert" className="text-sm text-danger">
                       {error}
                     </p>
                   )}
                 </>
-              )}
+              </div>
             </div>
           )}
         </div>

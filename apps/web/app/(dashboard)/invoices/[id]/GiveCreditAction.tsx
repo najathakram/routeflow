@@ -38,6 +38,7 @@ export function GiveCreditAction({ invoice, readOnly }: { invoice: Invoice; read
           id: invoice.id,
           invoiceNumber: invoice.invoiceNumber,
           orderId: invoice.orderId ?? null,
+          status: invoice.status,
         }}
       />
     </>
