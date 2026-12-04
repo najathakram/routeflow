@@ -1,10 +1,9 @@
-import { roundMoney } from "@routeflow/pricing";
+import { orderLineTest, roundMoney } from "@routeflow/pricing";
 import type {
   UpdateFromOrderChoice,
   UpdateFromOrderFigures,
   UpdateFromOrderRow,
 } from "@routeflow/types";
-import { orderLineTest } from "./invoice-partition";
 
 // B1659 PR-C1 (panel 2026-12-04, cross round): the pure row plan of "Update from order". Pairs the draft's lines with
 // the order's live lines (the stored link first; else one product, or one custom name, F1), classifies each row and
