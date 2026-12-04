@@ -35,7 +35,7 @@ const WRITERS: Array<{ label: string; file: string; decl: RegExp; call: RegExp }
     label: "payment edit",
     file: "invoices/invoice-payments.ts",
     decl: /export async function updatePayment\(/,
-    call: /resolveCheckEdit\(dto, payment\)/,
+    call: /resolveCheckEdit\(dto, payment\)[\s\S]*\.\.\.checkEdit,/,
   },
   {
     label: "standalone record",
