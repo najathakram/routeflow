@@ -778,6 +778,34 @@ describeDb("Update from order (B1659 PR-C1)", () => {
     expect(n(order.total)).toBe(p2.orderTotalAfter);
   });
 
+  it("M1 (chair NOTE b): a delivered-basis Use order row that the recompute lowers raises the warning flag", async () => {
+    // 10 ordered, evidence for 6, the draft bills 10: the delivered basis targets 6; Use order writes 6 and the back-sync
+    // lowers the order line from 10 to 6, so the row figures carry before/after whatever the choice is
+    const s = await seed("m1-delivered", [[10, 5, true, true]], {
+      status: "DELIVERED",
+      fee: false,
+    });
+    await prisma.deliveryMutation.create({
+      data: {
+        tenantId: s.tenantId,
+        orderId: s.orderId,
+        orderItemId: s.ids[0].line,
+        productId: s.ids[0].product,
+        type: "DELIVERED",
+        qty: 6,
+        quantityDelivered: 6,
+      },
+    });
+    const c = all(s, "USE_ORDER", [0]);
+    const p = await preview(s, c);
+    expect(p.rows).toMatchObject([
+      { kind: "DIFFERS", choice: "USE_ORDER", orderDelta: -20, lowersOrderLine: true },
+    ]);
+    await applyAll(s, c);
+    const line = await prisma.orderItem.findUniqueOrThrow({ where: { id: s.ids[0].line } });
+    expect([n(line.qty), n(line.subtotal)]).toEqual([6, 30]);
+  });
+
   it("C1-15: Keep as extra on a fully covered result adds the order line; Remove deletes only when chosen", async () => {
     const extraOf = async (label: string) => {
       const s = await seed(label, [[10, 5, true, true]], { fee: false });

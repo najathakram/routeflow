@@ -21,6 +21,7 @@ import {
 } from "@nestjs/common";
 import { ApiTags, ApiBearerAuth, ApiHeader } from "@nestjs/swagger";
 import { OrdersService } from "./orders.service";
+import { EditDryRun } from "./edit-overpay-judge"; // B1659 C1b
 import { fulfilCaller } from "./fulfil-path-resolver";
 import { posModeDeniedGroups } from "./counter-sale/till-permission.guard";
 import { ChangeRequestsService } from "./change-requests.service";
@@ -708,10 +709,13 @@ export class OrdersController {
     @CurrentUser() user: JwtPayload,
   ) {
     // B297 row 352: a CUSTOMER principal on this route names its lines exactly as on the buyer route.
-    const edited =
+    const run =
       user.role === UserRole.CUSTOMER
-        ? await this.ordersService.updateOrderItems(id, dto, user, { buyerLineIds: true })
-        : await this.ordersService.updateOrderItems(id, dto, user);
+        ? this.ordersService.updateOrderItems(id, dto, user, { buyerLineIds: true })
+        : this.ordersService.updateOrderItems(id, dto, user);
+    // B1659 C1b (amendment 4): a requested dry run is an answer, not an error: 200 with the preview, already rolled back
+    const edited = await run.catch((e) => (e instanceof EditDryRun ? e : Promise.reject(e)));
+    if (edited instanceof EditDryRun) return edited.result;
     if (user.role === UserRole.CUSTOMER) void this.staffOrderEmail?.notifyBuyerOrderEdited(id); // SA-1063
     return this.forCaller(user, edited);
   }

@@ -49,7 +49,8 @@ import { lockRowsNoWait, type LockMode } from "../common/db-locks";
 import { retryCreditTx } from "../common/tx-retry";
 import { stockTxBounded } from "../common/stock-tx";
 import { lockOrderRow } from "../credit-notes/credit-note-locks";
-import { assertNoWrittenOffInvoice, judgeEditTail } from "./edit-overpay-judge";
+import { assertNoWrittenOffInvoice, invoiceUpdateOf, judgeEditTail } from "./edit-overpay-judge";
+import { UpdateFromOrderService } from "../invoices/update-from-order"; // B1659 C1b
 import { syncInvoicesAfterEdit, withEditNotices } from "./order-edit-invoice-sync";
 import { assertMoneyInvariantsOrThrow } from "../common/money-invariants.util";
 import { assertNoDuplicateLineIds } from "../common/duplicate-line-ids";
@@ -337,6 +338,7 @@ export class OrdersService implements OnApplicationBootstrap {
     @Optional() private readonly inlineReturns?: InlineReturnsService,
     // #2717 M3: the `mixed_packs` mode read; absent = off (no composition work at all).
     @Optional() readonly featureConfig?: FeatureConfigService,
+    @Optional() private readonly fromOrder?: UpdateFromOrderService, // B1659 C1b
   ) {}
 
   /**
@@ -3370,6 +3372,7 @@ export class OrdersService implements OnApplicationBootstrap {
             postDeliveryEdit,
             role: user?.role,
             priorOrderTotal,
+            invoiceUpdate: invoiceUpdateOf(dto, this.fromOrder, user), // B1659 C1b
             ...dl.judgeFlags(heldItems, order.status, carrier),
           },
         );
