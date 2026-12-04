@@ -1,0 +1,445 @@
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+// B1659 (panel quick-1906) - apps/api/scripts/repair-b1659-links.mjs. ONE WRITER: `--apply` calls the API's own
+// compiled writers from `dist` (`relinkExactPairs`, `setInvoicedQty`) under the R-1 billing lock, and never writes a
+// link or a counter in SQL. The dry run is the default and read-only. The real-Postgres rows (R1-R7) live in
+// ../invoices/repair-b1659-links.db.spec.ts; this file pins the structure and the pure rules.
+
+const API_DIR = path.resolve(__dirname, "../..");
+const SCRIPT = path.resolve(API_DIR, "scripts/repair-b1659-links.mjs");
+const source = fs.readFileSync(SCRIPT, "utf8");
+const code = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+
+function runModule(js: string) {
+  const r = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import * as m from ${JSON.stringify(pathToFileURL(SCRIPT).href)}; ${js}`,
+    ],
+    { cwd: API_DIR, encoding: "utf8", timeout: 60_000 },
+  );
+  expect(r.stderr).toBe("");
+  expect(r.status).toBe(0);
+  return JSON.parse(r.stdout.trim());
+}
+
+const TENANT = "11111111-1111-4111-8111-111111111111";
+
+describe("repair-b1659-links.mjs", () => {
+  it("structural: both writers come from dist; no SQL or Prisma write of a link, a counter or anything else", () => {
+    expect(code).toContain("relinkExactPairs(");
+    expect(code).toContain("setInvoicedQty(");
+    expect(code).toContain("withOrderBillingLock(");
+    expect(code).toContain('"dist", "invoices", "invoice-line-relink.js"');
+    expect(code).toContain('"dist", "invoices", "invoiced-qty-derive.js"');
+    expect(code).toContain('"dist", "invoices", "order-billing-lock.js"');
+    // no SQL write verb, and no Prisma write call, anywhere in the script
+    expect(code).not.toMatch(/\b(UPDATE|INSERT|DELETE)\b/);
+    // (the sha256 of the plan is the one `.update(` in the file: crypto's, not a database's)
+    expect(code.replace(".update(JSON.stringify(obj))", "")).not.toMatch(
+      /\.(update|updateMany|upsert|create|createMany|delete|deleteMany)\s*\(/,
+    );
+    // the only raw statements are the transaction setup: SET LOCAL lock_timeout and set_config for the tenant
+    const raw = code.split("\n").filter((l) => /\$executeRaw/.test(l));
+    expect(raw.length).toBeGreaterThan(0);
+    for (const l of raw) expect(l).toMatch(/SET LOCAL lock_timeout|set_config\(/);
+  });
+
+  it("structural: the pairing rule and the judge are the @routeflow/pricing ones; no money maths of its own", () => {
+    expect(code).toMatch(/import \{[^}]*\bexactLinkPairs\b[^}]*\} from "@routeflow\/pricing"/);
+    expect(code).toMatch(
+      /import \{[^}]*\borderInvoiceMismatch\b[^}]*\} from "@routeflow\/pricing"/,
+    );
+    expect(code).not.toMatch(/unitPrice|Math\.round\(|\bqty\s*\*/);
+  });
+
+  it("guards: assertTestTenant on a non-live run; the protected-tenant guard and its override on a live one", () => {
+    expect(code).toContain("assertTestTenant(");
+    expect(code).toContain("assertWritableTenant(");
+    expect(code).toContain("confirmProtectedOverride(");
+    expect(code).toContain("hasBackupAttestation(");
+  });
+
+  it("prints counts only: no console line carries a slug, a name, an amount or an invoice number", () => {
+    const logLines = code.split("\n").filter((l) => /console\.(log|error)/.test(l));
+    expect(logLines.length).toBeGreaterThan(0);
+    for (const l of logLines) expect(l).not.toMatch(/slug|\.name\b|subtotal|total|invoiceNumber/);
+    expect(code).not.toMatch(/orderNumber|businessName|contactName/);
+  });
+
+  it("the dry run is the default: --apply is refused without --plan, and a missing --tenant is refused", () => {
+    const r = spawnSync(process.execPath, [SCRIPT, `--tenant=${TENANT}`, "--apply"], {
+      cwd: API_DIR,
+      encoding: "utf8",
+      timeout: 60_000,
+      env: { ...process.env, DATABASE_URL: "" },
+    });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("--apply");
+    const r2 = spawnSync(process.execPath, [SCRIPT], {
+      cwd: API_DIR,
+      encoding: "utf8",
+      timeout: 60_000,
+      env: { ...process.env, DATABASE_URL: "" },
+    });
+    expect(r2.status).toBe(1);
+    expect(r2.stderr).toContain("--tenant");
+  });
+
+  it("parseArgs: one tenant uuid, every flag at most once, unknown arguments refused", () => {
+    const out = runModule(`
+      const t = ${JSON.stringify(TENANT)};
+      const ok = (a) => m.parseArgs(a).ok;
+      console.log(JSON.stringify({
+        plain: ok(["--tenant=" + t]),
+        spaced: m.parseArgs(["--tenant", t, "--orders", "a,b,a"]).orders,
+        noTenant: ok([]),
+        badTenant: ok(["--tenant=not-a-uuid"]),
+        twoTenants: ok(["--tenant=" + t, "--tenant=" + t]),
+        unknown: ok(["--tenant=" + t, "--all"]),
+        repeat: ok(["--tenant=" + t, "--plan", "a", "--plan", "b"]),
+        noValue: ok(["--tenant=" + t, "--plan"]),
+        flagValue: ok(["--tenant=" + t, "--plan", "--apply"]),
+        full: m.parseArgs(["--tenant=" + t, "--apply", "--plan", "p.json", "--confirm-plan", "abc",
+          "--guard-sha", "deadbee", "--i-have-a-fresh-backup", "--live-tenant-override",
+          "--confirm", "REPAIR 2 ORDERS", "--target-host", "h"]),
+      }));
+    `);
+    expect(out).toMatchObject({
+      plain: true,
+      spaced: ["a", "b"],
+      noTenant: false,
+      badTenant: false,
+      twoTenants: false,
+      unknown: false,
+      repeat: false,
+      noValue: false,
+      flagValue: false,
+    });
+    expect(out.full).toMatchObject({
+      ok: true,
+      apply: true,
+      plan: "p.json",
+      confirmPlan: "abc",
+      guardSha: "deadbee",
+      backup: true,
+      liveOverride: true,
+      confirm: "REPAIR 2 ORDERS",
+      targetHost: "h",
+    });
+  });
+
+  describe("classifyOrder (the plan's three classes, from the one rule and the one predicate)", () => {
+    const run = (order: unknown, invoices: unknown, billed: unknown = []) =>
+      runModule(`
+        const r = m.classifyOrder({ order: ${JSON.stringify(order)}, invoices: ${JSON.stringify(
+          invoices,
+        )}, billed: ${JSON.stringify(billed)} });
+        console.log(JSON.stringify(r));
+      `);
+    const line = (o: Record<string, unknown>) => ({
+      status: "CONFIRMED",
+      deliveredQty: 10,
+      invoicedQty: 0,
+      unitsPerBox: null,
+      name: null,
+      productId: null,
+      ...o,
+    });
+    const item = (o: Record<string, unknown>) => ({
+      orderItemId: null,
+      systemKind: null,
+      unitsPerBox: null,
+      productId: null,
+      ...o,
+    });
+
+    it("REPAIR: an exact pair on a PAID invoice of a DELIVERED order, its link lost and its counter still 10: one link, no counter write", () => {
+      const r = run(
+        {
+          id: "o1",
+          status: "DELIVERED",
+          lines: [line({ id: "L1", productId: "P1", qty: 10, subtotal: 100, invoicedQty: 10 })],
+        },
+        [
+          {
+            id: "i1",
+            status: "PAID",
+            items: [item({ id: "ii1", productId: "P1", description: "x", qty: 10, subtotal: 100 })],
+          },
+        ],
+      );
+      expect(r.class).toBe("REPAIR");
+      expect(r.links).toEqual([{ invoiceItemId: "ii1", orderItemId: "L1" }]);
+      expect(r.counters).toEqual([]);
+      expect(r.after).toEqual([]);
+      expect(r.before).toEqual(expect.arrayContaining(["BROKEN_LINK", "COUNTER_DRIFT"]));
+    });
+
+    it("REPAIR: the same pair with its counter at 0 links and raises the counter 0 -> 10", () => {
+      const r = run(
+        {
+          id: "o1",
+          status: "DELIVERED",
+          lines: [line({ id: "L1", productId: "P1", qty: 10, subtotal: 100 })],
+        },
+        [
+          {
+            id: "i1",
+            status: "PAID",
+            items: [item({ id: "ii1", productId: "P1", description: "x", qty: 10, subtotal: 100 })],
+          },
+        ],
+      );
+      expect(r.class).toBe("REPAIR");
+      expect(r.links).toEqual([{ invoiceItemId: "ii1", orderItemId: "L1" }]);
+      expect(r.counters).toEqual([{ orderItemId: "L1", from: 0, to: 10 }]);
+      expect(r.after).toEqual([]);
+    });
+
+    it("R1: a renamed custom line billed 10 with its counter at 10 is NONE: nothing to link, and the counter is never lowered", () => {
+      const r = run(
+        {
+          id: "o1",
+          status: "DELIVERED",
+          lines: [line({ id: "L1", name: "New tray", qty: 10, subtotal: 100, invoicedQty: 10 })],
+        },
+        [
+          {
+            id: "i1",
+            status: "DRAFT",
+            items: [item({ id: "ii1", description: "Old tray", qty: 10, subtotal: 100 })],
+          },
+        ],
+      );
+      expect(r.class).toBe("NONE");
+      expect(r.links).toEqual([]);
+      expect(r.counters).toEqual([]);
+      expect(r.reasons).toContain("COUNTER_DRIFT");
+    });
+
+    it("R3: one PAIR plus one QTY_DIFF line is PARTIAL: no link is planned, the rest is listed with its quantity and no amount", () => {
+      const r = run(
+        {
+          id: "o1",
+          status: "DELIVERED",
+          lines: [
+            line({ id: "L1", productId: "P1", qty: 10, subtotal: 100 }),
+            line({ id: "L2", productId: "P2", qty: 10, subtotal: 100 }),
+          ],
+        },
+        [
+          {
+            id: "i1",
+            status: "PAID",
+            items: [
+              item({ id: "ii1", productId: "P1", description: "a", qty: 10, subtotal: 100 }),
+              item({ id: "ii2", productId: "P2", description: "b", qty: 6, subtotal: 60 }),
+            ],
+          },
+        ],
+      );
+      expect(r.class).toBe("PARTIAL");
+      expect(r.links).toEqual([]);
+      expect(r.counters).toEqual([]);
+      expect(r.pairable).toBe(1);
+      expect(r.review).toEqual([{ invoiceItemId: "ii2", verdict: "QTY_DIFF", qty: 6 }]);
+      expect(JSON.stringify(r)).not.toMatch(/subtotal|amount|total/i);
+    });
+
+    it("R6 (plan side): a line billed on another order's batch invoice reads clean, so the order is REPAIR; the apply is what rolls the lowered counter back", () => {
+      const r = run(
+        {
+          id: "o1",
+          status: "DELIVERED",
+          lines: [
+            line({
+              id: "L1",
+              productId: "P1",
+              qty: 5,
+              subtotal: 50,
+              invoicedQty: 5,
+              deliveredQty: 5,
+            }),
+            line({ id: "L2", productId: "P2", qty: 3, subtotal: 30, deliveredQty: 3 }),
+          ],
+        },
+        [
+          {
+            id: "i1",
+            status: "DRAFT",
+            items: [item({ id: "ii2", productId: "P2", description: "b", qty: 3, subtotal: 30 })],
+          },
+        ],
+        [{ orderItemId: "L1", qty: 5, subtotal: 50 }],
+      );
+      expect(r.class).toBe("REPAIR");
+      expect(r.links).toEqual([{ invoiceItemId: "ii2", orderItemId: "L2" }]);
+      expect(r.counters).toEqual([{ orderItemId: "L2", from: 0, to: 3 }]);
+    });
+
+    it("no link and no counter to write (a real under-bill): NONE, listed for staff; a clean order is CLEAN", () => {
+      const underBilled = run(
+        {
+          id: "o1",
+          status: "DELIVERED",
+          lines: [line({ id: "L1", productId: "P1", qty: 10, subtotal: 100, invoicedQty: 6 })],
+        },
+        [
+          {
+            id: "i1",
+            status: "PAID",
+            items: [
+              item({
+                id: "ii1",
+                orderItemId: "L1",
+                productId: "P1",
+                description: "a",
+                qty: 6,
+                subtotal: 60,
+              }),
+            ],
+          },
+        ],
+        [{ orderItemId: "L1", qty: 6, subtotal: 60 }],
+      );
+      expect(underBilled.class).toBe("NONE");
+      expect(underBilled.reasons).toContain("DELIVERED_UNBILLED");
+      const clean = run(
+        {
+          id: "o2",
+          status: "DELIVERED",
+          lines: [line({ id: "L1", productId: "P1", qty: 10, subtotal: 100, invoicedQty: 10 })],
+        },
+        [
+          {
+            id: "i1",
+            status: "PAID",
+            items: [
+              item({
+                id: "ii1",
+                orderItemId: "L1",
+                productId: "P1",
+                description: "a",
+                qty: 10,
+                subtotal: 100,
+              }),
+            ],
+          },
+        ],
+        [{ orderItemId: "L1", qty: 10, subtotal: 100 }],
+      );
+      expect(clean.class).toBe("CLEAN");
+    });
+  });
+
+  it("counterWentDown: any counter lower than before, by line id", () => {
+    const out = runModule(`
+      const b = [{ id: "L1", invoicedQty: "5" }, { id: "L2", invoicedQty: 0 }];
+      console.log(JSON.stringify([
+        m.counterWentDown(b, [{ id: "L1", invoicedQty: 5 }, { id: "L2", invoicedQty: 3 }]),
+        m.counterWentDown(b, [{ id: "L1", invoicedQty: "4.999" }, { id: "L2", invoicedQty: 3 }]),
+        m.counterWentDown(b, [{ id: "L1", invoicedQty: 9 }]),
+      ]));
+    `);
+    expect(out).toEqual([false, true, false]);
+  });
+
+  it("outside local-assets is refused: the plan and the result files live there only", () => {
+    const out = runModule(`
+      console.log(JSON.stringify([
+        m.insideLocalAssets("local-assets/b1659-repair/plan.json"),
+        m.insideLocalAssets("../routeflow-elsewhere/plan.json"),
+        m.insideLocalAssets("docs/plan.json"),
+        m.insideLocalAssets("local-assets/../docs/plan.json"),
+      ]));
+    `);
+    expect(out).toEqual([true, false, false, false]);
+  });
+
+  describe("applyGate: the B681 gate set, fail closed", () => {
+    const gate = (over: string) =>
+      runModule(`
+        const planSha = "a".repeat(64);
+        const base = {
+          args: { apply: true, tenantId: ${JSON.stringify(TENANT)}, plan: "p.json", confirmPlan: planSha,
+                  guardSha: "deadbee", backup: true, liveOverride: false, confirm: undefined },
+          plan: { version: 1, tenantId: ${JSON.stringify(TENANT)}, live: false, dbFingerprint: "fp",
+                  orders: [{ class: "REPAIR" }, { class: "REPAIR" }, { class: "PARTIAL" }] },
+          planSha,
+          dbFingerprint: "fp",
+          tenant: { id: ${JSON.stringify(TENANT)}, live: false },
+          isAncestor: () => true,
+        };
+        const g = (o) => m.applyGate({ ...base, ...o, args: { ...base.args, ...(o.args ?? {}) } });
+        ${over}
+      `);
+
+    it("R7: a missing --confirm-plan, --guard-sha or backup flag, a wrong sha, or a guard sha that is not an ancestor refuses", () => {
+      const out = gate(`
+        console.log(JSON.stringify({
+          ok: g({}).ok,
+          noConfirm: g({ args: { confirmPlan: undefined } }).ok,
+          wrongSha: g({ args: { confirmPlan: "b".repeat(64) } }).ok,
+          noGuard: g({ args: { guardSha: undefined } }).ok,
+          badGuard: g({ args: { guardSha: "not a sha" } }).ok,
+          notAncestor: g({ isAncestor: () => false }).ok,
+          noBackup: g({ args: { backup: false } }).ok,
+          otherTenant: g({ args: { tenantId: "22222222-2222-4222-8222-222222222222" } }).ok,
+          otherDb: g({ dbFingerprint: "other" }).ok,
+          liveFlagChanged: g({ tenant: { id: ${JSON.stringify(TENANT)}, live: true } }).ok,
+        }));
+      `);
+      expect(out).toEqual({
+        ok: true,
+        noConfirm: false,
+        wrongSha: false,
+        noGuard: false,
+        badGuard: false,
+        notAncestor: false,
+        noBackup: false,
+        otherTenant: false,
+        otherDb: false,
+        liveFlagChanged: false,
+      });
+    });
+
+    it("R7 (live): a LIVE tenant needs --live-tenant-override AND the typed phrase `REPAIR <n> ORDERS` (n = REPAIR orders in the plan)", () => {
+      const out = gate(`
+        const live = { plan: { ...base.plan, live: true }, tenant: { id: ${JSON.stringify(
+          TENANT,
+        )}, live: true } };
+        const r = (a) => { const x = g({ ...live, args: a }); return [x.ok, x.phrase ?? null]; };
+        console.log(JSON.stringify({
+          none: r({}),
+          overrideOnly: r({ liveOverride: true }),
+          wrongPhrase: r({ liveOverride: true, confirm: "REPAIR 3 ORDERS" }),
+          phraseOnly: r({ confirm: "REPAIR 2 ORDERS" }),
+          both: r({ liveOverride: true, confirm: "REPAIR 2 ORDERS" }),
+          testTenantNeedsNone: [g({}).ok, g({}).phrase ?? null],
+        }));
+      `);
+      expect(out).toEqual({
+        none: [false, "REPAIR 2 ORDERS"],
+        overrideOnly: [false, "REPAIR 2 ORDERS"],
+        wrongPhrase: [false, "REPAIR 2 ORDERS"],
+        phraseOnly: [false, "REPAIR 2 ORDERS"],
+        both: [true, "REPAIR 2 ORDERS"],
+        testTenantNeedsNone: [true, null],
+      });
+    });
+
+    it("a plan with no REPAIR order has nothing to apply", () => {
+      const out = gate(`
+        console.log(JSON.stringify(g({ plan: { ...base.plan, orders: [{ class: "PARTIAL" }, { class: "NONE" }] } })));
+      `);
+      expect(out.ok).toBe(false);
+      expect(out.nothing).toBe(true);
+    });
+  });
+});
