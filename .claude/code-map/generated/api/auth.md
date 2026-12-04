@@ -46,7 +46,7 @@
 - `apps/api/src/auth/permissions/permission-discovery.ts`: `type Access`, `interface Handler`, `handlersIn(file, source)`, `allHandlers(srcRoot)`, `accessOf(h)`
 - `apps/api/src/auth/permissions/permission-errors.ts`: `permissionDeniedException(groups)`, `permissionsVersionConflictException(currentVersion)`
 - `apps/api/src/auth/permissions/permission-map.pinned.ts`: `PERMISSION_MAP`
-- `apps/api/src/auth/permissions/permission.decorators.ts`: `PERMISSION_KEY`, `PERMISSION_BASE_KEY`, `RequirePermission(...groups)`, `PermissionBase(reason)`
+- `apps/api/src/auth/permissions/permission.decorators.ts`: `PERMISSION_KEY`, `PERMISSION_ALL_KEY`, `PERMISSION_BASE_KEY`, `RequirePermission(...groups)`, `RequireAllPermissions(...groups)`, `PermissionBase(reason)`
 - `apps/api/src/auth/permissions/price-edit-answer.ts`: `mayEditPrice(role, deniedGroups)`, `priceEditReported(role, heldGroups, allGroups)`
 - `apps/api/src/auth/permissions/price-edit.ts`: `priceEditAllowedFor(prisma, user, site)`
 - `apps/api/src/auth/permissions/staff-capabilities.ts`: `STAFF_CAPABILITY_VALUES`, `type StaffCapability`, `type StaffCapabilityRole`, `type StaffCapabilityGroup`, `interface StaffCapabilityRule`, `STAFF_CAPABILITY_RULES`, `staffMay(role, action, deniedGroups)`, `COUNTER_VOID_WINDOW_VALUES`, `type CounterVoidWindow`, `COUNTER_VOID_WINDOW`, `voidWindowAllows(policy, ctx)`
