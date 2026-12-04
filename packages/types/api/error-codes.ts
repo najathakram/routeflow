@@ -22,6 +22,8 @@
 //                    is not the invoice's current updatedAt (another save landed; nothing written; reload).
 //   INVOICE_EDIT_REFUSED — `body.code` of the 409 on PATCH /invoices/:id when an issued invoice cannot be edited in
 //                    place (SA-1508); `body.reason` is an `InvoiceEditBlockReason`, `body.message` plain words. Nothing written.
+//   UPDATE_FROM_ORDER_REFUSED — `body.code` of the 409 on POST /invoices/:id/update-from-order (B1659): `body.reason`
+//                    is an `UpdateFromOrderApplyReason`, `body.next` the step to offer, `body.message` plain words. Nothing written.
 //   ORDER_INVOICE_SETTLE_FAILED — `body.code` of the 409 raised AFTER a ship/deliver status committed when its
 //                    invoice could not be created, updated or checked (the status stays; open the order).
 //   DELIVERY_DATE_IN_PAST — `body.code` of the 400 when a create / buyer-cart merge carries a
@@ -271,6 +273,7 @@ export const API_ERROR_CODES = {
   INVOICE_SALE_HAS_SIBLINGS: "INVOICE_SALE_HAS_SIBLINGS",
   INVOICE_EDIT_REFUSED: "INVOICE_EDIT_REFUSED",
   ORDER_INVOICES_NEED_REVIEW: "ORDER_INVOICES_NEED_REVIEW",
+  UPDATE_FROM_ORDER_REFUSED: "UPDATE_FROM_ORDER_REFUSED",
   ORDER_INVOICE_SETTLE_FAILED: "ORDER_INVOICE_SETTLE_FAILED",
   DELIVERY_DATE_IN_PAST: "DELIVERY_DATE_IN_PAST",
   NSF_LINE_UNTAXED: "NSF_LINE_UNTAXED",
