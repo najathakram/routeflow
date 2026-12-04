@@ -19,6 +19,13 @@ const CODE_ONLY = SOURCE.split("\n")
   .filter((l) => !l.trim().startsWith("//"))
   .join("\n");
 
+// "No second pairing body": the script must import the rule, never define it. The pins are proven live below.
+const PAIR_BODY = [
+  /\bfunction\s+(pairOf|candidatesOf|samePack)\b/,
+  /\bconst\s+(pairOf|candidatesOf|samePack)\s*=/,
+];
+const hasSecondPairingBody = (src: string): boolean => PAIR_BODY.some((re) => re.test(src));
+
 function run(body: string): any {
   const code = `import * as m from "${HREF}";\n${body}`;
   const res = spawnSync(process.execPath, ["--input-type=module", "-e", code], {
@@ -138,8 +145,7 @@ console.log(JSON.stringify({ code, ran, last: sent[sent.length - 1] }));`);
     // One pairing rule: the script imports it from the package and defines no second body.
     expect(CODE_ONLY).toContain("pairOf");
     expect(CODE_ONLY).toContain("candidatesOf");
-    expect(CODE_ONLY).not.toMatch(/functions+(pairOf|candidatesOf|samePack)/);
-    expect(CODE_ONLY).not.toMatch(/consts+(pairOf|candidatesOf|samePack)s*=/);
+    expect(hasSecondPairingBody(CODE_ONLY)).toBe(false);
     expect(CODE_ONLY).not.toMatch(/\b(INSERT|UPDATE|DELETE|UPSERT|TRUNCATE|ALTER|DROP|GRANT)\b/);
     expect(CODE_ONLY).not.toMatch(
       /PrismaClient|\$executeRaw|\$queryRaw|\.create\(|\.update\(|\.delete\(/,
@@ -147,6 +153,16 @@ console.log(JSON.stringify({ code, ran, last: sent[sent.length - 1] }));`);
     // No hand-typed line money: a boxed line is priced by the package.
     expect(CODE_ONLY).not.toMatch(/\bqty\s*\*\s*(unitPrice|price)\b/i);
     expect(CODE_ONLY).not.toMatch(/\b(unitPrice|price)\s*\*\s*qty\b/i);
+  });
+
+  it("R-7: the no-second-pairing-body pin fires on a planted body (and not on the real import)", () => {
+    expect(hasSecondPairingBody("function pairOf(it, order, live) { return null; }")).toBe(true);
+    expect(hasSecondPairingBody("async function candidatesOf(it) {}")).toBe(true);
+    expect(hasSecondPairingBody("const samePack = (a, b) => a === b;")).toBe(true);
+    expect(hasSecondPairingBody("const pairOf=()=>null")).toBe(true);
+    expect(hasSecondPairingBody("const hit = pairOf(facts, forPair, liveIds);")).toBe(false);
+    // The real script, with a body planted into a copy of it, is caught too.
+    expect(hasSecondPairingBody(CODE_ONLY + "\nfunction pairOf() {}")).toBe(true);
   });
 
   it("R-7: no client identifier is in the script", () => {

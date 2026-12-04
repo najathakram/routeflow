@@ -360,7 +360,82 @@ describeDb("B1659 owner report: the affected-orders detail script", () => {
       orderNumber: order.orderNumber,
       extraNumber,
       cnNumber,
+      customerId: customer.id,
+      plainId: plain.id,
+      boxedId: boxed.id,
     };
+  }
+
+  /** A second DELIVERED order for the same customer, shaped like R-1's (A billed and linked, boxed B unbilled). */
+  async function twin(s: Awaited<ReturnType<typeof seed>>) {
+    const order = await prisma.order.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId: s.customerId,
+        orderNumber: `ORD-TWIN-${s.slug}`,
+        status: "DELIVERED",
+        orderDate: new Date("2026-11-20T12:00:00Z"),
+        deliveredAt: new Date("2026-11-21T12:00:00Z"),
+        subtotal: 80,
+        total: 80,
+      } as any,
+    });
+    const a = await prisma.orderItem.create({
+      data: {
+        orderId: order.id,
+        productId: s.plainId,
+        qty: 2,
+        deliveredQty: 2,
+        invoicedQty: 2,
+        unitPrice: 10,
+        subtotal: 20,
+        status: "CONFIRMED",
+        tenantId: s.tenantId,
+      } as any,
+    });
+    await prisma.orderItem.create({
+      data: {
+        orderId: order.id,
+        productId: s.boxedId,
+        qty: 30,
+        deliveredQty: 30,
+        invoicedQty: 0,
+        unitPrice: 24,
+        subtotal: 60,
+        boxes: 2,
+        pieces: 6,
+        unitsPerBox: 12,
+        status: "CONFIRMED",
+        tenantId: s.tenantId,
+      } as any,
+    });
+    await prisma.invoice.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId: s.customerId,
+        orderId: order.id,
+        invoiceNumber: `INV-TWIN-${s.slug}`,
+        status: "SENT",
+        issueDate: new Date("2026-11-21T12:00:00Z"),
+        subtotal: 20,
+        total: 20,
+        dueDate: new Date("2026-12-21T12:00:00Z"),
+        items: {
+          create: [
+            {
+              description: PLAIN,
+              productId: s.plainId,
+              orderItemId: a.id,
+              qty: 2,
+              unitPrice: 10,
+              subtotal: 20,
+              tenantId: s.tenantId,
+            },
+          ],
+        },
+      } as any,
+    });
+    return { tenantId: s.tenantId, orderId: order.id, orderNumber: order.orderNumber };
   }
 
   /** Spawn the script on the finder-shaped file for these seeds; returns its process result and the files it wrote. */
@@ -419,7 +494,28 @@ describeDb("B1659 owner report: the affected-orders detail script", () => {
       expect(md).toContain("LOOKS FIXED BY A WORKAROUND");
       expect(md).toContain(s.extraNumber!);
       expect(md).not.toContain("MONEY GAP STANDS");
+      // A tie by date and quantity alone carries the label; a tie by notes naming the order does not.
+      const label = "tied by date and quantity only, confirm with the business";
+      if (extraTie === "qty") expect(md).toContain(label);
+      else expect(md).not.toContain(label);
     }
+  });
+
+  it("R-2c: one manual invoice counts against at most ONE order; tied to two, it counts for none and both orders are NEEDS A LOOK", async () => {
+    const a = await seed({ extraInvoice: 60, extraTie: "qty" });
+    const b = await twin(a);
+    const r = report([a, b]);
+    const md = r.read(`${a.slug}.md`);
+    expect(md.match(/— NEEDS A LOOK/g)).toHaveLength(2);
+    expect(md).not.toContain("LOOKS FIXED BY A WORKAROUND");
+    expect(md).toContain(`also to order(s) ${b.orderNumber}`);
+    expect(md).toContain(`also to order(s) ${a.orderNumber}`);
+    expect(md).toContain(a.extraNumber!);
+    expect(md).toContain("counts for none");
+    expect(raiseList(md)).toContain("None");
+    // Alone, the same invoice does tie to the one order.
+    const solo = await seed({ extraInvoice: 60, extraTie: "qty" });
+    expect(report([solo]).read(`${solo.slug}.md`)).toContain("LOOKS FIXED BY A WORKAROUND");
   });
 
   it("R-2b: an extra invoice with the same product that nothing ties to the order is NEEDS A LOOK, never LOOKS FIXED", async () => {
@@ -499,7 +595,7 @@ describeDb("B1659 owner report: the affected-orders detail script", () => {
     // F3: it is listed under "To check" with the reason, and carries no amount into the raise list or any total.
     expect(raiseList(md)).toContain("None");
     expect(md).toContain("- To check");
-    expect(md).toContain("Net open: $0.00");
+    expect(md).toContain("Total under-billed (net of workarounds): $0.00");
   });
 
   it("R-9: an unlinked line that pairs to no order line gives NEEDS A LOOK with no amount", async () => {
@@ -537,8 +633,16 @@ describeDb("B1659 owner report: the affected-orders detail script", () => {
     const md = report([s]).read(`${s.slug}.md`);
     expect(md).toContain("MONEY GAP STANDS");
     expect(md).not.toContain("BOOKKEEPING ONLY");
-    expect(md).toContain("$60.00 under-billed and $20.00 over-billed");
+    expect(md).toContain("MONEY GAP STANDS (MIXED): under $60.00, over $20.00");
     expect(md).toContain("never netted");
+    // Under and over are totalled apart, with the net only as a third figure.
+    expect(md).toContain("Total under-billed (net of workarounds): $60.00");
+    expect(md).toContain("Total over-billed (net of workarounds): $20.00");
+    expect(md).toContain("Net, as a third figure only");
+    const idx = report([s]).read("INDEX.md");
+    expect(idx).toContain("Under-billed");
+    expect(idx).toContain("$60.00");
+    expect(idx).toContain("$20.00");
     const raise = raiseList(md);
     expect(raise).toContain("raise an invoice for $60.00");
     expect(raise).toContain("credit note of $20.00");

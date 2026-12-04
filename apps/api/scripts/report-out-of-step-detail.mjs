@@ -314,7 +314,7 @@ const direction = (gap) => (gap > 0 ? "under-billed" : "over-billed");
  * IN MEMORY by the one pairing rule (nothing is written); the line comparison on linked-plus-paired billing; the
  * workaround check; and the verdict. Lines on VOID invoices never count, in either direction.
  */
-export function analyse(data, judge) {
+export function analyse(data, judge, contested = new Map()) {
   const {
     candidatesOf,
     computeLineSubtotal,
@@ -476,8 +476,15 @@ export function analyse(data, judge) {
             Math.abs(n(it.subtotal) - gapOf(it).gap) <= TOL)),
     );
     const amount = roundMoney(tied.reduce((s, it) => s + n(it.subtotal), 0));
-    const counted = !o.orderId && tied.length > 0 && under > TOL;
+    // One manual invoice counts against at most ONE order: if it would tie to others too, it counts for none.
+    const rivals = (contested.get(o.id) ?? []).filter((x) => x !== order.orderNumber);
+    const wouldCount = !o.orderId && tied.length > 0 && under > TOL;
+    const counted = wouldCount && !rivals.length;
     if (counted) offsetsUnder += amount;
+    if (wouldCount && rivals.length)
+      ambiguity.push(
+        `invoice ${o.invoiceNumber} would tie to this order and also to order(s) ${rivals.join(", ")}; one invoice counts against at most one order, so it counts for none`,
+      );
     if (!o.orderId && carry.length > tied.length && under > TOL)
       ambiguity.push(
         `invoice ${o.invoiceNumber} carries a gap product but nothing ties it to this order (it does not name the order or an invoice number, and it is not within ${TIE_DAYS} days of delivery with exactly the missing quantity or amount); possibly related, listed for a person to check`,
@@ -490,7 +497,15 @@ export function analyse(data, judge) {
       ambiguity.push(
         `invoice ${o.invoiceNumber} mentions the order or invoice number but is linked to order ${o.orderNumber ?? "(another)"}`,
       );
-    otherFound.push({ o, amount, counted, mention, carry: carry.length, tied: tied.length });
+    otherFound.push({
+      o,
+      amount,
+      counted,
+      wouldCount,
+      mention,
+      carry: carry.length,
+      tied: tied.length,
+    });
   }
 
   // Credit notes: counted against an over-billed gap when they belong to this order's invoices or order links.
@@ -575,6 +590,7 @@ export function analyse(data, judge) {
     offsetsOver,
     ambiguity,
     otherFound,
+    softTie: otherFound.some((x) => x.counted && !x.mention),
     cnFound,
     wo,
     paid,
@@ -600,11 +616,18 @@ const gapWords = (a) => {
   if (a.over > TOL) parts.push(`${fmt(a.over)} over-billed`);
   return parts.join(" and ");
 };
+const SOFT_TIE = "tied by date and quantity only, confirm with the business";
 const sentence = (a) => {
+  const text = sentenceCore(a);
+  return a.softTie && a.offsets > TOL ? `${text} The workaround here is ${SOFT_TIE}.` : text;
+};
+const sentenceCore = (a) => {
   const abs = gapWords(a);
   switch (a.verdict) {
     case "MONEY_GAP_STANDS":
-      return `${abs}${a.under > TOL && a.over > TOL ? " (on different lines, never netted)" : ""}, with nothing found that offsets it.`;
+      return a.under > TOL && a.over > TOL
+        ? `MONEY GAP STANDS (MIXED): under ${fmt(a.under)}, over ${fmt(a.over)} (${abs}, on different lines, never netted), with nothing found that offsets it.`
+        : `${abs}, with nothing found that offsets it.`;
     case "PARTLY_OFFSET":
       return `The gap is ${abs}; workarounds found total ${fmt(a.offsets)}; net still open ${fmt(a.net)}.`;
     case "LOOKS_FIXED":
@@ -714,7 +737,7 @@ function renderOrder(i, data, a, webBase) {
       ["Invoice", "Description", "Qty", "Amount", "Paired to", "Why", "Note"],
       a.paired.map((p) => {
         const row = a.lineRows.find((r) => r.l.id === p.line.id);
-        const dup = row.linkedQty >= n(p.line.qty) - EPS_QTY;
+        const dup = row.linkedQty >= row.basis - EPS_QTY; // the delivered basis, as the gap uses
         return [
           p.invoice.invoiceNumber,
           p.it.description,
@@ -803,7 +826,7 @@ function renderOrder(i, data, a, webBase) {
         x.o.orderNumber ?? "none",
         `${x.carry} (${x.tied} tied, ${fmt(x.amount)})`,
         x.mention ? "yes" : "no",
-        x.counted ? "yes" : "no",
+        x.counted ? (x.mention ? "yes" : `yes (${SOFT_TIE})`) : "no",
       ]),
     ),
     "",
@@ -922,7 +945,7 @@ export function renderBusiness(biz, analysed, webBase) {
     "",
     `- Orders affected: ${analysed.length}; with a money gap: ${money.length}; needing a look: ${looks.length}.`,
     `- Total under-billed (net of workarounds): ${fmt(under)}. Total over-billed (net of workarounds): ${fmt(over)}. Orders needing a look are not in these totals.`,
-    `- Net open: ${fmt(under - over)} (positive: the business is owed), before the orders that need a look.`,
+    `- Net, as a third figure only (under minus over; nothing is netted line by line): ${fmt(under - over)} (positive: the business is owed), before the orders to check.`,
     "- Invoices to raise or correct:",
     ...(raise.length ? raise.map((r) => `  ${r}`) : ["  - None: no stated money gap is open."]),
     "- To check (no amount is put on these, they are in no total and no invoice list; the reason is shown):",
@@ -960,15 +983,26 @@ export function renderIndex({
     `- Finder file: ${path.basename(finderPath)}`,
     `- Web base for links: ${webBase}`,
     "",
-    "## By business (net open leaves out the orders that need a look: no total is put on them)",
+    "## By business (under, over and net leave out the orders to check: no total is put on them)",
     "",
     table(
-      ["Business", "File", "Orders", "Money orders", "Net open", "Verdicts"],
+      [
+        "Business",
+        "File",
+        "Orders",
+        "Money orders",
+        "Under-billed",
+        "Over-billed",
+        "Net",
+        "Verdicts",
+      ],
       bizRows.map((r) => [
         `${r.name} (${r.slug})`,
         `[${r.slug}.md](${r.slug}.md)`,
         r.orders,
         r.money,
+        fmt(r.under),
+        fmt(r.over),
         fmt(r.net),
         counts(r),
       ]),
@@ -1035,6 +1069,18 @@ export async function runReport(client, { ordersFrom, out, tenantId, webBase, ta
         if (!data) missing.push(id);
         else analysed.push({ data, a: analyse(data, orderInvoiceMismatch) });
       }
+      // One manual invoice counts against at most one order: an invoice that would count for two or more of this
+      // business's orders counts for none, and each of those orders is read again with that known.
+      const claims = new Map();
+      for (const x of analysed)
+        for (const f of x.a.otherFound)
+          if (f.wouldCount)
+            claims.set(f.o.id, [...(claims.get(f.o.id) ?? []), x.data.order.orderNumber]);
+      const contested = new Map([...claims].filter(([, nums]) => new Set(nums).size > 1));
+      if (contested.size)
+        for (const x of analysed)
+          if (x.a.otherFound.some((f) => contested.has(f.o.id)))
+            x.a = analyse(x.data, orderInvoiceMismatch, contested);
       done.push({ biz: { ...t, config, admins, missing }, analysed });
     }
     return done;
@@ -1049,10 +1095,10 @@ export async function runReport(client, { ordersFrom, out, tenantId, webBase, ta
     const verdicts = {};
     for (const x of analysed)
       verdicts[VERDICT_TEXT[x.a.verdict]] = (verdicts[VERDICT_TEXT[x.a.verdict]] ?? 0) + 1;
-    const net = analysed.reduce(
-      (s, x) => s + (x.a.verdict === "NEEDS_A_LOOK" ? 0 : x.a.netUnder - x.a.netOver),
-      0,
-    );
+    const stated = analysed.filter((x) => x.a.verdict !== "NEEDS_A_LOOK");
+    const under = stated.reduce((s, x) => s + x.a.netUnder, 0);
+    const over = stated.reduce((s, x) => s + x.a.netOver, 0);
+    const net = under - over;
     indexRows.push({
       name: biz.name,
       slug: safe(biz.slug),
@@ -1060,6 +1106,8 @@ export async function runReport(client, { ordersFrom, out, tenantId, webBase, ta
       money: analysed.filter(
         (x) => !["BOOKKEEPING_ONLY", "IN_STEP_NOW", "NEEDS_A_LOOK"].includes(x.a.verdict),
       ).length,
+      under,
+      over,
       net,
       verdicts,
     });
