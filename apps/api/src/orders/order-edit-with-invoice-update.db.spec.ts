@@ -37,7 +37,8 @@ const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs")
 /** An order line: a catalog product unless `custom` names a free-text line. 10.00 each. */
 type Line = { qty: number; invoicedQty: number; delivered?: number; custom?: string };
 /** An invoice line: billing order line `line` (linked, or unlinked when `linked` is false), or a hand-added fee. */
-type Item = { line: number; qty: number; linked?: boolean } | { fee: string; amount: number };
+type Item =
+  { line: number; qty: number; linked?: boolean; price?: number } | { fee: string; amount: number };
 type Inv = { status: "DRAFT" | "SENT"; items: Item[] };
 
 describeDb("B1659 C1b: one request saves the order edit and updates the invoice", () => {
@@ -76,6 +77,10 @@ describeDb("B1659 C1b: one request saves the order edit and updates the invoice"
   const driver = () => principal("DRIVER", driverUserId);
   const edit = (orderId: string, dto: any, who: JwtPayload = operator()) =>
     tenantCtx.run(tenantId, () => orders.updateOrderItems(orderId, dto, who));
+
+  /** USE_ORDER for every line the sheet says differs (an unlinked line that is not an exact pair stays a DIFFERS row, B1659 PR-B). */
+  const useOrderForDiffering = (rows: Array<{ key: string; kind: string }>) =>
+    Object.fromEntries(rows.filter((r) => r.kind === "DIFFERS").map((r) => [r.key, "USE_ORDER"]));
 
   async function product(): Promise<string> {
     const p = await raw.product.create({
@@ -194,8 +199,9 @@ describeDb("B1659 C1b: one request saves the order edit and updates the invoice"
               productId: pids[it.line],
               description: opts.lines[it.line].custom ?? "cola",
               qty: it.qty,
-              unitPrice: "10.00",
-              subtotal: (it.qty * 10).toFixed(2),
+              // `price` keeps an unlinked line from being an EXACT pair, which PR-B relinks on its own (B1659)
+              unitPrice: (it.price ?? 10).toFixed(2),
+              subtotal: (it.qty * (it.price ?? 10)).toFixed(2),
             },
       );
       const sum = items.reduce((s, it) => s + Number(it.subtotal), 0).toFixed(2);
@@ -682,7 +688,8 @@ describeDb("B1659 C1b: one request saves the order edit and updates the invoice"
           status: "DRAFT",
           items: [
             { line: 0, qty: 6 },
-            { line: 1, qty: 4, linked: false },
+            // PR-B relinks an exact pair under the lock, so this unlinked line disagrees on price (12.00 not 10.00)
+            { line: 1, qty: 4, linked: false, price: 12 },
           ],
         },
       ],
@@ -691,9 +698,9 @@ describeDb("B1659 C1b: one request saves the order edit and updates the invoice"
     // refusal (the correction restates the invoice in the edit tx, which cannot reach the unlinked line)
     const refusal = await bodyOf(edit(f.o.id, fix, admin()));
     expect(refusal).toMatchObject({ status: 409, code: "ORDER_INVOICES_NEED_REVIEW" });
-    const differs = refusal.invoicePreview.rows.find((r: any) => r.kind === "DIFFERS");
-    expect(differs).toBeTruthy();
-    const choices = { [differs.key]: "USE_ORDER" };
+    const differs = refusal.invoicePreview.rows.filter((r: any) => r.kind === "DIFFERS");
+    expect(differs).toHaveLength(2); // the edited line, and the unlinked line that disagrees on price
+    const choices = useOrderForDiffering(refusal.invoicePreview.rows);
     const iu = (over: Record<string, unknown>) => ({
       invoiceUpdate: { invoiceId: f.invs[0].id, choices, ...over },
     });
@@ -914,7 +921,8 @@ describeDb("B1659 C1b: one request saves the order edit and updates the invoice"
           status: "DRAFT",
           items: [
             { line: 0, qty: 4 },
-            { line: 1, qty: 2, linked: false },
+            // PR-B relinks an exact pair under the lock, so Mints disagrees on price (12.00 not 10.00)
+            { line: 1, qty: 2, linked: false, price: 12 },
           ],
         },
       ],
@@ -929,14 +937,17 @@ describeDb("B1659 C1b: one request saves the order edit and updates the invoice"
     const p = await sheet(f);
     // Wrong value on master: outOfStep false (A's narrow rule sees no remainder), so the sheet said "already matches"
     expect(p.outOfStep).toBe(true);
+    // the total the user confirms is the one the choices produce
+    const choices = useOrderForDiffering(p.rows);
+    const chosen = await sheet(f, choices);
     const done = await tenantCtx.run(tenantId, () =>
       (orders as any).fromOrder.apply(
         f.invs[0].id,
         {
-          choices: {},
-          expectedUpdatedAt: p.updatedAt,
-          expectedNewTotal: p.newInvoiceTotal,
-          expectedOrderTotal: p.orderTotalAfter,
+          choices,
+          expectedUpdatedAt: chosen.updatedAt,
+          expectedNewTotal: chosen.newInvoiceTotal,
+          expectedOrderTotal: chosen.orderTotalAfter,
         },
         null,
       ),
@@ -1077,7 +1088,8 @@ describeDb("B1659 C1b: one request saves the order edit and updates the invoice"
     expect(body.invoicePreview?.outOfStep).toBe(true);
     const p = await sheet(f);
     expect(p.outOfStep).toBe(true);
-    await applyOf(f, p);
+    const choices = useOrderForDiffering(p.rows);
+    await applyOf(f, await sheet(f, choices), choices);
     expect(await outcome(edit(f.o.id, add(f), operator()))).toEqual(saved);
   }, 90_000);
 
