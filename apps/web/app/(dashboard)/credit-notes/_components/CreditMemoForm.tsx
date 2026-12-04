@@ -1,0 +1,453 @@
+"use client";
+
+// ─── B1660 PR-3b: "New credit memo" ────────────────────────────────────────────────────────────────────
+//
+// Pick the customer, then the products, then Save. Products reuses InlineReturnSection on the memo quote route
+// (POST /credit-memos/quote) and saves with POST /credit-memos; "Just an amount" is today's credit note form
+// (CreditAmountPane, POST /credit-notes). No money is worked out here: every figure shown is the server's, formatted.
+import * as React from "react";
+import { Search, X } from "lucide-react";
+import { Button, Input, Modal } from "@routeflow/ui/web";
+import {
+  buildCaptureRequest,
+  DEFAULT_RETURN_REASON,
+  extractRefusalMessage,
+  mintReturnKey,
+  restocksForReason,
+} from "@routeflow/returns";
+import type { InlineReturnRecord, ReturnReason } from "@routeflow/types";
+import {
+  useCreateCreditMemo,
+  useCreditMemoQuote,
+  type CreditMemoQuote,
+} from "@/lib/api/credit-memos";
+import { openCreditBalance, useCreditNote } from "@/lib/api/credit-notes";
+import { useCustomer, useCustomers } from "@/lib/api/customers";
+import type { useInlineReturnQuote } from "@/lib/api/inline-returns";
+import { useDeniedGroups } from "@/lib/api/my-permissions";
+import { fmt } from "@/lib/formatting";
+import {
+  InlineReturnSection,
+  type InlineReturnSectionState,
+} from "../../returns/_components/InlineReturnSection";
+import { CreditAmountPane } from "./CreditAmountPane";
+
+/** Which doors this user may use: Products needs Orders and Finance, "Just an amount" needs Finance. */
+export function useCreditMemoModes() {
+  const denied = useDeniedGroups();
+  const finance = !denied.includes("FINANCE");
+  return { products: finance && !denied.includes("ORDERS"), amount: finance };
+}
+
+interface MemoCustomer {
+  id: string;
+  businessName: string;
+  contactName?: string;
+  openBalance?: number;
+}
+
+const NO_PRODUCTS_WORDS = {
+  NO_SALES: (name: string) => `${name} has no sales yet, so there are no products to credit.`,
+  ORDERLESS_INVOICES: (name: string) =>
+    `${name}'s invoices have no stock behind them, so this credit is an amount only.`,
+} as const;
+
+const QUOTE_ERROR = "Couldn't work out the credit. Please try again.";
+
+const SECTION_COPY = {
+  heading: "Products",
+  reasonLabel: "Why?",
+  working: "Working out the credit…",
+};
+
+export function CreditMemoForm({
+  open,
+  onClose,
+  onSuccess,
+  customer,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onSuccess: (creditNoteId: string) => void;
+  customer?: MemoCustomer;
+}) {
+  const modes = useCreditMemoModes();
+  const [picked, setPicked] = React.useState<MemoCustomer | null>(customer ?? null);
+  const [term, setTerm] = React.useState("");
+  const [debounced, setDebounced] = React.useState("");
+  const [mode, setMode] = React.useState<"products" | "amount">("products");
+  const [noProducts, setNoProducts] = React.useState<
+    keyof typeof NO_PRODUCTS_WORDS | "unknown" | null
+  >(null);
+  const [sec, setSec] = React.useState<InlineReturnSectionState | null>(null);
+  const [shelf, setShelf] = React.useState<Record<string, boolean>>({}); // ticks the clerk set by hand
+  const [again, setAgain] = React.useState<Record<string, string>>({}); // why credit a product again
+  const [confirmNew, setConfirmNew] = React.useState(false);
+  const [error, setError] = React.useState("");
+  const [done, setDone] = React.useState<{ record: InlineReturnRecord; stocked: boolean } | null>(
+    null,
+  );
+  const [seq, setSeq] = React.useState(0);
+  const returnKey = React.useRef("");
+  const busy = React.useRef(false);
+  const reasonRef = React.useRef<ReturnReason>(DEFAULT_RETURN_REASON);
+  const basePrice = React.useRef<Record<string, number>>({});
+
+  const memoQuote = useCreditMemoQuote();
+  const createMemo = useCreateCreditMemo();
+  const { data: customersData } = useCustomers({ search: debounced || undefined, limit: 50 });
+  const { data: fullCustomer } = useCustomer(picked?.id ?? "");
+  const { data: savedMemo } = useCreditNote(done?.record.creditNoteId ?? "");
+
+  React.useEffect(() => {
+    const t = setTimeout(() => setDebounced(term), 300);
+    return () => clearTimeout(t);
+  }, [term]);
+
+  React.useEffect(() => {
+    if (!open) return;
+    setPicked(customer ?? null);
+    setMode("products");
+    setNoProducts(null);
+    setSec(null);
+    setShelf({});
+    setAgain({});
+    setConfirmNew(false);
+    setError("");
+    setDone(null);
+    setSeq((n) => n + 1);
+    returnKey.current = "";
+    busy.current = false;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, customer?.id]);
+
+  const quote = (sec?.quote ?? null) as CreditMemoQuote | null;
+  // The quote says there is nothing to credit by product (no carrying order): land on "Just an amount" and say why.
+  React.useEffect(() => {
+    if (!quote || quote.carryingOrderId !== null) return; // undefined is a failed quote, never "no products"
+    setNoProducts(quote.noProductsReason ?? "unknown");
+    setMode("amount");
+  }, [quote]);
+  // The price each product was quoted at, before any lower price the clerk typed (only a comparison is made on it).
+  React.useEffect(() => {
+    for (const c of quote?.chunks ?? []) {
+      if (c.unitPrice != null) basePrice.current[c.productId] = c.originalPrice ?? c.unitPrice;
+    }
+  }, [quote]);
+
+  const eff = !modes.products ? "amount" : !modes.amount ? "products" : mode;
+  const name = picked?.businessName ?? "";
+  const lines = sec?.lines ?? [];
+  const products = lines.filter(
+    (l, i) => lines.findIndex((o) => o.productId === l.productId) === i,
+  );
+  const quoteMutation = {
+    ...memoQuote,
+    // the server's restock default follows the reason, so the quote carries it
+    mutate: (dto: object, opts?: object) =>
+      (memoQuote.mutate as (d: object, o?: object) => void)(
+        { ...dto, reason: reasonRef.current },
+        opts,
+      ),
+  } as unknown as ReturnType<typeof useInlineReturnQuote>;
+
+  const chunksOf = (pid: string) => (quote?.chunks ?? []).filter((c) => c.productId === pid);
+  const neverSold = products.filter((l) => chunksOf(l.productId).some((c) => c.neverSold));
+  const mustExplain = (pid: string) =>
+    chunksOf(pid).some((c) => c.leftToCredit === 0) && !(again[pid] ?? "").trim();
+  const ticked = (pid: string, reason: string) =>
+    shelf[pid] ??
+    (chunksOf(pid).every((c) => c.restockDefault !== false) &&
+      restocksForReason((reason || sec?.captureReason || DEFAULT_RETURN_REASON) as ReturnReason));
+  const raised = lines.some((l) => {
+    const typed = (l.creditUnitPrice ?? "").trim();
+    const base = basePrice.current[l.productId];
+    return typed !== "" && base !== undefined && Number(typed) > base;
+  });
+  const malformed = !!quote && quote.carryingOrderId === undefined;
+  const current =
+    sec?.quoteStatus === "current" && !!quote && typeof quote.carryingOrderId === "string";
+  const blocked =
+    !current ||
+    raised ||
+    products.some((l) => mustExplain(l.productId)) ||
+    createMemo.isPending ||
+    confirmNew;
+
+  function send() {
+    if (!quote?.carryingOrderId || !picked || !sec || busy.current) return;
+    busy.current = true;
+    setConfirmNew(false);
+    setError("");
+    if (!returnKey.current) returnKey.current = mintReturnKey();
+    const body = buildCaptureRequest({
+      customerId: picked.id,
+      orderId: quote.carryingOrderId,
+      lines: lines.map((l) => ({ ...l, alreadyReturnedReason: again[l.productId] ?? "" })),
+      returnKey: returnKey.current,
+      reason: sec.captureReason,
+    });
+    const stocked = products.some((l) => ticked(l.productId, l.reason));
+    createMemo.mutate(
+      {
+        ...body,
+        resolution: "STORE_CREDIT",
+        items: body.items.map((i) => ({
+          ...i,
+          restock: ticked(
+            i.productId,
+            lines.find((l) => l.productId === i.productId)?.reason ?? "",
+          ),
+        })),
+      },
+      {
+        onSuccess: (record) => setDone({ record, stocked }),
+        onError: (err) => {
+          busy.current = false;
+          setError(extractRefusalMessage(err));
+        },
+      },
+    );
+  }
+
+  function give() {
+    if (neverSold.length > 0 && !confirmNew) setConfirmNew(true);
+    else send();
+  }
+
+  const openBalance = picked?.openBalance ?? fullCustomer?.openBalance;
+  const shown = customersData?.data ?? [];
+  const modeButton = (value: "products" | "amount", label: string) => (
+    <button
+      type="button"
+      aria-pressed={eff === value}
+      onClick={() => {
+        setNoProducts(null);
+        setMode(value);
+      }}
+      className={`h-9 flex-1 rounded-md px-3 text-sm font-medium ${eff === value ? "bg-navy text-white" : "bg-white text-navy"}`}
+    >
+      {label}
+    </button>
+  );
+
+  const footer =
+    picked && eff === "products" && !done ? (
+      <>
+        <Button variant="secondary" onClick={onClose}>
+          Cancel
+        </Button>
+        <Button disabled={blocked} onClick={give}>
+          {current && quote ? `Give ${fmt(quote.total)} credit` : "Give credit"}
+        </Button>
+      </>
+    ) : undefined;
+
+  return (
+    <Modal open={open} onClose={onClose} title="New credit memo" footer={footer}>
+      {!modes.products && !modes.amount ? (
+        <p className="text-sm text-navy">Credit memos need Finance access. Ask your manager.</p>
+      ) : done ? (
+        <div className="space-y-2 text-sm text-navy" role="status">
+          {savedMemo ? (
+            <>
+              <p>{`${fmt(Number(savedMemo.amount))} credit given.`}</p>
+              {Number(savedMemo.amountUsed) > 0 && (
+                <p>{`${fmt(Number(savedMemo.amountUsed))} came off invoices.`}</p>
+              )}
+              <p>
+                {Number(savedMemo.amountUsed) > 0
+                  ? `${fmt(openCreditBalance(savedMemo))} is on ${name}'s account.`
+                  : `It's on ${name}'s account.`}
+              </p>
+            </>
+          ) : (
+            <p>Credit memo saved.</p>
+          )}
+          <p>{done.stocked ? "Back in stock." : "Not added to stock."}</p>
+          <div className="flex justify-end gap-2 pt-2">
+            {done.record.creditNoteId && (
+              <a
+                className="inline-flex items-center text-brand-600 underline"
+                href={`/credit-notes/${done.record.creditNoteId}`}
+              >
+                Use on an invoice
+              </a>
+            )}
+            <Button onClick={() => onSuccess(done.record.creditNoteId ?? "")}>Done</Button>
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {picked ? (
+            <div className="flex items-center justify-between rounded-lg border border-brand-300 bg-brand-50 px-3 py-2.5">
+              <span className="text-sm font-medium text-navy">{picked.businessName}</span>
+              {!customer && (
+                <button
+                  type="button"
+                  title="Change customer"
+                  className="rounded p-1 text-navy/70 hover:text-danger"
+                  onClick={() => {
+                    setPicked(null);
+                    setSec(null);
+                    setNoProducts(null);
+                  }}
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-navy/30" />
+              <input
+                type="search"
+                placeholder="Search by business name…"
+                value={term}
+                onChange={(e) => setTerm(e.target.value)}
+                className="h-10 w-full rounded-lg border border-surface-border bg-white pl-9 pr-3 text-sm text-navy"
+              />
+              {term && debounced && (
+                <ul className="absolute left-0 right-0 top-full z-10 mt-1 max-h-56 overflow-y-auto rounded-lg border border-surface-border bg-white shadow-dropdown">
+                  {shown.length === 0 && (
+                    <li className="px-3 py-2 text-sm text-navy/70">No customers found.</li>
+                  )}
+                  {shown.slice(0, 8).map((c: MemoCustomer) => (
+                    <li key={c.id}>
+                      <button
+                        type="button"
+                        className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm text-navy hover:bg-surface-raised"
+                        onClick={() => {
+                          setPicked(c);
+                          setTerm("");
+                          setDebounced("");
+                        }}
+                      >
+                        {c.businessName}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
+          {picked && (
+            <>
+              <div className="flex gap-1 rounded-lg bg-surface-raised p-1">
+                {modes.products && modeButton("products", "Products")}
+                {modes.amount && modeButton("amount", "Just an amount")}
+              </div>
+              {!modes.products && modes.amount && (
+                <p className="text-sm text-navy/70">
+                  Products need Orders access. Ask your manager.
+                </p>
+              )}
+              {noProducts && noProducts !== "unknown" && eff === "amount" && (
+                <p role="status" className="text-sm text-navy/80">
+                  {NO_PRODUCTS_WORDS[noProducts](name)}
+                </p>
+              )}
+
+              {eff === "amount" ? (
+                <CreditAmountPane
+                  customer={{
+                    id: picked.id,
+                    businessName: name,
+                    openBalance: openBalance != null ? Number(openBalance) : undefined,
+                  }}
+                  onCancel={onClose}
+                  onCreated={(id) => {
+                    onClose();
+                    onSuccess(id);
+                  }}
+                />
+              ) : (
+                <>
+                  <InlineReturnSection
+                    customerId={picked.id}
+                    customerName={name}
+                    resetToken={seq}
+                    quoteMutation={quoteMutation}
+                    copy={SECTION_COPY}
+                    onStateChange={(s) => {
+                      reasonRef.current = s.captureReason;
+                      setSec(s);
+                    }}
+                  />
+                  {products.map((l) => (
+                    <div key={l.productId} className="space-y-1 text-sm text-navy">
+                      <label className="flex items-center gap-2 max-lg:min-h-11">
+                        <input
+                          type="checkbox"
+                          checked={ticked(l.productId, l.reason)}
+                          onChange={(e) =>
+                            setShelf((s) => ({ ...s, [l.productId]: e.target.checked }))
+                          }
+                        />
+                        Back on the shelf
+                        <span className="sr-only">{` ${l.productName}`}</span>
+                      </label>
+                      {chunksOf(l.productId).some((c) => c.neverSold) && (
+                        <p>{`${name} hasn't bought this from you. No tax, not added to stock.`}</p>
+                      )}
+                      {chunksOf(l.productId).some((c) => c.leftToCredit === 0) && (
+                        <>
+                          <p className="font-medium">Already credited</p>
+                          <Input
+                            label={`Why credit ${l.productName} again (required)`}
+                            value={again[l.productId] ?? ""}
+                            onChange={(e) =>
+                              setAgain((a) => ({ ...a, [l.productId]: e.target.value }))
+                            }
+                          />
+                        </>
+                      )}
+                    </div>
+                  ))}
+                  {raised && (
+                    <p role="alert" className="text-sm text-danger">
+                      You can lower this price, not raise it. To give more, use{" "}
+                      <button
+                        type="button"
+                        data-testid="price-raise-switch"
+                        className="font-medium underline"
+                        onClick={() => setMode("amount")}
+                      >
+                        Just an amount
+                      </button>
+                      .
+                    </p>
+                  )}
+                  {confirmNew && (
+                    <div className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3">
+                      <p className="text-sm text-navy">
+                        {`${name} hasn't bought ${neverSold.map((l) => l.productName).join(", ")} from you. Give ${quote ? fmt(quote.total) : ""} credit anyway?`}
+                      </p>
+                      <div className="flex justify-end gap-2">
+                        <Button variant="secondary" onClick={() => setConfirmNew(false)}>
+                          Back
+                        </Button>
+                        <Button onClick={send}>Yes, give credit</Button>
+                      </div>
+                    </div>
+                  )}
+                  {malformed && (
+                    <p role="alert" className="text-sm text-danger">
+                      {QUOTE_ERROR}
+                    </p>
+                  )}
+                  {error && (
+                    <p role="alert" className="text-sm text-danger">
+                      {error}
+                    </p>
+                  )}
+                </>
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </Modal>
+  );
+}

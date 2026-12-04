@@ -55,6 +55,7 @@ export function useLiveReturnQuote({
   sourceOrderId,
   editingOrderId,
   enabled = true,
+  quoteMutation,
 }: {
   lines: InlineReturnLineDraft[];
   customerId: string;
@@ -63,8 +64,11 @@ export function useLiveReturnQuote({
   editingOrderId?: string;
   /** False = the host is not ready (no carrying order yet) or the draft is locked: nothing is asked. */
   enabled?: boolean;
+  /** B1660 PR-3b: another quote route (the credit memo's). Omitted = the gated inline quote, as always. */
+  quoteMutation?: ReturnType<typeof useInlineReturnQuote>;
 }): LiveReturnQuote {
-  const mutation = useInlineReturnQuote();
+  const own = useInlineReturnQuote();
+  const mutation = quoteMutation ?? own;
   const request = React.useMemo(
     () => buildQuoteRequest(customerId, lines, undefined, sourceOrderId, editingOrderId),
     [customerId, lines, sourceOrderId, editingOrderId],

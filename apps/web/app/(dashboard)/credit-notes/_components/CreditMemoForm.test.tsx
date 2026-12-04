@@ -1,0 +1,470 @@
+import * as React from "react";
+import { act } from "react";
+import { readFileSync } from "fs";
+import { join } from "path";
+import { fireEvent, renderWithProviders, screen } from "@/test-utils/render";
+import { InlineReturnSection } from "../../returns/_components/InlineReturnSection";
+import { CreditMemoForm } from "./CreditMemoForm";
+import type { CreditMemoQuote, CreditMemoQuoteChunk } from "@/lib/api/credit-memos";
+
+/**
+ * B1660 PR-3b: the "New credit memo" form. The API (PR-3a's POST /credit-memos/quote and POST /credit-memos) is mocked at the
+ * hook boundary; time is faked so the 350 ms quote debounce is exact. Numbers in the quote are the server's: the form shows them.
+ */
+const DEBOUNCE = 350;
+
+const mockQuoteMutate = jest.fn();
+const mockCreateMutate = jest.fn();
+const mockInlineQuoteMutate = jest.fn();
+const mockCnMutate = jest.fn();
+jest.mock("@/lib/api/credit-memos", () => ({
+  useCreditMemoQuote: () => ({ mutate: mockQuoteMutate, isPending: false }),
+  useCreateCreditMemo: () => ({ mutate: mockCreateMutate, isPending: false }),
+}));
+jest.mock("@/lib/api/inline-returns", () => ({
+  useInlineReturnQuote: () => ({ mutate: mockInlineQuoteMutate, isPending: false }),
+}));
+
+let mockSavedMemo: unknown;
+jest.mock("@/lib/api/credit-notes", () => ({
+  ...jest.requireActual("@/lib/api/credit-notes"),
+  useCreateCreditNote: () => ({ mutate: mockCnMutate, isPending: false }),
+  useCreditNote: (id: string) => ({ data: id ? mockSavedMemo : undefined }),
+}));
+jest.mock("@/lib/api/orders", () => ({ useOrder: () => ({ data: undefined }) }));
+jest.mock("@/lib/api/customers", () => ({
+  useCustomers: () => ({ data: { data: [] } }),
+  useCustomer: () => ({ data: undefined }),
+}));
+jest.mock("@/lib/api/invoices", () => ({
+  useInvoices: () => ({ data: { data: [] } }),
+  useInvoice: () => ({ data: undefined }),
+}));
+const WIDGET = { id: "prod-1", name: "Widget", unit: "each", unitsPerBox: null };
+const GADGET = { id: "prod-2", name: "Gadget", unit: "each", unitsPerBox: null };
+jest.mock("@/lib/api/products", () => ({
+  useProducts: () => ({ data: { data: [WIDGET, GADGET] } }),
+}));
+let mockDenied: string[];
+jest.mock("@/lib/api/my-permissions", () => ({ useDeniedGroups: () => mockDenied }));
+let mockRole: string | undefined;
+jest.mock("@/lib/auth-context", () => ({
+  ...jest.requireActual("@/lib/auth-context"),
+  useOptionalAuth: () => (mockRole ? { user: { role: mockRole } } : null),
+}));
+
+const ACME = { id: "cust-1", businessName: "Acme" };
+
+function chunk(over: Partial<CreditMemoQuoteChunk> = {}): CreditMemoQuoteChunk {
+  return {
+    sourceOrderId: "order-1",
+    sourceInvoiceItemId: "inv-item-1",
+    sourceOrderItemId: "order-item-1",
+    productId: "prod-1",
+    pieces: 5,
+    subtotal: 100,
+    taxAmount: 25.08,
+    categoryTax: 0,
+    priceSource: "SOURCE_INVOICE",
+    unitPrice: 2,
+    neverSold: false,
+    sourceInvoiceNumber: "INV-104",
+    leftToCredit: 5,
+    restockDefault: true,
+    ...over,
+  };
+}
+
+function memoQuote(over: Partial<CreditMemoQuote> = {}, c: Partial<CreditMemoQuoteChunk> = {}) {
+  return {
+    chunks: [chunk(c)],
+    subtotal: 100,
+    taxAmount: 25.08,
+    categoryTax: 0,
+    total: 125.08,
+    productBreakdown: {},
+    canRefund: false,
+    paidInFull: false,
+    paidMethods: [],
+    paidWithStoreCredit: false,
+    customerIsWalkIn: false,
+    carryingOrderId: "order-carry",
+    noProductsReason: null,
+    ...over,
+  } as CreditMemoQuote;
+}
+
+/** What the next quote answers; a test replaces it. */
+let nextQuote: (dto: { reason?: string }) => CreditMemoQuote;
+
+beforeEach(() => {
+  jest.useFakeTimers();
+  jest.clearAllMocks();
+  mockDenied = [];
+  mockRole = undefined;
+  mockSavedMemo = undefined;
+  nextQuote = () => memoQuote();
+  mockQuoteMutate.mockImplementation((dto, opts) => opts?.onSuccess?.(nextQuote(dto)));
+});
+afterEach(() => {
+  jest.useRealTimers();
+});
+
+function renderForm(props: Partial<React.ComponentProps<typeof CreditMemoForm>> = {}) {
+  const onSuccess = jest.fn();
+  const onClose = jest.fn();
+  renderWithProviders(
+    <CreditMemoForm open onClose={onClose} onSuccess={onSuccess} customer={ACME} {...props} />,
+  );
+  return { onSuccess, onClose };
+}
+function wait(ms: number) {
+  act(() => {
+    jest.advanceTimersByTime(ms);
+  });
+}
+async function addProduct(name = "Widget", term = name.slice(0, 3).toLowerCase()) {
+  fireEvent.change(screen.getByLabelText(/add another product/i), { target: { value: term } });
+  fireEvent.click(await screen.findByRole("button", { name }));
+  wait(DEBOUNCE);
+}
+const qtyInputs = () => screen.getAllByLabelText(/^pieces$/i) as HTMLInputElement[];
+function setQty(value: string, index = 0) {
+  fireEvent.change(qtyInputs()[index], { target: { value } });
+}
+const giveButton = () => screen.getByRole("button", { name: /^give .*credit$|^give credit$/i });
+const shelfTicks = () => screen.queryAllByLabelText(/back on the shelf/i) as HTMLInputElement[];
+const mode = (name: string, pressed?: boolean) =>
+  screen.getByRole("button", { name, ...(pressed === undefined ? {} : { pressed }) });
+
+describe("test 1: opens on Products, customer prefilled", () => {
+  it("is titled 'New credit memo', on Products, with Acme as a chip and no customer search", () => {
+    renderForm();
+    expect(screen.getByText("New credit memo")).toBeTruthy();
+    expect(mode("Products", true)).toBeTruthy();
+    expect(screen.getByText("Acme")).toBeTruthy();
+    expect(screen.queryByPlaceholderText(/search by business name/i)).toBeNull();
+  });
+
+  it("without a prefilled customer it asks for one with the search box", () => {
+    renderForm({ customer: undefined });
+    expect(screen.getByPlaceholderText(/search by business name/i)).toBeTruthy();
+  });
+});
+
+describe("test 2: the button shows the quote's total", () => {
+  it("reads 'Give $125.08 credit' from the quote, re-quotes on a change, and waits while pending", async () => {
+    renderForm();
+    await addProduct();
+    expect(giveButton().textContent).toBe("Give $125.08 credit");
+    expect((giveButton() as HTMLButtonElement).disabled).toBe(false);
+    expect(mockQuoteMutate).toHaveBeenCalledTimes(1);
+
+    setQty("7"); // the lines changed: no quote for them yet
+    expect(
+      (screen.getByRole("button", { name: /^give credit$/i }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    wait(DEBOUNCE);
+    expect(mockQuoteMutate).toHaveBeenCalledTimes(2);
+    expect(giveButton().textContent).toBe("Give $125.08 credit");
+  });
+
+  it("has no money arithmetic in CreditMemoForm.tsx", () => {
+    const source = readFileSync(join(__dirname, "CreditMemoForm.tsx"), "utf8")
+      .replace(/import \* as/g, "import as")
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/\/\/.*$/gm, "")
+      .replace(/"(?:[^"\\\n]|\\.)*"/g, '""')
+      .replace(/`(?:[^`\\]|\\.)*`/g, "``");
+    expect(source).not.toMatch(/\*/);
+    expect(source).not.toMatch(/toFixed|parseFloat|Math\.|\.reduce\(/);
+    expect(source).not.toMatch(/\b(quote|chunk|c|cn|memo)\??\.\w+\s*[-+]\s*\w/);
+  });
+});
+
+describe("test 3: save posts the memo routes only", () => {
+  it("posts POST /credit-memos once with orderId = carryingOrderId and STORE_CREDIT; no order is asked", async () => {
+    renderForm();
+    await addProduct();
+    expect(screen.queryByText(/carrying order|which order/i)).toBeNull();
+    fireEvent.click(giveButton());
+    fireEvent.click(giveButton());
+    expect(mockCreateMutate).toHaveBeenCalledTimes(1);
+    expect(mockCreateMutate.mock.calls[0][0]).toMatchObject({
+      customerId: "cust-1",
+      orderId: "order-carry",
+      resolution: "STORE_CREDIT",
+      items: [{ productId: "prod-1", pieces: 1 }],
+    });
+    expect(mockCreateMutate.mock.calls[0][0].returnKey).toBeTruthy();
+    expect(mockQuoteMutate).toHaveBeenCalled();
+    expect(mockInlineQuoteMutate).not.toHaveBeenCalled();
+  });
+});
+
+describe("test 4: Back on the shelf", () => {
+  it("follows the reason until the clerk touches it, is kept after that, and shows on every line", async () => {
+    renderForm();
+    await addProduct("Widget");
+    await addProduct("Gadget");
+    expect(shelfTicks()).toHaveLength(2);
+    expect(shelfTicks().every((t) => t.checked)).toBe(true);
+
+    fireEvent.change(screen.getByLabelText("Why?"), { target: { value: "DAMAGED" } });
+    expect(shelfTicks().every((t) => !t.checked)).toBe(true);
+
+    fireEvent.click(shelfTicks()[0]); // the clerk's own tick
+    fireEvent.change(screen.getByLabelText("Why?"), { target: { value: "QUALITY_ISSUE" } });
+    expect(shelfTicks()[0].checked).toBe(true);
+    expect(shelfTicks()[1].checked).toBe(false);
+  });
+
+  it("sends each line's tick and says so on the done line", async () => {
+    mockSavedMemo = { id: "cn-1", amount: 125.08, amountUsed: 0 };
+    renderForm();
+    await addProduct();
+    fireEvent.click(giveButton());
+    expect(mockCreateMutate.mock.calls[0][0].items[0].restock).toBe(true);
+    act(() =>
+      mockCreateMutate.mock.calls[0][1].onSuccess({
+        id: "ret-1",
+        orderId: "order-carry",
+        customerId: "cust-1",
+        creditNoteId: "cn-1",
+      }),
+    );
+    expect(screen.getByText(/back in stock/i)).toBeTruthy();
+  });
+
+  it("says 'Not added to stock.' when no line is ticked", async () => {
+    mockSavedMemo = { id: "cn-1", amount: 125.08, amountUsed: 0 };
+    renderForm();
+    await addProduct();
+    fireEvent.click(shelfTicks()[0]);
+    fireEvent.click(giveButton());
+    act(() =>
+      mockCreateMutate.mock.calls[0][1].onSuccess({
+        id: "ret-1",
+        orderId: "order-carry",
+        customerId: "cust-1",
+        creditNoteId: "cn-1",
+      }),
+    );
+    expect(screen.getByText("Not added to stock.")).toBeTruthy();
+  });
+});
+
+describe("test 5: a product the customer never bought", () => {
+  it("says so as soon as the line is quoted, and the save goes through a confirm", async () => {
+    nextQuote = () =>
+      memoQuote({}, { neverSold: true, leftToCredit: null, restockDefault: false, taxAmount: 0 });
+    renderForm();
+    await addProduct();
+    expect(
+      screen.getByText("Acme hasn't bought this from you. No tax, not added to stock."),
+    ).toBeTruthy();
+    fireEvent.click(giveButton());
+    expect(mockCreateMutate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /yes, give credit/i }));
+    expect(mockCreateMutate).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("test 6: already credited in full", () => {
+  it("is flagged and needs a typed reason before it can be saved", async () => {
+    nextQuote = () => memoQuote({}, { leftToCredit: 0 });
+    renderForm();
+    await addProduct();
+    expect(screen.getByText("Already credited")).toBeTruthy();
+    expect((giveButton() as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText(/why credit widget again/i), {
+      target: { value: "Customer rang to say the second box was bad too" },
+    });
+    expect((giveButton() as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(giveButton());
+    expect(mockCreateMutate.mock.calls[0][0].items[0].alreadyReturnedReason).toBe(
+      "Customer rang to say the second box was bad too",
+    );
+  });
+});
+
+describe("TEST A: leftToCredit null is not 'already credited'", () => {
+  it("only the chunk at 0 asks for a reason; the null chunk saves with none", async () => {
+    nextQuote = () => {
+      const q = memoQuote({}, { leftToCredit: 0 });
+      q.chunks.push(chunk({ productId: "prod-2", leftToCredit: null }));
+      return q;
+    };
+    renderForm();
+    await addProduct("Widget");
+    await addProduct("Gadget");
+    expect(screen.getAllByText("Already credited")).toHaveLength(1);
+    expect(screen.queryByLabelText(/why credit gadget again/i)).toBeNull();
+    fireEvent.change(screen.getByLabelText(/why credit widget again/i), {
+      target: { value: "Rang to say it was bad" },
+    });
+    expect((giveButton() as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("a null chunk alone is never blocked", async () => {
+    nextQuote = () => memoQuote({}, { leftToCredit: null });
+    renderForm();
+    await addProduct();
+    expect(screen.queryByText("Already credited")).toBeNull();
+    expect((giveButton() as HTMLButtonElement).disabled).toBe(false);
+  });
+});
+
+describe("test 7: nothing to credit by product", () => {
+  it("NO_SALES lands on 'Just an amount' and says why", async () => {
+    nextQuote = () => memoQuote({ carryingOrderId: null, noProductsReason: "NO_SALES" });
+    renderForm();
+    await addProduct();
+    expect(mode("Just an amount", true)).toBeTruthy();
+    expect(
+      screen.getByText("Acme has no sales yet, so there are no products to credit."),
+    ).toBeTruthy();
+  });
+
+  it("ORDERLESS_INVOICES says the credit is an amount only", async () => {
+    nextQuote = () => memoQuote({ carryingOrderId: null, noProductsReason: "ORDERLESS_INVOICES" });
+    renderForm();
+    await addProduct();
+    expect(
+      screen.getByText(
+        "Acme's invoices have no stock behind them, so this credit is an amount only.",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("TEST B: a quote with no carryingOrderId key is a failed quote: Save stays off, the error shows, no switch", async () => {
+    nextQuote = () => {
+      const q = memoQuote();
+      delete q.carryingOrderId;
+      delete q.noProductsReason;
+      return q;
+    };
+    renderForm();
+    await addProduct();
+    expect(screen.getByText("Couldn't work out the credit. Please try again.")).toBeTruthy();
+    expect(mode("Products", true)).toBeTruthy();
+    expect(
+      (screen.getByRole("button", { name: /^give.*credit$/i }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+});
+
+describe("test 8: who sees what", () => {
+  it("offers both modes with every group held (the add-on is not consulted)", () => {
+    renderForm();
+    expect(mode("Products")).toBeTruthy();
+    expect(mode("Just an amount")).toBeTruthy();
+  });
+
+  it("Orders denied: no Products, and the line says why", () => {
+    mockDenied = ["ORDERS"];
+    renderForm();
+    expect(screen.queryByRole("button", { name: "Products" })).toBeNull();
+    expect(screen.getByText("Products need Orders access. Ask your manager.")).toBeTruthy();
+    expect(mode("Just an amount", true)).toBeTruthy();
+  });
+
+  it("Finance denied: neither mode is offered", () => {
+    mockDenied = ["FINANCE"];
+    renderForm();
+    expect(screen.queryByRole("button", { name: "Products" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Just an amount" })).toBeNull();
+  });
+});
+
+describe("test 9: Just an amount", () => {
+  async function fillAmount(amount: string, openBalance?: number) {
+    renderForm({ customer: { ...ACME, openBalance } });
+    fireEvent.click(mode("Just an amount"));
+    fireEvent.change(screen.getByPlaceholderText("0.00"), { target: { value: amount } });
+    fireEvent.change(screen.getByPlaceholderText(/reason/i), { target: { value: "Goodwill" } });
+    fireEvent.click(screen.getByRole("button", { name: /^continue$/i }));
+  }
+
+  it("confirms 'Give Acme $708.00 credit?' and posts today's POST /credit-notes unchanged", async () => {
+    await fillAmount("708", 1000);
+    expect(screen.getByText("Give Acme $708.00 credit?")).toBeTruthy();
+    expect(screen.queryByText(/more than Acme owes/i)).toBeNull();
+    expect(mockCnMutate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /^give credit$/i }));
+    expect(mockCnMutate).toHaveBeenCalledTimes(1);
+    expect(mockCnMutate.mock.calls[0][0]).toMatchObject({
+      customerId: "cust-1",
+      amount: 708,
+      reason: "Goodwill",
+    });
+    expect(mockCreateMutate).not.toHaveBeenCalled();
+  });
+
+  it("above the open balance the confirm adds 'This is more than Acme owes ($500.00).'", async () => {
+    await fillAmount("708", 500);
+    expect(screen.getByText("This is more than Acme owes ($500.00).")).toBeTruthy();
+  });
+});
+
+describe("test 10: the done line", () => {
+  const saved = {
+    id: "ret-1",
+    orderId: "order-carry",
+    customerId: "cust-1",
+    creditNoteId: "cn-1",
+  };
+  async function save() {
+    renderForm();
+    await addProduct();
+    fireEvent.click(giveButton());
+    act(() => mockCreateMutate.mock.calls[0][1].onSuccess(saved));
+  }
+
+  it("reads the saved memo: credit given, what came off, what is on the account", async () => {
+    mockSavedMemo = { id: "cn-1", amount: 125.08, amountUsed: 100 };
+    await save();
+    expect(screen.getByText(/\$125\.08 credit given\./)).toBeTruthy();
+    expect(screen.getByText(/\$100\.00 came off/)).toBeTruthy();
+    expect(screen.getByText(/\$25\.08 is on Acme's account\./)).toBeTruthy();
+  });
+
+  it("with nothing applied it says 'It's on Acme's account.' and links to the memo to use it", async () => {
+    mockSavedMemo = { id: "cn-1", amount: 125.08, amountUsed: 0 };
+    await save();
+    expect(screen.getByText(/It's on Acme's account\./)).toBeTruthy();
+    expect(screen.queryByText(/came off/)).toBeNull();
+    expect(screen.getByRole("link", { name: "Use on an invoice" }).getAttribute("href")).toBe(
+      "/credit-notes/cn-1",
+    );
+  });
+});
+
+describe("test 13: a price above the quoted price", () => {
+  it("is refused before save with the way out, and the control switches to 'Just an amount'", async () => {
+    mockRole = "OPERATOR";
+    renderForm();
+    await addProduct();
+    fireEvent.click(screen.getByRole("button", { name: /options for widget/i }));
+    fireEvent.change(screen.getByLabelText(/^credit price$/i), { target: { value: "3" } });
+    expect(
+      screen.getByText(/You can lower this price, not raise it\. To give more, use/),
+    ).toBeTruthy();
+    expect(
+      (screen.getByRole("button", { name: /^give.*credit$/i }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    fireEvent.click(screen.getByTestId("price-raise-switch"));
+    expect(mode("Just an amount", true)).toBeTruthy();
+  });
+});
+
+describe("the seam: InlineReturnSection without quoteMutation", () => {
+  it("still posts the gated /returns/inline/quote hook, not the memo one", async () => {
+    renderWithProviders(<InlineReturnSection customerId="cust-1" />);
+    fireEvent.change(screen.getByLabelText(/add another product/i), { target: { value: "wid" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Widget" }));
+    wait(DEBOUNCE);
+    expect(mockInlineQuoteMutate).toHaveBeenCalledTimes(1);
+    expect(mockQuoteMutate).not.toHaveBeenCalled();
+  });
+});
