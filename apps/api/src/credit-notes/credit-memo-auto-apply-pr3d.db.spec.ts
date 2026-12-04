@@ -35,6 +35,8 @@ import { MessagingService } from "../messaging/messaging.service";
 import { StorageService } from "../storage/storage.service";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
+import { commissionBase } from "../sales-agents/commission-math";
+import { buildAccountStatement } from "../customers/account-statement";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import { EstimatesService } from "../estimates/estimates.service";
 import { NumberingService } from "../import/numbering.service";
@@ -329,6 +331,42 @@ describeDb("B1660 PR-3d: a new credit memo is used on the oldest unpaid invoices
     expect(memo.applied.remaining).toBe(0);
     const pays = await activePaymentsFor(memo.id);
     expect(pays.every((p: any) => p.autoApplied === true)).toBe(true);
+  }, 30_000);
+
+  it("T6: the credit is counted once everywhere - memo $40 applied to INV-n $100: invoice 60, credit 0, owed after credit 60, commission base 60", async () => {
+    const { tenantId, customerId } = await seedTenant("t6", true);
+    const invN = await seedInvoice(tenantId, customerId, 100, { ageDays: 1 });
+    const memo = await giveMemo(tenantId, customerId, 40, invN);
+    expect(memo.applied.applications.map((a: any) => a.applied)).toEqual([40]);
+
+    const customer = await prisma.customer.findUnique({ where: { id: customerId } });
+    const statement = await tenantCtx.run(tenantId, () =>
+      buildAccountStatement(prisma, customer as any, { staff: true, now: new Date() }),
+    );
+    // wrong values: 20 (credit counted twice: once on the invoice, again as available credit) or 100 (never applied)
+    expect(statement.openBalance).toBe(60);
+    expect(statement.creditAvailable).toBe(0);
+    expect(statement.afterCredit).toBe(60);
+    expect((await owed(invN)).balance).toBe(60);
+
+    const inv = await prisma.invoice.findUnique({
+      where: { id: invN },
+      include: { payments: true },
+    });
+    const creditApplied = inv!.payments
+      .filter((p: any) => p.status === "PAID" && p.method === "CREDIT_NOTE")
+      .reduce((s: number, p: any) => s + Number(p.amount), 0);
+    expect(creditApplied).toBe(40); // one CREDIT_NOTE payment, not two
+    const base = (applied: number) =>
+      commissionBase({
+        subtotal: 100,
+        discount: 0,
+        total: 100,
+        cashCollected: 0,
+        creditApplied: applied,
+        nsfFees: 0,
+      });
+    expect(base(creditApplied)).toBe(60); // base falls by the $40 once (not 20, not 100)
   }, 30_000);
 
   it("T2: OFF - the same data: nothing moves", async () => {
