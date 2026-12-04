@@ -802,6 +802,7 @@ describe("PickupCompleteDialog — the global error toast", () => {
     "COUNTER_COMPLETE_UNAVAILABLE",
     "ORDER_ON_ACTIVE_RUN",
     "ORDER_RUN_LINK_CHANGED",
+    "ORDER_INVOICES_NEED_REVIEW", // B1659: the dialog's box + Open invoice link, never the generic toast beside it
   ])("%s: the dialog's own copy shows and NO global toast fires", async (code) => {
     toast.mockClear();
     post.mockRejectedValueOnce({ response: { status: 409, data: { code } } });

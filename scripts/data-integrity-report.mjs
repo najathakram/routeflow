@@ -364,8 +364,10 @@ const CHECKS = [
       WHERE x."creditNoteId" IS NOT NULL AND cn.id IS NULL ${t}`,
   },
   // B1660 PR-10: four checks on a credit memo vs the return it backs (1 amount drift, 2 live return/VOID memo, 3 CANCELLED
-  // return/live memo, 4 memo cut by an invoice void). Checks 1 and 2 skip a memo whose source invoice is VOID (the F09/B66
-  // path, reported by check 4 instead). Link = Return.creditNoteId (no FK, CreditNote has no return column).
+  // return/live memo, 4 memo cut by an invoice void). Check 1 skips only what an invoice void can explain (a memo on a VOID
+  // invoice whose amount is BELOW refundAmount, the F09/B66 cut, reported by check 4); an above-refund or NULL-refund memo on a
+  // VOID invoice is plain drift and reports in check 1 (`IS TRUE` keeps a NULL refundAmount from excluding it). Check 2 skips
+  // every memo on a VOID invoice (check 4 reports those). Link = Return.creditNoteId (no FK, CreditNote has no return column).
   // Every writer sets Return.refundAmount to the memo's amount (STANDARD: claimRefund + credit-notes.service.ts, INLINE:
   // inline-returns.service.ts issueCreditInTx), so refundAmount is the figure a memo is compared to, in cents. A held
   // INLINE return has no memo yet (creditNoteId NULL) and is outside all four.
@@ -373,7 +375,7 @@ const CHECKS = [
     name: "return-memo-amount-drift",
     severity: "high",
     explain:
-      "a live return's credit memo amount differs from Return.refundAmount (cents); a NULL refundAmount on a memo-linked live return counts as drift. Old rows with a NULL refundAmount will show up as drift on the first run against a production-sized database: expect them as legacy noise, and read the verbose row's refund_amount=null to tell them apart from a real amount difference",
+      "a live return's credit memo amount differs from Return.refundAmount (cents); a NULL refundAmount on a memo-linked live return counts as drift. Skips only what an invoice void can explain (a memo on a VOID invoice whose amount is BELOW refundAmount, reported by return-memo-cut-by-invoice-void); an above-refund or NULL-refund memo on a VOID invoice is plain drift and reports here. Old rows with a NULL refundAmount will show up as drift on the first run against a production-sized database: expect them as legacy noise, and read the verbose row's refund_amount=null to tell them apart from a real amount difference",
     sql: (t) => `
       SELECT x.id, x.status, cn.id AS credit_note_id, cn.amount::float8 AS memo_amount,
              x."refundAmount"::float8 AS refund_amount
@@ -383,7 +385,7 @@ const CHECKS = [
         AND cn.status <> 'VOID'
         AND x.status NOT IN ('CANCELLED','REJECTED')
         AND round(cn.amount::numeric, 2) IS DISTINCT FROM round(x."refundAmount"::numeric, 2)
-        AND NOT EXISTS (SELECT 1 FROM "Invoice" i WHERE i.id = cn."invoiceId" AND i.status = 'VOID') ${t}`,
+        AND NOT (EXISTS (SELECT 1 FROM "Invoice" i WHERE i.id = cn."invoiceId" AND i.status = 'VOID') AND (round(cn.amount::numeric, 2) < round(x."refundAmount"::numeric, 2)) IS TRUE) ${t}`,
   },
   {
     name: "return-live-memo-void",
@@ -418,7 +420,7 @@ const CHECKS = [
     name: "return-memo-cut-by-invoice-void",
     severity: "medium",
     explain:
-      "an invoice void voided or capped this return's credit memo (F09/B66); the return still records the full refund",
+      "an invoice void voided or capped this return's credit memo (F09/B66); the return still records the full refund. Since B1664 the void refuses this, so a row here was cut before B1664: undo the return to clear it",
     sql: (t) => `
       SELECT x.id, x.status, cn.id AS credit_note_id, cn.status AS cn_status, cn."invoiceId" AS invoice_id,
              cn.amount::float8 AS memo_amount, x."refundAmount"::float8 AS refund_amount
