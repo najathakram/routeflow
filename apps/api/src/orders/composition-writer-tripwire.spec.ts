@@ -183,6 +183,11 @@ const REGISTRY: Record<string, Entry> = {
     reason:
       "B1659: writes only InvoiceItem.orderItemId (the provenance link) on existing rows; no qty, price or composition column",
   },
+  "invoices/invoice-line-relink.ts::relinkFromNonLiveLines": {
+    kind: "exempt",
+    reason:
+      "B1659 PR-B: moves only InvoiceItem.orderItemId (a link to a cancelled line becomes its live pair) on existing rows; no qty, price or composition column",
+  },
   "invoices/update-from-order.ts::write": {
     kind: "exempt",
     reason:
