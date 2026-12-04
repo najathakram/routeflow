@@ -8913,7 +8913,11 @@ describe("OrdersService", () => {
         },
       ]);
 
-      await service.approveChangeRequestAtStop("cr-1", operatorPayload, "looked fine at the door");
+      await service.approveChangeRequestAtStop(
+        "cr-1",
+        operatorPayload as never,
+        "looked fine at the door",
+      );
 
       expect(invoicesService.reconcileOrderDraftInvoice).toHaveBeenCalledWith("ord-1", {
         basis: "order",
