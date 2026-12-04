@@ -225,6 +225,7 @@ import {
   isSoleBillingDraftIn,
   placeUnbilledLinesFor,
 } from "./invoice-partition";
+import { assertSendInStep, isOrderInStep } from "./invoice-order-match";
 import { loadResyncInputs } from "./resync-plan";
 import { writtenOffInvoiceOf } from "./written-off-rule";
 import { issueDateStamp, addCalendarDays, startOfCalendarDay } from "../common/calendar-date";
@@ -2500,7 +2501,8 @@ export class InvoicesService {
       if (
         collectRaw?.value === "true" &&
         !isPostDeliveryOrderStatus((order as any).status) &&
-        !(await hasOpenReviewBlock(this.prisma, order.id, tenantId)) // SA-1124 PR-1b: a flagged order stays DRAFT
+        !(await hasOpenReviewBlock(this.prisma, order.id, tenantId)) && // SA-1124 PR-1b: a flagged order stays DRAFT
+        (await isOrderInStep(this.prisma.forTenant(), order.id)) // B1659: so does one out of step with its order
       ) {
         // Update by primary key of the row this method just created for this tenant —
         // safe without a tenant filter (the id came from our own create), and the
@@ -3301,6 +3303,7 @@ export class InvoicesService {
           if (!locked) throw new NotFoundException("Invoice not found");
           const refusal = sendRefusal(locked.status, emailSent);
           if (refusal) throw new BadRequestException(refusal);
+          await assertSendInStep(tx, locked, emailSent); // B1659: the one gate on the locked row, every caller
           const nextStatus = nextSentStatus(locked.status);
           // SA-857: the ONE gate for money on a send. Only the DRAFT -> SENT issue settles order credits and runs the
           // oldest-first sweep; a re-send (Email again) of an issued invoice is a copy and moves no money.

@@ -1,0 +1,576 @@
+/**
+ * B1659 (HIGH, money; panel decision 2026-12-04, O2 AMENDED, PR-A): an order edit after delivery that its invoices
+ * cannot follow is refused BEFORE any write (409 ORDER_INVOICES_NEED_REVIEW). On master the edit saved, the order's
+ * total moved, and its invoice silently stayed behind: the in-place restatement bailed (an unlinked order line), or was
+ * skipped (part invoiced) while the invoice lacked the lines the skip assumes are linked.
+ *
+ * The rule lives in ONE home (invoices/invoice-order-match.ts, `orderInvoiceReach`): REACHES and PART_IN_STEP save,
+ * NO_INVOICE saves, OUT_OF_STEP refuses. Guards (A-4 to A-8) pin the shapes that must keep saving, and the written-off
+ * refusal (B1607) that must keep winning.
+ *
+ * Real Postgres, a REAL OrdersService AND a REAL InvoicesService (the b1607-written-off-resync.db.spec.ts harness).
+ * Collected only by jest.db.config.js.
+ * SAFETY: one throwaway `qa-b1659-<run>` tenant approved by `assertTestTenant`; `afterAll` deletes exactly the rows
+ * this run created. Dummy data only.
+ */
+jest.mock("../notifications/notifications.service", () => ({
+  NotificationsService: jest.fn().mockImplementation(() => ({})),
+}));
+
+import { randomUUID } from "crypto";
+import { PrismaClient } from "@prisma/client";
+import { PrismaPg } from "@prisma/adapter-pg";
+import { Pool } from "pg";
+import { Logger } from "@nestjs/common";
+import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
+import { PrismaService } from "../prisma/prisma.service";
+import { TenantContextService } from "../tenant/tenant-context.service";
+import { EncryptionService } from "../common/encryption.service";
+import { SystemConfigService } from "../system-config/system-config.service";
+import { OrdersService } from "./orders.service";
+import type { JwtPayload } from "../auth/jwt-payload.interface";
+import { InvoicesService } from "../invoices/invoices.service";
+import { writeOffInvoice } from "../invoices/invoice-write-off";
+import { OUT_OF_STEP_EDIT_COPY } from "../invoices/invoice-order-match";
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
+
+/** An order line: a catalog product unless `custom` names a free-text line. 10.00 each. */
+type Line = { qty: number; invoicedQty: number; delivered?: number; custom?: string };
+/** An invoice line: billing order line `line` (linked, or unlinked when `linked` is false), or a hand-added fee. */
+type Item = { line: number; qty: number; linked?: boolean } | { fee: string; amount: number };
+type Inv = { status: "DRAFT" | "SENT"; items: Item[] };
+
+describeDb("B1659: a post-delivery order edit its invoices cannot follow is refused", () => {
+  let pool: Pool;
+  let raw: PrismaClient;
+  let prisma: PrismaService;
+  let tenantCtx: TenantContextService;
+  let orders: any;
+  const run = randomUUID().slice(0, 8);
+  const slug = assertTestTenant(`qa-b1659-${run}`, "b1659-order-edit-invoice-sync.db.spec.ts");
+  let tenantId = "";
+  let customerId = "";
+  let adminUserId = "";
+  let operatorUserId = "";
+  let driverUserId = "";
+  let driverId = "";
+  const userIds: string[] = [];
+  const productIds: string[] = [];
+  const orderIds: string[] = [];
+  const routeIds: string[] = [];
+  const runIds: string[] = [];
+
+  const principal = (role: string, sub: string): JwtPayload =>
+    ({
+      sub,
+      username: `${role}-${run}`,
+      role,
+      status: "ACTIVE",
+      forcePasswordChange: false,
+      tenantId,
+      tenantSlug: slug,
+    }) as JwtPayload;
+  const admin = () => principal("TENANT_ADMIN", adminUserId);
+  const operator = () => principal("OPERATOR", operatorUserId);
+  const driver = () => principal("DRIVER", driverUserId);
+  const edit = (orderId: string, dto: any, who: JwtPayload = operator()) =>
+    tenantCtx.run(tenantId, () => orders.updateOrderItems(orderId, dto, who));
+
+  async function product(): Promise<string> {
+    const p = await raw.product.create({
+      data: {
+        name: `b1659 cola ${run} #${productIds.length + 1}`,
+        unit: "ea",
+        pricePerUnit: "10.00",
+        currentStock: "90",
+        tenantId,
+      },
+    });
+    productIds.push(p.id);
+    return p.id;
+  }
+
+  /** SA-429: the driver's own IN_PROGRESS run and a PENDING stop, so a driver may edit the order. */
+  async function driverStop(): Promise<{ routeRunId: string; routeRunStopId: string }> {
+    const route = await raw.route.create({
+      data: { name: `b1659 route ${run}-${routeIds.length}`, tenantId } as any,
+    });
+    routeIds.push(route.id);
+    const routeStop = await raw.routeStop.create({
+      data: { tenantId, routeId: route.id, stopNumber: 1, customerId } as any,
+    });
+    const rr = await raw.routeRun.create({
+      data: {
+        tenantId,
+        routeId: route.id,
+        scheduledDate: new Date("2026-12-04T00:00:00.000Z"),
+        status: "IN_PROGRESS" as any,
+        driverId,
+      },
+    });
+    runIds.push(rr.id);
+    const stop = await raw.routeRunStop.create({
+      data: {
+        tenantId,
+        routeRunId: rr.id,
+        routeStopId: routeStop.id,
+        stopNumber: 1,
+        status: "PENDING" as any,
+      } as any,
+    });
+    return { routeRunId: rr.id, routeRunStopId: stop.id };
+  }
+
+  async function fixture(opts: {
+    status: string;
+    lines: Line[];
+    invoices: Inv[];
+    onRun?: boolean;
+  }) {
+    const pids: Array<string | null> = [];
+    for (const l of opts.lines) pids.push(l.custom ? null : await product());
+    const total = opts.lines.reduce((s, l) => s + l.qty * 10, 0).toFixed(2);
+    const o = await raw.order.create({
+      data: {
+        customerId,
+        tenantId,
+        status: opts.status as any,
+        subtotal: total,
+        total,
+        ...(opts.onRun ? await driverStop() : {}),
+        lineItems: {
+          create: opts.lines.map((l, k) => ({
+            tenantId,
+            productId: pids[k],
+            ...(l.custom ? { name: l.custom } : {}),
+            qty: l.qty,
+            deliveredQty: l.delivered ?? 0,
+            invoicedQty: l.invoicedQty,
+            unitPrice: "10.00",
+            subtotal: (l.qty * 10).toFixed(2),
+          })),
+        },
+      },
+      include: { lineItems: true },
+    });
+    orderIds.push(o.id);
+    const lis = opts.lines.map((l, k) =>
+      o.lineItems.find((li) => (l.custom ? li.name === l.custom : li.productId === pids[k]))!,
+    );
+    for (let k = 0; k < opts.lines.length; k += 1) {
+      const delivered = opts.lines[k].delivered ?? 0;
+      if (delivered <= 0) continue;
+      await raw.deliveryMutation.create({
+        data: {
+          orderId: o.id,
+          orderItemId: lis[k].id,
+          productId: pids[k],
+          routeRunStopId: null,
+          driverId: null,
+          type: "DELIVERED",
+          quantityDelivered: delivered,
+          note: "OFFICE_MARKED",
+          tenantId,
+        },
+      });
+    }
+    const invs: Array<{ id: string; invoiceNumber: string }> = [];
+    for (const spec of opts.invoices) {
+      const items = spec.items.map((it) =>
+        "fee" in it
+          ? {
+              tenantId,
+              orderItemId: null,
+              productId: null,
+              description: it.fee,
+              qty: 1,
+              unitPrice: it.amount.toFixed(2),
+              subtotal: it.amount.toFixed(2),
+            }
+          : {
+              tenantId,
+              orderItemId: it.linked === false ? null : lis[it.line].id,
+              productId: pids[it.line],
+              description: opts.lines[it.line].custom ?? "cola",
+              qty: it.qty,
+              unitPrice: "10.00",
+              subtotal: (it.qty * 10).toFixed(2),
+            },
+      );
+      const sum = items.reduce((s, it) => s + Number(it.subtotal), 0).toFixed(2);
+      invs.push(
+        await raw.invoice.create({
+          data: {
+            tenantId,
+            customerId,
+            orderId: o.id,
+            invoiceNumber: `INV-B1659-${randomUUID().slice(0, 8)}`,
+            status: spec.status,
+            subtotal: sum,
+            total: sum,
+            items: { create: items } as any,
+          },
+        }),
+      );
+    }
+    return { o, lis, invs, extraProductId: await product() };
+  }
+
+  /** Everything an edit could write: the order header, its lines, its invoices and items, and its revisions. */
+  const snapshot = async (orderId: string) => ({
+    order: await raw.order.findUniqueOrThrow({
+      where: { id: orderId },
+      select: { subtotal: true, total: true, status: true },
+    }),
+    lines: await raw.orderItem.findMany({ where: { orderId }, orderBy: { id: "asc" } }),
+    invoices: await raw.invoice.findMany({ where: { orderId }, orderBy: { id: "asc" } }),
+    items: await raw.invoiceItem.findMany({
+      where: { invoice: { orderId } },
+      orderBy: { id: "asc" },
+    }),
+    revisions: await raw.orderRevision.count({ where: { orderId } }),
+  });
+
+  /** The edit's outcome as data, so a red run prints what happened instead of only "resolved". */
+  const outcome = (p: Promise<unknown>) =>
+    p.then(
+      () => ({ refused: false, status: null, code: null, message: null }),
+      (e: any) => ({
+        refused: true,
+        status: e?.status ?? null,
+        code: e?.response?.code ?? null,
+        message: e?.response?.message ?? e?.message ?? null,
+      }),
+    );
+  const refusedAs = (message: string) => ({
+    refused: true,
+    status: 409,
+    code: "ORDER_INVOICES_NEED_REVIEW",
+    message,
+  });
+  const saved = { refused: false, status: null, code: null, message: null };
+  const money = async (id: string) =>
+    Number((await raw.invoice.findUniqueOrThrow({ where: { id } })).total).toFixed(2);
+  const orderTotal = async (id: string) =>
+    Number((await raw.order.findUniqueOrThrow({ where: { id } })).total).toFixed(2);
+
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: requireLocalDatabaseUrl() });
+    raw = new PrismaClient({ adapter: new PrismaPg(pool) });
+    tenantCtx = new TenantContextService();
+    prisma = new PrismaService(tenantCtx);
+    await prisma.$connect();
+    const systemConfig = new SystemConfigService(
+      prisma,
+      new EncryptionService({ get: () => undefined } as any),
+    );
+    const anyMethod = new Proxy(
+      {},
+      { get: (_t, prop) => (prop === "then" || typeof prop === "symbol" ? undefined : jest.fn()) },
+    );
+    const invoices: any = Object.assign(Object.create(InvoicesService.prototype), {
+      prisma,
+      creditNotes: { settleOrderCreditsInTx: async () => ({ applied: 0, unapplied: 0 }) },
+      authority: { can: async () => false },
+      ledger: anyMethod,
+      gateway: anyMethod,
+      commissionEngine: { syncInvoiceCommissionSafe: async () => undefined },
+      logger: new Logger("b1659-invoices"),
+    });
+    orders = Object.assign(Object.create(OrdersService.prototype), {
+      prisma,
+      gateway: { emitOrderStatusChanged: jest.fn(), emitOrderCreated: jest.fn() },
+      systemConfig,
+      entitlements: { hasFlag: async () => true },
+      sellingRestrictions: {
+        getPolicy: async () => ({ enabled: false, addressPrecedence: "BILLING_FIRST" }),
+        assertLinesSellable: async () => undefined,
+      },
+      authGuard: { assertAuthorizedOrThrow: async () => undefined },
+      promotionsService: { activeForCatalog: async () => [] },
+      tenantCtx,
+      invoicesService: invoices,
+      logger: new Logger(OrdersService.name),
+      inlineReturns: {},
+      creditNotes: {
+        settleOrderCreditsInTx: async () => ({ applied: 0, unapplied: 0 }),
+        previewOrderCreditRelease: async () => [],
+        releaseOrderCreditsInTx: async () => undefined,
+      },
+      notifications: {
+        sendToCustomer: jest.fn().mockResolvedValue(undefined),
+        sendToUser: jest.fn().mockResolvedValue(1),
+      },
+      messaging: { notifyEvent: jest.fn().mockResolvedValue(undefined) },
+      oversellReader: { read: async () => false },
+    });
+    tenantId = (await raw.tenant.create({ data: { slug, name: `b1659 ${slug}` } })).id;
+    const user = async (role: string, tag: string) => {
+      const u = await raw.user.create({
+        data: {
+          email: `${tag}-${run}@example.test`,
+          username: `${tag}-${run}`,
+          role,
+          tenantId,
+        } as any,
+      });
+      userIds.push(u.id);
+      return u.id;
+    };
+    adminUserId = await user("TENANT_ADMIN", "a");
+    operatorUserId = await user("OPERATOR", "o");
+    driverUserId = await user("DRIVER", "d");
+    driverId = (await raw.driver.create({ data: { userId: driverUserId, tenantId } as any })).id;
+    customerId = (
+      await raw.customer.create({
+        data: {
+          userId: await user("CUSTOMER", "c"),
+          businessName: "Acme Retail",
+          contactName: "Tester",
+          tenantId,
+        },
+      })
+    ).id;
+  }, 120_000);
+
+  afterAll(async () => {
+    await raw.auditLog.deleteMany({ where: { tenantId } });
+    await raw.invoiceWriteOffEvent.deleteMany({ where: { tenantId } });
+    await raw.deliveryMutation.deleteMany({ where: { orderId: { in: orderIds } } });
+    await raw.invoicePayment.deleteMany({ where: { invoice: { orderId: { in: orderIds } } } });
+    await raw.invoiceItem.deleteMany({ where: { invoice: { orderId: { in: orderIds } } } });
+    await raw.invoice.deleteMany({ where: { orderId: { in: orderIds } } });
+    await raw.orderRevision.deleteMany({ where: { orderId: { in: orderIds } } });
+    await raw.orderItem.deleteMany({ where: { orderId: { in: orderIds } } });
+    await raw.order.deleteMany({ where: { id: { in: orderIds } } });
+    await raw.routeRunStop.deleteMany({ where: { routeRunId: { in: runIds } } });
+    await raw.routeRun.deleteMany({ where: { id: { in: runIds } } });
+    await raw.routeStop.deleteMany({ where: { routeId: { in: routeIds } } });
+    await raw.route.deleteMany({ where: { id: { in: routeIds } } });
+    await raw.driver.deleteMany({ where: { tenantId } });
+    await raw.stockMovement.deleteMany({ where: { productId: { in: productIds } } });
+    await raw.product.deleteMany({ where: { id: { in: productIds } } });
+    await raw.customer.deleteMany({ where: { tenantId } });
+    await raw.user.deleteMany({ where: { id: { in: userIds } } });
+    await raw.tenant.deleteMany({ where: { id: tenantId } });
+    await prisma?.$disconnect();
+    await raw?.$disconnect();
+    await pool?.end();
+  }, 120_000);
+
+  it("A-1 prod shape: a later edit of an order whose sole DRAFT has unlinked product lines is refused", async () => {
+    // Part invoiced (skip true): line 1's 4 are billed on the DRAFT, but by a line that lost its link.
+    const { o, invs, extraProductId } = await fixture({
+      status: "OUT_FOR_DELIVERY",
+      lines: [
+        { qty: 6, invoicedQty: 6 },
+        { qty: 4, invoicedQty: 0 },
+      ],
+      invoices: [
+        {
+          status: "DRAFT",
+          items: [
+            { line: 0, qty: 6 },
+            { line: 1, qty: 4, linked: false },
+          ],
+        },
+      ],
+    });
+    const before = await snapshot(o.id);
+    const res = await outcome(
+      edit(o.id, { replaceAll: false, items: [{ productId: extraProductId, qty: 5 }] }, admin()),
+    );
+    // Wrong value on master: saved; order 150.00, invoice 100.00, the new line invoicedQty 0.
+    expect({ res, invoice: await money(invs[0].id), order: await orderTotal(o.id) }).toEqual({
+      res: refusedAs(OUT_OF_STEP_EDIT_COPY.staff),
+      invoice: "100.00",
+      order: "100.00",
+    });
+    expect(await snapshot(o.id)).toEqual(before);
+  }, 60_000);
+
+  it("A-2 first edit: every held line fully invoiced, one invoice product line unlinked: refused", async () => {
+    const { o, extraProductId } = await fixture({
+      status: "DELIVERED",
+      lines: [
+        { qty: 10, invoicedQty: 10, delivered: 10 },
+        { qty: 3, invoicedQty: 3, delivered: 3 },
+      ],
+      invoices: [
+        {
+          status: "DRAFT",
+          items: [
+            { line: 0, qty: 10 },
+            { line: 1, qty: 3, linked: false },
+          ],
+        },
+      ],
+    });
+    const before = await snapshot(o.id);
+    const res = await outcome(
+      edit(o.id, { replaceAll: false, items: [{ productId: extraProductId, qty: 2 }] }),
+    );
+    expect(res).toEqual(refusedAs(OUT_OF_STEP_EDIT_COPY.staff));
+    expect(await snapshot(o.id)).toEqual(before);
+  }, 60_000);
+
+  it("A-3 the driver adds a line on the poisoned order: refused in the driver's words", async () => {
+    const { o, extraProductId } = await fixture({
+      status: "OUT_FOR_DELIVERY",
+      onRun: true,
+      lines: [
+        { qty: 6, invoicedQty: 6 },
+        { qty: 4, invoicedQty: 0 },
+      ],
+      invoices: [
+        {
+          status: "DRAFT",
+          items: [
+            { line: 0, qty: 6 },
+            { line: 1, qty: 4, linked: false },
+          ],
+        },
+      ],
+    });
+    const before = await snapshot(o.id);
+    const res = await outcome(
+      edit(o.id, { replaceAll: false, items: [{ productId: extraProductId, qty: 1 }] }, driver()),
+    );
+    expect(res).toEqual(refusedAs(OUT_OF_STEP_EDIT_COPY.driver));
+    expect(await snapshot(o.id)).toEqual(before);
+  }, 60_000);
+
+  it("A-4 guard: a partly delivered route order, drop-1 invoice SENT and linked, the driver edits a drop-2 line: saved", async () => {
+    const { o, lis, invs } = await fixture({
+      status: "PARTIALLY_DELIVERED",
+      onRun: true,
+      lines: [
+        { qty: 6, invoicedQty: 6, delivered: 6 },
+        { qty: 4, invoicedQty: 0 },
+      ],
+      invoices: [{ status: "SENT", items: [{ line: 0, qty: 6 }] }],
+    });
+    const res = await outcome(
+      edit(o.id, { replaceAll: false, items: [{ id: lis[1].id, qty: 3 }] }, driver()),
+    );
+    expect({ res, invoice: await money(invs[0].id) }).toEqual({ res: saved, invoice: "60.00" });
+    const edited = await raw.orderItem.findUniqueOrThrow({ where: { id: lis[1].id } });
+    expect(Number(edited.qty)).toBe(3); // the remainder billed at delivery carries the edited quantity
+  }, 60_000);
+
+  it("A-5 guard: a part-billed order whose SENT invoice has a hand-added fee line: saved", async () => {
+    const { o, extraProductId } = await fixture({
+      status: "PARTIALLY_DELIVERED",
+      lines: [
+        { qty: 6, invoicedQty: 6, delivered: 6 },
+        { qty: 4, invoicedQty: 0 },
+      ],
+      invoices: [
+        {
+          status: "SENT",
+          items: [
+            { line: 0, qty: 6 },
+            { fee: "Delivery fee", amount: 5 },
+          ],
+        },
+      ],
+    });
+    const res = await outcome(
+      edit(o.id, { replaceAll: false, items: [{ productId: extraProductId, qty: 1 }] }),
+    );
+    expect(res).toEqual(saved);
+  }, 60_000);
+
+  it("A-6 guard: a lone 6-of-10 partial DRAFT, all linked, staff adds a line: saved, the DRAFT unchanged", async () => {
+    const { o, invs, extraProductId } = await fixture({
+      status: "PARTIALLY_DELIVERED",
+      lines: [{ qty: 10, invoicedQty: 6, delivered: 6 }],
+      invoices: [{ status: "DRAFT", items: [{ line: 0, qty: 6 }] }],
+    });
+    const res = await outcome(
+      edit(o.id, { replaceAll: false, items: [{ productId: extraProductId, qty: 2 }] }),
+    );
+    expect({ res, draft: await money(invs[0].id) }).toEqual({ res: saved, draft: "60.00" });
+  }, 60_000);
+
+  it("A-7 guard: a mirror DRAFT, all linked, staff adds a line after delivery: saved and the DRAFT follows", async () => {
+    const { o, invs, extraProductId } = await fixture({
+      status: "DELIVERED",
+      lines: [{ qty: 10, invoicedQty: 10, delivered: 10 }],
+      invoices: [{ status: "DRAFT", items: [{ line: 0, qty: 10 }] }],
+    });
+    const res = await outcome(
+      edit(o.id, { replaceAll: false, items: [{ productId: extraProductId, qty: 2 }] }),
+    );
+    const added = await raw.orderItem.findFirstOrThrow({
+      where: { orderId: o.id, productId: extraProductId },
+    });
+    expect({
+      res,
+      draft: await money(invs[0].id),
+      order: await orderTotal(o.id),
+      addedInvoiced: Number(added.invoicedQty),
+    }).toEqual({ res: saved, draft: "120.00", order: "120.00", addedInvoiced: 2 });
+  }, 60_000);
+
+  it("A-8 guard: a written-off invoice plus an unlinked line: the written-off refusal wins", async () => {
+    const { o, invs, extraProductId } = await fixture({
+      status: "OUT_FOR_DELIVERY",
+      lines: [
+        { qty: 4, invoicedQty: 4 },
+        { qty: 2, invoicedQty: 2 },
+      ],
+      invoices: [
+        {
+          status: "SENT",
+          items: [
+            { line: 0, qty: 4 },
+            { line: 1, qty: 2, linked: false },
+          ],
+        },
+      ],
+    });
+    await tenantCtx.run(tenantId, () =>
+      writeOffInvoice(
+        { prisma, commissionEngine: { syncInvoiceCommissionSafe: async () => undefined } },
+        { id: invs[0].id, status: "SENT" as any, orderId: o.id },
+        { reason: "uncollectable" } as any,
+        adminUserId,
+      ),
+    );
+    const res = await outcome(
+      edit(o.id, { replaceAll: false, items: [{ productId: extraProductId, qty: 1 }] }),
+    );
+    expect(res.code).toBe("INVOICE_ALREADY_WRITTEN_OFF");
+  }, 60_000);
+
+  it("A-9 (F1) a custom order line whose invoice line lost its link counts as an order line: refused", async () => {
+    const { o, invs, extraProductId } = await fixture({
+      status: "DELIVERED",
+      lines: [
+        { qty: 10, invoicedQty: 10, delivered: 10 },
+        { qty: 5, invoicedQty: 5, delivered: 5, custom: "Custom tray" },
+      ],
+      invoices: [
+        {
+          status: "DRAFT",
+          items: [
+            { line: 0, qty: 10 },
+            { line: 1, qty: 5, linked: false },
+          ],
+        },
+      ],
+    });
+    const before = await snapshot(o.id);
+    const res = await outcome(
+      edit(o.id, { replaceAll: false, items: [{ productId: extraProductId, qty: 1 }] }),
+    );
+    expect({ res, invoice: await money(invs[0].id) }).toEqual({
+      res: refusedAs(OUT_OF_STEP_EDIT_COPY.staff),
+      invoice: "150.00", // never order total + 50.00
+    });
+    expect(await snapshot(o.id)).toEqual(before);
+  }, 60_000);
+});
