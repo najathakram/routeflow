@@ -30,6 +30,7 @@ import {
   UFO_REASON_COPY,
   UFO_DRY_CHOICE_MISSING_COPY,
   UFO_DRY_STILL_OUT_OF_STEP_COPY,
+  UFO_FEE_ONLY_COPY,
   UFO_NOT_ALLOWED_COPY,
   UFO_UNIT_AWARE_COPY,
   updateFromOrderCopy,
@@ -208,6 +209,12 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
   const nothingToDo = !!p && !refusal && choosable.length === 0 && willAdd.length === 0;
   const matches = nothingToDo && outOfStepVerdict(p) === false;
   const nothingToChoose = nothingToDo && !matches;
+  // R-1544 note 11: in step on the server's word, but a refused edit sits behind it and only a hand-added fee is left.
+  const feeOnly =
+    edit &&
+    matches &&
+    fees.length > 0 &&
+    rows.every((r) => r.kind === "MATCH" || r.kind === "KEPT_FEE");
   const choose = (key: string, c: UpdateFromOrderChoice) => setChoices((s) => ({ ...s, [key]: c }));
   const keepAll = () =>
     setChoices((s) => ({
@@ -304,6 +311,10 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
             </Link>
           )}
         </div>
+      ) : feeOnly ? (
+        <p data-testid="ufo-fee-only" className="text-sm text-navy">
+          {UFO_FEE_ONLY_COPY}
+        </p>
       ) : matches ? (
         <p className="text-sm text-navy">This invoice already matches its order.</p>
       ) : (

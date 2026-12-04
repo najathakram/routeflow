@@ -20,7 +20,7 @@ const mockRefetch = jest.fn();
 const mockSend = jest.fn();
 let mockPending = false;
 let mockRefusal: UpdateFromOrderPreview["refusal"] = null;
-let mockRows: "mixed" | "match" | "groups" | "addOnly" | "priceOnly" = "mixed";
+let mockRows: "mixed" | "match" | "feeOnly" | "groups" | "addOnly" | "priceOnly" = "mixed";
 // L3: on a part-covered order Keep invoice writes no money back, so the server reports delta 0 and no lowering.
 let mockPartCovered = false;
 let mockPreviewError: unknown = null;
@@ -72,31 +72,44 @@ function preview(choices: LineChoices): UpdateFromOrderPreview {
       ? [row(COLA, "DIFFERS", "Acme Cola 12", fig(10, 3), fig(10, 5), both, choices, true)]
       : mockRows === "match"
         ? [row("order:oi-7", "MATCH", "Acme Soda", fig(1, 2), fig(1, 2), [], choices)]
-        : mockRows === "addOnly"
-          ? [row("order:oi-3", "WILL_ADD", "Acme Water", null, fig(4, 2.5), [], choices)]
-          : mockRows === "groups"
-            ? [
-                {
-                  ...row(GRP, "GROUP", "Acme Juice", fig(3, 5), fig(2, 6), ["USE_ORDER"], choices),
-                  invoiceLines: [fig(1, 5), fig(2, 5)],
-                },
-                row(
-                  EXTRA,
-                  "UNPAIRED",
-                  "Acme Ice",
-                  fig(1, 3),
-                  null,
-                  ["KEEP_AS_EXTRA", "REMOVE"],
-                  choices,
-                ),
-              ]
-            : [
-                // Chips first, so "lowered lines first" is a real reorder.
-                row(CHIPS, "DIFFERS", "Acme Chips", fig(3, 4), fig(1, 4), both, choices),
-                row(COLA, "DIFFERS", "Acme Cola 12", fig(2, 10), fig(5, 10), both, choices, true),
-                row("order:oi-3", "WILL_ADD", "Acme Water", null, fig(4, 2.5), [], choices),
-                row("invoice:ii-5", "KEPT_FEE", "Delivery fee", fig(1, 5), null, [], choices),
-              ];
+        : mockRows === "feeOnly"
+          ? [
+              row("order:oi-7", "MATCH", "Acme Soda", fig(1, 2), fig(1, 2), [], choices),
+              row("invoice:ii-5", "KEPT_FEE", "Delivery fee", fig(1, 5), null, [], choices),
+            ]
+          : mockRows === "addOnly"
+            ? [row("order:oi-3", "WILL_ADD", "Acme Water", null, fig(4, 2.5), [], choices)]
+            : mockRows === "groups"
+              ? [
+                  {
+                    ...row(
+                      GRP,
+                      "GROUP",
+                      "Acme Juice",
+                      fig(3, 5),
+                      fig(2, 6),
+                      ["USE_ORDER"],
+                      choices,
+                    ),
+                    invoiceLines: [fig(1, 5), fig(2, 5)],
+                  },
+                  row(
+                    EXTRA,
+                    "UNPAIRED",
+                    "Acme Ice",
+                    fig(1, 3),
+                    null,
+                    ["KEEP_AS_EXTRA", "REMOVE"],
+                    choices,
+                  ),
+                ]
+              : [
+                  // Chips first, so "lowered lines first" is a real reorder.
+                  row(CHIPS, "DIFFERS", "Acme Chips", fig(3, 4), fig(1, 4), both, choices),
+                  row(COLA, "DIFFERS", "Acme Cola 12", fig(2, 10), fig(5, 10), both, choices, true),
+                  row("order:oi-3", "WILL_ADD", "Acme Water", null, fig(4, 2.5), [], choices),
+                  row("invoice:ii-5", "KEPT_FEE", "Delivery fee", fig(1, 5), null, [], choices),
+                ];
   const all = rows.every((r) => r.allowed.length === 0 || r.choice);
   const answer: UpdateFromOrderPreview = {
     invoiceId: "inv-1",
@@ -887,6 +900,26 @@ describe("Update from order sheet in an order edit (B1659 C2b, amendments 3 and 
     expect(screen.getByText("This invoice already matches its order.")).toBeInTheDocument();
     expect(dryRun).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Update invoice and save" })).toBeNull();
+  });
+
+  // R-1544 note 11 (quick-1430): a refusal whose plan is only MATCH and a hand-added fee, with the server saying in step, must not
+  // say "already matches" (it contradicts the refusal). It names the one real next step, and offers nothing to press but Close.
+  it("note 11: only MATCH and KEPT_FEE rows with outOfStep false: the fee sentence, Close only, no dry run", () => {
+    mockRows = "feeOnly";
+    mockOutOfStep = false;
+    openEdit({ commitLabel: "Update invoice and save" });
+    act(() => {
+      jest.advanceTimersByTime(400);
+    });
+    expect(screen.getByTestId("ufo-fee-only")).toHaveTextContent(
+      "This invoice has a charge added by hand that order changes can't update. Change the invoice itself.",
+    );
+    expect(screen.queryByText("This invoice already matches its order.")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Update invoice and save" })).toBeNull();
+    // the footer says Close, not Cancel (the dialog's own X is the other Close)
+    expect(screen.getAllByRole("button", { name: "Close" })).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(dryRun).not.toHaveBeenCalled();
   });
 
   it("shows the working state while a dry run is in flight, and Saving… while the save runs", async () => {

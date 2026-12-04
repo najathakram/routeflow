@@ -31,6 +31,13 @@ export const UFO_DRY_CHOICE_MISSING_COPY =
 export const UFO_DRY_STILL_OUT_OF_STEP_COPY =
   "These choices still leave the invoice out of step with the order. Change a choice, or close and edit the order.";
 
+/**
+ * R-1544 note 11: a refused edit whose plan is only MATCH rows and a hand-added fee, with the server saying in step. "Already
+ * matches" would contradict the refusal; the fee is the thing order changes can't reach.
+ */
+export const UFO_FEE_ONLY_COPY =
+  "This invoice has a charge added by hand that order changes can't update. Change the invoice itself.";
+
 /** Toast words for the three codes (C2-8); null for any other code. */
 export function updateFromOrderCopy(code: string, reason: unknown): string | null {
   if (code === API_ERROR_CODES.UPDATE_FROM_ORDER_STALE) return UFO_STALE_COPY;
