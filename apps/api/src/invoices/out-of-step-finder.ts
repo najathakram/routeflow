@@ -5,6 +5,7 @@
  * its invoices, and the invoice lines that bill its lines), so it is safe on the plain client and on `forTenant()`.
  * Output is ids, statuses and reason codes only: no names, no amounts.
  */
+import { InvoiceStatus } from "@prisma/client";
 import {
   orderInvoiceMismatch,
   type MismatchCode,
@@ -27,7 +28,7 @@ export interface OutOfStepReader {
   order: { findMany(args: object): Promise<unknown[]> };
 }
 
-const NOT_VOID = { status: { not: "VOID" } };
+const NOT_VOID = { status: { not: InvoiceStatus.VOID } }; // the Invoice's status, not a payment's
 
 function stateSelect(tenantId: string) {
   return {
