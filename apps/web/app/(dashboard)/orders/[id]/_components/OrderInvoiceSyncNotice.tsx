@@ -3,10 +3,21 @@
 import * as React from "react";
 import Link from "next/link";
 import { Button } from "@routeflow/ui/web";
-import type { UpdateFromOrderApply, UpdateFromOrderInvoiceBlock } from "@routeflow/types";
+import type {
+  UpdateFromOrderApply,
+  UpdateFromOrderInvoiceBlock,
+  UpdateFromOrderPreview,
+} from "@routeflow/types";
 import { useOptionalAuth } from "@/lib/auth-context";
 import { seesStaffControls } from "@/lib/default-unit-line";
-import { parseUpdateFromOrderError } from "@/lib/api/update-from-order";
+import {
+  dryRunOrderEdit,
+  invoicePreviewOf,
+  parseUpdateFromOrderError,
+  refusedRequestBody,
+  type LineChoices,
+  type OrderEditSource,
+} from "@/lib/api/update-from-order";
 import { UpdateFromOrderSheet } from "../../../invoices/[id]/_components/UpdateFromOrderSheet";
 
 /** Decision 2026-12-04 box 3, staff edit copy (fixed; never the server's text). */
@@ -21,7 +32,7 @@ const STAFF_COPY =
  * nothing. Drivers and buyers fall through to the global toast.
  */
 export function useOrderInvoiceSyncGuard(
-  order: { invoices?: Array<{ id: string; status: string }> } | undefined,
+  order: { id?: string; invoices?: Array<{ id: string; status: string }> } | undefined,
   editing = true,
   resave?: () => void,
 ) {
@@ -29,17 +40,34 @@ export function useOrderInvoiceSyncGuard(
   const [shown, setShown] = React.useState(false);
   const [sheetOpen, setSheetOpen] = React.useState(false);
   const [sheetError, setSheetError] = React.useState<unknown>(null);
+  // The refusal's own preview and request body: the sheet starts from the preview and each dry run re-sends the body.
+  const [refusal, setRefusal] = React.useState<{
+    preview: UpdateFromOrderPreview;
+    body: Record<string, unknown>;
+  } | null>(null);
   const blockRef = React.useRef<UpdateFromOrderInvoiceBlock | null>(null);
   const noticeRef = React.useRef<HTMLDivElement>(null);
   const live = (order?.invoices ?? []).filter((i) => i.status !== "VOID");
-  const drafts = live.filter((i) => i.status === "DRAFT");
-  const draftId = drafts.length === 1 ? drafts[0].id : null;
+  const orderId = order?.id;
+  const edit = React.useMemo<OrderEditSource | undefined>(
+    () =>
+      refusal && orderId
+        ? {
+            initialPreview: refusal.preview,
+            dryRun: (choices: LineChoices) =>
+              dryRunOrderEdit(orderId, refusal.body, refusal.preview.invoiceId, choices),
+          }
+        : undefined,
+    [refusal, orderId],
+  );
+  const draftId = edit?.initialPreview.invoiceId ?? null;
 
   React.useEffect(() => {
     if (editing) return;
     setShown(false);
     setSheetOpen(false);
     setSheetError(null);
+    setRefusal(null);
   }, [editing]);
   React.useEffect(() => {
     if (shown) noticeRef.current?.scrollIntoView?.({ block: "center", behavior: "smooth" });
@@ -55,8 +83,11 @@ export function useOrderInvoiceSyncGuard(
   const capture = (err: unknown): boolean => {
     if (!ownsToast(err)) return false;
     if (needsReview(err)) {
+      const preview = invoicePreviewOf(err);
+      const body = refusedRequestBody(err);
+      setRefusal(preview && body ? { preview, body } : null);
       setShown(true);
-      setSheetOpen(draftId !== null);
+      setSheetOpen(!!preview && !!body);
       setSheetError(null);
     } else setSheetError(err);
     return true;
@@ -108,6 +139,7 @@ export function useOrderInvoiceSyncGuard(
           commitLabel="Update invoice and save"
           onCommit={onCommit}
           error={sheetError}
+          edit={edit}
         />
       )}
     </div>

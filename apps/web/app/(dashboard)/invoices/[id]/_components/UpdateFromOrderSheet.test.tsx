@@ -1,6 +1,10 @@
 import * as React from "react";
-import { fireEvent, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
-import type { UpdateFromOrderPreview, UpdateFromOrderRow } from "@routeflow/types";
+import { act, fireEvent, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
+import type {
+  UpdateFromOrderDryRunResult,
+  UpdateFromOrderPreview,
+  UpdateFromOrderRow,
+} from "@routeflow/types";
 import type { LineChoices } from "@/lib/api/update-from-order";
 
 /**
@@ -334,5 +338,160 @@ describe("Update from order review sheet (B1659 PR-C2)", () => {
       screen.getByText("Choose for every line first, then update the invoice."),
     ).toBeInTheDocument();
     expect(within(line(COLA)).getByRole("radio", { name: "Keep invoice" })).toBeChecked();
+  });
+});
+
+/**
+ * B1659 C2b, SA amendments 3 and 4: opened from a refused order edit the sheet starts from the 409's `invoicePreview` (the
+ * post-edit order total first), prices the clerk's choices with ONE debounced dry run of the edit, and confirms only on a
+ * preview built for exactly the current choices, sending the dry run's values.
+ */
+describe("Update from order sheet in an order edit (B1659 C2b, amendments 3 and 4)", () => {
+  const initial = (): UpdateFromOrderPreview => ({ ...preview({}), orderTotalNow: 99 });
+  const dryResult = (choices: LineChoices): UpdateFromOrderDryRunResult => ({
+    dryRun: true,
+    invoicePreview: {
+      ...preview(choices),
+      orderTotalNow: 99,
+      newInvoiceTotal: 80.5,
+      orderTotalAfter: 43,
+      updatedAt: "2026-12-04T01:05:00.000Z",
+    },
+    wouldRefuse: null,
+  });
+  let resolvers: Array<() => void> = [];
+  const dryRun = jest.fn(
+    (choices: LineChoices) =>
+      new Promise<UpdateFromOrderDryRunResult>((res) => {
+        resolvers.push(() => res(dryResult(choices)));
+      }),
+  );
+  const openEdit = (props: Partial<React.ComponentProps<typeof UpdateFromOrderSheet>> = {}) =>
+    open({ edit: { initialPreview: initial(), dryRun }, onCommit: jest.fn(), ...props });
+  const settle = async () => {
+    await act(async () => {
+      resolvers.splice(0).forEach((r) => r());
+    });
+  };
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    resolvers = [];
+    dryRun.mockClear();
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it("opens from the 409's preview, post-edit order total first, and asks for no other preview", () => {
+    openEdit();
+    expect(screen.getByTestId("ufo-order-total")).toHaveTextContent(
+      "Order total with your edit $99.00",
+    );
+    expect(dryRun).not.toHaveBeenCalled();
+    // The preview hook's own answer (order total 64) is not what the sheet shows.
+    expect(screen.queryByText(/\$64\.00/)).not.toBeInTheDocument();
+    expect(commit()).toBeDisabled();
+  });
+
+  it("Keep all fires one dry run and shows orderTotalAfter and the lowered lines first", async () => {
+    openEdit();
+    keepAll();
+    expect(dryRun).not.toHaveBeenCalled(); // debounced
+    act(() => {
+      jest.advanceTimersByTime(400);
+    });
+    expect(dryRun).toHaveBeenCalledTimes(1);
+    expect(dryRun).toHaveBeenCalledWith({ [COLA]: "KEEP_INVOICE", [CHIPS]: "KEEP_INVOICE" });
+    await settle();
+    const lowered = screen.getByTestId("ufo-order-lowered");
+    expect(lowered).toHaveTextContent("Order total $99.00 to $43.00");
+    expect(lowered).toHaveTextContent("Acme Cola 12");
+    const keys = screen.getAllByTestId(/^ufo-line-/).map((el) => el.dataset.testid);
+    expect(keys).toEqual([`ufo-line-${COLA}`, `ufo-line-${CHIPS}`]);
+  });
+
+  it("Confirm is disabled until the preview matches the current choices", async () => {
+    openEdit();
+    keepAll();
+    expect(commit()).toBeDisabled(); // answered, but no preview for these choices yet
+    act(() => {
+      jest.advanceTimersByTime(400);
+    });
+    expect(commit()).toBeDisabled(); // the dry run is in flight
+    await settle();
+    expect(commit()).toBeEnabled();
+    fireEvent.click(within(line(COLA)).getByRole("radio", { name: "Use order" }));
+    expect(commit()).toBeDisabled(); // the shown preview is for the old choices
+    act(() => {
+      jest.advanceTimersByTime(400);
+    });
+    await settle();
+    expect(dryRun).toHaveBeenCalledTimes(2);
+    expect(commit()).toBeEnabled();
+  });
+
+  it("Confirm sends the dry run's four values", async () => {
+    const onCommit = jest.fn();
+    openEdit({ onCommit });
+    keepAll();
+    act(() => {
+      jest.advanceTimersByTime(400);
+    });
+    await settle();
+    fireEvent.click(commit());
+    expect(onCommit).toHaveBeenCalledTimes(1);
+    expect(onCommit).toHaveBeenCalledWith({
+      choices: { [COLA]: "KEEP_INVOICE", [CHIPS]: "KEEP_INVOICE" },
+      expectedUpdatedAt: "2026-12-04T01:05:00.000Z",
+      expectedNewTotal: 80.5,
+      expectedOrderTotal: 43,
+    });
+  });
+
+  it("a dry run that would be refused keeps Confirm off and says why in fixed words", async () => {
+    dryRun.mockImplementationOnce(
+      (choices) =>
+        new Promise((res) => {
+          resolvers.push(() =>
+            res({ ...dryResult(choices), wouldRefuse: "UPDATE_FROM_ORDER_NOT_ALLOWED" as never }),
+          );
+        }),
+    );
+    openEdit();
+    keepAll();
+    act(() => {
+      jest.advanceTimersByTime(400);
+    });
+    await settle();
+    expect(commit()).toBeDisabled();
+    expect(screen.queryByText("RAW")).not.toBeInTheDocument();
+  });
+
+  it("a stale confirm brings a fresh preview in place and keeps the choices", async () => {
+    const { rerender } = openEdit();
+    keepAll();
+    act(() => {
+      jest.advanceTimersByTime(400);
+    });
+    await settle();
+    const fresh = {
+      ...dryResult({ [COLA]: "KEEP_INVOICE", [CHIPS]: "KEEP_INVOICE" }).invoicePreview,
+    };
+    rerender(
+      <UpdateFromOrderSheet
+        invoiceId="inv-1"
+        open
+        onClose={onClose}
+        onCommit={jest.fn()}
+        edit={{ initialPreview: initial(), dryRun }}
+        error={err409("UPDATE_FROM_ORDER_STALE", {
+          invoicePreview: { ...fresh, newInvoiceTotal: 81, updatedAt: "2026-12-04T01:09:00.000Z" },
+        })}
+      />,
+    );
+    expect(within(line(COLA)).getByRole("radio", { name: "Keep invoice" })).toBeChecked();
+    expect(screen.getByTestId("ufo-invoice-total")).toHaveTextContent("$81.00");
+    expect(commit()).toBeEnabled();
   });
 });

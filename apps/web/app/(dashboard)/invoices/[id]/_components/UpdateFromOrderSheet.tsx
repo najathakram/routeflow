@@ -9,14 +9,18 @@ import type {
   UpdateFromOrderFigures,
   UpdateFromOrderNextStep,
   UpdateFromOrderRefusal,
+  UpdateFromOrderRow,
 } from "@routeflow/types";
 import { fmt } from "@/lib/formatting";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import {
+  invoicePreviewOf,
   parseUpdateFromOrderError,
   useApplyUpdateFromOrder,
+  useOrderEditDryRun,
   useUpdateFromOrderPreview,
   type LineChoices,
+  type OrderEditSource,
 } from "@/lib/api/update-from-order";
 import { UFO_REASON_COPY, updateFromOrderCopy } from "@/lib/update-from-order-copy";
 
@@ -57,6 +61,13 @@ function Lines({ id, title, lines }: { id?: string; title: string; lines: string
   );
 }
 
+/** Every row that needs an answer has one (the dry run only speaks about refusals once the clerk has answered). */
+function rowsAnswered(p: { rows: UpdateFromOrderRow[] }, choices: LineChoices): boolean {
+  return p.rows
+    .filter((r) => CHOOSE.has(r.kind) && r.allowed.length > 0)
+    .every((r) => choices[r.key]);
+}
+
 export interface UpdateFromOrderSheetProps {
   invoiceId: string;
   open: boolean;
@@ -67,13 +78,21 @@ export interface UpdateFromOrderSheetProps {
   onCommit?: (body: UpdateFromOrderApply) => void;
   /** The combined save's refusal, kept on the open sheet (C2-11). */
   error?: unknown;
+  /**
+   * From a refused order edit (SA amendments 3 and 4): the 409's preview is the first screen and each set of choices is
+   * priced by one dry run of the edit, so the totals are the post-edit ones. Without it the sheet reads the invoice's
+   * own preview.
+   */
+  edit?: OrderEditSource;
 }
 
 export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
-  const { invoiceId, open, onClose, onUpdated, onCommit, error } = props;
+  const { invoiceId, open, onClose, onUpdated, onCommit, error, edit } = props;
   const [choices, setChoices] = React.useState<LineChoices>({});
   const [localError, setLocalError] = React.useState<unknown>(null);
-  const { data: p, refetch } = useUpdateFromOrderPreview(invoiceId, choices, open);
+  const standalone = useUpdateFromOrderPreview(invoiceId, choices, open && !edit);
+  const dry = useOrderEditDryRun(edit, choices, open);
+  const p = edit ? dry.preview : standalone.data;
   const apply = useApplyUpdateFromOrder(invoiceId);
 
   React.useEffect(() => {
@@ -81,11 +100,19 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
     setChoices({});
     setLocalError(null);
   }, [open]);
+  const { adopt } = dry;
+  const refetchStandalone = standalone.refetch;
+  const handled = React.useRef<unknown>(null); // each refusal is read once, whatever re-renders follow
   React.useEffect(() => {
-    if (parseUpdateFromOrderError(error)?.code === "UPDATE_FROM_ORDER_STALE") void refetch();
-  }, [error, refetch]);
+    if (!error || handled.current === error) return;
+    handled.current = error;
+    if (parseUpdateFromOrderError(error)?.code !== "UPDATE_FROM_ORDER_STALE") return;
+    const fresh = invoicePreviewOf(error); // the stale confirm's own fresh preview, kept in place
+    if (edit && fresh) adopt(fresh);
+    else if (!edit) void refetchStandalone();
+  }, [error, edit, adopt, refetchStandalone]);
 
-  const failure = parseUpdateFromOrderError(error ?? localError);
+  const failure = parseUpdateFromOrderError(error ?? localError ?? dry.error);
   const notAllowed = failure?.code === "UPDATE_FROM_ORDER_NOT_ALLOWED" ? failure.data : null;
   const refusal =
     p?.refusal ??
@@ -95,13 +122,16 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
           nextStep: (notAllowed.nextStep ?? null) as UpdateFromOrderNextStep | null,
         }
       : null);
+  const answered = !!p && rowsAnswered(p, choices);
   const message = failure
     ? notAllowed
       ? null
       : updateFromOrderCopy(failure.code, failure.data.reason)
-    : localError
-      ? genericToastCopy(localError)
-      : null;
+    : localError || dry.error
+      ? genericToastCopy(localError ?? dry.error)
+      : edit && dry.settled && dry.wouldRefuse && answered
+        ? genericToastCopy({ response: { status: 409, data: { code: dry.wouldRefuse } } })
+        : null;
 
   const rows = p?.rows ?? [];
   const choosable = rows
@@ -113,6 +143,8 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
   // The server's figures must be for THESE choices (a placeholder answer is for the previous ones).
   const ready =
     !!p &&
+    dry.settled &&
+    !dry.wouldRefuse &&
     p.newInvoiceTotal != null &&
     p.orderTotalAfter != null &&
     choosable.every((r) => choices[r.key] && r.choice === choices[r.key]);
@@ -141,7 +173,8 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
       onUpdated?.();
     } catch (e) {
       setLocalError(e);
-      if (parseUpdateFromOrderError(e)?.code === "UPDATE_FROM_ORDER_STALE") void refetch();
+      if (parseUpdateFromOrderError(e)?.code === "UPDATE_FROM_ORDER_STALE")
+        void refetchStandalone();
     }
   };
 
@@ -195,6 +228,11 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
         <p className="text-sm text-navy">This invoice already matches its order.</p>
       ) : (
         <div className="space-y-4 text-sm text-navy">
+          {edit && (
+            <p data-testid="ufo-order-total" className="font-medium">
+              Order total with your edit {fmt(p.orderTotalNow)}
+            </p>
+          )}
           {message && (
             <p role="alert" className="rounded-md bg-amber-50 p-3">
               {message}

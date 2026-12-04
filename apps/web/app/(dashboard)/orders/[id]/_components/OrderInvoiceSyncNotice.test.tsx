@@ -9,6 +9,10 @@ import { fireEvent, render, screen } from "@testing-library/react";
  * buyers never see the sheet.
  */
 let mockRole = "OPERATOR";
+const mockPatch = jest.fn();
+jest.mock("@/lib/api-client", () => ({
+  apiClient: { patch: (...a: unknown[]) => mockPatch(...a) },
+}));
 jest.mock("@/lib/auth-context", () => ({
   useOptionalAuth: () => ({ user: { role: mockRole } }),
 }));
@@ -17,6 +21,10 @@ jest.mock("../../../invoices/[id]/_components/UpdateFromOrderSheet", () => ({
     open: boolean;
     invoiceId: string;
     commitLabel?: string;
+    edit?: {
+      initialPreview: { invoiceId: string };
+      dryRun: (c: Record<string, string>) => Promise<unknown>;
+    };
     onCommit?: (b: unknown) => void;
     onClose: () => void;
     error?: { response?: { data?: { code?: string } } } | null;
@@ -25,6 +33,10 @@ jest.mock("../../../invoices/[id]/_components/UpdateFromOrderSheet", () => ({
       <div data-testid="ufo-sheet">
         {p.invoiceId}
         <span data-testid="ufo-error">{p.error?.response?.data?.code ?? ""}</span>
+        <span data-testid="ufo-edit-preview">{p.edit?.initialPreview.invoiceId ?? ""}</span>
+        <button onClick={() => void p.edit?.dryRun({ "order:oi-1": "KEEP_INVOICE" })}>
+          dry run
+        </button>
         <button onClick={() => p.onCommit?.(BLOCK)}>{p.commitLabel}</button>
         <button onClick={p.onClose}>close sheet</button>
       </div>
@@ -39,7 +51,21 @@ const BLOCK = {
   expectedNewTotal: 72,
   expectedOrderTotal: 72,
 };
+const PREVIEW = { invoiceId: "inv-1", orderTotalNow: 99 };
+// The refused request's own body rides on the axios error, so the dry run can re-send it with the block.
+const REFUSED_BODY = { items: ["typed"], expectedRevisionNumber: 3, ackSentRevert: true };
 const needReview = {
+  config: { data: JSON.stringify(REFUSED_BODY) },
+  response: {
+    status: 409,
+    data: {
+      code: "ORDER_INVOICES_NEED_REVIEW",
+      message: "RAW SERVER TEXT",
+      invoicePreview: PREVIEW,
+    },
+  },
+};
+const needReviewNoPreview = {
   response: {
     status: 409,
     data: { code: "ORDER_INVOICES_NEED_REVIEW", message: "RAW SERVER TEXT" },
@@ -52,14 +78,22 @@ let guardRef: ReturnType<typeof useOrderInvoiceSyncGuard>;
 // The page's save: one PATCH body per call, with the guard's block spread in (like sentEdit.ack()).
 const resave = jest.fn(() => sent.push({ items: ["typed"], ...guardRef.ack() }));
 
-function Harness({ invoices, editing = true }: { invoices: Inv[]; editing?: boolean }) {
-  const guard = useOrderInvoiceSyncGuard({ invoices }, editing, resave);
+function Harness({
+  invoices,
+  editing = true,
+  refusal = needReview,
+}: {
+  invoices: Inv[];
+  editing?: boolean;
+  refusal?: unknown;
+}) {
+  const guard = useOrderInvoiceSyncGuard({ id: "ord-1", invoices }, editing, resave);
   guardRef = guard;
   const [owned, setOwned] = React.useState<string>("");
   const fail = (err: unknown) => setOwned(`${guard.capture(err)}/${guard.ownsToast(err)}`);
   return (
     <div>
-      <button onClick={() => fail(needReview)}>save</button>
+      <button onClick={() => fail(refusal)}>save</button>
       <button onClick={() => fail(stale)}>combined refused</button>
       <span data-testid="owned">{owned}</span>
       {guard.node}
@@ -71,6 +105,9 @@ beforeEach(() => {
   jest.clearAllMocks();
   sent.length = 0;
   mockRole = "OPERATOR";
+  mockPatch.mockResolvedValue({
+    data: { dryRun: true, invoicePreview: PREVIEW, wouldRefuse: null },
+  });
 });
 
 describe("useOrderInvoiceSyncGuard (B1659 PR-C2)", () => {
@@ -97,6 +134,29 @@ describe("useOrderInvoiceSyncGuard (B1659 PR-C2)", () => {
     expect(screen.getByTestId("ufo-sheet")).toBeInTheDocument();
   });
 
+  it("C2b: the 409's invoicePreview opens the sheet in place, total-first, from the body (no second request)", () => {
+    render(<Harness invoices={[{ id: "inv-1", status: "DRAFT" }]} />);
+    fireEvent.click(screen.getByText("save"));
+    expect(screen.getByTestId("ufo-edit-preview")).toHaveTextContent("inv-1");
+    expect(mockPatch).not.toHaveBeenCalled();
+  });
+
+  it("C2b: a dry run re-sends the refused edit's own body with the dryRun block, and nothing is saved", async () => {
+    render(<Harness invoices={[{ id: "inv-1", status: "DRAFT" }]} />);
+    fireEvent.click(screen.getByText("save"));
+    fireEvent.click(screen.getByText("dry run"));
+    expect(mockPatch).toHaveBeenCalledTimes(1);
+    expect(mockPatch).toHaveBeenCalledWith("/orders/ord-1/items", {
+      ...REFUSED_BODY,
+      invoiceUpdate: {
+        invoiceId: "inv-1",
+        choices: { "order:oi-1": "KEEP_INVOICE" },
+        dryRun: true,
+      },
+    });
+    expect(resave).not.toHaveBeenCalled();
+  });
+
   it("C2-10: Update invoice and save sends ONE order save carrying the typed items and the invoiceUpdate block", () => {
     render(<Harness invoices={[{ id: "inv-1", status: "DRAFT" }]} />);
     fireEvent.click(screen.getByText("save"));
@@ -118,9 +178,10 @@ describe("useOrderInvoiceSyncGuard (B1659 PR-C2)", () => {
     expect(screen.getByTestId("ufo-error")).toHaveTextContent("UPDATE_FROM_ORDER_STALE");
   });
 
-  it("O-09: with no single draft to update, the next step is Open invoice, a working link", () => {
+  it("O-09: with no preview to review (no single draft), the next step is Open invoice, a working link", () => {
     render(
       <Harness
+        refusal={needReviewNoPreview}
         invoices={[
           { id: "inv-1", status: "SENT" },
           { id: "inv-2", status: "DRAFT" },

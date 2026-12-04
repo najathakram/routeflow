@@ -1,7 +1,9 @@
+import * as React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
   UpdateFromOrderApply,
   UpdateFromOrderChoice,
+  UpdateFromOrderDryRunResult,
   UpdateFromOrderPreview,
   UpdateFromOrderResult,
 } from "@routeflow/types";
@@ -59,4 +61,122 @@ export function parseUpdateFromOrderError(err: unknown) {
   return typeof code === "string" && code.startsWith("UPDATE_FROM_ORDER_")
     ? { code, data: res!.data! }
     : null;
+}
+
+// ─── From a refused order edit (SA amendments 3 and 4) ─────────────────────────────────────────────────────────────
+
+/** The sheet's source when it opens from a refused order edit: the 409's preview, then one dry run per set of choices. */
+export interface OrderEditSource {
+  initialPreview: UpdateFromOrderPreview;
+  dryRun: (choices: LineChoices) => Promise<UpdateFromOrderDryRunResult>;
+}
+
+/** The `invoicePreview` a refused staff edit (or a stale confirm) carries, else null (drivers and buyers get none). */
+export function invoicePreviewOf(err: unknown): UpdateFromOrderPreview | null {
+  const data = (err as { response?: { data?: { invoicePreview?: unknown } } } | null)?.response
+    ?.data;
+  const p = data?.invoicePreview as UpdateFromOrderPreview | undefined;
+  return p && typeof p.invoiceId === "string" ? p : null;
+}
+
+/** The refused request's own body (axios keeps it on the error), so a dry run is the same edit; null when unreadable. */
+export function refusedRequestBody(err: unknown): Record<string, unknown> | null {
+  const raw = (err as { config?: { data?: unknown } } | null)?.config?.data;
+  try {
+    const body = typeof raw === "string" ? JSON.parse(raw) : raw;
+    if (!body || typeof body !== "object") return null;
+    const { invoiceUpdate: _drop, ...rest } = body as Record<string, unknown>;
+    return rest;
+  } catch {
+    return null;
+  }
+}
+
+/** The dry run: the same edit plus `invoiceUpdate { dryRun: true }`. Rolls back; writes and emits nothing. */
+export async function dryRunOrderEdit(
+  orderId: string,
+  refusedBody: Record<string, unknown>,
+  invoiceId: string,
+  choices: LineChoices,
+): Promise<UpdateFromOrderDryRunResult> {
+  return (
+    await apiClient.patch<UpdateFromOrderDryRunResult>(`/orders/${orderId}/items`, {
+      ...refusedBody,
+      invoiceUpdate: { invoiceId, choices, dryRun: true },
+    })
+  ).data;
+}
+
+/** A dry run waits this long after the last click (amendment 4: at least 400 ms). */
+export const DRY_RUN_DEBOUNCE_MS = 400;
+const choicesKey = (c: LineChoices) =>
+  JSON.stringify(Object.entries(c).sort(([a], [b]) => (a < b ? -1 : 1)));
+
+/**
+ * The sheet's preview in an order edit. It starts as the 409's preview (no choices); each new set of choices fires ONE
+ * dry run after the debounce, one in flight at a time, the latest choices winning. `settled` is true only when the
+ * preview shown was built for exactly the current choices, which is when Confirm may be enabled.
+ */
+export function useOrderEditDryRun(
+  source: OrderEditSource | undefined,
+  choices: LineChoices,
+  open: boolean,
+) {
+  const [fetched, setFetched] = React.useState<{
+    from: UpdateFromOrderPreview;
+    preview: UpdateFromOrderPreview;
+    wouldRefuse: UpdateFromOrderDryRunResult["wouldRefuse"];
+    key: string;
+  } | null>(null);
+  const [error, setError] = React.useState<unknown>(null);
+  const [tick, setTick] = React.useState(0);
+  const inFlight = React.useRef(false);
+  const failedKey = React.useRef<string | null>(null); // a failed dry run is not retried for the same choices
+  const key = choicesKey(choices);
+  const mine = fetched && source && fetched.from === source.initialPreview ? fetched : null;
+  const shown =
+    mine ?? (source ? { preview: source.initialPreview, wouldRefuse: null, key: "[]" } : null);
+  const shownKey = shown?.key;
+
+  React.useEffect(() => {
+    if (!source || !open || shownKey === key || failedKey.current === key) return;
+    const timer = setTimeout(() => {
+      if (inFlight.current) return; // the settle below bumps `tick` and this runs again for the latest choices
+      inFlight.current = true;
+      void source
+        .dryRun(choices)
+        .then((r) => {
+          setFetched({
+            from: source.initialPreview,
+            preview: r.invoicePreview,
+            wouldRefuse: r.wouldRefuse,
+            key,
+          });
+          setError(null);
+        })
+        .catch((e: unknown) => {
+          failedKey.current = key;
+          setError(e);
+        })
+        .finally(() => {
+          inFlight.current = false;
+          setTick((t) => t + 1);
+        });
+    }, DRY_RUN_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+    // `choices` is read through `key`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [source, open, key, shownKey, tick]);
+
+  /** A stale confirm's fresh preview, kept for the choices that were sent. */
+  const adopt = (preview: UpdateFromOrderPreview) => {
+    if (source) setFetched({ from: source.initialPreview, preview, wouldRefuse: null, key });
+  };
+  return {
+    preview: shown?.preview,
+    wouldRefuse: shown?.wouldRefuse ?? null,
+    settled: !source || shownKey === key,
+    error,
+    adopt,
+  };
 }
