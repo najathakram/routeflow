@@ -340,10 +340,26 @@ describe("order-lock callers: every order<->invoice billing-state writer takes t
 
   it("the void / unvoid / delete paths lock Order -> Invoice before they write invoicedQty", () => {
     const src = read(IS);
-    expect(callSites("adjustInvoicedQtyForInvoice")).toEqual(
-      // W-1504 PR-2: the void core (invoice-void-tx.ts) reaches it through voidDeps, which feeds only voidInvoiceInTx
-      [`${IS}#voidDeps`, `${IS}#unvoidInvoice`, `${IS}#deleteInvoice`].sort(),
+    // F2 (lens-1556 D3, GO recorded there): the +1 re-claim stays the planned adjust (unvoid only); the void and the
+    // delete RE-DERIVE the counters from the invoices that are left (invoiced-qty-derive.ts), and an ambiguous group
+    // re-uses the adjust PLAN for its release, so the plan has exactly those two callers. W-1504 PR-2: the void core
+    // reaches the re-derive through voidDeps (bound there, never called), which feeds only voidInvoiceInTx.
+    expect(callSites("adjustInvoicedQtyForInvoice")).toEqual([`${IS}#unvoidInvoice`]);
+    expect(callSites("planInvoicedQtyAdjustment")).toEqual(
+      [
+        `${IS}#adjustInvoicedQtyForInvoice`,
+        "invoices/invoiced-qty-derive.ts#setInvoicedQty",
+        "invoices/unvoid-billing-claim.ts#planInvoicedQtyAdjustment", // its own definition line is read as a call,
+      ].sort(),
     );
+    expect(callSites("rederiveInvoicedQty")).toEqual(
+      [
+        `${IS}#deleteInvoice`,
+        "invoices/invoice-void-tx.ts#voidInvoiceCoreInTx",
+        "invoices/invoiced-qty-derive.ts#rederiveInvoicedQty", // its own definition line is read as a call
+      ].sort(),
+    );
+    expect(bodyOf(src, "voidDeps")).toMatch(/\n\s+rederiveInvoicedQty,/);
     const unvoid = bodyOf(src, "unvoidInvoice");
     expect(unvoid.indexOf("lockInvoiceRow(")).toBeGreaterThan(-1);
     expect(unvoid.indexOf("lockInvoiceRow(")).toBeLessThan(
@@ -351,7 +367,19 @@ describe("order-lock callers: every order<->invoice billing-state writer takes t
     );
     const del = bodyOf(src, "deleteInvoice");
     expect(del.indexOf('FROM "Order"')).toBeLessThan(del.indexOf('FROM "Invoice"'));
-    expect(del.indexOf('FROM "Invoice"')).toBeLessThan(del.indexOf("adjustInvoicedQtyForInvoice("));
+    expect(del.indexOf('FROM "Invoice"')).toBeLessThan(del.indexOf("rederiveInvoicedQty(tx"));
+    // the derivation leaves the invoice out BY ID (VOID or about to go), and an ambiguous group reads its lines: the delete
+    // calls it BEFORE the lines and the row go, the void AFTER its VOID claim
+    expect(del.indexOf("rederiveInvoicedQty(tx")).toBeLessThan(
+      del.indexOf("tx.invoiceItem.deleteMany"),
+    );
+    expect(del.indexOf("rederiveInvoicedQty(tx")).toBeLessThan(del.indexOf("tx.invoice.delete("));
+    const voidTxSrc = read("invoices/invoice-void-tx.ts");
+    const core = voidTxSrc.slice(voidTxSrc.indexOf("async function voidInvoiceCoreInTx("));
+    expect(voidTxSrc).toContain("async function voidInvoiceCoreInTx(");
+    expect(core.indexOf("status: InvoiceStatus.VOID")).toBeLessThan(
+      core.indexOf("deps.rederiveInvoicedQty("),
+    );
     // voidInvoiceInTx runs on its caller's tx: voidInvoice locks (Order ->) Invoice first; order-cancel-tx holds the Order
     expect(callSites("voidInvoiceInTx")).toEqual(
       [`${IS}#voidInvoice`, "orders/order-cancel-tx.ts#cancelOrderInTx"].sort(),
