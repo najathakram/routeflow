@@ -1542,8 +1542,8 @@ export class InvoicesService {
     const regularTax = regularTaxShare(order, subtotal, isTaxExempt);
     // B294: stamp the order's effective regular-tax rate onto every line so a
     // later applyPriceAdjustment recompute reproduces `regularTax` instead of 0.
-    const mode = discountModeOf(order); // SA-1141 R4: the ORDER's mode
-    applyOrderDerivedTaxRate(itemsData, order, isTaxExempt, mode);
+    const discountBase = discountModeOf(order); // SA-1141 R4: the ORDER's mode
+    applyOrderDerivedTaxRate(itemsData, order, isTaxExempt, discountBase);
     // RF-4: fold the per-line category tax into the draft's tax (exempt → 0 for both).
     const categoryTax = foldCategoryTax(itemsData, isTaxExempt);
     const baseTax = roundMoney(regularTax + categoryTax);
@@ -1561,7 +1561,7 @@ export class InvoicesService {
       ),
     );
     const feeIds = await handFeeIds(db, order, draft); // B1659 PR-K: a hand-added fee on a DRAFT survives
-    const nsf = await keptLines(db, draft.id, feeIds, isTaxExempt, mode); // #2242: NSF fees survive
+    const nsf = await keptLines(db, draft.id, feeIds, isTaxExempt, discountBase); // #2242: NSF fees survive
     const taxAmount = roundMoney(baseTax + nsf.keptTax);
     const invSubtotal = roundMoney(subtotal + nsf.keptSubtotal);
     const total = roundMoney(invSubtotal - Number(draft.discount ?? 0) + draftFee + taxAmount);
@@ -1911,7 +1911,7 @@ export class InvoicesService {
     const billQtyOf = (li: any) =>
       evidenceBasis ? deliveredQtyFromBasis(li, evidenceBasis) : Number(li.qty);
 
-    const mode = discountModeOf(order); // SA-1141 R4: the ORDER's mode
+    const discountBase = discountModeOf(order); // SA-1141 R4: the ORDER's mode
     const perDraft = pairs.map(({ draft, lines, feeIds }) => {
       const priorPackByLine = priorUnitsPerBoxMap(draft.items ?? []);
       const billable = lines
@@ -1923,7 +1923,7 @@ export class InvoicesService {
       stampFromOrder(itemsData, order.lineItems); // W-1187: the order's order, per draft
       // B294: stamp the order's effective regular-tax rate onto every line so a
       // later applyPriceAdjustment recompute reproduces this draft's regular tax.
-      applyOrderDerivedTaxRate(itemsData, order, isTaxExempt, mode);
+      applyOrderDerivedTaxRate(itemsData, order, isTaxExempt, discountBase);
       const subtotal = roundMoney(itemsData.reduce((s: number, it: any) => s + it.subtotal, 0));
       // RF-4: per-draft category tax (0 + zeroed snapshots when the customer is exempt).
       const categoryTax = foldCategoryTax(itemsData, isTaxExempt);
@@ -1979,7 +1979,7 @@ export class InvoicesService {
     }
     for (const pd of perDraft) {
       // RF-4: tax = allocated regular tax + this draft's category tax (both exempt-0).
-      pd.nsf = await keptLines(db, pd.draft.id, pd.feeIds, isTaxExempt, mode); // #2242: kept after proration
+      pd.nsf = await keptLines(db, pd.draft.id, pd.feeIds, isTaxExempt, discountBase); // #2242: kept after proration
       pd.taxAmount = roundMoney(pd.regularTax + pd.categoryTax + pd.nsf.keptTax); // B1659 PR-K: + a fee's tax
       pd.subtotal = roundMoney(pd.subtotal + pd.nsf.keptSubtotal);
       pd.total = roundMoney(
