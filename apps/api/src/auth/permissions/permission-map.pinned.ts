@@ -240,6 +240,8 @@ export const PERMISSION_MAP: Readonly<Record<string, string>> = {
   "CounterSaleController.ring": "ORDERS",
   "CounterSaleController.today": "ORDERS",
   "CounterSaleVoidController.voidSale": "ORDERS",
+  "CreditMemoController.create": "ORDERS|FINANCE",
+  "CreditMemoController.quote": "ORDERS|FINANCE",
   "CreditNotesController.apply": "FINANCE",
   "CreditNotesController.create": "FINANCE",
   "CreditNotesController.findAll": "UNGUARDED",

@@ -2,6 +2,7 @@ import { Transform, Type } from "class-transformer";
 import {
   ArrayMinSize,
   IsArray,
+  IsIn,
   IsInt,
   IsNotEmpty,
   IsNumber,
@@ -13,6 +14,7 @@ import {
 } from "class-validator";
 import { RequireBoxesOrPiecesPositive } from "./require-boxes-or-pieces.validator";
 import { IsOptionalNotNull } from "../../common/validators/optional-not-null";
+import { CAPTURE_REASONS } from "./capture-inline-return.dto";
 
 export class QuoteInlineReturnItemDto {
   @IsString()
@@ -74,6 +76,11 @@ export class QuoteInlineReturnItemDto {
   @IsString()
   @MaxLength(200)
   alreadyReturnedReason?: string;
+
+  /** B1660: the capture's per-item reason, so the quote's `restockDefault` is the capture's own default. Read-only here. */
+  @IsOptional()
+  @IsIn(CAPTURE_REASONS)
+  reason?: string;
 }
 
 export class QuoteInlineReturnDto {
@@ -116,4 +123,9 @@ export class QuoteInlineReturnDto {
   @IsString()
   @IsNotEmpty()
   editingOrderId?: string;
+
+  /** B1660: the capture's reason (the items' fallback), read only for `restockDefault`. */
+  @IsOptional()
+  @IsIn(CAPTURE_REASONS)
+  reason?: string;
 }

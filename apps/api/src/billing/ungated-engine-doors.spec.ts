@@ -4,6 +4,8 @@
  * own check skips the add-on only for a door named in the closed un-gated union (an unknown door stays gated).
  */
 import "reflect-metadata";
+import { readFileSync } from "fs";
+import { join } from "path";
 import { UserRole } from "@prisma/client";
 import { REQUIRE_ADDON_KEY } from "./require-addon.decorator";
 import { REQUIRE_PLAN_FLAG_KEY } from "./require-plan-flag.decorator";
@@ -45,6 +47,13 @@ describe("B1660 PR-3a: the un-gated engine doors", () => {
         ["orders_inline_returns"],
       ]);
     }
+  });
+
+  it("the gated POST /returns/inline/quote and /inline/capture pass no door: ReturnsController names none", () => {
+    const src = readFileSync(join(__dirname, "../returns/returns.controller.ts"), "utf8");
+    expect(src).toMatch(/quoteInline\([^{]*\{\s*return this\.inlineQuote\.quote\(dto, user\);/);
+    expect(src).toMatch(/return this\.inlineReturns\.capture\(dto, user\);/);
+    for (const door of UNGATED_INLINE_RETURN_DOORS) expect(src).not.toContain(`"${door}"`);
   });
 
   it("the un-gated door union is exactly credit-memo and undo; the default and an unknown door stay gated", () => {

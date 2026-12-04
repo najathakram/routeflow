@@ -320,6 +320,26 @@ describeDb("B1660 PR-3a - the Credit memo quote fields, real Postgres", () => {
       reason: "NO_SALES",
     });
 
+    // SA condition 3: the memo door's response always carries all five keys (null where there is no value, never missing)
+    const memo = await tenantCtx.run(tenantId, () =>
+      inline.quote(
+        { customerId: none, items: [{ productId: p, boxes: 0, pieces: 1 }] },
+        staff(),
+        "credit-memo",
+      ),
+    );
+    expect(memo).toHaveProperty("carryingOrderId", null);
+    expect(memo).toHaveProperty("noProductsReason", "NO_SALES");
+    expect(memo.chunks.length).toBeGreaterThan(0);
+    for (const ch of [
+      ...memo.chunks,
+      ...Object.values<any>(memo.productBreakdown).flatMap((b) => b.chunks),
+    ]) {
+      expect(ch).toHaveProperty("sourceInvoiceNumber");
+      expect(ch).toHaveProperty("leftToCredit");
+      expect(ch).toHaveProperty("restockDefault");
+    }
+
     const invoiceFirst = await customer("t3-inv");
     await invoice(invoiceFirst, p, null, 3);
     const b = await quote(invoiceFirst, p, 1);
@@ -333,7 +353,7 @@ describeDb("B1660 PR-3a - the Credit memo quote fields, real Postgres", () => {
     const c = await customer("t5");
     const p = await product("t5");
     const o = await order(c, "CONFIRMED", 4);
-    await invoice(c, p, o, 4);
+    const inv = await invoice(c, p, o, 4);
     await capture(c, o, p, 4);
 
     const q = await quote(c, p, 1);
@@ -342,12 +362,34 @@ describeDb("B1660 PR-3a - the Credit memo quote fields, real Postgres", () => {
     expect(await captureAllows(line.sourceInvoiceItemId, 6)).toBe(true);
     expect(await captureAllows(line.sourceInvoiceItemId, 7)).toBe(false);
 
-    await capture(c, o, p, 6);
+    // The other door onto the same line: a credit note for the remaining 6 (L-425's second counter). The capture's counter
+    // now has 0 left; a chunk on this line must say 0, and the capture refuses 1 more.
+    const cn = await raw.creditNote.create({
+      data: {
+        tenantId,
+        customerId: c,
+        invoiceId: inv.id,
+        creditNoteNumber: `CN-B1660-${run}-${++seq}`,
+        amount: "64.80",
+        status: "ISSUED",
+      },
+    });
+    await raw.creditNoteItem.create({
+      data: {
+        tenantId,
+        creditNoteId: cn.id,
+        invoiceItemId: line.sourceInvoiceItemId,
+        qty: 6,
+        amount: "60.00",
+      },
+    });
     const after = await quote(c, p, 1);
-    const same = after.chunks.find(
-      (ch: any) => ch.sourceInvoiceItemId === line.sourceInvoiceItemId,
+    // the pricer still matches the line (it does not read credit notes per line): the field is what warns the form
+    const onLine = after.chunks.filter(
+      (x: any) => x.sourceInvoiceItemId === line.sourceInvoiceItemId,
     );
-    expect(same?.leftToCredit).toBe(0);
+    expect(onLine.length).toBeGreaterThan(0);
+    for (const ch of onLine) expect(ch.leftToCredit).toBe(0);
     expect(await captureAllows(line.sourceInvoiceItemId, 1)).toBe(false);
   }, 120_000);
 
@@ -364,6 +406,34 @@ describeDb("B1660 PR-3a - the Credit memo quote fields, real Postgres", () => {
     const n = await quote(c, never, 1);
     expect(n.chunks[0].neverSold).toBe(true);
     expect(n.chunks[0].restockDefault).toBe(false);
+    expect(n.chunks[0].leftToCredit).toBeNull(); // no source line: null, never 0 (SA read condition 2)
+  }, 90_000);
+
+  it("SA condition 4b: a reason changes only restockDefault: totals, tax and per-line prices are identical with and without Damaged", async () => {
+    const c = await customer("t6b");
+    const p = await product("t6b");
+    const o = await order(c, "CONFIRMED", 3);
+    await invoice(c, p, o, 3);
+    const money = (q: any) => ({
+      subtotal: q.subtotal,
+      taxAmount: q.taxAmount,
+      categoryTax: q.categoryTax,
+      total: q.total,
+      lines: q.chunks.map((ch: any) => [
+        ch.sourceInvoiceItemId,
+        ch.pieces,
+        ch.unitPrice,
+        ch.subtotal,
+        ch.taxAmount,
+      ]),
+    });
+    const plain = await quote(c, p, 3);
+    const damaged = await quote(c, p, 3, "DAMAGED");
+    expect(money(damaged)).toEqual(money(plain));
+    expect([plain.chunks[0].restockDefault, damaged.chunks[0].restockDefault]).toEqual([
+      true,
+      false,
+    ]);
   }, 90_000);
 
   it("test 7 (guard, trap 1): a never-sold product: tax 0, and the capture never restocks it even when the client sends restock true", async () => {
