@@ -278,7 +278,7 @@ export function CreditMemoForm({
           )}
           <p>{done.stocked ? "Back in stock." : "Not added to stock."}</p>
           <div className="flex justify-end gap-2 pt-2">
-            {done.record.creditNoteId && (
+            {done.record.creditNoteId && savedMemo && openCreditBalance(savedMemo) > 0 && (
               <a
                 className="inline-flex items-center text-brand-600 underline"
                 href={`/credit-notes/${done.record.creditNoteId}`}

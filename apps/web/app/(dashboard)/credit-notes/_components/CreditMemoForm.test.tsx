@@ -484,6 +484,25 @@ describe("test 10: the done line", () => {
   });
 });
 
+describe("R-1525 L3: 'Use on an invoice' only while credit is left", () => {
+  it("is not offered when the memo was used up in full", async () => {
+    mockSavedMemo = { id: "cn-1", amount: 125.08, amountUsed: 125.08 };
+    renderForm();
+    await addProduct();
+    fireEvent.click(giveButton());
+    act(() =>
+      mockCreateMutate.mock.calls[0][1].onSuccess({
+        id: "ret-1",
+        orderId: "order-carry",
+        customerId: "cust-1",
+        creditNoteId: "cn-1",
+      }),
+    );
+    expect(screen.getByText(/\$125\.08 came off/)).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Use on an invoice" })).toBeNull();
+  });
+});
+
 describe("test 13: a price above the quoted price", () => {
   it("is refused before save with the way out, and the control switches to 'Just an amount'", async () => {
     mockRole = "OPERATOR";

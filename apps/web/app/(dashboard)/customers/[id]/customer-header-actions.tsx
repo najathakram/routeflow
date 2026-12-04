@@ -61,14 +61,14 @@ export function CustomerHeaderActions({
       <ReadOnlyHint className="basis-full text-xs text-slate-600" />
       <RecordReturnAction customerId={customerId} customerName={customerName} />
       {(modes.products || modes.amount) && (
-        <Button
+        <WriteButton
           variant="secondary"
           size="sm"
           leftIcon={<Receipt className="h-3.5 w-3.5" />}
           onClick={() => setMemoOpen(true)}
         >
           New credit memo
-        </Button>
+        </WriteButton>
       )}
       <CreditMemoForm
         open={memoOpen}
