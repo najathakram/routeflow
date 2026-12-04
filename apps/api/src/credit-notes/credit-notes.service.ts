@@ -1216,8 +1216,10 @@ export class CreditNotesService {
                 })
               )[0] ?? null;
             if (!(await eligible())) {
-              // held = reserved for its carrying order (a products memo whose order is not met yet)
+              // held = reserved for its carrying order (a products memo whose order is not met yet) AND credit is
+              // still open: a note settle already spent in full is used, not kept.
               out.held =
+                out.remaining > 0.001 &&
                 (await tx.return.findFirst({
                   where: { creditNoteId, kind: "INLINE" },
                   select: { id: true },

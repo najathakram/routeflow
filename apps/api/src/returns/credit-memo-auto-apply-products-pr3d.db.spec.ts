@@ -283,6 +283,19 @@ describeDb("B1660 PR-3d: the save-time pass after a products memo (R-1652), real
     expect(await used(out.creditNoteId)).toBe(0);
   }, 60_000);
 
+  it("T12b: ON, settle uses the whole memo on INV-n: nothing is left, so the note is NOT reported as held", async () => {
+    const w = await seedWorld("t12b", true);
+    await seedSale(w, "old", 10, 3); // an older open invoice that must stay untouched
+    const invN = await seedSale(w, "n", 1, 4); // $40 owing
+    const out = await giveProductsMemo(w, invN.orderId, 4);
+
+    expect(await balanceOf(invN.invoiceId!)).toEqual({ status: "PAID", balance: 0 });
+    expect(await used(out.creditNoteId)).toBe(40);
+    expect(out.autoApplied.applications).toEqual([]);
+    expect(out.autoApplied.remaining).toBe(0);
+    expect(out.autoApplied.held).toBe(false); // spent, not reserved: the form must not say "kept for order"
+  }, 60_000);
+
   it("T14: OFF, the T12 data: settle puts $30 on INV-n, $10 stays on the account, no pass runs", async () => {
     const w = await seedWorld("t14", false);
     const old = await seedSale(w, "old", 10, 3);
