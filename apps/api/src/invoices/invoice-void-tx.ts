@@ -146,7 +146,7 @@ export function noteVoidOutcome(cn: { amount: unknown; amountUsed: unknown }) {
 
 /** B1664: the message of the 409 (web shows its own copy by code). */
 export const INVOICE_HAS_LIVE_RETURN_CREDIT_MESSAGE =
-  "A return was refunded to store credit from this invoice. Undo the return first, then void it.";
+  "A return on this invoice was refunded as credit. Undo the return first, then void the invoice.";
 
 /**
  * B1664 (owner 2026-12-04, "Refuse the void"): the void must not cut the credit memo a live return was refunded into.
