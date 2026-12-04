@@ -159,6 +159,16 @@ describeDb("B1660 PR-3a - the Credit memo quote fields, real Postgres", () => {
       ),
     ) as Promise<any>;
 
+  /** The quote as the Credit memo route serves it (InlineReturnsService.quote, door "credit-memo"): also carries headroomRefusal. */
+  const doorQuote = (customerId: string, productId: string, pieces: number) =>
+    tenantCtx.run(tenantId, () =>
+      inline.quote(
+        { customerId, items: [{ productId, boxes: 0, pieces }] } as any,
+        staff(),
+        "credit-memo",
+      ),
+    ) as Promise<any>;
+
   const capture = (
     customerId: string,
     orderId: string,
@@ -552,6 +562,52 @@ describeDb("B1660 PR-3a - the Credit memo quote fields, real Postgres", () => {
     expect(err.getResponse().message).toMatch(/order's invoice lines/);
     expect(err.getResponse().message).not.toMatch(/more than the invoice line is worth/);
     expect(await counts()).toEqual(before); // the refusal wrote nothing
+  }, 120_000);
+
+  it("PR-3c (plan-w1504 lens ruling): a line with only PART of its money left: the memo quote's headroomRefusal is the capture's 409 body; null when the take fits", async () => {
+    const c = await customer("t5c");
+    const p = await product("t5c");
+    const o = await order(c, "CONFIRMED", 4);
+    const inv = await invoice(c, p, o, 4);
+    const before = await doorQuote(c, p, 10);
+    const line = before.chunks.find((ch: any) => ch.sourceInvoiceItemId);
+    expect(line.leftToCredit).toBe(10);
+    expect(before.headroomRefusal).toBeNull();
+
+    // $60 of the line's $100 used by an amount-only credit (PR-3b writes money with no qty)
+    const cn = await raw.creditNote.create({
+      data: {
+        tenantId,
+        customerId: c,
+        invoiceId: inv.id,
+        creditNoteNumber: `CN-B1660-${run}-${++seq}`,
+        amount: "60.00",
+        status: "ISSUED",
+      },
+    });
+    await raw.creditNoteItem.create({
+      data: {
+        tenantId,
+        creditNoteId: cn.id,
+        invoiceItemId: line.sourceInvoiceItemId,
+        qty: 0,
+        amount: "60.00",
+      },
+    });
+
+    const over = await doorQuote(c, p, 10);
+    expect(over.headroomRefusal).toMatchObject({
+      code: "RETURN_REFUND_OVER_LINE_HEADROOM",
+      productId: p,
+      requested: 100,
+      remaining: 40,
+    });
+    // one helper, two uses: the capture refuses the same take with that very body
+    const err: any = await capture(c, o, p, 10).catch((e: unknown) => e);
+    expect(err.getResponse()).toEqual(over.headroomRefusal);
+    // a take that fits is null, and the capture takes it
+    expect((await doorQuote(c, p, 4)).headroomRefusal).toBeNull();
+    await expect(capture(c, o, p, 4)).resolves.toBeTruthy();
   }, 120_000);
 
   it("test 6: restockDefault is true; false for Damaged or Bad quality; false for a never-sold product", async () => {

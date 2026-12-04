@@ -259,9 +259,55 @@ describe("InlineReturnsService", () => {
       expect(prisma.order.findFirst).not.toHaveBeenCalled();
     });
 
+    // B1660 PR-3c (plan-w1504 lens ruling): the memo door's quote also reads the capture's own headroom check, as a field
+    describe("headroomRefusal", () => {
+      const REFUSAL = {
+        code: "RETURN_REFUND_OVER_LINE_HEADROOM",
+        productId: "p-1",
+        requested: 100,
+        remaining: 40,
+        requestedQty: 10,
+        remainingQty: 4,
+        qtyUnit: "pcs",
+      };
+      const CHUNKS = [{ sourceInvoiceItemId: "ii-1", pieces: 10, subtotal: 100 }];
+      let refusalFn: jest.SpyInstance;
+      beforeEach(() => {
+        quoteFn.mockResolvedValue({ total: 100, chunks: CHUNKS });
+        (prisma as any).forTenant = jest.fn().mockReturnValue(prisma);
+        refusalFn = jest.spyOn(service as any, "lineHeadroomRefusal");
+      });
+
+      it("the memo door returns the refusal, read-only, from the quote's own priced chunks (never throws)", async () => {
+        refusalFn.mockResolvedValue(REFUSAL);
+        const out: any = await service.quote(CAPTURE_DTO as any, OPERATOR, "credit-memo");
+        expect(out.headroomRefusal).toEqual(REFUSAL);
+        expect(out.total).toBe(100);
+        expect(refusalFn).toHaveBeenCalledWith(prisma, CHUNKS, { readOnly: true });
+      });
+
+      it("the memo door returns null when the take fits", async () => {
+        refusalFn.mockResolvedValue(null);
+        const out: any = await service.quote(CAPTURE_DTO as any, OPERATOR, "credit-memo");
+        expect(out.headroomRefusal).toBeNull();
+      });
+
+      it("the other door (gated order entry / driver quote) pays for no extra read and gets no field", async () => {
+        addonService.hasAddon.mockResolvedValue(true);
+        const out: any = await service.quote(CAPTURE_DTO as any, OPERATOR);
+        expect(refusalFn).not.toHaveBeenCalled();
+        expect(out).not.toHaveProperty("headroomRefusal");
+      });
+    });
+
     it("with the door credit-memo, quote and capture skip the add-on check and run", async () => {
+      jest.spyOn(service as any, "lineHeadroomRefusal").mockResolvedValue(null);
+      (prisma as any).forTenant = jest.fn().mockReturnValue(prisma);
+      quoteFn.mockResolvedValue({ total: 30, chunks: [] });
       await expect(service.quote(CAPTURE_DTO as any, OPERATOR, "credit-memo")).resolves.toEqual({
         total: 30,
+        chunks: [],
+        headroomRefusal: null,
       });
       // the memo door (and only it) asks the quote for the five form fields
       expect(quoteFn).toHaveBeenCalledWith(CAPTURE_DTO, OPERATOR, { memoFields: true });
