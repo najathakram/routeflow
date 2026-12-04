@@ -635,4 +635,28 @@ describeDb("B1659: a post-delivery order edit its invoices cannot follow is refu
     expect(await snapshot(o.id)).toEqual(before);
     expect(await money(invs[0].id)).toBe("110.80");
   }, 60_000);
+  it("K-7b (R-1640 M1) an unlinked line named like a LINKED custom order line is order-like with (ii) and (iii) true: both bail, the edit is refused", async () => {
+    const { o } = await fixture({
+      status: "DELIVERED",
+      lines: [...twoLines, { qty: 1, invoicedQty: 1, delivered: 1, custom: "Handling" }],
+      invoices: [
+        {
+          status: "DRAFT",
+          items: [
+            { line: 0, qty: 6 },
+            { line: 1, qty: 4 },
+            { line: 2, qty: 1 }, // the custom order line, linked and billed at its invoicedQty
+            { fee: "Handling", amount: 10, taxRate: 0.08 }, // unlinked, named like it: order-like
+          ],
+        },
+      ],
+    });
+    const before = await snapshot(o.id);
+    // Removing `!isOrderLine(it)` from keptFeeLines keeps the unlinked line as a fee and this edit saves.
+    const res = await outcome(
+      edit(o.id, { replaceAll: false, items: [{ productId: await product(), qty: 2 }] }),
+    );
+    expect(res).toEqual(refusedAs(OUT_OF_STEP_EDIT_COPY.staff));
+    expect(await snapshot(o.id)).toEqual(before);
+  }, 60_000);
 });
