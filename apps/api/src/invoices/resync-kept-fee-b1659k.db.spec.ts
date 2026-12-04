@@ -1,0 +1,347 @@
+/**
+ * B1659 PR-K (quick-1430, tests K-4 to K-9): the in-place restate (`resyncOrderInvoicesForEdit`) KEEPS a hand-added
+ * fee line on a DRAFT, with its OWN tax from `sumInvoiceTotals` (the call the invoice editor's save makes), instead of
+ * bailing on it. NSF rows keep their exact amounts, untaxed; a fee on an issued sibling stays loud.
+ *
+ * Real: PrismaService, InvoicesService, RegulatedLedgerService (the resync-nsf-2268.db.spec.ts harness).
+ * Runs only under `npm run local:test:db` (jest.db.config.js). Every tenant is a throwaway `qa-b1659k-<run>-<n>` slug
+ * approved by `assertTestTenant`, deleted in FK order in afterAll. Dummy figures only.
+ */
+
+jest.mock("./invoice-pdf.service", () => ({
+  InvoicePdfService: jest.fn().mockImplementation(() => ({
+    getOrGenerate: jest.fn().mockResolvedValue("https://example.com/invoice.pdf"),
+  })),
+}));
+jest.mock("../storage/compress.util", () => ({
+  compressDocument: jest.fn(),
+}));
+
+import { Test } from "@nestjs/testing";
+import { randomUUID } from "crypto";
+import { sumInvoiceTotals } from "@routeflow/pricing";
+import { InvoicesService } from "./invoices.service";
+import { InvoicePdfService } from "./invoice-pdf.service";
+import { PrismaService } from "../prisma/prisma.service";
+import { TenantContextService } from "../tenant/tenant-context.service";
+import { RouteFlowGateway } from "../gateways/routeflow.gateway";
+import { EmailService } from "../email/email.service";
+import { SystemConfigService } from "../system-config/system-config.service";
+import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
+import { AuthorizationGuardService } from "../authorizations/authorization-guard.service";
+import { CreditNotesService } from "../credit-notes/credit-notes.service";
+import { MessagingService } from "../messaging/messaging.service";
+import { StorageService } from "../storage/storage.service";
+import { EntitlementsService } from "../billing/entitlements.service";
+import { entitlementAuthorityFromEntitlements } from "../testing/entitlement-authority-provider";
+import { CommissionEngineService } from "../sales-agents/commission-engine.service";
+import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
+import { EstimatesService } from "../estimates/estimates.service";
+import { NumberingService } from "../import/numbering.service";
+import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
+
+const RUN = randomUUID().slice(0, 8);
+
+describeDb(
+  "B1659 PR-K: a post-delivery restate keeps a hand-added fee line on a DRAFT with its own tax",
+  () => {
+    let prisma: PrismaService;
+    let tenantCtx: TenantContextService;
+    let invoices: InvoicesService;
+    const tenantIds: string[] = [];
+    let seq = 0;
+
+    beforeAll(async () => {
+      requireLocalDatabaseUrl();
+      tenantCtx = new TenantContextService();
+      prisma = new PrismaService(tenantCtx);
+      await prisma.$connect();
+      const mod = await Test.createTestingModule({
+        providers: [
+          InvoicesService,
+          {
+            provide: SellingRestrictionsService,
+            useValue: { assertLinesSellable: jest.fn().mockResolvedValue(undefined) },
+          },
+          EstimatesService,
+          NumberingService,
+          { provide: PrismaService, useValue: prisma },
+          {
+            provide: RouteFlowGateway,
+            useValue: {
+              emitInvoiceUpdated: jest.fn(),
+              emitOrderCreated: jest.fn(),
+              emitOrderStatusChanged: jest.fn(),
+              emitLowStock: jest.fn(),
+              emitStopCompleted: jest.fn(),
+              emitUrgentOrder: jest.fn(),
+            },
+          },
+          {
+            provide: EmailService,
+            useValue: {
+              sendInvoice: jest.fn(),
+              isEmailConfigured: jest.fn().mockResolvedValue(true),
+            },
+          },
+          { provide: InvoicePdfService, useValue: { getOrGenerate: jest.fn() } },
+          {
+            provide: SystemConfigService,
+            useValue: {
+              get: jest.fn().mockResolvedValue(null),
+              getAll: jest.fn().mockResolvedValue({}),
+              set: jest.fn(),
+            },
+          },
+          RegulatedLedgerService,
+          {
+            provide: AuthorizationGuardService,
+            useValue: {
+              assertAuthorizedOrThrow: jest.fn().mockResolvedValue(undefined),
+              checkAuthorized: jest.fn().mockResolvedValue({ blocked: [] }),
+            },
+          },
+          {
+            provide: CreditNotesService,
+            useValue: {
+              autoApplyOldestCreditsInTx: jest
+                .fn()
+                .mockResolvedValue({ applied: 0, invoiceStatus: null }),
+              settleOrderCreditsInTx: jest.fn().mockResolvedValue({ applied: 0, unapplied: 0 }),
+              releaseInvoiceCreditsInTx: jest.fn().mockResolvedValue([]),
+            },
+          },
+          {
+            provide: MessagingService,
+            useValue: { notify: jest.fn().mockResolvedValue([]), notifyEvent: jest.fn() },
+          },
+          {
+            provide: StorageService,
+            useValue: { upload: jest.fn(), presignedUrl: jest.fn(), delete: jest.fn() },
+          },
+          {
+            provide: EntitlementsService,
+            useValue: { hasFlag: jest.fn().mockResolvedValue(false) },
+          },
+          entitlementAuthorityFromEntitlements, // #2241: EntitlementAuthority
+          {
+            provide: CommissionEngineService,
+            useValue: {
+              syncInvoiceCommissionSafe: jest.fn().mockResolvedValue(undefined),
+              syncOrderInvoices: jest.fn().mockResolvedValue(undefined),
+              removeInvoiceCommission: jest.fn().mockResolvedValue(undefined),
+            },
+          },
+        ],
+      }).compile();
+      invoices = mod.get(InvoicesService);
+    });
+
+    afterAll(async () => {
+      const swallow = () => undefined; // a failed cleanup must never mask a test's result
+      for (const tenantId of tenantIds) {
+        const where = { where: { tenantId } };
+        await prisma.regulatedSalesLedger.deleteMany(where).catch(swallow);
+        await prisma.invoicePayment.deleteMany(where).catch(swallow);
+        await prisma.paymentCounter.deleteMany(where).catch(swallow);
+        await prisma.invoiceItem.deleteMany(where).catch(swallow);
+        await prisma.invoice.deleteMany(where).catch(swallow);
+        await prisma.deliveryMutation.deleteMany(where).catch(swallow);
+        await prisma.orderItem.deleteMany(where).catch(swallow);
+        await prisma.order.deleteMany(where).catch(swallow);
+        await prisma.product.deleteMany(where).catch(swallow);
+        await prisma.trackedCategory.deleteMany(where).catch(swallow);
+        await prisma.customer.deleteMany(where).catch(swallow);
+        await prisma.user.deleteMany(where).catch(swallow);
+        await prisma.auditLog.deleteMany(where).catch(swallow);
+        await prisma.tenant.delete({ where: { id: tenantId } }).catch(swallow);
+      }
+      await prisma?.$disconnect();
+    });
+
+    /**
+     * A DELIVERED order, one line 10 x $10 taxed 8% (order tax 8.00), wholly invoiced by ONE invoice of `status`:
+     * the goods line linked, plus a hand-added "Delivery fee" $10.00 at the stored 8% rate (tax 0.80). The invoice holds
+     * 110.00 / 8.80 / 118.80.
+     */
+    async function seed(
+      label: string,
+      o: { status?: string; exempt?: boolean; orderStatus?: string } = {},
+    ) {
+      seq += 1;
+      const slug = assertTestTenant(
+        `qa-b1659k-${RUN}-${seq}-${label}`,
+        "resync-kept-fee-b1659k.db.spec.ts",
+      );
+      const tenant = await prisma.tenant.create({ data: { slug, name: `K ${slug}` } });
+      tenantIds.push(tenant.id);
+      const tenantId = tenant.id;
+      const user = await prisma.user.create({
+        data: { email: `${slug}@example.invalid`, username: slug, role: "CUSTOMER", tenantId },
+      });
+      const customer = await prisma.customer.create({
+        data: {
+          userId: user.id,
+          businessName: `c ${label}`,
+          contactName: `c ${label}`,
+          tenantId,
+          isTaxExempt: o.exempt === true,
+        },
+      });
+      const product = await prisma.product.create({
+        data: { tenantId, name: `p ${label}`, unit: "each", pricePerUnit: 10 },
+      });
+      const exempt = o.exempt === true;
+      const order = await prisma.order.create({
+        data: {
+          tenantId,
+          customerId: customer.id,
+          status: (o.orderStatus ?? "DELIVERED") as any,
+          subtotal: 100,
+          tax: exempt ? 0 : 8,
+          total: exempt ? 100 : 108,
+        },
+      });
+      const li = await prisma.orderItem.create({
+        data: {
+          tenantId,
+          orderId: order.id,
+          productId: product.id,
+          qty: 10,
+          unitPrice: 10,
+          subtotal: 100,
+          invoicedQty: 10,
+        },
+      });
+      const invoice = await prisma.invoice.create({
+        data: {
+          tenantId,
+          customerId: customer.id,
+          orderId: order.id,
+          invoiceNumber: `INV-K-${RUN}-${seq}`,
+          status: (o.status ?? "DRAFT") as any,
+          subtotal: 110,
+          taxAmount: exempt ? 0 : 8.8,
+          total: exempt ? 110 : 118.8,
+        },
+      });
+      const goods = await prisma.invoiceItem.create({
+        data: {
+          tenantId,
+          invoiceId: invoice.id,
+          orderItemId: li.id,
+          productId: product.id,
+          description: `p ${label}`,
+          qty: 10,
+          unitPrice: 10,
+          subtotal: 100,
+          taxRate: 0.08,
+        },
+      });
+      const fee = await prisma.invoiceItem.create({
+        data: {
+          tenantId,
+          invoiceId: invoice.id,
+          description: "Delivery fee",
+          qty: 1,
+          unitPrice: 10,
+          subtotal: 10,
+          taxRate: 0.08,
+        },
+      });
+      return {
+        tenantId,
+        orderId: order.id,
+        lineId: li.id,
+        invoiceId: invoice.id,
+        goods,
+        fee,
+        exempt,
+      };
+    }
+
+    /** The order side of an edit, 10 -> 12 units: subtotal 120, tax 9.60 (0 for an exempt customer). */
+    async function editQtyTo12(s: { orderId: string; lineId: string; exempt: boolean }) {
+      await prisma.orderItem.update({ where: { id: s.lineId }, data: { qty: 12, subtotal: 120 } });
+      await prisma.order.update({
+        where: { id: s.orderId },
+        data: { subtotal: 120, tax: s.exempt ? 0 : 9.6, total: s.exempt ? 120 : 129.6 },
+      });
+    }
+
+    const resync = (s: { tenantId: string; orderId: string }) =>
+      tenantCtx.run(s.tenantId, () => invoices.resyncOrderInvoicesForEdit(s.orderId));
+    const figures = async (id: string) => {
+      const inv = await prisma.invoice.findUniqueOrThrow({ where: { id } });
+      return [inv.subtotal, inv.taxAmount, inv.total].map((v) => Number(v).toFixed(2));
+    };
+
+    it("K-4 (money) 100 at 8% plus a fee 10 at 8%, edited to 120: 130 / 10.40 / 140.40, the fee row kept", async () => {
+      const s = await seed("k4");
+      await editQtyTo12(s);
+      const updated: any = await resync(s);
+      // Wrong value today: null (the restate bails on the fee line, nothing is written). The NSF-path maths
+      // would give 130.00 / 9.60 / 139.60: the fee's own tax lost.
+      expect(updated?.map((i: any) => i.id)).toEqual([s.invoiceId]);
+      expect(await figures(s.invoiceId)).toEqual(["130.00", "10.40", "140.40"]);
+      const fee = await prisma.invoiceItem.findUnique({ where: { id: s.fee.id } });
+      expect(fee).not.toBeNull(); // the SAME row, not deleted and re-created
+      expect(Number(fee!.subtotal)).toBe(10);
+      const goods = await prisma.invoiceItem.findFirstOrThrow({
+        where: { invoiceId: s.invoiceId, orderItemId: s.lineId },
+      });
+      expect(Number(goods.subtotal)).toBe(120);
+      const line = await prisma.orderItem.findUniqueOrThrow({ where: { id: s.lineId } });
+      expect(Number(line.invoicedQty)).toBe(12);
+    }, 60_000);
+
+    it("K-5 a tax-exempt customer: the fee's tax is 0, the same as the editor's own save", async () => {
+      const s = await seed("k5", { exempt: true });
+      await editQtyTo12(s);
+      const updated: any = await resync(s);
+      expect(updated?.map((i: any) => i.id)).toEqual([s.invoiceId]); // today: null
+      expect(await figures(s.invoiceId)).toEqual(["130.00", "0.00", "130.00"]);
+      expect(await prisma.invoiceItem.findUnique({ where: { id: s.fee.id } })).not.toBeNull();
+    }, 60_000);
+
+    it("K-6 idempotence: an unchanged order with a fee is rebuilt to sumInvoiceTotals over the final rows", async () => {
+      const s = await seed("k6");
+      const updated: any = await resync(s);
+      expect(updated?.map((i: any) => i.id)).toEqual([s.invoiceId]); // today: null
+      const rows = await prisma.invoiceItem.findMany({ where: { invoiceId: s.invoiceId } });
+      const sum = sumInvoiceTotals(rows, {
+        discount: 0,
+        shipping: 0,
+        discountBase: "LEGACY_POST_TAX",
+      });
+      const [subtotal, tax, total] = await figures(s.invoiceId);
+      expect(Math.abs(Number(subtotal) - sum.subtotal)).toBeLessThanOrEqual(0.01); // the B294 tolerance
+      expect(Math.abs(Number(tax) - sum.tax)).toBeLessThanOrEqual(0.01);
+      expect(Math.abs(Number(total) - sum.total)).toBeLessThanOrEqual(0.01);
+      expect([subtotal, tax, total]).toEqual(["110.00", "8.80", "118.80"]); // no drift on an unchanged order
+    }, 60_000);
+
+    it("K-9 a PAID sibling with a fee, order unchanged: no restate of the fee, the total unchanged, no credit created", async () => {
+      const s = await seed("k9", { status: "PAID" });
+      const updated = await resync(s);
+      expect(updated).toBeNull(); // rule (i): a fee on an issued invoice stays loud, nothing is written
+      expect(await figures(s.invoiceId)).toEqual(["110.00", "8.80", "118.80"]);
+      expect(await prisma.invoiceItem.count({ where: { invoiceId: s.invoiceId } })).toBe(2);
+      expect(await prisma.creditNote.count({ where: { tenantId: s.tenantId } })).toBe(0);
+    }, 60_000);
+
+    it("K-8 the pre-delivery reconcile (B1661): a hand-added fee on the DRAFT is kept with its tax, not deleted", async () => {
+      const s = await seed("k8", { orderStatus: "CONFIRMED" });
+      await editQtyTo12(s);
+      await tenantCtx.run(s.tenantId, () =>
+        invoices.reconcileOrderDraftInvoice(s.orderId, { basis: "order" }),
+      );
+      // Wrong value today: the fee row is deleted; the invoice holds 120.00 / 9.60 / 129.60.
+      expect(await prisma.invoiceItem.findUnique({ where: { id: s.fee.id } })).not.toBeNull();
+      expect(await figures(s.invoiceId)).toEqual(["130.00", "10.40", "140.40"]);
+    }, 60_000);
+  },
+);

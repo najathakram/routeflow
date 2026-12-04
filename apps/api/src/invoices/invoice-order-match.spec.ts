@@ -68,9 +68,17 @@ describe("judgeOrderInvoiceReach (B1659 A-20: orderInvoiceReach answers)", () =>
     });
   });
 
-  it("a hand-added fee line with skip false: OUT_OF_STEP (the writer bails; kept loud until PR-B)", () => {
+  it("K-2 a fully invoiced DRAFT whose only unlinked line is a hand-added fee REACHES (quick-1430)", () => {
     const fee = item(null, 1, { productId: null, description: "Delivery fee" });
-    const inv = [{ id: "i1", items: [item("a", 10), fee] }];
+    const inv = [{ id: "i1", status: InvoiceStatus.DRAFT, items: [item("a", 10), fee] }];
+    const lines = [{ ...line("a", 10, 10), productId: "p-1", status: "CONFIRMED" }];
+    // Wrong value on master: { reach: "OUT_OF_STEP", invoiceId: "i1", reason: "UNLINKED_LINE" }.
+    expect(judgeOrderInvoiceReach(inv, lines, [line("a", 10, 10)])).toEqual({ reach: "REACHES" });
+  });
+
+  it("a hand-added fee line on a SENT invoice with skip false: OUT_OF_STEP (the writer bails; stays loud)", () => {
+    const fee = item(null, 1, { productId: null, description: "Delivery fee" });
+    const inv = [{ id: "i1", status: InvoiceStatus.SENT, items: [item("a", 10), fee] }];
     expect(judgeOrderInvoiceReach(inv, live, [line("a", 10, 10)])).toEqual({
       reach: "OUT_OF_STEP",
       invoiceId: "i1",

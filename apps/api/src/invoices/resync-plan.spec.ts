@@ -30,7 +30,10 @@ describe("partitionInvoiceLines (#2268)", () => {
     expect(map).toEqual(new Map([["oi-1", "inv-1"]]));
   });
 
-  it("still bails on a freeform (non-NSF) line with no provenance — the rebuild would drop it", () => {
+  // SUPERSEDED for the guarded fee shape only, with the reason "a hand-added fee line on a DRAFT is kept with its
+  // own tax (B1659 fee exit, quick-1430)": see the describe block at the end of this file. Without the order's live
+  // lines the partition cannot vouch for a freeform line, so the call as it always was still bails.
+  it("still bails on a freeform (non-NSF) line with no provenance when no live lines vouch for it", () => {
     const freeform = { orderItemId: null, systemKind: null, description: "Handling" };
     expect(
       partitionInvoiceLines([{ id: "inv-1", items: [{ orderItemId: "oi-1" }, stamped, freeform] }]),
@@ -48,5 +51,116 @@ describe("partitionInvoiceLines (#2268)", () => {
 
   it("the resync's item select carries both isNsfLine reads", () => {
     expect(RESYNC_ITEM_SELECT).toMatchObject({ systemKind: true, description: true });
+  });
+});
+
+/**
+ * B1659 fee exit (quick-1430, K-3): a hand-added fee line is not an order line (INV-1 (a)). The partition keeps it,
+ * not bails, only when ALL hold: (i) it sits on a DRAFT, (ii) every live custom order line is linked by a line on a live
+ * invoice, (iii) the counts are clean (linked billed qty equals invoicedQty; no cancelled line with invoicedQty > 0
+ * lacks a linked line), (iv) the discount mode is not PRE_TAX. Every other shape keeps today's bail.
+ */
+describe("partitionInvoiceLines: a hand-added fee line (B1659 fee exit, quick-1430)", () => {
+  const fee = {
+    orderItemId: null,
+    systemKind: null,
+    productId: null,
+    description: "Delivery fee",
+    qty: 1,
+  };
+  const cola = { orderItemId: "oi-1", productId: "p-1", description: "Cola", qty: 10 };
+  const colaLine = {
+    id: "oi-1",
+    name: "Cola",
+    productId: "p-1",
+    status: "CONFIRMED",
+    qty: 10,
+    invoicedQty: 10,
+  };
+  const facts = (lines: any[], preTax = false) => ({ lines, preTax });
+  const draft = (items: any[], id = "inv-1") => ({ id, status: "DRAFT", items });
+  const sent = (items: any[], id = "inv-s") => ({ id, status: "SENT", items });
+  const MAP = new Map([["oi-1", "inv-1"]]);
+
+  it("keeps a hand-added fee line on a DRAFT with clean counts (a partition without the fee)", () => {
+    expect(partitionInvoiceLines([draft([cola, fee])], facts([colaLine]))).toEqual(MAP);
+  });
+
+  it("stays null: (a) a CANCELLED custom line with invoicedQty > 0 lacks a linked line, plus an unlinked X", () => {
+    const gone = {
+      id: "oi-9",
+      name: "Tray",
+      productId: null,
+      status: "CANCELLED",
+      qty: 2,
+      invoicedQty: 2,
+    };
+    expect(
+      partitionInvoiceLines([draft([cola, { ...fee, description: "X" }])], facts([colaLine, gone])),
+    ).toBeNull();
+  });
+
+  const yLine = {
+    id: "oi-2",
+    name: "Y",
+    productId: null,
+    status: "CONFIRMED",
+    qty: 5,
+    invoicedQty: 5,
+  };
+  const yItem = (qty: number) => ({ orderItemId: "oi-2", productId: null, description: "Y", qty });
+  const feeX = { ...fee, description: "X" };
+
+  it("stays null: (b) a renamed custom line Y linked nowhere, plus X unlinked on the DRAFT: rule (ii)", () => {
+    expect(partitionInvoiceLines([draft([cola, feeX])], facts([colaLine, yLine]))).toBeNull();
+  });
+
+  it("stays null: (b') Y linked on a SENT sibling so (ii) passes, its billed qty short of invoicedQty: rule (iii) alone", () => {
+    expect(
+      partitionInvoiceLines([draft([cola, feeX]), sent([yItem(3)])], facts([colaLine, yLine])),
+    ).toBeNull();
+  });
+
+  it("control for (b'): Y linked on a SENT sibling at its full invoicedQty keeps the fee ((ii) is any live invoice)", () => {
+    expect(
+      partitionInvoiceLines([draft([cola, feeX]), sent([yItem(5)])], facts([colaLine, yLine])),
+    ).toEqual(
+      new Map([
+        ["oi-1", "inv-1"],
+        ["oi-2", "inv-s"],
+      ]),
+    );
+  });
+
+  it("stays null: (c) a fee on a SENT sibling", () => {
+    expect(
+      partitionInvoiceLines(
+        [{ id: "inv-1", status: "SENT", items: [cola, fee] }],
+        facts([colaLine]),
+      ),
+    ).toBeNull();
+  });
+
+  it("stays null: (d) PRE_TAX mode", () => {
+    expect(partitionInvoiceLines([draft([cola, fee])], facts([colaLine], true))).toBeNull();
+  });
+
+  it("stays null: (e) a freeform line named like a live custom order line is order-like", () => {
+    const tray = {
+      id: "oi-2",
+      name: "Custom tray",
+      productId: null,
+      status: "CONFIRMED",
+      qty: 1,
+      invoicedQty: 0,
+    };
+    const orderLike = { ...fee, description: "Custom tray" };
+    expect(partitionInvoiceLines([draft([cola, orderLike])], facts([colaLine, tray]))).toBeNull();
+  });
+
+  it("stays null: the linked billed quantity differs from invoicedQty (a removed item or a double bill)", () => {
+    expect(
+      partitionInvoiceLines([draft([cola, fee])], facts([{ ...colaLine, invoicedQty: 4 }])),
+    ).toBeNull();
   });
 });

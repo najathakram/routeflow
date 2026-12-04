@@ -56,7 +56,7 @@ export function isCleanDraftPartition(invoices: PartitionInvoice[]): boolean {
 /**
  * The legacy rebuild's fence: `draftId` is the order's SOLE non-void invoice — the lone-draft case
  * of the clean partition above. The draft's own untracked NSF fee lines do not disqualify it,
- * because that rebuild keeps exactly those (preservedNsfLines); any other untracked line on it is
+ * because that rebuild keeps exactly those (keptLines); any other untracked line on it is
  * replaced by the rebuild, as it always was for a sole draft. `invoices` are
  * the order's non-void invoices; an empty list means nothing else bills the order.
  */
