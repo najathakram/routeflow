@@ -55,7 +55,7 @@ export class CreditNotesController {
     const cn = await this.creditNotesService.create(dto, {}, { idempotencyKey });
     return {
       ...cn,
-      autoApplied: await this.creditNotesService.autoApplyMemoAcrossInvoices(cn.id),
+      autoApplyResult: await this.creditNotesService.autoApplyMemoAcrossInvoices(cn.id),
     };
   }
 

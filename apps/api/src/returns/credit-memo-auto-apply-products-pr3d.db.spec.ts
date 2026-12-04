@@ -267,8 +267,8 @@ describeDb("B1660 PR-3d: the save-time pass after a products memo (R-1652), real
     expect(await balanceOf(invN.invoiceId!)).toEqual({ status: "PAID", balance: 0 });
     expect(await balanceOf(old.invoiceId!)).toMatchObject({ balance: 20 }); // $10 of $30: not $40, not left idle
     expect(await used(out.creditNoteId)).toBe(40);
-    expect(out.autoApplied.applications.map((a: any) => a.applied)).toEqual([10]);
-    expect(out.autoApplied.remaining).toBe(0);
+    expect(out.autoApplyResult.applications.map((a: any) => a.applied)).toEqual([10]);
+    expect(out.autoApplyResult.remaining).toBe(0);
   }, 60_000);
 
   it("T13: ON, the carrying order has no invoice yet: the note is held, nothing beyond settle, and the held answer says so", async () => {
@@ -277,8 +277,8 @@ describeDb("B1660 PR-3d: the save-time pass after a products memo (R-1652), real
     const noInvoice = await seedSale(w, "n", 1, 4, { invoiced: false });
     const out = await giveProductsMemo(w, noInvoice.orderId, 4);
 
-    expect(out.autoApplied.held).toBe(true);
-    expect(out.autoApplied.applications).toEqual([]);
+    expect(out.autoApplyResult.held).toBe(true);
+    expect(out.autoApplyResult.applications).toEqual([]);
     expect(await balanceOf(old.invoiceId!)).toEqual({ status: "SENT", balance: 30 }); // the old invoice never took it
     expect(await used(out.creditNoteId)).toBe(0);
   }, 60_000);
@@ -291,9 +291,9 @@ describeDb("B1660 PR-3d: the save-time pass after a products memo (R-1652), real
 
     expect(await balanceOf(invN.invoiceId!)).toEqual({ status: "PAID", balance: 0 });
     expect(await used(out.creditNoteId)).toBe(40);
-    expect(out.autoApplied.applications).toEqual([]);
-    expect(out.autoApplied.remaining).toBe(0);
-    expect(out.autoApplied.held).toBe(false); // spent, not reserved: the form must not say "kept for order"
+    expect(out.autoApplyResult.applications).toEqual([]);
+    expect(out.autoApplyResult.remaining).toBe(0);
+    expect(out.autoApplyResult.held).toBe(false); // spent, not reserved: the form must not say "kept for order"
   }, 60_000);
 
   it("T13b (guard): ON, the carrying invoice is still open after settle (a price review holds settle): the note stays held, the pass takes nothing", async () => {
@@ -313,8 +313,8 @@ describeDb("B1660 PR-3d: the save-time pass after a products memo (R-1652), real
     expect(await balanceOf(invN.invoiceId!)).toEqual({ status: "SENT", balance: 40 }); // settle skipped it
     expect(await balanceOf(old.invoiceId!)).toEqual({ status: "SENT", balance: 30 }); // not taken by the pass
     expect(await used(out.creditNoteId)).toBe(0);
-    expect(out.autoApplied.held).toBe(true); // credit still open and reserved: the form says "kept for order"
-    expect(out.autoApplied.applications).toEqual([]);
+    expect(out.autoApplyResult.held).toBe(true); // credit still open and reserved: the form says "kept for order"
+    expect(out.autoApplyResult.applications).toEqual([]);
   }, 60_000);
 
   it("T14: OFF, the T12 data: settle puts $30 on INV-n, $10 stays on the account, no pass runs", async () => {
@@ -323,7 +323,7 @@ describeDb("B1660 PR-3d: the save-time pass after a products memo (R-1652), real
     const invN = await seedSale(w, "n", 1, 4, { paid: 10 });
     const out = await giveProductsMemo(w, invN.orderId, 4);
 
-    expect(out.autoApplied.enabled).toBe(false);
+    expect(out.autoApplyResult.enabled).toBe(false);
     expect(await balanceOf(invN.invoiceId!)).toEqual({ status: "PAID", balance: 0 });
     expect(await balanceOf(old.invoiceId!)).toEqual({ status: "SENT", balance: 30 });
     expect(await used(out.creditNoteId)).toBe(30);
@@ -336,10 +336,10 @@ describeDb("B1660 PR-3d: the save-time pass after a products memo (R-1652), real
     const out = await giveProductsMemo(w, invN.orderId, 4);
 
     expect(await balanceOf(old.invoiceId!)).toEqual({ status: "PAID", balance: 0 });
-    expect(out.autoApplied.applications).toEqual([
+    expect(out.autoApplyResult.applications).toEqual([
       expect.objectContaining({ invoiceId: old.invoiceId, applied: 30 }),
     ]);
-    expect(out.autoApplied.remaining).toBe(10); // no more unpaid invoices: it stays on the account
+    expect(out.autoApplyResult.remaining).toBe(10); // no more unpaid invoices: it stays on the account
     expect(await used(out.creditNoteId)).toBe(30);
   }, 60_000);
 });

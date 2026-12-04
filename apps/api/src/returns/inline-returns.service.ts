@@ -1117,7 +1117,7 @@ export class InlineReturnsService {
     if (door !== "credit-memo" || !out?.creditNoteId) return out;
     return {
       ...out,
-      autoApplied: await this.creditNotes.autoApplyMemoAcrossInvoices(out.creditNoteId),
+      autoApplyResult: await this.creditNotes.autoApplyMemoAcrossInvoices(out.creditNoteId),
     };
   }
 

@@ -335,14 +335,14 @@ describe("InlineReturnsService", () => {
         const out: any = await service.capture(CAPTURE_DTO as any, OPERATOR, "credit-memo");
         expect(creditNotes.autoApplyMemoAcrossInvoices).toHaveBeenCalledWith("cn-1");
         expect(out.creditNoteId).toBe("cn-1");
-        expect(out.autoApplied).toMatchObject({ enabled: true, noUnpaidInvoices: true });
+        expect(out.autoApplyResult).toMatchObject({ enabled: true, noUnpaidInvoices: true });
       });
 
       it("the order-entry door never runs it (its credit is settled on its own order, as today)", async () => {
         addonService.hasAddon.mockResolvedValue(true);
         const out: any = await service.capture(CAPTURE_DTO as any, OPERATOR);
         expect(creditNotes.autoApplyMemoAcrossInvoices).not.toHaveBeenCalled();
-        expect(out).not.toHaveProperty("autoApplied");
+        expect(out).not.toHaveProperty("autoApplyResult");
       });
     });
 

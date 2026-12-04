@@ -1,3 +1,4 @@
+import type { MemoAutoApplyResult } from "@routeflow/types";
 import { computeCreditNoteSummary } from "./credit-note-summary";
 import { numberYear } from "../common/number-year";
 import { isSettleAdjustedPayment } from "../invoices/settle-adjusted-payment";
@@ -70,22 +71,6 @@ import {
   creditNoteApplyScope,
   creditNoteReplay,
 } from "./credit-note-replay";
-
-/** B1660 PR-3d: what the save-time "Automatically apply credits" pass did with a new memo (R-1616). */
-export interface MemoAutoApplyResult {
-  /** The tenant's setting was ON for this save. */
-  enabled: boolean;
-  /** Where the credit went, in the order used. */
-  applications: Array<{ invoiceId: string; invoiceNumber: string; applied: number }>;
-  /** What is still on the customer's account after the pass. */
-  remaining: number;
-  /** ON and the customer had no unpaid invoice to take it. */
-  noUnpaidInvoices: boolean;
-  /** A products memo kept for its carrying order (the reservation), not released. */
-  held: boolean;
-  /** The pass failed after the memo saved; the credit stays on the account. */
-  failed?: boolean;
-}
 
 /** IF-2c0: the optional request guards of POST /credit-notes/:id/apply. */
 export interface CreditApplyGuards {
