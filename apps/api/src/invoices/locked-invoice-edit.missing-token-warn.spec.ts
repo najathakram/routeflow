@@ -105,7 +105,7 @@ describe("row 500 step 1 - missing expectedUpdatedAt is reported, never refused"
 
   it("the controller hands the service the client identity from the request headers", async () => {
     const service = { update: jest.fn() };
-    const controller = new InvoicesController(service as never, {} as never);
+    const controller = new InvoicesController(service as never, {} as never, {} as never);
     const dto = { items: [] } as never;
     const user = { sub: "user-1" };
     await controller.update("inv-1", dto, user as never, "okhttp/4.12.0", "2.4.1", "mobile");

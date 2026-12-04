@@ -1308,6 +1308,7 @@ export class InvoicesService {
   fromOrderDeps(): UpdateFromOrderDeps {
     const t = this.prisma.getTenantId();
     return {
+      assertRewriteAllowed: (db, invoice) => unitAware.assertInvoiceRewriteAllowed(db, invoice),
       build: (li, qty, o) => this.buildInvoiceItemData(li, qty, t, o),
       msrp: (db, customerId, items) => this.applyMsrpSnapshots(db, customerId, items),
       ledger: (id, orderId, items, db) => this.resyncInvoiceLedger(id, orderId, items, db),

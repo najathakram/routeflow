@@ -302,6 +302,8 @@ describe("order-lock callers: every order<->invoice billing-state writer takes t
     const mirror = bodyOf(src, "rebuildIssuedDepositMirrorOnDelivery");
     expect(mirror).toContain("withOrderBillingLock(");
     expect(mirror.indexOf("withOrderBillingLock(")).toBeLessThan(mirror.indexOf("db.invoice."));
+    // B1659 PR-C1: the standalone Update from order apply takes the lock on both paths (own tx and a caller's tx)
+    expect(bodyOf(read("invoices/update-from-order.ts"), "apply")).toContain("inOrderBillingTx(");
     // the bodies run on the tx they are handed
     for (const locked of [
       "reconcileOrderDraftInvoiceLocked",
@@ -377,6 +379,7 @@ describe("order-lock callers: every order<->invoice billing-state writer takes t
     const inTx = callPrefixes("recomputeOrderFromInvoices").filter(
       (c) => c.site === `${IS}#fromOrderDeps`,
     );
+    // Exact count: today's one in-tx site is fromOrderDeps, used by the standalone apply. C1b's combined write adds the second.
     expect(inTx).toHaveLength(1);
     const calls = callPrefixes("recomputeOrderFromInvoices").filter(
       (c) => c.site !== `${IS}#recomputeOrderFromInvoices` && c.site !== `${IS}#fromOrderDeps`,
@@ -547,7 +550,6 @@ describe("SA-893: every transaction takes Return -> Order -> Invoice -> CreditNo
     "invoices/invoices.service.ts#voidInvoice": "Order > Invoice",
     "invoices/invoice-void-tx.ts#voidInvoiceCoreInTx": "Invoice > CreditNote", // W-1504 PR-2: moved from invoices.service.ts
     "invoices/standalone-payment-writer.ts#writeStandalonePayment": "Order > Invoice",
-    "invoices/update-from-order.ts#apply": "Order > Invoice",
     "invoices/locked-invoice-edit.ts#loadLockedInvoiceForEdit": "Order > Invoice",
     "invoices/order-billing-lock.ts#inOrderBillingTx": "Order > Invoice",
     "invoices/order-billing-lock.ts#withOrderBillingLock": "Order > Invoice",

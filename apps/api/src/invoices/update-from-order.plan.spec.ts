@@ -1,4 +1,5 @@
 import {
+  pairOf,
   planUpdateFromOrder,
   type PlanInvoiceLine,
   type PlanOrderLine,
@@ -159,5 +160,30 @@ describe("planUpdateFromOrder (B1659 C1)", () => {
       invoice: [inv("i1", { productId: "p1", orderItemId: "o1", ...fig(6, 5) })],
     });
     expect(p.rows.map((r) => [r.key, r.kind])).toEqual([["order:o1", "DIFFERS"]]);
+  });
+});
+
+describe("pairOf, the one pairing rule (draft and sibling lines)", () => {
+  const order = [
+    ord("a", { productId: "P" }),
+    ord("b", { productId: "Q" }),
+    ord("c", { productId: "Q" }),
+    ord("d", { name: "Delivery help" }),
+  ];
+  const live = new Set(order.map((o) => o.id));
+  const pair = (o: Partial<PlanInvoiceLine>) => pairOf(inv("x", o), order, live);
+
+  it("a live link wins, then one product, then one custom name", () => {
+    expect(pair({ orderItemId: "b", productId: "P" })).toEqual({ id: "b", ambiguous: false });
+    expect(pair({ productId: "P" })).toEqual({ id: "a", ambiguous: false });
+    expect(pair({ description: "Delivery help" })).toEqual({ id: "d", ambiguous: false });
+  });
+
+  it("a dead link falls back to the product; two live hits are ambiguous; NSF and fees pair nothing", () => {
+    expect(pair({ orderItemId: "gone", productId: "P" }).id).toBe("a");
+    expect(pair({ productId: "Q" })).toEqual({ id: null, ambiguous: true });
+    expect(pair({ productId: "none" })).toEqual({ id: null, ambiguous: false });
+    expect(pair({ description: "Handling" })).toEqual({ id: null, ambiguous: false });
+    expect(pair({ productId: "P", nsf: true })).toEqual({ id: null, ambiguous: false });
   });
 });

@@ -1,4 +1,4 @@
-import type { ApiErrorCode } from "./error-codes";
+import type { API_ERROR_CODES, ApiErrorCode } from "./error-codes";
 
 // ─── B1659 PR-C1: "Update from order" on a draft invoice (panel 2026-12-04, O2 amended, test list C1-1..C1-22) ─
 //
@@ -54,6 +54,8 @@ export const UPDATE_FROM_ORDER_REFUSAL_VALUES = [
   "CITED",
   /** Another invoice of the same order is written off. */
   "WRITTEN_OFF",
+  /** Another live invoice of the order has a product or custom line that pairs with no single order line. */
+  "UNLINKED_ELSEWHERE",
 ] as const;
 export type UpdateFromOrderRefusal = (typeof UPDATE_FROM_ORDER_REFUSAL_VALUES)[number];
 
@@ -147,7 +149,9 @@ export interface UpdateFromOrderApply {
  * A confirm that went stale (409 UPDATE_FROM_ORDER_STALE) carries a fresh one the same way.
  */
 export interface OrderInvoicesNeedReviewBody {
-  code: "ORDER_INVOICES_NEED_REVIEW" | "UPDATE_FROM_ORDER_STALE";
+  code:
+    | typeof API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW
+    | typeof API_ERROR_CODES.UPDATE_FROM_ORDER_STALE;
   message: string;
   invoicePreview?: UpdateFromOrderPreview;
 }

@@ -51,12 +51,22 @@ const sumFigures = (lines: UpdateFromOrderFigures[]): UpdateFromOrderFigures => 
 
 const samePack = (a: number | null, b: number | null) => a == null || b == null || a === b;
 
-function pairOf(it: PlanInvoiceLine, order: PlanOrderLine[], live: Set<string>): string | null {
-  if (it.orderItemId && live.has(it.orderItemId)) return it.orderItemId;
+/**
+ * The ONE pairing rule (draft lines, and sibling lines for "billed elsewhere"): a live link first; else exactly one live
+ * order line of the same product, or for a product-less line exactly one live custom line of the same name. Two or more
+ * hits are `ambiguous` (never attributed); an NSF line pairs with nothing.
+ */
+export function pairOf(
+  it: Pick<PlanInvoiceLine, "productId" | "description" | "orderItemId" | "nsf">,
+  order: ReadonlyArray<Pick<PlanOrderLine, "id" | "productId" | "name">>,
+  live: ReadonlySet<string>,
+): { id: string | null; ambiguous: boolean } {
+  if (it.nsf) return { id: null, ambiguous: false };
+  if (it.orderItemId && live.has(it.orderItemId)) return { id: it.orderItemId, ambiguous: false };
   const hits = it.productId
     ? order.filter((o) => o.productId === it.productId)
     : order.filter((o) => !o.productId && o.name === it.description);
-  return hits.length === 1 ? hits[0].id : null;
+  return { id: hits.length === 1 ? hits[0].id : null, ambiguous: hits.length > 1 };
 }
 
 export function planUpdateFromOrder(input: {
@@ -85,7 +95,7 @@ export function planUpdateFromOrder(input: {
     if (it.nsf) continue; // untouched, never a row
     const pair =
       isOrderLine(it) || (it.orderItemId && live.has(it.orderItemId))
-        ? pairOf(it, order, live)
+        ? pairOf(it, order, live).id
         : null;
     if (pair) byOrderLine.set(pair, [...(byOrderLine.get(pair) ?? []), it]);
     else loose.push(it);

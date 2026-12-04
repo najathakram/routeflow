@@ -191,6 +191,10 @@ const WRAPPER_CALLERS: Record<string, Record<string, LockRow>> = {
       locks: ["lockOrderRow("],
       why: "SA-962 row 721: the Order row is the creation tx's first statement; the settle follows the item create and the invoicedQty bump",
     },
+    "invoices/invoices.service.ts#fromOrderDeps": {
+      locks: [],
+      why: "B1659 C1: caller-tx, only the deps bag's ledger closure; UpdateFromOrderService runs it inside inOrderBillingTx (Order then its Invoices, SA-760 R-1) or on the order edit's own tx under its held Order row",
+    },
     "invoices/invoices.service.ts#followPartialPrices": {
       locks: ["inOrderBillingTx("],
       why: "B1461: the DRAFT-partial price follow binds the re-sync inside inOrderBillingTx (Order then its Invoices, SA-760 R-1), on that tx, for the apply only",
