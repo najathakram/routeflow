@@ -142,6 +142,7 @@ import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry"
 import { voidFailureToast } from "@/lib/invoice-void-copy";
 import { isOpenInvoiceStatus } from "@/lib/open-invoice-status";
 import { ReadOnlyHint, WriteButton, useReadOnlyGate } from "@/lib/read-only-gate";
+import { GiveCreditAction } from "./GiveCreditAction";
 import {
   PAYMENT_PHOTO_LATER_COPY,
   finishFoundPayment,
@@ -2351,6 +2352,9 @@ export default function InvoiceDetailPage() {
                 ]}
               />
             )}
+
+            {/* B1660 PR-3c: credit against this invoice */}
+            <GiveCreditAction invoice={invoice} readOnly={readOnlyGate.readOnly} />
 
             {/* Adjust prices — operator-only. Match backend gate exactly:
               PAID/VOID/WRITTEN_OFF reject with "Cannot adjust prices on a

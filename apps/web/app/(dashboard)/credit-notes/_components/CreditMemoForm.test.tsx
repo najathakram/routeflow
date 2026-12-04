@@ -2,7 +2,7 @@ import * as React from "react";
 import { act } from "react";
 import { readFileSync } from "fs";
 import { join } from "path";
-import { fireEvent, renderWithProviders, screen } from "@/test-utils/render";
+import { fireEvent, renderWithProviders, screen, within } from "@/test-utils/render";
 import { InlineReturnSection } from "../../returns/_components/InlineReturnSection";
 import { CreditMemoForm } from "./CreditMemoForm";
 import type { CreditMemoQuote, CreditMemoQuoteChunk } from "@/lib/api/credit-memos";
@@ -41,9 +41,11 @@ jest.mock("@/lib/api/customers", () => ({
     mockUseCustomers(params, options),
   useCustomer: () => ({ data: undefined }),
 }));
+let mockInvoiceList: { id: string; invoiceNumber: string; orderId?: string; status: string }[] = [];
+let mockInvoiceDetail: unknown;
 jest.mock("@/lib/api/invoices", () => ({
-  useInvoices: () => ({ data: { data: [] } }),
-  useInvoice: () => ({ data: undefined }),
+  useInvoices: () => ({ data: { data: mockInvoiceList } }),
+  useInvoice: () => ({ data: mockInvoiceDetail }),
 }));
 const WIDGET = { id: "prod-1", name: "Widget", unit: "each", unitsPerBox: null };
 const GADGET = { id: "prod-2", name: "Gadget", unit: "each", unitsPerBox: null };
@@ -105,7 +107,7 @@ function memoQuote(over: Partial<CreditMemoQuote> = {}, c: Partial<CreditMemoQuo
 }
 
 /** What the next quote answers; a test replaces it. */
-let nextQuote: (dto: { reason?: string }) => CreditMemoQuote;
+let nextQuote: (dto: { reason?: string; sourceOrderId?: string }) => CreditMemoQuote;
 
 beforeEach(() => {
   jest.useFakeTimers();
@@ -114,6 +116,8 @@ beforeEach(() => {
   mockRole = undefined;
   mockSavedMemo = undefined;
   mockCustomerList = [];
+  mockInvoiceList = [];
+  mockInvoiceDetail = undefined;
   nextQuote = () => memoQuote();
   mockQuoteMutate.mockImplementation((dto, opts) => opts?.onSuccess?.(nextQuote(dto)));
 });
@@ -873,5 +877,447 @@ describe("the seam: InlineReturnSection without quoteMutation", () => {
     wait(DEBOUNCE);
     expect(mockInlineQuoteMutate).toHaveBeenCalledTimes(1);
     expect(mockQuoteMutate).not.toHaveBeenCalled();
+  });
+});
+
+// ─── B1660 PR-3c (web half): credit against one invoice ───────────────────────────────────────────────────
+const INV104 = { id: "inv-1", invoiceNumber: "INV-104", orderId: "order-1", status: "SENT" };
+const INV105 = { id: "inv-2", invoiceNumber: "INV-105", orderId: "order-2", status: "SENT" };
+const INV_NOSTOCK = { id: "inv-3", invoiceNumber: "INV-106", status: "SENT" }; // no order behind it
+function invLine(over: Record<string, unknown> = {}) {
+  return {
+    invoiceItemId: "ii-1",
+    invoiceNumber: "INV-104",
+    productId: "prod-1",
+    leftToCredit: 3,
+    ...over,
+  };
+}
+function seedInvoice(
+  invoiceLines: ReturnType<typeof invLine>[],
+  list: typeof mockInvoiceList = [INV104, INV105],
+) {
+  mockInvoiceList = list;
+  mockInvoiceDetail = {
+    id: "inv-1",
+    items: [
+      {
+        id: "ii-1",
+        productId: "prod-1",
+        product: { id: "prod-1", name: "Widget" },
+        description: "Widget",
+        qty: 3,
+        subtotal: 120,
+      },
+      {
+        id: "ii-2",
+        productId: "prod-2",
+        product: { id: "prod-2", name: "Gadget" },
+        description: "Gadget",
+        qty: 2,
+        subtotal: 80,
+      },
+    ],
+  };
+  nextQuote = (dto) =>
+    memoQuote(
+      dto.sourceOrderId
+        ? { invoiceLines, carryingOrderId: dto.sourceOrderId }
+        : { invoiceLines: undefined },
+    );
+}
+const forInvoice = () => screen.getByLabelText(/^for invoice$/i) as HTMLSelectElement;
+const lastQuoteDto = () => mockQuoteMutate.mock.calls[mockQuoteMutate.mock.calls.length - 1][0];
+
+describe("PR-3c test 1/2: opened for an invoice", () => {
+  it("shows the invoice in 'For invoice' and lists its lines with 'up to N'; a used-up line is greyed 'Already credited'", () => {
+    seedInvoice([
+      invLine(),
+      invLine({ invoiceItemId: "ii-2", productId: "prod-2", leftToCredit: 0 }),
+    ]);
+    renderForm({ invoice: { id: "inv-1", invoiceNumber: "INV-104", orderId: "order-1" } });
+    wait(DEBOUNCE);
+    expect(forInvoice().value).toBe("inv-1");
+    expect(screen.getByTestId("invoice-line-ii-1").textContent).toMatch(/Widget.*up to 3/);
+    const used = screen.getByTestId("invoice-line-ii-2");
+    expect(used.textContent).toMatch(/Gadget.*Already credited/);
+    expect(used.className).toContain("text-navy/50");
+  });
+
+  it("with no invoice, there is no list and the field reads None", () => {
+    seedInvoice([invLine()]);
+    renderForm();
+    wait(DEBOUNCE);
+    expect(forInvoice().value).toBe("");
+    expect(screen.queryByTestId("invoice-line-ii-1")).toBeNull();
+  });
+});
+
+describe("PR-3c test 3: the quote and the capture carry the invoice's order", () => {
+  it("sends sourceOrderId on every quote and on the save", async () => {
+    seedInvoice([invLine()]);
+    renderForm({ invoice: { id: "inv-1", invoiceNumber: "INV-104", orderId: "order-1" } });
+    await addProduct("Widget");
+    expect(lastQuoteDto().sourceOrderId).toBe("order-1");
+    fireEvent.click(giveButton());
+    expect(mockCreateMutate.mock.calls[0][0]).toMatchObject({
+      sourceOrderId: "order-1",
+      orderId: "order-1",
+    });
+  });
+});
+
+describe("PR-3c test 4: changing the invoice drops nothing", () => {
+  it("None to an invoice: a line on it stays; a line not on it says it is not on the invoice and blocks Save", async () => {
+    seedInvoice([invLine()]);
+    renderForm();
+    await addProduct("Widget");
+    await addProduct("Gadget");
+    fireEvent.change(forInvoice(), { target: { value: "inv-1" } });
+    wait(DEBOUNCE);
+    expect(lastQuoteDto().sourceOrderId).toBe("order-1");
+    expect(screen.getAllByLabelText(/back on the shelf/i)).toHaveLength(2); // both products still there
+    // R-1612: the sentence names the product and the invoice and says what to do; Save stays off.
+    const words = screen.getByText(
+      "Gadget isn't on INV-104. Remove it, or set For invoice to None.",
+    );
+    expect(words.className).toContain("text-danger");
+    expect(screen.queryByText("Not on this invoice")).toBeNull();
+    expect((giveButton() as HTMLButtonElement).disabled).toBe(true);
+    // ...and picking None clears it and turns Save back on.
+    fireEvent.change(forInvoice(), { target: { value: "" } });
+    wait(DEBOUNCE);
+    expect(screen.queryByText(/isn't on INV-104/)).toBeNull();
+    expect((giveButton() as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("an invoice back to None: the caps go and the lines are quoted again without the order", async () => {
+    seedInvoice([invLine()]);
+    renderForm({ invoice: { id: "inv-1", invoiceNumber: "INV-104", orderId: "order-1" } });
+    await addProduct("Widget");
+    mockQuoteMutate.mockClear();
+    fireEvent.change(forInvoice(), { target: { value: "" } });
+    wait(DEBOUNCE);
+    expect(mockQuoteMutate).toHaveBeenCalled();
+    expect(lastQuoteDto().sourceOrderId).toBeUndefined();
+    expect(screen.queryByTestId("invoice-line-ii-1")).toBeNull();
+    expect(screen.getAllByLabelText(/back on the shelf/i)).toHaveLength(1);
+  });
+});
+
+describe("PR-3c test 5: an invoice with no order behind it", () => {
+  it("lands on 'Just an amount' and says it is an amount only", () => {
+    seedInvoice([], [INV_NOSTOCK]);
+    renderForm({ invoice: { id: "inv-3", invoiceNumber: "INV-106", orderId: null } });
+    wait(DEBOUNCE);
+    expect(mode("Just an amount", true)).toBeTruthy();
+    expect(
+      screen.getByText("INV-106 has no stock behind it, so this credit is an amount only."),
+    ).toBeTruthy();
+  });
+});
+
+describe("R-1593: the headroom refusal the quote carries", () => {
+  const refusal = {
+    code: "RETURN_REFUND_OVER_LINE_HEADROOM",
+    message: "server words, never shown",
+    productId: "prod-1",
+    requested: 100,
+    remaining: 40,
+  };
+
+  it("shows 'Only $40.00 of credit is left on this line' on that product and leaves Save disabled", async () => {
+    nextQuote = () => memoQuote({ headroomRefusal: refusal });
+    renderForm();
+    await addProduct("Widget");
+    expect(screen.getByText("Only $40.00 of credit is left on this line.")).toBeTruthy();
+    expect(screen.queryByText(/server words/)).toBeNull();
+    expect((giveButton() as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("clears on the next quote: the line goes and Save is back", async () => {
+    nextQuote = () => memoQuote({ headroomRefusal: refusal });
+    renderForm();
+    await addProduct("Widget");
+    nextQuote = () => memoQuote({ headroomRefusal: null });
+    setQty("2");
+    wait(DEBOUNCE);
+    expect(screen.queryByText(/of credit is left on this line/)).toBeNull();
+    expect((giveButton() as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("the order-wide pool reads as the sale's, not a line's", async () => {
+    nextQuote = () =>
+      memoQuote({ headroomRefusal: { ...refusal, productId: undefined, orderBound: true } });
+    renderForm();
+    await addProduct("Widget");
+    expect(screen.getByText("Only $40.00 of credit is left on this sale.")).toBeTruthy();
+    expect((giveButton() as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+// ─── R-1610 M-1 (#5061 FAIL): one invoice choice, owned by the form, in both modes ───────────────────────────
+describe("R-1610 M-1: 'Just an amount' keeps the form's invoice", () => {
+  const invoicePickers = () =>
+    screen
+      .queryAllByRole("combobox")
+      .filter((el) => within(el).queryByRole("option", { name: "None" }));
+  function saveAmount() {
+    fireEvent.change(screen.getByPlaceholderText("0.00"), { target: { value: "50" } });
+    fireEvent.change(screen.getByPlaceholderText(/reason/i), { target: { value: "Goodwill" } });
+    fireEvent.click(screen.getByRole("button", { name: /^continue$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^give credit$/i }));
+  }
+
+  it("(a) Give credit on an order-less invoice: the amount save carries that invoice", () => {
+    seedInvoice([], [INV_NOSTOCK]);
+    renderForm({ invoice: { id: "inv-3", invoiceNumber: "INV-106", orderId: null } });
+    wait(DEBOUNCE);
+    saveAmount();
+    expect(mockCnMutate.mock.calls[0][0]).toMatchObject({
+      customerId: "cust-1",
+      invoiceId: "inv-3",
+    });
+  });
+
+  it("(b) Products with an invoice picked, then Just an amount: the save carries it", () => {
+    seedInvoice([invLine()]);
+    renderForm({ invoice: { id: "inv-1", invoiceNumber: "INV-104", orderId: "order-1" } });
+    wait(DEBOUNCE);
+    fireEvent.click(mode("Just an amount"));
+    saveAmount();
+    expect(mockCnMutate.mock.calls[0][0]).toMatchObject({ invoiceId: "inv-1" });
+  });
+
+  it("(b2) an invoice picked while on Just an amount is the one saved", () => {
+    seedInvoice([invLine()]);
+    renderForm();
+    wait(DEBOUNCE);
+    fireEvent.click(mode("Just an amount"));
+    fireEvent.change(forInvoice(), { target: { value: "inv-2" } });
+    saveAmount();
+    expect(mockCnMutate.mock.calls[0][0]).toMatchObject({ invoiceId: "inv-2" });
+  });
+
+  it("(c) exactly one invoice picker on screen in each mode", () => {
+    seedInvoice([invLine()]);
+    renderForm({ invoice: { id: "inv-1", invoiceNumber: "INV-104", orderId: "order-1" } });
+    wait(DEBOUNCE);
+    expect(invoicePickers()).toHaveLength(1);
+    fireEvent.click(mode("Just an amount"));
+    expect(invoicePickers()).toHaveLength(1);
+  });
+
+  it("one status rule: void, draft and written-off invoices are not offered, in either mode", () => {
+    seedInvoice(
+      [invLine()],
+      [
+        INV104,
+        { id: "inv-v", invoiceNumber: "INV-V", orderId: "o", status: "VOID" },
+        { id: "inv-d", invoiceNumber: "INV-D", orderId: "o", status: "DRAFT" },
+        { id: "inv-w", invoiceNumber: "INV-W", orderId: "o", status: "WRITTEN_OFF" },
+      ],
+    );
+    renderForm();
+    wait(DEBOUNCE);
+    for (const label of ["Products", "Just an amount"]) {
+      fireEvent.click(mode(label));
+      const names = invoicePickers().flatMap((el) =>
+        within(el)
+          .getAllByRole("option")
+          .map((o) => o.textContent ?? ""),
+      );
+      expect(names.join(" ")).toContain("INV-104");
+      expect(names.join(" ")).not.toMatch(/INV-V|INV-D|INV-W/);
+    }
+  });
+});
+
+// ─── R-1613 (#5061 forks): "For invoice" is locked while the amount pane confirms; the confirm names the invoice ─
+describe("R-1613: the invoice cannot change on the amount confirm step", () => {
+  function toConfirm() {
+    fireEvent.click(mode("Just an amount"));
+    fireEvent.change(screen.getByPlaceholderText("0.00"), { target: { value: "50" } });
+    fireEvent.change(screen.getByPlaceholderText(/reason/i), { target: { value: "Goodwill" } });
+    fireEvent.click(screen.getByRole("button", { name: /^continue$/i }));
+  }
+
+  it("names the invoice in the confirm, disables 'For invoice' there, and enables it again after Back", () => {
+    seedInvoice([invLine()]);
+    renderForm({ invoice: { id: "inv-1", invoiceNumber: "INV-104", orderId: "order-1" } });
+    wait(DEBOUNCE);
+    expect(forInvoice().disabled).toBe(false);
+    toConfirm();
+    expect(screen.getByText("Give Acme $50.00 credit for INV-104?")).toBeTruthy();
+    expect(forInvoice().disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: /^back$/i }));
+    expect(forInvoice().disabled).toBe(false);
+  });
+
+  it("is enabled again once the save is refused and the pane is back on its entry step", () => {
+    seedInvoice([invLine()]);
+    renderForm({ invoice: { id: "inv-1", invoiceNumber: "INV-104", orderId: "order-1" } });
+    wait(DEBOUNCE);
+    toConfirm();
+    fireEvent.click(screen.getByRole("button", { name: /^back$/i }));
+    fireEvent.click(mode("Products"));
+    expect(forInvoice().disabled).toBe(false);
+  });
+
+  it("with no invoice the confirm says nothing about one", () => {
+    seedInvoice([invLine()]);
+    renderForm();
+    wait(DEBOUNCE);
+    toConfirm();
+    expect(screen.getByText("Give Acme $50.00 credit?")).toBeTruthy();
+  });
+});
+
+// ─── pc-6 LOW 2 (#5061): "Credit specific lines" in Just an amount saves the line linkage ───────────────────────
+describe("'Credit specific lines': the save carries the picked lines", () => {
+  it("a picked invoice line goes out as items [{ invoiceItemId, amount }] and sets the amount", () => {
+    seedInvoice([invLine()]);
+    renderForm({ invoice: { id: "inv-1", invoiceNumber: "INV-104", orderId: "order-1" } });
+    wait(DEBOUNCE);
+    fireEvent.click(mode("Just an amount"));
+    expect(screen.getByText("Credit specific lines")).toBeTruthy();
+    fireEvent.click(screen.getAllByRole("checkbox")[0]); // Widget, line total 120
+    fireEvent.change(screen.getByPlaceholderText(/reason/i), { target: { value: "Goodwill" } });
+    fireEvent.click(screen.getByRole("button", { name: /^continue$/i }));
+    expect(screen.getByText("Give Acme $120.00 credit for INV-104?")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /^give credit$/i }));
+    expect(mockCnMutate.mock.calls[0][0]).toMatchObject({
+      invoiceId: "inv-1",
+      amount: 120,
+      items: [{ invoiceItemId: "ii-1", amount: 120 }],
+    });
+  });
+
+  it("with no line picked it is a lump sum: no items", () => {
+    seedInvoice([invLine()]);
+    renderForm({ invoice: { id: "inv-1", invoiceNumber: "INV-104", orderId: "order-1" } });
+    wait(DEBOUNCE);
+    fireEvent.click(mode("Just an amount"));
+    fireEvent.change(screen.getByPlaceholderText("0.00"), { target: { value: "50" } });
+    fireEvent.change(screen.getByPlaceholderText(/reason/i), { target: { value: "Goodwill" } });
+    fireEvent.click(screen.getByRole("button", { name: /^continue$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^give credit$/i }));
+    expect(mockCnMutate.mock.calls[0][0].items).toBeUndefined();
+  });
+});
+
+// ─── r2-a BETA (#5061): switching the invoice is not a dead end and never drops typed lines in silence ─────────
+describe("r2-a BETA: switching the invoice A to B to an order-less C", () => {
+  const optionNames = () => Array.from(forInvoice().options).map((o) => o.textContent ?? "");
+
+  it("the invoice the form was opened from stays in the list after a switch, so it can be picked again", async () => {
+    seedInvoice([invLine()], [INV104, INV105, INV_NOSTOCK]);
+    renderForm({ invoice: { id: "inv-1", invoiceNumber: "INV-104", orderId: "order-1" } });
+    await addProduct("Widget");
+    fireEvent.change(forInvoice(), { target: { value: "inv-2" } });
+    wait(DEBOUNCE);
+    expect(optionNames()).toContain("INV-104");
+    fireEvent.change(forInvoice(), { target: { value: "inv-1" } });
+    expect(forInvoice().value).toBe("inv-1");
+  });
+
+  it("switching to an order-less invoice does not drop the typed lines in silence", async () => {
+    seedInvoice([invLine()], [INV104, INV105, INV_NOSTOCK]);
+    renderForm({ invoice: { id: "inv-1", invoiceNumber: "INV-104", orderId: "order-1" } });
+    await addProduct("Widget");
+    fireEvent.change(forInvoice(), { target: { value: "inv-2" } });
+    wait(DEBOUNCE);
+    fireEvent.change(forInvoice(), { target: { value: "inv-3" } });
+    wait(DEBOUNCE);
+    // said where the eye is (R-1614): one status line under "For invoice"
+    expect(screen.getByText(/Your product lines are kept/).getAttribute("role")).toBe("status");
+  });
+
+  it("no hint about another invoice's lines is left on screen under an order-less invoice", async () => {
+    seedInvoice([invLine()], [INV104, INV105, INV_NOSTOCK]);
+    renderForm({ invoice: { id: "inv-1", invoiceNumber: "INV-104", orderId: "order-1" } });
+    await addProduct("Widget");
+    fireEvent.change(forInvoice(), { target: { value: "inv-2" } });
+    wait(DEBOUNCE);
+    fireEvent.change(forInvoice(), { target: { value: "inv-3" } });
+    wait(DEBOUNCE);
+    expect(screen.queryAllByTestId(/^invoice-line-/)).toHaveLength(0);
+    expect(screen.queryByText(/A line on INV-105/)).toBeNull();
+  });
+});
+
+// ─── R-1614 (#5061 BETA FAIL, plan-w1504): the typed lines and the opened invoice belong to the form ─────────────
+describe("R-1614: lines and the opened invoice survive every switch", () => {
+  const KEPT_ORDERLESS =
+    "Your product lines are kept. To credit them, pick an invoice with stock, or None.";
+  const KEPT_MANUAL = "Your product lines are kept. Switch back to Products to credit them.";
+  const openFromA = () =>
+    renderForm({ invoice: { id: "inv-1", invoiceNumber: "INV-104", orderId: "order-1" } });
+
+  it("T1: open from INV-A, pick INV-B: INV-A is still offered, and picking it again shows its list", () => {
+    seedInvoice([invLine()], [INV104, INV105, INV_NOSTOCK]);
+    openFromA();
+    wait(DEBOUNCE);
+    fireEvent.change(forInvoice(), { target: { value: "inv-2" } });
+    wait(DEBOUNCE);
+    const names = Array.from(forInvoice().options).map((o) => o.textContent);
+    expect(names.filter((n) => n === "INV-104")).toHaveLength(1); // offered once, never twice
+    expect(names.indexOf("INV-104")).toBeLessThan(names.indexOf("INV-105")); // the opened one first
+    fireEvent.change(forInvoice(), { target: { value: "inv-1" } });
+    wait(DEBOUNCE);
+    expect(screen.getByTestId("invoice-line-ii-1").textContent).toMatch(/Widget.*up to 3/);
+  });
+
+  it("T2: Widget typed, then an order-less invoice: the lines are kept and said so, no stale hint; INV-A again shows them", async () => {
+    seedInvoice([invLine()], [INV104, INV105, INV_NOSTOCK]);
+    openFromA();
+    await addProduct("Widget");
+    fireEvent.change(forInvoice(), { target: { value: "inv-3" } });
+    wait(DEBOUNCE);
+    expect(screen.getByText(KEPT_ORDERLESS).getAttribute("role")).toBe("status");
+    expect(screen.queryByText(/A line on/)).toBeNull();
+    expect(screen.queryAllByTestId(/^invoice-line-/)).toHaveLength(0);
+    fireEvent.change(forInvoice(), { target: { value: "inv-1" } });
+    wait(DEBOUNCE);
+    fireEvent.click(mode("Products"));
+    expect(screen.getAllByLabelText(/back on the shelf/i)).toHaveLength(1);
+    expect(screen.queryByText(KEPT_ORDERLESS)).toBeNull();
+    expect(screen.queryByText(KEPT_MANUAL)).toBeNull();
+  });
+
+  it("T3: Products, then Just an amount, then Products keeps the lines; in between the manual sentence shows", async () => {
+    seedInvoice([invLine()]);
+    openFromA();
+    await addProduct("Widget");
+    fireEvent.click(mode("Just an amount"));
+    expect(screen.getByText(KEPT_MANUAL).getAttribute("role")).toBe("status");
+    expect(screen.queryByText(KEPT_ORDERLESS)).toBeNull();
+    fireEvent.click(mode("Products"));
+    wait(DEBOUNCE);
+    expect(screen.getAllByLabelText(/back on the shelf/i)).toHaveLength(1);
+  });
+
+  it("no kept-lines sentence when nothing was typed", () => {
+    seedInvoice([invLine()]);
+    openFromA();
+    wait(DEBOUNCE);
+    fireEvent.click(mode("Just an amount"));
+    expect(screen.queryByText(KEPT_MANUAL)).toBeNull();
+    expect(screen.queryByText(KEPT_ORDERLESS)).toBeNull();
+  });
+
+  it("T4: in amount mode with kept lines, the save is the credit-note create and never the memo create", async () => {
+    seedInvoice([invLine()]);
+    openFromA();
+    await addProduct("Widget");
+    fireEvent.click(mode("Just an amount"));
+    fireEvent.change(screen.getByPlaceholderText("0.00"), { target: { value: "50" } });
+    fireEvent.change(screen.getByPlaceholderText(/reason/i), { target: { value: "Goodwill" } });
+    fireEvent.click(screen.getByRole("button", { name: /^continue$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^give credit$/i }));
+    expect(mockCnMutate).toHaveBeenCalledTimes(1);
+    expect(mockCnMutate.mock.calls[0][0]).toMatchObject({ invoiceId: "inv-1", amount: 50 });
+    expect(mockCnMutate.mock.calls[0][0].items).toBeUndefined();
+    expect(mockCreateMutate).not.toHaveBeenCalled();
   });
 });
