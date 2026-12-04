@@ -239,7 +239,7 @@ export async function judgeEditTail(
     return true;
   }
   // Amendment 4: the full path, then always roll back; the 200 body names the code a real save would get.
-  let wouldRefuse = done.wouldRefuse;
+  let wouldRefuse: UpdateFromOrderDryRunResult["wouldRefuse"] = done.wouldRefuse;
   if (!wouldRefuse)
     await judgeTail(deps, tx, orderId, rest).catch((e) => {
       const code = e instanceof HttpException ? (e.getResponse() as { code?: string })?.code : null;
