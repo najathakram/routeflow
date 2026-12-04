@@ -210,18 +210,22 @@ export function CreditMemoForm({
     (refused !== undefined && (refused === null || refused.includes(pid)));
   const mustExplain = (pid: string) => askAgain(pid) && !(again[pid] ?? "").trim();
   const isNeverSold = (pid: string) => chunksOf(pid).some((c) => c.neverSold);
+  // R-1594 item 3: no reason picked yet = no box ticked by default (a tick by hand is still kept)
+  const reasonChosen = sec?.reasonChosen !== false;
   const ticked = (pid: string, reason: string) =>
     !isNeverSold(pid) &&
     (shelf[pid] ??
-      (chunksOf(pid).every((c) => c.restockDefault !== false) &&
+      (reasonChosen &&
+        chunksOf(pid).every((c) => c.restockDefault !== false) &&
         restocksForReason(
           (reason || sec?.captureReason || DEFAULT_RETURN_REASON) as ReturnReason,
         )));
-  const raised = lines.some((l) => {
+  const isRaised = (l: (typeof lines)[number]) => {
     const typed = (l.creditUnitPrice ?? "").trim();
     const base = basePrice.current[l.productId];
     return typed !== "" && base !== undefined && Number(typed) > base;
-  });
+  };
+  const raised = lines.some(isRaised);
   // What the invoice's lines may still take, from the quote itself (never worked out here).
   const invLines = chosen && sec?.quoteStatus === "current" ? quote?.invoiceLines : undefined;
   const lineName = (itemId: string, invoiceNumber: string) => {
@@ -243,6 +247,7 @@ export function CreditMemoForm({
     products.length > 0; // the quote on open has no lines: nothing to give yet
   const blocked =
     !current ||
+    !reasonChosen ||
     raised ||
     !!headroom ||
     products.some((l) => offInvoice(l.productId) || mustExplain(l.productId)) ||
@@ -340,7 +345,9 @@ export function CreditMemoForm({
         <div className="space-y-2 text-sm text-navy" role="status">
           {savedMemo ? (
             <>
-              <p>{`${fmt(Number(savedMemo.amount))} credit given.`}</p>
+              <p>
+                {`${savedMemo.creditNoteNumber ? `${savedMemo.creditNoteNumber} · ` : ""}${fmt(Number(savedMemo.amount))} credit given.`}
+              </p>
               {Number(savedMemo.amountUsed) > 0 && (
                 <p>{`${fmt(Number(savedMemo.amountUsed))} came off invoices.`}</p>
               )}
@@ -355,6 +362,14 @@ export function CreditMemoForm({
           )}
           <p>{done.stocked ? "Back in stock." : "Not added to stock."}</p>
           <div className="flex justify-end gap-2 pt-2">
+            {done.record.creditNoteId && (
+              <a
+                className="inline-flex items-center text-brand-600 underline"
+                href={`/credit-notes/${done.record.creditNoteId}`}
+              >
+                View credit memo
+              </a>
+            )}
             {done.record.creditNoteId && savedMemo && openCreditBalance(savedMemo) > 0 && (
               <a
                 className="inline-flex items-center text-brand-600 underline"
@@ -513,6 +528,8 @@ export function CreditMemoForm({
                     quoteWhenEmpty
                     copy={SECTION_COPY}
                     resultsInFlow
+                    reasonRequired
+                    isRaise={(pid) => lines.some((l) => l.productId === pid && isRaised(l))}
                     onStateChange={(s) => {
                       reasonRef.current = s.captureReason;
                       setSec(s);
@@ -529,8 +546,7 @@ export function CreditMemoForm({
                             setShelf((s) => ({ ...s, [l.productId]: e.target.checked }))
                           }
                         />
-                        Back on the shelf
-                        <span className="sr-only">{` ${l.productName}`}</span>
+                        <span>{`Back on the shelf: ${l.productName}`}</span>
                       </label>
                       {offInvoice(l.productId) && <p>Not on this invoice</p>}
                       {headroomRow === l.productId && (

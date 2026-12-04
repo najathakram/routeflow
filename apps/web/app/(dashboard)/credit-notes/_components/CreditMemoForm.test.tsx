@@ -4,6 +4,7 @@ import { readFileSync } from "fs";
 import { join } from "path";
 import { fireEvent, renderWithProviders, screen } from "@/test-utils/render";
 import { InlineReturnSection } from "../../returns/_components/InlineReturnSection";
+import { DEFAULT_RETURN_REASON } from "@routeflow/returns";
 import { CreditMemoForm } from "./CreditMemoForm";
 import type { CreditMemoQuote, CreditMemoQuoteChunk } from "@/lib/api/credit-memos";
 
@@ -138,10 +139,17 @@ function wait(ms: number) {
     jest.advanceTimersByTime(ms);
   });
 }
-async function addProduct(name = "Widget", term = name.slice(0, 3).toLowerCase()) {
+/** R-1594: the memo form starts with no reason, so a test that is not about the reason picks the old default after adding. */
+async function addProduct(
+  name = "Widget",
+  term = name.slice(0, 3).toLowerCase(),
+  reason: string | null = DEFAULT_RETURN_REASON,
+) {
   fireEvent.change(screen.getByLabelText(/add another product/i), { target: { value: term } });
   fireEvent.click(await screen.findByRole("button", { name }));
   wait(DEBOUNCE);
+  const why = screen.queryByLabelText("Why?"); // a no-products quote moves to "Just an amount": no reason there
+  if (reason && why) fireEvent.change(why, { target: { value: reason } });
 }
 const qtyInputs = () => screen.getAllByLabelText(/^pieces$/i) as HTMLInputElement[];
 function setQty(value: string, index = 0) {
@@ -1039,5 +1047,134 @@ describe("R-1593: the headroom refusal the quote carries", () => {
     await addProduct("Widget");
     expect(screen.getByText("Only $40.00 of credit is left on this sale.")).toBeTruthy();
     expect((giveButton() as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+// ─── B1660 PR-3c2 (R-1594): the #5043 beta follow-ups, each opt-in for the memo form only ───────────────
+describe("R-1594 item 3: no default reason on the memo form", () => {
+  it("an untouched memo cannot be saved and no shelf box is ticked", async () => {
+    renderForm();
+    await addProduct("Widget", "wid", null);
+    expect((screen.getByLabelText("Why?") as HTMLSelectElement).value).toBe("");
+    expect(screen.getByRole("option", { name: "Choose a reason" })).toBeTruthy();
+    expect(shelfTicks().every((t) => !t.checked)).toBe(true);
+    expect((giveButton() as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByText("Back to stock")).toBeNull(); // the line does not claim a stock outcome yet
+  });
+
+  it("Damaged leaves the boxes unticked and Save is back; Excess ticks them; a hand tick is kept", async () => {
+    renderForm();
+    await addProduct("Widget", "wid", null);
+    fireEvent.change(screen.getByLabelText("Why?"), { target: { value: "DAMAGED" } });
+    expect(shelfTicks().every((t) => !t.checked)).toBe(true);
+    expect((giveButton() as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.change(screen.getByLabelText("Why?"), { target: { value: DEFAULT_RETURN_REASON } });
+    expect(shelfTicks().every((t) => t.checked)).toBe(true);
+    fireEvent.click(shelfTicks()[0]); // the clerk's own tick off
+    fireEvent.change(screen.getByLabelText("Why?"), { target: { value: "DAMAGED" } });
+    fireEvent.change(screen.getByLabelText("Why?"), { target: { value: DEFAULT_RETURN_REASON } });
+    expect(shelfTicks()[0].checked).toBe(false);
+  });
+
+  it("every other host keeps the default reason (the shared default is unchanged)", () => {
+    renderWithProviders(<InlineReturnSection customerId="cust-1" />);
+    expect((screen.getByLabelText(/reason for all items/i) as HTMLSelectElement).value).toBe(
+      DEFAULT_RETURN_REASON,
+    );
+    expect(screen.queryByRole("option", { name: "Choose a reason" })).toBeNull();
+  });
+});
+
+describe("R-1594 item 1: the results list is brought into view when it opens", () => {
+  const scrollIntoView = jest.fn();
+  beforeEach(() => {
+    scrollIntoView.mockClear();
+    Element.prototype.scrollIntoView = scrollIntoView;
+  });
+  afterEach(() => {
+    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+  });
+
+  it("the memo form scrolls it into view once, block nearest", async () => {
+    renderForm();
+    fireEvent.change(screen.getByLabelText(/add another product/i), { target: { value: "wid" } });
+    await screen.findByRole("button", { name: "Widget" });
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+  });
+
+  it("a default host never scrolls", async () => {
+    renderWithProviders(<InlineReturnSection customerId="cust-1" />);
+    fireEvent.change(screen.getByLabelText(/add another product/i), { target: { value: "wid" } });
+    await screen.findByRole("button", { name: "Widget" });
+    expect(scrollIntoView).not.toHaveBeenCalled();
+  });
+});
+
+describe("R-1594 item 2: the shelf boxes name their product in visible text", () => {
+  it("with two lines, each box is found by its visible label", async () => {
+    renderForm();
+    await addProduct("Widget");
+    await addProduct("Gadget");
+    expect(screen.getByLabelText("Back on the shelf: Widget")).toBeTruthy();
+    expect(screen.getByLabelText("Back on the shelf: Gadget")).toBeTruthy();
+    expect(screen.getByText("Back on the shelf: Widget").className).not.toContain("sr-only");
+  });
+});
+
+describe("R-1594 item 4: a raised price is refused once", () => {
+  it("shows the form's one refusal and no 'Why the lower price?' box", async () => {
+    mockRole = "OPERATOR";
+    renderForm();
+    await addProduct();
+    mockQuoteMutate.mockImplementation((_dto, opts) =>
+      opts?.onError?.({
+        response: {
+          status: 400,
+          data: { code: "RETURN_CREDIT_OVER_CAP", message: "server words" },
+        },
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /options for widget/i }));
+    fireEvent.change(screen.getByLabelText(/^credit price$/i), { target: { value: "3" } });
+    wait(DEBOUNCE);
+    expect(screen.getAllByText(/You can lower this price, not raise it/)).toHaveLength(1);
+    expect(screen.getByTestId("price-raise-switch")).toBeTruthy(); // the one that stays has the exit
+    expect(screen.queryByLabelText(/why the lower price/i)).toBeNull();
+  });
+
+  it("a lower price still asks why", async () => {
+    mockRole = "OPERATOR";
+    renderForm();
+    await addProduct();
+    fireEvent.click(screen.getByRole("button", { name: /options for widget/i }));
+    fireEvent.change(screen.getByLabelText(/^credit price$/i), { target: { value: "1.5" } });
+    expect(screen.getByLabelText(/why the lower price/i)).toBeTruthy();
+  });
+});
+
+describe("R-1594 item 5a: the done line names the memo and always offers 'View credit memo'", () => {
+  const saved = { id: "ret-1", orderId: "order-carry", customerId: "cust-1", creditNoteId: "cn-1" };
+  async function save() {
+    renderForm();
+    await addProduct();
+    fireEvent.click(giveButton());
+    act(() => mockCreateMutate.mock.calls[0][1].onSuccess(saved));
+  }
+
+  it("reads 'CN-2026-0114 · $17.00 credit given.' with a link while credit is left", async () => {
+    mockSavedMemo = { id: "cn-1", creditNoteNumber: "CN-2026-0114", amount: 17, amountUsed: 0 };
+    await save();
+    expect(screen.getByText("CN-2026-0114 · $17.00 credit given.")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "View credit memo" }).getAttribute("href")).toBe(
+      "/credit-notes/cn-1",
+    );
+  });
+
+  it("still offers 'View credit memo' once the memo is used up in full", async () => {
+    mockSavedMemo = { id: "cn-1", creditNoteNumber: "CN-2026-0114", amount: 17, amountUsed: 17 };
+    await save();
+    expect(screen.queryByRole("link", { name: "Use on an invoice" })).toBeNull();
+    expect(screen.getByRole("link", { name: "View credit memo" })).toBeTruthy();
   });
 });

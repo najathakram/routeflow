@@ -1,9 +1,9 @@
 /**
- * B1660 PR-3b test 12: a product credit memo in 6 actions on the credit screen.
+ * B1660 PR-3b test 12 (R-1594: 7 actions since the reason is asked): a product credit memo on the credit screen.
  *
- * The six actions: (1) click "New credit memo", (2) type the customer, (3) pick the customer, (4) type the product,
- * (5) pick the product, (6) click "Give $X credit". The quantity starts at 1 and the reason has a default, so neither
- * is an action.
+ * The seven actions: (1) click "New credit memo", (2) type the customer, (3) pick the customer, (4) type the product,
+ * (5) pick the product, (6) choose the reason (R-1594: the form starts with none, so a stock move is never silent),
+ * (7) click "Give $X credit". The quantity starts at 1, so it is not an action.
  *
  * Needs PR-3a's POST /credit-memos/quote and POST /credit-memos on the target API, so it cannot run before PR-3a is
  * deployed. Tenant: the approved e2e-routeflow seed (helpers/constants.ts asserts it at import). Every fixture is
@@ -58,7 +58,7 @@ test.describe("Credit memo by product (B1660 PR-3b)", () => {
     await setTenantCookie(context, BASE);
   });
 
-  test("a product memo takes 6 actions on the credit screen", async ({ page }) => {
+  test("a product memo takes 7 actions on the credit screen", async ({ page }) => {
     await page.goto("/credit-notes");
     const { productName, businessName } = await deliveredOrder(page, `${Date.now()}`);
     await page.goto("/credit-notes");
@@ -69,9 +69,11 @@ test.describe("Credit memo by product (B1660 PR-3b)", () => {
     await page.getByLabel(/add another product/i).fill(productName); // 4
     await page.getByRole("button", { name: productName }).click(); // 5
 
+    await page.getByLabel("Why?").selectOption("EXCESS_ORDER"); // 6
+
     const give = page.getByRole("button", { name: /^Give \$[\d,]+\.\d{2} credit$/ });
     await expect(give).toBeEnabled({ timeout: 15_000 });
-    await give.click(); // 6
+    await give.click(); // 7
 
     await expect(page.getByText(/credit given\./)).toBeVisible({ timeout: 15_000 });
     await expect(page.getByRole("dialog").getByText(/return|carrying order/i)).toHaveCount(0);
