@@ -47,7 +47,12 @@ function row(
     billedElsewhere: 0,
     allowed,
     choice,
-    orderDelta: choice ? (choice === "USE_ORDER" || partCovered ? 0 : 5) : null,
+    // The server's money change to the order total: Keep invoice moves it by invoice minus order, Use order by nothing.
+    orderDelta: choice
+      ? choice === "USE_ORDER" || partCovered
+        ? 0
+        : (invoice?.subtotal ?? 0) - (order?.subtotal ?? 0)
+      : null,
     lowersOrderLine: lowersWhenKept && choice === "KEEP_INVOICE" && !partCovered,
   };
 }
@@ -205,8 +210,7 @@ describe("Update from order review sheet (B1659 PR-C2)", () => {
     keepAll();
     const lowered = screen.getByTestId("ufo-order-lowered");
     expect(lowered).toHaveTextContent("Order total $64.00 to $42.00");
-    expect(lowered).toHaveTextContent("Acme Cola 12");
-    expect(lowered).toHaveTextContent("5 to 2");
+    expect(lowered).toHaveTextContent("Acme Cola 12: the order goes down $30.00");
     expect(lowered).not.toHaveTextContent("Acme Chips"); // raised, not lowered
     const keys = screen.getAllByTestId(/^ufo-line-/).map((el) => el.dataset.testid);
     expect(keys).toEqual([`ufo-line-${COLA}`, `ufo-line-${CHIPS}`]);
@@ -235,6 +239,23 @@ describe("Update from order review sheet (B1659 PR-C2)", () => {
     });
   });
 
+  it("item 4: an apply error is pinned in the footer above the buttons, as an alert, wherever the list is scrolled", async () => {
+    mockApply.mockRejectedValue(err409("UPDATE_FROM_ORDER_STALE"));
+    open();
+    keepAll();
+    fireEvent.click(commit());
+    const text = await screen.findByText("This invoice or order changed. Check the lines again.");
+    const alert = text.closest('[role="alert"]') as HTMLElement;
+    expect(alert).not.toBeNull();
+    // Same container as the buttons, and ahead of them: it cannot sit off-screen above a long list.
+    expect(alert.parentElement).toContainElement(commit());
+    expect(alert.compareDocumentPosition(commit()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // ...and not also in the scrolling list.
+    expect(
+      screen.getAllByText("This invoice or order changed. Check the lines again."),
+    ).toHaveLength(1);
+  });
+
   it("C2-6b: a stale apply drops every cached answer, so an old choice set can never read as ready", async () => {
     const remove = jest.spyOn(QueryClient.prototype, "removeQueries");
     mockApply.mockRejectedValue(err409("UPDATE_FROM_ORDER_STALE"));
@@ -253,8 +274,7 @@ describe("Update from order review sheet (B1659 PR-C2)", () => {
     open();
     keepAll();
     const lowered = screen.getByTestId("ufo-order-lowered");
-    expect(lowered).toHaveTextContent("Acme Cola 12");
-    expect(lowered).toHaveTextContent("$50.00 to $30.00");
+    expect(lowered).toHaveTextContent("Acme Cola 12: the order goes down $20.00");
     expect(lowered).not.toHaveTextContent("10 to 10");
   });
 

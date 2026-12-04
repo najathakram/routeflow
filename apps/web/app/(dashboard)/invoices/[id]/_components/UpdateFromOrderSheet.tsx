@@ -83,14 +83,9 @@ function keepsOrderFigures(
   );
 }
 
-/** One lowered order line: the quantity when it changes, always the money (a price-only change must still read). */
-function loweredLine(r: UpdateFromOrderRow): string {
-  const qty =
-    r.order && r.invoice && r.order.qty !== r.invoice.qty
-      ? `${r.order.qty} to ${r.invoice.qty}, `
-      : "";
-  return `${r.description}: ${qty}${fmt(r.order?.subtotal ?? 0)} to ${fmt(r.invoice?.subtotal ?? 0)}`;
-}
+/** One lowered order line, in money (the server's `orderDelta`), so a price-only change reads as plainly as a quantity one. */
+const loweredLine = (r: UpdateFromOrderRow) =>
+  `${r.description}: the order goes down ${fmt(-(r.orderDelta ?? 0))}`;
 
 export interface UpdateFromOrderSheetProps {
   invoiceId: string;
@@ -197,21 +192,33 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
 
   const step = refusal?.nextStep ? NEXT_STEP[refusal.nextStep] : null;
   const footer = (
-    <div className="flex flex-wrap justify-end gap-2">
-      <Button variant="ghost" className="h-11" onClick={onClose}>
-        {refusal || matches || unitAware ? "Close" : "Cancel"}
-      </Button>
-      {!refusal && !unitAware && choosable.some((r) => r.kind === "DIFFERS") && (
-        <Button variant="secondary" className="h-11" onClick={keepAll}>
-          Keep all invoice figures
-        </Button>
+    <div className="space-y-2">
+      {/* Pinned with the buttons, not at the top of a list that may have scrolled away (Modal has no notice prop). */}
+      {message && (
+        <p role="alert" className="rounded-md bg-amber-50 p-3 text-sm text-navy">
+          {message}
+        </p>
       )}
-      {/* Added items alone (nothing to choose) still need the one confirm: that is B1659's core case. */}
-      {!refusal && !unitAware && (choosable.length > 0 || willAdd.length > 0) && (
-        <Button className="h-11" disabled={!ready || apply.isPending} onClick={() => void commit()}>
-          {props.commitLabel ?? "Update invoice"}
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button variant="ghost" className="h-11" onClick={onClose}>
+          {refusal || matches || unitAware ? "Close" : "Cancel"}
         </Button>
-      )}
+        {!refusal && !unitAware && choosable.some((r) => r.kind === "DIFFERS") && (
+          <Button variant="secondary" className="h-11" onClick={keepAll}>
+            Keep all invoice figures
+          </Button>
+        )}
+        {/* Added items alone (nothing to choose) still need the one confirm: that is B1659's core case. */}
+        {!refusal && !unitAware && (choosable.length > 0 || willAdd.length > 0) && (
+          <Button
+            className="h-11"
+            disabled={!ready || apply.isPending}
+            onClick={() => void commit()}
+          >
+            {props.commitLabel ?? "Update invoice"}
+          </Button>
+        )}
+      </div>
     </div>
   );
 
@@ -249,11 +256,6 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
         <p className="text-sm text-navy">This invoice already matches its order.</p>
       ) : (
         <div className="space-y-4 text-sm text-navy">
-          {message && (
-            <p role="alert" className="rounded-md bg-amber-50 p-3">
-              {message}
-            </p>
-          )}
           <ul className="space-y-3">
             {choosable.map((r) => (
               <li key={r.key} data-testid={`ufo-line-${r.key}`} className="rounded-md border p-3">
