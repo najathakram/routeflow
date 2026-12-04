@@ -119,6 +119,7 @@ describe("packages/types/api/inline-returns.ts stays pinned to the pricing engin
       "productBreakdown",
       "carryingOrderId",
       "noProductsReason",
+      "invoiceLines",
       "headroomRefusal",
     ]);
 

@@ -95,6 +95,17 @@ describeDb(
           ),
         ),
       );
+    /** The quote as the Credit memo door asks for it (memoFields): carries invoiceLines when a source order is named. */
+    const memoQuote = (sourceOrderId?: string) =>
+      settle(
+        inTenant(() =>
+          quoteService.quote(
+            { customerId, items: items(), ...(sourceOrderId ? { sourceOrderId } : {}) } as any,
+            staff(),
+            { memoFields: true },
+          ),
+        ),
+      );
     const capture = (
       orderId: string,
       resolution: "STORE_CREDIT" | "REFUND",
@@ -353,6 +364,29 @@ describeDb(
       expect(payments.map((p: any) => [p.method, Number(p.amount)])).toEqual([["CREDIT_NOTE", 30]]);
       const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: saleB.invoiceId } });
       expect(inv.status).toBe("PAID");
+    }, 60_000);
+
+    it("PR-3c A2: with an invoice named, the memo quote lists that order's invoice lines: INV-A's line has nothing left, INV-B's is untouched; none without one", async () => {
+      const onA = (await memoQuote(saleA.orderId)) as any;
+      expect(onA.ok).toBe(true);
+      expect(onA.value.invoiceLines).toEqual([
+        {
+          invoiceItemId: saleA.itemId,
+          invoiceNumber: expect.any(String),
+          productId,
+          leftToCredit: 0,
+        },
+      ]);
+      const onB = (await memoQuote(saleB.orderId)) as any;
+      expect(onB.value.invoiceLines).toEqual([
+        {
+          invoiceItemId: saleB.itemId,
+          invoiceNumber: expect.any(String),
+          productId,
+          leftToCredit: PIECES,
+        },
+      ]);
+      expect(((await memoQuote()) as any).value.invoiceLines).toBeUndefined();
     }, 60_000);
 
     it("(c) path (b) on INV-A: one unreferenced chunk flagged alreadyReturned; no reason is refused, a typed reason is audited", async () => {
