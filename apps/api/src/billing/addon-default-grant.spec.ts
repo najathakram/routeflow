@@ -161,7 +161,18 @@ describe("(2) same tenant with a DENY override → not held", () => {
     await expect(h().guardFor(KEY)()).rejects.toBeInstanceOf(ForbiddenException);
     await expect(inline.quote(dto, staff)).rejects.toBeInstanceOf(ForbiddenException);
     expect(quoteService.quote).not.toHaveBeenCalled();
-    await expect(inline.quote(dto, staff, "credit-memo")).resolves.toEqual({ total: 0 });
+    // PR-3c: the memo door also reads the capture's headroom check (read-only) after the engine quote, so it needs a db handle.
+    // The add-on question is the same: not asked. The check itself is stubbed; its own specs prove it.
+    const memoInline: any = Object.assign(Object.create(InlineReturnsService.prototype), {
+      prisma: { getTenantId: () => TENANT, forTenant: () => ({}) },
+      addonService: service,
+      quoteService,
+      lineHeadroomRefusal: jest.fn().mockResolvedValue(null),
+    });
+    await expect(memoInline.quote(dto, staff, "credit-memo")).resolves.toEqual({
+      total: 0,
+      headroomRefusal: null,
+    });
     const memo = { ...dto, orderId: "o-1", returnKey: "k-1", resolution: "STORE_CREDIT" };
     await expect(inline.capture(memo, staff)).rejects.toBeInstanceOf(ForbiddenException);
     await expect(inline.capture(memo, staff, "credit-memo")).rejects.toBe(pastGate);
