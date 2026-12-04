@@ -3,10 +3,11 @@
 import * as React from "react";
 import Link from "next/link";
 import { Button } from "@routeflow/ui/web";
-import type {
-  UpdateFromOrderApply,
-  UpdateFromOrderInvoiceBlock,
-  UpdateFromOrderPreview,
+import {
+  API_ERROR_CODES,
+  type UpdateFromOrderApply,
+  type UpdateFromOrderInvoiceBlock,
+  type UpdateFromOrderPreview,
 } from "@routeflow/types";
 import { useOptionalAuth } from "@/lib/auth-context";
 import { seesStaffControls } from "@/lib/default-unit-line";
@@ -84,7 +85,7 @@ export function useOrderInvoiceSyncGuard(
 
   const needsReview = (err: unknown) =>
     (err as { response?: { status?: number; data?: { code?: unknown } } } | null)?.response?.data
-      ?.code === "ORDER_INVOICES_NEED_REVIEW";
+      ?.code === API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW;
   const ownsToast = (err: unknown): boolean =>
     editing &&
     staff &&

@@ -1,4 +1,4 @@
-import type { UpdateFromOrderRefusal } from "@routeflow/types";
+import { API_ERROR_CODES, type UpdateFromOrderRefusal } from "@routeflow/types";
 
 /**
  * B1659 PR-C2: the fixed words for "Update from order" refusals (B980: never the server's text). The sheet pairs each
@@ -26,8 +26,8 @@ export const UFO_CHOICE_MISSING_COPY = "Choose for every line first, then update
 
 /** Toast words for the three codes (C2-8); null for any other code. */
 export function updateFromOrderCopy(code: string, reason: unknown): string | null {
-  if (code === "UPDATE_FROM_ORDER_STALE") return UFO_STALE_COPY;
-  if (code === "UPDATE_FROM_ORDER_CHOICE_MISSING") return UFO_CHOICE_MISSING_COPY;
-  if (code !== "UPDATE_FROM_ORDER_NOT_ALLOWED") return null;
+  if (code === API_ERROR_CODES.UPDATE_FROM_ORDER_STALE) return UFO_STALE_COPY;
+  if (code === API_ERROR_CODES.UPDATE_FROM_ORDER_CHOICE_MISSING) return UFO_CHOICE_MISSING_COPY;
+  if (code !== API_ERROR_CODES.UPDATE_FROM_ORDER_NOT_ALLOWED) return null;
   return UFO_REASON_COPY[reason as UpdateFromOrderRefusal] ?? UFO_REASON_COPY.NOT_DRAFT;
 }

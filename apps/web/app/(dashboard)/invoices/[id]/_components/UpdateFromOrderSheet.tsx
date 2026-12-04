@@ -2,14 +2,16 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { useQueryClient } from "@tanstack/react-query";
 import { Button, Modal } from "@routeflow/ui/web";
-import type {
-  UpdateFromOrderApply,
-  UpdateFromOrderChoice,
-  UpdateFromOrderFigures,
-  UpdateFromOrderNextStep,
-  UpdateFromOrderRefusal,
-  UpdateFromOrderRow,
+import {
+  API_ERROR_CODES,
+  type UpdateFromOrderApply,
+  type UpdateFromOrderChoice,
+  type UpdateFromOrderFigures,
+  type UpdateFromOrderNextStep,
+  type UpdateFromOrderRefusal,
+  type UpdateFromOrderRow,
 } from "@routeflow/types";
 import { fmt } from "@/lib/formatting";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
@@ -40,12 +42,12 @@ import {
 const CHOICE_LABEL: Record<UpdateFromOrderChoice, string> = {
   KEEP_INVOICE: "Keep invoice",
   USE_ORDER: "Use order",
-  KEEP_AS_EXTRA: "Keep on invoice",
+  KEEP_AS_EXTRA: "Keep it and add it to the order",
   REMOVE: "Remove from invoice",
 };
 const NEXT_STEP: Record<UpdateFromOrderNextStep, [string, (inv: string, ord: string) => string]> = {
   OPEN_PAYMENTS: ["Open payments", (inv) => `/invoices/${inv}#payment-history`],
-  CREDIT_MEMO: ["Make a credit memo", () => "/credit-notes"],
+  CREDIT_MEMO: ["Open credit memos", () => "/credit-notes"],
   OPEN_ORDER: ["Open the order", (_inv, ord) => `/orders/${ord}`],
   OPEN_INVOICE: ["Open the invoice", (inv) => `/invoices/${inv}`],
 };
@@ -69,7 +71,8 @@ function Lines({ id, title, lines }: { id?: string; title: string; lines: string
 
 /** The sheet's own words for what a dry run says the real save would refuse (never the server's text). */
 function wouldRefuseCopy(code: string): string {
-  return code === "ORDER_INVOICES_NEED_REVIEW" || code === "UPDATE_FROM_ORDER_NOT_ALLOWED"
+  return code === API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW ||
+    code === API_ERROR_CODES.UPDATE_FROM_ORDER_NOT_ALLOWED
     ? UFO_STALE_COPY
     : genericToastCopy({ response: { status: 409, data: { code } } });
 }
@@ -97,6 +100,15 @@ function rowsAnswered(p: { rows: UpdateFromOrderRow[] }, choices: LineChoices): 
   return p.rows
     .filter((r) => CHOOSE.has(r.kind) && r.allowed.length > 0)
     .every((r) => choices[r.key]);
+}
+
+/** One lowered order line: the quantity when it changes, always the money (a price-only change must still read). */
+function loweredLine(r: UpdateFromOrderRow): string {
+  const qty =
+    r.order && r.invoice && r.order.qty !== r.invoice.qty
+      ? `${r.order.qty} to ${r.invoice.qty}, `
+      : "";
+  return `${r.description}: ${qty}${fmt(r.order?.subtotal ?? 0)} to ${fmt(r.invoice?.subtotal ?? 0)}`;
 }
 
 export interface UpdateFromOrderSheetProps {
@@ -127,6 +139,13 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
   const dry = useOrderEditDryRun(edit, choices, open);
   const p = edit ? dry.preview : standalone.data;
   const apply = useApplyUpdateFromOrder(invoiceId);
+  const qc = useQueryClient();
+  // A stale answer means the invoice or order moved: every cached answer (for any choice set) is old, so drop them all
+  // before reading again; a choice set picked earlier must never show "ready" from a cache.
+  const readAgain = React.useCallback(() => {
+    qc.removeQueries({ queryKey: ["invoices", invoiceId, "update-from-order"] });
+    void standalone.refetch();
+  }, [qc, invoiceId, standalone]);
 
   React.useEffect(() => {
     if (open) return;
@@ -134,20 +153,20 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
     setLocalError(null);
   }, [open]);
   const { adopt } = dry;
-  const refetchStandalone = standalone.refetch;
   const handled = React.useRef<unknown>(null); // each refusal is read once, whatever re-renders follow
   React.useEffect(() => {
     if (!error || handled.current === error) return;
     handled.current = error;
-    if (parseUpdateFromOrderError(error)?.code !== "UPDATE_FROM_ORDER_STALE") return;
+    if (parseUpdateFromOrderError(error)?.code !== API_ERROR_CODES.UPDATE_FROM_ORDER_STALE) return;
     if (edit)
       adopt(invoicePreviewOf(error)); // the stale confirm's own fresh preview, kept in place
-    else void refetchStandalone();
-  }, [error, edit, adopt, refetchStandalone]);
+    else readAgain();
+  }, [error, edit, adopt, readAgain]);
 
   const unitAware = [error, localError, dry.error, standalone.error].some(isUnitAwareLine);
   const failure = parseUpdateFromOrderError(error ?? localError ?? dry.error);
-  const notAllowed = failure?.code === "UPDATE_FROM_ORDER_NOT_ALLOWED" ? failure.data : null;
+  const notAllowed =
+    failure?.code === API_ERROR_CODES.UPDATE_FROM_ORDER_NOT_ALLOWED ? failure.data : null;
   const refusal =
     p?.refusal ??
     (notAllowed
@@ -208,8 +227,8 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
       onUpdated?.();
     } catch (e) {
       setLocalError(e);
-      if (parseUpdateFromOrderError(e)?.code === "UPDATE_FROM_ORDER_STALE")
-        void refetchStandalone();
+      if (parseUpdateFromOrderError(e)?.code === API_ERROR_CODES.UPDATE_FROM_ORDER_STALE)
+        readAgain();
     }
   };
 
@@ -219,21 +238,20 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
       <Button variant="ghost" className="h-11" onClick={onClose}>
         {refusal || matches || unitAware ? "Close" : "Cancel"}
       </Button>
-      {!refusal && !unitAware && choosable.length > 0 && (
-        <>
-          {choosable.some((r) => r.kind === "DIFFERS") && (
-            <Button variant="secondary" className="h-11" onClick={keepAll}>
-              Keep all invoice figures
-            </Button>
-          )}
-          <Button
-            className="h-11"
-            disabled={!ready || apply.isPending || props.busy}
-            onClick={() => void commit()}
-          >
-            {props.busy ? "Saving…" : (props.commitLabel ?? "Update invoice")}
-          </Button>
-        </>
+      {!refusal && !unitAware && choosable.some((r) => r.kind === "DIFFERS") && (
+        <Button variant="secondary" className="h-11" onClick={keepAll}>
+          Keep all invoice figures
+        </Button>
+      )}
+      {/* Added items alone (nothing to choose) still need the one confirm: that is B1659's core case. */}
+      {!refusal && !unitAware && (choosable.length > 0 || willAdd.length > 0) && (
+        <Button
+          className="h-11"
+          disabled={!ready || apply.isPending || props.busy}
+          onClick={() => void commit()}
+        >
+          {props.busy ? "Saving…" : (props.commitLabel ?? "Update invoice")}
+        </Button>
       )}
     </div>
   );
@@ -357,9 +375,7 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
               <Lines
                 id={lowered.length > 0 ? "ufo-order-lowered" : undefined}
                 title="Keeping the invoice figures lowers these order lines:"
-                lines={lowered.map(
-                  (r) => `${r.description}: ${r.order?.qty ?? 0} to ${r.invoice?.qty ?? 0}`,
-                )}
+                lines={lowered.map((r) => loweredLine(r))}
               />
             </div>
           )}

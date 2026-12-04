@@ -1,11 +1,12 @@
 import * as React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type {
-  UpdateFromOrderApply,
-  UpdateFromOrderChoice,
-  UpdateFromOrderDryRunResult,
-  UpdateFromOrderPreview,
-  UpdateFromOrderResult,
+import {
+  API_ERROR_CODES,
+  type UpdateFromOrderApply,
+  type UpdateFromOrderChoice,
+  type UpdateFromOrderDryRunResult,
+  type UpdateFromOrderPreview,
+  type UpdateFromOrderResult,
 } from "@routeflow/types";
 import { apiClient } from "../api-client";
 
@@ -62,7 +63,7 @@ export function useApplyUpdateFromOrder(invoiceId: string) {
 export function isUnitAwareLine(err: unknown): boolean {
   const res = (err as { response?: { status?: number; data?: { code?: unknown } } } | null)
     ?.response;
-  return res?.status === 409 && res.data?.code === "UNIT_AWARE_LINE";
+  return res?.status === 409 && res.data?.code === API_ERROR_CODES.UNIT_AWARE_LINE;
 }
 
 /** The code and body of an "Update from order" 409, else null. */

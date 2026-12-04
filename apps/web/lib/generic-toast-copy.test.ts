@@ -7,6 +7,8 @@ import {
   INVOICE_TAX_STATE_STALE_COPY,
 } from "@routeflow/types";
 import { INVOICE_NOT_PAYABLE_COPY } from "@routeflow/types/payment-refusal-copy";
+import { UPDATE_FROM_ORDER_REFUSAL_VALUES } from "@routeflow/types";
+import { UFO_REASON_COPY } from "./update-from-order-copy";
 import { PROMOTIONS_OFF_COPY, codedToastCopy, genericToastCopy } from "./generic-toast-copy";
 
 /**
@@ -1206,6 +1208,16 @@ describe("genericToastCopy: W-1477 S2b purchase-order cancel refusals", () => {
       "some other server text",
     ])
       expect(genericToastCopy(refusal(s), FALLBACK)).toBe(FALLBACK);
+  });
+});
+
+describe("genericToastCopy: B1659 C2-8 every refusal reason has its own sentence", () => {
+  it.each(UPDATE_FROM_ORDER_REFUSAL_VALUES)("NOT_ALLOWED reason %s", (reason) => {
+    const copy = genericToastCopy(err(409, { code: "UPDATE_FROM_ORDER_NOT_ALLOWED", reason }));
+    expect(copy).toBe(UFO_REASON_COPY[reason]);
+    // each reason reads differently, so none falls through to another's words
+    const others = UPDATE_FROM_ORDER_REFUSAL_VALUES.filter((r) => r !== reason);
+    for (const o of others) expect(UFO_REASON_COPY[o]).not.toBe(copy);
   });
 });
 
