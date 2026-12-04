@@ -18,7 +18,7 @@ import ts from "typescript";
 
 /** "file (from apps/web, forward slashes)|REASON" -> how many opt-outs it holds */
 const ALLOW: Record<string, number> = {
-  "app/(dashboard)/credit-notes/page.tsx|CLIP": 1,
+  "app/(dashboard)/credit-notes/_components/CreditMemoForm.tsx|CLIP": 1,
   "app/(dashboard)/customers/[id]/StandingOrderModal.tsx|CLIP": 1,
   "app/(dashboard)/customers/[id]/page.tsx|CLIP": 2,
   "app/(dashboard)/customers/[id]/page.tsx|LAYOUT": 1,

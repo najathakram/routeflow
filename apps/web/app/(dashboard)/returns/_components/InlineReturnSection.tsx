@@ -56,6 +56,7 @@ import { unitWords } from "@routeflow/pricing";
 import { countNoun } from "@/lib/plural";
 import { creditOutcomeLine, type CreditContext } from "./refund-copy";
 import { useLiveReturnQuote, type LiveQuoteStatus } from "./useLiveReturnQuote";
+import type { useInlineReturnQuote } from "@/lib/api/inline-returns";
 
 // U-3a: returns carry no per-product label yet, so this prints the default words.
 const UW = unitWords();
@@ -143,6 +144,15 @@ export interface InlineReturnSectionProps {
    *  place, under the summary, as always. An element = portalled there (the Returns dialog's fixed footer, outside its scroll
    *  body). `null` = that element is not mounted yet: the row waits for it rather than flashing in place. */
   actionsHost?: HTMLElement | null;
+  /** B1660 PR-3b: another quote route (the credit memo form's). Omitted = the gated inline quote, as always. */
+  quoteMutation?: ReturnType<typeof useInlineReturnQuote>;
+  /** B1660 PR-3b: quote with no lines too (the credit memo form asks on open). Omitted = never, as always. */
+  quoteWhenEmpty?: boolean;
+  /** B1660 PR-3b: other words for three labels; every default is today's. */
+  copy?: { heading?: string; reasonLabel?: string; working?: string };
+  /** B1660 PR-3b (R-1525 M-1): draw the product search results in the page flow instead of as a dropdown laid over what is
+   *  below. For a host whose scroll area would clip the dropdown (the credit memo form). Omitted = the dropdown, as always. */
+  resultsInFlow?: boolean;
 }
 
 /** A line the operator chose "Return only what was bought" for: what its rows held before, so choosing the other option
@@ -171,6 +181,10 @@ export function InlineReturnSection({
   reasonContext,
   hidden = false,
   actionsHost,
+  quoteMutation,
+  quoteWhenEmpty,
+  copy,
+  resultsInFlow = false,
 }: InlineReturnSectionProps) {
   const { data: entryOrder } = useOrder(entryOrderId ?? "");
   // R7b 3.1: a counter sale's reasons read in register words (same enum values)
@@ -193,6 +207,8 @@ export function InlineReturnSection({
     sourceOrderId,
     editingOrderId,
     enabled: getQuoteEnabled && !locked,
+    quoteMutation,
+    quoteWhenEmpty,
   });
   const quote = quoteOverride ?? live.quote;
   const quoteStatus: InlineReturnQuoteStatus = quoteOverride ? "current" : live.status;
@@ -412,7 +428,9 @@ export function InlineReturnSection({
   return (
     <div ref={rootRef} className="space-y-4">
       <div>
-        <h4 className="mb-2 text-sm font-semibold text-navy">What came back</h4>
+        <h4 className="mb-2 text-sm font-semibold text-navy">
+          {copy?.heading ?? "What came back"}
+        </h4>
         <div className="space-y-3">
           {lines.length === 0 && (
             <p className="text-sm text-navy/70">No products yet — search below to add one.</p>
@@ -519,7 +537,12 @@ export function InlineReturnSection({
           </div>
         )}
         {!locked && productSearch.trim().length > 1 && (productResults?.data?.length ?? 0) > 0 && (
-          <div className="absolute z-10 mt-1 w-full rounded-lg border border-surface-border bg-white shadow-card">
+          <div
+            className={cn(
+              "mt-1 w-full rounded-lg border border-surface-border bg-white shadow-card",
+              !resultsInFlow && "absolute z-10",
+            )}
+          >
             {productResults!.data.map(
               (p: { id: string; name: string; unit?: string; unitsPerBox?: number | null }) => (
                 <button
@@ -543,7 +566,7 @@ export function InlineReturnSection({
 
       <Select
         className="max-lg:h-11"
-        label="Reason for all items"
+        label={copy?.reasonLabel ?? "Reason for all items"}
         value={captureReason}
         disabled={locked}
         onChange={(e) => setCaptureReason(e.target.value as ReturnReason)}
@@ -575,6 +598,7 @@ export function InlineReturnSection({
       )}
 
       {quoteStatus !== "none" &&
+        (lines.length > 0 || !quoteWhenEmpty) &&
         live.status !== "refused" &&
         live.status !== "failed" &&
         (detailQuote || pending) && (
@@ -616,7 +640,7 @@ export function InlineReturnSection({
               </>
             ) : (
               <p role="status" className="text-sm text-navy/70">
-                Working out the return credit…
+                {copy?.working ?? "Working out the return credit…"}
               </p>
             )}
           </div>
