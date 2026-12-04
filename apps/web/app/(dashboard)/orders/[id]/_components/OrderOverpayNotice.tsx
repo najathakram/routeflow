@@ -56,7 +56,10 @@ export function useOrderOverpayGuard(
   // to the global toast (mutation-error-toast.ts no longer swallows the code).
   const capture = (err: unknown): boolean => {
     const parsed = editing ? parseOrderEditWouldOverpay(err) : null;
-    if (parsed) setInfo(parsed);
+    if (parsed) {
+      setInfo(parsed);
+      sync.dismissSheet(); // the open sheet must not hide this notice
+    }
     return parsed !== null || sync.capture(err);
   };
   /** `meta.localErrorToast` predicate for the edit-save mutation: skip the global toast when the notice shows. */

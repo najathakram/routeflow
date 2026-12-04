@@ -45,7 +45,11 @@ export function useOrderInvoiceSyncGuard(
     preview: UpdateFromOrderPreview;
     body: Record<string, unknown>;
   } | null>(null);
-  const blockRef = React.useRef<UpdateFromOrderInvoiceBlock | null>(null);
+  const [committing, setCommitting] = React.useState(false);
+  const blockRef = React.useRef<{
+    block: UpdateFromOrderInvoiceBlock;
+    carried: Record<string, unknown>;
+  } | null>(null);
   const noticeRef = React.useRef<HTMLDivElement>(null);
   const live = (order?.invoices ?? []).filter((i) => i.status !== "VOID");
   const orderId = order?.id;
@@ -68,6 +72,7 @@ export function useOrderInvoiceSyncGuard(
     setSheetOpen(false);
     setSheetError(null);
     setRefusal(null);
+    setCommitting(false);
   }, [editing]);
   React.useEffect(() => {
     if (shown) noticeRef.current?.scrollIntoView?.({ block: "center", behavior: "smooth" });
@@ -81,7 +86,11 @@ export function useOrderInvoiceSyncGuard(
     staff &&
     (needsReview(err) || (sheetOpen && parseUpdateFromOrderError(err) !== null));
   const capture = (err: unknown): boolean => {
-    if (!ownsToast(err)) return false;
+    setCommitting(false); // the combined save answered
+    if (!ownsToast(err)) {
+      setSheetOpen(false); // another notice or dialog owns this refusal: it must not sit behind the sheet
+      return false;
+    }
     if (needsReview(err)) {
       const preview = invoicePreviewOf(err);
       const body = refusedRequestBody(err);
@@ -92,15 +101,23 @@ export function useOrderInvoiceSyncGuard(
     } else setSheetError(err);
     return true;
   };
-  /** Spread into the order save: the block once, for the save the sheet started. */
-  const ack = (): { invoiceUpdate?: UpdateFromOrderInvoiceBlock } => {
-    const block = blockRef.current;
+  /**
+   * Spread into the order save, once, for the save the sheet started: the block, and the refused edit's own one-time
+   * restriction acknowledgement, so the confirm is the same request the dry run priced.
+   */
+  const ack = (): Record<string, unknown> & { invoiceUpdate?: UpdateFromOrderInvoiceBlock } => {
+    const sent = blockRef.current;
     blockRef.current = null;
-    return block ? { invoiceUpdate: block } : {};
+    return sent ? { ...sent.carried, invoiceUpdate: sent.block } : {};
   };
   const onCommit = (body: UpdateFromOrderApply) => {
     if (!draftId) return;
-    blockRef.current = { ...body, invoiceId: draftId };
+    const carried: Record<string, unknown> = {};
+    for (const k of ["restrictionOverrides", "warningHash"]) {
+      if (refusal && k in refusal.body) carried[k] = refusal.body[k];
+    }
+    blockRef.current = { block: { ...body, invoiceId: draftId }, carried };
+    setCommitting(true);
     setSheetError(null);
     resave?.();
     blockRef.current = null; // the save reads it synchronously; a latched second click must not leave it for a later save
@@ -140,10 +157,15 @@ export function useOrderInvoiceSyncGuard(
           onCommit={onCommit}
           error={sheetError}
           edit={edit}
+          busy={committing}
         />
       )}
     </div>
   ) : null;
 
-  return { capture, ownsToast, ack, node };
+  const dismissSheet = () => {
+    setSheetOpen(false);
+    setCommitting(false);
+  };
+  return { capture, ownsToast, ack, node, dismissSheet };
 }

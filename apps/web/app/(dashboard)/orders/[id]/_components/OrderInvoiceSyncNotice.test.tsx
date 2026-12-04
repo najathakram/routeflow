@@ -21,6 +21,7 @@ jest.mock("../../../invoices/[id]/_components/UpdateFromOrderSheet", () => ({
     open: boolean;
     invoiceId: string;
     commitLabel?: string;
+    busy?: boolean;
     edit?: {
       initialPreview: { invoiceId: string };
       dryRun: (c: Record<string, string>) => Promise<unknown>;
@@ -33,6 +34,7 @@ jest.mock("../../../invoices/[id]/_components/UpdateFromOrderSheet", () => ({
       <div data-testid="ufo-sheet">
         {p.invoiceId}
         <span data-testid="ufo-error">{p.error?.response?.data?.code ?? ""}</span>
+        <span data-testid="ufo-busy">{String(!!p.busy)}</span>
         <span data-testid="ufo-edit-preview">{p.edit?.initialPreview.invoiceId ?? ""}</span>
         <button onClick={() => void p.edit?.dryRun({ "order:oi-1": "KEEP_INVOICE" })}>
           dry run
@@ -53,7 +55,13 @@ const BLOCK = {
 };
 const PREVIEW = { invoiceId: "inv-1", orderTotalNow: 99 };
 // The refused request's own body rides on the axios error, so the dry run can re-send it with the block.
-const REFUSED_BODY = { items: ["typed"], expectedRevisionNumber: 3, ackSentRevert: true };
+const REFUSED_BODY = {
+  items: ["typed"],
+  expectedRevisionNumber: 3,
+  ackSentRevert: true,
+  restrictionOverrides: [{ lineKey: "oi-1", reason: "Dummy reason for a test" }],
+  warningHash: "hash-1",
+};
 const needReview = {
   config: { data: JSON.stringify(REFUSED_BODY) },
   response: {
@@ -71,6 +79,7 @@ const needReviewNoPreview = {
     data: { code: "ORDER_INVOICES_NEED_REVIEW", message: "RAW SERVER TEXT" },
   },
 };
+const overpay = { response: { status: 409, data: { code: "ORDER_EDIT_WOULD_OVERPAY" } } };
 const stale = { response: { status: 409, data: { code: "UPDATE_FROM_ORDER_STALE" } } };
 type Inv = { id: string; status: string };
 const sent: unknown[] = [];
@@ -95,6 +104,7 @@ function Harness({
     <div>
       <button onClick={() => fail(refusal)}>save</button>
       <button onClick={() => fail(stale)}>combined refused</button>
+      <button onClick={() => fail(overpay)}>other refusal</button>
       <span data-testid="owned">{owned}</span>
       {guard.node}
     </div>
@@ -162,10 +172,48 @@ describe("useOrderInvoiceSyncGuard (B1659 PR-C2)", () => {
     fireEvent.click(screen.getByText("save"));
     fireEvent.click(screen.getByRole("button", { name: "Update invoice and save" }));
     expect(resave).toHaveBeenCalledTimes(1);
-    expect(sent).toEqual([{ items: ["typed"], invoiceUpdate: { ...BLOCK, invoiceId: "inv-1" } }]);
+    expect(sent).toEqual([
+      {
+        items: ["typed"],
+        invoiceUpdate: { ...BLOCK, invoiceId: "inv-1" },
+        restrictionOverrides: REFUSED_BODY.restrictionOverrides,
+        warningHash: "hash-1",
+      },
+    ]);
     // A later plain save carries no block.
     resave();
     expect(sent[1]).toEqual({ items: ["typed"] });
+  });
+
+  it("the confirm carries the refused edit's restriction acknowledgement with the block (dry run = confirm)", () => {
+    render(<Harness invoices={[{ id: "inv-1", status: "DRAFT" }]} />);
+    fireEvent.click(screen.getByText("save"));
+    fireEvent.click(screen.getByRole("button", { name: "Update invoice and save" }));
+    expect(sent[0]).toEqual({
+      items: ["typed"],
+      invoiceUpdate: { ...BLOCK, invoiceId: "inv-1" },
+      restrictionOverrides: REFUSED_BODY.restrictionOverrides,
+      warningHash: "hash-1",
+    });
+  });
+
+  it("the sheet shows Saving… after the commit, until the save answers", () => {
+    render(<Harness invoices={[{ id: "inv-1", status: "DRAFT" }]} />);
+    fireEvent.click(screen.getByText("save"));
+    expect(screen.getByTestId("ufo-busy")).toHaveTextContent("false");
+    fireEvent.click(screen.getByRole("button", { name: "Update invoice and save" }));
+    expect(screen.getByTestId("ufo-busy")).toHaveTextContent("true");
+    fireEvent.click(screen.getByText("combined refused"));
+    expect(screen.getByTestId("ufo-busy")).toHaveTextContent("false");
+  });
+
+  it("another refusal of the combined save closes the sheet so its own notice is seen", () => {
+    render(<Harness invoices={[{ id: "inv-1", status: "DRAFT" }]} />);
+    fireEvent.click(screen.getByText("save"));
+    fireEvent.click(screen.getByRole("button", { name: "Update invoice and save" }));
+    fireEvent.click(screen.getByText("other refusal"));
+    expect(screen.getByTestId("owned")).toHaveTextContent("false/false");
+    expect(screen.queryByTestId("ufo-sheet")).not.toBeInTheDocument();
   });
 
   it("C2-11: a refused combined save keeps the sheet open and hands it the code", () => {

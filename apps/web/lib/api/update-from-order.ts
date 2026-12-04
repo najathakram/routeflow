@@ -115,7 +115,8 @@ const choicesKey = (c: LineChoices) =>
 /**
  * The sheet's preview in an order edit. It starts as the 409's preview (no choices); each new set of choices fires ONE
  * dry run after the debounce, one in flight at a time, the latest choices winning. `settled` is true only when the
- * preview shown was built for exactly the current choices, which is when Confirm may be enabled.
+ * preview shown was built for exactly the current choices, which is when Confirm may be enabled. A failed dry run is not
+ * retried on its own (no loop); `retry` fires it again.
  */
 export function useOrderEditDryRun(
   source: OrderEditSource | undefined,
@@ -128,18 +129,24 @@ export function useOrderEditDryRun(
     wouldRefuse: UpdateFromOrderDryRunResult["wouldRefuse"];
     key: string;
   } | null>(null);
-  const [error, setError] = React.useState<unknown>(null);
+  const [failed, setFailed] = React.useState<{
+    from: UpdateFromOrderPreview;
+    key: string;
+    error: unknown;
+  } | null>(null);
   const [tick, setTick] = React.useState(0);
   const inFlight = React.useRef(false);
-  const failedKey = React.useRef<string | null>(null); // a failed dry run is not retried for the same choices
   const key = choicesKey(choices);
-  const mine = fetched && source && fetched.from === source.initialPreview ? fetched : null;
+  const from = source?.initialPreview;
+  const mine = fetched && fetched.from === from ? fetched : null;
   const shown =
     mine ?? (source ? { preview: source.initialPreview, wouldRefuse: null, key: "[]" } : null);
   const shownKey = shown?.key;
+  const failedHere = failed && failed.from === from ? failed : null;
+  const failedKey = failedHere?.key;
 
   React.useEffect(() => {
-    if (!source || !open || shownKey === key || failedKey.current === key) return;
+    if (!source || !open || shownKey === key || failedKey === key) return;
     const timer = setTimeout(() => {
       if (inFlight.current) return; // the settle below bumps `tick` and this runs again for the latest choices
       inFlight.current = true;
@@ -152,12 +159,9 @@ export function useOrderEditDryRun(
             wouldRefuse: r.wouldRefuse,
             key,
           });
-          setError(null);
+          setFailed(null);
         })
-        .catch((e: unknown) => {
-          failedKey.current = key;
-          setError(e);
-        })
+        .catch((e: unknown) => setFailed({ from: source.initialPreview, key, error: e }))
         .finally(() => {
           inFlight.current = false;
           setTick((t) => t + 1);
@@ -166,17 +170,25 @@ export function useOrderEditDryRun(
     return () => clearTimeout(timer);
     // `choices` is read through `key`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source, open, key, shownKey, tick]);
+  }, [source, open, key, shownKey, failedKey, tick]);
 
-  /** A stale confirm's fresh preview, kept for the choices that were sent. */
-  const adopt = (preview: UpdateFromOrderPreview) => {
-    if (source) setFetched({ from: source.initialPreview, preview, wouldRefuse: null, key });
+  /**
+   * A stale confirm's fresh preview, kept for the choices that were sent. Without both totals it cannot be confirmed from,
+   * so it is dropped and the choices are priced again.
+   */
+  const adopt = (preview: UpdateFromOrderPreview | null) => {
+    if (!source) return;
+    if (preview && preview.newInvoiceTotal != null && preview.orderTotalAfter != null) {
+      setFetched({ from: source.initialPreview, preview, wouldRefuse: null, key });
+    } else setFetched(null);
+    setFailed(null);
   };
   return {
     preview: shown?.preview,
     wouldRefuse: shown?.wouldRefuse ?? null,
     settled: !source || shownKey === key,
-    error,
+    error: failedHere?.error ?? null,
+    retry: () => setFailed(null),
     adopt,
   };
 }

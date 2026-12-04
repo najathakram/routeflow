@@ -174,8 +174,8 @@ describe("Update from order review sheet (B1659 PR-C2)", () => {
     open();
     expect(screen.queryByTestId("ufo-order-lowered")).not.toBeInTheDocument();
     keepAll();
+    expect(screen.getByTestId("ufo-order-after")).toHaveTextContent("Order total $64.00 to $42.00");
     const lowered = screen.getByTestId("ufo-order-lowered");
-    expect(lowered).toHaveTextContent("Order total $64.00 to $42.00");
     expect(lowered).toHaveTextContent("Acme Cola 12");
     expect(lowered).toHaveTextContent("5 to 2");
     expect(lowered).not.toHaveTextContent("Acme Chips"); // raised, not lowered
@@ -275,7 +275,10 @@ describe("Update from order review sheet (B1659 PR-C2)", () => {
     const grp = line(GRP);
     expect(within(grp).getAllByRole("radio")).toHaveLength(1);
     expect(grp).toHaveTextContent("$15.00 to $12.00");
-    keepAll();
+    // Keep all answers DIFFERS rows only, so with none it is not offered and nothing is ticked for the clerk.
+    expect(
+      screen.queryByRole("button", { name: "Keep all invoice figures" }),
+    ).not.toBeInTheDocument();
     for (const r of within(line(EXTRA)).getAllByRole("radio")) expect(r).not.toBeChecked();
     expect(within(grp).getByRole("radio")).not.toBeChecked();
     expect(commit()).toBeDisabled();
@@ -404,9 +407,8 @@ describe("Update from order sheet in an order edit (B1659 C2b, amendments 3 and 
     expect(dryRun).toHaveBeenCalledTimes(1);
     expect(dryRun).toHaveBeenCalledWith({ [COLA]: "KEEP_INVOICE", [CHIPS]: "KEEP_INVOICE" });
     await settle();
-    const lowered = screen.getByTestId("ufo-order-lowered");
-    expect(lowered).toHaveTextContent("Order total $99.00 to $43.00");
-    expect(lowered).toHaveTextContent("Acme Cola 12");
+    expect(screen.getByTestId("ufo-order-after")).toHaveTextContent("Order total $99.00 to $43.00");
+    expect(screen.getByTestId("ufo-order-lowered")).toHaveTextContent("Acme Cola 12");
     const keys = screen.getAllByTestId(/^ufo-line-/).map((el) => el.dataset.testid);
     expect(keys).toEqual([`ufo-line-${COLA}`, `ufo-line-${CHIPS}`]);
   });
@@ -493,5 +495,132 @@ describe("Update from order sheet in an order edit (B1659 C2b, amendments 3 and 
     expect(within(line(COLA)).getByRole("radio", { name: "Keep invoice" })).toBeChecked();
     expect(screen.getByTestId("ufo-invoice-total")).toHaveTextContent("$81.00");
     expect(commit()).toBeEnabled();
+  });
+
+  it("a failed dry run offers Try again and a retry prices the same choices", async () => {
+    dryRun.mockImplementationOnce(() => Promise.reject(err409("SOMETHING")));
+    openEdit();
+    keepAll();
+    act(() => {
+      jest.advanceTimersByTime(400);
+    });
+    await settle();
+    expect(commit()).toBeDisabled();
+    act(() => {
+      jest.advanceTimersByTime(2000);
+    });
+    expect(dryRun).toHaveBeenCalledTimes(1); // no retry loop on its own
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    act(() => {
+      jest.advanceTimersByTime(400);
+    });
+    await settle();
+    expect(dryRun).toHaveBeenCalledTimes(2);
+    expect(commit()).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+  });
+
+  it("the new order total shows even when no line is lowered (a raised line)", async () => {
+    dryRun.mockImplementationOnce(
+      (choices) =>
+        new Promise((res) => {
+          resolvers.push(() => {
+            const r = dryResult(choices);
+            res({
+              ...r,
+              invoicePreview: {
+                ...r.invoicePreview,
+                rows: r.invoicePreview.rows.map((x) => ({ ...x, lowersOrderLine: false })),
+              },
+            });
+          });
+        }),
+    );
+    openEdit();
+    keepAll();
+    act(() => {
+      jest.advanceTimersByTime(400);
+    });
+    await settle();
+    expect(screen.getByTestId("ufo-order-after")).toHaveTextContent("Order total $99.00 to $43.00");
+    expect(screen.queryByTestId("ufo-order-lowered")).not.toBeInTheDocument();
+  });
+
+  it("a stale confirm whose fresh preview has no totals is priced again by a dry run", async () => {
+    const { rerender } = openEdit();
+    keepAll();
+    act(() => {
+      jest.advanceTimersByTime(400);
+    });
+    await settle();
+    expect(dryRun).toHaveBeenCalledTimes(1);
+    const bare = { ...dryResult({}).invoicePreview, newInvoiceTotal: null, orderTotalAfter: null };
+    rerender(
+      <UpdateFromOrderSheet
+        invoiceId="inv-1"
+        open
+        onClose={onClose}
+        onCommit={jest.fn()}
+        edit={{ initialPreview: initial(), dryRun }}
+        error={err409("UPDATE_FROM_ORDER_STALE", { invoicePreview: bare })}
+      />,
+    );
+    expect(commit()).toBeDisabled();
+    act(() => {
+      jest.advanceTimersByTime(400);
+    });
+    await settle();
+    expect(dryRun).toHaveBeenCalledTimes(2);
+    expect(commit()).toBeEnabled();
+  });
+
+  it("a dry run that would be refused says so in the sheet's fixed words", async () => {
+    dryRun.mockImplementationOnce(
+      (choices) =>
+        new Promise((res) => {
+          resolvers.push(() =>
+            res({ ...dryResult(choices), wouldRefuse: "ORDER_INVOICES_NEED_REVIEW" as never }),
+          );
+        }),
+    );
+    openEdit();
+    keepAll();
+    act(() => {
+      jest.advanceTimersByTime(400);
+    });
+    await settle();
+    expect(
+      screen.getByText("This invoice or order changed. Check the lines again."),
+    ).toBeInTheDocument();
+    expect(commit()).toBeDisabled();
+  });
+
+  it("shows the working state while a dry run is in flight, and Saving… while the save runs", async () => {
+    const { rerender } = openEdit();
+    keepAll();
+    act(() => {
+      jest.advanceTimersByTime(400);
+    });
+    expect(screen.getByTestId("ufo-invoice-total")).toHaveTextContent("Working out the new total");
+    await settle();
+    rerender(
+      <UpdateFromOrderSheet
+        invoiceId="inv-1"
+        open
+        onClose={onClose}
+        onCommit={jest.fn()}
+        edit={{ initialPreview: initial(), dryRun }}
+        busy
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled();
+  });
+
+  it("Keep all invoice figures is offered only when a line differs", () => {
+    mockRows = "groups";
+    openEdit({ edit: undefined, onCommit: undefined });
+    expect(
+      screen.queryByRole("button", { name: "Keep all invoice figures" }),
+    ).not.toBeInTheDocument();
   });
 });

@@ -22,7 +22,7 @@ import {
   type LineChoices,
   type OrderEditSource,
 } from "@/lib/api/update-from-order";
-import { UFO_REASON_COPY, updateFromOrderCopy } from "@/lib/update-from-order-copy";
+import { UFO_REASON_COPY, UFO_STALE_COPY, updateFromOrderCopy } from "@/lib/update-from-order-copy";
 
 /**
  * B1659 PR-C2 (decision 2026-12-04, beta re-cut A): review an order-linked DRAFT against its order, row by row. Nothing
@@ -61,6 +61,13 @@ function Lines({ id, title, lines }: { id?: string; title: string; lines: string
   );
 }
 
+/** The sheet's own words for what a dry run says the real save would refuse (never the server's text). */
+function wouldRefuseCopy(code: string): string {
+  return code === "ORDER_INVOICES_NEED_REVIEW" || code === "UPDATE_FROM_ORDER_NOT_ALLOWED"
+    ? UFO_STALE_COPY
+    : genericToastCopy({ response: { status: 409, data: { code } } });
+}
+
 /** Every row that needs an answer has one (the dry run only speaks about refusals once the clerk has answered). */
 function rowsAnswered(p: { rows: UpdateFromOrderRow[] }, choices: LineChoices): boolean {
   return p.rows
@@ -84,6 +91,8 @@ export interface UpdateFromOrderSheetProps {
    * own preview.
    */
   edit?: OrderEditSource;
+  /** The combined save is running: the commit button says so and waits. */
+  busy?: boolean;
 }
 
 export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
@@ -107,9 +116,9 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
     if (!error || handled.current === error) return;
     handled.current = error;
     if (parseUpdateFromOrderError(error)?.code !== "UPDATE_FROM_ORDER_STALE") return;
-    const fresh = invoicePreviewOf(error); // the stale confirm's own fresh preview, kept in place
-    if (edit && fresh) adopt(fresh);
-    else if (!edit) void refetchStandalone();
+    if (edit)
+      adopt(invoicePreviewOf(error)); // the stale confirm's own fresh preview, kept in place
+    else void refetchStandalone();
   }, [error, edit, adopt, refetchStandalone]);
 
   const failure = parseUpdateFromOrderError(error ?? localError ?? dry.error);
@@ -130,7 +139,7 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
     : localError || dry.error
       ? genericToastCopy(localError ?? dry.error)
       : edit && dry.settled && dry.wouldRefuse && answered
-        ? genericToastCopy({ response: { status: 409, data: { code: dry.wouldRefuse } } })
+        ? wouldRefuseCopy(dry.wouldRefuse)
         : null;
 
   const rows = p?.rows ?? [];
@@ -148,6 +157,7 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
     p.newInvoiceTotal != null &&
     p.orderTotalAfter != null &&
     choosable.every((r) => choices[r.key] && r.choice === choices[r.key]);
+  const working = edit && answered && !dry.settled && !dry.error;
   const matches = !!p && !refusal && choosable.length === 0 && willAdd.length === 0;
   const choose = (key: string, c: UpdateFromOrderChoice) => setChoices((s) => ({ ...s, [key]: c }));
   const keepAll = () =>
@@ -186,15 +196,17 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
       </Button>
       {!refusal && choosable.length > 0 && (
         <>
-          <Button variant="secondary" className="h-11" onClick={keepAll}>
-            Keep all invoice figures
-          </Button>
+          {choosable.some((r) => r.kind === "DIFFERS") && (
+            <Button variant="secondary" className="h-11" onClick={keepAll}>
+              Keep all invoice figures
+            </Button>
+          )}
           <Button
             className="h-11"
-            disabled={!ready || apply.isPending}
+            disabled={!ready || apply.isPending || props.busy}
             onClick={() => void commit()}
           >
-            {props.commitLabel ?? "Update invoice"}
+            {props.busy ? "Saving…" : (props.commitLabel ?? "Update invoice")}
           </Button>
         </>
       )}
@@ -233,10 +245,15 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
               Order total with your edit {fmt(p.orderTotalNow)}
             </p>
           )}
-          {message && (
-            <p role="alert" className="rounded-md bg-amber-50 p-3">
-              {message}
-            </p>
+          {(message || (edit && dry.error)) && (
+            <div role="alert" className="rounded-md bg-amber-50 p-3">
+              {message && <p>{message}</p>}
+              {edit && dry.error && (
+                <Button variant="secondary" className="mt-2 h-11" onClick={dry.retry}>
+                  Try again
+                </Button>
+              )}
+            </div>
           )}
           <ul className="space-y-3">
             {choosable.map((r) => (
@@ -247,8 +264,10 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
                 </p>
                 {r.kind === "GROUP" && r.invoice && r.order && (
                   <p className="text-xs">
-                    {r.invoiceLines?.length ?? 2} invoice lines become one:{" "}
-                    {fmt(r.invoice.subtotal)} to {fmt(r.order.subtotal)}
+                    {r.invoiceLines
+                      ? `${r.invoiceLines.length} invoice lines`
+                      : "These invoice lines"}{" "}
+                    become one: {fmt(r.invoice.subtotal)} to {fmt(r.order.subtotal)}
                   </p>
                 )}
                 <div
@@ -288,14 +307,20 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
             Invoice total {fmt(p.invoiceTotalNow)}
             {ready
               ? ` to ${fmt(p.newInvoiceTotal!)}`
-              : ". Choose for each line to see the new total"}
+              : working
+                ? ". Working out the new total…"
+                : ". Choose for each line to see the new total"}
           </p>
-          {ready && lowered.length > 0 && (
-            <div data-testid="ufo-order-lowered" className="rounded-md bg-amber-50 p-3">
+          {ready && (
+            <div
+              data-testid="ufo-order-after"
+              className={lowered.length > 0 ? "rounded-md bg-amber-50 p-3" : undefined}
+            >
               <p className="font-medium">
                 Order total {fmt(p.orderTotalNow)} to {fmt(p.orderTotalAfter!)}
               </p>
               <Lines
+                id={lowered.length > 0 ? "ufo-order-lowered" : undefined}
                 title="Keeping the invoice figures lowers these order lines:"
                 lines={lowered.map(
                   (r) => `${r.description}: ${r.order?.qty ?? 0} to ${r.invoice?.qty ?? 0}`,
