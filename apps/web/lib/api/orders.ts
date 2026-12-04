@@ -635,6 +635,8 @@ export function useUpdateOrderItems(options?: LocalErrorToastOption) {
       // #2406: this write carried an inline return — refresh the order-detail "Returns on
       // this order" panel (GET /returns?orderId=), which reads the server's own figures.
       if (variables.inlineReturn) qc.invalidateQueries({ queryKey: ["returns"] });
+      // B1659 MF1: "Update invoice and save" changed the invoice too; refresh what shows it.
+      if (variables.invoiceUpdate) qc.invalidateQueries({ queryKey: ["invoices"] });
     },
   });
 }
