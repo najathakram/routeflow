@@ -26,6 +26,7 @@ import { TENDER_OPTIONS } from "../_components/refund-copy";
 import { RefundSlipAction } from "../_components/RefundSlipAction";
 import { HeldReturnActions } from "../_components/HeldReturnActions";
 import {
+  REFUSED_COPY,
   UNDO_ACCESS_COPY,
   UndoReturnSheet,
   useUndoReturnAccess,
@@ -439,6 +440,9 @@ export default function ReturnDetailPage() {
     isInline &&
     ((status === "REFUNDED" && !(ret.refundMethod === "EXTERNAL_REFUND" && ret.refundedAt)) ||
       (status === "RECEIVED" && !!(ret.holdReason || ret.creditNoteId || ret.refundMethod)));
+  // B1660 C-10: an INLINE return paid back in cash, card or check stays final; the page says why, in the sheet's own words.
+  const paidOutInCash =
+    isInline && ret.refundMethod === "EXTERNAL_REFUND" && !!ret.refundedAt && status === "REFUNDED";
   const canCancel =
     !isInline &&
     (["PENDING", "APPROVED", "IN_TRANSIT", "RECEIVED"] as ReturnStatus[]).includes(status);
@@ -691,7 +695,11 @@ export default function ReturnDetailPage() {
             )
           ) : (
             status === "REFUNDED" && (
-              <span className="text-sm italic text-navy/70">Return fully processed.</span>
+              <span className="text-sm italic text-navy/70">
+                {paidOutInCash && seesStaffControls(user?.role)
+                  ? REFUSED_COPY.cash
+                  : "Return fully processed."}
+              </span>
             )
           )}
           {status === "REFUNDED" && <RefundSlipAction returnId={ret.id} />}
