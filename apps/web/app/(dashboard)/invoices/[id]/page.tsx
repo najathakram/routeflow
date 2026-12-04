@@ -139,7 +139,7 @@ import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { toastDuplicatePaymentRef } from "@/lib/duplicate-payment-ref";
 import { unvoidRefusalCopy } from "@/lib/unvoid-refusal-copy";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
-import { voidFailureDescription } from "@/lib/invoice-void-copy";
+import { voidFailureToast } from "@/lib/invoice-void-copy";
 import { isOpenInvoiceStatus } from "@/lib/open-invoice-status";
 import { ReadOnlyHint, WriteButton, useReadOnlyGate } from "@/lib/read-only-gate";
 import {
@@ -1452,7 +1452,7 @@ export default function InvoiceDetailPage() {
   const sendInvoiceEmail = useSendInvoiceEmail();
   const sendInvoiceReminder = useSendInvoiceReminder();
   const credit = useCreditLimitGuard(invoice?.customer?.id); // C-2: a send refused for credit
-  const voidInvoice = useVoidInvoice();
+  const voidInvoice = useVoidInvoice({ localErrorToast: true });
   const reopenInvoice = useReopenInvoice();
   const recordPayment = useRecordInvoicePayment();
   const { duplicate: duplicateInvoice, dialog: duplicateDialog } = useDuplicateInvoiceAction();
@@ -1842,11 +1842,7 @@ export default function InvoiceDetailPage() {
         // The server explains exactly what's in the way (e.g. "$80.00 in
         // cash/check/card payments — reverse or refund those first"). Swallowing
         // it behind "Please try again" left the operator with no way forward.
-        toast({
-          title: "Couldn't void this invoice",
-          description: voidFailureDescription(err),
-          variant: "error",
-        });
+        toast(voidFailureToast(err, (href) => router.push(href)));
       },
     });
   };

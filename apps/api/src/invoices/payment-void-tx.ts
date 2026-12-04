@@ -62,7 +62,19 @@ export async function voidPaymentInTx(
   // notes had before their unapply primitive).
   if ((payment.method as any) === "ADVANCE" && (payment as any).advancePaymentId) {
     // W-1556: the one conditional write; a reversed advance takes nothing back (coded 409, tx rolls back).
-    await creditAdvanceBalanceInTx(tx, (payment as any).advancePaymentId, Number(payment.amount));
+    await creditAdvanceBalanceInTx(
+      tx,
+      (payment as any).advancePaymentId,
+      Number(payment.amount),
+      {},
+      {
+        action: "customer-credit.recredited",
+        refs: [
+          { type: "InvoicePayment", id: paymentId },
+          { type: "Invoice", id: invoiceId },
+        ],
+      },
+    );
   }
 
   const voidedAt = new Date();

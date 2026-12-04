@@ -5,6 +5,8 @@ Multi-tenant delivery / route-management SaaS. **npm + Turbo monorepo**: NestJS 
 > Full original text (rationale, history, runbooks) is in [`docs/runbooks/claude-md-details.md`](docs/runbooks/claude-md-details.md); section names below are its headings.
 > Read [`CLAUDE_SESSION_PREAMBLE.md`](CLAUDE_SESSION_PREAMBLE.md) before any DB/backend work (production-safety checklist, destructive scripts).
 
+Standing owner rules (same on every machine, loaded at start): @.claude/STANDING-RULES.md
+
 ## Tech Stack
 
 - npm workspaces (`apps/*`, `packages/*`) + **Turbo**; npm 11.9, Node >= 18 (CI 24).

@@ -9,6 +9,7 @@ import {
   productInOpenCountCopy,
 } from "@routeflow/types";
 import { BUYER_QTY_SPLIT_MISMATCH_COPY } from "./buyer-cart-line";
+import { LIVE_RETURN_VOID_COPY } from "./live-return-credit-copy";
 import { READ_ONLY_SENTENCE } from "@routeflow/types/read-only-copy";
 import { LIVE_PAYMENTS_OFF_SENTENCE } from "@routeflow/types/live-payments-off-copy";
 import {
@@ -295,6 +296,8 @@ const CODE_COPY: Record<string, string> = {
     "Part of this invoice was refunded in cash. Issue a credit note for the rest instead of voiding.",
   [API_ERROR_CODES.ORDER_HAS_CASH_REFUND]:
     "Part of this order was refunded in cash. Issue a credit note instead of cancelling.",
+  // B1664: the invoice void's wording; the order cancel shows its own (live-return-credit-copy.ts).
+  [API_ERROR_CODES.INVOICE_HAS_LIVE_RETURN_CREDIT]: LIVE_RETURN_VOID_COPY,
   // SA-762r: the counter-sale void's own refusals (the same sentences the void dialog shows).
   [API_ERROR_CODES.COUNTER_SALE_VOID_HAS_RETURN]:
     COUNTER_VOID_ERROR_COPY[API_ERROR_CODES.COUNTER_SALE_VOID_HAS_RETURN],

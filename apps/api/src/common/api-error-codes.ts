@@ -225,6 +225,9 @@ export const API_ERROR_CODES = {
   INVOICE_HAS_CASH_REFUND: "INVOICE_HAS_CASH_REFUND",
   // Order cancel refused: part of the order was refunded in cash (the invoice void keeps INVOICE_HAS_CASH_REFUND).
   ORDER_HAS_CASH_REFUND: "ORDER_HAS_CASH_REFUND",
+  // B1664: a void (and an order cancel, which voids its invoices) is refused when it would cut the credit memo of a live
+  // return. The 409 body carries `returnId`; the way out is the return undo (B1660), then the void.
+  INVOICE_HAS_LIVE_RETURN_CREDIT: "INVOICE_HAS_LIVE_RETURN_CREDIT",
   HANDOFF_CODE_INVALID: "HANDOFF_CODE_INVALID",
   CHANGE_REQUEST_ALREADY_RESOLVED: "CHANGE_REQUEST_ALREADY_RESOLVED",
   CHANGE_REQUEST_PACK_CHANGED: "CHANGE_REQUEST_PACK_CHANGED",
@@ -334,6 +337,8 @@ export const API_ERROR_CODES = {
   ALLOCATION_PLAN_CHANGED: "ALLOCATION_PLAN_CHANGED",
   // W-1503 A3: a hand split by a person without SPLIT_PAYMENT_BY_HAND.
   HAND_ALLOCATION_NOT_ALLOWED: "HAND_ALLOCATION_NOT_ALLOWED",
+  // W-1474 R2: a CHECK body whose reference differs from its check number (the check number is the reference).
+  CHECK_REFERENCE_MISMATCH: "CHECK_REFERENCE_MISMATCH",
   INVOICE_CHANGED_DURING_EDIT: "INVOICE_CHANGED_DURING_EDIT",
   EMAIL_NOT_CONFIGURED: "EMAIL_NOT_CONFIGURED",
   INVOICE_RECIPIENT_MISSING: "INVOICE_RECIPIENT_MISSING",
@@ -826,6 +831,16 @@ export const API_ERROR_CODES = {
   REFUND_PAID_WITH_STORE_CREDIT: "REFUND_PAID_WITH_STORE_CREDIT",
   /** SA-727: a return that was refunded in cash/card/check cannot be cancelled (the money already left). 409. */
   RETURN_REFUNDED_CASH: "RETURN_REFUNDED_CASH",
+  /** 409 from POST /returns/:id/undo: the return is refunded to credit but its credit memo is not linked yet (the mint is still running). Retryable; nothing was written (B1660). */
+  RETURN_UNDO_CREDIT_PENDING: "RETURN_UNDO_CREDIT_PENDING",
+  /** 409 from POST /returns/:id/undo: an old return with no refund method on file, so the undo cannot tell how the money went back. Nothing was written (B1660). */
+  RETURN_UNDO_LEGACY: "RETURN_UNDO_LEGACY",
+  /** 409 from POST /returns/:id/undo: the return closed at 0.00 (nothing was billed), so there is no credit to undo; fix the count in Inventory (owner 12-01). Nothing was written (B1660). */
+  RETURN_UNDO_NOTHING_BILLED: "RETURN_UNDO_NOTHING_BILLED",
+  /** 409 from POST /returns/:id/undo: the credit memo paid an invoice that was written off, so the credit cannot be pulled back. Nothing was written (B1660). */
+  RETURN_UNDO_WRITTEN_OFF: "RETURN_UNDO_WRITTEN_OFF",
+  /** 409 from POST /returns/:id/cancel: the return carries a live credit memo; undo it with POST /returns/:id/undo instead. Nothing was written (B1660). */
+  RETURN_HAS_CREDIT_USE_UNDO: "RETURN_HAS_CREDIT_USE_UNDO",
   /** SA-727: the return is not in a state a refund can resolve (not captured, on hold, rejected, cancelled, or worth $0). 409. */
   RETURN_NOT_REFUNDABLE: "RETURN_NOT_REFUNDABLE",
   /** SA-727: the service-level refund gate (office roles only); also guards the REFUND capture and the store-credit conversion. 403. */
@@ -1006,6 +1021,8 @@ export const API_ERROR_CODES = {
   CUSTOMER_MERGE_TENANT_MISMATCH: "CUSTOMER_MERGE_TENANT_MISMATCH",
   /** 409 from an inline return cancel: the credit note gained a payment on another invoice while the cancel locked its rows (SA-920). Retryable: the retry locks the full set. */
   RETURN_CANCEL_RETRY: "RETURN_CANCEL_RETRY",
+  /** 400 from an inline return cancel (the web "Undo", B1660): part of the credit memo was used somewhere the cancel cannot find and restore. Nothing was written. */
+  RETURN_CREDIT_CONSUMED: "RETURN_CREDIT_CONSUMED",
   /** 422 from the products list / ids / CSV when the Low or In-stock filter would match more than LOW_STOCK_ID_CAP products: narrow the filter (SA-1002). */
   LOW_STOCK_TOO_MANY: "LOW_STOCK_TOO_MANY",
   /** 409 from DELETE /routes/:id and DELETE /route-runs/:id: the route or run holds delivery records (POD, signatures, payments); deactivate it instead (SA-842). Nothing was written. */

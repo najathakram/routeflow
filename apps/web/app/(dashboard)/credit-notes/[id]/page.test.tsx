@@ -1,0 +1,225 @@
+import * as React from "react";
+import userEvent from "@testing-library/user-event";
+import { renderWithProviders, screen, within } from "@/test-utils/render";
+import { apiClient } from "@/lib/api-client";
+import { seedSession } from "@/test-utils/session";
+import CreditNoteDetailPage from "./page";
+
+// B1660 PR-1 (amendment A1): a credit memo that came from a return is undone from its own page header, one click from
+// where the clerk is. Edit and Void are hidden for it (the server refuses both: CREDIT_NOTE_RETURN_BACKED).
+jest.mock("next/navigation", () => ({
+  useParams: () => ({ id: "cn-1" }),
+  useRouter: () => ({ push: jest.fn() }),
+}));
+jest.mock("@/lib/api-client", () => ({
+  apiClient: { get: jest.fn().mockResolvedValue({ data: {} }), post: jest.fn() },
+}));
+const baseCn = {
+  id: "cn-1",
+  creditNoteNumber: "CN-0001",
+  customerId: "c1",
+  status: "ISSUED",
+  amount: 708,
+  amountUsed: 0,
+  reason: "Return RET-7",
+  items: [],
+  createdAt: "2026-12-01T00:00:00.000Z",
+  updatedAt: "2026-12-01T00:00:00.000Z",
+};
+let mockCn: any = baseCn;
+let mockPreview: any;
+let mockPending = false;
+let mockAddon = true;
+// A test can change the memo and its preview mid-flight (the cancel lands, the memo comes back VOID): the mocked hooks subscribe.
+let mockVersion = 0;
+const mockSubs = new Set<() => void>();
+const mockBump = () => {
+  mockVersion += 1;
+  mockSubs.forEach((f) => f());
+};
+const mockSubscribe = (f: () => void) => {
+  mockSubs.add(f);
+  return () => {
+    mockSubs.delete(f);
+  };
+};
+jest.mock("@/lib/api/credit-notes", () => ({
+  ...jest.requireActual("@/lib/api/credit-notes"),
+  useCreditNote: () => {
+    require("react").useSyncExternalStore(mockSubscribe, () => mockVersion);
+    return { data: mockCn, isLoading: false, isError: false };
+  },
+  useApplyCreditNote: () => ({ mutate: jest.fn(), isPending: false }),
+  useVoidPreview: () => {
+    require("react").useSyncExternalStore(mockSubscribe, () => mockVersion);
+    return { data: mockPreview, isLoading: mockPending, isError: false };
+  },
+}));
+jest.mock("@/lib/api/invoices", () => ({
+  ...jest.requireActual("@/lib/api/invoices"),
+  useInvoices: () => ({ data: { data: [] }, isLoading: false }),
+}));
+jest.mock("@/lib/api/tobacco", () => ({
+  ...jest.requireActual("@/lib/api/tobacco"),
+  useHasAddon: () => mockAddon,
+}));
+jest.mock("@/lib/api/my-permissions", () => ({
+  ...jest.requireActual("@/lib/api/my-permissions"),
+  useDeniedGroups: () => [],
+}));
+
+const backedBy = (kind: "INLINE" | "STANDARD") => ({
+  refusal: "RAW SERVER TEXT",
+  refusalCode: "CREDIT_NOTE_RETURN_BACKED",
+  restoresTotal: 0,
+  invoices: [],
+  backingReturn: { id: "ret-7", returnNumber: "RET-7", kind, status: "REFUNDED" },
+});
+
+describe("Credit memo page, return-backed (B1660 PR-1)", () => {
+  beforeEach(() => {
+    mockPending = false;
+    mockCn = baseCn;
+    seedSession("OPERATOR");
+  });
+  afterEach(() => {
+    seedSession(null);
+    (apiClient.get as jest.Mock).mockResolvedValue({ data: {} });
+    (apiClient.post as jest.Mock).mockReset();
+  });
+
+  it("INLINE return-backed memo: header shows 'Undo' and 'From return RET-7'; no 'Edit', no 'Void'", async () => {
+    mockPreview = backedBy("INLINE");
+    renderWithProviders(<CreditNoteDetailPage />);
+    expect(await screen.findByRole("button", { name: "Undo" })).toBeEnabled();
+    expect(screen.getByText(/From return/)).toBeInTheDocument();
+    // m6: Undo is the one primary; Apply to invoice steps down to secondary.
+    expect(screen.getAllByRole("button", { name: "Apply to invoice" })[0].className).not.toContain(
+      "bg-accent-strong",
+    );
+    expect(screen.getByRole("link", { name: "RET-7" })).toHaveAttribute("href", "/returns/ret-7");
+    expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Void" })).not.toBeInTheDocument();
+  });
+
+  it("B1660 PR-2b: STANDARD return-backed memo: header shows 'Undo' and 'From return RET-7'; the support line is gone; no Edit, no Void", async () => {
+    mockPreview = backedBy("STANDARD");
+    renderWithProviders(<CreditNoteDetailPage />);
+    expect(await screen.findByRole("button", { name: "Undo" })).toBeEnabled();
+    expect(screen.getByText(/From return/)).toBeInTheDocument();
+    expect(screen.queryByText(/contact support/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Void" })).not.toBeInTheDocument();
+  });
+
+  // pc-7 on #5046: the STANDARD undo has no add-on gate; only the INLINE cancel does (until PR-5).
+  it("B1660 PR-2b: with the inline-returns add-on OFF, a STANDARD memo still shows 'Undo'; an INLINE one shows the support line", async () => {
+    mockAddon = false;
+    try {
+      mockPreview = backedBy("STANDARD");
+      const view = renderWithProviders(<CreditNoteDetailPage />);
+      expect(await screen.findByRole("button", { name: "Undo" })).toBeEnabled();
+      expect(screen.queryByText(/contact support/i)).not.toBeInTheDocument();
+      view.unmount();
+
+      mockPreview = backedBy("INLINE");
+      renderWithProviders(<CreditNoteDetailPage />);
+      expect(await screen.findByText("Contact support to undo this return.")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+    } finally {
+      mockAddon = true;
+    }
+  });
+
+  it("L3: while the preview is pending, neither Edit nor Void shows; once settled with no return, both do", async () => {
+    mockPending = true;
+    mockPreview = undefined;
+    const view = renderWithProviders(<CreditNoteDetailPage />);
+    expect(
+      (await screen.findAllByRole("button", { name: "Apply to invoice" })).length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Void" })).not.toBeInTheDocument();
+    view.unmount();
+
+    mockPending = false;
+    mockPreview = {
+      refusal: null,
+      refusalCode: null,
+      restoresTotal: 0,
+      invoices: [],
+      backingReturn: null,
+    };
+    renderWithProviders(<CreditNoteDetailPage />);
+    expect(await screen.findByRole("button", { name: "Edit" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Void" })).toBeInTheDocument();
+  });
+
+  it("a memo with no return keeps Edit and Void (control)", async () => {
+    mockPreview = {
+      refusal: null,
+      refusalCode: null,
+      restoresTotal: 0,
+      invoices: [],
+      backingReturn: null,
+    };
+    renderWithProviders(<CreditNoteDetailPage />);
+    expect(await screen.findByRole("button", { name: "Edit" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Void" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+  });
+
+  it("B1660 r2-a #1: undone from the memo page, the memo refetches as VOID and the sheet unmounts, yet the 'Undone' toast still shows", async () => {
+    mockPreview = backedBy("INLINE");
+    (apiClient.get as jest.Mock).mockImplementation(async (url: string) => ({
+      data:
+        url === "/returns/ret-7"
+          ? {
+              id: "ret-7",
+              returnNumber: "RET-7",
+              kind: "INLINE",
+              status: "REFUNDED",
+              items: [],
+              refundMethod: "CREDIT_NOTE",
+              refundAmount: 708,
+              creditNoteId: "cn-1",
+              creditNote: {
+                id: "cn-1",
+                creditNoteNumber: "CN-0001",
+                amount: 708,
+                status: "ISSUED",
+              },
+            }
+          : {},
+    }));
+    (apiClient.post as jest.Mock).mockImplementation(async () => {
+      // the cancel lands: the memo is VOID, so backingReturn is null and the page unmounts the sheet while the undo is still settling
+      mockCn = { ...baseCn, status: "VOID" };
+      mockPreview = { ...mockPreview, backingReturn: null };
+      mockBump();
+      return { data: { id: "ret-7", status: "CANCELLED" } };
+    });
+    const user = userEvent.setup();
+    renderWithProviders(<CreditNoteDetailPage />);
+    await user.click(await screen.findByRole("button", { name: "Undo" }));
+    const sheet = within(await screen.findByRole("dialog"));
+    await user.click(await sheet.findByRole("button", { name: "Undo credit memo" }));
+    expect(await screen.findByText("Undone. $708.00 credit taken back.")).toBeInTheDocument();
+  });
+
+  it("B1660 PR-2b: a VOID memo's Summary shows Remaining $0.00 (it showed the full amount)", async () => {
+    mockCn = { ...baseCn, status: "VOID", amount: 20, amountUsed: 0 };
+    mockPreview = { refusal: null, refusalCode: null, restoresTotal: 0, invoices: [] };
+    renderWithProviders(<CreditNoteDetailPage />);
+    const label = await screen.findByText("Remaining");
+    expect(label.nextElementSibling).toHaveTextContent("$0.00");
+  });
+
+  it("B1660 PR-2b: an ISSUED memo partly used keeps its open balance in the Summary", async () => {
+    mockCn = { ...baseCn, status: "ISSUED", amount: 20, amountUsed: 5 };
+    mockPreview = { refusal: null, refusalCode: null, restoresTotal: 0, invoices: [] };
+    renderWithProviders(<CreditNoteDetailPage />);
+    const label = await screen.findByText("Remaining");
+    expect(label.nextElementSibling).toHaveTextContent("$15.00");
+  });
+});

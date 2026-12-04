@@ -7,6 +7,8 @@ import type { RegulatedLedgerService } from "../regulated/regulated-ledger.servi
 import type { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { writeAuditEvent } from "../audit/audit-event";
 import type { AuditActor } from "../audit/request-actor";
+import { API_ERROR_CODES } from "../common/api-error-codes";
+import { DEAD_RETURN_STATUSES } from "../returns/return-statuses";
 import { invoiceAuditSnapshot } from "./invoice-audit";
 import { CONFIRMED_PAYMENT } from "./payment-predicates";
 
@@ -56,7 +58,19 @@ export async function releaseWalletApplicationsInTx(
   let advances = 0;
   for (const p of advancePays) {
     // W-1556: the one conditional write; a reversed advance takes nothing back (coded 409, tx rolls back).
-    const amt = await creditAdvanceBalanceInTx(tx, p.advancePaymentId, Number(p.amount));
+    const amt = await creditAdvanceBalanceInTx(
+      tx,
+      p.advancePaymentId,
+      Number(p.amount),
+      {},
+      {
+        action: "customer-credit.released",
+        refs: [
+          { type: "Invoice", id: invoiceId },
+          { type: "InvoicePayment", id: p.id },
+        ],
+      },
+    );
     await tx.invoicePayment.delete({ where: { id: p.id } });
     advances = roundMoney(advances + amt);
   }
@@ -68,11 +82,15 @@ export type InvoiceVoidWhy = { actor: AuditActor; reason?: string | null };
 
 /**
  * W-1504 PR-2 (R4; plan-w1504 ruling, option B): the ONE invoice void. Every void, the order cancel's included, runs
- * here, on its caller's transaction, after the caller's locks and its assertNoCashRefundOn* guard (never repeated here):
+ * here, on its caller's transaction, after the caller's locks and its assertNoCashRefundOn* guard (the cash guard is
+ * never repeated here; the live-return credit guard below is the one refusal this function owns):
  *   1. the before snapshot, read BEFORE the release so the money it hands back is still counted (T7: confirmedPaid 65);
  *   2. the wallet release (credit notes and advances go back to their balances);
- *   3. the atomic claim and the core (F03/R6/T-B84; SA-839 F2);
- *   4. one `invoice.voided` row, in the same transaction: it commits or rolls back with the void (L-202).
+ *   3. B1664: refuse when the core would cut the credit memo of a live return (assertNoLiveReturnCreditCut). It runs
+ *      AFTER the release, because a memo spent on this same invoice is handed back by it and only then reads unused,
+ *      and BEFORE the core, so a refusal comes ahead of the core's first write (and the tx rolls back the release);
+ *   4. the atomic claim and the core (F03/R6/T-B84; SA-839 F2);
+ *   5. one `invoice.voided` row, in the same transaction: it commits or rolls back with the void (L-202).
  * The refs name the order, each released application and each sourced note with what the void did to it.
  */
 export async function voidInvoiceAndAuditInTx(
@@ -84,7 +102,8 @@ export async function voidInvoiceAndAuditInTx(
 ) {
   const before = await invoiceAuditSnapshot(tx, id);
   await releaseWalletApplicationsInTx(deps, tx, id);
-  const { invoice, sourced } = await voidInvoiceCoreInTx(deps, tx, id, orderId);
+  const sourcedNotes = await assertNoLiveReturnCreditCut(tx, id);
+  const { invoice, sourced } = await voidInvoiceCoreInTx(deps, tx, id, orderId, sourcedNotes);
   if (before)
     await writeAuditEvent(tx, {
       tenantId: before.tenantId,
@@ -104,6 +123,73 @@ export async function voidInvoiceAndAuditInTx(
   return invoice;
 }
 
+/** F09/B66: the credit notes SOURCED from this invoice that are still live. The guard and the core read the same set. */
+export function sourcedLiveNotesWhere(invoiceId: string) {
+  return { invoiceId, status: { not: CreditNoteStatus.VOID } };
+}
+
+/**
+ * F09/B66/R6: what the void does to one sourced note. Only the UNUSED portion goes: an unused note is voided, a part-used
+ * one is capped to what it has already paid (zero headroom, so it reads APPLIED). `cut` is the credit that stops existing.
+ * The core writes from this and the B1664 guard reads `cut` from it, so the two can never disagree.
+ */
+export function noteVoidOutcome(cn: { amount: unknown; amountUsed: unknown }) {
+  const used = Number(cn.amountUsed ?? 0);
+  const amount = Number(cn.amount ?? 0);
+  if (used <= 0.001) return { outcome: "voided" as const, cut: roundMoney(amount) };
+  return {
+    outcome: "capped" as const,
+    newAmount: roundMoney(used),
+    cut: roundMoney(amount - roundMoney(used)),
+  };
+}
+
+/** A credit note the void reads: the guard reads these rows once and hands the same rows to the core. */
+export type SourcedNote = {
+  id: string;
+  amount: unknown;
+  amountUsed: unknown;
+  invoiceId: string | null;
+};
+
+/** B1664: the message of the 409 (web shows its own copy by code). */
+export const INVOICE_HAS_LIVE_RETURN_CREDIT_MESSAGE =
+  "A return on this invoice was refunded as credit. Undo the return first, then void the invoice.";
+
+/**
+ * B1664 (owner 2026-12-04, "Refuse the void"): the void must not cut the credit memo a live return was refunded into.
+ * A STANDARD return refunded to store credit has its memo sourced from the invoice (`creditNote.invoiceId`), and the
+ * core above voids or caps every sourced note, so a void used to take that credit back while the return stayed
+ * REFUNDED. Reads only, on the caller's tx, after the wallet release: it asks the core's own helpers which notes the void
+ * would cut (cut > 0), then whether a live return (not REJECTED / CANCELLED) is linked to one of them. A memo spent in
+ * full elsewhere has cut 0 and never blocks. The owner's way out is the return undo, which voids the memo; the void then
+ * succeeds. 409 INVOICE_HAS_LIVE_RETURN_CREDIT, with the `returnId` so the screen can link to the return.
+ * Returns the live sourced notes it read: the core cuts exactly those rows (one read, so the guard and the core can never
+ * see different sets; nothing between the two writes a credit note).
+ */
+export async function assertNoLiveReturnCreditCut(
+  tx: any,
+  invoiceId: string,
+): Promise<SourcedNote[]> {
+  const notes: SourcedNote[] = await tx.creditNote.findMany({
+    where: sourcedLiveNotesWhere(invoiceId),
+    select: { id: true, amount: true, amountUsed: true, invoiceId: true },
+  });
+  const cutIds = notes.filter((cn) => noteVoidOutcome(cn).cut > 0.001).map((cn) => cn.id);
+  if (cutIds.length === 0) return notes;
+  const live = await tx.return.findFirst({
+    where: { creditNoteId: { in: cutIds }, status: { notIn: DEAD_RETURN_STATUSES } },
+    select: { id: true },
+    orderBy: { id: "asc" },
+  });
+  if (!live) return notes;
+  throw new ConflictException({
+    code: API_ERROR_CODES.INVOICE_HAS_LIVE_RETURN_CREDIT,
+    message: INVOICE_HAS_LIVE_RETURN_CREDIT_MESSAGE,
+    returnId: live.id,
+  });
+}
+
 /** The void itself, inside a caller's tx: flip to VOID, release the billed qty back to the order,
  *  and reverse the regulated ledger rows. No guard and no credit handling here: the caller asserts
  *  assertNoCashRefundOn* first, then releaseWalletPaymentsInTx for the money (see voidInvoice).
@@ -119,6 +205,7 @@ async function voidInvoiceCoreInTx(
   tx: any,
   id: string,
   orderId: string | null,
+  sourcedNotes: SourcedNote[],
 ) {
   const claimed = await tx.invoice.updateMany({
     where: { id, status: { not: InvoiceStatus.VOID } },
@@ -135,28 +222,24 @@ async function voidInvoiceCoreInTx(
   // UNUSED portion goes — spent credit paid real invoices and clawing it back would
   // corrupt them (R6). CreditNoteStatus enum, never the string literal, so the sibling
   // sweep's single-status `status: { not: "VOID" }` pattern doesn't match this fix.
-  const sourced = await tx.creditNote.findMany({
-    where: { invoiceId: id, status: { not: CreditNoteStatus.VOID } },
-    select: { id: true, amount: true, amountUsed: true, invoiceId: true },
-  });
   const outcomes: Array<{ id: string; outcome: "voided" | "capped" }> = [];
-  for (const cn of sourced) {
+  for (const cn of sourcedNotes) {
     // Defense-in-depth scoping: the query above already restricts to this invoice,
     // but the service itself — not only the query — must not touch a note it did
     // not source (T11).
     if (cn.invoiceId !== id) continue;
-    const used = Number(cn.amountUsed ?? 0);
+    const decided = noteVoidOutcome(cn);
     await tx.creditNote.update({
       where: { id: cn.id },
       data:
-        used <= 0.001
+        decided.outcome === "voided"
           ? { status: CreditNoteStatus.VOID }
           : // Capping amount to the used portion leaves zero headroom (amount - amountUsed
             // === 0) — the same "fully consumed" condition applyCreditInTx (:450-461) flips
             // to APPLIED, so a capped note must read APPLIED too, never a stale ISSUED.
-            { amount: roundMoney(used), status: CreditNoteStatus.APPLIED },
+            { amount: decided.newAmount, status: CreditNoteStatus.APPLIED },
     });
-    outcomes.push({ id: cn.id, outcome: used <= 0.001 ? "voided" : "capped" });
+    outcomes.push({ id: cn.id, outcome: decided.outcome });
   }
   // SA-839 F2 (MUST): the regulated ledger settles AFTER every document flip above. An unused
   // note is VOID by now, so the settle's sweep counters its reversal before the line is netted to
