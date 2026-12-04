@@ -674,3 +674,27 @@ describe("IF-1S PR 3: the invoice-to-sale translator takes no lock of its own", 
     expect(src).not.toMatch(/\btx\b/);
   });
 });
+
+describe("B1659 B-15 (R4): provenance is written only under the order's locks, never by a read", () => {
+  it("relinkExactPairs has exactly its classified callers, and no read path or loadResyncInputs calls it", () => {
+    // resyncOrderInvoicesForEdit: inside `inOrderBillingTx` (Order row, then the invoices, SA-760 R-1).
+    // recomputeOrderFromInvoices: the partial-coverage branch, under lockOrderRow (B-5: an exact pair only).
+    // PR-A's assertEditReachesInvoices (after withOrderBillingLock) and the Update from order apply join here.
+    // (the first entry of each list is the definition itself: callSites matches `name(`.)
+    expect(callSites("relinkExactPairs")).toEqual([
+      "invoices/invoice-line-relink.ts#relinkExactPairs",
+      "invoices/invoices.service.ts#recomputeOrderFromInvoices",
+      "invoices/invoices.service.ts#resyncOrderInvoicesForEdit",
+    ]);
+    expect(callSites("stampBacksyncLink")).toEqual([
+      "invoices/invoice-line-relink.ts#stampBacksyncLink",
+      "invoices/invoices.service.ts#recomputeOrderFromInvoices",
+    ]);
+    const resync = strip(fs.readFileSync(path.join(SRC, "invoices/resync-plan.ts"), "utf8"));
+    expect(resync).not.toMatch(/relinkExactPairs|stampBacksyncLink|stampOrderItemLinks/);
+    const policy = strip(
+      fs.readFileSync(path.join(SRC, "invoices/invoice-edit-policy.ts"), "utf8"),
+    );
+    expect(policy).not.toMatch(/relinkExactPairs|stampBacksyncLink|stampOrderItemLinks/); // orderReachOf reads
+  });
+});
