@@ -35,6 +35,7 @@ import { roundMoneyOrNull } from "./standalone-payment-writer";
 import { withAfterCommit } from "../common/after-commit";
 import * as payAudit from "./payment-audit"; // W-1503 H-2: payment.* audit rows and the void date
 import { assertReopenKeepsRunAdvance } from "./payment-reopen-guard";
+import { resolveCheckEdit, resolveCheckFields } from "./payment-check-fields";
 import { assertStaffPaymentMethod } from "./payment-method-rules";
 import { assertPayable } from "./invoice-send-guard";
 import * as checkBounce from "./check-bounce"; // W-1473 C3
@@ -115,7 +116,7 @@ export async function writeInvoicePayment(
         invoiceId: id,
         amount,
         method: dto.method,
-        reference: dto.reference,
+        ...resolveCheckFields(dto), // W-1474 R2: reference + check columns
         notes: dto.notes,
         paidAt,
         // Never clamped: a post-dated check settles in the future.
@@ -186,6 +187,9 @@ export async function updatePayment(
 
     const payment = inv.payments.find((p) => p.id === paymentId);
     if (!payment) throw new NotFoundException("Payment not found");
+    // B1618 Addendum 3: the check details are resolved ONCE, before any 409, so CHECK_REFERENCE_MISMATCH and an
+    // impossible check date answer first; the VOID lock compares, and a non-VOID write writes, exactly this.
+    const checkEdit = resolveCheckEdit(dto, payment);
     const dated = await resolveEditedPaymentDates(tx, dto, payment, tz);
     await counterPay.assertEditDated(tx, till, inv.orderId, payment, dated.datedDto); // per-row closed window, then till-CASH before the close
 
@@ -236,7 +240,7 @@ export async function updatePayment(
       confirming,
       checkStatus: payment.checkStatus, // W-1473 C6: a bounced check is final (409 PAYMENT_BOUNCED_FINAL)
     });
-    assertVoidRowLocked(payment, dto, dated); // B1618: after C6, before M2 and any write
+    assertVoidRowLocked(payment, dto, dated, checkEdit); // B1618: after C6, before M2 and any write
     // W-1503 H-3 M2: after C6, before any write. A void that reversed the stop's advance is final.
     if (payment.status === "VOID" && newPaymentStatus !== "VOID")
       await assertReopenKeepsRunAdvance(tx, inv.orderId);
@@ -251,7 +255,7 @@ export async function updatePayment(
         : {
             amount,
             method: dto.method,
-            reference: dto.reference,
+            ...checkEdit, // W-1474 R2: a check number moves with the reference
             notes: dto.notes,
             ...(dated.movedPaidAt && { paidAt: dated.movedPaidAt }),
             ...(dated.keptSettledAt !== undefined && { settledAt: dated.keptSettledAt }),

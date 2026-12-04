@@ -26,6 +26,15 @@ jest.mock("@/lib/api/returns", () => ({
   useProcessRefund: () => ({ mutate: jest.fn(), isPending: false }),
   useCancelReturn: () => ({ mutate: mockCancelMutate, isPending: false }),
 }));
+// B1660: the undo needs the inline-returns addon and the ORDERS group (an OPERATOR's).
+jest.mock("@/lib/api/tobacco", () => ({
+  ...jest.requireActual("@/lib/api/tobacco"),
+  useHasAddon: () => true,
+}));
+jest.mock("@/lib/api/my-permissions", () => ({
+  ...jest.requireActual("@/lib/api/my-permissions"),
+  useDeniedGroups: () => [],
+}));
 
 const baseReturn = {
   id: "ret-1",
@@ -130,6 +139,68 @@ describe("ReturnDetailPage (#2406)", () => {
         /This return was in the September 2026 filing, which is already filed/,
       ),
     ).toBeInTheDocument();
+  });
+
+  it("B1660: INLINE REFUNDED by credit: OPERATOR sees 'Undo this return'; CUSTOMER does not; INLINE refunded in cash (refundedAt set): no button", async () => {
+    const byCredit = {
+      ...baseReturn,
+      kind: "INLINE",
+      status: "REFUNDED",
+      refundAmount: 708,
+      refundMethod: "CREDIT_NOTE",
+      creditNoteId: "cn-1",
+      creditNote: { id: "cn-1", creditNoteNumber: "CN-0001", amount: 708, status: "ISSUED" },
+    } as unknown as Return;
+    mockReturn = byCredit;
+    const view = renderWithProviders(<ReturnDetailPage />);
+    expect(await screen.findByRole("button", { name: "Undo this return" })).toBeEnabled();
+    expect(screen.queryByText("Return fully processed.")).not.toBeInTheDocument();
+    view.unmount();
+
+    seedSession("CUSTOMER");
+    const asCustomer = renderWithProviders(<ReturnDetailPage />);
+    expect(await screen.findByRole("heading", { name: "R-100" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Undo this return" })).not.toBeInTheDocument();
+    asCustomer.unmount();
+
+    seedSession("OPERATOR");
+    mockReturn = {
+      ...byCredit,
+      refundMethod: "EXTERNAL_REFUND",
+      refundTender: "CASH",
+      refundedAt: "2026-12-01T10:00:00.000Z",
+      creditNoteId: undefined,
+      creditNote: undefined,
+    } as unknown as Return;
+    renderWithProviders(<ReturnDetailPage />);
+    expect(await screen.findByRole("heading", { name: "R-100" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Undo this return" })).not.toBeInTheDocument();
+  });
+
+  // m8 pin: a held INLINE return (stock never moved, no memo yet) can still be undone.
+  it("INLINE RECEIVED, held DRIVER_CAP, no memo: OPERATOR sees 'Undo this return'", async () => {
+    mockReturn = {
+      ...baseReturn,
+      kind: "INLINE",
+      status: "RECEIVED",
+      holdReason: "DRIVER_CAP",
+      refundAmount: 708,
+    } as unknown as Return;
+    renderWithProviders(<ReturnDetailPage />);
+    expect(await screen.findByRole("button", { name: "Undo this return" })).toBeEnabled();
+  });
+
+  // SA 01:19Z: a $0.00 capture mints no memo and stays RECEIVED (issueCredit returns null): never billed, nothing to undo.
+  it("INLINE closed at 0.00 with no memo: no 'Undo this return'", async () => {
+    mockReturn = {
+      ...baseReturn,
+      kind: "INLINE",
+      status: "RECEIVED",
+      refundAmount: 0,
+    } as unknown as Return;
+    renderWithProviders(<ReturnDetailPage />);
+    expect(await screen.findByRole("heading", { name: "R-100" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Undo this return" })).not.toBeInTheDocument();
   });
 });
 

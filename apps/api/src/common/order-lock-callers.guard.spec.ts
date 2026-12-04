@@ -13,6 +13,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { ROW_LOCK_ORDER } from "./db-locks";
+import { findCalls, scanSource, type CallSite } from "../testing/source-scan";
 
 const SRC = path.join(__dirname, "..");
 
@@ -352,6 +353,20 @@ describe("order-lock callers: every order<->invoice billing-state writer takes t
     );
     const voidFn = bodyOf(src, "voidInvoice");
     expect(voidFn.indexOf("lockInvoiceRow(")).toBeLessThan(voidFn.indexOf("voidInvoiceInTx("));
+  });
+
+  // pc-7 R-1465 (W-1504 PR-3a): the guard above stops at voidDeps, so its callers are pinned by name. A new caller would
+  // reach the void core without passing through the listed, locked callers. OP-7: shrink-only.
+  const VOID_DEPS = /\.(voidDeps)\(/;
+  const voidDepsCallers = (sites: CallSite[]) => sites.map((s) => `${s.file}#${s.fn}`).sort();
+  it("voidDeps() is called by exactly releaseWalletPaymentsInTx and voidInvoiceInTx", () => {
+    expect(voidDepsCallers(scanSource(VOID_DEPS))).toEqual([
+      `${IS}#releaseWalletPaymentsInTx`,
+      `${IS}#voidInvoiceInTx`,
+    ]);
+    const planted =
+      "class S {\n  async sneak(tx: any) {\n    return core(this.voidDeps(), tx);\n  }\n}";
+    expect(voidDepsCallers(findCalls(IS, planted, VOID_DEPS))).toEqual([`${IS}#sneak`]); // red probe
   });
 
   it("advisory before rows: no billing writer takes the order-merge advisory after the Order row, and recompute callers run after their own commit", () => {
