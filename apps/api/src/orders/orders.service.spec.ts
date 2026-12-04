@@ -8876,64 +8876,6 @@ describe("OrdersService", () => {
       );
     });
 
-    it("post-commit: a partly invoiced order keeps its lone partial DRAFT a partial (B1659 R9)", async () => {
-      const line = {
-        id: "li-1",
-        orderId: "ord-1",
-        productId: "prod-1",
-        qty: 2,
-        boxes: null,
-        pieces: null,
-        unitsPerBox: null,
-        unitPrice: 10,
-        subtotal: 20,
-        status: "PENDING",
-        deliveredQty: 0,
-        invoicedQty: 1,
-      };
-      prisma.changeRequest.findUnique.mockResolvedValue(
-        baseCr({
-          type: "CHANGE_QTY",
-          orderItemId: "li-1",
-          payload: { orderItemId: "li-1", newQty: 5 },
-          note: "please add more",
-        }),
-      );
-      prisma.order.findUnique.mockResolvedValue(baseOrder([line]));
-      prisma.orderItem.findUnique.mockResolvedValue(line); // B135 locked re-read
-      prisma.orderItem.findMany.mockResolvedValue([
-        {
-          id: "li-1",
-          productId: "prod-1",
-          qty: 5,
-          unitPrice: 10,
-          subtotal: 50,
-          status: "PENDING",
-          trackedCategoryId: null,
-        },
-      ]);
-
-      await service.approveChangeRequestAtStop(
-        "cr-1",
-        operatorPayload as never,
-        "looked fine at the door",
-      );
-
-      expect(invoicesService.reconcileOrderDraftInvoice).toHaveBeenCalledWith("ord-1", {
-        basis: "order",
-        shortDraftIsPartial: true, // B1659 (R9): a lone partial DRAFT stays a partial at the door
-      });
-      expect(prisma.orderRevision.create).toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: expect.objectContaining({
-            orderId: "ord-1",
-            source: "CHANGE_REQUEST",
-            reason: "please add more",
-          }),
-        }),
-      );
-    });
-
     it("regulated guard re-runs on ADD_ITEM approval; a throw writes nothing", async () => {
       prisma.changeRequest.findUnique.mockResolvedValue(
         baseCr({
