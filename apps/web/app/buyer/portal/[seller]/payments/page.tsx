@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
   Wallet,
@@ -103,7 +103,6 @@ function Field({ label, value }: { label: string; value?: string }) {
 
 function BuyerPaymentsPageInner() {
   const params = useParams();
-  const router = useRouter();
   const searchParams = useSearchParams();
   const { activeSeller, isLoading: authLoading } = useBuyerAuth();
   const sellerSlug = params.seller as string;
@@ -188,20 +187,6 @@ function BuyerPaymentsPageInner() {
       setStatementDownloading(false);
     }
   }
-
-  // Validate slug matches active seller.
-  React.useEffect(() => {
-    if (!authLoading && activeSeller && activeSeller.tenant.slug !== sellerSlug) {
-      router.push("/buyer/portal");
-    }
-  }, [authLoading, activeSeller, sellerSlug, router]);
-
-  // Redirect if no active seller after auth loads.
-  React.useEffect(() => {
-    if (!authLoading && !activeSeller) {
-      router.push("/buyer/portal");
-    }
-  }, [authLoading, activeSeller, router]);
 
   if (authLoading) {
     return (

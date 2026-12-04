@@ -18,9 +18,51 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
 /** The suffix a run reversal stamps on `reference`; a reversed advance takes no debit and no credit. */
 export const REVERSED_SUFFIX = ":REVERSED";
 
+/**
+ * The ONE live-use predicate: an InvoicePayment drawn from an advance (`method ADVANCE`) that is not VOID. The check
+ * bounce voids exactly these and the frozen figure subtracts exactly these, so both read this constant.
+ * scan-ok: draft-payment-not-void (an ADVANCE use is created PAID in the same transaction; it has no DRAFT phase)
+ */
+export const LIVE_ADVANCE_USE_WHERE = { method: "ADVANCE", status: { not: "VOID" } } as const;
+
 /** Is this advance reversed (its reference carries the `:REVERSED` stamp)? The one in-memory test; a null reference is not. */
 export function isReversedAdvance(advance: { reference?: string | null }): boolean {
   return (advance.reference ?? "").endsWith(REVERSED_SUFFIX);
+}
+
+/**
+ * W-1473 (trail pick, plan-w1504): is this advance "Frozen: check returned"? Derived from DATA, never by parsing the
+ * advance's note. True only when ALL hold:
+ *   - the reference ends with :REVERSED (the advance is reversed);
+ *   - the reference does not start with "RUN:" (a run reversal of door cash is not a bounce);
+ *   - the source group has a row with checkStatus BOUNCED. The group is the paymentGroupId of the sourcePaymentId's
+ *     row, or that row alone when it has no group (the same group the check bounce reads).
+ * `db` must be tenant-scoped (`prisma.forTenant()` or a tx). Reads nothing unless the first two hold.
+ */
+export async function isFrozenByBouncedCheck(
+  db: {
+    invoicePayment: {
+      findFirst: (args: any) => Promise<any>;
+      findMany: (args: any) => Promise<any[]>;
+    };
+  },
+  advance: { reference?: string | null; sourcePaymentId?: string | null },
+): Promise<boolean> {
+  if (!isReversedAdvance(advance) || (advance.reference ?? "").startsWith("RUN:")) return false;
+  if (!advance.sourcePaymentId) return false;
+  const source: { paymentGroupId: string | null; checkStatus: string | null } | null =
+    await db.invoicePayment.findFirst({
+      where: { id: advance.sourcePaymentId },
+      select: { paymentGroupId: true, checkStatus: true },
+    });
+  if (!source) return false;
+  const group: Array<{ checkStatus: string | null }> = source.paymentGroupId
+    ? await db.invoicePayment.findMany({
+        where: { paymentGroupId: source.paymentGroupId },
+        select: { checkStatus: true },
+      })
+    : [source];
+  return group.some((r) => r.checkStatus === "BOUNCED");
 }
 
 /** `reference` is nullable, so "not reversed" must keep a null reference. */

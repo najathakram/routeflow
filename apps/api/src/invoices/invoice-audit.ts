@@ -2,9 +2,9 @@ import { OVERPAID_EPSILON, roundMoney } from "@routeflow/pricing";
 import type { InvoiceRevisionSource } from "@routeflow/types";
 import { currentImpersonatedBy } from "../tenant/impersonation-context";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
+import { writeAuditEvent } from "../audit/audit-event";
 import { sumConfirmed } from "./payment-predicates";
 import { confirmedBalance } from "./invoice-balance-classify";
-import { writeAuditEvent } from "../audit/audit-event";
 import type { AuditActor } from "../audit/request-actor";
 
 /**
@@ -186,10 +186,35 @@ export function auditIssuedInvoiceEdit(
 
 /** SA-1050 rule 3: a write-off. `amount` is the confirmed balance written off, `preTax` its pre-tax share (the event's figures). */
 export function auditInvoiceWrittenOff(
-  tx: AuditTx,
-  p: { invoiceId: string; actor: string | null; amount: number; preTax: number; reason: string },
+  tx: Parameters<typeof writeAuditEvent>[0],
+  p: {
+    invoiceId: string;
+    tenantId: string;
+    /** The status read under the write-off's row lock (B884): what the invoice was, not what the pre-read saw. */
+    fromStatus: string;
+    actor: string | null;
+    amount: number;
+    preTax: number;
+    reason: string;
+  },
 ) {
-  return write(tx, AUDIT_ACTIONS.INVOICE_WRITTEN_OFF, p.invoiceId, p.actor, p);
+  // W-1504 PR-2c (R5): the v1 envelope. The old flat keys survive under `meta.extra`; the history reader branches on
+  // `meta.v === 1`, so rows written before this stay on the legacy adapter.
+  return writeAuditEvent(tx, {
+    tenantId: p.tenantId,
+    action: "invoice.written_off",
+    entity: { type: "invoice", id: p.invoiceId },
+    actor: {
+      userId: p.actor,
+      impersonatedBy: currentImpersonatedBy(),
+      via: p.actor ? "STAFF" : "SYSTEM",
+    },
+    before: { status: p.fromStatus, balanceDue: p.amount },
+    after: { status: "WRITTEN_OFF", writtenOff: p.amount },
+    reason: p.reason,
+    refs: [],
+    extra: { amount: p.amount, preTax: p.preTax, reason: p.reason },
+  });
 }
 
 /** M6: a restatement left the invoice paid beyond its new total (it is held out of PAID, `overpaidBy` shows it). */
