@@ -4,6 +4,11 @@
  * database with a finder-shaped JSON file, and the Markdown it writes is read back. Money comes out of the pricing
  * helpers (a boxed line: 2 boxes and 6 pieces at a $24 box price is $60.00, never qty * price). Runs only under
  * `npm run local:test:db`. No client data: every name, number and figure here is made up.
+ *
+ * R-1647 (what an order is due): the script needs the compiled `dist/invoices/delivered-basis-by-line.js` (`npm run build -w
+ * apps/api`). Every fixture here says which evidence case it seeds: NO delivery rows (the order is due its ORDERED quantity,
+ * whatever the stale `deliveredQty` column says), the line's OWN row, or rows on other lines only (NEEDS A LOOK). Each seed is a
+ * test tenant, so the spawned script gets `--include-test-tenants` except where the test is about that very filter.
  */
 import { spawnSync } from "child_process";
 import { randomUUID } from "crypto";
@@ -56,6 +61,26 @@ interface Opts {
   extraTie?: "qty" | "note" | "none";
   /** R-11b: the duplicate case with the boxed line B delivered and unbilled too. */
   duplicateWithB?: boolean;
+  /** D: line A's ordered quantity (default 2). */
+  qtyA?: number;
+  /** D: line A's quantity on its LINKED invoice line (default: the ordered quantity, or 3 when overBilled). */
+  billedA?: number;
+  /** D: the legacy deliveredQty COLUMN of line A (default: its ordered quantity). Never evidence. */
+  colA?: number;
+  /** D: every line's deliveredQty column is 0 (never stamped). */
+  colZero?: boolean;
+  /** D: the invoice is PAID, by a CASH payment for its total. */
+  paid?: boolean;
+  /** D: the boxed line B is billed in full on the linked invoice. */
+  billB?: boolean;
+  /** D: there is no boxed line B. */
+  noB?: boolean;
+  /** D: DeliveryMutation rows (the delivery records). Case: the line's OWN row, or rows on other lines only. */
+  evidence?: Array<{ line: "A" | "B"; type: string; qty: number | null }>;
+  /** D: an UNLINKED invoice line for this many units of line A's product (pairs to A in memory). */
+  unlinkedA?: number;
+  /** D-6: the tenant slug prefix (default qa-b1659rpt). */
+  slugPrefix?: string;
 }
 
 // The "Codes said" line quotes the finder's linked-only reading on purpose; after pairing, an order that needs a look states no amount.
@@ -68,7 +93,8 @@ const raiseList = (md: string): string => {
   const a = md.indexOf("- Invoices to raise or correct:");
   return md.slice(a, md.indexOf("- To check", a));
 };
-const NO_AMOUNT = /\$[0-9,.]+ (under|over)-billed/;
+// A money sentence is "Not billed $X" or "Over-billed $X". The summary labels carry no amount directly after the words.
+const NO_AMOUNT = /(not billed|over-billed) \$[0-9,.]+/i;
 
 describeDb("B1659 owner report: the affected-orders detail script", () => {
   let prisma: PrismaService;
@@ -85,8 +111,10 @@ describeDb("B1659 owner report: the affected-orders detail script", () => {
     for (const tenantId of tenants) {
       await (async () => {
         await prisma.creditNote.deleteMany({ where: { tenantId } });
+        await prisma.invoicePayment.deleteMany({ where: { invoice: { tenantId } } });
         await prisma.invoiceItem.deleteMany({ where: { invoice: { tenantId } } });
         await prisma.invoice.deleteMany({ where: { tenantId } });
+        await prisma.deliveryMutation.deleteMany({ where: { order: { tenantId } } });
         await prisma.orderItem.deleteMany({ where: { order: { tenantId } } });
         await prisma.order.deleteMany({ where: { tenantId } });
         await prisma.product.deleteMany({ where: { tenantId } });
@@ -103,7 +131,7 @@ describeDb("B1659 owner report: the affected-orders detail script", () => {
   async function seed(o: Opts = {}) {
     seq += 1;
     const slug = assertTestTenant(
-      `qa-b1659rpt-${RUN}-${seq}`,
+      `${o.slugPrefix ?? "qa-b1659rpt"}-${RUN}-${seq}`,
       "report-out-of-step-detail.db.spec.ts",
     );
     const tenant = await prisma.tenant.create({ data: { slug, name: SHOP } });
@@ -144,16 +172,17 @@ describeDb("B1659 owner report: the affected-orders detail script", () => {
         total: 80,
       } as any,
     });
-    const billedQty = o.overBilled ? 3 : 2;
+    const qtyA = o.qtyA ?? 2;
+    const billedQty = o.billedA ?? (o.overBilled ? 3 : qtyA);
     const lineA = await prisma.orderItem.create({
       data: {
         orderId: order.id,
         productId: plain.id,
-        qty: 2,
-        deliveredQty: 2,
+        qty: qtyA,
+        deliveredQty: o.colZero ? 0 : (o.colA ?? qtyA),
         invoicedQty: billedQty,
         unitPrice: 10,
-        subtotal: 20,
+        subtotal: qtyA * 10,
         status: "CONFIRMED",
         tenantId,
       } as any,
@@ -165,7 +194,8 @@ describeDb("B1659 owner report: the affected-orders detail script", () => {
       o.danglingNone ||
       (o.duplicate && !o.duplicateWithB) ||
       o.ambiguousUnlinked ||
-      o.unlinkedOther;
+      o.unlinkedOther ||
+      o.noB;
     let lineB: { id: string } | undefined;
     if (!noBoxed) {
       // 2 boxes and 6 pieces at a $24 box price: 2.5 boxes, $60.00. Delivered, and on no linked invoice line.
@@ -174,14 +204,27 @@ describeDb("B1659 owner report: the affected-orders detail script", () => {
           orderId: order.id,
           productId: boxed.id,
           qty: 30,
-          deliveredQty: 30,
-          invoicedQty: 0,
+          deliveredQty: o.colZero ? 0 : 30,
+          invoicedQty: o.billB ? 30 : 0,
           unitPrice: 24,
           subtotal: 60,
           boxes: 2,
           pieces: 6,
           unitsPerBox: 12,
           status: "CONFIRMED",
+          tenantId,
+        } as any,
+      });
+    }
+    for (const e of o.evidence ?? []) {
+      const target = e.line === "A" ? lineA : lineB;
+      await prisma.deliveryMutation.create({
+        data: {
+          orderId: order.id,
+          orderItemId: target!.id,
+          productId: e.line === "A" ? plain.id : boxed.id,
+          type: e.type,
+          quantityDelivered: e.qty,
           tenantId,
         } as any,
       });
@@ -229,6 +272,26 @@ describeDb("B1659 owner report: the affected-orders detail script", () => {
       tenantId,
     };
     const invItems: any[] = [aLine];
+    if (o.billB && lineB)
+      invItems.push({
+        description: BOXED,
+        productId: boxed.id,
+        orderItemId: lineB.id,
+        qty: 30,
+        boxes: 2,
+        pieces: 6,
+        unitsPerBox: 12,
+        unitPrice: 24,
+        subtotal: 60,
+        tenantId,
+      });
+    if (o.unlinkedA)
+      invItems.push({
+        ...aLine,
+        orderItemId: null,
+        qty: o.unlinkedA,
+        subtotal: o.unlinkedA * 10,
+      });
     if (o.unlinkedBoxed)
       invItems.push({
         description: BOXED,
@@ -271,7 +334,7 @@ describeDb("B1659 owner report: the affected-orders detail script", () => {
         customerId: customer.id,
         orderId: order.id,
         invoiceNumber: `INV-${slug}`,
-        status: "SENT",
+        status: o.paid ? "PAID" : "SENT",
         issueDate: new Date("2026-11-21T12:00:00Z"),
         subtotal: invTotal,
         total: invTotal,
@@ -279,6 +342,17 @@ describeDb("B1659 owner report: the affected-orders detail script", () => {
         items: { create: invItems },
       } as any,
     });
+    if (o.paid)
+      await prisma.invoicePayment.create({
+        data: {
+          invoiceId: invoice.id,
+          amount: invTotal,
+          method: "CASH",
+          status: "PAID",
+          paidAt: new Date("2026-11-22T12:00:00Z"),
+          tenantId,
+        } as any,
+      });
     if (o.voidLinked && lineB)
       await prisma.invoice.create({
         data: {
@@ -439,7 +513,11 @@ describeDb("B1659 owner report: the affected-orders detail script", () => {
   }
 
   /** Spawn the script on the finder-shaped file for these seeds; returns its process result and the files it wrote. */
-  function report(seeds: Array<{ tenantId: string; orderId: string }>, extra: string[] = []) {
+  function report(
+    seeds: Array<{ tenantId: string; orderId: string }>,
+    extra: string[] = [],
+    opts: { keepTest?: boolean } = {},
+  ) {
     const dir = fs.mkdtempSync(path.join(scratch, "case-"));
     const finder = path.join(dir, "finder.json");
     fs.writeFileSync(
@@ -457,7 +535,14 @@ describeDb("B1659 owner report: the affected-orders detail script", () => {
     const out = path.join(dir, "local-assets", "reports");
     const res = spawnSync(
       process.execPath,
-      [SCRIPT, `--orders-from=${finder}`, `--out=${out}`, `--web-base=${WEB}`, ...extra],
+      [
+        SCRIPT,
+        `--orders-from=${finder}`,
+        `--out=${out}`,
+        `--web-base=${WEB}`,
+        ...(opts.keepTest === false ? [] : ["--include-test-tenants"]),
+        ...extra,
+      ],
       {
         encoding: "utf8",
         cwd: API_DIR,
@@ -468,13 +553,13 @@ describeDb("B1659 owner report: the affected-orders detail script", () => {
     return { res, out, read, files: fs.existsSync(out) ? fs.readdirSync(out) : [], finder };
   }
 
-  it("R-1: an under-billed DELIVERED order with no workaround: MONEY GAP STANDS, the exact amount on the boxed line", async () => {
+  it("R-1: a DELIVERED order whose boxed line is unbilled, no workaround: MONEY GAP STANDS, the exact amount on the boxed line", async () => {
     const s = await seed();
     const r = report([s]);
     expect(r.res.status).toBe(0);
     const md = r.read(`${s.slug}.md`);
     expect(md).toContain("MONEY GAP STANDS");
-    expect(md).toContain("$60.00 under-billed");
+    expect(md).toContain("Not billed $60.00");
     expect(md).toContain(BOXED);
     expect(md).toContain("2 boxes and 6 pieces");
     expect(md).toContain(`${WEB}/orders/${s.orderId}`);
@@ -549,17 +634,17 @@ describeDb("B1659 owner report: the affected-orders detail script", () => {
     const s = await seed({ overBilled: true, creditNote: 10 });
     const md = report([s]).read(`${s.slug}.md`);
     expect(md).toContain("-$10.00");
-    expect(md).toContain("over-billed");
+    expect(md).toContain("Over-billed $10.00");
     expect(md).toContain(s.cnNumber!);
     expect(md).toContain("price correction");
     expect(md).toContain("LOOKS FIXED BY A WORKAROUND");
   });
 
-  it("R-4b: over-billed with no credit note: MONEY GAP STANDS as $10.00 over-billed", async () => {
+  it("R-4b: over-billed with no credit note: MONEY GAP STANDS as Over-billed $10.00", async () => {
     const s = await seed({ overBilled: true });
     const md = report([s]).read(`${s.slug}.md`);
     expect(md).toContain("MONEY GAP STANDS");
-    expect(md).toContain("$10.00 over-billed");
+    expect(md).toContain("Over-billed $10.00");
   });
 
   it("R-5: a broken link with equal money is BOOKKEEPING ONLY and says what is broken", async () => {
@@ -575,10 +660,8 @@ describeDb("B1659 owner report: the affected-orders detail script", () => {
     const md = report([s]).read(`${s.slug}.md`);
     expect(md).toContain("BOOKKEEPING ONLY");
     expect(md).not.toContain("MONEY GAP STANDS");
-    // Codes said / after pairing: the codes read $60.00 unbilled on linked lines only; after pairing there is no gap.
-    expect(md).toMatch(
-      /Codes said:\*\* .*DELIVERED_UNBILLED.*reads \$60\.00 under-billed on linked lines only/,
-    );
+    // Codes said / after pairing: the codes name DELIVERED_UNBILLED on linked lines only; after pairing there is no gap.
+    expect(md).toMatch(/Codes said:\*\* .*DELIVERED_UNBILLED.*\(linked lines only\)/);
     expect(md).toContain("After pairing:** BOOKKEEPING ONLY");
     expect(md).toContain("paired to an order line in memory");
   });
@@ -595,7 +678,7 @@ describeDb("B1659 owner report: the affected-orders detail script", () => {
     // F3: it is listed under "To check" with the reason, and carries no amount into the raise list or any total.
     expect(raiseList(md)).toContain("None");
     expect(md).toContain("- To check");
-    expect(md).toContain("Total under-billed (net of workarounds): $0.00");
+    expect(md).toContain("Total not billed (net of workarounds): $0.00");
   });
 
   it("R-9: an unlinked line that pairs to no order line gives NEEDS A LOOK with no amount", async () => {
@@ -623,7 +706,7 @@ describeDb("B1659 owner report: the affected-orders detail script", () => {
     const s = await seed({ duplicate: true });
     const md = report([s]).read(`${s.slug}.md`);
     expect(md).toContain("MONEY GAP STANDS");
-    expect(md).toContain("$20.00 over-billed");
+    expect(md).toContain("Over-billed $20.00");
     expect(md).toContain("DUPLICATE");
     expect(md).not.toContain("BOOKKEEPING ONLY");
   });
@@ -633,14 +716,14 @@ describeDb("B1659 owner report: the affected-orders detail script", () => {
     const md = report([s]).read(`${s.slug}.md`);
     expect(md).toContain("MONEY GAP STANDS");
     expect(md).not.toContain("BOOKKEEPING ONLY");
-    expect(md).toContain("MONEY GAP STANDS (MIXED): under $60.00, over $20.00");
+    expect(md).toContain("MONEY GAP STANDS (MIXED): Not billed $60.00 and Over-billed $20.00");
     expect(md).toContain("never netted");
-    // Under and over are totalled apart, with the net only as a third figure.
-    expect(md).toContain("Total under-billed (net of workarounds): $60.00");
+    // Not billed and over-billed are totalled apart, with the net only as a third figure.
+    expect(md).toContain("Total not billed (net of workarounds): $60.00");
     expect(md).toContain("Total over-billed (net of workarounds): $20.00");
     expect(md).toContain("Net, as a third figure only");
     const idx = report([s]).read("INDEX.md");
-    expect(idx).toContain("Under-billed");
+    expect(idx).toContain("Not billed");
     expect(idx).toContain("$60.00");
     expect(idx).toContain("$20.00");
     const raise = raiseList(md);
@@ -652,8 +735,202 @@ describeDb("B1659 owner report: the affected-orders detail script", () => {
     const s = await seed({ voidLinked: true });
     const md = report([s]).read(`${s.slug}.md`);
     expect(md).toContain("MONEY GAP STANDS");
-    expect(md).toContain("$60.00 under-billed");
+    expect(md).toContain("Not billed $60.00");
     expect(md).toContain("VOID (not counted)");
+  });
+
+  // ---- R-1647: what an order is due, and when money may be named ------------------------------------------------------
+
+  const lineRow = (md: string, name: string): string =>
+    md.split("\n").find((l) => l.startsWith(`| ${name} |`)) ?? "";
+  const NO_MONEY_TOTALS = [
+    "Total not billed (net of workarounds): $0.00",
+    "Total over-billed (net of workarounds): $0.00",
+  ];
+
+  it("D-1: a DELIVERED order with NO delivery rows, every deliveredQty 0, a PAID invoice billing every line: due is the ORDERED quantity, no gap, no over-billed", async () => {
+    // Evidence case: no DeliveryMutation rows at all. The stale column (0) is never read; the house billed the ordered quantity.
+    const s = await seed({ colZero: true, paid: true, billB: true });
+    const md = report([s]).read(`${s.slug}.md`);
+    expect(md).toContain("billed on: ordered quantity (no delivery record)");
+    expect(md).toContain("NOW IN STEP");
+    expect(noCodesLine(md)).not.toMatch(NO_AMOUNT);
+    expect(md).not.toContain("differs from the delivery record");
+    for (const t of NO_MONEY_TOTALS) expect(md).toContain(t);
+    expect(lineRow(md, PLAIN)).toContain("$20.00"); // due 2 x $10, not $0.00
+    expect(lineRow(md, PLAIN)).not.toMatch(/\| \$0\.00 \| \$20\.00 \|/);
+    expect(lineRow(md, BOXED)).toContain("$60.00");
+  });
+
+  it("D-2: delivery rows say 3 of 6 on line A and the invoice bills 6: not over-billed (6 is not above the ordered 6), a 'differs' row, money 0", async () => {
+    // Evidence case: line A has its OWN PARTIAL row (3). Due is the delivered 3.
+    const s = await seed({
+      qtyA: 6,
+      noB: true,
+      colA: 3,
+      paid: true,
+      evidence: [{ line: "A", type: "PARTIAL", qty: 3 }],
+    });
+    const md = report([s]).read(`${s.slug}.md`);
+    expect(md).toContain("billed on: delivered quantity (delivery record)");
+    expect(noCodesLine(md)).not.toMatch(NO_AMOUNT);
+    expect(md).not.toContain("MONEY GAP STANDS");
+    const row = lineRow(md, PLAIN);
+    expect(row).toContain("differs from the delivery record: check");
+    expect(row).toContain("billed above it by 3");
+    expect(row).toContain("$30.00 difference, not a finding");
+    for (const t of NO_MONEY_TOTALS) expect(md).toContain(t);
+    expect(raiseList(md)).toContain("None");
+    expect(md).toContain("- Differs from the delivery record");
+  });
+
+  it("D-3: mixed: line A has its own row, line B has none and a column of 0: B is NEEDS A LOOK with no amount, A is judged as in D-2", async () => {
+    // Evidence case: rows on line A only; line B has no row of its own.
+    const s = await seed({
+      qtyA: 6,
+      colA: 3,
+      colZero: false,
+      evidence: [{ line: "A", type: "PARTIAL", qty: 3 }],
+    });
+    // Line B's column is 0 on this order: zero it directly (the seed's colZero would zero line A too).
+    await prisma.orderItem.updateMany({
+      where: { orderId: s.orderId, productId: s.boxedId },
+      data: { deliveredQty: 0 },
+    });
+    const md = report([s]).read(`${s.slug}.md`);
+    const b = lineRow(md, BOXED);
+    expect(b).toContain("no delivery record for this line");
+    expect(b).toContain("NEEDS A LOOK");
+    expect(b).not.toMatch(NO_AMOUNT);
+    expect(b).not.toContain("$60.00");
+    const a = lineRow(md, PLAIN);
+    expect(a).toContain("differs from the delivery record: check");
+    expect(a).toContain("$30.00 difference, not a finding");
+    expect(a).not.toMatch(NO_AMOUNT);
+    expect(md).toContain("— NEEDS A LOOK");
+    for (const t of NO_MONEY_TOTALS) expect(md).toContain(t);
+    expect(raiseList(md)).toContain("None");
+  });
+
+  it("D-4: billed 8 of 6 ordered: OVER_BILLED, Over-billed on 2 units priced by the pricing package, in the total", async () => {
+    // Evidence case: no rows (ordered basis).
+    const s = await seed({ qtyA: 6, billedA: 8, noB: true });
+    const md = report([s]).read(`${s.slug}.md`);
+    expect(md).toContain("MONEY GAP STANDS");
+    expect(lineRow(md, PLAIN)).toContain("Over-billed $20.00");
+    expect(md).toContain("Total over-billed (net of workarounds): $20.00");
+    expect(md).toContain("Total not billed (net of workarounds): $0.00");
+    expect(raiseList(md)).toContain("credit note of $20.00");
+  });
+
+  it("D-5: delivery rows say 6, the linked line bills 4, column 6: DELIVERED_UNBILLED, Not billed on 2 units, in the total; with an unlinked same-pack line of 2 the gap is 0", async () => {
+    // Evidence case: line A's OWN DELIVERED row (6); the column (6) is what the predicate reads.
+    const s = await seed({
+      qtyA: 6,
+      billedA: 4,
+      colA: 6,
+      noB: true,
+      evidence: [{ line: "A", type: "DELIVERED", qty: 6 }],
+    });
+    const md = report([s]).read(`${s.slug}.md`);
+    expect(md).toContain("MONEY GAP STANDS");
+    expect(lineRow(md, PLAIN)).toContain("Not billed $20.00");
+    expect(md).toContain("Total not billed (net of workarounds): $20.00");
+    expect(raiseList(md)).toContain("raise an invoice for $20.00");
+    const paired = await seed({
+      qtyA: 6,
+      billedA: 4,
+      colA: 6,
+      noB: true,
+      unlinkedA: 2,
+      evidence: [{ line: "A", type: "DELIVERED", qty: 6 }],
+    });
+    const md2 = report([paired]).read(`${paired.slug}.md`);
+    expect(noCodesLine(md2)).not.toMatch(NO_AMOUNT);
+    expect(md2).toContain("Total not billed (net of workarounds): $0.00");
+    expect(md2).toContain("paired to an order line in memory");
+  });
+
+  it("D-6: an order on a ux-audit-* tenant is out of the list and the totals; the footnote counts it and names nothing", async () => {
+    const ux = await seed({ slugPrefix: "ux-audit-b1659rpt" });
+    const r = report([ux], [], { keepTest: false });
+    expect(r.res.status).toBe(0);
+    expect(r.files).toEqual(["INDEX.md"]);
+    expect(r.read("INDEX.md")).toContain("Left out: 1 order(s) on test businesses");
+    expect(r.read("INDEX.md")).not.toContain(ux.slug);
+    expect(r.res.stdout).toMatch(
+      /0 business\(es\), 0 order\(s\) reported; 1 order\(s\) on test businesses left out/,
+    );
+    // The local flag brings the same order back, and the footnote reads 0.
+    const back = report([ux]);
+    expect(back.files.sort()).toEqual(["INDEX.md", `${ux.slug}.md`].sort());
+    expect(back.read("INDEX.md")).toContain("Left out: 0 order(s) on test businesses");
+  });
+
+  it("D-8: the finder lists orders the report could not read: exit 3, and the missing business and order are named", async () => {
+    const a = await seed();
+    const ghost = randomUUID();
+    const r = report([a, { tenantId: ghost, orderId: randomUUID() }]);
+    expect(r.res.status).toBe(3);
+    expect(r.res.stderr).toContain("INCOMPLETE");
+    expect(r.res.stderr).toContain(ghost);
+    // What could be read is still written.
+    expect(r.files).toContain(`${a.slug}.md`);
+    // Nothing missing, nothing short: exit 0.
+    expect(report([a]).res.status).toBe(0);
+  });
+
+  it("R-14: no delivery rows, ordered 2, billed 2 on a PAID invoice, deliveredQty 0: in step, no money", async () => {
+    // Evidence case: no rows. (Before R-1647 this read as due $0.00 and the whole invoice as over-billed.)
+    const s = await seed({ colZero: true, paid: true, noB: true });
+    const md = report([s]).read(`${s.slug}.md`);
+    expect(md).toContain("NOW IN STEP");
+    expect(md).toContain("billed on: ordered quantity (no delivery record)");
+    expect(noCodesLine(md)).not.toMatch(NO_AMOUNT);
+    for (const t of NO_MONEY_TOTALS) expect(md).toContain(t);
+  });
+
+  it("R-14 (genuine zero): the line's OWN REFUSED row (0 delivered), billed 2: not over-billed (2 is not above ordered 2); a 'differs' row with the difference, not totalled", async () => {
+    // Evidence case: line A's OWN REFUSED row with quantityDelivered 0.
+    const s = await seed({
+      colZero: true,
+      paid: true,
+      noB: true,
+      evidence: [{ line: "A", type: "REFUSED", qty: 0 }],
+    });
+    const md = report([s]).read(`${s.slug}.md`);
+    expect(md).toContain("billed on: delivered quantity (delivery record)");
+    expect(md).not.toContain("MONEY GAP STANDS");
+    const row = lineRow(md, PLAIN);
+    expect(row).toContain("differs from the delivery record: check");
+    expect(row).toContain("$20.00 difference, not a finding");
+    expect(row).not.toMatch(NO_AMOUNT);
+    for (const t of NO_MONEY_TOTALS) expect(md).toContain(t);
+  });
+
+  it("R-14b: A (column 0, paid) is in step; B is delivered (column 30) and unbilled: the predicate raises DELIVERED_UNBILLED, Not billed $60.00 and nothing else", async () => {
+    // Evidence case: no rows (ordered basis); the predicate reads line B's column (30 > billed 0).
+    const s = await seed({ colA: 0, paid: true });
+    const md = report([s]).read(`${s.slug}.md`);
+    expect(md).toContain("MONEY GAP STANDS");
+    expect(lineRow(md, BOXED)).toContain("Not billed $60.00");
+    expect(lineRow(md, PLAIN)).not.toMatch(NO_AMOUNT);
+    expect(md).toContain("Total not billed (net of workarounds): $60.00");
+    expect(md).toContain("Total over-billed (net of workarounds): $0.00");
+  });
+
+  it("R-14b (no code): both columns 0, B unbilled, no rows: the predicate raises nothing, so the unbilled $60.00 is a 'differs' row, not a finding and not in any total", async () => {
+    // Evidence case: no rows (ordered basis); no DELIVERED_UNBILLED because the column (0) is not above billed (0).
+    const s = await seed({ colZero: true, paid: true });
+    const md = report([s]).read(`${s.slug}.md`);
+    const row = lineRow(md, BOXED);
+    expect(row).toContain("differs from the delivery record: check");
+    expect(row).toContain("billed below it by 30");
+    expect(row).toContain("$60.00 difference, not a finding");
+    expect(row).not.toMatch(NO_AMOUNT);
+    expect(md).not.toContain("MONEY GAP STANDS");
+    for (const t of NO_MONEY_TOTALS) expect(md).toContain(t);
+    expect(raiseList(md)).toContain("None");
   });
 
   it("writes one file per business and an INDEX, and prints only counts and paths", async () => {
@@ -681,7 +958,9 @@ describeDb("B1659 owner report: the affected-orders detail script", () => {
     const only = report([a, b], [`--tenant=${a.tenantId}`]);
     expect(only.files.sort()).toEqual(["INDEX.md", `${a.slug}.md`].sort());
     const crossed = report([{ tenantId: a.tenantId, orderId: b.orderId }]);
-    expect(crossed.res.status).toBe(0);
+    // The finder named an order the business does not have: a short read exits 3 (see D-8) and names the order.
+    expect(crossed.res.status).toBe(3);
+    expect(crossed.res.stderr).toContain(b.orderId);
     expect(crossed.read(`${a.slug}.md`)).toMatch(/not found in this business/);
     expect(crossed.read(`${a.slug}.md`)).not.toContain(b.orderNumber);
   });

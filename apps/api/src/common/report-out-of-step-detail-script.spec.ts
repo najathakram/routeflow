@@ -93,6 +93,9 @@ console.log(JSON.stringify({
   notLocalAssets: ok(["--orders-from=f.json", "--out=docs/reports"]),
   good: ok(["--orders-from=f.json", "--out=local-assets/reports/x", "--tenant=123e4567-e89b-42d3-a456-426614174000", "--web-base=https://app.example.test"]),
   badWeb: ok(["--orders-from=f.json", "--out=local-assets/y", "--web-base=ftp://x"]),
+  testFlag: ok(["--orders-from=f.json", "--out=local-assets/y", "--include-test-tenants"]),
+  testFlagTwice: ok(["--orders-from=f.json", "--out=local-assets/y", "--include-test-tenants", "--include-test-tenants"]),
+  testFlagValue: ok(["--orders-from=f.json", "--out=local-assets/y", "--include-test-tenants=1"]),
 }));`);
     expect(out).toEqual({
       unknown: false,
@@ -103,6 +106,9 @@ console.log(JSON.stringify({
       notLocalAssets: false,
       good: true,
       badWeb: false,
+      testFlag: true,
+      testFlagTwice: false,
+      testFlagValue: false,
     });
   });
 
@@ -169,6 +175,64 @@ console.log(JSON.stringify({ code, ran, last: sent[sent.length - 1] }));`);
     expect(SOURCE.length).toBeGreaterThan(0);
     expect(SOURCE).not.toMatch(/@[a-z0-9-]+\.(com|net|org|info)\b/i);
     expect(SOURCE).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+  });
+});
+
+describe("B1659 owner report: what an order is due, and when money may be named (R-1647, D-7)", () => {
+  // The script keeps ONE read of the legacy column: the line SELECT, so the line object carries it into the house function.
+  const columnLines = (src: string): string[] =>
+    src.split("\n").filter((l) => /\bdeliveredQty\b/.test(l));
+  const readsColumnOutsideTheFunction = (src: string): boolean =>
+    /\.deliveredQty\b/.test(src) ||
+    columnLines(src).some((l) => !/oi\."deliveredQty"/.test(l)) ||
+    columnLines(src).length !== 1;
+
+  it("D-7: the due basis is the house function, imported from the compiled api, not copied", () => {
+    expect(CODE_ONLY).toContain("basisFromRows");
+    expect(CODE_ONLY).toContain("deliveredQtyFromBasis");
+    expect(CODE_ONLY).toContain("dist/invoices/delivered-basis-by-line.js");
+    expect(/\bfunction\s+(basisFromRows|deliveredQtyFromBasis)\b/.test(CODE_ONLY)).toBe(false);
+    expect(/\bconst\s+(basisFromRows|deliveredQtyFromBasis)\s*=/.test(CODE_ONLY)).toBe(false);
+  });
+
+  it("D-7: the legacy deliveredQty column is read nowhere except as the house function's input", () => {
+    expect(readsColumnOutsideTheFunction(CODE_ONLY)).toBe(false);
+    // The pin fires on a planted read (and on a second mention), so a green run means something.
+    expect(readsColumnOutsideTheFunction(CODE_ONLY + "\nconst x = line.deliveredQty;")).toBe(true);
+    expect(readsColumnOutsideTheFunction(CODE_ONLY + "\nconst y = { deliveredQty: 1 };")).toBe(
+      true,
+    );
+  });
+
+  it("D-7: 'over-billed' is spelled once, and money is named only from the predicate's codes", () => {
+    expect(CODE_ONLY.match(/over-billed/gi)).toHaveLength(1);
+    expect(CODE_ONLY).toMatch(/const WORDS = \{ over: "over-billed"/);
+    // The amounts come from the lines where the predicate raised the code, after the in-memory pairing.
+    expect(CODE_ONLY).toMatch(/const overIds = codeIds\("OVER_BILLED"\)/);
+    expect(CODE_ONLY).toMatch(/const unbilledIds = codeIds\("DELIVERED_UNBILLED"\)/);
+    expect(CODE_ONLY).toMatch(/if \(overIds\.has\(l\.id\)\) \{[^}]*moneyOver = /);
+    expect(CODE_ONLY.match(/moneyOver\s*=/g)).toHaveLength(2); // the declaration and the one assignment
+    expect(CODE_ONLY).toMatch(/if \(unbilledIds\.has\(l\.id\)[^{]*\{[^}]*moneyUnder = /);
+    expect(CODE_ONLY).not.toMatch(/under-billed/i);
+  });
+
+  it("D-7: the statuses the sheet prices on delivery records are the sheet's own", () => {
+    const src = fs.readFileSync(path.resolve(API_DIR, "src/invoices/update-from-order.ts"), "utf8");
+    const pick = (text: string): string[] =>
+      [
+        ...(/const DELIVERED_BASIS = new Set\(\[([^\]]*)\]\)/.exec(text)?.[1] ?? "").matchAll(
+          /"([A-Z_]+)"/g,
+        ),
+      ]
+        .map((m) => m[1])
+        .sort();
+    expect(pick(src)).toEqual(["DELIVERED", "PARTIALLY_DELIVERED"]);
+    expect(pick(CODE_ONLY)).toEqual(pick(src));
+  });
+
+  it("test tenants stay out unless the local flag says otherwise, and a short read exits 3", () => {
+    expect(CODE_ONLY).toContain("isTestTenant(t.slug) && !includeTestTenants");
+    expect(CODE_ONLY).toContain("process.exitCode = 3");
   });
 });
 

@@ -5,11 +5,20 @@
 // @routeflow/pricing, the same predicate as the finder (no second copy); money comes from `computeLineSubtotal`,
 // `normalizeBoxesPieces` and `roundMoney`. Build the package first: `npm run build -w packages/pricing`.
 //
+// WHAT AN ORDER IS DUE (R-1647): the sheet's own figure. At DELIVERED or PARTIALLY_DELIVERED, when the order has delivery
+// records (DeliveryMutation rows that pass the house evidence rule), a line is due its delivered quantity
+// (`deliveredQtyFromBasis`, folded by `basisFromRows`, both imported from the compiled api: `npm run build -w apps/api`);
+// otherwise it is due its ordered quantity, which is what the house bills. The raw `deliveredQty` column is never evidence.
+// A line with no record of its own on an order that has records is NEEDS A LOOK, with no amount.
+// MONEY WORDS follow the predicate's codes only: "over-billed" where OVER_BILLED is raised, "not billed" where
+// DELIVERED_UNBILLED stands after the in-memory pairing. Any other difference is a "differs" row, never totalled.
+// Orders on test tenants (`isTestTenant`) stay out unless `--include-test-tenants` (local checks) is given.
+//
 // NEVER RUN FROM AN IMPLEMENTATION SESSION AGAINST PRODUCTION. Against the compose DB (no flags) it is a local check.
 // Against production the owner or lead runs it in two steps (the live-target guard): once to see the host it resolves to,
 // then naming that host.
 //
-//   railway run --service postgres node apps/api/scripts/report-out-of-step-detail.mjs --orders-from=<finder.json> --out=<dir> [--tenant=<id>] [--web-base=<url>]
+//   railway run --service postgres node apps/api/scripts/report-out-of-step-detail.mjs --orders-from=<finder.json> --out=<dir> [--tenant=<id>] [--web-base=<url>] [--include-test-tenants]
 //   ... the same line plus --target-host=<host>
 //
 // OUTPUT goes only to `--out=<dir>` (the path must contain a `local-assets` folder: never committed). stdout carries counts
@@ -30,11 +39,37 @@ import { resolveReportDbUrl } from "./lib/report-db-url.mjs";
 import { guardTarget, isInvokedDirectly, targetOf } from "./report-low-stock-digest.mjs";
 
 const require = createRequire(import.meta.url);
+const { isTestTenant } = require("../../../scripts/lib/test-tenants.cjs");
 const NAME = "report-out-of-step-detail";
 const COMPOSE_URL = "postgresql://user:pass@127.0.0.1:5432/routeflow_dev";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CAP = 100; // rows per list per order: the report is for reading, a longer list says so
 const TOL = 0.005; // the pricing package's money tolerance (orderInvoiceMismatch)
+// update-from-order.ts:42 (DELIVERED_BASIS, not exported): the statuses the sheet prices on delivery records. A pin in the
+// script spec compares this set with that source line.
+const DELIVERED_BASIS = new Set(["DELIVERED", "PARTIALLY_DELIVERED"]);
+// The ONLY place the two money words are spelled. They are said only for amounts that come from a predicate code.
+const WORDS = { over: "over-billed", under: "not billed" };
+const cap = (w) => w.charAt(0).toUpperCase() + w.slice(1);
+
+let basisFns;
+/** The house delivered basis, from the compiled api (no copy). Missing build: exit 2 before anything is read. */
+function deliveredBasis() {
+  if (basisFns) return basisFns;
+  const built = fileURLToPath(
+    new URL("../dist/invoices/delivered-basis-by-line.js", import.meta.url),
+  );
+  if (!fs.existsSync(built))
+    throw Object.assign(
+      new Error(
+        "build the api first (npm run build -w apps/api): delivered-basis-by-line.js is missing",
+      ),
+      { exitCode: 2 },
+    );
+  const { basisFromRows, deliveredQtyFromBasis } = require(built);
+  basisFns = { basisFromRows, deliveredQtyFromBasis };
+  return basisFns;
+}
 
 export const VERDICT_TEXT = {
   MONEY_GAP_STANDS: "MONEY GAP STANDS",
@@ -54,12 +89,17 @@ const FINDING_TEXT = {
   PARTIAL_OPEN: "a line is billed in part, the rest still to bill",
 };
 
-/** `--orders-from`, `--out`, `--tenant`, `--target-host`, `--web-base`, each at most once. Anything else is refused. */
+/** `--orders-from`, `--out`, `--tenant`, `--target-host`, `--web-base`, `--include-test-tenants`, each at most once. Anything else is refused. */
 export function checkArgs(argv) {
   const out = { ok: true };
   const set = (k, v) => (out[k] === undefined ? ((out[k] = v), true) : false);
   for (const a of argv) {
     if (a === "--apply") return { ok: false, message: "read-only: there is no --apply" };
+    if (a === "--include-test-tenants") {
+      if (out.includeTestTenants) return { ok: false, message: `repeated argument: ${a}` };
+      out.includeTestTenants = true;
+      continue;
+    }
     const m = /^--(orders-from|out|tenant|target-host|web-base)=(.+)$/.exec(a);
     const bad = () => ({ ok: false, message: `unknown, invalid or repeated argument: ${a}` });
     if (!m) return bad();
@@ -100,7 +140,7 @@ export async function withReadOnly(client, fn) {
 
 /**
  * The computed verdict. `gap` = due - billed for the order, after every unlinked line is paired (positive:
- * under-billed, negative: over-billed), `offsets` = what the workaround check counted against it (never negative),
+ * not billed, negative: billed too much), `offsets` = what the workaround check counted against it (never negative),
  * `ambiguity` = reasons the evidence is unclear, `findings` = the predicate's codes, `unresolved` = invoice lines that
  * pair to more than one order line or to none (no amount is ever stated for such an order). The tolerance is the
  * pricing package's.
@@ -157,7 +197,7 @@ export function verdictOf({
       : {
           verdict: "NEEDS_A_LOOK",
           ...base,
-          why: "one line is under-billed and another over-billed, and workarounds were found; the two are never netted, so check them by hand",
+          why: `one line is ${WORDS.under} and another ${WORDS.over}, and workarounds were found; the two are never netted, so check them by hand`,
         };
   if (total <= TOL) return { verdict: "MONEY_GAP_STANDS", ...base };
   if (Math.abs(net) <= TOL) return { verdict: "LOOKS_FIXED", ...base };
@@ -221,6 +261,14 @@ async function readOrder(client, tenantId, orderId) {
      FROM "InvoiceItem" ii JOIN "Invoice" i ON i.id = ii."invoiceId"
      WHERE i."tenantId" = $1 AND i.status <> 'VOID' AND ii."orderItemId" = ANY($2)`,
     [tenantId, lines.filter((l) => l.status !== "CANCELLED").map((l) => l.id)],
+  );
+  // The order's delivery records (read only), folded by the house `basisFromRows`. The tenant is named through the order.
+  const delivery = await rows(
+    client,
+    `SELECT dm.type, dm."orderItemId", dm."quantityDelivered"
+     FROM "DeliveryMutation" dm JOIN "Order" o ON o.id = dm."orderId"
+     WHERE o."tenantId" = $1 AND dm."orderId" = $2 ORDER BY dm."createdAt", dm.id`,
+    [tenantId, orderId],
   );
   const payments = await rows(
     client,
@@ -289,6 +337,7 @@ async function readOrder(client, tenantId, orderId) {
     invoices,
     items,
     billed,
+    delivery,
     payments,
     creditNotes,
     cnOrderLinks,
@@ -307,7 +356,6 @@ const unitsText = (norm) =>
 
 const TIE_DAYS = 7; // a separate invoice is tied to the order when it falls this close to delivery, with the same quantity
 const EPS_QTY = 0.0005;
-const direction = (gap) => (gap > 0 ? "under-billed" : "over-billed");
 
 /**
  * The pure analysis of one read order: the predicate; every unlinked or dangling live invoice line paired to an order line
@@ -344,15 +392,23 @@ export function analyse(data, judge, contested = new Map()) {
   const liveInv = invoices.filter((i) => i.status !== "VOID");
   const liveItems = items.filter((it) => liveInv.some((i) => i.id === it.invoiceId));
   const isDelivered = order.status === "DELIVERED";
-  const report = judge(
-    { id: order.id, status: order.status, lines: live },
-    liveInv.map((i) => ({
-      id: i.id,
-      status: i.status,
-      items: liveItems.filter((it) => it.invoiceId === i.id),
-    })),
-    billed,
-  );
+  const orderArg = { id: order.id, status: order.status, lines: live };
+  const invoicesArg = liveInv.map((i) => ({
+    id: i.id,
+    status: i.status,
+    items: liveItems.filter((it) => it.invoiceId === i.id),
+  }));
+  const report = judge(orderArg, invoicesArg, billed);
+  // What the order is due: the sheet's rule (update-from-order.ts:206-208). Delivery records decide only where the order has
+  // them; the raw deliveredQty column is never evidence.
+  const { basisFromRows, deliveredQtyFromBasis } = deliveredBasis();
+  const basis = basisFromRows(data.delivery ?? []);
+  const useDelivered = DELIVERED_BASIS.has(order.status) && basis.byLineId.size > 0;
+  const basisWords = useDelivered
+    ? "billed on: delivered quantity (delivery record)"
+    : DELIVERED_BASIS.has(order.status)
+      ? "billed on: ordered quantity (no delivery record)"
+      : "billed on: ordered quantity (order not delivered)";
   const findings = report ? [...new Set(report.findings.map((f) => f.code))] : [];
 
   // Pair every unlinked order-like line and every dangling link (cancelled or missing order line) to one live order line.
@@ -386,18 +442,40 @@ export function analyse(data, judge, contested = new Map()) {
     }
   }
 
-  const lineRows = live.map((l) => {
-    const basis = isDelivered ? n(l.deliveredQty) : n(l.qty);
-    const norm = normalizeBoxesPieces({ qty: basis, unitsPerBox: l.unitsPerBox });
-    const full = Math.abs(basis - n(l.qty)) < EPS_QTY;
-    const due = computeLineSubtotal({
+  // The predicate again, on the world after the in-memory pairing: its codes are the only judge of money.
+  const after = judge(orderArg, invoicesArg, [
+    ...billed,
+    ...paired.map((p) => ({ orderItemId: p.line.id, qty: p.it.qty, subtotal: p.it.subtotal })),
+  ]);
+  const codeIds = (code) =>
+    new Set((after?.findings ?? []).filter((f) => f.code === code).map((f) => f.orderItemId));
+  const overIds = codeIds("OVER_BILLED");
+  const unbilledIds = codeIds("DELIVERED_UNBILLED");
+  const pricedAt = (l, qty, freeUnits = 0) => {
+    const norm = normalizeBoxesPieces({ qty, unitsPerBox: l.unitsPerBox });
+    const amount = computeLineSubtotal({
       unitPrice: n(l.unitPrice),
       qty: norm.qty,
       boxes: norm.boxes,
       pieces: norm.pieces,
       unitsPerBox: l.unitsPerBox,
-      freeUnits: full ? n(l.promoFreeUnits) : 0,
+      freeUnits,
     });
+    return { norm, amount };
+  };
+
+  const lineRows = live.map((l) => {
+    const orderedQty = n(l.qty);
+    // A line with no record of its own, on an order that has records, is not priced: the delivery sheet and billing
+    // coverage read it differently, so a person looks.
+    const noRecord = useDelivered && !basis.byLineId.has(l.id);
+    const dueQty = noRecord ? null : useDelivered ? deliveredQtyFromBasis(l, basis) : orderedQty;
+    const sheetQty = noRecord ? deliveredQtyFromBasis(l, basis) : null;
+    const full = dueQty !== null && Math.abs(dueQty - orderedQty) < EPS_QTY;
+    const priced = dueQty === null ? null : pricedAt(l, dueQty, full ? n(l.promoFreeUnits) : 0);
+    const norm =
+      priced?.norm ?? normalizeBoxesPieces({ qty: orderedQty, unitsPerBox: l.unitsPerBox });
+    const due = priced ? priced.amount : null;
     const hits = billed.filter((b) => b.orderItemId === l.id);
     const linkedMoney = roundMoney(hits.reduce((s, b) => s + n(b.subtotal), 0));
     const linkedQty = hits.reduce((s, b) => s + n(b.qty), 0);
@@ -405,6 +483,31 @@ export function analyse(data, judge, contested = new Map()) {
     const pairedMoney = roundMoney(mine.reduce((s, p) => s + n(p.it.subtotal), 0));
     const pairedQty = mine.reduce((s, p) => s + n(p.it.qty), 0);
     const billedMoney = roundMoney(linkedMoney + pairedMoney);
+    const billedQty = linkedQty + pairedQty;
+    // Money, only where a predicate code stands. "over": billed above the ORDERED quantity. "under": billed below what is due.
+    let overQty = 0;
+    let moneyOver = 0;
+    if (overIds.has(l.id)) {
+      overQty = billedQty - orderedQty;
+      moneyOver = pricedAt(l, overQty).amount;
+    }
+    let missQty = 0;
+    let moneyUnder = 0;
+    if (unbilledIds.has(l.id) && dueQty !== null && dueQty - billedQty > EPS_QTY) {
+      missQty = dueQty - billedQty;
+      moneyUnder = pricedAt(l, missQty).amount;
+    }
+    // Any other difference between billed and due is a row to check, never a finding and never totalled. An undelivered
+    // order's unbilled part is not yet owed.
+    let residual = 0;
+    if (dueQty !== null) {
+      residual = overQty > 0 ? orderedQty - dueQty : missQty > 0 ? 0 : billedQty - dueQty;
+      if (residual < 0 && !isDelivered) residual = 0;
+    }
+    const differs =
+      Math.abs(residual) > EPS_QTY
+        ? { qty: residual, amount: pricedAt(l, Math.abs(residual)).amount }
+        : null;
     const shown = items
       .filter((it) => it.orderItemId === l.id)
       .map((it) => ({ ...it, invoice: invoices.find((i) => i.id === it.invoiceId) }));
@@ -412,28 +515,34 @@ export function analyse(data, judge, contested = new Map()) {
       l,
       name: l.name ?? l.productName ?? "(unnamed line)",
       norm,
-      basis,
+      orderedQty,
+      dueQty,
+      sheetQty,
+      noRecord,
       due,
       linkedMoney,
       linkedQty,
       pairedMoney,
       pairedQty,
       billedMoney,
-      missingQty: basis - linkedQty - pairedQty,
-      gap: roundMoney(due - billedMoney),
-      codesGap: roundMoney(due - linkedMoney),
+      billedQty,
+      moneyOver: roundMoney(moneyOver),
+      moneyUnder: roundMoney(moneyUnder),
+      missQty,
+      differs,
+      gap: due === null ? null : roundMoney(due - billedMoney),
       shown,
-      storedDiffers: full && Math.abs(roundMoney(n(l.subtotal)) - due) > TOL,
+      storedDiffers: full && due !== null && Math.abs(roundMoney(n(l.subtotal)) - due) > TOL,
     };
   });
-  const totalDue = roundMoney(lineRows.reduce((s, r) => s + r.due, 0));
-  // Gap per LINE first, then the order: an over-billed line is never netted against another line's under-bill. An
-  // undelivered order's unbilled part is not yet owed, so only its over-billing counts.
-  const under = isDelivered ? roundMoney(lineRows.reduce((s, r) => s + Math.max(0, r.gap), 0)) : 0;
-  const over = roundMoney(lineRows.reduce((s, r) => s + Math.max(0, -r.gap), 0));
-  const gap = roundMoney(under - over); // signed net, for ordering and the code comparison only
-  const rawCodes = roundMoney(totalDue - lineRows.reduce((s, r) => s + r.linkedMoney, 0));
-  const codesGap = isDelivered ? rawCodes : Math.min(0, rawCodes); // what the finder's linked-only codes read
+  const totalDue = roundMoney(lineRows.reduce((s, r) => s + (r.due ?? 0), 0));
+  // Only the predicate's two money codes enter a total, line by line: an over-billed line is never netted against another
+  // line's unbilled part.
+  const under = roundMoney(lineRows.reduce((s, r) => s + r.moneyUnder, 0));
+  const over = roundMoney(lineRows.reduce((s, r) => s + r.moneyOver, 0));
+  const gap = roundMoney(under - over); // signed net, for ordering only
+  const differsRows = lineRows.filter((r) => r.differs);
+  const noRecordRows = lineRows.filter((r) => r.noRecord);
   const hasMoney = under > TOL || over > TOL;
 
   const numbers = [order.orderNumber, ...invoices.map((i) => i.invoiceNumber)].filter(Boolean);
@@ -444,7 +553,7 @@ export function analyse(data, judge, contested = new Map()) {
       .toLowerCase();
     return numbers.some((x) => text.includes(String(x).toLowerCase()));
   };
-  const gapRows = lineRows.filter((r) => r.gap > TOL);
+  const gapRows = lineRows.filter((r) => r.moneyUnder > TOL);
   let offsetsUnder = 0;
   let offsetsOver = 0;
   const invIdSet = new Set(invoices.map((i) => i.id));
@@ -472,8 +581,8 @@ export function analyse(data, judge, contested = new Map()) {
       (it) =>
         mention ||
         (near &&
-          (Math.abs(n(it.qty) - n(gapOf(it).missingQty)) < EPS_QTY ||
-            Math.abs(n(it.subtotal) - gapOf(it).gap) <= TOL)),
+          (Math.abs(n(it.qty) - n(gapOf(it).missQty)) < EPS_QTY ||
+            Math.abs(n(it.subtotal) - gapOf(it).moneyUnder) <= TOL)),
     );
     const amount = roundMoney(tied.reduce((s, it) => s + n(it.subtotal), 0));
     // One manual invoice counts against at most ONE order: if it would tie to others too, it counts for none.
@@ -563,17 +672,27 @@ export function analyse(data, judge, contested = new Map()) {
   offsetsUnder = roundMoney(offsetsUnder);
   offsetsOver = roundMoney(offsetsOver);
   offsets = roundMoney(offsetsUnder + offsetsOver);
-  const v = verdictOf({
+  let v = verdictOf({
     under,
     over,
     offsetsUnder,
     offsetsOver,
     ambiguity,
     findings,
-    unresolved: unresolved.map(
-      (u) => `invoice ${u.invoice.invoiceNumber} line "${u.it.description}" ${u.why}`,
-    ),
+    unresolved: [
+      ...unresolved.map(
+        (u) => `invoice ${u.invoice.invoiceNumber} line "${u.it.description}" ${u.why}`,
+      ),
+      ...noRecordRows.map((r) => `line "${r.name}": no delivery record for this line`),
+    ],
   });
+  // No money and no code to speak of, yet billed quantities that differ from the delivery record: a person checks them.
+  if ((v.verdict === "IN_STEP_NOW" || v.verdict === "BOOKKEEPING_ONLY") && differsRows.length)
+    v = {
+      ...v,
+      verdict: "NEEDS_A_LOOK",
+      why: `the billed quantity differs from the delivery record on ${differsRows.length} line(s); that is a difference to check, not a finding`,
+    };
   return {
     report,
     findings,
@@ -584,7 +703,6 @@ export function analyse(data, judge, contested = new Map()) {
     gap,
     under,
     over,
-    codesGap,
     offsets,
     offsetsUnder,
     offsetsOver,
@@ -595,26 +713,44 @@ export function analyse(data, judge, contested = new Map()) {
     wo,
     paid,
     isDelivered,
+    basisWords,
+    useDelivered,
+    differsRows,
+    noRecordRows,
+    pairingClear: unresolved.length === 0,
     ...v,
   };
 }
 
-/** What the finder's codes alone said about the money, in words: linked lines only. */
+/** The finder's codes on the linked lines only, as codes. No amount is said from a code list. */
 function codesSaid(a) {
-  const codes = a.findings.length ? a.findings.join(", ") : "no code";
-  const money =
-    Math.abs(a.codesGap) > TOL
-      ? `reads ${fmt(Math.abs(a.codesGap))} ${direction(a.codesGap)} on linked lines only`
-      : "reads no money gap on linked lines";
-  return `${codes} (${money})`;
+  return `${a.findings.length ? a.findings.join(", ") : "no code"} (linked lines only)`;
 }
 
-// The two directions are always said apart: "$60.00 under-billed on lines X, $20.00 over-billed on lines Y".
+// The two directions are always said apart, and only for amounts a predicate code stands behind: "Not billed $60.00 and
+// Over-billed $20.00". `a.over` is the sum of the lines where OVER_BILLED is raised, `a.under` where DELIVERED_UNBILLED stands.
 const gapWords = (a) => {
   const parts = [];
-  if (a.under > TOL) parts.push(`${fmt(a.under)} under-billed`);
-  if (a.over > TOL) parts.push(`${fmt(a.over)} over-billed`);
+  if (a.under > TOL) parts.push(`${cap(WORDS.under)} ${fmt(a.under)}`);
+  if (a.over > TOL) parts.push(`${cap(WORDS.over)} ${fmt(a.over)}`);
   return parts.join(" and ");
+};
+
+/** What one line says in the Finding column. An order whose pairing is unclear states no amount. */
+const findingOf = (r, a) => {
+  const noRecord = r.noRecord
+    ? `NEEDS A LOOK: no delivery record for this line (the delivery sheet would read ${r.sheetQty}, billing coverage reads the ordered ${r.orderedQty}); no amount`
+    : null;
+  if (!a.pairingClear) return noRecord ?? "not stated";
+  const parts = [];
+  if (noRecord) parts.push(noRecord);
+  if (r.moneyOver > TOL) parts.push(`${cap(WORDS.over)} ${fmt(r.moneyOver)}`);
+  if (r.moneyUnder > TOL) parts.push(`${cap(WORDS.under)} ${fmt(r.moneyUnder)}`);
+  if (r.differs)
+    parts.push(
+      `differs from the delivery record: check (billed ${r.differs.qty > 0 ? "above" : "below"} it by ${Math.abs(r.differs.qty)}; ${fmt(r.differs.amount)} difference, not a finding)`,
+    );
+  return parts.join("; ") || "-";
 };
 const SOFT_TIE = "tied by date and quantity only, confirm with the business";
 const sentence = (a) => {
@@ -626,7 +762,7 @@ const sentenceCore = (a) => {
   switch (a.verdict) {
     case "MONEY_GAP_STANDS":
       return a.under > TOL && a.over > TOL
-        ? `MONEY GAP STANDS (MIXED): under ${fmt(a.under)}, over ${fmt(a.over)} (${abs}, on different lines, never netted), with nothing found that offsets it.`
+        ? `MONEY GAP STANDS (MIXED): ${abs} (on different lines, never netted), with nothing found that offsets it.`
         : `${abs}, with nothing found that offsets it.`;
     case "PARTLY_OFFSET":
       return `The gap is ${abs}; workarounds found total ${fmt(a.offsets)}; net still open ${fmt(a.net)}.`;
@@ -646,7 +782,6 @@ const sentenceCore = (a) => {
 function renderOrder(i, data, a, webBase) {
   const o = data.order;
   const link = (p, id) => `${webBase}/${p}/${id}`;
-  const stated = a.amountStated;
   const out = [
     `### ${i + 1}. Order ${cell(o.orderNumber)} — ${VERDICT_TEXT[a.verdict]}`,
     "",
@@ -671,6 +806,8 @@ function renderOrder(i, data, a, webBase) {
         ["Delivered", day(o.deliveredAt)],
       ],
     ),
+    "",
+    `${a.basisWords}.`,
     "",
   );
   out.push(
@@ -699,27 +836,31 @@ function renderOrder(i, data, a, webBase) {
     "",
   );
   out.push(
-    "#### Line by line (due = delivered quantity priced by the pricing package; billed = linked lines plus lines paired in memory; gap = due - billed, positive = under-billed)",
+    "#### Line by line (due = the quantity this order is billed on, priced by the pricing package; billed = linked lines plus lines paired in memory; money is named only where the finder's code stands behind it)",
     "",
     table(
       [
         "Line",
-        "Qty",
+        "Due quantity",
         "Unit price",
         "Due",
         "Billed (linked)",
         "Billed (paired)",
-        "Gap",
+        "Difference (due - billed)",
+        "Finding",
         "Invoice lines that bill it",
       ],
       a.lineRows.map((r) => [
         r.name,
-        `${unitsText(r.norm)} (${a.isDelivered ? "delivered" : "ordered"})`,
+        r.noRecord
+          ? `no delivery record for this line (ordered ${r.orderedQty})`
+          : `${unitsText(r.norm)} (${a.useDelivered ? "delivery record" : "ordered"})`,
         fmt(r.l.unitPrice),
-        fmt(r.due),
+        r.due === null ? "not stated" : fmt(r.due),
         fmt(r.linkedMoney),
         fmt(r.pairedMoney),
-        stated ? fmt(r.gap) : "not stated",
+        a.pairingClear && r.gap !== null ? fmt(r.gap) : "not stated",
+        findingOf(r, a),
         r.shown
           .map(
             (s) =>
@@ -737,7 +878,7 @@ function renderOrder(i, data, a, webBase) {
       ["Invoice", "Description", "Qty", "Amount", "Paired to", "Why", "Note"],
       a.paired.map((p) => {
         const row = a.lineRows.find((r) => r.l.id === p.line.id);
-        const dup = row.linkedQty >= row.basis - EPS_QTY; // the delivered basis, as the gap uses
+        const dup = row.linkedQty >= (row.dueQty ?? row.orderedQty) - EPS_QTY; // a linked line already bills what is due
         return [
           p.invoice.invoiceNumber,
           p.it.description,
@@ -767,9 +908,11 @@ function renderOrder(i, data, a, webBase) {
     "",
   );
   out.push(
-    stated
-      ? `**Total:** due ${fmt(a.totalDue)}, billed ${fmt(a.lineRows.reduce((t, r) => t + r.billedMoney, 0))}; ${gapWords(a) || "no gap"} (judged line by line, never netted across lines)${a.isDelivered ? "" : " (order not delivered: under-billing is not yet owed, only over-billing counts)"}.`
-      : "**Total:** not stated, because an invoice line could not be paired.",
+    !a.pairingClear
+      ? "**Total:** not stated, because an invoice line could not be paired."
+      : a.noRecordRows.length
+        ? "**Total:** not stated, because a line has no delivery record."
+        : `**Total:** due ${fmt(a.totalDue)}, billed ${fmt(a.lineRows.reduce((t, r) => t + r.billedMoney, 0))}; ${gapWords(a) || "no money finding"} (judged line by line, never netted across lines)${a.isDelivered ? "" : " (order not delivered: an unbilled part is not yet owed)"}.`,
     "",
   );
   out.push("#### Workaround check (same customer, from the order date to now)", "");
@@ -910,6 +1053,14 @@ export function renderBusiness(biz, analysed, webBase) {
           ]
         : []),
     ]);
+  const differsList = analysed.flatMap((x) =>
+    x.a.pairingClear
+      ? x.a.differsRows.map(
+          (r) =>
+            `  - Order ${x.data.order.orderNumber}, line "${r.name}": billed ${r.differs.qty > 0 ? "above" : "below"} the delivery record by ${Math.abs(r.differs.qty)} (${fmt(r.differs.amount)} difference, not a finding).`,
+        )
+      : [],
+  );
   const rank = (x) => (x.a.verdict === "NEEDS_A_LOOK" ? 1 : 0);
   const sorted = [...analysed].sort(
     (p, q) => rank(p) - rank(q) || Math.abs(q.a.gap) - Math.abs(p.a.gap),
@@ -944,7 +1095,7 @@ export function renderBusiness(biz, analysed, webBase) {
     "## Summary",
     "",
     `- Orders affected: ${analysed.length}; with a money gap: ${money.length}; needing a look: ${looks.length}.`,
-    `- Total under-billed (net of workarounds): ${fmt(under)}. Total over-billed (net of workarounds): ${fmt(over)}. Orders needing a look are not in these totals.`,
+    `- Total ${WORDS.under} (net of workarounds): ${fmt(under)}. Total ${WORDS.over} (net of workarounds): ${fmt(over)}. Only the finder's two money codes count here; orders needing a look are not in these totals.`,
     `- Net, as a third figure only (under minus over; nothing is netted line by line): ${fmt(under - over)} (positive: the business is owed), before the orders to check.`,
     "- Invoices to raise or correct:",
     ...(raise.length ? raise.map((r) => `  ${r}`) : ["  - None: no stated money gap is open."]),
@@ -952,6 +1103,8 @@ export function renderBusiness(biz, analysed, webBase) {
     ...(looks.length
       ? looks.map((x) => `  - Order ${x.data.order.orderNumber}: ${x.a.why}.`)
       : ["  - None."]),
+    "- Differs from the delivery record (a difference to check, not a finding, in no total):",
+    ...(differsList.length ? differsList : ["  - None."]),
     "",
     "## Orders (money orders first, orders that need a look last)",
     "",
@@ -968,6 +1121,7 @@ export function renderIndex({
   finderPath,
   webBase,
   generatedAt,
+  excludedTest = 0,
   rows: bizRows,
 }) {
   const counts = (r) =>
@@ -983,7 +1137,7 @@ export function renderIndex({
     `- Finder file: ${path.basename(finderPath)}`,
     `- Web base for links: ${webBase}`,
     "",
-    "## By business (under, over and net leave out the orders to check: no total is put on them)",
+    "## By business (the totals leave out the orders to check: no total is put on them)",
     "",
     table(
       [
@@ -991,8 +1145,8 @@ export function renderIndex({
         "File",
         "Orders",
         "Money orders",
-        "Under-billed",
-        "Over-billed",
+        cap(WORDS.under),
+        cap(WORDS.over),
         "Net",
         "Verdicts",
       ],
@@ -1007,6 +1161,8 @@ export function renderIndex({
         counts(r),
       ]),
     ),
+    "",
+    `Left out: ${excludedTest} order(s) on test businesses (a test tenant is never part of a list or a total).`,
     "",
     "## How to open the links",
     "",
@@ -1036,12 +1192,19 @@ const gitSha = () => {
 const safe = (s) => String(s).replace(/[^a-z0-9._-]/gi, "_");
 
 /** Read, analyse and write: one Markdown file per business plus INDEX.md. Returns counts and paths only. */
-export async function runReport(client, { ordersFrom, out, tenantId, webBase, target }) {
+export async function runReport(
+  client,
+  { ordersFrom, out, tenantId, webBase, target, includeTestTenants = false },
+) {
   const { orderInvoiceMismatch } = require("@routeflow/pricing");
+  deliveredBasis(); // fail before anything is read when the api build is missing
   const input = JSON.parse(fs.readFileSync(ordersFrom, "utf8"));
-  const wanted = (input.list ?? []).filter(
-    (x) => UUID.test(x.tenantId) && UUID.test(x.orderId) && (!tenantId || x.tenantId === tenantId),
-  );
+  const listedRows = input.list ?? [];
+  const valid = listedRows.filter((x) => UUID.test(x.tenantId) && UUID.test(x.orderId));
+  const unreadable = listedRows.length - valid.length;
+  const wanted = valid.filter((x) => !tenantId || x.tenantId === tenantId);
+  const missingTenants = [];
+  let excludedTest = 0;
   const byTenant = new Map();
   for (const w of wanted)
     byTenant.set(w.tenantId, [...(byTenant.get(w.tenantId) ?? []), w.orderId]);
@@ -1051,7 +1214,14 @@ export async function runReport(client, { ordersFrom, out, tenantId, webBase, ta
       const [t] = await rows(client, `SELECT id, slug, name, status FROM "Tenant" WHERE id = $1`, [
         tid,
       ]);
-      if (!t) continue;
+      if (!t) {
+        missingTenants.push({ tenantId: tid, orders: orderIds });
+        continue;
+      }
+      if (isTestTenant(t.slug) && !includeTestTenants) {
+        excludedTest += orderIds.length; // a count only: no slug
+        continue;
+      }
       const [config] = await rows(
         client,
         `SELECT "ownerName", phone, "customerEmail", "smtpFromEmail" FROM "TenantConfig" WHERE "tenantId" = $1`,
@@ -1120,13 +1290,19 @@ export async function runReport(client, { ordersFrom, out, tenantId, webBase, ta
       finderPath: ordersFrom,
       webBase,
       generatedAt: new Date().toISOString(),
+      excludedTest,
       rows: indexRows,
     }),
   );
+  const missingOrders = result.flatMap((r) => r.biz.missing);
   return {
     businesses: indexRows.length,
     orders: indexRows.reduce((s, r) => s + r.orders, 0),
     files: indexRows.map((r) => path.join(out, `${r.slug}.md`)).concat(path.join(out, "INDEX.md")),
+    listed: { orders: wanted.length, businesses: byTenant.size },
+    excludedTest,
+    // The finder listed these and the report could not read them (exit 3): a short read is never a quiet success.
+    missing: { tenants: missingTenants, orders: missingOrders, unreadable },
   };
 }
 
@@ -1164,9 +1340,21 @@ async function main() {
       tenantId: args.tenantId,
       webBase,
       target,
+      includeTestTenants: args.includeTestTenants === true,
     });
-    console.log(`${NAME}: ${r.businesses} business(es), ${r.orders} order(s) reported`);
+    console.log(
+      `${NAME}: ${r.businesses} business(es), ${r.orders} order(s) reported; ${r.excludedTest} order(s) on test businesses left out`,
+    );
     for (const f of r.files) console.log(f);
+    const { tenants, orders, unreadable } = r.missing;
+    if (tenants.length || orders.length || unreadable) {
+      console.error(
+        `${NAME}: INCOMPLETE: the finder lists ${r.listed.orders} order(s) in ${r.listed.businesses} business(es) and some could not be read. ` +
+          `Businesses not found: ${tenants.map((t) => `${t.tenantId} (${t.orders.length} order(s))`).join(", ") || "none"}. ` +
+          `Orders not found in their business: ${orders.join(", ") || "none"}. Unreadable finder entries: ${unreadable}.`,
+      );
+      process.exitCode = 3;
+    }
   } catch (e) {
     console.error(`${NAME}: ${e.code ? `failed (${e.code})` : e.message}`);
     process.exitCode = e.exitCode ?? 1;
