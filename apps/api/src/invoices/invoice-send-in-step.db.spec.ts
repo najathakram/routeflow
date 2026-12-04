@@ -188,7 +188,21 @@ describeDb(
      * and its DRAFT invoice billing line 1's 6 (linked) plus, when `unlinked`, line 2's 4 on a line that lost its link.
      * `orderless` seeds a plain invoice with no order instead.
      */
-    async function seedInStep(label: string, opts: { unlinked?: boolean; orderless?: boolean }) {
+    async function seedInStep(
+      label: string,
+      opts: {
+        unlinked?: boolean;
+        orderless?: boolean;
+        /** F: DELIVERED_UNBILLED reads only on a DELIVERED order, so a route partial is mid-route by default. */
+        orderStatus?: "OUT_FOR_DELIVERY" | "DELIVERED";
+        /** Line 1's invoicedQty and what the DRAFT bills on it (default 6 and 6: a linked 6-of-10 partial). */
+        l1Invoiced?: number;
+        l1Billed?: number;
+        /** Line 2's invoicedQty (default 0: 4 still to bill) and what the DRAFT bills on it, linked (default nothing). */
+        l2Invoiced?: number;
+        l2Billed?: number;
+      },
+    ) {
       seq += 1;
       const slug = assertTestTenant(
         `qa-b1659s-${RUN}-${seq}-${label}`,
@@ -217,13 +231,14 @@ describeDb(
       });
       let orderId: string | null = null;
       let l1: string | null = null;
+      let l2: string | null = null;
       if (!opts.orderless) {
         const order = await prisma.order.create({
           data: {
             tenantId,
             customerId: customer.id,
             fulfillPath: "ROUTE",
-            status: "DELIVERED",
+            status: opts.orderStatus ?? "OUT_FOR_DELIVERY",
             subtotal: 140,
             total: 140,
           },
@@ -237,24 +252,26 @@ describeDb(
               productId: p1.id,
               qty: 10,
               deliveredQty: 10,
-              invoicedQty: 6,
+              invoicedQty: opts.l1Invoiced ?? 6,
               unitPrice: 10,
               subtotal: 100,
             },
           })
         ).id;
-        await prisma.orderItem.create({
-          data: {
-            tenantId,
-            orderId,
-            productId: p2.id,
-            qty: 4,
-            deliveredQty: 4,
-            invoicedQty: 0,
-            unitPrice: 10,
-            subtotal: 40,
-          },
-        });
+        l2 = (
+          await prisma.orderItem.create({
+            data: {
+              tenantId,
+              orderId,
+              productId: p2.id,
+              qty: 4,
+              deliveredQty: 4,
+              invoicedQty: opts.l2Invoiced ?? 0,
+              unitPrice: 10,
+              subtotal: 40,
+            },
+          })
+        ).id;
       }
       const total = opts.unlinked ? 100 : 60;
       const inv = await prisma.invoice.create({
@@ -275,11 +292,24 @@ describeDb(
           orderItemId: l1,
           productId: p1.id,
           description: `p1 ${label}`,
-          qty: 6,
+          qty: opts.l1Billed ?? 6,
           unitPrice: 10,
-          subtotal: 60,
+          subtotal: (opts.l1Billed ?? 6) * 10,
         },
       });
+      if (opts.l2Billed)
+        await prisma.invoiceItem.create({
+          data: {
+            tenantId,
+            invoiceId: inv.id,
+            orderItemId: l2,
+            productId: p2.id,
+            description: `p2 ${label}`,
+            qty: opts.l2Billed,
+            unitPrice: 10,
+            subtotal: opts.l2Billed * 10,
+          },
+        });
       if (opts.unlinked)
         await prisma.invoiceItem.create({
           data: {
@@ -336,6 +366,14 @@ describeDb(
       expect(sent.status).toBe("SENT");
     });
     // ---- the EMAIL path (r2-a beta O-18): deliverEmail issues through markSent as well --------------------------------
+    /** A DELIVERED order whose every line is billed on the DRAFT and counted: in step, and email-able. */
+    const FULLY_BILLED = {
+      orderStatus: "DELIVERED",
+      l1Invoiced: 10,
+      l1Billed: 10,
+      l2Invoiced: 4,
+      l2Billed: 4,
+    } as const;
     const emailArgs = (id: string) => [id, "buyer@example.invalid", "final", null] as const;
     const sentCalls = () => emailMock.sendInvoice.mock.calls.length;
     const lineStates = async (orderId: string) =>
@@ -348,7 +386,7 @@ describeDb(
     });
 
     it("A-15b Email refuses the prod shape: 409, still DRAFT, no email, no SENT, no line billed", async () => {
-      const s = await seedInStep("emailout", { unlinked: true });
+      const s = await seedInStep("emailout", { unlinked: true, orderStatus: "DELIVERED" });
       const before = await lineStates(s.orderId!);
       const err: any = await asTenant(s.tenantId, () =>
         invoices.sendEmail(...emailArgs(s.invoiceId)),
@@ -367,7 +405,7 @@ describeDb(
     });
 
     it("A-15c Email again from the pickup cannot issue the shape either", async () => {
-      const s = await seedInStep("completion", { unlinked: true });
+      const s = await seedInStep("completion", { unlinked: true, orderStatus: "DELIVERED" });
       const err: any = await asTenant(s.tenantId, () =>
         invoices.sendCompletionEmail(s.orderId!, [s.invoiceId], null),
       ).catch((e) => e);
@@ -378,7 +416,7 @@ describeDb(
     });
 
     it("A-15f the race: the order goes out of step after the dry run and before the SENT write", async () => {
-      const s = await seedInStep("race", {}); // in step: a linked partial
+      const s = await seedInStep("race", FULLY_BILLED); // in step: every line billed and counted
       const p2 = await prisma.product.findFirstOrThrow({ where: { tenantId: s.tenantId } });
       emailMock.sendInvoice.mockImplementationOnce(async () => {
         // an edit commits while the email is in flight: an invoice line loses its order link
@@ -415,8 +453,8 @@ describeDb(
       expect(await statusOf(s.invoiceId)).toBe("DRAFT");
     });
 
-    it("guard: a linked partial DRAFT emails and is SENT (once)", async () => {
-      const s = await seedInStep("emaillinked", {});
+    it("guard: a fully billed, linked DRAFT emails and is SENT (once)", async () => {
+      const s = await seedInStep("emaillinked", FULLY_BILLED);
       await asTenant(s.tenantId, () => invoices.sendEmail(...emailArgs(s.invoiceId)));
       expect(sentCalls()).toBe(1);
       expect(await statusOf(s.invoiceId)).toBe("SENT");
@@ -439,11 +477,12 @@ describeDb(
       expect(sentCalls()).toBe(1);
       expect(await statusOf(s.invoiceId)).toBe("SENT");
     });
-    /** A second live invoice on the seeded order, created after the first; it bills line 2's 4 with no link. */
+    /** A second live invoice on the seeded order, created after the first; it bills line 2's 4 with no link (`clean`: it holds no line at all). */
     async function addInvoice(
       s: Awaited<ReturnType<typeof seedInStep>>,
       label: string,
       status: "DRAFT" | "SENT",
+      clean = false,
     ) {
       seq += 1;
       const inv = await prisma.invoice.create({
@@ -459,6 +498,7 @@ describeDb(
           createdAt: new Date(Date.now() + 60_000 * seq),
         },
       });
+      if (clean) return inv.id;
       await prisma.invoiceItem.create({
         data: {
           tenantId: s.tenantId,
@@ -486,7 +526,7 @@ describeDb(
       expect(err.getResponse()).toMatchObject({
         code: "ORDER_INVOICES_NEED_REVIEW",
         invoiceId: newer, // before the ruling: the older, clean DRAFT
-        reason: "UNLINKED_LINE",
+        reason: "BROKEN_LINK",
       });
       expect(await statusOf(s.invoiceId)).toBe("DRAFT");
     });
@@ -496,13 +536,13 @@ describeDb(
       const sent = await addInvoice(s, "issued", "SENT");
       const err = await inStep409(s, s.invoiceId);
       expect(err).toBeInstanceOf(ConflictException);
-      expect(err.getResponse()).toMatchObject({ invoiceId: sent, reason: "UNLINKED_LINE" }); // before: the clean DRAFT
+      expect(err.getResponse()).toMatchObject({ invoiceId: sent, reason: "BROKEN_LINK" }); // before: the clean DRAFT
       expect(await statusOf(s.invoiceId)).toBe("DRAFT");
     });
 
-    it("guard: a remainder beside nothing mis-linked names the order's open DRAFT", async () => {
-      // line 1 over-invoiced (12 of 10) and billed 12 on a linked line: the judge sees every count agree, the settle's rule
-      // still says needs review; line 2 still owes 4.
+    it("guard: a remainder beside nothing mis-linked is strict now: OVER_BILLED names the order's open DRAFT (PR-F, was no reason)", async () => {
+      // line 1 over-invoiced (12 of 10) and billed 12 on a linked line: every count agrees but the line bills more than it
+      // holds, an OVER_BILLED high finding that the strict rule refuses; line 2 still owes 4.
       const s = await seedInStep("remainder", {});
       await prisma.orderItem.updateMany({
         where: { orderId: s.orderId!, qty: 10 },
@@ -515,7 +555,7 @@ describeDb(
       const err = await inStep409(s, s.invoiceId);
       expect(err).toBeInstanceOf(ConflictException);
       expect(err.getResponse()).toMatchObject({ invoiceId: s.invoiceId });
-      expect(err.getResponse().reason).toBeUndefined();
+      expect(err.getResponse().reason).toBe("OVER_BILLED");
     });
 
     it("A-15e the deposit flip's condition is the same judge: an out-of-step order is not in step, a linked one is", async () => {
@@ -524,11 +564,204 @@ describeDb(
       const out = await seedInStep("depout", { unlinked: true });
       const inn = await seedInStep("depin", {});
       expect(
-        await asTenant(out.tenantId, () => isOrderInStep(prisma.forTenant(), out.orderId!)),
+        await asTenant(out.tenantId, () =>
+          isOrderInStep(prisma.forTenant(), out.tenantId, out.orderId!),
+        ),
       ).toBe(false);
       expect(
-        await asTenant(inn.tenantId, () => isOrderInStep(prisma.forTenant(), inn.orderId!)),
+        await asTenant(inn.tenantId, () =>
+          isOrderInStep(prisma.forTenant(), inn.tenantId, inn.orderId!),
+        ),
       ).toBe(true);
+    });
+
+    // ---- PR-F (lens-0710 F-2, the strict rule): ANY high finding refuses an issue, remainder or not ---------------------
+    const bodyOf = (err: any) => {
+      expect(err).toBeInstanceOf(ConflictException);
+      return err.getResponse() as { code: string; invoiceId?: string; reason?: string };
+    };
+    const refusedWith = async (fn: () => Promise<unknown>) =>
+      bodyOf(await fn().catch((e: unknown) => e));
+
+    it("F-T1 strict: Send refuses a DRAFT whose order has a COUNTER_DRIFT and no remainder", async () => {
+      // line 1: qty 10, counter 10 (nothing left to bill), but the DRAFT's linked line bills 6. Master: SENT (the narrow rule
+      // looks at drift only when a remainder exists).
+      const s = await seedInStep("t1", { l1Invoiced: 10, l1Billed: 6, l2Invoiced: 4 });
+      const body = await bodyOf(await inStep409(s, s.invoiceId));
+      expect(body).toMatchObject({
+        code: "ORDER_INVOICES_NEED_REVIEW",
+        invoiceId: s.invoiceId,
+        reason: "COUNTER_DRIFT",
+      });
+      expect(await statusOf(s.invoiceId)).toBe("DRAFT");
+    });
+
+    it("F-T2 strict: Email refuses an OVER_BILLED order: 409, no email, still DRAFT", async () => {
+      // line 1 qty 10 counted 10 and billed 12 on a linked line; line 2 fully counted but unbilled (4 of 4 counted).
+      const s = await seedInStep("t2", { ...FULLY_BILLED, l1Billed: 12 });
+      const body = await refusedWith(() =>
+        asTenant(s.tenantId, () => invoices.sendEmail(...emailArgs(s.invoiceId))),
+      );
+      expect(body.code).toBe("ORDER_INVOICES_NEED_REVIEW");
+      expect(sentCalls()).toBe(0);
+      expect(await statusOf(s.invoiceId)).toBe("DRAFT");
+    });
+
+    it("F-T6 guards: a 6-of-10 partial (PART_OPEN only) sends, with or without a hand-added fee line", async () => {
+      const plain = await seedInStep("g1", {});
+      expect(
+        (
+          (await asTenant(plain.tenantId, () =>
+            invoices.send(plain.invoiceId, { allowPreDelivery: true }),
+          )) as any
+        ).status,
+      ).toBe("SENT");
+      const fee = await seedInStep("g2", {});
+      await prisma.invoiceItem.create({
+        data: {
+          tenantId: fee.tenantId,
+          invoiceId: fee.invoiceId,
+          orderItemId: null,
+          description: "Delivery fee",
+          systemKind: "NSF_FEE",
+          qty: 1,
+          unitPrice: 5,
+          subtotal: 5,
+        },
+      });
+      expect(
+        (
+          (await asTenant(fee.tenantId, () =>
+            invoices.send(fee.invoiceId, { allowPreDelivery: true }),
+          )) as any
+        ).status,
+      ).toBe("SENT");
+    });
+
+    it("F-T11 (the rule, F-3): Email again on an issued, out-of-step order-linked invoice still emails (no state changes)", async () => {
+      const s = await seedInStep("t11", { unlinked: true, l2Invoiced: 4 });
+      await prisma.invoice.update({
+        where: { id: s.invoiceId },
+        data: { status: "SENT", sentAt: new Date() },
+      });
+      await asTenant(s.tenantId, () => invoices.sendEmail(...emailArgs(s.invoiceId)));
+      expect(sentCalls()).toBe(1);
+      expect(await statusOf(s.invoiceId)).toBe("SENT");
+    });
+
+    it("F-8 one ranking for every reason: with a DRAFT and an issued candidate the 409 names the DRAFT", async () => {
+      // BROKEN_LINK: both invoices carry an unlinked order line; the DRAFT is named although the SENT one is newer.
+      const broken = await seedInStep("r1", { unlinked: true, l2Invoiced: 4 });
+      const newerSent = await addInvoice(broken, "r1", "SENT");
+      const b = await bodyOf(await inStep409(broken, broken.invoiceId));
+      expect({ id: b.invoiceId, reason: b.reason }).toEqual({
+        id: broken.invoiceId,
+        reason: "BROKEN_LINK",
+      });
+      expect(newerSent).not.toBe(b.invoiceId);
+      // COUNTER_DRIFT and OVER_BILLED name no invoice of their own: every live invoice is a candidate, the DRAFT first.
+      for (const [label, billed, reason] of [
+        ["r2", 6, "COUNTER_DRIFT"],
+        ["r3", 12, "OVER_BILLED"],
+      ] as const) {
+        const s = await seedInStep(label, { l1Invoiced: 10, l1Billed: billed, l2Invoiced: 4 });
+        await addInvoice(s, label, "SENT", true);
+        const body = await bodyOf(await inStep409(s, s.invoiceId));
+        expect({ id: body.invoiceId, reason: body.reason }).toEqual({ id: s.invoiceId, reason });
+      }
+      // DELIVERED_UNBILLED: a DELIVERED order whose remainder was never billed.
+      const unbilled = await seedInStep("r4", { orderStatus: "DELIVERED" });
+      await addInvoice(unbilled, "r4", "SENT", true);
+      const u = await bodyOf(await inStep409(unbilled, unbilled.invoiceId));
+      expect({ id: u.invoiceId, reason: u.reason }).toEqual({
+        id: unbilled.invoiceId,
+        reason: "DELIVERED_UNBILLED",
+      });
+    });
+
+    it("F-T10 deposit at order: a strict out-of-step order stays DRAFT through a real deposit create (no SENT written)", async () => {
+      // A SENT invoice holds a line linked to a CANCELLED order line (BROKEN_LINK: high). The narrow rule never looked
+      // at a link to a dead line, so after the create billed the remainder the flip issued the new mirror.
+      const s = await seedInStep("t10", { orderless: true });
+      const order = await prisma.order.create({
+        data: {
+          tenantId: s.tenantId,
+          customerId: s.customerId,
+          fulfillPath: "ROUTE",
+          status: "PENDING",
+          subtotal: 100,
+          total: 100,
+        },
+      });
+      const live = await prisma.orderItem.create({
+        data: {
+          tenantId: s.tenantId,
+          orderId: order.id,
+          productId: s.p1Id,
+          qty: 10,
+          invoicedQty: 6,
+          unitPrice: 10,
+          subtotal: 100,
+        },
+      });
+      const dead = await prisma.orderItem.create({
+        data: {
+          tenantId: s.tenantId,
+          orderId: order.id,
+          productId: s.p2Id,
+          qty: 4,
+          invoicedQty: 0,
+          unitPrice: 10,
+          subtotal: 40,
+          status: "CANCELLED",
+        },
+      });
+      const issued = await prisma.invoice.create({
+        data: {
+          tenantId: s.tenantId,
+          customerId: s.customerId,
+          orderId: order.id,
+          invoiceNumber: `INV-B1659S-${RUN}-dep-${seq}`,
+          status: "SENT",
+          sentAt: new Date(),
+          subtotal: 100,
+          total: 100,
+        },
+      });
+      await prisma.invoiceItem.createMany({
+        data: [
+          {
+            tenantId: s.tenantId,
+            invoiceId: issued.id,
+            orderItemId: live.id,
+            productId: s.p1Id,
+            description: "live",
+            qty: 6,
+            unitPrice: 10,
+            subtotal: 60,
+          },
+          {
+            tenantId: s.tenantId,
+            invoiceId: issued.id,
+            orderItemId: dead.id, // a link to a line that is no longer one of the order's
+            productId: s.p2Id,
+            description: "dead",
+            qty: 4,
+            unitPrice: 10,
+            subtotal: 40,
+          },
+        ],
+      });
+      await prisma.systemConfig.create({
+        data: { tenantId: s.tenantId, key: "invoice.depositCollectAtOrder", value: "true" },
+      });
+      const created: any = await asTenant(s.tenantId, () =>
+        invoices.createInvoiceFromOrderWithTenant(order.id, s.tenantId, { depositPercent: 50 }),
+      );
+      const rows = (Array.isArray(created) ? created : [created]).map((c: any) => c.id);
+      expect(rows).toHaveLength(1);
+      const row = await prisma.invoice.findUniqueOrThrow({ where: { id: rows[0] } });
+      expect({ status: row.status, sentAt: row.sentAt }).toEqual({ status: "DRAFT", sentAt: null });
     });
   },
 );

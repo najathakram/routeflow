@@ -72,7 +72,7 @@ const ELSEWHERE: Partial<Record<Path, { spec: string; title: string; src: string
       spec: "../orders/counter-sale/pickup-complete.b1659.db.spec.ts",
       title: "A-12 (F3) a mismatch that commits between the pre-flight and the status write",
       src: "../orders/counter-sale/pickup-complete.service.ts",
-      gate: "assertInvoicesInStep(this.prisma.forTenant(), id, OUT_OF_STEP_PICKUP_MESSAGE)",
+      gate: "assertInvoicesInStep(this.prisma.forTenant(), id, {",
     },
   };
 
