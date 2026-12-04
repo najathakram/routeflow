@@ -193,7 +193,7 @@ const REGISTRY: Record<string, Entry> = {
     reason:
       "B1659 C1: a kept row changes only its link, position and an exempt customer's levy; every new row is built by deps.build (buildInvoiceItemData, which carries the component rows) and a removed row takes its components with it; the order side follows through recomputeOrderFromInvoices, an 'order' writer",
   },
-  "invoices/update-from-order.ts::setInvoicedQty": {
+  "invoices/invoiced-qty-derive.ts::setInvoicedQty": {
     kind: "exempt",
     reason: "invoicedQty only",
   },

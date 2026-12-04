@@ -29,7 +29,8 @@ import {
   stampOrderItemLinks,
   type OrderItemLink,
 } from "./invoice-line-relink";
-import { pairOf, planUpdateFromOrder, type UpdateFromOrderPlan } from "./update-from-order.plan";
+import { planUpdateFromOrder, type UpdateFromOrderPlan } from "./update-from-order.plan";
+import { attributeSiblings, setInvoicedQty } from "./invoiced-qty-derive";
 import { choiceMissing, notAllowed, refusalBody, staleUpdate } from "./update-from-order-refusal";
 
 /** The writers Update from order reuses from InvoicesService: one copier, one MSRP stamp, one ledger funnel. */
@@ -412,50 +413,6 @@ export class UpdateFromOrderService {
     await deps.backSync(order.id, tx, s.actor); // SR-4: under this tx's held Order row; no advisory inside
     await deps.settleCredits(tx, order.id);
   }
-}
-
-/** Sibling lines attributed to live order lines by the ONE pairing rule; a line that pairs two or more is `ambiguous`. */
-function attributeSiblings(siblings: any[], lines: any[]) {
-  const order = lines.map((l) => ({
-    id: l.id as string,
-    productId: (l.productId ?? null) as string | null,
-    name: (l.productId ? null : (l.name ?? null)) as string | null,
-  }));
-  const live = new Set(order.map((o) => o.id));
-  const billed = new Map<string, number>();
-  let ambiguous = false;
-  for (const s of siblings)
-    for (const it of s.items) {
-      const p = pairOf({ ...it, nsf: isNsfLine(it) }, order, live);
-      if (p.ambiguous) ambiguous = true;
-      if (p.id) billed.set(p.id, (billed.get(p.id) ?? 0) + num(it.qty));
-    }
-  return { billed, ambiguous };
-}
-
-/** invoicedQty per live order line = what every non-void invoice bills on it, by the same pairing rule as the plan. */
-async function setInvoicedQty(tx: any, order: any) {
-  const invoices = await tx.invoice.findMany({
-    where: { orderId: order.id, status: { not: InvoiceStatus.VOID } },
-    select: {
-      items: {
-        select: {
-          orderItemId: true,
-          qty: true,
-          productId: true,
-          description: true,
-          systemKind: true,
-        },
-      },
-    },
-  });
-  const { billed } = attributeSiblings(invoices, order.lineItems);
-  for (const li of order.lineItems)
-    if (num(li.invoicedQty) !== (billed.get(li.id) ?? 0))
-      await tx.orderItem.update({
-        where: { id: li.id },
-        data: { invoicedQty: billed.get(li.id) ?? 0 },
-      });
 }
 
 /** Every refusal names its next step (O-09). Any payment row counts, any method or status but VOID (R5 b). */

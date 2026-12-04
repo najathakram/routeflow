@@ -1,7 +1,11 @@
 import * as React from "react";
 import { QueryClient } from "@tanstack/react-query";
-import { fireEvent, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
-import type { UpdateFromOrderPreview, UpdateFromOrderRow } from "@routeflow/types";
+import { act, fireEvent, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
+import type {
+  UpdateFromOrderDryRunResult,
+  UpdateFromOrderPreview,
+  UpdateFromOrderRow,
+} from "@routeflow/types";
 import type { LineChoices } from "@/lib/api/update-from-order";
 
 /**
@@ -16,12 +20,14 @@ const mockRefetch = jest.fn();
 const mockSend = jest.fn();
 let mockPending = false;
 let mockRefusal: UpdateFromOrderPreview["refusal"] = null;
-let mockRows: "mixed" | "match" | "groups" | "addOnly" | "priceOnly" = "mixed";
+let mockRows: "mixed" | "match" | "feeOnly" | "groups" | "addOnly" | "priceOnly" = "mixed";
 // L3: on a part-covered order Keep invoice writes no money back, so the server reports delta 0 and no lowering.
 let mockPartCovered = false;
 let mockPreviewError: unknown = null;
 // lens-1207: the server's own in-step verdict (`outOfStep` on the preview); undefined = an answer without the field.
 let mockOutOfStep: boolean | undefined;
+// R-1576 LOW: the preview hook keeps the previous answer while a new one loads (placeholderData).
+let mockPlaceholder = false;
 const fig = (qty: number, unitPrice: number) => ({ qty, unitPrice, subtotal: qty * unitPrice });
 const COLA = "order:oi-1";
 const CHIPS = "order:oi-2";
@@ -66,31 +72,44 @@ function preview(choices: LineChoices): UpdateFromOrderPreview {
       ? [row(COLA, "DIFFERS", "Acme Cola 12", fig(10, 3), fig(10, 5), both, choices, true)]
       : mockRows === "match"
         ? [row("order:oi-7", "MATCH", "Acme Soda", fig(1, 2), fig(1, 2), [], choices)]
-        : mockRows === "addOnly"
-          ? [row("order:oi-3", "WILL_ADD", "Acme Water", null, fig(4, 2.5), [], choices)]
-          : mockRows === "groups"
-            ? [
-                {
-                  ...row(GRP, "GROUP", "Acme Juice", fig(3, 5), fig(2, 6), ["USE_ORDER"], choices),
-                  invoiceLines: [fig(1, 5), fig(2, 5)],
-                },
-                row(
-                  EXTRA,
-                  "UNPAIRED",
-                  "Acme Ice",
-                  fig(1, 3),
-                  null,
-                  ["KEEP_AS_EXTRA", "REMOVE"],
-                  choices,
-                ),
-              ]
-            : [
-                // Chips first, so "lowered lines first" is a real reorder.
-                row(CHIPS, "DIFFERS", "Acme Chips", fig(3, 4), fig(1, 4), both, choices),
-                row(COLA, "DIFFERS", "Acme Cola 12", fig(2, 10), fig(5, 10), both, choices, true),
-                row("order:oi-3", "WILL_ADD", "Acme Water", null, fig(4, 2.5), [], choices),
-                row("invoice:ii-5", "KEPT_FEE", "Delivery fee", fig(1, 5), null, [], choices),
-              ];
+        : mockRows === "feeOnly"
+          ? [
+              row("order:oi-7", "MATCH", "Acme Soda", fig(1, 2), fig(1, 2), [], choices),
+              row("invoice:ii-5", "KEPT_FEE", "Delivery fee", fig(1, 5), null, [], choices),
+            ]
+          : mockRows === "addOnly"
+            ? [row("order:oi-3", "WILL_ADD", "Acme Water", null, fig(4, 2.5), [], choices)]
+            : mockRows === "groups"
+              ? [
+                  {
+                    ...row(
+                      GRP,
+                      "GROUP",
+                      "Acme Juice",
+                      fig(3, 5),
+                      fig(2, 6),
+                      ["USE_ORDER"],
+                      choices,
+                    ),
+                    invoiceLines: [fig(1, 5), fig(2, 5)],
+                  },
+                  row(
+                    EXTRA,
+                    "UNPAIRED",
+                    "Acme Ice",
+                    fig(1, 3),
+                    null,
+                    ["KEEP_AS_EXTRA", "REMOVE"],
+                    choices,
+                  ),
+                ]
+              : [
+                  // Chips first, so "lowered lines first" is a real reorder.
+                  row(CHIPS, "DIFFERS", "Acme Chips", fig(3, 4), fig(1, 4), both, choices),
+                  row(COLA, "DIFFERS", "Acme Cola 12", fig(2, 10), fig(5, 10), both, choices, true),
+                  row("order:oi-3", "WILL_ADD", "Acme Water", null, fig(4, 2.5), [], choices),
+                  row("invoice:ii-5", "KEPT_FEE", "Delivery fee", fig(1, 5), null, [], choices),
+                ];
   const all = rows.every((r) => r.allowed.length === 0 || r.choice);
   const answer: UpdateFromOrderPreview = {
     invoiceId: "inv-1",
@@ -121,6 +140,7 @@ jest.mock("@/lib/api/update-from-order", () => ({
       data: mockPreviewError ? undefined : preview(choices),
       error: mockPreviewError,
       isLoading: false,
+      isPlaceholderData: mockPlaceholder,
       refetch: mockRefetch,
     };
   },
@@ -161,6 +181,7 @@ beforeEach(() => {
   mockPartCovered = false;
   mockPreviewError = null;
   mockOutOfStep = undefined;
+  mockPlaceholder = false;
   mockRows = "mixed";
   mockApply.mockResolvedValue({
     invoiceId: "inv-1",
@@ -215,12 +236,24 @@ describe("Update from order review sheet (B1659 PR-C2)", () => {
     open();
     expect(screen.queryByTestId("ufo-order-lowered")).not.toBeInTheDocument();
     keepAll();
+    expect(screen.getByTestId("ufo-order-after")).toHaveTextContent("Order total $64.00 to $42.00");
     const lowered = screen.getByTestId("ufo-order-lowered");
-    expect(lowered).toHaveTextContent("Order total $64.00 to $42.00");
     expect(lowered).toHaveTextContent("Acme Cola 12: the order goes down $30.00");
     expect(lowered).not.toHaveTextContent("Acme Chips"); // raised, not lowered
     const keys = screen.getAllByTestId(/^ufo-line-/).map((el) => el.dataset.testid);
     expect(keys).toEqual([`ufo-line-${COLA}`, `ufo-line-${CHIPS}`]);
+  });
+
+  it("R-1576: Update invoice stays disabled while the shown answer is the previous one (placeholder), until the refetch lands", () => {
+    mockPlaceholder = true;
+    const { rerender } = open();
+    keepAll();
+    expect(commit()).toBeDisabled();
+    mockPlaceholder = false;
+    rerender(
+      <UpdateFromOrderSheet invoiceId="inv-1" open onClose={onClose} onUpdated={onUpdated} />,
+    );
+    expect(commit()).toBeEnabled();
   });
 
   it("C2-4: shows the server's new invoice total, never a sum made in the browser", () => {
@@ -350,7 +383,7 @@ describe("Update from order review sheet (B1659 PR-C2)", () => {
     open();
     const box = screen.getByTestId("ufo-refusal");
     expect(box).toHaveTextContent(
-      "Another invoice for this order has a line that matches none of the order's lines, so this one can't be updated yet. Open that invoice and sort the line out first.",
+      "Another invoice for this order has a line that matches none of the order's lines, so this one can't be updated yet. Open that invoice and fix that line first.",
     );
     expect(box).not.toHaveTextContent("RAW");
     expect(within(box).getByRole("link", { name: "Open the invoice" })).toBeInTheDocument();
@@ -457,8 +490,10 @@ describe("Update from order review sheet (B1659 PR-C2)", () => {
     const grp = line(GRP);
     expect(within(grp).getAllByRole("radio")).toHaveLength(1);
     expect(grp).toHaveTextContent("$15.00 to $12.00");
-    // No row differs by figures alone, so there is no Keep all to tick anything for them.
-    expect(screen.queryByRole("button", { name: "Keep all invoice figures" })).toBeNull();
+    // Keep all answers DIFFERS rows only, so with none it is not offered and nothing is ticked for the clerk.
+    expect(
+      screen.queryByRole("button", { name: "Keep all invoice figures" }),
+    ).not.toBeInTheDocument();
     for (const r of within(line(EXTRA)).getAllByRole("radio")) expect(r).not.toBeChecked();
     expect(within(grp).getByRole("radio")).not.toBeChecked();
     expect(commit()).toBeDisabled();
@@ -521,5 +556,399 @@ describe("Update from order review sheet (B1659 PR-C2)", () => {
       screen.getByText("Choose for every line first, then update the invoice."),
     ).toBeInTheDocument();
     expect(within(line(COLA)).getByRole("radio", { name: "Keep invoice" })).toBeChecked();
+  });
+});
+
+/**
+ * B1659 C2b, SA amendments 3 and 4: opened from a refused order edit the sheet starts from the 409's `invoicePreview` (the
+ * post-edit order total first), prices the clerk's choices with ONE debounced dry run of the edit, and confirms only on a
+ * preview built for exactly the current choices, sending the dry run's values.
+ */
+describe("Update from order sheet in an order edit (B1659 C2b, amendments 3 and 4)", () => {
+  const initial = (): UpdateFromOrderPreview => ({ ...preview({}), orderTotalNow: 99 });
+  const dryResult = (choices: LineChoices): UpdateFromOrderDryRunResult => ({
+    dryRun: true,
+    invoicePreview: {
+      ...preview(choices),
+      orderTotalNow: 99,
+      newInvoiceTotal: 80.5,
+      orderTotalAfter: 43,
+      updatedAt: "2026-12-04T01:05:00.000Z",
+    },
+    wouldRefuse: null,
+  });
+  let resolvers: Array<() => void> = [];
+  const dryRun = jest.fn(
+    (choices: LineChoices) =>
+      new Promise<UpdateFromOrderDryRunResult>((res) => {
+        resolvers.push(() => res(dryResult(choices)));
+      }),
+  );
+  const openEdit = (props: Partial<React.ComponentProps<typeof UpdateFromOrderSheet>> = {}) =>
+    open({ edit: { initialPreview: initial(), dryRun }, onCommit: jest.fn(), ...props });
+  const settle = async () => {
+    await act(async () => {
+      resolvers.splice(0).forEach((r) => r());
+    });
+  };
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    resolvers = [];
+    dryRun.mockClear();
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it("add-only edit (the core case): a refused add-line save still offers the confirm, and it hands the block over", () => {
+    mockRows = "addOnly";
+    const onCommit = jest.fn();
+    openEdit({ onCommit, commitLabel: "Update invoice and save" });
+    expect(screen.queryByRole("button", { name: "Keep all invoice figures" })).toBeNull();
+    const save = screen.getByRole("button", { name: "Update invoice and save" });
+    expect(save).toBeEnabled();
+    fireEvent.click(save);
+    expect(dryRun).not.toHaveBeenCalled(); // the 409's own preview already prices the empty choice set
+    expect(onCommit).toHaveBeenCalledWith({
+      choices: {},
+      expectedUpdatedAt: "2026-12-04T01:00:00.000Z",
+      expectedNewTotal: 79.15,
+      expectedOrderTotal: 42,
+    });
+  });
+
+  it("opens from the 409's preview, post-edit order total first, and asks for no other preview", () => {
+    openEdit();
+    expect(screen.getByTestId("ufo-order-total")).toHaveTextContent(
+      "Order total with your edit $99.00",
+    );
+    expect(dryRun).not.toHaveBeenCalled();
+    // The preview hook's own answer (order total 64) is not what the sheet shows.
+    expect(screen.queryByText(/\$64\.00/)).not.toBeInTheDocument();
+    expect(commit()).toBeDisabled();
+  });
+
+  it("Keep all fires one dry run and shows orderTotalAfter and the lowered lines first", async () => {
+    openEdit();
+    keepAll();
+    expect(dryRun).not.toHaveBeenCalled(); // debounced
+    act(() => {
+      jest.advanceTimersByTime(400);
+    });
+    expect(dryRun).toHaveBeenCalledTimes(1);
+    expect(dryRun).toHaveBeenCalledWith({ [COLA]: "KEEP_INVOICE", [CHIPS]: "KEEP_INVOICE" });
+    await settle();
+    expect(screen.getByTestId("ufo-order-after")).toHaveTextContent("Order total $99.00 to $43.00");
+    expect(screen.getByTestId("ufo-order-lowered")).toHaveTextContent("Acme Cola 12");
+    const keys = screen.getAllByTestId(/^ufo-line-/).map((el) => el.dataset.testid);
+    expect(keys).toEqual([`ufo-line-${COLA}`, `ufo-line-${CHIPS}`]);
+  });
+
+  it("Confirm is disabled until the preview matches the current choices", async () => {
+    openEdit();
+    keepAll();
+    expect(commit()).toBeDisabled(); // answered, but no preview for these choices yet
+    act(() => {
+      jest.advanceTimersByTime(400);
+    });
+    expect(commit()).toBeDisabled(); // the dry run is in flight
+    await settle();
+    expect(commit()).toBeEnabled();
+    fireEvent.click(within(line(COLA)).getByRole("radio", { name: "Use order" }));
+    expect(commit()).toBeDisabled(); // the shown preview is for the old choices
+    act(() => {
+      jest.advanceTimersByTime(400);
+    });
+    await settle();
+    expect(dryRun).toHaveBeenCalledTimes(2);
+    expect(commit()).toBeEnabled();
+  });
+
+  it("Confirm sends the dry run's four values", async () => {
+    const onCommit = jest.fn();
+    openEdit({ onCommit });
+    keepAll();
+    act(() => {
+      jest.advanceTimersByTime(400);
+    });
+    await settle();
+    fireEvent.click(commit());
+    expect(onCommit).toHaveBeenCalledTimes(1);
+    expect(onCommit).toHaveBeenCalledWith({
+      choices: { [COLA]: "KEEP_INVOICE", [CHIPS]: "KEEP_INVOICE" },
+      expectedUpdatedAt: "2026-12-04T01:05:00.000Z",
+      expectedNewTotal: 80.5,
+      expectedOrderTotal: 43,
+    });
+  });
+
+  it("a dry run that would be refused keeps Confirm off and says why in fixed words", async () => {
+    dryRun.mockImplementationOnce(
+      (choices) =>
+        new Promise((res) => {
+          resolvers.push(() =>
+            res({ ...dryResult(choices), wouldRefuse: "UPDATE_FROM_ORDER_NOT_ALLOWED" as never }),
+          );
+        }),
+    );
+    openEdit();
+    keepAll();
+    act(() => {
+      jest.advanceTimersByTime(400);
+    });
+    await settle();
+    expect(commit()).toBeDisabled();
+    expect(screen.queryByText("RAW")).not.toBeInTheDocument();
+  });
+
+  it("a stale confirm brings a fresh preview in place and keeps the choices", async () => {
+    const { rerender } = openEdit();
+    keepAll();
+    act(() => {
+      jest.advanceTimersByTime(400);
+    });
+    await settle();
+    const fresh = {
+      ...dryResult({ [COLA]: "KEEP_INVOICE", [CHIPS]: "KEEP_INVOICE" }).invoicePreview,
+    };
+    rerender(
+      <UpdateFromOrderSheet
+        invoiceId="inv-1"
+        open
+        onClose={onClose}
+        onCommit={jest.fn()}
+        edit={{ initialPreview: initial(), dryRun }}
+        error={err409("UPDATE_FROM_ORDER_STALE", {
+          invoicePreview: { ...fresh, newInvoiceTotal: 81, updatedAt: "2026-12-04T01:09:00.000Z" },
+        })}
+      />,
+    );
+    expect(within(line(COLA)).getByRole("radio", { name: "Keep invoice" })).toBeChecked();
+    expect(screen.getByTestId("ufo-invoice-total")).toHaveTextContent("$81.00");
+    expect(commit()).toBeEnabled();
+  });
+
+  it("a failed dry run offers Try again and a retry prices the same choices", async () => {
+    dryRun.mockImplementationOnce(() => Promise.reject(err409("SOMETHING")));
+    openEdit();
+    keepAll();
+    act(() => {
+      jest.advanceTimersByTime(400);
+    });
+    await settle();
+    expect(commit()).toBeDisabled();
+    act(() => {
+      jest.advanceTimersByTime(2000);
+    });
+    expect(dryRun).toHaveBeenCalledTimes(1); // no retry loop on its own
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    act(() => {
+      jest.advanceTimersByTime(400);
+    });
+    await settle();
+    expect(dryRun).toHaveBeenCalledTimes(2);
+    expect(commit()).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+  });
+
+  it("the new order total shows even when no line is lowered (a raised line)", async () => {
+    dryRun.mockImplementationOnce(
+      (choices) =>
+        new Promise((res) => {
+          resolvers.push(() => {
+            const r = dryResult(choices);
+            res({
+              ...r,
+              invoicePreview: {
+                ...r.invoicePreview,
+                rows: r.invoicePreview.rows.map((x) => ({ ...x, lowersOrderLine: false })),
+              },
+            });
+          });
+        }),
+    );
+    openEdit();
+    keepAll();
+    act(() => {
+      jest.advanceTimersByTime(400);
+    });
+    await settle();
+    expect(screen.getByTestId("ufo-order-after")).toHaveTextContent("Order total $99.00 to $43.00");
+    expect(screen.queryByTestId("ufo-order-lowered")).not.toBeInTheDocument();
+  });
+
+  it("a stale confirm whose fresh preview has no totals is priced again by a dry run", async () => {
+    const { rerender } = openEdit();
+    keepAll();
+    act(() => {
+      jest.advanceTimersByTime(400);
+    });
+    await settle();
+    expect(dryRun).toHaveBeenCalledTimes(1);
+    const bare = { ...dryResult({}).invoicePreview, newInvoiceTotal: null, orderTotalAfter: null };
+    rerender(
+      <UpdateFromOrderSheet
+        invoiceId="inv-1"
+        open
+        onClose={onClose}
+        onCommit={jest.fn()}
+        edit={{ initialPreview: initial(), dryRun }}
+        error={err409("UPDATE_FROM_ORDER_STALE", { invoicePreview: bare })}
+      />,
+    );
+    expect(commit()).toBeDisabled();
+    act(() => {
+      jest.advanceTimersByTime(400);
+    });
+    await settle();
+    expect(dryRun).toHaveBeenCalledTimes(2);
+    expect(commit()).toBeEnabled();
+  });
+
+  it("a dry run that would be refused says so in the sheet's fixed words", async () => {
+    dryRun.mockImplementationOnce(
+      (choices) =>
+        new Promise((res) => {
+          resolvers.push(() =>
+            res({ ...dryResult(choices), wouldRefuse: "ORDER_INVOICES_NEED_REVIEW" as never }),
+          );
+        }),
+    );
+    openEdit();
+    keepAll();
+    act(() => {
+      jest.advanceTimersByTime(400);
+    });
+    await settle();
+    expect(
+      screen.getByText(
+        "These choices still leave the invoice out of step with the order. Change a choice, or close and edit the order.",
+      ),
+    ).toBeInTheDocument();
+    expect(commit()).toBeDisabled();
+  });
+
+  // R-1544 note 10: the dry run's wouldRefuse is the code the real save would get; each gets plain words and keeps Confirm off.
+  it.each([
+    [
+      "UPDATE_FROM_ORDER_CHOICE_MISSING",
+      "Choose Keep or Use order for every line to see the new total.",
+    ],
+    ["UPDATE_FROM_ORDER_NOT_ALLOWED", "This invoice can't be updated from the order right now."],
+  ])("a dry run that would be refused with %s says it in plain words", async (code, words) => {
+    dryRun.mockImplementationOnce(
+      (choices) =>
+        new Promise((res) => {
+          resolvers.push(() => res({ ...dryResult(choices), wouldRefuse: code as never }));
+        }),
+    );
+    openEdit();
+    keepAll();
+    act(() => {
+      jest.advanceTimersByTime(400);
+    });
+    await settle();
+    expect(screen.getByText(words)).toBeInTheDocument();
+    expect(commit()).toBeDisabled();
+  });
+
+  // lens-1207 (C2b): nothing to choose and the server does not say in step. One dry run with no choices prices it, then the
+  // one confirm saves with that dry run's four values. The reason line stands in for the dead-end "already matches".
+  it.each([
+    ["the server says out of step", true],
+    ["the field is missing", undefined],
+  ])(
+    "lens-1207: nothing to choose and %s: one dry run with {}, then Update invoice and save",
+    async (_n, v) => {
+      mockRows = "match";
+      mockOutOfStep = v;
+      const onCommit = jest.fn();
+      openEdit({ onCommit, commitLabel: "Update invoice and save" });
+      expect(screen.queryByText("This invoice already matches its order.")).not.toBeInTheDocument();
+      expect(screen.getByTestId("ufo-nothing-to-choose")).toHaveTextContent(
+        "The amounts already match the order. Update the invoice to finish bringing it in step.",
+      );
+      const save = screen.getByRole("button", { name: "Update invoice and save" });
+      expect(save).toBeDisabled(); // not before the dry run settles
+      expect(dryRun).not.toHaveBeenCalled(); // debounced
+      act(() => {
+        jest.advanceTimersByTime(400);
+      });
+      expect(dryRun).toHaveBeenCalledTimes(1);
+      expect(dryRun).toHaveBeenCalledWith({});
+      await settle();
+      expect(dryRun).toHaveBeenCalledTimes(1);
+      expect(save).toBeEnabled();
+      fireEvent.click(save);
+      expect(onCommit).toHaveBeenCalledTimes(1);
+      expect(onCommit).toHaveBeenCalledWith({
+        choices: {},
+        expectedUpdatedAt: "2026-12-04T01:05:00.000Z",
+        expectedNewTotal: 80.5,
+        expectedOrderTotal: 43,
+      });
+    },
+  );
+
+  it("lens-1207: nothing to choose and the server says in step: it says so, no dry run, Close only", () => {
+    mockRows = "match";
+    mockOutOfStep = false;
+    openEdit({ commitLabel: "Update invoice and save" });
+    act(() => {
+      jest.advanceTimersByTime(400);
+    });
+    expect(screen.getByText("This invoice already matches its order.")).toBeInTheDocument();
+    expect(dryRun).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Update invoice and save" })).toBeNull();
+  });
+
+  // R-1544 note 11 (quick-1430): a refusal whose plan is only MATCH and a hand-added fee, with the server saying in step, must not
+  // say "already matches" (it contradicts the refusal). It names the one real next step, and offers nothing to press but Close.
+  it("note 11: only MATCH and KEPT_FEE rows with outOfStep false: the fee sentence, Close only, no dry run", () => {
+    mockRows = "feeOnly";
+    mockOutOfStep = false;
+    openEdit({ commitLabel: "Update invoice and save" });
+    act(() => {
+      jest.advanceTimersByTime(400);
+    });
+    expect(screen.getByTestId("ufo-fee-only")).toHaveTextContent(
+      "This invoice has a charge added by hand that order changes can't update. Change the invoice itself.",
+    );
+    expect(screen.queryByText("This invoice already matches its order.")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Update invoice and save" })).toBeNull();
+    // the footer says Close, not Cancel (the dialog's own X is the other Close)
+    expect(screen.getAllByRole("button", { name: "Close" })).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(dryRun).not.toHaveBeenCalled();
+  });
+
+  it("shows the working state while a dry run is in flight, and Saving… while the save runs", async () => {
+    const { rerender } = openEdit();
+    keepAll();
+    act(() => {
+      jest.advanceTimersByTime(400);
+    });
+    expect(screen.getByTestId("ufo-invoice-total")).toHaveTextContent("Working out the new total");
+    await settle();
+    rerender(
+      <UpdateFromOrderSheet
+        invoiceId="inv-1"
+        open
+        onClose={onClose}
+        onCommit={jest.fn()}
+        edit={{ initialPreview: initial(), dryRun }}
+        busy
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled();
+  });
+
+  it("Keep all invoice figures is offered only when a line differs", () => {
+    mockRows = "groups";
+    openEdit({ edit: undefined, onCommit: undefined });
+    expect(
+      screen.queryByRole("button", { name: "Keep all invoice figures" }),
+    ).not.toBeInTheDocument();
   });
 });
