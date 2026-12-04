@@ -176,6 +176,8 @@ export default function CreditNoteDetailPage() {
   const voidPreview = useVoidPreview(id, !!cn && cn.status !== "VOID");
   const backingReturn =
     cn && cn.status !== "VOID" ? (voidPreview.data?.backingReturn ?? null) : null;
+  // L3: hold Edit and Void until the preview settles (an error settles it), so they never flash and vanish.
+  const previewSettled = !voidPreview.isLoading;
   const undoAccess = useUndoReturnAccess();
 
   React.useEffect(() => {
@@ -287,7 +289,7 @@ export default function CreditNoteDetailPage() {
             ) : (
               <span className="text-sm text-navy/70">{UNDO_ACCESS_COPY[undoAccess]}</span>
             ))}
-          {status !== "VOID" && !backingReturn && (
+          {status !== "VOID" && !backingReturn && previewSettled && (
             <Button
               size="sm"
               variant="secondary"
@@ -301,6 +303,7 @@ export default function CreditNoteDetailPage() {
             <>
               <Button
                 size="sm"
+                variant={backingReturn ? "secondary" : undefined}
                 leftIcon={<Receipt className="h-4 w-4" />}
                 onClick={() => setIsApplyOpen(true)}
                 disabled={!canApply}
@@ -312,7 +315,7 @@ export default function CreditNoteDetailPage() {
               >
                 Apply to invoice
               </Button>
-              {!backingReturn && (
+              {!backingReturn && previewSettled && (
                 <Button
                   size="sm"
                   variant="danger-outline"

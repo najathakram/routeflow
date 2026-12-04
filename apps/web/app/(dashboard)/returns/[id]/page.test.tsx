@@ -177,6 +177,19 @@ describe("ReturnDetailPage (#2406)", () => {
     expect(screen.queryByRole("button", { name: "Undo this return" })).not.toBeInTheDocument();
   });
 
+  // m8 pin: a held INLINE return (stock never moved, no memo yet) can still be undone.
+  it("INLINE RECEIVED, held DRIVER_CAP, no memo: OPERATOR sees 'Undo this return'", async () => {
+    mockReturn = {
+      ...baseReturn,
+      kind: "INLINE",
+      status: "RECEIVED",
+      holdReason: "DRIVER_CAP",
+      refundAmount: 708,
+    } as unknown as Return;
+    renderWithProviders(<ReturnDetailPage />);
+    expect(await screen.findByRole("button", { name: "Undo this return" })).toBeEnabled();
+  });
+
   // SA 01:19Z: a $0.00 capture mints no memo and stays RECEIVED (issueCredit returns null): never billed, nothing to undo.
   it("INLINE closed at 0.00 with no memo: no 'Undo this return'", async () => {
     mockReturn = {

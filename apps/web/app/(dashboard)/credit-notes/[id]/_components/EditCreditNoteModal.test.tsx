@@ -337,7 +337,7 @@ describe("EditCreditNoteModal (#2648 / SA-535(c))", () => {
     await user.click(dialog.getByRole("button", { name: "Continue" }));
 
     expect(await screen.findByText(/This credit came from return/)).toBeInTheDocument();
-    expect(await screen.findByRole("button", { name: "Undo this return" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "Undo" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Void and issue new" })).not.toBeInTheDocument();
     expect(screen.queryByTestId("reissue-refusal")).not.toBeInTheDocument();
     expect(screen.queryByText(/RAW SERVER TEXT/)).not.toBeInTheDocument();

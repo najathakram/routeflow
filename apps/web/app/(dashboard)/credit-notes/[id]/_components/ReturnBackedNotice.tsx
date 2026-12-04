@@ -46,7 +46,7 @@ export function ReturnBackedNotice({
         <p>To undo it, contact support.</p>
       ) : access === "allowed" ? (
         <Button className="w-full" onClick={() => setUndoing(true)}>
-          Undo this return
+          Undo
         </Button>
       ) : (
         <p>{UNDO_ACCESS_COPY[access]}</p>
@@ -57,6 +57,7 @@ export function ReturnBackedNotice({
           onClose={() => setUndoing(false)}
           returnId={backingReturn.id}
           creditNoteId={creditNoteId}
+          from="memo"
         />
       )}
     </div>

@@ -22,12 +22,15 @@ jest.mock("@/lib/api/returns", () => ({
   }),
 }));
 let mockPreview: any;
+let mockPreviewError = false;
+const mockRefetchPreview = jest.fn();
 jest.mock("@/lib/api/credit-notes", () => ({
   ...jest.requireActual("@/lib/api/credit-notes"),
   useVoidPreview: (_id: string, enabled: boolean) => ({
     data: enabled ? mockPreview : undefined,
     isLoading: false,
-    isError: false,
+    isError: mockPreviewError,
+    refetch: mockRefetchPreview,
   }),
 }));
 
@@ -70,6 +73,7 @@ describe("UndoReturnSheet (B1660 PR-1)", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockReturn = inlineReturn();
+    mockPreviewError = false;
     mockPreview = { refusal: null, refusalCode: null, restoresTotal: 0, invoices: [] };
   });
 
@@ -155,6 +159,43 @@ describe("UndoReturnSheet (B1660 PR-1)", () => {
     expect(sheet.queryByText(/will owe/)).not.toBeInTheDocument();
   });
 
+  it("M2: an uncoded 400 on an already cancelled return: 'This return was already undone.', Close exit, no toast", async () => {
+    post.mockRejectedValueOnce({
+      response: { status: 400, data: { message: "Return is already cancelled" } },
+    });
+    mockRefetchReturn.mockResolvedValue({ data: inlineReturn({ status: "CANCELLED" }) });
+    const user = userEvent.setup();
+    openSheet();
+    const sheet = within(await screen.findByRole("dialog"));
+    await user.click(sheet.getByRole("button", { name: "Undo return" }));
+    expect(await sheet.findByText("This return was already undone.")).toBeInTheDocument();
+    expect(sheet.getByTestId("undo-exit-close")).toBeInTheDocument();
+    expect(sheet.queryByRole("button", { name: "Undo return" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Couldn't undo this return/)).not.toBeInTheDocument();
+  });
+
+  it("m4: no memo on the return: the success toast is just 'Undone.'", async () => {
+    mockReturn = inlineReturn({ creditNote: undefined, creditNoteId: undefined });
+    post.mockResolvedValue({ data: { id: "r1", status: "CANCELLED" } });
+    const user = userEvent.setup();
+    openSheet();
+    const sheet = within(await screen.findByRole("dialog"));
+    await user.click(sheet.getByRole("button", { name: "Undo return" }));
+    expect(await screen.findByText("Undone.")).toBeInTheDocument();
+  });
+
+  it("L1: the void preview errors: primary disabled, 'Couldn't load what this changes.' alert, Try again refetches", async () => {
+    mockPreviewError = true;
+    mockPreview = undefined;
+    const user = userEvent.setup();
+    openSheet();
+    const sheet = within(await screen.findByRole("dialog"));
+    expect(sheet.getByRole("button", { name: "Undo return" })).toBeDisabled();
+    expect(sheet.getByRole("alert")).toHaveTextContent("Couldn't load what this changes.");
+    await user.click(sheet.getByRole("button", { name: "Try again" }));
+    expect(mockRefetchPreview).toHaveBeenCalledTimes(1);
+  });
+
   it("confirm posts POST /returns/inline/r1/cancel exactly once on a double click; success toast 'Undone. $708.00 credit taken back.'", async () => {
     let resolve!: (v: unknown) => void;
     post.mockReturnValue(new Promise((r) => (resolve = r)));
@@ -210,8 +251,19 @@ describe("UndoReturnSheet (B1660 PR-1)", () => {
     ).toBeInTheDocument();
     expect(sheet.getByRole("link", { name: "See where it was used" })).toHaveAttribute(
       "href",
-      "/invoices/inv-9",
+      "/credit-notes/cn-1",
     );
+    view.unmount();
+
+    // M3: from the memo page the credit's use is already on screen, so the exit is Close.
+    post.mockRejectedValueOnce(coded(400, "RETURN_CREDIT_CONSUMED"));
+    view = renderWithProviders(
+      <UndoReturnSheet open onClose={jest.fn()} returnId="r1" creditNoteId="cn-1" from="memo" />,
+    );
+    sheet = within(await screen.findByRole("dialog"));
+    await user.click(sheet.getByRole("button", { name: "Undo credit memo" }));
+    expect(await sheet.findByTestId("undo-exit-close")).toBeInTheDocument();
+    expect(sheet.queryByRole("link", { name: "See where it was used" })).not.toBeInTheDocument();
     view.unmount();
 
     // 409 RETURN_CANCEL_RETRY: 'Try again' re-posts.

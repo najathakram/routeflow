@@ -13,6 +13,7 @@ jest.mock("@/lib/api-client", () => ({
   apiClient: { get: jest.fn().mockResolvedValue({ data: {} }), post: jest.fn() },
 }));
 let mockPreview: any;
+let mockPending = false;
 jest.mock("@/lib/api/credit-notes", () => ({
   ...jest.requireActual("@/lib/api/credit-notes"),
   useCreditNote: () => ({
@@ -32,7 +33,7 @@ jest.mock("@/lib/api/credit-notes", () => ({
     isError: false,
   }),
   useApplyCreditNote: () => ({ mutate: jest.fn(), isPending: false }),
-  useVoidPreview: () => ({ data: mockPreview, isLoading: false, isError: false }),
+  useVoidPreview: () => ({ data: mockPreview, isLoading: mockPending, isError: false }),
 }));
 jest.mock("@/lib/api/invoices", () => ({
   ...jest.requireActual("@/lib/api/invoices"),
@@ -56,7 +57,10 @@ const backedBy = (kind: "INLINE" | "STANDARD") => ({
 });
 
 describe("Credit memo page, return-backed (B1660 PR-1)", () => {
-  beforeEach(() => seedSession("OPERATOR"));
+  beforeEach(() => {
+    mockPending = false;
+    seedSession("OPERATOR");
+  });
   afterEach(() => seedSession(null));
 
   it("INLINE return-backed memo: header shows 'Undo' and 'From return RET-7'; no 'Edit', no 'Void'", async () => {
@@ -64,6 +68,10 @@ describe("Credit memo page, return-backed (B1660 PR-1)", () => {
     renderWithProviders(<CreditNoteDetailPage />);
     expect(await screen.findByRole("button", { name: "Undo" })).toBeEnabled();
     expect(screen.getByText(/From return/)).toBeInTheDocument();
+    // m6: Undo is the one primary; Apply to invoice steps down to secondary.
+    expect(screen.getAllByRole("button", { name: "Apply to invoice" })[0].className).not.toContain(
+      "bg-accent-strong",
+    );
     expect(screen.getByRole("link", { name: "RET-7" })).toHaveAttribute("href", "/returns/ret-7");
     expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Void" })).not.toBeInTheDocument();
@@ -76,6 +84,30 @@ describe("Credit memo page, return-backed (B1660 PR-1)", () => {
     expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Void" })).not.toBeInTheDocument();
+  });
+
+  it("L3: while the preview is pending, neither Edit nor Void shows; once settled with no return, both do", async () => {
+    mockPending = true;
+    mockPreview = undefined;
+    const view = renderWithProviders(<CreditNoteDetailPage />);
+    expect(
+      (await screen.findAllByRole("button", { name: "Apply to invoice" })).length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Void" })).not.toBeInTheDocument();
+    view.unmount();
+
+    mockPending = false;
+    mockPreview = {
+      refusal: null,
+      refusalCode: null,
+      restoresTotal: 0,
+      invoices: [],
+      backingReturn: null,
+    };
+    renderWithProviders(<CreditNoteDetailPage />);
+    expect(await screen.findByRole("button", { name: "Edit" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Void" })).toBeInTheDocument();
   });
 
   it("a memo with no return keeps Edit and Void (control)", async () => {

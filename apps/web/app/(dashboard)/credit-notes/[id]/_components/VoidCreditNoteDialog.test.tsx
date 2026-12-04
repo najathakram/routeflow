@@ -140,7 +140,7 @@ describe("VoidCreditNoteDialog (#2418 U1)", () => {
       if (code) {
         // B1660: the return-backed notice and its real exit, not the bare "change it from the return" toast.
         expect(await screen.findByText(/This credit came from return/)).toBeInTheDocument();
-        expect(await screen.findByRole("button", { name: "Undo this return" })).toBeEnabled();
+        expect(await screen.findByRole("button", { name: "Undo" })).toBeEnabled();
         expect(
           screen.queryByText(CREDIT_NOTE_ERROR_COPY[API_ERROR_CODES.CREDIT_NOTE_RETURN_BACKED]),
         ).not.toBeInTheDocument();
@@ -204,11 +204,14 @@ describe("VoidCreditNoteDialog (#2418 U1)", () => {
       const dialog = within(await screen.findByRole("dialog"));
       expect(await dialog.findByText(/This credit came from return/)).toBeInTheDocument();
       expect(dialog.getByRole("link", { name: "RET-7" })).toHaveAttribute("href", "/returns/ret-7");
-      expect(await dialog.findByRole("button", { name: "Undo this return" })).toBeEnabled();
+      expect(await dialog.findByRole("button", { name: "Undo" })).toBeEnabled();
       expect(dialog.queryByRole("button", { name: "Void credit note" })).not.toBeInTheDocument();
       expect(dialog.queryByTestId("void-reason")).not.toBeInTheDocument();
       expect(dialog.queryByTestId("void-refusal")).not.toBeInTheDocument();
       expect(screen.queryByText(/RAW SERVER TEXT/)).not.toBeInTheDocument();
+      // Memo side: the sheet opens from="memo", so it reads "Undo credit memo ...?".
+      await userEvent.setup().click(dialog.getByRole("button", { name: "Undo" }));
+      expect(await screen.findByRole("heading", { name: /^Undo credit memo/ })).toBeInTheDocument();
     });
 
     it.each([["ORDERS"], ["FINANCE"]])(
@@ -220,7 +223,7 @@ describe("VoidCreditNoteDialog (#2418 U1)", () => {
         expect(
           await screen.findByText("Ask your manager to undo this return."),
         ).toBeInTheDocument();
-        expect(screen.queryByRole("button", { name: "Undo this return" })).not.toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
       },
     );
 
@@ -229,7 +232,7 @@ describe("VoidCreditNoteDialog (#2418 U1)", () => {
       previewData = backed("INLINE");
       openDialog();
       expect(await screen.findByText("Contact support to undo this return.")).toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: "Undo this return" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
     });
 
     it("return-backed STANDARD: line plus 'To undo it, contact support.', no Undo button", async () => {
@@ -238,7 +241,7 @@ describe("VoidCreditNoteDialog (#2418 U1)", () => {
       const dialog = within(await screen.findByRole("dialog"));
       expect(await dialog.findByText(/This credit came from return/)).toBeInTheDocument();
       expect(dialog.getByText("To undo it, contact support.")).toBeInTheDocument();
-      expect(dialog.queryByRole("button", { name: "Undo this return" })).not.toBeInTheDocument();
+      expect(dialog.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
       expect(dialog.queryByRole("button", { name: "Void credit note" })).not.toBeInTheDocument();
     });
   });
