@@ -352,6 +352,44 @@ describe("a 403 from the memo routes (ORDERS and FINANCE both required)", () => 
   });
 });
 
+describe("a plan-gate 403 from the memo routes (SA ruling, memo plan-gate copy)", () => {
+  const PLAN = "Credit memos aren't included in your current plan.";
+  const gate = (code: string) => ({
+    response: {
+      status: 403,
+      data: { code, flag: "flag.credit_notes", message: "server text, never shown" },
+    },
+  });
+
+  it("a saved memo refused by the plan gate says credit memos are not in the plan", async () => {
+    renderForm();
+    await addProduct();
+    mockCreateMutate.mockImplementationOnce((_body, opts) => opts.onError(gate("PLAN_GATE")));
+    fireEvent.click(giveButton());
+    expect(screen.getByRole("alert").textContent).toBe(PLAN);
+    expect(screen.queryByText(/Returns are not enabled/)).toBeNull();
+  });
+
+  it("a quote refused by the plan gate says the same", async () => {
+    renderForm();
+    mockQuoteMutate.mockImplementation((_dto, opts) => opts?.onError?.(gate("PLAN_GATE")));
+    await addProduct();
+    expect(screen.getByText(PLAN)).toBeTruthy();
+    expect(screen.queryByText(/Returns are not enabled/)).toBeNull();
+  });
+
+  it("PLAN_GATE_UNAVAILABLE (the gate service is down) is not worded as a plan refusal", async () => {
+    renderForm();
+    await addProduct();
+    mockCreateMutate.mockImplementationOnce((_body, opts) =>
+      opts.onError(gate("PLAN_GATE_UNAVAILABLE")),
+    );
+    fireEvent.click(giveButton());
+    expect(screen.queryByText(PLAN)).toBeNull();
+    expect(screen.queryByText("server text, never shown")).toBeNull();
+  });
+});
+
 describe("test 6: already credited in full", () => {
   it("is flagged and needs a typed reason before it can be saved", async () => {
     nextQuote = () => memoQuote({}, { leftToCredit: 0 });

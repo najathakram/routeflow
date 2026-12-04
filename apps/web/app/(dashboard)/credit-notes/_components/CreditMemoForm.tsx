@@ -26,22 +26,31 @@ import { useCustomer, useCustomers } from "@/lib/api/customers";
 import type { useInlineReturnQuote } from "@/lib/api/inline-returns";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
 import { fmt } from "@/lib/formatting";
+import { parsePlanGate } from "@/lib/plan-gate";
 import {
   InlineReturnSection,
   type InlineReturnSectionState,
 } from "../../returns/_components/InlineReturnSection";
 import { CreditAmountPane } from "./CreditAmountPane";
 
-/** The server's own over-the-price refusal (the credit price typed above what was quoted) reads like the form's line. */
+/** The memo routes' own refusals, worded as the form's lines (never the server's text, never "returns"): the credit price
+ *  typed above what was quoted, and the plan gate (the memo routes' only plan refusal is flag.credit_notes). */
 const OVER_CAP_CODE = "RETURN_CREDIT_OVER_CAP";
 const RAISE_REFUSED = "You can lower this price, not raise it. To give more, use Just an amount.";
-function asRaiseRefusal(err: unknown): unknown {
-  const res = (err as { response?: { data?: { code?: string } } } | undefined)?.response;
-  if (res?.data?.code !== OVER_CAP_CODE) return err;
-  return {
+const PLAN_REFUSED = "Credit memos aren't included in your current plan.";
+function asMemoRefusal(err: unknown): unknown {
+  const res = (err as { response?: { status?: number; data?: { code?: string } } } | undefined)
+    ?.response;
+  const worded = (code: string | undefined, message: string) => ({
     ...(err as object),
-    response: { ...res, data: { ...res.data, message: RAISE_REFUSED } },
-  };
+    response: { ...res, status: 400, data: { ...res?.data, code, message } },
+  });
+  const gate = parsePlanGate(err);
+  if (gate && gate.code !== API_ERROR_CODES.PLAN_GATE_UNAVAILABLE) {
+    return worded(undefined, PLAN_REFUSED);
+  }
+  if (res?.data?.code === OVER_CAP_CODE) return worded(OVER_CAP_CODE, RAISE_REFUSED);
+  return err;
 }
 
 /** Which doors this user may use: Products needs Orders and Finance, "Just an amount" needs Finance. */
@@ -165,7 +174,7 @@ export function CreditMemoForm({
     mutate: (dto: object, opts?: { onError?: (err: unknown) => void }) =>
       (memoQuote.mutate as (d: object, o?: object) => void)(
         { ...dto, reason: reasonRef.current },
-        opts && { ...opts, onError: (err: unknown) => opts.onError?.(asRaiseRefusal(err)) },
+        opts && { ...opts, onError: (err: unknown) => opts.onError?.(asMemoRefusal(err)) },
       ),
   } as unknown as ReturnType<typeof useInlineReturnQuote>;
 
@@ -238,7 +247,7 @@ export function CreditMemoForm({
             returnKey.current = "";
             setRefused(data.productId ? [...(refused ?? []), data.productId] : null);
           }
-          setError(extractRefusalMessage(asRaiseRefusal(err)));
+          setError(extractRefusalMessage(asMemoRefusal(err)));
         },
       },
     );
