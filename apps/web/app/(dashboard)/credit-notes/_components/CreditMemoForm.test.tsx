@@ -1342,3 +1342,119 @@ describe("'Credit specific lines': the save carries the picked lines", () => {
     expect(mockCnMutate.mock.calls[0][0].items).toBeUndefined();
   });
 });
+
+// ─── r2-a BETA (#5061): switching the invoice is not a dead end and never drops typed lines in silence ─────────
+describe("r2-a BETA: switching the invoice A to B to an order-less C", () => {
+  const optionNames = () => Array.from(forInvoice().options).map((o) => o.textContent ?? "");
+
+  it("the invoice the form was opened from stays in the list after a switch, so it can be picked again", async () => {
+    seedInvoice([invLine()], [INV104, INV105, INV_NOSTOCK]);
+    renderForm({ invoice: { id: "inv-1", invoiceNumber: "INV-104", orderId: "order-1" } });
+    await addProduct("Widget");
+    fireEvent.change(forInvoice(), { target: { value: "inv-2" } });
+    wait(DEBOUNCE);
+    expect(optionNames()).toContain("INV-104");
+    fireEvent.change(forInvoice(), { target: { value: "inv-1" } });
+    expect(forInvoice().value).toBe("inv-1");
+  });
+
+  it("switching to an order-less invoice does not drop the typed lines in silence", async () => {
+    seedInvoice([invLine()], [INV104, INV105, INV_NOSTOCK]);
+    renderForm({ invoice: { id: "inv-1", invoiceNumber: "INV-104", orderId: "order-1" } });
+    await addProduct("Widget");
+    fireEvent.change(forInvoice(), { target: { value: "inv-2" } });
+    wait(DEBOUNCE);
+    fireEvent.change(forInvoice(), { target: { value: "inv-3" } });
+    wait(DEBOUNCE);
+    // said where the eye is (R-1614): one status line under "For invoice"
+    expect(screen.getByText(/Your product lines are kept/).getAttribute("role")).toBe("status");
+  });
+
+  it("no hint about another invoice's lines is left on screen under an order-less invoice", async () => {
+    seedInvoice([invLine()], [INV104, INV105, INV_NOSTOCK]);
+    renderForm({ invoice: { id: "inv-1", invoiceNumber: "INV-104", orderId: "order-1" } });
+    await addProduct("Widget");
+    fireEvent.change(forInvoice(), { target: { value: "inv-2" } });
+    wait(DEBOUNCE);
+    fireEvent.change(forInvoice(), { target: { value: "inv-3" } });
+    wait(DEBOUNCE);
+    expect(screen.queryAllByTestId(/^invoice-line-/)).toHaveLength(0);
+    expect(screen.queryByText(/A line on INV-105/)).toBeNull();
+  });
+});
+
+// ─── R-1614 (#5061 BETA FAIL, plan-w1504): the typed lines and the opened invoice belong to the form ─────────────
+describe("R-1614: lines and the opened invoice survive every switch", () => {
+  const KEPT_ORDERLESS =
+    "Your product lines are kept. To credit them, pick an invoice with stock, or None.";
+  const KEPT_MANUAL = "Your product lines are kept. Switch back to Products to credit them.";
+  const openFromA = () =>
+    renderForm({ invoice: { id: "inv-1", invoiceNumber: "INV-104", orderId: "order-1" } });
+
+  it("T1: open from INV-A, pick INV-B: INV-A is still offered, and picking it again shows its list", () => {
+    seedInvoice([invLine()], [INV104, INV105, INV_NOSTOCK]);
+    openFromA();
+    wait(DEBOUNCE);
+    fireEvent.change(forInvoice(), { target: { value: "inv-2" } });
+    wait(DEBOUNCE);
+    const names = Array.from(forInvoice().options).map((o) => o.textContent);
+    expect(names.filter((n) => n === "INV-104")).toHaveLength(1); // offered once, never twice
+    expect(names.indexOf("INV-104")).toBeLessThan(names.indexOf("INV-105")); // the opened one first
+    fireEvent.change(forInvoice(), { target: { value: "inv-1" } });
+    wait(DEBOUNCE);
+    expect(screen.getByTestId("invoice-line-ii-1").textContent).toMatch(/Widget.*up to 3/);
+  });
+
+  it("T2: Widget typed, then an order-less invoice: the lines are kept and said so, no stale hint; INV-A again shows them", async () => {
+    seedInvoice([invLine()], [INV104, INV105, INV_NOSTOCK]);
+    openFromA();
+    await addProduct("Widget");
+    fireEvent.change(forInvoice(), { target: { value: "inv-3" } });
+    wait(DEBOUNCE);
+    expect(screen.getByText(KEPT_ORDERLESS).getAttribute("role")).toBe("status");
+    expect(screen.queryByText(/A line on/)).toBeNull();
+    expect(screen.queryAllByTestId(/^invoice-line-/)).toHaveLength(0);
+    fireEvent.change(forInvoice(), { target: { value: "inv-1" } });
+    wait(DEBOUNCE);
+    fireEvent.click(mode("Products"));
+    expect(screen.getAllByLabelText(/back on the shelf/i)).toHaveLength(1);
+    expect(screen.queryByText(KEPT_ORDERLESS)).toBeNull();
+    expect(screen.queryByText(KEPT_MANUAL)).toBeNull();
+  });
+
+  it("T3: Products, then Just an amount, then Products keeps the lines; in between the manual sentence shows", async () => {
+    seedInvoice([invLine()]);
+    openFromA();
+    await addProduct("Widget");
+    fireEvent.click(mode("Just an amount"));
+    expect(screen.getByText(KEPT_MANUAL).getAttribute("role")).toBe("status");
+    expect(screen.queryByText(KEPT_ORDERLESS)).toBeNull();
+    fireEvent.click(mode("Products"));
+    wait(DEBOUNCE);
+    expect(screen.getAllByLabelText(/back on the shelf/i)).toHaveLength(1);
+  });
+
+  it("no kept-lines sentence when nothing was typed", () => {
+    seedInvoice([invLine()]);
+    openFromA();
+    wait(DEBOUNCE);
+    fireEvent.click(mode("Just an amount"));
+    expect(screen.queryByText(KEPT_MANUAL)).toBeNull();
+    expect(screen.queryByText(KEPT_ORDERLESS)).toBeNull();
+  });
+
+  it("T4: in amount mode with kept lines, the save is the credit-note create and never the memo create", async () => {
+    seedInvoice([invLine()]);
+    openFromA();
+    await addProduct("Widget");
+    fireEvent.click(mode("Just an amount"));
+    fireEvent.change(screen.getByPlaceholderText("0.00"), { target: { value: "50" } });
+    fireEvent.change(screen.getByPlaceholderText(/reason/i), { target: { value: "Goodwill" } });
+    fireEvent.click(screen.getByRole("button", { name: /^continue$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^give credit$/i }));
+    expect(mockCnMutate).toHaveBeenCalledTimes(1);
+    expect(mockCnMutate.mock.calls[0][0]).toMatchObject({ invoiceId: "inv-1", amount: 50 });
+    expect(mockCnMutate.mock.calls[0][0].items).toBeUndefined();
+    expect(mockCreateMutate).not.toHaveBeenCalled();
+  });
+});

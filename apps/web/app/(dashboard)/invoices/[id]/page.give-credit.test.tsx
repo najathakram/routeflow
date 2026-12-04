@@ -107,7 +107,12 @@ describe("invoices/[id]: Give credit (B1660 PR-3c)", () => {
     expect(screen.getByTestId("memo-form")).toBeInTheDocument();
     const props = mockFormProps.mock.calls[mockFormProps.mock.calls.length - 1][0];
     expect(props.customer).toMatchObject({ id: "c1", businessName: "Acme Foods" });
-    expect(props.invoice).toEqual({ id: "inv-1", invoiceNumber: "INV-0014", orderId: "o1" });
+    expect(props.invoice).toEqual({
+      id: "inv-1",
+      invoiceNumber: "INV-0014",
+      orderId: "o1",
+      status: "SENT",
+    });
   });
 
   it("is disabled while the workspace is read-only", () => {
