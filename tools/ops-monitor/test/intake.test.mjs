@@ -24,6 +24,7 @@ import {
   verifySession,
 } from "../lib/auth.mjs";
 import {
+  ACKED_RETENTION_DAYS,
   INBOX_CAP,
   INBOX_MAX_BYTES,
   REPORTS_PER_DAY,
@@ -779,6 +780,104 @@ test("F1: a failed write is the inbox-full refusal, never an error, and leaves n
   assert.equal(u2.status, 507);
   assert.deepEqual(listAll(b.dir), [], "the half-stored picture is removed");
   assert.equal(b.store.usedBytes(), 0);
+});
+
+// ── F3: acknowledged reports and their pictures never fill the inbox for good ──────────────────
+// Sends a report with one picture until the byte cap refuses; returns the refusal.
+function fillToCap(store, clock, member = "tester-1") {
+  for (let i = 0; i < 50; i++) {
+    clock.t += 1000; // each report has its own time, so "oldest" is well defined
+    const up = store.saveUpload(member, pngOf(500));
+    if (up.status !== 201) return up;
+    const r = store.submitReport(member, good({ title: `Report ${i}`, files: [up.body.fileId] }));
+    if (r.status !== 201) return r;
+  }
+  throw new Error("the cap never refused");
+}
+const ackAll = (store) => {
+  const ids = store.listPull(null).reports.map((r) => r.id);
+  assert.equal(store.ack(ids), ids.length);
+  return ids;
+};
+
+test("F3: a full inbox takes new reports and pictures again once its reports are acknowledged", () => {
+  const { store, clock, dir } = mkStore({ maxBytes: 6000 });
+  assert.equal(fillToCap(store, clock).status, 507, "the inbox is full");
+  const ids = ackAll(store);
+  const before = listAll(dir).length;
+  clock.t += 1000;
+  const up = store.saveUpload("tester-1", pngOf(500));
+  assert.equal(up.status, 201, "a picture is taken again");
+  const r = store.submitReport("tester-1", good({ title: "After", files: [up.body.fileId] }));
+  assert.equal(r.status, 201, "a report is taken again");
+  assert.ok(bytesOnDisk(dir) <= 6000, "the cap still holds");
+  assert.equal(bytesOnDisk(dir), store.usedBytes(), "the running total matches the folder");
+  assert.ok(listAll(dir).length <= before, "room was made by removing, not by growing");
+  // the oldest acknowledged report went first, with both files of its picture
+  assert.equal(existsSync(join(dir, "reports", `${ids[0]}.json`)), false, "oldest report removed");
+  assert.equal(
+    store.listMine("tester-1").some((x) => x.id === ids[0]),
+    false,
+  );
+  assert.equal(
+    store.listMine("tester-1").some((x) => x.shortId === r.body.shortId),
+    true,
+  );
+});
+
+test("F3: only acknowledged reports are ever removed to make room", () => {
+  const { store, clock, dir } = mkStore({ maxBytes: 6000 });
+  assert.equal(fillToCap(store, clock).status, 507);
+  const stored = reportFiles(dir).length;
+  assert.equal(store.saveUpload("tester-1", pngOf(500)).status, 507, "still full, nothing acked");
+  assert.equal(store.submitReport("tester-1", good()).status, 507);
+  assert.equal(reportFiles(dir).length, stored, "no unacknowledged report was removed");
+  assert.equal(store.unackedCount(), stored);
+});
+
+test("F3: an acknowledged report and its pictures are removed after the retention window", () => {
+  const { store, clock, dir } = mkStore({ maxBytes: 1_000_000 });
+  const up = store.saveUpload("tester-1", pngOf(500));
+  store.submitReport("tester-1", good({ title: "Old", files: [up.body.fileId] }));
+  const [oldId] = ackAll(store);
+  const day = 24 * HOUR;
+  clock.t += (ACKED_RETENTION_DAYS - 1) * day;
+  assert.equal(store.submitReport("tester-1", good({ title: "Soon" })).status, 201);
+  assert.equal(store.listMine("tester-1").length, 2, "still kept inside the window");
+  assert.equal(listAll(dir).filter((f) => f.startsWith("files/")).length, 2, "picture still there");
+  clock.t += 2 * day;
+  assert.equal(store.submitReport("tester-1", good({ title: "Later" })).status, 201);
+  assert.equal(
+    store.listMine("tester-1").some((x) => x.id === oldId),
+    false,
+    "expired",
+  );
+  assert.deepEqual(
+    listAll(dir).filter((f) => f.startsWith("files/")),
+    [],
+    "both files of the picture are gone",
+  );
+  assert.equal(store.listMine("tester-1").length, 2, "the unacknowledged ones stay");
+  assert.equal(bytesOnDisk(dir), store.usedBytes());
+});
+
+test("F3: an acknowledged report written before the ack time was recorded expires by its age", () => {
+  const dir = tmp();
+  mkdirSync(join(dir, "reports"), { recursive: true });
+  const id = "00000000-0000-4000-8000-000000000001";
+  writeFileSync(
+    join(dir, "reports", `${id}.json`),
+    JSON.stringify({
+      id,
+      shortId: "R-000001",
+      member: "tester-9",
+      createdAt: "2026-09-01T00:00:00.000Z",
+      acked: true,
+    }),
+  );
+  const { store } = mkStore({ dir });
+  assert.equal(store.submitReport("tester-1", good()).status, 201);
+  assert.equal(existsSync(join(dir, "reports", `${id}.json`)), false);
 });
 
 // ── F2: masking can lengthen text; every stored field is cut back to its cap ────────────────────
