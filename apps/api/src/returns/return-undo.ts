@@ -97,6 +97,7 @@ export async function planReturnUndo(
     invoiceId: string;
     amount: unknown;
     invoice: { invoiceNumber: string; status: string } | null;
+    // scan-ok: draft-payment-not-void — method-scoped to CREDIT_NOTE, never written as DRAFT.
   }> = await db.invoicePayment.findMany({
     where: { creditNoteId, method: PaymentMethod.CREDIT_NOTE, status: { not: "VOID" } },
     select: {
