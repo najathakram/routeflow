@@ -1,5 +1,7 @@
 import * as React from "react";
-import { renderWithProviders, screen } from "@/test-utils/render";
+import userEvent from "@testing-library/user-event";
+import { renderWithProviders, screen, within } from "@/test-utils/render";
+import { apiClient } from "@/lib/api-client";
 import { seedSession } from "@/test-utils/session";
 import CreditNoteDetailPage from "./page";
 
@@ -27,15 +29,30 @@ const baseCn = {
 let mockCn: any = baseCn;
 let mockPreview: any;
 let mockPending = false;
+// A test can change the memo and its preview mid-flight (the cancel lands, the memo comes back VOID): the mocked hooks subscribe.
+let mockVersion = 0;
+const mockSubs = new Set<() => void>();
+const mockBump = () => {
+  mockVersion += 1;
+  mockSubs.forEach((f) => f());
+};
+const mockSubscribe = (f: () => void) => {
+  mockSubs.add(f);
+  return () => {
+    mockSubs.delete(f);
+  };
+};
 jest.mock("@/lib/api/credit-notes", () => ({
   ...jest.requireActual("@/lib/api/credit-notes"),
-  useCreditNote: () => ({
-    data: mockCn,
-    isLoading: false,
-    isError: false,
-  }),
+  useCreditNote: () => {
+    require("react").useSyncExternalStore(mockSubscribe, () => mockVersion);
+    return { data: mockCn, isLoading: false, isError: false };
+  },
   useApplyCreditNote: () => ({ mutate: jest.fn(), isPending: false }),
-  useVoidPreview: () => ({ data: mockPreview, isLoading: mockPending, isError: false }),
+  useVoidPreview: () => {
+    require("react").useSyncExternalStore(mockSubscribe, () => mockVersion);
+    return { data: mockPreview, isLoading: mockPending, isError: false };
+  },
 }));
 jest.mock("@/lib/api/invoices", () => ({
   ...jest.requireActual("@/lib/api/invoices"),
@@ -64,7 +81,11 @@ describe("Credit memo page, return-backed (B1660 PR-1)", () => {
     mockCn = baseCn;
     seedSession("OPERATOR");
   });
-  afterEach(() => seedSession(null));
+  afterEach(() => {
+    seedSession(null);
+    (apiClient.get as jest.Mock).mockResolvedValue({ data: {} });
+    (apiClient.post as jest.Mock).mockReset();
+  });
 
   it("INLINE return-backed memo: header shows 'Undo' and 'From return RET-7'; no 'Edit', no 'Void'", async () => {
     mockPreview = backedBy("INLINE");
@@ -125,6 +146,44 @@ describe("Credit memo page, return-backed (B1660 PR-1)", () => {
     expect(await screen.findByRole("button", { name: "Edit" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Void" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+  });
+
+  it("B1660 r2-a #1: undone from the memo page, the memo refetches as VOID and the sheet unmounts, yet the 'Undone' toast still shows", async () => {
+    mockPreview = backedBy("INLINE");
+    (apiClient.get as jest.Mock).mockImplementation(async (url: string) => ({
+      data:
+        url === "/returns/ret-7"
+          ? {
+              id: "ret-7",
+              returnNumber: "RET-7",
+              kind: "INLINE",
+              status: "REFUNDED",
+              items: [],
+              refundMethod: "CREDIT_NOTE",
+              refundAmount: 708,
+              creditNoteId: "cn-1",
+              creditNote: {
+                id: "cn-1",
+                creditNoteNumber: "CN-0001",
+                amount: 708,
+                status: "ISSUED",
+              },
+            }
+          : {},
+    }));
+    (apiClient.post as jest.Mock).mockImplementation(async () => {
+      // the cancel lands: the memo is VOID, so backingReturn is null and the page unmounts the sheet while the undo is still settling
+      mockCn = { ...baseCn, status: "VOID" };
+      mockPreview = { ...mockPreview, backingReturn: null };
+      mockBump();
+      return { data: { id: "ret-7", status: "CANCELLED" } };
+    });
+    const user = userEvent.setup();
+    renderWithProviders(<CreditNoteDetailPage />);
+    await user.click(await screen.findByRole("button", { name: "Undo" }));
+    const sheet = within(await screen.findByRole("dialog"));
+    await user.click(await sheet.findByRole("button", { name: "Undo credit memo" }));
+    expect(await screen.findByText("Undone. $708.00 credit taken back.")).toBeInTheDocument();
   });
 
   it("B1660 PR-2b: a VOID memo's Summary shows Remaining $0.00 (it showed the full amount)", async () => {

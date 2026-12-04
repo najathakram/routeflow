@@ -45,7 +45,7 @@ function stockLines(ret: Return): string[] {
 }
 
 type Refused = "cash" | "consumed" | "retry" | "gone";
-const REFUSED_COPY: Record<Refused, string> = {
+export const REFUSED_COPY: Record<Refused, string> = {
   cash: "This return was paid back in cash, card or check, so it can't be undone here.",
   consumed: "Some of this credit was already used, so it can't be taken back.",
   retry: "Something changed while you were undoing this. Try again.",
@@ -92,39 +92,39 @@ export function UndoReturnSheet({
   // Smooth-it 2: until the return and the preview are in, the sheet claims nothing about stock or credit.
   const loading = !ret || preview.isLoading;
 
-  const confirm = () => {
+  const confirm = async () => {
     if (!ret || sent.current) return;
     sent.current = true;
     setRefused(null);
-    undo.mutate(
-      { id: ret.id, kind: "INLINE" },
-      {
-        onSuccess: () => {
-          sent.current = false;
-          onClose();
-          toast({
-            title: ret?.creditNote ? `Undone. ${fmt(credit)} credit taken back.` : "Undone.",
-            variant: "success",
-          });
-        },
-        // The ref is released only after the re-read below (onSettled would not wait for it): no re-post meanwhile.
-        onError: async (err) => {
-          try {
-            const why = REFUSED_BY_CODE.get(
-              (err as { response?: { data?: { code?: unknown } } })?.response?.data?.code,
-            );
-            if (why) return setRefused(why);
-            // M2: an uncoded refusal may be "already cancelled": refresh the memo page, then re-read the return.
-            void queryClient.invalidateQueries({ queryKey: ["credit-notes"] });
-            const fresh = await refetch();
-            if (fresh?.data?.status === "CANCELLED") return setRefused("gone");
-            toast({ title: "Couldn't undo this return. Nothing was changed.", variant: "error" });
-          } finally {
-            sent.current = false;
-          }
-        },
-      },
-    );
+    // mutateAsync, not mutate's per-call onSuccess: the hook waits for the refetches, and on the memo page the memo comes back
+    // VOID meanwhile, which unmounts this sheet. A per-call callback dies with the sheet; the promise does not (r2-a #1).
+    const creditTakenBack = ret.creditNote ? credit : null;
+    try {
+      await undo.mutateAsync({ id: ret.id, kind: "INLINE" });
+    } catch (err) {
+      // The ref is released only after the re-read below: no re-post meanwhile.
+      try {
+        const why = REFUSED_BY_CODE.get(
+          (err as { response?: { data?: { code?: unknown } } })?.response?.data?.code,
+        );
+        if (why) return setRefused(why);
+        // M2: an uncoded refusal may be "already cancelled": refresh the memo page, then re-read the return.
+        void queryClient.invalidateQueries({ queryKey: ["credit-notes"] });
+        const fresh = await refetch();
+        if (fresh?.data?.status === "CANCELLED") return setRefused("gone");
+        toast({ title: "Couldn't undo this return. Nothing was changed.", variant: "error" });
+      } finally {
+        sent.current = false;
+      }
+      return;
+    }
+    sent.current = false;
+    onClose();
+    toast({
+      title:
+        creditTakenBack !== null ? `Undone. ${fmt(creditTakenBack)} credit taken back.` : "Undone.",
+      variant: "success",
+    });
   };
 
   const exit =
@@ -147,7 +147,7 @@ export function UndoReturnSheet({
         <Button
           variant="danger"
           className="w-full sm:w-auto"
-          onClick={confirm}
+          onClick={() => void confirm()}
           loading={undo.isPending}
           disabled={!ret || undo.isPending || preview.isLoading || previewFailed}
         >
@@ -160,17 +160,22 @@ export function UndoReturnSheet({
     <Modal
       open={open}
       onClose={undo.isPending ? () => undefined : onClose}
-      title={
-        memo
-          ? `Undo credit memo ${ret?.creditNote?.creditNoteNumber ?? ""}?`
-          : `Undo return ${ret?.returnNumber ?? ""}?`
-      }
+      title={`Undo ${memo ? "credit memo" : "return"}${
+        (memo ? ret?.creditNote?.creditNoteNumber : ret?.returnNumber)
+          ? ` ${memo ? ret?.creditNote?.creditNoteNumber : ret?.returnNumber}`
+          : ""
+      }?`}
       footer={exit}
     >
       <div className="space-y-2 text-sm text-navy">
         {loading ? (
           <p>Checking what this changes…</p>
-        ) : writtenOff ? null : (
+        ) : writtenOff ? (
+          <p role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-danger">
+            This credit was used on a written-off invoice ({writtenOff.invoiceNumber}). Contact
+            support to undo this return.
+          </p>
+        ) : (
           <>
             {ret?.creditNote && <p>The {fmt(credit)} credit is taken back.</p>}
             {stock.length ? (
@@ -184,12 +189,6 @@ export function UndoReturnSheet({
               </p>
             ))}
           </>
-        )}
-        {writtenOff && (
-          <p role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-danger">
-            This credit was used on a written-off invoice ({writtenOff.invoiceNumber}). Contact
-            support to undo this return.
-          </p>
         )}
         {previewFailed && (
           <div role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-danger">

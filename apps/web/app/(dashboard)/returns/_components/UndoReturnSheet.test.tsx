@@ -191,6 +191,37 @@ describe("UndoReturnSheet (B1660 PR-1)", () => {
     expect(sheet.getByRole("button", { name: "Undo return" })).toBeDisabled();
   });
 
+  it("B1660 r2-a #2: while loading, a written-off preview shows only 'Checking what this changes…', never beside the refusal", async () => {
+    mockReturn = undefined;
+    mockPreview = {
+      ...mockPreview,
+      invoices: [
+        {
+          invoiceId: "inv-4",
+          invoiceNumber: "INV-4",
+          amount: 20,
+          statusBefore: "WRITTEN_OFF",
+          statusAfter: "WRITTEN_OFF",
+        },
+      ],
+    };
+    openSheet();
+    const sheet = within(await screen.findByRole("dialog"));
+    expect(sheet.getByText("Checking what this changes…")).toBeInTheDocument();
+    expect(sheet.queryByText(/written-off invoice/)).not.toBeInTheDocument();
+  });
+
+  it("B1660 r2-a #3: while loading, the title has no stray space and no empty number", async () => {
+    mockReturn = undefined;
+    const view = renderWithProviders(
+      <UndoReturnSheet open onClose={jest.fn()} returnId="r1" creditNoteId="cn-1" from="memo" />,
+    );
+    expect(await screen.findByText("Undo credit memo?")).toBeInTheDocument();
+    view.unmount();
+    openSheet();
+    expect(await screen.findByText("Undo return?")).toBeInTheDocument();
+  });
+
   it("M2: an uncoded 400 on an already cancelled return: 'This return was already undone.', Close exit, no toast", async () => {
     post.mockRejectedValueOnce({
       response: { status: 400, data: { message: "Return is already cancelled" } },
