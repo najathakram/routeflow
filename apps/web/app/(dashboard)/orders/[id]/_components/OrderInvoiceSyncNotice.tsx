@@ -27,6 +27,10 @@ import { OUT_OF_STEP_NOTICE_COPY, outOfStepOf, type OutOfStepInvoice } from "./i
 const STAFF_COPY =
   "Not saved. This order's invoice doesn't match its items, so this change can't reach it. Open the invoice and update it from the order, then save again.";
 
+/** Beta O-01/O-17: no preview came back, so the invoice opens in another tab and the typed edits stay in this one. */
+const NO_PREVIEW_COPY =
+  "This order's invoice doesn't match it, so your changes aren't saved yet. Open the invoice, choose Update from order, then come back and save. Your changes stay here.";
+
 /**
  * B1659 PR-C2, beta re-cut A (i): a refused staff edit (409 ORDER_INVOICES_NEED_REVIEW) opens "Update from order" IN
  * PLACE over the edit form, so the typed edits stay. The sheet's commit re-runs the page's own save with `ack()` spread
@@ -141,7 +145,13 @@ export function useOrderInvoiceSyncGuard(
       data-testid="order-invoice-sync-notice"
       className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-navy"
     >
-      <p>{outOfStep ? OUT_OF_STEP_NOTICE_COPY[outOfStep.kind] : STAFF_COPY}</p>
+      <p>
+        {outOfStep
+          ? OUT_OF_STEP_NOTICE_COPY[outOfStep.kind]
+          : draftId
+            ? STAFF_COPY
+            : NO_PREVIEW_COPY}
+      </p>
       <div className="mt-2 flex flex-wrap gap-2">
         {draftId ? (
           <Button variant="secondary" size="sm" className="h-11" onClick={() => setSheetOpen(true)}>
@@ -150,6 +160,8 @@ export function useOrderInvoiceSyncGuard(
         ) : outOfStep || linkTarget ? (
           <Link
             href={`/invoices/${outOfStep?.invoiceId ?? linkTarget?.id}`}
+            target="_blank"
+            rel="noopener noreferrer"
             className="inline-flex h-11 items-center rounded-md border px-3 font-medium"
           >
             Open invoice

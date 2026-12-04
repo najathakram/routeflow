@@ -79,4 +79,32 @@ describe("UpdateFromOrderAction (B1659 PR-C2)", () => {
     render(<UpdateFromOrderAction invoice={{ id: "inv-1", orderId: "o-1" }} status="DRAFT" />);
     expect(screen.getByTestId("ufo-sheet")).toBeInTheDocument();
   });
+
+  // Beta O-06: the pickup refusal's "Update invoice" link arrives with `?update=order`.
+  it("?update=order opens the sheet on arrival and takes the parameter off the address", () => {
+    mockQuery = "update=order&tab=lines";
+    window.history.replaceState(null, "", "/invoices/inv-1?update=order&tab=lines");
+    render(<UpdateFromOrderAction invoice={{ id: "inv-1", orderId: "o-1" }} status="DRAFT" />);
+    expect(screen.getByTestId("ufo-sheet")).toHaveTextContent("inv-1");
+    expect(window.location.search).toBe("?tab=lines");
+  });
+
+  it("without the parameter the sheet stays closed", () => {
+    render(<UpdateFromOrderAction invoice={{ id: "inv-1", orderId: "o-1" }} status="DRAFT" />);
+    expect(screen.queryByTestId("ufo-sheet")).not.toBeInTheDocument();
+  });
+
+  it("?update=order does not open anything where the button itself would not show", () => {
+    mockQuery = "update=order";
+    render(<UpdateFromOrderAction invoice={{ id: "inv-1", orderId: "o-1" }} status="SENT" />);
+    expect(screen.queryByTestId("ufo-sheet")).not.toBeInTheDocument();
+  });
+
+  it("an unrelated update value opens nothing and leaves the address alone", () => {
+    mockQuery = "update=other";
+    window.history.replaceState(null, "", "/invoices/inv-1?update=other");
+    render(<UpdateFromOrderAction invoice={{ id: "inv-1", orderId: "o-1" }} status="DRAFT" />);
+    expect(screen.queryByTestId("ufo-sheet")).not.toBeInTheDocument();
+    expect(window.location.search).toBe("?update=other");
+  });
 });

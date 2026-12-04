@@ -6,16 +6,18 @@ import { Button } from "@routeflow/ui/web";
 import { UpdateFromOrderSheet } from "./UpdateFromOrderSheet";
 
 /**
- * B1659 PR-C2 (C2-12): "Update from order" on the invoice page, only where it can work: an order-linked DRAFT that is not a
- * pending mirror. The order badge links here with `?update=from-order`, which opens the sheet on arrival. One mount line in
- * invoices/[id]/page.tsx (ratchet row).
+ * B1659 PR-C2 (C2-12): "Update from order" on the invoice page, only where it can work: an order-linked DRAFT, a pre-delivery
+ * mirror included (the server refuses on payments, batches and groups, never on "not delivered"). The order badge links
+ * here with `?update=from-order` and the pickup refusal with `?update=order`; either opens the sheet on arrival. One mount
+ * line in invoices/[id]/page.tsx (ratchet row).
  */
 export function UpdateFromOrderAction(props: {
   invoice: { id: string; orderId?: string | null };
   status: string;
   hidden?: boolean;
 }) {
-  const fromBadge = useSearchParams()?.get("update") === "from-order";
+  const update = useSearchParams()?.get("update");
+  const fromBadge = update === "from-order" || update === "order";
   const usable = props.status === "DRAFT" && !!props.invoice.orderId && !props.hidden;
   const [open, setOpen] = React.useState(usable && fromBadge);
   const trigger = React.useRef<HTMLButtonElement>(null);

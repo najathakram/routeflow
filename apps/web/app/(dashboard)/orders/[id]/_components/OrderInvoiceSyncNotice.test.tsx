@@ -107,6 +107,7 @@ function Harness({
       <button onClick={() => fail(stale)}>combined refused</button>
       <button onClick={() => fail(overpay)}>other refusal</button>
       <button onClick={() => fail(unitAware)}>unit aware</button>
+      <input aria-label="typed edit" defaultValue="" />
       <span data-testid="owned">{owned}</span>
       {guard.node}
     </div>
@@ -259,6 +260,20 @@ describe("useOrderInvoiceSyncGuard (B1659 PR-C2)", () => {
     );
   });
 
+  it("O-01/O-17: with no preview, staff get the keep-your-edits words and Open invoice opens in a new tab", () => {
+    render(<Harness refusal={needReviewNoPreview} invoices={[{ id: "inv-1", status: "DRAFT" }]} />);
+    fireEvent.change(screen.getByLabelText("typed edit"), { target: { value: "12 cases" } });
+    fireEvent.click(screen.getByText("save"));
+    expect(screen.getByTestId("order-invoice-sync-notice")).toHaveTextContent(
+      "This order's invoice doesn't match it, so your changes aren't saved yet. Open the invoice, choose Update from order, then come back and save. Your changes stay here.",
+    );
+    const link = screen.getByRole("link", { name: "Open invoice" });
+    expect(link).toHaveAttribute("href", "/invoices/inv-1");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", expect.stringContaining("noopener"));
+    expect(screen.getByLabelText("typed edit")).toHaveValue("12 cases");
+  });
+
   it.each(["DRIVER", "CUSTOMER"])(
     "C2-9: as %s no sheet opens and the global toast keeps it",
     (role) => {
@@ -339,13 +354,13 @@ describe("useOrderInvoiceSyncGuard, WRITTEN_OFF invoices (B1659 PR-C2b)", () => 
     );
   });
 
-  it("written off with no payment keeps today's words: neither 'has a payment' nor 'void it' is true for it", () => {
+  it("written off with no payment keeps the no-preview words: neither 'has a payment' nor 'void it' is true for it", () => {
     render(
       <Harness invoices={[{ id: "inv-w", status: "WRITTEN_OFF" }]} refusal={needReviewNoPreview} />,
     );
     fireEvent.click(screen.getByText("save"));
     expect(screen.getByTestId("order-invoice-sync-notice")).toHaveTextContent(
-      "doesn't match its items",
+      "your changes aren't saved yet",
     );
   });
 });
@@ -418,10 +433,10 @@ describe("useOrderInvoiceSyncGuard, SENT and PAID invoices (B1659 PR-C2b)", () =
     expect(screen.getByTestId("ufo-sheet")).toBeInTheDocument();
   });
 
-  it("a void invoice is ignored: today's words", () => {
+  it("a void invoice is ignored: the no-preview words", () => {
     render(<Harness invoices={[{ id: "inv-v", status: "VOID" }]} refusal={needReviewNoPreview} />);
     refuse();
-    expect(noteText()).toContain("doesn't match its items");
+    expect(noteText()).toContain("your changes aren't saved yet");
   });
 
   it.each(["DRIVER", "CUSTOMER"])(
