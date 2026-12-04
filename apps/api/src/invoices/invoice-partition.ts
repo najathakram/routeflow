@@ -104,24 +104,6 @@ export const isOrderInvoicesNeedReview = (err: unknown): boolean =>
   (err.getResponse() as { code?: string })?.code === API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW;
 
 /**
- * B1659 (decision F1): the ONE test for "this invoice line bills an order line", shared by the needs-review flag, the
- * order-invoice reach rule, the relink, Update from order and the detector. True for a product line, or a product-less
- * line whose description equals a live custom (unlisted) order line's name. An NSF line and a hand-added fee / surcharge
- * line are never order lines. `lines` are the order's live (non-CANCELLED) lines.
- *
- * KNOWN GAPS (B1090 follow-up): an unlisted (productId null) invoice line is recognised only by its description
- * matching a live custom line's name, so the test is bypassed when (1) the custom line is RENAMED in the same replace-all
- * edit, or (2) staff edited that draft line's description before the replace-all. Both leave the remainder to bill
- * unguarded; pinned as-is in invoice-partition-known-gaps.spec.ts so a later fix flips them deliberately.
- */
-export function orderLineTest(
-  lines: ReadonlyArray<{ name?: string | null }>,
-): (it: Record<string, any>) => boolean {
-  const customNames = new Set(lines.filter((li) => li.name).map((li) => li.name));
-  return (it) => !isNsfLine(it) && (!!it.productId || customNames.has(it.description));
-}
-
-/**
  * SA-687: can the order's "qty - invoicedQty" be trusted before more is billed beside its existing
  * invoices? No when any non-void invoice:
  *   - ORPHANED (only while a remainder exists to bill): carries a line that looks like an order

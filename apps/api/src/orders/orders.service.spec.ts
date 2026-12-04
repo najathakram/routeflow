@@ -8863,7 +8863,7 @@ describe("OrdersService", () => {
 
       expect(invoicesService.reconcileOrderDraftInvoice).toHaveBeenCalledWith("ord-1", {
         basis: "order",
-        shortDraftIsPartial: true, // B1659 (R9): a lone partial DRAFT stays a partial at the door
+        shortDraftIsPartial: false, // B1659 (R9): nothing invoiced yet: a mirror the door made short is rebuilt (SA-923)
       });
       expect(prisma.orderRevision.create).toHaveBeenCalledWith(
         expect.objectContaining({

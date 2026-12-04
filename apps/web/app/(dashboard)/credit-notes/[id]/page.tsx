@@ -17,7 +17,12 @@ import {
 } from "lucide-react";
 import { Button, Badge, Card, Modal, cn, useToast, badgeStatusLabel } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
-import { useCreditNote, useApplyCreditNote, useVoidPreview } from "@/lib/api/credit-notes";
+import {
+  useCreditNote,
+  useApplyCreditNote,
+  useVoidPreview,
+  openCreditBalance,
+} from "@/lib/api/credit-notes";
 import {
   UNDO_ACCESS_COPY,
   UndoReturnSheet,
@@ -178,7 +183,7 @@ export default function CreditNoteDetailPage() {
     cn && cn.status !== "VOID" ? (voidPreview.data?.backingReturn ?? null) : null;
   // L3: hold Edit and Void until the preview settles (an error settles it), so they never flash and vanish.
   const previewSettled = !voidPreview.isLoading;
-  const undoAccess = useUndoReturnAccess();
+  const undoAccess = useUndoReturnAccess(backingReturn?.kind ?? "INLINE");
 
   React.useEffect(() => {
     if (cn) setTitle(cn.creditNoteNumber);
@@ -208,7 +213,7 @@ export default function CreditNoteDetailPage() {
   // P5-13: remaining balance + expiry — canonical predicate mirrors the API's
   // `amount - amountUsed` / computed-expiry filter. Applying is gated on !isExpired
   // regardless of status (an expired ISSUED note can never be applied again).
-  const remaining = Number(cn.amount) - Number(cn.amountUsed ?? 0);
+  const remaining = openCreditBalance(cn);
   const isExpired = !!cn.expiresAt && new Date(cn.expiresAt).getTime() <= Date.now();
   const canApply = status === "ISSUED" && !isExpired;
 
@@ -274,14 +279,14 @@ export default function CreditNoteDetailPage() {
               >
                 {backingReturn.returnNumber}
               </Link>
-              .{backingReturn.kind !== "INLINE" && <span> To undo it, contact support.</span>}
+              .
             </p>
           )}
         </div>
 
         {/* Actions */}
         <div className="flex flex-wrap items-center gap-2">
-          {backingReturn?.kind === "INLINE" &&
+          {backingReturn &&
             (undoAccess === "allowed" ? (
               <Button size="sm" onClick={() => setIsUndoOpen(true)}>
                 Undo
@@ -452,7 +457,7 @@ export default function CreditNoteDetailPage() {
               <div className="flex justify-between">
                 <dt className="text-navy/70">Remaining</dt>
                 <dd className={`font-semibold ${remaining > 0.001 ? "text-navy" : "text-navy/40"}`}>
-                  {fmt(Math.max(remaining, 0))}
+                  {fmt(remaining)}
                 </dd>
               </div>
               <div className="flex justify-between">
@@ -526,13 +531,14 @@ export default function CreditNoteDetailPage() {
       {status !== "VOID" && (
         <EditCreditNoteModal open={isEditOpen} onClose={() => setIsEditOpen(false)} note={cn} />
       )}
-      {backingReturn?.kind === "INLINE" && isUndoOpen && (
+      {backingReturn && isUndoOpen && (
         <UndoReturnSheet
           open
           onClose={() => setIsUndoOpen(false)}
           returnId={backingReturn.id}
           creditNoteId={cn.id}
           from="memo"
+          kind={backingReturn.kind}
         />
       )}
 

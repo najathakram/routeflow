@@ -10,7 +10,7 @@
     "packages": 0
   },
   "fileCount": 1166,
-  "notes": "2026-12-04 — Bookkeeping for #4878 (W-1474 R2 and B1618 Add 3; squash-merged 02:50Z as `3145cc2650`; docs-only). mappedSha unchanged (one PR, not a window). New `api/landing-2026-12-04-w1474-r2.md` (TOC row in `api.md`, catch-up line in `packages.md`, one INDEX row; no web change, mobile only adds the code to its types mock): `invoices/payment-check-fields.ts` (`resolveCheckFields`, `resolveCheckEdit`, `checkHashFields`) on the invoice, standalone, advance and edit writers plus the dedupe and key paths, pinned by `payment-check-writers.census.spec.ts`; the VOID check row lock in `assertVoidRowLocked`; the check columns in `PAYMENT_AUDIT_FIELDS`; the hand-split scope cap and shadow log (R-701); `CHECK_REFERENCE_MISMATCH`. Lessons: a recurrence on L-377 (R-1504 F1, a census that matched the resolve line, not the write). Oldest changelog entry moved verbatim to CHANGELOG-ARCHIVE.md. See CHANGELOG.md.",
+  "notes": "2026-12-04 (master 1eedb9e247): landing notes for B1659 PR-C1 (#5022), B1660 PR-1 (#5021), PR-2a (#5024) and PR-10 (#5035), session-tree --at (#5028) and orderLineTest (#5029); mappedSha unchanged (not a window). See CHANGELOG.md.",
   "generated": {
     "sha": "ec4bf553f4",
     "generatedAt": "2026-12-04T04:06:08.219Z",

@@ -77,8 +77,8 @@ describeDb("B1659: a door add-on asks the reach rule before it writes", () => {
     return p.id;
   }
 
-  /** An OUT_FOR_DELIVERY order on an IN_PROGRESS run: one 10 x 10.00 line, 6 billed on a DRAFT (in a batch if asked). */
-  async function seed(opts: { batch: boolean }) {
+  /** An OUT_FOR_DELIVERY order on an IN_PROGRESS run: one 10 x 10.00 line, 6 billed on a DRAFT (in a batch if asked), or all 10 on a mirror DRAFT. */
+  async function seed(opts: { batch: boolean; mirror?: boolean }) {
     const pid = await product();
     const order = await raw.order.create({
       data: {
@@ -98,7 +98,7 @@ describeDb("B1659: a door add-on asks the reach rule before it writes", () => {
         orderId: order.id,
         productId: pid,
         qty: 10,
-        invoicedQty: 6,
+        invoicedQty: opts.mirror ? 0 : 6, // a mirror bills the whole line and counts nothing as invoiced
         unitPrice: 10,
         subtotal: 100,
       } as any,
@@ -144,8 +144,8 @@ describeDb("B1659: a door add-on asks the reach rule before it writes", () => {
         deliveryBatchId: batch?.id ?? null,
         invoiceNumber: `INV-B1659D-${run}-${n}`,
         status: "DRAFT",
-        subtotal: 60,
-        total: 60,
+        subtotal: opts.mirror ? 100 : 60,
+        total: opts.mirror ? 100 : 60,
         items: {
           create: [
             {
@@ -153,9 +153,9 @@ describeDb("B1659: a door add-on asks the reach rule before it writes", () => {
               orderItemId: line.id,
               productId: pid,
               description: "cola",
-              qty: 6,
+              qty: opts.mirror ? 10 : 6,
               unitPrice: 10,
-              subtotal: 60,
+              subtotal: opts.mirror ? 100 : 60,
             },
           ],
         } as any,
@@ -316,5 +316,19 @@ describeDb("B1659: a door add-on asks the reach rule before it writes", () => {
       draft: "60.00",
       addedInvoiced: 0,
     });
+  }, 60_000);
+
+  it("A-17b (lens-0840) a door add-on on a pre-delivery MIRROR draft: the mirror is rebuilt to the order total, not kept short", async () => {
+    const s = await seed({ batch: false, mirror: true });
+    await approve(s.crId);
+    const draft = await raw.invoice.findUniqueOrThrow({ where: { id: s.invoiceId } });
+    // Wrong value with an unconditional shortDraftIsPartial: the mirror (10 x 10.00) read as short beside the order the door
+    // had just grown, so it stayed 100.00 while the order became 120.00.
+    expect({
+      order: Number(
+        (await raw.order.findUniqueOrThrow({ where: { id: s.orderId } })).total,
+      ).toFixed(2),
+      draft: Number(draft.total).toFixed(2),
+    }).toEqual({ order: "120.00", draft: "120.00" });
   }, 60_000);
 });

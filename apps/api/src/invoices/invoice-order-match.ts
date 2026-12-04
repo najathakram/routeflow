@@ -159,6 +159,10 @@ export const OUT_OF_STEP_PICKUP_MESSAGE =
 export const OUT_OF_STEP_SEND_MESSAGE =
   "This invoice doesn't match its order, so it can't be sent. Update it from the order, then send it again.";
 
+/** The race after the email: the invoice stopped matching its order between the pre-send read and the SENT write (SA-404a). */
+export const OUT_OF_STEP_SEND_AFTER_EMAIL_MESSAGE =
+  "This invoice stopped matching its order while its email was being sent. The customer received the email; nothing was marked sent. Update it from the order, then send it again.";
+
 export function editCopyFor(role: string | undefined): string {
   if (role === UserRole.DRIVER) return OUT_OF_STEP_EDIT_COPY.driver;
   if (role === UserRole.CUSTOMER) return OUT_OF_STEP_EDIT_COPY.buyer;
@@ -220,6 +224,11 @@ export async function assertDoorReachesInvoices(
     });
 }
 
+/** The ONE in-step judge, as a boolean: false = an unbilled remainder beside an unlinked order line (needs review). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- a tenant (transaction) client
+export const isOrderInStep = async (db: any, orderId: string): Promise<boolean> =>
+  !(await invoicesNeedReview(db, orderId, { onlyWhenRemainder: true }));
+
 /**
  * The hand-over and Send gate (decision F3 / Finding 2): the settle's own rule, `invoicesNeedReview` with
  * `onlyWhenRemainder` (an unbilled remainder beside an unlinked order line or an out-of-step counter). `lock` takes the
@@ -233,15 +242,64 @@ export async function assertInvoicesInStep(
   lock?: { tenantId: string | null },
 ): Promise<void> {
   if (lock) await withOrderBillingLock(db, lock.tenantId, orderId);
-  if (!(await invoicesNeedReview(db, orderId, { onlyWhenRemainder: true }))) return;
-  // The invoice "Open invoice" goes to: the order's open DRAFT, else its oldest live invoice.
-  const live: Array<{ id: string; status: string }> = await db.invoice.findMany({
+  if (await isOrderInStep(db, orderId)) return;
+  const invoices: StepInvoice[] = await db.invoice.findMany({
     where: { orderId, status: { not: InvoiceStatus.VOID } },
     orderBy: [{ createdAt: "asc" }, { invoiceNumber: "asc" }],
-    select: { id: true, status: true },
+    select: {
+      id: true,
+      status: true,
+      createdAt: true,
+      invoiceNumber: true,
+      items: {
+        select: {
+          orderItemId: true,
+          productId: true,
+          systemKind: true,
+          description: true,
+          qty: true,
+        },
+      },
+    },
   });
-  const at = live.find((i) => i.status === InvoiceStatus.DRAFT) ?? live[0];
-  throw outOfStepError(message, at ? { reach: "OUT_OF_STEP", invoiceId: at.id } : undefined);
+  const lines: Array<{ id: string; name: string | null; qty: unknown; invoicedQty: unknown }> =
+    await db.orderItem.findMany({
+      where: { orderId, status: { not: "CANCELLED" } },
+      select: { id: true, name: true, qty: true, invoicedQty: true },
+    });
+  const at = pickOutOfStepInvoice(invoices, lines);
+  throw outOfStepError(message, at);
+}
+
+type StepInvoice = ReachInvoice & { status: string; createdAt: Date; invoiceNumber: string };
+
+/** The invoice a refusal names: an open DRAFT first, then the newest (createdAt, then invoiceNumber). Picks an id only. */
+const newestFirst = (a: StepInvoice, b: StepInvoice): number =>
+  Number(b.status === InvoiceStatus.DRAFT) - Number(a.status === InvoiceStatus.DRAFT) ||
+  new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime() ||
+  String(b.invoiceNumber).localeCompare(String(a.invoiceNumber));
+
+/**
+ * B1659 chair ruling (07:3xZ): which invoice the in-step 409 names, and why. The verdict (`isOrderInStep`) is already
+ * made; this only picks the id. The judge's answer gives the reason and, for an unlinked line, the offending invoices;
+ * of several offenders a DRAFT first, then the newest. When the judge names none (a remainder with nothing mis-linked),
+ * the order's open DRAFT (newest if several), else the newest live invoice.
+ */
+export function pickOutOfStepInvoice(
+  invoices: ReadonlyArray<StepInvoice>,
+  lines: ReadonlyArray<{ id: string; name: string | null; qty: unknown; invoicedQty: unknown }>,
+): ReachAnswer | undefined {
+  if (invoices.length === 0) return undefined;
+  const answer = judgeOrderInvoiceReach(invoices, lines, lines);
+  const ranked = [...invoices].sort(newestFirst);
+  if (answer.reach !== "OUT_OF_STEP" || !answer.invoiceId)
+    return { reach: "OUT_OF_STEP", invoiceId: ranked[0].id };
+  if (answer.reason !== "UNLINKED_LINE") return answer;
+  const isOrderLine = orderLineTest(lines);
+  const offenders = ranked.filter((i) =>
+    (i.items ?? []).some((it) => !it.orderItemId && isOrderLine(it)),
+  );
+  return { ...answer, invoiceId: (offenders[0] ?? { id: answer.invoiceId }).id };
 }
 
 /** True for this module's refusals and the settle's: the code they share. */
@@ -249,12 +307,21 @@ export const isOutOfStepRefusal = (err: unknown): boolean =>
   err instanceof ConflictException &&
   (err.getResponse() as { code?: string })?.code === API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW;
 
-/** Send (Finding 2 / S-9): the DRAFT to SENT step of an order-linked invoice refuses an out-of-step order. */
+/**
+ * The DRAFT to SENT step of an order-linked invoice refuses an out-of-step order (Finding 2 / S-9). Called on the LOCKED
+ * row inside both send transactions (the dry-run snapshot, then `markSent`), so it takes no locks of its own; a re-send
+ * and an order-less invoice pass untouched. `emailSent`: the email already went out (the race), so say so.
+ */
 export async function assertSendInStep(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a tenant client
   db: any,
   inv: { orderId?: string | null; status: string },
+  emailSent = false,
 ): Promise<void> {
   if (inv.orderId && inv.status === InvoiceStatus.DRAFT)
-    await assertInvoicesInStep(db, inv.orderId, OUT_OF_STEP_SEND_MESSAGE);
+    await assertInvoicesInStep(
+      db,
+      inv.orderId,
+      emailSent ? OUT_OF_STEP_SEND_AFTER_EMAIL_MESSAGE : OUT_OF_STEP_SEND_MESSAGE,
+    );
 }

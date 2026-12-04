@@ -6,6 +6,7 @@ import {
   editCopyFor,
   isOutOfStepRefusal,
   judgeOrderInvoiceReach,
+  pickOutOfStepInvoice,
 } from "./invoice-order-match";
 
 /**
@@ -136,25 +137,97 @@ describe("assertInvoicesInStep (hand-over and Send gate)", () => {
         {
           id: "inv-sent",
           status: InvoiceStatus.SENT,
+          createdAt: new Date("2026-12-01"),
+          invoiceNumber: "INV-1",
           items: [item("a", 6), ...(needsReview ? [item(null, 4)] : [])],
         },
-        { id: "inv-draft", status: InvoiceStatus.DRAFT, items: [] },
+        {
+          id: "inv-draft",
+          status: InvoiceStatus.DRAFT,
+          createdAt: new Date("2026-12-02"),
+          invoiceNumber: "INV-2",
+          items: [],
+        },
       ]),
     },
   });
 
-  it("an out-of-step order refuses with ORDER_INVOICES_NEED_REVIEW and the invoice to open (the DRAFT)", async () => {
+  it("an out-of-step order refuses with ORDER_INVOICES_NEED_REVIEW and names the invoice at fault (the SENT one, not the clean DRAFT)", async () => {
     const err = await assertInvoicesInStep(db(true), "o-1", "msg").catch((e: unknown) => e);
     expect(isOutOfStepRefusal(err)).toBe(true);
     expect(err).toBeInstanceOf(ConflictException);
     expect((err as ConflictException).getResponse()).toMatchObject({
       code: "ORDER_INVOICES_NEED_REVIEW",
       message: "msg",
-      invoiceId: "inv-draft",
+      invoiceId: "inv-sent",
+      reason: "UNLINKED_LINE",
     });
   });
 
   it("an order in step passes (guard)", async () => {
     await expect(assertInvoicesInStep(db(false), "o-1", "msg")).resolves.toBeUndefined();
+  });
+});
+
+describe("pickOutOfStepInvoice (chair ruling 07:3xZ: which invoice the in-step 409 names)", () => {
+  const lines = [line("a", 10, 6), line("b", 4, 0)];
+  const inv = (
+    id: string,
+    status: string,
+    createdAt: string,
+    items: ReturnType<typeof item>[],
+    invoiceNumber = id,
+  ) => ({ id, status, createdAt: new Date(createdAt), invoiceNumber, items });
+  const clean = (id: string, status: InvoiceStatus = InvoiceStatus.DRAFT, at = "2026-12-01") =>
+    inv(id, status, at, [item("a", 6)]);
+  const broken = (id: string, status: InvoiceStatus = InvoiceStatus.DRAFT, at = "2026-12-02") =>
+    inv(id, status, at, [item("a", 6), item(null, 4, { description: "Product b" })]);
+
+  it("two DRAFTs, the newer holds the unlinked line: names the newer", () => {
+    expect(pickOutOfStepInvoice([clean("old"), broken("new")], lines)).toMatchObject({
+      invoiceId: "new",
+      reason: "UNLINKED_LINE",
+    });
+  });
+
+  it("an issued invoice at fault beside a clean DRAFT: names the issued one", () => {
+    expect(
+      pickOutOfStepInvoice([broken("sent", InvoiceStatus.SENT), clean("draft")], lines),
+    ).toMatchObject({ invoiceId: "sent", reason: "UNLINKED_LINE" });
+  });
+
+  it("several offenders: a DRAFT first, then the newest, then the higher invoiceNumber", () => {
+    const sent = broken("sent", InvoiceStatus.SENT, "2026-12-05");
+    const dOld = broken("d-old", InvoiceStatus.DRAFT, "2026-12-02");
+    const dNew = broken("d-new", InvoiceStatus.DRAFT, "2026-12-03");
+    expect(pickOutOfStepInvoice([sent, dOld, dNew], lines)?.invoiceId).toBe("d-new");
+    expect(
+      pickOutOfStepInvoice([sent, broken("s2", InvoiceStatus.SENT, "2026-12-06")], lines),
+    ).toMatchObject({
+      invoiceId: "s2",
+    });
+    const a = { ...broken("a-id", InvoiceStatus.SENT, "2026-12-02"), invoiceNumber: "INV-9" };
+    const b = { ...broken("b-id", InvoiceStatus.SENT, "2026-12-02"), invoiceNumber: "INV-10" };
+    expect(pickOutOfStepInvoice([a, b], lines)?.invoiceId).toBe("a-id"); // "INV-9" sorts after "INV-10" as text
+  });
+
+  it("the judge names none (nothing mis-linked): the open DRAFT, newest if several, else the newest live invoice", () => {
+    const over = [line("a", 10, 12), line("b", 4, 0)];
+    const draftOld = inv("d1", InvoiceStatus.DRAFT, "2026-12-01", [item("a", 12)]);
+    const draftNew = inv("d2", InvoiceStatus.DRAFT, "2026-12-03", []);
+    const sent = inv("s1", InvoiceStatus.SENT, "2026-12-05", []);
+    const none = pickOutOfStepInvoice([draftOld, draftNew, sent], over);
+    expect(none).toMatchObject({ invoiceId: "d2" });
+    expect(none?.reason).toBeUndefined();
+    expect(
+      pickOutOfStepInvoice(
+        [draftOld, sent].filter((i) => i.id !== "d1"),
+        over,
+      )?.invoiceId,
+    ).toBe("s1");
+  });
+
+  it("no live invoice: nothing to name", () => {
+    expect(pickOutOfStepInvoice([], lines)).toBeUndefined();
   });
 });
