@@ -1627,7 +1627,7 @@ describe("PR-3d: Automatically apply credits, the memo form's words", () => {
       fireEvent.click(mode("Just an amount"));
       expect(screen.queryByTestId("auto-apply-line")).toBeNull();
     });
-    it("ON: names the oldest unpaid invoice, not the invoice the clerk opened", () => {
+    it("ON: says oldest unpaid first and names no invoice, not even the one the clerk opened", () => {
       mockAutoApplyOn = true;
       seedInvoice([invLine()], [NEWER, OLD]);
       renderForm({
@@ -1636,7 +1636,7 @@ describe("PR-3d: Automatically apply credits, the memo form's words", () => {
       wait(DEBOUNCE);
       fireEvent.click(mode("Just an amount"));
       expect(screen.getByTestId("auto-apply-line").textContent).toBe(
-        "Automatically apply credits is on. This credit goes to Acme's oldest unpaid invoice first (INV-090).",
+        "Automatically apply credits is on. This credit goes to Acme's oldest unpaid invoice first.",
       );
     });
     it("ON with nothing unpaid: says so", () => {

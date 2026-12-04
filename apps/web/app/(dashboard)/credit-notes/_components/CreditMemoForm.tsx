@@ -37,12 +37,7 @@ import {
   type InlineReturnSectionState,
 } from "../../returns/_components/InlineReturnSection";
 import { CreditAmountPane } from "./CreditAmountPane";
-import {
-  amountAfterSave,
-  beforeSaveLine,
-  oldestUnpaid,
-  productsAfterSave,
-} from "./memo-auto-apply-copy";
+import { amountAfterSave, beforeSaveLine, productsAfterSave } from "./memo-auto-apply-copy";
 import { isOpenInvoiceStatus } from "@/lib/open-invoice-status";
 import { invoiceTakesCredit, offersUseOn } from "./memo-invoice-status";
 import { memoPlanGateLine } from "./memo-plan-gate";
@@ -258,7 +253,8 @@ export function CreditMemoForm({
     ),
   ];
   const chosen = invoiceOptions.find((i) => i.id === invoiceId);
-  // R-1616: the line under Save. The oldest unpaid invoice is named only when the list holds every invoice.
+  // R-1616: the line under Save. It names no invoice (the server owns the order); "no unpaid invoices" only when the
+  // list holds every invoice and none is open.
   const unpaidInvoices = (invoiceList?.data ?? []).filter((i) => isOpenInvoiceStatus(i.status));
   const listComplete =
     !!invoiceList &&
@@ -266,7 +262,6 @@ export function CreditMemoForm({
   const autoApplyLine = autoApplyOn
     ? beforeSaveLine(
         picked?.businessName ?? "",
-        oldestUnpaid(unpaidInvoices, listComplete),
         !invoiceList || !listComplete || unpaidInvoices.length > 0,
       )
     : null;

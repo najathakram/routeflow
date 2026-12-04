@@ -9,35 +9,16 @@ import { offersUseOn } from "./memo-invoice-status";
  * products memo = amount - remaining - sum(applications), because `applications` lists only what the pass placed.
  */
 
-export interface UnpaidInvoice {
-  invoiceNumber: string;
-  issueDate?: string | null;
-}
-
 /**
- * The invoice the pass will reach first: the customer's oldest unpaid one (issue date, then invoice number), the same
- * order the server uses. `complete` = the list holds every invoice (never a truncated page), so naming one is safe.
+ * The one line under Save (amount mode), setting ON. It never names an invoice: which invoice is reached first is the
+ * server's order (issue date, then invoice number), and the form does not re-derive it (the W-1503 A1 pin forbids a
+ * local allocation order). The after-save screen names the invoices the server really used.
  */
-export function oldestUnpaid(invoices: UnpaidInvoice[], complete: boolean): UnpaidInvoice | null {
-  if (!complete || invoices.length === 0) return null;
-  return [...invoices].sort((a, b) => {
-    const d = String(a.issueDate ?? "").localeCompare(String(b.issueDate ?? ""));
-    return d !== 0 ? d : a.invoiceNumber.localeCompare(b.invoiceNumber);
-  })[0];
-}
-
-/** The one line under Save (amount mode), setting ON. `oldest` null = none unpaid, or the list is not complete. */
-export function beforeSaveLine(
-  customerName: string,
-  oldest: UnpaidInvoice | null,
-  hasUnpaid: boolean,
-): string {
+export function beforeSaveLine(customerName: string, hasUnpaid: boolean): string {
   if (!hasUnpaid) {
     return `Automatically apply credits is on. ${customerName} has no unpaid invoices, so this credit stays on the account.`;
   }
-  return `Automatically apply credits is on. This credit goes to ${customerName}'s oldest unpaid invoice first${
-    oldest ? ` (${oldest.invoiceNumber})` : ""
-  }.`;
+  return `Automatically apply credits is on. This credit goes to ${customerName}'s oldest unpaid invoice first.`;
 }
 
 export interface Origin {

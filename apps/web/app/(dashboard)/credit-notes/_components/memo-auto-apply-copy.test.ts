@@ -1,10 +1,5 @@
 import type { MemoAutoApplyResult } from "@routeflow/types";
-import {
-  amountAfterSave,
-  beforeSaveLine,
-  oldestUnpaid,
-  productsAfterSave,
-} from "./memo-auto-apply-copy";
+import { amountAfterSave, beforeSaveLine, productsAfterSave } from "./memo-auto-apply-copy";
 
 /** B1660 PR-3d: the Automatically apply credits words. Pure, so each sentence is pinned here. */
 const result = (over: Partial<MemoAutoApplyResult> = {}): MemoAutoApplyResult => ({
@@ -17,33 +12,14 @@ const result = (over: Partial<MemoAutoApplyResult> = {}): MemoAutoApplyResult =>
 });
 const app = (n: string, applied: number) => ({ invoiceId: `id-${n}`, invoiceNumber: n, applied });
 
-describe("oldestUnpaid", () => {
-  const a = { invoiceNumber: "INV-2", issueDate: "2026-11-01" };
-  const b = { invoiceNumber: "INV-1", issueDate: "2026-11-01" };
-  const c = { invoiceNumber: "INV-9", issueDate: "2026-10-01" };
-  it("is the earliest issue date, then the lowest invoice number", () => {
-    expect(oldestUnpaid([a, b, c], true)).toBe(c);
-    expect(oldestUnpaid([a, b], true)).toBe(b);
-  });
-  it("names none when the list is not complete or empty", () => {
-    expect(oldestUnpaid([a], false)).toBeNull();
-    expect(oldestUnpaid([], true)).toBeNull();
-  });
-});
-
 describe("beforeSaveLine", () => {
-  it("names the oldest unpaid invoice", () => {
-    expect(beforeSaveLine("Acme", { invoiceNumber: "INV-3" }, true)).toBe(
-      "Automatically apply credits is on. This credit goes to Acme's oldest unpaid invoice first (INV-3).",
-    );
-  });
-  it("drops the number when the list is not complete", () => {
-    expect(beforeSaveLine("Acme", null, true)).toBe(
+  it("says the credit goes to the oldest unpaid invoice first, without naming one", () => {
+    expect(beforeSaveLine("Acme", true)).toBe(
       "Automatically apply credits is on. This credit goes to Acme's oldest unpaid invoice first.",
     );
   });
   it("says so when nothing is unpaid", () => {
-    expect(beforeSaveLine("Acme", null, false)).toMatch(/has no unpaid invoices/);
+    expect(beforeSaveLine("Acme", false)).toMatch(/has no unpaid invoices/);
   });
 });
 
