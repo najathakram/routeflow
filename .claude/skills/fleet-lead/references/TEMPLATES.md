@@ -11,6 +11,7 @@
 - (f) Tier 1 reviewers run `node scripts/review-test-edits.mjs --base <merge-base> --head <sha>` and justify every flagged line in the verdict. Anchor: #4404, rewritten fixtures of a named eligibility test hid a HIGH.
 - (g) When a new model replaces an old one, the PR that ships it hides or retires the old controls, or names the dated PR that will. Anchor: owner 11-22, "Variant of" beside "Family".
 - (h) Merge-window coordinator template: run `SMOKE_BASE_URL=https://routeflowapi-production.up.railway.app npm run post-deploy-check`, and assert that the printed `commit` equals the merge sha. Without it the script checks http://localhost:3000 (anchor: #4405 window, 2026-11-22).
+- (i) Reader trees at a PR head: `node scripts/fleet/session-tree.mjs <name> --at <full sha> --role reviewer` (detached at that origin commit, no install; add `--install` only if a Jest probe is needed, and the 20 GB floor applies). Never `git checkout --detach <sha>` in a tree: guard.mjs blocks it, and a guard block is a stop. A bare `session-tree.mjs <name>` always lands at origin/master. Anchor: B1659/B1660 reads, 12-04, pc-7 lost its Jest probes.
 
 **Decision relay:** "Owner, question box HH:MMZ: '<verbatim>'. Supersedes <earlier>. Build list:
 (1)… (2)…; NOT tonight: …; reviewers: …; declaration after …"

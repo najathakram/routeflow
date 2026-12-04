@@ -25,6 +25,12 @@ import { refundSuccessToast } from "@/lib/refund-toast";
 import { TENDER_OPTIONS } from "../_components/refund-copy";
 import { RefundSlipAction } from "../_components/RefundSlipAction";
 import { HeldReturnActions } from "../_components/HeldReturnActions";
+import {
+  REFUSED_COPY,
+  UNDO_ACCESS_COPY,
+  UndoReturnSheet,
+  useUndoReturnAccess,
+} from "../_components/UndoReturnSheet";
 import { RETURN_MIXED_UNIT_PRODUCT_COPY, refundErrorMessage } from "@/lib/credit-note-error-copy";
 import { orderedItemQtyText, returnedItemQtyText } from "@/lib/return-line-qty";
 import {
@@ -394,6 +400,9 @@ export default function ReturnDetailPage() {
   const [isApproveOpen, setIsApproveOpen] = React.useState(false);
   const [isRejectOpen, setIsRejectOpen] = React.useState(false);
   const [isCancelOpen, setIsCancelOpen] = React.useState(false);
+  // B1660 PR-1: "Undo this return" for an INLINE return, through the existing inline cancel.
+  const [isUndoOpen, setIsUndoOpen] = React.useState(false);
+  const undoAccess = useUndoReturnAccess();
 
   React.useEffect(() => {
     if (ret) setTitle(ret.returnNumber);
@@ -425,6 +434,15 @@ export default function ReturnDetailPage() {
   // REG-B1: approve, reject, in transit, receive and resolve are staff-only in the API; one guard for the whole group.
   // A customer keeps Cancel (the API lets the owner of a return cancel it).
   const staffActions = !isInline && seesStaffControls(user?.role);
+  // B1660: an INLINE return the cancel can still take back: credited (a cash/card/check payout cannot be), or received
+  // held or awaiting its refund. A $0.00 capture (RECEIVED, no hold, no memo, no refund) was never billed: nothing to undo.
+  const canUndoInline =
+    isInline &&
+    ((status === "REFUNDED" && !(ret.refundMethod === "EXTERNAL_REFUND" && ret.refundedAt)) ||
+      (status === "RECEIVED" && !!(ret.holdReason || ret.creditNoteId || ret.refundMethod)));
+  // B1660 C-10: an INLINE return paid back in cash, card or check stays final; the page says why, in the sheet's own words.
+  const paidOutInCash =
+    isInline && ret.refundMethod === "EXTERNAL_REFUND" && !!ret.refundedAt && status === "REFUNDED";
   const canCancel =
     !isInline &&
     (["PENDING", "APPROVED", "IN_TRANSIT", "RECEIVED"] as ReturnStatus[]).includes(status);
@@ -667,12 +685,24 @@ export default function ReturnDetailPage() {
             </Button>
           )}
 
-          {status === "REFUNDED" && (
-            <>
-              <span className="text-sm italic text-navy/70">Return fully processed.</span>
-              <RefundSlipAction returnId={ret.id} />
-            </>
+          {canUndoInline && seesStaffControls(user?.role) ? (
+            undoAccess === "allowed" ? (
+              <Button size="sm" variant="danger-outline" onClick={() => setIsUndoOpen(true)}>
+                Undo this return
+              </Button>
+            ) : (
+              <span className="text-sm text-navy/70">{UNDO_ACCESS_COPY[undoAccess]}</span>
+            )
+          ) : (
+            status === "REFUNDED" && (
+              <span className="text-sm italic text-navy/70">
+                {paidOutInCash && seesStaffControls(user?.role)
+                  ? REFUSED_COPY.cash
+                  : "Return fully processed."}
+              </span>
+            )
           )}
+          {status === "REFUNDED" && <RefundSlipAction returnId={ret.id} />}
 
           {status === "REJECTED" && (
             <span className="text-sm italic text-navy/70">This return was rejected.</span>
@@ -917,6 +947,14 @@ export default function ReturnDetailPage() {
         variant="danger"
         isPending={cancelReturn.isPending}
       />
+      {isUndoOpen && (
+        <UndoReturnSheet
+          open
+          onClose={() => setIsUndoOpen(false)}
+          returnId={ret.id}
+          creditNoteId={ret.creditNoteId}
+        />
+      )}
     </div>
   );
 }

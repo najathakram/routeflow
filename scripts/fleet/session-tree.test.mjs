@@ -235,3 +235,121 @@ test("RF_WT_ROOT inside the repository (work tree or .git) is refused, and nothi
     1,
   );
 });
+
+// --at <sha> (B1659/B1660 reads, 2026-12-04): a reader needs a read-only tree at a PR head. guard.mjs blocks
+// `git checkout --detach <sha>` in a shared checkout, so the tree itself must start there.
+/** A commit that exists on origin only (a PR head branch pushed after home cloned): home has never fetched it. */
+function prHead(f) {
+  git(f.seed, "checkout", "-q", "-b", "feat/pr");
+  fs.writeFileSync(path.join(f.seed, "pr-only.txt"), "pr head");
+  git(f.seed, "add", ".");
+  git(f.seed, "commit", "-q", "-m", "pr head");
+  const sha = git(f.seed, "rev-parse", "HEAD");
+  git(f.seed, "push", "-q", "origin", "feat/pr");
+  git(f.seed, "checkout", "-q", "master");
+  return sha;
+}
+
+test("--at <sha>: a detached tree at that origin commit, no install by default, marker records the sha", async () => {
+  const f = fixture();
+  const sha = prHead(f);
+  assert.throws(
+    () => git(f.home, "cat-file", "-e", sha + "^{commit}"),
+    "fixture: home has never fetched the PR head",
+  );
+  const r = await run(f, ["pr-read", "--at", sha, "--role", "reviewer"]);
+  assert.equal(r.code, 0, r.out);
+  const tree = path.join(f.wt, "pr-read");
+  assert.equal(git(tree, "rev-parse", "HEAD"), sha);
+  assert.equal(git(tree, "rev-parse", "--abbrev-ref", "HEAD"), "HEAD", "detached");
+  assert.equal(fs.readFileSync(path.join(tree, "pr-only.txt"), "utf8"), "pr head");
+  assert.ok(!fs.existsSync(path.join(tree, "node_modules")), "--at implies --no-install");
+  assert.match(r.out, /hooks /, "git hooks are still ensured");
+  const gitDir = path.resolve(tree, git(tree, "rev-parse", "--git-dir"));
+  const m = JSON.parse(fs.readFileSync(path.join(gitDir, MARKER), "utf8"));
+  assert.equal(m.base, sha);
+  assert.equal(m.branch, null);
+  assert.equal(m.install, false);
+  assert.equal(m.role, "reviewer");
+});
+
+test("--at <short sha> of a commit already here resolves to the full sha", async () => {
+  const f = fixture();
+  const sha = git(f.home, "rev-parse", "origin/master"); // on origin and local
+  const r = await run(f, ["short-at", "--at", sha.slice(0, 9)]);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(git(path.join(f.wt, "short-at"), "rev-parse", "HEAD"), sha);
+});
+
+test("--at with --install installs from the tree's own script; the 20 GB floor applies again", async () => {
+  const f = fixture();
+  const sha = prHead(f);
+  const ok = await run(f, ["at-inst", "--at", sha, "--install"]);
+  assert.equal(ok.code, 0, ok.out);
+  const tree = path.join(f.wt, "at-inst");
+  assert.equal(git(tree, "rev-parse", "HEAD"), sha);
+  assert.ok(fs.existsSync(path.join(tree, "node_modules", "ran.txt")));
+  const low = await run(f, ["at-low", "--at", sha, "--install"], { freeGb: 5 });
+  assert.equal(low.code, 2, low.out);
+  assert.match(low.out, /20 GB/);
+  assert.ok(!fs.existsSync(path.join(f.wt, "at-low")));
+});
+
+test("--at an unknown sha is refused and nothing is created", async () => {
+  const f = fixture();
+  const r = await run(f, ["nope", "--at", "0".repeat(40)]);
+  assert.equal(r.code, 2, r.out);
+  assert.match(r.out, /not on origin/);
+  assert.ok(!fs.existsSync(path.join(f.wt, "nope")));
+  assert.equal(
+    git(f.home, "worktree", "list", "--porcelain").split("\n\n").filter(Boolean).length,
+    1,
+  );
+});
+
+test("--at a commit that exists only in the caller's clone (never pushed) is refused: origin is the judge", async () => {
+  const f = fixture();
+  fs.writeFileSync(path.join(f.home, "local-only.txt"), "x");
+  git(f.home, "add", ".");
+  git(
+    f.home,
+    "-c",
+    "user.email=t@example.test",
+    "-c",
+    "user.name=t",
+    "commit",
+    "-q",
+    "-m",
+    "local only",
+  );
+  const local = git(f.home, "rev-parse", "HEAD");
+  const r = await run(f, ["local-only", "--at", local]);
+  assert.equal(r.code, 2, r.out);
+  assert.match(r.out, /not on origin/);
+  assert.ok(!fs.existsSync(path.join(f.wt, "local-only")));
+});
+
+test("--at is refused together with --branch, with --no-install and --install together, and with a non-sha", async () => {
+  const f = fixture();
+  const sha = git(f.home, "rev-parse", "origin/master");
+  for (const argv of [
+    ["x1", "--at", sha, "--branch", "fix/x"],
+    ["x2", "--at", sha, "--install", "--no-install"],
+    ["x3", "--at", "feat/pr"],
+    ["x4", "--at"],
+    ["x5", "--at", "--no-install"],
+  ]) {
+    const r = await run(f, argv);
+    assert.equal(r.code, 2, `${JSON.stringify(argv)}: ${r.out}`);
+  }
+  assert.ok(!fs.existsSync(f.wt));
+  const both = await run(f, ["x1", "--at", sha, "--branch", "fix/x"]);
+  assert.match(both.out, /--at.*--branch|--branch.*--at/);
+});
+
+test("without --at nothing changes: the default is still an install at the fetched tip", async () => {
+  const f = fixture();
+  const r = await run(f, ["plain", "--install"]);
+  assert.equal(r.code, 0, r.out);
+  assert.ok(fs.existsSync(path.join(f.wt, "plain", "node_modules", "ran.txt")));
+});

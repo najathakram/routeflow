@@ -7,10 +7,10 @@
 - `apps/api/src/customers/account-statement.ts`: `STATEMENT_RECENT_DAYS`, `STATEMENT_RECENT_PAYMENTS`, `buildAccountStatement(prisma, customer, opts)`
 - `apps/api/src/customers/address-state-writes.ts`: `setChosenAddressState(tx, tenantId, addressIds, chosenState, customerId?)`, `interface MinimalAddressInput`, `createMinimalAddresses(tx, tenantId, rows, chosenState)`, `isBillingType(addressType)`, `defaultAddresses(tx, customerId)`, `restoreAddressState(tx, tenantId, addressId, untouchedSince, prior)`, `deleteUntouchedAddress(tx, tenantId, addressId, untouchedSince)`
 - `apps/api/src/customers/address-state.ts`: `addressStateFields(state, zip)`, `interface AddressStateSnapshot`, `restoredStateFields(snapshot)`
-- `apps/api/src/customers/advance-balance-write.ts`: `REVERSED_SUFFIX`, `debitAdvanceBalanceInTx(tx, advanceId, amount)`, `creditAdvanceBalanceInTx(tx, advanceId, amount, opts)`, `reverseAdvanceBalanceInTx(tx, read)`
+- `apps/api/src/customers/advance-balance-write.ts`: `type AdvanceAudit`, `type AdvanceCreditAudit`, `runStopRefs(runId, stopId?)`, `doorAdvanceAudit(invoiceIds, run?)`, `createAdvanceInTx(tx, data, audit)`, `REVERSED_SUFFIX`, `LIVE_ADVANCE_USE_WHERE`, `isReversedAdvance(advance)`, `isFrozenByBouncedCheck(db, advance)`, `debitAdvanceBalanceInTx(tx, advanceId, amount, audit)`, `creditAdvanceBalanceInTx(tx, advanceId, amount, opts, audit)`, `reverseAdvanceBalanceInTx(tx, read, audit)`
 - `apps/api/src/customers/advance-history.ts`: `type AdvanceUnavailableReason`, `loadAdvanceHistory(db, customerId)`
 - `apps/api/src/customers/advance-payment-data.ts`: `advancePaymentData(prisma, customerId, dto)`
-- `apps/api/src/customers/available-credit.ts`: `interface CreditNoteLike`, `interface AdvanceLike`, `isAdvanceAvailable(advance, sourceStatus)`, `creditNoteRemaining(note, now)`, `advanceRemaining(advance)`, `interface CreditItem`, `interface AvailableCredit`, `sumAvailableCredit(input)`, `interface AvailableCreditDb`, `loadAdvanceSourceStatuses(db, advances)`, `filterAvailableAdvances(db, advances)`, `loadAvailableCredit(db, customerId, now)`, `loadAvailableCreditByCustomer(db, customerIds, now)`
+- `apps/api/src/customers/available-credit.ts`: `interface CreditNoteLike`, `interface AdvanceLike`, `isAdvanceAvailable(advance, sourceStatus)`, `creditNoteRemaining(note, now)`, `advanceRemaining(advance)`, `interface CreditItem`, `interface AvailableCredit`, `sumAvailableCredit(input)`, `interface AvailableCreditDb`, `loadAdvanceSourceStatuses(db, advances)`, `filterAvailableAdvances(db, advances)`, `loadAvailableCredit(db, customerId, now)`, `loadAvailableCreditByCustomer(db, customerIds, now)`, `loadCreditHeldByCustomer(db, now)`
 - `apps/api/src/customers/cleanup-imported-disabled.ts`: `assertCleanupImportedEnabled()`
 - `apps/api/src/customers/credit-limit-audit.ts`: `type CreditLimitActor`, `recordCreditLimitChange(audit, tenantId, existing, dto, actor?)`
 - `apps/api/src/customers/customer-address-state.controller.ts`: `CustomerAddressStateController{setState(id, addressId, dto, user), addMinimal(id, dto, user)}`
@@ -55,7 +55,7 @@
 - `apps/api/src/customers/dto/statement-query.dto.ts`: `StatementQueryDto`
 - `apps/api/src/customers/dto/update-address.dto.ts`: `UpdateAddressDto`
 - `apps/api/src/customers/dto/update-customer.dto.ts`: `UpdateCustomerDto`
-- `apps/api/src/customers/invoice-account-balance.ts`: `INVOICE_ACCOUNT_LABELS_API`, `type InvoiceAccountBalance`, `interface AccountModel`, `accountBlockApplies(model, showAccountBalance)`, `readInvoiceAccountBalance(prisma, model, layout, now)`, `accountAsOfText(day)`, `accountBlockRows(result, opts)`, `detailAccountBlock(prisma, model, layout)`
+- `apps/api/src/customers/invoice-account-balance.ts`: `INVOICE_ACCOUNT_LABELS_API`, `type InvoiceAccountBalance`, `interface AccountModel`, `accountBlockApplies(model, showAccountBalance)`, `readInvoiceAccountBalance(prisma, model, layout, now, knownZone?)`, `accountBlockRows(result, opts)`, `detailAccountBlock(prisma, model, layout)`
 - `apps/api/src/customers/open-balance-basis.ts`: `RECEIVABLE_DRAFT_WHERE`, `OPEN_BALANCE_INVOICE_WHERE`, `OPEN_BALANCE_INVOICE_SELECT`
 - `apps/api/src/customers/open-balances.ts`: `openBalancesByCustomer(prisma, customerIds, now)`
 - `apps/api/src/customers/portal-invite-email.ts`: `portalInviteEmail(sellerName, inviteUrl, look)`

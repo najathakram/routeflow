@@ -589,6 +589,8 @@ export const API_ERROR_CODES = {
   ALLOCATION_PLAN_CHANGED: "ALLOCATION_PLAN_CHANGED",
   /** 403 from POST /invoices/payments/record (W-1503 A3): a split that is not oldest first, by a person without SPLIT_PAYMENT_BY_HAND. */
   HAND_ALLOCATION_NOT_ALLOWED: "HAND_ALLOCATION_NOT_ALLOWED",
+  /** 400 from the staff payment writers (W-1474 R2): for a CHECK the check number is the reference; a different reference in the same body is refused. */
+  CHECK_REFERENCE_MISMATCH: "CHECK_REFERENCE_MISMATCH",
   INVOICE_CHANGED_DURING_EDIT: "INVOICE_CHANGED_DURING_EDIT",
   EMAIL_NOT_CONFIGURED: "EMAIL_NOT_CONFIGURED",
   /** W-1286 (SA-1202 C28): an invoice email has no routable recipient (none on file, or an import sentinel). Read the code, never the message. */
@@ -1084,6 +1086,16 @@ export const API_ERROR_CODES = {
   REFUND_PAID_WITH_STORE_CREDIT: "REFUND_PAID_WITH_STORE_CREDIT",
   /** SA-727: a return that was refunded in cash/card/check cannot be cancelled (the money already left). 409. */
   RETURN_REFUNDED_CASH: "RETURN_REFUNDED_CASH",
+  /** 409 from POST /returns/:id/undo: the return is refunded to credit but its credit memo is not linked yet (the mint is still running). Retryable; nothing was written (B1660). */
+  RETURN_UNDO_CREDIT_PENDING: "RETURN_UNDO_CREDIT_PENDING",
+  /** 409 from POST /returns/:id/undo: an old return with no refund method on file, so the undo cannot tell how the money went back. Nothing was written (B1660). */
+  RETURN_UNDO_LEGACY: "RETURN_UNDO_LEGACY",
+  /** 409 from POST /returns/:id/undo: the return closed at 0.00 (nothing was billed), so there is no credit to undo; fix the count in Inventory (owner 12-01). Nothing was written (B1660). */
+  RETURN_UNDO_NOTHING_BILLED: "RETURN_UNDO_NOTHING_BILLED",
+  /** 409 from POST /returns/:id/undo: the credit memo paid an invoice that was written off, so the credit cannot be pulled back. Nothing was written (B1660). */
+  RETURN_UNDO_WRITTEN_OFF: "RETURN_UNDO_WRITTEN_OFF",
+  /** 409 from POST /returns/:id/cancel: the return carries a live credit memo; undo it with POST /returns/:id/undo instead. Nothing was written (B1660). */
+  RETURN_HAS_CREDIT_USE_UNDO: "RETURN_HAS_CREDIT_USE_UNDO",
   /** SA-727: the return is not in a state a refund can resolve (not captured, on hold, rejected, cancelled, or worth $0). 409. */
   RETURN_NOT_REFUNDABLE: "RETURN_NOT_REFUNDABLE",
   /** SA-727: the service-level refund gate (office roles only); also guards the REFUND capture and the store-credit conversion. 403. */
@@ -1250,6 +1262,8 @@ export const API_ERROR_CODES = {
   CUSTOMER_MERGE_TENANT_MISMATCH: "CUSTOMER_MERGE_TENANT_MISMATCH",
   /** 409 from an inline return cancel: the credit note gained a payment on another invoice while the cancel locked its rows (SA-920). Retryable: the retry locks the full set. */
   RETURN_CANCEL_RETRY: "RETURN_CANCEL_RETRY",
+  /** 400 from an inline return cancel (the web "Undo", B1660): part of the credit memo was used somewhere the cancel cannot find and restore. Nothing was written. */
+  RETURN_CREDIT_CONSUMED: "RETURN_CREDIT_CONSUMED",
   /** 409 from DELETE /routes/:id and DELETE /route-runs/:id: the route or run holds delivery records (POD, signatures, payments); deactivate it instead (SA-842). Nothing was written. */
   ROUTE_HAS_DELIVERY_EVIDENCE: "ROUTE_HAS_DELIVERY_EVIDENCE",
   /** 400 from POST /routes/:id/optimize and /route-runs/:id/optimize: some stops have no map position; body carries `count` and `names`. Nothing was written (UXG B14). */

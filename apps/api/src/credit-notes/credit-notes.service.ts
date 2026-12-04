@@ -762,11 +762,27 @@ export class CreditNotesService {
             // B947: a lump-sum refund is attributed to its product only THROUGH its Return's link, so the link is written in
             // the SAME transaction as the note: a credit note item that reads the pool after the commit can never see the
             // lump with no return (and a crash between the mint and a later link cannot leave it uncounted).
-            if (internal.returnId)
-              await tx.return.updateMany({
-                where: { id: internal.returnId, creditNoteId: null },
+            // B1660 (PR-2a test 19): never onto a CANCELLED or REJECTED return (the Return is locked above), so a
+            // cancelled return can never carry a live memo; refusing rolls the note back with this transaction.
+            if (internal.returnId) {
+              const linked = await tx.return.updateMany({
+                where: {
+                  id: internal.returnId,
+                  creditNoteId: null,
+                  status: { notIn: ["CANCELLED", "REJECTED"] },
+                },
                 data: { creditNoteId: created.id },
               });
+              if (
+                linked.count === 0 &&
+                (await tx.return.count({
+                  where: { id: internal.returnId, status: { in: ["CANCELLED", "REJECTED"] } },
+                })) > 0
+              )
+                throw new ConflictException(
+                  "This return was cancelled, so no credit memo can be made for it.",
+                );
+            }
             await replay.save(tx, { creditNoteId: created.id });
             return created;
           },
@@ -1280,7 +1296,11 @@ export class CreditNotesService {
     if (!cn) return { restored };
     if (cn.status === "VOID") return { restored };
     if (Number(cn.amountUsed) > 0.001) {
-      throw new BadRequestException("RETURN_CREDIT_CONSUMED");
+      // B1660: coded, so the web "Undo" shows fixed copy; the message is unchanged (pinned as a substring).
+      throw new BadRequestException({
+        code: API_ERROR_CODES.RETURN_CREDIT_CONSUMED,
+        message: API_ERROR_CODES.RETURN_CREDIT_CONSUMED,
+      });
     }
 
     const flipped = await tx.creditNote.updateMany({
@@ -1427,6 +1447,12 @@ export class CreditNotesService {
       restoresTotal: roundMoney(invoices.reduce((s, i) => s + i.amount, 0)),
       invoices,
       ...(await this.previewRefusal(db, cn, payments)),
+      // B1660: the live return this note backs (the void's own filter), so the screen can offer its undo. Read-only.
+      backingReturn:
+        (await db.return.findFirst({
+          where: { creditNoteId: cn.id, status: { notIn: ["CANCELLED", "REJECTED"] } },
+          select: { id: true, returnNumber: true, kind: true, status: true },
+        })) ?? null,
     };
   }
 
@@ -1728,10 +1754,19 @@ export class CreditNotesService {
     // keeps its pre-existing (id-only) behaviour rather than silently updating zero rows.
     // W-1556: the same capped statement, now in the one advance writer, which also refuses a reversed advance
     // (coded 409, the order-edit tx rolls back) instead of returning money onto it.
-    await creditAdvanceBalanceInTx(tx, payment.advancePaymentId, restore, {
-      capAtAmount: true,
-      tenantId,
-    });
+    await creditAdvanceBalanceInTx(
+      tx,
+      payment.advancePaymentId,
+      restore,
+      { capAtAmount: true, tenantId },
+      {
+        action: "customer-credit.released",
+        refs: [
+          { type: "Invoice", id: payment.invoiceId },
+          { type: "InvoicePayment", id: payment.id },
+        ],
+      },
+    );
 
     const inv = await tx.invoice.findUnique({
       where: { id: payment.invoiceId },

@@ -136,3 +136,34 @@ export function refundReturn(
 export function storeCreditInstead(id: string): Promise<InlineReturnRecord> {
   return apiClient.post(`/returns/inline/${id}/store-credit`, {}).then((r) => r.data);
 }
+
+/** B1660 PR-1: the undo's URL, built once: the EXISTING inline cancel (PR-2 adds STANDARD's route here). */
+export function undoReturnUrl(ret: { id: string; kind: "INLINE" }): string {
+  return `/returns/inline/${encodeURIComponent(ret.id)}/cancel`;
+}
+
+/** B1660 PR-1: undo a return; the server re-decides under its locks, a success refreshes all it touched. */
+export function useUndoReturn() {
+  const qc = useQueryClient();
+  return useMutation<InlineReturnRecord, Error, { id: string; kind: "INLINE" }>({
+    mutationFn: (ret) => apiClient.post(undoReturnUrl(ret), {}).then((r) => r.data),
+    // the sheet shows fixed copy by code; the global toast would stack a second message on top of it
+    meta: { localErrorToast: true },
+    // Smooth-it 3: the call's own onSuccess (close the sheet, toast) runs only after the refetches settle, so the toast
+    // never sits over stale rows. A refetch that fails never fails the undo (invalidateQueries swallows it).
+    onSuccess: async (_data, ret) => {
+      await Promise.all(
+        [
+          ["returns"],
+          ["returns", ret.id],
+          ["credit-notes"],
+          ["invoices"],
+          ["customers"],
+          ["orders"],
+          ["products"],
+          ["inventory"],
+        ].map((queryKey) => qc.invalidateQueries({ queryKey })),
+      );
+    },
+  });
+}
