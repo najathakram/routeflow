@@ -178,9 +178,9 @@ describe("pickOutOfStepInvoice (chair ruling 07:3xZ: which invoice the in-step 4
     items: ReturnType<typeof item>[],
     invoiceNumber = id,
   ) => ({ id, status, createdAt: new Date(createdAt), invoiceNumber, items });
-  const clean = (id: string, status = InvoiceStatus.DRAFT, at = "2026-12-01") =>
+  const clean = (id: string, status: InvoiceStatus = InvoiceStatus.DRAFT, at = "2026-12-01") =>
     inv(id, status, at, [item("a", 6)]);
-  const broken = (id: string, status = InvoiceStatus.DRAFT, at = "2026-12-02") =>
+  const broken = (id: string, status: InvoiceStatus = InvoiceStatus.DRAFT, at = "2026-12-02") =>
     inv(id, status, at, [item("a", 6), item(null, 4, { description: "Product b" })]);
 
   it("two DRAFTs, the newer holds the unlinked line: names the newer", () => {
