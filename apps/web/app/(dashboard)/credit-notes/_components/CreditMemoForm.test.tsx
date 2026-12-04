@@ -46,7 +46,13 @@ let mockInvoiceList: { id: string; invoiceNumber: string; orderId?: string; stat
 let mockInvoiceDetail: unknown;
 jest.mock("@/lib/api/invoices", () => ({
   useInvoices: () => ({ data: { data: mockInvoiceList } }),
-  useInvoice: () => ({ data: mockInvoiceDetail }),
+  // the detail is served only for the id it was seeded with, so a test pins WHICH invoice a caller loads
+  useInvoice: (id: string) => ({
+    data:
+      id && id === (mockInvoiceDetail as { id?: string } | undefined)?.id
+        ? mockInvoiceDetail
+        : undefined,
+  }),
 }));
 const WIDGET = { id: "prod-1", name: "Widget", unit: "each", unitsPerBox: null };
 const GADGET = { id: "prod-2", name: "Gadget", unit: "each", unitsPerBox: null };
@@ -1291,13 +1297,28 @@ describe("R-1613: the invoice cannot change on the amount confirm step", () => {
     expect(forInvoice().disabled).toBe(false);
   });
 
-  it("is enabled again once the save is refused and the pane is back on its entry step", () => {
+  it("a refused save returns the pane to its entry step, and 'For invoice' is enabled again", () => {
+    seedInvoice([invLine()]);
+    renderForm({ invoice: { id: "inv-1", invoiceNumber: "INV-104", orderId: "order-1" } });
+    wait(DEBOUNCE);
+    mockCnMutate.mockImplementationOnce((_dto, opts) =>
+      opts.onError({ response: { status: 500, data: {} } }),
+    );
+    toConfirm();
+    expect(forInvoice().disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: /^give credit$/i }));
+    expect(screen.getByRole("button", { name: /^continue$/i })).toBeTruthy(); // back on the entry step
+    expect(forInvoice().disabled).toBe(false);
+  });
+
+  it("switching mode while the pane confirms unmounts it and unlocks 'For invoice'", () => {
     seedInvoice([invLine()]);
     renderForm({ invoice: { id: "inv-1", invoiceNumber: "INV-104", orderId: "order-1" } });
     wait(DEBOUNCE);
     toConfirm();
-    fireEvent.click(screen.getByRole("button", { name: /^back$/i }));
-    fireEvent.click(mode("Products"));
+    expect(forInvoice().disabled).toBe(true);
+    fireEvent.click(mode("Products")); // the pane unmounts mid-confirm
+    expect(screen.queryByText(/credit for INV-104\?/)).toBeNull();
     expect(forInvoice().disabled).toBe(false);
   });
 
@@ -1497,5 +1518,32 @@ describe("R-1615: an amount memo for an invoice says where the credit went", () 
     expect(screen.queryByText(/isn't used on/i)).toBeNull();
     expect(screen.queryByRole("link", { name: /^use on/i })).toBeNull();
     expect(onSuccess).toHaveBeenCalledWith("cn-9");
+  });
+});
+
+// ─── pc-6 NITs (#5061 R-1623) ─────────────────────────────────────────────────────────────────────────────────
+describe("pc-6 NITs: which invoice the amount pane loads, and the stale-quote gate", () => {
+  const openFromA = () =>
+    renderForm({ invoice: { id: "inv-1", invoiceNumber: "INV-104", orderId: "order-1" } });
+
+  it("the amount pane loads the invoice the form holds: its lines are offered, and gone when another is picked", () => {
+    seedInvoice([invLine()], [INV104, INV105]);
+    openFromA();
+    wait(DEBOUNCE);
+    fireEvent.click(mode("Just an amount"));
+    expect(screen.getByText("Credit specific lines")).toBeTruthy(); // inv-1's items
+    fireEvent.change(forInvoice(), { target: { value: "inv-2" } });
+    expect(screen.queryByText("Credit specific lines")).toBeNull(); // no detail is served for inv-2
+  });
+
+  it("a hint from the last quote is not shown under another invoice before its own quote returns", () => {
+    seedInvoice([invLine()], [INV104, INV105]);
+    openFromA();
+    wait(DEBOUNCE);
+    expect(screen.getByTestId("invoice-line-ii-1")).toBeTruthy();
+    fireEvent.change(forInvoice(), { target: { value: "inv-2" } }); // no debounce elapsed: that quote is still due
+    expect(screen.queryAllByTestId(/^invoice-line-/)).toHaveLength(0);
+    wait(DEBOUNCE);
+    expect(screen.getByTestId("invoice-line-ii-1")).toBeTruthy(); // its own quote, now current
   });
 });
