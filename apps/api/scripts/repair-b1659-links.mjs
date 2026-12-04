@@ -15,6 +15,8 @@
 //   REPAIR   every order-like line pairs exactly and the predicted after-state has no high finding;
 //   PARTIAL  some lines pair, the rest do not (QTY_DIFF, PACK_DIFF, AMBIGUOUS, NO_ORDER_LINE, ...);
 //   NONE     nothing pairs.
+// HELD: an order with a PAID invoice whose live payments do not sum to its total (or any invoice paid beyond its total)
+// is never REPAIR, whatever pairs: it prints as `held, PAYMENT_MISMATCH` and nothing is written for it.
 // A counter is only ever RAISED to what linked lines bill; a line that bills less than its counter stays flagged, so
 // the order is not REPAIR. The plan is written under local-assets/ only (ids and codes, no name, no amount) with its
 // sha256. Output is counts only, never a slug.
