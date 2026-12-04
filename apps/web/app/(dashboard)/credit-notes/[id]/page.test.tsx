@@ -4,7 +4,7 @@ import { renderWithProviders, screen, within } from "@/test-utils/render";
 import { apiClient } from "@/lib/api-client";
 import { seedSession } from "@/test-utils/session";
 import { INVOICE_STATUS_VALUES } from "@routeflow/types";
-import { invoiceTakesCredit, useOnOffered } from "../_components/memo-invoice-status";
+import { invoiceTakesCredit, offersUseOn } from "../_components/memo-invoice-status";
 import CreditNoteDetailPage from "./page";
 
 // B1660 PR-1 (amendment A1): a credit memo that came from a return is undone from its own page header, one click from
@@ -282,7 +282,7 @@ describe("Credit memo page, return-backed (B1660 PR-1)", () => {
       mockSearch = new URLSearchParams("applyTo=inv-1");
       renderWithProviders(<CreditNoteDetailPage />);
       const dialog = within(await screen.findByRole("dialog"));
-      expect(dialog.queryByRole("option", { name: /INV-104/ }) !== null).toBe(useOnOffered(status));
+      expect(dialog.queryByRole("option", { name: /INV-104/ }) !== null).toBe(offersUseOn(status));
     },
   );
 });
