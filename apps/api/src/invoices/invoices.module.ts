@@ -3,6 +3,7 @@ import { SellingRestrictionsModule } from "../selling-restrictions/selling-restr
 import { InvoicesController } from "./invoices.controller";
 import { InvoicesService } from "./invoices.service";
 import { OverdueSweepService } from "./overdue-sweep.service";
+import { OutOfStepReportJob } from "./out-of-step-report.job";
 import { PaymentKeyStatusController } from "./payment-key-status.controller";
 import { PaymentKeyStatusService } from "./payment-key-status.service";
 import { PaymentAllocationController } from "./payment-allocation.controller";
@@ -47,6 +48,7 @@ import { PolicyModule } from "../policy/policy.module";
     InvoicesService,
     InvoicePdfService,
     OverdueSweepService,
+    OutOfStepReportJob,
     PaymentKeyStatusService,
     PaymentAllocationService,
   ],
