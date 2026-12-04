@@ -113,12 +113,14 @@ export function CreditMemoForm({
   >(null);
   const [sec, setSec] = React.useState<InlineReturnSectionState | null>(null);
   const [shelf, setShelf] = React.useState<Record<string, boolean>>({}); // ticks the clerk set by hand
-  const [invoiceId, setInvoiceId] = React.useState(invoice?.id ?? ""); // "" = None
+  const [invoiceId, setInvoiceId] = React.useState(customer && invoice ? invoice.id : ""); // "" = None
   const [again, setAgain] = React.useState<Record<string, string>>({}); // why credit a product again
   // products the server refused as already credited (B961) though the quote did not flag them; null = every product
   const [refused, setRefused] = React.useState<string[] | null | undefined>(undefined);
   const [confirmNew, setConfirmNew] = React.useState(false);
   // R-1613: the amount pane is on its confirm step, so "For invoice" is locked (Back to change it).
+  // true while "Just an amount" is showing only because the quote found nothing to credit by product (not a click)
+  const autoAmount = React.useRef(false);
   const [paneConfirming, setPaneConfirming] = React.useState(false);
   const [error, setError] = React.useState("");
   const [done, setDone] = React.useState<{ record: InlineReturnRecord; stocked: boolean } | null>(
@@ -158,7 +160,7 @@ export function CreditMemoForm({
   React.useEffect(() => {
     if (!open) return;
     setPicked(customer ?? null);
-    setInvoiceId(invoice?.id ?? "");
+    setInvoiceId(customer && invoice ? invoice.id : "");
     setMode("products");
     setNoProducts(null);
     setSec(null);
@@ -180,6 +182,7 @@ export function CreditMemoForm({
   React.useEffect(() => {
     if (!quote || quote.carryingOrderId !== null) return; // undefined is a failed quote, never "no products"
     setNoProducts(quote.noProductsReason ?? "unknown");
+    autoAmount.current = true;
     setMode("amount");
   }, [quote]);
   // The price each product was quoted at, before any lower price the clerk typed (only a comparison is made on it).
@@ -193,7 +196,8 @@ export function CreditMemoForm({
   // customer's other live invoices, once each.
   const offerOpened =
     !!invoice &&
-    (!customer || picked?.id === customer.id) &&
+    !!customer &&
+    picked?.id === customer.id &&
     (invoice.status === undefined || invoiceTakesCredit(invoice.status));
   const invoiceOptions: MemoInvoice[] = [
     ...(offerOpened && invoice ? [invoice] : []),
@@ -330,6 +334,7 @@ export function CreditMemoForm({
       type="button"
       aria-pressed={eff === value}
       onClick={() => {
+        autoAmount.current = false;
         setNoProducts(null);
         setMode(value);
       }}
@@ -501,6 +506,11 @@ export function CreditMemoForm({
                   onChange={(e) => {
                     setInvoiceId(e.target.value);
                     setNoProducts(null);
+                    // a pick that undoes a "nothing to credit by product" landing returns to Products on its own
+                    if (autoAmount.current) {
+                      autoAmount.current = false;
+                      setMode("products");
+                    }
                   }}
                   className="h-9 w-full rounded-md border border-surface-border bg-white px-2 text-sm text-navy"
                 >
@@ -579,112 +589,118 @@ export function CreditMemoForm({
                   }}
                 />
               )}
-              {/* R-1614: the section owns the typed lines, so it stays mounted in both modes (hidden in amount). */}
-              <div hidden={eff !== "products"} className="space-y-4">
-                <>
-                  <InlineReturnSection
-                    customerId={picked.id}
-                    customerName={name}
-                    resetToken={seq}
-                    sourceOrderId={sourceOrderId}
-                    quoteMutation={quoteMutation}
-                    quoteWhenEmpty
-                    copy={SECTION_COPY}
-                    resultsInFlow
-                    reasonRequired
-                    isRaise={(pid) => lines.some((l) => l.productId === pid && isRaised(l))}
-                    onStateChange={(s) => {
-                      reasonRef.current = s.captureReason;
-                      setSec(s);
-                    }}
-                  />
-                  {eff === "products" &&
-                    products.map((l) => (
-                      <div key={l.productId} className="space-y-1 text-sm text-navy">
-                        <label className="flex items-center gap-2 max-lg:min-h-11">
-                          <input
-                            type="checkbox"
-                            checked={ticked(l.productId, l.reason)}
-                            disabled={isNeverSold(l.productId)}
-                            onChange={(e) =>
-                              setShelf((s) => ({ ...s, [l.productId]: e.target.checked }))
-                            }
-                          />
-                          <span>{`Back on the shelf: ${l.productName}`}</span>
-                        </label>
-                        {offInvoice(l.productId) && (
-                          <p className="text-danger">
-                            {`${l.productName} isn't on ${chosen?.invoiceNumber ?? "this invoice"}. Remove it, or set For invoice to None.`}
-                          </p>
-                        )}
-                        {headroomRow === l.productId && (
-                          <p role="alert" className="text-danger">
-                            {headroomWords}
-                          </p>
-                        )}
-                        {chunksOf(l.productId).some((c) => c.neverSold) && (
-                          <p>{`${name} hasn't bought this from you. No tax, not added to stock.`}</p>
-                        )}
-                        {askAgain(l.productId) && (
-                          <>
-                            <p className="font-medium">Already credited</p>
-                            <Input
-                              label={`Why credit ${l.productName} again (required)`}
-                              value={again[l.productId] ?? ""}
+              {/* R-1614: the section owns the typed lines, so it stays mounted in both modes (hidden in amount). Not for a
+                  user without Orders access: the section quotes on open and that route would answer 403. */}
+              {modes.products && (
+                <div hidden={eff !== "products"} className="space-y-4">
+                  <>
+                    <InlineReturnSection
+                      customerId={picked.id}
+                      customerName={name}
+                      resetToken={seq}
+                      sourceOrderId={sourceOrderId}
+                      quoteMutation={quoteMutation}
+                      quoteWhenEmpty
+                      copy={SECTION_COPY}
+                      resultsInFlow
+                      reasonRequired
+                      isRaise={(pid) => lines.some((l) => l.productId === pid && isRaised(l))}
+                      onStateChange={(s) => {
+                        reasonRef.current = s.captureReason;
+                        setSec(s);
+                      }}
+                    />
+                    {eff === "products" &&
+                      products.map((l) => (
+                        <div key={l.productId} className="space-y-1 text-sm text-navy">
+                          <label className="flex items-center gap-2 max-lg:min-h-11">
+                            <input
+                              type="checkbox"
+                              checked={ticked(l.productId, l.reason)}
+                              disabled={isNeverSold(l.productId)}
                               onChange={(e) =>
-                                setAgain((a) => ({ ...a, [l.productId]: e.target.value }))
+                                setShelf((s) => ({ ...s, [l.productId]: e.target.checked }))
                               }
                             />
-                          </>
-                        )}
-                      </div>
-                    ))}
-                  {eff === "products" &&
-                    headroom &&
-                    !products.some((l) => l.productId === headroomRow) && (
+                            <span>{`Back on the shelf: ${l.productName}`}</span>
+                          </label>
+                          {offInvoice(l.productId) && (
+                            <p className="text-danger">
+                              {`${l.productName} isn't on ${chosen?.invoiceNumber ?? "this invoice"}. Remove it, or set For invoice to None.`}
+                            </p>
+                          )}
+                          {headroomRow === l.productId && (
+                            <p role="alert" className="text-danger">
+                              {headroomWords}
+                            </p>
+                          )}
+                          {chunksOf(l.productId).some((c) => c.neverSold) && (
+                            <p>{`${name} hasn't bought this from you. No tax, not added to stock.`}</p>
+                          )}
+                          {askAgain(l.productId) && (
+                            <>
+                              <p className="font-medium">Already credited</p>
+                              <Input
+                                label={`Why credit ${l.productName} again (required)`}
+                                value={again[l.productId] ?? ""}
+                                onChange={(e) =>
+                                  setAgain((a) => ({ ...a, [l.productId]: e.target.value }))
+                                }
+                              />
+                            </>
+                          )}
+                        </div>
+                      ))}
+                    {eff === "products" &&
+                      headroom &&
+                      !products.some((l) => l.productId === headroomRow) && (
+                        <p role="alert" className="text-sm text-danger">
+                          {headroomWords}
+                        </p>
+                      )}
+                    {eff === "products" && raised && (
                       <p role="alert" className="text-sm text-danger">
-                        {headroomWords}
+                        You can lower this price, not raise it. To give more, use{" "}
+                        <button
+                          type="button"
+                          data-testid="price-raise-switch"
+                          className="font-medium underline"
+                          onClick={() => {
+                            autoAmount.current = false;
+                            setMode("amount");
+                          }}
+                        >
+                          Just an amount
+                        </button>
+                        .
                       </p>
                     )}
-                  {eff === "products" && raised && (
-                    <p role="alert" className="text-sm text-danger">
-                      You can lower this price, not raise it. To give more, use{" "}
-                      <button
-                        type="button"
-                        data-testid="price-raise-switch"
-                        className="font-medium underline"
-                        onClick={() => setMode("amount")}
-                      >
-                        Just an amount
-                      </button>
-                      .
-                    </p>
-                  )}
-                  {eff === "products" && confirmNew && (
-                    <div className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3">
-                      <p className="text-sm text-navy">
-                        {`${name} hasn't bought ${neverSold.map((l) => l.productName).join(", ")} from you. Give ${quote ? fmt(quote.total) : ""} credit anyway?`}
-                      </p>
-                      <div className="flex justify-end gap-2">
-                        <Button variant="secondary" onClick={() => setConfirmNew(false)}>
-                          Back
-                        </Button>
-                        <Button onClick={send}>Yes, give credit</Button>
+                    {eff === "products" && confirmNew && (
+                      <div className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3">
+                        <p className="text-sm text-navy">
+                          {`${name} hasn't bought ${neverSold.map((l) => l.productName).join(", ")} from you. Give ${quote ? fmt(quote.total) : ""} credit anyway?`}
+                        </p>
+                        <div className="flex justify-end gap-2">
+                          <Button variant="secondary" onClick={() => setConfirmNew(false)}>
+                            Back
+                          </Button>
+                          <Button onClick={send}>Yes, give credit</Button>
+                        </div>
                       </div>
-                    </div>
-                  )}
-                  {eff === "products" && malformed && (
-                    <p role="alert" className="text-sm text-danger">
-                      {QUOTE_ERROR}
-                    </p>
-                  )}
-                  {eff === "products" && error && (
-                    <p role="alert" className="text-sm text-danger">
-                      {error}
-                    </p>
-                  )}
-                </>
-              </div>
+                    )}
+                    {eff === "products" && malformed && (
+                      <p role="alert" className="text-sm text-danger">
+                        {QUOTE_ERROR}
+                      </p>
+                    )}
+                    {eff === "products" && error && (
+                      <p role="alert" className="text-sm text-danger">
+                        {error}
+                      </p>
+                    )}
+                  </>
+                </div>
+              )}
             </div>
           )}
         </div>

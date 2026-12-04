@@ -1428,6 +1428,12 @@ describe("R-1614: lines and the opened invoice survive every switch", () => {
 
   it("T2: Widget typed, then an order-less invoice: the lines are kept and said so, no stale hint; INV-A again shows them", async () => {
     seedInvoice([invLine()], [INV104, INV105, INV_NOSTOCK]);
+    // the server's own answer for an order-less pick with nothing else to carry it: no carrying order at all
+    const withOrder = nextQuote;
+    nextQuote = (dto) =>
+      dto.sourceOrderId
+        ? withOrder(dto)
+        : memoQuote({ carryingOrderId: null, noProductsReason: "ORDERLESS_INVOICES" });
     openFromA();
     await addProduct("Widget");
     fireEvent.change(forInvoice(), { target: { value: "inv-3" } });
@@ -1437,7 +1443,7 @@ describe("R-1614: lines and the opened invoice survive every switch", () => {
     expect(screen.queryAllByTestId(/^invoice-line-/)).toHaveLength(0);
     fireEvent.change(forInvoice(), { target: { value: "inv-1" } });
     wait(DEBOUNCE);
-    fireEvent.click(mode("Products"));
+    // the ruling: picking INV-A again lands on Products with no extra click
     expect(screen.getAllByLabelText(/back on the shelf/i)).toHaveLength(1);
     expect(screen.queryByText(KEPT_ORDERLESS)).toBeNull();
     expect(screen.queryByText(KEPT_MANUAL)).toBeNull();
@@ -1545,5 +1551,80 @@ describe("pc-6 NITs: which invoice the amount pane loads, and the stale-quote ga
     expect(screen.queryAllByTestId(/^invoice-line-/)).toHaveLength(0);
     wait(DEBOUNCE);
     expect(screen.getByTestId("invoice-line-ii-1")).toBeTruthy(); // its own quote, now current
+  });
+});
+
+// ─── pc-6 R-1623 at 23e88 (LOW + NITs) ─────────────────────────────────────────────────────────────────────────
+describe("pc-6 LOW/NITs on R-1614", () => {
+  const openFromA = (extra: Record<string, unknown> = {}) =>
+    renderForm({
+      invoice: { id: "inv-1", invoiceNumber: "INV-104", orderId: "order-1", ...extra },
+    });
+
+  it("LOW: a user without Orders access makes no quote call at all (the hidden section is not mounted)", () => {
+    mockDenied = ["ORDERS"];
+    seedInvoice([invLine()]);
+    openFromA();
+    wait(DEBOUNCE);
+    wait(DEBOUNCE);
+    expect(mockQuoteMutate).not.toHaveBeenCalled();
+    expect(mode("Just an amount", true)).toBeTruthy();
+  });
+
+  it("NIT: a manual 'Just an amount' shows no invoice-line hint (ruling item 4)", () => {
+    seedInvoice([invLine()]);
+    openFromA();
+    wait(DEBOUNCE);
+    expect(screen.getByTestId("invoice-line-ii-1")).toBeTruthy();
+    fireEvent.click(mode("Just an amount"));
+    expect(screen.queryAllByTestId(/^invoice-line-/)).toHaveLength(0);
+    fireEvent.click(mode("Products"));
+    wait(DEBOUNCE);
+    expect(screen.getByTestId("invoice-line-ii-1")).toBeTruthy(); // and it is back with Products
+  });
+
+  it("NIT: the product section is hidden (not unmounted) in amount mode and visible in Products", () => {
+    seedInvoice([invLine()]);
+    openFromA();
+    wait(DEBOUNCE);
+    const search = () => screen.getByLabelText(/add another product/i);
+    expect(search().closest("[hidden]")).toBeNull();
+    fireEvent.click(mode("Just an amount"));
+    expect(search().closest("[hidden]")).not.toBeNull();
+    fireEvent.click(mode("Products"));
+    expect(search().closest("[hidden]")).toBeNull();
+  });
+
+  it("NIT: the opened invoice is offered only when it takes credit", () => {
+    seedInvoice([invLine()], [INV105]);
+    openFromA({ status: "VOID" });
+    wait(DEBOUNCE);
+    expect(Array.from(forInvoice().options).map((o) => o.textContent)).not.toContain("INV-104");
+  });
+
+  it("NIT: an opened invoice whose status takes credit is offered, once, first", () => {
+    seedInvoice([invLine()], [INV104, INV105]);
+    openFromA({ status: "PAID" }); // fully paid still takes credit
+    wait(DEBOUNCE);
+    const names = Array.from(forInvoice().options).map((o) => o.textContent);
+    expect(names.filter((n) => n === "INV-104")).toHaveLength(1);
+    expect(names[1]).toBe("INV-104");
+  });
+
+  it("NIT: an invoice opened with no customer given is not offered to whoever gets picked", () => {
+    seedInvoice([invLine()], [INV105]);
+    mockCustomerList = [{ id: "cust-1", businessName: "Acme" }];
+    renderForm({
+      customer: undefined,
+      invoice: { id: "inv-1", invoiceNumber: "INV-104", orderId: "order-1" },
+    });
+    fireEvent.change(screen.getByPlaceholderText(/search by business name/i), {
+      target: { value: "Acm" },
+    });
+    wait(300);
+    fireEvent.click(screen.getByRole("button", { name: "Acme" }));
+    wait(DEBOUNCE);
+    expect(Array.from(forInvoice().options).map((o) => o.textContent)).not.toContain("INV-104");
+    expect(forInvoice().value).toBe("");
   });
 });
