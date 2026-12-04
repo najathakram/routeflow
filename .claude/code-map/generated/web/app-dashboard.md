@@ -24,8 +24,14 @@
 - `apps/web/app/(dashboard)/compliance/[categoryId]/page.tsx`: `RegulatedSectionPage()`
 - `apps/web/app/(dashboard)/compliance/page.tsx`: `CompliancePage()`
 - `apps/web/app/(dashboard)/credit-notes/[id]/_components/EditCreditNoteModal.tsx`: `EditCreditNoteModal({…})`
+- `apps/web/app/(dashboard)/credit-notes/[id]/_components/ReturnBackedNotice.tsx`: `ReturnBackedNotice({…})`
 - `apps/web/app/(dashboard)/credit-notes/[id]/_components/VoidCreditNoteDialog.tsx`: `VoidCreditNoteDialog({…})`
 - `apps/web/app/(dashboard)/credit-notes/[id]/page.tsx`: `CreditNoteDetailPage()`
+- `apps/web/app/(dashboard)/credit-notes/_components/CreditAmountPane.tsx`: `CreditAmountPane({…})`
+- `apps/web/app/(dashboard)/credit-notes/_components/CreditMemoForm.tsx`: `useCreditMemoModes()`, `interface MemoInvoice`, `CreditMemoForm({…})`
+- `apps/web/app/(dashboard)/credit-notes/_components/memo-auto-apply-copy.ts`: `beforeSaveLine(customerName, hasUnpaid)`, `interface Origin`, `interface AfterSaveCopy`, `amountAfterSave(args)`, `productsAfterSave(args)`
+- `apps/web/app/(dashboard)/credit-notes/_components/memo-invoice-status.ts`: `invoiceTakesCredit(status)`, `offersUseOn(status?)`
+- `apps/web/app/(dashboard)/credit-notes/_components/memo-plan-gate.ts`: `MEMO_PLAN_REFUSED`, `MEMO_PLAN_UNCHECKED`, `memoPlanGateLine(err)`
 - `apps/web/app/(dashboard)/credit-notes/page.tsx`: `CreditNotesPage()`
 - `apps/web/app/(dashboard)/customers/[id]/CustomerInvoiceUnitControl.tsx`: `CustomerInvoiceUnitControl({…})`
 - `apps/web/app/(dashboard)/customers/[id]/StandingOrderModal.tsx`: `interface StandingOrderModalProps`, `StandingOrderModal({…})`
@@ -120,6 +126,7 @@
 - `apps/web/app/(dashboard)/inventory/stock-counts/[id]/page.tsx`: `StockCountDetailPage()`
 - `apps/web/app/(dashboard)/inventory/stock-counts/page.tsx`: `StockCountsHistoryPage()`
 - `apps/web/app/(dashboard)/invoices/[id]/AdjustPricesPanel.tsx`: `AdjustPricesPanel({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/GiveCreditAction.tsx`: `GiveCreditAction({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/InvoiceLineAmount.tsx`: `InvoiceLineAmount({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/InvoiceLinePrice.tsx`: `InvoiceLinePrice({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/InvoicePreviewToggle.tsx`: `InvoicePreviewToggle({…})`
@@ -128,6 +135,8 @@
 - `apps/web/app/(dashboard)/invoices/[id]/StatusRibbon.tsx`: `StatusRibbon({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/VoidPaymentModal.tsx`: `VoidPaymentModal({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/VoidedPaymentLine.tsx`: `VoidedPaymentLine({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/_components/UpdateFromOrderAction.tsx`: `UpdateFromOrderAction(props)`
+- `apps/web/app/(dashboard)/invoices/[id]/_components/UpdateFromOrderSheet.tsx`: `interface UpdateFromOrderSheetProps`, `UpdateFromOrderSheet(props)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/SoldUnitQty.tsx`: `SoldUnitQty({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/page.tsx`: `EditInvoicePage()`
 - `apps/web/app/(dashboard)/invoices/[id]/page.tsx`: `InvoiceDetailPage()`
@@ -413,6 +422,7 @@
 - `apps/web/app/(dashboard)/returns/_components/RefundSlipAction.tsx`: `RefundSlipAction({…})`
 - `apps/web/app/(dashboard)/returns/_components/RefundSlipView.tsx`: `RefundSlipView({…})`
 - `apps/web/app/(dashboard)/returns/_components/ReturnLineCountCell.tsx`: `ReturnLineCountCell({…})`
+- `apps/web/app/(dashboard)/returns/_components/UndoReturnSheet.tsx`: `type UndoAccess`, `useUndoReturnAccess(kind)`, `UNDO_ACCESS_COPY`, `REFUSED_COPY`, `UndoReturnSheet({…})`
 - `apps/web/app/(dashboard)/returns/_components/quote-failure.ts`: `QUOTE_FAILED_COPY`, `isQuoteFailure(err)`
 - `apps/web/app/(dashboard)/returns/_components/quote-guards.ts`: `walkInStoreCreditRefused(quote)`, `confirmRefusal(state)`
 - `apps/web/app/(dashboard)/returns/_components/refund-copy.ts`: `type RefundErrorKind`, `TERMINAL_REFUND_ERRORS`, `REFUND_COPY`, `WALK_IN_REFUND_LINE`, `refundErrorKind(err)`, `tenderFromPaidMethods(methods)`, `handBackLine(tender, amount)`, `type CreditContext`, `creditOutcomeLine(amount, context, customerName?)`, `takeBackCreditLabel(amount)`, `takeBackRefundLabel(amount)`, `refundedLine(tender, amount)`, `storeCreditAddedLine(amount)`, `handOverLine(tender)`, `TENDER_OPTIONS`
@@ -446,6 +456,7 @@
 - `apps/web/app/(dashboard)/settings/_components/BusinessCard.tsx`: `useBusinessStatus()`, `BusinessCard(props)`
 - `apps/web/app/(dashboard)/settings/_components/BusinessIdentityFields.tsx`: `NAME_ADMIN_ONLY_COPY`, `NAME_SAVE_FAILED_COPY`, `EMAIL_READ_ONLY_COPY`, `splitProfileIdentity(values)`, `useSaveBusinessName()`, `BusinessIdentityFields(props)`
 - `apps/web/app/(dashboard)/settings/_components/BuyerOversellCard.tsx`: `OVERSELL_COPY`, `BuyerOversellCard({…})`
+- `apps/web/app/(dashboard)/settings/_components/CreditAutoApplyCard.tsx`: `CREDIT_AUTO_APPLY_HELPER`, `CreditAutoApplyCard()`
 - `apps/web/app/(dashboard)/settings/_components/DeliveryHealthStrip.tsx`: `DeliveryHealthStrip({…})`
 - `apps/web/app/(dashboard)/settings/_components/FulfillmentSettingsTab.tsx`: `FulfillmentSettingsTab()`
 - `apps/web/app/(dashboard)/settings/_components/GoHighLevelSettingsTab.tsx`: `interface CrmActivityRow`, `interface CrmConfigView`, `interface CrmImportPreviewView`, `interface GoHighLevelSettingsTabProps`, `GoHighLevelSettingsTab(props)`, `GoHighLevelSettingsTabConnected()`
