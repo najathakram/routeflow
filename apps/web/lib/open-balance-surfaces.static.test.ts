@@ -80,6 +80,10 @@ const PLAIN_ON_PURPOSE: Record<string, string> = {
     "settings preview: a fixed sample, no customer", // SA-1197 A3-2
   "components/InvoiceAccountRows.tsx":
     "the shared account-row renderer; the staff page wraps the tap through its figure prop (SA-1228 D5)",
+  "app/(dashboard)/credit-notes/_components/CreditAmountPane.tsx":
+    "the 'Just an amount' confirm step: one sentence saying the credit is more than the customer owes (B1660 PR-3b), not a balance display",
+  "app/(dashboard)/credit-notes/_components/CreditMemoForm.tsx":
+    "reads the customer's open balance only to hand it to the amount pane's confirm step (B1660 PR-3b); prints none",
   "app/buyer/portal/[seller]/invoices/[id]/page.tsx":
     "buyer portal: prints the server's rows, the buyer gets no staff statement tap (SA-1228 D5)",
 };
