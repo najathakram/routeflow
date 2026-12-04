@@ -4,7 +4,7 @@
 > One file per module: every source file with its exports, public methods and routes. Use it to find
 > the file before opening anything; the hand-written area files explain WHY. Source sha: `_meta.json` `generated.sha`.
 
-3910 files in 129 modules.
+3925 files in 129 modules.
 
 - api `apps/api/src/`: 6 files, [_root](api/_root.md)
 - api `apps/api/src/analytics/`: 4 files, [analytics](api/analytics.md)
@@ -20,7 +20,7 @@
 - api `apps/api/src/config/`: 2 files, [config](api/config.md)
 - api `apps/api/src/credit-notes/`: 20 files, [credit-notes](api/credit-notes.md)
 - api `apps/api/src/crm/`: 12 files, [crm](api/crm.md)
-- api `apps/api/src/customers/`: 59 files, [customers](api/customers.md)
+- api `apps/api/src/customers/`: 60 files, [customers](api/customers.md)
 - api `apps/api/src/demo-booking/`: 7 files, [demo-booking](api/demo-booking.md)
 - api `apps/api/src/documents/`: 9 files, [documents](api/documents.md)
 - api `apps/api/src/drafts/`: 4 files, [drafts](api/drafts.md)
@@ -30,7 +30,7 @@
 - api `apps/api/src/gateways/`: 3 files, [gateways](api/gateways.md)
 - api `apps/api/src/import/`: 42 files, [import](api/import.md)
 - api `apps/api/src/inventory/`: 60 files, [inventory](api/inventory.md)
-- api `apps/api/src/invoices/`: 162 files, [invoices](api/invoices.md)
+- api `apps/api/src/invoices/`: 169 files, [invoices](api/invoices.md)
 - api `apps/api/src/legacy-import/`: 47 files, [legacy-import](api/legacy-import.md)
 - api `apps/api/src/messages/`: 5 files, [messages](api/messages.md)
 - api `apps/api/src/messaging/`: 21 files, [messaging](api/messaging.md)
@@ -50,7 +50,7 @@
 - api `apps/api/src/recurring-invoices/`: 9 files, [recurring-invoices](api/recurring-invoices.md)
 - api `apps/api/src/regulated/`: 33 files, [regulated](api/regulated.md)
 - api `apps/api/src/restrictions-settings/`: 10 files, [restrictions-settings](api/restrictions-settings.md)
-- api `apps/api/src/returns/`: 38 files, [returns](api/returns.md)
+- api `apps/api/src/returns/`: 41 files, [returns](api/returns.md)
 - api `apps/api/src/route-hits/`: 6 files, [route-hits](api/route-hits.md)
 - api `apps/api/src/route-optimization/`: 6 files, [route-optimization](api/route-optimization.md)
 - api `apps/api/src/routes/`: 38 files, [routes](api/routes.md)
@@ -77,7 +77,7 @@
 - api `apps/api/src/vendor-bills/`: 22 files, [vendor-bills](api/vendor-bills.md)
 - web `apps/web/app/`: 6 files, [app](web/app.md)
 - web `apps/web/app/(auth)/`: 15 files, [app-auth](web/app-auth.md)
-- web `apps/web/app/(dashboard)/`: 514 files, [app-dashboard](web/app-dashboard.md)
+- web `apps/web/app/(dashboard)/`: 516 files, [app-dashboard](web/app-dashboard.md)
 - web `apps/web/app/(marketing)/`: 9 files, [app-marketing](web/app-marketing.md)
 - web `apps/web/app/(platform-admin)/`: 64 files, [app-platform-admin](web/app-platform-admin.md)
 - web `apps/web/app/api/`: 1 files, [app-api](web/app-api.md)
@@ -130,8 +130,8 @@
 - mobile `apps/mobile/lib/web-shell/`: 5 files, [lib-web-shell](mobile/lib-web-shell.md)
 - packages `packages/config/`: 3 files, [config](packages/config.md)
 - packages `packages/eslint-config/`: 3 files, [eslint-config](packages/eslint-config.md)
-- packages `packages/pricing/`: 95 files, [pricing](packages/pricing.md)
+- packages `packages/pricing/`: 96 files, [pricing](packages/pricing.md)
 - packages `packages/returns/`: 4 files, [returns](packages/returns.md)
 - packages `packages/scanning/`: 13 files, [scanning](packages/scanning.md)
-- packages `packages/types/`: 139 files, [types](packages/types.md)
+- packages `packages/types/`: 140 files, [types](packages/types.md)
 - packages `packages/ui/`: 42 files, [ui](packages/ui.md)
