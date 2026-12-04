@@ -449,6 +449,7 @@ describeDb("B1659 C1b: one request saves the order edit and updates the invoice"
       refusal: null,
       newInvoiceTotal: 150,
       orderTotalAfter: 150,
+      outOfStep: true, // lens-1207: the sheet reads the server's in-step verdict
     });
     expect(body.invoicePreview.rows.filter((r: any) => r.kind === "WILL_ADD")).toHaveLength(1);
     expect(await full(f.o.id)).toEqual(before);

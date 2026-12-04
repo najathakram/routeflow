@@ -14,6 +14,7 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
 import { discountModeOf } from "../common/discount-tax-mode";
 import { InvoicesService } from "./invoices.service";
 import { inOrderBillingTx } from "./order-billing-lock";
+import { isOrderInStep } from "./invoice-order-match";
 import { deliveredBasisByLine, deliveredQtyFromBasis } from "./delivered-basis-by-line";
 import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
 import { applyOrderDerivedTaxRate } from "./manual-invoice-context";
@@ -167,6 +168,8 @@ export class UpdateFromOrderService {
     });
     if (!invoice) throw new NotFoundException("Invoice not found");
     const orderId: string | null = invoice.orderId;
+    // lens-1207: the in-step verdict Send uses, read ONCE before any write (the write, then the rollback, would say "in step")
+    const outOfStep = orderId ? !(await isOrderInStep(tx, orderId)) : false;
     const order = orderId
       ? await tx.order.findUnique({
           where: { id: orderId },
@@ -284,6 +287,7 @@ export class UpdateFromOrderService {
         orderTotalNow: num(order?.total),
         orderTotalAfter: ord ? roundMoney(num(ord.total)) : null,
         updatedAt: new Date(invoice.updatedAt).toISOString(),
+        outOfStep,
       };
     };
     const write = ready
