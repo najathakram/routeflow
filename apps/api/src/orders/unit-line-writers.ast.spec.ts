@@ -1241,7 +1241,7 @@ const REVISIONS: Record<string, RevisionRow> = {
     statusOnly("invoicedQty bookkeeping"),
   "invoices/invoices.service.ts::InvoicesService.resyncOrderInvoicesForEdit":
     statusOnly("invoicedQty bookkeeping"),
-  "invoices/update-from-order.ts::setInvoicedQty": statusOnly(
+  "invoices/invoiced-qty-derive.ts::setInvoicedQty": statusOnly(
     "B1659 C1: invoicedQty bookkeeping (the live invoices' billed quantity per order line); the back-sync that follows moves the revision",
   ),
 };

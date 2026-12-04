@@ -340,9 +340,17 @@ describe("order-lock callers: every order<->invoice billing-state writer takes t
 
   it("the void / unvoid / delete paths lock Order -> Invoice before they write invoicedQty", () => {
     const src = read(IS);
-    expect(callSites("adjustInvoicedQtyForInvoice")).toEqual(
-      // W-1504 PR-2: the void core (invoice-void-tx.ts) reaches it through voidDeps, which feeds only voidInvoiceInTx
-      [`${IS}#voidDeps`, `${IS}#unvoidInvoice`, `${IS}#deleteInvoice`].sort(),
+    // F2: the +1 re-claim stays the planned adjust (unvoid only); the void and the delete RE-DERIVE the counters from the
+    // invoices that are left (invoiced-qty-derive.ts). W-1504 PR-2: the void core reaches it through voidDeps, which
+    // feeds only voidInvoiceInTx.
+    expect(callSites("adjustInvoicedQtyForInvoice")).toEqual([`${IS}#unvoidInvoice`]);
+    expect(callSites("rederiveInvoicedQty")).toEqual(
+      [
+        `${IS}#voidDeps`,
+        `${IS}#deleteInvoice`,
+        "invoices/invoice-void-tx.ts#voidInvoiceCoreInTx",
+        "invoices/invoiced-qty-derive.ts#rederiveInvoicedQty", // its own definition line is read as a call
+      ].sort(),
     );
     const unvoid = bodyOf(src, "unvoidInvoice");
     expect(unvoid.indexOf("lockInvoiceRow(")).toBeGreaterThan(-1);
@@ -351,7 +359,15 @@ describe("order-lock callers: every order<->invoice billing-state writer takes t
     );
     const del = bodyOf(src, "deleteInvoice");
     expect(del.indexOf('FROM "Order"')).toBeLessThan(del.indexOf('FROM "Invoice"'));
-    expect(del.indexOf('FROM "Invoice"')).toBeLessThan(del.indexOf("adjustInvoicedQtyForInvoice("));
+    expect(del.indexOf('FROM "Invoice"')).toBeLessThan(del.indexOf("rederiveInvoicedQty(tx"));
+    // the derivation leaves out VOID and deleted invoices, so it runs AFTER the row is gone (delete) or claimed VOID (void)
+    expect(del.indexOf("tx.invoice.delete(")).toBeLessThan(del.indexOf("rederiveInvoicedQty(tx"));
+    const voidTxSrc = read("invoices/invoice-void-tx.ts");
+    const core = voidTxSrc.slice(voidTxSrc.indexOf("async function voidInvoiceCoreInTx("));
+    expect(voidTxSrc).toContain("async function voidInvoiceCoreInTx(");
+    expect(core.indexOf("status: InvoiceStatus.VOID")).toBeLessThan(
+      core.indexOf("deps.rederiveInvoicedQty("),
+    );
     // voidInvoiceInTx runs on its caller's tx: voidInvoice locks (Order ->) Invoice first; order-cancel-tx holds the Order
     expect(callSites("voidInvoiceInTx")).toEqual(
       [`${IS}#voidInvoice`, "orders/order-cancel-tx.ts#cancelOrderInTx"].sort(),

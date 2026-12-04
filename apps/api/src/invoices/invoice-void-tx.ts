@@ -21,13 +21,8 @@ export interface InvoiceVoidDeps {
   creditNotes: Pick<CreditNotesService, "releaseInvoiceCreditsInTx">;
   commissionEngine: Pick<CommissionEngineService, "syncInvoiceCommissionSafe">;
   ledger: Pick<RegulatedLedgerService, "settleRegulatedLedger">;
-  /** InvoicesService.adjustInvoicedQtyForInvoice (private), bound by the service. */
-  adjustInvoicedQty: (
-    tx: any,
-    invoiceId: string,
-    orderId: string | null,
-    direction: -1 | 1,
-  ) => Promise<void>;
+  /** F2 (F-4): re-derives the order's invoicedQty from the invoices that are left (invoiced-qty-derive.ts), bound by the service. */
+  rederiveInvoicedQty: (tx: any, orderId: string | null) => Promise<void>;
 }
 
 /**
@@ -214,7 +209,7 @@ async function voidInvoiceCoreInTx(
   if (claimed.count === 0) {
     throw new ConflictException("Invoice was already voided.");
   }
-  await deps.adjustInvoicedQty(tx, id, orderId, -1);
+  await deps.rederiveInvoicedQty(tx, orderId); // after the VOID claim above: the derivation leaves this invoice out
   // Sales agents & commissions: a voided invoice targets zero — this
   // emits the compensating CLAWBACK adjustment when commission was claimed.
   await deps.commissionEngine.syncInvoiceCommissionSafe(id, tx);

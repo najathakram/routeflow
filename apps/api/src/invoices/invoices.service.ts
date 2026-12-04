@@ -216,6 +216,7 @@ import { formatDate, formatMoney } from "../messaging/messaging.helpers";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { isNsfLine, notNsfLineWhere } from "./nsf-line";
 import { preservedNsfLines } from "./nsf-preserve";
+import { rederiveInvoicedQty } from "./invoiced-qty-derive";
 import type { UpdateFromOrderDeps } from "./update-from-order";
 import {
   RECONCILE_PARTIALS,
@@ -3539,8 +3540,7 @@ export class InvoicesService {
       creditNotes: this.creditNotes,
       commissionEngine: this.commissionEngine,
       ledger: this.ledger,
-      adjustInvoicedQty: (tx, invoiceId, orderId, dir) =>
-        this.adjustInvoicedQtyForInvoice(tx, invoiceId, orderId, dir),
+      rederiveInvoicedQty: (tx, orderId) => rederiveInvoicedQty(tx, orderId), // F2: after the VOID claim
     };
   }
 
@@ -4108,7 +4108,7 @@ export class InvoicesService {
   async deleteInvoice(id: string, user?: JwtPayload) {
     return withAfterCommit(this.prisma, async (tx, after) => {
       // SA-608g (SA-214: Order -> Invoice -> CreditNote): read the invoice UNLOCKED only for its order,
-      // lock the order, then the invoice (never the invoice first: adjustInvoicedQtyForInvoice writes the
+      // lock the order, then the invoice (never the invoice first: rederiveInvoicedQty writes the
       // order's items below, so Invoice -> Order would invert SA-214 against an order-edit sync), and
       // RE-READ under the lock. Once the invoice is locked, a reissue's mint (KEY SHARE on it) waits, so
       // the sourced-note reads below cannot miss a note that commits in between and be SET NULL orphaned.
@@ -4123,7 +4123,7 @@ export class InvoicesService {
       });
       if (!inv) throw new NotFoundException("Invoice not found");
       // The order was locked from the PEEK. If the link moved since (no writer re-points it today:
-      // only A -> null), adjustInvoicedQtyForInvoice below would write an order we never locked.
+      // only A -> null), rederiveInvoicedQty below would write an order we never locked.
       if (inv.orderId !== peek.orderId)
         throw new ConflictException({
           code: API_ERROR_CODES.INVOICE_CHANGED_CONCURRENTLY,
@@ -4143,12 +4143,6 @@ export class InvoicesService {
       // SA-1050 A-1 (REFUSE): a bad-debt history is a past period's ledger and its FK is RESTRICT — 409, before any write.
       await assertNoWriteOffHistory(tx, [id]);
       await invAudit.auditInvoiceDeleted(tx, inv, auditActorOf(user)); // W-1504 PR-2: before the delete, in its tx
-
-      // Free up invoicedQty on the source order BEFORE deleting the invoice
-      // items (we read them inside the helper). Otherwise a delete leaves the
-      // source order's lines flagged as fully invoiced with no surviving
-      // record of why — operator can never split again.
-      await this.adjustInvoicedQtyForInvoice(tx, id, inv.orderId, -1);
 
       // W5: reverse this invoice's regulated ledger rows before the invoice + its
       // items are deleted (the ledger keeps its own snapshot; append-only, no FK).
@@ -4172,6 +4166,8 @@ export class InvoicesService {
 
       // Delete the invoice (also detaches orderId reference)
       await tx.invoice.delete({ where: { id } });
+      // F2 (F-4): re-derive the order's invoicedQty from the invoices left, same tx, under the Order lock above.
+      await rederiveInvoicedQty(tx, inv.orderId);
 
       // #2142 W1: a deleted DRAFT was never issued, so its number and total stay on the
       // operators' feed; the customer's room (the buyer portal) hears only of issued invoices.

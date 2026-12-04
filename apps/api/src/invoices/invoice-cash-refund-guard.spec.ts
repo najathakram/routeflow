@@ -93,6 +93,7 @@ function makeTx(returns: FakeReturn[]) {
     invoice: {
       updateMany: writes.invoiceUpdateMany,
       update: writes.invoiceUpdate,
+      findMany: jest.fn().mockResolvedValue([]), // F2: the void re-derives invoicedQty from the invoices that are left
       // W-1504 PR-2: the void's before snapshot is a select read; the final read returns the VOID row.
       findUnique: jest.fn(async (args: any) =>
         args?.select
@@ -101,7 +102,7 @@ function makeTx(returns: FakeReturn[]) {
       ),
     },
     invoiceItem: {
-      // `id` is what the guard reads; no orderItemId/productId keeps adjustInvoicedQtyForInvoice a no-op.
+      // `id` is what the guard reads; no orderItem lines and no live invoice leaves the F2 re-derive a no-op.
       findMany: jest.fn().mockResolvedValue([{ id: THIS_LINE, qty: 1 }]),
     },
     orderItem: { findMany: jest.fn().mockResolvedValue([]), update: writes.orderItemUpdate },
@@ -554,7 +555,7 @@ describe("the delete paths ask the same guards (a cash-refunded sale cannot be d
     const guard = body.indexOf("await assertNoCashRefundOnInvoice(tx, id, inv.orderId);");
     expect(guard).toBeGreaterThan(body.indexOf('FROM "Invoice" WHERE id = ${id} FOR UPDATE'));
     expect(guard).toBeLessThan(body.indexOf("inv.payments.length > 0"));
-    expect(guard).toBeLessThan(body.indexOf("adjustInvoicedQtyForInvoice(tx"));
+    expect(guard).toBeLessThan(body.indexOf("rederiveInvoicedQty(tx"));
     expect(guard).toBeLessThan(body.indexOf("tx.invoiceItem.deleteMany"));
     expect(guard).toBeLessThan(body.indexOf("tx.invoice.delete("));
   });

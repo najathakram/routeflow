@@ -3359,6 +3359,20 @@ describe("InvoicesService", () => {
         { productId: "p-race", qty: 3, orderItemId: "oi-race" },
       ]);
       prisma.orderItem.findMany.mockImplementation(async () => [{ ...orderItemRow }]);
+      // F2: the release re-derives from the invoices that are left: another live invoice still bills 7 of the 10 units
+      prisma.invoice.findMany.mockResolvedValue([
+        {
+          items: [
+            {
+              orderItemId: "oi-race",
+              qty: 7,
+              productId: "p-race",
+              description: "p",
+              systemKind: null,
+            },
+          ],
+        },
+      ]);
       prisma.orderItem.update.mockImplementation(async (args: any) => {
         if (args?.where?.id === "oi-race") orderItemRow.invoicedQty = args.data.invoicedQty;
         return { ...orderItemRow };
@@ -3375,8 +3389,8 @@ describe("InvoicesService", () => {
       // status filter at all, so BOTH calls succeed — red now (fulfilled has 2).
       expect(fulfilled).toHaveLength(1);
       expect(rejected).toHaveLength(1);
-      // Exactly one release of this invoice line's 3 units (10 -> 7). Today's
-      // unconditional double-void releases it twice (10 -> 4).
+      // Exactly one release of this invoice line's 3 units (10 -> 7, what the other live invoice bills). A
+      // double-void that released twice would have no way to differ here, so the claim count above is the proof.
       expect(orderItemRow.invoicedQty).toBe(7);
     });
   });
