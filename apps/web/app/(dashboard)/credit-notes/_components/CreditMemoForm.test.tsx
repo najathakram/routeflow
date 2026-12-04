@@ -1,0 +1,877 @@
+import * as React from "react";
+import { act } from "react";
+import { readFileSync } from "fs";
+import { join } from "path";
+import { fireEvent, renderWithProviders, screen } from "@/test-utils/render";
+import { InlineReturnSection } from "../../returns/_components/InlineReturnSection";
+import { CreditMemoForm } from "./CreditMemoForm";
+import type { CreditMemoQuote, CreditMemoQuoteChunk } from "@/lib/api/credit-memos";
+
+/**
+ * B1660 PR-3b: the "New credit memo" form. The API (PR-3a's POST /credit-memos/quote and POST /credit-memos) is mocked at the
+ * hook boundary; time is faked so the 350 ms quote debounce is exact. Numbers in the quote are the server's: the form shows them.
+ */
+const DEBOUNCE = 350;
+
+const mockQuoteMutate = jest.fn();
+const mockCreateMutate = jest.fn();
+const mockInlineQuoteMutate = jest.fn();
+const mockCnMutate = jest.fn();
+jest.mock("@/lib/api/credit-memos", () => ({
+  useCreditMemoQuote: () => ({ mutate: mockQuoteMutate, isPending: false }),
+  useCreateCreditMemo: () => ({ mutate: mockCreateMutate, isPending: false }),
+}));
+jest.mock("@/lib/api/inline-returns", () => ({
+  useInlineReturnQuote: () => ({ mutate: mockInlineQuoteMutate, isPending: false }),
+}));
+
+let mockSavedMemo: unknown;
+jest.mock("@/lib/api/credit-notes", () => ({
+  ...jest.requireActual("@/lib/api/credit-notes"),
+  useCreateCreditNote: () => ({ mutate: mockCnMutate, isPending: false }),
+  useCreditNote: (id: string) => ({ data: id ? mockSavedMemo : undefined }),
+}));
+jest.mock("@/lib/api/orders", () => ({ useOrder: () => ({ data: undefined }) }));
+let mockCustomerList: { id: string; businessName: string; contactName?: string }[] = [];
+const mockUseCustomers = jest.fn((_params?: object, _options?: { enabled?: boolean }) => ({
+  data: { data: mockCustomerList },
+}));
+jest.mock("@/lib/api/customers", () => ({
+  useCustomers: (params?: object, options?: { enabled?: boolean }) =>
+    mockUseCustomers(params, options),
+  useCustomer: () => ({ data: undefined }),
+}));
+jest.mock("@/lib/api/invoices", () => ({
+  useInvoices: () => ({ data: { data: [] } }),
+  useInvoice: () => ({ data: undefined }),
+}));
+const WIDGET = { id: "prod-1", name: "Widget", unit: "each", unitsPerBox: null };
+const GADGET = { id: "prod-2", name: "Gadget", unit: "each", unitsPerBox: null };
+jest.mock("@/lib/api/products", () => ({
+  useProducts: () => ({ data: { data: [WIDGET, GADGET] } }),
+}));
+const mockHasAddon = jest.fn((_key: string) => false); // m4: every add-on is OFF; the memo form must not depend on one
+jest.mock("@/lib/api/tobacco", () => ({
+  ...jest.requireActual("@/lib/api/tobacco"),
+  useHasAddon: (key: string) => mockHasAddon(key),
+}));
+let mockDenied: string[];
+jest.mock("@/lib/api/my-permissions", () => ({ useDeniedGroups: () => mockDenied }));
+let mockRole: string | undefined;
+jest.mock("@/lib/auth-context", () => ({
+  ...jest.requireActual("@/lib/auth-context"),
+  useOptionalAuth: () => (mockRole ? { user: { role: mockRole } } : null),
+}));
+
+const ACME = { id: "cust-1", businessName: "Acme" };
+
+function chunk(over: Partial<CreditMemoQuoteChunk> = {}): CreditMemoQuoteChunk {
+  return {
+    sourceOrderId: "order-1",
+    sourceInvoiceItemId: "inv-item-1",
+    sourceOrderItemId: "order-item-1",
+    productId: "prod-1",
+    pieces: 5,
+    subtotal: 100,
+    taxAmount: 25.08,
+    categoryTax: 0,
+    priceSource: "SOURCE_INVOICE",
+    unitPrice: 2,
+    neverSold: false,
+    sourceInvoiceNumber: "INV-104",
+    leftToCredit: 5,
+    restockDefault: true,
+    ...over,
+  };
+}
+
+function memoQuote(over: Partial<CreditMemoQuote> = {}, c: Partial<CreditMemoQuoteChunk> = {}) {
+  return {
+    chunks: [chunk(c)],
+    subtotal: 100,
+    taxAmount: 25.08,
+    categoryTax: 0,
+    total: 125.08,
+    productBreakdown: {},
+    canRefund: false,
+    paidInFull: false,
+    paidMethods: [],
+    paidWithStoreCredit: false,
+    customerIsWalkIn: false,
+    carryingOrderId: "order-carry",
+    noProductsReason: null,
+    ...over,
+  } as CreditMemoQuote;
+}
+
+/** What the next quote answers; a test replaces it. */
+let nextQuote: (dto: { reason?: string }) => CreditMemoQuote;
+
+beforeEach(() => {
+  jest.useFakeTimers();
+  jest.clearAllMocks();
+  mockDenied = [];
+  mockRole = undefined;
+  mockSavedMemo = undefined;
+  mockCustomerList = [];
+  nextQuote = () => memoQuote();
+  mockQuoteMutate.mockImplementation((dto, opts) => opts?.onSuccess?.(nextQuote(dto)));
+});
+afterEach(() => {
+  jest.useRealTimers();
+});
+
+function renderForm(props: Partial<React.ComponentProps<typeof CreditMemoForm>> = {}) {
+  const onSuccess = jest.fn();
+  const onClose = jest.fn();
+  renderWithProviders(
+    <CreditMemoForm open onClose={onClose} onSuccess={onSuccess} customer={ACME} {...props} />,
+  );
+  return { onSuccess, onClose };
+}
+function wait(ms: number) {
+  act(() => {
+    jest.advanceTimersByTime(ms);
+  });
+}
+async function addProduct(name = "Widget", term = name.slice(0, 3).toLowerCase()) {
+  fireEvent.change(screen.getByLabelText(/add another product/i), { target: { value: term } });
+  fireEvent.click(await screen.findByRole("button", { name }));
+  wait(DEBOUNCE);
+}
+const qtyInputs = () => screen.getAllByLabelText(/^pieces$/i) as HTMLInputElement[];
+function setQty(value: string, index = 0) {
+  fireEvent.change(qtyInputs()[index], { target: { value } });
+}
+const giveButton = () => screen.getByRole("button", { name: /^give .*credit$|^give credit$/i });
+const shelfTicks = () => screen.queryAllByLabelText(/back on the shelf/i) as HTMLInputElement[];
+const mode = (name: string, pressed?: boolean) =>
+  screen.getByRole("button", { name, ...(pressed === undefined ? {} : { pressed }) });
+
+describe("test 1: opens on Products, customer prefilled", () => {
+  it("is titled 'New credit memo', on Products, with Acme as a chip and no customer search", () => {
+    renderForm();
+    expect(screen.getByText("New credit memo")).toBeTruthy();
+    expect(mode("Products", true)).toBeTruthy();
+    expect(screen.getByText("Acme")).toBeTruthy();
+    expect(screen.queryByPlaceholderText(/search by business name/i)).toBeNull();
+  });
+
+  it("without a prefilled customer it asks for one with the search box", () => {
+    renderForm({ customer: undefined });
+    expect(screen.getByPlaceholderText(/search by business name/i)).toBeTruthy();
+  });
+});
+
+describe("R-1578 MINOR 2: a tall products memo scrolls inside the modal, not off the screen", () => {
+  it("the products area scrolls at 65vh, and neither the customer search nor the footer is inside it", async () => {
+    renderForm();
+    await addProduct("Widget");
+    await addProduct("Gadget");
+    const area = screen.getByRole("button", { name: "Products" }).closest(".overflow-y-auto");
+    expect(area).toBeTruthy();
+    expect(area?.className).toContain("max-h-[65vh]");
+    expect(area?.contains(screen.getByLabelText(/add another product/i))).toBe(true);
+    expect(area?.contains(giveButton())).toBe(false);
+  });
+
+  it("the customer search stays above the scroll area, so its list is not clipped", () => {
+    renderForm({ customer: undefined });
+    const search = screen.getByPlaceholderText(/search by business name/i);
+    expect(search.closest(".overflow-y-auto")).toBeNull();
+  });
+});
+
+describe("SA lens ruling: the customer picker keeps the contact name, as the old modal did", () => {
+  const pickBy = (term: string) => {
+    fireEvent.change(screen.getByPlaceholderText(/search by business name/i), {
+      target: { value: term },
+    });
+    wait(300);
+  };
+
+  it("a list row and then the chip show the contact when there is one", () => {
+    mockCustomerList = [{ id: "cust-1", businessName: "Acme", contactName: "Jo Park" }];
+    renderForm({ customer: undefined });
+    pickBy("Acm");
+    expect(screen.getByText("Jo Park")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Acme/ }));
+    wait(DEBOUNCE);
+    expect(screen.getByText("Jo Park").className).toContain("text-navy/70");
+  });
+
+  it("shows no empty span when there is no contact", () => {
+    mockCustomerList = [{ id: "cust-1", businessName: "Acme" }];
+    renderForm({ customer: undefined });
+    pickBy("Acm");
+    const row = screen.getByRole("button", { name: "Acme" });
+    expect(row.querySelectorAll("span.text-xs")).toHaveLength(0);
+    fireEvent.click(row);
+    expect(document.querySelectorAll('span[class~="text-xs"]')).toHaveLength(0);
+  });
+});
+
+describe("R-1525 M-1: the product results are in flow inside the scroll area, not an absolute list it would clip", () => {
+  it("the memo form's results sit in the scroll area and are not absolutely positioned", async () => {
+    renderForm();
+    fireEvent.change(screen.getByLabelText(/add another product/i), { target: { value: "wid" } });
+    const row = await screen.findByRole("button", { name: "Widget" });
+    const list = row.parentElement as HTMLElement;
+    expect(list.className).not.toContain("absolute");
+    expect(list.closest(".overflow-y-auto")).toBeTruthy();
+  });
+
+  it("every other host keeps the dropdown list (the shared default is unchanged)", async () => {
+    renderWithProviders(<InlineReturnSection customerId="cust-1" />);
+    fireEvent.change(screen.getByLabelText(/add another product/i), { target: { value: "wid" } });
+    const row = await screen.findByRole("button", { name: "Widget" });
+    expect((row.parentElement as HTMLElement).className).toContain("absolute");
+  });
+});
+
+describe("R-1578 NIT 4: switching customer after a no-sales customer starts on Products again", () => {
+  it("quotes the new customer without a click on Products", () => {
+    mockCustomerList = [
+      { id: "cust-1", businessName: "Acme" },
+      { id: "cust-2", businessName: "Birch" },
+    ];
+    nextQuote = () =>
+      memoQuote({ carryingOrderId: null, noProductsReason: "NO_SALES", chunks: [] });
+    const pick = (name: string) => {
+      fireEvent.change(screen.getByPlaceholderText(/search by business name/i), {
+        target: { value: name.slice(0, 3) },
+      });
+      wait(300);
+      fireEvent.click(screen.getByRole("button", { name }));
+    };
+    renderForm({ customer: undefined });
+    pick("Acme");
+    wait(DEBOUNCE);
+    expect(mode("Just an amount", true)).toBeTruthy();
+    nextQuote = () => memoQuote({ chunks: [] });
+    fireEvent.click(screen.getByTitle("Change customer"));
+    pick("Birch");
+    wait(DEBOUNCE);
+    expect(mode("Products", true)).toBeTruthy();
+    expect(mockQuoteMutate.mock.calls.at(-1)?.[0].customerId).toBe("cust-2");
+  });
+});
+
+describe("m3: the customer list is only fetched while the form is open", () => {
+  it("a closed form asks for nothing; an open one asks", () => {
+    renderForm({ open: false });
+    expect(mockUseCustomers).toHaveBeenCalled();
+    expect(mockUseCustomers.mock.calls.every(([, o]) => o?.enabled === false)).toBe(true);
+  });
+  it("an open form enables the list", () => {
+    renderForm();
+    expect(mockUseCustomers.mock.calls.some(([, o]) => o?.enabled === true)).toBe(true);
+  });
+});
+
+describe("test 2: the button shows the quote's total", () => {
+  it("reads 'Give $125.08 credit' from the quote, re-quotes on a change, and waits while pending", async () => {
+    renderForm();
+    await addProduct();
+    expect(giveButton().textContent).toBe("Give $125.08 credit");
+    expect((giveButton() as HTMLButtonElement).disabled).toBe(false);
+    expect(mockQuoteMutate).toHaveBeenCalledTimes(1);
+
+    setQty("7"); // the lines changed: no quote for them yet
+    expect(
+      (screen.getByRole("button", { name: /^give credit$/i }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    wait(DEBOUNCE);
+    expect(mockQuoteMutate).toHaveBeenCalledTimes(2);
+    expect(giveButton().textContent).toBe("Give $125.08 credit");
+  });
+
+  it("has no money arithmetic in CreditMemoForm.tsx", () => {
+    const source = readFileSync(join(__dirname, "CreditMemoForm.tsx"), "utf8")
+      .replace(/import \* as/g, "import as")
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/\/\/.*$/gm, "")
+      .replace(/"(?:[^"\\\n]|\\.)*"/g, '""')
+      .replace(/`(?:[^`\\]|\\.)*`/g, "``");
+    expect(source).not.toMatch(/\*/);
+    expect(source).not.toMatch(/toFixed|parseFloat|Math\.|\.reduce\(/);
+    expect(source).not.toMatch(/\b(quote|chunk|c|cn|memo)\??\.\w+\s*[-+]\s*\w/);
+  });
+});
+
+describe("test 3: save posts the memo routes only", () => {
+  it("posts POST /credit-memos once with orderId = carryingOrderId and STORE_CREDIT; no order is asked", async () => {
+    renderForm();
+    await addProduct();
+    expect(screen.queryByText(/carrying order|which order/i)).toBeNull();
+    fireEvent.click(giveButton());
+    fireEvent.click(giveButton());
+    expect(mockCreateMutate).toHaveBeenCalledTimes(1);
+    expect(mockCreateMutate.mock.calls[0][0]).toMatchObject({
+      customerId: "cust-1",
+      orderId: "order-carry",
+      resolution: "STORE_CREDIT",
+      items: [{ productId: "prod-1", pieces: 1 }],
+    });
+    expect(mockCreateMutate.mock.calls[0][0].returnKey).toBeTruthy();
+    expect(mockQuoteMutate).toHaveBeenCalled();
+    expect(mockInlineQuoteMutate).not.toHaveBeenCalled();
+  });
+});
+
+describe("test 4: Back on the shelf", () => {
+  it("follows the reason until the clerk touches it, is kept after that, and shows on every line", async () => {
+    renderForm();
+    await addProduct("Widget");
+    await addProduct("Gadget");
+    expect(shelfTicks()).toHaveLength(2);
+    expect(shelfTicks().every((t) => t.checked)).toBe(true);
+
+    fireEvent.change(screen.getByLabelText("Why?"), { target: { value: "DAMAGED" } });
+    expect(shelfTicks().every((t) => !t.checked)).toBe(true);
+
+    fireEvent.click(shelfTicks()[0]); // the clerk's own tick
+    fireEvent.change(screen.getByLabelText("Why?"), { target: { value: "QUALITY_ISSUE" } });
+    expect(shelfTicks()[0].checked).toBe(true);
+    expect(shelfTicks()[1].checked).toBe(false);
+  });
+
+  it("sends each line's tick and says so on the done line", async () => {
+    mockSavedMemo = { id: "cn-1", amount: 125.08, amountUsed: 0 };
+    renderForm();
+    await addProduct();
+    fireEvent.click(giveButton());
+    expect(mockCreateMutate.mock.calls[0][0].items[0].restock).toBe(true);
+    act(() =>
+      mockCreateMutate.mock.calls[0][1].onSuccess({
+        id: "ret-1",
+        orderId: "order-carry",
+        customerId: "cust-1",
+        creditNoteId: "cn-1",
+      }),
+    );
+    expect(screen.getByText(/back in stock/i)).toBeTruthy();
+  });
+
+  it("says 'Not added to stock.' when no line is ticked", async () => {
+    mockSavedMemo = { id: "cn-1", amount: 125.08, amountUsed: 0 };
+    renderForm();
+    await addProduct();
+    fireEvent.click(shelfTicks()[0]);
+    fireEvent.click(giveButton());
+    act(() =>
+      mockCreateMutate.mock.calls[0][1].onSuccess({
+        id: "ret-1",
+        orderId: "order-carry",
+        customerId: "cust-1",
+        creditNoteId: "cn-1",
+      }),
+    );
+    expect(screen.getByText("Not added to stock.")).toBeTruthy();
+  });
+});
+
+describe("test 5: a product the customer never bought", () => {
+  it("says so as soon as the line is quoted, and the save goes through a confirm", async () => {
+    nextQuote = () =>
+      memoQuote({}, { neverSold: true, leftToCredit: null, restockDefault: false, taxAmount: 0 });
+    renderForm();
+    await addProduct();
+    expect(
+      screen.getByText("Acme hasn't bought this from you. No tax, not added to stock."),
+    ).toBeTruthy();
+    fireEvent.click(giveButton());
+    expect(mockCreateMutate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /yes, give credit/i }));
+    expect(mockCreateMutate).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("R-1525 L2: a never-sold line cannot be put back on the shelf", () => {
+  async function neverSoldLine() {
+    nextQuote = () =>
+      memoQuote({}, { neverSold: true, leftToCredit: null, restockDefault: false, taxAmount: 0 });
+    renderForm();
+    await addProduct();
+  }
+  const shelfBox = () => screen.getByLabelText(/back on the shelf/i) as HTMLInputElement;
+
+  it("shows the tick off and disabled", async () => {
+    await neverSoldLine();
+    expect(shelfBox().checked).toBe(false);
+    expect(shelfBox().disabled).toBe(true);
+  });
+
+  it("sends restock false and the done line says it was not added to stock", async () => {
+    await neverSoldLine();
+    fireEvent.click(giveButton());
+    fireEvent.click(screen.getByRole("button", { name: /yes, give credit/i }));
+    expect(mockCreateMutate.mock.calls[0][0].items[0].restock).toBe(false);
+    act(() =>
+      mockCreateMutate.mock.calls[0][1].onSuccess({
+        id: "ret-1",
+        orderId: "order-carry",
+        customerId: "cust-1",
+        creditNoteId: "cn-1",
+      }),
+    );
+    expect(screen.getByText("Not added to stock.")).toBeTruthy();
+    expect(screen.queryByText("Back in stock.")).toBeNull();
+  });
+
+  it("a sold line's tick is still the clerk's to change", async () => {
+    renderForm();
+    await addProduct();
+    expect(shelfBox().disabled).toBe(false);
+  });
+});
+
+describe("a 403 from the memo routes (ORDERS and FINANCE both required)", () => {
+  it("shows the server's access sentence, not the returns add-on line", async () => {
+    renderForm();
+    await addProduct();
+    mockCreateMutate.mockImplementationOnce((_body, opts) =>
+      opts.onError({
+        response: {
+          status: 403,
+          data: {
+            code: "PERMISSION_DENIED",
+            message: "You do not have access to this feature. Ask your account admin.",
+          },
+        },
+      }),
+    );
+    fireEvent.click(giveButton());
+    expect(screen.getByRole("alert").textContent).toBe(
+      "You do not have access to this feature. Ask your account admin.",
+    );
+  });
+});
+
+describe("a plan-gate 403 from the memo routes (SA ruling, memo plan-gate copy)", () => {
+  const PLAN = "Credit memos aren't included in your current plan.";
+  const gate = (code: string) => ({
+    response: {
+      status: 403,
+      data: { code, flag: "flag.credit_notes", message: "server text, never shown" },
+    },
+  });
+
+  it("a saved memo refused by the plan gate says credit memos are not in the plan", async () => {
+    renderForm();
+    await addProduct();
+    mockCreateMutate.mockImplementationOnce((_body, opts) => opts.onError(gate("PLAN_GATE")));
+    fireEvent.click(giveButton());
+    expect(screen.getByRole("alert").textContent).toBe(PLAN);
+    expect(screen.queryByText(/Returns are not enabled/)).toBeNull();
+  });
+
+  it("a quote refused by the plan gate says the same", async () => {
+    renderForm();
+    mockQuoteMutate.mockImplementation((_dto, opts) => opts?.onError?.(gate("PLAN_GATE")));
+    await addProduct();
+    expect(screen.getByText(PLAN)).toBeTruthy();
+    expect(screen.queryByText(/Returns are not enabled/)).toBeNull();
+  });
+
+  it("PLAN_GATE_UNAVAILABLE (the gate service is down) is not worded as a plan refusal", async () => {
+    renderForm();
+    await addProduct();
+    mockCreateMutate.mockImplementationOnce((_body, opts) =>
+      opts.onError(gate("PLAN_GATE_UNAVAILABLE")),
+    );
+    fireEvent.click(giveButton());
+    expect(screen.queryByText(PLAN)).toBeNull();
+    expect(screen.queryByText("server text, never shown")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toBe("Couldn't check your plan. Try again.");
+    expect(screen.queryByText(/Returns are not enabled/)).toBeNull();
+  });
+});
+
+describe("test 6: already credited in full", () => {
+  it("is flagged and needs a typed reason before it can be saved", async () => {
+    nextQuote = () => memoQuote({}, { leftToCredit: 0 });
+    renderForm();
+    await addProduct();
+    expect(screen.getByText("Already credited")).toBeTruthy();
+    expect((giveButton() as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText(/why credit widget again/i), {
+      target: { value: "Customer rang to say the second box was bad too" },
+    });
+    expect((giveButton() as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(giveButton());
+    expect(mockCreateMutate.mock.calls[0][0].items[0].alreadyReturnedReason).toBe(
+      "Customer rang to say the second box was bad too",
+    );
+  });
+});
+
+describe("the server's already-credited refusal (B961) when the quote did not flag it", () => {
+  const SENTENCE =
+    "Some of these goods were already returned or credited for this customer. Enter a reason to credit them again.";
+  const refusal = (productId?: string) => ({
+    response: {
+      status: 400,
+      data: {
+        code: "INLINE_RETURN_ALREADY_RETURNED_REASON_REQUIRED",
+        message: SENTENCE,
+        productId,
+      },
+    },
+  });
+
+  it("shows the sentence in the form, opens the reason field, and a retry carries the reason on a fresh key", async () => {
+    renderForm();
+    await addProduct();
+    mockCreateMutate.mockImplementationOnce((_body, opts) => opts.onError(refusal("prod-1")));
+    fireEvent.click(giveButton());
+    const firstKey = mockCreateMutate.mock.calls[0][0].returnKey;
+    expect(screen.getByRole("alert").textContent).toBe(SENTENCE);
+    expect(screen.getByText("Already credited")).toBeTruthy();
+    expect((giveButton() as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText(/why credit widget again/i), {
+      target: { value: "Rang to say the replacement box was bad too" },
+    });
+    expect((giveButton() as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(giveButton());
+    const retry = mockCreateMutate.mock.calls[1][0];
+    expect(retry.items[0].alreadyReturnedReason).toBe(
+      "Rang to say the replacement box was bad too",
+    );
+    expect(retry.returnKey).not.toBe(firstKey);
+  });
+
+  it("with no product named, every product asks for its reason", async () => {
+    renderForm();
+    await addProduct();
+    mockCreateMutate.mockImplementationOnce((_body, opts) => opts.onError(refusal()));
+    fireEvent.click(giveButton());
+    expect(screen.getByLabelText(/why credit widget again/i)).toBeTruthy();
+  });
+});
+
+describe("TEST A: leftToCredit null is not 'already credited'", () => {
+  it("only the chunk at 0 asks for a reason; the null chunk saves with none", async () => {
+    nextQuote = () => {
+      const q = memoQuote({}, { leftToCredit: 0 });
+      q.chunks.push(chunk({ productId: "prod-2", leftToCredit: null }));
+      return q;
+    };
+    renderForm();
+    await addProduct("Widget");
+    await addProduct("Gadget");
+    expect(screen.getAllByText("Already credited")).toHaveLength(1);
+    expect(screen.queryByLabelText(/why credit gadget again/i)).toBeNull();
+    fireEvent.change(screen.getByLabelText(/why credit widget again/i), {
+      target: { value: "Rang to say it was bad" },
+    });
+    expect((giveButton() as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("a null chunk alone is never blocked", async () => {
+    nextQuote = () => memoQuote({}, { leftToCredit: null });
+    renderForm();
+    await addProduct();
+    expect(screen.queryByText("Already credited")).toBeNull();
+    expect((giveButton() as HTMLButtonElement).disabled).toBe(false);
+  });
+});
+
+describe("test 7: nothing to credit by product", () => {
+  it("NO_SALES lands on 'Just an amount' and says why", async () => {
+    nextQuote = () => memoQuote({ carryingOrderId: null, noProductsReason: "NO_SALES" });
+    renderForm();
+    await addProduct();
+    expect(mode("Just an amount", true)).toBeTruthy();
+    expect(
+      screen.getByText("Acme has no sales yet, so there are no products to credit."),
+    ).toBeTruthy();
+  });
+
+  it("M2 (deviation 4): the form quotes on open with no products, so NO_SALES lands on 'Just an amount' at once", () => {
+    nextQuote = () =>
+      memoQuote({ carryingOrderId: null, noProductsReason: "NO_SALES", chunks: [] });
+    renderForm();
+    wait(DEBOUNCE);
+    expect(mockQuoteMutate).toHaveBeenCalledTimes(1);
+    expect(mockQuoteMutate.mock.calls[0][0].items).toEqual([]);
+    expect(mode("Just an amount", true)).toBeTruthy();
+    expect(
+      screen.getByText("Acme has no sales yet, so there are no products to credit."),
+    ).toBeTruthy();
+  });
+
+  it("M2: ORDERLESS_INVOICES lands on 'Just an amount' straight away too", () => {
+    nextQuote = () =>
+      memoQuote({ carryingOrderId: null, noProductsReason: "ORDERLESS_INVOICES", chunks: [] });
+    renderForm();
+    wait(DEBOUNCE);
+    expect(mode("Just an amount", true)).toBeTruthy();
+  });
+
+  it("M2: with products to credit the empty quote stays on Products: no summary, nothing to give yet", () => {
+    nextQuote = () => memoQuote({ chunks: [], total: 0, subtotal: 0, taxAmount: 0 });
+    renderForm();
+    wait(DEBOUNCE);
+    expect(mockQuoteMutate).toHaveBeenCalledTimes(1);
+    expect(mode("Products", true)).toBeTruthy();
+    expect(screen.queryByTestId("return-summary")).toBeNull();
+    expect(
+      (screen.getByRole("button", { name: /^give credit$/i }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+
+  it("ORDERLESS_INVOICES says the credit is an amount only", async () => {
+    nextQuote = () => memoQuote({ carryingOrderId: null, noProductsReason: "ORDERLESS_INVOICES" });
+    renderForm();
+    await addProduct();
+    expect(
+      screen.getByText(
+        "Acme's invoices have no stock behind them, so this credit is an amount only.",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("TEST B: a quote with no carryingOrderId key is a failed quote: Save stays off, the error shows, no switch", async () => {
+    nextQuote = () => {
+      const q = memoQuote();
+      delete q.carryingOrderId;
+      delete q.noProductsReason;
+      return q;
+    };
+    renderForm();
+    await addProduct();
+    expect(screen.getByText("Couldn't work out the credit. Please try again.")).toBeTruthy();
+    expect(mode("Products", true)).toBeTruthy();
+    expect(
+      (screen.getByRole("button", { name: /^give.*credit$/i }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+});
+
+describe("test 8: who sees what", () => {
+  it("offers both modes with every group held, and Products works with every add-on off", async () => {
+    renderForm();
+    expect(mode("Products")).toBeTruthy();
+    expect(mode("Just an amount")).toBeTruthy();
+    await addProduct();
+    expect((giveButton() as HTMLButtonElement).disabled).toBe(false); // the memo door has no add-on gate
+  });
+
+  it("Orders denied: no Products, and the line says why", () => {
+    mockDenied = ["ORDERS"];
+    renderForm();
+    expect(screen.queryByRole("button", { name: "Products" })).toBeNull();
+    expect(screen.getByText("Products need Orders access. Ask your manager.")).toBeTruthy();
+    expect(mode("Just an amount", true)).toBeTruthy();
+  });
+
+  it("Finance denied: neither mode is offered", () => {
+    mockDenied = ["FINANCE"];
+    renderForm();
+    expect(screen.queryByRole("button", { name: "Products" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Just an amount" })).toBeNull();
+  });
+});
+
+describe("test 9: Just an amount", () => {
+  async function fillAmount(amount: string, openBalance?: number) {
+    renderForm({ customer: { ...ACME, openBalance } });
+    fireEvent.click(mode("Just an amount"));
+    fireEvent.change(screen.getByPlaceholderText("0.00"), { target: { value: amount } });
+    fireEvent.change(screen.getByPlaceholderText(/reason/i), { target: { value: "Goodwill" } });
+    fireEvent.click(screen.getByRole("button", { name: /^continue$/i }));
+  }
+
+  it("confirms 'Give Acme $708.00 credit?' and posts today's POST /credit-notes unchanged", async () => {
+    await fillAmount("708", 1000);
+    expect(screen.getByText("Give Acme $708.00 credit?")).toBeTruthy();
+    expect(screen.queryByText(/more than Acme owes/i)).toBeNull();
+    expect(mockCnMutate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /^give credit$/i }));
+    expect(mockCnMutate).toHaveBeenCalledTimes(1);
+    expect(mockCnMutate.mock.calls[0][0]).toMatchObject({
+      customerId: "cust-1",
+      amount: 708,
+      reason: "Goodwill",
+    });
+    expect(mockCreateMutate).not.toHaveBeenCalled();
+  });
+
+  it("above the open balance the confirm adds 'This is more than Acme owes ($500.00).'", async () => {
+    await fillAmount("708", 500);
+    expect(screen.getByText("This is more than Acme owes ($500.00).")).toBeTruthy();
+  });
+});
+
+describe("m5: a refused 'Just an amount' credit says why, inline, not in a generic toast", () => {
+  async function toConfirm() {
+    renderForm({ customer: { ...ACME, openBalance: 500 } });
+    fireEvent.click(mode("Just an amount"));
+    fireEvent.change(screen.getByPlaceholderText("0.00"), { target: { value: "50" } });
+    fireEvent.change(screen.getByPlaceholderText(/reason/i), { target: { value: "Goodwill" } });
+    fireEvent.click(screen.getByRole("button", { name: /^continue$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^give credit$/i }));
+  }
+
+  it("the over-the-invoice cap shows its fixed sentence and returns to the form", async () => {
+    mockCnMutate.mockImplementationOnce((_dto, opts) =>
+      opts.onError({ response: { status: 400, data: { code: "CREDIT_NOTE_OVER_HEADROOM" } } }),
+    );
+    await toConfirm();
+    expect(
+      screen.getByText("That amount is more than the source invoice still allows to be credited."),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^continue$/i })).toBeTruthy();
+    expect(screen.queryByText("Failed to create credit memo")).toBeNull();
+  });
+
+  it("a plan-gate refusal says credit memos are not in the plan, the same line as Products", async () => {
+    mockCnMutate.mockImplementationOnce((_dto, opts) =>
+      opts.onError({
+        response: { status: 403, data: { code: "PLAN_GATE", flag: "flag.credit_notes" } },
+      }),
+    );
+    await toConfirm();
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Credit memos aren't included in your current plan.",
+    );
+    expect(screen.queryByText(/try again/i)).toBeNull();
+  });
+
+  it("PLAN_GATE_UNAVAILABLE says the plan could not be checked", async () => {
+    mockCnMutate.mockImplementationOnce((_dto, opts) =>
+      opts.onError({ response: { status: 403, data: { code: "PLAN_GATE_UNAVAILABLE" } } }),
+    );
+    await toConfirm();
+    expect(screen.getByRole("alert").textContent).toBe("Couldn't check your plan. Try again.");
+  });
+
+  it("any other refusal reads as one plain line", async () => {
+    mockCnMutate.mockImplementationOnce((_dto, opts) =>
+      opts.onError({ response: { status: 500, data: {} } }),
+    );
+    await toConfirm();
+    expect(screen.getByText("Couldn't create the credit memo. Please try again.")).toBeTruthy();
+  });
+});
+
+describe("test 10: the done line", () => {
+  const saved = {
+    id: "ret-1",
+    orderId: "order-carry",
+    customerId: "cust-1",
+    creditNoteId: "cn-1",
+  };
+  async function save() {
+    renderForm();
+    await addProduct();
+    fireEvent.click(giveButton());
+    act(() => mockCreateMutate.mock.calls[0][1].onSuccess(saved));
+  }
+
+  it("reads the saved memo: credit given, what came off, what is on the account", async () => {
+    mockSavedMemo = { id: "cn-1", amount: 125.08, amountUsed: 100 };
+    await save();
+    expect(screen.getByText(/\$125\.08 credit given\./)).toBeTruthy();
+    expect(screen.getByText(/\$100\.00 came off/)).toBeTruthy();
+    expect(screen.getByText(/\$25\.08 is on Acme's account\./)).toBeTruthy();
+  });
+
+  it("with nothing applied it says 'It's on Acme's account.' and links to the memo to use it", async () => {
+    mockSavedMemo = { id: "cn-1", amount: 125.08, amountUsed: 0 };
+    await save();
+    expect(screen.getByText(/It's on Acme's account\./)).toBeTruthy();
+    expect(screen.queryByText(/came off/)).toBeNull();
+    expect(screen.getByRole("link", { name: "Use on an invoice" }).getAttribute("href")).toBe(
+      "/credit-notes/cn-1",
+    );
+  });
+});
+
+describe("R-1525 L3: 'Use on an invoice' only while credit is left", () => {
+  it("is not offered when the memo was used up in full", async () => {
+    mockSavedMemo = { id: "cn-1", amount: 125.08, amountUsed: 125.08 };
+    renderForm();
+    await addProduct();
+    fireEvent.click(giveButton());
+    act(() =>
+      mockCreateMutate.mock.calls[0][1].onSuccess({
+        id: "ret-1",
+        orderId: "order-carry",
+        customerId: "cust-1",
+        creditNoteId: "cn-1",
+      }),
+    );
+    expect(screen.getByText(/\$125\.08 came off/)).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Use on an invoice" })).toBeNull();
+  });
+});
+
+describe("test 13: a price above the quoted price", () => {
+  it("is refused before save with the way out, and the control switches to 'Just an amount'", async () => {
+    mockRole = "OPERATOR";
+    renderForm();
+    await addProduct();
+    fireEvent.click(screen.getByRole("button", { name: /options for widget/i }));
+    fireEvent.change(screen.getByLabelText(/^credit price$/i), { target: { value: "3" } });
+    expect(
+      screen.getByText(/You can lower this price, not raise it\. To give more, use/),
+    ).toBeTruthy();
+    expect(
+      (screen.getByRole("button", { name: /^give.*credit$/i }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    fireEvent.click(screen.getByTestId("price-raise-switch"));
+    expect(mode("Just an amount", true)).toBeTruthy();
+  });
+});
+
+describe("m1 (deviation 5): the server's own over-the-price refusal reads like the form's, never 'return'", () => {
+  const overCap = () => ({
+    response: {
+      status: 400,
+      data: {
+        code: "RETURN_CREDIT_OVER_CAP",
+        productId: "prod-1",
+        message:
+          "Widget: a credit price can only be lowered — the most this return can credit is $2.00 per unit.",
+      },
+    },
+  });
+  const RAISE = /You can lower this price, not raise it\. To give more, use Just an amount\./;
+
+  it("a quote refused as over the cap shows the form's sentence, not the server's", async () => {
+    mockRole = "OPERATOR";
+    renderForm();
+    await addProduct();
+    mockQuoteMutate.mockImplementation((_dto, opts) => opts?.onError?.(overCap()));
+    fireEvent.click(screen.getByRole("button", { name: /options for widget/i }));
+    fireEvent.change(screen.getByLabelText(/^credit price$/i), { target: { value: "1.5" } });
+    fireEvent.change(screen.getByLabelText(/why the lower price/i), {
+      target: { value: "Damaged in the box" },
+    });
+    wait(DEBOUNCE);
+    expect(screen.getByText(RAISE)).toBeTruthy();
+    expect(screen.queryByText(/this return can credit/i)).toBeNull();
+  });
+
+  it("a save refused as over the cap shows the same sentence", async () => {
+    renderForm();
+    await addProduct();
+    mockCreateMutate.mockImplementationOnce((_body, opts) => opts.onError(overCap()));
+    fireEvent.click(giveButton());
+    expect(screen.getByText(RAISE)).toBeTruthy();
+    expect(screen.queryByText(/this return can credit/i)).toBeNull();
+  });
+});
+
+describe("the seam: InlineReturnSection without quoteMutation", () => {
+  it("still posts the gated /returns/inline/quote hook, not the memo one", async () => {
+    renderWithProviders(<InlineReturnSection customerId="cust-1" />);
+    fireEvent.change(screen.getByLabelText(/add another product/i), { target: { value: "wid" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Widget" }));
+    wait(DEBOUNCE);
+    expect(mockInlineQuoteMutate).toHaveBeenCalledTimes(1);
+    expect(mockQuoteMutate).not.toHaveBeenCalled();
+  });
+});
