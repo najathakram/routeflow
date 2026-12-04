@@ -714,8 +714,13 @@ export class OrdersController {
         ? this.ordersService.updateOrderItems(id, dto, user, { buyerLineIds: true })
         : this.ordersService.updateOrderItems(id, dto, user);
     // B1659 C1b (amendment 4): a requested dry run is an answer, not an error: 200 with the preview, already rolled back
-    const edited = await run.catch((e) => (e instanceof EditDryRun ? e : Promise.reject(e)));
-    if (edited instanceof EditDryRun) return edited.result;
+    let edited: Awaited<typeof run>;
+    try {
+      edited = await run;
+    } catch (e) {
+      if (e instanceof EditDryRun) return e.result;
+      throw e;
+    }
     if (user.role === UserRole.CUSTOMER) void this.staffOrderEmail?.notifyBuyerOrderEdited(id); // SA-1063
     return this.forCaller(user, edited);
   }
