@@ -136,11 +136,20 @@ export function planNoticeOf(sub: {
 
 /** `PAYMENT_NOTICE:<stage>`, keyed by the trial end or by the monthly cents (a fee change re-keys). */
 export function planNoticeClaim(n: PlanNotice) {
-  return {
-    milestone: `PAYMENT_NOTICE:${n.stage}`,
-    key: n.stage === "trial_ended" ? n.trialEndsAt.toISOString() : String(n.monthlyCents),
-  };
+  if (n.stage === "trial_ended") return trialEndedClaim(n.trialEndsAt);
+  return { milestone: `PAYMENT_NOTICE:${n.stage}`, key: String(n.monthlyCents) };
 }
+
+/**
+ * The trial_ended claim from the trial end alone: the walk's tenant row carries the same `trialEndsAt` the view
+ * returns (entitlements read it from the tenant), so a sent notice is found BEFORE the subscription view is read.
+ */
+export function trialEndedClaim(trialEndsAt: Date) {
+  return { milestone: "PAYMENT_NOTICE:trial_ended", key: trialEndsAt.toISOString() };
+}
+
+/** #4963 M4: the one hourly run (UTC) that raises the daily digest of businesses whose view could not be read. */
+export const PLAN_NOTICE_DIGEST_HOUR_UTC = 6;
 
 /** The owner-revisable words (decision.md, Copy: "Email, no card" / "Email, trial ended"). */
 export function planNoticeEmail(p: {

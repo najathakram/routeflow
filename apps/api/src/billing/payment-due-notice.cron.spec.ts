@@ -37,6 +37,7 @@ describe("PR-N1 the notice cron", () => {
       (h.cron as any).notifications,
       h.subscriptions as any,
       h.activeNoCard as any,
+      h.ownerAlerts as any,
     );
     await Promise.all([h.cron.runAt(DEC_9), replica.runAt(DEC_9)]);
     await h.cron.runAt(new Date(+DEC_9 + 3600_000));
@@ -367,7 +368,7 @@ describe("PR-N2 the trial_ended and no_card stages", () => {
 
   it("an eligible trial with no end date is counted unreadable: no claim, no send (never a null key)", async () => {
     const h = noticeHarness({
-      tenants: [{ id: "t1", status: "READ_ONLY", readOnlyReason: "trial_cancelled" }],
+      tenants: [{ id: "t1", status: "READ_ONLY", readOnlyReason: "trial_expired" }],
       facts: () => null,
       subscription: () => ({ ...trialEnded(), status: "READ_ONLY", trialEndsAt: null }),
       switchValue: "on",
@@ -376,6 +377,19 @@ describe("PR-N2 the trial_ended and no_card stages", () => {
     expect(h.claims.size).toBe(0);
     expect(h.sendPlatform).not.toHaveBeenCalled();
     expect(h.prisma.auditLog.create).not.toHaveBeenCalled();
+  });
+
+  it("a self-cancelled trial lock with no end date is skipped before the read: unreadable 0, no claim, no send", async () => {
+    const h = noticeHarness({
+      tenants: [{ id: "t1", status: "READ_ONLY", readOnlyReason: "trial_cancelled" }],
+      facts: () => null,
+      subscription: () => ({ ...trialEnded(), status: "READ_ONLY", trialEndsAt: null }),
+      switchValue: "on",
+    });
+    expect(await h.cron.runAt(DEC_9)).toMatchObject({ unreadable: 0, sent: {}, wouldSend: {} });
+    expect(h.claims.size).toBe(0);
+    expect(h.sendPlatform).not.toHaveBeenCalled();
+    expect(h.subscriptions.getSubscription).not.toHaveBeenCalled();
   });
 
   it("N1 is gated on ACTIVE: a TRIAL or READ_ONLY business never gets a due or card-needed email", async () => {
@@ -390,5 +404,219 @@ describe("PR-N2 the trial_ended and no_card stages", () => {
     expect(await h.cron.runAt(DEC_9)).toMatchObject({ sent: {}, wouldSend: {} });
     expect(h.cron["paymentDue"].noticeFacts).not.toHaveBeenCalled();
     expect(h.sendPlatform).not.toHaveBeenCalled();
+  });
+});
+
+describe("#4963 follow-up: the trial-lock walk reads only what it must", () => {
+  const TRIAL_END = new Date("2026-12-01T15:00:00Z");
+  const trialEnded = () =>
+    planSub({
+      status: "TRIAL",
+      trialEndsAt: TRIAL_END,
+      selfPay: { eligible: true, reason: "trial_expired", monthly: 99 },
+    });
+  const HOUR = 3600_000;
+
+  it("M2 a business whose trial_ended notice already went out is never read again (TRIAL and trial lock)", async () => {
+    const h = noticeHarness({
+      tenants: [
+        { id: "t1", status: "TRIAL", trialEndsAt: TRIAL_END },
+        { id: "t2", status: "READ_ONLY", readOnlyReason: "trial_expired", trialEndsAt: TRIAL_END },
+      ],
+      facts: () => null,
+      subscription: (id) => ({ ...trialEnded(), status: id === "t1" ? "TRIAL" : "READ_ONLY" }),
+      switchValue: "on",
+    });
+    expect(await h.cron.runAt(DEC_9)).toMatchObject({ sent: { trial_ended: 2 } });
+    expect(h.subscriptions.getSubscription).toHaveBeenCalledTimes(2);
+    // the next two hours: the claim answers first, so no view (no Stripe read) and no second send
+    await h.cron.runAt(new Date(+DEC_9 + HOUR));
+    await h.cron.runAt(new Date(+DEC_9 + 2 * HOUR));
+    expect(h.subscriptions.getSubscription).toHaveBeenCalledTimes(2);
+    expect(h.sendPlatform).toHaveBeenCalledTimes(2);
+  });
+
+  it("M2 control: with no claim yet (switch off, nothing sent) the view is still read every hour", async () => {
+    const h = noticeHarness({
+      tenants: [{ id: "t1", status: "TRIAL", trialEndsAt: TRIAL_END }],
+      facts: () => null,
+      subscription: trialEnded,
+      switchValue: "off",
+    });
+    await h.cron.runAt(DEC_9);
+    await h.cron.runAt(new Date(+DEC_9 + HOUR));
+    expect(h.subscriptions.getSubscription).toHaveBeenCalledTimes(2);
+  });
+
+  it("M3 a card payer, a bank-transfer payer (both stages) and a non-trial READ_ONLY lock never reach the subscription read", async () => {
+    const h = noticeHarness({
+      tenants: [
+        { id: "card", status: "TRIAL", trialEndsAt: TRIAL_END },
+        {
+          id: "transfer",
+          status: "READ_ONLY",
+          readOnlyReason: "trial_expired",
+          trialEndsAt: TRIAL_END,
+        },
+        { id: "overdue", status: "READ_ONLY", readOnlyReason: "payment_overdue" },
+        { id: "cancelled", status: "READ_ONLY", readOnlyReason: "subscription_cancelled" },
+        // the no_card stage (ACTIVE, A1's switch on by default): a card payer and a transfer payer
+        { id: "card-active", status: "ACTIVE" },
+        { id: "transfer-active", status: "ACTIVE" },
+      ],
+      facts: () => null,
+      subRow: (id) =>
+        id.startsWith("card")
+          ? { stripeSubId: "sub_test_1", externalPayment: false }
+          : id.startsWith("transfer")
+            ? { stripeSubId: null, externalPayment: true }
+            : { stripeSubId: null, externalPayment: false },
+      subscription: trialEnded,
+      switchValue: "on",
+    });
+    await h.cron.runAt(DEC_9);
+    expect(h.subscriptions.getSubscription).toHaveBeenCalledTimes(0);
+    expect(h.sendPlatform).not.toHaveBeenCalled();
+  });
+
+  describe("M4 the daily unreadable digest (06 UTC, one alert, no business ids)", () => {
+    const AT_06 = new Date("2026-12-09T06:10:00Z");
+    const AT_07 = new Date("2026-12-09T07:10:00Z");
+    const unreadable = (readable = false) =>
+      noticeHarness({
+        tenants: [{ id: "tenant-unreadable-x1", status: "TRIAL", trialEndsAt: TRIAL_END }],
+        facts: () => null,
+        subscription: () => {
+          if (!readable) throw new Error("catalog down");
+          return planSub(); // readable, no plan stage
+        },
+        switchValue: "on",
+      });
+    it("unreadable > 0 at 06: ONE owner alert with the count and the stage, and no business id in it", async () => {
+      const h = unreadable();
+      expect(await h.cron.runAt(AT_06)).toMatchObject({ unreadable: 1 });
+      expect(h.ownerAlerts.trialLockUnreadable).toHaveBeenCalledTimes(1);
+      expect(h.ownerAlerts.trialLockUnreadable).toHaveBeenCalledWith(1, { trial_ended: 1 });
+      expect(JSON.stringify(h.ownerAlerts.trialLockUnreadable.mock.calls)).not.toContain(
+        "tenant-unreadable-x1",
+      );
+    });
+
+    it("the same at 07: 0 alerts", async () => {
+      const h = unreadable();
+      expect(await h.cron.runAt(AT_07)).toMatchObject({ unreadable: 1 });
+      expect(h.ownerAlerts.trialLockUnreadable).not.toHaveBeenCalled();
+    });
+
+    it("unreadable = 0 at 06: 0 alerts", async () => {
+      const h = unreadable(true);
+      expect(await h.cron.runAt(AT_06)).toMatchObject({ unreadable: 0 });
+      expect(h.ownerAlerts.trialLockUnreadable).not.toHaveBeenCalled();
+    });
+  });
+
+  const PAUSE_CLAIM = (id: string, end: Date) =>
+    `${id}|AUTO_LOCK_PAUSED:trial_cancelled|${end.toISOString()}`;
+  const noticeClaims = (h: ReturnType<typeof noticeHarness>) =>
+    [...h.claims].filter((c) => c.includes("PAYMENT_NOTICE"));
+
+  it("N2.5 a self-cancelled trial (its own lock, or a TRIAL with the pause claim for its trial end) gets no email, no claim and no view read", async () => {
+    const h = noticeHarness({
+      tenants: [
+        {
+          id: "locked",
+          status: "READ_ONLY",
+          readOnlyReason: "trial_cancelled",
+          trialEndsAt: TRIAL_END,
+        },
+        { id: "paused", status: "TRIAL", trialEndsAt: TRIAL_END },
+      ],
+      facts: () => null,
+      subscription: trialEnded,
+      switchValue: "on",
+    });
+    h.claims.add(PAUSE_CLAIM("paused", TRIAL_END));
+    expect(await h.cron.runAt(DEC_9)).toMatchObject({ sent: {}, wouldSend: {}, unreadable: 0 });
+    expect(h.sendPlatform).not.toHaveBeenCalled();
+    expect(noticeClaims(h)).toEqual([]);
+    expect(h.prisma.auditLog.create).not.toHaveBeenCalled();
+    expect(h.subscriptions.getSubscription).not.toHaveBeenCalled();
+  });
+
+  it("GUARD a TRIAL past its end with no pause claim for that trial end still gets 1 email", async () => {
+    const h = noticeHarness({
+      tenants: [
+        { id: "lapsed", status: "TRIAL", trialEndsAt: TRIAL_END },
+        // a pause claim for an EARLIER trial end (the trial was since extended) is not this trial's cancel
+        { id: "extended", status: "TRIAL", trialEndsAt: TRIAL_END },
+      ],
+      facts: () => null,
+      subscription: trialEnded,
+      switchValue: "on",
+    });
+    h.claims.add(PAUSE_CLAIM("extended", new Date(+TRIAL_END - 14 * 86_400_000)));
+    expect(await h.cron.runAt(DEC_9)).toMatchObject({ sent: { trial_ended: 2 } });
+    expect(noticeClaims(h).sort()).toEqual([
+      `extended|PAYMENT_NOTICE:trial_ended|${TRIAL_END.toISOString()}`,
+      `lapsed|PAYMENT_NOTICE:trial_ended|${TRIAL_END.toISOString()}`,
+    ]);
+  });
+
+  it("N2.5b a READ_ONLY trial_expired lock with the pause claim for its trial end (cancelled while paused) gets no email, no claim and no view read", async () => {
+    const h = noticeHarness({
+      tenants: [
+        {
+          id: "expired",
+          status: "READ_ONLY",
+          readOnlyReason: "trial_expired",
+          trialEndsAt: TRIAL_END,
+        },
+      ],
+      facts: () => null,
+      subscription: () => ({ ...trialEnded(), status: "READ_ONLY" }),
+      switchValue: "on",
+    });
+    h.claims.add(PAUSE_CLAIM("expired", TRIAL_END));
+    expect(await h.cron.runAt(DEC_9)).toMatchObject({ sent: {}, wouldSend: {}, unreadable: 0 });
+    // the real batched read (the cron's id selection -> pauseSkippedSelfCancels) fetched the READ_ONLY id
+    expect(h.prisma.billingNotificationLog.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { tenantId: { in: ["expired"] }, milestone: "AUTO_LOCK_PAUSED:trial_cancelled" },
+      }),
+    );
+    expect(h.sendPlatform).not.toHaveBeenCalled();
+    expect(noticeClaims(h)).toEqual([]);
+    expect(h.prisma.auditLog.create).not.toHaveBeenCalled();
+    expect(h.subscriptions.getSubscription).not.toHaveBeenCalled();
+  });
+
+  const expiredLock = (pauseClaimEnd: Date | null) => {
+    const h = noticeHarness({
+      tenants: [
+        {
+          id: "expired",
+          status: "READ_ONLY",
+          readOnlyReason: "trial_expired",
+          trialEndsAt: TRIAL_END,
+        },
+      ],
+      facts: () => null,
+      subscription: () => ({ ...trialEnded(), status: "READ_ONLY" }),
+      switchValue: "on",
+    });
+    if (pauseClaimEnd) h.claims.add(PAUSE_CLAIM("expired", pauseClaimEnd));
+    return h;
+  };
+
+  it("GUARD a READ_ONLY trial_expired lock with no pause claim still gets 1 email", async () => {
+    const h = expiredLock(null);
+    expect(await h.cron.runAt(DEC_9)).toMatchObject({ sent: { trial_ended: 1 } });
+    expect(h.sendPlatform).toHaveBeenCalledTimes(1);
+  });
+
+  it("GUARD a READ_ONLY trial_expired lock whose pause claim is keyed by an earlier trial end still gets 1 email", async () => {
+    const h = expiredLock(new Date(+TRIAL_END - 14 * 86_400_000));
+    expect(await h.cron.runAt(DEC_9)).toMatchObject({ sent: { trial_ended: 1 } });
+    expect(h.sendPlatform).toHaveBeenCalledTimes(1);
   });
 });
