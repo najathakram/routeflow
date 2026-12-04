@@ -1,0 +1,212 @@
+import { spawnSync } from "child_process";
+import * as fs from "fs";
+import * as os from "os";
+import * as path from "path";
+import { pathToFileURL } from "url";
+
+/**
+ * B1659 owner report (R-6, R-7 and the verdict table): `apps/api/scripts/report-out-of-step-detail.mjs` is read-only.
+ * Spawned, never imported into Jest (it is ESM). `--apply` exits 2 before connecting; a non-loopback host needs
+ * `--target-host`; the run opens BEGIN TRANSACTION READ ONLY, sends SELECT / SHOW only and ends with ROLLBACK; the
+ * judgement is the package predicate; money comes from the pricing helpers, never `qty * unitPrice` by hand; and the
+ * output goes only under a `local-assets` folder.
+ */
+const API_DIR = path.resolve(__dirname, "../..");
+const SCRIPT = path.resolve(API_DIR, "scripts/report-out-of-step-detail.mjs");
+const HREF = pathToFileURL(SCRIPT).href;
+const SOURCE = fs.existsSync(SCRIPT) ? fs.readFileSync(SCRIPT, "utf8") : "";
+const CODE_ONLY = SOURCE.split("\n")
+  .filter((l) => !l.trim().startsWith("//"))
+  .join("\n");
+
+function run(body: string): any {
+  const code = `import * as m from "${HREF}";\n${body}`;
+  const res = spawnSync(process.execPath, ["--input-type=module", "-e", code], {
+    encoding: "utf8",
+    cwd: API_DIR,
+  });
+  if (res.status !== 0) throw new Error(res.stderr || `exit ${res.status}`);
+  return JSON.parse(res.stdout);
+}
+
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "rf-b1659rpt-"));
+const ORDERS = path.join(scratch, "finder.json");
+fs.writeFileSync(ORDERS, JSON.stringify({ list: [] }));
+const OUT = path.join(scratch, "local-assets", "out");
+
+afterAll(() => fs.rmSync(scratch, { recursive: true, force: true }));
+
+describe("B1659 owner report: the script is read-only (R-6, R-7)", () => {
+  it("R-6: with --apply it exits 2 before connecting", () => {
+    const res = spawnSync(process.execPath, [SCRIPT, "--apply"], {
+      encoding: "utf8",
+      cwd: API_DIR,
+      env: { ...process.env, REPORT_DATABASE_URL: "postgresql://x:y@127.0.0.1:1/none" },
+    });
+    expect(res.status).toBe(2);
+    expect(res.stderr).toContain("read-only: there is no --apply");
+    expect(res.stderr).not.toContain("DB host");
+  });
+
+  it("R-6: a non-loopback host without --target-host is refused before connecting", () => {
+    const res = spawnSync(process.execPath, [SCRIPT, `--orders-from=${ORDERS}`, `--out=${OUT}`], {
+      encoding: "utf8",
+      cwd: API_DIR,
+      env: { ...process.env, REPORT_DATABASE_URL: "postgresql://x:y@db.example.invalid:5432/prod" },
+    });
+    expect(res.status).toBe(64);
+    expect(res.stderr).toContain("--target-host=<host> is required");
+    expect(fs.existsSync(OUT)).toBe(false);
+  });
+
+  it("R-6: a wrong --target-host is refused too", () => {
+    const res = spawnSync(
+      process.execPath,
+      [SCRIPT, `--orders-from=${ORDERS}`, `--out=${OUT}`, "--target-host=other.example.invalid"],
+      {
+        encoding: "utf8",
+        cwd: API_DIR,
+        env: {
+          ...process.env,
+          REPORT_DATABASE_URL: "postgresql://x:y@db.example.invalid:5432/prod",
+        },
+      },
+    );
+    expect(res.status).toBe(65);
+  });
+
+  it("refuses unknown, repeated, missing or out-of-bounds arguments", () => {
+    const out = run(`const ok = (a) => m.checkArgs(a).ok;
+console.log(JSON.stringify({
+  unknown: ok(["--fix"]),
+  noOrders: ok(["--out=/x/local-assets/y"]),
+  noOut: ok(["--orders-from=/x/f.json"]),
+  badTenant: ok(["--orders-from=f.json", "--out=local-assets/y", "--tenant=acme"]),
+  twice: ok(["--orders-from=f.json", "--orders-from=g.json", "--out=local-assets/y"]),
+  notLocalAssets: ok(["--orders-from=f.json", "--out=docs/reports"]),
+  good: ok(["--orders-from=f.json", "--out=local-assets/reports/x", "--tenant=123e4567-e89b-42d3-a456-426614174000", "--web-base=https://app.example.test"]),
+  badWeb: ok(["--orders-from=f.json", "--out=local-assets/y", "--web-base=ftp://x"]),
+}));`);
+    expect(out).toEqual({
+      unknown: false,
+      noOrders: false,
+      noOut: false,
+      badTenant: false,
+      twice: false,
+      notLocalAssets: false,
+      good: true,
+      badWeb: false,
+    });
+  });
+
+  it("the run opens BEGIN TRANSACTION READ ONLY, reads only, and rolls back", () => {
+    const out = run(`const sent = [];
+const client = { query: async (sql) => {
+  sent.push(sql.trim().split(/\\s+/).slice(0, 4).join(" "));
+  if (/^SHOW transaction_read_only/.test(sql)) return { rows: [{ transaction_read_only: "on" }] };
+  return { rows: [] };
+} };
+await m.withReadOnly(client, async () => { await client.query("SELECT 1"); });
+console.log(JSON.stringify(sent));`);
+    expect(out[0]).toBe("SET default_transaction_read_only = on");
+    expect(out[1]).toBe("BEGIN TRANSACTION READ ONLY");
+    expect(out[out.length - 1]).toBe("ROLLBACK");
+    for (const s of out.slice(2, -1)) expect(s).toMatch(/^(SELECT|SHOW)\b/);
+  });
+
+  it("a transaction that does not read READ ONLY stops with exit code 2 and still rolls back", () => {
+    const out = run(`const sent = [];
+const client = { query: async (sql) => {
+  sent.push(sql.trim().split(/\\s+/).slice(0, 2).join(" "));
+  if (/^SHOW transaction_read_only/.test(sql)) return { rows: [{ transaction_read_only: "off" }] };
+  return { rows: [] };
+} };
+let code = null, ran = false;
+await m.withReadOnly(client, async () => { ran = true; }).catch((e) => (code = e.exitCode));
+console.log(JSON.stringify({ code, ran, last: sent[sent.length - 1] }));`);
+    expect(out).toEqual({ code: 2, ran: false, last: "ROLLBACK" });
+  });
+
+  it("R-7: the script contains no write and judges with the package predicate and helpers", () => {
+    expect(SOURCE.length).toBeGreaterThan(0);
+    expect(CODE_ONLY).toContain('require("@routeflow/pricing")');
+    expect(CODE_ONLY).toContain("orderInvoiceMismatch");
+    expect(CODE_ONLY).toContain("computeLineSubtotal");
+    expect(CODE_ONLY).toContain("normalizeBoxesPieces");
+    expect(CODE_ONLY).toContain("roundMoney");
+    expect(CODE_ONLY).toContain("withReadOnly");
+    expect(CODE_ONLY).not.toMatch(/\b(INSERT|UPDATE|DELETE|UPSERT|TRUNCATE|ALTER|DROP|GRANT)\b/);
+    expect(CODE_ONLY).not.toMatch(
+      /PrismaClient|\$executeRaw|\$queryRaw|\.create\(|\.update\(|\.delete\(/,
+    );
+    // No hand-typed line money: a boxed line is priced by the package.
+    expect(CODE_ONLY).not.toMatch(/\bqty\s*\*\s*(unitPrice|price)\b/i);
+    expect(CODE_ONLY).not.toMatch(/\b(unitPrice|price)\s*\*\s*qty\b/i);
+  });
+
+  it("R-7: no client identifier is in the script", () => {
+    expect(SOURCE.length).toBeGreaterThan(0);
+    expect(SOURCE).not.toMatch(/@[a-z0-9-]+\.(com|net|org|info)\b/i);
+    expect(SOURCE).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+  });
+});
+
+describe("B1659 owner report: the verdict is computed (decision table)", () => {
+  const v = (args: object) =>
+    run(`console.log(JSON.stringify(m.verdictOf(${JSON.stringify(args)})));`);
+
+  it("a gap with nothing to offset it stands", () => {
+    expect(
+      v({ gap: 60, offsets: 0, ambiguity: [], findings: ["DELIVERED_UNBILLED"] }),
+    ).toMatchObject({
+      verdict: "MONEY_GAP_STANDS",
+      net: 60,
+    });
+    expect(v({ gap: -10, offsets: 0, ambiguity: [], findings: ["OVER_BILLED"] })).toMatchObject({
+      verdict: "MONEY_GAP_STANDS",
+      net: 10,
+    });
+  });
+
+  it("a workaround that covers the gap looks fixed; a smaller one is partly offset with the net", () => {
+    expect(
+      v({ gap: 60, offsets: 60, ambiguity: [], findings: ["DELIVERED_UNBILLED"] }),
+    ).toMatchObject({
+      verdict: "LOOKS_FIXED",
+      net: 0,
+    });
+    expect(
+      v({ gap: 60, offsets: 25, ambiguity: [], findings: ["DELIVERED_UNBILLED"] }),
+    ).toMatchObject({
+      verdict: "PARTLY_OFFSET",
+      net: 35,
+    });
+  });
+
+  it("the tolerance is a cent: 0.004 off still looks fixed", () => {
+    expect(v({ gap: 60, offsets: 59.996, ambiguity: [], findings: ["x"] })).toMatchObject({
+      verdict: "LOOKS_FIXED",
+    });
+  });
+
+  it("no money gap is bookkeeping only, or in step when nothing is found", () => {
+    expect(v({ gap: 0, offsets: 0, ambiguity: [], findings: ["BROKEN_LINK"] }).verdict).toBe(
+      "BOOKKEEPING_ONLY",
+    );
+    expect(v({ gap: 0, offsets: 0, ambiguity: [], findings: [] }).verdict).toBe("IN_STEP_NOW");
+  });
+
+  it("ambiguous evidence, or workarounds that exceed the gap, say needs a look and why", () => {
+    const a = v({
+      gap: 60,
+      offsets: 0,
+      ambiguity: ["an invoice mentions the order number"],
+      findings: ["x"],
+    });
+    expect(a.verdict).toBe("NEEDS_A_LOOK");
+    expect(a.why).toContain("an invoice mentions the order number");
+    const b = v({ gap: 60, offsets: 90, ambiguity: [], findings: ["x"] });
+    expect(b.verdict).toBe("NEEDS_A_LOOK");
+    expect(b.why).toMatch(/more than the gap/);
+  });
+});
