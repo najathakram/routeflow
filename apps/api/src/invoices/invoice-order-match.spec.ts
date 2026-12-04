@@ -166,6 +166,20 @@ describe("judgeOrderInvoiceReach: the refusal's next step (B1659 lens-1636, N-4)
     ]);
   });
 
+  it("an unlinked line named like only a CANCELLED order line is not order-like: CHANGE_INVOICE (N-4, one order-like test)", () => {
+    const liveWithCancelled = [
+      { name: "Product a" },
+      { name: "Old tray", status: "CANCELLED", invoicedQty: 2 },
+    ];
+    const cancelledName = item(null, 1, { productId: null, description: "Old tray" });
+    const inv = [draft("d1", [item("a", 10), cancelledName])];
+    expect(step(judgeOrderInvoiceReach(inv, liveWithCancelled, [line("a", 10, 10)]))).toEqual([
+      "UNLINKED_LINE",
+      "d1",
+      "CHANGE_INVOICE",
+    ]);
+  });
+
   it("SHARED_LINE is always CHANGE_INVOICE, whatever the statuses", () => {
     const inv = [draft("d1", [item("a", 3)]), draft("d2", [item("a", 3)])];
     expect(step(judgeOrderInvoiceReach(inv, live, [line("a", 10, 6)]))).toEqual([

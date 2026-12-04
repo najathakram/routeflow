@@ -656,6 +656,17 @@ describeDb("B1659: a post-delivery order edit its invoices cannot follow is refu
       } as any),
     );
     expect(again).toEqual(saved);
+    // The combined save keeps the fee too (Mac m5): same row id, subtotal 10, and the invoice total is its lines' sum.
+    const tail = await raw.invoice.findUniqueOrThrow({
+      where: { id: invs[0].id },
+      include: { items: true },
+    });
+    const feeAfter = tail.items.find((it: any) => it.id === feeRow.id);
+    expect(Number(feeAfter?.subtotal)).toBe(10);
+    const linesSum = tail.items.reduce((acc: number, it: any) => acc + Number(it.subtotal), 0);
+    expect(Number(tail.subtotal)).toBeCloseTo(linesSum, 2);
+    expect(Number(tail.total)).toBeCloseTo(Number(tail.subtotal) + Number(tail.taxAmount), 2);
+    expect(Number(tail.total).toFixed(2)).toBe("160.80");
   }, 60_000);
 
   it("K-7 the judge and the writer agree: a new custom line named like the DRAFT's fee is order-like, so both bail and the edit is refused", async () => {
