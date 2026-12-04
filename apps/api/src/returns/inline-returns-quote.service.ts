@@ -47,6 +47,7 @@ import {
   lineTakeRefusal,
   loadLineCredits,
   toHeadroomLine,
+  type HeadroomLine,
 } from "../credit-notes/line-credit-headroom";
 import {
   allocateReturnedPieces,
@@ -152,6 +153,14 @@ export function creditOverridesOf(
   return out;
 }
 
+/** B1660 PR-3c A2: one line of a named invoice, with what the Credit memo form may still take on it (pieces; 0 = fully credited). */
+export interface MemoInvoiceLine {
+  invoiceItemId: string;
+  invoiceNumber: string;
+  productId: string | null;
+  leftToCredit: number;
+}
+
 @Injectable()
 export class InlineReturnsQuoteService {
   constructor(
@@ -178,6 +187,7 @@ export class InlineReturnsQuoteService {
       customerIsWalkIn: boolean;
       carryingOrderId?: string | null;
       noProductsReason?: "NO_SALES" | "ORDERLESS_INVOICES" | null;
+      invoiceLines?: MemoInvoiceLine[];
     }
   > {
     const db = this.prisma.forTenant();
@@ -232,7 +242,20 @@ export class InlineReturnsQuoteService {
             select: { id: true, invoiceId: true, invoice: { select: { invoiceNumber: true } } },
           });
     const left = new Map<string, number>();
-    for (const invoiceId of new Set(src.map((r) => r.invoiceId))) {
+    // PR-3c A2: when an invoice is named, the SAME read below also covers that order's non-void invoices, fully credited lines
+    // included, so the form can list each line's "up to N" from the one counter (no second sum, L-425).
+    const orderInvoices: Array<{ id: string; invoiceNumber: string }> = dto.sourceOrderId
+      ? await db.invoice.findMany({
+          where: { orderId: dto.sourceOrderId, status: { not: InvoiceStatus.VOID } },
+          select: { id: true, invoiceNumber: true },
+          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        })
+      : [];
+    const linesOf = new Map<string, HeadroomLine[]>();
+    for (const invoiceId of new Set([
+      ...src.map((r) => r.invoiceId),
+      ...orderInvoices.map((i) => i.id),
+    ])) {
       const lines = (
         await db.invoiceItem.findMany({
           where: { invoiceId },
@@ -250,6 +273,7 @@ export class InlineReturnsQuoteService {
           orderBy: [{ createdAt: "asc" }, { id: "asc" }],
         })
       ).map(toHeadroomLine);
+      linesOf.set(invoiceId, lines);
       const credited = await loadLineCredits(db, invoiceId, lines);
       for (const line of lines) {
         // The capture's own helper, read for BOTH halves: qty room, and (a line that has money) the money room it also binds on.
@@ -305,6 +329,18 @@ export class InlineReturnsQuoteService {
         : hasInvoices
           ? ("ORDERLESS_INVOICES" as const)
           : ("NO_SALES" as const),
+      ...(dto.sourceOrderId
+        ? {
+            invoiceLines: orderInvoices.flatMap((inv) =>
+              (linesOf.get(inv.id) ?? []).map((l) => ({
+                invoiceItemId: l.id,
+                invoiceNumber: inv.invoiceNumber,
+                productId: l.productId,
+                leftToCredit: left.get(l.id) ?? 0,
+              })),
+            ),
+          }
+        : {}),
     };
   }
 
