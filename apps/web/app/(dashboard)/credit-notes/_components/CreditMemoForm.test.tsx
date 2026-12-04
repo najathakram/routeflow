@@ -2,7 +2,7 @@ import * as React from "react";
 import { act } from "react";
 import { readFileSync } from "fs";
 import { join } from "path";
-import { fireEvent, renderWithProviders, screen } from "@/test-utils/render";
+import { fireEvent, renderWithProviders, screen, within } from "@/test-utils/render";
 import { InlineReturnSection } from "../../returns/_components/InlineReturnSection";
 import { CreditMemoForm } from "./CreditMemoForm";
 import type { CreditMemoQuote, CreditMemoQuoteChunk } from "@/lib/api/credit-memos";
@@ -1039,5 +1039,82 @@ describe("R-1593: the headroom refusal the quote carries", () => {
     await addProduct("Widget");
     expect(screen.getByText("Only $40.00 of credit is left on this sale.")).toBeTruthy();
     expect((giveButton() as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+// ─── R-1610 M-1 (#5061 FAIL): one invoice choice, owned by the form, in both modes ───────────────────────────
+describe("R-1610 M-1: 'Just an amount' keeps the form's invoice", () => {
+  const invoicePickers = () =>
+    screen
+      .queryAllByRole("combobox")
+      .filter((el) => within(el).queryByRole("option", { name: "None" }));
+  function saveAmount() {
+    fireEvent.change(screen.getByPlaceholderText("0.00"), { target: { value: "50" } });
+    fireEvent.change(screen.getByPlaceholderText(/reason/i), { target: { value: "Goodwill" } });
+    fireEvent.click(screen.getByRole("button", { name: /^continue$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^give credit$/i }));
+  }
+
+  it("(a) Give credit on an order-less invoice: the amount save carries that invoice", () => {
+    seedInvoice([], [INV_NOSTOCK]);
+    renderForm({ invoice: { id: "inv-3", invoiceNumber: "INV-106", orderId: null } });
+    wait(DEBOUNCE);
+    saveAmount();
+    expect(mockCnMutate.mock.calls[0][0]).toMatchObject({
+      customerId: "cust-1",
+      invoiceId: "inv-3",
+    });
+  });
+
+  it("(b) Products with an invoice picked, then Just an amount: the save carries it", () => {
+    seedInvoice([invLine()]);
+    renderForm({ invoice: { id: "inv-1", invoiceNumber: "INV-104", orderId: "order-1" } });
+    wait(DEBOUNCE);
+    fireEvent.click(mode("Just an amount"));
+    saveAmount();
+    expect(mockCnMutate.mock.calls[0][0]).toMatchObject({ invoiceId: "inv-1" });
+  });
+
+  it("(b2) an invoice picked while on Just an amount is the one saved", () => {
+    seedInvoice([invLine()]);
+    renderForm();
+    wait(DEBOUNCE);
+    fireEvent.click(mode("Just an amount"));
+    fireEvent.change(forInvoice(), { target: { value: "inv-2" } });
+    saveAmount();
+    expect(mockCnMutate.mock.calls[0][0]).toMatchObject({ invoiceId: "inv-2" });
+  });
+
+  it("(c) exactly one invoice picker on screen in each mode", () => {
+    seedInvoice([invLine()]);
+    renderForm({ invoice: { id: "inv-1", invoiceNumber: "INV-104", orderId: "order-1" } });
+    wait(DEBOUNCE);
+    expect(invoicePickers()).toHaveLength(1);
+    fireEvent.click(mode("Just an amount"));
+    expect(invoicePickers()).toHaveLength(1);
+  });
+
+  it("one status rule: void, draft and written-off invoices are not offered, in either mode", () => {
+    seedInvoice(
+      [invLine()],
+      [
+        INV104,
+        { id: "inv-v", invoiceNumber: "INV-V", orderId: "o", status: "VOID" },
+        { id: "inv-d", invoiceNumber: "INV-D", orderId: "o", status: "DRAFT" },
+        { id: "inv-w", invoiceNumber: "INV-W", orderId: "o", status: "WRITTEN_OFF" },
+      ],
+    );
+    renderForm();
+    wait(DEBOUNCE);
+    for (const label of ["Products", "Just an amount"]) {
+      fireEvent.click(mode(label));
+      const names = invoicePickers().flatMap((el) =>
+        within(el)
+          .getAllByRole("option")
+          .map((o) => o.textContent ?? ""),
+      );
+      expect(names.join(" ")).toContain("INV-104");
+      expect(names.join(" ")).not.toMatch(/INV-V|INV-D|INV-W/);
+    }
   });
 });

@@ -32,6 +32,7 @@ import {
   type InlineReturnSectionState,
 } from "../../returns/_components/InlineReturnSection";
 import { CreditAmountPane } from "./CreditAmountPane";
+import { invoiceTakesCredit } from "./memo-invoice-status";
 import { memoPlanGateLine } from "./memo-plan-gate";
 
 /** The memo routes' own refusals, worded as the form's lines (never the server's text, never "returns"): the credit price
@@ -181,7 +182,7 @@ export function CreditMemoForm({
   const invoiceOptions: MemoInvoice[] = [
     ...(invoice && invoice.id === invoiceId ? [invoice] : []),
     ...(invoiceList?.data ?? []).filter(
-      (i) => i.id !== invoice?.id && i.status !== "VOID" && i.status !== "DRAFT",
+      (i) => i.id !== invoice?.id && invoiceTakesCredit(i.status),
     ),
   ];
   const chosen = invoiceOptions.find((i) => i.id === invoiceId);
@@ -491,6 +492,7 @@ export function CreditMemoForm({
 
               {eff === "amount" ? (
                 <CreditAmountPane
+                  invoiceId={invoiceId}
                   customer={{
                     id: picked.id,
                     businessName: name,

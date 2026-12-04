@@ -116,11 +116,13 @@ describe("invoices/[id]: Give credit (B1660 PR-3c)", () => {
     expect(screen.getByRole("button", { name: "Give credit" })).toBeDisabled();
   });
 
-  it("is not offered on a void invoice, or when neither mode is allowed", () => {
-    mockStatus = "VOID";
-    const { unmount } = renderWithProviders(<InvoiceDetailPage />);
-    expect(screen.queryByRole("button", { name: "Give credit" })).not.toBeInTheDocument();
-    unmount();
+  it("is not offered on a void, draft or written-off invoice, or when neither mode is allowed", () => {
+    for (const status of ["VOID", "DRAFT", "WRITTEN_OFF"]) {
+      mockStatus = status;
+      const { unmount } = renderWithProviders(<InvoiceDetailPage />);
+      expect(screen.queryByRole("button", { name: "Give credit" })).not.toBeInTheDocument();
+      unmount();
+    }
     mockStatus = "SENT";
     mockModes = { products: false, amount: false };
     renderWithProviders(<InvoiceDetailPage />);
