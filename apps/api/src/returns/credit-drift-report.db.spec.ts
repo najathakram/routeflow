@@ -493,21 +493,28 @@ describeDb("B1660 PR-10: credit memo vs return drift checks (real Postgres)", ()
     const held = await capture(a, 1, "DRIVER", await putOrderOnDriverRun(a));
     f.held = held.id;
 
-    // invoice-void path (F09/B66): a clean STANDARD return refunded to credit by processRefund, then the REAL voidInvoice on the
-    // memo's source invoice. (a) memo unused: the void sets it VOID. (b) memo partly used on ANOTHER open invoice of the
-    // customer through the real applyToInvoice: the void caps the memo to amountUsed (APPLIED, below refundAmount).
+    // invoice-void path (F09/B66), the LEGACY shape, no current writer since B1664: a clean STANDARD return refunded to credit
+    // by processRefund, then the REAL voidInvoice on the memo's source invoice. B1664 refuses a void that would cut a live
+    // return's memo, so the return is parked CANCELLED while the real void runs and put back to REFUNDED after (the shape
+    // master's void produced before B1664). (a) memo unused: the void sets it VOID. (b) memo partly used on ANOTHER open
+    // invoice of the customer through the real applyToInvoice: the void caps the memo to amountUsed (APPLIED, below refundAmount).
     c = await seedVoidTenant();
     const tillAdmin = { ...staff(c.base, "TENANT_ADMIN") };
-    const voidIt = (invoiceId: string) =>
-      tenantCtx.run(c.base.tenantId, () => invoices.voidInvoice(invoiceId, tillAdmin, undefined));
+    const voidLegacy = async (returnId: string, invoiceId: string) => {
+      await sql(`UPDATE "Return" SET status = 'CANCELLED' WHERE id = $1`, [returnId]);
+      await tenantCtx.run(c.base.tenantId, () =>
+        invoices.voidInvoice(invoiceId, tillAdmin, undefined),
+      );
+      await sql(`UPDATE "Return" SET status = 'REFUNDED' WHERE id = $1`, [returnId]);
+    };
     f.voidUnused = await standardRefundedToCredit(c.one.s);
-    await voidIt(c.one.invoiceId);
+    await voidLegacy(f.voidUnused, c.one.invoiceId);
     f.voidPartial = await standardRefundedToCredit(c.two.s);
     const partialMemo = await memoOf(f.voidPartial); // the memo id the writer linked on the return
     await tenantCtx.run(c.base.tenantId, () =>
       creditNotes.applyToInvoice(partialMemo, c.open.invoiceId, 5),
     );
-    await voidIt(c.two.invoiceId);
+    await voidLegacy(f.voidPartial, c.two.invoiceId);
 
     // tenant B: one drift row (amount), to prove a --tenant A run never lists it
     f.bDrift = (await capture(b, 1)).id;
