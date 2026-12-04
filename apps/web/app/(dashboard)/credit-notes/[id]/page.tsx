@@ -17,7 +17,12 @@ import {
 } from "lucide-react";
 import { Button, Badge, Card, Modal, cn, useToast, badgeStatusLabel } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
-import { useCreditNote, useApplyCreditNote } from "@/lib/api/credit-notes";
+import { useCreditNote, useApplyCreditNote, useVoidPreview } from "@/lib/api/credit-notes";
+import {
+  UNDO_ACCESS_COPY,
+  UndoReturnSheet,
+  useUndoReturnAccess,
+} from "../../returns/_components/UndoReturnSheet";
 import { creditNoteErrorCopy } from "@/lib/credit-note-error-copy";
 import { useInvoices } from "@/lib/api/invoices";
 import { fmt, fmtCalendarDate, fmtDate } from "@/lib/formatting";
@@ -166,6 +171,14 @@ export default function CreditNoteDetailPage() {
   const [isApplyOpen, setIsApplyOpen] = React.useState(false);
   // #2648: one Edit form for reason, expiry and amount (an amount change reissues the note).
   const [isEditOpen, setIsEditOpen] = React.useState(false);
+  // B1660 (amendment A1): a memo that came from a return is undone from here, one click from where the clerk is.
+  const [isUndoOpen, setIsUndoOpen] = React.useState(false);
+  const voidPreview = useVoidPreview(id, !!cn && cn.status !== "VOID");
+  const backingReturn =
+    cn && cn.status !== "VOID" ? (voidPreview.data?.backingReturn ?? null) : null;
+  // L3: hold Edit and Void until the preview settles (an error settles it), so they never flash and vanish.
+  const previewSettled = !voidPreview.isLoading;
+  const undoAccess = useUndoReturnAccess();
 
   React.useEffect(() => {
     if (cn) setTitle(cn.creditNoteNumber);
@@ -252,11 +265,31 @@ export default function CreditNoteDetailPage() {
               <AlertTriangle className="h-3 w-3" /> Expired
             </span>
           )}
+          {backingReturn && (
+            <p className="w-full text-sm text-navy/70">
+              From return{" "}
+              <Link
+                href={`/returns/${backingReturn.id}`}
+                className="font-medium text-accent-deep underline"
+              >
+                {backingReturn.returnNumber}
+              </Link>
+              .{backingReturn.kind !== "INLINE" && <span> To undo it, contact support.</span>}
+            </p>
+          )}
         </div>
 
         {/* Actions */}
         <div className="flex flex-wrap items-center gap-2">
-          {status !== "VOID" && (
+          {backingReturn?.kind === "INLINE" &&
+            (undoAccess === "allowed" ? (
+              <Button size="sm" onClick={() => setIsUndoOpen(true)}>
+                Undo
+              </Button>
+            ) : (
+              <span className="text-sm text-navy/70">{UNDO_ACCESS_COPY[undoAccess]}</span>
+            ))}
+          {status !== "VOID" && !backingReturn && previewSettled && (
             <Button
               size="sm"
               variant="secondary"
@@ -270,6 +303,7 @@ export default function CreditNoteDetailPage() {
             <>
               <Button
                 size="sm"
+                variant={backingReturn ? "secondary" : undefined}
                 leftIcon={<Receipt className="h-4 w-4" />}
                 onClick={() => setIsApplyOpen(true)}
                 disabled={!canApply}
@@ -281,14 +315,16 @@ export default function CreditNoteDetailPage() {
               >
                 Apply to invoice
               </Button>
-              <Button
-                size="sm"
-                variant="danger-outline"
-                leftIcon={<Ban className="h-4 w-4" />}
-                onClick={() => setIsVoidOpen(true)}
-              >
-                Void
-              </Button>
+              {!backingReturn && previewSettled && (
+                <Button
+                  size="sm"
+                  variant="danger-outline"
+                  leftIcon={<Ban className="h-4 w-4" />}
+                  onClick={() => setIsVoidOpen(true)}
+                >
+                  Void
+                </Button>
+              )}
             </>
           )}
 
@@ -489,6 +525,15 @@ export default function CreditNoteDetailPage() {
 
       {status !== "VOID" && (
         <EditCreditNoteModal open={isEditOpen} onClose={() => setIsEditOpen(false)} note={cn} />
+      )}
+      {backingReturn?.kind === "INLINE" && isUndoOpen && (
+        <UndoReturnSheet
+          open
+          onClose={() => setIsUndoOpen(false)}
+          returnId={backingReturn.id}
+          creditNoteId={cn.id}
+          from="memo"
+        />
       )}
 
       <ApplyToInvoiceModal
