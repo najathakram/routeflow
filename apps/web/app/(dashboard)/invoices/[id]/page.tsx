@@ -139,6 +139,7 @@ import { toastDuplicatePaymentRef } from "@/lib/duplicate-payment-ref";
 import { unvoidRefusalCopy } from "@/lib/unvoid-refusal-copy";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
 import { voidFailureDescription } from "@/lib/invoice-void-copy";
+import { viewReturnAction } from "@/lib/live-return-credit-copy";
 import { isOpenInvoiceStatus } from "@/lib/open-invoice-status";
 import { ReadOnlyHint, WriteButton, useReadOnlyGate } from "@/lib/read-only-gate";
 import {
@@ -1845,6 +1846,7 @@ export default function InvoiceDetailPage() {
           title: "Couldn't void this invoice",
           description: voidFailureDescription(err),
           variant: "error",
+          action: viewReturnAction(err, (href) => router.push(href)),
         });
       },
     });
