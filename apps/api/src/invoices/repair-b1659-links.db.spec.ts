@@ -100,7 +100,7 @@ describeDb("B1659 repair-b1659-links.mjs on real Postgres (R1-R7)", () => {
         tenantId: tenant.id,
       } as any,
     });
-    const products = [];
+    const products: Array<{ id: string }> = [];
     for (const n of ["P1", "P2"]) {
       products.push(
         await prisma.product.create({
