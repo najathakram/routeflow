@@ -160,10 +160,14 @@ export function CreditMemoForm({
     chunksOf(pid).some((c) => c.leftToCredit === 0) ||
     (refused !== undefined && (refused === null || refused.includes(pid)));
   const mustExplain = (pid: string) => askAgain(pid) && !(again[pid] ?? "").trim();
+  const isNeverSold = (pid: string) => chunksOf(pid).some((c) => c.neverSold);
   const ticked = (pid: string, reason: string) =>
-    shelf[pid] ??
-    (chunksOf(pid).every((c) => c.restockDefault !== false) &&
-      restocksForReason((reason || sec?.captureReason || DEFAULT_RETURN_REASON) as ReturnReason));
+    !isNeverSold(pid) &&
+    (shelf[pid] ??
+      (chunksOf(pid).every((c) => c.restockDefault !== false) &&
+        restocksForReason(
+          (reason || sec?.captureReason || DEFAULT_RETURN_REASON) as ReturnReason,
+        )));
   const raised = lines.some((l) => {
     const typed = (l.creditUnitPrice ?? "").trim();
     const base = basePrice.current[l.productId];
@@ -393,6 +397,7 @@ export function CreditMemoForm({
                         <input
                           type="checkbox"
                           checked={ticked(l.productId, l.reason)}
+                          disabled={isNeverSold(l.productId)}
                           onChange={(e) =>
                             setShelf((s) => ({ ...s, [l.productId]: e.target.checked }))
                           }

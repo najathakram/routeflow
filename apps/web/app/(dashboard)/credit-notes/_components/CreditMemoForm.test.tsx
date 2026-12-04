@@ -270,6 +270,67 @@ describe("test 5: a product the customer never bought", () => {
   });
 });
 
+describe("R-1525 L2: a never-sold line cannot be put back on the shelf", () => {
+  async function neverSoldLine() {
+    nextQuote = () =>
+      memoQuote({}, { neverSold: true, leftToCredit: null, restockDefault: false, taxAmount: 0 });
+    renderForm();
+    await addProduct();
+  }
+  const shelfBox = () => screen.getByLabelText(/back on the shelf/i) as HTMLInputElement;
+
+  it("shows the tick off and disabled", async () => {
+    await neverSoldLine();
+    expect(shelfBox().checked).toBe(false);
+    expect(shelfBox().disabled).toBe(true);
+  });
+
+  it("sends restock false and the done line says it was not added to stock", async () => {
+    await neverSoldLine();
+    fireEvent.click(giveButton());
+    fireEvent.click(screen.getByRole("button", { name: /yes, give credit/i }));
+    expect(mockCreateMutate.mock.calls[0][0].items[0].restock).toBe(false);
+    act(() =>
+      mockCreateMutate.mock.calls[0][1].onSuccess({
+        id: "ret-1",
+        orderId: "order-carry",
+        customerId: "cust-1",
+        creditNoteId: "cn-1",
+      }),
+    );
+    expect(screen.getByText("Not added to stock.")).toBeTruthy();
+    expect(screen.queryByText("Back in stock.")).toBeNull();
+  });
+
+  it("a sold line's tick is still the clerk's to change", async () => {
+    renderForm();
+    await addProduct();
+    expect(shelfBox().disabled).toBe(false);
+  });
+});
+
+describe("a 403 from the memo routes (ORDERS and FINANCE both required)", () => {
+  it("shows the server's access sentence, not the returns add-on line", async () => {
+    renderForm();
+    await addProduct();
+    mockCreateMutate.mockImplementationOnce((_body, opts) =>
+      opts.onError({
+        response: {
+          status: 403,
+          data: {
+            code: "PERMISSION_DENIED",
+            message: "You do not have access to this feature. Ask your account admin.",
+          },
+        },
+      }),
+    );
+    fireEvent.click(giveButton());
+    expect(screen.getByRole("alert").textContent).toBe(
+      "You do not have access to this feature. Ask your account admin.",
+    );
+  });
+});
+
 describe("test 6: already credited in full", () => {
   it("is flagged and needs a typed reason before it can be saved", async () => {
     nextQuote = () => memoQuote({}, { leftToCredit: 0 });
