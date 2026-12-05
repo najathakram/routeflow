@@ -9,7 +9,9 @@ older line in this skill or in `pre-merge-review` that says "any new sha re-pins
    the PR's own patch byte-identical. `merge-delta-check.sh` posts `DELTA-CHECK <PR> <old> -> <new> CLEAN`: no Opus
    re-read and no beta re-walk for it. Any hand resolution is NEEDS-READ: one delta read of the resolved hunks only.
 3. **Readers run only the specs the delta touches**, plus the PR's own named specs, never the whole suite. CI is
-   the full run.
+   the full run. **Exception:** on a tier-1 money PR with a real code delta, the reader still runs the touched
+   module's FULL DB lane at the gated sha (`fleet-lead/SKILL.md`, the "Tier-1 money reviews run the module's FULL DB
+   lane" rule, which stands). A merge-only delta that DELTA-CHECK clears needs no lane run.
 4. **One read per head.** Readers wait for the lead's sha message; a builder pushes once with every open finding
    folded in. No read of a head the lead has not sent.
 5. **Landings are batched.** Everything gate-met lands back to back; PRs that must merge master do it once, after
