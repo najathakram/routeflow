@@ -15,7 +15,7 @@
     "packages": 0
   },
   "fileCount": 1166,
-  "notes": "2026-12-05 (master 146f669d07): landing notes for the code PRs landed 06:00Z to 08:00Z (api, web, mobile w60); mappedSha unchanged (not a window). See CHANGELOG.md.",
+  "notes": "2026-12-05 (master d262279654): landing notes for the code PRs landed 06:00Z to 08:00Z (api, web, mobile w60); mappedSha unchanged (not a window). See CHANGELOG.md.",
   "generated": {
     "sha": "be21d0df1a",
     "generatedAt": "2026-12-05T02:17:14.465Z",
