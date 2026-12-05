@@ -40,3 +40,7 @@ No client names, no tenant slugs, no secrets. Rulings tied to one bug or one fea
 19. **PC load.** At most 3 verifies plus one API type check at a time (4 at once starved the machine); use the laptop for more verify lanes. Never hang a machine.
 20. **Never junction or borrow another tree's `node_modules`**; each tree installs its own.
 21. **A pre-push that printed no hook output did not run.** Check the push log. Killing a queued verify can let a push through with a false marker.
+
+## Product
+
+22. **No old mobile app.** The Expo app (`apps/mobile`) is retired; phones load the web app. Never plan, build, BETA, review-gate or file a "mobile mirror" follow-up for `apps/mobile`. A phone check means the web app at 390 px. Leftover `apps/mobile` code or pins are no reason to do mobile work. (Owner 12-05, said several times.)
