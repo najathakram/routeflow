@@ -11,6 +11,7 @@ import { capture, assertLogin } from "./capture.mjs";
 import { judge } from "./judge.mjs";
 import { runLine, carryLine, post } from "./post.mjs";
 import { carryOrRerun } from "./queue.mjs";
+import { runRecord } from "./record.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const sh = (cmd, args, o = {}) =>
@@ -235,7 +236,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   mkdirSync(path.join(ROOT, "local-assets/beta"), { recursive: true });
   appendFileSync(
     path.join(ROOT, "local-assets/beta/runs.jsonl"),
-    JSON.stringify({ at: new Date().toISOString(), host, ...out }) + "\n",
+    JSON.stringify(runRecord(out, { host, dryRun, at: new Date().toISOString() })) + "\n",
   );
   process.exit(out.error ? 1 : 0);
 }
