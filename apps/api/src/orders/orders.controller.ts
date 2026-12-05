@@ -15,7 +15,6 @@ import {
   UseGuards,
   BadRequestException,
   ConflictException,
-  ForbiddenException,
   Logger,
   Optional,
   ServiceUnavailableException,
@@ -70,6 +69,8 @@ import { MAX_STOCK_AVAILABILITY_IDS } from "./stock-availability";
 
 import { RequirePermission, PermissionBase } from "../auth/permissions/permission.decorators";
 import { OperatorPermissionsService } from "../auth/permissions/operator-permissions.service";
+import { permissionDeniedException } from "../auth/permissions/permission-errors";
+import type { OperatorPermissionGroup } from "@prisma/client";
 @RequirePermission("ORDERS")
 @ApiTags("orders")
 @ApiBearerAuth()
@@ -553,6 +554,34 @@ export class OrdersController {
     );
   }
 
+  /** Mirrors RolesGuard.checkGroups for one document kind; a bare unit build (no permissions service) skips it. */
+  private async slipGroups(
+    user: JwtPayload,
+    groups: OperatorPermissionGroup[],
+    doc: "order" | "invoice",
+  ): Promise<void> {
+    const permissions = this.permissions;
+    if (!permissions) return;
+    const where = `handler=OrdersController.packingSlips doc=${doc} tenant=${user.tenantId ?? "-"}`;
+    let mode: ReturnType<OperatorPermissionsService["mode"]> | undefined;
+    let allowed: boolean;
+    try {
+      mode = permissions.mode();
+      allowed = await permissions.hasAny(user, groups);
+    } catch (err) {
+      if (mode === "shadow") {
+        this.logger.error(
+          `permission lookup failed (shadow, allowed) groups=${groups.join("|")} ${where}`,
+        );
+        return;
+      }
+      throw err;
+    }
+    if (allowed) return;
+    if (mode !== "shadow") throw permissionDeniedException(groups);
+    this.logger.warn(`would-deny groups=${groups.join("|")} ${where}`);
+  }
+
   /**
    * #3168: one PDF with a packing slip page per carrier order (no prices). IF-6b: anyone who can open the document.
    * An invoice's slip needs FINANCE, ORDERS or DISPATCH; an order's keeps ORDERS or DISPATCH (billing-only staff cannot
@@ -563,18 +592,10 @@ export class OrdersController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.OPERATOR, UserRole.TENANT_ADMIN)
   async packingSlips(@Body() dto: PackingSlipsDto, @CurrentUser() user: JwtPayload) {
-    // The permission guard only logs in this release, so the per-document rule is enforced here.
-    if (this.permissions) {
-      if (dto.orderIds?.length && !(await this.permissions.hasAny(user, ["ORDERS", "DISPATCH"]))) {
-        throw new ForbiddenException("You cannot print packing slips for orders.");
-      }
-      if (
-        dto.invoiceIds?.length &&
-        !(await this.permissions.hasAny(user, ["ORDERS", "DISPATCH", "FINANCE"]))
-      ) {
-        throw new ForbiddenException("You cannot print packing slips for invoices.");
-      }
-    }
+    // The per-document rule, run through the guard's own mode rule (roles.guard.ts checkGroups): shadow logs, live refuses.
+    if (dto.orderIds?.length) await this.slipGroups(user, ["ORDERS", "DISPATCH"], "order");
+    if (dto.invoiceIds?.length)
+      await this.slipGroups(user, ["ORDERS", "DISPATCH", "FINANCE"], "invoice");
     return this.packingSlipService.generate(dto.orderIds, dto.invoiceIds);
   }
 
