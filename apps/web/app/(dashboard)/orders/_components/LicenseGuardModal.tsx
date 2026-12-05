@@ -30,6 +30,7 @@ type Mode = "choose" | "capture" | "override";
 export function LicenseGuardModal({
   open,
   customerId,
+  customerName,
   blocked,
   orderId,
   onResolved,
@@ -38,6 +39,8 @@ export function LicenseGuardModal({
 }: {
   open: boolean;
   customerId: string;
+  /** Named in the plain-words body; "This customer" when the caller has no name to hand. */
+  customerName?: string;
   blocked: BlockedCategory[];
   /** When known (order detail), the override scopes to this order; else a 24h window. */
   orderId?: string;
@@ -135,6 +138,14 @@ export function LicenseGuardModal({
   };
 
   const names = blocked.map((b) => b.categoryName).join(", ");
+  const who = customerName?.trim() || "This customer";
+  const plain = blocked
+    .map((b) =>
+      b.reason === "EXPIRED"
+        ? `${who}'s ${b.categoryName} license has expired.`
+        : `${who} has no license on file for ${b.categoryName}.`,
+    )
+    .join(" ");
 
   const footer =
     mode === "choose" ? (
@@ -156,7 +167,7 @@ export function LicenseGuardModal({
           Back
         </Button>
         <Button type="button" variant="danger" onClick={submitOverride} loading={busy}>
-          Accept responsibility and continue
+          Confirm and save
         </Button>
       </>
     );
@@ -165,8 +176,8 @@ export function LicenseGuardModal({
     <Modal
       open={open}
       onClose={close}
-      title="License required"
-      description={`This sale includes regulated items (${names}) the customer isn't licensed for.`}
+      title="License needed"
+      description={plain}
       className="max-w-lg"
       footer={footer}
     >
@@ -174,11 +185,7 @@ export function LicenseGuardModal({
         <div className="space-y-3">
           <div className="flex items-start gap-2 rounded-lg bg-warning-bg/50 p-3 text-xs text-navy/80">
             <ShieldAlert className="mt-0.5 h-4 w-4 flex-shrink-0 text-warning" />
-            <span>
-              {blocked.some((b) => b.reason === "EXPIRED")
-                ? "A required license has expired. Choose how to proceed:"
-                : "The customer has no verified license for these categories. Choose how to proceed:"}
-            </span>
+            <span>Choose how to continue.</span>
           </div>
           <button
             type="button"
@@ -187,9 +194,9 @@ export function LicenseGuardModal({
           >
             <KeyRound className="mt-0.5 h-5 w-5 flex-shrink-0 text-brand-500" />
             <span>
-              <span className="block text-sm font-medium text-navy">Capture the license now</span>
+              <span className="block text-sm font-medium text-navy">Add the license</span>
               <span className="block text-xs text-navy/60">
-                Record the customer&rsquo;s license — verifies them instantly.
+                Record the customer&rsquo;s license now.
               </span>
             </span>
           </button>
@@ -200,9 +207,11 @@ export function LicenseGuardModal({
           >
             <FileWarning className="mt-0.5 h-5 w-5 flex-shrink-0 text-warning" />
             <span>
-              <span className="block text-sm font-medium text-navy">Sell under responsibility</span>
+              <span className="block text-sm font-medium text-navy">
+                Sell and take responsibility
+              </span>
               <span className="block text-xs text-navy/60">
-                Proceed without a license on file — logged with your acknowledgment (§8).
+                Go ahead without a license on file. Your name and reason are kept.
               </span>
             </span>
           </button>
@@ -217,11 +226,9 @@ export function LicenseGuardModal({
             >
               <Trash2 className="mt-0.5 h-5 w-5 flex-shrink-0 text-danger" />
               <span>
-                <span className="block text-sm font-medium text-navy">
-                  Remove the regulated line(s)
-                </span>
+                <span className="block text-sm font-medium text-navy">Remove {names} items</span>
                 <span className="block text-xs text-navy/60">
-                  Drop {names} from this order and continue with the rest.
+                  Take them off and continue with the rest.
                 </span>
               </span>
             </button>
@@ -264,15 +271,15 @@ export function LicenseGuardModal({
             options={OVERRIDE_REASONS.map((r) => ({ value: r, label: r }))}
           />
           <Input
-            label="Type your business name to accept responsibility"
+            label="Type your business name to confirm"
             value={ack}
             onChange={(e) => setAck(e.target.value)}
             placeholder="Your business name"
           />
           <p className="text-xs text-navy/60">
-            This is logged (who, when, customer, category, reason) and adds a footnote to the
-            invoice. It {orderId ? "applies to this order only" : "applies for the next 24 hours"}{" "}
-            and never unlocks the customer&rsquo;s buyer portal.
+            You&rsquo;re taking responsibility for this sale. Your name, the reason and the time are
+            kept with the invoice.
+            {orderId ? null : ` This covers every ${names} sale to ${who} for the next 24 hours.`}
           </p>
           {error && <p className="text-xs text-danger">{error}</p>}
         </div>

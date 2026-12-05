@@ -1,4 +1,6 @@
-import { inferredGoodsFlatRate, isNsfLine, LEGACY_DISCOUNT_BASE } from "@routeflow/pricing";
+import { inferredGoodsFlatRate, isNsfLine } from "@routeflow/pricing";
+import type { DiscountTaxBaseValue } from "@routeflow/types";
+import { wireDiscountBase } from "./discount-tax-base";
 
 /**
  * B294 (SA-141): each stored line's `{ taxRate, taxable }` when the operator invoice edit loads.
@@ -14,6 +16,9 @@ export function hydratedLineTax(
   invoice: {
     subtotal?: unknown;
     taxAmount?: unknown;
+    /** C-10: a PRE_TAX invoice levied its tax on `subtotal - discount`, so the inference needs both. */
+    discount?: unknown;
+    discountTaxBase?: DiscountTaxBaseValue | null;
     items?: ReadonlyArray<{
       taxRate?: unknown;
       categoryTaxAmount?: unknown;
@@ -30,8 +35,13 @@ export function hydratedLineTax(
   // AND money excluded, subtotal rounded) is the ONE shared helper, and an NSF line is never filled.
   const nsf = items.map((it) => isNsfLine(it));
   const inferred = inferredGoodsFlatRate(
-    { subtotal: invoice.subtotal, taxAmount: invoice.taxAmount, lines: items },
-    { preferredRate: tenantRate, discountBase: LEGACY_DISCOUNT_BASE },
+    {
+      subtotal: invoice.subtotal,
+      taxAmount: invoice.taxAmount,
+      discount: invoice.discount,
+      lines: items,
+    },
+    { preferredRate: tenantRate, discountBase: wireDiscountBase(invoice.discountTaxBase) },
   );
   const fill = inferred?.verified ? inferred.rate : 0;
   return items.map((it, i) => {

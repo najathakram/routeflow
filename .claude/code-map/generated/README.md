@@ -4,7 +4,7 @@
 > One file per module: every source file with its exports, public methods and routes. Use it to find
 > the file before opening anything; the hand-written area files explain WHY. Source sha: `_meta.json` `generated.sha`.
 
-3949 files in 129 modules.
+3951 files in 129 modules.
 
 - api `apps/api/src/`: 6 files, [_root](api/_root.md)
 - api `apps/api/src/analytics/`: 4 files, [analytics](api/analytics.md)
@@ -130,7 +130,7 @@
 - mobile `apps/mobile/lib/web-shell/`: 5 files, [lib-web-shell](mobile/lib-web-shell.md)
 - packages `packages/config/`: 3 files, [config](packages/config.md)
 - packages `packages/eslint-config/`: 3 files, [eslint-config](packages/eslint-config.md)
-- packages `packages/pricing/`: 96 files, [pricing](packages/pricing.md)
+- packages `packages/pricing/`: 98 files, [pricing](packages/pricing.md)
 - packages `packages/returns/`: 4 files, [returns](packages/returns.md)
 - packages `packages/scanning/`: 13 files, [scanning](packages/scanning.md)
 - packages `packages/types/`: 141 files, [types](packages/types.md)
