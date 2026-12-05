@@ -255,8 +255,12 @@ export class InvoicesController {
    * VOID/WRITTEN_OFF (see `InvoicesService.updateTerms`).
    */
   @Patch(":id/terms")
-  updateTerms(@Param("id") id: string, @Body() dto: UpdateInvoiceTermsDto) {
-    return this.invoicesService.updateTerms(id, dto);
+  updateTerms(
+    @Param("id") id: string,
+    @Body() dto: UpdateInvoiceTermsDto,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return this.invoicesService.updateTerms(id, dto, user);
   }
 
   /** B1659 PR-C1: the review sheet's rows and server totals for the choices passed; writes nothing. */
