@@ -87,7 +87,8 @@ itself.** When you catch one, write the guard, not the apology.
 - A reviewer who says "I cannot give this a real read tonight" gets a morning item, not a nudge.
   One reviewer carrying four money reviews in a night is the fatigue shape you refuse from
   builders; cut the load, sequence the rest.
-- A PASS conditioned on CI is a PASS at that sha only; any sha movement re-pins every verdict.
+- A PASS conditioned on CI is a PASS at that sha only. Re-pin per lean rules 1-2 (`references/LEAN-RULES.md`): a
+  merge-only delta that merge-delta-check calls CLEAN needs no re-read; a hand resolution gets one hunk read.
 
 ## 4. Landings (windows)
 
