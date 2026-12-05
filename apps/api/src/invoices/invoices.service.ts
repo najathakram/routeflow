@@ -178,6 +178,7 @@ import { assertNsfLinesUntaxed } from "./nsf-line-tax-guard";
 import { AuthorizationGuardService } from "../authorizations/authorization-guard.service";
 import { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { lockCreditsForSend, lockOrderRow } from "../credit-notes/credit-note-locks";
+import { nextSplitNumber } from "./split-number";
 import { judgeDraftOrderSale, rejudgeDraftOrderInTx } from "./draft-order-restrictions";
 import {
   inOrderBillingTx,
@@ -1168,16 +1169,20 @@ export class InvoicesService {
       grouping.configReaderOf(this.prisma, tenantId),
     );
     const callerTx = db === this.prisma ? null : db;
-    const hoistedBaseNumber = callerTx
-      ? null
-      : await this.generateInvoiceNumber(tenantId ?? undefined);
+    // A later invoice of an order takes `<root>-<n>` and reserves nothing (split-number.ts): read first so a split never burns a base.
+    const hoistedBaseNumber =
+      callerTx || (await nextSplitNumber(this.prisma, tenantId, order.id))
+        ? null
+        : await this.generateInvoiceNumber(tenantId ?? undefined);
     const runCreation = async (tx: any): Promise<any[]> => {
       if (!callerTx) await lockOrderRow(tx, tenantId, order.id); // SA-706: before the first insert
       const ids = remainingItems.map(({ li }: any) => li.id); // F2b: re-judge before the first insert
       await rejudgeDraftOrderInTx(tx, tenantId, order, ids, judged);
       // Right before the first insert — never above the caller's transaction.
       const baseNumber =
-        hoistedBaseNumber ?? (await this.generateInvoiceNumber(tenantId ?? undefined, tx));
+        (await nextSplitNumber(tx, tenantId, order.id)) ??
+        hoistedBaseNumber ??
+        (await this.generateInvoiceNumber(tenantId ?? undefined, tx));
       const out: any[] = [];
       for (let i = 0; i < groupData.length; i++) {
         const gd = groupData[i];
@@ -2523,10 +2528,17 @@ export class InvoicesService {
     // a caller tx; if it ever does, it must reserve INSIDE it with `generateInvoiceNumber(tenantId,
     // tx)`, the createSplitInvoices rule (fix-round-2b.md D7) — a hoisted reservation under a
     // caller's tx is the pool-starving nested open.
-    const invoiceNumber = await this.generateInvoiceNumber(tenantId ?? undefined);
+    const hoistedNumber = (await nextSplitNumber(this.prisma, tenantId, order.id))
+      ? null
+      : await this.generateInvoiceNumber(tenantId ?? undefined);
     const seededGrouping = await grouping.seedLineGrouping(this.systemConfig); // W-1485: frozen at create
     const runCreation = async (tx: any) => {
       await lockOrderRow(tx, tenantId, order.id); // SA-706: before the insert's FK takes KEY SHARE
+      // Split numbering: under the order lock, a later invoice of this order is `<root>-<n>` (split-number.ts).
+      const invoiceNumber =
+        (await nextSplitNumber(tx, tenantId, order.id)) ??
+        hoistedNumber ??
+        (await this.generateInvoiceNumber(tenantId ?? undefined, tx));
       const ids = dto.items.map((r) => r.orderItemId); // F2b: edited since the pre-check?
       await rejudgeDraftOrderInTx(tx, tenantId, order, ids, judged);
       let created: any;
