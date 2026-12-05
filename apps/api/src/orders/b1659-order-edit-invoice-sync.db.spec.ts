@@ -42,7 +42,7 @@ const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs")
 type Line = { qty: number; invoicedQty: number; delivered?: number; custom?: string };
 /** An invoice line: billing order line `line` (linked, or unlinked when `linked` is false), or a hand-added fee. */
 type Item =
-  | { line: number; qty: number; linked?: boolean }
+  | { line: number; qty: number; linked?: boolean; price?: number }
   | { fee: string; amount: number; taxRate?: number };
 type Inv = { status: "DRAFT" | "SENT"; items: Item[] };
 
@@ -200,8 +200,9 @@ describeDb("B1659: a post-delivery order edit its invoices cannot follow is refu
               productId: pids[it.line],
               description: opts.lines[it.line].custom ?? "cola",
               qty: it.qty,
-              unitPrice: "10.00",
-              subtotal: (it.qty * 10).toFixed(2),
+              // `price` makes the invoice line disagree with its 10.00 order line: an exact pair is relinked (B1659 PR-B).
+              unitPrice: (it.price ?? 10).toFixed(2),
+              subtotal: (it.qty * (it.price ?? 10)).toFixed(2),
             },
       );
       const sum = items.reduce((s, it) => s + Number(it.subtotal), 0).toFixed(2);
@@ -414,7 +415,8 @@ describeDb("B1659: a post-delivery order edit its invoices cannot follow is refu
           status: "DRAFT",
           items: [
             { line: 0, qty: 10 },
-            { line: 1, qty: 3, linked: false },
+            // SUPERSEDED fixture (B1659 PR-B): an exact pair is relinked under the R-1 lock (B-11), so this pair disagrees.
+            { line: 1, qty: 3, linked: false, price: 12 },
           ],
         },
       ],
@@ -569,7 +571,8 @@ describeDb("B1659: a post-delivery order edit its invoices cannot follow is refu
           status: "DRAFT",
           items: [
             { line: 0, qty: 10 },
-            { line: 1, qty: 5, linked: false },
+            // SUPERSEDED fixture (B1659 PR-B): an exact pair is relinked (B-13), so this one disagrees (12.00 not 10.00).
+            { line: 1, qty: 5, linked: false, price: 12 },
           ],
         },
       ],
@@ -580,7 +583,7 @@ describeDb("B1659: a post-delivery order edit its invoices cannot follow is refu
     );
     expect({ res, invoice: await money(invs[0].id) }).toEqual({
       res: refusedAs(OUT_OF_STEP_EDIT_COPY.staff),
-      invoice: "150.00", // never order total + 50.00
+      invoice: "160.00", // 100.00 + 5 x 12.00, never plus the 50.00 order line a second time
     });
     expect(await snapshot(o.id)).toEqual(before);
   }, 60_000);
@@ -706,5 +709,108 @@ describeDb("B1659: a post-delivery order edit its invoices cannot follow is refu
     );
     expect(res).toEqual(refusedAs(OUT_OF_STEP_EDIT_COPY.staff));
     expect(await snapshot(o.id)).toEqual(before);
+  }, 60_000);
+
+  // ── PR-B (provenance): an EXACT pair is relinked under the R-1 locks, so the edit reaches the invoice ──
+  const linkOf = async (invoiceId: string, description: string) =>
+    (await raw.invoiceItem.findFirstOrThrow({ where: { invoiceId, description } })).orderItemId;
+
+  it("B-11 an exact pair heals and the edit reaches the invoice", async () => {
+    const { o, lis, invs, extraProductId } = await fixture({
+      status: "DELIVERED",
+      lines: [
+        { qty: 10, invoicedQty: 10, delivered: 10 },
+        { qty: 3, invoicedQty: 3, delivered: 3 },
+      ],
+      invoices: [
+        {
+          status: "DRAFT",
+          items: [
+            { line: 0, qty: 10 },
+            { line: 1, qty: 3, linked: false },
+          ],
+        },
+      ],
+    });
+    const res = await outcome(
+      edit(o.id, { replaceAll: false, items: [{ productId: extraProductId, qty: 2 }] }),
+    );
+    // findFirst, not OrThrow: a refused edit adds no line, and the red run should print what happened.
+    const added = await raw.orderItem.findFirst({
+      where: { orderId: o.id, productId: extraProductId },
+    });
+    const links = await raw.invoiceItem.findMany({
+      where: { invoiceId: invs[0].id, orderItemId: { not: null } },
+      select: { orderItemId: true },
+    });
+    expect({
+      res,
+      draft: await money(invs[0].id),
+      order: await orderTotal(o.id),
+      addedInvoiced: Number(added?.invoicedQty ?? -1),
+      linkedTo: links.map((l) => l.orderItemId).sort(),
+    }).toEqual({
+      res: saved,
+      draft: "150.00",
+      order: "150.00",
+      addedInvoiced: 2,
+      linkedTo: [lis[0].id, lis[1].id, added?.id].sort(),
+    });
+  }, 60_000);
+
+  it("B-12 the prod shape with a disagreeing pair stays refused and no link is written", async () => {
+    const { o, invs, extraProductId } = await fixture({
+      status: "DELIVERED",
+      lines: [
+        { qty: 10, invoicedQty: 10, delivered: 10 },
+        { qty: 3, invoicedQty: 3, delivered: 3 },
+      ],
+      invoices: [
+        {
+          status: "DRAFT",
+          items: [
+            { line: 0, qty: 10 },
+            { line: 1, qty: 3, linked: false, price: 12 },
+          ],
+        },
+      ],
+    });
+    const before = await snapshot(o.id);
+    const res = await outcome(
+      edit(o.id, { replaceAll: false, items: [{ productId: extraProductId, qty: 2 }] }),
+    );
+    expect(res).toEqual(refusedAs(OUT_OF_STEP_EDIT_COPY.staff));
+    expect(await snapshot(o.id)).toEqual(before);
+    expect(
+      await raw.invoiceItem.count({ where: { invoiceId: invs[0].id, orderItemId: null } }),
+    ).toBe(1);
+  }, 60_000);
+
+  it("B-13 a custom order line with a lost link is linked, not kept beside a copy", async () => {
+    const { o, lis, invs, extraProductId } = await fixture({
+      status: "DELIVERED",
+      lines: [
+        { qty: 10, invoicedQty: 10, delivered: 10 },
+        { qty: 5, invoicedQty: 5, delivered: 5, custom: "Custom tray" },
+      ],
+      invoices: [
+        {
+          status: "DRAFT",
+          items: [
+            { line: 0, qty: 10 },
+            { line: 1, qty: 5, linked: false },
+          ],
+        },
+      ],
+    });
+    const res = await outcome(
+      edit(o.id, { replaceAll: false, items: [{ productId: extraProductId, qty: 1 }] }),
+    );
+    expect({
+      res,
+      draft: await money(invs[0].id),
+      order: await orderTotal(o.id),
+      customLink: await linkOf(invs[0].id, "Custom tray"),
+    }).toEqual({ res: saved, draft: "160.00", order: "160.00", customLink: lis[1].id });
   }, 60_000);
 });

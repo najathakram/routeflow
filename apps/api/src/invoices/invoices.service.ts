@@ -65,6 +65,7 @@ import {
   stampHandedOverBy,
 } from "../orders/handover-stamp";
 import { aggregateInvoiceLines } from "./order-backsync-aggregate";
+import { relinkExactPairs, stampBacksyncLink } from "./invoice-line-relink";
 import { preflightOrderSiblings } from "./order-backsync-preflight";
 import { orderLineShape, orderLineUnchanged, SALE_NEUTRAL_COLUMNS } from "./order-backsync-lines";
 import {
@@ -2106,6 +2107,7 @@ export class InvoicesService {
       // refuses first under its Order lock; this is the writer's own guard, for a write-off that committed between that
       // edit and this post-commit rebuild (and every other caller). Bail like an unclean partition: nothing is written.
       if (await writtenOffInvoiceOf(db, orderId)) return null;
+      await relinkExactPairs(db, orderId); // B1659 R4: under the R-1 locks (inOrderBillingTx below); never in loadResyncInputs
       const loaded = await loadResyncInputs(db, orderId);
       if (!loaded) return null;
       const { order, pairs } = loaded;
@@ -2211,6 +2213,7 @@ export class InvoicesService {
     const touched = { lines: false }; // row 372 MF2: any order line sale field written below
     const backSyncSlots = linePositionAllocator(db, orderId); // W-1187: slots for lines this sync creates
     if (!coverage.fullyCovered) {
+      await relinkExactPairs(db, orderId); // B1659 B-5: only an exact pair with an existing line; never a create here
       await bumpRevisionIfSaleMoved(db, tenantId, order, coverage.totals, touched);
       return coverage.totals;
     }
@@ -2250,10 +2253,11 @@ export class InvoicesService {
             },
           });
         }
+        await stampBacksyncLink(db, agg, existing.id); // B1659 B-3
         existingById.delete(existing.id);
       } else {
         touched.lines = true;
-        await db.orderItem.create({
+        const made = await db.orderItem.create({
           data: {
             orderId,
             productId: agg.productId,
@@ -2285,6 +2289,7 @@ export class InvoicesService {
             ...(tenantId ? { tenantId } : {}),
           },
         });
+        await stampBacksyncLink(db, agg, made.id); // B1659 B-2
       }
     }
 

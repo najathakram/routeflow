@@ -24,7 +24,11 @@ import { priorUnitsPerBoxMap } from "./pack-at-sale";
 import { isNsfLine } from "./nsf-line";
 import { auditRestatement, countLinesChanged } from "./invoice-audit";
 import { revisionSides } from "./invoice-revisions";
-import { stampOrderItemLinks, type OrderItemLink } from "./invoice-line-relink";
+import {
+  relinkFromNonLiveLines,
+  stampOrderItemLinks,
+  type OrderItemLink,
+} from "./invoice-line-relink";
 import { planUpdateFromOrder, type UpdateFromOrderPlan } from "./update-from-order.plan";
 import { attributeSiblings, setInvoicedQty } from "./invoiced-qty-derive";
 import { choiceMissing, notAllowed, refusalBody, staleUpdate } from "./update-from-order-refusal";
@@ -374,11 +378,7 @@ export class UpdateFromOrderService {
     );
     await tx.invoiceItem.deleteMany({ where: { invoiceId: invoice.id, id: { in: del } } });
     await stampOrderItemLinks(tx, invoice.id, links);
-    for (const l of relink)
-      await tx.invoiceItem.updateMany({
-        where: { id: l.invoiceItemId, invoiceId: invoice.id },
-        data: { orderItemId: l.orderItemId },
-      });
+    await relinkFromNonLiveLines(tx, invoice.id, order.id, relink); // invoice-line-relink.ts stays the one writer
     for (const k of keptData) {
       const was = kept.find((x: any) => x.id === k.id);
       const data: Record<string, unknown> = {};
