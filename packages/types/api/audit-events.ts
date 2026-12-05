@@ -132,6 +132,7 @@ export const AUDIT_EVENT_REGISTRY = {
     ["invoice.reopened", "optional", "Invoice reopened"],
     ["invoice.deleted", "optional", "Invoice deleted"],
     ["invoice.written_off", "required", "Invoice written off"],
+    ["invoice.terms-changed", "none", "Payment terms changed"],
   ]),
   // Credit notes: the adopted rows keep SA-442's stored words.
   ...area("CREDIT", "CreditNote", FINANCE, [
@@ -247,6 +248,9 @@ export type AuditEnvelopeV1 = {
   refs: AuditRef[];
   extra?: Record<string, unknown>;
 };
+
+/** History starts here (W-1504 PR-1 #4697 merged 2026-12-01): an empty panel reads "No changes recorded since" it. */
+export const AUDIT_HISTORY_SINCE = "2026-12-01";
 
 /** History and Activity page sizes (SA-1549's `PAYMENT_HISTORY_PAGE_MAX` is the same 50). */
 export const AUDIT_HISTORY_PAGE = 25;
