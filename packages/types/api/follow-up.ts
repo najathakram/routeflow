@@ -1,0 +1,21 @@
+/** W-1490: the Follow up worklist, one shape for the API reader and the web view (GET /collections/follow-up). */
+export interface FollowUpRow {
+  invoiceId: string;
+  invoiceNumber: string | null;
+  customerId: string;
+  customerName: string;
+  /** The stored due day, YYYY-MM-DD. */
+  dueDate: string;
+  /** Total minus confirmed payments, rounded to cents (pending checks are not subtracted). */
+  balanceDue: number;
+  /** Whole tenant calendar days past the due day (always >= 1 here), computed on the server. */
+  daysOverdue: number;
+}
+
+export interface FollowUpPage {
+  rows: FollowUpRow[];
+  /** The tenant's daily batch (policy `invoicing.followUpDailyBatch`): the default page size. */
+  batch: number;
+  /** True when more rows follow this page. */
+  hasMore: boolean;
+}

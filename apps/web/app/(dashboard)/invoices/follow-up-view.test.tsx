@@ -2,7 +2,7 @@ import * as React from "react";
 import { renderWithProviders, screen, fireEvent, within } from "@/test-utils/render";
 import { seedSession } from "@/test-utils/session";
 import { ReadOnlyGateProvider } from "@/lib/read-only-gate";
-import { FollowUpView, FOLLOW_UP_BATCH_KEY } from "./follow-up-view";
+import { FollowUpView } from "./follow-up-view";
 
 /**
  * P-30 / SA-1264 PR-1: the Follow up view on the Invoices list. Three lenses over the list API (Due soon, Overdue, To
@@ -17,6 +17,13 @@ let mockQuery = "";
 let mockRows: unknown[] = [];
 let mockTotal = 0;
 const modalProps = jest.fn();
+const mockUseWorklist = jest.fn();
+let mockWorklist: { rows: unknown[]; batch: number; hasMore: boolean } = {
+  rows: [],
+  batch: 10,
+  hasMore: false,
+};
+let mockAdvances: unknown[] = [];
 
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: jest.fn(), replace: mockReplace }),
@@ -35,6 +42,17 @@ jest.mock("@/lib/api/invoices", () => ({
   },
   useSendInvoiceReminder: () => ({ mutate: jest.fn(), isPending: false }),
 }));
+jest.mock("@/lib/api/follow-up", () => ({
+  useFollowUpWorklist: (...args: unknown[]) => {
+    mockUseWorklist(...args);
+    return { data: mockWorklist, isLoading: false };
+  },
+}));
+jest.mock("@/lib/api/customers", () => ({
+  ...jest.requireActual("@/lib/api/customers"),
+  useCustomerAdvanceHistory: () => ({ data: mockAdvances, isLoading: false }),
+}));
+jest.mock("@/lib/tenant-timezone", () => ({ useTenantToday: () => "2026-12-05" }));
 jest.mock("@/components/CustomerRecordPaymentModal", () => ({
   CustomerRecordPaymentModal: (props: unknown) => {
     modalProps(props);
@@ -69,12 +87,24 @@ beforeEach(() => {
   mockQuery = "";
   mockRows = [];
   mockTotal = 0;
+  mockUseWorklist.mockClear();
+  mockWorklist = { rows: [], batch: 10, hasMore: false };
+  mockAdvances = [];
+});
+const wl = (id: string, customerId: string, extra: Record<string, unknown> = {}) => ({
+  invoiceId: id,
+  invoiceNumber: `INV-${id}`,
+  customerId,
+  customerName: `Customer ${customerId}`,
+  dueDate: "2026-11-25",
+  balanceDue: 60,
+  daysOverdue: 10,
+  ...extra,
 });
 afterEach(() => seedSession(null));
 
 describe("FollowUpView lenses", () => {
   it.each([
-    ["overdue", { isOverdue: true }],
     ["due-soon", { dueWithinDays: 7 }],
     ["to-collect", { toCollect: true }],
   ])("the %s lens asks the list API for %j, oldest due first", (lens, expected) => {
@@ -83,6 +113,12 @@ describe("FollowUpView lenses", () => {
     expect(lastParams()).toEqual(
       expect.objectContaining({ ...expected, sortBy: "dueDate", sortOrder: "asc", page: 1 }),
     );
+  });
+
+  it("the overdue lens reads the worklist, not the list API (its rows are in chase order)", () => {
+    mockWorklist = { rows: [wl("a", "c1")], batch: 10, hasMore: false };
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    expect(screen.getAllByText("INV-a").length).toBeGreaterThan(0);
   });
 
   it("tapping a lens writes it to the URL", () => {
@@ -95,43 +131,98 @@ describe("FollowUpView lenses", () => {
 });
 
 describe("FollowUpView daily batch", () => {
-  it("defaults to 10, sent as limit, with the header 'Today's 10 · Show all (48)'", () => {
-    mockRows = [row("a", "c1")];
-    mockTotal = 48;
+  it("the header reads the tenant's batch from the policy: Today's 20 (no per-device chooser)", () => {
+    mockWorklist = { rows: [wl("a", "c1")], batch: 20, hasMore: true };
     renderWithProviders(<FollowUpView onExit={jest.fn()} />);
-    expect(lastParams().limit).toBe(10);
-    expect(screen.getByText("Today's 10")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Show all (48)" })).toBeTruthy();
+    expect(screen.getByText("Today's 20")).toBeTruthy();
+    expect(screen.queryByRole("combobox", { name: "Daily batch" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Show all" })).toBeTruthy();
   });
 
-  it("the chooser offers 5, 10, 20 and 50 and keeps the pick per user on this device", () => {
+  it("other lenses size their list from the same batch", () => {
+    mockQuery = "lens=due-soon";
+    mockWorklist = { rows: [], batch: 5, hasMore: false };
     renderWithProviders(<FollowUpView onExit={jest.fn()} />);
-    const chooser = screen.getByRole("combobox", { name: "Daily batch" }) as HTMLSelectElement;
-    expect(Array.from(chooser.options).map((o) => o.value)).toEqual(["5", "10", "20", "50"]);
-    fireEvent.change(chooser, { target: { value: "20" } });
-    expect(lastParams().limit).toBe(20);
-    expect(localStorage.getItem(`${FOLLOW_UP_BATCH_KEY}.user-operator`)).toBe("20");
+    expect(lastParams().limit).toBe(5);
   });
 
-  it("reads a kept pick back, and ignores a value outside 5/10/20/50", () => {
-    localStorage.setItem(`${FOLLOW_UP_BATCH_KEY}.user-operator`, "50");
+  it("Show all pages the worklist 50 at a time", () => {
+    mockWorklist = { rows: [wl("a", "c1")], batch: 10, hasMore: true };
     renderWithProviders(<FollowUpView onExit={jest.fn()} />);
-    expect(lastParams().limit).toBe(50);
-    localStorage.setItem(`${FOLLOW_UP_BATCH_KEY}.user-operator`, "7");
+    fireEvent.click(screen.getByRole("button", { name: "Show all" }));
+    expect(mockUseWorklist).toHaveBeenLastCalledWith({ limit: 50, offset: 0 });
+    fireEvent.click(screen.getByRole("button", { name: "Next 50" }));
+    expect(mockUseWorklist).toHaveBeenLastCalledWith({ limit: 50, offset: 50 });
+  });
+});
+
+describe("FollowUpView overdue days (B1681)", () => {
+  it("reads the one overdue label from the server's days: Overdue by 10 days", () => {
+    mockWorklist = {
+      rows: [wl("a", "c1"), wl("b", "c1", { daysOverdue: 1 })],
+      batch: 10,
+      hasMore: false,
+    };
     renderWithProviders(<FollowUpView onExit={jest.fn()} />);
-    expect(lastParams().limit).toBe(10);
+    const table = screen.getByRole("table");
+    expect(within(table).getByText("Overdue by 10 days")).toBeTruthy();
+    expect(within(table).getByText("Overdue by 1 day")).toBeTruthy();
+  });
+});
+
+describe("FollowUpView Answer menu (W-1490 PR-A2)", () => {
+  const open = (id: string) => {
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    fireEvent.click(screen.getAllByRole("button", { name: `Answer for INV-${id}` })[0]);
+  };
+
+  it("offers the three money answers", () => {
+    mockWorklist = { rows: [wl("a", "c1")], batch: 10, hasMore: false };
+    open("a");
+    expect(screen.getByRole("menuitem", { name: "Received" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "Partially received" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "Already recorded" })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: "Not received" })).toBeNull();
   });
 
-  it("Show all asks for the whole list", () => {
-    mockTotal = 48;
-    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Show all (48)" }));
-    expect(lastParams().limit).toBe(1000);
+  it("Received opens the payment window focused on that invoice", () => {
+    mockWorklist = { rows: [wl("a", "c1")], batch: 10, hasMore: false };
+    open("a");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Received" }));
+    expect(modalProps).toHaveBeenLastCalledWith(
+      expect.objectContaining({ customerId: "c1", focusInvoiceId: "a" }),
+    );
+  });
+
+  it("Partially received opens the same window", () => {
+    mockWorklist = { rows: [wl("a", "c1")], batch: 10, hasMore: false };
+    open("a");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Partially received" }));
+    expect(modalProps).toHaveBeenLastCalledWith(expect.objectContaining({ focusInvoiceId: "a" }));
+  });
+
+  it("Already recorded lists the customer's payments, capped at 20, and stores nothing", () => {
+    mockWorklist = { rows: [wl("a", "c1")], batch: 10, hasMore: false };
+    mockAdvances = Array.from({ length: 25 }, (_, n) => ({
+      id: `p${n}`,
+      amount: 10 + n,
+      method: "CASH",
+      createdAt: "2026-11-20T00:00:00.000Z",
+      available: true,
+      unavailableReason: null,
+    }));
+    open("a");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Already recorded" }));
+    const panel = screen.getByRole("dialog", { name: /Payments on file/ });
+    expect(within(panel).getAllByRole("listitem")).toHaveLength(20);
+    expect(within(panel).getByText("Showing the latest 20 of 25.")).toBeTruthy();
+    expect(modalProps).not.toHaveBeenCalled();
   });
 });
 
 describe("FollowUpView money", () => {
   it("F-P4: owed is the server balance (60.00) with 60.00 pending beside it", () => {
+    mockQuery = "lens=to-collect";
     mockRows = [row("a", "c1", { total: 100, balanceDue: 60, pendingAmount: 60 })];
     renderWithProviders(<FollowUpView onExit={jest.fn()} />);
     const r = screen.getByRole("row", { name: /INV-a/ });
@@ -140,6 +231,7 @@ describe("FollowUpView money", () => {
   });
 
   it("F-P8: 100.00 with 33.33 paid reads the server's 66.67 and shows no pending", () => {
+    mockQuery = "lens=to-collect";
     mockRows = [row("a", "c1", { total: 100, balanceDue: 66.67, pendingAmount: 0 })];
     renderWithProviders(<FollowUpView onExit={jest.fn()} />);
     const r = screen.getByRole("row", { name: /INV-a/ });
@@ -153,6 +245,7 @@ describe("FollowUpView Record payment (F-R4)", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: `Select INV-${id}` }));
 
   it("refuses a second customer's invoice with 'Select one customer's invoices.'", () => {
+    mockQuery = "lens=to-collect";
     mockRows = [row("a", "c1"), row("b", "c2")];
     renderWithProviders(<FollowUpView onExit={jest.fn()} />);
     pick("a");
@@ -166,6 +259,7 @@ describe("FollowUpView Record payment (F-R4)", () => {
   });
 
   it("one customer's three invoices open ONE payment dialog for those three", () => {
+    mockQuery = "lens=to-collect";
     mockRows = [row("a", "c1"), row("b", "c1"), row("c", "c1"), row("d", "c2")];
     renderWithProviders(<FollowUpView onExit={jest.fn()} />);
     pick("a");
@@ -178,6 +272,7 @@ describe("FollowUpView Record payment (F-R4)", () => {
   });
 
   it("a read-only tenant gets Record payment disabled even with invoices ticked", () => {
+    mockQuery = "lens=to-collect";
     mockRows = [row("a", "c1")];
     renderWithProviders(
       <ReadOnlyGateProvider view={{ status: "READ_ONLY" } as never}>

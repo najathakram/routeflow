@@ -5,9 +5,12 @@ import Link from "next/link";
 import { Button, cn, useToast } from "@routeflow/ui/web";
 import { useInvoices, useSendInvoiceReminder, type Invoice } from "@/lib/api/invoices";
 import { CustomerRecordPaymentModal } from "@/components/CustomerRecordPaymentModal";
-import { useAuth } from "@/lib/auth-context";
 import { WriteButton } from "@/lib/read-only-gate";
 import { useUrlFilters } from "@/lib/hooks/useUrlFilters";
+import { useFollowUpWorklist } from "@/lib/api/follow-up";
+import { invoiceStatusView, INVOICE_STATUS_TEXT_CLASS } from "@/lib/invoice-status-display";
+import { useTenantToday } from "@/lib/tenant-timezone";
+import { FollowUpAnswer } from "./follow-up-answer";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
 import { DUE_SOON_DAYS } from "@/lib/customer-invoice-history";
 
@@ -17,10 +20,21 @@ import { DUE_SOON_DAYS } from "@/lib/customer-invoice-history";
  * confirmed balance) with `pendingAmount` beside it, never subtracted and never re-derived here; Record payment takes
  * ONE customer's invoices only (the server checks the same).
  */
-export const FOLLOW_UP_BATCH_KEY = "rf.followUp.batch";
-export const FOLLOW_UP_BATCHES = [5, 10, 20, 50] as const;
 const DEFAULT_BATCH = 10;
 const SHOW_ALL_LIMIT = 1000; // the list API's MAX_LIST_LIMIT
+const WORKLIST_PAGE = 50; // the worklist's longest page (MAX_FOLLOW_UP_PAGE)
+
+/** One table row, whichever source it came from. */
+interface Row {
+  id: string;
+  invoiceNumber: string;
+  customerId: string;
+  customerName: string;
+  dueDate: string | undefined;
+  balanceDue: number;
+  pendingAmount: number;
+  overdue: { label: string; className: string } | null;
+}
 
 const LENSES = [
   { key: "due-soon", label: "Due soon", params: { dueWithinDays: DUE_SOON_DAYS } },
@@ -29,13 +43,7 @@ const LENSES = [
 ] as const;
 type LensKey = (typeof LENSES)[number]["key"];
 
-/** The kept batch for this user on this device; anything outside 5/10/20/50 reads as the default. */
-function readBatch(userId: string): number {
-  const kept = Number(localStorage.getItem(`${FOLLOW_UP_BATCH_KEY}.${userId}`));
-  return (FOLLOW_UP_BATCHES as readonly number[]).includes(kept) ? kept : DEFAULT_BATCH;
-}
-
-function ReminderButton({ invoice }: { invoice: Invoice }) {
+function ReminderButton({ invoice }: { invoice: { id: string; invoiceNumber: string } }) {
   const { toast } = useToast();
   const send = useSendInvoiceReminder();
   return (
@@ -58,45 +66,84 @@ function ReminderButton({ invoice }: { invoice: Invoice }) {
 
 export function FollowUpView({ onExit }: { onExit: () => void }) {
   const { toast } = useToast();
-  const { user } = useAuth();
-  const userId = user?.id ?? "anon";
   const [filters, setFilter] = useUrlFilters({ lens: "" });
   const lens = LENSES.find((l) => l.key === filters.lens) ?? LENSES[1];
-  const [batch, setBatch] = React.useState(DEFAULT_BATCH);
+  const isOverdueLens = lens.key === "overdue";
+  const tenantDay = useTenantToday();
   const [showAll, setShowAll] = React.useState(false);
+  const [offset, setOffset] = React.useState(0);
   const [selected, setSelected] = React.useState<string[]>([]);
   const [paying, setPaying] = React.useState(false);
 
-  React.useEffect(() => setBatch(readBatch(userId)), [userId]);
+  // The worklist always answers the batch (a tenant policy); only the Overdue lens reads its rows.
+  const worklist = useFollowUpWorklist(showAll ? { limit: WORKLIST_PAGE, offset } : {});
+  const batch = worklist.data?.batch ?? DEFAULT_BATCH;
+  const listed = useInvoices(
+    {
+      ...lens.params,
+      sortBy: "dueDate",
+      sortOrder: "asc",
+      page: 1,
+      limit: showAll ? SHOW_ALL_LIMIT : batch,
+    },
+    { enabled: !isOverdueLens },
+  );
 
-  const { data, isLoading } = useInvoices({
-    ...lens.params,
-    sortBy: "dueDate",
-    sortOrder: "asc",
-    page: 1,
-    limit: showAll ? SHOW_ALL_LIMIT : batch,
-  });
-  const rows = data?.data ?? [];
-  const total = data?.meta?.total ?? rows.length;
+  const rows: Row[] = isOverdueLens
+    ? (worklist.data?.rows ?? []).map((r) => {
+        // The one overdue label (invoiceStatusView) from the server's whole days, not a count made here.
+        const due = new Date(`${r.dueDate}T00:00:00Z`).getTime() + r.daysOverdue * 86_400_000;
+        const view = invoiceStatusView("OVERDUE", r.dueDate, {
+          tenantDay: new Date(due).toISOString().slice(0, 10),
+        });
+        return {
+          id: r.invoiceId,
+          invoiceNumber: r.invoiceNumber ?? "",
+          customerId: r.customerId,
+          customerName: r.customerName,
+          dueDate: r.dueDate,
+          balanceDue: r.balanceDue,
+          pendingAmount: 0,
+          overdue: { label: view.label, className: INVOICE_STATUS_TEXT_CLASS[view.tone] },
+        };
+      })
+    : (listed.data?.data ?? []).map((inv: Invoice) => {
+        const view = invoiceStatusView(inv.status, inv.dueDate, {
+          isOverdue: (inv as { isOverdue?: boolean }).isOverdue,
+          tenantDay,
+        });
+        return {
+          id: inv.id,
+          invoiceNumber: inv.invoiceNumber,
+          customerId: inv.customer?.id ?? "",
+          customerName: inv.customer?.businessName ?? "",
+          dueDate: inv.dueDate,
+          balanceDue: Number(inv.balanceDue ?? 0),
+          pendingAmount: Number(inv.pendingAmount ?? 0),
+          overdue:
+            view.tone === "danger"
+              ? { label: view.label, className: INVOICE_STATUS_TEXT_CLASS.danger }
+              : null,
+        };
+      });
+  const isLoading = isOverdueLens ? worklist.isLoading : listed.isLoading;
+  const hasMore = isOverdueLens
+    ? (worklist.data?.hasMore ?? false)
+    : (listed.data?.meta?.total ?? rows.length) > rows.length;
   const picked = selected.filter((id) => rows.some((r) => r.id === id));
-  const pickedCustomer = rows.find((r) => r.id === picked[0])?.customer?.id;
+  const pickedCustomer = rows.find((r) => r.id === picked[0])?.customerId;
 
-  function chooseBatch(n: number) {
-    setBatch(n);
-    localStorage.setItem(`${FOLLOW_UP_BATCH_KEY}.${userId}`, String(n));
-  }
-
-  function toggle(inv: Invoice) {
-    if (picked.includes(inv.id)) return setSelected(picked.filter((id) => id !== inv.id));
-    if (pickedCustomer && inv.customer?.id !== pickedCustomer) {
+  function toggle(row: Row) {
+    if (picked.includes(row.id)) return setSelected(picked.filter((id) => id !== row.id));
+    if (pickedCustomer && row.customerId !== pickedCustomer) {
       toast({ title: "Select one customer's invoices.", variant: "error" });
       return;
     }
-    setSelected([...picked, inv.id]);
+    setSelected([...picked, row.id]);
   }
 
   return (
-    <div className="space-y-4 p-6">
+    <div className="space-y-4 p-3 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-2xl font-bold text-navy">Follow up</h2>
         <Button variant="secondary" size="sm" onClick={onExit}>
@@ -112,6 +159,7 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
             aria-pressed={lens.key === l.key}
             onClick={() => {
               setShowAll(false);
+              setOffset(0);
               setFilter("lens", l.key satisfies LensKey);
             }}
             className={cn(
@@ -127,30 +175,43 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-navy">
-        <div className="flex items-center gap-3">
-          <span className="font-semibold">{showAll ? `All ${total}` : `Today's ${batch}`}</span>
-          {total > rows.length && !showAll && (
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="font-semibold">{showAll ? "All" : `Today's ${batch}`}</span>
+          {hasMore && !showAll && (
             <button type="button" className="underline" onClick={() => setShowAll(true)}>
-              {`Show all (${total})`}
+              Show all
+            </button>
+          )}
+          {showAll && isOverdueLens && offset > 0 && (
+            <button
+              type="button"
+              className="underline"
+              onClick={() => setOffset(Math.max(0, offset - WORKLIST_PAGE))}
+            >
+              Previous {WORKLIST_PAGE}
+            </button>
+          )}
+          {showAll && isOverdueLens && hasMore && (
+            <button
+              type="button"
+              className="underline"
+              onClick={() => setOffset(offset + WORKLIST_PAGE)}
+            >
+              Next {WORKLIST_PAGE}
             </button>
           )}
           {showAll && (
-            <button type="button" className="underline" onClick={() => setShowAll(false)}>
+            <button
+              type="button"
+              className="underline"
+              onClick={() => {
+                setShowAll(false);
+                setOffset(0);
+              }}
+            >
               Back to today&apos;s batch
             </button>
           )}
-          <select
-            aria-label="Daily batch"
-            value={batch}
-            onChange={(e) => chooseBatch(Number(e.target.value))}
-            className="h-9 rounded border border-surface-border bg-white px-2 text-sm"
-          >
-            {FOLLOW_UP_BATCHES.map((n) => (
-              <option key={n} value={n}>
-                {n}
-              </option>
-            ))}
-          </select>
         </div>
         <WriteButton size="sm" disabled={picked.length === 0} onClick={() => setPaying(true)}>
           Record payment
@@ -162,55 +223,110 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
           Nothing to follow up here.
         </p>
       ) : (
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="border-b border-surface-border text-left text-navy/70">
-              <th className="w-10 py-2" />
-              <th>Customer</th>
-              <th>Invoice</th>
-              <th>Due</th>
-              <th className="text-right">Owed</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((inv) => (
-              <tr key={inv.id} className="border-b border-surface-border">
-                <td className="py-2">
+        <>
+          <table className="hidden w-full text-sm sm:table">
+            <thead>
+              <tr className="border-b border-surface-border text-left text-navy/70">
+                <th className="w-10 py-2" />
+                <th>Customer</th>
+                <th>Invoice</th>
+                <th>Due</th>
+                <th>Overdue</th>
+                <th className="text-right">Owed</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={row.id} className="border-b border-surface-border">
+                  <td className="py-2">
+                    <input
+                      type="checkbox"
+                      aria-label={`Select ${row.invoiceNumber}`}
+                      checked={picked.includes(row.id)}
+                      onChange={() => toggle(row)}
+                      className="h-5 w-5"
+                    />
+                  </td>
+                  <td>{row.customerName}</td>
+                  <td>
+                    <Link href={`/invoices/${row.id}`} className="text-brand-600 underline">
+                      {row.invoiceNumber}
+                    </Link>
+                  </td>
+                  <td>{fmtCalendarDate(row.dueDate)}</td>
+                  <td className={row.overdue?.className}>{row.overdue?.label ?? ""}</td>
+                  <td className="text-right">
+                    <div className="font-semibold">{fmt(row.balanceDue)}</div>
+                    {row.pendingAmount > 0 && (
+                      <div className="text-xs text-navy/70">{`${fmt(row.pendingAmount)} pending`}</div>
+                    )}
+                  </td>
+                  <td className="space-x-2 text-right">
+                    <ReminderButton invoice={row} />
+                    {isOverdueLens && (
+                      <FollowUpAnswer
+                        target={{
+                          invoiceId: row.id,
+                          invoiceNumber: row.invoiceNumber,
+                          customerId: row.customerId,
+                          customerName: row.customerName,
+                        }}
+                      />
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <ul className="space-y-3 sm:hidden" aria-label="Follow up cards">
+            {rows.map((row) => (
+              <li
+                key={row.id}
+                className="rounded border border-surface-border p-3 text-sm text-navy"
+              >
+                <div className="flex items-start justify-between gap-2">
                   <input
                     type="checkbox"
-                    aria-label={`Select ${inv.invoiceNumber}`}
-                    checked={picked.includes(inv.id)}
-                    onChange={() => toggle(inv)}
-                    className="h-5 w-5"
+                    aria-label={`Pick ${row.invoiceNumber}`}
+                    checked={picked.includes(row.id)}
+                    onChange={() => toggle(row)}
+                    className="mt-1 h-5 w-5"
                   />
-                </td>
-                <td>{inv.customer?.businessName}</td>
-                <td>
-                  <Link href={`/invoices/${inv.id}`} className="text-brand-600 underline">
-                    {inv.invoiceNumber}
-                  </Link>
-                </td>
-                <td>{fmtCalendarDate(inv.dueDate)}</td>
-                <td className="text-right">
-                  <div className="font-semibold">{fmt(Number(inv.balanceDue ?? 0))}</div>
-                  {Number(inv.pendingAmount ?? 0) > 0 && (
-                    <div className="text-xs text-navy/70">{`${fmt(Number(inv.pendingAmount))} pending`}</div>
+                  <div className="min-w-0 flex-1">
+                    <div className="font-semibold">{row.customerName}</div>
+                    <Link href={`/invoices/${row.id}`} className="text-brand-600 underline">
+                      {row.invoiceNumber}
+                    </Link>
+                  </div>
+                  <div className="text-right font-semibold">{fmt(row.balanceDue)}</div>
+                </div>
+                <div className={cn("mt-1", row.overdue?.className)}>
+                  {row.overdue?.label ?? fmtCalendarDate(row.dueDate)}
+                </div>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <ReminderButton invoice={row} />
+                  {isOverdueLens && (
+                    <FollowUpAnswer
+                      target={{
+                        invoiceId: row.id,
+                        invoiceNumber: row.invoiceNumber,
+                        customerId: row.customerId,
+                        customerName: row.customerName,
+                      }}
+                    />
                   )}
-                </td>
-                <td className="text-right">
-                  <ReminderButton invoice={inv} />
-                </td>
-              </tr>
+                </div>
+              </li>
             ))}
-          </tbody>
-        </table>
+          </ul>
+        </>
       )}
 
       {paying && pickedCustomer && (
         <CustomerRecordPaymentModal
           customerId={pickedCustomer}
-          customerName={rows.find((r) => r.id === picked[0])?.customer?.businessName}
+          customerName={rows.find((r) => r.id === picked[0])?.customerName}
           invoiceIds={picked}
           onClose={() => setPaying(false)}
           onSuccess={() => setSelected([])}
