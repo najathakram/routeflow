@@ -182,7 +182,8 @@ const INVENTORY: Record<string, Row> = {
     kind: "GUARDED",
     needs: "assertInvoiceRewriteAllowed",
     why: "delete-and-recreate re-split at the live pack; VU-4a (D3): an order-less DRAFT edit also resolves a unit line via resolveLineUnits in update() itself, and still calls the back-sync only behind this guard",
-    trioVia: ["buildEditedLines"],
+    // IF-2p: update() builds its lines through planEditedLines (invoice-edit-figures.ts), which calls buildEditedLines.
+    trioVia: ["planEditedLines"],
   },
   "invoices/invoices.service.ts::InvoicesService.duplicate": {
     kind: "GUARDED",
@@ -235,6 +236,13 @@ const INVENTORY: Record<string, Row> = {
     // line (the source line's own snapshot), via copyCategoryTaxSnapshot.
     trioVia: ["copyCategoryTaxSnapshot"],
   },
+  // B1659 C1: Update from order. Its one back-sync caller is the deps bag InvoicesService.fromOrderDeps binds; the
+  // draft-invoice rewrite guard (own unit rows and the order's) runs through deps before the first write and the back-sync.
+  "invoices/update-from-order.ts::UpdateFromOrderService.write": {
+    kind: "GUARDED",
+    needs: "assertRewriteAllowed",
+    why: "deletes and recreates draft lines and back-syncs onto the order; deps.assertRewriteAllowed (assertInvoiceRewriteAllowed) refuses a unit-aware line first; new lines are copied by the shared builder",
+  },
   "invoices/invoices.service.ts::InvoicesService.resyncOrderInvoicesForEdit": {
     kind: "FIELD_ONLY",
     why: "invoicedQty bookkeeping",
@@ -243,7 +251,8 @@ const INVENTORY: Record<string, Row> = {
     kind: "FIELD_ONLY",
     why: "invoicedQty only",
   },
-  "invoices/invoices.service.ts::InvoicesService.setCheckStatus": {
+  // hygiene C1b: moved to invoice-payments.ts (exported module function; the service keeps a delegate)
+  "invoices/invoice-payments.ts::setCheckStatus": {
     kind: "FIELD_ONLY",
     why: "adds a product-less NSF fee line",
   },
@@ -428,6 +437,7 @@ const FREE_WRITER_FILES = [
   "orders/recompute-line-category-taxes.ts",
   "orders/settle-split-free-units.ts",
   "orders/order-merge-fold.ts", // SA-1162: the customer merge pair, moved verbatim out of orders.service.ts
+  "invoices/invoice-payments.ts", // hygiene C1b: the payment write bodies (setCheckStatus's NSF line), moved verbatim out of invoices.service.ts
 ];
 /** Pre-existing free-function line writers under orders/ that predate this scan (shrink-only; classify one to remove it). */
 const KNOWN_UNSCANNED_FREE_WRITERS = [
@@ -482,6 +492,18 @@ function lineWriteDataKeys(node: ts.Node): string[] {
  * A GUARDED row of a listed file declares its full measured set (SA-1162), so a new column it writes fails the build.
  */
 const FREE_WRITER_DATA_KEYS: Record<string, string[]> = {
+  // hygiene C1b: moved to invoice-payments.ts: the product-less NSF fee line (measured set; a new column fails the build)
+  "invoices/invoice-payments.ts::setCheckStatus": [
+    "description",
+    "discount",
+    "invoiceId",
+    "position",
+    "qty",
+    "subtotal",
+    "systemKind",
+    "taxRate",
+    "unitPrice",
+  ],
   "orders/order-cancel-tx.ts::cancelOrderInTx": ["status"],
   "orders/delivered-stamp.ts::clearUnevidencedDelivered": ["deliveredQty"],
   "orders/delivered-stamp.ts::stampDeliveredInFull": ["deliveredQty"],
@@ -850,6 +872,14 @@ describe("the scanner itself (so a silent no-match cannot pass the checks below)
   });
 });
 
+/** Class methods that only BIND the back-sync into a deps bag (never write a line themselves): bound name to the real caller. */
+const BACKSYNC_BINDERS: Record<string, { caller: string; call: string }> = {
+  "invoices/invoices.service.ts::InvoicesService.fromOrderDeps": {
+    caller: "invoices/update-from-order.ts::UpdateFromOrderService.write",
+    call: "backSync",
+  },
+};
+
 describe("every order/invoice line writer is classified (units_v1)", () => {
   it("the inventory equals the classification table, both directions", () => {
     const scanned = [...scanAll().keys()].sort();
@@ -955,6 +985,19 @@ describe("every order/invoice line writer is classified (units_v1)", () => {
         const calls = referencePositions(node, "recomputeOrderFromInvoices", { callOnly: true });
         if (calls.length === 0 || name === "InvoicesService.recomputeOrderFromInvoices") continue;
         callers++;
+        const bound = BACKSYNC_BINDERS[`${file}::${name}`];
+        if (bound) {
+          // a deps-bag binder only names the back-sync; the real caller must be GUARDED and guard first
+          const row = INVENTORY[bound.caller];
+          const { node: real } = methodNode(bound.caller);
+          const at = referencePositions(real, bound.call, { callOnly: true });
+          const guardAt = referencePositions(real, row?.needs ?? "", { callOnly: true });
+          if (row?.kind !== "GUARDED" || at.length === 0 || guardAt.length === 0)
+            failures.push(`${bound.caller} is not a GUARDED caller of the bound back-sync`);
+          else if (Math.min(...guardAt) > Math.min(...at))
+            failures.push(`${bound.caller} runs the back-sync before its guard`);
+          continue;
+        }
         const key = `${file}::${name}`;
         const row = INVENTORY[key];
         if (!row || row.kind !== "GUARDED") {
@@ -1198,6 +1241,9 @@ const REVISIONS: Record<string, RevisionRow> = {
     statusOnly("invoicedQty bookkeeping"),
   "invoices/invoices.service.ts::InvoicesService.resyncOrderInvoicesForEdit":
     statusOnly("invoicedQty bookkeeping"),
+  "invoices/invoiced-qty-derive.ts::setInvoicedQty": statusOnly(
+    "B1659 C1: invoicedQty bookkeeping (the live invoices' billed quantity per order line); the back-sync that follows moves the revision",
+  ),
 };
 
 /** The `data` keys of every DIRECT `orderItem` write in `node` ("..." for a spread or non-literal `data`). */

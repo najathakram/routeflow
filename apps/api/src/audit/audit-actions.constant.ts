@@ -36,6 +36,8 @@ export const AUDIT_ACTIONS = {
   INVOICE_OVERPAID_AFTER_RESTATEMENT: "invoice.overpaid-after-restatement",
   /** SA-763r P-3 [L-O2]: the operator's deliberate standalone overpayment; meta {invoiceId, paymentGroupId, overpaidBy, actor}. */
   INVOICE_DELIBERATE_OVERPAYMENT: "invoice.deliberate-overpayment",
+  /** B1659 F-5: driver cash finalized a DRAFT at the door while its order was out of step (never refused); meta {invoiceId, orderId, codes}. */
+  INVOICE_ISSUED_OUT_OF_STEP: "invoice.issued-out-of-step",
   /** SA-778: a support-session request refused by @NoImpersonation before the handler ran; meta {superAdminId, tenantId, method, route}. */
   IMPERSONATION_ACTION_REFUSED: "impersonation.action-refused",
   /** SA-808b: a void degraded — stock with no receipt record adjusted, or a bill lot it could not identify left standing; meta {billNumber, products[{productId, found[], noReceiptQty}], lotsLeft[{productId, name, lotIds[], remainingQty}], receiptRowsOnOtherProducts[]}. */

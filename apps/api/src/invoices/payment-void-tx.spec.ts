@@ -12,6 +12,7 @@ const WHY = {
 function harness(payment: Record<string, unknown> | null, invoicePayments: unknown[] = []) {
   const tx: any = {
     $executeRaw: jest.fn().mockResolvedValue(0),
+    $queryRaw: jest.fn().mockResolvedValue([{ tenantId: "t-1", balance: 0 }]), // W-1504 PR-3a: the advance audit reads
     invoicePayment: {
       findFirst: jest.fn().mockResolvedValue(payment),
       update: jest.fn().mockResolvedValue({}),

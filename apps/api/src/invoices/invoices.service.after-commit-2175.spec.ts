@@ -186,6 +186,7 @@ describe("InvoicesService — #2175 realtime emits leave the transaction only af
 
   const invoiceRow = (over: any = {}) => ({
     id: "inv-1",
+    tenantId: "t-1", // W-1504 PR-2: the invoice audit rows name their tenant
     invoiceNumber: "INV-1",
     customerId: "c1",
     status: InvoiceStatus.SENT,
@@ -357,6 +358,8 @@ describe("InvoicesService — #2175 realtime emits leave the transaction only af
         total: 100,
         status: InvoiceStatus.SENT,
         dueDate: null,
+        issueDate: new Date("2026-11-01T00:00:00Z"),
+        createdAt: new Date("2026-11-01T00:00:00Z"),
         invoiceNumber: "INV-A",
         customerId: "c1",
       },
@@ -365,6 +368,8 @@ describe("InvoicesService — #2175 realtime emits leave the transaction only af
         total: 50,
         status: InvoiceStatus.SENT,
         dueDate: null,
+        issueDate: new Date("2026-11-01T00:00:00Z"),
+        createdAt: new Date("2026-11-01T00:00:00Z"),
         invoiceNumber: "INV-B",
         customerId: "c1",
       },

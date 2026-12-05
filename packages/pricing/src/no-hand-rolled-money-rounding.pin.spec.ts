@@ -705,7 +705,7 @@ const ALLOW: Allow[] = [
     note: "a percent label or bar width, not an amount",
   },
   {
-    file: "apps/web/app/(dashboard)/credit-notes/page.tsx",
+    file: "apps/web/app/(dashboard)/credit-notes/_components/CreditAmountPane.tsx",
     form: "F2",
     count: 2,
     why: "pending:PR-2",

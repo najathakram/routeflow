@@ -136,13 +136,13 @@ test("light-check and tool-tests never install packages", () => {
 });
 
 test("the four PR checks cancel superseded runs, keyed on the PR number (minutes once private)", () => {
-  // light-check and tool-tests also run on the master push, keyed on the commit there so one merge
-  // never cancels another merge's run (ci.yml rule 3, 2026-11-30).
+  // light-check and tool-tests also run on the master push, keyed on the branch ref there so a burst
+  // of merges collapses to the newest (CI queue, 12-03); master-green reads a cancelled run as no verdict.
   const key = {
-    "light-check.yml": "github\\.event\\.pull_request\\.number \\|\\| github\\.sha",
+    "light-check.yml": "github\\.event\\.pull_request\\.number \\|\\| github\\.ref",
     "pr-form.yml": "github\\.event\\.pull_request\\.number",
     "secrets-scan.yml": "github\\.event\\.pull_request\\.number",
-    "tool-tests.yml": "github\\.event\\.pull_request\\.number \\|\\| github\\.sha",
+    "tool-tests.yml": "github\\.event\\.pull_request\\.number \\|\\| github\\.ref",
   };
   for (const [f, k] of Object.entries(key)) {
     const text = workflows.find((w) => w.file === f).text;
@@ -155,6 +155,18 @@ test("the four PR checks cancel superseded runs, keyed on the PR number (minutes
       `${f}: concurrency`,
     );
   }
+});
+
+test("Verify runs unless its run was cancelled, never always() (a superseded run must not hold the queue)", () => {
+  // always() kept a superseded run's Verify queued, holding the replacement's Verify pending ~45 min (12-03).
+  // !cancelled() still runs it after a failed or timed-out lane, so a red lane is a red Verify, not a skip.
+  const text = workflows.find((w) => w.file === "ci.yml").text;
+  const job = /^ {2}verify:\n((?: {4}.*\n|\s*#.*\n)*)/m.exec(text);
+  assert.ok(job, "ci.yml: no verify job");
+  const cond = /^ {4}if: >\n((?: {6}.*\n)+)/m.exec(job[1]);
+  assert.ok(cond, "ci.yml: verify has no folded if:");
+  assert.match(cond[1], /^ {6}!cancelled\(\) && \(/, "verify if: must start with !cancelled()");
+  assert.doesNotMatch(cond[1], /always\(\)/, "verify if: must not use always()");
 });
 
 test("light-check, tool-tests and ci.yml run on every master push, unfiltered (rule 3, master-green)", () => {

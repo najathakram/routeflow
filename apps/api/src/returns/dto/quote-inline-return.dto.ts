@@ -1,7 +1,9 @@
+import { OmitType } from "@nestjs/mapped-types";
 import { Transform, Type } from "class-transformer";
 import {
   ArrayMinSize,
   IsArray,
+  IsIn,
   IsInt,
   IsNotEmpty,
   IsNumber,
@@ -13,6 +15,7 @@ import {
 } from "class-validator";
 import { RequireBoxesOrPiecesPositive } from "./require-boxes-or-pieces.validator";
 import { IsOptionalNotNull } from "../../common/validators/optional-not-null";
+import { CAPTURE_REASONS } from "./capture-inline-return.dto";
 
 export class QuoteInlineReturnItemDto {
   @IsString()
@@ -74,6 +77,11 @@ export class QuoteInlineReturnItemDto {
   @IsString()
   @MaxLength(200)
   alreadyReturnedReason?: string;
+
+  /** B1660: the capture's per-item reason, so the quote's `restockDefault` is the capture's own default. Read-only here. */
+  @IsOptional()
+  @IsIn(CAPTURE_REASONS)
+  reason?: string;
 }
 
 export class QuoteInlineReturnDto {
@@ -116,4 +124,21 @@ export class QuoteInlineReturnDto {
   @IsString()
   @IsNotEmpty()
   editingOrderId?: string;
+
+  /** B1660: the capture's reason (the items' fallback), read only for `restockDefault`. */
+  @IsOptional()
+  @IsIn(CAPTURE_REASONS)
+  reason?: string;
+}
+
+/**
+ * B1660 PR-3a (SA 02:12Z): the Credit memo route's quote body. Same as the gated quote except `items` may be EMPTY: the form asks
+ * for `carryingOrderId` and `noProductsReason` before the clerk has added a line. `/returns/inline/quote` and both captures keep
+ * their `ArrayMinSize(1)`; only this route relaxes it, so an empty gated quote is still a 400.
+ */
+export class CreditMemoQuoteDto extends OmitType(QuoteInlineReturnDto, ["items"] as const) {
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => QuoteInlineReturnItemDto)
+  items!: QuoteInlineReturnItemDto[];
 }
